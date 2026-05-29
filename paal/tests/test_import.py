@@ -111,6 +111,29 @@ def test_code_memory_return_42() -> None:
     assert paal._rt.call_u64_func(mem.addr) == 42
 
 
+def test_code_memory_calls_return_42_helper() -> None:
+    info = paal.get_build_info()
+    if info['machine'] != 'arm64':
+        return
+
+    helpers = paal._rt.get_helper_addrs()
+    assert helpers['return_42'] != 0
+
+    asm = Arm64Assembler()
+    asm.stp_pre(asm.X29, asm.X30, 31, -16)
+    asm.mov_imm(asm.X16, helpers['return_42'])
+    asm.blr(asm.X16)
+    asm.ldp_post(asm.X29, asm.X30, 31, 16)
+    asm.ret()
+    code = asm.finish()
+    mem = paal._rt.CodeMemory(len(code))
+
+    mem.write(0, code)
+    mem.make_executable()
+
+    assert paal._rt.call_u64_func(mem.addr) == 42
+
+
 def test_disable_code() -> None:
     def f(a, b):
         return a + b

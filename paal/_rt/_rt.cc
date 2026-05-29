@@ -1035,6 +1035,28 @@ paal_rt_call_u64_func(PyObject *module, PyObject *arg)
 }
 
 
+static uint64_t
+paal_helper_return_42(void)
+{
+    return 42;
+}
+
+
+static PyObject *
+paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+
+    return Py_BuildValue(
+        "{s:K}",
+        "return_42",
+        static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(paal_helper_return_42))
+    );
+}
+
+
 static PyMethodDef paal_rt_methods[] = {
     {
         "get_build_info",
@@ -1107,6 +1129,12 @@ static PyMethodDef paal_rt_methods[] = {
         paal_rt_call_u64_func,
         METH_O,
         PyDoc_STR("Call a no-argument native function returning uint64_t."),
+    },
+    {
+        "get_helper_addrs",
+        paal_rt_get_helper_addrs,
+        METH_NOARGS,
+        PyDoc_STR("Return runtime helper addresses for generated code."),
     },
     {nullptr, nullptr, 0, nullptr},
 };
