@@ -1,5 +1,6 @@
 import sys
 
+import paal
 import paal._rt
 
 
@@ -14,3 +15,19 @@ def test_import() -> None:
     assert info['platform'] in {'darwin', 'linux', 'unknown'}
     assert info['machine'] in {'arm64', 'amd64', 'unknown'}
     assert info['internal_api'] == 'cpython-3.14'
+
+
+def test_install_delegates() -> None:
+    def f(a, b):
+        return a + b
+
+    assert not paal.is_installed()
+    paal.install()
+    try:
+        assert paal.is_installed()
+        assert f(1, 2) == 3
+        assert f('a', 'b') == 'ab'
+    finally:
+        paal.uninstall()
+
+    assert not paal.is_installed()
