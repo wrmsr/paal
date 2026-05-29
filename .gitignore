@@ -1,10 +1,11 @@
-/*.egg-info/
 /**/*.egg-info/
 /**/*.pyc
 /**/*.so
 /**/__pycache__/
-/.pytest_cache/
+/*.egg-info/
 /.idea/
+/.pytest_cache/
 /.venv*/
 /build/
+/cmake-build-*/
 /dist/
