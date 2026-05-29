@@ -1,4 +1,4 @@
-from paal.arch.arm64asm import Arm64Assembler
+from ..arm64asm import Arm64Assembler
 
 
 ##

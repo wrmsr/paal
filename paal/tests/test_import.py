@@ -4,8 +4,8 @@ import types
 
 import paal
 import paal._rt
-from paal.arch import arm64
-from paal.arch.arm64asm import Arm64Assembler
+
+from ..arch.arm64asm import Arm64Assembler
 
 
 ##
