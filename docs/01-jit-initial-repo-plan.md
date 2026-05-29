@@ -55,7 +55,7 @@ The first success is correctness and end-to-end plumbing, not speed.
 Suggested repo layout:
 
 ```text
-pyjit523/
+paal/
   pyproject.toml
   README.md
   docs/
@@ -63,35 +63,34 @@ pyjit523/
     INITIAL_PLAN.md
     NOTES_ARM64.md
     NOTES_CPYTHON_314.md
-  src/
-    pyjit/
+  paal/
+    __init__.py
+    api.py
+    compiler.py
+    codeinfo.py
+    options.py
+    queue.py
+    state.py
+    bytecode.py
+    ir.py
+    lowering.py
+    refkind.py
+    arch/
       __init__.py
-      api.py
-      compiler.py
-      codeinfo.py
-      options.py
-      queue.py
-      state.py
-      bytecode.py
-      ir.py
-      lowering.py
-      refkind.py
-      arch/
-        __init__.py
-        arm64.py
-        arm64_asm.py
-        arm64_emit.py
-        arm64_dis.py
-      runtime.py
-      dumps.py
-    _pyjitrt/
-      pyjitrt.c
+      arm64.py
+      arm64_asm.py
+      arm64_emit.py
+      arm64_dis.py
+    runtime.py
+    dumps.py
+    _rt/
+      _rt.c
       eval_frame.c
       code_table.c
       code_memory.c
       helpers.c
       queue.c
-      pyjitrt.h
+      paal.h
       cpython_314.h
   tests/
     test_install.py
@@ -127,10 +126,10 @@ The build should detect/report:
 - architecture
 - whether internal headers are found
 
-At import time, `_pyjitrt` should expose something like:
+At import time, `paal._rt` should expose something like:
 
 ```python
-_pyjitrt.get_build_info()
+paal._rt.get_build_info()
 ```
 
 Example result:
@@ -152,20 +151,20 @@ Do not skip milestones. Each should have a test or example.
 
 ### Milestone 0: empty import
 
-Goal: build and import `_pyjitrt`.
+Goal: build and import `paal._rt`.
 
 APIs:
 
 ```python
-import _pyjitrt
-_pyjitrt.get_build_info()
+import paal._rt
+paal._rt.get_build_info()
 ```
 
 Test:
 
 ```python
 def test_import():
-    info = _pyjitrt.get_build_info()
+    info = paal._rt.get_build_info()
     assert info["python_version"].startswith("3.14")
 ```
 
@@ -176,9 +175,9 @@ Goal: install PEP 523 hook but always call CPython's default evaluator.
 APIs:
 
 ```python
-_pyjitrt.install()
-_pyjitrt.uninstall()
-_pyjitrt.is_installed()
+paal.install()
+paal.uninstall()
+paal.is_installed()
 ```
 
 Test:
@@ -187,11 +186,11 @@ Test:
 def f(a, b):
     return a + b
 
-_pyjitrt.install()
+paal.install()
 try:
     assert f(1, 2) == 3
 finally:
-    _pyjitrt.uninstall()
+    paal.uninstall()
 ```
 
 Important:
@@ -209,8 +208,8 @@ Goal: eval hook tracks calls per code object, but still always delegates.
 APIs:
 
 ```python
-_pyjitrt.get_code_state(code) -> dict
-_pyjitrt.disable_code(code)
+paal.get_code_state(code) -> dict
+paal.disable_code(code)
 ```
 
 Behavior:
@@ -228,14 +227,14 @@ Test:
 def f(a, b):
     return a + b
 
-_pyjitrt.install()
+paal.install()
 try:
     for _ in range(5):
         f(1, 2)
-    state = _pyjitrt.get_code_state(f.__code__)
+    state = paal.get_code_state(f.__code__)
     assert state["counter"] >= 5
 finally:
-    _pyjitrt.uninstall()
+    paal.uninstall()
 ```
 
 ### Milestone 3: compile queue and single JIT thread plumbing
@@ -245,15 +244,15 @@ Goal: hook queues hot code objects; Python JIT thread can receive them.
 C APIs:
 
 ```python
-_pyjitrt.take_compile_request(timeout=None) -> code | None
-_pyjitrt.enqueue_compile_request(code) -> bool
+paal.take_compile_request(timeout=None) -> code | None
+paal.enqueue_compile_request(code) -> bool
 ```
 
 Python APIs:
 
 ```python
-pyjit.install(threshold=10)
-pyjit.shutdown()
+paal.install(threshold=10)
+paal.shutdown()
 ```
 
 Initial behavior:
@@ -279,7 +278,7 @@ Goal: C exposes enough code-object information for Python to decide whether it c
 API:
 
 ```python
-_pyjitrt.get_code_info(code) -> pyjit.codeinfo.CodeInfo or dict/tuple initially
+paal.get_code_info(code) -> paal.codeinfo.CodeInfo or dict/tuple initially
 ```
 
 Fields:
@@ -313,7 +312,7 @@ Test:
 def f(a, b):
     return a + b
 
-ci = _pyjitrt.get_code_info(f.__code__)
+ci = paal.get_code_info(f.__code__)
 assert ci["argcount"] == 2
 assert ci["varnames"][:2] == ("a", "b")
 assert isinstance(ci["bytecode"], bytes)
@@ -326,7 +325,7 @@ Goal: allocate writable memory, write bytes, make executable, and flush icache.
 API:
 
 ```python
-mem = _pyjitrt.CodeMemory(size)
+mem = paal._rt.CodeMemory(size)
 mem.write(0, code_bytes)
 mem.make_executable()
 addr = mem.addr
@@ -349,10 +348,10 @@ Test:
 
 ```python
 code = assemble_return_42()
-mem = _pyjitrt.CodeMemory(len(code))
+mem = paal._rt.CodeMemory(len(code))
 mem.write(0, code)
 mem.make_executable()
-assert _pyjitrt.call_u64_func(mem.addr) == 42
+assert paal._rt.call_u64_func(mem.addr) == 42
 ```
 
 This is a runtime/memory test, not the actual JIT API.
@@ -396,7 +395,7 @@ Goal: C exposes helper addresses, and generated code can call a helper.
 API:
 
 ```python
-helpers = _pyjitrt.get_helper_addrs()
+helpers = paal._rt.get_helper_addrs()
 ```
 
 Initial helpers:
@@ -455,10 +454,10 @@ Test:
 def g():
     return 42
 
-pyjit.install(threshold=1)
+paal.install(threshold=1)
 for _ in range(10):
     assert g() == 42
-assert pyjit.is_compiled(g)
+assert paal.is_compiled(g)
 ```
 
 If this milestone is too much detour, skip directly to add, but constant return is an excellent debugging step.
@@ -504,13 +503,13 @@ Test:
 def f(a, b):
     return a + b
 
-pyjit.install(threshold=3)
+paal.install(threshold=3)
 try:
     for _ in range(20):
         assert f(1, 2) == 3
-    assert pyjit.is_compiled(f)
+    assert paal.is_compiled(f)
 finally:
-    pyjit.shutdown()
+    paal.shutdown()
 ```
 
 Also test non-int semantics to prove helper semantics:
@@ -540,14 +539,14 @@ else:
 Expose a pleasant surface:
 
 ```python
-import pyjit
+import paal
 
-pyjit.install(threshold=10)
-pyjit.shutdown()
-pyjit.is_compiled(f) -> bool
-pyjit.get_state(f) -> dict
-pyjit.disable(f)
-pyjit.disasm(f) -> str
+paal.install(threshold=10)
+paal.shutdown()
+paal.is_compiled(f) -> bool
+paal.get_state(f) -> dict
+paal.disable(f)
+paal.disasm(f) -> str
 ```
 
 For `disasm`, initially return the Python assembler's own listing, not necessarily true native disassembly.
@@ -571,7 +570,7 @@ Pseudo-code:
 
 ```c
 static PyObject *
-pyjit_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
+paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
 {
     if (jit_is_disabled_for_thread(tstate)) {
         return default_eval(tstate, frame, throwflag);
@@ -823,7 +822,7 @@ def emit_add_function(ci, helpers, offsets) -> bytes:
 
 ### 6.7 `runtime.py`
 
-Python wrapper around `_pyjitrt`.
+Python wrapper around `paal._rtrt`.
 
 Responsibilities:
 
@@ -832,32 +831,32 @@ Responsibilities:
 - call compiler
 - attach compiled code
 - manage options
-- blacklist pyjit modules
+- blacklist paal modules
 
 Pseudo-code:
 
 ```python
 class JitRuntime:
     def start(self):
-        _pyjitrt.install()
+        paal._rtrt.install()
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
 
     def _run(self):
-        _pyjitrt.set_thread_jit_disabled(True)
+        paal._rtrt.set_thread_jit_disabled(True)
         while not self._stop:
-            co = _pyjitrt.take_compile_request(timeout=0.1)
+            co = paal._rtrt.take_compile_request(timeout=0.1)
             if co is None:
                 continue
             self._compile_one(co)
 
     def _compile_one(self, co):
-        ci = CodeInfo.from_raw(_pyjitrt.get_code_info(co))
+        ci = CodeInfo.from_raw(paal._rtrt.get_code_info(co))
         compiled = compiler.compile_code(ci)
         if compiled is None:
-            _pyjitrt.mark_failed(co, "unsupported")
+            paal._rtrt.mark_failed(co, "unsupported")
             return
-        _pyjitrt.attach_code(co, compiled.mem, compiled.entry_offset, compiled.metadata)
+        paal._rtrt.attach_code(co, compiled.mem, compiled.entry_offset, compiled.metadata)
 ```
 
 ## 7. Generated code for add
@@ -1015,23 +1014,23 @@ But verify 3.14 `dis` behavior on the exact interpreter.
 Minimal public API:
 
 ```python
-import pyjit
+import paal
 
-pyjit.install(threshold=10, dump=False)
-pyjit.shutdown()
-pyjit.is_installed() -> bool
-pyjit.is_compiled(func_or_code) -> bool
-pyjit.get_state(func_or_code) -> dict
-pyjit.disable(func_or_code) -> None
-pyjit.disasm(func_or_code) -> str
+paal.install(threshold=10, dump=False)
+paal.shutdown()
+paal.is_installed() -> bool
+paal.is_compiled(func_or_code) -> bool
+paal.get_state(func_or_code) -> dict
+paal.disable(func_or_code) -> None
+paal.disasm(func_or_code) -> str
 ```
 
 Example:
 
 ```python
-import pyjit
+import paal
 
-pyjit.install(threshold=3, dump=True)
+paal.install(threshold=3, dump=True)
 
 
 def f(a, b):
@@ -1040,9 +1039,9 @@ def f(a, b):
 for _ in range(10):
     assert f(1, 2) == 3
 
-print(pyjit.get_state(f))
-print(pyjit.disasm(f))
-pyjit.shutdown()
+print(paal.get_state(f))
+print(paal.disasm(f))
+paal.shutdown()
 ```
 
 ## 10. Testing plan
@@ -1066,26 +1065,26 @@ pyjit.shutdown()
 def test_add_ints():
     def f(a, b):
         return a + b
-    pyjit.install(threshold=1)
+    paal.install(threshold=1)
     try:
         for _ in range(5):
             assert f(1, 2) == 3
-        assert pyjit.is_compiled(f)
+        assert paal.is_compiled(f)
     finally:
-        pyjit.shutdown()
+        paal.shutdown()
 ```
 
 ```python
 def test_add_strings():
     def f(a, b):
         return a + b
-    pyjit.install(threshold=1)
+    paal.install(threshold=1)
     try:
         for _ in range(5):
             assert f("a", "b") == "ab"
-        assert pyjit.is_compiled(f)
+        assert paal.is_compiled(f)
     finally:
-        pyjit.shutdown()
+        paal.shutdown()
 ```
 
 ```python
@@ -1097,7 +1096,7 @@ def test_add_exception():
     def f(a, b):
         return a + b
 
-    pyjit.install(threshold=1)
+    paal.install(threshold=1)
     try:
         for _ in range(5):
             try:
@@ -1107,7 +1106,7 @@ def test_add_exception():
             else:
                 raise AssertionError("expected RuntimeError")
     finally:
-        pyjit.shutdown()
+        paal.shutdown()
 ```
 
 ### 10.3 Stress-ish tests
@@ -1118,7 +1117,7 @@ Free-threaded sanity:
 def f(a, b):
     return a + b
 
-pyjit.install(threshold=10)
+paal.install(threshold=10)
 
 # Start several Python threads calling f.
 # Compilation should happen once.
@@ -1182,12 +1181,12 @@ Keep logs optional. The eval-frame fast path must not produce logs by default.
 Example debug output:
 
 ```text
-[pyjit] install eval-frame hook
-[pyjit] code f: counter 3 crossed threshold, queued
-[pyjit] compile f: accepted add pattern
-[pyjit] asm f: 184 bytes, 0 relocations, 7 helper calls
-[pyjit] attach f: entry=0x... state=READY
-[pyjit] enter f: native
+[paal] install eval-frame hook
+[paal] code f: counter 3 crossed threshold, queued
+[paal] compile f: accepted add pattern
+[paal] asm f: 184 bytes, 0 relocations, 7 helper calls
+[paal] attach f: entry=0x... state=READY
+[paal] enter f: native
 ```
 
 ## 13. Common failure modes
@@ -1235,15 +1234,15 @@ Likely causes:
 Likely causes:
 
 - JIT disabled-depth not applied to JIT thread
-- pyjit modules not blacklisted
+- paal modules not blacklisted
 - eval hook calls Python compiler directly without disabling JIT
 
 ## 14. Immediate implementation order for a code agent
 
 A code agent should proceed in this order:
 
-1. Create repo skeleton and buildable C extension `_pyjitrt`.
-2. Implement `_pyjitrt.get_build_info()`.
+1. Create repo skeleton and buildable C extension `paal._rtrt`.
+2. Implement `paal._rtrt.get_build_info()`.
 3. Implement install/uninstall eval-frame hook that only delegates.
 4. Add call counters and code-state table.
 5. Add compile queue and Python JIT thread, but compile nothing.
@@ -1282,9 +1281,9 @@ These are tempting distractions. The first target is end-to-end eval-frame nativ
 The first repo phase is complete when all of this is true on macOS Apple Silicon CPython 3.14 free-threaded:
 
 ```python
-import pyjit
+import paal
 
-pyjit.install(threshold=3)
+paal.install(threshold=3)
 
 
 def f(a, b):
@@ -1293,10 +1292,10 @@ def f(a, b):
 for _ in range(20):
     assert f(1, 2) == 3
 
-assert pyjit.is_compiled(f)
+assert paal.is_compiled(f)
 assert f("a", "b") == "ab"
 
-pyjit.shutdown()
+paal.shutdown()
 ```
 
 And:

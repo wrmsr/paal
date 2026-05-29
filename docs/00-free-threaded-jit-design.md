@@ -99,7 +99,7 @@ However, generated code should not depend on `ctypes` as the authoritative runti
 
 The rule is:
 
-> `ctypes.pythonapi` is fine for prototyping and sanity checks. `_pyjitrt.get_helper_addrs()` should be the runtime source of truth.
+> `ctypes.pythonapi` is fine for prototyping and sanity checks. `paal._rt.get_helper_addrs()` should be the runtime source of truth.
 
 ## 3. Project philosophy
 
@@ -193,8 +193,7 @@ The idea that the JIT might eventually speed up its own Python compiler is amusi
 The JIT implementation packages should initially be blacklisted from JIT compilation:
 
 ```python
-pyjit.exclude_module_prefix("pyjit")
-pyjit.exclude_module_prefix("_pyjitrt")
+paal.exclude_module_prefix("paal")
 ```
 
 Self-compilation should only be considered after the runtime, compiler, invalidation, and deoptimization stories are mature.
@@ -378,14 +377,14 @@ Initial simplification: hold a strong ref to compiled code objects and leak gene
 
 ## 8. C runtime API
 
-The C extension should probably be named something like `_pyjitrt`.
+The C extension should probably be named something like `paal._rt`.
 
 ### 8.1 Installation
 
 ```python
-_pyjitrt.install()
-_pyjitrt.uninstall()
-_pyjitrt.is_installed() -> bool
+paal.install()
+paal.uninstall()
+paal.is_installed() -> bool
 ```
 
 The C layer saves the prior eval-frame function and restores it on uninstall.
@@ -424,7 +423,7 @@ The Python compiler compiles from `CodeInfo`, not from raw C struct offsets.
 ### 8.3 Helper addresses
 
 ```python
-_pyjitrt.get_helper_addrs() -> dict[str, int]
+paal._rt.get_helper_addrs() -> dict[str, int]
 ```
 
 Example helpers:
@@ -448,7 +447,7 @@ Some helpers can be direct CPython exports. Many should be project-owned C wrapp
 ### 8.4 Code memory
 
 ```python
-mem = _pyjitrt.CodeMemory(size)
+mem = paal._rt.CodeMemory(size)
 mem.write(offset: int, data: bytes) -> None
 mem.make_executable() -> None
 mem.addr -> int
@@ -468,9 +467,9 @@ The Python assembler should never directly depend on platform executable-memory 
 ### 8.5 Attachment
 
 ```python
-_pyjitrt.attach_code(code: types.CodeType, mem: CodeMemory, entry_offset: int, metadata: object) -> None
-_pyjitrt.disable_code(code: types.CodeType) -> None
-_pyjitrt.is_compiled(code: types.CodeType) -> bool
+paal._rt.attach_code(code: types.CodeType, mem: CodeMemory, entry_offset: int, metadata: object) -> None
+paal._rt.disable_code(code: types.CodeType) -> None
+paal._rt.is_compiled(code: types.CodeType) -> bool
 ```
 
 The attach operation transitions the runtime slot to READY atomically after memory is executable and metadata is complete.
@@ -478,8 +477,8 @@ The attach operation transitions the runtime slot to READY atomically after memo
 ### 8.6 Compilation queue
 
 ```python
-_pyjitrt.take_compile_request(timeout: float | None = None) -> types.CodeType | None
-_pyjitrt.enqueue_compile_request(code: types.CodeType) -> bool
+paal._rt.take_compile_request(timeout: float | None = None) -> types.CodeType | None
+paal._rt.enqueue_compile_request(code: types.CodeType) -> bool
 ```
 
 The eval-frame hook should queue code objects but not run the Python compiler directly.
@@ -794,7 +793,7 @@ compiled-code state transitions
 Runtime options:
 
 ```python
-pyjit.set_options(
+paal._rt.set_options(
     threshold=10,
     dump_bytecode=True,
     dump_ir=True,
@@ -807,11 +806,11 @@ pyjit.set_options(
 Potential APIs:
 
 ```python
-pyjit.is_compiled(f) -> bool
-pyjit.get_state(f) -> str
-pyjit.disasm(f) -> str
-pyjit.dump(f) -> None
-pyjit.disable(f) -> None
+paal._rt.is_compiled(f) -> bool
+paal._rt.get_state(f) -> str
+paal._rt.disasm(f) -> str
+paal._rt.dump(f) -> None
+paal._rt.disable(f) -> None
 ```
 
 Native debugger/profiler unwinding through JIT frames is not an initial goal. CPython's own 3.14 JIT documentation calls out native unwinding through JIT frames as a missing feature for its experimental JIT. This project should assume the same or worse at first.
@@ -941,9 +940,9 @@ Do not let the JIT compile itself initially. It creates debugging recursion and 
 The first repo phase is successful when this works on macOS Apple Silicon CPython 3.14 free-threaded:
 
 ```python
-import pyjit
+import paal
 
-pyjit.install()
+paal.install()
 
 
 def f(a, b):
@@ -952,8 +951,8 @@ def f(a, b):
 for _ in range(1000):
     assert f(1, 2) == 3
 
-assert pyjit.is_compiled(f)
-print(pyjit.disasm(f))
+assert paal.is_compiled(f)
+print(paal.disasm(f))
 ```
 
 And the implementation facts are true:
