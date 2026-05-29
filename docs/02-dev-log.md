@@ -75,3 +75,15 @@ Checkpoint: milestone 4 is working on Linux arm64.
 
 Next target: milestone 5, executable code memory on arm64. Linux arm64 is the current active platform, but the runtime
 should keep the platform split clear so macOS arm64 support remains straightforward.
+
+Checkpoint: milestone 5 is working on Linux arm64.
+
+- `paal._rt.CodeMemory(size)` allocates page-backed writable memory with `mmap`, supports bounded writes, transitions to
+  read/execute with `mprotect`, and flushes the instruction cache with `__builtin___clear_cache`.
+- `paal._rt.call_u64_func(addr)` is a testing trampoline for no-argument native functions returning `uint64_t`.
+- The smoke test emits AArch64 bytes for `mov x0, #42; ret`, makes the page executable, and calls it successfully.
+- The implementation intentionally keeps platform-specific code minimal. Linux and Darwin both use the same POSIX
+  `mmap`/`mprotect` shape for now; Darwin may need `MAP_JIT` or hardened-runtime handling later, but that is isolated to
+  the code-memory allocation/protection path.
+
+Next target: milestone 6, a minimal Python arm64 assembler so native bytes stop being handwritten in tests.

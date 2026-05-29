@@ -87,6 +87,28 @@ def test_code_info_accepts_code_object() -> None:
     assert isinstance(ci.code, types.CodeType)
 
 
+def test_code_memory_return_42() -> None:
+    info = paal.get_build_info()
+    if info['machine'] != 'arm64':
+        return
+
+    code = bytes.fromhex(
+        '400580d2'  # mov x0, #42
+        'c0035fd6'  # ret
+    )
+    mem = paal._rt.CodeMemory(len(code))
+
+    assert mem.size == len(code)
+    assert mem.addr != 0
+    assert mem.executable is False
+
+    mem.write(0, code)
+    mem.make_executable()
+
+    assert mem.executable is True
+    assert paal._rt.call_u64_func(mem.addr) == 42
+
+
 def test_disable_code() -> None:
     def f(a, b):
         return a + b

@@ -5,6 +5,15 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
+
+#include <sys/mman.h>
+#include <unistd.h>
+
+
+#ifndef MAP_ANONYMOUS
+#define MAP_ANONYMOUS MAP_ANON
+#endif
 
 
 typedef enum {
@@ -35,8 +44,18 @@ typedef struct PaalRtState {
     Py_ssize_t compile_queue_len;
     Py_ssize_t compile_queue_cap;
     uint64_t threshold;
+    PyTypeObject *code_memory_type;
     struct PaalRtState *next_active;
 } PaalRtState;
+
+
+typedef struct {
+    PyObject_HEAD
+    void *addr;
+    size_t size;
+    size_t map_size;
+    int executable;
+} PaalCodeMemory;
 
 
 static PyThread_type_lock paal_rt_lock = NULL;
@@ -285,6 +304,230 @@ paal_rt_get_state(PyObject *module)
 
     return state;
 }
+
+
+static long
+paal_rt_page_size(void)
+{
+    long page_size = sysconf(_SC_PAGESIZE);
+    if (page_size <= 0) {
+        return 4096;
+    }
+
+    return page_size;
+}
+
+
+static int
+paal_rt_flush_icache(void *addr, size_t size)
+{
+    if (size == 0) {
+        return 0;
+    }
+
+    char *start = (char *)addr;
+    char *end = start + size;
+    __builtin___clear_cache(start, end);
+    return 0;
+}
+
+
+static PyObject *
+paal_code_memory_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
+{
+    static char *kwlist[] = {(char *)"size", NULL};
+    unsigned long long requested_size = 0;
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "K:CodeMemory", kwlist, &requested_size)) {
+        return NULL;
+    }
+    if (requested_size == 0) {
+        PyErr_SetString(PyExc_ValueError, "CodeMemory size must be positive");
+        return NULL;
+    }
+
+    long page_size = paal_rt_page_size();
+    size_t size = (size_t)requested_size;
+    size_t map_size = (size + (size_t)page_size - 1) & ~((size_t)page_size - 1);
+
+    void *addr = mmap(NULL, map_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (addr == MAP_FAILED) {
+        return PyErr_SetFromErrno(PyExc_OSError);
+    }
+
+    PaalCodeMemory *self = (PaalCodeMemory *)type->tp_alloc(type, 0);
+    if (self == NULL) {
+        munmap(addr, map_size);
+        return NULL;
+    }
+
+    self->addr = addr;
+    self->size = size;
+    self->map_size = map_size;
+    self->executable = 0;
+    return (PyObject *)self;
+}
+
+
+static void
+paal_code_memory_dealloc(PyObject *obj)
+{
+    PaalCodeMemory *self = (PaalCodeMemory *)obj;
+    if (self->addr != NULL) {
+        munmap(self->addr, self->map_size);
+        self->addr = NULL;
+    }
+
+    Py_TYPE(obj)->tp_free(obj);
+}
+
+
+static PyObject *
+paal_code_memory_write(PyObject *obj, PyObject *args)
+{
+    PaalCodeMemory *self = (PaalCodeMemory *)obj;
+    Py_ssize_t offset = 0;
+    Py_buffer data;
+    if (!PyArg_ParseTuple(args, "ny*:write", &offset, &data)) {
+        return NULL;
+    }
+
+    if (self->executable) {
+        PyBuffer_Release(&data);
+        PyErr_SetString(PyExc_RuntimeError, "cannot write to executable CodeMemory");
+        return NULL;
+    }
+    if (offset < 0 || (size_t)offset > self->size || (size_t)data.len > self->size - (size_t)offset) {
+        PyBuffer_Release(&data);
+        PyErr_SetString(PyExc_ValueError, "write exceeds CodeMemory bounds");
+        return NULL;
+    }
+
+    memcpy((char *)self->addr + offset, data.buf, (size_t)data.len);
+    PyBuffer_Release(&data);
+    Py_RETURN_NONE;
+}
+
+
+static PyObject *
+paal_code_memory_make_executable(PyObject *obj, PyObject *Py_UNUSED(args))
+{
+    PaalCodeMemory *self = (PaalCodeMemory *)obj;
+    if (!self->executable) {
+        if (mprotect(self->addr, self->map_size, PROT_READ | PROT_EXEC) != 0) {
+            return PyErr_SetFromErrno(PyExc_OSError);
+        }
+        if (paal_rt_flush_icache(self->addr, self->size) < 0) {
+            return NULL;
+        }
+        self->executable = 1;
+    }
+
+    Py_RETURN_NONE;
+}
+
+
+static PyObject *
+paal_code_memory_get_addr(PyObject *obj, void *Py_UNUSED(closure))
+{
+    PaalCodeMemory *self = (PaalCodeMemory *)obj;
+    return PyLong_FromUnsignedLongLong((unsigned long long)(uintptr_t)self->addr);
+}
+
+
+static PyObject *
+paal_code_memory_get_size(PyObject *obj, void *Py_UNUSED(closure))
+{
+    PaalCodeMemory *self = (PaalCodeMemory *)obj;
+    return PyLong_FromSize_t(self->size);
+}
+
+
+static PyObject *
+paal_code_memory_get_executable(PyObject *obj, void *Py_UNUSED(closure))
+{
+    PaalCodeMemory *self = (PaalCodeMemory *)obj;
+    if (self->executable) {
+        Py_RETURN_TRUE;
+    }
+
+    Py_RETURN_FALSE;
+}
+
+
+static PyMethodDef paal_code_memory_methods[] = {
+    {
+        "write",
+        paal_code_memory_write,
+        METH_VARARGS,
+        PyDoc_STR("Write bytes into this code-memory allocation."),
+    },
+    {
+        "make_executable",
+        paal_code_memory_make_executable,
+        METH_NOARGS,
+        PyDoc_STR("Protect this code-memory allocation as executable."),
+    },
+    {NULL, NULL, 0, NULL},
+};
+
+
+static PyGetSetDef paal_code_memory_getsets[] = {
+    {
+        (char *)"addr",
+        paal_code_memory_get_addr,
+        NULL,
+        (char *)"Base address as an integer.",
+        NULL,
+    },
+    {
+        (char *)"size",
+        paal_code_memory_get_size,
+        NULL,
+        (char *)"Requested allocation size.",
+        NULL,
+    },
+    {
+        (char *)"executable",
+        paal_code_memory_get_executable,
+        NULL,
+        (char *)"Whether the allocation has been made executable.",
+        NULL,
+    },
+    {NULL, NULL, NULL, NULL, NULL},
+};
+
+
+static PyType_Slot paal_code_memory_slots[] = {
+    {
+        .slot = Py_tp_new,
+        .pfunc = (void *)paal_code_memory_new,
+    },
+    {
+        .slot = Py_tp_dealloc,
+        .pfunc = (void *)paal_code_memory_dealloc,
+    },
+    {
+        .slot = Py_tp_methods,
+        .pfunc = paal_code_memory_methods,
+    },
+    {
+        .slot = Py_tp_getset,
+        .pfunc = paal_code_memory_getsets,
+    },
+    {
+        .slot = 0,
+        .pfunc = NULL,
+    },
+};
+
+
+static PyType_Spec paal_code_memory_spec = {
+    .name = "paal._rt.CodeMemory",
+    .basicsize = sizeof(PaalCodeMemory),
+    .itemsize = 0,
+    .flags = Py_TPFLAGS_DEFAULT,
+    .slots = paal_code_memory_slots,
+};
 
 
 static const char *
@@ -738,6 +981,29 @@ paal_rt_set_thread_disabled(PyObject *module, PyObject *arg)
 }
 
 
+static PyObject *
+paal_rt_call_u64_func(PyObject *module, PyObject *arg)
+{
+    if (paal_rt_get_state(module) == NULL) {
+        return NULL;
+    }
+
+    unsigned long long addr = PyLong_AsUnsignedLongLong(arg);
+    if (addr == (unsigned long long)-1 && PyErr_Occurred()) {
+        return NULL;
+    }
+    if (addr == 0) {
+        PyErr_SetString(PyExc_ValueError, "function address must be nonzero");
+        return NULL;
+    }
+
+    typedef uint64_t (*paal_u64_func_t)(void);
+    paal_u64_func_t func = (paal_u64_func_t)(uintptr_t)addr;
+    uint64_t result = func();
+    return PyLong_FromUnsignedLongLong((unsigned long long)result);
+}
+
+
 static PyMethodDef paal_rt_methods[] = {
     {
         "get_build_info",
@@ -805,6 +1071,12 @@ static PyMethodDef paal_rt_methods[] = {
         METH_O,
         PyDoc_STR("Enable or disable paal eval-frame handling for this thread."),
     },
+    {
+        "call_u64_func",
+        paal_rt_call_u64_func,
+        METH_O,
+        PyDoc_STR("Call a no-argument native function returning uint64_t."),
+    },
     {NULL, NULL, 0, NULL},
 };
 
@@ -828,7 +1100,20 @@ paal_rt_exec(PyObject *module)
     state->compile_queue_len = 0;
     state->compile_queue_cap = 0;
     state->threshold = 10;
+    state->code_memory_type = NULL;
     state->next_active = NULL;
+
+    state->code_memory_type = (PyTypeObject *)PyType_FromModuleAndSpec(
+        module,
+        &paal_code_memory_spec,
+        NULL);
+    if (state->code_memory_type == NULL) {
+        return -1;
+    }
+
+    if (PyModule_AddObjectRef(module, "CodeMemory", (PyObject *)state->code_memory_type) < 0) {
+        return -1;
+    }
 
     return 0;
 }
@@ -855,6 +1140,8 @@ paal_rt_traverse(PyObject *module, visitproc visit, void *arg)
         Py_VISIT(state->compile_queue[index]);
     }
 
+    Py_VISIT(state->code_memory_type);
+
     return 0;
 }
 
@@ -871,6 +1158,7 @@ paal_rt_clear(PyObject *module)
     paal_rt_release_compile_queue(state);
     paal_rt_release_code_states(state);
     paal_rt_unlock_runtime();
+    Py_CLEAR(state->code_memory_type);
 
     return 0;
 }
