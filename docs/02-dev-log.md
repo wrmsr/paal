@@ -62,3 +62,16 @@ Checkpoint: native runtime switched from C11 to C++20.
 - The build remains intentionally C-style. No STL, no RAII, and CPython interactions still use plain C API patterns.
 - `setup.py` and the CLion-only CMake project both compile the native runtime as C++20.
 - This was done before milestone 4 so future CPython-runtime work starts from the intended native language target.
+
+Checkpoint: milestone 4 is working on Linux arm64.
+
+- The runtime exposes `paal._rt.get_code_info(code)`, returning a stable dictionary snapshot of CPython code-object
+  metadata needed by the future Python compiler.
+- Public `paal.get_code_info(func_or_code)` wraps that dict in a frozen `paal.CodeInfo` dataclass.
+- Snapshot fields currently include the code object, argument counts, locals counts, stack size, flags, bytecode, consts,
+  names, varnames, cell/free vars, filename, qualname, first line, and exception table.
+- C uses CPython code-object fields for 3.14-private integer metadata and CPython getter functions for derived bytecode
+  and locals/cell/free variable tuples where available.
+
+Next target: milestone 5, executable code memory on arm64. Linux arm64 is the current active platform, but the runtime
+should keep the platform split clear so macOS arm64 support remains straightforward.

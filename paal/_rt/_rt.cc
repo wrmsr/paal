@@ -512,6 +512,75 @@ paal_rt_get_code_state(PyObject *module, PyObject *arg)
 
 
 static PyObject *
+paal_rt_get_code_info(PyObject *module, PyObject *arg)
+{
+    if (paal_rt_get_state(module) == NULL) {
+        return NULL;
+    }
+
+    if (!PyCode_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "expected a code object");
+        return NULL;
+    }
+
+    PyCodeObject *code = (PyCodeObject *)arg;
+
+    PyObject *bytecode = PyCode_GetCode(code);
+    if (bytecode == NULL) {
+        return NULL;
+    }
+
+    PyObject *varnames = PyCode_GetVarnames(code);
+    if (varnames == NULL) {
+        Py_DECREF(bytecode);
+        return NULL;
+    }
+
+    PyObject *cellvars = PyCode_GetCellvars(code);
+    if (cellvars == NULL) {
+        Py_DECREF(varnames);
+        Py_DECREF(bytecode);
+        return NULL;
+    }
+
+    PyObject *freevars = PyCode_GetFreevars(code);
+    if (freevars == NULL) {
+        Py_DECREF(cellvars);
+        Py_DECREF(varnames);
+        Py_DECREF(bytecode);
+        return NULL;
+    }
+
+    PyObject *result = Py_BuildValue(
+        "{s:O,s:i,s:i,s:i,s:i,s:i,s:i,s:i,s:O,s:O,s:O,s:O,s:O,s:O,s:O,s:O,s:i,s:O}",
+        "code", code,
+        "argcount", code->co_argcount,
+        "posonlyargcount", code->co_posonlyargcount,
+        "kwonlyargcount", code->co_kwonlyargcount,
+        "nlocals", code->co_nlocals,
+        "nlocalsplus", code->co_nlocalsplus,
+        "stacksize", code->co_stacksize,
+        "flags", code->co_flags,
+        "bytecode", bytecode,
+        "consts", code->co_consts,
+        "names", code->co_names,
+        "varnames", varnames,
+        "cellvars", cellvars,
+        "freevars", freevars,
+        "filename", code->co_filename,
+        "qualname", code->co_qualname,
+        "firstlineno", code->co_firstlineno,
+        "exceptiontable", code->co_exceptiontable);
+
+    Py_DECREF(freevars);
+    Py_DECREF(cellvars);
+    Py_DECREF(varnames);
+    Py_DECREF(bytecode);
+    return result;
+}
+
+
+static PyObject *
 paal_rt_disable_code(PyObject *module, PyObject *arg)
 {
     PaalRtState *state = paal_rt_get_state(module);
@@ -699,6 +768,12 @@ static PyMethodDef paal_rt_methods[] = {
         paal_rt_get_code_state,
         METH_O,
         PyDoc_STR("Return paal runtime state for a code object."),
+    },
+    {
+        "get_code_info",
+        paal_rt_get_code_info,
+        METH_O,
+        PyDoc_STR("Return a stable code-object metadata snapshot."),
     },
     {
         "disable_code",

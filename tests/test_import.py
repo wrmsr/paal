@@ -1,5 +1,6 @@
 import sys
 import time
+import types
 
 import paal
 import paal._rt
@@ -49,6 +50,41 @@ def test_code_state_counter() -> None:
         assert state['state'] == 'COUNTING'
     finally:
         paal.shutdown()
+
+
+def test_code_info() -> None:
+    def f(a, b):
+        return a + b
+
+    ci = paal.get_code_info(f)
+
+    assert isinstance(ci, paal.CodeInfo)
+    assert ci.code is f.__code__
+    assert ci.argcount == 2
+    assert ci.posonlyargcount == 0
+    assert ci.kwonlyargcount == 0
+    assert ci.nlocals >= 2
+    assert ci.nlocalsplus >= ci.nlocals
+    assert ci.stacksize >= 2
+    assert isinstance(ci.flags, int)
+    assert isinstance(ci.bytecode, bytes)
+    assert ci.consts == f.__code__.co_consts
+    assert ci.names == f.__code__.co_names
+    assert ci.varnames[:2] == ('a', 'b')
+    assert ci.cellvars == ()
+    assert ci.freevars == ()
+    assert ci.filename == f.__code__.co_filename
+    assert ci.qualname == f.__code__.co_qualname
+    assert ci.firstlineno == f.__code__.co_firstlineno
+    assert ci.exceptiontable == f.__code__.co_exceptiontable
+
+
+def test_code_info_accepts_code_object() -> None:
+    code = (lambda x: x).__code__
+    ci = paal.get_code_info(code)
+
+    assert ci.code is code
+    assert isinstance(ci.code, types.CodeType)
 
 
 def test_disable_code() -> None:

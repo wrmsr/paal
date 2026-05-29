@@ -1,6 +1,7 @@
 import types
 
 from . import _rt
+from .codeinfo import CodeInfo
 from .runtime import shutdown_runtime
 from .runtime import start_runtime
 
@@ -46,6 +47,10 @@ def is_installed() -> bool:
 
 def get_code_state(obj: object) -> dict[str, object]:
     return _rt.get_code_state(_as_code(obj))
+
+
+def get_code_info(obj: object) -> CodeInfo:
+    return CodeInfo.from_raw(_rt.get_code_info(_as_code(obj)))
 
 
 def disable_code(obj: object) -> None:
