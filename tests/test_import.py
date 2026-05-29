@@ -1,4 +1,5 @@
 import sys
+import time
 
 import paal
 import paal._rt
@@ -22,13 +23,22 @@ def test_install_delegates() -> None:
         return a + b
 
     assert not paal.is_installed()
+    paal.install(threshold=100)
+    try:
+        assert paal.is_installed()
+        assert f(1, 2) == 3
+        assert f('a', 'b') == 'ab'
+    finally:
+        paal.shutdown()
+
+    assert not paal.is_installed()
 
 
 def test_code_state_counter() -> None:
     def f(a, b):
         return a + b
 
-    paal.install()
+    paal.install(threshold=100)
     try:
         for _ in range(5):
             assert f(1, 2) == 3
@@ -38,7 +48,7 @@ def test_code_state_counter() -> None:
         assert state['disabled'] is False
         assert state['state'] == 'COUNTING'
     finally:
-        paal.uninstall()
+        paal.shutdown()
 
 
 def test_disable_code() -> None:
@@ -47,7 +57,7 @@ def test_disable_code() -> None:
 
     paal.disable_code(f)
 
-    paal.install()
+    paal.install(threshold=1)
     try:
         assert f(1, 2) == 3
         state = paal.get_code_state(f)
@@ -55,13 +65,36 @@ def test_disable_code() -> None:
         assert state['disabled'] is True
         assert state['state'] == 'DISABLED'
     finally:
-        paal.uninstall()
-    paal.install()
-    try:
-        assert paal.is_installed()
-        assert f(1, 2) == 3
-        assert f('a', 'b') == 'ab'
-    finally:
-        paal.uninstall()
+        paal.shutdown()
 
-    assert not paal.is_installed()
+
+def test_manual_compile_queue() -> None:
+    def f(a, b):
+        return a + b
+
+    assert paal.enqueue_compile_request(f)
+    assert not paal.enqueue_compile_request(f)
+    assert paal.take_compile_request() is f.__code__
+    assert paal.take_compile_request() is None
+
+
+def test_hot_code_reaches_jit_thread() -> None:
+    def f(a, b):
+        return a + b
+
+    paal.install(threshold=3)
+    try:
+        for _ in range(10):
+            assert f(1, 2) == 3
+
+        deadline = time.monotonic() + 2.0
+        state = paal.get_code_state(f)
+        while state['state'] != 'FAILED' and time.monotonic() < deadline:
+            time.sleep(0.01)
+            state = paal.get_code_state(f)
+
+        assert state['counter'] >= 3
+        assert state['state'] == 'FAILED'
+        assert state['failure_reason'] == 'unsupported'
+    finally:
+        paal.shutdown()

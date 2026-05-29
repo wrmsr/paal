@@ -1,0 +1,71 @@
+import threading
+import types
+
+from . import _rt
+
+
+##
+
+
+class JitRuntime:
+    def __init__(self) -> None:
+        super().__init__()
+
+        self._lock = threading.RLock()
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def _run(self) -> None:
+        _rt.set_thread_disabled(True)
+        try:
+            while not self._stop_event.is_set():
+                code = _rt.take_compile_request()
+                if code is None:
+                    self._stop_event.wait(0.01)
+                    continue
+
+                self._compile_one(code)
+        finally:
+            _rt.set_thread_disabled(False)
+
+    def _compile_one(self, code: types.CodeType) -> None:
+        _rt.mark_failed(code, 'unsupported')
+
+    def start(self) -> None:
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return
+
+            self._stop_event.clear()
+            self._thread = threading.Thread(
+                target=self._run,
+                name='paal-jit',
+                daemon=True,
+            )
+            self._thread.start()
+
+    def shutdown(self) -> None:
+        with self._lock:
+            thread = self._thread
+            self._thread = None
+
+            self._stop_event.set()
+
+        if thread is not None:
+            thread.join(timeout=5.0)
+            if thread.is_alive():
+                raise RuntimeError('paal JIT thread did not stop')
+
+
+_RUNTIME: JitRuntime = JitRuntime()
+
+
+##
+
+
+def start_runtime() -> None:
+    _RUNTIME.start()
+
+
+def shutdown_runtime() -> None:
+    _RUNTIME.shutdown()

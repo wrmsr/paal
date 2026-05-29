@@ -40,3 +40,18 @@ Checkpoint: milestone 2 is working on Linux arm64.
 
 Next target: milestone 3, compile-request queue plumbing and a single Python JIT thread that receives hot code objects
 but marks them unsupported instead of compiling.
+
+Checkpoint: milestone 3 is working on Linux arm64.
+
+- Runtime code states now include `COUNTING`, `QUEUED`, `DISABLED`, and `FAILED`.
+- `paal.install(threshold=N)` starts a daemon Python JIT thread after installing the eval-frame hook. The hook increments
+  counters and queues code objects once their counter crosses the threshold.
+- The C runtime exposes `enqueue_compile_request()`, `take_compile_request()`, `mark_failed()`, and a per-thread
+  `set_thread_disabled()` flag. The JIT thread disables paal handling for itself before draining the queue.
+- The Python JIT thread intentionally does not compile yet. It takes queued code objects and marks them `FAILED` with
+  reason `unsupported`, proving the C-to-Python queue plumbing without adding compiler behavior.
+- `paal.shutdown()` stops the JIT thread and uninstalls the eval-frame hook. Uninstall clears pending compile requests
+  and resets still-queued code back to `COUNTING`, avoiding stale work across install cycles.
+
+Next target: milestone 4, `CodeInfo` snapshots. The C runtime should expose stable code-object metadata to Python so the
+future compiler can decide what it supports without hard-coding raw CPython struct offsets in Python.

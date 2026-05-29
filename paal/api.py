@@ -1,6 +1,8 @@
 import types
 
 from . import _rt
+from .runtime import shutdown_runtime
+from .runtime import start_runtime
 
 
 ##
@@ -24,12 +26,18 @@ def get_build_info() -> dict[str, object]:
     return _rt.get_build_info()
 
 
-def install() -> None:
-    _rt.install()
+def install(*, threshold: int = 10) -> None:
+    _rt.install(threshold=threshold)
+    start_runtime()
 
 
 def uninstall() -> None:
     _rt.uninstall()
+
+
+def shutdown() -> None:
+    shutdown_runtime()
+    uninstall()
 
 
 def is_installed() -> bool:
@@ -42,3 +50,11 @@ def get_code_state(obj: object) -> dict[str, object]:
 
 def disable_code(obj: object) -> None:
     _rt.disable_code(_as_code(obj))
+
+
+def take_compile_request(*, timeout: float | None = None) -> types.CodeType | None:
+    return _rt.take_compile_request(timeout=timeout)
+
+
+def enqueue_compile_request(obj: object) -> bool:
+    return _rt.enqueue_compile_request(_as_code(obj))
