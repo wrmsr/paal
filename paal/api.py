@@ -1,4 +1,5 @@
 import types
+import typing as ta
 
 from . import _rt
 from .codeinfo import CodeInfo
@@ -9,7 +10,7 @@ from .runtime import start_runtime
 ##
 
 
-def _as_code(obj: object) -> types.CodeType:
+def _as_code(obj: ta.Any) -> types.CodeType:
     if isinstance(obj, types.CodeType):
         return obj
 
@@ -23,7 +24,7 @@ def _as_code(obj: object) -> types.CodeType:
 ##
 
 
-def get_build_info() -> dict[str, object]:
+def get_build_info() -> dict[str, ta.Any]:
     return _rt.get_build_info()
 
 
@@ -45,15 +46,15 @@ def is_installed() -> bool:
     return _rt.is_installed()
 
 
-def get_code_state(obj: object) -> dict[str, object]:
+def get_code_state(obj: ta.Any) -> dict[str, ta.Any]:
     return _rt.get_code_state(_as_code(obj))
 
 
-def get_code_info(obj: object) -> CodeInfo:
+def get_code_info(obj: ta.Any) -> CodeInfo:
     return CodeInfo.from_raw(_rt.get_code_info(_as_code(obj)))
 
 
-def disable_code(obj: object) -> None:
+def disable_code(obj: ta.Any) -> None:
     _rt.disable_code(_as_code(obj))
 
 
@@ -61,5 +62,5 @@ def take_compile_request(*, timeout: float | None = None) -> types.CodeType | No
     return _rt.take_compile_request(timeout=timeout)
 
 
-def enqueue_compile_request(obj: object) -> bool:
+def enqueue_compile_request(obj: ta.Any) -> bool:
     return _rt.enqueue_compile_request(_as_code(obj))

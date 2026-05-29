@@ -95,7 +95,7 @@ def test_code_memory_return_42() -> None:
         return
 
     asm = Arm64Assembler()
-    asm.mov_imm(arm64.X0, 42)
+    asm.mov_imm(asm.X0, 42)
     asm.ret()
     code = asm.finish()
     mem = paal._rt.CodeMemory(len(code))

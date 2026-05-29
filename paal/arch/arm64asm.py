@@ -1,3 +1,4 @@
+from .arm64 import Consts
 from .arm64 import Reg
 
 
@@ -22,7 +23,7 @@ def _check_u16(v: int) -> None:
 ##
 
 
-class Arm64Assembler:
+class Arm64Assembler(Consts):
     def __init__(self) -> None:
         super().__init__()
 

@@ -17,7 +17,7 @@ class CodeInfo:
     stacksize: int
     flags: int
     bytecode: bytes
-    consts: tuple[object, ...]
+    consts: tuple[ta.Any, ...]
     names: tuple[str, ...]
     varnames: tuple[str, ...]
     cellvars: tuple[str, ...]
@@ -28,7 +28,7 @@ class CodeInfo:
     exceptiontable: bytes
 
     @classmethod
-    def from_raw(cls, raw: ta.Mapping[str, object]) -> 'CodeInfo':
+    def from_raw(cls, raw: ta.Mapping[str, ta.Any]) -> 'CodeInfo':
         return cls(
             code=ta.cast(types.CodeType, raw['code']),
             argcount=ta.cast(int, raw['argcount']),
@@ -39,7 +39,7 @@ class CodeInfo:
             stacksize=ta.cast(int, raw['stacksize']),
             flags=ta.cast(int, raw['flags']),
             bytecode=ta.cast(bytes, raw['bytecode']),
-            consts=ta.cast(tuple[object, ...], raw['consts']),
+            consts=ta.cast(tuple[ta.Any, ...], raw['consts']),
             names=ta.cast(tuple[str, ...], raw['names']),
             varnames=ta.cast(tuple[str, ...], raw['varnames']),
             cellvars=ta.cast(tuple[str, ...], raw['cellvars']),
