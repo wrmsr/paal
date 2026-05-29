@@ -87,3 +87,13 @@ Checkpoint: milestone 5 is working on Linux arm64.
   the code-memory allocation/protection path.
 
 Next target: milestone 6, a minimal Python arm64 assembler so native bytes stop being handwritten in tests.
+
+Checkpoint: milestone 6 has started and the first assembler slice is working.
+
+- Added `paal.arch.arm64` for register constants and `paal.arch.arm64asm.Arm64Assembler` for byte emission.
+- The assembler currently supports enough to replace handwritten return-42 bytes: `movz`, a narrow `mov_imm`,
+  `mov_reg`, `ret`, and raw 32-bit word emission.
+- Tests include golden instruction encodings and execute assembler-generated `mov x0, #42; ret` through `CodeMemory`.
+
+Next target: extend the assembler toward helper-call smoke tests: load/call support such as `blr`, literal or immediate
+address materialization, and basic branch/null-check instructions.

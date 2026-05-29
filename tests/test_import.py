@@ -4,6 +4,8 @@ import types
 
 import paal
 import paal._rt
+from paal.arch import arm64
+from paal.arch.arm64asm import Arm64Assembler
 
 
 ##
@@ -92,10 +94,10 @@ def test_code_memory_return_42() -> None:
     if info['machine'] != 'arm64':
         return
 
-    code = bytes.fromhex(
-        '400580d2'  # mov x0, #42
-        'c0035fd6'  # ret
-    )
+    asm = Arm64Assembler()
+    asm.mov_imm(arm64.X0, 42)
+    asm.ret()
+    code = asm.finish()
     mem = paal._rt.CodeMemory(len(code))
 
     assert mem.size == len(code)
