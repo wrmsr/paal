@@ -822,7 +822,7 @@ def emit_add_function(ci, helpers, offsets) -> bytes:
 
 ### 6.7 `runtime.py`
 
-Python wrapper around `paal._rtrt`.
+Python wrapper around `paal._rt`.
 
 Responsibilities:
 
@@ -838,25 +838,25 @@ Pseudo-code:
 ```python
 class JitRuntime:
     def start(self):
-        paal._rtrt.install()
+        paal._rt.install()
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
 
     def _run(self):
-        paal._rtrt.set_thread_jit_disabled(True)
+        paal._rt.set_thread_jit_disabled(True)
         while not self._stop:
-            co = paal._rtrt.take_compile_request(timeout=0.1)
+            co = paal._rt.take_compile_request(timeout=0.1)
             if co is None:
                 continue
             self._compile_one(co)
 
     def _compile_one(self, co):
-        ci = CodeInfo.from_raw(paal._rtrt.get_code_info(co))
+        ci = CodeInfo.from_raw(paal._rt.get_code_info(co))
         compiled = compiler.compile_code(ci)
         if compiled is None:
-            paal._rtrt.mark_failed(co, "unsupported")
+            paal._rt.mark_failed(co, "unsupported")
             return
-        paal._rtrt.attach_code(co, compiled.mem, compiled.entry_offset, compiled.metadata)
+        paal._rt.attach_code(co, compiled.mem, compiled.entry_offset, compiled.metadata)
 ```
 
 ## 7. Generated code for add
@@ -1241,8 +1241,8 @@ Likely causes:
 
 A code agent should proceed in this order:
 
-1. Create repo skeleton and buildable C extension `paal._rtrt`.
-2. Implement `paal._rtrt.get_build_info()`.
+1. Create repo skeleton and buildable C extension `paal._rt`.
+2. Implement `paal._rt.get_build_info()`.
 3. Implement install/uninstall eval-frame hook that only delegates.
 4. Add call counters and code-state table.
 5. Add compile queue and Python JIT thread, but compile nothing.
