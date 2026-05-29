@@ -1,6 +1,8 @@
 import dataclasses as dc
 import typing as ta
 
+from .._utils import check
+
 
 ##
 
@@ -12,8 +14,7 @@ class Reg:
 
 
 def reg(index: int) -> Reg:
-    if index < 0 or index > 30:
-        raise ValueError(f'invalid arm64 register index: {index}')
+    check.arg(0 <= index <= 30, lambda: ValueError(f'invalid arm64 register index: {index}'))
 
     return Reg(index, f'x{index}')
 

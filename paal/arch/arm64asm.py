@@ -1,3 +1,4 @@
+from .._utils import check
 from .arm64 import Consts
 from .arm64 import Reg
 
@@ -9,9 +10,7 @@ def _reg_index(r: Reg | int) -> int:
     if isinstance(r, Reg):
         return r.index
 
-    if r < 0 or r > 30:
-        raise ValueError(f'invalid arm64 register index: {r}')
-
+    check.arg(0 <= r <= 30, lambda: f'invalid arm64 register index: {r}')
     return r
 
 
@@ -19,24 +18,19 @@ def _base_reg_index(r: Reg | int) -> int:
     if isinstance(r, Reg):
         return r.index
 
-    if r < 0 or r > 31:
-        raise ValueError(f'invalid arm64 base register index: {r}')
-
+    check.arg(0 <= r <= 31, lambda: f'invalid arm64 base register index: {r}')
     return r
 
 
 def _check_u16(v: int) -> None:
-    if v < 0 or v > 0xffff:
-        raise ValueError(f'expected unsigned 16-bit immediate, got {v}')
+    check.arg(0 <= v <= 0xffff, lambda: f'expected unsigned 16-bit immediate, got {v}')
 
 
 def _scaled_signed_imm7(imm: int, *, scale: int) -> int:
-    if imm % scale != 0:
-        raise ValueError(f'immediate {imm} is not {scale}-byte aligned')
+    check.arg(imm % scale == 0, lambda: f'immediate {imm} is not {scale}-byte aligned')
 
     scaled = imm // scale
-    if scaled < -64 or scaled > 63:
-        raise ValueError(f'expected signed 7-bit scaled immediate, got {scaled}')
+    check.arg(not (scaled < -64 or scaled > 63), lambda: f'expected signed 7-bit scaled immediate, got {scaled}')
 
     return scaled & 0x7f
 
