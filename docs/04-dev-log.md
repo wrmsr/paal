@@ -45,3 +45,16 @@ Checkpoint: the first attach-code path is working on Linux arm64.
 
 Next target: make the per-code runtime record stable enough to pass into generated code, then compile a constant-return
 function through the JIT thread instead of manually attaching native bytes in a test.
+
+Checkpoint: per-code runtime records are now pointer-stable.
+
+- The code table now stores pointers to individually allocated `PaalCodeState` records instead of storing records
+  inline in a growable array. The array can still grow, but the per-code record address handed to native code remains
+  stable.
+- The eval-frame hook now passes the stable `PaalCodeState*` as the third generated-entry argument instead of `NULL`.
+- Added a diagnostic helper, `code_state_matches_frame`, that returns a new Python `bool` indicating whether the entry's
+  third argument matches the current frame's code object. The attached-code test proves generated code can pass
+  `x0`/`x1`/`x2` through to a helper and return the helper's `PyObject*` result.
+
+Next target: move constant-return compilation out of the manual test path and into the Python JIT thread, using
+`CodeInfo` and the existing helper table to emit and attach native code for a tightly matched constant-return function.

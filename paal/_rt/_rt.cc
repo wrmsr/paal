@@ -44,7 +44,7 @@ typedef struct PaalRtState {
     int installed;
     PyInterpreterState *interp;
     _PyFrameEvalFunction previous_eval_frame;
-    PaalCodeState *code_states;
+    PaalCodeState **code_states;
     Py_ssize_t code_states_len;
     Py_ssize_t code_states_cap;
     PyCodeObject **compile_queue;
@@ -111,7 +111,7 @@ static PaalCodeState *
 paal_rt_find_code_state(PaalRtState *state, PyCodeObject *code)
 {
     for (Py_ssize_t i = 0; i < state->code_states_len; i++) {
-        PaalCodeState *code_state = &state->code_states[i];
+        PaalCodeState *code_state = state->code_states[i];
         if (code_state->code == code) {
             return code_state;
         }
@@ -131,7 +131,7 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
 
     if (state->code_states_len == state->code_states_cap) {
         Py_ssize_t new_cap = state->code_states_cap == 0 ? 16 : state->code_states_cap * 2;
-        PaalCodeState *new_code_states = static_cast<PaalCodeState *>(PyMem_RawRealloc(
+        PaalCodeState **new_code_states = static_cast<PaalCodeState **>(PyMem_RawRealloc(
             state->code_states,
             static_cast<size_t>(new_cap) * sizeof(*new_code_states)
         ));
@@ -144,7 +144,12 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
         state->code_states_cap = new_cap;
     }
 
-    code_state = &state->code_states[state->code_states_len++];
+    code_state = static_cast<PaalCodeState *>(PyMem_RawMalloc(sizeof(*code_state)));
+    if (code_state == nullptr) {
+        PyErr_NoMemory();
+        return nullptr;
+    }
+
     Py_INCREF(code);
     code_state->code = code;
     code_state->counter = 0;
@@ -154,6 +159,7 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
     code_state->code_mem = nullptr;
     code_state->metadata = nullptr;
     code_state->native_calls = 0;
+    state->code_states[state->code_states_len++] = code_state;
 
     return code_state;
 }
@@ -241,13 +247,21 @@ paal_rt_release_compile_queue(PaalRtState *state)
 
 
 static void
+paal_rt_release_code_state(PaalCodeState *code_state)
+{
+    Py_CLEAR(code_state->code);
+    Py_CLEAR(code_state->failure_reason);
+    Py_CLEAR(code_state->code_mem);
+    Py_CLEAR(code_state->metadata);
+    PyMem_RawFree(code_state);
+}
+
+
+static void
 paal_rt_release_code_states(PaalRtState *state)
 {
     for (Py_ssize_t i = 0; i < state->code_states_len; i++) {
-        Py_CLEAR(state->code_states[i].code);
-        Py_CLEAR(state->code_states[i].failure_reason);
-        Py_CLEAR(state->code_states[i].code_mem);
-        Py_CLEAR(state->code_states[i].metadata);
+        paal_rt_release_code_state(state->code_states[i]);
     }
 
     PyMem_RawFree(state->code_states);
@@ -281,6 +295,7 @@ static PyObject *
 paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
 {
     PaalJitEntry entry = nullptr;
+    PaalCodeState *entry_code_state = nullptr;
 
     if (paal_rt_lock != nullptr && !paal_rt_is_thread_disabled()) {
         paal_rt_lock_runtime();
@@ -297,6 +312,7 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
             if (code_state->status == PAAL_CODE_READY) {
                 entry = reinterpret_cast<PaalJitEntry>(code_state->entry);
                 if (entry != nullptr) {
+                    entry_code_state = code_state;
                     code_state->native_calls++;
                 }
             }
@@ -316,7 +332,7 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
     }
 
     if (entry != nullptr) {
-        return entry(tstate, frame, nullptr);
+        return entry(tstate, frame, entry_code_state);
     }
 
     return _PyEval_EvalFrameDefault(tstate, frame, throwflag);
@@ -732,8 +748,9 @@ paal_rt_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
     }
     paal_rt_release_compile_queue(state);
     for (Py_ssize_t i = 0; i < state->code_states_len; i++) {
-        if (state->code_states[i].status == PAAL_CODE_QUEUED) {
-            state->code_states[i].status = PAAL_CODE_COUNTING;
+        PaalCodeState *code_state = state->code_states[i];
+        if (code_state->status == PAAL_CODE_QUEUED) {
+            code_state->status = PAAL_CODE_COUNTING;
         }
     }
     paal_rt_unlock_runtime();
@@ -1198,6 +1215,23 @@ paal_helper_load_const_newref(PyThreadState *tstate, _PyInterpreterFrame *frame,
 }
 
 
+static PyObject *
+paal_helper_code_state_matches_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, void *code_state_ptr)
+{
+    (void)tstate;
+    if (code_state_ptr == nullptr) {
+        Py_RETURN_FALSE;
+    }
+
+    PaalCodeState *code_state = static_cast<PaalCodeState *>(code_state_ptr);
+    if (code_state->code == _PyFrame_GetCode(frame)) {
+        Py_RETURN_TRUE;
+    }
+
+    Py_RETURN_FALSE;
+}
+
+
 static int
 paal_rt_set_helper_addr(PyObject *dict, const char *name, uintptr_t addr)
 {
@@ -1238,6 +1272,11 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
             dict,
             "load_const_newref",
             reinterpret_cast<uintptr_t>(paal_helper_load_const_newref)
+        ) < 0 ||
+        paal_rt_set_helper_addr(
+            dict,
+            "code_state_matches_frame",
+            reinterpret_cast<uintptr_t>(paal_helper_code_state_matches_frame)
         ) < 0
     ) {
         Py_DECREF(dict);
@@ -1391,10 +1430,11 @@ paal_rt_traverse(PyObject *module, visitproc visit, void *arg)
     }
 
     for (Py_ssize_t i = 0; i < state->code_states_len; i++) {
-        Py_VISIT(state->code_states[i].code);
-        Py_VISIT(state->code_states[i].failure_reason);
-        Py_VISIT(state->code_states[i].code_mem);
-        Py_VISIT(state->code_states[i].metadata);
+        PaalCodeState *code_state = state->code_states[i];
+        Py_VISIT(code_state->code);
+        Py_VISIT(code_state->failure_reason);
+        Py_VISIT(code_state->code_mem);
+        Py_VISIT(code_state->metadata);
     }
 
     for (Py_ssize_t i = 0; i < state->compile_queue_len; i++) {

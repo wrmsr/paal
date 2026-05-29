@@ -124,6 +124,7 @@ def test_code_memory_calls_return_42_helper() -> None:
         'binary_add',
         'load_fast_newref',
         'load_const_newref',
+        'code_state_matches_frame',
     }
     for addr in helpers.values():
         assert addr != 0
@@ -197,6 +198,43 @@ def test_attach_code_constant_return() -> None:
         paal.shutdown()
 
     assert g() == 13
+
+
+def test_attach_code_receives_code_state() -> None:
+    info = paal.get_build_info()
+    if info['machine'] != 'arm64':
+        return
+
+    def g():
+        return 0
+
+    helpers = paal._rt.get_helper_addrs()
+
+    asm = Arm64Assembler()
+    asm.stp_pre(asm.X29, asm.X30, 31, -16)
+    asm.mov_reg(asm.X9, asm.X0)
+    asm.mov_reg(asm.X10, asm.X1)
+    asm.mov_reg(asm.X11, asm.X2)
+    asm.mov_reg(asm.X0, asm.X9)
+    asm.mov_reg(asm.X1, asm.X10)
+    asm.mov_reg(asm.X2, asm.X11)
+    asm.mov_imm(asm.X16, helpers['code_state_matches_frame'])
+    asm.blr(asm.X16)
+    asm.ldp_post(asm.X29, asm.X30, 31, 16)
+    asm.ret()
+    code = asm.finish()
+    mem = paal._rt.CodeMemory(len(code))
+
+    mem.write(0, code)
+    mem.make_executable()
+
+    paal._rt.attach_code(g.__code__, mem, 0)
+
+    paal.install(threshold=100)
+    try:
+        assert g() is True
+    finally:
+        paal.shutdown()
 
 
 def test_disable_code() -> None:
