@@ -58,15 +58,15 @@ typedef struct {
 } PaalCodeMemory;
 
 
-static PyThread_type_lock paal_rt_lock = NULL;
-static PaalRtState *paal_rt_active_states = NULL;
+static PyThread_type_lock paal_rt_lock = nullptr;
+static PaalRtState *paal_rt_active_states = nullptr;
 static Py_tss_t paal_rt_thread_disabled_key = {};
 
 
 static int
 paal_rt_is_thread_disabled(void)
 {
-    return PyThread_tss_get(&paal_rt_thread_disabled_key) != NULL;
+    return PyThread_tss_get(&paal_rt_thread_disabled_key) != nullptr;
 }
 
 
@@ -88,14 +88,14 @@ static PaalRtState *
 paal_rt_find_active_state(PyInterpreterState *interp)
 {
     PaalRtState *state = paal_rt_active_states;
-    while (state != NULL) {
+    while (state != nullptr) {
         if (state->installed && state->interp == interp) {
             return state;
         }
-        state = (PaalRtState *)state->next_active;
+        state = state->next_active;
     }
 
-    return NULL;
+    return nullptr;
 }
 
 
@@ -109,7 +109,7 @@ paal_rt_find_code_state(PaalRtState *state, PyCodeObject *code)
         }
     }
 
-    return NULL;
+    return nullptr;
 }
 
 
@@ -117,18 +117,19 @@ static PaalCodeState *
 paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
 {
     PaalCodeState *code_state = paal_rt_find_code_state(state, code);
-    if (code_state != NULL) {
+    if (code_state != nullptr) {
         return code_state;
     }
 
     if (state->code_states_len == state->code_states_cap) {
         Py_ssize_t new_cap = state->code_states_cap == 0 ? 16 : state->code_states_cap * 2;
-        PaalCodeState *new_code_states = (PaalCodeState *)PyMem_RawRealloc(
+        PaalCodeState *new_code_states = static_cast<PaalCodeState *>(PyMem_RawRealloc(
             state->code_states,
-            (size_t)new_cap * sizeof(*new_code_states));
-        if (new_code_states == NULL) {
+            static_cast<size_t>(new_cap) * sizeof(*new_code_states)
+        ));
+        if (new_code_states == nullptr) {
             PyErr_NoMemory();
-            return NULL;
+            return nullptr;
         }
 
         state->code_states = new_code_states;
@@ -140,7 +141,7 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
     code_state->code = code;
     code_state->counter = 0;
     code_state->status = PAAL_CODE_COUNTING;
-    code_state->failure_reason = NULL;
+    code_state->failure_reason = nullptr;
 
     return code_state;
 }
@@ -151,9 +152,10 @@ paal_rt_enqueue_code_locked(PaalRtState *state, PyCodeObject *code)
 {
     if (state->compile_queue_len == state->compile_queue_cap) {
         Py_ssize_t new_cap = state->compile_queue_cap == 0 ? 16 : state->compile_queue_cap * 2;
-        PyCodeObject **new_compile_queue = (PyCodeObject **)PyMem_RawMalloc(
-            (size_t)new_cap * sizeof(*new_compile_queue));
-        if (new_compile_queue == NULL) {
+        PyCodeObject **new_compile_queue = static_cast<PyCodeObject **>(PyMem_RawMalloc(
+            static_cast<size_t>(new_cap) * sizeof(*new_compile_queue)
+        ));
+        if (new_compile_queue == nullptr) {
             PyErr_NoMemory();
             return -1;
         }
@@ -188,11 +190,11 @@ static PyCodeObject *
 paal_rt_take_compile_request_locked(PaalRtState *state)
 {
     if (state->compile_queue_len == 0) {
-        return NULL;
+        return nullptr;
     }
 
     PyCodeObject *code = state->compile_queue[state->compile_queue_head];
-    state->compile_queue[state->compile_queue_head] = NULL;
+    state->compile_queue[state->compile_queue_head] = nullptr;
     state->compile_queue_head++;
     if (state->compile_queue_head == state->compile_queue_cap) {
         state->compile_queue_head = 0;
@@ -219,7 +221,7 @@ paal_rt_release_compile_queue(PaalRtState *state)
     }
 
     PyMem_RawFree(state->compile_queue);
-    state->compile_queue = NULL;
+    state->compile_queue = nullptr;
     state->compile_queue_head = 0;
     state->compile_queue_len = 0;
     state->compile_queue_cap = 0;
@@ -235,7 +237,7 @@ paal_rt_release_code_states(PaalRtState *state)
     }
 
     PyMem_RawFree(state->code_states);
-    state->code_states = NULL;
+    state->code_states = nullptr;
     state->code_states_len = 0;
     state->code_states_cap = 0;
 }
@@ -262,16 +264,16 @@ paal_rt_code_status_name(PaalCodeStatus status)
 static PyObject *
 paal_eval_frame(PyThreadState *tstate, struct _PyInterpreterFrame *frame, int throwflag)
 {
-    if (paal_rt_lock != NULL && !paal_rt_is_thread_disabled()) {
+    if (paal_rt_lock != nullptr && !paal_rt_is_thread_disabled()) {
         paal_rt_lock_runtime();
 
         PaalRtState *state = paal_rt_find_active_state(tstate->interp);
-        if (state != NULL) {
+        if (state != nullptr) {
             PyCodeObject *code = _PyFrame_GetCode(frame);
             PaalCodeState *code_state = paal_rt_get_or_create_code_state(state, code);
-            if (code_state == NULL) {
+            if (code_state == nullptr) {
                 paal_rt_unlock_runtime();
-                return NULL;
+                return nullptr;
             }
 
             if (code_state->status == PAAL_CODE_COUNTING) {
@@ -280,7 +282,7 @@ paal_eval_frame(PyThreadState *tstate, struct _PyInterpreterFrame *frame, int th
                     code_state->status = PAAL_CODE_QUEUED;
                     if (paal_rt_enqueue_code_locked(state, code) < 0) {
                         paal_rt_unlock_runtime();
-                        return NULL;
+                        return nullptr;
                     }
                 }
             }
@@ -296,10 +298,10 @@ paal_eval_frame(PyThreadState *tstate, struct _PyInterpreterFrame *frame, int th
 static PaalRtState *
 paal_rt_get_state(PyObject *module)
 {
-    PaalRtState *state = (PaalRtState *)PyModule_GetState(module);
-    if (state == NULL) {
+    PaalRtState *state = static_cast<PaalRtState *>(PyModule_GetState(module));
+    if (state == nullptr) {
         PyErr_SetString(PyExc_RuntimeError, "paal._rt module state is unavailable");
-        return NULL;
+        return nullptr;
     }
 
     return state;
@@ -325,7 +327,7 @@ paal_rt_flush_icache(void *addr, size_t size)
         return 0;
     }
 
-    char *start = (char *)addr;
+    char *start = static_cast<char *>(addr);
     char *end = start + size;
     __builtin___clear_cache(start, end);
     return 0;
@@ -335,46 +337,56 @@ paal_rt_flush_icache(void *addr, size_t size)
 static PyObject *
 paal_code_memory_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
 {
-    static char *kwlist[] = {(char *)"size", NULL};
+    static char *kwlist[] = {
+        const_cast<char *>("size"),
+        nullptr,
+    };
     unsigned long long requested_size = 0;
     if (!PyArg_ParseTupleAndKeywords(args, kwargs, "K:CodeMemory", kwlist, &requested_size)) {
-        return NULL;
+        return nullptr;
     }
     if (requested_size == 0) {
         PyErr_SetString(PyExc_ValueError, "CodeMemory size must be positive");
-        return NULL;
+        return nullptr;
     }
 
     long page_size = paal_rt_page_size();
-    size_t size = (size_t)requested_size;
-    size_t map_size = (size + (size_t)page_size - 1) & ~((size_t)page_size - 1);
+    size_t size = static_cast<size_t>(requested_size);
+    size_t map_size = (size + static_cast<size_t>(page_size) - 1) & ~(static_cast<size_t>(page_size) - 1);
 
-    void *addr = mmap(NULL, map_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    void *addr = mmap(
+        nullptr,
+        map_size,
+        PROT_READ | PROT_WRITE,
+        MAP_PRIVATE | MAP_ANONYMOUS,
+        -1,
+        0
+    );
     if (addr == MAP_FAILED) {
         return PyErr_SetFromErrno(PyExc_OSError);
     }
 
-    PaalCodeMemory *self = (PaalCodeMemory *)type->tp_alloc(type, 0);
-    if (self == NULL) {
+    PaalCodeMemory *self = reinterpret_cast<PaalCodeMemory *>(type->tp_alloc(type, 0));
+    if (self == nullptr) {
         munmap(addr, map_size);
-        return NULL;
+        return nullptr;
     }
 
     self->addr = addr;
     self->size = size;
     self->map_size = map_size;
     self->executable = 0;
-    return (PyObject *)self;
+    return reinterpret_cast<PyObject *>(self);
 }
 
 
 static void
 paal_code_memory_dealloc(PyObject *obj)
 {
-    PaalCodeMemory *self = (PaalCodeMemory *)obj;
-    if (self->addr != NULL) {
+    PaalCodeMemory *self = reinterpret_cast<PaalCodeMemory *>(obj);
+    if (self->addr != nullptr) {
         munmap(self->addr, self->map_size);
-        self->addr = NULL;
+        self->addr = nullptr;
     }
 
     Py_TYPE(obj)->tp_free(obj);
@@ -384,25 +396,33 @@ paal_code_memory_dealloc(PyObject *obj)
 static PyObject *
 paal_code_memory_write(PyObject *obj, PyObject *args)
 {
-    PaalCodeMemory *self = (PaalCodeMemory *)obj;
+    PaalCodeMemory *self = reinterpret_cast<PaalCodeMemory *>(obj);
     Py_ssize_t offset = 0;
     Py_buffer data;
     if (!PyArg_ParseTuple(args, "ny*:write", &offset, &data)) {
-        return NULL;
+        return nullptr;
     }
 
     if (self->executable) {
         PyBuffer_Release(&data);
         PyErr_SetString(PyExc_RuntimeError, "cannot write to executable CodeMemory");
-        return NULL;
+        return nullptr;
     }
-    if (offset < 0 || (size_t)offset > self->size || (size_t)data.len > self->size - (size_t)offset) {
+    if (
+        offset < 0 ||
+        static_cast<size_t>(offset) > self->size ||
+        static_cast<size_t>(data.len) > self->size - static_cast<size_t>(offset)
+    ) {
         PyBuffer_Release(&data);
         PyErr_SetString(PyExc_ValueError, "write exceeds CodeMemory bounds");
-        return NULL;
+        return nullptr;
     }
 
-    memcpy((char *)self->addr + offset, data.buf, (size_t)data.len);
+    memcpy(
+        static_cast<char *>(self->addr) + offset,
+        data.buf,
+        static_cast<size_t>(data.len)
+    );
     PyBuffer_Release(&data);
     Py_RETURN_NONE;
 }
@@ -411,13 +431,13 @@ paal_code_memory_write(PyObject *obj, PyObject *args)
 static PyObject *
 paal_code_memory_make_executable(PyObject *obj, PyObject *Py_UNUSED(args))
 {
-    PaalCodeMemory *self = (PaalCodeMemory *)obj;
+    PaalCodeMemory *self = reinterpret_cast<PaalCodeMemory *>(obj);
     if (!self->executable) {
         if (mprotect(self->addr, self->map_size, PROT_READ | PROT_EXEC) != 0) {
             return PyErr_SetFromErrno(PyExc_OSError);
         }
         if (paal_rt_flush_icache(self->addr, self->size) < 0) {
-            return NULL;
+            return nullptr;
         }
         self->executable = 1;
     }
@@ -429,15 +449,17 @@ paal_code_memory_make_executable(PyObject *obj, PyObject *Py_UNUSED(args))
 static PyObject *
 paal_code_memory_get_addr(PyObject *obj, void *Py_UNUSED(closure))
 {
-    PaalCodeMemory *self = (PaalCodeMemory *)obj;
-    return PyLong_FromUnsignedLongLong((unsigned long long)(uintptr_t)self->addr);
+    PaalCodeMemory *self = reinterpret_cast<PaalCodeMemory *>(obj);
+    return PyLong_FromUnsignedLongLong(
+        static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(self->addr))
+    );
 }
 
 
 static PyObject *
 paal_code_memory_get_size(PyObject *obj, void *Py_UNUSED(closure))
 {
-    PaalCodeMemory *self = (PaalCodeMemory *)obj;
+    PaalCodeMemory *self = reinterpret_cast<PaalCodeMemory *>(obj);
     return PyLong_FromSize_t(self->size);
 }
 
@@ -445,7 +467,7 @@ paal_code_memory_get_size(PyObject *obj, void *Py_UNUSED(closure))
 static PyObject *
 paal_code_memory_get_executable(PyObject *obj, void *Py_UNUSED(closure))
 {
-    PaalCodeMemory *self = (PaalCodeMemory *)obj;
+    PaalCodeMemory *self = reinterpret_cast<PaalCodeMemory *>(obj);
     if (self->executable) {
         Py_RETURN_TRUE;
     }
@@ -467,44 +489,44 @@ static PyMethodDef paal_code_memory_methods[] = {
         METH_NOARGS,
         PyDoc_STR("Protect this code-memory allocation as executable."),
     },
-    {NULL, NULL, 0, NULL},
+    {nullptr, nullptr, 0, nullptr},
 };
 
 
 static PyGetSetDef paal_code_memory_getsets[] = {
     {
-        (char *)"addr",
+        const_cast<char *>("addr"),
         paal_code_memory_get_addr,
-        NULL,
-        (char *)"Base address as an integer.",
-        NULL,
+        nullptr,
+        const_cast<char *>("Base address as an integer."),
+        nullptr,
     },
     {
-        (char *)"size",
+        const_cast<char *>("size"),
         paal_code_memory_get_size,
-        NULL,
-        (char *)"Requested allocation size.",
-        NULL,
+        nullptr,
+        const_cast<char *>("Requested allocation size."),
+        nullptr,
     },
     {
-        (char *)"executable",
+        const_cast<char *>("executable"),
         paal_code_memory_get_executable,
-        NULL,
-        (char *)"Whether the allocation has been made executable.",
-        NULL,
+        nullptr,
+        const_cast<char *>("Whether the allocation has been made executable."),
+        nullptr,
     },
-    {NULL, NULL, NULL, NULL, NULL},
+    {nullptr, nullptr, nullptr, nullptr, nullptr},
 };
 
 
 static PyType_Slot paal_code_memory_slots[] = {
     {
         .slot = Py_tp_new,
-        .pfunc = (void *)paal_code_memory_new,
+        .pfunc = reinterpret_cast<void *>(paal_code_memory_new),
     },
     {
         .slot = Py_tp_dealloc,
-        .pfunc = (void *)paal_code_memory_dealloc,
+        .pfunc = reinterpret_cast<void *>(paal_code_memory_dealloc),
     },
     {
         .slot = Py_tp_methods,
@@ -516,7 +538,7 @@ static PyType_Slot paal_code_memory_slots[] = {
     },
     {
         .slot = 0,
-        .pfunc = NULL,
+        .pfunc = nullptr,
     },
 };
 
@@ -571,8 +593,8 @@ paal_rt_supports_execmem(void)
 static PyObject *
 paal_rt_get_build_info(PyObject *module, PyObject *Py_UNUSED(args))
 {
-    if (paal_rt_get_state(module) == NULL) {
-        return NULL;
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
     }
 
 #ifdef Py_GIL_DISABLED
@@ -597,14 +619,17 @@ static PyObject *
 paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
 {
     PaalRtState *state = paal_rt_get_state(module);
-    if (state == NULL) {
-        return NULL;
+    if (state == nullptr) {
+        return nullptr;
     }
 
-    static char *kwlist[] = {(char *)"threshold", NULL};
+    static char *kwlist[] = {
+        const_cast<char *>("threshold"),
+        nullptr,
+    };
     unsigned long long threshold = 10;
     if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|K:install", kwlist, &threshold)) {
-        return NULL;
+        return nullptr;
     }
     if (threshold == 0) {
         threshold = 1;
@@ -616,24 +641,24 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
     if (state->installed) {
         if (state->interp != interp || current != paal_eval_frame) {
             PyErr_SetString(PyExc_RuntimeError, "paal eval-frame hook state is inconsistent");
-            return NULL;
+            return nullptr;
         }
 
         Py_RETURN_NONE;
     }
 
-    if (current != NULL && current != _PyEval_EvalFrameDefault) {
+    if (current != nullptr && current != _PyEval_EvalFrameDefault) {
         PyErr_SetString(PyExc_RuntimeError, "another eval-frame hook is already installed");
-        return NULL;
+        return nullptr;
     }
 
     state->installed = 1;
     state->interp = interp;
     state->previous_eval_frame = current;
-    state->threshold = (uint64_t)threshold;
+    state->threshold = static_cast<uint64_t>(threshold);
 
     paal_rt_lock_runtime();
-    state->next_active = (struct PaalRtState *)paal_rt_active_states;
+    state->next_active = paal_rt_active_states;
     paal_rt_active_states = state;
     paal_rt_unlock_runtime();
 
@@ -647,8 +672,8 @@ static PyObject *
 paal_rt_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
 {
     PaalRtState *state = paal_rt_get_state(module);
-    if (state == NULL) {
-        return NULL;
+    if (state == nullptr) {
+        return nullptr;
     }
 
     if (!state->installed) {
@@ -660,21 +685,22 @@ paal_rt_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
 
     if (state->interp != interp || current != paal_eval_frame) {
         PyErr_SetString(PyExc_RuntimeError, "paal eval-frame hook is not currently installed");
-        return NULL;
+        return nullptr;
     }
 
     _PyInterpreterState_SetEvalFrameFunc(
         interp,
-        state->previous_eval_frame != NULL ? state->previous_eval_frame : _PyEval_EvalFrameDefault);
+        state->previous_eval_frame != nullptr ? state->previous_eval_frame : _PyEval_EvalFrameDefault
+    );
 
     paal_rt_lock_runtime();
     PaalRtState **link = &paal_rt_active_states;
-    while (*link != NULL) {
+    while (*link != nullptr) {
         if (*link == state) {
-            *link = (PaalRtState *)(*link)->next_active;
+            *link = (*link)->next_active;
             break;
         }
-        link = (PaalRtState **)&(*link)->next_active;
+        link = &(*link)->next_active;
     }
     paal_rt_release_compile_queue(state);
     for (Py_ssize_t i = 0; i < state->code_states_len; i++) {
@@ -685,9 +711,9 @@ paal_rt_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
     paal_rt_unlock_runtime();
 
     state->installed = 0;
-    state->interp = NULL;
-    state->previous_eval_frame = NULL;
-    state->next_active = NULL;
+    state->interp = nullptr;
+    state->previous_eval_frame = nullptr;
+    state->next_active = nullptr;
 
     Py_RETURN_NONE;
 }
@@ -697,8 +723,8 @@ static PyObject *
 paal_rt_is_installed(PyObject *module, PyObject *Py_UNUSED(args))
 {
     PaalRtState *state = paal_rt_get_state(module);
-    if (state == NULL) {
-        return NULL;
+    if (state == nullptr) {
+        return nullptr;
     }
 
     if (!state->installed) {
@@ -722,22 +748,22 @@ static PyObject *
 paal_rt_get_code_state(PyObject *module, PyObject *arg)
 {
     PaalRtState *state = paal_rt_get_state(module);
-    if (state == NULL) {
-        return NULL;
+    if (state == nullptr) {
+        return nullptr;
     }
 
     if (!PyCode_Check(arg)) {
         PyErr_SetString(PyExc_TypeError, "expected a code object");
-        return NULL;
+        return nullptr;
     }
 
-    PyCodeObject *code = (PyCodeObject *)arg;
+    PyCodeObject *code = reinterpret_cast<PyCodeObject *>(arg);
 
     paal_rt_lock_runtime();
     PaalCodeState *code_state = paal_rt_find_code_state(state, code);
-    uint64_t counter = code_state != NULL ? code_state->counter : 0;
-    PaalCodeStatus status = code_state != NULL ? code_state->status : PAAL_CODE_COUNTING;
-    PyObject *failure_reason = code_state != NULL && code_state->failure_reason != NULL
+    uint64_t counter = code_state != nullptr ? code_state->counter : 0;
+    PaalCodeStatus status = code_state != nullptr ? code_state->status : PAAL_CODE_COUNTING;
+    PyObject *failure_reason = code_state != nullptr && code_state->failure_reason != nullptr
         ? code_state->failure_reason
         : Py_None;
     Py_INCREF(failure_reason);
@@ -745,10 +771,11 @@ paal_rt_get_code_state(PyObject *module, PyObject *arg)
 
     PyObject *result = Py_BuildValue(
         "{s:K,s:O,s:s,s:O}",
-        "counter", (unsigned long long)counter,
+        "counter", static_cast<unsigned long long>(counter),
         "disabled", status == PAAL_CODE_DISABLED ? Py_True : Py_False,
         "state", paal_rt_code_status_name(status),
-        "failure_reason", failure_reason);
+        "failure_reason", failure_reason
+    );
     Py_DECREF(failure_reason);
     return result;
 }
@@ -757,41 +784,41 @@ paal_rt_get_code_state(PyObject *module, PyObject *arg)
 static PyObject *
 paal_rt_get_code_info(PyObject *module, PyObject *arg)
 {
-    if (paal_rt_get_state(module) == NULL) {
-        return NULL;
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
     }
 
     if (!PyCode_Check(arg)) {
         PyErr_SetString(PyExc_TypeError, "expected a code object");
-        return NULL;
+        return nullptr;
     }
 
-    PyCodeObject *code = (PyCodeObject *)arg;
+    PyCodeObject *code = reinterpret_cast<PyCodeObject *>(arg);
 
     PyObject *bytecode = PyCode_GetCode(code);
-    if (bytecode == NULL) {
-        return NULL;
+    if (bytecode == nullptr) {
+        return nullptr;
     }
 
     PyObject *varnames = PyCode_GetVarnames(code);
-    if (varnames == NULL) {
+    if (varnames == nullptr) {
         Py_DECREF(bytecode);
-        return NULL;
+        return nullptr;
     }
 
     PyObject *cellvars = PyCode_GetCellvars(code);
-    if (cellvars == NULL) {
+    if (cellvars == nullptr) {
         Py_DECREF(varnames);
         Py_DECREF(bytecode);
-        return NULL;
+        return nullptr;
     }
 
     PyObject *freevars = PyCode_GetFreevars(code);
-    if (freevars == NULL) {
+    if (freevars == nullptr) {
         Py_DECREF(cellvars);
         Py_DECREF(varnames);
         Py_DECREF(bytecode);
-        return NULL;
+        return nullptr;
     }
 
     PyObject *result = Py_BuildValue(
@@ -813,7 +840,8 @@ paal_rt_get_code_info(PyObject *module, PyObject *arg)
         "filename", code->co_filename,
         "qualname", code->co_qualname,
         "firstlineno", code->co_firstlineno,
-        "exceptiontable", code->co_exceptiontable);
+        "exceptiontable", code->co_exceptiontable
+    );
 
     Py_DECREF(freevars);
     Py_DECREF(cellvars);
@@ -827,22 +855,22 @@ static PyObject *
 paal_rt_disable_code(PyObject *module, PyObject *arg)
 {
     PaalRtState *state = paal_rt_get_state(module);
-    if (state == NULL) {
-        return NULL;
+    if (state == nullptr) {
+        return nullptr;
     }
 
     if (!PyCode_Check(arg)) {
         PyErr_SetString(PyExc_TypeError, "expected a code object");
-        return NULL;
+        return nullptr;
     }
 
-    PyCodeObject *code = (PyCodeObject *)arg;
+    PyCodeObject *code = reinterpret_cast<PyCodeObject *>(arg);
 
     paal_rt_lock_runtime();
     PaalCodeState *code_state = paal_rt_get_or_create_code_state(state, code);
-    if (code_state == NULL) {
+    if (code_state == nullptr) {
         paal_rt_unlock_runtime();
-        return NULL;
+        return nullptr;
     }
     code_state->status = PAAL_CODE_DISABLED;
     paal_rt_unlock_runtime();
@@ -855,22 +883,22 @@ static PyObject *
 paal_rt_enqueue_compile_request(PyObject *module, PyObject *arg)
 {
     PaalRtState *state = paal_rt_get_state(module);
-    if (state == NULL) {
-        return NULL;
+    if (state == nullptr) {
+        return nullptr;
     }
 
     if (!PyCode_Check(arg)) {
         PyErr_SetString(PyExc_TypeError, "expected a code object");
-        return NULL;
+        return nullptr;
     }
 
-    PyCodeObject *code = (PyCodeObject *)arg;
+    PyCodeObject *code = reinterpret_cast<PyCodeObject *>(arg);
 
     paal_rt_lock_runtime();
     PaalCodeState *code_state = paal_rt_get_or_create_code_state(state, code);
-    if (code_state == NULL) {
+    if (code_state == nullptr) {
         paal_rt_unlock_runtime();
-        return NULL;
+        return nullptr;
     }
 
     if (code_state->status != PAAL_CODE_COUNTING) {
@@ -881,7 +909,7 @@ paal_rt_enqueue_compile_request(PyObject *module, PyObject *arg)
     code_state->status = PAAL_CODE_QUEUED;
     if (paal_rt_enqueue_code_locked(state, code) < 0) {
         paal_rt_unlock_runtime();
-        return NULL;
+        return nullptr;
     }
     paal_rt_unlock_runtime();
 
@@ -893,14 +921,17 @@ static PyObject *
 paal_rt_take_compile_request(PyObject *module, PyObject *args, PyObject *kwargs)
 {
     PaalRtState *state = paal_rt_get_state(module);
-    if (state == NULL) {
-        return NULL;
+    if (state == nullptr) {
+        return nullptr;
     }
 
-    static char *kwlist[] = {(char *)"timeout", NULL};
+    static char *kwlist[] = {
+        const_cast<char *>("timeout"),
+        nullptr,
+    };
     PyObject *timeout = Py_None;
     if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|O:take_compile_request", kwlist, &timeout)) {
-        return NULL;
+        return nullptr;
     }
     (void)timeout;
 
@@ -908,11 +939,11 @@ paal_rt_take_compile_request(PyObject *module, PyObject *args, PyObject *kwargs)
     PyCodeObject *code = paal_rt_take_compile_request_locked(state);
     paal_rt_unlock_runtime();
 
-    if (code == NULL) {
+    if (code == nullptr) {
         Py_RETURN_NONE;
     }
 
-    return (PyObject *)code;
+    return reinterpret_cast<PyObject *>(code);
 }
 
 
@@ -920,27 +951,27 @@ static PyObject *
 paal_rt_mark_failed(PyObject *module, PyObject *args)
 {
     PaalRtState *state = paal_rt_get_state(module);
-    if (state == NULL) {
-        return NULL;
+    if (state == nullptr) {
+        return nullptr;
     }
 
     PyObject *code_obj;
     PyObject *reason = Py_None;
     if (!PyArg_ParseTuple(args, "O|O:mark_failed", &code_obj, &reason)) {
-        return NULL;
+        return nullptr;
     }
     if (!PyCode_Check(code_obj)) {
         PyErr_SetString(PyExc_TypeError, "expected a code object");
-        return NULL;
+        return nullptr;
     }
 
-    PyCodeObject *code = (PyCodeObject *)code_obj;
+    PyCodeObject *code = reinterpret_cast<PyCodeObject *>(code_obj);
 
     paal_rt_lock_runtime();
     PaalCodeState *code_state = paal_rt_get_or_create_code_state(state, code);
-    if (code_state == NULL) {
+    if (code_state == nullptr) {
         paal_rt_unlock_runtime();
-        return NULL;
+        return nullptr;
     }
 
     Py_INCREF(reason);
@@ -955,25 +986,25 @@ paal_rt_mark_failed(PyObject *module, PyObject *args)
 static PyObject *
 paal_rt_set_thread_disabled(PyObject *module, PyObject *arg)
 {
-    if (paal_rt_get_state(module) == NULL) {
-        return NULL;
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
     }
 
     int disabled = PyObject_IsTrue(arg);
     if (disabled < 0) {
-        return NULL;
+        return nullptr;
     }
 
     if (disabled) {
-        if (PyThread_tss_set(&paal_rt_thread_disabled_key, (void *)1) != 0) {
+        if (PyThread_tss_set(&paal_rt_thread_disabled_key, reinterpret_cast<void *>(1)) != 0) {
             PyErr_SetString(PyExc_RuntimeError, "failed to set paal thread disabled flag");
-            return NULL;
+            return nullptr;
         }
     }
     else {
-        if (PyThread_tss_set(&paal_rt_thread_disabled_key, NULL) != 0) {
+        if (PyThread_tss_set(&paal_rt_thread_disabled_key, nullptr) != 0) {
             PyErr_SetString(PyExc_RuntimeError, "failed to clear paal thread disabled flag");
-            return NULL;
+            return nullptr;
         }
     }
 
@@ -984,23 +1015,23 @@ paal_rt_set_thread_disabled(PyObject *module, PyObject *arg)
 static PyObject *
 paal_rt_call_u64_func(PyObject *module, PyObject *arg)
 {
-    if (paal_rt_get_state(module) == NULL) {
-        return NULL;
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
     }
 
     unsigned long long addr = PyLong_AsUnsignedLongLong(arg);
-    if (addr == (unsigned long long)-1 && PyErr_Occurred()) {
-        return NULL;
+    if (addr == static_cast<unsigned long long>(-1) && PyErr_Occurred()) {
+        return nullptr;
     }
     if (addr == 0) {
         PyErr_SetString(PyExc_ValueError, "function address must be nonzero");
-        return NULL;
+        return nullptr;
     }
 
     typedef uint64_t (*paal_u64_func_t)(void);
-    paal_u64_func_t func = (paal_u64_func_t)(uintptr_t)addr;
+    paal_u64_func_t func = reinterpret_cast<paal_u64_func_t>(static_cast<uintptr_t>(addr));
     uint64_t result = func();
-    return PyLong_FromUnsignedLongLong((unsigned long long)result);
+    return PyLong_FromUnsignedLongLong(static_cast<unsigned long long>(result));
 }
 
 
@@ -1077,7 +1108,7 @@ static PyMethodDef paal_rt_methods[] = {
         METH_O,
         PyDoc_STR("Call a no-argument native function returning uint64_t."),
     },
-    {NULL, NULL, 0, NULL},
+    {nullptr, nullptr, 0, nullptr},
 };
 
 
@@ -1085,33 +1116,40 @@ static int
 paal_rt_exec(PyObject *module)
 {
     PaalRtState *state = paal_rt_get_state(module);
-    if (state == NULL) {
+    if (state == nullptr) {
         return -1;
     }
 
     state->installed = 0;
-    state->interp = NULL;
-    state->previous_eval_frame = NULL;
-    state->code_states = NULL;
+    state->interp = nullptr;
+    state->previous_eval_frame = nullptr;
+    state->code_states = nullptr;
     state->code_states_len = 0;
     state->code_states_cap = 0;
-    state->compile_queue = NULL;
+    state->compile_queue = nullptr;
     state->compile_queue_head = 0;
     state->compile_queue_len = 0;
     state->compile_queue_cap = 0;
     state->threshold = 10;
-    state->code_memory_type = NULL;
-    state->next_active = NULL;
+    state->code_memory_type = nullptr;
+    state->next_active = nullptr;
 
-    state->code_memory_type = (PyTypeObject *)PyType_FromModuleAndSpec(
+    state->code_memory_type = reinterpret_cast<PyTypeObject *>(PyType_FromModuleAndSpec(
         module,
         &paal_code_memory_spec,
-        NULL);
-    if (state->code_memory_type == NULL) {
+        nullptr
+    ));
+    if (state->code_memory_type == nullptr) {
         return -1;
     }
 
-    if (PyModule_AddObjectRef(module, "CodeMemory", (PyObject *)state->code_memory_type) < 0) {
+    if (
+        PyModule_AddObjectRef(
+            module,
+            "CodeMemory",
+            reinterpret_cast<PyObject *>(state->code_memory_type)
+        ) < 0
+    ) {
         return -1;
     }
 
@@ -1122,8 +1160,8 @@ paal_rt_exec(PyObject *module)
 static int
 paal_rt_traverse(PyObject *module, visitproc visit, void *arg)
 {
-    PaalRtState *state = (PaalRtState *)PyModule_GetState(module);
-    if (state == NULL) {
+    PaalRtState *state = static_cast<PaalRtState *>(PyModule_GetState(module));
+    if (state == nullptr) {
         return 0;
     }
 
@@ -1149,8 +1187,8 @@ paal_rt_traverse(PyObject *module, visitproc visit, void *arg)
 static int
 paal_rt_clear(PyObject *module)
 {
-    PaalRtState *state = (PaalRtState *)PyModule_GetState(module);
-    if (state == NULL) {
+    PaalRtState *state = static_cast<PaalRtState *>(PyModule_GetState(module));
+    if (state == nullptr) {
         return 0;
     }
 
@@ -1167,14 +1205,14 @@ paal_rt_clear(PyObject *module)
 static void
 paal_rt_free(void *module)
 {
-    (void)paal_rt_clear((PyObject *)module);
+    (void)paal_rt_clear(static_cast<PyObject *>(module));
 }
 
 
 static PyModuleDef_Slot paal_rt_slots[] = {
     {
         .slot = Py_mod_exec,
-        .value = (void *)paal_rt_exec,
+        .value = reinterpret_cast<void *>(paal_rt_exec),
     },
     {
         .slot = Py_mod_multiple_interpreters,
@@ -1186,7 +1224,7 @@ static PyModuleDef_Slot paal_rt_slots[] = {
     },
     {
         .slot = 0,
-        .value = NULL,
+        .value = nullptr,
     },
 };
 
@@ -1207,17 +1245,17 @@ static struct PyModuleDef paal_rt_module = {
 PyMODINIT_FUNC
 PyInit__rt(void)
 {
-    if (paal_rt_lock == NULL) {
+    if (paal_rt_lock == nullptr) {
         paal_rt_lock = PyThread_allocate_lock();
-        if (paal_rt_lock == NULL) {
+        if (paal_rt_lock == nullptr) {
             PyErr_SetString(PyExc_RuntimeError, "failed to allocate paal runtime lock");
-            return NULL;
+            return nullptr;
         }
     }
     if (!PyThread_tss_is_created(&paal_rt_thread_disabled_key)) {
         if (PyThread_tss_create(&paal_rt_thread_disabled_key) != 0) {
             PyErr_SetString(PyExc_RuntimeError, "failed to create paal thread disabled key");
-            return NULL;
+            return nullptr;
         }
     }
 
