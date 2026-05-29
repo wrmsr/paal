@@ -905,7 +905,7 @@ static PyModuleDef_Slot paal_rt_slots[] = {
 
 static struct PyModuleDef paal_rt_module = {
     .m_base = PyModuleDef_HEAD_INIT,
-    .m_name = "paal._rt._rt",
+    .m_name = "paal._rt",
     .m_doc = "Internal native runtime for paal.",
     .m_size = sizeof(PaalRtState),
     .m_methods = paal_rt_methods,

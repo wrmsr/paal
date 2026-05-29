@@ -22,7 +22,7 @@ def _extra_link_args() -> list[str]:
 setuptools.setup(
     ext_modules=[
         setuptools.Extension(
-            'paal._rt._rt',
+            'paal._rt',
             sources=[
                 'paal/_rt/_rt.cc',
             ],

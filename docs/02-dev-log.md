@@ -15,8 +15,8 @@
 
 Checkpoint: milestones 0 and 1 are working on Linux arm64.
 
-- `paal._rt._rt` is a C11, PEP-489 extension under `paal/_rt/`. `paal._rt` is a small internal Python package that
-  re-exports the native functions.
+- `paal._rt` is a C11, PEP-489 extension. Its native source files live under `paal/_rt/`, but that directory is not a
+  Python package.
 - `paal.install()`, `paal.uninstall()`, and `paal.is_installed()` are exposed through the public `paal` package.
 - The installed PEP 523 hook delegates directly to `_PyEval_EvalFrameDefault`; it does not compile, count, allocate, or
   call back into Python yet.

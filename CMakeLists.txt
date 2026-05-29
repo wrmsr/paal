@@ -79,5 +79,5 @@ set_target_properties(
         PREFIX ""
         OUTPUT_NAME "_rt"
         SUFFIX "${PAAL_PYTHON_EXT_SUFFIX}"
-        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/paal/_rt"
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/paal"
 )
