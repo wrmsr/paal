@@ -31,6 +31,7 @@ setuptools.setup(
                 '-Wall',
                 '-Wextra',
                 '-Werror',
+                '-Wno-unused-parameter',
             ],
             extra_link_args=_extra_link_args(),
         ),

@@ -25,3 +25,18 @@ Checkpoint: milestones 0 and 1 are working on Linux arm64.
 
 Next target: milestone 2, a C-side code-object table with per-code call counters while still delegating every frame to
 CPython's default evaluator.
+
+Checkpoint: milestone 2 is working on Linux arm64.
+
+- The eval-frame hook now obtains the current `PyCodeObject*` through CPython 3.14 internals and updates runtime state
+  before delegating to `_PyEval_EvalFrameDefault`.
+- Runtime code state is currently a simple per-module C array keyed by strong-referenced code objects. It is protected
+  by a CPython thread lock and intentionally favors clarity over lookup speed.
+- Public APIs added: `paal.get_code_state(obj)` and `paal.disable_code(obj)`. Both accept code objects or function-like
+  objects with `__code__`.
+- Disabled code continues to run in CPython but no longer increments its paal counter.
+- Pulling in `pycore_interpframe.h` requires building as a CPython core module for header access. CPython's internal
+  inline headers currently require `-Wno-unused-parameter` alongside the existing `-Werror` policy.
+
+Next target: milestone 3, compile-request queue plumbing and a single Python JIT thread that receives hot code objects
+but marks them unsupported instead of compiling.

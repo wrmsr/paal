@@ -62,6 +62,7 @@ target_compile_options(
         -Wall
         -Wextra
         -Werror
+        -Wno-unused-parameter
 )
 if(APPLE)
     target_link_options(

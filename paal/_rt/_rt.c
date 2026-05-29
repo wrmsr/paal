@@ -1,19 +1,146 @@
+#define Py_BUILD_CORE_MODULE
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
+#include "internal/pycore_interpframe.h"
 
 #include <stdbool.h>
+#include <stdint.h>
 
 
 typedef struct {
+    PyCodeObject *code;
+    uint64_t counter;
+    int disabled;
+} PaalCodeState;
+
+
+typedef struct PaalRtState {
     int installed;
     PyInterpreterState *interp;
     _PyFrameEvalFunction previous_eval_frame;
+    PaalCodeState *code_states;
+    Py_ssize_t code_states_len;
+    Py_ssize_t code_states_cap;
+    struct PaalRtState *next_active;
 } PaalRtState;
+
+
+static PyThread_type_lock paal_rt_lock = NULL;
+static PaalRtState *paal_rt_active_states = NULL;
+
+
+static void
+paal_rt_lock_runtime(void)
+{
+    PyThread_acquire_lock(paal_rt_lock, WAIT_LOCK);
+}
+
+
+static void
+paal_rt_unlock_runtime(void)
+{
+    PyThread_release_lock(paal_rt_lock);
+}
+
+
+static PaalRtState *
+paal_rt_find_active_state(PyInterpreterState *interp)
+{
+    PaalRtState *state = paal_rt_active_states;
+    while (state != NULL) {
+        if (state->installed && state->interp == interp) {
+            return state;
+        }
+        state = (PaalRtState *)state->next_active;
+    }
+
+    return NULL;
+}
+
+
+static PaalCodeState *
+paal_rt_find_code_state(PaalRtState *state, PyCodeObject *code)
+{
+    for (Py_ssize_t i = 0; i < state->code_states_len; i++) {
+        PaalCodeState *code_state = &state->code_states[i];
+        if (code_state->code == code) {
+            return code_state;
+        }
+    }
+
+    return NULL;
+}
+
+
+static PaalCodeState *
+paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
+{
+    PaalCodeState *code_state = paal_rt_find_code_state(state, code);
+    if (code_state != NULL) {
+        return code_state;
+    }
+
+    if (state->code_states_len == state->code_states_cap) {
+        Py_ssize_t new_cap = state->code_states_cap == 0 ? 16 : state->code_states_cap * 2;
+        PaalCodeState *new_code_states = PyMem_RawRealloc(
+            state->code_states,
+            (size_t)new_cap * sizeof(*new_code_states));
+        if (new_code_states == NULL) {
+            PyErr_NoMemory();
+            return NULL;
+        }
+
+        state->code_states = new_code_states;
+        state->code_states_cap = new_cap;
+    }
+
+    code_state = &state->code_states[state->code_states_len++];
+    Py_INCREF(code);
+    code_state->code = code;
+    code_state->counter = 0;
+    code_state->disabled = 0;
+
+    return code_state;
+}
+
+
+static void
+paal_rt_release_code_states(PaalRtState *state)
+{
+    for (Py_ssize_t i = 0; i < state->code_states_len; i++) {
+        Py_CLEAR(state->code_states[i].code);
+    }
+
+    PyMem_RawFree(state->code_states);
+    state->code_states = NULL;
+    state->code_states_len = 0;
+    state->code_states_cap = 0;
+}
 
 
 static PyObject *
 paal_eval_frame(PyThreadState *tstate, struct _PyInterpreterFrame *frame, int throwflag)
 {
+    if (paal_rt_lock != NULL) {
+        paal_rt_lock_runtime();
+
+        PaalRtState *state = paal_rt_find_active_state(tstate->interp);
+        if (state != NULL) {
+            PyCodeObject *code = _PyFrame_GetCode(frame);
+            PaalCodeState *code_state = paal_rt_get_or_create_code_state(state, code);
+            if (code_state == NULL) {
+                paal_rt_unlock_runtime();
+                return NULL;
+            }
+
+            if (!code_state->disabled) {
+                code_state->counter++;
+            }
+        }
+
+        paal_rt_unlock_runtime();
+    }
+
     return _PyEval_EvalFrameDefault(tstate, frame, throwflag);
 }
 
@@ -122,6 +249,12 @@ paal_rt_install(PyObject *module, PyObject *Py_UNUSED(args))
     state->installed = 1;
     state->interp = interp;
     state->previous_eval_frame = current;
+
+    paal_rt_lock_runtime();
+    state->next_active = (struct PaalRtState *)paal_rt_active_states;
+    paal_rt_active_states = state;
+    paal_rt_unlock_runtime();
+
     _PyInterpreterState_SetEvalFrameFunc(interp, paal_eval_frame);
 
     Py_RETURN_NONE;
@@ -152,9 +285,21 @@ paal_rt_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
         interp,
         state->previous_eval_frame != NULL ? state->previous_eval_frame : _PyEval_EvalFrameDefault);
 
+    paal_rt_lock_runtime();
+    PaalRtState **link = &paal_rt_active_states;
+    while (*link != NULL) {
+        if (*link == state) {
+            *link = (PaalRtState *)(*link)->next_active;
+            break;
+        }
+        link = (PaalRtState **)&(*link)->next_active;
+    }
+    paal_rt_unlock_runtime();
+
     state->installed = 0;
     state->interp = NULL;
     state->previous_eval_frame = NULL;
+    state->next_active = NULL;
 
     Py_RETURN_NONE;
 }
@@ -185,6 +330,63 @@ paal_rt_is_installed(PyObject *module, PyObject *Py_UNUSED(args))
 }
 
 
+static PyObject *
+paal_rt_get_code_state(PyObject *module, PyObject *arg)
+{
+    PaalRtState *state = paal_rt_get_state(module);
+    if (state == NULL) {
+        return NULL;
+    }
+
+    if (!PyCode_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "expected a code object");
+        return NULL;
+    }
+
+    PyCodeObject *code = (PyCodeObject *)arg;
+
+    paal_rt_lock_runtime();
+    PaalCodeState *code_state = paal_rt_find_code_state(state, code);
+    uint64_t counter = code_state != NULL ? code_state->counter : 0;
+    int disabled = code_state != NULL ? code_state->disabled : 0;
+    paal_rt_unlock_runtime();
+
+    return Py_BuildValue(
+        "{s:K,s:O,s:s}",
+        "counter", (unsigned long long)counter,
+        "disabled", disabled ? Py_True : Py_False,
+        "state", disabled ? "DISABLED" : "COUNTING");
+}
+
+
+static PyObject *
+paal_rt_disable_code(PyObject *module, PyObject *arg)
+{
+    PaalRtState *state = paal_rt_get_state(module);
+    if (state == NULL) {
+        return NULL;
+    }
+
+    if (!PyCode_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "expected a code object");
+        return NULL;
+    }
+
+    PyCodeObject *code = (PyCodeObject *)arg;
+
+    paal_rt_lock_runtime();
+    PaalCodeState *code_state = paal_rt_get_or_create_code_state(state, code);
+    if (code_state == NULL) {
+        paal_rt_unlock_runtime();
+        return NULL;
+    }
+    code_state->disabled = 1;
+    paal_rt_unlock_runtime();
+
+    Py_RETURN_NONE;
+}
+
+
 static PyMethodDef paal_rt_methods[] = {
     {
         "get_build_info",
@@ -210,6 +412,18 @@ static PyMethodDef paal_rt_methods[] = {
         METH_NOARGS,
         PyDoc_STR("Return whether the paal eval-frame hook is installed."),
     },
+    {
+        "get_code_state",
+        paal_rt_get_code_state,
+        METH_O,
+        PyDoc_STR("Return paal runtime state for a code object."),
+    },
+    {
+        "disable_code",
+        paal_rt_disable_code,
+        METH_O,
+        PyDoc_STR("Disable paal runtime handling for a code object."),
+    },
     {NULL, NULL, 0, NULL},
 };
 
@@ -225,8 +439,51 @@ paal_rt_exec(PyObject *module)
     state->installed = 0;
     state->interp = NULL;
     state->previous_eval_frame = NULL;
+    state->code_states = NULL;
+    state->code_states_len = 0;
+    state->code_states_cap = 0;
+    state->next_active = NULL;
 
     return 0;
+}
+
+
+static int
+paal_rt_traverse(PyObject *module, visitproc visit, void *arg)
+{
+    PaalRtState *state = PyModule_GetState(module);
+    if (state == NULL) {
+        return 0;
+    }
+
+    for (Py_ssize_t i = 0; i < state->code_states_len; i++) {
+        Py_VISIT(state->code_states[i].code);
+    }
+
+    return 0;
+}
+
+
+static int
+paal_rt_clear(PyObject *module)
+{
+    PaalRtState *state = PyModule_GetState(module);
+    if (state == NULL) {
+        return 0;
+    }
+
+    paal_rt_lock_runtime();
+    paal_rt_release_code_states(state);
+    paal_rt_unlock_runtime();
+
+    return 0;
+}
+
+
+static void
+paal_rt_free(void *module)
+{
+    (void)paal_rt_clear((PyObject *)module);
 }
 
 
@@ -245,11 +502,22 @@ static struct PyModuleDef paal_rt_module = {
     .m_size = sizeof(PaalRtState),
     .m_methods = paal_rt_methods,
     .m_slots = paal_rt_slots,
+    .m_traverse = paal_rt_traverse,
+    .m_clear = paal_rt_clear,
+    .m_free = paal_rt_free,
 };
 
 
 PyMODINIT_FUNC
 PyInit__rt(void)
 {
+    if (paal_rt_lock == NULL) {
+        paal_rt_lock = PyThread_allocate_lock();
+        if (paal_rt_lock == NULL) {
+            PyErr_SetString(PyExc_RuntimeError, "failed to allocate paal runtime lock");
+            return NULL;
+        }
+    }
+
     return PyModuleDef_Init(&paal_rt_module);
 }
