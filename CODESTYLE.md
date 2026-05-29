@@ -441,8 +441,6 @@ def make_it_a_tuple(t: T) -> tuple[T]:
 - In general prefer to write native extensions in C++.
 - Use the C++ standard library liberally, but not 'excessively' lol. Write more 'C-style' code when interfacing with
   CPython.
-- C/C++ extensions should have `// @omlish-cext` as their first line, and will thereafter be automatically built and
-  packaged by existing codebase machinery.
 - C/C++ extensions should be kept to a single, self-contained source file - do not write new header files.
 - C++ source files use the `.cc` extension, and C++ header files use the `.hh` extension.
 - Native extensions *must* use PEP-489 style multi-phase extension initialization (`PyModuleDef_Init`).
