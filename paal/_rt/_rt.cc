@@ -53,7 +53,7 @@ typedef struct PaalRtState {
     Py_ssize_t compile_queue_cap;
     uint64_t threshold;
     PyTypeObject *code_memory_type;
-    struct PaalRtState *next_active;
+    PaalRtState *next_active;
 } PaalRtState;
 
 
@@ -72,21 +72,21 @@ static Py_tss_t paal_rt_thread_disabled_key = {};
 
 
 static int
-paal_rt_is_thread_disabled(void)
+paal_rt_is_thread_disabled()
 {
     return PyThread_tss_get(&paal_rt_thread_disabled_key) != nullptr;
 }
 
 
 static void
-paal_rt_lock_runtime(void)
+paal_rt_lock_runtime()
 {
     PyThread_acquire_lock(paal_rt_lock, WAIT_LOCK);
 }
 
 
 static void
-paal_rt_unlock_runtime(void)
+paal_rt_unlock_runtime()
 {
     PyThread_release_lock(paal_rt_lock);
 }
@@ -278,7 +278,7 @@ paal_rt_code_status_name(PaalCodeStatus status)
 
 
 static PyObject *
-paal_eval_frame(PyThreadState *tstate, struct _PyInterpreterFrame *frame, int throwflag)
+paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
 {
     PaalJitEntry entry = nullptr;
 
@@ -337,7 +337,7 @@ paal_rt_get_state(PyObject *module)
 
 
 static long
-paal_rt_page_size(void)
+paal_rt_page_size()
 {
     long page_size = sysconf(_SC_PAGESIZE);
     if (page_size <= 0) {
@@ -581,7 +581,7 @@ static PyType_Spec paal_code_memory_spec = {
 
 
 static const char *
-paal_rt_platform(void)
+paal_rt_platform()
 {
 #if defined(__APPLE__) && defined(__MACH__)
     return "darwin";
@@ -594,7 +594,7 @@ paal_rt_platform(void)
 
 
 static const char *
-paal_rt_machine(void)
+paal_rt_machine()
 {
 #if defined(__aarch64__) || defined(_M_ARM64)
     return "arm64";
@@ -607,7 +607,7 @@ paal_rt_machine(void)
 
 
 static bool
-paal_rt_supports_execmem(void)
+paal_rt_supports_execmem()
 {
 #if (defined(__APPLE__) && defined(__MACH__) && (defined(__aarch64__) || defined(_M_ARM64))) || \
         (defined(__linux__) && defined(__aarch64__))
@@ -1124,7 +1124,7 @@ paal_rt_call_u64_func(PyObject *module, PyObject *arg)
         return nullptr;
     }
 
-    typedef uint64_t (*paal_u64_func_t)(void);
+    typedef uint64_t (*paal_u64_func_t)();
     paal_u64_func_t func = reinterpret_cast<paal_u64_func_t>(static_cast<uintptr_t>(addr));
     uint64_t result = func();
     return PyLong_FromUnsignedLongLong(static_cast<unsigned long long>(result));
@@ -1132,7 +1132,7 @@ paal_rt_call_u64_func(PyObject *module, PyObject *arg)
 
 
 static uint64_t
-paal_helper_return_42(void)
+paal_helper_return_42()
 {
     return 42;
 }
@@ -1456,7 +1456,7 @@ static PyModuleDef_Slot paal_rt_slots[] = {
 };
 
 
-static struct PyModuleDef paal_rt_module = {
+static PyModuleDef paal_rt_module = {
     .m_base = PyModuleDef_HEAD_INIT,
     .m_name = "paal._rt",
     .m_doc = "Internal native runtime for paal.",
