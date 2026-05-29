@@ -63,6 +63,15 @@ target_compile_options(
         -Wextra
         -Werror
 )
+if(APPLE)
+    target_link_options(
+        paal_rt
+        PRIVATE
+            -bundle
+            -undefined
+            dynamic_lookup
+    )
+endif()
 set_target_properties(
     paal_rt
     PROPERTIES

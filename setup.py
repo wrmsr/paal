@@ -1,4 +1,19 @@
 import setuptools
+import sys
+
+
+##
+
+
+def _extra_link_args() -> list[str]:
+    if sys.platform == 'darwin':
+        return [
+            '-bundle',
+            '-undefined',
+            'dynamic_lookup',
+        ]
+
+    return []
 
 
 ##
@@ -17,6 +32,7 @@ setuptools.setup(
                 '-Wextra',
                 '-Werror',
             ],
+            extra_link_args=_extra_link_args(),
         ),
     ],
     packages=setuptools.find_packages(),
