@@ -11,7 +11,7 @@ def test_arm64_asm_return_42_bytes() -> None:
 
     assert asm.finish() == bytes.fromhex(
         '400580d2'
-        'c0035fd6'
+        'c0035fd6',
     )
 
 
@@ -30,7 +30,7 @@ def test_arm64_asm_mov_imm_u64() -> None:
         '10f18ed2'
         'd0acaaf2'
         '9068c6f2'
-        '5024e2f2'
+        '5024e2f2',
     )
 
 
@@ -43,7 +43,7 @@ def test_arm64_asm_call_prologue_bytes() -> None:
     assert asm.finish() == bytes.fromhex(
         'fd7bbfa9'
         '00023fd6'
-        'fd7bc1a8'
+        'fd7bc1a8',
     )
 
 
@@ -57,7 +57,7 @@ def test_arm64_asm_branch_label_bytes() -> None:
     assert asm.finish() == bytes.fromhex(
         '02000014'
         '200080d2'
-        'c0035fd6'
+        'c0035fd6',
     )
 
 
@@ -71,5 +71,5 @@ def test_arm64_asm_cbz_label_bytes() -> None:
     assert asm.finish() == bytes.fromhex(
         '400000b4'
         '200080d2'
-        'c0035fd6'
+        'c0035fd6',
     )

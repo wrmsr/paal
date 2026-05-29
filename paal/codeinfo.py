@@ -28,7 +28,7 @@ class CodeInfo:
     exceptiontable: bytes
 
     @classmethod
-    def from_raw(cls, raw: ta.Mapping[str, ta.Any]) -> 'CodeInfo':
+    def from_raw(cls, raw: ta.Mapping[str, ta.Any]) -> CodeInfo:
         return cls(
             code=ta.cast(types.CodeType, raw['code']),
             argcount=ta.cast(int, raw['argcount']),

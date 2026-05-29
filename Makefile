@@ -1,7 +1,5 @@
 # This Makefile is used only for project task helpers like 'check' - it isn't relied upon for 'really' building the
 # project.
-##
-
 
 SHELL:=/bin/bash
 
@@ -17,6 +15,21 @@ all:
 
 .PHONY: venv
 venv:
+
+
+##
+
+
+.PHONY: fix
+fix: fix-ruff
+
+RUFF_FIX_CODES:=\
+	COM812 \
+	I001 \
+
+.PHONY: fix-ruff
+fix-ruff: venv
+	${PYTHON} -m ruff check --select "$(shell printf '%s' '$(strip $(RUFF_FIX_CODES))' | tr ' ' ',')" --fix ${SRCS}
 
 
 ##

@@ -192,8 +192,9 @@ ignore = [
     'I001',  # unsorted-imports
 ]
 '**/tests/*' = [
-    'B011',  # assert-false
-    'S101',  # assert
+    'B011',    # assert-false
+    'S101',    # assert
+    'SLF001',  # private-member-access
 ]
 
 [tool.ruff.lint.flake8-pytest-style]
