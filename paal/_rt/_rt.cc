@@ -809,23 +809,35 @@ paal_rt_free(void *module)
 
 
 static PyModuleDef_Slot paal_rt_slots[] = {
-    {Py_mod_exec, (void *)paal_rt_exec},
-    {Py_mod_multiple_interpreters, Py_MOD_MULTIPLE_INTERPRETERS_SUPPORTED},
-    {Py_mod_gil, Py_MOD_GIL_NOT_USED},
-    {0, NULL},
+    {
+        .slot = Py_mod_exec,
+        .value = (void *)paal_rt_exec,
+    },
+    {
+        .slot = Py_mod_multiple_interpreters,
+        .value = Py_MOD_MULTIPLE_INTERPRETERS_SUPPORTED,
+    },
+    {
+        .slot = Py_mod_gil,
+        .value = Py_MOD_GIL_NOT_USED,
+    },
+    {
+        .slot = 0,
+        .value = NULL,
+    },
 };
 
 
 static struct PyModuleDef paal_rt_module = {
-    PyModuleDef_HEAD_INIT,              // m_base
-    "paal._rt._rt",                     // m_name
-    "Internal native runtime for paal.", // m_doc
-    sizeof(PaalRtState),                // m_size
-    paal_rt_methods,                    // m_methods
-    paal_rt_slots,                      // m_slots
-    paal_rt_traverse,                   // m_traverse
-    paal_rt_clear,                      // m_clear
-    paal_rt_free,                       // m_free
+    .m_base = PyModuleDef_HEAD_INIT,
+    .m_name = "paal._rt._rt",
+    .m_doc = "Internal native runtime for paal.",
+    .m_size = sizeof(PaalRtState),
+    .m_methods = paal_rt_methods,
+    .m_slots = paal_rt_slots,
+    .m_traverse = paal_rt_traverse,
+    .m_clear = paal_rt_clear,
+    .m_free = paal_rt_free,
 };
 
 
