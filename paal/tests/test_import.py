@@ -123,6 +123,7 @@ def test_code_memory_calls_return_42_helper() -> None:
         'decref',
         'binary_add',
         'load_fast_newref',
+        'load_const_newref',
     }
     for addr in helpers.values():
         assert addr != 0
@@ -160,6 +161,42 @@ def test_code_memory_cbz_branch() -> None:
     mem.make_executable()
 
     assert paal._rt.call_u64_func(mem.addr) == 0
+
+
+def test_attach_code_constant_return() -> None:
+    info = paal.get_build_info()
+    if info['machine'] != 'arm64':
+        return
+
+    def g():
+        'native'
+        return 13
+
+    helpers = paal._rt.get_helper_addrs()
+
+    asm = Arm64Assembler()
+    asm.stp_pre(asm.X29, asm.X30, 31, -16)
+    asm.mov_imm(asm.X2, 0)
+    asm.mov_imm(asm.X16, helpers['load_const_newref'])
+    asm.blr(asm.X16)
+    asm.ldp_post(asm.X29, asm.X30, 31, 16)
+    asm.ret()
+    code = asm.finish()
+    mem = paal._rt.CodeMemory(len(code))
+
+    mem.write(0, code)
+    mem.make_executable()
+
+    paal._rt.attach_code(g.__code__, mem, 0)
+    assert paal.get_code_state(g)['state'] == 'READY'
+
+    paal.install(threshold=100)
+    try:
+        assert g() == 'native'
+    finally:
+        paal.shutdown()
+
+    assert g() == 13
 
 
 def test_disable_code() -> None:

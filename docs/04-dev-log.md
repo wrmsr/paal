@@ -27,3 +27,21 @@ Checkpoint: milestone 7 has started with the first real helper table entries and
 
 Next target: add the generated-entry attachment path so the eval-frame hook can call native code for a selected code
 object. A constant-return function is still the smallest useful target before compiling `def f(a, b): return a + b`.
+
+Checkpoint: the first attach-code path is working on Linux arm64.
+
+- Runtime code state now has a `READY` status, an entry pointer, a strong `CodeMemory` reference, optional metadata, and
+  a `native_calls` counter for early diagnostics.
+- `paal._rt.attach_code(code, mem, entry_offset, metadata=None)` attaches already-executable memory to a code object.
+  Replacement is intentionally refused for now so executable memory is not swapped out while another thread might be
+  entering it.
+- The eval-frame hook now detects `READY` code and calls a generated entry with the intended three-register shape:
+  `PyThreadState*`, `_PyInterpreterFrame*`, and a placeholder third pointer. The third pointer is currently `NULL`
+  because the simple code-state array can move on growth; a stable per-code allocation or handle will be needed before
+  generated code can safely dereference JIT metadata.
+- Added `load_const_newref` to the helper table and proved a normal Python function can be replaced while the hook is
+  installed: a function whose interpreter result is `13` returns its docstring constant through generated native code,
+  then returns to normal behavior after `paal.shutdown()`.
+
+Next target: make the per-code runtime record stable enough to pass into generated code, then compile a constant-return
+function through the JIT thread instead of manually attaching native bytes in a test.

@@ -21,6 +21,7 @@ typedef enum {
     PAAL_CODE_QUEUED = 1,
     PAAL_CODE_DISABLED = 2,
     PAAL_CODE_FAILED = 3,
+    PAAL_CODE_READY = 4,
 } PaalCodeStatus;
 
 
@@ -29,7 +30,14 @@ typedef struct {
     uint64_t counter;
     PaalCodeStatus status;
     PyObject *failure_reason;
+    void *entry;
+    PyObject *code_mem;
+    PyObject *metadata;
+    uint64_t native_calls;
 } PaalCodeState;
+
+
+typedef PyObject *(*PaalJitEntry)(PyThreadState *, _PyInterpreterFrame *, void *);
 
 
 typedef struct PaalRtState {
@@ -142,6 +150,10 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
     code_state->counter = 0;
     code_state->status = PAAL_CODE_COUNTING;
     code_state->failure_reason = nullptr;
+    code_state->entry = nullptr;
+    code_state->code_mem = nullptr;
+    code_state->metadata = nullptr;
+    code_state->native_calls = 0;
 
     return code_state;
 }
@@ -234,6 +246,8 @@ paal_rt_release_code_states(PaalRtState *state)
     for (Py_ssize_t i = 0; i < state->code_states_len; i++) {
         Py_CLEAR(state->code_states[i].code);
         Py_CLEAR(state->code_states[i].failure_reason);
+        Py_CLEAR(state->code_states[i].code_mem);
+        Py_CLEAR(state->code_states[i].metadata);
     }
 
     PyMem_RawFree(state->code_states);
@@ -255,6 +269,8 @@ paal_rt_code_status_name(PaalCodeStatus status)
             return "DISABLED";
         case PAAL_CODE_FAILED:
             return "FAILED";
+        case PAAL_CODE_READY:
+            return "READY";
     }
 
     return "UNKNOWN";
@@ -264,6 +280,8 @@ paal_rt_code_status_name(PaalCodeStatus status)
 static PyObject *
 paal_eval_frame(PyThreadState *tstate, struct _PyInterpreterFrame *frame, int throwflag)
 {
+    PaalJitEntry entry = nullptr;
+
     if (paal_rt_lock != nullptr && !paal_rt_is_thread_disabled()) {
         paal_rt_lock_runtime();
 
@@ -276,7 +294,13 @@ paal_eval_frame(PyThreadState *tstate, struct _PyInterpreterFrame *frame, int th
                 return nullptr;
             }
 
-            if (code_state->status == PAAL_CODE_COUNTING) {
+            if (code_state->status == PAAL_CODE_READY) {
+                entry = reinterpret_cast<PaalJitEntry>(code_state->entry);
+                if (entry != nullptr) {
+                    code_state->native_calls++;
+                }
+            }
+            else if (code_state->status == PAAL_CODE_COUNTING) {
                 code_state->counter++;
                 if (code_state->counter >= state->threshold) {
                     code_state->status = PAAL_CODE_QUEUED;
@@ -289,6 +313,10 @@ paal_eval_frame(PyThreadState *tstate, struct _PyInterpreterFrame *frame, int th
         }
 
         paal_rt_unlock_runtime();
+    }
+
+    if (entry != nullptr) {
+        return entry(tstate, frame, nullptr);
     }
 
     return _PyEval_EvalFrameDefault(tstate, frame, throwflag);
@@ -762,7 +790,9 @@ paal_rt_get_code_state(PyObject *module, PyObject *arg)
     paal_rt_lock_runtime();
     PaalCodeState *code_state = paal_rt_find_code_state(state, code);
     uint64_t counter = code_state != nullptr ? code_state->counter : 0;
+    uint64_t native_calls = code_state != nullptr ? code_state->native_calls : 0;
     PaalCodeStatus status = code_state != nullptr ? code_state->status : PAAL_CODE_COUNTING;
+    uintptr_t entry_addr = code_state != nullptr ? reinterpret_cast<uintptr_t>(code_state->entry) : 0;
     PyObject *failure_reason = code_state != nullptr && code_state->failure_reason != nullptr
         ? code_state->failure_reason
         : Py_None;
@@ -770,8 +800,10 @@ paal_rt_get_code_state(PyObject *module, PyObject *arg)
     paal_rt_unlock_runtime();
 
     PyObject *result = Py_BuildValue(
-        "{s:K,s:O,s:s,s:O}",
+        "{s:K,s:K,s:K,s:O,s:s,s:O}",
         "counter", static_cast<unsigned long long>(counter),
+        "native_calls", static_cast<unsigned long long>(native_calls),
+        "entry", static_cast<unsigned long long>(entry_addr),
         "disabled", status == PAAL_CODE_DISABLED ? Py_True : Py_False,
         "state", paal_rt_code_status_name(status),
         "failure_reason", failure_reason
@@ -873,6 +905,7 @@ paal_rt_disable_code(PyObject *module, PyObject *arg)
         return nullptr;
     }
     code_state->status = PAAL_CODE_DISABLED;
+    code_state->entry = nullptr;
     paal_rt_unlock_runtime();
 
     Py_RETURN_NONE;
@@ -977,6 +1010,69 @@ paal_rt_mark_failed(PyObject *module, PyObject *args)
     Py_INCREF(reason);
     Py_XSETREF(code_state->failure_reason, reason);
     code_state->status = PAAL_CODE_FAILED;
+    code_state->entry = nullptr;
+    paal_rt_unlock_runtime();
+
+    Py_RETURN_NONE;
+}
+
+
+static PyObject *
+paal_rt_attach_code(PyObject *module, PyObject *args)
+{
+    PaalRtState *state = paal_rt_get_state(module);
+    if (state == nullptr) {
+        return nullptr;
+    }
+
+    PyObject *code_obj;
+    PyObject *mem_obj;
+    unsigned long long entry_offset = 0;
+    PyObject *metadata = Py_None;
+    if (!PyArg_ParseTuple(args, "OOK|O:attach_code", &code_obj, &mem_obj, &entry_offset, &metadata)) {
+        return nullptr;
+    }
+    if (!PyCode_Check(code_obj)) {
+        PyErr_SetString(PyExc_TypeError, "expected a code object");
+        return nullptr;
+    }
+    if (!PyObject_TypeCheck(mem_obj, state->code_memory_type)) {
+        PyErr_SetString(PyExc_TypeError, "expected a CodeMemory object");
+        return nullptr;
+    }
+
+    PaalCodeMemory *mem = reinterpret_cast<PaalCodeMemory *>(mem_obj);
+    if (!mem->executable) {
+        PyErr_SetString(PyExc_RuntimeError, "CodeMemory must be executable before attach");
+        return nullptr;
+    }
+    if (entry_offset >= mem->size) {
+        PyErr_SetString(PyExc_ValueError, "entry offset exceeds CodeMemory bounds");
+        return nullptr;
+    }
+
+    PyCodeObject *code = reinterpret_cast<PyCodeObject *>(code_obj);
+    void *entry = static_cast<char *>(mem->addr) + static_cast<size_t>(entry_offset);
+
+    paal_rt_lock_runtime();
+    PaalCodeState *code_state = paal_rt_get_or_create_code_state(state, code);
+    if (code_state == nullptr) {
+        paal_rt_unlock_runtime();
+        return nullptr;
+    }
+    if (code_state->code_mem != nullptr) {
+        paal_rt_unlock_runtime();
+        PyErr_SetString(PyExc_RuntimeError, "code object already has attached native code");
+        return nullptr;
+    }
+
+    Py_INCREF(mem_obj);
+    Py_INCREF(metadata);
+    code_state->code_mem = mem_obj;
+    code_state->metadata = metadata;
+    Py_CLEAR(code_state->failure_reason);
+    code_state->entry = entry;
+    code_state->status = PAAL_CODE_READY;
     paal_rt_unlock_runtime();
 
     Py_RETURN_NONE;
@@ -1086,6 +1182,22 @@ paal_helper_load_fast_newref(PyThreadState *tstate, _PyInterpreterFrame *frame, 
 }
 
 
+static PyObject *
+paal_helper_load_const_newref(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t index)
+{
+    (void)tstate;
+
+    PyCodeObject *code = _PyFrame_GetCode(frame);
+    if (index >= static_cast<uint32_t>(PyTuple_GET_SIZE(code->co_consts))) {
+        PyErr_SetString(PyExc_IndexError, "const index is out of range");
+        return nullptr;
+    }
+
+    PyObject *obj = PyTuple_GET_ITEM(code->co_consts, index);
+    return Py_NewRef(obj);
+}
+
+
 static int
 paal_rt_set_helper_addr(PyObject *dict, const char *name, uintptr_t addr)
 {
@@ -1121,6 +1233,11 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
             dict,
             "load_fast_newref",
             reinterpret_cast<uintptr_t>(paal_helper_load_fast_newref)
+        ) < 0 ||
+        paal_rt_set_helper_addr(
+            dict,
+            "load_const_newref",
+            reinterpret_cast<uintptr_t>(paal_helper_load_const_newref)
         ) < 0
     ) {
         Py_DECREF(dict);
@@ -1191,6 +1308,12 @@ static PyMethodDef paal_rt_methods[] = {
         paal_rt_mark_failed,
         METH_VARARGS,
         PyDoc_STR("Mark a code object as failed."),
+    },
+    {
+        "attach_code",
+        paal_rt_attach_code,
+        METH_VARARGS,
+        PyDoc_STR("Attach executable native code to a code object."),
     },
     {
         "set_thread_disabled",
@@ -1270,6 +1393,8 @@ paal_rt_traverse(PyObject *module, visitproc visit, void *arg)
     for (Py_ssize_t i = 0; i < state->code_states_len; i++) {
         Py_VISIT(state->code_states[i].code);
         Py_VISIT(state->code_states[i].failure_reason);
+        Py_VISIT(state->code_states[i].code_mem);
+        Py_VISIT(state->code_states[i].metadata);
     }
 
     for (Py_ssize_t i = 0; i < state->compile_queue_len; i++) {

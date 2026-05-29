@@ -55,6 +55,9 @@ def take_compile_request(timeout: float | None = None) -> types.CodeType | None:
 def mark_failed(code: types.CodeType, reason: ta.Any = None) -> None: ...
 
 
+def attach_code(code: types.CodeType, mem: CodeMemory, entry_offset: int, metadata: ta.Any = None) -> None: ...
+
+
 def set_thread_disabled(disabled: bool) -> None: ...
 
 
