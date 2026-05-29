@@ -8,6 +8,8 @@ This package absolutely does *not* intend to replace all cases of raising except
 where an `assert` statement would have lazily been used to enforce correctness, or when an inline helper expr is more
 convenient than an if statement.
 
+Also, *do not use this in test code* - use `assert` statements there!
+
 Check functions may be given additional args to override the default args passed to exception instantiation. As a
 special case, if exactly one such arg is passed and it is a non-`type` callable, it is called and its result is used as
 the actual args given to the exception - if that result is a `tuple` it will be passed as varargs, otherwise it will be
