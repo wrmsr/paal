@@ -1,0 +1,73 @@
+cmake_minimum_required(VERSION 3.20)
+
+project(paal LANGUAGES C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+
+set(PAAL_DEFAULT_PYTHON_EXECUTABLE "")
+if(EXISTS "${CMAKE_SOURCE_DIR}/.venv/bin/python")
+    set(PAAL_DEFAULT_PYTHON_EXECUTABLE "${CMAKE_SOURCE_DIR}/.venv/bin/python")
+endif()
+
+set(
+    PAAL_PYTHON_EXECUTABLE
+    "${PAAL_DEFAULT_PYTHON_EXECUTABLE}"
+    CACHE FILEPATH
+    "Python interpreter used only for CLion/CMake development metadata."
+)
+
+if(NOT PAAL_PYTHON_EXECUTABLE)
+    find_program(
+        PAAL_PYTHON_EXECUTABLE
+        NAMES python3.14t python3.14 python3
+        REQUIRED
+    )
+endif()
+
+execute_process(
+    COMMAND
+        "${PAAL_PYTHON_EXECUTABLE}" -c
+        "import json, sysconfig; print(json.dumps({'include': sysconfig.get_paths()['include'], 'platinclude': sysconfig.get_paths()['platinclude'], 'ext_suffix': sysconfig.get_config_var('EXT_SUFFIX') or '.so'}))"
+    RESULT_VARIABLE PAAL_PYTHON_CONFIG_RESULT
+    OUTPUT_VARIABLE PAAL_PYTHON_CONFIG_JSON
+    ERROR_VARIABLE PAAL_PYTHON_CONFIG_ERROR
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+)
+
+if(NOT PAAL_PYTHON_CONFIG_RESULT EQUAL 0)
+    message(FATAL_ERROR "Failed to query ${PAAL_PYTHON_EXECUTABLE}: ${PAAL_PYTHON_CONFIG_ERROR}")
+endif()
+
+string(JSON PAAL_PYTHON_INCLUDE GET "${PAAL_PYTHON_CONFIG_JSON}" include)
+string(JSON PAAL_PYTHON_PLATINCLUDE GET "${PAAL_PYTHON_CONFIG_JSON}" platinclude)
+string(JSON PAAL_PYTHON_EXT_SUFFIX GET "${PAAL_PYTHON_CONFIG_JSON}" ext_suffix)
+
+message(STATUS "paal Python executable: ${PAAL_PYTHON_EXECUTABLE}")
+message(STATUS "paal Python include: ${PAAL_PYTHON_INCLUDE}")
+message(STATUS "paal Python platinclude: ${PAAL_PYTHON_PLATINCLUDE}")
+message(STATUS "paal extension suffix: ${PAAL_PYTHON_EXT_SUFFIX}")
+
+add_library(paal_rt MODULE paal/_rt/_rt.c)
+target_include_directories(
+    paal_rt
+    PRIVATE
+        "${PAAL_PYTHON_INCLUDE}"
+        "${PAAL_PYTHON_PLATINCLUDE}"
+)
+target_compile_options(
+    paal_rt
+    PRIVATE
+        -Wall
+        -Wextra
+        -Werror
+)
+set_target_properties(
+    paal_rt
+    PROPERTIES
+        PREFIX ""
+        OUTPUT_NAME "_rt"
+        SUFFIX "${PAAL_PYTHON_EXT_SUFFIX}"
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/paal/_rt"
+)
