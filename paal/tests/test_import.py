@@ -117,7 +117,15 @@ def test_code_memory_calls_return_42_helper() -> None:
         return
 
     helpers = paal._rt.get_helper_addrs()
-    assert helpers['return_42'] != 0
+    assert set(helpers) >= {
+        'return_42',
+        'incref',
+        'decref',
+        'binary_add',
+        'load_fast_newref',
+    }
+    for addr in helpers.values():
+        assert addr != 0
 
     asm = Arm64Assembler()
     asm.stp_pre(asm.X29, asm.X30, 31, -16)
@@ -132,6 +140,26 @@ def test_code_memory_calls_return_42_helper() -> None:
     mem.make_executable()
 
     assert paal._rt.call_u64_func(mem.addr) == 42
+
+
+def test_code_memory_cbz_branch() -> None:
+    info = paal.get_build_info()
+    if info['machine'] != 'arm64':
+        return
+
+    asm = Arm64Assembler()
+    asm.mov_imm(asm.X0, 0)
+    asm.cbz(asm.X0, 'done')
+    asm.mov_imm(asm.X0, 13)
+    asm.label('done')
+    asm.ret()
+    code = asm.finish()
+    mem = paal._rt.CodeMemory(len(code))
+
+    mem.write(0, code)
+    mem.make_executable()
+
+    assert paal._rt.call_u64_func(mem.addr) == 0
 
 
 def test_disable_code() -> None:

@@ -35,6 +35,17 @@ def _scaled_signed_imm7(imm: int, *, scale: int) -> int:
     return scaled & 0x7f
 
 
+def _signed_branch_imm(offset: int, *, bits: int) -> int:
+    check.arg(offset % 4 == 0, lambda: f'branch offset {offset} is not 4-byte aligned')
+
+    imm = offset // 4
+    lo = -(1 << (bits - 1))
+    hi = (1 << (bits - 1)) - 1
+    check.arg(lo <= imm <= hi, lambda: f'expected signed {bits}-bit branch immediate, got {imm}')
+
+    return imm & ((1 << bits) - 1)
+
+
 ##
 
 
@@ -43,11 +54,21 @@ class Arm64Assembler(Consts):
         super().__init__()
 
         self._buf = bytearray()
+        self._labels: dict[str, int] = {}
+        self._patches: list[tuple[int, str, str, int]] = []
 
     def emit_word(self, word: int) -> None:
         check.arg(0 <= word <= 0xffffffff, lambda: f'expected unsigned 32-bit instruction word, got {word}')
 
         self._buf.extend(word.to_bytes(4, 'little'))
+
+    def _patch_word(self, offset: int, word: int) -> None:
+        check.arg(0 <= word <= 0xffffffff, lambda: f'expected unsigned 32-bit instruction word, got {word}')
+        self._buf[offset:offset + 4] = word.to_bytes(4, 'little')
+
+    def label(self, name: str) -> None:
+        check.arg(name not in self._labels, lambda: f'duplicate arm64 label: {name}')
+        self._labels[name] = len(self._buf)
 
     def movz(self, rd: Reg | int, imm16: int, *, shift: int = 0) -> None:
         rd_i = _reg_index(rd)
@@ -97,9 +118,34 @@ class Arm64Assembler(Consts):
         rn_i = _reg_index(rn)
         self.emit_word(0xd63f0000 | (rn_i << 5))
 
+    def b(self, label: str) -> None:
+        offset = len(self._buf)
+        self.emit_word(0)
+        self._patches.append((offset, 'b', label, 0))
+
+    def cbz(self, rt: Reg | int, label: str) -> None:
+        rt_i = _reg_index(rt)
+        offset = len(self._buf)
+        self.emit_word(0)
+        self._patches.append((offset, 'cbz', label, rt_i))
+
     def ret(self, rn: Reg | int = 30) -> None:
         rn_i = _reg_index(rn)
         self.emit_word(0xd65f0000 | (rn_i << 5))
 
     def finish(self) -> bytes:
+        for offset, kind, label, reg in self._patches:
+            check.arg(label in self._labels, lambda: f'undefined arm64 label: {label}')
+            target = self._labels[label]
+            branch_offset = target - offset
+
+            if kind == 'b':
+                imm26 = _signed_branch_imm(branch_offset, bits=26)
+                self._patch_word(offset, 0x14000000 | imm26)
+            elif kind == 'cbz':
+                imm19 = _signed_branch_imm(branch_offset, bits=19)
+                self._patch_word(offset, 0xb4000000 | (imm19 << 5) | reg)
+            else:
+                raise RuntimeError(f'unknown arm64 patch kind: {kind}')
+
         return bytes(self._buf)

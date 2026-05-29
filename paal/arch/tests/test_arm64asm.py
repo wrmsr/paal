@@ -45,3 +45,31 @@ def test_arm64_asm_call_prologue_bytes() -> None:
         '00023fd6'
         'fd7bc1a8'
     )
+
+
+def test_arm64_asm_branch_label_bytes() -> None:
+    asm = Arm64Assembler()
+    asm.b('done')
+    asm.mov_imm(asm.X0, 1)
+    asm.label('done')
+    asm.ret()
+
+    assert asm.finish() == bytes.fromhex(
+        '02000014'
+        '200080d2'
+        'c0035fd6'
+    )
+
+
+def test_arm64_asm_cbz_label_bytes() -> None:
+    asm = Arm64Assembler()
+    asm.cbz(asm.X0, 'done')
+    asm.mov_imm(asm.X0, 1)
+    asm.label('done')
+    asm.ret()
+
+    assert asm.finish() == bytes.fromhex(
+        '400000b4'
+        '200080d2'
+        'c0035fd6'
+    )
