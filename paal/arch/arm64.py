@@ -14,7 +14,7 @@ class Reg:
 
 
 def reg(index: int) -> Reg:
-    check.arg(0 <= index <= 30, lambda: ValueError(f'invalid arm64 register index: {index}'))
+    check.arg(0 <= index <= 30, lambda: f'invalid arm64 register index: {index}')
 
     return Reg(index, f'x{index}')
 
