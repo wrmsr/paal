@@ -26,6 +26,7 @@ fix: fix-ruff
 RUFF_FIX_CODES:=\
 	COM812 \
 	I001 \
+	UP037 \
 
 .PHONY: fix-ruff
 fix-ruff: venv
