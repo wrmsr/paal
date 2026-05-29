@@ -55,3 +55,10 @@ Checkpoint: milestone 3 is working on Linux arm64.
 
 Next target: milestone 4, `CodeInfo` snapshots. The C runtime should expose stable code-object metadata to Python so the
 future compiler can decide what it supports without hard-coding raw CPython struct offsets in Python.
+
+Checkpoint: native runtime switched from C11 to C++20.
+
+- The extension source is now `paal/_rt/_rt.cc`.
+- The build remains intentionally C-style. No STL, no RAII, and CPython interactions still use plain C API patterns.
+- `setup.py` and the CLion-only CMake project both compile the native runtime as C++20.
+- This was done before milestone 4 so future CPython-runtime work starts from the intended native language target.

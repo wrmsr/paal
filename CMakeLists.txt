@@ -1,10 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(paal LANGUAGES C)
+project(paal LANGUAGES CXX)
 
-set(CMAKE_C_STANDARD 11)
-set(CMAKE_C_STANDARD_REQUIRED ON)
-set(CMAKE_C_EXTENSIONS OFF)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
 set(PAAL_DEFAULT_PYTHON_EXECUTABLE "")
 if(EXISTS "${CMAKE_SOURCE_DIR}/.venv/bin/python")
@@ -49,7 +49,7 @@ message(STATUS "paal Python include: ${PAAL_PYTHON_INCLUDE}")
 message(STATUS "paal Python platinclude: ${PAAL_PYTHON_PLATINCLUDE}")
 message(STATUS "paal extension suffix: ${PAAL_PYTHON_EXT_SUFFIX}")
 
-add_library(paal_rt MODULE paal/_rt/_rt.c)
+add_library(paal_rt MODULE paal/_rt/_rt.cc)
 target_include_directories(
     paal_rt
     PRIVATE

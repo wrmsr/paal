@@ -24,10 +24,10 @@ setuptools.setup(
         setuptools.Extension(
             'paal._rt._rt',
             sources=[
-                'paal/_rt/_rt.c',
+                'paal/_rt/_rt.cc',
             ],
             extra_compile_args=[
-                '-std=c11',
+                '-std=c++20',
                 '-Wall',
                 '-Wextra',
                 '-Werror',

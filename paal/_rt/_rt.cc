@@ -41,7 +41,7 @@ typedef struct PaalRtState {
 
 static PyThread_type_lock paal_rt_lock = NULL;
 static PaalRtState *paal_rt_active_states = NULL;
-static Py_tss_t paal_rt_thread_disabled_key = Py_tss_NEEDS_INIT;
+static Py_tss_t paal_rt_thread_disabled_key = {};
 
 
 static int
@@ -104,7 +104,7 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
 
     if (state->code_states_len == state->code_states_cap) {
         Py_ssize_t new_cap = state->code_states_cap == 0 ? 16 : state->code_states_cap * 2;
-        PaalCodeState *new_code_states = PyMem_RawRealloc(
+        PaalCodeState *new_code_states = (PaalCodeState *)PyMem_RawRealloc(
             state->code_states,
             (size_t)new_cap * sizeof(*new_code_states));
         if (new_code_states == NULL) {
@@ -132,7 +132,8 @@ paal_rt_enqueue_code_locked(PaalRtState *state, PyCodeObject *code)
 {
     if (state->compile_queue_len == state->compile_queue_cap) {
         Py_ssize_t new_cap = state->compile_queue_cap == 0 ? 16 : state->compile_queue_cap * 2;
-        PyCodeObject **new_compile_queue = PyMem_RawMalloc((size_t)new_cap * sizeof(*new_compile_queue));
+        PyCodeObject **new_compile_queue = (PyCodeObject **)PyMem_RawMalloc(
+            (size_t)new_cap * sizeof(*new_compile_queue));
         if (new_compile_queue == NULL) {
             PyErr_NoMemory();
             return -1;
@@ -276,7 +277,7 @@ paal_eval_frame(PyThreadState *tstate, struct _PyInterpreterFrame *frame, int th
 static PaalRtState *
 paal_rt_get_state(PyObject *module)
 {
-    PaalRtState *state = PyModule_GetState(module);
+    PaalRtState *state = (PaalRtState *)PyModule_GetState(module);
     if (state == NULL) {
         PyErr_SetString(PyExc_RuntimeError, "paal._rt module state is unavailable");
         return NULL;
@@ -357,7 +358,7 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
         return NULL;
     }
 
-    static char *kwlist[] = {"threshold", NULL};
+    static char *kwlist[] = {(char *)"threshold", NULL};
     unsigned long long threshold = 10;
     if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|K:install", kwlist, &threshold)) {
         return NULL;
@@ -584,7 +585,7 @@ paal_rt_take_compile_request(PyObject *module, PyObject *args, PyObject *kwargs)
         return NULL;
     }
 
-    static char *kwlist[] = {"timeout", NULL};
+    static char *kwlist[] = {(char *)"timeout", NULL};
     PyObject *timeout = Py_None;
     if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|O:take_compile_request", kwlist, &timeout)) {
         return NULL;
@@ -761,7 +762,7 @@ paal_rt_exec(PyObject *module)
 static int
 paal_rt_traverse(PyObject *module, visitproc visit, void *arg)
 {
-    PaalRtState *state = PyModule_GetState(module);
+    PaalRtState *state = (PaalRtState *)PyModule_GetState(module);
     if (state == NULL) {
         return 0;
     }
@@ -786,7 +787,7 @@ paal_rt_traverse(PyObject *module, visitproc visit, void *arg)
 static int
 paal_rt_clear(PyObject *module)
 {
-    PaalRtState *state = PyModule_GetState(module);
+    PaalRtState *state = (PaalRtState *)PyModule_GetState(module);
     if (state == NULL) {
         return 0;
     }
@@ -808,7 +809,7 @@ paal_rt_free(void *module)
 
 
 static PyModuleDef_Slot paal_rt_slots[] = {
-    {Py_mod_exec, paal_rt_exec},
+    {Py_mod_exec, (void *)paal_rt_exec},
     {Py_mod_multiple_interpreters, Py_MOD_MULTIPLE_INTERPRETERS_SUPPORTED},
     {Py_mod_gil, Py_MOD_GIL_NOT_USED},
     {0, NULL},
@@ -816,15 +817,15 @@ static PyModuleDef_Slot paal_rt_slots[] = {
 
 
 static struct PyModuleDef paal_rt_module = {
-    PyModuleDef_HEAD_INIT,
-    .m_name = "paal._rt._rt",
-    .m_doc = "Internal native runtime for paal.",
-    .m_size = sizeof(PaalRtState),
-    .m_methods = paal_rt_methods,
-    .m_slots = paal_rt_slots,
-    .m_traverse = paal_rt_traverse,
-    .m_clear = paal_rt_clear,
-    .m_free = paal_rt_free,
+    PyModuleDef_HEAD_INIT,              // m_base
+    "paal._rt._rt",                     // m_name
+    "Internal native runtime for paal.", // m_doc
+    sizeof(PaalRtState),                // m_size
+    paal_rt_methods,                    // m_methods
+    paal_rt_slots,                      // m_slots
+    paal_rt_traverse,                   // m_traverse
+    paal_rt_clear,                      // m_clear
+    paal_rt_free,                       // m_free
 };
 
 
