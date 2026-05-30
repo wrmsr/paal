@@ -4,6 +4,7 @@ import typing as ta
 
 from . import _rt
 from .bytecode import BytecodePlanner
+from .bytecode import PlanFailure
 from .bytecode import StrictBytecodePlanner
 from .bytecode import instructions
 from .codeinfo import CodeInfo
@@ -59,10 +60,10 @@ class CodeCompiler:
         ci = CodeInfo.from_raw(_rt.get_code_info(code))
 
         plan = self._planner.plan(ci)
-        if plan is None:
+        if isinstance(plan, PlanFailure):
             return CompileFailure(
-                reason='unsupported_bytecode_shape',
-                detail='bytecode did not match any supported strict plan',
+                reason=plan.reason,
+                detail=plan.detail,
                 instructions=_format_instructions(code),
             )
 

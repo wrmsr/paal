@@ -22,7 +22,14 @@ class AddPlan:
     rhs_index: int
 
 
+@dc.dataclass(frozen=True)
+class PlanFailure:
+    reason: str
+    detail: str
+
+
 CompilePlan: ta.TypeAlias = ConstReturnPlan | AddPlan
+PlanResult: ta.TypeAlias = CompilePlan | PlanFailure
 
 
 ##
@@ -87,7 +94,19 @@ def match_add(instrs: ta.Sequence[dis.Instruction]) -> AddPlan | None:
 
 
 def match_plan(code: types.CodeType) -> CompilePlan | None:
-    instrs = instructions(code)
+    result = plan_instructions(instructions(code))
+    if isinstance(result, PlanFailure):
+        return None
+
+    return result
+
+
+def plan_instructions(instrs: ta.Sequence[dis.Instruction]) -> PlanResult:
+    if not instrs:
+        return PlanFailure(
+            'unsupported_empty_bytecode',
+            'bytecode has no non-RESUME instructions',
+        )
 
     const_return = match_const_return(instrs)
     if const_return is not None:
@@ -97,7 +116,23 @@ def match_plan(code: types.CodeType) -> CompilePlan | None:
     if add is not None:
         return add
 
-    return None
+    if any(instr.opname == 'BINARY_OP' for instr in instrs):
+        op = next(instr for instr in instrs if instr.opname == 'BINARY_OP')
+        if op.argrepr != '+':
+            return PlanFailure(
+                'unsupported_binary_op',
+                f'unsupported BINARY_OP {op.argrepr!r}',
+            )
+
+        return PlanFailure(
+            'unsupported_loads',
+            'binary add did not use supported local-load shape',
+        )
+
+    return PlanFailure(
+        'unsupported_bytecode_shape',
+        'bytecode did not match any supported strict plan',
+    )
 
 
 ##
@@ -105,7 +140,7 @@ def match_plan(code: types.CodeType) -> CompilePlan | None:
 
 class BytecodePlanner(Abstract):
     @abc.abstractmethod
-    def plan(self, ci: CodeInfo) -> CompilePlan | None:
+    def plan(self, ci: CodeInfo) -> PlanResult:
         raise NotImplementedError
 
 
@@ -113,5 +148,5 @@ class StrictBytecodePlanner(BytecodePlanner):
     def __init__(self) -> None:
         super().__init__()
 
-    def plan(self, ci: CodeInfo) -> CompilePlan | None:
-        return match_plan(ci.code)
+    def plan(self, ci: CodeInfo) -> PlanResult:
+        return plan_instructions(instructions(ci.code))

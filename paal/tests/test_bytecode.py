@@ -2,8 +2,10 @@ import dis
 
 from ..bytecode import AddPlan
 from ..bytecode import ConstReturnPlan
+from ..bytecode import PlanFailure
 from ..bytecode import match_add
 from ..bytecode import match_plan
+from ..bytecode import plan_instructions
 
 
 ##
@@ -59,12 +61,18 @@ def test_match_add_explicit_load_fast_borrow() -> None:
 
 
 def test_reject_add_reversed_loads() -> None:
-    assert match_add([
+    instrs = [
         _instr('LOAD_FAST_BORROW', 1, 'b', 'b'),
         _instr('LOAD_FAST_BORROW', 0, 'a', 'a'),
         _instr('BINARY_OP', 0, 0, '+'),
         _instr('RETURN_VALUE'),
-    ]) is None
+    ]
+
+    assert match_add(instrs) is None
+    assert plan_instructions(instrs) == PlanFailure(
+        'unsupported_loads',
+        'binary add did not use supported local-load shape',
+    )
 
 
 def test_reject_identity() -> None:
@@ -79,3 +87,15 @@ def test_reject_subtract() -> None:
         return a - b
 
     assert match_plan(f.__code__) is None
+
+
+def test_reject_subtract_reason() -> None:
+    assert plan_instructions([
+        _instr('LOAD_FAST_BORROW', 0, 'a', 'a'),
+        _instr('LOAD_FAST_BORROW', 1, 'b', 'b'),
+        _instr('BINARY_OP', 10, 10, '-'),
+        _instr('RETURN_VALUE'),
+    ]) == PlanFailure(
+        'unsupported_binary_op',
+        "unsupported BINARY_OP '-'",
+    )

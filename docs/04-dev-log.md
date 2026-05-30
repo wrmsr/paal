@@ -136,3 +136,16 @@ Checkpoint: unsupported compile diagnostics are now Python-owned and structured.
 
 Next target: use these diagnostics to make matcher broadening and rejection reasons more precise, starting with
 distinguishing unsupported binary operations from unsupported load/shape cases.
+
+Checkpoint: planner diagnostics now distinguish common unsupported cases.
+
+- Added `PlanFailure` in the bytecode planner layer. `StrictBytecodePlanner.plan()` now returns either a compile plan or
+  a planner-owned failure reason.
+- `CodeCompiler` converts planner failures into Python-only `CompileFailure` diagnostics while `_rt` still receives just
+  the simple reason string for the `FAILED` state.
+- Rejections now distinguish empty/non-matching shapes, unsupported binary operations, and binary-add shapes with
+  unsupported local loads.
+- Tests cover unsupported subtraction as `unsupported_binary_op` and reversed add loads as `unsupported_loads`.
+
+Next target: add public/debug access to compiled metadata or generated-byte summaries before broadening more bytecode, so
+the Python side can explain what was compiled as well as why something failed.
