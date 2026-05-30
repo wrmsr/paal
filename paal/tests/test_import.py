@@ -288,6 +288,7 @@ def test_hot_code_reaches_jit_thread() -> None:
         assert failure.reason == 'unsupported_bytecode_shape'
         assert failure.detail == 'bytecode did not match any supported strict plan'
         assert any(instr.startswith('LOAD_FAST') for instr in failure.instructions)
+        assert paal.get_compiled_metadata(f) is None
     finally:
         paal.shutdown()
 
@@ -313,6 +314,12 @@ def test_jit_thread_compiles_add() -> None:
         assert state['state'] == 'READY'
         assert state['entry'] != 0
         assert paal.is_compiled(f)
+        assert paal.get_compiled_metadata(f) == {
+            'kind': 'add',
+            'lhs_index': 0,
+            'rhs_index': 1,
+            'qualname': f.__qualname__,
+        }
 
         before = state['native_calls']
         assert f(1, 2) == 3
@@ -347,6 +354,12 @@ def test_jit_thread_compiled_add_exception() -> None:
 
         assert state['state'] == 'READY'
         assert paal.is_compiled(f)
+        assert paal.get_compiled_metadata(f) == {
+            'kind': 'add',
+            'lhs_index': 0,
+            'rhs_index': 1,
+            'qualname': f.__qualname__,
+        }
 
         try:
             f(Bad(), Bad())
@@ -379,6 +392,11 @@ def test_jit_thread_compiles_const_return() -> None:
         assert state['state'] == 'READY'
         assert state['entry'] != 0
         assert paal.is_compiled(g)
+        assert paal.get_compiled_metadata(g) == {
+            'kind': 'const_return',
+            'const_index': 0,
+            'const': 'native',
+        }
 
         before = state['native_calls']
         assert g() == 'native'

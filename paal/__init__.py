@@ -3,6 +3,7 @@ from .api import (
     enqueue_compile_request,
     get_build_info,
     get_compile_failure,
+    get_compiled_metadata,
     get_code_info,
     get_code_state,
     install,

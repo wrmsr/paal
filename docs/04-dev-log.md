@@ -149,3 +149,14 @@ Checkpoint: planner diagnostics now distinguish common unsupported cases.
 
 Next target: add public/debug access to compiled metadata or generated-byte summaries before broadening more bytecode, so
 the Python side can explain what was compiled as well as why something failed.
+
+Checkpoint: successful compile metadata is now available from Python.
+
+- `JitRuntime` now keeps a Python-side compiled-metadata map keyed by code object, parallel to the compile-failure map.
+- `paal.get_compiled_metadata(obj)` exposes the successful metadata without expanding `_rt` state.
+- Failed compiles clear any previous Python-side compiled metadata, while successful compiles clear previous failure
+  diagnostics.
+- Tests cover metadata for constant-return and add compilations and verify unsupported code has no compiled metadata.
+
+Next target: decide whether to add generated-byte summaries/disassembly-style debug output or continue broadening the
+supported bytecode surface toward nearby return/add variants.

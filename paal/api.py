@@ -5,6 +5,7 @@ from . import _rt
 from .codeinfo import CodeInfo
 from .compiler import CompileFailure
 from .runtime import get_runtime_compile_failure
+from .runtime import get_runtime_compiled_metadata
 from .runtime import shutdown_runtime
 from .runtime import start_runtime
 
@@ -54,6 +55,10 @@ def get_code_state(obj: ta.Any) -> dict[str, ta.Any]:
 
 def get_compile_failure(obj: ta.Any) -> CompileFailure | None:
     return get_runtime_compile_failure(_as_code(obj))
+
+
+def get_compiled_metadata(obj: ta.Any) -> ta.Mapping[str, ta.Any] | None:
+    return get_runtime_compiled_metadata(_as_code(obj))
 
 
 def is_compiled(obj: ta.Any) -> bool:
