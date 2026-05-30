@@ -1,7 +1,11 @@
+import abc
 import dataclasses as dc
 import dis
 import types
 import typing as ta
+
+from ._utils.abstract import Abstract
+from .codeinfo import CodeInfo
 
 
 ##
@@ -72,3 +76,20 @@ def match_plan(code: types.CodeType) -> CompilePlan | None:
         return add
 
     return None
+
+
+##
+
+
+class BytecodePlanner(Abstract):
+    @abc.abstractmethod
+    def plan(self, ci: CodeInfo) -> CompilePlan | None:
+        raise NotImplementedError
+
+
+class StrictBytecodePlanner(BytecodePlanner):
+    def __init__(self) -> None:
+        super().__init__()
+
+    def plan(self, ci: CodeInfo) -> CompilePlan | None:
+        return match_plan(ci.code)

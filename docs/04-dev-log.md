@@ -98,3 +98,18 @@ Checkpoint: compiler logic has been split out of runtime orchestration.
 
 Next target: broaden bytecode matching carefully around the add target, especially CPython 3.14 fused and non-fused
 load variants, while keeping every accepted shape covered by tests before adding more user-visible API.
+
+Checkpoint: compiler services and the first target abstraction are in place.
+
+- `BytecodePlanner` and `CodeLowerer` are now abstract service interfaces using the local `Abstract` mixin and
+  `@abc.abstractmethod` methods.
+- `StrictBytecodePlanner`, `CodeCompiler`, and `JitRuntime` now follow the dependency-constructor style: dependencies
+  are keyword-only and default-constructed by the owning object when omitted.
+- `CompiledCode` is now a frozen dataclass instead of a tuple alias.
+- Native target selection is represented by a small `Target` dataclass. `make_native_lowerer()` still selects only
+  arm64 today, but the compiler no longer directly hard-codes the arm64 lowering function.
+- Arm64 code emission moved to `paal.arch.arm64lowering.Arm64CodeLowerer`; `paal.lowering` now owns only the
+  target-independent lowering interface and default lowerer selection.
+
+Next target: broaden add matching around nearby CPython 3.14 bytecode variants, keeping the planner tests strict and
+the arm64 lowerer behind the target boundary.

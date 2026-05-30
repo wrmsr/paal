@@ -1,20 +1,34 @@
 import types
 
 from . import _rt
-from .bytecode import match_plan
+from .bytecode import BytecodePlanner
+from .bytecode import StrictBytecodePlanner
 from .codeinfo import CodeInfo
+from .lowering import CodeLowerer
 from .lowering import CompiledCode
-from .lowering import compile_arm64
+from .lowering import make_native_lowerer
 
 
 ##
 
 
-def compile_code(code: types.CodeType) -> CompiledCode | None:
-    ci = CodeInfo.from_raw(_rt.get_code_info(code))
+class CodeCompiler:
+    def __init__(
+            self,
+            *,
+            planner: BytecodePlanner | None = None,
+            lowerer: CodeLowerer | None = None,
+    ) -> None:
+        super().__init__()
 
-    plan = match_plan(code)
-    if plan is None:
-        return None
+        self._planner = planner if planner is not None else StrictBytecodePlanner()
+        self._lowerer = lowerer if lowerer is not None else make_native_lowerer()
 
-    return compile_arm64(ci, plan)
+    def compile(self, code: types.CodeType) -> CompiledCode | None:
+        ci = CodeInfo.from_raw(_rt.get_code_info(code))
+
+        plan = self._planner.plan(ci)
+        if plan is None:
+            return None
+
+        return self._lowerer.lower(ci, plan)

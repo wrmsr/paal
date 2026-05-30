@@ -2,16 +2,21 @@ import threading
 import types
 
 from . import _rt
-from .compiler import compile_code
+from .compiler import CodeCompiler
 
 
 ##
 
 
 class JitRuntime:
-    def __init__(self) -> None:
+    def __init__(
+            self,
+            *,
+            compiler: CodeCompiler | None = None,
+    ) -> None:
         super().__init__()
 
+        self._compiler = compiler if compiler is not None else CodeCompiler()
         self._lock = threading.RLock()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
@@ -30,13 +35,12 @@ class JitRuntime:
             _rt.set_thread_disabled(False)
 
     def _compile_one(self, code: types.CodeType) -> None:
-        compiled = compile_code(code)
+        compiled = self._compiler.compile(code)
         if compiled is None:
             _rt.mark_failed(code, 'unsupported')
             return
 
-        mem, metadata = compiled
-        _rt.attach_code(code, mem, 0, metadata)
+        _rt.attach_code(code, compiled.mem, 0, compiled.metadata)
 
     def start(self) -> None:
         with self._lock:
