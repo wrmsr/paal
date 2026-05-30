@@ -265,13 +265,13 @@ def test_manual_compile_queue() -> None:
 
 
 def test_hot_code_reaches_jit_thread() -> None:
-    def f(a, b):
-        return a + b
+    def f(a):
+        return a
 
     paal.install(threshold=3)
     try:
         for _ in range(10):
-            assert f(1, 2) == 3
+            assert f(1) == 1
 
         deadline = time.monotonic() + 2.0
         state = paal.get_code_state(f)
@@ -282,6 +282,70 @@ def test_hot_code_reaches_jit_thread() -> None:
         assert state['counter'] >= 3
         assert state['state'] == 'FAILED'
         assert state['failure_reason'] == 'unsupported'
+    finally:
+        paal.shutdown()
+
+
+def test_jit_thread_compiles_add() -> None:
+    info = paal.get_build_info()
+    if info['machine'] != 'arm64':
+        return
+
+    def f(a, b):
+        return a + b
+
+    paal.install(threshold=1)
+    try:
+        assert f(1, 2) == 3
+
+        deadline = time.monotonic() + 2.0
+        state = paal.get_code_state(f)
+        while state['state'] != 'READY' and time.monotonic() < deadline:
+            time.sleep(0.01)
+            state = paal.get_code_state(f)
+
+        assert state['state'] == 'READY'
+        assert state['entry'] != 0
+
+        before = state['native_calls']
+        assert f(1, 2) == 3
+        assert f('a', 'b') == 'ab'
+        state = paal.get_code_state(f)
+        assert state['native_calls'] == before + 2
+    finally:
+        paal.shutdown()
+
+
+def test_jit_thread_compiled_add_exception() -> None:
+    info = paal.get_build_info()
+    if info['machine'] != 'arm64':
+        return
+
+    class Bad:
+        def __add__(self, other):
+            raise RuntimeError('boom')
+
+    def f(a, b):
+        return a + b
+
+    paal.install(threshold=1)
+    try:
+        assert f(1, 2) == 3
+
+        deadline = time.monotonic() + 2.0
+        state = paal.get_code_state(f)
+        while state['state'] != 'READY' and time.monotonic() < deadline:
+            time.sleep(0.01)
+            state = paal.get_code_state(f)
+
+        assert state['state'] == 'READY'
+
+        try:
+            f(Bad(), Bad())
+        except RuntimeError as e:
+            assert e.args == ('boom',)
+        else:
+            raise AssertionError('expected RuntimeError')
     finally:
         paal.shutdown()
 

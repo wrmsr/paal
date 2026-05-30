@@ -72,3 +72,17 @@ Checkpoint: the Python JIT thread can now compile and attach a tiny constant-ret
 
 Next target: start the real first target, `def f(a, b): return a + b`, by adding a strict bytecode matcher and the
 remaining assembler instructions needed for helper-call error paths and owned temporary storage.
+
+Checkpoint: the first `def f(a, b): return a + b` path works end-to-end on Linux arm64.
+
+- `paal.runtime` now recognizes the exact CPython 3.14 bytecode shape currently emitted for the target function:
+  `LOAD_FAST_BORROW_LOAD_FAST_BORROW`, `BINARY_OP +`, and `RETURN_VALUE`, after ignoring `RESUME`.
+- The generated arm64 entry saves callee-saved registers, loads both fast locals through `load_fast_newref`, calls the
+  runtime `binary_add` helper, decrefs the owned operands, and returns either the helper result or `NULL` on error.
+- The previous hot-code queue test was moved to an actually unsupported function shape, since the add shape is now
+  compilable.
+- Tests prove native execution for integer and string addition and verify that an exception raised by `__add__`
+  propagates out through the generated entry without being swallowed.
+
+Next target: split the growing private compiler logic out of `runtime.py` into small compiler/lowering modules, then
+broaden the matcher just enough to handle nearby CPython 3.14 bytecode variants without accepting unrelated code.
