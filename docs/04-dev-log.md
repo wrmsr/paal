@@ -113,3 +113,14 @@ Checkpoint: compiler services and the first target abstraction are in place.
 
 Next target: broaden add matching around nearby CPython 3.14 bytecode variants, keeping the planner tests strict and
 the arm64 lowerer behind the target boundary.
+
+Checkpoint: add matching now accepts nearby explicit local-load bytecode variants.
+
+- The add planner still accepts the observed CPython 3.14 fused `LOAD_FAST_BORROW_LOAD_FAST_BORROW` shape.
+- It now also accepts explicit `LOAD_FAST`/`LOAD_FAST_BORROW` pairs for local indexes `0` and `1`, followed by
+  `BINARY_OP +` and `RETURN_VALUE`.
+- Planner tests cover both new accepted explicit-load variants and a rejected reversed-load shape. This keeps the
+  broadening intentionally narrow while making the compiler less tied to the current fused instruction.
+
+Next target: add lightweight compiler diagnostics or structured unsupported reasons, so failures are more informative
+than the current single `unsupported` marker before broadening more bytecode.

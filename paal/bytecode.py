@@ -49,19 +49,41 @@ def match_const_return(instrs: ta.Sequence[dis.Instruction]) -> ConstReturnPlan 
     return ConstReturnPlan(instrs[0].arg)
 
 
-def match_add(instrs: ta.Sequence[dis.Instruction]) -> AddPlan | None:
-    if len(instrs) != 3:
+def _load_fast_index(instr: dis.Instruction) -> int | None:
+    if instr.opname not in {'LOAD_FAST', 'LOAD_FAST_BORROW'}:
         return None
-    if instrs[0].opname != 'LOAD_FAST_BORROW_LOAD_FAST_BORROW':
-        return None
-    if not isinstance(instrs[0].argval, tuple) or instrs[0].argval != ('a', 'b'):
-        return None
-    if instrs[1].opname != 'BINARY_OP' or instrs[1].argrepr != '+':
-        return None
-    if instrs[2].opname != 'RETURN_VALUE':
+    if not isinstance(instr.arg, int):
         return None
 
-    return AddPlan(0, 1)
+    return instr.arg
+
+
+def match_add(instrs: ta.Sequence[dis.Instruction]) -> AddPlan | None:
+    if len(instrs) == 3:
+        if instrs[0].opname != 'LOAD_FAST_BORROW_LOAD_FAST_BORROW':
+            return None
+        if not isinstance(instrs[0].argval, tuple) or instrs[0].argval != ('a', 'b'):
+            return None
+        if instrs[1].opname != 'BINARY_OP' or instrs[1].argrepr != '+':
+            return None
+        if instrs[2].opname != 'RETURN_VALUE':
+            return None
+
+        return AddPlan(0, 1)
+
+    if len(instrs) != 4:
+        return None
+
+    lhs_index = _load_fast_index(instrs[0])
+    rhs_index = _load_fast_index(instrs[1])
+    if lhs_index != 0 or rhs_index != 1:
+        return None
+    if instrs[2].opname != 'BINARY_OP' or instrs[2].argrepr != '+':
+        return None
+    if instrs[3].opname != 'RETURN_VALUE':
+        return None
+
+    return AddPlan(lhs_index, rhs_index)
 
 
 def match_plan(code: types.CodeType) -> CompilePlan | None:

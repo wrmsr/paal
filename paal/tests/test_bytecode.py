@@ -1,6 +1,26 @@
+import dis
+
 from ..bytecode import AddPlan
 from ..bytecode import ConstReturnPlan
+from ..bytecode import match_add
 from ..bytecode import match_plan
+
+
+##
+
+
+def _instr(opname: str, arg: int | None = None, argval=None, argrepr: str = '') -> dis.Instruction:
+    return dis.Instruction(
+        opname,
+        dis.opmap.get(opname, 0),
+        arg,
+        argval,
+        argrepr,
+        0,
+        0,
+        None,
+        None,
+    )
 
 
 ##
@@ -18,6 +38,33 @@ def test_match_add() -> None:
         return a + b
 
     assert match_plan(f.__code__) == AddPlan(0, 1)
+
+
+def test_match_add_explicit_load_fast() -> None:
+    assert match_add([
+        _instr('LOAD_FAST', 0, 'a', 'a'),
+        _instr('LOAD_FAST', 1, 'b', 'b'),
+        _instr('BINARY_OP', 0, 0, '+'),
+        _instr('RETURN_VALUE'),
+    ]) == AddPlan(0, 1)
+
+
+def test_match_add_explicit_load_fast_borrow() -> None:
+    assert match_add([
+        _instr('LOAD_FAST_BORROW', 0, 'a', 'a'),
+        _instr('LOAD_FAST_BORROW', 1, 'b', 'b'),
+        _instr('BINARY_OP', 0, 0, '+'),
+        _instr('RETURN_VALUE'),
+    ]) == AddPlan(0, 1)
+
+
+def test_reject_add_reversed_loads() -> None:
+    assert match_add([
+        _instr('LOAD_FAST_BORROW', 1, 'b', 'b'),
+        _instr('LOAD_FAST_BORROW', 0, 'a', 'a'),
+        _instr('BINARY_OP', 0, 0, '+'),
+        _instr('RETURN_VALUE'),
+    ]) is None
 
 
 def test_reject_identity() -> None:
