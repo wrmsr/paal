@@ -5,6 +5,7 @@ from .api import (
     get_code_info,
     get_code_state,
     install,
+    is_compiled,
     is_installed,
     shutdown,
     take_compile_request,

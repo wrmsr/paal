@@ -306,6 +306,7 @@ def test_jit_thread_compiles_add() -> None:
 
         assert state['state'] == 'READY'
         assert state['entry'] != 0
+        assert paal.is_compiled(f)
 
         before = state['native_calls']
         assert f(1, 2) == 3
@@ -339,6 +340,7 @@ def test_jit_thread_compiled_add_exception() -> None:
             state = paal.get_code_state(f)
 
         assert state['state'] == 'READY'
+        assert paal.is_compiled(f)
 
         try:
             f(Bad(), Bad())
@@ -370,6 +372,7 @@ def test_jit_thread_compiles_const_return() -> None:
 
         assert state['state'] == 'READY'
         assert state['entry'] != 0
+        assert paal.is_compiled(g)
 
         before = state['native_calls']
         assert g() == 'native'

@@ -86,3 +86,15 @@ Checkpoint: the first `def f(a, b): return a + b` path works end-to-end on Linux
 
 Next target: split the growing private compiler logic out of `runtime.py` into small compiler/lowering modules, then
 broaden the matcher just enough to handle nearby CPython 3.14 bytecode variants without accepting unrelated code.
+
+Checkpoint: compiler logic has been split out of runtime orchestration.
+
+- `paal.runtime` is back to owning the JIT thread and compile queue loop only.
+- `paal.bytecode` owns the strict CPython 3.14 bytecode matchers and small plan dataclasses.
+- `paal.lowering` owns arm64 code emission and executable-memory creation for accepted plans.
+- `paal.compiler` connects `CodeInfo`, bytecode matching, and arm64 lowering.
+- Added matcher unit tests for accepted constant-return and add shapes, plus nearby rejected identity/subtract shapes.
+- Added `paal.is_compiled(obj)` as the first small milestone-10 API polish over the internal code-state dict.
+
+Next target: broaden bytecode matching carefully around the add target, especially CPython 3.14 fused and non-fused
+load variants, while keeping every accepted shape covered by tests before adding more user-visible API.

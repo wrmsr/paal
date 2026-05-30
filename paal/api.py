@@ -50,6 +50,10 @@ def get_code_state(obj: ta.Any) -> dict[str, ta.Any]:
     return _rt.get_code_state(_as_code(obj))
 
 
+def is_compiled(obj: ta.Any) -> bool:
+    return get_code_state(obj)['state'] == 'READY'
+
+
 def get_code_info(obj: ta.Any) -> CodeInfo:
     return CodeInfo.from_raw(_rt.get_code_info(_as_code(obj)))
 
