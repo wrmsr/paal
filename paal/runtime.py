@@ -3,6 +3,7 @@ import types
 
 from . import _rt
 from .compiler import CodeCompiler
+from .compiler import CompileFailure
 
 
 ##
@@ -18,6 +19,7 @@ class JitRuntime:
 
         self._compiler = compiler if compiler is not None else CodeCompiler()
         self._lock = threading.RLock()
+        self._failures: dict[types.CodeType, CompileFailure] = {}
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -36,11 +38,19 @@ class JitRuntime:
 
     def _compile_one(self, code: types.CodeType) -> None:
         compiled = self._compiler.compile(code)
-        if compiled is None:
-            _rt.mark_failed(code, 'unsupported')
+        if isinstance(compiled, CompileFailure):
+            with self._lock:
+                self._failures[code] = compiled
+            _rt.mark_failed(code, compiled.reason)
             return
 
+        with self._lock:
+            self._failures.pop(code, None)
         _rt.attach_code(code, compiled.mem, 0, compiled.metadata)
+
+    def get_compile_failure(self, code: types.CodeType) -> CompileFailure | None:
+        with self._lock:
+            return self._failures.get(code)
 
     def start(self) -> None:
         with self._lock:
@@ -80,3 +90,7 @@ def start_runtime() -> None:
 
 def shutdown_runtime() -> None:
     _RUNTIME.shutdown()
+
+
+def get_runtime_compile_failure(code: types.CodeType) -> CompileFailure | None:
+    return _RUNTIME.get_compile_failure(code)

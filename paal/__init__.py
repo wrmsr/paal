@@ -2,6 +2,7 @@ from .api import (
     disable_code,
     enqueue_compile_request,
     get_build_info,
+    get_compile_failure,
     get_code_info,
     get_code_state,
     install,
@@ -14,4 +15,8 @@ from .api import (
 
 from .codeinfo import (
     CodeInfo,
+)
+
+from .compiler import (
+    CompileFailure,
 )

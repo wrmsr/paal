@@ -3,6 +3,8 @@ import typing as ta
 
 from . import _rt
 from .codeinfo import CodeInfo
+from .compiler import CompileFailure
+from .runtime import get_runtime_compile_failure
 from .runtime import shutdown_runtime
 from .runtime import start_runtime
 
@@ -48,6 +50,10 @@ def is_installed() -> bool:
 
 def get_code_state(obj: ta.Any) -> dict[str, ta.Any]:
     return _rt.get_code_state(_as_code(obj))
+
+
+def get_compile_failure(obj: ta.Any) -> CompileFailure | None:
+    return get_runtime_compile_failure(_as_code(obj))
 
 
 def is_compiled(obj: ta.Any) -> bool:

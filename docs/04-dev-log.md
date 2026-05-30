@@ -124,3 +124,15 @@ Checkpoint: add matching now accepts nearby explicit local-load bytecode variant
 
 Next target: add lightweight compiler diagnostics or structured unsupported reasons, so failures are more informative
 than the current single `unsupported` marker before broadening more bytecode.
+
+Checkpoint: unsupported compile diagnostics are now Python-owned and structured.
+
+- Added frozen `CompileFailure` diagnostics with `reason`, `detail`, and a compact instruction dump.
+- `CodeCompiler.compile()` now returns either `CompiledCode` or `CompileFailure`; `_rt` still only receives a simple
+  failure reason string and remains responsible for the coarse `FAILED` runtime state.
+- `JitRuntime` keeps a Python-side map of compile failures keyed by code object, guarded by its runtime lock.
+- Added `paal.get_compile_failure(obj)` for retrieving Python diagnostics without expanding native runtime state.
+- Tests cover direct compiler failure diagnostics and the queued JIT-thread failure path.
+
+Next target: use these diagnostics to make matcher broadening and rejection reasons more precise, starting with
+distinguishing unsupported binary operations from unsupported load/shape cases.

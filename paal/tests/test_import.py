@@ -281,7 +281,13 @@ def test_hot_code_reaches_jit_thread() -> None:
 
         assert state['counter'] >= 3
         assert state['state'] == 'FAILED'
-        assert state['failure_reason'] == 'unsupported'
+        assert state['failure_reason'] == 'unsupported_bytecode_shape'
+
+        failure = paal.get_compile_failure(f)
+        assert isinstance(failure, paal.CompileFailure)
+        assert failure.reason == 'unsupported_bytecode_shape'
+        assert failure.detail == 'bytecode did not match any supported strict plan'
+        assert any(instr.startswith('LOAD_FAST') for instr in failure.instructions)
     finally:
         paal.shutdown()
 
