@@ -284,3 +284,32 @@ def test_hot_code_reaches_jit_thread() -> None:
         assert state['failure_reason'] == 'unsupported'
     finally:
         paal.shutdown()
+
+
+def test_jit_thread_compiles_const_return() -> None:
+    info = paal.get_build_info()
+    if info['machine'] != 'arm64':
+        return
+
+    def g():
+        return 'native'
+
+    paal.install(threshold=1)
+    try:
+        assert g() == 'native'
+
+        deadline = time.monotonic() + 2.0
+        state = paal.get_code_state(g)
+        while state['state'] != 'READY' and time.monotonic() < deadline:
+            time.sleep(0.01)
+            state = paal.get_code_state(g)
+
+        assert state['state'] == 'READY'
+        assert state['entry'] != 0
+
+        before = state['native_calls']
+        assert g() == 'native'
+        state = paal.get_code_state(g)
+        assert state['native_calls'] == before + 1
+    finally:
+        paal.shutdown()
