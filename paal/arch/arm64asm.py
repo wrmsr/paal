@@ -59,7 +59,6 @@ class Arm64Assembler(Consts):
 
     def emit_word(self, word: int) -> None:
         check.arg(0 <= word <= 0xffffffff, lambda: f'expected unsigned 32-bit instruction word, got {word}')
-
         self._buf.extend(word.to_bytes(4, 'little'))
 
     def _patch_word(self, offset: int, word: int) -> None:

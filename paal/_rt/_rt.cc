@@ -297,39 +297,41 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
     PaalJitEntry entry = nullptr;
     PaalCodeState *entry_code_state = nullptr;
 
-    if (paal_rt_lock != nullptr && !paal_rt_is_thread_disabled()) {
-        paal_rt_lock_runtime();
+    if (paal_rt_lock == nullptr || paal_rt_is_thread_disabled()) {
+        return _PyEval_EvalFrameDefault(tstate, frame, throwflag);
+    }
 
-        PaalRtState *state = paal_rt_find_active_state(tstate->interp);
-        if (state != nullptr) {
-            PyCodeObject *code = _PyFrame_GetCode(frame);
-            PaalCodeState *code_state = paal_rt_get_or_create_code_state(state, code);
-            if (code_state == nullptr) {
-                paal_rt_unlock_runtime();
-                return nullptr;
-            }
+    paal_rt_lock_runtime();
 
-            if (code_state->status == PAAL_CODE_READY) {
-                entry = reinterpret_cast<PaalJitEntry>(code_state->entry);
-                if (entry != nullptr) {
-                    entry_code_state = code_state;
-                    code_state->native_calls++;
-                }
+    PaalRtState *state = paal_rt_find_active_state(tstate->interp);
+    if (state != nullptr) {
+        PyCodeObject *code = _PyFrame_GetCode(frame);
+        PaalCodeState *code_state = paal_rt_get_or_create_code_state(state, code);
+        if (code_state == nullptr) {
+            paal_rt_unlock_runtime();
+            return nullptr;
+        }
+
+        if (code_state->status == PAAL_CODE_READY) {
+            entry = reinterpret_cast<PaalJitEntry>(code_state->entry);
+            if (entry != nullptr) {
+                entry_code_state = code_state;
+                code_state->native_calls++;
             }
-            else if (code_state->status == PAAL_CODE_COUNTING) {
-                code_state->counter++;
-                if (code_state->counter >= state->threshold) {
-                    code_state->status = PAAL_CODE_QUEUED;
-                    if (paal_rt_enqueue_code_locked(state, code) < 0) {
-                        paal_rt_unlock_runtime();
-                        return nullptr;
-                    }
+        }
+        else if (code_state->status == PAAL_CODE_COUNTING) {
+            code_state->counter++;
+            if (code_state->counter >= state->threshold) {
+                code_state->status = PAAL_CODE_QUEUED;
+                if (paal_rt_enqueue_code_locked(state, code) < 0) {
+                    paal_rt_unlock_runtime();
+                    return nullptr;
                 }
             }
         }
-
-        paal_rt_unlock_runtime();
     }
+
+    paal_rt_unlock_runtime();
 
     if (entry != nullptr) {
         return entry(tstate, frame, entry_code_state);
