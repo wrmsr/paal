@@ -41,7 +41,7 @@ def _raise(
             not _isinstance(a0, type)
     ):
         if _isinstance(fv := a0(), tuple):
-            args = fv
+            args = fv  # type: ignore[assignment]
         else:
             args = (fv,)
     elif not args:

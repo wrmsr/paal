@@ -16,7 +16,7 @@ def is_abstract_method(obj: ta.Any) -> bool:
     return bool(getattr(obj, _IS_ABSTRACT_METHOD_ATTR, False))
 
 
-def compute_abstract_methods(cls: type) -> ta.FrozenSet[str]:
+def compute_abstract_methods(cls: type) -> frozenset[str]:
     # ~> https://github.com/python/cpython/blob/f3476c6507381ca860eec0989f53647b13517423/Modules/_abc.c#L358
 
     # Stage 1: direct abstract methods
@@ -125,15 +125,15 @@ class Abstract:
                     ', '.join(sorted([
                         '.'.join([
                             *([
-                                  *([m] if (m := getattr(c, '__module__')) else []),
-                                  getattr(c, '__qualname__', getattr(c, '__name__')),
-                              ] if c is not None else '?'),
+                                *([m] if (m := getattr(c, '__module__')) else []),
+                                getattr(c, '__qualname__', getattr(c, '__name__')),
+                            ] if c is not None else '?'),
                             a,
                         ])
                         for a in ams
                         for c in [amd.get(a)]
                     ])),
-                    )
+                )
 
         xbi = (Abstract, abc.ABC)  # , ta.Generic ?
         bis = [(cls.__bases__.index(b), b) for b in xbi if b in cls.__bases__]

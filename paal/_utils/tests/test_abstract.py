@@ -32,6 +32,7 @@ def test_abstract():
 
     F()
 
+
 def test_abstract2():
     class O(Abstract):
         pass
@@ -72,6 +73,7 @@ def test_abstract2():
         class D(A):
             pass
 
+
 def test_abstract_mro_check():
     class C1(Abstract, abc.ABC):
         pass
@@ -96,6 +98,7 @@ def test_abstract_mro_check():
     #     class C6(Abstract, ta.Generic[T], abc.ABC):
     #         pass
     # assert str(te.exception).endswith('(Abstract, Generic, ABC)')
+
 
 def test_abstract_yaml_bug():
     class Node(Abstract):

@@ -20,7 +20,7 @@ def _instr(opname: str, arg: int | None = None, argval=None, argrepr: str = '') 
         argrepr,
         0,
         0,
-        None,
+        True,  # FIXME: start_line?
         None,
     )
 

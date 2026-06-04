@@ -108,7 +108,7 @@ def test_code_memory_return_42() -> None:
     mem.make_executable()
 
     assert mem.executable is True
-    assert paal._rt.call_u64_func(mem.addr) == 42
+    assert paal._rt.call_u64_func(mem.addr) == 42  # type: ignore[unreachable]
 
 
 def test_code_memory_calls_return_42_helper() -> None:
@@ -170,7 +170,8 @@ def test_attach_code_constant_return() -> None:
         return
 
     def g():
-        'native'
+        'native'  # noqa  # FIXME: no lol
+
         return 13
 
     helpers = paal._rt.get_helper_addrs()
@@ -364,7 +365,7 @@ def test_jit_thread_compiled_add_exception() -> None:
         try:
             f(Bad(), Bad())
         except RuntimeError as e:
-            assert e.args == ('boom',)
+            assert e.args == ('boom',)  # noqa
         else:
             raise AssertionError('expected RuntimeError')
     finally:

@@ -1,4 +1,4 @@
-from .api import (
+from .api import (  # noqa
     disable_code,
     enqueue_compile_request,
     get_build_info,
@@ -14,10 +14,10 @@ from .api import (
     uninstall,
 )
 
-from .codeinfo import (
+from .codeinfo import (  # noqa
     CodeInfo,
 )
 
-from .compiler import (
+from .compiler import (  # noqa
     CompileFailure,
 )

@@ -3,8 +3,11 @@
 
 SHELL:=/bin/bash
 
-PYTHON:=./python
-SRCS:=paal
+PYTHON:=.venv/bin/python
+
+SRCS:=\
+	pyssa \
+	paal \
 
 
 all:
@@ -17,35 +20,67 @@ all:
 venv:
 
 
+
+
+##
+
+
+.PHONY: dep-refresh
+dep-refresh: venv
+	${PYTHON} -mpip install -r requirements-dev.txt
+
+
+##
+
+
+.PHONY: build
+build: venv
+	${PYTHON} setup.py build_ext --inplace
+
+
 ##
 
 
 .PHONY: fix
-fix: fix-ruff
-
-RUFF_FIX_CODES:=\
-	COM812 \
-	I001 \
-	UP037 \
-
-.PHONY: fix-ruff
-fix-ruff: venv
-	${PYTHON} -m ruff check --select "$(shell printf '%s' '$(strip $(RUFF_FIX_CODES))' | tr ' ' ',')" --fix ${SRCS}
-
-
-##
-
+fix: fix-docstrings fix-ruff
 
 .PHONY: check
 check: flake8 ruff mypy
+
+.PHONY: fix-docstrings
+fix-docstrings: venv
+	${PYTHON} \
+		-m omdev.py.tools.fixdocstrings \
+		-j- \
+		-X '(?m)^# @omlish-generated$$' \
+		-X '(?m)^# @omlish-no-fixdocstrings$$' \
+		-W \
+		${SRCS}
 
 .PHONY: flake8
 flake8: venv
 	${PYTHON} -m flake8 ${SRCS}
 
+RUFF_FIX_CODES:=\
+	COM812 \
+	F401 \
+	I001 \
+	Q000 \
+	W291 \
+	W292 \
+	W293 \
+
+.PHONY: fix-ruff
+fix-ruff: venv
+	${PYTHON} -m ruff check --select "$(shell printf '%s' '$(strip $(RUFF_FIX_CODES))' | tr ' ' ',')" --fix ${SRCS}
+
 .PHONY: ruff
 ruff: venv
 	${PYTHON} -m ruff check ${SRCS}
+
+.PHONY: ruff-stats
+ruff-stats: venv
+	${PYTHON} -m ruff check --statistics ${SRCS}
 
 .PHONY: mypy
 mypy: venv
