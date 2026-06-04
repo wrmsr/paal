@@ -9,7 +9,7 @@ from .lexer import Token
 
 
 class CWriter:
-    "A writer that understands tokens and how to format C code"
+    """A writer that understands tokens and how to format C code"""
 
     last_token: Token | None
 

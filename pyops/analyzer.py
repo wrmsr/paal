@@ -22,6 +22,7 @@ class EscapingCall:
     call: lexer.Token
     kills: lexer.Token | None
 
+
 @dc.dataclass()
 class Properties:
     escaping_calls: dict[SimpleStmt, EscapingCall]
@@ -88,6 +89,7 @@ class Properties:
     def infallible(self) -> bool:
         return not self.error_with_pop and not self.error_without_pop
 
+
 SKIP_PROPERTIES = Properties(
     escaping_calls={},
     escapes=False,
@@ -138,8 +140,6 @@ class Flush:
     @property
     def size(self) -> int:
         return 0
-
-
 
 
 @dc.dataclass()
@@ -238,7 +238,6 @@ class Uop:
 
 
 class Label:
-
     def __init__(self, name: str, spilled: bool, body: BlockStmt, properties: Properties):
         self.name = name
         self.spilled = spilled
@@ -353,12 +352,14 @@ def override_error(
 
 
 def convert_stack_item(
-    item: parser.StackEffect, replace_op_arg_1: str | None,
+        item: parser.StackEffect,
+        replace_op_arg_1: str | None,
 ) -> StackItem:
     return StackItem(item.name, item.type, item.size)
 
+
 def check_unused(stack: list[StackItem], input_names: dict[str, lexer.Token]) -> None:
-    "Unused items cannot be on the stack above used, non-peek items"
+    """Unused items cannot be on the stack above used, non-peek items"""
 
     seen_unused = False
     for item in reversed(stack):
@@ -371,7 +372,8 @@ def check_unused(stack: list[StackItem], input_names: dict[str, lexer.Token]) ->
 
 
 def analyze_stack(
-    op: parser.InstDef | parser.Pseudo, replace_op_arg_1: str | None = None,
+        op: parser.InstDef | parser.Pseudo,
+        replace_op_arg_1: str | None = None,
 ) -> StackEffect:
     inputs: list[StackItem] = [
         convert_stack_item(i, replace_op_arg_1)
@@ -695,6 +697,7 @@ NON_ESCAPING_FUNCTIONS = (
     'PyStackRef_UntagInt',
 )
 
+
 def check_escaping_calls(instr: parser.CodeDef, escapes: dict[SimpleStmt, EscapingCall]) -> None:
     error: lexer.Token | None = None
     calls = {e.call for e in escapes.values()}
@@ -725,6 +728,7 @@ def check_escaping_calls(instr: parser.CodeDef, escapes: dict[SimpleStmt, Escapi
     instr.block.accept(visit)
     if error is not None:
         raise analysis_error(f"Escaping call '{error.text} in condition", error)
+
 
 def find_escaping_api_calls(instr: parser.CodeDef) -> dict[SimpleStmt, EscapingCall]:
     result: dict[SimpleStmt, EscapingCall] = {}

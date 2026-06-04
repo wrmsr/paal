@@ -62,7 +62,6 @@ def declare_variables(uop: Uop, out: CWriter) -> None:
 
 
 class Tier2Emitter(Emitter):
-
     def __init__(self, out: CWriter, labels: dict[str, Label]):
         super().__init__(out, labels)
         self._replacers['oparg'] = self.oparg
@@ -163,6 +162,7 @@ def write_uop(uop: Uop, emitter: Emitter, stack: Stack) -> Stack:
         raise analysis_error(ex.args[0], uop.body.open) from None
     return storage.stack
 
+
 SKIPS = ('_EXTENDED_ARG',)
 
 
@@ -221,6 +221,7 @@ arg_parser.add_argument(
 arg_parser.add_argument(
     'input', nargs=argparse.REMAINDER, help='Instruction definition file(s)',
 )
+
 
 if __name__ == '__main__':
     args = arg_parser.parse_args()

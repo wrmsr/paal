@@ -18,6 +18,7 @@ UNUSED = {'unused'}
 # Set this to true for voluminous output showing state of stack and locals
 PRINT_STACKS = False
 
+
 def maybe_parenthesize(sym: str) -> str:
     """
     Add parentheses around a string if it contains an operator
@@ -152,6 +153,7 @@ class PointerOffset:
     def __repr__(self) -> str:
         return f'PointerOffset({self.to_c()})'
 
+
 @dc.dataclass()
 class Local:
     item: StackItem
@@ -225,8 +227,10 @@ class Local:
 class StackError(Exception):
     pass
 
+
 def array_or_scalar(var: StackItem | Local) -> str:
     return 'array' if var.is_array() else 'scalar'
+
 
 class Stack:
     def __init__(self, extract_bits: bool=True, cast_type: str = 'uintptr_t') -> None:
@@ -443,7 +447,6 @@ def get_stack_effect(inst: Instruction | PseudoInstruction) -> Stack:
 
 @dc.dataclass()
 class Storage:
-
     stack: Stack
     inputs: list[Local]
     outputs: list[Local]

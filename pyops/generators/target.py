@@ -33,6 +33,7 @@ def write_opcode_targets(analysis: Analysis, out: CWriter) -> None:
     out.emit('};\n')
     out.emit('#else /* Py_TAIL_CALL_INTERP */\n')
 
+
 def function_proto(name: str) -> str:
     return f'Py_PRESERVE_NONE_CC static PyObject *_TAIL_CALL_{name}(TAIL_CALL_PARAMS)'
 
@@ -70,6 +71,7 @@ def write_tailcall_dispatch_table(analysis: Analysis, out: CWriter) -> None:
     out.emit('};\n')
     outfile.write('#endif /* Py_TAIL_CALL_INTERP */\n')
 
+
 arg_parser = argparse.ArgumentParser(
     description='Generate the file with dispatch targets.',
     formatter_class=argparse.ArgumentDefaultsHelpFormatter,
@@ -82,6 +84,7 @@ arg_parser.add_argument(
 arg_parser.add_argument(
     'input', nargs=argparse.REMAINDER, help='Instruction definition file(s)',
 )
+
 
 if __name__ == '__main__':
     args = arg_parser.parse_args()

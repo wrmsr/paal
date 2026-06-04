@@ -13,6 +13,7 @@ def choice(*opts: str) -> str:
     return '|'.join('(%s)' % opt for opt in opts)
 
 
+##
 # Regexes
 
 # Longer operators must go before shorter ones.

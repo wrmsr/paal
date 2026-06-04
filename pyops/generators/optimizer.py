@@ -103,7 +103,6 @@ def emit_default(out: CWriter, uop: Uop, stack: Stack) -> None:
 
 
 class OptimizerEmitter(Emitter):
-
     def emit_save(self, storage: Storage) -> None:
         storage.flush(self.out)
 
@@ -113,6 +112,7 @@ class OptimizerEmitter(Emitter):
     def goto_label(self, goto: Token, label: Token, storage: Storage) -> None:
         self.out.emit(goto)
         self.out.emit(label)
+
 
 def write_uop(
     override: Uop | None,
@@ -232,6 +232,7 @@ arg_parser.add_argument(
 )
 
 arg_parser.add_argument('-d', '--debug', help='Insert debug calls', action='store_true')
+
 
 if __name__ == '__main__':
     args = arg_parser.parse_args()

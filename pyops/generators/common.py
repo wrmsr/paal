@@ -53,6 +53,7 @@ class TokenIterator:
                 break
         return self.look_ahead
 
+
 ROOT = pathlib.Path(__file__).parent.parent.parent.resolve()
 DEFAULT_INPUT = (ROOT / 'Python/bytecodes.c').as_posix()
 
@@ -103,16 +104,19 @@ ReplacementFunctionType = ta.Callable[
     [Token, TokenIterator, CodeSection, Storage, Instruction | None], bool,
 ]
 
+
 def always_true(tkn: Token | None) -> bool:
     if tkn is None:
         return False
     return tkn.text in {'true', '1'}
+
 
 NON_ESCAPING_DEALLOCS = {
     '_PyFloat_ExactDealloc',
     '_PyLong_ExactDealloc',
     '_PyUnicode_ExactDealloc',
 }
+
 
 class Emitter:
     out: CWriter

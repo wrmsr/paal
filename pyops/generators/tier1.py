@@ -208,9 +208,11 @@ def generate_tier1_labels(
         emitter.emit_tokens(label, storage, None)
         emitter.emit('\n\n')
 
+
 def get_popped(inst: Instruction, analysis: Analysis) -> str:
     stack = get_stack_effect(inst)
     return (-stack.base_offset).to_c()
+
 
 def generate_tier1_cases(
     analysis: Analysis, outfile: ta.TextIO, lines: bool,

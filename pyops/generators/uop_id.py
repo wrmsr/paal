@@ -69,6 +69,7 @@ arg_parser.add_argument(
     'input', nargs=argparse.REMAINDER, help='Instruction definition file(s)',
 )
 
+
 if __name__ == '__main__':
     args = arg_parser.parse_args()
     if len(args.input) == 0:

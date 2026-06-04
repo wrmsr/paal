@@ -72,7 +72,9 @@ class Node:
 
 # Statements
 
+
 Visitor = ta.Callable[['Stmt'], None]
+
 
 class Stmt:
 
@@ -246,6 +248,7 @@ class SimpleStmt(Stmt):
 
     __hash__ = object.__hash__
 
+
 @dc.dataclass()
 class StackEffect(Node):
     name: str = dc.field(compare=False)  # __eq__ only uses type, cond, size
@@ -321,6 +324,7 @@ class Pseudo(Node):
     flags: list[str]  # instr flags to set on the pseudo instruction
     targets: list[str]  # opcodes this can be replaced by
     as_sequence: bool
+
 
 @dc.dataclass()
 class LabelDef(Node):
