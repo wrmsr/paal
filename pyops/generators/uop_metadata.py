@@ -5,18 +5,18 @@ Writes the metadata to pycore_uop_metadata.h by default.
 
 import argparse
 
-from analyzer import (
+from ..analyzer import (
     Analysis,
     analyze_files,
 )
-from generators_common import (
+from .common import (
     DEFAULT_INPUT,
     ROOT,
     write_header,
     cflags,
 )
-from stack import Stack
-from cwriter import CWriter
+from ..stack import Stack
+from ..cwriter import CWriter
 from typing import TextIO
 
 DEFAULT_OUTPUT = ROOT / "Include/internal/pycore_uop_metadata.h"

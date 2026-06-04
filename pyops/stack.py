@@ -1,7 +1,7 @@
 import re
-from analyzer import StackItem, StackEffect, Instruction, Uop, PseudoInstruction
+from .analyzer import StackItem, StackEffect, Instruction, Uop, PseudoInstruction
 from dataclasses import dataclass
-from cwriter import CWriter
+from .cwriter import CWriter
 from typing import Iterator
 
 UNUSED = {"unused"}

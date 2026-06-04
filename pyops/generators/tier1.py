@@ -5,7 +5,7 @@ Writes the cases to generated_cases.c.h, which is #included in ceval.c.
 
 import argparse
 
-from analyzer import (
+from ..analyzer import (
     Analysis,
     Instruction,
     Uop,
@@ -18,7 +18,7 @@ from analyzer import (
     analysis_error,
     StackItem,
 )
-from generators_common import (
+from .common import (
     DEFAULT_INPUT,
     ROOT,
     write_header,
@@ -28,10 +28,10 @@ from generators_common import (
     always_true,
     emit_to,
 )
-from cwriter import CWriter
+from ..cwriter import CWriter
 from typing import TextIO
-from lexer import Token
-from stack import Local, Stack, StackError, get_stack_effect, Storage
+from ..lexer import Token
+from ..stack import Local, Stack, StackError, get_stack_effect, Storage
 
 DEFAULT_OUTPUT = ROOT / "Python/generated_cases.c.h"
 

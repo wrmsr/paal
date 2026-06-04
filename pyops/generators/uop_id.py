@@ -5,16 +5,16 @@ Writes the IDs to pycore_uop_ids.h by default.
 
 import argparse
 
-from analyzer import (
+from ..analyzer import (
     Analysis,
     analyze_files,
 )
-from generators_common import (
+from .common import (
     DEFAULT_INPUT,
     ROOT,
     write_header,
 )
-from cwriter import CWriter
+from ..cwriter import CWriter
 from typing import TextIO
 
 

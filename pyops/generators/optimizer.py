@@ -5,7 +5,7 @@ Writes the cases to optimizer_cases.c.h, which is #included in Python/optimizer_
 
 import argparse
 
-from .analyzer import (
+from ..analyzer import (
     Analysis,
     Instruction,
     Uop,
@@ -13,17 +13,17 @@ from .analyzer import (
     StackItem,
     analysis_error,
 )
-from .generators_common import (
+from .common import (
     DEFAULT_INPUT,
     ROOT,
     write_header,
     Emitter,
     TokenIterator,
 )
-from cwriter import CWriter
+from ..cwriter import CWriter
 from typing import TextIO
-from lexer import Token
-from stack import Local, Stack, StackError, Storage
+from ..lexer import Token
+from ..stack import Local, Stack, StackError, Storage
 
 DEFAULT_OUTPUT = ROOT / "Python/optimizer_cases.c.h"
 DEFAULT_ABSTRACT_INPUT = (ROOT / "Python/optimizer_bytecodes.c").absolute().as_posix()

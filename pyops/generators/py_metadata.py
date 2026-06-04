@@ -5,16 +5,16 @@ Writes the metadata to _opcode_metadata.py by default.
 
 import argparse
 
-from analyzer import (
+from ..analyzer import (
     Analysis,
     analyze_files,
 )
-from generators_common import (
+from .common import (
     DEFAULT_INPUT,
     ROOT,
     write_header,
 )
-from cwriter import CWriter
+from ..cwriter import CWriter
 from typing import TextIO
 
 

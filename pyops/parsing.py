@@ -4,9 +4,9 @@ from dataclasses import dataclass, field
 from typing import NamedTuple, Callable, TypeVar, Literal, cast, Iterator
 from io import StringIO
 
-import lexer as lx
-from plexer import PLexer
-from cwriter import CWriter
+from . import lexer as lx
+from .plexer import PLexer
+from .cwriter import CWriter
 
 
 P = TypeVar("P", bound="Parser")

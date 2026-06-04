@@ -5,16 +5,16 @@ Writes the table to opcode_targets.h by default.
 
 import argparse
 
-from analyzer import (
+from ..analyzer import (
     Analysis,
     analyze_files,
 )
-from generators_common import (
+from .common import (
     DEFAULT_INPUT,
     ROOT,
 )
-from tier1_generator import UNKNOWN_OPCODE_HANDLER
-from cwriter import CWriter
+from .tier1 import UNKNOWN_OPCODE_HANDLER
+from ..cwriter import CWriter
 
 
 DEFAULT_OUTPUT = ROOT / "Python/opcode_targets.h"

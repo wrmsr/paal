@@ -1,4 +1,4 @@
-from parsing import (  # noqa: F401
+from .parsing import (  # noqa: F401
     InstDef,
     Macro,
     Pseudo,

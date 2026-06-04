@@ -236,9 +236,6 @@ annotations = {
     "no_save_ip",
 }
 
-__all__ = []
-__all__.extend(kwds)
-
 
 def make_syntax_error(
     message: str,

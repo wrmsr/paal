@@ -5,7 +5,7 @@ Writes the cases to executor_cases.c.h, which is #included in ceval.c.
 
 import argparse
 
-from analyzer import (
+from ..analyzer import (
     Analysis,
     Instruction,
     Uop,
@@ -15,7 +15,7 @@ from analyzer import (
     StackItem,
     analysis_error,
 )
-from generators_common import (
+from .common import (
     DEFAULT_INPUT,
     ROOT,
     emit_to,
@@ -25,10 +25,10 @@ from generators_common import (
     TokenIterator,
     always_true,
 )
-from cwriter import CWriter
+from ..cwriter import CWriter
 from typing import TextIO
-from lexer import Token
-from stack import Local, Stack, StackError, Storage
+from ..lexer import Token
+from ..stack import Local, Stack, StackError, Storage
 
 DEFAULT_OUTPUT = ROOT / "Python/executor_cases.c.h"
 

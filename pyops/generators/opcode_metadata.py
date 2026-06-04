@@ -4,23 +4,23 @@ Writes the metadata to pycore_opcode_metadata.h by default.
 """
 import argparse
 
-from .analyzer import (
+from ..analyzer import (
     Analysis,
     Instruction,
     PseudoInstruction,
     analyze_files,
     Uop,
 )
-from .generators_common import (
+from .common import (
     DEFAULT_INPUT,
     ROOT,
     write_header,
     cflags,
 )
-from .cwriter import CWriter
+from ..cwriter import CWriter
 from dataclasses import dataclass
 from typing import TextIO
-from s.tack import get_stack_effect
+from ..stack import get_stack_effect
 
 # Constants used instead of size for macro expansions.
 # Note: 1, 2, 4 must match actual cache entry sizes.

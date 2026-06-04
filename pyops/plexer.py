@@ -1,4 +1,4 @@
-import lexer as lx
+from . import lexer as lx
 
 Token = lx.Token
 

@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Callable, TextIO, Iterator, Iterable
 
-from .analyzer import (
+from ..analyzer import (
     Instruction,
     Properties,
     StackItem,
@@ -9,11 +9,11 @@ from .analyzer import (
     Label,
     CodeSection,
 )
-from .cwriter import CWriter
-from .lexer import Token
-from .stack import Storage, StackError
-from .parser import Stmt, SimpleStmt, BlockStmt, IfStmt, ForStmt, WhileStmt, MacroIfStmt
-from .stack import PRINT_STACKS
+from ..cwriter import CWriter
+from ..lexer import Token
+from ..stack import Storage, StackError
+from ..parser import Stmt, SimpleStmt, BlockStmt, IfStmt, ForStmt, WhileStmt, MacroIfStmt
+from ..stack import PRINT_STACKS
 DEBUG = False
 
 class TokenIterator:
