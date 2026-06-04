@@ -577,7 +577,26 @@ paal_rt_get_code_info(PyObject *module, PyObject *arg)
     }
 
     PyObject *result = Py_BuildValue(
-        "{s:O,s:i,s:i,s:i,s:i,s:i,s:i,s:i,s:O,s:O,s:O,s:O,s:O,s:O,s:O,s:O,s:i,s:O}",
+        "{"
+        "s:O,"  // code
+        "s:i,"  // co_argcount
+        "s:i,"  // co_posonlyargcount
+        "s:i,"  // co_kwonlyargcount
+        "s:i,"  // co_nlocals
+        "s:i,"  // co_nlocalsplus
+        "s:i,"  // co_co_stacksize
+        "s:i,"  // co_flags
+        "s:O,"  // bytecode
+        "s:O,"  // co_consts
+        "s:O,"  // co_names
+        "s:O,"  // varnames
+        "s:O,"  // cellvars
+        "s:O,"  // freevars
+        "s:O,"  // co_filename
+        "s:O,"  // co_qualname
+        "s:i,"  // co_firstlineno
+        "s:O"   // co_exceptiontable
+        "}",
         "code", code,
         "argcount", code->co_argcount,
         "posonlyargcount", code->co_posonlyargcount,
