@@ -1,9 +1,9 @@
 # Parser for C code
 # Originally by Mark Shannon (mark@hotpy.org)
 # https://gist.github.com/markshannon/db7ab649440b5af765451bb77c7dba34
+import dataclasses as dc
 import re
-from collections.abc import Iterator
-from dataclasses import dataclass
+import typing as ta
 
 
 ##
@@ -249,7 +249,7 @@ def make_syntax_error(
     return SyntaxError(message, (filename, line, column, line_text))
 
 
-@dataclass(slots=True, frozen=True)
+@dc.dataclass(slots=True, frozen=True)
 class Token:
     filename: str
     kind: str
@@ -290,7 +290,7 @@ class Token:
             return f'{self.kind}({self.text!r}, {b0}:{b1}, {e0}:{e1})'
 
 
-def tokenize(src: str, line: int = 1, filename: str = '') -> Iterator[Token]:
+def tokenize(src: str, line: int = 1, filename: str = '') -> ta.Iterator[Token]:
     linestart = -1
     for m in matcher.finditer(src):
         start, end = m.span()

@@ -1,5 +1,5 @@
 import contextlib
-from io import StringIO
+import io
 import typing as ta
 
 from .lexer import Token
@@ -25,7 +25,7 @@ class CWriter:
 
     @staticmethod
     def null() -> "CWriter":
-        return CWriter(StringIO(), 0, False)
+        return CWriter(io.StringIO(), 0, False)
 
     def set_position(self, tkn: Token) -> None:
         if self.last_token is not None:

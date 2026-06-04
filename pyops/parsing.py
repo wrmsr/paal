@@ -1,7 +1,6 @@
 """Parser for bytecodes.inst."""
-from dataclasses import dataclass
-from dataclasses import field
-from io import StringIO
+import dataclasses as dc
+import io
 import typing as ta
 
 from . import lexer as lx
@@ -41,9 +40,9 @@ class Context(ta.NamedTuple):
         return f'<{self.owner.filename}: {self.begin}-{self.end}>'
 
 
-@dataclass
+@dc.dataclass()
 class Node:
-    context: Context | None = field(init=False, compare=False, default=None)
+    context: Context | None = dc.field(init=False, compare=False, default=None)
 
     @property
     def text(self) -> str:
@@ -78,10 +77,10 @@ Visitor = ta.Callable[['Stmt'], None]
 class Stmt:
 
     def __repr__(self) -> str:
-        io = StringIO()
-        out = CWriter(io, 0, False)
+        o = io.StringIO()
+        out = CWriter(o, 0, False)
         self.print(out)
-        return io.getvalue()
+        return o.getvalue()
 
     def print(self, out:CWriter) -> None:
         raise NotImplementedError
@@ -93,7 +92,7 @@ class Stmt:
         raise NotImplementedError
 
 
-@dataclass
+@dc.dataclass()
 class IfStmt(Stmt):
     if_: lx.Token
     condition: list[lx.Token]
@@ -128,7 +127,7 @@ class IfStmt(Stmt):
             yield from self.else_body.tokens()
 
 
-@dataclass
+@dc.dataclass()
 class ForStmt(Stmt):
     for_: lx.Token
     header: list[lx.Token]
@@ -150,7 +149,7 @@ class ForStmt(Stmt):
         yield from self.body.tokens()
 
 
-@dataclass
+@dc.dataclass()
 class WhileStmt(Stmt):
     while_: lx.Token
     condition: list[lx.Token]
@@ -172,7 +171,7 @@ class WhileStmt(Stmt):
         yield from self.body.tokens()
 
 
-@dataclass
+@dc.dataclass()
 class MacroIfStmt(Stmt):
     condition: lx.Token
     body: list[Stmt]
@@ -206,7 +205,7 @@ class MacroIfStmt(Stmt):
                 yield from stmt.tokens()
 
 
-@dataclass
+@dc.dataclass()
 class BlockStmt(Stmt):
     open: lx.Token
     body: list[Stmt]
@@ -231,7 +230,7 @@ class BlockStmt(Stmt):
         yield self.close
 
 
-@dataclass
+@dc.dataclass()
 class SimpleStmt(Stmt):
     contents: list[lx.Token]
 
@@ -247,9 +246,9 @@ class SimpleStmt(Stmt):
 
     __hash__ = object.__hash__
 
-@dataclass
+@dc.dataclass()
 class StackEffect(Node):
-    name: str = field(compare=False)  # __eq__ only uses type, cond, size
+    name: str = dc.field(compare=False)  # __eq__ only uses type, cond, size
     type: str = ''  # Optional `:type`
     size: str = ''  # Optional `[size]`
     # Note: size cannot be combined with type or cond
@@ -261,18 +260,18 @@ class StackEffect(Node):
         return f"StackEffect({', '.join(repr(item) for item in items)})"
 
 
-@dataclass
+@dc.dataclass()
 class Expression(Node):
     size: str
 
 
-@dataclass
+@dc.dataclass()
 class CacheEffect(Node):
     name: str
     size: int
 
 
-@dataclass
+@dc.dataclass()
 class OpName(Node):
     name: str
 
@@ -282,7 +281,7 @@ OutputEffect = StackEffect
 UOp = OpName | CacheEffect
 
 
-@dataclass
+@dc.dataclass()
 class InstHeader(Node):
     annotations: list[str]
     kind: ta.Literal['inst', 'op']
@@ -291,7 +290,7 @@ class InstHeader(Node):
     outputs: list[OutputEffect]
 
 
-@dataclass
+@dc.dataclass()
 class InstDef(Node):
     annotations: list[str]
     kind: ta.Literal['inst', 'op']
@@ -301,20 +300,20 @@ class InstDef(Node):
     block: BlockStmt
 
 
-@dataclass
+@dc.dataclass()
 class Macro(Node):
     name: str
     uops: list[UOp]
 
 
-@dataclass
+@dc.dataclass()
 class Family(Node):
     name: str
     size: str  # Variable giving the cache size in code units
     members: list[str]
 
 
-@dataclass
+@dc.dataclass()
 class Pseudo(Node):
     name: str
     inputs: list[InputEffect]
@@ -323,7 +322,7 @@ class Pseudo(Node):
     targets: list[str]  # opcodes this can be replaced by
     as_sequence: bool
 
-@dataclass
+@dc.dataclass()
 class LabelDef(Node):
     name: str
     spilled: bool

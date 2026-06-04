@@ -1,5 +1,5 @@
+import dataclasses as dc
 import re
-from dataclasses import dataclass
 import typing as ta
 
 from .analyzer import Instruction
@@ -42,7 +42,7 @@ def var_size(var: StackItem) -> str:
         return '1'
 
 
-@dataclass
+@dc.dataclass()
 class PointerOffset:
     """
     The offset of a pointer from the reference pointer
@@ -152,7 +152,7 @@ class PointerOffset:
     def __repr__(self) -> str:
         return f'PointerOffset({self.to_c()})'
 
-@dataclass
+@dc.dataclass()
 class Local:
     item: StackItem
     memory_offset: PointerOffset | None
@@ -441,7 +441,7 @@ def get_stack_effect(inst: Instruction | PseudoInstruction) -> Stack:
     return stack
 
 
-@dataclass
+@dc.dataclass()
 class Storage:
 
     stack: Stack

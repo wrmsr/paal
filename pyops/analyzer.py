@@ -1,6 +1,6 @@
+import dataclasses as dc
 import itertools
 import re
-from dataclasses import dataclass
 import typing as ta
 
 import lexer
@@ -16,13 +16,13 @@ from .parser import WhileStmt
 ##
 
 
-@dataclass
+@dc.dataclass()
 class EscapingCall:
     stmt: SimpleStmt
     call: lexer.Token
     kills: lexer.Token | None
 
-@dataclass
+@dc.dataclass()
 class Properties:
     escaping_calls: dict[SimpleStmt, EscapingCall]
     escapes: bool
@@ -111,7 +111,7 @@ SKIP_PROPERTIES = Properties(
 )
 
 
-@dataclass
+@dc.dataclass()
 class Skip:
     "Unused cache entry"
 
@@ -142,7 +142,7 @@ class Flush:
 
 
 
-@dataclass
+@dc.dataclass()
 class StackItem:
     name: str
     type: str | None
@@ -162,7 +162,7 @@ class StackItem:
         return self.size if self.size else '1'
 
 
-@dataclass
+@dc.dataclass()
 class StackEffect:
     inputs: list[StackItem]
     outputs: list[StackItem]
@@ -171,7 +171,7 @@ class StackEffect:
         return f"({', '.join([str(i) for i in self.inputs])} -- {', '.join([str(i) for i in self.outputs])})"
 
 
-@dataclass
+@dc.dataclass()
 class CacheEntry:
     name: str
     size: int
@@ -180,7 +180,7 @@ class CacheEntry:
         return f'{self.name}/{self.size}'
 
 
-@dataclass
+@dc.dataclass()
 class Uop:
     name: str
     context: parser.Context | None
@@ -257,7 +257,7 @@ Part = Uop | Skip | Flush
 CodeSection = Uop | Label
 
 
-@dataclass
+@dc.dataclass()
 class Instruction:
     where: lexer.Token
     name: str
@@ -294,7 +294,7 @@ class Instruction:
             return False
 
 
-@dataclass
+@dc.dataclass()
 class PseudoInstruction:
     name: str
     stack: StackEffect
@@ -311,7 +311,7 @@ class PseudoInstruction:
         return Properties.from_list([i.properties for i in self.targets])
 
 
-@dataclass
+@dc.dataclass()
 class Family:
     name: str
     size: str
@@ -321,7 +321,7 @@ class Family:
         print(indent, self.name, '= ', ', '.join([m.name for m in self.members]))
 
 
-@dataclass
+@dc.dataclass()
 class Analysis:
     instructions: dict[str, Instruction]
     uops: dict[str, Uop]
