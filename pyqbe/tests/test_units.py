@@ -33,7 +33,7 @@ from ..types import rsval
 from ..types import rtype
 
 
-QBE_DIR = os.path.join(os.path.dirname(__file__), '..', '..', 'qbe')
+QBE_DIR = os.path.join(os.path.dirname(__file__), '..', '..', 'ref', 'qbe')
 
 
 ##
