@@ -99,6 +99,20 @@ mypy: venv
 ##
 
 
-.PHONY: test
-test: venv
-	${PYTHON} -m pytest -svv ${SRCS}
+.PHONY: test-all
+test-all: test-paal test-pyqbe test-pyssa
+
+PYTEST_OPTS:=\
+	-svvv \
+
+.PHONY: test-paal
+test-paal: venv
+	${PYTHON} -m pytest ${PYTEST_OPTS} paal
+
+.PHONY: test-pyqbe
+test-pyqbe: venv
+	${PYTHON} -m pytest ${PYTEST_OPTS} pyqbe
+
+.PHONY: test-pyssa
+test-pyssa: venv
+	${PYTHON} -m pytest ${PYTEST_OPTS} pyssa
