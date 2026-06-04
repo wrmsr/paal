@@ -1,11 +1,11 @@
 """
 The Mach-O relocatable object writer (``MH_OBJECT``). One anonymous ``LC_SEGMENT_64`` holds the sections
-(__text/__const/__data and a trailing __bss zerofill), followed by LC_BUILD_VERSION, LC_SYMTAB and LC_DYSYMTAB.
-Symbols are ordered locals, external-defined, undefined, with LC_DYSYMTAB recording the index ranges.
+(__text/__const/__data and a trailing __bss zerofill), followed by LC_BUILD_VERSION, LC_SYMTAB and LC_DYSYMTAB. Symbols
+are ordered locals, external-defined, undefined, with LC_DYSYMTAB recording the index ranges.
 
-Relocation addends are handled per-arch the way ld64 expects: x86_64 carries the addend in the instruction bytes
-in place (pc-relative references store the user addend, the linker applies the pc adjustment via r_pcrel), while
-arm64 carries a nonzero addend in a preceding ``ARM64_RELOC_ADDEND`` entry.
+Relocation addends are handled per-arch the way ld64 expects: x86_64 carries the addend in the instruction bytes in
+place (pc-relative references store the user addend, the linker applies the pc adjustment via r_pcrel), while arm64
+carries a nonzero addend in a preceding ``ARM64_RELOC_ADDEND`` entry.
 """
 import dataclasses as dc
 import typing as ta

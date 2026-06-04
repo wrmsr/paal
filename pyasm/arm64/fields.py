@@ -1,12 +1,11 @@
 """
-The arm64 operand-field machinery: each instruction spec describes its operands as Arm64OperandField objects that
-know (a) whether a candidate operand value matches the field (driving encode-time form selection), (b) how to encode
-a matched value into instruction-word bits (possibly emitting a relocation), and (c) how to decode the bits back
+The arm64 operand-field machinery: each instruction spec describes its operands as Arm64OperandField objects that know
+(a) whether a candidate operand value matches the field (driving encode-time form selection), (b) how to encode a
+matched value into instruction-word bits (possibly emitting a relocation), and (c) how to decode the bits back
 into an operand value. Encoder and decoder are thereby two walks over the same declarations.
 
-Every field exposes `bit_mask` - the word bits it owns - which lets specs compute their fixed-bit masks
-automatically: anything no field owns must match the spec's fixed pattern exactly, so unallocated and mismatched
-encodings fail closed.
+Every field exposes `bit_mask` - the word bits it owns - which lets specs compute their fixed-bit masks automatically:
+anything no field owns must match the spec's fixed pattern exactly, so unallocated and mismatched encodings fail closed.
 """
 import abc
 import dataclasses as dc

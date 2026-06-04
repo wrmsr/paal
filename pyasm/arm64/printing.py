@@ -1,6 +1,6 @@
 """
-arm64 canonical text formatting. The output is real assembler input - llvm-mc (and gas, for the ELF dialect) accept
-it verbatim - which is exactly what makes it usable as both the human-facing disassembly syntax and the encoding
+arm64 canonical text formatting. The output is real assembler input - llvm-mc (and gas, for the ELF dialect) accept it
+verbatim - which is exactly what makes it usable as both the human-facing disassembly syntax and the encoding
 differential-test transport.
 """
 from .._utils import check

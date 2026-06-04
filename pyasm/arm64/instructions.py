@@ -3,8 +3,8 @@ An Arm64Instruction is the central currency: one machine instruction as a mnemon
 decoder, printer, text parser, and fluent assembler all produce or consume these.
 
 Mnemonics are the canonical lowercase spellings, including condition-suffixed branch forms ('b.eq') - conditional
-branches are distinct mnemonics, while instructions taking a condition *operand* (cset, csel) carry an
-Arm64Condition in their operand tuple.
+branches are distinct mnemonics, while instructions taking a condition *operand* (cset, csel) carry an Arm64Condition in
+their operand tuple.
 """
 import dataclasses as dc
 

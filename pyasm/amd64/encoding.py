@@ -1,6 +1,6 @@
 """
-amd64 instruction encoding: pick the first table form whose roles match the operands, fill the structural fields,
-and assemble the bytes (legacy prefixes, rex, opcode, modrm/sib/disp, immediate) - emitting relocations for symbolic
+amd64 instruction encoding: pick the first table form whose roles match the operands, fill the structural fields, and
+assemble the bytes (legacy prefixes, rex, opcode, modrm/sib/disp, immediate) - emitting relocations for symbolic
 displacements, branch targets, and absolute symbol immediates.
 """
 import typing as ta

@@ -3,9 +3,9 @@ In-memory linking: lay a Module (or single Fragment) out into one flat image at 
 relocations against a symbol->address map. This is the JIT seam - the object-file writers serialize relocations for a
 real linker, while this resolves them directly into executable memory. The same Relocation records drive both.
 
-It is deliberately minimal: it lays out the closed set of sections, assigns each defined symbol its address, and
-patches each relocation. Anything it cannot resolve (an undefined symbol with no provided address, an unsupported
-relocation kind) raises.
+It is deliberately minimal: it lays out the closed set of sections, assigns each defined symbol its address, and patches
+each relocation. Anything it cannot resolve (an undefined symbol with no provided address, an unsupported relocation
+kind) raises.
 """
 import abc
 import dataclasses as dc

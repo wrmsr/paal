@@ -1,8 +1,7 @@
 """
-Symbols name positions (or extents) in a Module. The definition is a small closed family: defined at a
-section+offset, a 'common' block (gas `.comm` - merged by the linker), or undefined (an external reference). Names
-are stored verbatim - pyasm never applies platform decoration like Mach-O's leading underscore; callers say exactly
-what they mean.
+Symbols name positions (or extents) in a Module. The definition is a small closed family: defined at a section+offset, a
+'common' block (gas `.comm` - merged by the linker), or undefined (an external reference). Names are stored verbatim -
+pyasm never applies platform decoration like Mach-O's leading underscore; callers say exactly what they mean.
 """
 import dataclasses as dc
 import enum

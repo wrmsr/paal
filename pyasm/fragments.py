@@ -1,7 +1,7 @@
 """
 A Fragment is the result of finishing a CodeBuffer: final bytes plus their unresolved edges (relocations) and the
-offsets of every label bound inside it. Fragments are position-independent - placing one into a Module section
-rebases its relocations and rewrites label-targeted ones into symbol-plus-addend form.
+offsets of every label bound inside it. Fragments are position-independent - placing one into a Module section rebases
+its relocations and rewrites label-targeted ones into symbol-plus-addend form.
 """
 import dataclasses as dc
 import typing as ta

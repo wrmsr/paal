@@ -1,9 +1,9 @@
 """
 The pyasm exception hierarchy.
 
-Fail-closed is a core design rule: anything pyasm does not positively recognize raises rather than guessing. The
-errors here are deliberately semantic - callers can distinguish 'your operands cannot encode' from 'these bytes are
-not a supported instruction' from 'this object file is outside the supported subset'.
+Fail-closed is a core design rule: anything pyasm does not positively recognize raises rather than guessing. The errors
+here are deliberately semantic - callers can distinguish 'your operands cannot encode' from 'these bytes are not a
+supported instruction' from 'this object file is outside the supported subset'.
 """
 
 

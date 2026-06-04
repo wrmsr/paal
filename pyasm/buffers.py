@@ -1,7 +1,7 @@
 """
 CodeBuffer accumulates assembled output as a sequence of pieces: literal bytes (with relocations), label bindings,
-alignment padding, fixed-size patches (e.g. arm64 branches awaiting a label offset), and variable-size relaxable
-items (e.g. amd64 jmp/jcc that may be rel8 or rel32).
+alignment padding, fixed-size patches (e.g. arm64 branches awaiting a label offset), and variable-size relaxable items
+(e.g. amd64 jmp/jcc that may be rel8 or rel32).
 
 `finish()` runs the classic grow-only relaxation fixpoint: lay every piece out, let each relaxable item grow if its
 current form cannot reach its target, and repeat until stable. Growth monotonicity guarantees termination (and is

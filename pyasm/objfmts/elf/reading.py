@@ -1,7 +1,7 @@
 """
-The ELF64 reader - parses exactly the subset the writer emits (plus what gas/llvm produce for equivalent input).
-Unknown machines or relocation types raise; this exists for the structural differential tests and the disassembly
-tooling, not as a general-purpose ELF loader.
+The ELF64 reader - parses exactly the subset the writer emits (plus what gas/llvm produce for equivalent input). Unknown
+machines or relocation types raise; this exists for the structural differential tests and the disassembly tooling, not
+as a general-purpose ELF loader.
 """
 import dataclasses as dc
 import typing as ta

@@ -1,11 +1,11 @@
 """
-The amd64 ModRM/SIB/displacement machinery - the part where rsp/rbp/r12/r13 hide their special cases, kept in one
-place for both directions. Encoding turns an r/m operand (register or memory) into the mod/rm/sib/disp bytes plus the
+The amd64 ModRM/SIB/displacement machinery - the part where rsp/rbp/r12/r13 hide their special cases, kept in one place
+for both directions. Encoding turns an r/m operand (register or memory) into the mod/rm/sib/disp bytes plus the
 rex.X/rex.B contributions and any displacement relocation; decoding reverses it.
 
-Displacement relocations carry the x86 pc-relative addend convention: R_X86_64_PC32-style references resolve against
-the end of the instruction, so the stored addend is the symbol addend minus 4 minus the count of instruction bytes
-trailing the displacement field (the immediate, if any).
+Displacement relocations carry the x86 pc-relative addend convention: R_X86_64_PC32-style references resolve against the
+end of the instruction, so the stored addend is the symbol addend minus 4 minus the count of instruction bytes trailing
+the displacement field (the immediate, if any).
 """
 import dataclasses as dc
 

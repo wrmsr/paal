@@ -1,7 +1,7 @@
 """
-Disassembler validation: decode-then-re-encode round-trips over every instruction the qbe corpus produces (no
-forensic fallbacks - everything must decode), a structural cross-check of our decoded mnemonics against capstone,
-and listing/CLI smoke tests.
+Disassembler validation: decode-then-re-encode round-trips over every instruction the qbe corpus produces (no forensic
+fallbacks - everything must decode), a structural cross-check of our decoded mnemonics against capstone, and listing/CLI
+smoke tests.
 """
 import os.path
 import subprocess

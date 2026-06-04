@@ -1,8 +1,8 @@
 """
 amd64 registers. Width views are distinct objects with their honest names (RAX is not EAX), spanning the 64/32/16/8-bit
 general-purpose views and the 128-bit xmm registers. The legacy high-byte registers (ah/ch/dh/bh) are deliberately
-omitted - they are unrepresentable, so the rex-byte ambiguity cannot arise. spl/bpl/sil/dil carry `needs_rex`,
-recording that encoding them requires a rex prefix to be present.
+omitted - they are unrepresentable, so the rex-byte ambiguity cannot arise. spl/bpl/sil/dil carry `needs_rex`, recording
+that encoding them requires a rex prefix to be present.
 """
 import dataclasses as dc
 import enum

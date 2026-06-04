@@ -1,7 +1,6 @@
 """
-Sections are the closed set of output containers pyasm knows about - text, data, rodata, bss - as mutable
-accumulators of bytes (or, for bss, zerofill space) plus relocations. Anything fancier than these is deliberately
-unrepresentable.
+Sections are the closed set of output containers pyasm knows about - text, data, rodata, bss - as mutable accumulators
+of bytes (or, for bss, zerofill space) plus relocations. Anything fancier than these is deliberately unrepresentable.
 
 Relocations entering a section must already be in final symbol-plus-addend form (Label targets are a Fragment-level
 transient; Module.place_fragment rewrites them).

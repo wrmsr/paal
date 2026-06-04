@@ -1,7 +1,7 @@
 """
 Parsing of amd64 AT&T operand text into pyasm operands. Handles ``%reg``, ``$imm`` (and ``$sym``), the
-``disp(base,index,scale)`` memory forms, ``sym(%rip)``, bare symbols (branch targets), and the ``*`` indirect
-prefix. Segment-override (TLS) operands are recognized and rejected.
+``disp(base,index,scale)`` memory forms, ``sym(%rip)``, bare symbols (branch targets), and the ``*`` indirect prefix.
+Segment-override (TLS) operands are recognized and rejected.
 """
 import dataclasses as dc
 import typing as ta

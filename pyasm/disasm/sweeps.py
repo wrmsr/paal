@@ -1,7 +1,7 @@
 """
 Linear-sweep disassembly: walk a byte range decoding one instruction at a time via the per-arch decoder, producing
-addressed records. Decode failures are surfaced explicitly - by default they raise (fail closed); in forensic mode
-the offending bytes are emitted as a raw data record rather than pretending to decode.
+addressed records. Decode failures are surfaced explicitly - by default they raise (fail closed); in forensic mode the
+offending bytes are emitted as a raw data record rather than pretending to decode.
 """
 import dataclasses as dc
 import typing as ta

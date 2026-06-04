@@ -3,8 +3,8 @@ arm64 immediate encoders: the 13-bit logical ('bitmask') immediates used by and/
 (movz/movn) match helpers behind the single-instruction `mov Rd, #imm` alias.
 
 A logical immediate is a power-of-two-sized element (2..64 bits) that is a rotated run of ones, replicated to the
-register width. The field is N:immr:imms - N and the leading-ones prefix of ~imms select the element size, imms's
-low bits hold the run length minus one, and immr holds the right-rotation count.
+register width. The field is N:immr:imms - N and the leading-ones prefix of ~imms select the element size, imms's low
+bits hold the run length minus one, and immr holds the right-rotation count.
 """
 import dataclasses as dc
 

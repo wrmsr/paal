@@ -1,7 +1,7 @@
 """
-arm64 instruction decoding: walk the same spec table backward. Specs are tried in decode order (alias priority,
-then fixed-bit specificity), so preferred-disassembly aliases win exactly as in reference disassemblers. Anything
-matching no spec raises - pyasm only decodes what it can positively identify.
+arm64 instruction decoding: walk the same spec table backward. Specs are tried in decode order (alias priority, then
+fixed-bit specificity), so preferred-disassembly aliases win exactly as in reference disassemblers. Anything matching no
+spec raises - pyasm only decodes what it can positively identify.
 """
 from .._utils import check
 from ..errors import DecodingError

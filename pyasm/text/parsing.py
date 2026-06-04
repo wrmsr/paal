@@ -3,9 +3,9 @@ The gas-dialect text frontend: parses the assembly pyqbe emits into a Module. It
 directives and forms pyqbe produces - anything else raises (fail closed).
 
 Each output section is assembled into a single CodeBuffer so that intra-section branches and references resolve and
-relax exactly as a real assembler would; cross-section and external references become relocations. Two passes are
-used: the first records which section each label lives in (so a branch can tell a same-section label from an external
-symbol), the second assembles.
+relax exactly as a real assembler would; cross-section and external references become relocations. Two passes are used:
+the first records which section each label lives in (so a branch can tell a same-section label from an external symbol),
+the second assembles.
 """
 import dataclasses as dc
 import typing as ta

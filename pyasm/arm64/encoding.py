@@ -1,7 +1,7 @@
 """
-arm64 instruction encoding: walk the spec table forward. Form selection is by mnemonic plus operand matching, in
-table order; the encoded result is the 4 little-endian instruction bytes plus any relocation (at offset 0, spanning
-the word) a symbolic operand produced.
+arm64 instruction encoding: walk the spec table forward. Form selection is by mnemonic plus operand matching, in table
+order; the encoded result is the 4 little-endian instruction bytes plus any relocation (at offset 0, spanning the word)
+a symbolic operand produced.
 """
 import typing as ta
 

@@ -1,7 +1,6 @@
 """
 The arm64 operand vocabulary: everything that may appear in an Arm64Instruction's operand tuple. Memory operands are
-distinct types per addressing mode (offset vs pre/post-index) so each load/store form can state exactly what it
-accepts.
+distinct types per addressing mode (offset vs pre/post-index) so each load/store form can state exactly what it accepts.
 """
 import dataclasses as dc
 import enum

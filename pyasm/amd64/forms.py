@@ -1,11 +1,11 @@
 """
 The amd64 structural-encoding vocabulary shared by the table, encoder, and decoder.
 
-An Amd64Encoding recipe describes an instruction form's byte layout (legacy prefixes, rex.w, opcode bytes, an
-optional ModRM /digit extension) plus a sequence of operand roles in AT&T source order. Each role both matches a
-candidate operand (driving encode-time form selection) and bridges between a Python operand and the structural
-fields (modrm.reg, the r/m slot, the opcode register, an immediate, a branch displacement). Encoder and decoder are
-two walks over the same roles.
+An Amd64Encoding recipe describes an instruction form's byte layout (legacy prefixes, rex.w, opcode bytes, an optional
+ModRM /digit extension) plus a sequence of operand roles in AT&T source order. Each role both matches a candidate
+operand (driving encode-time form selection) and bridges between a Python operand and the structural fields (modrm.reg,
+the r/m slot, the opcode register, an immediate, a branch displacement). Encoder and decoder are two walks over the same
+roles.
 """
 import abc
 import dataclasses as dc

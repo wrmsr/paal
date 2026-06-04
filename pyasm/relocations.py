@@ -1,12 +1,12 @@
 """
-Relocations are pyasm's lingua franca: an instruction (or data) field whose final value depends on where something
-else ends up. The same records drive the object-file writers (which serialize them for the system linker) and the
-in-memory resolver (the JIT path).
+Relocations are pyasm's lingua franca: an instruction (or data) field whose final value depends on where something else
+ends up. The same records drive the object-file writers (which serialize them for the system linker) and the in-memory
+resolver (the JIT path).
 
 A relocation kind is a per-arch *concept* ('26-bit call branch', 'page-relative high 21 bits', ...); the per-format
-writers map concepts onto concrete ELF/Mach-O relocation types. Targets are either symbol names (resolved by a
-linker or an address map) or - transiently, inside a not-yet-placed Fragment - fragment-local Labels, which are
-rewritten to symbol-plus-addend form when the fragment is placed into a Module.
+writers map concepts onto concrete ELF/Mach-O relocation types. Targets are either symbol names (resolved by a linker or
+an address map) or - transiently, inside a not-yet-placed Fragment - fragment-local Labels, which are rewritten to
+symbol-plus-addend form when the fragment is placed into a Module.
 """
 import dataclasses as dc
 import enum

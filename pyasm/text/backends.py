@@ -1,7 +1,7 @@
 """
-Per-architecture glue for the text frontend: parse a mnemonic's operand text into operands and emit the instruction
-into a section buffer, deciding (for branches) whether a target is a same-section label (resolved/relaxed in place)
-or an external symbol (a relocation). Data-directive handling is arch-neutral and lives in the parser.
+Per-architecture glue for the text frontend: parse a mnemonic's operand text into operands and emit the instruction into
+a section buffer, deciding (for branches) whether a target is a same-section label (resolved/relaxed in place) or an
+external symbol (a relocation). Data-directive handling is arch-neutral and lives in the parser.
 """
 import abc
 import typing as ta

@@ -1,8 +1,8 @@
 """
 The amd64 fluent assembler. `emit(...)` encodes one instruction into the buffer; branches to a fragment-local Label
 participate in rel8/rel32 relaxation (the buffer's grow-only fixpoint), matching how real assemblers shrink jumps.
-Symbolic and register/memory operands flow straight through the encoder. Register constants are reachable as
-attributes (``asm.RAX``) via the Amd64Registers mixin.
+Symbolic and register/memory operands flow straight through the encoder. Register constants are reachable as attributes
+(``asm.RAX``) via the Amd64Registers mixin.
 """
 import typing as ta
 

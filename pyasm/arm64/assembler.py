@@ -1,8 +1,8 @@
 """
-The arm64 fluent assembler. `emit(...)` encodes one instruction into the buffer; the named methods are thin
-conveniences over it. Branch instructions targeting a fragment-local Label are fixed-width, so they are emitted as
-buffer patches that resolve the 4-byte word once the label offset is known. The register constants are reachable as
-attributes (``asm.X29``) via the Arm64Registers mixin.
+The arm64 fluent assembler. `emit(...)` encodes one instruction into the buffer; the named methods are thin conveniences
+over it. Branch instructions targeting a fragment-local Label are fixed-width, so they are emitted as buffer patches
+that resolve the 4-byte word once the label offset is known. The register constants are reachable as attributes
+(``asm.X29``) via the Arm64Registers mixin.
 """
 import typing as ta
 

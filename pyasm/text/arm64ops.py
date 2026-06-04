@@ -1,8 +1,8 @@
 """
 Parsing of arm64 operand text into pyasm operands. Handles bare registers, ``#imm`` (and ``#imm, lsl #n``), the
 ``[base]`` / ``[base, #off]`` / ``[base, #off]!`` / ``[base], #off`` addressing modes, the ``:lo12:`` / ``:got:`` /
-``:got_lo12:`` relocation operators, condition codes, and bare symbols (branch targets / adrp page references).
-TLS relocation operators are recognized and rejected.
+``:got_lo12:`` relocation operators, condition codes, and bare symbols (branch targets / adrp page references). TLS
+relocation operators are recognized and rejected.
 """
 import typing as ta
 

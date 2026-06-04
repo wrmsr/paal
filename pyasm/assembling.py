@@ -1,7 +1,7 @@
 """
 The shared assembler base: a CodeBuffer plus label management. Arch assemblers add an `emit(...)` that encodes one
-instruction into the buffer and the named mnemonic conveniences; branch-to-label handling (fixed-width patches on
-arm64, rel8/rel32 relaxation on amd64) is arch-specific and lives in the subclasses.
+instruction into the buffer and the named mnemonic conveniences; branch-to-label handling (fixed-width patches on arm64,
+rel8/rel32 relaxation on amd64) is arch-specific and lives in the subclasses.
 """
 import typing as ta
 

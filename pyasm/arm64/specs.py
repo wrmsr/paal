@@ -3,8 +3,8 @@ The arm64 instruction spec table - the single declarative source both the encode
 
 Each spec is: canonical mnemonic, operand fields (which own their bits), a fixed-bit pattern, and an automatically
 computed mask covering every bit no field owns. Encode picks the first spec whose mnemonic and operand values match;
-decode picks the highest-priority spec whose fixed bits (and optional extra predicate) match the word. Aliases
-(cmp, mov, lsl, cset, ...) are ordinary rows that pin extra bits and carry higher decode priority, mirroring ARM's
+decode picks the highest-priority spec whose fixed bits (and optional extra predicate) match the word. Aliases (cmp,
+mov, lsl, cset, ...) are ordinary rows that pin extra bits and carry higher decode priority, mirroring ARM's
 preferred-disassembly rules.
 
 Every row is validated against llvm-mc by the sweep tests; nothing here is trusted by transcription alone.

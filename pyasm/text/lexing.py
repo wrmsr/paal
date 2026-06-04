@@ -1,7 +1,7 @@
 """
-A small line lexer for the gas dialect pyqbe emits. It strips comments (``#`` to end of line and ``/* ... */``
-blocks, including the C-style ``/* end function */`` markers), and yields logical lines split into a leading word
-(mnemonic, directive, or label) and the remaining operand text. Statement separators (``;``) are honored.
+A small line lexer for the gas dialect pyqbe emits. It strips comments (``#`` to end of line and ``/* ... */`` blocks,
+including the C-style ``/* end function */`` markers), and yields logical lines split into a leading word (mnemonic,
+directive, or label) and the remaining operand text. Statement separators (``;``) are honored.
 """
 import dataclasses as dc
 import typing as ta

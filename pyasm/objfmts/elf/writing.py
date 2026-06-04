@@ -1,7 +1,7 @@
 """
 The ELF64 relocatable object writer. Produces an ``ET_REL`` object gcc and clang link identically: the allocated
-sections (.text/.rodata/.data/.bss), a symbol table (a NUL entry, section symbols and other locals, then globals,
-with sh_info marking the first global), `.rela.*` tables with explicit addends, the string tables, and an empty
+sections (.text/.rodata/.data/.bss), a symbol table (a NUL entry, section symbols and other locals, then globals, with
+sh_info marking the first global), `.rela.*` tables with explicit addends, the string tables, and an empty
 `.note.GNU-stack` to keep modern linkers from warning about an executable stack.
 """
 import dataclasses as dc

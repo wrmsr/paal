@@ -1,7 +1,7 @@
 """
 Disassemble a whole object file: detect the format (ELF or Mach-O), read it with the matching reader, and render the
-code section as a listing with symbols labelled and relocation sites annotated - the frictionless 'dump this .o'
-path. Reads exactly the subset the writers emit (plus what llvm-mc/gas produce for equivalent input).
+code section as a listing with symbols labelled and relocation sites annotated - the frictionless 'dump this .o' path.
+Reads exactly the subset the writers emit (plus what llvm-mc/gas produce for equivalent input).
 """
 import typing as ta
 
