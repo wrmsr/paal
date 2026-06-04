@@ -1111,8 +1111,6 @@ paal_rt_call_u64_func(PyObject *module, PyObject *arg)
 }
 
 
-
-
 static PyMethodDef paal_rt_methods[] = {
     {
         "get_build_info",

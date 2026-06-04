@@ -26,17 +26,24 @@ typedef struct {
 
 typedef struct PaalRtState {
     int installed;
+
     PyInterpreterState *interp;
+
     _PyFrameEvalFunction previous_eval_frame;
+
     PaalCodeState **code_states;
     Py_ssize_t code_states_len;
     Py_ssize_t code_states_cap;
+
     PyCodeObject **compile_queue;
     Py_ssize_t compile_queue_head;
     Py_ssize_t compile_queue_len;
     Py_ssize_t compile_queue_cap;
+
     uint64_t threshold;
+
     PyTypeObject *code_memory_type;
+
     PaalRtState *next_active;
 } PaalRtState;
 
