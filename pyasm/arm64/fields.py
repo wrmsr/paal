@@ -1,0 +1,594 @@
+"""
+The arm64 operand-field machinery: each instruction spec describes its operands as Arm64OperandField objects that
+know (a) whether a candidate operand value matches the field (driving encode-time form selection), (b) how to encode
+a matched value into instruction-word bits (possibly emitting a relocation), and (c) how to decode the bits back
+into an operand value. Encoder and decoder are thereby two walks over the same declarations.
+
+Every field exposes `bit_mask` - the word bits it owns - which lets specs compute their fixed-bit masks
+automatically: anything no field owns must match the spec's fixed pattern exactly, so unallocated and mismatched
+encodings fail closed.
+"""
+import abc
+import dataclasses as dc
+import typing as ta
+
+from .._utils import check
+from .._utils.abstract import Abstract
+from ..bits import fits_sint
+from ..bits import sign_extend
+from ..bits import to_unsigned
+from ..errors import DecodingError
+from ..errors import UnsupportedFeatureError
+from ..relocations import Relocation
+from ..relocations import RelocationKind
+from ..relocations import SymbolRef
+from ..relocations import SymbolRefModifier
+from .immediates import decode_logical_immediate
+from .immediates import encode_logical_immediate
+from .immediates import match_movn
+from .immediates import match_movz
+from .operands import Arm64Barrier
+from .operands import Arm64BtiKind
+from .operands import Arm64Condition
+from .operands import Arm64MemOffset
+from .operands import Arm64MemPostIndex
+from .operands import Arm64MemPreIndex
+from .operands import Arm64ShiftedImmediate
+from .registers import Arm64Register
+from .registers import Arm64RegisterKind
+from .registers import find_register
+
+
+##
+
+
+class Arm64RelocationKind(RelocationKind):
+    """The arm64 relocation concepts; object-format writers map these to concrete ELF/Mach-O types."""
+
+    ABS64 = 'abs64'              # 64-bit absolute (data)
+    CALL26 = 'call26'            # bl
+    JUMP26 = 'jump26'            # b
+    ADR_PAGE21 = 'adr_page21'    # adrp page-high bits
+    ADD_LO12 = 'add_lo12'        # add :lo12:
+    LDST8_LO12 = 'ldst8_lo12'    # sized load/store :lo12:
+    LDST16_LO12 = 'ldst16_lo12'
+    LDST32_LO12 = 'ldst32_lo12'
+    LDST64_LO12 = 'ldst64_lo12'
+    LDST128_LO12 = 'ldst128_lo12'
+    GOT_PAGE21 = 'got_page21'    # adrp of a GOT entry
+    GOT_LO12 = 'got_lo12'        # 64-bit load of a GOT entry :got_lo12:
+
+
+_LDST_LO12_BY_SCALE: ta.Mapping[int, Arm64RelocationKind] = {
+    1: Arm64RelocationKind.LDST8_LO12,
+    2: Arm64RelocationKind.LDST16_LO12,
+    4: Arm64RelocationKind.LDST32_LO12,
+    8: Arm64RelocationKind.LDST64_LO12,
+    16: Arm64RelocationKind.LDST128_LO12,
+}
+
+
+@dc.dataclass(frozen=True)
+class EncodedOperand:
+    bits: int
+    relocation: Relocation | None = None
+
+
+def _reloc(kind: RelocationKind, ref: SymbolRef) -> Relocation:
+    return Relocation(0, kind, ref.name, ref.addend)
+
+
+##
+
+
+class Arm64OperandField(Abstract):
+    @property
+    @abc.abstractmethod
+    def bit_mask(self) -> int:
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def matches(self, v: ta.Any) -> bool:
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def encode(self, v: ta.Any) -> EncodedOperand:
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def decode(self, word: int) -> ta.Any:
+        raise NotImplementedError
+
+
+##
+
+
+_GP_BASE_KINDS: ta.AbstractSet[Arm64RegisterKind] = frozenset([
+    Arm64RegisterKind.X,
+    Arm64RegisterKind.W,
+])
+
+_FP_KINDS: ta.AbstractSet[Arm64RegisterKind] = frozenset([
+    Arm64RegisterKind.S,
+    Arm64RegisterKind.D,
+    Arm64RegisterKind.Q,
+])
+
+
+@dc.dataclass(frozen=True)
+class RegField(Arm64OperandField):
+    """
+    A 5-bit register number. `base` is the register kind for numbers 0..30 (or 0..31 for fp views); `alt31` is what
+    number 31 means here (SP/WSP or XZR/WZR), or None if 31 is not allowed.
+    """
+
+    shift: int
+    base: Arm64RegisterKind
+    alt31: Arm64RegisterKind | None = None
+
+    def __post_init__(self) -> None:
+        check.arg(self.base in _GP_BASE_KINDS or (self.base in _FP_KINDS and self.alt31 is None))
+
+    @property
+    def bit_mask(self) -> int:
+        return 0b11111 << self.shift
+
+    def matches(self, v: ta.Any) -> bool:
+        if not isinstance(v, Arm64Register):
+            return False
+        return v.kind is self.base or (self.alt31 is not None and v.kind is self.alt31)
+
+    def encode(self, v: ta.Any) -> EncodedOperand:
+        r = check.isinstance(v, Arm64Register)
+        return EncodedOperand(r.index << self.shift)
+
+    def decode(self, word: int) -> ta.Any:
+        idx = (word >> self.shift) & 0b11111
+        if idx == 31 and self.base in _GP_BASE_KINDS:
+            if self.alt31 is None:
+                raise DecodingError(f'register number 31 not allocated at bit {self.shift}')
+            return find_register(self.alt31, 31)
+        return find_register(self.base, idx)
+
+
+@dc.dataclass(frozen=True)
+class ImmField(Arm64OperandField):
+    """A plain unsigned immediate field (brk #imm, hint #imm, lsr/asr shift amounts, ...)."""
+
+    shift: int
+    bits: int
+    limit: int | None = None  # exclusive upper bound when tighter than the field width
+
+    @property
+    def bit_mask(self) -> int:
+        return ((1 << self.bits) - 1) << self.shift
+
+    def matches(self, v: ta.Any) -> bool:
+        if not isinstance(v, int) or isinstance(v, bool):
+            return False
+        hi = self.limit if self.limit is not None else (1 << self.bits)
+        return 0 <= v < hi
+
+    def encode(self, v: ta.Any) -> EncodedOperand:
+        return EncodedOperand(check.isinstance(v, int) << self.shift)
+
+    def decode(self, word: int) -> ta.Any:
+        return (word >> self.shift) & ((1 << self.bits) - 1)
+
+
+@dc.dataclass(frozen=True)
+class MovImmField(Arm64OperandField):
+    """The movz/movn/movk `#imm16, lsl #hw*16` operand; hw is limited to 0..1 for 32-bit forms."""
+
+    width: int
+
+    @property
+    def bit_mask(self) -> int:
+        return (0xffff << 5) | (0b11 << 21)
+
+    def _as_shifted(self, v: ta.Any) -> Arm64ShiftedImmediate | None:
+        if isinstance(v, int) and not isinstance(v, bool):
+            if 0 <= v <= 0xffff:
+                return Arm64ShiftedImmediate(v, 0)
+            return None
+        if isinstance(v, Arm64ShiftedImmediate):
+            if v.value <= 0xffff and v.shift % 16 == 0 and v.shift < self.width:
+                return v
+            return None
+        return None
+
+    def matches(self, v: ta.Any) -> bool:
+        return self._as_shifted(v) is not None
+
+    def encode(self, v: ta.Any) -> EncodedOperand:
+        si = check.not_none(self._as_shifted(v))
+        return EncodedOperand((si.value << 5) | ((si.shift // 16) << 21))
+
+    def decode(self, word: int) -> ta.Any:
+        imm16 = (word >> 5) & 0xffff
+        hw = (word >> 21) & 0b11
+        if hw == 0:
+            return imm16
+        return Arm64ShiftedImmediate(imm16, hw * 16)
+
+
+@dc.dataclass(frozen=True)
+class MovWideAliasField(Arm64OperandField):
+    """
+    The immediate of the `mov Rd, #imm` wide-move aliases: matches plain ints representable as a single movz
+    (negated=False) or movn (negated=True), encoding into imm16/hw and decoding back to the plain value.
+    """
+
+    width: int
+    negated: bool
+
+    @property
+    def bit_mask(self) -> int:
+        return (0xffff << 5) | (0b11 << 21)
+
+    def _match(self, v: ta.Any) -> ta.Any:
+        if not isinstance(v, int) or isinstance(v, bool):
+            return None
+        if not -(1 << (self.width - 1)) <= v < (1 << self.width):
+            return None
+        masked = v & ((1 << self.width) - 1)  # a negative `mov #imm` means its width-masked bit pattern
+        if self.negated:
+            return match_movn(masked, width=self.width)
+        return match_movz(masked, width=self.width)
+
+    def matches(self, v: ta.Any) -> bool:
+        return self._match(v) is not None
+
+    def encode(self, v: ta.Any) -> EncodedOperand:
+        m = check.not_none(self._match(v))
+        return EncodedOperand((m.imm.value << 5) | ((m.imm.shift // 16) << 21))
+
+    def decode(self, word: int) -> ta.Any:
+        imm16 = (word >> 5) & 0xffff
+        hw = (word >> 21) & 0b11
+        v = imm16 << (hw * 16)
+        if self.negated:
+            v ^= (1 << self.width) - 1
+        return v
+
+
+@dc.dataclass(frozen=True)
+class LogicalImmField(Arm64OperandField):
+    """The 13-bit (12 for 32-bit forms, with N pinned to 0 by the spec mask) bitmask immediate."""
+
+    width: int
+
+    @property
+    def bit_mask(self) -> int:
+        return ((1 << (13 if self.width == 64 else 12)) - 1) << 10
+
+    def matches(self, v: ta.Any) -> bool:
+        if not isinstance(v, int) or isinstance(v, bool):
+            return False
+        return encode_logical_immediate(v, width=self.width) is not None
+
+    def encode(self, v: ta.Any) -> EncodedOperand:
+        field = check.not_none(encode_logical_immediate(check.isinstance(v, int), width=self.width))
+        return EncodedOperand(field << 10)
+
+    def decode(self, word: int) -> ta.Any:
+        field = (word >> 10) & ((1 << (13 if self.width == 64 else 12)) - 1)
+        return decode_logical_immediate(field, width=self.width)
+
+
+@dc.dataclass(frozen=True)
+class AddSubImmField(Arm64OperandField):
+    """
+    The add/sub 12-bit immediate with its optional `lsl #12`, also accepting `#:lo12:sym` page-offset symbol
+    references (which become ADD_LO12 relocations).
+    """
+
+    @property
+    def bit_mask(self) -> int:
+        return (0xfff << 10) | (1 << 22)
+
+    def matches(self, v: ta.Any) -> bool:
+        if isinstance(v, SymbolRef):
+            return v.modifier is SymbolRefModifier.PAGEOFF
+        if isinstance(v, Arm64ShiftedImmediate):
+            return v.value <= 0xfff and v.shift in (0, 12)
+        if isinstance(v, int) and not isinstance(v, bool):
+            return 0 <= v <= 0xfff or ((v & 0xfff) == 0 and 0 <= (v >> 12) <= 0xfff)
+        return False
+
+    def encode(self, v: ta.Any) -> EncodedOperand:
+        if isinstance(v, SymbolRef):
+            return EncodedOperand(0, _reloc(Arm64RelocationKind.ADD_LO12, v))
+        if isinstance(v, Arm64ShiftedImmediate):
+            return EncodedOperand((v.value << 10) | ((1 << 22) if v.shift == 12 else 0))
+        iv = check.isinstance(v, int)
+        if 0 <= iv <= 0xfff:
+            return EncodedOperand(iv << 10)
+        return EncodedOperand(((iv >> 12) << 10) | (1 << 22))
+
+    def decode(self, word: int) -> ta.Any:
+        imm = (word >> 10) & 0xfff
+        if (word >> 22) & 1:
+            return Arm64ShiftedImmediate(imm, 12)
+        return imm
+
+
+@dc.dataclass(frozen=True)
+class ShiftAmountField(Arm64OperandField):
+    """
+    The shift amount of the lsl-immediate alias of ubfm: a single value spread across both immr and imms
+    (immr = -shift mod width, imms = width-1-shift).
+    """
+
+    width: int
+
+    @property
+    def bit_mask(self) -> int:
+        return (0x3f << 16) | (0x3f << 10)
+
+    def matches(self, v: ta.Any) -> bool:
+        if not isinstance(v, int) or isinstance(v, bool):
+            return False
+        return 0 < v < self.width
+
+    def encode(self, v: ta.Any) -> EncodedOperand:
+        s = check.isinstance(v, int)
+        return EncodedOperand(((-s % self.width) << 16) | ((self.width - 1 - s) << 10))
+
+    def decode(self, word: int) -> ta.Any:
+        return self.width - 1 - ((word >> 10) & 0x3f)
+
+
+@dc.dataclass(frozen=True)
+class BranchField(Arm64OperandField):
+    """
+    A pc-relative branch target: an int byte delta (from the instruction itself), or - where `symbol_kind` permits -
+    a plain symbol reference, which encodes as zero plus a relocation.
+    """
+
+    bits: int
+    symbol_kind: Arm64RelocationKind | None = None
+
+    @property
+    def shift(self) -> int:
+        return 5 if self.bits == 19 else 0
+
+    @property
+    def bit_mask(self) -> int:
+        return ((1 << self.bits) - 1) << self.shift
+
+    def matches(self, v: ta.Any) -> bool:
+        if isinstance(v, SymbolRef):
+            return self.symbol_kind is not None and v.modifier is SymbolRefModifier.PLAIN
+        if isinstance(v, int) and not isinstance(v, bool):
+            return v % 4 == 0 and fits_sint(v // 4, self.bits)
+        return False
+
+    def encode(self, v: ta.Any) -> EncodedOperand:
+        if isinstance(v, SymbolRef):
+            return EncodedOperand(0, _reloc(check.not_none(self.symbol_kind), v))
+        delta = check.isinstance(v, int)
+        return EncodedOperand(to_unsigned(delta // 4, self.bits) << self.shift)
+
+    def decode(self, word: int) -> ta.Any:
+        return sign_extend((word >> self.shift) & ((1 << self.bits) - 1), self.bits) * 4
+
+
+@dc.dataclass(frozen=True)
+class AdrpField(Arm64OperandField):
+    """
+    The adrp page operand: a page/got-page symbol reference (becoming an ADR_PAGE21/GOT_PAGE21 relocation), or an
+    int byte delta that must be page-aligned.
+    """
+
+    @property
+    def bit_mask(self) -> int:
+        return (0b11 << 29) | (0x7ffff << 5)
+
+    def matches(self, v: ta.Any) -> bool:
+        if isinstance(v, SymbolRef):
+            return v.modifier in (SymbolRefModifier.PAGE, SymbolRefModifier.GOT_PAGE)
+        if isinstance(v, int) and not isinstance(v, bool):
+            return v % 4096 == 0 and fits_sint(v >> 12, 21)
+        return False
+
+    def encode(self, v: ta.Any) -> EncodedOperand:
+        if isinstance(v, SymbolRef):
+            if v.modifier is SymbolRefModifier.GOT_PAGE:
+                if v.addend:
+                    raise UnsupportedFeatureError('GOT page references cannot carry addends')
+                return EncodedOperand(0, _reloc(Arm64RelocationKind.GOT_PAGE21, v))
+            return EncodedOperand(0, _reloc(Arm64RelocationKind.ADR_PAGE21, v))
+        imm = to_unsigned(check.isinstance(v, int) >> 12, 21)
+        return EncodedOperand(((imm & 0b11) << 29) | ((imm >> 2) << 5))
+
+    def decode(self, word: int) -> ta.Any:
+        imm = (((word >> 5) & 0x7ffff) << 2) | ((word >> 29) & 0b11)
+        return sign_extend(imm, 21) << 12
+
+
+@dc.dataclass(frozen=True)
+class MemUImm12Field(Arm64OperandField):
+    """
+    The scaled unsigned-offset addressing mode `[base, #imm]`, also accepting `[base, #:lo12:sym]` and
+    `[base, #:got_lo12:sym]` symbolic offsets (sized LDST/GOT load relocations).
+    """
+
+    scale: int
+
+    @property
+    def bit_mask(self) -> int:
+        return (0b11111 << 5) | (0xfff << 10)
+
+    def matches(self, v: ta.Any) -> bool:
+        if not isinstance(v, Arm64MemOffset):
+            return False
+        if not (v.base.kind is Arm64RegisterKind.X or v.base.kind is Arm64RegisterKind.SP):
+            return False
+        if isinstance(v.offset, SymbolRef):
+            if v.offset.modifier is SymbolRefModifier.PAGEOFF:
+                return True
+            return v.offset.modifier is SymbolRefModifier.GOT_PAGEOFF and self.scale == 8
+        return v.offset % self.scale == 0 and 0 <= v.offset // self.scale <= 0xfff
+
+    def encode(self, v: ta.Any) -> EncodedOperand:
+        m = check.isinstance(v, Arm64MemOffset)
+        base = m.base.index << 5
+        if isinstance(m.offset, SymbolRef):
+            if m.offset.modifier is SymbolRefModifier.GOT_PAGEOFF:
+                if m.offset.addend:
+                    raise UnsupportedFeatureError('GOT page-offset references cannot carry addends')
+                return EncodedOperand(base, _reloc(Arm64RelocationKind.GOT_LO12, m.offset))
+            return EncodedOperand(base, _reloc(_LDST_LO12_BY_SCALE[self.scale], m.offset))
+        return EncodedOperand(base | ((m.offset // self.scale) << 10))
+
+    def decode(self, word: int) -> ta.Any:
+        base = _decode_base(word)
+        return Arm64MemOffset(base, ((word >> 10) & 0xfff) * self.scale)
+
+
+def _decode_base(word: int) -> Arm64Register:
+    idx = (word >> 5) & 0b11111
+    if idx == 31:
+        return find_register(Arm64RegisterKind.SP, 31)
+    return find_register(Arm64RegisterKind.X, idx)
+
+
+@dc.dataclass(frozen=True)
+class MemBaseField(Arm64OperandField):
+    """Base-register-only addressing `[base]` (exclusives, acquire/release, LSE atomics)."""
+
+    @property
+    def bit_mask(self) -> int:
+        return 0b11111 << 5
+
+    def matches(self, v: ta.Any) -> bool:
+        return (
+            isinstance(v, Arm64MemOffset) and
+            (v.base.kind is Arm64RegisterKind.X or v.base.kind is Arm64RegisterKind.SP) and
+            v.offset == 0
+        )
+
+    def encode(self, v: ta.Any) -> EncodedOperand:
+        return EncodedOperand(check.isinstance(v, Arm64MemOffset).base.index << 5)
+
+    def decode(self, word: int) -> ta.Any:
+        return Arm64MemOffset(_decode_base(word), 0)
+
+
+@dc.dataclass(frozen=True)
+class MemPairField(Arm64OperandField):
+    """The ldp/stp 7-bit scaled signed offset, in one of the three indexing modes."""
+
+    scale: int
+    mode: type  # Arm64MemOffset | Arm64MemPreIndex | Arm64MemPostIndex
+
+    @property
+    def bit_mask(self) -> int:
+        return (0b11111 << 5) | (0x7f << 15)
+
+    def matches(self, v: ta.Any) -> bool:
+        if type(v) is not self.mode or not isinstance(v, (Arm64MemOffset, Arm64MemPreIndex, Arm64MemPostIndex)):
+            return False
+        if not (v.base.kind is Arm64RegisterKind.X or v.base.kind is Arm64RegisterKind.SP):
+            return False
+        off = v.offset
+        return isinstance(off, int) and off % self.scale == 0 and fits_sint(off // self.scale, 7)
+
+    def encode(self, v: ta.Any) -> EncodedOperand:
+        return EncodedOperand((v.base.index << 5) | (to_unsigned(v.offset // self.scale, 7) << 15))
+
+    def decode(self, word: int) -> ta.Any:
+        off = sign_extend((word >> 15) & 0x7f, 7) * self.scale
+        return self.mode(_decode_base(word), off)
+
+
+@dc.dataclass(frozen=True)
+class MemSImm9Field(Arm64OperandField):
+    """The single-register pre/post-index 9-bit signed offset (str x0, [sp, -16]! and friends)."""
+
+    mode: type  # Arm64MemPreIndex | Arm64MemPostIndex
+
+    @property
+    def bit_mask(self) -> int:
+        return (0b11111 << 5) | (0x1ff << 12)
+
+    def matches(self, v: ta.Any) -> bool:
+        if type(v) is not self.mode or not isinstance(v, (Arm64MemPreIndex, Arm64MemPostIndex)):
+            return False
+        if not (v.base.kind is Arm64RegisterKind.X or v.base.kind is Arm64RegisterKind.SP):
+            return False
+        return fits_sint(v.offset, 9)
+
+    def encode(self, v: ta.Any) -> EncodedOperand:
+        return EncodedOperand((v.base.index << 5) | (to_unsigned(v.offset, 9) << 12))
+
+    def decode(self, word: int) -> ta.Any:
+        return self.mode(_decode_base(word), sign_extend((word >> 12) & 0x1ff, 9))
+
+
+@dc.dataclass(frozen=True)
+class CondField(Arm64OperandField):
+    """A condition-code operand (cset/csel/csinc); `invert` handles cset's inverted-condition encoding."""
+
+    shift: int
+    invert: bool = False
+
+    @property
+    def bit_mask(self) -> int:
+        return 0b1111 << self.shift
+
+    def matches(self, v: ta.Any) -> bool:
+        if not isinstance(v, Arm64Condition):
+            return False
+        return not self.invert or v.value < 14  # al/nv cannot be inverted
+
+    def encode(self, v: ta.Any) -> EncodedOperand:
+        c = check.isinstance(v, Arm64Condition)
+        if self.invert:
+            c = c.inverted
+        return EncodedOperand(c.value << self.shift)
+
+    def decode(self, word: int) -> ta.Any:
+        c = Arm64Condition((word >> self.shift) & 0b1111)
+        if self.invert:
+            if c.value >= 14:
+                raise DecodingError('al/nv condition in inverted-condition alias')
+            c = c.inverted
+        return c
+
+
+@dc.dataclass(frozen=True)
+class BarrierField(Arm64OperandField):
+    @property
+    def bit_mask(self) -> int:
+        return 0b1111 << 8
+
+    def matches(self, v: ta.Any) -> bool:
+        return isinstance(v, Arm64Barrier)
+
+    def encode(self, v: ta.Any) -> EncodedOperand:
+        return EncodedOperand(check.isinstance(v, Arm64Barrier).value << 8)
+
+    def decode(self, word: int) -> ta.Any:
+        v = (word >> 8) & 0b1111
+        try:
+            return Arm64Barrier(v)
+        except ValueError:
+            raise DecodingError(f'unsupported barrier domain: {v:#x}') from None
+
+
+@dc.dataclass(frozen=True)
+class BtiField(Arm64OperandField):
+    @property
+    def bit_mask(self) -> int:
+        return 0b11 << 6
+
+    def matches(self, v: ta.Any) -> bool:
+        return isinstance(v, Arm64BtiKind)
+
+    def encode(self, v: ta.Any) -> EncodedOperand:
+        return EncodedOperand(check.isinstance(v, Arm64BtiKind).value << 6)
+
+    def decode(self, word: int) -> ta.Any:
+        return Arm64BtiKind((word >> 6) & 0b11)

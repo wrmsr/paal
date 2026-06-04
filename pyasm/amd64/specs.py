@@ -1,0 +1,418 @@
+"""
+The amd64 instruction spec table - the declarative forms the encoder and decoder walk. Forms are emitted in encode
+priority order (first match wins), so for a given mnemonic the shorter/canonical encodings precede the longer ones
+(reg-reg uses the MR store-form, small immediates use the sign-extended imm8 form, ...), matching llvm-mc's choices.
+
+Every form is proven against llvm-mc by the sweep tests; nothing here is trusted by transcription alone.
+"""
+import typing as ta
+
+from .forms import AccRole
+from .forms import Amd64Encoding
+from .forms import FixedImmRole
+from .forms import FixedRegRole
+from .forms import ImmRole
+from .forms import OperandRole
+from .forms import OpRegRole
+from .forms import RegRole
+from .forms import RelRole
+from .forms import RmRole
+from .registers import Amd64RegisterClass as C  # noqa: N817
+from .registers import Amd64Registers as R  # noqa: N817
+
+
+##
+# condition codes: (tttn, primary mnemonic suffix, accepted alias suffixes)
+
+CONDITION_CODES: ta.Sequence[tuple[int, str, tuple[str, ...]]] = (
+    (0x0, 'o', ()),
+    (0x1, 'no', ()),
+    (0x2, 'b', ('c', 'nae')),
+    (0x3, 'ae', ('nb', 'nc')),
+    (0x4, 'e', ('z',)),
+    (0x5, 'ne', ('nz',)),
+    (0x6, 'be', ('na',)),
+    (0x7, 'a', ('nbe',)),
+    (0x8, 's', ()),
+    (0x9, 'ns', ()),
+    (0xa, 'p', ('pe',)),
+    (0xb, 'np', ('po',)),
+    (0xc, 'l', ('nge',)),
+    (0xd, 'ge', ('nl',)),
+    (0xe, 'le', ('ng',)),
+    (0xf, 'g', ('nle',)),
+)
+
+
+# (suffix, width, gpr operand-size prefixes, rex_w, opsize16)
+_GPR_WIDTHS: ta.Sequence[tuple[str, int, tuple[int, ...], bool, bool]] = (
+    ('b', 8, (), False, False),
+    ('w', 16, (0x66,), False, True),
+    ('l', 32, (), False, False),
+    ('q', 64, (), True, False),
+)
+
+
+##
+
+
+class _Builder:
+    def __init__(self) -> None:
+        super().__init__()
+
+        self._specs: list[Amd64Encoding] = []
+
+    def add(
+            self,
+            mnemonic: str,
+            opcode: tuple[int, ...],
+            roles: tuple[OperandRole, ...] = (),
+            *,
+            prefixes: tuple[int, ...] = (),
+            rex_w: bool = False,
+            modrm_ext: int | None = None,
+            opsize16: bool = False,
+            priority: int = 0,
+            suffix: tuple[int, ...] = (),
+            forbid_rex_b: bool = False,
+    ) -> None:
+        self._specs.append(Amd64Encoding(
+            mnemonic=mnemonic,
+            prefixes=prefixes,
+            rex_w=rex_w,
+            opcode=opcode,
+            roles=roles,
+            modrm_ext=modrm_ext,
+            priority=priority,
+            opsize16=opsize16,
+            suffix=suffix,
+            forbid_rex_b=forbid_rex_b,
+        ))
+
+    def build(self) -> tuple[Amd64Encoding, ...]:
+        return tuple(self._specs)
+
+
+def _reg(cls: C, width: int) -> RegRole:
+    return RegRole(cls, width)
+
+
+def _rm(cls: C, width: int, *, reg_ok: bool = True, mem_ok: bool = True) -> RmRole:
+    return RmRole(cls, width, reg_ok, mem_ok)
+
+
+##
+
+
+def _add_alu(b: _Builder, mnemonic: str, base: int, digit: int) -> None:
+    # base is the r/m8,r8 opcode; +1 word/dword/qword, +2/+3 the load directions, +4/+5 the accumulator-immediate
+    # shortcuts, 0x80/0x81/0x83 the generic immediate forms
+    for suffix, width, prefixes, rex_w, opsize16 in _GPR_WIDTHS:
+        mn = mnemonic + suffix
+        if width == 8:
+            mr, rm, imm_op = base, base + 2, 0x80
+        else:
+            mr, rm, imm_op = base + 1, base + 3, 0x81
+        gp = (C.GPR, width)
+        # store form (reg -> r/m); chosen for reg-reg so it matches llvm's canonical encoding
+        b.add(mn, (mr,), (_reg(*gp), _rm(*gp)), prefixes=prefixes, rex_w=rex_w, opsize16=opsize16)
+        # load form (r/m -> reg)
+        b.add(mn, (rm,), (_rm(*gp), _reg(*gp)), prefixes=prefixes, rex_w=rex_w, opsize16=opsize16)
+        imm_size = 1 if width == 8 else (2 if width == 16 else 4)
+        if width != 8:
+            # sign-extended imm8 form (shortest for small immediates)
+            b.add(mn, (0x83,), (ImmRole(1, opsize=width), _rm(*gp)), prefixes=prefixes, rex_w=rex_w,
+                  opsize16=opsize16, modrm_ext=digit, priority=20)
+        # accumulator-immediate shortcut (no modrm byte) - llvm's choice for $imm32 into the accumulator
+        b.add(mn, (base + (4 if width == 8 else 5),), (ImmRole(imm_size, opsize=width), AccRole(width)),
+              prefixes=prefixes, rex_w=rex_w, opsize16=opsize16, priority=10)
+        # generic immediate form
+        b.add(mn, (imm_op,), (ImmRole(imm_size, opsize=width), _rm(*gp)), prefixes=prefixes, rex_w=rex_w,
+              opsize16=opsize16, modrm_ext=digit)
+
+
+def _add_unary(b: _Builder, mnemonic: str, digit: int) -> None:
+    for suffix, width, prefixes, rex_w, opsize16 in _GPR_WIDTHS:
+        op = 0xf6 if width == 8 else 0xf7
+        b.add(mnemonic + suffix, (op,), (_rm(C.GPR, width),), prefixes=prefixes, rex_w=rex_w, opsize16=opsize16,
+              modrm_ext=digit)
+
+
+def _add_shift(b: _Builder, mnemonic: str, digit: int) -> None:
+    for suffix, width, prefixes, rex_w, opsize16 in _GPR_WIDTHS:
+        op1 = 0xd0 if width == 8 else 0xd1   # shift by 1
+        opc = 0xc0 if width == 8 else 0xc1   # shift by imm8
+        opcl = 0xd2 if width == 8 else 0xd3  # shift by cl
+        gp = _rm(C.GPR, width)
+        b.add(mnemonic + suffix, (op1,), (FixedImmRole(1), gp), prefixes=prefixes, rex_w=rex_w, opsize16=opsize16,
+              modrm_ext=digit, priority=10)
+        b.add(mnemonic + suffix, (opcl,), (FixedRegRole(R.CL), gp), prefixes=prefixes, rex_w=rex_w, opsize16=opsize16,
+              modrm_ext=digit)
+        b.add(mnemonic + suffix, (opc,), (ImmRole(1, signed=False), gp), prefixes=prefixes, rex_w=rex_w,
+              opsize16=opsize16, modrm_ext=digit)
+
+
+def _add_mov(b: _Builder) -> None:
+    for suffix, width, prefixes, rex_w, opsize16 in _GPR_WIDTHS:
+        mn = 'mov' + suffix
+        mr = 0x88 if width == 8 else 0x89
+        rm = 0x8a if width == 8 else 0x8b
+        mi = 0xc6 if width == 8 else 0xc7
+        oi = 0xb0 if width == 8 else 0xb8
+        gp = (C.GPR, width)
+        b.add(mn, (mr,), (_reg(*gp), _rm(*gp)), prefixes=prefixes, rex_w=rex_w, opsize16=opsize16)
+        b.add(mn, (rm,), (_rm(*gp), _reg(*gp)), prefixes=prefixes, rex_w=rex_w, opsize16=opsize16)
+        imm_size = 1 if width == 8 else (2 if width == 16 else 4)
+        if width == 64:
+            # 64-bit: the sign-extended imm32 (C7) form is preferred; movabs (below) handles wider immediates
+            b.add(mn, (mi,), (ImmRole(4, opsize=64), _rm(*gp)), rex_w=True, modrm_ext=0, priority=10)
+            b.add(mn, (oi,), (ImmRole(8, signed=False), OpRegRole(*gp)), rex_w=True)
+        else:
+            # narrower: the +rd immediate form is shortest for a register destination
+            b.add(mn, (oi,), (ImmRole(imm_size, signed=False, opsize=width), OpRegRole(*gp)), prefixes=prefixes,
+                  rex_w=rex_w, opsize16=opsize16, priority=10)
+            b.add(mn, (mi,), (ImmRole(imm_size, opsize=width), _rm(*gp)), prefixes=prefixes, rex_w=rex_w,
+                  opsize16=opsize16, modrm_ext=0)
+    # movabs imm64 -> reg (priority above movq's b8 form so the b8 opcode disassembles as movabsq)
+    b.add('movabsq', (0xb8,), (ImmRole(8, signed=False), OpRegRole(C.GPR, 64)), rex_w=True, priority=5)
+
+
+def _build_specs() -> tuple[Amd64Encoding, ...]:  # noqa: PLR0915
+    b = _Builder()
+
+    # integer alu
+    _add_alu(b, 'add', 0x00, 0)
+    _add_alu(b, 'or', 0x08, 1)
+    _add_alu(b, 'and', 0x20, 4)
+    _add_alu(b, 'sub', 0x28, 5)
+    _add_alu(b, 'xor', 0x30, 6)
+    _add_alu(b, 'cmp', 0x38, 7)
+
+    # test (only the MR and MI forms exist)
+    for suffix, width, prefixes, rex_w, opsize16 in _GPR_WIDTHS:
+        op_mr = 0x84 if width == 8 else 0x85
+        op_mi = 0xf6 if width == 8 else 0xf7
+        op_acc = 0xa8 if width == 8 else 0xa9
+        gp = (C.GPR, width)
+        b.add('test' + suffix, (op_mr,), (_reg(*gp), _rm(*gp)), prefixes=prefixes, rex_w=rex_w, opsize16=opsize16)
+        imm_size = 1 if width == 8 else (2 if width == 16 else 4)
+        b.add('test' + suffix, (op_acc,), (ImmRole(imm_size, opsize=width), AccRole(width)), prefixes=prefixes,
+              rex_w=rex_w, opsize16=opsize16, priority=10)
+        b.add('test' + suffix, (op_mi,), (ImmRole(imm_size, opsize=width), _rm(*gp)), prefixes=prefixes, rex_w=rex_w,
+              opsize16=opsize16, modrm_ext=0)
+
+    # unary
+    _add_unary(b, 'not', 2)
+    _add_unary(b, 'neg', 3)
+    _add_unary(b, 'mul', 4)
+    _add_unary(b, 'imul', 5)
+    _add_unary(b, 'div', 6)
+    _add_unary(b, 'idiv', 7)
+
+    # imul 2-op and 3-op
+    for suffix, width, prefixes, rex_w, opsize16 in _GPR_WIDTHS:
+        if width == 8:
+            continue
+        gp = (C.GPR, width)
+        b.add('imul' + suffix, (0x0f, 0xaf), (_rm(*gp), _reg(*gp)), prefixes=prefixes, rex_w=rex_w, opsize16=opsize16)
+        b.add('imul' + suffix, (0x6b,), (ImmRole(1, opsize=width), _rm(*gp), _reg(*gp)), prefixes=prefixes,
+              rex_w=rex_w, opsize16=opsize16, priority=10)
+        imm_size = 2 if width == 16 else 4
+        b.add('imul' + suffix, (0x69,), (ImmRole(imm_size, opsize=width), _rm(*gp), _reg(*gp)), prefixes=prefixes,
+              rex_w=rex_w, opsize16=opsize16)
+
+    # shifts
+    _add_shift(b, 'shl', 4)
+    _add_shift(b, 'sal', 4)
+    _add_shift(b, 'shr', 5)
+    _add_shift(b, 'sar', 7)
+
+    # mov family
+    _add_mov(b)
+
+    # lea (memory source only)
+    for suffix, width, prefixes, rex_w, opsize16 in _GPR_WIDTHS:
+        if width == 8:
+            continue
+        b.add('lea' + suffix, (0x8d,), (_rm(C.GPR, width, reg_ok=False), _reg(C.GPR, width)),
+              prefixes=prefixes, rex_w=rex_w, opsize16=opsize16)
+
+    # zero/sign extension (movzx/movsx); AT&T spelling encodes both source and dest widths
+    _add_ext(b)
+
+    # sign-extend rax into rdx (for division)
+    b.add('cltd', (0x99,))
+    b.add('cqto', (0x99,), rex_w=True)
+    b.add('cwtl', (0x98,), opsize16=False)
+    b.add('cltq', (0x98,), rex_w=True)
+
+    # stack
+    b.add('pushq', (0x50,), (OpRegRole(C.GPR, 64),), priority=10)
+    b.add('pushq', (0xff,), (_rm(C.GPR, 64),), modrm_ext=6)
+    b.add('popq', (0x58,), (OpRegRole(C.GPR, 64),), priority=10)
+    b.add('popq', (0x8f,), (_rm(C.GPR, 64),), modrm_ext=0)
+
+    # control flow
+    b.add('callq', (0xe8,), (RelRole(4),))
+    b.add('callq', (0xff,), (_rm(C.GPR, 64),), modrm_ext=2, priority=10)  # indirect *%reg / *mem
+    # rel8 short forms precede rel32 so a literal int8 displacement re-encodes to the short form; a symbolic target
+    # is rejected by rel8 (allow_symbol=False) and takes the rel32 form (which carries the relocation)
+    b.add('jmp', (0xeb,), (RelRole(1, allow_symbol=False),))
+    b.add('jmp', (0xe9,), (RelRole(4),))
+    b.add('jmpq', (0xff,), (_rm(C.GPR, 64),), modrm_ext=4, priority=10)
+    for tttn, primary, aliases in CONDITION_CODES:
+        for cc in (primary, *aliases):
+            b.add('j' + cc, (0x70 + tttn,), (RelRole(1, allow_symbol=False),))
+            b.add('j' + cc, (0x0f, 0x80 + tttn), (RelRole(4),))
+
+    # setcc / cmovcc (primary spellings and their aliases; cmov takes a width suffix, as gas spells it)
+    for tttn, primary, aliases in CONDITION_CODES:
+        for cc in (primary, *aliases):
+            b.add('set' + cc, (0x0f, 0x90 + tttn), (_rm(C.GPR, 8),), modrm_ext=0)
+            for suffix, width, prefixes, rex_w, opsize16 in _GPR_WIDTHS:
+                if width == 8:
+                    continue
+                b.add('cmov' + cc + suffix, (0x0f, 0x40 + tttn), (_rm(C.GPR, width), _reg(C.GPR, width)),
+                      prefixes=prefixes, rex_w=rex_w, opsize16=opsize16)
+
+    # xchg (symmetric, implicitly atomic). With the accumulator, llvm uses the 1-byte 0x90+rd short form; otherwise
+    # the (rm, reg) form first so reg-reg pairs encode like llvm (the second operand lands in ModRM.reg).
+    for suffix, width, prefixes, rex_w, opsize16 in _GPR_WIDTHS:
+        op = 0x86 if width == 8 else 0x87
+        gp = (C.GPR, width)
+        if width != 8:
+            b.add('xchg' + suffix, (0x90,), (AccRole(width), OpRegRole(*gp)),
+                  prefixes=prefixes, rex_w=rex_w, opsize16=opsize16, priority=10)
+            b.add('xchg' + suffix, (0x90,), (OpRegRole(*gp), AccRole(width)),
+                  prefixes=prefixes, rex_w=rex_w, opsize16=opsize16, priority=10)
+        b.add('xchg' + suffix, (op,), (_rm(*gp), _reg(*gp)), prefixes=prefixes, rex_w=rex_w, opsize16=opsize16)
+        b.add('xchg' + suffix, (op,), (_reg(*gp), _rm(*gp, reg_ok=False)),
+              prefixes=prefixes, rex_w=rex_w, opsize16=opsize16)
+
+    # misc
+    b.add('ret', (0xc3,))
+    b.add('leave', (0xc9,))
+    b.add('ud2', (0x0f, 0x0b))
+    b.add('nop', (0x90,), priority=20, forbid_rex_b=True)  # 0x90 is nop only without rex.b (else xchg rAX, r8+)
+    # the multi-byte nops (0f 1f /0), used for alignment fill; needed for disassembling padded code
+    b.add('nopl', (0x0f, 0x1f), (_rm(C.GPR, 32),), modrm_ext=0)
+    b.add('nopw', (0x0f, 0x1f), (_rm(C.GPR, 16),), modrm_ext=0, opsize16=True, prefixes=(0x66,))
+    b.add('endbr64', (0x0f, 0x1e), prefixes=(0xf3,), suffix=(0xfa,))
+
+    # sse2 scalar
+    _add_sse(b)
+
+    # atomics
+    _add_atomics(b)
+
+    return b.build()
+
+
+def _add_atomics(b: _Builder) -> None:
+    # the lock prefix itself is modeled on Amd64Instruction.lock; these are the read-modify-write carriers used for
+    # the free-threaded refcount dance. The starter set; new memory-order/size variants are cheap additional rows.
+    for suffix, width, prefixes, rex_w, opsize16 in _GPR_WIDTHS:
+        gp = (C.GPR, width)
+        xadd = 0xc0 if width == 8 else 0xc1
+        cmpxchg = 0xb0 if width == 8 else 0xb1
+        b.add('xadd' + suffix, (0x0f, xadd), (_reg(*gp), _rm(*gp)), prefixes=prefixes, rex_w=rex_w, opsize16=opsize16)
+        b.add('cmpxchg' + suffix, (0x0f, cmpxchg), (_reg(*gp), _rm(*gp)),
+              prefixes=prefixes, rex_w=rex_w, opsize16=opsize16)
+
+    # fences and the spin-loop hint (fixed-suffix forms sharing opcode 0f ae)
+    b.add('mfence', (0x0f, 0xae), suffix=(0xf0,))
+    b.add('lfence', (0x0f, 0xae), suffix=(0xe8,))
+    b.add('sfence', (0x0f, 0xae), suffix=(0xf8,))
+    b.add('pause', (0x90,), prefixes=(0xf3,))
+
+
+def _add_ext(b: _Builder) -> None:
+    # movzbw/movzbl/movzbq, movzwl/movzwq; movsb*/movsw*; movslq
+    src_dsts = (
+        ('b', 8, 'w', 16, (0x66,), False),
+        ('b', 8, 'l', 32, (), False),
+        ('b', 8, 'q', 64, (), True),
+        ('w', 16, 'l', 32, (), False),
+        ('w', 16, 'q', 64, (), True),
+    )
+    for ssfx, sw, dsfx, dw, prefixes, rex_w in src_dsts:
+        b.add('movz' + ssfx + dsfx, (0x0f, 0xb6 if sw == 8 else 0xb7),
+              (_rm(C.GPR, sw), _reg(C.GPR, dw)), prefixes=prefixes, rex_w=rex_w)
+        b.add('movs' + ssfx + dsfx, (0x0f, 0xbe if sw == 8 else 0xbf),
+              (_rm(C.GPR, sw), _reg(C.GPR, dw)), prefixes=prefixes, rex_w=rex_w)
+    # movslq (sign-extend dword to qword): opcode 0x63
+    b.add('movslq', (0x63,), (_rm(C.GPR, 32), _reg(C.GPR, 64)), rex_w=True)
+
+
+def _add_sse(b: _Builder) -> None:
+    x = (C.XMM, 128)
+    f3 = (0xf3,)
+    f2 = (0xf2,)
+    p66 = (0x66,)
+    # scalar moves
+    b.add('movss', (0x0f, 0x10), (_rm(*x), _reg(*x)), prefixes=f3)            # load form
+    b.add('movss', (0x0f, 0x11), (_reg(*x), _rm(*x, reg_ok=False)), prefixes=f3)  # store form (mem dest)
+    b.add('movsd', (0x0f, 0x10), (_rm(*x), _reg(*x)), prefixes=f2)
+    b.add('movsd', (0x0f, 0x11), (_reg(*x), _rm(*x, reg_ok=False)), prefixes=f2)
+    b.add('movaps', (0x0f, 0x28), (_rm(*x), _reg(*x)))               # load (reg dest)
+    b.add('movaps', (0x0f, 0x29), (_reg(*x), _rm(*x, reg_ok=False)))  # store (mem dest)
+    b.add('movapd', (0x0f, 0x28), (_rm(*x), _reg(*x)), prefixes=p66)
+    b.add('movapd', (0x0f, 0x29), (_reg(*x), _rm(*x, reg_ok=False)), prefixes=p66)
+
+    # arithmetic
+    for mn, pfx, op in (
+        ('addss', f3, 0x58), ('addsd', f2, 0x58),
+        ('subss', f3, 0x5c), ('subsd', f2, 0x5c),
+        ('mulss', f3, 0x59), ('mulsd', f2, 0x59),
+        ('divss', f3, 0x5e), ('divsd', f2, 0x5e),
+    ):
+        b.add(mn, (0x0f, op), (_rm(*x), _reg(*x)), prefixes=pfx)
+    b.add('xorps', (0x0f, 0x57), (_rm(*x), _reg(*x)))
+    b.add('xorpd', (0x0f, 0x57), (_rm(*x), _reg(*x)), prefixes=p66)
+    b.add('pxor', (0x0f, 0xef), (_rm(*x), _reg(*x)), prefixes=p66)
+
+    # comparisons
+    b.add('ucomiss', (0x0f, 0x2e), (_rm(*x), _reg(*x)))
+    b.add('ucomisd', (0x0f, 0x2e), (_rm(*x), _reg(*x)), prefixes=p66)
+
+    # conversions
+    b.add('cvtss2sd', (0x0f, 0x5a), (_rm(*x), _reg(*x)), prefixes=f3)
+    b.add('cvtsd2ss', (0x0f, 0x5a), (_rm(*x), _reg(*x)), prefixes=f2)
+    # float -> int (truncating); the dest-width is spelled with an l/q suffix (gas/qbe) - both spellings accepted
+    for mn in ('cvttss2si', 'cvttss2sil'):
+        b.add(mn, (0x0f, 0x2c), (_rm(*x), _reg(C.GPR, 32)), prefixes=f3)
+    b.add('cvttss2siq', (0x0f, 0x2c), (_rm(*x), _reg(C.GPR, 64)), prefixes=f3, rex_w=True)
+    for mn in ('cvttsd2si', 'cvttsd2sil'):
+        b.add(mn, (0x0f, 0x2c), (_rm(*x), _reg(C.GPR, 32)), prefixes=f2)
+    b.add('cvttsd2siq', (0x0f, 0x2c), (_rm(*x), _reg(C.GPR, 64)), prefixes=f2, rex_w=True)
+    # int -> float; the source operand-width is spelled with an l/q suffix (the bare gas spelling, which infers it
+    # from a register source, is normalized to a suffix by the text frontend)
+    b.add('cvtsi2ssl', (0x0f, 0x2a), (_rm(C.GPR, 32), _reg(*x)), prefixes=f3)
+    b.add('cvtsi2ssq', (0x0f, 0x2a), (_rm(C.GPR, 64), _reg(*x)), prefixes=f3, rex_w=True)
+    b.add('cvtsi2sdl', (0x0f, 0x2a), (_rm(C.GPR, 32), _reg(*x)), prefixes=f2)
+    b.add('cvtsi2sdq', (0x0f, 0x2a), (_rm(C.GPR, 64), _reg(*x)), prefixes=f2, rex_w=True)
+    # gpr <-> xmm bit moves (movd handles its memory operand through 6e/7e directly)
+    b.add('movd', (0x0f, 0x6e), (_rm(C.GPR, 32), _reg(*x)), prefixes=p66)
+    b.add('movd', (0x0f, 0x7e), (_reg(*x), _rm(C.GPR, 32)), prefixes=p66)
+    # movq gpr <-> xmm: register-only (memory uses the dedicated xmm/m64 forms below, as llvm does)
+    b.add('movq', (0x0f, 0x6e), (_rm(C.GPR, 64, mem_ok=False), _reg(*x)), prefixes=p66, rex_w=True, priority=10)
+    b.add('movq', (0x0f, 0x7e), (_reg(*x), _rm(C.GPR, 64, mem_ok=False)), prefixes=p66, rex_w=True, priority=10)
+    # movq load xmm <- xmm/m64 (F3 0F 7E) and store xmm/m64 <- xmm (66 0F D6)
+    b.add('movq', (0x0f, 0x7e), (_rm(*x), _reg(*x)), prefixes=f3)
+    b.add('movq', (0x0f, 0xd6), (_reg(*x), _rm(*x)), prefixes=p66)
+
+
+##
+
+
+AMD64_INSTRUCTION_SPECS: tuple[Amd64Encoding, ...] = _build_specs()
+
+
+def _build_specs_by_mnemonic() -> ta.Mapping[str, tuple[Amd64Encoding, ...]]:
+    out: dict[str, list[Amd64Encoding]] = {}
+    for s in sorted(AMD64_INSTRUCTION_SPECS, key=lambda s: -s.priority):
+        out.setdefault(s.mnemonic, []).append(s)
+    return {k: tuple(v) for k, v in out.items()}
+
+
+AMD64_SPECS_BY_MNEMONIC: ta.Mapping[str, tuple[Amd64Encoding, ...]] = _build_specs_by_mnemonic()

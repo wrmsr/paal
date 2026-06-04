@@ -1,0 +1,448 @@
+"""
+The arm64 instruction spec table - the single declarative source both the encoder and decoder walk.
+
+Each spec is: canonical mnemonic, operand fields (which own their bits), a fixed-bit pattern, and an automatically
+computed mask covering every bit no field owns. Encode picks the first spec whose mnemonic and operand values match;
+decode picks the highest-priority spec whose fixed bits (and optional extra predicate) match the word. Aliases
+(cmp, mov, lsl, cset, ...) are ordinary rows that pin extra bits and carry higher decode priority, mirroring ARM's
+preferred-disassembly rules.
+
+Every row is validated against llvm-mc by the sweep tests; nothing here is trusted by transcription alone.
+"""
+import dataclasses as dc
+import typing as ta
+
+from .._utils import check
+from .fields import AddSubImmField
+from .fields import AdrpField
+from .fields import Arm64OperandField
+from .fields import Arm64RelocationKind
+from .fields import BarrierField
+from .fields import BranchField
+from .fields import BtiField
+from .fields import CondField
+from .fields import ImmField
+from .fields import LogicalImmField
+from .fields import MemBaseField
+from .fields import MemPairField
+from .fields import MemSImm9Field
+from .fields import MemUImm12Field
+from .fields import MovImmField
+from .fields import MovWideAliasField
+from .fields import RegField
+from .fields import ShiftAmountField
+from .immediates import move_wide_preferred
+from .operands import Arm64Condition
+from .operands import Arm64MemOffset
+from .operands import Arm64MemPostIndex
+from .operands import Arm64MemPreIndex
+from .registers import Arm64RegisterKind
+
+
+##
+
+
+@dc.dataclass(frozen=True)
+class Arm64InstructionSpec:
+    mnemonic: str
+    operands: tuple[Arm64OperandField, ...]
+    bits: int
+    mask: int
+    priority: int = 0
+    decode_when: ta.Callable[[int], bool] | None = None
+
+
+def _spec(
+        mnemonic: str,
+        bits: int,
+        *operands: Arm64OperandField,
+        priority: int = 0,
+        decode_when: ta.Callable[[int], bool] | None = None,
+) -> Arm64InstructionSpec:
+    field_bits = 0
+    for f in operands:
+        check.state(field_bits & f.bit_mask == 0, lambda: f'{mnemonic}: overlapping operand fields')  # noqa: B023
+        field_bits |= f.bit_mask
+    mask = 0xffffffff ^ field_bits
+    check.state(bits & ~mask == 0, lambda: f'{mnemonic}: fixed bits overlap operand fields')
+    return Arm64InstructionSpec(mnemonic, tuple(operands), bits, mask, priority, decode_when)
+
+
+##
+# field shorthands
+
+
+def _x(shift: int) -> RegField:
+    return RegField(shift, Arm64RegisterKind.X, Arm64RegisterKind.XZR)
+
+
+def _w(shift: int) -> RegField:
+    return RegField(shift, Arm64RegisterKind.W, Arm64RegisterKind.WZR)
+
+
+def _xo(shift: int) -> RegField:  # x register only, 31 unallocated
+    return RegField(shift, Arm64RegisterKind.X)
+
+
+def _xsp(shift: int) -> RegField:
+    return RegField(shift, Arm64RegisterKind.X, Arm64RegisterKind.SP)
+
+
+def _wsp(shift: int) -> RegField:
+    return RegField(shift, Arm64RegisterKind.W, Arm64RegisterKind.WSP)
+
+
+def _vs(shift: int) -> RegField:
+    return RegField(shift, Arm64RegisterKind.S)
+
+
+def _vd(shift: int) -> RegField:
+    return RegField(shift, Arm64RegisterKind.D)
+
+
+def _vq(shift: int) -> RegField:
+    return RegField(shift, Arm64RegisterKind.Q)
+
+
+def _field(word: int, shift: int, bits: int) -> int:
+    return (word >> shift) & ((1 << bits) - 1)
+
+
+##
+
+
+def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
+    specs: list[Arm64InstructionSpec] = []
+    put = specs.append
+
+    # data processing - register
+
+    # add/sub shifted-register (shift fixed at lsl #0; that is all we ever emit)
+    put(_spec('add', 0x8b000000, _x(0), _x(5), _x(16)))
+    put(_spec('add', 0x0b000000, _w(0), _w(5), _w(16)))
+    put(_spec('sub', 0xcb000000, _x(0), _x(5), _x(16)))
+    put(_spec('sub', 0x4b000000, _w(0), _w(5), _w(16)))
+
+    # add/sub extended-register, uxtx #0 form - the sp-capable spelling; decodes only when sp is involved
+    def _sp31(word: int) -> bool:
+        return _field(word, 0, 5) == 31 or _field(word, 5, 5) == 31
+
+    put(_spec('add', 0x8b206000, _xsp(0), _xsp(5), _x(16), decode_when=_sp31))
+    put(_spec('sub', 0xcb206000, _xsp(0), _xsp(5), _x(16), decode_when=_sp31))
+
+    put(_spec('neg', 0xcb0003e0, _x(0), _x(16), priority=10))
+    put(_spec('neg', 0x4b0003e0, _w(0), _w(16), priority=10))
+
+    # cmp/cmn are subs/adds with Rd pinned to zr
+    put(_spec('cmp', 0xeb00001f, _x(5), _x(16), priority=10))
+    put(_spec('cmp', 0x6b00001f, _w(5), _w(16), priority=10))
+    put(_spec('cmn', 0xab00001f, _x(5), _x(16), priority=10))
+    put(_spec('cmn', 0x2b00001f, _w(5), _w(16), priority=10))
+
+    # data processing - immediate
+
+    put(_spec('add', 0x91000000, _xsp(0), _xsp(5), AddSubImmField()))
+    put(_spec('add', 0x11000000, _wsp(0), _wsp(5), AddSubImmField()))
+    put(_spec('sub', 0xd1000000, _xsp(0), _xsp(5), AddSubImmField()))
+    put(_spec('sub', 0x51000000, _wsp(0), _wsp(5), AddSubImmField()))
+
+    put(_spec('cmp', 0xf100001f, _xsp(5), AddSubImmField(), priority=10))
+    put(_spec('cmp', 0x7100001f, _wsp(5), AddSubImmField(), priority=10))
+    put(_spec('cmn', 0xb100001f, _xsp(5), AddSubImmField(), priority=10))
+    put(_spec('cmn', 0x3100001f, _wsp(5), AddSubImmField(), priority=10))
+
+    # logical - register (shift fixed at lsl #0)
+
+    put(_spec('and', 0x8a000000, _x(0), _x(5), _x(16)))
+    put(_spec('and', 0x0a000000, _w(0), _w(5), _w(16)))
+    put(_spec('orr', 0xaa000000, _x(0), _x(5), _x(16)))
+    put(_spec('orr', 0x2a000000, _w(0), _w(5), _w(16)))
+    put(_spec('eor', 0xca000000, _x(0), _x(5), _x(16)))
+    put(_spec('eor', 0x4a000000, _w(0), _w(5), _w(16)))
+    put(_spec('tst', 0xea00001f, _x(5), _x(16), priority=10))
+    put(_spec('tst', 0x6a00001f, _w(5), _w(16), priority=10))
+
+    # mov register is orr with zr source; the sp-capable spelling (add #0) comes after so plain x-x pairs
+    # encode as orr - encode form selection is table order
+    put(_spec('mov', 0xaa0003e0, _x(0), _x(16), priority=10))
+    put(_spec('mov', 0x2a0003e0, _w(0), _w(16), priority=10))
+    put(_spec('mov', 0x91000000, _xsp(0), _xsp(5), priority=11, decode_when=lambda w: (
+        _field(w, 10, 14) == 0 and _sp31(w)
+    )))
+
+    # logical - immediate
+
+    put(_spec('and', 0x92000000, _xsp(0), _x(5), LogicalImmField(64)))
+    put(_spec('and', 0x12000000, _wsp(0), _w(5), LogicalImmField(32)))
+    put(_spec('orr', 0xb2000000, _xsp(0), _x(5), LogicalImmField(64)))
+    put(_spec('orr', 0x32000000, _wsp(0), _w(5), LogicalImmField(32)))
+    put(_spec('eor', 0xd2000000, _xsp(0), _x(5), LogicalImmField(64)))
+    put(_spec('eor', 0x52000000, _wsp(0), _w(5), LogicalImmField(32)))
+    put(_spec('tst', 0xf200001f, _x(5), LogicalImmField(64), priority=10))
+    put(_spec('tst', 0x7200001f, _w(5), LogicalImmField(32), priority=10))
+
+    # wide moves and the mov-immediate aliases
+
+    # mov from movz: preferred unless (imm16 == 0 and hw != 0)
+    def _movz_mov_ok(w: int) -> bool:
+        return not (_field(w, 5, 16) == 0 and _field(w, 21, 2) != 0)
+
+    put(_spec('mov', 0xd2800000, _x(0), MovWideAliasField(64, negated=False), priority=10,
+              decode_when=_movz_mov_ok))
+    put(_spec('mov', 0x52800000, _w(0), MovWideAliasField(32, negated=False), priority=10,
+              decode_when=_movz_mov_ok))
+
+    # mov from movn: same gate, plus (32-bit) imm16 != 0xffff
+    def _movn_mov_ok_64(w: int) -> bool:
+        return _movz_mov_ok(w)
+
+    def _movn_mov_ok_32(w: int) -> bool:
+        return _movz_mov_ok(w) and _field(w, 5, 16) != 0xffff
+
+    put(_spec('mov', 0x92800000, _x(0), MovWideAliasField(64, negated=True), priority=10,
+              decode_when=_movn_mov_ok_64))
+    put(_spec('mov', 0x12800000, _w(0), MovWideAliasField(32, negated=True), priority=10,
+              decode_when=_movn_mov_ok_32))
+
+    # mov from orr-immediate with zr source: preferred unless a wide move could have encoded the value
+    put(_spec('mov', 0xb20003e0, _xsp(0), LogicalImmField(64), priority=9, decode_when=lambda w: (
+        not move_wide_preferred(_field(w, 10, 13), width=64)
+    )))
+    put(_spec('mov', 0x320003e0, _wsp(0), LogicalImmField(32), priority=9, decode_when=lambda w: (
+        not move_wide_preferred(_field(w, 10, 12), width=32)
+    )))
+
+    put(_spec('movz', 0xd2800000, _x(0), MovImmField(64)))
+    put(_spec('movz', 0x52800000, _w(0), MovImmField(32)))
+    put(_spec('movn', 0x92800000, _x(0), MovImmField(64)))
+    put(_spec('movn', 0x12800000, _w(0), MovImmField(32)))
+    put(_spec('movk', 0xf2800000, _x(0), MovImmField(64)))
+    put(_spec('movk', 0x72800000, _w(0), MovImmField(32)))
+
+    # shifts
+
+    # register forms (lslv/lsrv/asrv, printed by their aliases)
+    put(_spec('lsl', 0x9ac02000, _x(0), _x(5), _x(16)))
+    put(_spec('lsl', 0x1ac02000, _w(0), _w(5), _w(16)))
+    put(_spec('lsr', 0x9ac02400, _x(0), _x(5), _x(16)))
+    put(_spec('lsr', 0x1ac02400, _w(0), _w(5), _w(16)))
+    put(_spec('asr', 0x9ac02800, _x(0), _x(5), _x(16)))
+    put(_spec('asr', 0x1ac02800, _w(0), _w(5), _w(16)))
+
+    # immediate forms (ubfm/sbfm aliases)
+    put(_spec('lsl', 0xd3400000, _x(0), _x(5), ShiftAmountField(64), priority=10, decode_when=lambda w: (
+        _field(w, 16, 6) == _field(w, 10, 6) + 1
+    )))
+    put(_spec('lsl', 0x53000000, _w(0), _w(5), ShiftAmountField(32), priority=10, decode_when=lambda w: (
+        _field(w, 16, 6) < 32 and _field(w, 10, 6) < 32 and _field(w, 16, 6) == _field(w, 10, 6) + 1
+    )))
+    put(_spec('lsr', 0xd340fc00, _x(0), _x(5), ImmField(16, 6), priority=10))
+    put(_spec('lsr', 0x53007c00, _w(0), _w(5), ImmField(16, 6, limit=32), priority=10, decode_when=lambda w: (
+        _field(w, 16, 6) < 32
+    )))
+    put(_spec('asr', 0x9340fc00, _x(0), _x(5), ImmField(16, 6), priority=10))
+    put(_spec('asr', 0x13007c00, _w(0), _w(5), ImmField(16, 6, limit=32), priority=10, decode_when=lambda w: (
+        _field(w, 16, 6) < 32
+    )))
+
+    # extensions (sbfm/ubfm aliases with pinned immr/imms)
+
+    put(_spec('sxtb', 0x93401c00, _x(0), _w(5), priority=10))
+    put(_spec('sxtb', 0x13001c00, _w(0), _w(5), priority=10))
+    put(_spec('sxth', 0x93403c00, _x(0), _w(5), priority=10))
+    put(_spec('sxth', 0x13003c00, _w(0), _w(5), priority=10))
+    put(_spec('sxtw', 0x93407c00, _x(0), _w(5), priority=10))
+    put(_spec('uxtb', 0x53001c00, _w(0), _w(5), priority=10))
+    put(_spec('uxth', 0x53003c00, _w(0), _w(5), priority=10))
+
+    # multiply / divide
+
+    put(_spec('madd', 0x9b000000, _x(0), _x(5), _x(16), _x(10)))
+    put(_spec('madd', 0x1b000000, _w(0), _w(5), _w(16), _w(10)))
+    put(_spec('msub', 0x9b008000, _x(0), _x(5), _x(16), _x(10)))
+    put(_spec('msub', 0x1b008000, _w(0), _w(5), _w(16), _w(10)))
+    put(_spec('mul', 0x9b007c00, _x(0), _x(5), _x(16), priority=10))
+    put(_spec('mul', 0x1b007c00, _w(0), _w(5), _w(16), priority=10))
+    put(_spec('sdiv', 0x9ac00c00, _x(0), _x(5), _x(16)))
+    put(_spec('sdiv', 0x1ac00c00, _w(0), _w(5), _w(16)))
+    put(_spec('udiv', 0x9ac00800, _x(0), _x(5), _x(16)))
+    put(_spec('udiv', 0x1ac00800, _w(0), _w(5), _w(16)))
+
+    # conditional select
+
+    put(_spec('csel', 0x9a800000, _x(0), _x(5), _x(16), CondField(12)))
+    put(_spec('csel', 0x1a800000, _w(0), _w(5), _w(16), CondField(12)))
+    put(_spec('cset', 0x9a9f07e0, _x(0), CondField(12, invert=True), priority=10, decode_when=lambda w: (
+        _field(w, 12, 4) < 14
+    )))
+    put(_spec('cset', 0x1a9f07e0, _w(0), CondField(12, invert=True), priority=10, decode_when=lambda w: (
+        _field(w, 12, 4) < 14
+    )))
+
+    # branches
+
+    put(_spec('b', 0x14000000, BranchField(26, Arm64RelocationKind.JUMP26)))
+    put(_spec('bl', 0x94000000, BranchField(26, Arm64RelocationKind.CALL26)))
+    for c in Arm64Condition:
+        put(_spec(f'b.{c.name.lower()}', 0x54000000 | c.value, BranchField(19)))
+    put(_spec('cbz', 0xb4000000, _x(0), BranchField(19)))
+    put(_spec('cbz', 0x34000000, _w(0), BranchField(19)))
+    put(_spec('cbnz', 0xb5000000, _x(0), BranchField(19)))
+    put(_spec('cbnz', 0x35000000, _w(0), BranchField(19)))
+    put(_spec('blr', 0xd63f0000, _xo(5)))
+    put(_spec('br', 0xd61f0000, _xo(5)))
+    put(_spec('ret', 0xd65f03c0, priority=10))
+    put(_spec('ret', 0xd65f0000, _xo(5)))
+
+    # pc-relative
+
+    put(_spec('adrp', 0x90000000, _x(0), AdrpField()))
+
+    # loads and stores - unsigned scaled offset
+
+    put(_spec('strb', 0x39000000, _w(0), MemUImm12Field(1)))
+    put(_spec('ldrb', 0x39400000, _w(0), MemUImm12Field(1)))
+    put(_spec('ldrsb', 0x39800000, _x(0), MemUImm12Field(1)))
+    put(_spec('ldrsb', 0x39c00000, _w(0), MemUImm12Field(1)))
+    put(_spec('strh', 0x79000000, _w(0), MemUImm12Field(2)))
+    put(_spec('ldrh', 0x79400000, _w(0), MemUImm12Field(2)))
+    put(_spec('ldrsh', 0x79800000, _x(0), MemUImm12Field(2)))
+    put(_spec('ldrsh', 0x79c00000, _w(0), MemUImm12Field(2)))
+    put(_spec('str', 0xb9000000, _w(0), MemUImm12Field(4)))
+    put(_spec('ldr', 0xb9400000, _w(0), MemUImm12Field(4)))
+    put(_spec('ldrsw', 0xb9800000, _x(0), MemUImm12Field(4)))
+    put(_spec('str', 0xf9000000, _x(0), MemUImm12Field(8)))
+    put(_spec('ldr', 0xf9400000, _x(0), MemUImm12Field(8)))
+    put(_spec('str', 0xbd000000, _vs(0), MemUImm12Field(4)))
+    put(_spec('ldr', 0xbd400000, _vs(0), MemUImm12Field(4)))
+    put(_spec('str', 0xfd000000, _vd(0), MemUImm12Field(8)))
+    put(_spec('ldr', 0xfd400000, _vd(0), MemUImm12Field(8)))
+    put(_spec('str', 0x3d800000, _vq(0), MemUImm12Field(16)))
+    put(_spec('ldr', 0x3dc00000, _vq(0), MemUImm12Field(16)))
+
+    # loads and stores - single register pre/post-index
+
+    put(_spec('str', 0xf8000c00, _x(0), MemSImm9Field(Arm64MemPreIndex)))
+    put(_spec('str', 0xf8000400, _x(0), MemSImm9Field(Arm64MemPostIndex)))
+    put(_spec('ldr', 0xf8400c00, _x(0), MemSImm9Field(Arm64MemPreIndex)))
+    put(_spec('ldr', 0xf8400400, _x(0), MemSImm9Field(Arm64MemPostIndex)))
+    put(_spec('str', 0x3c800c00, _vq(0), MemSImm9Field(Arm64MemPreIndex)))
+    put(_spec('str', 0x3c800400, _vq(0), MemSImm9Field(Arm64MemPostIndex)))
+    put(_spec('ldr', 0x3cc00c00, _vq(0), MemSImm9Field(Arm64MemPreIndex)))
+    put(_spec('ldr', 0x3cc00400, _vq(0), MemSImm9Field(Arm64MemPostIndex)))
+
+    # load/store pair
+
+    put(_spec('stp', 0xa9000000, _x(0), _x(10), MemPairField(8, Arm64MemOffset)))
+    put(_spec('ldp', 0xa9400000, _x(0), _x(10), MemPairField(8, Arm64MemOffset)))
+    put(_spec('stp', 0xa9800000, _x(0), _x(10), MemPairField(8, Arm64MemPreIndex)))
+    put(_spec('ldp', 0xa9c00000, _x(0), _x(10), MemPairField(8, Arm64MemPreIndex)))
+    put(_spec('stp', 0xa8800000, _x(0), _x(10), MemPairField(8, Arm64MemPostIndex)))
+    put(_spec('ldp', 0xa8c00000, _x(0), _x(10), MemPairField(8, Arm64MemPostIndex)))
+
+    # acquire/release and exclusives
+
+    put(_spec('ldar', 0xc8dffc00, _x(0), MemBaseField()))
+    put(_spec('ldar', 0x88dffc00, _w(0), MemBaseField()))
+    put(_spec('ldarb', 0x08dffc00, _w(0), MemBaseField()))
+    put(_spec('stlr', 0xc89ffc00, _x(0), MemBaseField()))
+    put(_spec('stlr', 0x889ffc00, _w(0), MemBaseField()))
+    put(_spec('stlrb', 0x089ffc00, _w(0), MemBaseField()))
+    put(_spec('ldaxr', 0xc85ffc00, _x(0), MemBaseField()))
+    put(_spec('ldaxr', 0x885ffc00, _w(0), MemBaseField()))
+    put(_spec('ldxr', 0xc85f7c00, _x(0), MemBaseField()))
+    put(_spec('ldxr', 0x885f7c00, _w(0), MemBaseField()))
+    put(_spec('stlxr', 0xc800fc00, _w(16), _x(0), MemBaseField()))
+    put(_spec('stlxr', 0x8800fc00, _w(16), _w(0), MemBaseField()))
+    put(_spec('stxr', 0xc8007c00, _w(16), _x(0), MemBaseField()))
+    put(_spec('stxr', 0x88007c00, _w(16), _w(0), MemBaseField()))
+
+    # LSE atomics (compare-and-swap, swap, atomic-add) - the acquire-release ordered forms plus the relaxed bases.
+    # operand order is (Rs at bit 16, Rt at bit 0, [Xn] base); the 64-bit form sets the size bit.
+    for mn, base32 in (('cas', 0x88a07c00), ('casal', 0x88e0fc00),
+                       ('swp', 0xb8208000), ('swpal', 0xb8e08000),
+                       ('ldadd', 0xb8200000), ('ldaddal', 0xb8e00000)):
+        put(_spec(mn, base32, _w(16), _w(0), MemBaseField()))
+        put(_spec(mn, base32 | 0x40000000, _x(16), _x(0), MemBaseField()))
+
+    # floating point
+
+    put(_spec('fmov', 0x1e204000, _vs(0), _vs(5)))
+    put(_spec('fmov', 0x1e604000, _vd(0), _vd(5)))
+    put(_spec('fmov', 0x1e260000, _w(0), _vs(5)))
+    put(_spec('fmov', 0x1e270000, _vs(0), _w(5)))
+    put(_spec('fmov', 0x9e660000, _x(0), _vd(5)))
+    put(_spec('fmov', 0x9e670000, _vd(0), _x(5)))
+
+    put(_spec('fadd', 0x1e202800, _vs(0), _vs(5), _vs(16)))
+    put(_spec('fadd', 0x1e602800, _vd(0), _vd(5), _vd(16)))
+    put(_spec('fsub', 0x1e203800, _vs(0), _vs(5), _vs(16)))
+    put(_spec('fsub', 0x1e603800, _vd(0), _vd(5), _vd(16)))
+    put(_spec('fmul', 0x1e200800, _vs(0), _vs(5), _vs(16)))
+    put(_spec('fmul', 0x1e600800, _vd(0), _vd(5), _vd(16)))
+    put(_spec('fdiv', 0x1e201800, _vs(0), _vs(5), _vs(16)))
+    put(_spec('fdiv', 0x1e601800, _vd(0), _vd(5), _vd(16)))
+    put(_spec('fneg', 0x1e214000, _vs(0), _vs(5)))
+    put(_spec('fneg', 0x1e614000, _vd(0), _vd(5)))
+
+    put(_spec('fcvt', 0x1e22c000, _vd(0), _vs(5)))
+    put(_spec('fcvt', 0x1e624000, _vs(0), _vd(5)))
+
+    put(_spec('fcvtzs', 0x1e380000, _w(0), _vs(5)))
+    put(_spec('fcvtzs', 0x9e380000, _x(0), _vs(5)))
+    put(_spec('fcvtzs', 0x1e780000, _w(0), _vd(5)))
+    put(_spec('fcvtzs', 0x9e780000, _x(0), _vd(5)))
+    put(_spec('fcvtzu', 0x1e390000, _w(0), _vs(5)))
+    put(_spec('fcvtzu', 0x9e390000, _x(0), _vs(5)))
+    put(_spec('fcvtzu', 0x1e790000, _w(0), _vd(5)))
+    put(_spec('fcvtzu', 0x9e790000, _x(0), _vd(5)))
+
+    put(_spec('scvtf', 0x1e220000, _vs(0), _w(5)))
+    put(_spec('scvtf', 0x9e220000, _vs(0), _x(5)))
+    put(_spec('scvtf', 0x1e620000, _vd(0), _w(5)))
+    put(_spec('scvtf', 0x9e620000, _vd(0), _x(5)))
+    put(_spec('ucvtf', 0x1e230000, _vs(0), _w(5)))
+    put(_spec('ucvtf', 0x9e230000, _vs(0), _x(5)))
+    put(_spec('ucvtf', 0x1e630000, _vd(0), _w(5)))
+    put(_spec('ucvtf', 0x9e630000, _vd(0), _x(5)))
+
+    put(_spec('fcmp', 0x1e202000, _vs(5), _vs(16)))
+    put(_spec('fcmp', 0x1e602000, _vd(5), _vd(16)))
+    put(_spec('fcmpe', 0x1e202010, _vs(5), _vs(16)))
+    put(_spec('fcmpe', 0x1e602010, _vd(5), _vd(16)))
+
+    # system
+
+    put(_spec('nop', 0xd503201f, priority=20))
+    put(_spec('bti', 0xd503241f, BtiField(), priority=10))
+    put(_spec('hint', 0xd503201f, ImmField(5, 7)))
+    put(_spec('brk', 0xd4200000, ImmField(5, 16)))
+    put(_spec('dmb', 0xd50330bf, BarrierField()))
+
+    return tuple(specs)
+
+
+##
+
+
+ARM64_INSTRUCTION_SPECS: tuple[Arm64InstructionSpec, ...] = _build_specs()
+
+
+def _build_specs_by_mnemonic() -> ta.Mapping[str, tuple[Arm64InstructionSpec, ...]]:
+    out: dict[str, list[Arm64InstructionSpec]] = {}
+    for s in ARM64_INSTRUCTION_SPECS:
+        out.setdefault(s.mnemonic, []).append(s)
+    return {k: tuple(v) for k, v in out.items()}
+
+
+ARM64_SPECS_BY_MNEMONIC: ta.Mapping[str, tuple[Arm64InstructionSpec, ...]] = _build_specs_by_mnemonic()
+
+
+def _build_decode_order() -> tuple[Arm64InstructionSpec, ...]:
+    return tuple(sorted(
+        ARM64_INSTRUCTION_SPECS,
+        key=lambda s: (-s.priority, -s.mask.bit_count()),
+    ))
+
+
+ARM64_DECODE_ORDER: tuple[Arm64InstructionSpec, ...] = _build_decode_order()

@@ -7,6 +7,7 @@ PYTHON:=.venv/bin/python
 
 SRCS:=\
 	paal \
+	pyasm \
 	pyqbe \
 	pyssa \
 
@@ -108,6 +109,10 @@ PYTEST_OPTS:=\
 .PHONY: test-paal
 test-paal: venv
 	${PYTHON} -m pytest ${PYTEST_OPTS} paal
+
+.PHONY: test-pyasm
+test-pyasm: venv
+	${PYTHON} -m pytest ${PYTEST_OPTS} pyasm
 
 .PHONY: test-pyqbe
 test-pyqbe: venv

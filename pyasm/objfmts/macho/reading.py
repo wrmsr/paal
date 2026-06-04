@@ -1,0 +1,183 @@
+"""
+The Mach-O reader - parses the subset the writer emits (plus what llvm-mc produces for equivalent input), for the
+structural differential tests and the disassembly tooling. Unknown cpu types or load commands outside the expected
+set are tolerated only insofar as they are skipped by size; unsupported essentials raise.
+"""
+import dataclasses as dc
+import typing as ta
+
+from ...arches import Arch
+from ...errors import ObjectFormatError
+from ...symbols import SymbolBinding
+from ...symbols import SymbolKind
+from . import consts
+from .structs import HEADER_SIZE
+from .structs import NLIST_SIZE
+from .structs import RELOC_SIZE
+from .structs import SECTION_SIZE
+from .structs import SEGMENT_SIZE
+from .structs import MachHeader
+from .structs import Nlist64
+from .structs import RelocationInfo
+from .structs import Section64
+
+
+_ARCH: ta.Mapping[int, Arch] = {
+    consts.CPU_TYPE_X86_64: Arch.AMD64,
+    consts.CPU_TYPE_ARM64: Arch.ARM64,
+}
+
+
+##
+
+
+@dc.dataclass(frozen=True)
+class ReadMachoSymbol:
+    name: str
+    binding: SymbolBinding
+    kind: SymbolKind
+    section_index: int  # 1-based, 0 if undefined
+    value: int
+    defined: bool
+
+
+@dc.dataclass(frozen=True)
+class ReadMachoRelocation:
+    address: int
+    symbol: str | None
+    macho_type: int
+    pcrel: int
+    length: int
+    extern: int
+    value: int  # r_symbolnum verbatim (a symbol index when extern, or a scattered/addend value)
+
+
+@dc.dataclass(frozen=True)
+class ReadMachoSection:
+    sectname: str
+    segname: str
+    addr: int
+    size: int
+    flags: int
+    data: bytes
+
+
+class MachoObject:
+    def __init__(
+            self,
+            arch: Arch,
+            sections: ta.Sequence[ReadMachoSection],
+            symbols: ta.Sequence[ReadMachoSymbol],
+            relocations: ta.Mapping[str, ta.Sequence[ReadMachoRelocation]],
+    ) -> None:
+        super().__init__()
+
+        self._arch = arch
+        self._sections = tuple(sections)
+        self._symbols = tuple(symbols)
+        self._relocations = {k: tuple(v) for k, v in relocations.items()}
+
+    @property
+    def machine_arch(self) -> Arch:
+        return self._arch
+
+    @property
+    def sections(self) -> ta.Sequence[ReadMachoSection]:
+        return self._sections
+
+    @property
+    def symbols(self) -> ta.Sequence[ReadMachoSymbol]:
+        return self._symbols
+
+    def section_bytes(self, sectname: str) -> bytes:
+        for s in self._sections:
+            if s.sectname == sectname:
+                return s.data
+        raise ObjectFormatError(f'no such section: {sectname!r}')
+
+    def relocations(self, sectname: str) -> ta.Sequence[ReadMachoRelocation]:
+        return self._relocations.get(sectname, ())
+
+
+class MachoReader:
+    def read(self, data: bytes) -> MachoObject:
+        header = MachHeader.unpack(data)
+        if header.filetype != consts.MH_OBJECT:
+            raise ObjectFormatError(f'unsupported Mach-O filetype: {header.filetype}')
+        arch = _ARCH.get(header.cputype)
+        if arch is None:
+            raise ObjectFormatError(f'unsupported Mach-O cpu type: {header.cputype:#x}')
+
+        sections: list[Section64] = []
+        symbols: list[ReadMachoSymbol] = []
+        sym_names: list[str] = []
+
+        off = HEADER_SIZE
+        for _ in range(header.ncmds):
+            cmd, cmdsize = int.from_bytes(data[off:off + 4], 'little'), int.from_bytes(data[off + 4:off + 8], 'little')
+            if cmd == consts.LC_SEGMENT_64:
+                nsects = int.from_bytes(data[off + 64:off + 68], 'little')
+                for i in range(nsects):
+                    sections.append(Section64.unpack_from(data, off + SEGMENT_SIZE + i * SECTION_SIZE))
+            elif cmd == consts.LC_SYMTAB:
+                symbols, sym_names = self._read_symbols(data, off)
+            off += cmdsize
+
+        read_sections = [
+            ReadMachoSection(
+                s.sectname, s.segname, s.addr, s.size, s.flags,
+                b'' if (s.flags & 0xff) == consts.S_ZEROFILL else data[s.offset:s.offset + s.size],
+            )
+            for s in sections
+        ]
+        relocations = self._read_relocations(data, sections, sym_names)
+        return MachoObject(arch, read_sections, symbols, relocations)
+
+    def _read_symbols(self, data: bytes, off: int) -> tuple[list[ReadMachoSymbol], list[str]]:
+        symoff = int.from_bytes(data[off + 8:off + 12], 'little')
+        nsyms = int.from_bytes(data[off + 12:off + 16], 'little')
+        stroff = int.from_bytes(data[off + 16:off + 20], 'little')
+        strsize = int.from_bytes(data[off + 20:off + 24], 'little')
+        strtab = data[stroff:stroff + strsize]
+
+        out: list[ReadMachoSymbol] = []
+        names: list[str] = []
+        for i in range(nsyms):
+            nl = Nlist64.unpack_from(data, symoff + i * NLIST_SIZE)
+            name = _cstr(strtab, nl.n_strx)
+            names.append(name)
+            defined = (nl.n_type & consts.N_TYPE) == consts.N_SECT
+            binding = SymbolBinding.GLOBAL if nl.n_type & consts.N_EXT else SymbolBinding.LOCAL
+            out.append(ReadMachoSymbol(
+                name=name, binding=binding,
+                kind=SymbolKind.NONE, section_index=nl.n_sect, value=nl.n_value, defined=defined,
+            ))
+        return out, names
+
+    def _read_relocations(
+            self,
+            data: bytes,
+            sections: ta.Sequence[Section64],
+            sym_names: ta.Sequence[str],
+    ) -> dict[str, list[ReadMachoRelocation]]:
+        out: dict[str, list[ReadMachoRelocation]] = {}
+        for s in sections:
+            if s.nreloc == 0:
+                continue
+            relocs: list[ReadMachoRelocation] = []
+            for i in range(s.nreloc):
+                ri = RelocationInfo.unpack_from(data, s.reloff + i * RELOC_SIZE)
+                symbol = sym_names[ri.r_symbolnum] if ri.r_extern else None
+                relocs.append(ReadMachoRelocation(
+                    address=ri.r_address, symbol=symbol, macho_type=ri.r_type, pcrel=ri.r_pcrel,
+                    length=ri.r_length, extern=ri.r_extern, value=ri.r_symbolnum,
+                ))
+            out[s.sectname] = relocs
+        return out
+
+
+def _cstr(strtab: bytes, off: int) -> str:
+    if off == 0 or off >= len(strtab):
+        return ''
+    end = strtab.index(b'\x00', off)
+    return strtab[off:end].decode('utf-8')

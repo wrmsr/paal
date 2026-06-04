@@ -1,0 +1,61 @@
+"""
+Symbols name positions (or extents) in a Module. The definition is a small closed family: defined at a
+section+offset, a 'common' block (gas `.comm` - merged by the linker), or undefined (an external reference). Names
+are stored verbatim - pyasm never applies platform decoration like Mach-O's leading underscore; callers say exactly
+what they mean.
+"""
+import dataclasses as dc
+import enum
+
+from ._utils.abstract import Abstract
+from .sections import Section
+
+
+##
+
+
+class SymbolBinding(enum.Enum):
+    LOCAL = enum.auto()
+    GLOBAL = enum.auto()
+
+
+class SymbolKind(enum.Enum):
+    NONE = enum.auto()
+    FUNCTION = enum.auto()
+    OBJECT = enum.auto()
+
+
+##
+
+
+class SymbolDef(Abstract):
+    pass
+
+
+@dc.dataclass(frozen=True)
+class SectionSymbolDef(SymbolDef):
+    section: Section
+    offset: int
+
+
+@dc.dataclass(frozen=True)
+class CommonSymbolDef(SymbolDef):
+    size: int
+    alignment: int
+
+
+@dc.dataclass(frozen=True)
+class UndefinedSymbolDef(SymbolDef):
+    pass
+
+
+##
+
+
+@dc.dataclass(frozen=True)
+class Symbol:
+    name: str
+    binding: SymbolBinding
+    kind: SymbolKind
+    defn: SymbolDef
+    size: int = 0

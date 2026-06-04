@@ -1,0 +1,116 @@
+"""
+The arm64 operand vocabulary: everything that may appear in an Arm64Instruction's operand tuple. Memory operands are
+distinct types per addressing mode (offset vs pre/post-index) so each load/store form can state exactly what it
+accepts.
+"""
+import dataclasses as dc
+import enum
+import typing as ta
+
+from .._utils import check
+from ..labels import Label
+from ..relocations import SymbolRef
+from .registers import Arm64Register
+
+
+Arm64Operand: ta.TypeAlias = ta.Union[
+    Arm64Register,
+    int,
+    SymbolRef,
+    Label,
+    'Arm64Condition',
+    'Arm64Barrier',
+    'Arm64BtiKind',
+    'Arm64ShiftedImmediate',
+    'Arm64MemOffset',
+    'Arm64MemPreIndex',
+    'Arm64MemPostIndex',
+]
+
+
+##
+
+
+class Arm64Condition(enum.Enum):
+    EQ = 0
+    NE = 1
+    CS = 2
+    CC = 3
+    MI = 4
+    PL = 5
+    VS = 6
+    VC = 7
+    HI = 8
+    LS = 9
+    GE = 10
+    LT = 11
+    GT = 12
+    LE = 13
+    AL = 14
+    NV = 15
+
+    @property
+    def inverted(self) -> Arm64Condition:
+        check.state(self.value < 14, 'al/nv have no meaningful inversion')
+
+        return Arm64Condition(self.value ^ 1)
+
+
+class Arm64Barrier(enum.Enum):
+    """`dmb` barrier domains (the CRm field); only the subset we use."""
+
+    ISHLD = 0b1001
+    ISHST = 0b1010
+    ISH = 0b1011
+    SY = 0b1111
+
+
+class Arm64BtiKind(enum.Enum):
+    """`bti` target kinds (the hint op2<7:6> bits)."""
+
+    NONE = 0b00
+    C = 0b01
+    J = 0b10
+    JC = 0b11
+
+
+##
+
+
+@dc.dataclass(frozen=True)
+class Arm64ShiftedImmediate:
+    """
+    A `#imm, lsl #shift` immediate pair, as used by the wide moves (shift 0/16/32/48) and add/sub (shift 0/12).
+    Which (value, shift) combinations are legal is each instruction field's business.
+    """
+
+    value: int
+    shift: int = 0
+
+    def __post_init__(self) -> None:
+        check.arg(self.value >= 0, lambda: f'shifted immediate value must be non-negative: {self.value}')
+        check.arg(self.shift >= 0, lambda: f'shifted immediate shift must be non-negative: {self.shift}')
+
+
+@dc.dataclass(frozen=True)
+class Arm64MemOffset:
+    """`[base]` / `[base, #offset]` / `[base, #:lo12:sym]`-style addressing."""
+
+    base: Arm64Register
+    offset: int | SymbolRef = 0
+
+
+@dc.dataclass(frozen=True)
+class Arm64MemPreIndex:
+    """`[base, #offset]!` addressing."""
+
+    base: Arm64Register
+    offset: int
+
+
+@dc.dataclass(frozen=True)
+class Arm64MemPostIndex:
+    """`[base], #offset` addressing."""
+
+    base: Arm64Register
+    offset: int

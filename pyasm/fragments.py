@@ -1,0 +1,32 @@
+"""
+A Fragment is the result of finishing a CodeBuffer: final bytes plus their unresolved edges (relocations) and the
+offsets of every label bound inside it. Fragments are position-independent - placing one into a Module section
+rebases its relocations and rewrites label-targeted ones into symbol-plus-addend form.
+"""
+import dataclasses as dc
+import typing as ta
+
+from .errors import LabelError
+from .labels import Label
+from .relocations import Relocation
+
+
+##
+
+
+@dc.dataclass(frozen=True)
+class Fragment:
+    data: bytes
+    relocations: ta.Sequence[Relocation] = ()
+    label_offsets: ta.Mapping[Label, int] = dc.field(default_factory=dict)
+    alignment: int = 1
+
+    def named_label_offsets(self) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for l, o in self.label_offsets.items():
+            if l.name is None:
+                continue
+            if l.name in out:
+                raise LabelError(f'duplicate label name in fragment: {l.name!r}')
+            out[l.name] = o
+        return out
