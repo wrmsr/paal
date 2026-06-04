@@ -59,7 +59,7 @@ class Properties:
         print(indent, text, sep='')
 
     @staticmethod
-    def from_list(properties: list['Properties']) -> "Properties":
+    def from_list(properties: list[Properties]) -> Properties:
         escaping_calls: dict[SimpleStmt, EscapingCall] = {}
         for p in properties:
             escaping_calls.update(p.escaping_calls)
@@ -194,7 +194,7 @@ class Uop:
     _size: int = -1
     implicitly_created: bool = False
     replicated = 0
-    replicates: "Uop | None" = None
+    replicates: Uop | None = None
     # Size of the instruction(s), only set for uops containing the INSTRUCTION_SIZE macro
     instruction_size: int | None = None
 

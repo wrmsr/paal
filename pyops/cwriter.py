@@ -25,7 +25,7 @@ class CWriter:
         self.pending_reload = False
 
     @staticmethod
-    def null() -> "CWriter":
+    def null() -> CWriter:
         return CWriter(io.StringIO(), 0, False)
 
     def set_position(self, tkn: Token) -> None:

@@ -280,7 +280,7 @@ class Token:
     def width(self) -> int:
         return self.end[1] - self.begin[1]
 
-    def replaceText(self, txt: str) -> "Token":
+    def replaceText(self, txt: str) -> Token:
         txt = check.isinstance(txt, str)
         return Token(self.filename, self.kind, txt, self.begin, self.end)
 

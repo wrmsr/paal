@@ -59,17 +59,17 @@ class PointerOffset:
     negative: tuple[str, ...]
 
     @staticmethod
-    def zero() -> "PointerOffset":
+    def zero() -> PointerOffset:
         return PointerOffset(0, (), ())
 
-    def pop(self, item: StackItem) -> "PointerOffset":
+    def pop(self, item: StackItem) -> PointerOffset:
         return self - PointerOffset.from_item(item)
 
-    def push(self, item: StackItem) -> "PointerOffset":
+    def push(self, item: StackItem) -> PointerOffset:
         return self + PointerOffset.from_item(item)
 
     @staticmethod
-    def from_item(item: StackItem) -> "PointerOffset":
+    def from_item(item: StackItem) -> PointerOffset:
         if not item.size:
             return PointerOffset(1, (), ())
         txt = item.size.strip()
@@ -88,25 +88,25 @@ class PointerOffset:
         return PointerOffset(i, p, n)
 
     @staticmethod
-    def create(numeric: int, positive: tuple[str, ...], negative: tuple[str, ...]) -> "PointerOffset":
+    def create(numeric: int, positive: tuple[str, ...], negative: tuple[str, ...]) -> PointerOffset:
         positive, negative = PointerOffset._simplify(positive, negative)
         return PointerOffset(numeric, positive, negative)
 
-    def __sub__(self, other: "PointerOffset") -> "PointerOffset":
+    def __sub__(self, other: PointerOffset) -> PointerOffset:
         return PointerOffset.create(
             self.numeric - other.numeric,
             self.positive + other.negative,
             self.negative + other.positive,
         )
 
-    def __add__(self, other: "PointerOffset") -> "PointerOffset":
+    def __add__(self, other: PointerOffset) -> PointerOffset:
         return PointerOffset.create(
             self.numeric + other.numeric,
             self.positive + other.positive,
             self.negative + other.negative,
         )
 
-    def __neg__(self) -> "PointerOffset":
+    def __neg__(self) -> PointerOffset:
         return PointerOffset(-self.numeric, self.negative, self.positive)
 
     @staticmethod
@@ -172,19 +172,19 @@ class Local:
         return f"'{self.item.name}'{mtag}{dtag}{atag}"
 
     @staticmethod
-    def unused(defn: StackItem, offset: PointerOffset | None) -> "Local":
+    def unused(defn: StackItem, offset: PointerOffset | None) -> Local:
         return Local(defn, offset, False)
 
     @staticmethod
-    def undefined(defn: StackItem) -> "Local":
+    def undefined(defn: StackItem) -> Local:
         return Local(defn, None, False)
 
     @staticmethod
-    def from_memory(defn: StackItem, offset: PointerOffset) -> "Local":
+    def from_memory(defn: StackItem, offset: PointerOffset) -> Local:
         return Local(defn, offset, True)
 
     @staticmethod
-    def register(name: str) -> "Local":
+    def register(name: str) -> Local:
         item = StackItem(name, None, '', False, True)
         return Local(item, None, True)
 
@@ -198,7 +198,7 @@ class Local:
     def is_dead(self) -> bool:
         return not self.in_local and self.memory_offset is None
 
-    def copy(self) -> "Local":
+    def copy(self) -> Local:
         return Local(
             self.item,
             self.memory_offset,
@@ -374,7 +374,7 @@ class Stack:
         if PRINT_STACKS:
             out.emit(self.as_comment() + '\n')
 
-    def copy(self) -> "Stack":
+    def copy(self) -> Stack:
         other = Stack(self.extract_bits, self.cast_type)
         other.base_offset = self.base_offset
         other.physical_sp = self.physical_sp
@@ -392,7 +392,7 @@ class Stack:
             and self.variables == other.variables
         )
 
-    def align(self, other: "Stack", out: CWriter) -> None:
+    def align(self, other: Stack, out: CWriter) -> None:
         if self.logical_sp != other.logical_sp:
             raise StackError('Cannot align stacks: differing logical top')
         if self.physical_sp == other.physical_sp:
@@ -402,7 +402,7 @@ class Stack:
         out.emit(f'stack_pointer += {diff.to_c()};\n')
         self.physical_sp = other.physical_sp
 
-    def merge(self, other: "Stack", out: CWriter) -> None:
+    def merge(self, other: Stack, out: CWriter) -> None:
         if len(self.variables) != len(other.variables):
             raise StackError('Cannot merge stacks: differing variables')
         for self_var, other_var in zip(self.variables, other.variables):
@@ -564,7 +564,7 @@ class Storage:
             out.emit_reload()
 
     @staticmethod
-    def for_uop(stack: Stack, uop: Uop, out: CWriter, check_liveness: bool = True) -> "Storage":
+    def for_uop(stack: Stack, uop: Uop, out: CWriter, check_liveness: bool = True) -> Storage:
         inputs: list[Local] = []
         peeks: list[Local] = []
         for input in reversed(uop.stack.inputs):
@@ -589,7 +589,7 @@ class Storage:
     def copy_list(arg: list[Local]) -> list[Local]:
         return [l.copy() for l in arg]
 
-    def copy(self) -> "Storage":
+    def copy(self) -> Storage:
         new_stack = self.stack.copy()
         variables = {var.name: var for var in new_stack.variables}
         inputs = [variables[var.name] for var in self.inputs]

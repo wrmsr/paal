@@ -35,7 +35,7 @@ class TokenIterator:
         self.iterator = iter(tkns)
         self.look_ahead = None
 
-    def __iter__(self) -> "TokenIterator":
+    def __iter__(self) -> TokenIterator:
         return self
 
     def __next__(self) -> Token:
