@@ -742,7 +742,7 @@ def find_escaping_api_calls(instr: parser.CodeDef) -> dict[SimpleStmt, EscapingC
         tokens = stmt.contents
         for idx, tkn in enumerate(tokens):
             try:
-                next_tkn = tokens[idx+1]
+                next_tkn = tokens[idx + 1]
             except IndexError:
                 break
             if next_tkn.kind != lexer.LPAREN:
@@ -765,16 +765,16 @@ def find_escaping_api_calls(instr: parser.CodeDef) -> dict[SimpleStmt, EscapingC
                 if tkn.text in NON_ESCAPING_FUNCTIONS:
                     continue
             elif tkn.kind == 'RPAREN':
-                prev = tokens[idx-1]
+                prev = tokens[idx - 1]
                 if prev.text.endswith('_t') or prev.text == '*' or prev.text == 'int':
                     #cast
                     continue
             elif tkn.kind != 'RBRACKET':
                 continue
             if tkn.text in ('PyStackRef_CLOSE', 'PyStackRef_XCLOSE'):
-                if len(tokens) <= idx+2:
+                if len(tokens) <= idx + 2:
                     raise analysis_error('Unexpected end of file', next_tkn)
-                kills = tokens[idx+2]
+                kills = tokens[idx + 2]
                 if kills.kind != 'IDENTIFIER':
                     raise analysis_error(f"Expected identifier, got '{kills.text}'", kills)
             else:
@@ -1159,7 +1159,7 @@ def analyze_forest(forest: list[parser.AstNode]) -> Analysis:
     labels: dict[str, Label] = {}
     for node in forest:
         match node:
-            case parser.InstDef(name):
+            case parser.InstDef(name):  # noqa
                 if node.kind == 'inst':
                     desugar_inst(node, instructions, uops)
                 else:
