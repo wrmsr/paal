@@ -57,8 +57,8 @@ message(STATUS "paal Python platinclude: ${PAAL_PYTHON_PLATINCLUDE}")
 message(STATUS "paal extension suffix: ${PAAL_PYTHON_EXT_SUFFIX}")
 
 file(GLOB_RECURSE PAAL_RT_SOURCES CONFIGURE_DEPENDS
-        "${CMAKE_CURRENT_SOURCE_DIR}/paal/_rt/*.cc"
-        "${CMAKE_CURRENT_SOURCE_DIR}/paal/_rt/*.hh"
+    "${CMAKE_CURRENT_SOURCE_DIR}/paal/_rt/*.cc"
+    "${CMAKE_CURRENT_SOURCE_DIR}/paal/_rt/*.hh"
 )
 
 add_library(
@@ -101,4 +101,6 @@ set_target_properties(
         OUTPUT_NAME "_rt"
         SUFFIX "${PAAL_PYTHON_EXT_SUFFIX}"
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/paal"
+        CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN ON
 )

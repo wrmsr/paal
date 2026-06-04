@@ -1,30 +1,23 @@
-import setuptools
+import os.path
+import setuptools as st
 import sys
 
 
 ##
 
 
-def _extra_link_args() -> list[str]:
-    if sys.platform == 'darwin':
-        return [
-            '-bundle',
-            '-undefined',
-            'dynamic_lookup',
-        ]
-
-    return []
-
-
-##
-
-
-setuptools.setup(
+st.setup(
     ext_modules=[
-        setuptools.Extension(
+        st.Extension(
             'paal._rt',
             sources=[
-                'paal/_rt/_rt.cc',
+                os.path.join(dp, fn)
+                for dp, dns, fns in os.walk('paal/_rt')
+                for fn in fns
+                if fn.endswith('.cc')
+            ],
+            include_dirs=[
+                'paal/_rt',
             ],
             extra_compile_args=[
                 '-std=c++20',
@@ -33,10 +26,19 @@ setuptools.setup(
                 '-Werror',
                 '-Wno-unused-parameter',
             ],
-            extra_link_args=_extra_link_args(),
+            extra_link_args=[
+                '-fvisibility=hidden',
+                *([
+                    '-bundle',
+                    '-undefined',
+                    'dynamic_lookup',
+                ] if sys.platform == 'darwin' else []),
+            ],
         ),
     ],
-    packages=setuptools.find_packages(),
+    packages=st.find_packages(
+        'paal',
+    ),
     package_data={
         'paal': [
             '*.pyi',
