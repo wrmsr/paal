@@ -533,7 +533,7 @@ class Storage:
             self.stack.push(out)
 
     def locals_cached(self) -> bool:
-        for out in self.outputs:  #  noqa
+        for out in self.outputs:  # noqa
             if out.in_local:
                 return True
         return False

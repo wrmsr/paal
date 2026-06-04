@@ -216,26 +216,18 @@ def generate_tier2_abstract_from_files(
         generate_abstract_interpreter(filenames, abstract, base, outfile, debug)
 
 
-arg_parser = argparse.ArgumentParser(
-    description='Generate the code for the tier 2 interpreter.',
-    formatter_class=argparse.ArgumentDefaultsHelpFormatter,
-)
-
-arg_parser.add_argument(
-    '-o', '--output', type=str, help='Generated code', default=DEFAULT_OUTPUT,
-)
-
-
-arg_parser.add_argument('input', nargs='*', help='Abstract interpreter definition file')
-
-arg_parser.add_argument(
-    'base', nargs='*', help='The base instruction definition file(s)',
-)
-
-arg_parser.add_argument('-d', '--debug', help='Insert debug calls', action='store_true')
-
-
 if __name__ == '__main__':
+    arg_parser = argparse.ArgumentParser(
+        description='Generate the code for the tier 2 interpreter.',
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+
+    arg_parser.add_argument('-o', '--output', type=str, help='Generated code', default=DEFAULT_OUTPUT)
+    arg_parser.add_argument('input', nargs='*', help='Abstract interpreter definition file')
+    arg_parser.add_argument('base', nargs='*', help='The base instruction definition file(s)')
+
+    arg_parser.add_argument('-d', '--debug', help='Insert debug calls', action='store_true')
+
     args = arg_parser.parse_args()
     if not args.input:
         args.base.append(DEFAULT_INPUT)

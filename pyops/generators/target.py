@@ -72,22 +72,17 @@ def write_tailcall_dispatch_table(analysis: Analysis, out: CWriter) -> None:
     outfile.write('#endif /* Py_TAIL_CALL_INTERP */\n')
 
 
-arg_parser = argparse.ArgumentParser(
-    description='Generate the file with dispatch targets.',
-    formatter_class=argparse.ArgumentDefaultsHelpFormatter,
-)
-
-arg_parser.add_argument(
-    '-o', '--output', type=str, help='Generated code', default=DEFAULT_OUTPUT,
-)
-
-arg_parser.add_argument(
-    'input', nargs=argparse.REMAINDER, help='Instruction definition file(s)',
-)
-
-
 if __name__ == '__main__':
+    arg_parser = argparse.ArgumentParser(
+        description='Generate the file with dispatch targets.',
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+
+    arg_parser.add_argument('-o', '--output', type=str, help='Generated code', default=DEFAULT_OUTPUT)
+    arg_parser.add_argument('input', nargs=argparse.REMAINDER, help='Instruction definition file(s)')
+
     args = arg_parser.parse_args()
+
     if len(args.input) == 0:
         args.input.append(DEFAULT_INPUT)
     data = analyze_files(args.input)

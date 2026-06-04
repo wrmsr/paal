@@ -3,9 +3,9 @@ import itertools
 import re
 import typing as ta
 
+from . import check
 from . import lexer
 from . import parser
-from . import check
 from .parser import BlockStmt
 from .parser import IfStmt
 from .parser import SimpleStmt
