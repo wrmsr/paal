@@ -1,24 +1,23 @@
-"""Generate opcode metadata for Python.
+"""
+Generate opcode metadata for Python.
 Reads the instruction definitions from bytecodes.c.
 Writes the metadata to _opcode_metadata.py by default.
 """
-
 import argparse
+import typing as ta
 
-from ..analyzer import (
-    Analysis,
-    analyze_files,
-)
-from .common import (
-    DEFAULT_INPUT,
-    ROOT,
-    write_header,
-)
+from ..analyzer import Analysis
+from ..analyzer import analyze_files
 from ..cwriter import CWriter
-from typing import TextIO
+from .common import DEFAULT_INPUT
+from .common import ROOT
+from .common import write_header
 
 
-DEFAULT_OUTPUT = ROOT / "Lib/_opcode_metadata.py"
+##
+
+
+DEFAULT_OUTPUT = ROOT / 'Lib/_opcode_metadata.py'
 
 
 def get_specialized(analysis: Analysis) -> set[str]:
@@ -30,17 +29,17 @@ def get_specialized(analysis: Analysis) -> set[str]:
 
 
 def generate_specializations(analysis: Analysis, out: CWriter) -> None:
-    out.emit("_specializations = {\n")
+    out.emit('_specializations = {\n')
     for family in analysis.families.values():
         out.emit(f'"{family.name}": [\n')
         for member in family.members:
             out.emit(f'    "{member.name}",\n')
-        out.emit("],\n")
-    out.emit("}\n\n")
+        out.emit('],\n')
+    out.emit('}\n\n')
 
 
 def generate_specialized_opmap(analysis: Analysis, out: CWriter) -> None:
-    out.emit("_specialized_opmap = {\n")
+    out.emit('_specialized_opmap = {\n')
     names = []
     for family in analysis.families.values():
         for member in family.members:
@@ -49,47 +48,47 @@ def generate_specialized_opmap(analysis: Analysis, out: CWriter) -> None:
             names.append(member.name)
     for name in sorted(names):
         out.emit(f"'{name}': {analysis.opmap[name]},\n")
-    out.emit("}\n\n")
+    out.emit('}\n\n')
 
 
 def generate_opmap(analysis: Analysis, out: CWriter) -> None:
     specialized = get_specialized(analysis)
-    out.emit("opmap = {\n")
+    out.emit('opmap = {\n')
     for inst, op in analysis.opmap.items():
         if inst not in specialized:
             out.emit(f"'{inst}': {analysis.opmap[inst]},\n")
-    out.emit("}\n\n")
+    out.emit('}\n\n')
 
 
 def generate_py_metadata(
-    filenames: list[str], analysis: Analysis, outfile: TextIO
+    filenames: list[str], analysis: Analysis, outfile: ta.TextIO,
 ) -> None:
-    write_header(__file__, filenames, outfile, "#")
+    write_header(__file__, filenames, outfile, '#')
     out = CWriter(outfile, 0, False)
     generate_specializations(analysis, out)
     generate_specialized_opmap(analysis, out)
     generate_opmap(analysis, out)
-    out.emit(f"HAVE_ARGUMENT = {analysis.have_arg}\n")
-    out.emit(f"MIN_INSTRUMENTED_OPCODE = {analysis.min_instrumented}\n")
+    out.emit(f'HAVE_ARGUMENT = {analysis.have_arg}\n')
+    out.emit(f'MIN_INSTRUMENTED_OPCODE = {analysis.min_instrumented}\n')
 
 
 arg_parser = argparse.ArgumentParser(
-    description="Generate the Python file with opcode metadata.",
+    description='Generate the Python file with opcode metadata.',
     formatter_class=argparse.ArgumentDefaultsHelpFormatter,
 )
 
 arg_parser.add_argument(
-    "-o", "--output", type=str, help="Generated code", default=DEFAULT_OUTPUT
+    '-o', '--output', type=str, help='Generated code', default=DEFAULT_OUTPUT,
 )
 
 arg_parser.add_argument(
-    "input", nargs=argparse.REMAINDER, help="Instruction definition file(s)"
+    'input', nargs=argparse.REMAINDER, help='Instruction definition file(s)',
 )
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     args = arg_parser.parse_args()
     if len(args.input) == 0:
         args.input.append(DEFAULT_INPUT)
     data = analyze_files(args.input)
-    with open(args.output, "w") as outfile:
+    with open(args.output, 'w') as outfile:
         generate_py_metadata(args.input, data, outfile)

@@ -8,6 +8,7 @@ PYTHON:=.venv/bin/python
 SRCS:=\
 	paal \
 	pyasm \
+	pyops \
 	pyqbe \
 	pyssa \
 

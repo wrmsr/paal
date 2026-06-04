@@ -1,43 +1,56 @@
 import re
-from .analyzer import StackItem, StackEffect, Instruction, Uop, PseudoInstruction
 from dataclasses import dataclass
-from .cwriter import CWriter
-from typing import Iterator
+import typing as ta
 
-UNUSED = {"unused"}
+from .analyzer import Instruction
+from .analyzer import PseudoInstruction
+from .analyzer import StackEffect
+from .analyzer import StackItem
+from .analyzer import Uop
+from .cwriter import CWriter
+
+
+##
+
+
+UNUSED = {'unused'}
 
 # Set this to true for voluminous output showing state of stack and locals
 PRINT_STACKS = False
 
 def maybe_parenthesize(sym: str) -> str:
-    """Add parentheses around a string if it contains an operator
+    """
+    Add parentheses around a string if it contains an operator
        and is not already parenthesized.
 
     An exception is made for '*' which is common and harmless
     in the context where the symbolic size is used.
     """
-    if sym.startswith("(") and sym.endswith(")"):
+
+    if sym.startswith('(') and sym.endswith(')'):
         return sym
-    if re.match(r"^[\s\w*]+$", sym):
+    if re.match(r'^[\s\w*]+$', sym):
         return sym
     else:
-        return f"({sym})"
+        return f'({sym})'
 
 
 def var_size(var: StackItem) -> str:
     if var.size:
         return var.size
     else:
-        return "1"
+        return '1'
 
 
 @dataclass
 class PointerOffset:
-    """The offset of a pointer from the reference pointer
-        The 'reference pointer' is the address of the physical stack pointer
-        at the start of the code section, as if each code section started with
-        `const PyStackRef *reference = stack_pointer`
     """
+    The offset of a pointer from the reference pointer
+    The 'reference pointer' is the address of the physical stack pointer
+    at the start of the code section, as if each code section started with
+    `const PyStackRef *reference = stack_pointer`
+    """
+
     numeric: int
     positive: tuple[str, ...]
     negative: tuple[str, ...]
@@ -63,9 +76,9 @@ class PointerOffset:
             i = int(txt)
         except ValueError:
             i = 0
-            if txt[0] == "+":
+            if txt[0] == '+':
                 txt = txt[1:]
-            if txt[0] == "-":
+            if txt[0] == '-':
                 n = (txt[1:],)
             else:
                 p = (txt,)
@@ -80,14 +93,14 @@ class PointerOffset:
         return PointerOffset.create(
             self.numeric - other.numeric,
             self.positive + other.negative,
-            self.negative + other.positive
+            self.negative + other.positive,
         )
 
     def __add__(self, other: "PointerOffset") -> "PointerOffset":
         return PointerOffset.create(
             self.numeric + other.numeric,
             self.positive + other.positive,
-            self.negative + other.negative
+            self.negative + other.negative,
         )
 
     def __neg__(self) -> "PointerOffset":
@@ -113,19 +126,19 @@ class PointerOffset:
         return tuple(p_orig + p_uniq), tuple(n_orig + n_uniq)
 
     def to_c(self) -> str:
-        symbol_offset = ""
+        symbol_offset = ''
         for item in self.negative:
-            symbol_offset += f" - {maybe_parenthesize(item)}"
+            symbol_offset += f' - {maybe_parenthesize(item)}'
         for item in self.positive:
-            symbol_offset += f" + {maybe_parenthesize(item)}"
+            symbol_offset += f' + {maybe_parenthesize(item)}'
         if symbol_offset and self.numeric == 0:
             res = symbol_offset
         else:
-            res = f"{self.numeric}{symbol_offset}"
-        if res.startswith(" + "):
+            res = f'{self.numeric}{symbol_offset}'
+        if res.startswith(' + '):
             res = res[3:]
-        if res.startswith(" - "):
-            res = "-" + res[3:]
+        if res.startswith(' - '):
+            res = '-' + res[3:]
         return res
 
     def as_int(self) -> int | None:
@@ -137,7 +150,7 @@ class PointerOffset:
         return self.to_c()
 
     def __repr__(self) -> str:
-        return f"PointerOffset({self.to_c()})"
+        return f'PointerOffset({self.to_c()})'
 
 @dataclass
 class Local:
@@ -149,9 +162,9 @@ class Local:
         return f"Local('{self.item.name}', mem={self.memory_offset}, local={self.in_local}, array={self.is_array()})"
 
     def compact_str(self) -> str:
-        mtag = "M" if self.memory_offset else ""
-        dtag = "L" if self.in_local else ""
-        atag = "A" if self.is_array() else ""
+        mtag = 'M' if self.memory_offset else ''
+        dtag = 'L' if self.in_local else ''
+        atag = 'A' if self.is_array() else ''
         return f"'{self.item.name}'{mtag}{dtag}{atag}"
 
     @staticmethod
@@ -168,7 +181,7 @@ class Local:
 
     @staticmethod
     def register(name: str) -> "Local":
-        item = StackItem(name, None, "", False, True)
+        item = StackItem(name, None, '', False, True)
         return Local(item, None, True)
 
     def kill(self) -> None:
@@ -185,7 +198,7 @@ class Local:
         return Local(
             self.item,
             self.memory_offset,
-            self.in_local
+            self.in_local,
         )
 
     @property
@@ -213,10 +226,10 @@ class StackError(Exception):
     pass
 
 def array_or_scalar(var: StackItem | Local) -> str:
-    return "array" if var.is_array() else "scalar"
+    return 'array' if var.is_array() else 'scalar'
 
 class Stack:
-    def __init__(self, extract_bits: bool=True, cast_type: str = "uintptr_t") -> None:
+    def __init__(self, extract_bits: bool=True, cast_type: str = 'uintptr_t') -> None:
         self.base_offset = PointerOffset.zero()
         self.physical_sp = PointerOffset.zero()
         self.logical_sp = PointerOffset.zero()
@@ -240,26 +253,26 @@ class Stack:
                 # Mismatch in variables
                 self.clear(out)
         self.logical_sp = self.logical_sp.pop(var)
-        indirect = "&" if var.is_array() else ""
+        indirect = '&' if var.is_array() else ''
         if self.variables:
             popped = self.variables.pop()
             assert var.is_array() == popped.is_array() and popped.size == var.size
             if not var.used:
                 return popped
             if popped.name != var.name:
-                rename = f"{var.name} = {popped.name};\n"
+                rename = f'{var.name} = {popped.name};\n'
                 popped.item = var
             else:
-                rename = ""
+                rename = ''
             if not popped.in_local:
                 if popped.memory_offset is None:
                     popped.memory_offset = self.logical_sp
                 assert popped.memory_offset == self.logical_sp, (popped, self.as_comment())
                 offset = popped.memory_offset - self.physical_sp
                 if var.is_array():
-                    defn = f"{var.name} = &stack_pointer[{offset.to_c()}];\n"
+                    defn = f'{var.name} = &stack_pointer[{offset.to_c()}];\n'
                 else:
-                    defn = f"{var.name} = stack_pointer[{offset.to_c()}];\n"
+                    defn = f'{var.name} = stack_pointer[{offset.to_c()}];\n'
                     popped.in_local = True
             else:
                 defn = rename
@@ -268,16 +281,17 @@ class Stack:
         self.base_offset = self.logical_sp
         if var.name in UNUSED or not var.used:
             return Local.unused(var, self.base_offset)
-        cast = f"({var.type})" if (not indirect and var.type) else ""
-        bits = ".bits" if cast and self.extract_bits else ""
+        cast = f'({var.type})' if (not indirect and var.type) else ''
+        bits = '.bits' if cast and self.extract_bits else ''
         c_offset = (self.base_offset - self.physical_sp).to_c()
-        assign = f"{var.name} = {cast}{indirect}stack_pointer[{c_offset}]{bits};\n"
+        assign = f'{var.name} = {cast}{indirect}stack_pointer[{c_offset}]{bits};\n'
         out.emit(assign)
         self._print(out)
         return Local.from_memory(var, self.base_offset)
 
     def clear(self, out: CWriter) -> None:
         "Flush to memory and clear variables stack"
+
         self.flush(out)
         self.variables = []
         self.base_offset = self.logical_sp
@@ -295,16 +309,16 @@ class Stack:
         cast_type: str,
         extract_bits: bool,
     ) -> None:
-        cast = f"({cast_type})" if var.type else ""
-        bits = ".bits" if cast and extract_bits else ""
-        out.emit(f"stack_pointer[{stack_offset.to_c()}]{bits} = {cast}{var.name};\n")
+        cast = f'({cast_type})' if var.type else ''
+        bits = '.bits' if cast and extract_bits else ''
+        out.emit(f'stack_pointer[{stack_offset.to_c()}]{bits} = {cast}{var.name};\n')
 
     def _save_physical_sp(self, out: CWriter) -> None:
         if self.physical_sp != self.logical_sp:
             diff = self.logical_sp - self.physical_sp
             out.start_line()
-            out.emit(f"stack_pointer += {diff.to_c()};\n")
-            out.emit(f"assert(WITHIN_STACK_BOUNDS());\n")
+            out.emit(f'stack_pointer += {diff.to_c()};\n')
+            out.emit(f'assert(WITHIN_STACK_BOUNDS());\n')
             self.physical_sp = self.logical_sp
             self._print(out)
 
@@ -340,14 +354,14 @@ class Stack:
         return (self.physical_sp - self.logical_sp).to_c()
 
     def as_comment(self) -> str:
-        variables = ", ".join([v.compact_str() for v in self.variables])
+        variables = ', '.join([v.compact_str() for v in self.variables])
         return (
-            f"/* Variables=[{variables}]; base={self.base_offset.to_c()}; sp={self.physical_sp.to_c()}; logical_sp={self.logical_sp.to_c()} */"
+            f'/* Variables=[{variables}]; base={self.base_offset.to_c()}; sp={self.physical_sp.to_c()}; logical_sp={self.logical_sp.to_c()} */'
         )
 
     def _print(self, out: CWriter) -> None:
         if PRINT_STACKS:
-            out.emit(self.as_comment() + "\n")
+            out.emit(self.as_comment() + '\n')
 
     def copy(self) -> "Stack":
         other = Stack(self.extract_bits, self.cast_type)
@@ -369,20 +383,20 @@ class Stack:
 
     def align(self, other: "Stack", out: CWriter) -> None:
         if self.logical_sp != other.logical_sp:
-            raise StackError("Cannot align stacks: differing logical top")
+            raise StackError('Cannot align stacks: differing logical top')
         if self.physical_sp == other.physical_sp:
             return
         diff = other.physical_sp - self.physical_sp
         out.start_line()
-        out.emit(f"stack_pointer += {diff.to_c()};\n")
+        out.emit(f'stack_pointer += {diff.to_c()};\n')
         self.physical_sp = other.physical_sp
 
     def merge(self, other: "Stack", out: CWriter) -> None:
         if len(self.variables) != len(other.variables):
-            raise StackError("Cannot merge stacks: differing variables")
+            raise StackError('Cannot merge stacks: differing variables')
         for self_var, other_var in zip(self.variables, other.variables):
             if self_var.name != other_var.name:
-                raise StackError(f"Mismatched variables on stack: {self_var.name} and {other_var.name}")
+                raise StackError(f'Mismatched variables on stack: {self_var.name} and {other_var.name}')
             self_var.in_local = self_var.in_local and other_var.in_local
             if other_var.memory_offset is None:
                 self_var.memory_offset = None
@@ -390,12 +404,12 @@ class Stack:
         for self_var, other_var in zip(self.variables, other.variables):
             if self_var.memory_offset is not None:
                 if self_var.memory_offset != other_var.memory_offset:
-                    raise StackError(f"Mismatched stack depths for {self_var.name}: {self_var.memory_offset} and {other_var.memory_offset}")
+                    raise StackError(f'Mismatched stack depths for {self_var.name}: {self_var.memory_offset} and {other_var.memory_offset}')
             elif other_var.memory_offset is None:
                 self_var.memory_offset = None
 
 
-def stacks(inst: Instruction | PseudoInstruction) -> Iterator[StackEffect]:
+def stacks(inst: Instruction | PseudoInstruction) -> ta.Iterator[StackEffect]:
     if isinstance(inst, Instruction):
         for uop in inst.parts:
             if isinstance(uop, Uop):
@@ -410,7 +424,7 @@ def apply_stack_effect(stack: Stack, effect: StackEffect) -> None:
     null = CWriter.null()
     for var in reversed(effect.inputs):
         local = stack.pop(var, null)
-        if var.name != "unused":
+        if var.name != 'unused':
             locals[local.name] = local
     for var in effect.outputs:
         if var.name in locals:
@@ -443,13 +457,13 @@ class Storage:
             not var.item.peek and
             not var.in_local and
             not var.is_array() and
-            var.name != "unused"
+            var.name != 'unused'
         )
 
     @staticmethod
     def is_live(var: Local) -> bool:
         return (
-            var.name != "unused" and
+            var.name != 'unused' and
             (
                 var.in_local or
                 var.memory_offset is not None
@@ -461,12 +475,12 @@ class Storage:
             tos = self.inputs.pop()
             if self.is_live(tos) and self.check_liveness:
                 raise StackError(
-                    f"Input '{tos.name}' is still live {reason}"
+                    f"Input '{tos.name}' is still live {reason}",
                 )
             self.stack.drop(tos.item, self.check_liveness)
 
     def clear_dead_inputs(self) -> None:
-        live = ""
+        live = ''
         while len(self.inputs) > self.peeks:
             tos = self.inputs[-1]
             if self.is_live(tos):
@@ -477,22 +491,22 @@ class Storage:
         for var in self.inputs[self.peeks:]:
             if not self.is_live(var):
                 raise StackError(
-                    f"Input '{var.name}' is not live, but '{live}' is"
+                    f"Input '{var.name}' is not live, but '{live}' is",
                 )
 
     def _push_defined_outputs(self) -> None:
-        defined_output = ""
+        defined_output = ''
         for output in self.outputs:
             if output.in_local and not output.memory_offset:
                 defined_output = output.name
         if not defined_output:
             return
         self.clear_inputs(f"when output '{defined_output}' is defined")
-        undefined = ""
+        undefined = ''
         for out in self.outputs:
             if out.in_local:
                 if undefined:
-                    f"Locals not defined in stack order. "
+                    f'Locals not defined in stack order. '
                     f"Expected '{undefined}' to be defined before '{out.name}'"
             else:
                 undefined = out.name
@@ -551,7 +565,7 @@ class Storage:
         for ouput in uop.stack.outputs:
             if ouput.is_array() and ouput.used and not ouput.peek:
                 c_offset = offset.to_c()
-                out.emit(f"{ouput.name} = &stack_pointer[{c_offset}];\n")
+                out.emit(f'{ouput.name} = &stack_pointer[{c_offset}];\n')
             offset = offset.push(ouput)
         for var in inputs:
             stack.push(var)
@@ -569,17 +583,17 @@ class Storage:
         assert [v.name for v in inputs] == [v.name for v in self.inputs], (inputs, self.inputs)
         return Storage(
             new_stack, inputs, self.copy_list(self.outputs), self.peeks,
-            self.check_liveness, self.spilled
+            self.check_liveness, self.spilled,
         )
 
     @staticmethod
     def check_names(locals: list[Local]) -> None:
         names: set[str] = set()
         for var in locals:
-            if var.name == "unused":
+            if var.name == 'unused':
                 continue
             if var.name in names:
-                raise StackError(f"Duplicate name {var.name}")
+                raise StackError(f'Duplicate name {var.name}')
             names.add(var.name)
 
     def sanity_check(self) -> None:
@@ -622,8 +636,8 @@ class Storage:
 
     def push_outputs(self) -> None:
         if self.spilled:
-            raise StackError(f"Unbalanced stack spills")
-        self.clear_inputs("at the end of the micro-op")
+            raise StackError(f'Unbalanced stack spills')
+        self.clear_inputs('at the end of the micro-op')
         if len(self.inputs) > self.peeks and self.check_liveness:
             raise StackError(f"Input variable '{self.inputs[-1].name}' is still live")
         self._push_defined_outputs()
@@ -636,14 +650,14 @@ class Storage:
 
     def as_comment(self) -> str:
         stack_comment = self.stack.as_comment()
-        next_line = "\n                  "
-        inputs = ", ".join([var.compact_str() for var in self.inputs])
-        outputs = ", ".join([var.compact_str() for var in self.outputs])
-        return f"{stack_comment[:-2]}{next_line}inputs: {inputs} outputs: {outputs}*/"
+        next_line = '\n                  '
+        inputs = ', '.join([var.compact_str() for var in self.inputs])
+        outputs = ', '.join([var.compact_str() for var in self.outputs])
+        return f'{stack_comment[:-2]}{next_line}inputs: {inputs} outputs: {outputs}*/'
 
     def _print(self, out: CWriter) -> None:
         if PRINT_STACKS:
-            out.emit(self.as_comment() + "\n")
+            out.emit(self.as_comment() + '\n')
 
     def close_inputs(self, out: CWriter) -> None:
 
@@ -652,33 +666,33 @@ class Storage:
             nonlocal tmp_defined
             if overwrite:
                 if not tmp_defined:
-                    out.emit("_PyStackRef ")
+                    out.emit('_PyStackRef ')
                     tmp_defined = True
-                out.emit(f"tmp = {name};\n")
-                out.emit(f"{name} = {overwrite};\n")
+                out.emit(f'tmp = {name};\n')
+                out.emit(f'{name} = {overwrite};\n')
                 self.stack.save_variables(out)
-                out.emit(f"{close}(tmp);\n")
+                out.emit(f'{close}(tmp);\n')
             else:
-                out.emit(f"{close}({name});\n")
+                out.emit(f'{close}({name});\n')
 
         def close_variable(var: Local, overwrite: str) -> None:
             nonlocal tmp_defined
-            close = "PyStackRef_CLOSE"
-            if "null" in var.name:
-                close = "PyStackRef_XCLOSE"
+            close = 'PyStackRef_CLOSE'
+            if 'null' in var.name:
+                close = 'PyStackRef_XCLOSE'
             var.memory_offset = None
             self.save(out)
             out.start_line()
             if var.size:
-                if var.size == "1":
-                    close_named(close, f"{var.name}[0]", overwrite)
+                if var.size == '1':
+                    close_named(close, f'{var.name}[0]', overwrite)
                 else:
                     if overwrite and not tmp_defined:
-                        out.emit("_PyStackRef tmp;\n")
+                        out.emit('_PyStackRef tmp;\n')
                         tmp_defined = True
-                    out.emit(f"for (int _i = {var.size}; --_i >= 0;) {{\n")
-                    close_named(close, f"{var.name}[_i]", overwrite)
-                    out.emit("}\n")
+                    out.emit(f'for (int _i = {var.size}; --_i >= 0;) {{\n')
+                    close_named(close, f'{var.name}[_i]', overwrite)
+                    out.emit('}\n')
             else:
                 close_named(close, var.name, overwrite)
             self.reload(out)
@@ -691,11 +705,11 @@ class Storage:
         for var in self.outputs:
             if var.is_array():
                 if len(self.inputs) > 1:
-                    raise StackError("Cannot call DECREF_INPUTS with array output and more than one input")
+                    raise StackError('Cannot call DECREF_INPUTS with array output and more than one input')
                 output = var
             elif var.in_local:
                 if output is not None:
-                    raise StackError("Cannot call DECREF_INPUTS with more than one live output")
+                    raise StackError('Cannot call DECREF_INPUTS with more than one live output')
                 output = var
         if output is not None:
             if output.is_array():
@@ -703,20 +717,20 @@ class Storage:
                 self.stack.drop(self.inputs[0].item, False)
                 self.stack.push(output)
                 self.stack.flush(out)
-                close_variable(self.inputs[0], "")
+                close_variable(self.inputs[0], '')
                 self.stack.drop(output.item, self.check_liveness)
                 self.inputs = []
                 return
             if var_size(lowest.item) != var_size(output.item):
-                raise StackError("Cannot call DECREF_INPUTS with live output not matching first input size")
+                raise StackError('Cannot call DECREF_INPUTS with live output not matching first input size')
             self.stack.flush(out)
             lowest.in_local = True
             close_variable(lowest, output.name)
             assert lowest.memory_offset is not None
         for input in reversed(self.inputs[1:]):
-            close_variable(input, "PyStackRef_NULL")
+            close_variable(input, 'PyStackRef_NULL')
         if output is None:
-            close_variable(self.inputs[0], "PyStackRef_NULL")
+            close_variable(self.inputs[0], 'PyStackRef_NULL')
         for input in reversed(self.inputs[1:]):
             input.kill()
             self.stack.drop(input.item, self.check_liveness)

@@ -1,19 +1,22 @@
 """Parser for bytecodes.inst."""
-
-from dataclasses import dataclass, field
-from typing import NamedTuple, Callable, TypeVar, Literal, cast, Iterator
+from dataclasses import dataclass
+from dataclasses import field
 from io import StringIO
+import typing as ta
 
 from . import lexer as lx
-from .plexer import PLexer
 from .cwriter import CWriter
+from .plexer import PLexer
 
 
-P = TypeVar("P", bound="Parser")
-N = TypeVar("N", bound="Node")
+##
 
 
-def contextual(func: Callable[[P], N | None]) -> Callable[[P], N | None]:
+P = ta.TypeVar('P', bound='Parser')
+N = ta.TypeVar('N', bound='Node')
+
+
+def contextual(func: ta.Callable[[P], N | None]) -> ta.Callable[[P], N | None]:
     # Decorator to wrap grammar methods.
     # Resets position if `func` returns None.
     def contextual_wrapper(self: P) -> N | None:
@@ -29,13 +32,13 @@ def contextual(func: Callable[[P], N | None]) -> Callable[[P], N | None]:
     return contextual_wrapper
 
 
-class Context(NamedTuple):
+class Context(ta.NamedTuple):
     begin: int
     end: int
     owner: PLexer
 
     def __repr__(self) -> str:
-        return f"<{self.owner.filename}: {self.begin}-{self.end}>"
+        return f'<{self.owner.filename}: {self.begin}-{self.end}>'
 
 
 @dataclass
@@ -49,7 +52,7 @@ class Node:
     def to_text(self, dedent: int = 0) -> str:
         context = self.context
         if not context:
-            return ""
+            return ''
         return lx.to_text(self.tokens, dedent)
 
     @property
@@ -70,7 +73,7 @@ class Node:
 
 # Statements
 
-Visitor = Callable[["Stmt"], None]
+Visitor = ta.Callable[['Stmt'], None]
 
 class Stmt:
 
@@ -86,7 +89,7 @@ class Stmt:
     def accept(self, visitor: Visitor) -> None:
         raise NotImplementedError
 
-    def tokens(self) -> Iterator[lx.Token]:
+    def tokens(self) -> ta.Iterator[lx.Token]:
         raise NotImplementedError
 
 
@@ -115,7 +118,7 @@ class IfStmt(Stmt):
         if self.else_body is not None:
             self.else_body.accept(visitor)
 
-    def tokens(self) -> Iterator[lx.Token]:
+    def tokens(self) -> ta.Iterator[lx.Token]:
         yield self.if_
         yield from self.condition
         yield from self.body.tokens()
@@ -141,7 +144,7 @@ class ForStmt(Stmt):
         visitor(self)
         self.body.accept(visitor)
 
-    def tokens(self) -> Iterator[lx.Token]:
+    def tokens(self) -> ta.Iterator[lx.Token]:
         yield self.for_
         yield from self.header
         yield from self.body.tokens()
@@ -163,7 +166,7 @@ class WhileStmt(Stmt):
         visitor(self)
         self.body.accept(visitor)
 
-    def tokens(self) -> Iterator[lx.Token]:
+    def tokens(self) -> ta.Iterator[lx.Token]:
         yield self.while_
         yield from self.condition
         yield from self.body.tokens()
@@ -182,7 +185,7 @@ class MacroIfStmt(Stmt):
         for stmt in self.body:
             stmt.print(out)
         if self.else_body is not None:
-            out.emit("#else\n")
+            out.emit('#else\n')
             for stmt in self.else_body:
                 stmt.print(out)
 
@@ -194,7 +197,7 @@ class MacroIfStmt(Stmt):
             for stmt in self.else_body:
                 stmt.accept(visitor)
 
-    def tokens(self) -> Iterator[lx.Token]:
+    def tokens(self) -> ta.Iterator[lx.Token]:
         yield self.condition
         for stmt in self.body:
             yield from stmt.tokens()
@@ -221,7 +224,7 @@ class BlockStmt(Stmt):
         for stmt in self.body:
             stmt.accept(visitor)
 
-    def tokens(self) -> Iterator[lx.Token]:
+    def tokens(self) -> ta.Iterator[lx.Token]:
         yield self.open
         for stmt in self.body:
             yield from stmt.tokens()
@@ -236,7 +239,7 @@ class SimpleStmt(Stmt):
         for tkn in self.contents:
             out.emit(tkn)
 
-    def tokens(self) -> Iterator[lx.Token]:
+    def tokens(self) -> ta.Iterator[lx.Token]:
         yield from self.contents
 
     def accept(self, visitor: Visitor) -> None:
@@ -247,13 +250,13 @@ class SimpleStmt(Stmt):
 @dataclass
 class StackEffect(Node):
     name: str = field(compare=False)  # __eq__ only uses type, cond, size
-    type: str = ""  # Optional `:type`
-    size: str = ""  # Optional `[size]`
+    type: str = ''  # Optional `:type`
+    size: str = ''  # Optional `[size]`
     # Note: size cannot be combined with type or cond
 
     def __repr__(self) -> str:
         items = [self.name, self.type, self.size]
-        while items and items[-1] == "":
+        while items and items[-1] == '':
             del items[-1]
         return f"StackEffect({', '.join(repr(item) for item in items)})"
 
@@ -282,7 +285,7 @@ UOp = OpName | CacheEffect
 @dataclass
 class InstHeader(Node):
     annotations: list[str]
-    kind: Literal["inst", "op"]
+    kind: ta.Literal['inst', 'op']
     name: str
     inputs: list[InputEffect]
     outputs: list[OutputEffect]
@@ -291,7 +294,7 @@ class InstHeader(Node):
 @dataclass
 class InstDef(Node):
     annotations: list[str]
-    kind: Literal["inst", "op"]
+    kind: ta.Literal['inst', 'op']
     name: str
     inputs: list[InputEffect]
     outputs: list[OutputEffect]
@@ -378,18 +381,18 @@ class Parser(PLexer):
         # | annotation* op(NAME, (inputs -- outputs))
         annotations = []
         while anno := self.expect(lx.ANNOTATION):
-            if anno.text == "replicate":
+            if anno.text == 'replicate':
                 self.require(lx.LPAREN)
                 times = self.require(lx.NUMBER)
                 self.require(lx.RPAREN)
-                annotations.append(f"replicate({times.text})")
+                annotations.append(f'replicate({times.text})')
             else:
                 annotations.append(anno.text)
         tkn = self.expect(lx.INST)
         if not tkn:
             tkn = self.expect(lx.OP)
         if tkn:
-            kind = cast(Literal["inst", "op"], tkn.text)
+            kind = ta.cast(ta.Literal['inst', 'op'], tkn.text)
             if self.expect(lx.LPAREN) and (tkn := self.expect(lx.IDENTIFIER)):
                 name = tkn.text
                 if self.expect(lx.COMMA):
@@ -407,13 +410,13 @@ class Parser(PLexer):
                 outputs = self.outputs() or []
                 if self.expect(lx.RPAREN):
                     return inputs, outputs
-        raise self.make_syntax_error("Expected stack effect")
+        raise self.make_syntax_error('Expected stack effect')
 
     def inputs(self) -> list[InputEffect] | None:
         # input (',' input)*
         here = self.getpos()
         if inp := self.input():
-            inp = cast(InputEffect, inp)
+            inp = ta.cast(InputEffect, inp)
             near = self.getpos()
             if self.expect(lx.COMMA):
                 if rest := self.inputs():
@@ -453,7 +456,7 @@ class Parser(PLexer):
                 try:
                     size = int(num)
                 except ValueError:
-                    raise self.make_syntax_error(f"Expected integer, got {num!r}")
+                    raise self.make_syntax_error(f'Expected integer, got {num!r}')
                 else:
                     return CacheEffect(tkn.text, size)
         return None
@@ -463,17 +466,17 @@ class Parser(PLexer):
         # IDENTIFIER [':' IDENTIFIER [TIMES]] ['if' '(' expression ')']
         # | IDENTIFIER '[' expression ']'
         if tkn := self.expect(lx.IDENTIFIER):
-            type_text = ""
+            type_text = ''
             if self.expect(lx.COLON):
                 type_text = self.require(lx.IDENTIFIER).text.strip()
                 if self.expect(lx.TIMES):
-                    type_text += " *"
-            size_text = ""
+                    type_text += ' *'
+            size_text = ''
             if self.expect(lx.LBRACKET):
                 if type_text:
-                    raise self.make_syntax_error("Unexpected [")
+                    raise self.make_syntax_error('Unexpected [')
                 if not (size := self.expression()):
-                    raise self.make_syntax_error("Expected expression")
+                    raise self.make_syntax_error('Expected expression')
                 self.require(lx.RBRACKET)
                 size_text = size.text.strip()
             return StackEffect(tkn.text, type_text, size_text)
@@ -525,14 +528,14 @@ class Parser(PLexer):
 
     def uops(self) -> list[UOp] | None:
         if uop := self.uop():
-            uop = cast(UOp, uop)
+            uop = ta.cast(UOp, uop)
             uops = [uop]
             while self.expect(lx.PLUS):
                 if uop := self.uop():
-                    uop = cast(UOp, uop)
+                    uop = ta.cast(UOp, uop)
                     uops.append(uop)
                 else:
-                    raise self.make_syntax_error("Expected op name or cache effect")
+                    raise self.make_syntax_error('Expected op name or cache effect')
             return uops
         return None
 
@@ -548,18 +551,18 @@ class Parser(PLexer):
                         size = sign * int(num.text)
                     except ValueError:
                         raise self.make_syntax_error(
-                            f"Expected integer, got {num.text!r}"
+                            f'Expected integer, got {num.text!r}',
                         )
                     else:
                         return CacheEffect(tkn.text, size)
-                raise self.make_syntax_error("Expected integer")
+                raise self.make_syntax_error('Expected integer')
             else:
                 return OpName(tkn.text)
         return None
 
     @contextual
     def family_def(self) -> Family | None:
-        if (tkn := self.expect(lx.IDENTIFIER)) and tkn.text == "family":
+        if (tkn := self.expect(lx.IDENTIFIER)) and tkn.text == 'family':
             size = None
             if self.expect(lx.LPAREN):
                 if tkn := self.expect(lx.IDENTIFIER):
@@ -567,16 +570,16 @@ class Parser(PLexer):
                         if not (size := self.expect(lx.IDENTIFIER)):
                             if not (size := self.expect(lx.NUMBER)):
                                 raise self.make_syntax_error(
-                                    "Expected identifier or number"
+                                    'Expected identifier or number',
                                 )
                     if self.expect(lx.RPAREN):
                         if self.expect(lx.EQUALS):
                             if not self.expect(lx.LBRACE):
-                                raise self.make_syntax_error("Expected {")
+                                raise self.make_syntax_error('Expected {')
                             if members := self.members():
                                 if self.expect(lx.RBRACE) and self.expect(lx.SEMI):
                                     return Family(
-                                        tkn.text, size.text if size else "", members
+                                        tkn.text, size.text if size else '', members,
                                     )
         return None
 
@@ -591,14 +594,14 @@ class Parser(PLexer):
                     else:
                         break
                 if not self.expect(lx.RPAREN):
-                    raise self.make_syntax_error("Expected comma or right paren")
+                    raise self.make_syntax_error('Expected comma or right paren')
                 return flags
         self.setpos(here)
         return []
 
     @contextual
     def pseudo_def(self) -> Pseudo | None:
-        if (tkn := self.expect(lx.IDENTIFIER)) and tkn.text == "pseudo":
+        if (tkn := self.expect(lx.IDENTIFIER)) and tkn.text == 'pseudo':
             size = None
             if self.expect(lx.LPAREN):
                 if tkn := self.expect(lx.IDENTIFIER):
@@ -617,11 +620,11 @@ class Parser(PLexer):
                                     as_sequence = True
                                     closing = lx.RBRACKET
                                 else:
-                                    raise self.make_syntax_error("Expected { or [")
+                                    raise self.make_syntax_error('Expected { or [')
                                 if members := self.members(allow_sequence=True):
                                     if self.expect(closing) and self.expect(lx.SEMI):
                                         return Pseudo(
-                                            tkn.text, inp, outp, flags, members, as_sequence
+                                            tkn.text, inp, outp, flags, members, as_sequence,
                                         )
         return None
 
@@ -663,15 +666,15 @@ class Parser(PLexer):
         elif tkn := self.expect(lx.CMACRO_IF):
             return self.macro_if(tkn)
         elif tkn := self.expect(lx.CMACRO_ELSE):
-            msg = "Unexpected #else"
+            msg = 'Unexpected #else'
             raise self.make_syntax_error(msg)
         elif tkn := self.expect(lx.CMACRO_ENDIF):
-            msg = "Unexpected #endif"
+            msg = 'Unexpected #endif'
             raise self.make_syntax_error(msg)
         elif tkn := self.expect(lx.CMACRO_OTHER):
             return SimpleStmt([tkn])
         elif tkn := self.expect(lx.SWITCH):
-            msg = "switch statements are not supported due to their complex flow control. Sorry."
+            msg = 'switch statements are not supported due to their complex flow control. Sorry.'
             raise self.make_syntax_error(msg)
         tokens = self.consume_to(lx.SEMI)
         return SimpleStmt(tokens)
@@ -699,7 +702,7 @@ class Parser(PLexer):
                 return MacroIfStmt(cond, body, else_, else_body, tkn)
             elif tkn := self.expect(lx.CMACRO_ELSE):
                 if part is else_body:
-                    raise self.make_syntax_error("Multiple #else")
+                    raise self.make_syntax_error('Multiple #else')
                 else_ = tkn
                 else_body = []
                 part = else_body
@@ -719,25 +722,25 @@ class Parser(PLexer):
         return WhileStmt(while_, cond, body)
 
 
-if __name__ == "__main__":
-    import sys
+if __name__ == '__main__':
     import pprint
+    import sys
 
     if sys.argv[1:]:
         filename = sys.argv[1]
-        if filename == "-c" and sys.argv[2:]:
+        if filename == '-c' and sys.argv[2:]:
             src = sys.argv[2]
-            filename = "<string>"
+            filename = '<string>'
         else:
-            with open(filename, "r") as f:
+            with open(filename, 'r') as f:
                 src = f.read()
             srclines = src.splitlines()
-            begin = srclines.index("// BEGIN BYTECODES //")
-            end = srclines.index("// END BYTECODES //")
-            src = "\n".join(srclines[begin + 1 : end])
+            begin = srclines.index('// BEGIN BYTECODES //')
+            end = srclines.index('// END BYTECODES //')
+            src = '\n'.join(srclines[begin + 1 : end])
     else:
-        filename = "<default>"
-        src = "if (x) { x.foo; // comment\n}"
+        filename = '<default>'
+        src = 'if (x) { x.foo; // comment\n}'
     parser = Parser(src, filename)
     while node := parser.definition():
         pprint.pprint(node)

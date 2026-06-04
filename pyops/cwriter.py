@@ -1,15 +1,19 @@
 import contextlib
-from typing import TextIO, Iterator
 from io import StringIO
+import typing as ta
 
 from .lexer import Token
+
+
+##
+
 
 class CWriter:
     "A writer that understands tokens and how to format C code"
 
     last_token: Token | None
 
-    def __init__(self, out: TextIO, indent: int, line_directives: bool):
+    def __init__(self, out: ta.TextIO, indent: int, line_directives: bool):
         self.out = out
         self.base_column = indent * 4
         self.indents = [i * 4 for i in range(indent + 1)]
@@ -26,16 +30,16 @@ class CWriter:
     def set_position(self, tkn: Token) -> None:
         if self.last_token is not None:
             if self.last_token.end_line < tkn.line:
-                self.out.write("\n")
+                self.out.write('\n')
             if self.last_token.line < tkn.line:
                 if self.line_directives:
                     self.out.write(f'#line {tkn.line} "{tkn.filename}"\n')
-                self.out.write(" " * self.indents[-1])
+                self.out.write(' ' * self.indents[-1])
             else:
                 gap = tkn.column - self.last_token.end_column
-                self.out.write(" " * gap)
+                self.out.write(' ' * gap)
         elif self.newline:
-            self.out.write(" " * self.indents[-1])
+            self.out.write(' ' * self.indents[-1])
         self.last_token = tkn
         self.newline = False
 
@@ -45,15 +49,15 @@ class CWriter:
         self.out.write(txt)
 
     def maybe_dedent(self, txt: str) -> None:
-        parens = txt.count("(") - txt.count(")")
+        parens = txt.count('(') - txt.count(')')
         if parens < 0:
             self.indents.pop()
-        braces = txt.count("{") - txt.count("}")
+        braces = txt.count('{') - txt.count('}')
         if braces < 0 or is_label(txt):
             self.indents.pop()
 
     def maybe_indent(self, txt: str) -> None:
-        parens = txt.count("(") - txt.count(")")
+        parens = txt.count('(') - txt.count(')')
         if parens > 0:
             if self.last_token:
                 offset = self.last_token.end_column - 1
@@ -65,7 +69,7 @@ class CWriter:
         if is_label(txt):
             self.indents.append(self.indents[-1] + 4)
         else:
-            braces = txt.count("{") - txt.count("}")
+            braces = txt.count('{') - txt.count('}')
             if braces > 0:
                 assert braces == 1
                 if 'extern "C"' in txt:
@@ -86,32 +90,32 @@ class CWriter:
                 spaces = 0
             else:
                 spaces = self.indents[-1]
-                if text.startswith("*"):
+                if text.startswith('*'):
                     spaces += 1
                 else:
                     spaces += 3
             first = False
-            self.out.write(" " * spaces)
+            self.out.write(' ' * spaces)
             self.out.write(text)
 
     def emit_token(self, tkn: Token) -> None:
-        if tkn.kind == "COMMENT" and "\n" in tkn.text:
+        if tkn.kind == 'COMMENT' and '\n' in tkn.text:
             return self.emit_multiline_comment(tkn)
         self.maybe_dedent(tkn.text)
         self.set_position(tkn)
         self.emit_text(tkn.text)
-        if tkn.kind.startswith("CMACRO"):
+        if tkn.kind.startswith('CMACRO'):
             self.newline = True
         self.maybe_indent(tkn.text)
 
     def emit_str(self, txt: str) -> None:
         self.maybe_dedent(txt)
         if self.newline and txt:
-            if txt[0] != "\n":
-                self.out.write(" " * self.indents[-1])
+            if txt[0] != '\n':
+                self.out.write(' ' * self.indents[-1])
             self.newline = False
         self.emit_text(txt)
-        if txt.endswith("\n"):
+        if txt.endswith('\n'):
             self.newline = True
         self.maybe_indent(txt)
         self.last_token = None
@@ -127,7 +131,7 @@ class CWriter:
 
     def start_line(self) -> None:
         if not self.newline:
-            self.out.write("\n")
+            self.out.write('\n')
         self.newline = True
         self.last_token = None
 
@@ -141,10 +145,10 @@ class CWriter:
     def maybe_write_spill(self) -> None:
         if self.pending_spill:
             self.pending_spill = False
-            self.emit_str("_PyFrame_SetStackPointer(frame, stack_pointer);\n")
+            self.emit_str('_PyFrame_SetStackPointer(frame, stack_pointer);\n')
         elif self.pending_reload:
             self.pending_reload = False
-            self.emit_str("stack_pointer = _PyFrame_GetStackPointer(frame);\n")
+            self.emit_str('stack_pointer = _PyFrame_GetStackPointer(frame);\n')
 
     def emit_reload(self) -> None:
         if self.pending_spill:
@@ -154,7 +158,7 @@ class CWriter:
         self.pending_reload = True
 
     @contextlib.contextmanager
-    def header_guard(self, name: str) -> Iterator[None]:
+    def header_guard(self, name: str) -> ta.Iterator[None]:
         self.out.write(
             f"""
 #ifndef {name}
@@ -163,7 +167,7 @@ class CWriter:
 extern "C" {{
 #endif
 
-"""
+""",
         )
         yield
         self.out.write(
@@ -172,9 +176,9 @@ extern "C" {{
 }}
 #endif
 #endif /* !{name} */
-"""
+""",
         )
 
 
 def is_label(txt: str) -> bool:
-    return not txt.startswith("//") and txt.endswith(":")
+    return not txt.startswith('//') and txt.endswith(':')

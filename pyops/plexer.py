@@ -1,5 +1,9 @@
 from . import lexer as lx
 
+
+##
+
+
 Token = lx.Token
 
 
@@ -34,7 +38,7 @@ class PLexer:
         while self.pos < len(self.tokens):
             tok = self.tokens[self.pos]
             self.pos += 1
-            if raw or tok.kind != "COMMENT":
+            if raw or tok.kind != 'COMMENT':
                 return tok
         return None
 
@@ -66,7 +70,7 @@ class PLexer:
         if tkn is not None and tkn.kind == kind:
             return tkn
         raise self.make_syntax_error(
-            f"Expected {kind!r} but got {tkn and tkn.text!r}", tkn
+            f'Expected {kind!r} but got {tkn and tkn.text!r}', tkn,
         )
 
     def consume_to(self, end: str) -> list[Token]:
@@ -76,18 +80,18 @@ class PLexer:
             res.append(tkn)
             if tkn.kind == end and parens == 0:
                 return res
-            if tkn.kind == "LPAREN":
+            if tkn.kind == 'LPAREN':
                 parens += 1
-            if tkn.kind == "RPAREN":
+            if tkn.kind == 'RPAREN':
                 parens -= 1
         raise self.make_syntax_error(
-            f"Expected {end!r} but reached EOF", tkn)
+            f'Expected {end!r} but reached EOF', tkn)
 
     def extract_line(self, lineno: int) -> str:
         # Return source line `lineno` (1-based)
         lines = self.src.splitlines()
         if lineno > len(lines):
-            return ""
+            return ''
         return lines[lineno - 1]
 
     def make_syntax_error(self, message: str, tkn: Token | None = None) -> SyntaxError:
@@ -97,28 +101,28 @@ class PLexer:
         if tkn is None:
             tkn = self.tokens[-1]
         return lx.make_syntax_error(
-            message, self.filename, tkn.line, tkn.column, self.extract_line(tkn.line)
+            message, self.filename, tkn.line, tkn.column, self.extract_line(tkn.line),
         )
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     import sys
 
     if sys.argv[1:]:
         filename = sys.argv[1]
-        if filename == "-c" and sys.argv[2:]:
+        if filename == '-c' and sys.argv[2:]:
             src = sys.argv[2]
-            filename = "<string>"
+            filename = '<string>'
         else:
             with open(filename) as f:
                 src = f.read()
     else:
-        filename = "<default>"
-        src = "if (x) { x.foo; // comment\n}"
+        filename = '<default>'
+        src = 'if (x) { x.foo; // comment\n}'
     p = PLexer(src, filename)
     while not p.eof():
         tok = p.next(raw=True)
         assert tok
         left = repr(tok)
         right = lx.to_text([tok]).rstrip()
-        print(f"{left:40.40} {right}")
+        print(f'{left:40.40} {right}')
