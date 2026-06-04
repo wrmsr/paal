@@ -55,20 +55,18 @@ def parse_files(filenames: list[str]) -> list[AstNode]:
             if tkn.text == BEGIN_MARKER:
                 break
         else:
-            raise psr.make_syntax_error(
-                f"Couldn't find {BEGIN_MARKER!r} in {psr.filename}",
-            )
+            raise psr.make_syntax_error(f"Couldn't find {BEGIN_MARKER!r} in {psr.filename}")
         start = psr.getpos()
 
         # Find end marker, then delete everything after it
         while tkn := psr.next(raw=True):
             if tkn.text == END_MARKER:
                 break
-        del psr.tokens[psr.getpos() - 1 :]
+        del psr.tokens[psr.getpos() - 1:]
 
         # Parse from start
         psr.setpos(start)
-        thing_first_token = psr.peek()
+        thing_first_token = psr.peek()  # noqa
         while node := psr.definition():
             assert node is not None
             result.append(node)  # type: ignore[arg-type]

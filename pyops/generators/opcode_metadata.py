@@ -61,7 +61,7 @@ FLAGS = [
 
 def generate_flag_macros(out: CWriter) -> None:
     for i, flag in enumerate(FLAGS):
-        out.emit(f'#define HAS_{flag}_FLAG ({1<<i})\n')
+        out.emit(f'#define HAS_{flag}_FLAG ({1 << i})\n')
     for i, flag in enumerate(FLAGS):
         out.emit(
             f'#define OPCODE_HAS_{flag}(OP) (_PyOpcode_opcode_metadata[OP].flags & (HAS_{flag}_FLAG))\n',
@@ -180,7 +180,7 @@ def generate_cache_table(analysis: Analysis, out: CWriter) -> None:
         if inst.name.startswith('INSTRUMENTED'):
             continue
         if inst.size > 1:
-            out.emit(f'[{inst.name}] = {inst.size-1},\n')
+            out.emit(f'[{inst.name}] = {inst.size - 1},\n')
     out.emit('};\n')
     out.emit('#endif\n\n')
 
@@ -254,7 +254,6 @@ def generate_expansion_table(analysis: Analysis, out: CWriter) -> None:
             continue
         else:
             for part in inst.parts:
-                size = part.size
                 if isinstance(part, Uop):
                     # Skip specializations
                     if 'specializing' in part.annotations:
@@ -273,7 +272,7 @@ def generate_expansion_table(analysis: Analysis, out: CWriter) -> None:
                         internal_offset = 0
                         for cache in part.caches[:-1]:
                             internal_offset += cache.size
-                        expansions.append((part.name, f'OPERAND1_{part.caches[-1].size}', offset+internal_offset))
+                        expansions.append((part.name, f'OPERAND1_{part.caches[-1].size}', offset + internal_offset))
                 offset += part.size
         expansions_table[inst.name] = expansions
     max_uops = max(len(ex) for ex in expansions_table.values())
@@ -349,7 +348,7 @@ def generate_pseudo_targets(analysis: Analysis, out: CWriter) -> None:
     out.emit('#endif // NEED_OPCODE_METADATA\n')
     out.emit('static inline bool\n')
     out.emit('is_pseudo_target(int pseudo, int target) {\n')
-    out.emit(f'if (pseudo < 256 || pseudo >= {256+table_size}) {{\n')
+    out.emit(f'if (pseudo < 256 || pseudo >= {256 + table_size}) {{\n')
     out.emit(f'return false;\n')
     out.emit('}\n')
     out.emit(

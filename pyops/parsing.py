@@ -547,15 +547,13 @@ class Parser(PLexer):
         if tkn := self.expect(lx.IDENTIFIER):
             if self.expect(lx.DIVIDE):
                 sign = 1
-                if negate := self.expect(lx.MINUS):
+                if self.expect(lx.MINUS):
                     sign = -1
                 if num := self.expect(lx.NUMBER):
                     try:
                         size = sign * int(num.text)
                     except ValueError:
-                        raise self.make_syntax_error(
-                            f'Expected integer, got {num.text!r}',
-                        )
+                        raise self.make_syntax_error(f'Expected integer, got {num.text!r}')
                     else:
                         return CacheEffect(tkn.text, size)
                 raise self.make_syntax_error('Expected integer')
@@ -605,7 +603,6 @@ class Parser(PLexer):
     @contextual
     def pseudo_def(self) -> Pseudo | None:
         if (tkn := self.expect(lx.IDENTIFIER)) and tkn.text == 'pseudo':
-            size = None
             if self.expect(lx.LPAREN):
                 if tkn := self.expect(lx.IDENTIFIER):
                     if self.expect(lx.COMMA):
@@ -631,7 +628,7 @@ class Parser(PLexer):
                                         )
         return None
 
-    def members(self, allow_sequence : bool=False) -> list[str] | None:
+    def members(self, allow_sequence: bool = False) -> list[str] | None:
         here = self.getpos()
         if tkn := self.expect(lx.IDENTIFIER):
             members = [tkn.text]
@@ -740,7 +737,7 @@ if __name__ == '__main__':
             srclines = src.splitlines()
             begin = srclines.index('// BEGIN BYTECODES //')
             end = srclines.index('// END BYTECODES //')
-            src = '\n'.join(srclines[begin + 1 : end])
+            src = '\n'.join(srclines[begin + 1: end])
     else:
         filename = '<default>'
         src = 'if (x) { x.foo; // comment\n}'

@@ -447,12 +447,13 @@ class Emitter:
         self.emit_reload(storage)
         return True
 
-    def instruction_size(self,
-        tkn: Token,
-        tkn_iter: TokenIterator,
-        uop: CodeSection,
-        storage: Storage,
-        inst: Instruction | None,
+    def instruction_size(
+            self,
+            tkn: Token,
+            tkn_iter: TokenIterator,
+            uop: CodeSection,
+            storage: Storage,
+            inst: Instruction | None,
     ) -> bool:
         """Replace the INSTRUCTION_SIZE macro with the size of the current instruction."""
 
@@ -479,7 +480,7 @@ class Emitter:
         method = getattr(self, method_name, None)
         if method is None:
             raise NotImplementedError
-        return method(stmt, uop, storage, inst) # type: ignore[no-any-return]
+        return method(stmt, uop, storage, inst)  # type: ignore[no-any-return]
 
     def emit_SimpleStmt(
         self,
@@ -533,8 +534,7 @@ class Emitter:
                 self.emit_reload(storage)
             return reachable, None, storage
         except StackError as ex:
-            raise analysis_error(ex.args[0], tkn) #from None
-
+            raise analysis_error(ex.args[0], tkn)  # from None
 
     def emit_MacroIfStmt(
         self,
@@ -568,7 +568,6 @@ class Emitter:
             storage = else_storage
         self.out.emit(stmt.endif)
         return reachable, None, storage
-
 
     def emit_IfStmt(
         self,
@@ -665,7 +664,6 @@ class Emitter:
         for tkn in stmt.condition:
             self.out.emit(tkn)
         return self._emit_stmt(stmt.body, uop, storage, inst)
-
 
     def emit_tokens(
         self,

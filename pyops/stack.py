@@ -233,7 +233,7 @@ def array_or_scalar(var: StackItem | Local) -> str:
 
 
 class Stack:
-    def __init__(self, extract_bits: bool=True, cast_type: str = 'uintptr_t') -> None:
+    def __init__(self, extract_bits: bool = True, cast_type: str = 'uintptr_t') -> None:
         self.base_offset = PointerOffset.zero()
         self.physical_sp = PointerOffset.zero()
         self.logical_sp = PointerOffset.zero()
@@ -301,7 +301,7 @@ class Stack:
         self.base_offset = self.logical_sp
 
     def push(self, var: Local) -> None:
-        assert(var not in self.variables), var
+        assert (var not in self.variables), var
         self.variables.append(var)
         self.logical_sp = self.logical_sp.push(var.item)
 
@@ -360,7 +360,12 @@ class Stack:
     def as_comment(self) -> str:
         variables = ', '.join([v.compact_str() for v in self.variables])
         return (
-            f'/* Variables=[{variables}]; base={self.base_offset.to_c()}; sp={self.physical_sp.to_c()}; logical_sp={self.logical_sp.to_c()} */'
+            f'/* '
+            f'Variables=[{variables}]; '
+            f'base={self.base_offset.to_c()}; '
+            f'sp={self.physical_sp.to_c()}; '
+            f'logical_sp={self.logical_sp.to_c()} '
+            f'*/'
         )
 
     def _print(self, out: CWriter) -> None:
@@ -408,7 +413,10 @@ class Stack:
         for self_var, other_var in zip(self.variables, other.variables):
             if self_var.memory_offset is not None:
                 if self_var.memory_offset != other_var.memory_offset:
-                    raise StackError(f'Mismatched stack depths for {self_var.name}: {self_var.memory_offset} and {other_var.memory_offset}')
+                    raise StackError(
+                        f'Mismatched stack depths for {self_var.name}: '
+                        f'{self_var.memory_offset} and {other_var.memory_offset}',
+                    )
             elif other_var.memory_offset is None:
                 self_var.memory_offset = None
 
@@ -572,21 +580,25 @@ class Storage:
             offset = offset.push(ouput)
         for var in inputs:
             stack.push(var)
-        outputs = peeks + [ Local.undefined(var) for var in uop.stack.outputs if not var.peek ]
+        outputs = peeks + [Local.undefined(var) for var in uop.stack.outputs if not var.peek]
         return Storage(stack, inputs, outputs, len(peeks), check_liveness)
 
     @staticmethod
     def copy_list(arg: list[Local]) -> list[Local]:
-        return [ l.copy() for l in arg ]
+        return [l.copy() for l in arg]
 
     def copy(self) -> "Storage":
         new_stack = self.stack.copy()
-        variables = { var.name: var for var in new_stack.variables }
-        inputs = [ variables[var.name] for var in self.inputs]
+        variables = {var.name: var for var in new_stack.variables}
+        inputs = [variables[var.name] for var in self.inputs]
         assert [v.name for v in inputs] == [v.name for v in self.inputs], (inputs, self.inputs)
         return Storage(
-            new_stack, inputs, self.copy_list(self.outputs), self.peeks,
-            self.check_liveness, self.spilled,
+            new_stack,
+            inputs,
+            self.copy_list(self.outputs),
+            self.peeks,
+            self.check_liveness,
+            self.spilled,
         )
 
     @staticmethod
@@ -663,8 +675,8 @@ class Storage:
             out.emit(self.as_comment() + '\n')
 
     def close_inputs(self, out: CWriter) -> None:
-
         tmp_defined = False
+
         def close_named(close: str, name: str, overwrite: str) -> None:
             nonlocal tmp_defined
             if overwrite:

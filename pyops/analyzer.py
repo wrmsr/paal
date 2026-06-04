@@ -64,7 +64,7 @@ class Properties:
             escaping_calls.update(p.escaping_calls)
         return Properties(
             escaping_calls=escaping_calls,
-            escapes = any(p.escapes for p in properties),
+            escapes=any(p.escapes for p in properties),
             error_with_pop=any(p.error_with_pop for p in properties),
             error_without_pop=any(p.error_without_pop for p in properties),
             deopts=any(p.deopts for p in properties),
@@ -368,7 +368,10 @@ def check_unused(stack: list[StackItem], input_names: dict[str, lexer.Token]) ->
         elif item.peek:
             break
         elif seen_unused:
-            raise analysis_error(f"Cannot have used input '{item.name}' below an unused value on the stack", input_names[item.name])
+            raise analysis_error(
+                f"Cannot have used input '{item.name}' below an unused value on the stack",
+                input_names[item.name],
+            )
 
 
 def analyze_stack(
@@ -385,7 +388,7 @@ def analyze_stack(
     ]
     # Mark variables with matching names at the base of the stack as "peek"
     modified = False
-    input_names: dict[str, lexer.Token] = { i.name : i.first_token for i in op.inputs if i.name != 'unused' }
+    input_names: dict[str, lexer.Token] = {i.name: i.first_token for i in op.inputs if i.name != 'unused'}
     for input, output in itertools.zip_longest(inputs, outputs):
         if output is None:
             pass

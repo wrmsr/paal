@@ -136,7 +136,6 @@ class Tier2Emitter(Emitter):
 
 
 def write_uop(uop: Uop, emitter: Emitter, stack: Stack) -> Stack:
-    locals: dict[str, Local] = {}
     try:
         emitter.out.start_line()
         if uop.properties.oparg:
@@ -152,8 +151,8 @@ def write_uop(uop: Uop, emitter: Emitter, stack: Stack) -> Stack:
                 if cache.size == 4:
                     type = cast = 'PyObject *'
                 else:
-                    type = f'uint{cache.size*16}_t '
-                    cast = f'uint{cache.size*16}_t'
+                    type = f'uint{cache.size * 16}_t '
+                    cast = f'uint{cache.size * 16}_t'
                 emitter.emit(f'{type}{cache.name} = ({cast})CURRENT_OPERAND{idx}();\n')
                 idx += 1
         _, storage = emitter.emit_tokens(uop, storage, None, False)

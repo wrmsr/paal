@@ -16,7 +16,6 @@ from ..analyzer import Uop
 from ..analyzer import analysis_error
 from ..analyzer import analyze_files
 from ..cwriter import CWriter
-from ..stack import Local
 from ..stack import Stack
 from ..stack import StackError
 from ..stack import Storage
@@ -49,7 +48,7 @@ def declare_variable(var: StackItem, out: CWriter) -> None:
 
 def declare_variables(inst: Instruction, out: CWriter) -> None:
     try:
-        stack = get_stack_effect(inst)
+        stack = get_stack_effect(inst)  # noqa
     except StackError as ex:
         raise analysis_error(ex.args[0], inst.where) from None
     seen = {'unused'}
@@ -83,7 +82,6 @@ def write_uop(
         emitter.emit(f'// flush\n')
         stack.flush(emitter.out)
         return True, offset, stack
-    locals: dict[str, Local] = {}
     emitter.out.start_line()
     if braces:
         emitter.out.emit(f'// {uop.name}\n')
@@ -97,8 +95,8 @@ def write_uop(
                 type = 'PyObject *'
                 reader = 'read_obj'
             else:
-                type = f'uint{cache.size*16}_t '
-                reader = f'read_u{cache.size*16}'
+                type = f'uint{cache.size * 16}_t '
+                reader = f'read_u{cache.size * 16}'
             emitter.emit(
                 f'{type}{cache.name} = {reader}(&this_instr[{offset}].cache);\n',
             )
@@ -135,7 +133,7 @@ def uses_this(inst: Instruction) -> bool:
     return False
 
 
-UNKNOWN_OPCODE_HANDLER ="""\
+UNKNOWN_OPCODE_HANDLER = """\
 _PyErr_Format(tstate, PyExc_SystemError,
               "%U:%d: unknown opcode %d",
               _PyFrame_GetCode(frame)->co_filename,
@@ -143,6 +141,7 @@ _PyErr_Format(tstate, PyExc_SystemError,
               opcode);
 JUMP_TO_LABEL(error);
 """
+
 
 def generate_tier1(
     filenames: list[str], analysis: Analysis, outfile: ta.TextIO, lines: bool,
@@ -194,9 +193,8 @@ def generate_tier1(
     outfile.write(FOOTER)
 
 
-
 def generate_tier1_labels(
-    analysis: Analysis, emitter: Emitter,
+        analysis: Analysis, emitter: Emitter,
 ) -> None:
     emitter.emit('\n')
     # Emit tail-callable labels as function defintions
@@ -223,7 +221,7 @@ def generate_tier1_cases(
     for name, inst in sorted(analysis.instructions.items()):
         out.emit('\n')
         out.emit(f'TARGET({name}) {{\n')
-        popped = get_popped(inst, analysis)
+        popped = get_popped(inst, analysis)  # noqa
         # We need to ifdef it because this breaks platforms
         # without computed gotos/tail calling.
         out.emit(f'#if Py_TAIL_CALL_INTERP\n')
@@ -252,7 +250,7 @@ def generate_tier1_cases(
             out.emit(f'opcode = {name};\n')
         if inst.family is not None:
             out.emit(
-                f'static_assert({inst.family.size} == {inst.size-1}'
+                f'static_assert({inst.family.size} == {inst.size - 1}'
                 ', "incorrect cache size");\n',
             )
         declare_variables(inst, out)
@@ -263,7 +261,7 @@ def generate_tier1_cases(
             insert_braces = len([p for p in inst.parts if isinstance(p, Uop)]) > 1
             reachable, offset, stack = write_uop(part, emitter, offset, stack, inst, insert_braces)
         out.start_line()
-        if reachable: # type: ignore[possibly-undefined]
+        if reachable:  # type: ignore[possibly-undefined]
             stack.flush(out)
             out.emit('DISPATCH();\n')
         out.start_line()

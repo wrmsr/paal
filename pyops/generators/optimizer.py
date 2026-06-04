@@ -122,7 +122,6 @@ def write_uop(
     debug: bool,
     skip_inputs: bool,
 ) -> None:
-    locals: dict[str, Local] = {}
     prototype = override if override else uop
     try:
         out.start_line()
@@ -140,8 +139,8 @@ def write_uop(
                     if cache.size == 4:
                         type = cast = 'PyObject *'
                     else:
-                        type = f'uint{cache.size*16}_t '
-                        cast = f'uint{cache.size*16}_t'
+                        type = f'uint{cache.size * 16}_t '
+                        cast = f'uint{cache.size * 16}_t'
                     out.emit(f'{type}{cache.name} = ({cast})this_instr->operand0;\n')
         if override:
             emitter = OptimizerEmitter(out, {})
@@ -156,7 +155,7 @@ def write_uop(
             out.start_line()
             stack.flush(out)
     except StackError as ex:
-        raise analysis_error(ex.args[0], prototype.body.open) # from None
+        raise analysis_error(ex.args[0], prototype.body.open)  # from None
 
 
 SKIPS = ('_EXTENDED_ARG',)

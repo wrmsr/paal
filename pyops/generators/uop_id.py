@@ -47,7 +47,7 @@ def generate_uop_ids(
                 out.emit(f'#define {name} {next_id}\n')
                 next_id += 1
 
-        out.emit(f'#define MAX_UOP_ID {next_id-1}\n')
+        out.emit(f'#define MAX_UOP_ID {next_id - 1}\n')
 
 
 arg_parser = argparse.ArgumentParser(
