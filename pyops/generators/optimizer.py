@@ -172,7 +172,7 @@ def generate_abstract_interpreter(
     write_header(__file__, filenames, outfile)
     out = CWriter(outfile, 2, False)
     out.emit('\n')
-    base_uop_names = set([uop.name for uop in base.uops.values()])
+    base_uop_names = {uop.name for uop in base.uops.values()}
     for abstract_uop_name in abstract.uops:
         check.state(
             abstract_uop_name in base_uop_names,
