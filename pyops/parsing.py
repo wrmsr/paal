@@ -3,6 +3,7 @@ import dataclasses as dc
 import io
 import typing as ta
 
+from . import check
 from . import lexer as lx
 from .cwriter import CWriter
 from .plexer import PLexer
@@ -66,8 +67,7 @@ class Node:
 
     @property
     def first_token(self) -> lx.Token:
-        context = self.context
-        assert context is not None
+        context = check.not_none(self.context)
         return context.owner.tokens[context.begin]
 
 # Statements

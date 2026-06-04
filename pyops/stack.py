@@ -1,7 +1,9 @@
+# ruff: noqa: SLF001
 import dataclasses as dc
 import re
 import typing as ta
 
+from . import check
 from .analyzer import Instruction
 from .analyzer import PseudoInstruction
 from .analyzer import StackEffect
@@ -260,7 +262,7 @@ class Stack:
         indirect = '&' if var.is_array() else ''
         if self.variables:
             popped = self.variables.pop()
-            assert var.is_array() == popped.is_array() and popped.size == var.size
+            check.state(var.is_array() == popped.is_array() and popped.size == var.size)
             if not var.used:
                 return popped
             if popped.name != var.name:
@@ -271,7 +273,7 @@ class Stack:
             if not popped.in_local:
                 if popped.memory_offset is None:
                     popped.memory_offset = self.logical_sp
-                assert popped.memory_offset == self.logical_sp, (popped, self.as_comment())
+                check.state(popped.memory_offset == self.logical_sp, (popped, self.as_comment()))
                 offset = popped.memory_offset - self.physical_sp
                 if var.is_array():
                     defn = f'{var.name} = &stack_pointer[{offset.to_c()}];\n'
@@ -301,7 +303,7 @@ class Stack:
         self.base_offset = self.logical_sp
 
     def push(self, var: Local) -> None:
-        assert (var not in self.variables), var
+        check.state((var not in self.variables), var)
         self.variables.append(var)
         self.logical_sp = self.logical_sp.push(var.item)
 
@@ -427,8 +429,8 @@ def stacks(inst: Instruction | PseudoInstruction) -> ta.Iterator[StackEffect]:
             if isinstance(uop, Uop):
                 yield uop.stack
     else:
-        assert isinstance(inst, PseudoInstruction)
-        yield inst.stack
+        pi = check.isinstance(inst, PseudoInstruction)
+        yield pi.stack
 
 
 def apply_stack_effect(stack: Stack, effect: StackEffect) -> None:
@@ -537,14 +539,14 @@ class Storage:
         self.stack.flush(out)
 
     def save(self, out: CWriter) -> None:
-        assert self.spilled >= 0
+        check.state(self.spilled >= 0)
         if self.spilled == 0:
             out.start_line()
             out.emit_spill()
         self.spilled += 1
 
     def save_inputs(self, out: CWriter) -> None:
-        assert self.spilled >= 0
+        check.state(self.spilled >= 0)
         if self.spilled == 0:
             self.clear_dead_inputs()
             self.stack.flush(out)
@@ -555,7 +557,7 @@ class Storage:
     def reload(self, out: CWriter) -> None:
         if self.spilled == 0:
             raise StackError("Cannot reload stack as it hasn't been saved")
-        assert self.spilled > 0
+        check.state(self.spilled > 0)
         self.spilled -= 1
         if self.spilled == 0:
             out.start_line()
@@ -591,7 +593,7 @@ class Storage:
         new_stack = self.stack.copy()
         variables = {var.name: var for var in new_stack.variables}
         inputs = [variables[var.name] for var in self.inputs]
-        assert [v.name for v in inputs] == [v.name for v in self.inputs], (inputs, self.inputs)
+        check.state([v.name for v in inputs] == [v.name for v in self.inputs], (inputs, self.inputs))
         return Storage(
             new_stack,
             inputs,
@@ -622,7 +624,7 @@ class Storage:
                 return False
         return self.stack.is_flushed()
 
-    def merge(self, other: "Storage", out: CWriter) -> None:
+    def merge(self, other: Storage, out: CWriter) -> None:
         self.sanity_check()
         if len(self.inputs) != len(other.inputs):
             self.clear_dead_inputs()
@@ -728,7 +730,7 @@ class Storage:
                 output = var
         if output is not None:
             if output.is_array():
-                assert len(self.inputs) == 1
+                check.state(len(self.inputs) == 1)
                 self.stack.drop(self.inputs[0].item, False)
                 self.stack.push(output)
                 self.stack.flush(out)
@@ -741,14 +743,14 @@ class Storage:
             self.stack.flush(out)
             lowest.in_local = True
             close_variable(lowest, output.name)
-            assert lowest.memory_offset is not None
-        for input in reversed(self.inputs[1:]):
-            close_variable(input, 'PyStackRef_NULL')
+            check.state(lowest.memory_offset is not None)
+        for inp in reversed(self.inputs[1:]):
+            close_variable(inp, 'PyStackRef_NULL')
         if output is None:
             close_variable(self.inputs[0], 'PyStackRef_NULL')
-        for input in reversed(self.inputs[1:]):
-            input.kill()
-            self.stack.drop(input.item, self.check_liveness)
+        for inp in reversed(self.inputs[1:]):
+            inp.kill()
+            self.stack.drop(inp.item, self.check_liveness)
         if output is None:
             self.inputs[0].kill()
         self.stack.drop(self.inputs[0].item, False)

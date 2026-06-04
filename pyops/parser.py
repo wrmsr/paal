@@ -1,5 +1,6 @@
 import pprint
 
+from . import check
 from .parsing import AstNode  # noqa: F401
 from .parsing import BlockStmt  # noqa: F401
 from .parsing import CacheEffect  # noqa: F401
@@ -68,7 +69,7 @@ def parse_files(filenames: list[str]) -> list[AstNode]:
         psr.setpos(start)
         thing_first_token = psr.peek()  # noqa
         while node := psr.definition():
-            assert node is not None
+            check.not_none(node)
             result.append(node)  # type: ignore[arg-type]
         if not psr.eof():
             pprint.pprint(result)

@@ -6,6 +6,7 @@ import typing as ta
 import lexer
 import parser
 
+from . import check
 from .parser import BlockStmt
 from .parser import IfStmt
 from .parser import SimpleStmt
@@ -924,7 +925,7 @@ def make_uop(
 
 
 def add_op(op: parser.InstDef, uops: dict[str, Uop]) -> None:
-    assert op.kind == 'op'
+    check.arg(op.kind == 'op')
     if op.name in uops:
         if 'override' not in op.annotations:
             raise override_error(
@@ -945,7 +946,7 @@ def add_instruction(
 def desugar_inst(
     inst: parser.InstDef, instructions: dict[str, Instruction], uops: dict[str, Uop],
 ) -> None:
-    assert inst.kind == 'inst'
+    check.arg(inst.kind == 'inst')
     name = inst.name
     op_inputs: list[parser.InputEffect] = []
     parts: list[Part] = []
@@ -988,8 +989,8 @@ def add_macro(
             case parser.CacheEffect():
                 parts.append(Skip(part.size))
             case _:
-                assert False
-    assert parts
+                raise RuntimeError
+    check.state(bool(parts))
     add_instruction(macro.first_token, macro.name, parts, instructions)
 
 
@@ -1084,7 +1085,7 @@ def assign_opcodes(
     # Instrumented opcodes are at the end of the valid range
     min_internal = instmap['RESUME'] + 1
     min_instrumented = 254 - (len(instrumented) - 1)
-    assert min_internal + len(specialized) < min_instrumented
+    check.state(min_internal + len(specialized) < min_instrumented)
 
     next_opcode = 1
 
@@ -1162,7 +1163,7 @@ def analyze_forest(forest: list[parser.AstNode]) -> Analysis:
                 if node.kind == 'inst':
                     desugar_inst(node, instructions, uops)
                 else:
-                    assert node.kind == 'op'
+                    check.state(node.kind == 'op')
                     add_op(node, uops)
             case parser.Macro():
                 pass
@@ -1173,7 +1174,7 @@ def analyze_forest(forest: list[parser.AstNode]) -> Analysis:
             case parser.LabelDef():
                 pass
             case _:
-                assert False
+                raise RuntimeError
     for node in forest:
         if isinstance(node, parser.Macro):
             add_macro(node, instructions, uops)

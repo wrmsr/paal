@@ -5,6 +5,8 @@ import dataclasses as dc
 import re
 import typing as ta
 
+from . import check
+
 
 ##
 
@@ -279,7 +281,7 @@ class Token:
         return self.end[1] - self.begin[1]
 
     def replaceText(self, txt: str) -> "Token":
-        assert isinstance(txt, str)
+        txt = check.isinstance(txt, str)
         return Token(self.filename, self.kind, txt, self.begin, self.end)
 
     def __repr__(self) -> str:

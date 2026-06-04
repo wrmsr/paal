@@ -2,6 +2,7 @@ import contextlib
 import io
 import typing as ta
 
+from . import check
 from .lexer import Token
 
 
@@ -71,7 +72,7 @@ class CWriter:
         else:
             braces = txt.count('{') - txt.count('}')
             if braces > 0:
-                assert braces == 1
+                check.state(braces == 1)
                 if 'extern "C"' in txt:
                     self.indents.append(self.indents[-1])
                 else:
@@ -127,7 +128,7 @@ class CWriter:
         elif isinstance(txt, str):
             self.emit_str(txt)
         else:
-            assert False
+            raise RuntimeError
 
     def start_line(self) -> None:
         if not self.newline:
@@ -139,7 +140,7 @@ class CWriter:
         if self.pending_reload:
             self.pending_reload = False
             return
-        assert not self.pending_spill
+        check.state(not self.pending_spill)
         self.pending_spill = True
 
     def maybe_write_spill(self) -> None:
@@ -154,7 +155,7 @@ class CWriter:
         if self.pending_spill:
             self.pending_spill = False
             return
-        assert not self.pending_reload
+        check.state(not self.pending_reload)
         self.pending_reload = True
 
     @contextlib.contextmanager
