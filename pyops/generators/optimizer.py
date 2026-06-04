@@ -81,7 +81,7 @@ def emit_default(out: CWriter, uop: Uop, stack: Stack) -> None:
         stack.pop(var, null)
     offset = stack.base_offset - stack.physical_sp
     for var in uop.stack.outputs:
-        if var.is_array() and not var.peek and not var.name == 'unused':
+        if var.is_array() and not var.peek and var.name != 'unused':
             c_offset = offset.to_c()
             out.emit(f'{var.name} = &stack_pointer[{c_offset}];\n')
         offset = offset.push(var)
@@ -123,26 +123,26 @@ def write_uop(
     debug: bool,
     skip_inputs: bool,
 ) -> None:
-    prototype = override if override else uop
+    prototype = override or uop
     try:
         out.start_line()
         if override:
             storage = Storage.for_uop(stack, prototype, out, check_liveness=False)
         if debug:
             args = []
-            for input in prototype.stack.inputs:
-                if not input.peek or override:
-                    args.append(input.name)
+            for inp in prototype.stack.inputs:
+                if not inp.peek or override:
+                    args.append(inp.name)
             out.emit(f'DEBUG_PRINTF({", ".join(args)});\n')
         if override:
             for cache in uop.caches:
                 if cache.name != 'unused':
                     if cache.size == 4:
-                        type = cast = 'PyObject *'
+                        typ = cast = 'PyObject *'
                     else:
-                        type = f'uint{cache.size * 16}_t '
+                        typ = f'uint{cache.size * 16}_t '
                         cast = f'uint{cache.size * 16}_t'
-                    out.emit(f'{type}{cache.name} = ({cast})this_instr->operand0;\n')
+                    out.emit(f'{typ}{cache.name} = ({cast})this_instr->operand0;\n')
         if override:
             emitter = OptimizerEmitter(out, {})
             # No reference management of inputs needed.
@@ -156,7 +156,7 @@ def write_uop(
             out.start_line()
             stack.flush(out)
     except StackError as ex:
-        raise analysis_error(ex.args[0], prototype.body.open)  # from None
+        raise analysis_error(ex.args[0], prototype.body.open) from None
 
 
 SKIPS = ('_EXTENDED_ARG',)

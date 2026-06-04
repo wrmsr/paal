@@ -1,6 +1,8 @@
+# ruff: noqa: N802
 import pathlib
 import typing as ta
 
+from .. import check
 from ..analyzer import CodeSection
 from ..analyzer import Instruction
 from ..analyzer import Label
@@ -168,13 +170,13 @@ class Emitter:
         self.out.start_line()
         self.out.emit('if (')
         lparen = next(tkn_iter)
-        assert lparen.kind == 'LPAREN'
+        check.state(lparen.kind == 'LPAREN')
         first_tkn = tkn_iter.peek()
         emit_to(self.out, tkn_iter, 'RPAREN')
         self.emit(') {\n')
         next(tkn_iter)  # Semi colon
-        assert inst is not None
-        assert inst.family is not None
+        check.state(inst is not None)
+        check.state(inst.family is not None)
         family_name = inst.family.name
         self.emit(f'UPDATE_MISS_STATS({family_name});\n')
         self.emit(f'assert(_PyOpcode_Deopt[opcode] == ({family_name}));\n')
@@ -200,7 +202,7 @@ class Emitter:
         inst: Instruction | None,
     ) -> bool:
         lparen = next(tkn_iter)
-        assert lparen.kind == 'LPAREN'
+        check.state(lparen.kind == 'LPAREN')
         first_tkn = tkn_iter.peek()
         unconditional = always_true(first_tkn)
         if unconditional:
@@ -255,7 +257,7 @@ class Emitter:
         try:
             storage.close_inputs(self.out)
         except StackError as ex:
-            raise analysis_error(ex.args[0], tkn)
+            raise analysis_error(ex.args[0], tkn) from None
         except Exception as ex:
             ex.args = (ex.args[0] + str(tkn),)
             raise
@@ -329,7 +331,7 @@ class Emitter:
 
         self.out.emit(tkn)
         tkn = next(tkn_iter)
-        assert tkn.kind == 'LPAREN'
+        check.state(tkn.kind == 'LPAREN')
         self.out.emit(tkn)
         name = next(tkn_iter)
         self.out.emit(name)
@@ -358,7 +360,7 @@ class Emitter:
     ) -> bool:
         self.out.emit(tkn)
         tkn = next(tkn_iter)
-        assert tkn.kind == 'LPAREN'
+        check.state(tkn.kind == 'LPAREN')
         self.out.emit(tkn)
         name = next(tkn_iter)
         self.out.emit(name)
@@ -534,7 +536,7 @@ class Emitter:
                 self.emit_reload(storage)
             return reachable, None, storage
         except StackError as ex:
-            raise analysis_error(ex.args[0], tkn)  # from None
+            raise analysis_error(ex.args[0], tkn) from None
 
     def emit_MacroIfStmt(
         self,
@@ -555,10 +557,10 @@ class Emitter:
             if not r:
                 reachable = False
         if branch:
-            assert stmt.else_ is not None
-            self.out.emit(stmt.else_)
-            assert stmt.else_body is not None
-            for s in stmt.else_body:
+            st_else = check.not_none(stmt.else_)
+            self.out.emit(st_else)
+            st_else_body = check.not_none(stmt.else_body)
+            for s in st_else_body:
                 r, tkn, else_storage = self._emit_stmt(s, uop, else_storage, inst)
                 if tkn is not None:
                     self.out.emit(tkn)
@@ -584,8 +586,7 @@ class Emitter:
         try:
             reachable, rbrace, if_storage = self._emit_stmt(stmt.body, uop, if_storage, inst)
             if stmt.else_ is not None:
-                assert rbrace is not None
-                self.out.emit(rbrace)
+                self.out.emit(check.not_none(rbrace))
                 self.out.emit(stmt.else_)
             if stmt.else_body is not None:
                 else_reachable, rbrace, else_storage = self._emit_stmt(stmt.else_body, uop, storage, inst)
@@ -607,8 +608,7 @@ class Emitter:
                     reachable = True
             return reachable, rbrace, storage
         except StackError as ex:
-            assert rbrace is not None
-            raise analysis_error(ex.args[0], rbrace) from None
+            raise analysis_error(ex.args[0], check.not_none(rbrace)) from None
 
     def emit_BlockStmt(
         self,
@@ -674,7 +674,7 @@ class Emitter:
     ) -> tuple[bool, Storage]:
         self.out.start_line()
         reachable, tkn, storage = self.emit_BlockStmt(code.body, code, storage, inst, emit_braces)
-        assert tkn is not None
+        tkn = check.not_none(tkn)
         try:
             if reachable:
                 storage.push_outputs()

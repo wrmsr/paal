@@ -6,6 +6,7 @@ Writes the metadata to pycore_opcode_metadata.h by default.
 import argparse
 import typing as ta
 
+from .. import check
 from ..analyzer import Analysis
 from ..analyzer import Instruction
 from ..analyzer import PseudoInstruction
@@ -62,10 +63,8 @@ FLAGS = [
 def generate_flag_macros(out: CWriter) -> None:
     for i, flag in enumerate(FLAGS):
         out.emit(f'#define HAS_{flag}_FLAG ({1 << i})\n')
-    for i, flag in enumerate(FLAGS):
-        out.emit(
-            f'#define OPCODE_HAS_{flag}(OP) (_PyOpcode_opcode_metadata[OP].flags & (HAS_{flag}_FLAG))\n',
-        )
+    for flag in FLAGS:
+        out.emit(f'#define OPCODE_HAS_{flag}(OP) (_PyOpcode_opcode_metadata[OP].flags & (HAS_{flag}_FLAG))\n')
     out.emit('\n')
 
 
@@ -124,13 +123,13 @@ def generate_is_pseudo(analysis: Analysis, out: CWriter) -> None:
 
 def get_format(inst: Instruction) -> str:
     if inst.properties.oparg:
-        format = 'INSTR_FMT_IB'
+        fmt = 'INSTR_FMT_IB'
     else:
-        format = 'INSTR_FMT_IX'
+        fmt = 'INSTR_FMT_IX'
     if inst.size > 1:
-        format += 'C'
-    format += '0' * (inst.size - 2)
-    return format
+        fmt += 'C'
+    fmt += '0' * (inst.size - 2)
+    return fmt
 
 
 def generate_instruction_formats(analysis: Analysis, out: CWriter) -> None:
@@ -141,8 +140,8 @@ def generate_instruction_formats(analysis: Analysis, out: CWriter) -> None:
     # Generate an enum for it
     out.emit('enum InstructionFormat {\n')
     next_id = 1
-    for format in sorted(formats):
-        out.emit(f'{format} = {next_id},\n')
+    for fmt in sorted(formats):
+        out.emit(f'{fmt} = {next_id},\n')
         next_id += 1
     out.emit('};\n\n')
 
@@ -162,8 +161,8 @@ def generate_deopt_table(analysis: Analysis, out: CWriter) -> None:
         if i not in defined:
             deopts.append((f'{i}', f'{i}'))
 
-    assert len(deopts) == 256
-    assert len(set(x[0] for x in deopts)) == 256
+    check.state(len(deopts) == 256)
+    check.state(len({x[0] for x in deopts}) == 256)
     for name, deopt in sorted(deopts):
         out.emit(f'[{name}] = {deopt},\n')
     out.emit('};\n\n')
@@ -234,20 +233,16 @@ def generate_expansion_table(analysis: Analysis, out: CWriter) -> None:
         expansions: list[tuple[str, str, int]] = []  # [(name, size, offset), ...]
         if inst.is_super():
             pieces = inst.name.split('_')
-            assert len(pieces) % 2 == 0, f"{inst.name} doesn't look like a super-instr"
+            check.state(len(pieces) % 2 == 0, f"{inst.name} doesn't look like a super-instr")
             parts_per_piece = int(len(pieces) / 2)
             name1 = '_'.join(pieces[:parts_per_piece])
             name2 = '_'.join(pieces[parts_per_piece:])
-            assert name1 in analysis.instructions, f"{name1} doesn't match any instr"
-            assert name2 in analysis.instructions, f"{name2} doesn't match any instr"
+            check.state(name1 in analysis.instructions, f"{name1} doesn't match any instr")
+            check.state(name2 in analysis.instructions, f"{name2} doesn't match any instr")
             instr1 = analysis.instructions[name1]
             instr2 = analysis.instructions[name2]
-            assert (
-                len(instr1.parts) == 1
-            ), f'{name1} is not a good superinstruction part'
-            assert (
-                len(instr2.parts) == 1
-            ), f'{name2} is not a good superinstruction part'
+            check.state(len(instr1.parts) == 1, f'{name1} is not a good superinstruction part')
+            check.state(len(instr2.parts) == 1, f'{name2} is not a good superinstruction part')
             expansions.append((instr1.parts[0].name, 'OPARG_TOP', 0))
             expansions.append((instr2.parts[0].name, 'OPARG_BOTTOM', 0))
         elif not is_viable_expansion(inst):

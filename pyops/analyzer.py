@@ -152,15 +152,15 @@ class StackItem:
     used: bool = False
 
     def __str__(self) -> str:
-        size = f'[{self.size}]' if self.size else ''
-        type = '' if self.type is None else f'{self.type} '
-        return f'{type}{self.name}{size} {self.peek}'
+        size = f'[{self.size}]' or ''
+        typ = '' if self.type is None else f'{self.type} '
+        return f'{typ}{self.name}{size} {self.peek}'
 
     def is_array(self) -> bool:
         return self.size != ''
 
     def get_size(self) -> str:
-        return self.size if self.size else '1'
+        return self.size or '1'
 
 
 @dc.dataclass()
@@ -232,7 +232,7 @@ class Uop:
         return self.why_not_viable() is None
 
     def is_super(self) -> bool:
-        for tkn in self.body.tokens():
+        for tkn in self.body.tokens():  # noqa
             if tkn.kind == 'IDENTIFIER' and tkn.text == 'oparg1':
                 return True
         return False
@@ -244,9 +244,9 @@ class Label:
         self.spilled = spilled
         self.body = body
         self.properties = properties
+        self.local_stores: list[lexer.Token] = []
 
-    size:int = 0
-    local_stores: list[lexer.Token] = []
+    size: int = 0
     instruction_size = None
 
     def __str__(self) -> str:
@@ -390,17 +390,17 @@ def analyze_stack(
     # Mark variables with matching names at the base of the stack as "peek"
     modified = False
     input_names: dict[str, lexer.Token] = {i.name: i.first_token for i in op.inputs if i.name != 'unused'}
-    for input, output in itertools.zip_longest(inputs, outputs):
+    for inp, output in itertools.zip_longest(inputs, outputs):
         if output is None:
             pass
-        elif input is None:
+        elif inp is None:
             if output.name in input_names:
                 raise analysis_error(
                     f"Reuse of variable '{output.name}' at different stack location",
                     input_names[output.name])
-        elif input.name == output.name:
+        elif inp.name == output.name:
             if not modified:
-                input.peek = output.peek = True
+                inp.peek = output.peek = True
         else:
             modified = True
             if output.name in input_names:
@@ -409,13 +409,13 @@ def analyze_stack(
                     input_names[output.name])
     if isinstance(op, parser.InstDef):
         output_names = [out.name for out in outputs]
-        for input in inputs:
+        for inp in inputs:
             if (
-                variable_used(op, input.name)
+                variable_used(op, inp.name)
                 or variable_used(op, 'DECREF_INPUTS')
-                or (not input.peek and input.name in output_names)
+                or (not inp.peek and inp.name in output_names)
             ):
-                input.used = True
+                inp.used = True
         for output in outputs:
             if variable_used(op, output.name):
                 output.used = True
@@ -708,7 +708,7 @@ def check_escaping_calls(instr: parser.CodeDef, escapes: dict[SimpleStmt, Escapi
 
     def visit(stmt: Stmt) -> None:
         nonlocal error
-        if isinstance(stmt, IfStmt) or isinstance(stmt, WhileStmt):
+        if isinstance(stmt, (IfStmt, WhileStmt)):
             for tkn in stmt.condition:
                 if tkn in calls:
                     error = tkn
@@ -952,11 +952,11 @@ def desugar_inst(
     parts: list[Part] = []
     uop_index = -1
     # Move unused cache entries to the Instruction, removing them from the Uop.
-    for input in inst.inputs:
-        if isinstance(input, parser.CacheEffect) and input.name == 'unused':
-            parts.append(Skip(input.size))
+    for inp in inst.inputs:
+        if isinstance(inp, parser.CacheEffect) and inp.name == 'unused':
+            parts.append(Skip(inp.size))
         else:
-            op_inputs.append(input)
+            op_inputs.append(inp)
             if uop_index < 0:
                 uop_index = len(parts)
                 # Place holder for the uop.

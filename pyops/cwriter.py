@@ -101,7 +101,8 @@ class CWriter:
 
     def emit_token(self, tkn: Token) -> None:
         if tkn.kind == 'COMMENT' and '\n' in tkn.text:
-            return self.emit_multiline_comment(tkn)
+            self.emit_multiline_comment(tkn)
+            return
         self.maybe_dedent(tkn.text)
         self.set_position(tkn)
         self.emit_text(tkn.text)
@@ -128,7 +129,7 @@ class CWriter:
         elif isinstance(txt, str):
             self.emit_str(txt)
         else:
-            raise RuntimeError
+            raise TypeError(txt)
 
     def start_line(self) -> None:
         if not self.newline:
