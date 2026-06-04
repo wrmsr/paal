@@ -41,9 +41,9 @@ LABEL_END_MARKER = '/* END LABELS */'
 
 
 def declare_variable(var: StackItem, out: CWriter) -> None:
-    type, null = type_and_null(var)
-    space = ' ' if type[-1].isalnum() else ''
-    out.emit(f'{type}{space}{var.name};\n')
+    typ, null = type_and_null(var)
+    space = ' ' if typ[-1].isalnum() else ''
+    out.emit(f'{typ}{space}{var.name};\n')
 
 
 def declare_variables(inst: Instruction, out: CWriter) -> None:
@@ -86,19 +86,19 @@ def write_uop(
     if braces:
         emitter.out.emit(f'// {uop.name}\n')
         emitter.emit('{\n')
-        stack._print(emitter.out)
+        stack._print(emitter.out)  # noqa
     storage = Storage.for_uop(stack, uop, emitter.out)
 
     for cache in uop.caches:
         if cache.name != 'unused':
             if cache.size == 4:
-                type = 'PyObject *'
+                typ = 'PyObject *'
                 reader = 'read_obj'
             else:
-                type = f'uint{cache.size * 16}_t '
+                typ = f'uint{cache.size * 16}_t '
                 reader = f'read_u{cache.size * 16}'
             emitter.emit(
-                f'{type}{cache.name} = {reader}(&this_instr[{offset}].cache);\n',
+                f'{typ}{cache.name} = {reader}(&this_instr[{offset}].cache);\n',
             )
             if inst.family is None:
                 emitter.emit(f'(void){cache.name};\n')

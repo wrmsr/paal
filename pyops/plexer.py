@@ -1,3 +1,4 @@
+from . import check
 from . import lexer as lx
 
 
@@ -24,12 +25,12 @@ class PLexer:
 
     def setpos(self, pos: int) -> None:
         # Reset position
-        assert 0 <= pos <= len(self.tokens), (pos, len(self.tokens))
+        check.state(0 <= pos <= len(self.tokens), (pos, len(self.tokens)))
         self.pos = pos
 
     def backup(self) -> None:
         # Back up position by 1
-        assert self.pos > 0
+        check.state(self.pos > 0)
         self.pos -= 1
 
     def next(self, raw: bool = False) -> Token | None:
@@ -122,7 +123,7 @@ if __name__ == '__main__':
     p = PLexer(src, filename)
     while not p.eof():
         tok = p.next(raw=True)
-        assert tok
+        check.state(bool(tok))
         left = repr(tok)
         right = lx.to_text([tok]).rstrip()
         print(f'{left:40.40} {right}')

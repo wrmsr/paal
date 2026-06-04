@@ -54,7 +54,7 @@ def generate_specialized_opmap(analysis: Analysis, out: CWriter) -> None:
 def generate_opmap(analysis: Analysis, out: CWriter) -> None:
     specialized = get_specialized(analysis)
     out.emit('opmap = {\n')
-    for inst, op in analysis.opmap.items():
+    for inst in analysis.opmap:
         if inst not in specialized:
             out.emit(f"'{inst}': {analysis.opmap[inst]},\n")
     out.emit('}\n\n')

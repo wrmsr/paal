@@ -32,12 +32,12 @@ def generate_uop_ids(
         next_id += 1
         out.emit(f'#define _SET_IP {next_id}\n')
         next_id += 1
-        PRE_DEFINED = {'_EXIT_TRACE', '_SET_IP'}
+        pre_defined = {'_EXIT_TRACE', '_SET_IP'}
 
         uops = [(uop.name, uop) for uop in analysis.uops.values()]
         # Sort so that _BASE comes immediately before _BASE_0, etc.
         for name, uop in sorted(uops):
-            if name in PRE_DEFINED:
+            if name in pre_defined:
                 continue
             if uop.properties.tier == 1:
                 continue

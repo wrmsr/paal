@@ -12,7 +12,7 @@ from . import check
 
 
 def choice(*opts: str) -> str:
-    return '|'.join('(%s)' % opt for opt in opts)
+    return '|'.join(f'({opt})' for opt in opts)
 
 
 ##
@@ -96,16 +96,16 @@ IDENTIFIER = 'IDENTIFIER'
 
 suffix = r'([uU]?[lL]?[lL]?)'
 octal = r'0[0-7]+' + suffix
-hex = r'0[xX][0-9a-fA-F]+'
+hex_ = r'0[xX][0-9a-fA-F]+'
 decimal_digits = r'(0|[1-9][0-9]*)'
 decimal = decimal_digits + suffix
 
 
 exponent = r"""([eE][-+]?[0-9]+)"""
 fraction = r"""([0-9]*\.[0-9]+)|([0-9]+\.)"""
-float = '((((' + fraction + ')' + exponent + '?)|([0-9]+' + exponent + '))[FfLl]?)'
+float_ = '((((' + fraction + ')' + exponent + '?)|([0-9]+' + exponent + '))[FfLl]?)'
 
-number_re = choice(octal, hex, float, decimal)
+number_re = choice(octal, hex_, float_, decimal)
 NUMBER = 'NUMBER'
 
 simple_escape = r"""([a-zA-Z._~!=&\^\-\\?'"])"""
@@ -280,7 +280,7 @@ class Token:
     def width(self) -> int:
         return self.end[1] - self.begin[1]
 
-    def replaceText(self, txt: str) -> Token:
+    def replace_text(self, txt: str) -> Token:
         txt = check.isinstance(txt, str)
         return Token(self.filename, self.kind, txt, self.begin, self.end)
 
@@ -391,7 +391,8 @@ if __name__ == '__main__':
     if filename == '-c':
         src = sys.argv[2]
     else:
-        src = open(filename).read()
+        with open(filename) as f:
+            src = f.read()
     # print(to_text(tokenize(src)))
     for tkn in tokenize(src, filename=filename):
         print(tkn)

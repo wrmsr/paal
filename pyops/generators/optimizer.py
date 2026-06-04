@@ -6,6 +6,7 @@ Writes the cases to optimizer_cases.c.h, which is #included in Python/optimizer_
 import argparse
 import typing as ta
 
+from .. import check
 from ..analyzer import Analysis
 from ..analyzer import Instruction
 from ..analyzer import StackItem
@@ -173,9 +174,10 @@ def generate_abstract_interpreter(
     out.emit('\n')
     base_uop_names = set([uop.name for uop in base.uops.values()])
     for abstract_uop_name in abstract.uops:
-        assert (
-            abstract_uop_name in base_uop_names
-        ), f'All abstract uops should override base uops, but {abstract_uop_name} is not.'
+        check.state(
+            abstract_uop_name in base_uop_names,
+            f'All abstract uops should override base uops, but {abstract_uop_name} is not.',
+        )
 
     for uop in base.uops.values():
         override: Uop | None = None
@@ -207,7 +209,7 @@ def generate_abstract_interpreter(
 def generate_tier2_abstract_from_files(
     filenames: list[str], outfilename: str, debug: bool = False,
 ) -> None:
-    assert len(filenames) == 2, 'Need a base file and an abstract cases file.'
+    check.arg(len(filenames) == 2, 'Need a base file and an abstract cases file.')
     base = analyze_files([filenames[0]])
     abstract = analyze_files([filenames[1]])
     with open(outfilename, 'w') as outfile:

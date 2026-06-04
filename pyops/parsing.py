@@ -423,7 +423,7 @@ class Parser(PLexer):
             near = self.getpos()
             if self.expect(lx.COMMA):
                 if rest := self.inputs():
-                    return [inp] + rest
+                    return [inp, *rest]
             self.setpos(near)
             return [inp]
         self.setpos(here)
@@ -440,7 +440,7 @@ class Parser(PLexer):
             near = self.getpos()
             if self.expect(lx.COMMA):
                 if rest := self.outputs():
-                    return [outp] + rest
+                    return [outp, *rest]
             self.setpos(near)
             return [outp]
         self.setpos(here)
@@ -459,7 +459,7 @@ class Parser(PLexer):
                 try:
                     size = int(num)
                 except ValueError:
-                    raise self.make_syntax_error(f'Expected integer, got {num!r}')
+                    raise self.make_syntax_error(f'Expected integer, got {num!r}') from None
                 else:
                     return CacheEffect(tkn.text, size)
         return None
@@ -553,7 +553,7 @@ class Parser(PLexer):
                     try:
                         size = sign * int(num.text)
                     except ValueError:
-                        raise self.make_syntax_error(f'Expected integer, got {num.text!r}')
+                        raise self.make_syntax_error(f'Expected integer, got {num.text!r}') from None
                     else:
                         return CacheEffect(tkn.text, size)
                 raise self.make_syntax_error('Expected integer')
@@ -647,11 +647,11 @@ class Parser(PLexer):
         return None
 
     def block(self) -> BlockStmt:
-        open = self.require(lx.LBRACE)
+        opn = self.require(lx.LBRACE)
         stmts: list[Stmt] = []
         while not (close := self.expect(lx.RBRACE)):
             stmts.append(self.stmt())
-        return BlockStmt(open, stmts, close)
+        return BlockStmt(opn, stmts, close)
 
     def stmt(self) -> Stmt:
         if tkn := self.expect(lx.IF):
@@ -681,7 +681,7 @@ class Parser(PLexer):
 
     def if_stmt(self, if_: lx.Token) -> IfStmt:
         lparen = self.require(lx.LPAREN)
-        condition = [lparen] + self.consume_to(lx.RPAREN)
+        condition = [lparen, *self.consume_to(lx.RPAREN)]
         body = self.block()
         else_body: Stmt | None = None
         else_: lx.Token | None = None
@@ -711,13 +711,13 @@ class Parser(PLexer):
 
     def for_stmt(self, for_: lx.Token) -> ForStmt:
         lparen = self.require(lx.LPAREN)
-        header = [lparen] + self.consume_to(lx.RPAREN)
+        header = [lparen, *self.consume_to(lx.RPAREN)]
         body = self.block()
         return ForStmt(for_, header, body)
 
     def while_stmt(self, while_: lx.Token) -> WhileStmt:
         lparen = self.require(lx.LPAREN)
-        cond = [lparen] + self.consume_to(lx.RPAREN)
+        cond = [lparen, *self.consume_to(lx.RPAREN)]
         body = self.block()
         return WhileStmt(while_, cond, body)
 
@@ -732,7 +732,7 @@ if __name__ == '__main__':
             src = sys.argv[2]
             filename = '<string>'
         else:
-            with open(filename, 'r') as f:
+            with open(filename) as f:
                 src = f.read()
             srclines = src.splitlines()
             begin = srclines.index('// BEGIN BYTECODES //')

@@ -138,8 +138,7 @@ class PointerOffset:
             res = symbol_offset
         else:
             res = f'{self.numeric}{symbol_offset}'
-        if res.startswith(' + '):
-            res = res[3:]
+        res = res.removeprefix(' + ')
         if res.startswith(' - '):
             res = '-' + res[3:]
         return res
@@ -215,6 +214,9 @@ class Local:
 
     def is_array(self) -> bool:
         return self.item.is_array()
+
+    def __hash__(self) -> ta.NoReturn:
+        raise TypeError(self)
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Local):
@@ -382,6 +384,9 @@ class Stack:
         other.variables = [var.copy() for var in self.variables]
         return other
 
+    def __hash__(self) -> ta.NoReturn:
+        raise TypeError(self)
+
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Stack):
             return NotImplemented
@@ -434,7 +439,7 @@ def stacks(inst: Instruction | PseudoInstruction) -> ta.Iterator[StackEffect]:
 
 
 def apply_stack_effect(stack: Stack, effect: StackEffect) -> None:
-    locals: dict[str, Local] = {}
+    locals: dict[str, Local] = {}  # noqa
     null = CWriter.null()
     for var in reversed(effect.inputs):
         local = stack.pop(var, null)
@@ -528,7 +533,7 @@ class Storage:
             self.stack.push(out)
 
     def locals_cached(self) -> bool:
-        for out in self.outputs:
+        for out in self.outputs:  #  noqa
             if out.in_local:
                 return True
         return False
@@ -567,9 +572,9 @@ class Storage:
     def for_uop(stack: Stack, uop: Uop, out: CWriter, check_liveness: bool = True) -> Storage:
         inputs: list[Local] = []
         peeks: list[Local] = []
-        for input in reversed(uop.stack.inputs):
-            local = stack.pop(input, out)
-            if input.peek:
+        for inp in reversed(uop.stack.inputs):
+            local = stack.pop(inp, out)
+            if inp.peek:
                 peeks.append(local)
             inputs.append(local)
         inputs.reverse()
@@ -604,7 +609,7 @@ class Storage:
         )
 
     @staticmethod
-    def check_names(locals: list[Local]) -> None:
+    def check_names(locals: list[Local]) -> None:  # noqa
         names: set[str] = set()
         for var in locals:
             if var.name == 'unused':

@@ -6,6 +6,7 @@ Writes the cases to executor_cases.c.h, which is #included in ceval.c.
 import argparse
 import typing as ta
 
+from .. import check
 from ..analyzer import Analysis
 from ..analyzer import CodeSection
 from ..analyzer import Instruction
@@ -42,9 +43,9 @@ def declare_variable(
     if not var.used or var.name in seen:
         return
     seen.add(var.name)
-    type, null = type_and_null(var)
-    space = ' ' if type[-1].isalnum() else ''
-    out.emit(f'{type}{space}{var.name};\n')
+    typ, null = type_and_null(var)
+    space = ' ' if typ[-1].isalnum() else ''
+    out.emit(f'{typ}{space}{var.name};\n')
 
 
 def declare_variables(uop: Uop, out: CWriter) -> None:
@@ -83,7 +84,7 @@ class Tier2Emitter(Emitter):
         self.out.emit_at('if ', tkn)
         lparen = next(tkn_iter)
         self.emit(lparen)
-        assert lparen.kind == 'LPAREN'
+        check.state(lparen.kind == 'LPAREN')
         first_tkn = tkn_iter.peek()
         emit_to(self.out, tkn_iter, 'RPAREN')
         next(tkn_iter)  # Semi colon
@@ -130,7 +131,7 @@ class Tier2Emitter(Emitter):
             self.emit(amp)
             return True
         one = next(tkn_iter)
-        assert one.text == '1'
+        check.state(one.text == '1')
         self.out.emit_at(uop.name[-1], tkn)
         return True
 
@@ -140,7 +141,7 @@ def write_uop(uop: Uop, emitter: Emitter, stack: Stack) -> Stack:
         emitter.out.start_line()
         if uop.properties.oparg:
             emitter.emit('oparg = CURRENT_OPARG();\n')
-            assert uop.properties.const_oparg < 0
+            check.state(uop.properties.const_oparg < 0)
         elif uop.properties.const_oparg >= 0:
             emitter.emit(f'oparg = {uop.properties.const_oparg};\n')
             emitter.emit(f'assert(oparg == CURRENT_OPARG());\n')
@@ -149,11 +150,11 @@ def write_uop(uop: Uop, emitter: Emitter, stack: Stack) -> Stack:
         for cache in uop.caches:
             if cache.name != 'unused':
                 if cache.size == 4:
-                    type = cast = 'PyObject *'
+                    typ = cast = 'PyObject *'
                 else:
-                    type = f'uint{cache.size * 16}_t '
+                    typ = f'uint{cache.size * 16}_t '
                     cast = f'uint{cache.size * 16}_t'
-                emitter.emit(f'{type}{cache.name} = ({cast})CURRENT_OPERAND{idx}();\n')
+                emitter.emit(f'{typ}{cache.name} = ({cast})CURRENT_OPERAND{idx}();\n')
                 idx += 1
         _, storage = emitter.emit_tokens(uop, storage, None, False)
         storage.flush(emitter.out)
@@ -180,7 +181,7 @@ def generate_tier2(
     out = CWriter(outfile, 2, lines)
     emitter = Tier2Emitter(out, analysis.labels)
     out.emit('\n')
-    for name, uop in analysis.uops.items():
+    for uop in analysis.uops.values():
         if uop.properties.tier == 1:
             continue
         if uop.is_super():
