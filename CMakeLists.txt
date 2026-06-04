@@ -31,7 +31,7 @@ import json, sysconfig;
 print(json.dumps({
     'include': sysconfig.get_paths()['include'],
     'platinclude': sysconfig.get_paths()['platinclude'],
-    'ext_suffix': sysconfig.get_config_var('EXT_SUFFIX') or '.so'
+    'ext_suffix': sysconfig.get_config_var('EXT_SUFFIX') or '.so',
 }))
 ")
 
