@@ -4,6 +4,28 @@ import typing as ta
 
 
 ##
+# codememory
+
+
+class CodeMemory:
+    def __init__(self, size: int) -> None: ...
+
+    @property
+    def addr(self) -> int: ...
+
+    @property
+    def size(self) -> int: ...
+
+    @property
+    def executable(self) -> bool: ...
+
+    def write(self, offset: int, data: ta.Any) -> None: ...
+
+    def make_executable(self) -> None: ...
+
+
+##
+# rt
 
 
 def get_build_info() -> dict[str, ta.Any]: ...
@@ -36,23 +58,6 @@ def take_compile_request(timeout: float | None = None) -> types.CodeType | None:
 def mark_failed(code: types.CodeType, reason: ta.Any = None) -> None: ...
 
 
-class CodeMemory:
-    def __init__(self, size: int) -> None: ...
-
-    @property
-    def addr(self) -> int: ...
-
-    @property
-    def size(self) -> int: ...
-
-    @property
-    def executable(self) -> bool: ...
-
-    def write(self, offset: int, data: ta.Any) -> None: ...
-
-    def make_executable(self) -> None: ...
-
-
 def attach_code(
         code: types.CodeType,
         mem: CodeMemory,
@@ -68,6 +73,7 @@ def call_u64_func(addr: int) -> int: ...
 
 
 ##
+# helpers
 
 
 def get_helper_addrs() -> dict[str, int]: ...
