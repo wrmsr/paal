@@ -2,22 +2,21 @@
 Generate opcode metadata for Python.
 Reads the instruction definitions from bytecodes.c.
 Writes the metadata to _opcode_metadata.py by default.
+
+DEFAULT_OUTPUT = ROOT / 'Lib/_opcode_metadata.py'
 """
 import argparse
+import sys
 import typing as ta
 
 from ..analyzer import Analysis
 from ..analyzer import analyze_files
 from ..cwriter import CWriter
 from .common import DEFAULT_INPUT
-from .common import ROOT
 from .common import write_header
 
 
 ##
-
-
-DEFAULT_OUTPUT = ROOT / 'Lib/_opcode_metadata.py'
 
 
 def get_specialized(analysis: Analysis) -> set[str]:
@@ -78,12 +77,10 @@ if __name__ == '__main__':
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
 
-    arg_parser.add_argument('-o', '--output', type=str, help='Generated code', default=DEFAULT_OUTPUT)
     arg_parser.add_argument('input', nargs=argparse.REMAINDER, help='Instruction definition file(s)')
 
     args = arg_parser.parse_args()
     if len(args.input) == 0:
         args.input.append(DEFAULT_INPUT)
     data = analyze_files(args.input)
-    with open(args.output, 'w') as outfile:
-        generate_py_metadata(args.input, data, outfile)
+    generate_py_metadata(args.input, data, sys.stdout)

@@ -2,22 +2,21 @@
 Generate the list of uop IDs.
 Reads the instruction definitions from bytecodes.c.
 Writes the IDs to pycore_uop_ids.h by default.
+
+DEFAULT_OUTPUT = ROOT / 'Include/internal/pycore_uop_ids.h'
 """
 import argparse
+import sys
 import typing as ta
 
 from ..analyzer import Analysis
 from ..analyzer import analyze_files
 from ..cwriter import CWriter
 from .common import DEFAULT_INPUT
-from .common import ROOT
 from .common import write_header
 
 
 ##
-
-
-DEFAULT_OUTPUT = ROOT / 'Include/internal/pycore_uop_ids.h'
 
 
 def generate_uop_ids(
@@ -56,7 +55,6 @@ if __name__ == '__main__':
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
 
-    arg_parser.add_argument('-o', '--output', type=str, help='Generated code', default=DEFAULT_OUTPUT)
     arg_parser.add_argument('-n', '--namespace', help='Give uops a distinct namespace', action='store_true')
     arg_parser.add_argument('input', nargs=argparse.REMAINDER, help='Instruction definition file(s)')
 
@@ -64,5 +62,4 @@ if __name__ == '__main__':
     if len(args.input) == 0:
         args.input.append(DEFAULT_INPUT)
     data = analyze_files(args.input)
-    with open(args.output, 'w') as outfile:
-        generate_uop_ids(args.input, data, outfile, args.namespace)
+    generate_uop_ids(args.input, data, sys.stdout, args.namespace)

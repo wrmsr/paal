@@ -2,8 +2,11 @@
 Generate the main interpreter switch.
 Reads the instruction definitions from bytecodes.c.
 Writes the cases to generated_cases.c.h, which is #included in ceval.c.
+
+DEFAULT_OUTPUT = ROOT / 'Python/generated_cases.c.h'
 """
 import argparse
+import sys
 import typing as ta
 
 from ..analyzer import Analysis
@@ -21,16 +24,12 @@ from ..stack import StackError
 from ..stack import Storage
 from ..stack import get_stack_effect
 from .common import DEFAULT_INPUT
-from .common import ROOT
 from .common import Emitter
 from .common import type_and_null
 from .common import write_header
 
 
 ##
-
-
-DEFAULT_OUTPUT = ROOT / 'Python/generated_cases.c.h'
 
 
 FOOTER = '#undef TIER_ONE\n'
@@ -283,7 +282,6 @@ if __name__ == '__main__':
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
 
-    arg_parser.add_argument('-o', '--output', type=str, help='Generated code', default=DEFAULT_OUTPUT)
     arg_parser.add_argument('-l', '--emit-line-directives', help='Emit #line directives', action='store_true')
     arg_parser.add_argument('input', nargs=argparse.REMAINDER, help='Instruction definition file(s)')
 
@@ -291,5 +289,4 @@ if __name__ == '__main__':
     if len(args.input) == 0:
         args.input.append(DEFAULT_INPUT)
     data = analyze_files(args.input)
-    with open(args.output, 'w') as outfile:
-        generate_tier1(args.input, data, outfile, args.emit_line_directives)
+    generate_tier1(args.input, data, sys.stdout, args.emit_line_directives)

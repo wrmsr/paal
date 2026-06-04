@@ -2,21 +2,20 @@
 Generate targets for computed goto dispatch
 Reads the instruction definitions from bytecodes.c.
 Writes the table to opcode_targets.h by default.
+
+DEFAULT_OUTPUT = ROOT / 'Python/opcode_targets.h'
 """
 import argparse
+import sys
 
 from ..analyzer import Analysis
 from ..analyzer import analyze_files
 from ..cwriter import CWriter
 from .common import DEFAULT_INPUT
-from .common import ROOT
 from .tier1 import UNKNOWN_OPCODE_HANDLER
 
 
 ##
-
-
-DEFAULT_OUTPUT = ROOT / 'Python/opcode_targets.h'
 
 
 def write_opcode_targets(analysis: Analysis, out: CWriter) -> None:
@@ -69,7 +68,7 @@ def write_tailcall_dispatch_table(analysis: Analysis, out: CWriter) -> None:
         if rest not in named_values:
             out.emit(f'[{rest}] = _TAIL_CALL_UNKNOWN_OPCODE,\n')
     out.emit('};\n')
-    outfile.write('#endif /* Py_TAIL_CALL_INTERP */\n')
+    out.out.write('#endif /* Py_TAIL_CALL_INTERP */\n')
 
 
 if __name__ == '__main__':
@@ -78,14 +77,12 @@ if __name__ == '__main__':
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
 
-    arg_parser.add_argument('-o', '--output', type=str, help='Generated code', default=DEFAULT_OUTPUT)
     arg_parser.add_argument('input', nargs=argparse.REMAINDER, help='Instruction definition file(s)')
 
     args = arg_parser.parse_args()
     if len(args.input) == 0:
         args.input.append(DEFAULT_INPUT)
     data = analyze_files(args.input)
-    with open(args.output, 'w') as outfile:
-        out = CWriter(outfile, 0, False)
-        write_opcode_targets(data, out)
-        write_tailcall_dispatch_table(data, out)
+    out = CWriter(sys.stdout, 0, False)
+    write_opcode_targets(data, out)
+    write_tailcall_dispatch_table(data, out)

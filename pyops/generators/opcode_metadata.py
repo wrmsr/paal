@@ -2,8 +2,11 @@
 Generate opcode metadata.
 Reads the instruction definitions from bytecodes.c.
 Writes the metadata to pycore_opcode_metadata.h by default.
+
+DEFAULT_OUTPUT = ROOT / 'Include/internal/pycore_opcode_metadata.h'
 """
 import argparse
+import sys
 import typing as ta
 
 from .. import check
@@ -15,7 +18,6 @@ from ..analyzer import analyze_files
 from ..cwriter import CWriter
 from ..stack import get_stack_effect
 from .common import DEFAULT_INPUT
-from .common import ROOT
 from .common import cflags
 from .common import write_header
 
@@ -393,14 +395,10 @@ if __name__ == '__main__':
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
 
-    DEFAULT_OUTPUT = ROOT / 'Include/internal/pycore_opcode_metadata.h'
-
-    arg_parser.add_argument('-o', '--output', type=str, help='Generated code', default=DEFAULT_OUTPUT)
     arg_parser.add_argument('input', nargs=argparse.REMAINDER, help='Instruction definition file(s)')
 
     args = arg_parser.parse_args()
     if len(args.input) == 0:
         args.input.append(DEFAULT_INPUT)
     data = analyze_files(args.input)
-    with open(args.output, 'w') as outfile:
-        generate_opcode_metadata(args.input, data, outfile)
+    generate_opcode_metadata(args.input, data, sys.stdout)

@@ -2,8 +2,11 @@
 Generate uop metadata.
 Reads the instruction definitions from bytecodes.c.
 Writes the metadata to pycore_uop_metadata.h by default.
+
+DEFAULT_OUTPUT = ROOT / 'Include/internal/pycore_uop_metadata.h'
 """
 import argparse
+import sys
 import typing as ta
 
 from ..analyzer import Analysis
@@ -11,15 +14,11 @@ from ..analyzer import analyze_files
 from ..cwriter import CWriter
 from ..stack import Stack
 from .common import DEFAULT_INPUT
-from .common import ROOT
 from .common import cflags
 from .common import write_header
 
 
 ##
-
-
-DEFAULT_OUTPUT = ROOT / 'Include/internal/pycore_uop_metadata.h'
 
 
 def generate_names_and_flags(analysis: Analysis, out: CWriter) -> None:
@@ -82,12 +81,10 @@ if __name__ == '__main__':
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
 
-    arg_parser.add_argument('-o', '--output', type=str, help='Generated code', default=DEFAULT_OUTPUT)
     arg_parser.add_argument('input', nargs=argparse.REMAINDER, help='Instruction definition file(s)')
 
     args = arg_parser.parse_args()
     if len(args.input) == 0:
         args.input.append(DEFAULT_INPUT)
     data = analyze_files(args.input)
-    with open(args.output, 'w') as outfile:
-        generate_uop_metadata(args.input, data, outfile)
+    generate_uop_metadata(args.input, data, sys.stdout)

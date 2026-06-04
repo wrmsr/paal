@@ -2,8 +2,11 @@
 Generate the cases for the tier 2 optimizer.
 Reads the instruction definitions from bytecodes.c and optimizer_bytecodes.c
 Writes the cases to optimizer_cases.c.h, which is #included in Python/optimizer_analysis.c.
+
+DEFAULT_OUTPUT = ROOT / 'Python/optimizer_cases.c.h'
 """
 import argparse
+import sys
 import typing as ta
 
 from .. import check
@@ -29,7 +32,6 @@ from .common import write_header
 ##
 
 
-DEFAULT_OUTPUT = ROOT / 'Python/optimizer_cases.c.h'
 DEFAULT_ABSTRACT_INPUT = (ROOT / 'Python/optimizer_bytecodes.c').absolute().as_posix()
 
 
@@ -222,7 +224,6 @@ if __name__ == '__main__':
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
 
-    arg_parser.add_argument('-o', '--output', type=str, help='Generated code', default=DEFAULT_OUTPUT)
     arg_parser.add_argument('input', nargs='*', help='Abstract interpreter definition file')
     arg_parser.add_argument('base', nargs='*', help='The base instruction definition file(s)')
 
@@ -237,5 +238,4 @@ if __name__ == '__main__':
         args.input.pop()
     abstract = analyze_files(args.input)
     base = analyze_files(args.base)
-    with open(args.output, 'w') as outfile:
-        generate_abstract_interpreter(args.input, abstract, base, outfile, args.debug)
+    generate_abstract_interpreter(args.input, abstract, base, sys.stdout, args.debug)
