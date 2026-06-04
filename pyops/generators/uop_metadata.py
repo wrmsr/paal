@@ -76,21 +76,15 @@ def generate_uop_metadata(
         generate_names_and_flags(analysis, out)
 
 
-arg_parser = argparse.ArgumentParser(
-    description='Generate the header file with uop metadata.',
-    formatter_class=argparse.ArgumentDefaultsHelpFormatter,
-)
-
-arg_parser.add_argument(
-    '-o', '--output', type=str, help='Generated code', default=DEFAULT_OUTPUT,
-)
-
-arg_parser.add_argument(
-    'input', nargs=argparse.REMAINDER, help='Instruction definition file(s)',
-)
-
-
 if __name__ == '__main__':
+    arg_parser = argparse.ArgumentParser(
+        description='Generate the header file with uop metadata.',
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+
+    arg_parser.add_argument('-o', '--output', type=str, help='Generated code', default=DEFAULT_OUTPUT)
+    arg_parser.add_argument('input', nargs=argparse.REMAINDER, help='Instruction definition file(s)')
+
     args = arg_parser.parse_args()
     if len(args.input) == 0:
         args.input.append(DEFAULT_INPUT)

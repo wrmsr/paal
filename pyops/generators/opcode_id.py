@@ -50,7 +50,6 @@ if __name__ == '__main__':
     arg_parser.add_argument('input', nargs=argparse.REMAINDER, help='Instruction definition file(s)')
 
     args = arg_parser.parse_args()
-
     if len(args.input) == 0:
         args.input.append(DEFAULT_INPUT)
     data = analyze_files(args.input)

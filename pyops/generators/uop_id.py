@@ -50,27 +50,16 @@ def generate_uop_ids(
         out.emit(f'#define MAX_UOP_ID {next_id - 1}\n')
 
 
-arg_parser = argparse.ArgumentParser(
-    description='Generate the header file with all uop IDs.',
-    formatter_class=argparse.ArgumentDefaultsHelpFormatter,
-)
-
-arg_parser.add_argument(
-    '-o', '--output', type=str, help='Generated code', default=DEFAULT_OUTPUT,
-)
-arg_parser.add_argument(
-    '-n',
-    '--namespace',
-    help='Give uops a distinct namespace',
-    action='store_true',
-)
-
-arg_parser.add_argument(
-    'input', nargs=argparse.REMAINDER, help='Instruction definition file(s)',
-)
-
-
 if __name__ == '__main__':
+    arg_parser = argparse.ArgumentParser(
+        description='Generate the header file with all uop IDs.',
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+
+    arg_parser.add_argument('-o', '--output', type=str, help='Generated code', default=DEFAULT_OUTPUT)
+    arg_parser.add_argument('-n', '--namespace', help='Give uops a distinct namespace', action='store_true')
+    arg_parser.add_argument('input', nargs=argparse.REMAINDER, help='Instruction definition file(s)')
+
     args = arg_parser.parse_args()
     if len(args.input) == 0:
         args.input.append(DEFAULT_INPUT)
