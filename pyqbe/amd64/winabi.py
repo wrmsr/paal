@@ -1,0 +1,675 @@
+"""
+The Windows x64 ABI lowering — the translation of qbe's ``amd64/winabi.c``.
+
+Major differences from SysV (see the C source comments): only 4 int + 4 float register slots sharing one counter;
+structs not sized 1/2/4/8 are passed by pointer to a local copy; varargs calls duplicate float args into the
+integer registers; 32 bytes of shadow space are always reserved for the callee.
+"""
+import sys
+
+from .. import util
+from ..bits import popcnt
+from ..check import check
+from ..check import die
+from ..check import err
+from ..check import nn
+from ..ops import J
+from ..ops import O
+from ..ops import is_arg
+from ..ops import is_par
+from ..ops import is_ret
+from ..types import CALL
+from ..types import INT
+from ..types import KL
+from ..types import KW
+from ..types import NINS
+from ..types import RCALL
+from ..types import RTMP
+from ..types import SLOT
+from ..types import TMP
+from ..types import Blk
+from ..types import Fn
+from ..types import Ins
+from ..types import R
+from ..types import Ref
+from ..types import Typ
+from ..types import kbase
+from ..types import req
+from ..types import rtype
+from ..util import emit
+from ..util import emiti
+from ..util import get_con
+from ..util import idup
+from ..util import new_tmp
+from .types import R8
+from .types import R9
+from .types import R10
+from .types import R11
+from .types import R12
+from .types import R13
+from .types import R14
+from .types import R15
+from .types import RAX
+from .types import RBP
+from .types import RBX
+from .types import RCX
+from .types import RDI
+from .types import RDX
+from .types import RSI
+from .types import XMM0
+from .types import XMM1
+from .types import XMM2
+from .types import XMM3
+from .types import XMM4
+from .types import XMM5
+from .types import XMM6
+from .types import XMM7
+from .types import XMM8
+from .types import XMM9
+from .types import XMM10
+from .types import XMM11
+from .types import XMM12
+from .types import XMM13
+from .types import XMM14
+
+
+##
+
+_APS_INVALID = 0
+_APS_REGISTER = 1
+_APS_INLINE_ON_STACK = 2
+_APS_COPY_AND_POINTER_IN_REGISTER = 3
+_APS_COPY_AND_POINTER_ON_STACK = 4
+_APS_VARARGS_TAG = 5
+_APS_ENV_TAG = 6
+
+
+class _ArgClass:
+    __slots__ = ('type', 'style', 'align', 'size', 'cls', 'ref')
+
+    def __init__(self) -> None:
+        super().__init__()
+
+        self.type: Typ | None = None
+        self.style = _APS_INVALID
+        self.align = 0
+        self.size = 0
+        self.cls = 0
+        self.ref = R
+
+
+def _align_down(n: int, a: int) -> int:
+    return n & ~(a - 1)
+
+
+def _align_up(n: int, a: int) -> int:
+    return _align_down(n + a - 1, a)
+
+
+# Number of stack bytes required be reserved for the callee.
+_SHADOW_SPACE_SIZE = 32
+
+AMD64_WINABI_RSAVE = (
+    RCX, RDX, R8, R9, R10, R11, RAX,
+    XMM0, XMM1, XMM2, XMM3, XMM4, XMM5, XMM6, XMM7,
+    XMM8, XMM9, XMM10, XMM11, XMM12, XMM13, XMM14,
+)
+AMD64_WINABI_RCLOB = (RBX, R12, R13, R14, R15, RSI, RDI)
+
+# layout of call's second argument (RCall)
+#
+# bit 0: rax returned
+# bit 1: xmm0 returned
+# bits 23: 0
+# bits 4567: rcx, rdx, r8, r9 passed
+# bits 89ab: xmm0,1,2,3 passed
+# bit c: env call (rax passed)
+# bits d..1f: 0
+
+
+def amd64_winabi_retregs(r: Ref, p: list[int] | None) -> int:
+    check(rtype(r) == RCALL)
+
+    b = 0
+    num_int_returns = r.val & 1
+    num_float_returns = r.val & 2
+    if num_int_returns == 1:
+        b |= 1 << RAX
+    else:
+        b |= 1 << XMM0
+    if p is not None:
+        p[0] = num_int_returns
+        p[1] = num_float_returns
+    return b
+
+
+def amd64_winabi_argregs(r: Ref, p: list[int] | None) -> int:
+    check(rtype(r) == RCALL)
+
+    # On SysV, these are counts. Here, a count isn't sufficient, we actually need to know which ones are in use
+    # because they're not necessarily contiguous.
+    int_passed = (r.val >> 4) & 15
+    float_passed = (r.val >> 8) & 15
+    env_param = (r.val >> 12) & 1
+
+    b = 0
+    b |= (1 << RCX) if (int_passed & 1) else 0
+    b |= (1 << RDX) if (int_passed & 2) else 0
+    b |= (1 << R8) if (int_passed & 4) else 0
+    b |= (1 << R9) if (int_passed & 8) else 0
+    b |= (1 << XMM0) if (float_passed & 1) else 0
+    b |= (1 << XMM1) if (float_passed & 2) else 0
+    b |= (1 << XMM2) if (float_passed & 4) else 0
+    b |= (1 << XMM3) if (float_passed & 8) else 0
+    b |= (1 << RAX) if env_param else 0
+    if p is not None:
+        # TODO: The only place this is used is live.c. For now, try the number of registers in use even though
+        # they're not contiguous.
+        p[0] = popcnt(int_passed)
+        p[1] = popcnt(float_passed)
+    return b
+
+
+class _RegisterUsage:
+    __slots__ = (
+        'num_regs_passed',
+        'regs_passed',
+        'rax_returned',
+        'xmm0_returned',
+        'num_named_args_passed',
+        'is_varargs_call',
+        'has_env',
+    )
+
+    def __init__(self) -> None:
+        super().__init__()
+
+        # Counter for both int/float as they're counted together. Only if the bool's set in regs_passed is the
+        # given register *actually* needed for a value (i.e. needs to be saved, etc.).
+        self.num_regs_passed = 0
+
+        # Indexed first by 0=int, 1=float; second by register index in the calling convention.
+        self.regs_passed = [[False] * 4, [False] * 4]
+
+        self.rax_returned = False
+        self.xmm0_returned = False
+
+        # This is also used as where the va_start will start for varargs functions (there's no 'Oparv', so we
+        # need to keep track of a count here.)
+        self.num_named_args_passed = 0
+
+        # This is set when classifying the arguments for a call (but not when classifying the parameters of a
+        # function definition).
+        self.is_varargs_call = False
+
+        self.has_env = False
+
+
+def _register_usage_to_call_arg_value(reg_usage: _RegisterUsage) -> int:
+    return (
+        (int(reg_usage.rax_returned) << 0)
+        | (int(reg_usage.xmm0_returned) << 1)
+        | (int(reg_usage.regs_passed[0][0]) << 4)
+        | (int(reg_usage.regs_passed[0][1]) << 5)
+        | (int(reg_usage.regs_passed[0][2]) << 6)
+        | (int(reg_usage.regs_passed[0][3]) << 7)
+        | (int(reg_usage.regs_passed[1][0]) << 8)
+        | (int(reg_usage.regs_passed[1][1]) << 9)
+        | (int(reg_usage.regs_passed[1][2]) << 10)
+        | (int(reg_usage.regs_passed[1][3]) << 11)
+        | (int(reg_usage.has_env) << 12)
+    )
+
+
+def _assign_register_or_stack(reg_usage: _RegisterUsage, arg: _ArgClass, is_float: bool, by_copy: bool) -> None:
+    """
+    Assigns the argument to a register if there's any left according to the calling convention, and updates the
+    regs_passed bools. Otherwise marks the value as needing stack space to be passed.
+    """
+
+    if reg_usage.num_regs_passed == 4:
+        arg.style = _APS_COPY_AND_POINTER_ON_STACK if by_copy else _APS_INLINE_ON_STACK
+    else:
+        reg_usage.regs_passed[int(is_float)][reg_usage.num_regs_passed] = True
+        reg_usage.num_regs_passed += 1
+        arg.style = _APS_COPY_AND_POINTER_IN_REGISTER if by_copy else _APS_REGISTER
+    reg_usage.num_named_args_passed += 1
+
+
+def _type_is_by_copy(type_: Typ) -> bool:
+    # Note that only these sizes are passed by register, even though e.g. a 5 byte struct would "fit", it still
+    # is passed by copy-and-pointer.
+    return type_.isdark or type_.size not in (1, 2, 4, 8)
+
+
+def _classify_arguments(
+        reg_usage: _RegisterUsage,
+        ins: list[Ins],
+        begin: int,
+        end: int,
+        arg_classes: list[_ArgClass],
+) -> Ref:
+    """Used for both arguments and parameters; begin/end delimit the Oarg/Opar instructions. Returns the env ref."""
+
+    env = R
+    for idx in range(begin, end):
+        instr = ins[idx]
+        arg = arg_classes[idx - begin]
+        if instr.op in (O.arg, O.par):
+            _assign_register_or_stack(reg_usage, arg, bool(kbase(instr.cls)), by_copy=False)
+            arg.cls = instr.cls
+            arg.align = 3
+            arg.size = 8
+        elif instr.op in (O.argc, O.parc):
+            typ_index = instr.arg[0].val
+            type_ = util.typ[typ_index]
+            by_copy = _type_is_by_copy(type_)
+            _assign_register_or_stack(reg_usage, arg, is_float=False, by_copy=by_copy)
+            arg.cls = KL
+            if not by_copy and type_.size <= 4:
+                arg.cls = KW
+            arg.align = 3
+            arg.size = type_.size
+        elif instr.op == O.arge:
+            env = instr.arg[0]
+            arg.style = _APS_ENV_TAG
+            reg_usage.has_env = True
+        elif instr.op == O.pare:
+            env = instr.to
+            arg.style = _APS_ENV_TAG
+            reg_usage.has_env = True
+        elif instr.op == O.argv:
+            reg_usage.is_varargs_call = True
+            arg.style = _APS_VARARGS_TAG
+
+    if reg_usage.has_env and reg_usage.is_varargs_call:
+        die("can't use env with varargs")
+
+    # During a varargs call, float arguments have to be duplicated to their associated integer register, so mark
+    # them as in-use too.
+    if reg_usage.is_varargs_call:
+        for i in range(4):
+            if reg_usage.regs_passed[1][i]:
+                reg_usage.regs_passed[0][i] = True
+
+    return env
+
+
+def _is_integer_type(ty: int) -> bool:
+    check(0 <= ty < 4, 'expecting Kw Kl Ks Kd')
+    return kbase(ty) == 0
+
+
+def _register_for_arg(cls: int, counter: int) -> Ref:
+    check(counter < 4)
+    if _is_integer_type(cls):
+        return TMP(AMD64_WINABI_RSAVE[counter])
+    return TMP(XMM0 + counter)
+
+
+def _lower_call(func: Fn, block: Blk, ins: list[Ins], call_idx: int, pextra_alloc: list[Ins]) -> int:
+    # Call arguments are instructions. Walk through them to find the start of the call+args.
+    past = call_idx - 1
+    while past >= 0:
+        if not is_arg(ins[past].op):
+            break
+        past -= 1
+    earliest = past + 1
+
+    call_instr = ins[call_idx]
+    num_args = call_idx - earliest
+    arg_classes = [_ArgClass() for _ in range(num_args)]
+
+    reg_usage = _RegisterUsage()
+    ret_arg_class = _ArgClass()
+
+    # Ocall's two arguments are the function to be called in 0, and, if the function returns a non-basic type,
+    # then arg[1] is a reference to the type of the return.
+    il_has_struct_return = not req(call_instr.arg[1], R)
+    is_struct_return = False
+    if il_has_struct_return:
+        ret_type = util.typ[call_instr.arg[1].val]
+        is_struct_return = _type_is_by_copy(ret_type)
+        if is_struct_return:
+            _assign_register_or_stack(reg_usage, ret_arg_class, is_float=False, by_copy=True)
+        ret_arg_class.size = ret_type.size
+    env = _classify_arguments(reg_usage, ins, earliest, call_idx, arg_classes)
+
+    # We now know which arguments are on the stack and which are in registers, so we can allocate the correct
+    # amount of space to stash the stack-located ones into.
+    stack_usage = 0
+    for arg in arg_classes:
+        # stack_usage only accounts for pushes that are for values that don't have enough registers. Large
+        # struct copies are alloca'd separately, and then only have (potentially) 8 bytes to add here.
+        if arg.style == _APS_INLINE_ON_STACK:
+            if arg.align > 4:
+                err('win abi cannot pass alignments > 16')
+            stack_usage += arg.size
+        elif arg.style == _APS_COPY_AND_POINTER_ON_STACK:
+            stack_usage += 8
+    stack_usage = _align_up(stack_usage, 16)
+
+    # Note that here we're logically 'after' the call (due to emitting instructions in reverse order), so we're
+    # doing a negative stack allocation to clean up after the call.
+    stack_size_ref = get_con(-(stack_usage + _SHADOW_SPACE_SIZE), func)
+    emit(O.salloc, KL, R, stack_size_ref, R)
+
+    return_pad: Ins | None = None
+    if is_struct_return:
+        ret_pad_ref = new_tmp('abi.ret_pad', KL, func)
+        return_pad = Ins(O.alloc8, KL, ret_pad_ref, [get_con(ret_arg_class.size, func), R])
+        pextra_alloc.append(return_pad)
+        reg_usage.rax_returned = True
+        emit(O.copy, call_instr.cls, call_instr.to, TMP(RAX), R)
+    else:
+        if il_has_struct_return:
+            # In the case that at the IL level, a struct return was specified, but as far as the calling
+            # convention is concerned it's not actually by pointer, we need to store the return value into an
+            # alloca because subsequent IL will still be treating the function return as a pointer.
+            return_copy = Ins(O.alloc8, KL, call_instr.to, [get_con(8, func), R])
+            pextra_alloc.append(return_copy)
+            copy = new_tmp('abi.copy', KL, func)
+            emit(O.storel, 0, R, copy, call_instr.to)
+            emit(O.copy, KL, copy, TMP(RAX), R)
+            reg_usage.rax_returned = True
+        elif _is_integer_type(call_instr.cls):
+            # Only a basic type returned from the call, integer.
+            emit(O.copy, call_instr.cls, call_instr.to, TMP(RAX), R)
+            reg_usage.rax_returned = True
+        else:
+            # Basic type, floating point.
+            emit(O.copy, call_instr.cls, call_instr.to, TMP(XMM0), R)
+            reg_usage.xmm0_returned = True
+
+    # Emit the actual call instruction.
+    emit(O.call, call_instr.cls, R, call_instr.arg[0], CALL(_register_usage_to_call_arg_value(reg_usage)))
+
+    if not req(R, env):
+        # If there's an env arg to be passed, it gets stashed in RAX.
+        emit(O.copy, KL, TMP(RAX), env, R)
+
+    if reg_usage.is_varargs_call:
+        # Any float arguments need to be duplicated to integer registers. This is required by the calling
+        # convention so that dumping to shadow space can be done without a prototype and for varargs.
+        for index, intreg in ((0, RCX), (1, RDX), (2, R8), (3, R9)):
+            if reg_usage.regs_passed[1][index]:
+                emit(O.cast, KL, TMP(intreg), TMP(XMM0 + index), R)
+
+    reg_counter = 0
+    if is_struct_return:
+        first_reg = _register_for_arg(KL, reg_counter)
+        reg_counter += 1
+        emit(O.copy, KL, first_reg, nn(return_pad).to, R)
+
+    # This is where we actually do the load of values into registers or into stack slots.
+    arg_stack_slots = new_tmp('abi.args', KL, func)
+    slot_offset = _SHADOW_SPACE_SIZE
+    for idx in range(earliest, call_idx):
+        instr = ins[idx]
+        arg = arg_classes[idx - earliest]
+        if arg.style == _APS_REGISTER:
+            into = _register_for_arg(arg.cls, reg_counter)
+            reg_counter += 1
+            if instr.op == O.argc:
+                # A small struct being passed by value: the value in the instruction is a pointer, but it needs
+                # to be loaded into the register.
+                emit(O.load, arg.cls, into, instr.arg[1], R)
+            else:
+                emit(O.copy, instr.cls, into, instr.arg[0], R)
+        elif arg.style == _APS_INLINE_ON_STACK:
+            slot = new_tmp('abi.off', KL, func)
+            if instr.op == O.argc:
+                # A small struct, so it's not passed by copy, but the instruction is a pointer. So we need to
+                # copy it into the stack slot. (Emitted backwards: store, then load.)
+                smalltmp = new_tmp('abi.smalltmp', arg.cls, func)
+                emit(O.storel, 0, R, smalltmp, slot)
+                emit(O.load, arg.cls, smalltmp, instr.arg[1], R)
+            else:
+                # Stash the value into the stack slot.
+                emit(O.storel, 0, R, instr.arg[0], slot)
+            emit(O.add, KL, slot, arg_stack_slots, get_con(slot_offset, func))
+            slot_offset += arg.size
+        elif arg.style in (_APS_COPY_AND_POINTER_IN_REGISTER, _APS_COPY_AND_POINTER_ON_STACK):
+            # Alloca a space to copy into, and blit the value from the instr to the copied location.
+            copy_ref = new_tmp('abi.copy', KL, func)
+            arg_copy = Ins(O.alloc8, KL, copy_ref, [get_con(arg.size, func), R])
+            pextra_alloc.append(arg_copy)
+            emit(O.blit1, 0, R, INT(arg.size), R)
+            emit(O.blit0, 0, R, instr.arg[1], copy_ref)
+
+            # Now load the pointer into the correct register or stack slot.
+            if arg.style == _APS_COPY_AND_POINTER_IN_REGISTER:
+                into = _register_for_arg(arg.cls, reg_counter)
+                reg_counter += 1
+                emit(O.copy, KL, into, copy_ref, R)
+            else:
+                slot = new_tmp('abi.off', KL, func)
+                emit(O.storel, 0, R, copy_ref, slot)
+                emit(O.add, KL, slot, arg_stack_slots, get_con(slot_offset, func))
+                slot_offset += 8
+        elif arg.style in (_APS_ENV_TAG, _APS_VARARGS_TAG):
+            # Nothing to do here, see right before the call for reg dupe.
+            pass
+        else:
+            die('unreachable')
+
+    if stack_usage:
+        # The last (first in call order) thing we do is allocate the stack space we're going to fill with
+        # temporaries.
+        emit(O.salloc, KL, arg_stack_slots, get_con(stack_usage + _SHADOW_SPACE_SIZE, func), R)
+    else:
+        # When there's no usage for temporaries, we can add this into the other alloca, but otherwise emit it
+        # separately (not storing into a reference) so that it doesn't get removed later for being useless.
+        emit(O.salloc, KL, R, get_con(_SHADOW_SPACE_SIZE, func), R)
+
+    return past
+
+
+def _lower_block_return(func: Fn, block: Blk) -> None:
+    jmp_type = block.jmp.type
+
+    if not is_ret(jmp_type) or jmp_type == J.ret0:
+        return
+
+    # Save the argument, and set the block to be a void return because once it's lowered it's handled by the
+    # register/stack manipulation.
+    ret_arg = block.jmp.arg
+    block.jmp.type = J.ret0
+
+    reg_usage = _RegisterUsage()
+
+    if jmp_type == J.retc:
+        type_ = util.typ[func.retty]
+        if _type_is_by_copy(type_):
+            check(rtype(func.retr) == RTMP)
+            emit(O.copy, KL, TMP(RAX), func.retr, R)
+            emit(O.blit1, 0, R, INT(type_.size), R)
+            emit(O.blit0, 0, R, ret_arg, func.retr)
+        else:
+            emit(O.load, KL, TMP(RAX), ret_arg, R)
+        reg_usage.rax_returned = True
+    else:
+        k = jmp_type - J.retw
+        if _is_integer_type(k):
+            emit(O.copy, k, TMP(RAX), ret_arg, R)
+            reg_usage.rax_returned = True
+        else:
+            emit(O.copy, k, TMP(XMM0), ret_arg, R)
+            reg_usage.xmm0_returned = True
+    block.jmp.arg = CALL(_register_usage_to_call_arg_value(reg_usage))
+
+
+def _lower_vastart(func: Fn, param_reg_usage: _RegisterUsage, valist: Ref) -> None:
+    check(func.vararg)
+    # In varargs functions:
+    # 1. the int registers are already dumped to the shadow stack space;
+    # 2. any parameters passed in floating point registers have been duplicated to the integer registers
+    # 3. we ensure (later) that for varargs functions we're always using an rbp frame pointer.
+    # So, the ... argument is just indexed past rbp by the number of named values that were actually passed.
+
+    offset = new_tmp('abi.vastart', KL, func)
+    emit(O.storel, 0, R, offset, valist)
+
+    # *8 for sizeof(u64), +16 because the return address and rbp have been pushed by the time we get to the body
+    # of the function.
+    emit(O.add, KL, offset, TMP(RBP), get_con(param_reg_usage.num_named_args_passed * 8 + 16, func))
+
+
+def _lower_vaarg(func: Fn, vaarg_instr: Ins) -> None:
+    # va_list is just a void** on winx64, so load the pointer, then load the argument from that pointer, then
+    # increment the pointer to the next arg. (All emitted backwards as usual.)
+    inc = new_tmp('abi.vaarg.inc', KL, func)
+    ptr = new_tmp('abi.vaarg.ptr', KL, func)
+    emit(O.storel, 0, R, inc, vaarg_instr.arg[0])
+    emit(O.add, KL, inc, ptr, get_con(8, func))
+    emit(O.load, vaarg_instr.cls, vaarg_instr.to, ptr, R)
+    emit(O.load, KL, ptr, vaarg_instr.arg[0], R)
+
+
+def _lower_args_for_block(
+        func: Fn,
+        block: Blk,
+        param_reg_usage: _RegisterUsage,
+        pextra_alloc: list[Ins],
+) -> None:
+    # global temporary buffer used by emit. Reset to the end, and predecremented when adding to it.
+    util.curi = NINS
+
+    _lower_block_return(func, block)
+
+    if block.nins:
+        # Work backwards through the instructions, either copying them unchanged, or modifying as necessary.
+        idx = block.nins - 1
+        while idx >= 0:
+            instr = block.ins[idx]
+            if instr.op == O.call:
+                idx = _lower_call(func, block, block.ins, idx, pextra_alloc)
+            elif instr.op == O.vastart:
+                _lower_vastart(func, param_reg_usage, instr.arg[0])
+                idx -= 1
+            elif instr.op == O.vaarg:
+                _lower_vaarg(func, instr)
+                idx -= 1
+            elif is_arg(instr.op):
+                die('unreachable')
+            else:
+                emiti(instr)
+                idx -= 1
+
+    # This is the start block, which is processed last. Add any allocas that other blocks needed.
+    if block is func.start:
+        for ea in reversed(pextra_alloc):
+            emiti(ea)
+
+    idup(block, util.insb[util.curi:NINS])
+
+
+def _find_end_of_func_parameters(start_block: Blk) -> int:
+    for i in range(start_block.nins):
+        if not is_par(start_block.ins[i].op):
+            return i
+    return start_block.nins
+
+
+def _lower_func_parameters(func: Fn) -> _RegisterUsage:
+    """Copy from registers/stack into values."""
+
+    start_block = nn(func.start)
+    end_of_params = _find_end_of_func_parameters(start_block)
+
+    num_params = end_of_params
+    arg_classes = [_ArgClass() for _ in range(num_params)]
+
+    # global temporary buffer used by emit. Reset to the end, and predecremented when adding to it.
+    util.curi = NINS
+
+    reg_counter = 0
+    reg_usage = _RegisterUsage()
+    if func.retty >= 0:
+        by_copy = _type_is_by_copy(util.typ[func.retty])
+        if by_copy:
+            arg_ret = _ArgClass()
+            _assign_register_or_stack(reg_usage, arg_ret, is_float=False, by_copy=by_copy)
+            ret_ref = new_tmp('abi.ret', KL, func)
+            emit(O.copy, KL, ret_ref, TMP(RCX), R)
+            func.retr = ret_ref
+            reg_counter += 1
+    env = _classify_arguments(reg_usage, start_block.ins, 0, end_of_params, arg_classes)
+    func.reg = amd64_winabi_argregs(CALL(_register_usage_to_call_arg_value(reg_usage)), None)
+
+    # Copy from the registers or stack slots into the named parameters.
+    slot_offset = _SHADOW_SPACE_SIZE // 4 + 4
+    for idx in range(end_of_params):
+        instr = start_block.ins[idx]
+        arg = arg_classes[idx]
+        if arg.style == _APS_REGISTER:
+            from_ = _register_for_arg(arg.cls, reg_counter)
+            reg_counter += 1
+            # If it's a struct at the IL level, we need to copy the register into an alloca so we have something
+            # to point at (same for InlineOnStack).
+            if instr.op == O.parc:
+                arg.ref = new_tmp('abi', KL, func)
+                emit(O.storel, 0, R, arg.ref, instr.to)
+                emit(O.copy, instr.cls, arg.ref, from_, R)
+                emit(O.alloc8, KL, instr.to, get_con(arg.size, func), R)
+            else:
+                emit(O.copy, instr.cls, instr.to, from_, R)
+        elif arg.style == _APS_INLINE_ON_STACK:
+            if instr.op == O.parc:
+                arg.ref = new_tmp('abi', KL, func)
+                emit(O.storel, 0, R, arg.ref, instr.to)
+                emit(O.copy, instr.cls, arg.ref, SLOT(-slot_offset), R)
+                emit(O.alloc8, KL, instr.to, get_con(arg.size, func), R)
+            else:
+                emit(O.copy, KL, instr.to, SLOT(-slot_offset), R)
+            slot_offset += 2
+        elif arg.style == _APS_COPY_AND_POINTER_ON_STACK:
+            emit(O.load, KL, instr.to, SLOT(-slot_offset), R)
+            slot_offset += 2
+        elif arg.style == _APS_COPY_AND_POINTER_IN_REGISTER:
+            # Because this has to be a copy (that we own), it is sufficient to just copy the register to the
+            # target.
+            from_ = _register_for_arg(KL, reg_counter)
+            reg_counter += 1
+            emit(O.copy, KL, instr.to, from_, R)
+        elif arg.style == _APS_ENV_TAG:
+            pass
+        else:
+            die('unreachable')
+
+    # If there was an `env`, it was passed in RAX, so copy it into the env ref.
+    if not req(R, env):
+        emit(O.copy, KL, env, TMP(RAX), R)
+
+    num_created = NINS - util.curi
+    start_block.ins = (
+        [util.insb[util.curi + k].copy() for k in range(num_created)] + start_block.ins[end_of_params:]
+    )
+
+    return reg_usage
+
+
+def amd64_winabi_abi(func: Fn) -> None:
+    """
+    Lower generic instructions into the specific details of how arguments are passed and parameters are
+    interpreted for win x64. Reference: https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention
+    """
+
+    # The first thing to do is lower incoming parameters to this function.
+    param_reg_usage = _lower_func_parameters(func)
+
+    # Walk all blocks, rewriting returns, calls, and varargs handling into their win x64 specific versions.
+    # Skip over the entry block, and do it at the end so that our later modifications can add allocations to the
+    # start block.
+    extra_alloc: list[Ins] = []
+    b = nn(func.start).link
+    while b is not None:
+        _lower_args_for_block(func, b, param_reg_usage, extra_alloc)
+        b = b.link
+    _lower_args_for_block(func, nn(func.start), param_reg_usage, extra_alloc)
+
+    if util.debug['A']:
+        from .. import parse  # deferred to avoid import cycle headaches
+
+        sys.stderr.write('\n> After ABI lowering:\n')
+        parse.print_fn(func, sys.stderr)

@@ -1,0 +1,484 @@
+"""
+Control-flow graph construction and manipulation — the translation of qbe's ``cfg.c``.
+
+RPO numbering (pruning unreachable blocks), predecessors, Cooper-Harvey-Kennedy dominators, dominance frontiers,
+loop nesting, dominator-tree depth/LCA, reachability, if-graph recognition, and the two jump simplification passes.
+A ``Blk.id`` of -1 is the transient "unvisited/dead" marker (C's ``-1u``).
+"""
+import dataclasses as dc
+import sys
+import typing as ta
+
+from .bits import wrap32
+from .check import check
+from .check import nn
+from .ops import J
+from .ops import O
+from .types import Blk
+from .types import Fn
+from .types import Ins
+from .types import R
+from .types import Ref
+from .types import req
+from .util import add_bins
+from .util import add_ins
+from .util import debug
+from .util import phiarg
+from .util import phiargn
+
+
+##
+
+
+def new_blk() -> Blk:
+    return Blk()
+
+
+def fix_phis(f: Fn) -> None:
+    for b in iter_blks(f):
+        check(b.id < f.nblk)
+        p = b.phi
+        while p is not None:
+            n0 = 0
+            for n in range(p.narg):
+                bp = p.blk[n]
+                if bp.id != -1 and (bp.s1 is b or bp.s2 is b):
+                    p.blk[n0] = bp
+                    p.arg[n0] = p.arg[n]
+                    n0 += 1
+            check(n0 > 0)
+            del p.blk[n0:]
+            del p.arg[n0:]
+            p = p.link
+
+
+def iter_blks(f: Fn) -> ta.Iterator[Blk]:
+    """The ubiquitous `for (b=f->start; b; b=b->link)` walk."""
+
+    b = f.start
+    while b is not None:
+        yield b
+        b = b.link
+
+
+def fill_preds(f: Fn) -> None:
+    for b in iter_blks(f):
+        b.pred = []
+    for b in iter_blks(f):
+        if b.s1 is not None:
+            b.s1.pred.append(b)
+        if b.s2 is not None and b.s2 is not b.s1:
+            b.s2.pred.append(b)
+
+
+def _porec(b: Blk | None, f: Fn) -> None:
+    if b is None or b.id != -1:
+        return
+    b.id = 0  # marker
+    s1 = b.s1
+    s2 = b.s2
+    if s1 is not None and s2 is not None and s1.loop > s2.loop:
+        s1, s2 = s2, s1
+    _porec(s1, f)
+    _porec(s2, f)
+    b.id = f.nblk
+    f.nblk += 1
+
+
+def fill_rpo(f: Fn) -> None:
+    for b in iter_blks(f):
+        b.id = -1
+    f.nblk = 0
+    _porec(f.start, f)
+    f.rpo = ta.cast('list[Blk]', [None] * f.nblk)
+    prev: Blk | None = None
+    pb: Blk | None = f.start
+    while pb is not None:
+        if pb.id == -1:
+            if prev is None:
+                f.start = pb.link
+            else:
+                prev.link = pb.link
+        else:
+            pb.id = f.nblk - pb.id - 1
+            f.rpo[pb.id] = pb
+            prev = pb
+        pb = pb.link
+
+
+def fill_cfg(f: Fn) -> None:
+    """Fill rpo, preds; prune dead blks."""
+
+    fill_rpo(f)
+    fill_preds(f)
+    fix_phis(f)
+
+
+# for dominators computation, read "A Simple, Fast Dominance Algorithm" by K. Cooper, T. Harvey, and K. Kennedy.
+
+
+def _inter(b1: Blk | None, b2: Blk) -> Blk:
+    if b1 is None:
+        return b2
+    while b1 is not b2:
+        if b1.id < b2.id:
+            b1, b2 = b2, b1
+        while b1.id > b2.id:
+            b1 = nn(b1.idom)
+    return b1
+
+
+def fill_dom(fn: Fn) -> None:
+    for b in iter_blks(fn):
+        b.idom = None
+        b.dom = None
+        b.dlink = None
+    while True:
+        ch = 0
+        for n in range(1, fn.nblk):
+            b = fn.rpo[n]
+            d: Blk | None = None
+            for p in b.pred:
+                if p.idom is not None or p is fn.start:
+                    d = _inter(d, p)
+            if d is not b.idom:
+                ch += 1
+                b.idom = d
+        if not ch:
+            break
+    for b in iter_blks(fn):
+        if (d := b.idom) is not None:
+            check(d is not b)
+            b.dlink = d.dom
+            d.dom = b
+
+
+def sdom(b1: Blk, b2: Blk) -> bool:
+    check(b1 is not None and b2 is not None)
+    if b1 is b2:
+        return False
+    while b2.id > b1.id:
+        b2 = nn(b2.idom)
+    return b1 is b2
+
+
+def dom(b1: Blk, b2: Blk) -> bool:
+    return b1 is b2 or sdom(b1, b2)
+
+
+def _addfron(a: Blk, b: Blk) -> None:
+    for f in a.fron:
+        if f is b:
+            return
+    a.fron.append(b)
+
+
+def fill_fron(fn: Fn) -> None:
+    """Fill the dominance frontier."""
+
+    for b in iter_blks(fn):
+        b.fron = []
+    for b in iter_blks(fn):
+        if b.s1 is not None:
+            a = b
+            while not sdom(a, b.s1):
+                _addfron(a, b.s1)
+                a = nn(a.idom)
+        if b.s2 is not None:
+            a = b
+            while not sdom(a, b.s2):
+                _addfron(a, b.s2)
+                a = nn(a.idom)
+
+
+def _loopmark(hd: Blk, b: Blk, f: ta.Callable[[Blk, Blk], None]) -> None:
+    if b.id < hd.id or b.visit == hd.id:
+        return
+    b.visit = hd.id
+    f(hd, b)
+    for p in b.pred:
+        _loopmark(hd, p, f)
+
+
+def loopiter(fn: Fn, f: ta.Callable[[Blk, Blk], None]) -> None:
+    for b in iter_blks(fn):
+        b.visit = -1
+    for n in range(fn.nblk):
+        b = fn.rpo[n]
+        for p in b.pred:
+            if p.id >= n:
+                _loopmark(b, p, f)
+
+
+def fill_depth(fn: Fn) -> None:
+    """Dominator tree depth."""
+
+    for b in iter_blks(fn):
+        b.depth = -1
+
+    nn(fn.start).depth = 0
+
+    for b in iter_blks(fn):
+        if b.depth != -1:
+            continue
+        depth = 1
+        d = nn(b.idom)
+        while d.depth == -1:
+            depth += 1
+            d = nn(d.idom)
+        depth += d.depth
+        b.depth = depth
+        d = nn(b.idom)
+        while d.depth == -1:
+            depth -= 1
+            d.depth = depth
+            d = nn(d.idom)
+
+
+def lca(b1: Blk | None, b2: Blk | None) -> Blk:
+    """Least common ancestor in dom tree."""
+
+    if b1 is None:
+        return nn(b2)
+    if b2 is None:
+        return b1
+    while b1.depth > b2.depth:
+        b1 = nn(b1.idom)
+    while b2.depth > b1.depth:
+        b2 = nn(b2.idom)
+    while b1 is not b2:
+        b1 = nn(b1.idom)
+        b2 = nn(b2.idom)
+    return b1
+
+
+def _multloop(hd: Blk, b: Blk) -> None:
+    b.loop = wrap32(b.loop * 10)  # loop is a C int and wraps on deep nests (>= 10 levels)
+
+
+def fill_loop(fn: Fn) -> None:
+    for b in iter_blks(fn):
+        b.loop = 1
+    loopiter(fn, _multloop)
+
+
+def _uffind(b: Blk, uf: list[Blk | None]) -> Blk:
+    b1 = uf[b.id]
+    if b1 is not None:
+        b1 = _uffind(b1, uf)
+        uf[b.id] = b1
+        return b1
+    return b
+
+
+def simpl_jmp(fn: Fn) -> None:
+    """Requires rpo and no phis, breaks cfg."""
+
+    ret = new_blk()
+    ret.id = fn.nblk
+    fn.nblk += 1
+    ret.jmp.type = J.ret0
+    uf: list[Blk | None] = [None] * fn.nblk  # union-find
+    for b in iter_blks(fn):
+        check(b.phi is None)
+        if b.jmp.type == J.ret0:
+            b.jmp.type = J.jmp
+            b.s1 = ret
+        if b.nins == 0 and b.jmp.type == J.jmp:
+            b.s1 = _uffind(nn(b.s1), uf)
+            if b.s1 is not b:
+                uf[b.id] = b.s1
+    last: Blk | None = None
+    for b in iter_blks(fn):
+        if b.s1 is not None:
+            b.s1 = _uffind(b.s1, uf)
+        if b.s2 is not None:
+            b.s2 = _uffind(b.s2, uf)
+        if b.s1 is not None and b.s1 is b.s2:
+            b.jmp.type = J.jmp
+            b.s2 = None
+        last = b
+    nn(last).link = ret
+
+
+def _reachrec(b: Blk | None, to: Blk) -> bool:
+    if b is to:
+        return True
+    if b is None or b.visit:
+        return False
+
+    b.visit = 1
+    if _reachrec(b.s1, to):
+        return True
+    return _reachrec(b.s2, to)
+
+
+def reaches(fn: Fn, b: Blk, to: Blk) -> bool:
+    """Blk.visit needs to be clear at entry."""
+
+    check(to is not None)
+    r = _reachrec(b, to)
+    for b1 in iter_blks(fn):
+        b1.visit = 0
+    return r
+
+
+def reachesnotvia(fn: Fn, b: Blk, to: Blk, excl: Blk) -> bool:
+    """Can b reach 'to' not through excl; Blk.visit needs to be clear at entry."""
+
+    excl.visit = 1
+    return reaches(fn, b, to)
+
+
+def if_graph(ifb: Blk) -> tuple[Blk, Blk, Blk] | None:
+    """qbe ifgraph(): recognize an if-then[-else] graphlet, returning (thenb, elseb, joinb)."""
+
+    if ifb.jmp.type != J.jnz:
+        return None
+
+    s1 = nn(ifb.s1)
+    s2 = nn(ifb.s2)
+    swapped = False
+    if s1.id > s2.id:
+        s1, s2 = s2, s1
+        swapped = True
+    if s1 is s2:
+        return None
+
+    if s1.jmp.type != J.jmp or s1.npred != 1:
+        return None
+
+    if s1.s1 is s2:
+        # if-then / if-else
+        if s2.npred != 2:
+            return None
+        thenb, elseb, joinb = s1, ifb, s2
+        if swapped:
+            return elseb, thenb, joinb
+        return thenb, elseb, joinb
+
+    if s2.jmp.type != J.jmp or s2.npred != 1:
+        return None
+    if s1.s1 is not s2.s1 or s1.s1 is None or s1.s1.npred != 2:
+        return None
+
+    check(s1.s1 is not ifb)
+    thenb, elseb, joinb = s1, s2, s1.s1
+    if swapped:
+        return elseb, thenb, joinb
+    return thenb, elseb, joinb
+
+
+@dc.dataclass(slots=True)
+class _Jmp:
+    type: int = 0
+    arg: Ref = R
+    s1: Blk | None = None
+    s2: Blk | None = None
+
+
+def _jmpeq(a: _Jmp, b: _Jmp) -> bool:
+    return a.type == b.type and req(a.arg, b.arg) and a.s1 is b.s1 and a.s2 is b.s2
+
+
+def _jmpnophi(j: _Jmp) -> bool:
+    if j.s1 is not None and j.s1.phi is not None:
+        return False
+    if j.s2 is not None and j.s2.phi is not None:
+        return False
+    return True
+
+
+def simpl_cfg(fn: Fn) -> None:
+    """Require cfg rpo, breaks use."""
+
+    if debug['C']:
+        from . import parse  # deferred: parse<->cfg cycle
+
+        sys.stderr.write('\n> Before CFG simplification:\n')
+        parse.print_fn(fn, sys.stderr)
+
+    for b in iter_blks(fn):
+        if b.npred == 1:
+            bb = b.pred[0]
+            p = b.phi
+            while p is not None:
+                cpy = Ins(O.copy, p.cls, p.to, [phiarg(p, bb), R])
+                add_ins(bb.ins, cpy)
+                p = p.link
+            b.phi = None
+
+    jmp = [_Jmp() for _ in range(fn.nblk)]
+    empty = [False] * fn.nblk
+    for b in iter_blks(fn):
+        jmp[b.id].type = b.jmp.type
+        jmp[b.id].arg = b.jmp.arg
+        jmp[b.id].s1 = b.s1
+        jmp[b.id].s2 = b.s2
+        empty[b.id] = b.phi is None
+        for i in b.ins:
+            if i.op != O.nop and i.op != O.dbgloc:
+                empty[b.id] = False
+                break
+
+    while True:
+        done = True
+        for b in iter_blks(fn):
+            if b.id == -1:
+                continue
+            j = jmp[b.id]
+            if j.type == J.jmp and j.s1 is not None and j.s1.npred == 1:
+                check(j.s1.phi is None)
+                add_bins(b.ins, j.s1)
+                empty[b.id] = empty[b.id] and empty[j.s1.id]
+                jj = jmp[j.s1.id]
+                for sb in (jj.s1, jj.s2):
+                    if sb is None:
+                        break
+                    p = sb.phi
+                    while p is not None:
+                        n = phiargn(p, j.s1)
+                        check(n != -1)
+                        p.blk[n] = b
+                        p = p.link
+                j.s1.id = -1
+                j.type = jj.type
+                j.arg = jj.arg
+                j.s1 = jj.s1
+                j.s2 = jj.s2
+                done = False
+            elif (
+                    j.type == J.jnz
+                    and j.s1 is not None
+                    and j.s2 is not None
+                    and empty[j.s1.id]
+                    and empty[j.s2.id]
+                    and _jmpeq(jmp[j.s1.id], jmp[j.s2.id])
+                    and _jmpnophi(jmp[j.s1.id])
+            ):
+                jj = jmp[j.s1.id]
+                j.type = jj.type
+                j.arg = jj.arg
+                j.s1 = jj.s1
+                j.s2 = jj.s2
+                done = False
+        if done:
+            break
+
+    for b in iter_blks(fn):
+        if b.id != -1:
+            j = jmp[b.id]
+            b.jmp.type = j.type
+            b.jmp.arg = j.arg
+            b.s1 = j.s1
+            b.s2 = j.s2
+            check(j.s1 is None or j.s1.id != -1)
+            check(j.s2 is None or j.s2.id != -1)
+
+    fill_cfg(fn)
+
+    if debug['C']:
+        from . import parse  # deferred: parse<->cfg cycle
+
+        sys.stderr.write('\n> After CFG simplification:\n')
+        parse.print_fn(fn, sys.stderr)

@@ -1,0 +1,707 @@
+"""
+Core data structures and constants — the translation of qbe's ``all.h``.
+
+This is the "header" shared by the whole backend: the ``Ref`` operand value type and its helpers, the small enum-like
+integer constants (classes, ref kinds, comparison codes, ...), and the mutable record types (``Ins``, ``Phi``,
+``Blk``, ``Tmp``, ``Con``, ``Fn``, ``Typ``, ``Dat``, ``Target``, ...). The op enum ``O`` and the op table live in
+``ops`` to avoid an import cycle; instruction/jump-type fields here are typed as plain ``int`` (``O``/``J`` are
+``IntEnum`` subclasses of ``int``).
+"""
+import dataclasses as dc
+import struct
+import typing as ta
+
+from .bits import MASK32
+from .bits import MASK64
+from .check import check
+
+
+##
+# Sizing constants (qbe all.h)
+
+NINS = 1 << 20  # NIns: hard cap on instructions emitted per function
+NALIGN = 3
+NFIELD = 32  # NField
+NBIT = 64  # CHAR_BIT * sizeof(bits)
+
+RXX = 0
+TMP0 = NBIT  # first non-register temporary
+
+
+##
+# Ref kinds (qbe enum { RTmp, ... })
+
+RTMP = 0
+RCON = 1
+RINT = 2
+RTYPE = 3  # last kind to come out of the parser
+RSLOT = 4
+RCALL = 5
+RMEM = 6
+
+
+##
+# Type classes (qbe enum { Kx = -1, Kw, Kl, Ks, Kd })
+
+KX = -1  # "top" class
+KW = 0
+KL = 1
+KS = 2
+KD = 3
+
+KE = -2  # erroneous mode (parse.c)
+KM = KL  # memory pointer class
+
+
+def kwide(k: int) -> int:
+    return k & 1
+
+
+def kbase(k: int) -> int:
+    return k >> 1
+
+
+##
+# Comparison codes (qbe enum CmpI / CmpF)
+
+CIEQ = 0
+CINE = 1
+CISGE = 2
+CISGT = 3
+CISLE = 4
+CISLT = 5
+CIUGE = 6
+CIUGT = 7
+CIULE = 8
+CIULT = 9
+NCMPI = 10
+
+CFEQ = 0
+CFGE = 1
+CFGT = 2
+CFLE = 3
+CFLT = 4
+CFNE = 5
+CFO = 6
+CFUO = 7
+NCMPF = 8
+
+NCMP = NCMPI + NCMPF
+
+
+##
+# Sym kinds (qbe Sym.type)
+
+SGLO = 0  # direct access
+STHR = 1  # local-exec TLS
+SEXT = 2  # GOT/PLT access
+SEXTTHR = SEXT | STHR  # initial-exec TLS
+
+
+##
+# Use kinds (qbe Use.type)
+
+UXXX = 0
+UPHI = 1
+UINS = 2
+UJMP = 3
+
+
+##
+# Alias result (qbe enum { NoAlias, MayAlias, MustAlias })
+
+NO_ALIAS = 0
+MAY_ALIAS = 1
+MUST_ALIAS = 2
+
+# Alias kinds (qbe Alias.type)
+ABOT = 0
+ALOC = 1  # stack local
+ACON = 2
+AESC = 3  # stack escaping
+ASYM = 4
+AUNK = 6
+
+
+def astack(t: int) -> int:
+    return t & 1
+
+
+##
+# Con kinds (qbe Con.type)
+
+CUNDEF = 0
+CBITS = 1
+CADDR = 2
+
+
+##
+# Tmp width (qbe Tmp.width; order must match Oload/Oext order)
+
+WFULL = 0
+WSB = 1
+WUB = 2
+WSH = 3
+WUH = 4
+WSW = 5
+WUW = 6
+
+
+##
+# Field kinds (qbe Field.type)
+
+FEND = 0
+FB = 1
+FH = 2
+FW = 3
+FL = 4
+FS = 5
+FD = 6
+FPAD = 7
+FTYP = 8
+
+
+##
+# Dat kinds (qbe Dat.type)
+
+DSTART = 0
+DEND = 1
+DB = 2
+DH = 3
+DW = 4
+DL = 5
+DZ = 6
+
+
+##
+# Ref — the universal operand: a 3-bit kind + 29-bit payload.
+
+
+@dc.dataclass(frozen=True, slots=True)
+class Ref:
+    type: int = 0
+    val: int = 0
+
+
+# Sentinels and constructors (qbe macros). SLOT/INT mask val into 29 bits (signed via rsval); the others always
+# receive small non-negative indices, so masking is unnecessary there.
+R = Ref(RTMP, 0)  # "no ref"
+UNDEF = Ref(RCON, 0)  # uninitialized data
+CON_Z = Ref(RCON, 1)  # the constant 0
+
+
+def TMP(x: int) -> Ref:  # noqa: N802
+    return Ref(RTMP, x)
+
+
+def CON(x: int) -> Ref:  # noqa: N802
+    return Ref(RCON, x)
+
+
+def SLOT(x: int) -> Ref:  # noqa: N802
+    return Ref(RSLOT, x & 0x1FFFFFFF)
+
+
+def TYPE(x: int) -> Ref:  # noqa: N802
+    return Ref(RTYPE, x)
+
+
+def CALL(x: int) -> Ref:  # noqa: N802
+    return Ref(RCALL, x)
+
+
+def MEM(x: int) -> Ref:  # noqa: N802
+    return Ref(RMEM, x)
+
+
+def INT(x: int) -> Ref:  # noqa: N802
+    return Ref(RINT, x & 0x1FFFFFFF)
+
+
+def req(a: Ref, b: Ref) -> bool:
+    return a.type == b.type and a.val == b.val
+
+
+def rtype(r: Ref) -> int:
+    if req(r, R):
+        return -1
+    return r.type
+
+
+def rsval(r: Ref) -> int:
+    """Sign-extend the 29-bit val (used for RSlot/RInt)."""
+
+    return (r.val ^ 0x10000000) - 0x10000000
+
+
+def is_reg(r: Ref) -> bool:
+    return rtype(r) == RTMP and r.val < TMP0
+
+
+##
+# Float/int reinterpretation for Con.bits (qbe's union { int64 i; double d; float s; }).
+
+
+def f32_to_bits(x: float) -> int:
+    try:
+        return struct.unpack('<I', struct.pack('<f', x))[0]
+    except OverflowError:
+        # double-to-float overflow saturates to +/-inf, like C strtof/assignment
+        return 0x7F800000 if x > 0 else 0xFF800000
+
+
+def bits_to_f32(b: int) -> float:
+    return struct.unpack('<f', struct.pack('<I', b & MASK32))[0]
+
+
+def f64_to_bits(x: float) -> int:
+    return struct.unpack('<Q', struct.pack('<d', x))[0]
+
+
+def bits_to_f64(b: int) -> float:
+    return struct.unpack('<d', struct.pack('<Q', b & MASK64))[0]
+
+
+##
+# Bit set over temp/register indices (qbe struct BSet). The low word t[0] also serves as a register bitmap, which is
+# why this is a word-array bitset and not a python set. Iteration re-reads the words at each step, exactly like
+# qbe's bsiter, so it behaves identically when the set is mutated mid-iteration.
+
+
+class BSet:
+    __slots__ = ('t',)
+
+    def __init__(self, n: int = 0) -> None:
+        super().__init__()
+
+        self.t: list[int] = []
+        if n:
+            self.init(n)
+
+    @property
+    def nt(self) -> int:
+        return len(self.t)
+
+    def init(self, n: int) -> None:
+        n = (n + NBIT - 1) // NBIT
+        self.t = [0] * n
+
+    def zero(self) -> None:
+        self.t = [0] * self.nt
+
+    def has(self, elt: int) -> bool:
+        check(elt < self.nt * NBIT)
+        return (self.t[elt // NBIT] >> (elt % NBIT)) & 1 != 0
+
+    def set(self, elt: int) -> None:
+        check(elt < self.nt * NBIT)
+        self.t[elt // NBIT] |= 1 << (elt % NBIT)
+
+    def clr(self, elt: int) -> None:
+        check(elt < self.nt * NBIT)
+        self.t[elt // NBIT] &= MASK64 ^ (1 << (elt % NBIT))
+
+    def count(self) -> int:
+        return sum(w.bit_count() for w in self.t)
+
+    def copy(self, b: BSet) -> None:
+        check(self.nt == b.nt)
+        self.t = list(b.t)
+
+    def union(self, b: BSet) -> None:
+        check(self.nt == b.nt)
+        self.t = [x | y for x, y in zip(self.t, b.t)]
+
+    def inter(self, b: BSet) -> None:
+        check(self.nt == b.nt)
+        self.t = [x & y for x, y in zip(self.t, b.t)]
+
+    def diff(self, b: BSet) -> None:
+        check(self.nt == b.nt)
+        self.t = [x & (y ^ MASK64) for x, y in zip(self.t, b.t)]
+
+    def equal(self, b: BSet) -> bool:
+        check(self.nt == b.nt)
+        return self.t == b.t
+
+    def __iter__(self) -> ta.Iterator[int]:
+        return self.iter_from(0)
+
+    def iter_from(self, start: int) -> ta.Iterator[int]:
+        i = start
+        while True:
+            t = i // NBIT
+            if t >= self.nt:
+                return
+            b = self.t[t] & (MASK64 ^ ((1 << (i % NBIT)) - 1))
+            while not b:
+                t += 1
+                if t >= self.nt:
+                    return
+                b = self.t[t]
+            i = NBIT * t + ((b & -b).bit_length() - 1)
+            yield i
+            i += 1
+
+
+##
+# Op descriptor (qbe struct Op). Built in ops.py.
+
+
+@dc.dataclass(frozen=True, slots=True)
+class Op:
+    name: str
+    argcls: tuple[tuple[int, int, int, int], tuple[int, int, int, int]]
+    canfold: bool = False
+    hasid: bool = False
+    idval: int = 0  # identity value for arg[1]: 0 or 1
+    commutes: bool = False
+    assoc: bool = False
+    idemp: bool = False
+    cmpeqwl: bool = False
+    cmplgtewl: bool = False
+    eqval: int = 0  # value when args are equal: 0 or 1
+    pinned: bool = False
+
+
+##
+# Instruction (qbe struct Ins).
+
+
+@dc.dataclass(slots=True)
+class Ins:
+    op: int = 0
+    cls: int = 0
+    to: Ref = R
+    arg: list[Ref] = dc.field(default_factory=lambda: [R, R])
+
+    # not in C: the per-block index stamped by fill_use, standing in for C pointer order between two Ins of one
+    # block (ssacheck use-after-def, coalesce def order, gcm grouping)
+    iid: int = 0
+
+    def copy(self) -> Ins:
+        return Ins(self.op, self.cls, self.to, [self.arg[0], self.arg[1]], self.iid)
+
+    def set_from(self, o: Ins) -> None:
+        """C struct assignment `*i = *o` — but iid stays, since it tracks this object's position."""
+
+        self.op = o.op
+        self.cls = o.cls
+        self.to = o.to
+        self.arg = [o.arg[0], o.arg[1]]
+
+
+##
+# Phi node (qbe struct Phi).
+
+
+@dc.dataclass(slots=True)
+class Phi:
+    to: Ref = R
+    cls: int = 0
+    visit: int = 0
+    arg: list[Ref] = dc.field(default_factory=list)
+    blk: list[Blk] = dc.field(default_factory=list)
+    link: Phi | None = None
+
+    @property
+    def narg(self) -> int:
+        return len(self.arg)
+
+
+##
+# Jump (qbe Blk.jmp, a { short type; Ref arg; }).
+
+
+@dc.dataclass(slots=True)
+class Jmp:
+    type: int = 0
+    arg: Ref = R
+
+
+##
+# Use record (qbe struct Use).
+
+
+@dc.dataclass(slots=True)
+class Use:
+    type: int = UXXX
+    bid: int = 0
+    u_ins: Ins | None = None  # union u.ins
+    u_phi: Phi | None = None  # union u.phi
+
+
+##
+# Symbol (qbe struct Sym).
+
+
+@dc.dataclass(slots=True)
+class Sym:
+    type: int = SGLO
+    id: int = 0
+
+
+def symeq(s0: Sym, s1: Sym) -> bool:
+    return s0.type == s1.type and s0.id == s1.id
+
+
+##
+# Constant (qbe struct Con). bits holds the int64 payload; float views via the *_to_bits helpers above.
+
+
+@dc.dataclass(slots=True)
+class Con:
+    type: int = CUNDEF
+    sym: Sym = dc.field(default_factory=Sym)
+    bits: int = 0
+    flt: int = 0  # 1 -> print as single, 2 -> double
+
+    def copy(self) -> Con:
+        return Con(self.type, Sym(self.sym.type, self.sym.id), self.bits, self.flt)
+
+
+##
+# isel matcher numbering (qbe struct Num).
+
+
+@dc.dataclass(slots=True)
+class Num:
+    n: int = 0
+    nl: int = 0
+    nr: int = 0
+    l: Ref = R
+    r: Ref = R
+
+
+##
+# Alias analysis result (qbe struct Alias). The union is split into sym vs loc_{sz,m}.
+
+
+@dc.dataclass(slots=True)
+class Alias:
+    type: int = ABOT
+    base: int = 0
+    offset: int = 0
+    sym: Sym = dc.field(default_factory=Sym)  # union u.sym
+    loc_sz: int = 0  # union u.loc.sz (-1 if > NBit)
+    loc_m: int = 0  # union u.loc.m
+    slot: Alias | None = None
+
+    def set_from(self, o: Alias) -> None:
+        self.type = o.type
+        self.base = o.base
+        self.offset = o.offset
+        self.sym = o.sym
+        self.loc_sz = o.loc_sz
+        self.loc_m = o.loc_m
+        self.slot = o.slot
+
+
+##
+# Temporary (qbe struct Tmp). 'def' is a python keyword, so 'def_'.
+
+
+@dc.dataclass(slots=True)
+class Hint:
+    # all-zero defaults mirror C's memset; rega initializes r/w itself
+    r: int = 0  # register or -1
+    w: int = 0  # weight
+    m: int = 0  # bits to avoid
+
+
+@dc.dataclass(slots=True)
+class Tmp:
+    name: str = ''
+    def_: Ins | None = None
+    use: list[Use] | None = None  # None mirrors a NULL use vector (uses not tracked)
+    ndef: int = 0
+    nuse: int = 0
+    bid: int = 0
+    cost: int = 0
+    slot: int = -1
+    cls: int = 0
+    hint: Hint = dc.field(default_factory=Hint)
+    phi: int = 0
+    alias: Alias = dc.field(default_factory=Alias)
+    width: int = WFULL
+    visit: int = 0
+    gcmbid: int = 0
+
+
+##
+# Addressing mode (qbe struct Addr / Mem).
+
+
+@dc.dataclass(slots=True)
+class Addr:
+    offset: Con = dc.field(default_factory=Con)
+    base: Ref = R
+    index: Ref = R
+    scale: int = 0
+
+
+Mem: ta.TypeAlias = Addr
+
+
+##
+# Linkage (qbe struct Lnk).
+
+
+@dc.dataclass(slots=True)
+class Lnk:
+    export: bool = False
+    thread: bool = False
+    common: bool = False
+    align: int = 0
+    sec: str | None = None
+    secf: str | None = None
+
+
+##
+# Function (qbe struct Fn).
+
+
+@dc.dataclass(slots=True)
+class Fn:
+    start: Blk | None = None
+    tmp: list[Tmp] = dc.field(default_factory=list)
+    con: list[Con] = dc.field(default_factory=list)
+    mem: list[Mem] = dc.field(default_factory=list)
+    nblk: int = 0
+    retty: int = -1  # index in typ[], -1 if no aggregate return
+    retr: Ref = R
+    rpo: list[Blk] = dc.field(default_factory=list)
+    reg: int = 0  # bits
+    slot: int = 0
+    salign: int = 0
+    vararg: bool = False
+    dynalloc: bool = False
+    leaf: bool = False
+    name: str = ''
+    lnk: Lnk = dc.field(default_factory=Lnk)
+
+    @property
+    def ntmp(self) -> int:
+        return len(self.tmp)
+
+    @property
+    def ncon(self) -> int:
+        return len(self.con)
+
+    @property
+    def nmem(self) -> int:
+        return len(self.mem)
+
+
+##
+# Aggregate type field + type (qbe struct Field / Typ).
+
+
+@dc.dataclass(slots=True)
+class Field:
+    type: int = FEND
+    len: int = 0  # or index in typ[] for FTyp
+
+
+@dc.dataclass(slots=True)
+class Typ:
+    name: str = ''
+    isdark: bool = False
+    isunion: bool = False
+    align: int = 0
+    size: int = 0
+    fields: list[list[Field]] = dc.field(default_factory=list)
+
+    @property
+    def nunion(self) -> int:
+        return len(self.fields)
+
+
+##
+# Data fragment (qbe struct Dat). The union is split into explicit fields.
+
+
+@dc.dataclass(slots=True)
+class Dat:
+    type: int = DSTART
+    name: str = ''
+    lnk: Lnk | None = None
+    num: int = 0  # u.num; floats land here as their bit patterns (C union aliasing)
+    str_: str = ''  # u.str
+    ref_name: str = ''  # u.ref.name
+    ref_off: int = 0  # u.ref.off
+    isref: bool = False
+    isstr: bool = False
+
+
+##
+# Basic block (qbe struct Blk). 'in' is a python keyword, so 'in_'.
+
+
+@dc.dataclass(slots=True)
+class Blk:
+    phi: Phi | None = None
+    ins: list[Ins] = dc.field(default_factory=list)
+    jmp: Jmp = dc.field(default_factory=Jmp)
+    s1: Blk | None = None
+    s2: Blk | None = None
+    link: Blk | None = None
+
+    id: int = 0
+    visit: int = 0
+
+    idom: Blk | None = None
+    dom: Blk | None = None
+    dlink: Blk | None = None
+    fron: list[Blk] = dc.field(default_factory=list)
+    depth: int = 0
+
+    pred: list[Blk] = dc.field(default_factory=list)
+    in_: BSet = dc.field(default_factory=BSet)
+    out: BSet = dc.field(default_factory=BSet)
+    gen: BSet = dc.field(default_factory=BSet)
+    nlive: list[int] = dc.field(default_factory=lambda: [0, 0])
+    loop: int = 0
+    name: str = ''
+
+    @property
+    def nins(self) -> int:
+        return len(self.ins)
+
+    @property
+    def nfron(self) -> int:
+        return len(self.fron)
+
+    @property
+    def npred(self) -> int:
+        return len(self.pred)
+
+
+##
+# Target descriptor (qbe struct Target). Function-pointer fields hold callables.
+
+
+@dc.dataclass(frozen=True)
+class Target:
+    name: str
+    apple: bool = False
+    windows: bool = False
+    gpr0: int = 0  # first general purpose reg
+    ngpr: int = 0
+    fpr0: int = 0  # first floating point reg
+    nfpr: int = 0
+    rglob: int = 0  # bits; globally live regs (e.g., sp, fp)
+    nrglob: int = 0
+    rsave: tuple[int, ...] = ()  # caller-save
+    nrsave: tuple[int, int] = (0, 0)
+    retregs: ta.Callable[[Ref, list[int] | None], int] | None = None
+    argregs: ta.Callable[[Ref, list[int] | None], int] | None = None
+    memargs: ta.Callable[[int], int] | None = None
+    abi0: ta.Callable[[Fn], None] | None = None
+    abi1: ta.Callable[[Fn], None] | None = None
+    isel: ta.Callable[[Fn], None] | None = None
+    emitfn: ta.Callable[[Fn, ta.Any], None] | None = None
+    emitfin: ta.Callable[[ta.Any], None] | None = None
+    asloc: str = ''
+    assym: str = ''
+    cansel: bool = False

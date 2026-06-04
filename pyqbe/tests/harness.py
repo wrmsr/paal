@@ -1,0 +1,137 @@
+"""
+Shared helpers for the pyqbe test suite: target setup, parse drivers, and extraction of the embedded driver/output
+sections from .ssa test files (mirroring tools/test.sh's awk extraction).
+"""
+import functools
+import io
+import os.path
+import re
+import shutil
+import typing as ta
+
+from .. import parse
+from .. import util
+from ..amd64.types import NFPR
+from ..amd64.types import NGPR
+from ..amd64.types import RAX
+from ..amd64.types import RBP
+from ..amd64.types import RSP
+from ..amd64.types import XMM0
+from ..bits import bit
+from ..types import Dat
+from ..types import Fn
+from ..types import Target
+
+
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+
+
+##
+
+
+def make_parse_target() -> Target:
+    """A target with just the register geometry parsing needs (amd64-shaped); swapped for the real one later."""
+
+    return Target(
+        name='amd64_sysv',
+        gpr0=RAX,
+        ngpr=NGPR,
+        fpr0=XMM0,
+        nfpr=NFPR,
+        rglob=bit(RBP) | bit(RSP),
+        nrglob=2,
+    )
+
+
+def parse_text(
+        text: str,
+        path: str = '-',
+        on_data: ta.Callable[[Dat], None] | None = None,
+        on_func: ta.Callable[[Fn], None] | None = None,
+        on_dbgfile: ta.Callable[[str], None] | None = None,
+) -> None:
+    parse.parse(
+        io.StringIO(text),
+        path,
+        on_dbgfile if on_dbgfile is not None else lambda s: None,
+        on_data if on_data is not None else lambda d: None,
+        on_func if on_func is not None else lambda fn: None,
+    )
+
+
+def print_all_fns(text: str, path: str = '-') -> str:
+    """Parse text and return the print_fn dump of every function, in order."""
+
+    out = io.StringIO()
+    parse_text(text, path, on_func=lambda fn: parse.print_fn(fn, out))
+    return out.getvalue()
+
+
+def extract_section(what: str, text: str) -> str:
+    """
+    Extract a `# >>> what ... # <<<` section (driver/output) exactly like tools/test.sh:
+    awk between the markers, then `sed 's/# //'` (first occurrence) and `sed 's/#$//'` (trailing hash).
+    """
+
+    lines = []
+    on = False
+    for line in text.splitlines(keepends=True):
+        if line.startswith(f'# >>> {what}'):
+            on = True
+            continue
+        if line.startswith('# <<<'):
+            on = False
+            continue
+        if on:
+            line = line.replace('# ', '', 1)
+            body = line.rstrip('\n')
+            nl = line[len(body):]
+            if body.endswith('#'):
+                line = body[:-1] + nl
+            lines.append(line)
+    return ''.join(lines)
+
+
+def setup_target() -> None:
+    util.set_target(make_parse_target())
+
+
+##
+
+
+ALL_TARGETS = (
+    'amd64_sysv',
+    'amd64_apple',
+    'amd64_win',
+    'arm64',
+    'arm64_apple',
+    'rv64',
+)
+
+
+def target_skipped(text: str, target: str) -> bool:
+    """tools/test.sh: `head -1 | grep "skip.* $TARGET\\( .*\\)\\?$"`."""
+
+    first = text.splitlines()[0] if text else ''
+    return re.search(rf'skip.* {target}( .*)?$', first) is not None
+
+
+@functools.cache
+def find_cross(target: str) -> tuple[list[str], list[str]] | None:
+    """
+    Locate a cross compiler and qemu for the target, like tools/test.sh's find_cc_and_qemu (sans sysroot probing —
+    we only use static linking). Returns (cc argv prefix, qemu argv prefix), or None when the toolchain is missing.
+    """
+
+    if target == 'arm64':
+        prefixes, qemu = ('aarch64-linux-musl', 'aarch64-linux-gnu'), 'qemu-aarch64'
+    elif target == 'rv64':
+        prefixes, qemu = ('riscv64-linux-musl', 'riscv64-linux-gnu'), 'qemu-riscv64'
+    else:
+        return None
+    if shutil.which(qemu) is None:
+        return None
+    for p in prefixes:
+        if shutil.which(f'{p}-gcc') is not None:
+            return [f'{p}-gcc', '-no-pie', '-static'], [qemu]
+    return None

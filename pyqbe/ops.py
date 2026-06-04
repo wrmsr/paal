@@ -1,0 +1,508 @@
+"""
+The operation table — the translation of qbe's ``ops.h`` X-macro file.
+
+``OPS`` transcribes one row per operation, in ops.h order: (name, argcls letters, flag bits, amd64 X(nmem, zflag,
+lflag), rv64 V(imm)). From it we build the core ``optab`` (indexed by ``O``); the per-arch columns are consumed by
+``amd64.targ``/``rv64.targ``. The ``O``/``J`` IntEnums give every op/jump a debuggable name while remaining plain
+ints for the arithmetic and range checks qbe relies on; their member order is verified against ``OPS`` at import.
+"""
+import enum
+import typing as ta
+
+from .check import check
+from .types import KD
+from .types import KE
+from .types import KL
+from .types import KM
+from .types import KS
+from .types import KW
+from .types import KX
+from .types import Op
+
+
+##
+# Operations (qbe enum O). 'and'/'or' are python keywords, hence 'and_'/'or_'.
+
+
+class O(enum.IntEnum):
+    xxx = 0
+
+    add = enum.auto()
+    sub = enum.auto()
+    neg = enum.auto()
+    div = enum.auto()
+    rem = enum.auto()
+    udiv = enum.auto()
+    urem = enum.auto()
+    mul = enum.auto()
+    and_ = enum.auto()
+    or_ = enum.auto()
+    xor = enum.auto()
+    sar = enum.auto()
+    shr = enum.auto()
+    shl = enum.auto()
+    ceqw = enum.auto()
+    cnew = enum.auto()
+    csgew = enum.auto()
+    csgtw = enum.auto()
+    cslew = enum.auto()
+    csltw = enum.auto()
+    cugew = enum.auto()
+    cugtw = enum.auto()
+    culew = enum.auto()
+    cultw = enum.auto()
+    ceql = enum.auto()
+    cnel = enum.auto()
+    csgel = enum.auto()
+    csgtl = enum.auto()
+    cslel = enum.auto()
+    csltl = enum.auto()
+    cugel = enum.auto()
+    cugtl = enum.auto()
+    culel = enum.auto()
+    cultl = enum.auto()
+    ceqs = enum.auto()
+    cges = enum.auto()
+    cgts = enum.auto()
+    cles = enum.auto()
+    clts = enum.auto()
+    cnes = enum.auto()
+    cos = enum.auto()
+    cuos = enum.auto()
+    ceqd = enum.auto()
+    cged = enum.auto()
+    cgtd = enum.auto()
+    cled = enum.auto()
+    cltd = enum.auto()
+    cned = enum.auto()
+    cod = enum.auto()
+    cuod = enum.auto()
+    storeb = enum.auto()
+    storeh = enum.auto()
+    storew = enum.auto()
+    storel = enum.auto()
+    stores = enum.auto()
+    stored = enum.auto()
+    loadsb = enum.auto()
+    loadub = enum.auto()
+    loadsh = enum.auto()
+    loaduh = enum.auto()
+    loadsw = enum.auto()
+    loaduw = enum.auto()
+    load = enum.auto()
+    extsb = enum.auto()
+    extub = enum.auto()
+    extsh = enum.auto()
+    extuh = enum.auto()
+    extsw = enum.auto()
+    extuw = enum.auto()
+    exts = enum.auto()
+    truncd = enum.auto()
+    stosi = enum.auto()
+    stoui = enum.auto()
+    dtosi = enum.auto()
+    dtoui = enum.auto()
+    swtof = enum.auto()
+    uwtof = enum.auto()
+    sltof = enum.auto()
+    ultof = enum.auto()
+    cast = enum.auto()
+    alloc4 = enum.auto()
+    alloc8 = enum.auto()
+    alloc16 = enum.auto()
+    vaarg = enum.auto()
+    vastart = enum.auto()
+    copy = enum.auto()
+    dbgloc = enum.auto()
+    nop = enum.auto()
+    addr = enum.auto()
+    blit0 = enum.auto()
+    blit1 = enum.auto()
+    sel0 = enum.auto()
+    sel1 = enum.auto()
+    swap = enum.auto()
+    sign = enum.auto()
+    salloc = enum.auto()
+    xidiv = enum.auto()
+    xdiv = enum.auto()
+    xcmp = enum.auto()
+    xtest = enum.auto()
+    acmp = enum.auto()
+    acmn = enum.auto()
+    afcmp = enum.auto()
+    reqz = enum.auto()
+    rnez = enum.auto()
+    par = enum.auto()
+    parsb = enum.auto()
+    parub = enum.auto()
+    parsh = enum.auto()
+    paruh = enum.auto()
+    parc = enum.auto()
+    pare = enum.auto()
+    arg = enum.auto()
+    argsb = enum.auto()
+    argub = enum.auto()
+    argsh = enum.auto()
+    arguh = enum.auto()
+    argc = enum.auto()
+    arge = enum.auto()
+    argv = enum.auto()
+    call = enum.auto()
+    flagieq = enum.auto()
+    flagine = enum.auto()
+    flagisge = enum.auto()
+    flagisgt = enum.auto()
+    flagisle = enum.auto()
+    flagislt = enum.auto()
+    flagiuge = enum.auto()
+    flagiugt = enum.auto()
+    flagiule = enum.auto()
+    flagiult = enum.auto()
+    flagfeq = enum.auto()
+    flagfge = enum.auto()
+    flagfgt = enum.auto()
+    flagfle = enum.auto()
+    flagflt = enum.auto()
+    flagfne = enum.auto()
+    flagfo = enum.auto()
+    flagfuo = enum.auto()
+    xselieq = enum.auto()
+    xseline = enum.auto()
+    xselisge = enum.auto()
+    xselisgt = enum.auto()
+    xselisle = enum.auto()
+    xselislt = enum.auto()
+    xseliuge = enum.auto()
+    xseliugt = enum.auto()
+    xseliule = enum.auto()
+    xseliult = enum.auto()
+    xselfeq = enum.auto()
+    xselfge = enum.auto()
+    xselfgt = enum.auto()
+    xselfle = enum.auto()
+    xselflt = enum.auto()
+    xselfne = enum.auto()
+    xselfo = enum.auto()
+    xselfuo = enum.auto()
+
+
+NOP = len(O)  # qbe NOp
+
+
+##
+# Jumps (qbe enum J).
+
+
+class J(enum.IntEnum):
+    xxx = 0
+
+    retw = enum.auto()
+    retl = enum.auto()
+    rets = enum.auto()
+    retd = enum.auto()
+    retsb = enum.auto()
+    retub = enum.auto()
+    retsh = enum.auto()
+    retuh = enum.auto()
+    retc = enum.auto()
+    ret0 = enum.auto()
+    jmp = enum.auto()
+    jnz = enum.auto()
+    jfieq = enum.auto()
+    jfine = enum.auto()
+    jfisge = enum.auto()
+    jfisgt = enum.auto()
+    jfisle = enum.auto()
+    jfislt = enum.auto()
+    jfiuge = enum.auto()
+    jfiugt = enum.auto()
+    jfiule = enum.auto()
+    jfiult = enum.auto()
+    jffeq = enum.auto()
+    jffge = enum.auto()
+    jffgt = enum.auto()
+    jffle = enum.auto()
+    jfflt = enum.auto()
+    jffne = enum.auto()
+    jffo = enum.auto()
+    jffuo = enum.auto()
+    hlt = enum.auto()
+
+
+NJMP = len(J)  # qbe NJmp
+
+
+##
+# Range markers (qbe's anonymous enum of aliases).
+
+OCMPW = O.ceqw
+OCMPW1 = O.cultw
+OCMPL = O.ceql
+OCMPL1 = O.cultl
+OCMPS = O.ceqs
+OCMPS1 = O.cuos
+OCMPD = O.ceqd
+OCMPD1 = O.cuod
+OALLOC = O.alloc4
+OALLOC1 = O.alloc16
+OFLAG = O.flagieq
+OFLAG1 = O.flagfuo
+OXSEL = O.xselieq
+OXSEL1 = O.xselfuo
+NPUBOP = O.nop
+JJF = J.jfieq
+JJF1 = J.jffuo
+
+
+##
+# The raw rows of ops.h: (name, T() argcls letters, F() flags, X(nmem, zflag, lflag), V(imm)).
+
+OpRow: ta.TypeAlias = tuple[str, str, str, tuple[int, int, int], int]
+
+OPS: tuple[OpRow, ...] = (
+    ('add', 'wlsdwlsd', '1101100000', (2, 1, 0), 1),
+    ('sub', 'wlsdwlsd', '1100000000', (2, 1, 0), 0),
+    ('neg', 'wlsdxxxx', '1000000000', (1, 1, 0), 0),
+    ('div', 'wlsdwlsd', '1110000000', (0, 0, 0), 0),
+    ('rem', 'wleewlee', '1000000000', (0, 0, 0), 0),
+    ('udiv', 'wleewlee', '1110000000', (0, 0, 0), 0),
+    ('urem', 'wleewlee', '1000000000', (0, 0, 0), 0),
+    ('mul', 'wlsdwlsd', '1111000000', (2, 0, 0), 0),
+    ('and', 'wleewlee', '1001110000', (2, 1, 0), 1),
+    ('or', 'wleewlee', '1101110000', (2, 1, 0), 1),
+    ('xor', 'wleewlee', '1101100000', (2, 1, 0), 1),
+    ('sar', 'wleewwee', '1100000000', (1, 1, 0), 1),
+    ('shr', 'wleewwee', '1100000000', (1, 1, 0), 1),
+    ('shl', 'wleewwee', '1100000000', (1, 1, 0), 1),
+    ('ceqw', 'wweewwee', '1111001010', (0, 1, 0), 0),
+    ('cnew', 'wweewwee', '1101001000', (0, 1, 0), 0),
+    ('csgew', 'wweewwee', '1000000110', (0, 1, 0), 0),
+    ('csgtw', 'wweewwee', '1000000100', (0, 1, 0), 0),
+    ('cslew', 'wweewwee', '1000000110', (0, 1, 0), 0),
+    ('csltw', 'wweewwee', '1000000100', (0, 1, 0), 1),
+    ('cugew', 'wweewwee', '1000000110', (0, 1, 0), 0),
+    ('cugtw', 'wweewwee', '1000000100', (0, 1, 0), 0),
+    ('culew', 'wweewwee', '1000000110', (0, 1, 0), 0),
+    ('cultw', 'wweewwee', '1000000100', (0, 1, 0), 1),
+    ('ceql', 'lleellee', '1001001010', (0, 1, 0), 0),
+    ('cnel', 'lleellee', '1001001000', (0, 1, 0), 0),
+    ('csgel', 'lleellee', '1000000110', (0, 1, 0), 0),
+    ('csgtl', 'lleellee', '1000000100', (0, 1, 0), 0),
+    ('cslel', 'lleellee', '1000000110', (0, 1, 0), 0),
+    ('csltl', 'lleellee', '1000000100', (0, 1, 0), 1),
+    ('cugel', 'lleellee', '1000000110', (0, 1, 0), 0),
+    ('cugtl', 'lleellee', '1000000100', (0, 1, 0), 0),
+    ('culel', 'lleellee', '1000000110', (0, 1, 0), 0),
+    ('cultl', 'lleellee', '1000000100', (0, 1, 0), 1),
+    ('ceqs', 'sseessee', '1001000000', (0, 1, 0), 0),
+    ('cges', 'sseessee', '1000000000', (0, 1, 0), 0),
+    ('cgts', 'sseessee', '1000000000', (0, 1, 0), 0),
+    ('cles', 'sseessee', '1000000000', (0, 1, 0), 0),
+    ('clts', 'sseessee', '1000000000', (0, 1, 0), 0),
+    ('cnes', 'sseessee', '1001000000', (0, 1, 0), 0),
+    ('cos', 'sseessee', '1001000000', (0, 1, 0), 0),
+    ('cuos', 'sseessee', '1001000000', (0, 1, 0), 0),
+    ('ceqd', 'ddeeddee', '1001000000', (0, 1, 0), 0),
+    ('cged', 'ddeeddee', '1000000000', (0, 1, 0), 0),
+    ('cgtd', 'ddeeddee', '1000000000', (0, 1, 0), 0),
+    ('cled', 'ddeeddee', '1000000000', (0, 1, 0), 0),
+    ('cltd', 'ddeeddee', '1000000000', (0, 1, 0), 0),
+    ('cned', 'ddeeddee', '1001000000', (0, 1, 0), 0),
+    ('cod', 'ddeeddee', '1001000000', (0, 1, 0), 0),
+    ('cuod', 'ddeeddee', '1001000000', (0, 1, 0), 0),
+    ('storeb', 'weeemeee', '0000000001', (0, 0, 1), 0),
+    ('storeh', 'weeemeee', '0000000001', (0, 0, 1), 0),
+    ('storew', 'weeemeee', '0000000001', (0, 0, 1), 0),
+    ('storel', 'leeemeee', '0000000001', (0, 0, 1), 0),
+    ('stores', 'seeemeee', '0000000001', (0, 0, 1), 0),
+    ('stored', 'deeemeee', '0000000001', (0, 0, 1), 0),
+    ('loadsb', 'mmeexxee', '0000000001', (0, 0, 1), 0),
+    ('loadub', 'mmeexxee', '0000000001', (0, 0, 1), 0),
+    ('loadsh', 'mmeexxee', '0000000001', (0, 0, 1), 0),
+    ('loaduh', 'mmeexxee', '0000000001', (0, 0, 1), 0),
+    ('loadsw', 'mmeexxee', '0000000001', (0, 0, 1), 0),
+    ('loaduw', 'mmeexxee', '0000000001', (0, 0, 1), 0),
+    ('load', 'mmmmxxxx', '0000000001', (0, 0, 1), 0),
+    ('extsb', 'wweexxee', '1000000000', (0, 0, 1), 0),
+    ('extub', 'wweexxee', '1000000000', (0, 0, 1), 0),
+    ('extsh', 'wweexxee', '1000000000', (0, 0, 1), 0),
+    ('extuh', 'wweexxee', '1000000000', (0, 0, 1), 0),
+    ('extsw', 'eweeexee', '1000000000', (0, 0, 1), 0),
+    ('extuw', 'eweeexee', '1000000000', (0, 0, 1), 0),
+    ('exts', 'eeeseeex', '1000000000', (0, 0, 1), 0),
+    ('truncd', 'eedeeexe', '1000000000', (0, 0, 1), 0),
+    ('stosi', 'sseexxee', '1000000000', (0, 0, 1), 0),
+    ('stoui', 'sseexxee', '1000000000', (0, 0, 1), 0),
+    ('dtosi', 'ddeexxee', '1000000000', (0, 0, 1), 0),
+    ('dtoui', 'ddeexxee', '1000000000', (0, 0, 1), 0),
+    ('swtof', 'eewweexx', '1000000000', (0, 0, 1), 0),
+    ('uwtof', 'eewweexx', '1000000000', (0, 0, 1), 0),
+    ('sltof', 'eelleexx', '1000000000', (0, 0, 1), 0),
+    ('ultof', 'eelleexx', '1000000000', (0, 0, 1), 0),
+    ('cast', 'sdwlxxxx', '1000000000', (0, 0, 1), 0),
+    ('alloc4', 'eleeexee', '0000000001', (0, 0, 0), 0),
+    ('alloc8', 'eleeexee', '0000000001', (0, 0, 0), 0),
+    ('alloc16', 'eleeexee', '0000000001', (0, 0, 0), 0),
+    ('vaarg', 'mmmmxxxx', '0000000001', (0, 0, 0), 0),
+    ('vastart', 'meeexeee', '0000000001', (0, 0, 0), 0),
+    ('copy', 'wlsdxxxx', '0000000000', (0, 0, 1), 0),
+    ('dbgloc', 'weeeweee', '0000000001', (0, 0, 1), 0),
+    ('nop', 'xxxxxxxx', '0000000000', (0, 0, 1), 0),
+    ('addr', 'mmeexxee', '0000000000', (0, 0, 1), 0),
+    ('blit0', 'meeemeee', '0000000001', (0, 1, 0), 0),
+    ('blit1', 'weeexeee', '0000000001', (0, 1, 0), 0),
+    ('sel0', 'weeexeee', '0000000001', (0, 0, 0), 0),
+    ('sel1', 'wleewlee', '0000000001', (0, 0, 0), 0),
+    ('swap', 'wlsdwlsd', '0000000000', (1, 0, 0), 0),
+    ('sign', 'wleexxee', '0000000000', (0, 0, 0), 0),
+    ('salloc', 'eleeexee', '0000000000', (0, 0, 0), 0),
+    ('xidiv', 'wleexxee', '0000000000', (1, 0, 0), 0),
+    ('xdiv', 'wleexxee', '0000000000', (1, 0, 0), 0),
+    ('xcmp', 'wlsdwlsd', '0000000000', (1, 1, 0), 0),
+    ('xtest', 'wleewlee', '0000000000', (1, 1, 0), 0),
+    ('acmp', 'wleewlee', '0000000000', (0, 0, 0), 0),
+    ('acmn', 'wleewlee', '0000000000', (0, 0, 0), 0),
+    ('afcmp', 'eesdeesd', '0000000000', (0, 0, 0), 0),
+    ('reqz', 'wleexxee', '0000000000', (0, 0, 0), 0),
+    ('rnez', 'wleexxee', '0000000000', (0, 0, 0), 0),
+    ('par', 'xxxxxxxx', '0000000001', (0, 0, 0), 0),
+    ('parsb', 'xxxxxxxx', '0000000001', (0, 0, 0), 0),
+    ('parub', 'xxxxxxxx', '0000000001', (0, 0, 0), 0),
+    ('parsh', 'xxxxxxxx', '0000000001', (0, 0, 0), 0),
+    ('paruh', 'xxxxxxxx', '0000000001', (0, 0, 0), 0),
+    ('parc', 'exeeexee', '0000000001', (0, 0, 0), 0),
+    ('pare', 'exeeexee', '0000000001', (0, 0, 0), 0),
+    ('arg', 'wlsdxxxx', '0000000001', (0, 0, 0), 0),
+    ('argsb', 'weeexxxx', '0000000001', (0, 0, 0), 0),
+    ('argub', 'weeexxxx', '0000000001', (0, 0, 0), 0),
+    ('argsh', 'weeexxxx', '0000000001', (0, 0, 0), 0),
+    ('arguh', 'weeexxxx', '0000000001', (0, 0, 0), 0),
+    ('argc', 'exeeelee', '0000000001', (0, 0, 0), 0),
+    ('arge', 'eleeexee', '0000000001', (0, 0, 0), 0),
+    ('argv', 'xxxxxxxx', '0000000001', (0, 0, 0), 0),
+    ('call', 'mmmmxxxx', '0000000001', (0, 0, 0), 0),
+    ('flagieq', 'xxeexxee', '0000000000', (0, 0, 1), 0),
+    ('flagine', 'xxeexxee', '0000000000', (0, 0, 1), 0),
+    ('flagisge', 'xxeexxee', '0000000000', (0, 0, 1), 0),
+    ('flagisgt', 'xxeexxee', '0000000000', (0, 0, 1), 0),
+    ('flagisle', 'xxeexxee', '0000000000', (0, 0, 1), 0),
+    ('flagislt', 'xxeexxee', '0000000000', (0, 0, 1), 0),
+    ('flagiuge', 'xxeexxee', '0000000000', (0, 0, 1), 0),
+    ('flagiugt', 'xxeexxee', '0000000000', (0, 0, 1), 0),
+    ('flagiule', 'xxeexxee', '0000000000', (0, 0, 1), 0),
+    ('flagiult', 'xxeexxee', '0000000000', (0, 0, 1), 0),
+    ('flagfeq', 'xxeexxee', '0000000000', (0, 0, 1), 0),
+    ('flagfge', 'xxeexxee', '0000000000', (0, 0, 1), 0),
+    ('flagfgt', 'xxeexxee', '0000000000', (0, 0, 1), 0),
+    ('flagfle', 'xxeexxee', '0000000000', (0, 0, 1), 0),
+    ('flagflt', 'xxeexxee', '0000000000', (0, 0, 1), 0),
+    ('flagfne', 'xxeexxee', '0000000000', (0, 0, 1), 0),
+    ('flagfo', 'xxeexxee', '0000000000', (0, 0, 1), 0),
+    ('flagfuo', 'xxeexxee', '0000000000', (0, 0, 1), 0),
+    ('xselieq', 'wleewlee', '0000000000', (0, 0, 0), 0),
+    ('xseline', 'wleewlee', '0000000000', (0, 0, 0), 0),
+    ('xselisge', 'wleewlee', '0000000000', (0, 0, 0), 0),
+    ('xselisgt', 'wleewlee', '0000000000', (0, 0, 0), 0),
+    ('xselisle', 'wleewlee', '0000000000', (0, 0, 0), 0),
+    ('xselislt', 'wleewlee', '0000000000', (0, 0, 0), 0),
+    ('xseliuge', 'wleewlee', '0000000000', (0, 0, 0), 0),
+    ('xseliugt', 'wleewlee', '0000000000', (0, 0, 0), 0),
+    ('xseliule', 'wleewlee', '0000000000', (0, 0, 0), 0),
+    ('xseliult', 'wleewlee', '0000000000', (0, 0, 0), 0),
+    ('xselfeq', 'eesdeesd', '0000000000', (0, 0, 0), 0),
+    ('xselfge', 'eesdeesd', '0000000000', (0, 0, 0), 0),
+    ('xselfgt', 'eesdeesd', '0000000000', (0, 0, 0), 0),
+    ('xselfle', 'eesdeesd', '0000000000', (0, 0, 0), 0),
+    ('xselflt', 'eesdeesd', '0000000000', (0, 0, 0), 0),
+    ('xselfne', 'eesdeesd', '0000000000', (0, 0, 0), 0),
+    ('xselfo', 'eesdeesd', '0000000000', (0, 0, 0), 0),
+    ('xselfuo', 'eesdeesd', '0000000000', (0, 0, 0), 0),
+)
+
+
+_ARGCLS_LETTERS: ta.Mapping[str, int] = {
+    'w': KW,
+    'l': KL,
+    's': KS,
+    'd': KD,
+    'x': KX,
+    'e': KE,
+    'm': KM,
+}
+
+
+def _build_optab() -> list[Op]:
+    # optab[O.xxx] mirrors C's zero-initialized row (argcls all Kw, empty name).
+    tab = [Op(name='', argcls=((KW, KW, KW, KW), (KW, KW, KW, KW)))]
+    for i, (name, t, f, _, _) in enumerate(OPS):
+        member = O(i + 1)
+        pyname = name + '_' if name in ('and', 'or') else name
+        check(member.name == pyname, f'O enum out of sync with OPS at {name!r}')
+        a = tuple(_ARGCLS_LETTERS[c] for c in t)
+        fb = tuple(c == '1' for c in f)
+        tab.append(Op(
+            name=name,
+            argcls=(ta.cast('tuple[int, int, int, int]', a[:4]), ta.cast('tuple[int, int, int, int]', a[4:])),
+            canfold=fb[0],
+            hasid=fb[1],
+            idval=int(fb[2]),
+            commutes=fb[3],
+            assoc=fb[4],
+            idemp=fb[5],
+            cmpeqwl=fb[6],
+            cmplgtewl=fb[7],
+            eqval=int(fb[8]),
+            pinned=fb[9],
+        ))
+    return tab
+
+
+optab: ta.Sequence[Op] = _build_optab()
+
+
+##
+# Range predicates (qbe all.h INRANGE macros).
+
+
+def is_store(o: int) -> bool:
+    return O.storeb <= o <= O.stored
+
+
+def is_load(o: int) -> bool:
+    return O.loadsb <= o <= O.load
+
+
+def is_alloc(o: int) -> bool:
+    return O.alloc4 <= o <= O.alloc16
+
+
+def is_ext(o: int) -> bool:
+    return O.extsb <= o <= O.extuw
+
+
+def is_par(o: int) -> bool:
+    return O.par <= o <= O.pare
+
+
+def is_arg(o: int) -> bool:
+    return O.arg <= o <= O.argv
+
+
+def is_ret(j: int) -> bool:
+    return J.retw <= j <= J.ret0
+
+
+def is_parbh(o: int) -> bool:
+    return O.parsb <= o <= O.paruh
+
+
+def is_argbh(o: int) -> bool:
+    return O.argsb <= o <= O.arguh
+
+
+def is_retbh(j: int) -> bool:
+    return J.retsb <= j <= J.retuh
+
+
+def is_xsel(o: int) -> bool:
+    return OXSEL <= o <= OXSEL1

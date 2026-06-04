@@ -6,8 +6,9 @@ SHELL:=/bin/bash
 PYTHON:=.venv/bin/python
 
 SRCS:=\
-	pyssa \
 	paal \
+	pyqbe \
+	pyssa \
 
 
 all:
@@ -16,10 +17,18 @@ all:
 ##
 
 
+#.PHONY: clean
+#clean:
+#	-rm -rf build
+#	-rm *.so
+#	-find ${PKG} -name '*.so' -delete
+
+
+##
+
+
 .PHONY: venv
 venv:
-
-
 
 
 ##
