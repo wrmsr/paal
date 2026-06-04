@@ -146,7 +146,7 @@ def write_uop(
         if override:
             emitter = OptimizerEmitter(out, {})
             # No reference management of inputs needed.
-            for var in storage.inputs:  # type: ignore[possibly-undefined]
+            for var in storage.inputs:
                 var.in_local = False
             _, storage = emitter.emit_tokens(override, storage, None, False)
             out.start_line()

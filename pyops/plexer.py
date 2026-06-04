@@ -122,8 +122,7 @@ if __name__ == '__main__':
         src = 'if (x) { x.foo; // comment\n}'
     p = PLexer(src, filename)
     while not p.eof():
-        tok = p.next(raw=True)
-        check.state(bool(tok))
+        tok = check.not_none(p.next(raw=True))
         left = repr(tok)
         right = lx.to_text([tok]).rstrip()
         print(f'{left:40.40} {right}')

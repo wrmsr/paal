@@ -175,9 +175,7 @@ class Emitter:
         emit_to(self.out, tkn_iter, 'RPAREN')
         self.emit(') {\n')
         next(tkn_iter)  # Semi colon
-        check.state(inst is not None)
-        check.state(inst.family is not None)
-        family_name = inst.family.name
+        family_name = check.not_none(check.not_none(inst).family).name
         self.emit(f'UPDATE_MISS_STATS({family_name});\n')
         self.emit(f'assert(_PyOpcode_Deopt[opcode] == ({family_name}));\n')
         self.emit(f'JUMP_TO_PREDICTED({family_name});\n')
@@ -482,7 +480,7 @@ class Emitter:
         method = getattr(self, method_name, None)
         if method is None:
             raise NotImplementedError
-        return method(stmt, uop, storage, inst)  # type: ignore[no-any-return]
+        return method(stmt, uop, storage, inst)
 
     def emit_SimpleStmt(
         self,
@@ -566,7 +564,7 @@ class Emitter:
                     self.out.emit(tkn)
                 if not r:
                     reachable = False
-            else_storage.merge(storage, self.out)  # type: ignore[possibly-undefined]
+            else_storage.merge(storage, self.out)
             storage = else_storage
         self.out.emit(stmt.endif)
         return reachable, None, storage
