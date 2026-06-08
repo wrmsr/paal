@@ -296,7 +296,7 @@ def test_hot_code_reaches_jit_thread() -> None:
 
 def test_jit_thread_compiles_add() -> None:
     info = paal.get_build_info()
-    if info['machine'] != 'arm64':
+    if info['machine'] not in ('arm64', 'amd64'):
         return
 
     def f(a, b):
@@ -333,7 +333,7 @@ def test_jit_thread_compiles_add() -> None:
 
 def test_jit_thread_compiled_add_exception() -> None:
     info = paal.get_build_info()
-    if info['machine'] != 'arm64':
+    if info['machine'] not in ('arm64', 'amd64'):
         return
 
     class Bad:
@@ -374,7 +374,7 @@ def test_jit_thread_compiled_add_exception() -> None:
 
 def test_jit_thread_compiles_const_return() -> None:
     info = paal.get_build_info()
-    if info['machine'] != 'arm64':
+    if info['machine'] not in ('arm64', 'amd64'):
         return
 
     def g():
