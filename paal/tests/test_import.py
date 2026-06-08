@@ -4,8 +4,7 @@ import types
 
 import paal
 import paal._rt
-
-from ..arch.arm64asm import Arm64Assembler
+from pyasm.arm64.assembler import Arm64Assembler
 
 
 ##
@@ -97,7 +96,7 @@ def test_code_memory_return_42() -> None:
     asm = Arm64Assembler()
     asm.mov_imm(asm.X0, 42)
     asm.ret()
-    code = asm.finish()
+    code = asm.finish().data
     mem = paal._rt.CodeMemory(len(code))
 
     assert mem.size == len(code)
@@ -130,12 +129,12 @@ def test_code_memory_calls_return_42_helper() -> None:
         assert addr != 0
 
     asm = Arm64Assembler()
-    asm.stp_pre(asm.X29, asm.X30, 31, -16)
+    asm.stp(asm.X29, asm.X30, asm.pre(asm.SP, -16))
     asm.mov_imm(asm.X16, helpers['return_42'])
     asm.blr(asm.X16)
-    asm.ldp_post(asm.X29, asm.X30, 31, 16)
+    asm.ldp(asm.X29, asm.X30, asm.post(asm.SP, 16))
     asm.ret()
-    code = asm.finish()
+    code = asm.finish().data
     mem = paal._rt.CodeMemory(len(code))
 
     mem.write(0, code)
@@ -150,12 +149,13 @@ def test_code_memory_cbz_branch() -> None:
         return
 
     asm = Arm64Assembler()
+    done = asm.label('done')
     asm.mov_imm(asm.X0, 0)
-    asm.cbz(asm.X0, 'done')
+    asm.cbz(asm.X0, done)
     asm.mov_imm(asm.X0, 13)
-    asm.label('done')
+    asm.bind(done)
     asm.ret()
-    code = asm.finish()
+    code = asm.finish().data
     mem = paal._rt.CodeMemory(len(code))
 
     mem.write(0, code)
@@ -177,13 +177,13 @@ def test_attach_code_constant_return() -> None:
     helpers = paal._rt.get_helper_addrs()
 
     asm = Arm64Assembler()
-    asm.stp_pre(asm.X29, asm.X30, 31, -16)
+    asm.stp(asm.X29, asm.X30, asm.pre(asm.SP, -16))
     asm.mov_imm(asm.X2, 0)
     asm.mov_imm(asm.X16, helpers['load_const_newref'])
     asm.blr(asm.X16)
-    asm.ldp_post(asm.X29, asm.X30, 31, 16)
+    asm.ldp(asm.X29, asm.X30, asm.post(asm.SP, 16))
     asm.ret()
-    code = asm.finish()
+    code = asm.finish().data
     mem = paal._rt.CodeMemory(len(code))
 
     mem.write(0, code)
@@ -212,18 +212,18 @@ def test_attach_code_receives_code_state() -> None:
     helpers = paal._rt.get_helper_addrs()
 
     asm = Arm64Assembler()
-    asm.stp_pre(asm.X29, asm.X30, 31, -16)
-    asm.mov_reg(asm.X9, asm.X0)
-    asm.mov_reg(asm.X10, asm.X1)
-    asm.mov_reg(asm.X11, asm.X2)
-    asm.mov_reg(asm.X0, asm.X9)
-    asm.mov_reg(asm.X1, asm.X10)
-    asm.mov_reg(asm.X2, asm.X11)
+    asm.stp(asm.X29, asm.X30, asm.pre(asm.SP, -16))
+    asm.mov(asm.X9, asm.X0)
+    asm.mov(asm.X10, asm.X1)
+    asm.mov(asm.X11, asm.X2)
+    asm.mov(asm.X0, asm.X9)
+    asm.mov(asm.X1, asm.X10)
+    asm.mov(asm.X2, asm.X11)
     asm.mov_imm(asm.X16, helpers['code_state_matches_frame'])
     asm.blr(asm.X16)
-    asm.ldp_post(asm.X29, asm.X30, 31, 16)
+    asm.ldp(asm.X29, asm.X30, asm.post(asm.SP, 16))
     asm.ret()
-    code = asm.finish()
+    code = asm.finish().data
     mem = paal._rt.CodeMemory(len(code))
 
     mem.write(0, code)

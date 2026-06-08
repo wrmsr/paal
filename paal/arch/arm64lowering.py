@@ -1,3 +1,5 @@
+from pyasm.arm64.assembler import Arm64Assembler
+
 from .. import _rt
 from ..bytecode import AddPlan
 from ..bytecode import CompilePlan
@@ -6,7 +8,6 @@ from ..codeinfo import CodeInfo
 from ..lowering import CodeLowerer
 from ..lowering import CompiledCode
 from ..targets import Target
-from .arm64asm import Arm64Assembler
 
 
 ##
@@ -27,12 +28,12 @@ class Arm64CodeLowerer(CodeLowerer):
         helpers = _rt.get_helper_addrs()
 
         asm = Arm64Assembler()
-        asm.stp_pre(asm.X29, asm.X30, 31, -16)
+        asm.stp(asm.X29, asm.X30, asm.pre(asm.SP, -16))
         asm.mov_imm(asm.X2, plan.const_index)
         _emit_call(asm, helpers['load_const_newref'])
-        asm.ldp_post(asm.X29, asm.X30, 31, 16)
+        asm.ldp(asm.X29, asm.X30, asm.post(asm.SP, 16))
         asm.ret()
-        code = asm.finish()
+        code = asm.finish().data
 
         mem = _rt.CodeMemory(len(code))
         mem.write(0, code)
@@ -49,58 +50,62 @@ class Arm64CodeLowerer(CodeLowerer):
         helpers = _rt.get_helper_addrs()
 
         asm = Arm64Assembler()
-        asm.stp_pre(asm.X29, asm.X30, 31, -16)
-        asm.stp_pre(asm.X19, asm.X20, 31, -16)
-        asm.stp_pre(asm.X21, asm.X22, 31, -16)
-        asm.stp_pre(asm.X23, asm.X24, 31, -16)
+        return_null = asm.label('return_null')
+        load_rhs_failed = asm.label('load_rhs_failed')
+        epilogue = asm.label('epilogue')
 
-        asm.mov_reg(asm.X19, asm.X0)
-        asm.mov_reg(asm.X20, asm.X1)
+        asm.stp(asm.X29, asm.X30, asm.pre(asm.SP, -16))
+        asm.stp(asm.X19, asm.X20, asm.pre(asm.SP, -16))
+        asm.stp(asm.X21, asm.X22, asm.pre(asm.SP, -16))
+        asm.stp(asm.X23, asm.X24, asm.pre(asm.SP, -16))
 
-        asm.mov_reg(asm.X0, asm.X19)
-        asm.mov_reg(asm.X1, asm.X20)
+        asm.mov(asm.X19, asm.X0)
+        asm.mov(asm.X20, asm.X1)
+
+        asm.mov(asm.X0, asm.X19)
+        asm.mov(asm.X1, asm.X20)
         asm.mov_imm(asm.X2, plan.lhs_index)
         _emit_call(asm, helpers['load_fast_newref'])
-        asm.cbz(asm.X0, 'return_null')
-        asm.mov_reg(asm.X21, asm.X0)
+        asm.cbz(asm.X0, return_null)
+        asm.mov(asm.X21, asm.X0)
 
-        asm.mov_reg(asm.X0, asm.X19)
-        asm.mov_reg(asm.X1, asm.X20)
+        asm.mov(asm.X0, asm.X19)
+        asm.mov(asm.X1, asm.X20)
         asm.mov_imm(asm.X2, plan.rhs_index)
         _emit_call(asm, helpers['load_fast_newref'])
-        asm.cbz(asm.X0, 'load_rhs_failed')
-        asm.mov_reg(asm.X22, asm.X0)
+        asm.cbz(asm.X0, load_rhs_failed)
+        asm.mov(asm.X22, asm.X0)
 
-        asm.mov_reg(asm.X0, asm.X19)
-        asm.mov_reg(asm.X1, asm.X21)
-        asm.mov_reg(asm.X2, asm.X22)
+        asm.mov(asm.X0, asm.X19)
+        asm.mov(asm.X1, asm.X21)
+        asm.mov(asm.X2, asm.X22)
         _emit_call(asm, helpers['binary_add'])
-        asm.mov_reg(asm.X23, asm.X0)
+        asm.mov(asm.X23, asm.X0)
 
-        asm.mov_reg(asm.X0, asm.X21)
+        asm.mov(asm.X0, asm.X21)
         _emit_call(asm, helpers['decref'])
-        asm.mov_reg(asm.X0, asm.X22)
+        asm.mov(asm.X0, asm.X22)
         _emit_call(asm, helpers['decref'])
 
-        asm.mov_reg(asm.X0, asm.X23)
-        asm.b('epilogue')
+        asm.mov(asm.X0, asm.X23)
+        asm.b(epilogue)
 
-        asm.label('load_rhs_failed')
-        asm.mov_reg(asm.X0, asm.X21)
+        asm.bind(load_rhs_failed)
+        asm.mov(asm.X0, asm.X21)
         _emit_call(asm, helpers['decref'])
         asm.mov_imm(asm.X0, 0)
-        asm.b('epilogue')
+        asm.b(epilogue)
 
-        asm.label('return_null')
+        asm.bind(return_null)
         asm.mov_imm(asm.X0, 0)
 
-        asm.label('epilogue')
-        asm.ldp_post(asm.X23, asm.X24, 31, 16)
-        asm.ldp_post(asm.X21, asm.X22, 31, 16)
-        asm.ldp_post(asm.X19, asm.X20, 31, 16)
-        asm.ldp_post(asm.X29, asm.X30, 31, 16)
+        asm.bind(epilogue)
+        asm.ldp(asm.X23, asm.X24, asm.post(asm.SP, 16))
+        asm.ldp(asm.X21, asm.X22, asm.post(asm.SP, 16))
+        asm.ldp(asm.X19, asm.X20, asm.post(asm.SP, 16))
+        asm.ldp(asm.X29, asm.X30, asm.post(asm.SP, 16))
         asm.ret()
-        code = asm.finish()
+        code = asm.finish().data
 
         mem = _rt.CodeMemory(len(code))
         mem.write(0, code)
