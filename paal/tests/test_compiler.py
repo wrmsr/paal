@@ -1,6 +1,6 @@
 from ..baseline.tier import BaselineCompiler
+from ..compiler import CompiledCode
 from ..compiler import CompileFailure
-from ..lowering import CompiledCode
 
 
 ##

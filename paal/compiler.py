@@ -1,19 +1,22 @@
+"""
+Compile-result types shared by the runtime and the baseline tier. The compiler itself lives in paal.baseline.tier;
+this module is just the small vocabulary of what a compile produces (CompiledCode) or why it didn't (CompileFailure).
+"""
 import dataclasses as dc
+import dis
 import types
 import typing as ta
 
 from . import _rt
-from .bytecode import BytecodePlanner
-from .bytecode import PlanFailure
-from .bytecode import StrictBytecodePlanner
-from .bytecode import instructions
-from .codeinfo import CodeInfo
-from .lowering import CodeLowerer
-from .lowering import CompiledCode
-from .lowering import make_native_lowerer
 
 
 ##
+
+
+@dc.dataclass(frozen=True)
+class CompiledCode:
+    mem: _rt.CodeMemory
+    metadata: ta.Mapping[str, ta.Any]
 
 
 @dc.dataclass(frozen=True)
@@ -37,42 +40,6 @@ def format_instructions(code: types.CodeType) -> tuple[str, ...]:
             )
             if part
         )
-        for instr in instructions(code)
+        for instr in dis.get_instructions(code)
+        if instr.opname != 'RESUME'
     )
-
-
-##
-
-
-class CodeCompiler:
-    def __init__(
-            self,
-            *,
-            planner: BytecodePlanner | None = None,
-            lowerer: CodeLowerer | None = None,
-    ) -> None:
-        super().__init__()
-
-        self._planner = planner if planner is not None else StrictBytecodePlanner()
-        self._lowerer = lowerer if lowerer is not None else make_native_lowerer()
-
-    def compile(self, code: types.CodeType) -> CompileResult:
-        ci = CodeInfo.from_raw(_rt.get_code_info(code))
-
-        plan = self._planner.plan(ci)
-        if isinstance(plan, PlanFailure):
-            return CompileFailure(
-                reason=plan.reason,
-                detail=plan.detail,
-                instructions=format_instructions(code),
-            )
-
-        compiled = self._lowerer.lower(ci, plan)
-        if compiled is None:
-            return CompileFailure(
-                reason='unsupported_target',
-                detail='no lowerer is available for this native target',
-                instructions=format_instructions(code),
-            )
-
-        return compiled

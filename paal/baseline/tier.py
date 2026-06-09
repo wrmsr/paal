@@ -8,10 +8,10 @@ import types
 
 from .. import _rt
 from ..codeinfo import CodeInfo
+from ..compiler import CompiledCode
 from ..compiler import CompileFailure
 from ..compiler import CompileResult
 from ..compiler import format_instructions
-from ..lowering import CompiledCode
 from ..mir.backend import assemble
 from ..targets import Target
 from ..targets import get_native_target
