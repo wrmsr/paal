@@ -1,0 +1,68 @@
+"""
+"Almost e2e" tests: given a Python function, run the WHOLE baseline codegen (decode -> recipe lowering -> MIR -> native
+machine code) without installing or swapping anything in. These are written to be debuggable - they pass
+refuse_instrumented=False so the pipeline runs even under a debugger's trace function. Set a breakpoint anywhere from
+codegen() down through frontend.decode / lowering.lower / mir.backend.assemble and step the entire compiler.
+"""
+import pytest
+
+from ... import _rt
+from ..codegen import Codegen
+from ..codegen import codegen
+from ..frontend import UnsupportedError
+
+
+##
+
+
+def _native() -> bool:
+    return _rt.get_build_info()['machine'] in ('arm64', 'amd64')
+
+
+def _names(cg: Codegen) -> list[str]:
+    return [instr.opinfo.name for instr in cg.decoded.instrs]
+
+
+def test_codegen_add_reaches_native_bytes() -> None:
+    def f(a, b):
+        return a + b
+
+    cg = codegen(f.__code__, refuse_instrumented=False)
+
+    assert _names(cg)[-1] == 'RETURN_VALUE'
+    assert 'BINARY_OP' in _names(cg)
+    assert len(cg.mir.blocks) >= 2          # start + error exit, at least
+    if _native():
+        assert len(cg.code) > 0             # the full pipeline emitted native instructions
+
+
+def test_codegen_const_return() -> None:
+    def g():
+        return 'native'
+
+    cg = codegen(g.__code__, refuse_instrumented=False)
+
+    assert _names(cg) == ['LOAD_CONST', 'RETURN_VALUE']
+    if _native():
+        assert len(cg.code) > 0
+
+
+def test_codegen_small_int_mix() -> None:
+    def f(a):
+        return a + 5
+
+    cg = codegen(f.__code__, refuse_instrumented=False)
+
+    assert 'LOAD_SMALL_INT' in _names(cg)
+    assert 'BINARY_OP' in _names(cg)
+    if _native():
+        assert len(cg.code) > 0
+
+
+def test_codegen_refuses_unsupported_op() -> None:
+    def f(x):
+        return -x
+
+    with pytest.raises(UnsupportedError) as ei:
+        codegen(f.__code__, refuse_instrumented=False)
+    assert ei.value.reason == 'unsupported_op'

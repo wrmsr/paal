@@ -21,106 +21,205 @@ from .opinfo import OpInfo
 
 
 OP_INFOS = [
+
     OpInfo(
         name='LOAD_FAST',
         inputs=(),
-        outputs=('value',),
+        outputs=(
+            'value',
+        ),
         has_oparg=True,
         pure=True,
         may_error=False,
         terminator=False,
         semantic_uop='_LOAD_FAST',
         recipe=(
-            LoadLocal(index=Oparg(), out='local'),
-            Dup(ref='local', out='value'),
+            LoadLocal(
+                index=Oparg(),
+                out='local',
+            ),
+            Dup(
+                ref='local',
+                out='value',
+            ),
         ),
     ),
+
     OpInfo(
         name='LOAD_FAST_BORROW',
         inputs=(),
-        outputs=('value',),
+        outputs=(
+            'value',
+        ),
         has_oparg=True,
         pure=True,
         may_error=False,
         terminator=False,
         semantic_uop='_LOAD_FAST_BORROW',
         recipe=(
-            LoadLocal(index=Oparg(), out='local'),
-            Borrow(ref='local', out='value'),
+            LoadLocal(
+                index=Oparg(),
+                out='local',
+            ),
+            Borrow(
+                ref='local',
+                out='value',
+            ),
         ),
     ),
+
     OpInfo(
         name='LOAD_FAST_BORROW_LOAD_FAST_BORROW',
         inputs=(),
-        outputs=('value1', 'value2'),
+        outputs=(
+            'value1',
+            'value2',
+        ),
         has_oparg=True,
         pure=False,
         may_error=False,
         terminator=False,
         semantic_uop='_LOAD_FAST_BORROW_LOAD_FAST_BORROW',
         recipe=(
-            LoadLocal(index=OpargHi(), out='local1'),
-            Borrow(ref='local1', out='value1'),
-            LoadLocal(index=OpargLo(), out='local2'),
-            Borrow(ref='local2', out='value2'),
+            LoadLocal(
+                index=OpargHi(),
+                out='local1',
+            ),
+            Borrow(
+                ref='local1',
+                out='value1',
+            ),
+            LoadLocal(
+                index=OpargLo(),
+                out='local2',
+            ),
+            Borrow(
+                ref='local2',
+                out='value2',
+            ),
         ),
     ),
+
     OpInfo(
         name='LOAD_CONST',
         inputs=(),
-        outputs=('value',),
+        outputs=(
+            'value',
+        ),
         has_oparg=True,
         pure=False,
         may_error=False,
         terminator=False,
         semantic_uop='_LOAD_CONST',
         recipe=(
-            LeafCall(sym='paal_frame_const', args=(Frame(), Oparg()), out='obj', may_error=False),
-            New(obj='obj', out='value'),
+            LeafCall(
+                sym='paal_frame_const',
+                args=(
+                    Frame(),
+                    Oparg(),
+                ),
+                out='obj',
+                may_error=False,
+            ),
+            New(
+                obj='obj',
+                out='value',
+            ),
         ),
     ),
+
     OpInfo(
         name='LOAD_SMALL_INT',
         inputs=(),
-        outputs=('value',),
+        outputs=(
+            'value',
+        ),
         has_oparg=True,
         pure=False,
         may_error=False,
         terminator=False,
         semantic_uop='_LOAD_SMALL_INT',
         recipe=(
-            LeafCall(sym='paal_small_int', args=(Oparg(),), out='value', may_error=False),
+            LeafCall(
+                sym='paal_small_int',
+                args=(
+                    Oparg(),
+                ),
+                out='value',
+                may_error=False,
+            ),
         ),
     ),
+
     OpInfo(
         name='BINARY_OP',
-        inputs=('lhs', 'rhs'),
-        outputs=('res',),
+        inputs=(
+            'lhs',
+            'rhs',
+        ),
+        outputs=(
+            'res',
+        ),
         has_oparg=True,
         pure=False,
         may_error=True,
         terminator=False,
         semantic_uop='_BINARY_OP',
         recipe=(
-            AsObjectBorrow(ref='lhs', out='lhs_o'),
-            AsObjectBorrow(ref='rhs', out='rhs_o'),
-            LeafCallTable(table='_PyEval_BinaryOps', index=Oparg(), args=(Ref(name='lhs_o'), Ref(name='rhs_o')), out='res_o', may_error=True),
-            Steal(obj='res_o', out='res'),
-            Close(ref='lhs'),
-            Close(ref='rhs'),
+            AsObjectBorrow(
+                ref='lhs',
+                out='lhs_o',
+            ),
+            AsObjectBorrow(
+                ref='rhs',
+                out='rhs_o',
+            ),
+            LeafCallTable(
+                table='_PyEval_BinaryOps',
+                index=Oparg(),
+                args=(
+                    Ref(
+                        name='lhs_o',
+                    ),
+                    Ref(
+                        name='rhs_o',
+                    ),
+                ),
+                out='res_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='res_o',
+                out='res',
+            ),
+            Close(
+                ref='lhs',
+            ),
+            Close(
+                ref='rhs',
+            ),
         ),
     ),
+
     OpInfo(
         name='RETURN_VALUE',
-        inputs=('retval',),
-        outputs=('res',),
+        inputs=(
+            'retval',
+        ),
+        outputs=(
+            'res',
+        ),
         has_oparg=False,
         pure=False,
         may_error=False,
         terminator=True,
         semantic_uop='_RETURN_VALUE',
         recipe=(
-            AsObjectSteal(ref='retval', out='res'),
+            AsObjectSteal(
+                ref='retval',
+                out='res',
+            ),
         ),
     ),
+
 ]

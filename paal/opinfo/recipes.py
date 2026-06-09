@@ -41,66 +41,138 @@ class Recipe:
     terminator: bool = False        # lowered as a control terminator (RETURN_VALUE), not pushed
 
 
-# Insertion order is preserved into the generated table (author-controlled, deterministic).
+# Insertion order is preserved into the generated table (author-controlled, deterministic). Formatted to match the
+# generated _op_infos.py: every field/element on its own line; empty () and no-arg nodes stay inline.
 RECIPES: dict[str, Recipe] = {
+
     'LOAD_FAST': Recipe(
         semantic_uop='_LOAD_FAST',
         body=(
-            LoadLocal(index=Oparg(), out='local'),
-            Dup(ref='local', out='value'),
+            LoadLocal(
+                index=Oparg(),
+                out='local',
+            ),
+            Dup(
+                ref='local',
+                out='value',
+            ),
         ),
     ),
+
     'LOAD_FAST_BORROW': Recipe(
         semantic_uop='_LOAD_FAST_BORROW',
         body=(
-            LoadLocal(index=Oparg(), out='local'),
-            Borrow(ref='local', out='value'),
+            LoadLocal(
+                index=Oparg(),
+                out='local',
+            ),
+            Borrow(
+                ref='local',
+                out='value',
+            ),
         ),
     ),
+
     'LOAD_FAST_BORROW_LOAD_FAST_BORROW': Recipe(
         semantic_uop='_LOAD_FAST_BORROW_LOAD_FAST_BORROW',
         body=(
-            LoadLocal(index=OpargHi(), out='local1'),
-            Borrow(ref='local1', out='value1'),
-            LoadLocal(index=OpargLo(), out='local2'),
-            Borrow(ref='local2', out='value2'),
+            LoadLocal(
+                index=OpargHi(),
+                out='local1',
+            ),
+            Borrow(
+                ref='local1',
+                out='value1',
+            ),
+            LoadLocal(
+                index=OpargLo(),
+                out='local2',
+            ),
+            Borrow(
+                ref='local2',
+                out='value2',
+            ),
         ),
     ),
+
     'LOAD_CONST': Recipe(
         semantic_uop='_LOAD_CONST',
         body=(
-            LeafCall(sym='paal_frame_const', args=(Frame(), Oparg()), out='obj'),
-            New(obj='obj', out='value'),
+            LeafCall(
+                sym='paal_frame_const',
+                args=(
+                    Frame(),
+                    Oparg(),
+                ),
+                out='obj',
+            ),
+            New(
+                obj='obj',
+                out='value',
+            ),
         ),
     ),
+
     'LOAD_SMALL_INT': Recipe(
         semantic_uop='_LOAD_SMALL_INT',
         body=(
-            LeafCall(sym='paal_small_int', args=(Oparg(),), out='value'),
+            LeafCall(
+                sym='paal_small_int',
+                args=(
+                    Oparg(),
+                ),
+                out='value',
+            ),
         ),
     ),
+
     'BINARY_OP': Recipe(
         semantic_uop='_BINARY_OP',
         body=(
-            AsObjectBorrow(ref='lhs', out='lhs_o'),
-            AsObjectBorrow(ref='rhs', out='rhs_o'),
+            AsObjectBorrow(
+                ref='lhs',
+                out='lhs_o',
+            ),
+            AsObjectBorrow(
+                ref='rhs',
+                out='rhs_o',
+            ),
             LeafCallTable(
                 table='_PyEval_BinaryOps',
                 index=Oparg(),
-                args=(Ref(name='lhs_o'), Ref(name='rhs_o')),
+                args=(
+                    Ref(
+                        name='lhs_o',
+                    ),
+                    Ref(
+                        name='rhs_o',
+                    ),
+                ),
                 out='res_o',
                 may_error=True,
             ),
-            Steal(obj='res_o', out='res'),
-            Close(ref='lhs'),
-            Close(ref='rhs'),
+            Steal(
+                obj='res_o',
+                out='res',
+            ),
+            Close(
+                ref='lhs',
+            ),
+            Close(
+                ref='rhs',
+            ),
         ),
     ),
+
     'RETURN_VALUE': Recipe(
         semantic_uop='_RETURN_VALUE',
         terminator=True,
         body=(
-            AsObjectSteal(ref='retval', out='res'),
+            AsObjectSteal(
+                ref='retval',
+                out='res',
+            ),
         ),
     ),
+
 }

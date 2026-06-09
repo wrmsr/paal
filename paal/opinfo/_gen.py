@@ -128,27 +128,31 @@ def _classes_used(opinfos: list[OpInfo]) -> set[str]:
     return names
 
 
-def _render_opinfo(oi: OpInfo) -> list[str]:
-    lines = [
-        '    OpInfo(',
-        f'        name={oi.name!r},',
-        f'        inputs={oi.inputs!r},',
-        f'        outputs={oi.outputs!r},',
-        f'        has_oparg={oi.has_oparg!r},',
-        f'        pure={oi.pure!r},',
-        f'        may_error={oi.may_error!r},',
-        f'        terminator={oi.terminator!r},',
-        f'        semantic_uop={oi.semantic_uop!r},',
-        '        recipe=(',
-    ]
-    lines.extend(f'            {node!r},' for node in oi.recipe)
-    lines.extend(['        ),', '    ),'])
-    return lines
+_INDENT = '    '
+
+
+def _pp(obj: object, level: int) -> str:
+    """Pretty-print a node tree to source: each field/element on its own line; () and no-arg calls stay inline."""
+
+    if dc.is_dataclass(obj) and not isinstance(obj, type):
+        fields = dc.fields(obj)
+        if not fields:
+            return f'{type(obj).__name__}()'
+        pad = _INDENT * (level + 1)
+        inner = ''.join(f'{pad}{f.name}={_pp(getattr(obj, f.name), level + 1)},\n' for f in fields)
+        return f'{type(obj).__name__}(\n{inner}{_INDENT * level})'
+    if isinstance(obj, tuple):
+        if not obj:
+            return '()'
+        pad = _INDENT * (level + 1)
+        inner = ''.join(f'{pad}{_pp(x, level + 1)},\n' for x in obj)
+        return f'(\n{inner}{_INDENT * level})'
+    return repr(obj)
 
 
 def render_module(opinfos: list[OpInfo]) -> str:
     intr_names = sorted(n for n in _classes_used(opinfos) if n != 'OpInfo')
-    lines = [
+    parts = [
         '# @omlish-generated',
         '# ruff: noqa',
         '# flake8: noqa',
@@ -158,11 +162,13 @@ def render_module(opinfos: list[OpInfo]) -> str:
         '',
         '',
         'OP_INFOS = [',
+        '',
     ]
     for oi in opinfos:
-        lines.extend(_render_opinfo(oi))
-    lines.append(']')
-    return '\n'.join(lines) + '\n'
+        parts.append(f'{_INDENT}{_pp(oi, 1)},')
+        parts.append('')
+    parts.append(']')
+    return '\n'.join(parts) + '\n'
 
 
 def generated_path() -> str:

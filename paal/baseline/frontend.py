@@ -64,8 +64,10 @@ def _is_instrumented(code: types.CodeType) -> bool:
     return False
 
 
-def decode(code: types.CodeType) -> DecodedCode:
-    if _is_instrumented(code):
+def decode(code: types.CodeType, *, refuse_instrumented: bool = True) -> DecodedCode:
+    # refuse_instrumented=False lets the codegen run under a debugger's trace function (for stepping through the
+    # compiler); the production path keeps it True and fails closed.
+    if refuse_instrumented and _is_instrumented(code):
         raise UnsupportedError('instrumented', 'tracing/profiling/monitoring is active; refusing (fail closed)')
     if code.co_exceptiontable:
         raise UnsupportedError('exception_table', 'code has an exception table; v1 does not model exceptions')
