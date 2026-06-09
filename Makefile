@@ -48,6 +48,10 @@ dep-refresh: venv
 build: venv
 	${PYTHON} setup.py build_ext --inplace
 
+.PHONY: gen-opinfo
+gen-opinfo: venv
+	${PYTHON} -m paal.opinfo._gen
+
 
 ##
 

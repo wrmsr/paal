@@ -1,0 +1,113 @@
+"""
+A small ergonomic builder over the MIR nodes: fresh-temp allocation and current-block tracking so lowering code reads
+imperatively (``b.load(addr)``, ``b.call(fn, [...])``) while still producing the plain node hierarchy.
+"""
+from .nodes import Add
+from .nodes import Arg
+from .nodes import Block
+from .nodes import Call
+from .nodes import Const
+from .nodes import Copy
+from .nodes import Function
+from .nodes import Inst
+from .nodes import Jmp
+from .nodes import Jnz
+from .nodes import Load
+from .nodes import Mul
+from .nodes import Param
+from .nodes import Ret
+from .nodes import Store
+from .nodes import Sub
+from .nodes import Temp
+from .nodes import Ty
+from .nodes import Value
+
+
+##
+
+
+def as_value(x: Value | int) -> Value:
+    return Const(x) if isinstance(x, int) else x
+
+
+class FunctionBuilder:
+    def __init__(self, name: str, *, ret: Ty | None, params: list[tuple[Ty, str]]) -> None:
+        super().__init__()
+
+        self._fn = Function(name, ret, [Param(ty, Temp(n)) for ty, n in params])
+        self._params = {n: Temp(n) for _, n in params}
+        self._n = 0
+        self._cur: Block | None = None
+
+    @property
+    def fn(self) -> Function:
+        return self._fn
+
+    def param(self, name: str) -> Temp:
+        return self._params[name]
+
+    def tmp(self) -> Temp:
+        self._n += 1
+        return Temp(f't{self._n}')
+
+    def block(self, label: str) -> Block:
+        b = Block(label)
+        self._fn.blocks.append(b)
+        self._cur = b
+        return b
+
+    def _emit(self, inst: Inst) -> None:
+        if self._cur is None:
+            raise RuntimeError('no current block')
+        self._cur.insts.append(inst)
+
+    # value-producing instructions return their result temp
+
+    def copy(self, src: Value | int, *, ty: Ty = Ty.L) -> Temp:
+        d = self.tmp()
+        self._emit(Copy(d, ty, as_value(src)))
+        return d
+
+    def add(self, lhs: Value | int, rhs: Value | int, *, ty: Ty = Ty.L) -> Temp:
+        d = self.tmp()
+        self._emit(Add(d, ty, as_value(lhs), as_value(rhs)))
+        return d
+
+    def sub(self, lhs: Value | int, rhs: Value | int, *, ty: Ty = Ty.L) -> Temp:
+        d = self.tmp()
+        self._emit(Sub(d, ty, as_value(lhs), as_value(rhs)))
+        return d
+
+    def mul(self, lhs: Value | int, rhs: Value | int, *, ty: Ty = Ty.L) -> Temp:
+        d = self.tmp()
+        self._emit(Mul(d, ty, as_value(lhs), as_value(rhs)))
+        return d
+
+    def load(self, addr: Value | int, *, ty: Ty = Ty.L) -> Temp:
+        d = self.tmp()
+        self._emit(Load(d, ty, as_value(addr)))
+        return d
+
+    def store(self, val: Value | int, addr: Value | int, *, ty: Ty = Ty.L) -> None:
+        self._emit(Store(ty, as_value(val), as_value(addr)))
+
+    def call(self, fn: Value | int, args: list[tuple[Ty, Value | int]], *, ty: Ty | None = Ty.L) -> Temp | None:
+        d = self.tmp() if ty is not None else None
+        self._emit(Call(d, ty, as_value(fn), tuple(Arg(t, as_value(v)) for t, v in args)))
+        return d
+
+    # terminators
+
+    def ret(self, val: Value | int | None = None) -> None:
+        self._term(Ret(as_value(val) if val is not None else None))
+
+    def jmp(self, target: str) -> None:
+        self._term(Jmp(target))
+
+    def jnz(self, cond: Value | int, if_true: str, if_false: str) -> None:
+        self._term(Jnz(as_value(cond), if_true, if_false))
+
+    def _term(self, term: Ret | Jmp | Jnz) -> None:
+        if self._cur is None:
+            raise RuntimeError('no current block')
+        self._cur.term = term

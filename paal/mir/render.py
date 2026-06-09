@@ -1,0 +1,78 @@
+"""
+Render a MIR Function to QBE IL text. This is the temporary bridge to the existing pyqbe stack (which parses text);
+per the plan it will be replaced by building pyqbe IR / pyasm directly, with no text in the middle.
+"""
+from .._utils import check
+from .nodes import Bin
+from .nodes import Block
+from .nodes import Call
+from .nodes import Const
+from .nodes import Copy
+from .nodes import Function
+from .nodes import Inst
+from .nodes import Jmp
+from .nodes import Jnz
+from .nodes import Load
+from .nodes import Ret
+from .nodes import Store
+from .nodes import Temp
+from .nodes import Term
+from .nodes import Value
+
+
+##
+
+
+def render_value(v: Value) -> str:
+    if isinstance(v, Temp):
+        return f'%{v.name}'
+    if isinstance(v, Const):
+        return str(v.value)
+    raise TypeError(v)
+
+
+def render_inst(inst: Inst) -> str:
+    if isinstance(inst, Copy):
+        return f'%{inst.dst.name} ={inst.ty.value} copy {render_value(inst.src)}'
+    if isinstance(inst, Bin):
+        return f'%{inst.dst.name} ={inst.ty.value} {inst.op} {render_value(inst.lhs)}, {render_value(inst.rhs)}'
+    if isinstance(inst, Load):
+        return f'%{inst.dst.name} ={inst.ty.value} load{inst.ty.value} {render_value(inst.addr)}'
+    if isinstance(inst, Store):
+        return f'store{inst.ty.value} {render_value(inst.val)}, {render_value(inst.addr)}'
+    if isinstance(inst, Call):
+        args = ', '.join(f'{a.ty.value} {render_value(a.val)}' for a in inst.args)
+        callexpr = f'call {render_value(inst.fn)}({args})'
+        if inst.dst is None:
+            return callexpr
+        ty = check.not_none(inst.ty)
+        return f'%{inst.dst.name} ={ty.value} {callexpr}'
+    raise TypeError(inst)
+
+
+def render_term(term: Term) -> str:
+    if isinstance(term, Jmp):
+        return f'jmp @{term.target}'
+    if isinstance(term, Jnz):
+        return f'jnz {render_value(term.cond)}, @{term.if_true}, @{term.if_false}'
+    if isinstance(term, Ret):
+        return 'ret' if term.value is None else f'ret {render_value(term.value)}'
+    raise TypeError(term)
+
+
+def render_block(block: Block) -> list[str]:
+    term = check.not_none(block.term, lambda: f'block @{block.label} has no terminator')
+    lines = [f'@{block.label}']
+    lines.extend('\t' + render_inst(i) for i in block.insts)
+    lines.append('\t' + render_term(term))
+    return lines
+
+
+def render_function(fn: Function) -> str:
+    params = ', '.join(f'{p.ty.value} %{p.temp.name}' for p in fn.params)
+    sig = f'{fn.ret.value} ' if fn.ret is not None else ''
+    lines = [f'function {sig}${fn.name}({params}) {{']
+    for block in fn.blocks:
+        lines.extend(render_block(block))
+    lines.append('}')
+    return '\n'.join(lines) + '\n'

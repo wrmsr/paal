@@ -1,0 +1,158 @@
+"""
+The opcode-semantics IR: the small, primitive vocabulary a recipe is built from. This is our single representation of
+"what a bytecode does", lifted out of CPython's C DSL (pyops/csrc/bytecodes.c) into data we own. It is higher than the
+MIR (QBE) and lower than the C DSL; the baseline lowers each intrinsic to MIR.
+
+The node TYPE is the discriminator (Java-style hierarchy), not a `kind` enum - so future passes can recognise, e.g., a
+`Borrow` and elide it. Every node is a frozen, data-only dataclass with str/int/bool/tuple/nested-node fields only (no
+enums), so the whole table round-trips through `repr()` to valid Python source and is JSON-friendly.
+
+v1 lowers the stackref primitives (`Borrow`/`Dup`/.../`IsNull`) and the localsplus access to `_rt` shim calls, and the
+leaves (`LeafCall`/`LeafCallTable`) to indirect calls through compile-time-constant addresses. Owning them as distinct
+IR nodes now is what lets us inline/elide them later with no structural change.
+"""
+import dataclasses as dc
+
+
+##
+# operands: what an intrinsic reads. A recipe-local value (Ref), an ambient pointer (Frame/Tstate), or an oparg slice.
+
+
+class Operand:
+    """Base for an intrinsic input."""
+
+
+@dc.dataclass(frozen=True)
+class Ref(Operand):
+    """A recipe-local value produced by an earlier intrinsic or bound from a stack input."""
+
+    name: str
+
+
+@dc.dataclass(frozen=True)
+class Frame(Operand):
+    """The current `_PyInterpreterFrame *` (a function parameter)."""
+
+
+@dc.dataclass(frozen=True)
+class Tstate(Operand):
+    """The current `PyThreadState *` (a function parameter)."""
+
+
+class OpargExpr(Operand):
+    """Base for the compile-time-constant oparg, possibly sliced (e.g. the packed LOAD_FAST_..._LOAD_FAST_... pair)."""
+
+
+@dc.dataclass(frozen=True)
+class Oparg(OpargExpr):
+    """oparg"""
+
+
+@dc.dataclass(frozen=True)
+class OpargHi(OpargExpr):
+    """oparg >> 4"""
+
+
+@dc.dataclass(frozen=True)
+class OpargLo(OpargExpr):
+    """oparg & 15"""
+
+
+##
+# intrinsics: the recipe body elements. Each names its result(s) with `out` (recipe-local).
+
+
+class Intrinsic:
+    """Base for an opcode-semantics IR node."""
+
+
+@dc.dataclass(frozen=True)
+class LoadLocal(Intrinsic):
+    """out = GETLOCAL(index): the _PyStackRef in frame->localsplus[index]."""
+
+    index: OpargExpr
+    out: str
+
+
+@dc.dataclass(frozen=True)
+class Borrow(Intrinsic):
+    """out = PyStackRef_Borrow(ref): a borrowed (non-owning) _PyStackRef."""
+
+    ref: str
+    out: str
+
+
+@dc.dataclass(frozen=True)
+class Dup(Intrinsic):
+    """out = PyStackRef_DUP(ref): a new owning _PyStackRef."""
+
+    ref: str
+    out: str
+
+
+@dc.dataclass(frozen=True)
+class New(Intrinsic):
+    """out = PyStackRef_FromPyObjectNew(obj): wrap a borrowed PyObject* as a new owning _PyStackRef."""
+
+    obj: str
+    out: str
+
+
+@dc.dataclass(frozen=True)
+class Steal(Intrinsic):
+    """out = PyStackRef_FromPyObjectSteal(obj): wrap an owned PyObject* as a _PyStackRef, stealing the reference."""
+
+    obj: str
+    out: str
+
+
+@dc.dataclass(frozen=True)
+class Close(Intrinsic):
+    """PyStackRef_CLOSE(ref): release a _PyStackRef (DECREF_INPUTS lowers to these)."""
+
+    ref: str
+
+
+@dc.dataclass(frozen=True)
+class AsObjectBorrow(Intrinsic):
+    """out = PyStackRef_AsPyObjectBorrow(ref): the borrowed PyObject* inside a _PyStackRef."""
+
+    ref: str
+    out: str
+
+
+@dc.dataclass(frozen=True)
+class AsObjectSteal(Intrinsic):
+    """out = PyStackRef_AsPyObjectSteal(ref): take ownership of the PyObject* out of a _PyStackRef."""
+
+    ref: str
+    out: str
+
+
+@dc.dataclass(frozen=True)
+class IsNull(Intrinsic):
+    """out = PyStackRef_IsNull(ref): a 0/1 word (shimmed in v1)."""
+
+    ref: str
+    out: str
+
+
+@dc.dataclass(frozen=True)
+class LeafCall(Intrinsic):
+    """out = sym(args...): a call to a runtime leaf (C-API or shim). may_error: NULL result jumps to the error exit."""
+
+    sym: str
+    args: tuple[Operand, ...]
+    out: str | None
+    may_error: bool = False
+
+
+@dc.dataclass(frozen=True)
+class LeafCallTable(Intrinsic):
+    """out = table[index](args...): an indirect call through a function-pointer table indexed by an oparg slice."""
+
+    table: str
+    index: OpargExpr
+    args: tuple[Operand, ...]
+    out: str | None
+    may_error: bool = False
