@@ -1,5 +1,4 @@
-from paal import _rt
-
+from ... import _rt
 from ..backend import assemble
 from ..builder import FunctionBuilder
 from ..nodes import Ty

@@ -4,8 +4,11 @@ exercising a shape the test_import.py corpus doesn't: LOAD_SMALL_INT mixed with 
 """
 import time
 
-import paal
-from paal import _rt
+from ... import _rt
+from ... import get_code_state
+from ... import get_compiled_metadata
+from ... import install
+from ... import shutdown
 
 
 ##
@@ -17,10 +20,10 @@ def _on_arm64() -> bool:
 
 def _wait_ready(fn: object, timeout: float = 2.0) -> dict:
     deadline = time.monotonic() + timeout
-    state = paal.get_code_state(fn)
+    state = get_code_state(fn)
     while state['state'] != 'READY' and time.monotonic() < deadline:
         time.sleep(0.01)
-        state = paal.get_code_state(fn)
+        state = get_code_state(fn)
     return state
 
 
@@ -31,14 +34,14 @@ def test_jit_add_small_int() -> None:
     def f(a):
         return a + 5
 
-    paal.install(threshold=1)
+    install(threshold=1)
     try:
         assert f(10) == 15
 
         state = _wait_ready(f)
         assert state['state'] == 'READY'
 
-        meta = paal.get_compiled_metadata(f)
+        meta = get_compiled_metadata(f)
         assert meta is not None
         assert meta['kind'] == 'baseline'
         assert 'LOAD_SMALL_INT' in meta['opcodes']
@@ -46,6 +49,6 @@ def test_jit_add_small_int() -> None:
         before = state['native_calls']
         assert f(100) == 105
         assert f(-5) == 0
-        assert paal.get_code_state(f)['native_calls'] == before + 2
+        assert get_code_state(f)['native_calls'] == before + 2
     finally:
-        paal.shutdown()
+        shutdown()

@@ -8,10 +8,13 @@ GC safety (PEP 703): before each Python-running leaf call (may_error) and at eve
 frame->stackpointer to the live operand depth, so the collector always sees exactly the live stackrefs in localsplus.
 On the error exit we leave the inputs live (the failing call's sync set the top), so frame teardown closes them.
 """
+import typing as ta
+
 from .._utils import check
 from ..mir import Function
 from ..mir import FunctionBuilder
 from ..mir import Ty
+from ..mir.nodes import Const
 from ..mir.nodes import Temp
 from ..mir.nodes import Value
 from ..opinfo.intrinsics import AsObjectBorrow
@@ -38,6 +41,9 @@ from .frontend import DecodedCode
 from .frontend import DecodedInstr
 
 
+Env: ta.TypeAlias = dict[str, Value]
+
+
 ##
 
 
@@ -54,8 +60,6 @@ _SHIM_KEY: dict[type[Intrinsic], str] = {
 }
 
 _ERROR_LABEL = 'error'
-
-Env = dict[str, Value]
 
 
 class _Lowering:
@@ -104,8 +108,6 @@ class _Lowering:
         if isinstance(op, Tstate):
             return (Ty.L, self._tstate)
         if isinstance(op, OpargExpr):
-            from ..mir.nodes import Const  # noqa: PLC0415
-
             return (Ty.W, Const(self._oparg(op, instr)))
         raise TypeError(op)
 
