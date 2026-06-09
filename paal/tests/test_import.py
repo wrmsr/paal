@@ -267,12 +267,12 @@ def test_manual_compile_queue() -> None:
 
 def test_hot_code_reaches_jit_thread() -> None:
     def f(a):
-        return a
+        return -a  # UNARY_NEGATIVE: not modelled by the baseline tier yet
 
     paal.install(threshold=3)
     try:
         for _ in range(10):
-            assert f(1) == 1
+            assert f(2) == -2
 
         deadline = time.monotonic() + 2.0
         state = paal.get_code_state(f)
@@ -282,13 +282,13 @@ def test_hot_code_reaches_jit_thread() -> None:
 
         assert state['counter'] >= 3
         assert state['state'] == 'FAILED'
-        assert state['failure_reason'] == 'unsupported_bytecode_shape'
+        assert state['failure_reason'] == 'unsupported_op'
 
         failure = paal.get_compile_failure(f)
         assert isinstance(failure, paal.CompileFailure)
-        assert failure.reason == 'unsupported_bytecode_shape'
-        assert failure.detail == 'bytecode did not match any supported strict plan'
-        assert any(instr.startswith('LOAD_FAST') for instr in failure.instructions)
+        assert failure.reason == 'unsupported_op'
+        assert 'UNARY_NEGATIVE' in failure.detail
+        assert any('UNARY_NEGATIVE' in instr for instr in failure.instructions)
         assert paal.get_compiled_metadata(f) is None
     finally:
         paal.shutdown()
@@ -315,12 +315,11 @@ def test_jit_thread_compiles_add() -> None:
         assert state['state'] == 'READY'
         assert state['entry'] != 0
         assert paal.is_compiled(f)
-        assert paal.get_compiled_metadata(f) == {
-            'kind': 'add',
-            'lhs_index': 0,
-            'rhs_index': 1,
-            'qualname': f.__qualname__,
-        }
+        meta = paal.get_compiled_metadata(f)
+        assert meta is not None
+        assert meta['kind'] == 'baseline'
+        assert meta['qualname'] == f.__qualname__
+        assert meta['opcodes'][-2:] == ('BINARY_OP', 'RETURN_VALUE')
 
         before = state['native_calls']
         assert f(1, 2) == 3
@@ -355,12 +354,11 @@ def test_jit_thread_compiled_add_exception() -> None:
 
         assert state['state'] == 'READY'
         assert paal.is_compiled(f)
-        assert paal.get_compiled_metadata(f) == {
-            'kind': 'add',
-            'lhs_index': 0,
-            'rhs_index': 1,
-            'qualname': f.__qualname__,
-        }
+        meta = paal.get_compiled_metadata(f)
+        assert meta is not None
+        assert meta['kind'] == 'baseline'
+        assert meta['qualname'] == f.__qualname__
+        assert meta['opcodes'][-2:] == ('BINARY_OP', 'RETURN_VALUE')
 
         try:
             f(Bad(), Bad())
@@ -394,9 +392,9 @@ def test_jit_thread_compiles_const_return() -> None:
         assert state['entry'] != 0
         assert paal.is_compiled(g)
         assert paal.get_compiled_metadata(g) == {
-            'kind': 'const_return',
-            'const_index': 0,
-            'const': 'native',
+            'kind': 'baseline',
+            'qualname': g.__qualname__,
+            'opcodes': ('LOAD_CONST', 'RETURN_VALUE'),
         }
 
         before = state['native_calls']

@@ -26,7 +26,7 @@ class CompileFailure:
 CompileResult: ta.TypeAlias = CompiledCode | CompileFailure
 
 
-def _format_instructions(code: types.CodeType) -> tuple[str, ...]:
+def format_instructions(code: types.CodeType) -> tuple[str, ...]:
     return tuple(
         ' '.join(
             part
@@ -64,7 +64,7 @@ class CodeCompiler:
             return CompileFailure(
                 reason=plan.reason,
                 detail=plan.detail,
-                instructions=_format_instructions(code),
+                instructions=format_instructions(code),
             )
 
         compiled = self._lowerer.lower(ci, plan)
@@ -72,7 +72,7 @@ class CodeCompiler:
             return CompileFailure(
                 reason='unsupported_target',
                 detail='no lowerer is available for this native target',
-                instructions=_format_instructions(code),
+                instructions=format_instructions(code),
             )
 
         return compiled

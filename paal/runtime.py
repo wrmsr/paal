@@ -3,7 +3,7 @@ import types
 import typing as ta
 
 from . import _rt
-from .compiler import CodeCompiler
+from .baseline.tier import BaselineCompiler
 from .compiler import CompileFailure
 
 
@@ -14,11 +14,11 @@ class JitRuntime:
     def __init__(
             self,
             *,
-            compiler: CodeCompiler | None = None,
+            compiler: BaselineCompiler | None = None,
     ) -> None:
         super().__init__()
 
-        self._compiler = compiler if compiler is not None else CodeCompiler()
+        self._compiler = compiler if compiler is not None else BaselineCompiler()
         self._lock = threading.RLock()
         self._failures: dict[types.CodeType, CompileFailure] = {}
         self._compiled_metadata: dict[types.CodeType, ta.Mapping[str, ta.Any]] = {}

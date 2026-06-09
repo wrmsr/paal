@@ -4,6 +4,10 @@
 #include "python.hh"
 #include "rt.hh"
 
+#include "internal/pycore_ceval.h"     // _PyEval_BinaryOps
+#include "internal/pycore_long.h"      // _PyLong_SMALL_INTS, _PY_NSMALLNEGINTS
+#include "internal/pycore_stackref.h"  // _PyStackRef and its ops
+
 
 static uint64_t
 paal_helper_return_42()
@@ -89,6 +93,101 @@ paal_helper_code_state_matches_frame(PyThreadState *tstate, _PyInterpreterFrame 
 }
 
 
+//
+// Baseline-tier primitives. The JIT owns the operand stack (loads/stores against frame->localsplus in its own IR) and
+// the control flow; these are the small, fixed set of leaves it calls: the _PyStackRef refcount/tag ops (too hairy to
+// inline as IR under free-threaded biased refcounting), localsplus/stackpointer access, and a couple of value leaves.
+// _PyStackRef is a one-word struct, so it is passed/returned in a register - ABI-compatible with the JIT treating it
+// as a 64-bit value.
+//
+
+
+static _PyStackRef
+paal_sr_dup(_PyStackRef ref)
+{
+    return PyStackRef_DUP(ref);
+}
+
+
+static _PyStackRef
+paal_sr_borrow(_PyStackRef ref)
+{
+    return PyStackRef_Borrow(ref);
+}
+
+
+static _PyStackRef
+paal_sr_new(PyObject *obj)
+{
+    return PyStackRef_FromPyObjectNew(obj);
+}
+
+
+static _PyStackRef
+paal_sr_steal(PyObject *obj)
+{
+    return PyStackRef_FromPyObjectSteal(obj);
+}
+
+
+static void
+paal_sr_close(_PyStackRef ref)
+{
+    PyStackRef_CLOSE(ref);
+}
+
+
+static PyObject *
+paal_sr_as_object_borrow(_PyStackRef ref)
+{
+    return PyStackRef_AsPyObjectBorrow(ref);
+}
+
+
+static PyObject *
+paal_sr_as_object_steal(_PyStackRef ref)
+{
+    return PyStackRef_AsPyObjectSteal(ref);
+}
+
+
+static int
+paal_sr_is_null(_PyStackRef ref)
+{
+    return PyStackRef_IsNull(ref);
+}
+
+
+static _PyStackRef *
+paal_localsplus(_PyInterpreterFrame *frame)
+{
+    return _PyFrame_GetLocalsArray(frame);
+}
+
+
+static void
+paal_set_stacktop(_PyInterpreterFrame *frame, int64_t n)
+{
+    _PyFrame_SetStackPointer(frame, _PyFrame_GetLocalsArray(frame) + n);
+}
+
+
+static PyObject *
+paal_frame_const(_PyInterpreterFrame *frame, uint32_t index)
+{
+    PyCodeObject *code = _PyFrame_GetCode(frame);
+    return PyTuple_GET_ITEM(code->co_consts, index);  // borrowed
+}
+
+
+static _PyStackRef
+paal_small_int(uint32_t oparg)
+{
+    PyObject *obj = (PyObject *)&_PyLong_SMALL_INTS[_PY_NSMALLNEGINTS + oparg];
+    return PyStackRef_FromPyObjectImmortal(obj);
+}
+
+
 static int
 paal_rt_set_helper_addr(PyObject *dict, const char *name, uintptr_t addr)
 {
@@ -134,7 +233,29 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
             dict,
             "code_state_matches_frame",
             reinterpret_cast<uintptr_t>(paal_helper_code_state_matches_frame)
-        ) < 0
+        ) < 0 ||
+
+        paal_rt_set_helper_addr(dict, "paal_sr_dup", reinterpret_cast<uintptr_t>(paal_sr_dup)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_sr_borrow", reinterpret_cast<uintptr_t>(paal_sr_borrow)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_sr_new", reinterpret_cast<uintptr_t>(paal_sr_new)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_sr_steal", reinterpret_cast<uintptr_t>(paal_sr_steal)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_sr_close", reinterpret_cast<uintptr_t>(paal_sr_close)) < 0 ||
+        paal_rt_set_helper_addr(
+            dict,
+            "paal_sr_as_object_borrow",
+            reinterpret_cast<uintptr_t>(paal_sr_as_object_borrow)
+        ) < 0 ||
+        paal_rt_set_helper_addr(
+            dict,
+            "paal_sr_as_object_steal",
+            reinterpret_cast<uintptr_t>(paal_sr_as_object_steal)
+        ) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_sr_is_null", reinterpret_cast<uintptr_t>(paal_sr_is_null)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_localsplus", reinterpret_cast<uintptr_t>(paal_localsplus)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_set_stacktop", reinterpret_cast<uintptr_t>(paal_set_stacktop)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_frame_const", reinterpret_cast<uintptr_t>(paal_frame_const)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_small_int", reinterpret_cast<uintptr_t>(paal_small_int)) < 0 ||
+        paal_rt_set_helper_addr(dict, "_PyEval_BinaryOps", reinterpret_cast<uintptr_t>(_PyEval_BinaryOps)) < 0
     ) {
         Py_DECREF(dict);
         return nullptr;

@@ -1,0 +1,51 @@
+"""
+End-to-end through the real JIT path (install -> hot -> background compile via the baseline tier -> native execution),
+exercising a shape the test_import.py corpus doesn't: LOAD_SMALL_INT mixed with a borrowed local.
+"""
+import time
+
+import paal
+from paal import _rt
+
+
+##
+
+
+def _on_arm64() -> bool:
+    return _rt.get_build_info()['machine'] == 'arm64'
+
+
+def _wait_ready(fn: object, timeout: float = 2.0) -> dict:
+    deadline = time.monotonic() + timeout
+    state = paal.get_code_state(fn)
+    while state['state'] != 'READY' and time.monotonic() < deadline:
+        time.sleep(0.01)
+        state = paal.get_code_state(fn)
+    return state
+
+
+def test_jit_add_small_int() -> None:
+    if not _on_arm64():
+        return
+
+    def f(a):
+        return a + 5
+
+    paal.install(threshold=1)
+    try:
+        assert f(10) == 15
+
+        state = _wait_ready(f)
+        assert state['state'] == 'READY'
+
+        meta = paal.get_compiled_metadata(f)
+        assert meta is not None
+        assert meta['kind'] == 'baseline'
+        assert 'LOAD_SMALL_INT' in meta['opcodes']
+
+        before = state['native_calls']
+        assert f(100) == 105
+        assert f(-5) == 0
+        assert paal.get_code_state(f)['native_calls'] == before + 2
+    finally:
+        paal.shutdown()

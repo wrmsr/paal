@@ -2,6 +2,8 @@
 A small ergonomic builder over the MIR nodes: fresh-temp allocation and current-block tracking so lowering code reads
 imperatively (``b.load(addr)``, ``b.call(fn, [...])``) while still producing the plain node hierarchy.
 """
+import typing as ta
+
 from .nodes import Add
 from .nodes import Arg
 from .nodes import Block
@@ -91,7 +93,13 @@ class FunctionBuilder:
     def store(self, val: Value | int, addr: Value | int, *, ty: Ty = Ty.L) -> None:
         self._emit(Store(ty, as_value(val), as_value(addr)))
 
-    def call(self, fn: Value | int, args: list[tuple[Ty, Value | int]], *, ty: Ty | None = Ty.L) -> Temp | None:
+    def call(
+            self,
+            fn: Value | int,
+            args: ta.Sequence[tuple[Ty, Value | int]],
+            *,
+            ty: Ty | None = Ty.L,
+    ) -> Temp | None:
         d = self.tmp() if ty is not None else None
         self._emit(Call(d, ty, as_value(fn), tuple(Arg(t, as_value(v)) for t, v in args)))
         return d

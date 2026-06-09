@@ -1,29 +1,42 @@
-from ..compiler import CodeCompiler
+from ..baseline.tier import BaselineCompiler
 from ..compiler import CompileFailure
+from ..lowering import CompiledCode
 
 
 ##
 
 
-def test_compile_failure_for_unsupported_bytecode() -> None:
-    def f(a):
-        return a
-
-    failure = CodeCompiler().compile(f.__code__)
-
-    assert isinstance(failure, CompileFailure)
-    assert failure.reason == 'unsupported_bytecode_shape'
-    assert failure.detail == 'bytecode did not match any supported strict plan'
-    assert any(instr.startswith('LOAD_FAST') for instr in failure.instructions)
-
-
-def test_compile_failure_for_unsupported_binary_op() -> None:
+def test_compiles_supported_shape() -> None:
     def f(a, b):
-        return a - b
+        return a + b
 
-    failure = CodeCompiler().compile(f.__code__)
+    result = BaselineCompiler().compile(f.__code__)
+
+    assert isinstance(result, CompiledCode)
+    assert result.metadata['kind'] == 'baseline'
+    assert result.metadata['opcodes'][-2:] == ('BINARY_OP', 'RETURN_VALUE')
+
+
+def test_refuses_unsupported_op() -> None:
+    def f(x):
+        return -x
+
+    failure = BaselineCompiler().compile(f.__code__)
 
     assert isinstance(failure, CompileFailure)
-    assert failure.reason == 'unsupported_binary_op'
-    assert failure.detail == "unsupported BINARY_OP '-'"
-    assert any(instr.startswith('BINARY_OP') for instr in failure.instructions)
+    assert failure.reason == 'unsupported_op'
+    assert 'UNARY_NEGATIVE' in failure.detail
+    assert any('UNARY_NEGATIVE' in instr for instr in failure.instructions)
+
+
+def test_refuses_exception_table() -> None:
+    def f():
+        try:
+            return 1
+        except ValueError:
+            return 2
+
+    failure = BaselineCompiler().compile(f.__code__)
+
+    assert isinstance(failure, CompileFailure)
+    assert failure.reason == 'exception_table'
