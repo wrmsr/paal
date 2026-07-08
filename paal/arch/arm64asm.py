@@ -1,3 +1,5 @@
+import typing as ta
+
 from .._utils import check
 from .arm64 import Consts
 from .arm64 import Reg
@@ -99,6 +101,43 @@ class Arm64Assembler(Consts):
         rn_i = _reg_index(rn)
         self.emit_word(0xaa0003e0 | (rn_i << 16) | rd_i)
 
+    def add_imm(self, rd: Reg | int, rn: Reg | int, imm12: int) -> None:
+        rd_i = _base_reg_index(rd)
+        rn_i = _base_reg_index(rn)
+        check.arg(0 <= imm12 <= 0xfff, lambda: f'expected unsigned 12-bit immediate, got {imm12}')
+        self.emit_word(0x91000000 | (imm12 << 10) | (rn_i << 5) | rd_i)
+
+    def sub_imm(self, rd: Reg | int, rn: Reg | int, imm12: int) -> None:
+        rd_i = _base_reg_index(rd)
+        rn_i = _base_reg_index(rn)
+        check.arg(0 <= imm12 <= 0xfff, lambda: f'expected unsigned 12-bit immediate, got {imm12}')
+        self.emit_word(0xd1000000 | (imm12 << 10) | (rn_i << 5) | rd_i)
+
+    def _scaled_unsigned_imm12(self, imm: int, *, scale: int) -> int:
+        check.arg(imm % scale == 0, lambda: f'immediate {imm} is not {scale}-byte aligned')
+
+        scaled = imm // scale
+        check.arg(0 <= scaled <= 0xfff, lambda: f'expected unsigned 12-bit scaled immediate, got {scaled}')
+
+        return scaled
+
+    def str_imm(self, rt: Reg | int, rn: Reg | int, imm: int) -> None:
+        rt_i = _reg_index(rt)
+        rn_i = _base_reg_index(rn)
+        imm12 = self._scaled_unsigned_imm12(imm, scale=8)
+        self.emit_word(0xf9000000 | (imm12 << 10) | (rn_i << 5) | rt_i)
+
+    def ldr_imm(self, rt: Reg | int, rn: Reg | int, imm: int) -> None:
+        rt_i = _reg_index(rt)
+        rn_i = _base_reg_index(rn)
+        imm12 = self._scaled_unsigned_imm12(imm, scale=8)
+        self.emit_word(0xf9400000 | (imm12 << 10) | (rn_i << 5) | rt_i)
+
+    def cmp_reg(self, rn: Reg | int, rm: Reg | int) -> None:
+        rn_i = _reg_index(rn)
+        rm_i = _reg_index(rm)
+        self.emit_word(0xeb00001f | (rm_i << 16) | (rn_i << 5))
+
     def stp_pre(self, rt: Reg | int, rt2: Reg | int, rn: Reg | int, imm: int) -> None:
         rt_i = _reg_index(rt)
         rt2_i = _reg_index(rt2)
@@ -123,17 +162,44 @@ class Arm64Assembler(Consts):
         self._patches.append((offset, 'b', label, 0))
 
     def cbz(self, rt: Reg | int, label: str) -> None:
+        self._compare_branch(0xb4000000, rt, label)
+
+    def cbnz(self, rt: Reg | int, label: str) -> None:
+        self._compare_branch(0xb5000000, rt, label)
+
+    def cbz_w(self, rt: Reg | int, label: str) -> None:
+        self._compare_branch(0x34000000, rt, label)
+
+    def cbnz_w(self, rt: Reg | int, label: str) -> None:
+        self._compare_branch(0x35000000, rt, label)
+
+    def _compare_branch(self, base: int, rt: Reg | int, label: str) -> None:
         rt_i = _reg_index(rt)
         offset = len(self._buf)
         self.emit_word(0)
-        self._patches.append((offset, 'cbz', label, rt_i))
+        self._patches.append((offset, 'imm19_low5', label, base | rt_i))
+
+    COND_EQ: ta.Final = 0
+    COND_NE: ta.Final = 1
+
+    def b_cond(self, cond: int, label: str) -> None:
+        check.arg(0 <= cond <= 0xf, lambda: f'invalid arm64 condition code: {cond}')
+        offset = len(self._buf)
+        self.emit_word(0)
+        self._patches.append((offset, 'imm19_low5', label, 0x54000000 | cond))
+
+    def b_eq(self, label: str) -> None:
+        self.b_cond(self.COND_EQ, label)
+
+    def b_ne(self, label: str) -> None:
+        self.b_cond(self.COND_NE, label)
 
     def ret(self, rn: Reg | int = 30) -> None:
         rn_i = _reg_index(rn)
         self.emit_word(0xd65f0000 | (rn_i << 5))
 
     def finish(self) -> bytes:
-        for offset, kind, label, reg in self._patches:
+        for offset, kind, label, base in self._patches:
             check.arg(label in self._labels, lambda: f'undefined arm64 label: {label}')
             target = self._labels[label]
             branch_offset = target - offset
@@ -141,9 +207,9 @@ class Arm64Assembler(Consts):
             if kind == 'b':
                 imm26 = _signed_branch_imm(branch_offset, bits=26)
                 self._patch_word(offset, 0x14000000 | imm26)
-            elif kind == 'cbz':
+            elif kind == 'imm19_low5':
                 imm19 = _signed_branch_imm(branch_offset, bits=19)
-                self._patch_word(offset, 0xb4000000 | (imm19 << 5) | reg)
+                self._patch_word(offset, base | (imm19 << 5))
             else:
                 raise RuntimeError(f'unknown arm64 patch kind: {kind}')
 

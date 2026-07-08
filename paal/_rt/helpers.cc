@@ -35,6 +35,108 @@ paal_helper_binary_add(PyThreadState *tstate, PyObject *lhs, PyObject *rhs)
 
 
 static PyObject *
+paal_helper_binary_op(PyThreadState *tstate, uint32_t oparg, PyObject *lhs, PyObject *rhs)
+{
+    (void)tstate;
+
+    if (oparg > NB_OPARG_LAST) {
+        PyErr_SetString(PyExc_SystemError, "BINARY_OP oparg is out of range");
+        return nullptr;
+    }
+
+    return _PyEval_BinaryOps[oparg](lhs, rhs);
+}
+
+
+static PyObject *
+paal_helper_compare_op(PyThreadState *tstate, uint32_t oparg, PyObject *lhs, PyObject *rhs)
+{
+    (void)tstate;
+
+    uint32_t op = oparg >> 5;
+    if (op > Py_GE) {
+        PyErr_SetString(PyExc_SystemError, "COMPARE_OP oparg is out of range");
+        return nullptr;
+    }
+
+    PyObject *res = PyObject_RichCompare(lhs, rhs, static_cast<int>(op));
+    if (res == nullptr) {
+        return nullptr;
+    }
+
+    if (oparg & 16) {
+        int truth = PyObject_IsTrue(res);
+        Py_DECREF(res);
+        if (truth < 0) {
+            return nullptr;
+        }
+        return Py_NewRef(truth ? Py_True : Py_False);
+    }
+
+    return res;
+}
+
+
+static PyObject *
+paal_helper_to_bool(PyThreadState *tstate, PyObject *obj)
+{
+    (void)tstate;
+
+    int truth = PyObject_IsTrue(obj);
+    if (truth < 0) {
+        return nullptr;
+    }
+
+    return Py_NewRef(truth ? Py_True : Py_False);
+}
+
+
+static PyObject *
+paal_helper_load_small_int(PyThreadState *tstate, uint32_t oparg)
+{
+    (void)tstate;
+
+    // The interpreter reads the immortal small-int table directly; PyLong_FromLong returns the same cached objects.
+    return PyLong_FromLong(static_cast<long>(oparg));
+}
+
+
+// Steals value, even on failure.
+static int
+paal_helper_store_fast_steal(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t index, PyObject *value)
+{
+    (void)tstate;
+
+    PyCodeObject *code = _PyFrame_GetCode(frame);
+    if (index >= static_cast<uint32_t>(code->co_nlocalsplus)) {
+        Py_DECREF(value);
+        PyErr_SetString(PyExc_IndexError, "local index is out of range");
+        return -1;
+    }
+
+    _PyStackRef *locals = _PyFrame_GetLocalsArray(frame);
+    _PyStackRef tmp = locals[index];
+    locals[index] = PyStackRef_FromPyObjectSteal(value);
+    PyStackRef_XCLOSE(tmp);
+    return 0;
+}
+
+
+// The interpreter's _CHECK_PERIODIC, run on backward jumps so hot loops stay interruptible.
+static int
+paal_helper_check_periodic(PyThreadState *tstate)
+{
+#ifdef Py_GIL_DISABLED
+    _Py_qsbr_quiescent_state(((_PyThreadStateImpl *)tstate)->qsbr);
+#endif
+    if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) {
+        return _Py_HandlePending(tstate);
+    }
+    return 0;
+}
+
+
+static PyObject *
 paal_helper_load_fast_newref(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t index)
 {
     (void)tstate;
@@ -134,7 +236,21 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
             dict,
             "code_state_matches_frame",
             reinterpret_cast<uintptr_t>(paal_helper_code_state_matches_frame)
-        ) < 0
+        ) < 0 ||
+        paal_rt_set_helper_addr(dict, "binary_op", reinterpret_cast<uintptr_t>(paal_helper_binary_op)) < 0 ||
+        paal_rt_set_helper_addr(dict, "compare_op", reinterpret_cast<uintptr_t>(paal_helper_compare_op)) < 0 ||
+        paal_rt_set_helper_addr(dict, "to_bool", reinterpret_cast<uintptr_t>(paal_helper_to_bool)) < 0 ||
+        paal_rt_set_helper_addr(dict, "load_small_int", reinterpret_cast<uintptr_t>(paal_helper_load_small_int)) < 0 ||
+        paal_rt_set_helper_addr(
+            dict,
+            "store_fast_steal",
+            reinterpret_cast<uintptr_t>(paal_helper_store_fast_steal)
+        ) < 0 ||
+        paal_rt_set_helper_addr(dict, "check_periodic", reinterpret_cast<uintptr_t>(paal_helper_check_periodic)) < 0 ||
+        // Immortal singletons, exposed so generated code can compare by identity.
+        paal_rt_set_helper_addr(dict, "py_none", reinterpret_cast<uintptr_t>(Py_None)) < 0 ||
+        paal_rt_set_helper_addr(dict, "py_true", reinterpret_cast<uintptr_t>(Py_True)) < 0 ||
+        paal_rt_set_helper_addr(dict, "py_false", reinterpret_cast<uintptr_t>(Py_False)) < 0
     ) {
         Py_DECREF(dict);
         return nullptr;

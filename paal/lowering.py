@@ -42,4 +42,9 @@ def make_native_lowerer(*, target: Target | None = None) -> CodeLowerer:
 
         return Arm64CodeLowerer(target=target)
 
+    if target.arch == 'amd64':
+        from .arch.amd64lowering import Amd64CodeLowerer
+
+        return Amd64CodeLowerer(target=target)
+
     return UnsupportedCodeLowerer(target=target)

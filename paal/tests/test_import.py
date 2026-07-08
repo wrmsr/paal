@@ -267,12 +267,12 @@ def test_manual_compile_queue() -> None:
 
 def test_hot_code_reaches_jit_thread() -> None:
     def f(a):
-        return a
+        return len(a)
 
     paal.install(threshold=3)
     try:
         for _ in range(10):
-            assert f(1) == 1
+            assert f('xy') == 2
 
         deadline = time.monotonic() + 2.0
         state = paal.get_code_state(f)
@@ -282,13 +282,13 @@ def test_hot_code_reaches_jit_thread() -> None:
 
         assert state['counter'] >= 3
         assert state['state'] == 'FAILED'
-        assert state['failure_reason'] == 'unsupported_bytecode_shape'
+        assert state['failure_reason'] == 'unsupported_opcode'
 
         failure = paal.get_compile_failure(f)
         assert isinstance(failure, paal.CompileFailure)
-        assert failure.reason == 'unsupported_bytecode_shape'
-        assert failure.detail == 'bytecode did not match any supported strict plan'
-        assert any(instr.startswith('LOAD_FAST') for instr in failure.instructions)
+        assert failure.reason == 'unsupported_opcode'
+        assert 'LOAD_GLOBAL' in failure.detail
+        assert any(instr.startswith('LOAD_GLOBAL') for instr in failure.instructions)
         assert paal.get_compiled_metadata(f) is None
     finally:
         paal.shutdown()

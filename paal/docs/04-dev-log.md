@@ -160,3 +160,43 @@ Checkpoint: successful compile metadata is now available from Python.
 
 Next target: decide whether to add generated-byte summaries/disassembly-style debug output or continue broadening the
 supported bytecode surface toward nearby return/add variants.
+
+## 2026-07-08
+
+Checkpoint: the direct-translation baseline works end-to-end, including branches and loops, on Linux amd64.
+
+- The eval hook now honors the CPython 3.14 frame-lifecycle contract on the native path: it guards with
+  `_Py_EnterRecursiveCallTstate` and calls `_PyEval_FrameClearAndPop` after a generated entry returns, exactly as
+  `_PyEval_EvalFrameDefault` would. Previously every natively executed frame leaked its localsplus references and
+  datastack space. The hook also delegates to the default evaluator for `throwflag` and for frames not owned by the
+  thread (generators/coroutines), whose lifecycle differs.
+- `paal.bytecode` gained `plan_direct()`: a fail-closed direct-translation planner that decodes via `dis`, simulates
+  operand-stack depth across the CFG (rejecting depth mismatches at joins), and rejects exception tables,
+  generator/coroutine flags, cell/free vars, and any opcode outside the supported table. `StrictBytecodePlanner` tries
+  the strict const-return/add plans first and falls back to the direct plan.
+- The supported direct opcode set: RESUME/NOP/NOT_TAKEN, LOAD_CONST, LOAD_SMALL_INT, LOAD_FAST(_BORROW) and the packed
+  load pairs, STORE_FAST (+ packed variants), POP_TOP, BINARY_OP (all NB_* ops via `_PyEval_BinaryOps`), COMPARE_OP
+  (rich compare with the oparg's to-bool bit), TO_BOOL, IS-based and bool-based POP_JUMP variants, JUMP_FORWARD,
+  JUMP_BACKWARD (with the interpreter's `_CHECK_PERIODIC` eval-breaker check so hot loops stay interruptible), and
+  RETURN_VALUE.
+- `paal.directlowering` is the target-independent emission driver. The whole Python operand stack lives in native
+  frame memory at compile-time-known depths, so control-flow joins need no merge logic. Helper-call failures branch to
+  a chained per-depth error tail (`err_k` decrefs slot k-1 and falls through to `err_{k-1}`; `err_0` returns NULL).
+  Backends implement ~14 primitives over one result register, one callee-saved scratch, and pinned tstate/frame
+  registers.
+- New runtime helpers: `binary_op`, `compare_op`, `to_bool`, `load_small_int`, `store_fast_steal` (steals even on
+  failure), `check_periodic`, plus the immortal `py_none`/`py_true`/`py_false` addresses for identity-test jumps.
+  POP_JUMP_IF_FALSE/TRUE compile to pure identity compares because 3.14 guarantees exact-bool operands there.
+- The development sandbox turned out to be Linux amd64, so the baseline gained a second backend: a minimal hand-rolled
+  amd64 assembler (`paal.arch.amd64asm`, verified instruction-by-instruction against the GNU assembler) and
+  `Amd64CodeLowerer`. The arm64 assembler gained ldr/str (scaled unsigned offset), add/sub sp, cmp, cbnz, 32-bit
+  cbz/cbnz, and b.cond, all golden-tested against cross-binutils output; arm64 direct output is structurally verified
+  by cross-disassembly. On amd64 the strict plans lower through the direct path.
+- End-to-end tests (running natively here on amd64, and on arm64 when run there) cover if/else with arbitrary-object
+  truthiness, while loops, `while True` loops, sub/mul/mod/compare ops, string semantics, None-identity jumps,
+  exception propagation out of loop bodies and TO_BOOL, weakref-verified reference balance (which also proves the
+  frame-cleanup fix), 8-thread free-threaded concurrent native calls, and the JIT-thread compile path for a loop
+  function.
+
+Next target: broaden the baseline toward calls (LOAD_GLOBAL and the CALL protocol as conservative helper calls), or
+start wiring the pyssa frontend in as the real decoder/verifier layer ahead of the planned pyssa/pyqbe/pyasm fusion.

@@ -73,3 +73,46 @@ def test_arm64_asm_cbz_label_bytes() -> None:
         '200080d2'
         'c0035fd6',
     )
+
+
+def test_arm64_asm_sp_arith_and_slots_bytes() -> None:
+    # reference bytes from aarch64-linux-gnu-as
+    asm = Arm64Assembler()
+    asm.add_imm(31, 31, 48)
+    asm.sub_imm(31, 31, 48)
+    asm.str_imm(asm.X21, 31, 16)
+    asm.ldr_imm(asm.X21, 31, 16)
+    asm.str_imm(asm.X0, 31, 0)
+    asm.ldr_imm(asm.X0, 31, 0)
+    asm.cmp_reg(asm.X0, asm.X1)
+
+    assert asm.finish() == bytes.fromhex(
+        'ffc30091'
+        'ffc300d1'
+        'f50b00f9'
+        'f50b40f9'
+        'e00300f9'
+        'e00340f9'
+        '1f0001eb',
+    )
+
+
+def test_arm64_asm_conditional_branch_bytes() -> None:
+    # reference bytes from aarch64-linux-gnu-as
+    asm = Arm64Assembler()
+    asm.cbnz(asm.X0, 'done')
+    asm.cbz_w(asm.X0, 'done')
+    asm.cbnz_w(asm.X0, 'done')
+    asm.b_eq('done')
+    asm.b_ne('done')
+    asm.label('done')
+    asm.ret()
+
+    assert asm.finish() == bytes.fromhex(
+        'a00000b5'
+        '80000034'
+        '60000035'
+        '40000054'
+        '21000054'
+        'c0035fd6',
+    )

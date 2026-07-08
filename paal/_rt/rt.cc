@@ -245,7 +245,15 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
     PaalJitEntry entry = nullptr;
     PaalCodeState *entry_code_state = nullptr;
 
-    if (paal_rt_lock == nullptr || paal_rt_is_thread_disabled()) {
+    // throwflag means an exception is being thrown into the frame (generator/coroutine throw); only the default
+    // evaluator knows how to resume into a handler. Non-thread-owned frames (generators, coroutines) have a different
+    // lifecycle contract than the clear-and-pop below.
+    if (
+        paal_rt_lock == nullptr ||
+        paal_rt_is_thread_disabled() ||
+        throwflag ||
+        frame->owner != FRAME_OWNED_BY_THREAD
+    ) {
         return _PyEval_EvalFrameDefault(tstate, frame, throwflag);
     }
 
@@ -282,7 +290,18 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
     paal_rt_unlock_runtime();
 
     if (entry != nullptr) {
-        return entry(tstate, frame, entry_code_state);
+        // The eval-frame function owns the pushed frame's lifecycle: the caller pushed it, and
+        // _PyEval_EvalFrameDefault clears and pops it on the way out, so the native path must too.
+        if (_Py_EnterRecursiveCallTstate(tstate, "")) {
+            _PyEval_FrameClearAndPop(tstate, frame);
+            return nullptr;
+        }
+
+        PyObject *result = entry(tstate, frame, entry_code_state);
+
+        _Py_LeaveRecursiveCallTstate(tstate);
+        _PyEval_FrameClearAndPop(tstate, frame);
+        return result;
     }
 
     return _PyEval_EvalFrameDefault(tstate, frame, throwflag);
