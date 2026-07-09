@@ -82,6 +82,29 @@ def test_cfg_while_loop_has_backedge() -> None:
     assert len(preds) == 2  # entry + backedge
 
 
+def test_cfg_for_loop() -> None:
+    def f(xs):
+        total = 0
+        for x in xs:
+            total = total + x
+        return total
+
+    d = decode(f.__code__, refuse_instrumented=False)
+
+    header = next(b for b in d.blocks if b.instrs[-1].opinfo.name == 'FOR_ITER')
+    # FOR_ITER has two successors at different depths: the exhausted exit is one shallower than the loop body
+    taken, fallthrough = header.successors
+    taken_block = _block(d, taken)
+    body_block = _block(d, fallthrough)
+    assert taken_block.entry_depth == header.entry_depth       # exhausted: iter still on the stack
+    assert body_block.entry_depth == header.entry_depth + 1    # body: iter + next
+    # the exhausted edge lands on POP_ITER (END_FOR, the dead landing pad, is skipped and pruned)
+    assert taken_block.instrs[0].opinfo.name == 'POP_ITER'
+    assert all(b.instrs[0].opinfo.name != 'END_FOR' for b in d.blocks)
+    # the body loops back to the header (backedge)
+    assert header.label in body_block.successors
+
+
 def test_refuse_unsupported_op() -> None:
     def f(x):
         return -x  # UNARY_NEGATIVE: not modelled by the baseline tier

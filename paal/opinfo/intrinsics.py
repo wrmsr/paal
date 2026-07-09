@@ -188,6 +188,18 @@ class DoCall(Intrinsic):
 
 
 @dc.dataclass(frozen=True)
+class ForIter(Intrinsic):
+    """FOR_ITER: advance the iterator (kept on the stack). On success pushes `out` (the next value) and falls
+    through; on clean exhaustion jumps to the loop-exit target; a real iterator error goes to the error exit.
+
+    A marker for the lowerer's bespoke FOR_ITER path: the two edges have different operand-stack depths (next is only
+    present on fall-through) and exhaustion-vs-error is a runtime test, neither of which the fixed-slot recipe models.
+    """
+
+    out: str
+
+
+@dc.dataclass(frozen=True)
 class LeafCall(Intrinsic):
     """out = sym(args...): a call to a runtime leaf (C-API or shim). may_error: NULL result jumps to the error exit."""
 

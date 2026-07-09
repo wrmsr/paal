@@ -280,6 +280,48 @@ paal_getattr(PyThreadState *tstate, _PyInterpreterFrame *frame, PyObject *owner,
 }
 
 
+// GET_ITER: PyObject_GetIter(iterable). Owned iterator or NULL.
+static PyObject *
+paal_get_iter(PyThreadState *tstate, PyObject *iterable)
+{
+    (void)tstate;
+    return PyObject_GetIter(iterable);
+}
+
+
+// FOR_ITER's core: advance the iterator. Returns the next value (owned) on success. On NULL, the generated code
+// distinguishes clean exhaustion from a real error by testing whether an exception is set - so here we swallow
+// StopIteration (clearing it, leaving no exception = exhausted) but leave any other exception in place (= error).
+// A missing tp_iternext is the not-an-iterator TypeError.
+static PyObject *
+paal_for_iter(PyThreadState *tstate, _PyStackRef iter)
+{
+    (void)tstate;
+
+    PyObject *iter_o = PyStackRef_AsPyObjectBorrow(iter);
+    iternextfunc func = Py_TYPE(iter_o)->tp_iternext;
+    if (func == nullptr) {
+        PyErr_Format(PyExc_TypeError, "'%.100s' object is not an iterator", Py_TYPE(iter_o)->tp_name);
+        return nullptr;
+    }
+
+    PyObject *next_o = func(iter_o);
+    if (next_o == nullptr && PyErr_Occurred() && PyErr_ExceptionMatches(PyExc_StopIteration)) {
+        PyErr_Clear();
+    }
+    return next_o;
+}
+
+
+// Non-null if an exception is set on the current thread. FOR_ITER uses it to split exhausted (no exception) from error.
+static void *
+paal_err_occurred(PyThreadState *tstate)
+{
+    (void)tstate;
+    return PyErr_Occurred();
+}
+
+
 // CALL (positional). `slots` points at the callable's operand-stack slot; the layout is [callable, self_or_null,
 // arg0..arg{oparg-1}]. A non-null self_or_null is a bound-method receiver and becomes argument 0. We convert the
 // stackref args to a borrowed PyObject* array (via the interpreter's own helper, which boxes where a build needs it)
@@ -394,6 +436,9 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_load_global", reinterpret_cast<uintptr_t>(paal_load_global)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_getattr", reinterpret_cast<uintptr_t>(paal_getattr)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call", reinterpret_cast<uintptr_t>(paal_call)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_get_iter", reinterpret_cast<uintptr_t>(paal_get_iter)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_for_iter", reinterpret_cast<uintptr_t>(paal_for_iter)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_err_occurred", reinterpret_cast<uintptr_t>(paal_err_occurred)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_xclose", reinterpret_cast<uintptr_t>(paal_sr_xclose)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_is_false", reinterpret_cast<uintptr_t>(paal_sr_is_false)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_is_true", reinterpret_cast<uintptr_t>(paal_sr_is_true)) < 0 ||

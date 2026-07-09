@@ -19,6 +19,7 @@ from .intrinsics import Borrow
 from .intrinsics import Close
 from .intrinsics import DoCall
 from .intrinsics import Dup
+from .intrinsics import ForIter
 from .intrinsics import Frame
 from .intrinsics import Intrinsic
 from .intrinsics import IsFalse
@@ -242,6 +243,66 @@ RECIPES: dict[str, Recipe] = {
         ),
     ),
 
+    'GET_ITER': Recipe(
+        semantic_uop='_GET_ITER',
+        body=(
+            AsObjectBorrow(
+                ref='iterable',
+                out='iterable_o',
+            ),
+            LeafCall(
+                sym='paal_get_iter',
+                args=(
+                    Tstate(),
+                    Ref(
+                        name='iterable_o',
+                    ),
+                ),
+                out='iter_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='iter_o',
+                out='iter',
+            ),
+            Close(
+                ref='iterable',
+            ),
+        ),
+    ),
+
+    # FOR_ITER (iter -- iter, next): iter stays (pass-through output); ForIter marks the bespoke branch that pushes
+    # `next` and falls through on success, jumps to the loop exit on exhaustion, or to the error exit on a real error.
+    'FOR_ITER': Recipe(
+        semantic_uop='_FOR_ITER',
+        control='for_iter',
+        body=(
+            ForIter(
+                out='next',
+            ),
+        ),
+    ),
+
+    # END_FOR closes the leftover value. In a plain loop it is dead code (FOR_ITER's exhausted jump skips it), but it is
+    # still decoded, so it needs a recipe. POP_ITER is a POP_TOP that closes the exhausted iterator.
+    'END_FOR': Recipe(
+        semantic_uop='_END_FOR',
+        body=(
+            Close(
+                ref='value',
+            ),
+        ),
+    ),
+
+    'POP_ITER': Recipe(
+        semantic_uop='_POP_TOP',
+        body=(
+            Close(
+                ref='value',
+            ),
+        ),
+    ),
+
     'PUSH_NULL': Recipe(
         semantic_uop='_PUSH_NULL',
         body=(
@@ -278,9 +339,11 @@ RECIPES: dict[str, Recipe] = {
         ),
     ),
 
-    # LOAD_ATTR classic form (oparg&1 == 0): owner.name via PyObject_GetAttr. The method-load form (oparg&1 == 1) pushes
-    # a second self_or_null value and needs _Py_LoadAttr_StackRefSteal; we don't produce it, so the front-end refuses
-    # method loads (refuse_when_present derived from the unproduced conditional output).
+    # LOAD_ATTR. Classic form (oparg&1 == 0): owner.name via PyObject_GetAttr, pushing one value. Method-load form
+    # (oparg&1 == 1, e.g. `obj.meth()`): CPython pushes (unbound_func, self) to skip the bound-method allocation; we
+    # take the simpler equivalent - PyObject_GetAttr yields a *bound* method and we push a NULL self_or_null, so the
+    # following CALL just calls the bound method directly. Same result, one allocation heavier. The NULL is a
+    # conditional output stored only when oparg&1, so one recipe covers both forms.
     'LOAD_ATTR': Recipe(
         semantic_uop='_LOAD_ATTR',
         body=(
@@ -307,6 +370,9 @@ RECIPES: dict[str, Recipe] = {
             ),
             Close(
                 ref='owner',
+            ),
+            Null(
+                out='self_or_null',
             ),
         ),
     ),

@@ -117,8 +117,18 @@ def _decode_raw(code: types.CodeType) -> list[_Raw]:
 
         # For jump/branch ops dis resolves the absolute target offset into argval; the raw oparg (ins.arg) is the
         # encoded delta, which the (empty/flag-only) recipes never read.
-        target = ins.argval if opinfo.control in ('jump', 'branch') else None
+        target = ins.argval if opinfo.control in ('jump', 'branch', 'for_iter') else None
         raw.append(_Raw(ins.offset, opinfo, oparg, target))
+
+    # FOR_ITER's exhausted jump is JUMPBY(oparg + 1): dis reports the target as the END_FOR landing pad, but the runtime
+    # skips it (END_FOR is dead code in a plain loop) and lands on the following instruction (POP_ITER). Re-point it.
+    index_of = {r.offset: i for i, r in enumerate(raw)}
+    for i, r in enumerate(raw):
+        if r.opinfo.name == 'FOR_ITER':
+            j = index_of.get(r.target if r.target is not None else -1)
+            if j is None or j + 1 >= len(raw):
+                raise UnsupportedError('bad_jump_target', f'FOR_ITER at {r.offset} has no instruction past its target')
+            raw[i] = dc.replace(r, target=raw[j + 1].offset)
 
     return raw
 
@@ -146,10 +156,11 @@ def _control_successors(last: DecodedInstr, fallthrough: str | None) -> tuple[st
         return ()
     if control == 'jump':
         return (f'bb{last.target}',)
-    if control == 'branch':
-        # jnz on branch_flag: label[0] is taken when the flag is nonzero, label[1] is the fallthrough.
+    if control in ('branch', 'for_iter'):
+        # label[0] is the taken target, label[1] the fallthrough. For a branch it is jnz on branch_flag; for FOR_ITER
+        # the taken edge is the (one-shallower) loop exit and the fallthrough is the loop body with `next` pushed.
         if fallthrough is None:
-            raise UnsupportedError('bad_cfg', f'branch at offset {last.offset} has no fallthrough block')
+            raise UnsupportedError('bad_cfg', f'{control} at offset {last.offset} has no fallthrough block')
         return (f'bb{last.target}', fallthrough)
     # 'next': the block ends only because the next instruction is a leader; it flows into it.
     if fallthrough is None:
@@ -216,15 +227,22 @@ def decode(code: types.CodeType, *, refuse_instrumented: bool = True) -> Decoded
         succs = _control_successors(last, fallthrough_of[label])
 
         blocks[label] = Block(label, part[0].offset, entry_depth[label], tuple(instrs), succs)
-        for s in succs:
+
+        # `depth` is the fall-through exit depth. FOR_ITER's taken edge (the exhausted loop exit) is one operand
+        # shallower, since `next` is pushed only on fall-through.
+        succ_depths = dict.fromkeys(succs, depth)
+        if instrs[-1].opinfo.control == 'for_iter':
+            succ_depths[succs[0]] = depth - 1
+
+        for s, sdepth in succ_depths.items():
             if s in entry_depth:
-                if entry_depth[s] != depth:
+                if entry_depth[s] != sdepth:
                     raise UnsupportedError(
                         'stack_mismatch',
-                        f'block {s} reached with operand depth {depth} and {entry_depth[s]}',
+                        f'block {s} reached with operand depth {sdepth} and {entry_depth[s]}',
                     )
             else:
-                entry_depth[s] = depth
+                entry_depth[s] = sdepth
                 work.append(s)
 
     ordered = tuple(blocks[label_of[part[0].offset]] for part in partitions if label_of[part[0].offset] in blocks)

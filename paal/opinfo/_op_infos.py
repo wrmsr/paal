@@ -8,6 +8,7 @@ from .intrinsics import Borrow
 from .intrinsics import Close
 from .intrinsics import DoCall
 from .intrinsics import Dup
+from .intrinsics import ForIter
 from .intrinsics import Frame
 from .intrinsics import IsFalse
 from .intrinsics import IsTrue
@@ -354,6 +355,110 @@ OP_INFOS = [
     ),
 
     OpInfo(
+        name='GET_ITER',
+        inputs=(
+            'iterable',
+        ),
+        outputs=(
+            'iter',
+        ),
+        has_oparg=False,
+        pure=False,
+        may_error=True,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_GET_ITER',
+        recipe=(
+            AsObjectBorrow(
+                ref='iterable',
+                out='iterable_o',
+            ),
+            LeafCall(
+                sym='paal_get_iter',
+                args=(
+                    Tstate(),
+                    Ref(
+                        name='iterable_o',
+                    ),
+                ),
+                out='iter_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='iter_o',
+                out='iter',
+            ),
+            Close(
+                ref='iterable',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='FOR_ITER',
+        inputs=(
+            'iter',
+        ),
+        outputs=(
+            'iter',
+            'next',
+        ),
+        has_oparg=True,
+        pure=False,
+        may_error=True,
+        control='for_iter',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_FOR_ITER',
+        recipe=(
+            ForIter(
+                out='next',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='END_FOR',
+        inputs=(
+            'value',
+        ),
+        outputs=(),
+        has_oparg=False,
+        pure=False,
+        may_error=False,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_END_FOR',
+        recipe=(
+            Close(
+                ref='value',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='POP_ITER',
+        inputs=(
+            'value',
+        ),
+        outputs=(),
+        has_oparg=False,
+        pure=True,
+        may_error=False,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_POP_TOP',
+        recipe=(
+            Close(
+                ref='value',
+            ),
+        ),
+    ),
+
+    OpInfo(
         name='PUSH_NULL',
         inputs=(),
         outputs=(
@@ -428,9 +533,7 @@ OP_INFOS = [
         may_error=True,
         control='next',
         branch_flag='',
-        refuse_when_present=(
-            'oparg&1',
-        ),
+        refuse_when_present=(),
         semantic_uop='_LOAD_ATTR',
         recipe=(
             AsObjectBorrow(
@@ -456,6 +559,9 @@ OP_INFOS = [
             ),
             Close(
                 ref='owner',
+            ),
+            Null(
+                out='self_or_null',
             ),
         ),
     ),

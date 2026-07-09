@@ -17,11 +17,12 @@ from .intrinsics import Intrinsic
 
 
 # How an opcode ends its basic block, all owned by the lowerer (the recipe only supplies the value/flag):
-#   'next'   - falls through (a normal, non-block-ending op)
-#   'return' - returns outputs[0] as the frame result (RETURN_VALUE)
-#   'jump'   - unconditionally jumps to its target (JUMP_FORWARD/BACKWARD)
-#   'branch' - jumps to its target when `branch_flag` (a recipe-local 0/1 word) is nonzero, else falls through
-CONTROL_KINDS: frozenset[str] = frozenset({'next', 'return', 'jump', 'branch'})
+#   'next'     - falls through (a normal, non-block-ending op)
+#   'return'   - returns outputs[0] as the frame result (RETURN_VALUE)
+#   'jump'     - unconditionally jumps to its target (JUMP_FORWARD/BACKWARD)
+#   'branch'   - jumps to its target when `branch_flag` (a recipe-local 0/1 word) is nonzero, else falls through
+#   'for_iter' - FOR_ITER: bespoke-lowered; taken (exhausted) edge is one operand shallower than the fall-through
+CONTROL_KINDS: frozenset[str] = frozenset({'next', 'return', 'jump', 'branch', 'for_iter'})
 
 
 @dc.dataclass(frozen=True)

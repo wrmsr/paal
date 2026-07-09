@@ -151,6 +151,13 @@ class _Lowering:
 
     def _block(self, block: Block) -> None:
         self._b.block(block.label)
+
+        if block.instrs[-1].opinfo.control == 'for_iter':
+            for instr in block.instrs[:-1]:
+                self._instr(instr)
+            self._lower_for_iter(block.instrs[-1], block.successors)  # emits its own terminators
+            return
+
         env: Env = {}
         for instr in block.instrs:
             env = self._instr(instr)
@@ -226,6 +233,40 @@ class _Lowering:
     def _close_slot(self, index: int, shim: str) -> None:
         ref = self._b.load(self._slot_addr(index), ty=Ty.L)
         self._b.call(self._fnptr(self._h[shim]), [(Ty.L, ref)], ty=None)
+
+    def _lower_for_iter(self, instr: DecodedInstr, successors: tuple[str, ...]) -> None:
+        # FOR_ITER (iter -- iter, next). iter is a pass-through kept at `base`; `next` is pushed at base+1 on success.
+        # paal_for_iter advances the iterator: a non-null result means another value (steal it, push, fall through to
+        # the body); a null result is either clean exhaustion (jump to the loop-exit target, iter still live for it to
+        # close) or a real error, told apart by whether an exception is set.
+        exhausted_target, fallthrough = successors
+        entry = instr.stack_depth
+        base = self._nlp + entry - 1  # iter's operand-stack slot (inputs[0], kept)
+
+        iter_ref = self._b.load(self._slot_addr(base), ty=Ty.L)
+        self._sync_sp(entry)  # iter must stay GC-visible across the iterator's (arbitrary-Python) __next__
+        next_o = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_for_iter']),
+            [(Ty.L, self._tstate), (Ty.L, iter_ref)],
+            ty=Ty.L,
+        ))
+        has_next = self._new_cont()
+        no_next = self._new_cont()
+        self._b.jnz(next_o, has_next, no_next)
+
+        self._b.block(has_next)
+        nxt = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, next_o)], ty=Ty.L))
+        self._b.store(nxt, self._slot_addr(base + 1), ty=Ty.L)
+        self._sync_sp(entry + 1)  # [iter, next]
+        self._b.jmp(fallthrough)
+
+        self._b.block(no_next)
+        err = check.not_none(self._b.call(self._fnptr(self._h['paal_err_occurred']), [(Ty.L, self._tstate)], ty=Ty.L))
+        exhausted = self._new_cont()
+        self._b.jnz(err, _ERROR_LABEL, exhausted)  # exception set -> error exit; else the loop is exhausted
+        self._b.block(exhausted)
+        self._sync_sp(entry)  # [iter] stays for the loop-exit block (POP_ITER) to close
+        self._b.jmp(exhausted_target)
 
     def _terminate(self, instr: DecodedInstr, env: Env, successors: tuple[str, ...]) -> None:
         oi = instr.opinfo

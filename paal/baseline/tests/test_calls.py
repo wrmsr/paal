@@ -9,7 +9,6 @@ import pytest
 
 from ... import _rt
 from ... import get_code_state
-from ... import get_compile_failure
 from ... import install
 from ... import shutdown
 
@@ -104,18 +103,50 @@ def test_name_and_attribute_errors_propagate() -> None:
         shutdown()
 
 
-def test_method_load_attr_is_refused() -> None:
-    # LOAD_ATTR with the method-load bit (obj.meth()) pushes a second value and needs the stackref method helper; the
-    # baseline models only the classic form, so it must fail closed (not miscompile).
-    def call_method(o):  # noqa: ANN001, ANN202
-        return o.bit_length()
+def _method_arg(o):  # noqa: ANN001, ANN202
+    return o.bit_length()
+
+
+def _method_chain(s):  # noqa: ANN001, ANN202
+    return s.upper().strip()
+
+
+def _method_mutates(lst, x):  # noqa: ANN001, ANN202
+    lst.append(x)
+    return lst
+
+
+def test_method_calls_run_native() -> None:
+    # LOAD_ATTR method-load (obj.meth()): we push a bound method + NULL self, so CALL calls it directly. Same result.
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    class Compute:
+        def __init__(self, base: int) -> None:
+            self.base = base
+
+        def scaled(self, n: int) -> int:
+            return self.base * n
 
     install(threshold=1)
     try:
-        assert call_method(5) == 3
-        assert _wait(call_method) == 'FAILED'
-        failure = get_compile_failure(call_method)
-        assert failure is not None and failure.reason == 'unsupported_op'
+        c = Compute(3)
+
+        def user_method(obj):  # noqa: ANN001, ANN202
+            return obj.scaled(10)
+
+        assert _method_arg(255) == 8
+        assert _method_chain('  Hi  ') == 'HI'
+        assert _method_mutates([1], 2) == [1, 2]
+        assert user_method(c) == 30
+        for f in (_method_arg, _method_chain, _method_mutates, user_method):
+            assert _wait(f) == 'READY', f.__name__
+
+        assert _method_arg(1023) == 10
+        assert _method_chain('  data ') == 'DATA'
+        xs: list[int] = []
+        assert _method_mutates(xs, 7) is xs and xs == [7]
+        assert user_method(Compute(5)) == 50
     finally:
         shutdown()
 

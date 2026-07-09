@@ -14,6 +14,7 @@ from pyops.analyzer import Uop
 from pyops.analyzer import analyze_files
 
 from .intrinsics import DoCall
+from .intrinsics import ForIter
 from .intrinsics import LeafCall
 from .intrinsics import LeafCallTable
 from .intrinsics import OpargExpr
@@ -108,7 +109,7 @@ def _build_one(analysis: object, name: str, recipe: Recipe) -> OpInfo:
             if r not in available:
                 raise RecipeError(f'{name}: intrinsic {intr!r} reads undefined value {r!r}')
         uses_oparg = uses_oparg or _intr_uses_oparg(intr)
-        may_error = may_error or isinstance(intr, DoCall) or (
+        may_error = may_error or isinstance(intr, (DoCall, ForIter)) or (
             isinstance(intr, (LeafCall, LeafCallTable)) and intr.may_error
         )
         out = getattr(intr, 'out', None)
@@ -116,10 +117,15 @@ def _build_one(analysis: object, name: str, recipe: Recipe) -> OpInfo:
             available.add(out)
             produced.add(out)
 
-    # Unconditional outputs must be produced. A conditional output (size like 'oparg&1') the recipe does NOT produce is
-    # allowed: it means this op form is unsupported, and the front-end refuses any instruction whose oparg makes the
-    # slot present (see OpInfo.refuse_when_present).
-    missing = {slot_name(s) for s in outputs if slot_size_expr(s) == '' and slot_name(s) not in produced}
+    # Unconditional outputs must be produced (or be pass-through: an output whose name is also an input, e.g. FOR_ITER's
+    # `iter`, which stays on the stack). A conditional output (size like 'oparg&1') the recipe does NOT produce is
+    # allowed: the op form is unsupported and the front-end refuses opargs that make the slot present
+    # (see OpInfo.refuse_when_present).
+    input_names = {slot_name(s) for s in inputs}
+    missing = {
+        slot_name(s) for s in outputs
+        if slot_size_expr(s) == '' and slot_name(s) not in produced and slot_name(s) not in input_names
+    }
     if missing:
         raise RecipeError(f'{name}: recipe does not produce stack outputs {sorted(missing)}')
     refuse_when_present = tuple(dict.fromkeys(
