@@ -520,11 +520,20 @@ OP_INFOS = [
         outputs=(),
         has_oparg=True,
         pure=False,
-        may_error=False,
+        may_error=True,
         control='jump',
         branch_flag='',
         semantic_uop='_JUMP_BACKWARD_NO_INTERRUPT',
-        recipe=(),
+        recipe=(
+            LeafCall(
+                sym='paal_check_periodic',
+                args=(
+                    Tstate(),
+                ),
+                out='periodic',
+                may_error=True,
+            ),
+        ),
     ),
 
 ]

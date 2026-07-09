@@ -4,6 +4,11 @@ refcount regression that guards frame teardown. These run on any arch with a nat
 the pipeline above the pyqbe target flip is arch-neutral.
 """
 import gc
+import os
+import pathlib
+import subprocess
+import sys
+import textwrap
 import time
 
 import pytest
@@ -119,6 +124,70 @@ def test_compare_op_exception_propagates() -> None:
         assert _sum_to(10) == 45
     finally:
         shutdown()
+
+
+# The subprocess compiles a genuinely-unbounded native loop, arms a SIGINT after a short delay, and exits 0 only if
+# KeyboardInterrupt escapes the loop (i.e. JUMP_BACKWARD's periodic check serviced it). Run out-of-process with a hard
+# timeout so a regression to non-interruptible loops fails fast instead of hanging the suite.
+_INTERRUPT_SCRIPT = textwrap.dedent(
+    """
+    import signal, threading, time, sys
+    from paal import install, shutdown, get_code_state
+
+    def spin(n):
+        i = 0
+        while i < n:
+            i = i + 1
+        return i
+
+    def wait(f, t=5.0):
+        d = time.monotonic() + t
+        s = get_code_state(f)
+        while s['state'] not in ('READY', 'FAILED') and time.monotonic() < d:
+            time.sleep(0.01); s = get_code_state(f)
+        return s['state']
+
+    install(threshold=1)
+    try:
+        spin(3)
+        if wait(spin) != 'READY':
+            sys.exit(2)
+        threading.Timer(0.4, lambda: signal.raise_signal(signal.SIGINT)).start()
+        try:
+            spin(10 ** 18)            # unbounded in native code; only an interrupt escapes it
+            sys.exit(1)               # loop returned -> was NOT interrupted -> fail
+        except KeyboardInterrupt:
+            sys.exit(0)               # interrupted -> pass
+    finally:
+        shutdown()
+    """,
+)
+
+
+def test_hot_loop_is_interruptible() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+    if not hasattr(__import__('signal'), 'SIGINT'):
+        pytest.skip('no SIGINT on this platform')
+
+    repo_root = pathlib.Path(__file__).resolve().parents[3]
+    try:
+        proc = subprocess.run(
+            [sys.executable, '-c', _INTERRUPT_SCRIPT],
+            cwd=os.fspath(repo_root),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise AssertionError(
+            'hot native loop never returned - it is not interruptible (deadlocked the subprocess)',
+        ) from None
+
+    assert proc.returncode == 0, (
+        f'interrupt subprocess failed rc={proc.returncode}\nstdout={proc.stdout}\nstderr={proc.stderr}'
+    )
 
 
 def test_native_frames_do_not_leak_locals() -> None:

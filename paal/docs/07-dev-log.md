@@ -42,8 +42,11 @@ coercion). Both return a `PyObject*` so error detection rides on a genuine NULL 
 free-threading `PyStackRef_NULL` is *not* bit-zero (`Py_TAG_DEFERRED`), so only a real `PyObject*` NULL works with the
 existing `jnz`-on-result error path.
 
-`RESUME` is still skipped and `JUMP_BACKWARD` defers `_CHECK_PERIODIC` (the eval-breaker/signal check), a documented soft
-spot: a hot jitted loop is not yet interruptible.
+`RESUME` is still skipped. `JUMP_BACKWARD` runs a real periodic check on every backedge (`paal_check_periodic`, folding
+the interpreter's `_CHECK_PERIODIC`): it reports a QSBR quiescent state so free-threaded reclamation progresses in tight
+loops, and services the eval breaker via `_Py_HandlePending` when armed. On a pending event (a signal set an exception,
+e.g. `KeyboardInterrupt`) the leaf returns NULL and the ordinary error exit unwinds - so **hot jitted loops are
+interruptible** (Ctrl-C escapes a native loop; verified out-of-process in `test_hot_loop_is_interruptible`).
 
 Verified natively (amd64): `if/else` over int/str/list/None/float truthiness; `while` summation through 1000 iterations
 (COMPARE_OP + POP_JUMP_IF_FALSE + the JUMP_BACKWARD backedge + STORE_FAST_LOAD_FAST); tuple-swap via
@@ -79,5 +82,5 @@ depth, instead of to the NULL return. Building those exceptional edges into the 
 generated `_op_infos.py` now holds 17 ops.
 
 Next targets (named seams, not built): exceptional CFG edges + handler lowering; the operand-stack-evaporation pass
-(stack values into SSA temps instead of localsplus); `_CHECK_PERIODIC` on backedges so hot loops stay interruptible;
-more opcodes via the recipe table; and exercising the arm64 path on real hardware.
+(stack values into SSA temps instead of localsplus); more opcodes via the recipe table; and exercising the arm64 path on
+real hardware.

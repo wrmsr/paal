@@ -378,12 +378,23 @@ RECIPES: dict[str, Recipe] = {
         body=(),
     ),
 
-    # v1 validates against _JUMP_BACKWARD_NO_INTERRUPT and defers _CHECK_PERIODIC (the eval-breaker/signal check),
-    # exactly as it skips RESUME - a documented soft spot: a hot jitted loop is not yet interruptible.
+    # The JUMP_BACKWARD macro is _CHECK_PERIODIC + _JUMP_BACKWARD_NO_INTERRUPT. We validate the (empty) stack effect
+    # against the latter and fold the former into paal_check_periodic: a may_error leaf on the backedge that services
+    # signals/GIL/pending work, so jitted loops are interruptible (Ctrl-C escapes a hot loop) and report QSBR quiescent
+    # states. On a pending exception the leaf returns NULL and the ordinary error exit unwinds.
     'JUMP_BACKWARD': Recipe(
         semantic_uop='_JUMP_BACKWARD_NO_INTERRUPT',
         control='jump',
-        body=(),
+        body=(
+            LeafCall(
+                sym='paal_check_periodic',
+                args=(
+                    Tstate(),
+                ),
+                out='periodic',
+                may_error=True,
+            ),
+        ),
     ),
 
 }

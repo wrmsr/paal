@@ -4,9 +4,11 @@
 #include "python.hh"
 #include "rt.hh"
 
-#include "internal/pycore_ceval.h"     // _PyEval_BinaryOps
+#include "internal/pycore_ceval.h"     // _PyEval_BinaryOps, _PY_EVAL_EVENTS_MASK, _Py_HandlePending
 #include "internal/pycore_long.h"      // _PyLong_SMALL_INTS, _PY_NSMALLNEGINTS
+#include "internal/pycore_qsbr.h"      // _Py_qsbr_quiescent_state
 #include "internal/pycore_stackref.h"  // _PyStackRef and its ops
+#include "internal/pycore_tstate.h"    // _PyThreadStateImpl (for the qsbr handle)
 
 
 static uint64_t
@@ -247,6 +249,26 @@ paal_small_int(uint32_t oparg)
 }
 
 
+// The eval-breaker check the interpreter runs on every backedge (the _CHECK_PERIODIC half of JUMP_BACKWARD): report a
+// QSBR quiescent state so free-threaded memory reclamation can make progress in tight loops, then service pending work
+// (signals/KeyboardInterrupt, GIL requests, async exceptions, pending calls) if the breaker is armed. Returns a
+// non-null sentinel on success and NULL when _Py_HandlePending set an exception, so the generated code routes it
+// through the ordinary may_error NULL path to the error exit. This is what makes jitted loops interruptible.
+static void *
+paal_check_periodic(PyThreadState *tstate)
+{
+#ifdef Py_GIL_DISABLED
+    _Py_qsbr_quiescent_state(reinterpret_cast<_PyThreadStateImpl *>(tstate)->qsbr);
+#endif
+    if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) {
+        if (_Py_HandlePending(tstate) != 0) {
+            return nullptr;
+        }
+    }
+    return tstate;
+}
+
+
 static int
 paal_rt_set_helper_addr(PyObject *dict, const char *name, uintptr_t addr)
 {
@@ -323,6 +345,11 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_set_stacktop", reinterpret_cast<uintptr_t>(paal_set_stacktop)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_frame_const", reinterpret_cast<uintptr_t>(paal_frame_const)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_small_int", reinterpret_cast<uintptr_t>(paal_small_int)) < 0 ||
+        paal_rt_set_helper_addr(
+            dict,
+            "paal_check_periodic",
+            reinterpret_cast<uintptr_t>(paal_check_periodic)
+        ) < 0 ||
         paal_rt_set_helper_addr(dict, "_PyEval_BinaryOps", reinterpret_cast<uintptr_t>(_PyEval_BinaryOps)) < 0
     ) {
         Py_DECREF(dict);
