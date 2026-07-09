@@ -13,12 +13,17 @@ import pyops
 from pyops.analyzer import Uop
 from pyops.analyzer import analyze_files
 
+from .intrinsics import DoCall
 from .intrinsics import LeafCall
 from .intrinsics import LeafCallTable
 from .intrinsics import OpargExpr
 from .intrinsics import Ref
 from .opinfo import CONTROL_KINDS
 from .opinfo import OpInfo
+from .opinfo import Slot
+from .opinfo import StackSlot
+from .opinfo import slot_name
+from .opinfo import slot_size_expr
 from .recipes import RECIPES
 from .recipes import Recipe
 
@@ -55,22 +60,46 @@ def _intr_uses_oparg(intr: object) -> bool:
     return False
 
 
+def _find_uop(inst: object, name: str, opname: str) -> Uop:
+    uop = next((p for p in inst.parts if isinstance(p, Uop) and p.name == name), None)  # type: ignore[attr-defined]
+    if uop is None:
+        parts = [p.name for p in inst.parts]  # type: ignore[attr-defined]
+        raise RecipeError(f'{opname}: uop {name!r} not among parts {parts}')
+    return uop
+
+
+def _norm_size(size: str) -> str:
+    # pyops writes a single unconditional slot as '' or '1'; normalize both to '' so the table stays a bare name.
+    return '' if size in ('', '1') else size.replace(' ', '')
+
+
+def _slot(stack_item: object) -> Slot:
+    size = _norm_size(getattr(stack_item, 'size', '') or '')
+    nm = getattr(stack_item, 'name')  # noqa: B009
+    return nm if size == '' else StackSlot(nm, size)
+
+
 def _build_one(analysis: object, name: str, recipe: Recipe) -> OpInfo:
     inst = analysis.instructions.get(name)  # type: ignore[attr-defined]
     if inst is None:
         raise RecipeError(f'{name}: not an instruction in bytecodes.c')
 
-    uop = next((p for p in inst.parts if isinstance(p, Uop) and p.name == recipe.semantic_uop), None)
-    if uop is None:
-        parts = [p.name for p in inst.parts]
-        raise RecipeError(f'{name}: semantic uop {recipe.semantic_uop!r} not among parts {parts}')
-
-    inputs = tuple(s.name for s in uop.stack.inputs)
-    outputs = tuple(s.name for s in uop.stack.outputs)
+    uop = _find_uop(inst, recipe.semantic_uop, name)
+    inputs: tuple[Slot, ...] = tuple(_slot(s) for s in uop.stack.inputs)
+    outputs: list[Slot] = [_slot(s) for s in uop.stack.outputs]
     has_oparg = bool(uop.properties.oparg)
     pure = bool(uop.properties.pure)
 
-    available = set(inputs)
+    # Some instructions span uops (LOAD_GLOBAL = _LOAD_GLOBAL + _PUSH_NULL_CONDITIONAL). also_uops append their pushes
+    # to the stack shape; we only support append-only extras (no inter-uop stack consumption) and fail closed otherwise.
+    for extra_name in recipe.also_uops:
+        extra = _find_uop(inst, extra_name, name)
+        if extra.stack.inputs:
+            raise RecipeError(f'{name}: also_uop {extra_name!r} consumes stack; only append-only extras are supported')
+        outputs.extend(_slot(s) for s in extra.stack.outputs)
+        has_oparg = has_oparg or bool(extra.properties.oparg)
+
+    available = {slot_name(s) for s in inputs}
     produced: set[str] = set()
     may_error = False
     uses_oparg = False
@@ -79,15 +108,23 @@ def _build_one(analysis: object, name: str, recipe: Recipe) -> OpInfo:
             if r not in available:
                 raise RecipeError(f'{name}: intrinsic {intr!r} reads undefined value {r!r}')
         uses_oparg = uses_oparg or _intr_uses_oparg(intr)
-        may_error = may_error or (isinstance(intr, (LeafCall, LeafCallTable)) and intr.may_error)
+        may_error = may_error or isinstance(intr, DoCall) or (
+            isinstance(intr, (LeafCall, LeafCallTable)) and intr.may_error
+        )
         out = getattr(intr, 'out', None)
         if out is not None:
             available.add(out)
             produced.add(out)
 
-    missing = set(outputs) - produced
+    # Unconditional outputs must be produced. A conditional output (size like 'oparg&1') the recipe does NOT produce is
+    # allowed: it means this op form is unsupported, and the front-end refuses any instruction whose oparg makes the
+    # slot present (see OpInfo.refuse_when_present).
+    missing = {slot_name(s) for s in outputs if slot_size_expr(s) == '' and slot_name(s) not in produced}
     if missing:
         raise RecipeError(f'{name}: recipe does not produce stack outputs {sorted(missing)}')
+    refuse_when_present = tuple(dict.fromkeys(
+        slot_size_expr(s) for s in outputs if slot_size_expr(s) != '' and slot_name(s) not in produced
+    ))
     if uses_oparg and not has_oparg:
         raise RecipeError(f'{name}: recipe uses oparg but the DSL marks no oparg')
 
@@ -106,12 +143,13 @@ def _build_one(analysis: object, name: str, recipe: Recipe) -> OpInfo:
     return OpInfo(
         name=name,
         inputs=inputs,
-        outputs=outputs,
+        outputs=tuple(outputs),
         has_oparg=has_oparg,
         pure=pure,
         may_error=may_error,
         control=recipe.control,
         branch_flag=recipe.branch_flag,
+        refuse_when_present=refuse_when_present,
         semantic_uop=recipe.semantic_uop,
         recipe=recipe.body,
     )
@@ -165,14 +203,17 @@ def _pp(obj: object, level: int) -> str:
 
 
 def render_module(opinfos: list[OpInfo]) -> str:
-    intr_names = sorted(n for n in _classes_used(opinfos) if n != 'OpInfo')
+    # StackSlot is defined alongside OpInfo; everything else used in the table is an intrinsic node.
+    used = _classes_used(opinfos)
+    opinfo_names = sorted(n for n in used if n in ('OpInfo', 'StackSlot'))
+    intr_names = sorted(n for n in used if n not in ('OpInfo', 'StackSlot'))
     parts = [
         '# @omlish-generated',
         '# ruff: noqa',
         '# flake8: noqa',
         '"""Generated by paal.opinfo._gen from pyops/csrc/bytecodes.c + recipes.py; run `make gen-opinfo`."""',
         *(f'from .intrinsics import {n}' for n in intr_names),
-        'from .opinfo import OpInfo',
+        *(f'from .opinfo import {n}' for n in opinfo_names),
         '',
         '',
         'OP_INFOS = [',

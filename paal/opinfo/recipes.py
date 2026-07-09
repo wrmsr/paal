@@ -17,6 +17,7 @@ from .intrinsics import AsObjectBorrow
 from .intrinsics import AsObjectSteal
 from .intrinsics import Borrow
 from .intrinsics import Close
+from .intrinsics import DoCall
 from .intrinsics import Dup
 from .intrinsics import Frame
 from .intrinsics import Intrinsic
@@ -26,6 +27,7 @@ from .intrinsics import LeafCall
 from .intrinsics import LeafCallTable
 from .intrinsics import LoadLocal
 from .intrinsics import New
+from .intrinsics import Null
 from .intrinsics import Oparg
 from .intrinsics import OpargHi
 from .intrinsics import OpargLo
@@ -45,6 +47,7 @@ class Recipe:
     body: tuple[Intrinsic, ...]
     control: str = 'next'           # how the op ends its block: 'next'|'return'|'jump'|'branch' (see OpInfo)
     branch_flag: str = ''           # for control=='branch', the recipe-local word to jnz on
+    also_uops: tuple[str, ...] = ()  # extra append-only uops whose pushes join the stack shape (LOAD_GLOBAL's null)
 
 
 # Insertion order is preserved into the generated table (author-controlled, deterministic). Formatted to match the
@@ -216,6 +219,94 @@ RECIPES: dict[str, Recipe] = {
             ),
             XClose(
                 ref='old',
+            ),
+        ),
+    ),
+
+    'POP_TOP': Recipe(
+        semantic_uop='_POP_TOP',
+        body=(
+            Close(
+                ref='value',
+            ),
+        ),
+    ),
+
+    # CALL is variable-arity ([callable, self_or_null, args[oparg]] -- res); DoCall marks the lowerer's bespoke path.
+    'CALL': Recipe(
+        semantic_uop='_DO_CALL',
+        body=(
+            DoCall(
+                out='res',
+            ),
+        ),
+    ),
+
+    'PUSH_NULL': Recipe(
+        semantic_uop='_PUSH_NULL',
+        body=(
+            Null(
+                out='res',
+            ),
+        ),
+    ),
+
+    # LOAD_GLOBAL spans two uops: _LOAD_GLOBAL pushes the value, _PUSH_NULL_CONDITIONAL pushes a NULL above it when
+    # oparg&1 (the call form, so a following CALL sees callable=value, self_or_null=NULL). paal_load_global does the
+    # globals->builtins lookup and hands back an owned PyObject* (or NULL on NameError) for the usual Steal path.
+    'LOAD_GLOBAL': Recipe(
+        semantic_uop='_LOAD_GLOBAL',
+        also_uops=('_PUSH_NULL_CONDITIONAL',),
+        body=(
+            LeafCall(
+                sym='paal_load_global',
+                args=(
+                    Tstate(),
+                    Frame(),
+                    Oparg(),
+                ),
+                out='obj',
+                may_error=True,
+            ),
+            Steal(
+                obj='obj',
+                out='res',
+            ),
+            Null(
+                out='null',
+            ),
+        ),
+    ),
+
+    # LOAD_ATTR classic form (oparg&1 == 0): owner.name via PyObject_GetAttr. The method-load form (oparg&1 == 1) pushes
+    # a second self_or_null value and needs _Py_LoadAttr_StackRefSteal; we don't produce it, so the front-end refuses
+    # method loads (refuse_when_present derived from the unproduced conditional output).
+    'LOAD_ATTR': Recipe(
+        semantic_uop='_LOAD_ATTR',
+        body=(
+            AsObjectBorrow(
+                ref='owner',
+                out='owner_o',
+            ),
+            LeafCall(
+                sym='paal_getattr',
+                args=(
+                    Tstate(),
+                    Frame(),
+                    Ref(
+                        name='owner_o',
+                    ),
+                    Oparg(),
+                ),
+                out='attr_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='attr_o',
+                out='attr',
+            ),
+            Close(
+                ref='owner',
             ),
         ),
     ),

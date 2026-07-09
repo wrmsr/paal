@@ -16,6 +16,7 @@ import types
 
 from ..opinfo import OP_INFO_BY_NAME
 from ..opinfo import OpInfo
+from ..opinfo import eval_size
 from .exceptiontable import parse_exception_table
 
 
@@ -107,10 +108,17 @@ def _decode_raw(code: types.CodeType) -> list[_Raw]:
         if opinfo is None:
             raise UnsupportedError('unsupported_op', f'unsupported opcode {op}')
 
+        oparg = ins.arg or 0
+        # An op whose recipe omits a conditional slot only supports oparg values where that slot is absent (e.g. the
+        # method-load form of LOAD_ATTR); refuse the ones that would need it.
+        for size_expr in opinfo.refuse_when_present:
+            if eval_size(size_expr, oparg) > 0:
+                raise UnsupportedError('unsupported_op', f'{op} form (oparg={oparg}) is not modelled by the baseline')
+
         # For jump/branch ops dis resolves the absolute target offset into argval; the raw oparg (ins.arg) is the
         # encoded delta, which the (empty/flag-only) recipes never read.
         target = ins.argval if opinfo.control in ('jump', 'branch') else None
-        raw.append(_Raw(ins.offset, opinfo, ins.arg or 0, target))
+        raw.append(_Raw(ins.offset, opinfo, oparg, target))
 
     return raw
 
@@ -196,11 +204,11 @@ def decode(code: types.CodeType, *, refuse_instrumented: bool = True) -> Decoded
         depth = entry_depth[label]
         instrs: list[DecodedInstr] = []
         for r in part:
-            n_in = len(r.opinfo.inputs)
+            n_in = r.opinfo.pops(r.oparg)      # oparg-aware (CALL pops 2 + oparg, etc.)
             if n_in > depth:
                 raise UnsupportedError('stack_underflow', f'{r.opinfo.name} needs {n_in} inputs at depth {depth}')
             instrs.append(DecodedInstr(r.offset, r.opinfo, r.oparg, depth, r.target))
-            depth = depth - n_in + len(r.opinfo.outputs)
+            depth = depth - n_in + r.opinfo.pushes(r.oparg)
 
         last = instrs[-1]
         if not last.opinfo.terminator and fallthrough_of[label] is None:

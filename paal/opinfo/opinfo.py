@@ -3,7 +3,10 @@ OpInfo: one declarative table entry per supported opcode. It bundles our hand-au
 with facts pulled from pyops (stack effect, properties), validated against the DSL at codegen time. The generated
 `_op_infos.py` is a flat list of these; sub-views are derived from that single list at import (see __init__).
 
-Stack slots are named only - in v1 every operand-stack element is a 64-bit `_PyStackRef`, so a name is enough.
+Every operand-stack element is a 64-bit `_PyStackRef`, so a slot is usually just a name. Some opcodes have
+oparg-dependent stack shapes (CALL's `args[oparg]`, the conditional `null`/`self_or_null` of the call-form
+LOAD_GLOBAL/LOAD_ATTR); those slots carry a `size` expression and are written as `StackSlot(name, size)` in the table,
+while the common single-slot case stays a bare string.
 """
 import dataclasses as dc
 
@@ -21,16 +24,51 @@ from .intrinsics import Intrinsic
 CONTROL_KINDS: frozenset[str] = frozenset({'next', 'return', 'jump', 'branch'})
 
 
+@dc.dataclass(frozen=True)
+class StackSlot:
+    """An operand-stack slot with an oparg-dependent count. `size` is an oparg expression; '' means one slot."""
+
+    name: str
+    size: str
+
+
+Slot = str | StackSlot
+
+
+def slot_name(slot: Slot) -> str:
+    return slot.name if isinstance(slot, StackSlot) else slot
+
+
+def slot_size_expr(slot: Slot) -> str:
+    return slot.size if isinstance(slot, StackSlot) else ''
+
+
+def eval_size(expr: str, oparg: int) -> int:
+    """Evaluate a slot's size expression for a concrete oparg. '' is one slot; the few oparg forms we model are here."""
+
+    if expr == '':
+        return 1
+    e = expr.replace(' ', '')
+    if e == 'oparg':
+        return oparg
+    if e == 'oparg&1':
+        return oparg & 1
+    raise ValueError(f'unsupported stack-slot size expression {expr!r}')
+
+
 @dc.dataclass(frozen=True, kw_only=True)
 class OpInfo:
     name: str                       # the (canonical) opcode name, e.g. 'BINARY_OP'
-    inputs: tuple[str, ...]         # operand-stack inputs, bottom-to-top (each a _PyStackRef)
-    outputs: tuple[str, ...]        # operand-stack outputs, bottom-to-top
+    inputs: tuple[Slot, ...]        # operand-stack inputs, bottom-to-top (each a _PyStackRef; may be oparg-sized)
+    outputs: tuple[Slot, ...]       # operand-stack outputs, bottom-to-top
     has_oparg: bool                 # whether the opcode takes an oparg (pyops property)
     pure: bool                      # pyops `pure` annotation (no side effects)
     may_error: bool                 # the recipe can jump to the error exit (NULL-returning leaf, etc.)
     control: str                    # how the op ends its block (see CONTROL_KINDS) - owned by the lowerer
     branch_flag: str                # for control=='branch', the recipe-local word to test (else '')
+    # size expressions of conditional slots the recipe does NOT model: the front-end refuses any instruction whose
+    # oparg makes one of these present (e.g. LOAD_ATTR's method-load `self_or_null[oparg&1]`, which v1 doesn't lower).
+    refuse_when_present: tuple[str, ...]
     semantic_uop: str               # the pyops uop the recipe was derived from / validated against
     recipe: tuple[Intrinsic, ...]   # the opcode-semantics IR
 
@@ -39,3 +77,9 @@ class OpInfo:
         """Whether this op ends its basic block (anything but a plain fall-through)."""
 
         return self.control != 'next'
+
+    def pops(self, oparg: int) -> int:
+        return sum(eval_size(slot_size_expr(s), oparg) for s in self.inputs)
+
+    def pushes(self, oparg: int) -> int:
+        return sum(eval_size(slot_size_expr(s), oparg) for s in self.outputs)

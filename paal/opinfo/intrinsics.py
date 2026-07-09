@@ -67,6 +67,13 @@ class Intrinsic:
 
 
 @dc.dataclass(frozen=True)
+class Null(Intrinsic):
+    """out = PyStackRef_NULL: the null marker PUSH_NULL and the call-form LOAD_GLOBAL/LOAD_ATTR push (shimmed)."""
+
+    out: str
+
+
+@dc.dataclass(frozen=True)
 class LoadLocal(Intrinsic):
     """out = GETLOCAL(index): the _PyStackRef in frame->localsplus[index]."""
 
@@ -165,6 +172,18 @@ class IsTrue(Intrinsic):
     """out = PyStackRef_IsTrue(ref): a 0/1 word - ref is Py_True (shimmed; ref must be a bool singleton)."""
 
     ref: str
+    out: str
+
+
+@dc.dataclass(frozen=True)
+class DoCall(Intrinsic):
+    """out = vectorcall of the operand-stack [callable, self_or_null, args[oparg]] window (may raise).
+
+    A marker for the lowerer's bespoke CALL path: the args are variable-arity and the input cleanup is a runtime-count
+    loop, neither of which the fixed-slot recipe walk expresses. The lowerer computes the localsplus args pointer,
+    calls the paal_call shim, and closes callable/self/args on the success path.
+    """
+
     out: str
 
 

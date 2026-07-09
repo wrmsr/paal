@@ -43,6 +43,11 @@ def test_table_shapes() -> None:
         'POP_JUMP_IF_TRUE',
         'JUMP_FORWARD',
         'JUMP_BACKWARD',
+        'LOAD_GLOBAL',
+        'LOAD_ATTR',
+        'PUSH_NULL',
+        'POP_TOP',
+        'CALL',
     }
 
     binop = OP_INFO_BY_NAME['BINARY_OP']
@@ -69,9 +74,30 @@ def test_table_shapes() -> None:
     assert jf.control == 'jump' and jf.inputs == () and jf.terminator
 
 
+def test_oparg_sized_stack_slots() -> None:
+    from ..opinfo import StackSlot  # noqa: PLC0415
+
+    # LOAD_GLOBAL pushes the value plus a conditional NULL (the call form); stack effect is oparg-dependent
+    lg = OP_INFO_BY_NAME['LOAD_GLOBAL']
+    assert lg.outputs == ('res', StackSlot('null', 'oparg&1'))
+    assert lg.pushes(0) == 1 and lg.pushes(1) == 2 and lg.refuse_when_present == ()
+
+    # LOAD_ATTR models only the classic form; the method-load's conditional self_or_null is refused, not produced
+    la = OP_INFO_BY_NAME['LOAD_ATTR']
+    assert la.inputs == ('owner',)
+    assert la.outputs == ('attr', StackSlot('self_or_null', 'oparg&1'))
+    assert la.refuse_when_present == ('oparg&1',)
+
+    # CALL consumes callable + self_or_null + an oparg-sized args array (bespoke lowering handles the array)
+    call = OP_INFO_BY_NAME['CALL']
+    assert call.inputs == ('callable', 'self_or_null', StackSlot('args', 'oparg'))
+    assert call.outputs == ('res',) and call.may_error
+    assert call.pops(0) == 2 and call.pops(3) == 5 and call.pushes(3) == 1
+
+
 def test_derived_views_come_from_single_list() -> None:
     assert all(oi in OP_INFOS for oi in PURE_OP_INFOS)
-    assert {oi.name for oi in PURE_OP_INFOS} == {'LOAD_FAST', 'LOAD_FAST_BORROW'}
+    assert {oi.name for oi in PURE_OP_INFOS} == {'LOAD_FAST', 'LOAD_FAST_BORROW', 'POP_TOP', 'PUSH_NULL'}
 
 
 def test_codegen_validates_name_flow() -> None:
@@ -89,10 +115,18 @@ def test_codegen_validates_name_flow() -> None:
 
 
 def test_every_output_is_produced() -> None:
-    # structural invariant the codegen guarantees: each declared stack output is produced by some intrinsic
+    # structural invariant: every UNCONDITIONAL output is produced by some intrinsic; a conditional output the recipe
+    # omits must instead be recorded in refuse_when_present (the front-end refuses opargs that would need it).
+    from ..opinfo import slot_name  # noqa: PLC0415
+    from ..opinfo import slot_size_expr  # noqa: PLC0415
+
     for oi in OP_INFOS:
         produced = {getattr(node, 'out', None) for node in oi.recipe}
-        assert set(oi.outputs) <= produced, oi.name
+        for slot in oi.outputs:
+            if slot_name(slot) in produced:
+                continue
+            assert slot_size_expr(slot) != '', f'{oi.name}: unconditional output {slot!r} not produced'
+            assert slot_size_expr(slot) in oi.refuse_when_present, f'{oi.name}: {slot!r} neither produced nor refused'
 
 
 def test_intrinsics_are_a_type_hierarchy() -> None:

@@ -1,0 +1,305 @@
+"""
+End-to-end tests for the calls/globals/attributes frontier through the real JIT. Stage 1a covers LOAD_GLOBAL,
+LOAD_ATTR (classic form), PUSH_NULL and POP_TOP; CALL arrives in a later slice.
+"""
+import gc
+import time
+
+import pytest
+
+from ... import _rt
+from ... import get_code_state
+from ... import get_compile_failure
+from ... import install
+from ... import shutdown
+
+
+##
+
+
+_GLOBAL_VALUE = 1234
+
+
+def _native() -> bool:
+    return _rt.get_build_info()['machine'] in ('arm64', 'amd64')
+
+
+def _wait(fn: object, timeout: float = 3.0) -> str:
+    deadline = time.monotonic() + timeout
+    state = get_code_state(fn)
+    while state['state'] not in ('READY', 'FAILED') and time.monotonic() < deadline:
+        time.sleep(0.01)
+        state = get_code_state(fn)
+    return state['state']
+
+
+class _Box:
+    def __init__(self, value: object) -> None:
+        self.value = value
+        self.inner = self
+
+
+def _read_global():  # noqa: ANN202
+    return _GLOBAL_VALUE
+
+
+def _read_attr(o):  # noqa: ANN001, ANN202
+    return o.value
+
+
+def _read_attr_chain(o):  # noqa: ANN001, ANN202
+    return o.inner.value
+
+
+def test_load_global_runs_native() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    install(threshold=1)
+    try:
+        assert _read_global() == 1234
+        assert _wait(_read_global) == 'READY'
+        assert _read_global() == 1234
+    finally:
+        shutdown()
+
+
+def test_load_attr_runs_native() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    box = _Box(7)
+    install(threshold=1)
+    try:
+        assert _read_attr(box) == 7
+        assert _read_attr_chain(box) == 7
+        assert _wait(_read_attr) == 'READY'
+        assert _wait(_read_attr_chain) == 'READY'
+        assert _read_attr(_Box('hi')) == 'hi'
+        assert _read_attr_chain(_Box(99)) == 99
+    finally:
+        shutdown()
+
+
+def test_name_and_attribute_errors_propagate() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    def missing_global():  # noqa: ANN202
+        return _DEFINITELY_NOT_DEFINED  # type: ignore[name-defined]  # noqa: F821
+
+    install(threshold=1)
+    try:
+        with pytest.raises(NameError):
+            missing_global()
+        assert _wait(missing_global) == 'READY'
+        with pytest.raises(NameError):
+            missing_global()
+
+        _read_attr(_Box(1))
+        assert _wait(_read_attr) == 'READY'
+        with pytest.raises(AttributeError):
+            _read_attr(object())  # a plain object has no `.value`
+    finally:
+        shutdown()
+
+
+def test_method_load_attr_is_refused() -> None:
+    # LOAD_ATTR with the method-load bit (obj.meth()) pushes a second value and needs the stackref method helper; the
+    # baseline models only the classic form, so it must fail closed (not miscompile).
+    def call_method(o):  # noqa: ANN001, ANN202
+        return o.bit_length()
+
+    install(threshold=1)
+    try:
+        assert call_method(5) == 3
+        assert _wait(call_method) == 'FAILED'
+        failure = get_compile_failure(call_method)
+        assert failure is not None and failure.reason == 'unsupported_op'
+    finally:
+        shutdown()
+
+
+def _call_len(x):  # noqa: ANN001, ANN202
+    return len(x)
+
+
+def _call1(f, x):  # noqa: ANN001, ANN202
+    return f(x)
+
+
+def _call2(f, a, b):  # noqa: ANN001, ANN202
+    return f(a, b)
+
+
+def _call_nested(x):  # noqa: ANN001, ANN202
+    return len(str(x))
+
+
+def _call_stmt(f):  # noqa: ANN001, ANN202
+    f()
+    return 99
+
+
+def _fib(n):  # noqa: ANN001, ANN202
+    if n < 2:
+        return n
+    return _fib(n - 1) + _fib(n - 2)
+
+
+def test_call_builtin_and_function() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    install(threshold=1)
+    try:
+        assert _call_len([1, 2, 3]) == 3
+        assert _call2(lambda a, b: a + b, 2, 3) == 5
+        assert _wait(_call_len) == 'READY'
+        assert _wait(_call2) == 'READY'
+
+        assert _call_len('hello') == 5
+        assert _call2(lambda a, b: a * b, 6, 7) == 42
+    finally:
+        shutdown()
+
+
+def test_call_nested_and_statement() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    install(threshold=1)
+    try:
+        seen: list[int] = []
+        assert _call_nested(12345) == 5
+        assert _call_stmt(lambda: seen.append(1)) == 99
+        assert _wait(_call_nested) == 'READY'
+        assert _wait(_call_stmt) == 'READY'
+
+        assert _call_nested([1, 2]) == len(str([1, 2]))
+        assert _call_stmt(lambda: seen.append(2)) == 99
+        assert seen == [1, 2]
+    finally:
+        shutdown()
+
+
+def test_call_many_args() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    def call5(f, a, b, c, d, e):  # noqa: ANN001, ANN202  -- 5 args crosses the fast-call small-stack boundary
+        return f(a, b, c, d, e)
+
+    install(threshold=1)
+    try:
+        assert call5(lambda *a: sum(a), 1, 2, 3, 4, 5) == 15
+        assert _wait(call5) == 'READY'
+        assert call5(lambda a, b, c, d, e: a * b * c * d * e, 1, 2, 3, 4, 5) == 120
+    finally:
+        shutdown()
+
+
+def test_call_recursion_through_jit() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    install(threshold=1)
+    try:
+        assert _fib(5) == 5
+        assert _wait(_fib) == 'READY'
+        # the recursive callee is the same (now-native) code object: exercises nested JIT frames + teardown
+        assert _fib(10) == 55
+        assert _fib(15) == 610
+    finally:
+        shutdown()
+
+
+def test_callee_exceptions_propagate() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    def boom(_):  # noqa: ANN001, ANN202
+        raise RuntimeError('kaboom')
+
+    install(threshold=1)
+    try:
+        _call2(lambda a, b: a, 1, 2)
+        assert _wait(_call2) == 'READY'
+
+        with pytest.raises(RuntimeError, match='kaboom'):
+            _call2(lambda a, b: boom(a), 1, 2)
+        with pytest.raises(TypeError):
+            _call2(123, 1, 2)  # 123 is not callable
+        assert _call2(lambda a, b: a + b, 4, 5) == 9  # healthy afterward
+    finally:
+        shutdown()
+
+
+def test_call_does_not_leak_args_or_callable() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    arg_finalized: list[int] = []
+    callable_finalized: list[int] = []
+
+    class Arg:
+        def __del__(self) -> None:
+            arg_finalized.append(1)
+
+    class Held:
+        def __del__(self) -> None:
+            callable_finalized.append(1)
+
+    def taker(_):  # noqa: ANN001, ANN202
+        return None
+
+    def make_callable():  # noqa: ANN202  -- a closure that actually captures a Held instance
+        held = Held()
+        return lambda x: (held, x)[1]
+
+    install(threshold=1)
+    try:
+        _call1(taker, 0)
+        assert _wait(_call1) == 'READY'
+
+        # the argument object must be released after the call closes its stack slots
+        for _ in range(500):
+            arg = Arg()
+            _call1(taker, arg)
+            del arg
+        gc.collect()
+        assert len(arg_finalized) == 500, f'leaked {500 - len(arg_finalized)} argument objects'
+
+        # a fresh callable each iteration (capturing a Held) must be released too
+        for _ in range(500):
+            fn = make_callable()
+            _call1(fn, 0)
+            del fn
+        gc.collect()
+        assert len(callable_finalized) == 500, f'leaked {500 - len(callable_finalized)} callables'
+    finally:
+        shutdown()
+
+
+def test_attr_reads_do_not_leak() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    finalized: list[int] = []
+
+    class Tracked:
+        def __del__(self) -> None:
+            finalized.append(1)
+
+    install(threshold=1)
+    try:
+        _read_attr(_Box(0))
+        assert _wait(_read_attr) == 'READY'
+        for _ in range(500):
+            box = _Box(Tracked())
+            assert type(_read_attr(box)).__name__ == 'Tracked'
+            del box
+        gc.collect()
+        assert len(finalized) == 500
+    finally:
+        shutdown()

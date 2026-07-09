@@ -23,10 +23,15 @@ from ..mir import Ty
 from ..mir.nodes import Const
 from ..mir.nodes import Temp
 from ..mir.nodes import Value
+from ..opinfo import Slot
+from ..opinfo import eval_size
+from ..opinfo import slot_name
+from ..opinfo import slot_size_expr
 from ..opinfo.intrinsics import AsObjectBorrow
 from ..opinfo.intrinsics import AsObjectSteal
 from ..opinfo.intrinsics import Borrow
 from ..opinfo.intrinsics import Close
+from ..opinfo.intrinsics import DoCall
 from ..opinfo.intrinsics import Dup
 from ..opinfo.intrinsics import Frame
 from ..opinfo.intrinsics import Intrinsic
@@ -37,6 +42,7 @@ from ..opinfo.intrinsics import LeafCall
 from ..opinfo.intrinsics import LeafCallTable
 from ..opinfo.intrinsics import LoadLocal
 from ..opinfo.intrinsics import New
+from ..opinfo.intrinsics import Null
 from ..opinfo.intrinsics import Oparg
 from ..opinfo.intrinsics import OpargExpr
 from ..opinfo.intrinsics import OpargHi
@@ -150,14 +156,27 @@ class _Lowering:
             env = self._instr(instr)
         self._terminate(block.instrs[-1], env, block.successors)
 
+    def _slot_size(self, slot: Slot, instr: DecodedInstr) -> int:
+        sz = eval_size(slot_size_expr(slot), instr.oparg)
+        if sz > 1:
+            # array slots (CALL's args[oparg]) are handled by a bespoke lowering path, not this generic one
+            raise TypeError(f'{instr.opinfo.name}: array stack slot {slot!r} needs dedicated lowering')
+        return sz
+
     def _instr(self, instr: DecodedInstr) -> Env:
         oi = instr.opinfo
-        n_in = len(oi.inputs)
+        if any(isinstance(i, DoCall) for i in oi.recipe):
+            return self._lower_call(instr)
+
+        n_in = oi.pops(instr.oparg)
         base = self._nlp + instr.stack_depth - n_in  # localsplus index of the first input/output slot
 
         env: Env = {}
-        for k, name in enumerate(oi.inputs):
-            env[name] = self._b.load(self._slot_addr(base + k), ty=Ty.L)
+        off = 0
+        for slot in oi.inputs:
+            if self._slot_size(slot, instr):  # a present (size-1) input slot; size-0 conditionals are skipped
+                env[slot_name(slot)] = self._b.load(self._slot_addr(base + off), ty=Ty.L)
+                off += 1
 
         for intr in oi.recipe:
             self._intrinsic(intr, env, instr)
@@ -166,16 +185,53 @@ class _Lowering:
             # a control op (return/jump/branch): sync to the post-pop depth; _terminate emits the actual terminator.
             self._sync_sp(instr.stack_depth - n_in)
         else:
-            for k, name in enumerate(oi.outputs):
-                self._b.store(env[name], self._slot_addr(base + k), ty=Ty.L)
-            self._sync_sp(instr.stack_depth - n_in + len(oi.outputs))
+            off = 0
+            for slot in oi.outputs:
+                if self._slot_size(slot, instr):  # store present outputs; skip conditional slots absent for this oparg
+                    self._b.store(env[slot_name(slot)], self._slot_addr(base + off), ty=Ty.L)
+                    off += 1
+            self._sync_sp(instr.stack_depth - n_in + oi.pushes(instr.oparg))
         return env
+
+    def _lower_call(self, instr: DecodedInstr) -> Env:
+        # CALL's bespoke path. The operand-stack window is [callable, self_or_null, args[oparg]] at localsplus[base..].
+        # paal_call reads it in place and vectorcalls (leaving the inputs live); on success we steal the result and
+        # close callable + self_or_null + each arg, then push the result over the callable's slot. On error we leave
+        # the inputs live for frame teardown (stackpointer stays at full depth) - the binary-op error contract.
+        oparg = instr.oparg
+        n_in = 2 + oparg
+        base = self._nlp + instr.stack_depth - n_in
+
+        self._sync_sp(instr.stack_depth)  # args must be GC-visible across the (arbitrary-Python) call
+        res_o = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_call']),
+            [(Ty.L, self._tstate), (Ty.L, self._slot_addr(base)), (Ty.W, Const(oparg))],
+            ty=Ty.L,
+        ))
+        cont = self._new_cont()
+        self._b.jnz(res_o, cont, _ERROR_LABEL)
+        self._b.block(cont)
+
+        res = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, res_o)], ty=Ty.L))
+        # DECREF_INPUTS: callable and each arg are non-null (Close); self_or_null may be null (XClose).
+        self._close_slot(base, 'paal_sr_close')
+        self._close_slot(base + 1, 'paal_sr_xclose')
+        for k in range(oparg):
+            self._close_slot(base + 2 + k, 'paal_sr_close')
+
+        self._b.store(res, self._slot_addr(base), ty=Ty.L)
+        self._sync_sp(instr.stack_depth - n_in + 1)
+        return {'res': res}
+
+    def _close_slot(self, index: int, shim: str) -> None:
+        ref = self._b.load(self._slot_addr(index), ty=Ty.L)
+        self._b.call(self._fnptr(self._h[shim]), [(Ty.L, ref)], ty=None)
 
     def _terminate(self, instr: DecodedInstr, env: Env, successors: tuple[str, ...]) -> None:
         oi = instr.opinfo
         control = oi.control
         if control == 'return':
-            self._b.ret(env[oi.outputs[0]])
+            self._b.ret(env[slot_name(oi.outputs[0])])
         elif control == 'jump':
             self._b.jmp(successors[0])
         elif control == 'branch':
@@ -190,6 +246,10 @@ class _Lowering:
     def _intrinsic(self, intr: Intrinsic, env: Env, instr: DecodedInstr) -> None:
         if isinstance(intr, LoadLocal):
             env[intr.out] = self._b.load(self._slot_addr(self._oparg(intr.index, instr)), ty=Ty.L)
+            return
+
+        if isinstance(intr, Null):
+            env[intr.out] = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_null']), [], ty=Ty.L))
             return
 
         if isinstance(intr, StoreLocal):

@@ -6,6 +6,7 @@ from .intrinsics import AsObjectBorrow
 from .intrinsics import AsObjectSteal
 from .intrinsics import Borrow
 from .intrinsics import Close
+from .intrinsics import DoCall
 from .intrinsics import Dup
 from .intrinsics import Frame
 from .intrinsics import IsFalse
@@ -14,6 +15,7 @@ from .intrinsics import LeafCall
 from .intrinsics import LeafCallTable
 from .intrinsics import LoadLocal
 from .intrinsics import New
+from .intrinsics import Null
 from .intrinsics import Oparg
 from .intrinsics import OpargHi
 from .intrinsics import OpargLo
@@ -23,6 +25,7 @@ from .intrinsics import StoreLocal
 from .intrinsics import Tstate
 from .intrinsics import XClose
 from .opinfo import OpInfo
+from .opinfo import StackSlot
 
 
 OP_INFOS = [
@@ -38,6 +41,7 @@ OP_INFOS = [
         may_error=False,
         control='next',
         branch_flag='',
+        refuse_when_present=(),
         semantic_uop='_LOAD_FAST',
         recipe=(
             LoadLocal(
@@ -62,6 +66,7 @@ OP_INFOS = [
         may_error=False,
         control='next',
         branch_flag='',
+        refuse_when_present=(),
         semantic_uop='_LOAD_FAST_BORROW',
         recipe=(
             LoadLocal(
@@ -87,6 +92,7 @@ OP_INFOS = [
         may_error=False,
         control='next',
         branch_flag='',
+        refuse_when_present=(),
         semantic_uop='_LOAD_FAST_LOAD_FAST',
         recipe=(
             LoadLocal(
@@ -120,6 +126,7 @@ OP_INFOS = [
         may_error=False,
         control='next',
         branch_flag='',
+        refuse_when_present=(),
         semantic_uop='_LOAD_FAST_BORROW_LOAD_FAST_BORROW',
         recipe=(
             LoadLocal(
@@ -152,6 +159,7 @@ OP_INFOS = [
         may_error=False,
         control='next',
         branch_flag='',
+        refuse_when_present=(),
         semantic_uop='_LOAD_CONST',
         recipe=(
             LeafCall(
@@ -181,6 +189,7 @@ OP_INFOS = [
         may_error=False,
         control='next',
         branch_flag='',
+        refuse_when_present=(),
         semantic_uop='_LOAD_SMALL_INT',
         recipe=(
             LeafCall(
@@ -208,6 +217,7 @@ OP_INFOS = [
         may_error=True,
         control='next',
         branch_flag='',
+        refuse_when_present=(),
         semantic_uop='_BINARY_OP',
         recipe=(
             AsObjectBorrow(
@@ -258,6 +268,7 @@ OP_INFOS = [
         may_error=False,
         control='return',
         branch_flag='',
+        refuse_when_present=(),
         semantic_uop='_RETURN_VALUE',
         recipe=(
             AsObjectSteal(
@@ -278,6 +289,7 @@ OP_INFOS = [
         may_error=False,
         control='next',
         branch_flag='',
+        refuse_when_present=(),
         semantic_uop='_STORE_FAST',
         recipe=(
             LoadLocal(
@@ -295,6 +307,160 @@ OP_INFOS = [
     ),
 
     OpInfo(
+        name='POP_TOP',
+        inputs=(
+            'value',
+        ),
+        outputs=(),
+        has_oparg=False,
+        pure=True,
+        may_error=False,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_POP_TOP',
+        recipe=(
+            Close(
+                ref='value',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='CALL',
+        inputs=(
+            'callable',
+            'self_or_null',
+            StackSlot(
+                name='args',
+                size='oparg',
+            ),
+        ),
+        outputs=(
+            'res',
+        ),
+        has_oparg=True,
+        pure=False,
+        may_error=True,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_DO_CALL',
+        recipe=(
+            DoCall(
+                out='res',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='PUSH_NULL',
+        inputs=(),
+        outputs=(
+            'res',
+        ),
+        has_oparg=False,
+        pure=True,
+        may_error=False,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_PUSH_NULL',
+        recipe=(
+            Null(
+                out='res',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='LOAD_GLOBAL',
+        inputs=(),
+        outputs=(
+            'res',
+            StackSlot(
+                name='null',
+                size='oparg&1',
+            ),
+        ),
+        has_oparg=True,
+        pure=False,
+        may_error=True,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_LOAD_GLOBAL',
+        recipe=(
+            LeafCall(
+                sym='paal_load_global',
+                args=(
+                    Tstate(),
+                    Frame(),
+                    Oparg(),
+                ),
+                out='obj',
+                may_error=True,
+            ),
+            Steal(
+                obj='obj',
+                out='res',
+            ),
+            Null(
+                out='null',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='LOAD_ATTR',
+        inputs=(
+            'owner',
+        ),
+        outputs=(
+            'attr',
+            StackSlot(
+                name='self_or_null',
+                size='oparg&1',
+            ),
+        ),
+        has_oparg=True,
+        pure=False,
+        may_error=True,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(
+            'oparg&1',
+        ),
+        semantic_uop='_LOAD_ATTR',
+        recipe=(
+            AsObjectBorrow(
+                ref='owner',
+                out='owner_o',
+            ),
+            LeafCall(
+                sym='paal_getattr',
+                args=(
+                    Tstate(),
+                    Frame(),
+                    Ref(
+                        name='owner_o',
+                    ),
+                    Oparg(),
+                ),
+                out='attr_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='attr_o',
+                out='attr',
+            ),
+            Close(
+                ref='owner',
+            ),
+        ),
+    ),
+
+    OpInfo(
         name='STORE_FAST_LOAD_FAST',
         inputs=(
             'value1',
@@ -307,6 +473,7 @@ OP_INFOS = [
         may_error=False,
         control='next',
         branch_flag='',
+        refuse_when_present=(),
         semantic_uop='_STORE_FAST_LOAD_FAST',
         recipe=(
             LoadLocal(
@@ -343,6 +510,7 @@ OP_INFOS = [
         may_error=False,
         control='next',
         branch_flag='',
+        refuse_when_present=(),
         semantic_uop='_STORE_FAST_STORE_FAST',
         recipe=(
             LoadLocal(
@@ -383,6 +551,7 @@ OP_INFOS = [
         may_error=True,
         control='next',
         branch_flag='',
+        refuse_when_present=(),
         semantic_uop='_TO_BOOL',
         recipe=(
             AsObjectBorrow(
@@ -423,6 +592,7 @@ OP_INFOS = [
         may_error=True,
         control='next',
         branch_flag='',
+        refuse_when_present=(),
         semantic_uop='_COMPARE_OP',
         recipe=(
             AsObjectBorrow(
@@ -472,6 +642,7 @@ OP_INFOS = [
         may_error=False,
         control='branch',
         branch_flag='flag',
+        refuse_when_present=(),
         semantic_uop='_POP_JUMP_IF_FALSE',
         recipe=(
             IsFalse(
@@ -492,6 +663,7 @@ OP_INFOS = [
         may_error=False,
         control='branch',
         branch_flag='flag',
+        refuse_when_present=(),
         semantic_uop='_POP_JUMP_IF_TRUE',
         recipe=(
             IsTrue(
@@ -510,6 +682,7 @@ OP_INFOS = [
         may_error=False,
         control='jump',
         branch_flag='',
+        refuse_when_present=(),
         semantic_uop='_JUMP_FORWARD',
         recipe=(),
     ),
@@ -523,6 +696,7 @@ OP_INFOS = [
         may_error=True,
         control='jump',
         branch_flag='',
+        refuse_when_present=(),
         semantic_uop='_JUMP_BACKWARD_NO_INTERRUPT',
         recipe=(
             LeafCall(

@@ -4,7 +4,8 @@
 #include "python.hh"
 #include "rt.hh"
 
-#include "internal/pycore_ceval.h"     // _PyEval_BinaryOps, _PY_EVAL_EVENTS_MASK, _Py_HandlePending
+#include "internal/pycore_call.h"      // _PY_FASTCALL_SMALL_STACK
+#include "internal/pycore_ceval.h"     // _PyEval_BinaryOps, _PY_EVAL_EVENTS_MASK, _Py_HandlePending, _PyObjectArray_*
 #include "internal/pycore_long.h"      // _PyLong_SMALL_INTS, _PY_NSMALLNEGINTS
 #include "internal/pycore_qsbr.h"      // _Py_qsbr_quiescent_state
 #include "internal/pycore_stackref.h"  // _PyStackRef and its ops
@@ -139,6 +140,13 @@ paal_sr_close(_PyStackRef ref)
 }
 
 
+static _PyStackRef
+paal_sr_null()
+{
+    return PyStackRef_NULL;
+}
+
+
 static void
 paal_sr_xclose(_PyStackRef ref)
 {
@@ -241,6 +249,67 @@ paal_frame_const(_PyInterpreterFrame *frame, uint32_t index)
 }
 
 
+// LOAD_GLOBAL: look name (co_names[oparg>>1]) up in globals then builtins. _PyEval_LoadGlobalStackRef writes a new
+// owning stackref (or PyStackRef_NULL + NameError). We hand back an owned PyObject* (or NULL on error) so the recipe's
+// Steal + the NULL-error path apply unchanged.
+static PyObject *
+paal_load_global(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t oparg)
+{
+    (void)tstate;
+
+    PyCodeObject *code = _PyFrame_GetCode(frame);
+    PyObject *name = PyTuple_GET_ITEM(code->co_names, oparg >> 1);
+    _PyStackRef ref;
+    _PyEval_LoadGlobalStackRef(frame->f_globals, frame->f_builtins, name, &ref);
+    if (PyStackRef_IsNull(ref)) {
+        return nullptr;
+    }
+    return PyStackRef_AsPyObjectSteal(ref);
+}
+
+
+// LOAD_ATTR (classic form, oparg&1 == 0): owner.name via PyObject_GetAttr. Returns an owned attribute or NULL.
+static PyObject *
+paal_getattr(PyThreadState *tstate, _PyInterpreterFrame *frame, PyObject *owner, uint32_t oparg)
+{
+    (void)tstate;
+
+    PyCodeObject *code = _PyFrame_GetCode(frame);
+    PyObject *name = PyTuple_GET_ITEM(code->co_names, oparg >> 1);
+    return PyObject_GetAttr(owner, name);
+}
+
+
+// CALL (positional). `slots` points at the callable's operand-stack slot; the layout is [callable, self_or_null,
+// arg0..arg{oparg-1}]. A non-null self_or_null is a bound-method receiver and becomes argument 0. We convert the
+// stackref args to a borrowed PyObject* array (via the interpreter's own helper, which boxes where a build needs it)
+// and vectorcall. We do NOT close the inputs: the generated code closes them on the success path, and on error leaves
+// them live for frame teardown (as with binary ops), which keeps ownership correct without double-closing. Returns an
+// owned result or NULL. We do not inline Python callees (unlike the interpreter's fast path) - always a general call.
+static PyObject *
+paal_call(PyThreadState *tstate, _PyStackRef *slots, int oparg)
+{
+    PyObject *callable = PyStackRef_AsPyObjectBorrow(slots[0]);
+
+    _PyStackRef *arguments = slots + 2;
+    int total_args = oparg;
+    if (!PyStackRef_IsNull(slots[1])) {
+        arguments = slots + 1;  // self becomes arguments[0]
+        total_args += 1;
+    }
+
+    PyObject *scratch[_PY_FASTCALL_SMALL_STACK];
+    PyObject **args_o = _PyObjectArray_FromStackRefArray(arguments, total_args, scratch);
+    if (args_o == nullptr) {
+        return nullptr;
+    }
+
+    PyObject *res = PyObject_Vectorcall(callable, args_o, static_cast<size_t>(total_args), nullptr);
+    _PyObjectArray_Free(args_o, scratch);
+    return res;
+}
+
+
 static _PyStackRef
 paal_small_int(uint32_t oparg)
 {
@@ -321,6 +390,10 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_sr_new", reinterpret_cast<uintptr_t>(paal_sr_new)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_steal", reinterpret_cast<uintptr_t>(paal_sr_steal)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_close", reinterpret_cast<uintptr_t>(paal_sr_close)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_sr_null", reinterpret_cast<uintptr_t>(paal_sr_null)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_load_global", reinterpret_cast<uintptr_t>(paal_load_global)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_getattr", reinterpret_cast<uintptr_t>(paal_getattr)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_call", reinterpret_cast<uintptr_t>(paal_call)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_xclose", reinterpret_cast<uintptr_t>(paal_sr_xclose)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_is_false", reinterpret_cast<uintptr_t>(paal_sr_is_false)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_is_true", reinterpret_cast<uintptr_t>(paal_sr_is_true)) < 0 ||
