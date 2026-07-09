@@ -54,6 +54,8 @@ def eval_size(expr: str, oparg: int) -> int:
         return oparg
     if e == 'oparg&1':
         return oparg & 1
+    if e == 'oparg*2':
+        return oparg * 2
     raise ValueError(f'unsupported stack-slot size expression {expr!r}')
 
 

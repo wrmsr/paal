@@ -16,6 +16,7 @@ import dataclasses as dc
 from .intrinsics import AsObjectBorrow
 from .intrinsics import AsObjectSteal
 from .intrinsics import Borrow
+from .intrinsics import BuildContainer
 from .intrinsics import Close
 from .intrinsics import DoCall
 from .intrinsics import Dup
@@ -239,6 +240,92 @@ RECIPES: dict[str, Recipe] = {
         body=(
             DoCall(
                 out='res',
+            ),
+        ),
+    ),
+
+    # Container builds are variable-arity (values[oparg], or values[oparg*2] pairs for MAP); BuildContainer marks the
+    # lowerer's bespoke path. Subscript reads (x[i]) need no recipe - they are BINARY_OP with the '[]' operator.
+    'BUILD_LIST': Recipe(
+        semantic_uop='_BUILD_LIST',
+        body=(
+            BuildContainer(
+                out='list',
+                shim='paal_build_list',
+            ),
+        ),
+    ),
+
+    'BUILD_TUPLE': Recipe(
+        semantic_uop='_BUILD_TUPLE',
+        body=(
+            BuildContainer(
+                out='tup',
+                shim='paal_build_tuple',
+            ),
+        ),
+    ),
+
+    'BUILD_SET': Recipe(
+        semantic_uop='_BUILD_SET',
+        body=(
+            BuildContainer(
+                out='set',
+                shim='paal_build_set',
+            ),
+        ),
+    ),
+
+    'BUILD_MAP': Recipe(
+        semantic_uop='_BUILD_MAP',
+        body=(
+            BuildContainer(
+                out='map',
+                shim='paal_build_map',
+            ),
+        ),
+    ),
+
+    # STORE_SUBSCR: container[sub] = v. Fixed three inputs, no output - a standard recipe.
+    'STORE_SUBSCR': Recipe(
+        semantic_uop='_STORE_SUBSCR',
+        body=(
+            AsObjectBorrow(
+                ref='container',
+                out='container_o',
+            ),
+            AsObjectBorrow(
+                ref='sub',
+                out='sub_o',
+            ),
+            AsObjectBorrow(
+                ref='v',
+                out='v_o',
+            ),
+            LeafCall(
+                sym='paal_setitem',
+                args=(
+                    Ref(
+                        name='container_o',
+                    ),
+                    Ref(
+                        name='sub_o',
+                    ),
+                    Ref(
+                        name='v_o',
+                    ),
+                ),
+                out='ok',
+                may_error=True,
+            ),
+            Close(
+                ref='v',
+            ),
+            Close(
+                ref='container',
+            ),
+            Close(
+                ref='sub',
             ),
         ),
     ),

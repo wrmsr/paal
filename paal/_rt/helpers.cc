@@ -291,6 +291,83 @@ paal_getattr(PyThreadState *tstate, _PyInterpreterFrame *frame, PyObject *owner,
 }
 
 
+// Container builds (BUILD_LIST/TUPLE/SET/MAP). `values` points at the first element's operand-stack slot. Like CALL,
+// these do NOT consume the input stackrefs: they build the container from borrowed values (incref'ing each in), and the
+// generated code closes the inputs on success / leaves them live for teardown on error. Return an owned container or
+// NULL. (This is simpler than the interpreter's steal-on-success, at the cost of a refcount round-trip per element.)
+static PyObject *
+paal_build_list(_PyStackRef *values, int oparg)
+{
+    PyObject *list = PyList_New(oparg);
+    if (list == nullptr) {
+        return nullptr;
+    }
+    for (int i = 0; i < oparg; i++) {
+        PyList_SET_ITEM(list, i, Py_NewRef(PyStackRef_AsPyObjectBorrow(values[i])));
+    }
+    return list;
+}
+
+
+static PyObject *
+paal_build_tuple(_PyStackRef *values, int oparg)
+{
+    PyObject *tup = PyTuple_New(oparg);
+    if (tup == nullptr) {
+        return nullptr;
+    }
+    for (int i = 0; i < oparg; i++) {
+        PyTuple_SET_ITEM(tup, i, Py_NewRef(PyStackRef_AsPyObjectBorrow(values[i])));
+    }
+    return tup;
+}
+
+
+static PyObject *
+paal_build_set(_PyStackRef *values, int oparg)
+{
+    PyObject *set = PySet_New(nullptr);
+    if (set == nullptr) {
+        return nullptr;
+    }
+    for (int i = 0; i < oparg; i++) {
+        if (PySet_Add(set, PyStackRef_AsPyObjectBorrow(values[i])) < 0) {  // may raise (unhashable)
+            Py_DECREF(set);
+            return nullptr;
+        }
+    }
+    return set;
+}
+
+
+static PyObject *
+paal_build_map(_PyStackRef *values, int oparg)
+{
+    PyObject *map = PyDict_New();
+    if (map == nullptr) {
+        return nullptr;
+    }
+    for (int i = 0; i < oparg; i++) {
+        PyObject *key = PyStackRef_AsPyObjectBorrow(values[2 * i]);
+        PyObject *val = PyStackRef_AsPyObjectBorrow(values[2 * i + 1]);
+        if (PyDict_SetItem(map, key, val) < 0) {  // may raise (unhashable key)
+            Py_DECREF(map);
+            return nullptr;
+        }
+    }
+    return map;
+}
+
+
+// STORE_SUBSCR: container[sub] = v via PyObject_SetItem. Returns a non-null success sentinel or NULL on error, so the
+// generated code's may-error NULL path applies (PyObject_SetItem itself returns int, which the recipe can't branch on).
+static void *
+paal_setitem(PyObject *container, PyObject *sub, PyObject *v)
+{
+    return PyObject_SetItem(container, sub, v) == 0 ? reinterpret_cast<void *>(1) : nullptr;
+}
+
+
 // GET_ITER: PyObject_GetIter(iterable). Owned iterator or NULL.
 static PyObject *
 paal_get_iter(PyThreadState *tstate, PyObject *iterable)
@@ -447,6 +524,11 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_load_global", reinterpret_cast<uintptr_t>(paal_load_global)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_getattr", reinterpret_cast<uintptr_t>(paal_getattr)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call", reinterpret_cast<uintptr_t>(paal_call)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_build_list", reinterpret_cast<uintptr_t>(paal_build_list)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_build_tuple", reinterpret_cast<uintptr_t>(paal_build_tuple)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_build_set", reinterpret_cast<uintptr_t>(paal_build_set)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_build_map", reinterpret_cast<uintptr_t>(paal_build_map)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_setitem", reinterpret_cast<uintptr_t>(paal_setitem)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_get_iter", reinterpret_cast<uintptr_t>(paal_get_iter)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_for_iter", reinterpret_cast<uintptr_t>(paal_for_iter)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_err_occurred", reinterpret_cast<uintptr_t>(paal_err_occurred)) < 0 ||

@@ -13,6 +13,7 @@ import pyops
 from pyops.analyzer import Uop
 from pyops.analyzer import analyze_files
 
+from .intrinsics import BuildContainer
 from .intrinsics import DoCall
 from .intrinsics import ForIter
 from .intrinsics import LeafCall
@@ -109,7 +110,7 @@ def _build_one(analysis: object, name: str, recipe: Recipe) -> OpInfo:
             if r not in available:
                 raise RecipeError(f'{name}: intrinsic {intr!r} reads undefined value {r!r}')
         uses_oparg = uses_oparg or _intr_uses_oparg(intr)
-        may_error = may_error or isinstance(intr, (DoCall, ForIter)) or (
+        may_error = may_error or isinstance(intr, (DoCall, ForIter, BuildContainer)) or (
             isinstance(intr, (LeafCall, LeafCallTable)) and intr.may_error
         )
         out = getattr(intr, 'out', None)

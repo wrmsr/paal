@@ -30,6 +30,7 @@ from ..opinfo import slot_size_expr
 from ..opinfo.intrinsics import AsObjectBorrow
 from ..opinfo.intrinsics import AsObjectSteal
 from ..opinfo.intrinsics import Borrow
+from ..opinfo.intrinsics import BuildContainer
 from ..opinfo.intrinsics import Close
 from ..opinfo.intrinsics import DoCall
 from ..opinfo.intrinsics import Dup
@@ -179,6 +180,9 @@ class _Lowering:
         oi = instr.opinfo
         if any(isinstance(i, DoCall) for i in oi.recipe):
             return self._lower_call(instr)
+        build = next((i for i in oi.recipe if isinstance(i, BuildContainer)), None)
+        if build is not None:
+            return self._lower_build(instr, build)
 
         n_in = oi.pops(instr.oparg)
         base = self._nlp + instr.stack_depth - n_in  # localsplus index of the first input/output slot
@@ -239,6 +243,33 @@ class _Lowering:
     def _close_slot(self, index: int, shim: str) -> None:
         ref = self._b.load(self._slot_addr(index), ty=Ty.L)
         self._b.call(self._fnptr(self._h[shim]), [(Ty.L, ref)], ty=None)
+
+    def _lower_build(self, instr: DecodedInstr, build: BuildContainer) -> Env:
+        # BUILD_LIST/TUPLE/SET/MAP. The values[] window is at localsplus[base..base+n_in) (n_in = oparg, or 2*oparg
+        # for MAP). paal_build_* borrows the values into the fresh container (leaving them live); on success we steal
+        # the container, close each input (safe here: the container holds a ref to each, so closing never dealloc's),
+        # and push the container over the window. On error the inputs stay live at full depth for frame teardown.
+        oparg = instr.oparg
+        n_in = instr.opinfo.pops(oparg)
+        base = self._nlp + instr.stack_depth - n_in
+
+        self._sync_sp(instr.stack_depth)  # values GC-visible during allocation
+        self._set_instr_ptr(instr)
+        res_o = check.not_none(self._b.call(
+            self._fnptr(self._h[build.shim]),
+            [(Ty.L, self._slot_addr(base)), (Ty.W, Const(oparg))],
+            ty=Ty.L,
+        ))
+        cont = self._new_cont()
+        self._b.jnz(res_o, cont, _ERROR_LABEL)
+        self._b.block(cont)
+
+        res = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, res_o)], ty=Ty.L))
+        for k in range(n_in):
+            self._close_slot(base + k, 'paal_sr_close')
+        self._b.store(res, self._slot_addr(base), ty=Ty.L)
+        self._sync_sp(instr.stack_depth - n_in + 1)
+        return {build.out: res}
 
     def _lower_for_iter(self, instr: DecodedInstr, successors: tuple[str, ...]) -> None:
         # FOR_ITER (iter -- iter, next). iter is a pass-through kept at `base`; `next` is pushed at base+1 on success.

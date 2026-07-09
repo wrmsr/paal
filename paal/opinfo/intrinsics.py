@@ -176,6 +176,19 @@ class IsTrue(Intrinsic):
 
 
 @dc.dataclass(frozen=True)
+class BuildContainer(Intrinsic):
+    """out = build a container from the operand-stack values[] window via `shim` (may raise on allocation/hashing).
+
+    A marker for the lowerer's bespoke build path: the values are variable-arity (BUILD_MAP takes 2 per pair), and the
+    shim borrows them into the container while the generated code closes the inputs - neither expressible in the
+    fixed-slot recipe walk. `shim` is the _rt helper (paal_build_list/tuple/set/map).
+    """
+
+    out: str
+    shim: str
+
+
+@dc.dataclass(frozen=True)
 class DoCall(Intrinsic):
     """out = vectorcall of the operand-stack [callable, self_or_null, args[oparg]] window (may raise).
 

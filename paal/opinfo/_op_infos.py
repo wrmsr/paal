@@ -5,6 +5,7 @@
 from .intrinsics import AsObjectBorrow
 from .intrinsics import AsObjectSteal
 from .intrinsics import Borrow
+from .intrinsics import BuildContainer
 from .intrinsics import Close
 from .intrinsics import DoCall
 from .intrinsics import Dup
@@ -350,6 +351,166 @@ OP_INFOS = [
         recipe=(
             DoCall(
                 out='res',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='BUILD_LIST',
+        inputs=(
+            StackSlot(
+                name='values',
+                size='oparg',
+            ),
+        ),
+        outputs=(
+            'list',
+        ),
+        has_oparg=True,
+        pure=False,
+        may_error=True,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_BUILD_LIST',
+        recipe=(
+            BuildContainer(
+                out='list',
+                shim='paal_build_list',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='BUILD_TUPLE',
+        inputs=(
+            StackSlot(
+                name='values',
+                size='oparg',
+            ),
+        ),
+        outputs=(
+            'tup',
+        ),
+        has_oparg=True,
+        pure=False,
+        may_error=True,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_BUILD_TUPLE',
+        recipe=(
+            BuildContainer(
+                out='tup',
+                shim='paal_build_tuple',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='BUILD_SET',
+        inputs=(
+            StackSlot(
+                name='values',
+                size='oparg',
+            ),
+        ),
+        outputs=(
+            'set',
+        ),
+        has_oparg=True,
+        pure=False,
+        may_error=True,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_BUILD_SET',
+        recipe=(
+            BuildContainer(
+                out='set',
+                shim='paal_build_set',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='BUILD_MAP',
+        inputs=(
+            StackSlot(
+                name='values',
+                size='oparg*2',
+            ),
+        ),
+        outputs=(
+            'map',
+        ),
+        has_oparg=True,
+        pure=False,
+        may_error=True,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_BUILD_MAP',
+        recipe=(
+            BuildContainer(
+                out='map',
+                shim='paal_build_map',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='STORE_SUBSCR',
+        inputs=(
+            'v',
+            'container',
+            'sub',
+        ),
+        outputs=(),
+        has_oparg=False,
+        pure=False,
+        may_error=True,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_STORE_SUBSCR',
+        recipe=(
+            AsObjectBorrow(
+                ref='container',
+                out='container_o',
+            ),
+            AsObjectBorrow(
+                ref='sub',
+                out='sub_o',
+            ),
+            AsObjectBorrow(
+                ref='v',
+                out='v_o',
+            ),
+            LeafCall(
+                sym='paal_setitem',
+                args=(
+                    Ref(
+                        name='container_o',
+                    ),
+                    Ref(
+                        name='sub_o',
+                    ),
+                    Ref(
+                        name='v_o',
+                    ),
+                ),
+                out='ok',
+                may_error=True,
+            ),
+            Close(
+                ref='v',
+            ),
+            Close(
+                ref='container',
+            ),
+            Close(
+                ref='sub',
             ),
         ),
     ),

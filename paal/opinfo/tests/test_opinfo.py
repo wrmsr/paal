@@ -52,6 +52,11 @@ def test_table_shapes() -> None:
         'FOR_ITER',
         'END_FOR',
         'POP_ITER',
+        'BUILD_LIST',
+        'BUILD_TUPLE',
+        'BUILD_SET',
+        'BUILD_MAP',
+        'STORE_SUBSCR',
     }
 
     binop = OP_INFO_BY_NAME['BINARY_OP']
@@ -102,6 +107,16 @@ def test_oparg_sized_stack_slots() -> None:
     assert call.inputs == ('callable', 'self_or_null', StackSlot('args', 'oparg'))
     assert call.outputs == ('res',) and call.may_error
     assert call.pops(0) == 2 and call.pops(3) == 5 and call.pushes(3) == 1
+
+    # container builds consume an oparg-sized value array (2*oparg for MAP) and push one container
+    bl = OP_INFO_BY_NAME['BUILD_LIST']
+    assert bl.inputs == (StackSlot('values', 'oparg'),) and bl.pops(3) == 3 and bl.pushes(3) == 1
+    bm = OP_INFO_BY_NAME['BUILD_MAP']
+    assert bm.inputs == (StackSlot('values', 'oparg*2'),) and bm.pops(2) == 4  # 2 key/value pairs -> 4 slots
+
+    # STORE_SUBSCR is a fixed three-input, no-output op
+    ss = OP_INFO_BY_NAME['STORE_SUBSCR']
+    assert ss.inputs == ('v', 'container', 'sub') and ss.outputs == () and ss.may_error
 
 
 def test_derived_views_come_from_single_list() -> None:
