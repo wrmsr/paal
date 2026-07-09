@@ -241,6 +241,17 @@ paal_set_stacktop(_PyInterpreterFrame *frame, int64_t n)
 }
 
 
+// Point frame->instr_ptr at the bytecode instruction at `offset` (a byte offset). f_lineno/f_lasti and traceback line
+// numbers all derive from instr_ptr - bytecode_base, so the JIT calls this at every may-error point to keep the frame
+// honest about where it is when a helper raises (or when a callee introspects it). _PyFrame_GetBytecode resolves the
+// frame's own (thread-local, under free-threading) bytecode copy.
+static void
+paal_set_instr_ptr(_PyInterpreterFrame *frame, uint32_t offset)
+{
+    frame->instr_ptr = _PyFrame_GetBytecode(frame) + offset / sizeof(_Py_CODEUNIT);
+}
+
+
 static PyObject *
 paal_frame_const(_PyInterpreterFrame *frame, uint32_t index)
 {
@@ -461,6 +472,7 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_sr_is_null", reinterpret_cast<uintptr_t>(paal_sr_is_null)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_localsplus", reinterpret_cast<uintptr_t>(paal_localsplus)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_set_stacktop", reinterpret_cast<uintptr_t>(paal_set_stacktop)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_set_instr_ptr", reinterpret_cast<uintptr_t>(paal_set_instr_ptr)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_frame_const", reinterpret_cast<uintptr_t>(paal_frame_const)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_small_int", reinterpret_cast<uintptr_t>(paal_small_int)) < 0 ||
         paal_rt_set_helper_addr(

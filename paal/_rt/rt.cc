@@ -286,12 +286,36 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
     paal_rt_unlock_runtime();
 
     if (entry != nullptr) {
+        // Match the default evaluator's frame lifecycle. Make our frame the current frame while native code runs, so
+        // that (a) sub-calls made from jitted code link their previous pointer to us, (b) sys._getframe()/introspection
+        // sees this frame, and (c) - load-bearing - the cycle GC, which walks live frames via tstate->current_frame,
+        // traces this frame's operand-stack refs during execution.
+        // Link this frame into the thread's frame chain and make it current, exactly as the default evaluator does at
+        // entry. _PyEvalFramePushAndInit does NOT set frame->previous - that is the eval function's job - so without
+        // this a jitted frame's previous is garbage, which breaks the frame chain: nested traceback entries, callee
+        // sys._getframe() walks, current_frame restoration, and the cycle GC's frame traversal all depend on it.
+        frame->previous = tstate->current_frame;
+        tstate->current_frame = frame;
+
         // Native code evaluates the frame and yields the result (a new reference, or NULL on exception, with
-        // frame->stackpointer left at the live operand depth). The default evaluator tears the returning frame down
-        // as part of its RETURN path; since we replace it, we must do the same: clear the frame's locals and operand
-        // stack (decref), decref the code, and pop it off the data stack. Without this every local - arguments
-        // included - leaks. We push no sub-frames, so tstate->current_frame is already the caller and needs no fixup.
+        // frame->stackpointer left at the live operand depth).
         PyObject *result = entry(tstate, frame, entry_code_state);
+
+        if (result == nullptr) {
+            // The exception is propagating out of this frame. The default evaluator records the frame in the traceback
+            // as it unwinds; we must too, or JIT frames silently vanish from tracebacks. The line is correct because
+            // the generated code keeps frame->instr_ptr current at may-error points. current_frame == frame here, so
+            // PyThreadState_GetFrame materializes this frame's object.
+            PyFrameObject *frame_obj = PyThreadState_GetFrame(tstate);
+            if (frame_obj != nullptr) {
+                PyTraceBack_Here(frame_obj);
+                Py_DECREF(frame_obj);
+            }
+        }
+
+        // Restore the caller as current, then tear our frame down (clear locals/stack, decref code, pop the data
+        // stack) like the default's RETURN path - without this every local, arguments included, leaks.
+        tstate->current_frame = frame->previous;
         _PyEval_FrameClearAndPop(tstate, frame);
         return result;
     }

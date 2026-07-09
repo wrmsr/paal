@@ -110,6 +110,11 @@ class _Lowering:
     def _sync_sp(self, depth: int) -> None:
         self._b.call(self._h['paal_set_stacktop'], [(Ty.L, self._frame), (Ty.L, self._nlp + depth)], ty=None)
 
+    def _set_instr_ptr(self, instr: DecodedInstr) -> None:
+        # Point frame->instr_ptr at this instruction so a raising helper (or a callee introspecting the frame) sees the
+        # right bytecode offset -> line. Emitted at every may-error point; combined with sync_sp it is the safepoint.
+        self._b.call(self._h['paal_set_instr_ptr'], [(Ty.L, self._frame), (Ty.W, Const(instr.offset))], ty=None)
+
     def _new_cont(self) -> str:
         self._k += 1
         return f'k{self._k}'
@@ -210,6 +215,7 @@ class _Lowering:
         base = self._nlp + instr.stack_depth - n_in
 
         self._sync_sp(instr.stack_depth)  # args must be GC-visible across the (arbitrary-Python) call
+        self._set_instr_ptr(instr)
         res_o = check.not_none(self._b.call(
             self._fnptr(self._h['paal_call']),
             [(Ty.L, self._tstate), (Ty.L, self._slot_addr(base)), (Ty.W, Const(oparg))],
@@ -245,6 +251,7 @@ class _Lowering:
 
         iter_ref = self._b.load(self._slot_addr(base), ty=Ty.L)
         self._sync_sp(entry)  # iter must stay GC-visible across the iterator's (arbitrary-Python) __next__
+        self._set_instr_ptr(instr)
         next_o = check.not_none(self._b.call(
             self._fnptr(self._h['paal_for_iter']),
             [(Ty.L, self._tstate), (Ty.L, iter_ref)],
@@ -309,6 +316,7 @@ class _Lowering:
             args = [self._operand(a, env, instr) for a in intr.args]
             if intr.may_error:
                 self._sync_sp(instr.stack_depth)
+                self._set_instr_ptr(instr)
             res = self._b.call(self._fnptr(self._h[intr.sym]), args, ty=Ty.L if intr.out else None)
             self._finish_leaf(intr.out, intr.may_error, res, env)
             return
@@ -319,6 +327,7 @@ class _Lowering:
             args = [self._operand(a, env, instr) for a in intr.args]
             if intr.may_error:
                 self._sync_sp(instr.stack_depth)
+                self._set_instr_ptr(instr)
             res = self._b.call(fn, args, ty=Ty.L if intr.out else None)
             self._finish_leaf(intr.out, intr.may_error, res, env)
             return
