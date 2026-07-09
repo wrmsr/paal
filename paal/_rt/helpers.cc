@@ -137,6 +137,13 @@ paal_sr_close(_PyStackRef ref)
 }
 
 
+static void
+paal_sr_xclose(_PyStackRef ref)
+{
+    PyStackRef_XCLOSE(ref);
+}
+
+
 static PyObject *
 paal_sr_as_object_borrow(_PyStackRef ref)
 {
@@ -155,6 +162,58 @@ static int
 paal_sr_is_null(_PyStackRef ref)
 {
     return PyStackRef_IsNull(ref);
+}
+
+
+static int
+paal_sr_is_false(_PyStackRef ref)
+{
+    return PyStackRef_IsFalse(ref);
+}
+
+
+static int
+paal_sr_is_true(_PyStackRef ref)
+{
+    return PyStackRef_IsTrue(ref);
+}
+
+
+// TO_BOOL's semantic core: Py_True/Py_False (immortal, so "owned" costs nothing) or NULL on error. Folding IsTrue's
+// int-with-<0-error into a PyObject* leaf lets the JIT reuse the same NULL-error + Steal path it uses for binary ops
+// (recall PyStackRef_NULL is NOT zero under free-threading, but a real PyObject* NULL is).
+static PyObject *
+paal_object_to_bool(PyObject *value)
+{
+    int res = PyObject_IsTrue(value);
+    if (res < 0) {
+        return nullptr;
+    }
+    return res ? Py_True : Py_False;
+}
+
+
+// COMPARE_OP's semantic core: RichCompare(oparg >> 5), then coerce to a bool when oparg & 16 (the per-instruction
+// oparg is a compile-time constant to the JIT but not to the oparg-agnostic recipe, so this lives in C). Returns an
+// owned PyObject* (bool singletons are immortal) or NULL on error, so Steal + the NULL-error path apply unchanged.
+static PyObject *
+paal_rich_compare(PyThreadState *tstate, PyObject *left, PyObject *right, uint32_t oparg)
+{
+    (void)tstate;
+
+    PyObject *res = PyObject_RichCompare(left, right, oparg >> 5);
+    if (res == nullptr) {
+        return nullptr;
+    }
+    if (oparg & 16) {
+        int is_true = PyObject_IsTrue(res);
+        Py_DECREF(res);
+        if (is_true < 0) {
+            return nullptr;
+        }
+        return is_true ? Py_True : Py_False;
+    }
+    return res;
 }
 
 
@@ -240,6 +299,15 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_sr_new", reinterpret_cast<uintptr_t>(paal_sr_new)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_steal", reinterpret_cast<uintptr_t>(paal_sr_steal)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_close", reinterpret_cast<uintptr_t>(paal_sr_close)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_sr_xclose", reinterpret_cast<uintptr_t>(paal_sr_xclose)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_sr_is_false", reinterpret_cast<uintptr_t>(paal_sr_is_false)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_sr_is_true", reinterpret_cast<uintptr_t>(paal_sr_is_true)) < 0 ||
+        paal_rt_set_helper_addr(
+            dict,
+            "paal_object_to_bool",
+            reinterpret_cast<uintptr_t>(paal_object_to_bool)
+        ) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_rich_compare", reinterpret_cast<uintptr_t>(paal_rich_compare)) < 0 ||
         paal_rt_set_helper_addr(
             dict,
             "paal_sr_as_object_borrow",

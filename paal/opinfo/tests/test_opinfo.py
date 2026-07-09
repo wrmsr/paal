@@ -33,19 +33,40 @@ def test_table_shapes() -> None:
         'LOAD_SMALL_INT',
         'BINARY_OP',
         'RETURN_VALUE',
+        'STORE_FAST',
+        'STORE_FAST_LOAD_FAST',
+        'STORE_FAST_STORE_FAST',
+        'LOAD_FAST_LOAD_FAST',
+        'TO_BOOL',
+        'COMPARE_OP',
+        'POP_JUMP_IF_FALSE',
+        'POP_JUMP_IF_TRUE',
+        'JUMP_FORWARD',
+        'JUMP_BACKWARD',
     }
 
     binop = OP_INFO_BY_NAME['BINARY_OP']
     assert binop.inputs == ('lhs', 'rhs')
     assert binop.outputs == ('res',)
     assert binop.has_oparg and binop.may_error and not binop.terminator
+    assert binop.control == 'next'
 
     ret = OP_INFO_BY_NAME['RETURN_VALUE']
     assert ret.inputs == ('retval',)
-    assert ret.terminator
+    assert ret.terminator and ret.control == 'return'
 
     lfb2 = OP_INFO_BY_NAME['LOAD_FAST_BORROW_LOAD_FAST_BORROW']
     assert lfb2.outputs == ('value1', 'value2')
+
+    # branch/jump control shapes are owned by the lowerer; branches name a recipe-local flag to jnz on
+    store = OP_INFO_BY_NAME['STORE_FAST']
+    assert store.inputs == ('value',) and store.outputs == () and not store.terminator
+
+    pjif = OP_INFO_BY_NAME['POP_JUMP_IF_FALSE']
+    assert pjif.control == 'branch' and pjif.branch_flag == 'flag' and pjif.inputs == ('cond',)
+
+    jf = OP_INFO_BY_NAME['JUMP_FORWARD']
+    assert jf.control == 'jump' and jf.inputs == () and jf.terminator
 
 
 def test_derived_views_come_from_single_list() -> None:

@@ -10,6 +10,8 @@
 #include "python.hh"
 #include "rt.hh"
 
+#include "internal/pycore_ceval.h"  // _PyEval_FrameClearAndPop
+
 
 typedef PyObject *(*PaalJitEntry)(PyThreadState *, _PyInterpreterFrame *, void *);
 
@@ -260,7 +262,9 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
             return nullptr;
         }
 
-        if (code_state->status == PAAL_CODE_READY) {
+        // throwflag means a resume-with-exception (generators/coroutines), which the baseline never compiles; delegate
+        // to the interpreter so we never enter native code with a pending throw.
+        if (code_state->status == PAAL_CODE_READY && throwflag == 0) {
             entry = reinterpret_cast<PaalJitEntry>(code_state->entry);
             if (entry != nullptr) {
                 entry_code_state = code_state;
@@ -282,7 +286,14 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
     paal_rt_unlock_runtime();
 
     if (entry != nullptr) {
-        return entry(tstate, frame, entry_code_state);
+        // Native code evaluates the frame and yields the result (a new reference, or NULL on exception, with
+        // frame->stackpointer left at the live operand depth). The default evaluator tears the returning frame down
+        // as part of its RETURN path; since we replace it, we must do the same: clear the frame's locals and operand
+        // stack (decref), decref the code, and pop it off the data stack. Without this every local - arguments
+        // included - leaks. We push no sub-frames, so tstate->current_frame is already the caller and needs no fixup.
+        PyObject *result = entry(tstate, frame, entry_code_state);
+        _PyEval_FrameClearAndPop(tstate, frame);
+        return result;
     }
 
     return _PyEval_EvalFrameDefault(tstate, frame, throwflag);

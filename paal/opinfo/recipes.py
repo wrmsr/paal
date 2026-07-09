@@ -20,6 +20,8 @@ from .intrinsics import Close
 from .intrinsics import Dup
 from .intrinsics import Frame
 from .intrinsics import Intrinsic
+from .intrinsics import IsFalse
+from .intrinsics import IsTrue
 from .intrinsics import LeafCall
 from .intrinsics import LeafCallTable
 from .intrinsics import LoadLocal
@@ -29,6 +31,9 @@ from .intrinsics import OpargHi
 from .intrinsics import OpargLo
 from .intrinsics import Ref
 from .intrinsics import Steal
+from .intrinsics import StoreLocal
+from .intrinsics import Tstate
+from .intrinsics import XClose
 
 
 ##
@@ -38,7 +43,8 @@ from .intrinsics import Steal
 class Recipe:
     semantic_uop: str               # the pyops uop whose stack effect/properties this recipe is validated against
     body: tuple[Intrinsic, ...]
-    terminator: bool = False        # lowered as a control terminator (RETURN_VALUE), not pushed
+    control: str = 'next'           # how the op ends its block: 'next'|'return'|'jump'|'branch' (see OpInfo)
+    branch_flag: str = ''           # for control=='branch', the recipe-local word to jnz on
 
 
 # Insertion order is preserved into the generated table (author-controlled, deterministic). Formatted to match the
@@ -69,6 +75,28 @@ RECIPES: dict[str, Recipe] = {
             Borrow(
                 ref='local',
                 out='value',
+            ),
+        ),
+    ),
+
+    'LOAD_FAST_LOAD_FAST': Recipe(
+        semantic_uop='_LOAD_FAST_LOAD_FAST',
+        body=(
+            LoadLocal(
+                index=OpargHi(),
+                out='local1',
+            ),
+            Dup(
+                ref='local1',
+                out='value1',
+            ),
+            LoadLocal(
+                index=OpargLo(),
+                out='local2',
+            ),
+            Dup(
+                ref='local2',
+                out='value2',
             ),
         ),
     ),
@@ -166,13 +194,196 @@ RECIPES: dict[str, Recipe] = {
 
     'RETURN_VALUE': Recipe(
         semantic_uop='_RETURN_VALUE',
-        terminator=True,
+        control='return',
         body=(
             AsObjectSteal(
                 ref='retval',
                 out='res',
             ),
         ),
+    ),
+
+    'STORE_FAST': Recipe(
+        semantic_uop='_STORE_FAST',
+        body=(
+            LoadLocal(
+                index=Oparg(),
+                out='old',
+            ),
+            StoreLocal(
+                index=Oparg(),
+                ref='value',
+            ),
+            XClose(
+                ref='old',
+            ),
+        ),
+    ),
+
+    # STORE_FAST_LOAD_FAST: store value1 into local[oparg>>4], then value2 = DUP(local[oparg&15]). Common in loops.
+    'STORE_FAST_LOAD_FAST': Recipe(
+        semantic_uop='_STORE_FAST_LOAD_FAST',
+        body=(
+            LoadLocal(
+                index=OpargHi(),
+                out='old',
+            ),
+            StoreLocal(
+                index=OpargHi(),
+                ref='value1',
+            ),
+            LoadLocal(
+                index=OpargLo(),
+                out='local2',
+            ),
+            Dup(
+                ref='local2',
+                out='value2',
+            ),
+            XClose(
+                ref='old',
+            ),
+        ),
+    ),
+
+    # STORE_FAST_STORE_FAST: value1 (top) -> local[oparg>>4], value2 -> local[oparg&15]; close each previous value.
+    'STORE_FAST_STORE_FAST': Recipe(
+        semantic_uop='_STORE_FAST_STORE_FAST',
+        body=(
+            LoadLocal(
+                index=OpargHi(),
+                out='old1',
+            ),
+            StoreLocal(
+                index=OpargHi(),
+                ref='value1',
+            ),
+            XClose(
+                ref='old1',
+            ),
+            LoadLocal(
+                index=OpargLo(),
+                out='old2',
+            ),
+            StoreLocal(
+                index=OpargLo(),
+                ref='value2',
+            ),
+            XClose(
+                ref='old2',
+            ),
+        ),
+    ),
+
+    # _TO_BOOL: err = PyObject_IsTrue(value); CLOSE(value); ERROR_IF(err < 0); res = err ? True : False.
+    # paal_object_to_bool folds the IsTrue + <0 error into a PyObject* leaf (Py_True/Py_False immortal, NULL on error),
+    # so the existing NULL-error + Steal machinery applies unchanged (mirrors BINARY_OP's shape).
+    'TO_BOOL': Recipe(
+        semantic_uop='_TO_BOOL',
+        body=(
+            AsObjectBorrow(
+                ref='value',
+                out='value_o',
+            ),
+            LeafCall(
+                sym='paal_object_to_bool',
+                args=(
+                    Ref(
+                        name='value_o',
+                    ),
+                ),
+                out='res_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='res_o',
+                out='res',
+            ),
+            Close(
+                ref='value',
+            ),
+        ),
+    ),
+
+    # _COMPARE_OP: res = RichCompare(left, right, oparg>>5), then if oparg&16 coerce to a bool. paal_rich_compare folds
+    # the richcompare + oparg&16 coercion (oparg is per-instruction, not expressible in an oparg-agnostic recipe) into
+    # one PyObject* leaf; the stackref ops stay as IR exactly like BINARY_OP.
+    'COMPARE_OP': Recipe(
+        semantic_uop='_COMPARE_OP',
+        body=(
+            AsObjectBorrow(
+                ref='left',
+                out='left_o',
+            ),
+            AsObjectBorrow(
+                ref='right',
+                out='right_o',
+            ),
+            LeafCall(
+                sym='paal_rich_compare',
+                args=(
+                    Tstate(),
+                    Ref(
+                        name='left_o',
+                    ),
+                    Ref(
+                        name='right_o',
+                    ),
+                    Oparg(),
+                ),
+                out='res_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='res_o',
+                out='res',
+            ),
+            Close(
+                ref='left',
+            ),
+            Close(
+                ref='right',
+            ),
+        ),
+    ),
+
+    # _POP_JUMP_IF_FALSE: cond is a bool singleton (immortal, DEAD not CLOSE); jump when it is Py_False.
+    'POP_JUMP_IF_FALSE': Recipe(
+        semantic_uop='_POP_JUMP_IF_FALSE',
+        control='branch',
+        branch_flag='flag',
+        body=(
+            IsFalse(
+                ref='cond',
+                out='flag',
+            ),
+        ),
+    ),
+
+    'POP_JUMP_IF_TRUE': Recipe(
+        semantic_uop='_POP_JUMP_IF_TRUE',
+        control='branch',
+        branch_flag='flag',
+        body=(
+            IsTrue(
+                ref='cond',
+                out='flag',
+            ),
+        ),
+    ),
+
+    'JUMP_FORWARD': Recipe(
+        semantic_uop='_JUMP_FORWARD',
+        control='jump',
+        body=(),
+    ),
+
+    # v1 validates against _JUMP_BACKWARD_NO_INTERRUPT and defers _CHECK_PERIODIC (the eval-breaker/signal check),
+    # exactly as it skips RESUME - a documented soft spot: a hot jitted loop is not yet interruptible.
+    'JUMP_BACKWARD': Recipe(
+        semantic_uop='_JUMP_BACKWARD_NO_INTERRUPT',
+        control='jump',
+        body=(),
     ),
 
 }

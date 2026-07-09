@@ -59,6 +59,38 @@ def test_codegen_small_int_mix() -> None:
         assert len(cg.code) > 0
 
 
+def test_codegen_if_else_reaches_native_bytes() -> None:
+    def f(x):
+        if x:
+            y = 1
+        else:
+            y = 2
+        return y
+
+    cg = codegen(f.__code__, refuse_instrumented=False)
+
+    assert 'TO_BOOL' in _names(cg) and 'POP_JUMP_IF_FALSE' in _names(cg)
+    assert len(cg.mir.blocks) >= 4          # start + two arms + error
+    if _native():
+        assert len(cg.code) > 0
+
+
+def test_codegen_while_loop_reaches_native_bytes() -> None:
+    def f(n):
+        i = 0
+        acc = 0
+        while i < n:
+            acc = acc + i
+            i = i + 1
+        return acc
+
+    cg = codegen(f.__code__, refuse_instrumented=False)
+
+    assert 'COMPARE_OP' in _names(cg) and 'JUMP_BACKWARD' in _names(cg)
+    if _native():
+        assert len(cg.code) > 0
+
+
 def test_codegen_refuses_unsupported_op() -> None:
     def f(x):
         return -x

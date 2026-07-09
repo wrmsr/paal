@@ -1,11 +1,13 @@
 """
-The baseline front-end: a code object to a flat, recipe-bound, straight-line program the lowerer can walk. Decodes the
-CANONICAL bytecode (dis gives the deopt'd, cache-hidden form, so quickening can't taint us), folds EXTENDED_ARG, and
-fails closed - it refuses anything v1 does not model rather than miscompiling it.
+The baseline front-end: a code object to a CFG of recipe-bound basic blocks the lowerer can walk. Decodes the CANONICAL
+bytecode (dis gives the deopt'd, cache-hidden form, so quickening can't taint us), folds EXTENDED_ARG, and fails closed
+- it refuses anything v1 does not model rather than miscompiling it.
 
-v1 is straight-line only: every supported op is in the OpInfo table, none of them branch, so the decoded sequence is a
-single path ending in a terminator. Operand-stack depth is therefore statically known at every point, and each operand
-lands at a fixed frame->localsplus offset (no runtime stack-pointer arithmetic inside the function).
+The CFG is where branches live. Everything (locals AND the operand stack) lives in frame->localsplus memory (eager
+mode), so a control-flow join needs no phis/block-arguments: values flow through memory and the block is just a label.
+The one invariant we must establish is that every block has a statically-known operand-stack entry depth on which all
+predecessors agree - guaranteed by valid CPython bytecode and checked here by a forward worklist. That is the whole
+reason the dumb baseline handles branches (and, later, exception edges) cheaply.
 """
 import dataclasses as dc
 import dis
@@ -14,6 +16,7 @@ import types
 
 from ..opinfo import OP_INFO_BY_NAME
 from ..opinfo import OpInfo
+from .exceptiontable import parse_exception_table
 
 
 ##
@@ -21,7 +24,8 @@ from ..opinfo import OpInfo
 
 # v1 skips these (no operand-stack effect): RESUME's eval-breaker/instrumentation work is deferred, NOT_TAKEN/NOP are
 # markers. EXTENDED_ARG is handled separately (dis has already folded its value into the following instruction's arg).
-# CACHE entries are hidden by dis by default.
+# CACHE entries are hidden by dis by default. Skipped ops still occupy offset space (leaders/targets are computed over
+# the real ops only, and every jump target in valid bytecode lands on a real instruction).
 _SKIP: frozenset[str] = frozenset({'RESUME', 'NOT_TAKEN', 'NOP'})
 
 
@@ -37,18 +41,36 @@ class UnsupportedError(Exception):
 
 @dc.dataclass(frozen=True)
 class DecodedInstr:
+    offset: int             # bytecode offset (identifies jump targets)
     opinfo: OpInfo
     oparg: int
-    stack_depth: int    # number of live operand-stack slots BEFORE this instruction
+    stack_depth: int        # number of live operand-stack slots BEFORE this instruction
+    target: int | None      # jump/branch target offset (absolute), else None
+
+
+@dc.dataclass(frozen=True)
+class Block:
+    label: str                      # 'bb{leader_offset}'
+    offset: int                     # leader (first) bytecode offset
+    entry_depth: int                # operand-stack depth on entry (all predecessors agree)
+    instrs: tuple[DecodedInstr, ...]
+    successors: tuple[str, ...]     # resolved block labels; see _control_successors for the per-control ordering
 
 
 @dc.dataclass(frozen=True)
 class DecodedCode:
-    instrs: tuple[DecodedInstr, ...]
-    stacksize: int      # max operand-stack depth (co_stacksize)
+    blocks: tuple[Block, ...]       # reachable blocks, entry first, in a deterministic order
+    entry_label: str
+    stacksize: int                  # co_stacksize
 
     # NB: the operand stack lives at localsplus[nlocalsplus + depth]; the lowerer supplies nlocalsplus from CodeInfo
     # (it is C-internal, not a Python-level code attribute), so the front-end stays pure decode.
+
+    @property
+    def instrs(self) -> tuple[DecodedInstr, ...]:
+        """All instructions in block order (a convenience view for dumps/metadata, not the compilation shape)."""
+
+        return tuple(instr for block in self.blocks for instr in block.instrs)
 
 
 def _is_instrumented(code: types.CodeType) -> bool:
@@ -64,35 +86,138 @@ def _is_instrumented(code: types.CodeType) -> bool:
     return False
 
 
+@dc.dataclass(frozen=True)
+class _Raw:
+    offset: int
+    opinfo: OpInfo
+    oparg: int
+    target: int | None
+
+
+def _decode_raw(code: types.CodeType) -> list[_Raw]:
+    """Decode to a flat list of supported real instructions (skips markers), resolving jump/branch targets."""
+
+    raw: list[_Raw] = []
+    for ins in dis.get_instructions(code):
+        op = ins.opname
+        if op == 'EXTENDED_ARG' or op in _SKIP:
+            continue
+
+        opinfo = OP_INFO_BY_NAME.get(op)
+        if opinfo is None:
+            raise UnsupportedError('unsupported_op', f'unsupported opcode {op}')
+
+        # For jump/branch ops dis resolves the absolute target offset into argval; the raw oparg (ins.arg) is the
+        # encoded delta, which the (empty/flag-only) recipes never read.
+        target = ins.argval if opinfo.control in ('jump', 'branch') else None
+        raw.append(_Raw(ins.offset, opinfo, ins.arg or 0, target))
+
+    return raw
+
+
+def _leaders(raw: list[_Raw]) -> set[int]:
+    """Block-leader offsets: the entry, every jump/branch target, and the instruction after any block-ender."""
+
+    offs = {r.offset for r in raw}
+    leaders: set[int] = {raw[0].offset}
+    for i, r in enumerate(raw):
+        if r.target is not None:
+            if r.target not in offs:
+                raise UnsupportedError('bad_jump_target', f'jump target {r.target} is not a decoded instruction offset')
+            leaders.add(r.target)
+        if r.opinfo.terminator and i + 1 < len(raw):  # fallthrough / dead code after a jump/branch/return
+            leaders.add(raw[i + 1].offset)
+    return leaders
+
+
+def _control_successors(last: DecodedInstr, fallthrough: str | None) -> tuple[str, ...]:
+    """Resolve a block's successor labels from its final instruction's control shape."""
+
+    control = last.opinfo.control
+    if control == 'return':
+        return ()
+    if control == 'jump':
+        return (f'bb{last.target}',)
+    if control == 'branch':
+        # jnz on branch_flag: label[0] is taken when the flag is nonzero, label[1] is the fallthrough.
+        if fallthrough is None:
+            raise UnsupportedError('bad_cfg', f'branch at offset {last.offset} has no fallthrough block')
+        return (f'bb{last.target}', fallthrough)
+    # 'next': the block ends only because the next instruction is a leader; it flows into it.
+    if fallthrough is None:
+        raise UnsupportedError('bad_cfg', f'block ending at offset {last.offset} falls off the end')
+    return (fallthrough,)
+
+
 def decode(code: types.CodeType, *, refuse_instrumented: bool = True) -> DecodedCode:
     # refuse_instrumented=False lets the codegen run under a debugger's trace function (for stepping through the
     # compiler); the production path keeps it True and fails closed.
     if refuse_instrumented and _is_instrumented(code):
         raise UnsupportedError('instrumented', 'tracing/profiling/monitoring is active; refusing (fail closed)')
     if code.co_exceptiontable:
-        raise UnsupportedError('exception_table', 'code has an exception table; v1 does not model exceptions')
+        # Groundwork, not yet lowering: we parse the table (fail closed on malformed) and refuse with the precise set
+        # of handler offsets rather than a blanket message. Building these into the CFG as exceptional edges and
+        # lowering handler blocks is the next step (see exceptiontable.py).
+        entries = parse_exception_table(code)
+        handlers = sorted({e.target for e in entries})
+        raise UnsupportedError('exception_table', f'code has exception handlers at offsets {handlers}; not yet lowered')
 
-    instrs: list[DecodedInstr] = []
-    depth = 0
-    seen_terminator = False
-    for ins in dis.get_instructions(code):
-        op = ins.opname
-        if op == 'EXTENDED_ARG' or op in _SKIP:
+    raw = _decode_raw(code)
+    if not raw:
+        raise UnsupportedError('empty', 'no supported instructions decoded')
+
+    # Partition the real instructions into basic blocks at leader boundaries. label = bb{leader offset}.
+    leaders = _leaders(raw)
+    partitions: list[list[_Raw]] = []
+    for r in raw:
+        if r.offset in leaders or not partitions:
+            partitions.append([])
+        partitions[-1].append(r)
+
+    label_of = {part[0].offset: f'bb{part[0].offset}' for part in partitions}
+    fallthrough_of: dict[str, str | None] = {}
+    for i, part in enumerate(partitions):
+        nxt = partitions[i + 1][0].offset if i + 1 < len(partitions) else None
+        fallthrough_of[label_of[part[0].offset]] = label_of[nxt] if nxt is not None else None
+
+    # Forward worklist: assign each reachable block its operand-stack entry depth and each instruction the depth
+    # before it, failing closed on stack underflow or a predecessor disagreement. Unreachable blocks are pruned.
+    raw_by_leader = {part[0].offset: part for part in partitions}
+    entry_label = label_of[raw[0].offset]
+    entry_depth: dict[str, int] = {entry_label: 0}
+    blocks: dict[str, Block] = {}
+    work = [entry_label]
+    while work:
+        label = work.pop()
+        if label in blocks:
             continue
-        if seen_terminator:
-            raise UnsupportedError('after_terminator', f'instruction {op} after a terminator; v1 is single-path')
 
-        opinfo = OP_INFO_BY_NAME.get(op)
-        if opinfo is None:
-            raise UnsupportedError('unsupported_op', f'unsupported opcode {op}')
-        if len(opinfo.inputs) > depth:
-            raise UnsupportedError('stack_underflow', f'{op} needs {len(opinfo.inputs)} inputs at depth {depth}')
+        part = raw_by_leader[int(label[2:])]
+        depth = entry_depth[label]
+        instrs: list[DecodedInstr] = []
+        for r in part:
+            n_in = len(r.opinfo.inputs)
+            if n_in > depth:
+                raise UnsupportedError('stack_underflow', f'{r.opinfo.name} needs {n_in} inputs at depth {depth}')
+            instrs.append(DecodedInstr(r.offset, r.opinfo, r.oparg, depth, r.target))
+            depth = depth - n_in + len(r.opinfo.outputs)
 
-        instrs.append(DecodedInstr(opinfo, ins.arg or 0, depth))
-        depth = depth - len(opinfo.inputs) + len(opinfo.outputs)
-        seen_terminator = opinfo.terminator
+        last = instrs[-1]
+        if not last.opinfo.terminator and fallthrough_of[label] is None:
+            raise UnsupportedError('no_terminator', f'block {label} runs off the end without a terminator')
+        succs = _control_successors(last, fallthrough_of[label])
 
-    if not instrs or not instrs[-1].opinfo.terminator:
-        raise UnsupportedError('no_terminator', 'v1 requires a single straight-line path ending in a terminator')
+        blocks[label] = Block(label, part[0].offset, entry_depth[label], tuple(instrs), succs)
+        for s in succs:
+            if s in entry_depth:
+                if entry_depth[s] != depth:
+                    raise UnsupportedError(
+                        'stack_mismatch',
+                        f'block {s} reached with operand depth {depth} and {entry_depth[s]}',
+                    )
+            else:
+                entry_depth[s] = depth
+                work.append(s)
 
-    return DecodedCode(tuple(instrs), code.co_stacksize)
+    ordered = tuple(blocks[label_of[part[0].offset]] for part in partitions if label_of[part[0].offset] in blocks)
+    return DecodedCode(ordered, entry_label, code.co_stacksize)

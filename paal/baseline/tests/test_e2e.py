@@ -4,6 +4,8 @@ exercising a shape the test_import.py corpus doesn't: LOAD_SMALL_INT mixed with 
 """
 import time
 
+import pytest
+
 from ... import _rt
 from ... import get_code_state
 from ... import get_compiled_metadata
@@ -14,8 +16,9 @@ from ... import shutdown
 ##
 
 
-def _on_arm64() -> bool:
-    return _rt.get_build_info()['machine'] == 'arm64'
+# The native backend is arch-neutral above the pyqbe target flip, so both supported arches execute this path.
+def _native() -> bool:
+    return _rt.get_build_info()['machine'] in ('arm64', 'amd64')
 
 
 def _wait_ready(fn: object, timeout: float = 2.0) -> dict:
@@ -28,8 +31,8 @@ def _wait_ready(fn: object, timeout: float = 2.0) -> dict:
 
 
 def test_jit_add_small_int() -> None:
-    if not _on_arm64():
-        return
+    if not _native():
+        pytest.skip('no native backend for this arch')
 
     def f(a):
         return a + 5

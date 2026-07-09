@@ -17,6 +17,7 @@ from .intrinsics import LeafCall
 from .intrinsics import LeafCallTable
 from .intrinsics import OpargExpr
 from .intrinsics import Ref
+from .opinfo import CONTROL_KINDS
 from .opinfo import OpInfo
 from .recipes import RECIPES
 from .recipes import Recipe
@@ -90,6 +91,18 @@ def _build_one(analysis: object, name: str, recipe: Recipe) -> OpInfo:
     if uses_oparg and not has_oparg:
         raise RecipeError(f'{name}: recipe uses oparg but the DSL marks no oparg')
 
+    if recipe.control not in CONTROL_KINDS:
+        raise RecipeError(f'{name}: unknown control {recipe.control!r} (expected one of {sorted(CONTROL_KINDS)})')
+    if recipe.control == 'branch':
+        if not recipe.branch_flag:
+            raise RecipeError(f'{name}: control=branch requires a branch_flag')
+        if recipe.branch_flag not in produced:
+            raise RecipeError(f'{name}: branch_flag {recipe.branch_flag!r} is not produced by the recipe')
+    elif recipe.branch_flag:
+        raise RecipeError(f'{name}: branch_flag is only valid with control=branch')
+    if recipe.control == 'return' and not outputs:
+        raise RecipeError(f'{name}: control=return requires the recipe to produce a stack output to return')
+
     return OpInfo(
         name=name,
         inputs=inputs,
@@ -97,7 +110,8 @@ def _build_one(analysis: object, name: str, recipe: Recipe) -> OpInfo:
         has_oparg=has_oparg,
         pure=pure,
         may_error=may_error,
-        terminator=recipe.terminator,
+        control=recipe.control,
+        branch_flag=recipe.branch_flag,
         semantic_uop=recipe.semantic_uop,
         recipe=recipe.body,
     )

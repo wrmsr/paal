@@ -114,6 +114,21 @@ class Close(Intrinsic):
 
 
 @dc.dataclass(frozen=True)
+class XClose(Intrinsic):
+    """PyStackRef_XCLOSE(ref): release a possibly-null _PyStackRef (STORE_FAST closes the previous local)."""
+
+    ref: str
+
+
+@dc.dataclass(frozen=True)
+class StoreLocal(Intrinsic):
+    """GETLOCAL(index) = ref: store a _PyStackRef into frame->localsplus[index] (the write half of STORE_FAST)."""
+
+    index: OpargExpr
+    ref: str
+
+
+@dc.dataclass(frozen=True)
 class AsObjectBorrow(Intrinsic):
     """out = PyStackRef_AsPyObjectBorrow(ref): the borrowed PyObject* inside a _PyStackRef."""
 
@@ -132,6 +147,22 @@ class AsObjectSteal(Intrinsic):
 @dc.dataclass(frozen=True)
 class IsNull(Intrinsic):
     """out = PyStackRef_IsNull(ref): a 0/1 word (shimmed in v1)."""
+
+    ref: str
+    out: str
+
+
+@dc.dataclass(frozen=True)
+class IsFalse(Intrinsic):
+    """out = PyStackRef_IsFalse(ref): a 0/1 word - ref is Py_False (shimmed; ref must be a bool singleton)."""
+
+    ref: str
+    out: str
+
+
+@dc.dataclass(frozen=True)
+class IsTrue(Intrinsic):
+    """out = PyStackRef_IsTrue(ref): a 0/1 word - ref is Py_True (shimmed; ref must be a bool singleton)."""
 
     ref: str
     out: str

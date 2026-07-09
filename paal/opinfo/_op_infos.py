@@ -8,6 +8,8 @@ from .intrinsics import Borrow
 from .intrinsics import Close
 from .intrinsics import Dup
 from .intrinsics import Frame
+from .intrinsics import IsFalse
+from .intrinsics import IsTrue
 from .intrinsics import LeafCall
 from .intrinsics import LeafCallTable
 from .intrinsics import LoadLocal
@@ -17,6 +19,9 @@ from .intrinsics import OpargHi
 from .intrinsics import OpargLo
 from .intrinsics import Ref
 from .intrinsics import Steal
+from .intrinsics import StoreLocal
+from .intrinsics import Tstate
+from .intrinsics import XClose
 from .opinfo import OpInfo
 
 
@@ -31,7 +36,8 @@ OP_INFOS = [
         has_oparg=True,
         pure=True,
         may_error=False,
-        terminator=False,
+        control='next',
+        branch_flag='',
         semantic_uop='_LOAD_FAST',
         recipe=(
             LoadLocal(
@@ -54,7 +60,8 @@ OP_INFOS = [
         has_oparg=True,
         pure=True,
         may_error=False,
-        terminator=False,
+        control='next',
+        branch_flag='',
         semantic_uop='_LOAD_FAST_BORROW',
         recipe=(
             LoadLocal(
@@ -69,6 +76,39 @@ OP_INFOS = [
     ),
 
     OpInfo(
+        name='LOAD_FAST_LOAD_FAST',
+        inputs=(),
+        outputs=(
+            'value1',
+            'value2',
+        ),
+        has_oparg=True,
+        pure=False,
+        may_error=False,
+        control='next',
+        branch_flag='',
+        semantic_uop='_LOAD_FAST_LOAD_FAST',
+        recipe=(
+            LoadLocal(
+                index=OpargHi(),
+                out='local1',
+            ),
+            Dup(
+                ref='local1',
+                out='value1',
+            ),
+            LoadLocal(
+                index=OpargLo(),
+                out='local2',
+            ),
+            Dup(
+                ref='local2',
+                out='value2',
+            ),
+        ),
+    ),
+
+    OpInfo(
         name='LOAD_FAST_BORROW_LOAD_FAST_BORROW',
         inputs=(),
         outputs=(
@@ -78,7 +118,8 @@ OP_INFOS = [
         has_oparg=True,
         pure=False,
         may_error=False,
-        terminator=False,
+        control='next',
+        branch_flag='',
         semantic_uop='_LOAD_FAST_BORROW_LOAD_FAST_BORROW',
         recipe=(
             LoadLocal(
@@ -109,7 +150,8 @@ OP_INFOS = [
         has_oparg=True,
         pure=False,
         may_error=False,
-        terminator=False,
+        control='next',
+        branch_flag='',
         semantic_uop='_LOAD_CONST',
         recipe=(
             LeafCall(
@@ -137,7 +179,8 @@ OP_INFOS = [
         has_oparg=True,
         pure=False,
         may_error=False,
-        terminator=False,
+        control='next',
+        branch_flag='',
         semantic_uop='_LOAD_SMALL_INT',
         recipe=(
             LeafCall(
@@ -163,7 +206,8 @@ OP_INFOS = [
         has_oparg=True,
         pure=False,
         may_error=True,
-        terminator=False,
+        control='next',
+        branch_flag='',
         semantic_uop='_BINARY_OP',
         recipe=(
             AsObjectBorrow(
@@ -212,7 +256,8 @@ OP_INFOS = [
         has_oparg=False,
         pure=False,
         may_error=False,
-        terminator=True,
+        control='return',
+        branch_flag='',
         semantic_uop='_RETURN_VALUE',
         recipe=(
             AsObjectSteal(
@@ -220,6 +265,266 @@ OP_INFOS = [
                 out='res',
             ),
         ),
+    ),
+
+    OpInfo(
+        name='STORE_FAST',
+        inputs=(
+            'value',
+        ),
+        outputs=(),
+        has_oparg=True,
+        pure=False,
+        may_error=False,
+        control='next',
+        branch_flag='',
+        semantic_uop='_STORE_FAST',
+        recipe=(
+            LoadLocal(
+                index=Oparg(),
+                out='old',
+            ),
+            StoreLocal(
+                index=Oparg(),
+                ref='value',
+            ),
+            XClose(
+                ref='old',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='STORE_FAST_LOAD_FAST',
+        inputs=(
+            'value1',
+        ),
+        outputs=(
+            'value2',
+        ),
+        has_oparg=True,
+        pure=False,
+        may_error=False,
+        control='next',
+        branch_flag='',
+        semantic_uop='_STORE_FAST_LOAD_FAST',
+        recipe=(
+            LoadLocal(
+                index=OpargHi(),
+                out='old',
+            ),
+            StoreLocal(
+                index=OpargHi(),
+                ref='value1',
+            ),
+            LoadLocal(
+                index=OpargLo(),
+                out='local2',
+            ),
+            Dup(
+                ref='local2',
+                out='value2',
+            ),
+            XClose(
+                ref='old',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='STORE_FAST_STORE_FAST',
+        inputs=(
+            'value2',
+            'value1',
+        ),
+        outputs=(),
+        has_oparg=True,
+        pure=False,
+        may_error=False,
+        control='next',
+        branch_flag='',
+        semantic_uop='_STORE_FAST_STORE_FAST',
+        recipe=(
+            LoadLocal(
+                index=OpargHi(),
+                out='old1',
+            ),
+            StoreLocal(
+                index=OpargHi(),
+                ref='value1',
+            ),
+            XClose(
+                ref='old1',
+            ),
+            LoadLocal(
+                index=OpargLo(),
+                out='old2',
+            ),
+            StoreLocal(
+                index=OpargLo(),
+                ref='value2',
+            ),
+            XClose(
+                ref='old2',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='TO_BOOL',
+        inputs=(
+            'value',
+        ),
+        outputs=(
+            'res',
+        ),
+        has_oparg=False,
+        pure=False,
+        may_error=True,
+        control='next',
+        branch_flag='',
+        semantic_uop='_TO_BOOL',
+        recipe=(
+            AsObjectBorrow(
+                ref='value',
+                out='value_o',
+            ),
+            LeafCall(
+                sym='paal_object_to_bool',
+                args=(
+                    Ref(
+                        name='value_o',
+                    ),
+                ),
+                out='res_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='res_o',
+                out='res',
+            ),
+            Close(
+                ref='value',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='COMPARE_OP',
+        inputs=(
+            'left',
+            'right',
+        ),
+        outputs=(
+            'res',
+        ),
+        has_oparg=True,
+        pure=False,
+        may_error=True,
+        control='next',
+        branch_flag='',
+        semantic_uop='_COMPARE_OP',
+        recipe=(
+            AsObjectBorrow(
+                ref='left',
+                out='left_o',
+            ),
+            AsObjectBorrow(
+                ref='right',
+                out='right_o',
+            ),
+            LeafCall(
+                sym='paal_rich_compare',
+                args=(
+                    Tstate(),
+                    Ref(
+                        name='left_o',
+                    ),
+                    Ref(
+                        name='right_o',
+                    ),
+                    Oparg(),
+                ),
+                out='res_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='res_o',
+                out='res',
+            ),
+            Close(
+                ref='left',
+            ),
+            Close(
+                ref='right',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='POP_JUMP_IF_FALSE',
+        inputs=(
+            'cond',
+        ),
+        outputs=(),
+        has_oparg=True,
+        pure=False,
+        may_error=False,
+        control='branch',
+        branch_flag='flag',
+        semantic_uop='_POP_JUMP_IF_FALSE',
+        recipe=(
+            IsFalse(
+                ref='cond',
+                out='flag',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='POP_JUMP_IF_TRUE',
+        inputs=(
+            'cond',
+        ),
+        outputs=(),
+        has_oparg=True,
+        pure=False,
+        may_error=False,
+        control='branch',
+        branch_flag='flag',
+        semantic_uop='_POP_JUMP_IF_TRUE',
+        recipe=(
+            IsTrue(
+                ref='cond',
+                out='flag',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='JUMP_FORWARD',
+        inputs=(),
+        outputs=(),
+        has_oparg=True,
+        pure=False,
+        may_error=False,
+        control='jump',
+        branch_flag='',
+        semantic_uop='_JUMP_FORWARD',
+        recipe=(),
+    ),
+
+    OpInfo(
+        name='JUMP_BACKWARD',
+        inputs=(),
+        outputs=(),
+        has_oparg=True,
+        pure=False,
+        may_error=False,
+        control='jump',
+        branch_flag='',
+        semantic_uop='_JUMP_BACKWARD_NO_INTERRUPT',
+        recipe=(),
     ),
 
 ]

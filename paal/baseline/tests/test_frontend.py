@@ -14,6 +14,10 @@ def _names(d: DecodedCode) -> list[str]:
     return [i.opinfo.name for i in d.instrs]
 
 
+def _block(d: DecodedCode, label: str):  # noqa: ANN202
+    return next(b for b in d.blocks if b.label == label)
+
+
 def test_decode_add() -> None:
     def f(a, b):
         return a + b
@@ -39,10 +43,48 @@ def test_decode_const_return() -> None:
     assert d.instrs[-1].opinfo.terminator
 
 
+def test_cfg_if_else() -> None:
+    def f(x):
+        if x:
+            y = 1
+        else:
+            y = 2
+        return y
+
+    d = decode(f.__code__, refuse_instrumented=False)
+
+    # entry ends in a branch to two blocks; both return; every block enters at operand depth 0
+    entry = _block(d, d.entry_label)
+    assert entry.instrs[-1].opinfo.name == 'POP_JUMP_IF_FALSE'
+    assert len(entry.successors) == 2
+    assert all(b.entry_depth == 0 for b in d.blocks)
+    returns = [b for b in d.blocks if b.instrs[-1].opinfo.name == 'RETURN_VALUE']
+    assert len(returns) == 2 and all(b.successors == () for b in returns)
+
+
+def test_cfg_while_loop_has_backedge() -> None:
+    def f(n):
+        i = 0
+        acc = 0
+        while i < n:
+            acc = acc + i
+            i = i + 1
+        return acc
+
+    d = decode(f.__code__, refuse_instrumented=False)
+
+    # the loop header is reached by both the entry fallthrough and the body's JUMP_BACKWARD (a real backedge)
+    header = next(b for b in d.blocks if any(i.opinfo.name == 'COMPARE_OP' for i in b.instrs))
+    body = next(b for b in d.blocks if b.instrs[-1].opinfo.name == 'JUMP_BACKWARD')
+    assert body.successors == (header.label,)
+    assert header.instrs[-1].opinfo.name == 'POP_JUMP_IF_FALSE'
+    preds = [b for b in d.blocks if header.label in b.successors]
+    assert len(preds) == 2  # entry + backedge
+
+
 def test_refuse_unsupported_op() -> None:
-    def f():
-        x = 5
-        return x
+    def f(x):
+        return -x  # UNARY_NEGATIVE: not modelled by the baseline tier
 
     with pytest.raises(UnsupportedError) as ei:
         decode(f.__code__)
