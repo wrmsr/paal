@@ -368,6 +368,51 @@ paal_setitem(PyObject *container, PyObject *sub, PyObject *v)
 }
 
 
+// Unary numeric ops (owned result or NULL).
+static PyObject *
+paal_negative(PyObject *value)
+{
+    return PyNumber_Negative(value);
+}
+
+
+static PyObject *
+paal_invert(PyObject *value)
+{
+    return PyNumber_Invert(value);
+}
+
+
+// UNARY_NOT: value is guaranteed a bool (a preceding TO_BOOL ensures it); flip it. Returns an immortal bool, no error.
+static PyObject *
+paal_unary_not(PyObject *value)
+{
+    return value == Py_False ? Py_True : Py_False;
+}
+
+
+// IS_OP: (left is right) xor the negate bit. Identity compare, no error; returns an immortal bool.
+static PyObject *
+paal_is(PyObject *left, PyObject *right, uint32_t oparg)
+{
+    return (Py_Is(left, right) ^ static_cast<int>(oparg & 1)) ? Py_True : Py_False;
+}
+
+
+// CONTAINS_OP: (left in right) xor the negate bit. Returns an immortal bool or NULL on error.
+static PyObject *
+paal_contains(PyThreadState *tstate, PyObject *left, PyObject *right, uint32_t oparg)
+{
+    (void)tstate;
+
+    int res = PySequence_Contains(right, left);
+    if (res < 0) {
+        return nullptr;
+    }
+    return (res ^ static_cast<int>(oparg & 1)) ? Py_True : Py_False;
+}
+
+
 // GET_ITER: PyObject_GetIter(iterable). Owned iterator or NULL.
 static PyObject *
 paal_get_iter(PyThreadState *tstate, PyObject *iterable)
@@ -529,6 +574,11 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_build_set", reinterpret_cast<uintptr_t>(paal_build_set)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_build_map", reinterpret_cast<uintptr_t>(paal_build_map)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_setitem", reinterpret_cast<uintptr_t>(paal_setitem)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_negative", reinterpret_cast<uintptr_t>(paal_negative)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_invert", reinterpret_cast<uintptr_t>(paal_invert)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_unary_not", reinterpret_cast<uintptr_t>(paal_unary_not)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_is", reinterpret_cast<uintptr_t>(paal_is)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_contains", reinterpret_cast<uintptr_t>(paal_contains)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_get_iter", reinterpret_cast<uintptr_t>(paal_get_iter)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_for_iter", reinterpret_cast<uintptr_t>(paal_for_iter)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_err_occurred", reinterpret_cast<uintptr_t>(paal_err_occurred)) < 0 ||

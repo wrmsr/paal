@@ -93,7 +93,7 @@ def test_codegen_while_loop_reaches_native_bytes() -> None:
 
 def test_codegen_refuses_unsupported_op() -> None:
     def f(x):
-        return -x
+        del x  # DELETE_FAST: not modelled by the baseline tier
 
     with pytest.raises(UnsupportedError) as ei:
         codegen(f.__code__, refuse_instrumented=False)

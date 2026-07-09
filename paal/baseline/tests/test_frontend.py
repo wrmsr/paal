@@ -107,7 +107,7 @@ def test_cfg_for_loop() -> None:
 
 def test_refuse_unsupported_op() -> None:
     def f(x):
-        return -x  # UNARY_NEGATIVE: not modelled by the baseline tier
+        del x  # DELETE_FAST: not modelled by the baseline tier
 
     with pytest.raises(UnsupportedError) as ei:
         decode(f.__code__)

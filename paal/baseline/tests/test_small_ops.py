@@ -1,0 +1,156 @@
+"""
+End-to-end tests for the small operator batch: CONTAINS_OP (in / not in), IS_OP (is / is not), the unary ops
+(UNARY_NEGATIVE / UNARY_INVERT / UNARY_NOT), and two that needed no new work - augmented assignment (`x += 1` is an
+in-place BINARY_OP) and constant slices (`x[1:3]` is BINARY_OP with the '[]' operator).
+"""
+import time
+
+import pytest
+
+from ... import _rt
+from ... import get_code_state
+from ... import install
+from ... import shutdown
+
+
+##
+
+
+def _native() -> bool:
+    return _rt.get_build_info()['machine'] in ('arm64', 'amd64')
+
+
+def _wait(fn: object, timeout: float = 3.0) -> str:
+    deadline = time.monotonic() + timeout
+    state = get_code_state(fn)
+    while state['state'] not in ('READY', 'FAILED') and time.monotonic() < deadline:
+        time.sleep(0.01)
+        state = get_code_state(fn)
+    return state['state']
+
+
+def _contains(x, c):  # noqa: ANN001, ANN202
+    return x in c
+
+
+def _notin(x, c):  # noqa: ANN001, ANN202
+    return x not in c
+
+
+def _is(a, b):  # noqa: ANN001, ANN202
+    return a is b
+
+
+def _isnot(a, b):  # noqa: ANN001, ANN202
+    return a is not b
+
+
+def _neg(x):  # noqa: ANN001, ANN202
+    return -x
+
+
+def _invert(x):  # noqa: ANN001, ANN202
+    return ~x
+
+
+def _notx(x):  # noqa: ANN001, ANN202
+    return not x
+
+
+def _incr(x):  # noqa: ANN001, ANN202
+    x += 1
+    return x
+
+
+def _slice(x):  # noqa: ANN001, ANN202
+    return x[1:3]
+
+
+def test_contains_and_is_run_native() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    install(threshold=1)
+    try:
+        for f in (_contains, _notin, _is, _isnot):
+            f(1, [1])
+        for f in (_contains, _notin, _is, _isnot):
+            assert _wait(f) == 'READY', f.__name__
+
+        assert _contains(2, [1, 2, 3]) is True
+        assert _contains(9, [1, 2, 3]) is False
+        assert _contains('k', {'k': 1}) is True     # dict membership
+        assert _contains('b', 'abc') is True        # substring
+        assert _notin(9, [1, 2, 3]) is True
+        assert _notin(2, [1, 2, 3]) is False
+
+        assert _is(None, None) is True
+        assert _is(1, 2) is False
+        assert _isnot(1, 2) is True
+        assert _isnot(None, None) is False
+    finally:
+        shutdown()
+
+
+def test_unary_ops_run_native() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    install(threshold=1)
+    try:
+        _neg(1)
+        _invert(1)
+        _notx(1)
+        for f in (_neg, _invert, _notx):
+            assert _wait(f) == 'READY', f.__name__
+
+        assert _neg(5) == -5
+        assert _neg(-3) == 3
+        assert _invert(5) == -6      # ~5
+        assert _invert(0) == -1
+        assert _notx(0) is True
+        assert _notx('') is True
+        assert _notx([]) is True
+        assert _notx('x') is False
+        assert _notx([1]) is False
+    finally:
+        shutdown()
+
+
+def test_augmented_assign_and_slice_run_native() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    install(threshold=1)
+    try:
+        _incr(1)
+        _slice([0, 1, 2, 3])
+        assert _wait(_incr) == 'READY'
+        assert _wait(_slice) == 'READY'
+
+        assert _incr(10) == 11
+        assert _incr(-1) == 0
+        assert _slice([0, 1, 2, 3, 4]) == [1, 2]
+        assert _slice('abcdef') == 'bc'
+    finally:
+        shutdown()
+
+
+def test_small_op_errors_propagate() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    install(threshold=1)
+    try:
+        _neg(1)
+        _contains(1, [1])
+        assert _wait(_neg) == 'READY'
+        assert _wait(_contains) == 'READY'
+
+        with pytest.raises(TypeError):
+            _neg('not a number')
+        with pytest.raises(TypeError):
+            _contains(1, 5)  # argument of type 'int' is not iterable
+        assert _neg(7) == -7  # healthy afterward
+    finally:
+        shutdown()

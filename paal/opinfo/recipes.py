@@ -197,6 +197,165 @@ RECIPES: dict[str, Recipe] = {
         ),
     ),
 
+    # Unary numeric ops: borrow, leaf, steal, close - the one-operand shape of BINARY_OP.
+    'UNARY_NEGATIVE': Recipe(
+        semantic_uop='_UNARY_NEGATIVE',
+        body=(
+            AsObjectBorrow(
+                ref='value',
+                out='value_o',
+            ),
+            LeafCall(
+                sym='paal_negative',
+                args=(
+                    Ref(
+                        name='value_o',
+                    ),
+                ),
+                out='res_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='res_o',
+                out='res',
+            ),
+            Close(
+                ref='value',
+            ),
+        ),
+    ),
+
+    'UNARY_INVERT': Recipe(
+        semantic_uop='_UNARY_INVERT',
+        body=(
+            AsObjectBorrow(
+                ref='value',
+                out='value_o',
+            ),
+            LeafCall(
+                sym='paal_invert',
+                args=(
+                    Ref(
+                        name='value_o',
+                    ),
+                ),
+                out='res_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='res_o',
+                out='res',
+            ),
+            Close(
+                ref='value',
+            ),
+        ),
+    ),
+
+    # UNARY_NOT: value is already a bool (a preceding TO_BOOL guarantees it); flip it. No error, and value is an
+    # immortal bool (DEAD, not closed).
+    'UNARY_NOT': Recipe(
+        semantic_uop='_UNARY_NOT',
+        body=(
+            AsObjectBorrow(
+                ref='value',
+                out='value_o',
+            ),
+            LeafCall(
+                sym='paal_unary_not',
+                args=(
+                    Ref(
+                        name='value_o',
+                    ),
+                ),
+                out='res_o',
+            ),
+            Steal(
+                obj='res_o',
+                out='res',
+            ),
+        ),
+    ),
+
+    # IS_OP: identity compare xor the negate bit. Pure (no error); result is an immortal bool.
+    'IS_OP': Recipe(
+        semantic_uop='_IS_OP',
+        body=(
+            AsObjectBorrow(
+                ref='left',
+                out='left_o',
+            ),
+            AsObjectBorrow(
+                ref='right',
+                out='right_o',
+            ),
+            LeafCall(
+                sym='paal_is',
+                args=(
+                    Ref(
+                        name='left_o',
+                    ),
+                    Ref(
+                        name='right_o',
+                    ),
+                    Oparg(),
+                ),
+                out='b_o',
+            ),
+            Steal(
+                obj='b_o',
+                out='b',
+            ),
+            Close(
+                ref='left',
+            ),
+            Close(
+                ref='right',
+            ),
+        ),
+    ),
+
+    # CONTAINS_OP: (left in right) xor the negate bit. paal_contains folds PySequence_Contains + the <0 error + the
+    # bool coercion into one leaf (immortal bool / NULL), mirroring COMPARE_OP.
+    'CONTAINS_OP': Recipe(
+        semantic_uop='_CONTAINS_OP',
+        body=(
+            AsObjectBorrow(
+                ref='left',
+                out='left_o',
+            ),
+            AsObjectBorrow(
+                ref='right',
+                out='right_o',
+            ),
+            LeafCall(
+                sym='paal_contains',
+                args=(
+                    Tstate(),
+                    Ref(
+                        name='left_o',
+                    ),
+                    Ref(
+                        name='right_o',
+                    ),
+                    Oparg(),
+                ),
+                out='b_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='b_o',
+                out='b',
+            ),
+            Close(
+                ref='left',
+            ),
+            Close(
+                ref='right',
+            ),
+        ),
+    ),
+
     'RETURN_VALUE': Recipe(
         semantic_uop='_RETURN_VALUE',
         control='return',

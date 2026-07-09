@@ -19,14 +19,14 @@ def test_compiles_supported_shape() -> None:
 
 def test_refuses_unsupported_op() -> None:
     def f(x):
-        return -x
+        del x  # DELETE_FAST: not modelled by the baseline tier
 
     failure = BaselineCompiler().compile(f.__code__)
 
     assert isinstance(failure, CompileFailure)
     assert failure.reason == 'unsupported_op'
-    assert 'UNARY_NEGATIVE' in failure.detail
-    assert any('UNARY_NEGATIVE' in instr for instr in failure.instructions)
+    assert 'DELETE_FAST' in failure.detail
+    assert any('DELETE_FAST' in instr for instr in failure.instructions)
 
 
 def test_refuses_exception_table() -> None:

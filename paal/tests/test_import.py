@@ -281,12 +281,12 @@ def test_manual_compile_queue() -> None:
 
 def test_hot_code_reaches_jit_thread() -> None:
     def f(a):
-        return -a  # UNARY_NEGATIVE: not modelled by the baseline tier yet
+        del a  # DELETE_FAST: not modelled by the baseline tier
 
     install(threshold=3)
     try:
         for _ in range(10):
-            assert f(2) == -2
+            assert f(2) is None
 
         deadline = time.monotonic() + 2.0
         state = get_code_state(f)
@@ -301,8 +301,8 @@ def test_hot_code_reaches_jit_thread() -> None:
         failure = get_compile_failure(f)
         assert isinstance(failure, CompileFailure)
         assert failure.reason == 'unsupported_op'
-        assert 'UNARY_NEGATIVE' in failure.detail
-        assert any('UNARY_NEGATIVE' in instr for instr in failure.instructions)
+        assert 'DELETE_FAST' in failure.detail
+        assert any('DELETE_FAST' in instr for instr in failure.instructions)
         assert get_compiled_metadata(f) is None
     finally:
         shutdown()
