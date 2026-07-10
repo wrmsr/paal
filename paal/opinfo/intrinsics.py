@@ -213,6 +213,18 @@ class ForIter(Intrinsic):
 
 
 @dc.dataclass(frozen=True)
+class CompareOp(Intrinsic):
+    """COMPARE_OP: out = PyObject_RichCompare(left, right, oparg >> 5), then coerced to a bool when oparg & 16 is set.
+
+    A marker for the lowerer's bespoke path: the `oparg & 16` cast is a compile-time branch (the lowerer emits only the
+    taken arm) and the coerce path does a raw Py_DECREF of the comparison result, neither of which the fixed-slot recipe
+    walk expresses. The lowerer calls PyObject_RichCompare / PyObject_IsTrue / Py_DecRef directly - no per-op C shim.
+    """
+
+    out: str
+
+
+@dc.dataclass(frozen=True)
 class LeafCall(Intrinsic):
     """out = sym(args...): a call to a runtime leaf (C-API or shim). may_error: NULL result jumps to the error exit."""
 
@@ -231,3 +243,39 @@ class LeafCallTable(Intrinsic):
     args: tuple[Operand, ...]
     out: str | None
     may_error: bool = False
+
+
+@dc.dataclass(frozen=True)
+class LeafCallInt(Intrinsic):
+    """out = sym(args...): a call to a runtime leaf returning a C int (0/1/-1). may_error: a result < 0 jumps to the
+    error exit (the int-error contract, distinct from LeafCall's NULL sentinel). The result is a 0/1 flag for a
+    BoolFromInt once the error is checked. This is how the predicate ops (TO_BOOL/CONTAINS_OP) call PyObject_IsTrue /
+    PySequence_Contains directly - no bool-materializing C shim.
+    """
+
+    sym: str
+    args: tuple[Operand, ...]
+    out: str
+    may_error: bool = False
+
+
+@dc.dataclass(frozen=True)
+class Identity(Intrinsic):
+    """out = (left is right): a 0/1 flag from PyObject* pointer equality (the DSL's Py_Is). Pure - no error, no refcount
+    effect. Feeds BoolFromInt (IS_OP)."""
+
+    left: str
+    right: str
+    out: str
+
+
+@dc.dataclass(frozen=True)
+class BoolFromInt(Intrinsic):
+    """out = ((flag ^ invert) ? Py_True : Py_False) as an immortal _PyStackRef. `flag` is a 0/1 word (from LeafCallInt
+    or Identity); `invert` is a compile-time oparg bit xored in (the negate flag of IS_OP/CONTAINS_OP), or None. The
+    interned bool is materialized with no allocation and no per-op shim - the `res = flag ? True : False` DSL idiom.
+    """
+
+    flag: str
+    out: str
+    invert: OpargExpr | None = None

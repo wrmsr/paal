@@ -103,3 +103,45 @@ symbols; project-specific wrappers still live in the table. `test_symbols.py` pi
 helper-table-then-ctypes precedence, fail-closed on a missing symbol, and that the four shims are gone from the
 runtime. 103 tests green; an end-to-end `summarize()` runs natively with its GET_ITER / BINARY_OP / UNARY_NEGATIVE /
 FORMAT_WITH_SPEC leaves all dispatched straight to CPython.
+
+### Retiring the predicate-family shims (the planned "v3", but via direct calls, not C-shim synthesis)
+
+The plan's v2 (retire LOAD_GLOBAL/LOAD_ATTR by recognizing a conditional-null push) and v3 (retire the
+TO_BOOL/COMPARE_OP/IS_OP/CONTAINS_OP shims by *synthesizing* C shims) both dissolved on contact with the actual DSL:
+
+- **v2 is a dead end.** LOAD_GLOBAL/LOAD_ATTR are not "value + conditional null" - their *value production* is bespoke:
+  `_LOAD_GLOBAL` uses `GLOBALS()`/`BUILTINS()`/`GETITEM(FRAME_CO_NAMES,…)` and `_PyEval_LoadGlobalStackRef` (a stackref
+  **out-param** write); `_LOAD_ATTR` is an `if(oparg&1)` split whose method arm calls `_Py_LoadAttr_StackRefSteal`
+  (another out-param helper). Our hand-authored recipes are deliberate *simplifications*, not transcriptions. They stay
+  overrides - correctly bespoke.
+- **v3 became unnecessary.** The predicate shims only fold an `int`-returning call + `<0` error + `Py_True/Py_False`
+  materialization. But `PyObject_IsTrue`, `PySequence_Contains`, `PyObject_RichCompare` are all exported - so the
+  direct-call flag lets the generated code call them straight, and a little new IR does the bool part. No generated C.
+
+New IR (`opinfo/intrinsics.py`): `LeafCallInt` (a C-int leaf whose error sentinel is `result < 0`, distinct from
+LeafCall's NULL), `BoolFromInt` (materialize the interned bool from a 0/1 flag ± a compile-time oparg negate bit), and
+`Identity` (pointer equality, since `Py_Is` is a macro not a symbol). These needed a comparison primitive the minimal
+MIR lacked, so `mir` gained `Cmp` - a QBE compare node (`cnew`/`ceqw`/`ceql`/`csltw`, operand width in the mnemonic,
+0/1 result in `ty`); it renders exactly like a `Bin`, so no backend change. `BoolFromInt` lowers with **no branch**: it
+normalizes the flag to a clean `l` 0/1 (a set negate bit turns `!= 0` into `== 0`), then picks the singleton address
+arithmetically (`id(False) + flag*(id(True)-id(False))`) and wraps it with `paal_sr_new` (immortal-safe).
+
+The recognizer learned the idioms: `int x = <fn>(...)` → LeafCallInt, `ERROR_IF(x < 0)` → its int-error, the
+`... ? PyStackRef_True : PyStackRef_False` ternary → BoolFromInt, `Py_Is(...)` → Identity, and a trailing/embedded
+`^ oparg` negate bit (folded into the bool). **TO_BOOL, CONTAINS_OP, IS_OP are now recognizer-derived** and their
+overrides are gone. **COMPARE_OP** keeps an override but a one-line one: a `CompareOp` marker whose bespoke lowering
+(like CALL/BUILD_*) calls `PyObject_RichCompare` / `PyObject_IsTrue` / `Py_DecRef` directly and resolves the `oparg&16`
+cast at *compile time* (emitting only the taken arm - the runtime branch the shim did is gone). Both COMPARE_OP arms
+are tested: the non-coerce form returns the raw `__lt__` result, the coerce form bool-casts it.
+
+Deleted from `helpers.cc`: `paal_object_to_bool`, `paal_is`, `paal_contains`, `paal_rich_compare`. Nine
+raw-CPython-or-passthrough symbols have now left the C runtime this session; 29 genuine `paal_*` shims remain (stackref
+tagging, frame internals, the vectorcall/build/global/attr paths - things Python genuinely can't do inline). 107 tests
+green (`test_symbols`, `test_recognizer` predicate assertions, a two-arm COMPARE_OP + TO_BOOL native test, a `Cmp`
+MIR render+exec test); `make check` clean. The predicate family now runs with zero per-op C - `PyObject_IsTrue`,
+`PySequence_Contains`, `PyObject_RichCompare`, and pointer-`is` all dispatched from JIT-emitted machine code.
+
+Still bespoke (correctly): CALL, BUILD_*, FOR_ITER, RETURN_VALUE, the jumps, LOAD_GLOBAL/LOAD_ATTR (frame-internals +
+stackref out-params), LOAD_SMALL_INT (immortal array), UNARY_NOT (bool flip). Next natural steps: the comprehension ops
+(`LIST_APPEND`/`SET_ADD`/`MAP_ADD`) need oparg-deep stack addressing; LOAD_GLOBAL/LOAD_ATTR could get *thinner* shims
+now that the generated code can call `_PyEval_LoadGlobalStackRef` / `_Py_LoadAttr_StackRefSteal` directly.

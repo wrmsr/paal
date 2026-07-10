@@ -17,6 +17,7 @@ from .intrinsics import AsObjectBorrow
 from .intrinsics import AsObjectSteal
 from .intrinsics import BuildContainer
 from .intrinsics import Close
+from .intrinsics import CompareOp
 from .intrinsics import DoCall
 from .intrinsics import ForIter
 from .intrinsics import Frame
@@ -81,85 +82,6 @@ RECIPES: dict[str, Recipe] = {
             Steal(
                 obj='res_o',
                 out='res',
-            ),
-        ),
-    ),
-
-    # IS_OP: identity compare xor the negate bit. Pure (no error); result is an immortal bool.
-    'IS_OP': Recipe(
-        semantic_uop='_IS_OP',
-        body=(
-            AsObjectBorrow(
-                ref='left',
-                out='left_o',
-            ),
-            AsObjectBorrow(
-                ref='right',
-                out='right_o',
-            ),
-            LeafCall(
-                sym='paal_is',
-                args=(
-                    Ref(
-                        name='left_o',
-                    ),
-                    Ref(
-                        name='right_o',
-                    ),
-                    Oparg(),
-                ),
-                out='b_o',
-            ),
-            Steal(
-                obj='b_o',
-                out='b',
-            ),
-            Close(
-                ref='left',
-            ),
-            Close(
-                ref='right',
-            ),
-        ),
-    ),
-
-    # CONTAINS_OP: (left in right) xor the negate bit. paal_contains folds PySequence_Contains + the <0 error + the
-    # bool coercion into one leaf (immortal bool / NULL), mirroring COMPARE_OP.
-    'CONTAINS_OP': Recipe(
-        semantic_uop='_CONTAINS_OP',
-        body=(
-            AsObjectBorrow(
-                ref='left',
-                out='left_o',
-            ),
-            AsObjectBorrow(
-                ref='right',
-                out='right_o',
-            ),
-            LeafCall(
-                sym='paal_contains',
-                args=(
-                    Tstate(),
-                    Ref(
-                        name='left_o',
-                    ),
-                    Ref(
-                        name='right_o',
-                    ),
-                    Oparg(),
-                ),
-                out='b_o',
-                may_error=True,
-            ),
-            Steal(
-                obj='b_o',
-                out='b',
-            ),
-            Close(
-                ref='left',
-            ),
-            Close(
-                ref='right',
             ),
         ),
     ),
@@ -350,76 +272,16 @@ RECIPES: dict[str, Recipe] = {
         ),
     ),
 
-    # STORE_FAST_LOAD_FAST: store value1 into local[oparg>>4], then value2 = DUP(local[oparg&15]). Common in loops.
-    # STORE_FAST_STORE_FAST: value1 (top) -> local[oparg>>4], value2 -> local[oparg&15]; close each previous value.
-    # _TO_BOOL: err = PyObject_IsTrue(value); CLOSE(value); ERROR_IF(err < 0); res = err ? True : False.
-    # paal_object_to_bool folds the IsTrue + <0 error into a PyObject* leaf (Py_True/Py_False immortal, NULL on error),
-    # so the existing NULL-error + Steal machinery applies unchanged (mirrors BINARY_OP's shape).
-    'TO_BOOL': Recipe(
-        semantic_uop='_TO_BOOL',
-        body=(
-            AsObjectBorrow(
-                ref='value',
-                out='value_o',
-            ),
-            LeafCall(
-                sym='paal_object_to_bool',
-                args=(
-                    Ref(
-                        name='value_o',
-                    ),
-                ),
-                out='res_o',
-                may_error=True,
-            ),
-            Steal(
-                obj='res_o',
-                out='res',
-            ),
-            Close(
-                ref='value',
-            ),
-        ),
-    ),
-
-    # _COMPARE_OP: res = RichCompare(left, right, oparg>>5), then if oparg&16 coerce to a bool. paal_rich_compare folds
-    # the richcompare + oparg&16 coercion (oparg is per-instruction, not expressible in an oparg-agnostic recipe) into
-    # one PyObject* leaf; the stackref ops stay as IR exactly like BINARY_OP.
+    # TO_BOOL / CONTAINS_OP / IS_OP are now recognizer-derived: PyObject_IsTrue / PySequence_Contains / Py_Is-identity
+    # are reached directly (LeafCallInt / Identity) and BoolFromInt materializes the immortal bool - no per-op C shim.
+    # _COMPARE_OP: res = RichCompare(left, right, oparg>>5), then if oparg&16 coerce to a bool. Bespoke because oparg&16
+    # is a compile-time branch and the coerce path raw-Py_DECREFs the result; the lowerer calls PyObject_RichCompare /
+    # PyObject_IsTrue / Py_DecRef directly (paal.symbols), emitting only the taken arm - no paal_rich_compare shim.
     'COMPARE_OP': Recipe(
         semantic_uop='_COMPARE_OP',
         body=(
-            AsObjectBorrow(
-                ref='left',
-                out='left_o',
-            ),
-            AsObjectBorrow(
-                ref='right',
-                out='right_o',
-            ),
-            LeafCall(
-                sym='paal_rich_compare',
-                args=(
-                    Tstate(),
-                    Ref(
-                        name='left_o',
-                    ),
-                    Ref(
-                        name='right_o',
-                    ),
-                    Oparg(),
-                ),
-                out='res_o',
-                may_error=True,
-            ),
-            Steal(
-                obj='res_o',
+            CompareOp(
                 out='res',
-            ),
-            Close(
-                ref='left',
-            ),
-            Close(
-                ref='right',
             ),
         ),
     ),

@@ -84,6 +84,19 @@ class Mul(Bin):
 
 
 @dc.dataclass(frozen=True)
+class Cmp(Inst):
+    """A QBE comparison: ``dst = op lhs, rhs`` producing a 0/1 in ``ty`` (w or l). ``op`` carries the full type-suffixed
+    mnemonic (``cnew``/``ceqw``/``ceql``/``csltw``/...) so the operand width is in the mnemonic, the result in ``ty``.
+    Renders exactly like a Bin; kept a distinct node because ``op`` is per-instance, not a subclass constant."""
+
+    dst: Temp
+    ty: Ty
+    op: str
+    lhs: Value
+    rhs: Value
+
+
+@dc.dataclass(frozen=True)
 class Load(Inst):
     """Load a ``ty``-sized value from ``addr`` (rendered ``loadl``/``loadw``)."""
 

@@ -6,6 +6,7 @@ from .._utils import check
 from .nodes import Bin
 from .nodes import Block
 from .nodes import Call
+from .nodes import Cmp
 from .nodes import Const
 from .nodes import Copy
 from .nodes import Function
@@ -34,7 +35,7 @@ def render_value(v: Value) -> str:
 def render_inst(inst: Inst) -> str:
     if isinstance(inst, Copy):
         return f'%{inst.dst.name} ={inst.ty.value} copy {render_value(inst.src)}'
-    if isinstance(inst, Bin):
+    if isinstance(inst, (Bin, Cmp)):
         return f'%{inst.dst.name} ={inst.ty.value} {inst.op} {render_value(inst.lhs)}, {render_value(inst.rhs)}'
     if isinstance(inst, Load):
         return f'%{inst.dst.name} ={inst.ty.value} load{inst.ty.value} {render_value(inst.addr)}'

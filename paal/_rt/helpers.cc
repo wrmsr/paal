@@ -189,44 +189,6 @@ paal_sr_is_true(_PyStackRef ref)
 }
 
 
-// TO_BOOL's semantic core: Py_True/Py_False (immortal, so "owned" costs nothing) or NULL on error. Folding IsTrue's
-// int-with-<0-error into a PyObject* leaf lets the JIT reuse the same NULL-error + Steal path it uses for binary ops
-// (recall PyStackRef_NULL is NOT zero under free-threading, but a real PyObject* NULL is).
-static PyObject *
-paal_object_to_bool(PyObject *value)
-{
-    int res = PyObject_IsTrue(value);
-    if (res < 0) {
-        return nullptr;
-    }
-    return res ? Py_True : Py_False;
-}
-
-
-// COMPARE_OP's semantic core: RichCompare(oparg >> 5), then coerce to a bool when oparg & 16 (the per-instruction
-// oparg is a compile-time constant to the JIT but not to the oparg-agnostic recipe, so this lives in C). Returns an
-// owned PyObject* (bool singletons are immortal) or NULL on error, so Steal + the NULL-error path apply unchanged.
-static PyObject *
-paal_rich_compare(PyThreadState *tstate, PyObject *left, PyObject *right, uint32_t oparg)
-{
-    (void)tstate;
-
-    PyObject *res = PyObject_RichCompare(left, right, oparg >> 5);
-    if (res == nullptr) {
-        return nullptr;
-    }
-    if (oparg & 16) {
-        int is_true = PyObject_IsTrue(res);
-        Py_DECREF(res);
-        if (is_true < 0) {
-            return nullptr;
-        }
-        return is_true ? Py_True : Py_False;
-    }
-    return res;
-}
-
-
 static _PyStackRef *
 paal_localsplus(_PyInterpreterFrame *frame)
 {
@@ -376,26 +338,6 @@ paal_unary_not(PyObject *value)
 }
 
 
-// IS_OP: (left is right) xor the negate bit. Identity compare, no error; returns an immortal bool.
-static PyObject *
-paal_is(PyObject *left, PyObject *right, uint32_t oparg)
-{
-    return (Py_Is(left, right) ^ static_cast<int>(oparg & 1)) ? Py_True : Py_False;
-}
-
-
-// CONTAINS_OP: (left in right) xor the negate bit. Returns an immortal bool or NULL on error.
-static PyObject *
-paal_contains(PyThreadState *tstate, PyObject *left, PyObject *right, uint32_t oparg)
-{
-    (void)tstate;
-
-    int res = PySequence_Contains(right, left);
-    if (res < 0) {
-        return nullptr;
-    }
-    return (res ^ static_cast<int>(oparg & 1)) ? Py_True : Py_False;
-}
 
 
 // FOR_ITER's core: advance the iterator. Returns the next value (owned) on success. On NULL, the generated code
@@ -551,19 +493,11 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_build_map", reinterpret_cast<uintptr_t>(paal_build_map)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_setitem", reinterpret_cast<uintptr_t>(paal_setitem)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_unary_not", reinterpret_cast<uintptr_t>(paal_unary_not)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_is", reinterpret_cast<uintptr_t>(paal_is)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_contains", reinterpret_cast<uintptr_t>(paal_contains)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_for_iter", reinterpret_cast<uintptr_t>(paal_for_iter)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_err_occurred", reinterpret_cast<uintptr_t>(paal_err_occurred)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_xclose", reinterpret_cast<uintptr_t>(paal_sr_xclose)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_is_false", reinterpret_cast<uintptr_t>(paal_sr_is_false)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_is_true", reinterpret_cast<uintptr_t>(paal_sr_is_true)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict,
-            "paal_object_to_bool",
-            reinterpret_cast<uintptr_t>(paal_object_to_bool)
-        ) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_rich_compare", reinterpret_cast<uintptr_t>(paal_rich_compare)) < 0 ||
         paal_rt_set_helper_addr(
             dict,
             "paal_sr_as_object_borrow",

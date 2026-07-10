@@ -14,9 +14,11 @@ from pyops.analyzer import Uop
 from pyops.analyzer import analyze_files
 
 from .intrinsics import BuildContainer
+from .intrinsics import CompareOp
 from .intrinsics import DoCall
 from .intrinsics import ForIter
 from .intrinsics import LeafCall
+from .intrinsics import LeafCallInt
 from .intrinsics import LeafCallTable
 from .intrinsics import OpargExpr
 from .intrinsics import Ref
@@ -48,7 +50,7 @@ def _intr_reads(intr: object) -> list[str]:
     reads: list[str] = []
     for f in dc.fields(intr):  # type: ignore[arg-type]
         v = getattr(intr, f.name)
-        if f.name in ('ref', 'obj') and isinstance(v, str):
+        if f.name in ('ref', 'obj', 'left', 'right', 'flag') and isinstance(v, str):
             reads.append(v)
         elif isinstance(v, tuple):  # call args
             reads.extend(op.name for op in v if isinstance(op, Ref))
@@ -113,8 +115,8 @@ def _build_one(analysis: object, name: str, recipe: Recipe) -> OpInfo:
             if r not in available:
                 raise RecipeError(f'{name}: intrinsic {intr!r} reads undefined value {r!r}')
         uses_oparg = uses_oparg or _intr_uses_oparg(intr)
-        may_error = may_error or isinstance(intr, (DoCall, ForIter, BuildContainer)) or (
-            isinstance(intr, (LeafCall, LeafCallTable)) and intr.may_error
+        may_error = may_error or isinstance(intr, (DoCall, ForIter, BuildContainer, CompareOp)) or (
+            isinstance(intr, (LeafCall, LeafCallTable, LeafCallInt)) and intr.may_error
         )
         out = getattr(intr, 'out', None)
         if out is not None:

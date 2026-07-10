@@ -29,17 +29,21 @@ from ..opinfo import slot_name
 from ..opinfo import slot_size_expr
 from ..opinfo.intrinsics import AsObjectBorrow
 from ..opinfo.intrinsics import AsObjectSteal
+from ..opinfo.intrinsics import BoolFromInt
 from ..opinfo.intrinsics import Borrow
 from ..opinfo.intrinsics import BuildContainer
 from ..opinfo.intrinsics import Close
+from ..opinfo.intrinsics import CompareOp
 from ..opinfo.intrinsics import DoCall
 from ..opinfo.intrinsics import Dup
 from ..opinfo.intrinsics import Frame
+from ..opinfo.intrinsics import Identity
 from ..opinfo.intrinsics import Intrinsic
 from ..opinfo.intrinsics import IsFalse
 from ..opinfo.intrinsics import IsNull
 from ..opinfo.intrinsics import IsTrue
 from ..opinfo.intrinsics import LeafCall
+from ..opinfo.intrinsics import LeafCallInt
 from ..opinfo.intrinsics import LeafCallTable
 from ..opinfo.intrinsics import LoadLocal
 from ..opinfo.intrinsics import New
@@ -85,6 +89,11 @@ _SHIM_W = (IsNull, IsFalse, IsTrue)
 _SHIM_VOID = (Close, XClose)
 
 _ERROR_LABEL = 'error'
+
+# The interned bool singletons' PyObject* addresses, baked in as immediates (immortal, never relocated). id(x) is the
+# object's address in CPython, so BoolFromInt materializes Py_True/Py_False with no allocation and no per-op C shim.
+_PY_TRUE_ADDR = id(True)
+_PY_FALSE_ADDR = id(False)
 
 
 class _Lowering:
@@ -183,6 +192,9 @@ class _Lowering:
         build = next((i for i in oi.recipe if isinstance(i, BuildContainer)), None)
         if build is not None:
             return self._lower_build(instr, build)
+        cmp_marker = next((i for i in oi.recipe if isinstance(i, CompareOp)), None)
+        if cmp_marker is not None:
+            return self._lower_compare(instr, cmp_marker)
 
         n_in = oi.pops(instr.oparg)
         base = self._nlp + instr.stack_depth - n_in  # localsplus index of the first input/output slot
@@ -270,6 +282,55 @@ class _Lowering:
         self._b.store(res, self._slot_addr(base), ty=Ty.L)
         self._sync_sp(instr.stack_depth - n_in + 1)
         return {build.out: res}
+
+    def _lower_compare(self, instr: DecodedInstr, marker: CompareOp) -> Env:
+        # COMPARE_OP (left, right -- res). res_o = PyObject_RichCompare(left, right, oparg>>5); when oparg&16 is set,
+        # coerce it to a bool (PyObject_IsTrue + Py_DECREF of res_o). oparg is a compile-time constant here, so only the
+        # taken arm is emitted; all three C-API calls are direct (paal.symbols resolves them) - no paal_rich_compare.
+        oparg = instr.oparg
+        n_in = 2
+        base = self._nlp + instr.stack_depth - n_in  # left at base, right at base+1
+
+        left = self._b.load(self._slot_addr(base), ty=Ty.L)
+        right = self._b.load(self._slot_addr(base + 1), ty=Ty.L)
+        borrow = self._h['paal_sr_as_object_borrow']
+        left_o = check.not_none(self._b.call(self._fnptr(borrow), [(Ty.L, left)], ty=Ty.L))
+        right_o = check.not_none(self._b.call(self._fnptr(borrow), [(Ty.L, right)], ty=Ty.L))
+
+        self._sync_sp(instr.stack_depth)  # inputs GC-visible across the (arbitrary-Python) comparison
+        self._set_instr_ptr(instr)
+        res_o = check.not_none(self._b.call(
+            self._fnptr(self._h['PyObject_RichCompare']),
+            [(Ty.L, left_o), (Ty.L, right_o), (Ty.W, Const(oparg >> 5))],
+            ty=Ty.L,
+        ))
+        cont = self._new_cont()
+        self._b.jnz(res_o, cont, _ERROR_LABEL)  # NULL -> error exit (inputs live at full depth for teardown)
+        self._b.block(cont)
+
+        # DECREF_INPUTS on the success path: left, right are owned and no longer needed (res_o is independent).
+        self._close_slot(base, 'paal_sr_close')
+        self._close_slot(base + 1, 'paal_sr_close')
+
+        if oparg & 16:
+            # cast to bool: b = PyObject_IsTrue(res_o); Py_DECREF(res_o); ERROR_IF(b < 0); res = b ? True : False. The
+            # inputs are already closed, so sync to the post-pop depth: on an IsTrue error nothing of ours is live
+            # (res_o is decref'd before the check), and res_o survives IsTrue by its own refcount (not a stack slot).
+            self._sync_sp(instr.stack_depth - n_in)
+            self._set_instr_ptr(instr)
+            b = check.not_none(self._b.call(self._fnptr(self._h['PyObject_IsTrue']), [(Ty.L, res_o)], ty=Ty.W))
+            self._b.call(self._fnptr(self._h['Py_DecRef']), [(Ty.L, res_o)], ty=None)
+            neg = self._b.cmp('csltw', b, 0, ty=Ty.W)
+            cont2 = self._new_cont()
+            self._b.jnz(neg, _ERROR_LABEL, cont2)
+            self._b.block(cont2)
+            res = self._materialize_bool(b, invert_bit=0)
+        else:
+            res = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, res_o)], ty=Ty.L))
+
+        self._b.store(res, self._slot_addr(base), ty=Ty.L)
+        self._sync_sp(instr.stack_depth - n_in + 1)
+        return {marker.out: res}
 
     def _lower_for_iter(self, instr: DecodedInstr, successors: tuple[str, ...]) -> None:
         # FOR_ITER (iter -- iter, next). iter is a pass-through kept at `base`; `next` is pushed at base+1 on success.
@@ -363,7 +424,40 @@ class _Lowering:
             self._finish_leaf(intr.out, intr.may_error, res, env)
             return
 
+        if isinstance(intr, LeafCallInt):
+            # a C-int-returning leaf (PyObject_IsTrue / PySequence_Contains): the error sentinel is result < 0, and the
+            # 0/1 value flows to a BoolFromInt. Closing the inputs is a separate later intrinsic (success path only).
+            args = [self._operand(a, env, instr) for a in intr.args]
+            if intr.may_error:
+                self._sync_sp(instr.stack_depth)
+                self._set_instr_ptr(instr)
+            res = check.not_none(self._b.call(self._fnptr(self._h[intr.sym]), args, ty=Ty.W))
+            env[intr.out] = res
+            if intr.may_error:
+                neg = self._b.cmp('csltw', res, 0, ty=Ty.W)  # 1 iff res < 0
+                cont = self._new_cont()
+                self._b.jnz(neg, _ERROR_LABEL, cont)
+                self._b.block(cont)
+            return
+
+        if isinstance(intr, Identity):
+            env[intr.out] = self._b.cmp('ceql', env[intr.left], env[intr.right], ty=Ty.W)  # pointer equality -> 0/1
+            return
+
+        if isinstance(intr, BoolFromInt):
+            invert = (self._oparg(intr.invert, instr) & 1) if intr.invert is not None else 0
+            env[intr.out] = self._materialize_bool(env[intr.flag], invert_bit=invert)
+            return
+
         raise TypeError(intr)
+
+    def _materialize_bool(self, flag: Value, *, invert_bit: int) -> Temp:
+        # (flag ^ invert_bit) ? Py_True : Py_False as an immortal stackref. The invert bit folds into the normalize: a
+        # set bit turns "flag != 0" into "flag == 0". flag is then a clean 0/1, so the singleton address is picked
+        # arithmetically (false + flag*(true-false)) and wrapped with no branch and no per-op shim.
+        norm = self._b.cmp('ceqw' if invert_bit else 'cnew', flag, 0, ty=Ty.L)
+        addr = self._b.add(_PY_FALSE_ADDR, self._b.mul(norm, _PY_TRUE_ADDR - _PY_FALSE_ADDR))
+        return check.not_none(self._b.call(self._fnptr(self._h['paal_sr_new']), [(Ty.L, addr)], ty=Ty.L))
 
     def _finish_leaf(self, out: str | None, may_error: bool, res: Temp | None, env: Env) -> None:
         if out is not None and res is not None:

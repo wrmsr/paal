@@ -26,12 +26,15 @@ from pyops.parsing import Stmt
 
 from .intrinsics import AsObjectBorrow
 from .intrinsics import AsObjectSteal
+from .intrinsics import BoolFromInt
 from .intrinsics import Borrow
 from .intrinsics import Close
 from .intrinsics import Dup
 from .intrinsics import Frame
+from .intrinsics import Identity
 from .intrinsics import Intrinsic
 from .intrinsics import LeafCall
+from .intrinsics import LeafCallInt
 from .intrinsics import LeafCallTable
 from .intrinsics import LoadLocal
 from .intrinsics import New
@@ -70,6 +73,14 @@ _DIRECT_LEAVES: frozenset[str] = frozenset({
     'PyObject_Format',
 })
 
+# Exported CPython functions returning a C int (0/1, or -1 on error) that the generated code calls directly, feeding a
+# BoolFromInt. The predicate ops (TO_BOOL/CONTAINS_OP) reach these with no bool-materializing shim; the `< 0` error is
+# handled by LeafCallInt. Py_Is (identity) is a macro, not a symbol, so it is recognized separately as an Identity node.
+_DIRECT_INT_LEAVES: frozenset[str] = frozenset({
+    'PyObject_IsTrue',
+    'PySequence_Contains',
+})
+
 # uop parts that carry no operand-stack semantics we model; skipped when picking an instruction's single semantic uop.
 _NOISE_UOP_PREFIXES = ('_SPECIALIZE_', '_GUARD_')
 _NOISE_UOP_NAMES = frozenset({'_CHECK_PERIODIC', '_CHECK_PERIODIC_IF_NOT_YIELD_FROM', '_MAYBE_EXPAND_METHOD'})
@@ -97,6 +108,7 @@ class _Env:
     stack_inputs: frozenset[str]                                   # names that are operand-stack inputs (Refs)
     values: set[str] = dc.field(default_factory=set)              # names produced by intrinsics (temps) or inputs
     opargs: dict[str, OpargExpr] = dc.field(default_factory=dict)  # names bound to an oparg expression
+    inverts: dict[str, OpargExpr] = dc.field(default_factory=dict)  # int flag name -> an oparg bit xored into it
 
 
 class _FailError(Exception):
@@ -274,15 +286,26 @@ class _Recognizer:
             self._emit(Null(out=name))
             return
 
+        # bool materialization: `<flag> [^ oparg] ? PyStackRef_True : PyStackRef_False`
+        cond = _match_bool_ternary(rhs)
+        if cond is not None:
+            flag, invert = self._bool_cond(cond)
+            self._emit(BoolFromInt(flag=flag, out=name, invert=invert))
+            return
+
         # an oparg binding: `oparg1 = oparg >> 4`
         oe = _oparg_expr(rhs, self._env)
         if oe is not None:
             self._env.opargs[name] = oe
             return
 
-        call = _match_call(rhs)
+        # a trailing `^ <opargexpr>` negate bit (the invert flag of IS_OP, folded into the int expression)
+        base, xor = self._split_xor(rhs)
+        call = _match_call(base)
         if call is not None:
             fn, args = call
+            if xor is not None and fn != 'Py_Is' and fn not in _DIRECT_INT_LEAVES:
+                raise _FailError('unexpected-xor', fn)
             if fn in _STACKREF_VALUE_OPS and len(args) == 1:
                 self._value_op(fn, args[0], name)
                 return
@@ -302,9 +325,19 @@ class _Recognizer:
                 # call the exported CPython symbol directly; paal.symbols resolves its address at compile time
                 self._emit(LeafCall(sym=fn, args=tuple(self._operand(a) for a in args), out=name))
                 return
+            if fn == 'Py_Is' and len(args) == 2:
+                self._emit(Identity(left=self._operand_ref(args[0]), right=self._operand_ref(args[1]), out=name))
+                if xor is not None:
+                    self._env.inverts[name] = xor
+                return
+            if fn in _DIRECT_INT_LEAVES:
+                self._emit(LeafCallInt(sym=fn, args=tuple(self._operand(a) for a in args), out=name))
+                if xor is not None:
+                    self._env.inverts[name] = xor
+                return
             raise _FailError('unknown-call', fn)
 
-        table = _match_table_call(rhs)
+        table = _match_table_call(base)
         if table is not None:
             tbl, index, args = table
             oe4 = _oparg_expr(index, self._env)
@@ -316,6 +349,35 @@ class _Recognizer:
             return
 
         raise _FailError('unknown-rhs', ' '.join(txt))
+
+    def _split_xor(self, tokens: list[Token]) -> tuple[list[Token], OpargExpr | None]:
+        # split a top-level `... ^ <opargexpr>` into (base, oparg bit); (tokens, None) if there is no top-level xor.
+        x = _top_index(tokens, '^')
+        if x is None:
+            return tokens, None
+        oe = _oparg_expr(tokens[x + 1:], self._env)
+        if oe is None:
+            raise _FailError('xor-rhs', ' '.join(_texts(tokens[x + 1:])))
+        return tokens[:x], oe
+
+    def _bool_cond(self, cond: list[Token]) -> tuple[str, OpargExpr | None]:
+        # the condition of a bool ternary: a single int flag, optionally `flag ^ oparg`, plus any xor recorded when the
+        # flag was produced (IS_OP folds the xor into the Py_Is expression, CONTAINS_OP into the ternary condition).
+        base, xor = self._split_xor(_strip_outer_parens(cond))
+        txt = _texts(base)
+        if len(txt) != 1 or txt[0] not in self._env.values:
+            raise _FailError('bool-cond', ' '.join(_texts(cond)))
+        flag = txt[0]
+        recorded = self._env.inverts.get(flag)
+        if xor is not None and recorded is not None:
+            raise _FailError('double-invert', flag)
+        return flag, xor if xor is not None else recorded
+
+    def _operand_ref(self, tokens: list[Token]) -> str:
+        op = self._operand(tokens)
+        if not isinstance(op, Ref):
+            raise _FailError('identity-operand', ' '.join(_texts(tokens)))
+        return op.name
 
     # a single SimpleStmt (a flat token run ending in ';')
 
@@ -371,12 +433,14 @@ class _Recognizer:
 
     def _error_if(self, cond: list[Token]) -> None:
         txt = _texts(cond)
-        # only the `<name> == NULL` shape is expressible via our may_error (a NULL-returning leaf); int/true errors
-        # (err < 0, err, true) need a synthesized shim -> not v1.
-        if len(txt) == 3 and txt[1] == '==' and txt[2] == 'NULL' and txt[0] in self._by_out:
+        # `<name> == NULL`: a NULL-returning leaf errored. `<name> < 0`: a C-int leaf returned the -1 error sentinel.
+        if len(txt) == 3 and txt[0] in self._by_out:
             idx = self._by_out[txt[0]]
             leaf = self._body[idx]
-            if isinstance(leaf, (LeafCall, LeafCallTable)):
+            if txt[1] == '==' and txt[2] == 'NULL' and isinstance(leaf, (LeafCall, LeafCallTable)):
+                self._body[idx] = dc.replace(leaf, may_error=True)
+                return
+            if txt[1] == '<' and txt[2] == '0' and isinstance(leaf, LeafCallInt):
                 self._body[idx] = dc.replace(leaf, may_error=True)
                 return
         raise _FailError('error-shape', ' '.join(txt))
@@ -436,6 +500,35 @@ def _top_eq(tokens: list[Token]) -> int | None:
             depth -= 1
         elif t.text == '=' and depth == 0:
             return i
+    return None
+
+
+def _top_index(tokens: list[Token], sym: str) -> int | None:
+    """Index of the first top-level (paren/bracket depth 0) token whose text is `sym`, or None."""
+
+    depth = 0
+    for i, t in enumerate(tokens):
+        if t.text in ('(', '['):
+            depth += 1
+        elif t.text in (')', ']'):
+            depth -= 1
+        elif t.text == sym and depth == 0:
+            return i
+    return None
+
+
+def _match_bool_ternary(tokens: list[Token]) -> list[Token] | None:
+    """`COND ? PyStackRef_True : PyStackRef_False` -> the COND tokens; None otherwise (the bool-materialize idiom)."""
+
+    q = _top_index(tokens, '?')
+    if q is None:
+        return None
+    c = _top_index(tokens[q + 1:], ':')
+    if c is None:
+        return None
+    c += q + 1
+    if _texts(tokens[q + 1:c]) == ['PyStackRef_True'] and _texts(tokens[c + 1:]) == ['PyStackRef_False']:
+        return tokens[:q]
     return None
 
 

@@ -156,6 +156,47 @@ def test_format_with_spec_runs_native() -> None:
         shutdown()
 
 
+def _to_bool(x):  # noqa: ANN001, ANN202
+    return not not x  # noqa: SIM208  (the double-not is deliberate: TO_BOOL + UNARY_NOT -> PyObject_IsTrue+BoolFromInt)
+
+
+def _cmp_raw(a, b):  # noqa: ANN001, ANN202
+    return a < b  # COMPARE_OP oparg&16==0: steal the raw richcompare result
+
+
+def _cmp_if(a, b):  # noqa: ANN001, ANN202
+    if a < b:  # COMPARE_OP oparg&16==16: bool-coerce the result
+        return 'T'
+    return 'F'
+
+
+def test_predicate_family_runs_native() -> None:
+    # TO_BOOL / COMPARE_OP now call PyObject_IsTrue / PyObject_RichCompare directly (no C shim); both compare arms run
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    install(threshold=1)
+    try:
+        _to_bool(1)
+        _cmp_raw(1, 2)
+        _cmp_if(1, 2)
+        for f in (_to_bool, _cmp_raw, _cmp_if):
+            assert _wait(f) == 'READY', f.__name__
+
+        assert _to_bool(0) is False and _to_bool([1]) is True and _to_bool('') is False
+
+        # non-coerce arm returns the raw __lt__ result verbatim; coerce arm bool-casts it
+        class C:
+            def __lt__(self, o):  # noqa: ANN001, ANN204
+                return 'raw'
+
+        assert _cmp_raw(C(), C()) == 'raw'
+        assert _cmp_if(C(), C()) == 'T'          # truthy string -> taken branch
+        assert _cmp_raw(2, 3) is True and _cmp_if(3, 2) == 'F'
+    finally:
+        shutdown()
+
+
 def test_small_op_errors_propagate() -> None:
     if not _native():
         pytest.skip('no native backend for this arch')

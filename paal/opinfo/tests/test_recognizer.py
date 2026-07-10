@@ -13,9 +13,12 @@ from .. import OP_INFO_BY_NAME
 from .._gen import SUPPORTED
 from .._gen import build_op_infos
 from ..intrinsics import AsObjectBorrow
+from ..intrinsics import BoolFromInt
 from ..intrinsics import Close
 from ..intrinsics import Dup
+from ..intrinsics import Identity
 from ..intrinsics import LeafCall
+from ..intrinsics import LeafCallInt
 from ..intrinsics import LeafCallTable
 from ..intrinsics import LoadLocal
 from ..intrinsics import Steal
@@ -73,6 +76,31 @@ def test_recognizes_get_iter_calls_cpython_directly() -> None:
     assert any(isinstance(i, Close) for i in body)
 
 
+def test_recognizes_predicate_family_via_direct_int_calls() -> None:
+    a = _analysis()
+
+    # TO_BOOL: PyObject_IsTrue called directly (int leaf, <0 error), then materialize a bool - no invert
+    tb = recognize(_uop(a, 'TO_BOOL'))
+    assert not isinstance(tb, Unrecognized)
+    tb_int = next(i for i in tb if isinstance(i, LeafCallInt))
+    assert tb_int.sym == 'PyObject_IsTrue' and tb_int.may_error
+    assert next(i for i in tb if isinstance(i, BoolFromInt)).invert is None
+
+    # CONTAINS_OP: PySequence_Contains directly, bool materialized with the oparg negate bit
+    co = recognize(_uop(a, 'CONTAINS_OP'))
+    assert not isinstance(co, Unrecognized)
+    co_int = next(i for i in co if isinstance(i, LeafCallInt))
+    assert co_int.sym == 'PySequence_Contains' and co_int.may_error
+    assert next(i for i in co if isinstance(i, BoolFromInt)).invert is not None
+
+    # IS_OP: pointer identity (Py_Is is a macro, so an Identity node), then bool with the negate bit; no error
+    iso = recognize(_uop(a, 'IS_OP'))
+    assert not isinstance(iso, Unrecognized)
+    assert any(isinstance(i, Identity) for i in iso)
+    assert not any(getattr(i, 'may_error', False) for i in iso)  # identity compare cannot raise
+    assert next(i for i in iso if isinstance(i, BoolFromInt)).invert is not None
+
+
 def test_all_recognized_ops_derive_a_recipe() -> None:
     a = _analysis()
     for name in _RECOGNIZED:
@@ -88,8 +116,7 @@ def test_defers_on_bespoke_and_shimfold_shapes() -> None:
         'CALL': 'array-stack',            # variable-arity operand window
         'BUILD_LIST': 'array-stack',
         'LOAD_ATTR': 'array-stack',       # conditional self_or_null modeled as an oparg-sized slot
-        'TO_BOOL': 'unknown-call',        # int-error + bool materialization -> shim
-        'COMPARE_OP': 'unknown-call',
+        'COMPARE_OP': 'unknown-call',     # RichCompare + conditional oparg&16 bool coerce -> still an override
         'FOR_ITER': 'unknown-rhs',        # runtime exhaust/error split
         'RETURN_VALUE': 'statement',      # frame teardown
         'JUMP_BACKWARD': 'statement',     # JUMPBY

@@ -8,6 +8,7 @@ from .nodes import Add
 from .nodes import Arg
 from .nodes import Block
 from .nodes import Call
+from .nodes import Cmp
 from .nodes import Const
 from .nodes import Copy
 from .nodes import Function
@@ -83,6 +84,13 @@ class FunctionBuilder:
     def mul(self, lhs: Value | int, rhs: Value | int, *, ty: Ty = Ty.L) -> Temp:
         d = self.tmp()
         self._emit(Mul(d, ty, as_value(lhs), as_value(rhs)))
+        return d
+
+    def cmp(self, op: str, lhs: Value | int, rhs: Value | int, *, ty: Ty = Ty.L) -> Temp:
+        # op is a full QBE compare mnemonic (operand width baked in): 'cnew'/'ceqw'/'ceql'/'csltw'/... ; ty is the 0/1
+        # result width. e.g. cmp('csltw', x, 0) -> 1 if word x < 0; cmp('ceql', a, b) -> 1 if the pointers are equal.
+        d = self.tmp()
+        self._emit(Cmp(d, ty, op, as_value(lhs), as_value(rhs)))
         return d
 
     def load(self, addr: Value | int, *, ty: Ty = Ty.L) -> Temp:
