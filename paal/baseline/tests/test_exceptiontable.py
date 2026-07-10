@@ -1,6 +1,7 @@
 """
-Exception-table groundwork tests: the parser must agree with CPython's own dis oracle, and the front-end must refuse
-handler-bearing code with a precise (parsed) diagnostic while the CFG/lowering support is still being built.
+Exception-table tests: the parser must agree with CPython's own dis oracle, and the front-end must build the table's
+protected ranges into per-instruction handler edges (comprehensions compile; only the not-yet-supported try/except
+handler opcodes still refuse).
 """
 import dis
 
@@ -64,11 +65,26 @@ def _parse_bytes(data: bytes):  # noqa: ANN202
     return parse_exception_table(code)
 
 
-def test_frontend_refuses_with_handler_offsets() -> None:
+def _comprehension(xs):  # noqa: ANN001, ANN202
+    return [x + 1 for x in xs]
+
+
+def test_frontend_builds_handler_edges_for_comprehension() -> None:
+    # a comprehension carries an exception table (the hidden-variable cleanup); the front-end now decodes it, attaching
+    # each protected instruction's HandlerInfo and making the handler target a block leader.
+    d = decode(_comprehension.__code__, refuse_instrumented=False)
+
+    entries = parse_exception_table(_comprehension.__code__)
+    assert entries  # sanity
+    e = entries[0]
+    protected = [i for b in d.blocks for i in b.instrs if e.start <= i.offset < e.end]
+    assert protected and all(i.handler is not None and i.handler.target == e.target for i in protected)
+    assert any(b.label == f'bb{e.target}' for b in d.blocks)  # the handler is a compiled block
+
+
+def test_frontend_still_refuses_try_except_handler_ops() -> None:
+    # try/except needs the handler opcodes (PUSH_EXC_INFO/CHECK_EXC_MATCH/POP_EXCEPT) we don't lower yet: the refusal is
+    # now an unsupported-op, not a blanket exception-table refusal.
     with pytest.raises(UnsupportedError) as ei:
         decode(_try_except.__code__, refuse_instrumented=False)
-
-    assert ei.value.reason == 'exception_table'
-    # the refusal names the actual handler target(s) from the parsed table, not a blanket message
-    handlers = sorted({e.target for e in parse_exception_table(_try_except.__code__)})
-    assert str(handlers) in ei.value.detail
+    assert ei.value.reason == 'unsupported_op'

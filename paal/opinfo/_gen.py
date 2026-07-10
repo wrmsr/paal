@@ -216,6 +216,8 @@ SUPPORTED: tuple[str, ...] = (
     'LIST_APPEND',
     'SET_ADD',
     'MAP_ADD',
+    'LOAD_FAST_AND_CLEAR',
+    'RERAISE',
 )
 
 

@@ -213,6 +213,13 @@ class ForIter(Intrinsic):
 
 
 @dc.dataclass(frozen=True)
+class Reraise(Intrinsic):
+    """RERAISE(0): steal the exception on top of the stack, set it as the raised exception, and re-enter unwinding. A
+    marker for the lowerer's bespoke path (it sets tstate's exception then jumps to this instruction's exception dest -
+    an enclosing handler if the RERAISE is itself protected, else the frame exit)."""
+
+
+@dc.dataclass(frozen=True)
 class SwapOp(Intrinsic):
     """SWAP(oparg): exchange the top of the operand stack with the value oparg-deep below it (the window between is
     untouched). A marker for the lowerer's bespoke path: it swaps two localsplus slots in place - a pure relabeling, so

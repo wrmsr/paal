@@ -414,9 +414,14 @@ class _Recognizer:
                 lcall = _match_call(lhs)
                 if lcall is not None and lcall[0] == 'GETLOCAL' and len(lcall[1]) == 1:
                     oe = _oparg_expr(lcall[1][0], self._env)
-                    ref = self._ref_arg(rhs)
                     if oe is not None:
-                        self._emit(StoreLocal(index=oe, ref=ref))
+                        # GETLOCAL(oparg) = PyStackRef_NULL (LOAD_FAST_AND_CLEAR clears the local); else a stored value.
+                        if _texts(rhs) == ['PyStackRef_NULL']:
+                            z = self._fresh('null')
+                            self._emit(Null(out=z))
+                            self._emit(StoreLocal(index=oe, ref=z))
+                            return
+                        self._emit(StoreLocal(index=oe, ref=self._ref_arg(rhs)))
                         return
             raise _FailError('store-local', ' '.join(_texts(toks)))
 

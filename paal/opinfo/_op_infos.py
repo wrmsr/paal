@@ -26,6 +26,7 @@ from .intrinsics import Oparg
 from .intrinsics import OpargHi
 from .intrinsics import OpargLo
 from .intrinsics import Ref
+from .intrinsics import Reraise
 from .intrinsics import Steal
 from .intrinsics import StoreLocal
 from .intrinsics import SwapOp
@@ -1442,6 +1443,61 @@ OP_INFOS = [
             Close(
                 ref='value',
             ),
+        ),
+    ),
+
+    OpInfo(
+        name='LOAD_FAST_AND_CLEAR',
+        inputs=(),
+        outputs=(
+            'value',
+        ),
+        has_oparg=True,
+        pure=False,
+        may_error=False,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_LOAD_FAST_AND_CLEAR',
+        recipe=(
+            LoadLocal(
+                index=Oparg(),
+                out='value',
+            ),
+            Null(
+                out='null1',
+            ),
+            StoreLocal(
+                index=Oparg(),
+                ref='null1',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='RERAISE',
+        inputs=(
+            StackSlot(
+                name='values',
+                size='oparg',
+            ),
+            'exc_st',
+        ),
+        outputs=(
+            StackSlot(
+                name='values',
+                size='oparg',
+            ),
+        ),
+        has_oparg=True,
+        pure=False,
+        may_error=False,
+        control='reraise',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_RERAISE',
+        recipe=(
+            Reraise(),
         ),
     ),
 

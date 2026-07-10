@@ -62,6 +62,8 @@ from ..opinfo.intrinsics import XClose
 from .frontend import Block
 from .frontend import DecodedCode
 from .frontend import DecodedInstr
+from .frontend import HandlerInfo
+from .frontend import UnsupportedError
 
 
 Env: ta.TypeAlias = dict[str, Value]
@@ -109,6 +111,11 @@ class _Lowering:
         self._frame = self._b.param('frame')
         self._tstate = self._b.param('tstate')
         self._lp: Temp = Temp('lp')  # set in run()
+        # exception landing pads: an error inside a protected range routes here to unwind the operand stack to the
+        # handler depth, push the exception, and jump to the handler. Keyed so identical (handler, fault-depth, offset)
+        # sites share one pad; emitted after all blocks (a pad can't be woven into the block it fires from).
+        self._pads: dict[tuple[int, int, bool, int, int], str] = {}
+        self._pad_specs: list[tuple[str, HandlerInfo, int, int]] = []
 
     # helpers
 
@@ -161,6 +168,9 @@ class _Lowering:
         for block in self._decoded.blocks:
             self._block(block)
 
+        for label, handler, fault_depth, offset in self._pad_specs:
+            self._emit_pad(label, handler, fault_depth, offset)
+
         self._b.block(_ERROR_LABEL)
         self._b.ret(0)
         return self._b.fn
@@ -168,10 +178,14 @@ class _Lowering:
     def _block(self, block: Block) -> None:
         self._b.block(block.label)
 
-        if block.instrs[-1].opinfo.control == 'for_iter':
+        last = block.instrs[-1]
+        if last.opinfo.control in ('for_iter', 'reraise'):
             for instr in block.instrs[:-1]:
                 self._instr(instr)
-            self._lower_for_iter(block.instrs[-1], block.successors)  # emits its own terminators
+            if last.opinfo.control == 'for_iter':
+                self._lower_for_iter(last, block.successors)  # emits its own terminators
+            else:
+                self._lower_reraise(last)
             return
 
         env: Env = {}
@@ -244,7 +258,7 @@ class _Lowering:
             ty=Ty.L,
         ))
         cont = self._new_cont()
-        self._b.jnz(res_o, cont, _ERROR_LABEL)
+        self._b.jnz(res_o, cont, self._error_dest(instr, instr.stack_depth))
         self._b.block(cont)
 
         res = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, res_o)], ty=Ty.L))
@@ -261,6 +275,65 @@ class _Lowering:
     def _close_slot(self, index: int, shim: str) -> None:
         ref = self._b.load(self._slot_addr(index), ty=Ty.L)
         self._b.call(self._fnptr(self._h[shim]), [(Ty.L, ref)], ty=None)
+
+    # exception routing: the error edge of a may_error site at operand depth `fault_depth`
+
+    def _error_dest(self, instr: DecodedInstr, fault_depth: int) -> str:
+        # No protecting handler -> the frame exit (return NULL; the runtime records the traceback and unwinds). Else a
+        # landing pad that unwinds to the handler and jumps into it. The pad is keyed by (handler, fault_depth, offset)
+        # so identical sites reuse one; it is emitted after all blocks (run()), since it can't sit inside its firing
+        # block. offset matters only when `lasti` (the pushed faulting-offset differs).
+        h = instr.handler
+        if h is None:
+            return _ERROR_LABEL
+        key = (h.target, h.level, h.lasti, fault_depth, instr.offset)
+        label = self._pads.get(key)
+        if label is None:
+            label = f'xpad{len(self._pads)}'
+            self._pads[key] = label
+            self._pad_specs.append((label, h, fault_depth, instr.offset))
+        return label
+
+    def _emit_pad(self, label: str, handler: HandlerInfo, fault_depth: int, offset: int) -> None:
+        self._b.block(label)
+        # Take the raised exception first (owned), so the unwinding closes below can't lose it to a finalizer. Then
+        # unwind the operand stack from the fault depth down to the handler level, closing each slot (XCLOSE: a slot may
+        # hold a NULL marker). Push the faulting offset when the handler wants it (lasti), then the exception. The
+        # handler block begins at depth level(+1 for lasti)+1 - the seed the front-end gave it.
+        exc = check.not_none(self._b.call(
+            self._fnptr(self._h['PyErr_GetRaisedException']), [(Ty.L, self._tstate)], ty=Ty.L,
+        ))
+        for d in range(handler.level, fault_depth):
+            self._close_slot(self._nlp + d, 'paal_sr_xclose')
+        slot = handler.level
+        if handler.lasti:
+            off_o = check.not_none(self._b.call(
+                self._fnptr(self._h['PyLong_FromLong']), [(Ty.L, Const(offset))], ty=Ty.L,
+            ))
+            off_ref = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, off_o)], ty=Ty.L))
+            self._b.store(off_ref, self._slot_addr(self._nlp + slot), ty=Ty.L)
+            slot += 1
+        exc_ref = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, exc)], ty=Ty.L))
+        self._b.store(exc_ref, self._slot_addr(self._nlp + slot), ty=Ty.L)
+        self._sync_sp(slot + 1)
+        self._b.jmp(f'bb{handler.target}')
+
+    def _lower_reraise(self, instr: DecodedInstr) -> None:
+        # RERAISE(0): steal the exception on top, set it as raised, and re-enter unwinding at this instruction's error
+        # dest (an enclosing handler if the RERAISE is itself protected, else the frame exit). oparg>0 (re-raise with a
+        # saved location) is not modelled.
+        if instr.oparg != 0:
+            raise UnsupportedError('reraise_oparg', f'RERAISE {instr.oparg} (re-raise with saved location) unsupported')
+        n_in = instr.opinfo.pops(instr.oparg)
+        base = self._nlp + instr.stack_depth - n_in
+        exc_ref = self._b.load(self._slot_addr(base + instr.oparg), ty=Ty.L)  # exc_st is the top input
+        exc_o = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_sr_as_object_steal']), [(Ty.L, exc_ref)], ty=Ty.L,
+        ))
+        self._b.call(self._fnptr(self._h['PyErr_SetRaisedException']), [(Ty.L, exc_o)], ty=None)  # steals exc_o
+        depth_after = instr.stack_depth - n_in + instr.opinfo.pushes(instr.oparg)
+        self._sync_sp(depth_after)
+        self._b.jmp(self._error_dest(instr, depth_after))
 
     def _lower_build(self, instr: DecodedInstr, build: BuildContainer) -> Env:
         # BUILD_LIST/TUPLE/SET/MAP. The values[] window is at localsplus[base..base+n_in) (n_in = oparg, or 2*oparg
@@ -279,7 +352,7 @@ class _Lowering:
             ty=Ty.L,
         ))
         cont = self._new_cont()
-        self._b.jnz(res_o, cont, _ERROR_LABEL)
+        self._b.jnz(res_o, cont, self._error_dest(instr, instr.stack_depth))
         self._b.block(cont)
 
         res = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, res_o)], ty=Ty.L))
@@ -311,7 +384,7 @@ class _Lowering:
             ty=Ty.L,
         ))
         cont = self._new_cont()
-        self._b.jnz(res_o, cont, _ERROR_LABEL)  # NULL -> error exit (inputs live at full depth for teardown)
+        self._b.jnz(res_o, cont, self._error_dest(instr, instr.stack_depth))  # NULL -> handler/exit; inputs live
         self._b.block(cont)
 
         # DECREF_INPUTS on the success path: left, right are owned and no longer needed (res_o is independent).
@@ -328,7 +401,7 @@ class _Lowering:
             self._b.call(self._fnptr(self._h['Py_DecRef']), [(Ty.L, res_o)], ty=None)
             neg = self._b.cmp('csltw', b, 0, ty=Ty.W)
             cont2 = self._new_cont()
-            self._b.jnz(neg, _ERROR_LABEL, cont2)
+            self._b.jnz(neg, self._error_dest(instr, instr.stack_depth - n_in), cont2)
             self._b.block(cont2)
             res = self._materialize_bool(b, invert_bit=0)
         else:
@@ -385,7 +458,7 @@ class _Lowering:
         self._b.block(no_next)
         err = check.not_none(self._b.call(self._fnptr(self._h['paal_err_occurred']), [(Ty.L, self._tstate)], ty=Ty.L))
         exhausted = self._new_cont()
-        self._b.jnz(err, _ERROR_LABEL, exhausted)  # exception set -> error exit; else the loop is exhausted
+        self._b.jnz(err, self._error_dest(instr, entry), exhausted)  # exception set -> handler/exit; else exhausted
         self._b.block(exhausted)
         self._sync_sp(entry)  # [iter] stays for the loop-exit block (POP_ITER) to close
         self._b.jmp(exhausted_target)
@@ -433,7 +506,7 @@ class _Lowering:
                 self._sync_sp(instr.stack_depth)
                 self._set_instr_ptr(instr)
             res = self._b.call(self._fnptr(self._h[intr.sym]), args, ty=Ty.L if intr.out else None)
-            self._finish_leaf(intr.out, intr.may_error, res, env)
+            self._finish_leaf(intr.out, intr.may_error, res, env, instr)
             return
 
         if isinstance(intr, LeafCallTable):
@@ -444,7 +517,7 @@ class _Lowering:
                 self._sync_sp(instr.stack_depth)
                 self._set_instr_ptr(instr)
             res = self._b.call(fn, args, ty=Ty.L if intr.out else None)
-            self._finish_leaf(intr.out, intr.may_error, res, env)
+            self._finish_leaf(intr.out, intr.may_error, res, env, instr)
             return
 
         if isinstance(intr, LeafCallInt):
@@ -459,7 +532,7 @@ class _Lowering:
             if intr.may_error:
                 neg = self._b.cmp('csltw', res, 0, ty=Ty.W)  # 1 iff res < 0
                 cont = self._new_cont()
-                self._b.jnz(neg, _ERROR_LABEL, cont)
+                self._b.jnz(neg, self._error_dest(instr, instr.stack_depth), cont)
                 self._b.block(cont)
             return
 
@@ -482,12 +555,12 @@ class _Lowering:
         addr = self._b.add(_PY_FALSE_ADDR, self._b.mul(norm, _PY_TRUE_ADDR - _PY_FALSE_ADDR))
         return check.not_none(self._b.call(self._fnptr(self._h['paal_sr_new']), [(Ty.L, addr)], ty=Ty.L))
 
-    def _finish_leaf(self, out: str | None, may_error: bool, res: Temp | None, env: Env) -> None:
+    def _finish_leaf(self, out: str | None, may_error: bool, res: Temp | None, env: Env, instr: DecodedInstr) -> None:
         if out is not None and res is not None:
             env[out] = res
         if may_error:
             cont = self._new_cont()
-            self._b.jnz(check.not_none(res), cont, _ERROR_LABEL)
+            self._b.jnz(check.not_none(res), cont, self._error_dest(instr, instr.stack_depth))
             self._b.block(cont)
 
 

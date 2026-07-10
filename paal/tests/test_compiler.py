@@ -29,7 +29,17 @@ def test_refuses_unsupported_op() -> None:
     assert any('DELETE_FAST' in instr for instr in failure.instructions)
 
 
-def test_refuses_exception_table() -> None:
+def test_compiles_comprehension_with_exception_edges() -> None:
+    def f(xs):
+        return [x + 1 for x in xs]
+
+    result = BaselineCompiler().compile(f.__code__)
+
+    assert isinstance(result, CompiledCode)  # the exception table is lowered (handler + landing pads), not refused
+    assert 'RERAISE' in result.metadata['opcodes']
+
+
+def test_refuses_try_except_handler_ops() -> None:
     def f():
         try:
             return 1
@@ -39,4 +49,4 @@ def test_refuses_exception_table() -> None:
     failure = BaselineCompiler().compile(f.__code__)
 
     assert isinstance(failure, CompileFailure)
-    assert failure.reason == 'exception_table'
+    assert failure.reason == 'unsupported_op'  # PUSH_EXC_INFO/CHECK_EXC_MATCH/POP_EXCEPT are Phase B

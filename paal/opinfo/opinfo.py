@@ -22,7 +22,7 @@ from .intrinsics import Intrinsic
 #   'jump'     - unconditionally jumps to its target (JUMP_FORWARD/BACKWARD)
 #   'branch'   - jumps to its target when `branch_flag` (a recipe-local 0/1 word) is nonzero, else falls through
 #   'for_iter' - FOR_ITER: bespoke-lowered; taken (exhausted) edge is one operand shallower than the fall-through
-CONTROL_KINDS: frozenset[str] = frozenset({'next', 'return', 'jump', 'branch', 'for_iter'})
+CONTROL_KINDS: frozenset[str] = frozenset({'next', 'return', 'jump', 'branch', 'for_iter', 'reraise'})
 
 
 @dc.dataclass(frozen=True)

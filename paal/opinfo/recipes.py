@@ -30,6 +30,7 @@ from .intrinsics import LeafCallInt
 from .intrinsics import Null
 from .intrinsics import Oparg
 from .intrinsics import Ref
+from .intrinsics import Reraise
 from .intrinsics import Steal
 from .intrinsics import SwapOp
 from .intrinsics import Tstate
@@ -466,6 +467,18 @@ RECIPES: dict[str, Recipe] = {
                 out='periodic',
                 may_error=True,
             ),
+        ),
+    ),
+
+    # RERAISE(0): pop the exception and re-raise it (used by comprehension/try cleanup handlers). Reraise marks the
+    # lowerer's bespoke terminator - it sets tstate's raised exception from the stack top, then re-enters unwinding at
+    # this instruction's exception dest (an enclosing handler if protected, else the frame exit). oparg>0 (re-raise
+    # with a saved location) is not modelled; the front-end refuses it.
+    'RERAISE': Recipe(
+        semantic_uop='_RERAISE',
+        control='reraise',
+        body=(
+            Reraise(),
         ),
     ),
 

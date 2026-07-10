@@ -41,12 +41,23 @@ class UnsupportedError(Exception):
 
 
 @dc.dataclass(frozen=True)
+class HandlerInfo:
+    """The exception handler protecting an instruction (from co_exceptiontable). On an error the lowerer unwinds the
+    operand stack to `level`, pushes the faulting offset if `lasti`, pushes the exception, and jumps to `target`."""
+
+    target: int             # handler entry bytecode offset (a block leader)
+    level: int              # operand-stack depth the handler expects (before the exception is pushed)
+    lasti: bool             # whether the handler wants the faulting instruction offset pushed below the exception
+
+
+@dc.dataclass(frozen=True)
 class DecodedInstr:
     offset: int             # bytecode offset (identifies jump targets)
     opinfo: OpInfo
     oparg: int
     stack_depth: int        # number of live operand-stack slots BEFORE this instruction
     target: int | None      # jump/branch target offset (absolute), else None
+    handler: HandlerInfo | None = None  # the exception handler protecting this instruction, if any
 
 
 @dc.dataclass(frozen=True)
@@ -152,7 +163,7 @@ def _control_successors(last: DecodedInstr, fallthrough: str | None) -> tuple[st
     """Resolve a block's successor labels from its final instruction's control shape."""
 
     control = last.opinfo.control
-    if control == 'return':
+    if control in ('return', 'reraise'):  # reraise re-enters unwinding (its exceptional edge / frame exit), no CFG succ
         return ()
     if control == 'jump':
         return (f'bb{last.target}',)
@@ -173,20 +184,29 @@ def decode(code: types.CodeType, *, refuse_instrumented: bool = True) -> Decoded
     # compiler); the production path keeps it True and fails closed.
     if refuse_instrumented and _is_instrumented(code):
         raise UnsupportedError('instrumented', 'tracing/profiling/monitoring is active; refusing (fail closed)')
-    if code.co_exceptiontable:
-        # Groundwork, not yet lowering: we parse the table (fail closed on malformed) and refuse with the precise set
-        # of handler offsets rather than a blanket message. Building these into the CFG as exceptional edges and
-        # lowering handler blocks is the next step (see exceptiontable.py).
-        entries = parse_exception_table(code)
-        handlers = sorted({e.target for e in entries})
-        raise UnsupportedError('exception_table', f'code has exception handlers at offsets {handlers}; not yet lowered')
+    # Exception table (zero-cost, table-driven since 3.11): a protected bytecode range has an invisible edge to its
+    # handler. We turn each entry into a per-instruction HandlerInfo (the lowerer routes that instruction's error exit
+    # to the handler, unwinding the operand stack to the table depth) and make handler targets block leaders. Ranges
+    # are non-overlapping, so the first entry containing an offset is its handler.
+    entries = parse_exception_table(code) if code.co_exceptiontable else ()
+
+    def handler_of(offset: int) -> HandlerInfo | None:
+        for e in entries:
+            if e.start <= offset < e.end:
+                return HandlerInfo(target=e.target, level=e.depth, lasti=e.lasti)
+        return None
 
     raw = _decode_raw(code)
     if not raw:
         raise UnsupportedError('empty', 'no supported instructions decoded')
 
-    # Partition the real instructions into basic blocks at leader boundaries. label = bb{leader offset}.
-    leaders = _leaders(raw)
+    # Partition the real instructions into basic blocks at leader boundaries. label = bb{leader offset}. Handler entry
+    # offsets are leaders too (they are reached only via the exceptional edges, never fall-through).
+    offs = {r.offset for r in raw}
+    for e in entries:
+        if e.target not in offs:
+            raise UnsupportedError('bad_handler_target', f'exception handler target {e.target} is not a decoded offset')
+    leaders = _leaders(raw) | {e.target for e in entries}
     partitions: list[list[_Raw]] = []
     for r in raw:
         if r.offset in leaders or not partitions:
@@ -206,6 +226,16 @@ def decode(code: types.CodeType, *, refuse_instrumented: bool = True) -> Decoded
     entry_depth: dict[str, int] = {entry_label: 0}
     blocks: dict[str, Block] = {}
     work = [entry_label]
+
+    # Seed each handler block as a worklist root: it is reached only via exceptional edges, with the operand stack the
+    # table-specified depth plus the pushed exception (and the faulting offset when `lasti`). Different ranges sharing a
+    # target agree on that depth (CPython guarantees it); the consistency check below would catch any surprise.
+    for e in entries:
+        seeded = e.depth + (1 if e.lasti else 0) + 1
+        label = label_of[e.target]
+        if entry_depth.setdefault(label, seeded) != seeded:
+            raise UnsupportedError('handler_depth_mismatch', f'handler {label}: {seeded} vs {entry_depth[label]}')
+        work.append(label)
     while work:
         label = work.pop()
         if label in blocks:
@@ -218,7 +248,7 @@ def decode(code: types.CodeType, *, refuse_instrumented: bool = True) -> Decoded
             n_in = r.opinfo.pops(r.oparg)      # oparg-aware (CALL pops 2 + oparg, etc.)
             if n_in > depth:
                 raise UnsupportedError('stack_underflow', f'{r.opinfo.name} needs {n_in} inputs at depth {depth}')
-            instrs.append(DecodedInstr(r.offset, r.opinfo, r.oparg, depth, r.target))
+            instrs.append(DecodedInstr(r.offset, r.opinfo, r.oparg, depth, r.target, handler_of(r.offset)))
             depth = depth - n_in + r.opinfo.pushes(r.oparg)
 
         last = instrs[-1]

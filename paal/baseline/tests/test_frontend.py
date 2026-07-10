@@ -114,17 +114,15 @@ def test_refuse_unsupported_op() -> None:
     assert ei.value.reason == 'unsupported_op'
 
 
-def test_refuse_exception_table() -> None:
-    def f():
-        try:
-            return 1
-        except ValueError:
-            return 2
+def test_comprehension_exception_edges_decode() -> None:
+    # a comprehension's exception table is now built into handler edges rather than refused; its handler block compiles.
+    def f(xs):
+        return [x + 1 for x in xs]
 
     assert f.__code__.co_exceptiontable
-    with pytest.raises(UnsupportedError) as ei:
-        decode(f.__code__)
-    assert ei.value.reason == 'exception_table'
+    d = decode(f.__code__)
+    assert any(i.handler is not None for b in d.blocks for i in b.instrs)
+    assert any(i.opinfo.name == 'RERAISE' for b in d.blocks for i in b.instrs)
 
 
 def test_refuse_when_traced() -> None:

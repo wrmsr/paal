@@ -68,6 +68,8 @@ def test_table_shapes() -> None:
         'LIST_APPEND',
         'SET_ADD',
         'MAP_ADD',
+        'LOAD_FAST_AND_CLEAR',
+        'RERAISE',
     }
 
     binop = OP_INFO_BY_NAME['BINARY_OP']
