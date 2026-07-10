@@ -281,8 +281,9 @@ def test_manual_compile_queue() -> None:
 
 def test_hot_code_reaches_jit_thread() -> None:
     def f(a):
-        import os  # IMPORT_NAME: not modelled by the baseline tier  # noqa: PLC0415
-        return os
+        class C:  # LOAD_BUILD_CLASS: class-body scope, not modelled by the baseline tier  # noqa: PLC0415
+            pass
+        return C
 
     install(threshold=3)
     try:
@@ -302,8 +303,8 @@ def test_hot_code_reaches_jit_thread() -> None:
         failure = get_compile_failure(f)
         assert isinstance(failure, CompileFailure)
         assert failure.reason == 'unsupported_op'
-        assert 'IMPORT_NAME' in failure.detail
-        assert any('IMPORT_NAME' in instr for instr in failure.instructions)
+        assert 'LOAD_BUILD_CLASS' in failure.detail
+        assert any('LOAD_BUILD_CLASS' in instr for instr in failure.instructions)
         assert get_compiled_metadata(f) is None
     finally:
         shutdown()

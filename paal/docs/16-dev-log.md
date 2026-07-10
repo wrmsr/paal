@@ -82,9 +82,89 @@ matching `dis`'s `BINARY_OP` offsets exactly, and — at every step — that the
 result as plain Python.
 
 
+## Conformance batch: JUMP_BACKWARD_NO_INTERRUPT + the container spreads
+
+Alongside the feedback work (independent axis), a coverage batch on the conformance track:
+
+- **`JUMP_BACKWARD_NO_INTERRUPT`** — the deliberately *non*-interrupting backedge (async-generator finalization, some
+  comprehensions). It shares `_JUMP_BACKWARD_NO_INTERRUPT`'s semantic uop with `JUMP_BACKWARD` but folds in **no**
+  `paal_check_periodic`: a bare `control='jump'`, empty body. One-line override.
+- **The container spreads** — `LIST_EXTEND` (`[*a]`), `SET_UPDATE` (`{*a}`), `DICT_UPDATE` (`{**a}`), and `DICT_MERGE`
+  (the `**kwargs` merge). All four share `LIST_APPEND`'s shape: an oparg-deep target container (peeked) + the top
+  iterable/mapping (consumed). The generic lowering walk already addresses named single-slot inputs across an
+  `unused[oparg-1]` window at their correct oparg-deep offsets, so each is just an override recipe + a shim. Each shim
+  (`paal_list_extend`/`paal_set_update`/`paal_dict_update`/`paal_dict_merge`) **folds in ceval's exact error-message
+  rewrite** — `[*5]` raises the identical "Value after * must be an iterable, not int", a `**non_mapping` the identical
+  "object is not a mapping", a duplicate `**kwargs` key the identical "got multiple values for keyword argument" —
+  because conformance means identical tracebacks, not just identical happy-path values. (`DICT_MERGE` is correct by
+  construction but only *reachable* alongside `CALL_FUNCTION_EX`, which they co-occur with at kwargs call sites; it
+  lights up once that lands.)
+
+**`CALL_FUNCTION_EX`** — `f(*args, **kwargs)`. A fixed four-slot window `[func, null, callargs, kwargs]` (kwargs is a
+PUSH_NULL when the call has no `**`, not oparg-conditional — so the arity is fixed, and `_DO_CALL_FUNCTION_EX` already
+gives the `4 in -- 1 out` net). A new `CallFunctionEx` self-lowering marker + a bespoke lowering path modelled on
+`_lower_call` (read the window in place, steal the result, close func/null/callargs/kwargs on success, leave live for
+teardown on error). The `paal_call_function_ex` shim folds in `_MAKE_CALLARGS_A_TUPLE` (coerce a non-tuple callargs — a
+generator, say — with ceval's exact "argument after * must be an iterable" rewrite) then `PyObject_Call`. This is also
+what finally **exercises `DICT_MERGE`**, which builds the `**kwargs` dict immediately before the call.
+
+**`IMPORT_NAME` / `IMPORT_FROM`** — `import x` and `from x import y`. Both are plain leaf calls into ceval's own
+`_PyEval_ImportName` / `_PyEval_ImportFrom` (the name comes from `co_names[oparg]`, via the same `_PyFrame_GetCode`
+lookup `paal_frame_name` uses), so they are shim + `LeafCall`-recipe ops in the established mould — `IMPORT_NAME`
+consumes its `level` + `fromlist`, `IMPORT_FROM` peeks the module and pushes the pulled attribute. Adding them unblocked
+36 code objects at once (the two always co-occur in `from`-imports). Their error paths raise the identical `ImportError`
+("cannot import name … from …").
+
+Adding these surfaced a nice second-order effect: **four tests that used `import os` as their canonical "unsupported op"
+example started failing** — because `IMPORT_NAME` is now *supported*. They were retargeted to ops that are
+**permanently** out of scope: a generator's `RETURN_GENERATOR` (for the pure decode/compile-refusal checks) and, where
+the code must actually *execute* to be counted hot, a nested `class` (`LOAD_BUILD_CLASS`). A refusal test should pin to
+something the tier will never model, not to the next thing on the coverage roadmap.
+
+**`LOAD_SUPER_ATTR`** — `super().attr` / `super().method()`. Structurally a twin of `LOAD_GLOBAL`: a core leaf
+(`_LOAD_SUPER_ATTR`, 3 in → 1 `attr`) plus `also_uops=('_PUSH_NULL_CONDITIONAL',)` for the LOAD_METHOD (`oparg & 1`)
+form's conditional NULL (the attr is an already-bound method, so a plain NULL marker beside it suffices — no
+specialization). The `paal_load_super_attr` shim builds the super object and reads `co_names[oparg >> 2]`. The subtle
+part is **zero-arg `super()`**: the `super` builtin, called with nargs 0, introspects `tstate->current_frame` to find
+`self` (localsplus[0]) and the `__class__` freevar cell. Under the JIT that current frame *is* our eager-localsplus
+frame, holding exactly those, so zero-arg super resolves identically to the interpreter — verified for the method, attr,
+explicit-two-arg, and method-with-args forms.
+
+**80 ops. 62.3% → 65.6%** of our own corpus compiles.
+
+### A cold-start compile-storm the coverage surfaced
+
+Adding ops broke *two* interruptibility tests — and the cause is instructive. Under `install(threshold=1)` (a test
+convenience), the JIT compiles **every** function called once, including all of `threading`'s internals that run during
+paal's own `install()`/thread-startup. Those flood the FIFO compile queue *ahead* of the test's target function. The
+pure-Python pyqbe+pyasm backend runs ~7 ms/instruction (in-process; the self-hosting target), so a 123-instruction
+`Condition.wait` takes ~0.9 s — and previously those functions **refused early** on an unsupported op and cost nothing.
+More coverage means more of them *fully* compile, so the startup storm crossed the test's 5 s wait for its own function
+to go READY.
+
+The fix is to make the tests realistic rather than to paper over a timeout: `install(threshold=50)` and warm the target
+in a loop, so only the genuinely-*hot* function crosses the threshold while once-called startup functions never queue.
+The storm vanishes; the tests compile their target in <1 s and pass in ~1.7 s (down from timing out). Worth noting for
+the record: cold-start latency to JIT the *first* user function under a low threshold is real (the queue + a slow
+pure-Python backend) — a future concern for the backend-speed / don't-JIT-our-own-plumbing work, not a correctness bug.
+
+
 ## Where it landed
 
-134 tests green; `make check` clean. The leak is gone and regression-tested. The baseline can now be configured to
+148 tests green; `make check` clean. The leak is gone and regression-tested.
+
+Coverage of our own corpus is **62.3% → 65.6%** (80 ops). The remaining blockers, by census:
+
+- **`LOAD_FROM_DICT_OR_GLOBALS` (848 sole, ~22% of the corpus)** — still the single biggest lever by far, and still
+  low hot-value (PEP-649 `__annotate__` scopes run only when `__annotations__` is read). This one op alone would take
+  coverage past ~84%. Task #34.
+- **class-body / module scopes** — `LOAD_NAME` / `STORE_NAME` / `LOAD_LOCALS` (333/333/278 usage, 0 sole: they
+  co-occur, so they land as a set). `f_locals`-based, also not hot. Task #34.
+- **generators / coroutines** — `RETURN_GENERATOR` / `YIELD_VALUE` / `SEND` / `GET_YIELD_FROM_ITER` / `CLEANUP_THROW` /
+  `END_SEND` (~135). **Deliberately out of scope**: suspendable frames are a different execution model, not this tier's
+  job. (These are now the canonical "permanently unsupported" ops the refusal tests pin to.)
+- **`with` cleanup** — `LOAD_SPECIAL` / `WITH_EXCEPT_START` (17 each) for the exceptional exit path of `with`.
+- small tail: `BUILD_SLICE` (extended-slice form), `MATCH_*`. The baseline can now be configured to
 either execute 1:1 (default) **or** profile itself — the first concrete step toward feeding an optimizing tier, and a
 template for the next instrumentation we hang off this substrate (call-site feedback, branch bias, value profiling).
 

@@ -16,6 +16,7 @@ import dataclasses as dc
 from .intrinsics import AsObjectBorrow
 from .intrinsics import AsObjectSteal
 from .intrinsics import BuildContainer
+from .intrinsics import CallFunctionEx
 from .intrinsics import CheckLocalBound
 from .intrinsics import Close
 from .intrinsics import CompareOp
@@ -176,6 +177,17 @@ RECIPES: dict[str, Recipe] = {
         body=(
             DoCallKw(
                 out='res',
+            ),
+        ),
+    ),
+
+    # CALL_FUNCTION_EX: f(*args, **kwargs). Fixed four-slot window [func, null, callargs, kwargs] (kwargs is a PUSH_NULL
+    # when absent). CallFunctionEx marks the lowerer's bespoke path; _DO_CALL_FUNCTION_EX gives the (4 in -- 1 out) net.
+    'CALL_FUNCTION_EX': Recipe(
+        semantic_uop='_DO_CALL_FUNCTION_EX',
+        body=(
+            CallFunctionEx(
+                out='result',
             ),
         ),
     ),
@@ -802,6 +814,135 @@ RECIPES: dict[str, Recipe] = {
             ),
             Close(
                 ref='v',
+            ),
+        ),
+    ),
+
+    # LOAD_SUPER_ATTR (global_super, class, self -- attr [, null if oparg&1]): super().attr / super().method(). Same
+    # shape as LOAD_GLOBAL - a core leaf plus the _PUSH_NULL_CONDITIONAL null for the LOAD_METHOD (oparg&1) form (the
+    # attr is then an already-bound method, so the pushed marker is a plain NULL). paal_load_super_attr builds the super
+    # object and reads co_names[oparg>>2]; the three inputs are consumed (closed on success / teardown on error).
+    'LOAD_SUPER_ATTR': Recipe(
+        semantic_uop='_LOAD_SUPER_ATTR',
+        also_uops=('_PUSH_NULL_CONDITIONAL',),
+        body=(
+            AsObjectBorrow(
+                ref='global_super_st',
+                out='super_o',
+            ),
+            AsObjectBorrow(
+                ref='class_st',
+                out='class_o',
+            ),
+            AsObjectBorrow(
+                ref='self_st',
+                out='self_o',
+            ),
+            LeafCall(
+                sym='paal_load_super_attr',
+                args=(
+                    Tstate(),
+                    Frame(),
+                    Oparg(),
+                    Ref(
+                        name='super_o',
+                    ),
+                    Ref(
+                        name='class_o',
+                    ),
+                    Ref(
+                        name='self_o',
+                    ),
+                ),
+                out='attr_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='attr_o',
+                out='attr',
+            ),
+            Null(
+                out='null',
+            ),
+            Close(
+                ref='global_super_st',
+            ),
+            Close(
+                ref='class_st',
+            ),
+            Close(
+                ref='self_st',
+            ),
+        ),
+    ),
+
+    # IMPORT_NAME (level, fromlist -- res): the `import x` / `from x import ...` machinery. paal_import_name reads the
+    # module name from co_names[oparg] and runs __import__ with the fromlist and level; both inputs are consumed.
+    'IMPORT_NAME': Recipe(
+        semantic_uop='_IMPORT_NAME',
+        body=(
+            AsObjectBorrow(
+                ref='fromlist',
+                out='fromlist_o',
+            ),
+            AsObjectBorrow(
+                ref='level',
+                out='level_o',
+            ),
+            LeafCall(
+                sym='paal_import_name',
+                args=(
+                    Tstate(),
+                    Frame(),
+                    Oparg(),
+                    Ref(
+                        name='fromlist_o',
+                    ),
+                    Ref(
+                        name='level_o',
+                    ),
+                ),
+                out='res_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='res_o',
+                out='res',
+            ),
+            Close(
+                ref='level',
+            ),
+            Close(
+                ref='fromlist',
+            ),
+        ),
+    ),
+
+    # IMPORT_FROM (from -- from, res): `from module import name`. The module stays on the stack (peeked); res is the
+    # pulled attribute, pushed above it. paal_import_from reads the attribute name from co_names[oparg].
+    'IMPORT_FROM': Recipe(
+        semantic_uop='_IMPORT_FROM',
+        body=(
+            AsObjectBorrow(
+                ref='from',
+                out='from_o',
+            ),
+            LeafCall(
+                sym='paal_import_from',
+                args=(
+                    Tstate(),
+                    Frame(),
+                    Oparg(),
+                    Ref(
+                        name='from_o',
+                    ),
+                ),
+                out='res_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='res_o',
+                out='res',
             ),
         ),
     ),

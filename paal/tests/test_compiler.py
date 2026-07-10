@@ -19,15 +19,14 @@ def test_compiles_supported_shape() -> None:
 
 def test_refuses_unsupported_op() -> None:
     def f(a):
-        import os  # IMPORT_NAME: not modelled by the baseline tier  # noqa: PLC0415
-        return os
+        yield a  # a generator: RETURN_GENERATOR/YIELD_VALUE need suspendable frames - deliberately out of scope
 
     failure = BaselineCompiler().compile(f.__code__)
 
     assert isinstance(failure, CompileFailure)
     assert failure.reason == 'unsupported_op'
-    assert 'IMPORT_NAME' in failure.detail
-    assert any('IMPORT_NAME' in instr for instr in failure.instructions)
+    assert 'RETURN_GENERATOR' in failure.detail
+    assert any('RETURN_GENERATOR' in instr for instr in failure.instructions)
 
 
 def test_compiles_comprehension_with_exception_edges() -> None:

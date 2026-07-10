@@ -246,6 +246,19 @@ class DoCallKw(Intrinsic):
 
 
 @dc.dataclass(frozen=True)
+class CallFunctionEx(Intrinsic):
+    """out = PyObject_Call over the [func, null, callargs, kwargs] window (may raise) - the `f(*args, **kwargs)` form.
+
+    A marker for the lowerer's bespoke CALL_FUNCTION_EX path: the shim folds in _MAKE_CALLARGS_A_TUPLE (coerce a non-
+    tuple callargs, with ceval's error rewrite) then PyObject_Call, with kwargs being NULL when the call has no `**`.
+    The kwargs slot is always present (a PUSH_NULL when absent), so the window is a fixed four slots, but the NULL
+    kwargs and borrowed-then-teardown-closed cleanup are not what the fixed-slot recipe walk expresses.
+    """
+
+    out: str
+
+
+@dc.dataclass(frozen=True)
 class ForIter(Intrinsic):
     """FOR_ITER: advance the iterator (kept on the stack). On success pushes `out` (the next value) and falls
     through; on clean exhaustion jumps to the loop-exit target; a real iterator error goes to the error exit.

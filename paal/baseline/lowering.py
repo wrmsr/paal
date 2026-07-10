@@ -34,6 +34,7 @@ from ..opinfo.intrinsics import AsObjectSteal
 from ..opinfo.intrinsics import BoolFromInt
 from ..opinfo.intrinsics import Borrow
 from ..opinfo.intrinsics import BuildContainer
+from ..opinfo.intrinsics import CallFunctionEx
 from ..opinfo.intrinsics import CheckLocalBound
 from ..opinfo.intrinsics import Close
 from ..opinfo.intrinsics import CompareOp
@@ -230,6 +231,8 @@ class _Lowering:
             return self._lower_call(instr)
         if any(isinstance(i, DoCallKw) for i in oi.recipe):
             return self._lower_call(instr, kw=True)
+        if any(isinstance(i, CallFunctionEx) for i in oi.recipe):
+            return self._lower_call_function_ex(instr)
         build = next((i for i in oi.recipe if isinstance(i, BuildContainer)), None)
         if build is not None:
             return self._lower_build(instr, build)
@@ -337,6 +340,36 @@ class _Lowering:
         self._b.store(res, self._slot_addr(base), ty=Ty.L)
         self._sync_sp(instr.stack_depth - n_in + 1)
         return {'res': res}
+
+    def _lower_call_function_ex(self, instr: DecodedInstr) -> Env:
+        # CALL_FUNCTION_EX: f(*callargs, **kwargs). The fixed four-slot window [func, null, callargs, kwargs] sits at
+        # localsplus[base..]; kwargs is a NULL marker when the call has no `**`. paal_call_function_ex reads it in place
+        # (coercing a non-tuple callargs, then PyObject_Call), leaving the inputs live. On success we steal the result
+        # and close func + null(xclose) + callargs + kwargs(xclose), then push the result over func's slot. On error the
+        # inputs stay live at full depth for frame teardown (the binary-op error contract).
+        n_in = 4
+        base = self._nlp + instr.stack_depth - n_in
+
+        self._sync_sp(instr.stack_depth)  # all four inputs GC-visible across the (arbitrary-Python) call
+        self._set_instr_ptr(instr)
+        res_o = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_call_function_ex']),
+            [(Ty.L, self._tstate), (Ty.L, self._slot_addr(base))],
+            ty=Ty.L,
+        ))
+        cont = self._new_cont()
+        self._b.jnz(res_o, cont, self._error_dest(instr, instr.stack_depth))
+        self._b.block(cont)
+
+        res = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, res_o)], ty=Ty.L))
+        self._close_slot(base, 'paal_sr_close')       # func
+        self._close_slot(base + 1, 'paal_sr_xclose')  # null (self_or_null placeholder, always a NULL marker here)
+        self._close_slot(base + 2, 'paal_sr_close')   # callargs
+        self._close_slot(base + 3, 'paal_sr_xclose')  # kwargs (a NULL marker when the call has no **)
+
+        self._b.store(res, self._slot_addr(base), ty=Ty.L)
+        self._sync_sp(instr.stack_depth - n_in + 1)
+        return {'result': res}
 
     def _close_slot(self, index: int, shim: str) -> None:
         ref = self._b.load(self._slot_addr(index), ty=Ty.L)

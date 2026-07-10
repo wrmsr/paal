@@ -7,6 +7,7 @@ from .intrinsics import AsObjectSteal
 from .intrinsics import BoolFromInt
 from .intrinsics import Borrow
 from .intrinsics import BuildContainer
+from .intrinsics import CallFunctionEx
 from .intrinsics import CheckLocalBound
 from .intrinsics import Close
 from .intrinsics import CompareOp
@@ -598,7 +599,7 @@ OP_INFOS = [
         ),
         has_oparg=True,
         pure=False,
-        may_error=False,
+        may_error=True,
         control='next',
         branch_flag='',
         refuse_when_present=(),
@@ -606,6 +607,31 @@ OP_INFOS = [
         recipe=(
             DoCallKw(
                 out='res',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='CALL_FUNCTION_EX',
+        inputs=(
+            'func_st',
+            'null',
+            'callargs_st',
+            'kwargs_st',
+        ),
+        outputs=(
+            'result',
+        ),
+        has_oparg=False,
+        pure=False,
+        may_error=True,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_DO_CALL_FUNCTION_EX',
+        recipe=(
+            CallFunctionEx(
+                out='result',
             ),
         ),
     ),
@@ -2169,6 +2195,173 @@ OP_INFOS = [
             ),
             Close(
                 ref='v',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='LOAD_SUPER_ATTR',
+        inputs=(
+            'global_super_st',
+            'class_st',
+            'self_st',
+        ),
+        outputs=(
+            'attr',
+            StackSlot(
+                name='null',
+                size='oparg&1',
+            ),
+        ),
+        has_oparg=True,
+        pure=False,
+        may_error=True,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_LOAD_SUPER_ATTR',
+        recipe=(
+            AsObjectBorrow(
+                ref='global_super_st',
+                out='super_o',
+            ),
+            AsObjectBorrow(
+                ref='class_st',
+                out='class_o',
+            ),
+            AsObjectBorrow(
+                ref='self_st',
+                out='self_o',
+            ),
+            LeafCall(
+                sym='paal_load_super_attr',
+                args=(
+                    Tstate(),
+                    Frame(),
+                    Oparg(),
+                    Ref(
+                        name='super_o',
+                    ),
+                    Ref(
+                        name='class_o',
+                    ),
+                    Ref(
+                        name='self_o',
+                    ),
+                ),
+                out='attr_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='attr_o',
+                out='attr',
+            ),
+            Null(
+                out='null',
+            ),
+            Close(
+                ref='global_super_st',
+            ),
+            Close(
+                ref='class_st',
+            ),
+            Close(
+                ref='self_st',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='IMPORT_NAME',
+        inputs=(
+            'level',
+            'fromlist',
+        ),
+        outputs=(
+            'res',
+        ),
+        has_oparg=True,
+        pure=False,
+        may_error=True,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_IMPORT_NAME',
+        recipe=(
+            AsObjectBorrow(
+                ref='fromlist',
+                out='fromlist_o',
+            ),
+            AsObjectBorrow(
+                ref='level',
+                out='level_o',
+            ),
+            LeafCall(
+                sym='paal_import_name',
+                args=(
+                    Tstate(),
+                    Frame(),
+                    Oparg(),
+                    Ref(
+                        name='fromlist_o',
+                    ),
+                    Ref(
+                        name='level_o',
+                    ),
+                ),
+                out='res_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='res_o',
+                out='res',
+            ),
+            Close(
+                ref='level',
+            ),
+            Close(
+                ref='fromlist',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='IMPORT_FROM',
+        inputs=(
+            'from',
+        ),
+        outputs=(
+            'from',
+            'res',
+        ),
+        has_oparg=True,
+        pure=False,
+        may_error=True,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_IMPORT_FROM',
+        recipe=(
+            AsObjectBorrow(
+                ref='from',
+                out='from_o',
+            ),
+            LeafCall(
+                sym='paal_import_from',
+                args=(
+                    Tstate(),
+                    Frame(),
+                    Oparg(),
+                    Ref(
+                        name='from_o',
+                    ),
+                ),
+                out='res_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='res_o',
+                out='res',
             ),
         ),
     ),

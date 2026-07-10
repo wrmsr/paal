@@ -867,6 +867,78 @@ paal_call_kw(PyThreadState *tstate, _PyStackRef *slots, int oparg)
 }
 
 
+// LOAD_SUPER_ATTR: super().attr / super().method (and the explicit super(cls, self) forms). Builds the super object -
+// zero-arg super (oparg & 2 == 0, so nargs 0) introspects tstate->current_frame, which IS this jitted frame (its
+// localsplus[0] is self and __class__ is a freevar cell), so it resolves exactly as the interpreter would - then reads
+// co_names[oparg >> 2] off it. Owned attribute (a bound method for the LOAD_METHOD form) or NULL. The three inputs are
+// left live for the generated code to close on success / teardown on error.
+static PyObject *
+paal_load_super_attr(
+    PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t oparg,
+    PyObject *global_super, PyObject *cls, PyObject *self)
+{
+    (void)tstate;
+    PyObject *stack[] = {cls, self};
+    PyObject *super = PyObject_Vectorcall(global_super, stack, oparg & 2, nullptr);
+    if (super == nullptr) {
+        return nullptr;
+    }
+    PyObject *name = PyTuple_GET_ITEM(_PyFrame_GetCode(frame)->co_names, oparg >> 2);
+    PyObject *attr = PyObject_GetAttr(super, name);
+    Py_DECREF(super);
+    return attr;
+}
+
+
+// IMPORT_NAME: the `import x` / `from x import ...` machinery. The name comes from co_names[oparg]; _PyEval_ImportName
+// runs __import__ with the given fromlist and level. Owned module (or the from-root) or NULL.
+static PyObject *
+paal_import_name(
+    PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t oparg, PyObject *fromlist, PyObject *level)
+{
+    PyObject *name = PyTuple_GET_ITEM(_PyFrame_GetCode(frame)->co_names, oparg);
+    return _PyEval_ImportName(tstate, frame, name, fromlist, level);
+}
+
+
+// IMPORT_FROM: `from module import name` - pull co_names[oparg] out of the (peeked) module. Owned attribute or NULL.
+static PyObject *
+paal_import_from(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t oparg, PyObject *from)
+{
+    PyObject *name = PyTuple_GET_ITEM(_PyFrame_GetCode(frame)->co_names, oparg);
+    return _PyEval_ImportFrom(tstate, from, name);
+}
+
+
+// CALL_FUNCTION_EX: f(*callargs, **kwargs). The window is a fixed four slots [func, null, callargs, kwargs]; kwargs is
+// a PUSH_NULL when the call has no `**`. Folds in _MAKE_CALLARGS_A_TUPLE (coerce a non-tuple callargs to a tuple, with
+// ceval's exact "argument after * must be iterable" rewrite) then PyObject_Call. Like paal_call, it leaves the input
+// stackrefs live - the generated code closes them on success, frame teardown on error. Owned result or NULL.
+static PyObject *
+paal_call_function_ex(PyThreadState *tstate, _PyStackRef *slots)
+{
+    PyObject *func = PyStackRef_AsPyObjectBorrow(slots[0]);
+    PyObject *callargs = PyStackRef_AsPyObjectBorrow(slots[2]);
+    PyObject *kwargs = PyStackRef_IsNull(slots[3]) ? nullptr : PyStackRef_AsPyObjectBorrow(slots[3]);
+
+    PyObject *tuple = nullptr;
+    if (!PyTuple_CheckExact(callargs)) {
+        if (_Py_Check_ArgsIterable(tstate, func, callargs) < 0) {  // ceval's "argument after * must be iterable" rewrite
+            return nullptr;
+        }
+        tuple = PySequence_Tuple(callargs);
+        if (tuple == nullptr) {
+            return nullptr;
+        }
+        callargs = tuple;  // a local owned tuple; the original non-tuple callargs stays on the stack, closed as usual
+    }
+
+    PyObject *res = PyObject_Call(func, callargs, kwargs);
+    Py_XDECREF(tuple);
+    return res;
+}
+
+
 static _PyStackRef
 paal_small_int(uint32_t oparg)
 {
@@ -952,6 +1024,10 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_getattr", reinterpret_cast<uintptr_t>(paal_getattr)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call", reinterpret_cast<uintptr_t>(paal_call)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call_kw", reinterpret_cast<uintptr_t>(paal_call_kw)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_call_function_ex", reinterpret_cast<uintptr_t>(paal_call_function_ex)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_load_super_attr", reinterpret_cast<uintptr_t>(paal_load_super_attr)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_import_name", reinterpret_cast<uintptr_t>(paal_import_name)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_import_from", reinterpret_cast<uintptr_t>(paal_import_from)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_build_list", reinterpret_cast<uintptr_t>(paal_build_list)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_build_tuple", reinterpret_cast<uintptr_t>(paal_build_tuple)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_build_set", reinterpret_cast<uintptr_t>(paal_build_set)) < 0 ||

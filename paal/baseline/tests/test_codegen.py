@@ -93,8 +93,7 @@ def test_codegen_while_loop_reaches_native_bytes() -> None:
 
 def test_codegen_refuses_unsupported_op() -> None:
     def f(a):
-        import os  # IMPORT_NAME: not modelled by the baseline tier  # noqa: PLC0415
-        return os
+        yield a  # a generator: RETURN_GENERATOR/YIELD_VALUE need suspendable frames - deliberately out of scope
 
     with pytest.raises(UnsupportedError) as ei:
         codegen(f.__code__, refuse_instrumented=False)

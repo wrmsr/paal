@@ -14,6 +14,7 @@ from pyops.analyzer import Uop
 from pyops.analyzer import analyze_files
 
 from .intrinsics import BuildContainer
+from .intrinsics import CallFunctionEx
 from .intrinsics import CheckLocalBound
 from .intrinsics import CompareOp
 from .intrinsics import DoCall
@@ -53,8 +54,8 @@ class RecipeError(Exception):
 # Markers whose bespoke lowering owns the op's whole stack effect (variable-arity windows, in-place swaps, multi-output
 # handler entries); the fixed-slot output-production check does not apply to a recipe containing one.
 _SELF_LOWERING = (
-    DoCall, DoCallKw, BuildContainer, ForIter, CompareOp, SwapOp, Reraise, PushExcInfo, RaiseVarargs, UnpackSequence,
-    SetFunctionAttribute,
+    DoCall, DoCallKw, CallFunctionEx, BuildContainer, ForIter, CompareOp, SwapOp, Reraise, PushExcInfo, RaiseVarargs,
+    UnpackSequence, SetFunctionAttribute,
 )
 
 
@@ -140,7 +141,9 @@ def _build_one(analysis: object, name: str, recipe: Recipe) -> OpInfo:
             if r not in available:
                 raise RecipeError(f'{name}: intrinsic {intr!r} reads undefined value {r!r}')
         uses_oparg = uses_oparg or _intr_uses_oparg(intr)
-        may_error = may_error or isinstance(intr, (DoCall, ForIter, BuildContainer, CompareOp, CheckLocalBound)) or (
+        may_error = may_error or isinstance(
+            intr, (DoCall, DoCallKw, CallFunctionEx, ForIter, BuildContainer, CompareOp, CheckLocalBound),
+        ) or (
             isinstance(intr, (LeafCall, LeafCallTable, LeafCallInt)) and intr.may_error
         )
         out = getattr(intr, 'out', None)
@@ -218,6 +221,7 @@ SUPPORTED: tuple[str, ...] = (
     'POP_TOP',
     'CALL',
     'CALL_KW',
+    'CALL_FUNCTION_EX',
     'BUILD_LIST',
     'BUILD_TUPLE',
     'BUILD_SET',
@@ -262,6 +266,9 @@ SUPPORTED: tuple[str, ...] = (
     'DELETE_ATTR',
     'DELETE_SUBSCR',
     'STORE_GLOBAL',
+    'LOAD_SUPER_ATTR',
+    'IMPORT_NAME',
+    'IMPORT_FROM',
     'BINARY_SLICE',
     'STORE_SLICE',
     'CALL_INTRINSIC_1',
