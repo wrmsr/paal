@@ -48,6 +48,7 @@ INSTRUMENTED_OPS: frozenset[str] = frozenset({
     'TO_BOOL',
     'IS_OP',
     'CONTAINS_OP',
+    'LOAD_ATTR',   # the receiver operand - profiles receiver types for the (future) method-call inline cache
 })
 
 

@@ -440,6 +440,22 @@ paal_rt_get_float_layout(PyObject *module, PyObject *Py_UNUSED(args))
 }
 
 
+// PyTypeObject layout for the method-call inline cache: tp_version_tag's offset (the runtime guard reads a baked type's
+// version and deopts on a mismatch - reassigning a method / changing the MRO bumps it) and the managed-dict flag bit
+// (the compile-time resolver only caches methods on dict-less types, where no instance attribute can shadow them).
+static PyObject *
+paal_rt_get_type_layout(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    return Py_BuildValue(
+        "{s:n,s:k}",
+        "version_offset", static_cast<Py_ssize_t>(offsetof(PyTypeObject, tp_version_tag)),
+        "managed_dict_flag", static_cast<unsigned long>(Py_TPFLAGS_MANAGED_DICT));
+}
+
+
 static PyObject *
 paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
 {
@@ -982,6 +998,12 @@ static PyMethodDef paal_rt_methods[] = {
         paal_rt_get_float_layout,
         METH_NOARGS,
         PyDoc_STR("Return the PyFloatObject memory layout for the float-unbox fast path."),
+    },
+    {
+        "get_type_layout",
+        paal_rt_get_type_layout,
+        METH_NOARGS,
+        PyDoc_STR("Return the PyTypeObject layout (tp_version_tag offset, managed-dict flag) for the method cache."),
     },
     {
         "install",

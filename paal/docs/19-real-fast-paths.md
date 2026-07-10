@@ -72,6 +72,17 @@ substrate turn into genuine speed.
 lookup / guarding the receiver type — a larger piece (CALL-site feedback + a guarded inline cache) than the numeric
 fast paths. Left for a focused pass.
 
+### #3 first increment (landed): constant-operand folding
+
+A deopt-free slice of the block analysis: when a specialized int `BINARY_OP`/`COMPARE_OP`'s right operand is produced by
+a directly-preceding `LOAD_SMALL_INT` (`i + 1`, `i < 10`, `x * 2`), that operand is a compile-time known compact int, so
+its type guard, its compact check, and its unbox all **fold away** — the value is baked as an immediate and only the
+variable (left) operand is guarded. Verified: `i + 1` emits one `paal_type` guard where `a + b` emits two; correct
+across the fuzzed value range and the non-int / non-compact deopts. This is the piece of the block analysis that needs
+*no* deopt state reconstruction (a constant never fails its guard), so it is directly correct.
+
+The remaining, larger #3 — **cross-op unboxed traces** — is where the deopt gets real:
+
 **The higher-level IR now has a concrete, measured driver.** The hot-loop result above shows the pressure precisely:
 `i` is type-guarded **three times per iteration** (`i < n`, `s + i`, `i + 1`), and `n` once — none of which change type
 within the loop. And `a + b + c` unboxes and reboxes the intermediate needlessly. Eliminating those redundant guards and

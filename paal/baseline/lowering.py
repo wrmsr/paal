@@ -120,6 +120,9 @@ _PY_INT_ADDR = _LONG['int_type_addr']
 _FLOAT = _rt.get_float_layout()
 _PY_FLOAT_ADDR = _FLOAT['float_type_addr']
 
+# PyTypeObject layout for the method inline cache (tp_version_tag offset).
+_TYPE = _rt.get_type_layout()
+
 
 class _Lowering:
     def __init__(
@@ -132,6 +135,8 @@ class _Lowering:
             feedback: FeedbackBuffer | None = None,
             registers: bool = False,
             specialize: dict[int, str] | None = None,
+            const_rhs: dict[int, int] | None = None,
+            method_cache: dict[int, tuple[int, int, int]] | None = None,
     ) -> None:
         super().__init__()
 
@@ -145,6 +150,13 @@ class _Lowering:
         # optional type-feedback plan: when set, an instrumented instruction records its left operand's type into the
         # per-code feedback buffer (address baked in from `feedback.addr`) before running its recipe. None => dumb 1:1.
         self._feedback = feedback
+        # {offset -> constant int}: a specialized int site whose right operand is a compile-time small-int constant; the
+        # fast path bakes the value and drops that operand's type/compact guard + unbox (a directly-correct block win).
+        self._const_rhs = const_rhs or {}
+        # {LOAD_ATTR offset -> (type_addr, version, func_addr)}: the method inline cache. Guard receiver type identity +
+        # tp_version_tag; on a hit push the cached (func, receiver-as-self), skipping the attribute lookup + the bound-
+        # method allocation. Only for dict-less receiver types, where no instance attribute can shadow the class method.
+        self._method_cache = method_cache or {}
         # optional register-decoupling mode (a first step toward CFG virtualization): when on, a straight-line run of
         # simple ops keeps operand-stack values in MIR temps instead of round-tripping localsplus, materializing to
         # localsplus before every other op / safepoint / block boundary. Off => the dumb 1:1 eager-localsplus executor,
@@ -318,6 +330,8 @@ class _Lowering:
 
     def _instr(self, instr: DecodedInstr) -> Env:
         oi = instr.opinfo
+        if instr.offset in self._method_cache:
+            return self._lower_method_cache(instr, self._method_cache[instr.offset])
         if instr.offset in self._specialize:
             return self._lower_specialized(instr, self._specialize[instr.offset])
         if any(isinstance(i, DoCall) for i in oi.recipe):
@@ -349,6 +363,45 @@ class _Lowering:
         if spec.startswith('cmp:'):
             return self._lower_specialized_compare(instr, spec.split(':', 1)[1])
         return self._lower_specialized_binop(instr, spec)
+
+    def _lower_method_cache(self, instr: DecodedInstr, entry: tuple[int, int, int]) -> Env:
+        # A method inline cache for LOAD_ATTR's method form (owner -- attr, self_or_null). Guard the receiver is exactly
+        # the cached type AND that type's tp_version_tag is unchanged (a reassigned method / MRO change bumps it), then
+        # push the cached (func, owner-as-self) - the LOAD_METHOD shape a following CALL consumes as func(owner, ...),
+        # skipping the attribute lookup AND the bound-method allocation. Correct only for dict-less receiver types (the
+        # resolver's job), where no instance attribute can shadow the class method. No allocation / no Python here (a
+        # borrowed type read + a new ref to the immortal-lifetime cached func), so no safepoint or error edge. A guard
+        # miss deopts to the generic LOAD_ATTR (which does the full getattr + pushes the bound method + a NULL self).
+        type_addr, version, func_addr = entry
+        base = self._nlp + instr.stack_depth - 1  # owner (the receiver), the single input
+        owner = self._b.load(self._slot_addr(base), ty=Ty.L)
+        owner_o = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_sr_as_object_borrow']), [(Ty.L, owner)], ty=Ty.L,
+        ))
+        tp = check.not_none(self._b.call(self._fnptr(self._h['paal_type']), [(Ty.L, owner_o)], ty=Ty.L))
+
+        generic = self._new_cont()
+        after = self._new_cont()
+        vcheck = self._new_cont()
+        hit = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', tp, type_addr, ty=Ty.W), vcheck, generic)  # receiver type identity
+        self._b.block(vcheck)
+        vt = self._b.load_u32(self._b.copy(type_addr + _TYPE['version_offset']))   # the cached type's tp_version_tag
+        self._b.jnz(self._b.cmp('ceql', vt, version, ty=Ty.W), hit, generic)
+
+        self._b.block(hit)
+        func_ref = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_new']), [(Ty.L, func_addr)], ty=Ty.L))
+        self._b.store(func_ref, self._slot_addr(base), ty=Ty.L)      # callable at base (a new ref to the cached func)
+        self._b.store(owner, self._slot_addr(base + 1), ty=Ty.L)     # owner moves up to the self_or_null slot (kept)
+        self._sync_sp(instr.stack_depth + 1)                          # 1 input -> 2 outputs (net +1)
+        self._b.jmp(after)
+
+        self._b.block(generic)
+        self._lower_generic(instr)  # the deopt: generic LOAD_ATTR (getattr + bound method + NULL self), syncs itself
+        self._b.jmp(after)
+
+        self._b.block(after)
+        return {}
 
     def _lower_generic(self, instr: DecodedInstr) -> Env:
         # The generic fixed-slot instruction body: load size-1 inputs from localsplus, run the recipe intrinsics, store
@@ -400,30 +453,27 @@ class _Lowering:
         # same function, no frame reconstruction). Both variants share the type guard, the reboxed-result handling
         # (steal, DECREF_INPUTS, store, sync), and the error edge; they differ only in the unbox + rebox.
         kind, op = spec.split(':')
+        const_rhs = None if kind == 'float' else self._const_rhs.get(instr.offset)
         base = self._nlp + instr.stack_depth - 2  # left at base, right at base+1
-        left = self._b.load(self._slot_addr(base), ty=Ty.L)
-        right = self._b.load(self._slot_addr(base + 1), ty=Ty.L)
         borrow = self._h['paal_sr_as_object_borrow']
-        left_o = check.not_none(self._b.call(self._fnptr(borrow), [(Ty.L, left)], ty=Ty.L))
-        right_o = check.not_none(self._b.call(self._fnptr(borrow), [(Ty.L, right)], ty=Ty.L))
-
-        type_shim = self._h['paal_type']
-        tl = check.not_none(self._b.call(self._fnptr(type_shim), [(Ty.L, left_o)], ty=Ty.L))
-        tr = check.not_none(self._b.call(self._fnptr(type_shim), [(Ty.L, right_o)], ty=Ty.L))
+        left_o = check.not_none(self._b.call(
+            self._fnptr(borrow), [(Ty.L, self._b.load(self._slot_addr(base), ty=Ty.L))], ty=Ty.L,
+        ))
+        right_o = check.not_none(self._b.call(
+            self._fnptr(borrow), [(Ty.L, self._b.load(self._slot_addr(base + 1), ty=Ty.L))], ty=Ty.L,
+        ))
         type_addr = _PY_INT_ADDR if kind == 'int' else _PY_FLOAT_ADDR
 
         generic = self._new_cont()
         after = self._new_cont()
-        # guard: both exactly the specialized type. Two jnz (not an `and`) so a mismatched left short-circuits to deopt.
-        r_check = self._new_cont()
-        body = self._new_cont()
-        self._b.jnz(self._b.cmp('ceql', tl, type_addr, ty=Ty.W), r_check, generic)
-        self._b.block(r_check)
-        self._b.jnz(self._b.cmp('ceql', tr, type_addr, ty=Ty.W), body, generic)
+        # guard each *variable* operand's type; each miss short-circuits to the shared deopt. A folded constant right
+        # operand is a known compact int, so it is neither type-guarded nor unboxed.
+        self._guard_type(left_o, type_addr, generic)
+        if const_rhs is None:
+            self._guard_type(right_o, type_addr, generic)
 
-        self._b.block(body)
         if kind == 'int':
-            res_o = self._int_fast(left_o, right_o, op, generic)  # emits its own compact guard, deopting to `generic`
+            res_o = self._int_fast(left_o, right_o, op, generic, const_rhs)  # own compact guard, deopts to `generic`
         else:
             res_o = self._float_fast(left_o, right_o, op)
 
@@ -437,7 +487,7 @@ class _Lowering:
         self._b.block(fast_ok)
         res = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, boxed)], ty=Ty.L))
         self._close_slot(base, 'paal_sr_close')      # DECREF_INPUTS: left, right owned, no longer needed
-        self._close_slot(base + 1, 'paal_sr_close')
+        self._close_slot(base + 1, 'paal_sr_close')  # a folded immortal small-int close is a no-op, kept for uniformity
         self._b.store(res, self._slot_addr(base), ty=Ty.L)
         self._sync_sp(instr.stack_depth - 1)
         self._b.jmp(after)
@@ -449,18 +499,28 @@ class _Lowering:
         self._b.block(after)
         return {}
 
-    def _int_fast(self, left_o: Value, right_o: Value, op: str, generic: str) -> Value:
-        # Compact-int fast path: both compact ((tag_l | tag_r) < limit) -> unbox -> machine add/sub/mul on Py_ssize_t.
-        # A compact pair cannot overflow these ops (values < 2**30), so no overflow deopt. Emits its own compact guard
-        # (a non-compact pair jumps to `generic`) and continues in the unbox block with the machine-op result.
+    def _guard_type(self, obj_o: Value, type_addr: int, generic: str) -> None:
+        # Guard Py_TYPE(obj_o) == type_addr; on a miss jump to the shared `generic` deopt, else continue in a new block.
+        tp = check.not_none(self._b.call(self._fnptr(self._h['paal_type']), [(Ty.L, obj_o)], ty=Ty.L))
+        ok = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', tp, type_addr, ty=Ty.W), ok, generic)
+        self._b.block(ok)
+
+    def _int_fast(self, left_o: Value, right_o: Value, op: str, generic: str, const: int | None) -> Value:
+        # Compact-int fast path: compact-guard the variable operand(s), unbox -> machine add/sub/mul on Py_ssize_t. A
+        # compact pair cannot overflow these ops (values < 2**30), so no overflow deopt. A folded `const` right operand
+        # is a known compact int (LOAD_SMALL_INT), so only the left tag is checked and the value is baked, not unboxed.
         tag_l = self._b.load(self._b.add(left_o, _LONG['tag_offset']), ty=Ty.L)
-        tag_r = self._b.load(self._b.add(right_o, _LONG['tag_offset']), ty=Ty.L)
-        both_compact = self._b.cmp('cultl', self._b.or_(tag_l, tag_r), _LONG['both_compact_limit'], ty=Ty.W)
+        if const is None:
+            tag_r = self._b.load(self._b.add(right_o, _LONG['tag_offset']), ty=Ty.L)
+            both_tags: Value = self._b.or_(tag_l, tag_r)
+        else:
+            both_tags = tag_l
         unbox = self._new_cont()
-        self._b.jnz(both_compact, unbox, generic)
+        self._b.jnz(self._b.cmp('cultl', both_tags, _LONG['both_compact_limit'], ty=Ty.W), unbox, generic)
         self._b.block(unbox)
         val_l = self._compact_value(left_o, tag_l)
-        val_r = self._compact_value(right_o, tag_r)
+        val_r: Value = Const(const) if const is not None else self._compact_value(right_o, tag_r)
         return {'add': self._b.add, 'sub': self._b.sub, 'mul': self._b.mul}[op](val_l, val_r, ty=Ty.L)
 
     def _float_fast(self, left_o: Value, right_o: Value, op: str) -> Value:
@@ -476,34 +536,35 @@ class _Lowering:
         # generic op. Nothing here runs Python or allocates (Py_True/False are immortal), so no safepoint / error edge.
         # A guard miss deopts to the generic _lower_compare (same localsplus, same function).
         marker = next(i for i in instr.opinfo.recipe if isinstance(i, CompareOp))
+        const_rhs = self._const_rhs.get(instr.offset)
         base = self._nlp + instr.stack_depth - 2  # left at base, right at base+1
-        left = self._b.load(self._slot_addr(base), ty=Ty.L)
-        right = self._b.load(self._slot_addr(base + 1), ty=Ty.L)
         borrow = self._h['paal_sr_as_object_borrow']
-        left_o = check.not_none(self._b.call(self._fnptr(borrow), [(Ty.L, left)], ty=Ty.L))
-        right_o = check.not_none(self._b.call(self._fnptr(borrow), [(Ty.L, right)], ty=Ty.L))
-
-        type_shim = self._h['paal_type']
-        tl = check.not_none(self._b.call(self._fnptr(type_shim), [(Ty.L, left_o)], ty=Ty.L))
-        tr = check.not_none(self._b.call(self._fnptr(type_shim), [(Ty.L, right_o)], ty=Ty.L))
+        left_o = check.not_none(self._b.call(
+            self._fnptr(borrow), [(Ty.L, self._b.load(self._slot_addr(base), ty=Ty.L))], ty=Ty.L,
+        ))
+        right_o = check.not_none(self._b.call(
+            self._fnptr(borrow), [(Ty.L, self._b.load(self._slot_addr(base + 1), ty=Ty.L))], ty=Ty.L,
+        ))
 
         generic = self._new_cont()
         after = self._new_cont()
-        r_check = self._new_cont()
-        compact_check = self._new_cont()
-        unbox = self._new_cont()
-        self._b.jnz(self._b.cmp('ceql', tl, _PY_INT_ADDR, ty=Ty.W), r_check, generic)
-        self._b.block(r_check)
-        self._b.jnz(self._b.cmp('ceql', tr, _PY_INT_ADDR, ty=Ty.W), compact_check, generic)
+        # guard the variable operand(s) are int; a folded constant right operand is a known compact int.
+        self._guard_type(left_o, _PY_INT_ADDR, generic)
+        if const_rhs is None:
+            self._guard_type(right_o, _PY_INT_ADDR, generic)
 
-        self._b.block(compact_check)
         tag_l = self._b.load(self._b.add(left_o, _LONG['tag_offset']), ty=Ty.L)
-        tag_r = self._b.load(self._b.add(right_o, _LONG['tag_offset']), ty=Ty.L)
-        both_compact = self._b.cmp('cultl', self._b.or_(tag_l, tag_r), _LONG['both_compact_limit'], ty=Ty.W)
-        self._b.jnz(both_compact, unbox, generic)
+        if const_rhs is None:
+            tag_r = self._b.load(self._b.add(right_o, _LONG['tag_offset']), ty=Ty.L)
+            both_tags: Value = self._b.or_(tag_l, tag_r)
+        else:
+            both_tags = tag_l
+        unbox = self._new_cont()
+        self._b.jnz(self._b.cmp('cultl', both_tags, _LONG['both_compact_limit'], ty=Ty.W), unbox, generic)
 
         self._b.block(unbox)
-        flag = self._b.cmp(mnem, self._compact_value(left_o, tag_l), self._compact_value(right_o, tag_r), ty=Ty.W)
+        val_r: Value = Const(const_rhs) if const_rhs is not None else self._compact_value(right_o, tag_r)
+        flag = self._b.cmp(mnem, self._compact_value(left_o, tag_l), val_r, ty=Ty.W)
         self._close_slot(base, 'paal_sr_close')      # DECREF_INPUTS: both ints owned, no longer needed
         self._close_slot(base + 1, 'paal_sr_close')
         res = self._materialize_bool(flag, invert_bit=0)
@@ -1042,8 +1103,10 @@ def lower(
         feedback: FeedbackBuffer | None = None,
         registers: bool = False,
         specialize: dict[int, str] | None = None,
+        const_rhs: dict[int, int] | None = None,
+        method_cache: dict[int, tuple[int, int, int]] | None = None,
 ) -> Function:
     return _Lowering(
         decoded, nlocalsplus=nlocalsplus, helpers=helpers, name=name,
-        feedback=feedback, registers=registers, specialize=specialize,
+        feedback=feedback, registers=registers, specialize=specialize, const_rhs=const_rhs, method_cache=method_cache,
     ).run()

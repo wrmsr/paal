@@ -59,4 +59,9 @@ class BaselineCompiler:
             metadata['feedback'] = cg.feedback
         if cg.specialized:
             metadata['specialized'] = dict(cg.specialized)  # {offset -> fast-path symbol}, for observability/tests
+        if cg.method_cache:
+            metadata['method_cache'] = dict(cg.method_cache)  # {offset -> (type, version, func) addrs}, observability
+            # the cache bakes the type/func addresses into the code; pin those objects for the code's lifetime (co_extra
+            # holds the metadata) so the addresses - and the version guard's target - stay valid.
+            metadata['method_cache_keepalive'] = cg.method_keepalive
         return CompiledCode(mem, metadata)

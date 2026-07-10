@@ -4,6 +4,7 @@ machine-code bytes, WITHOUT installing or swapping anything in. Useful for stepp
 debugger - pass refuse_instrumented=False so the front-end's fail-closed instrumentation check does not trip under the
 debugger's own trace function. BaselineCompiler.compile() builds on this, adding the executable CodeMemory + metadata.
 """
+import ctypes
 import dataclasses as dc
 import types
 
@@ -42,6 +43,8 @@ class Codegen:
     code: bytes     # native machine code for the target arch (one self-contained .text, no relocations)
     feedback: FeedbackBuffer | None = None  # set iff feedback instrumentation was requested and there were sites
     specialized: dict[int, str] | None = None  # {BINARY_OP offset -> fast-path symbol} emitted, iff specialize was used
+    method_cache: dict[int, tuple[int, int, int]] | None = None  # {LOAD_ATTR offset -> (type, version, func)} addrs
+    method_keepalive: list[object] | None = None  # types/funcs whose baked addresses must stay valid (pin via metadata)
 
 
 # NB_ operator codes (BINARY_OP's oparg) with an inline compact-int fast path -> the machine-op mnemonic used on the
@@ -62,32 +65,96 @@ _FLOAT_BINOP_OPS: dict[int, str] = {0: 'add', 5: 'mul', 10: 'sub'}
 _INT_CMP_OPS: dict[int, str] = {0: 'csltl', 1: 'cslel', 2: 'ceql', 3: 'cnel', 4: 'csgtl', 5: 'csgel'}
 
 
-def _plan_specialization(decoded: DecodedCode, fb: FeedbackBuffer) -> dict[int, str]:
+def _plan_specialization(decoded: DecodedCode, fb: FeedbackBuffer) -> tuple[dict[int, str], dict[int, int]]:
     # From recorded feedback, pick the BINARY_OP / COMPARE_OP sites that stayed monomorphic-int (or -float, for
     # arithmetic) with a fast-path operator. The plan value is '<kind>:<op>' - 'int:add', 'float:mul', 'cmp:csltl' -
     # naming the fast-path family and the machine op; the lowering dispatches on the family prefix.
+    #
+    # Also returns const_rhs: {offset -> small-int value} for int sites whose right operand is a LOAD_SMALL_INT constant
+    # immediately before the op (same block, so it directly feeds the right operand). Such an operand is a known compact
+    # int - its type/compact guard and unbox fold away, leaving only the variable (left) operand to guard. This is a
+    # first, deopt-free increment of the block analysis that feeds specialization (the `i + 1` / `i < 10` shape).
     readout = fb.readout()
     out: dict[int, str] = {}
-    for instr in decoded.instrs:
-        site = readout.get(instr.offset)
-        if site is None or not site.is_monomorphic:
-            continue
-        types_ = {o.type for o in site.operands}
-        name = instr.opinfo.name
-        if name == 'BINARY_OP' and types_ == {int}:
-            op = _INT_BINOP_OPS.get(instr.oparg)
-            entry = f'int:{op}' if op else None
-        elif name == 'BINARY_OP' and types_ == {float}:
-            op = _FLOAT_BINOP_OPS.get(instr.oparg)
-            entry = f'float:{op}' if op else None
-        elif name == 'COMPARE_OP' and types_ == {int}:
-            mnem = _INT_CMP_OPS.get(instr.oparg >> 5)
-            entry = f'cmp:{mnem}' if mnem else None
-        else:
-            entry = None
-        if entry is not None:
+    const_rhs: dict[int, int] = {}
+    for block in decoded.blocks:
+        for k, instr in enumerate(block.instrs):
+            site = readout.get(instr.offset)
+            if site is None or not site.is_monomorphic:
+                continue
+            types_ = {o.type for o in site.operands}
+            name = instr.opinfo.name
+            if name == 'BINARY_OP' and types_ == {int}:
+                op = _INT_BINOP_OPS.get(instr.oparg)
+                entry = f'int:{op}' if op else None
+            elif name == 'BINARY_OP' and types_ == {float}:
+                op = _FLOAT_BINOP_OPS.get(instr.oparg)
+                entry = f'float:{op}' if op else None
+            elif name == 'COMPARE_OP' and types_ == {int}:
+                mnem = _INT_CMP_OPS.get(instr.oparg >> 5)
+                entry = f'cmp:{mnem}' if mnem else None
+            else:
+                entry = None
+            if entry is None:
+                continue
             out[instr.offset] = entry
-    return out
+            # fold an int right-operand that a directly-preceding LOAD_SMALL_INT produced (its oparg IS the value).
+            if entry.startswith(('int:', 'cmp:')) and k > 0 and block.instrs[k - 1].opinfo.name == 'LOAD_SMALL_INT':
+                const_rhs[instr.offset] = block.instrs[k - 1].oparg
+    return out, const_rhs
+
+
+def _resolve_method(recv_type: type, name: str, version_offset: int, managed_flag: int) -> tuple[object, int] | None:
+    # Resolve `recv_type.name` for the method inline cache - but ONLY for the case that is correct with a mere
+    # type-identity + version guard: a *dict-less* type (no managed dict, tp_dictoffset == 0) with the generic
+    # __getattribute__, whose instances therefore cannot shadow a class method with an instance attribute. Returns the
+    # resolved plain-function method (a bound-method call is func(self, ...)) + the type's current tp_version_tag, or
+    # None to leave the site generic. Managed-dict types need an additional instance-shadow guard (a later increment).
+    if (recv_type.__flags__ & managed_flag) or getattr(recv_type, '__dictoffset__', -1) != 0:
+        return None
+    if any('__getattribute__' in klass.__dict__ for klass in recv_type.__mro__ if klass is not object):
+        return None  # a custom __getattribute__ anywhere in the MRO -> the generic-getattr assumption fails
+    member = None
+    for klass in recv_type.__mro__:
+        if name in klass.__dict__:
+            member = klass.__dict__[name]
+            break
+    if not isinstance(member, types.FunctionType):  # only plain-function methods; a data descriptor / C method is out
+        return None
+    version = ctypes.c_uint32.from_address(id(recv_type) + version_offset).value
+    if version == 0:  # unversioned type -> nothing stable to guard on
+        return None
+    return member, version
+
+
+def _plan_method_cache(
+        decoded: DecodedCode,
+        fb: FeedbackBuffer,
+        co_names: tuple[str, ...],
+) -> tuple[dict[int, tuple[int, int, int]], list[object]]:
+    # From recorded feedback, build the method inline cache: {LOAD_ATTR (method form) offset -> (type_addr, version,
+    # func_addr)} for monomorphic-receiver sites resolvable per _resolve_method. Also returns the type/func objects to
+    # keep alive (their addresses are baked into the code), pinned by the compiled metadata.
+    layout = _rt.get_type_layout()
+    readout = fb.readout()
+    cache: dict[int, tuple[int, int, int]] = {}
+    keepalive: list[object] = []
+    for instr in decoded.instrs:
+        if instr.opinfo.name != 'LOAD_ATTR' or not (instr.oparg & 1):  # method-load form only (oparg & 1)
+            continue
+        site = readout.get(instr.offset)
+        if site is None or not site.is_monomorphic or site.operands[0].type is None:
+            continue
+        recv_type = site.operands[0].type
+        resolved = _resolve_method(
+            recv_type, co_names[instr.oparg >> 1], layout['version_offset'], layout['managed_dict_flag'],
+        )
+        if resolved is None:
+            continue
+        func, version = resolved
+        cache[instr.offset] = (id(recv_type), version, id(func))
+        keepalive += [recv_type, func]
+    return cache, keepalive
 
 
 def _plan_feedback(decoded: DecodedCode) -> FeedbackBuffer | None:
@@ -130,15 +197,25 @@ def codegen(
     # writes into. No sites => no buffer and no instrumentation (identical to feedback=False).
     fb = _plan_feedback(decoded) if feedback else None
 
-    # Optional type specialization from *recorded* feedback (a tier-up recompile): int fast paths at the monomorphic
-    # BINARY_OP sites, each with an inline deopt to the generic lowering. Mutually exclusive with fresh instrumentation.
-    spec = _plan_specialization(decoded, specialize) if specialize is not None else None
+    # Optional type specialization from *recorded* feedback (a tier-up recompile): int/float fast paths at the
+    # monomorphic BINARY_OP / COMPARE_OP sites, each with an inline deopt to the generic lowering. Mutually exclusive
+    # with fresh instrumentation. const_rhs folds a constant right operand into the fast path.
+    spec: dict[int, str] | None = None
+    const_rhs: dict[int, int] | None = None
+    method_cache: dict[int, tuple[int, int, int]] | None = None
+    keepalive: list[object] | None = None
+    if specialize is not None:
+        spec, const_rhs = _plan_specialization(decoded, specialize)
+        method_cache, keepalive = _plan_method_cache(decoded, specialize, code.co_names)
 
     # SymbolTable resolves the _rt shims from the helper table and plain CPython exports (PyObject_Format, the
     # _PyEval_BinaryOps table, ...) directly via ctypes.pythonapi - the generated code calls CPython guts by address.
     helpers = SymbolTable(_rt.get_helper_addrs())
     mir = lower(
         decoded, nlocalsplus=ci.nlocalsplus, helpers=helpers, name=sym_name(ci.qualname),
-        feedback=fb, registers=registers, specialize=spec,
+        feedback=fb, registers=registers, specialize=spec, const_rhs=const_rhs, method_cache=method_cache,
     )
-    return Codegen(decoded=decoded, mir=mir, code=assemble(mir, tgt.arch), feedback=fb, specialized=spec)
+    return Codegen(
+        decoded=decoded, mir=mir, code=assemble(mir, tgt.arch), feedback=fb, specialized=spec,
+        method_cache=method_cache, method_keepalive=keepalive,
+    )

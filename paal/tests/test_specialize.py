@@ -245,6 +245,61 @@ def test_hot_loop_specializes_all_sites() -> None:
         shutdown()
 
 
+def test_constant_operand_folding() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    import ctypes
+
+    from .. import _rt
+    from ..baseline.codegen import _plan_feedback
+    from ..baseline.codegen import codegen
+    from ..baseline.frontend import decode
+    from ..mir.render import render_function
+
+    # structural: `i + 1` guards only the variable operand (one paal_type), vs two for `a + b`.
+    tp = str(_rt.get_helper_addrs()['paal_type'])
+
+    def _spec_type_calls(fn) -> int:  # noqa: ANN001
+        d = decode(fn.__code__, refuse_instrumented=False)
+        buf = _plan_feedback(d)
+        assert buf is not None
+        for slots in buf.sites.values():
+            for k in range(slots.noperands):
+                ctypes.c_uint64.from_address(buf.word_addr(slots.word_base + k)).value = id(int)
+        return render_function(codegen(fn.__code__, refuse_instrumented=False, specialize=buf).mir).count(tp)
+
+    assert _spec_type_calls(lambda i: i + 1) == 1   # constant right operand -> guard only the left
+    assert _spec_type_calls(lambda a, b: a + b) == 2
+
+    # e2e: the common loop-counter shapes specialize and stay correct (incl. deopt on non-int / non-compact left).
+    import operator
+
+    def inc(i):  # noqa: ANN001, ANN202
+        return i + 1
+
+    def lt10(i):  # noqa: ANN001, ANN202
+        return i < 10
+
+    def dbl(x):  # noqa: ANN001, ANN202
+        return x * 2
+
+    install(threshold=1, specialize=True)
+    try:
+        for fn, oper in ((inc, lambda i: i + 1), (lt10, lambda i: i < 10), (dbl, lambda x: x * 2)):
+            for _ in range(3):
+                fn(3)
+            assert _await_ready(fn) == 'READY'
+            assert _drive_tier_up(fn, 3).get('kind') == 'specialized'
+            for v in [0, 1, -1, 9, 10, 11, -100, 10 ** 6]:
+                assert fn(v) == oper(v)
+            assert inc(1.5) == 2.5 if fn is inc else True   # deopt: non-int left
+            assert fn(10 ** 40) == oper(10 ** 40)           # deopt: non-compact left
+        assert operator  # silence unused
+    finally:
+        shutdown()
+
+
 def test_polymorphic_site_is_not_specialized() -> None:
     if not _native():
         pytest.skip('no native backend for this arch')
