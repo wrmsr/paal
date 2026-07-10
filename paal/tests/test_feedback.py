@@ -1,8 +1,9 @@
 """
-Type feedback: the baseline tier, compiled under install(feedback=True), records the observed operand type at each
-BINARY_OP site into a per-code feedback buffer whose address is baked into the machine code. This is the first step of
-the profiling substrate that will feed the optimizing tier - so the tests assert both that the observations are correct
-AND that instrumentation never changes the program's result (feedback writes to a private buffer, never to the stack).
+Type feedback: the baseline tier, compiled under install(feedback=True), records the observed type of each operand at
+every instrumented site (BINARY_OP, the unary ops, TO_BOOL, IS_OP, CONTAINS_OP) into a per-code feedback buffer whose
+address is baked into the machine code. This is the first step of the profiling substrate that will feed the optimizing
+tier - so the tests assert both that the observations are correct (per operand) AND that instrumentation never changes
+the program's result (feedback writes to a private buffer, never to the stack).
 """
 import time
 
@@ -13,7 +14,7 @@ from .. import get_code_state
 from .. import get_type_feedback
 from .. import install
 from .. import shutdown
-from ..feedback import TypeFeedback
+from ..feedback import SiteFeedback
 
 
 ##
@@ -28,6 +29,12 @@ def _await_ready(fn) -> str:  # noqa: ANN001
     while get_code_state(fn)['state'] not in ('READY', 'FAILED') and time.monotonic() < deadline:
         time.sleep(0.02)
     return get_code_state(fn)['state']
+
+
+def _sole(fn) -> SiteFeedback:  # noqa: ANN001
+    fb = get_type_feedback(fn)
+    assert fb is not None
+    return next(iter(fb.values()))
 
 
 def test_feedback_off_by_default() -> None:
@@ -49,12 +56,12 @@ def test_feedback_off_by_default() -> None:
         shutdown()
 
 
-def test_monomorphic_int_feedback() -> None:
+def test_binary_op_records_both_operands() -> None:
     if not _native():
         pytest.skip('no native backend for this arch')
 
     def add(a, b):  # noqa: ANN001, ANN202
-        return a + b + 1  # two BINARY_OP sites
+        return a + b + 1  # two BINARY_OP sites, each with two operands
 
     install(threshold=1, feedback=True)
     try:
@@ -67,14 +74,39 @@ def test_monomorphic_int_feedback() -> None:
         fb = get_type_feedback(add)
         assert fb is not None
         assert len(fb) == 2  # a+b and (a+b)+1
-        for tf in fb.values():
-            assert tf.is_monomorphic
-            assert tf.type is int
+        for site in fb.values():
+            assert site.op == 'BINARY_OP'
+            assert len(site.operands) == 2  # left AND right, not just left
+            assert site.left.is_monomorphic and site.left.type is int
+            assert site.right.is_monomorphic and site.right.type is int
+            assert site.is_monomorphic
     finally:
         shutdown()
 
 
-def test_polymorphic_after_mixed_types() -> None:
+def test_operands_tracked_independently() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    def mul(a, b):  # noqa: ANN001, ANN202
+        return a * b
+
+    install(threshold=1, feedback=True)
+    try:
+        mul(2, 3)
+        assert _await_ready(mul) == 'READY'
+        # left always int, right always str -> the two operands must settle on different types independently
+        for _ in range(10):
+            assert mul(3, 'ab') == 'ababab'
+        site = _sole(mul)
+        assert site.left.is_monomorphic and site.left.type is int
+        assert site.right.is_monomorphic and site.right.type is str
+        assert site.is_monomorphic  # both operands individually monomorphic
+    finally:
+        shutdown()
+
+
+def test_polymorphic_operand_poisons_only_itself() -> None:
     if not _native():
         pytest.skip('no native backend for this arch')
 
@@ -85,27 +117,37 @@ def test_polymorphic_after_mixed_types() -> None:
     try:
         combine(1, 2)
         assert _await_ready(combine) == 'READY'
-
-        def sole(fn) -> TypeFeedback:  # noqa: ANN001
-            fb = get_type_feedback(fn)
-            assert fb is not None
-            return next(iter(fb.values()))
-
         for _ in range(10):
             combine(1, 2)
-        first = sole(combine)
-        assert first.is_monomorphic and first.type is int
+        assert _sole(combine).left.type is int and _sole(combine).right.type is int
 
-        # a second, distinct operand type at the same site -> polymorphic, and it stays that way
-        assert combine('x', 'y') == 'xy'
-        assert combine(1.0, 2.0) == 3.0
-        after = sole(combine)
-        assert after.state == 'polymorphic'
-        assert after.type is None
+        # vary only the right operand's type; the left stays int
+        assert combine(1, 2.0) == 3.0
+        site = _sole(combine)
+        assert site.left.is_monomorphic and site.left.type is int  # left untouched
+        assert site.right.state == 'polymorphic'                   # right poisoned
+        assert not site.is_monomorphic
+    finally:
+        shutdown()
 
+
+def test_unary_op_single_operand() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    def neg(a):  # noqa: ANN001, ANN202
+        return -a  # UNARY_NEGATIVE: one operand
+
+    install(threshold=1, feedback=True)
+    try:
+        neg(1)
+        assert _await_ready(neg) == 'READY'
         for _ in range(10):
-            combine(1, 2)  # reverting to int does not un-poison the site
-        assert sole(combine).state == 'polymorphic'
+            assert neg(5) == -5
+        site = _sole(neg)
+        assert site.op == 'UNARY_NEGATIVE'
+        assert len(site.operands) == 1
+        assert site.operands[0].is_monomorphic and site.operands[0].type is int
     finally:
         shutdown()
 
@@ -129,6 +171,6 @@ def test_feedback_offsets_match_bytecode() -> None:
         fb = get_type_feedback(f)
         assert fb is not None
         assert set(fb) == binop_offsets  # one feedback site per BINARY_OP, keyed by its true bytecode offset
-        assert all(tf.is_monomorphic and tf.type is int for tf in fb.values())
+        assert all(s.is_monomorphic and s.left.type is int and s.right.type is int for s in fb.values())
     finally:
         shutdown()

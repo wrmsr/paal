@@ -170,10 +170,15 @@ template for the next instrumentation we hang off this substrate (call-site feed
 
 Design notes for whoever picks this up:
 
-- **Feedback is left-operand only, `BINARY_OP` only** — v1 scope. `BINARY_OP` feedback for the optimizer really wants
-  the *pair* `(lhs_type, rhs_type)`; the slot is one word today. Widening to a pair (two words, or a small interned
-  pair-id) is the obvious next increment. `INSTRUMENTED_OPS` in `feedback.py` is the one place to grow the op set
-  (COMPARE_OP, CALL, FOR_ITER…).
+- **~~Feedback is left-operand only, `BINARY_OP` only~~ — done.** Feedback now records **every size-1 input operand**
+  of an instrumented op (one buffer word each, in stack order), across `BINARY_OP`, the unary ops, `TO_BOOL`, `IS_OP`,
+  and `CONTAINS_OP`. The readout is a `SiteFeedback` per site with a per-operand `TypeFeedback` tuple (`.left`/`.right`
+  convenience for the binary shape); a `BINARY_OP` site now yields `(lhs_type, rhs_type)`, exactly what a guarded
+  specialization needs, and the two operands poison to polymorphic independently. `codegen._plan_feedback` lays out the
+  words (contiguous run per site); `lowering._emit_feedback` walks the op's inputs and emits one state-machine update
+  per operand. Growing the op set is still just `INSTRUMENTED_OPS` in `feedback.py` — the bespoke ops
+  (`CALL`/`FOR_ITER`/`COMPARE_OP`) would each need their own operand-locating logic since they don't take the generic
+  input-walk path.
 - **The buffer never counts iterations**, only type identity. A hotness/execution counter per site is a trivial
   add (another word, an unconditional `inc`) when the optimizer wants a confidence threshold.
 - Still ahead on the **conformance** track (the stated primary goal — handle *all* bytecodes, identical tracebacks):

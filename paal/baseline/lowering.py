@@ -120,6 +120,7 @@ class _Lowering:
             helpers: dict[str, int],
             name: str,
             feedback: FeedbackBuffer | None = None,
+            registers: bool = False,
     ) -> None:
         super().__init__()
 
@@ -129,6 +130,12 @@ class _Lowering:
         # optional type-feedback plan: when set, an instrumented instruction records its left operand's type into the
         # per-code feedback buffer (address baked in from `feedback.addr`) before running its recipe. None => dumb 1:1.
         self._feedback = feedback
+        # optional register-decoupling mode (a first step toward CFG virtualization): when on, a straight-line run of
+        # simple ops keeps operand-stack values in MIR temps instead of round-tripping localsplus, materializing to
+        # localsplus before every other op / safepoint / block boundary. Off => the dumb 1:1 eager-localsplus executor,
+        # byte-identical to before (nothing below touches the vstack).
+        self._registers = registers
+        self._vstack: list[Value | None] = []  # per register-mode block: operand slots as a temp (deferred) or None
         self._b = FunctionBuilder(name, ret=Ty.L, params=[(Ty.L, 'tstate'), (Ty.L, 'frame'), (Ty.L, 'cs')])
         self._k = 0
         self._frame = self._b.param('frame')
@@ -200,11 +207,17 @@ class _Lowering:
 
     def _block(self, block: Block) -> None:
         self._b.block(block.label)
+        if self._registers:
+            # the operand stack entering a block is fully materialized (predecessors flushed to localsplus at their
+            # exits), so every entry starts as None (in localsplus at its position).
+            self._vstack = [None] * block.instrs[0].stack_depth
 
         last = block.instrs[-1]
         if last.opinfo.control in ('for_iter', 'reraise', 'raise'):
             for instr in block.instrs[:-1]:
-                self._instr(instr)
+                self._step(instr)
+            if self._registers:
+                self._materialize()  # the bespoke tail ops read the operand stack from localsplus
             if last.opinfo.control == 'for_iter':
                 self._lower_for_iter(last, block.successors)  # emits its own terminators
             elif last.opinfo.control == 'reraise':
@@ -215,8 +228,71 @@ class _Lowering:
 
         env: Env = {}
         for instr in block.instrs:
-            env = self._instr(instr)
+            env = self._step(instr)
+        if self._registers:
+            self._materialize()  # flush before the terminator: the successor block reads the stack from localsplus
         self._terminate(block.instrs[-1], env, block.successors)
+
+    def _step(self, instr: DecodedInstr) -> Env:
+        # One instruction in the block. In register mode a small whitelist of simple ops is handled directly on the
+        # vstack (keeping values in temps); everything else materializes the vstack to localsplus and takes the proven
+        # eager path unchanged. In eager mode this is just `_instr`.
+        if not self._registers:
+            return self._instr(instr)
+        if self._reg_instr(instr):
+            return {}
+        self._materialize()
+        env = self._instr(instr)
+        # the eager op left the operand stack in localsplus; the vstack is all-materialized at the new depth.
+        oi = instr.opinfo
+        depth_after = instr.stack_depth - oi.pops(instr.oparg) + oi.pushes(instr.oparg)
+        self._vstack = [None] * depth_after
+        return env
+
+    def _materialize(self) -> None:
+        # Flush every register-resident operand value to its canonical localsplus slot, so the collector (and exception
+        # unwinding, and any eager op) sees the live stackrefs in memory. A no-op when the vstack is already all-None.
+        for i, entry in enumerate(self._vstack):
+            if entry is not None:
+                self._b.store(entry, self._slot_addr(self._nlp + i), ty=Ty.L)
+                self._vstack[i] = None
+
+    def _vpop(self) -> Value:
+        # Pop the top operand as a Value: its temp if register-resident, else a load from its localsplus slot.
+        entry = self._vstack.pop()
+        if entry is not None:
+            return entry
+        return self._b.load(self._slot_addr(self._nlp + len(self._vstack)), ty=Ty.L)
+
+    def _reg_instr(self, instr: DecodedInstr) -> bool:
+        # Handle a whitelisted op directly on the vstack, deferring its localsplus traffic. Returns False for anything
+        # not whitelisted (the caller then materializes + eager-lowers). Every op here is may_error==False and touches
+        # no oparg-deep window, so its semantics are a short, exact transcription of its recipe.
+        name = instr.opinfo.name
+        if name in ('LOAD_FAST', 'LOAD_FAST_BORROW'):
+            # push a dup (owned) / borrow of the local, kept in a temp - the intermediate stack slot is never written.
+            ref = self._b.load(self._slot_addr(instr.oparg), ty=Ty.L)
+            shim = 'paal_sr_dup' if name == 'LOAD_FAST' else 'paal_sr_borrow'
+            self._vstack.append(self._b.call(self._fnptr(self._h[shim]), [(Ty.L, ref)], ty=Ty.L))
+            return True
+        if name == 'STORE_FAST':
+            # move the top into the local, closing the old local value. The old-value XCLOSE can run __del__ (a
+            # safepoint), so materialize the rest of the stack and sync the stackpointer first.
+            val = self._vpop()
+            self._materialize()
+            self._sync_sp(len(self._vstack))
+            old = self._b.load(self._slot_addr(instr.oparg), ty=Ty.L)
+            self._b.store(val, self._slot_addr(instr.oparg), ty=Ty.L)
+            self._b.call(self._fnptr(self._h['paal_sr_xclose']), [(Ty.L, old)], ty=None)
+            return True
+        if name == 'POP_TOP':
+            # close the top. CLOSE can run __del__ (a safepoint), so materialize the rest + sync first.
+            val = self._vpop()
+            self._materialize()
+            self._sync_sp(len(self._vstack))
+            self._b.call(self._fnptr(self._h['paal_sr_close']), [(Ty.L, val)], ty=None)
+            return True
+        return False
 
     def _slot_extent(self, slot: Slot, instr: DecodedInstr) -> int:
         # how many operand-stack slots this slot spans for this oparg: 1 (a plain value), 0 (an absent conditional), or
@@ -280,31 +356,43 @@ class _Lowering:
         return env
 
     def _emit_feedback(self, instr: DecodedInstr, base: int) -> None:
-        # Record the left operand's type into this site's feedback slot, advancing a monomorphic-or-polymorphic state
-        # machine: 0 (unobserved) -> the type; same type -> unchanged; a different type -> POLYMORPHIC (1). Pure: borrow
-        # and Py_TYPE touch no refcount and run no Python, so no safepoint (sync_sp / instr_ptr) is needed. This writes
-        # only to the private feedback buffer, never to localsplus, so it cannot affect the program's result.
-        fb = check.not_none(self._feedback)
-        slot = self._b.copy(fb.addr + fb.sites[instr.offset] * 8)  # the site's word, addressed by baked-in immediate
-        lhs_ref = self._b.load(self._slot_addr(base), ty=Ty.L)     # left operand (bottom input) stackref
-        lhs_o = check.not_none(self._b.call(
-            self._fnptr(self._h['paal_sr_as_object_borrow']), [(Ty.L, lhs_ref)], ty=Ty.L,
-        ))
-        tp = check.not_none(self._b.call(self._fnptr(self._h['paal_type']), [(Ty.L, lhs_o)], ty=Ty.L))
+        # Record each size-1 input operand's type into this site's feedback words, in stack order (the same slots the
+        # input walk above loads). Pure: borrow and Py_TYPE touch no refcount and run no Python, so no safepoint
+        # (sync_sp / instr_ptr) is needed, and this writes only to the private feedback buffer, never to localsplus, so
+        # it cannot affect the program's result.
+        site = check.not_none(self._feedback).sites[instr.offset]
+        off = 0
+        k = 0
+        for slot in instr.opinfo.inputs:
+            sz = self._slot_extent(slot, instr)
+            if sz == 1:
+                self._emit_feedback_operand(base + off, site.word_base + k)
+                k += 1
+            off += sz
 
-        cur = self._b.load(slot, ty=Ty.L)
+    def _emit_feedback_operand(self, slot_index: int, word_index: int) -> None:
+        # Observe localsplus[slot_index]'s type into feedback word `word_index`, advancing a monomorphic-or-polymorphic
+        # state machine: 0 (unobserved) -> the type; same type -> unchanged; a different type -> POLYMORPHIC (1).
+        word = self._b.copy(check.not_none(self._feedback).word_addr(word_index))  # baked-in immediate address
+        ref = self._b.load(self._slot_addr(slot_index), ty=Ty.L)
+        obj = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_sr_as_object_borrow']), [(Ty.L, ref)], ty=Ty.L,
+        ))
+        tp = check.not_none(self._b.call(self._fnptr(self._h['paal_type']), [(Ty.L, obj)], ty=Ty.L))
+
+        cur = self._b.load(word, ty=Ty.L)
         write = self._new_cont()
         seen = self._new_cont()
         poly = self._new_cont()
         done = self._new_cont()
         self._b.jnz(self._b.cmp('ceql', cur, 0, ty=Ty.W), write, seen)  # unobserved -> record the type
         self._b.block(write)
-        self._b.store(tp, slot, ty=Ty.L)
+        self._b.store(tp, word, ty=Ty.L)
         self._b.jmp(done)
         self._b.block(seen)
         self._b.jnz(self._b.cmp('ceql', cur, tp, ty=Ty.W), done, poly)  # same type -> keep; else -> polymorphic
         self._b.block(poly)
-        self._b.store(POLYMORPHIC, slot, ty=Ty.L)
+        self._b.store(POLYMORPHIC, word, ty=Ty.L)
         self._b.jmp(done)
         self._b.block(done)
 
@@ -786,5 +874,8 @@ def lower(
         helpers: dict[str, int],
         name: str = 'jit',
         feedback: FeedbackBuffer | None = None,
+        registers: bool = False,
 ) -> Function:
-    return _Lowering(decoded, nlocalsplus=nlocalsplus, helpers=helpers, name=name, feedback=feedback).run()
+    return _Lowering(
+        decoded, nlocalsplus=nlocalsplus, helpers=helpers, name=name, feedback=feedback, registers=registers,
+    ).run()

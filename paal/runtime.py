@@ -42,11 +42,11 @@ class JitRuntime:
         finally:
             _rt.set_thread_disabled(False)
 
-    def set_feedback(self, enabled: bool) -> None:
-        # Swap in a baseline compiler with feedback instrumentation on/off. Feedback is a profiling mode for the
-        # optimizing tier; the default-off keeps the baseline a dumb 1:1 executor. Set before the code is (re)compiled.
+    def configure(self, *, feedback: bool = False, registers: bool = False) -> None:
+        # Swap in a baseline compiler with the given modes. Both default off - the baseline is a dumb 1:1 executor
+        # unless asked otherwise. Set before the code is (re)compiled.
         with self._lock:
-            self._compiler = BaselineCompiler(feedback=enabled)
+            self._compiler = BaselineCompiler(feedback=feedback, registers=registers)
 
     def _compile_one(self, code: types.CodeType) -> None:
         compiled = self._compiler.compile(code)
@@ -118,5 +118,5 @@ def get_runtime_compiled_metadata(code: types.CodeType) -> ta.Mapping[str, ta.An
     return _RUNTIME.get_compiled_metadata(code)
 
 
-def set_runtime_feedback(enabled: bool) -> None:
-    _RUNTIME.set_feedback(enabled)
+def configure_runtime(*, feedback: bool = False, registers: bool = False) -> None:
+    _RUNTIME.configure(feedback=feedback, registers=registers)

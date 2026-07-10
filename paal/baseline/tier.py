@@ -21,17 +21,20 @@ from .frontend import UnsupportedError
 
 
 class BaselineCompiler:
-    def __init__(self, *, target: Target | None = None, feedback: bool = False) -> None:
+    def __init__(self, *, target: Target | None = None, feedback: bool = False, registers: bool = False) -> None:
         super().__init__()
 
         self._target = target if target is not None else get_native_target()
         # when True, instrument feedback sites (BINARY_OP type feedback) - a profiling mode for the optimizing tier;
         # the default False keeps the baseline a dumb 1:1 executor.
         self._feedback = feedback
+        # when True, enable register-decoupling mode (keep some operand-stack values in temps instead of localsplus);
+        # the default False keeps the baseline a dumb 1:1 eager-localsplus executor.
+        self._registers = registers
 
     def compile(self, code: types.CodeType) -> CompileResult:
         try:
-            cg = codegen(code, target=self._target, feedback=self._feedback)
+            cg = codegen(code, target=self._target, feedback=self._feedback, registers=self._registers)
         except UnsupportedError as e:
             return CompileFailure(reason=e.reason, detail=e.detail, instructions=format_instructions(code))
 

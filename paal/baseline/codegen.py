@@ -9,11 +9,13 @@ import types
 
 from .. import _rt
 from ..codeinfo import CodeInfo
+from ..feedback import INSTRUMENTED_OPS
 from ..feedback import FeedbackBuffer
-from ..feedback import build_sites
-from ..feedback import instrumented_offsets
+from ..feedback import SiteSlots
 from ..mir import Function
 from ..mir.backend import assemble
+from ..opinfo import eval_size
+from ..opinfo import slot_size_expr
 from ..symbols import SymbolTable
 from ..targets import Target
 from ..targets import get_native_target
@@ -41,12 +43,32 @@ class Codegen:
     feedback: FeedbackBuffer | None = None  # set iff feedback instrumentation was requested and there were sites
 
 
+def _plan_feedback(decoded: DecodedCode) -> FeedbackBuffer | None:
+    # Assign each instrumented site a contiguous run of operand words - one per size-1 input slot, in stack order (the
+    # same slots the lowering's input walk loads). The site's word_base is where that run starts in the buffer.
+    sites: dict[int, SiteSlots] = {}
+    nwords = 0
+    for instr in decoded.instrs:
+        if instr.opinfo.name not in INSTRUMENTED_OPS:
+            continue
+        noperands = sum(
+            1 for slot in instr.opinfo.inputs
+            if eval_size(slot_size_expr(slot), instr.oparg) == 1
+        )
+        if noperands == 0:
+            continue
+        sites[instr.offset] = SiteSlots(op=instr.opinfo.name, word_base=nwords, noperands=noperands)
+        nwords += noperands
+    return FeedbackBuffer(sites, nwords) if sites else None
+
+
 def codegen(
         code: types.CodeType,
         *,
         target: Target | None = None,
         refuse_instrumented: bool = True,
         feedback: bool = False,
+        registers: bool = False,
 ) -> Codegen:
     tgt = target if target is not None else get_native_target()
     if tgt.arch not in SUPPORTED_ARCHES:
@@ -55,17 +77,16 @@ def codegen(
     ci = CodeInfo.from_raw(_rt.get_code_info(code))
     decoded = decode(code, refuse_instrumented=refuse_instrumented)
 
-    # Optional type-feedback instrumentation (off by default -> dumb 1:1). Allocate one feedback slot per instrumented
-    # site up front so its buffer address is a compile-time constant the generated code writes into. No sites => no
-    # buffer and no instrumentation (identical to feedback=False).
-    fb: FeedbackBuffer | None = None
-    if feedback:
-        offsets = instrumented_offsets((instr.offset, instr.opinfo.name) for instr in decoded.instrs)
-        if offsets:
-            fb = FeedbackBuffer(build_sites(offsets))
+    # Optional type-feedback instrumentation (off by default -> dumb 1:1). Allocate one feedback word per observed
+    # operand of each instrumented site up front, so the buffer address is a compile-time constant the generated code
+    # writes into. No sites => no buffer and no instrumentation (identical to feedback=False).
+    fb = _plan_feedback(decoded) if feedback else None
 
     # SymbolTable resolves the _rt shims from the helper table and plain CPython exports (PyObject_Format, the
     # _PyEval_BinaryOps table, ...) directly via ctypes.pythonapi - the generated code calls CPython guts by address.
     helpers = SymbolTable(_rt.get_helper_addrs())
-    mir = lower(decoded, nlocalsplus=ci.nlocalsplus, helpers=helpers, name=sym_name(ci.qualname), feedback=fb)
+    mir = lower(
+        decoded, nlocalsplus=ci.nlocalsplus, helpers=helpers, name=sym_name(ci.qualname),
+        feedback=fb, registers=registers,
+    )
     return Codegen(decoded=decoded, mir=mir, code=assemble(mir, tgt.arch), feedback=fb)
