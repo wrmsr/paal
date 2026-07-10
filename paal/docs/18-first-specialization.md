@@ -76,10 +76,10 @@ those slots are only ever written from null.
 
 The loop is closed and the feedback's shape is validated. Natural extensions, roughly in order:
 
-1. **A real fast path, not just a direct call.** `_PyLong_Add` still boxes; the actual win is unboxing small ints
-   (`_PyLong_IsCompact` / single-digit) into machine registers, adding, and re-boxing (with an overflow deopt) — and
-   doing it on register-resident operands from doc 17's register mode instead of re-reading localsplus. This is where
-   feedback + register mode converge into genuine speed.
+1. ~~**A real fast path, not just a direct call.**~~ **Done — see doc 19.** The fast path now unboxes compact ints
+   into machine registers, does a single machine add/sub/mul, and re-boxes via `PyLong_FromSsize_t` (no `_PyLong_*`
+   dispatch; small results hit the small-int cache with no allocation). The initial `_PyLong_Add` direct call described
+   below was the stepping stone; the compact-unbox version replaced it.
 2. **More specializations** — float arithmetic, `COMPARE_OP` on ints (branch fusion), attribute/type guards for method
    calls, container indexing. Each is another entry in the plan + a guarded fast path.
 3. **The higher-level IR emerges here.** Right now the specialization decision is a flat `{offset -> symbol}` map. As the

@@ -10,6 +10,7 @@
 #include "python.hh"
 #include "rt.hh"
 
+#include "cpython/longintrepr.h"    // PyLongObject layout + _PyLong_SIGN_MASK/_NON_SIZE_BITS (int unbox fast path)
 #include "internal/pycore_ceval.h"  // _PyEval_FrameClearAndPop
 
 
@@ -402,6 +403,40 @@ paal_rt_get_build_info(PyObject *module, PyObject *Py_UNUSED(args))
         "machine", paal_rt_machine(),
         "supports_execmem", paal_rt_supports_execmem() ? Py_True : Py_False,
         "internal_api", "cpython-3.14");
+}
+
+
+// The PyLongObject memory layout for this build, so the int-unbox fast path can read tag/digit and test compactness by
+// baked-in offsets/constants (never hard-coded - free-threaded PyObject_HEAD differs from the default build). A compact
+// int has (a->lv_tag | b->lv_tag) < both_compact_limit; its value is (1 - (lv_tag & sign_mask)) * ob_digit[0].
+static PyObject *
+paal_rt_get_long_layout(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    return Py_BuildValue(
+        "{s:n,s:n,s:i,s:i,s:n}",
+        "tag_offset", static_cast<Py_ssize_t>(offsetof(PyLongObject, long_value.lv_tag)),
+        "digit_offset", static_cast<Py_ssize_t>(offsetof(PyLongObject, long_value.ob_digit)),
+        "sign_mask", static_cast<int>(_PyLong_SIGN_MASK),
+        "both_compact_limit", static_cast<int>(2 << _PyLong_NON_SIZE_BITS),
+        "int_type_addr", static_cast<Py_ssize_t>(reinterpret_cast<uintptr_t>(&PyLong_Type)));
+}
+
+
+// PyFloatObject layout for this build: ob_fval (a C double) offset + PyFloat_Type's address, for the float-unbox fast
+// path. A float has no "compact" concept - every float unboxes directly (loadd) into an FP register.
+static PyObject *
+paal_rt_get_float_layout(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    return Py_BuildValue(
+        "{s:n,s:n}",
+        "fval_offset", static_cast<Py_ssize_t>(offsetof(PyFloatObject, ob_fval)),
+        "float_type_addr", static_cast<Py_ssize_t>(reinterpret_cast<uintptr_t>(&PyFloat_Type)));
 }
 
 
@@ -935,6 +970,18 @@ static PyMethodDef paal_rt_methods[] = {
         paal_rt_get_build_info,
         METH_NOARGS,
         PyDoc_STR("Return build and platform information for the paal runtime."),
+    },
+    {
+        "get_long_layout",
+        paal_rt_get_long_layout,
+        METH_NOARGS,
+        PyDoc_STR("Return the PyLongObject memory layout (offsets/constants) for the int-unbox fast path."),
+    },
+    {
+        "get_float_layout",
+        paal_rt_get_float_layout,
+        METH_NOARGS,
+        PyDoc_STR("Return the PyFloatObject memory layout for the float-unbox fast path."),
     },
     {
         "install",

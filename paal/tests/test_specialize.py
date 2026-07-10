@@ -81,7 +81,7 @@ def test_int_binop_tiers_up_and_stays_correct() -> None:
         assert _await_ready(calc) == 'READY'
         md = _drive_tier_up(calc, 10, 3)
         assert md.get('kind') == 'specialized', 'never tiered up'
-        assert set(md['specialized'].values()) == {'_PyLong_Add', '_PyLong_Subtract'}
+        assert set(md['specialized'].values()) == {'int:add', 'int:sub'}
         # the fast path is correct on ints...
         for _ in range(20):
             assert calc(100, 25) == 124
@@ -109,6 +109,138 @@ def test_deopt_path_handles_non_int() -> None:
         assert add(2, 3.0) == 5.0       # mixed -> deopt (left int, right not)
         assert add('a', 'b') == 'ab'    # strings -> deopt
         assert add([1], [2]) == [1, 2]  # lists -> deopt
+    finally:
+        shutdown()
+
+
+def test_unbox_fast_path_across_values() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    import operator
+
+    def add(a, b):  # noqa: ANN001, ANN202
+        return a + b
+
+    def sub(a, b):  # noqa: ANN001, ANN202
+        return a - b
+
+    def mul(a, b):  # noqa: ANN001, ANN202
+        return a * b
+
+    install(threshold=1, specialize=True)
+    try:
+        for fn in (add, sub, mul):
+            for _ in range(3):
+                fn(3, 4)
+            assert _await_ready(fn) == 'READY'
+            assert _drive_tier_up(fn, 3, 4).get('kind') == 'specialized'
+
+        # values spanning zero, both signs, the compact/non-compact boundary, and non-compact (deopt).
+        cases = [
+            (0, 0), (0, 5), (5, 0), (42, 58), (-7, -3), (-7, 3), (7, -3),
+            (2 ** 30 - 1, 1), (-(2 ** 30 - 1), -1),   # near the single-digit boundary (still compact)
+            (2 ** 60, 1), (1, -(2 ** 70)),            # non-compact -> deopt to generic
+        ]
+        for a, b in cases:
+            for fn, oper in ((add, operator.add), (sub, operator.sub), (mul, operator.mul)):
+                assert fn(a, b) == oper(a, b), f'{fn.__name__}({a}, {b})'
+    finally:
+        shutdown()
+
+
+def test_float_fast_path() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    import operator
+
+    def add(a, b):  # noqa: ANN001, ANN202
+        return a + b
+
+    def sub(a, b):  # noqa: ANN001, ANN202
+        return a - b
+
+    def mul(a, b):  # noqa: ANN001, ANN202
+        return a * b
+
+    install(threshold=1, specialize=True)
+    try:
+        for fn, want in ((add, 'float:add'), (sub, 'float:sub'), (mul, 'float:mul')):
+            for _ in range(3):
+                fn(1.5, 2.5)
+            assert _await_ready(fn) == 'READY'
+            md = _drive_tier_up(fn, 1.5, 2.5)
+            assert md.get('kind') == 'specialized'
+            assert want in md['specialized'].values()
+
+        cases = [(0.0, 0.0), (-0.0, 2.0), (1.5, 2.5), (-3.25, 0.75), (1e300, 10.0), (0.1, 0.2)]
+        for a, b in cases:
+            for fn, oper in ((add, operator.add), (sub, operator.sub), (mul, operator.mul)):
+                assert fn(a, b) == oper(a, b), f'{fn.__name__}({a}, {b})'
+        # deopt: int / non-numeric operands fall through to the generic op
+        assert add(2, 3) == 5
+        assert add('a', 'b') == 'ab'
+    finally:
+        shutdown()
+
+
+def test_int_compare_fast_path() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    import operator
+
+    ops = [
+        (lambda a, b: a < b, operator.lt, 'cmp:csltl'),
+        (lambda a, b: a <= b, operator.le, 'cmp:cslel'),
+        (lambda a, b: a == b, operator.eq, 'cmp:ceql'),
+        (lambda a, b: a != b, operator.ne, 'cmp:cnel'),
+        (lambda a, b: a > b, operator.gt, 'cmp:csgtl'),
+        (lambda a, b: a >= b, operator.ge, 'cmp:csgel'),
+    ]
+
+    install(threshold=1, specialize=True)
+    try:
+        for fn, oper, want in ops:
+            for _ in range(3):
+                fn(3, 4)
+            assert _await_ready(fn) == 'READY'
+            md = _drive_tier_up(fn, 3, 4)
+            assert md.get('kind') == 'specialized'
+            assert want in md['specialized'].values()
+            for a, b in [(0, 0), (5, 5), (-3, 7), (7, -3), (10 ** 6, 10 ** 6 + 1)]:
+                assert fn(a, b) == oper(a, b), f'{want}({a}, {b})'
+            # deopt: non-int and non-compact operands
+            assert fn(1.5, 2) == oper(1.5, 2)
+            assert fn(10 ** 40, 10 ** 40) == oper(10 ** 40, 10 ** 40)
+    finally:
+        shutdown()
+
+
+def test_hot_loop_specializes_all_sites() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    def loop(n):  # noqa: ANN001, ANN202
+        s = 0
+        i = 0
+        while i < n:            # COMPARE_OP
+            s = s + i           # BINARY_OP
+            i = i + 1           # BINARY_OP
+        return s
+
+    install(threshold=1, specialize=True)
+    try:
+        for _ in range(3):
+            loop(5)
+        assert _await_ready(loop) == 'READY'
+        md = _drive_tier_up(loop, 100)
+        specialized = md.get('specialized') or {}
+        assert 'cmp:csltl' in specialized.values()          # the loop condition
+        assert list(specialized.values()).count('int:add') == 2  # both += sites
+        assert loop(100) == 4950
+        assert loop(0) == 0
     finally:
         shutdown()
 

@@ -16,6 +16,7 @@ On the error exit we leave the inputs live (the failing call's sync set the top)
 """
 import typing as ta
 
+from .. import _rt
 from .._utils import check
 from ..feedback import POLYMORPHIC
 from ..feedback import FeedbackBuffer
@@ -110,9 +111,14 @@ _ERROR_LABEL = 'error'
 _PY_TRUE_ADDR = id(True)
 _PY_FALSE_ADDR = id(False)
 
-# PyLong_Type's address, baked in as the type-guard immediate for int specialization (id(x) is x's address; the int
-# type is immortal, never relocated).
-_PY_INT_ADDR = id(int)
+# PyLongObject layout for this build (offsets + tag constants), baked into the int-unbox fast path. int_type_addr is
+# PyLong_Type's address, the type-guard immediate (id(int) would match, but keep the whole thing correct-by-build).
+_LONG = _rt.get_long_layout()
+_PY_INT_ADDR = _LONG['int_type_addr']
+
+# PyFloatObject layout for the float-arithmetic fast path (ob_fval offset + PyFloat_Type's guard address).
+_FLOAT = _rt.get_float_layout()
+_PY_FLOAT_ADDR = _FLOAT['float_type_addr']
 
 
 class _Lowering:
@@ -312,6 +318,8 @@ class _Lowering:
 
     def _instr(self, instr: DecodedInstr) -> Env:
         oi = instr.opinfo
+        if instr.offset in self._specialize:
+            return self._lower_specialized(instr, self._specialize[instr.offset])
         if any(isinstance(i, DoCall) for i in oi.recipe):
             return self._lower_call(instr)
         if any(isinstance(i, DoCallKw) for i in oi.recipe):
@@ -333,10 +341,14 @@ class _Lowering:
             return self._lower_unpack(instr)
         if any(isinstance(i, SetFunctionAttribute) for i in oi.recipe):
             return self._lower_set_function_attribute(instr)
-        if instr.offset in self._specialize:
-            return self._lower_specialized_binop(instr, self._specialize[instr.offset])
 
         return self._lower_generic(instr)
+
+    def _lower_specialized(self, instr: DecodedInstr, spec: str) -> Env:
+        # Dispatch a specialized site on its fast-path family: 'cmp:*' -> int comparison, else -> numeric BINARY_OP.
+        if spec.startswith('cmp:'):
+            return self._lower_specialized_compare(instr, spec.split(':', 1)[1])
+        return self._lower_specialized_binop(instr, spec)
 
     def _lower_generic(self, instr: DecodedInstr) -> Env:
         # The generic fixed-slot instruction body: load size-1 inputs from localsplus, run the recipe intrinsics, store
@@ -373,12 +385,21 @@ class _Lowering:
             self._sync_sp(instr.stack_depth - n_in + oi.pushes(instr.oparg))
         return env
 
-    def _lower_specialized_binop(self, instr: DecodedInstr, sym: str) -> Env:
-        # A feedback-driven int fast path for BINARY_OP (left, right -- res). Guard: both operands are exactly int
-        # (Py_TYPE == PyLong_Type); on the guard the direct _PyLong_<op> runs, skipping the generic binary-op table
-        # dispatch and slot lookup. On a guard miss it falls through to the *generic* BINARY_OP lowering - the inline
-        # deopt: same localsplus, same function, no frame reconstruction (the whole reason the eager baseline is the
-        # deopt target). _PyLong_<op> on two ints can only raise MemoryError, so it is a may_error leaf like any other.
+    def _compact_value(self, obj_o: Value, tag: Value) -> Value:
+        # The signed machine value of a compact PyLong: (1 - (lv_tag & SIGN_MASK)) * ob_digit[0]. The digit is a 30-bit
+        # uint32 loaded zero-extended (loaduw) - never over-read; ob_digit[0] is always allocated (garbage but * sign 0
+        # for a zero, whose tag makes sign 0). No shift/mask on the product: a compact digit is < 2**30.
+        digit = self._b.load_u32(self._b.add(obj_o, _LONG['digit_offset']))
+        sign = self._b.sub(1, self._b.and_(tag, _LONG['sign_mask']))  # 1 - (tag & 3) -> {1, 0, -1}
+        return self._b.mul(sign, digit)
+
+    def _lower_specialized_binop(self, instr: DecodedInstr, spec: str) -> Env:
+        # A feedback-driven numeric fast path for BINARY_OP (left, right -- res). `spec` is '<kind>:<op>' (int/float,
+        # add/sub/mul). Both variants: guard the operand types, unbox both into machine registers, do a single machine
+        # op, rebox. Any guard miss falls through to the *generic* BINARY_OP lowering - the inline deopt (same locals,
+        # same function, no frame reconstruction). Both variants share the type guard, the reboxed-result handling
+        # (steal, DECREF_INPUTS, store, sync), and the error edge; they differ only in the unbox + rebox.
+        kind, op = spec.split(':')
         base = self._nlp + instr.stack_depth - 2  # left at base, right at base+1
         left = self._b.load(self._slot_addr(base), ty=Ty.L)
         right = self._b.load(self._slot_addr(base + 1), ty=Ty.L)
@@ -389,27 +410,32 @@ class _Lowering:
         type_shim = self._h['paal_type']
         tl = check.not_none(self._b.call(self._fnptr(type_shim), [(Ty.L, left_o)], ty=Ty.L))
         tr = check.not_none(self._b.call(self._fnptr(type_shim), [(Ty.L, right_o)], ty=Ty.L))
-        l_is_int = self._b.cmp('ceql', tl, _PY_INT_ADDR, ty=Ty.W)
-        r_is_int = self._b.cmp('ceql', tr, _PY_INT_ADDR, ty=Ty.W)
+        type_addr = _PY_INT_ADDR if kind == 'int' else _PY_FLOAT_ADDR
 
-        fast = self._new_cont()
         generic = self._new_cont()
         after = self._new_cont()
-        # guard: left is int? -> check right; else deopt. (two jnz rather than an `and`, so a mismatched left short-
-        # circuits straight to the generic path.)
+        # guard: both exactly the specialized type. Two jnz (not an `and`) so a mismatched left short-circuits to deopt.
         r_check = self._new_cont()
-        self._b.jnz(l_is_int, r_check, generic)
+        body = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', tl, type_addr, ty=Ty.W), r_check, generic)
         self._b.block(r_check)
-        self._b.jnz(r_is_int, fast, generic)
+        self._b.jnz(self._b.cmp('ceql', tr, type_addr, ty=Ty.W), body, generic)
 
-        self._b.block(fast)
-        self._sync_sp(instr.stack_depth)  # inputs GC-visible across _PyLong_<op> (MemoryError-only, but still a leaf)
+        self._b.block(body)
+        if kind == 'int':
+            res_o = self._int_fast(left_o, right_o, op, generic)  # emits its own compact guard, deopting to `generic`
+        else:
+            res_o = self._float_fast(left_o, right_o, op)
+
+        self._sync_sp(instr.stack_depth)  # inputs GC-visible across the rebox leaf (MemoryError-only, but a leaf)
         self._set_instr_ptr(instr)
-        res_o = check.not_none(self._b.call(self._fnptr(self._h[sym]), [(Ty.L, left_o), (Ty.L, right_o)], ty=Ty.L))
+        rebox = 'PyLong_FromSsize_t' if kind == 'int' else 'PyFloat_FromDouble'
+        arg_ty = Ty.L if kind == 'int' else Ty.D
+        boxed = check.not_none(self._b.call(self._fnptr(self._h[rebox]), [(arg_ty, res_o)], ty=Ty.L))
         fast_ok = self._new_cont()
-        self._b.jnz(res_o, fast_ok, self._error_dest(instr, instr.stack_depth))  # NULL -> handler/exit; inputs live
+        self._b.jnz(boxed, fast_ok, self._error_dest(instr, instr.stack_depth))  # NULL -> handler/exit; inputs live
         self._b.block(fast_ok)
-        res = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, res_o)], ty=Ty.L))
+        res = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, boxed)], ty=Ty.L))
         self._close_slot(base, 'paal_sr_close')      # DECREF_INPUTS: left, right owned, no longer needed
         self._close_slot(base + 1, 'paal_sr_close')
         self._b.store(res, self._slot_addr(base), ty=Ty.L)
@@ -418,6 +444,75 @@ class _Lowering:
 
         self._b.block(generic)
         self._lower_generic(instr)  # the deopt: generic BINARY_OP, storing res at base and syncing to depth-1
+        self._b.jmp(after)
+
+        self._b.block(after)
+        return {}
+
+    def _int_fast(self, left_o: Value, right_o: Value, op: str, generic: str) -> Value:
+        # Compact-int fast path: both compact ((tag_l | tag_r) < limit) -> unbox -> machine add/sub/mul on Py_ssize_t.
+        # A compact pair cannot overflow these ops (values < 2**30), so no overflow deopt. Emits its own compact guard
+        # (a non-compact pair jumps to `generic`) and continues in the unbox block with the machine-op result.
+        tag_l = self._b.load(self._b.add(left_o, _LONG['tag_offset']), ty=Ty.L)
+        tag_r = self._b.load(self._b.add(right_o, _LONG['tag_offset']), ty=Ty.L)
+        both_compact = self._b.cmp('cultl', self._b.or_(tag_l, tag_r), _LONG['both_compact_limit'], ty=Ty.W)
+        unbox = self._new_cont()
+        self._b.jnz(both_compact, unbox, generic)
+        self._b.block(unbox)
+        val_l = self._compact_value(left_o, tag_l)
+        val_r = self._compact_value(right_o, tag_r)
+        return {'add': self._b.add, 'sub': self._b.sub, 'mul': self._b.mul}[op](val_l, val_r, ty=Ty.L)
+
+    def _float_fast(self, left_o: Value, right_o: Value, op: str) -> Value:
+        # Float fast path: no compact concept - load both ob_fval doubles and do a single machine fadd/fsub/fmul.
+        val_l = self._b.load(self._b.add(left_o, _FLOAT['fval_offset']), ty=Ty.D)
+        val_r = self._b.load(self._b.add(right_o, _FLOAT['fval_offset']), ty=Ty.D)
+        return {'add': self._b.add, 'sub': self._b.sub, 'mul': self._b.mul}[op](val_l, val_r, ty=Ty.D)
+
+    def _lower_specialized_compare(self, instr: DecodedInstr, mnem: str) -> Env:
+        # A feedback-driven compact-int fast path for COMPARE_OP (left, right -- bool). Guard both int + both compact,
+        # unbox, and do a single signed machine compare (`mnem`, e.g. csltl for `<`); the 0/1 flag materializes Py_True/
+        # Py_False. An int comparison's result is a bool whether or not oparg&16 (the coerce bit), so this matches the
+        # generic op. Nothing here runs Python or allocates (Py_True/False are immortal), so no safepoint / error edge.
+        # A guard miss deopts to the generic _lower_compare (same localsplus, same function).
+        marker = next(i for i in instr.opinfo.recipe if isinstance(i, CompareOp))
+        base = self._nlp + instr.stack_depth - 2  # left at base, right at base+1
+        left = self._b.load(self._slot_addr(base), ty=Ty.L)
+        right = self._b.load(self._slot_addr(base + 1), ty=Ty.L)
+        borrow = self._h['paal_sr_as_object_borrow']
+        left_o = check.not_none(self._b.call(self._fnptr(borrow), [(Ty.L, left)], ty=Ty.L))
+        right_o = check.not_none(self._b.call(self._fnptr(borrow), [(Ty.L, right)], ty=Ty.L))
+
+        type_shim = self._h['paal_type']
+        tl = check.not_none(self._b.call(self._fnptr(type_shim), [(Ty.L, left_o)], ty=Ty.L))
+        tr = check.not_none(self._b.call(self._fnptr(type_shim), [(Ty.L, right_o)], ty=Ty.L))
+
+        generic = self._new_cont()
+        after = self._new_cont()
+        r_check = self._new_cont()
+        compact_check = self._new_cont()
+        unbox = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', tl, _PY_INT_ADDR, ty=Ty.W), r_check, generic)
+        self._b.block(r_check)
+        self._b.jnz(self._b.cmp('ceql', tr, _PY_INT_ADDR, ty=Ty.W), compact_check, generic)
+
+        self._b.block(compact_check)
+        tag_l = self._b.load(self._b.add(left_o, _LONG['tag_offset']), ty=Ty.L)
+        tag_r = self._b.load(self._b.add(right_o, _LONG['tag_offset']), ty=Ty.L)
+        both_compact = self._b.cmp('cultl', self._b.or_(tag_l, tag_r), _LONG['both_compact_limit'], ty=Ty.W)
+        self._b.jnz(both_compact, unbox, generic)
+
+        self._b.block(unbox)
+        flag = self._b.cmp(mnem, self._compact_value(left_o, tag_l), self._compact_value(right_o, tag_r), ty=Ty.W)
+        self._close_slot(base, 'paal_sr_close')      # DECREF_INPUTS: both ints owned, no longer needed
+        self._close_slot(base + 1, 'paal_sr_close')
+        res = self._materialize_bool(flag, invert_bit=0)
+        self._b.store(res, self._slot_addr(base), ty=Ty.L)
+        self._sync_sp(instr.stack_depth - 1)
+        self._b.jmp(after)
+
+        self._b.block(generic)
+        self._lower_compare(instr, marker)  # the deopt: generic COMPARE_OP, storing res at base and syncing to depth-1
         self._b.jmp(after)
 
         self._b.block(after)
@@ -665,6 +760,9 @@ class _Lowering:
         borrow = self._h['paal_sr_as_object_borrow']
         left_o = check.not_none(self._b.call(self._fnptr(borrow), [(Ty.L, left)], ty=Ty.L))
         right_o = check.not_none(self._b.call(self._fnptr(borrow), [(Ty.L, right)], ty=Ty.L))
+
+        if self._feedback is not None and instr.offset in self._feedback.sites:
+            self._emit_feedback(instr, base)  # record operand types for int comparison specialization
 
         self._sync_sp(instr.stack_depth)  # inputs GC-visible across the (arbitrary-Python) comparison
         self._set_instr_ptr(instr)

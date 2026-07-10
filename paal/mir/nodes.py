@@ -16,10 +16,12 @@ import typing as ta
 
 
 class Ty(enum.Enum):
-    """The QBE base types v1 uses: a 64-bit long (pointers, _PyStackRef) and a 32-bit word (oparg, bools)."""
+    """The QBE base types v1 uses: a 64-bit long (pointers, _PyStackRef), a 32-bit word (oparg, bools), and a 64-bit
+    double (float-arithmetic fast path: the unboxed ob_fval, passed to/from PyFloat_FromDouble in an FP register)."""
 
     W = 'w'
     L = 'l'
+    D = 'd'
 
 
 ##
@@ -83,6 +85,14 @@ class Mul(Bin):
     op = 'mul'
 
 
+class And(Bin):
+    op = 'and'
+
+
+class Or(Bin):
+    op = 'or'
+
+
 @dc.dataclass(frozen=True)
 class Cmp(Inst):
     """A QBE comparison: ``dst = op lhs, rhs`` producing a 0/1 in ``ty`` (w or l). ``op`` carries the full type-suffixed
@@ -98,11 +108,13 @@ class Cmp(Inst):
 
 @dc.dataclass(frozen=True)
 class Load(Inst):
-    """Load a ``ty``-sized value from ``addr`` (rendered ``loadl``/``loadw``)."""
+    """Load from ``addr`` into a ``ty``-sized dst. ``op`` overrides the QBE load mnemonic (default ``load{ty}``); e.g.
+    ``loaduw`` loads a 32-bit value zero-extended into an ``l`` dst - to unbox a PyLong digit without over-reading."""
 
     dst: Temp
     ty: Ty
     addr: Value
+    op: str | None = None
 
 
 @dc.dataclass(frozen=True)

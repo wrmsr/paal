@@ -41,6 +41,7 @@ _WORD = 8        # bytes per operand slot
 # would each need their own operand-locating logic. Grows as the optimizer learns to use more feedback.
 INSTRUMENTED_OPS: frozenset[str] = frozenset({
     'BINARY_OP',
+    'COMPARE_OP',
     'UNARY_NEGATIVE',
     'UNARY_INVERT',
     'UNARY_NOT',

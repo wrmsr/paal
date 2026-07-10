@@ -44,28 +44,49 @@ class Codegen:
     specialized: dict[int, str] | None = None  # {BINARY_OP offset -> fast-path symbol} emitted, iff specialize was used
 
 
-# NB_ operator codes (BINARY_OP's oparg) we have a direct int fast path for -> the exported _PyLong_* symbol. Kept small
-# and arithmetic-only (true-divide returns float, so it is deliberately absent). NB_ADD=0, NB_MULTIPLY=5, NB_SUBTRACT=10
-_INT_BINOP_SYMS: dict[int, str] = {
-    0: '_PyLong_Add',
-    5: '_PyLong_Multiply',
-    10: '_PyLong_Subtract',
+# NB_ operator codes (BINARY_OP's oparg) with an inline compact-int fast path -> the machine-op mnemonic used on the
+# unboxed values. Arithmetic-only, and only ops that cannot overflow when both operands are compact (< 2**30 in
+# magnitude, so add/sub < 2**31 and mul < 2**60, within a 63-bit Py_ssize_t). NB_ADD=0, NB_MULTIPLY=5, NB_SUBTRACT=10.
+_INT_BINOP_OPS: dict[int, str] = {
+    0: 'add',
+    5: 'mul',
+    10: 'sub',
 }
 
 
+# float shares the arithmetic op set; the fast path unboxes ob_fval (no compact concept) and reboxes PyFloat_FromDouble.
+_FLOAT_BINOP_OPS: dict[int, str] = {0: 'add', 5: 'mul', 10: 'sub'}
+
+# COMPARE_OP's rich-compare code (oparg >> 5) -> the signed 64-bit machine-compare mnemonic on the unboxed values.
+# Py_LT=0, Py_LE=1, Py_EQ=2, Py_NE=3, Py_GT=4, Py_GE=5.
+_INT_CMP_OPS: dict[int, str] = {0: 'csltl', 1: 'cslel', 2: 'ceql', 3: 'cnel', 4: 'csgtl', 5: 'csgel'}
+
+
 def _plan_specialization(decoded: DecodedCode, fb: FeedbackBuffer) -> dict[int, str]:
-    # From recorded feedback, pick the BINARY_OP sites that stayed monomorphic (int, int) with a fast-path operator.
+    # From recorded feedback, pick the BINARY_OP / COMPARE_OP sites that stayed monomorphic-int (or -float, for
+    # arithmetic) with a fast-path operator. The plan value is '<kind>:<op>' - 'int:add', 'float:mul', 'cmp:csltl' -
+    # naming the fast-path family and the machine op; the lowering dispatches on the family prefix.
     readout = fb.readout()
     out: dict[int, str] = {}
     for instr in decoded.instrs:
-        if instr.opinfo.name != 'BINARY_OP':
-            continue
         site = readout.get(instr.offset)
-        if site is None or not site.is_monomorphic or not all(o.type is int for o in site.operands):
+        if site is None or not site.is_monomorphic:
             continue
-        sym = _INT_BINOP_SYMS.get(instr.oparg)
-        if sym is not None:
-            out[instr.offset] = sym
+        types_ = {o.type for o in site.operands}
+        name = instr.opinfo.name
+        if name == 'BINARY_OP' and types_ == {int}:
+            op = _INT_BINOP_OPS.get(instr.oparg)
+            entry = f'int:{op}' if op else None
+        elif name == 'BINARY_OP' and types_ == {float}:
+            op = _FLOAT_BINOP_OPS.get(instr.oparg)
+            entry = f'float:{op}' if op else None
+        elif name == 'COMPARE_OP' and types_ == {int}:
+            mnem = _INT_CMP_OPS.get(instr.oparg >> 5)
+            entry = f'cmp:{mnem}' if mnem else None
+        else:
+            entry = None
+        if entry is not None:
+            out[instr.offset] = entry
     return out
 
 

@@ -5,6 +5,7 @@ imperatively (``b.load(addr)``, ``b.call(fn, [...])``) while still producing the
 import typing as ta
 
 from .nodes import Add
+from .nodes import And
 from .nodes import Arg
 from .nodes import Block
 from .nodes import Call
@@ -17,6 +18,7 @@ from .nodes import Jmp
 from .nodes import Jnz
 from .nodes import Load
 from .nodes import Mul
+from .nodes import Or
 from .nodes import Param
 from .nodes import Ret
 from .nodes import Store
@@ -86,6 +88,16 @@ class FunctionBuilder:
         self._emit(Mul(d, ty, as_value(lhs), as_value(rhs)))
         return d
 
+    def and_(self, lhs: Value | int, rhs: Value | int, *, ty: Ty = Ty.L) -> Temp:
+        d = self.tmp()
+        self._emit(And(d, ty, as_value(lhs), as_value(rhs)))
+        return d
+
+    def or_(self, lhs: Value | int, rhs: Value | int, *, ty: Ty = Ty.L) -> Temp:
+        d = self.tmp()
+        self._emit(Or(d, ty, as_value(lhs), as_value(rhs)))
+        return d
+
     def cmp(self, op: str, lhs: Value | int, rhs: Value | int, *, ty: Ty = Ty.L) -> Temp:
         # op is a full QBE compare mnemonic (operand width baked in): 'cnew'/'ceqw'/'ceql'/'csltw'/... ; ty is the 0/1
         # result width. e.g. cmp('csltw', x, 0) -> 1 if word x < 0; cmp('ceql', a, b) -> 1 if the pointers are equal.
@@ -93,10 +105,15 @@ class FunctionBuilder:
         self._emit(Cmp(d, ty, op, as_value(lhs), as_value(rhs)))
         return d
 
-    def load(self, addr: Value | int, *, ty: Ty = Ty.L) -> Temp:
+    def load(self, addr: Value | int, *, ty: Ty = Ty.L, op: str | None = None) -> Temp:
         d = self.tmp()
-        self._emit(Load(d, ty, as_value(addr)))
+        self._emit(Load(d, ty, as_value(addr), op))
         return d
+
+    def load_u32(self, addr: Value | int) -> Temp:
+        # a 32-bit unsigned load zero-extended into a 64-bit temp (QBE loaduw): unbox a PyLong digit without the
+        # 4-byte over-read a full `loadl` would do at a single-digit int's tail.
+        return self.load(addr, ty=Ty.L, op='loaduw')
 
     def store(self, val: Value | int, addr: Value | int, *, ty: Ty = Ty.L) -> None:
         self._emit(Store(ty, as_value(val), as_value(addr)))

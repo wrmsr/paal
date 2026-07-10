@@ -38,7 +38,8 @@ def render_inst(inst: Inst) -> str:
     if isinstance(inst, (Bin, Cmp)):
         return f'%{inst.dst.name} ={inst.ty.value} {inst.op} {render_value(inst.lhs)}, {render_value(inst.rhs)}'
     if isinstance(inst, Load):
-        return f'%{inst.dst.name} ={inst.ty.value} load{inst.ty.value} {render_value(inst.addr)}'
+        op = inst.op if inst.op is not None else f'load{inst.ty.value}'
+        return f'%{inst.dst.name} ={inst.ty.value} {op} {render_value(inst.addr)}'
     if isinstance(inst, Store):
         return f'store{inst.ty.value} {render_value(inst.val)}, {render_value(inst.addr)}'
     if isinstance(inst, Call):
