@@ -21,3 +21,8 @@ from .codeinfo import (  # noqa
 from .compiler import (  # noqa
     CompileFailure,
 )
+
+from .marks import (  # noqa
+    CompileMarks,
+    compile_under_instrumentation,
+)

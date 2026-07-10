@@ -14,6 +14,7 @@ import dis
 import sys
 import types
 
+from ..marks import marks_of
 from ..opinfo import OP_INFO_BY_NAME
 from ..opinfo import OpInfo
 from ..opinfo import eval_size
@@ -181,8 +182,9 @@ def _control_successors(last: DecodedInstr, fallthrough: str | None) -> tuple[st
 
 def decode(code: types.CodeType, *, refuse_instrumented: bool = True) -> DecodedCode:
     # refuse_instrumented=False lets the codegen run under a debugger's trace function (for stepping through the
-    # compiler); the production path keeps it True and fails closed.
-    if refuse_instrumented and _is_instrumented(code):
+    # compiler); the production path keeps it True and fails closed - unless the code itself is marked to compile under
+    # instrumentation (a @compile_under_instrumentation on the function, carried in its co_consts).
+    if refuse_instrumented and _is_instrumented(code) and not marks_of(code).compile_under_instrumentation:
         raise UnsupportedError('instrumented', 'tracing/profiling/monitoring is active; refusing (fail closed)')
     # Exception table (zero-cost, table-driven since 3.11): a protected bytecode range has an invisible edge to its
     # handler. We turn each entry into a per-instruction HandlerInfo (the lowerer routes that instruction's error exit
