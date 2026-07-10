@@ -1,0 +1,484 @@
+"""
+The recipe auto-recognizer: derive an opcode's recipe (a tuple of Intrinsics) from its pyops uop body, instead of
+hand-authoring it in recipes.py. This is a token-pattern transpiler over the uop's statement AST - NOT a C compiler. It
+recognizes a fixed, growing set of stereotyped `bytecodes.c` idioms and emits the matching intrinsics; it returns
+`Unrecognized` for anything outside that set, so the caller falls back to a hand-authored override. Fail-closed is the
+whole point: the recognizer never guesses, preserving the tier's "refuse, never miscompile" invariant.
+
+pyops parses each uop body into a statement AST (`BlockStmt` of `SimpleStmt`/`IfStmt`/... - see pyops/parsing.py), but
+expressions inside a statement are flat `list[Token]`. So the recognizer walks statements and pattern-matches the token
+runs, leaning on pyops' pre-computed facts: `Properties` (error modes, oparg, escaping calls) and the stack effect.
+
+v1 handles the straight-line idioms (the shape of LOAD_FAST/BINARY_OP/GET_ITER/STORE_FAST/...): stackref
+borrow/dup/new/steal/close, load/store-local, the frame-const macro, NULL push, and leaf/leaf-table calls with a
+NULL-result error. It defers (returns Unrecognized) on: oparg-conditional bodies (v2), the int-error + bool
+materialization shim family (v3), variable-arity stack windows and runtime control flow (permanently bespoke).
+"""
+import dataclasses as dc
+
+from pyops.analyzer import Uop
+from pyops.lexer import Token
+from pyops.parsing import BlockStmt
+from pyops.parsing import IfStmt
+from pyops.parsing import MacroIfStmt
+from pyops.parsing import SimpleStmt
+from pyops.parsing import Stmt
+
+from .intrinsics import AsObjectBorrow
+from .intrinsics import AsObjectSteal
+from .intrinsics import Borrow
+from .intrinsics import Close
+from .intrinsics import Dup
+from .intrinsics import Frame
+from .intrinsics import Intrinsic
+from .intrinsics import LeafCall
+from .intrinsics import LeafCallTable
+from .intrinsics import LoadLocal
+from .intrinsics import New
+from .intrinsics import Null
+from .intrinsics import Oparg
+from .intrinsics import OpargExpr
+from .intrinsics import OpargHi
+from .intrinsics import OpargLo
+from .intrinsics import Operand
+from .intrinsics import Ref
+from .intrinsics import Steal
+from .intrinsics import StoreLocal
+from .intrinsics import Tstate
+from .intrinsics import XClose
+
+
+##
+
+
+@dc.dataclass(frozen=True)
+class Unrecognized:
+    """Why the recognizer declined to derive a recipe (the caller falls back to a hand-authored override)."""
+
+    reason: str
+    detail: str = ''
+
+
+# C-API / macro leaf calls the DSL body invokes -> the _rt shim symbol our generated code calls by address. A leaf we
+# have not wrapped is not recognizable (fail closed); adding an op means adding its shim here (the recipe comes free).
+_LEAF_SHIMS: dict[str, str] = {
+    'PyObject_GetIter': 'paal_get_iter',
+    'PyNumber_Negative': 'paal_negative',
+    'PyNumber_Invert': 'paal_invert',
+    'PyObject_Format': 'paal_format',
+}
+
+# uop parts that carry no operand-stack semantics we model; skipped when picking an instruction's single semantic uop.
+_NOISE_UOP_PREFIXES = ('_SPECIALIZE_', '_GUARD_')
+_NOISE_UOP_NAMES = frozenset({'_CHECK_PERIODIC', '_CHECK_PERIODIC_IF_NOT_YIELD_FROM', '_MAYBE_EXPAND_METHOD'})
+
+# statement-leading identifiers that are pure noise (no operand-stack effect).
+_NOISE_CALLS = frozenset({'assert', 'DEAD', 'INPUTS_DEAD', 'DECREF_INPUTS', 'STAT_INC'})
+
+# error-exit calls that appear as the body of an `if (X == NULL) { ... }` (equivalent to ERROR_IF(X == NULL)).
+_ERROR_EXITS = frozenset({'ERROR_NO_POP', 'ERROR_IF'})
+
+# _PyStackRef_* wrappers that map to a single-input intrinsic producing a value.
+_STACKREF_VALUE_OPS: dict[str, type[Intrinsic]] = {
+    'PyStackRef_DUP': Dup,
+    'PyStackRef_Borrow': Borrow,
+    'PyStackRef_AsPyObjectBorrow': AsObjectBorrow,
+    'PyStackRef_AsPyObjectSteal': AsObjectSteal,
+    'PyStackRef_MakeHeapSafe': AsObjectSteal,   # owning hand-off, same as steal for our purposes
+    'PyStackRef_FromPyObjectNew': New,
+    'PyStackRef_FromPyObjectSteal': Steal,
+}
+
+
+@dc.dataclass
+class _Env:
+    stack_inputs: frozenset[str]                                   # names that are operand-stack inputs (Refs)
+    values: set[str] = dc.field(default_factory=set)              # names produced by intrinsics (temps) or inputs
+    opargs: dict[str, OpargExpr] = dc.field(default_factory=dict)  # names bound to an oparg expression
+
+
+class _FailError(Exception):
+    def __init__(self, reason: str, detail: str = '') -> None:
+        super().__init__(reason)
+        self.unrecognized = Unrecognized(reason, detail)
+
+
+def semantic_uop(instr: object) -> Uop | None:
+    """Pick an instruction's single semantic uop, skipping specialization/guard/periodic noise. None if not unique."""
+
+    uops = [
+        p for p in instr.parts  # type: ignore[attr-defined]
+        if isinstance(p, Uop)
+        and not p.name.startswith(_NOISE_UOP_PREFIXES)
+        and p.name not in _NOISE_UOP_NAMES
+    ]
+    return uops[0] if len(uops) == 1 else None
+
+
+##
+# token helpers: expressions are flat token lists, so the recognizer does its own tiny matching over them.
+
+
+def _texts(tokens: list[Token]) -> list[str]:
+    return [t.text for t in tokens]
+
+
+def _split_top_commas(tokens: list[Token]) -> list[list[Token]]:
+    """Split a token run on top-level commas (depth 0 w.r.t. ()/[])."""
+
+    out: list[list[Token]] = [[]]
+    depth = 0
+    for t in tokens:
+        if t.text in ('(', '['):
+            depth += 1
+        elif t.text in (')', ']'):
+            depth -= 1
+        if t.text == ',' and depth == 0:
+            out.append([])
+        else:
+            out[-1].append(t)
+    return out if out != [[]] else []
+
+
+def _match_call(tokens: list[Token]) -> tuple[str, list[list[Token]]] | None:
+    """`name ( arg , arg , ... )` -> (name, [arg-token-runs]); None if the run isn't exactly a single call."""
+
+    if len(tokens) < 3 or tokens[0].kind != 'IDENTIFIER' or tokens[1].text != '(' or tokens[-1].text != ')':
+        return None
+    # ensure the opening paren matches the closing one (i.e. the whole run is one call, not `a(...) + b(...)`)
+    depth = 0
+    for i, t in enumerate(tokens):
+        if t.text == '(':
+            depth += 1
+        elif t.text == ')':
+            depth -= 1
+            if depth == 0 and i != len(tokens) - 1:
+                return None
+    inner = tokens[2:-1]
+    return tokens[0].text, ([] if not inner else _split_top_commas(inner))
+
+
+def _match_table_call(tokens: list[Token]) -> tuple[str, list[Token], list[list[Token]]] | None:
+    """`table [ index ] ( args )` -> (table, index-tokens, [arg-runs]); None otherwise."""
+
+    if len(tokens) < 4 or tokens[0].kind != 'IDENTIFIER' or tokens[1].text != '[':
+        return None
+    depth = 0
+    close = None
+    for i, t in enumerate(tokens):
+        if t.text == '[':
+            depth += 1
+        elif t.text == ']':
+            depth -= 1
+            if depth == 0:
+                close = i
+                break
+    if close is None or close + 1 >= len(tokens) or tokens[close + 1].text != '(':
+        return None
+    call = _match_call([tokens[0], *tokens[close + 1:]])
+    if call is None:
+        return None
+    return tokens[0].text, tokens[2:close], call[1]
+
+
+def _oparg_expr(tokens: list[Token], env: _Env) -> OpargExpr | None:
+    """Recognize `oparg`, `oparg >> 4`, `oparg & 15`, or a name previously bound to one of those."""
+
+    txt = _texts(tokens)
+    if txt == ['oparg']:
+        return Oparg()
+    if txt == ['oparg', '>>', '4']:
+        return OpargHi()
+    if txt == ['oparg', '&', '15']:
+        return OpargLo()
+    if len(txt) == 1 and txt[0] in env.opargs:
+        return env.opargs[txt[0]]
+    return None
+
+
+class _Recognizer:
+    def __init__(self, uop: Uop) -> None:
+        self._uop = uop
+        self._env = _Env(stack_inputs=frozenset(s.name for s in uop.stack.inputs))
+        self._env.values.update(self._env.stack_inputs)
+        self._body: list[Intrinsic] = []
+        self._by_out: dict[str, int] = {}   # value name -> index in self._body of the intrinsic producing it
+        self._n = 0                          # per-op fresh-temp counter (deterministic names for the checked-in table)
+
+    # emit
+
+    def _emit(self, intr: Intrinsic) -> None:
+        out = getattr(intr, 'out', None)
+        if out is not None:
+            self._env.values.add(out)
+            self._by_out[out] = len(self._body)
+        self._body.append(intr)
+
+    # operand resolution (a token run used as a call argument)
+
+    def _operand(self, tokens: list[Token]) -> Operand:
+        txt = _texts(tokens)
+        if txt == ['tstate']:
+            return Tstate()
+        if txt == ['frame']:
+            return Frame()
+        oe = _oparg_expr(tokens, self._env)
+        if oe is not None:
+            return oe
+        if len(txt) == 1 and txt[0] in self._env.values:
+            return Ref(name=txt[0])
+        # a nested `PyStackRef_AsPyObjectBorrow(x)` argument: hoist it to an intrinsic and use its result
+        call = _match_call(tokens)
+        if call is not None and call[0] in _STACKREF_VALUE_OPS and len(call[1]) == 1:
+            hoisted = self._fresh('t')
+            self._value_op(call[0], call[1][0], hoisted)
+            return Ref(name=hoisted)
+        raise _FailError('operand', ' '.join(txt))
+
+    def _fresh(self, prefix: str) -> str:
+        self._n += 1
+        return f'{prefix}{self._n}'
+
+    # the value that a _PyStackRef_* wrapper reads (a stack/temp name, or GETLOCAL(...) -> LoadLocal first)
+
+    def _ref_arg(self, tokens: list[Token]) -> str:
+        call = _match_call(tokens)
+        if call is not None and call[0] == 'GETLOCAL' and len(call[1]) == 1:
+            oe = _oparg_expr(call[1][0], self._env)
+            if oe is None:
+                raise _FailError('getlocal-index', ' '.join(_texts(tokens)))
+            local = self._fresh('local')
+            self._emit(LoadLocal(index=oe, out=local))
+            return local
+        txt = _texts(tokens)
+        if len(txt) == 1 and txt[0] in self._env.values:
+            return txt[0]
+        raise _FailError('ref-arg', ' '.join(txt))
+
+    def _value_op(self, op: str, arg_tokens: list[Token], out: str) -> None:
+        kind = _STACKREF_VALUE_OPS[op]
+        ref = self._ref_arg(arg_tokens)
+        if kind in (New, Steal):
+            self._emit(kind(obj=ref, out=out))
+        else:
+            self._emit(kind(ref=ref, out=out))  # type: ignore[call-arg]
+
+    # right-hand side of an assignment `name = <rhs> ;`
+
+    def _assign(self, name: str, rhs: list[Token]) -> None:
+        txt = _texts(rhs)
+
+        if txt == ['PyStackRef_NULL']:
+            self._emit(Null(out=name))
+            return
+
+        # an oparg binding: `oparg1 = oparg >> 4`
+        oe = _oparg_expr(rhs, self._env)
+        if oe is not None:
+            self._env.opargs[name] = oe
+            return
+
+        call = _match_call(rhs)
+        if call is not None:
+            fn, args = call
+            if fn in _STACKREF_VALUE_OPS and len(args) == 1:
+                self._value_op(fn, args[0], name)
+                return
+            if fn == 'GETLOCAL' and len(args) == 1:
+                oe2 = _oparg_expr(args[0], self._env)
+                if oe2 is None:
+                    raise _FailError('getlocal-index', ' '.join(txt))
+                self._emit(LoadLocal(index=oe2, out=name))
+                return
+            if fn == 'GETITEM' and len(args) == 2 and _texts(args[0]) == ['FRAME_CO_CONSTS']:
+                oe3 = _oparg_expr(args[1], self._env)
+                if oe3 is None:
+                    raise _FailError('getitem-index', ' '.join(txt))
+                self._emit(LeafCall(sym='paal_frame_const', args=(Frame(), oe3), out=name))
+                return
+            if fn in _LEAF_SHIMS:
+                self._emit(LeafCall(sym=_LEAF_SHIMS[fn], args=tuple(self._operand(a) for a in args), out=name))
+                return
+            raise _FailError('unknown-call', fn)
+
+        table = _match_table_call(rhs)
+        if table is not None:
+            tbl, index, args = table
+            oe4 = _oparg_expr(index, self._env)
+            if tbl != '_PyEval_BinaryOps' or oe4 is None:
+                raise _FailError('unknown-table', tbl)
+            self._emit(LeafCallTable(
+                table=tbl, index=oe4, args=tuple(self._operand(a) for a in args), out=name,
+            ))
+            return
+
+        raise _FailError('unknown-rhs', ' '.join(txt))
+
+    # a single SimpleStmt (a flat token run ending in ';')
+
+    def _stmt(self, tokens: list[Token]) -> None:
+        toks = [t for t in tokens if t.kind != 'COMMENT']
+        while toks and toks[-1].text == ';':
+            toks = toks[:-1]
+        if not toks:
+            return
+
+        # noise: assert(...), DEAD(...), STAT_INC(...), DECREF_INPUTS() [handled at the end], etc.
+        if toks[0].kind == 'IDENTIFIER' and toks[0].text in _NOISE_CALLS and (len(toks) < 2 or toks[1].text == '('):
+            if toks[0].text in ('DECREF_INPUTS', 'INPUTS_DEAD'):
+                self._decref_inputs()
+            return
+
+        # ERROR_IF(cond): attach may_error to the leaf that produced the tested value, else fail closed
+        if toks[0].text == 'ERROR_IF' and len(toks) >= 3 and toks[1].text == '(':
+            self._error_if(toks[2:-1])
+            return
+
+        # a close: PyStackRef_CLOSE(x) / PyStackRef_XCLOSE(x)
+        call = _match_call(toks)
+        if call is not None and call[0] in ('PyStackRef_CLOSE', 'PyStackRef_XCLOSE') and len(call[1]) == 1:
+            ref = self._ref_arg(call[1][0])
+            self._emit((Close if call[0] == 'PyStackRef_CLOSE' else XClose)(ref=ref))
+            return
+
+        # store-into-local: GETLOCAL(oparg) = value
+        if call is None and toks[0].text == 'GETLOCAL':
+            eq = _top_eq(toks)
+            if eq is not None:
+                lhs, rhs = toks[:eq], toks[eq + 1:]
+                lcall = _match_call(lhs)
+                if lcall is not None and lcall[0] == 'GETLOCAL' and len(lcall[1]) == 1:
+                    oe = _oparg_expr(lcall[1][0], self._env)
+                    ref = self._ref_arg(rhs)
+                    if oe is not None:
+                        self._emit(StoreLocal(index=oe, ref=ref))
+                        return
+            raise _FailError('store-local', ' '.join(_texts(toks)))
+
+        # an assignment `[type...] name = rhs`
+        eq = _top_eq(toks)
+        if eq is not None:
+            name_tok = toks[eq - 1]
+            if name_tok.kind != 'IDENTIFIER':
+                raise _FailError('assign-lhs', ' '.join(_texts(toks)))
+            self._assign(name_tok.text, toks[eq + 1:])
+            return
+
+        raise _FailError('statement', ' '.join(_texts(toks)))
+
+    def _error_if(self, cond: list[Token]) -> None:
+        txt = _texts(cond)
+        # only the `<name> == NULL` shape is expressible via our may_error (a NULL-returning leaf); int/true errors
+        # (err < 0, err, true) need a synthesized shim -> not v1.
+        if len(txt) == 3 and txt[1] == '==' and txt[2] == 'NULL' and txt[0] in self._by_out:
+            idx = self._by_out[txt[0]]
+            leaf = self._body[idx]
+            if isinstance(leaf, (LeafCall, LeafCallTable)):
+                self._body[idx] = dc.replace(leaf, may_error=True)
+                return
+        raise _FailError('error-shape', ' '.join(txt))
+
+    def _decref_inputs(self) -> None:
+        # DECREF_INPUTS(): close every input the op consumes (not peeked), in stack order.
+        for s in self._uop.stack.inputs:
+            if not s.peek and s.used:
+                self._emit(Close(ref=s.name))
+
+    def _if_stmt(self, st: IfStmt) -> None:
+        # The only if we recognize is the error idiom `if (X == NULL) { ERROR_NO_POP()/ERROR_IF(true); }`, equivalent
+        # to ERROR_IF(X == NULL): mark the leaf producing X as may_error. Anything else (oparg-conditional pushes,
+        # real branches) is deferred to a later version.
+        if st.else_body is not None:
+            raise _FailError('if-else', ' '.join(_texts(st.condition)))
+        inner = _strip_outer_parens(list(st.condition))
+        itxt = _texts(inner)
+        body = st.body.body if isinstance(st.body, BlockStmt) else [st.body]
+        if not (len(itxt) == 3 and itxt[1] == '==' and itxt[2] == 'NULL' and _is_error_exit(body)):
+            raise _FailError('if-shape', ' '.join(itxt))
+        self._mark_may_error(itxt[0])
+
+    def _mark_may_error(self, value: str) -> None:
+        idx = self._by_out.get(value)
+        if idx is None or not isinstance(self._body[idx], (LeafCall, LeafCallTable)):
+            raise _FailError('error-target', value)
+        self._body[idx] = dc.replace(self._body[idx], may_error=True)  # type: ignore[type-var]
+
+    def _walk(self, stmts: list[Stmt]) -> None:
+        for st in stmts:
+            if isinstance(st, SimpleStmt):
+                self._stmt(list(st.contents))
+            elif isinstance(st, MacroIfStmt):
+                # #if/#ifdef blocks are conditional-compilation of non-semantic code (specialization writeback, stats).
+                # Drop them, but fail closed if a dropped block would touch operand-stack state we'd be skipping.
+                if _touches_stack(st, self._env):
+                    raise _FailError('macro-if-stack', ' '.join(_texts(list(st.tokens()))[:12]))
+            elif isinstance(st, IfStmt):
+                self._if_stmt(st)
+            else:
+                raise _FailError('stmt-type', type(st).__name__)
+
+    def run(self) -> tuple[Intrinsic, ...]:
+        self._walk(self._uop.body.body)
+        return tuple(self._body)
+
+
+def _top_eq(tokens: list[Token]) -> int | None:
+    """Index of the top-level single `=` (assignment), or None. Skips ==, <=, >=, !=."""
+
+    depth = 0
+    for i, t in enumerate(tokens):
+        if t.text in ('(', '['):
+            depth += 1
+        elif t.text in (')', ']'):
+            depth -= 1
+        elif t.text == '=' and depth == 0:
+            return i
+    return None
+
+
+def _strip_outer_parens(tokens: list[Token]) -> list[Token]:
+    if len(tokens) >= 2 and tokens[0].text == '(' and tokens[-1].text == ')':
+        return tokens[1:-1]
+    return tokens
+
+
+def _is_error_exit(stmts: list[Stmt]) -> bool:
+    """True if `stmts` is a single error-exit statement: ERROR_NO_POP(); or ERROR_IF(true);."""
+
+    reals = [s for s in stmts if not (isinstance(s, SimpleStmt) and all(t.kind == 'COMMENT' for t in s.contents))]
+    if len(reals) != 1 or not isinstance(reals[0], SimpleStmt):
+        return False
+    head = reals[0].contents[0]
+    return head.kind == 'IDENTIFIER' and head.text in _ERROR_EXITS
+
+
+def _touches_stack(node: Stmt, env: _Env) -> bool:
+    """Conservatively, whether a (to-be-dropped) block would assign an output/temp or close a stack input."""
+
+    return any(
+        t.kind == 'IDENTIFIER' and (t.text.startswith('PyStackRef_') or t.text == 'GETLOCAL')
+        for t in node.tokens()
+    )
+
+
+##
+
+
+def recognize(uop: Uop) -> tuple[Intrinsic, ...] | Unrecognized:
+    """Derive a recipe body from a uop, or Unrecognized. Fail-closed - see the gate below."""
+
+    # Gate: only STRUCTURAL rejections here. pyops Properties are computed over the whole body including the
+    # specialization/stats code we drop (so needs_this/escapes/... are unreliable) - the statement walk is the real
+    # filter and fails closed on anything it can't translate (SYNC_SP, DEOPT_IF, JUMPBY, unknown calls, ...).
+    if any(_size_of(s) not in ('', '1') for s in (*uop.stack.inputs, *uop.stack.outputs)):
+        return Unrecognized('array-stack')  # variable-arity windows (CALL/BUILD_*) stay bespoke
+
+    try:
+        body = _Recognizer(uop).run()
+    except _FailError as f:
+        return f.unrecognized
+    return body
+
+
+def _size_of(item: object) -> str:
+    return getattr(item, 'size', '') or ''

@@ -28,6 +28,9 @@ from .opinfo import slot_name
 from .opinfo import slot_size_expr
 from .recipes import RECIPES
 from .recipes import Recipe
+from .recognizer import Unrecognized
+from .recognizer import recognize
+from .recognizer import semantic_uop
 
 
 ##
@@ -162,9 +165,68 @@ def _build_one(analysis: object, name: str, recipe: Recipe) -> OpInfo:
     )
 
 
+# The opcodes the baseline tier compiles, in table order. An op with a hand-authored entry in recipes.py (RECIPES,
+# used here as OVERRIDES) uses it - those are the bespoke, oparg-conditional, and shim-fold shapes the recognizer
+# defers on. Every other op is derived from its pyops uop body by the recognizer.
+SUPPORTED: tuple[str, ...] = (
+    'LOAD_FAST',
+    'LOAD_FAST_BORROW',
+    'LOAD_FAST_LOAD_FAST',
+    'LOAD_FAST_BORROW_LOAD_FAST_BORROW',
+    'LOAD_CONST',
+    'LOAD_SMALL_INT',
+    'BINARY_OP',
+    'UNARY_NEGATIVE',
+    'UNARY_INVERT',
+    'UNARY_NOT',
+    'IS_OP',
+    'CONTAINS_OP',
+    'RETURN_VALUE',
+    'STORE_FAST',
+    'POP_TOP',
+    'CALL',
+    'BUILD_LIST',
+    'BUILD_TUPLE',
+    'BUILD_SET',
+    'BUILD_MAP',
+    'STORE_SUBSCR',
+    'GET_ITER',
+    'FOR_ITER',
+    'END_FOR',
+    'POP_ITER',
+    'PUSH_NULL',
+    'LOAD_GLOBAL',
+    'LOAD_ATTR',
+    'STORE_FAST_LOAD_FAST',
+    'STORE_FAST_STORE_FAST',
+    'TO_BOOL',
+    'COMPARE_OP',
+    'POP_JUMP_IF_FALSE',
+    'POP_JUMP_IF_TRUE',
+    'JUMP_FORWARD',
+    'JUMP_BACKWARD',
+    'FORMAT_WITH_SPEC',  # added with only a shim + a _LEAF_SHIMS entry - the recipe is recognizer-derived
+)
+
+
+def _recipe_for(analysis: object, name: str) -> Recipe:
+    override = RECIPES.get(name)
+    if override is not None:
+        return override
+
+    inst = analysis.instructions.get(name)  # type: ignore[attr-defined]
+    uop = semantic_uop(inst) if inst is not None else None
+    if uop is None:
+        raise RecipeError(f'{name}: no single semantic uop and no hand-authored override')
+    body = recognize(uop)
+    if isinstance(body, Unrecognized):
+        raise RecipeError(f'{name}: not recognized ({body.reason}: {body.detail!r}) and no hand-authored override')
+    return Recipe(semantic_uop=uop.name, body=body)
+
+
 def build_op_infos() -> list[OpInfo]:
     analysis = analyze_files([_csrc_path()])
-    return [_build_one(analysis, name, recipe) for name, recipe in RECIPES.items()]
+    return [_build_one(analysis, name, _recipe_for(analysis, name)) for name in SUPPORTED]
 
 
 ##

@@ -48,10 +48,10 @@ OP_INFOS = [
         recipe=(
             LoadLocal(
                 index=Oparg(),
-                out='local',
+                out='local1',
             ),
             Dup(
-                ref='local',
+                ref='local1',
                 out='value',
             ),
         ),
@@ -73,10 +73,10 @@ OP_INFOS = [
         recipe=(
             LoadLocal(
                 index=Oparg(),
-                out='local',
+                out='local1',
             ),
             Borrow(
-                ref='local',
+                ref='local1',
                 out='value',
             ),
         ),
@@ -275,24 +275,24 @@ OP_INFOS = [
         recipe=(
             AsObjectBorrow(
                 ref='value',
-                out='value_o',
+                out='t1',
             ),
             LeafCall(
                 sym='paal_negative',
                 args=(
                     Ref(
-                        name='value_o',
+                        name='t1',
                     ),
                 ),
                 out='res_o',
                 may_error=True,
             ),
+            Close(
+                ref='value',
+            ),
             Steal(
                 obj='res_o',
                 out='res',
-            ),
-            Close(
-                ref='value',
             ),
         ),
     ),
@@ -315,24 +315,24 @@ OP_INFOS = [
         recipe=(
             AsObjectBorrow(
                 ref='value',
-                out='value_o',
+                out='t1',
             ),
             LeafCall(
                 sym='paal_invert',
                 args=(
                     Ref(
-                        name='value_o',
+                        name='t1',
                     ),
                 ),
                 out='res_o',
                 may_error=True,
             ),
+            Close(
+                ref='value',
+            ),
             Steal(
                 obj='res_o',
                 out='res',
-            ),
-            Close(
-                ref='value',
             ),
         ),
     ),
@@ -518,14 +518,14 @@ OP_INFOS = [
         recipe=(
             LoadLocal(
                 index=Oparg(),
-                out='old',
+                out='tmp',
             ),
             StoreLocal(
                 index=Oparg(),
                 ref='value',
             ),
             XClose(
-                ref='old',
+                ref='tmp',
             ),
         ),
     ),
@@ -755,25 +755,24 @@ OP_INFOS = [
         recipe=(
             AsObjectBorrow(
                 ref='iterable',
-                out='iterable_o',
+                out='t1',
             ),
             LeafCall(
                 sym='paal_get_iter',
                 args=(
-                    Tstate(),
                     Ref(
-                        name='iterable_o',
+                        name='t1',
                     ),
                 ),
                 out='iter_o',
                 may_error=True,
             ),
+            Close(
+                ref='iterable',
+            ),
             Steal(
                 obj='iter_o',
                 out='iter',
-            ),
-            Close(
-                ref='iterable',
             ),
         ),
     ),
@@ -967,7 +966,7 @@ OP_INFOS = [
         recipe=(
             LoadLocal(
                 index=OpargHi(),
-                out='old',
+                out='tmp',
             ),
             StoreLocal(
                 index=OpargHi(),
@@ -975,14 +974,14 @@ OP_INFOS = [
             ),
             LoadLocal(
                 index=OpargLo(),
-                out='local2',
+                out='local1',
             ),
             Dup(
-                ref='local2',
+                ref='local1',
                 out='value2',
             ),
             XClose(
-                ref='old',
+                ref='tmp',
             ),
         ),
     ),
@@ -1004,25 +1003,25 @@ OP_INFOS = [
         recipe=(
             LoadLocal(
                 index=OpargHi(),
-                out='old1',
+                out='tmp',
             ),
             StoreLocal(
                 index=OpargHi(),
                 ref='value1',
             ),
             XClose(
-                ref='old1',
+                ref='tmp',
             ),
             LoadLocal(
                 index=OpargLo(),
-                out='old2',
+                out='tmp',
             ),
             StoreLocal(
                 index=OpargLo(),
                 ref='value2',
             ),
             XClose(
-                ref='old2',
+                ref='tmp',
             ),
         ),
     ),
@@ -1195,6 +1194,57 @@ OP_INFOS = [
                 ),
                 out='periodic',
                 may_error=True,
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='FORMAT_WITH_SPEC',
+        inputs=(
+            'value',
+            'fmt_spec',
+        ),
+        outputs=(
+            'res',
+        ),
+        has_oparg=False,
+        pure=False,
+        may_error=True,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_FORMAT_WITH_SPEC',
+        recipe=(
+            AsObjectBorrow(
+                ref='value',
+                out='t1',
+            ),
+            AsObjectBorrow(
+                ref='fmt_spec',
+                out='t2',
+            ),
+            LeafCall(
+                sym='paal_format',
+                args=(
+                    Ref(
+                        name='t1',
+                    ),
+                    Ref(
+                        name='t2',
+                    ),
+                ),
+                out='res_o',
+                may_error=True,
+            ),
+            Close(
+                ref='value',
+            ),
+            Close(
+                ref='fmt_spec',
+            ),
+            Steal(
+                obj='res_o',
+                out='res',
             ),
         ),
     ),

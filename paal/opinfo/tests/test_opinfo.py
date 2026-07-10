@@ -62,6 +62,7 @@ def test_table_shapes() -> None:
         'UNARY_NOT',
         'IS_OP',
         'CONTAINS_OP',
+        'FORMAT_WITH_SPEC',
     }
 
     binop = OP_INFO_BY_NAME['BINARY_OP']

@@ -136,6 +136,26 @@ def test_augmented_assign_and_slice_run_native() -> None:
         shutdown()
 
 
+def _fmt(x):  # noqa: ANN001, ANN202
+    return f'{x:5}'  # LOAD_CONST spec + FORMAT_WITH_SPEC
+
+
+def test_format_with_spec_runs_native() -> None:
+    # FORMAT_WITH_SPEC was added with only a C shim - its recipe is derived by the auto-recognizer, no hand-authoring
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    install(threshold=1)
+    try:
+        _fmt(1)
+        assert _wait(_fmt) == 'READY'
+        assert _fmt(42) == '   42'
+        assert _fmt(7) == '    7'
+        assert _fmt(3.5) == '  3.5'
+    finally:
+        shutdown()
+
+
 def test_small_op_errors_propagate() -> None:
     if not _native():
         pytest.skip('no native backend for this arch')

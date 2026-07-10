@@ -1,43 +1,34 @@
 """
-Hand-authored opcode recipes for the v1 handful: the opcode-semantics IR for each supported bytecode, written against
-the names in the DSL stack effect. This module is build-time INPUT to the codegen (paal.opinfo._gen) - it is never
-imported at runtime; the codegen merges these recipes with facts pulled from pyops and validates them against the DSL,
-emitting the single declarative runtime table `_op_infos.py`.
+Hand-authored opcode recipe OVERRIDES: the opcode-semantics IR for the bytecodes the auto-recognizer (paal.opinfo
+.recognizer) cannot derive from the pyops uop body and so falls back to here. The straight-line ops (LOAD_FAST,
+BINARY_OP, GET_ITER, STORE_FAST, ...) are no longer hand-authored - the recognizer transcribes their DSL bodies. What
+remains are the shapes it defers on: bespoke variable-arity / control-flow ops (CALL, FOR_ITER, BUILD_*, the jumps,
+RETURN_VALUE), oparg-conditional pushes (LOAD_GLOBAL, LOAD_ATTR), and the int-error + bool-materialization "shim-fold"
+family (TO_BOOL, COMPARE_OP, IS_OP, CONTAINS_OP, UNARY_NOT) plus LOAD_SMALL_INT's immortal-array load.
 
-We deliberately ignore CPython's specialization/quickening: e.g. BINARY_OP lowers from the generic `_BINARY_OP` uop
-(not the `_SPECIALIZE_BINARY_OP` guard), and LOAD_CONST drops the inline specialization writeback. A recipe need only
-reproduce the opcode's stack effect + value semantics, not its full DSL body.
-
-RESUME is not here: v1 skips it in the front-end (its eval-breaker/instrumentation work is deferred; we refuse
-instrumented code outright).
+This module is build-time INPUT to the codegen - never imported at runtime. `_gen.SUPPORTED` lists every compiled op;
+for each, `_gen` uses this override if present, else the recognizer. Both go through the same validation into the
+single declarative runtime table `_op_infos.py`. Recipes reproduce an opcode's stack effect + value semantics, not its
+full DSL body (specialization/quickening is ignored).
 """
 import dataclasses as dc
 
 from .intrinsics import AsObjectBorrow
 from .intrinsics import AsObjectSteal
-from .intrinsics import Borrow
 from .intrinsics import BuildContainer
 from .intrinsics import Close
 from .intrinsics import DoCall
-from .intrinsics import Dup
 from .intrinsics import ForIter
 from .intrinsics import Frame
 from .intrinsics import Intrinsic
 from .intrinsics import IsFalse
 from .intrinsics import IsTrue
 from .intrinsics import LeafCall
-from .intrinsics import LeafCallTable
-from .intrinsics import LoadLocal
-from .intrinsics import New
 from .intrinsics import Null
 from .intrinsics import Oparg
-from .intrinsics import OpargHi
-from .intrinsics import OpargLo
 from .intrinsics import Ref
 from .intrinsics import Steal
-from .intrinsics import StoreLocal
 from .intrinsics import Tstate
-from .intrinsics import XClose
 
 
 ##
@@ -56,96 +47,6 @@ class Recipe:
 # generated _op_infos.py: every field/element on its own line; empty () and no-arg nodes stay inline.
 RECIPES: dict[str, Recipe] = {
 
-    'LOAD_FAST': Recipe(
-        semantic_uop='_LOAD_FAST',
-        body=(
-            LoadLocal(
-                index=Oparg(),
-                out='local',
-            ),
-            Dup(
-                ref='local',
-                out='value',
-            ),
-        ),
-    ),
-
-    'LOAD_FAST_BORROW': Recipe(
-        semantic_uop='_LOAD_FAST_BORROW',
-        body=(
-            LoadLocal(
-                index=Oparg(),
-                out='local',
-            ),
-            Borrow(
-                ref='local',
-                out='value',
-            ),
-        ),
-    ),
-
-    'LOAD_FAST_LOAD_FAST': Recipe(
-        semantic_uop='_LOAD_FAST_LOAD_FAST',
-        body=(
-            LoadLocal(
-                index=OpargHi(),
-                out='local1',
-            ),
-            Dup(
-                ref='local1',
-                out='value1',
-            ),
-            LoadLocal(
-                index=OpargLo(),
-                out='local2',
-            ),
-            Dup(
-                ref='local2',
-                out='value2',
-            ),
-        ),
-    ),
-
-    'LOAD_FAST_BORROW_LOAD_FAST_BORROW': Recipe(
-        semantic_uop='_LOAD_FAST_BORROW_LOAD_FAST_BORROW',
-        body=(
-            LoadLocal(
-                index=OpargHi(),
-                out='local1',
-            ),
-            Borrow(
-                ref='local1',
-                out='value1',
-            ),
-            LoadLocal(
-                index=OpargLo(),
-                out='local2',
-            ),
-            Borrow(
-                ref='local2',
-                out='value2',
-            ),
-        ),
-    ),
-
-    'LOAD_CONST': Recipe(
-        semantic_uop='_LOAD_CONST',
-        body=(
-            LeafCall(
-                sym='paal_frame_const',
-                args=(
-                    Frame(),
-                    Oparg(),
-                ),
-                out='obj',
-            ),
-            New(
-                obj='obj',
-                out='value',
-            ),
-        ),
-    ),
-
     'LOAD_SMALL_INT': Recipe(
         semantic_uop='_LOAD_SMALL_INT',
         body=(
@@ -159,101 +60,8 @@ RECIPES: dict[str, Recipe] = {
         ),
     ),
 
-    'BINARY_OP': Recipe(
-        semantic_uop='_BINARY_OP',
-        body=(
-            AsObjectBorrow(
-                ref='lhs',
-                out='lhs_o',
-            ),
-            AsObjectBorrow(
-                ref='rhs',
-                out='rhs_o',
-            ),
-            LeafCallTable(
-                table='_PyEval_BinaryOps',
-                index=Oparg(),
-                args=(
-                    Ref(
-                        name='lhs_o',
-                    ),
-                    Ref(
-                        name='rhs_o',
-                    ),
-                ),
-                out='res_o',
-                may_error=True,
-            ),
-            Steal(
-                obj='res_o',
-                out='res',
-            ),
-            Close(
-                ref='lhs',
-            ),
-            Close(
-                ref='rhs',
-            ),
-        ),
-    ),
-
-    # Unary numeric ops: borrow, leaf, steal, close - the one-operand shape of BINARY_OP.
-    'UNARY_NEGATIVE': Recipe(
-        semantic_uop='_UNARY_NEGATIVE',
-        body=(
-            AsObjectBorrow(
-                ref='value',
-                out='value_o',
-            ),
-            LeafCall(
-                sym='paal_negative',
-                args=(
-                    Ref(
-                        name='value_o',
-                    ),
-                ),
-                out='res_o',
-                may_error=True,
-            ),
-            Steal(
-                obj='res_o',
-                out='res',
-            ),
-            Close(
-                ref='value',
-            ),
-        ),
-    ),
-
-    'UNARY_INVERT': Recipe(
-        semantic_uop='_UNARY_INVERT',
-        body=(
-            AsObjectBorrow(
-                ref='value',
-                out='value_o',
-            ),
-            LeafCall(
-                sym='paal_invert',
-                args=(
-                    Ref(
-                        name='value_o',
-                    ),
-                ),
-                out='res_o',
-                may_error=True,
-            ),
-            Steal(
-                obj='res_o',
-                out='res',
-            ),
-            Close(
-                ref='value',
-            ),
-        ),
-    ),
-
     # UNARY_NOT: value is already a bool (a preceding TO_BOOL guarantees it); flip it. No error, and value is an
-    # immortal bool (DEAD, not closed).
+    # immortal bool (DEAD, not closed). Shim-fold: paal_unary_not materializes the bool, so it stays an override.
     'UNARY_NOT': Recipe(
         semantic_uop='_UNARY_NOT',
         body=(
@@ -367,32 +175,6 @@ RECIPES: dict[str, Recipe] = {
         ),
     ),
 
-    'STORE_FAST': Recipe(
-        semantic_uop='_STORE_FAST',
-        body=(
-            LoadLocal(
-                index=Oparg(),
-                out='old',
-            ),
-            StoreLocal(
-                index=Oparg(),
-                ref='value',
-            ),
-            XClose(
-                ref='old',
-            ),
-        ),
-    ),
-
-    'POP_TOP': Recipe(
-        semantic_uop='_POP_TOP',
-        body=(
-            Close(
-                ref='value',
-            ),
-        ),
-    ),
-
     # CALL is variable-arity ([callable, self_or_null, args[oparg]] -- res); DoCall marks the lowerer's bespoke path.
     'CALL': Recipe(
         semantic_uop='_DO_CALL',
@@ -489,34 +271,6 @@ RECIPES: dict[str, Recipe] = {
         ),
     ),
 
-    'GET_ITER': Recipe(
-        semantic_uop='_GET_ITER',
-        body=(
-            AsObjectBorrow(
-                ref='iterable',
-                out='iterable_o',
-            ),
-            LeafCall(
-                sym='paal_get_iter',
-                args=(
-                    Tstate(),
-                    Ref(
-                        name='iterable_o',
-                    ),
-                ),
-                out='iter_o',
-                may_error=True,
-            ),
-            Steal(
-                obj='iter_o',
-                out='iter',
-            ),
-            Close(
-                ref='iterable',
-            ),
-        ),
-    ),
-
     # FOR_ITER (iter -- iter, next): iter stays (pass-through output); ForIter marks the bespoke branch that pushes
     # `next` and falls through on success, jumps to the loop exit on exhaustion, or to the error exit on a real error.
     'FOR_ITER': Recipe(
@@ -531,33 +285,6 @@ RECIPES: dict[str, Recipe] = {
 
     # END_FOR closes the leftover value. In a plain loop it is dead code (FOR_ITER's exhausted jump skips it), but it is
     # still decoded, so it needs a recipe. POP_ITER is a POP_TOP that closes the exhausted iterator.
-    'END_FOR': Recipe(
-        semantic_uop='_END_FOR',
-        body=(
-            Close(
-                ref='value',
-            ),
-        ),
-    ),
-
-    'POP_ITER': Recipe(
-        semantic_uop='_POP_TOP',
-        body=(
-            Close(
-                ref='value',
-            ),
-        ),
-    ),
-
-    'PUSH_NULL': Recipe(
-        semantic_uop='_PUSH_NULL',
-        body=(
-            Null(
-                out='res',
-            ),
-        ),
-    ),
-
     # LOAD_GLOBAL spans two uops: _LOAD_GLOBAL pushes the value, _PUSH_NULL_CONDITIONAL pushes a NULL above it when
     # oparg&1 (the call form, so a following CALL sees callable=value, self_or_null=NULL). paal_load_global does the
     # globals->builtins lookup and hands back an owned PyObject* (or NULL on NameError) for the usual Steal path.
@@ -624,60 +351,7 @@ RECIPES: dict[str, Recipe] = {
     ),
 
     # STORE_FAST_LOAD_FAST: store value1 into local[oparg>>4], then value2 = DUP(local[oparg&15]). Common in loops.
-    'STORE_FAST_LOAD_FAST': Recipe(
-        semantic_uop='_STORE_FAST_LOAD_FAST',
-        body=(
-            LoadLocal(
-                index=OpargHi(),
-                out='old',
-            ),
-            StoreLocal(
-                index=OpargHi(),
-                ref='value1',
-            ),
-            LoadLocal(
-                index=OpargLo(),
-                out='local2',
-            ),
-            Dup(
-                ref='local2',
-                out='value2',
-            ),
-            XClose(
-                ref='old',
-            ),
-        ),
-    ),
-
     # STORE_FAST_STORE_FAST: value1 (top) -> local[oparg>>4], value2 -> local[oparg&15]; close each previous value.
-    'STORE_FAST_STORE_FAST': Recipe(
-        semantic_uop='_STORE_FAST_STORE_FAST',
-        body=(
-            LoadLocal(
-                index=OpargHi(),
-                out='old1',
-            ),
-            StoreLocal(
-                index=OpargHi(),
-                ref='value1',
-            ),
-            XClose(
-                ref='old1',
-            ),
-            LoadLocal(
-                index=OpargLo(),
-                out='old2',
-            ),
-            StoreLocal(
-                index=OpargLo(),
-                ref='value2',
-            ),
-            XClose(
-                ref='old2',
-            ),
-        ),
-    ),
-
     # _TO_BOOL: err = PyObject_IsTrue(value); CLOSE(value); ERROR_IF(err < 0); res = err ? True : False.
     # paal_object_to_bool folds the IsTrue + <0 error into a PyObject* leaf (Py_True/Py_False immortal, NULL on error),
     # so the existing NULL-error + Steal machinery applies unchanged (mirrors BINARY_OP's shape).
