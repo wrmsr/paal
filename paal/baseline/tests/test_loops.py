@@ -121,16 +121,19 @@ _LOOP_INTERRUPT_SCRIPT = textwrap.dedent(
             n = n + 1
         return n
 
-    def wait(f, t=5.0):
+    def wait(f, t=10.0):
         d = time.monotonic() + t
         s = get_code_state(f)
         while s['state'] not in ('READY', 'FAILED') and time.monotonic() < d:
             time.sleep(0.01); s = get_code_state(f)
         return s['state']
 
-    install(threshold=1)
+    # A realistic threshold so only the *hot* target crosses it - threshold=1 would queue every once-called startup
+    # function (all of threading's internals) ahead of drain and clog the cold-start compile queue.
+    install(threshold=50)
     try:
-        drain([0])
+        for _ in range(60):
+            drain([0])
         if wait(drain) != 'READY':
             sys.exit(2)
         threading.Timer(0.4, lambda: signal.raise_signal(signal.SIGINT)).start()

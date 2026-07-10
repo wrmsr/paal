@@ -13,7 +13,7 @@ typedef enum {
 
 
 typedef struct {
-    PyCodeObject *code;
+    PyCodeObject *code;        // borrowed (this state hangs off the code's co_extra slot, freed with it)
     uint64_t counter;
     PaalCodeStatus status;
     PyObject *failure_reason;
@@ -21,6 +21,7 @@ typedef struct {
     PyObject *code_mem;
     PyObject *metadata;
     uint64_t native_calls;
+    uint64_t generation;       // the install session this state belongs to; a stale generation is reset on next access
 } PaalCodeState;
 
 
@@ -31,9 +32,9 @@ typedef struct PaalRtState {
 
     _PyFrameEvalFunction previous_eval_frame;
 
-    PaalCodeState **code_states;
-    Py_ssize_t code_states_len;
-    Py_ssize_t code_states_cap;
+    // Per-code state lives in each code object's co_extra slot (O(1) lookup, freed with the code - no leak), keyed off
+    // this session's generation so a re-install re-compiles rather than reusing a prior session's state.
+    uint64_t generation;
 
     PyCodeObject **compile_queue;
     Py_ssize_t compile_queue_head;

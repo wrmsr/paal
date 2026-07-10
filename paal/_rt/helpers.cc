@@ -10,7 +10,11 @@
 #include "internal/pycore_interp_structs.h"  // PyInterpreterState::common_consts (LOAD_COMMON_CONSTANT)
 #include "internal/pycore_intrinsics.h"  // _PyIntrinsics_UnaryFunctions (CALL_INTRINSIC_1)
 #include "internal/pycore_long.h"      // _PyLong_SMALL_INTS, _PY_NSMALLNEGINTS
+#include "internal/pycore_dict.h"      // _PyDict_MergeEx (DICT_MERGE)
+#include "internal/pycore_list.h"      // _PyList_Extend (LIST_EXTEND)
 #include "internal/pycore_opcode_utils.h"  // MAKE_FUNCTION_ANNOTATE (SET_FUNCTION_ATTRIBUTE)
+#include "internal/pycore_pyerrors.h"  // _PyErr_ExceptionMatches / _PyErr_Format / _PyErr_Clear (spread error rewrites)
+#include "internal/pycore_setobject.h" // _PySet_Update (SET_UPDATE)
 #include "internal/pycore_qsbr.h"      // _Py_qsbr_quiescent_state
 #include "internal/pycore_stackref.h"  // _PyStackRef and its ops
 #include "internal/pycore_tstate.h"    // _PyThreadStateImpl (for the qsbr handle)
@@ -170,6 +174,16 @@ static PyObject *
 paal_sr_as_object_steal(_PyStackRef ref)
 {
     return PyStackRef_AsPyObjectSteal(ref);
+}
+
+
+// The observed object's type, borrowed. Used only by feedback instrumentation to record a type identity into the
+// per-code feedback buffer: it touches no refcount and runs no Python (a plain field read), so it needs no safepoint.
+// The stored pointer is borrowed - valid while the observed object is alive; builtin types are immortal.
+static PyObject *
+paal_type(PyObject *o)
+{
+    return reinterpret_cast<PyObject *>(Py_TYPE(o));
 }
 
 
@@ -566,6 +580,71 @@ paal_setitem(PyObject *container, PyObject *sub, PyObject *v)
 }
 
 
+// The container-spread ops (`[*a]`, `{*a}`, `{**a}`, and `**kwargs` merge). Each borrows an oparg-deep target
+// container plus the top iterable/mapping, updates the target in place, and returns 0 / -1. The stackrefs stay borrowed
+// - the recipe closes the consumed top on success, frame teardown closes it on error (the may-error contract). Each
+// shim folds in ceval's exact error-message rewrite so a bad spread raises the identical TypeError (conformance).
+
+// LIST_EXTEND: list.extend(iterable). On a TypeError from a non-iterable, rewrite to CPython's "Value after * must be
+// an iterable" message; _PyList_Extend returns None (owned) on success, which we drop.
+static int
+paal_list_extend(PyThreadState *tstate, PyObject *list, PyObject *iterable)
+{
+    PyObject *none_val = _PyList_Extend(reinterpret_cast<PyListObject *>(list), iterable);
+    if (none_val == nullptr) {
+        if (_PyErr_ExceptionMatches(tstate, PyExc_TypeError) &&
+                Py_TYPE(iterable)->tp_iter == nullptr && !PySequence_Check(iterable)) {
+            _PyErr_Clear(tstate);
+            _PyErr_Format(tstate, PyExc_TypeError,
+                          "Value after * must be an iterable, not %.200s", Py_TYPE(iterable)->tp_name);
+        }
+        return -1;
+    }
+    Py_DECREF(none_val);
+    return 0;
+}
+
+
+// SET_UPDATE: set.update(iterable). _PySet_Update already returns 0 / -1; no error rewrite in ceval.
+static int
+paal_set_update(PyObject *set, PyObject *iterable)
+{
+    return _PySet_Update(set, iterable);
+}
+
+
+// DICT_UPDATE: dict.update(mapping) (the `{**a}` / dict-display spread). On an AttributeError (no .keys()), rewrite to
+// CPython's "object is not a mapping" TypeError.
+static int
+paal_dict_update(PyThreadState *tstate, PyObject *dict, PyObject *update)
+{
+    int err = PyDict_Update(dict, update);
+    if (err < 0) {
+        if (_PyErr_ExceptionMatches(tstate, PyExc_AttributeError)) {
+            _PyErr_Format(tstate, PyExc_TypeError,
+                          "'%.200s' object is not a mapping", Py_TYPE(update)->tp_name);
+        }
+        return -1;
+    }
+    return 0;
+}
+
+
+// DICT_MERGE: the `**kwargs` merge at a call site, which forbids duplicate keys (override==2). On error, ceval's
+// _PyEval_FormatKwargsError produces the "got multiple values for keyword argument" / "keywords must be strings"
+// message keyed off the callable, which the shim reproduces exactly.
+static int
+paal_dict_merge(PyThreadState *tstate, PyObject *callable, PyObject *dict, PyObject *update)
+{
+    int err = _PyDict_MergeEx(dict, update, 2);
+    if (err < 0) {
+        _PyEval_FormatKwargsError(tstate, callable, update);
+        return -1;
+    }
+    return 0;
+}
+
+
 // UNARY_NOT: value is guaranteed a bool (a preceding TO_BOOL ensures it); flip it. Returns an immortal bool, no error.
 static PyObject *
 paal_unary_not(PyObject *value)
@@ -878,6 +957,10 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_build_set", reinterpret_cast<uintptr_t>(paal_build_set)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_build_map", reinterpret_cast<uintptr_t>(paal_build_map)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_setitem", reinterpret_cast<uintptr_t>(paal_setitem)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_list_extend", reinterpret_cast<uintptr_t>(paal_list_extend)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_set_update", reinterpret_cast<uintptr_t>(paal_set_update)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_dict_update", reinterpret_cast<uintptr_t>(paal_dict_update)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_dict_merge", reinterpret_cast<uintptr_t>(paal_dict_merge)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_unary_not", reinterpret_cast<uintptr_t>(paal_unary_not)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_for_iter", reinterpret_cast<uintptr_t>(paal_for_iter)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_err_occurred", reinterpret_cast<uintptr_t>(paal_err_occurred)) < 0 ||
@@ -898,6 +981,7 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
             "paal_sr_as_object_steal",
             reinterpret_cast<uintptr_t>(paal_sr_as_object_steal)
         ) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_type", reinterpret_cast<uintptr_t>(paal_type)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_is_null", reinterpret_cast<uintptr_t>(paal_sr_is_null)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_localsplus", reinterpret_cast<uintptr_t>(paal_localsplus)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_set_stacktop", reinterpret_cast<uintptr_t>(paal_set_stacktop)) < 0 ||

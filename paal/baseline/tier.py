@@ -21,14 +21,17 @@ from .frontend import UnsupportedError
 
 
 class BaselineCompiler:
-    def __init__(self, *, target: Target | None = None) -> None:
+    def __init__(self, *, target: Target | None = None, feedback: bool = False) -> None:
         super().__init__()
 
         self._target = target if target is not None else get_native_target()
+        # when True, instrument feedback sites (BINARY_OP type feedback) - a profiling mode for the optimizing tier;
+        # the default False keeps the baseline a dumb 1:1 executor.
+        self._feedback = feedback
 
     def compile(self, code: types.CodeType) -> CompileResult:
         try:
-            cg = codegen(code, target=self._target)
+            cg = codegen(code, target=self._target, feedback=self._feedback)
         except UnsupportedError as e:
             return CompileFailure(reason=e.reason, detail=e.detail, instructions=format_instructions(code))
 
@@ -36,9 +39,13 @@ class BaselineCompiler:
         mem.write(0, cg.code)
         mem.make_executable()
 
-        metadata = {
+        metadata: dict = {
             'kind': 'baseline',
             'qualname': code.co_qualname,
             'opcodes': tuple(instr.opinfo.name for instr in cg.decoded.instrs),
         }
+        if cg.feedback is not None:
+            # the feedback buffer rides in metadata so co_extra pins it for exactly the compiled code's lifetime - the
+            # native code writes to its (baked-in) address, so buffer and code must live and die together.
+            metadata['feedback'] = cg.feedback
         return CompiledCode(mem, metadata)

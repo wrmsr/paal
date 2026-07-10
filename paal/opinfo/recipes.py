@@ -531,6 +531,144 @@ RECIPES: dict[str, Recipe] = {
         ),
     ),
 
+    # Container spreads: LIST_EXTEND/SET_UPDATE/DICT_UPDATE all share LIST_APPEND's shape (an oparg-deep target
+    # container, peeked; the iterable/mapping on top, consumed). Each shim updates the target in place and returns
+    # 0/-1, folding in ceval's exact error-message rewrite; the recipe closes the consumed top on success (teardown
+    # closes it on the error exit). Named single-slot inputs across the `unused[oparg-1]` window are loaded at their
+    # correct oparg-deep localsplus offsets by the generic lowering walk.
+    'LIST_EXTEND': Recipe(
+        semantic_uop='_LIST_EXTEND',
+        body=(
+            AsObjectBorrow(
+                ref='list_st',
+                out='list_o',
+            ),
+            AsObjectBorrow(
+                ref='iterable_st',
+                out='iterable_o',
+            ),
+            LeafCallInt(
+                sym='paal_list_extend',
+                args=(
+                    Tstate(),
+                    Ref(
+                        name='list_o',
+                    ),
+                    Ref(
+                        name='iterable_o',
+                    ),
+                ),
+                out='err',
+                may_error=True,
+            ),
+            Close(
+                ref='iterable_st',
+            ),
+        ),
+    ),
+
+    'SET_UPDATE': Recipe(
+        semantic_uop='_SET_UPDATE',
+        body=(
+            AsObjectBorrow(
+                ref='set',
+                out='set_o',
+            ),
+            AsObjectBorrow(
+                ref='iterable',
+                out='iterable_o',
+            ),
+            LeafCallInt(
+                sym='paal_set_update',
+                args=(
+                    Ref(
+                        name='set_o',
+                    ),
+                    Ref(
+                        name='iterable_o',
+                    ),
+                ),
+                out='err',
+                may_error=True,
+            ),
+            Close(
+                ref='iterable',
+            ),
+        ),
+    ),
+
+    'DICT_UPDATE': Recipe(
+        semantic_uop='_DICT_UPDATE',
+        body=(
+            AsObjectBorrow(
+                ref='dict',
+                out='dict_o',
+            ),
+            AsObjectBorrow(
+                ref='update',
+                out='update_o',
+            ),
+            LeafCallInt(
+                sym='paal_dict_update',
+                args=(
+                    Tstate(),
+                    Ref(
+                        name='dict_o',
+                    ),
+                    Ref(
+                        name='update_o',
+                    ),
+                ),
+                out='err',
+                may_error=True,
+            ),
+            Close(
+                ref='update',
+            ),
+        ),
+    ),
+
+    # DICT_MERGE(**kwargs): the merge at a call site, forbidding duplicate keys. Same peeked-target/consumed-top shape,
+    # but the target `dict` sits under a deeper window ([callable, unused, unused, dict, unused[oparg-1], update]);
+    # `callable` is peeked too (for the error message). paal_dict_merge folds in _PyEval_FormatKwargsError.
+    'DICT_MERGE': Recipe(
+        semantic_uop='_DICT_MERGE',
+        body=(
+            AsObjectBorrow(
+                ref='callable',
+                out='callable_o',
+            ),
+            AsObjectBorrow(
+                ref='dict',
+                out='dict_o',
+            ),
+            AsObjectBorrow(
+                ref='update',
+                out='update_o',
+            ),
+            LeafCallInt(
+                sym='paal_dict_merge',
+                args=(
+                    Tstate(),
+                    Ref(
+                        name='callable_o',
+                    ),
+                    Ref(
+                        name='dict_o',
+                    ),
+                    Ref(
+                        name='update_o',
+                    ),
+                ),
+                out='err',
+                may_error=True,
+            ),
+            Close(
+                ref='update',
+            ),
+        ),
+    ),
+
     # POP_JUMP_IF_NONE / POP_JUMP_IF_NOT_NONE: `if x is None`. Composite (_IS_NONE + _POP_JUMP_IF_TRUE), so the net
     # (value --) stack is stated explicitly. The value is closed (safe: None is immortal, close is a no-op).
     'POP_JUMP_IF_NONE': Recipe(
@@ -920,6 +1058,15 @@ RECIPES: dict[str, Recipe] = {
 
     'JUMP_FORWARD': Recipe(
         semantic_uop='_JUMP_FORWARD',
+        control='jump',
+        body=(),
+    ),
+
+    # JUMP_BACKWARD_NO_INTERRUPT is _JUMP_BACKWARD_NO_INTERRUPT bare - the deliberately *non*-interrupting backedge
+    # (async-generator finalization, some comprehension loops) where servicing signals/GIL would be wrong. So unlike
+    # JUMP_BACKWARD it folds in no paal_check_periodic: an empty-body unconditional jump, same as JUMP_FORWARD.
+    'JUMP_BACKWARD_NO_INTERRUPT': Recipe(
+        semantic_uop='_JUMP_BACKWARD_NO_INTERRUPT',
         control='jump',
         body=(),
     ),

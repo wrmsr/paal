@@ -17,6 +17,8 @@ On the error exit we leave the inputs live (the failing call's sync set the top)
 import typing as ta
 
 from .._utils import check
+from ..feedback import POLYMORPHIC
+from ..feedback import FeedbackBuffer
 from ..mir import Function
 from ..mir import FunctionBuilder
 from ..mir import Ty
@@ -109,12 +111,23 @@ _PY_FALSE_ADDR = id(False)
 
 
 class _Lowering:
-    def __init__(self, decoded: DecodedCode, *, nlocalsplus: int, helpers: dict[str, int], name: str) -> None:
+    def __init__(
+            self,
+            decoded: DecodedCode,
+            *,
+            nlocalsplus: int,
+            helpers: dict[str, int],
+            name: str,
+            feedback: FeedbackBuffer | None = None,
+    ) -> None:
         super().__init__()
 
         self._decoded = decoded
         self._nlp = nlocalsplus
         self._h = helpers
+        # optional type-feedback plan: when set, an instrumented instruction records its left operand's type into the
+        # per-code feedback buffer (address baked in from `feedback.addr`) before running its recipe. None => dumb 1:1.
+        self._feedback = feedback
         self._b = FunctionBuilder(name, ret=Ty.L, params=[(Ty.L, 'tstate'), (Ty.L, 'frame'), (Ty.L, 'cs')])
         self._k = 0
         self._frame = self._b.param('frame')
@@ -244,6 +257,9 @@ class _Lowering:
                 env[slot_name(slot)] = self._b.load(self._slot_addr(base + off), ty=Ty.L)
             off += sz
 
+        if self._feedback is not None and instr.offset in self._feedback.sites:
+            self._emit_feedback(instr, base)
+
         for intr in oi.recipe:
             self._intrinsic(intr, env, instr)
 
@@ -259,6 +275,35 @@ class _Lowering:
                 off += sz
             self._sync_sp(instr.stack_depth - n_in + oi.pushes(instr.oparg))
         return env
+
+    def _emit_feedback(self, instr: DecodedInstr, base: int) -> None:
+        # Record the left operand's type into this site's feedback slot, advancing a monomorphic-or-polymorphic state
+        # machine: 0 (unobserved) -> the type; same type -> unchanged; a different type -> POLYMORPHIC (1). Pure: borrow
+        # and Py_TYPE touch no refcount and run no Python, so no safepoint (sync_sp / instr_ptr) is needed. This writes
+        # only to the private feedback buffer, never to localsplus, so it cannot affect the program's result.
+        fb = check.not_none(self._feedback)
+        slot = self._b.copy(fb.addr + fb.sites[instr.offset] * 8)  # the site's word, addressed by baked-in immediate
+        lhs_ref = self._b.load(self._slot_addr(base), ty=Ty.L)     # left operand (bottom input) stackref
+        lhs_o = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_sr_as_object_borrow']), [(Ty.L, lhs_ref)], ty=Ty.L,
+        ))
+        tp = check.not_none(self._b.call(self._fnptr(self._h['paal_type']), [(Ty.L, lhs_o)], ty=Ty.L))
+
+        cur = self._b.load(slot, ty=Ty.L)
+        write = self._new_cont()
+        seen = self._new_cont()
+        poly = self._new_cont()
+        done = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', cur, 0, ty=Ty.W), write, seen)  # unobserved -> record the type
+        self._b.block(write)
+        self._b.store(tp, slot, ty=Ty.L)
+        self._b.jmp(done)
+        self._b.block(seen)
+        self._b.jnz(self._b.cmp('ceql', cur, tp, ty=Ty.W), done, poly)  # same type -> keep; else -> polymorphic
+        self._b.block(poly)
+        self._b.store(POLYMORPHIC, slot, ty=Ty.L)
+        self._b.jmp(done)
+        self._b.block(done)
 
     def _lower_call(self, instr: DecodedInstr, *, kw: bool = False) -> Env:
         # CALL's bespoke path (kw=True for CALL_KW). The window is [callable, self_or_null, args[oparg] (, kwnames)] at
@@ -701,5 +746,12 @@ class _Lowering:
             self._b.block(cont)
 
 
-def lower(decoded: DecodedCode, *, nlocalsplus: int, helpers: dict[str, int], name: str = 'jit') -> Function:
-    return _Lowering(decoded, nlocalsplus=nlocalsplus, helpers=helpers, name=name).run()
+def lower(
+        decoded: DecodedCode,
+        *,
+        nlocalsplus: int,
+        helpers: dict[str, int],
+        name: str = 'jit',
+        feedback: FeedbackBuffer | None = None,
+) -> Function:
+    return _Lowering(decoded, nlocalsplus=nlocalsplus, helpers=helpers, name=name, feedback=feedback).run()

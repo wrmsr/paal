@@ -20,6 +20,12 @@ static PyThread_type_lock paal_rt_lock = nullptr;
 static PaalRtState *paal_rt_active_states = nullptr;
 static Py_tss_t paal_rt_thread_disabled_key = {};
 
+// A per-code-object slot (co_extra) holds this code's PaalCodeState - the PEP 523 companion mechanism for hanging JIT
+// data off a code object with no co_consts pollution and no side registry. The index is registered once per process;
+// the freefunc below reaps the state when the code object is collected. `generation` distinguishes install sessions.
+static Py_ssize_t paal_rt_extra_index = -1;
+static uint64_t paal_rt_generation_counter = 0;
+
 
 static int
 paal_rt_is_thread_disabled()
@@ -57,17 +63,32 @@ paal_rt_find_active_state(PyInterpreterState *interp)
 }
 
 
-static PaalCodeState *
-paal_rt_find_code_state(PaalRtState *state, PyCodeObject *code)
+// The freefunc registered with the co_extra index: reap a code's PaalCodeState when the code object is collected. Runs
+// on whatever thread drops the code's last reference; the code is being torn down, so nothing else references its state
+// concurrently and no runtime lock is needed. `code` is borrowed (do not decref); we own code_mem/metadata/reason.
+static void
+paal_rt_free_code_state(void *ptr)
 {
-    for (Py_ssize_t i = 0; i < state->code_states_len; i++) {
-        PaalCodeState *code_state = state->code_states[i];
-        if (code_state->code == code) {
-            return code_state;
-        }
+    PaalCodeState *code_state = static_cast<PaalCodeState *>(ptr);
+    if (code_state == nullptr) {
+        return;
     }
+    Py_XDECREF(code_state->failure_reason);
+    Py_XDECREF(code_state->code_mem);
+    Py_XDECREF(code_state->metadata);
+    PyMem_RawFree(code_state);
+}
 
-    return nullptr;
+
+static PaalCodeState *
+paal_rt_find_code_state(PaalRtState *Py_UNUSED(state), PyCodeObject *code)
+{
+    void *ptr = nullptr;
+    if (paal_rt_extra_index < 0 ||
+            PyUnstable_Code_GetExtra(reinterpret_cast<PyObject *>(code), paal_rt_extra_index, &ptr) != 0) {
+        return nullptr;
+    }
+    return static_cast<PaalCodeState *>(ptr);
 }
 
 
@@ -76,22 +97,17 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
 {
     PaalCodeState *code_state = paal_rt_find_code_state(state, code);
     if (code_state != nullptr) {
-        return code_state;
-    }
-
-    if (state->code_states_len == state->code_states_cap) {
-        Py_ssize_t new_cap = state->code_states_cap == 0 ? 16 : state->code_states_cap * 2;
-        PaalCodeState **new_code_states = static_cast<PaalCodeState **>(PyMem_RawRealloc(
-            state->code_states,
-            static_cast<size_t>(new_cap) * sizeof(*new_code_states)
-        ));
-        if (new_code_states == nullptr) {
-            PyErr_NoMemory();
-            return nullptr;
+        // A state from a previous install session: an already-compiled (READY) or already-failed result is
+        // session-independent and reused as-is (no recompile churn). But a QUEUED state is stale - its request was
+        // dropped when the prior session's queue was released - so re-count it. Adopt the current generation either way.
+        if (code_state->generation != state->generation) {
+            if (code_state->status == PAAL_CODE_QUEUED) {
+                code_state->status = PAAL_CODE_COUNTING;
+                code_state->counter = 0;
+            }
+            code_state->generation = state->generation;
         }
-
-        state->code_states = new_code_states;
-        state->code_states_cap = new_cap;
+        return code_state;
     }
 
     code_state = static_cast<PaalCodeState *>(PyMem_RawMalloc(sizeof(*code_state)));
@@ -100,8 +116,7 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
         return nullptr;
     }
 
-    Py_INCREF(code);
-    code_state->code = code;
+    code_state->code = code;  // borrowed: the state lives on this code's co_extra and is freed with it
     code_state->counter = 0;
     code_state->status = PAAL_CODE_COUNTING;
     code_state->failure_reason = nullptr;
@@ -109,8 +124,12 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
     code_state->code_mem = nullptr;
     code_state->metadata = nullptr;
     code_state->native_calls = 0;
-    state->code_states[state->code_states_len++] = code_state;
+    code_state->generation = state->generation;
 
+    if (PyUnstable_Code_SetExtra(reinterpret_cast<PyObject *>(code), paal_rt_extra_index, code_state) != 0) {
+        PyMem_RawFree(code_state);
+        return nullptr;
+    }
     return code_state;
 }
 
@@ -193,31 +212,6 @@ paal_rt_release_compile_queue(PaalRtState *state)
     state->compile_queue_head = 0;
     state->compile_queue_len = 0;
     state->compile_queue_cap = 0;
-}
-
-
-static void
-paal_rt_release_code_state(PaalCodeState *code_state)
-{
-    Py_CLEAR(code_state->code);
-    Py_CLEAR(code_state->failure_reason);
-    Py_CLEAR(code_state->code_mem);
-    Py_CLEAR(code_state->metadata);
-    PyMem_RawFree(code_state);
-}
-
-
-static void
-paal_rt_release_code_states(PaalRtState *state)
-{
-    for (Py_ssize_t i = 0; i < state->code_states_len; i++) {
-        paal_rt_release_code_state(state->code_states[i]);
-    }
-
-    PyMem_RawFree(state->code_states);
-    state->code_states = nullptr;
-    state->code_states_len = 0;
-    state->code_states_cap = 0;
 }
 
 
@@ -437,10 +431,20 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
         return nullptr;
     }
 
+    // Reserve our per-code co_extra slot once (indices are not reclaimable, so never per-install).
+    if (paal_rt_extra_index < 0) {
+        paal_rt_extra_index = PyUnstable_Eval_RequestCodeExtraIndex(paal_rt_free_code_state);
+        if (paal_rt_extra_index < 0) {
+            PyErr_SetString(PyExc_RuntimeError, "could not reserve a code-extra index");
+            return nullptr;
+        }
+    }
+
     state->installed = 1;
     state->interp = interp;
     state->previous_eval_frame = current;
     state->threshold = static_cast<uint64_t>(threshold);
+    state->generation = ++paal_rt_generation_counter;  // a fresh session: prior states are stale and re-count
 
     paal_rt_lock_runtime();
     state->next_active = paal_rt_active_states;
@@ -488,12 +492,8 @@ paal_rt_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
         link = &(*link)->next_active;
     }
     paal_rt_release_compile_queue(state);
-    for (Py_ssize_t i = 0; i < state->code_states_len; i++) {
-        PaalCodeState *code_state = state->code_states[i];
-        if (code_state->status == PAAL_CODE_QUEUED) {
-            code_state->status = PAAL_CODE_COUNTING;
-        }
-    }
+    // States (including any left QUEUED with the now-released queue) are no longer enumerable - they live on their code
+    // objects' co_extra. A future re-install bumps the generation, so each is reset to COUNTING on its next access.
     paal_rt_unlock_runtime();
 
     state->installed = 0;
@@ -1008,9 +1008,7 @@ paal_rt_exec(PyObject *module)
     state->installed = 0;
     state->interp = nullptr;
     state->previous_eval_frame = nullptr;
-    state->code_states = nullptr;
-    state->code_states_len = 0;
-    state->code_states_cap = 0;
+    state->generation = 0;
     state->compile_queue = nullptr;
     state->compile_queue_head = 0;
     state->compile_queue_len = 0;
@@ -1050,14 +1048,8 @@ paal_rt_traverse(PyObject *module, visitproc visit, void *arg)
         return 0;
     }
 
-    for (Py_ssize_t i = 0; i < state->code_states_len; i++) {
-        PaalCodeState *code_state = state->code_states[i];
-        Py_VISIT(code_state->code);
-        Py_VISIT(code_state->failure_reason);
-        Py_VISIT(code_state->code_mem);
-        Py_VISIT(code_state->metadata);
-    }
-
+    // Per-code states live on their code objects' co_extra, not on the module - the code owns them, so the module does
+    // not visit them here (and holds no reference to the codes: no leak). Only the compile queue holds code refs.
     for (Py_ssize_t i = 0; i < state->compile_queue_len; i++) {
         Py_ssize_t index = state->compile_queue_head + i;
         if (index >= state->compile_queue_cap) {
@@ -1082,7 +1074,7 @@ paal_rt_clear(PyObject *module)
 
     paal_rt_lock_runtime();
     paal_rt_release_compile_queue(state);
-    paal_rt_release_code_states(state);
+    // Per-code states are reaped by the co_extra freefunc when their code objects are collected, not here.
     paal_rt_unlock_runtime();
     Py_CLEAR(state->code_memory_type);
 

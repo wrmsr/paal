@@ -1,6 +1,7 @@
 import threading
 import types
 import typing as ta
+import weakref
 
 from . import _rt
 from .baseline.tier import BaselineCompiler
@@ -20,8 +21,11 @@ class JitRuntime:
 
         self._compiler = compiler if compiler is not None else BaselineCompiler()
         self._lock = threading.RLock()
-        self._failures: dict[types.CodeType, CompileFailure] = {}
-        self._compiled_metadata: dict[types.CodeType, ta.Mapping[str, ta.Any]] = {}
+        # Keyed weakly by code object so a compiled/failed function is never pinned alive by this bookkeeping - it dies
+        # with its normal referrers, and the _rt co_extra freefunc then reaps the native code + state. (Mirror of the
+        # C-side per-code state, which is the authoritative store; these hold the richer Python objects.)
+        self._failures: ta.MutableMapping[types.CodeType, CompileFailure] = weakref.WeakKeyDictionary()
+        self._compiled_metadata: ta.MutableMapping[types.CodeType, ta.Mapping] = weakref.WeakKeyDictionary()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -37,6 +41,12 @@ class JitRuntime:
                 self._compile_one(code)
         finally:
             _rt.set_thread_disabled(False)
+
+    def set_feedback(self, enabled: bool) -> None:
+        # Swap in a baseline compiler with feedback instrumentation on/off. Feedback is a profiling mode for the
+        # optimizing tier; the default-off keeps the baseline a dumb 1:1 executor. Set before the code is (re)compiled.
+        with self._lock:
+            self._compiler = BaselineCompiler(feedback=enabled)
 
     def _compile_one(self, code: types.CodeType) -> None:
         compiled = self._compiler.compile(code)
@@ -106,3 +116,7 @@ def get_runtime_compile_failure(code: types.CodeType) -> CompileFailure | None:
 
 def get_runtime_compiled_metadata(code: types.CodeType) -> ta.Mapping[str, ta.Any] | None:
     return _RUNTIME.get_compiled_metadata(code)
+
+
+def set_runtime_feedback(enabled: bool) -> None:
+    _RUNTIME.set_feedback(enabled)

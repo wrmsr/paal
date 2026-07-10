@@ -4,8 +4,11 @@ import typing as ta
 from . import _rt
 from .codeinfo import CodeInfo
 from .compiler import CompileFailure
+from .feedback import TypeFeedback
+from .feedback import feedback_of
 from .runtime import get_runtime_compile_failure
 from .runtime import get_runtime_compiled_metadata
+from .runtime import set_runtime_feedback
 from .runtime import shutdown_runtime
 from .runtime import start_runtime
 
@@ -31,7 +34,10 @@ def get_build_info() -> dict[str, ta.Any]:
     return _rt.get_build_info()
 
 
-def install(*, threshold: int = 10) -> None:
+def install(*, threshold: int = 10, feedback: bool = False) -> None:
+    # feedback=True turns on type-feedback instrumentation (a profiling mode feeding the optimizing tier); the default
+    # keeps the baseline a dumb 1:1 executor. Set before compilation starts, so configure it before the queue drains.
+    set_runtime_feedback(feedback)
     _rt.install(threshold=threshold)
     start_runtime()
 
@@ -59,6 +65,14 @@ def get_compile_failure(obj: ta.Any) -> CompileFailure | None:
 
 def get_compiled_metadata(obj: ta.Any) -> ta.Mapping[str, ta.Any] | None:
     return get_runtime_compiled_metadata(_as_code(obj))
+
+
+def get_type_feedback(obj: ta.Any) -> dict[int, TypeFeedback] | None:
+    # The type feedback recorded by a code object compiled under install(feedback=True): one entry per instrumented
+    # site (BINARY_OP), keyed by bytecode offset, saying whether that site has stayed monomorphic (and on which type).
+    # None if the code is not compiled, or was compiled without feedback.
+    fb = feedback_of(get_runtime_compiled_metadata(_as_code(obj)))
+    return fb.readout() if fb is not None else None
 
 
 def is_compiled(obj: ta.Any) -> bool:
