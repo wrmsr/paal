@@ -197,6 +197,40 @@ def test_predicate_family_runs_native() -> None:
         shutdown()
 
 
+def _aug_subscript(lst, i):  # noqa: ANN001, ANN202
+    lst[i] += 1  # COPY 2, SWAP 3, SWAP 2 (oparg-deep stack addressing) + STORE_SUBSCR
+    return lst
+
+
+def _chain_assign(a):  # noqa: ANN001, ANN202
+    x = y = a  # COPY 1
+    return x, y
+
+
+def test_copy_and_swap_run_native() -> None:
+    # oparg-deep stack addressing: COPY reads a slot below a pass-through window, SWAP exchanges two non-adjacent slots
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    install(threshold=1)
+    try:
+        _aug_subscript([10, 20, 30], 1)
+        _chain_assign(5)
+        assert _wait(_aug_subscript) == 'READY'
+        assert _wait(_chain_assign) == 'READY'
+
+        lst = [10, 20, 30]
+        assert _aug_subscript(lst, 1) is lst and lst == [10, 21, 30]
+        acc = [0, 0]
+        _aug_subscript(acc, 0)
+        _aug_subscript(acc, 0)
+        assert acc == [2, 0]                       # repeated in-place update through COPY/SWAP
+        assert _aug_subscript({'k': 5}, 'k')['k'] == 6
+        assert _chain_assign(7) == (7, 7)
+    finally:
+        shutdown()
+
+
 def test_small_op_errors_propagate() -> None:
     if not _native():
         pytest.skip('no native backend for this arch')

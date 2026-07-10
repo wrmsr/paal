@@ -56,6 +56,10 @@ def eval_size(expr: str, oparg: int) -> int:
         return oparg & 1
     if e == 'oparg*2':
         return oparg * 2
+    if e == 'oparg-1':  # the pass-through window of COPY / LIST_APPEND / SET_ADD / MAP_ADD
+        return oparg - 1
+    if e == 'oparg-2':  # SWAP's pass-through window
+        return oparg - 2
     raise ValueError(f'unsupported stack-slot size expression {expr!r}')
 
 

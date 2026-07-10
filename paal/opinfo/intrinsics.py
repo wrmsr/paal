@@ -213,6 +213,13 @@ class ForIter(Intrinsic):
 
 
 @dc.dataclass(frozen=True)
+class SwapOp(Intrinsic):
+    """SWAP(oparg): exchange the top of the operand stack with the value oparg-deep below it (the window between is
+    untouched). A marker for the lowerer's bespoke path: it swaps two localsplus slots in place - a pure relabeling, so
+    no value flows through the fixed-slot recipe walk and there is no refcount effect."""
+
+
+@dc.dataclass(frozen=True)
 class CompareOp(Intrinsic):
     """COMPARE_OP: out = PyObject_RichCompare(left, right, oparg >> 5), then coerced to a bool when oparg & 16 is set.
 

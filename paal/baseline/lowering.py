@@ -56,6 +56,7 @@ from ..opinfo.intrinsics import Operand
 from ..opinfo.intrinsics import Ref
 from ..opinfo.intrinsics import Steal
 from ..opinfo.intrinsics import StoreLocal
+from ..opinfo.intrinsics import SwapOp
 from ..opinfo.intrinsics import Tstate
 from ..opinfo.intrinsics import XClose
 from .frontend import Block
@@ -178,12 +179,12 @@ class _Lowering:
             env = self._instr(instr)
         self._terminate(block.instrs[-1], env, block.successors)
 
-    def _slot_size(self, slot: Slot, instr: DecodedInstr) -> int:
-        sz = eval_size(slot_size_expr(slot), instr.oparg)
-        if sz > 1:
-            # array slots (CALL's args[oparg]) are handled by a bespoke lowering path, not this generic one
-            raise TypeError(f'{instr.opinfo.name}: array stack slot {slot!r} needs dedicated lowering')
-        return sz
+    def _slot_extent(self, slot: Slot, instr: DecodedInstr) -> int:
+        # how many operand-stack slots this slot spans for this oparg: 1 (a plain value), 0 (an absent conditional), or
+        # oparg-sized (a `unused[oparg-1]` window). Named single slots are loaded/stored by the generic walk below; a
+        # multi-slot window is a pass-through we only step over - the offset it contributes is what puts the slots on
+        # the far side of it (a container/value the recipe names) at their correct oparg-deep localsplus index.
+        return eval_size(slot_size_expr(slot), instr.oparg)
 
     def _instr(self, instr: DecodedInstr) -> Env:
         oi = instr.opinfo
@@ -195,6 +196,9 @@ class _Lowering:
         cmp_marker = next((i for i in oi.recipe if isinstance(i, CompareOp)), None)
         if cmp_marker is not None:
             return self._lower_compare(instr, cmp_marker)
+        swap = next((i for i in oi.recipe if isinstance(i, SwapOp)), None)
+        if swap is not None:
+            return self._lower_swap(instr, swap)
 
         n_in = oi.pops(instr.oparg)
         base = self._nlp + instr.stack_depth - n_in  # localsplus index of the first input/output slot
@@ -202,9 +206,10 @@ class _Lowering:
         env: Env = {}
         off = 0
         for slot in oi.inputs:
-            if self._slot_size(slot, instr):  # a present (size-1) input slot; size-0 conditionals are skipped
+            sz = self._slot_extent(slot, instr)
+            if sz == 1:  # a present single input; size-0 conditionals bind nothing, size>1 windows pass through
                 env[slot_name(slot)] = self._b.load(self._slot_addr(base + off), ty=Ty.L)
-                off += 1
+            off += sz
 
         for intr in oi.recipe:
             self._intrinsic(intr, env, instr)
@@ -215,9 +220,10 @@ class _Lowering:
         else:
             off = 0
             for slot in oi.outputs:
-                if self._slot_size(slot, instr):  # store present outputs; skip conditional slots absent for this oparg
+                sz = self._slot_extent(slot, instr)
+                if sz == 1:  # store present single outputs; skip absent conditionals and pass-through windows
                     self._b.store(env[slot_name(slot)], self._slot_addr(base + off), ty=Ty.L)
-                    off += 1
+                off += sz
             self._sync_sp(instr.stack_depth - n_in + oi.pushes(instr.oparg))
         return env
 
@@ -331,6 +337,23 @@ class _Lowering:
         self._b.store(res, self._slot_addr(base), ty=Ty.L)
         self._sync_sp(instr.stack_depth - n_in + 1)
         return {marker.out: res}
+
+    def _lower_swap(self, instr: DecodedInstr, marker: SwapOp) -> Env:
+        # SWAP(oparg): exchange the top slot with the one oparg-deep below it. Both ends stay on the stack (all peek),
+        # so this is a pure two-slot memory swap - no refcount change, no Python, no stack-depth change. The window in
+        # between is untouched. This is oparg-deep addressing at its simplest: address base and base+oparg-1 directly.
+        del marker
+        oparg = instr.oparg
+        n_in = instr.opinfo.pops(oparg)  # bottom + unused[oparg-2] + top = oparg
+        base = self._nlp + instr.stack_depth - n_in
+        lo = self._slot_addr(base)
+        hi = self._slot_addr(base + oparg - 1)
+        a = self._b.load(lo, ty=Ty.L)
+        b = self._b.load(hi, ty=Ty.L)
+        self._b.store(b, lo, ty=Ty.L)
+        self._b.store(a, hi, ty=Ty.L)
+        self._sync_sp(instr.stack_depth)  # no net push/pop
+        return {}
 
     def _lower_for_iter(self, instr: DecodedInstr, successors: tuple[str, ...]) -> None:
         # FOR_ITER (iter -- iter, next). iter is a pass-through kept at `base`; `next` is pushed at base+1 on success.

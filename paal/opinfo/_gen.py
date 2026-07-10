@@ -135,7 +135,10 @@ def _build_one(analysis: object, name: str, recipe: Recipe) -> OpInfo:
     if missing:
         raise RecipeError(f'{name}: recipe does not produce stack outputs {sorted(missing)}')
     refuse_when_present = tuple(dict.fromkeys(
-        slot_size_expr(s) for s in outputs if slot_size_expr(s) != '' and slot_name(s) not in produced
+        slot_size_expr(s) for s in outputs
+        # a sized output the recipe doesn't produce is a refusable conditional (LOAD_GLOBAL's null) - UNLESS it is
+        # also a sized input, i.e. a pass-through window (SWAP/COPY/LIST_APPEND's `unused[oparg-…]`), always present.
+        if slot_size_expr(s) != '' and slot_name(s) not in produced and slot_name(s) not in input_names
     ))
     if uses_oparg and not has_oparg:
         raise RecipeError(f'{name}: recipe uses oparg but the DSL marks no oparg')
@@ -208,6 +211,11 @@ SUPPORTED: tuple[str, ...] = (
     'JUMP_FORWARD',
     'JUMP_BACKWARD',
     'FORMAT_WITH_SPEC',  # added with only a shim + a _LEAF_SHIMS entry - the recipe is recognizer-derived
+    'COPY',
+    'SWAP',
+    'LIST_APPEND',
+    'SET_ADD',
+    'MAP_ADD',
 )
 
 

@@ -63,6 +63,11 @@ def test_table_shapes() -> None:
         'IS_OP',
         'CONTAINS_OP',
         'FORMAT_WITH_SPEC',
+        'COPY',
+        'SWAP',
+        'LIST_APPEND',
+        'SET_ADD',
+        'MAP_ADD',
     }
 
     binop = OP_INFO_BY_NAME['BINARY_OP']
@@ -128,7 +133,7 @@ def test_oparg_sized_stack_slots() -> None:
 def test_derived_views_come_from_single_list() -> None:
     assert all(oi in OP_INFOS for oi in PURE_OP_INFOS)
     assert {oi.name for oi in PURE_OP_INFOS} == {
-        'LOAD_FAST', 'LOAD_FAST_BORROW', 'POP_TOP', 'POP_ITER', 'PUSH_NULL', 'UNARY_NOT',
+        'LOAD_FAST', 'LOAD_FAST_BORROW', 'POP_TOP', 'POP_ITER', 'PUSH_NULL', 'UNARY_NOT', 'COPY', 'SWAP',
     }
 
 

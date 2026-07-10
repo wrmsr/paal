@@ -145,3 +145,32 @@ Still bespoke (correctly): CALL, BUILD_*, FOR_ITER, RETURN_VALUE, the jumps, LOA
 stackref out-params), LOAD_SMALL_INT (immortal array), UNARY_NOT (bool flip). Next natural steps: the comprehension ops
 (`LIST_APPEND`/`SET_ADD`/`MAP_ADD`) need oparg-deep stack addressing; LOAD_GLOBAL/LOAD_ATTR could get *thinner* shims
 now that the generated code can call `_PyEval_LoadGlobalStackRef` / `_Py_LoadAttr_StackRefSteal` directly.
+
+### Oparg-deep stack addressing (SWAP / COPY, and the comprehension ops wired)
+
+Until now the generic lowering only addressed a fixed handful of top-of-stack slots and *rejected* any oparg-sized
+(`unused[oparg-1]`) window - so a recipe couldn't reach a value below one. The fix is small and general: `_instr`'s
+input/output walk now steps over each slot by its **evaluated extent** (`_slot_extent`) instead of a fixed 1 - a size-1
+slot is loaded/stored, a size-0 conditional binds nothing, and a size-N window is a pass-through we only step past. That
+step is exactly what lands the slot on the *far* side of the window (a container the recipe peeks, a value it dups) at
+its correct oparg-deep localsplus index. `eval_size` grew `oparg-1`/`oparg-2`; `_gen` stopped adding a pass-through
+window (an output whose name is also a sized input) to `refuse_when_present`.
+
+That unlocked, as ordinary fixed-slot recipes:
+
+- **COPY(oparg)** = `Dup(bottom -> top)`; the generic store places `top` oparg-deep. **SWAP(oparg)** = a `SwapOp`
+  marker whose bespoke lowering swaps two localsplus slots in place (pure relabeling - no refcount, no Python). Both are
+  `pure`, appear in ordinary code, and are tested end-to-end via `lst[i] += 1` (which emits `COPY 2`, `SWAP 3`,
+  `SWAP 2`) and chained assignment (`COPY 1`).
+- **LIST_APPEND / SET_ADD / MAP_ADD**: the container is peeked at the *bottom* of the `unused[oparg-1]` window with the
+  value(s) on top - the motivating oparg-deep case. Recipes call `PyList_Append` / `PySet_Add` / `PyDict_SetItem`
+  directly (the DSL's `_PyList_AppendTakeRef` is a non-exported header inline; the exported borrow-variants are the
+  refcount-equivalent, all returning `0/-1` so the existing `<0` LeafCallInt error applies). No shims.
+
+The comprehension ops are correct-by-construction on the now-tested machinery (oparg-deep walk + LeafCallInt) but are
+**not reachable end-to-end yet**: an inlined comprehension's bytecode carries an exception table plus
+`LOAD_FAST_AND_CLEAR` / `RERAISE` (the hidden-variable save/restore), and the front-end refuses code with an exception
+table. So they're pinned by a synthetic-`DecodedCode` smoke test (they lower to valid, relocation-free machine code,
+including a deep oparg=5 window) and table-shape assertions, not live execution. Reaching them is the exception-handling
+milestone - the long-planned groundwork - which also unblocks `try`/`except`. 42 ops in the table; 110 tests green;
+`make check` clean.

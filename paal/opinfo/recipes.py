@@ -19,16 +19,19 @@ from .intrinsics import BuildContainer
 from .intrinsics import Close
 from .intrinsics import CompareOp
 from .intrinsics import DoCall
+from .intrinsics import Dup
 from .intrinsics import ForIter
 from .intrinsics import Frame
 from .intrinsics import Intrinsic
 from .intrinsics import IsFalse
 from .intrinsics import IsTrue
 from .intrinsics import LeafCall
+from .intrinsics import LeafCallInt
 from .intrinsics import Null
 from .intrinsics import Oparg
 from .intrinsics import Ref
 from .intrinsics import Steal
+from .intrinsics import SwapOp
 from .intrinsics import Tstate
 
 
@@ -189,6 +192,136 @@ RECIPES: dict[str, Recipe] = {
             ),
             Close(
                 ref='sub',
+            ),
+        ),
+    ),
+
+    # COPY(oparg): top = DUP(bottom), where bottom is oparg-deep (below a pass-through unused[oparg-1] window). The
+    # generic lowering places `top` at the oparg-deep output slot; the window is stepped over untouched.
+    'COPY': Recipe(
+        semantic_uop='_COPY',
+        body=(
+            Dup(
+                ref='bottom',
+                out='top',
+            ),
+        ),
+    ),
+
+    # SWAP(oparg): exchange the top with the value oparg-deep below it. All slots are peek (stay on the stack); SwapOp
+    # marks the lowerer's in-place two-slot memory swap - no value flows through the recipe and there is no refcount
+    # effect, so the body is just the marker.
+    'SWAP': Recipe(
+        semantic_uop='_SWAP',
+        body=(
+            SwapOp(),
+        ),
+    ),
+
+    # LIST_APPEND(oparg): list.append(v). `list` is peeked oparg-deep (below unused[oparg-1]); v is on top and consumed.
+    # PyList_Append borrows both and increfs v into the list, so we close v after (list stays on the stack). The DSL
+    # uses the non-exported _PyList_AppendTakeRef (a header inline); PyList_Append is the exported borrow-equivalent.
+    'LIST_APPEND': Recipe(
+        semantic_uop='_LIST_APPEND',
+        body=(
+            AsObjectBorrow(
+                ref='list',
+                out='list_o',
+            ),
+            AsObjectBorrow(
+                ref='v',
+                out='v_o',
+            ),
+            LeafCallInt(
+                sym='PyList_Append',
+                args=(
+                    Ref(
+                        name='list_o',
+                    ),
+                    Ref(
+                        name='v_o',
+                    ),
+                ),
+                out='err',
+                may_error=True,
+            ),
+            Close(
+                ref='v',
+            ),
+        ),
+    ),
+
+    # SET_ADD(oparg): set.add(v). Same shape as LIST_APPEND; PySet_Add is the exported borrow-equivalent of the DSL's
+    # _PySet_AddTakeRef (returns 0/-1, so the <0 error test applies).
+    'SET_ADD': Recipe(
+        semantic_uop='_SET_ADD',
+        body=(
+            AsObjectBorrow(
+                ref='set',
+                out='set_o',
+            ),
+            AsObjectBorrow(
+                ref='v',
+                out='v_o',
+            ),
+            LeafCallInt(
+                sym='PySet_Add',
+                args=(
+                    Ref(
+                        name='set_o',
+                    ),
+                    Ref(
+                        name='v_o',
+                    ),
+                ),
+                out='err',
+                may_error=True,
+            ),
+            Close(
+                ref='v',
+            ),
+        ),
+    ),
+
+    # MAP_ADD(oparg): dict[key] = value. dict_st is peeked oparg-deep; key and value are on top and consumed.
+    # PyDict_SetItem borrows all three and increfs key/value in, so we close key and value after (the DSL uses the
+    # exported-but-stealing _PyDict_SetItem_Take2; PyDict_SetItem is the borrow-equivalent).
+    'MAP_ADD': Recipe(
+        semantic_uop='_MAP_ADD',
+        body=(
+            AsObjectBorrow(
+                ref='dict_st',
+                out='dict_o',
+            ),
+            AsObjectBorrow(
+                ref='key',
+                out='key_o',
+            ),
+            AsObjectBorrow(
+                ref='value',
+                out='value_o',
+            ),
+            LeafCallInt(
+                sym='PyDict_SetItem',
+                args=(
+                    Ref(
+                        name='dict_o',
+                    ),
+                    Ref(
+                        name='key_o',
+                    ),
+                    Ref(
+                        name='value_o',
+                    ),
+                ),
+                out='err',
+                may_error=True,
+            ),
+            Close(
+                ref='key',
+            ),
+            Close(
+                ref='value',
             ),
         ),
     ),
