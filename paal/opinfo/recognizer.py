@@ -79,6 +79,9 @@ _DIRECT_LEAVES: frozenset[str] = frozenset({
 _DIRECT_INT_LEAVES: frozenset[str] = frozenset({
     'PyObject_IsTrue',
     'PySequence_Contains',
+    'PyObject_SetAttr',   # STORE_ATTR
+    'PyObject_DelItem',   # DELETE_SUBSCR
+    'PyObject_DelAttr',   # DELETE_ATTR
 })
 
 # uop parts that carry no operand-stack semantics we model; skipped when picking an instruction's single semantic uop.
@@ -315,11 +318,12 @@ class _Recognizer:
                     raise _FailError('getlocal-index', ' '.join(txt))
                 self._emit(LoadLocal(index=oe2, out=name))
                 return
-            if fn == 'GETITEM' and len(args) == 2 and _texts(args[0]) == ['FRAME_CO_CONSTS']:
+            if fn == 'GETITEM' and len(args) == 2 and _texts(args[0]) in (['FRAME_CO_CONSTS'], ['FRAME_CO_NAMES']):
                 oe3 = _oparg_expr(args[1], self._env)
                 if oe3 is None:
                     raise _FailError('getitem-index', ' '.join(txt))
-                self._emit(LeafCall(sym='paal_frame_const', args=(Frame(), oe3), out=name))
+                shim = 'paal_frame_const' if _texts(args[0]) == ['FRAME_CO_CONSTS'] else 'paal_frame_name'
+                self._emit(LeafCall(sym=shim, args=(Frame(), oe3), out=name))
                 return
             if fn in _DIRECT_LEAVES:
                 # call the exported CPython symbol directly; paal.symbols resolves its address at compile time
@@ -438,15 +442,18 @@ class _Recognizer:
 
     def _error_if(self, cond: list[Token]) -> None:
         txt = _texts(cond)
-        # `<name> == NULL`: a NULL-returning leaf errored. `<name> < 0`: a C-int leaf returned the -1 error sentinel.
-        if len(txt) == 3 and txt[0] in self._by_out:
+        # `<name>` alone or `<name> != 0`: a C-int leaf's nonzero (-1) error sentinel (SetAttr/DelItem return 0/-1).
+        if (len(txt) == 1 or txt[1:] in (['!=', '0'], ['<', '0'])) and txt[0] in self._by_out:
             idx = self._by_out[txt[0]]
             leaf = self._body[idx]
-            if txt[1] == '==' and txt[2] == 'NULL' and isinstance(leaf, (LeafCall, LeafCallTable)):
+            if isinstance(leaf, LeafCallInt):
                 self._body[idx] = dc.replace(leaf, may_error=True)
                 return
-            if txt[1] == '<' and txt[2] == '0' and isinstance(leaf, LeafCallInt):
-                self._body[idx] = dc.replace(leaf, may_error=True)
+        # `<name> == NULL`: a NULL-returning leaf errored.
+        if len(txt) == 3 and txt[1] == '==' and txt[2] == 'NULL' and txt[0] in self._by_out:
+            idx = self._by_out[txt[0]]
+            if isinstance(self._body[idx], (LeafCall, LeafCallTable)):
+                self._body[idx] = dc.replace(self._body[idx], may_error=True)  # type: ignore[type-var]
                 return
         raise _FailError('error-shape', ' '.join(txt))
 

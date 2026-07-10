@@ -20,24 +20,31 @@ from .intrinsics import CheckLocalBound
 from .intrinsics import Close
 from .intrinsics import CompareOp
 from .intrinsics import DoCall
+from .intrinsics import DoCallKw
 from .intrinsics import Dup
 from .intrinsics import ForIter
 from .intrinsics import Frame
 from .intrinsics import Intrinsic
 from .intrinsics import IsFalse
+from .intrinsics import IsNone
+from .intrinsics import IsNotNone
 from .intrinsics import IsTrue
 from .intrinsics import LeafCall
 from .intrinsics import LeafCallInt
 from .intrinsics import LoadLocal
+from .intrinsics import New
 from .intrinsics import Null
 from .intrinsics import Oparg
 from .intrinsics import PushExcInfo
+from .intrinsics import RaiseVarargs
 from .intrinsics import Ref
 from .intrinsics import Reraise
+from .intrinsics import SetFunctionAttribute
 from .intrinsics import Steal
 from .intrinsics import StoreLocal
 from .intrinsics import SwapOp
 from .intrinsics import Tstate
+from .intrinsics import UnpackSequence
 from .intrinsics import XClose
 
 
@@ -51,6 +58,9 @@ class Recipe:
     control: str = 'next'           # how the op ends its block: 'next'|'return'|'jump'|'branch' (see OpInfo)
     branch_flag: str = ''           # for control=='branch', the recipe-local word to jnz on
     also_uops: tuple[str, ...] = ()  # extra append-only uops whose pushes join the stack shape (LOAD_GLOBAL's null)
+    # explicit (inputs, outputs) net stack effect, each a tuple of size-1 slot names - for a composite op whose uops
+    # split the effect across a consumed intermediate (POP_JUMP_IF_NONE), so no single uop has the net shape.
+    stack: tuple[tuple[str, ...], tuple[str, ...]] | None = None
 
 
 # Insertion order is preserved into the generated table (author-controlled, deterministic). Formatted to match the
@@ -160,6 +170,16 @@ RECIPES: dict[str, Recipe] = {
         ),
     ),
 
+    # CALL_KW: like CALL but with a trailing kwnames tuple ([callable, self_or_null, args[oparg], kwnames] -- res).
+    'CALL_KW': Recipe(
+        semantic_uop='_DO_CALL_KW',
+        body=(
+            DoCallKw(
+                out='res',
+            ),
+        ),
+    ),
+
     # Container builds are variable-arity (values[oparg], or values[oparg*2] pairs for MAP); BuildContainer marks the
     # lowerer's bespoke path. Subscript reads (x[i]) need no recipe - they are BINARY_OP with the '[]' operator.
     'BUILD_LIST': Recipe(
@@ -198,6 +218,141 @@ RECIPES: dict[str, Recipe] = {
             BuildContainer(
                 out='map',
                 shim='paal_build_map',
+            ),
+        ),
+    ),
+
+    # --- closures (cell variables) ---
+    # MAKE_CELL(oparg): wrap localsplus[oparg] in a fresh cell (may fail to allocate). No stack effect.
+    'MAKE_CELL': Recipe(
+        semantic_uop='_MAKE_CELL',
+        body=(
+            LeafCallInt(
+                sym='paal_make_cell',
+                args=(
+                    Frame(),
+                    Oparg(),
+                ),
+                out='err',
+                may_error=True,
+            ),
+        ),
+    ),
+
+    # COPY_FREE_VARS(oparg): copy the function's closure cells into the frame's free-variable slots. No stack effect.
+    'COPY_FREE_VARS': Recipe(
+        semantic_uop='_COPY_FREE_VARS',
+        body=(
+            LeafCall(
+                sym='paal_copy_free_vars',
+                args=(
+                    Frame(),
+                    Oparg(),
+                ),
+                out=None,
+            ),
+        ),
+    ),
+
+    # LOAD_DEREF(oparg): read the cell at localsplus[oparg]. NameError if the cell is empty (unbound free variable).
+    'LOAD_DEREF': Recipe(
+        semantic_uop='_LOAD_DEREF',
+        body=(
+            LeafCall(
+                sym='paal_load_deref',
+                args=(
+                    Tstate(),
+                    Frame(),
+                    Oparg(),
+                ),
+                out='obj',
+                may_error=True,
+            ),
+            Steal(
+                obj='obj',
+                out='value',
+            ),
+        ),
+    ),
+
+    # STORE_DEREF(oparg): set the cell at localsplus[oparg] to v. PyCell_Set increfs, so v is closed after.
+    'STORE_DEREF': Recipe(
+        semantic_uop='_STORE_DEREF',
+        body=(
+            AsObjectBorrow(
+                ref='v',
+                out='v_o',
+            ),
+            LeafCall(
+                sym='paal_store_deref',
+                args=(
+                    Frame(),
+                    Oparg(),
+                    Ref(
+                        name='v_o',
+                    ),
+                ),
+                out=None,
+            ),
+            Close(
+                ref='v',
+            ),
+        ),
+    ),
+
+    # MAKE_FUNCTION(codeobj -- func): build a function from a code object + the frame's globals.
+    'MAKE_FUNCTION': Recipe(
+        semantic_uop='_MAKE_FUNCTION',
+        body=(
+            AsObjectBorrow(
+                ref='codeobj_st',
+                out='codeobj_o',
+            ),
+            LeafCall(
+                sym='paal_make_function',
+                args=(
+                    Frame(),
+                    Ref(
+                        name='codeobj_o',
+                    ),
+                ),
+                out='func_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='func_o',
+                out='func',
+            ),
+            Close(
+                ref='codeobj_st',
+            ),
+        ),
+    ),
+
+    # SET_FUNCTION_ATTRIBUTE(oparg) (attr, func -- func): install attr into func's defaults/closure/annotations slot.
+    'SET_FUNCTION_ATTRIBUTE': Recipe(
+        semantic_uop='_SET_FUNCTION_ATTRIBUTE',
+        body=(
+            SetFunctionAttribute(),
+        ),
+    ),
+
+    # UNPACK_SEQUENCE(oparg): `a, b, c = seq`. UnpackSequence marks the lowerer's bespoke path (writes oparg slots).
+    'UNPACK_SEQUENCE': Recipe(
+        semantic_uop='_UNPACK_SEQUENCE',
+        body=(
+            UnpackSequence(),
+        ),
+    ),
+
+    # BUILD_STRING: join oparg string pieces (f-string concatenation). Like the BUILD_* containers - an oparg-sized
+    # value window joined by paal_build_string into one str.
+    'BUILD_STRING': Recipe(
+        semantic_uop='_BUILD_STRING',
+        body=(
+            BuildContainer(
+                out='str',
+                shim='paal_build_string',
             ),
         ),
     ),
@@ -369,6 +524,275 @@ RECIPES: dict[str, Recipe] = {
             ),
             Close(
                 ref='key',
+            ),
+            Close(
+                ref='value',
+            ),
+        ),
+    ),
+
+    # POP_JUMP_IF_NONE / POP_JUMP_IF_NOT_NONE: `if x is None`. Composite (_IS_NONE + _POP_JUMP_IF_TRUE), so the net
+    # (value --) stack is stated explicitly. The value is closed (safe: None is immortal, close is a no-op).
+    'POP_JUMP_IF_NONE': Recipe(
+        semantic_uop='_IS_NONE',
+        stack=(('value',), ()),
+        control='branch',
+        branch_flag='flag',
+        body=(
+            IsNone(
+                ref='value',
+                out='flag',
+            ),
+            Close(
+                ref='value',
+            ),
+        ),
+    ),
+
+    'POP_JUMP_IF_NOT_NONE': Recipe(
+        semantic_uop='_IS_NONE',
+        stack=(('value',), ()),
+        control='branch',
+        branch_flag='flag',
+        body=(
+            IsNotNone(
+                ref='value',
+                out='flag',
+            ),
+            Close(
+                ref='value',
+            ),
+        ),
+    ),
+
+    # FORMAT_SIMPLE: the f-string `{x}` conversion (str fast-path, else format()). CONVERT_VALUE: the `!s`/`!r`/`!a`
+    # conversion by oparg. Both borrow the value, call a shim (owned/NULL), steal the result, close the value.
+    'FORMAT_SIMPLE': Recipe(
+        semantic_uop='_FORMAT_SIMPLE',
+        body=(
+            AsObjectBorrow(
+                ref='value',
+                out='value_o',
+            ),
+            LeafCall(
+                sym='paal_format_simple',
+                args=(
+                    Ref(
+                        name='value_o',
+                    ),
+                ),
+                out='res_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='res_o',
+                out='res',
+            ),
+            Close(
+                ref='value',
+            ),
+        ),
+    ),
+
+    'CONVERT_VALUE': Recipe(
+        semantic_uop='_CONVERT_VALUE',
+        body=(
+            AsObjectBorrow(
+                ref='value',
+                out='value_o',
+            ),
+            LeafCall(
+                sym='paal_convert_value',
+                args=(
+                    Oparg(),
+                    Ref(
+                        name='value_o',
+                    ),
+                ),
+                out='result_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='result_o',
+                out='result',
+            ),
+            Close(
+                ref='value',
+            ),
+        ),
+    ),
+
+    # LOAD_COMMON_CONSTANT: a per-interpreter common constant (AssertionError / NotImplementedError) by index - what
+    # `assert` loads to raise. Immortal, so New is a no-op incref.
+    'LOAD_COMMON_CONSTANT': Recipe(
+        semantic_uop='_LOAD_COMMON_CONSTANT',
+        body=(
+            LeafCall(
+                sym='paal_common_constant',
+                args=(
+                    Tstate(),
+                    Oparg(),
+                ),
+                out='obj',
+            ),
+            New(
+                obj='obj',
+                out='value',
+            ),
+        ),
+    ),
+
+    # STORE_GLOBAL: globals()[name] = v. paal_store_global does the co_names lookup + PyDict_SetItem (0/-1).
+    'STORE_GLOBAL': Recipe(
+        semantic_uop='_STORE_GLOBAL',
+        body=(
+            AsObjectBorrow(
+                ref='v',
+                out='v_o',
+            ),
+            LeafCallInt(
+                sym='paal_store_global',
+                args=(
+                    Frame(),
+                    Oparg(),
+                    Ref(
+                        name='v_o',
+                    ),
+                ),
+                out='err',
+                may_error=True,
+            ),
+            Close(
+                ref='v',
+            ),
+        ),
+    ),
+
+    # BINARY_SLICE: container[start:stop]. paal_binary_slice builds the slice, subscripts, drops it (owned res / NULL).
+    'BINARY_SLICE': Recipe(
+        semantic_uop='_BINARY_SLICE',
+        body=(
+            AsObjectBorrow(
+                ref='container',
+                out='container_o',
+            ),
+            AsObjectBorrow(
+                ref='start',
+                out='start_o',
+            ),
+            AsObjectBorrow(
+                ref='stop',
+                out='stop_o',
+            ),
+            LeafCall(
+                sym='paal_binary_slice',
+                args=(
+                    Ref(
+                        name='container_o',
+                    ),
+                    Ref(
+                        name='start_o',
+                    ),
+                    Ref(
+                        name='stop_o',
+                    ),
+                ),
+                out='res_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='res_o',
+                out='res',
+            ),
+            Close(
+                ref='container',
+            ),
+            Close(
+                ref='start',
+            ),
+            Close(
+                ref='stop',
+            ),
+        ),
+    ),
+
+    # STORE_SLICE: container[start:stop] = v. paal_store_slice builds the slice + PyObject_SetItem (0/-1).
+    'STORE_SLICE': Recipe(
+        semantic_uop='_STORE_SLICE',
+        body=(
+            AsObjectBorrow(
+                ref='container',
+                out='container_o',
+            ),
+            AsObjectBorrow(
+                ref='start',
+                out='start_o',
+            ),
+            AsObjectBorrow(
+                ref='stop',
+                out='stop_o',
+            ),
+            AsObjectBorrow(
+                ref='v',
+                out='v_o',
+            ),
+            LeafCallInt(
+                sym='paal_store_slice',
+                args=(
+                    Ref(
+                        name='container_o',
+                    ),
+                    Ref(
+                        name='start_o',
+                    ),
+                    Ref(
+                        name='stop_o',
+                    ),
+                    Ref(
+                        name='v_o',
+                    ),
+                ),
+                out='err',
+                may_error=True,
+            ),
+            Close(
+                ref='v',
+            ),
+            Close(
+                ref='container',
+            ),
+            Close(
+                ref='start',
+            ),
+            Close(
+                ref='stop',
+            ),
+        ),
+    ),
+
+    # CALL_INTRINSIC_1: dispatch to a unary intrinsic (UNARY_POSITIVE, import-star, typevar, ...) by oparg.
+    'CALL_INTRINSIC_1': Recipe(
+        semantic_uop='_CALL_INTRINSIC_1',
+        body=(
+            AsObjectBorrow(
+                ref='value',
+                out='value_o',
+            ),
+            LeafCall(
+                sym='paal_call_intrinsic_1',
+                args=(
+                    Tstate(),
+                    Oparg(),
+                    Ref(
+                        name='value_o',
+                    ),
+                ),
+                out='res_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='res_o',
+                out='res',
             ),
             Close(
                 ref='value',
@@ -586,6 +1010,17 @@ RECIPES: dict[str, Recipe] = {
                 ),
                 out=None,
             ),
+        ),
+    ),
+
+    # RAISE_VARARGS(oparg): the `raise` statement (oparg 0/1/2 = bare / raise exc / raise exc from cause). RaiseVarargs
+    # marks the lowerer's bespoke terminator: steal the operands, call paal_raise (which sets the exception), then
+    # unwind at this instruction's exception dest.
+    'RAISE_VARARGS': Recipe(
+        semantic_uop='_RAISE_VARARGS',
+        control='raise',
+        body=(
+            RaiseVarargs(),
         ),
     ),
 

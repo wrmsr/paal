@@ -184,6 +184,22 @@ class IsTrue(Intrinsic):
 
 
 @dc.dataclass(frozen=True)
+class IsNone(Intrinsic):
+    """out = PyStackRef_IsNone(ref): a 0/1 word - ref is the None singleton (shimmed). POP_JUMP_IF_NONE's flag."""
+
+    ref: str
+    out: str
+
+
+@dc.dataclass(frozen=True)
+class IsNotNone(Intrinsic):
+    """out = !PyStackRef_IsNone(ref): a 0/1 word (shimmed). POP_JUMP_IF_NOT_NONE's branch flag."""
+
+    ref: str
+    out: str
+
+
+@dc.dataclass(frozen=True)
 class BuildContainer(Intrinsic):
     """out = build a container from the operand-stack values[] window via `shim` (may raise on allocation/hashing).
 
@@ -197,6 +213,19 @@ class BuildContainer(Intrinsic):
 
 
 @dc.dataclass(frozen=True)
+class SetFunctionAttribute(Intrinsic):
+    """SET_FUNCTION_ATTRIBUTE(oparg) (attr, func -- func): install attr into func's defaults/closure/annotations slot
+    (by oparg) and pass func through. A marker for the lowerer's bespoke path (attr is stolen into an internal field
+    and func moves down a slot, past the consumed attr - not a fixed-slot shape)."""
+
+
+@dc.dataclass(frozen=True)
+class UnpackSequence(Intrinsic):
+    """UNPACK_SEQUENCE(oparg): unpack the sequence into `oparg` stack slots. A marker for the lowerer's bespoke path -
+    it steals the sequence and calls the unpack helper with a pointer to the (oparg-sized) output window."""
+
+
+@dc.dataclass(frozen=True)
 class DoCall(Intrinsic):
     """out = vectorcall of the operand-stack [callable, self_or_null, args[oparg]] window (may raise).
 
@@ -204,6 +233,14 @@ class DoCall(Intrinsic):
     loop, neither of which the fixed-slot recipe walk expresses. The lowerer computes the localsplus args pointer,
     calls the paal_call shim, and closes callable/self/args on the success path.
     """
+
+    out: str
+
+
+@dc.dataclass(frozen=True)
+class DoCallKw(Intrinsic):
+    """out = vectorcall of the [callable, self_or_null, args[oparg], kwnames] window (may raise). Like DoCall but the
+    trailing kwnames tuple names the keyword arguments; a marker for the lowerer's bespoke CALL path."""
 
     out: str
 
@@ -225,6 +262,13 @@ class PushExcInfo(Intrinsic):
     """PUSH_EXC_INFO(exc -- prev_exc, new_exc): install `exc` as the handled exception (tstate->exc_info) and push the
     previous one below it (new_exc is the same stackref, moved up). A marker for the lowerer's bespoke path - it calls
     paal_push_exc_info and moves the incoming exception up a slot, neither expressible as a fixed-slot recipe."""
+
+
+@dc.dataclass(frozen=True)
+class RaiseVarargs(Intrinsic):
+    """RAISE_VARARGS(oparg): the `raise` statement. oparg 0 = bare re-raise, 1 = `raise exc`, 2 = `raise exc from Y`.
+    A marker for the lowerer's bespoke terminator - it steals the oparg-many operands, calls paal_raise, and jumps to
+    this instruction's exception dest (an enclosing handler if protected, else the frame exit)."""
 
 
 @dc.dataclass(frozen=True)

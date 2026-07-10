@@ -25,57 +25,13 @@ def test_generated_table_is_up_to_date() -> None:
 
 
 def test_table_shapes() -> None:
-    assert set(OP_INFO_BY_NAME) == {
-        'LOAD_FAST',
-        'LOAD_FAST_BORROW',
-        'LOAD_FAST_BORROW_LOAD_FAST_BORROW',
-        'LOAD_CONST',
-        'LOAD_SMALL_INT',
-        'BINARY_OP',
-        'RETURN_VALUE',
-        'STORE_FAST',
-        'STORE_FAST_LOAD_FAST',
-        'STORE_FAST_STORE_FAST',
-        'LOAD_FAST_LOAD_FAST',
-        'TO_BOOL',
-        'COMPARE_OP',
-        'POP_JUMP_IF_FALSE',
-        'POP_JUMP_IF_TRUE',
-        'JUMP_FORWARD',
-        'JUMP_BACKWARD',
-        'LOAD_GLOBAL',
-        'LOAD_ATTR',
-        'PUSH_NULL',
-        'POP_TOP',
-        'CALL',
-        'GET_ITER',
-        'FOR_ITER',
-        'END_FOR',
-        'POP_ITER',
-        'BUILD_LIST',
-        'BUILD_TUPLE',
-        'BUILD_SET',
-        'BUILD_MAP',
-        'STORE_SUBSCR',
-        'UNARY_NEGATIVE',
-        'UNARY_INVERT',
-        'UNARY_NOT',
-        'IS_OP',
-        'CONTAINS_OP',
-        'FORMAT_WITH_SPEC',
-        'COPY',
-        'SWAP',
-        'LIST_APPEND',
-        'SET_ADD',
-        'MAP_ADD',
-        'LOAD_FAST_AND_CLEAR',
-        'RERAISE',
-        'PUSH_EXC_INFO',
-        'CHECK_EXC_MATCH',
-        'POP_EXCEPT',
-        'LOAD_FAST_CHECK',
-        'DELETE_FAST',
-    }
+    from .._gen import SUPPORTED  # noqa: PLC0415
+
+    # the generated table has exactly the ops _gen.SUPPORTED lists (its source of truth), no dupes
+    assert set(OP_INFO_BY_NAME) == set(SUPPORTED)
+    assert len(OP_INFO_BY_NAME) == len(SUPPORTED)
+    # a few anchors that must always be present as coverage grows
+    assert {'LOAD_FAST', 'BINARY_OP', 'RETURN_VALUE', 'CALL', 'FOR_ITER', 'RAISE_VARARGS'} <= set(OP_INFO_BY_NAME)
 
     binop = OP_INFO_BY_NAME['BINARY_OP']
     assert binop.inputs == ('lhs', 'rhs')

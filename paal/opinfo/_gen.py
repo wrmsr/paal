@@ -17,15 +17,19 @@ from .intrinsics import BuildContainer
 from .intrinsics import CheckLocalBound
 from .intrinsics import CompareOp
 from .intrinsics import DoCall
+from .intrinsics import DoCallKw
 from .intrinsics import ForIter
 from .intrinsics import LeafCall
 from .intrinsics import LeafCallInt
 from .intrinsics import LeafCallTable
 from .intrinsics import OpargExpr
 from .intrinsics import PushExcInfo
+from .intrinsics import RaiseVarargs
 from .intrinsics import Ref
 from .intrinsics import Reraise
+from .intrinsics import SetFunctionAttribute
 from .intrinsics import SwapOp
+from .intrinsics import UnpackSequence
 from .opinfo import CONTROL_KINDS
 from .opinfo import OpInfo
 from .opinfo import Slot
@@ -48,7 +52,10 @@ class RecipeError(Exception):
 
 # Markers whose bespoke lowering owns the op's whole stack effect (variable-arity windows, in-place swaps, multi-output
 # handler entries); the fixed-slot output-production check does not apply to a recipe containing one.
-_SELF_LOWERING = (DoCall, BuildContainer, ForIter, CompareOp, SwapOp, Reraise, PushExcInfo)
+_SELF_LOWERING = (
+    DoCall, DoCallKw, BuildContainer, ForIter, CompareOp, SwapOp, Reraise, PushExcInfo, RaiseVarargs, UnpackSequence,
+    SetFunctionAttribute,
+)
 
 
 def _csrc_path() -> str:
@@ -101,8 +108,17 @@ def _build_one(analysis: object, name: str, recipe: Recipe) -> OpInfo:
         raise RecipeError(f'{name}: not an instruction in bytecodes.c')
 
     uop = _find_uop(inst, recipe.semantic_uop, name)
-    inputs: tuple[Slot, ...] = tuple(_slot(s) for s in uop.stack.inputs)
-    outputs: list[Slot] = [_slot(s) for s in uop.stack.outputs]
+    inputs: tuple[Slot, ...]
+    outputs: list[Slot]
+    if recipe.stack is not None:
+        # A composite op whose uops split the effect across a consumed intermediate (POP_JUMP_IF_NONE = _IS_NONE +
+        # _POP_JUMP_IF_TRUE) has no single uop with the net effect; the recipe states it explicitly (each name a plain
+        # size-1 slot). has_oparg/pure still come from the named semantic uop.
+        inputs = tuple(recipe.stack[0])
+        outputs = list(recipe.stack[1])
+    else:
+        inputs = tuple(_slot(s) for s in uop.stack.inputs)
+        outputs = [_slot(s) for s in uop.stack.outputs]
     has_oparg = bool(uop.properties.oparg)
     pure = bool(uop.properties.pure)
 
@@ -145,7 +161,7 @@ def _build_one(analysis: object, name: str, recipe: Recipe) -> OpInfo:
     }
     if missing:
         raise RecipeError(f'{name}: recipe does not produce stack outputs {sorted(missing)}')
-    refuse_when_present = tuple(dict.fromkeys(
+    refuse_when_present = () if self_lowering else tuple(dict.fromkeys(
         slot_size_expr(s) for s in outputs
         # a sized output the recipe doesn't produce is a refusable conditional (LOAD_GLOBAL's null) - UNLESS it is
         # also a sized input, i.e. a pass-through window (SWAP/COPY/LIST_APPEND's `unused[oparg-…]`), always present.
@@ -201,6 +217,7 @@ SUPPORTED: tuple[str, ...] = (
     'STORE_FAST',
     'POP_TOP',
     'CALL',
+    'CALL_KW',
     'BUILD_LIST',
     'BUILD_TUPLE',
     'BUILD_SET',
@@ -234,6 +251,27 @@ SUPPORTED: tuple[str, ...] = (
     'POP_EXCEPT',
     'LOAD_FAST_CHECK',
     'DELETE_FAST',
+    'RAISE_VARARGS',
+    'LOAD_COMMON_CONSTANT',
+    'STORE_ATTR',
+    'DELETE_ATTR',
+    'DELETE_SUBSCR',
+    'STORE_GLOBAL',
+    'BINARY_SLICE',
+    'STORE_SLICE',
+    'CALL_INTRINSIC_1',
+    'POP_JUMP_IF_NONE',
+    'POP_JUMP_IF_NOT_NONE',
+    'FORMAT_SIMPLE',
+    'CONVERT_VALUE',
+    'BUILD_STRING',
+    'UNPACK_SEQUENCE',
+    'MAKE_CELL',
+    'COPY_FREE_VARS',
+    'LOAD_DEREF',
+    'STORE_DEREF',
+    'MAKE_FUNCTION',
+    'SET_FUNCTION_ATTRIBUTE',
 )
 
 

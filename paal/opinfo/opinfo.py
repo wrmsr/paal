@@ -22,7 +22,7 @@ from .intrinsics import Intrinsic
 #   'jump'     - unconditionally jumps to its target (JUMP_FORWARD/BACKWARD)
 #   'branch'   - jumps to its target when `branch_flag` (a recipe-local 0/1 word) is nonzero, else falls through
 #   'for_iter' - FOR_ITER: bespoke-lowered; taken (exhausted) edge is one operand shallower than the fall-through
-CONTROL_KINDS: frozenset[str] = frozenset({'next', 'return', 'jump', 'branch', 'for_iter', 'reraise'})
+CONTROL_KINDS: frozenset[str] = frozenset({'next', 'return', 'jump', 'branch', 'for_iter', 'reraise', 'raise'})
 
 
 @dc.dataclass(frozen=True)
@@ -50,6 +50,8 @@ def eval_size(expr: str, oparg: int) -> int:
     if expr == '':
         return 1
     e = expr.replace(' ', '')
+    if e == '0':  # a zero-size marker slot (UNPACK_SEQUENCE's `top` pointer)
+        return 0
     if e == 'oparg':
         return oparg
     if e == 'oparg&1':

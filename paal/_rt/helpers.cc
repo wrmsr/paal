@@ -5,11 +5,16 @@
 #include "rt.hh"
 
 #include "internal/pycore_call.h"      // _PY_FASTCALL_SMALL_STACK
-#include "internal/pycore_ceval.h"     // _PY_EVAL_EVENTS_MASK, _Py_HandlePending, _PyObjectArray_*
+#include "internal/pycore_function.h"  // _PyFunction_SetVersion (MAKE_FUNCTION)
+#include "internal/pycore_ceval.h"     // _PY_EVAL_EVENTS_MASK, _Py_HandlePending, _PyObjectArray_*, unpack-iterable
+#include "internal/pycore_interp_structs.h"  // PyInterpreterState::common_consts (LOAD_COMMON_CONSTANT)
+#include "internal/pycore_intrinsics.h"  // _PyIntrinsics_UnaryFunctions (CALL_INTRINSIC_1)
 #include "internal/pycore_long.h"      // _PyLong_SMALL_INTS, _PY_NSMALLNEGINTS
+#include "internal/pycore_opcode_utils.h"  // MAKE_FUNCTION_ANNOTATE (SET_FUNCTION_ATTRIBUTE)
 #include "internal/pycore_qsbr.h"      // _Py_qsbr_quiescent_state
 #include "internal/pycore_stackref.h"  // _PyStackRef and its ops
 #include "internal/pycore_tstate.h"    // _PyThreadStateImpl (for the qsbr handle)
+#include "internal/pycore_unicodeobject.h"  // _PyUnicode_JoinArray (BUILD_STRING)
 
 
 static uint64_t
@@ -237,6 +242,222 @@ paal_frame_const(_PyInterpreterFrame *frame, uint32_t index)
 }
 
 
+// UNPACK_SEQUENCE: unpack `seq` (owned, stolen off the stack) into `oparg` stackrefs written below `sp` (sp[-1] = first
+// element, on top). Consumes seq. Returns nonzero on success, 0 on error (matching the DSL's ERROR_IF(res == 0)).
+static int
+paal_unpack_sequence(PyThreadState *tstate, PyObject *seq, int oparg, _PyStackRef *sp)
+{
+    int res = _PyEval_UnpackIterableStackRef(tstate, seq, oparg, -1, sp);
+    Py_DECREF(seq);
+    return res;
+}
+
+
+// BUILD_STRING: join oparg string pieces (f-string concatenation) with an empty separator into a new str, or NULL.
+// Mirrors paal_build_* (a _PyStackRef window + oparg); the pieces are borrowed and the generated code closes them.
+static PyObject *
+paal_build_string(_PyStackRef *pieces, int oparg)
+{
+    PyObject *stackbuf[8];
+    PyObject **items = oparg <= 8 ? stackbuf : static_cast<PyObject **>(PyMem_Malloc(static_cast<size_t>(oparg) * sizeof(PyObject *)));
+    if (items == nullptr) {
+        return PyErr_NoMemory();
+    }
+    for (int i = 0; i < oparg; i++) {
+        items[i] = PyStackRef_AsPyObjectBorrow(pieces[i]);
+    }
+    PyObject *sep = PyUnicode_New(0, 0);  // empty separator
+    PyObject *res = sep != nullptr ? _PyUnicode_JoinArray(sep, items, oparg) : nullptr;
+    Py_XDECREF(sep);
+    if (items != stackbuf) {
+        PyMem_Free(items);
+    }
+    return res;
+}
+
+
+// POP_JUMP_IF_NONE / POP_JUMP_IF_NOT_NONE: is the value the None singleton? 0/1 words for the branch flag.
+static int
+paal_sr_is_none(_PyStackRef ref)
+{
+    return PyStackRef_IsNone(ref);
+}
+
+
+static int
+paal_sr_is_not_none(_PyStackRef ref)
+{
+    return !PyStackRef_IsNone(ref);
+}
+
+
+// FORMAT_SIMPLE: the f-string `{x}` conversion - a str passes through, anything else is format()'d. Owned / NULL.
+static PyObject *
+paal_format_simple(PyObject *value)
+{
+    if (PyUnicode_CheckExact(value)) {
+        return Py_NewRef(value);
+    }
+    return PyObject_Format(value, nullptr);
+}
+
+
+// CONVERT_VALUE: the f-string `!s` / `!r` / `!a` conversion, dispatched by oparg. Owned / NULL.
+static PyObject *
+paal_convert_value(uint32_t oparg, PyObject *value)
+{
+    return _PyEval_ConversionFuncs[oparg](value);
+}
+
+
+// --- closures (cell variables) ---
+
+// MAKE_CELL: wrap localsplus[oparg] (a value or empty) in a fresh cell, replacing the slot. Returns 0/-1.
+static int
+paal_make_cell(_PyInterpreterFrame *frame, uint32_t oparg)
+{
+    _PyStackRef *slot = &_PyFrame_GetLocalsArray(frame)[oparg];
+    PyObject *cell = PyCell_New(PyStackRef_AsPyObjectBorrow(*slot));
+    if (cell == nullptr) {
+        return -1;
+    }
+    _PyStackRef tmp = *slot;
+    *slot = PyStackRef_FromPyObjectSteal(cell);
+    PyStackRef_XCLOSE(tmp);
+    return 0;
+}
+
+
+// COPY_FREE_VARS: copy the function's oparg closure cells into the trailing free-variable slots of localsplus.
+static void
+paal_copy_free_vars(_PyInterpreterFrame *frame, uint32_t oparg)
+{
+    PyCodeObject *co = _PyFrame_GetCode(frame);
+    PyFunctionObject *func = reinterpret_cast<PyFunctionObject *>(PyStackRef_AsPyObjectBorrow(frame->f_funcobj));
+    PyObject *closure = func->func_closure;
+    _PyStackRef *lp = _PyFrame_GetLocalsArray(frame);
+    int offset = co->co_nlocalsplus - static_cast<int>(oparg);
+    for (int i = 0; i < static_cast<int>(oparg); i++) {
+        lp[offset + i] = PyStackRef_FromPyObjectNew(PyTuple_GET_ITEM(closure, i));
+    }
+}
+
+
+// LOAD_DEREF: read the cell at localsplus[oparg]. Owned value, or NULL with NameError set if the cell is empty.
+static PyObject *
+paal_load_deref(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t oparg)
+{
+    PyObject *cell = PyStackRef_AsPyObjectBorrow(_PyFrame_GetLocalsArray(frame)[oparg]);
+    PyObject *value = PyCell_Get(cell);  // new ref, or NULL (empty) with no exception set
+    if (value == nullptr) {
+        PyObject *name = PyTuple_GetItem(_PyFrame_GetCode(frame)->co_localsplusnames, oparg);
+        _PyEval_FormatExcCheckArg(
+            tstate, PyExc_NameError,
+            "cannot access free variable '%s' where it is not associated with a value in enclosing scope", name);
+    }
+    return value;
+}
+
+
+// STORE_DEREF: set the cell at localsplus[oparg] to v (borrowed; PyCell_Set increfs, the caller closes its ref).
+static void
+paal_store_deref(_PyInterpreterFrame *frame, uint32_t oparg, PyObject *v)
+{
+    PyCell_Set(PyStackRef_AsPyObjectBorrow(_PyFrame_GetLocalsArray(frame)[oparg]), v);
+}
+
+
+// MAKE_FUNCTION: build a function object from a code object + the frame's globals. Owned func or NULL.
+static PyObject *
+paal_make_function(_PyInterpreterFrame *frame, PyObject *codeobj)
+{
+    PyObject *func = PyFunction_New(codeobj, frame->f_globals);
+    if (func != nullptr) {
+        _PyFunction_SetVersion(reinterpret_cast<PyFunctionObject *>(func), reinterpret_cast<PyCodeObject *>(codeobj)->co_version);
+    }
+    return func;
+}
+
+
+// SET_FUNCTION_ATTRIBUTE: install attr (stolen) into func's defaults/kwdefaults/annotations/closure slot by oparg.
+static void
+paal_set_function_attribute(PyObject *func, uint32_t oparg, PyObject *attr)
+{
+    *reinterpret_cast<PyObject **>(reinterpret_cast<char *>(func) + _Py_FunctionAttributeOffsets[oparg]) = attr;
+    if (oparg == MAKE_FUNCTION_ANNOTATE && PyFunction_Check(attr)) {
+        // gh-137814: give the __annotate__ function the right qualname (cosmetic; skip on the rare alloc failure)
+        PyObject *fq = PyUnicode_FromFormat("%U.__annotate__", reinterpret_cast<PyFunctionObject *>(func)->func_qualname);
+        if (fq != nullptr) {
+            Py_SETREF(reinterpret_cast<PyFunctionObject *>(attr)->func_qualname, fq);
+        }
+    }
+}
+
+
+// GETITEM(FRAME_CO_NAMES, oparg): a name from the code object's co_names (STORE_ATTR/DELETE_ATTR/STORE_GLOBAL). Borrowed.
+static PyObject *
+paal_frame_name(_PyInterpreterFrame *frame, uint32_t index)
+{
+    return PyTuple_GET_ITEM(_PyFrame_GetCode(frame)->co_names, index);  // borrowed
+}
+
+
+// LOAD_COMMON_CONSTANT: a per-interpreter common constant (AssertionError / NotImplementedError) by index. Immortal, so
+// New/borrow is a no-op incref. Reads interp->common_consts, which is interpreter-internal - hence a shim.
+static PyObject *
+paal_common_constant(PyThreadState *tstate, uint32_t oparg)
+{
+    return tstate->interp->common_consts[oparg];  // borrowed (immortal)
+}
+
+
+// STORE_GLOBAL: globals()[co_names[oparg]] = v. PyDict_SetItem borrows v (we close it separately). Returns 0/-1.
+static int
+paal_store_global(_PyInterpreterFrame *frame, uint32_t oparg, PyObject *v)
+{
+    PyObject *name = PyTuple_GET_ITEM(_PyFrame_GetCode(frame)->co_names, oparg);
+    return PyDict_SetItem(frame->f_globals, name, v);
+}
+
+
+// BINARY_SLICE: container[start:stop]. Builds the slice (borrowing start/stop), subscripts, drops the slice. Owned
+// result or NULL.
+static PyObject *
+paal_binary_slice(PyObject *container, PyObject *start, PyObject *stop)
+{
+    PyObject *slice = PySlice_New(start, stop, nullptr);
+    if (slice == nullptr) {
+        return nullptr;
+    }
+    PyObject *res = PyObject_GetItem(container, slice);
+    Py_DECREF(slice);
+    return res;
+}
+
+
+// STORE_SLICE: container[start:stop] = v. Returns 0/-1.
+static int
+paal_store_slice(PyObject *container, PyObject *start, PyObject *stop, PyObject *v)
+{
+    PyObject *slice = PySlice_New(start, stop, nullptr);
+    if (slice == nullptr) {
+        return -1;
+    }
+    int err = PyObject_SetItem(container, slice, v);
+    Py_DECREF(slice);
+    return err;
+}
+
+
+// CALL_INTRINSIC_1: dispatch to a unary intrinsic function (UNARY_POSITIVE, import-star, typevar, ...) by oparg. The
+// intrinsics table is interpreter-internal. Owned result or NULL.
+static PyObject *
+paal_call_intrinsic_1(PyThreadState *tstate, uint32_t oparg, PyObject *value)
+{
+    return _PyIntrinsics_UnaryFunctions[oparg].func(tstate, value);
+}
+
+
 // LOAD_GLOBAL: look name (co_names[oparg>>1]) up in globals then builtins. _PyEval_LoadGlobalStackRef writes a new
 // owning stackref (or PyStackRef_NULL + NameError). We hand back an owned PyObject* (or NULL on error) so the recipe's
 // Steal + the NULL-error path apply unchanged.
@@ -388,6 +609,89 @@ paal_err_occurred(PyThreadState *tstate)
 }
 
 
+// RAISE_VARARGS: the `raise` statement. A faithful re-implementation of the interpreter's do_raise (static in
+// ceval.c): bare `raise` re-raises the active exception; `raise X` uses X (instantiating a class); `raise X from Y`
+// chains an explicit cause. Always leaves an exception set on tstate; the generated code then takes its error exit.
+// exc/cause are owned (stolen off the operand stack) or NULL; this consumes them on every path. Returns 1 for a bare
+// re-raise of an already-set exception (matches do_raise; the caller unwinds either way).
+static int
+paal_raise(PyThreadState *tstate, PyObject *exc, PyObject *cause)
+{
+    if (exc == nullptr) {
+        // bare `raise`: re-raise the exception currently being handled (the topmost non-empty exc_info, walking the
+        // handler stack - this is _PyErr_GetTopmostException inlined, since that symbol is not linkable).
+        _PyErr_StackItem *exc_info = tstate->exc_info;
+        while ((exc_info->exc_value == nullptr || exc_info->exc_value == Py_None) &&
+               exc_info->previous_item != nullptr) {
+            exc_info = exc_info->previous_item;
+        }
+        PyObject *value = exc_info->exc_value;
+        if (value == nullptr || value == Py_None) {
+            PyErr_SetString(PyExc_RuntimeError, "No active exception to re-raise");
+            return 0;
+        }
+        Py_INCREF(value);
+        PyErr_SetRaisedException(value);  // steals; a bare re-raise adds no new chaining
+        return 1;
+    }
+
+    PyObject *value;  // the exception instance to raise (owned)
+    if (PyExceptionClass_Check(exc)) {
+        value = PyObject_CallNoArgs(exc);  // instantiate the class
+        Py_DECREF(exc);
+        if (value == nullptr) {
+            Py_XDECREF(cause);
+            return 0;
+        }
+        if (!PyExceptionInstance_Check(value)) {
+            PyErr_Format(PyExc_TypeError, "calling %R did not return an instance of BaseException", Py_TYPE(value));
+            Py_DECREF(value);
+            Py_XDECREF(cause);
+            return 0;
+        }
+    }
+    else if (PyExceptionInstance_Check(exc)) {
+        value = exc;  // steal
+    }
+    else {
+        Py_DECREF(exc);
+        Py_XDECREF(cause);
+        PyErr_SetString(PyExc_TypeError, "exceptions must derive from BaseException");
+        return 0;
+    }
+
+    if (cause != nullptr) {  // `raise value from cause`
+        PyObject *fixed_cause;
+        if (PyExceptionClass_Check(cause)) {
+            fixed_cause = PyObject_CallNoArgs(cause);
+            Py_DECREF(cause);
+            if (fixed_cause == nullptr) {
+                Py_DECREF(value);
+                return 0;
+            }
+        }
+        else if (PyExceptionInstance_Check(cause)) {
+            fixed_cause = cause;  // steal
+        }
+        else if (cause == Py_None) {
+            Py_DECREF(cause);
+            fixed_cause = nullptr;
+        }
+        else {
+            Py_DECREF(cause);
+            Py_DECREF(value);
+            PyErr_SetString(PyExc_TypeError, "exception causes must derive from BaseException");
+            return 0;
+        }
+        PyException_SetCause(value, fixed_cause);  // steals fixed_cause, sets __suppress_context__
+    }
+
+    PyErr_SetObject((PyObject *) Py_TYPE(value), value);  // set current exception, chaining implicit __context__
+    Py_DECREF(value);
+    return 0;
+}
+
+
 // PUSH_EXC_INFO: save the current handled exception (tstate->exc_info->exc_value) and install `exc` as the new one.
 // Returns the previous value (owned, to be pushed below the exception), or None when there was none. tstate->exc_info
 // is the interpreter's exception-info stack (sys.exc_info() lives here) - genuinely interpreter-internal, hence a shim.
@@ -449,6 +753,36 @@ paal_call(PyThreadState *tstate, _PyStackRef *slots, int oparg)
     }
 
     PyObject *res = PyObject_Vectorcall(callable, args_o, static_cast<size_t>(total_args), nullptr);
+    _PyObjectArray_Free(args_o, scratch);
+    return res;
+}
+
+
+// CALL_KW: like paal_call, but the slot after the oparg args is a kwnames tuple. The last len(kwnames) of the argument
+// window are the keyword values (named by kwnames); the rest are positional. Owned result or NULL.
+static PyObject *
+paal_call_kw(PyThreadState *tstate, _PyStackRef *slots, int oparg)
+{
+    (void)tstate;
+    PyObject *callable = PyStackRef_AsPyObjectBorrow(slots[0]);
+    PyObject *kwnames = PyStackRef_AsPyObjectBorrow(slots[2 + oparg]);
+
+    _PyStackRef *arguments = slots + 2;
+    int total_args = oparg;
+    if (!PyStackRef_IsNull(slots[1])) {
+        arguments = slots + 1;  // self becomes arguments[0]
+        total_args += 1;
+    }
+
+    PyObject *scratch[_PY_FASTCALL_SMALL_STACK];
+    PyObject **args_o = _PyObjectArray_FromStackRefArray(arguments, total_args, scratch);
+    if (args_o == nullptr) {
+        return nullptr;
+    }
+
+    Py_ssize_t nkw = PyTuple_GET_SIZE(kwnames);
+    PyObject *res = PyObject_Vectorcall(
+        callable, args_o, static_cast<size_t>(total_args - static_cast<int>(nkw)), kwnames);
     _PyObjectArray_Free(args_o, scratch);
     return res;
 }
@@ -538,6 +872,7 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_load_global", reinterpret_cast<uintptr_t>(paal_load_global)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_getattr", reinterpret_cast<uintptr_t>(paal_getattr)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call", reinterpret_cast<uintptr_t>(paal_call)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_call_kw", reinterpret_cast<uintptr_t>(paal_call_kw)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_build_list", reinterpret_cast<uintptr_t>(paal_build_list)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_build_tuple", reinterpret_cast<uintptr_t>(paal_build_tuple)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_build_set", reinterpret_cast<uintptr_t>(paal_build_set)) < 0 ||
@@ -546,6 +881,7 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_unary_not", reinterpret_cast<uintptr_t>(paal_unary_not)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_for_iter", reinterpret_cast<uintptr_t>(paal_for_iter)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_err_occurred", reinterpret_cast<uintptr_t>(paal_err_occurred)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_raise", reinterpret_cast<uintptr_t>(paal_raise)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_push_exc_info", reinterpret_cast<uintptr_t>(paal_push_exc_info)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_check_exc_match", reinterpret_cast<uintptr_t>(paal_check_exc_match)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_pop_except", reinterpret_cast<uintptr_t>(paal_pop_except)) < 0 ||
@@ -568,6 +904,24 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_set_instr_ptr", reinterpret_cast<uintptr_t>(paal_set_instr_ptr)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_unbound_local", reinterpret_cast<uintptr_t>(paal_unbound_local)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_frame_const", reinterpret_cast<uintptr_t>(paal_frame_const)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_frame_name", reinterpret_cast<uintptr_t>(paal_frame_name)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_make_cell", reinterpret_cast<uintptr_t>(paal_make_cell)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_copy_free_vars", reinterpret_cast<uintptr_t>(paal_copy_free_vars)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_load_deref", reinterpret_cast<uintptr_t>(paal_load_deref)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_store_deref", reinterpret_cast<uintptr_t>(paal_store_deref)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_make_function", reinterpret_cast<uintptr_t>(paal_make_function)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_set_function_attribute", reinterpret_cast<uintptr_t>(paal_set_function_attribute)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_build_string", reinterpret_cast<uintptr_t>(paal_build_string)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_unpack_sequence", reinterpret_cast<uintptr_t>(paal_unpack_sequence)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_sr_is_none", reinterpret_cast<uintptr_t>(paal_sr_is_none)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_sr_is_not_none", reinterpret_cast<uintptr_t>(paal_sr_is_not_none)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_format_simple", reinterpret_cast<uintptr_t>(paal_format_simple)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_convert_value", reinterpret_cast<uintptr_t>(paal_convert_value)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_common_constant", reinterpret_cast<uintptr_t>(paal_common_constant)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_store_global", reinterpret_cast<uintptr_t>(paal_store_global)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_binary_slice", reinterpret_cast<uintptr_t>(paal_binary_slice)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_store_slice", reinterpret_cast<uintptr_t>(paal_store_slice)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_call_intrinsic_1", reinterpret_cast<uintptr_t>(paal_call_intrinsic_1)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_small_int", reinterpret_cast<uintptr_t>(paal_small_int)) < 0 ||
         paal_rt_set_helper_addr(
             dict,

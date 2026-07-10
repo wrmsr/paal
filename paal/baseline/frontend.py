@@ -9,6 +9,7 @@ The one invariant we must establish is that every block has a statically-known o
 predecessors agree - guaranteed by valid CPython bytecode and checked here by a forward worklist. That is the whole
 reason the dumb baseline handles branches (and, later, exception edges) cheaply.
 """
+import bisect
 import dataclasses as dc
 import dis
 import sys
@@ -132,6 +133,17 @@ def _decode_raw(code: types.CodeType) -> list[_Raw]:
         target = ins.argval if opinfo.control in ('jump', 'branch', 'for_iter') else None
         raw.append(_Raw(ins.offset, opinfo, oparg, target))
 
+    # A jump/branch may target a skipped op (a NOP is a valid landing pad; control flows through it), so its offset is
+    # not among the decoded ones. Re-point such targets to the next real instruction (which is where NOP would flow).
+    real = sorted(r.offset for r in raw)
+    real_set = set(real)
+    for i, r in enumerate(raw):
+        if r.target is not None and r.target not in real_set:
+            k = bisect.bisect_left(real, r.target)
+            if k >= len(real):
+                raise UnsupportedError('bad_jump_target', f'jump target {r.target} is past the last instruction')
+            raw[i] = dc.replace(r, target=real[k])
+
     # FOR_ITER's exhausted jump is JUMPBY(oparg + 1): dis reports the target as the END_FOR landing pad, but the runtime
     # skips it (END_FOR is dead code in a plain loop) and lands on the following instruction (POP_ITER). Re-point it.
     index_of = {r.offset: i for i, r in enumerate(raw)}
@@ -164,7 +176,7 @@ def _control_successors(last: DecodedInstr, fallthrough: str | None) -> tuple[st
     """Resolve a block's successor labels from its final instruction's control shape."""
 
     control = last.opinfo.control
-    if control in ('return', 'reraise'):  # reraise re-enters unwinding (its exceptional edge / frame exit), no CFG succ
+    if control in ('return', 'reraise', 'raise'):  # these leave the block via return / the exception path, no CFG succ
         return ()
     if control == 'jump':
         return (f'bb{last.target}',)
@@ -205,9 +217,16 @@ def decode(code: types.CodeType, *, refuse_instrumented: bool = True) -> Decoded
     # Partition the real instructions into basic blocks at leader boundaries. label = bb{leader offset}. Handler entry
     # offsets are leaders too (they are reached only via the exceptional edges, never fall-through).
     offs = {r.offset for r in raw}
+    real = sorted(offs)
+    remapped = []
     for e in entries:
-        if e.target not in offs:
-            raise UnsupportedError('bad_handler_target', f'exception handler target {e.target} is not a decoded offset')
+        target = e.target if e.target in offs else (
+            real[bisect.bisect_left(real, e.target)] if bisect.bisect_left(real, e.target) < len(real) else None
+        )
+        if target is None:
+            raise UnsupportedError('bad_handler_target', f'exception handler target {e.target} is past the last op')
+        remapped.append(dc.replace(e, target=target))
+    entries = tuple(remapped)  # handler_of (a closure over `entries`) picks up the remapped targets
     leaders = _leaders(raw) | {e.target for e in entries}
     partitions: list[list[_Raw]] = []
     for r in raw:

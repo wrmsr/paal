@@ -36,11 +36,14 @@ from ..opinfo.intrinsics import CheckLocalBound
 from ..opinfo.intrinsics import Close
 from ..opinfo.intrinsics import CompareOp
 from ..opinfo.intrinsics import DoCall
+from ..opinfo.intrinsics import DoCallKw
 from ..opinfo.intrinsics import Dup
 from ..opinfo.intrinsics import Frame
 from ..opinfo.intrinsics import Identity
 from ..opinfo.intrinsics import Intrinsic
 from ..opinfo.intrinsics import IsFalse
+from ..opinfo.intrinsics import IsNone
+from ..opinfo.intrinsics import IsNotNone
 from ..opinfo.intrinsics import IsNull
 from ..opinfo.intrinsics import IsTrue
 from ..opinfo.intrinsics import LeafCall
@@ -56,10 +59,12 @@ from ..opinfo.intrinsics import OpargLo
 from ..opinfo.intrinsics import Operand
 from ..opinfo.intrinsics import PushExcInfo
 from ..opinfo.intrinsics import Ref
+from ..opinfo.intrinsics import SetFunctionAttribute
 from ..opinfo.intrinsics import Steal
 from ..opinfo.intrinsics import StoreLocal
 from ..opinfo.intrinsics import SwapOp
 from ..opinfo.intrinsics import Tstate
+from ..opinfo.intrinsics import UnpackSequence
 from ..opinfo.intrinsics import XClose
 from .frontend import Block
 from .frontend import DecodedCode
@@ -85,12 +90,14 @@ _SHIM_KEY: dict[type[Intrinsic], str] = {
     IsNull: 'paal_sr_is_null',
     IsFalse: 'paal_sr_is_false',
     IsTrue: 'paal_sr_is_true',
+    IsNone: 'paal_sr_is_none',
+    IsNotNone: 'paal_sr_is_not_none',
     Close: 'paal_sr_close',
     XClose: 'paal_sr_xclose',
 }
 
 # shims returning a 0/1 word (predicates) vs void (the closers); everything else returns a 64-bit long.
-_SHIM_W = (IsNull, IsFalse, IsTrue)
+_SHIM_W = (IsNull, IsFalse, IsTrue, IsNone, IsNotNone)
 _SHIM_VOID = (Close, XClose)
 
 _ERROR_LABEL = 'error'
@@ -181,13 +188,15 @@ class _Lowering:
         self._b.block(block.label)
 
         last = block.instrs[-1]
-        if last.opinfo.control in ('for_iter', 'reraise'):
+        if last.opinfo.control in ('for_iter', 'reraise', 'raise'):
             for instr in block.instrs[:-1]:
                 self._instr(instr)
             if last.opinfo.control == 'for_iter':
                 self._lower_for_iter(last, block.successors)  # emits its own terminators
-            else:
+            elif last.opinfo.control == 'reraise':
                 self._lower_reraise(last)
+            else:
+                self._lower_raise(last)
             return
 
         env: Env = {}
@@ -206,6 +215,8 @@ class _Lowering:
         oi = instr.opinfo
         if any(isinstance(i, DoCall) for i in oi.recipe):
             return self._lower_call(instr)
+        if any(isinstance(i, DoCallKw) for i in oi.recipe):
+            return self._lower_call(instr, kw=True)
         build = next((i for i in oi.recipe if isinstance(i, BuildContainer)), None)
         if build is not None:
             return self._lower_build(instr, build)
@@ -217,6 +228,10 @@ class _Lowering:
             return self._lower_swap(instr, swap)
         if any(isinstance(i, PushExcInfo) for i in oi.recipe):
             return self._lower_push_exc_info(instr)
+        if any(isinstance(i, UnpackSequence) for i in oi.recipe):
+            return self._lower_unpack(instr)
+        if any(isinstance(i, SetFunctionAttribute) for i in oi.recipe):
+            return self._lower_set_function_attribute(instr)
 
         n_in = oi.pops(instr.oparg)
         base = self._nlp + instr.stack_depth - n_in  # localsplus index of the first input/output slot
@@ -245,19 +260,19 @@ class _Lowering:
             self._sync_sp(instr.stack_depth - n_in + oi.pushes(instr.oparg))
         return env
 
-    def _lower_call(self, instr: DecodedInstr) -> Env:
-        # CALL's bespoke path. The operand-stack window is [callable, self_or_null, args[oparg]] at localsplus[base..].
-        # paal_call reads it in place and vectorcalls (leaving the inputs live); on success we steal the result and
-        # close callable + self_or_null + each arg, then push the result over the callable's slot. On error we leave
-        # the inputs live for frame teardown (stackpointer stays at full depth) - the binary-op error contract.
+    def _lower_call(self, instr: DecodedInstr, *, kw: bool = False) -> Env:
+        # CALL's bespoke path (kw=True for CALL_KW). The window is [callable, self_or_null, args[oparg] (, kwnames)] at
+        # localsplus[base..]. paal_call[_kw] reads it in place and vectorcalls (leaving the inputs live); on success we
+        # steal the result and close callable + self_or_null + each arg (+ kwnames), then push the result over the
+        # callable's slot. On error we leave the inputs live for frame teardown (the binary-op error contract).
         oparg = instr.oparg
-        n_in = 2 + oparg
+        n_in = 2 + oparg + (1 if kw else 0)  # + the kwnames slot for CALL_KW
         base = self._nlp + instr.stack_depth - n_in
 
         self._sync_sp(instr.stack_depth)  # args must be GC-visible across the (arbitrary-Python) call
         self._set_instr_ptr(instr)
         res_o = check.not_none(self._b.call(
-            self._fnptr(self._h['paal_call']),
+            self._fnptr(self._h['paal_call_kw' if kw else 'paal_call']),
             [(Ty.L, self._tstate), (Ty.L, self._slot_addr(base)), (Ty.W, Const(oparg))],
             ty=Ty.L,
         ))
@@ -271,6 +286,8 @@ class _Lowering:
         self._close_slot(base + 1, 'paal_sr_xclose')
         for k in range(oparg):
             self._close_slot(base + 2 + k, 'paal_sr_close')
+        if kw:
+            self._close_slot(base + 2 + oparg, 'paal_sr_close')  # the kwnames tuple
 
         self._b.store(res, self._slot_addr(base), ty=Ty.L)
         self._sync_sp(instr.stack_depth - n_in + 1)
@@ -348,6 +365,32 @@ class _Lowering:
         self._sync_sp(depth_after)
         self._b.jmp(self._error_dest(instr, depth_after))
 
+    def _lower_raise(self, instr: DecodedInstr) -> None:
+        # RAISE_VARARGS(oparg): steal the oparg operands (exc, then cause), call paal_raise (which always leaves an
+        # exception set), then re-enter unwinding at this instruction's error dest. oparg 0 = bare re-raise (no args).
+        oparg = instr.oparg
+        if oparg > 2:
+            raise UnsupportedError('raise_oparg', f'RAISE_VARARGS {oparg} unsupported')
+        base = self._nlp + instr.stack_depth - oparg  # args[oparg] window at [base .. base+oparg)
+
+        def steal(slot: int) -> Value:
+            ref = self._b.load(self._slot_addr(slot), ty=Ty.L)
+            return check.not_none(self._b.call(
+                self._fnptr(self._h['paal_sr_as_object_steal']), [(Ty.L, ref)], ty=Ty.L,
+            ))
+
+        exc: Value = steal(base) if oparg >= 1 else Const(0)      # NULL for a bare raise
+        cause: Value = steal(base + 1) if oparg == 2 else Const(0)
+        depth_after = instr.stack_depth - oparg  # the operands are consumed (stolen into exc/cause)
+        self._sync_sp(depth_after)
+        self._set_instr_ptr(instr)
+        self._b.call(
+            self._fnptr(self._h['paal_raise']),
+            [(Ty.L, self._tstate), (Ty.L, exc), (Ty.L, cause)],
+            ty=Ty.W,  # returns an int we don't branch on: paal_raise always leaves an exception set
+        )
+        self._b.jmp(self._error_dest(instr, depth_after))
+
     def _lower_build(self, instr: DecodedInstr, build: BuildContainer) -> Env:
         # BUILD_LIST/TUPLE/SET/MAP. The values[] window is at localsplus[base..base+n_in) (n_in = oparg, or 2*oparg
         # for MAP). paal_build_* borrows the values into the fresh container (leaving them live); on success we steal
@@ -423,6 +466,50 @@ class _Lowering:
         self._b.store(res, self._slot_addr(base), ty=Ty.L)
         self._sync_sp(instr.stack_depth - n_in + 1)
         return {marker.out: res}
+
+    def _lower_set_function_attribute(self, instr: DecodedInstr) -> Env:
+        # SET_FUNCTION_ATTRIBUTE(oparg) (attr, func -- func): steal attr into func's slot, pass func through. func moves
+        # down into the (consumed) attr slot. No may_error (the annotate qualname fix is best-effort in the shim).
+        base = self._nlp + instr.stack_depth - 2  # attr at base, func at base+1
+        attr_ref = self._b.load(self._slot_addr(base), ty=Ty.L)
+        func_ref = self._b.load(self._slot_addr(base + 1), ty=Ty.L)
+        attr_o = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_sr_as_object_steal']), [(Ty.L, attr_ref)], ty=Ty.L,
+        ))
+        func_o = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_sr_as_object_borrow']), [(Ty.L, func_ref)], ty=Ty.L,
+        ))
+        self._b.call(
+            self._fnptr(self._h['paal_set_function_attribute']),
+            [(Ty.L, func_o), (Ty.W, Const(instr.oparg)), (Ty.L, attr_o)],
+            ty=None,
+        )
+        self._b.store(func_ref, self._slot_addr(base), ty=Ty.L)  # func_out = func_in, at the bottom slot
+        self._sync_sp(instr.stack_depth - 1)  # popped attr+func, pushed func
+        return {}
+
+    def _lower_unpack(self, instr: DecodedInstr) -> Env:
+        # UNPACK_SEQUENCE (seq -- v[oparg]). Steal seq, then paal_unpack_sequence writes the oparg elements into the
+        # window at [base .. base+oparg) via a pointer one past it (sp[-1] = first element, on top). res == 0 is error.
+        oparg = instr.oparg
+        base = self._nlp + instr.stack_depth - 1  # seq's slot (the only input)
+        seq_ref = self._b.load(self._slot_addr(base), ty=Ty.L)
+        seq_o = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_sr_as_object_steal']), [(Ty.L, seq_ref)], ty=Ty.L,
+        ))
+        self._sync_sp(instr.stack_depth - 1)  # seq consumed (stolen); the output window is not live yet
+        self._set_instr_ptr(instr)
+        res = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_unpack_sequence']),
+            [(Ty.L, self._tstate), (Ty.L, seq_o), (Ty.W, Const(oparg)), (Ty.L, self._slot_addr(base + oparg))],
+            ty=Ty.W,
+        ))
+        bad = self._b.cmp('ceqw', res, 0, ty=Ty.W)  # 1 iff res == 0 (error)
+        cont = self._new_cont()
+        self._b.jnz(bad, self._error_dest(instr, instr.stack_depth - 1), cont)
+        self._b.block(cont)
+        self._sync_sp(instr.stack_depth - 1 + oparg)  # the oparg unpacked values are now live
+        return {}
 
     def _lower_swap(self, instr: DecodedInstr, marker: SwapOp) -> Env:
         # SWAP(oparg): exchange the top slot with the one oparg-deep below it. Both ends stay on the stack (all peek),
