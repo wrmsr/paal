@@ -278,7 +278,7 @@ OP_INFOS = [
                 out='t1',
             ),
             LeafCall(
-                sym='paal_negative',
+                sym='PyNumber_Negative',
                 args=(
                     Ref(
                         name='t1',
@@ -318,7 +318,7 @@ OP_INFOS = [
                 out='t1',
             ),
             LeafCall(
-                sym='paal_invert',
+                sym='PyNumber_Invert',
                 args=(
                     Ref(
                         name='t1',
@@ -758,7 +758,7 @@ OP_INFOS = [
                 out='t1',
             ),
             LeafCall(
-                sym='paal_get_iter',
+                sym='PyObject_GetIter',
                 args=(
                     Ref(
                         name='t1',
@@ -1224,7 +1224,7 @@ OP_INFOS = [
                 out='t2',
             ),
             LeafCall(
-                sym='paal_format',
+                sym='PyObject_Format',
                 args=(
                     Ref(
                         name='t1',

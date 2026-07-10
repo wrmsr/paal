@@ -68,3 +68,38 @@ Next (deferred per the v1 scope): **v2** - recognize `if (oparg & 1) { out = PyS
 LOAD_GLOBAL/LOAD_ATTR overrides; **v3** - synthesize the C shim for the `int err; ERROR_IF(err<0); res = err ? True :
 False` family, closing TO_BOOL/COMPARE_OP/IS_OP/CONTAINS_OP and the predicate tail. Then oparg-deep stack addressing
 unlocks the comprehension ops (`LIST_APPEND`/`SET_ADD`/`MAP_ADD`).
+
+## 2026-07-10
+
+### Planting a flag: generated code calls CPython guts directly
+
+`FORMAT_WITH_SPEC`'s `paal_format` shim did nothing but `return PyObject_Format(value, spec)` - pure ceremony around an
+exported CPython symbol. That is the wrong shape for this project. The C[++] runtime exists to do what the Python
+*can't* (frame-internals access, the vectorcall dance, refcount-safe close); a passthrough to a public C-API function
+isn't that. So: **generated code now calls plain exported CPython symbols directly, by address, with no native shim.**
+
+New module `paal/symbols.py`. `cpython_symbol_addr(name)` resolves an exported symbol via `ctypes.pythonapi` (dlsym on
+the running interpreter) and returns its absolute address; `SymbolTable(dict)` wraps the `_rt` helper table and, on a
+miss, resolves the name through ctypes and memoizes it. `codegen()` now passes `SymbolTable(_rt.get_helper_addrs())` to
+the lowerer, so a `LeafCall`/`LeafCallTable` whose symbol isn't a `paal_*` shim resolves to the CPython export. ctypes
+is **never on the generated code's call path** - it is only how the *compiler* (on the JIT thread, at compile time)
+finds the symbol, which is then baked in as an immediate. Verified the ctypes-resolved address matches what the C
+runtime returned for `&PyObject_Format`, `&_PyEval_BinaryOps`, etc. - exact, as expected for a single process image.
+
+The recognizer's C-leaf table changed from `_LEAF_SHIMS: dict[str, str]` (C-API -> `paal_*` wrapper) to
+`_DIRECT_LEAVES: frozenset[str]` (C-API called as-is). A leaf qualifies when it's an exported symbol with an already
+straight `(PyObject* ... -> PyObject*)` signature. Widening coverage for such a leaf is now *just adding its name to the
+set* - not even a shim. Fail-closed is unchanged: a leaf not in the set is still `Unrecognized`.
+
+Deleted from `helpers.cc`: the `paal_format` / `paal_negative` / `paal_invert` / `paal_get_iter` passthrough shims and
+their registrations, plus the raw `_PyEval_BinaryOps` registration (a data symbol - ctypes resolves its base address
+identically). The helper table now holds *only* genuine `paal_*` shims. The generated `_op_infos.py` names the CPython
+symbols directly (`sym='PyObject_GetIter'`, `table='_PyEval_BinaryOps'`, ...).
+
+This is a tone-setter as much as a cleanup: the pure-Python compiler owns policy, and when it can weave a CPython call
+straight into the machine code it does, leaving the native extension for only what genuinely needs C. `paal/symbols.py`
+supersedes the "helper table is the sole source of truth" note in `00-...§2.4` for the subset that are plain exported
+symbols; project-specific wrappers still live in the table. `test_symbols.py` pins address resolution, the
+helper-table-then-ctypes precedence, fail-closed on a missing symbol, and that the four shims are gone from the
+runtime. 103 tests green; an end-to-end `summarize()` runs natively with its GET_ITER / BINARY_OP / UNARY_NEGATIVE /
+FORMAT_WITH_SPEC leaves all dispatched straight to CPython.

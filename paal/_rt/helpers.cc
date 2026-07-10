@@ -5,7 +5,7 @@
 #include "rt.hh"
 
 #include "internal/pycore_call.h"      // _PY_FASTCALL_SMALL_STACK
-#include "internal/pycore_ceval.h"     // _PyEval_BinaryOps, _PY_EVAL_EVENTS_MASK, _Py_HandlePending, _PyObjectArray_*
+#include "internal/pycore_ceval.h"     // _PY_EVAL_EVENTS_MASK, _Py_HandlePending, _PyObjectArray_*
 #include "internal/pycore_long.h"      // _PyLong_SMALL_INTS, _PY_NSMALLNEGINTS
 #include "internal/pycore_qsbr.h"      // _Py_qsbr_quiescent_state
 #include "internal/pycore_stackref.h"  // _PyStackRef and its ops
@@ -368,30 +368,6 @@ paal_setitem(PyObject *container, PyObject *sub, PyObject *v)
 }
 
 
-// FORMAT_WITH_SPEC: format(value, spec) for f-strings like f"{x:5}". Signature mirrors the DSL PyObject_Format call,
-// so the recognizer derives the recipe with no hand-authoring - only this shim + a _LEAF_SHIMS entry are needed.
-static PyObject *
-paal_format(PyObject *value, PyObject *spec)
-{
-    return PyObject_Format(value, spec);
-}
-
-
-// Unary numeric ops (owned result or NULL).
-static PyObject *
-paal_negative(PyObject *value)
-{
-    return PyNumber_Negative(value);
-}
-
-
-static PyObject *
-paal_invert(PyObject *value)
-{
-    return PyNumber_Invert(value);
-}
-
-
 // UNARY_NOT: value is guaranteed a bool (a preceding TO_BOOL ensures it); flip it. Returns an immortal bool, no error.
 static PyObject *
 paal_unary_not(PyObject *value)
@@ -419,15 +395,6 @@ paal_contains(PyThreadState *tstate, PyObject *left, PyObject *right, uint32_t o
         return nullptr;
     }
     return (res ^ static_cast<int>(oparg & 1)) ? Py_True : Py_False;
-}
-
-
-// GET_ITER: PyObject_GetIter(iterable). Owned iterator or NULL. Signature mirrors the DSL call exactly (the recognizer
-// translates a DSL leaf call's args directly), so no tstate.
-static PyObject *
-paal_get_iter(PyObject *iterable)
-{
-    return PyObject_GetIter(iterable);
 }
 
 
@@ -583,13 +550,9 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_build_set", reinterpret_cast<uintptr_t>(paal_build_set)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_build_map", reinterpret_cast<uintptr_t>(paal_build_map)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_setitem", reinterpret_cast<uintptr_t>(paal_setitem)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_format", reinterpret_cast<uintptr_t>(paal_format)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_negative", reinterpret_cast<uintptr_t>(paal_negative)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_invert", reinterpret_cast<uintptr_t>(paal_invert)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_unary_not", reinterpret_cast<uintptr_t>(paal_unary_not)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_is", reinterpret_cast<uintptr_t>(paal_is)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_contains", reinterpret_cast<uintptr_t>(paal_contains)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_get_iter", reinterpret_cast<uintptr_t>(paal_get_iter)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_for_iter", reinterpret_cast<uintptr_t>(paal_for_iter)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_err_occurred", reinterpret_cast<uintptr_t>(paal_err_occurred)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_xclose", reinterpret_cast<uintptr_t>(paal_sr_xclose)) < 0 ||
@@ -621,8 +584,10 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
             dict,
             "paal_check_periodic",
             reinterpret_cast<uintptr_t>(paal_check_periodic)
-        ) < 0 ||
-        paal_rt_set_helper_addr(dict, "_PyEval_BinaryOps", reinterpret_cast<uintptr_t>(_PyEval_BinaryOps)) < 0
+        ) < 0
+        // NB: raw exported CPython symbols the generated code calls directly (PyObject_Format, PyNumber_Negative,
+        // PyObject_GetIter, the _PyEval_BinaryOps dispatch table, ...) are NOT registered here - paal.symbols resolves
+        // them via ctypes.pythonapi at compile time. The helper table holds only our own `paal_*` runtime shims.
     ) {
         Py_DECREF(dict);
         return nullptr;

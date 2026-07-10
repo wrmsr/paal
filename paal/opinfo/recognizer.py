@@ -59,14 +59,16 @@ class Unrecognized:
     detail: str = ''
 
 
-# C-API / macro leaf calls the DSL body invokes -> the _rt shim symbol our generated code calls by address. A leaf we
-# have not wrapped is not recognizable (fail closed); adding an op means adding its shim here (the recipe comes free).
-_LEAF_SHIMS: dict[str, str] = {
-    'PyObject_GetIter': 'paal_get_iter',
-    'PyNumber_Negative': 'paal_negative',
-    'PyNumber_Invert': 'paal_invert',
-    'PyObject_Format': 'paal_format',
-}
+# Exported CPython C-API functions the DSL body invokes that the generated code may call *directly* (by address,
+# resolved via ctypes.pythonapi in paal.symbols) - no `paal_*` shim, no native round-trip. To qualify, a leaf must be an
+# exported symbol whose signature is already a straight (PyObject* ... -> PyObject*) call. A leaf not listed here is not
+# recognizable (fail closed); widening coverage for such a leaf is just adding its name here (the recipe comes free).
+_DIRECT_LEAVES: frozenset[str] = frozenset({
+    'PyObject_GetIter',
+    'PyNumber_Negative',
+    'PyNumber_Invert',
+    'PyObject_Format',
+})
 
 # uop parts that carry no operand-stack semantics we model; skipped when picking an instruction's single semantic uop.
 _NOISE_UOP_PREFIXES = ('_SPECIALIZE_', '_GUARD_')
@@ -296,8 +298,9 @@ class _Recognizer:
                     raise _FailError('getitem-index', ' '.join(txt))
                 self._emit(LeafCall(sym='paal_frame_const', args=(Frame(), oe3), out=name))
                 return
-            if fn in _LEAF_SHIMS:
-                self._emit(LeafCall(sym=_LEAF_SHIMS[fn], args=tuple(self._operand(a) for a in args), out=name))
+            if fn in _DIRECT_LEAVES:
+                # call the exported CPython symbol directly; paal.symbols resolves its address at compile time
+                self._emit(LeafCall(sym=fn, args=tuple(self._operand(a) for a in args), out=name))
                 return
             raise _FailError('unknown-call', fn)
 

@@ -11,6 +11,7 @@ from .. import _rt
 from ..codeinfo import CodeInfo
 from ..mir import Function
 from ..mir.backend import assemble
+from ..symbols import SymbolTable
 from ..targets import Target
 from ..targets import get_native_target
 from .frontend import DecodedCode
@@ -43,5 +44,8 @@ def codegen(code: types.CodeType, *, target: Target | None = None, refuse_instru
 
     ci = CodeInfo.from_raw(_rt.get_code_info(code))
     decoded = decode(code, refuse_instrumented=refuse_instrumented)
-    mir = lower(decoded, nlocalsplus=ci.nlocalsplus, helpers=_rt.get_helper_addrs(), name=sym_name(ci.qualname))
+    # SymbolTable resolves the _rt shims from the helper table and plain CPython exports (PyObject_Format, the
+    # _PyEval_BinaryOps table, ...) directly via ctypes.pythonapi - the generated code calls CPython guts by address.
+    helpers = SymbolTable(_rt.get_helper_addrs())
+    mir = lower(decoded, nlocalsplus=ci.nlocalsplus, helpers=helpers, name=sym_name(ci.qualname))
     return Codegen(decoded=decoded, mir=mir, code=assemble(mir, tgt.arch))

@@ -62,13 +62,13 @@ def test_recognizes_binary_op() -> None:
     assert any(isinstance(i, Steal) for i in body)
 
 
-def test_recognizes_get_iter_leaf_matches_shim_arity() -> None:
+def test_recognizes_get_iter_calls_cpython_directly() -> None:
     a = _analysis()
     body = recognize(_uop(a, 'GET_ITER'))
     assert not isinstance(body, Unrecognized)
     leaf = next(i for i in body if isinstance(i, LeafCall))
-    # the DSL calls PyObject_GetIter(borrow(iterable)) -> our shim takes exactly that one arg (no phantom tstate)
-    assert leaf.sym == 'paal_get_iter' and leaf.may_error and len(leaf.args) == 1
+    # the leaf is the exported CPython symbol itself (no paal_* shim) - paal.symbols resolves it via ctypes
+    assert leaf.sym == 'PyObject_GetIter' and leaf.may_error and len(leaf.args) == 1
     assert any(isinstance(i, AsObjectBorrow) for i in body)
     assert any(isinstance(i, Close) for i in body)
 
