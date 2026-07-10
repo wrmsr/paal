@@ -44,8 +44,35 @@ loop) - unwinds through the landing pad into the handler (which discards the par
 loop variable, and RERAISEs), and the exception propagates out with the correct type/message and a traceback that
 includes the jitted frame. The function is healthy afterward. 114 tests green; `make check` clean; 44 ops.
 
-**Deliberately still out.** `try`/`except` needs the handler opcodes `PUSH_EXC_INFO` / `CHECK_EXC_MATCH` / `POP_EXCEPT`
-(and `NOT_TAKEN`, already skipped) - Phase B, on the same edge machinery now in place; a try/except refuses as
-`unsupported_op`, not a blanket table refusal. Comprehensions whose loop variable *shadows* a function local also emit
-`LOAD_FAST_CHECK` (a read that raises `UnboundLocalError` on an unbound local - a bespoke error path, not a plain NULL
-check), so those fall back for now. Neither is exception-machinery work; both are ordinary op coverage on top of it.
+**Deliberately still out (of Phase A).** `try`/`except` needs the handler opcodes - Phase B, below.
+
+### Exception handling, Phase B: try/except runs natively
+
+On the Phase A edge machinery, `try`/`except` now compiles and runs - matched-and-handled, multiple handlers, bare
+`except:`, `try`/`finally`, and the non-matching re-raise that unwinds back out of the frame.
+
+**The exc-info opcodes.** An except handler manipulates `tstate->exc_info` (the interpreter's handled-exception stack -
+what `sys.exc_info()` reads), which is genuinely interpreter-internal, so three small shims carry it: `paal_push_exc_info`
+(PUSH_EXC_INFO - install the caught exception, hand back the previous), `paal_check_exc_match` (CHECK_EXC_MATCH -
+validate the except type then `PyErr_GivenExceptionMatches`, returning an immortal bool), and `paal_pop_except`
+(POP_EXCEPT - restore the previous). `CHECK_EXC_MATCH`/`POP_EXCEPT` are ordinary recipes over their shim; `PUSH_EXC_INFO`
+is a bespoke `PushExcInfo` marker because it has two fresh outputs (the incoming exception moves up a slot as `new_exc`,
+the previous is pushed below) - a shape the fixed-slot recipe walk doesn't model, so `_build_one` now exempts a set of
+`_SELF_LOWERING` markers (the variable-arity / in-place / multi-output ops) from the output-production check.
+
+**RERAISE's lasti path.** The cleanup handler re-raises with `RERAISE 1`, which restores `frame->instr_ptr` from a saved
+offset below the exception so the propagated traceback points at the original fault, not the RERAISE. The landing pad
+already pushes that offset (as a PyLong, when the handler is `lasti`); `_lower_reraise` reads it back via `PyLong_AsLong`
+and `paal_set_instr_ptr` before re-raising. The lasti value lives entirely within jitted code (pushed by a pad, consumed
+by a RERAISE), so a plain PyLong is fine - no need for CPython's tagged-int stackref. This is the first exercise of the
+`lasti=True` landing pad that Phase A built but comprehensions never hit.
+
+**What runs.** `int(x)` in a `try` with an `except ValueError` returns the handler value on a bad string and the real
+value otherwise; a non-matching exception (`10 // 'x'` → TypeError under `except ZeroDivisionError`) unwinds through the
+handler and out of the frame with the correct type and traceback; `try`/`finally` runs the finally on both the normal
+and the propagating path. 117 tests green; `make check` clean; 47 ops.
+
+**Still out (ordinary op coverage, not exception machinery).** `except X as e:` needs `DELETE_FAST`, and `LOAD_FAST_CHECK`
+(shadowing comprehensions) - both want the same `UnboundLocalError`-with-variable-name path (a null-check that
+conditionally raises). The `raise` statement needs `RAISE_VARARGS`. Adding an `UnboundLocalError` shim would unlock the
+first two together; `raise` is its own small piece.

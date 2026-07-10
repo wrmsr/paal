@@ -39,14 +39,14 @@ def test_compiles_comprehension_with_exception_edges() -> None:
     assert 'RERAISE' in result.metadata['opcodes']
 
 
-def test_refuses_try_except_handler_ops() -> None:
-    def f():
+def test_compiles_try_except() -> None:
+    def f(x):
         try:
-            return 1
+            return int(x)
         except ValueError:
             return 2
 
-    failure = BaselineCompiler().compile(f.__code__)
+    result = BaselineCompiler().compile(f.__code__)
 
-    assert isinstance(failure, CompileFailure)
-    assert failure.reason == 'unsupported_op'  # PUSH_EXC_INFO/CHECK_EXC_MATCH/POP_EXCEPT are Phase B
+    assert isinstance(result, CompiledCode)  # the handler opcodes lower; the exception is caught in-frame
+    assert {'PUSH_EXC_INFO', 'CHECK_EXC_MATCH', 'POP_EXCEPT'} <= set(result.metadata['opcodes'])

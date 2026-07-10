@@ -25,6 +25,7 @@ from .intrinsics import Null
 from .intrinsics import Oparg
 from .intrinsics import OpargHi
 from .intrinsics import OpargLo
+from .intrinsics import PushExcInfo
 from .intrinsics import Ref
 from .intrinsics import Reraise
 from .intrinsics import Steal
@@ -1498,6 +1499,109 @@ OP_INFOS = [
         semantic_uop='_RERAISE',
         recipe=(
             Reraise(),
+        ),
+    ),
+
+    OpInfo(
+        name='PUSH_EXC_INFO',
+        inputs=(
+            'exc',
+        ),
+        outputs=(
+            'prev_exc',
+            'new_exc',
+        ),
+        has_oparg=False,
+        pure=False,
+        may_error=False,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_PUSH_EXC_INFO',
+        recipe=(
+            PushExcInfo(),
+        ),
+    ),
+
+    OpInfo(
+        name='CHECK_EXC_MATCH',
+        inputs=(
+            'left',
+            'right',
+        ),
+        outputs=(
+            'left',
+            'b',
+        ),
+        has_oparg=False,
+        pure=False,
+        may_error=True,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_CHECK_EXC_MATCH',
+        recipe=(
+            AsObjectBorrow(
+                ref='left',
+                out='left_o',
+            ),
+            AsObjectBorrow(
+                ref='right',
+                out='right_o',
+            ),
+            LeafCall(
+                sym='paal_check_exc_match',
+                args=(
+                    Tstate(),
+                    Ref(
+                        name='left_o',
+                    ),
+                    Ref(
+                        name='right_o',
+                    ),
+                ),
+                out='b_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='b_o',
+                out='b',
+            ),
+            Close(
+                ref='right',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='POP_EXCEPT',
+        inputs=(
+            'exc_value',
+        ),
+        outputs=(),
+        has_oparg=False,
+        pure=False,
+        may_error=False,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_POP_EXCEPT',
+        recipe=(
+            AsObjectSteal(
+                ref='exc_value',
+                out='exc_o',
+            ),
+            LeafCall(
+                sym='paal_pop_except',
+                args=(
+                    Tstate(),
+                    Ref(
+                        name='exc_o',
+                    ),
+                ),
+                out=None,
+                may_error=False,
+            ),
         ),
     ),
 

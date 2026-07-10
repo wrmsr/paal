@@ -53,6 +53,7 @@ from ..opinfo.intrinsics import OpargExpr
 from ..opinfo.intrinsics import OpargHi
 from ..opinfo.intrinsics import OpargLo
 from ..opinfo.intrinsics import Operand
+from ..opinfo.intrinsics import PushExcInfo
 from ..opinfo.intrinsics import Ref
 from ..opinfo.intrinsics import Steal
 from ..opinfo.intrinsics import StoreLocal
@@ -213,6 +214,8 @@ class _Lowering:
         swap = next((i for i in oi.recipe if isinstance(i, SwapOp)), None)
         if swap is not None:
             return self._lower_swap(instr, swap)
+        if any(isinstance(i, PushExcInfo) for i in oi.recipe):
+            return self._lower_push_exc_info(instr)
 
         n_in = oi.pops(instr.oparg)
         base = self._nlp + instr.stack_depth - n_in  # localsplus index of the first input/output slot
@@ -319,13 +322,22 @@ class _Lowering:
         self._b.jmp(f'bb{handler.target}')
 
     def _lower_reraise(self, instr: DecodedInstr) -> None:
-        # RERAISE(0): steal the exception on top, set it as raised, and re-enter unwinding at this instruction's error
-        # dest (an enclosing handler if the RERAISE is itself protected, else the frame exit). oparg>0 (re-raise with a
-        # saved location) is not modelled.
-        if instr.oparg != 0:
-            raise UnsupportedError('reraise_oparg', f'RERAISE {instr.oparg} (re-raise with saved location) unsupported')
+        # RERAISE(oparg): steal the exception on top, set it as raised, and re-enter unwinding at this instruction's
+        # error dest (an enclosing handler if the RERAISE is itself protected, else the frame exit). oparg==1 first
+        # restores frame->instr_ptr from the saved offset below the exception (values[0], a PyLong the landing pad
+        # pushed as a byte offset) so the re-raised exception's traceback points at the original fault. oparg==2 is not
+        # modelled.
+        if instr.oparg not in (0, 1):
+            raise UnsupportedError('reraise_oparg', f'RERAISE {instr.oparg} unsupported')
         n_in = instr.opinfo.pops(instr.oparg)
         base = self._nlp + instr.stack_depth - n_in
+        if instr.oparg == 1:
+            lasti_ref = self._b.load(self._slot_addr(base), ty=Ty.L)  # values[0]: the saved byte offset (a PyLong)
+            lasti_o = check.not_none(self._b.call(
+                self._fnptr(self._h['paal_sr_as_object_borrow']), [(Ty.L, lasti_ref)], ty=Ty.L,
+            ))
+            off = check.not_none(self._b.call(self._fnptr(self._h['PyLong_AsLong']), [(Ty.L, lasti_o)], ty=Ty.W))
+            self._b.call(self._fnptr(self._h['paal_set_instr_ptr']), [(Ty.L, self._frame), (Ty.W, off)], ty=None)
         exc_ref = self._b.load(self._slot_addr(base + instr.oparg), ty=Ty.L)  # exc_st is the top input
         exc_o = check.not_none(self._b.call(
             self._fnptr(self._h['paal_sr_as_object_steal']), [(Ty.L, exc_ref)], ty=Ty.L,
@@ -426,6 +438,24 @@ class _Lowering:
         self._b.store(b, lo, ty=Ty.L)
         self._b.store(a, hi, ty=Ty.L)
         self._sync_sp(instr.stack_depth)  # no net push/pop
+        return {}
+
+    def _lower_push_exc_info(self, instr: DecodedInstr) -> Env:
+        # PUSH_EXC_INFO (exc -- prev_exc, new_exc). paal_push_exc_info installs `exc` as the current handled exception
+        # and hands back the previous one (owned, or None). new_exc is the same incoming stackref moved up one slot;
+        # prev_exc is pushed below it. No may_error (only refcount + the interpreter-internal swap).
+        base = self._nlp + instr.stack_depth - 1  # exc at base
+        exc_ref = self._b.load(self._slot_addr(base), ty=Ty.L)
+        exc_o = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_sr_as_object_borrow']), [(Ty.L, exc_ref)], ty=Ty.L,
+        ))
+        prev_o = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_push_exc_info']), [(Ty.L, self._tstate), (Ty.L, exc_o)], ty=Ty.L,
+        ))
+        prev_ref = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, prev_o)], ty=Ty.L))
+        self._b.store(exc_ref, self._slot_addr(base + 1), ty=Ty.L)   # new_exc = exc (moved up)
+        self._b.store(prev_ref, self._slot_addr(base), ty=Ty.L)      # prev_exc below it
+        self._sync_sp(instr.stack_depth + 1)
         return {}
 
     def _lower_for_iter(self, instr: DecodedInstr, successors: tuple[str, ...]) -> None:

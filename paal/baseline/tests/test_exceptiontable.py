@@ -9,7 +9,6 @@ import pytest
 
 from ..exceptiontable import ExceptionTableError
 from ..exceptiontable import parse_exception_table
-from ..frontend import UnsupportedError
 from ..frontend import decode
 
 
@@ -82,9 +81,8 @@ def test_frontend_builds_handler_edges_for_comprehension() -> None:
     assert any(b.label == f'bb{e.target}' for b in d.blocks)  # the handler is a compiled block
 
 
-def test_frontend_still_refuses_try_except_handler_ops() -> None:
-    # try/except needs the handler opcodes (PUSH_EXC_INFO/CHECK_EXC_MATCH/POP_EXCEPT) we don't lower yet: the refusal is
-    # now an unsupported-op, not a blanket exception-table refusal.
-    with pytest.raises(UnsupportedError) as ei:
-        decode(_try_except.__code__, refuse_instrumented=False)
-    assert ei.value.reason == 'unsupported_op'
+def test_frontend_decodes_try_except() -> None:
+    # try/except now lowers: the handler opcodes are supported and the CFG carries the exception edges + handler blocks.
+    d = decode(_try_except.__code__, refuse_instrumented=False)
+    names = {i.opinfo.name for b in d.blocks for i in b.instrs}
+    assert {'PUSH_EXC_INFO', 'CHECK_EXC_MATCH', 'POP_EXCEPT', 'RERAISE'} <= names

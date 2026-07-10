@@ -21,7 +21,10 @@ from .intrinsics import LeafCall
 from .intrinsics import LeafCallInt
 from .intrinsics import LeafCallTable
 from .intrinsics import OpargExpr
+from .intrinsics import PushExcInfo
 from .intrinsics import Ref
+from .intrinsics import Reraise
+from .intrinsics import SwapOp
 from .opinfo import CONTROL_KINDS
 from .opinfo import OpInfo
 from .opinfo import Slot
@@ -40,6 +43,11 @@ from .recognizer import semantic_uop
 
 class RecipeError(Exception):
     pass
+
+
+# Markers whose bespoke lowering owns the op's whole stack effect (variable-arity windows, in-place swaps, multi-output
+# handler entries); the fixed-slot output-production check does not apply to a recipe containing one.
+_SELF_LOWERING = (DoCall, BuildContainer, ForIter, CompareOp, SwapOp, Reraise, PushExcInfo)
 
 
 def _csrc_path() -> str:
@@ -126,9 +134,11 @@ def _build_one(analysis: object, name: str, recipe: Recipe) -> OpInfo:
     # Unconditional outputs must be produced (or be pass-through: an output whose name is also an input, e.g. FOR_ITER's
     # `iter`, which stays on the stack). A conditional output (size like 'oparg&1') the recipe does NOT produce is
     # allowed: the op form is unsupported and the front-end refuses opargs that make the slot present
-    # (see OpInfo.refuse_when_present).
+    # (see OpInfo.refuse_when_present). A self-lowering marker (its bespoke lowering owns the whole stack effect, e.g.
+    # PUSH_EXC_INFO's two fresh outputs) is trusted to produce its outputs; the fixed-slot check does not apply.
+    self_lowering = any(isinstance(i, _SELF_LOWERING) for i in recipe.body)
     input_names = {slot_name(s) for s in inputs}
-    missing = {
+    missing = {} if self_lowering else {
         slot_name(s) for s in outputs
         if slot_size_expr(s) == '' and slot_name(s) not in produced and slot_name(s) not in input_names
     }
@@ -218,6 +228,9 @@ SUPPORTED: tuple[str, ...] = (
     'MAP_ADD',
     'LOAD_FAST_AND_CLEAR',
     'RERAISE',
+    'PUSH_EXC_INFO',
+    'CHECK_EXC_MATCH',
+    'POP_EXCEPT',
 )
 
 

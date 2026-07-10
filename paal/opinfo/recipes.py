@@ -29,6 +29,7 @@ from .intrinsics import LeafCall
 from .intrinsics import LeafCallInt
 from .intrinsics import Null
 from .intrinsics import Oparg
+from .intrinsics import PushExcInfo
 from .intrinsics import Ref
 from .intrinsics import Reraise
 from .intrinsics import Steal
@@ -470,10 +471,80 @@ RECIPES: dict[str, Recipe] = {
         ),
     ),
 
-    # RERAISE(0): pop the exception and re-raise it (used by comprehension/try cleanup handlers). Reraise marks the
+    # PUSH_EXC_INFO(exc -- prev_exc, new_exc): the except handler's entry. Installs `exc` as the current handled
+    # exception and pushes the previous one below it. PushExcInfo marks the lowerer's bespoke path (paal_push_exc_info
+    # does the tstate->exc_info swap; the incoming exception is moved up a slot as new_exc).
+    'PUSH_EXC_INFO': Recipe(
+        semantic_uop='_PUSH_EXC_INFO',
+        body=(
+            PushExcInfo(),
+        ),
+    ),
+
+    # CHECK_EXC_MATCH(left[peek], right -- left, b): does the raised exception `left` match the except type `right`?
+    # paal_check_exc_match folds the type-validity check + PyErr_GivenExceptionMatches into one leaf (immortal bool /
+    # NULL). left stays on the stack (peeked); right is consumed.
+    'CHECK_EXC_MATCH': Recipe(
+        semantic_uop='_CHECK_EXC_MATCH',
+        body=(
+            AsObjectBorrow(
+                ref='left',
+                out='left_o',
+            ),
+            AsObjectBorrow(
+                ref='right',
+                out='right_o',
+            ),
+            LeafCall(
+                sym='paal_check_exc_match',
+                args=(
+                    Tstate(),
+                    Ref(
+                        name='left_o',
+                    ),
+                    Ref(
+                        name='right_o',
+                    ),
+                ),
+                out='b_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='b_o',
+                out='b',
+            ),
+            Close(
+                ref='right',
+            ),
+        ),
+    ),
+
+    # POP_EXCEPT(exc_value -- ): restore the previous handled exception into tstate->exc_info. exc_value is stolen into
+    # the shim (None -> cleared). paal_pop_except does the interpreter-internal swap.
+    'POP_EXCEPT': Recipe(
+        semantic_uop='_POP_EXCEPT',
+        body=(
+            AsObjectSteal(
+                ref='exc_value',
+                out='exc_o',
+            ),
+            LeafCall(
+                sym='paal_pop_except',
+                args=(
+                    Tstate(),
+                    Ref(
+                        name='exc_o',
+                    ),
+                ),
+                out=None,
+            ),
+        ),
+    ),
+
+    # RERAISE(oparg): pop the exception and re-raise it (comprehension/try cleanup handlers). Reraise marks the
     # lowerer's bespoke terminator - it sets tstate's raised exception from the stack top, then re-enters unwinding at
-    # this instruction's exception dest (an enclosing handler if protected, else the frame exit). oparg>0 (re-raise
-    # with a saved location) is not modelled; the front-end refuses it.
+    # this instruction's exception dest (an enclosing handler if protected, else the frame exit). oparg==1 first
+    # restores the faulting instr_ptr from the saved lasti below the exception; oparg==2 is not modelled.
     'RERAISE': Recipe(
         semantic_uop='_RERAISE',
         control='reraise',

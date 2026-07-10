@@ -373,6 +373,42 @@ paal_err_occurred(PyThreadState *tstate)
 }
 
 
+// PUSH_EXC_INFO: save the current handled exception (tstate->exc_info->exc_value) and install `exc` as the new one.
+// Returns the previous value (owned, to be pushed below the exception), or None when there was none. tstate->exc_info
+// is the interpreter's exception-info stack (sys.exc_info() lives here) - genuinely interpreter-internal, hence a shim.
+static PyObject *
+paal_push_exc_info(PyThreadState *tstate, PyObject *exc)
+{
+    _PyErr_StackItem *exc_info = tstate->exc_info;
+    PyObject *prev = exc_info->exc_value;
+    exc_info->exc_value = Py_NewRef(exc);
+    return prev != nullptr ? prev : Py_NewRef(Py_None);
+}
+
+
+// CHECK_EXC_MATCH: does the raised exception `left` match the except clause's type `right`? First validate that `right`
+// is a legal exception type (raising TypeError otherwise, e.g. `except 5:`), then compare. Returns an immortal bool, or
+// NULL on the validity error.
+static PyObject *
+paal_check_exc_match(PyThreadState *tstate, PyObject *left, PyObject *right)
+{
+    if (_PyEval_CheckExceptTypeValid(tstate, right) < 0) {
+        return nullptr;
+    }
+    return PyErr_GivenExceptionMatches(left, right) ? Py_True : Py_False;
+}
+
+
+// POP_EXCEPT: restore the previous handled exception into tstate->exc_info->exc_value (interpreter-internal). The stack
+// value is stolen (None means "none", stored as NULL); Py_XSETREF drops the old value.
+static void
+paal_pop_except(PyThreadState *tstate, PyObject *exc_value)
+{
+    _PyErr_StackItem *exc_info = tstate->exc_info;
+    Py_XSETREF(exc_info->exc_value, exc_value == Py_None ? nullptr : exc_value);
+}
+
+
 // CALL (positional). `slots` points at the callable's operand-stack slot; the layout is [callable, self_or_null,
 // arg0..arg{oparg-1}]. A non-null self_or_null is a bound-method receiver and becomes argument 0. We convert the
 // stackref args to a borrowed PyObject* array (via the interpreter's own helper, which boxes where a build needs it)
@@ -495,6 +531,9 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_unary_not", reinterpret_cast<uintptr_t>(paal_unary_not)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_for_iter", reinterpret_cast<uintptr_t>(paal_for_iter)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_err_occurred", reinterpret_cast<uintptr_t>(paal_err_occurred)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_push_exc_info", reinterpret_cast<uintptr_t>(paal_push_exc_info)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_check_exc_match", reinterpret_cast<uintptr_t>(paal_check_exc_match)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_pop_except", reinterpret_cast<uintptr_t>(paal_pop_except)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_xclose", reinterpret_cast<uintptr_t>(paal_sr_xclose)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_is_false", reinterpret_cast<uintptr_t>(paal_sr_is_false)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_is_true", reinterpret_cast<uintptr_t>(paal_sr_is_true)) < 0 ||

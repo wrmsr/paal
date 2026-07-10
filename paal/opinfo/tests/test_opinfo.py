@@ -70,6 +70,9 @@ def test_table_shapes() -> None:
         'MAP_ADD',
         'LOAD_FAST_AND_CLEAR',
         'RERAISE',
+        'PUSH_EXC_INFO',
+        'CHECK_EXC_MATCH',
+        'POP_EXCEPT',
     }
 
     binop = OP_INFO_BY_NAME['BINARY_OP']
@@ -155,11 +158,15 @@ def test_codegen_validates_name_flow() -> None:
 
 def test_every_output_is_produced() -> None:
     # structural invariant: every UNCONDITIONAL output is produced by some intrinsic; a conditional output the recipe
-    # omits must instead be recorded in refuse_when_present (the front-end refuses opargs that would need it).
+    # omits must instead be recorded in refuse_when_present (the front-end refuses opargs that would need it). A
+    # self-lowering marker owns its whole stack effect, so the fixed-slot production rule does not apply to it.
+    from .._gen import _SELF_LOWERING  # noqa: PLC0415
     from ..opinfo import slot_name  # noqa: PLC0415
     from ..opinfo import slot_size_expr  # noqa: PLC0415
 
     for oi in OP_INFOS:
+        if any(isinstance(node, _SELF_LOWERING) for node in oi.recipe):
+            continue
         produced = {getattr(node, 'out', None) for node in oi.recipe}
         input_names = {slot_name(s) for s in oi.inputs}
         for slot in oi.outputs:
