@@ -3,65 +3,57 @@ End-to-end tests for the small operator batch: CONTAINS_OP (in / not in), IS_OP 
 (UNARY_NEGATIVE / UNARY_INVERT / UNARY_NOT), and two that needed no new work - augmented assignment (`x += 1` is an
 in-place BINARY_OP) and constant slices (`x[1:3]` is BINARY_OP with the '[]' operator).
 """
-import time
-
 import pytest
 
-from ... import _rt
-from ... import get_code_state
+from ... import compile_under_instrumentation
 from ... import install
 from ... import shutdown
+from ...testing import native_backend as _native
+from ...testing import wait_compiled as _wait
 
 
-##
-
-
-def _native() -> bool:
-    return _rt.get_build_info()['machine'] in ('arm64', 'amd64')
-
-
-def _wait(fn: object, timeout: float = 3.0) -> str:
-    deadline = time.monotonic() + timeout
-    state = get_code_state(fn)
-    while state['state'] not in ('READY', 'FAILED') and time.monotonic() < deadline:
-        time.sleep(0.01)
-        state = get_code_state(fn)
-    return state['state']
-
-
+@compile_under_instrumentation
 def _contains(x, c):  # noqa: ANN001, ANN202
     return x in c
 
 
+@compile_under_instrumentation
 def _notin(x, c):  # noqa: ANN001, ANN202
     return x not in c
 
 
+@compile_under_instrumentation
 def _is(a, b):  # noqa: ANN001, ANN202
     return a is b
 
 
+@compile_under_instrumentation
 def _isnot(a, b):  # noqa: ANN001, ANN202
     return a is not b
 
 
+@compile_under_instrumentation
 def _neg(x):  # noqa: ANN001, ANN202
     return -x
 
 
+@compile_under_instrumentation
 def _invert(x):  # noqa: ANN001, ANN202
     return ~x
 
 
+@compile_under_instrumentation
 def _notx(x):  # noqa: ANN001, ANN202
     return not x
 
 
+@compile_under_instrumentation
 def _incr(x):  # noqa: ANN001, ANN202
     x += 1
     return x
 
 
+@compile_under_instrumentation
 def _slice(x):  # noqa: ANN001, ANN202
     return x[1:3]
 
@@ -136,6 +128,7 @@ def test_augmented_assign_and_slice_run_native() -> None:
         shutdown()
 
 
+@compile_under_instrumentation
 def _fmt(x):  # noqa: ANN001, ANN202
     return f'{x:5}'  # LOAD_CONST spec + FORMAT_WITH_SPEC
 
@@ -156,14 +149,17 @@ def test_format_with_spec_runs_native() -> None:
         shutdown()
 
 
+@compile_under_instrumentation
 def _to_bool(x):  # noqa: ANN001, ANN202
     return not not x  # noqa: SIM208  (the double-not is deliberate: TO_BOOL + UNARY_NOT -> PyObject_IsTrue+BoolFromInt)
 
 
+@compile_under_instrumentation
 def _cmp_raw(a, b):  # noqa: ANN001, ANN202
     return a < b  # COMPARE_OP oparg&16==0: steal the raw richcompare result
 
 
+@compile_under_instrumentation
 def _cmp_if(a, b):  # noqa: ANN001, ANN202
     if a < b:  # COMPARE_OP oparg&16==16: bool-coerce the result
         return 'T'
@@ -197,11 +193,13 @@ def test_predicate_family_runs_native() -> None:
         shutdown()
 
 
+@compile_under_instrumentation
 def _aug_subscript(lst, i):  # noqa: ANN001, ANN202
     lst[i] += 1  # COPY 2, SWAP 3, SWAP 2 (oparg-deep stack addressing) + STORE_SUBSCR
     return lst
 
 
+@compile_under_instrumentation
 def _chain_assign(a):  # noqa: ANN001, ANN202
     x = y = a  # COPY 1
     return x, y

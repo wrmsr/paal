@@ -16,6 +16,7 @@ import dataclasses as dc
 from .intrinsics import AsObjectBorrow
 from .intrinsics import AsObjectSteal
 from .intrinsics import BuildContainer
+from .intrinsics import CheckLocalBound
 from .intrinsics import Close
 from .intrinsics import CompareOp
 from .intrinsics import DoCall
@@ -27,14 +28,17 @@ from .intrinsics import IsFalse
 from .intrinsics import IsTrue
 from .intrinsics import LeafCall
 from .intrinsics import LeafCallInt
+from .intrinsics import LoadLocal
 from .intrinsics import Null
 from .intrinsics import Oparg
 from .intrinsics import PushExcInfo
 from .intrinsics import Ref
 from .intrinsics import Reraise
 from .intrinsics import Steal
+from .intrinsics import StoreLocal
 from .intrinsics import SwapOp
 from .intrinsics import Tstate
+from .intrinsics import XClose
 
 
 ##
@@ -87,6 +91,50 @@ RECIPES: dict[str, Recipe] = {
             Steal(
                 obj='res_o',
                 out='res',
+            ),
+        ),
+    ),
+
+    # LOAD_FAST_CHECK: like LOAD_FAST, but first raise UnboundLocalError if the local is unbound (NULL). Emitted when a
+    # local may not have been assigned on all paths (conditional binding, comprehension-cleared loop vars).
+    'LOAD_FAST_CHECK': Recipe(
+        semantic_uop='_LOAD_FAST_CHECK',
+        body=(
+            CheckLocalBound(
+                index=Oparg(),
+            ),
+            LoadLocal(
+                index=Oparg(),
+                out='value_s',
+            ),
+            Dup(
+                ref='value_s',
+                out='value',
+            ),
+        ),
+    ),
+
+    # DELETE_FAST: `del local`. Raise UnboundLocalError if already unbound, else clear the slot to NULL and release the
+    # old value. Emitted e.g. to clear the bound exception at the end of an `except X as e:` block.
+    'DELETE_FAST': Recipe(
+        semantic_uop='_DELETE_FAST',
+        body=(
+            CheckLocalBound(
+                index=Oparg(),
+            ),
+            LoadLocal(
+                index=Oparg(),
+                out='tmp',
+            ),
+            Null(
+                out='cleared',
+            ),
+            StoreLocal(
+                index=Oparg(),
+                ref='cleared',
+            ),
+            XClose(
+                ref='tmp',
             ),
         ),
     ),

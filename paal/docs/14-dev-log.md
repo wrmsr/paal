@@ -76,3 +76,25 @@ and the propagating path. 117 tests green; `make check` clean; 47 ops.
 (shadowing comprehensions) - both want the same `UnboundLocalError`-with-variable-name path (a null-check that
 conditionally raises). The `raise` statement needs `RAISE_VARARGS`. Adding an `UnboundLocalError` shim would unlock the
 first two together; `raise` is its own small piece.
+
+### UnboundLocalError guard: LOAD_FAST_CHECK + DELETE_FAST
+
+One shim, `paal_unbound_local(tstate, frame, oparg)`, closes the pair above: it names `co_localsplusnames[oparg]` and
+raises via `_PyEval_FormatExcCheckArg` with CPython's exact message (`"cannot access local variable '%s' ..."`, which
+is `ceval.c`-private, so inlined). A new `CheckLocalBound(index)` intrinsic emits the guard - load the local, and if it
+is NULL, sync + set instr_ptr + call the shim + take the op's `_error_dest` (so an unbound local inside a `try` routes
+to the handler like any other raise). `LOAD_FAST_CHECK` = `CheckLocalBound` then the ordinary LOAD_FAST (load + DUP);
+`DELETE_FAST` = `CheckLocalBound` then clear-the-slot + XCLOSE. Both are hand-authored recipes.
+
+This lands **`except X as e:`** (the `as e` cleanup is a `DELETE_FAST`) and comprehensions whose loop variable shadows a
+function local (the restore reads it back through `LOAD_FAST_CHECK`), plus any conditionally-assigned local. Verified:
+the caught/handled paths run, and a genuinely unbound read raises `UnboundLocalError` naming the right variable, matching
+the interpreter. 49 ops. (The old `del x` "unsupported op" test canaries moved to `import os` / `IMPORT_NAME`.)
+
+### Debugging convenience: @compile_under_instrumentation + shared test helper
+
+To single-step the compiler itself in a debugger, `@compile_under_instrumentation` (see `paal/marks.py`) marks a
+function to be jitted even while a tracer is active. All the little JIT-fodder functions in the e2e tests now carry it,
+and the per-file `_native`/`_wait` helpers were consolidated into `paal/testing.py` - whose `wait_compiled` disables its
+timeout under instrumentation, so a paused debugger never makes a compile-wait give up early. (The mark lives in the
+target's `co_consts` - local to the exact code the JIT compiles, no global registry; see that module's docstring.)

@@ -128,6 +128,14 @@ class XClose(Intrinsic):
 
 
 @dc.dataclass(frozen=True)
+class CheckLocalBound(Intrinsic):
+    """Raise UnboundLocalError (naming local `index`) if that local slot is NULL, else continue. The guard of
+    LOAD_FAST_CHECK / DELETE_FAST; may_error (the raise takes the op's error exit)."""
+
+    index: OpargExpr
+
+
+@dc.dataclass(frozen=True)
 class StoreLocal(Intrinsic):
     """GETLOCAL(index) = ref: store a _PyStackRef into frame->localsplus[index] (the write half of STORE_FAST)."""
 

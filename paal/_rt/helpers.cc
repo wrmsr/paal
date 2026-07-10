@@ -214,6 +214,21 @@ paal_set_instr_ptr(_PyInterpreterFrame *frame, uint32_t offset)
 }
 
 
+// LOAD_FAST_CHECK / DELETE_FAST hit an unbound local: raise UnboundLocalError naming localsplus[oparg], exactly as the
+// interpreter does. The name lives in the code object (co_localsplusnames) and the formatting is interpreter-internal,
+// so this is a shim; the message string matches CPython's UNBOUNDLOCAL_ERROR_MSG (not exported).
+static void
+paal_unbound_local(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t oparg)
+{
+    PyObject *name = PyTuple_GetItem(_PyFrame_GetCode(frame)->co_localsplusnames, oparg);
+    _PyEval_FormatExcCheckArg(
+        tstate,
+        PyExc_UnboundLocalError,
+        "cannot access local variable '%s' where it is not associated with a value",
+        name);
+}
+
+
 static PyObject *
 paal_frame_const(_PyInterpreterFrame *frame, uint32_t index)
 {
@@ -551,6 +566,7 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_localsplus", reinterpret_cast<uintptr_t>(paal_localsplus)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_set_stacktop", reinterpret_cast<uintptr_t>(paal_set_stacktop)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_set_instr_ptr", reinterpret_cast<uintptr_t>(paal_set_instr_ptr)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_unbound_local", reinterpret_cast<uintptr_t>(paal_unbound_local)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_frame_const", reinterpret_cast<uintptr_t>(paal_frame_const)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_small_int", reinterpret_cast<uintptr_t>(paal_small_int)) < 0 ||
         paal_rt_set_helper_addr(

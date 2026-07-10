@@ -3,56 +3,47 @@ End-to-end tests for container literals (BUILD_LIST/TUPLE/SET/MAP) and subscript
 reads (x[i]) are BINARY_OP with the '[]' operator and ride the existing binary-op path; STORE_SUBSCR is its own op.
 """
 import gc
-import time
 
 import pytest
 
-from ... import _rt
-from ... import get_code_state
+from ... import compile_under_instrumentation
 from ... import install
 from ... import shutdown
+from ...testing import native_backend as _native
+from ...testing import wait_compiled as _wait
 
 
-##
-
-
-def _native() -> bool:
-    return _rt.get_build_info()['machine'] in ('arm64', 'amd64')
-
-
-def _wait(fn: object, timeout: float = 3.0) -> str:
-    deadline = time.monotonic() + timeout
-    state = get_code_state(fn)
-    while state['state'] not in ('READY', 'FAILED') and time.monotonic() < deadline:
-        time.sleep(0.01)
-        state = get_code_state(fn)
-    return state['state']
-
-
+@compile_under_instrumentation
 def _mk_list(a, b, c):  # noqa: ANN001, ANN202
     return [a, b, c]
 
 
+@compile_under_instrumentation
 def _mk_empty():  # noqa: ANN202
     return []
 
 
+@compile_under_instrumentation
 def _mk_tuple(a, b):  # noqa: ANN001, ANN202
     return (a, b)
 
 
+@compile_under_instrumentation
 def _mk_set(a, b):  # noqa: ANN001, ANN202
     return {a, b}
 
 
+@compile_under_instrumentation
 def _mk_dict(a, b):  # noqa: ANN001, ANN202
     return {'x': a, 'y': b}
 
 
+@compile_under_instrumentation
 def _get(x, i):  # noqa: ANN001, ANN202
     return x[i]
 
 
+@compile_under_instrumentation
 def _setidx(x, i, v):  # noqa: ANN001, ANN202
     x[i] = v
     return x

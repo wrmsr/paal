@@ -32,6 +32,7 @@ from ..opinfo.intrinsics import AsObjectSteal
 from ..opinfo.intrinsics import BoolFromInt
 from ..opinfo.intrinsics import Borrow
 from ..opinfo.intrinsics import BuildContainer
+from ..opinfo.intrinsics import CheckLocalBound
 from ..opinfo.intrinsics import Close
 from ..opinfo.intrinsics import CompareOp
 from ..opinfo.intrinsics import DoCall
@@ -520,6 +521,25 @@ class _Lowering:
 
         if isinstance(intr, StoreLocal):
             self._b.store(env[intr.ref], self._slot_addr(self._oparg(intr.index, instr)), ty=Ty.L)
+            return
+
+        if isinstance(intr, CheckLocalBound):
+            # if localsplus[index] is NULL, raise UnboundLocalError and take the error exit; else fall through.
+            ref = self._b.load(self._slot_addr(self._oparg(intr.index, instr)), ty=Ty.L)
+            isnull = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_is_null']), [(Ty.L, ref)], ty=Ty.W))
+            raise_blk = self._new_cont()
+            ok = self._new_cont()
+            self._b.jnz(isnull, raise_blk, ok)
+            self._b.block(raise_blk)
+            self._sync_sp(instr.stack_depth)
+            self._set_instr_ptr(instr)
+            self._b.call(
+                self._fnptr(self._h['paal_unbound_local']),
+                [(Ty.L, self._tstate), (Ty.L, self._frame), (Ty.W, Const(self._oparg(intr.index, instr)))],
+                ty=None,
+            )
+            self._b.jmp(self._error_dest(instr, instr.stack_depth))
+            self._b.block(ok)
             return
 
         if type(intr) in _SHIM_KEY:

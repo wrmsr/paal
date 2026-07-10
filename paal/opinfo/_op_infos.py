@@ -7,6 +7,7 @@ from .intrinsics import AsObjectSteal
 from .intrinsics import BoolFromInt
 from .intrinsics import Borrow
 from .intrinsics import BuildContainer
+from .intrinsics import CheckLocalBound
 from .intrinsics import Close
 from .intrinsics import CompareOp
 from .intrinsics import DoCall
@@ -1601,6 +1602,66 @@ OP_INFOS = [
                 ),
                 out=None,
                 may_error=False,
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='LOAD_FAST_CHECK',
+        inputs=(),
+        outputs=(
+            'value',
+        ),
+        has_oparg=True,
+        pure=False,
+        may_error=True,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_LOAD_FAST_CHECK',
+        recipe=(
+            CheckLocalBound(
+                index=Oparg(),
+            ),
+            LoadLocal(
+                index=Oparg(),
+                out='value_s',
+            ),
+            Dup(
+                ref='value_s',
+                out='value',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='DELETE_FAST',
+        inputs=(),
+        outputs=(),
+        has_oparg=True,
+        pure=False,
+        may_error=True,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_DELETE_FAST',
+        recipe=(
+            CheckLocalBound(
+                index=Oparg(),
+            ),
+            LoadLocal(
+                index=Oparg(),
+                out='tmp',
+            ),
+            Null(
+                out='cleared',
+            ),
+            StoreLocal(
+                index=Oparg(),
+                ref='cleared',
+            ),
+            XClose(
+                ref='tmp',
             ),
         ),
     ),

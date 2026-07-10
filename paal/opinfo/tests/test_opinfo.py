@@ -73,6 +73,8 @@ def test_table_shapes() -> None:
         'PUSH_EXC_INFO',
         'CHECK_EXC_MATCH',
         'POP_EXCEPT',
+        'LOAD_FAST_CHECK',
+        'DELETE_FAST',
     }
 
     binop = OP_INFO_BY_NAME['BINARY_OP']

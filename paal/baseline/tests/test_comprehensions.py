@@ -4,44 +4,31 @@ comprehension's bytecode carries an exception table: the loop variable is saved 
 inside the loop, a handler restores it and re-raises (RERAISE). So these tests cover both the happy path and, crucially,
 that an exception raised mid-iteration routes through the landing pad + handler and propagates correctly.
 """
-import time
-
 import pytest
 
-from ... import _rt
-from ... import get_code_state
+from ... import compile_under_instrumentation
 from ... import install
 from ... import shutdown
+from ...testing import native_backend as _native
+from ...testing import wait_compiled as _wait
 
 
-##
-
-
-def _native() -> bool:
-    return _rt.get_build_info()['machine'] in ('arm64', 'amd64')
-
-
-def _wait(fn: object, timeout: float = 3.0) -> str:
-    deadline = time.monotonic() + timeout
-    state = get_code_state(fn)
-    while state['state'] not in ('READY', 'FAILED') and time.monotonic() < deadline:
-        time.sleep(0.01)
-        state = get_code_state(fn)
-    return state['state']
-
-
+@compile_under_instrumentation
 def _listc(xs):  # noqa: ANN001, ANN202
     return [x + 1 for x in xs]
 
 
+@compile_under_instrumentation
 def _setc(xs):  # noqa: ANN001, ANN202
     return {x * 2 for x in xs}
 
 
+@compile_under_instrumentation
 def _dictc(xs):  # noqa: ANN001, ANN202
     return {x: x + 1 for x in xs}
 
 
+@compile_under_instrumentation
 def _div(xs):  # noqa: ANN001, ANN202
     return [10 // x for x in xs]  # ZeroDivisionError when x == 0, raised inside the protected loop body
 
@@ -89,5 +76,6 @@ def test_comprehension_exception_propagates() -> None:
         shutdown()
 
 
+@compile_under_instrumentation
 def viacall(xs):  # noqa: ANN001, ANN202
     return [int(x) for x in xs]  # CALL to the int builtin, which raises ValueError on a bad string

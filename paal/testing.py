@@ -1,0 +1,46 @@
+"""
+Shared helpers for the JIT end-to-end tests.
+
+Every baseline e2e test needs the same two things: a "does this arch have a native backend" gate, and a way to wait for
+a function to finish compiling. Both live here so the tests don't each re-roll them. The compile-wait disables its
+timeout under instrumentation (a tracer/profiler/monitor - i.e. a debugger) so that single-stepping the JIT compiler
+never makes the wait give up early. The JIT-fodder functions the tests compile carry @compile_under_instrumentation so
+they are jitted even while a debugger's trace function is active.
+"""
+import math
+import sys
+import time
+import typing as ta
+
+from . import _rt
+from . import get_code_state
+
+
+##
+
+
+def native_backend() -> bool:
+    """True when this arch has a baseline backend (arm64 / amd64); e2e tests skip otherwise."""
+
+    return _rt.get_build_info()['machine'] in ('arm64', 'amd64')
+
+
+def instrumented() -> bool:
+    """True when a tracer/profiler/monitor is active (e.g. a debugger). Compile waits should not time out then."""
+
+    if sys.gettrace() is not None or sys.getprofile() is not None:
+        return True
+    mon = sys.monitoring
+    return any(mon.get_events(t) for t in range(6))  # the six reserved monitoring tool ids
+
+
+def wait_compiled(fn: ta.Any, *, timeout: float = 3.0) -> str:
+    """Poll `fn`'s compile state until READY or FAILED, returning it. Under instrumentation the timeout is disabled, so
+    single-stepping the compiler in a debugger never gives up early."""
+
+    deadline = time.monotonic() + (math.inf if instrumented() else timeout)
+    state = get_code_state(fn)
+    while state['state'] not in ('READY', 'FAILED') and time.monotonic() < deadline:
+        time.sleep(0.01)
+        state = get_code_state(fn)
+    return state['state']

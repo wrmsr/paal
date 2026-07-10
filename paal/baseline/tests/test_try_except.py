@@ -4,32 +4,16 @@ RERAISE's lasti-restoring re-raise) on top of the landing-pad edges. Covers the 
 bare handlers, try/finally, and - crucially - the non-matching re-raise, where the exception unwinds through the
 handler and out of the frame with the original traceback location restored.
 """
-import time
-
 import pytest
 
-from ... import _rt
-from ... import get_code_state
+from ... import compile_under_instrumentation
 from ... import install
 from ... import shutdown
+from ...testing import native_backend as _native
+from ...testing import wait_compiled as _wait
 
 
-##
-
-
-def _native() -> bool:
-    return _rt.get_build_info()['machine'] in ('arm64', 'amd64')
-
-
-def _wait(fn: object, timeout: float = 3.0) -> str:
-    deadline = time.monotonic() + timeout
-    state = get_code_state(fn)
-    while state['state'] not in ('READY', 'FAILED') and time.monotonic() < deadline:
-        time.sleep(0.01)
-        state = get_code_state(fn)
-    return state['state']
-
-
+@compile_under_instrumentation
 def _catch_one(x):  # noqa: ANN001, ANN202
     try:
         return int(x)
@@ -37,6 +21,7 @@ def _catch_one(x):  # noqa: ANN001, ANN202
         return -1
 
 
+@compile_under_instrumentation
 def _catch_multi(x):  # noqa: ANN001, ANN202
     try:
         return 10 // x
@@ -46,6 +31,7 @@ def _catch_multi(x):  # noqa: ANN001, ANN202
         return 'typ'
 
 
+@compile_under_instrumentation
 def _catch_bare(x):  # noqa: ANN001, ANN202
     try:
         return 10 // x
@@ -53,6 +39,7 @@ def _catch_bare(x):  # noqa: ANN001, ANN202
         return 'caught'
 
 
+@compile_under_instrumentation
 def _try_finally(x, log):  # noqa: ANN001, ANN202
     try:
         return int(x)
@@ -99,6 +86,7 @@ def test_try_except_non_matching_reraises() -> None:
         shutdown()
 
 
+@compile_under_instrumentation
 def _catch_reraise(x):  # noqa: ANN001, ANN202
     try:
         return 10 // x

@@ -3,14 +3,14 @@ End-to-end tests for the calls/globals/attributes frontier through the real JIT.
 LOAD_ATTR (classic form), PUSH_NULL and POP_TOP; CALL arrives in a later slice.
 """
 import gc
-import time
 
 import pytest
 
-from ... import _rt
-from ... import get_code_state
+from ... import compile_under_instrumentation
 from ... import install
 from ... import shutdown
+from ...testing import native_backend as _native
+from ...testing import wait_compiled as _wait
 
 
 ##
@@ -19,33 +19,23 @@ from ... import shutdown
 _GLOBAL_VALUE = 1234
 
 
-def _native() -> bool:
-    return _rt.get_build_info()['machine'] in ('arm64', 'amd64')
-
-
-def _wait(fn: object, timeout: float = 3.0) -> str:
-    deadline = time.monotonic() + timeout
-    state = get_code_state(fn)
-    while state['state'] not in ('READY', 'FAILED') and time.monotonic() < deadline:
-        time.sleep(0.01)
-        state = get_code_state(fn)
-    return state['state']
-
-
 class _Box:
     def __init__(self, value: object) -> None:
         self.value = value
         self.inner = self
 
 
+@compile_under_instrumentation
 def _read_global():  # noqa: ANN202
     return _GLOBAL_VALUE
 
 
+@compile_under_instrumentation
 def _read_attr(o):  # noqa: ANN001, ANN202
     return o.value
 
 
+@compile_under_instrumentation
 def _read_attr_chain(o):  # noqa: ANN001, ANN202
     return o.inner.value
 
@@ -103,14 +93,17 @@ def test_name_and_attribute_errors_propagate() -> None:
         shutdown()
 
 
+@compile_under_instrumentation
 def _method_arg(o):  # noqa: ANN001, ANN202
     return o.bit_length()
 
 
+@compile_under_instrumentation
 def _method_chain(s):  # noqa: ANN001, ANN202
     return s.upper().strip()
 
 
+@compile_under_instrumentation
 def _method_mutates(lst, x):  # noqa: ANN001, ANN202
     lst.append(x)
     return lst
@@ -151,27 +144,33 @@ def test_method_calls_run_native() -> None:
         shutdown()
 
 
+@compile_under_instrumentation
 def _call_len(x):  # noqa: ANN001, ANN202
     return len(x)
 
 
+@compile_under_instrumentation
 def _call1(f, x):  # noqa: ANN001, ANN202
     return f(x)
 
 
+@compile_under_instrumentation
 def _call2(f, a, b):  # noqa: ANN001, ANN202
     return f(a, b)
 
 
+@compile_under_instrumentation
 def _call_nested(x):  # noqa: ANN001, ANN202
     return len(str(x))
 
 
+@compile_under_instrumentation
 def _call_stmt(f):  # noqa: ANN001, ANN202
     f()
     return 99
 
 
+@compile_under_instrumentation
 def _fib(n):  # noqa: ANN001, ANN202
     if n < 2:
         return n

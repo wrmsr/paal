@@ -6,32 +6,17 @@ materialized: linking frame->previous, keeping tstate->current_frame current, an
 """
 import gc
 import sys
-import time
 
 import pytest
 
-from ... import _rt
-from ... import get_code_state
+from ... import compile_under_instrumentation
 from ... import install
 from ... import shutdown
+from ...testing import native_backend as _native
+from ...testing import wait_compiled as _wait
 
 
-##
-
-
-def _native() -> bool:
-    return _rt.get_build_info()['machine'] in ('arm64', 'amd64')
-
-
-def _wait(fn: object, timeout: float = 3.0) -> str:
-    deadline = time.monotonic() + timeout
-    state = get_code_state(fn)
-    while state['state'] not in ('READY', 'FAILED') and time.monotonic() < deadline:
-        time.sleep(0.01)
-        state = get_code_state(fn)
-    return state['state']
-
-
+@compile_under_instrumentation
 def _tb_chain(exc: BaseException) -> list[tuple[str, int]]:
     out: list[tuple[str, int]] = []
     tb = exc.__traceback__
@@ -41,29 +26,35 @@ def _tb_chain(exc: BaseException) -> list[tuple[str, int]]:
     return out
 
 
+@compile_under_instrumentation
 def _raises(x):  # noqa: ANN001, ANN202
     y = x
     return y + None  # TypeError: int + None
 
 
+@compile_under_instrumentation
 def _mid(x):  # noqa: ANN001, ANN202
     return _raises(x)
 
 
+@compile_under_instrumentation
 def _top(x):  # noqa: ANN001, ANN202
     return _mid(x)
 
 
 # module-level so the callers reference them via LOAD_GLOBAL (closures would be LOAD_DEREF, which the baseline refuses)
+@compile_under_instrumentation
 def _peek() -> int:
     return sys._getframe(1).f_lineno  # the caller's current line
 
 
+@compile_under_instrumentation
 def _caller(a, b):  # noqa: ANN001, ANN202
     r = a + b  # noqa: F841
     return _peek()  # this call's line is what f_lineno should report
 
 
+@compile_under_instrumentation
 def _names_up() -> list[str]:
     out: list[str] = []
     f: object = sys._getframe(1)
@@ -73,18 +64,22 @@ def _names_up() -> list[str]:
     return out
 
 
+@compile_under_instrumentation
 def _b(x):  # noqa: ANN001, ANN202
     return _names_up()
 
 
+@compile_under_instrumentation
 def _a(x):  # noqa: ANN001, ANN202
     return _b(x)
 
 
+@compile_under_instrumentation
 def _make(x):  # noqa: ANN001, ANN202
     return [x, x, x]
 
 
+@compile_under_instrumentation
 def _build(n):  # noqa: ANN001, ANN202
     acc = 0
     for i in range(n):
