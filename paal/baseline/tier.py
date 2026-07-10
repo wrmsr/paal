@@ -28,7 +28,7 @@ class BaselineCompiler:
         super().__init__()
 
         self._target = target if target is not None else get_native_target()
-        # when True, instrument feedback sites (type feedback) - a profiling pass whose recording the opto tier consumes.
+        # when True, instrument feedback sites (type feedback) - a profiling pass the opto tier's recording consumes.
         # Everything else stays dumb 1:1: no specialization. That is the point of the baseline.
         self._feedback = feedback
         # register decoupling is a lowering capability (exercised directly by the register tests); it is *off* by
