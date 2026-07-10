@@ -63,6 +63,7 @@ def attach_code(
         mem: CodeMemory,
         entry_offset: int,
         metadata: ta.Any = None,
+        tier_up_threshold: int = 0,
 ) -> None: ...
 
 

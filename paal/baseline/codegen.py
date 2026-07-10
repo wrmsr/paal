@@ -41,6 +41,32 @@ class Codegen:
     mir: Function
     code: bytes     # native machine code for the target arch (one self-contained .text, no relocations)
     feedback: FeedbackBuffer | None = None  # set iff feedback instrumentation was requested and there were sites
+    specialized: dict[int, str] | None = None  # {BINARY_OP offset -> fast-path symbol} emitted, iff specialize was used
+
+
+# NB_ operator codes (BINARY_OP's oparg) we have a direct int fast path for -> the exported _PyLong_* symbol. Kept small
+# and arithmetic-only (true-divide returns float, so it is deliberately absent). NB_ADD=0, NB_MULTIPLY=5, NB_SUBTRACT=10
+_INT_BINOP_SYMS: dict[int, str] = {
+    0: '_PyLong_Add',
+    5: '_PyLong_Multiply',
+    10: '_PyLong_Subtract',
+}
+
+
+def _plan_specialization(decoded: DecodedCode, fb: FeedbackBuffer) -> dict[int, str]:
+    # From recorded feedback, pick the BINARY_OP sites that stayed monomorphic (int, int) with a fast-path operator.
+    readout = fb.readout()
+    out: dict[int, str] = {}
+    for instr in decoded.instrs:
+        if instr.opinfo.name != 'BINARY_OP':
+            continue
+        site = readout.get(instr.offset)
+        if site is None or not site.is_monomorphic or not all(o.type is int for o in site.operands):
+            continue
+        sym = _INT_BINOP_SYMS.get(instr.oparg)
+        if sym is not None:
+            out[instr.offset] = sym
+    return out
 
 
 def _plan_feedback(decoded: DecodedCode) -> FeedbackBuffer | None:
@@ -69,6 +95,7 @@ def codegen(
         refuse_instrumented: bool = True,
         feedback: bool = False,
         registers: bool = False,
+        specialize: FeedbackBuffer | None = None,
 ) -> Codegen:
     tgt = target if target is not None else get_native_target()
     if tgt.arch not in SUPPORTED_ARCHES:
@@ -82,11 +109,15 @@ def codegen(
     # writes into. No sites => no buffer and no instrumentation (identical to feedback=False).
     fb = _plan_feedback(decoded) if feedback else None
 
+    # Optional type specialization from *recorded* feedback (a tier-up recompile): int fast paths at the monomorphic
+    # BINARY_OP sites, each with an inline deopt to the generic lowering. Mutually exclusive with fresh instrumentation.
+    spec = _plan_specialization(decoded, specialize) if specialize is not None else None
+
     # SymbolTable resolves the _rt shims from the helper table and plain CPython exports (PyObject_Format, the
     # _PyEval_BinaryOps table, ...) directly via ctypes.pythonapi - the generated code calls CPython guts by address.
     helpers = SymbolTable(_rt.get_helper_addrs())
     mir = lower(
         decoded, nlocalsplus=ci.nlocalsplus, helpers=helpers, name=sym_name(ci.qualname),
-        feedback=fb, registers=registers,
+        feedback=fb, registers=registers, specialize=spec,
     )
-    return Codegen(decoded=decoded, mir=mir, code=assemble(mir, tgt.arch), feedback=fb)
+    return Codegen(decoded=decoded, mir=mir, code=assemble(mir, tgt.arch), feedback=fb, specialized=spec)

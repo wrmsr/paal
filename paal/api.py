@@ -34,11 +34,12 @@ def get_build_info() -> dict[str, ta.Any]:
     return _rt.get_build_info()
 
 
-def install(*, threshold: int = 10, feedback: bool = False, registers: bool = False) -> None:
+def install(*, threshold: int = 10, feedback: bool = False, registers: bool = False, specialize: bool = False) -> None:
     # feedback=True turns on type-feedback instrumentation (a profiling mode feeding the optimizing tier); registers
-    # =True turns on register-decoupling mode (keep some operand-stack values in temps instead of localsplus). Both
-    # default off - the baseline is a dumb 1:1 executor. Set before compilation starts, so configure before it drains.
-    configure_runtime(feedback=feedback, registers=registers)
+    # =True turns on register-decoupling mode; specialize=True closes the loop - a feedback-compiled hot function tiers
+    # up to a recompile with guarded int fast paths at its monomorphic BINARY_OP sites (implies feedback). All default
+    # off - the baseline is a dumb 1:1 executor. Set before compilation starts, so configure before it drains.
+    configure_runtime(feedback=feedback, registers=registers, specialize=specialize)
     _rt.install(threshold=threshold)
     start_runtime()
 

@@ -110,6 +110,10 @@ _ERROR_LABEL = 'error'
 _PY_TRUE_ADDR = id(True)
 _PY_FALSE_ADDR = id(False)
 
+# PyLong_Type's address, baked in as the type-guard immediate for int specialization (id(x) is x's address; the int
+# type is immortal, never relocated).
+_PY_INT_ADDR = id(int)
+
 
 class _Lowering:
     def __init__(
@@ -121,12 +125,17 @@ class _Lowering:
             name: str,
             feedback: FeedbackBuffer | None = None,
             registers: bool = False,
+            specialize: dict[int, str] | None = None,
     ) -> None:
         super().__init__()
 
         self._decoded = decoded
         self._nlp = nlocalsplus
         self._h = helpers
+        # optional type-specialization plan: {BINARY_OP offset -> the _PyLong_* fast-path symbol}. Each such site emits
+        # a type guard (both operands exactly int) around a direct long-arithmetic call, falling through to the generic
+        # BINARY_OP lowering (the inline deopt) when the guard fails. Built from recorded feedback; None => none.
+        self._specialize = specialize or {}
         # optional type-feedback plan: when set, an instrumented instruction records its left operand's type into the
         # per-code feedback buffer (address baked in from `feedback.addr`) before running its recipe. None => dumb 1:1.
         self._feedback = feedback
@@ -324,7 +333,16 @@ class _Lowering:
             return self._lower_unpack(instr)
         if any(isinstance(i, SetFunctionAttribute) for i in oi.recipe):
             return self._lower_set_function_attribute(instr)
+        if instr.offset in self._specialize:
+            return self._lower_specialized_binop(instr, self._specialize[instr.offset])
 
+        return self._lower_generic(instr)
+
+    def _lower_generic(self, instr: DecodedInstr) -> Env:
+        # The generic fixed-slot instruction body: load size-1 inputs from localsplus, run the recipe intrinsics, store
+        # size-1 outputs back. The default lowering for any op without a bespoke path, and the deopt branch a
+        # specialized site falls through to.
+        oi = instr.opinfo
         n_in = oi.pops(instr.oparg)
         base = self._nlp + instr.stack_depth - n_in  # localsplus index of the first input/output slot
 
@@ -354,6 +372,56 @@ class _Lowering:
                 off += sz
             self._sync_sp(instr.stack_depth - n_in + oi.pushes(instr.oparg))
         return env
+
+    def _lower_specialized_binop(self, instr: DecodedInstr, sym: str) -> Env:
+        # A feedback-driven int fast path for BINARY_OP (left, right -- res). Guard: both operands are exactly int
+        # (Py_TYPE == PyLong_Type); on the guard the direct _PyLong_<op> runs, skipping the generic binary-op table
+        # dispatch and slot lookup. On a guard miss it falls through to the *generic* BINARY_OP lowering - the inline
+        # deopt: same localsplus, same function, no frame reconstruction (the whole reason the eager baseline is the
+        # deopt target). _PyLong_<op> on two ints can only raise MemoryError, so it is a may_error leaf like any other.
+        base = self._nlp + instr.stack_depth - 2  # left at base, right at base+1
+        left = self._b.load(self._slot_addr(base), ty=Ty.L)
+        right = self._b.load(self._slot_addr(base + 1), ty=Ty.L)
+        borrow = self._h['paal_sr_as_object_borrow']
+        left_o = check.not_none(self._b.call(self._fnptr(borrow), [(Ty.L, left)], ty=Ty.L))
+        right_o = check.not_none(self._b.call(self._fnptr(borrow), [(Ty.L, right)], ty=Ty.L))
+
+        type_shim = self._h['paal_type']
+        tl = check.not_none(self._b.call(self._fnptr(type_shim), [(Ty.L, left_o)], ty=Ty.L))
+        tr = check.not_none(self._b.call(self._fnptr(type_shim), [(Ty.L, right_o)], ty=Ty.L))
+        l_is_int = self._b.cmp('ceql', tl, _PY_INT_ADDR, ty=Ty.W)
+        r_is_int = self._b.cmp('ceql', tr, _PY_INT_ADDR, ty=Ty.W)
+
+        fast = self._new_cont()
+        generic = self._new_cont()
+        after = self._new_cont()
+        # guard: left is int? -> check right; else deopt. (two jnz rather than an `and`, so a mismatched left short-
+        # circuits straight to the generic path.)
+        r_check = self._new_cont()
+        self._b.jnz(l_is_int, r_check, generic)
+        self._b.block(r_check)
+        self._b.jnz(r_is_int, fast, generic)
+
+        self._b.block(fast)
+        self._sync_sp(instr.stack_depth)  # inputs GC-visible across _PyLong_<op> (MemoryError-only, but still a leaf)
+        self._set_instr_ptr(instr)
+        res_o = check.not_none(self._b.call(self._fnptr(self._h[sym]), [(Ty.L, left_o), (Ty.L, right_o)], ty=Ty.L))
+        fast_ok = self._new_cont()
+        self._b.jnz(res_o, fast_ok, self._error_dest(instr, instr.stack_depth))  # NULL -> handler/exit; inputs live
+        self._b.block(fast_ok)
+        res = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, res_o)], ty=Ty.L))
+        self._close_slot(base, 'paal_sr_close')      # DECREF_INPUTS: left, right owned, no longer needed
+        self._close_slot(base + 1, 'paal_sr_close')
+        self._b.store(res, self._slot_addr(base), ty=Ty.L)
+        self._sync_sp(instr.stack_depth - 1)
+        self._b.jmp(after)
+
+        self._b.block(generic)
+        self._lower_generic(instr)  # the deopt: generic BINARY_OP, storing res at base and syncing to depth-1
+        self._b.jmp(after)
+
+        self._b.block(after)
+        return {}
 
     def _emit_feedback(self, instr: DecodedInstr, base: int) -> None:
         # Record each size-1 input operand's type into this site's feedback words, in stack order (the same slots the
@@ -875,7 +943,9 @@ def lower(
         name: str = 'jit',
         feedback: FeedbackBuffer | None = None,
         registers: bool = False,
+        specialize: dict[int, str] | None = None,
 ) -> Function:
     return _Lowering(
-        decoded, nlocalsplus=nlocalsplus, helpers=helpers, name=name, feedback=feedback, registers=registers,
+        decoded, nlocalsplus=nlocalsplus, helpers=helpers, name=name,
+        feedback=feedback, registers=registers, specialize=specialize,
     ).run()

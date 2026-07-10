@@ -6,6 +6,11 @@ import weakref
 from . import _rt
 from .baseline.tier import BaselineCompiler
 from .compiler import CompileFailure
+from .feedback import feedback_of
+
+
+# native-call count after the initial (feedback) compile at which a hot function re-queues for a specialized recompile.
+_TIER_UP_THRESHOLD = 8
 
 
 ##
@@ -20,6 +25,8 @@ class JitRuntime:
         super().__init__()
 
         self._compiler = compiler if compiler is not None else BaselineCompiler()
+        # when on, a feedback compile arms tier-up: a hot function recompiles with int fast paths.
+        self._specialize = False
         self._lock = threading.RLock()
         # Keyed weakly by code object so a compiled/failed function is never pinned alive by this bookkeeping - it dies
         # with its normal referrers, and the _rt co_extra freefunc then reaps the native code + state. (Mirror of the
@@ -42,13 +49,28 @@ class JitRuntime:
         finally:
             _rt.set_thread_disabled(False)
 
-    def configure(self, *, feedback: bool = False, registers: bool = False) -> None:
-        # Swap in a baseline compiler with the given modes. Both default off - the baseline is a dumb 1:1 executor
-        # unless asked otherwise. Set before the code is (re)compiled.
+    def configure(self, *, feedback: bool = False, registers: bool = False, specialize: bool = False) -> None:
+        # Swap in a baseline compiler with the given modes. All default off - the baseline is a dumb 1:1 executor unless
+        # asked otherwise. specialize implies feedback (it records the types the fast paths then specialize on) plus
+        # tier-up. Set before the code is (re)compiled.
         with self._lock:
-            self._compiler = BaselineCompiler(feedback=feedback, registers=registers)
+            self._specialize = specialize
+            self._compiler = BaselineCompiler(feedback=feedback or specialize, registers=registers)
 
     def _compile_one(self, code: types.CodeType) -> None:
+        # A re-queued code that already has recorded feedback is a tier-up: recompile with int fast paths driven by that
+        # feedback, then re-attach (replacing the baseline code). Otherwise it is a fresh compile.
+        prev_feedback = feedback_of(self._compiled_metadata.get(code)) if self._specialize else None
+
+        if prev_feedback is not None:
+            compiled = self._compiler.compile(code, specialize=prev_feedback)
+            if isinstance(compiled, CompileFailure):
+                return  # keep the working baseline code; a tier-up failure is not fatal
+            with self._lock:
+                self._compiled_metadata[code] = compiled.metadata
+            _rt.attach_code(code, compiled.mem, 0, compiled.metadata)  # re-attach; tier_up=0 (no further tier-up)
+            return
+
         compiled = self._compiler.compile(code)
         if isinstance(compiled, CompileFailure):
             with self._lock:
@@ -60,7 +82,9 @@ class JitRuntime:
         with self._lock:
             self._failures.pop(code, None)
             self._compiled_metadata[code] = compiled.metadata
-        _rt.attach_code(code, compiled.mem, 0, compiled.metadata)
+        # arm tier-up only when specializing and this compile actually recorded feedback (has instrumented sites).
+        tier_up = _TIER_UP_THRESHOLD if (self._specialize and feedback_of(compiled.metadata) is not None) else 0
+        _rt.attach_code(code, compiled.mem, 0, compiled.metadata, tier_up)
 
     def get_compile_failure(self, code: types.CodeType) -> CompileFailure | None:
         with self._lock:
@@ -118,5 +142,5 @@ def get_runtime_compiled_metadata(code: types.CodeType) -> ta.Mapping[str, ta.An
     return _RUNTIME.get_compiled_metadata(code)
 
 
-def configure_runtime(*, feedback: bool = False, registers: bool = False) -> None:
-    _RUNTIME.configure(feedback=feedback, registers=registers)
+def configure_runtime(*, feedback: bool = False, registers: bool = False, specialize: bool = False) -> None:
+    _RUNTIME.configure(feedback=feedback, registers=registers, specialize=specialize)

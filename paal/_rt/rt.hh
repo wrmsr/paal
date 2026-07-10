@@ -22,6 +22,9 @@ typedef struct {
     PyObject *metadata;
     uint64_t native_calls;
     uint64_t generation;       // the install session this state belongs to; a stale generation is reset on next access
+    uint64_t tier_up_at;       // if nonzero, re-queue for a specialized recompile once native_calls reaches this
+    PyObject *retired_code_mem; // the pre-tier-up CodeMemory, retained (not freed) so a concurrent call can't run freed code
+    PyObject *retired_metadata; // the pre-tier-up metadata, retained so the retired code's baked feedback buffer stays live
 } PaalCodeState;
 
 

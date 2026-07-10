@@ -75,7 +75,9 @@ paal_rt_free_code_state(void *ptr)
     }
     Py_XDECREF(code_state->failure_reason);
     Py_XDECREF(code_state->code_mem);
+    Py_XDECREF(code_state->retired_code_mem);
     Py_XDECREF(code_state->metadata);
+    Py_XDECREF(code_state->retired_metadata);
     PyMem_RawFree(code_state);
 }
 
@@ -125,6 +127,9 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
     code_state->metadata = nullptr;
     code_state->native_calls = 0;
     code_state->generation = state->generation;
+    code_state->tier_up_at = 0;
+    code_state->retired_code_mem = nullptr;
+    code_state->retired_metadata = nullptr;
 
     if (PyUnstable_Code_SetExtra(reinterpret_cast<PyObject *>(code), paal_rt_extra_index, code_state) != 0) {
         PyMem_RawFree(code_state);
@@ -263,6 +268,12 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
             if (entry != nullptr) {
                 entry_code_state = code_state;
                 code_state->native_calls++;
+                // Tier-up: a feedback-compiled function that has now run hot is re-queued for a specialized recompile.
+                // We keep running the (correct) baseline native code meanwhile; the recompile re-attaches when ready.
+                if (code_state->tier_up_at != 0 && code_state->native_calls >= code_state->tier_up_at) {
+                    code_state->tier_up_at = 0;
+                    (void)paal_rt_enqueue_code_locked(state, code);
+                }
             }
         }
         else if (code_state->status == PAAL_CODE_COUNTING) {
@@ -806,7 +817,9 @@ paal_rt_attach_code(PyObject *module, PyObject *args)
     PyObject *mem_obj;
     unsigned long long entry_offset = 0;
     PyObject *metadata = Py_None;
-    if (!PyArg_ParseTuple(args, "OOK|O:attach_code", &code_obj, &mem_obj, &entry_offset, &metadata)) {
+    unsigned long long tier_up_threshold = 0;
+    if (!PyArg_ParseTuple(
+            args, "OOK|OK:attach_code", &code_obj, &mem_obj, &entry_offset, &metadata, &tier_up_threshold)) {
         return nullptr;
     }
     if (!PyCode_Check(code_obj)) {
@@ -838,9 +851,14 @@ paal_rt_attach_code(PyObject *module, PyObject *args)
         return nullptr;
     }
     if (code_state->code_mem != nullptr) {
-        paal_rt_unlock_runtime();
-        PyErr_SetString(PyExc_RuntimeError, "code object already has attached native code");
-        return nullptr;
+        // A re-attach (tier-up: baseline -> specialized). Retire the old code + metadata rather than freeing them: a
+        // concurrent call on another thread may still be executing the old native code (and writing to the feedback
+        // buffer its metadata holds). Retained until the code object dies, when no frame can be running it. Tier-up is
+        // once, so retired slots are only ever written from null.
+        Py_XSETREF(code_state->retired_code_mem, code_state->code_mem);      // transfers the old ref (no net change)
+        Py_XSETREF(code_state->retired_metadata, code_state->metadata);
+        code_state->code_mem = nullptr;
+        code_state->metadata = nullptr;
     }
 
     Py_INCREF(mem_obj);
@@ -850,6 +868,9 @@ paal_rt_attach_code(PyObject *module, PyObject *args)
     Py_CLEAR(code_state->failure_reason);
     code_state->entry = entry;
     code_state->status = PAAL_CODE_READY;
+    // arm tier-up: recompile-with-specialization once native_calls climbs by `tier_up_threshold` from here (0 = never,
+    // e.g. the specialized recompile itself, which must not re-tier).
+    code_state->tier_up_at = tier_up_threshold ? code_state->native_calls + tier_up_threshold : 0;
     paal_rt_unlock_runtime();
 
     Py_RETURN_NONE;
