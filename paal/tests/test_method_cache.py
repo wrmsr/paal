@@ -39,7 +39,7 @@ def _drive_tier_up(fn, *args) -> dict:  # noqa: ANN001, ANN002
         for _ in range(10):
             fn(*args)
         md = get_compiled_metadata(fn)
-        if md is not None and md.get('kind') == 'specialized':
+        if md is not None and md.get('kind') == 'optimized':
             return dict(md)
         time.sleep(0.02)
     return dict(get_compiled_metadata(fn) or {})

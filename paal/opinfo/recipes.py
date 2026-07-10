@@ -234,6 +234,18 @@ RECIPES: dict[str, Recipe] = {
         ),
     ),
 
+    # BUILD_SLICE(oparg): a[i:j] / a[i:j:k] -> slice(start, stop[, step]). Variable-arity args[oparg] window (oparg 2 or
+    # 3), same bespoke path as the other BUILD_* ops; paal_build_slice_obj wraps PySlice_New.
+    'BUILD_SLICE': Recipe(
+        semantic_uop='_BUILD_SLICE',
+        body=(
+            BuildContainer(
+                out='slice',
+                shim='paal_build_slice_obj',
+            ),
+        ),
+    ),
+
     # --- closures (cell variables) ---
     # MAKE_CELL(oparg): wrap localsplus[oparg] in a fresh cell (may fail to allocate). No stack effect.
     'MAKE_CELL': Recipe(
@@ -815,6 +827,97 @@ RECIPES: dict[str, Recipe] = {
             Close(
                 ref='v',
             ),
+        ),
+    ),
+
+    # Class-body / module-scope name resolution against f_locals (a real mapping, not fast localsplus). Each shim folds
+    # the corresponding ceval body (f_locals -> globals -> builtins, with the mapping/dict-exact split and NameError).
+
+    # LOAD_NAME ( -- v): resolve a bare name in class-body/module scope.
+    'LOAD_NAME': Recipe(
+        semantic_uop='_LOAD_NAME',
+        body=(
+            LeafCall(
+                sym='paal_load_name',
+                args=(Tstate(), Frame(), Oparg()),
+                out='v_o',
+                may_error=True,
+            ),
+            Steal(obj='v_o', out='v'),
+        ),
+    ),
+
+    # STORE_NAME (v -- ): bind a name in f_locals.
+    'STORE_NAME': Recipe(
+        semantic_uop='_STORE_NAME',
+        body=(
+            AsObjectBorrow(ref='v', out='v_o'),
+            LeafCallInt(
+                sym='paal_store_name',
+                args=(Tstate(), Frame(), Oparg(), Ref(name='v_o')),
+                out='err',
+                may_error=True,
+            ),
+            Close(ref='v'),
+        ),
+    ),
+
+    # DELETE_NAME ( -- ): unbind a name in f_locals (NameError if absent).
+    'DELETE_NAME': Recipe(
+        semantic_uop='_DELETE_NAME',
+        body=(
+            LeafCallInt(
+                sym='paal_delete_name',
+                args=(Tstate(), Frame(), Oparg()),
+                out='err',
+                may_error=True,
+            ),
+        ),
+    ),
+
+    # LOAD_LOCALS ( -- locals): push the frame's locals mapping.
+    'LOAD_LOCALS': Recipe(
+        semantic_uop='_LOAD_LOCALS',
+        body=(
+            LeafCall(
+                sym='paal_load_locals',
+                args=(Tstate(), Frame()),
+                out='l_o',
+                may_error=True,
+            ),
+            Steal(obj='l_o', out='locals'),
+        ),
+    ),
+
+    # LOAD_FROM_DICT_OR_GLOBALS (mod_or_class_dict -- v): class-body name resolution - the mapping, then globals.
+    'LOAD_FROM_DICT_OR_GLOBALS': Recipe(
+        semantic_uop='_LOAD_FROM_DICT_OR_GLOBALS',
+        body=(
+            AsObjectBorrow(ref='mod_or_class_dict', out='mapping_o'),
+            LeafCall(
+                sym='paal_load_from_dict_or_globals',
+                args=(Tstate(), Frame(), Oparg(), Ref(name='mapping_o')),
+                out='v_o',
+                may_error=True,
+            ),
+            Steal(obj='v_o', out='v'),
+            Close(ref='mod_or_class_dict'),
+        ),
+    ),
+
+    # LOAD_FROM_DICT_OR_DEREF (class_dict_st -- value): class-body free-var resolution - the class dict, then the cell.
+    'LOAD_FROM_DICT_OR_DEREF': Recipe(
+        semantic_uop='_LOAD_FROM_DICT_OR_DEREF',
+        body=(
+            AsObjectBorrow(ref='class_dict_st', out='class_dict_o'),
+            LeafCall(
+                sym='paal_load_from_dict_or_deref',
+                args=(Tstate(), Frame(), Oparg(), Ref(name='class_dict_o')),
+                out='value_o',
+                may_error=True,
+            ),
+            Steal(obj='value_o', out='value'),
+            Close(ref='class_dict_st'),
         ),
     ),
 

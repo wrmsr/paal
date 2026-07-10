@@ -5,6 +5,7 @@
 #include "rt.hh"
 
 #include "internal/pycore_call.h"      // _PY_FASTCALL_SMALL_STACK
+#include "internal/pycore_cell.h"      // PyCell_GetRef (LOAD_FROM_DICT_OR_DEREF)
 #include "internal/pycore_function.h"  // _PyFunction_SetVersion (MAKE_FUNCTION)
 #include "internal/pycore_ceval.h"     // _PY_EVAL_EVENTS_MASK, _Py_HandlePending, _PyObjectArray_*, unpack-iterable
 #include "internal/pycore_interp_structs.h"  // PyInterpreterState::common_consts (LOAD_COMMON_CONSTANT)
@@ -488,6 +489,138 @@ paal_load_global(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t opa
         return nullptr;
     }
     return PyStackRef_AsPyObjectSteal(ref);
+}
+
+
+// BUILD_SLICE(oparg): construct a slice object from the args[oparg] window (start, stop, [step]). PySlice_New borrows
+// its args (increfs into the slice), so the generated code closes the inputs afterward like the other BUILD_* ops.
+static PyObject *
+paal_build_slice_obj(_PyStackRef *args, int oparg)
+{
+    PyObject *start = PyStackRef_AsPyObjectBorrow(args[0]);
+    PyObject *stop = PyStackRef_AsPyObjectBorrow(args[1]);
+    PyObject *step = oparg == 3 ? PyStackRef_AsPyObjectBorrow(args[2]) : nullptr;
+    return PySlice_New(start, stop, step);
+}
+
+
+// Class-body / module-scope name resolution: these use the frame's f_locals as a *mapping* (a real dict) rather than
+// fast localsplus, so each shim folds the corresponding ceval body. NAME_ERROR_MSG is interpreter-internal; inlined.
+static const char paal_name_error_msg[] = "name '%.200s' is not defined";
+
+
+// LOAD_NAME: f_locals -> globals -> builtins. Owned value or NULL (with the exception set).
+static PyObject *
+paal_load_name(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t oparg)
+{
+    PyObject *name = PyTuple_GET_ITEM(_PyFrame_GetCode(frame)->co_names, oparg);
+    return _PyEval_LoadName(tstate, frame, name);
+}
+
+
+// STORE_NAME: bind name in f_locals (dict-exact fast path, else the general mapping protocol). 0 / -1. v is borrowed.
+static int
+paal_store_name(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t oparg, PyObject *v)
+{
+    PyObject *name = PyTuple_GET_ITEM(_PyFrame_GetCode(frame)->co_names, oparg);
+    PyObject *ns = frame->f_locals;
+    if (ns == nullptr) {
+        _PyErr_Format(tstate, PyExc_SystemError, "no locals found when storing %R", name);
+        return -1;
+    }
+    return PyDict_CheckExact(ns) ? PyDict_SetItem(ns, name, v) : PyObject_SetItem(ns, name, v);
+}
+
+
+// DELETE_NAME: unbind name in f_locals; a missing name is a NameError. 0 / -1.
+static int
+paal_delete_name(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t oparg)
+{
+    PyObject *name = PyTuple_GET_ITEM(_PyFrame_GetCode(frame)->co_names, oparg);
+    PyObject *ns = frame->f_locals;
+    if (ns == nullptr) {
+        _PyErr_Format(tstate, PyExc_SystemError, "no locals when deleting %R", name);
+        return -1;
+    }
+    if (PyObject_DelItem(ns, name) != 0) {
+        _PyEval_FormatExcCheckArg(tstate, PyExc_NameError, paal_name_error_msg, name);
+        return -1;
+    }
+    return 0;
+}
+
+
+// LOAD_LOCALS: push the frame's locals mapping. Owned (new ref) or NULL.
+static PyObject *
+paal_load_locals(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    PyObject *l = frame->f_locals;
+    if (l == nullptr) {
+        _PyErr_SetString(tstate, PyExc_SystemError, "no locals found");
+        return nullptr;
+    }
+    return Py_NewRef(l);
+}
+
+
+// LOAD_FROM_DICT_OR_GLOBALS: class-body name resolution - the given mapping (class/module dict), then globals+builtins.
+// mapping is borrowed. Owned value or NULL.
+static PyObject *
+paal_load_from_dict_or_globals(
+    PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t oparg, PyObject *mapping)
+{
+    PyObject *name = PyTuple_GET_ITEM(_PyFrame_GetCode(frame)->co_names, oparg);
+    PyObject *v_o;
+    if (PyMapping_GetOptionalItem(mapping, name, &v_o) < 0) {
+        return nullptr;
+    }
+    if (v_o != nullptr) {
+        return v_o;
+    }
+    PyObject *globals = frame->f_globals;
+    PyObject *builtins = frame->f_builtins;
+    if (PyDict_CheckExact(globals) && PyDict_CheckExact(builtins)) {
+        _PyStackRef ref;  // the free-threaded-safe path (as in paal_load_global); sets NameError on a miss
+        _PyEval_LoadGlobalStackRef(globals, builtins, name, &ref);
+        return PyStackRef_IsNull(ref) ? nullptr : PyStackRef_AsPyObjectSteal(ref);
+    }
+    // slow path: globals then builtins are arbitrary mappings
+    if (PyMapping_GetOptionalItem(globals, name, &v_o) < 0) {
+        return nullptr;
+    }
+    if (v_o == nullptr) {
+        if (PyMapping_GetOptionalItem(builtins, name, &v_o) < 0) {
+            return nullptr;
+        }
+        if (v_o == nullptr) {
+            _PyEval_FormatExcCheckArg(tstate, PyExc_NameError, paal_name_error_msg, name);
+            return nullptr;
+        }
+    }
+    return v_o;
+}
+
+
+// LOAD_FROM_DICT_OR_DEREF: class-body free-var resolution - the class dict, then the cell at localsplus[oparg]. The
+// class_dict is borrowed; the name comes from co_localsplusnames[oparg]. Owned value or NULL.
+static PyObject *
+paal_load_from_dict_or_deref(
+    PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t oparg, PyObject *class_dict)
+{
+    PyObject *name = PyTuple_GET_ITEM(_PyFrame_GetCode(frame)->co_localsplusnames, oparg);
+    PyObject *value_o;
+    if (PyMapping_GetOptionalItem(class_dict, name, &value_o) < 0) {
+        return nullptr;
+    }
+    if (value_o == nullptr) {
+        PyObject *cell = PyStackRef_AsPyObjectBorrow(_PyFrame_GetLocalsArray(frame)[oparg]);
+        value_o = PyCell_GetRef(reinterpret_cast<PyCellObject *>(cell));
+        if (value_o == nullptr) {
+            _PyEval_FormatExcUnbound(tstate, _PyFrame_GetCode(frame), static_cast<int>(oparg));
+            return nullptr;
+        }
+    }
+    return value_o;
 }
 
 
@@ -1021,6 +1154,12 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_sr_close", reinterpret_cast<uintptr_t>(paal_sr_close)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_null", reinterpret_cast<uintptr_t>(paal_sr_null)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_load_global", reinterpret_cast<uintptr_t>(paal_load_global)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_load_name", reinterpret_cast<uintptr_t>(paal_load_name)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_store_name", reinterpret_cast<uintptr_t>(paal_store_name)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_delete_name", reinterpret_cast<uintptr_t>(paal_delete_name)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_load_locals", reinterpret_cast<uintptr_t>(paal_load_locals)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_load_from_dict_or_globals", reinterpret_cast<uintptr_t>(paal_load_from_dict_or_globals)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_load_from_dict_or_deref", reinterpret_cast<uintptr_t>(paal_load_from_dict_or_deref)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_getattr", reinterpret_cast<uintptr_t>(paal_getattr)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call", reinterpret_cast<uintptr_t>(paal_call)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call_kw", reinterpret_cast<uintptr_t>(paal_call_kw)) < 0 ||
@@ -1032,6 +1171,7 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_build_tuple", reinterpret_cast<uintptr_t>(paal_build_tuple)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_build_set", reinterpret_cast<uintptr_t>(paal_build_set)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_build_map", reinterpret_cast<uintptr_t>(paal_build_map)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_build_slice_obj", reinterpret_cast<uintptr_t>(paal_build_slice_obj)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_setitem", reinterpret_cast<uintptr_t>(paal_setitem)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_list_extend", reinterpret_cast<uintptr_t>(paal_list_extend)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_set_update", reinterpret_cast<uintptr_t>(paal_set_update)) < 0 ||

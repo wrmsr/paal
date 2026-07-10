@@ -42,7 +42,7 @@ def _drive_tier_up(fn, *args) -> dict:  # noqa: ANN001, ANN002
         for _ in range(10):
             fn(*args)
         md = get_compiled_metadata(fn)
-        if md is not None and md.get('kind') == 'specialized':
+        if md is not None and md.get('kind') == 'optimized':
             return dict(md)
         time.sleep(0.02)
     return dict(get_compiled_metadata(fn) or {})
@@ -80,7 +80,7 @@ def test_int_binop_tiers_up_and_stays_correct() -> None:
             calc(1, 2)
         assert _await_ready(calc) == 'READY'
         md = _drive_tier_up(calc, 10, 3)
-        assert md.get('kind') == 'specialized', 'never tiered up'
+        assert md.get('kind') == 'optimized', 'never tiered up'
         assert set(md['specialized'].values()) == {'int:add', 'int:sub'}
         # the fast path is correct on ints...
         for _ in range(20):
@@ -102,7 +102,7 @@ def test_deopt_path_handles_non_int() -> None:
             add(1, 2)
         assert _await_ready(add) == 'READY'
         md = _drive_tier_up(add, 5, 6)
-        assert md.get('kind') == 'specialized'
+        assert md.get('kind') == 'optimized'
         # ...and the guard-miss deopt to the generic BINARY_OP is correct for every non-int shape:
         assert add(2, 3) == 5           # both int -> fast path
         assert add(1.5, 2.5) == 4.0     # floats -> deopt
@@ -134,7 +134,7 @@ def test_unbox_fast_path_across_values() -> None:
             for _ in range(3):
                 fn(3, 4)
             assert _await_ready(fn) == 'READY'
-            assert _drive_tier_up(fn, 3, 4).get('kind') == 'specialized'
+            assert _drive_tier_up(fn, 3, 4).get('kind') == 'optimized'
 
         # values spanning zero, both signs, the compact/non-compact boundary, and non-compact (deopt).
         cases = [
@@ -171,7 +171,7 @@ def test_float_fast_path() -> None:
                 fn(1.5, 2.5)
             assert _await_ready(fn) == 'READY'
             md = _drive_tier_up(fn, 1.5, 2.5)
-            assert md.get('kind') == 'specialized'
+            assert md.get('kind') == 'optimized'
             assert want in md['specialized'].values()
 
         cases = [(0.0, 0.0), (-0.0, 2.0), (1.5, 2.5), (-3.25, 0.75), (1e300, 10.0), (0.1, 0.2)]
@@ -207,7 +207,7 @@ def test_int_compare_fast_path() -> None:
                 fn(3, 4)
             assert _await_ready(fn) == 'READY'
             md = _drive_tier_up(fn, 3, 4)
-            assert md.get('kind') == 'specialized'
+            assert md.get('kind') == 'optimized'
             assert want in md['specialized'].values()
             for a, b in [(0, 0), (5, 5), (-3, 7), (7, -3), (10 ** 6, 10 ** 6 + 1)]:
                 assert fn(a, b) == oper(a, b), f'{want}({a}, {b})'
@@ -290,7 +290,7 @@ def test_constant_operand_folding() -> None:
             for _ in range(3):
                 fn(3)
             assert _await_ready(fn) == 'READY'
-            assert _drive_tier_up(fn, 3).get('kind') == 'specialized'
+            assert _drive_tier_up(fn, 3).get('kind') == 'optimized'
             for v in [0, 1, -1, 9, 10, 11, -100, 10 ** 6]:
                 assert fn(v) == oper(v)
             assert inc(1.5) == 2.5 if fn is inc else True   # deopt: non-int left

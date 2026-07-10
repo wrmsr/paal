@@ -116,6 +116,10 @@ _PY_FALSE_ADDR = id(False)
 _LONG = _rt.get_long_layout()
 _PY_INT_ADDR = _LONG['int_type_addr']
 
+# the sentinel the generated code returns to bail to the interpreter (the eval-frame hook recognizes it, then resumes
+# the materialized frame in ceval and owns its lifecycle). Baked in as an immediate.
+_DEOPT_SENTINEL = _rt.get_deopt_sentinel()
+
 # PyFloatObject layout for the float-arithmetic fast path (ob_fval offset + PyFloat_Type's guard address).
 _FLOAT = _rt.get_float_layout()
 _PY_FLOAT_ADDR = _FLOAT['float_type_addr']
@@ -137,6 +141,7 @@ class _Lowering:
             specialize: dict[int, str] | None = None,
             const_rhs: dict[int, int] | None = None,
             method_cache: dict[int, tuple[int, int, int]] | None = None,
+            deopt_at: frozenset[int] | None = None,
     ) -> None:
         super().__init__()
 
@@ -157,6 +162,10 @@ class _Lowering:
         # tp_version_tag; on a hit push the cached (func, receiver-as-self), skipping the attribute lookup + the bound-
         # method allocation. Only for dict-less receiver types, where no instance attribute can shadow the class method.
         self._method_cache = method_cache or {}
+        # bytecode offsets at which to bail out to the interpreter: the JIT runs the prefix, then materializes the frame
+        # and hands it to ceval to resume from that offset (the fall-back-to-ceval escape hatch the optimizing tier
+        # will emit at guard-fail points; also a test hook for the resume machinery).
+        self._deopt_at = deopt_at or frozenset()
         # optional register-decoupling mode (a first step toward CFG virtualization): when on, a straight-line run of
         # simple ops keeps operand-stack values in MIR temps instead of round-tripping localsplus, materializing to
         # localsplus before every other op / safepoint / block boundary. Off => the dumb 1:1 eager-localsplus executor,
@@ -238,6 +247,17 @@ class _Lowering:
             # the operand stack entering a block is fully materialized (predecessors flushed to localsplus at their
             # exits), so every entry starts as None (in localsplus at its position).
             self._vstack = [None] * block.instrs[0].stack_depth
+
+        if self._deopt_at:
+            for i, instr in enumerate(block.instrs):
+                if instr.offset in self._deopt_at:
+                    # run the block's prefix in the JIT, then bail to ceval to resume from this instruction onward.
+                    for prefix in block.instrs[:i]:
+                        self._step(prefix)
+                    if self._registers:
+                        self._materialize()
+                    self._emit_deopt_to_ceval(instr)
+                    return
 
         last = block.instrs[-1]
         if last.opinfo.control in ('for_iter', 'reraise', 'raise'):
@@ -990,6 +1010,15 @@ class _Lowering:
         else:
             raise TypeError(f'unknown control {control!r} on {oi.name}')
 
+    def _emit_deopt_to_ceval(self, instr: DecodedInstr) -> None:
+        # Materialize the frame at this instruction boundary (localsplus holds the locals + operand stack, stackpointer
+        # at the live depth, instr_ptr at this instruction) and return the deopt sentinel. The eval-frame hook then
+        # resumes the frame in ceval and owns its lifecycle - so, unlike an inline deopt, this hands off the WHOLE frame
+        # to the interpreter. Because the baseline is eager-localsplus, this boundary is a valid ceval resume point.
+        self._sync_sp(instr.stack_depth)
+        self._set_instr_ptr(instr)
+        self._b.ret(_DEOPT_SENTINEL)
+
     def _intrinsic(self, intr: Intrinsic, env: Env, instr: DecodedInstr) -> None:
         if isinstance(intr, LoadLocal):
             env[intr.out] = self._b.load(self._slot_addr(self._oparg(intr.index, instr)), ty=Ty.L)
@@ -1105,8 +1134,10 @@ def lower(
         specialize: dict[int, str] | None = None,
         const_rhs: dict[int, int] | None = None,
         method_cache: dict[int, tuple[int, int, int]] | None = None,
+        deopt_at: frozenset[int] | None = None,
 ) -> Function:
     return _Lowering(
         decoded, nlocalsplus=nlocalsplus, helpers=helpers, name=name,
-        feedback=feedback, registers=registers, specialize=specialize, const_rhs=const_rhs, method_cache=method_cache,
+        feedback=feedback, registers=registers, specialize=specialize, const_rhs=const_rhs,
+        method_cache=method_cache, deopt_at=deopt_at,
     ).run()

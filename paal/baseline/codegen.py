@@ -10,6 +10,7 @@ import types
 
 from .. import _rt
 from ..codeinfo import CodeInfo
+from ..compiler import CompiledCode
 from ..feedback import INSTRUMENTED_OPS
 from ..feedback import FeedbackBuffer
 from ..feedback import SiteSlots
@@ -45,6 +46,33 @@ class Codegen:
     specialized: dict[int, str] | None = None  # {BINARY_OP offset -> fast-path symbol} emitted, iff specialize was used
     method_cache: dict[int, tuple[int, int, int]] | None = None  # {LOAD_ATTR offset -> (type, version, func)} addrs
     method_keepalive: list[object] | None = None  # types/funcs whose baked addresses must stay valid (pin via metadata)
+
+
+def build_compiled(code: types.CodeType, cg: Codegen, *, kind: str) -> CompiledCode:
+    # Turn a Codegen result into an executable CompiledCode + metadata. Shared by both tiers (baseline and opto) so the
+    # CodeMemory allocation and the metadata (feedback buffer / specialization plan / method cache, all pinned by
+    # co_extra) are built one way. `kind` names the producing tier for observability.
+    mem = _rt.CodeMemory(len(cg.code))
+    mem.write(0, cg.code)
+    mem.make_executable()
+
+    metadata: dict = {
+        'kind': kind,
+        'qualname': code.co_qualname,
+        'opcodes': tuple(instr.opinfo.name for instr in cg.decoded.instrs),
+    }
+    if cg.feedback is not None:
+        # the feedback buffer rides in metadata so co_extra pins it for exactly the compiled code's lifetime - the
+        # native code writes to its (baked-in) address, so buffer and code must live and die together.
+        metadata['feedback'] = cg.feedback
+    if cg.specialized:
+        metadata['specialized'] = dict(cg.specialized)  # {offset -> fast-path descriptor}, for observability/tests
+    if cg.method_cache:
+        metadata['method_cache'] = dict(cg.method_cache)  # {offset -> (type, version, func) addrs}, observability
+        # the cache bakes the type/func addresses into the code; pin those objects for the code's lifetime (co_extra
+        # holds the metadata) so the addresses - and the version guard's target - stay valid.
+        metadata['method_cache_keepalive'] = cg.method_keepalive
+    return CompiledCode(mem, metadata)
 
 
 # NB_ operator codes (BINARY_OP's oparg) with an inline compact-int fast path -> the machine-op mnemonic used on the
@@ -184,6 +212,7 @@ def codegen(
         feedback: bool = False,
         registers: bool = False,
         specialize: FeedbackBuffer | None = None,
+        deopt_at: frozenset[int] | None = None,
 ) -> Codegen:
     tgt = target if target is not None else get_native_target()
     if tgt.arch not in SUPPORTED_ARCHES:
@@ -214,6 +243,7 @@ def codegen(
     mir = lower(
         decoded, nlocalsplus=ci.nlocalsplus, helpers=helpers, name=sym_name(ci.qualname),
         feedback=fb, registers=registers, specialize=spec, const_rhs=const_rhs, method_cache=method_cache,
+        deopt_at=deopt_at,
     )
     return Codegen(
         decoded=decoded, mir=mir, code=assemble(mir, tgt.arch), feedback=fb, specialized=spec,

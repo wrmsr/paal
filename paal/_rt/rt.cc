@@ -17,6 +17,13 @@
 typedef PyObject *(*PaalJitEntry)(PyThreadState *, _PyInterpreterFrame *, void *);
 
 
+// A distinguished non-PyObject result the generated code returns to signal "I bailed to the interpreter": the frame is
+// materialized at frame->instr_ptr and the eval-frame hook hands it to the default evaluator. Its unique address (a
+// static, never a real object) is baked into the generated code; get_deopt_sentinel exposes it to the compiler.
+static PyObject paal_deopt_sentinel_storage;
+#define PAAL_DEOPT_SENTINEL (&paal_deopt_sentinel_storage)
+
+
 static PyThread_type_lock paal_rt_lock = nullptr;
 static PaalRtState *paal_rt_active_states = nullptr;
 static Py_tss_t paal_rt_thread_disabled_key = {};
@@ -307,6 +314,15 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
         // frame->stackpointer left at the live operand depth).
         PyObject *result = entry(tstate, frame, entry_code_state);
 
+        if (result == PAAL_DEOPT_SENTINEL) {
+            // The JIT bailed to the interpreter: it materialized the frame (localsplus, stackpointer, instr_ptr at the
+            // resume offset) and returned this sentinel instead of a value. Hand the frame to the default evaluator,
+            // which resumes it from instr_ptr and owns its lifecycle from here (teardown on both return and exception),
+            // so we must NOT do our own teardown below. current_frame == frame and frame->previous is linked, exactly
+            // as the default evaluator expects at entry.
+            return _PyEval_EvalFrameDefault(tstate, frame, 0);
+        }
+
         if (result == nullptr) {
             // The exception is propagating out of this frame. The default evaluator records the frame in the traceback
             // as it unwinds; we must too, or JIT frames silently vanish from tracebacks. The line is correct because
@@ -437,6 +453,18 @@ paal_rt_get_float_layout(PyObject *module, PyObject *Py_UNUSED(args))
         "{s:n,s:n}",
         "fval_offset", static_cast<Py_ssize_t>(offsetof(PyFloatObject, ob_fval)),
         "float_type_addr", static_cast<Py_ssize_t>(reinterpret_cast<uintptr_t>(&PyFloat_Type)));
+}
+
+
+// The address of the deopt sentinel (see PAAL_DEOPT_SENTINEL) - the generated code returns it to bail to the
+// interpreter, and the eval-frame hook recognizes it. Baked into the generated code at compile time.
+static PyObject *
+paal_rt_get_deopt_sentinel(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    return PyLong_FromVoidPtr(PAAL_DEOPT_SENTINEL);
 }
 
 
@@ -1004,6 +1032,12 @@ static PyMethodDef paal_rt_methods[] = {
         paal_rt_get_type_layout,
         METH_NOARGS,
         PyDoc_STR("Return the PyTypeObject layout (tp_version_tag offset, managed-dict flag) for the method cache."),
+    },
+    {
+        "get_deopt_sentinel",
+        paal_rt_get_deopt_sentinel,
+        METH_NOARGS,
+        PyDoc_STR("Return the address of the deopt-to-interpreter sentinel result."),
     },
     {
         "install",

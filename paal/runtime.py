@@ -7,6 +7,7 @@ from . import _rt
 from .baseline.tier import BaselineCompiler
 from .compiler import CompileFailure
 from .feedback import feedback_of
+from .opto.tier import OptoCompiler
 
 
 # native-call count after the initial (feedback) compile at which a hot function re-queues for a specialized recompile.
@@ -25,7 +26,10 @@ class JitRuntime:
         super().__init__()
 
         self._compiler = compiler if compiler is not None else BaselineCompiler()
-        # when on, a feedback compile arms tier-up: a hot function recompiles with int fast paths.
+        # the optimizing tier: a hot, feedback-compiled function tiers up by recompiling here (register decoupling +
+        # feedback specialization), sharing the baseline's front-end + back-end.
+        self._opto = OptoCompiler()
+        # when on, a baseline feedback compile arms tier-up (recompile via the opto tier once hot).
         self._specialize = False
         self._lock = threading.RLock()
         # Keyed weakly by code object so a compiled/failed function is never pinned alive by this bookkeeping - it dies
@@ -63,7 +67,7 @@ class JitRuntime:
         prev_feedback = feedback_of(self._compiled_metadata.get(code)) if self._specialize else None
 
         if prev_feedback is not None:
-            compiled = self._compiler.compile(code, specialize=prev_feedback)
+            compiled = self._opto.compile(code, feedback=prev_feedback)  # tier up to the optimizing tier
             if isinstance(compiled, CompileFailure):
                 return  # keep the working baseline code; a tier-up failure is not fatal
             with self._lock:

@@ -160,3 +160,23 @@ def test_builds_and_store_do_not_leak() -> None:
         assert len(replaced) == 500, f'leaked {500 - len(replaced)} replaced values'
     finally:
         shutdown()
+
+
+@compile_under_instrumentation
+def _mk_slices(a, i, j, k):  # noqa: ANN001, ANN202
+    return a[i:j], a[i:j:k], a[:j], a[::k]  # BUILD_SLICE (oparg 2 and 3)
+
+
+def test_build_slice() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    install(threshold=1)
+    try:
+        data = list(range(20))
+        _mk_slices(data, 2, 10, 2)
+        assert _wait(_mk_slices) == 'READY'
+        got = _mk_slices(data, 3, 15, 2)
+        assert got == (data[3:15], data[3:15:2], data[:15], data[::2])
+    finally:
+        shutdown()
