@@ -76,6 +76,7 @@ from .frontend import DecodedCode
 from .frontend import DecodedInstr
 from .frontend import HandlerInfo
 from .frontend import UnsupportedError
+from .loops import LoopCarryPlan
 
 
 Env: ta.TypeAlias = dict[str, Value]
@@ -160,6 +161,7 @@ class _Lowering:
             const_rhs: dict[int, int] | None = None,
             method_cache: dict[int, tuple[int, int, int]] | None = None,
             deopt_at: frozenset[int] | None = None,
+            loop_carry: LoopCarryPlan | None = None,
     ) -> None:
         super().__init__()
 
@@ -189,6 +191,14 @@ class _Lowering:
         # localsplus before every other op / safepoint / block boundary. Off => the dumb 1:1 eager-localsplus executor,
         # byte-identical to before (nothing below touches the vstack).
         self._registers = registers
+        # loop-carried unboxing (docs/26): keep the plan's carried locals unboxed-in-register across the loop back-edge.
+        # `_carried_scratch` maps each carried local index -> its stack-alloc'd scratch pointer (a raw Py_ssize_t home,
+        # GC-invisible); filled in run(). `_cur_region` tracks whether the block being lowered is inside the loop region
+        # (only there do carried loads/stores read/write scratch; outside, the local lives boxed in localsplus).
+        self._loop = loop_carry
+        self._carried_scratch: dict[int, Temp] = {}
+        self._cur_region = False
+        self._cur_is_header = False
         self._vstack: list[_VEntry] = []  # per register-mode block: operand slots (boxed temp / unboxed temp / None)
         self._b = FunctionBuilder(name, ret=Ty.L, params=[(Ty.L, 'tstate'), (Ty.L, 'frame'), (Ty.L, 'cs')])
         self._k = 0
@@ -247,6 +257,10 @@ class _Lowering:
     def run(self) -> Function:
         self._b.block('start')
         self._lp = self._b.call(self._h['paal_localsplus'], [(Ty.L, self._frame)], ty=Ty.L)  # type: ignore[assignment]
+        if self._loop is not None:
+            # one 8-byte scratch home per carried local (allocs must live in the start block, per QBE).
+            for local in sorted(self._loop.carried):
+                self._carried_scratch[local] = self._b.alloc8(8)
         self._b.jmp(self._decoded.entry_label)
 
         for block in self._decoded.blocks:
@@ -261,6 +275,11 @@ class _Lowering:
 
     def _block(self, block: Block) -> None:
         self._b.block(block.label)
+        # loop-carried unboxing: is this block inside the loop region (where carried locals live in scratch, not boxed
+        # in localsplus)? Set before lowering any instruction so the carried load/store/compare paths see it. The header
+        # is where we route the loop-exit edge through a carried flush (rebox scratch -> localsplus on the way out).
+        self._cur_region = self._loop is not None and block.label in self._loop.region
+        self._cur_is_header = self._loop is not None and block.label == self._loop.header
         if self._registers:
             # the operand stack entering a block is fully materialized (predecessors flushed to localsplus at their
             # exits), so every entry starts as None (in localsplus at its position).
@@ -296,6 +315,8 @@ class _Lowering:
             env = self._step(instr)
         if self._registers:
             self._materialize()  # flush before the terminator: the successor block reads the stack from localsplus
+        if self._loop is not None and block.label == self._loop.preheader:
+            self._emit_preheader_unbox()  # unbox each carried local once, on the single edge into the loop
         self._terminate(block.instrs[-1], env, block.successors)
 
     def _step(self, instr: DecodedInstr) -> Env:
@@ -305,6 +326,8 @@ class _Lowering:
         if not self._registers:
             return self._instr(instr)
         if self._reg_specialized_binop(instr):  # trace: forward an int add/sub result unboxed
+            return {}
+        if self._reg_specialized_compare(instr):  # carried loops: int compare on the vstack (no counter rebox)
             return {}
         if self._reg_instr(instr):
             return {}
@@ -356,10 +379,43 @@ class _Lowering:
         # no oparg-deep window, so its semantics are a short, exact transcription of its recipe.
         name = instr.opinfo.name
         if name in ('LOAD_FAST', 'LOAD_FAST_BORROW'):
+            if self._carried(instr.oparg):
+                # a carried local lives unboxed in scratch: push its raw value directly (no localsplus load, no shim,
+                # no guard - the scratch only ever holds a compact int we put there).
+                self._vstack.append(_Unboxed(self._b.load(self._carried_scratch[instr.oparg], ty=Ty.L)))
+                return True
             # push a dup (owned) / borrow of the local, kept in a temp - the intermediate stack slot is never written.
             ref = self._b.load(self._slot_addr(instr.oparg), ty=Ty.L)
             shim = 'paal_sr_dup' if name == 'LOAD_FAST' else 'paal_sr_borrow'
             self._vstack.append(self._b.call(self._fnptr(self._h[shim]), [(Ty.L, ref)], ty=Ty.L))
+            return True
+        if name in ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW') and self._cur_region:
+            slots = (instr.oparg >> 4, instr.oparg & 0xF)
+            if any(self._carried(s) for s in slots):
+                # a fused pair-load with at least one carried operand: push each half - carried from scratch (unboxed),
+                # the rest a dup/borrow as usual. (No carried operand -> return False, take the proven eager path.)
+                shim = 'paal_sr_dup' if name == 'LOAD_FAST_LOAD_FAST' else 'paal_sr_borrow'
+                for slot in slots:
+                    if self._carried(slot):
+                        self._vstack.append(_Unboxed(self._b.load(self._carried_scratch[slot], ty=Ty.L)))
+                    else:
+                        ref = self._b.load(self._slot_addr(slot), ty=Ty.L)
+                        self._vstack.append(self._b.call(self._fnptr(self._h[shim]), [(Ty.L, ref)], ty=Ty.L))
+                return True
+            return False
+        if name == 'LOAD_SMALL_INT':
+            # push the (immortal, cached) small int as a boxed temp, without materializing - so a following const fast
+            # path (i + 1) does not force a rebox of an unboxed operand already on the vstack.
+            self._vstack.append(check.not_none(self._b.call(
+                self._fnptr(self._h['paal_small_int']), [(Ty.W, Const(instr.oparg))], ty=Ty.L)))
+            return True
+        if name == 'STORE_FAST' and self._carried(instr.oparg):
+            # a carried local: the top is a forwarded compact int (guaranteed by the loop analysis); write its raw value
+            # to scratch. No rebox, no localsplus write, no xclose - the whole per-iteration round-trip we set out to kill.
+            top = self._vstack.pop()
+            if not isinstance(top, _Unboxed):  # analysis invariant; fail closed (abort this compile, keep baseline)
+                raise UnsupportedError('loop_carry', f'carried STORE_FAST at {instr.offset} lacks an unboxed top')
+            self._b.store(top.val, self._carried_scratch[instr.oparg], ty=Ty.L)
             return True
         if name == 'STORE_FAST':
             # move the top into the local, closing the old local value. The old-value XCLOSE can run __del__ (a
@@ -441,6 +497,54 @@ class _Lowering:
         self._b.block(generic)  # deopt: operands un-consumed; materialize the pre-op stack + bail to ceval
         self._vstack = pre
         self._materialize()
+        if self._cur_region:
+            self._flush_carried(len(pre))  # rebox carried locals -> localsplus so ceval resumes a fully-boxed frame
+        self._set_instr_ptr(instr)
+        self._b.ret(_DEOPT_SENTINEL)
+
+        self._vstack = post
+        self._b.block(after)
+        return True
+
+    def _reg_specialized_compare(self, instr: DecodedInstr) -> bool:
+        # A vstack-aware int COMPARE_OP, for carried loops: reads its two top vstack operands (a carried counter is an
+        # _Unboxed entry used directly - no rebox; the other guarded int+compact and unboxed), does one machine compare,
+        # and pushes the boxed Py_True/False. This keeps a carried loop's `i < n` test from materializing (reboxing) the
+        # counter every iteration. Only in the loop region; elsewhere the proven localsplus path (_lower_specialized_
+        # compare) runs. A guard miss materializes + flushes carried + deopts to ceval (operands are off localsplus).
+        if not self._cur_region:
+            return False
+        spec = self._specialize.get(instr.offset)
+        if spec is None or not spec.startswith('cmp:') or len(self._vstack) < 2:
+            return False
+        mnem = spec.split(':', 1)[1]
+        const = self._const_rhs.get(instr.offset)
+
+        pre = list(self._vstack)
+        generic = self._new_cont()
+        after = self._new_cont()
+        depth = len(self._vstack)
+        vl, close_l = self._unbox_vstack_operand(self._vstack[depth - 2], depth - 2, generic)
+        if const is not None:
+            vr: Value = Const(const)
+            close_r = self._operand_close_ref(self._vstack[depth - 1], depth - 1)
+        else:
+            vr, close_r = self._unbox_vstack_operand(self._vstack[depth - 1], depth - 1, generic)
+        flag = self._b.cmp(mnem, vl, vr, ty=Ty.W)
+
+        for close in (close_l, close_r):  # consumed int operands -> close (an int close is never a safepoint)
+            if close is not None:
+                self._b.call(self._fnptr(self._h['paal_sr_close']), [(Ty.L, close)], ty=None)
+        self._vstack.pop()
+        self._vstack.pop()
+        self._vstack.append(self._materialize_bool(flag, invert_bit=0))  # boxed Py_True/False, immortal (no safepoint)
+        post = self._vstack
+        self._b.jmp(after)
+
+        self._b.block(generic)  # deopt: operands un-consumed; materialize + flush carried + bail to ceval
+        self._vstack = pre
+        self._materialize()
+        self._flush_carried(len(pre))
         self._set_instr_ptr(instr)
         self._b.ret(_DEOPT_SENTINEL)
 
@@ -473,6 +577,55 @@ class _Lowering:
         self._b.jnz(self._b.cmp('cultl', tag, _LONG['both_compact_limit'], ty=Ty.W), ok2, generic)
         self._b.block(ok2)
         return self._compact_value(obj, tag), ref
+
+    # loop-carried unboxing (docs/26)
+
+    def _carried(self, local: int) -> bool:
+        # is `local` a carried local, and are we currently lowering a block inside the loop region? Only then does it
+        # live unboxed in scratch; outside the region (preheader, exit, and any non-loop code) it is boxed in localsplus.
+        return self._cur_region and local in self._carried_scratch
+
+    def _header_instr(self) -> DecodedInstr:
+        assert self._loop is not None
+        return next(b.instrs[0] for b in self._decoded.blocks if b.label == self._loop.header)
+
+    def _emit_preheader_unbox(self) -> None:
+        # On the single edge into the loop, unbox each carried local from its boxed-int localsplus value into its scratch
+        # home. Guard int + compact; a miss deopts to ceval at the header - localsplus still holds the correct boxed
+        # frame (we only read it), so ceval resumes the loop cleanly. Pure reads (borrow + type + tag), no safepoint.
+        assert self._loop is not None
+        header_instr = self._header_instr()
+        bail = self._new_cont()
+        for local in sorted(self._loop.carried):
+            obj = self._borrow_obj(self._b.load(self._slot_addr(local), ty=Ty.L))
+            ok1 = self._new_cont()
+            self._b.jnz(self._b.cmp('ceql', self._py_type(obj), _PY_INT_ADDR, ty=Ty.W), ok1, bail)
+            self._b.block(ok1)
+            tag = self._b.load(self._b.add(obj, _LONG['tag_offset']), ty=Ty.L)
+            ok2 = self._new_cont()
+            self._b.jnz(self._b.cmp('cultl', tag, _LONG['both_compact_limit'], ty=Ty.W), ok2, bail)
+            self._b.block(ok2)
+            self._b.store(self._compact_value(obj, tag), self._carried_scratch[local], ty=Ty.L)
+        done = self._new_cont()
+        self._b.jmp(done)
+        self._b.block(bail)  # a guard miss: localsplus is the correct boxed frame, resume the loop in ceval
+        self._emit_deopt_to_ceval(header_instr)
+        self._b.block(done)
+
+    def _flush_carried(self, depth: int) -> None:
+        # Rebox each carried local from its raw scratch value back into its boxed localsplus slot (closing the stale box),
+        # so the frame is boxed + GC-valid on leaving the loop region (normal exit or a deopt). Rebox is an allocating
+        # safepoint, so the caller must have materialized the operand stack; we sync the stackpointer to `depth` first.
+        # A rebox OOM routes to the frame-exit teardown, where every localsplus slot still holds a valid box (the slot
+        # being reboxed keeps its old box until the store; already-flushed slots hold the new one) - GC-safe.
+        if not self._carried_scratch:
+            return
+        self._sync_sp(depth)
+        for local in sorted(self._carried_scratch):
+            boxed = self._rebox(self._b.load(self._carried_scratch[local], ty=Ty.L))
+            old = self._b.load(self._slot_addr(local), ty=Ty.L)
+            self._b.store(boxed, self._slot_addr(local), ty=Ty.L)
+            self._b.call(self._fnptr(self._h['paal_sr_xclose']), [(Ty.L, old)], ty=None)
 
     def _slot_extent(self, slot: Slot, instr: DecodedInstr) -> int:
         # how many operand-stack slots this slot spans for this oparg: 1 (a plain value), 0 (an absent conditional), or
@@ -1131,6 +1284,18 @@ class _Lowering:
         elif control == 'jump':
             self._b.jmp(successors[0])
         elif control == 'branch':
+            if self._loop is not None and self._cur_is_header:
+                # the loop-exit edge leaves the region: route it through a block that reboxes the carried locals back
+                # into localsplus (the other edge stays in the loop, carried locals still live in scratch).
+                exit_lbl = self._loop.exit_label
+                flush = self._new_cont()
+                taken = flush if successors[0] == exit_lbl else successors[0]
+                fall = flush if successors[1] == exit_lbl else successors[1]
+                self._b.jnz(env[oi.branch_flag], taken, fall)
+                self._b.block(flush)
+                self._flush_carried(instr.stack_depth - oi.pops(instr.oparg))
+                self._b.jmp(exit_lbl)
+                return
             # jnz on the recipe's 0/1 flag: successors[0] is taken when nonzero, successors[1] is the fallthrough.
             self._b.jnz(env[oi.branch_flag], successors[0], successors[1])
         elif control == 'next':
@@ -1264,9 +1429,10 @@ def lower(
         const_rhs: dict[int, int] | None = None,
         method_cache: dict[int, tuple[int, int, int]] | None = None,
         deopt_at: frozenset[int] | None = None,
+        loop_carry: LoopCarryPlan | None = None,
 ) -> Function:
     return _Lowering(
         decoded, nlocalsplus=nlocalsplus, helpers=helpers, name=name,
         feedback=feedback, registers=registers, specialize=specialize, const_rhs=const_rhs,
-        method_cache=method_cache, deopt_at=deopt_at,
+        method_cache=method_cache, deopt_at=deopt_at, loop_carry=loop_carry,
     ).run()

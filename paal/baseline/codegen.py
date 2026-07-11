@@ -24,6 +24,8 @@ from ..targets import get_native_target
 from .frontend import DecodedCode
 from .frontend import UnsupportedError
 from .frontend import decode
+from .loops import LoopCarryPlan
+from .loops import analyze_loop_carry
 from .lowering import lower
 
 
@@ -233,9 +235,14 @@ def codegen(
     const_rhs: dict[int, int] | None = None
     method_cache: dict[int, tuple[int, int, int]] | None = None
     keepalive: list[object] | None = None
+    loop_carry: LoopCarryPlan | None = None
     if specialize is not None:
         spec, const_rhs = _plan_specialization(decoded, specialize)
         method_cache, keepalive = _plan_method_cache(decoded, specialize, code.co_names)
+        # register mode + a specialization plan is the opto tier: try to keep a hot loop's always-int locals unboxed
+        # across the back-edge (fail-closed - None for any loop shape the analysis does not positively recognize).
+        if registers:
+            loop_carry = analyze_loop_carry(decoded, spec, arg_count=code.co_argcount)
 
     # SymbolTable resolves the _rt shims from the helper table and plain CPython exports (PyObject_Format, the
     # _PyEval_BinaryOps table, ...) directly via ctypes.pythonapi - the generated code calls CPython guts by address.
@@ -243,7 +250,7 @@ def codegen(
     mir = lower(
         decoded, nlocalsplus=ci.nlocalsplus, helpers=helpers, name=sym_name(ci.qualname),
         feedback=fb, registers=registers, specialize=spec, const_rhs=const_rhs, method_cache=method_cache,
-        deopt_at=deopt_at,
+        deopt_at=deopt_at, loop_carry=loop_carry,
     )
     return Codegen(
         decoded=decoded, mir=mir, code=assemble(mir, tgt.arch), feedback=fb, specialized=spec,

@@ -127,6 +127,17 @@ class Store(Inst):
 
 
 @dc.dataclass(frozen=True)
+class Alloc(Inst):
+    """Stack-allocate ``size`` bytes (8-aligned) in the function's frame; ``dst`` is a pointer to it. QBE requires these
+    in the start block. Used for the trace optimizer's loop-carried scratch: GC-invisible per-invocation storage for an
+    unboxed int held across a loop back-edge (a baked static buffer would race across threads in free-threaded
+    builds, so it must be stack-local)."""
+
+    dst: Temp
+    size: int = 8
+
+
+@dc.dataclass(frozen=True)
 class Arg:
     """One argument of a call: its type and value."""
 

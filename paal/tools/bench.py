@@ -55,6 +55,16 @@ WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return acc\n',
         2000,
     ),
+    'counter_loop': (  # pure add/sub loop-carried counters (i, s stay compact) - the loop-carried unboxing target
+        'def work(n):\n'
+        '    s = 0\n'
+        '    i = 0\n'
+        '    while i < n:\n'
+        '        s = s + i - 1\n'   # add/sub only, no mul/const-of-a-non-forwarded-op; s kept small by staying near i
+        '        i = i + 1\n'
+        '    return s\n',
+        2000,
+    ),
     'method_loop': (
         'class P:\n'
         '    __slots__ = ("x",)\n'

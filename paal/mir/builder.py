@@ -5,6 +5,7 @@ imperatively (``b.load(addr)``, ``b.call(fn, [...])``) while still producing the
 import typing as ta
 
 from .nodes import Add
+from .nodes import Alloc
 from .nodes import And
 from .nodes import Arg
 from .nodes import Block
@@ -117,6 +118,12 @@ class FunctionBuilder:
 
     def store(self, val: Value | int, addr: Value | int, *, ty: Ty = Ty.L) -> None:
         self._emit(Store(ty, as_value(val), as_value(addr)))
+
+    def alloc8(self, size: int = 8) -> Temp:
+        # stack-allocate `size` bytes (8-aligned); returns a pointer temp. Emit only into the start block (QBE rule).
+        d = self.tmp()
+        self._emit(Alloc(d, size))
+        return d
 
     def call(
             self,
