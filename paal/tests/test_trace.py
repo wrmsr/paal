@@ -4,7 +4,7 @@ The trace optimizer's first slice: unboxed forwarding of int add/sub across ops.
 Register mode's VStack gains a third entry kind - _Unboxed, a raw Py_ssize_t in a machine register of known-int type. A
 specialized int add/sub (const or non-const) reads its operands (an already-unboxed one is used directly; a boxed one is
 guarded int+compact and unboxed), does one machine op, and - if the result stays compact (|r| < 2**30) - pushes the
-result UNBOXED, deferring the rebox. So a chain a + b - c + 1 - ... does one rebox at the end instead of one per op, with
+result UNBOXED, deferring the rebox. So a chain a + b - c + 1 - ... does one rebox at the end, not one per op, with
 no intermediate safepoint (an int close is not a safepoint: int has no __del__ and is not GC-tracked). Any guard miss or
 overflow materializes the live unboxed intermediates (reboxing each to its localsplus slot) and deopts to ceval.
 
@@ -14,13 +14,13 @@ interpreter. The chains are wrapped in a hot loop so tier-up fires reliably.
 """
 import time
 
+import pytest
+
 from .. import _rt
 from .. import get_code_state
 from .. import get_compiled_metadata
 from .. import install
 from .. import shutdown
-
-import pytest
 
 
 ##

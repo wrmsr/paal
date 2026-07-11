@@ -257,20 +257,21 @@ def test_constant_operand_folding() -> None:
     from ..baseline.frontend import decode
     from ..mir.render import render_function
 
-    # structural: `i + 1` guards only the variable operand (one paal_type), vs two for `a + b`.
-    tp = str(_rt.get_helper_addrs()['paal_type'])
+    # structural: `i + 1` guards only the variable operand (one int type guard), vs two for `a + b`. The type guard is
+    # Py_TYPE(o) == int, inlined as a load of ob_type compared against int's address - so count that baked-in address.
+    int_addr = str(_rt.get_long_layout()['int_type_addr'])
 
-    def _spec_type_calls(fn) -> int:  # noqa: ANN001
+    def _spec_type_guards(fn) -> int:  # noqa: ANN001
         d = decode(fn.__code__, refuse_instrumented=False)
         buf = _plan_feedback(d)
         assert buf is not None
         for slots in buf.sites.values():
             for k in range(slots.noperands):
                 ctypes.c_uint64.from_address(buf.word_addr(slots.word_base + k)).value = id(int)
-        return render_function(codegen(fn.__code__, refuse_instrumented=False, specialize=buf).mir).count(tp)
+        return render_function(codegen(fn.__code__, refuse_instrumented=False, specialize=buf).mir).count(int_addr)
 
-    assert _spec_type_calls(lambda i: i + 1) == 1   # constant right operand -> guard only the left
-    assert _spec_type_calls(lambda a, b: a + b) == 2
+    assert _spec_type_guards(lambda i: i + 1) == 1   # constant right operand -> guard only the left
+    assert _spec_type_guards(lambda a, b: a + b) == 2
 
     # e2e: the common loop-counter shapes specialize and stay correct (incl. deopt on non-int / non-compact left).
     import operator

@@ -138,8 +138,12 @@ _DEOPT_SENTINEL = _rt.get_deopt_sentinel()
 _FLOAT = _rt.get_float_layout()
 _PY_FLOAT_ADDR = _FLOAT['float_type_addr']
 
-# PyTypeObject layout for the method inline cache (tp_version_tag offset).
+# PyTypeObject layout for the method inline cache (tp_version_tag offset). ob_type_offset + stackref_tag_bits let the
+# hot guards inline two shim calls: Py_TYPE(o) is a load at ob_type_offset, and PyStackRef_AsPyObjectBorrow(ref) is
+# `ref & ~stackref_tag_bits` - the exact op the paal_type / paal_sr_as_object_borrow shims wrap, minus the call.
 _TYPE = _rt.get_type_layout()
+_OB_TYPE_OFFSET = _TYPE['ob_type_offset']
+_STACKREF_OBJ_MASK = ~_TYPE['stackref_tag_bits']  # mask off the tag bit(s) to recover the PyObject* from a stackref
 
 
 class _Lowering:
@@ -459,10 +463,8 @@ class _Lowering:
         if isinstance(entry, _Unboxed):
             return entry.val, None
         ref = entry if entry is not None else self._b.load(self._slot_addr(self._nlp + pos), ty=Ty.L)
-        obj = check.not_none(self._b.call(
-            self._fnptr(self._h['paal_sr_as_object_borrow']), [(Ty.L, ref)], ty=Ty.L,
-        ))
-        tp = check.not_none(self._b.call(self._fnptr(self._h['paal_type']), [(Ty.L, obj)], ty=Ty.L))
+        obj = self._borrow_obj(ref)
+        tp = self._py_type(obj)
         ok1 = self._new_cont()
         self._b.jnz(self._b.cmp('ceql', tp, _PY_INT_ADDR, ty=Ty.W), ok1, generic)
         self._b.block(ok1)
@@ -526,10 +528,8 @@ class _Lowering:
         type_addr, version, func_addr = entry
         base = self._nlp + instr.stack_depth - 1  # owner (the receiver), the single input
         owner = self._b.load(self._slot_addr(base), ty=Ty.L)
-        owner_o = check.not_none(self._b.call(
-            self._fnptr(self._h['paal_sr_as_object_borrow']), [(Ty.L, owner)], ty=Ty.L,
-        ))
-        tp = check.not_none(self._b.call(self._fnptr(self._h['paal_type']), [(Ty.L, owner_o)], ty=Ty.L))
+        owner_o = self._borrow_obj(owner)
+        tp = self._py_type(owner_o)
 
         generic = self._new_cont()
         after = self._new_cont()
@@ -606,13 +606,8 @@ class _Lowering:
         kind, op = spec.split(':')
         const_rhs = None if kind == 'float' else self._const_rhs.get(instr.offset)
         base = self._nlp + instr.stack_depth - 2  # left at base, right at base+1
-        borrow = self._h['paal_sr_as_object_borrow']
-        left_o = check.not_none(self._b.call(
-            self._fnptr(borrow), [(Ty.L, self._b.load(self._slot_addr(base), ty=Ty.L))], ty=Ty.L,
-        ))
-        right_o = check.not_none(self._b.call(
-            self._fnptr(borrow), [(Ty.L, self._b.load(self._slot_addr(base + 1), ty=Ty.L))], ty=Ty.L,
-        ))
+        left_o = self._borrow_obj(self._b.load(self._slot_addr(base), ty=Ty.L))
+        right_o = self._borrow_obj(self._b.load(self._slot_addr(base + 1), ty=Ty.L))
         type_addr = _PY_INT_ADDR if kind == 'int' else _PY_FLOAT_ADDR
 
         generic = self._new_cont()
@@ -650,9 +645,19 @@ class _Lowering:
         self._b.block(after)
         return {}
 
+    def _borrow_obj(self, ref: Value) -> Value:
+        # PyStackRef_AsPyObjectBorrow(ref): recover the PyObject* by masking off the stackref tag bit(s). Identical to
+        # the paal_sr_as_object_borrow shim (which just wraps this mask), inlined as one AND - no call. Like the shim it
+        # assumes the operand is not an embedded tagged int, which holds for every borrowed operand a guard sees.
+        return self._b.and_(ref, _STACKREF_OBJ_MASK)
+
+    def _py_type(self, obj_o: Value) -> Value:
+        # Py_TYPE(obj_o): a plain load of ob_type. Identical to the paal_type shim, inlined as one load - no call.
+        return self._b.load(self._b.add(obj_o, _OB_TYPE_OFFSET), ty=Ty.L)
+
     def _guard_type(self, obj_o: Value, type_addr: int, generic: str) -> None:
         # Guard Py_TYPE(obj_o) == type_addr; on a miss jump to the shared `generic` deopt, else continue in a new block.
-        tp = check.not_none(self._b.call(self._fnptr(self._h['paal_type']), [(Ty.L, obj_o)], ty=Ty.L))
+        tp = self._py_type(obj_o)
         ok = self._new_cont()
         self._b.jnz(self._b.cmp('ceql', tp, type_addr, ty=Ty.W), ok, generic)
         self._b.block(ok)
@@ -689,13 +694,8 @@ class _Lowering:
         marker = next(i for i in instr.opinfo.recipe if isinstance(i, CompareOp))
         const_rhs = self._const_rhs.get(instr.offset)
         base = self._nlp + instr.stack_depth - 2  # left at base, right at base+1
-        borrow = self._h['paal_sr_as_object_borrow']
-        left_o = check.not_none(self._b.call(
-            self._fnptr(borrow), [(Ty.L, self._b.load(self._slot_addr(base), ty=Ty.L))], ty=Ty.L,
-        ))
-        right_o = check.not_none(self._b.call(
-            self._fnptr(borrow), [(Ty.L, self._b.load(self._slot_addr(base + 1), ty=Ty.L))], ty=Ty.L,
-        ))
+        left_o = self._borrow_obj(self._b.load(self._slot_addr(base), ty=Ty.L))
+        right_o = self._borrow_obj(self._b.load(self._slot_addr(base + 1), ty=Ty.L))
 
         generic = self._new_cont()
         after = self._new_cont()
@@ -750,10 +750,8 @@ class _Lowering:
         # state machine: 0 (unobserved) -> the type; same type -> unchanged; a different type -> POLYMORPHIC (1).
         word = self._b.copy(check.not_none(self._feedback).word_addr(word_index))  # baked-in immediate address
         ref = self._b.load(self._slot_addr(slot_index), ty=Ty.L)
-        obj = check.not_none(self._b.call(
-            self._fnptr(self._h['paal_sr_as_object_borrow']), [(Ty.L, ref)], ty=Ty.L,
-        ))
-        tp = check.not_none(self._b.call(self._fnptr(self._h['paal_type']), [(Ty.L, obj)], ty=Ty.L))
+        obj = self._borrow_obj(ref)
+        tp = self._py_type(obj)
 
         cur = self._b.load(word, ty=Ty.L)
         write = self._new_cont()

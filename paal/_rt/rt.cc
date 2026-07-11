@@ -479,9 +479,16 @@ paal_rt_get_type_layout(PyObject *module, PyObject *Py_UNUSED(args))
         return nullptr;
     }
     return Py_BuildValue(
-        "{s:n,s:k}",
+        "{s:n,s:k,s:n,s:n}",
         "version_offset", static_cast<Py_ssize_t>(offsetof(PyTypeObject, tp_version_tag)),
-        "managed_dict_flag", static_cast<unsigned long>(Py_TPFLAGS_MANAGED_DICT));
+        "managed_dict_flag", static_cast<unsigned long>(Py_TPFLAGS_MANAGED_DICT),
+        // Py_TYPE(o) is o->ob_type - a plain load at this offset (never hard-coded; the free-threaded PyObject_HEAD
+        // puts ob_type after the split refcount fields, not at offset 0). Lets the type guard inline the shim call.
+        "ob_type_offset", static_cast<Py_ssize_t>(offsetof(PyObject, ob_type)),
+        // The _PyStackRef tag bits: PyStackRef_AsPyObjectBorrow(ref) is (PyObject *)(ref.bits & ~Py_TAG_BITS). Baked in
+        // so the unbox path inlines that borrow as one AND instead of a shim call (identical op; the shim - and thus
+        // every specialized guard already shipping - assumes the operand is not a tagged int, which the suite proves).
+        "stackref_tag_bits", static_cast<Py_ssize_t>(Py_TAG_BITS));
 }
 
 
