@@ -44,6 +44,17 @@ WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return s\n',
         2000,
     ),
+    'poly_chain': (  # a straight-line int add/sub chain of small values - what unboxed forwarding targets
+        'def work(n):\n'
+        '    acc = 0\n'
+        '    i = 0\n'
+        '    while i < n:\n'
+        '        a = i - (i - 1) + 2 - 3 + 4 - 5 + 6\n'   # a 7-op add/sub chain, stays compact
+        '        acc = acc - acc + a\n'                    # keep acc small (stays compact)
+        '        i = i + 1\n'
+        '    return acc\n',
+        2000,
+    ),
     'method_loop': (
         'class P:\n'
         '    __slots__ = ("x",)\n'

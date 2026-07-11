@@ -14,6 +14,7 @@ GC safety (PEP 703): before each Python-running leaf call (may_error) and at eve
 frame->stackpointer to the live operand depth, so the collector always sees exactly the live stackrefs in localsplus.
 On the error exit we leave the inputs live (the failing call's sync set the top), so frame teardown closes them.
 """
+import dataclasses as dc
 import typing as ta
 
 from .. import _rt
@@ -78,6 +79,19 @@ from .frontend import UnsupportedError
 
 
 Env: ta.TypeAlias = dict[str, Value]
+
+
+@dc.dataclass(frozen=True)
+class _Unboxed:
+    """A register-mode VStack entry that is a raw Py_ssize_t (a known compact int, |value| < 2**30) in a temp, not a
+    boxed stackref. Produced by a specialized int op that forwards its result unboxed to a consuming int op; reboxed
+    (materialized) only when a boxed value is needed. The trace optimizer's core: intermediates never touch the heap."""
+
+    val: Value
+
+
+# A VStack slot is: None (boxed, in localsplus), a Value (a boxed stackref in a temp), or _Unboxed (raw int in a temp).
+_VEntry: ta.TypeAlias = 'Value | _Unboxed | None'
 
 
 ##
@@ -171,7 +185,7 @@ class _Lowering:
         # localsplus before every other op / safepoint / block boundary. Off => the dumb 1:1 eager-localsplus executor,
         # byte-identical to before (nothing below touches the vstack).
         self._registers = registers
-        self._vstack: list[Value | None] = []  # per register-mode block: operand slots as a temp (deferred) or None
+        self._vstack: list[_VEntry] = []  # per register-mode block: operand slots (boxed temp / unboxed temp / None)
         self._b = FunctionBuilder(name, ret=Ty.L, params=[(Ty.L, 'tstate'), (Ty.L, 'frame'), (Ty.L, 'cs')])
         self._k = 0
         self._frame = self._b.param('frame')
@@ -286,6 +300,8 @@ class _Lowering:
         # eager path unchanged. In eager mode this is just `_instr`.
         if not self._registers:
             return self._instr(instr)
+        if self._reg_specialized_binop(instr):  # trace: forward an int add/sub result unboxed
+            return {}
         if self._reg_instr(instr):
             return {}
         self._materialize()
@@ -297,19 +313,38 @@ class _Lowering:
         return env
 
     def _materialize(self) -> None:
-        # Flush every register-resident operand value to its canonical localsplus slot, so the collector (and exception
-        # unwinding, and any eager op) sees the live stackrefs in memory. A no-op when the vstack is already all-None.
-        for i, entry in enumerate(self._vstack):
-            if entry is not None:
-                self._b.store(entry, self._slot_addr(self._nlp + i), ty=Ty.L)
-                self._vstack[i] = None
+        # Flush every register-resident operand to its canonical localsplus slot so the collector (and exception
+        # unwinding, and any eager op) sees the live stackrefs in memory. Boxed temps store directly. Unboxed ints must
+        # be *reboxed* (an allocating, GC-triggering leaf), which is the one delicate case: while reboxing slot i, a GC
+        # could scan the operand stack, and the not-yet-reboxed unboxed slots hold garbage. So first make every slot
+        # GC-valid - boxed temps stored, unboxed slots seeded with a NULL stackref - sync the stackpointer, then only
+        # rebox each unboxed value over its NULL. A no-op when the vstack is already all-None.
+        if not any(isinstance(e, _Unboxed) for e in self._vstack):
+            for i, entry in enumerate(self._vstack):
+                if entry is not None and not isinstance(entry, _Unboxed):  # 2nd test always true (guarded above)
+                    self._b.store(entry, self._slot_addr(self._nlp + i), ty=Ty.L)
+                    self._vstack[i] = None
+            return
 
-    def _vpop(self) -> Value:
-        # Pop the top operand as a Value: its temp if register-resident, else a load from its localsplus slot.
-        entry = self._vstack.pop()
-        if entry is not None:
-            return entry
-        return self._b.load(self._slot_addr(self._nlp + len(self._vstack)), ty=Ty.L)
+        for i, entry in enumerate(self._vstack):
+            if isinstance(entry, _Unboxed):
+                null = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_null']), [], ty=Ty.L))
+                self._b.store(null, self._slot_addr(self._nlp + i), ty=Ty.L)  # GC-safe placeholder
+            elif entry is not None:
+                self._b.store(entry, self._slot_addr(self._nlp + i), ty=Ty.L)
+        self._sync_sp(len(self._vstack))  # every operand slot now holds a valid stackref (boxed or NULL)
+        for i, entry in enumerate(self._vstack):
+            if isinstance(entry, _Unboxed):
+                boxed_o = check.not_none(self._b.call(
+                    self._fnptr(self._h['PyLong_FromSsize_t']), [(Ty.L, entry.val)], ty=Ty.L,
+                ))
+                ok = self._new_cont()
+                self._b.jnz(boxed_o, ok, _ERROR_LABEL)  # rebox OOM -> frame exit (teardown closes the boxed/NULL slots)
+                self._b.block(ok)
+                boxed = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, boxed_o)], ty=Ty.L))
+                self._b.store(boxed, self._slot_addr(self._nlp + i), ty=Ty.L)
+        for i in range(len(self._vstack)):
+            self._vstack[i] = None
 
     def _reg_instr(self, instr: DecodedInstr) -> bool:
         # Handle a whitelisted op directly on the vstack, deferring its localsplus traffic. Returns False for anything
@@ -324,22 +359,118 @@ class _Lowering:
             return True
         if name == 'STORE_FAST':
             # move the top into the local, closing the old local value. The old-value XCLOSE can run __del__ (a
-            # safepoint), so materialize the rest of the stack and sync the stackpointer first.
-            val = self._vpop()
-            self._materialize()
+            # safepoint), so materialize the rest of the stack and sync the stackpointer first. An unboxed top is
+            # reboxed (after the rest is GC-valid) - the local must hold a real int object.
+            top = self._vstack.pop()
+            self._materialize()  # the rest -> localsplus (reboxing any unboxed); sets stackpointer when unboxed present
             self._sync_sp(len(self._vstack))
+            val = self._rebox(top.val) if isinstance(top, _Unboxed) else (
+                top if top is not None else self._b.load(self._slot_addr(self._nlp + len(self._vstack)), ty=Ty.L))
             old = self._b.load(self._slot_addr(instr.oparg), ty=Ty.L)
             self._b.store(val, self._slot_addr(instr.oparg), ty=Ty.L)
             self._b.call(self._fnptr(self._h['paal_sr_xclose']), [(Ty.L, old)], ty=None)
             return True
         if name == 'POP_TOP':
+            top = self._vstack.pop()
+            if isinstance(top, _Unboxed):
+                return True  # a raw int - nothing to close, no safepoint
             # close the top. CLOSE can run __del__ (a safepoint), so materialize the rest + sync first.
-            val = self._vpop()
+            val = top if top is not None else self._b.load(self._slot_addr(self._nlp + len(self._vstack)), ty=Ty.L)
             self._materialize()
             self._sync_sp(len(self._vstack))
             self._b.call(self._fnptr(self._h['paal_sr_close']), [(Ty.L, val)], ty=None)
             return True
         return False
+
+    def _rebox(self, val: Value) -> Value:
+        # rebox a raw Py_ssize_t into an owned int stackref (an allocating leaf; OOM -> frame exit). The caller must've
+        # made the rest of the operand stack GC-valid + synced the stackpointer first.
+        boxed_o = check.not_none(self._b.call(self._fnptr(self._h['PyLong_FromSsize_t']), [(Ty.L, val)], ty=Ty.L))
+        ok = self._new_cont()
+        self._b.jnz(boxed_o, ok, _ERROR_LABEL)
+        self._b.block(ok)
+        return check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, boxed_o)], ty=Ty.L))
+
+    def _reg_specialized_binop(self, instr: DecodedInstr) -> bool:
+        # The trace optimizer's core: a specialized int add/sub (non-const) whose operands and result stay UNBOXED in
+        # registers. Reads its two top vstack operands (an _Unboxed one is used directly - known int, no guard; a boxed
+        # one is guarded int+compact and unboxed, deopting on a miss), does one machine op, and - if the result stays
+        # compact (|result| < 2**30, so no growth toward Py_ssize_t overflow) - pushes the result UNBOXED, deferring the
+        # rebox. No rebox, no safepoint, no per-op shim traffic. Returns False (not handled) for anything else.
+        spec = self._specialize.get(instr.offset)
+        if spec not in ('int:add', 'int:sub') or len(self._vstack) < 2:
+            return False
+        const = self._const_rhs.get(instr.offset)  # a folded small-int right operand (LOAD_SMALL_INT oparg, 0..255)
+
+        pre = list(self._vstack)  # the un-consumed operand stack, for the deopt materialize
+        generic = self._new_cont()
+        after = self._new_cont()
+        depth = len(self._vstack)
+        vl, close_l = self._unbox_vstack_operand(self._vstack[depth - 2], depth - 2, generic)
+        if const is not None:
+            # right is a known compact int baked into the code: no type/compact guard, no unbox - just its value; its
+            # boxed slot still needs closing (a folded immortal small-int close is a no-op, kept for uniformity).
+            vr: Value = Const(const)
+            close_r = self._operand_close_ref(self._vstack[depth - 1], depth - 1)
+        else:
+            vr, close_r = self._unbox_vstack_operand(self._vstack[depth - 1], depth - 1, generic)
+        result = (self._b.add if spec == 'int:add' else self._b.sub)(vl, vr, ty=Ty.L)
+
+        # compact bound (|result| < 2**30), checked BEFORE consuming the operands so the deopt re-runs the op cleanly.
+        lim = _LONG['compact_value_limit']
+        hi = self._new_cont()
+        fast = self._new_cont()
+        self._b.jnz(self._b.cmp('csltl', result, lim, ty=Ty.W), hi, generic)
+        self._b.block(hi)
+        self._b.jnz(self._b.cmp('csgtl', result, -lim, ty=Ty.W), fast, generic)
+
+        self._b.block(fast)
+        for close in (close_l, close_r):  # consumed int operands -> close (an int close is never a safepoint)
+            if close is not None:
+                self._b.call(self._fnptr(self._h['paal_sr_close']), [(Ty.L, close)], ty=None)
+        self._vstack.pop()
+        self._vstack.pop()
+        self._vstack.append(_Unboxed(result))
+        post = self._vstack
+        self._b.jmp(after)
+
+        self._b.block(generic)  # deopt: operands un-consumed; materialize the pre-op stack + bail to ceval
+        self._vstack = pre
+        self._materialize()
+        self._set_instr_ptr(instr)
+        self._b.ret(_DEOPT_SENTINEL)
+
+        self._vstack = post
+        self._b.block(after)
+        return True
+
+    def _operand_close_ref(self, entry: _VEntry, pos: int) -> Value | None:
+        # The boxed stackref to close for a consumed operand we did NOT unbox (a folded const's right slot): its temp if
+        # register-resident, else a load from its localsplus slot. None for an _Unboxed entry (a raw int, nothing to
+        # close) - which a folded const's right operand never is (it is a directly-preceding LOAD_SMALL_INT).
+        if isinstance(entry, _Unboxed):
+            return None
+        return entry if entry is not None else self._b.load(self._slot_addr(self._nlp + pos), ty=Ty.L)
+
+    def _unbox_vstack_operand(self, entry: _VEntry, pos: int, generic: str) -> tuple[Value, Value | None]:
+        # Return (raw Py_ssize_t value, boxed-ref-to-close-or-None) for a vstack operand. An _Unboxed entry is already a
+        # raw int (nothing to close). A boxed entry is borrowed, guarded exactly int + compact (deopting to `generic` on
+        # a miss), and unboxed; its boxed ref is returned so the caller closes it on the success path.
+        if isinstance(entry, _Unboxed):
+            return entry.val, None
+        ref = entry if entry is not None else self._b.load(self._slot_addr(self._nlp + pos), ty=Ty.L)
+        obj = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_sr_as_object_borrow']), [(Ty.L, ref)], ty=Ty.L,
+        ))
+        tp = check.not_none(self._b.call(self._fnptr(self._h['paal_type']), [(Ty.L, obj)], ty=Ty.L))
+        ok1 = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', tp, _PY_INT_ADDR, ty=Ty.W), ok1, generic)
+        self._b.block(ok1)
+        tag = self._b.load(self._b.add(obj, _LONG['tag_offset']), ty=Ty.L)
+        ok2 = self._new_cont()
+        self._b.jnz(self._b.cmp('cultl', tag, _LONG['both_compact_limit'], ty=Ty.W), ok2, generic)
+        self._b.block(ok2)
+        return self._compact_value(obj, tag), ref
 
     def _slot_extent(self, slot: Slot, instr: DecodedInstr) -> int:
         # how many operand-stack slots this slot spans for this oparg: 1 (a plain value), 0 (an absent conditional), or

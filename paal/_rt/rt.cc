@@ -432,11 +432,12 @@ paal_rt_get_long_layout(PyObject *module, PyObject *Py_UNUSED(args))
         return nullptr;
     }
     return Py_BuildValue(
-        "{s:n,s:n,s:i,s:i,s:n}",
+        "{s:n,s:n,s:i,s:i,s:n,s:n}",
         "tag_offset", static_cast<Py_ssize_t>(offsetof(PyLongObject, long_value.lv_tag)),
         "digit_offset", static_cast<Py_ssize_t>(offsetof(PyLongObject, long_value.ob_digit)),
         "sign_mask", static_cast<int>(_PyLong_SIGN_MASK),
         "both_compact_limit", static_cast<int>(2 << _PyLong_NON_SIZE_BITS),
+        "compact_value_limit", static_cast<Py_ssize_t>(static_cast<Py_ssize_t>(1) << PyLong_SHIFT),
         "int_type_addr", static_cast<Py_ssize_t>(reinterpret_cast<uintptr_t>(&PyLong_Type)));
 }
 
