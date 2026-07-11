@@ -1,8 +1,21 @@
 """
-The loop-carry analysis (paal/baseline/loops.py) - the fail-closed recognizer that decides which loop locals may be kept
-unboxed-in-register across the back-edge. These are pure CFG/feedback tests (no compilation): the analysis must accept
-the one canonical natural-loop shape and refuse everything else, since a wrongly-accepted loop would later miscompile.
+Loop-carried unboxing (docs/26). Two layers:
+
+- the fail-closed *analysis* (paal/baseline/loops.py) that decides which loop locals may be kept unboxed-in-register
+  across the back-edge - pure CFG/feedback tests: it must accept the one canonical natural-loop shape and refuse
+  everything else, since a wrongly-accepted loop would later miscompile;
+- the *end-to-end* lowering that carries them: drive the real runtime to the optimizing tier and assert the carried
+  loop matches the interpreter on the fast path AND on every exit that leaves the region boxed - normal loop exit,
+  a mid-loop overflow deopt, and a non-int loop-condition (compare-guard) deopt - including the post-loop local state.
 """
+import time
+
+import pytest
+
+from .. import get_code_state
+from .. import get_compiled_metadata
+from .. import install
+from .. import shutdown
 from ..baseline.frontend import decode
 from ..baseline.loops import analyze_loop_carry
 
@@ -65,3 +78,91 @@ def test_refuses_loop_with_exception_handler() -> None:
     # a try/except inside the loop body puts an invisible handler edge on region instructions: an un-flushed loop exit.
     src = ('def work(n):\n s=0\n i=0\n while i<n:\n  try:\n   s=s+i\n  except Exception:\n   s=0\n  i=i+1\n return s\n')
     assert _analyze(src) is None
+
+
+# --- end-to-end: the carried lowering must match the interpreter, on the fast path and every deopt/exit edge ---
+
+def _native() -> bool:
+    from .. import _rt
+    return _rt.get_build_info()['machine'] in ('arm64', 'amd64')
+
+
+def _make(src: str):  # noqa: ANN202
+    ns: dict = {}
+    exec(src, ns)  # noqa: S102
+    return ns['work']
+
+
+def _drive_to_optimized(fn, *args, deadline_s: float = 12.0) -> dict:  # noqa: ANN001, ANN002
+    deadline = time.monotonic() + deadline_s
+    while time.monotonic() < deadline:
+        for _ in range(30):
+            fn(*args)
+        st = get_code_state(fn)['state']
+        assert st != 'FAILED', 'compile failed'
+        md = get_compiled_metadata(fn)
+        if st == 'READY' and md is not None and md.get('kind') == 'optimized':
+            return dict(md)
+        time.sleep(0.01)
+    return dict(get_compiled_metadata(fn) or {})
+
+
+# a carried loop returning (s, i) so the post-loop LOCAL state is checked, not just a single value.
+_CARRIED = (
+    'def work(n, b):\n'
+    '    s = 0\n'
+    '    i = 0\n'
+    '    while i < n:\n'
+    '        s = s + b - 1\n'
+    '        i = i + 1\n'
+    '    return (s, i)\n'
+)
+
+
+def test_carried_loop_matches_interpreter_on_fast_path() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+    ref = _make(_CARRIED)
+    install(threshold=1, specialize=True)
+    try:
+        work = _make(_CARRIED)
+        assert _drive_to_optimized(work, 30, 2).get('kind') == 'optimized', 'never tiered up'
+        for args in [(0, 5), (1, 5), (30, 2), (30, -3), (100, 1)]:  # incl. n=0 (loop body never runs)
+            assert work(*args) == ref(*args), args
+    finally:
+        shutdown()
+
+
+def test_carried_loop_overflow_deopts_correctly() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+    # s = s + b - 1 with a large b drives s out of the compact range mid-loop -> the body binop deopts to ceval, which
+    # must resume a fully-boxed frame (carried s, i reboxed). The result stays exactly right past the boundary.
+    ref = _make(_CARRIED)
+    install(threshold=1, specialize=True)
+    try:
+        work = _make(_CARRIED)
+        assert _drive_to_optimized(work, 30, 2).get('kind') == 'optimized'
+        for args in [(50, 2 ** 20), (200, 10 ** 7), (1000, 2 ** 30)]:
+            assert work(*args) == ref(*args), args
+    finally:
+        shutdown()
+
+
+def test_carried_loop_noninteger_condition_deopts_correctly() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+    # the loop condition `i < n` compares the carried counter against n; when n is a float the compare-guard misses and
+    # must deopt (flushing the carried locals) rather than miscompile. (Python's int < float is well-defined.)
+    src = 'def work(n):\n s=0\n i=0\n while i<n:\n  s=s+i-1\n  i=i+1\n return (s, i)\n'
+    ref = _make(src)
+    install(threshold=1, specialize=True)
+    try:
+        work = _make(src)
+        assert _drive_to_optimized(work, 30).get('kind') == 'optimized'
+        assert work(20) == ref(20)          # int n -> fast path
+        assert work(5.5) == ref(5.5)        # float n -> compare-guard deopt, loop still runs to 6
+        assert work(0) == ref(0)            # never enters
+        assert work(-3.0) == ref(-3.0)      # float, never enters
+    finally:
+        shutdown()

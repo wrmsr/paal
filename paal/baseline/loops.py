@@ -156,9 +156,9 @@ def analyze_loop_carry(
         if instr.opinfo.name == 'STORE_FAST':
             bound_on_entry.add(instr.oparg)
 
-    # 5. eligible carried locals: every local STORE_FAST'd in the region, provided (a) each of its stores is immediately
-    #    preceded (same block) by an int:add/int:sub forwarding op - so the stored top is a known compact raw int; (b) it
-    #    is touched only by whitelisted ops (guaranteed by step 3, which vetted the whole region); and (c) it is bound on
+    # 5. eligible carried locals: every local STORE_FAST'd in the region, provided (a) each store is immediately
+    #    preceded (same block) by an int:add/int:sub forwarding op - so the stored top is a known compact int; (b) it
+    #    touched only by whitelisted ops (guaranteed by step 3, which vetted the whole region); and (c) it is bound on
     #    loop entry (so the preheader unbox does not read a NULL slot). If ANY store target fails, we carry NOTHING: a
     #    half-carried region (some stores to scratch, some to localsplus) is not modelled. Fail-closed -> a None plan.
     stored: set[int] = set()

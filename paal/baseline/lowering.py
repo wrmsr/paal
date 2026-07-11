@@ -411,7 +411,7 @@ class _Lowering:
             return True
         if name == 'STORE_FAST' and self._carried(instr.oparg):
             # a carried local: the top is a forwarded compact int (guaranteed by the loop analysis); write its raw value
-            # to scratch. No rebox, no localsplus write, no xclose - the whole per-iteration round-trip we set out to kill.
+            # to scratch. No rebox, no localsplus write, no xclose - the whole per-iteration round-trip we came to kill.
             top = self._vstack.pop()
             if not isinstance(top, _Unboxed):  # analysis invariant; fail closed (abort this compile, keep baseline)
                 raise UnsupportedError('loop_carry', f'carried STORE_FAST at {instr.offset} lacks an unboxed top')
@@ -499,6 +499,8 @@ class _Lowering:
         self._materialize()
         if self._cur_region:
             self._flush_carried(len(pre))  # rebox carried locals -> localsplus so ceval resumes a fully-boxed frame
+        else:
+            self._sync_sp(len(pre))  # ceval resumes from this depth (materialize's fast path does not sync the sp)
         self._set_instr_ptr(instr)
         self._b.ret(_DEOPT_SENTINEL)
 
@@ -582,21 +584,21 @@ class _Lowering:
 
     def _carried(self, local: int) -> bool:
         # is `local` a carried local, and are we currently lowering a block inside the loop region? Only then does it
-        # live unboxed in scratch; outside the region (preheader, exit, and any non-loop code) it is boxed in localsplus.
+        # live unboxed in scratch; outside the region (preheader, exit, any non-loop code) it is boxed in localsplus.
         return self._cur_region and local in self._carried_scratch
 
     def _header_instr(self) -> DecodedInstr:
-        assert self._loop is not None
-        return next(b.instrs[0] for b in self._decoded.blocks if b.label == self._loop.header)
+        header = check.not_none(self._loop).header
+        return next(b.instrs[0] for b in self._decoded.blocks if b.label == header)
 
     def _emit_preheader_unbox(self) -> None:
-        # On the single edge into the loop, unbox each carried local from its boxed-int localsplus value into its scratch
-        # home. Guard int + compact; a miss deopts to ceval at the header - localsplus still holds the correct boxed
+        # On the single edge into the loop, unbox each carried local from its boxed-int localsplus value into scratch.
+        # Guard int + compact; a miss deopts to ceval at the header - localsplus still holds the correct boxed
         # frame (we only read it), so ceval resumes the loop cleanly. Pure reads (borrow + type + tag), no safepoint.
-        assert self._loop is not None
+        loop = check.not_none(self._loop)
         header_instr = self._header_instr()
         bail = self._new_cont()
-        for local in sorted(self._loop.carried):
+        for local in sorted(loop.carried):
             obj = self._borrow_obj(self._b.load(self._slot_addr(local), ty=Ty.L))
             ok1 = self._new_cont()
             self._b.jnz(self._b.cmp('ceql', self._py_type(obj), _PY_INT_ADDR, ty=Ty.W), ok1, bail)
@@ -613,7 +615,7 @@ class _Lowering:
         self._b.block(done)
 
     def _flush_carried(self, depth: int) -> None:
-        # Rebox each carried local from its raw scratch value back into its boxed localsplus slot (closing the stale box),
+        # Rebox each carried local from its raw scratch value back into its boxed localsplus slot (closing the old box),
         # so the frame is boxed + GC-valid on leaving the loop region (normal exit or a deopt). Rebox is an allocating
         # safepoint, so the caller must have materialized the operand stack; we sync the stackpointer to `depth` first.
         # A rebox OOM routes to the frame-exit teardown, where every localsplus slot still holds a valid box (the slot

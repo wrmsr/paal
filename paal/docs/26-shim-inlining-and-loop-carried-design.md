@@ -1,4 +1,4 @@
-# 26 — inlined guards (landed) + loop-carried unboxing (design)
+# 26 — inlined guards + loop-carried unboxing (both landed; the numeric loops cross 1.00×)
 
 Following doc 25's honest read — forwarding is correct but the per-op *boundary* traffic keeps the JIT slower than
 ceval — this covers the two edge-cost attacks, in the order chosen: the safe shim-inlining slice (landed), then the
@@ -83,3 +83,49 @@ interpreter exactly, not just the return value.
 This is the first optimization that keeps state in registers *across* CPython's bytecode-boundary contract, so it is
 scoped tightly (one loop shape, whitelisted ops, fail-closed) and built behind the same differential harness. It is the
 step that takes the numeric loops below 1.00×.
+
+
+## Landed: loop-carried unboxing crosses 1.00×
+
+Built as designed. `paal/baseline/loops.py` is the fail-closed `analyze_loop_carry`; the lowering carries the recognized
+locals through a stack-alloc'd scratch home (a new `Alloc` MIR node → QBE `alloc8`, GC-invisible and per-invocation).
+The pieces that made it a *win* rather than merely correct:
+
+- **`LOAD_SMALL_INT` on the vstack** — pushing the immortal small int as a boxed temp instead of materializing, so a
+  following `i + 1` const fast path does not force a rebox of the carried operand already in a register.
+- **A vstack-aware int compare** (`_reg_specialized_compare`, region-only) — so the loop's `i < n` test reads the
+  carried counter directly instead of materializing (reboxing) it every iteration.
+
+Together these mean a pure add/sub counter loop touches localsplus **zero times per iteration**: the counter and
+accumulator live in registers across the back-edge, reboxed only on the way out.
+
+**Two real bugs the differential harness + suite caught before landing** (both would have been silent miscompiles):
+
+1. A carried local that is *not bound on loop entry* (assigned inside the loop, e.g. a temporary) — the preheader unbox
+   read its NULL localsplus slot and segfaulted. Fixed by requiring every carried local to be a parameter or
+   preheader-assigned (bound-on-entry); a stored local that is not disqualifies the whole loop.
+2. A **latent** missing `sync_sp` on the specialized-binop deopt: it had always relied on a preceding eager
+   `LOAD_SMALL_INT` to sync the stackpointer, and moving that op onto the vstack exposed it — a deopt bailed to ceval
+   with a stale stackpointer and a corrupt frame. Fixed by syncing at the deopt itself (the carried path already did,
+   via the flush).
+
+**Result** (`bench.py`, opto/ceval, <1.00× = faster than the interpreter):
+
+| workload     | + inlined guards | + loop-carried |
+|--------------|------------------|----------------|
+| counter_loop | —                | **0.16×** (≈6× faster; pure carried add/sub) |
+| poly_chain   | 1.28×            | **0.86×** (the small-int/vstack change helps its const chain) |
+| int_loop     | 1.15×            | **0.98×** (carried, though the `i*i` mul still reboxes) |
+| float_loop   | 1.63×            | 1.59× (floats not forwarded/carried yet) |
+| method_loop  | 3.23×            | 2.96× (call-bound) |
+
+Three numeric loops now run **faster than the interpreter**, the counter loop by ~6×. The scoreboard goal doc 24 set —
+cross 1.00× on the numeric loops — is met. Correctness: 195 tests green (`test_loops.py` covers the analysis and the
+carried lowering's fast path + overflow-deopt + non-int-condition-deopt edges, each vs the interpreter incl. post-loop
+local state), plus 15000 differential-fuzz cases (0 mismatches) hammering the overflow / type-miss / never-entered
+edges. `make check` clean.
+
+Not yet carried (all fail-closed, so correct — just left on the interpreter-parity path): loops with a non-forwarded op
+in the body (`i*i`), float locals, nested loops, loops with a call or an exception handler in the region, and locals not
+bound on entry. Widening these is future work; the mechanism (scratch homes, region flush-on-every-exit, deopt-to-ceval)
+is now in place.
