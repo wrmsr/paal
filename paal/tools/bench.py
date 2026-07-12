@@ -65,6 +65,19 @@ WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return s\n',
         2000,
     ),
+    'nested_loop': (  # a nested while-nest: s + i carried across both back-edges, j (inner counter) on the normal path
+        'def work(n):\n'
+        '    s = 0\n'
+        '    i = 0\n'
+        '    while i < n:\n'
+        '        j = 0\n'
+        '        while j < n:\n'
+        '            s = s + i - j\n'
+        '            j = j + 1\n'
+        '        i = i + 1\n'
+        '    return s\n',
+        60,   # 60*60 = 3600 inner iterations per call; s stays compact
+    ),
     'counter_loop': (  # pure add/sub loop-carried counters (i, s stay compact) - the loop-carried unboxing target
         'def work(n):\n'
         '    s = 0\n'

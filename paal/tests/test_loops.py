@@ -56,9 +56,14 @@ def test_refuses_without_specialization() -> None:
     assert _analyze(_COUNTER, spec=False) is None
 
 
-def test_refuses_nested_loop() -> None:
+def test_accepts_nested_loop_half_carried() -> None:
+    # a nested `while` nest: the outer accumulator s and outer counter i are bound on entry and carried; the inner
+    # counter j is re-initialised inside the region (not bound on entry) so it stays NON-carried (half-carrying).
     src = ('def work(n):\n s=0\n i=0\n while i<n:\n  j=0\n  while j<i:\n   s=s+j\n   j=j+1\n  i=i+1\n return s\n')
-    assert _analyze(src) is None
+    plan = _analyze(src)
+    assert plan is not None
+    assert plan.carried == frozenset({1, 2})   # s, i carried; j (slot 3) not
+    assert 3 not in plan.carried
 
 
 def test_refuses_call_in_loop() -> None:
@@ -204,5 +209,59 @@ def test_break_loop_is_correct_end_to_end() -> None:
         _drive_to_optimized(work, 100)
         for n in [0, 5, 50, 100, 500]:
             assert work(n) == ref(n), n
+    finally:
+        shutdown()
+
+
+# --- guarded loops: an `if`/`if-else` inside the body (rejoining, no break). Carried locals live in scratch, which
+#     persists across the region's multiple blocks; the sole flush is still the header's loop-exit edge. ---
+
+def test_carried_guarded_loop_both_branches() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+    src = ('def work(n, b):\n s=0\n i=0\n while i<n:\n'
+           '  if i>3:\n   s=s+b\n  else:\n   s=s-b+1\n  i=i+1\n return (s, i)\n')
+    ref = _make(src)
+    install(threshold=1, specialize=True)
+    try:
+        work = _make(src)
+        assert _drive_to_optimized(work, 8, 2).get('kind') == 'optimized'
+        for args in [(0, 2), (4, 2), (8, -3), (50, 7), (8, 2 ** 30)]:  # last: overflow deopt inside a branch
+            assert work(*args) == ref(*args), args
+    finally:
+        shutdown()
+
+
+def test_carried_one_sided_guard() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+    # s updated only on the if-path; the else-path must leave s (in scratch) untouched and still correct.
+    src = 'def work(n, b):\n s=0\n i=0\n while i<n:\n  if i>3:\n   s=s+b\n  i=i+1\n return (s, i)\n'
+    ref = _make(src)
+    install(threshold=1, specialize=True)
+    try:
+        work = _make(src)
+        assert _drive_to_optimized(work, 8, 2).get('kind') == 'optimized'
+        for args in [(0, 5), (4, 5), (8, 5), (50, -2), (8, 2 ** 30)]:
+            assert work(*args) == ref(*args), args
+    finally:
+        shutdown()
+
+
+# --- nested loops (half-carried): the outer accumulator/counter are carried across BOTH back-edges; the inner counter,
+#     re-initialised each outer iteration, stays boxed in localsplus on the normal path. Only the outer header flushes.
+
+def test_nested_loop_matches_interpreter() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+    src = ('def work(n, m, b):\n s=0\n i=0\n j=0\n while i<n:\n  j=0\n  while j<m:\n'
+           '   s=s+i*b-j\n   j=j+1\n  i=i+1\n return (s, i, j)\n')   # returns the non-carried j too
+    ref = _make(src)
+    install(threshold=1, specialize=True)
+    try:
+        work = _make(src)
+        assert _drive_to_optimized(work, 4, 4, 2).get('kind') == 'optimized', 'never tiered up'
+        for args in [(0, 0, 2), (1, 1, 3), (4, 4, 2), (10, 5, -3), (4, 4, 2 ** 30)]:  # last: inner-loop overflow deopt
+            assert work(*args) == ref(*args), args
     finally:
         shutdown()

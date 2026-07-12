@@ -100,27 +100,32 @@ def analyze_loop_carry(
         *,
         arg_count: int = 0,
 ) -> LoopCarryPlan | None:
-    """Recognize the one canonical carried-loop shape, or return None (carry nothing). Fail-closed throughout."""
+    """Recognize a carried-loop nest (one or more nested `while` loops), or return None. Fail-closed throughout."""
 
     if not specialize:  # carrying is an opto-tier, feedback-driven optimization; no specialization -> nothing to carry
         return None
 
     by_label = {b.label: b for b in decoded.blocks}
 
-    # 1. exactly one back-edge in the whole function (B -> H with H a leader at an earlier offset). More than one, or a
-    #    header that is itself a back-edge target of two bodies, is out of scope -> refuse.
+    # 1. find every back-edge (B -> H with H a leader at an earlier offset) and its natural loop. The carried region is
+    #    the *outermost* loop - the natural loop that contains all the others (a proper nest). Sibling or irreducible
+    #    loops (no single region is a superset of the rest) are out of scope -> refuse.
     back_edges = [
         (b.label, s)
         for b in decoded.blocks
         for s in b.successors
         if by_label[s].offset <= b.offset
     ]
-    if len(back_edges) != 1:
+    if not back_edges:
         return None
-    back, header = back_edges[0]
-
-    region = _natural_loop_region(decoded, header, back)
-    if region is None:
+    loops = []
+    for back, head in back_edges:
+        r = _natural_loop_region(decoded, head, back)
+        if r is None:
+            return None
+        loops.append((r, head, back))
+    region, header, back = max(loops, key=lambda rhb: len(rhb[0]))
+    if any(not (r <= region) for r, _, _ in loops):  # every loop must nest inside the outer one
         return None
 
     # 2. no exception handler may cover any region instruction: an invisible handler edge is an un-flushed loop exit.
@@ -129,11 +134,15 @@ def analyze_loop_carry(
             if instr.handler is not None:
                 return None
 
-    # 3. every region op must be whitelisted, and the header must have exactly one loop-exit successor outside the
-    #    region (where we flush the carried locals back to boxed localsplus on the way out).
+    # 3. every region op must be whitelisted, and every arithmetic op (BINARY_OP / COMPARE_OP) must be *specialized* - a
+    #    generic op could raise in-JIT (ZeroDivisionError, TypeError), taking an error edge that does not flush the
+    #    carried locals, so a traceback would see their stale localsplus slots. Specialized ops instead deopt-to-ceval
+    #    (flushing carried) on a type/value miss, never raising in-JIT.
     for lbl in region:
         for instr in by_label[lbl].instrs:
             if instr.opinfo.name not in _REGION_OPS:
+                return None
+            if instr.opinfo.name in ('BINARY_OP', 'COMPARE_OP') and instr.offset not in specialize:
                 return None
     header_block = by_label[header]
     # the header must end in a two-way branch (POP_JUMP_IF_*): the lowering routes its loop-exit edge through a carried
@@ -168,29 +177,33 @@ def analyze_loop_carry(
         if instr.opinfo.name == 'STORE_FAST':
             bound_on_entry.add(instr.oparg)
 
-    # 5. eligible carried locals: every local STORE_FAST'd in the region, provided (a) each store is immediately
-    #    preceded (same block) by an int/float add·sub·mul forwarding op - so the stored top is a known unboxed int or
-    #    double; (b) it is touched only by whitelisted ops (guaranteed by step 3, which vetted the whole region); (c) it
-    #    is bound on loop entry (so the preheader unbox does not read a NULL slot); and (d) all its stores agree on kind
-    #    (all int, or all float) so its scratch home has one type. If ANY store target fails, we carry NOTHING: a
-    #    half-carried region (some stores to scratch, some to localsplus) is not modelled. Fail-closed -> a None plan.
-    stored: set[int] = set()
-    kinds: dict[int, str] = {}  # local -> 'int' | 'float' (must be consistent across its stores)
-    ok = True
+    # 5. classify each STORE_FAST'd local. A local is *carried* iff every one of its stores is immediately preceded (in
+    #    its block) by an int/float add·sub·mul forwarding op (so the stored top is a known unboxed int/double), all
+    #    agree on kind (int or float, so its scratch home has one type), and it is bound on loop entry (so the preheader
+    #    unbox does not read a NULL slot). Any other stored local (e.g. a nested loop's counter, re-initialised in the
+    #    region and so not bound on entry) is left NON-carried - it lives boxed in localsplus and its stores take the
+    #    normal path (a half-carried region; deopts still flush the carried set). Carry nothing -> None.
+    kinds_seen: dict[int, set[str | None]] = {}
     for lbl in region:
         instrs = by_label[lbl].instrs
         for k, instr in enumerate(instrs):
             if instr.opinfo.name != 'STORE_FAST':
                 continue
-            stored.add(instr.oparg)
             prev = instrs[k - 1] if k > 0 else None
             feed = specialize.get(prev.offset) if prev is not None and prev.opinfo.name == 'BINARY_OP' else None
             is_float_feed = feed in _FLOAT_FEED or (feed is not None and feed.startswith('floatmix:'))
             kind = 'int' if feed in _INT_FEED else 'float' if is_float_feed else None
-            if kind is None or instr.oparg not in bound_on_entry or kinds.setdefault(instr.oparg, kind) != kind:
-                ok = False
-    if not ok or not stored:
+            kinds_seen.setdefault(instr.oparg, set()).add(kind)
+    kinds: dict[int, str] = {}
+    for local, seen in kinds_seen.items():
+        if len(seen) != 1 or local not in bound_on_entry:
+            continue
+        kind = next(iter(seen))
+        if kind is not None:  # a forwarding-fed store of a consistent kind (None means a non-forwarding store)
+            kinds[local] = kind
+    if not kinds:
         return None
+    stored = set(kinds)
 
     return LoopCarryPlan(
         header=header,
