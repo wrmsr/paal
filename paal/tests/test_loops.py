@@ -166,3 +166,43 @@ def test_carried_loop_noninteger_condition_deopts_correctly() -> None:
         assert work(-3.0) == ref(-3.0)      # float, never enters
     finally:
         shutdown()
+
+
+def test_carried_float_accumulator_matches_interpreter() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+    # s is a carried *double* accumulator; i a carried int counter. Both reboxed only on the way out (return checks s).
+    src = 'def work(n, a):\n s=0.0\n i=0\n while i<n:\n  s=s+a-0.5\n  i=i+1\n return (s, i)\n'
+    ref = _make(src)
+    install(threshold=1, specialize=True)
+    try:
+        work = _make(src)
+        assert _drive_to_optimized(work, 30, 1.5).get('kind') == 'optimized'
+        for args in [(0, 1.5), (1, 1.5), (30, 2.25), (30, -4.0), (100, 0.1)]:
+            assert work(*args) == ref(*args), args
+        assert work(30, 3) == ref(30, 3)     # int a -> s=s+a is float+int (mixed, generic) but still exactly right
+    finally:
+        shutdown()
+
+
+def test_refuses_loop_with_break() -> None:
+    # a `break` leaves the region from a *body* block, not the header - an un-flushed exit for the carried locals. The
+    # analysis must refuse (only the header's exit edge is flushed).
+    src = 'def work(n):\n s=0\n i=0\n while i<n:\n  s=s+i\n  if s>1000:\n   break\n  i=i+1\n return s\n'
+    assert _analyze(src) is None
+
+
+def test_break_loop_is_correct_end_to_end() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+    # not carried (refused above), but must still compile+run correctly via the non-carried path.
+    src = 'def work(n):\n s=0\n i=0\n while i<n:\n  s=s+i\n  if s>1000:\n   break\n  i=i+1\n return (s, i)\n'
+    ref = _make(src)
+    install(threshold=1, specialize=True)
+    try:
+        work = _make(src)
+        _drive_to_optimized(work, 100)
+        for n in [0, 5, 50, 100, 500]:
+            assert work(n) == ref(n), n
+    finally:
+        shutdown()

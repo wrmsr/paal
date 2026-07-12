@@ -186,3 +186,76 @@ def test_forwarding_matches_interpreter_under_fuzz() -> None:
                     work(40, a, b)
     finally:
         shutdown()
+
+
+# --- float forwarding (the same unboxed-across-ops idea, as IEEE doubles; no range guard - floats do not grow) ---
+
+_FLOAT_CHAIN = (
+    'def work(n, a, b, c):\n'
+    '    r = 0.0\n'
+    '    i = 0\n'
+    '    while i < n:\n'
+    '        r = a + b - c * a\n'   # a float add/sub/mul chain -> one PyFloat_FromDouble at the store
+    '        i = i + 1\n'
+    '    return r\n'
+)
+
+
+def test_float_chain_forwards_and_is_correct() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+    ref = _make(_FLOAT_CHAIN)
+    install(threshold=1, specialize=True)
+    try:
+        work = _make(_FLOAT_CHAIN)
+        assert _drive_to_optimized(work, 40, 1.5, 2.0, 0.5).get('kind') == 'optimized', 'never tiered up'
+        for args in [(40, 1.5, 2.0, 0.5), (40, -3.25, 0.0, 8.0), (40, 1e300, 1e300, 1.0)]:  # incl. overflow -> inf
+            assert work(*args) == ref(*args) or (work(*args) != work(*args) and ref(*args) != ref(*args)), args
+    finally:
+        shutdown()
+
+
+def test_float_chain_nonfloat_operand_deopts_correctly() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+    ref = _make(_FLOAT_CHAIN)
+    install(threshold=1, specialize=True)
+    try:
+        work = _make(_FLOAT_CHAIN)
+        assert _drive_to_optimized(work, 40, 1.5, 2.0, 0.5).get('kind') == 'optimized'
+        assert work(40, 1.5, 2.0, 0.5) == ref(40, 1.5, 2.0, 0.5)  # all float -> forward
+        assert work(40, 2, 2.0, 0.5) == ref(40, 2, 2.0, 0.5)      # int a -> type-guard deopt
+        with pytest.raises(TypeError):
+            work(40, 'x', 2.0, 0.5)                                # str a -> deopt then TypeError, as in ceval
+    finally:
+        shutdown()
+
+
+# --- mixed int-OP-float: the integer operand is sltof-coerced to a double, then a float op; result forwards float ---
+
+_MIXED_NUM = (
+    'def work(n, a, b):\n'          # a int, b float
+    '    r = 0.0\n'
+    '    i = 0\n'
+    '    while i < n:\n'
+    '        r = a * b + b - a + a * 2.0 - 3.0 * b\n'   # int*float, float+float, float-int, int*float, float*float
+    '        i = i + 1\n'
+    '    return r\n'
+)
+
+
+def test_mixed_int_float_matches_interpreter() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+    ref = _make(_MIXED_NUM)
+    install(threshold=1, specialize=True)
+    try:
+        work = _make(_MIXED_NUM)
+        assert _drive_to_optimized(work, 40, 3, 1.5).get('kind') == 'optimized', 'never tiered up'
+        for args in [(40, 3, 1.5), (40, -7, 2.25), (40, 0, -0.0), (40, 1000, 1e6)]:
+            assert work(*args) == ref(*args), args
+        # deopts: the int operand becomes a float, or a non-numeric operand -> ceval
+        assert work(40, 2.0, 1.5) == ref(40, 2.0, 1.5)   # a float (not int) -> type-guard deopt on the int side
+        assert work(40, 3, 4) == ref(40, 3, 4)           # b int (not float) -> deopt
+    finally:
+        shutdown()

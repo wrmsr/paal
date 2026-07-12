@@ -84,11 +84,14 @@ Env: ta.TypeAlias = dict[str, Value]
 
 @dc.dataclass(frozen=True)
 class _Unboxed:
-    """A register-mode VStack entry that is a raw Py_ssize_t (a known compact int, |value| < 2**30) in a temp, not a
-    boxed stackref. Produced by a specialized int op that forwards its result unboxed to a consuming int op; reboxed
-    (materialized) only when a boxed value is needed. The trace optimizer's core: intermediates never touch the heap."""
+    """A register-mode VStack entry holding a raw machine number in a temp, not a boxed stackref: either a Py_ssize_t (a
+    known compact int, |value| < 2**30; `is_float=False`) or an IEEE double (`is_float=True`). Produced by a specialized
+    int/float op that forwards its result unboxed to a consuming op; reboxed (materialized) only when a boxed value is
+    needed. The trace optimizer's core: intermediates never touch the heap. Int and float never mix in one chain (the
+    feedback specializes a site as one or the other), so the flag is fixed per value."""
 
     val: Value
+    is_float: bool = False
 
 
 # A VStack slot is: None (boxed, in localsplus), a Value (a boxed stackref in a temp), or _Unboxed (raw int in a temp).
@@ -362,14 +365,7 @@ class _Lowering:
         self._sync_sp(len(self._vstack))  # every operand slot now holds a valid stackref (boxed or NULL)
         for i, entry in enumerate(self._vstack):
             if isinstance(entry, _Unboxed):
-                boxed_o = check.not_none(self._b.call(
-                    self._fnptr(self._h['PyLong_FromSsize_t']), [(Ty.L, entry.val)], ty=Ty.L,
-                ))
-                ok = self._new_cont()
-                self._b.jnz(boxed_o, ok, _ERROR_LABEL)  # rebox OOM -> frame exit (teardown closes the boxed/NULL slots)
-                self._b.block(ok)
-                boxed = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, boxed_o)], ty=Ty.L))
-                self._b.store(boxed, self._slot_addr(self._nlp + i), ty=Ty.L)
+                self._b.store(self._rebox(entry.val, entry.is_float), self._slot_addr(self._nlp + i), ty=Ty.L)
         for i in range(len(self._vstack)):
             self._vstack[i] = None
 
@@ -381,8 +377,8 @@ class _Lowering:
         if name in ('LOAD_FAST', 'LOAD_FAST_BORROW'):
             if self._carried(instr.oparg):
                 # a carried local lives unboxed in scratch: push its raw value directly (no localsplus load, no shim,
-                # no guard - the scratch only ever holds a compact int we put there).
-                self._vstack.append(_Unboxed(self._b.load(self._carried_scratch[instr.oparg], ty=Ty.L)))
+                # no guard - the scratch only ever holds a compact int / double we put there).
+                self._vstack.append(self._load_carried(instr.oparg))
                 return True
             # push a dup (owned) / borrow of the local, kept in a temp - the intermediate stack slot is never written.
             ref = self._b.load(self._slot_addr(instr.oparg), ty=Ty.L)
@@ -397,7 +393,7 @@ class _Lowering:
                 shim = 'paal_sr_dup' if name == 'LOAD_FAST_LOAD_FAST' else 'paal_sr_borrow'
                 for slot in slots:
                     if self._carried(slot):
-                        self._vstack.append(_Unboxed(self._b.load(self._carried_scratch[slot], ty=Ty.L)))
+                        self._vstack.append(self._load_carried(slot))
                     else:
                         ref = self._b.load(self._slot_addr(slot), ty=Ty.L)
                         self._vstack.append(self._b.call(self._fnptr(self._h[shim]), [(Ty.L, ref)], ty=Ty.L))
@@ -409,13 +405,21 @@ class _Lowering:
             self._vstack.append(check.not_none(self._b.call(
                 self._fnptr(self._h['paal_small_int']), [(Ty.W, Const(instr.oparg))], ty=Ty.L)))
             return True
+        if name == 'LOAD_CONST':
+            # push co_consts[oparg] as a fresh owned stackref (paal_frame_const borrows, paal_sr_new increfs) without
+            # materializing - so a following float/mixed fast path (x * 2.0) does not rebox an unboxed operand.
+            obj = check.not_none(self._b.call(
+                self._fnptr(self._h['paal_frame_const']), [(Ty.L, self._frame), (Ty.W, Const(instr.oparg))], ty=Ty.L))
+            self._vstack.append(check.not_none(self._b.call(
+                self._fnptr(self._h['paal_sr_new']), [(Ty.L, obj)], ty=Ty.L)))
+            return True
         if name == 'STORE_FAST' and self._carried(instr.oparg):
-            # a carried local: the top is a forwarded compact int (guaranteed by the loop analysis); write its raw value
-            # to scratch. No rebox, no localsplus write, no xclose - the whole per-iteration round-trip we came to kill.
+            # a carried local: the top is a forwarded unboxed int/double (guaranteed by the analysis); write its raw
+            # value to scratch. No rebox, no localsplus write, no xclose - the per-iteration round-trip we came to kill.
             top = self._vstack.pop()
             if not isinstance(top, _Unboxed):  # analysis invariant; fail closed (abort this compile, keep baseline)
                 raise UnsupportedError('loop_carry', f'carried STORE_FAST at {instr.offset} lacks an unboxed top')
-            self._b.store(top.val, self._carried_scratch[instr.oparg], ty=Ty.L)
+            self._b.store(top.val, self._carried_scratch[instr.oparg], ty=Ty.D if top.is_float else Ty.L)
             return True
         if name == 'STORE_FAST':
             # move the top into the local, closing the old local value. The old-value XCLOSE can run __del__ (a
@@ -424,7 +428,7 @@ class _Lowering:
             top = self._vstack.pop()
             self._materialize()  # the rest -> localsplus (reboxing any unboxed); sets stackpointer when unboxed present
             self._sync_sp(len(self._vstack))
-            val = self._rebox(top.val) if isinstance(top, _Unboxed) else (
+            val = self._rebox(top.val, top.is_float) if isinstance(top, _Unboxed) else (
                 top if top is not None else self._b.load(self._slot_addr(self._nlp + len(self._vstack)), ty=Ty.L))
             old = self._b.load(self._slot_addr(instr.oparg), ty=Ty.L)
             self._b.store(val, self._slot_addr(instr.oparg), ty=Ty.L)
@@ -442,23 +446,30 @@ class _Lowering:
             return True
         return False
 
-    def _rebox(self, val: Value) -> Value:
-        # rebox a raw Py_ssize_t into an owned int stackref (an allocating leaf; OOM -> frame exit). The caller must've
-        # made the rest of the operand stack GC-valid + synced the stackpointer first.
-        boxed_o = check.not_none(self._b.call(self._fnptr(self._h['PyLong_FromSsize_t']), [(Ty.L, val)], ty=Ty.L))
+    def _rebox(self, val: Value, is_float: bool = False) -> Value:
+        # rebox a raw machine number into an owned stackref: a Py_ssize_t via PyLong_FromSsize_t, or a double via
+        # PyFloat_FromDouble (an allocating leaf; OOM -> frame exit). The caller must have made the rest of the operand
+        # stack GC-valid + synced the stackpointer first.
+        sym = 'PyFloat_FromDouble' if is_float else 'PyLong_FromSsize_t'
+        boxed_o = check.not_none(self._b.call(
+            self._fnptr(self._h[sym]), [(Ty.D if is_float else Ty.L, val)], ty=Ty.L))
         ok = self._new_cont()
         self._b.jnz(boxed_o, ok, _ERROR_LABEL)
         self._b.block(ok)
         return check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, boxed_o)], ty=Ty.L))
 
     def _reg_specialized_binop(self, instr: DecodedInstr) -> bool:
-        # The trace optimizer's core: a specialized int add/sub (non-const) whose operands and result stay UNBOXED in
-        # registers. Reads its two top vstack operands (an _Unboxed one is used directly - known int, no guard; a boxed
-        # one is guarded int+compact and unboxed, deopting on a miss), does one machine op, and - if the result stays
-        # compact (|result| < 2**30, so no growth toward Py_ssize_t overflow) - pushes the result UNBOXED, deferring the
-        # rebox. No rebox, no safepoint, no per-op shim traffic. Returns False (not handled) for anything else.
+        # The trace optimizer's core: a specialized int add/sub/mul whose operands and result stay UNBOXED in registers.
+        # Reads its two top vstack operands (an _Unboxed one is used directly - known int, no guard; a boxed one is
+        # guarded int+compact and unboxed, deopting on a miss), does one machine op, and - if the result stays compact
+        # (|result| < 2**30, so no growth toward Py_ssize_t overflow) - pushes the result UNBOXED, deferring the rebox.
+        # No rebox, no safepoint, no per-op shim traffic. Returns False (not handled) for anything else.
         spec = self._specialize.get(instr.offset)
-        if spec not in ('int:add', 'int:sub') or len(self._vstack) < 2:
+        if len(self._vstack) < 2:
+            return False
+        if spec is not None and (spec.startswith(('float:', 'floatmix:'))):
+            return self._reg_forward_float(instr, spec)
+        if spec not in ('int:add', 'int:sub', 'int:mul'):
             return False
         const = self._const_rhs.get(instr.offset)  # a folded small-int right operand (LOAD_SMALL_INT oparg, 0..255)
 
@@ -474,7 +485,10 @@ class _Lowering:
             close_r = self._operand_close_ref(self._vstack[depth - 1], depth - 1)
         else:
             vr, close_r = self._unbox_vstack_operand(self._vstack[depth - 1], depth - 1, generic)
-        result = (self._b.add if spec == 'int:add' else self._b.sub)(vl, vr, ty=Ty.L)
+        # both operands are < 2**30 (compact-guarded / forwarded), so add·sub give < 2**31 and mul gives < 2**60 - all
+        # inside a 63-bit Py_ssize_t, no machine overflow before the compact bound below decides forward-vs-deopt.
+        op = {'int:add': self._b.add, 'int:sub': self._b.sub, 'int:mul': self._b.mul}[spec]
+        result = op(vl, vr, ty=Ty.L)
 
         # compact bound (|result| < 2**30), checked BEFORE consuming the operands so the deopt re-runs the op cleanly.
         lim = _LONG['compact_value_limit']
@@ -507,6 +521,65 @@ class _Lowering:
         self._vstack = post
         self._b.block(after)
         return True
+
+    def _reg_forward_float(self, instr: DecodedInstr, spec: str) -> bool:
+        # Forward a specialized float add/sub/mul unboxed as an IEEE double, and its mixed `int OP float` form. Each
+        # operand becomes a double: an _Unboxed float used directly; a boxed float guarded type==float and read from
+        # ob_fval; the mixed op's integer operand guarded int+compact, unboxed, sltof-coerced (its `L`/`R` side from the
+        # spec, preserving operand order for sub). One machine fadd/fsub/fmul, then push _Unboxed(is_float=True).
+        # Unlike the int path there is NO range guard - a double never grows to a bignum (inf/nan are valid floats). A
+        # boxed operand's close is not a safepoint (int/float have no __del__, not GC-tracked). A type-guard miss
+        # materializes the pre-op stack, (in a region) flushes carried, deopts to ceval.
+        parts = spec.split(':')
+        op_name = parts[1]
+        int_side = parts[2] if len(parts) > 2 else ''  # 'L' / 'R' for floatmix; '' for pure float
+        pre = list(self._vstack)
+        generic = self._new_cont()
+        after = self._new_cont()
+        depth = len(self._vstack)
+        vl, close_l = self._unbox_vstack_double(self._vstack[depth - 2], depth - 2, generic, int_side == 'L')
+        vr, close_r = self._unbox_vstack_double(self._vstack[depth - 1], depth - 1, generic, int_side == 'R')
+        result = {'add': self._b.add, 'sub': self._b.sub, 'mul': self._b.mul}[op_name](vl, vr, ty=Ty.D)
+
+        for close in (close_l, close_r):
+            if close is not None:
+                self._b.call(self._fnptr(self._h['paal_sr_close']), [(Ty.L, close)], ty=None)
+        self._vstack.pop()
+        self._vstack.pop()
+        self._vstack.append(_Unboxed(result, is_float=True))
+        post = self._vstack
+        self._b.jmp(after)
+
+        self._b.block(generic)
+        self._vstack = pre
+        self._materialize()
+        if self._cur_region:
+            self._flush_carried(len(pre))
+        else:
+            self._sync_sp(len(pre))
+        self._set_instr_ptr(instr)
+        self._b.ret(_DEOPT_SENTINEL)
+
+        self._vstack = post
+        self._b.block(after)
+        return True
+
+    def _unbox_vstack_double(self, entry: _VEntry, pos: int, generic: str, is_int: bool) -> tuple[Value, Value | None]:
+        # Return (raw double, boxed-ref-to-close-or-None) for an operand of a float op. `is_int` (a mixed op's integer
+        # operand): unbox as a compact int and sltof-coerce it to a double. Else unbox as a float: an _Unboxed entry is
+        # already a double (a float:* site is monomorphic-float, its forwarded operands are floats); a boxed entry is
+        # borrowed, guarded exactly float (deopting on a miss), and its ob_fval loaded.
+        if is_int:
+            val, close = self._unbox_vstack_operand(entry, pos, generic)  # compact int (+ its int/compact guards)
+            return self._b.sltof(val), close
+        if isinstance(entry, _Unboxed):
+            return entry.val, None
+        ref = entry if entry is not None else self._b.load(self._slot_addr(self._nlp + pos), ty=Ty.L)
+        obj = self._borrow_obj(ref)
+        ok = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', self._py_type(obj), _PY_FLOAT_ADDR, ty=Ty.W), ok, generic)
+        self._b.block(ok)
+        return self._b.load(self._b.add(obj, _FLOAT['fval_offset']), ty=Ty.D), ref
 
     def _reg_specialized_compare(self, instr: DecodedInstr) -> bool:
         # A vstack-aware int COMPARE_OP, for carried loops: reads its two top vstack operands (a carried counter is an
@@ -587,19 +660,34 @@ class _Lowering:
         # live unboxed in scratch; outside the region (preheader, exit, any non-loop code) it is boxed in localsplus.
         return self._cur_region and local in self._carried_scratch
 
+    def _carried_is_float(self, local: int) -> bool:
+        return self._loop is not None and local in self._loop.float_locals
+
+    def _load_carried(self, local: int) -> _Unboxed:
+        # read a carried local's raw home: a double (float) or a Py_ssize_t (int local), as a fresh _Unboxed entry.
+        fl = self._carried_is_float(local)
+        return _Unboxed(self._b.load(self._carried_scratch[local], ty=Ty.D if fl else Ty.L), is_float=fl)
+
     def _header_instr(self) -> DecodedInstr:
         header = check.not_none(self._loop).header
         return next(b.instrs[0] for b in self._decoded.blocks if b.label == header)
 
     def _emit_preheader_unbox(self) -> None:
-        # On the single edge into the loop, unbox each carried local from its boxed-int localsplus value into scratch.
-        # Guard int + compact; a miss deopts to ceval at the header - localsplus still holds the correct boxed
-        # frame (we only read it), so ceval resumes the loop cleanly. Pure reads (borrow + type + tag), no safepoint.
+        # On the single edge into the loop, unbox each carried local from its boxed localsplus value into scratch. Guard
+        # int+compact (or float); a miss deopts to ceval at the header - localsplus still holds the correct boxed frame
+        # (we only read it), so ceval resumes the loop cleanly. Pure reads (borrow + type + tag/fval), no safepoint.
         loop = check.not_none(self._loop)
         header_instr = self._header_instr()
         bail = self._new_cont()
         for local in sorted(loop.carried):
             obj = self._borrow_obj(self._b.load(self._slot_addr(local), ty=Ty.L))
+            if self._carried_is_float(local):
+                ok = self._new_cont()
+                self._b.jnz(self._b.cmp('ceql', self._py_type(obj), _PY_FLOAT_ADDR, ty=Ty.W), ok, bail)
+                self._b.block(ok)
+                self._b.store(self._b.load(self._b.add(obj, _FLOAT['fval_offset']), ty=Ty.D),
+                              self._carried_scratch[local], ty=Ty.D)
+                continue
             ok1 = self._new_cont()
             self._b.jnz(self._b.cmp('ceql', self._py_type(obj), _PY_INT_ADDR, ty=Ty.W), ok1, bail)
             self._b.block(ok1)
@@ -624,7 +712,8 @@ class _Lowering:
             return
         self._sync_sp(depth)
         for local in sorted(self._carried_scratch):
-            boxed = self._rebox(self._b.load(self._carried_scratch[local], ty=Ty.L))
+            fl = self._carried_is_float(local)
+            boxed = self._rebox(self._b.load(self._carried_scratch[local], ty=Ty.D if fl else Ty.L), fl)
             old = self._b.load(self._slot_addr(local), ty=Ty.L)
             self._b.store(boxed, self._slot_addr(local), ty=Ty.L)
             self._b.call(self._fnptr(self._h['paal_sr_xclose']), [(Ty.L, old)], ty=None)

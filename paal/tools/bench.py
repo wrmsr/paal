@@ -55,6 +55,16 @@ WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return acc\n',
         2000,
     ),
+    'float_accum': (  # a pure-float carried accumulator (s double, i int) - the float loop-carried target
+        'def work(n):\n'
+        '    s = 0.0\n'
+        '    i = 0\n'
+        '    while i < n:\n'
+        '        s = s + 2.0 - 0.5\n'   # float add/sub only -> s carried as a double across the back-edge
+        '        i = i + 1\n'
+        '    return s\n',
+        2000,
+    ),
     'counter_loop': (  # pure add/sub loop-carried counters (i, s stay compact) - the loop-carried unboxing target
         'def work(n):\n'
         '    s = 0\n'

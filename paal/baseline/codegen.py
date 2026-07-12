@@ -120,6 +120,11 @@ def _plan_specialization(decoded: DecodedCode, fb: FeedbackBuffer) -> tuple[dict
             elif name == 'BINARY_OP' and types_ == {float}:
                 op = _FLOAT_BINOP_OPS.get(instr.oparg)
                 entry = f'float:{op}' if op else None
+            elif name == 'BINARY_OP' and types_ == {int, float}:
+                # mixed int-OP-float: the result is a float (int coerced to double). Record which operand (L/R) is the
+                # int one to coerce; the machine op keeps operand order (matters for sub). add/sub/mul only.
+                op = _FLOAT_BINOP_OPS.get(instr.oparg)
+                entry = f'floatmix:{op}:{"L" if site.operands[0].type is int else "R"}' if op else None
             elif name == 'COMPARE_OP' and types_ == {int}:
                 mnem = _INT_CMP_OPS.get(instr.oparg >> 5)
                 entry = f'cmp:{mnem}' if mnem else None

@@ -12,6 +12,7 @@ from .nodes import Block
 from .nodes import Call
 from .nodes import Cmp
 from .nodes import Const
+from .nodes import Conv
 from .nodes import Copy
 from .nodes import Function
 from .nodes import Inst
@@ -118,6 +119,12 @@ class FunctionBuilder:
 
     def store(self, val: Value | int, addr: Value | int, *, ty: Ty = Ty.L) -> None:
         self._emit(Store(ty, as_value(val), as_value(addr)))
+
+    def sltof(self, src: Value | int) -> Temp:
+        # signed 64-bit int -> IEEE double (QBE sltof). For a mixed int-OP-float that coerces its integer operand.
+        d = self.tmp()
+        self._emit(Conv(d, Ty.D, 'sltof', as_value(src)))
+        return d
 
     def alloc8(self, size: int = 8) -> Temp:
         # stack-allocate `size` bytes (8-aligned); returns a pointer temp. Emit only into the start block (QBE rule).

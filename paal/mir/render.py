@@ -9,6 +9,7 @@ from .nodes import Block
 from .nodes import Call
 from .nodes import Cmp
 from .nodes import Const
+from .nodes import Conv
 from .nodes import Copy
 from .nodes import Function
 from .nodes import Inst
@@ -45,6 +46,8 @@ def render_inst(inst: Inst) -> str:
         return f'store{inst.ty.value} {render_value(inst.val)}, {render_value(inst.addr)}'
     if isinstance(inst, Alloc):
         return f'%{inst.dst.name} =l alloc8 {inst.size}'
+    if isinstance(inst, Conv):
+        return f'%{inst.dst.name} ={inst.ty.value} {inst.op} {render_value(inst.src)}'
     if isinstance(inst, Call):
         args = ', '.join(f'{a.ty.value} {render_value(a.val)}' for a in inst.args)
         callexpr = f'call {render_value(inst.fn)}({args})'

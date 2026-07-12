@@ -40,6 +40,10 @@ _REGION_OPS: frozenset[str] = frozenset({
 })
 
 
+_INT_FEED: frozenset[str] = frozenset({'int:add', 'int:sub', 'int:mul'})
+_FLOAT_FEED: frozenset[str] = frozenset({'float:add', 'float:sub', 'float:mul'})
+
+
 @dc.dataclass(frozen=True)
 class LoopCarryPlan:
     header: str                         # the loop-header block label (the back-edge target)
@@ -47,6 +51,7 @@ class LoopCarryPlan:
     region: frozenset[str]              # the loop body block labels (header included)
     carried: frozenset[int]             # localsplus indices kept unboxed-in-register across the region
     exit_label: str                     # block the header branches to on loop exit (where carried locals reflush boxed)
+    float_locals: frozenset[int]        # the subset of `carried` whose home is a double (rest are compact ints)
 
 
 def _fused_slots(oparg: int) -> tuple[int, int]:
@@ -140,6 +145,13 @@ def analyze_loop_carry(
         return None
     exit_label = exits[0]
 
+    # every edge leaving the region must originate from the header (the sole carried-flush point). A non-header region
+    # block with an out-of-region successor - a `break`, or a mid-loop guard that exits - would be an un-flushed exit
+    # leaving the carried locals unboxed in scratch while the exit reads their stale localsplus slots. Refuse.
+    for lbl in region:
+        if lbl != header and any(s not in region for s in by_label[lbl].successors):
+            return None
+
     # 4. the header must have exactly one predecessor outside the region: the preheader, where we unbox each carried
     #    local once (guarded) on the way in. (The other predecessor is the back-edge block.)
     preds = _predecessors(decoded)
@@ -157,11 +169,13 @@ def analyze_loop_carry(
             bound_on_entry.add(instr.oparg)
 
     # 5. eligible carried locals: every local STORE_FAST'd in the region, provided (a) each store is immediately
-    #    preceded (same block) by an int:add/int:sub forwarding op - so the stored top is a known compact int; (b) it
-    #    touched only by whitelisted ops (guaranteed by step 3, which vetted the whole region); and (c) it is bound on
-    #    loop entry (so the preheader unbox does not read a NULL slot). If ANY store target fails, we carry NOTHING: a
+    #    preceded (same block) by an int/float add·sub·mul forwarding op - so the stored top is a known unboxed int or
+    #    double; (b) it is touched only by whitelisted ops (guaranteed by step 3, which vetted the whole region); (c) it
+    #    is bound on loop entry (so the preheader unbox does not read a NULL slot); and (d) all its stores agree on kind
+    #    (all int, or all float) so its scratch home has one type. If ANY store target fails, we carry NOTHING: a
     #    half-carried region (some stores to scratch, some to localsplus) is not modelled. Fail-closed -> a None plan.
     stored: set[int] = set()
+    kinds: dict[int, str] = {}  # local -> 'int' | 'float' (must be consistent across its stores)
     ok = True
     for lbl in region:
         instrs = by_label[lbl].instrs
@@ -170,12 +184,10 @@ def analyze_loop_carry(
                 continue
             stored.add(instr.oparg)
             prev = instrs[k - 1] if k > 0 else None
-            feeds_unboxed = (
-                prev is not None
-                and prev.opinfo.name == 'BINARY_OP'
-                and specialize.get(prev.offset) in ('int:add', 'int:sub')
-            )
-            if not feeds_unboxed or instr.oparg not in bound_on_entry:
+            feed = specialize.get(prev.offset) if prev is not None and prev.opinfo.name == 'BINARY_OP' else None
+            is_float_feed = feed in _FLOAT_FEED or (feed is not None and feed.startswith('floatmix:'))
+            kind = 'int' if feed in _INT_FEED else 'float' if is_float_feed else None
+            if kind is None or instr.oparg not in bound_on_entry or kinds.setdefault(instr.oparg, kind) != kind:
                 ok = False
     if not ok or not stored:
         return None
@@ -186,4 +198,5 @@ def analyze_loop_carry(
         region=region,
         carried=frozenset(stored),
         exit_label=exit_label,
+        float_locals=frozenset(local for local, kind in kinds.items() if kind == 'float'),
     )

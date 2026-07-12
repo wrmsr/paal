@@ -127,6 +127,17 @@ class Store(Inst):
 
 
 @dc.dataclass(frozen=True)
+class Conv(Inst):
+    """A unary conversion (QBE ``%dst =<ty> <op> <src>``). Used for ``sltof`` - a signed 64-bit int to an IEEE double -
+    when a mixed ``int OP float`` coerces its integer operand before the machine float op."""
+
+    dst: Temp
+    ty: Ty
+    op: str
+    src: Value
+
+
+@dc.dataclass(frozen=True)
 class Alloc(Inst):
     """Stack-allocate ``size`` bytes (8-aligned) in the function's frame; ``dst`` is a pointer to it. QBE requires these
     in the start block. Used for the trace optimizer's loop-carried scratch: GC-invisible per-invocation storage for an
