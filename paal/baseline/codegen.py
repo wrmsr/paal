@@ -257,7 +257,7 @@ def codegen(
         # speculative method inlining: splice a hot inlinable leaf method's body into the caller at a method-cache'd
         # CALL. func_of_addr maps each cached callable's address to its code object (the funcs are in `keepalive`).
         func_of_addr = {id(f): f.__code__ for f in keepalive if isinstance(f, types.FunctionType)}
-        inline_plans, inline_keep = analyze_inline(decoded, method_cache, func_of_addr, code.co_stacksize)
+        inline_plans, inline_keep = analyze_inline(decoded, method_cache, func_of_addr)
         keepalive = (keepalive or []) + inline_keep
 
     # SymbolTable resolves the _rt shims from the helper table and plain CPython exports (PyObject_Format, the

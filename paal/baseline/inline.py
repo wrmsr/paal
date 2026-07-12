@@ -51,9 +51,12 @@ class InlinePlan:
     func_addr: int                  # guard: the callable at the CALL must be exactly this function object
     callee: DecodedCode             # the callee's decoded (single) block
     callee_code: types.CodeType     # for co_names/co_consts + keepalive
-    base_depth: int                 # caller operand depth below the call window (the callee stack sits above it)
+    base_depth: int                 # caller operand depth below the call window (unused now; kept for diagnostics)
     n_in: int                       # CALL input window width (2 + oparg): callable, self_or_null, args...
     argcount: int                   # callee co_argcount (self + positional args) = the values bound to LOAD_FAST
+    callee_nlocalsplus: int         # callee locals span (== co_argcount here: no cells/frees, no extra locals)
+    callee_framesize: int           # callee_nlocalsplus + co_stacksize: the scratch frame the callee runs in
+    name_addrs: dict[int, int]      # {callee LOAD_ATTR offset -> id(co_names[oparg>>1])}, baked for the getattr shim
 
 
 def _inlinable_callee(code: types.CodeType) -> DecodedCode | None:
@@ -86,7 +89,6 @@ def analyze_inline(
         decoded: DecodedCode,
         method_cache: dict[int, tuple[int, int, int]] | None,
         func_of_addr: dict[int, types.CodeType],
-        caller_stacksize: int,
 ) -> tuple[dict[int, InlinePlan], list[object]]:
     """{CALL offset -> InlinePlan} for each method-cache'd LOAD_ATTR directly followed by an inlinable CALL, plus the
     objects to keep alive (the callee code objects, whose names/consts get baked). Fail-closed throughout."""
@@ -114,18 +116,22 @@ def analyze_inline(
             if callee is None:
                 continue
             n_in = 2 + call.oparg  # callable, self_or_null, args
-            base_depth = call.stack_depth - n_in
-            # the callee's operand stack sits on the caller's, above the operands still live below the call window; it
-            # must fit the caller frame (using the caller's real, GC-scanned frame is what makes the inline safe).
-            if base_depth + callee_code.co_stacksize > caller_stacksize:
-                continue
+            # the callee's attribute names, baked from ITS co_names (the running frame's co_names is the caller's).
+            name_addrs = {
+                ci.offset: id(callee_code.co_names[ci.oparg >> 1])
+                for ci in callee.blocks[0].instrs
+                if ci.opinfo.name == 'LOAD_ATTR'
+            }
             plans[call.offset] = InlinePlan(
                 func_addr=func_addr,
                 callee=callee,
                 callee_code=callee_code,
-                base_depth=base_depth,
+                base_depth=call.stack_depth - n_in,
                 n_in=n_in,
                 argcount=callee_code.co_argcount,
+                callee_nlocalsplus=callee_code.co_nlocals,  # no cells/frees (checked), so nlocalsplus == nlocals
+                callee_framesize=callee_code.co_nlocals + callee_code.co_stacksize,
+                name_addrs=name_addrs,
             )
             keepalive.append(callee_code)
     return plans, keepalive

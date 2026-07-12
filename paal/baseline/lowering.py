@@ -99,6 +99,21 @@ class _Unboxed:
 _VEntry: ta.TypeAlias = 'Value | _Unboxed | None'
 
 
+@dc.dataclass(frozen=True)
+class _InlineCtx:
+    """Active while lowering an inlined callee's body into its scratch frame (docs/29). The callee runs eager with
+    `self._lp` pointed at `scratch`; the caller's real call window stays intact and GC-visible, so a callee guard-miss /
+    error just releases the live scratch refs and deopts-to-ceval at the CALL. `call_nlp`/`call_instr` are the caller's,
+    for setting the caller frame's stackpointer + instr_ptr (its live depth is fixed at the call site through the
+    body)."""
+
+    scratch: Value          # the callee scratch-frame pointer (locals then operand stack)
+    callee_nlp: int         # callee locals span (operand stack begins here)
+    argcount: int           # callee locals holding the owned arg dups (released on cleanup)
+    call_instr: DecodedInstr  # the caller CALL: deopt sets instr_ptr here and re-runs the whole call in ceval
+    call_nlp: int           # the caller's nlocalsplus (for the caller-frame stackpointer)
+
+
 ##
 
 
@@ -207,7 +222,9 @@ class _Lowering:
         # speculative method inlining: {CALL offset -> InlinePlan}. A recognized CALL guards the callable == the cached
         # func and, on a hit, splices the callee's body into the caller (docs/29); a miss is the normal call.
         self._inline_plans = inline_plans or {}
-        self._inline_skip: frozenset[int] = frozenset()  # callee CALL offsets already consumed (n/a here; reserved)
+        self._inline_scratch: dict[int, Temp] = {}  # {CALL offset -> its callee scratch frame}, alloc'd in run()
+        self._inline_ctx: _InlineCtx | None = None  # set while splicing a callee body
+        self._inline_deopts: list[tuple[str, int]] = []  # (label, fault_depth) deopt blocks to emit after the body
         self._vstack: list[_VEntry] = []  # per register-mode block: operand slots (boxed temp / unboxed temp / None)
         self._b = FunctionBuilder(name, ret=Ty.L, params=[(Ty.L, 'tstate'), (Ty.L, 'frame'), (Ty.L, 'cs')])
         self._k = 0
@@ -229,11 +246,22 @@ class _Lowering:
         return self._b.add(self._lp, index * 8)
 
     def _sync_sp(self, depth: int) -> None:
+        # While inlining, the caller frame's live operands are its (untouched) call window - a fixed depth; the callee's
+        # own operands live in the GC-invisible scratch, not this frame. So keep the caller stackpointer pinned at the
+        # call site regardless of the callee's depth.
+        if self._inline_ctx is not None:
+            ctx = self._inline_ctx
+            self._b.call(self._h['paal_set_stacktop'],
+                         [(Ty.L, self._frame), (Ty.L, ctx.call_nlp + ctx.call_instr.stack_depth)], ty=None)
+            return
         self._b.call(self._h['paal_set_stacktop'], [(Ty.L, self._frame), (Ty.L, self._nlp + depth)], ty=None)
 
     def _set_instr_ptr(self, instr: DecodedInstr) -> None:
         # Point frame->instr_ptr at this instruction so a raising helper (or a callee introspecting the frame) sees the
         # right bytecode offset -> line. Emitted at every may-error point; combined with sync_sp it is the safepoint.
+        # While inlining, the running frame is the caller's, so point at the CALL (the callee has no frame of its own).
+        if self._inline_ctx is not None:
+            instr = self._inline_ctx.call_instr
         self._b.call(self._h['paal_set_instr_ptr'], [(Ty.L, self._frame), (Ty.W, Const(instr.offset))], ty=None)
 
     def _new_cont(self) -> str:
@@ -270,6 +298,9 @@ class _Lowering:
             # one 8-byte scratch home per carried local (allocs must live in the start block, per QBE).
             for local in sorted(self._loop.carried):
                 self._carried_scratch[local] = self._b.alloc8(8)
+        for off, plan in self._inline_plans.items():
+            # one scratch frame per inlined call (callee locals + operand stack), GC-invisible, per-invocation.
+            self._inline_scratch[off] = self._b.alloc8(plan.callee_framesize * 8)
         self._b.jmp(self._decoded.entry_label)
 
         for block in self._decoded.blocks:
@@ -737,6 +768,8 @@ class _Lowering:
             return self._lower_method_cache(instr, self._method_cache[instr.offset])
         if instr.offset in self._specialize:
             return self._lower_specialized(instr, self._specialize[instr.offset])
+        if instr.offset in self._inline_plans:
+            return self._lower_inline_call(instr, self._inline_plans[instr.offset])
         if any(isinstance(i, DoCall) for i in oi.recipe):
             return self._lower_call(instr)
         if any(isinstance(i, DoCallKw) for i in oi.recipe):
@@ -1052,6 +1085,105 @@ class _Lowering:
         self._sync_sp(instr.stack_depth - n_in + 1)
         return {'res': res}
 
+    def _lower_inline_call(self, instr: DecodedInstr, plan: InlinePlan) -> Env:
+        # Speculatively inline the callee body (docs/29). Guard the callable == the cached function; a miss is a normal
+        # call. A hit copies the args into a scratch callee frame as owned dups, splices the callee's body there, then
+        # closes the scratch locals + the real call window (DECREF_INPUTS) and pushes the result. Any callee guard-miss
+        # error inside the body deopts-to-ceval at the CALL (the window is untouched throughout, so the frame is already
+        # in its pre-CALL state) - so this is correct even when the callee raises.
+        n_in = plan.n_in
+        base = self._nlp + instr.stack_depth - n_in
+        callable_o = self._borrow_obj(self._b.load(self._slot_addr(base), ty=Ty.L))
+        hit = self._new_cont()
+        miss = self._new_cont()
+        after = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', callable_o, plan.func_addr, ty=Ty.W), hit, miss)
+
+        self._b.block(miss)
+        self._lower_call(instr)  # the callable is not the inlined function -> the ordinary vectorcall
+        self._b.jmp(after)
+
+        self._b.block(hit)
+        scratch = self._inline_scratch[instr.offset]
+        for i in range(plan.argcount):  # copy self + positional args into scratch locals as OWNED dups (GC-safe roots)
+            src = self._b.load(self._slot_addr(base + 1 + i), ty=Ty.L)
+            dup = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_dup']), [(Ty.L, src)], ty=Ty.L))
+            self._b.store(dup, self._b.add(scratch, i * 8), ty=Ty.L)
+        result = self._lower_inline_body(instr, plan, scratch)  # owned result, ownership transferred to us
+        for i in range(plan.argcount):  # release the arg dups
+            self._b.call(self._fnptr(self._h['paal_sr_close']),
+                         [(Ty.L, self._b.load(self._b.add(scratch, i * 8), ty=Ty.L))], ty=None)
+        self._close_slot(base, 'paal_sr_close')       # DECREF_INPUTS: callable (owned func ref)
+        self._close_slot(base + 1, 'paal_sr_xclose')  # self_or_null (a borrow here -> no-op)
+        for k in range(instr.oparg):
+            self._close_slot(base + 2 + k, 'paal_sr_close')  # positional args (owned)
+        self._b.store(result, self._slot_addr(base), ty=Ty.L)
+        self._sync_sp(instr.stack_depth - n_in + 1)
+        self._b.jmp(after)
+
+        self._b.block(after)
+        return {'res': result}
+
+    def _lower_inline_body(self, call_instr: DecodedInstr, plan: InlinePlan, scratch: Temp) -> Value:
+        # Splice the callee's single block, lowered EAGER in the scratch frame (self._lp -> scratch). Feedback /
+        # specialization / method-cache / inline state is cleared for the nested body (its offsets are the callee's).
+        # LOAD_ATTR uses the name-taking shim (the callee's names, not the frame's); RETURN_VALUE yields the result.
+        saved = (self._lp, self._nlp, self._feedback, self._specialize, self._const_rhs,
+                 self._method_cache, self._decoded, self._registers, self._vstack, self._inline_plans)
+        self._lp = scratch
+        self._nlp = plan.callee_nlocalsplus
+        self._feedback = None
+        self._specialize = {}
+        self._const_rhs = {}
+        self._method_cache = {}
+        self._decoded = plan.callee
+        self._registers = False
+        self._vstack = []
+        self._inline_plans = {}  # the callee's offsets are its own; a collision must not re-trigger inlining
+        self._inline_ctx = _InlineCtx(
+            scratch=scratch, callee_nlp=plan.callee_nlocalsplus, argcount=plan.argcount,
+            call_instr=call_instr, call_nlp=saved[1],  # saved[1] is the caller's nlocalsplus
+        )
+        self._inline_deopts = []
+        result: Value | None = None
+        for ci in plan.callee.blocks[0].instrs:
+            if ci.opinfo.name == 'RETURN_VALUE':
+                result = self._b.load(self._slot_addr(self._nlp + ci.stack_depth - 1), ty=Ty.L)  # scratch operand top
+                break
+            if ci.opinfo.name == 'LOAD_ATTR':
+                self._inline_load_attr(ci, plan)
+            else:
+                self._instr(ci)
+        # emit the collected deopt blocks (they read the still-set ctx); the body's success path falls through to
+        # its next real block, so a trailing jump from the caller (below) picks it up.
+        cont = self._new_cont()
+        self._b.jmp(cont)  # close the body's success block before the deopt blocks
+        for label, fault_depth in self._inline_deopts:
+            self._emit_inline_deopt(label, fault_depth)
+        self._b.block(cont)  # continue on the success path
+        self._inline_deopts = []
+        self._inline_ctx = None
+        (self._lp, self._nlp, self._feedback, self._specialize, self._const_rhs,
+         self._method_cache, self._decoded, self._registers, self._vstack, self._inline_plans) = saved
+        return check.not_none(result)
+
+    def _inline_load_attr(self, instr: DecodedInstr, plan: InlinePlan) -> None:
+        # The attribute form of LOAD_ATTR (owner -- attr) inside an inlined body, via the name-taking getattr shim with
+        # the name baked from the CALLEE's co_names (the running frame's co_names is the caller's). A miss deopts.
+        owner_slot = self._nlp + instr.stack_depth - 1
+        owner_o = self._borrow_obj(self._b.load(self._slot_addr(owner_slot), ty=Ty.L))
+        self._sync_sp(instr.stack_depth)  # getattr may run Python (a descriptor) -> a safepoint (caller window is live)
+        self._set_instr_ptr(instr)
+        name = self._b.copy(plan.name_addrs[instr.offset])
+        res_o = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_getattr_name']), [(Ty.L, owner_o), (Ty.L, name)], ty=Ty.L))
+        ok = self._new_cont()
+        self._b.jnz(res_o, ok, self._error_dest(instr, instr.stack_depth))
+        self._b.block(ok)
+        attr = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, res_o)], ty=Ty.L))
+        self._close_slot(owner_slot, 'paal_sr_close')  # DECREF_INPUTS: the owner
+        self._b.store(attr, self._slot_addr(owner_slot), ty=Ty.L)
+
     def _lower_call_function_ex(self, instr: DecodedInstr) -> Env:
         # CALL_FUNCTION_EX: f(*callargs, **kwargs). The fixed four-slot window [func, null, callargs, kwargs] sits at
         # localsplus[base..]; kwargs is a NULL marker when the call has no `**`. paal_call_function_ex reads it in place
@@ -1088,11 +1220,33 @@ class _Lowering:
 
     # exception routing: the error edge of a may_error site at operand depth `fault_depth`
 
+    def _emit_inline_deopt(self, label: str, fault_depth: int) -> None:
+        # A deopt block for a may-error op inside an inlined callee body: release the live scratch refs (the callee
+        # operand stack up to this op's depth, and the owned arg dups) - the scratch is not a real frame, so nothing
+        # will - then deopt-to-ceval at the CALL. The caller's call window is intact, so ceval re-runs the whole call in
+        # a real callee frame: correct result AND correct traceback. (Sound because the callee is side-effect-free until
+        # any deopt.) Emitted after the body (like an exception pad), so it can't disturb the block that jumps to it.
+        ctx = check.not_none(self._inline_ctx)
+        self._b.block(label)
+        for d in range(fault_depth):
+            self._close_slot(ctx.callee_nlp + d, 'paal_sr_xclose')  # the op's live operand-stack inputs (scratch)
+        for i in range(ctx.argcount):
+            self._close_slot(i, 'paal_sr_xclose')                   # the owned arg dups (scratch locals)
+        self._b.call(self._h['paal_set_stacktop'],
+                     [(Ty.L, self._frame), (Ty.L, ctx.call_nlp + ctx.call_instr.stack_depth)], ty=None)
+        self._b.call(self._h['paal_set_instr_ptr'],
+                     [(Ty.L, self._frame), (Ty.W, Const(ctx.call_instr.offset))], ty=None)
+        self._b.ret(_DEOPT_SENTINEL)
+
     def _error_dest(self, instr: DecodedInstr, fault_depth: int) -> str:
         # No protecting handler -> the frame exit (return NULL; the runtime records the traceback and unwinds). Else a
         # landing pad that unwinds to the handler and jumps into it. The pad is keyed by (handler, fault_depth, offset)
         # so identical sites reuse one; it is emitted after all blocks (run()), since it can't sit inside its firing
         # block. offset matters only when `lasti` (the pushed faulting-offset differs).
+        if self._inline_ctx is not None:  # a may-error op inside an inlined body: clean up scratch + deopt-to-ceval
+            deopt = self._new_cont()
+            self._inline_deopts.append((deopt, fault_depth))  # emitted after the body (can't disturb the current block)
+            return deopt
         h = instr.handler
         if h is None:
             return _ERROR_LABEL

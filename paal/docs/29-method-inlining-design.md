@@ -67,10 +67,35 @@ whole point.
 
 ## Scope of the first slice
 
-Single-block, read-only-arg, leaf callee that fits the caller frame; ops limited to what `step` needs plus close
-cousins (`LOAD_FAST[_BORROW]`, `LOAD_SMALL_INT`/`LOAD_CONST`, `LOAD_ATTR` attribute form, the specialized numeric
-`BINARY_OP`s, `RETURN_VALUE`). Everything else — multiple blocks, stored args, cells, non-leaf callees, args that don't
-fit — is refused (real call), fail-closed. Verified with a differential fuzz over the receiver/arg space including the
-guard-miss deopt (a different receiver type, a reassigned method bumping `tp_version_tag`) and the getattr/arith error
-edges, plus the benchmark. Later slices: multi-block callees, stored args (real callee local slots when they fit),
-non-method function calls.
+Single-block, read-only-arg, side-effect-free leaf callee; ops limited to `LOAD_FAST[_BORROW]`, `LOAD_SMALL_INT`,
+`LOAD_ATTR` (attribute form), the numeric `BINARY_OP`/`COMPARE_OP`/`UNARY_*`, and `RETURN_VALUE`. (`LOAD_CONST` is
+excluded — it would read the *caller's* `co_consts`.) Everything else — multiple blocks, stored args, cells, non-leaf
+callees — is refused (real call), fail-closed.
+
+
+## Landed
+
+Built as designed (`inline.py` recognizer, the `paal_getattr_name` shim, `_lower_inline_call`/`_lower_inline_body`, a
+per-callee `alloc8` scratch frame, and the inline-error deopt). Two bugs the tests caught before landing:
+
+1. **A block-context bug**: the inline `_error_dest` emitted its deopt block *inline*, switching the builder's current
+   block mid-expression and leaving the firing block unterminated (a malformed-QBE compile error). Fixed by *deferring*
+   the deopt blocks (collected during the body, emitted after it), exactly like the exception pads.
+2. **Infinite recursion**: `_lower_inline_body` cleared the nested feedback/specialize/method-cache state but not
+   `_inline_plans`; a callee op whose offset collided with the caller's inlined-CALL offset re-triggered the inline.
+   Fixed by clearing `_inline_plans` for the nested body too.
+
+**Result** (`bench.py`, opto/ceval): **`method_loop`: 2.79× → 2.06×** — the per-iteration frame push/pop and vectorcall
+dispatch are gone. It is not yet below 1.00× because the *inlined body's* arithmetic runs generic (the callee's ops are
+in the callee's offset space, not the caller's specialization plan, so `self.x * 3 - 1` boxes each step); specializing
+the spliced body is the next lever.
+
+Correctness: 209 tests green (`test_inline.py`: the inline fires + fast path; guard-miss on a different receiver type and
+on a reassigned method; a callee error — a str attribute making the arithmetic raise — deopting to the same `TypeError`
+as the interpreter; a deeper 4-`LOAD_ATTR` body; and correctness with `gc.collect()` forced between calls, confirming
+the scratch frame's owned refs are real GC roots). Plus ~6k adversarial-GC differential-fuzz cases, 0 mismatches.
+`make check` clean.
+
+Later slices: **specialize the inlined body** (re-run feedback/specialization in the callee's offset space so the
+spliced arithmetic forwards — this is what would push `method_loop` below 1.00×), then multi-block callees, stored args,
+and non-method function calls.
