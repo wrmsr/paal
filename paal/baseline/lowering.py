@@ -76,6 +76,7 @@ from .frontend import DecodedCode
 from .frontend import DecodedInstr
 from .frontend import HandlerInfo
 from .frontend import UnsupportedError
+from .inline import InlinePlan
 from .loops import LoopCarryPlan
 
 
@@ -165,6 +166,7 @@ class _Lowering:
             method_cache: dict[int, tuple[int, int, int]] | None = None,
             deopt_at: frozenset[int] | None = None,
             loop_carry: LoopCarryPlan | None = None,
+            inline_plans: dict[int, InlinePlan] | None = None,
     ) -> None:
         super().__init__()
 
@@ -202,6 +204,10 @@ class _Lowering:
         self._carried_scratch: dict[int, Temp] = {}
         self._cur_region = False
         self._cur_is_header = False
+        # speculative method inlining: {CALL offset -> InlinePlan}. A recognized CALL guards the callable == the cached
+        # func and, on a hit, splices the callee's body into the caller (docs/29); a miss is the normal call.
+        self._inline_plans = inline_plans or {}
+        self._inline_skip: frozenset[int] = frozenset()  # callee CALL offsets already consumed (n/a here; reserved)
         self._vstack: list[_VEntry] = []  # per register-mode block: operand slots (boxed temp / unboxed temp / None)
         self._b = FunctionBuilder(name, ret=Ty.L, params=[(Ty.L, 'tstate'), (Ty.L, 'frame'), (Ty.L, 'cs')])
         self._k = 0
@@ -1521,9 +1527,10 @@ def lower(
         method_cache: dict[int, tuple[int, int, int]] | None = None,
         deopt_at: frozenset[int] | None = None,
         loop_carry: LoopCarryPlan | None = None,
+        inline_plans: dict[int, InlinePlan] | None = None,
 ) -> Function:
     return _Lowering(
         decoded, nlocalsplus=nlocalsplus, helpers=helpers, name=name,
         feedback=feedback, registers=registers, specialize=specialize, const_rhs=const_rhs,
-        method_cache=method_cache, deopt_at=deopt_at, loop_carry=loop_carry,
+        method_cache=method_cache, deopt_at=deopt_at, loop_carry=loop_carry, inline_plans=inline_plans,
     ).run()

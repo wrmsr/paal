@@ -636,6 +636,16 @@ paal_getattr(PyThreadState *tstate, _PyInterpreterFrame *frame, PyObject *owner,
 }
 
 
+// Like paal_getattr but taking the attribute name object directly (baked from the *callee's* co_names) rather than
+// looking it up in the running frame's code - used when a method body is inlined into a caller of a different code
+// object, where the frame's co_names is the caller's, not the inlined callee's.
+static PyObject *
+paal_getattr_name(PyObject *owner, PyObject *name)
+{
+    return PyObject_GetAttr(owner, name);
+}
+
+
 // Container builds (BUILD_LIST/TUPLE/SET/MAP). `values` points at the first element's operand-stack slot. Like CALL,
 // these do NOT consume the input stackrefs: they build the container from borrowed values (incref'ing each in), and the
 // generated code closes the inputs on success / leaves them live for teardown on error. Return an owned container or
@@ -1161,6 +1171,7 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_load_from_dict_or_globals", reinterpret_cast<uintptr_t>(paal_load_from_dict_or_globals)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_load_from_dict_or_deref", reinterpret_cast<uintptr_t>(paal_load_from_dict_or_deref)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_getattr", reinterpret_cast<uintptr_t>(paal_getattr)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_getattr_name", reinterpret_cast<uintptr_t>(paal_getattr_name)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call", reinterpret_cast<uintptr_t>(paal_call)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call_kw", reinterpret_cast<uintptr_t>(paal_call_kw)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call_function_ex", reinterpret_cast<uintptr_t>(paal_call_function_ex)) < 0 ||

@@ -1,0 +1,135 @@
+"""
+Speculative method-inlining analysis (docs/29).
+
+Recognizes a method-cache'd LOAD_ATTR immediately followed by CALL whose cached callee is an *inlinable leaf* - a
+single-block, side-effect-free, read-only-arg method that fits in the caller's frame - and produces an InlinePlan the
+lowering uses to splice the callee's body into the caller's trace (guarded on the callable identity; a miss is the
+normal call). Fail-closed: anything not positively recognized yields no plan (the call is left as a real call).
+
+The callee must be side-effect-free until any possible deopt, because the inlined body is *speculative*: on any guard
+miss or error it throws away the partial work and re-runs the whole call in the interpreter (deopt-to-ceval at the CALL
+offset). Re-running is only sound if nothing observable happened yet - so the body is limited to reads (LOAD_*, an
+attribute LOAD_ATTR) and pure arithmetic, ending in RETURN_VALUE. No stores, subscripts, calls, or control flow.
+"""
+import dataclasses as dc
+import types
+
+from .frontend import DecodedCode
+from .frontend import DecodedInstr
+from .frontend import UnsupportedError
+from .frontend import decode
+
+
+##
+
+
+# CO_* flags that make a callee ineligible: */** args, generator/coroutine/async-generator bodies.
+_CO_VARARGS = 0x04
+_CO_VARKEYWORDS = 0x08
+_CO_GENERATOR = 0x20
+_CO_COROUTINE = 0x80
+_CO_ASYNC_GENERATOR = 0x200
+_CO_BAD_FLAGS = _CO_VARARGS | _CO_VARKEYWORDS | _CO_GENERATOR | _CO_COROUTINE | _CO_ASYNC_GENERATOR
+
+# The only ops allowed in an inlinable body: reads + pure numeric ops + return. Every one is side-effect-free (so the
+# speculative re-run is sound) and either cannot touch the frame's code object or does so only via a baked address
+# (LOAD_ATTR's name). No STORE_* (read-only args, no attribute writes), no CALL, no jumps.
+_INLINE_OPS: frozenset[str] = frozenset({
+    'LOAD_FAST', 'LOAD_FAST_BORROW',
+    'LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW',
+    'LOAD_SMALL_INT',  # oparg is the value; LOAD_CONST is excluded (it would read the *caller's* co_consts, not ours)
+    'LOAD_ATTR',
+    'BINARY_OP', 'COMPARE_OP',
+    'UNARY_NEGATIVE', 'UNARY_INVERT', 'UNARY_NOT', 'TO_BOOL',
+    'COPY', 'SWAP', 'POP_TOP',
+    'RETURN_VALUE',
+})
+
+
+@dc.dataclass(frozen=True)
+class InlinePlan:
+    func_addr: int                  # guard: the callable at the CALL must be exactly this function object
+    callee: DecodedCode             # the callee's decoded (single) block
+    callee_code: types.CodeType     # for co_names/co_consts + keepalive
+    base_depth: int                 # caller operand depth below the call window (the callee stack sits above it)
+    n_in: int                       # CALL input window width (2 + oparg): callable, self_or_null, args...
+    argcount: int                   # callee co_argcount (self + positional args) = the values bound to LOAD_FAST
+
+
+def _inlinable_callee(code: types.CodeType) -> DecodedCode | None:
+    # A single-block, side-effect-free, read-only-arg, no-cell/free leaf ending in RETURN_VALUE. Returns its decoded
+    # form, or None (refuse). Decoding may itself refuse (an unsupported op) -> None.
+    if code.co_flags & _CO_BAD_FLAGS or code.co_kwonlyargcount:
+        return None
+    if code.co_cellvars or code.co_freevars:
+        return None
+    if code.co_nlocals != code.co_argcount:  # a local var beyond the args -> would need a real callee local slot
+        return None
+    try:
+        decoded = decode(code, refuse_instrumented=False)
+    except UnsupportedError:
+        return None
+    if len(decoded.blocks) != 1:
+        return None
+    block = decoded.blocks[0]
+    if block.instrs[-1].opinfo.name != 'RETURN_VALUE':
+        return None
+    for instr in block.instrs:
+        if instr.opinfo.name not in _INLINE_OPS:
+            return None
+        if instr.opinfo.name == 'LOAD_ATTR' and (instr.oparg & 1):  # method form pushes a 2nd value - out of scope here
+            return None
+    return decoded
+
+
+def analyze_inline(
+        decoded: DecodedCode,
+        method_cache: dict[int, tuple[int, int, int]] | None,
+        func_of_addr: dict[int, types.CodeType],
+        caller_stacksize: int,
+) -> tuple[dict[int, InlinePlan], list[object]]:
+    """{CALL offset -> InlinePlan} for each method-cache'd LOAD_ATTR directly followed by an inlinable CALL, plus the
+    objects to keep alive (the callee code objects, whose names/consts get baked). Fail-closed throughout."""
+
+    if not method_cache:
+        return {}, []
+    plans: dict[int, InlinePlan] = {}
+    keepalive: list[object] = []
+    for block in decoded.blocks:
+        instrs = block.instrs
+        for k, la in enumerate(instrs):
+            if la.opinfo.name != 'LOAD_ATTR' or la.offset not in method_cache:
+                continue
+            if k + 1 >= len(instrs) or instrs[k + 1].opinfo.name != 'CALL':
+                continue  # the cache only helps an inline when the method load directly feeds a CALL
+            call = instrs[k + 1]
+            _type_addr, _version, func_addr = method_cache[la.offset]
+            callee_code = func_of_addr.get(func_addr)
+            if callee_code is None:
+                continue
+            # the call must pass exactly the callee's positional args: self + CALL oparg == co_argcount, no kwnames.
+            if callee_code.co_argcount != 1 + call.oparg:
+                continue
+            callee = _inlinable_callee(callee_code)
+            if callee is None:
+                continue
+            n_in = 2 + call.oparg  # callable, self_or_null, args
+            base_depth = call.stack_depth - n_in
+            # the callee's operand stack sits on the caller's, above the operands still live below the call window; it
+            # must fit the caller frame (using the caller's real, GC-scanned frame is what makes the inline safe).
+            if base_depth + callee_code.co_stacksize > caller_stacksize:
+                continue
+            plans[call.offset] = InlinePlan(
+                func_addr=func_addr,
+                callee=callee,
+                callee_code=callee_code,
+                base_depth=base_depth,
+                n_in=n_in,
+                argcount=callee_code.co_argcount,
+            )
+            keepalive.append(callee_code)
+    return plans, keepalive
+
+
+def _instr_at(decoded: DecodedCode, offset: int) -> DecodedInstr | None:  # small helper for tests/diagnostics
+    return next((i for b in decoded.blocks for i in b.instrs if i.offset == offset), None)
