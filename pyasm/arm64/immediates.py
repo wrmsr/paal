@@ -134,25 +134,17 @@ def match_movn(value: int, *, width: int) -> WideMovMatch | None:
 
 def move_wide_preferred(field: int, *, width: int) -> bool:
     """
-    The ARM `MoveWidePreferred` predicate: True when a logical-immediate field's value could have been a single
-    wide move, in which case `orr Rd, zr, #imm` does *not* disassemble as `mov`.
+    True when a logical-immediate field's value could have been a single wide move (movz or movn), in which case
+    `orr Rd, zr, #imm` does *not* disassemble as `mov` - assembling that `mov` spelling would pick the wide move and
+    produce different bytes. This is llvm's value-level `isAnyMOVWMovAlias`, deliberately not the ARM ARM's
+    field-arithmetic `MoveWidePreferred`, whose movn arm misses some rotations (e.g. 32-bit 0xfffffff0, S=27/R=28)
+    and would break the print->reassemble byte round-trip; llvm-mc is the canonical oracle.
     """
 
     check.arg(width in (32, 64))
 
-    n = (field >> 12) & 1
-    immr = (field >> 6) & 0x3f
-    imms = field & 0x3f
-
-    if width == 64 and n != 1:
+    try:
+        value = decode_logical_immediate(field, width=width)
+    except DecodingError:
         return False
-    if width == 32 and not (n == 0 and (imms & 0x20) == 0):
-        return False
-
-    s = imms & (width - 1)
-    r = immr & (width - 1)
-    if s < 16:
-        return (-r % 16) <= (15 - s)
-    if s >= width - 15:
-        return (r % 16) <= (s - (width - 15))
-    return False
+    return match_movz(value, width=width) is not None or match_movn(value, width=width) is not None

@@ -9,6 +9,8 @@ it with the pyasm text frontend into a Module, and validate two ways:
 Files pyqbe marks `# skip ... amd64_sysv` (the TLS file) are skipped, as test.sh does.
 """
 import os.path
+import platform
+import sys
 
 import pytest
 
@@ -67,6 +69,8 @@ _EXEC_FILES = [p for p in corpus_files() if 'driver' in read_ssa(p)]
 @pytest.mark.parametrize('compiler', ['gcc', 'clang'])
 @pytest.mark.parametrize('path', _EXEC_FILES, ids=_ids(_EXEC_FILES))
 def test_link_and_run(path, compiler):
+    if not (getattr(sys, 'platform') == 'linux' and platform.machine() == 'x86_64'):
+        pytest.skip('linking + running amd64-sysv ELF objects requires a native x86-64 linux host')
     if find_tool(compiler) is None:
         pytest.skip(f'{compiler} not available')
     ssa = read_ssa(path)

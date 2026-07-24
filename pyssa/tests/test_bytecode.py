@@ -198,7 +198,7 @@ def test_qbe_projection_for_supported_subset():
 
 
 def test_qbe_projection_is_accepted_by_local_qbe_binary_when_available():
-    qbe_path = os.path.join(os.getcwd(), 'qbe', 'qbe')
+    qbe_path = os.path.join(os.getcwd(), 'ref', 'qbe', 'qbe')
     if not os.path.exists(qbe_path):
         pytest.skip('local qbe binary is not built')
 

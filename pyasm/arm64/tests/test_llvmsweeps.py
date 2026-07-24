@@ -65,9 +65,10 @@ def _field_samples(f):  # noqa: PLR0911
             out.append(Arm64ShiftedImmediate(0xbeef, 48))
         return out
     if isinstance(f, LogicalImmField):
+        # the negative spellings are the width-masked bit patterns (what qbe emits, e.g. `mov x2, #-1073741824`)
         if f.width == 64:
-            return [0xff, 0x3ff0, 0x5555555555555555, 0xfffffffffffffffe, 0x8000000000000003]
-        return [0xff, 0x3c0, 0x55555555, 0xfffffffe]
+            return [0xff, 0x3ff0, 0x5555555555555555, 0xfffffffffffffffe, 0x8000000000000003, -1073741824, -16]
+        return [0xff, 0x3c0, 0x55555555, 0xfffffffe, -1431655766, -16]
     if isinstance(f, AddSubImmField):
         return [0, 1, 4095, 4096, 0xfff000, Arm64ShiftedImmediate(5, 12)]
     if isinstance(f, ShiftAmountField):

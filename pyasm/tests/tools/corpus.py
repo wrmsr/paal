@@ -15,7 +15,7 @@ import sys
 
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
-CORPUS_DIR = os.path.join(ROOT, 'qbe', 'test')
+CORPUS_DIR = os.path.join(ROOT, 'ref', 'qbe', 'test')
 
 
 @functools.cache

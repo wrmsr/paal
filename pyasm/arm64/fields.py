@@ -261,13 +261,19 @@ class LogicalImmField(Arm64OperandField):
     def bit_mask(self) -> int:
         return ((1 << (13 if self.width == 64 else 12)) - 1) << 10
 
-    def matches(self, v: ta.Any) -> bool:
+    def _masked(self, v: ta.Any) -> int | None:
         if not isinstance(v, int) or isinstance(v, bool):
-            return False
-        return encode_logical_immediate(v, width=self.width) is not None
+            return None
+        if not -(1 << (self.width - 1)) <= v < (1 << self.width):
+            return None
+        return v & ((1 << self.width) - 1)  # a negative immediate means its width-masked bit pattern (gas/llvm accept)
+
+    def matches(self, v: ta.Any) -> bool:
+        m = self._masked(v)
+        return m is not None and encode_logical_immediate(m, width=self.width) is not None
 
     def encode(self, v: ta.Any) -> EncodedOperand:
-        field = check.not_none(encode_logical_immediate(check.isinstance(v, int), width=self.width))
+        field = check.not_none(encode_logical_immediate(check.not_none(self._masked(v)), width=self.width))
         return EncodedOperand(field << 10)
 
     def decode(self, word: int) -> ta.Any:
