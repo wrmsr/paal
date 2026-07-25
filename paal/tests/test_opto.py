@@ -55,6 +55,19 @@ def test_opto_is_a_distinct_tier_sharing_the_pipeline() -> None:
     assert 'specialized' not in base.metadata
 
 
+def test_optimized_metadata_carries_the_consumed_feedback() -> None:
+    # The opto tier carries the feedback buffer it consumed forward into its metadata. Load-bearing: a CALLER's later
+    # opto compile finds an inline candidate's recorded feedback through the candidate's compiled metadata - which,
+    # once the candidate has itself tiered up, is this optimized metadata (see codegen._specialize_inline_plan).
+    def add(a, b):  # noqa: ANN001, ANN202
+        return a + b
+
+    fb = _mark_int_feedback(add.__code__)
+    result = OptoCompiler().compile(add.__code__, feedback=fb)
+    assert isinstance(result, CompiledCode)
+    assert result.metadata.get('feedback') is fb
+
+
 def test_baseline_never_specializes() -> None:
     # even with feedback instrumentation on, the baseline only profiles - it never emits fast paths.
     def calc(a, b):  # noqa: ANN001, ANN202

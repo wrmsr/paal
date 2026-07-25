@@ -318,8 +318,16 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
             // The JIT bailed to the interpreter: it materialized the frame (localsplus, stackpointer, instr_ptr at the
             // resume offset) and returned this sentinel instead of a value. Hand the frame to the default evaluator,
             // which resumes it from instr_ptr and owns its lifecycle from here (teardown on both return and exception),
-            // so we must NOT do our own teardown below. current_frame == frame and frame->previous is linked, exactly
-            // as the default evaluator expects at entry.
+            // so we must NOT do our own teardown below.
+            //
+            // Unwind current_frame to our caller FIRST, matching the hook's not-compiled delegate path. The default
+            // evaluator pushes a C-stack entry frame at entry whose `previous` captures tstate->current_frame, and it
+            // restores current_frame FROM that capture when the frame it ran returns or unwinds - so leaving `frame`
+            // current here would have ceval restore current_frame to the very frame it just cleared and popped. An
+            // interpreted caller immediately re-sets current_frame after the call and masked this; a JITTED caller
+            // does not, and its later traceback materialization or a GC frame scan then dereferenced the dangling
+            // frame (a use-after-free segfault - found by the inline-specialization differential fuzz, docs/32).
+            tstate->current_frame = frame->previous;
             return _PyEval_EvalFrameDefault(tstate, frame, 0);
         }
 

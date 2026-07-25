@@ -8,6 +8,7 @@ from . import _rt
 from .baseline.tier import BaselineCompiler
 from .compiler import CompileFailure
 from .compiler import format_instructions
+from .feedback import FeedbackBuffer
 from .feedback import feedback_of
 from .opto.tier import OptoCompiler
 
@@ -73,7 +74,9 @@ class JitRuntime:
         prev_feedback = feedback_of(self._compiled_metadata.get(code)) if self._specialize else None
 
         if prev_feedback is not None:
-            compiled = self._opto.compile(code, feedback=prev_feedback)  # tier up to the optimizing tier
+            # tier up to the optimizing tier; _lookup_feedback lets it specialize inlined callee bodies from the
+            # callees' own recorded feedback.
+            compiled = self._opto.compile(code, feedback=prev_feedback, callee_feedback=self._lookup_feedback)
             if isinstance(compiled, CompileFailure):
                 return  # keep the working baseline code; a tier-up failure is not fatal
             with self._lock:
@@ -95,6 +98,14 @@ class JitRuntime:
         # arm tier-up only when specializing and this compile actually recorded feedback (has instrumented sites).
         tier_up = _TIER_UP_THRESHOLD if (self._specialize and feedback_of(compiled.metadata) is not None) else 0
         _rt.attach_code(code, compiled.mem, 0, compiled.metadata, tier_up)
+
+    def _lookup_feedback(self, code: types.CodeType) -> FeedbackBuffer | None:
+        # Another code object's recorded type feedback (for specializing its body when inlined into a caller). The
+        # opto tier carries the buffer forward in its metadata, so this resolves whether the code is at baseline or
+        # already optimized. Racy-by-design: the code may still be running and advancing its buffer; the reads are
+        # single aligned words of a monotonic state machine, the same benign race as the tier-up readout.
+        with self._lock:
+            return feedback_of(self._compiled_metadata.get(code))
 
     def _record_internal_failure(self, code: types.CodeType) -> None:
         # An unexpected exception out of a compile (a compiler bug - distinct from an orderly CompileFailure) must

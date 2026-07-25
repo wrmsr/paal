@@ -10,11 +10,16 @@ prefix plus the ceval-resumed remainder produce exactly the interpreter's result
 and exceptions.
 """
 import dis
+import time
 
 import pytest
 
 from .. import _rt
+from .. import get_compiled_metadata
+from .. import install
+from .. import shutdown
 from ..baseline.codegen import codegen
+from ..testing import wait_compiled
 
 
 ##
@@ -107,3 +112,45 @@ def test_deopt_then_exception_propagates() -> None:
         assert jf(6, 2) == 4.0
         with pytest.raises(ZeroDivisionError):
             jf(6, 0)
+
+
+def test_callee_deopt_keeps_caller_frame_chain() -> None:
+    # docs/32: the sentinel hand-off must unwind tstate->current_frame to the caller BEFORE delegating to ceval.
+    # ceval's entry pushes a C-stack entry frame whose `previous` captures current_frame and restores it on exit -
+    # so leaving the deopting frame current had ceval restore current_frame to the frame it had just cleared and
+    # popped. An interpreted caller re-sets current_frame right after the call, masking it; a JITTED caller does
+    # not, so its own later NULL-path traceback materialization (or a GC frame scan) dereferenced the dangling
+    # frame. Found as a segfault by the inline-specialization differential fuzz.
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    def callee(a, b):  # noqa: ANN001, ANN202
+        return a + b
+
+    def caller(o):  # noqa: ANN001, ANN202
+        v = callee(o, o)   # a float o deopts the int-specialized callee to ceval mid-call
+        return v / 0       # then the caller raises: its hook NULL path materializes the (must-be-live) frame chain
+
+    install(threshold=1, specialize=True)
+    try:
+        deadline = time.monotonic() + 12.0
+        while time.monotonic() < deadline:  # drive callee to the optimizing tier (int-specialized)
+            for _ in range(30):
+                callee(1, 2)
+            md = get_compiled_metadata(callee)
+            if md is not None and md.get('kind') == 'optimized':
+                break
+            time.sleep(0.01)
+        assert (get_compiled_metadata(callee) or {}).get('kind') == 'optimized'
+        for _ in range(5):
+            with pytest.raises(ZeroDivisionError):
+                caller(1)
+        assert wait_compiled(caller) == 'READY'  # the caller runs native from here
+
+        # the callee guard-misses (float vs its int training) and deopts to ceval; the caller then raises. The
+        # exception must propagate with an intact frame chain - pre-fix this was a use-after-free segfault.
+        for _ in range(5):
+            with pytest.raises(ZeroDivisionError):
+                caller(2.5)
+    finally:
+        shutdown()

@@ -38,7 +38,7 @@ class _P:
         return self.x * 3 - 1
 
 
-def _drive_to_inlined(fn, *args, deadline_s: float = 12.0) -> dict:  # noqa: ANN001, ANN002
+def _drive_to_inlined(fn, *args, key: str = 'inlined', deadline_s: float = 12.0) -> dict:  # noqa: ANN001, ANN002
     deadline = time.monotonic() + deadline_s
     while time.monotonic() < deadline:
         for _ in range(30):
@@ -46,7 +46,7 @@ def _drive_to_inlined(fn, *args, deadline_s: float = 12.0) -> dict:  # noqa: ANN
         st = get_code_state(fn)['state']
         assert st != 'FAILED', 'compile failed'
         md = get_compiled_metadata(fn)
-        if st == 'READY' and md is not None and md.get('kind') == 'optimized' and md.get('inlined'):
+        if st == 'READY' and md is not None and md.get('kind') == 'optimized' and md.get(key):
             return dict(md)
         time.sleep(0.01)
     return dict(get_compiled_metadata(fn) or {})
@@ -165,6 +165,123 @@ def test_inline_multi_getattr_body() -> None:
         assert _drive_to_inlined(loop, _Vec(3, 4), 20).get('inlined')
         for x, y, n in [(3, 4, 20), (-2, 5, 10), (0, 0, 3), (100, 7, 5)]:
             assert loop(_Vec(x, y), n) == n * (x * x + y * y), (x, y, n)
+    finally:
+        shutdown()
+
+
+def _warm_callee(obj, name: str, deadline_s: float = 12.0) -> None:  # noqa: ANN001
+    # Make the callee hot FIRST, so its baseline compile has recorded type feedback by the time the caller tiers up.
+    # A caller that tiers up before its callee has recorded inlines a generic body - and tier-up fires once, so it
+    # never heals (a re-tier policy is future work); warming the callee is also the realistic steady-state shape.
+    meth = getattr(obj, name)
+    fn = getattr(type(obj), name)
+    deadline = time.monotonic() + deadline_s
+    while get_code_state(fn)['state'] != 'READY' and time.monotonic() < deadline:
+        meth()
+        time.sleep(0.002)
+    assert get_code_state(fn)['state'] == 'READY', 'callee never compiled'
+    for _ in range(50):  # native runs -> recorded feedback
+        meth()
+
+
+def test_inline_body_is_specialized_from_callee_feedback() -> None:
+    # The spliced body's arithmetic is specialized from the CALLEE's own recorded feedback (docs/31): `step`, hot in
+    # its own right, baseline-compiles with feedback; the caller's opto compile looks that feedback up and plans the
+    # body's int fast paths in the callee's offset space. metadata['inline_specialized'] surfaces the plan.
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    def loop(o, n):  # noqa: ANN001, ANN202
+        s = 0
+        i = 0
+        while i < n:
+            s = s + o.step()
+            i = i + 1
+        return s
+
+    install(threshold=1, specialize=True)
+    try:
+        _warm_callee(_P(3), 'step')
+        md = _drive_to_inlined(loop, _P(3), 20, key='inline_specialized')
+        spec = md.get('inline_specialized')
+        assert spec, 'the spliced body should be specialized from the callee feedback'
+        (body_plan,) = spec.values()  # one inlined CALL -> its body plan {callee offset -> fast-path descriptor}
+        assert sorted(body_plan.values()) == ['int:mul', 'int:sub']  # self.x * 3 - 1
+        # correct across the specialized fast path, its compact boundary, and the non-compact deopt
+        for x, n in [(3, 20), (-7, 50), (0, 5), (2**29 - 1, 3), (2**29, 3), (2**30, 3), (10**30, 3)]:
+            assert loop(_P(x), n) == n * (x * 3 - 1), (x, n)
+    finally:
+        shutdown()
+
+
+def test_inline_body_specialization_deopts_like_interpreter() -> None:
+    # After int-training, non-int attributes take the specialized body's guard-miss edges: a float falls to the
+    # generic in-body op (correct result); a str makes the arithmetic raise (deopt-to-ceval, same TypeError).
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    def loop(o, n):  # noqa: ANN001, ANN202
+        s = 0
+        i = 0
+        while i < n:
+            s = s + o.step()
+            i = i + 1
+        return s
+
+    def ref(o, n):  # noqa: ANN001, ANN202
+        s = 0
+        i = 0
+        while i < n:
+            s = s + o.step()
+            i = i + 1
+        return s
+
+    install(threshold=1, specialize=True)
+    try:
+        _warm_callee(_P(3), 'step')
+        assert _drive_to_inlined(loop, _P(3), 20, key='inline_specialized').get('inline_specialized')
+        assert loop(_P(2.5), 5) == ref(_P(2.5), 5)
+        with pytest.raises(TypeError):
+            loop(_P('ab'), 5)
+        assert loop(_P(6), 5) == ref(_P(6), 5)  # and the fast path is healthy afterward
+    finally:
+        shutdown()
+
+
+def test_inline_body_mixed_int_float_specializes() -> None:
+    # A mixed `int * float` body site specializes as floatmix (the int operand sltof-coerced), forwarding a double.
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    class _M:
+        __slots__ = ('x', 'y')
+
+        def __init__(self, x, y) -> None:  # noqa: ANN001
+            self.x = x
+            self.y = y
+
+        def area(self):  # noqa: ANN202
+            return self.x * self.y
+
+    def loop(o, n):  # noqa: ANN001, ANN202
+        s = 0.0
+        i = 0
+        while i < n:
+            s = s + o.area()
+            i = i + 1
+        return s
+
+    install(threshold=1, specialize=True)
+    try:
+        _warm_callee(_M(3, 2.5), 'area')
+        md = _drive_to_inlined(loop, _M(3, 2.5), 20, key='inline_specialized')
+        spec = md.get('inline_specialized')
+        assert spec, 'the mixed-arithmetic body should be specialized'
+        (body_plan,) = spec.values()
+        assert list(body_plan.values()) == ['floatmix:mul:L']  # int left operand, coerced
+        for x, y, n in [(3, 2.5, 20), (-7, 0.5, 10), (0, 1.5, 5), (10**30, 2.0, 3)]:  # incl. the non-compact deopt
+            assert loop(_M(x, y), n) == n * (x * y), (x, y, n)
+        assert loop(_M(2.5, 2.5), 4) == 4 * (2.5 * 2.5)  # float left -> int-guard miss -> generic, still correct
     finally:
         shutdown()
 

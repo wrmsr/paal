@@ -7,6 +7,7 @@ debugger's own trace function. BaselineCompiler.compile() builds on this, adding
 import ctypes
 import dataclasses as dc
 import types
+import typing as ta
 
 from .. import _rt
 from ..codeinfo import CodeInfo
@@ -51,6 +52,7 @@ class Codegen:
     method_cache: dict[int, tuple[int, int, int]] | None = None  # {LOAD_ATTR offset -> (type, version, func)} addrs
     method_keepalive: list[object] | None = None  # types/funcs whose baked addresses must stay valid (pin via metadata)
     inlined: tuple[int, ...] = ()  # CALL offsets whose callee body was speculatively inlined (observability)
+    inline_specialized: dict[int, dict[int, str]] | None = None  # {CALL offset -> the spliced body's spec plan}
 
 
 def build_compiled(code: types.CodeType, cg: Codegen, *, kind: str) -> CompiledCode:
@@ -79,6 +81,9 @@ def build_compiled(code: types.CodeType, cg: Codegen, *, kind: str) -> CompiledC
         metadata['method_cache_keepalive'] = cg.method_keepalive
     if cg.inlined:
         metadata['inlined'] = cg.inlined  # CALL offsets whose callee was inlined, for observability/tests
+    if cg.inline_specialized:
+        # {CALL offset -> {callee offset -> fast-path descriptor}}: the inlined bodies' specialization, observability
+        metadata['inline_specialized'] = {off: dict(m) for off, m in cg.inline_specialized.items()}
     return CompiledCode(mem, metadata)
 
 
@@ -142,6 +147,23 @@ def _plan_specialization(decoded: DecodedCode, fb: FeedbackBuffer) -> tuple[dict
             if entry.startswith(('int:', 'cmp:')) and k > 0 and block.instrs[k - 1].opinfo.name == 'LOAD_SMALL_INT':
                 const_rhs[instr.offset] = block.instrs[k - 1].oparg
     return out, const_rhs
+
+
+def _specialize_inline_plan(
+        plan: InlinePlan,
+        callee_feedback: ta.Callable[[types.CodeType], FeedbackBuffer | None],
+) -> InlinePlan:
+    # Annotate an inline plan with a specialization plan for the spliced body, derived from the CALLEE's own recorded
+    # feedback (the callee, called from a hot loop, is itself hot - its baseline compile recorded type feedback keyed
+    # by its own bytecode offsets, exactly the space the spliced body's instructions lower in). No recorded feedback ->
+    # the plan is returned unchanged and the body lowers generic (fail-closed, today's behavior).
+    fb = callee_feedback(plan.callee_code)
+    if fb is None:
+        return plan
+    spec, const_rhs = _plan_specialization(plan.callee, fb)
+    if not spec:
+        return plan
+    return dc.replace(plan, spec=spec, const_rhs={off: v for off, v in const_rhs.items() if off in spec})
 
 
 def _resolve_method(recv_type: type, name: str, version_offset: int, managed_flag: int) -> tuple[object, int] | None:
@@ -224,6 +246,7 @@ def codegen(
         feedback: bool = False,
         registers: bool = False,
         specialize: FeedbackBuffer | None = None,
+        callee_feedback: ta.Callable[[types.CodeType], FeedbackBuffer | None] | None = None,
         deopt_at: frozenset[int] | None = None,
 ) -> Codegen:
     tgt = target if target is not None else get_native_target()
@@ -259,6 +282,9 @@ def codegen(
         func_of_addr = {id(f): f.__code__ for f in keepalive if isinstance(f, types.FunctionType)}
         inline_plans, inline_keep = analyze_inline(decoded, method_cache, func_of_addr)
         keepalive = (keepalive or []) + inline_keep
+        # specialize each spliced body from its callee's own recorded feedback (callee offset space), when available.
+        if inline_plans and callee_feedback is not None:
+            inline_plans = {off: _specialize_inline_plan(p, callee_feedback) for off, p in inline_plans.items()}
 
     # SymbolTable resolves the _rt shims from the helper table and plain CPython exports (PyObject_Format, the
     # _PyEval_BinaryOps table, ...) directly via ctypes.pythonapi - the generated code calls CPython guts by address.
@@ -272,4 +298,6 @@ def codegen(
         decoded=decoded, mir=mir, code=assemble(mir, tgt.arch), feedback=fb, specialized=spec,
         method_cache=method_cache, method_keepalive=keepalive,
         inlined=tuple(sorted(inline_plans)) if inline_plans else (),
+        inline_specialized={off: dict(p.spec) for off, p in inline_plans.items() if p.spec} or None
+        if inline_plans else None,
     )

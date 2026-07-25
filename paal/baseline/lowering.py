@@ -491,7 +491,15 @@ class _Lowering:
         boxed_o = check.not_none(self._b.call(
             self._fnptr(self._h[sym]), [(Ty.D if is_float else Ty.L, val)], ty=Ty.L))
         ok = self._new_cont()
-        self._b.jnz(boxed_o, ok, _ERROR_LABEL)
+        if self._inline_ctx is not None:
+            # inside an inlined body an OOM must release the scratch refs and re-run the call in ceval - the frame
+            # exit knows nothing of the scratch. The materialize discipline has every scratch operand slot valid
+            # (boxed, or NULL-seeded) before any rebox runs, so the deopt's xcloses are safe.
+            err = self._new_cont()
+            self._inline_deopts.append((err, len(self._vstack)))
+        else:
+            err = _ERROR_LABEL
+        self._b.jnz(boxed_o, ok, err)
         self._b.block(ok)
         return check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, boxed_o)], ty=Ty.L))
 
@@ -548,12 +556,18 @@ class _Lowering:
         self._b.block(generic)  # deopt: operands un-consumed; materialize the pre-op stack + bail to ceval
         self._vstack = pre
         self._materialize()
-        if self._cur_region:
-            self._flush_carried(len(pre))  # rebox carried locals -> localsplus so ceval resumes a fully-boxed frame
+        if self._inline_ctx is not None:
+            # inside an inlined body: the scratch operand slots [0..depth) are now valid, so the standard inline deopt
+            # (release scratch + arg dups, re-run the whole CALL in ceval) is the bail-out, not a plain deopt-at-instr
+            # (the callee has no frame of its own to resume).
+            self._b.jmp(self._error_dest(instr, len(pre)))
         else:
-            self._sync_sp(len(pre))  # ceval resumes from this depth (materialize's fast path does not sync the sp)
-        self._set_instr_ptr(instr)
-        self._b.ret(_DEOPT_SENTINEL)
+            if self._cur_region:
+                self._flush_carried(len(pre))  # rebox carried locals -> localsplus so ceval resumes fully boxed
+            else:
+                self._sync_sp(len(pre))  # ceval resumes from this depth (materialize's fast path does not sync the sp)
+            self._set_instr_ptr(instr)
+            self._b.ret(_DEOPT_SENTINEL)
 
         self._vstack = post
         self._b.block(after)
@@ -590,12 +604,15 @@ class _Lowering:
         self._b.block(generic)
         self._vstack = pre
         self._materialize()
-        if self._cur_region:
-            self._flush_carried(len(pre))
+        if self._inline_ctx is not None:
+            self._b.jmp(self._error_dest(instr, len(pre)))  # inlined body: the standard inline deopt (see the int arm)
         else:
-            self._sync_sp(len(pre))
-        self._set_instr_ptr(instr)
-        self._b.ret(_DEOPT_SENTINEL)
+            if self._cur_region:
+                self._flush_carried(len(pre))
+            else:
+                self._sync_sp(len(pre))
+            self._set_instr_ptr(instr)
+            self._b.ret(_DEOPT_SENTINEL)
 
         self._vstack = post
         self._b.block(after)
@@ -1125,20 +1142,26 @@ class _Lowering:
         return {'res': result}
 
     def _lower_inline_body(self, call_instr: DecodedInstr, plan: InlinePlan, scratch: Temp) -> Value:
-        # Splice the callee's single block, lowered EAGER in the scratch frame (self._lp -> scratch). Feedback /
-        # specialization / method-cache / inline state is cleared for the nested body (its offsets are the callee's).
-        # LOAD_ATTR uses the name-taking shim (the callee's names, not the frame's); RETURN_VALUE yields the result.
+        # Splice the callee's single block into the scratch frame (self._lp -> scratch), in REGISTER mode with the
+        # CALLEE's own specialization plan (plan.spec, keyed by its offsets, derived from its recorded feedback) - so
+        # the spliced arithmetic forwards unboxed across ops (`self.x * 3 - 1` is one guard+unbox, machine ops, one
+        # rebox at the return) instead of the generic op-table dispatch. Feedback / method-cache / inline state stays
+        # cleared for the nested body. The existing machinery composes: _sync_sp/_set_instr_ptr pin the caller frame
+        # at the CALL while inlining; a forwarding op's guard miss materializes the vstack to scratch then takes
+        # _error_dest's inline deopt (which releases exactly the [0..depth) slots materialize just made valid); and
+        # _rebox's OOM edge does the same. LOAD_ATTR (via the name-taking shim - the callee's names, not the frame's)
+        # and RETURN_VALUE read the scratch operand stack, so the vstack materializes around them.
         saved = (self._lp, self._nlp, self._feedback, self._specialize, self._const_rhs,
                  self._method_cache, self._decoded, self._registers, self._vstack, self._inline_plans)
         self._lp = scratch
         self._nlp = plan.callee_nlocalsplus
         self._feedback = None
-        self._specialize = {}
-        self._const_rhs = {}
+        self._specialize = plan.spec or {}
+        self._const_rhs = plan.const_rhs or {}
         self._method_cache = {}
         self._decoded = plan.callee
-        self._registers = False
-        self._vstack = []
+        self._registers = True
+        self._vstack = []  # the callee's operand stack is empty at entry
         self._inline_plans = {}  # the callee's offsets are its own; a collision must not re-trigger inlining
         self._inline_ctx = _InlineCtx(
             scratch=scratch, callee_nlp=plan.callee_nlocalsplus, argcount=plan.argcount,
@@ -1148,12 +1171,15 @@ class _Lowering:
         result: Value | None = None
         for ci in plan.callee.blocks[0].instrs:
             if ci.opinfo.name == 'RETURN_VALUE':
+                self._materialize()  # a register-resident/unboxed top -> its scratch slot (reboxed if unboxed)
                 result = self._b.load(self._slot_addr(self._nlp + ci.stack_depth - 1), ty=Ty.L)  # scratch operand top
                 break
             if ci.opinfo.name == 'LOAD_ATTR':
+                self._materialize()  # the getattr path reads/writes the scratch operand stack directly
                 self._inline_load_attr(ci, plan)
+                self._vstack = [None] * ci.stack_depth  # (owner -- attr): depth unchanged, all materialized
             else:
-                self._instr(ci)
+                self._step(ci)
         # emit the collected deopt blocks (they read the still-set ctx); the body's success path falls through to
         # its next real block, so a trailing jump from the caller (below) picks it up.
         cont = self._new_cont()

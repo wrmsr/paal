@@ -13,7 +13,9 @@ inline cache). Each fast path carries an inline deopt to the generic lowering to
 (paal._rt's sentinel, see docs/22) is the mechanism the fuller optimizer - trace formation, CFG explosion, guard/rebox
 elimination across ops - will use as it grows here. The baseline tier does none of this; it stays the worrystone.
 """
+import dataclasses as dc
 import types
+import typing as ta
 
 from ..baseline.codegen import build_compiled
 from ..baseline.codegen import codegen
@@ -39,11 +41,26 @@ class OptoCompiler:
         # register decoupling is part of the optimizing policy (the baseline never uses it); on by default here.
         self._registers = registers
 
-    def compile(self, code: types.CodeType, *, feedback: FeedbackBuffer) -> CompileResult:
+    def compile(
+            self,
+            code: types.CodeType,
+            *,
+            feedback: FeedbackBuffer,
+            callee_feedback: ta.Callable[[types.CodeType], FeedbackBuffer | None] | None = None,
+    ) -> CompileResult:
         # `feedback` is the buffer the baseline recorded while the function ran hot; the opto tier specializes on it.
+        # `callee_feedback` looks up another code object's recorded feedback - how an inlined callee's spliced body
+        # gets its own specialization plan (see codegen._specialize_inline_plan).
         try:
-            cg = codegen(code, target=self._target, registers=self._registers, specialize=feedback)
+            cg = codegen(
+                code, target=self._target, registers=self._registers, specialize=feedback,
+                callee_feedback=callee_feedback,
+            )
         except UnsupportedError as e:
             return CompileFailure(reason=e.reason, detail=e.detail, instructions=format_instructions(code))
 
-        return build_compiled(code, cg, kind='optimized')
+        # Carry the consumed feedback buffer forward into the optimized metadata. Load-bearing beyond observability:
+        # a *caller's* later opto compile finds an inline candidate's recorded feedback through the candidate's
+        # compiled metadata - which, once the candidate has itself tiered up, is THIS metadata. (It also keeps the
+        # buffer pinned for the optimized code's lifetime, and get_type_feedback() working after tier-up.)
+        return build_compiled(code, dc.replace(cg, feedback=feedback), kind='optimized')

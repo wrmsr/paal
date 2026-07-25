@@ -23,7 +23,6 @@ from .. import enqueue_compile_request
 from .. import get_code_state
 from ..baseline.tier import BaselineCompiler
 from ..compiler import CompileResult
-from ..feedback import FeedbackBuffer
 from ..opto.tier import OptoCompiler
 from ..runtime import JitRuntime
 from ..testing import native_backend as _native
@@ -45,7 +44,7 @@ class _BoomBaselineCompiler(BaselineCompiler):
 class _BoomOptoCompiler(OptoCompiler):
     """Raises on any tier-up recompile - an injected optimizer bug."""
 
-    def compile(self, code: types.CodeType, *, feedback: FeedbackBuffer) -> CompileResult:
+    def compile(self, code: types.CodeType, **kwargs: ta.Any) -> CompileResult:
         raise RuntimeError('injected opto compiler bug')
 
 

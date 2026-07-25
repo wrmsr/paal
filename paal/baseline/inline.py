@@ -57,6 +57,10 @@ class InlinePlan:
     callee_nlocalsplus: int         # callee locals span (== co_argcount here: no cells/frees, no extra locals)
     callee_framesize: int           # callee_nlocalsplus + co_stacksize: the scratch frame the callee runs in
     name_addrs: dict[int, int]      # {callee LOAD_ATTR offset -> id(co_names[oparg>>1])}, baked for the getattr shim
+    # a specialization plan for the spliced body, in the CALLEE's offset space, derived from the callee's own recorded
+    # feedback (the callee, being called hot, has its own baseline-compiled feedback). None -> the body lowers generic.
+    spec: dict[int, str] | None = None
+    const_rhs: dict[int, int] | None = None
 
 
 def _inlinable_callee(code: types.CodeType) -> DecodedCode | None:
