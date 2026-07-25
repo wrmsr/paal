@@ -1,4 +1,5 @@
 import threading
+import traceback
 import types
 import typing as ta
 import weakref
@@ -6,6 +7,7 @@ import weakref
 from . import _rt
 from .baseline.tier import BaselineCompiler
 from .compiler import CompileFailure
+from .compiler import format_instructions
 from .feedback import feedback_of
 from .opto.tier import OptoCompiler
 
@@ -22,13 +24,14 @@ class JitRuntime:
             self,
             *,
             compiler: BaselineCompiler | None = None,
+            opto: OptoCompiler | None = None,
     ) -> None:
         super().__init__()
 
         self._compiler = compiler if compiler is not None else BaselineCompiler()
         # the optimizing tier: a hot, feedback-compiled function tiers up by recompiling here (register decoupling +
         # feedback specialization), sharing the baseline's front-end + back-end.
-        self._opto = OptoCompiler()
+        self._opto = opto if opto is not None else OptoCompiler()
         # when on, a baseline feedback compile arms tier-up (recompile via the opto tier once hot).
         self._specialize = False
         self._lock = threading.RLock()
@@ -49,7 +52,10 @@ class JitRuntime:
                     self._stop_event.wait(0.01)
                     continue
 
-                self._compile_one(code)
+                try:
+                    self._compile_one(code)
+                except Exception:  # noqa: BLE001
+                    self._record_internal_failure(code)
         finally:
             _rt.set_thread_disabled(False)
 
@@ -89,6 +95,34 @@ class JitRuntime:
         # arm tier-up only when specializing and this compile actually recorded feedback (has instrumented sites).
         tier_up = _TIER_UP_THRESHOLD if (self._specialize and feedback_of(compiled.metadata) is not None) else 0
         _rt.attach_code(code, compiled.mem, 0, compiled.metadata, tier_up)
+
+    def _record_internal_failure(self, code: types.CodeType) -> None:
+        # An unexpected exception out of a compile (a compiler bug - distinct from an orderly CompileFailure) must
+        # never kill the JIT thread: that strands the whole queue and silently pins every function at its current
+        # tier, with the traceback lost to the thread's demise. Record it retrievably and keep serving.
+        failure = CompileFailure(
+            reason='internal_error',
+            detail=traceback.format_exc(),
+            instructions=format_instructions(code),
+        )
+
+        # READY here means working native code is attached - i.e. the crash was a tier-up recompile (only this thread
+        # attaches, so the state cannot change under us).
+        ready = _rt.get_code_state(code)['state'] == 'READY'
+
+        with self._lock:
+            self._failures[code] = failure
+            if not ready:
+                self._compiled_metadata.pop(code, None)
+
+        if not ready:
+            # A fresh compile crashed. Without this the code would sit QUEUED forever (the eval hook re-queues only
+            # from COUNTING); FAILED means the interpreter keeps running it, like any other compile failure.
+            _rt.mark_failed(code, failure.reason)
+        # else: a tier-up recompile crashed. The optimizer having a bug does not make the code uncompilable, and
+        # mark_failed would tear out the attached, correct baseline code - so keep it running at baseline (tier_up_at
+        # was zeroed when the tier-up was queued, so it will not re-queue), with the diagnostic retrievable via
+        # get_compile_failure().
 
     def get_compile_failure(self, code: types.CodeType) -> CompileFailure | None:
         with self._lock:
