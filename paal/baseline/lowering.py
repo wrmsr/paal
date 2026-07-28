@@ -236,6 +236,9 @@ class _Lowering:
         # sites share one pad; emitted after all blocks (a pad can't be woven into the block it fires from).
         self._pads: dict[tuple[int, int, bool, int, int], str] = {}
         self._pad_specs: list[tuple[str, HandlerInfo, int, int]] = []
+        # carried-region error pads: a generic may-error edge inside a carried region (the backedge's periodic check)
+        # flushes the carried locals before the frame exit, so an interrupt's traceback observes current values.
+        self._region_error_pads: dict[int, str] = {}
 
     # helpers
 
@@ -308,6 +311,11 @@ class _Lowering:
 
         for label, handler, fault_depth, offset in self._pad_specs:
             self._emit_pad(label, handler, fault_depth, offset)
+
+        for fault_depth, label in self._region_error_pads.items():
+            self._b.block(label)
+            self._flush_carried(fault_depth)
+            self._b.jmp(_ERROR_LABEL)
 
         self._b.block(_ERROR_LABEL)
         self._b.ret(0)
@@ -848,8 +856,14 @@ class _Lowering:
         self._b.jmp(after)
 
         self._b.block(generic)
-        self._lower_generic(instr)  # the deopt: generic LOAD_ATTR (getattr + bound method + NULL self), syncs itself
-        self._b.jmp(after)
+        if self._cur_region:
+            # in a carried region the generic getattr must not run - it is arbitrary Python (a descriptor) that could
+            # observe the frame's stale carried slots. Rebox the carried locals and re-run this LOAD_ATTR in ceval.
+            self._flush_carried(instr.stack_depth)
+            self._emit_deopt_to_ceval(instr)
+        else:
+            self._lower_generic(instr)  # the deopt: generic LOAD_ATTR (getattr + bound method + NULL self)
+            self._b.jmp(after)
 
         self._b.block(after)
         return {}
@@ -1117,8 +1131,14 @@ class _Lowering:
         self._b.jnz(self._b.cmp('ceql', callable_o, plan.func_addr, ty=Ty.W), hit, miss)
 
         self._b.block(miss)
-        self._lower_call(instr)  # the callable is not the inlined function -> the ordinary vectorcall
-        self._b.jmp(after)
+        if self._cur_region:
+            # in a carried region a real call (arbitrary Python, able to observe - or via PEP-667 f_locals, mutate -
+            # the frame) must not run while carried state is live: rebox the carried locals and re-run in ceval.
+            self._flush_carried(instr.stack_depth)
+            self._emit_deopt_to_ceval(instr)
+        else:
+            self._lower_call(instr)  # the callable is not the inlined function -> the ordinary vectorcall
+            self._b.jmp(after)
 
         self._b.block(hit)
         scratch = self._inline_scratch[instr.offset]
@@ -1168,6 +1188,8 @@ class _Lowering:
             call_instr=call_instr, call_nlp=saved[1],  # saved[1] is the caller's nlocalsplus
         )
         self._inline_deopts = []
+        saved_region = self._cur_region
+        self._cur_region = False  # the callee's local indices must not collide with the caller's carried set
         result: Value | None = None
         for ci in plan.callee.blocks[0].instrs:
             if ci.opinfo.name == 'RETURN_VALUE':
@@ -1175,23 +1197,60 @@ class _Lowering:
                 result = self._b.load(self._slot_addr(self._nlp + ci.stack_depth - 1), ty=Ty.L)  # scratch operand top
                 break
             if ci.opinfo.name == 'LOAD_ATTR':
-                self._materialize()  # the getattr path reads/writes the scratch operand stack directly
-                self._inline_load_attr(ci, plan)
-                self._vstack = [None] * ci.stack_depth  # (owner -- attr): depth unchanged, all materialized
+                if plan.slot_attrs and ci.offset in plan.slot_attrs:
+                    self._inline_slot_attr(ci, plan.slot_attrs[ci.offset])  # vstack-native baked-offset read
+                else:
+                    self._materialize()  # the getattr path reads/writes the scratch operand stack directly
+                    self._inline_load_attr(ci, plan)
+                    self._vstack = [None] * ci.stack_depth  # (owner -- attr): depth unchanged, all materialized
             else:
                 self._step(ci)
-        # emit the collected deopt blocks (they read the still-set ctx); the body's success path falls through to
-        # its next real block, so a trailing jump from the caller (below) picks it up.
+        # Close the body's success block, then emit the collected deopt blocks with the CALLER's state restored
+        # (_cur_region back, lp/nlp the caller's, _inline_ctx cleared - see _emit_inline_deopt for why each matters).
         cont = self._new_cont()
         self._b.jmp(cont)  # close the body's success block before the deopt blocks
-        for label, fault_depth in self._inline_deopts:
-            self._emit_inline_deopt(label, fault_depth)
-        self._b.block(cont)  # continue on the success path
+        ctx = check.not_none(self._inline_ctx)
+        deopts = self._inline_deopts
         self._inline_deopts = []
         self._inline_ctx = None
+        self._cur_region = saved_region
         (self._lp, self._nlp, self._feedback, self._specialize, self._const_rhs,
          self._method_cache, self._decoded, self._registers, self._vstack, self._inline_plans) = saved
+        for label, fault_depth in deopts:
+            self._emit_inline_deopt(label, fault_depth, ctx)
+        self._b.block(cont)  # continue on the success path
         return check.not_none(result)
+
+    def _inline_slot_attr(self, instr: DecodedInstr, byte_off: int) -> None:
+        # A body `self.x` where x is a plain __slots__ member on the guarded receiver type (docs/33): one load at the
+        # baked instance offset, vstack-native - no getattr, no materialize on the hit path. NULL means the slot is
+        # unset -> the standard inline deopt (ceval re-runs the call; the real getattr raises the real AttributeError
+        # with the right message). The value is taken OWNED (paal_sr_new): a body may still contain a generic getattr
+        # able to rebind the slot mid-body, and a borrow would dangle. The baked offset is protected by the method
+        # cache's type-identity + tp_version_tag guards, the only path into the inline body.
+        pos = len(self._vstack) - 1  # the owner (== instr.stack_depth - 1)
+        entry = self._vstack[pos]
+        if isinstance(entry, _Unboxed):  # cannot happen (an owner is an object, never a raw number); fail closed
+            raise UnsupportedError('inline_slot', f'unboxed owner for slot attr at offset {instr.offset}')
+        owner_ref = entry if entry is not None else self._b.load(self._slot_addr(self._nlp + pos), ty=Ty.L)
+        val_o = self._b.load(self._b.add(self._borrow_obj(owner_ref), byte_off), ty=Ty.L)
+
+        pre = list(self._vstack)
+        miss = self._new_cont()
+        ok = self._new_cont()
+        self._b.jnz(val_o, ok, miss)
+
+        self._b.block(miss)  # unset slot: materialize the (copied) vstack to scratch, then the inline deopt
+        live = self._vstack
+        self._vstack = pre
+        self._materialize()
+        self._b.jmp(self._error_dest(instr, len(pre)))
+        self._vstack = live
+
+        self._b.block(ok)
+        attr = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_new']), [(Ty.L, val_o)], ty=Ty.L))
+        self._b.call(self._fnptr(self._h['paal_sr_close']), [(Ty.L, owner_ref)], ty=None)  # DECREF_INPUTS: the owner
+        self._vstack[pos] = attr
 
     def _inline_load_attr(self, instr: DecodedInstr, plan: InlinePlan) -> None:
         # The attribute form of LOAD_ATTR (owner -- attr) inside an inlined body, via the name-taking getattr shim with
@@ -1246,23 +1305,31 @@ class _Lowering:
 
     # exception routing: the error edge of a may_error site at operand depth `fault_depth`
 
-    def _emit_inline_deopt(self, label: str, fault_depth: int) -> None:
+    def _emit_inline_deopt(self, label: str, fault_depth: int, ctx: _InlineCtx) -> None:
         # A deopt block for a may-error op inside an inlined callee body: release the live scratch refs (the callee
         # operand stack up to this op's depth, and the owned arg dups) - the scratch is not a real frame, so nothing
         # will - then deopt-to-ceval at the CALL. The caller's call window is intact, so ceval re-runs the whole call in
         # a real callee frame: correct result AND correct traceback. (Sound because the callee is side-effect-free until
-        # any deopt.) Emitted after the body (like an exception pad), so it can't disturb the block that jumps to it.
-        ctx = check.not_none(self._inline_ctx)
+        # any deopt.) Emitted after the body with the CALLER's state restored: scratch is addressed via ctx.scratch
+        # (lp-independent), and when the CALL sits in a carried region the carried locals are reboxed to localsplus
+        # first - ceval must see them boxed. With _inline_ctx cleared by then, the flush's rebox OOM edge routes to
+        # the frame exit instead of queueing another inline deopt (no regress).
         self._b.block(label)
         for d in range(fault_depth):
-            self._close_slot(ctx.callee_nlp + d, 'paal_sr_xclose')  # the op's live operand-stack inputs (scratch)
+            self._close_scratch(ctx.scratch, ctx.callee_nlp + d)  # the op's live operand-stack inputs (scratch)
         for i in range(ctx.argcount):
-            self._close_slot(i, 'paal_sr_xclose')                   # the owned arg dups (scratch locals)
+            self._close_scratch(ctx.scratch, i)                   # the owned arg dups (scratch locals)
+        if self._cur_region:
+            self._flush_carried(ctx.call_instr.stack_depth)
         self._b.call(self._h['paal_set_stacktop'],
                      [(Ty.L, self._frame), (Ty.L, ctx.call_nlp + ctx.call_instr.stack_depth)], ty=None)
         self._b.call(self._h['paal_set_instr_ptr'],
                      [(Ty.L, self._frame), (Ty.W, Const(ctx.call_instr.offset))], ty=None)
         self._b.ret(_DEOPT_SENTINEL)
+
+    def _close_scratch(self, scratch: Value, index: int) -> None:
+        ref = self._b.load(self._b.add(scratch, index * 8), ty=Ty.L)
+        self._b.call(self._fnptr(self._h['paal_sr_xclose']), [(Ty.L, ref)], ty=None)
 
     def _error_dest(self, instr: DecodedInstr, fault_depth: int) -> str:
         # No protecting handler -> the frame exit (return NULL; the runtime records the traceback and unwinds). Else a
@@ -1273,6 +1340,15 @@ class _Lowering:
             deopt = self._new_cont()
             self._inline_deopts.append((deopt, fault_depth))  # emitted after the body (can't disturb the current block)
             return deopt
+        if self._cur_region and self._carried_scratch:
+            # a generic may-error edge inside a carried region (the analysis admits exactly one: the backedge's
+            # periodic check; no handler covers region code). Flush the carried locals, then the frame exit - so an
+            # interrupt's traceback sees current values, not the stale pre-loop boxes (a doc-28-class gap, docs/33).
+            label = self._region_error_pads.get(fault_depth)
+            if label is None:
+                label = f'rpad{len(self._region_error_pads)}'
+                self._region_error_pads[fault_depth] = label
+            return label
         h = instr.handler
         if h is None:
             return _ERROR_LABEL

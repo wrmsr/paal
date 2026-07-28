@@ -265,3 +265,139 @@ def test_nested_loop_matches_interpreter() -> None:
             assert work(*args) == ref(*args), args
     finally:
         shutdown()
+
+
+# --- carry over inlined-call regions (docs/33): a region containing a method-cache'd LOAD_ATTR + a PURE inlined CALL
+#     (slot attrs + specialized body) carries its loop locals across the call. Every path that would run ordinary
+#     Python - the cache/callable guard misses, any body deopt - flushes the carried locals and hands the frame to
+#     ceval. These drive the real runtime and pin the fast path AND each flush edge, including post-loop local state.
+
+_CALL_SRC = (
+    'class P:\n'
+    '    __slots__ = ("x",)\n'
+    '    def __init__(self, x): self.x = x\n'
+    '    def step(self): return self.x * 3 - 1\n'
+    'def work(o, n):\n'
+    '    s = 0\n'
+    '    i = 0\n'
+    '    while i < n:\n'
+    '        s = s + o.step()\n'
+    '        i = i + 1\n'
+    '    return (s, i)\n'
+)
+
+
+def _drive_to_carried(fn, *args, deadline_s: float = 20.0) -> dict:  # noqa: ANN001, ANN002
+    # like _drive_to_optimized, but wait for the settled state with the loop actually carried (the bounded re-tier
+    # may need to recompile once the callee's feedback lands).
+    deadline = time.monotonic() + deadline_s
+    while time.monotonic() < deadline:
+        for _ in range(30):
+            fn(*args)
+        st = get_code_state(fn)['state']
+        assert st != 'FAILED', 'compile failed'
+        md = get_compiled_metadata(fn)
+        if st == 'READY' and md is not None and md.get('loop_carried'):
+            return dict(md)
+        time.sleep(0.01)
+    return dict(get_compiled_metadata(fn) or {})
+
+
+def test_carried_call_loop_matches_interpreter() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+    ns: dict = {}
+    exec(_CALL_SRC, ns)  # noqa: S102
+    p_cls, work = ns['P'], ns['work']
+    ref_ns: dict = {}
+    exec(_CALL_SRC, ref_ns)  # noqa: S102
+    ref = ref_ns['work']
+
+    install(threshold=1, specialize=True)
+    try:
+        md = _drive_to_carried(work, p_cls(3), 20)
+        assert md.get('loop_carried'), 'the call region should carry its loop locals'
+        assert md.get('inline_slotted') and md.get('inline_specialized')  # the pure-body prerequisites
+        for x, n in [(3, 50), (-7, 20), (0, 5), (1000, 3), (0, 0)]:  # incl. never-entered
+            assert work(p_cls(x), n) == ref(ref_ns['P'](x), n), (x, n)
+    finally:
+        shutdown()
+
+
+def test_carried_call_loop_flush_edges_match_interpreter() -> None:
+    # every edge that leaves the carried fast path must leave the frame boxed and the results identical:
+    # - a mid-loop compact overflow of the carried accumulator (the caller add's bound deopt),
+    # - a non-int attr making the BODY deopt mid-call (big-int / float / str-TypeError),
+    # - a different receiver TYPE (the method-cache guard miss -> flush + whole-frame deopt),
+    # - a reassigned method (version bump) mid-training.
+    if not _native():
+        pytest.skip('no native backend for this arch')
+    ns: dict = {}
+    exec(_CALL_SRC, ns)  # noqa: S102
+    p_cls, work = ns['P'], ns['work']
+    ref_ns: dict = {}
+    exec(_CALL_SRC, ref_ns)  # noqa: S102
+    ref, ref_p = ref_ns['work'], ref_ns['P']
+
+    class _Other:  # a different receiver type: the cache guard misses on iteration 1
+        __slots__ = ('x',)
+
+        def __init__(self, x) -> None:  # noqa: ANN001
+            self.x = x
+
+        def step(self):  # noqa: ANN202
+            return self.x + 1000
+
+    install(threshold=1, specialize=True)
+    try:
+        assert _drive_to_carried(work, p_cls(3), 20).get('loop_carried')
+        # mid-loop overflow of s: x*3-1 sized so s crosses the compact bound partway through the loop
+        big = (1 << 30) // 8
+        assert work(p_cls(big), 20) == ref(ref_p(big), 20)
+        # body deopts: non-compact int, float, and an error shape (str -> TypeError from the sub)
+        assert work(p_cls(10**30), 5) == ref(ref_p(10**30), 5)
+        assert work(p_cls(2.5), 5) == ref(ref_p(2.5), 5)
+        with pytest.raises(TypeError):
+            work(p_cls('ab'), 5)
+        # a different receiver type: in-region cache miss -> flush + deopt; ceval runs the loop correctly
+        o = _Other(4)
+        assert work(o, 10) == (10 * 1004, 10)
+        # and the fast path is healthy after every off-path shape
+        assert work(p_cls(5), 8) == ref(ref_p(5), 8)
+    finally:
+        shutdown()
+
+
+def test_call_region_not_carried_without_pure_body() -> None:
+    # an impure body (a property attr - arbitrary Python on the hit path) must refuse the carry, while inlining
+    # itself still works: correctness over speed, fail-closed.
+    if not _native():
+        pytest.skip('no native backend for this arch')
+    src = (
+        'class Q:\n'
+        '    __slots__ = ("_x",)\n'
+        '    def __init__(self, x): self._x = x\n'
+        '    @property\n'
+        '    def x(self): return self._x + 100\n'
+        '    def step(self): return self.x * 3 - 1\n'
+        'def work(o, n):\n'
+        '    s = 0\n'
+        '    i = 0\n'
+        '    while i < n:\n'
+        '        s = s + o.step()\n'
+        '        i = i + 1\n'
+        '    return (s, i)\n'
+    )
+    ns: dict = {}
+    exec(src, ns)  # noqa: S102
+    q_cls, work = ns['Q'], ns['work']
+
+    install(threshold=1, specialize=True)
+    try:
+        md = _drive_to_optimized(work, q_cls(3), 20)
+        assert md.get('kind') == 'optimized'
+        assert not md.get('loop_carried'), 'an impure call body must not be carried'
+        for x, n in [(3, 10), (-7, 5)]:
+            assert work(q_cls(x), n) == (n * ((x + 100) * 3 - 1), n), (x, n)
+    finally:
+        shutdown()

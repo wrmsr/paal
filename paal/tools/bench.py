@@ -123,7 +123,10 @@ def _wait(fn: ta.Callable, *, kind: str | None, arg: ta.Any, deadline_s: float =
             raise RuntimeError(f'{fn} failed to compile')
         md = get_compiled_metadata(fn)
         if state == 'READY' and (kind is None or (md is not None and md.get('kind') == kind)):
-            return
+            # steady state only: an optimized compile whose inline callee had not recorded yet re-tiers once more
+            # (inline_pending, docs/33) - keep warming until that settles, or the measurement races the recompile.
+            if md is None or not md.get('inline_pending'):
+                return
         time.sleep(0.01)
     raise RuntimeError(f'{fn} never reached state=READY kind={kind}')
 

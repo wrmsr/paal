@@ -286,6 +286,158 @@ def test_inline_body_mixed_int_float_specializes() -> None:
         shutdown()
 
 
+def test_inline_body_attrs_are_slot_lowered() -> None:
+    # docs/33: a body `self.x` where x is a plain __slots__ member on the guarded receiver type lowers as one load at
+    # a baked instance offset - no getattr. An unset slot deopts to ceval, which raises the real AttributeError.
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    def loop(o, n):  # noqa: ANN001, ANN202
+        s = 0
+        i = 0
+        while i < n:
+            s = s + o.step()
+            i = i + 1
+        return s
+
+    install(threshold=1, specialize=True)
+    try:
+        _warm_callee(_P(3), 'step')
+        md = _drive_to_inlined(loop, _P(3), 20, key='inline_slotted')
+        assert md.get('inline_slotted'), 'the body attr should be slot-lowered'
+        for x, n in [(3, 20), (-7, 50), (0, 5), (10**30, 3)]:
+            assert loop(_P(x), n) == n * (x * 3 - 1), (x, n)
+        q = _P.__new__(_P)  # x never assigned: the slot is NULL -> deopt -> the interpreter's AttributeError
+        with pytest.raises(AttributeError, match="object has no attribute 'x'"):
+            loop(q, 3)
+        assert loop(_P(5), 4) == 4 * 14  # healthy after
+    finally:
+        shutdown()
+
+
+def test_inline_property_attr_is_not_slot_lowered() -> None:
+    # a @property on a __slots__ class is not a member descriptor: the attr keeps the getattr shim (the property
+    # runs), the body is just not pure - inlining and correctness are unaffected.
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    class _Q:
+        __slots__ = ('_x',)
+
+        def __init__(self, x) -> None:  # noqa: ANN001
+            self._x = x
+
+        @property
+        def x(self):  # noqa: ANN202
+            return self._x + 100
+
+        def step(self):  # noqa: ANN202
+            return self.x * 3 - 1
+
+    def loop(o, n):  # noqa: ANN001, ANN202
+        s = 0
+        i = 0
+        while i < n:
+            s = s + o.step()
+            i = i + 1
+        return s
+
+    install(threshold=1, specialize=True)
+    try:
+        _warm_callee(_Q(3), 'step')
+        md = _drive_to_inlined(loop, _Q(3), 20)
+        assert md.get('inlined'), 'the property body should still inline'
+        # the body's LOAD_ATTR is on `x`, which resolves to the property, not a member descriptor -> nothing slotted.
+        assert not md.get('inline_slotted')
+        for x, n in [(3, 10), (-7, 5)]:
+            assert loop(_Q(x), n) == n * ((x + 100) * 3 - 1), (x, n)
+    finally:
+        shutdown()
+
+
+def test_inline_slot_reassigned_to_property_misses_via_version_guard() -> None:
+    # assigning a property over the slot name bumps tp_version_tag: the method cache misses, the whole call goes
+    # generic, and the property's values are observed - the baked offset can never be read for the changed type.
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    class _R:
+        __slots__ = ('x',)
+
+        def __init__(self, x) -> None:  # noqa: ANN001
+            self.x = x
+
+        def step(self):  # noqa: ANN202
+            return self.x * 3 - 1
+
+    def loop(o, n):  # noqa: ANN001, ANN202
+        s = 0
+        i = 0
+        while i < n:
+            s = s + o.step()
+            i = i + 1
+        return s
+
+    install(threshold=1, specialize=True)
+    try:
+        _warm_callee(_R(3), 'step')
+        assert _drive_to_inlined(loop, _R(3), 20, key='inline_slotted').get('inline_slotted')
+        assert loop(_R(4), 10) == 10 * 11
+        r = _R(0)  # construct BEFORE the reassignment (the property has no setter for __init__'s store)
+        slot_descr = _R.__dict__['x']
+        _R.x = property(lambda self: 999)  # type: ignore[misc]  # type-dict mutation -> version bump -> cache miss
+        try:
+            assert loop(r, 5) == 5 * (999 * 3 - 1)  # the property value, via the generic path
+        finally:
+            _R.x = slot_descr  # type: ignore[misc]  # restore so other asserts/teardown see the slot again
+    finally:
+        shutdown()
+
+
+def test_pending_inline_converges_without_callee_prewarm() -> None:
+    # The natural flow: caller and callee heat together, no pre-warm. Whether or not the caller's first tier-up
+    # catches the callee's recorded feedback (a race), the runtime must converge to the fully-specialized body -
+    # via the bounded re-tier (docs/33) when the first opto compile went out with the body pending.
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    class _S:
+        __slots__ = ('x',)
+
+        def __init__(self, x) -> None:  # noqa: ANN001
+            self.x = x
+
+        def step(self):  # noqa: ANN202
+            return self.x * 3 - 1
+
+    def loop(o, n):  # noqa: ANN001, ANN202
+        s = 0
+        i = 0
+        while i < n:
+            s = s + o.step()
+            i = i + 1
+        return s
+
+    install(threshold=1, specialize=True)
+    try:
+        p = _S(3)
+        deadline = time.monotonic() + 30.0
+        md: dict = {}
+        while time.monotonic() < deadline:
+            for _ in range(30):
+                loop(p, 20)
+            md = dict(get_compiled_metadata(loop) or {})
+            if md.get('inline_specialized') and not md.get('inline_pending'):
+                break
+            time.sleep(0.01)
+        assert md.get('inline_specialized'), 'never converged to a specialized body'
+        assert not md.get('inline_pending')
+        for x, n in [(3, 20), (-7, 5), (10**30, 3)]:
+            assert loop(_S(x), n) == n * (x * 3 - 1), (x, n)
+    finally:
+        shutdown()
+
+
 def test_inline_correct_under_forced_gc() -> None:
     if not _native():
         pytest.skip('no native backend for this arch')

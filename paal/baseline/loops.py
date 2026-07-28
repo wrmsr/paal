@@ -20,8 +20,13 @@ exception handler covering any region instruction; every region op whitelisted; 
 a forwarding int add/sub (so the stored value is a known compact raw int) and touched only by whitelisted ops.
 """
 import dataclasses as dc
+import typing as ta
 
 from .frontend import DecodedCode
+
+
+if ta.TYPE_CHECKING:
+    from .inline import InlinePlan
 
 
 ##
@@ -99,6 +104,8 @@ def analyze_loop_carry(
         specialize: dict[int, str] | None,
         *,
         arg_count: int = 0,
+        method_cache: dict[int, tuple[int, int, int]] | None = None,
+        inline_plans: dict[int, InlinePlan] | None = None,
 ) -> LoopCarryPlan | None:
     """Recognize a carried-loop nest (one or more nested `while` loops), or return None. Fail-closed throughout."""
 
@@ -140,9 +147,23 @@ def analyze_loop_carry(
     #    (flushing carried) on a type/value miss, never raising in-JIT.
     for lbl in region:
         for instr in by_label[lbl].instrs:
-            if instr.opinfo.name not in _REGION_OPS:
+            name = instr.opinfo.name
+            if name == 'LOAD_ATTR':
+                # only the method-cache'd method form: its miss arm becomes flush-carried + deopt-to-ceval, so no
+                # generic getattr (arbitrary Python) can run while carried state is live (docs/33).
+                if not (instr.oparg & 1) or instr.offset not in (method_cache or {}):
+                    return None
+                continue
+            if name == 'CALL':
+                # only a *pure* inlined call: the hit path runs no ordinary Python (slot attrs + specialized
+                # arithmetic), and every miss/deopt edge flushes carried before handing the frame to ceval.
+                plan = (inline_plans or {}).get(instr.offset)
+                if plan is None or not plan.pure:
+                    return None
+                continue
+            if name not in _REGION_OPS:
                 return None
-            if instr.opinfo.name in ('BINARY_OP', 'COMPARE_OP') and instr.offset not in specialize:
+            if name in ('BINARY_OP', 'COMPARE_OP') and instr.offset not in specialize:
                 return None
     header_block = by_label[header]
     # the header must end in a two-way branch (POP_JUMP_IF_*): the lowering routes its loop-exit edge through a carried

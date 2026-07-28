@@ -27,6 +27,7 @@ from .frontend import UnsupportedError
 from .frontend import decode
 from .inline import InlinePlan
 from .inline import analyze_inline
+from .inline import plan_is_pure
 from .loops import LoopCarryPlan
 from .loops import analyze_loop_carry
 from .lowering import lower
@@ -53,6 +54,9 @@ class Codegen:
     method_keepalive: list[object] | None = None  # types/funcs whose baked addresses must stay valid (pin via metadata)
     inlined: tuple[int, ...] = ()  # CALL offsets whose callee body was speculatively inlined (observability)
     inline_specialized: dict[int, dict[int, str]] | None = None  # {CALL offset -> the spliced body's spec plan}
+    inline_slotted: dict[int, dict[int, int]] | None = None  # {CALL offset -> {attr offset -> instance byte offset}}
+    inline_pending: bool = False  # an inline site's callee had no recorded feedback yet: a recompile could improve
+    loop_carried: tuple[int, ...] = ()  # localsplus indices carried unboxed across a loop back-edge (observability)
 
 
 def build_compiled(code: types.CodeType, cg: Codegen, *, kind: str) -> CompiledCode:
@@ -84,6 +88,15 @@ def build_compiled(code: types.CodeType, cg: Codegen, *, kind: str) -> CompiledC
     if cg.inline_specialized:
         # {CALL offset -> {callee offset -> fast-path descriptor}}: the inlined bodies' specialization, observability
         metadata['inline_specialized'] = {off: dict(m) for off, m in cg.inline_specialized.items()}
+    if cg.inline_slotted:
+        # {CALL offset -> {callee attr offset -> baked instance byte offset}}: slot-lowered body attrs, observability
+        metadata['inline_slotted'] = {off: dict(m) for off, m in cg.inline_slotted.items()}
+    if cg.inline_pending:
+        # an inline site's callee had not recorded feedback yet - the runtime re-arms tier-up once so the caller can
+        # recompile (specializing the body, possibly unlocking loop carry) after the callee has run hot (docs/33).
+        metadata['inline_pending'] = True
+    if cg.loop_carried:
+        metadata['loop_carried'] = cg.loop_carried  # carried localsplus indices, for observability/tests
     return CompiledCode(mem, metadata)
 
 
@@ -159,11 +172,24 @@ def _specialize_inline_plan(
     # the plan is returned unchanged and the body lowers generic (fail-closed, today's behavior).
     fb = callee_feedback(plan.callee_code)
     if fb is None:
-        return plan
+        # the callee is not compiled yet - the body stays generic NOW but could specialize on a recompile once the
+        # callee runs hot; `pending` drives the runtime's bounded re-tier.
+        return dc.replace(plan, pending=True)
+    # `pending` also covers a buffer that EXISTS (allocated at the callee's baseline compile) whose sites are still
+    # unobserved - the callee's instrumented code just hasn't run yet, the same could-improve-later situation. A site
+    # that HAS been observed and came out polymorphic is permanent: not pending.
+    readout = fb.readout()
+    pending = any(
+        (site := readout.get(instr.offset)) is not None and any(o.state == 'unobserved' for o in site.operands)
+        for instr in plan.callee.blocks[0].instrs
+        if instr.opinfo.name in ('BINARY_OP', 'COMPARE_OP')
+    )
     spec, const_rhs = _plan_specialization(plan.callee, fb)
     if not spec:
-        return plan
-    return dc.replace(plan, spec=spec, const_rhs={off: v for off, v in const_rhs.items() if off in spec})
+        return dc.replace(plan, pending=pending) if pending else plan
+    return dc.replace(
+        plan, spec=spec, const_rhs={off: v for off, v in const_rhs.items() if off in spec}, pending=pending,
+    )
 
 
 def _resolve_method(recv_type: type, name: str, version_offset: int, managed_flag: int) -> tuple[object, int] | None:
@@ -273,18 +299,25 @@ def codegen(
     if specialize is not None:
         spec, const_rhs = _plan_specialization(decoded, specialize)
         method_cache, keepalive = _plan_method_cache(decoded, specialize, code.co_names)
-        # register mode + a specialization plan is the opto tier: try to keep a hot loop's always-int locals unboxed
-        # across the back-edge (fail-closed - None for any loop shape the analysis does not positively recognize).
-        if registers:
-            loop_carry = analyze_loop_carry(decoded, spec, arg_count=code.co_argcount)
         # speculative method inlining: splice a hot inlinable leaf method's body into the caller at a method-cache'd
         # CALL. func_of_addr maps each cached callable's address to its code object (the funcs are in `keepalive`).
         func_of_addr = {id(f): f.__code__ for f in keepalive if isinstance(f, types.FunctionType)}
-        inline_plans, inline_keep = analyze_inline(decoded, method_cache, func_of_addr)
+        type_of_addr = {id(t): t for t in keepalive if isinstance(t, type)}
+        inline_plans, inline_keep = analyze_inline(decoded, method_cache, func_of_addr, type_of_addr)
         keepalive = (keepalive or []) + inline_keep
-        # specialize each spliced body from its callee's own recorded feedback (callee offset space), when available.
+        # specialize each spliced body from its callee's own recorded feedback (callee offset space), when available;
+        # then stamp each plan's purity (no ordinary Python on the hit path - the carry-over-call condition, docs/33).
         if inline_plans and callee_feedback is not None:
             inline_plans = {off: _specialize_inline_plan(p, callee_feedback) for off, p in inline_plans.items()}
+        if inline_plans:
+            inline_plans = {off: dc.replace(p, pure=plan_is_pure(p)) for off, p in inline_plans.items()}
+        # register mode + a specialization plan is the opto tier: try to keep a hot loop's always-int locals unboxed
+        # across the back-edge (fail-closed - None for any loop shape the analysis does not positively recognize).
+        # Runs AFTER inline planning: a region may contain a method-cache'd LOAD_ATTR + a *pure* inlined CALL.
+        if registers:
+            loop_carry = analyze_loop_carry(
+                decoded, spec, arg_count=code.co_argcount, method_cache=method_cache, inline_plans=inline_plans,
+            )
 
     # SymbolTable resolves the _rt shims from the helper table and plain CPython exports (PyObject_Format, the
     # _PyEval_BinaryOps table, ...) directly via ctypes.pythonapi - the generated code calls CPython guts by address.
@@ -300,4 +333,8 @@ def codegen(
         inlined=tuple(sorted(inline_plans)) if inline_plans else (),
         inline_specialized={off: dict(p.spec) for off, p in inline_plans.items() if p.spec} or None
         if inline_plans else None,
+        inline_slotted={off: dict(p.slot_attrs) for off, p in inline_plans.items() if p.slot_attrs} or None
+        if inline_plans else None,
+        inline_pending=any(p.pending for p in inline_plans.values()) if inline_plans else False,
+        loop_carried=tuple(sorted(loop_carry.carried)) if loop_carry is not None else (),
     )

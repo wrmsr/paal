@@ -15,6 +15,11 @@ from .opto.tier import OptoCompiler
 
 # native-call count after the initial (feedback) compile at which a hot function re-queues for a specialized recompile.
 _TIER_UP_THRESHOLD = 8
+# the bounded re-tier's longer fuse (docs/33): a first opto compile whose inline callee had not recorded feedback yet
+# re-arms once at this count, so the caller recompiles (specializing the spliced body, possibly unlocking loop carry)
+# after the callee has run hot. One retry only - the re-tier compile never re-arms - so a forever-cold callee costs
+# exactly one extra recompile.
+_RETIER_THRESHOLD = 64
 
 
 ##
@@ -80,8 +85,13 @@ class JitRuntime:
             if isinstance(compiled, CompileFailure):
                 return  # keep the working baseline code; a tier-up failure is not fatal
             with self._lock:
+                prev_kind = (self._compiled_metadata.get(code) or {}).get('kind')
                 self._compiled_metadata[code] = compiled.metadata
-            _rt.attach_code(code, compiled.mem, 0, compiled.metadata)  # re-attach; tier_up=0 (no further tier-up)
+            # Bounded re-tier (docs/33): a FIRST opto compile (replacing the baseline) whose inline callee had not
+            # recorded feedback yet re-arms once with a longer fuse, so the caller recompiles after the callee has
+            # run hot. A re-tier compile (prev_kind already 'optimized') never re-arms - at most two opto compiles.
+            retier = _RETIER_THRESHOLD if (compiled.metadata.get('inline_pending') and prev_kind == 'baseline') else 0
+            _rt.attach_code(code, compiled.mem, 0, compiled.metadata, retier)
             return
 
         compiled = self._compiler.compile(code)

@@ -500,6 +500,29 @@ paal_rt_get_type_layout(PyObject *module, PyObject *Py_UNUSED(args))
 }
 
 
+// The byte offset of a __slots__ member's storage in its instances (docs/33). The compile-time inline planner resolves
+// an inlined body's `self.x` on the (guarded) receiver type; when it is a plain object slot, the generated code reads
+// it as one load at this offset instead of a full getattr. PyMemberDescr's d_member is not reachable from Python, so
+// this is genuinely the C layer's job. Fail-closed: anything but a writable Py_T_OBJECT_EX member descriptor raises.
+static PyObject *
+paal_rt_get_member_offset(PyObject *module, PyObject *arg)
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    if (!PyObject_TypeCheck(arg, &PyMemberDescr_Type)) {
+        PyErr_SetString(PyExc_TypeError, "expected a member descriptor");
+        return nullptr;
+    }
+    PyMemberDef *member = reinterpret_cast<PyMemberDescrObject *>(arg)->d_member;
+    if (member == nullptr || member->type != Py_T_OBJECT_EX || (member->flags & Py_READONLY)) {
+        PyErr_SetString(PyExc_ValueError, "not a plain writable object-slot member");
+        return nullptr;
+    }
+    return PyLong_FromSsize_t(member->offset);
+}
+
+
 static PyObject *
 paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
 {
@@ -946,14 +969,27 @@ paal_rt_attach_code(PyObject *module, PyObject *args)
         return nullptr;
     }
     if (code_state->code_mem != nullptr) {
-        // A re-attach (tier-up: baseline -> specialized). Retire the old code + metadata rather than freeing them: a
-        // concurrent call on another thread may still be executing the old native code (and writing to the feedback
-        // buffer its metadata holds). Retained until the code object dies, when no frame can be running it. Tier-up is
-        // once, so retired slots are only ever written from null.
-        Py_XSETREF(code_state->retired_code_mem, code_state->code_mem);      // transfers the old ref (no net change)
-        Py_XSETREF(code_state->retired_metadata, code_state->metadata);
-        code_state->code_mem = nullptr;
-        code_state->metadata = nullptr;
+        // A re-attach (tier-up, or the bounded re-tier - docs/33 - so this can happen more than once). Retire the old
+        // code + metadata rather than freeing them: a concurrent call on another thread may still be executing the old
+        // native code (and writing to the feedback buffer its metadata holds). Every superseded generation is chained
+        // in retirement lists, retained until the code object dies, when no frame can be running any of them.
+        if (code_state->retired_code_mem == nullptr &&
+                (code_state->retired_code_mem = PyList_New(0)) == nullptr) {
+            paal_rt_unlock_runtime();
+            return nullptr;  // old code stays attached and running; nothing was disturbed
+        }
+        if (code_state->retired_metadata == nullptr &&
+                (code_state->retired_metadata = PyList_New(0)) == nullptr) {
+            paal_rt_unlock_runtime();
+            return nullptr;
+        }
+        if (PyList_Append(code_state->retired_code_mem, code_state->code_mem) < 0 ||
+                PyList_Append(code_state->retired_metadata, code_state->metadata) < 0) {
+            paal_rt_unlock_runtime();
+            return nullptr;
+        }
+        Py_CLEAR(code_state->code_mem);
+        Py_CLEAR(code_state->metadata);
     }
 
     Py_INCREF(mem_obj);
@@ -1054,6 +1090,12 @@ static PyMethodDef paal_rt_methods[] = {
         paal_rt_get_deopt_sentinel,
         METH_NOARGS,
         PyDoc_STR("Return the address of the deopt-to-interpreter sentinel result."),
+    },
+    {
+        "get_member_offset",
+        paal_rt_get_member_offset,
+        METH_O,
+        PyDoc_STR("Return a __slots__ member descriptor's instance byte offset (plain object slots only)."),
     },
     {
         "install",
