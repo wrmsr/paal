@@ -1,7 +1,7 @@
 """
-Type feedback: the first thread that lets the baseline tier *observe* the running program instead of merely executing
-it - the seed of the optimizing tier. When a code object is compiled with feedback enabled, each instrumented site is
-given one machine word *per observed operand* in a per-code feedback buffer, and the generated code writes the observed
+Type feedback: the first thread that lets the baseline tier *observe* the running program instead of merely executing it
+- the seed of the optimizing tier. When a code object is compiled with feedback enabled, each instrumented site is given
+one machine word *per observed operand* in a per-code feedback buffer, and the generated code writes the observed
 operand type into it on every execution. The optimizer-to-be reads these back to specialize (e.g. an int+int BINARY_OP
 -> a direct long add) behind a type guard.
 
@@ -24,6 +24,7 @@ touched on the hot path): valid while an observed object of that type is alive. 
 common case (int/float/str/...) is always resolvable; a since-freed user type reads back as ``None`` rather than
 resurrecting a dangling pointer.
 """
+import builtins
 import ctypes
 import dataclasses as dc
 import typing as ta
@@ -56,8 +57,8 @@ INSTRUMENTED_OPS: frozenset[str] = frozenset({
 class TypeFeedback:
     """A readout of one observed operand."""
 
-    state: str                           # 'unobserved' | 'monomorphic' | 'polymorphic'
-    type: type | None = None             # the observed type when monomorphic and still resolvable
+    state: str                         # 'unobserved' | 'monomorphic' | 'polymorphic'
+    type: builtins.type | None = None  # the observed type when monomorphic and still resolvable
 
     @property
     def is_monomorphic(self) -> bool:
@@ -91,8 +92,8 @@ class SiteSlots:
     """The buffer layout of one site: which words it owns."""
 
     op: str
-    word_base: int    # index of the site's first operand word
-    noperands: int    # number of operand words (contiguous from word_base)
+    word_base: int   # index of the site's first operand word
+    noperands: int   # number of operand words (contiguous from word_base)
 
 
 class FeedbackBuffer:

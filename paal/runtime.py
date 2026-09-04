@@ -15,6 +15,7 @@ from .opto.tier import OptoCompiler
 
 # native-call count after the initial (feedback) compile at which a hot function re-queues for a specialized recompile.
 _TIER_UP_THRESHOLD = 8
+
 # the bounded re-tier's longer fuse (docs/33): a first opto compile whose inline callee had not recorded feedback yet
 # re-arms once at this count, so the caller recompiles (specializing the spliced body, possibly unlocking loop carry)
 # after the callee has run hot. One retry only - the re-tier compile never re-arms - so a forever-cold callee costs
@@ -35,17 +36,22 @@ class JitRuntime:
         super().__init__()
 
         self._compiler = compiler if compiler is not None else BaselineCompiler()
+
         # the optimizing tier: a hot, feedback-compiled function tiers up by recompiling here (register decoupling +
         # feedback specialization), sharing the baseline's front-end + back-end.
         self._opto = opto if opto is not None else OptoCompiler()
+
         # when on, a baseline feedback compile arms tier-up (recompile via the opto tier once hot).
         self._specialize = False
+
         self._lock = threading.RLock()
+
         # Keyed weakly by code object so a compiled/failed function is never pinned alive by this bookkeeping - it dies
         # with its normal referrers, and the _rt co_extra freefunc then reaps the native code + state. (Mirror of the
         # C-side per-code state, which is the authoritative store; these hold the richer Python objects.)
         self._failures: ta.MutableMapping[types.CodeType, CompileFailure] = weakref.WeakKeyDictionary()
         self._compiled_metadata: ta.MutableMapping[types.CodeType, ta.Mapping] = weakref.WeakKeyDictionary()
+
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -82,11 +88,13 @@ class JitRuntime:
             # tier up to the optimizing tier; _lookup_feedback lets it specialize inlined callee bodies from the
             # callees' own recorded feedback.
             compiled = self._opto.compile(code, feedback=prev_feedback, callee_feedback=self._lookup_feedback)
+
             if isinstance(compiled, CompileFailure):
                 return  # keep the working baseline code; a tier-up failure is not fatal
             with self._lock:
                 prev_kind = (self._compiled_metadata.get(code) or {}).get('kind')
                 self._compiled_metadata[code] = compiled.metadata
+
             # Bounded re-tier (docs/33): a FIRST opto compile (replacing the baseline) whose inline callee had not
             # recorded feedback yet re-arms once with a longer fuse, so the caller recompiles after the callee has
             # run hot. A re-tier compile (prev_kind already 'optimized') never re-arms - at most two opto compiles.
@@ -105,22 +113,23 @@ class JitRuntime:
         with self._lock:
             self._failures.pop(code, None)
             self._compiled_metadata[code] = compiled.metadata
+
         # arm tier-up only when specializing and this compile actually recorded feedback (has instrumented sites).
         tier_up = _TIER_UP_THRESHOLD if (self._specialize and feedback_of(compiled.metadata) is not None) else 0
         _rt.attach_code(code, compiled.mem, 0, compiled.metadata, tier_up)
 
     def _lookup_feedback(self, code: types.CodeType) -> FeedbackBuffer | None:
-        # Another code object's recorded type feedback (for specializing its body when inlined into a caller). The
-        # opto tier carries the buffer forward in its metadata, so this resolves whether the code is at baseline or
-        # already optimized. Racy-by-design: the code may still be running and advancing its buffer; the reads are
-        # single aligned words of a monotonic state machine, the same benign race as the tier-up readout.
+        # Another code object's recorded type feedback (for specializing its body when inlined into a caller). The opto
+        # tier carries the buffer forward in its metadata, so this resolves whether the code is at baseline or already
+        # optimized. Racy-by-design: the code may still be running and advancing its buffer; the reads are single
+        # aligned words of a monotonic state machine, the same benign race as the tier-up readout.
         with self._lock:
             return feedback_of(self._compiled_metadata.get(code))
 
     def _record_internal_failure(self, code: types.CodeType) -> None:
-        # An unexpected exception out of a compile (a compiler bug - distinct from an orderly CompileFailure) must
-        # never kill the JIT thread: that strands the whole queue and silently pins every function at its current
-        # tier, with the traceback lost to the thread's demise. Record it retrievably and keep serving.
+        # An unexpected exception out of a compile (a compiler bug - distinct from an orderly CompileFailure) must never
+        # kill the JIT thread: that strands the whole queue and silently pins every function at its current tier, with
+        # the traceback lost to the thread's demise. Record it retrievably and keep serving.
         failure = CompileFailure(
             reason='internal_error',
             detail=traceback.format_exc(),
@@ -137,9 +146,10 @@ class JitRuntime:
                 self._compiled_metadata.pop(code, None)
 
         if not ready:
-            # A fresh compile crashed. Without this the code would sit QUEUED forever (the eval hook re-queues only
-            # from COUNTING); FAILED means the interpreter keeps running it, like any other compile failure.
+            # A fresh compile crashed. Without this the code would sit QUEUED forever (the eval hook re-queues only from
+            # COUNTING); FAILED means the interpreter keeps running it, like any other compile failure.
             _rt.mark_failed(code, failure.reason)
+
         # else: a tier-up recompile crashed. The optimizer having a bug does not make the code uncompilable, and
         # mark_failed would tear out the attached, correct baseline code - so keep it running at baseline (tier_up_at
         # was zeroed when the tier-up was queued, so it will not re-queue), with the diagnostic retrievable via

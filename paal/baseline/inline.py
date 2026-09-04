@@ -36,42 +36,65 @@ _CO_BAD_FLAGS = _CO_VARARGS | _CO_VARKEYWORDS | _CO_GENERATOR | _CO_COROUTINE | 
 # speculative re-run is sound) and either cannot touch the frame's code object or does so only via a baked address
 # (LOAD_ATTR's name). No STORE_* (read-only args, no attribute writes), no CALL, no jumps.
 _INLINE_OPS: frozenset[str] = frozenset({
-    'LOAD_FAST', 'LOAD_FAST_BORROW',
-    'LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW',
+    'LOAD_FAST',
+    'LOAD_FAST_BORROW',
+    'LOAD_FAST_LOAD_FAST',
+    'LOAD_FAST_BORROW_LOAD_FAST_BORROW',
     'LOAD_SMALL_INT',  # oparg is the value; LOAD_CONST is excluded (it would read the *caller's* co_consts, not ours)
     'LOAD_ATTR',
-    'BINARY_OP', 'COMPARE_OP',
-    'UNARY_NEGATIVE', 'UNARY_INVERT', 'UNARY_NOT', 'TO_BOOL',
-    'COPY', 'SWAP', 'POP_TOP',
+    'BINARY_OP',
+    'COMPARE_OP',
+    'UNARY_NEGATIVE',
+    'UNARY_INVERT',
+    'UNARY_NOT',
+    'TO_BOOL',
+    'COPY',
+    'SWAP',
+    'POP_TOP',
     'RETURN_VALUE',
 })
 
 
 @dc.dataclass(frozen=True)
 class InlinePlan:
-    func_addr: int                  # guard: the callable at the CALL must be exactly this function object
-    callee: DecodedCode             # the callee's decoded (single) block
-    callee_code: types.CodeType     # for co_names/co_consts + keepalive
-    base_depth: int                 # caller operand depth below the call window (unused now; kept for diagnostics)
-    n_in: int                       # CALL input window width (2 + oparg): callable, self_or_null, args...
-    argcount: int                   # callee co_argcount (self + positional args) = the values bound to LOAD_FAST
-    callee_nlocalsplus: int         # callee locals span (== co_argcount here: no cells/frees, no extra locals)
-    callee_framesize: int           # callee_nlocalsplus + co_stacksize: the scratch frame the callee runs in
-    name_addrs: dict[int, int]      # {callee LOAD_ATTR offset -> id(co_names[oparg>>1])}, baked for the getattr shim
+    # guard: the callable at the CALL must be exactly this function object
+    func_addr: int
+
+    # the callee's decoded (single) block
+    callee: DecodedCode
+    # for co_names/co_consts + keepalive
+    callee_code: types.CodeType
+    # caller operand depth below the call window (unused now; kept for diagnostics)
+    base_depth: int
+    # CALL input window width (2 + oparg): callable, self_or_null, args...
+    n_in: int
+    # callee co_argcount (self + positional args) = the values bound to LOAD_FAST
+    argcount: int
+    # callee locals span (== co_argcount here: no cells/frees, no extra locals)
+    callee_nlocalsplus: int
+    # callee_nlocalsplus + co_stacksize: the scratch frame the callee runs in
+    callee_framesize: int
+    # {callee LOAD_ATTR offset -> id(co_names[oparg>>1])}, baked for the getattr shim
+    name_addrs: dict[int, int]
+
     # {callee LOAD_ATTR offset -> instance byte offset}: attrs read off the guarded receiver that resolve to plain
-    # __slots__ members on its (version-guarded) type - lowered as one baked-offset load instead of a getattr
-    # (docs/33). Attrs not here keep the getattr shim.
+    # __slots__ members on its (version-guarded) type - lowered as one baked-offset load instead of a getattr (docs/33).
+    # Attrs not here keep the getattr shim.
     slot_attrs: dict[int, int] | None = None
+
     # a specialization plan for the spliced body, in the CALLEE's offset space, derived from the callee's own recorded
     # feedback (the callee, being called hot, has its own baseline-compiled feedback). None -> the body lowers generic.
     spec: dict[int, str] | None = None
+
     const_rhs: dict[int, int] | None = None
+
     # True when the body's hit path provably runs no ordinary Python (every attr slot-lowered, every arithmetic op
     # specialized, every other op mechanically pure) - the condition for carrying loop locals across this call
     # (docs/33). Computed after body specialization.
     pure: bool = False
-    # True when the callee had no recorded feedback at compile time - the body could specialize (and the plan turn
-    # pure) on a later recompile once the callee has run hot. Drives the runtime's bounded re-tier (docs/33).
+
+    # True when the callee had no recorded feedback at compile time - the body could specialize (and the plan turn pure)
+    # on a later recompile once the callee has run hot. Drives the runtime's bounded re-tier (docs/33).
     pending: bool = False
 
 
@@ -129,46 +152,57 @@ def _inlinable_callee(code: types.CodeType) -> DecodedCode | None:
 
 
 def _resolve_slot_attrs(callee: DecodedCode, callee_code: types.CodeType, recv_type: type) -> dict[int, int]:
-    # {LOAD_ATTR offset -> instance byte offset} for each body attr that is (a) read off the guarded receiver - a
-    # stack simulation over the single block proves the owner is LOAD_FAST 0's value - and (b) a plain writable
-    # __slots__ member on recv_type's MRO, so the runtime read is one load at a baked offset (docs/33). Soundness:
-    # the inline hit path implies the method cache's type-identity + tp_version_tag guards passed, the type is
-    # dict-less with the generic __getattribute__ (the cache resolver's conditions), and assigning over the class
-    # attr bumps the version - so the MRO resolution here matches every runtime getattr the baked offset replaces.
-    # Fail-closed: an unresolvable attr (property, class attr, non-self owner, exotic member) is just not slotted.
+    # {LOAD_ATTR offset -> instance byte offset} for each body attr that is (a) read off the guarded receiver - a stack
+    # simulation over the single block proves the owner is LOAD_FAST 0's value - and (b) a plain writable __slots__
+    # member on recv_type's MRO, so the runtime read is one load at a baked offset (docs/33). Soundness: the inline hit
+    # path implies the method cache's type-identity + tp_version_tag guards passed, the type is dict-less with the
+    # generic __getattribute__ (the cache resolver's conditions), and assigning over the class attr bumps the version -
+    # so the MRO resolution here matches every runtime getattr the baked offset replaces. Fail-closed: an unresolvable
+    # attr (property, class attr, non-self owner, exotic member) is just not slotted.
     out: dict[int, int] = {}
     is_self: list[bool] = []  # parallel operand stack: is this entry LOAD_FAST 0's value?
+
     for instr in callee.blocks[0].instrs:
         name = instr.opinfo.name
+
         if name in ('LOAD_FAST', 'LOAD_FAST_BORROW'):
             is_self.append(instr.oparg == 0)
+
         elif name in ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW'):
             is_self.append((instr.oparg >> 4) == 0)
             is_self.append((instr.oparg & 0xF) == 0)
+
         elif name == 'COPY':
             is_self.append(is_self[-instr.oparg])
+
         elif name == 'SWAP':
             is_self[-1], is_self[-instr.oparg] = is_self[-instr.oparg], is_self[-1]
+
         elif name == 'LOAD_ATTR':
             owner_is_self = is_self.pop()
             is_self.append(False)
             if not owner_is_self:
                 continue
+
             member = None
             for klass in recv_type.__mro__:
                 if (attr_name := callee_code.co_names[instr.oparg >> 1]) in klass.__dict__:
                     member = klass.__dict__[attr_name]
                     break
+
             if not isinstance(member, types.MemberDescriptorType):
                 continue
+
             try:
                 out[instr.offset] = _rt.get_member_offset(member)
             except (TypeError, ValueError):  # an exotic member (readonly, non-object) - keep the getattr shim
                 continue
+
         else:  # everything else in _INLINE_OPS produces non-self values; walk its stack effect generically
             oi = instr.opinfo
             del is_self[len(is_self) - oi.pops(instr.oparg):]
             is_self.extend([False] * oi.pushes(instr.oparg))
+
     return out
 
 
@@ -185,35 +219,48 @@ def analyze_inline(
 
     if not method_cache:
         return {}, []
+
     plans: dict[int, InlinePlan] = {}
     keepalive: list[object] = []
+
     for block in decoded.blocks:
         instrs = block.instrs
+
         for k, la in enumerate(instrs):
             if la.opinfo.name != 'LOAD_ATTR' or la.offset not in method_cache:
                 continue
+
             if k + 1 >= len(instrs) or instrs[k + 1].opinfo.name != 'CALL':
                 continue  # the cache only helps an inline when the method load directly feeds a CALL
+
             call = instrs[k + 1]
             type_addr, _version, func_addr = method_cache[la.offset]
+
             callee_code = func_of_addr.get(func_addr)
             if callee_code is None:
                 continue
+
             # the call must pass exactly the callee's positional args: self + CALL oparg == co_argcount, no kwnames.
             if callee_code.co_argcount != 1 + call.oparg:
                 continue
+
             callee = _inlinable_callee(callee_code)
             if callee is None:
                 continue
+
             n_in = 2 + call.oparg  # callable, self_or_null, args
+
             # the callee's attribute names, baked from ITS co_names (the running frame's co_names is the caller's).
             name_addrs = {
                 ci.offset: id(callee_code.co_names[ci.oparg >> 1])
                 for ci in callee.blocks[0].instrs
                 if ci.opinfo.name == 'LOAD_ATTR'
             }
+
             recv_type = (type_of_addr or {}).get(type_addr)
+
             slot_attrs = _resolve_slot_attrs(callee, callee_code, recv_type) if recv_type is not None else {}
+
             plans[call.offset] = InlinePlan(
                 func_addr=func_addr,
                 callee=callee,
@@ -226,9 +273,16 @@ def analyze_inline(
                 name_addrs=name_addrs,
                 slot_attrs=slot_attrs or None,
             )
+
             keepalive.append(callee_code)
+
     return plans, keepalive
 
 
 def _instr_at(decoded: DecodedCode, offset: int) -> DecodedInstr | None:  # small helper for tests/diagnostics
-    return next((i for b in decoded.blocks for i in b.instrs if i.offset == offset), None)
+    return next((
+        i
+        for b in decoded.blocks
+        for i in b.instrs
+        if i.offset == offset
+    ), None)

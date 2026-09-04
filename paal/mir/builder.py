@@ -113,8 +113,8 @@ class FunctionBuilder:
         return d
 
     def load_u32(self, addr: Value | int) -> Temp:
-        # a 32-bit unsigned load zero-extended into a 64-bit temp (QBE loaduw): unbox a PyLong digit without the
-        # 4-byte over-read a full `loadl` would do at a single-digit int's tail.
+        # a 32-bit unsigned load zero-extended into a 64-bit temp (QBE loaduw): unbox a PyLong digit without the 4-byte
+        # over-read a full `loadl` would do at a single-digit int's tail.
         return self.load(addr, ty=Ty.L, op='loaduw')
 
     def store(self, val: Value | int, addr: Value | int, *, ty: Ty = Ty.L) -> None:

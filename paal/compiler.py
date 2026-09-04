@@ -1,6 +1,6 @@
 """
-Compile-result types shared by the runtime and the baseline tier. The compiler itself lives in paal.baseline.tier;
-this module is just the small vocabulary of what a compile produces (CompiledCode) or why it didn't (CompileFailure).
+Compile-result types shared by the runtime and the baseline tier. The compiler itself lives in paal.baseline.tier; this
+module is just the small vocabulary of what a compile produces (CompiledCode) or why it didn't (CompileFailure).
 """
 import dataclasses as dc
 import dis

@@ -1,7 +1,7 @@
 """
-The MIR node hierarchy: a type-based (Java-style) mirror of the slice of QBE IL the baseline tier emits. These are
-plain data nodes - a renderer turns a Function into QBE IL text, which (for now) is handed to the existing pyqbe stack.
-The hierarchy, not a `kind` enum, is the discriminator: render/lowering code branches on `isinstance`.
+The MIR node hierarchy: a type-based (Java-style) mirror of the slice of QBE IL the baseline tier emits. These are plain
+data nodes - a renderer turns a Function into QBE IL text, which (for now) is handed to the existing pyqbe stack. The
+hierarchy, not a `kind` enum, is the discriminator: render/lowering code branches on `isinstance`.
 
 This is deliberately the minimum QBE needed for v1 (loads/stores, integer arithmetic for address math, direct and
 indirect calls, and the jmp/jnz/ret terminators). It will grow and, per the plan, eventually build pyqbe IR / pyasm
@@ -148,10 +148,10 @@ class Conv(Inst):
 @dc.dataclass(frozen=True)
 class Alloc(Inst):
     """
-    Stack-allocate ``size`` bytes (8-aligned) in the function's frame; ``dst`` is a pointer to it. QBE requires these
-    in the start block. Used for the trace optimizer's loop-carried scratch: GC-invisible per-invocation storage for an
-    unboxed int held across a loop back-edge (a baked static buffer would race across threads in free-threaded
-    builds, so it must be stack-local).
+    Stack-allocate ``size`` bytes (8-aligned) in the function's frame; ``dst`` is a pointer to it. QBE requires these in
+    the start block. Used for the trace optimizer's loop-carried scratch: GC-invisible per-invocation storage for an
+    unboxed int held across a loop back-edge (a baked static buffer would race across threads in free-threaded builds,
+    so it must be stack-local).
     """
 
     dst: Temp

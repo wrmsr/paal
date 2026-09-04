@@ -34,7 +34,13 @@ def get_build_info() -> dict[str, ta.Any]:
     return _rt.get_build_info()
 
 
-def install(*, threshold: int = 10, feedback: bool = False, registers: bool = False, specialize: bool = False) -> None:
+def install(
+        *,
+        threshold: int = 10,
+        feedback: bool = False,
+        registers: bool = False,
+        specialize: bool = False,
+) -> None:
     # feedback=True turns on type-feedback instrumentation (a profiling mode feeding the optimizing tier); registers
     # =True turns on register-decoupling mode; specialize=True closes the loop - a feedback-compiled hot function tiers
     # up to a recompile with guarded int fast paths at its monomorphic BINARY_OP sites (implies feedback). All default

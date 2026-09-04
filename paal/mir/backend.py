@@ -1,10 +1,10 @@
 """
 MIR -> machine code. For now this drives the existing text-in/text-out pyqbe stack in-process and assembles its output
-with pyasm's text frontend, yielding one self-contained .text with no relocations (the baseline calls everything
-through compile-time-constant absolute addresses, so there are no symbol references to resolve).
+with pyasm's text frontend, yielding one self-contained .text with no relocations (the baseline calls everything through
+compile-time-constant absolute addresses, so there are no symbol references to resolve).
 
-This whole module is the temporary bridge: per the plan, pyqbe will gain an IR builder + direct pyasm path and the
-text round-trips here will go away. Arch is a parameter (arm64 today, amd64 a flip) - there is no per-arch code here.
+This whole module is the temporary bridge: per the plan, pyqbe will gain an IR builder + direct pyasm path and the text
+round-trips here will go away. Arch is a parameter (arm64 today, amd64 a flip) - there is no per-arch code here.
 """
 # ruff: noqa: SLF001  -- this module deliberately reaches into pyqbe's module-globals; the temporary text bridge
 import io

@@ -36,8 +36,8 @@ def _walk(code: types.CodeType) -> ta.Iterator[types.CodeType]:
 
 def census(pyfiles: list[str]) -> tuple[int, int, collections.Counter, collections.Counter, collections.Counter]:
     total = compilable = 0
-    usage: collections.Counter = collections.Counter()  # unsupported op -> # code objects using it
-    sole: collections.Counter = collections.Counter()    # unsupported op -> # code objects blocked ONLY by it
+    usage: collections.Counter = collections.Counter()    # unsupported op -> # code objects using it
+    sole: collections.Counter = collections.Counter()     # unsupported op -> # code objects blocked ONLY by it
     reasons: collections.Counter = collections.Counter()  # decode failure reason -> count
     for path in pyfiles:
         try:

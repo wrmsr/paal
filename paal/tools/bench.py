@@ -6,8 +6,8 @@ code, not compile time.
     python -m paal.tools.bench
 
 Each (workload, mode) runs on a FRESH code object under a FRESH install session, so JIT state never carries between
-modes. For each we warm the function to its target tier, then take the min wall-time over several rounds of a tight
-call loop (min = least noise). The table prints ns/call and the speedup vs ceval.
+modes. For each we warm the function to its target tier, then take the min wall-time over several rounds of a tight call
+loop (min = least noise). The table prints ns/call and the speedup vs ceval.
 """
 import time
 import typing as ta

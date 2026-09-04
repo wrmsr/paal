@@ -1,8 +1,8 @@
 """
 Per-code compilation marks.
 
-The JIT keys on code objects - the eval-frame hook, the compile queue, and `decode` all deal in `types.CodeType`, not
-in functions. So a per-function directive has to be readable from the *code* the compiler is handed. Code objects reject
+The JIT keys on code objects - the eval-frame hook, the compile queue, and `decode` all deal in `types.CodeType`, not in
+functions. So a per-function directive has to be readable from the *code* the compiler is handed. Code objects reject
 arbitrary attributes, and a `WeakKeyDict[code -> options]` is exactly the hidden global registry we refuse to have.
 
 Instead a decorator stashes a frozen options object in the target's `co_consts`. That is maximally local - the mark

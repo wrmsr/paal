@@ -36,27 +36,49 @@ if ta.TYPE_CHECKING:
 # fused loads read locals (carried from scratch, others from localsplus); STORE_FAST writes a local; the small-int/const
 # loads and the specialized numeric ops are the forwarding body; the two branch/back-edge terminators close the loop.
 _REGION_OPS: frozenset[str] = frozenset({
-    'LOAD_FAST', 'LOAD_FAST_BORROW',
-    'LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW',
-    'LOAD_SMALL_INT', 'LOAD_CONST',
+    'LOAD_FAST',
+    'LOAD_FAST_BORROW',
+    'LOAD_FAST_LOAD_FAST',
+    'LOAD_FAST_BORROW_LOAD_FAST_BORROW',
+    'LOAD_SMALL_INT',
+    'LOAD_CONST',
     'STORE_FAST',
-    'BINARY_OP', 'COMPARE_OP',
-    'POP_JUMP_IF_FALSE', 'POP_JUMP_IF_TRUE', 'JUMP_BACKWARD', 'JUMP_FORWARD', 'NOT_TAKEN',
+    'BINARY_OP',
+    'COMPARE_OP',
+    'POP_JUMP_IF_FALSE',
+    'POP_JUMP_IF_TRUE',
+    'JUMP_BACKWARD',
+    'JUMP_FORWARD',
+    'NOT_TAKEN',
 })
 
 
-_INT_FEED: frozenset[str] = frozenset({'int:add', 'int:sub', 'int:mul'})
-_FLOAT_FEED: frozenset[str] = frozenset({'float:add', 'float:sub', 'float:mul'})
+_INT_FEED: frozenset[str] = frozenset({
+    'int:add',
+    'int:sub',
+    'int:mul',
+})
+_FLOAT_FEED: frozenset[str] = frozenset({
+    'float:add',
+    'float:sub',
+    'float:mul',
+})
 
 
 @dc.dataclass(frozen=True)
 class LoopCarryPlan:
-    header: str                         # the loop-header block label (the back-edge target)
-    preheader: str                      # the unique non-loop predecessor of the header (where we unbox once)
-    region: frozenset[str]              # the loop body block labels (header included)
-    carried: frozenset[int]             # localsplus indices kept unboxed-in-register across the region
-    exit_label: str                     # block the header branches to on loop exit (where carried locals reflush boxed)
-    float_locals: frozenset[int]        # the subset of `carried` whose home is a double (rest are compact ints)
+    # the loop-header block label (the back-edge target)
+    header: str
+    # the unique non-loop predecessor of the header (where we unbox once)
+    preheader: str
+    # the loop body block labels (header included)
+    region: frozenset[str]
+    # localsplus indices kept unboxed-in-register across the region
+    carried: frozenset[int]
+    # block the header branches to on loop exit (where carried locals reflush boxed)
+    exit_label: str
+    # the subset of `carried` whose home is a double (rest are compact ints)
+    float_locals: frozenset[int]
 
 
 def _fused_slots(oparg: int) -> tuple[int, int]:
@@ -117,6 +139,7 @@ def analyze_loop_carry(
     # 1. find every back-edge (B -> H with H a leader at an earlier offset) and its natural loop. The carried region is
     #    the *outermost* loop - the natural loop that contains all the others (a proper nest). Sibling or irreducible
     #    loops (no single region is a superset of the rest) are out of scope -> refuse.
+
     back_edges = [
         (b.label, s)
         for b in decoded.blocks
@@ -125,17 +148,20 @@ def analyze_loop_carry(
     ]
     if not back_edges:
         return None
+
     loops = []
     for back, head in back_edges:
         r = _natural_loop_region(decoded, head, back)
         if r is None:
             return None
         loops.append((r, head, back))
+
     region, header, back = max(loops, key=lambda rhb: len(rhb[0]))
     if any(not (r <= region) for r, _, _ in loops):  # every loop must nest inside the outer one
         return None
 
     # 2. no exception handler may cover any region instruction: an invisible handler edge is an un-flushed loop exit.
+
     for lbl in region:
         for instr in by_label[lbl].instrs:
             if instr.handler is not None:
@@ -145,15 +171,18 @@ def analyze_loop_carry(
     #    generic op could raise in-JIT (ZeroDivisionError, TypeError), taking an error edge that does not flush the
     #    carried locals, so a traceback would see their stale localsplus slots. Specialized ops instead deopt-to-ceval
     #    (flushing carried) on a type/value miss, never raising in-JIT.
+
     for lbl in region:
         for instr in by_label[lbl].instrs:
             name = instr.opinfo.name
+
             if name == 'LOAD_ATTR':
                 # only the method-cache'd method form: its miss arm becomes flush-carried + deopt-to-ceval, so no
                 # generic getattr (arbitrary Python) can run while carried state is live (docs/33).
                 if not (instr.oparg & 1) or instr.offset not in (method_cache or {}):
                     return None
                 continue
+
             if name == 'CALL':
                 # only a *pure* inlined call: the hit path runs no ordinary Python (slot attrs + specialized
                 # arithmetic), and every miss/deopt edge flushes carried before handing the frame to ceval.
@@ -161,15 +190,20 @@ def analyze_loop_carry(
                 if plan is None or not plan.pure:
                     return None
                 continue
+
             if name not in _REGION_OPS:
                 return None
+
             if name in ('BINARY_OP', 'COMPARE_OP') and instr.offset not in specialize:
                 return None
+
     header_block = by_label[header]
+
     # the header must end in a two-way branch (POP_JUMP_IF_*): the lowering routes its loop-exit edge through a carried
     # flush, which assumes a branch terminator with exactly one exit successor outside the region.
     if header_block.instrs[-1].opinfo.control != 'branch':
         return None
+
     exits = [s for s in header_block.successors if s not in region]
     if len(exits) != 1:
         return None
@@ -184,6 +218,7 @@ def analyze_loop_carry(
 
     # 4. the header must have exactly one predecessor outside the region: the preheader, where we unbox each carried
     #    local once (guarded) on the way in. (The other predecessor is the back-edge block.)
+
     preds = _predecessors(decoded)
     entry_preds = [p for p in preds.get(header, ()) if p not in region]
     if len(entry_preds) != 1:
@@ -204,26 +239,33 @@ def analyze_loop_carry(
     #    unbox does not read a NULL slot). Any other stored local (e.g. a nested loop's counter, re-initialised in the
     #    region and so not bound on entry) is left NON-carried - it lives boxed in localsplus and its stores take the
     #    normal path (a half-carried region; deopts still flush the carried set). Carry nothing -> None.
+
     kinds_seen: dict[int, set[str | None]] = {}
+
     for lbl in region:
         instrs = by_label[lbl].instrs
         for k, instr in enumerate(instrs):
             if instr.opinfo.name != 'STORE_FAST':
                 continue
+
             prev = instrs[k - 1] if k > 0 else None
             feed = specialize.get(prev.offset) if prev is not None and prev.opinfo.name == 'BINARY_OP' else None
             is_float_feed = feed in _FLOAT_FEED or (feed is not None and feed.startswith('floatmix:'))
             kind = 'int' if feed in _INT_FEED else 'float' if is_float_feed else None
             kinds_seen.setdefault(instr.oparg, set()).add(kind)
+
     kinds: dict[int, str] = {}
     for local, seen in kinds_seen.items():
         if len(seen) != 1 or local not in bound_on_entry:
             continue
+
         kind = next(iter(seen))
         if kind is not None:  # a forwarding-fed store of a consistent kind (None means a non-forwarding store)
             kinds[local] = kind
+
     if not kinds:
         return None
+
     stored = set(kinds)
 
     return LoopCarryPlan(

@@ -49,38 +49,38 @@ class HandlerInfo:
     operand stack to `level`, pushes the faulting offset if `lasti`, pushes the exception, and jumps to `target`.
     """
 
-    target: int             # handler entry bytecode offset (a block leader)
-    level: int              # operand-stack depth the handler expects (before the exception is pushed)
-    lasti: bool             # whether the handler wants the faulting instruction offset pushed below the exception
+    target: int  # handler entry bytecode offset (a block leader)
+    level: int   # operand-stack depth the handler expects (before the exception is pushed)
+    lasti: bool  # whether the handler wants the faulting instruction offset pushed below the exception
 
 
 @dc.dataclass(frozen=True)
 class DecodedInstr:
-    offset: int             # bytecode offset (identifies jump targets)
+    offset: int         # bytecode offset (identifies jump targets)
     opinfo: OpInfo
     oparg: int
-    stack_depth: int        # number of live operand-stack slots BEFORE this instruction
-    target: int | None      # jump/branch target offset (absolute), else None
+    stack_depth: int    # number of live operand-stack slots BEFORE this instruction
+    target: int | None  # jump/branch target offset (absolute), else None
     handler: HandlerInfo | None = None  # the exception handler protecting this instruction, if any
 
 
 @dc.dataclass(frozen=True)
 class Block:
-    label: str                      # 'bb{leader_offset}'
-    offset: int                     # leader (first) bytecode offset
-    entry_depth: int                # operand-stack depth on entry (all predecessors agree)
+    label: str        # 'bb{leader_offset}'
+    offset: int       # leader (first) bytecode offset
+    entry_depth: int  # operand-stack depth on entry (all predecessors agree)
     instrs: tuple[DecodedInstr, ...]
-    successors: tuple[str, ...]     # resolved block labels; see _control_successors for the per-control ordering
+    successors: tuple[str, ...]  # resolved block labels; see _control_successors for the per-control ordering
 
 
 @dc.dataclass(frozen=True)
 class DecodedCode:
-    blocks: tuple[Block, ...]       # reachable blocks, entry first, in a deterministic order
+    blocks: tuple[Block, ...]  # reachable blocks, entry first, in a deterministic order
     entry_label: str
-    stacksize: int                  # co_stacksize
+    stacksize: int  # co_stacksize
 
-    # NB: the operand stack lives at localsplus[nlocalsplus + depth]; the lowerer supplies nlocalsplus from CodeInfo
-    # (it is C-internal, not a Python-level code attribute), so the front-end stays pure decode.
+    # NB: the operand stack lives at localsplus[nlocalsplus + depth]; the lowerer supplies nlocalsplus from CodeInfo (it
+    # is C-internal, not a Python-level code attribute), so the front-end stays pure decode.
 
     @property
     def instrs(self) -> tuple[DecodedInstr, ...]:
@@ -200,10 +200,11 @@ def decode(code: types.CodeType, *, refuse_instrumented: bool = True) -> Decoded
     # instrumentation (a @compile_under_instrumentation on the function, carried in its co_consts).
     if refuse_instrumented and _is_instrumented(code) and not marks_of(code).compile_under_instrumentation:
         raise UnsupportedError('instrumented', 'tracing/profiling/monitoring is active; refusing (fail closed)')
+
     # Exception table (zero-cost, table-driven since 3.11): a protected bytecode range has an invisible edge to its
     # handler. We turn each entry into a per-instruction HandlerInfo (the lowerer routes that instruction's error exit
-    # to the handler, unwinding the operand stack to the table depth) and make handler targets block leaders. Ranges
-    # are non-overlapping, so the first entry containing an offset is its handler.
+    # to the handler, unwinding the operand stack to the table depth) and make handler targets block leaders. Ranges are
+    # non-overlapping, so the first entry containing an offset is its handler.
     entries = parse_exception_table(code) if code.co_exceptiontable else ()
 
     def handler_of(offset: int) -> HandlerInfo | None:
@@ -228,6 +229,7 @@ def decode(code: types.CodeType, *, refuse_instrumented: bool = True) -> Decoded
         if target is None:
             raise UnsupportedError('bad_handler_target', f'exception handler target {e.target} is past the last op')
         remapped.append(dc.replace(e, target=target))
+
     entries = tuple(remapped)  # handler_of (a closure over `entries`) picks up the remapped targets
     leaders = _leaders(raw) | {e.target for e in entries}
     partitions: list[list[_Raw]] = []
@@ -242,8 +244,8 @@ def decode(code: types.CodeType, *, refuse_instrumented: bool = True) -> Decoded
         nxt = partitions[i + 1][0].offset if i + 1 < len(partitions) else None
         fallthrough_of[label_of[part[0].offset]] = label_of[nxt] if nxt is not None else None
 
-    # Forward worklist: assign each reachable block its operand-stack entry depth and each instruction the depth
-    # before it, failing closed on stack underflow or a predecessor disagreement. Unreachable blocks are pruned.
+    # Forward worklist: assign each reachable block its operand-stack entry depth and each instruction the depth before
+    # it, failing closed on stack underflow or a predecessor disagreement. Unreachable blocks are pruned.
     raw_by_leader = {part[0].offset: part for part in partitions}
     entry_label = label_of[raw[0].offset]
     entry_depth: dict[str, int] = {entry_label: 0}
@@ -259,6 +261,7 @@ def decode(code: types.CodeType, *, refuse_instrumented: bool = True) -> Decoded
         if entry_depth.setdefault(label, seeded) != seeded:
             raise UnsupportedError('handler_depth_mismatch', f'handler {label}: {seeded} vs {entry_depth[label]}')
         work.append(label)
+
     while work:
         label = work.pop()
         if label in blocks:
@@ -271,7 +274,16 @@ def decode(code: types.CodeType, *, refuse_instrumented: bool = True) -> Decoded
             n_in = r.opinfo.pops(r.oparg)      # oparg-aware (CALL pops 2 + oparg, etc.)
             if n_in > depth:
                 raise UnsupportedError('stack_underflow', f'{r.opinfo.name} needs {n_in} inputs at depth {depth}')
-            instrs.append(DecodedInstr(r.offset, r.opinfo, r.oparg, depth, r.target, handler_of(r.offset)))
+
+            instrs.append(DecodedInstr(
+                r.offset,
+                r.opinfo,
+                r.oparg,
+                depth,
+                r.target,
+                handler_of(r.offset),
+            ))
+
             depth = depth - n_in + r.opinfo.pushes(r.oparg)
 
         last = instrs[-1]
@@ -279,7 +291,13 @@ def decode(code: types.CodeType, *, refuse_instrumented: bool = True) -> Decoded
             raise UnsupportedError('no_terminator', f'block {label} runs off the end without a terminator')
         succs = _control_successors(last, fallthrough_of[label])
 
-        blocks[label] = Block(label, part[0].offset, entry_depth[label], tuple(instrs), succs)
+        blocks[label] = Block(
+            label,
+            part[0].offset,
+            entry_depth[label],
+            tuple(instrs),
+            succs,
+        )
 
         # `depth` is the fall-through exit depth. FOR_ITER's taken edge (the exhausted loop exit) is one operand
         # shallower, since `next` is pushed only on fall-through.
@@ -298,5 +316,9 @@ def decode(code: types.CodeType, *, refuse_instrumented: bool = True) -> Decoded
                 entry_depth[s] = sdepth
                 work.append(s)
 
-    ordered = tuple(blocks[label_of[part[0].offset]] for part in partitions if label_of[part[0].offset] in blocks)
+    ordered = tuple(
+        blocks[label_of[part[0].offset]]
+        for part in partitions
+        if label_of[part[0].offset] in blocks
+    )
     return DecodedCode(ordered, entry_label, code.co_stacksize)

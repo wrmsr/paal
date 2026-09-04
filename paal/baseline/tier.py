@@ -1,6 +1,6 @@
 """
-The baseline tier's runtime-facing compiler: a code object -> native CodeMemory, exposing the
-`.compile(code) -> CompiledCode | CompileFailure` surface the runtime expects.
+The baseline tier's runtime-facing compiler: a code object -> native CodeMemory, exposing the `.compile(code) ->
+CompiledCode | CompileFailure` surface the runtime expects.
 
 The baseline tier's job is NOT to optimize - it is the dumb, correct, eager-localsplus 1:1 executor that the optimizing
 tier (paal.opto) is built to *enable*: a trustworthy deopt target, and the source of the type feedback the opto tier
@@ -28,9 +28,11 @@ class BaselineCompiler:
         super().__init__()
 
         self._target = target if target is not None else get_native_target()
+
         # when True, instrument feedback sites (type feedback) - a profiling pass the opto tier's recording consumes.
         # Everything else stays dumb 1:1: no specialization. That is the point of the baseline.
         self._feedback = feedback
+
         # register decoupling is a lowering capability (exercised directly by the register tests); it is *off* by
         # default - the baseline default is the dumb 1:1 executor. The opto tier is what turns it on as policy.
         self._registers = registers

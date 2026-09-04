@@ -25,11 +25,11 @@ class ExceptionTableError(Exception):
 
 @dc.dataclass(frozen=True)
 class ExceptionTableEntry:
-    start: int      # first protected bytecode offset (inclusive)
-    end: int        # first offset past the protected range (exclusive)
-    target: int     # handler entry offset
-    depth: int      # operand-stack depth the handler expects on entry
-    lasti: bool     # whether the handler wants the faulting instruction offset pushed
+    start: int   # first protected bytecode offset (inclusive)
+    end: int     # first offset past the protected range (exclusive)
+    target: int  # handler entry offset
+    depth: int   # operand-stack depth the handler expects on entry
+    lasti: bool  # whether the handler wants the faulting instruction offset pushed
 
 
 def _parse_varint(data: bytes, offset: int) -> tuple[int, int]:

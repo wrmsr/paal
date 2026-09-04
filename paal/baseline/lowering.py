@@ -4,15 +4,15 @@ each instruction loads its inputs from fixed localsplus slots, runs its recipe, 
 owns this plumbing (MIR loads/stores) and the control flow; it calls _rt shims for the _PyStackRef primitives and
 indirect-calls runtime leaves through compile-time-constant addresses.
 
-Control flow: the front-end hands us a CFG of basic blocks. Because ALL frame state (locals and the operand stack)
-lives in localsplus memory, a control-flow join needs no phis/block-arguments - values flow through memory and each
-block is just a label. We emit one MIR block per (reachable) CFG block, ending it with the terminator its final
-instruction's `control` dictates (ret / jmp / jnz-on-branch_flag). A synthetic `start` block materialises localsplus
-once and jumps to the entry; every may_error leaf still splits a fresh continuation block inline.
+Control flow: the front-end hands us a CFG of basic blocks. Because ALL frame state (locals and the operand stack) lives
+in localsplus memory, a control-flow join needs no phis/block-arguments - values flow through memory and each block is
+just a label. We emit one MIR block per (reachable) CFG block, ending it with the terminator its final instruction's
+`control` dictates (ret / jmp / jnz-on-branch_flag). A synthetic `start` block materialises localsplus once and jumps to
+the entry; every may_error leaf still splits a fresh continuation block inline.
 
 GC safety (PEP 703): before each Python-running leaf call (may_error) and at every instruction boundary we set
-frame->stackpointer to the live operand depth, so the collector always sees exactly the live stackrefs in localsplus.
-On the error exit we leave the inputs live (the failing call's sync set the top), so frame teardown closes them.
+frame->stackpointer to the live operand depth, so the collector always sees exactly the live stackrefs in localsplus. On
+the error exit we leave the inputs live (the failing call's sync set the top), so frame teardown closes them.
 """
 import dataclasses as dc
 import typing as ta
@@ -98,7 +98,7 @@ class _Unboxed:
 
 
 # A VStack slot is: None (boxed, in localsplus), a Value (a boxed stackref in a temp), or _Unboxed (raw int in a temp).
-_VEntry: ta.TypeAlias = 'Value | _Unboxed | None'
+type _VEntry = Value | _Unboxed | None
 
 
 @dc.dataclass(frozen=True)
@@ -107,15 +107,19 @@ class _InlineCtx:
     Active while lowering an inlined callee's body into its scratch frame (docs/29). The callee runs eager with
     `self._lp` pointed at `scratch`; the caller's real call window stays intact and GC-visible, so a callee guard-miss /
     error just releases the live scratch refs and deopts-to-ceval at the CALL. `call_nlp`/`call_instr` are the caller's,
-    for setting the caller frame's stackpointer + instr_ptr (its live depth is fixed at the call site through the
-    body).
+    for setting the caller frame's stackpointer + instr_ptr (its live depth is fixed at the call site through the body).
     """
 
-    scratch: Value          # the callee scratch-frame pointer (locals then operand stack)
-    callee_nlp: int         # callee locals span (operand stack begins here)
-    argcount: int           # callee locals holding the owned arg dups (released on cleanup)
-    call_instr: DecodedInstr  # the caller CALL: deopt sets instr_ptr here and re-runs the whole call in ceval
-    call_nlp: int           # the caller's nlocalsplus (for the caller-frame stackpointer)
+    # the callee scratch-frame pointer (locals then operand stack)
+    scratch: Value
+    # callee locals span (operand stack begins here)
+    callee_nlp: int
+    # callee locals holding the owned arg dups (released on cleanup)
+    argcount: int
+    # the caller CALL: deopt sets instr_ptr here and re-runs the whole call in ceval
+    call_instr: DecodedInstr
+    # the caller's nlocalsplus (for the caller-frame stackpointer)
+    call_nlp: int
 
 
 ##
@@ -139,8 +143,17 @@ _SHIM_KEY: dict[type[Intrinsic], str] = {
 }
 
 # shims returning a 0/1 word (predicates) vs void (the closers); everything else returns a 64-bit long.
-_SHIM_W = (IsNull, IsFalse, IsTrue, IsNone, IsNotNone)
-_SHIM_VOID = (Close, XClose)
+_SHIM_W = (
+    IsNull,
+    IsFalse,
+    IsTrue,
+    IsNone,
+    IsNotNone,
+)
+_SHIM_VOID = (
+    Close,
+    XClose,
+)
 
 _ERROR_LABEL = 'error'
 
@@ -192,54 +205,80 @@ class _Lowering:
         self._decoded = decoded
         self._nlp = nlocalsplus
         self._h = helpers
+
         # optional type-specialization plan: {BINARY_OP offset -> the _PyLong_* fast-path symbol}. Each such site emits
         # a type guard (both operands exactly int) around a direct long-arithmetic call, falling through to the generic
         # BINARY_OP lowering (the inline deopt) when the guard fails. Built from recorded feedback; None => none.
         self._specialize = specialize or {}
+
         # optional type-feedback plan: when set, an instrumented instruction records its left operand's type into the
         # per-code feedback buffer (address baked in from `feedback.addr`) before running its recipe. None => dumb 1:1.
         self._feedback = feedback
+
         # {offset -> constant int}: a specialized int site whose right operand is a compile-time small-int constant; the
         # fast path bakes the value and drops that operand's type/compact guard + unbox (a directly-correct block win).
         self._const_rhs = const_rhs or {}
+
         # {LOAD_ATTR offset -> (type_addr, version, func_addr)}: the method inline cache. Guard receiver type identity +
         # tp_version_tag; on a hit push the cached (func, receiver-as-self), skipping the attribute lookup + the bound-
         # method allocation. Only for dict-less receiver types, where no instance attribute can shadow the class method.
         self._method_cache = method_cache or {}
+
         # bytecode offsets at which to bail out to the interpreter: the JIT runs the prefix, then materializes the frame
-        # and hands it to ceval to resume from that offset (the fall-back-to-ceval escape hatch the optimizing tier
-        # will emit at guard-fail points; also a test hook for the resume machinery).
+        # and hands it to ceval to resume from that offset (the fall-back-to-ceval escape hatch the optimizing tier will
+        # emit at guard-fail points; also a test hook for the resume machinery).
         self._deopt_at = deopt_at or frozenset()
+
         # optional register-decoupling mode (a first step toward CFG virtualization): when on, a straight-line run of
         # simple ops keeps operand-stack values in MIR temps instead of round-tripping localsplus, materializing to
         # localsplus before every other op / safepoint / block boundary. Off => the dumb 1:1 eager-localsplus executor,
         # byte-identical to before (nothing below touches the vstack).
         self._registers = registers
+
         # loop-carried unboxing (docs/26): keep the plan's carried locals unboxed-in-register across the loop back-edge.
         # `_carried_scratch` maps each carried local index -> its stack-alloc'd scratch pointer (a raw Py_ssize_t home,
         # GC-invisible); filled in run(). `_cur_region` tracks whether the block being lowered is inside the loop region
         # (only there do carried loads/stores read/write scratch; outside, the local lives boxed in localsplus).
         self._loop = loop_carry
+
         self._carried_scratch: dict[int, Temp] = {}
+
         self._cur_region = False
         self._cur_is_header = False
+
         # speculative method inlining: {CALL offset -> InlinePlan}. A recognized CALL guards the callable == the cached
         # func and, on a hit, splices the callee's body into the caller (docs/29); a miss is the normal call.
         self._inline_plans = inline_plans or {}
         self._inline_scratch: dict[int, Temp] = {}  # {CALL offset -> its callee scratch frame}, alloc'd in run()
         self._inline_ctx: _InlineCtx | None = None  # set while splicing a callee body
         self._inline_deopts: list[tuple[str, int]] = []  # (label, fault_depth) deopt blocks to emit after the body
-        self._vstack: list[_VEntry] = []  # per register-mode block: operand slots (boxed temp / unboxed temp / None)
-        self._b = FunctionBuilder(name, ret=Ty.L, params=[(Ty.L, 'tstate'), (Ty.L, 'frame'), (Ty.L, 'cs')])
+
+        # per register-mode block: operand slots (boxed temp / unboxed temp / None)
+        self._vstack: list[_VEntry] = []
+
+        self._b = FunctionBuilder(
+            name,
+            ret=Ty.L,
+            params=[
+                (Ty.L, 'tstate'),
+                (Ty.L, 'frame'),
+                (Ty.L, 'cs'),
+            ],
+        )
+
         self._k = 0
+
         self._frame = self._b.param('frame')
         self._tstate = self._b.param('tstate')
+
         self._lp: Temp = Temp('lp')  # set in run()
+
         # exception landing pads: an error inside a protected range routes here to unwind the operand stack to the
         # handler depth, push the exception, and jump to the handler. Keyed so identical (handler, fault-depth, offset)
         # sites share one pad; emitted after all blocks (a pad can't be woven into the block it fires from).
         self._pads: dict[tuple[int, int, bool, int, int], str] = {}
         self._pad_specs: list[tuple[str, HandlerInfo, int, int]] = []
+
         # carried-region error pads: a generic may-error edge inside a carried region (the backedge's periodic check)
         # flushes the carried locals before the frame exit, so an interrupt's traceback observes current values.
         self._region_error_pads: dict[int, str] = {}
@@ -258,10 +297,24 @@ class _Lowering:
         # call site regardless of the callee's depth.
         if self._inline_ctx is not None:
             ctx = self._inline_ctx
-            self._b.call(self._h['paal_set_stacktop'],
-                         [(Ty.L, self._frame), (Ty.L, ctx.call_nlp + ctx.call_instr.stack_depth)], ty=None)
+            self._b.call(
+                self._h['paal_set_stacktop'],
+                [
+                    (Ty.L, self._frame),
+                    (Ty.L, ctx.call_nlp + ctx.call_instr.stack_depth),
+                ],
+                ty=None,
+            )
             return
-        self._b.call(self._h['paal_set_stacktop'], [(Ty.L, self._frame), (Ty.L, self._nlp + depth)], ty=None)
+
+        self._b.call(
+            self._h['paal_set_stacktop'],
+            [
+                (Ty.L, self._frame),
+                (Ty.L, self._nlp + depth),
+            ],
+            ty=None,
+        )
 
     def _set_instr_ptr(self, instr: DecodedInstr) -> None:
         # Point frame->instr_ptr at this instruction so a raising helper (or a callee introspecting the frame) sees the
@@ -269,7 +322,14 @@ class _Lowering:
         # While inlining, the running frame is the caller's, so point at the CALL (the callee has no frame of its own).
         if self._inline_ctx is not None:
             instr = self._inline_ctx.call_instr
-        self._b.call(self._h['paal_set_instr_ptr'], [(Ty.L, self._frame), (Ty.W, Const(instr.offset))], ty=None)
+        self._b.call(
+            self._h['paal_set_instr_ptr'],
+            [
+                (Ty.L, self._frame),
+                (Ty.W, Const(instr.offset)),
+            ],
+            ty=None,
+        )
 
     def _new_cont(self) -> str:
         self._k += 1
@@ -300,14 +360,24 @@ class _Lowering:
 
     def run(self) -> Function:
         self._b.block('start')
-        self._lp = self._b.call(self._h['paal_localsplus'], [(Ty.L, self._frame)], ty=Ty.L)  # type: ignore[assignment]
+
+        self._lp = self._b.call(  # type: ignore[assignment]
+            self._h['paal_localsplus'],
+            [
+                (Ty.L, self._frame),
+            ],
+            ty=Ty.L,
+        )
+
         if self._loop is not None:
             # one 8-byte scratch home per carried local (allocs must live in the start block, per QBE).
             for local in sorted(self._loop.carried):
                 self._carried_scratch[local] = self._b.alloc8(8)
+
         for off, plan in self._inline_plans.items():
             # one scratch frame per inlined call (callee locals + operand stack), GC-invisible, per-invocation.
             self._inline_scratch[off] = self._b.alloc8(plan.callee_framesize * 8)
+
         self._b.jmp(self._decoded.entry_label)
 
         for block in self._decoded.blocks:
@@ -327,11 +397,13 @@ class _Lowering:
 
     def _block(self, block: Block) -> None:
         self._b.block(block.label)
+
         # loop-carried unboxing: is this block inside the loop region (where carried locals live in scratch, not boxed
         # in localsplus)? Set before lowering any instruction so the carried load/store/compare paths see it. The header
         # is where we route the loop-exit edge through a carried flush (rebox scratch -> localsplus on the way out).
         self._cur_region = self._loop is not None and block.label in self._loop.region
         self._cur_is_header = self._loop is not None and block.label == self._loop.header
+
         if self._registers:
             # the operand stack entering a block is fully materialized (predecessors flushed to localsplus at their
             # exits), so every entry starts as None (in localsplus at its position).
@@ -409,12 +481,16 @@ class _Lowering:
             if isinstance(entry, _Unboxed):
                 null = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_null']), [], ty=Ty.L))
                 self._b.store(null, self._slot_addr(self._nlp + i), ty=Ty.L)  # GC-safe placeholder
+
             elif entry is not None:
                 self._b.store(entry, self._slot_addr(self._nlp + i), ty=Ty.L)
+
         self._sync_sp(len(self._vstack))  # every operand slot now holds a valid stackref (boxed or NULL)
+
         for i, entry in enumerate(self._vstack):
             if isinstance(entry, _Unboxed):
                 self._b.store(self._rebox(entry.val, entry.is_float), self._slot_addr(self._nlp + i), ty=Ty.L)
+
         for i in range(len(self._vstack)):
             self._vstack[i] = None
 
@@ -423,17 +499,20 @@ class _Lowering:
         # not whitelisted (the caller then materializes + eager-lowers). Every op here is may_error==False and touches
         # no oparg-deep window, so its semantics are a short, exact transcription of its recipe.
         name = instr.opinfo.name
+
         if name in ('LOAD_FAST', 'LOAD_FAST_BORROW'):
             if self._carried(instr.oparg):
-                # a carried local lives unboxed in scratch: push its raw value directly (no localsplus load, no shim,
-                # no guard - the scratch only ever holds a compact int / double we put there).
+                # a carried local lives unboxed in scratch: push its raw value directly (no localsplus load, no shim, no
+                # guard - the scratch only ever holds a compact int / double we put there).
                 self._vstack.append(self._load_carried(instr.oparg))
                 return True
+
             # push a dup (owned) / borrow of the local, kept in a temp - the intermediate stack slot is never written.
             ref = self._b.load(self._slot_addr(instr.oparg), ty=Ty.L)
             shim = 'paal_sr_dup' if name == 'LOAD_FAST' else 'paal_sr_borrow'
             self._vstack.append(self._b.call(self._fnptr(self._h[shim]), [(Ty.L, ref)], ty=Ty.L))
             return True
+
         if name in ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW') and self._cur_region:
             slots = (instr.oparg >> 4, instr.oparg & 0xF)
             if any(self._carried(s) for s in slots):
@@ -448,12 +527,14 @@ class _Lowering:
                         self._vstack.append(self._b.call(self._fnptr(self._h[shim]), [(Ty.L, ref)], ty=Ty.L))
                 return True
             return False
+
         if name == 'LOAD_SMALL_INT':
             # push the (immortal, cached) small int as a boxed temp, without materializing - so a following const fast
             # path (i + 1) does not force a rebox of an unboxed operand already on the vstack.
             self._vstack.append(check.not_none(self._b.call(
                 self._fnptr(self._h['paal_small_int']), [(Ty.W, Const(instr.oparg))], ty=Ty.L)))
             return True
+
         if name == 'LOAD_CONST':
             # push co_consts[oparg] as a fresh owned stackref (paal_frame_const borrows, paal_sr_new increfs) without
             # materializing - so a following float/mixed fast path (x * 2.0) does not rebox an unboxed operand.
@@ -462,6 +543,7 @@ class _Lowering:
             self._vstack.append(check.not_none(self._b.call(
                 self._fnptr(self._h['paal_sr_new']), [(Ty.L, obj)], ty=Ty.L)))
             return True
+
         if name == 'STORE_FAST' and self._carried(instr.oparg):
             # a carried local: the top is a forwarded unboxed int/double (guaranteed by the analysis); write its raw
             # value to scratch. No rebox, no localsplus write, no xclose - the per-iteration round-trip we came to kill.
@@ -470,6 +552,7 @@ class _Lowering:
                 raise UnsupportedError('loop_carry', f'carried STORE_FAST at {instr.offset} lacks an unboxed top')
             self._b.store(top.val, self._carried_scratch[instr.oparg], ty=Ty.D if top.is_float else Ty.L)
             return True
+
         if name == 'STORE_FAST':
             # move the top into the local, closing the old local value. The old-value XCLOSE can run __del__ (a
             # safepoint), so materialize the rest of the stack and sync the stackpointer first. An unboxed top is
@@ -483,6 +566,7 @@ class _Lowering:
             self._b.store(val, self._slot_addr(instr.oparg), ty=Ty.L)
             self._b.call(self._fnptr(self._h['paal_sr_xclose']), [(Ty.L, old)], ty=None)
             return True
+
         if name == 'POP_TOP':
             top = self._vstack.pop()
             if isinstance(top, _Unboxed):
@@ -493,6 +577,7 @@ class _Lowering:
             self._sync_sp(len(self._vstack))
             self._b.call(self._fnptr(self._h['paal_sr_close']), [(Ty.L, val)], ty=None)
             return True
+
         return False
 
     def _rebox(self, val: Value, is_float: bool = False) -> Value:
