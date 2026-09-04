@@ -26,7 +26,7 @@ def test_jits_its_own_pyasm_bit_twiddlers() -> None:
     if not _native():
         pytest.skip('no native backend for this arch')
 
-    from pyasm.arm64.immediates import encode_logical_immediate  # noqa: PLC0415
+    from ..pyasm.arm64.immediates import encode_logical_immediate  # noqa: PLC0415
 
     # reference on the interpreter, before the JIT is installed
     reference = {}

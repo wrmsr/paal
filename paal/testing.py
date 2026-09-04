@@ -35,9 +35,11 @@ def instrumented() -> bool:
 
 
 def wait_compiled(fn: ta.Any, *, timeout: float = 10.0) -> str:
-    """Poll `fn`'s compile state until READY or FAILED, returning it. The default timeout is generous because the very
+    """
+    Poll `fn`'s compile state until READY or FAILED, returning it. The default timeout is generous because the very
     first compile in a process pays a one-time cold start (lazily importing the pyqbe/pyasm backend). Under
-    instrumentation the timeout is disabled, so single-stepping the compiler in a debugger never gives up early."""
+    instrumentation the timeout is disabled, so single-stepping the compiler in a debugger never gives up early.
+    """
 
     deadline = time.monotonic() + (math.inf if instrumented() else timeout)
     state = get_code_state(fn)

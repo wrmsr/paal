@@ -16,8 +16,10 @@ import typing as ta
 
 
 class Ty(enum.Enum):
-    """The QBE base types v1 uses: a 64-bit long (pointers, _PyStackRef), a 32-bit word (oparg, bools), and a 64-bit
-    double (float-arithmetic fast path: the unboxed ob_fval, passed to/from PyFloat_FromDouble in an FP register)."""
+    """
+    The QBE base types v1 uses: a 64-bit long (pointers, _PyStackRef), a 32-bit word (oparg, bools), and a 64-bit
+    double (float-arithmetic fast path: the unboxed ob_fval, passed to/from PyFloat_FromDouble in an FP register).
+    """
 
     W = 'w'
     L = 'l'
@@ -95,9 +97,11 @@ class Or(Bin):
 
 @dc.dataclass(frozen=True)
 class Cmp(Inst):
-    """A QBE comparison: ``dst = op lhs, rhs`` producing a 0/1 in ``ty`` (w or l). ``op`` carries the full type-suffixed
+    """
+    A QBE comparison: ``dst = op lhs, rhs`` producing a 0/1 in ``ty`` (w or l). ``op`` carries the full type-suffixed
     mnemonic (``cnew``/``ceqw``/``ceql``/``csltw``/...) so the operand width is in the mnemonic, the result in ``ty``.
-    Renders exactly like a Bin; kept a distinct node because ``op`` is per-instance, not a subclass constant."""
+    Renders exactly like a Bin; kept a distinct node because ``op`` is per-instance, not a subclass constant.
+    """
 
     dst: Temp
     ty: Ty
@@ -108,8 +112,10 @@ class Cmp(Inst):
 
 @dc.dataclass(frozen=True)
 class Load(Inst):
-    """Load from ``addr`` into a ``ty``-sized dst. ``op`` overrides the QBE load mnemonic (default ``load{ty}``); e.g.
-    ``loaduw`` loads a 32-bit value zero-extended into an ``l`` dst - to unbox a PyLong digit without over-reading."""
+    """
+    Load from ``addr`` into a ``ty``-sized dst. ``op`` overrides the QBE load mnemonic (default ``load{ty}``); e.g.
+    ``loaduw`` loads a 32-bit value zero-extended into an ``l`` dst - to unbox a PyLong digit without over-reading.
+    """
 
     dst: Temp
     ty: Ty
@@ -128,8 +134,10 @@ class Store(Inst):
 
 @dc.dataclass(frozen=True)
 class Conv(Inst):
-    """A unary conversion (QBE ``%dst =<ty> <op> <src>``). Used for ``sltof`` - a signed 64-bit int to an IEEE double -
-    when a mixed ``int OP float`` coerces its integer operand before the machine float op."""
+    """
+    A unary conversion (QBE ``%dst =<ty> <op> <src>``). Used for ``sltof`` - a signed 64-bit int to an IEEE double -
+    when a mixed ``int OP float`` coerces its integer operand before the machine float op.
+    """
 
     dst: Temp
     ty: Ty
@@ -139,10 +147,12 @@ class Conv(Inst):
 
 @dc.dataclass(frozen=True)
 class Alloc(Inst):
-    """Stack-allocate ``size`` bytes (8-aligned) in the function's frame; ``dst`` is a pointer to it. QBE requires these
+    """
+    Stack-allocate ``size`` bytes (8-aligned) in the function's frame; ``dst`` is a pointer to it. QBE requires these
     in the start block. Used for the trace optimizer's loop-carried scratch: GC-invisible per-invocation storage for an
     unboxed int held across a loop back-edge (a baked static buffer would race across threads in free-threaded
-    builds, so it must be stack-local)."""
+    builds, so it must be stack-local).
+    """
 
     dst: Temp
     size: int = 8

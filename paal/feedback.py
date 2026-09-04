@@ -123,6 +123,7 @@ class FeedbackBuffer:
 
     def word_addr(self, word_index: int) -> int:
         """The address of a given operand word - baked into the generated code as an immediate."""
+
         return self._addr + word_index * _WORD
 
     def _word(self, index: int) -> int:

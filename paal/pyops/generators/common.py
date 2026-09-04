@@ -56,7 +56,7 @@ class TokenIterator:
         return self.look_ahead
 
 
-ROOT = pathlib.Path(__file__).parent.parent.parent.resolve()
+ROOT = pathlib.Path(__file__).parent.parent.parent.parent.resolve()
 DEFAULT_INPUT = (ROOT / 'Python/bytecodes.c').as_posix()
 
 

@@ -9,10 +9,9 @@ file is checked in; a test asserts it is up to date.
 import dataclasses as dc
 import os.path
 
-import pyops
-from pyops.analyzer import Uop
-from pyops.analyzer import analyze_files
-
+from .. import pyops
+from ..pyops.analyzer import Uop
+from ..pyops.analyzer import analyze_files
 from .intrinsics import BuildContainer
 from .intrinsics import CallFunctionEx
 from .intrinsics import CheckLocalBound

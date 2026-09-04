@@ -18,11 +18,13 @@ import ctypes
 
 
 def cpython_symbol_addr(name: str) -> int:
-    """Absolute address of an exported CPython C-API symbol (function or data), via the current process image.
+    """
+    Absolute address of an exported CPython C-API symbol (function or data), via the current process image.
 
     Raises AttributeError if the symbol is not exported - which is the fail-closed outcome we want: a leaf the generated
     code cannot reach directly must instead go through a declared `paal_*` shim.
     """
+
     sym = getattr(ctypes.pythonapi, name)  # dlsym on the running interpreter; AttributeError if absent
     addr = ctypes.cast(sym, ctypes.c_void_p).value
     if addr is None:  # pragma: no cover - a resolved symbol always has an address
@@ -31,7 +33,8 @@ def cpython_symbol_addr(name: str) -> int:
 
 
 class SymbolTable(dict[str, int]):
-    """A helper-address map that falls back to `ctypes.pythonapi` for any symbol not in the `_rt` table.
+    """
+    A helper-address map that falls back to `ctypes.pythonapi` for any symbol not in the `_rt` table.
 
     Constructed from `_rt.get_helper_addrs()`; a lookup for a plain CPython export (not a `paal_*` shim) resolves on
     demand and is memoized back into the dict, so each symbol is dlsym'd at most once per compile session.

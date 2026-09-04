@@ -178,8 +178,10 @@ def analyze_inline(
         func_of_addr: dict[int, types.CodeType],
         type_of_addr: dict[int, type] | None = None,
 ) -> tuple[dict[int, InlinePlan], list[object]]:
-    """{CALL offset -> InlinePlan} for each method-cache'd LOAD_ATTR directly followed by an inlinable CALL, plus the
-    objects to keep alive (the callee code objects, whose names/consts get baked). Fail-closed throughout."""
+    """
+    {CALL offset -> InlinePlan} for each method-cache'd LOAD_ATTR directly followed by an inlinable CALL, plus the
+    objects to keep alive (the callee code objects, whose names/consts get baked). Fail-closed throughout.
+    """
 
     if not method_cache:
         return {}, []

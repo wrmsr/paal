@@ -7,7 +7,7 @@ import sys
 import pytest
 
 
-QBE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'ref', 'qbe'))
+QBE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', 'ref', 'qbe'))
 
 
 def all_ssa_files(underscore: bool = False) -> list[str]:

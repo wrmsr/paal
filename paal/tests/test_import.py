@@ -2,8 +2,6 @@ import sys
 import time
 import types
 
-from pyasm.arm64.assembler import Arm64Assembler
-
 from .. import CodeInfo
 from .. import CompileFailure
 from .. import _rt
@@ -19,6 +17,7 @@ from .. import is_compiled
 from .. import is_installed
 from .. import shutdown
 from .. import take_compile_request
+from ..pyasm.arm64.assembler import Arm64Assembler
 
 
 ##

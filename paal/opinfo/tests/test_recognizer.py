@@ -6,9 +6,8 @@ these tests pin the recognizer's own behavior.
 """
 import os
 
-import pyops
-from pyops.analyzer import analyze_files
-
+from ... import pyops
+from ...pyops.analyzer import analyze_files
 from .. import OP_INFO_BY_NAME
 from .._gen import SUPPORTED
 from .._gen import build_op_infos

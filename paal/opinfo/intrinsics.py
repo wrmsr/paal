@@ -129,8 +129,10 @@ class XClose(Intrinsic):
 
 @dc.dataclass(frozen=True)
 class CheckLocalBound(Intrinsic):
-    """Raise UnboundLocalError (naming local `index`) if that local slot is NULL, else continue. The guard of
-    LOAD_FAST_CHECK / DELETE_FAST; may_error (the raise takes the op's error exit)."""
+    """
+    Raise UnboundLocalError (naming local `index`) if that local slot is NULL, else continue. The guard of
+    LOAD_FAST_CHECK / DELETE_FAST; may_error (the raise takes the op's error exit).
+    """
 
     index: OpargExpr
 
@@ -201,7 +203,8 @@ class IsNotNone(Intrinsic):
 
 @dc.dataclass(frozen=True)
 class BuildContainer(Intrinsic):
-    """out = build a container from the operand-stack values[] window via `shim` (may raise on allocation/hashing).
+    """
+    out = build a container from the operand-stack values[] window via `shim` (may raise on allocation/hashing).
 
     A marker for the lowerer's bespoke build path: the values are variable-arity (BUILD_MAP takes 2 per pair), and the
     shim borrows them into the container while the generated code closes the inputs - neither expressible in the
@@ -214,20 +217,25 @@ class BuildContainer(Intrinsic):
 
 @dc.dataclass(frozen=True)
 class SetFunctionAttribute(Intrinsic):
-    """SET_FUNCTION_ATTRIBUTE(oparg) (attr, func -- func): install attr into func's defaults/closure/annotations slot
+    """
+    SET_FUNCTION_ATTRIBUTE(oparg) (attr, func -- func): install attr into func's defaults/closure/annotations slot
     (by oparg) and pass func through. A marker for the lowerer's bespoke path (attr is stolen into an internal field
-    and func moves down a slot, past the consumed attr - not a fixed-slot shape)."""
+    and func moves down a slot, past the consumed attr - not a fixed-slot shape).
+    """
 
 
 @dc.dataclass(frozen=True)
 class UnpackSequence(Intrinsic):
-    """UNPACK_SEQUENCE(oparg): unpack the sequence into `oparg` stack slots. A marker for the lowerer's bespoke path -
-    it steals the sequence and calls the unpack helper with a pointer to the (oparg-sized) output window."""
+    """
+    UNPACK_SEQUENCE(oparg): unpack the sequence into `oparg` stack slots. A marker for the lowerer's bespoke path -
+    it steals the sequence and calls the unpack helper with a pointer to the (oparg-sized) output window.
+    """
 
 
 @dc.dataclass(frozen=True)
 class DoCall(Intrinsic):
-    """out = vectorcall of the operand-stack [callable, self_or_null, args[oparg]] window (may raise).
+    """
+    out = vectorcall of the operand-stack [callable, self_or_null, args[oparg]] window (may raise).
 
     A marker for the lowerer's bespoke CALL path: the args are variable-arity and the input cleanup is a runtime-count
     loop, neither of which the fixed-slot recipe walk expresses. The lowerer computes the localsplus args pointer,
@@ -239,15 +247,18 @@ class DoCall(Intrinsic):
 
 @dc.dataclass(frozen=True)
 class DoCallKw(Intrinsic):
-    """out = vectorcall of the [callable, self_or_null, args[oparg], kwnames] window (may raise). Like DoCall but the
-    trailing kwnames tuple names the keyword arguments; a marker for the lowerer's bespoke CALL path."""
+    """
+    out = vectorcall of the [callable, self_or_null, args[oparg], kwnames] window (may raise). Like DoCall but the
+    trailing kwnames tuple names the keyword arguments; a marker for the lowerer's bespoke CALL path.
+    """
 
     out: str
 
 
 @dc.dataclass(frozen=True)
 class CallFunctionEx(Intrinsic):
-    """out = PyObject_Call over the [func, null, callargs, kwargs] window (may raise) - the `f(*args, **kwargs)` form.
+    """
+    out = PyObject_Call over the [func, null, callargs, kwargs] window (may raise) - the `f(*args, **kwargs)` form.
 
     A marker for the lowerer's bespoke CALL_FUNCTION_EX path: the shim folds in _MAKE_CALLARGS_A_TUPLE (coerce a non-
     tuple callargs, with ceval's error rewrite) then PyObject_Call, with kwargs being NULL when the call has no `**`.
@@ -260,7 +271,8 @@ class CallFunctionEx(Intrinsic):
 
 @dc.dataclass(frozen=True)
 class ForIter(Intrinsic):
-    """FOR_ITER: advance the iterator (kept on the stack). On success pushes `out` (the next value) and falls
+    """
+    FOR_ITER: advance the iterator (kept on the stack). On success pushes `out` (the next value) and falls
     through; on clean exhaustion jumps to the loop-exit target; a real iterator error goes to the error exit.
 
     A marker for the lowerer's bespoke FOR_ITER path: the two edges have different operand-stack depths (next is only
@@ -272,35 +284,44 @@ class ForIter(Intrinsic):
 
 @dc.dataclass(frozen=True)
 class PushExcInfo(Intrinsic):
-    """PUSH_EXC_INFO(exc -- prev_exc, new_exc): install `exc` as the handled exception (tstate->exc_info) and push the
+    """
+    PUSH_EXC_INFO(exc -- prev_exc, new_exc): install `exc` as the handled exception (tstate->exc_info) and push the
     previous one below it (new_exc is the same stackref, moved up). A marker for the lowerer's bespoke path - it calls
-    paal_push_exc_info and moves the incoming exception up a slot, neither expressible as a fixed-slot recipe."""
+    paal_push_exc_info and moves the incoming exception up a slot, neither expressible as a fixed-slot recipe.
+    """
 
 
 @dc.dataclass(frozen=True)
 class RaiseVarargs(Intrinsic):
-    """RAISE_VARARGS(oparg): the `raise` statement. oparg 0 = bare re-raise, 1 = `raise exc`, 2 = `raise exc from Y`.
+    """
+    RAISE_VARARGS(oparg): the `raise` statement. oparg 0 = bare re-raise, 1 = `raise exc`, 2 = `raise exc from Y`.
     A marker for the lowerer's bespoke terminator - it steals the oparg-many operands, calls paal_raise, and jumps to
-    this instruction's exception dest (an enclosing handler if protected, else the frame exit)."""
+    this instruction's exception dest (an enclosing handler if protected, else the frame exit).
+    """
 
 
 @dc.dataclass(frozen=True)
 class Reraise(Intrinsic):
-    """RERAISE(0): steal the exception on top of the stack, set it as the raised exception, and re-enter unwinding. A
+    """
+    RERAISE(0): steal the exception on top of the stack, set it as the raised exception, and re-enter unwinding. A
     marker for the lowerer's bespoke path (it sets tstate's exception then jumps to this instruction's exception dest -
-    an enclosing handler if the RERAISE is itself protected, else the frame exit)."""
+    an enclosing handler if the RERAISE is itself protected, else the frame exit).
+    """
 
 
 @dc.dataclass(frozen=True)
 class SwapOp(Intrinsic):
-    """SWAP(oparg): exchange the top of the operand stack with the value oparg-deep below it (the window between is
+    """
+    SWAP(oparg): exchange the top of the operand stack with the value oparg-deep below it (the window between is
     untouched). A marker for the lowerer's bespoke path: it swaps two localsplus slots in place - a pure relabeling, so
-    no value flows through the fixed-slot recipe walk and there is no refcount effect."""
+    no value flows through the fixed-slot recipe walk and there is no refcount effect.
+    """
 
 
 @dc.dataclass(frozen=True)
 class CompareOp(Intrinsic):
-    """COMPARE_OP: out = PyObject_RichCompare(left, right, oparg >> 5), then coerced to a bool when oparg & 16 is set.
+    """
+    COMPARE_OP: out = PyObject_RichCompare(left, right, oparg >> 5), then coerced to a bool when oparg & 16 is set.
 
     A marker for the lowerer's bespoke path: the `oparg & 16` cast is a compile-time branch (the lowerer emits only the
     taken arm) and the coerce path does a raw Py_DECREF of the comparison result, neither of which the fixed-slot recipe
@@ -333,7 +354,8 @@ class LeafCallTable(Intrinsic):
 
 @dc.dataclass(frozen=True)
 class LeafCallInt(Intrinsic):
-    """out = sym(args...): a call to a runtime leaf returning a C int (0/1/-1). may_error: a result < 0 jumps to the
+    """
+    out = sym(args...): a call to a runtime leaf returning a C int (0/1/-1). may_error: a result < 0 jumps to the
     error exit (the int-error contract, distinct from LeafCall's NULL sentinel). The result is a 0/1 flag for a
     BoolFromInt once the error is checked. This is how the predicate ops (TO_BOOL/CONTAINS_OP) call PyObject_IsTrue /
     PySequence_Contains directly - no bool-materializing C shim.
@@ -347,8 +369,10 @@ class LeafCallInt(Intrinsic):
 
 @dc.dataclass(frozen=True)
 class Identity(Intrinsic):
-    """out = (left is right): a 0/1 flag from PyObject* pointer equality (the DSL's Py_Is). Pure - no error, no refcount
-    effect. Feeds BoolFromInt (IS_OP)."""
+    """
+    out = (left is right): a 0/1 flag from PyObject* pointer equality (the DSL's Py_Is). Pure - no error, no refcount
+    effect. Feeds BoolFromInt (IS_OP).
+    """
 
     left: str
     right: str
@@ -357,7 +381,8 @@ class Identity(Intrinsic):
 
 @dc.dataclass(frozen=True)
 class BoolFromInt(Intrinsic):
-    """out = ((flag ^ invert) ? Py_True : Py_False) as an immortal _PyStackRef. `flag` is a 0/1 word (from LeafCallInt
+    """
+    out = ((flag ^ invert) ? Py_True : Py_False) as an immortal _PyStackRef. `flag` is a 0/1 word (from LeafCallInt
     or Identity); `invert` is a compile-time oparg bit xored in (the negate flag of IS_OP/CONTAINS_OP), or None. The
     interned bool is materialized with no allocation and no per-op shim - the `res = flag ? True : False` DSL idiom.
     """

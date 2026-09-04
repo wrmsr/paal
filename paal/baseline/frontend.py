@@ -44,8 +44,10 @@ class UnsupportedError(Exception):
 
 @dc.dataclass(frozen=True)
 class HandlerInfo:
-    """The exception handler protecting an instruction (from co_exceptiontable). On an error the lowerer unwinds the
-    operand stack to `level`, pushes the faulting offset if `lasti`, pushes the exception, and jumps to `target`."""
+    """
+    The exception handler protecting an instruction (from co_exceptiontable). On an error the lowerer unwinds the
+    operand stack to `level`, pushes the faulting offset if `lasti`, pushes the exception, and jumps to `target`.
+    """
 
     target: int             # handler entry bytecode offset (a block leader)
     level: int              # operand-stack depth the handler expects (before the exception is pushed)

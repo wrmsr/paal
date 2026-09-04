@@ -102,8 +102,7 @@ def test_derived_views_come_from_single_list() -> None:
 
 def test_codegen_validates_name_flow() -> None:
     # a recipe that reads a value it never produced must fail the build, not silently generate
-    from pyops.analyzer import analyze_files  # noqa: PLC0415
-
+    from ...pyops.analyzer import analyze_files  # noqa: PLC0415
     from .._gen import _build_one  # noqa: PLC0415
     from .._gen import _csrc_path  # noqa: PLC0415
 

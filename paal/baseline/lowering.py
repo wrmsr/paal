@@ -85,11 +85,13 @@ Env: ta.TypeAlias = dict[str, Value]
 
 @dc.dataclass(frozen=True)
 class _Unboxed:
-    """A register-mode VStack entry holding a raw machine number in a temp, not a boxed stackref: either a Py_ssize_t (a
+    """
+    A register-mode VStack entry holding a raw machine number in a temp, not a boxed stackref: either a Py_ssize_t (a
     known compact int, |value| < 2**30; `is_float=False`) or an IEEE double (`is_float=True`). Produced by a specialized
     int/float op that forwards its result unboxed to a consuming op; reboxed (materialized) only when a boxed value is
     needed. The trace optimizer's core: intermediates never touch the heap. Int and float never mix in one chain (the
-    feedback specializes a site as one or the other), so the flag is fixed per value."""
+    feedback specializes a site as one or the other), so the flag is fixed per value.
+    """
 
     val: Value
     is_float: bool = False
@@ -101,11 +103,13 @@ _VEntry: ta.TypeAlias = 'Value | _Unboxed | None'
 
 @dc.dataclass(frozen=True)
 class _InlineCtx:
-    """Active while lowering an inlined callee's body into its scratch frame (docs/29). The callee runs eager with
+    """
+    Active while lowering an inlined callee's body into its scratch frame (docs/29). The callee runs eager with
     `self._lp` pointed at `scratch`; the caller's real call window stays intact and GC-visible, so a callee guard-miss /
     error just releases the live scratch refs and deopts-to-ceval at the CALL. `call_nlp`/`call_instr` are the caller's,
     for setting the caller frame's stackpointer + instr_ptr (its live depth is fixed at the call site through the
-    body)."""
+    body).
+    """
 
     scratch: Value          # the callee scratch-frame pointer (locals then operand stack)
     callee_nlp: int         # callee locals span (operand stack begins here)

@@ -16,14 +16,13 @@ materialization shim family (v3), variable-arity stack windows and runtime contr
 """
 import dataclasses as dc
 
-from pyops.analyzer import Uop
-from pyops.lexer import Token
-from pyops.parsing import BlockStmt
-from pyops.parsing import IfStmt
-from pyops.parsing import MacroIfStmt
-from pyops.parsing import SimpleStmt
-from pyops.parsing import Stmt
-
+from ..pyops.analyzer import Uop
+from ..pyops.lexer import Token
+from ..pyops.parsing import BlockStmt
+from ..pyops.parsing import IfStmt
+from ..pyops.parsing import MacroIfStmt
+from ..pyops.parsing import SimpleStmt
+from ..pyops.parsing import Stmt
 from .intrinsics import AsObjectBorrow
 from .intrinsics import AsObjectSteal
 from .intrinsics import BoolFromInt

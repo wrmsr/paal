@@ -57,7 +57,8 @@ def _remark(fn: F, **updates: ta.Any) -> F:
 
 
 def compile_under_instrumentation(fn: F) -> F:
-    """Mark `fn` to be JIT-compiled even while tracing/profiling/monitoring is active.
+    """
+    Mark `fn` to be JIT-compiled even while tracing/profiling/monitoring is active.
 
     Handy for single-stepping the compiler itself in a debugger: under a trace function the baseline normally refuses
     (fails closed), so the target function never reaches the codegen you want to watch. This opts that one function out.

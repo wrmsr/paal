@@ -87,4 +87,4 @@ def main(roots: list[str]) -> None:
 
 
 if __name__ == '__main__':
-    main(sys.argv[1:] or ['paal', 'pyasm', 'pyqbe', 'pyops'])
+    main(sys.argv[1:] or ['paal'])
