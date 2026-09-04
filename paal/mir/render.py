@@ -29,25 +29,33 @@ from .nodes import Value
 def render_value(v: Value) -> str:
     if isinstance(v, Temp):
         return f'%{v.name}'
+
     if isinstance(v, Const):
         return str(v.value)
+
     raise TypeError(v)
 
 
 def render_inst(inst: Inst) -> str:
     if isinstance(inst, Copy):
         return f'%{inst.dst.name} ={inst.ty.value} copy {render_value(inst.src)}'
+
     if isinstance(inst, (Bin, Cmp)):
         return f'%{inst.dst.name} ={inst.ty.value} {inst.op} {render_value(inst.lhs)}, {render_value(inst.rhs)}'
+
     if isinstance(inst, Load):
         op = inst.op if inst.op is not None else f'load{inst.ty.value}'
         return f'%{inst.dst.name} ={inst.ty.value} {op} {render_value(inst.addr)}'
+
     if isinstance(inst, Store):
         return f'store{inst.ty.value} {render_value(inst.val)}, {render_value(inst.addr)}'
+
     if isinstance(inst, Alloc):
         return f'%{inst.dst.name} =l alloc8 {inst.size}'
+
     if isinstance(inst, Conv):
         return f'%{inst.dst.name} ={inst.ty.value} {inst.op} {render_value(inst.src)}'
+
     if isinstance(inst, Call):
         args = ', '.join(f'{a.ty.value} {render_value(a.val)}' for a in inst.args)
         callexpr = f'call {render_value(inst.fn)}({args})'
@@ -55,16 +63,20 @@ def render_inst(inst: Inst) -> str:
             return callexpr
         ty = check.not_none(inst.ty)
         return f'%{inst.dst.name} ={ty.value} {callexpr}'
+
     raise TypeError(inst)
 
 
 def render_term(term: Term) -> str:
     if isinstance(term, Jmp):
         return f'jmp @{term.target}'
+
     if isinstance(term, Jnz):
         return f'jnz {render_value(term.cond)}, @{term.if_true}, @{term.if_false}'
+
     if isinstance(term, Ret):
         return 'ret' if term.value is None else f'ret {render_value(term.value)}'
+
     raise TypeError(term)
 
 

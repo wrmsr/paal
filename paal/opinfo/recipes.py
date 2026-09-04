@@ -7,9 +7,9 @@ RETURN_VALUE), oparg-conditional pushes (LOAD_GLOBAL, LOAD_ATTR), and the int-er
 family (TO_BOOL, COMPARE_OP, IS_OP, CONTAINS_OP, UNARY_NOT) plus LOAD_SMALL_INT's immortal-array load.
 
 This module is build-time INPUT to the codegen - never imported at runtime. `_gen.SUPPORTED` lists every compiled op;
-for each, `_gen` uses this override if present, else the recognizer. Both go through the same validation into the
-single declarative runtime table `_op_infos.py`. Recipes reproduce an opcode's stack effect + value semantics, not its
-full DSL body (specialization/quickening is ignored).
+for each, `_gen` uses this override if present, else the recognizer. Both go through the same validation into the single
+declarative runtime table `_op_infos.py`. Recipes reproduce an opcode's stack effect + value semantics, not its full DSL
+body (specialization/quickening is ignored).
 """
 import dataclasses as dc
 
@@ -54,11 +54,15 @@ from .intrinsics import XClose
 
 @dc.dataclass(frozen=True, kw_only=True)
 class Recipe:
-    semantic_uop: str               # the pyops uop whose stack effect/properties this recipe is validated against
+    # the pyops uop whose stack effect/properties this recipe is validated against
+    semantic_uop: str
     body: tuple[Intrinsic, ...]
-    control: str = 'next'           # how the op ends its block: 'next'|'return'|'jump'|'branch' (see OpInfo)
-    branch_flag: str = ''           # for control=='branch', the recipe-local word to jnz on
-    also_uops: tuple[str, ...] = ()  # extra append-only uops whose pushes join the stack shape (LOAD_GLOBAL's null)
+    # how the op ends its block: 'next'|'return'|'jump'|'branch' (see OpInfo)
+    control: str = 'next'
+    # for control=='branch', the recipe-local word to jnz on
+    branch_flag: str = ''
+    # extra append-only uops whose pushes join the stack shape (LOAD_GLOBAL's null)
+    also_uops: tuple[str, ...] = ()
     # explicit (inputs, outputs) net stack effect, each a tuple of size-1 slot names - for a composite op whose uops
     # split the effect across a consumed intermediate (POP_JUMP_IF_NONE), so no single uop has the net shape.
     stack: tuple[tuple[str, ...], tuple[str, ...]] | None = None
@@ -556,10 +560,10 @@ RECIPES: dict[str, Recipe] = {
     ),
 
     # Container spreads: LIST_EXTEND/SET_UPDATE/DICT_UPDATE all share LIST_APPEND's shape (an oparg-deep target
-    # container, peeked; the iterable/mapping on top, consumed). Each shim updates the target in place and returns
-    # 0/-1, folding in ceval's exact error-message rewrite; the recipe closes the consumed top on success (teardown
-    # closes it on the error exit). Named single-slot inputs across the `unused[oparg-1]` window are loaded at their
-    # correct oparg-deep localsplus offsets by the generic lowering walk.
+    # container, peeked; the iterable/mapping on top, consumed). Each shim updates the target in place and returns 0/-1,
+    # folding in ceval's exact error-message rewrite; the recipe closes the consumed top on success (teardown closes it
+    # on the error exit). Named single-slot inputs across the `unused[oparg-1]` window are loaded at their correct
+    # oparg-deep localsplus offsets by the generic lowering walk.
     'LIST_EXTEND': Recipe(
         semantic_uop='_LIST_EXTEND',
         body=(
@@ -1195,10 +1199,10 @@ RECIPES: dict[str, Recipe] = {
     ),
 
     # END_FOR closes the leftover value. In a plain loop it is dead code (FOR_ITER's exhausted jump skips it), but it is
-    # still decoded, so it needs a recipe. POP_ITER is a POP_TOP that closes the exhausted iterator.
-    # LOAD_GLOBAL spans two uops: _LOAD_GLOBAL pushes the value, _PUSH_NULL_CONDITIONAL pushes a NULL above it when
-    # oparg&1 (the call form, so a following CALL sees callable=value, self_or_null=NULL). paal_load_global does the
-    # globals->builtins lookup and hands back an owned PyObject* (or NULL on NameError) for the usual Steal path.
+    # still decoded, so it needs a recipe. POP_ITER is a POP_TOP that closes the exhausted iterator. LOAD_GLOBAL spans
+    # two uops: _LOAD_GLOBAL pushes the value, _PUSH_NULL_CONDITIONAL pushes a NULL above it when oparg&1 (the call
+    # form, so a following CALL sees callable=value, self_or_null=NULL). paal_load_global does the globals->builtins
+    # lookup and hands back an owned PyObject* (or NULL on NameError) for the usual Steal path.
     'LOAD_GLOBAL': Recipe(
         semantic_uop='_LOAD_GLOBAL',
         also_uops=('_PUSH_NULL_CONDITIONAL',),

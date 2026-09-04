@@ -49,18 +49,32 @@ class OptoCompiler:
             callee_feedback: ta.Callable[[types.CodeType], FeedbackBuffer | None] | None = None,
     ) -> CompileResult:
         # `feedback` is the buffer the baseline recorded while the function ran hot; the opto tier specializes on it.
-        # `callee_feedback` looks up another code object's recorded feedback - how an inlined callee's spliced body
-        # gets its own specialization plan (see codegen._specialize_inline_plan).
+        # `callee_feedback` looks up another code object's recorded feedback - how an inlined callee's spliced body gets
+        # its own specialization plan (see codegen._specialize_inline_plan).
         try:
             cg = codegen(
-                code, target=self._target, registers=self._registers, specialize=feedback,
+                code,
+                target=self._target,
+                registers=self._registers,
+                specialize=feedback,
                 callee_feedback=callee_feedback,
             )
         except UnsupportedError as e:
-            return CompileFailure(reason=e.reason, detail=e.detail, instructions=format_instructions(code))
+            return CompileFailure(
+                reason=e.reason,
+                detail=e.detail,
+                instructions=format_instructions(code),
+            )
 
         # Carry the consumed feedback buffer forward into the optimized metadata. Load-bearing beyond observability:
         # a *caller's* later opto compile finds an inline candidate's recorded feedback through the candidate's
         # compiled metadata - which, once the candidate has itself tiered up, is THIS metadata. (It also keeps the
         # buffer pinned for the optimized code's lifetime, and get_type_feedback() working after tier-up.)
-        return build_compiled(code, dc.replace(cg, feedback=feedback), kind='optimized')
+        return build_compiled(
+            code,
+            dc.replace(
+                cg,
+                feedback=feedback,
+            ),
+            kind='optimized',
+        )

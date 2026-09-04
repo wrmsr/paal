@@ -152,8 +152,8 @@ def _build_one(analysis: object, name: str, recipe: Recipe) -> OpInfo:
 
     # Unconditional outputs must be produced (or be pass-through: an output whose name is also an input, e.g. FOR_ITER's
     # `iter`, which stays on the stack). A conditional output (size like 'oparg&1') the recipe does NOT produce is
-    # allowed: the op form is unsupported and the front-end refuses opargs that make the slot present
-    # (see OpInfo.refuse_when_present). A self-lowering marker (its bespoke lowering owns the whole stack effect, e.g.
+    # allowed: the op form is unsupported and the front-end refuses opargs that make the slot present (see
+    # OpInfo.refuse_when_present). A self-lowering marker (its bespoke lowering owns the whole stack effect, e.g.
     # PUSH_EXC_INFO's two fresh outputs) is trusted to produce its outputs; the fixed-slot check does not apply.
     self_lowering = any(isinstance(i, _SELF_LOWERING) for i in recipe.body)
     input_names = {slot_name(s) for s in inputs}
@@ -199,9 +199,9 @@ def _build_one(analysis: object, name: str, recipe: Recipe) -> OpInfo:
     )
 
 
-# The opcodes the baseline tier compiles, in table order. An op with a hand-authored entry in recipes.py (RECIPES,
-# used here as OVERRIDES) uses it - those are the bespoke, oparg-conditional, and shim-fold shapes the recognizer
-# defers on. Every other op is derived from its pyops uop body by the recognizer.
+# The opcodes the baseline tier compiles, in table order. An op with a hand-authored entry in recipes.py (RECIPES, used
+# here as OVERRIDES) uses it - those are the bespoke, oparg-conditional, and shim-fold shapes the recognizer defers on.
+# Every other op is derived from its pyops uop body by the recognizer.
 SUPPORTED: tuple[str, ...] = (
     'LOAD_FAST',
     'LOAD_FAST_BORROW',
@@ -346,12 +346,14 @@ def _pp(obj: object, level: int) -> str:
         pad = _INDENT * (level + 1)
         inner = ''.join(f'{pad}{f.name}={_pp(getattr(obj, f.name), level + 1)},\n' for f in fields)
         return f'{type(obj).__name__}(\n{inner}{_INDENT * level})'
+
     if isinstance(obj, tuple):
         if not obj:
             return '()'
         pad = _INDENT * (level + 1)
         inner = ''.join(f'{pad}{_pp(x, level + 1)},\n' for x in obj)
         return f'(\n{inner}{_INDENT * level})'
+
     return repr(obj)
 
 

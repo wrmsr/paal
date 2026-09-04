@@ -84,14 +84,30 @@ _DIRECT_INT_LEAVES: frozenset[str] = frozenset({
 })
 
 # uop parts that carry no operand-stack semantics we model; skipped when picking an instruction's single semantic uop.
-_NOISE_UOP_PREFIXES = ('_SPECIALIZE_', '_GUARD_')
-_NOISE_UOP_NAMES = frozenset({'_CHECK_PERIODIC', '_CHECK_PERIODIC_IF_NOT_YIELD_FROM', '_MAYBE_EXPAND_METHOD'})
+_NOISE_UOP_PREFIXES = (
+    '_SPECIALIZE_',
+    '_GUARD_',
+)
+_NOISE_UOP_NAMES = frozenset({
+    '_CHECK_PERIODIC',
+    '_CHECK_PERIODIC_IF_NOT_YIELD_FROM',
+    '_MAYBE_EXPAND_METHOD',
+})
 
 # statement-leading identifiers that are pure noise (no operand-stack effect).
-_NOISE_CALLS = frozenset({'assert', 'DEAD', 'INPUTS_DEAD', 'DECREF_INPUTS', 'STAT_INC'})
+_NOISE_CALLS = frozenset({
+    'assert',
+    'DEAD',
+    'INPUTS_DEAD',
+    'DECREF_INPUTS',
+    'STAT_INC',
+})
 
 # error-exit calls that appear as the body of an `if (X == NULL) { ... }` (equivalent to ERROR_IF(X == NULL)).
-_ERROR_EXITS = frozenset({'ERROR_NO_POP', 'ERROR_IF'})
+_ERROR_EXITS = frozenset({
+    'ERROR_NO_POP',
+    'ERROR_IF',
+})
 
 # _PyStackRef_* wrappers that map to a single-input intrinsic producing a value.
 _STACKREF_VALUE_OPS: dict[str, type[Intrinsic]] = {
@@ -105,12 +121,16 @@ _STACKREF_VALUE_OPS: dict[str, type[Intrinsic]] = {
 }
 
 
-@dc.dataclass
+@dc.dataclass()
 class _Env:
-    stack_inputs: frozenset[str]                                   # names that are operand-stack inputs (Refs)
-    values: set[str] = dc.field(default_factory=set)              # names produced by intrinsics (temps) or inputs
-    opargs: dict[str, OpargExpr] = dc.field(default_factory=dict)  # names bound to an oparg expression
-    inverts: dict[str, OpargExpr] = dc.field(default_factory=dict)  # int flag name -> an oparg bit xored into it
+    # names that are operand-stack inputs (Refs)
+    stack_inputs: frozenset[str]
+    # names produced by intrinsics (temps) or inputs
+    values: set[str] = dc.field(default_factory=set)
+    # names bound to an oparg expression
+    opargs: dict[str, OpargExpr] = dc.field(default_factory=dict)
+    # int flag name -> an oparg bit xored into it
+    inverts: dict[str, OpargExpr] = dc.field(default_factory=dict)
 
 
 class _FailError(Exception):
@@ -218,8 +238,10 @@ class _Recognizer:
         self._env = _Env(stack_inputs=frozenset(s.name for s in uop.stack.inputs))
         self._env.values.update(self._env.stack_inputs)
         self._body: list[Intrinsic] = []
-        self._by_out: dict[str, int] = {}   # value name -> index in self._body of the intrinsic producing it
-        self._n = 0                          # per-op fresh-temp counter (deterministic names for the checked-in table)
+        # value name -> index in self._body of the intrinsic producing it
+        self._by_out: dict[str, int] = {}
+        # per-op fresh-temp counter (deterministic names for the checked-in table)
+        self._n = 0
 
     # emit
 

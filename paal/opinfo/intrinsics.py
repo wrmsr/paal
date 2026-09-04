@@ -218,17 +218,17 @@ class BuildContainer(Intrinsic):
 @dc.dataclass(frozen=True)
 class SetFunctionAttribute(Intrinsic):
     """
-    SET_FUNCTION_ATTRIBUTE(oparg) (attr, func -- func): install attr into func's defaults/closure/annotations slot
-    (by oparg) and pass func through. A marker for the lowerer's bespoke path (attr is stolen into an internal field
-    and func moves down a slot, past the consumed attr - not a fixed-slot shape).
+    SET_FUNCTION_ATTRIBUTE(oparg) (attr, func -- func): install attr into func's defaults/closure/annotations slot (by
+    oparg) and pass func through. A marker for the lowerer's bespoke path (attr is stolen into an internal field and
+    func moves down a slot, past the consumed attr - not a fixed-slot shape).
     """
 
 
 @dc.dataclass(frozen=True)
 class UnpackSequence(Intrinsic):
     """
-    UNPACK_SEQUENCE(oparg): unpack the sequence into `oparg` stack slots. A marker for the lowerer's bespoke path -
-    it steals the sequence and calls the unpack helper with a pointer to the (oparg-sized) output window.
+    UNPACK_SEQUENCE(oparg): unpack the sequence into `oparg` stack slots. A marker for the lowerer's bespoke path - it
+    steals the sequence and calls the unpack helper with a pointer to the (oparg-sized) output window.
     """
 
 
@@ -238,8 +238,8 @@ class DoCall(Intrinsic):
     out = vectorcall of the operand-stack [callable, self_or_null, args[oparg]] window (may raise).
 
     A marker for the lowerer's bespoke CALL path: the args are variable-arity and the input cleanup is a runtime-count
-    loop, neither of which the fixed-slot recipe walk expresses. The lowerer computes the localsplus args pointer,
-    calls the paal_call shim, and closes callable/self/args on the success path.
+    loop, neither of which the fixed-slot recipe walk expresses. The lowerer computes the localsplus args pointer, calls
+    the paal_call shim, and closes callable/self/args on the success path.
     """
 
     out: str
@@ -272,8 +272,8 @@ class CallFunctionEx(Intrinsic):
 @dc.dataclass(frozen=True)
 class ForIter(Intrinsic):
     """
-    FOR_ITER: advance the iterator (kept on the stack). On success pushes `out` (the next value) and falls
-    through; on clean exhaustion jumps to the loop-exit target; a real iterator error goes to the error exit.
+    FOR_ITER: advance the iterator (kept on the stack). On success pushes `out` (the next value) and falls through; on
+    clean exhaustion jumps to the loop-exit target; a real iterator error goes to the error exit.
 
     A marker for the lowerer's bespoke FOR_ITER path: the two edges have different operand-stack depths (next is only
     present on fall-through) and exhaustion-vs-error is a runtime test, neither of which the fixed-slot recipe models.
@@ -294,9 +294,9 @@ class PushExcInfo(Intrinsic):
 @dc.dataclass(frozen=True)
 class RaiseVarargs(Intrinsic):
     """
-    RAISE_VARARGS(oparg): the `raise` statement. oparg 0 = bare re-raise, 1 = `raise exc`, 2 = `raise exc from Y`.
-    A marker for the lowerer's bespoke terminator - it steals the oparg-many operands, calls paal_raise, and jumps to
-    this instruction's exception dest (an enclosing handler if protected, else the frame exit).
+    RAISE_VARARGS(oparg): the `raise` statement. oparg 0 = bare re-raise, 1 = `raise exc`, 2 = `raise exc from Y`. A
+    marker for the lowerer's bespoke terminator - it steals the oparg-many operands, calls paal_raise, and jumps to this
+    instruction's exception dest (an enclosing handler if protected, else the frame exit).
     """
 
 
@@ -355,9 +355,9 @@ class LeafCallTable(Intrinsic):
 @dc.dataclass(frozen=True)
 class LeafCallInt(Intrinsic):
     """
-    out = sym(args...): a call to a runtime leaf returning a C int (0/1/-1). may_error: a result < 0 jumps to the
-    error exit (the int-error contract, distinct from LeafCall's NULL sentinel). The result is a 0/1 flag for a
-    BoolFromInt once the error is checked. This is how the predicate ops (TO_BOOL/CONTAINS_OP) call PyObject_IsTrue /
+    out = sym(args...): a call to a runtime leaf returning a C int (0/1/-1). may_error: a result < 0 jumps to the error
+    exit (the int-error contract, distinct from LeafCall's NULL sentinel). The result is a 0/1 flag for a BoolFromInt
+    once the error is checked. This is how the predicate ops (TO_BOOL/CONTAINS_OP) call PyObject_IsTrue /
     PySequence_Contains directly - no bool-materializing C shim.
     """
 
@@ -382,8 +382,8 @@ class Identity(Intrinsic):
 @dc.dataclass(frozen=True)
 class BoolFromInt(Intrinsic):
     """
-    out = ((flag ^ invert) ? Py_True : Py_False) as an immortal _PyStackRef. `flag` is a 0/1 word (from LeafCallInt
-    or Identity); `invert` is a compile-time oparg bit xored in (the negate flag of IS_OP/CONTAINS_OP), or None. The
+    out = ((flag ^ invert) ? Py_True : Py_False) as an immortal _PyStackRef. `flag` is a 0/1 word (from LeafCallInt or
+    Identity); `invert` is a compile-time oparg bit xored in (the negate flag of IS_OP/CONTAINS_OP), or None. The
     interned bool is materialized with no allocation and no per-op shim - the `res = flag ? True : False` DSL idiom.
     """
 

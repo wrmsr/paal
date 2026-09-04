@@ -67,19 +67,29 @@ def eval_size(expr: str, oparg: int) -> int:
 
 @dc.dataclass(frozen=True, kw_only=True)
 class OpInfo:
-    name: str                       # the (canonical) opcode name, e.g. 'BINARY_OP'
-    inputs: tuple[Slot, ...]        # operand-stack inputs, bottom-to-top (each a _PyStackRef; may be oparg-sized)
-    outputs: tuple[Slot, ...]       # operand-stack outputs, bottom-to-top
-    has_oparg: bool                 # whether the opcode takes an oparg (pyops property)
-    pure: bool                      # pyops `pure` annotation (no side effects)
-    may_error: bool                 # the recipe can jump to the error exit (NULL-returning leaf, etc.)
-    control: str                    # how the op ends its block (see CONTROL_KINDS) - owned by the lowerer
-    branch_flag: str                # for control=='branch', the recipe-local word to test (else '')
-    # size expressions of conditional slots the recipe does NOT model: the front-end refuses any instruction whose
-    # oparg makes one of these present (e.g. LOAD_ATTR's method-load `self_or_null[oparg&1]`, which v1 doesn't lower).
+    # the (canonical) opcode name, e.g. 'BINARY_OP'
+    name: str
+    # operand-stack inputs, bottom-to-top (each a _PyStackRef; may be oparg-sized)
+    inputs: tuple[Slot, ...]
+    # operand-stack outputs, bottom-to-top
+    outputs: tuple[Slot, ...]
+    # whether the opcode takes an oparg (pyops property)
+    has_oparg: bool
+    # pyops `pure` annotation (no side effects)
+    pure: bool
+    # the recipe can jump to the error exit (NULL-returning leaf, etc.)
+    may_error: bool
+    # how the op ends its block (see CONTROL_KINDS) - owned by the lowerer
+    control: str
+    # for control=='branch', the recipe-local word to test (else '')
+    branch_flag: str
+    # size expressions of conditional slots the recipe does NOT model: the front-end refuses any instruction whose oparg
+    # makes one of these present (e.g. LOAD_ATTR's method-load `self_or_null[oparg&1]`, which v1 doesn't lower).
     refuse_when_present: tuple[str, ...]
-    semantic_uop: str               # the pyops uop the recipe was derived from / validated against
-    recipe: tuple[Intrinsic, ...]   # the opcode-semantics IR
+    # the pyops uop the recipe was derived from / validated against
+    semantic_uop: str
+    # the opcode-semantics IR
+    recipe: tuple[Intrinsic, ...]
 
     @property
     def terminator(self) -> bool:
