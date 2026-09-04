@@ -7,7 +7,7 @@ Symbols referenced by relocations but never defined become undefined (external) 
 """
 import typing as ta
 
-from ._utils import check
+from .._utils import check
 from .errors import RelocationError
 from .errors import SymbolError
 from .fragments import Fragment

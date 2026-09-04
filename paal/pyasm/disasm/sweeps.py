@@ -6,7 +6,7 @@ offending bytes are emitted as a raw data record rather than pretending to decod
 import dataclasses as dc
 import typing as ta
 
-from .._utils import check
+from ..._utils import check
 from ..amd64.decoding import decode_amd64_instruction
 from ..amd64.printing import format_amd64_instruction
 from ..arches import Arch

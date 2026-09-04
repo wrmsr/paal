@@ -3,7 +3,7 @@ amd64 canonical AT&T text formatting - real assembler input (gas's default, llvm
 doubles as the disassembly syntax and the encoding differential transport. Width-suffixed mnemonics keep the output
 reassemblable without operand-size inference.
 """
-from .._utils import check
+from ..._utils import check
 from ..dialects import AsmDialect
 from ..errors import UnsupportedFeatureError
 from ..labels import Label

@@ -3,7 +3,7 @@ arm64 instruction decoding: walk the same spec table backward. Specs are tried i
 fixed-bit specificity), so preferred-disassembly aliases win exactly as in reference disassemblers. Anything matching no
 spec raises - pyasm only decodes what it can positively identify.
 """
-from .._utils import check
+from ..._utils import check
 from ..errors import DecodingError
 from .instructions import Arm64Instruction
 from .specs import ARM64_DECODE_ORDER

@@ -6,8 +6,8 @@ external symbol (a relocation). Data-directive handling is arch-neutral and live
 import abc
 import typing as ta
 
-from .._utils import check
-from .._utils.abstract import Abstract
+from ..._utils import check
+from ..._utils.abstract import Abstract
 from ..amd64.assembler import _BranchRelax  # noqa: PLC2701
 from ..amd64.encoding import encode_amd64_instruction
 from ..amd64.instructions import Amd64Instruction

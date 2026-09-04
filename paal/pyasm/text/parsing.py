@@ -10,7 +10,7 @@ the second assembles.
 import dataclasses as dc
 import typing as ta
 
-from .._utils import check
+from ..._utils import check
 from ..arches import Arch
 from ..buffers import CodeBuffer
 from ..dialects import AsmDialect

@@ -5,7 +5,7 @@ displacements, branch targets, and absolute symbol immediates.
 """
 import typing as ta
 
-from .._utils import check
+from ..._utils import check
 from ..bits import sign_extend
 from ..errors import EncodingError
 from ..labels import Label

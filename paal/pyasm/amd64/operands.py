@@ -6,7 +6,7 @@ SymbolRef (for `sym(%rip)` and absolute symbolic data references).
 import dataclasses as dc
 import typing as ta
 
-from .._utils import check
+from ..._utils import check
 from ..labels import Label
 from ..relocations import SymbolRef
 from .registers import Amd64Register

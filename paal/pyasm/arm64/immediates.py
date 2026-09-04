@@ -8,7 +8,7 @@ bits hold the run length minus one, and immr holds the right-rotation count.
 """
 import dataclasses as dc
 
-from .._utils import check
+from ..._utils import check
 from ..errors import DecodingError
 from .operands import Arm64ShiftedImmediate
 

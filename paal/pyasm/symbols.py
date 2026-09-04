@@ -6,7 +6,7 @@ pyasm never applies platform decoration like Mach-O's leading underscore; caller
 import dataclasses as dc
 import enum
 
-from ._utils.abstract import Abstract
+from .._utils.abstract import Abstract
 from .sections import Section
 
 

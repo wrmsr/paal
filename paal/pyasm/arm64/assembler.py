@@ -6,7 +6,7 @@ that resolve the 4-byte word once the label offset is known. The register consta
 """
 import typing as ta
 
-from .._utils import check
+from ..._utils import check
 from ..assembling import AssemblerBase
 from ..labels import Label
 from .encoding import encode_arm64_instruction
