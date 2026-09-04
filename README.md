@@ -22,7 +22,7 @@ It's currently comprised of the following root packages:
   have kinda been folded into paal proper already, I frankly forget.
 
 Additionally there are a few git submodules under the ref/ dir for reference:
-- cpython@v3.14.6 - for direct source reference
+- cpython@v3.14.7 - for direct source reference
 - qbe - the original qbe cut the python translation happened against
 - pypy - full of good ideas and MIT licensed, but *not* otherwise directly referenced or used
 - cinderx - meta's current cpy jit cext, also MIT licensed - similarly full of good ideas, but *not* being 'cloned' or
