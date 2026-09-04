@@ -205,7 +205,7 @@ class Ret(Term):
 # structure
 
 
-@dc.dataclass
+@dc.dataclass()
 class Block:
     label: str
     insts: list[Inst] = dc.field(default_factory=list)
@@ -218,7 +218,7 @@ class Param:
     temp: Temp
 
 
-@dc.dataclass
+@dc.dataclass()
 class Function:
     name: str
     ret: Ty | None

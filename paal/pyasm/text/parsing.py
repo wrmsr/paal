@@ -20,9 +20,11 @@ from ..labels import Label
 from ..modules import Module
 from ..relocations import Relocation
 from ..sections import SectionKind
+from ..symbols import SectionSymbolDef
+from ..symbols import Symbol
 from ..symbols import SymbolBinding
 from ..symbols import SymbolKind
-from .amd64ops import _parse_symbol  # noqa: PLC2701
+from .amd64ops import _parse_symbol
 from .amd64ops import unquote_name
 from .backends import Amd64TextBackend
 from .backends import Arm64TextBackend
@@ -59,7 +61,7 @@ def _section_kind(name: str) -> SectionKind | None:
     raise UnsupportedFeatureError(f'unsupported section: {name!r}')
 
 
-@dc.dataclass
+@dc.dataclass()
 class _SecState:
     kind: SectionKind
     buffer: CodeBuffer
@@ -176,13 +178,23 @@ class TextAssembler:
     # directives
 
     def _directive(self, head: str, rest: str) -> None:  # noqa: C901
-        if head in ('.text', '.data', '.bss'):
+        if head in (
+                '.text',
+                '.data',
+                '.bss',
+        ):
             self._switch(_section_kind(head))
         elif head == '.section':
             self._switch(_section_kind(rest))
-        elif head == '.globl' or head == '.global':
+        elif head in (
+                '.globl',
+                '.global',
+        ):
             self._globals.add(unquote_name(rest.strip()))
-        elif head in ('.balign', '.align'):
+        elif head in (
+                '.balign',
+                '.align',
+        ):
             self._align(int(rest.split(',', maxsplit=1)[0], 0))
         elif head == '.p2align':
             self._align(1 << int(rest.split(',', maxsplit=1)[0], 0))
@@ -190,7 +202,15 @@ class TextAssembler:
             self._type(rest)
         elif head == '.size':
             self._size(rest)
-        elif head in ('.byte', '.short', '.value', '.word', '.int', '.long', '.quad'):
+        elif head in (
+                '.byte',
+                '.short',
+                '.value',
+                '.word',
+                '.int',
+                '.long',
+                '.quad',
+        ):
             self._data_items(head, rest)
         elif head == '.ascii':
             self._ascii(rest, terminate=False)
@@ -202,9 +222,24 @@ class TextAssembler:
             self._zero(rest)
         elif head == '.comm':
             self._comm(rest)
-        elif head in ('.file', '.loc', '.cfi_startproc', '.cfi_endproc', '.cfi_def_cfa_offset',
-                      '.cfi_offset', '.ident', '.weak', '.hidden', '.local', '.set', '.addrsig',
-                      '.addrsig_sym', '.subsections_via_symbols', '.build_version', '.p2alignw'):
+        elif head in (
+                '.file',
+                '.loc',
+                '.cfi_startproc',
+                '.cfi_endproc',
+                '.cfi_def_cfa_offset',
+                '.cfi_offset',
+                '.ident',
+                '.weak',
+                '.hidden',
+                '.local',
+                '.set',
+                '.addrsig',
+                '.addrsig_sym',
+                '.subsections_via_symbols',
+                '.build_version',
+                '.p2alignw',
+        ):
             pass  # debug/cfi/misc directives consciously dropped
         else:
             raise UnsupportedFeatureError(f'unsupported directive: {head}')
@@ -221,8 +256,8 @@ class TextAssembler:
         if self._ignoring or self._cur is None:
             return
         self._cur.buffer.align(alignment, self._align_filler())
-        # the section's own alignment is the strongest alignment it requests - this drives its address in the
-        # Mach-O layout (and thus the displacements baked into section-relative relocations)
+        # the section's own alignment is the strongest alignment it requests - this drives its address in the Mach-O
+        # layout (and thus the displacements baked into section-relative relocations)
         self._sec_alignment[self._cur.kind] = max(self._sec_alignment.get(self._cur.kind, 1), alignment)
 
     def _align_filler(self) -> ta.Callable[[int], bytes]:
@@ -326,15 +361,23 @@ class TextAssembler:
         return out
 
     def _sorted_labels(self, frag: ta.Any, st: _SecState) -> list[tuple[str, int]]:
-        return sorted(((n, frag.label_offsets[l]) for n, l in st.labels.items() if l in frag.label_offsets),
-                      key=lambda x: x[1])
+        return sorted(
+            ((n, frag.label_offsets[l]) for n, l in st.labels.items() if l in frag.label_offsets),
+            key=lambda x: x[1],
+        )
 
     def _make_symbol(self, name: str, kind: SectionKind, offset: int) -> ta.Any:
-        from ..symbols import SectionSymbolDef  # noqa: PLC0415
-        from ..symbols import Symbol  # noqa: PLC0415
         binding = SymbolBinding.GLOBAL if name in self._globals else SymbolBinding.LOCAL
-        return Symbol(name, binding, self._kinds.get(name, SymbolKind.NONE),
-                      SectionSymbolDef(self._module.section(kind), offset), self._sizes.get(name, 0))
+        return Symbol(
+            name,
+            binding,
+            self._kinds.get(name, SymbolKind.NONE),
+            SectionSymbolDef(
+                self._module.section(kind),
+                offset,
+            ),
+            self._sizes.get(name, 0),
+        )
 
 
 def _split_top(text: str) -> list[str]:

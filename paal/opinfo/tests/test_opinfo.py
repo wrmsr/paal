@@ -1,15 +1,24 @@
 import pytest
 
-from .. import OP_INFO_BY_NAME
 from .. import OP_INFOS
+from .. import OP_INFO_BY_NAME
 from .. import PURE_OP_INFOS
+from ...pyops.analyzer import analyze_files
 from .._gen import RecipeError
+from .._gen import SUPPORTED
+from .._gen import _SELF_LOWERING
+from .._gen import _build_one
+from .._gen import _csrc_path
 from .._gen import build_op_infos
 from .._gen import generated_path
 from .._gen import render_module
 from ..intrinsics import Borrow
+from ..intrinsics import Intrinsic
 from ..intrinsics import LoadLocal
 from ..intrinsics import Oparg
+from ..opinfo import StackSlot
+from ..opinfo import slot_name
+from ..opinfo import slot_size_expr
 from ..recipes import Recipe
 
 
@@ -25,8 +34,6 @@ def test_generated_table_is_up_to_date() -> None:
 
 
 def test_table_shapes() -> None:
-    from .._gen import SUPPORTED  # noqa: PLC0415
-
     # the generated table has exactly the ops _gen.SUPPORTED lists (its source of truth), no dupes
     assert set(OP_INFO_BY_NAME) == set(SUPPORTED)
     assert len(OP_INFO_BY_NAME) == len(SUPPORTED)
@@ -63,8 +70,6 @@ def test_table_shapes() -> None:
 
 
 def test_oparg_sized_stack_slots() -> None:
-    from ..opinfo import StackSlot  # noqa: PLC0415
-
     # LOAD_GLOBAL pushes the value plus a conditional NULL (the call form); stack effect is oparg-dependent
     lg = OP_INFO_BY_NAME['LOAD_GLOBAL']
     assert lg.outputs == ('res', StackSlot('null', 'oparg&1'))
@@ -102,10 +107,6 @@ def test_derived_views_come_from_single_list() -> None:
 
 def test_codegen_validates_name_flow() -> None:
     # a recipe that reads a value it never produced must fail the build, not silently generate
-    from ...pyops.analyzer import analyze_files  # noqa: PLC0415
-    from .._gen import _build_one  # noqa: PLC0415
-    from .._gen import _csrc_path  # noqa: PLC0415
-
     analysis = analyze_files([_csrc_path()])
     bad = Recipe(semantic_uop='_BINARY_OP', body=(Borrow(ref='nope', out='x'),))
 
@@ -117,10 +118,6 @@ def test_every_output_is_produced() -> None:
     # structural invariant: every UNCONDITIONAL output is produced by some intrinsic; a conditional output the recipe
     # omits must instead be recorded in refuse_when_present (the front-end refuses opargs that would need it). A
     # self-lowering marker owns its whole stack effect, so the fixed-slot production rule does not apply to it.
-    from .._gen import _SELF_LOWERING  # noqa: PLC0415
-    from ..opinfo import slot_name  # noqa: PLC0415
-    from ..opinfo import slot_size_expr  # noqa: PLC0415
-
     for oi in OP_INFOS:
         if any(isinstance(node, _SELF_LOWERING) for node in oi.recipe):
             continue
@@ -135,8 +132,6 @@ def test_every_output_is_produced() -> None:
 
 def test_intrinsics_are_a_type_hierarchy() -> None:
     # the discriminator is the node type, not a kind enum
-    from ..intrinsics import Intrinsic  # noqa: PLC0415
-
     node = LoadLocal(index=Oparg(), out='x')
     assert isinstance(node, LoadLocal)
     assert isinstance(node, Intrinsic)
