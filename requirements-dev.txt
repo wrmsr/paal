@@ -20,5 +20,5 @@ pytest-xdist==3.8.0
 ##
 
 
-omdev
-omlish
+omcore[cext,mypyc,plus]==0.0.52
+omdev[cext]==0.0.52

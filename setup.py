@@ -7,6 +7,7 @@ import sys
 
 
 st.setup(
+
     ext_modules=[
         st.Extension(
             'paal._rt',
@@ -36,9 +37,11 @@ st.setup(
             ],
         ),
     ],
+
     packages=st.find_packages(
-        'paal',
+        include=['paal', 'paal.*'],
     ),
+
     package_data={
         'paal': [
             '*.pyi',

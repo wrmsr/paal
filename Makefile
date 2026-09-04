@@ -12,8 +12,7 @@ SRCS:=\
 all:
 
 
-##
-
+### Clean
 
 #.PHONY: clean
 #clean:
@@ -22,23 +21,20 @@ all:
 #	-find ${PKG} -name '*.so' -delete
 
 
-##
-
+### Venv
 
 .PHONY: venv
 venv:
 
 
-##
-
+### Deps
 
 .PHONY: dep-refresh
 dep-refresh: venv
 	${PYTHON} -mpip install -r requirements-dev.txt
 
 
-##
-
+### Build
 
 .PHONY: build
 build: venv
@@ -49,8 +45,7 @@ gen-opinfo: venv
 	${PYTHON} -m paal.opinfo._gen
 
 
-##
-
+### Fix & Check
 
 .PHONY: fix
 fix: fix-docstrings fix-ruff
@@ -98,8 +93,7 @@ mypy: venv
 	${PYTHON} -m mypy ${SRCS}
 
 
-##
-
+### Test
 
 .PHONY: test
 test: test-paal
@@ -110,3 +104,57 @@ PYTEST_OPTS:=\
 .PHONY: test-paal
 test-paal: venv
 	${PYTHON} -m pytest ${PYTEST_OPTS} paal
+
+
+### Package
+
+.PHONY: package
+package: venv
+	${PYTHON} -m build
+	${PYTHON} -m build --wheel
+
+
+### Docker Wheel
+
+DOCKER_WHEEL_DOCKERFILE:=docker/wheel/Dockerfile
+DOCKER_WHEEL_DIST:=dist
+DOCKER_WHEEL_REPO_ROOT:=$(abspath .)
+
+DOCKER_WHEEL_ARCHS?=\
+	amd64 \
+	arm64 \
+
+DOCKER_WHEEL_PYTHONS?=\
+	cp314-cp314t \
+
+.PHONY: docker-pull-wheel-builder
+docker-pull-wheel-builder:
+	grep -e '^FROM quay\.io' ${DOCKER_WHEEL_DOCKERFILE} | cut -d ' ' -f 2 | xargs -n1 docker pull
+
+.PHONY: docker-build-wheels
+docker-build-wheels: venv docker-pull-wheel-builder
+	${PYTHON} -m omdev.tools.shell doall \
+		-E DOCKER_WHEEL_ARCH="${DOCKER_WHEEL_ARCHS}" \
+		${MAKE} _docker-build-wheel
+
+.PHONY: _docker-build-wheel
+_docker-build-wheel:
+	set -e ; \
+	\
+	: "$${DOCKER_WHEEL_ARCH:?DOCKER_WHEEL_ARCH must be set}" ; \
+	\
+	tar -ch \
+		--exclude './build' --exclude './dist' \
+		--exclude '.git' --exclude '__pycache__' \
+		'MANIFEST.in' \
+		'paal' \
+		'pyproject.toml' \
+		'setup.py' \
+		-C "$(DOCKER_WHEEL_REPO_ROOT)" docker/wheel/Dockerfile \
+	| docker buildx build \
+		--platform "linux/$$DOCKER_WHEEL_ARCH" \
+		--file docker/wheel/Dockerfile \
+		--build-arg "PYTHONS=$(DOCKER_WHEEL_PYTHONS)" \
+		--target dist \
+		--output "type=local,dest=$(DOCKER_WHEEL_DIST)/" \
+		- ; \

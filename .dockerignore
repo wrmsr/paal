@@ -1,0 +1,13 @@
+.benchmarks
+.cache
+.data
+.idea
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.vector_cache
+.venv*
+
+.git
+!.git/HEAD
+!.git/refs
