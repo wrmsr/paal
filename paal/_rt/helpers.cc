@@ -4,22 +4,22 @@
 #include "python.hh"
 #include "rt.hh"
 
-#include "internal/pycore_call.h"      // _PY_FASTCALL_SMALL_STACK
-#include "internal/pycore_cell.h"      // PyCell_GetRef (LOAD_FROM_DICT_OR_DEREF)
-#include "internal/pycore_function.h"  // _PyFunction_SetVersion (MAKE_FUNCTION)
-#include "internal/pycore_ceval.h"     // _PY_EVAL_EVENTS_MASK, _Py_HandlePending, _PyObjectArray_*, unpack-iterable
+#include "internal/pycore_call.h"            // _PY_FASTCALL_SMALL_STACK
+#include "internal/pycore_cell.h"            // PyCell_GetRef (LOAD_FROM_DICT_OR_DEREF)
+#include "internal/pycore_function.h"        // _PyFunction_SetVersion (MAKE_FUNCTION)
+#include "internal/pycore_ceval.h"           // _PY_EVAL_EVENTS_MASK, _Py_HandlePending, _PyObjectArray_*, unpack-iterable
 #include "internal/pycore_interp_structs.h"  // PyInterpreterState::common_consts (LOAD_COMMON_CONSTANT)
-#include "internal/pycore_intrinsics.h"  // _PyIntrinsics_UnaryFunctions (CALL_INTRINSIC_1)
-#include "internal/pycore_long.h"      // _PyLong_SMALL_INTS, _PY_NSMALLNEGINTS
-#include "internal/pycore_dict.h"      // _PyDict_MergeEx (DICT_MERGE)
-#include "internal/pycore_list.h"      // _PyList_Extend (LIST_EXTEND)
-#include "internal/pycore_opcode_utils.h"  // MAKE_FUNCTION_ANNOTATE (SET_FUNCTION_ATTRIBUTE)
-#include "internal/pycore_pyerrors.h"  // _PyErr_ExceptionMatches / _PyErr_Format / _PyErr_Clear (spread error rewrites)
-#include "internal/pycore_setobject.h" // _PySet_Update (SET_UPDATE)
-#include "internal/pycore_qsbr.h"      // _Py_qsbr_quiescent_state
-#include "internal/pycore_stackref.h"  // _PyStackRef and its ops
-#include "internal/pycore_tstate.h"    // _PyThreadStateImpl (for the qsbr handle)
-#include "internal/pycore_unicodeobject.h"  // _PyUnicode_JoinArray (BUILD_STRING)
+#include "internal/pycore_intrinsics.h"      // _PyIntrinsics_UnaryFunctions (CALL_INTRINSIC_1)
+#include "internal/pycore_long.h"            // _PyLong_SMALL_INTS, _PY_NSMALLNEGINTS
+#include "internal/pycore_dict.h"            // _PyDict_MergeEx (DICT_MERGE)
+#include "internal/pycore_list.h"            // _PyList_Extend (LIST_EXTEND)
+#include "internal/pycore_opcode_utils.h"    // MAKE_FUNCTION_ANNOTATE (SET_FUNCTION_ATTRIBUTE)
+#include "internal/pycore_pyerrors.h"        // _PyErr_ExceptionMatches / _PyErr_Format / _PyErr_Clear (spread error rewrites)
+#include "internal/pycore_setobject.h"       // _PySet_Update (SET_UPDATE)
+#include "internal/pycore_qsbr.h"            // _Py_qsbr_quiescent_state
+#include "internal/pycore_stackref.h"        // _PyStackRef and its ops
+#include "internal/pycore_tstate.h"          // _PyThreadStateImpl (for the qsbr handle)
+#include "internal/pycore_unicodeobject.h"   // _PyUnicode_JoinArray (BUILD_STRING)
 
 
 static uint64_t
@@ -1141,21 +1141,9 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "incref", reinterpret_cast<uintptr_t>(paal_helper_incref)) < 0 ||
         paal_rt_set_helper_addr(dict, "decref", reinterpret_cast<uintptr_t>(paal_helper_decref)) < 0 ||
         paal_rt_set_helper_addr(dict, "binary_add", reinterpret_cast<uintptr_t>(paal_helper_binary_add)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict,
-            "load_fast_newref",
-            reinterpret_cast<uintptr_t>(paal_helper_load_fast_newref)
-        ) < 0 ||
-        paal_rt_set_helper_addr(
-            dict,
-            "load_const_newref",
-            reinterpret_cast<uintptr_t>(paal_helper_load_const_newref)
-        ) < 0 ||
-        paal_rt_set_helper_addr(
-            dict,
-            "code_state_matches_frame",
-            reinterpret_cast<uintptr_t>(paal_helper_code_state_matches_frame)
-        ) < 0 ||
+        paal_rt_set_helper_addr(dict, "load_fast_newref", reinterpret_cast<uintptr_t>(paal_helper_load_fast_newref)) < 0 ||
+        paal_rt_set_helper_addr(dict, "load_const_newref", reinterpret_cast<uintptr_t>(paal_helper_load_const_newref)) < 0 ||
+        paal_rt_set_helper_addr(dict, "code_state_matches_frame", reinterpret_cast<uintptr_t>(paal_helper_code_state_matches_frame)) < 0 ||
 
         paal_rt_set_helper_addr(dict, "paal_sr_dup", reinterpret_cast<uintptr_t>(paal_sr_dup)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_borrow", reinterpret_cast<uintptr_t>(paal_sr_borrow)) < 0 ||
@@ -1198,16 +1186,8 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_sr_xclose", reinterpret_cast<uintptr_t>(paal_sr_xclose)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_is_false", reinterpret_cast<uintptr_t>(paal_sr_is_false)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_is_true", reinterpret_cast<uintptr_t>(paal_sr_is_true)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict,
-            "paal_sr_as_object_borrow",
-            reinterpret_cast<uintptr_t>(paal_sr_as_object_borrow)
-        ) < 0 ||
-        paal_rt_set_helper_addr(
-            dict,
-            "paal_sr_as_object_steal",
-            reinterpret_cast<uintptr_t>(paal_sr_as_object_steal)
-        ) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_sr_as_object_borrow", reinterpret_cast<uintptr_t>(paal_sr_as_object_borrow)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_sr_as_object_steal", reinterpret_cast<uintptr_t>(paal_sr_as_object_steal)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_type", reinterpret_cast<uintptr_t>(paal_type)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_is_null", reinterpret_cast<uintptr_t>(paal_sr_is_null)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_localsplus", reinterpret_cast<uintptr_t>(paal_localsplus)) < 0 ||
@@ -1234,11 +1214,7 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_store_slice", reinterpret_cast<uintptr_t>(paal_store_slice)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call_intrinsic_1", reinterpret_cast<uintptr_t>(paal_call_intrinsic_1)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_small_int", reinterpret_cast<uintptr_t>(paal_small_int)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict,
-            "paal_check_periodic",
-            reinterpret_cast<uintptr_t>(paal_check_periodic)
-        ) < 0
+        paal_rt_set_helper_addr(dict, "paal_check_periodic", reinterpret_cast<uintptr_t>(paal_check_periodic)) < 0
         // NB: raw exported CPython symbols the generated code calls directly (PyObject_Format, PyNumber_Negative,
         // PyObject_GetIter, the _PyEval_BinaryOps dispatch table, ...) are NOT registered here - paal.symbols resolves
         // them via ctypes.pythonapi at compile time. The helper table holds only our own `paal_*` runtime shims.
