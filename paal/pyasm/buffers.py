@@ -10,8 +10,8 @@ checked - a shrinking item is a bug, and we fail closed on it). Then everything 
 import abc
 import typing as ta
 
-from .._utils import check
-from .._utils.abstract import Abstract
+from ..utils import check
+from ..utils.abstract import Abstract
 from .errors import LabelError
 from .fragments import Fragment
 from .labels import Label

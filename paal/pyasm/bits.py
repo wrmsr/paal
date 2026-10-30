@@ -1,5 +1,5 @@
 """Small integer/bit helpers used throughout: range checks, sign manipulation, alignment."""
-from .._utils import check
+from ..utils import check
 
 
 ##

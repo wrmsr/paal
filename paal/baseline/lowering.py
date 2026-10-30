@@ -18,7 +18,7 @@ import dataclasses as dc
 import typing as ta
 
 from .. import _rt
-from .._utils import check
+from ..utils import check
 from ..feedback import POLYMORPHIC
 from ..feedback import FeedbackBuffer
 from ..mir import Function

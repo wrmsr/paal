@@ -11,8 +11,8 @@ import abc
 import dataclasses as dc
 import typing as ta
 
-from ..._utils import check
-from ..._utils.abstract import Abstract
+from ...utils import check
+from ...utils.abstract import Abstract
 from ..bits import fits_sint
 from ..bits import fits_uint
 from ..labels import Label

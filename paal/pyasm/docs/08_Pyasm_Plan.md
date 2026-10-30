@@ -34,7 +34,7 @@ disassembling, analysis, and storage — and a toolbox that can produce a correc
 6. **Canonical encodings = whatever llvm-mc 18 emits.** It is the always-present, all-targets oracle in this sandbox.
    gas (native + the now-installed cross binutils) is the cross-check; where gas and llvm-mc diverge we match llvm-mc.
 7. **Pure Python 3.14 stdlib only** (pytest for tests). `make check` (flake8/ruff/mypy) stays green throughout.
-8. Style: `from ._utils import check` instead of asserts; `._utils.abstract.Abstract` instead of `abc.ABC`; frozen
+8. Style: `from .utils import check` instead of asserts; `.utils.abstract.Abstract` instead of `abc.ABC`; frozen
    dataclasses; long explicit type names, terse variables (`asm = Arm64Assembler()`); register constants exposed as
    classvars on the assemblers via a mixin (`asm.stp(asm.X29, asm.X30, ...)`), as in the usage example.
 
@@ -282,12 +282,12 @@ Process mirrors pyqbe: `make check` green at every commit; tests parallelizable;
 
 ## 7. Package layout
 
-Noun modules, small files, deep-ish nesting, `_utils` for the provided helpers (`check`, `Abstract`):
+Noun modules, small files, deep-ish nesting, `utils` for the provided helpers (`check`, `Abstract`):
 
 ```
 pyasm/
   __init__.py
-  _utils/                # provided: check.py, abstract.py
+  utils/                # provided: check.py, abstract.py
   errors.py              # PyasmError → EncodingError, DecodingError, AsmParseError, RelocationError,
                          #   ObjectFormatError, UnsupportedFeatureError (the fail-closed workhorse)
   bits.py                # sign-extension, fits-in-N, alignment helpers

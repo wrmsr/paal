@@ -10,7 +10,7 @@ carries a nonzero addend in a preceding ``ARM64_RELOC_ADDEND`` entry.
 import dataclasses as dc
 import typing as ta
 
-from ...._utils import check
+from ....utils import check
 from ...arches import Arch
 from ...bits import align_up
 from ...errors import UnsupportedFeatureError

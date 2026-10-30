@@ -2,7 +2,7 @@
 Inline helpers to check states, raise exceptions, and do some type-casting along the way. We don't use the `assert` in
 production, so these fill that gap - similar to `com.google.common.base.Preconditions`.
 
-Generally import `from ._utils import check` and use like `x = check.isinstance(y, str)`.
+Generally import `from .utils import check` and use like `x = check.isinstance(y, str)`.
 
 This package absolutely does *not* intend to replace all cases of raising exceptions! It's only a replacement for cases
 where an `assert` statement would have lazily been used to enforce correctness, or when an inline helper expr is more

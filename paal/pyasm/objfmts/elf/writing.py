@@ -7,7 +7,7 @@ sh_info marking the first global), `.rela.*` tables with explicit addends, the s
 import dataclasses as dc
 import typing as ta
 
-from ...._utils import check
+from ....utils import check
 from ...arches import Arch
 from ...modules import Module
 from ...sections import Section

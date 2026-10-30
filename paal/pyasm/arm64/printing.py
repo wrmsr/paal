@@ -3,7 +3,7 @@ arm64 canonical text formatting. The output is real assembler input - llvm-mc (a
 verbatim - which is exactly what makes it usable as both the human-facing disassembly syntax and the encoding
 differential-test transport.
 """
-from ..._utils import check
+from ...utils import check
 from ..dialects import AsmDialect
 from ..errors import UnsupportedFeatureError
 from ..relocations import SymbolRef

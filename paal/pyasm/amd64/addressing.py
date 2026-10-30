@@ -9,7 +9,7 @@ the displacement field (the immediate, if any).
 """
 import dataclasses as dc
 
-from ..._utils import check
+from ...utils import check
 from ..bits import fits_sint
 from ..bits import sign_extend
 from ..errors import DecodingError

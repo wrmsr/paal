@@ -2,7 +2,7 @@
 Render a MIR Function to QBE IL text. This is the temporary bridge to the existing pyqbe stack (which parses text);
 per the plan it will be replaced by building pyqbe IR / pyasm directly, with no text in the middle.
 """
-from .._utils import check
+from ..utils import check
 from .nodes import Alloc
 from .nodes import Bin
 from .nodes import Block

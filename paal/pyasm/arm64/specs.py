@@ -12,7 +12,7 @@ Every row is validated against llvm-mc by the sweep tests; nothing here is trust
 import dataclasses as dc
 import typing as ta
 
-from ..._utils import check
+from ...utils import check
 from .fields import AddSubImmField
 from .fields import AdrpField
 from .fields import Arm64OperandField

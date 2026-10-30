@@ -8,7 +8,7 @@ transient; Module.place_fragment rewrites them).
 import enum
 import typing as ta
 
-from .._utils import check
+from ..utils import check
 from .bits import align_up
 from .errors import RelocationError
 from .labels import Label
