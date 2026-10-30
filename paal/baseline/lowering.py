@@ -18,7 +18,6 @@ import dataclasses as dc
 import typing as ta
 
 from .. import _rt
-from ..utils import check
 from ..feedback import POLYMORPHIC
 from ..feedback import FeedbackBuffer
 from ..mir import Function
@@ -71,6 +70,7 @@ from ..opinfo.intrinsics import SwapOp
 from ..opinfo.intrinsics import Tstate
 from ..opinfo.intrinsics import UnpackSequence
 from ..opinfo.intrinsics import XClose
+from ..utils import check
 from .frontend import Block
 from .frontend import DecodedCode
 from .frontend import DecodedInstr

@@ -9,7 +9,6 @@ round-trips here will go away. Arch is a parameter (arm64 today, amd64 a flip) -
 # ruff: noqa: SLF001  -- this module deliberately reaches into pyqbe's module-globals; the temporary text bridge
 import io
 
-from ..utils import check
 from ..pyasm.arches import Arch
 from ..pyasm.sections import SectionKind
 from ..pyasm.text.parsing import assemble_text
@@ -18,6 +17,7 @@ from ..pyqbe import parse as _qbe_parse
 from ..pyqbe import util as _qbe_util
 from ..pyqbe.amd64 import targ as _amd64_targ
 from ..pyqbe.arm64 import targ as _arm64_targ
+from ..utils import check
 from .nodes import Function
 from .render import render_function
 

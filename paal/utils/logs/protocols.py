@@ -1,4 +1,3 @@
-# @om-lite
 import typing as ta
 
 from .levels import LogLevel

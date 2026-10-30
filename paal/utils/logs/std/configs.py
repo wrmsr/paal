@@ -1,5 +1,4 @@
 # ruff: noqa: UP006 UP045
-# @om-lite
 """
 https://docs.python.org/3/howto/logging.html#configuring-logging
 https://docs.python.org/3/library/logging.config.html#logging-config-dictschema

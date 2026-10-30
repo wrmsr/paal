@@ -1,4 +1,3 @@
-# @om-lite
 import logging
 import unittest
 

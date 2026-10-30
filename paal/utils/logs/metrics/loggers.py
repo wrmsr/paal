@@ -1,4 +1,3 @@
-# @om-lite
 import typing as ta
 
 from ...check import check

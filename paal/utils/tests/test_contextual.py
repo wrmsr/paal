@@ -1,16 +1,15 @@
 # ruff: noqa: UP045
-# @om-lite
 import dataclasses as dc
 import typing as ta
 import unittest
 
-from ..logs.base import Logger
-from ..logs.modules import get_module_logger
 from ..contextual import UnboundContextualError
 from ..contextual import _UnboundContextualParam
 from ..contextual import contextual_bind
 from ..contextual import contextual_param
 from ..contextual import contextual_wrap
+from ..logs.base import Logger
+from ..logs.modules import get_module_logger
 
 
 T = ta.TypeVar('T')

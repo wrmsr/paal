@@ -1,5 +1,4 @@
 # ruff: noqa: UP006 UP007 UP037 UP045 UP046
-# @om-lite
 import abc
 import time
 import typing as ta

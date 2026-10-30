@@ -1,4 +1,3 @@
-# @om-lite
 import logging
 import os.path
 import unittest

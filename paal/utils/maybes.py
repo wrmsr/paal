@@ -223,3 +223,10 @@ Maybe._nothing = _NothingMaybe()  # noqa
 
 setattr(Maybe, 'just', _JustMaybe)  # noqa
 setattr(Maybe, 'nothing', functools.partial(operator.attrgetter('_nothing'), Maybe))
+
+
+##
+
+
+just = Maybe.just
+nothing = Maybe.nothing

@@ -1,12 +1,12 @@
 import pytest
 
-from .. import OP_INFOS
-from .. import OP_INFO_BY_NAME
-from .. import PURE_OP_INFOS
 from ...pyops.analyzer import analyze_files
-from .._gen import RecipeError
-from .._gen import SUPPORTED
+from .. import OP_INFO_BY_NAME
+from .. import OP_INFOS
+from .. import PURE_OP_INFOS
 from .._gen import _SELF_LOWERING
+from .._gen import SUPPORTED
+from .._gen import RecipeError
 from .._gen import _build_one
 from .._gen import _csrc_path
 from .._gen import build_op_infos

@@ -1,5 +1,4 @@
 # ruff: noqa: N802 UP006 UP007
-# @om-lite
 import logging
 
 

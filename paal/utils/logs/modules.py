@@ -1,5 +1,4 @@
 # ruff: noqa: UP006
-# @om-lite
 import logging
 import typing as ta
 
