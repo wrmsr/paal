@@ -19,7 +19,7 @@ def test_exec_native(ssa_file, tmp_path):
 
     asm = os.path.join(tmp_path, 'out.s')
     p = subprocess.run(
-        [sys.executable, '-m', 'pyqbe.main', '-t', 'amd64_sysv', '-o', asm, ssa_file],
+        [sys.executable, '-m', __package__.rpartition('.')[0], '-t', 'amd64_sysv', '-o', asm, ssa_file],
         check=False,
         capture_output=True,
         text=True,

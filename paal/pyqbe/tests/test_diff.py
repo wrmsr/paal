@@ -28,7 +28,7 @@ def _run_ours(ssa_file: str, stage: str) -> str:
         [
             sys.executable,
             '-m',
-            'pyqbe.main',
+            __package__.rpartition('.')[0],
             '-t',
             'amd64_sysv',
             '-d',

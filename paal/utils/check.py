@@ -561,7 +561,7 @@ class Checks:
     def arg(self, v: bool, msg: CheckMessage = None, /) -> None:
         if not v:
             self._raise(
-                RuntimeError,
+                ValueError,
                 'Argument condition not met',
                 msg,
                 render_fmt='%s',
@@ -570,7 +570,7 @@ class Checks:
     def state(self, v: bool, msg: CheckMessage = None, /) -> None:
         if not v:
             self._raise(
-                RuntimeError,
+                ValueError,
                 'State condition not met',
                 msg,
                 render_fmt='%s',
@@ -579,7 +579,7 @@ class Checks:
     def inline(self, v: T, c: bool, msg: CheckMessage = None, /) -> T:
         if not c:
             self._raise(
-                RuntimeError,
+                ValueError,
                 'State condition not met',
                 msg,
                 render_fmt='%s',

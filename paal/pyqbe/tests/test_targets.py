@@ -14,7 +14,7 @@ from . import harness
 
 def _run_ours(ssa_file: str, target: str) -> subprocess.CompletedProcess:
     return subprocess.run(
-        [sys.executable, '-m', 'pyqbe.main', '-t', target, ssa_file],
+        [sys.executable, '-m', __package__.rpartition('.')[0], '-t', target, ssa_file],
         check=False,
         capture_output=True,
         text=True,
