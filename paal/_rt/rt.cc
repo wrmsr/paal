@@ -248,6 +248,37 @@ paal_rt_code_status_name(PaalCodeStatus status)
 }
 
 
+// The Python-depth recursion count a frame takes on entering native code: the default evaluator's start_frame
+// _Py_EnterRecursivePy, whose slow path (_Py_CheckRecursiveCallPy) is ceval-private and unexported - so it is mirrored
+// here with the same counter, RecursionError message, and headroom/fatal behavior. The counter is decremented whether or
+// not this fails, so every exit (including the failure) must undo it with paal_rt_leave_recursive_py.
+static int
+paal_rt_enter_recursive_py(PyThreadState *tstate)
+{
+    if (tstate->py_recursion_remaining-- > 0) {
+        return 0;
+    }
+    if (tstate->recursion_headroom) {
+        // already raising a RecursionError (formatting it can recurse a little): allow it some slack, like ceval
+        if (tstate->py_recursion_remaining < -50) {
+            Py_FatalError("Cannot recover from Python stack overflow.");
+        }
+        return 0;
+    }
+    tstate->recursion_headroom++;
+    PyErr_SetString(PyExc_RecursionError, "maximum recursion depth exceeded");
+    tstate->recursion_headroom--;
+    return -1;
+}
+
+
+static void
+paal_rt_leave_recursive_py(PyThreadState *tstate)
+{
+    tstate->py_recursion_remaining++;
+}
+
+
 static PyObject *
 paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
 {
@@ -299,6 +330,21 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
     paal_rt_unlock_runtime();
 
     if (entry != nullptr) {
+        // Recursion guards, applied exactly as the default evaluator applies them on entry. Without them a jitted
+        // frame recursing into jitted frames never hit the recursion limit and ran the machine stack out - a segfault
+        // instead of a RecursionError. First the machine-stack check (_PyEval_EvalFrameDefault's entry), then the
+        // Python-depth count (its start_frame). Either failure tears the frame down unlinked and with no traceback
+        // entry, as ceval's does: the frame never started running.
+        if (_Py_EnterRecursiveCallTstate(tstate, "")) {
+            _PyEval_FrameClearAndPop(tstate, frame);
+            return nullptr;
+        }
+        if (paal_rt_enter_recursive_py(tstate)) {
+            paal_rt_leave_recursive_py(tstate);
+            _PyEval_FrameClearAndPop(tstate, frame);
+            return nullptr;
+        }
+
         // Match the default evaluator's frame lifecycle. Make our frame the current frame while native code runs, so
         // that (a) sub-calls made from jitted code link their previous pointer to us, (b) sys._getframe()/introspection
         // sees this frame, and (c) - load-bearing - the cycle GC, which walks live frames via tstate->current_frame,
@@ -313,6 +359,11 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
         // Native code evaluates the frame and yields the result (a new reference, or NULL on exception, with
         // frame->stackpointer left at the live operand depth).
         PyObject *result = entry(tstate, frame, entry_code_state);
+
+        // The frame has finished running native code: release its Python-depth count before anything else, as ceval's
+        // return and unwind paths do (ahead of the teardown, which can run finalizers). On a deopt this is load-bearing
+        // too - the default evaluator takes its own count for the frame when it resumes it.
+        paal_rt_leave_recursive_py(tstate);
 
         if (result == PAAL_DEOPT_SENTINEL) {
             // The JIT bailed to the interpreter: it materialized the frame (localsplus, stackpointer, instr_ptr at the

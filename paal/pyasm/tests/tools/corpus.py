@@ -5,6 +5,7 @@ mirroring tools/test.sh.
 """
 import functools
 import glob
+import importlib.util
 import os.path
 import re
 import subprocess
@@ -16,6 +17,9 @@ import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..'))
 CORPUS_DIR = os.path.join(ROOT, 'ref', 'qbe', 'test')
+
+# the sibling pyqbe package's dotted name, resolved relatively (never imported - see module docstring)
+PYQBE_MODULE = importlib.util.resolve_name('....pyqbe', __package__)
 
 
 @functools.cache
@@ -30,7 +34,7 @@ def read_ssa(path: str) -> str:
 
 def pyqbe_assemble(path: str, target: str) -> str:
     proc = subprocess.run(  # noqa: S603
-        [sys.executable, '-m', 'pyqbe.main', '-t', target, path],
+        [sys.executable, '-m', PYQBE_MODULE, '-t', target, path],
         cwd=ROOT,
         capture_output=True,
         check=False,

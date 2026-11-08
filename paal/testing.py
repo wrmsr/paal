@@ -7,6 +7,7 @@ timeout under instrumentation (a tracer/profiler/monitor - i.e. a debugger) so t
 never makes the wait give up early. The JIT-fodder functions the tests compile carry @compile_under_instrumentation so
 they are jitted even while a debugger's trace function is active.
 """
+import contextlib
 import math
 import sys
 import time
@@ -47,3 +48,19 @@ def wait_compiled(fn: ta.Any, *, timeout: float = 10.0) -> str:
         time.sleep(0.01)
         state = get_code_state(fn)
     return state['state']
+
+
+@contextlib.contextmanager
+def recursion_limit(limit: int) -> ta.Iterator[None]:
+    """
+    Pin sys.getrecursionlimit() for a block, restoring the previous limit after. Tests that compare recursion depths
+    need a known Python limit: other suites raise it session-wide (pyqbe's conftest sets 100000), and past a few
+    thousand levels the machine-stack guard - not the Python-depth count - is what stops a recursion.
+    """
+
+    prev = sys.getrecursionlimit()
+    sys.setrecursionlimit(limit)
+    try:
+        yield
+    finally:
+        sys.setrecursionlimit(prev)

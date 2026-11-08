@@ -19,6 +19,7 @@ from .. import get_compiled_metadata
 from .. import install
 from .. import shutdown
 from ..baseline.codegen import codegen
+from ..testing import recursion_limit
 from ..testing import wait_compiled
 
 
@@ -112,6 +113,27 @@ def test_deopt_then_exception_propagates() -> None:
         assert jf(6, 2) == 4.0
         with pytest.raises(ZeroDivisionError):
             jf(6, 0)
+
+
+def test_deopt_keeps_recursion_depth_balanced() -> None:
+    # The hook takes a Python-depth recursion count for a frame entering native code, and ceval takes its own when it
+    # resumes a deopted frame - so the sentinel hand-off must release the hook's count first. Otherwise every deopting
+    # frame counts twice and the reachable recursion depth halves. Here every level enters native, deopts mid-
+    # expression, and recurses from ceval: the depth reached must be exactly the interpreter's.
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    def probe(n):  # noqa: ANN001, ANN202
+        try:
+            return probe(n + 1)  # deopt at the `n + 1`, with the callee already on the operand stack
+        except RecursionError:
+            return n
+
+    with recursion_limit(1000):  # a known limit, so the Python-depth count is what binds (see testing.recursion_limit)
+        expected = probe(0)
+        with _Attached(probe, {_binop_offsets(probe)[0]}) as jf:
+            for _ in range(3):
+                assert jf(0) == expected
 
 
 def test_callee_deopt_keeps_caller_frame_chain() -> None:
