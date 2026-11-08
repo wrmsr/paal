@@ -2,6 +2,8 @@
 
 Status: design brief / architectural charter  
 Primary target: CPython 3.14 free-threaded build, macOS Apple Silicon / arm64  
+Pinned runtime: exactly CPython 3.14.10, free-threaded (`3.14.10t`) - one patch release at a time, bumped deliberately;
+the GIL build is permanently out of scope  
 Immediate secondary target: Linux arm64  
 Later target: Linux amd64  
 Non-goal: supporting CPython < 3.14  
@@ -228,7 +230,7 @@ def f(a, b):
 Requirements for the initial target:
 
 - CPython 3.14 only.
-- Free-threaded build is the main target.
+- Free-threaded build only.
 - PEP 523 hook is installed.
 - The function is ordinary CPython code, not a custom wrapper call.
 - The eval-frame hook detects/uses attached native code.
@@ -918,6 +920,11 @@ The project is unrelated to CPython's built-in copy-and-patch experimental JIT. 
 ### 20.2 Supporting multiple Python versions
 
 No support for CPython < 3.14. Version portability is not worth the early complexity.
+
+Stronger still, in practice: paal pins **one exact patch release** of the free-threaded build (currently 3.14.10t -
+see the `ref/cpython` submodule and docs/35), and never the GIL build. The bytecode DSL that pyops reads, and the
+internal layouts the runtime and the inline fast paths bake in, only ever have to match that one CPython; moving to a
+new patch release is an explicit bump, not a compatibility range.
 
 ### 20.3 Stable ABI
 

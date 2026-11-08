@@ -1467,7 +1467,7 @@ OP_INFOS = [
                 out='v_o',
             ),
             LeafCallInt(
-                sym='PySet_Add',
+                sym='paal_set_add',
                 args=(
                     Ref(
                         name='set_o',

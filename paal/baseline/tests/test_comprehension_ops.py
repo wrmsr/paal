@@ -5,11 +5,21 @@ by inlined comprehensions, whose bytecode also carries an exception table + LOAD
 front-end does not yet lower - so they are not reachable end-to-end here. This pins that their recipes lower to valid
 machine code (real execution rides on exception-table support landing). The oparg-deep addressing itself is exercised
 end-to-end by COPY / SWAP in test_small_ops (`lst[i] += 1`).
+
+The one end-to-end case here is SET_ADD outside a comprehension: a module body records each annotation in its
+`__conditional_annotations__` set with a SET_ADD.
 """
+import types
+
 from ... import _rt
+from ... import get_code_state
+from ... import install
+from ... import shutdown
+from ...marks import CompileMarks
 from ...mir.backend import assemble
 from ...opinfo import OP_INFO_BY_NAME
 from ...symbols import SymbolTable
+from ...testing import wait_compiled
 from ..frontend import Block
 from ..frontend import DecodedCode
 from ..frontend import DecodedInstr
@@ -64,3 +74,51 @@ def test_comprehension_op_table_shapes() -> None:
 
     ma = OP_INFO_BY_NAME['MAP_ADD']
     assert ma.pops(2) == 4 and ma.pushes(2) == 2  # [dict, unused[1], key, value] -> [dict, unused[1]] : two net pops
+
+
+def _compile_marked(src: str) -> types.CodeType:
+    # module code carrying the compile-under-instrumentation mark, as @compile_under_instrumentation gives functions
+    co = compile(src, '<test>', 'exec')
+    return co.replace(co_consts=(*co.co_consts, CompileMarks(compile_under_instrumentation=True)))
+
+
+# A module body that rebinds its __conditional_annotations__ - a plain global there - before an annotation's SET_ADD
+# records into it.
+_REBOUND_ANNOTATIONS = _compile_marked('__conditional_annotations__ = v\nx: int\n')
+
+
+class _SetSubclass(set):
+    pass
+
+
+def _exec_rebound(v: object) -> str | None:
+    try:
+        exec(_REBOUND_ANNOTATIONS, {'v': v})  # noqa: S102
+    except TypeError as e:
+        return str(e)
+    return None
+
+
+def test_set_add_type_checks_operand() -> None:
+    # gh-154902 (3.14.10): SET_ADD raises TypeError unless its operand is an exact set. The jitted op must match - a
+    # bare PySet_Add took the set subclass and raised SystemError ("bad argument to internal function") for the rest.
+    if _native_arch() is None:
+        return
+
+    def cases() -> list[object]:
+        return [set(), _SetSubclass(), 0, [], frozenset()]
+
+    expected = [_exec_rebound(v) for v in cases()]
+    assert expected[0] is None and all(e is not None and e.endswith('object is not a set') for e in expected[1:])
+
+    install(threshold=20)
+    try:
+        for _ in range(40):
+            _exec_rebound(set())
+        assert wait_compiled(_REBOUND_ANNOTATIONS) == 'READY'
+
+        before = get_code_state(_REBOUND_ANNOTATIONS)['native_calls']
+        assert [_exec_rebound(v) for v in cases()] == expected
+        assert get_code_state(_REBOUND_ANNOTATIONS)['native_calls'] - before == len(expected)  # all ran native
+    finally:
+        shutdown()

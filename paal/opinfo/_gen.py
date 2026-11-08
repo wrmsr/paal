@@ -10,8 +10,10 @@ import dataclasses as dc
 import os.path
 
 from .. import pyops
+from ..pyops.analyzer import Instruction
 from ..pyops.analyzer import Uop
 from ..pyops.analyzer import analyze_files
+from .fingerprint import dsl_fingerprint
 from .intrinsics import BuildContainer
 from .intrinsics import CallFunctionEx
 from .intrinsics import CheckLocalBound
@@ -293,12 +295,31 @@ SUPPORTED: tuple[str, ...] = (
 )
 
 
+def _check_dsl_pin(inst: Instruction, name: str, recipe: Recipe) -> None:
+    # A hand recipe is only validated against its uop's stack effect/properties below, so it also pins the DSL text it
+    # was written against (see fingerprint.py). Recognizer-derived recipes need no pin: they are re-derived each run.
+    actual = dsl_fingerprint(inst)
+    if recipe.dsl_fingerprint == actual:
+        return
+    if not recipe.dsl_fingerprint:
+        raise RecipeError(f'{name}: hand recipe has no dsl_fingerprint; once reviewed, pin {actual!r}')
+    raise RecipeError(
+        f'{name}: its bytecodes.c definition changed since the hand recipe was last reviewed (recipe pins '
+        f'{recipe.dsl_fingerprint!r}, the DSL is now {actual!r}). Review the recipe against the new definition (e.g. '
+        f'`git diff pyops/csrc/bytecodes.c`), then re-pin its dsl_fingerprint.',
+    )
+
+
 def _recipe_for(analysis: object, name: str) -> Recipe:
+    inst = analysis.instructions.get(name)  # type: ignore[attr-defined]
+
     override = RECIPES.get(name)
     if override is not None:
+        if inst is None:
+            raise RecipeError(f'{name}: not an instruction in bytecodes.c')
+        _check_dsl_pin(inst, name, override)
         return override
 
-    inst = analysis.instructions.get(name)  # type: ignore[attr-defined]
     uop = semantic_uop(inst) if inst is not None else None
     if uop is None:
         raise RecipeError(f'{name}: no single semantic uop and no hand-authored override')

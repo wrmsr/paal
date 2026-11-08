@@ -18,6 +18,7 @@ from .. import is_installed
 from .. import shutdown
 from .. import take_compile_request
 from ..pyasm.arm64.assembler import Arm64Assembler
+from ..testing import wait_compiled
 
 
 ##
@@ -317,17 +318,14 @@ def test_jit_thread_compiles_add() -> None:
     def f(a, b):
         return a + b
 
-    install(threshold=1)
+    # threshold 2, met at once: the one-shot code that runs right after install() (threading internals) stays
+    # below it, so f heads the compile queue rather than waiting behind seconds of cold compiles
+    install(threshold=2)
     try:
         assert f(1, 2) == 3
-
-        deadline = time.monotonic() + 2.0
+        assert f(1, 2) == 3
+        assert wait_compiled(f) == 'READY'
         state = get_code_state(f)
-        while state['state'] != 'READY' and time.monotonic() < deadline:
-            time.sleep(0.01)
-            state = get_code_state(f)
-
-        assert state['state'] == 'READY'
         assert state['entry'] != 0
         assert is_compiled(f)
         meta = get_compiled_metadata(f)
@@ -357,17 +355,13 @@ def test_jit_thread_compiled_add_exception() -> None:
     def f(a, b):
         return a + b
 
-    install(threshold=1)
+    # threshold 2, met at once: the one-shot code that runs right after install() (threading internals) stays
+    # below it, so f heads the compile queue rather than waiting behind seconds of cold compiles
+    install(threshold=2)
     try:
         assert f(1, 2) == 3
-
-        deadline = time.monotonic() + 2.0
-        state = get_code_state(f)
-        while state['state'] != 'READY' and time.monotonic() < deadline:
-            time.sleep(0.01)
-            state = get_code_state(f)
-
-        assert state['state'] == 'READY'
+        assert f(1, 2) == 3
+        assert wait_compiled(f) == 'READY'
         assert is_compiled(f)
         meta = get_compiled_metadata(f)
         assert meta is not None
@@ -393,17 +387,14 @@ def test_jit_thread_compiles_const_return() -> None:
     def g():
         return 'native'
 
-    install(threshold=1)
+    # threshold 2, met at once: the one-shot code that runs right after install() (threading internals) stays
+    # below it, so g heads the compile queue rather than waiting behind seconds of cold compiles
+    install(threshold=2)
     try:
         assert g() == 'native'
-
-        deadline = time.monotonic() + 2.0
+        assert g() == 'native'
+        assert wait_compiled(g) == 'READY'
         state = get_code_state(g)
-        while state['state'] != 'READY' and time.monotonic() < deadline:
-            time.sleep(0.01)
-            state = get_code_state(g)
-
-        assert state['state'] == 'READY'
         assert state['entry'] != 0
         assert is_compiled(g)
         assert get_compiled_metadata(g) == {

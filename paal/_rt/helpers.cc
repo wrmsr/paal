@@ -748,6 +748,20 @@ paal_list_extend(PyThreadState *tstate, PyObject *list, PyObject *iterable)
 }
 
 
+// SET_ADD: set.add(v), borrowing both (the recipe closes v after). The DSL type-checks the operand first (gh-154902,
+// new in 3.14.10): a module body's `__conditional_annotations__` is an ordinary global that user code can rebind, and
+// PySet_Add alone would accept a set subclass and raise SystemError for anything else. Returns 0 / -1.
+static int
+paal_set_add(PyObject *set, PyObject *v)
+{
+    if (!PySet_CheckExact(set)) {
+        PyErr_Format(PyExc_TypeError, "'%T' object is not a set", set);
+        return -1;
+    }
+    return PySet_Add(set, v);
+}
+
+
 // SET_UPDATE: set.update(iterable). _PySet_Update already returns 0 / -1; no error rewrite in ceval.
 static int
 paal_set_update(PyObject *set, PyObject *iterable)
@@ -1098,9 +1112,7 @@ paal_small_int(uint32_t oparg)
 static void *
 paal_check_periodic(PyThreadState *tstate)
 {
-#ifdef Py_GIL_DISABLED
     _Py_qsbr_quiescent_state(reinterpret_cast<_PyThreadStateImpl *>(tstate)->qsbr);
-#endif
     if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) {
         if (_Py_HandlePending(tstate) != 0) {
             return nullptr;
@@ -1173,6 +1185,7 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_build_slice_obj", reinterpret_cast<uintptr_t>(paal_build_slice_obj)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_setitem", reinterpret_cast<uintptr_t>(paal_setitem)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_list_extend", reinterpret_cast<uintptr_t>(paal_list_extend)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_set_add", reinterpret_cast<uintptr_t>(paal_set_add)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_set_update", reinterpret_cast<uintptr_t>(paal_set_update)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_dict_update", reinterpret_cast<uintptr_t>(paal_dict_update)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_dict_merge", reinterpret_cast<uintptr_t>(paal_dict_merge)) < 0 ||

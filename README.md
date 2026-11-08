@@ -22,7 +22,9 @@ It's currently comprised of the following root packages:
   have kinda been folded into paal proper already, I frankly forget.
 
 Additionally there are a few git submodules under the ref/ dir for reference:
-- cpython@v3.14.7 - for direct source reference
+- cpython@v3.14.10 - for direct source reference. This is also the one exact CPython paal targets: the free-threaded
+  build (3.14.10t) only, pinned to this single patch release, and bumped deliberately. PAAL_PY_VERSION in
+  paal/_rt/python.hh is the source of truth; paal/tests/test_pin.py checks everything else agrees (paal/docs/35, 36).
 - qbe - the original qbe cut the python translation happened against
 - pypy - full of good ideas and MIT licensed, but *not* otherwise directly referenced or used
 - cinderx - meta's current cpy jit cext, also MIT licensed - similarly full of good ideas, but *not* being 'cloned' or

@@ -463,21 +463,17 @@ paal_rt_get_build_info(PyObject *module, PyObject *Py_UNUSED(args))
         return nullptr;
     }
 
-#ifdef Py_GIL_DISABLED
-    const int py_gil_disabled = 1;
-#else
-    const int py_gil_disabled = 0;
-#endif
-
     return Py_BuildValue(
-        "{s:s,s:s,s:O,s:s,s:s,s:O,s:s}",
+        "{s:s,s:s,s:O,s:s,s:s,s:O,s:s,s:s,s:k}",
         "python_version", Py_GetVersion(),
         "python_platform", Py_GetPlatform(),
-        "py_gil_disabled", py_gil_disabled ? Py_True : Py_False,
+        "py_gil_disabled", Py_True,  // always - python.hh refuses to build otherwise
         "platform", paal_rt_platform(),
         "machine", paal_rt_machine(),
         "supports_execmem", paal_rt_supports_execmem() ? Py_True : Py_False,
-        "internal_api", "cpython-3.14");
+        "internal_api", "cpython-3.14",
+        "pinned_python_version", PAAL_PY_VERSION,
+        "pinned_python_hexversion", static_cast<unsigned long>(PAAL_PY_VERSION_HEX));
 }
 
 
@@ -1233,6 +1229,17 @@ static PyMethodDef paal_rt_methods[] = {
 static int
 paal_rt_exec(PyObject *module)
 {
+    // python.hh pins the headers we build against, but not the interpreter that loads us: the extension's ABI tag
+    // (cpython-314t) is shared by every 3.14.x free-threaded release, whose internal layouts may differ. Refuse to load
+    // anywhere but the pinned release rather than misread its structs.
+    if (Py_Version != PAAL_PY_VERSION_HEX) {
+        PyErr_Format(
+            PyExc_ImportError,
+            "paal._rt is pinned to CPython " PAAL_PY_VERSION " (free-threaded) but is being loaded by %s",
+            Py_GetVersion());
+        return -1;
+    }
+
     PaalRtState *state = paal_rt_get_state(module);
     if (state == nullptr) {
         return -1;
