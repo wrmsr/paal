@@ -3,6 +3,7 @@ import os.path
 import shutil
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -25,11 +26,7 @@ def pytest_configure(config):
     sys.setrecursionlimit(100000)
 
 
-@pytest.fixture(scope='session')
-def qbe_ref(tmp_path_factory) -> str:
-    """Build the reference qbe binary from the submodule sources (per test session, out of tree)."""
-
-    bdir = tmp_path_factory.mktemp('qbe-ref')
+def _build_qbe(bdir: str) -> str:
     for pat in ('*.c', '*.h', 'Makefile'):
         for f in glob.glob(os.path.join(QBE_DIR, pat)):
             shutil.copy(f, bdir)
@@ -42,6 +39,35 @@ def qbe_ref(tmp_path_factory) -> str:
         capture_output=True,
     )
     return os.path.join(bdir, 'qbe')
+
+
+@pytest.fixture(scope='session')
+def qbe_ref(tmp_path_factory, request) -> str:
+    """
+    Build the reference qbe binary from the submodule sources (per test session, out of tree). Under pytest-xdist the
+    workers share one build - in the session temp dir all workers have in common, the first to take the lock builds it.
+    """
+
+    if getattr(request.config, 'workerinput', None) is None:  # not an xdist worker
+        return _build_qbe(str(tmp_path_factory.mktemp('qbe-ref')))
+
+    shared = tmp_path_factory.getbasetemp().parent
+    bdir = shared / 'qbe-ref'
+    done = shared / 'qbe-ref.done'
+    try:
+        fd = os.open(shared / 'qbe-ref.lock', os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        deadline = time.monotonic() + 600
+        while not done.exists():
+            if time.monotonic() > deadline:
+                raise TimeoutError('waited 10 min for another worker to build the reference qbe') from None
+            time.sleep(0.1)
+        return str(bdir / 'qbe')
+    os.close(fd)
+    bdir.mkdir()
+    path = _build_qbe(str(bdir))
+    done.touch()
+    return path
 
 
 def pytest_generate_tests(metafunc):

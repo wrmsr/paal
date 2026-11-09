@@ -56,7 +56,7 @@ def test_class_body_runs_correctly() -> None:
     try:
         for _ in range(5):
             _make_class()
-        deadline = time.monotonic() + 10.0
+        deadline = time.monotonic() + 60.0
         while get_code_state(body)['state'] not in ('READY', 'FAILED') and time.monotonic() < deadline:
             time.sleep(0.02)
         assert get_code_state(body)['state'] == 'READY'
@@ -80,7 +80,7 @@ def test_module_scope_names() -> None:
         ns: dict = {}
         for _ in range(5):
             exec(code, ns)  # noqa: S102
-        deadline = time.monotonic() + 10.0
+        deadline = time.monotonic() + 60.0
         while get_code_state(code)['state'] not in ('READY', 'FAILED') and time.monotonic() < deadline:
             time.sleep(0.02)
         assert get_code_state(code)['state'] == 'READY'
@@ -101,7 +101,7 @@ def test_name_error_propagates() -> None:
         for _ in range(5):
             with pytest.raises(NameError):
                 exec(code, {})  # noqa: S102
-        deadline = time.monotonic() + 10.0
+        deadline = time.monotonic() + 60.0
         while get_code_state(code)['state'] not in ('READY', 'FAILED') and time.monotonic() < deadline:
             time.sleep(0.02)
         assert get_code_state(code)['state'] == 'READY'

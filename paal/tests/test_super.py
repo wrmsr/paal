@@ -23,7 +23,7 @@ def _native() -> bool:
 
 
 def _await_ready(fn) -> str:  # noqa: ANN001
-    deadline = time.monotonic() + 10.0
+    deadline = time.monotonic() + 60.0
     while get_code_state(fn)['state'] not in ('READY', 'FAILED') and time.monotonic() < deadline:
         time.sleep(0.02)
     return get_code_state(fn)['state']

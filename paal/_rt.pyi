@@ -82,6 +82,7 @@ def attach_code(
         entry_offset: int,
         metadata: ta.Any = None,
         tier_up_threshold: int = 0,
+        run_under_monitoring: bool = False,
 ) -> None: ...
 
 

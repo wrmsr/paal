@@ -29,6 +29,9 @@ class ObjectLayout:
     stackref_tag_deferred: int
     stackref_null: int
     stackref_size: int
+    # tagged ints (PyStackRef_TagInt - the exception unwinder's `lasti`): i encodes as int_tag + i * int_scale
+    stackref_int_tag: int
+    stackref_int_scale: int
 
     # _PyInterpreterFrame
     frame_localsplus_offset: int
@@ -47,6 +50,19 @@ class ObjectLayout:
     # the statically allocated small ints (LOAD_SMALL_INT): address of 0, and the per-int stride
     small_int_zero_addr: int
     small_int_stride: int
+
+    def tag_int(self, i: int) -> int:
+        """PyStackRef_TagInt(i)'s bits."""
+
+        return self.stackref_int_tag + i * self.stackref_int_scale
+
+    @property
+    def stackref_int_shift(self) -> int:
+        """PyStackRef_UntagInt is an arithmetic right shift by this much."""
+
+        if self.stackref_int_scale & (self.stackref_int_scale - 1):  # pragma: no cover - a layout change on a pin bump
+            raise RuntimeError('tagged-int scale is not a power of two')
+        return self.stackref_int_scale.bit_length() - 1
 
     def small_int_addr(self, value: int) -> int:
         return self.small_int_zero_addr + value * self.small_int_stride

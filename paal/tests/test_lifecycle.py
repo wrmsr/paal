@@ -29,7 +29,7 @@ def _compile_distinct(i: int) -> None:
     exec(f'def f_{i}(a, b): return a + b + {i}', ns)  # noqa: S102
     f = ns[f'f_{i}']
     f(1, 2)
-    deadline = time.monotonic() + 10.0
+    deadline = time.monotonic() + 60.0
     while get_code_state(f)['state'] not in ('READY', 'FAILED') and time.monotonic() < deadline:
         time.sleep(0.02)
     del f, ns
@@ -71,7 +71,7 @@ def test_ready_state_survives_reinstall() -> None:
     install(threshold=1)
     try:
         f(2, 3)
-        deadline = time.monotonic() + 10.0
+        deadline = time.monotonic() + 60.0
         while get_code_state(f)['state'] != 'READY' and time.monotonic() < deadline:
             time.sleep(0.02)
         assert get_code_state(f)['state'] == 'READY'

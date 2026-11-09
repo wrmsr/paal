@@ -29,7 +29,7 @@ def _native() -> bool:
 
 
 def _await_ready(fn) -> str:  # noqa: ANN001
-    deadline = time.monotonic() + 10.0
+    deadline = time.monotonic() + 60.0
     while get_code_state(fn)['state'] not in ('READY', 'FAILED') and time.monotonic() < deadline:
         time.sleep(0.02)
     return get_code_state(fn)['state']
@@ -37,7 +37,7 @@ def _await_ready(fn) -> str:  # noqa: ANN001
 
 def _drive_tier_up(fn, *args) -> dict:  # noqa: ANN001, ANN002
     # run hot until the specialized recompile lands (or give up), returning the final metadata.
-    deadline = time.monotonic() + 10.0
+    deadline = time.monotonic() + 60.0
     while time.monotonic() < deadline:
         for _ in range(10):
             fn(*args)

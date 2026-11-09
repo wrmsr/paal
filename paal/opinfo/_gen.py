@@ -24,6 +24,7 @@ from .intrinsics import ForIter
 from .intrinsics import LeafCall
 from .intrinsics import LeafCallInt
 from .intrinsics import LeafCallTable
+from .intrinsics import LoadSpecial
 from .intrinsics import OpargExpr
 from .intrinsics import PushExcInfo
 from .intrinsics import RaiseVarargs
@@ -32,6 +33,7 @@ from .intrinsics import Reraise
 from .intrinsics import SetFunctionAttribute
 from .intrinsics import SwapOp
 from .intrinsics import UnpackSequence
+from .intrinsics import WithExceptStart
 from .opinfo import CONTROL_KINDS
 from .opinfo import OpInfo
 from .opinfo import Slot
@@ -56,7 +58,7 @@ class RecipeError(Exception):
 # handler entries); the fixed-slot output-production check does not apply to a recipe containing one.
 _SELF_LOWERING = (
     DoCall, DoCallKw, CallFunctionEx, BuildContainer, ForIter, CompareOp, SwapOp, Reraise, PushExcInfo, RaiseVarargs,
-    UnpackSequence, SetFunctionAttribute,
+    UnpackSequence, SetFunctionAttribute, LoadSpecial, WithExceptStart,
 )
 
 
@@ -143,7 +145,10 @@ def _build_one(analysis: object, name: str, recipe: Recipe) -> OpInfo:
                 raise RecipeError(f'{name}: intrinsic {intr!r} reads undefined value {r!r}')
         uses_oparg = uses_oparg or _intr_uses_oparg(intr)
         may_error = may_error or isinstance(
-            intr, (DoCall, DoCallKw, CallFunctionEx, ForIter, BuildContainer, CompareOp, CheckLocalBound),
+            intr, (
+                DoCall, DoCallKw, CallFunctionEx, ForIter, BuildContainer, CompareOp, CheckLocalBound, LoadSpecial,
+                WithExceptStart,
+            ),
         ) or (
             isinstance(intr, (LeafCall, LeafCallTable, LeafCallInt)) and intr.may_error
         )
@@ -292,6 +297,8 @@ SUPPORTED: tuple[str, ...] = (
     'STORE_DEREF',
     'MAKE_FUNCTION',
     'SET_FUNCTION_ATTRIBUTE',
+    'LOAD_SPECIAL',
+    'WITH_EXCEPT_START',
 )
 
 

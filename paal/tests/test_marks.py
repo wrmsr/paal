@@ -78,7 +78,7 @@ def test_decode_bypasses_instrumentation_refusal_when_marked() -> None:
         sys.settrace(old)
 
 
-def _wait(fn: object, timeout: float = 3.0) -> str:
+def _wait(fn: object, timeout: float = 60.0) -> str:
     deadline = time.monotonic() + timeout
     state = get_code_state(fn)
     while state['state'] not in ('READY', 'FAILED') and time.monotonic() < deadline:

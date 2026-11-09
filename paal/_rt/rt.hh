@@ -28,6 +28,7 @@ typedef struct {
     uint64_t native_calls;
     uint64_t generation;       // the install session this state belongs to; a stale generation is reset on next access
     uint64_t tier_up_at;       // if nonzero, re-queue for a specialized recompile once native_calls reaches this
+    int run_under_monitoring;  // run the native code even while monitoring is active (@compile_under_instrumentation)
     PyObject *retired_code_mem; // the pre-tier-up CodeMemory, retained (not freed) so a concurrent call can't run freed code
     PyObject *retired_metadata; // the pre-tier-up metadata, retained so the retired code's baked feedback buffer stays live
 } PaalCodeState;
@@ -64,3 +65,8 @@ typedef struct PaalRtState {
 
 PaalRtState *
 paal_rt_get_state(PyObject *module);
+
+// Should this running jitted frame continue in the interpreter, because monitoring now wants its events (global or
+// local to its code) and its code did not opt in to running native under monitoring? (docs/41)
+int
+paal_rt_frame_wants_interpreter(PyThreadState *tstate, _PyInterpreterFrame *frame);

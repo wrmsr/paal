@@ -18,6 +18,7 @@
 #include "internal/pycore_dict.h"      // PyDictValues, DK_UNICODE_ENTRIES (plan_instance_attr)
 #include "internal/pycore_typeobject.h"  // _PyType_LookupRef (plan_instance_attr)
 #include "internal/pycore_pyatomic_ft_wrappers.h"  // FT_ATOMIC_LOAD_UINT_RELAXED
+#include "internal/pycore_instruments.h"            // _PyCoMonitoringData, _PY_MONITORING_LOCAL_EVENTS
 
 
 // The generated code's entry: (tstate, frame, code state, thread id, bytecode base). The last two are values the
@@ -93,6 +94,23 @@ paal_rt_free_code_state(void *ptr)
 }
 
 
+// Reserve our per-code co_extra slot, once per process (indices are not reclaimable). Called wherever a code state can
+// be created - not only by install(): the queue / disable / attach entry points work before any install too, and with
+// no index they handed CPython -1 (a SystemError) - which a test order that always installed first had hidden.
+static int
+paal_rt_ensure_extra_index()
+{
+    if (paal_rt_extra_index < 0) {
+        paal_rt_extra_index = PyUnstable_Eval_RequestCodeExtraIndex(paal_rt_free_code_state);
+        if (paal_rt_extra_index < 0) {
+            PyErr_SetString(PyExc_RuntimeError, "could not reserve a code-extra index");
+            return -1;
+        }
+    }
+    return 0;
+}
+
+
 static PaalCodeState *
 paal_rt_find_code_state(PaalRtState *Py_UNUSED(state), PyCodeObject *code)
 {
@@ -123,6 +141,10 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
         return code_state;
     }
 
+    if (paal_rt_ensure_extra_index() < 0) {
+        return nullptr;
+    }
+
     code_state = static_cast<PaalCodeState *>(PyMem_RawMalloc(sizeof(*code_state)));
     if (code_state == nullptr) {
         PyErr_NoMemory();
@@ -139,6 +161,7 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
     code_state->native_calls = 0;
     code_state->generation = state->generation;
     code_state->tier_up_at = 0;
+    code_state->run_under_monitoring = 0;
     code_state->retired_code_mem = nullptr;
     code_state->retired_metadata = nullptr;
 
@@ -393,17 +416,8 @@ paal_rt_run_native(
         return _PyEval_EvalFrameDefault(tstate, frame, 0);
     }
 
-    if (result == nullptr) {
-        // The exception is propagating out of this frame. The default evaluator records the frame in the traceback
-        // as it unwinds; we must too, or JIT frames silently vanish from tracebacks. The line is correct because
-        // the generated code keeps frame->instr_ptr current at may-error points. current_frame == frame here, so
-        // PyThreadState_GetFrame materializes this frame's object.
-        PyFrameObject *frame_obj = PyThreadState_GetFrame(tstate);
-        if (frame_obj != nullptr) {
-            PyTraceBack_Here(frame_obj);
-            Py_DECREF(frame_obj);
-        }
-    }
+    // (An exception propagating out: the generated code already recorded this frame in its traceback where the error
+    // arose - ceval's `error:` - so there is nothing to add on the way out; docs/41.)
 
     // Restore the caller as current, then tear our frame down (clear locals/stack, decref code, pop the data
     // stack) like the default's RETURN path - without this every local, arguments included, leaks.
@@ -420,6 +434,44 @@ static PaalRtState *paal_rt_hot_state = nullptr;
 
 // Per-thread "never JIT on this thread" (the JIT compiler thread itself): a C++ thread_local, read on every frame.
 static thread_local bool paal_rt_tls_disabled = false;
+
+
+// Is any monitoring active that would want events from this code - sys.settrace / setprofile (implemented over
+// sys.monitoring since 3.12), a sys.monitoring tool's global events, or local events set on this code object? Native
+// code emits no LINE / CALL / RAISE / ... events, so while any is active the frame must run in the interpreter: that is
+// what makes pdb, profilers and coverage see jitted functions (docs/41). Monitoring changes stop the world, so plain
+// reads are race-free.
+static inline bool
+paal_rt_monitoring_active(PyInterpreterState *interp, PyCodeObject *code)
+{
+    static_assert(sizeof(interp->monitors) == 16, "_Py_GlobalMonitors layout changed");
+    uint64_t g[2];
+    memcpy(g, &interp->monitors, sizeof g);
+    if ((g[0] | g[1]) != 0) {
+        return true;
+    }
+    _PyCoMonitoringData *m = code->_co_monitoring;
+    if (m != nullptr) {
+        for (int e = 0; e < _PY_MONITORING_LOCAL_EVENTS; e++) {
+            if (m->local_monitors.tools[e] != 0) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+
+int
+paal_rt_frame_wants_interpreter(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    PyCodeObject *code = _PyFrame_GetCode(frame);
+    if (!paal_rt_monitoring_active(tstate->interp, code)) {
+        return 0;
+    }
+    PaalCodeState *code_state = paal_rt_find_code_state(nullptr, code);
+    return code_state == nullptr || !code_state->run_under_monitoring;
+}
 
 
 // The original, fully locked path: first sight of a code object (its state is created), a state from a previous install
@@ -447,9 +499,10 @@ paal_eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int th
         entry_code_state = code_state;
 
         // throwflag means a resume-with-exception (generators/coroutines), which the baseline never compiles; delegate
-        // to the interpreter so we never enter native code with a pending throw.
+        // to the interpreter so we never enter native code with a pending throw. Monitoring: see the fast path.
         int status = paal_cs_status(code_state);
-        if (status == PAAL_CODE_READY && throwflag == 0) {
+        if (status == PAAL_CODE_READY && throwflag == 0 &&
+                (code_state->run_under_monitoring || !paal_rt_monitoring_active(tstate->interp, code))) {
             entry = reinterpret_cast<PaalJitEntry>(_Py_atomic_load_ptr_acquire(&code_state->entry));
             if (entry != nullptr) {
                 // Tier-up: a feedback-compiled function that has now run hot is re-queued for a specialized recompile.
@@ -514,7 +567,8 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
     }
 
     int status = paal_cs_status(code_state);
-    if (status == PAAL_CODE_READY && throwflag == 0) {
+    if (status == PAAL_CODE_READY && throwflag == 0 &&
+            (code_state->run_under_monitoring || !paal_rt_monitoring_active(tstate->interp, code))) {
         PaalJitEntry entry = reinterpret_cast<PaalJitEntry>(_Py_atomic_load_ptr_acquire(&code_state->entry));
         if (entry != nullptr) {
             uint64_t at = _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at);
@@ -721,6 +775,9 @@ paal_rt_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("stackref_tag_deferred", Py_TAG_DEFERRED);
     PAAL_LAYOUT("stackref_null", PyStackRef_NULL.bits);
     PAAL_LAYOUT("stackref_size", sizeof(_PyStackRef));
+    // tagged ints (PyStackRef_TagInt: the exception unwinder's `lasti`): i encodes as int_tag + i * int_scale
+    PAAL_LAYOUT("stackref_int_tag", PyStackRef_TagInt(0).bits);
+    PAAL_LAYOUT("stackref_int_scale", PyStackRef_TagInt(1).bits - PyStackRef_TagInt(0).bits);
     // _PyInterpreterFrame
     PAAL_LAYOUT("frame_localsplus_offset", offsetof(_PyInterpreterFrame, localsplus));
     PAAL_LAYOUT("frame_stackpointer_offset", offsetof(_PyInterpreterFrame, stackpointer));
@@ -981,13 +1038,8 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
         return nullptr;
     }
 
-    // Reserve our per-code co_extra slot once (indices are not reclaimable, so never per-install).
-    if (paal_rt_extra_index < 0) {
-        paal_rt_extra_index = PyUnstable_Eval_RequestCodeExtraIndex(paal_rt_free_code_state);
-        if (paal_rt_extra_index < 0) {
-            PyErr_SetString(PyExc_RuntimeError, "could not reserve a code-extra index");
-            return nullptr;
-        }
+    if (paal_rt_ensure_extra_index() < 0) {
+        return nullptr;
     }
 
     state->installed = 1;
@@ -1381,8 +1433,10 @@ paal_rt_attach_code(PyObject *module, PyObject *args)
     unsigned long long entry_offset = 0;
     PyObject *metadata = Py_None;
     unsigned long long tier_up_threshold = 0;
+    int run_under_monitoring = 0;
     if (!PyArg_ParseTuple(
-            args, "OOK|OK:attach_code", &code_obj, &mem_obj, &entry_offset, &metadata, &tier_up_threshold)) {
+            args, "OOK|OKp:attach_code",
+            &code_obj, &mem_obj, &entry_offset, &metadata, &tier_up_threshold, &run_under_monitoring)) {
         return nullptr;
     }
     if (!PyCode_Check(code_obj)) {
@@ -1447,6 +1501,7 @@ paal_rt_attach_code(PyObject *module, PyObject *args)
     _Py_atomic_store_uint64_relaxed(
         &code_state->tier_up_at,
         tier_up_threshold ? _Py_atomic_load_uint64_relaxed(&code_state->native_calls) + tier_up_threshold : 0);
+    code_state->run_under_monitoring = run_under_monitoring;
     // publish: entry before status (release), so a lock-free reader that sees READY sees this entry or a newer one
     _Py_atomic_store_ptr_release(&code_state->entry, entry);
     paal_cs_set_status(code_state, PAAL_CODE_READY);

@@ -6,6 +6,7 @@ levels), pyqbe and pyasm for each arch.
 """
 import collections
 import threading
+import types
 
 import pytest
 
@@ -43,6 +44,31 @@ _CORPUS = [
     threading.Thread.__init__,
     collections.Counter.most_common,
 ]
+
+
+def _test_corpora() -> list:
+    # the exception / with / debugger / introspection corpora: landing pads, tagged lasti (sar), LOAD_SPECIAL,
+    # WITH_EXCEPT_START, RERAISE 1/2, the post-call and back-edge debugger checks
+    from ...tests import test_debugging  # noqa: PLC0415
+    from ...tests import test_exceptions  # noqa: PLC0415
+    from ...tests import test_introspection  # noqa: PLC0415
+
+    return [
+        v
+        for m in (test_exceptions, test_debugging, test_introspection)
+        for v in vars(m).values()
+        if isinstance(v, types.FunctionType) and v.__module__ == m.__name__ and not v.__name__.startswith('test_')
+    ]
+
+
+@pytest.mark.parametrize('arch', ['arm64', 'amd64'])
+@pytest.mark.parametrize('inline_refcounts', [False, True])
+def test_exception_and_debugger_corpora_compile_for_every_arch(arch: str, inline_refcounts: bool) -> None:
+    fns = _test_corpora()
+    for fn in fns:
+        cg = codegen(fn.__code__, target=Target(arch, 'linux'), inline_refcounts=inline_refcounts)
+        assert len(cg.code) > 0, fn.__name__
+    assert len(fns) >= 30
 
 
 @pytest.mark.parametrize('arch', ['arm64', 'amd64'])

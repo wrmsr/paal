@@ -192,6 +192,9 @@ def _emitaddr(c: Con, f: ta.TextIO) -> None:
     check((c.sym.type & ~SEXT) == SGLO)
     f.write(str_(c.sym.id))
     if c.bits:
+        # qbe e786f06 - TODO upstream: fix isel to ensure no offset for SGlo
+        if c.sym.type & SEXT:
+            die('extern with offset is not supported')
         f.write(f'+{c.bits}')
 
 
@@ -263,14 +266,10 @@ def _emitf(s: str, i: Ins, fn: Fn, f: ta.TextIO) -> None:
 
 
 def _loadaddr(c: Con, rn: str, f: ta.TextIO) -> None:
-    if c.sym.type == SGLO:
-        f.write(f'\tlui {rn}, %hi(')
-        _emitaddr(c, f)
-        f.write(f')\n\taddi {rn}, {rn}, %lo(')
-        _emitaddr(c, f)
-        f.write(')\n')
-    elif c.sym.type == SEXT:
-        f.write(f'\tla {rn}, ')
+    if c.sym.type in (SGLO, SEXT):
+        # qbe e786f06: pc-relative for both - lla (auipc + addi) for a global, lga (auipc + ld from the GOT) for an
+        # extern - so PIE links work
+        f.write(f'\t{"lga" if c.sym.type == SEXT else "lla"} {rn}, ')
         _emitaddr(c, f)
         f.write('\n')
     elif c.sym.type == STHR:

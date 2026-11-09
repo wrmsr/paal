@@ -18,6 +18,7 @@ frame->stackpointer to the live operand depth, so the collector always sees exac
 the error exit we leave the inputs live (the failing call's sync set the top), so frame teardown closes them.
 """
 import dataclasses as dc
+import itertools
 import typing as ta
 
 from .. import _rt
@@ -58,6 +59,7 @@ from ..opinfo.intrinsics import LeafCall
 from ..opinfo.intrinsics import LeafCallInt
 from ..opinfo.intrinsics import LeafCallTable
 from ..opinfo.intrinsics import LoadLocal
+from ..opinfo.intrinsics import LoadSpecial
 from ..opinfo.intrinsics import New
 from ..opinfo.intrinsics import Null
 from ..opinfo.intrinsics import Oparg
@@ -73,6 +75,7 @@ from ..opinfo.intrinsics import StoreLocal
 from ..opinfo.intrinsics import SwapOp
 from ..opinfo.intrinsics import Tstate
 from ..opinfo.intrinsics import UnpackSequence
+from ..opinfo.intrinsics import WithExceptStart
 from ..opinfo.intrinsics import XClose
 from ..utils import check
 from .caches import AttrCacheEntry
@@ -137,6 +140,8 @@ class _PadKey(ta.NamedTuple):
     fault_depth: int
     # the faulting instruction's offset - only distinguishes pads whose handler pushes `lasti`
     offset: int
+    # record this frame in the traceback on the way in (an error raised here) - not for a re-raise
+    traceback: bool
 
 
 @dc.dataclass(frozen=True)
@@ -147,6 +152,7 @@ class _PadSpec:
     handler: HandlerInfo
     fault_depth: int
     offset: int
+    traceback: bool
 
 
 ##
@@ -170,7 +176,13 @@ _SR_OPS: dict[type[Intrinsic], str] = {
     XClose: 'sr_xclose',
 }
 
+# The frame exit on an exception: `error` records this frame in the traceback first (ceval's `error:` label), then falls
+# into `error_raw`, which just returns NULL - the target of a re-raise, which ceval routes past `error:` (docs/41).
 _ERROR_LABEL = 'error'
+_ERROR_RAW_LABEL = 'error_raw'
+
+# ops that call arbitrary Python and are followed by the post-call debugger check (docs/41)
+_CALLS_PYTHON = frozenset({'CALL', 'CALL_KW', 'CALL_FUNCTION_EX', 'WITH_EXCEPT_START'})
 
 # back-edges between full periodic checks (QSBR quiescent-state reports) in a long-running loop (docs/40)
 _PERIODIC_EVERY = 64
@@ -257,6 +269,10 @@ class _Lowering:
         # emit at guard-fail points; also a test hook for the resume machinery).
         self._deopt_at = deopt_at or frozenset()
 
+        # each instruction's successor in bytecode order (where a post-call deopt resumes)
+        by_offset = sorted(decoded.instrs, key=lambda i: i.offset)
+        self._next_offset = {a.offset: b.offset for a, b in itertools.pairwise(by_offset)}
+
         # optional register-decoupling mode (a first step toward CFG virtualization): when on, a straight-line run of
         # simple ops keeps operand-stack values in MIR temps instead of round-tripping localsplus, materializing to
         # localsplus before every other op / safepoint / block boundary. Off => the dumb 1:1 eager-localsplus executor,
@@ -301,7 +317,7 @@ class _Lowering:
 
         # carried-region error pads: a generic may-error edge inside a carried region (the backedge's periodic check)
         # flushes the carried locals before the frame exit, so an interrupt's traceback observes current values.
-        self._region_error_pads: dict[int, str] = {}
+        self._region_error_pads: dict[tuple[int, bool], str] = {}
 
     # helpers
 
@@ -365,6 +381,13 @@ class _Lowering:
         self._b.fn.meta['localsplus'] = self._lp
         self._b.fn.meta['nlocalsplus'] = self._nlp
 
+        # the instrumentation version at entry, for the debugger checks after calls and on back-edges (docs/41)
+        self._entry_ivers: Value | None = None
+        if any(i.opinfo.name in _CALLS_PYTHON or i.opinfo.name == 'JUMP_BACKWARD' for i in self._decoded.instrs):
+            self._entry_ivers = self._b.and_(
+                self._b.load(self._b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L),
+                ~_OBJ.eval_events_mask)
+
         # the back-edge periodic check's countdown (docs/40): a per-invocation home QBE promotes to a register; 1 so the
         # first back-edge of every invocation does the full check.
         self._periodic_countdown: Temp | None = None
@@ -388,14 +411,19 @@ class _Lowering:
             self._block(block)
 
         for spec in self._pad_specs:
-            self._emit_pad(spec.label, spec.handler, spec.fault_depth, spec.offset)
+            self._emit_pad(spec)
 
-        for fault_depth, label in self._region_error_pads.items():
+        for (fault_depth, traceback), label in self._region_error_pads.items():
             self._b.block(label)
+            if traceback:
+                self._emit_traceback_here()
             self._flush_carried(fault_depth)
-            self._b.jmp(_ERROR_LABEL)
+            self._b.jmp(_ERROR_RAW_LABEL)
 
         self._b.block(_ERROR_LABEL)
+        self._emit_traceback_here()
+        self._b.jmp(_ERROR_RAW_LABEL)
+        self._b.block(_ERROR_RAW_LABEL)
         self._b.ret(0)
         return self._b.fn
 
@@ -914,6 +942,10 @@ class _Lowering:
             return self._lower_swap(instr, swap)
         if any(isinstance(i, PushExcInfo) for i in oi.recipe):
             return self._lower_push_exc_info(instr)
+        if any(isinstance(i, LoadSpecial) for i in oi.recipe):
+            return self._lower_load_special(instr)
+        if any(isinstance(i, WithExceptStart) for i in oi.recipe):
+            return self._lower_with_except_start(instr)
         if any(isinstance(i, UnpackSequence) for i in oi.recipe):
             return self._lower_unpack(instr)
         if any(isinstance(i, SetFunctionAttribute) for i in oi.recipe):
@@ -1287,6 +1319,7 @@ class _Lowering:
 
         self._b.store(res, self._slot_addr(base), ty=Ty.L)
         self._sync_sp(instr.stack_depth - n_in + 1)
+        self._post_call_monitoring_check(instr, instr.stack_depth - n_in + 1)
         return {'res': res}
 
     def _lower_inline_call(self, instr: DecodedInstr, plan: InlinePlan) -> Env:
@@ -1524,7 +1557,30 @@ class _Lowering:
 
         self._b.store(res, self._slot_addr(base), ty=Ty.L)
         self._sync_sp(instr.stack_depth - n_in + 1)
+        self._post_call_monitoring_check(instr, instr.stack_depth - n_in + 1)
         return {'result': res}
+
+    def _post_call_monitoring_check(self, instr: DecodedInstr, depth_after: int) -> None:
+        # A call is where a debugger arrives in a running frame: breakpoint(), pdb.set_trace(), sys.settrace() - or any
+        # monitoring change - bump the instrumentation version (the eval breaker's upper bits), and CPython instruments
+        # the code of every executing frame, this one included. Native code emits no events, so when the version moved
+        # during the call, hand the frame to the interpreter at the next instruction: it runs the rest instrumented, and
+        # the debugger sees its lines (docs/41). The frame is materialized here (the eager call path).
+        if self._entry_ivers is None or self._inline_ctx is not None or self._cur_region:
+            return
+        nxt = self._next_offset.get(instr.offset)
+        if nxt is None:
+            return
+        ver = self._b.and_(
+            self._b.load(self._b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L), ~_OBJ.eval_events_mask)
+        deopt = self._new_cont()
+        cont = self._new_cont()
+        self._b.jnz(self._b.cmp('cnel', ver, self._entry_ivers, ty=Ty.W), deopt, cont)
+        self._b.block(deopt)
+        self._b.set_stacktop(self._nlp + depth_after)
+        self._b.set_instr_ptr(nxt)
+        self._b.ret(_DEOPT_SENTINEL)
+        self._b.block(cont)
 
     def _close_slot(self, index: int, shim: str) -> None:
         # shim: 'paal_sr_close' / 'paal_sr_xclose' - the op's name (both are runtime ops now, expanded inline).
@@ -1560,7 +1616,11 @@ class _Lowering:
         ref = self._b.load(self._b.add(scratch, index * 8), ty=Ty.L)
         self._b.sr_xclose(ref)
 
-    def _error_dest(self, instr: DecodedInstr, fault_depth: int) -> str:
+    def _emit_traceback_here(self) -> None:
+        self._b.call(
+            self._fnptr(self._h['paal_traceback_here']), [(Ty.L, self._tstate), (Ty.L, self._frame)], ty=None)
+
+    def _error_dest(self, instr: DecodedInstr, fault_depth: int, *, traceback: bool = True) -> str:
         # No protecting handler -> the frame exit (return NULL; the runtime records the traceback and unwinds). Else a
         # landing pad that unwinds to the handler and jumps into it. The pad is keyed by (handler, fault_depth, offset)
         # so identical sites reuse one; it is emitted after all blocks (run()), since it can't sit inside its firing
@@ -1573,24 +1633,28 @@ class _Lowering:
             # a generic may-error edge inside a carried region (the analysis admits exactly one: the backedge's
             # periodic check; no handler covers region code). Flush the carried locals, then the frame exit - so an
             # interrupt's traceback sees current values, not the stale pre-loop boxes (a doc-28-class gap, docs/33).
-            label = self._region_error_pads.get(fault_depth)
+            label = self._region_error_pads.get((fault_depth, traceback))
             if label is None:
                 label = f'rpad{len(self._region_error_pads)}'
-                self._region_error_pads[fault_depth] = label
+                self._region_error_pads[(fault_depth, traceback)] = label
             return label
         h = instr.handler
         if h is None:
-            return _ERROR_LABEL
-        key = _PadKey(h.target, h.level, h.lasti, fault_depth, instr.offset)
+            return _ERROR_LABEL if traceback else _ERROR_RAW_LABEL
+        key = _PadKey(h.target, h.level, h.lasti, fault_depth, instr.offset, traceback)
         label = self._pads.get(key)
         if label is None:
             label = f'xpad{len(self._pads)}'
             self._pads[key] = label
-            self._pad_specs.append(_PadSpec(label, h, fault_depth, instr.offset))
+            self._pad_specs.append(_PadSpec(label, h, fault_depth, instr.offset, traceback))
         return label
 
-    def _emit_pad(self, label: str, handler: HandlerInfo, fault_depth: int, offset: int) -> None:
+    def _emit_pad(self, spec: _PadSpec) -> None:
+        label, handler, fault_depth, offset = spec.label, spec.handler, spec.fault_depth, spec.offset
         self._b.block(label)
+        if spec.traceback:
+            # ceval's `error:`: this frame enters the traceback before the handler search (not for a re-raise)
+            self._emit_traceback_here()
         # Take the raised exception first (owned), so the unwinding closes below can't lose it to a finalizer. Then
         # unwind the operand stack from the fault depth down to the handler level, closing each slot (XCLOSE: a slot may
         # hold a NULL marker). Push the faulting offset when the handler wants it (lasti), then the exception. The
@@ -1602,11 +1666,11 @@ class _Lowering:
             self._close_slot(self._nlp + d, 'paal_sr_xclose')
         slot = handler.level
         if handler.lasti:
-            off_o = check.not_none(self._b.call(
-                self._fnptr(self._h['PyLong_FromLong']), [(Ty.L, Const(offset))], ty=Ty.L,
-            ))
-            off_ref = self._b.sr_steal(off_o)
-            self._b.store(off_ref, self._slot_addr(self._nlp + slot), ty=Ty.L)
+            # lasti exactly as ceval's unwinder pushes it - PyStackRef_TagInt of the faulting instruction's code-unit
+            # index, a constant here - so a frame that deopts inside the handler resumes in ceval with the stack ceval
+            # expects (a PyLong here was read by ceval's RERAISE as a tagged int: a garbage instr_ptr; docs/41)
+            self._b.store(
+                Const(_OBJ.tag_int(offset // _OBJ.codeunit_size)), self._slot_addr(self._nlp + slot), ty=Ty.L)
             slot += 1
         exc_ref = self._b.sr_steal(exc)
         self._b.store(exc_ref, self._slot_addr(self._nlp + slot), ty=Ty.L)
@@ -1615,25 +1679,26 @@ class _Lowering:
 
     def _lower_reraise(self, instr: DecodedInstr) -> None:
         # RERAISE(oparg): steal the exception on top, set it as raised, and re-enter unwinding at this instruction's
-        # error dest (an enclosing handler if the RERAISE is itself protected, else the frame exit). oparg==1 first
-        # restores frame->instr_ptr from the saved offset below the exception (values[0], a PyLong the landing pad
-        # pushed as a byte offset) so the re-raised exception's traceback points at the original fault. oparg==2 is not
-        # modelled.
-        if instr.oparg not in (0, 1):
+        # error dest (an enclosing handler if the RERAISE is itself protected, else the frame exit). oparg 1 or 2 first
+        # restores frame->instr_ptr from values[0], the `lasti` the landing pad pushed - CPython's tagged int of the
+        # faulting instruction's code-unit index - so the re-raised exception's traceback points at the original fault.
+        if instr.oparg not in (0, 1, 2):
             raise UnsupportedError('reraise_oparg', f'RERAISE {instr.oparg} unsupported')
         n_in = instr.opinfo.pops(instr.oparg)
         base = self._nlp + instr.stack_depth - n_in
-        if instr.oparg == 1:
-            lasti_ref = self._b.load(self._slot_addr(base), ty=Ty.L)  # values[0]: the saved byte offset (a PyLong)
-            lasti_o = self._b.sr_as_obj_borrow(lasti_ref)
-            off = check.not_none(self._b.call(self._fnptr(self._h['PyLong_AsLong']), [(Ty.L, lasti_o)], ty=Ty.W))
-            self._b.call(self._fnptr(self._h['paal_set_instr_ptr']), [(Ty.L, self._frame), (Ty.W, off)], ty=None)
+        if instr.oparg:
+            # frame->instr_ptr = bytecode + PyStackRef_UntagInt(values[0]) (code units), inline
+            lasti_ref = self._b.load(self._slot_addr(base), ty=Ty.L)
+            index = self._b.sar(lasti_ref, _OBJ.stackref_int_shift)
+            ip = self._b.add(self._b.bytecode, self._b.mul(index, _OBJ.codeunit_size))
+            self._b.store(ip, self._b.add(self._frame, _OBJ.frame_instr_ptr_offset), ty=Ty.L)
         exc_ref = self._b.load(self._slot_addr(base + instr.oparg), ty=Ty.L)  # exc_st is the top input
         exc_o = self._b.sr_as_obj_steal(exc_ref)
         self._b.call(self._fnptr(self._h['PyErr_SetRaisedException']), [(Ty.L, exc_o)], ty=None)  # steals exc_o
         depth_after = instr.stack_depth - n_in + instr.opinfo.pushes(instr.oparg)
         self._sync_sp(depth_after)
-        self._b.jmp(self._error_dest(instr, depth_after))
+        # a re-raise goes straight to exception_unwind in ceval: no new traceback entry (docs/41)
+        self._b.jmp(self._error_dest(instr, depth_after, traceback=False))
 
     def _lower_raise(self, instr: DecodedInstr) -> None:
         # RAISE_VARARGS(oparg): steal the oparg operands (exc, then cause), call paal_raise (which always leaves an
@@ -1657,7 +1722,9 @@ class _Lowering:
             [(Ty.L, self._tstate), (Ty.L, exc), (Ty.L, cause)],
             ty=Ty.W,  # returns an int we don't branch on: paal_raise always leaves an exception set
         )
-        self._b.jmp(self._error_dest(instr, depth_after))
+        # ceval: `raise X` goes to error: (this frame enters the traceback); a bare `raise` re-raises the handled
+        # exception straight to exception_unwind - its traceback already has this frame (docs/41)
+        self._b.jmp(self._error_dest(instr, depth_after, traceback=oparg != 0))
 
     def _lower_build(self, instr: DecodedInstr, build: BuildContainer) -> Env:
         # BUILD_LIST/TUPLE/SET/MAP. The values[] window is at localsplus[base..base+n_in) (n_in = oparg, or 2*oparg
@@ -1791,6 +1858,43 @@ class _Lowering:
         self._b.store(b, lo, ty=Ty.L)
         self._b.store(a, hi, ty=Ty.L)
         self._sync_sp(instr.stack_depth)  # no net push/pop
+        return {}
+
+    def _lower_load_special(self, instr: DecodedInstr) -> Env:
+        # LOAD_SPECIAL (self -- method, self_or_null), ceval's _INSERT_NULL + _LOAD_SPECIAL: move self up a slot, put a
+        # NULL below it, then let paal_load_special resolve the special method in place (docs/41).
+        depth = instr.stack_depth
+        base = self._nlp + depth - 1
+        self_ref = self._b.load(self._slot_addr(base), ty=Ty.L)
+        self._b.store(self_ref, self._slot_addr(base + 1), ty=Ty.L)
+        self._b.store(self._b.sr_null(), self._slot_addr(base), ty=Ty.L)
+        self._sync_sp(depth + 1)
+        self._set_instr_ptr(instr)
+        ok = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_load_special']),
+            [(Ty.L, self._tstate), (Ty.L, self._slot_addr(base)), (Ty.W, Const(instr.oparg))],
+            ty=Ty.W,
+        ))
+        cont = self._new_cont()
+        self._b.jnz(self._b.cmp('csgtw', ok, 0, ty=Ty.W), cont, self._error_dest(instr, depth + 1))
+        self._b.block(cont)
+        return {}
+
+    def _lower_with_except_start(self, instr: DecodedInstr) -> Env:
+        # WITH_EXCEPT_START (exit_func, exit_self, lasti, prev, val -- ..., res): __exit__(type, val, tb) for the
+        # exception being handled; the five inputs stay, the result is pushed (docs/41).
+        depth = instr.stack_depth
+        base = self._nlp + depth - 5
+        self._sync_sp(depth)
+        self._set_instr_ptr(instr)
+        res_o = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_with_except_start']), [(Ty.L, self._slot_addr(base))], ty=Ty.L))
+        cont = self._new_cont()
+        self._b.jnz_nonnull(res_o, cont, self._error_dest(instr, depth))
+        self._b.block(cont)
+        self._b.store(self._b.sr_steal(res_o), self._slot_addr(self._nlp + depth), ty=Ty.L)
+        self._sync_sp(depth + 1)
+        self._post_call_monitoring_check(instr, depth + 1)  # __exit__ is Python: a debugger can arrive there too
         return {}
 
     def _lower_push_exc_info(self, instr: DecodedInstr) -> Env:
@@ -1980,13 +2084,20 @@ class _Lowering:
         # arches) and calls paal_check_periodic only when work is pending or a per-invocation countdown expires: on the
         # first back-edge of each invocation, then every _PERIODIC_EVERY. Signals and stop-the-world requests are still
         # seen on the very next back-edge.
+        #
+        # The same read catches a debugger attached from another thread (threading.settrace_all_threads, a monitoring
+        # tool): the instrumentation version - the eval breaker's upper bits - moved since entry. A loop with no calls
+        # never reaches the post-call check, so the back-edge deopts the frame to the interpreter at this JUMP_BACKWARD,
+        # after the periodic work, carried locals flushed first (docs/41).
         countdown = check.not_none(self._periodic_countdown)
-        pending = self._b.and_(
-            self._b.load(self._b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L), _OBJ.eval_events_mask)
+        entry = check.not_none(self._entry_ivers)
+        breaker = self._b.load(self._b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L)
+        pending = self._b.and_(breaker, _OBJ.eval_events_mask)
+        moved = self._b.cmp('cnel', self._b.and_(breaker, ~_OBJ.eval_events_mask), entry, ty=Ty.L)
         left = self._b.sub(self._b.load(countdown, ty=Ty.L), 1)
         self._b.store(left, countdown, ty=Ty.L)
         slow_now = self._b.or_(
-            self._b.cmp('cnel', pending, 0, ty=Ty.L), self._b.cmp('ceql', left, 0, ty=Ty.L))
+            self._b.or_(self._b.cmp('cnel', pending, 0, ty=Ty.L), self._b.cmp('ceql', left, 0, ty=Ty.L)), moved)
         slow = self._new_cont()
         cont = self._new_cont()
         self._b.jnz(slow_now, slow, cont)
@@ -1995,8 +2106,21 @@ class _Lowering:
         self._b.store(_PERIODIC_EVERY, countdown, ty=Ty.L)
         self._sync_sp(instr.stack_depth)
         self._set_instr_ptr(instr)
-        res = check.not_none(self._b.call(self._fnptr(self._h[intr.sym]), [(Ty.L, self._tstate)], ty=Ty.L))
-        self._b.jnz_nonnull(res, cont, self._error_dest(instr, instr.stack_depth))
+        # 0: an exception (pending work raised); 2: monitoring now wants this frame's events - global, or local events
+        # on this code (sys.monitoring.set_local_events moves no global version; the countdown bounds the delay);
+        # 1: go on
+        res = check.not_none(self._b.call(
+            self._fnptr(self._h[intr.sym]), [(Ty.L, self._tstate), (Ty.L, self._frame)], ty=Ty.L))
+        checked = self._new_cont()
+        self._b.jnz_nonnull(res, checked, self._error_dest(instr, instr.stack_depth))
+
+        self._b.block(checked)
+        deopt = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', res, 2, ty=Ty.W), deopt, cont)
+        self._b.block(deopt)
+        if self._cur_region:
+            self._flush_carried(instr.stack_depth)
+        self._emit_deopt_to_ceval(instr)
 
         self._b.block(cont)
         if intr.out:

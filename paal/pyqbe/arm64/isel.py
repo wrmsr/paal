@@ -29,6 +29,7 @@ from ..types import KW
 from ..types import NINS
 from ..types import RCON
 from ..types import RTMP
+from ..types import SEXT
 from ..types import SLOT
 from ..types import STHR
 from ..types import TMP
@@ -124,7 +125,9 @@ def _fixarg(r: Ref, k: int, phi: bool, fn: Fn) -> Ref:
     r0 = r
     if rtype(r0) == RCON:
         c = fn.con[r0.val]
-        if t_.apple and c.type == CADDR and (c.sym.type & STHR):
+        # qbe 80d745c: an extern address (any target) or an apple thread-local is materialized in a register, and any
+        # offset is added afterwards - for an extern, after the GOT load (the GOT entry is for the symbol alone).
+        if c.type == CADDR and ((c.sym.type & SEXT) or (t_.apple and (c.sym.type & STHR))):
             r1 = new_tmp('isel', KL, fn)
             ret = r1
             if c.bits:
@@ -133,16 +136,18 @@ def _fixarg(r: Ref, k: int, phi: bool, fn: Fn) -> Ref:
                 r3 = new_con(cc, fn)
                 emit(O.add, KL, r1, r2, r3)
                 r1 = r2
-            emit(O.copy, KL, r1, TMP(R0), R)
-            r1 = new_tmp('isel', KL, fn)
-            r2 = new_tmp('isel', KL, fn)
-            emit(O.call, 0, R, r1, CALL(33))
-            emit(O.copy, KL, TMP(R0), r2, R)
-            emit(O.load, KL, r1, r2, R)
+            if t_.apple and (c.sym.type & STHR):
+                emit(O.copy, KL, r1, TMP(R0), R)
+                r1 = new_tmp('isel', KL, fn)
+                r2 = new_tmp('isel', KL, fn)
+                emit(O.call, 0, R, r1, CALL(33))
+                emit(O.copy, KL, TMP(R0), r2, R)
+                emit(O.load, KL, r1, r2, R)
+                r1 = r2
             cc = c.copy()
             cc.bits = 0
             r3 = new_con(cc, fn)
-            emit(O.copy, KL, r2, r3, R)
+            emit(O.copy, KL, r1, r3, R)
             return ret
         if kbase(k) == 0 and phi:
             return r0

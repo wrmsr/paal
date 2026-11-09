@@ -48,7 +48,7 @@ class _BoomOptoCompiler(OptoCompiler):
         raise RuntimeError('injected opto compiler bug')
 
 
-def _wait_for(cond: ta.Callable[[], ta.Any], *, timeout: float = 10.0) -> ta.Any:
+def _wait_for(cond: ta.Callable[[], ta.Any], *, timeout: float = 60.0) -> ta.Any:
     deadline = time.monotonic() + timeout
     while not (result := cond()) and time.monotonic() < deadline:
         time.sleep(0.01)

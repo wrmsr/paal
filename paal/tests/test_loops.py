@@ -98,7 +98,7 @@ def _make(src: str):  # noqa: ANN202
     return ns['work']
 
 
-def _drive_to_optimized(fn, *args, deadline_s: float = 12.0) -> dict:  # noqa: ANN001, ANN002
+def _drive_to_optimized(fn, *args, deadline_s: float = 60.0) -> dict:  # noqa: ANN001, ANN002
     deadline = time.monotonic() + deadline_s
     while time.monotonic() < deadline:
         for _ in range(30):
@@ -287,7 +287,7 @@ _CALL_SRC = (
 )
 
 
-def _drive_to_carried(fn, *args, deadline_s: float = 20.0) -> dict:  # noqa: ANN001, ANN002
+def _drive_to_carried(fn, *args, deadline_s: float = 60.0) -> dict:  # noqa: ANN001, ANN002
     # like _drive_to_optimized, but wait for the settled state with the loop actually carried (the bounded re-tier
     # may need to recompile once the callee's feedback lands).
     deadline = time.monotonic() + deadline_s

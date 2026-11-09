@@ -33,6 +33,7 @@ from .intrinsics import IsTrue
 from .intrinsics import LeafCall
 from .intrinsics import LeafCallInt
 from .intrinsics import LoadLocal
+from .intrinsics import LoadSpecial
 from .intrinsics import New
 from .intrinsics import Null
 from .intrinsics import Oparg
@@ -46,6 +47,7 @@ from .intrinsics import StoreLocal
 from .intrinsics import SwapOp
 from .intrinsics import Tstate
 from .intrinsics import UnpackSequence
+from .intrinsics import WithExceptStart
 from .intrinsics import XClose
 
 
@@ -1489,6 +1491,29 @@ RECIPES: dict[str, Recipe] = {
     # lowerer's bespoke terminator - it sets tstate's raised exception from the stack top, then re-enters unwinding at
     # this instruction's exception dest (an enclosing handler if protected, else the frame exit). oparg==1 first
     # restores the faulting instr_ptr from the saved lasti below the exception; oparg==2 is not modelled.
+    # LOAD_SPECIAL(self -- method, self_or_null): `with`'s __enter__ / __exit__ lookup, the _INSERT_NULL +
+    # _LOAD_SPECIAL macro. Bespoke lowering (LoadSpecial): self moves up a slot over a NULL, then paal_load_special
+    # resolves the special method in place, as ceval. The net stack shape is stated explicitly (the uops split it via a
+    # size-2 window).
+    'LOAD_SPECIAL': Recipe(
+        semantic_uop='_LOAD_SPECIAL',
+        dsl_fingerprint='8788d2c89ad1',
+        stack=(('self',), ('method', 'self_or_null')),
+        body=(
+            LoadSpecial(),
+        ),
+    ),
+
+    # WITH_EXCEPT_START(exit_func, exit_self, lasti, prev, val -- exit_func, exit_self, lasti, prev, val, res): call
+    # __exit__ for the exception a `with` body raised. Bespoke lowering (WithExceptStart, paal_with_except_start).
+    'WITH_EXCEPT_START': Recipe(
+        semantic_uop='_WITH_EXCEPT_START',
+        dsl_fingerprint='bc5772b35e0e',
+        body=(
+            WithExceptStart(),
+        ),
+    ),
+
     'RERAISE': Recipe(
         semantic_uop='_RERAISE',
         dsl_fingerprint='c99a441496f5',

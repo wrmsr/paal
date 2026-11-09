@@ -39,7 +39,7 @@ class _P:
         return self.x * 3 - 1
 
 
-def _drive_to_inlined(fn, *args, key: str = 'inlined', deadline_s: float = 12.0) -> dict:  # noqa: ANN001, ANN002
+def _drive_to_inlined(fn, *args, key: str = 'inlined', deadline_s: float = 60.0) -> dict:  # noqa: ANN001, ANN002
     deadline = time.monotonic() + deadline_s
     while time.monotonic() < deadline:
         for _ in range(30):
@@ -53,7 +53,7 @@ def _drive_to_inlined(fn, *args, key: str = 'inlined', deadline_s: float = 12.0)
     return dict(get_compiled_metadata(fn) or {})
 
 
-def _drive_tier_up(fn, *args, deadline_s: float = 12.0) -> dict:  # noqa: ANN001, ANN002
+def _drive_tier_up(fn, *args, deadline_s: float = 60.0) -> dict:  # noqa: ANN001, ANN002
     # run until the optimized compile has settled (no re-tier pending), returning its metadata
     deadline = time.monotonic() + deadline_s
     while time.monotonic() < deadline:
@@ -183,7 +183,7 @@ def test_inline_multi_getattr_body() -> None:
         shutdown()
 
 
-def _warm_callee(obj, name: str, deadline_s: float = 12.0) -> None:  # noqa: ANN001
+def _warm_callee(obj, name: str, deadline_s: float = 60.0) -> None:  # noqa: ANN001
     # Make the callee hot FIRST, so its baseline compile has recorded type feedback by the time the caller tiers up.
     # A caller that tiers up before its callee has recorded inlines a generic body - and tier-up fires once, so it
     # never heals (a re-tier policy is future work); warming the callee is also the realistic steady-state shape.

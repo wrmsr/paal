@@ -10,6 +10,7 @@ from .compiler import CompileFailure
 from .compiler import format_instructions
 from .feedback import FeedbackBuffer
 from .feedback import feedback_of
+from .marks import marks_of
 from .opto.tier import OptoCompiler
 
 
@@ -24,6 +25,13 @@ _RETIER_THRESHOLD = 64
 
 
 ##
+
+
+def _runs_under_monitoring(code: types.CodeType) -> bool:
+    # Native code emits no monitoring events, so the hook runs a frame in the interpreter while any monitoring is active
+    # (a debugger, a profiler, coverage) - except for code marked @compile_under_instrumentation, which opted in to
+    # running jitted under a debugger (single-stepping the JIT's own tests).
+    return marks_of(code).compile_under_instrumentation
 
 
 class JitRuntime:
@@ -110,7 +118,7 @@ class JitRuntime:
             # recorded feedback yet re-arms once with a longer fuse, so the caller recompiles after the callee has
             # run hot. A re-tier compile (prev_kind already 'optimized') never re-arms - at most two opto compiles.
             retier = _RETIER_THRESHOLD if (compiled.metadata.get('inline_pending') and prev_kind == 'baseline') else 0
-            _rt.attach_code(code, compiled.mem, 0, compiled.metadata, retier)
+            _rt.attach_code(code, compiled.mem, 0, compiled.metadata, retier, _runs_under_monitoring(code))
             return
 
         compiled = self._compiler.compile(code)
@@ -127,7 +135,7 @@ class JitRuntime:
 
         # arm tier-up only when specializing and this compile actually recorded feedback (has instrumented sites).
         tier_up = _TIER_UP_THRESHOLD if (self._specialize and feedback_of(compiled.metadata) is not None) else 0
-        _rt.attach_code(code, compiled.mem, 0, compiled.metadata, tier_up)
+        _rt.attach_code(code, compiled.mem, 0, compiled.metadata, tier_up, _runs_under_monitoring(code))
 
     def _lookup_feedback(self, code: types.CodeType) -> FeedbackBuffer | None:
         # Another code object's recorded type feedback (for specializing its body when inlined into a caller). The opto

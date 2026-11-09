@@ -1122,21 +1122,80 @@ paal_small_int(uint32_t oparg)
 }
 
 
+// LOAD_SPECIAL (`with`'s __enter__ / __exit__ lookup): _INSERT_NULL + _LOAD_SPECIAL, transcribed. The generated code has
+// already moved self up a slot and put a NULL below it (method_and_self = [NULL, self]); this resolves the special method
+// on the type in place - [method, self] for a method descriptor, [bound, NULL] otherwise - exactly as ceval. Returns 1,
+// or -1 with an exception set (the interpreter's TypeError when the method is missing). docs/41.
+static int
+paal_load_special(PyThreadState *tstate, _PyStackRef *method_and_self, int oparg)
+{
+    PyObject *name = _Py_SpecialMethods[oparg].name;
+    int err = _PyObject_LookupSpecialMethod(name, method_and_self);
+    if (err <= 0) {
+        if (err == 0) {
+            PyObject *owner = PyStackRef_AsPyObjectBorrow(method_and_self[1]);
+            const char *errfmt = _PyEval_SpecialMethodCanSuggest(owner, oparg)
+                ? _Py_SpecialMethods[oparg].error_suggestion
+                : _Py_SpecialMethods[oparg].error;
+            _PyErr_Format(tstate, PyExc_TypeError, errfmt, owner);
+        }
+        return -1;
+    }
+    return 1;
+}
+
+
+// WITH_EXCEPT_START, transcribed: call the context manager's __exit__(type, value, traceback) for the exception being
+// handled. `window` is its five inputs: exit_func, exit_self (or NULL), lasti, the previous exception, the exception.
+// Returns __exit__'s result (new reference) or NULL with an exception set. docs/41.
+static PyObject *
+paal_with_except_start(_PyStackRef *window)
+{
+    PyObject *val_o = PyStackRef_AsPyObjectBorrow(window[4]);
+    PyObject *exit_func_o = PyStackRef_AsPyObjectBorrow(window[0]);
+    PyObject *exc = PyExceptionInstance_Class(val_o);
+    PyObject *original_tb = PyException_GetTraceback(val_o);
+    PyObject *tb = original_tb != nullptr ? original_tb : Py_None;
+    PyObject *stack[5] = {nullptr, PyStackRef_AsPyObjectBorrow(window[1]), exc, val_o, tb};
+    int has_self = !PyStackRef_IsNull(window[1]);
+    PyObject *res_o = PyObject_Vectorcall(
+        exit_func_o, stack + 2 - has_self, static_cast<size_t>(3 + has_self) | PY_VECTORCALL_ARGUMENTS_OFFSET, nullptr);
+    Py_XDECREF(original_tb);
+    return res_o;
+}
+
+
+// Record this frame in the raised exception's traceback - ceval's `error:` label, which every exception raised in (or
+// propagating into) a frame passes through before the handler search (docs/41). Not for a re-raise (RERAISE, a bare
+// `raise`), which ceval routes past it. The line comes from frame->instr_ptr, current at every may-error point.
+static void
+paal_traceback_here(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    (void)frame;  // == tstate->current_frame while native code runs
+    PyFrameObject *frame_obj = PyThreadState_GetFrame(tstate);
+    if (frame_obj != nullptr) {
+        (void)PyTraceBack_Here(frame_obj);
+        Py_DECREF(frame_obj);
+    }
+}
+
+
 // The eval-breaker check the interpreter runs on every backedge (the _CHECK_PERIODIC half of JUMP_BACKWARD): report a
 // QSBR quiescent state so free-threaded memory reclamation can make progress in tight loops, then service pending work
-// (signals/KeyboardInterrupt, GIL requests, async exceptions, pending calls) if the breaker is armed. Returns a
-// non-null sentinel on success and NULL when _Py_HandlePending set an exception, so the generated code routes it
-// through the ordinary may_error NULL path to the error exit. This is what makes jitted loops interruptible.
-static void *
-paal_check_periodic(PyThreadState *tstate)
+// (signals/KeyboardInterrupt, GIL requests, async exceptions, pending calls) if the breaker is armed. The generated code
+// calls it only when work is pending, the instrumentation version moved, or a countdown expires (docs/40, 41). Returns 0
+// when _Py_HandlePending set an exception (the error path), 2 when monitoring now wants this frame's events - a debugger
+// or tool attached while the loop ran (the generated code then deopts to the interpreter), else 1.
+static intptr_t
+paal_check_periodic(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
     _Py_qsbr_quiescent_state(reinterpret_cast<_PyThreadStateImpl *>(tstate)->qsbr);
     if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) {
         if (_Py_HandlePending(tstate) != 0) {
-            return nullptr;
+            return 0;
         }
     }
-    return tstate;
+    return paal_rt_frame_wants_interpreter(tstate, frame) ? 2 : 1;
 }
 
 
@@ -1238,6 +1297,9 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_try_incref_compare", reinterpret_cast<uintptr_t>(paal_try_incref_compare)) < 0 ||
         paal_rt_set_helper_addr(
             dict, "paal_try_incref_compare_strong", reinterpret_cast<uintptr_t>(paal_try_incref_compare_strong)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_load_special", reinterpret_cast<uintptr_t>(paal_load_special)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_with_except_start", reinterpret_cast<uintptr_t>(paal_with_except_start)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_traceback_here", reinterpret_cast<uintptr_t>(paal_traceback_here)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_err_occurred", reinterpret_cast<uintptr_t>(paal_err_occurred)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_raise", reinterpret_cast<uintptr_t>(paal_raise)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_push_exc_info", reinterpret_cast<uintptr_t>(paal_push_exc_info)) < 0 ||

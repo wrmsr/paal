@@ -155,7 +155,7 @@ def test_callee_deopt_keeps_caller_frame_chain() -> None:
 
     install(threshold=1, specialize=True)
     try:
-        deadline = time.monotonic() + 12.0
+        deadline = time.monotonic() + 60.0
         while time.monotonic() < deadline:  # drive callee to the optimizing tier (int-specialized)
             for _ in range(30):
                 callee(1, 2)

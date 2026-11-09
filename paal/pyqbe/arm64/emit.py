@@ -327,10 +327,12 @@ def _loadaddr(c: Con, rn: str, e: _E) -> None:
         else:
             s = '\tmrs\tR, tpidr_el0\n\tadd\tR, R, #:tprel_hi12:SO, lsl #12\n\tadd\tR, R, #:tprel_lo12_nc:SO\n'
     elif c.sym.type == SEXT:
+        # qbe 80d745c: an extern's offset is added after the GOT load (isel splits it off), never folded in here
+        check(c.bits == 0)
         if util.T.apple:
-            s = '\tadrp\tR, S@gotpageO\n\tldr\tR, [R, S@gotpageoffO]\n'
+            s = '\tadrp\tR, S@gotpage\n\tldr\tR, [R, S@gotpageoff]\n'
         else:
-            s = '\tadrp\tR, :got:SO\n\tldr\tR, [R, #:got_lo12:SO]\n'
+            s = '\tadrp\tR, :got:S\n\tldr\tR, [R, #:got_lo12:S]\n'
     else:
         s = die('unreachable')
 

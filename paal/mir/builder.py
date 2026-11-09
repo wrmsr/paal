@@ -23,6 +23,7 @@ from .nodes import Mul
 from .nodes import Or
 from .nodes import Param
 from .nodes import Ret
+from .nodes import Sar
 from .nodes import Store
 from .nodes import Sub
 from .nodes import Temp
@@ -103,6 +104,11 @@ class FunctionBuilder:
     def or_(self, lhs: Value | int, rhs: Value | int, *, ty: Ty = Ty.L) -> Temp:
         d = self.tmp()
         self._emit(Or(d, ty, as_value(lhs), as_value(rhs)))
+        return d
+
+    def sar(self, lhs: Value | int, rhs: Value | int, *, ty: Ty = Ty.L) -> Temp:
+        d = self.tmp()
+        self._emit(Sar(d, ty, as_value(lhs), as_value(rhs)))
         return d
 
     def cmp(self, op: str, lhs: Value | int, rhs: Value | int, *, ty: Ty = Ty.L) -> Temp:

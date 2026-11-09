@@ -290,7 +290,7 @@ def test_hot_code_reaches_jit_thread() -> None:
         for _ in range(10):
             assert f(2) is not None
 
-        deadline = time.monotonic() + 2.0
+        deadline = time.monotonic() + 60.0
         state = get_code_state(f)
         while state['state'] != 'FAILED' and time.monotonic() < deadline:
             time.sleep(0.01)

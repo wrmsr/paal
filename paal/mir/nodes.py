@@ -95,6 +95,10 @@ class Or(Bin):
     op = 'or'
 
 
+class Sar(Bin):
+    op = 'sar'  # arithmetic shift right
+
+
 @dc.dataclass(frozen=True)
 class Cmp(Inst):
     """

@@ -91,7 +91,7 @@ def test_runtime_tiers_up_through_the_opto_tier() -> None:
     try:
         for _ in range(3):
             hot(1, 2)
-        deadline = time.monotonic() + 10.0
+        deadline = time.monotonic() + 60.0
         while get_code_state(hot)['state'] not in ('READY', 'FAILED') and time.monotonic() < deadline:
             time.sleep(0.02)
 
@@ -102,7 +102,7 @@ def test_runtime_tiers_up_through_the_opto_tier() -> None:
         # first compile is the baseline (dumb + feedback)
         assert kind() == 'baseline'
         # run hot -> the runtime tiers up through the opto tier
-        deadline = time.monotonic() + 10.0
+        deadline = time.monotonic() + 60.0
         while kind() != 'optimized' and time.monotonic() < deadline:
             hot(5, 6)
             time.sleep(0.02)

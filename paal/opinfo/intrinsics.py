@@ -310,6 +310,24 @@ class Reraise(Intrinsic):
 
 
 @dc.dataclass(frozen=True)
+class LoadSpecial(Intrinsic):
+    """
+    LOAD_SPECIAL(self -- method, self_or_null): `with`'s __enter__ / __exit__ lookup (_INSERT_NULL + _LOAD_SPECIAL). A
+    marker for the lowerer's bespoke path: it moves self up a slot, puts a NULL below, and has paal_load_special resolve
+    the special method in place - neither expressible as a fixed-slot recipe. May raise (a missing method).
+    """
+
+
+@dc.dataclass(frozen=True)
+class WithExceptStart(Intrinsic):
+    """
+    WITH_EXCEPT_START(exit_func, exit_self, lasti, prev, val -- ..., res): call __exit__ for the exception being handled
+    inside a `with` block, pushing its result. A marker for the lowerer's bespoke path (paal_with_except_start reads the
+    five-slot window in place). May raise.
+    """
+
+
+@dc.dataclass(frozen=True)
 class SwapOp(Intrinsic):
     """
     SWAP(oparg): exchange the top of the operand stack with the value oparg-deep below it (the window between is

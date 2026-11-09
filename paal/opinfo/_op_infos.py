@@ -25,6 +25,7 @@ from .intrinsics import LeafCall
 from .intrinsics import LeafCallInt
 from .intrinsics import LeafCallTable
 from .intrinsics import LoadLocal
+from .intrinsics import LoadSpecial
 from .intrinsics import New
 from .intrinsics import Null
 from .intrinsics import Oparg
@@ -40,6 +41,7 @@ from .intrinsics import StoreLocal
 from .intrinsics import SwapOp
 from .intrinsics import Tstate
 from .intrinsics import UnpackSequence
+from .intrinsics import WithExceptStart
 from .intrinsics import XClose
 from .opinfo import OpInfo
 from .opinfo import StackSlot
@@ -3124,6 +3126,56 @@ OP_INFOS = [
         semantic_uop='_SET_FUNCTION_ATTRIBUTE',
         recipe=(
             SetFunctionAttribute(),
+        ),
+    ),
+
+    OpInfo(
+        name='LOAD_SPECIAL',
+        inputs=(
+            'self',
+        ),
+        outputs=(
+            'method',
+            'self_or_null',
+        ),
+        has_oparg=True,
+        pure=False,
+        may_error=True,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_LOAD_SPECIAL',
+        recipe=(
+            LoadSpecial(),
+        ),
+    ),
+
+    OpInfo(
+        name='WITH_EXCEPT_START',
+        inputs=(
+            'exit_func',
+            'exit_self',
+            'lasti',
+            'unused',
+            'val',
+        ),
+        outputs=(
+            'exit_func',
+            'exit_self',
+            'lasti',
+            'unused',
+            'val',
+            'res',
+        ),
+        has_oparg=False,
+        pure=False,
+        may_error=True,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_WITH_EXCEPT_START',
+        recipe=(
+            WithExceptStart(),
         ),
     ),
 

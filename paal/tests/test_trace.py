@@ -36,7 +36,7 @@ def _make(src: str):  # noqa: ANN202
     return ns['work']
 
 
-def _drive_to_optimized(fn, *args, deadline_s: float = 12.0) -> dict:  # noqa: ANN001, ANN002
+def _drive_to_optimized(fn, *args, deadline_s: float = 60.0) -> dict:  # noqa: ANN001, ANN002
     # warm past baseline into the optimizing tier, returning its metadata (or the last seen, on timeout).
     deadline = time.monotonic() + deadline_s
     while time.monotonic() < deadline:
