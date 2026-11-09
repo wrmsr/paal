@@ -17,6 +17,11 @@ from .opto.tier import OptoCompiler
 # native-call count after the initial (feedback) compile at which a hot function re-queues for a specialized recompile.
 _TIER_UP_THRESHOLD = 8
 
+# the same for code that recorded no type feedback (no instrumented site): the optimizing tier still improves it -
+# cached global loads (docs/42), inline refcount fast paths - but generically, so it waits for clearer evidence of heat
+# before spending a compile on it (~0.25 s of the JIT thread)
+_TIER_UP_THRESHOLD_NO_FEEDBACK = 64
+
 # the bounded re-tier's longer fuse (docs/33): a first opto compile whose inline callee had not recorded feedback yet
 # re-arms once at this count, so the caller recompiles (specializing the spliced body, possibly unlocking loop carry)
 # after the callee has run hot. One retry only - the re-tier compile never re-arms - so a forever-cold callee costs
@@ -25,6 +30,70 @@ _RETIER_THRESHOLD = 64
 
 
 ##
+
+
+V = ta.TypeVar('V')
+
+
+class CodeMap(ta.Generic[V]):
+    """
+    A weak mapping keyed by code object IDENTITY (docs/42). Code objects compare and hash by value: the same source
+    exec'd twice, or two dataclasses' generated __init__ with the same fields, give distinct but equal code objects, and
+    a WeakKeyDictionary keyed by them shares one entry between both - each one's compile overwriting the other's
+    metadata, and the first to die deleting the entry the other still uses. Entries go away with their code object.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+
+        self._lock = threading.Lock()
+        self._entries: dict[int, tuple[weakref.ref, V]] = {}
+
+    # Entries leave the dict under the lock but are released after it: releasing one can free metadata whose
+    # keepalives held the last reference to another code object, whose callback then re-enters _drop.
+
+    def _drop(self, ref: weakref.ref, key: int) -> None:
+        # a dead code's callback: remove its entry - unless the address was already reused by a newer code's entry
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is not None and entry[0] is ref:
+                del self._entries[key]
+            else:
+                entry = None
+        del entry
+
+    def get(self, code: types.CodeType) -> V | None:
+        entry = self._entries.get(id(code))
+        if entry is None or entry[0]() is not code:
+            return None
+        return entry[1]
+
+    def __setitem__(self, code: types.CodeType, value: V) -> None:
+        key = id(code)
+
+        def gone(r: weakref.ref) -> None:
+            self._drop(r, key)
+
+        ref = weakref.ref(code, gone)
+        with self._lock:
+            old = self._entries.get(key)
+            self._entries[key] = (ref, value)
+        del old
+
+    def pop(self, code: types.CodeType) -> V | None:
+        key = id(code)
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is None or entry[0]() is not code:
+                return None
+            del self._entries[key]
+            return entry[1]
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    def codes(self) -> list[types.CodeType]:
+        return [c for ref, _ in list(self._entries.values()) if (c := ref()) is not None]
 
 
 def _runs_under_monitoring(code: types.CodeType) -> bool:
@@ -57,8 +126,9 @@ class JitRuntime:
         # Keyed weakly by code object so a compiled/failed function is never pinned alive by this bookkeeping - it dies
         # with its normal referrers, and the _rt co_extra freefunc then reaps the native code + state. (Mirror of the
         # C-side per-code state, which is the authoritative store; these hold the richer Python objects.)
-        self._failures: ta.MutableMapping[types.CodeType, CompileFailure] = weakref.WeakKeyDictionary()
-        self._compiled_metadata: ta.MutableMapping[types.CodeType, ta.Mapping] = weakref.WeakKeyDictionary()
+        # Keyed by identity, not equality: equal code objects are distinct functions (see CodeMap).
+        self._failures: CodeMap[CompileFailure] = CodeMap()
+        self._compiled_metadata: CodeMap[ta.Mapping] = CodeMap()
 
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
@@ -125,16 +195,19 @@ class JitRuntime:
         if isinstance(compiled, CompileFailure):
             with self._lock:
                 self._failures[code] = compiled
-                self._compiled_metadata.pop(code, None)
+                self._compiled_metadata.pop(code)
             _rt.mark_failed(code, compiled.reason)
             return
 
         with self._lock:
-            self._failures.pop(code, None)
+            self._failures.pop(code)
             self._compiled_metadata[code] = compiled.metadata
 
-        # arm tier-up only when specializing and this compile actually recorded feedback (has instrumented sites).
-        tier_up = _TIER_UP_THRESHOLD if (self._specialize and feedback_of(compiled.metadata) is not None) else 0
+        # arm tier-up when specializing: sooner when there is type feedback to specialize on.
+        fb = feedback_of(compiled.metadata)
+        tier_up = 0
+        if self._specialize and fb is not None:
+            tier_up = _TIER_UP_THRESHOLD if fb.sites else _TIER_UP_THRESHOLD_NO_FEEDBACK
         _rt.attach_code(code, compiled.mem, 0, compiled.metadata, tier_up, _runs_under_monitoring(code))
 
     def _lookup_feedback(self, code: types.CodeType) -> FeedbackBuffer | None:
@@ -162,7 +235,7 @@ class JitRuntime:
         with self._lock:
             self._failures[code] = failure
             if not ready:
-                self._compiled_metadata.pop(code, None)
+                self._compiled_metadata.pop(code)
 
         if not ready:
             # A fresh compile crashed. Without this the code would sit QUEUED forever (the eval hook re-queues only from

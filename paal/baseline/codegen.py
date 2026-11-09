@@ -24,6 +24,7 @@ from ..symbols import SymbolTable
 from ..targets import Target
 from ..targets import get_native_target
 from .caches import AttrCacheEntry
+from .caches import GlobalCacheCells
 from .caches import MethodCacheEntry
 from .frontend import DecodedCode
 from .frontend import UnsupportedError
@@ -81,6 +82,9 @@ class Codegen:
     # {LOAD_ATTR offset -> its instance-value attribute cache}
     attr_cache: dict[int, AttrCacheEntry] | None = None
 
+    # the LOAD_GLOBAL sites' self-filling cache cells (the generated code reads and refills them: pinned by metadata)
+    global_cache: GlobalCacheCells | None = None
+
 
 def build_compiled(code: types.CodeType, cg: Codegen, *, kind: str) -> CompiledCode:
     # Turn a Codegen result into an executable CompiledCode + metadata. Shared by both tiers (baseline and opto) so the
@@ -128,6 +132,10 @@ def build_compiled(code: types.CodeType, cg: Codegen, *, kind: str) -> CompiledC
 
     if cg.loop_carried:
         metadata['loop_carried'] = cg.loop_carried  # carried localsplus indices, for observability/tests
+
+    if cg.global_cache is not None:
+        # the native code reads and refills these cells by address: they live and die with it (docs/42)
+        metadata['global_cache'] = cg.global_cache
 
     if cg.attr_cache:
         metadata['attr_cache'] = dict(cg.attr_cache)  # {LOAD_ATTR offset -> AttrCacheEntry}, for observability/tests
@@ -353,11 +361,14 @@ def _plan_attr_cache(
             continue
 
         recv_type = site.operands[0].type
-        plan = _rt.plan_instance_attr(recv_type, co_names[instr.oparg >> 1])
-        if plan is None:
+        name = co_names[instr.oparg >> 1]
+        plan = _rt.plan_instance_attr(recv_type, name)
+        if plan is not None:
+            cache[instr.offset] = AttrCacheEntry(*plan)
+        elif (slot := _rt.plan_slot_attr(recv_type, name)) is not None:
+            cache[instr.offset] = AttrCacheEntry(slot[0], slot[1], 0)  # LOAD_ATTR_SLOT (docs/42)
+        else:
             continue
-
-        cache[instr.offset] = AttrCacheEntry(*plan)
         keepalive.append(recv_type)
 
     return cache, keepalive
@@ -384,7 +395,9 @@ def _plan_feedback(decoded: DecodedCode) -> FeedbackBuffer | None:
         sites[instr.offset] = SiteSlots(op=instr.opinfo.name, word_base=nwords, noperands=noperands)
         nwords += noperands
 
-    return FeedbackBuffer(sites, nwords) if sites else None
+    # A code with no instrumented site still gets a (zero-word) buffer: its presence is what arms tier-up, and the
+    # optimizing tier improves code it has no type feedback for - cached global loads (docs/42), refcount fast paths.
+    return FeedbackBuffer(sites, nwords)
 
 
 def codegen(
@@ -408,7 +421,7 @@ def codegen(
 
     # Optional type-feedback instrumentation (off by default -> dumb 1:1). Allocate one feedback word per observed
     # operand of each instrumented site up front, so the buffer address is a compile-time constant the generated code
-    # writes into. No sites => no buffer and no instrumentation (identical to feedback=False).
+    # writes into. No sites => an empty buffer (it still arms tier-up) and no instrumentation.
     fb = _plan_feedback(decoded) if feedback else None
 
     # Optional type specialization from *recorded* feedback (a tier-up recompile): int/float fast paths at the
@@ -421,9 +434,15 @@ def codegen(
     loop_carry: LoopCarryPlan | None = None
     inline_plans: dict[int, InlinePlan] | None = None
     attr_cache: dict[int, AttrCacheEntry] | None = None
+    global_cells: GlobalCacheCells | None = None
     inline_pending = False
 
     if specialize is not None:
+        # every LOAD_GLOBAL gets a self-filling cache cell (docs/42): no feedback needed, the cells fill at run time
+        global_offsets = [i.offset for i in decoded.instrs if i.opinfo.name == 'LOAD_GLOBAL']
+        if global_offsets:
+            global_cells = GlobalCacheCells(global_offsets)
+
         spec, const_rhs = _plan_specialization(decoded, specialize)
         method_cache, keepalive = _plan_method_cache(decoded, specialize, code.co_names)
         attr_cache, attr_keep = _plan_attr_cache(decoded, specialize, code.co_names)
@@ -482,6 +501,9 @@ def codegen(
         inline_plans=inline_plans,
         attr_cache=attr_cache,
         consts=code.co_consts,
+        global_cells=global_cells,
+        direct_calls=specialize is not None,
+        names=code.co_names,
     )
 
     # the runtime-op passes (tag knowledge, dead frame-state stores), then expand every op inline -> renderable MIR.
@@ -517,4 +539,5 @@ def codegen(
         inline_pending=inline_pending,
         loop_carried=tuple(sorted(loop_carry.carried)) if loop_carry is not None else (),
         attr_cache=attr_cache or None,
+        global_cache=global_cells,
     )

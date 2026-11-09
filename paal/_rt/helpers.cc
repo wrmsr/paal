@@ -11,7 +11,8 @@
 #include "internal/pycore_interp_structs.h"  // PyInterpreterState::common_consts (LOAD_COMMON_CONSTANT)
 #include "internal/pycore_intrinsics.h"      // _PyIntrinsics_UnaryFunctions (CALL_INTRINSIC_1)
 #include "internal/pycore_long.h"            // _PyLong_SMALL_INTS, _PY_NSMALLNEGINTS
-#include "internal/pycore_dict.h"            // _PyDict_MergeEx (DICT_MERGE)
+#include "internal/pycore_dict.h"            // _PyDict_MergeEx (DICT_MERGE), DK_UNICODE_ENTRIES (the global cache)
+#include "internal/pycore_critical_section.h"  // Py_BEGIN_CRITICAL_SECTION2 (the global cache fill)
 #include "internal/pycore_list.h"            // _PyList_Extend (LIST_EXTEND)
 #include "internal/pycore_opcode_utils.h"    // MAKE_FUNCTION_ANNOTATE (SET_FUNCTION_ATTRIBUTE)
 #include "internal/pycore_pyerrors.h"        // _PyErr_ExceptionMatches / _PyErr_Format / _PyErr_Clear (spread error rewrites)
@@ -492,6 +493,121 @@ paal_load_global(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t opa
         return 0;
     }
     return ref.bits;
+}
+
+
+// LOAD_GLOBAL's self-filling inline cache, the optimizing tier's (docs/42). CPython's LOAD_GLOBAL_MODULE / _BUILTIN
+// guard a dict's keys version and read the value from a cached entry index; paal compiles the same guards, reading
+// the (version, entry) plan from a per-site cell that this slow path fills from the frame actually running - so no
+// globals dict is needed at compile time, and a cell invalidated by a module still growing (an import in progress)
+// is simply refilled. Each word is written whole, and each is self-validating: `guard` holds the versions the fast
+// path compares with the live dicts, `entry` the version of the keys its offset was taken in. A keys version
+// identifies one key layout, so whatever mix of old and new words a reader sees, a match on every version means the
+// offset is right for the keys in hand; anything else misses.
+struct PaalGlobalCell {
+    // (globals keys version << 32) | builtins keys version, the latter 0 for a name found in globals; 0 = empty
+    uint64_t guard;
+    // (version of the keys holding the name << 32) | byte offset of its entry's me_value from those keys
+    uint64_t entry;
+    // refill throttle: (misses left to skip << 8) | backoff exponent
+    uint64_t throttle;
+};
+
+
+// The entry index of `name` in a combined unicode-keyed table, or -1. Under the owning dict's critical section, so the
+// entries cannot move; deleted entries have a NULL key. Comparing two exact str cannot run Python code.
+static Py_ssize_t
+paal_unicode_keys_index(PyDictKeysObject *keys, PyObject *name)
+{
+    PyDictUnicodeEntry *entries = DK_UNICODE_ENTRIES(keys);
+    Py_hash_t hash = PyObject_Hash(name);
+    for (Py_ssize_t i = 0; i < keys->dk_nentries; i++) {
+        PyObject *key = entries[i].me_key;
+        if (key == name) {
+            return i;
+        }
+        if (key != nullptr && PyUnicode_CheckExact(key) && PyObject_Hash(key) == hash &&
+                PyUnicode_Compare(key, name) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+
+static uint64_t
+paal_unicode_entry_offset(PyDictKeysObject *keys, Py_ssize_t ix)
+{
+    return static_cast<uint64_t>(
+        reinterpret_cast<char *>(&DK_UNICODE_ENTRIES(keys)[ix].me_value) - reinterpret_cast<char *>(keys));
+}
+
+
+// Plan the cell from the live dicts, as specialize.c's specialize_load_global_lock_held does: under both dicts'
+// critical sections, find the name in globals (the module form) or, absent there, in builtins (the builtin form), and
+// take each keys version - with the name absent from globals for the builtin form, so adding it there (which resets
+// globals' version) makes the cell miss. Only combined unicode tables: a split or general table is never planned.
+static void
+paal_global_cell_fill(PyDictObject *globals, PyDictObject *builtins, PyObject *name, PaalGlobalCell *cell)
+{
+    PyInterpreterState *interp = PyInterpreterState_Get();
+    uint64_t guard = 0;
+    uint64_t entry = 0;
+    Py_BEGIN_CRITICAL_SECTION2(reinterpret_cast<PyObject *>(globals), reinterpret_cast<PyObject *>(builtins));
+    PyDictKeysObject *gk = globals->ma_keys;
+    if (gk->dk_kind == DICT_KEYS_UNICODE) {
+        Py_ssize_t ix = paal_unicode_keys_index(gk, name);
+        if (ix >= 0) {
+            uint64_t gv = paal_rt_dict_keys_version(interp, globals);
+            if (gv != 0) {
+                guard = gv << 32;
+                entry = (gv << 32) | paal_unicode_entry_offset(gk, ix);
+            }
+        } else if (globals != builtins && builtins->ma_keys->dk_kind == DICT_KEYS_UNICODE) {
+            PyDictKeysObject *bk = builtins->ma_keys;
+            Py_ssize_t bix = paal_unicode_keys_index(bk, name);
+            if (bix >= 0) {
+                uint64_t gv = paal_rt_dict_keys_version(interp, globals);
+                uint64_t bv = paal_rt_dict_keys_version(interp, builtins);
+                if (gv != 0 && bv != 0) {
+                    guard = (gv << 32) | bv;
+                    entry = (bv << 32) | paal_unicode_entry_offset(bk, bix);
+                }
+            }
+        }
+    }
+    Py_END_CRITICAL_SECTION2();
+    PyErr_Clear();  // the scan's hash/compare of two str cannot fail, but never leak an error from it
+    if (guard != 0) {
+        _Py_atomic_store_uint64_relaxed(&cell->entry, entry);
+        _Py_atomic_store_uint64_relaxed(&cell->guard, guard);
+    }
+}
+
+
+// LOAD_GLOBAL's cache miss: (re)fill the cell - throttled with exponential backoff, so a site whose dicts keep
+// changing under it (two globals dicts alternating, a module adding names in a loop) costs at most an occasional scan -
+// then the ordinary load, exactly paal_load_global's. Returns the value's stackref bits, or 0 with NameError set.
+static uintptr_t
+paal_load_global_cached(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t oparg, PaalGlobalCell *cell)
+{
+    PyCodeObject *code = _PyFrame_GetCode(frame);
+    PyObject *name = PyTuple_GET_ITEM(code->co_names, oparg >> 1);
+    if (PyDict_CheckExact(frame->f_globals) && PyDict_CheckExact(frame->f_builtins) && PyUnicode_CheckExact(name)) {
+        uint64_t t = _Py_atomic_load_uint64_relaxed(&cell->throttle);
+        if ((t >> 8) == 0) {
+            paal_global_cell_fill(reinterpret_cast<PyDictObject *>(frame->f_globals),
+                                  reinterpret_cast<PyDictObject *>(frame->f_builtins), name, cell);
+            uint64_t exp = t & 0xff;
+            if (exp < 12) {
+                exp++;
+            }
+            _Py_atomic_store_uint64_relaxed(&cell->throttle, ((((uint64_t)1 << exp) - 1) << 8) | exp);
+        } else {
+            _Py_atomic_store_uint64_relaxed(&cell->throttle, t - 256);
+        }
+    }
+    return paal_load_global(tstate, frame, oparg);
 }
 
 
@@ -1012,6 +1128,61 @@ paal_call(PyThreadState *tstate, _PyStackRef *slots, int oparg)
 }
 
 
+// CALL in the optimizing tier (docs/42). A plain Python function called with exactly its positional parameters takes
+// CPython's CALL_PY_EXACT_ARGS shape: push the callee's frame on the data stack and MOVE the arguments into it - no
+// argument array, no refcount traffic, no vectorcall dispatch - then evaluate it through the installed eval-frame hook
+// (paal's: native code if compiled). Anything else - another callable type, a function needing defaults, keywords or
+// *args, no room left in the data-stack chunk - is the general vectorcall. Either way the window [callable,
+// self_or_null, args...] is CONSUMED: on return, success or error, each slot has been moved or closed and the caller's
+// stackpointer is the window's base. Returns an owned result or NULL.
+static PyObject *
+paal_call_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window, int oparg)
+{
+    PyObject *callable = PyStackRef_AsPyObjectBorrow(window[0]);
+    if (Py_TYPE(callable) == &PyMethod_Type && PyStackRef_IsNull(window[1])) {
+        // a bound method (CPython's CALL_BOUND_METHOD_EXACT_ARGS / _EXPAND_METHOD): its function becomes the callable
+        // and its self the self_or_null, each slot overwritten before the method is closed (docs/42)
+        PyMethodObject *method = reinterpret_cast<PyMethodObject *>(callable);
+        _PyStackRef bound = window[0];
+        window[1] = PyStackRef_FromPyObjectNew(method->im_self);
+        window[0] = PyStackRef_FromPyObjectNew(method->im_func);
+        PyStackRef_CLOSE(bound);
+        callable = PyStackRef_AsPyObjectBorrow(window[0]);
+    }
+    int has_self = !PyStackRef_IsNull(window[1]);
+    int total_args = oparg + has_self;
+    _PyStackRef *args = window + 2 - has_self;
+
+    if (Py_TYPE(callable) == &PyFunction_Type) {
+        PyCodeObject *code = reinterpret_cast<PyCodeObject *>(reinterpret_cast<PyFunctionObject *>(callable)->func_code);
+        if (code->co_argcount == total_args && code->co_kwonlyargcount == 0 &&
+                (code->co_flags & (CO_VARARGS | CO_VARKEYWORDS | CO_OPTIMIZED)) == CO_OPTIMIZED &&
+                _PyThreadState_HasStackSpace(tstate, code->co_framesize)) {
+            // the callable's reference moves to f_funcobj, each argument's to the callee's local
+            _PyInterpreterFrame *callee = _PyFrame_PushUnchecked(tstate, window[0], total_args, caller);
+            for (int i = 0; i < total_args; i++) {
+                callee->localsplus[i] = args[i];
+            }
+            // the window now belongs to the callee: drop it from the caller's visible stack before anything can run
+            // (CPython's stack_pointer -= 2 + oparg), so no GC sees a value twice or after the callee releases it
+            caller->stackpointer = window;
+            return _PyEval_EvalFrame(tstate, callee, 0);
+        }
+    }
+
+    PyObject *res = paal_call(tstate, window, oparg);
+    // close the window CPython's way (docs/42): each slot overwritten with NULL before its value is closed, while the
+    // rest stay visible; then pop it
+    for (int i = 2 + oparg - 1; i >= 0; i--) {
+        _PyStackRef tmp = window[i];
+        window[i] = PyStackRef_NULL;
+        PyStackRef_XCLOSE(tmp);
+    }
+    caller->stackpointer = window;
+    return res;
+}
+
+
 // CALL_KW: like paal_call, but the slot after the oparg args is a kwnames tuple. The last len(kwnames) of the argument
 // window are the keyword values (named by kwnames); the rest are positional. Owned result or NULL.
 static PyObject *
@@ -1267,6 +1438,9 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_sr_close", reinterpret_cast<uintptr_t>(paal_sr_close)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_null", reinterpret_cast<uintptr_t>(paal_sr_null)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_load_global", reinterpret_cast<uintptr_t>(paal_load_global)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_call_py", reinterpret_cast<uintptr_t>(paal_call_py)) < 0 ||
+        paal_rt_set_helper_addr(
+            dict, "paal_load_global_cached", reinterpret_cast<uintptr_t>(paal_load_global_cached)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_load_name", reinterpret_cast<uintptr_t>(paal_load_name)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_store_name", reinterpret_cast<uintptr_t>(paal_store_name)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_delete_name", reinterpret_cast<uintptr_t>(paal_delete_name)) < 0 ||

@@ -66,6 +66,11 @@ typedef struct PaalRtState {
 PaalRtState *
 paal_rt_get_state(PyObject *module);
 
+// _PyDict_GetKeysVersionForCurrentState, transcribed (docs/42): the dict's keys version, assigned if it had none, and
+// the dict marked shared. Call under the dict's critical section; 0 when the version space is exhausted.
+uint32_t
+paal_rt_dict_keys_version(PyInterpreterState *interp, PyDictObject *dict);
+
 // Should this running jitted frame continue in the interpreter, because monitoring now wants its events (global or
 // local to its code) and its code did not opt in to running native under monitoring? (docs/41)
 int

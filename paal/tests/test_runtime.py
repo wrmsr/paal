@@ -148,3 +148,29 @@ def test_tier_up_crash_keeps_working_baseline_and_thread_survives() -> None:
     finally:
         runtime.shutdown()
         _rt.uninstall()
+
+
+def test_equal_code_objects_keep_separate_metadata() -> None:
+    # Code objects compare by value: the same source exec'd twice gives distinct, EQUAL code objects (dataclasses'
+    # generated __init__ do this routinely). Each must keep its own compile metadata, and one dying must not drop the
+    # other's (docs/42).
+    import gc  # noqa: PLC0415
+
+    from ..runtime import CodeMap  # noqa: PLC0415
+
+    src = 'def f(x):\n    return x + 1\n'
+    a: dict = {}
+    b: dict = {}
+    exec(src, a)  # noqa: S102
+    exec(src, b)  # noqa: S102
+    fa, fb = a['f'], b['f']
+    assert fa.__code__ == fb.__code__ and fa.__code__ is not fb.__code__
+
+    m: CodeMap[str] = CodeMap()
+    m[fa.__code__] = 'a'
+    m[fb.__code__] = 'b'
+    assert (m.get(fa.__code__), m.get(fb.__code__)) == ('a', 'b')
+    del a, fa
+    gc.collect()
+    assert m.get(fb.__code__) == 'b'
+    assert len(m) == 1

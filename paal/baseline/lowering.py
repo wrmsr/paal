@@ -79,6 +79,7 @@ from ..opinfo.intrinsics import WithExceptStart
 from ..opinfo.intrinsics import XClose
 from ..utils import check
 from .caches import AttrCacheEntry
+from .caches import GlobalCacheCells
 from .caches import MethodCacheEntry
 from .frontend import Block
 from .frontend import DecodedCode
@@ -232,6 +233,9 @@ class _Lowering:
             inline_plans: dict[int, InlinePlan] | None = None,
             attr_cache: dict[int, AttrCacheEntry] | None = None,
             consts: tuple[object, ...] | None = None,
+            global_cells: GlobalCacheCells | None = None,
+            direct_calls: bool = False,
+            names: tuple[str, ...] | None = None,
     ) -> None:
         super().__init__()
 
@@ -263,6 +267,17 @@ class _Lowering:
 
         # the code object's co_consts, when known: LOAD_CONST pushes a pinned (tagged) constant - no call, no refcount
         self._consts = consts
+
+        # the optimizing tier's CALL: paal_call_py, CPython's CALL_PY_EXACT_ARGS frame push for plain functions
+        # (docs/42)
+        self._direct_calls = direct_calls
+
+        # the code object's co_names, when known (pinned by the code object, so their addresses can be baked)
+        self._names = names
+
+        # LOAD_GLOBAL's self-filling cache cells (docs/42): CPython's LOAD_GLOBAL_MODULE / _BUILTIN guards, read from a
+        # per-site cell the slow path fills. None => the plain paal_load_global call (the baseline tier).
+        self._global_cells = global_cells
 
         # bytecode offsets at which to bail out to the interpreter: the JIT runs the prefix, then materializes the frame
         # and hands it to ceval to resume from that offset (the fall-back-to-ceval escape hatch the optimizing tier will
@@ -915,6 +930,10 @@ class _Lowering:
             return self._lower_method_cache(instr, self._method_cache[instr.offset])
         if instr.offset in self._attr_cache and oi.name == 'LOAD_ATTR':
             return self._lower_attr_cache(instr, self._attr_cache[instr.offset])
+        if oi.name == 'LOAD_GLOBAL' and self._global_cells is not None and instr.offset in self._global_cells.offsets:
+            return self._lower_global_cache(instr, self._global_cells.addr(instr.offset))
+        if oi.name == 'LOAD_ATTR' and (instr.oparg & 1) and self._direct_calls and self._names is not None:
+            return self._lower_load_method(instr, self._names[instr.oparg >> 1])
         if oi.name == 'LOAD_CONST' and self._consts is not None:
             # co_consts[oparg], pinned by the code object: a constant tagged stackref - no call, no refcount (docs/39)
             self._b.store(self._b.sr_pinned(id(self._consts[instr.oparg])),
@@ -1040,11 +1059,12 @@ class _Lowering:
         self._b.jnz(self._b.cmp('ceqw', vt, entry.version, ty=Ty.W), ok_version, generic)
 
         self._b.block(ok_version)
-        valid = self._b.load(self._b.add(owner_o, entry.valid_offset), ty=Ty.W, op='loadub')
-        ok_valid = self._new_cont()
-        self._b.jnz(valid, ok_valid, generic)
+        if not entry.is_slot:  # LOAD_ATTR_SLOT has no inline values to check (docs/42)
+            valid = self._b.load(self._b.add(owner_o, entry.valid_offset), ty=Ty.W, op='loadub')
+            ok_valid = self._new_cont()
+            self._b.jnz(valid, ok_valid, generic)
+            self._b.block(ok_valid)
 
-        self._b.block(ok_valid)
         slot = self._b.add(owner_o, entry.value_offset)
         val = self._b.load(slot, ty=Ty.L)
         ok_set = self._new_cont()
@@ -1072,6 +1092,124 @@ class _Lowering:
         self._b.block(after)
         return {}
 
+    def _lower_global_cache(self, instr: DecodedInstr, cell: int) -> Env:
+        # LOAD_GLOBAL (-- res, null?) through its self-filling cache cell (docs/42): CPython's LOAD_GLOBAL_MODULE and
+        # LOAD_GLOBAL_BUILTIN, guard for guard, plus one: the dict must be marked shared (its replaced keys are then
+        # freed through QSBR, which is what makes holding them lock-free safe - a copy of a dict inherits its keys
+        # version but not that bit). The cell (see PaalGlobalCell) is two self-validating words: `guard` the versions
+        # to compare with the live globals (and builtins), `entry` the keys version its me_value offset was taken in.
+        # Hit: one value load and _Py_TryIncrefCompareStackRef (a deferred function or class pushes tagged, no
+        # refcount). Any miss - an empty cell, a version moved, the value deleted, a racing writer - takes the slow
+        # path, which refills the cell and does the ordinary lookup (NameError included).
+        depth = instr.stack_depth
+        out = self._slot_addr(self._nlp + depth)
+        slow = self._new_cont()
+        done = self._new_cont()
+
+        guard = self._b.load(Const(cell), ty=Ty.L)
+        filled = self._new_cont()
+        self._b.jnz(self._b.cmp('cnel', guard, 0, ty=Ty.W), filled, slow)
+
+        self._b.block(filled)
+        globals_ = self._b.load(self._b.add(self._frame, _OBJ.frame_globals_offset), ty=Ty.L)
+        self._guard_exact_shared_dict(globals_, slow)
+        gkeys = self._b.load(self._b.add(globals_, _OBJ.dict_keys_offset), ty=Ty.L)
+        gver = self._b.load_u32(self._b.add(gkeys, _OBJ.dictkeys_version_offset))
+        ok_globals = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', gver, self._b.shr(guard, 32), ty=Ty.W), ok_globals, slow)
+
+        self._b.block(ok_globals)
+        bver = self._b.and_(guard, 0xFFFF_FFFF)
+        entry = self._b.load(Const(cell + 8), ty=Ty.L)
+        module_form = self._new_cont()
+        builtin_form = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', bver, 0, ty=Ty.W), module_form, builtin_form)
+
+        self._b.block(module_form)  # the name is in globals (and the version says still at that entry)
+        self._global_entry_read(gkeys, gver, entry, out, slow, done)
+
+        self._b.block(builtin_form)  # absent from globals at that version; in builtins at this one
+        builtins_ = self._b.load(self._b.add(self._frame, _OBJ.frame_builtins_offset), ty=Ty.L)
+        self._guard_exact_shared_dict(builtins_, slow)
+        bkeys = self._b.load(self._b.add(builtins_, _OBJ.dict_keys_offset), ty=Ty.L)
+        ok_builtins = self._new_cont()
+        self._b.jnz(
+            self._b.cmp('ceql', self._b.load_u32(self._b.add(bkeys, _OBJ.dictkeys_version_offset)), bver, ty=Ty.W),
+            ok_builtins, slow)
+        self._b.block(ok_builtins)
+        self._global_entry_read(bkeys, bver, entry, out, slow, done)
+
+        self._b.block(slow)
+        self._sync_sp(depth)
+        self._set_instr_ptr(instr)
+        res = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_load_global_cached']),
+            [(Ty.L, self._tstate), (Ty.L, self._frame), (Ty.W, Const(instr.oparg)), (Ty.L, Const(cell))],
+            ty=Ty.L))
+        loaded = self._new_cont()
+        self._b.jnz_nonnull(res, loaded, self._error_dest(instr, depth))
+        self._b.block(loaded)
+        self._b.store(res, out, ty=Ty.L)
+        self._b.jmp(done)
+
+        self._b.block(done)
+        if instr.oparg & 1:  # _PUSH_NULL_CONDITIONAL: the call form's NULL self_or_null above the value
+            self._b.store(self._b.sr_null(), self._slot_addr(self._nlp + depth + 1), ty=Ty.L)
+        self._sync_sp(depth + 1 + (instr.oparg & 1))
+        return {}
+
+    def _lower_load_method(self, instr: DecodedInstr, name: str) -> Env:
+        # The method form of LOAD_ATTR (owner -- attr, self_or_null) without a cache, in the optimizing tier: CPython's
+        # own _Py_LoadAttr_StackRefSteal. A plain method found on the type pushes (function, owner) - no bound method
+        # object - which the following CALL's direct path then calls (docs/42); any other attribute pushes (attr, NULL).
+        # It steals the owner and writes self_or_null to the slot above it; its C stack refs keep both GC-visible
+        # meanwhile. A NULL result is an error, the owner already released. The stackpointer drops below the owner's
+        # slot first - one step stricter than CPython, which leaves it visible while the helper may release the owner
+        # (the close discipline, docs/42): the helper's own C stack ref is what keeps it visible now.
+        depth = instr.stack_depth
+        base = self._nlp + depth - 1
+        owner = self._b.load(self._slot_addr(base), ty=Ty.L)
+        self._sync_sp(depth - 1)
+        self._set_instr_ptr(instr)
+        attr = check.not_none(self._b.call(
+            self._fnptr(self._h['_Py_LoadAttr_StackRefSteal']),
+            [(Ty.L, self._tstate), (Ty.L, owner), (Ty.L, Const(id(name))), (Ty.L, self._slot_addr(base + 1))],
+            ty=Ty.L,
+        ))
+        ok = self._new_cont()
+        self._b.jnz(self._b.cmp('cnel', attr, _OBJ.stackref_null, ty=Ty.W), ok, self._error_dest(instr, depth - 1))
+        self._b.block(ok)
+        self._b.store(attr, self._slot_addr(base), ty=Ty.L)
+        self._sync_sp(depth + 1)
+        return {}
+
+    def _guard_exact_shared_dict(self, dict_o: Value, miss: str) -> None:
+        # PyDict_CheckExact(d) (CPython's guard) and d marked shared (paal's addition, see _lower_global_cache)
+        exact = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', self._py_type(dict_o), _OBJ.dict_type_addr, ty=Ty.W), exact, miss)
+        self._b.block(exact)
+        bits = self._b.load(self._b.add(dict_o, _OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub')
+        shared = self._new_cont()
+        self._b.jnz(self._b.and_(bits, _OBJ.gc_bits_shared, ty=Ty.W), shared, miss)
+        self._b.block(shared)
+
+    def _global_entry_read(self, keys: Value, version: Value, entry: Value, out: Value, miss: str, done: str) -> None:
+        # the cached entry, if taken in keys at this very version: its value, newly referenced (0 if a writer raced)
+        ok_entry = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', self._b.shr(entry, 32), version, ty=Ty.W), ok_entry, miss)
+        self._b.block(ok_entry)
+        slot = self._b.add(keys, self._b.and_(entry, 0xFFFF_FFFF))
+        val = self._b.load(slot, ty=Ty.L)
+        ok_set = self._new_cont()
+        self._b.jnz_nonnull(val, ok_set, miss)
+        self._b.block(ok_set)
+        ref = self._b.sr_try_new_compare(slot, val)
+        hit = self._new_cont()
+        self._b.jnz_nonnull(ref, hit, miss)
+        self._b.block(hit)
+        self._b.store(ref, out, ty=Ty.L)
+        self._b.jmp(done)
+
     def _lower_generic(self, instr: DecodedInstr) -> Env:
         # The generic fixed-slot instruction body: load size-1 inputs from localsplus, run the recipe intrinsics, store
         # size-1 outputs back. The default lowering for any op without a bespoke path, and the deopt branch a
@@ -1082,16 +1220,30 @@ class _Lowering:
 
         env: Env = {}
         off = 0
+        input_slots: dict[str, int] = {}
         for slot in oi.inputs:
             sz = self._slot_extent(slot, instr)
             if sz == 1:  # a present single input; size-0 conditionals bind nothing, size>1 windows pass through
                 env[slot_name(slot)] = self._b.load(self._slot_addr(base + off), ty=Ty.L)
+                input_slots[slot_name(slot)] = base + off
+            off += sz
+        output_slots: dict[str, int] = {}
+        off = 0
+        for slot in oi.outputs:
+            sz = self._slot_extent(slot, instr)
+            if sz == 1:
+                output_slots[slot_name(slot)] = base + off
             off += sz
 
         if self._feedback is not None and instr.offset in self._feedback.sites:
             self._emit_feedback(instr, base)
 
         for intr in oi.recipe:
+            if isinstance(intr, (Close, XClose)) and (slot_ix := input_slots.get(intr.ref)) is not None:
+                # the close discipline (docs/42; see _close_slot): before an input is closed, its slot takes the
+                # output that will live there if already computed - as CPython stores the result first - else NULL
+                repl = next((env[o] for o, ix in output_slots.items() if ix == slot_ix and o in env), None)
+                self._b.store(repl if repl is not None else self._b.sr_null(), self._slot_addr(slot_ix), ty=Ty.L)
             self._intrinsic(intr, env, instr)
 
         if oi.terminator:
@@ -1299,6 +1451,25 @@ class _Lowering:
 
         self._sync_sp(instr.stack_depth)  # args must be GC-visible across the (arbitrary-Python) call
         self._set_instr_ptr(instr)
+
+        if self._direct_calls and not kw:
+            # the optimizing tier's CALL (docs/42): paal_call_py moves a plain function's arguments straight into its
+            # new frame (CPython's CALL_PY_EXACT_ARGS) or vectorcalls anything else, and consumes the window either way
+            # - on an error too, so the fault depth is below it.
+            res_o = check.not_none(self._b.call(
+                self._fnptr(self._h['paal_call_py']),
+                [(Ty.L, self._tstate), (Ty.L, self._frame), (Ty.L, self._slot_addr(base)), (Ty.W, Const(oparg))],
+                ty=Ty.L,
+            ))
+            cont = self._new_cont()
+            self._b.jnz_nonnull(res_o, cont, self._error_dest(instr, instr.stack_depth - n_in))
+            self._b.block(cont)
+            res = self._b.sr_steal(res_o)
+            self._b.store(res, self._slot_addr(base), ty=Ty.L)
+            self._sync_sp(instr.stack_depth - n_in + 1)
+            self._post_call_monitoring_check(instr, instr.stack_depth - n_in + 1)
+            return {'res': res}
+
         res_o = check.not_none(self._b.call(
             self._fnptr(self._h['paal_call_kw' if kw else 'paal_call']),
             [(Ty.L, self._tstate), (Ty.L, self._slot_addr(base)), (Ty.W, Const(oparg))],
@@ -1378,7 +1549,7 @@ class _Lowering:
         # and RETURN_VALUE read the scratch operand stack, so the vstack materializes around them.
         saved = (self._lp, self._nlp, self._feedback, self._specialize, self._const_rhs,
                  self._method_cache, self._decoded, self._registers, self._vstack, self._inline_plans,
-                 self._attr_cache, self._consts)
+                 self._attr_cache, self._consts, self._global_cells)
         self._lp = scratch
         self._nlp = plan.callee_nlocalsplus
         self._feedback = None
@@ -1387,6 +1558,9 @@ class _Lowering:
         self._method_cache = {}
         self._attr_cache = {}
         self._consts = None  # (LOAD_CONST is not an inlinable op; never read the caller's consts for the callee)
+        self._global_cells = None  # (keyed by the caller's offsets)
+        saved_names = self._names
+        self._names = None  # the callee's co_names are not the caller's
         self._decoded = plan.callee
         self._registers = True
         self._vstack = []  # the callee's operand stack is empty at entry
@@ -1426,7 +1600,8 @@ class _Lowering:
         self._cur_region = saved_region
         (self._lp, self._nlp, self._feedback, self._specialize, self._const_rhs,
          self._method_cache, self._decoded, self._registers, self._vstack, self._inline_plans,
-         self._attr_cache, self._consts) = saved
+         self._attr_cache, self._consts, self._global_cells) = saved
+        self._names = saved_names
         for label, fault_depth in deopts:
             self._emit_inline_deopt(label, fault_depth, ctx)
         self._b.block(cont)  # continue on the success path
@@ -1464,10 +1639,11 @@ class _Lowering:
         ok_version = self._new_cont()
         self._b.jnz(self._b.cmp('ceqw', vt, entry.version, ty=Ty.W), ok_version, miss)
         self._b.block(ok_version)
-        valid = self._b.load(self._b.add(owner_o, entry.valid_offset), ty=Ty.W, op='loadub')
-        ok_valid = self._new_cont()
-        self._b.jnz(valid, ok_valid, miss)
-        self._b.block(ok_valid)
+        if not entry.is_slot:
+            valid = self._b.load(self._b.add(owner_o, entry.valid_offset), ty=Ty.W, op='loadub')
+            ok_valid = self._new_cont()
+            self._b.jnz(valid, ok_valid, miss)
+            self._b.block(ok_valid)
         slot = self._b.add(owner_o, entry.value_offset)
         after = self._new_cont()
         self._b.jmp(after)
@@ -1584,7 +1760,12 @@ class _Lowering:
 
     def _close_slot(self, index: int, shim: str) -> None:
         # shim: 'paal_sr_close' / 'paal_sr_xclose' - the op's name (both are runtime ops now, expanded inline).
+        # CPython's close discipline (docs/42): the slot is overwritten with NULL before its value is closed. The slot
+        # is usually still below the stackpointer, and the free-threaded GC's mark-alive pass dereferences every
+        # visible stackref - so a closed (perhaps freed) value left there is a use-after-free if a later close runs a
+        # __del__ that collects.
         ref = self._b.load(self._slot_addr(index), ty=Ty.L)
+        self._b.store(self._b.sr_null(), self._slot_addr(index), ty=Ty.L)
         if shim == 'paal_sr_xclose':
             self._b.sr_xclose(ref)
         else:
@@ -2159,10 +2340,13 @@ def lower(
         inline_plans: dict[int, InlinePlan] | None = None,
         attr_cache: dict[int, AttrCacheEntry] | None = None,
         consts: tuple[object, ...] | None = None,
+        global_cells: GlobalCacheCells | None = None,
+        direct_calls: bool = False,
+        names: tuple[str, ...] | None = None,
 ) -> Function:
     return _Lowering(
         decoded, nlocalsplus=nlocalsplus, helpers=helpers, name=name,
         feedback=feedback, registers=registers, specialize=specialize, const_rhs=const_rhs,
         method_cache=method_cache, deopt_at=deopt_at, loop_carry=loop_carry, inline_plans=inline_plans,
-        attr_cache=attr_cache, consts=consts,
+        attr_cache=attr_cache, consts=consts, global_cells=global_cells, direct_calls=direct_calls, names=names,
     ).run()

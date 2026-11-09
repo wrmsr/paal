@@ -8,10 +8,12 @@ round-trips here will go away. Arch is a parameter (arm64 today, amd64 a flip) -
 """
 # ruff: noqa: SLF001  -- this module deliberately reaches into pyqbe's module-globals; the temporary text bridge
 import io
+import threading
 
 from ..pyasm.arches import Arch
 from ..pyasm.sections import SectionKind
 from ..pyasm.text.parsing import assemble_text
+from ..pyqbe import emit as _qbe_emit
 from ..pyqbe import main as _qbe_main
 from ..pyqbe import parse as _qbe_parse
 from ..pyqbe import util as _qbe_util
@@ -36,10 +38,22 @@ _PYASM_ARCHES = {
 }
 
 
-def qbe_to_asm(il: str, arch: str) -> str:
-    """Drive pyqbe (text in, asm text out) in-process. Not reentrant - mutates pyqbe's module-global output sink."""
+# pyqbe is a transliteration of qbe and keeps its module-global state (the target, the output sink, the parser's tables,
+# the float-constant stash): one compile at a time per process. The JIT thread is normally the only caller, so this is
+# uncontended; it makes a compile from any other thread (a test, a tool) safe instead of silently corrupting both.
+_QBE_LOCK = threading.Lock()
 
+
+def qbe_to_asm(il: str, arch: str) -> str:
+    """Drive pyqbe (text in, asm text out) in-process, serialized: pyqbe's state is module-global."""
+
+    with _QBE_LOCK:
+        return _qbe_to_asm_locked(il, arch)
+
+
+def _qbe_to_asm_locked(il: str, arch: str) -> str:
     _qbe_util.set_target(_PYQBE_TARGETS[arch]())
+    _qbe_emit._stash.clear()  # a compile that raised before its emitfin must not leak constants into this one
     out = io.StringIO()
     prev = _qbe_main._outf
     prev_ssa_input = _qbe_util.options['ssa_input']

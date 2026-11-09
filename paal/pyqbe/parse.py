@@ -914,6 +914,12 @@ def typecheck(fn: Fn) -> None:
 def _parsefn(lnk: Lnk) -> Fn:
     global curb, _nblk, curf, _rcls, _blink
 
+    # Library use: qbe's err() exits, so its per-function tables are only cleared on success; here err() raises, and a
+    # caller that carries on would find the failed function's blocks and temps still defined. Start every function
+    # clean.
+    _blkh.clear()
+    _tmph.clear()
+
     # the cast stops mypy from narrowing the global to None across the _parseline calls below
     curb = ta.cast('Blk | None', None)
     _nblk = 0

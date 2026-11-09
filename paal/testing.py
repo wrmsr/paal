@@ -85,3 +85,44 @@ def recursion_limit(limit: int) -> ta.Iterator[None]:
         yield
     finally:
         sys.setrecursionlimit(prev)
+
+
+@contextlib.contextmanager
+def jit_session(**install_kwargs: ta.Any) -> ta.Iterator[None]:
+    """
+    install(**install_kwargs) for a block, shutdown() after. Use it in the test BODY, not a pytest fixture: a fixture
+    installs before pytest's own setup/report machinery runs, and at threshold=1 every pytest internal it touches queues
+    a ~0.25 s compile ahead of the code under test - a 45 s test instead of an 8 s one.
+    """
+
+    from . import install  # noqa: PLC0415
+    from . import shutdown  # noqa: PLC0415
+
+    install(**install_kwargs)
+    try:
+        yield
+    finally:
+        shutdown()
+
+
+def drive_to_optimized(fn: ta.Callable[..., ta.Any], *args: ta.Any, timeout: float = 60.0) -> ta.Mapping[str, ta.Any]:
+    """
+    Call fn(*args) until the optimizing tier's compile is attached (metadata kind 'optimized'); return its metadata.
+    Exceptions from fn are swallowed (a case may raise by design). Raises AssertionError on timeout.
+    """
+
+    from . import get_compiled_metadata  # noqa: PLC0415
+
+    deadline = time.monotonic() + timeout
+    while True:
+        md = get_compiled_metadata(fn)
+        if md is not None and md.get('kind') == 'optimized':
+            return md
+        if time.monotonic() > deadline:
+            raise AssertionError(f'{getattr(fn, "__name__", fn)} never reached the optimizing tier: {md}')
+        for _ in range(20):
+            try:
+                fn(*args)
+            except Exception:  # noqa: BLE001, S110
+                pass
+        time.sleep(0.005)

@@ -3,6 +3,7 @@ The inline-cache plans the optimizing tier compiles in: what a guarded fast path
 codegen from recorded feedback (with the _rt layer's analysis of the real types), consumed by the lowering and the
 inliner, and kept in the compiled metadata for observability.
 """
+import ctypes
 import typing as ta
 
 
@@ -39,13 +40,72 @@ class MethodCacheEntry(ta.NamedTuple):
 
 class AttrCacheEntry(ta.NamedTuple):
     """
-    An attribute read off an ordinary instance, planned as CPython's LOAD_ATTR_INSTANCE_VALUE (docs/39): guard the
-    type's version and the instance's inline values still valid, then read the value slot.
+    An attribute read planned as one of CPython's specialized LOAD_ATTRs: LOAD_ATTR_INSTANCE_VALUE off an ordinary
+    instance (docs/39) - guard the type's version and the instance's inline values still valid, then read the value
+    slot - or LOAD_ATTR_SLOT off a __slots__ member (docs/42), `valid_offset` 0: guard the version, read the member.
     """
 
     # the receiver type's tp_version_tag (unique per type state: it also pins tp_basicsize, which places the values)
     version: int
 
-    # byte offsets from the instance: the attribute's inline value slot, and the inline values' `valid` flag
+    # byte offsets from the instance: the attribute's inline value slot (or member storage), and the inline values'
+    # `valid` flag (0 for a slot: nothing to check)
     value_offset: int
     valid_offset: int
+
+    @property
+    def is_slot(self) -> bool:
+        return self.valid_offset == 0
+
+
+class GlobalCell(ta.NamedTuple):
+    """A readout of one LOAD_GLOBAL site's cell (docs/42); see PaalGlobalCell in _rt/helpers.cc for the encoding."""
+
+    # (globals keys version << 32) | builtins keys version (0: the name is in globals); 0 = never filled
+    guard: int
+    # (version of the keys holding the name << 32) | byte offset of its entry's me_value from those keys
+    entry: int
+    # the slow path's refill throttle
+    throttle: int
+
+    @property
+    def filled(self) -> bool:
+        return self.guard != 0
+
+    @property
+    def is_builtin(self) -> bool:
+        return self.filled and (self.guard & 0xFFFF_FFFF) != 0
+
+
+class GlobalCacheCells:
+    """
+    The LOAD_GLOBAL sites' self-filling cache cells (docs/42): three machine words per site, zeroed (empty), whose
+    addresses are baked into the generated code. The fast path reads them; only the C slow path writes them. Like the
+    feedback buffer, kept alive by the compiled metadata (co_extra) for exactly the code's lifetime, and never resized.
+    """
+
+    _WORDS = 3
+    _WORD = 8
+
+    def __init__(self, offsets: ta.Iterable[int]) -> None:
+        super().__init__()
+
+        self._index = {off: i for i, off in enumerate(sorted(set(offsets)))}
+        self._buf = bytearray(max(1, len(self._index)) * self._WORDS * self._WORD)
+        self._view = (ctypes.c_char * len(self._buf)).from_buffer(self._buf)  # pins the bytearray against resize
+        self._addr = ctypes.addressof(self._view)
+
+    @property
+    def offsets(self) -> ta.KeysView[int]:
+        return self._index.keys()
+
+    def addr(self, offset: int) -> int:
+        """The cell address for the LOAD_GLOBAL at this bytecode offset."""
+
+        return self._addr + self._index[offset] * self._WORDS * self._WORD
+
+    def read(self, offset: int) -> GlobalCell:
+        base = self._index[offset] * self._WORDS * self._WORD
+        words = [int.from_bytes(self._buf[base + k * self._WORD:base + (k + 1) * self._WORD], 'little')
+                 for k in range(self._WORDS)]
+        return GlobalCell(*words)

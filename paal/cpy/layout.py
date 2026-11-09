@@ -47,6 +47,14 @@ class ObjectLayout:
     heaptype_cached_keys_offset: int
     dictkeys_version_offset: int
 
+    # LOAD_GLOBAL's inline cache (docs/42): the frame's globals / builtins, a dict's keys, PyDict_Type's address, and
+    # the GC bit marking a dict shared (it then frees replaced keys through QSBR)
+    frame_globals_offset: int
+    frame_builtins_offset: int
+    dict_keys_offset: int
+    dict_type_addr: int
+    gc_bits_shared: int
+
     # the statically allocated small ints (LOAD_SMALL_INT): address of 0, and the per-int stride
     small_int_zero_addr: int
     small_int_stride: int

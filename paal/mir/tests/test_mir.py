@@ -1,3 +1,5 @@
+import pytest
+
 from ... import _rt
 from ..backend import assemble
 from ..builder import FunctionBuilder
@@ -96,3 +98,56 @@ def test_exec_cmp() -> None:
         eq = b.cmp('ceql', kk, kk, ty=Ty.L)
         b.ret(b.add(lt, eq))
         assert _run(assemble(b.fn, arch)) == want, (k, arch)
+
+
+def _shift_fn() -> FunctionBuilder:
+    b = FunctionBuilder('f', ret=Ty.L, params=[])
+    b.block('start')
+    v = b.copy(-(1 << 40))
+    b.ret(b.add(b.shr(v, 32), b.sar(v, 32)))  # logical + arithmetic shift of a negative value
+    return b
+
+
+def test_exec_shifts() -> None:
+    arch = _native_arch()
+    if arch is None:
+        return
+    # shr: (2**64 - 2**40) >> 32 = 2**32 - 2**8; sar: -(2**40) >> 32 = -2**8
+    assert _run(assemble(_shift_fn().fn, arch)) == (1 << 32) - (1 << 8) - (1 << 8)
+
+
+def test_a_failed_compile_does_not_poison_the_next() -> None:
+    # pyqbe raises where qbe exits: the failed function's blocks must not leak into the next parse
+    from ..backend import qbe_to_asm  # noqa: PLC0415
+
+    good = render_function(_shift_fn().fn)
+    for arch in ('arm64', 'amd64'):
+        expected = qbe_to_asm(good, arch)
+        bad = 'function l $g() {\n@start\n\t%a =l copy 1\n@start\n\tret %a\n}\n'  # @start defined twice
+        truncated = 'function l $h() {\n@start\n\t%a =l copy 1\n'  # ends mid-function
+        for il in (bad, truncated):
+            with pytest.raises(Exception):  # noqa: B017, PT011
+                qbe_to_asm(il, arch)
+        assert qbe_to_asm(good, arch) == expected
+
+
+def test_concurrent_compiles_are_serialized() -> None:
+    # pyqbe's state is module-global: compiles from several threads at once must each get their own correct output
+    import threading  # noqa: PLC0415
+
+    from ..backend import qbe_to_asm  # noqa: PLC0415
+
+    il = render_function(_shift_fn().fn)
+    expected = {arch: qbe_to_asm(il, arch) for arch in ('arm64', 'amd64')}
+    got: list = []
+
+    def work(arch: str) -> None:
+        for _ in range(20):
+            got.append(qbe_to_asm(il, arch) == expected[arch])
+
+    threads = [threading.Thread(target=work, args=(a,)) for a in ('arm64', 'amd64') * 3]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(got) == 120 and all(got)

@@ -99,6 +99,10 @@ class Sar(Bin):
     op = 'sar'  # arithmetic shift right
 
 
+class Shr(Bin):
+    op = 'shr'  # logical shift right
+
+
 @dc.dataclass(frozen=True)
 class Cmp(Inst):
     """

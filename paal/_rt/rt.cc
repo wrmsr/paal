@@ -19,6 +19,7 @@
 #include "internal/pycore_typeobject.h"  // _PyType_LookupRef (plan_instance_attr)
 #include "internal/pycore_pyatomic_ft_wrappers.h"  // FT_ATOMIC_LOAD_UINT_RELAXED
 #include "internal/pycore_instruments.h"            // _PyCoMonitoringData, _PY_MONITORING_LOCAL_EVENTS
+#include "internal/pycore_frame.h"                  // PyFrameObject::f_frame (get_frame_stack)
 
 
 // The generated code's entry: (tstate, frame, code state, thread id, bytecode base). The last two are values the
@@ -200,6 +201,8 @@ paal_rt_enqueue_code_locked(PaalRtState *state, PyCodeObject *code)
         state->compile_queue_cap = new_cap;
     }
 
+    // FIFO, tier-ups included: a caller's tier-up must not overtake its callees' first compiles - inlining specializes
+    // the spliced body from the callee's recorded feedback, which exists only once the callee has compiled and run.
     Py_ssize_t index = state->compile_queue_head + state->compile_queue_len;
     if (index >= state->compile_queue_cap) {
         index -= state->compile_queue_cap;
@@ -789,6 +792,13 @@ paal_rt_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     // heap types' shared instance-dict keys, and their version (the method cache's shadowing guard)
     PAAL_LAYOUT("heaptype_cached_keys_offset", offsetof(PyHeapTypeObject, ht_cached_keys));
     PAAL_LAYOUT("dictkeys_version_offset", offsetof(PyDictKeysObject, dk_version));
+    // LOAD_GLOBAL's inline cache (docs/42): the frame's globals/builtins, a dict's keys, the exact dict type, and the
+    // GC bit that makes a dict free its old keys through QSBR (so a lock-free reader may hold them)
+    PAAL_LAYOUT("frame_globals_offset", offsetof(_PyInterpreterFrame, f_globals));
+    PAAL_LAYOUT("frame_builtins_offset", offsetof(_PyInterpreterFrame, f_builtins));
+    PAAL_LAYOUT("dict_keys_offset", offsetof(PyDictObject, ma_keys));
+    PAAL_LAYOUT("dict_type_addr", reinterpret_cast<uintptr_t>(&PyDict_Type));
+    PAAL_LAYOUT("gc_bits_shared", _PyGC_BITS_SHARED);
     // the statically allocated small ints: LOAD_SMALL_INT's value is a compile-time constant address
     PAAL_LAYOUT("small_int_zero_addr", reinterpret_cast<uintptr_t>(&_PyLong_SMALL_INTS[_PY_NSMALLNEGINTS]));
     PAAL_LAYOUT("small_int_stride", sizeof(_PyLong_SMALL_INTS[0]));
@@ -882,6 +892,55 @@ paal_rt_plan_instance_attr(PyObject *module, PyObject *args)
 }
 
 
+// Plan a __slots__ attribute read for `type.name` (docs/42): CPython's LOAD_ATTR_SLOT, whose guards the generated code
+// repeats - the type's version tag, then the member's storage non-NULL. Returns (version, offset) - the member's byte
+// offset in an instance - or None. Mirrors specialize.c's OBJECT_SLOT case: generic getattr, the name resolving in the
+// MRO to an object member descriptor (Py_T_OBJECT_EX or _Py_T_OBJECT, not audited) of a class `type` derives from. A
+// member descriptor is a data descriptor, so no instance __dict__ can shadow it. The version is read before and after
+// the lookup and must not have moved; any later change to the MRO's attributes moves it.
+static PyObject *
+paal_rt_plan_slot_attr(PyObject *module, PyObject *args)
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    PyObject *type_obj;
+    PyObject *name;
+    if (!PyArg_ParseTuple(args, "O!U:plan_slot_attr", &PyType_Type, &type_obj, &name)) {
+        return nullptr;
+    }
+    PyTypeObject *type = reinterpret_cast<PyTypeObject *>(type_obj);
+    if (!PyUnicode_CheckExact(name) || type->tp_getattro != PyObject_GenericGetAttr) {
+        Py_RETURN_NONE;
+    }
+    if (!PyUnstable_Type_AssignVersionTag(type)) {
+        Py_RETURN_NONE;
+    }
+    unsigned int version = FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag);
+    PyObject *descr = _PyType_LookupRef(type, name);
+    if (descr == nullptr) {
+        if (PyErr_Occurred()) {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+    Py_ssize_t offset = -1;
+    if (Py_TYPE(descr) == &PyMemberDescr_Type) {
+        PyMemberDescrObject *member = reinterpret_cast<PyMemberDescrObject *>(descr);
+        PyMemberDef *dmem = member->d_member;
+        if ((dmem->type == Py_T_OBJECT_EX || dmem->type == _Py_T_OBJECT) && !(dmem->flags & Py_AUDIT_READ) &&
+                dmem->offset > 0 && PyType_IsSubtype(type, member->d_common.d_type)) {
+            offset = dmem->offset;
+        }
+    }
+    Py_DECREF(descr);
+    if (offset < 0 || version == 0 || FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag) != version) {
+        Py_RETURN_NONE;
+    }
+    return Py_BuildValue("(In)", version, offset);
+}
+
+
 // get_next_dict_keys_version (Objects/dictobject.c, static there): the interpreter's next dict-keys version, or 0 when
 // the space is exhausted. Transcribed for the pinned build.
 static uint32_t
@@ -894,6 +953,26 @@ paal_rt_next_dict_keys_version(PyInterpreterState *interp)
             return 0;
         }
     } while (!_Py_atomic_compare_exchange_uint32(&interp->dict_state.next_keys_version, &v, v + 1));
+    return v;
+}
+
+
+uint32_t
+paal_rt_dict_keys_version(PyInterpreterState *interp, PyDictObject *dict)
+{
+    // _PyDict_GetKeysVersionForCurrentState (dictobject.c, not exported), transcribed: the caller holds the dict's
+    // critical section, so no insertion or deletion (each resets dk_version) can slip in between its lookup and this.
+    PyDictKeysObject *keys = dict->ma_keys;
+    uint32_t v = _Py_atomic_load_uint32_relaxed(&keys->dk_version);
+    if (v == 0) {
+        v = paal_rt_next_dict_keys_version(interp);
+        _Py_atomic_store_uint32_relaxed(&keys->dk_version, v);
+    }
+    // ensure_shared_on_keys_version_assignment: a shared dict frees replaced keys through QSBR, which is what makes a
+    // lock-free reader holding them (CPython's specialized LOAD_GLOBAL, and paal's) safe against a concurrent resize
+    if (!_PyObject_GC_IS_SHARED(dict)) {
+        _PyObject_GC_SET_SHARED(dict);
+    }
     return v;
 }
 
@@ -996,6 +1075,41 @@ paal_rt_get_member_offset(PyObject *module, PyObject *arg)
         return nullptr;
     }
     return PyLong_FromSsize_t(member->offset);
+}
+
+
+// A test hook (docs/42): the raw stackref bits of a frame's GC-visible slots - localsplus up to its stackpointer, the
+// window the free-threaded GC's mark-alive pass dereferences on a running frame. A test calls it from a __del__ to
+// prove no value already closed (perhaps freed) is still visible while further closes run.
+static PyObject *
+paal_rt_get_frame_stack(PyObject *module, PyObject *arg)
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    if (!PyFrame_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "expected a frame object");
+        return nullptr;
+    }
+    _PyInterpreterFrame *f = reinterpret_cast<PyFrameObject *>(arg)->f_frame;
+    _PyStackRef *sp = f->stackpointer;
+    if (sp == nullptr) {
+        return PyTuple_New(0);
+    }
+    Py_ssize_t n = sp - f->localsplus;
+    PyObject *out = PyTuple_New(n);
+    if (out == nullptr) {
+        return nullptr;
+    }
+    for (Py_ssize_t i = 0; i < n; i++) {
+        PyObject *v = PyLong_FromUnsignedLongLong(static_cast<unsigned long long>(f->localsplus[i].bits));
+        if (v == nullptr) {
+            Py_DECREF(out);
+            return nullptr;
+        }
+        PyTuple_SET_ITEM(out, i, v);
+    }
+    return out;
 }
 
 
@@ -1636,6 +1750,18 @@ static PyMethodDef paal_rt_methods[] = {
         paal_rt_get_code_state,
         METH_O,
         PyDoc_STR("Return paal runtime state for a code object."),
+    },
+    {
+        "plan_slot_attr",
+        paal_rt_plan_slot_attr,
+        METH_VARARGS,
+        PyDoc_STR("Plan a LOAD_ATTR_SLOT cache for type.name: (version, offset) or None."),
+    },
+    {
+        "get_frame_stack",
+        paal_rt_get_frame_stack,
+        METH_O,
+        PyDoc_STR("Return the raw stackref bits of a frame's GC-visible slots (a test hook)."),
     },
     {
         "get_code_info",
