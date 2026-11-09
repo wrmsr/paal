@@ -55,6 +55,14 @@ class JitRuntime:
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
 
+        # True while the JIT thread is compiling a request (observability: idle = queue empty and not busy)
+        self._busy = False
+
+    def is_idle(self) -> bool:
+        """No compile in progress and none queued - nothing is compiling concurrently with the caller."""
+
+        return not self._busy and _rt.get_compile_queue_length() == 0
+
     def _run(self) -> None:
         _rt.set_thread_disabled(True)
         try:
@@ -64,10 +72,13 @@ class JitRuntime:
                     self._stop_event.wait(0.01)
                     continue
 
+                self._busy = True
                 try:
                     self._compile_one(code)
                 except Exception:  # noqa: BLE001
                     self._record_internal_failure(code)
+                finally:
+                    self._busy = False
         finally:
             _rt.set_thread_disabled(False)
 
@@ -201,6 +212,10 @@ def start_runtime() -> None:
 
 def shutdown_runtime() -> None:
     _RUNTIME.shutdown()
+
+
+def is_runtime_idle() -> bool:
+    return _RUNTIME.is_idle()
 
 
 def get_runtime_compile_failure(code: types.CodeType) -> CompileFailure | None:

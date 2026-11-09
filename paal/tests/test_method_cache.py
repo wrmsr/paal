@@ -158,7 +158,7 @@ def test_managed_dict_class_cached_and_shadowing_respected() -> None:
         assert _await_ready(call_m) == 'READY'
         md = _drive_tier_up(call_m, o)
         (entry,) = (md.get('method_cache') or {}).values()
-        assert entry[3] != 0, 'an ordinary class gets the keys-version guard'
+        assert entry.guards_shadowing, 'an ordinary class gets the keys-version guard'
         assert call_m(dicty()) == 'class'
 
         shadowed = dicty()
@@ -204,5 +204,39 @@ def test_managed_dict_shadow_present_at_plan_time_is_not_cached() -> None:
         assert not md.get('method_cache')
         assert call_m(early) == 'early'
         assert call_m(o) == 'class'
+    finally:
+        shutdown()
+
+
+def test_builtin_method_descriptors_are_cached() -> None:
+    # dict.get / list.append on builtin (dict-less) types: cached as the method descriptor, CPython's
+    # LOAD_ATTR_METHOD_NO_DICT - the CALL vectorcalls the descriptor with self first, no bound method allocated.
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    class SubDict(dict):  # another type at the site: the guard misses, and its own get runs
+        def get(self, k, default=None):  # noqa: ANN001, ANN202
+            return ('sub', k)
+
+    def run(d, keys, out):  # noqa: ANN001, ANN202
+        n = 0
+        for k in keys:
+            v = d.get(k)
+            if v is not None:
+                out.append(v)
+                n += 1
+        return n
+
+    d = {i: i * 2 for i in range(10)}
+    install(threshold=1, specialize=True)
+    try:
+        md = _drive_tier_up(run, d, range(20), [])
+        assert len(md.get('method_cache') or {}) == 2, md.get('method_cache')
+        out: list = []
+        assert run(d, range(20), out) == 10
+        assert out == [i * 2 for i in range(10)]
+        out = []
+        assert run(SubDict(), [1, 2], out) == 2
+        assert out == [('sub', 1), ('sub', 2)]
     finally:
         shutdown()

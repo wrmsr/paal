@@ -15,6 +15,8 @@ import dataclasses as dc
 import types
 
 from .. import _rt
+from .caches import AttrCacheEntry
+from .caches import MethodCacheEntry
 from .frontend import DecodedCode
 from .frontend import DecodedInstr
 from .frontend import UnsupportedError
@@ -85,7 +87,7 @@ class InlinePlan:
     # {callee LOAD_ATTR offset -> (type version, value byte offset, valid byte offset)}: attrs read off the guarded
     # receiver of an ordinary (managed-dict) class that resolve to its inline values - CPython's
     # LOAD_ATTR_INSTANCE_VALUE inside the spliced body (docs/39). Attrs in neither map keep the getattr shim.
-    value_attrs: dict[int, tuple[int, int, int]] | None = None
+    value_attrs: dict[int, AttrCacheEntry] | None = None
 
     # a specialization plan for the spliced body, in the CALLEE's offset space, derived from the callee's own recorded
     # feedback (the callee, being called hot, has its own baseline-compiled feedback). None -> the body lowers generic.
@@ -197,16 +199,16 @@ def _resolve_value_attrs(
         callee: DecodedCode,
         callee_code: types.CodeType,
         recv_type: type,
-) -> dict[int, tuple[int, int, int]]:
+) -> dict[int, AttrCacheEntry]:
     # {LOAD_ATTR offset -> (version, value offset, valid offset)} for each body attr read off self that an ordinary
     # class keeps in its instances' inline values (docs/39): _rt plans it exactly as for a caller's own attribute cache.
-    out: dict[int, tuple[int, int, int]] = {}
+    out: dict[int, AttrCacheEntry] = {}
     for instr in _self_attr_offsets(callee):
         if instr.oparg & 1:
             continue
         planned = _rt.plan_instance_attr(recv_type, callee_code.co_names[instr.oparg >> 1])
         if planned is not None:
-            out[instr.offset] = planned
+            out[instr.offset] = AttrCacheEntry(*planned)
     return out
 
 
@@ -267,7 +269,7 @@ def _resolve_slot_attrs(callee: DecodedCode, callee_code: types.CodeType, recv_t
 
 def analyze_inline(
         decoded: DecodedCode,
-        method_cache: dict[int, tuple[int, int, int, int, int]] | None,
+        method_cache: dict[int, MethodCacheEntry] | None,
         func_of_addr: dict[int, types.CodeType],
         type_of_addr: dict[int, type] | None = None,
 ) -> tuple[dict[int, InlinePlan], list[object]]:
@@ -293,7 +295,8 @@ def analyze_inline(
                 continue  # the cache only helps an inline when the method load directly feeds a CALL
 
             call = instrs[k + 1]
-            type_addr, _version, func_addr, _keys_version, _valid_off = method_cache[la.offset]
+            entry = method_cache[la.offset]
+            type_addr, func_addr = entry.type_addr, entry.func_addr
 
             callee_code = func_of_addr.get(func_addr)
             if callee_code is None:

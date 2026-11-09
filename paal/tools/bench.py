@@ -22,6 +22,7 @@ from .. import get_compiled_metadata
 from .. import install
 from .. import shutdown
 from ..testing import native_backend
+from ..testing import wait_jit_idle
 
 
 ##
@@ -247,9 +248,10 @@ def _make(src: str, arg: ta.Any) -> tuple[ta.Callable[[ta.Any], ta.Any], ta.Any]
     return ns['work'], arg
 
 
-def _wait(fn: ta.Callable, *, kind: str | None, arg: ta.Any, deadline_s: float = 15.0) -> None:
+def _wait(fn: ta.Callable, *, kind: str | None, arg: ta.Any, deadline_s: float = 60.0, pending_s: float = 10.0) -> None:
     # warm the function until it reaches READY and, if kind is given, that metadata kind (e.g. 'optimized').
     end = time.monotonic() + deadline_s
+    pending_since: float | None = None
     while time.monotonic() < end:
         for _ in range(20):
             fn(arg)
@@ -259,11 +261,49 @@ def _wait(fn: ta.Callable, *, kind: str | None, arg: ta.Any, deadline_s: float =
         md = get_compiled_metadata(fn)
         if state == 'READY' and (kind is None or (md is not None and md.get('kind') == kind)):
             # steady state only: an optimized compile whose inline callee had not recorded yet re-tiers once more
-            # (inline_pending, docs/33) - keep warming until that settles, or the measurement races the recompile.
+            # (inline_pending, docs/33) - keep warming until that settles, or the measurement races the recompile. The
+            # re-tier is bounded (it never re-arms), so a flag still set after `pending_s` is the steady state.
             if md is None or not md.get('inline_pending'):
                 return
+            now = time.monotonic()
+            if pending_since is None:
+                pending_since = now
+            elif now - pending_since > pending_s:
+                return
         time.sleep(0.01)
-    raise RuntimeError(f'{fn} never reached state=READY kind={kind}')
+    md = get_compiled_metadata(fn)
+    seen = {k: md.get(k) for k in ('kind', 'inline_pending')} if md else None
+    raise RuntimeError(f'{fn} never reached state=READY kind={kind}: state={get_code_state(fn)}, metadata={seen}')
+
+
+def _settle(
+        fn: ta.Callable,
+        arg: ta.Any,
+        *,
+        batch: int = 100,
+        patience: int = 8,
+        min_s: float = 1.0,
+        max_s: float = 6.0,
+) -> None:
+    # Run for at least `min_s`, then until the per-call time stops improving (`patience` consecutive batches without
+    # beating the best by 2%). This is CPU frequency ramp-up, not JIT warm-up: under a power-saving governor (schedutil
+    # here) a core that has been idle - the tier-up wait sleeps between polls - runs ~2x slower for its first ~50 ms of
+    # load, boosting in flat steps (docs/40). The minimum carries the measurement past those plateaus, which a patience
+    # test alone would stop on. Applied to every column alike.
+    start = time.monotonic()
+    end = start + max_s
+    best = float('inf')
+    stale = 0
+    while (stale < patience or time.monotonic() - start < min_s) and time.monotonic() < end:
+        t0 = time.perf_counter()
+        for _ in range(batch):
+            fn(arg)
+        dt = time.perf_counter() - t0
+        if dt < best * 0.98:
+            best = dt
+            stale = 0
+        else:
+            stale += 1
 
 
 def _time_call(fn: ta.Callable, arg: ta.Any, *, rounds: int = 7, calls: int = 200) -> float:
@@ -281,6 +321,7 @@ def _bench_ceval(workloads: ta.Mapping[str, tuple[str, ta.Any]]) -> dict[str, fl
     out: dict[str, float] = {}
     for name, (src, arg) in workloads.items():
         fn, a = _make(src, arg)
+        _settle(fn, a)
         out[name] = _time_call(fn, a)
     return out
 
@@ -296,6 +337,12 @@ def _bench_jit(
         for name, (src, arg) in workloads.items():
             fn, a = _make(src, arg)
             _wait(fn, kind=kind, arg=a)
+            # Measure with nothing compiling: the timing helpers themselves are queued on first use (threshold=1), and
+            # a concurrent compile's allocation drives stop-the-world GC pauses into the timed thread - which inflated
+            # every JIT column before this (docs/40). Run the helper once, then wait for the JIT thread to go idle.
+            _time_call(fn, a, rounds=1, calls=1)
+            _settle(fn, a)
+            wait_jit_idle()
             out[name] = _time_call(fn, a)
     finally:
         shutdown()

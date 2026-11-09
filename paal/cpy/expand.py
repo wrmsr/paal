@@ -62,6 +62,7 @@ from .ops import SrIsTrue
 from .ops import SrNew
 from .ops import SrSteal
 from .ops import SrTryNewCompare
+from .ops import SrTryNewCompareStrong
 from .ops import SrXClose
 from .passes import Tag
 from .passes import tag_states
@@ -369,6 +370,32 @@ def _sr_try_new_compare(e: Expander, m: Macro) -> None:
     e.copy(_dst(m), res)
 
 
+def _sr_try_new_compare_strong(e: Expander, m: Macro) -> None:
+    # _Py_TryIncrefCompare (pycore_object.h): _Py_TryIncrefFast inline - immortal (local + 1 wraps to 0): nothing to do;
+    # owned by this thread: local + 1 - else the shared increment and the re-check of `src` in C. A deferred object
+    # takes the same paths (its count is real, merely biased), so the result is always an owned, untagged reference.
+    src, obj, tid = m.args
+    lay = e.lay
+    local_addr = e.addr(obj, lay.ob_ref_local_offset)
+    new_local = e.bin(Add, e.load(local_addr, Ty.W, 'loaduw'), 1, Ty.W)
+
+    def mortal() -> Value:
+        owner = e.load(e.addr(obj, lay.ob_tid_offset))
+
+        def owned() -> Value:
+            e.store(new_local, local_addr, Ty.W)
+            return obj
+
+        def shared() -> Value:
+            d = e.tmp()
+            e.call('paal_try_incref_compare_strong', [src, obj], d)
+            return d
+
+        return e.select(e.cmp('ceql', owner, tid), owned, shared)
+
+    e.copy(_dst(m), e.select(e.cmp('ceqw', new_local, 0), lambda: obj, mortal))
+
+
 def _sr_as_obj_borrow(e: Expander, m: Macro) -> None:
     (ref,) = m.args
     if e.tag(ref) is Tag.UNTAGGED:
@@ -446,6 +473,7 @@ _IMPLS: dict[type[Macro], ta.Callable[[Expander, Macro], None]] = {
     SrNew: _sr_new,
     SrAsObjBorrow: _sr_as_obj_borrow,
     SrTryNewCompare: _sr_try_new_compare,
+    SrTryNewCompareStrong: _sr_try_new_compare_strong,
     SrAsObjSteal: _sr_as_obj_steal,
     SrClose: _sr_close,
     SrXClose: _sr_close,

@@ -19,6 +19,7 @@ from .. import get_code_state
 from .. import get_compiled_metadata
 from .. import install
 from .. import shutdown
+from ..testing import native_backend
 
 
 ##
@@ -47,6 +48,19 @@ def _drive_to_inlined(fn, *args, key: str = 'inlined', deadline_s: float = 12.0)
         assert st != 'FAILED', 'compile failed'
         md = get_compiled_metadata(fn)
         if st == 'READY' and md is not None and md.get('kind') == 'optimized' and md.get(key):
+            return dict(md)
+        time.sleep(0.01)
+    return dict(get_compiled_metadata(fn) or {})
+
+
+def _drive_tier_up(fn, *args, deadline_s: float = 12.0) -> dict:  # noqa: ANN001, ANN002
+    # run until the optimized compile has settled (no re-tier pending), returning its metadata
+    deadline = time.monotonic() + deadline_s
+    while time.monotonic() < deadline:
+        for _ in range(30):
+            fn(*args)
+        md = get_compiled_metadata(fn)
+        if md is not None and md.get('kind') == 'optimized' and not md.get('inline_pending'):
             return dict(md)
         time.sleep(0.01)
     return dict(get_compiled_metadata(fn) or {})
@@ -315,9 +329,10 @@ def test_inline_body_attrs_are_slot_lowered() -> None:
         shutdown()
 
 
-def test_inline_property_attr_is_not_slot_lowered() -> None:
-    # a @property on a __slots__ class is not a member descriptor: the attr keeps the getattr shim (the property
-    # runs), the body is just not pure - inlining and correctness are unaffected.
+def test_inline_property_body_is_not_inlined() -> None:
+    # a @property on a __slots__ class is not a member descriptor: the attr would need the getattr shim (the property
+    # runs user code), so the body is impure - and an impure body is not spliced at all (docs/40): any later deopt in it
+    # would re-run the whole call, property included. The call stays a real call; results are unaffected.
     if not _native():
         pytest.skip('no native backend for this arch')
 
@@ -345,12 +360,54 @@ def test_inline_property_attr_is_not_slot_lowered() -> None:
     install(threshold=1, specialize=True)
     try:
         _warm_callee(_Q(3), 'step')
-        md = _drive_to_inlined(loop, _Q(3), 20)
-        assert md.get('inlined'), 'the property body should still inline'
-        # the body's LOAD_ATTR is on `x`, which resolves to the property, not a member descriptor -> nothing slotted.
-        assert not md.get('inline_slotted')
+        md = _drive_tier_up(loop, _Q(3), 20)
+        assert md.get('kind') == 'optimized'
+        assert not md.get('inlined'), 'an impure body must not be inlined'
         for x, n in [(3, 10), (-7, 5)]:
             assert loop(_Q(x), n) == n * ((x + 100) * 3 - 1), (x, n)
+    finally:
+        shutdown()
+
+
+def test_property_side_effects_run_once_across_a_deopt() -> None:
+    # The hazard the purity rule closes: a body that ran a property (user code) and then deopted - here the body's
+    # int-specialized multiply missing its guard on a float - used to re-run the whole call in ceval, property and all.
+    # Every call must run the property exactly once.
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    calls = [0]  # outside the class: assigning a class attribute would change the type's version on every call
+
+    class _C:
+        __slots__ = ('_v',)
+
+        def __init__(self, v) -> None:  # noqa: ANN001
+            self._v = v
+
+        @property
+        def p(self):  # noqa: ANN202
+            calls[0] += 1
+            return self._v
+
+        def step(self):  # noqa: ANN202
+            return self.p * 3
+
+    def loop(o, n):  # noqa: ANN001, ANN202
+        s = 0
+        i = 0
+        while i < n:
+            s = s + o.step()
+            i = i + 1
+        return s
+
+    install(threshold=1, specialize=True)
+    try:
+        _warm_callee(_C(3), 'step')
+        md = _drive_tier_up(loop, _C(3), 20)
+        assert md.get('method_cache'), md  # the call site is cached - the body is what gets judged
+        calls[0] = 0
+        assert loop(_C(2.5), 10) == 75.0  # the multiply's int guard misses on every iteration
+        assert calls[0] == 10
     finally:
         shutdown()
 
@@ -458,4 +515,56 @@ def test_inline_correct_under_forced_gc() -> None:
             gc.collect()  # adversarial: collect between calls; a fresh receiver each time
             assert loop(_P(k), 8) == 8 * (k * 3 - 1), k
     finally:
+        shutdown()
+
+
+_COLLECT = [False]  # armed only once the caller is compiled (a GC per iteration makes warm-up crawl)
+
+
+class _Collector:
+    def __del__(self) -> None:
+        if _COLLECT[0]:
+            gc.collect()
+
+
+class _Holder:
+    __slots__ = ('v', 'w')  # cleared in order on dealloc: v first, then w (whose __del__ runs a GC)
+
+    def __init__(self, v) -> None:  # noqa: ANN001
+        self.v = v
+        self.w = _Collector()
+
+    def get(self):  # noqa: ANN202
+        return self.v
+
+
+def _fresh_class(i):  # noqa: ANN001, ANN202
+    return type('K', (), {'tag': i})  # a heap type: deferred refcounting, kept alive by a GC cycle (its mro)
+
+
+def test_inlined_result_survives_a_gc_before_it_reaches_the_frame() -> None:
+    # docs/40. The inlined get() reads self.v - here a class, a deferred-refcount object. The holder dies when the
+    # caller closes the call window: its slot v is cleared, then w's __del__ runs a GC - while the body's result is
+    # still only in a register, before it is stored to the frame. A tagged (non-owning) result is invisible to the GC's
+    # frame scan, so the class was collected under it. The body must take owned references.
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+
+    def run(n):  # noqa: ANN001, ANN202
+        ok = 0
+        for i in range(n):
+            k = _Holder(_fresh_class(i)).get()
+            ok += k.tag == i
+        return ok
+
+    install(threshold=1, specialize=True)
+    try:
+        _warm_callee(_Holder(1), 'get')
+        md = _drive_tier_up(run, 5, deadline_s=60.0)
+        assert md.get('inlined'), md
+        _COLLECT[0] = True
+        for _ in range(10):
+            assert run(20) == 20
+    finally:
+        _COLLECT[0] = False
         shutdown()

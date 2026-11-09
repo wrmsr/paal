@@ -50,6 +50,25 @@ def wait_compiled(fn: ta.Any, *, timeout: float = 10.0) -> str:
     return state['state']
 
 
+def wait_jit_idle(*, timeout: float = 60.0) -> bool:
+    """
+    Wait until the JIT thread has nothing queued and nothing in progress (seen twice in a row, so a request queued by
+    the poll loop's own first run is caught). For measurements: a compile running concurrently allocates heavily, and
+    under free threading the GC it drives stops every thread - timing taken meanwhile is skewed. True if idle in time.
+    """
+
+    from .runtime import is_runtime_idle  # deferred: the runtime module imports the compiler stack
+
+    deadline = time.monotonic() + timeout
+    calm = 0
+    while time.monotonic() < deadline:
+        calm = calm + 1 if is_runtime_idle() else 0
+        if calm >= 2:
+            return True
+        time.sleep(0.02)
+    return False
+
+
 @contextlib.contextmanager
 def recursion_limit(limit: int) -> ta.Iterator[None]:
     """

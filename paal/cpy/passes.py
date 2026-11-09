@@ -36,6 +36,7 @@ from .ops import SrBorrow
 from .ops import SrClose
 from .ops import SrDup
 from .ops import SrSteal
+from .ops import SrTryNewCompareStrong
 from .ops import SrXClose
 
 
@@ -74,8 +75,8 @@ def tag_states(fn: Function) -> dict[Temp, Tag]:
         inst = defs.get(v)
         if isinstance(inst, SrBorrow):
             t = Tag.TAGGED
-        elif isinstance(inst, SrSteal):
-            t = Tag.UNTAGGED  # PyStackRef_FromPyObjectSteal: the object pointer itself (never tagged)
+        elif isinstance(inst, (SrSteal, SrTryNewCompareStrong)):
+            t = Tag.UNTAGGED  # the object pointer itself, never tagged (0 on a strong try's miss - never closed)
         elif isinstance(inst, SrDup):
             t = of(inst.args[0], depth + 1)  # PyStackRef_DUP returns the same bits
         elif isinstance(inst, Copy):

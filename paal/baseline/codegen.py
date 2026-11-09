@@ -23,6 +23,8 @@ from ..opinfo import slot_size_expr
 from ..symbols import SymbolTable
 from ..targets import Target
 from ..targets import get_native_target
+from .caches import AttrCacheEntry
+from .caches import MethodCacheEntry
 from .frontend import DecodedCode
 from .frontend import UnsupportedError
 from .frontend import decode
@@ -42,12 +44,6 @@ SUPPORTED_ARCHES = ('arm64', 'amd64')
 
 def sym_name(qualname: str) -> str:
     return 'paal_jit_' + ''.join(c if c.isalnum() else '_' for c in qualname)
-
-
-# A method-cache entry: (type_addr, type_version, func_addr, keys_version, valid_offset). keys_version == 0 marks a
-# dict-less receiver type (type guard only); otherwise an ordinary class, whose instances could shadow the method - the
-# lowering also guards the inline values valid (at valid_offset) and the type's shared keys at keys_version (docs/39).
-MethodCacheEntry: ta.TypeAlias = tuple[int, int, int, int, int]
 
 
 @dc.dataclass(frozen=True)
@@ -82,8 +78,8 @@ class Codegen:
     # localsplus indices carried unboxed across a loop back-edge (observability)
     loop_carried: tuple[int, ...] = ()
 
-    # {LOAD_ATTR offset -> (type version, value byte offset, valid byte offset)}: instance-value attribute caches
-    attr_cache: dict[int, tuple[int, int, int]] | None = None
+    # {LOAD_ATTR offset -> its instance-value attribute cache}
+    attr_cache: dict[int, AttrCacheEntry] | None = None
 
 
 def build_compiled(code: types.CodeType, cg: Codegen, *, kind: str) -> CompiledCode:
@@ -109,7 +105,7 @@ def build_compiled(code: types.CodeType, cg: Codegen, *, kind: str) -> CompiledC
         metadata['specialized'] = dict(cg.specialized)  # {offset -> fast-path descriptor}, for observability/tests
 
     if cg.method_cache:
-        metadata['method_cache'] = dict(cg.method_cache)  # {offset -> (type, version, func) addrs}, observability
+        metadata['method_cache'] = dict(cg.method_cache)  # {offset -> MethodCacheEntry}, for observability/tests
         # the cache bakes the type/func addresses into the code; pin those objects for the code's lifetime (co_extra
         # holds the metadata) so the addresses - and the version guard's target - stay valid.
         metadata['method_cache_keepalive'] = cg.method_keepalive
@@ -134,7 +130,7 @@ def build_compiled(code: types.CodeType, cg: Codegen, *, kind: str) -> CompiledC
         metadata['loop_carried'] = cg.loop_carried  # carried localsplus indices, for observability/tests
 
     if cg.attr_cache:
-        metadata['attr_cache'] = dict(cg.attr_cache)  # {LOAD_ATTR offset -> (version, value off, valid off)}
+        metadata['attr_cache'] = dict(cg.attr_cache)  # {LOAD_ATTR offset -> AttrCacheEntry}, for observability/tests
 
     return CompiledCode(mem, metadata)
 
@@ -261,15 +257,17 @@ def _specialize_inline_plan(
 
 def _resolve_method(recv_type: type, name: str, version_offset: int, managed_flag: int) -> tuple[object, int] | None:
     # Resolve `recv_type.name` for the method inline cache - but ONLY for the case that is correct with a mere
-    # type-identity + version guard: a *dict-less* type (no managed dict, tp_dictoffset == 0) with the generic
-    # __getattribute__, whose instances therefore cannot shadow a class method with an instance attribute. Returns the
-    # resolved plain-function method (a bound-method call is func(self, ...)) + the type's current tp_version_tag, or
-    # None to leave the site generic. Managed-dict types need an additional instance-shadow guard (a later increment).
+    # type-identity + version guard (CPython's LOAD_ATTR_METHOD_NO_DICT): a *dict-less* type (no managed dict,
+    # tp_dictoffset == 0) with the generic getattr, whose instances therefore cannot shadow a class method with an
+    # instance attribute. Returns the resolved method + the type's current tp_version_tag, or None to leave the site
+    # generic. The method is a plain Python function (which the inliner may splice) or a builtin type's method
+    # descriptor (dict.get, list.append, str.join: the CALL then vectorcalls the descriptor with self as its first
+    # argument - no bound method). Ordinary classes are planned by _rt.plan_instance_method instead.
     if (recv_type.__flags__ & managed_flag) or getattr(recv_type, '__dictoffset__', -1) != 0:
         return None
 
-    if any('__getattribute__' in klass.__dict__ for klass in recv_type.__mro__ if klass is not object):
-        return None  # a custom __getattribute__ anywhere in the MRO -> the generic-getattr assumption fails
+    if not _rt.has_generic_getattr(recv_type):
+        return None  # a __getattr__ hook or __getattribute__ override: attribute lookup runs user code
 
     member = None
     for klass in recv_type.__mro__:
@@ -277,8 +275,8 @@ def _resolve_method(recv_type: type, name: str, version_offset: int, managed_fla
             member = klass.__dict__[name]
             break
 
-    if not isinstance(member, types.FunctionType):  # only plain-function methods; a data descriptor / C method is out
-        return None
+    if not isinstance(member, (types.FunctionType, types.MethodDescriptorType)):
+        return None  # a data descriptor, a classmethod/staticmethod, a slot wrapper: not a plain method call
 
     version = ctypes.c_uint32.from_address(id(recv_type) + version_offset).value
     if version == 0:  # unversioned type -> nothing stable to guard on
@@ -319,14 +317,14 @@ def _plan_method_cache(
         )
         if resolved is not None:
             func, version = resolved
-            cache[instr.offset] = (id(recv_type), version, id(func), 0, 0)
+            cache[instr.offset] = MethodCacheEntry(id(recv_type), version, id(func))
             keepalive += [recv_type, func]
             continue
 
         planned = _rt.plan_instance_method(recv_type, name)
         if planned is not None:
             func, version, keys_version, valid_off = planned
-            cache[instr.offset] = (id(recv_type), version, id(func), keys_version, valid_off)
+            cache[instr.offset] = MethodCacheEntry(id(recv_type), version, id(func), keys_version, valid_off)
             keepalive += [recv_type, func]
 
     return cache, keepalive
@@ -336,14 +334,14 @@ def _plan_attr_cache(
         decoded: DecodedCode,
         fb: FeedbackBuffer,
         co_names: tuple[str, ...],
-) -> tuple[dict[int, tuple[int, int, int]], list[object]]:
+) -> tuple[dict[int, AttrCacheEntry], list[object]]:
     # From recorded feedback, plan an attribute inline cache at each attribute-form LOAD_ATTR (oparg & 1 == 0) whose
     # receiver stayed one type, when CPython would read it as LOAD_ATTR_INSTANCE_VALUE: the name absent from the type
     # (no descriptor), stored in the instance's inline values. _rt does the analysis against the real type (the shared
     # keys index is not reachable from Python). The guards it implies - type version, inline values valid, slot set -
     # are emitted by the lowering, each miss falling back to the generic getattr (docs/39).
     readout = fb.readout()
-    cache: dict[int, tuple[int, int, int]] = {}
+    cache: dict[int, AttrCacheEntry] = {}
     keepalive: list[object] = []
 
     for instr in decoded.instrs:
@@ -359,7 +357,7 @@ def _plan_attr_cache(
         if plan is None:
             continue
 
-        cache[instr.offset] = plan
+        cache[instr.offset] = AttrCacheEntry(*plan)
         keepalive.append(recv_type)
 
     return cache, keepalive
@@ -422,7 +420,8 @@ def codegen(
     keepalive: list[object] | None = None
     loop_carry: LoopCarryPlan | None = None
     inline_plans: dict[int, InlinePlan] | None = None
-    attr_cache: dict[int, tuple[int, int, int]] | None = None
+    attr_cache: dict[int, AttrCacheEntry] | None = None
+    inline_pending = False
 
     if specialize is not None:
         spec, const_rhs = _plan_specialization(decoded, specialize)
@@ -444,6 +443,14 @@ def codegen(
             inline_plans = {off: _specialize_inline_plan(p, callee_feedback) for off, p in inline_plans.items()}
         if inline_plans:
             inline_plans = {off: dc.replace(p, pure=plan_is_pure(p)) for off, p in inline_plans.items()}
+
+            # Only a pure body is spliced (docs/40). Every deopt inside an inlined body - a guard miss, an error - hands
+            # the frame to ceval to re-run the whole CALL, which is only sound if nothing the body did before the deopt
+            # is observable: a generic getattr (a property), a generic operator (a dunder) could run user code, and the
+            # re-run would run it again. A body that is impure only because its callee has not recorded feedback yet
+            # still asks for the re-tier (`pending`), after which it may specialize into a pure one.
+            inline_pending = any(p.pending for p in inline_plans.values())
+            inline_plans = {off: p for off, p in inline_plans.items() if p.pure}
 
         # register mode + a specialization plan is the opto tier: try to keep a hot loop's always-int locals unboxed
         # across the back-edge (fail-closed - None for any loop shape the analysis does not positively recognize).
@@ -507,7 +514,7 @@ def codegen(
                 if p.slot_attrs
             } or None if inline_plans else None
         ),
-        inline_pending=any(p.pending for p in inline_plans.values()) if inline_plans else False,
+        inline_pending=inline_pending,
         loop_carried=tuple(sorted(loop_carry.carried)) if loop_carry is not None else (),
         attr_cache=attr_cache or None,
     )

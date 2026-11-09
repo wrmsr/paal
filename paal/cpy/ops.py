@@ -15,6 +15,7 @@ Stackref ops (pycore_stackref.h, Py_GIL_DISABLED):
     SrAsObjBorrow(dst; ref)         PyStackRef_AsPyObjectBorrow   ref & ~TAG
     SrAsObjSteal(dst; ref, tid)     PyStackRef_AsPyObjectSteal    tagged -> Py_INCREF; ref & ~TAG
     SrTryNewCompare(dst; src, obj, tid)  _Py_TryIncrefCompareStackRef  (0 if src moved)
+    SrTryNewCompareStrong(...)      _Py_TryIncrefCompare          always owned, never tagged
     SrClose(-; ref, tid)            PyStackRef_CLOSE              untagged -> Py_DECREF
     SrXClose(-; ref, tid)           PyStackRef_XCLOSE             same (NULL is tagged)
     SrIsNull/IsNone/IsNotNone/IsTrue/IsFalse(dst:w; ref)
@@ -68,6 +69,15 @@ class SrTryNewCompare(Macro):
     """
 
     observes_frame = True  # the C slow path Py_DECREFs obj when src moved: possibly a dealloc, i.e. arbitrary code
+
+
+class SrTryNewCompareStrong(SrTryNewCompare):
+    """
+    SrTryNewCompare's owned variant: never a tagged result - a deferred object is incref'd like any other. For values
+    held where the free-threaded GC cannot see them: it keeps a deferred object alive only through tagged references on
+    a frame's visible stack (localsplus up to stackpointer), and an inlined body's scratch frame and registers are not
+    on any frame. (dst; src, obj, tid) - 0 if src moved.
+    """
 
 
 class SrClose(Macro):

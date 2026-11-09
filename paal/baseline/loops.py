@@ -22,6 +22,7 @@ a forwarding int add/sub (so the stored value is a known compact raw int) and to
 import dataclasses as dc
 import typing as ta
 
+from .caches import MethodCacheEntry
 from .frontend import DecodedCode
 
 
@@ -126,7 +127,7 @@ def analyze_loop_carry(
         specialize: dict[int, str] | None,
         *,
         arg_count: int = 0,
-        method_cache: dict[int, tuple[int, int, int, int, int]] | None = None,
+        method_cache: dict[int, MethodCacheEntry] | None = None,
         inline_plans: dict[int, InlinePlan] | None = None,
 ) -> LoopCarryPlan | None:
     """Recognize a carried-loop nest (one or more nested `while` loops), or return None. Fail-closed throughout."""

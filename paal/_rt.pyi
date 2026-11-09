@@ -102,3 +102,9 @@ def plan_instance_attr(type_: type, name: str, /) -> tuple[int, int, int] | None
 
 
 def plan_instance_method(type_: type, name: str, /) -> tuple[object, int, int, int] | None: ...
+
+
+def has_generic_getattr(type_: type, /) -> bool: ...
+
+
+def get_compile_queue_length() -> int: ...

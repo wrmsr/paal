@@ -11,6 +11,7 @@ standing regression signal: point it at our own tree and watch the number climb 
     python -m paal.tools.census $(python -c 'import os,sysconfig;print(sysconfig.get_path("stdlib"))')
 """
 import collections
+import dataclasses as dc
 import dis
 import glob
 import os
@@ -34,7 +35,16 @@ def _walk(code: types.CodeType) -> ta.Iterator[types.CodeType]:
             yield from _walk(c)
 
 
-def census(pyfiles: list[str]) -> tuple[int, int, collections.Counter, collections.Counter, collections.Counter]:
+@dc.dataclass(frozen=True)
+class Census:
+    total: int        # code objects (excluding module bodies)
+    compilable: int   # of which the baseline front-end decodes
+    usage: collections.Counter  # unsupported op -> # code objects using it
+    sole: collections.Counter   # unsupported op -> # code objects blocked ONLY by it
+    reasons: collections.Counter  # decode failure reason -> count
+
+
+def census(pyfiles: list[str]) -> Census:
     total = compilable = 0
     usage: collections.Counter = collections.Counter()    # unsupported op -> # code objects using it
     sole: collections.Counter = collections.Counter()     # unsupported op -> # code objects blocked ONLY by it
@@ -60,7 +70,7 @@ def census(pyfiles: list[str]) -> tuple[int, int, collections.Counter, collectio
                 usage[op] += 1
             if len(unsup) == 1:
                 sole[next(iter(unsup))] += 1
-    return total, compilable, usage, sole, reasons
+    return Census(total, compilable, usage, sole, reasons)
 
 
 def _expand(roots: list[str]) -> list[str]:
@@ -75,7 +85,8 @@ def _expand(roots: list[str]) -> list[str]:
 
 def main(roots: list[str]) -> None:
     pyfiles = _expand(roots)
-    total, ok, usage, sole, reasons = census(pyfiles)
+    c = census(pyfiles)
+    total, ok, usage, sole, reasons = c.total, c.compilable, c.usage, c.sole, c.reasons
     pct = (100 * ok / total) if total else 0.0
     print(f'corpus: {len(pyfiles)} files, {total} code objects')
     print(f'compilable by the baseline: {ok}/{total} = {pct:.1f}%')

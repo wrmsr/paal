@@ -75,6 +75,8 @@ from ..opinfo.intrinsics import Tstate
 from ..opinfo.intrinsics import UnpackSequence
 from ..opinfo.intrinsics import XClose
 from ..utils import check
+from .caches import AttrCacheEntry
+from .caches import MethodCacheEntry
 from .frontend import Block
 from .frontend import DecodedCode
 from .frontend import DecodedInstr
@@ -126,6 +128,27 @@ class _InlineCtx:
     call_nlp: int
 
 
+class _PadKey(ta.NamedTuple):
+    """What makes two exception landing pads interchangeable: one pad serves every site with the same key."""
+
+    handler_target: int
+    handler_level: int
+    handler_lasti: bool
+    fault_depth: int
+    # the faulting instruction's offset - only distinguishes pads whose handler pushes `lasti`
+    offset: int
+
+
+@dc.dataclass(frozen=True)
+class _PadSpec:
+    """A landing pad to emit after all blocks: unwind from fault_depth to the handler, push the exception, jump."""
+
+    label: str
+    handler: HandlerInfo
+    fault_depth: int
+    offset: int
+
+
 ##
 
 
@@ -148,6 +171,9 @@ _SR_OPS: dict[type[Intrinsic], str] = {
 }
 
 _ERROR_LABEL = 'error'
+
+# back-edges between full periodic checks (QSBR quiescent-state reports) in a long-running loop (docs/40)
+_PERIODIC_EVERY = 64
 
 # The object / stackref / frame layout the inlined runtime ops are written against (offsets from the _rt build).
 _OBJ = object_layout()
@@ -188,11 +214,11 @@ class _Lowering:
             registers: bool = False,
             specialize: dict[int, str] | None = None,
             const_rhs: dict[int, int] | None = None,
-            method_cache: dict[int, tuple[int, int, int, int, int]] | None = None,
+            method_cache: dict[int, MethodCacheEntry] | None = None,
             deopt_at: frozenset[int] | None = None,
             loop_carry: LoopCarryPlan | None = None,
             inline_plans: dict[int, InlinePlan] | None = None,
-            attr_cache: dict[int, tuple[int, int, int]] | None = None,
+            attr_cache: dict[int, AttrCacheEntry] | None = None,
             consts: tuple[object, ...] | None = None,
     ) -> None:
         super().__init__()
@@ -270,8 +296,8 @@ class _Lowering:
         # exception landing pads: an error inside a protected range routes here to unwind the operand stack to the
         # handler depth, push the exception, and jump to the handler. Keyed so identical (handler, fault-depth, offset)
         # sites share one pad; emitted after all blocks (a pad can't be woven into the block it fires from).
-        self._pads: dict[tuple[int, int, bool, int, int], str] = {}
-        self._pad_specs: list[tuple[str, HandlerInfo, int, int]] = []
+        self._pads: dict[_PadKey, str] = {}
+        self._pad_specs: list[_PadSpec] = []
 
         # carried-region error pads: a generic may-error edge inside a carried region (the backedge's periodic check)
         # flushes the carried locals before the frame exit, so an interrupt's traceback observes current values.
@@ -339,6 +365,13 @@ class _Lowering:
         self._b.fn.meta['localsplus'] = self._lp
         self._b.fn.meta['nlocalsplus'] = self._nlp
 
+        # the back-edge periodic check's countdown (docs/40): a per-invocation home QBE promotes to a register; 1 so the
+        # first back-edge of every invocation does the full check.
+        self._periodic_countdown: Temp | None = None
+        if any(i.opinfo.name == 'JUMP_BACKWARD' for i in self._decoded.instrs):
+            self._periodic_countdown = self._b.alloc8(8)
+            self._b.store(1, self._periodic_countdown, ty=Ty.L)
+
         if self._loop is not None:
             # one 8-byte scratch home per carried local (allocs must live in the start block, per QBE).
             for local in sorted(self._loop.carried):
@@ -354,8 +387,8 @@ class _Lowering:
         for block in self._decoded.blocks:
             self._block(block)
 
-        for label, handler, fault_depth, offset in self._pad_specs:
-            self._emit_pad(label, handler, fault_depth, offset)
+        for spec in self._pad_specs:
+            self._emit_pad(spec.label, spec.handler, spec.fault_depth, spec.offset)
 
         for fault_depth, label in self._region_error_pads.items():
             self._b.block(label)
@@ -894,7 +927,7 @@ class _Lowering:
             return self._lower_specialized_compare(instr, spec.split(':', 1)[1])
         return self._lower_specialized_binop(instr, spec)
 
-    def _lower_method_cache(self, instr: DecodedInstr, entry: tuple[int, int, int, int, int]) -> Env:
+    def _lower_method_cache(self, instr: DecodedInstr, entry: MethodCacheEntry) -> Env:
         # A method inline cache for LOAD_ATTR's method form (owner -- attr, self_or_null). Guard the receiver is exactly
         # the cached type AND that type's tp_version_tag is unchanged (a reassigned method / MRO change bumps it), then
         # push the cached (func, owner-as-self) - the LOAD_METHOD shape a following CALL consumes as func(owner, ...),
@@ -906,7 +939,7 @@ class _Lowering:
         # docs/39): the instance's inline values still valid - no separate dict an attribute could live in - and the
         # type's shared keys still at the planned version, which the planner took with the method's name absent from
         # them. Any instance gaining that attribute adds the key, resetting the version: the guard then misses.
-        type_addr, version, func_addr, keys_version, valid_off = entry
+        type_addr, version, func_addr = entry.type_addr, entry.version, entry.func_addr
         base = self._nlp + instr.stack_depth - 1  # owner (the receiver), the single input
         owner = self._b.load(self._slot_addr(base), ty=Ty.L)
         owner_o = self._borrow_obj(owner)
@@ -919,17 +952,17 @@ class _Lowering:
         self._b.jnz(self._b.cmp('ceql', tp, type_addr, ty=Ty.W), vcheck, generic)  # receiver type identity
         self._b.block(vcheck)
         vt = self._b.load_u32(self._b.copy(type_addr + _TYPE['version_offset']))   # the cached type's tp_version_tag
-        if keys_version:
+        if entry.guards_shadowing:
             values_ok = self._new_cont()
             keys_ok = self._new_cont()
             self._b.jnz(self._b.cmp('ceql', vt, version, ty=Ty.W), values_ok, generic)
             self._b.block(values_ok)
-            valid = self._b.load(self._b.add(owner_o, valid_off), ty=Ty.W, op='loadub')
+            valid = self._b.load(self._b.add(owner_o, entry.valid_offset), ty=Ty.W, op='loadub')
             self._b.jnz(valid, keys_ok, generic)
             self._b.block(keys_ok)
             keys = self._b.load(self._b.copy(type_addr + _OBJ.heaptype_cached_keys_offset), ty=Ty.L)
             kv = self._b.load_u32(self._b.add(keys, _OBJ.dictkeys_version_offset))
-            self._b.jnz(self._b.cmp('ceqw', kv, keys_version, ty=Ty.W), hit, generic)
+            self._b.jnz(self._b.cmp('ceqw', kv, entry.keys_version, ty=Ty.W), hit, generic)
         else:
             self._b.jnz(self._b.cmp('ceql', vt, version, ty=Ty.W), hit, generic)
 
@@ -953,7 +986,7 @@ class _Lowering:
         self._b.block(after)
         return {}
 
-    def _lower_attr_cache(self, instr: DecodedInstr, entry: tuple[int, int, int]) -> Env:
+    def _lower_attr_cache(self, instr: DecodedInstr, entry: AttrCacheEntry) -> Env:
         # An instance-value attribute cache for LOAD_ATTR's attribute form (owner -- attr): CPython's
         # LOAD_ATTR_INSTANCE_VALUE, with its exact guards (docs/39). Py_TYPE(owner)->tp_version_tag == the planned
         # version (unique per type state, so it also pins the type - and with it tp_basicsize, which places the inline
@@ -963,7 +996,6 @@ class _Lowering:
         # case in C - which fails if another thread replaced the value meanwhile. No Python runs on the hit path. Any
         # miss falls back to the generic getattr (the inline deopt); in a carried region it flushes and deopts, like the
         # method cache.
-        version, value_off, valid_off = entry
         base = self._nlp + instr.stack_depth - 1  # owner, the single input
         owner = self._b.load(self._slot_addr(base), ty=Ty.L)
         owner_o = self._borrow_obj(owner)
@@ -973,15 +1005,15 @@ class _Lowering:
 
         vt = self._b.load_u32(self._b.add(self._py_type(owner_o), _TYPE['version_offset']))
         ok_version = self._new_cont()
-        self._b.jnz(self._b.cmp('ceqw', vt, version, ty=Ty.W), ok_version, generic)
+        self._b.jnz(self._b.cmp('ceqw', vt, entry.version, ty=Ty.W), ok_version, generic)
 
         self._b.block(ok_version)
-        valid = self._b.load(self._b.add(owner_o, valid_off), ty=Ty.W, op='loadub')
+        valid = self._b.load(self._b.add(owner_o, entry.valid_offset), ty=Ty.W, op='loadub')
         ok_valid = self._new_cont()
         self._b.jnz(valid, ok_valid, generic)
 
         self._b.block(ok_valid)
-        slot = self._b.add(owner_o, value_off)
+        slot = self._b.add(owner_o, entry.value_offset)
         val = self._b.load(slot, ty=Ty.L)
         ok_set = self._new_cont()
         self._b.jnz_nonnull(val, ok_set, generic)
@@ -1382,11 +1414,10 @@ class _Lowering:
         slot = self._b.add(self._borrow_obj(owner_ref), byte_off)
         self._inline_take_attr(instr, pos, owner_ref, slot)
 
-    def _inline_value_attr(self, instr: DecodedInstr, entry: tuple[int, int, int]) -> None:
+    def _inline_value_attr(self, instr: DecodedInstr, entry: AttrCacheEntry) -> None:
         # A body `self.x` on an ordinary class whose instances keep x in their inline values (docs/39): CPython's
         # LOAD_ATTR_INSTANCE_VALUE guards - type version, inline values valid - then the slot read, all vstack-native.
         # Any miss is the inline deopt (ceval re-runs the call; the real getattr gives the real answer).
-        version, value_off, valid_off = entry
         pos = len(self._vstack) - 1  # the owner (== instr.stack_depth - 1)
         top = self._vstack[pos]
         if isinstance(top, _Unboxed):  # cannot happen (an owner is an object, never a raw number); fail closed
@@ -1398,13 +1429,13 @@ class _Lowering:
         miss = self._new_cont()
         vt = self._b.load_u32(self._b.add(self._py_type(owner_o), _TYPE['version_offset']))
         ok_version = self._new_cont()
-        self._b.jnz(self._b.cmp('ceqw', vt, version, ty=Ty.W), ok_version, miss)
+        self._b.jnz(self._b.cmp('ceqw', vt, entry.version, ty=Ty.W), ok_version, miss)
         self._b.block(ok_version)
-        valid = self._b.load(self._b.add(owner_o, valid_off), ty=Ty.W, op='loadub')
+        valid = self._b.load(self._b.add(owner_o, entry.valid_offset), ty=Ty.W, op='loadub')
         ok_valid = self._new_cont()
         self._b.jnz(valid, ok_valid, miss)
         self._b.block(ok_valid)
-        slot = self._b.add(owner_o, value_off)
+        slot = self._b.add(owner_o, entry.value_offset)
         after = self._new_cont()
         self._b.jmp(after)
 
@@ -1430,7 +1461,10 @@ class _Lowering:
         self._b.jnz_nonnull(val_o, loaded, miss)
 
         self._b.block(loaded)
-        attr = self._b.sr_try_new_compare(slot, val_o)
+        # strong: the value is held in the body's registers / scratch - not on any frame's visible stack - across the
+        # body's closes and the caller's window close, so it must own its reference even when the object is deferred
+        # (a tagged reference keeps a deferred object alive only from a frame the GC scans; docs/40)
+        attr = self._b.sr_try_new_compare(slot, val_o, strong=True)
         ok = self._new_cont()
         self._b.jnz_nonnull(attr, ok, miss)
 
@@ -1547,12 +1581,12 @@ class _Lowering:
         h = instr.handler
         if h is None:
             return _ERROR_LABEL
-        key = (h.target, h.level, h.lasti, fault_depth, instr.offset)
+        key = _PadKey(h.target, h.level, h.lasti, fault_depth, instr.offset)
         label = self._pads.get(key)
         if label is None:
             label = f'xpad{len(self._pads)}'
             self._pads[key] = label
-            self._pad_specs.append((label, h, fault_depth, instr.offset))
+            self._pad_specs.append(_PadSpec(label, h, fault_depth, instr.offset))
         return label
 
     def _emit_pad(self, label: str, handler: HandlerInfo, fault_depth: int, offset: int) -> None:
@@ -1887,6 +1921,10 @@ class _Lowering:
                 env[getattr(intr, 'out')] = res  # noqa: B009
             return
 
+        if isinstance(intr, LeafCall) and intr.sym == 'paal_check_periodic':
+            self._lower_periodic_check(intr, env, instr)
+            return
+
         if isinstance(intr, LeafCall):
             args = [self._operand(a, env, instr) for a in intr.args]
             if intr.may_error:
@@ -1934,6 +1972,36 @@ class _Lowering:
 
         raise TypeError(intr)
 
+    def _lower_periodic_check(self, intr: LeafCall, env: Env, instr: DecodedInstr) -> None:
+        # JUMP_BACKWARD's _CHECK_PERIODIC, mostly inline (docs/40). ceval reports a QSBR quiescent state and checks the
+        # eval breaker on every back-edge; the report is a release store, which QBE cannot express on arm64, so it stays
+        # in paal_check_periodic. Reporting quiescence less often is always safe - it only delays reclaiming memory
+        # freed by other threads - so the back-edge reads the eval breaker inline (a relaxed load: a plain load on both
+        # arches) and calls paal_check_periodic only when work is pending or a per-invocation countdown expires: on the
+        # first back-edge of each invocation, then every _PERIODIC_EVERY. Signals and stop-the-world requests are still
+        # seen on the very next back-edge.
+        countdown = check.not_none(self._periodic_countdown)
+        pending = self._b.and_(
+            self._b.load(self._b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L), _OBJ.eval_events_mask)
+        left = self._b.sub(self._b.load(countdown, ty=Ty.L), 1)
+        self._b.store(left, countdown, ty=Ty.L)
+        slow_now = self._b.or_(
+            self._b.cmp('cnel', pending, 0, ty=Ty.L), self._b.cmp('ceql', left, 0, ty=Ty.L))
+        slow = self._new_cont()
+        cont = self._new_cont()
+        self._b.jnz(slow_now, slow, cont)
+
+        self._b.block(slow)
+        self._b.store(_PERIODIC_EVERY, countdown, ty=Ty.L)
+        self._sync_sp(instr.stack_depth)
+        self._set_instr_ptr(instr)
+        res = check.not_none(self._b.call(self._fnptr(self._h[intr.sym]), [(Ty.L, self._tstate)], ty=Ty.L))
+        self._b.jnz_nonnull(res, cont, self._error_dest(instr, instr.stack_depth))
+
+        self._b.block(cont)
+        if intr.out:
+            env[intr.out] = Const(1)  # the leaf's success token (nothing reads it beyond the error check)
+
     def _materialize_bool(self, flag: Value, *, invert_bit: int) -> Temp:
         # (flag ^ invert_bit) ? Py_True : Py_False as an immortal stackref. The invert bit folds into the normalize: a
         # set bit turns "flag != 0" into "flag == 0". flag is then a clean 0/1, so the singleton address is picked
@@ -1961,11 +2029,11 @@ def lower(
         registers: bool = False,
         specialize: dict[int, str] | None = None,
         const_rhs: dict[int, int] | None = None,
-        method_cache: dict[int, tuple[int, int, int, int, int]] | None = None,
+        method_cache: dict[int, MethodCacheEntry] | None = None,
         deopt_at: frozenset[int] | None = None,
         loop_carry: LoopCarryPlan | None = None,
         inline_plans: dict[int, InlinePlan] | None = None,
-        attr_cache: dict[int, tuple[int, int, int]] | None = None,
+        attr_cache: dict[int, AttrCacheEntry] | None = None,
         consts: tuple[object, ...] | None = None,
 ) -> Function:
     return _Lowering(

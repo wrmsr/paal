@@ -1155,6 +1155,17 @@ paal_try_incref_compare(PyObject **src, PyObject *op)
 }
 
 
+// The strong variant (docs/40), for values held where the GC's frame scan cannot see them - an inlined body's scratch
+// frame and registers: always an owned reference, so a deferred object is incref'd rather than pushed tagged (a tagged
+// reference to it is only kept alive by being on a frame's visible stack). _Py_TryIncrefCompare: the shared-count
+// increment plus the re-check that `src` still holds `op`. Returns op (owned), or 0 if the value moved.
+static PyObject *
+paal_try_incref_compare_strong(PyObject **src, PyObject *op)
+{
+    return _Py_TryIncrefCompare(src, op) ? op : nullptr;
+}
+
+
 static int
 paal_rt_set_helper_addr(PyObject *dict, const char *name, uintptr_t addr)
 {
@@ -1225,6 +1236,8 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_unary_not", reinterpret_cast<uintptr_t>(paal_unary_not)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_for_iter", reinterpret_cast<uintptr_t>(paal_for_iter)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_try_incref_compare", reinterpret_cast<uintptr_t>(paal_try_incref_compare)) < 0 ||
+        paal_rt_set_helper_addr(
+            dict, "paal_try_incref_compare_strong", reinterpret_cast<uintptr_t>(paal_try_incref_compare_strong)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_err_occurred", reinterpret_cast<uintptr_t>(paal_err_occurred)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_raise", reinterpret_cast<uintptr_t>(paal_raise)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_push_exc_info", reinterpret_cast<uintptr_t>(paal_push_exc_info)) < 0 ||

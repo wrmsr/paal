@@ -726,6 +726,9 @@ paal_rt_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("frame_stackpointer_offset", offsetof(_PyInterpreterFrame, stackpointer));
     PAAL_LAYOUT("frame_instr_ptr_offset", offsetof(_PyInterpreterFrame, instr_ptr));
     PAAL_LAYOUT("codeunit_size", sizeof(_Py_CODEUNIT));
+    // the eval breaker (the back-edge check reads it inline; any of these bits set means pending work)
+    PAAL_LAYOUT("tstate_eval_breaker_offset", offsetof(PyThreadState, eval_breaker));
+    PAAL_LAYOUT("eval_events_mask", _PY_EVAL_EVENTS_MASK);
     // heap types' shared instance-dict keys, and their version (the method cache's shadowing guard)
     PAAL_LAYOUT("heaptype_cached_keys_offset", offsetof(PyHeapTypeObject, ht_cached_keys));
     PAAL_LAYOUT("dictkeys_version_offset", offsetof(PyDictKeysObject, dk_version));
@@ -734,6 +737,23 @@ paal_rt_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("small_int_stride", sizeof(_PyLong_SMALL_INTS[0]));
 #undef PAAL_LAYOUT
     return d;
+}
+
+
+// Whether `type` resolves attributes with the generic machinery (tp_getattro == PyObject_GenericGetAttr) - the
+// precondition of every attribute/method cache, exactly as specialize.c tests it. A __getattr__ hook or a
+// __getattribute__ override installs a slot function instead; a builtin listing a plain slot wrapper does not.
+static PyObject *
+paal_rt_has_generic_getattr(PyObject *module, PyObject *arg)
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    if (!PyType_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "expected a type");
+        return nullptr;
+    }
+    return PyBool_FromLong(reinterpret_cast<PyTypeObject *>(arg)->tp_getattro == PyObject_GenericGetAttr);
 }
 
 
@@ -1266,6 +1286,21 @@ paal_rt_enqueue_compile_request(PyObject *module, PyObject *arg)
 }
 
 
+// The number of code objects waiting in the compile queue (observability: e.g. waiting for the JIT to go idle).
+static PyObject *
+paal_rt_get_compile_queue_length(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    PaalRtState *state = paal_rt_get_state(module);
+    if (state == nullptr) {
+        return nullptr;
+    }
+    paal_rt_lock_runtime();
+    Py_ssize_t n = state->compile_queue_len;
+    paal_rt_unlock_runtime();
+    return PyLong_FromSsize_t(n);
+}
+
+
 static PyObject *
 paal_rt_take_compile_request(PyObject *module, PyObject *args, PyObject *kwargs)
 {
@@ -1500,6 +1535,12 @@ static PyMethodDef paal_rt_methods[] = {
         PyDoc_STR("Return the address of the deopt-to-interpreter sentinel result."),
     },
     {
+        "has_generic_getattr",
+        paal_rt_has_generic_getattr,
+        METH_O,
+        PyDoc_STR("Whether a type's tp_getattro is the generic PyObject_GenericGetAttr."),
+    },
+    {
         "plan_instance_attr",
         paal_rt_plan_instance_attr,
         METH_VARARGS,
@@ -1558,6 +1599,12 @@ static PyMethodDef paal_rt_methods[] = {
         paal_rt_enqueue_compile_request,
         METH_O,
         PyDoc_STR("Queue a code object for compilation."),
+    },
+    {
+        "get_compile_queue_length",
+        paal_rt_get_compile_queue_length,
+        METH_NOARGS,
+        PyDoc_STR("The number of code objects waiting in the compile queue."),
     },
     {
         "take_compile_request",

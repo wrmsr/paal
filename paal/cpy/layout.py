@@ -36,6 +36,10 @@ class ObjectLayout:
     frame_instr_ptr_offset: int
     codeunit_size: int
 
+    # PyThreadState.eval_breaker, and the bits that mean pending work (_PY_EVAL_EVENTS_MASK)
+    tstate_eval_breaker_offset: int
+    eval_events_mask: int
+
     # heap types' shared instance-dict keys (PyHeapTypeObject.ht_cached_keys) and their version (dk_version)
     heaptype_cached_keys_offset: int
     dictkeys_version_offset: int

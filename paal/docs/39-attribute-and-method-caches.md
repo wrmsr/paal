@@ -19,6 +19,11 @@ A correction to the record: commit 888e371's message originally said method_sum 
 repeated runs, both of that commit and of later ones, give 1.01–1.08×. The message was amended. call_chain's move from
 2.27× to 2.45× is within its run-to-run spread; nothing here touches calls.
 
+**Erratum (doc 40):** the 0.54× was right, and the "correction" was wrong. The bench timed the JIT columns right after a
+wait that sleeps, while the CPU was still clocked down (a frequency governor ramping up), and that one run happened to
+land after the ramp. Measured at steady state, method_sum is 0.53×. Every JIT column in this table and in doc 38
+overstates steady-state time; doc 40 has the re-measured scoreboard.
+
 
 ## Attribute reads on ordinary instances: LOAD_ATTR_INSTANCE_VALUE
 
