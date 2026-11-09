@@ -8,6 +8,8 @@ round-trips here will go away. Arch is a parameter (arm64 today, amd64 a flip) -
 """
 # ruff: noqa: SLF001  -- this module deliberately reaches into pyqbe's module-globals; the temporary text bridge
 import io
+import os
+import sys
 import threading
 
 from ..pyasm.arches import Arch
@@ -70,11 +72,34 @@ def _qbe_to_asm_locked(il: str, arch: str) -> str:
     return out.getvalue()
 
 
-def assemble(fn: Function, arch: str = 'arm64') -> bytes:
+PAAL_DUMP_IL = (1 << 0)
+PAAL_DUMP_ASM = (1 << 1)
+
+
+def assemble(
+        fn: Function,
+        arch: str = 'arm64',
+        *,
+        dump_level: int | None = None,
+) -> bytes:
     """A MIR Function to self-contained machine code bytes (one .text, no relocations) for `arch`."""
 
-    asm = qbe_to_asm(render_function(fn), arch)
+    if dump_level is None:
+        try:
+            dump_level = int(os.environ['PAAL_DUMP'])
+        except (KeyError, ValueError):
+            dump_level = 0
+
+    il = render_function(fn)
+    if dump_level & PAAL_DUMP_IL:
+        print(il, file=sys.stderr)
+
+    asm = qbe_to_asm(il, arch)
+    if dump_level & PAAL_DUMP_ASM:
+        print(asm, file=sys.stderr)
+
     text = assemble_text(asm, _PYASM_ARCHES[arch]).section(SectionKind.TEXT)
     if text.relocations:
         raise RuntimeError(f'jitted code unexpectedly has relocations: {list(text.relocations)!r}')
+
     return text.data
