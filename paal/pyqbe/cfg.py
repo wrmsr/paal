@@ -430,6 +430,7 @@ def simpl_cfg(fn: Fn) -> None:
             if j.type == J.jmp and j.s1 is not None and j.s1.npred == 1:
                 check(j.s1.phi is None)
                 add_bins(b.ins, j.s1)
+                b.comments += j.s1.comments  # (options['comments']: the merged block's notes follow b's)
                 empty[b.id] = empty[b.id] and empty[j.s1.id]
                 jj = jmp[j.s1.id]
                 for sb in (jj.s1, jj.s2):

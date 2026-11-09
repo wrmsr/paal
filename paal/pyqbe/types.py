@@ -686,6 +686,9 @@ class Blk:
     loop: int = 0
     name: str = ''
 
+    # the IL comments kept for this block (options['comments']): written after its label, never part of the IR
+    comments: list[str] = dc.field(default_factory=list)
+
     @property
     def nins(self) -> int:
         return len(self.ins)

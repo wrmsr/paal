@@ -28,9 +28,13 @@ def _callee_feedback(code: types.CodeType) -> FeedbackBuffer | None:
     return feedback_of(get_compiled_metadata(code))
 
 
-def _compile_all(arch: str, suites: tuple[str, ...], only: str | None = None) -> dict[str, set[str]]:
-    # every workload of `suites` (or just `only`), warmed natively to the optimizing tier, then compiled again for
-    # `arch` from the same feedback; {workload -> the optimizations its compile used}
+def _compile_all(
+        arches: str | tuple[str, ...],
+        suites: tuple[str, ...],
+        only: str | None = None,
+) -> dict[str, set[str]]:
+    # every workload of `suites` (or just `only`), warmed natively to the optimizing tier, then compiled again for each
+    # of `arches` from the same feedback; {workload -> the optimizations its compiles used}
     workloads = {
         name: bench._make(src, arg)  # noqa: SLF001
         for suite in suites
@@ -38,34 +42,38 @@ def _compile_all(arch: str, suites: tuple[str, ...], only: str | None = None) ->
         if only is None or name == only
     }
     features: dict[str, set[str]] = {}
-    with jit_session(threshold=1, specialize=True):
+    # threshold 20: the workloads' own functions, called many times, compile; the one-off stdlib and harness code they
+    # touch does not - at 1 it all queued, and a whole program's compiles could still be running at shutdown on a
+    # loaded machine
+    with jit_session(threshold=20, specialize=True):
         for fn, arg in workloads.values():
             bench._wait(fn, kind='optimized', arg=arg)  # noqa: SLF001
         for name, (fn, _) in workloads.items():
             md = get_compiled_metadata(fn)
             fb = feedback_of(md)
             assert fb is not None, (name, md, get_code_state(fn), get_compile_failure(fn))
-            cg = codegen(
-                fn.__code__,
-                target=Target(arch, 'linux'),
-                registers=True,
-                specialize=fb,
-                callee_feedback=_callee_feedback,
-                resolve_code=_RUNTIME._resolve_code,  # noqa: SLF001  (function-call and nested inlines, docs/43-44)
-            )
-            assert len(cg.code) > 0, name
-            features[name] = {
-                k
-                for k, v in (
-                    ('attr_cache', cg.attr_cache),
-                    ('method_cache', cg.method_cache),
-                    ('inlined', cg.inlined),
-                    ('loop_carried', cg.loop_carried),
-                    ('global_cache', cg.global_cache),
-                    ('inline_nested', cg.inline_nested),
+            for arch in (arches,) if isinstance(arches, str) else arches:
+                cg = codegen(
+                    fn.__code__,
+                    target=Target(arch, 'linux'),
+                    registers=True,
+                    specialize=fb,
+                    callee_feedback=_callee_feedback,
+                    resolve_code=_RUNTIME._resolve_code,  # noqa: SLF001  (function-call and nested inlines, docs/43-44)
                 )
-                if v
-            }
+                assert len(cg.code) > 0, (name, arch)
+                features.setdefault(name, set()).update(
+                    k
+                    for k, v in (
+                        ('attr_cache', cg.attr_cache),
+                        ('method_cache', cg.method_cache),
+                        ('inlined', cg.inlined),
+                        ('loop_carried', cg.loop_carried),
+                        ('global_cache', cg.global_cache),
+                        ('inline_nested', cg.inline_nested),
+                    )
+                    if v
+                )
     return features
 
 
@@ -81,9 +89,9 @@ def test_optimized_tier_compiles_for_every_arch(arch: str) -> None:
 
 
 @pytest.mark.parametrize('name', sorted(bench.SUITES['game']))
-@pytest.mark.parametrize('arch', ['arm64', 'amd64'])
-def test_whole_programs_compile_for_every_arch(arch: str, name: str) -> None:
-    # the composition suite (docs/45): whole programs reach op shapes the microbenchmarks do not
+def test_whole_programs_compile_for_every_arch(name: str) -> None:
+    # the composition suite (docs/45): whole programs reach op shapes the microbenchmarks do not - each warmed once,
+    # then compiled for both arches
     if not native_backend():
         pytest.skip('no native backend for this arch (the feedback is recorded natively)')
-    assert _compile_all(arch, ('game',), only=name)
+    assert _compile_all(('arm64', 'amd64'), ('game',), only=name)

@@ -57,6 +57,16 @@ class Inst:
 
 
 @dc.dataclass(frozen=True)
+class Comment(Inst):
+    """
+    A diagnostic note, rendered ``# text`` (the comments switch, docs/47). It defines and uses nothing: every pass lets
+    it through, and pyqbe either drops it or carries it to the asm beside its block's label - the code is the same.
+    """
+
+    text: str
+
+
+@dc.dataclass(frozen=True)
 class Copy(Inst):
     dst: Temp
     ty: Ty

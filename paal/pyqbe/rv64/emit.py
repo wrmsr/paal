@@ -457,6 +457,8 @@ def rv64_emitfn(fn: Fn, f: ta.TextIO) -> None:  # noqa: C901
     while b is not None:
         if lbl or b.npred > 1:
             f.write(f'.L{_id0 + b.id}:\n')
+        for note in b.comments:
+            f.write(f'\t# {note}\n')
         for i in b.ins:
             _emitins(i.copy(), fn, f)
         lbl = True

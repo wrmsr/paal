@@ -104,6 +104,9 @@ debug: dict[str, bool] = {chr(c): False for c in range(ord('A'), ord('Z') + 1)}
 #                 allocation tie-breaks), which is why it is opt-in.
 options: dict[str, bool] = {
     'ssa_input': False,
+    # an extension for diagnostics: keep the IL's `#` comments, each on the block it appears in, and write them after
+    # that block's label in the asm. They never enter the IR - no pass sees them - so the code is the same either way.
+    'comments': False,
 }
 
 # String interning table (qbe's itbl); ids are dense indices here, opaque handles either way.

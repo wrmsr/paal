@@ -46,34 +46,51 @@ _PYASM_ARCHES = {
 _QBE_LOCK = threading.Lock()
 
 
-def qbe_to_asm(il: str, arch: str) -> str:
-    """Drive pyqbe (text in, asm text out) in-process, serialized: pyqbe's state is module-global."""
+def qbe_to_asm(il: str, arch: str, *, comments: bool = False) -> str:
+    """
+    Drive pyqbe (text in, asm text out) in-process, serialized: pyqbe's state is module-global. `comments` carries the
+    IL's comments into the asm beside their blocks' labels (pyqbe's opt-in extension; the code is unchanged).
+    """
 
     with _QBE_LOCK:
-        return _qbe_to_asm_locked(il, arch)
+        return _qbe_to_asm_locked(il, arch, comments)
 
 
-def _qbe_to_asm_locked(il: str, arch: str) -> str:
+def _qbe_to_asm_locked(il: str, arch: str, comments: bool) -> str:
     _qbe_util.set_target(_PYQBE_TARGETS[arch]())
     _qbe_emit._stash.clear()  # a compile that raised before its emitfin must not leak constants into this one
+    _qbe_parse._pending_comments.clear()
     out = io.StringIO()
     prev = _qbe_main._outf
     prev_ssa_input = _qbe_util.options['ssa_input']
+    prev_comments = _qbe_util.options['comments']
     _qbe_main._outf = out
     _qbe_main._dbg = False
     # paal's IL is SSA by construction (FunctionBuilder never reuses a temp), so let pyqbe skip phi insertion for it.
     _qbe_util.options['ssa_input'] = True
+    _qbe_util.options['comments'] = comments
     try:
         _qbe_parse.parse(io.StringIO(il), '<paal-mir>', _qbe_main._dbgfile, _qbe_main._data, _qbe_main._func)
         check.not_none(_qbe_util.T.emitfin)(out)
     finally:
         _qbe_main._outf = prev
         _qbe_util.options['ssa_input'] = prev_ssa_input
+        _qbe_util.options['comments'] = prev_comments
     return out.getvalue()
 
 
 PAAL_DUMP_IL = (1 << 0)
 PAAL_DUMP_ASM = (1 << 1)
+
+
+def comments_enabled() -> bool:
+    """
+    PAAL_COMMENTS=1: annotate the emitted IL and asm (docs/47) - a function header, each bytecode instruction's offset,
+    name and source line, the names of the addresses called. A diagnostics switch only: comments never change the code
+    (they never enter pyqbe's IR; test_comments checks the machine code is byte-identical either way).
+    """
+
+    return os.environ.get('PAAL_COMMENTS', '') not in ('', '0')
 
 
 def assemble(
@@ -94,7 +111,7 @@ def assemble(
     if dump_level & PAAL_DUMP_IL:
         print(il, file=sys.stderr)
 
-    asm = qbe_to_asm(il, arch)
+    asm = qbe_to_asm(il, arch, comments=bool(fn.meta.get('comments')))
     if dump_level & PAAL_DUMP_ASM:
         print(asm, file=sys.stderr)
 

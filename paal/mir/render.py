@@ -2,12 +2,15 @@
 Render a MIR Function to QBE IL text. This is the temporary bridge to the existing pyqbe stack (which parses text);
 per the plan it will be replaced by building pyqbe IR / pyasm directly, with no text in the middle.
 """
+import typing as ta
+
 from ..utils import check
 from .nodes import Alloc
 from .nodes import Bin
 from .nodes import Block
 from .nodes import Call
 from .nodes import Cmp
+from .nodes import Comment
 from .nodes import Const
 from .nodes import Conv
 from .nodes import Copy
@@ -38,12 +41,27 @@ def render_value(v: Value) -> str:
     raise TypeError(v)
 
 
-def render_inst(inst: Inst) -> str:
+def comment_text(text: str) -> str:
+    # one line, and nothing either text format reads as more than a comment (pyasm strips /* ... */ blocks first)
+    return ' '.join(text.replace('/*', '/ *').replace('*/', '* /').splitlines())
+
+
+def _note(line: str, value: Value, symbols: ta.Mapping[int, str] | None) -> str:
+    # a known address (a helper, a CPython function) annotated with its name when comments are on
+    if symbols and isinstance(value, Const) and (name := symbols.get(value.value)) is not None:
+        return f'{line}  # {name}'
+    return line
+
+
+def render_inst(inst: Inst, symbols: ta.Mapping[int, str] | None = None) -> str:
+    if isinstance(inst, Comment):
+        return f'# {comment_text(inst.text)}'
+
     if isinstance(inst, Macro):
         raise TypeError(f'unexpanded macro {type(inst).__name__} reached the renderer (run the expansion pass first)')
 
     if isinstance(inst, Copy):
-        return f'%{inst.dst.name} ={inst.ty.value} copy {render_value(inst.src)}'
+        return _note(f'%{inst.dst.name} ={inst.ty.value} copy {render_value(inst.src)}', inst.src, symbols)
 
     if isinstance(inst, Phi):
         args = ', '.join(f'@{lbl} {render_value(v)}' for lbl, v in inst.incoming)
@@ -69,9 +87,9 @@ def render_inst(inst: Inst) -> str:
         args = ', '.join(f'{a.ty.value} {render_value(a.val)}' for a in inst.args)
         callexpr = f'call {render_value(inst.fn)}({args})'
         if inst.dst is None:
-            return callexpr
+            return _note(callexpr, inst.fn, symbols)
         ty = check.not_none(inst.ty)
-        return f'%{inst.dst.name} ={ty.value} {callexpr}'
+        return _note(f'%{inst.dst.name} ={ty.value} {callexpr}', inst.fn, symbols)
 
     raise TypeError(inst)
 
@@ -89,19 +107,21 @@ def render_term(term: Term) -> str:
     raise TypeError(term)
 
 
-def render_block(block: Block) -> list[str]:
+def render_block(block: Block, symbols: ta.Mapping[int, str] | None = None) -> list[str]:
     term = check.not_none(block.term, lambda: f'block @{block.label} has no terminator')
     lines = [f'@{block.label}']
-    lines.extend('\t' + render_inst(i) for i in block.insts)
+    lines.extend('\t' + render_inst(i, symbols) for i in block.insts)
     lines.append('\t' + render_term(term))
     return lines
 
 
 def render_function(fn: Function) -> str:
+    # fn.meta['symbols'] ({address: name}), set when comments are on, annotates the addresses the code calls (docs/47)
+    symbols = fn.meta.get('symbols')
     params = ', '.join(f'{p.ty.value} %{p.temp.name}' for p in fn.params)
     sig = f'{fn.ret.value} ' if fn.ret is not None else ''
     lines = [f'function {sig}${fn.name}({params}) {{']
     for block in fn.blocks:
-        lines.extend(render_block(block))
+        lines.extend(render_block(block, symbols))
     lines.append('}')
     return '\n'.join(lines) + '\n'

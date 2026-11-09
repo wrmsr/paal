@@ -600,6 +600,8 @@ def amd64_sysv_emitfn(fn: Fn, f: ta.TextIO) -> None:
             if any(pb.id >= b.id for pb in b.pred):
                 f.write('.p2align 4\n')
             f.write(f'{util.T.asloc}bb{_sysv_id0 + b.id}:\n')
+        for note in b.comments:
+            f.write(f'\t# {note}\n')
         for i in b.ins:
             _emitins(i.copy(), e)
         lbl = True
@@ -701,6 +703,8 @@ def amd64_winabi_emitfn(fn: Fn, f: ta.TextIO) -> None:
     while b is not None:
         if lbl or b.npred > 1:
             f.write(f'{util.T.asloc}bb{_winabi_id0 + b.id}:\n')
+        for note in b.comments:
+            f.write(f'\t# {note}\n')
         for i in b.ins:
             _emitins(i.copy(), e)
         lbl = True

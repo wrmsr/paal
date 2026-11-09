@@ -7,6 +7,7 @@ debugger's own trace function. BaselineCompiler.compile() builds on this, adding
 import ctypes
 import dataclasses as dc
 import dis
+import os
 import types
 import typing as ta
 
@@ -20,6 +21,7 @@ from ..feedback import FeedbackBuffer
 from ..feedback import SiteSlots
 from ..mir import Function
 from ..mir.backend import assemble
+from ..mir.backend import comments_enabled
 from ..opinfo import eval_size
 from ..opinfo import slot_size_expr
 from ..symbols import SymbolTable
@@ -42,6 +44,7 @@ from .inline import inline_global_key
 from .inline import plan_is_pure
 from .loops import LoopCarryPlan
 from .loops import analyze_loop_carry
+from .lowering import bytecode_notes
 from .lowering import lower
 
 
@@ -51,8 +54,19 @@ from .lowering import lower
 SUPPORTED_ARCHES = ('arm64', 'amd64')
 
 
-def sym_name(qualname: str) -> str:
-    return 'paal_jit_' + ''.join(c if c.isalnum() else '_' for c in qualname)
+def _ident(text: str) -> str:
+    # text as an identifier fragment: alphanumerics kept, any run of anything else one underscore
+    return '_'.join(part for part in ''.join(c if c.isalnum() else ' ' for c in text).split())
+
+
+def sym_name(code: types.CodeType, tier: str) -> str:
+    """
+    The emitted function's symbol, for grepping a dump (docs/47): the tier, the qualname, the file's stem and the first
+    line - `paal_opt_Vec_scale__ray_L17`. Not unique, not parsed back; it names the asm label and nothing else.
+    """
+
+    stem = os.path.splitext(os.path.basename(code.co_filename))[0]
+    return f'paal_{tier}_{_ident(code.co_qualname) or "code"}__{_ident(stem) or "src"}_L{code.co_firstlineno}'
 
 
 @dc.dataclass(frozen=True)
@@ -778,6 +792,7 @@ def codegen(
         inline_refcounts: bool | None = None,
 ) -> Codegen:
     tgt = target if target is not None else get_native_target()
+    comments = comments_enabled()  # (diagnostics only: annotations, never different code - docs/47)
     if tgt.arch not in SUPPORTED_ARCHES:
         raise UnsupportedError('unsupported_target', f'no baseline backend for arch {tgt.arch!r}')
 
@@ -887,7 +902,10 @@ def codegen(
         decoded,
         nlocalsplus=ci.nlocalsplus,
         helpers=helpers,
-        name=sym_name(ci.qualname),
+        name=sym_name(code, 'opt' if specialize is not None else 'base'),
+        notes=bytecode_notes(code) if comments else None,
+        header=(f'paal {"opt" if specialize is not None else "base"} {code.co_qualname}  '
+                f'{code.co_filename}:{code.co_firstlineno}  ({tgt.arch})') if comments else None,
         feedback=fb,
         registers=registers,
         specialize=spec,
@@ -912,6 +930,8 @@ def codegen(
     if inline_refcounts is None:
         inline_refcounts = specialize is not None
     mir = legalize(ir, helpers, inline_refcounts=inline_refcounts)
+    if comments:
+        mir.meta['symbols'] = {addr: name for name, addr in helpers.items()}  # every address the code calls, named
 
     return Codegen(
         decoded=decoded,

@@ -11,6 +11,7 @@ from .nodes import Arg
 from .nodes import Block
 from .nodes import Call
 from .nodes import Cmp
+from .nodes import Comment
 from .nodes import Const
 from .nodes import Conv
 from .nodes import Copy
@@ -74,6 +75,12 @@ class FunctionBuilder:
         """Append an already-built instruction (e.g. a Macro) to the current block."""
 
         self._emit(inst)
+
+    def comment(self, text: str) -> None:
+        """A diagnostic note (docs/47) - only when the function was built with comments on; nothing otherwise."""
+
+        if self._fn.meta.get('comments'):
+            self._emit(Comment(text))
 
     # value-producing instructions return their result temp
 

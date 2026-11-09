@@ -414,10 +414,14 @@ def _lex() -> int:
         t = TTYP
         c = _getc()
     elif c == '#':
+        text: list[str] = []
         while True:
             c = _getc()
             if c == '\n' or c == '':
                 break
+            text.append(c)
+        if util.options['comments']:
+            _keep_comment(''.join(text).strip())
         _bump_lnum()
         return TNL
     elif c == '\n':
@@ -620,6 +624,17 @@ def _parserefl(arg: bool) -> bool:
     return vararg
 
 
+# comments read before the current function's first block (options['comments']): they go to that block
+_pending_comments: list[str] = []
+
+
+def _keep_comment(text: str) -> None:
+    if curb is not None:
+        curb.comments.append(text)
+    else:
+        _pending_comments.append(text)
+
+
 def _findblk() -> Blk:
     global _nblk
 
@@ -697,6 +712,9 @@ def _parseline(ps: int) -> int:
             err(f'multiple definitions of block @{b.name}')
         _append_blk(b)
         curb = b
+        if _pending_comments:
+            b.comments += _pending_comments
+            _pending_comments.clear()
         _plink = None
         expect(TNL)
         return PPHI

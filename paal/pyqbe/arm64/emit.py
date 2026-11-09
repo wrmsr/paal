@@ -558,6 +558,8 @@ def arm64_emitfn(fn: Fn, out: ta.TextIO) -> None:  # noqa: C901
     while b is not None:
         if lbl or b.npred > 1:
             e.f.write(f'{util.T.asloc}{_id0 + b.id}:\n')
+        for note in b.comments:
+            e.f.write(f'\t// {note}\n')
         for i in b.ins:
             _emitins(i.copy(), e)
         lbl = True

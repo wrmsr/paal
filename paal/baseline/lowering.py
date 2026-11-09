@@ -18,7 +18,9 @@ frame->stackpointer to the live operand depth, so the collector always sees exac
 the error exit we leave the inputs live (the failing call's sync set the top), so frame teardown closes them.
 """
 import dataclasses as dc
+import dis
 import itertools
+import types
 import typing as ta
 
 from .. import _rt
@@ -96,6 +98,21 @@ from .loops import LoopCarryPlan
 
 
 Env: ta.TypeAlias = dict[str, Value]
+
+
+def bytecode_notes(code: types.CodeType) -> dict[int, str]:
+    """
+    {offset -> "24 LOAD_ATTR qty  (line 17)"} for each bytecode instruction of `code`: the comment the lowering writes
+    ahead of its machine code when comments are on (docs/47).
+    """
+
+    out: dict[int, str] = {}
+    for ins in dis.get_instructions(code):
+        line = ins.positions.lineno if ins.positions is not None else None
+        arg = ins.argrepr or (str(ins.arg) if ins.arg is not None else '')
+        out[ins.offset] = f'{ins.offset} {ins.opname}' + (f' {arg}' if arg else '') + (
+            f'  (line {line})' if line is not None else '')
+    return out
 
 
 @dc.dataclass(frozen=True)
@@ -248,8 +265,16 @@ class _Lowering:
             names: tuple[str, ...] | None = None,
             store_cache: dict[int, StoreAttrEntry] | None = None,
             poly_method_cache: dict[int, tuple[MethodCacheEntry, ...]] | None = None,
+            notes: dict[int, str] | None = None,
+            header: str | None = None,
     ) -> None:
         super().__init__()
+
+        # comments (docs/47): {offset -> a bytecode instruction's note} - the code's own, swapped for a callee's while
+        # its body is spliced - and the function's header line; None when comments are off
+        self._notes = notes
+        self._note_prefix = ''
+        self._header = header
 
         self._decoded = decoded
         self._nlp = nlocalsplus
@@ -338,6 +363,8 @@ class _Lowering:
         self._vstack: list[_VEntry] = []
 
         self._b = FrameFunctionBuilder(name)
+        if notes is not None:
+            self._b.fn.meta['comments'] = True
 
         self._k = 0
 
@@ -412,6 +439,8 @@ class _Lowering:
 
     def run(self) -> Function:
         self._b.block('start')
+        if self._header is not None:
+            self._b.comment(self._header)
 
         self._lp = self._b.localsplus()
         # the frame layout, for cpy.passes.forward_frame_slots: slots >= nlocalsplus are the operand stack
@@ -485,6 +514,7 @@ class _Lowering:
                 if instr.offset in self._deopt_at:
                     # run the block's prefix in the JIT, then bail to ceval to resume from this instruction onward.
                     for prefix in block.instrs[:i]:
+                        self._note(prefix)
                         self._step(prefix)
                     if self._registers:
                         self._materialize()
@@ -494,9 +524,11 @@ class _Lowering:
         last = block.instrs[-1]
         if last.opinfo.control in ('for_iter', 'reraise', 'raise'):
             for instr in block.instrs[:-1]:
+                self._note(instr)
                 self._step(instr)
             if self._registers:
                 self._materialize()  # the bespoke tail ops read the operand stack from localsplus
+            self._note(last)
             if last.opinfo.control == 'for_iter':
                 self._lower_for_iter(last, block.successors)  # emits its own terminators
             elif last.opinfo.control == 'reraise':
@@ -507,12 +539,18 @@ class _Lowering:
 
         env: Env = {}
         for instr in block.instrs:
+            self._note(instr)
             env = self._step(instr)
         if self._registers:
             self._materialize()  # flush before the terminator: the successor block reads the stack from localsplus
         if self._loop is not None and block.label == self._loop.preheader:
             self._emit_preheader_unbox()  # unbox each carried local once, on the single edge into the loop
         self._terminate(block.instrs[-1], env, block.successors)
+
+    def _note(self, instr: DecodedInstr) -> None:
+        # a bytecode instruction's comment, when comments are on (docs/47)
+        if self._notes is not None:
+            self._b.comment(self._note_prefix + self._notes.get(instr.offset, f'{instr.offset} {instr.opinfo.name}'))
 
     def _step(self, instr: DecodedInstr) -> Env:
         # One instruction in the block. In register mode a small whitelist of simple ops is handled directly on the
@@ -2183,7 +2221,12 @@ class _Lowering:
         saved_region = self._cur_region
         self._cur_region = False  # the callee's local indices must not collide with the caller's carried set
         result: Value | _Unboxed | None = None
+        saved_notes = (self._notes, self._note_prefix)
+        if self._notes is not None:
+            self._notes = bytecode_notes(plan.callee_code)
+            self._note_prefix += f'[inline {plan.callee_code.co_qualname}] '
         for ci in plan.callee.blocks[0].instrs:
+            self._note(ci)
             if ci.opinfo.name == 'RETURN_VALUE':
                 if forward and isinstance(self._vstack[-1], _Unboxed):
                     # a nested body's raw-number result goes to the enclosing body as it is (docs/44): no box to make
@@ -2224,6 +2267,7 @@ class _Lowering:
                 self._step(ci)
         # Close the body's success block, then emit the collected deopt blocks with the CALLER's state restored
         # (_cur_region back, lp/nlp the caller's, _inline_ctx cleared - see _emit_inline_deopt for why each matters).
+        self._notes, self._note_prefix = saved_notes
         cont = self._new_cont()
         self._b.jmp(cont)  # close the body's success block before the deopt blocks
         ctx = check.not_none(self._inline_ctx)
@@ -3230,6 +3274,8 @@ def lower(
         store_cache: dict[int, StoreAttrEntry] | None = None,
         poly_method_cache: dict[int, tuple[MethodCacheEntry, ...]] | None = None,
         record_ctors: dict[int, RecordCtor] | None = None,
+        notes: dict[int, str] | None = None,
+        header: str | None = None,
 ) -> Function:
     return _Lowering(
         decoded, nlocalsplus=nlocalsplus, helpers=helpers, name=name,
@@ -3237,4 +3283,5 @@ def lower(
         method_cache=method_cache, deopt_at=deopt_at, loop_carry=loop_carry, inline_plans=inline_plans,
         attr_cache=attr_cache, consts=consts, global_cells=global_cells, direct_calls=direct_calls, names=names,
         store_cache=store_cache, poly_method_cache=poly_method_cache, record_ctors=record_ctors,
+        notes=notes, header=header,
     ).run()
