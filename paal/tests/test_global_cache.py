@@ -69,7 +69,7 @@ def _opto():  # noqa: ANN202
 
 
 def _site(cells: GlobalCacheCells, k: int = 0) -> int:
-    return sorted(cells.offsets)[k]
+    return sorted(o for o in cells.offsets if isinstance(o, int))[k]  # (the code's own sites, not inlined bodies')
 
 
 def test_module_and_builtin_forms_hit() -> None:

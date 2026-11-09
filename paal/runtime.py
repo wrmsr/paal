@@ -150,13 +150,15 @@ class JitRuntime:
 
         return not self._busy and _rt.get_compile_queue_length() == 0
 
-    def _run(self) -> None:
+    def _run(self, stop: threading.Event) -> None:
+        # `stop` is this thread's own: a later start() makes a new one, so it can never revive a thread whose shutdown
+        # timed out mid-compile - that thread still exits once the compile is done
         _rt.set_thread_disabled(True)
         try:
-            while not self._stop_event.is_set():
+            while not stop.is_set():
                 code = _rt.take_compile_request()
                 if code is None:
-                    self._stop_event.wait(0.01)
+                    stop.wait(0.01)
                     continue
 
                 self._busy = True
@@ -279,9 +281,10 @@ class JitRuntime:
             if self._thread is not None and self._thread.is_alive():
                 return
 
-            self._stop_event.clear()
+            self._stop_event = threading.Event()
             self._thread = threading.Thread(
                 target=self._run,
+                args=(self._stop_event,),
                 name='paal-jit',
                 daemon=True,
             )
@@ -295,7 +298,8 @@ class JitRuntime:
             self._stop_event.set()
 
         if thread is not None:
-            thread.join(timeout=5.0)
+            # the thread stops between compiles; one in flight can take seconds on a loaded machine
+            thread.join(timeout=30.0)
             if thread.is_alive():
                 raise RuntimeError('paal JIT thread did not stop')
 

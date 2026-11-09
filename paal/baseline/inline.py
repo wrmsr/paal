@@ -37,7 +37,8 @@ _CO_BAD_FLAGS = _CO_VARARGS | _CO_VARKEYWORDS | _CO_GENERATOR | _CO_COROUTINE | 
 
 # The only ops allowed in an inlinable body: reads + pure numeric ops + return. Every one is side-effect-free (so the
 # speculative re-run is sound) and either cannot touch the frame's code object or does so only via a baked address
-# (LOAD_ATTR's name). No STORE_* (read-only args, no attribute writes), no CALL, no jumps.
+# (LOAD_ATTR's and LOAD_GLOBAL's names). No STORE_* (read-only args, no attribute writes), no jumps. A CALL is admitted
+# only as a nested inline (docs/44): `plan_is_pure` refuses a body whose CALL has no pure plan of its own.
 _INLINE_OPS: frozenset[str] = frozenset({
     'LOAD_FAST',
     'LOAD_FAST_BORROW',
@@ -45,6 +46,8 @@ _INLINE_OPS: frozenset[str] = frozenset({
     'LOAD_FAST_BORROW_LOAD_FAST_BORROW',
     'LOAD_SMALL_INT',  # oparg is the value; LOAD_CONST is excluded (it would read the *caller's* co_consts, not ours)
     'LOAD_ATTR',
+    'LOAD_GLOBAL',
+    'CALL',
     'BINARY_OP',
     'COMPARE_OP',
     'UNARY_NEGATIVE',
@@ -115,9 +118,29 @@ class InlinePlan:
     # tried when the first plan's guard misses, before the real call
     alt: InlinePlan | None = None
 
+    # the body's own calls, each inlined in turn (docs/44): {callee CALL offset -> its function-call plan}, planned from
+    # the callee's own CALL-site feedback. A nested guard miss is the outermost call's inline deopt - the body cannot
+    # make a real call, whose effects the deopt's re-run would repeat.
+    nested: dict[int, InlinePlan] | None = None
+
     @property
     def is_function_call(self) -> bool:
         return self.code_addr != 0
+
+    @property
+    def reads_globals(self) -> bool:
+        # the body's own LOAD_GLOBALs are cached against the running frame's globals: its guard then checks that the
+        # callee's globals and builtins are the frame's (docs/44)
+        return any(i.opinfo.name == 'LOAD_GLOBAL' for i in self.callee.blocks[0].instrs)
+
+    def tree(self) -> ta.Iterator[InlinePlan]:
+        """This plan, its second arm's and every nested plan, depth first."""
+
+        yield self
+        if self.alt is not None:
+            yield from self.alt.tree()
+        for sub in (self.nested or {}).values():
+            yield from sub.tree()
 
 
 # Body ops that are mechanically pure (no ordinary Python on their hit path). LOAD_ATTR is pure only when
@@ -144,6 +167,13 @@ def plan_is_pure(plan: InlinePlan) -> bool:
         elif name in ('BINARY_OP', 'COMPARE_OP'):
             if not (plan.spec and instr.offset in plan.spec):
                 return False
+        elif name == 'CALL':
+            # only as a nested inline whose own body is pure (its guard miss is the inline deopt)
+            sub = plan.nested.get(instr.offset) if plan.nested else None
+            if sub is None or not sub.pure:
+                return False
+        elif name == 'LOAD_GLOBAL':
+            pass  # a cache-cell read; a miss refills the cell (no Python) and is the inline deopt (docs/44)
         elif name not in _PURE_OPS:
             return False
     return True
@@ -356,11 +386,7 @@ def _method_plan(
     n_in = 2 + call.oparg  # callable, self_or_null, args
 
     # the callee's attribute names, baked from ITS co_names (the running frame's co_names is the caller's).
-    name_addrs = {
-        ci.offset: id(callee_code.co_names[ci.oparg >> 1])
-        for ci in callee.blocks[0].instrs
-        if ci.opinfo.name == 'LOAD_ATTR'
-    }
+    name_addrs = _name_addrs(callee, callee_code)
 
     recv_type = (type_of_addr or {}).get(type_addr)
 
@@ -395,6 +421,41 @@ def _consuming_call(instrs: ta.Sequence[DecodedInstr], k: int) -> DecodedInstr |
     return None
 
 
+def _name_addrs(callee: DecodedCode, callee_code: types.CodeType) -> dict[int, int]:
+    # {body LOAD_ATTR / LOAD_GLOBAL offset -> its name's address}, from the CALLEE's co_names
+    return {
+        ci.offset: id(callee_code.co_names[ci.oparg >> 1])
+        for ci in callee.blocks[0].instrs
+        if ci.opinfo.name in ('LOAD_ATTR', 'LOAD_GLOBAL')
+    }
+
+
+def function_call_plan(instr: DecodedInstr, callee_code: types.CodeType) -> InlinePlan | None:
+    """
+    The plan for inlining plain function `callee_code` at CALL `instr` (docs/43), or None: called with exactly its
+    positional parameters and no receiver. Its attribute reads are planned later, from the callee's own feedback.
+    """
+
+    if callee_code.co_argcount != instr.oparg:
+        return None
+    callee = _inlinable_callee(callee_code)
+    if callee is None:
+        return None
+    n_in = 2 + instr.oparg
+    return InlinePlan(
+        func_addr=0,
+        callee=callee,
+        callee_code=callee_code,
+        base_depth=instr.stack_depth - n_in,
+        n_in=n_in,
+        argcount=callee_code.co_argcount,
+        callee_nlocalsplus=callee_code.co_nlocals,
+        callee_framesize=callee_code.co_nlocals + callee_code.co_stacksize,
+        name_addrs=_name_addrs(callee, callee_code),
+        code_addr=id(callee_code),
+    )
+
+
 def _plan_function_calls(
         decoded: DecodedCode,
         call_callees: dict[int, types.CodeType],
@@ -402,34 +463,19 @@ def _plan_function_calls(
         keepalive: list[object],
 ) -> None:
     # Function-call plans (docs/43): a CALL whose callee stayed one code object, called with exactly its positional
-    # parameters and no receiver. Its body's attribute reads have no receiver-type guard to lean on, so they keep the
-    # getattr shim (making the body impure, hence not spliced) - arithmetic-and-argument leaves are what this inlines.
+    # parameters and no receiver.
     for instr in decoded.instrs:
         if instr.opinfo.name != 'CALL' or (callee_code := call_callees.get(instr.offset)) is None:
             continue
-        if callee_code.co_argcount != instr.oparg:
-            continue
-        callee = _inlinable_callee(callee_code)
-        if callee is None:
-            continue
-        n_in = 2 + instr.oparg
-        plans[instr.offset] = InlinePlan(
-            func_addr=0,
-            callee=callee,
-            callee_code=callee_code,
-            base_depth=instr.stack_depth - n_in,
-            n_in=n_in,
-            argcount=callee_code.co_argcount,
-            callee_nlocalsplus=callee_code.co_nlocals,
-            callee_framesize=callee_code.co_nlocals + callee_code.co_stacksize,
-            name_addrs={
-                ci.offset: id(callee_code.co_names[ci.oparg >> 1])
-                for ci in callee.blocks[0].instrs
-                if ci.opinfo.name == 'LOAD_ATTR'
-            },
-            code_addr=id(callee_code),
-        )
-        keepalive.append(callee_code)
+        if (plan := function_call_plan(instr, callee_code)) is not None:
+            plans[instr.offset] = plan
+            keepalive.append(callee_code)
+
+
+def inline_global_key(plan: InlinePlan, instr: DecodedInstr) -> tuple[int, int]:
+    """The global-cache cell key for a LOAD_GLOBAL in an inlined body (docs/44): (callee code id, its offset)."""
+
+    return (id(plan.callee_code), instr.offset)
 
 
 def _instr_at(decoded: DecodedCode, offset: int) -> DecodedInstr | None:  # small helper for tests/diagnostics

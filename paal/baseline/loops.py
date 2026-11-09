@@ -11,7 +11,7 @@ guard's deopt-to-ceval, and returns None for anything else (nested loops, except
 un-whitelisted op, a store we cannot prove feeds an unboxed compact int, ...). A None plan means "carry nothing", i.e.
 the existing per-iteration behavior, unchanged.
 
-The recognized shape (a `while` loop):
+The recognized shape (a `while` loop, or a `for` loop - its header the FOR_ITER, docs/44):
 
     preheader -> header -> (exit | body) ; body -> header   (the back-edge)
 
@@ -48,6 +48,8 @@ _REGION_OPS: frozenset[str] = frozenset({
     'COMPARE_OP',
     'POP_JUMP_IF_FALSE',
     'POP_JUMP_IF_TRUE',
+    'POP_JUMP_IF_NONE',
+    'POP_JUMP_IF_NOT_NONE',
     'JUMP_BACKWARD',
     'JUMP_FORWARD',
     'NOT_TAKEN',
@@ -129,6 +131,9 @@ def analyze_loop_carry(
         arg_count: int = 0,
         method_cache: dict[int, MethodCacheEntry] | None = None,
         inline_plans: dict[int, InlinePlan] | None = None,
+        poly_method_cache: ta.Container[int] | None = None,
+        attr_cache: ta.Container[int] | None = None,
+        global_cells: ta.Container[object] | None = None,
 ) -> LoopCarryPlan | None:
     """Recognize a carried-loop nest (one or more nested `while` loops), or return None. Fail-closed throughout."""
 
@@ -150,12 +155,15 @@ def analyze_loop_carry(
     if not back_edges:
         return None
 
-    loops = []
+    # one loop per header: its natural loop is the union over all its back-edges (a `continue` is a second one, docs/44)
+    by_header: dict[str, tuple[frozenset[str], str]] = {}
     for back, head in back_edges:
         r = _natural_loop_region(decoded, head, back)
         if r is None:
             return None
-        loops.append((r, head, back))
+        known = by_header.get(head)
+        by_header[head] = (r | known[0], back) if known is not None else (r, back)
+    loops = [(r, head, back) for head, (r, back) in by_header.items()]
 
     region, header, back = max(loops, key=lambda rhb: len(rhb[0]))
     if any(not (r <= region) for r, _, _ in loops):  # every loop must nest inside the outer one
@@ -178,9 +186,31 @@ def analyze_loop_carry(
             name = instr.opinfo.name
 
             if name == 'LOAD_ATTR':
-                # only the method-cache'd method form: its miss arm becomes flush-carried + deopt-to-ceval, so no
-                # generic getattr (arbitrary Python) can run while carried state is live (docs/33).
-                if not (instr.oparg & 1) or instr.offset not in (method_cache or {}):
+                # only a cached form - a method cache (one or two classes) for the method form, the instance-attribute
+                # cache for the plain one (docs/44): each miss arm becomes flush-carried + deopt-to-ceval, so no generic
+                # getattr (arbitrary Python) can run while carried state is live (docs/33).
+                if instr.oparg & 1:
+                    if instr.offset not in (method_cache or {}) and instr.offset not in (poly_method_cache or ()):
+                        return None
+                elif instr.offset not in (attr_cache or ()):
+                    return None
+                continue
+
+            if name == 'LOAD_GLOBAL':
+                # a cached global load (docs/44): its miss refills the cell - no Python runs - then flushes and deopts
+                if instr.offset not in (global_cells or ()):
+                    return None
+                continue
+
+            if name == 'TO_BOOL':
+                # only specialized (docs/43): its miss flushes and deopts; the generic one calls __bool__ / __len__
+                if not (specialize.get(instr.offset) or '').startswith('tobool:'):
+                    return None
+                continue
+
+            if name == 'FOR_ITER':
+                # only as the header's terminator (below): its exits are the carried flush points
+                if lbl != header or instr is not by_label[lbl].instrs[-1]:
                     return None
                 continue
 
@@ -200,9 +230,9 @@ def analyze_loop_carry(
 
     header_block = by_label[header]
 
-    # the header must end in a two-way branch (POP_JUMP_IF_*): the lowering routes its loop-exit edge through a carried
-    # flush, which assumes a branch terminator with exactly one exit successor outside the region.
-    if header_block.instrs[-1].opinfo.control != 'branch':
+    # the header must end in a two-way branch (POP_JUMP_IF_*) or a FOR_ITER: the lowering routes its loop-exit edge
+    # through a carried flush, which assumes a terminator with exactly one exit successor outside the region.
+    if header_block.instrs[-1].opinfo.control not in ('branch', 'for_iter'):
         return None
 
     exits = [s for s in header_block.successors if s not in region]

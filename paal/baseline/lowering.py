@@ -88,6 +88,7 @@ from .frontend import DecodedInstr
 from .frontend import HandlerInfo
 from .frontend import UnsupportedError
 from .inline import InlinePlan
+from .inline import inline_global_key
 from .loops import LoopCarryPlan
 
 
@@ -131,6 +132,10 @@ class _InlineCtx:
     call_instr: DecodedInstr
     # the caller's nlocalsplus (for the caller-frame stackpointer)
     call_nlp: int
+    # a nested body (docs/44): `call_instr`/`call_nlp` are the OUTERMOST call's (the running frame is pinned there), and
+    # this is the CALL in the enclosing body - a deopt here releases this body's scratch, then continues as the
+    # enclosing body's deopt at that CALL (whose window is still in the enclosing scratch)
+    outer_call: DecodedInstr | None = None
 
 
 class _PadKey(ta.NamedTuple):
@@ -287,6 +292,7 @@ class _Lowering:
         # LOAD_GLOBAL's self-filling cache cells (docs/42): CPython's LOAD_GLOBAL_MODULE / _BUILTIN guards, read from a
         # per-site cell the slow path fills. None => the plain paal_load_global call (the baseline tier).
         self._global_cells = global_cells
+        self._all_global_cells = global_cells  # (inlined bodies' cells included; not swapped out while splicing)
 
         # bytecode offsets at which to bail out to the interpreter: the JIT runs the prefix, then materializes the frame
         # and hands it to ceval to resume from that offset (the fall-back-to-ceval escape hatch the optimizing tier will
@@ -317,10 +323,11 @@ class _Lowering:
         # speculative method inlining: {CALL offset -> InlinePlan}. A recognized CALL guards the callable == the cached
         # func and, on a hit, splices the callee's body into the caller (docs/29); a miss is the normal call.
         self._inline_plans = inline_plans or {}
-        self._inline_scratch: dict[int, Temp] = {}  # {CALL offset -> its callee scratch frame}, alloc'd in run()
-        self._inline_scratch_alt: dict[int, Temp] = {}  # {CALL offset -> its second arm's scratch frame} (docs/43)
+        # {id(plan) -> its callee scratch frame}, for every plan - second arms and nested plans too - alloc'd in run()
+        self._plan_scratch: dict[int, Temp] = {}
         self._inline_ctx: _InlineCtx | None = None  # set while splicing a callee body
         self._inline_deopts: list[tuple[str, int]] = []  # (label, fault_depth) deopt blocks to emit after the body
+        self._inline_forwarded: _Unboxed | None = None  # a nested call's unboxed result, for its enclosing body
 
         # per register-mode block: operand slots (boxed temp / unboxed temp / None)
         self._vstack: list[_VEntry] = []
@@ -425,13 +432,12 @@ class _Lowering:
             for local in sorted(self._loop.carried):
                 self._carried_scratch[local] = self._b.alloc8(8)
 
-        for off, plan in self._inline_plans.items():
-            # one scratch frame per inlined call (callee locals + operand stack), GC-invisible, per-invocation.
-            self._inline_scratch[off] = self._b.alloc8(plan.callee_framesize * 8)
-            self._b.fn.meta.setdefault('private_bases', []).append(self._inline_scratch[off])
-            if plan.alt is not None:
-                self._inline_scratch_alt[off] = self._b.alloc8(plan.alt.callee_framesize * 8)
-                self._b.fn.meta.setdefault('private_bases', []).append(self._inline_scratch_alt[off])
+        for plan in self._inline_plans.values():
+            # one scratch frame per inlined body (callee locals + operand stack), GC-invisible, per-invocation - each
+            # arm and each nested body its own (a nested body runs while its enclosing body's scratch is live).
+            for sub in plan.tree():
+                self._plan_scratch[id(sub)] = self._b.alloc8(sub.callee_framesize * 8)
+                self._b.fn.meta.setdefault('private_bases', []).append(self._plan_scratch[id(sub)])
 
         self._b.jmp(self._decoded.entry_label)
 
@@ -888,11 +894,26 @@ class _Lowering:
         # On the single edge into the loop, unbox each carried local from its boxed localsplus value into scratch. Guard
         # int+compact (or float); a miss deopts to ceval at the header - localsplus still holds the correct boxed frame
         # (we only read it), so ceval resumes the loop cleanly. Pure reads (borrow + type + tag/fval), no safepoint.
-        loop = check.not_none(self._loop)
         header_instr = self._header_instr()
         bail = self._new_cont()
+        self._unbox_carried(bail)
+        done = self._new_cont()
+        self._b.jmp(done)
+        self._b.block(bail)  # a guard miss: localsplus is the correct boxed frame, resume the loop in ceval
+        self._emit_deopt_to_ceval(header_instr)
+        self._b.block(done)
+
+    def _unbox_carried(self, bail: str, *, check_null: bool = False) -> None:
+        # each carried local from its boxed localsplus slot into scratch, guarded (int+compact, or float); a miss jumps
+        # to `bail`. `check_null`: after arbitrary Python ran (a spilled call, docs/44), a slot is guarded non-NULL too.
+        loop = check.not_none(self._loop)
         for local in sorted(loop.carried):
-            obj = self._borrow_obj(self._b.load(self._slot_addr(local), ty=Ty.L))
+            ref = self._b.load(self._slot_addr(local), ty=Ty.L)
+            if check_null:
+                bound = self._new_cont()
+                self._b.jnz(self._b.sr_is_null(ref), bail, bound)
+                self._b.block(bound)
+            obj = self._borrow_obj(ref)
             if self._carried_is_float(local):
                 ok = self._new_cont()
                 self._b.jnz(self._b.cmp('ceql', self._py_type(obj), _PY_FLOAT_ADDR, ty=Ty.W), ok, bail)
@@ -908,11 +929,6 @@ class _Lowering:
             self._b.jnz(self._b.cmp('cultl', tag, _LONG['both_compact_limit'], ty=Ty.W), ok2, bail)
             self._b.block(ok2)
             self._b.store(self._compact_value(obj, tag), self._carried_scratch[local], ty=Ty.L)
-        done = self._new_cont()
-        self._b.jmp(done)
-        self._b.block(bail)  # a guard miss: localsplus is the correct boxed frame, resume the loop in ceval
-        self._emit_deopt_to_ceval(header_instr)
-        self._b.block(done)
 
     def _flush_carried(self, depth: int) -> None:
         # Rebox each carried local from its raw scratch value back into its boxed localsplus slot (closing the old box),
@@ -1180,7 +1196,68 @@ class _Lowering:
         out = self._slot_addr(self._nlp + depth)
         slow = self._new_cont()
         done = self._new_cont()
+        self._global_cache_hit(cell, out, slow, done)
 
+        self._b.block(slow)
+        if self._cur_region and self._carried_scratch and self._names is not None:
+            # in a carried region the ordinary lookup must not run - it may raise, or (a key's __eq__) run Python -
+            # while carried locals are live (docs/44): refill the cell, which does neither, then flush them and resume
+            # this instruction in ceval. The next run hits the refilled cell.
+            self._sync_sp(depth)
+            self._b.call(
+                self._fnptr(self._h['paal_global_cell_refill']),
+                [(Ty.L, self._frame), (Ty.L, Const(id(self._names[instr.oparg >> 1]))), (Ty.L, Const(cell))],
+                ty=None)
+            self._flush_carried(depth)
+            self._emit_deopt_to_ceval(instr)
+            self._b.block(done)
+            if instr.oparg & 1:
+                self._b.store(self._b.sr_null(), self._slot_addr(self._nlp + depth + 1), ty=Ty.L)
+            self._sync_sp(depth + 1 + (instr.oparg & 1))
+            return {}
+        self._sync_sp(depth)
+        self._set_instr_ptr(instr)
+        res = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_load_global_cached']),
+            [(Ty.L, self._tstate), (Ty.L, self._frame), (Ty.W, Const(instr.oparg)), (Ty.L, Const(cell))],
+            ty=Ty.L))
+        loaded = self._new_cont()
+        self._b.jnz_nonnull(res, loaded, self._error_dest(instr, depth))
+        self._b.block(loaded)
+        self._b.store(res, out, ty=Ty.L)
+        self._b.jmp(done)
+
+        self._b.block(done)
+        if instr.oparg & 1:  # _PUSH_NULL_CONDITIONAL: the call form's NULL self_or_null above the value
+            self._b.store(self._b.sr_null(), self._slot_addr(self._nlp + depth + 1), ty=Ty.L)
+        self._sync_sp(depth + 1 + (instr.oparg & 1))
+        return {}
+
+    def _inline_load_global(self, instr: DecodedInstr, plan: InlinePlan) -> None:
+        # LOAD_GLOBAL inside an inlined body (docs/44): the cache cell's hit path - the guard made the callee's globals
+        # and builtins the running frame's - with the value taken strong (scratch is not a frame the GC scans). A miss
+        # refills the cell, which runs no Python, and is the inline deopt: the interpreter re-runs the outermost call.
+        cells = check.not_none(self._all_global_cells)
+        cell = cells.addr(inline_global_key(plan, instr))
+        depth = instr.stack_depth
+        out = self._slot_addr(self._nlp + depth)
+        miss = self._new_cont()
+        done = self._new_cont()
+        self._global_cache_hit(cell, out, miss, done, strong=True)
+
+        self._b.block(miss)
+        self._sync_sp(depth)  # (the refill may block on a dict's lock: the frame must be GC-consistent)
+        self._b.call(
+            self._fnptr(self._h['paal_global_cell_refill']),
+            [(Ty.L, self._frame), (Ty.L, Const(plan.name_addrs[instr.offset])), (Ty.L, Const(cell))], ty=None)
+        self._b.jmp(self._error_dest(instr, depth))
+
+        self._b.block(done)
+        if instr.oparg & 1:  # the call form's NULL self_or_null above the value
+            self._b.store(self._b.sr_null(), self._slot_addr(self._nlp + depth + 1), ty=Ty.L)
+
+    def _global_cache_hit(self, cell: int, out: Value, slow: str, done: str, *, strong: bool = False) -> None:
+        # the cache cell's hit path (see _lower_global_cache): the value to `out` and on to `done`, else to `slow`
         guard = self._b.load(Const(cell), ty=Ty.L)
         filled = self._new_cont()
         self._b.jnz(self._b.cmp('cnel', guard, 0, ty=Ty.W), filled, slow)
@@ -1201,7 +1278,7 @@ class _Lowering:
         self._b.jnz(self._b.cmp('ceql', bver, 0, ty=Ty.W), module_form, builtin_form)
 
         self._b.block(module_form)  # the name is in globals (and the version says still at that entry)
-        self._global_entry_read(gkeys, gver, entry, out, slow, done)
+        self._global_entry_read(gkeys, gver, entry, out, slow, done, strong=strong)
 
         self._b.block(builtin_form)  # absent from globals at that version; in builtins at this one
         builtins_ = self._b.load(self._b.add(self._frame, _OBJ.frame_builtins_offset), ty=Ty.L)
@@ -1212,26 +1289,7 @@ class _Lowering:
             self._b.cmp('ceql', self._b.load_u32(self._b.add(bkeys, _OBJ.dictkeys_version_offset)), bver, ty=Ty.W),
             ok_builtins, slow)
         self._b.block(ok_builtins)
-        self._global_entry_read(bkeys, bver, entry, out, slow, done)
-
-        self._b.block(slow)
-        self._sync_sp(depth)
-        self._set_instr_ptr(instr)
-        res = check.not_none(self._b.call(
-            self._fnptr(self._h['paal_load_global_cached']),
-            [(Ty.L, self._tstate), (Ty.L, self._frame), (Ty.W, Const(instr.oparg)), (Ty.L, Const(cell))],
-            ty=Ty.L))
-        loaded = self._new_cont()
-        self._b.jnz_nonnull(res, loaded, self._error_dest(instr, depth))
-        self._b.block(loaded)
-        self._b.store(res, out, ty=Ty.L)
-        self._b.jmp(done)
-
-        self._b.block(done)
-        if instr.oparg & 1:  # _PUSH_NULL_CONDITIONAL: the call form's NULL self_or_null above the value
-            self._b.store(self._b.sr_null(), self._slot_addr(self._nlp + depth + 1), ty=Ty.L)
-        self._sync_sp(depth + 1 + (instr.oparg & 1))
-        return {}
+        self._global_entry_read(bkeys, bver, entry, out, slow, done, strong=strong)
 
     def _lower_load_method(self, instr: DecodedInstr, name: str) -> Env:
         # The method form of LOAD_ATTR (owner -- attr, self_or_null) without a cache, in the optimizing tier: CPython's
@@ -1327,8 +1385,11 @@ class _Lowering:
         self._b.jnz(self._b.and_(bits, _OBJ.gc_bits_shared, ty=Ty.W), shared, miss)
         self._b.block(shared)
 
-    def _global_entry_read(self, keys: Value, version: Value, entry: Value, out: Value, miss: str, done: str) -> None:
-        # the cached entry, if taken in keys at this very version: its value, newly referenced (0 if a writer raced)
+    def _global_entry_read(
+            self, keys: Value, version: Value, entry: Value, out: Value, miss: str, done: str, *, strong: bool = False,
+    ) -> None:
+        # the cached entry, if taken in keys at this very version: its value, newly referenced (0 if a writer raced);
+        # `strong` for a value held where the GC does not look (an inlined body's scratch, docs/44)
         ok_entry = self._new_cont()
         self._b.jnz(self._b.cmp('ceql', self._b.shr(entry, 32), version, ty=Ty.W), ok_entry, miss)
         self._b.block(ok_entry)
@@ -1337,7 +1398,7 @@ class _Lowering:
         ok_set = self._new_cont()
         self._b.jnz_nonnull(val, ok_set, miss)
         self._b.block(ok_set)
-        ref = self._b.sr_try_new_compare(slot, val)
+        ref = self._b.sr_try_new_compare(slot, val, strong=strong)
         hit = self._new_cont()
         self._b.jnz_nonnull(ref, hit, miss)
         self._b.block(hit)
@@ -1709,9 +1770,9 @@ class _Lowering:
         base = self._nlp + instr.stack_depth - n_in
         callable_o = self._borrow_obj(self._b.load(self._slot_addr(base), ty=Ty.L))
         after = self._new_cont()
-        arms = [(plan, self._inline_scratch[instr.offset])]
+        arms = [(plan, self._plan_scratch[id(plan)])]
         if plan.alt is not None:
-            arms.append((plan.alt, self._inline_scratch_alt[instr.offset]))
+            arms.append((plan.alt, self._plan_scratch[id(plan.alt)]))
         hits = [self._new_cont() for _ in arms]
         miss = self._new_cont()
         for k, (arm, _) in enumerate(arms):
@@ -1721,7 +1782,11 @@ class _Lowering:
                 self._b.block(next_try)
 
         self._b.block(miss)
-        if self._cur_region:
+        if self._inline_ctx is not None:
+            # a call inside an inlined body (docs/44): it cannot make a real call - the deopt's re-run would
+            # repeat its effects - so a miss is the enclosing body's inline deopt (its window is in its scratch)
+            self._b.jmp(self._error_dest(instr, instr.stack_depth))
+        elif self._cur_region:
             # in a carried region a real call (arbitrary Python, able to observe - or via PEP-667 f_locals, mutate -
             # the frame) must not run while carried state is live: rebox the carried locals and re-run in ceval.
             self._flush_carried(instr.stack_depth)
@@ -1738,23 +1803,36 @@ class _Lowering:
                 src = self._b.load(self._slot_addr(first_arg + i), ty=Ty.L)
                 dup = self._b.sr_dup(src)
                 self._b.store(dup, self._b.add(scratch, i * 8), ty=Ty.L)
-            result = self._lower_inline_body(instr, arm, scratch)  # owned result, ownership transferred to us
+            # a nested call (one arm; its miss is a deopt) may forward a raw-number result unboxed (docs/44)
+            forward = self._inline_ctx is not None and len(arms) == 1
+            body_result = self._lower_inline_body(instr, arm, scratch, forward=forward)  # owned, transferred to us
             for i in range(arm.argcount):  # release the arg dups
                 self._b.sr_close(self._b.load(self._b.add(scratch, i * 8), ty=Ty.L))
             self._close_slot(base, 'paal_sr_close')       # DECREF_INPUTS: callable (owned func ref)
             self._close_slot(base + 1, 'paal_sr_xclose')  # self_or_null (a borrow here -> no-op)
             for k in range(instr.oparg):
                 self._close_slot(base + 2 + k, 'paal_sr_close')  # positional args (owned)
+            if isinstance(body_result, _Unboxed):
+                # the value lives on the enclosing body's vstack; its slot holds a GC-safe NULL until materialized
+                self._inline_forwarded = body_result
+                self._b.store(self._b.sr_null(), self._slot_addr(base), ty=Ty.L)
+                self._sync_sp(instr.stack_depth - n_in + 1)
+                self._b.jmp(after)
+                continue
+            result = body_result
             self._b.store(result, self._slot_addr(base), ty=Ty.L)
             self._sync_sp(instr.stack_depth - n_in + 1)
             self._b.jmp(after)
 
         self._b.block(after)
-        return {'res': check.not_none(result)} if len(arms) == 1 else {}
+        return {'res': result} if len(arms) == 1 and result is not None else {}
 
     def _emit_inline_guard(self, plan: InlinePlan, callable_o: Value, base: int, hit: str, miss: str) -> None:
         # the inlined callee's guard: the cached function itself (a method plan), or - a function-call plan (docs/43)
-        # - a plain function running the planned code, called with no receiver
+        # - a plain function running the planned code, called with no receiver. A body reading globals also needs the
+        # callee's globals and builtins to be the running frame's (docs/44): its global reads use the frame's. (Checked
+        # last: only a known function's fields are read.)
+        ok = self._new_cont() if plan.reads_globals else hit
         if plan.is_function_call:
             is_func = self._new_cont()
             same_code = self._new_cont()
@@ -1765,11 +1843,24 @@ class _Lowering:
             self._b.jnz(self._b.cmp('ceql', code, plan.code_addr, ty=Ty.W), same_code, miss)
             self._b.block(same_code)
             null_self = self._b.sr_is_null(self._b.load(self._slot_addr(base + 1), ty=Ty.L))
-            self._b.jnz(null_self, hit, miss)
+            self._b.jnz(null_self, ok, miss)
         else:
-            self._b.jnz(self._b.cmp('ceql', callable_o, plan.func_addr, ty=Ty.W), hit, miss)
+            self._b.jnz(self._b.cmp('ceql', callable_o, plan.func_addr, ty=Ty.W), ok, miss)
+        if plan.reads_globals:
+            self._b.block(ok)
+            same_globals = self._new_cont()
+            for field, frame_field, next_ in (
+                    (_OBJ.function_globals_offset, _OBJ.frame_globals_offset, same_globals),
+                    (_OBJ.function_builtins_offset, _OBJ.frame_builtins_offset, hit)):
+                mine = self._b.load(self._b.add(callable_o, field), ty=Ty.L)
+                frames = self._b.load(self._b.add(self._frame, frame_field), ty=Ty.L)
+                self._b.jnz(self._b.cmp('ceql', mine, frames, ty=Ty.W), next_, miss)
+                if next_ is not hit:
+                    self._b.block(next_)
 
-    def _lower_inline_body(self, call_instr: DecodedInstr, plan: InlinePlan, scratch: Temp) -> Value:
+    def _lower_inline_body(
+            self, call_instr: DecodedInstr, plan: InlinePlan, scratch: Temp, *, forward: bool = False,
+    ) -> Value | _Unboxed:
         # Splice the callee's single block into the scratch frame (self._lp -> scratch), in REGISTER mode with the
         # CALLEE's own specialization plan (plan.spec, keyed by its offsets, derived from its recorded feedback) - so
         # the spliced arithmetic forwards unboxed across ops (`self.x * 3 - 1` is one guard+unbox, machine ops, one
@@ -1797,20 +1888,51 @@ class _Lowering:
         self._registers = True
         self._vstack = []  # the callee's operand stack is empty at entry
         self._inline_plans = {}  # the callee's offsets are its own; a collision must not re-trigger inlining
-        self._inline_ctx = _InlineCtx(
-            scratch=scratch, callee_nlp=plan.callee_nlocalsplus, argcount=plan.argcount,
-            call_instr=call_instr, call_nlp=saved[1],  # saved[1] is the caller's nlocalsplus
-        )
+        outer_ctx = self._inline_ctx
+        outer_deopts = self._inline_deopts
+        if outer_ctx is None:
+            self._inline_ctx = _InlineCtx(
+                scratch=scratch, callee_nlp=plan.callee_nlocalsplus, argcount=plan.argcount,
+                call_instr=call_instr, call_nlp=saved[1],  # saved[1] is the caller's nlocalsplus
+            )
+        else:  # a nested body (docs/44): the frame stays pinned at the outermost call
+            self._inline_ctx = _InlineCtx(
+                scratch=scratch, callee_nlp=plan.callee_nlocalsplus, argcount=plan.argcount,
+                call_instr=outer_ctx.call_instr, call_nlp=outer_ctx.call_nlp, outer_call=call_instr,
+            )
         self._inline_deopts = []
         saved_region = self._cur_region
         self._cur_region = False  # the callee's local indices must not collide with the caller's carried set
-        result: Value | None = None
+        result: Value | _Unboxed | None = None
         for ci in plan.callee.blocks[0].instrs:
             if ci.opinfo.name == 'RETURN_VALUE':
+                if forward and isinstance(self._vstack[-1], _Unboxed):
+                    # a nested body's raw-number result goes to the enclosing body as it is (docs/44): no box to make
+                    # here and take apart there
+                    result = self._vstack[-1]
+                    break
+                boxed_fresh = isinstance(self._vstack[-1], _Unboxed)  # (a rebox is a new, untagged reference)
                 self._materialize()  # a register-resident/unboxed top -> its scratch slot (reboxed if unboxed)
-                result = self._b.load(self._slot_addr(self._nlp + ci.stack_depth - 1), ty=Ty.L)  # scratch operand top
+                top = self._slot_addr(self._nlp + ci.stack_depth - 1)  # the scratch operand top
+                if not boxed_fresh:
+                    self._own_strong(top)
+                result = self._b.load(top, ty=Ty.L)
                 break
-            if ci.opinfo.name == 'LOAD_ATTR':
+            if ci.opinfo.name == 'LOAD_GLOBAL':
+                self._materialize()  # the cached read writes its scratch slot directly
+                self._inline_load_global(ci, plan)
+                self._vstack = [None] * (ci.stack_depth + 1 + (ci.oparg & 1))
+            elif ci.opinfo.name == 'CALL':
+                # a nested inline (docs/44; purity planning admits no other CALL): its window materialized, so a deopt
+                # anywhere below releases it from this body's scratch
+                self._materialize()
+                sub = check.not_none(plan.nested)[ci.offset]
+                self._lower_inline_call(ci, sub)
+                forwarded = self._take_inline_forwarded()
+                self._vstack = [None] * (ci.stack_depth - sub.n_in + 1)
+                if forwarded is not None:  # its raw-number result, unboxed (docs/44)
+                    self._vstack[-1] = forwarded
+            elif ci.opinfo.name == 'LOAD_ATTR':
                 if plan.slot_attrs and ci.offset in plan.slot_attrs:
                     self._inline_slot_attr(ci, plan.slot_attrs[ci.offset])  # vstack-native baked-offset read
                 elif plan.value_attrs and ci.offset in plan.value_attrs:
@@ -1827,8 +1949,8 @@ class _Lowering:
         self._b.jmp(cont)  # close the body's success block before the deopt blocks
         ctx = check.not_none(self._inline_ctx)
         deopts = self._inline_deopts
-        self._inline_deopts = []
-        self._inline_ctx = None
+        self._inline_deopts = outer_deopts
+        self._inline_ctx = outer_ctx
         self._cur_region = saved_region
         (self._lp, self._nlp, self._feedback, self._specialize, self._const_rhs,
          self._method_cache, self._decoded, self._registers, self._vstack, self._inline_plans,
@@ -1837,7 +1959,29 @@ class _Lowering:
         for label, fault_depth in deopts:
             self._emit_inline_deopt(label, fault_depth, ctx)
         self._b.block(cont)  # continue on the success path
-        return check.not_none(result)
+        if result is None:  # (a body always ends in RETURN_VALUE)
+            raise UnsupportedError('inline_body', f'no RETURN_VALUE in {plan.callee_code.co_qualname}')
+        return result
+
+    def _take_inline_forwarded(self) -> _Unboxed | None:
+        fwd, self._inline_forwarded = self._inline_forwarded, None
+        return fwd
+
+    def _own_strong(self, slot: Value) -> None:
+        # The inlined body's return value (CPython's RETURN_VALUE makes it heap-safe): a tagged reference - a borrow of
+        # an argument (`return o`), a deferred object - becomes a strong one. The caller then closes the arguments and
+        # the call window, which may hold the only other references; and a nested body's result lives in scratch,
+        # which the GC does not scan (docs/44).
+        ref = self._b.load(slot, ty=Ty.L)
+        tagged = self._new_cont()
+        done = self._new_cont()
+        self._b.jnz(self._b.and_(ref, _OBJ.stackref_tag_deferred), tagged, done)
+        self._b.block(tagged)
+        obj = self._b.and_(ref, ~_OBJ.stackref_tag_deferred)  # (-2: QBE takes a signed immediate)
+        self._b.incref(obj)
+        self._b.store(obj, slot, ty=Ty.L)
+        self._b.jmp(done)
+        self._b.block(done)
 
     def _inline_slot_attr(self, instr: DecodedInstr, byte_off: int) -> None:
         # A body `self.x` where x is a plain __slots__ member on the guarded receiver type (docs/33): one load at the
@@ -2019,6 +2163,11 @@ class _Lowering:
             self._close_scratch(ctx.scratch, ctx.callee_nlp + d)  # the op's live operand-stack inputs (scratch)
         for i in range(ctx.argcount):
             self._close_scratch(ctx.scratch, i)                   # the owned arg dups (scratch locals)
+        if ctx.outer_call is not None:
+            # a nested body (docs/44): continue as the enclosing body's deopt at its CALL - emitted with the enclosing
+            # body's state restored, so this queues on its deopt list
+            self._b.jmp(self._error_dest(ctx.outer_call, ctx.outer_call.stack_depth))
+            return
         if self._cur_region:
             self._flush_carried(ctx.call_instr.stack_depth)
         self._b.set_stacktop(ctx.call_nlp + ctx.call_instr.stack_depth)
@@ -2363,6 +2512,10 @@ class _Lowering:
         exhausted_target, fallthrough = successors
         entry = instr.stack_depth
         base = self._nlp + entry - 1  # iter's operand-stack slot (inputs[0], kept)
+        # a carried loop's header (docs/44): the exhausted edge leaves the region through a carried flush; the generic
+        # path - __next__ is arbitrary Python - spills the carried locals around its call (flushed before, re-read
+        # guarded after), and its own exits, flushed already, go straight out
+        carried = self._loop is not None and self._cur_is_header and bool(self._carried_scratch)
 
         iter_ref = self._b.load(self._slot_addr(base), ty=Ty.L)
         has_next = self._new_cont()
@@ -2374,6 +2527,8 @@ class _Lowering:
             self._b.jmp(generic)
 
         self._b.block(generic)
+        if carried:
+            self._flush_carried(entry)
         self._sync_sp(entry)  # iter must stay GC-visible across the iterator's (arbitrary-Python) __next__
         self._set_instr_ptr(instr)
         next_o = check.not_none(self._b.call(
@@ -2387,18 +2542,41 @@ class _Lowering:
 
         self._b.block(got)
         self._b.store(self._b.sr_steal(next_o), self._slot_addr(base + 1), ty=Ty.L)
+        if carried:
+            # re-read the carried locals: the call may have rebound one through the frame's f_locals. A miss resumes
+            # the body's first instruction in ceval, the frame boxed and [iter, next] on its stack.
+            reloaded = self._new_cont()
+            bail = self._new_cont()
+            self._unbox_carried(bail, check_null=True)
+            self._b.jmp(reloaded)
+            self._b.block(bail)
+            self._emit_deopt_to_ceval(next(b for b in self._decoded.blocks if b.label == fallthrough).instrs[0])
+            self._b.block(reloaded)
         self._b.jmp(has_next)
 
         self._b.block(no_next)
         err = check.not_none(self._b.call(self._fnptr(self._h['paal_err_occurred']), [(Ty.L, self._tstate)], ty=Ty.L))
         # exception set -> handler/exit; else exhausted
-        self._b.jnz_nonnull(err, self._error_dest(instr, entry), exhausted)
+        if carried:
+            # (flushed already: no region pad, no second flush - which would overwrite a value the call rebound)
+            self._cur_region = False
+            error = self._error_dest(instr, entry)
+            self._cur_region = True
+            gone = self._new_cont()
+            self._b.jnz_nonnull(err, error, gone)
+            self._b.block(gone)
+            self._sync_sp(entry)
+            self._b.jmp(exhausted_target)
+        else:
+            self._b.jnz_nonnull(err, self._error_dest(instr, entry), exhausted)
 
         self._b.block(has_next)
         self._sync_sp(entry + 1)  # [iter, next]
         self._b.jmp(fallthrough)
 
         self._b.block(exhausted)
+        if carried:
+            self._flush_carried(entry)
         self._sync_sp(entry)  # [iter] stays for the loop-exit block (POP_ITER) to close
         self._b.jmp(exhausted_target)
 

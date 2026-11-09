@@ -455,9 +455,11 @@ def main(argv: ta.Sequence[str] | None = None) -> None:
 
     args = list(sys.argv[1:] if argv is None else argv)
     suite = args[0] if args else 'glue'
-    if suite not in SUITES:
-        raise SystemExit(f'usage: python -m paal.tools.bench [{"|".join(SUITES)}]')
+    if suite not in SUITES or not set(args[1:]) <= set(SUITES[suite]):
+        raise SystemExit(f'usage: python -m paal.tools.bench [{"|".join(SUITES)}] [workload ...]')
     workloads = SUITES[suite]
+    if args[1:]:  # just these workloads
+        workloads = {name: w for name, w in workloads.items() if name in args[1:]}
 
     ceval = _bench_ceval(workloads)
     baseline = _bench_jit(workloads, kind='baseline')

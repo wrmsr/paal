@@ -586,14 +586,13 @@ paal_global_cell_fill(PyDictObject *globals, PyDictObject *builtins, PyObject *n
 }
 
 
-// LOAD_GLOBAL's cache miss: (re)fill the cell - throttled with exponential backoff, so a site whose dicts keep
-// changing under it (two globals dicts alternating, a module adding names in a loop) costs at most an occasional scan -
-// then the ordinary load, exactly paal_load_global's. Returns the value's stackref bits, or 0 with NameError set.
-static uintptr_t
-paal_load_global_cached(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t oparg, PaalGlobalCell *cell)
+// (Re)fill a LOAD_GLOBAL cell for `name` in the frame's globals / builtins - throttled with exponential backoff, so a
+// site whose dicts keep changing under it (two globals dicts alternating, a module adding names in a loop) costs at
+// most an occasional scan. Runs no Python: the fill scans str-keyed tables only. It is the whole miss path of a
+// global read inside an inlined body (docs/44), which then deopts - nothing it does is observable.
+static void
+paal_global_cell_refill(_PyInterpreterFrame *frame, PyObject *name, PaalGlobalCell *cell)
 {
-    PyCodeObject *code = _PyFrame_GetCode(frame);
-    PyObject *name = PyTuple_GET_ITEM(code->co_names, oparg >> 1);
     if (PyDict_CheckExact(frame->f_globals) && PyDict_CheckExact(frame->f_builtins) && PyUnicode_CheckExact(name)) {
         uint64_t t = _Py_atomic_load_uint64_relaxed(&cell->throttle);
         if ((t >> 8) == 0) {
@@ -608,6 +607,15 @@ paal_load_global_cached(PyThreadState *tstate, _PyInterpreterFrame *frame, uint3
             _Py_atomic_store_uint64_relaxed(&cell->throttle, t - 256);
         }
     }
+}
+
+
+// LOAD_GLOBAL's cache miss: refill the cell, then the ordinary load, exactly paal_load_global's. Returns the value's
+// stackref bits, or 0 with NameError set.
+static uintptr_t
+paal_load_global_cached(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t oparg, PaalGlobalCell *cell)
+{
+    paal_global_cell_refill(frame, PyTuple_GET_ITEM(_PyFrame_GetCode(frame)->co_names, oparg >> 1), cell);
     return paal_load_global(tstate, frame, oparg);
 }
 
@@ -1892,6 +1900,8 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_store_attr_slot", reinterpret_cast<uintptr_t>(paal_store_attr_slot)) < 0 ||
         paal_rt_set_helper_addr(
             dict, "paal_load_global_cached", reinterpret_cast<uintptr_t>(paal_load_global_cached)) < 0 ||
+        paal_rt_set_helper_addr(
+            dict, "paal_global_cell_refill", reinterpret_cast<uintptr_t>(paal_global_cell_refill)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_load_name", reinterpret_cast<uintptr_t>(paal_load_name)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_store_name", reinterpret_cast<uintptr_t>(paal_store_name)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_delete_name", reinterpret_cast<uintptr_t>(paal_delete_name)) < 0 ||

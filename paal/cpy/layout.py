@@ -55,9 +55,12 @@ class ObjectLayout:
     dict_type_addr: int
     gc_bits_shared: int
 
-    # PyFunction_Type's address and PyFunctionObject.func_code (CALL-site callee feedback, the inlined-call guard)
+    # PyFunction_Type's address and PyFunctionObject.func_code (CALL-site callee feedback, the inlined-call guard), and
+    # its globals / builtins (an inlined body reading globals runs only where they are the frame's, docs/44)
     function_type_addr: int
     function_code_offset: int
+    function_globals_offset: int
+    function_builtins_offset: int
 
     # FOR_ITER over list / tuple / range iterators, inline (docs/43): the iterator types, their fields, and the
     # sequences' size and item storage

@@ -33,6 +33,8 @@ from .frontend import UnsupportedError
 from .frontend import decode
 from .inline import InlinePlan
 from .inline import analyze_inline
+from .inline import function_call_plan
+from .inline import inline_global_key
 from .inline import plan_is_pure
 from .loops import LoopCarryPlan
 from .loops import analyze_loop_carry
@@ -79,6 +81,8 @@ class Codegen:
     inline_slotted: dict[int, dict[int, int]] | None = None
     # an inline site's callee had no recorded feedback yet: a recompile could improve
     inline_pending: bool = False
+    # {CALL offset -> how many calls inside its inlined body (any depth) are inlined too} (docs/44)
+    inline_nested: dict[int, int] | None = None
 
     # localsplus indices carried unboxed across a loop back-edge (observability)
     loop_carried: tuple[int, ...] = ()
@@ -134,6 +138,9 @@ def build_compiled(code: types.CodeType, cg: Codegen, *, kind: str) -> CompiledC
     if cg.inline_slotted:
         # {CALL offset -> {callee attr offset -> baked instance byte offset}}: slot-lowered body attrs, observability
         metadata['inline_slotted'] = {off: dict(m) for off, m in cg.inline_slotted.items()}
+
+    if cg.inline_nested:
+        metadata['inline_nested'] = dict(cg.inline_nested)  # {CALL offset -> nested inlined calls}, observability
 
     if cg.inline_pending:
         # an inline site's callee had not recorded feedback yet - the runtime re-arms tier-up once so the caller can
@@ -249,19 +256,38 @@ def _plan_specialization(decoded: DecodedCode, fb: FeedbackBuffer) -> tuple[dict
 
 def _stamp_purity(plan: InlinePlan) -> InlinePlan:
     # A plan's purity; a two-way plan's second class keeps its arm only if its body is pure too (docs/43) - and a pure
-    # second arm alone cannot carry an impure first, so the first decides whether the CALL is inlined at all.
+    # second arm alone cannot carry an impure first, so the first decides whether the CALL is inlined at all. Nested
+    # plans (docs/44) are stamped first, bottom-up: a body's CALL is pure only as a pure nested plan, and a nested
+    # callee still waiting on feedback leaves the whole plan pending.
+    pending = plan.pending
+    nested = plan.nested
+    if nested:
+        stamped = {off: _stamp_purity(sub) for off, sub in nested.items()}
+        pending = pending or any(sub.pending for sub in stamped.values())
+        nested = {off: sub for off, sub in stamped.items() if sub.pure} or None
+        plan = dc.replace(plan, nested=nested)
     alt = plan.alt
     if alt is not None:
-        alt = dc.replace(alt, pure=plan_is_pure(alt))
+        alt = _stamp_purity(alt)
+        pending = pending or alt.pending
         if not alt.pure:
             alt = None
-    return dc.replace(plan, pure=plan_is_pure(plan), alt=alt, pending=plan.pending or (
-        plan.alt is not None and plan.alt.pending))
+    return dc.replace(plan, pure=plan_is_pure(plan), alt=alt, pending=pending)
+
+
+# How deep calls inside inlined bodies are themselves inlined (docs/44): `work -> top -> mid -> leaf` is three levels.
+_MAX_INLINE_DEPTH = 3
+
+# The most instructions spliced for one top-level call, nested bodies included.
+_MAX_INLINE_INSTRS = 96
 
 
 def _specialize_inline_plan(
         plan: InlinePlan,
         callee_feedback: ta.Callable[[types.CodeType], FeedbackBuffer | None],
+        resolve_code: ta.Callable[[int], types.CodeType | None] | None = None,
+        depth: int = 1,
+        budget: list[int] | None = None,
 ) -> InlinePlan:
     # Annotate an inline plan with a specialization plan for the spliced body, derived from the CALLEE's own recorded
     # feedback (the callee, called from a hot loop, is itself hot - its baseline compile recorded type feedback keyed by
@@ -282,7 +308,7 @@ def _specialize_inline_plan(
     pending = any(
         (site := readout.get(instr.offset)) is not None and any(o.state == 'unobserved' for o in site.operands)
         for instr in plan.callee.blocks[0].instrs
-        if instr.opinfo.name in ('BINARY_OP', 'COMPARE_OP')
+        if instr.opinfo.name in ('BINARY_OP', 'COMPARE_OP', 'CALL')  # (a CALL: a nested inline still to plan)
     )
 
     spec, const_rhs = _plan_specialization(plan.callee, fb)
@@ -306,8 +332,22 @@ def _specialize_inline_plan(
         elif (slot := _rt.plan_slot_attr(recv_type, name)) is not None:
             value_attrs[instr.offset] = AttrCacheEntry(slot[0], slot[1], 0)
 
-    if not spec and value_attrs == (plan.value_attrs or {}):
-        return dc.replace(plan, pending=pending) if pending else plan
+    # The body's own calls (docs/44): each CALL whose recorded callee - from the callee's own CALL-site feedback - is
+    # itself inlinable gets a nested plan, specialized the same way, down to _MAX_INLINE_DEPTH levels and within one
+    # instruction budget for the whole tree.
+    if budget is None:
+        budget = [_MAX_INLINE_INSTRS - len(plan.callee.instrs)]
+    nested: dict[int, InlinePlan] = {}
+    if depth < _MAX_INLINE_DEPTH and any(i.opinfo.name == 'CALL' for i in plan.callee.instrs):
+        callees = _plan_call_callees(fb, resolve_code)
+        for instr in plan.callee.blocks[0].instrs:
+            if instr.opinfo.name != 'CALL' or (callee_code := callees.get(instr.offset)) is None:
+                continue
+            sub = function_call_plan(instr, callee_code)
+            if sub is None or len(sub.callee.instrs) > budget[0]:
+                continue
+            budget[0] -= len(sub.callee.instrs)
+            nested[instr.offset] = _specialize_inline_plan(sub, callee_feedback, resolve_code, depth + 1, budget)
 
     return dc.replace(
         plan,
@@ -316,9 +356,10 @@ def _specialize_inline_plan(
             off: v
             for off, v in const_rhs.items()
             if off in spec
-        },
+        } or None,
         pending=pending,
         value_attrs=value_attrs or None,
+        nested=nested or None,
     )
 
 
@@ -563,11 +604,6 @@ def codegen(
     inline_pending = False
 
     if specialize is not None:
-        # every LOAD_GLOBAL gets a self-filling cache cell (docs/42): no feedback needed, the cells fill at run time
-        global_offsets = [i.offset for i in decoded.instrs if i.opinfo.name == 'LOAD_GLOBAL']
-        if global_offsets:
-            global_cells = GlobalCacheCells(global_offsets)
-
         spec, const_rhs = _plan_specialization(decoded, specialize)
         method_cache, keepalive, poly_method_cache = _plan_method_cache(decoded, specialize, code.co_names)
         attr_cache, attr_keep = _plan_attr_cache(decoded, specialize, code.co_names)
@@ -589,9 +625,9 @@ def codegen(
         # then stamp each plan's purity (no ordinary Python on the hit path - the carry-over-call condition, docs/33).
         if inline_plans and callee_feedback is not None:
             inline_plans = {
-                off: _specialize_inline_plan(p, callee_feedback) if p.alt is None else dc.replace(
-                    _specialize_inline_plan(p, callee_feedback),
-                    alt=_specialize_inline_plan(p.alt, callee_feedback),
+                off: _specialize_inline_plan(p, callee_feedback, resolve_code) if p.alt is None else dc.replace(
+                    _specialize_inline_plan(p, callee_feedback, resolve_code),
+                    alt=_specialize_inline_plan(p.alt, callee_feedback, resolve_code),
                 )
                 for off, p in inline_plans.items()
             }
@@ -605,6 +641,21 @@ def codegen(
             # still asks for the re-tier (`pending`), after which it may specialize into a pure one.
             inline_pending = any(p.pending for p in inline_plans.values())
             inline_plans = {off: p for off, p in inline_plans.items() if p.pure}
+            # nested callees' code objects are baked too (their names, the guard's code identity)
+            keepalive += [sub.callee_code for p in inline_plans.values() for sub in p.tree()]
+
+        # every LOAD_GLOBAL gets a self-filling cache cell (docs/42): no feedback needed, the cells fill at run time -
+        # the code's own, keyed by offset, and each inlined body's (docs/44), keyed by (callee code, offset)
+        global_keys: list[int | tuple[int, int]] = [i.offset for i in decoded.instrs if i.opinfo.name == 'LOAD_GLOBAL']
+        global_keys += [
+            inline_global_key(sub, i)
+            for p in (inline_plans or {}).values()
+            for sub in p.tree()
+            for i in sub.callee.instrs
+            if i.opinfo.name == 'LOAD_GLOBAL'
+        ]
+        if global_keys:
+            global_cells = GlobalCacheCells(global_keys)
 
         # register mode + a specialization plan is the opto tier: try to keep a hot loop's always-int locals unboxed
         # across the back-edge (fail-closed - None for any loop shape the analysis does not positively recognize).
@@ -616,6 +667,9 @@ def codegen(
                 arg_count=code.co_argcount,
                 method_cache=method_cache,
                 inline_plans=inline_plans,
+                poly_method_cache=poly_method_cache,
+                attr_cache=attr_cache,
+                global_cells=global_cells.offsets if global_cells is not None else None,
             )
 
     # SymbolTable resolves the _rt shims from the helper table and plain CPython exports (PyObject_Format, the
@@ -675,6 +729,13 @@ def codegen(
             } or None if inline_plans else None
         ),
         inline_pending=inline_pending,
+        inline_nested=(  # noqa
+            {
+                off: sum(1 for _ in p.tree()) - 1 - (p.alt is not None)
+                for off, p in inline_plans.items()
+                if p.nested or (p.alt is not None and p.alt.nested)
+            } or None if inline_plans else None
+        ),
         loop_carried=tuple(sorted(loop_carry.carried)) if loop_carry is not None else (),
         attr_cache=attr_cache or None,
         store_cache=store_cache or None,

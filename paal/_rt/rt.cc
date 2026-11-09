@@ -853,6 +853,8 @@ paal_rt_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     // a plain function's code (CALL-site callee feedback and the inlined-call guard, docs/43)
     PAAL_LAYOUT("function_type_addr", reinterpret_cast<uintptr_t>(&PyFunction_Type));
     PAAL_LAYOUT("function_code_offset", offsetof(PyFunctionObject, func_code));
+    PAAL_LAYOUT("function_globals_offset", offsetof(PyFunctionObject, func_globals));
+    PAAL_LAYOUT("function_builtins_offset", offsetof(PyFunctionObject, func_builtins));
     // FOR_ITER over a list, tuple or range iterator, inline (docs/43)
     PAAL_LAYOUT("listiter_type_addr", reinterpret_cast<uintptr_t>(&PyListIter_Type));
     PAAL_LAYOUT("tupleiter_type_addr", reinterpret_cast<uintptr_t>(&PyTupleIter_Type));

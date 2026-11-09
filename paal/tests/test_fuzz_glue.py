@@ -68,6 +68,30 @@ def leaf(x):
 def pair(a, b=3):
     return a - b
 
+K1 = 1
+
+def lf(x):
+    return x + K1
+
+def md(x):
+    return lf(x) * 2
+
+def tp(x):
+    # a chain inlined whole (docs/44): bodies reading globals, calls inside inlined bodies
+    return md(x) - 3
+
+def ret(o):
+    return o
+
+def wrap(o):
+    return ret(o)
+
+def attrsum(o):
+    return o.v + K1
+
+def via(o):
+    return attrsum(o) * 2
+
 def kw(a, *, scale=2):
     return a * scale
 
@@ -122,9 +146,10 @@ class Fin:
     def __repr__(self):
         return 'Fin'  # (formatted into results: no address)
     def __del__(self):
-        global G
+        global G, K1
         FIN[0] += 1
         G = G + 1
+        K1 = 1  # (a store into a global an inlined body reads)
         if FIN[0] % 5000 == 0:  # (a collection stops the world - JIT thread included: keep them rare)
             _gc.collect()
 """
@@ -177,6 +202,10 @@ _STMTS = [
     'g = gen(3)\n        acc.append(next(g))\n        acc.append(next(g, None))',
     'acc.append(fact({i} % 12))',
     'acc.append(bounce({i} % 5))',
+    'acc.append(tp({i}))',
+    'acc.append(wrap([{i}]))',
+    'acc.append(wrap({o}) is {o})',
+    'acc.append(via({o}))',
 ]
 
 
@@ -333,6 +362,7 @@ def test_glue_fuzz_under_chaos(seed: int) -> None:
         stop = threading.Event()
         unexpected: list = []
         original_get = ns['Box'].get
+        original_lf = ns['lf']
 
         def worker(k: int) -> None:
             local = random.Random(k)
@@ -361,9 +391,13 @@ def test_glue_fuzz_under_chaos(seed: int) -> None:
                         ns['Box'].get = lambda self: 'swapped'
                         time.sleep(0.002)
                         ns['Box'].get = original_get
-                    elif r < 0.85:
+                    elif r < 0.75:
                         ns[f'junk{local.randrange(50)}'] = r
                         ns.pop(f'junk{local.randrange(50)}', None)
+                    elif r < 0.85:  # a global an inlined chain calls, rebound and back
+                        ns['lf'] = lambda x: x + 1
+                        time.sleep(0.002)
+                        ns['lf'] = original_lf
                     else:
                         time.sleep(0.001)
             finally:
@@ -378,3 +412,101 @@ def test_glue_fuzz_under_chaos(seed: int) -> None:
         for t in threads:
             t.join()
     assert not unexpected, unexpected[:5]
+
+
+# Carried loops (docs/44): accumulator loops whose bodies stay within what loop carry admits - int arithmetic, compares,
+# cached global and attribute reads, inlined (nested) calls - over every kind of iterator, so the FOR_ITER header's
+# inline paths, its spilled generic path and every flush edge run; then fed what deopts them mid-loop.
+_LOOP_PRELUDE = """
+K = 3
+
+class Q:
+    def __init__(self, q):
+        self.q = q
+
+def leaf(x):
+    return x + 1
+
+def mid(x):
+    return leaf(x) * 2
+
+def gen(xs):
+    for x in xs:
+        yield x
+
+def rebind(xs):
+    # rebinds its caller's accumulator through f_locals, mid-loop and as it ends
+    for k, x in enumerate(xs):
+        if k == 3:
+            sys._getframe(1).f_locals['s'] = 100
+        yield x
+    sys._getframe(1).f_locals['t'] = -5
+"""
+
+_LOOP_ITERS = ['xs', 'tuple(xs)', 'range(len(xs))', 'gen(xs)', 'iter(xs)', 'reversed(xs)', 'rebind(xs)']
+
+_LOOP_STMTS = [
+    's += x',
+    's = s + x * K',
+    't = t - x',
+    't += K',
+    's = s * 2',
+    'if x > 5:\n            s += 1',
+    'if t < s:\n            t = t + 1\n        else:\n            t = t - 2',
+    's += leaf(x)',
+    't += mid(x)',
+    's += QS[x % 4].q',
+]
+
+
+def _loop_program(rng: random.Random, name: str) -> str:
+    lines = [f'def {name}(xs):', '    s = 0', '    t = 0', f'    for x in {rng.choice(_LOOP_ITERS)}:']
+    lines += ['        ' + stmt for stmt in rng.sample(_LOOP_STMTS, rng.randint(1, 4))]
+    lines.append('    return s, t')
+    return '\n'.join(lines) + '\n'
+
+
+@pytest.mark.parametrize('seed', range(_SEEDS))
+def test_carried_loop_fuzz_matches_the_interpreter(seed: int) -> None:
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+    import sys  # noqa: PLC0415
+
+    rng = random.Random(4400 + seed)
+    names = [f'g{k}' for k in range(6)]
+    src = _LOOP_PRELUDE + 'QS = [Q(0), Q(1), Q(2), Q(3)]\n' + ''.join(_loop_program(rng, n) for n in names)
+    typical = [rng.randrange(10) for _ in range(30)]
+    inputs: list[list] = [
+        typical,
+        [],
+        [rng.randrange(10) for _ in range(5)],
+        [*typical[:10], 2 ** 40, *typical[10:]],     # leaves the compact range mid-loop
+        [*typical[:7], 2.5, *typical[7:]],           # a float mid-loop
+        [*typical[:5], None],                        # a TypeError mid-loop
+        [True, False, *typical[:9]],                 # bools are ints, but not exact ones
+    ]
+
+    def fresh() -> dict:
+        ns: dict = {'sys': sys}
+        exec(compile(src, f'<loop-fuzz-{seed}>', 'exec'), ns)  # noqa: S102
+        return ns
+
+    ref = fresh()
+    expected = {n: [_outcome(ref[n], xs) for xs in inputs] for n in names}
+    ns = fresh()
+    with jit_session(threshold=1, specialize=True):
+        for fn in (ns['leaf'], ns['mid']):
+            for _ in range(50):
+                fn(3)
+        for n in names:
+            for _ in range(20):
+                _outcome(ns[n], typical)
+            drive_to_optimized(ns[n], typical)
+        got = {n: [_outcome(ns[n], xs) for xs in inputs] for n in names}
+        ns['K'] = ref['K'] = 7  # a global the bodies read, rebound
+        expected2 = {n: [_outcome(ref[n], xs) for xs in inputs[:3]] for n in names}
+        got2 = {n: [_outcome(ns[n], xs) for xs in inputs[:3]] for n in names}
+
+    mismatches = {n: (expected[n], got[n]) for n in names if expected[n] != got[n]}
+    mismatches |= {n + "'": (expected2[n], got2[n]) for n in names if expected2[n] != got2[n]}
+    assert not mismatches, (src, mismatches)

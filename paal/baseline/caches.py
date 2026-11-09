@@ -98,24 +98,25 @@ class GlobalCacheCells:
     _WORDS = 3
     _WORD = 8
 
-    def __init__(self, offsets: ta.Iterable[int]) -> None:
+    def __init__(self, offsets: ta.Iterable[int | tuple[int, int]]) -> None:
         super().__init__()
 
-        self._index = {off: i for i, off in enumerate(sorted(set(offsets)))}
+        # keys: the code's own LOAD_GLOBAL offsets, and (callee code id, offset) for an inlined body's (docs/44)
+        self._index = {off: i for i, off in enumerate(dict.fromkeys(offsets))}
         self._buf = bytearray(max(1, len(self._index)) * self._WORDS * self._WORD)
         self._view = (ctypes.c_char * len(self._buf)).from_buffer(self._buf)  # pins the bytearray against resize
         self._addr = ctypes.addressof(self._view)
 
     @property
-    def offsets(self) -> ta.KeysView[int]:
+    def offsets(self) -> ta.KeysView[int | tuple[int, int]]:
         return self._index.keys()
 
-    def addr(self, offset: int) -> int:
+    def addr(self, offset: int | tuple[int, int]) -> int:
         """The cell address for the LOAD_GLOBAL at this bytecode offset."""
 
         return self._addr + self._index[offset] * self._WORDS * self._WORD
 
-    def read(self, offset: int) -> GlobalCell:
+    def read(self, offset: int | tuple[int, int]) -> GlobalCell:
         base = self._index[offset] * self._WORDS * self._WORD
         words = [int.from_bytes(self._buf[base + k * self._WORD:base + (k + 1) * self._WORD], 'little')
                  for k in range(self._WORDS)]

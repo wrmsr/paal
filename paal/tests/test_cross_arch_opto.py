@@ -14,6 +14,7 @@ from .. import get_compiled_metadata
 from ..baseline.codegen import codegen
 from ..feedback import FeedbackBuffer
 from ..feedback import feedback_of
+from ..runtime import _RUNTIME
 from ..targets import Target
 from ..testing import jit_session
 from ..testing import native_backend
@@ -47,6 +48,7 @@ def test_optimized_tier_compiles_for_every_arch(arch: str) -> None:
                 registers=True,
                 specialize=fb,
                 callee_feedback=_callee_feedback,
+                resolve_code=_RUNTIME._resolve_code,  # noqa: SLF001  (function-call and nested inlines, docs/43-44)
             )
             assert len(cg.code) > 0, name
             features[name] = {
@@ -57,10 +59,11 @@ def test_optimized_tier_compiles_for_every_arch(arch: str) -> None:
                     ('inlined', cg.inlined),
                     ('loop_carried', cg.loop_carried),
                     ('global_cache', cg.global_cache),
+                    ('inline_nested', cg.inline_nested),
                 )
                 if v
             }
 
     # the corpus really exercises each optimization on this arch
     seen = set().union(*features.values())
-    assert {'attr_cache', 'method_cache', 'inlined', 'loop_carried', 'global_cache'} <= seen, features
+    assert {'attr_cache', 'method_cache', 'inlined', 'loop_carried', 'global_cache', 'inline_nested'} <= seen, features
