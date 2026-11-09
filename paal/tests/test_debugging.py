@@ -199,3 +199,50 @@ def test_monitoring_attached_from_another_thread_reaches_a_running_loop() -> Non
         assert result and result[0] > 0
     finally:
         shutdown()
+
+
+def test_a_back_edge_deopt_resumes_at_the_jumps_extended_arg() -> None:
+    # A call-free loop long enough that its JUMP_BACKWARD carries an EXTENDED_ARG prefix, deopted at the back-edge by a
+    # tool attaching from another thread (docs/43). The interpreter must resume AT THE PREFIX: resumed at the jump
+    # itself it reads only the oparg's low byte and lands mid-instruction (a crash, found by the chaos fuzz).
+    import dis  # noqa: PLC0415
+    import threading  # noqa: PLC0415
+    import time  # noqa: PLC0415
+
+    body = ''.join(f'        x{k} = i + {k}\n' for k in range(70))
+    ns: dict = {}
+    exec(  # noqa: S102
+        'def long_loop(n, flag):\n    i = 0\n    t = 0\n    while flag[0] and i < n:\n'
+        + body + '        t = t + x69\n        i = i + 1\n    return i, t\n',
+        ns,
+    )
+    long_loop = ns['long_loop']
+    ops = [ins.opname for ins in dis.get_instructions(long_loop)]
+    assert 'EXTENDED_ARG' in ops and 'JUMP_BACKWARD' in ops
+
+    mon = sys.monitoring
+    tool = 3
+    for _ in range(3):
+        install(threshold=1, specialize=True)
+        try:
+            long_loop(5, [1])
+            assert wait_compiled(long_loop) == 'READY'
+            flag = [1]
+            result: list = []
+            worker = threading.Thread(target=lambda: result.append(long_loop(10 ** 12, flag)))
+            worker.start()
+            time.sleep(0.2)  # the worker is looping in native code
+            mon.use_tool_id(tool, 'paal-test-extarg')
+            try:
+                mon.set_events(tool, mon.events.PY_START)  # every running jitted frame deopts at its next check
+                time.sleep(0.2)
+            finally:
+                flag[0] = 0
+                mon.set_events(tool, 0)
+                mon.free_tool_id(tool)
+                worker.join(30)
+            assert result, 'the worker died'
+            i, t = result[0]
+            assert t == sum(k + 69 for k in range(i))
+        finally:
+            shutdown()

@@ -58,6 +58,17 @@ class AttrCacheEntry(ta.NamedTuple):
         return self.valid_offset == 0
 
 
+class StoreAttrEntry(ta.NamedTuple):
+    """
+    A STORE_ATTR planned as CPython's STORE_ATTR_INSTANCE_VALUE (`values`) or STORE_ATTR_SLOT (`slot`) (docs/43). The
+    guards and the locked store are a C helper's (paal_store_attr_values / _slot); a miss is the generic setattr.
+    """
+
+    kind: str      # 'values' | 'slot'
+    version: int   # the owner type's tp_version_tag
+    offset: int    # byte offset of the value's storage in an instance
+
+
 class GlobalCell(ta.NamedTuple):
     """A readout of one LOAD_GLOBAL site's cell (docs/42); see PaalGlobalCell in _rt/helpers.cc for the encoding."""
 

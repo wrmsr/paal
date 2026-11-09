@@ -13,6 +13,7 @@ attribute LOAD_ATTR) and pure arithmetic, ending in RETURN_VALUE. No stores, sub
 """
 import dataclasses as dc
 import types
+import typing as ta
 
 from .. import _rt
 from .caches import AttrCacheEntry
@@ -59,7 +60,8 @@ _INLINE_OPS: frozenset[str] = frozenset({
 
 @dc.dataclass(frozen=True)
 class InlinePlan:
-    # guard: the callable at the CALL must be exactly this function object
+    # guard: the callable at the CALL must be exactly this function object (a method-cache plan; 0 for a function-call
+    # plan, which guards `code_addr` instead)
     func_addr: int
 
     # the callee's decoded (single) block
@@ -103,6 +105,19 @@ class InlinePlan:
     # True when the callee had no recorded feedback at compile time - the body could specialize (and the plan turn pure)
     # on a later recompile once the callee has run hot. Drives the runtime's bounded re-tier (docs/33).
     pending: bool = False
+
+    # a function-call plan (docs/43): `f(x)` with f a global, or a module attribute - no receiver. Guarded by the
+    # callable being a plain function whose __code__ is this code object, with a NULL self_or_null; the arguments
+    # start after it. A pure body reads only its arguments, so which function object carries the code is immaterial.
+    code_addr: int = 0
+
+    # a two-way method cache's second class (docs/43): its own plan for the same CALL, guarded by its own callable;
+    # tried when the first plan's guard misses, before the real call
+    alt: InlinePlan | None = None
+
+    @property
+    def is_function_call(self) -> bool:
+        return self.code_addr != 0
 
 
 # Body ops that are mechanically pure (no ordinary Python on their hit path). LOAD_ATTR is pure only when
@@ -272,75 +287,149 @@ def analyze_inline(
         method_cache: dict[int, MethodCacheEntry] | None,
         func_of_addr: dict[int, types.CodeType],
         type_of_addr: dict[int, type] | None = None,
+        call_callees: dict[int, types.CodeType] | None = None,
+        poly_method_cache: dict[int, tuple[MethodCacheEntry, ...]] | None = None,
 ) -> tuple[dict[int, InlinePlan], list[object]]:
     """
-    {CALL offset -> InlinePlan} for each method-cache'd LOAD_ATTR directly followed by an inlinable CALL, plus the
-    objects to keep alive (the callee code objects, whose names/consts get baked). Fail-closed throughout.
+    {CALL offset -> InlinePlan} for each method-cache'd LOAD_ATTR feeding an inlinable CALL, each CALL whose recorded
+    callee (`call_callees`, from CALL-site feedback) is an inlinable plain function called without a receiver, and each
+    two-way method cache's CALL (a plan for the first class, `alt` for the second; docs/43); plus the objects to keep
+    alive (the callee code objects, whose names/consts get baked). Fail-closed.
     """
-
-    if not method_cache:
-        return {}, []
 
     plans: dict[int, InlinePlan] = {}
     keepalive: list[object] = []
+
+    _plan_function_calls(decoded, call_callees or {}, plans, keepalive)
 
     for block in decoded.blocks:
         instrs = block.instrs
 
         for k, la in enumerate(instrs):
-            if la.opinfo.name != 'LOAD_ATTR' or la.offset not in method_cache:
+            if la.opinfo.name != 'LOAD_ATTR':
+                continue
+            entries: tuple[MethodCacheEntry, ...]
+            if method_cache and la.offset in method_cache:
+                entries = (method_cache[la.offset],)
+            elif poly_method_cache and la.offset in poly_method_cache:
+                entries = poly_method_cache[la.offset]
+            else:
                 continue
 
-            if k + 1 >= len(instrs) or instrs[k + 1].opinfo.name != 'CALL':
-                continue  # the cache only helps an inline when the method load directly feeds a CALL
+            call = _consuming_call(instrs, k)
+            if call is None:
+                continue  # the cache only helps an inline when the method load feeds a CALL in the same block
 
-            call = instrs[k + 1]
-            entry = method_cache[la.offset]
-            type_addr, func_addr = entry.type_addr, entry.func_addr
-
-            callee_code = func_of_addr.get(func_addr)
-            if callee_code is None:
+            built = [_method_plan(call, e, func_of_addr, type_of_addr) for e in entries]
+            if built[0] is None:
                 continue
+            plan = built[0]
+            if len(built) > 1 and built[1] is not None:
+                plan = dc.replace(plan, alt=built[1])
+            plans[call.offset] = plan
+            keepalive += [p.callee_code for p in built if p is not None]
 
-            # the call must pass exactly the callee's positional args: self + CALL oparg == co_argcount, no kwnames.
-            if callee_code.co_argcount != 1 + call.oparg:
-                continue
+    return plans, keepalive
 
-            callee = _inlinable_callee(callee_code)
-            if callee is None:
-                continue
 
-            n_in = 2 + call.oparg  # callable, self_or_null, args
+def _method_plan(
+        call: DecodedInstr,
+        entry: MethodCacheEntry,
+        func_of_addr: dict[int, types.CodeType],
+        type_of_addr: dict[int, type] | None,
+) -> InlinePlan | None:
+    # The inline plan for one method-cache entry's function at its CALL, or None when it is not inlinable.
+    type_addr, func_addr = entry.type_addr, entry.func_addr
 
-            # the callee's attribute names, baked from ITS co_names (the running frame's co_names is the caller's).
-            name_addrs = {
+    callee_code = func_of_addr.get(func_addr)
+    if callee_code is None:
+        return None
+
+    # the call must pass exactly the callee's positional args: self + CALL oparg == co_argcount, no kwnames.
+    if callee_code.co_argcount != 1 + call.oparg:
+        return None
+
+    callee = _inlinable_callee(callee_code)
+    if callee is None:
+        return None
+
+    n_in = 2 + call.oparg  # callable, self_or_null, args
+
+    # the callee's attribute names, baked from ITS co_names (the running frame's co_names is the caller's).
+    name_addrs = {
+        ci.offset: id(callee_code.co_names[ci.oparg >> 1])
+        for ci in callee.blocks[0].instrs
+        if ci.opinfo.name == 'LOAD_ATTR'
+    }
+
+    recv_type = (type_of_addr or {}).get(type_addr)
+
+    slot_attrs = _resolve_slot_attrs(callee, callee_code, recv_type) if recv_type is not None else {}
+    value_attrs = _resolve_value_attrs(callee, callee_code, recv_type) if recv_type is not None else {}
+
+    return InlinePlan(
+        func_addr=func_addr,
+        callee=callee,
+        callee_code=callee_code,
+        base_depth=call.stack_depth - n_in,
+        n_in=n_in,
+        argcount=callee_code.co_argcount,
+        callee_nlocalsplus=callee_code.co_nlocals,  # no cells/frees (checked), so nlocalsplus == nlocals
+        callee_framesize=callee_code.co_nlocals + callee_code.co_stacksize,
+        name_addrs=name_addrs,
+        slot_attrs=slot_attrs or None,
+        value_attrs=value_attrs or None,
+    )
+
+
+def _consuming_call(instrs: ta.Sequence[DecodedInstr], k: int) -> DecodedInstr | None:
+    # The CALL in this block whose window starts at the (func, self) pair the method-form LOAD_ATTR at instrs[k]
+    # pushes - the method's call, after its arguments are computed (docs/43). None if anything in between reaches down
+    # into the pair (it is not then a plain argument computation) or no such CALL follows.
+    base = instrs[k].stack_depth - 1  # the owner's depth: func lands there, self above it
+    for instr in instrs[k + 1:]:
+        if instr.opinfo.name == 'CALL' and instr.stack_depth - 2 - instr.oparg == base:
+            return instr
+        if instr.stack_depth - instr.opinfo.pops(instr.oparg) < base + 2:
+            return None
+    return None
+
+
+def _plan_function_calls(
+        decoded: DecodedCode,
+        call_callees: dict[int, types.CodeType],
+        plans: dict[int, InlinePlan],
+        keepalive: list[object],
+) -> None:
+    # Function-call plans (docs/43): a CALL whose callee stayed one code object, called with exactly its positional
+    # parameters and no receiver. Its body's attribute reads have no receiver-type guard to lean on, so they keep the
+    # getattr shim (making the body impure, hence not spliced) - arithmetic-and-argument leaves are what this inlines.
+    for instr in decoded.instrs:
+        if instr.opinfo.name != 'CALL' or (callee_code := call_callees.get(instr.offset)) is None:
+            continue
+        if callee_code.co_argcount != instr.oparg:
+            continue
+        callee = _inlinable_callee(callee_code)
+        if callee is None:
+            continue
+        n_in = 2 + instr.oparg
+        plans[instr.offset] = InlinePlan(
+            func_addr=0,
+            callee=callee,
+            callee_code=callee_code,
+            base_depth=instr.stack_depth - n_in,
+            n_in=n_in,
+            argcount=callee_code.co_argcount,
+            callee_nlocalsplus=callee_code.co_nlocals,
+            callee_framesize=callee_code.co_nlocals + callee_code.co_stacksize,
+            name_addrs={
                 ci.offset: id(callee_code.co_names[ci.oparg >> 1])
                 for ci in callee.blocks[0].instrs
                 if ci.opinfo.name == 'LOAD_ATTR'
-            }
-
-            recv_type = (type_of_addr or {}).get(type_addr)
-
-            slot_attrs = _resolve_slot_attrs(callee, callee_code, recv_type) if recv_type is not None else {}
-            value_attrs = _resolve_value_attrs(callee, callee_code, recv_type) if recv_type is not None else {}
-
-            plans[call.offset] = InlinePlan(
-                func_addr=func_addr,
-                callee=callee,
-                callee_code=callee_code,
-                base_depth=call.stack_depth - n_in,
-                n_in=n_in,
-                argcount=callee_code.co_argcount,
-                callee_nlocalsplus=callee_code.co_nlocals,  # no cells/frees (checked), so nlocalsplus == nlocals
-                callee_framesize=callee_code.co_nlocals + callee_code.co_stacksize,
-                name_addrs=name_addrs,
-                slot_attrs=slot_attrs or None,
-                value_attrs=value_attrs or None,
-            )
-
-            keepalive.append(callee_code)
-
-    return plans, keepalive
+            },
+            code_addr=id(callee_code),
+        )
+        keepalive.append(callee_code)
 
 
 def _instr_at(decoded: DecodedCode, offset: int) -> DecodedInstr | None:  # small helper for tests/diagnostics

@@ -55,9 +55,42 @@ class ObjectLayout:
     dict_type_addr: int
     gc_bits_shared: int
 
+    # PyFunction_Type's address and PyFunctionObject.func_code (CALL-site callee feedback, the inlined-call guard)
+    function_type_addr: int
+    function_code_offset: int
+
+    # FOR_ITER over list / tuple / range iterators, inline (docs/43): the iterator types, their fields, and the
+    # sequences' size and item storage
+    listiter_type_addr: int
+    tupleiter_type_addr: int
+    rangeiter_type_addr: int
+    seqiter_index_offset: int
+    seqiter_seq_offset: int
+    tupleiter_index_offset: int
+    tupleiter_seq_offset: int
+    rangeiter_start_offset: int
+    rangeiter_step_offset: int
+    rangeiter_len_offset: int
+    var_size_offset: int
+    list_items_offset: int
+    tuple_items_offset: int
+    tuple_type_addr: int
+
+    # TO_BOOL's specializations (docs/43): the types, a str's length, an int's sign bits
+    bool_type_addr: int
+    none_type_addr: int
+    unicode_type_addr: int
+    list_type_addr: int
+    unicode_length_offset: int
+    long_sign_mask: int
+    long_sign_zero: int
+
     # the statically allocated small ints (LOAD_SMALL_INT): address of 0, and the per-int stride
     small_int_zero_addr: int
     small_int_stride: int
+    # the cached range: -small_int_neg_count .. small_int_pos_count - 1
+    small_int_neg_count: int
+    small_int_pos_count: int
 
     def tag_int(self, i: int) -> int:
         """PyStackRef_TagInt(i)'s bits."""

@@ -240,3 +240,70 @@ def test_builtin_method_descriptors_are_cached() -> None:
         assert out == [('sub', 1), ('sub', 2)]
     finally:
         shutdown()
+
+
+def test_two_receiver_classes_get_a_two_way_cache() -> None:
+    # docs/43: a method-call site seeing two classes records both (two-type feedback) and gets a two-way cache, each
+    # entry with its own guards; anything else - a third class, a reassigned method, a shadowing instance attribute, a
+    # subclass - takes the generic path with the interpreter's answer.
+    if not _native():
+        pytest.skip('no native backend for this arch')
+    from ..testing import drive_to_optimized  # noqa: PLC0415
+    from ..testing import jit_session  # noqa: PLC0415
+
+    class Sq:
+        def __init__(self, s):  # noqa: ANN001
+            self.s = s
+
+        def area(self):  # noqa: ANN202
+            return self.s * self.s
+
+    class Rect:
+        __slots__ = ('h', 'w')
+
+        def __init__(self, w, h):  # noqa: ANN001
+            self.w, self.h = w, h
+
+        def area(self):  # noqa: ANN202
+            return self.w * self.h
+
+    class Tri:
+        def area(self):  # noqa: ANN202
+            return 'tri'
+
+    def total(shapes):  # noqa: ANN001, ANN202
+        out = []
+        for sh in shapes:
+            out.append(sh.area())
+        return out
+
+    shapes = [Sq(2), Rect(2, 3)] * 5
+    with jit_session(threshold=1, specialize=True):
+        for _ in range(60):  # both callees hot first: their feedback specializes both inlined arms
+            Sq(2).area()
+            Rect(2, 3).area()
+        md = drive_to_optimized(total, shapes)
+        deadline = time.monotonic() + 60
+        while (md.get('inline_pending') or not md.get('inlined')) and time.monotonic() < deadline:
+            for _ in range(50):
+                total(shapes)
+            md = get_compiled_metadata(total) or {}
+        assert md.get('poly_method_cache'), {k: md.get(k) for k in ('method_cache', 'poly_method_cache')}
+        assert md.get('inlined'), md  # both arms spliced (docs/43)
+        assert total(shapes) == [4, 6] * 5
+        big = 10 ** 30
+        assert total([Sq(big), Rect(big, 2), Sq(3)]) == [big * big, big * 2, 9]  # each arm's body deopts
+        assert total([Tri(), Sq(3)]) == ['tri', 9]
+
+        class SubSq(Sq):
+            def area(self):  # noqa: ANN202
+                return 'sub'
+
+        assert total([SubSq(1), Rect(1, 1)]) == ['sub', 1]
+
+        shadowed = Sq(5)
+        shadowed.area = lambda: 'instance'  # type: ignore[method-assign]
+        assert total([shadowed, Sq(5)]) == ['instance', 25]
+
+        Rect.area = lambda self: 'reassigned'  # type: ignore[method-assign]
+        assert total([Rect(1, 2), Sq(1)]) == ['reassigned', 1]

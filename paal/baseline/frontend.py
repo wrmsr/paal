@@ -63,6 +63,15 @@ class DecodedInstr:
     target: int | None  # jump/branch target offset (absolute), else None
     handler: HandlerInfo | None = None  # the exception handler protecting this instruction, if any
 
+    # where the interpreter must resume to execute this instruction (docs/43): the first EXTENDED_ARG of its prefix,
+    # if it has one (-1: none, resume at `offset`). The decoder folds the prefix into `oparg`; ceval resuming at the
+    # instruction itself would read only the low byte of its oparg - a JUMP_BACKWARD then lands mid-instruction.
+    prefix_offset: int = -1
+
+    @property
+    def resume_offset(self) -> int:
+        return self.prefix_offset if self.prefix_offset >= 0 else self.offset
+
 
 @dc.dataclass(frozen=True)
 class Block:
@@ -108,15 +117,22 @@ class _Raw:
     opinfo: OpInfo
     oparg: int
     target: int | None
+    prefix_offset: int = -1  # the instruction's first EXTENDED_ARG, if any
 
 
 def _decode_raw(code: types.CodeType) -> list[_Raw]:
     """Decode to a flat list of supported real instructions (skips markers), resolving jump/branch targets."""
 
     raw: list[_Raw] = []
+    prefix = -1  # the offset of a pending EXTENDED_ARG run's first instruction
     for ins in dis.get_instructions(code):
         op = ins.opname
-        if op == 'EXTENDED_ARG' or op in _SKIP:
+        if op == 'EXTENDED_ARG':
+            if prefix < 0:
+                prefix = ins.offset
+            continue
+        if op in _SKIP:
+            prefix = -1
             continue
 
         opinfo = OP_INFO_BY_NAME.get(op)
@@ -133,7 +149,8 @@ def _decode_raw(code: types.CodeType) -> list[_Raw]:
         # For jump/branch ops dis resolves the absolute target offset into argval; the raw oparg (ins.arg) is the
         # encoded delta, which the (empty/flag-only) recipes never read.
         target = ins.argval if opinfo.control in ('jump', 'branch', 'for_iter') else None
-        raw.append(_Raw(ins.offset, opinfo, oparg, target))
+        raw.append(_Raw(ins.offset, opinfo, oparg, target, prefix))
+        prefix = -1
 
     # A jump/branch may target a skipped op (a NOP is a valid landing pad; control flows through it), so its offset is
     # not among the decoded ones. Re-point such targets to the next real instruction (which is where NOP would flow).
@@ -282,6 +299,7 @@ def decode(code: types.CodeType, *, refuse_instrumented: bool = True) -> Decoded
                 depth,
                 r.target,
                 handler_of(r.offset),
+                r.prefix_offset,
             ))
 
             depth = depth - n_in + r.opinfo.pushes(r.oparg)

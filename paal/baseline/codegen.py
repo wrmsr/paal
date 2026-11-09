@@ -13,6 +13,7 @@ from .. import _rt
 from ..codeinfo import CodeInfo
 from ..compiler import CompiledCode
 from ..cpy.pipeline import legalize
+from ..feedback import CALLEE_OPS
 from ..feedback import INSTRUMENTED_OPS
 from ..feedback import FeedbackBuffer
 from ..feedback import SiteSlots
@@ -26,6 +27,7 @@ from ..targets import get_native_target
 from .caches import AttrCacheEntry
 from .caches import GlobalCacheCells
 from .caches import MethodCacheEntry
+from .caches import StoreAttrEntry
 from .frontend import DecodedCode
 from .frontend import UnsupportedError
 from .frontend import decode
@@ -64,6 +66,8 @@ class Codegen:
 
     # {LOAD_ATTR offset -> MethodCacheEntry}
     method_cache: dict[int, MethodCacheEntry] | None = None
+    # {LOAD_ATTR offset -> its two-way cache's entries} (docs/43)
+    poly_method_cache: dict[int, tuple[MethodCacheEntry, ...]] | None = None
     # types/funcs whose baked addresses must stay valid (pin via metadata)
     method_keepalive: list[object] | None = None
 
@@ -81,6 +85,9 @@ class Codegen:
 
     # {LOAD_ATTR offset -> its instance-value attribute cache}
     attr_cache: dict[int, AttrCacheEntry] | None = None
+
+    # {STORE_ATTR offset -> its planned store}
+    store_cache: dict[int, StoreAttrEntry] | None = None
 
     # the LOAD_GLOBAL sites' self-filling cache cells (the generated code reads and refills them: pinned by metadata)
     global_cache: GlobalCacheCells | None = None
@@ -108,6 +115,9 @@ def build_compiled(code: types.CodeType, cg: Codegen, *, kind: str) -> CompiledC
     if cg.specialized:
         metadata['specialized'] = dict(cg.specialized)  # {offset -> fast-path descriptor}, for observability/tests
 
+    if cg.poly_method_cache:
+        metadata['poly_method_cache'] = dict(cg.poly_method_cache)  # {offset -> entries}, for observability/tests
+
     if cg.method_cache:
         metadata['method_cache'] = dict(cg.method_cache)  # {offset -> MethodCacheEntry}, for observability/tests
         # the cache bakes the type/func addresses into the code; pin those objects for the code's lifetime (co_extra
@@ -132,6 +142,9 @@ def build_compiled(code: types.CodeType, cg: Codegen, *, kind: str) -> CompiledC
 
     if cg.loop_carried:
         metadata['loop_carried'] = cg.loop_carried  # carried localsplus indices, for observability/tests
+
+    if cg.store_cache:
+        metadata['store_cache'] = dict(cg.store_cache)  # {STORE_ATTR offset -> StoreAttrEntry}, for observability/tests
 
     if cg.global_cache is not None:
         # the native code reads and refills these cells by address: they live and die with it (docs/42)
@@ -165,6 +178,15 @@ _FLOAT_BINOP_OPS: dict[int, str] = dict(_INT_BINOP_OPS)
 # COMPARE_OP's rich-compare code (oparg >> 5) -> the signed 64-bit machine-compare mnemonic on the unboxed values.
 # Py_LT=0, Py_LE=1, Py_EQ=2, Py_NE=3, Py_GT=4, Py_GE=5.
 _INT_CMP_OPS: dict[int, str] = {0: 'csltl', 1: 'cslel', 2: 'ceql', 3: 'cnel', 4: 'csgtl', 5: 'csgel'}
+
+
+_TO_BOOL_KINDS: dict[type, str] = {
+    bool: 'tobool:bool',
+    int: 'tobool:int',
+    type(None): 'tobool:none',
+    str: 'tobool:str',
+    list: 'tobool:list',
+}
 
 
 def _plan_specialization(decoded: DecodedCode, fb: FeedbackBuffer) -> tuple[dict[int, str], dict[int, int]]:
@@ -207,6 +229,10 @@ def _plan_specialization(decoded: DecodedCode, fb: FeedbackBuffer) -> tuple[dict
                 mnem = _INT_CMP_OPS.get(instr.oparg >> 5)
                 entry = f'cmp:{mnem}' if mnem else None
 
+            elif name == 'TO_BOOL' and len(types_) == 1:
+                # CPython's TO_BOOL_BOOL / _INT / _NONE / _STR / _LIST (docs/43)
+                entry = _TO_BOOL_KINDS.get(next(iter(types_)))  # type: ignore[arg-type]
+
             else:
                 entry = None
 
@@ -219,6 +245,18 @@ def _plan_specialization(decoded: DecodedCode, fb: FeedbackBuffer) -> tuple[dict
                 const_rhs[instr.offset] = block.instrs[k - 1].oparg
 
     return out, const_rhs
+
+
+def _stamp_purity(plan: InlinePlan) -> InlinePlan:
+    # A plan's purity; a two-way plan's second class keeps its arm only if its body is pure too (docs/43) - and a pure
+    # second arm alone cannot carry an impure first, so the first decides whether the CALL is inlined at all.
+    alt = plan.alt
+    if alt is not None:
+        alt = dc.replace(alt, pure=plan_is_pure(alt))
+        if not alt.pure:
+            alt = None
+    return dc.replace(plan, pure=plan_is_pure(plan), alt=alt, pending=plan.pending or (
+        plan.alt is not None and plan.alt.pending))
 
 
 def _specialize_inline_plan(
@@ -248,18 +286,39 @@ def _specialize_inline_plan(
     )
 
     spec, const_rhs = _plan_specialization(plan.callee, fb)
-    if not spec:
+
+    # The body's attribute reads not already planned off the method cache's guarded receiver - an argument's, or any
+    # owner in a function-call plan - from the callee's own receiver-type feedback (docs/43): CPython's
+    # LOAD_ATTR_INSTANCE_VALUE or LOAD_ATTR_SLOT, each read carrying its own type-version guard (a miss is the inline
+    # deopt), which makes such a body pure.
+    value_attrs = dict(plan.value_attrs or {})
+    planned = set(plan.slot_attrs or {}) | set(value_attrs)
+    for instr in plan.callee.blocks[0].instrs:
+        if instr.opinfo.name != 'LOAD_ATTR' or (instr.oparg & 1) or instr.offset in planned:
+            continue
+        site = readout.get(instr.offset)
+        if site is None or not site.is_monomorphic or site.operands[0].type is None:
+            continue
+        recv_type = site.operands[0].type
+        name = plan.callee_code.co_names[instr.oparg >> 1]
+        if (entry := _rt.plan_instance_attr(recv_type, name)) is not None:
+            value_attrs[instr.offset] = AttrCacheEntry(*entry)
+        elif (slot := _rt.plan_slot_attr(recv_type, name)) is not None:
+            value_attrs[instr.offset] = AttrCacheEntry(slot[0], slot[1], 0)
+
+    if not spec and value_attrs == (plan.value_attrs or {}):
         return dc.replace(plan, pending=pending) if pending else plan
 
     return dc.replace(
         plan,
-        spec=spec,
+        spec=spec or None,
         const_rhs={
             off: v
             for off, v in const_rhs.items()
             if off in spec
         },
         pending=pending,
+        value_attrs=value_attrs or None,
     )
 
 
@@ -297,7 +356,7 @@ def _plan_method_cache(
         decoded: DecodedCode,
         fb: FeedbackBuffer,
         co_names: tuple[str, ...],
-) -> tuple[dict[int, MethodCacheEntry], list[object]]:
+) -> tuple[dict[int, MethodCacheEntry], list[object], dict[int, tuple[MethodCacheEntry, ...]]]:
     # From recorded feedback, build the method inline cache: {LOAD_ATTR (method form) offset -> MethodCacheEntry} for
     # monomorphic-receiver sites: dict-less types per _resolve_method, ordinary classes per _rt.plan_instance_method.
     # Also returns the type/func objects to keep alive (their addresses are baked into the code), pinned by the
@@ -305,18 +364,10 @@ def _plan_method_cache(
     layout = _rt.get_type_layout()
     readout = fb.readout()
     cache: dict[int, MethodCacheEntry] = {}
+    poly: dict[int, tuple[MethodCacheEntry, ...]] = {}
     keepalive: list[object] = []
 
-    for instr in decoded.instrs:
-        if instr.opinfo.name != 'LOAD_ATTR' or not (instr.oparg & 1):  # method-load form only (oparg & 1)
-            continue
-
-        site = readout.get(instr.offset)
-        if site is None or not site.is_monomorphic or site.operands[0].type is None:
-            continue
-
-        recv_type = site.operands[0].type
-        name = co_names[instr.oparg >> 1]
+    def plan_one(recv_type: type, name: str) -> tuple[MethodCacheEntry, object] | None:
         resolved = _resolve_method(
             recv_type,
             name,
@@ -325,17 +376,36 @@ def _plan_method_cache(
         )
         if resolved is not None:
             func, version = resolved
-            cache[instr.offset] = MethodCacheEntry(id(recv_type), version, id(func))
-            keepalive += [recv_type, func]
-            continue
-
+            return MethodCacheEntry(id(recv_type), version, id(func)), func
         planned = _rt.plan_instance_method(recv_type, name)
         if planned is not None:
             func, version, keys_version, valid_off = planned
-            cache[instr.offset] = MethodCacheEntry(id(recv_type), version, id(func), keys_version, valid_off)
-            keepalive += [recv_type, func]
+            return MethodCacheEntry(id(recv_type), version, id(func), keys_version, valid_off), func
+        return None
 
-    return cache, keepalive
+    for instr in decoded.instrs:
+        if instr.opinfo.name != 'LOAD_ATTR' or not (instr.oparg & 1):  # method-load form only (oparg & 1)
+            continue
+
+        site = readout.get(instr.offset)
+        if site is None:
+            continue
+        operand = site.operands[0]
+        name = co_names[instr.oparg >> 1]
+
+        if operand.is_monomorphic and operand.type is not None:
+            if (one := plan_one(operand.type, name)) is not None:
+                cache[instr.offset] = one[0]
+                keepalive += [operand.type, one[1]]
+
+        elif operand.state == 'bimorphic' and operand.type is not None and operand.type2 is not None:
+            # two receiver classes (docs/43): a two-way cache, each entry with its own guards
+            first, second = plan_one(operand.type, name), plan_one(operand.type2, name)
+            if first is not None and second is not None:
+                poly[instr.offset] = (first[0], second[0])
+                keepalive += [operand.type, first[1], operand.type2, second[1]]
+
+    return cache, keepalive, poly
 
 
 def _plan_attr_cache(
@@ -374,6 +444,47 @@ def _plan_attr_cache(
     return cache, keepalive
 
 
+def _plan_store_cache(
+        decoded: DecodedCode,
+        fb: FeedbackBuffer,
+        co_names: tuple[str, ...],
+) -> tuple[dict[int, StoreAttrEntry], list[object]]:
+    # STORE_ATTR sites whose owner (the second operand) stayed one type that _rt can plan a store for (docs/43)
+    readout = fb.readout()
+    cache: dict[int, StoreAttrEntry] = {}
+    keepalive: list[object] = []
+    for instr in decoded.instrs:
+        if instr.opinfo.name != 'STORE_ATTR':
+            continue
+        site = readout.get(instr.offset)
+        if site is None or len(site.operands) != 2 or not site.operands[1].is_monomorphic:
+            continue
+        owner_type = site.operands[1].type
+        if owner_type is None:
+            continue
+        plan = _rt.plan_store_attr(owner_type, co_names[instr.oparg])
+        if plan is None:
+            continue
+        cache[instr.offset] = StoreAttrEntry(*plan)
+        keepalive.append(owner_type)
+    return cache, keepalive
+
+
+def _plan_call_callees(
+        fb: FeedbackBuffer,
+        resolve_code: ta.Callable[[int], types.CodeType | None] | None,
+) -> dict[int, types.CodeType]:
+    # {CALL offset -> the callee's code} where the CALL-site feedback stayed one code object that the runtime can vouch
+    # is alive (docs/43)
+    if resolve_code is None:
+        return {}
+    return {
+        off: site.operands[0].code
+        for off, site in fb.readout(resolve_code=resolve_code).items()
+        if site.op in CALLEE_OPS and site.operands and site.operands[0].code is not None
+    }
+
+
 def _plan_feedback(decoded: DecodedCode) -> FeedbackBuffer | None:
     # Assign each instrumented site a contiguous run of operand words - one per size-1 input slot, in stack order (the
     # same slots the lowering's input walk loads). The site's word_base is where that run starts in the buffer.
@@ -381,6 +492,12 @@ def _plan_feedback(decoded: DecodedCode) -> FeedbackBuffer | None:
     nwords = 0
 
     for instr in decoded.instrs:
+        if instr.opinfo.name in CALLEE_OPS:
+            # one word: the callee's code object (docs/43)
+            sites[instr.offset] = SiteSlots(op=instr.opinfo.name, word_base=nwords, noperands=1)
+            nwords += 1
+            continue
+
         if instr.opinfo.name not in INSTRUMENTED_OPS:
             continue
 
@@ -392,6 +509,11 @@ def _plan_feedback(decoded: DecodedCode) -> FeedbackBuffer | None:
         if noperands == 0:
             continue
 
+        if instr.opinfo.name == 'LOAD_ATTR':
+            # the receiver's type, up to two of them (docs/43): a second word for a two-class site
+            sites[instr.offset] = SiteSlots(op='LOAD_ATTR', word_base=nwords, noperands=1, bimorphic=True)
+            nwords += 2
+            continue
         sites[instr.offset] = SiteSlots(op=instr.opinfo.name, word_base=nwords, noperands=noperands)
         nwords += noperands
 
@@ -409,6 +531,7 @@ def codegen(
         registers: bool = False,
         specialize: FeedbackBuffer | None = None,
         callee_feedback: ta.Callable[[types.CodeType], FeedbackBuffer | None] | None = None,
+        resolve_code: ta.Callable[[int], types.CodeType | None] | None = None,
         deopt_at: frozenset[int] | None = None,
         inline_refcounts: bool | None = None,
 ) -> Codegen:
@@ -430,10 +553,12 @@ def codegen(
     spec: dict[int, str] | None = None
     const_rhs: dict[int, int] | None = None
     method_cache: dict[int, MethodCacheEntry] | None = None
+    poly_method_cache: dict[int, tuple[MethodCacheEntry, ...]] | None = None
     keepalive: list[object] | None = None
     loop_carry: LoopCarryPlan | None = None
     inline_plans: dict[int, InlinePlan] | None = None
     attr_cache: dict[int, AttrCacheEntry] | None = None
+    store_cache: dict[int, StoreAttrEntry] | None = None
     global_cells: GlobalCacheCells | None = None
     inline_pending = False
 
@@ -444,24 +569,34 @@ def codegen(
             global_cells = GlobalCacheCells(global_offsets)
 
         spec, const_rhs = _plan_specialization(decoded, specialize)
-        method_cache, keepalive = _plan_method_cache(decoded, specialize, code.co_names)
+        method_cache, keepalive, poly_method_cache = _plan_method_cache(decoded, specialize, code.co_names)
         attr_cache, attr_keep = _plan_attr_cache(decoded, specialize, code.co_names)
-        keepalive = keepalive + attr_keep
+        store_cache, store_keep = _plan_store_cache(decoded, specialize, code.co_names)
+        keepalive = keepalive + attr_keep + store_keep
 
         # speculative method inlining: splice a hot inlinable leaf method's body into the caller at a method-cache'd
         # CALL. func_of_addr maps each cached callable's address to its code object (the funcs are in `keepalive`).
         func_of_addr = {id(f): f.__code__ for f in keepalive if isinstance(f, types.FunctionType)}
         type_of_addr = {id(t): t for t in keepalive if isinstance(t, type)}
 
-        inline_plans, inline_keep = analyze_inline(decoded, method_cache, func_of_addr, type_of_addr)
+        call_callees = _plan_call_callees(specialize, resolve_code)
+        inline_plans, inline_keep = analyze_inline(
+            decoded, method_cache, func_of_addr, type_of_addr, call_callees=call_callees,
+            poly_method_cache=poly_method_cache)
         keepalive = (keepalive or []) + inline_keep
 
         # specialize each spliced body from its callee's own recorded feedback (callee offset space), when available;
         # then stamp each plan's purity (no ordinary Python on the hit path - the carry-over-call condition, docs/33).
         if inline_plans and callee_feedback is not None:
-            inline_plans = {off: _specialize_inline_plan(p, callee_feedback) for off, p in inline_plans.items()}
+            inline_plans = {
+                off: _specialize_inline_plan(p, callee_feedback) if p.alt is None else dc.replace(
+                    _specialize_inline_plan(p, callee_feedback),
+                    alt=_specialize_inline_plan(p.alt, callee_feedback),
+                )
+                for off, p in inline_plans.items()
+            }
         if inline_plans:
-            inline_plans = {off: dc.replace(p, pure=plan_is_pure(p)) for off, p in inline_plans.items()}
+            inline_plans = {off: _stamp_purity(p) for off, p in inline_plans.items()}
 
             # Only a pure body is spliced (docs/40). Every deopt inside an inlined body - a guard miss, an error - hands
             # the frame to ceval to re-run the whole CALL, which is only sound if nothing the body did before the deopt
@@ -502,6 +637,8 @@ def codegen(
         attr_cache=attr_cache,
         consts=code.co_consts,
         global_cells=global_cells,
+        store_cache=store_cache,
+        poly_method_cache=poly_method_cache,
         direct_calls=specialize is not None,
         names=code.co_names,
     )
@@ -520,6 +657,7 @@ def codegen(
         feedback=fb,
         specialized=spec,
         method_cache=method_cache,
+        poly_method_cache=poly_method_cache or None,
         method_keepalive=keepalive,
         inlined=tuple(sorted(inline_plans)) if inline_plans else (),
         inline_specialized=(  # noqa
@@ -539,5 +677,6 @@ def codegen(
         inline_pending=inline_pending,
         loop_carried=tuple(sorted(loop_carry.carried)) if loop_carry is not None else (),
         attr_cache=attr_cache or None,
+        store_cache=store_cache or None,
         global_cache=global_cells,
     )

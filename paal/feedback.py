@@ -20,13 +20,18 @@ store:
     else (a type pointer) : MONOMORPHIC - every execution so far saw this one type
 
 A type pointer is never 0 or 1, so the three states never collide. Stored type pointers are *borrowed* (no refcount is
-touched on the hot path): valid while an observed object of that type is alive. Builtin types are immortal, so the
-common case (int/float/str/...) is always resolvable; a since-freed user type reads back as ``None`` rather than
-resurrecting a dangling pointer.
+touched on the hot path): valid while an observed object of that type is alive. A readout never dereferences one: it
+looks the address up among the live types (every live type is reachable through object's subclass lists), so a
+since-freed type reads back as ``None`` - and so does an address reused by an object that is not a type.
+
+CALL sites (docs/43) record the callee's *code object* the same way - the callable's ``__code__`` when it is a plain
+function, else POLYMORPHIC. Those addresses are resolved only against code objects the caller can vouch are alive (the
+runtime's compiled codes); anything else reads back as ``None``.
 """
 import builtins
 import ctypes
 import dataclasses as dc
+import types
 import typing as ta
 
 
@@ -50,6 +55,12 @@ INSTRUMENTED_OPS: frozenset[str] = frozenset({
     'IS_OP',
     'CONTAINS_OP',
     'LOAD_ATTR',   # the receiver operand - profiles receiver types for the (future) method-call inline cache
+    'STORE_ATTR',  # (value, owner) - the owner's type plans the attribute-store cache (docs/43)
+})
+
+# opcodes whose single feedback word records the callee's code object instead of an operand type (docs/43)
+CALLEE_OPS: frozenset[str] = frozenset({
+    'CALL',
 })
 
 
@@ -57,8 +68,10 @@ INSTRUMENTED_OPS: frozenset[str] = frozenset({
 class TypeFeedback:
     """A readout of one observed operand."""
 
-    state: str                         # 'unobserved' | 'monomorphic' | 'polymorphic'
+    state: str                         # 'unobserved' | 'monomorphic' | 'bimorphic' | 'polymorphic'
     type: builtins.type | None = None  # the observed type when monomorphic and still resolvable
+    type2: builtins.type | None = None  # the second type when bimorphic (a bimorphic site's `type` is the first)
+    code: types.CodeType | None = None  # a CALL site's: the callee's code, when monomorphic and resolvable
 
     @property
     def is_monomorphic(self) -> bool:
@@ -94,6 +107,10 @@ class SiteSlots:
     op: str
     word_base: int   # index of the site's first operand word
     noperands: int   # number of operand words (contiguous from word_base)
+
+    # a single-operand site that records up to TWO types (docs/43): word_base holds the first type seen, the next word
+    # the second (or POLYMORPHIC once a third appears) - LOAD_ATTR, so a two-class call site can get a two-way cache
+    bimorphic: bool = False
 
 
 class FeedbackBuffer:
@@ -131,33 +148,64 @@ class FeedbackBuffer:
         base = index * _WORD
         return int.from_bytes(self._buf[base:base + _WORD], 'little')
 
-    def readout(self) -> dict[int, SiteFeedback]:
+    def readout(
+            self,
+            resolve_code: ta.Callable[[int], types.CodeType | None] | None = None,
+    ) -> dict[int, SiteFeedback]:
+        # resolve_code: address -> a code object the caller vouches is alive (CALL sites); None resolves none
+        live = _live_types()
         out: dict[int, SiteFeedback] = {}
         for offset, slots in self._sites.items():
-            operands = tuple(
-                _read_operand(self._word(slots.word_base + k))
-                for k in range(slots.noperands)
-            )
+            words = [self._word(slots.word_base + k) for k in range(slots.noperands)]
+            if slots.op in CALLEE_OPS:
+                operands = tuple(_read_callee(w, resolve_code) for w in words)
+            elif slots.bimorphic:
+                operands = (_read_bimorphic(words[0], self._word(slots.word_base + 1), live),)
+            else:
+                operands = tuple(_read_operand(w, live) for w in words)
             out[offset] = SiteFeedback(offset, slots.op, operands)
         return out
 
 
-def _read_operand(word: int) -> TypeFeedback:
+def _read_operand(word: int, live: ta.Mapping[int, type]) -> TypeFeedback:
     if word == 0:
         return TypeFeedback('unobserved')
     if word == POLYMORPHIC:
         return TypeFeedback('polymorphic')
-    return TypeFeedback('monomorphic', _resolve_type(word))
+    return TypeFeedback('monomorphic', live.get(word))
 
 
-def _resolve_type(addr: int) -> type | None:
-    # Resolve a borrowed type pointer back to the type object. Safe for the immortal builtin types that dominate real
-    # feedback; a since-freed user type is reported as None (the readout still shows 'monomorphic' with no type).
-    try:
-        obj = ctypes.cast(addr, ctypes.py_object).value
-    except (ValueError, SystemError):
-        return None
-    return obj if isinstance(obj, type) else None
+def _read_bimorphic(first: int, second: int, live: ta.Mapping[int, type]) -> TypeFeedback:
+    if first == 0:
+        return TypeFeedback('unobserved')
+    if second == 0:
+        return TypeFeedback('monomorphic', live.get(first))
+    if second == POLYMORPHIC or first == POLYMORPHIC:
+        return TypeFeedback('polymorphic')
+    return TypeFeedback('bimorphic', live.get(first), type2=live.get(second))
+
+
+def _read_callee(word: int, resolve_code: ta.Callable[[int], types.CodeType | None] | None) -> TypeFeedback:
+    if word == 0:
+        return TypeFeedback('unobserved')
+    if word == POLYMORPHIC:
+        return TypeFeedback('polymorphic')
+    return TypeFeedback('monomorphic', code=resolve_code(word) if resolve_code is not None else None)
+
+
+def _live_types() -> dict[int, type]:
+    # {address -> type} for every live type, without dereferencing any recorded address: a borrowed type pointer in a
+    # feedback word may outlive its type, and its memory may since hold anything. Every live type is reachable through
+    # object's subclass lists (a few thousand types: ~1 ms, once per readout).
+    seen: dict[int, type] = {}
+    stack: list[type] = [object]
+    while stack:
+        t = stack.pop()
+        if id(t) in seen:
+            continue
+        seen[id(t)] = t
+        stack.extend(type.__subclasses__(t))
+    return seen
 
 
 def feedback_of(metadata: ta.Mapping[str, ta.Any] | None) -> FeedbackBuffer | None:

@@ -140,3 +140,139 @@ def test_optimized_code_keeps_refcounts_balanced() -> None:
     # leaked temporaries (the big-int products, the result lists) are not in `tracked`: 2000 rounds of ~200 fresh
     # objects each would leave hundreds of thousands of blocks behind. Allow a little allocator noise.
     assert blocks_after - blocks_before < 2000, (blocks_before, blocks_after)
+
+
+_SRC2 = """
+class Pt:
+    def __init__(self, a, b):
+        self.a = a
+        self.b = b
+        self.note = None
+
+class V:
+    __slots__ = ('a', 'b')
+    def __init__(self, a, b):
+        self.a = a
+        self.b = b
+
+class Sq:
+    def __init__(self, s):
+        self.s = s
+    def area(self):
+        return self.s
+
+class Rect:
+    def __init__(self, w):
+        self.w = w
+    def area(self):
+        return self.w
+
+def leaf(x):
+    return x + 1
+
+def wrap(x):
+    return [x]
+
+def build(xs):
+    out = []
+    for x in xs:
+        out.append(Pt(x, BIG))
+    return len(out)
+
+def inlined_and_deopting(xs):
+    t = 0
+    for x in xs:
+        t = t + leaf(x)          # inlined, specialized for small ints: a big int takes the body's deopt
+    return t
+
+def direct_calls(xs):
+    n = 0
+    for x in xs:
+        n += len(wrap(x))        # a direct (non-inlined) call and a C call on its result
+    return n
+
+def stores(pts, vs, labels):
+    i = 0
+    for p in pts:
+        p.note = labels[i % 4]   # STORE_ATTR_INSTANCE_VALUE: old values released
+        i += 1
+    for v in vs:
+        v.b = labels[i % 4]      # STORE_ATTR_SLOT
+        i += 1
+    return i
+
+def c_calls(labels):
+    n = 0
+    for s in labels:
+        if isinstance(s, str) and s.upper() != s:
+            n += len(s)
+    return n
+
+def poly_methods(shapes):
+    t = 0
+    for sh in shapes:
+        t = t + sh.area()        # two receiver classes: the uncached method load, then the direct call
+    return t
+
+def iterate(tup, n):
+    t = 0
+    for x in tup:
+        t = t + x
+    for i in range(n):
+        t = t + i
+    return t
+"""
+
+
+def test_todays_paths_keep_refcounts_balanced() -> None:
+    # docs/42-43: cached globals, direct and inlined calls (with deopts), class instantiation, C-function calls,
+    # attribute stores, uncached method loads, inline iteration - the objects each touches must not drift
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+    from ...testing import drive_to_optimized  # noqa: PLC0415
+    from ...testing import jit_session  # noqa: PLC0415
+
+    ns: dict = {}
+    exec(_SRC2, ns)  # noqa: S102
+    big = 10 ** 30
+    ns['BIG'] = big
+    xs = [1, 2, big, 3, big + 1]
+    labels = [f'label-{i}' for i in range(4)]
+    pts = [ns['Pt'](i, big) for i in range(8)]
+    vs = [ns['V'](i, big) for i in range(8)]
+    shapes = [ns['Sq'](big + i) if i % 2 else ns['Rect'](big - i) for i in range(10)]
+    tup = (big, 1, big + 2)
+    calls = [
+        (ns['build'], (xs,)),
+        (ns['inlined_and_deopting'], (xs,)),
+        (ns['direct_calls'], (labels,)),
+        (ns['stores'], (pts, vs, labels)),
+        (ns['c_calls'], (labels,)),
+        (ns['poly_methods'], (shapes,)),
+        (ns['iterate'], (tup, 300)),
+    ]
+    expected = [fn(*args) for fn, args in calls]
+
+    with jit_session(threshold=1, specialize=True):
+        for _ in range(60):
+            ns['leaf'](1)
+            ns['wrap'](1)
+        for fn, args in calls:
+            drive_to_optimized(fn, *args)
+        tracked: list[object] = [
+            big, *xs, *labels, *pts, *vs, *shapes, tup, *tup, ns['Pt'], ns['V'], ns['Sq'], ns['Rect'], ns['leaf'],
+            ns['wrap'], ns['Sq'].area, ns['Rect'].area,
+        ]
+        results = [fn(*args) for fn, args in calls]
+        _quiesce()
+        before = [sys.getrefcount(o) for o in tracked]
+        blocks_before = sys.getallocatedblocks()
+        for _ in range(1000):
+            results = [fn(*args) for fn, args in calls]
+        blocks_after = sys.getallocatedblocks()
+        after = [sys.getrefcount(o) for o in tracked]
+        assert results == expected
+
+    drift = [(repr(o)[:40], b, a) for o, b, a in zip(tracked, before, after) if a != b]
+    assert not drift, drift
+    assert blocks_after - blocks_before < 2000, (blocks_before, blocks_after)

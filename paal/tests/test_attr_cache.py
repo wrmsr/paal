@@ -297,3 +297,107 @@ def test_slot_values_replaced_by_other_threads() -> None:
         for t in threads:
             t.join()
         assert not errors, errors[:3]
+
+
+def test_store_attr_instance_values_and_every_miss() -> None:
+    # CPython's STORE_ATTR_INSTANCE_VALUE (docs/43): planned from the owner's recorded type; each guard miss is the
+    # generic setattr, and the result - values and their insertion order - must be the interpreter's.
+    with _jit():
+        point, _ = _make()
+
+        def bump(p, v):  # noqa: ANN001, ANN202
+            p.x = v
+            p.y = v + 1
+            return p
+
+        md = _tier_up(bump, point(0, 0), 1)
+        assert len(md.get('store_cache') or {}) == 2, md.get('store_cache')
+        assert all(e.kind == 'values' for e in md['store_cache'].values())
+        p = bump(point(0, 0), 5)
+        assert (p.x, p.y) == (5, 6)
+
+        q = point(1, 2)
+        del q.x                       # the slot becomes NULL: a store re-adds it at the END of the insertion order
+        bump(q, 7)
+        assert list(vars(q)) == ['y', 'x'] and (q.x, q.y) == (7, 8)
+
+        r = point(1, 2)
+        _ = r.__dict__                # a materialized dict: the guard misses, the generic path writes the dict
+        bump(r, 9)
+        assert vars(r) == {'x': 9, 'y': 10}
+
+        s = point(1, 2)
+        s.__dict__ = {'z': 0}         # a replaced dict
+        bump(s, 3)
+        assert vars(s) == {'z': 0, 'x': 3, 'y': 4}
+
+        sub = type('Sub', (point,), {})
+        assert vars(bump(sub(0, 0), 2)) == {'x': 2, 'y': 3}
+
+        seen: list = []
+        point.y = property(lambda self: 'p', lambda self, v: seen.append(v))  # a data descriptor: the version moves
+        t = bump(point.__new__(point), 4)
+        assert seen == [5] and t.x == 4
+
+
+def test_store_attr_slots() -> None:
+    with _jit():
+        vec, _ = _make_slotted()
+
+        def setx(v, x):  # noqa: ANN001, ANN202
+            v.x = x
+            return v
+
+        md = _tier_up(setx, vec(0, 0), 1)
+        assert [e.kind for e in (md.get('store_cache') or {}).values()] == ['slot']
+        big = 10 ** 30
+        for i in range(20):
+            assert setx(vec(0, 0), big + i).x == big + i
+        unset = vec.__new__(vec)
+        assert setx(unset, 3).x == 3      # storing into an unset slot
+        sub = type('Sub', (vec,), {'__slots__': ()})
+        assert setx(sub(1, 2), 5).x == 5
+
+
+def test_store_attr_concurrent_writers() -> None:
+    # several threads storing through the cache into shared instances while others read: every read sees a whole value
+    # some writer stored, and nothing leaks or double-frees (the old values are released after unlocking)
+    with _jit():
+        point, read = _make()
+
+        def store(p, v):  # noqa: ANN001, ANN202
+            p.x = v
+            p.y = (v,)
+
+        _tier_up(store, point(0, 0), [0])
+        _tier_up(read, point(0, 0))
+        shared = [point([0], (0,)) for _ in range(8)]
+        stop = threading.Event()
+        errors: list = []
+
+        def writer() -> None:
+            n = 0
+            while not stop.is_set():
+                for p in shared:
+                    n += 1
+                    store(p, [n])
+
+        def reader() -> None:
+            try:
+                while not stop.is_set():
+                    for p in shared:
+                        x, y = read(p)
+                        if not (isinstance(x, list) and isinstance(y, tuple)):
+                            errors.append((x, y))
+            except Exception as e:  # noqa: BLE001
+                errors.append(e)
+
+        threads = [threading.Thread(target=writer) for _ in range(3)]
+        threads += [threading.Thread(target=reader) for _ in range(2)]
+        for t in threads:
+            t.start()
+        time.sleep(1.0)
+        stop.set()
+        for t in threads:
+            t.join()
+        assert not errors, errors[:3]

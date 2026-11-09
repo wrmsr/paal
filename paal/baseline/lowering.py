@@ -81,6 +81,7 @@ from ..utils import check
 from .caches import AttrCacheEntry
 from .caches import GlobalCacheCells
 from .caches import MethodCacheEntry
+from .caches import StoreAttrEntry
 from .frontend import Block
 from .frontend import DecodedCode
 from .frontend import DecodedInstr
@@ -236,6 +237,8 @@ class _Lowering:
             global_cells: GlobalCacheCells | None = None,
             direct_calls: bool = False,
             names: tuple[str, ...] | None = None,
+            store_cache: dict[int, StoreAttrEntry] | None = None,
+            poly_method_cache: dict[int, tuple[MethodCacheEntry, ...]] | None = None,
     ) -> None:
         super().__init__()
 
@@ -275,6 +278,12 @@ class _Lowering:
         # the code object's co_names, when known (pinned by the code object, so their addresses can be baked)
         self._names = names
 
+        # {STORE_ATTR offset -> StoreAttrEntry}: CPython's STORE_ATTR_INSTANCE_VALUE / _SLOT (docs/43)
+        self._store_cache = store_cache or {}
+
+        # {LOAD_ATTR offset -> two-way method cache entries} (docs/43)
+        self._poly_method_cache = poly_method_cache or {}
+
         # LOAD_GLOBAL's self-filling cache cells (docs/42): CPython's LOAD_GLOBAL_MODULE / _BUILTIN guards, read from a
         # per-site cell the slow path fills. None => the plain paal_load_global call (the baseline tier).
         self._global_cells = global_cells
@@ -286,7 +295,7 @@ class _Lowering:
 
         # each instruction's successor in bytecode order (where a post-call deopt resumes)
         by_offset = sorted(decoded.instrs, key=lambda i: i.offset)
-        self._next_offset = {a.offset: b.offset for a, b in itertools.pairwise(by_offset)}
+        self._next_offset = {a.offset: b.resume_offset for a, b in itertools.pairwise(by_offset)}
 
         # optional register-decoupling mode (a first step toward CFG virtualization): when on, a straight-line run of
         # simple ops keeps operand-stack values in MIR temps instead of round-tripping localsplus, materializing to
@@ -309,6 +318,7 @@ class _Lowering:
         # func and, on a hit, splices the callee's body into the caller (docs/29); a miss is the normal call.
         self._inline_plans = inline_plans or {}
         self._inline_scratch: dict[int, Temp] = {}  # {CALL offset -> its callee scratch frame}, alloc'd in run()
+        self._inline_scratch_alt: dict[int, Temp] = {}  # {CALL offset -> its second arm's scratch frame} (docs/43)
         self._inline_ctx: _InlineCtx | None = None  # set while splicing a callee body
         self._inline_deopts: list[tuple[str, int]] = []  # (label, fault_depth) deopt blocks to emit after the body
 
@@ -419,6 +429,9 @@ class _Lowering:
             # one scratch frame per inlined call (callee locals + operand stack), GC-invisible, per-invocation.
             self._inline_scratch[off] = self._b.alloc8(plan.callee_framesize * 8)
             self._b.fn.meta.setdefault('private_bases', []).append(self._inline_scratch[off])
+            if plan.alt is not None:
+                self._inline_scratch_alt[off] = self._b.alloc8(plan.alt.callee_framesize * 8)
+                self._b.fn.meta.setdefault('private_bases', []).append(self._inline_scratch_alt[off])
 
         self._b.jmp(self._decoded.entry_label)
 
@@ -927,11 +940,18 @@ class _Lowering:
     def _instr(self, instr: DecodedInstr) -> Env:
         oi = instr.opinfo
         if instr.offset in self._method_cache:
-            return self._lower_method_cache(instr, self._method_cache[instr.offset])
+            return self._lower_method_cache(instr, (self._method_cache[instr.offset],))
+        if instr.offset in self._poly_method_cache and oi.name == 'LOAD_ATTR' and (instr.oparg & 1) and \
+                self._inline_ctx is None:
+            return self._lower_method_cache(instr, self._poly_method_cache[instr.offset])
         if instr.offset in self._attr_cache and oi.name == 'LOAD_ATTR':
             return self._lower_attr_cache(instr, self._attr_cache[instr.offset])
         if oi.name == 'LOAD_GLOBAL' and self._global_cells is not None and instr.offset in self._global_cells.offsets:
             return self._lower_global_cache(instr, self._global_cells.addr(instr.offset))
+        if oi.name == 'FORMAT_SIMPLE' and self._direct_calls:
+            return self._lower_format_simple(instr)
+        if oi.name == 'STORE_ATTR' and instr.offset in self._store_cache:
+            return self._lower_store_cache(instr, self._store_cache[instr.offset])
         if oi.name == 'LOAD_ATTR' and (instr.oparg & 1) and self._direct_calls and self._names is not None:
             return self._lower_load_method(instr, self._names[instr.oparg >> 1])
         if oi.name == 'LOAD_CONST' and self._consts is not None:
@@ -973,12 +993,62 @@ class _Lowering:
         return self._lower_generic(instr)
 
     def _lower_specialized(self, instr: DecodedInstr, spec: str) -> Env:
-        # Dispatch a specialized site on its fast-path family: 'cmp:*' -> int comparison, else -> numeric BINARY_OP.
+        # Dispatch a specialized site on its fast-path family: 'cmp:*' -> int comparison, 'tobool:*' -> TO_BOOL, else
+        # -> numeric BINARY_OP.
         if spec.startswith('cmp:'):
             return self._lower_specialized_compare(instr, spec.split(':', 1)[1])
+        if spec.startswith('tobool:'):
+            return self._lower_specialized_to_bool(instr, spec.split(':', 1)[1])
         return self._lower_specialized_binop(instr, spec)
 
-    def _lower_method_cache(self, instr: DecodedInstr, entry: MethodCacheEntry) -> Env:
+    def _lower_specialized_to_bool(self, instr: DecodedInstr, kind: str) -> Env:
+        # TO_BOOL (value -- res) as CPython's TO_BOOL_BOOL / _INT / _NONE / _STR / _LIST (docs/43): guard the exact type
+        # and compute the truth inline - a bool is its own result; None is False; an int is false iff zero (its sign
+        # bits); a str or list iff empty. The slot takes the immortal True/False before the input is closed (the close
+        # discipline); only a list's close can run Python (its items' finalizers), and the frame is synced for it. A
+        # type miss is the generic TO_BOOL.
+        depth = instr.stack_depth
+        slot = self._slot_addr(self._nlp + depth - 1)
+        value = self._b.load(slot, ty=Ty.L)
+        value_o = self._borrow_obj(value)
+        generic = self._new_cont()
+        after = self._new_cont()
+        type_addr = {
+            'bool': _OBJ.bool_type_addr, 'none': _OBJ.none_type_addr, 'int': _PY_INT_ADDR,
+            'str': _OBJ.unicode_type_addr, 'list': _OBJ.list_type_addr,
+        }[kind]
+        self._guard_type(value_o, type_addr, generic)
+        if kind != 'bool':
+            if kind == 'none':
+                flag: Value = Const(0)
+            elif kind == 'int':
+                sign = self._b.and_(
+                    self._b.load(self._b.add(value_o, _LONG['tag_offset']), ty=Ty.L), _OBJ.long_sign_mask)
+                flag = self._b.cmp('cnel', sign, _OBJ.long_sign_zero, ty=Ty.W)
+            else:
+                size_offset = _OBJ.unicode_length_offset if kind == 'str' else _OBJ.var_size_offset
+                flag = self._b.cmp('cnel', self._b.load(self._b.add(value_o, size_offset), ty=Ty.L), 0, ty=Ty.W)
+            self._b.store(self._materialize_bool(flag, invert_bit=0), slot, ty=Ty.L)
+            if kind == 'list':
+                self._sync_sp(depth)
+                self._set_instr_ptr(instr)
+            if kind != 'none':
+                self._b.sr_close(value)
+        self._b.jmp(after)
+
+        self._b.block(generic)
+        if self._cur_region:
+            self._flush_carried(depth)
+            self._emit_deopt_to_ceval(instr)
+        else:
+            self._lower_generic(instr)
+            self._b.jmp(after)
+
+        self._b.block(after)
+        self._sync_sp(depth)
+        return {}
+
+    def _lower_method_cache(self, instr: DecodedInstr, entries: tuple[MethodCacheEntry, ...]) -> Env:
         # A method inline cache for LOAD_ATTR's method form (owner -- attr, self_or_null). Guard the receiver is exactly
         # the cached type AND that type's tp_version_tag is unchanged (a reassigned method / MRO change bumps it), then
         # push the cached (func, owner-as-self) - the LOAD_METHOD shape a following CALL consumes as func(owner, ...),
@@ -989,8 +1059,8 @@ class _Lowering:
         # An ordinary (managed-dict) class adds CPython's LOAD_ATTR_METHOD_WITH_VALUES guards (keys_version != 0,
         # docs/39): the instance's inline values still valid - no separate dict an attribute could live in - and the
         # type's shared keys still at the planned version, which the planner took with the method's name absent from
-        # them. Any instance gaining that attribute adds the key, resetting the version: the guard then misses.
-        type_addr, version, func_addr = entry.type_addr, entry.version, entry.func_addr
+        # them. Any instance gaining that attribute adds the key, resetting the version: the guard then misses. A
+        # two-way cache (docs/43) chains two such entries, each with its own guards, before the generic path.
         base = self._nlp + instr.stack_depth - 1  # owner (the receiver), the single input
         owner = self._b.load(self._slot_addr(base), ty=Ty.L)
         owner_o = self._borrow_obj(owner)
@@ -998,31 +1068,36 @@ class _Lowering:
 
         generic = self._new_cont()
         after = self._new_cont()
-        vcheck = self._new_cont()
-        hit = self._new_cont()
-        self._b.jnz(self._b.cmp('ceql', tp, type_addr, ty=Ty.W), vcheck, generic)  # receiver type identity
-        self._b.block(vcheck)
-        vt = self._b.load_u32(self._b.copy(type_addr + _TYPE['version_offset']))   # the cached type's tp_version_tag
-        if entry.guards_shadowing:
-            values_ok = self._new_cont()
-            keys_ok = self._new_cont()
-            self._b.jnz(self._b.cmp('ceql', vt, version, ty=Ty.W), values_ok, generic)
-            self._b.block(values_ok)
-            valid = self._b.load(self._b.add(owner_o, entry.valid_offset), ty=Ty.W, op='loadub')
-            self._b.jnz(valid, keys_ok, generic)
-            self._b.block(keys_ok)
-            keys = self._b.load(self._b.copy(type_addr + _OBJ.heaptype_cached_keys_offset), ty=Ty.L)
-            kv = self._b.load_u32(self._b.add(keys, _OBJ.dictkeys_version_offset))
-            self._b.jnz(self._b.cmp('ceqw', kv, entry.keys_version, ty=Ty.W), hit, generic)
-        else:
-            self._b.jnz(self._b.cmp('ceql', vt, version, ty=Ty.W), hit, generic)
+        for k, entry in enumerate(entries):
+            type_addr, version, func_addr = entry.type_addr, entry.version, entry.func_addr
+            miss = generic if k == len(entries) - 1 else self._new_cont()
+            vcheck = self._new_cont()
+            hit = self._new_cont()
+            self._b.jnz(self._b.cmp('ceql', tp, type_addr, ty=Ty.W), vcheck, miss)  # receiver type identity
+            self._b.block(vcheck)
+            vt = self._b.load_u32(self._b.copy(type_addr + _TYPE['version_offset']))  # the cached type's version
+            if entry.guards_shadowing:
+                values_ok = self._new_cont()
+                keys_ok = self._new_cont()
+                self._b.jnz(self._b.cmp('ceql', vt, version, ty=Ty.W), values_ok, generic)
+                self._b.block(values_ok)
+                valid = self._b.load(self._b.add(owner_o, entry.valid_offset), ty=Ty.W, op='loadub')
+                self._b.jnz(valid, keys_ok, generic)
+                self._b.block(keys_ok)
+                keys = self._b.load(self._b.copy(type_addr + _OBJ.heaptype_cached_keys_offset), ty=Ty.L)
+                kv = self._b.load_u32(self._b.add(keys, _OBJ.dictkeys_version_offset))
+                self._b.jnz(self._b.cmp('ceqw', kv, entry.keys_version, ty=Ty.W), hit, generic)
+            else:
+                self._b.jnz(self._b.cmp('ceql', vt, version, ty=Ty.W), hit, generic)
 
-        self._b.block(hit)
-        func_ref = self._b.sr_pinned(func_addr)  # the cached function, pinned by the metadata: no refcount (docs/39)
-        self._b.store(func_ref, self._slot_addr(base), ty=Ty.L)      # callable at base (a new ref to the cached func)
-        self._b.store(owner, self._slot_addr(base + 1), ty=Ty.L)     # owner moves up to the self_or_null slot (kept)
-        self._sync_sp(instr.stack_depth + 1)                          # 1 input -> 2 outputs (net +1)
-        self._b.jmp(after)
+            self._b.block(hit)
+            func_ref = self._b.sr_pinned(func_addr)  # the cached function, pinned by the metadata: no refcount
+            self._b.store(func_ref, self._slot_addr(base), ty=Ty.L)      # callable at base
+            self._b.store(owner, self._slot_addr(base + 1), ty=Ty.L)     # owner moves up to the self_or_null slot
+            self._sync_sp(instr.stack_depth + 1)                          # 1 input -> 2 outputs (net +1)
+            self._b.jmp(after)
+            if miss is not generic:
+                self._b.block(miss)
 
         self._b.block(generic)
         if self._cur_region:
@@ -1181,6 +1256,65 @@ class _Lowering:
         self._b.block(ok)
         self._b.store(attr, self._slot_addr(base), ty=Ty.L)
         self._sync_sp(depth + 1)
+        return {}
+
+    def _lower_format_simple(self, instr: DecodedInstr) -> Env:
+        # FORMAT_SIMPLE (value -- res), CPython's exact-str shortcut (docs/43): format(s) of an exact str is s itself,
+        # so the value stays in its slot as the result - no call. Anything else is the generic PyObject_Format.
+        depth = instr.stack_depth
+        value = self._b.load(self._slot_addr(self._nlp + depth - 1), ty=Ty.L)
+        generic = self._new_cont()
+        after = self._new_cont()
+        is_str = self._new_cont()
+        tp = self._py_type(self._borrow_obj(value))
+        self._b.jnz(self._b.cmp('ceql', tp, _OBJ.unicode_type_addr, ty=Ty.W), is_str, generic)
+        self._b.block(is_str)
+        self._b.jmp(after)
+        self._b.block(generic)
+        self._lower_generic(instr)
+        self._b.jmp(after)
+        self._b.block(after)
+        self._sync_sp(depth)
+        return {}
+
+    def _lower_store_cache(self, instr: DecodedInstr, entry: StoreAttrEntry) -> Env:
+        # STORE_ATTR (value, owner --) planned as CPython's STORE_ATTR_INSTANCE_VALUE / STORE_ATTR_SLOT (docs/43). The
+        # helper locks the owner, re-checks the type version (and for inline values: no materialized dict, values
+        # valid), publishes the value with a release store - stealing its reference - and releases the old value after
+        # unlocking. That release can run a __del__, so the frame is synced first; both window slots stay valid across
+        # it (the value now held by the owner, the owner by us). A miss consumes nothing: the generic setattr.
+        depth = instr.stack_depth
+        base = self._nlp + depth - 2
+        value = self._b.load(self._slot_addr(base), ty=Ty.L)
+        owner_o = self._borrow_obj(self._b.load(self._slot_addr(base + 1), ty=Ty.L))
+        self._sync_sp(depth)
+        self._set_instr_ptr(instr)
+        helper = 'paal_store_attr_values' if entry.kind == 'values' else 'paal_store_attr_slot'
+        stored = check.not_none(self._b.call(
+            self._fnptr(self._h[helper]),
+            [(Ty.L, owner_o), (Ty.L, value), (Ty.W, Const(entry.version)), (Ty.L, Const(entry.offset))],
+            ty=Ty.W,
+        ))
+        hit = self._new_cont()
+        generic = self._new_cont()
+        after = self._new_cont()
+        self._b.jnz(stored, hit, generic)
+
+        self._b.block(hit)
+        self._b.store(self._b.sr_null(), self._slot_addr(base), ty=Ty.L)  # the value's reference moved into the owner
+        self._close_slot(base + 1, 'paal_sr_close')                        # DECREF_INPUTS: the owner
+        self._sync_sp(depth - 2)
+        self._b.jmp(after)
+
+        self._b.block(generic)
+        if self._cur_region:
+            self._flush_carried(depth)
+            self._emit_deopt_to_ceval(instr)
+        else:
+            self._lower_generic(instr)
+            self._b.jmp(after)
+
+        self._b.block(after)
         return {}
 
     def _guard_exact_shared_dict(self, dict_o: Value, miss: str) -> None:
@@ -1407,6 +1541,9 @@ class _Lowering:
         # (sync_sp / instr_ptr) is needed, and this writes only to the private feedback buffer, never to localsplus, so
         # it cannot affect the program's result.
         site = check.not_none(self._feedback).sites[instr.offset]
+        if site.bimorphic:  # one operand, up to two types (docs/43)
+            self._emit_feedback_bimorphic(base, site.word_base)
+            return
         off = 0
         k = 0
         for slot in instr.opinfo.inputs:
@@ -1415,6 +1552,70 @@ class _Lowering:
                 self._emit_feedback_operand(base + off, site.word_base + k)
                 k += 1
             off += sz
+
+    def _emit_feedback_bimorphic(self, slot_index: int, word_index: int) -> None:
+        # Up to two types for one operand (docs/43): the first word takes the first type seen, the second word the
+        # second; a third distinct type marks the second word POLYMORPHIC. Same discipline as the one-word machine:
+        # borrowed type pointers, no refcount, no Python, only the private buffer written.
+        fb = check.not_none(self._feedback)
+        w0 = self._b.copy(fb.word_addr(word_index))
+        w1 = self._b.copy(fb.word_addr(word_index + 1))
+        tp = self._py_type(self._borrow_obj(self._b.load(self._slot_addr(slot_index), ty=Ty.L)))
+        done = self._new_cont()
+        first_unset = self._new_cont()
+        first_set = self._new_cont()
+        second = self._new_cont()
+        second_unset = self._new_cont()
+        second_set = self._new_cont()
+        third = self._new_cont()
+        cur0 = self._b.load(w0, ty=Ty.L)
+        self._b.jnz(self._b.cmp('ceql', cur0, 0, ty=Ty.W), first_unset, first_set)
+        self._b.block(first_unset)
+        self._b.store(tp, w0, ty=Ty.L)
+        self._b.jmp(done)
+        self._b.block(first_set)
+        self._b.jnz(self._b.cmp('ceql', cur0, tp, ty=Ty.W), done, second)
+        self._b.block(second)
+        cur1 = self._b.load(w1, ty=Ty.L)
+        self._b.jnz(self._b.cmp('ceql', cur1, 0, ty=Ty.W), second_unset, second_set)
+        self._b.block(second_unset)
+        self._b.store(tp, w1, ty=Ty.L)
+        self._b.jmp(done)
+        self._b.block(second_set)
+        self._b.jnz(self._b.cmp('ceql', cur1, tp, ty=Ty.W), done, third)
+        self._b.block(third)
+        self._b.store(POLYMORPHIC, w1, ty=Ty.L)
+        self._b.jmp(done)
+        self._b.block(done)
+
+    def _emit_feedback_callee(self, slot_index: int, word_index: int) -> None:
+        # A CALL site's callee (docs/43): the callable's __code__ when it is a plain function, else POLYMORPHIC - the
+        # same monomorphic-or-polymorphic state machine as an operand type. Two loads and a compare; no refcount.
+        word = self._b.copy(check.not_none(self._feedback).word_addr(word_index))
+        callable_o = self._borrow_obj(self._b.load(self._slot_addr(slot_index), ty=Ty.L))
+        is_func = self._new_cont()
+        not_func = self._new_cont()
+        record = self._new_cont()
+        poly = self._new_cont()
+        done = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', self._py_type(callable_o), _OBJ.function_type_addr, ty=Ty.W), is_func, not_func)
+        self._b.block(not_func)
+        self._b.store(POLYMORPHIC, word, ty=Ty.L)
+        self._b.jmp(done)
+        self._b.block(is_func)
+        code = self._b.load(self._b.add(callable_o, _OBJ.function_code_offset), ty=Ty.L)
+        cur = self._b.load(word, ty=Ty.L)
+        self._b.jnz(self._b.cmp('ceql', cur, 0, ty=Ty.W), record, poly)
+        self._b.block(record)
+        self._b.store(code, word, ty=Ty.L)
+        self._b.jmp(done)
+        self._b.block(poly)  # seen before: keep it if the same code, else polymorphic
+        differs = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', cur, code, ty=Ty.W), done, differs)
+        self._b.block(differs)
+        self._b.store(POLYMORPHIC, word, ty=Ty.L)
+        self._b.jmp(done)
+        self._b.block(done)
 
     def _emit_feedback_operand(self, slot_index: int, word_index: int) -> None:
         # Observe localsplus[slot_index]'s type into feedback word `word_index`, advancing a monomorphic-or-polymorphic
@@ -1449,15 +1650,19 @@ class _Lowering:
         n_in = 2 + oparg + (1 if kw else 0)  # + the kwnames slot for CALL_KW
         base = self._nlp + instr.stack_depth - n_in
 
+        if not kw and self._feedback is not None and instr.offset in self._feedback.sites:
+            self._emit_feedback_callee(base, self._feedback.sites[instr.offset].word_base)
+
         self._sync_sp(instr.stack_depth)  # args must be GC-visible across the (arbitrary-Python) call
         self._set_instr_ptr(instr)
 
-        if self._direct_calls and not kw:
+        if self._direct_calls:
             # the optimizing tier's CALL (docs/42): paal_call_py moves a plain function's arguments straight into its
             # new frame (CPython's CALL_PY_EXACT_ARGS) or vectorcalls anything else, and consumes the window either way
-            # - on an error too, so the fault depth is below it.
+            # - on an error too, so the fault depth is below it. CALL_KW likewise, binding keywords and defaults
+            # (paal_call_kw_py, docs/43).
             res_o = check.not_none(self._b.call(
-                self._fnptr(self._h['paal_call_py']),
+                self._fnptr(self._h['paal_call_kw_py' if kw else 'paal_call_py']),
                 [(Ty.L, self._tstate), (Ty.L, self._frame), (Ty.L, self._slot_addr(base)), (Ty.W, Const(oparg))],
                 ty=Ty.L,
             ))
@@ -1498,14 +1703,22 @@ class _Lowering:
         # call. A hit copies the args into a scratch callee frame as owned dups, splices the callee's body there, then
         # closes the scratch locals + the real call window (DECREF_INPUTS) and pushes the result. Any callee guard-miss
         # error inside the body deopts-to-ceval at the CALL (the window is untouched throughout, so the frame is already
-        # in its pre-CALL state) - so this is correct even when the callee raises.
+        # in its pre-CALL state) - so this is correct even when the callee raises. A two-way plan (docs/43) tries its
+        # second class's arm, with its own guard and scratch frame, before the real call.
         n_in = plan.n_in
         base = self._nlp + instr.stack_depth - n_in
         callable_o = self._borrow_obj(self._b.load(self._slot_addr(base), ty=Ty.L))
-        hit = self._new_cont()
-        miss = self._new_cont()
         after = self._new_cont()
-        self._b.jnz(self._b.cmp('ceql', callable_o, plan.func_addr, ty=Ty.W), hit, miss)
+        arms = [(plan, self._inline_scratch[instr.offset])]
+        if plan.alt is not None:
+            arms.append((plan.alt, self._inline_scratch_alt[instr.offset]))
+        hits = [self._new_cont() for _ in arms]
+        miss = self._new_cont()
+        for k, (arm, _) in enumerate(arms):
+            next_try = miss if k == len(arms) - 1 else self._new_cont()
+            self._emit_inline_guard(arm, callable_o, base, hits[k], next_try)
+            if next_try is not miss:
+                self._b.block(next_try)
 
         self._b.block(miss)
         if self._cur_region:
@@ -1517,25 +1730,44 @@ class _Lowering:
             self._lower_call(instr)  # the callable is not the inlined function -> the ordinary vectorcall
             self._b.jmp(after)
 
-        self._b.block(hit)
-        scratch = self._inline_scratch[instr.offset]
-        for i in range(plan.argcount):  # copy self + positional args into scratch locals as OWNED dups (GC-safe roots)
-            src = self._b.load(self._slot_addr(base + 1 + i), ty=Ty.L)
-            dup = self._b.sr_dup(src)
-            self._b.store(dup, self._b.add(scratch, i * 8), ty=Ty.L)
-        result = self._lower_inline_body(instr, plan, scratch)  # owned result, ownership transferred to us
-        for i in range(plan.argcount):  # release the arg dups
-            self._b.sr_close(self._b.load(self._b.add(scratch, i * 8), ty=Ty.L))
-        self._close_slot(base, 'paal_sr_close')       # DECREF_INPUTS: callable (owned func ref)
-        self._close_slot(base + 1, 'paal_sr_xclose')  # self_or_null (a borrow here -> no-op)
-        for k in range(instr.oparg):
-            self._close_slot(base + 2 + k, 'paal_sr_close')  # positional args (owned)
-        self._b.store(result, self._slot_addr(base), ty=Ty.L)
-        self._sync_sp(instr.stack_depth - n_in + 1)
-        self._b.jmp(after)
+        result: Value | None = None
+        for (arm, scratch), hit in zip(arms, hits):
+            self._b.block(hit)
+            first_arg = base + (2 if arm.is_function_call else 1)  # a method plan's self is in the self_or_null slot
+            for i in range(arm.argcount):  # copy self + positional args into scratch locals as OWNED dups (GC roots)
+                src = self._b.load(self._slot_addr(first_arg + i), ty=Ty.L)
+                dup = self._b.sr_dup(src)
+                self._b.store(dup, self._b.add(scratch, i * 8), ty=Ty.L)
+            result = self._lower_inline_body(instr, arm, scratch)  # owned result, ownership transferred to us
+            for i in range(arm.argcount):  # release the arg dups
+                self._b.sr_close(self._b.load(self._b.add(scratch, i * 8), ty=Ty.L))
+            self._close_slot(base, 'paal_sr_close')       # DECREF_INPUTS: callable (owned func ref)
+            self._close_slot(base + 1, 'paal_sr_xclose')  # self_or_null (a borrow here -> no-op)
+            for k in range(instr.oparg):
+                self._close_slot(base + 2 + k, 'paal_sr_close')  # positional args (owned)
+            self._b.store(result, self._slot_addr(base), ty=Ty.L)
+            self._sync_sp(instr.stack_depth - n_in + 1)
+            self._b.jmp(after)
 
         self._b.block(after)
-        return {'res': result}
+        return {'res': check.not_none(result)} if len(arms) == 1 else {}
+
+    def _emit_inline_guard(self, plan: InlinePlan, callable_o: Value, base: int, hit: str, miss: str) -> None:
+        # the inlined callee's guard: the cached function itself (a method plan), or - a function-call plan (docs/43)
+        # - a plain function running the planned code, called with no receiver
+        if plan.is_function_call:
+            is_func = self._new_cont()
+            same_code = self._new_cont()
+            self._b.jnz(
+                self._b.cmp('ceql', self._py_type(callable_o), _OBJ.function_type_addr, ty=Ty.W), is_func, miss)
+            self._b.block(is_func)
+            code = self._b.load(self._b.add(callable_o, _OBJ.function_code_offset), ty=Ty.L)
+            self._b.jnz(self._b.cmp('ceql', code, plan.code_addr, ty=Ty.W), same_code, miss)
+            self._b.block(same_code)
+            null_self = self._b.sr_is_null(self._b.load(self._slot_addr(base + 1), ty=Ty.L))
+            self._b.jnz(null_self, hit, miss)
+        else:
+            self._b.jnz(self._b.cmp('ceql', callable_o, plan.func_addr, ty=Ty.W), hit, miss)
 
     def _lower_inline_body(self, call_instr: DecodedInstr, plan: InlinePlan, scratch: Temp) -> Value:
         # Splice the callee's single block into the scratch frame (self._lp -> scratch), in REGISTER mode with the
@@ -1790,7 +2022,7 @@ class _Lowering:
         if self._cur_region:
             self._flush_carried(ctx.call_instr.stack_depth)
         self._b.set_stacktop(ctx.call_nlp + ctx.call_instr.stack_depth)
-        self._b.set_instr_ptr(ctx.call_instr.offset)
+        self._b.set_instr_ptr(ctx.call_instr.resume_offset)
         self._b.ret(_DEOPT_SENTINEL)
 
     def _close_scratch(self, scratch: Value, index: int) -> None:
@@ -2009,6 +2241,31 @@ class _Lowering:
         oparg = instr.oparg
         base = self._nlp + instr.stack_depth - 1  # seq's slot (the only input)
         seq_ref = self._b.load(self._slot_addr(base), ty=Ty.L)
+        done = None
+        if self._direct_calls and oparg <= 8:
+            # CPython's UNPACK_SEQUENCE_TWO_TUPLE / _TUPLE (docs/43): an exact tuple of exactly oparg items - immutable,
+            # so a new reference to each item, first item on top. The tuple's slot is overwritten before the tuple is
+            # closed; closing an exact tuple runs no Python (each item still has our reference).
+            done = self._new_cont()
+            generic = self._new_cont()
+            tup = self._borrow_obj(seq_ref)
+            is_tuple = self._new_cont()
+            sized = self._new_cont()
+            self._b.jnz(self._b.cmp('ceql', self._py_type(tup), _OBJ.tuple_type_addr, ty=Ty.W), is_tuple, generic)
+            self._b.block(is_tuple)
+            size = self._b.load(self._b.add(tup, _OBJ.var_size_offset), ty=Ty.L)
+            self._b.jnz(self._b.cmp('ceql', size, oparg, ty=Ty.W), sized, generic)
+            self._b.block(sized)
+            items = [
+                self._b.sr_new(self._b.load(self._b.add(tup, _OBJ.tuple_items_offset + 8 * i), ty=Ty.L))
+                for i in range(oparg)
+            ]
+            for i, ref in enumerate(items):
+                self._b.store(ref, self._slot_addr(base + oparg - 1 - i), ty=Ty.L)
+            self._b.sr_close(seq_ref)
+            self._sync_sp(instr.stack_depth - 1 + oparg)
+            self._b.jmp(done)
+            self._b.block(generic)
         seq_o = self._b.sr_as_obj_steal(seq_ref)
         self._sync_sp(instr.stack_depth - 1)  # seq consumed (stolen); the output window is not live yet
         self._set_instr_ptr(instr)
@@ -2022,6 +2279,9 @@ class _Lowering:
         self._b.jnz(bad, self._error_dest(instr, instr.stack_depth - 1), cont)
         self._b.block(cont)
         self._sync_sp(instr.stack_depth - 1 + oparg)  # the oparg unpacked values are now live
+        if done is not None:
+            self._b.jmp(done)
+            self._b.block(done)
         return {}
 
     def _lower_swap(self, instr: DecodedInstr, marker: SwapOp) -> Env:
@@ -2098,12 +2358,22 @@ class _Lowering:
         # FOR_ITER (iter -- iter, next). iter is a pass-through kept at `base`; `next` is pushed at base+1 on success.
         # paal_for_iter advances the iterator: a non-null result means another value (steal it, push, fall through to
         # the body); a null result is either clean exhaustion (jump to the loop-exit target, iter still live for it to
-        # close) or a real error, told apart by whether an exception is set.
+        # close) or a real error, told apart by whether an exception is set. The optimizing tier first tries CPython's
+        # FOR_ITER_LIST / _TUPLE / _RANGE inline (docs/43), falling back to that call on any guard miss.
         exhausted_target, fallthrough = successors
         entry = instr.stack_depth
         base = self._nlp + entry - 1  # iter's operand-stack slot (inputs[0], kept)
 
         iter_ref = self._b.load(self._slot_addr(base), ty=Ty.L)
+        has_next = self._new_cont()
+        exhausted = self._new_cont()
+        generic = self._new_cont()
+        if self._direct_calls:
+            self._for_iter_inline(instr, iter_ref, base + 1, has_next, exhausted, generic)
+        else:
+            self._b.jmp(generic)
+
+        self._b.block(generic)
         self._sync_sp(entry)  # iter must stay GC-visible across the iterator's (arbitrary-Python) __next__
         self._set_instr_ptr(instr)
         next_o = check.not_none(self._b.call(
@@ -2111,24 +2381,162 @@ class _Lowering:
             [(Ty.L, self._tstate), (Ty.L, iter_ref)],
             ty=Ty.L,
         ))
-        has_next = self._new_cont()
+        got = self._new_cont()
         no_next = self._new_cont()
-        self._b.jnz_nonnull(next_o, has_next, no_next)
+        self._b.jnz_nonnull(next_o, got, no_next)
 
-        self._b.block(has_next)
-        nxt = self._b.sr_steal(next_o)
-        self._b.store(nxt, self._slot_addr(base + 1), ty=Ty.L)
-        self._sync_sp(entry + 1)  # [iter, next]
-        self._b.jmp(fallthrough)
+        self._b.block(got)
+        self._b.store(self._b.sr_steal(next_o), self._slot_addr(base + 1), ty=Ty.L)
+        self._b.jmp(has_next)
 
         self._b.block(no_next)
         err = check.not_none(self._b.call(self._fnptr(self._h['paal_err_occurred']), [(Ty.L, self._tstate)], ty=Ty.L))
-        exhausted = self._new_cont()
         # exception set -> handler/exit; else exhausted
         self._b.jnz_nonnull(err, self._error_dest(instr, entry), exhausted)
+
+        self._b.block(has_next)
+        self._sync_sp(entry + 1)  # [iter, next]
+        self._b.jmp(fallthrough)
+
         self._b.block(exhausted)
         self._sync_sp(entry)  # [iter] stays for the loop-exit block (POP_ITER) to close
         self._b.jmp(exhausted_target)
+
+    def _for_iter_inline(
+            self,
+            instr: DecodedInstr,
+            iter_ref: Value,
+            next_slot: int,
+            has_next: str,
+            exhausted: str,
+            generic: str,
+    ) -> None:
+        # CPython's FOR_ITER_LIST / _TUPLE / _RANGE in the free-threaded build (docs/43), dispatched on the iterator's
+        # exact type. Each needs the iterator uniquely referenced (owned by this thread, one local reference, no shared
+        # ones), so no other thread can advance it meanwhile. No Python runs on any of these paths.
+        it = self._borrow_obj(iter_ref)
+        tp = self._py_type(it)
+        slot = self._slot_addr(next_slot)
+
+        def unique_or(miss: str) -> None:
+            ok_tid = self._new_cont()
+            ok_local = self._new_cont()
+            ok_shared = self._new_cont()
+            tid = self._b.load(self._b.add(it, _OBJ.ob_tid_offset), ty=Ty.L)
+            self._b.jnz(self._b.cmp('ceql', tid, self._b.tid, ty=Ty.W), ok_tid, miss)
+            self._b.block(ok_tid)
+            local = self._b.load_u32(self._b.add(it, _OBJ.ob_ref_local_offset))
+            self._b.jnz(self._b.cmp('ceql', local, 1, ty=Ty.W), ok_local, miss)
+            self._b.block(ok_local)
+            shared = self._b.load(self._b.add(it, _OBJ.ob_ref_shared_offset), ty=Ty.L)
+            self._b.jnz(self._b.cmp('ceql', shared, 0, ty=Ty.W), ok_shared, miss)
+            self._b.block(ok_shared)
+
+        is_list = self._new_cont()
+        not_list = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', tp, _OBJ.listiter_type_addr, ty=Ty.W), is_list, not_list)
+
+        # -- a list iterator: _PyList_GetItemRefNoLock, transcribed (the list owned by this thread or shared, so a
+        # concurrent resize frees the old item array through QSBR; capacity from the array's header)
+        self._b.block(is_list)
+        unique_or(generic)
+        seq = self._b.load(self._b.add(it, _OBJ.seqiter_seq_offset), ty=Ty.L)
+        has_seq = self._new_cont()
+        self._b.jnz_nonnull(seq, has_seq, generic)
+        self._b.block(has_seq)
+        owned = self._b.cmp('ceql', self._b.load(self._b.add(seq, _OBJ.ob_tid_offset), ty=Ty.L), self._b.tid, ty=Ty.W)
+        shared_bit = self._b.and_(
+            self._b.load(self._b.add(seq, _OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub'), _OBJ.gc_bits_shared, ty=Ty.W)
+        readable = self._new_cont()
+        self._b.jnz(self._b.or_(owned, shared_bit, ty=Ty.W), readable, generic)
+        self._b.block(readable)
+        index_addr = self._b.add(it, _OBJ.seqiter_index_offset)
+        idx = self._b.load(index_addr, ty=Ty.L)
+        list_done = self._new_cont()
+        in_size = self._new_cont()
+        size = self._b.load(self._b.add(seq, _OBJ.var_size_offset), ty=Ty.L)
+        self._b.jnz(self._b.cmp('cultl', idx, size, ty=Ty.W), in_size, list_done)
+        self._b.block(in_size)
+        items = self._b.load(self._b.add(seq, _OBJ.list_items_offset), ty=Ty.L)
+        has_items = self._new_cont()
+        self._b.jnz_nonnull(items, has_items, list_done)
+        self._b.block(has_items)
+        in_cap = self._new_cont()
+        cap = self._b.load(self._b.sub(items, 8), ty=Ty.L)
+        self._b.jnz(self._b.cmp('cultl', idx, cap, ty=Ty.W), in_cap, list_done)
+        self._b.block(in_cap)
+        item_addr = self._b.add(items, self._b.mul(idx, 8))
+        obj = self._b.load(item_addr, ty=Ty.L)
+        has_obj = self._new_cont()
+        self._b.jnz_nonnull(obj, has_obj, generic)  # (a lost race: the slow path)
+        self._b.block(has_obj)
+        ref = self._b.sr_try_new_compare(item_addr, obj)
+        took = self._new_cont()
+        self._b.jnz_nonnull(ref, took, generic)
+        self._b.block(took)
+        self._b.store(self._b.add(idx, 1), index_addr, ty=Ty.L)
+        self._b.store(ref, slot, ty=Ty.L)
+        self._b.jmp(has_next)
+        self._b.block(list_done)  # exhausted: it_index = -1, as the free-threaded FOR_ITER_LIST does
+        self._b.store(-1, index_addr, ty=Ty.L)
+        self._b.jmp(exhausted)
+
+        # -- a tuple iterator: tuples are immutable, so the item is alive while the iterator holds the tuple
+        self._b.block(not_list)
+        is_tuple = self._new_cont()
+        not_tuple = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', tp, _OBJ.tupleiter_type_addr, ty=Ty.W), is_tuple, not_tuple)
+        self._b.block(is_tuple)
+        unique_or(generic)
+        tseq = self._b.load(self._b.add(it, _OBJ.tupleiter_seq_offset), ty=Ty.L)
+        has_tseq = self._new_cont()
+        self._b.jnz_nonnull(tseq, has_tseq, exhausted)
+        self._b.block(has_tseq)
+        tindex_addr = self._b.add(it, _OBJ.tupleiter_index_offset)
+        tidx = self._b.load(tindex_addr, ty=Ty.L)
+        tin = self._new_cont()
+        tsize = self._b.load(self._b.add(tseq, _OBJ.var_size_offset), ty=Ty.L)
+        self._b.jnz(self._b.cmp('cultl', tidx, tsize, ty=Ty.W), tin, exhausted)
+        self._b.block(tin)
+        titem = self._b.load(self._b.add(self._b.add(tseq, _OBJ.tuple_items_offset), self._b.mul(tidx, 8)), ty=Ty.L)
+        self._b.store(self._b.add(tidx, 1), tindex_addr, ty=Ty.L)
+        self._b.store(self._b.sr_new(titem), slot, ty=Ty.L)
+        self._b.jmp(has_next)
+
+        # -- a range iterator: three longs; a small value is the immortal small int, any other a new int
+        self._b.block(not_tuple)
+        is_range = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', tp, _OBJ.rangeiter_type_addr, ty=Ty.W), is_range, generic)
+        self._b.block(is_range)
+        unique_or(generic)
+        len_addr = self._b.add(it, _OBJ.rangeiter_len_offset)
+        rlen = self._b.load(len_addr, ty=Ty.L)
+        rmore = self._new_cont()
+        self._b.jnz(self._b.cmp('csgtl', rlen, 0, ty=Ty.W), rmore, exhausted)
+        self._b.block(rmore)
+        start_addr = self._b.add(it, _OBJ.rangeiter_start_offset)
+        value = self._b.load(start_addr, ty=Ty.L)
+        step = self._b.load(self._b.add(it, _OBJ.rangeiter_step_offset), ty=Ty.L)
+        self._b.store(self._b.add(value, step), start_addr, ty=Ty.L)
+        self._b.store(self._b.sub(rlen, 1), len_addr, ty=Ty.L)
+        small = self._new_cont()
+        boxed = self._new_cont()
+        lo, hi = -_OBJ.small_int_neg_count, _OBJ.small_int_pos_count  # the statically allocated small ints
+        self._b.jnz(self._b.cmp('cultl', self._b.sub(value, lo), hi - lo, ty=Ty.W), small, boxed)
+        self._b.block(small)
+        small_ref = self._b.or_(
+            self._b.add(_OBJ.small_int_addr(0), self._b.mul(value, _OBJ.small_int_stride)), _OBJ.stackref_tag_deferred)
+        self._b.store(small_ref, slot, ty=Ty.L)
+        self._b.jmp(has_next)
+        self._b.block(boxed)
+        self._sync_sp(instr.stack_depth)
+        self._set_instr_ptr(instr)
+        long_o = check.not_none(self._b.call(self._fnptr(self._h['PyLong_FromLong']), [(Ty.L, value)], ty=Ty.L))
+        made = self._new_cont()
+        self._b.jnz_nonnull(long_o, made, self._error_dest(instr, instr.stack_depth))
+        self._b.block(made)
+        self._b.store(self._b.sr_steal(long_o), slot, ty=Ty.L)
+        self._b.jmp(has_next)
 
     def _terminate(self, instr: DecodedInstr, env: Env, successors: tuple[str, ...]) -> None:
         oi = instr.opinfo
@@ -2164,7 +2572,10 @@ class _Lowering:
         # resumes the frame in ceval and owns its lifecycle - so, unlike an inline deopt, this hands off the WHOLE frame
         # to the interpreter. Because the baseline is eager-localsplus, this boundary is a valid ceval resume point.
         self._sync_sp(instr.stack_depth)
-        self._set_instr_ptr(instr)
+        if self._inline_ctx is not None:  # (resuming the frame re-runs the CALL whose callee is being inlined)
+            self._b.set_instr_ptr(self._inline_ctx.call_instr.resume_offset)
+        else:
+            self._b.set_instr_ptr(instr.resume_offset)  # past nothing: an EXTENDED_ARG prefix is re-read (docs/43)
         self._b.ret(_DEOPT_SENTINEL)
 
     def _intrinsic(self, intr: Intrinsic, env: Env, instr: DecodedInstr) -> None:
@@ -2343,10 +2754,13 @@ def lower(
         global_cells: GlobalCacheCells | None = None,
         direct_calls: bool = False,
         names: tuple[str, ...] | None = None,
+        store_cache: dict[int, StoreAttrEntry] | None = None,
+        poly_method_cache: dict[int, tuple[MethodCacheEntry, ...]] | None = None,
 ) -> Function:
     return _Lowering(
         decoded, nlocalsplus=nlocalsplus, helpers=helpers, name=name,
         feedback=feedback, registers=registers, specialize=specialize, const_rhs=const_rhs,
         method_cache=method_cache, deopt_at=deopt_at, loop_carry=loop_carry, inline_plans=inline_plans,
         attr_cache=attr_cache, consts=consts, global_cells=global_cells, direct_calls=direct_calls, names=names,
+        store_cache=store_cache, poly_method_cache=poly_method_cache,
     ).run()

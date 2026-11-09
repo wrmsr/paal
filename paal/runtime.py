@@ -92,6 +92,15 @@ class CodeMap(ta.Generic[V]):
     def __len__(self) -> int:
         return len(self._entries)
 
+    def by_address(self, addr: int) -> types.CodeType | None:
+        """The live code object at this address, if this map holds it - never a dereference of `addr` itself."""
+
+        entry = self._entries.get(addr)
+        if entry is None:
+            return None
+        code = entry[0]()
+        return code if code is not None and id(code) == addr else None
+
     def codes(self) -> list[types.CodeType]:
         return [c for ref, _ in list(self._entries.values()) if (c := ref()) is not None]
 
@@ -176,10 +185,15 @@ class JitRuntime:
         if prev_feedback is not None:
             # tier up to the optimizing tier; _lookup_feedback lets it specialize inlined callee bodies from the
             # callees' own recorded feedback.
-            compiled = self._opto.compile(code, feedback=prev_feedback, callee_feedback=self._lookup_feedback)
+            compiled = self._opto.compile(
+                code, feedback=prev_feedback, callee_feedback=self._lookup_feedback, resolve_code=self._resolve_code)
 
             if isinstance(compiled, CompileFailure):
-                return  # keep the working baseline code; a tier-up failure is not fatal
+                # keep the working baseline code - a tier-up failure is not fatal - but keep the diagnostic retrievable
+                # (get_compile_failure), as for any other compile failure
+                with self._lock:
+                    self._failures[code] = compiled
+                return
             with self._lock:
                 prev_kind = (self._compiled_metadata.get(code) or {}).get('kind')
                 self._compiled_metadata[code] = compiled.metadata
@@ -209,6 +223,11 @@ class JitRuntime:
         if self._specialize and fb is not None:
             tier_up = _TIER_UP_THRESHOLD if fb.sites else _TIER_UP_THRESHOLD_NO_FEEDBACK
         _rt.attach_code(code, compiled.mem, 0, compiled.metadata, tier_up, _runs_under_monitoring(code))
+
+    def _resolve_code(self, addr: int) -> types.CodeType | None:
+        # a CALL site's recorded callee (docs/43): only a code object this runtime compiled - and so holds weakly and
+        # can vouch is alive - resolves
+        return self._compiled_metadata.by_address(addr)
 
     def _lookup_feedback(self, code: types.CodeType) -> FeedbackBuffer | None:
         # Another code object's recorded type feedback (for specializing its body when inlined into a caller). The opto

@@ -20,6 +20,9 @@
 #include "internal/pycore_pyatomic_ft_wrappers.h"  // FT_ATOMIC_LOAD_UINT_RELAXED
 #include "internal/pycore_instruments.h"            // _PyCoMonitoringData, _PY_MONITORING_LOCAL_EVENTS
 #include "internal/pycore_frame.h"                  // PyFrameObject::f_frame (get_frame_stack)
+#include "internal/pycore_range.h"                  // _PyRangeIterObject (get_object_layout)
+#include "internal/pycore_tuple.h"                  // _PyTupleIterObject (get_object_layout)
+#include "internal/pycore_list.h"                   // _PyListIterObject (get_object_layout)
 
 
 // The generated code's entry: (tstate, frame, code state, thread id, bytecode base). The last two are values the
@@ -112,15 +115,27 @@ paal_rt_ensure_extra_index()
 }
 
 
+// _PyCodeObjectExtra (Objects/codeobject.c, private there): co_extra's holder. Transcribed for the pinned build.
+struct PaalCodeObjectExtra {
+    Py_ssize_t ce_size;
+    void *ce_extras[1];
+};
+
+
 static PaalCodeState *
 paal_rt_find_code_state(PaalRtState *Py_UNUSED(state), PyCodeObject *code)
 {
-    void *ptr = nullptr;
-    if (paal_rt_extra_index < 0 ||
-            PyUnstable_Code_GetExtra(reinterpret_cast<PyObject *>(code), paal_rt_extra_index, &ptr) != 0) {
+    // PyUnstable_Code_GetExtra, inlined (docs/43): this runs on every frame entry, and the exported function is a call
+    // plus a type check of what is always a code object here. Lock-free reads pairing with SetExtra's release stores.
+    Py_ssize_t index = paal_rt_extra_index;
+    if (index < 0) {
         return nullptr;
     }
-    return static_cast<PaalCodeState *>(ptr);
+    PaalCodeObjectExtra *extra = static_cast<PaalCodeObjectExtra *>(FT_ATOMIC_LOAD_PTR_ACQUIRE(code->co_extra));
+    if (extra == nullptr || index >= extra->ce_size) {
+        return nullptr;
+    }
+    return static_cast<PaalCodeState *>(FT_ATOMIC_LOAD_PTR_ACQUIRE(extra->ce_extras[index]));
 }
 
 
@@ -362,11 +377,40 @@ paal_rt_enqueue_claimed(PaalRtState *state, PaalCodeState *code_state, PyCodeObj
 }
 
 
+// Is the frame on its thread's own copy of the bytecode (docs/43)? In the free-threaded build each thread specializes
+// its own copy (thread-local bytecode, TLBC); a new frame starts on the shared copy (index 0, the main thread's) when
+// this thread has none yet, and ceval moves it to the thread's copy at RESUME, creating that copy. Native code never
+// executes RESUME - so a frame paal ran stayed on the shared copy, and a deopt resumed it in ceval mid-function THERE:
+// two threads specializing one instruction at once tore its inline cache (a BINARY_OP_EXTEND calling through a garbage
+// descriptor). So, as RESUME's _LOAD_BYTECODE does: switch the frame to the thread's copy when it exists; when it does
+// not, return false - this call runs in ceval, whose RESUME creates the copy every later frame then starts on.
+static bool
+paal_rt_frame_on_thread_bytecode(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    int32_t idx = reinterpret_cast<_PyThreadStateImpl *>(tstate)->tlbc_index;
+    if (frame->tlbc_index == idx) {
+        return true;
+    }
+    _Py_CODEUNIT *bytecode = _PyCode_GetTLBCFast(tstate, _PyFrame_GetCode(frame));
+    if (bytecode == nullptr) {
+        return false;
+    }
+    ptrdiff_t off = frame->instr_ptr - _PyFrame_GetBytecode(frame);
+    frame->tlbc_index = idx;
+    frame->instr_ptr = bytecode + off;
+    return true;
+}
+
+
 // Run a frame on its native code. Owns the frame's lifecycle from here (teardown, or the deopt hand-off to ceval).
 static PyObject *
 paal_rt_run_native(
     PyThreadState *tstate, _PyInterpreterFrame *frame, PaalJitEntry entry, PaalCodeState *entry_code_state)
 {
+    if (!paal_rt_frame_on_thread_bytecode(tstate, frame)) {
+        return _PyEval_EvalFrameDefault(tstate, frame, 0);  // (the frame has not started: ceval takes it whole)
+    }
+
     // Recursion guards, applied exactly as the default evaluator applies them on entry. Without them a jitted
     // frame recursing into jitted frames never hit the recursion limit and ran the machine stack out - a segfault
     // instead of a RecursionError. First the machine-stack check (_PyEval_EvalFrameDefault's entry), then the
@@ -435,8 +479,15 @@ paal_rt_run_native(
 // state is the module state, so a reader that loaded it just before an uninstall still points at live memory.
 static PaalRtState *paal_rt_hot_state = nullptr;
 
-// Per-thread "never JIT on this thread" (the JIT compiler thread itself): a C++ thread_local, read on every frame.
-static thread_local bool paal_rt_tls_disabled = false;
+// Per-thread "never JIT on this thread" (the JIT compiler thread itself): a C++ thread_local, read on every frame. In
+// a dlopen'd extension the default (general-dynamic) model makes every read a __tls_get_addr call; on Linux the
+// initial-exec model makes it one thread-pointer-relative load (glibc reserves static TLS for this; one byte).
+#if defined(__linux__)
+#define PAAL_TLS_FAST __attribute__((tls_model("initial-exec")))
+#else
+#define PAAL_TLS_FAST
+#endif
+static thread_local bool paal_rt_tls_disabled PAAL_TLS_FAST = false;
 
 
 // Is any monitoring active that would want events from this code - sys.settrace / setprofile (implemented over
@@ -799,9 +850,37 @@ paal_rt_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("dict_keys_offset", offsetof(PyDictObject, ma_keys));
     PAAL_LAYOUT("dict_type_addr", reinterpret_cast<uintptr_t>(&PyDict_Type));
     PAAL_LAYOUT("gc_bits_shared", _PyGC_BITS_SHARED);
+    // a plain function's code (CALL-site callee feedback and the inlined-call guard, docs/43)
+    PAAL_LAYOUT("function_type_addr", reinterpret_cast<uintptr_t>(&PyFunction_Type));
+    PAAL_LAYOUT("function_code_offset", offsetof(PyFunctionObject, func_code));
+    // FOR_ITER over a list, tuple or range iterator, inline (docs/43)
+    PAAL_LAYOUT("listiter_type_addr", reinterpret_cast<uintptr_t>(&PyListIter_Type));
+    PAAL_LAYOUT("tupleiter_type_addr", reinterpret_cast<uintptr_t>(&PyTupleIter_Type));
+    PAAL_LAYOUT("rangeiter_type_addr", reinterpret_cast<uintptr_t>(&PyRangeIter_Type));
+    PAAL_LAYOUT("seqiter_index_offset", offsetof(_PyListIterObject, it_index));
+    PAAL_LAYOUT("seqiter_seq_offset", offsetof(_PyListIterObject, it_seq));
+    PAAL_LAYOUT("tupleiter_index_offset", offsetof(_PyTupleIterObject, it_index));
+    PAAL_LAYOUT("tupleiter_seq_offset", offsetof(_PyTupleIterObject, it_seq));
+    PAAL_LAYOUT("rangeiter_start_offset", offsetof(_PyRangeIterObject, start));
+    PAAL_LAYOUT("rangeiter_step_offset", offsetof(_PyRangeIterObject, step));
+    PAAL_LAYOUT("rangeiter_len_offset", offsetof(_PyRangeIterObject, len));
+    PAAL_LAYOUT("var_size_offset", offsetof(PyVarObject, ob_size));
+    PAAL_LAYOUT("list_items_offset", offsetof(PyListObject, ob_item));
+    PAAL_LAYOUT("tuple_items_offset", offsetof(PyTupleObject, ob_item));
+    PAAL_LAYOUT("tuple_type_addr", reinterpret_cast<uintptr_t>(&PyTuple_Type));
+    // TO_BOOL's specializations (docs/43)
+    PAAL_LAYOUT("bool_type_addr", reinterpret_cast<uintptr_t>(&PyBool_Type));
+    PAAL_LAYOUT("none_type_addr", reinterpret_cast<uintptr_t>(Py_TYPE(Py_None)));
+    PAAL_LAYOUT("unicode_type_addr", reinterpret_cast<uintptr_t>(&PyUnicode_Type));
+    PAAL_LAYOUT("list_type_addr", reinterpret_cast<uintptr_t>(&PyList_Type));
+    PAAL_LAYOUT("unicode_length_offset", offsetof(PyASCIIObject, length));
+    PAAL_LAYOUT("long_sign_mask", _PyLong_SIGN_MASK);
+    PAAL_LAYOUT("long_sign_zero", 1);  // pycore_long.h's SIGN_ZERO (lv_tag's low bits: 0 positive, 1 zero, 2 negative)
     // the statically allocated small ints: LOAD_SMALL_INT's value is a compile-time constant address
     PAAL_LAYOUT("small_int_zero_addr", reinterpret_cast<uintptr_t>(&_PyLong_SMALL_INTS[_PY_NSMALLNEGINTS]));
     PAAL_LAYOUT("small_int_stride", sizeof(_PyLong_SMALL_INTS[0]));
+    PAAL_LAYOUT("small_int_neg_count", _PY_NSMALLNEGINTS);
+    PAAL_LAYOUT("small_int_pos_count", _PY_NSMALLPOSINTS);
 #undef PAAL_LAYOUT
     return d;
 }
@@ -889,6 +968,75 @@ paal_rt_plan_instance_attr(PyObject *module, PyObject *args)
         + index * static_cast<Py_ssize_t>(sizeof(PyObject *));
     Py_ssize_t valid_offset = values_base + static_cast<Py_ssize_t>(offsetof(PyDictValues, valid));
     return Py_BuildValue("(Inn)", version, value_offset, valid_offset);
+}
+
+
+// Plan a STORE_ATTR for `type.name` (docs/43), as specialize.c's _Py_Specialize_StoreAttr does: generic setattr, and
+// either the name in no class of the MRO with the instances' inline values holding it at a shared-keys index
+// (STORE_ATTR_INSTANCE_VALUE: ("values", version, offset)) or the name resolving to a writable object member of a base
+// (STORE_ATTR_SLOT: ("slot", version, offset)). The version is read before and after the lookups and must not move.
+static PyObject *
+paal_rt_plan_store_attr(PyObject *module, PyObject *args)
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    PyObject *type_obj;
+    PyObject *name;
+    if (!PyArg_ParseTuple(args, "O!U:plan_store_attr", &PyType_Type, &type_obj, &name)) {
+        return nullptr;
+    }
+    PyTypeObject *type = reinterpret_cast<PyTypeObject *>(type_obj);
+    if (!PyUnicode_CheckExact(name) || type->tp_setattro != PyObject_GenericSetAttr ||
+            !(type->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
+        Py_RETURN_NONE;
+    }
+    if (!PyUnstable_Type_AssignVersionTag(type)) {
+        Py_RETURN_NONE;
+    }
+    unsigned int version = FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag);
+    PyObject *descr = _PyType_LookupRef(type, name);
+    if (descr == nullptr && PyErr_Occurred()) {
+        return nullptr;
+    }
+    const char *kind = nullptr;
+    Py_ssize_t offset = -1;
+    if (descr != nullptr) {
+        if (Py_TYPE(descr) == &PyMemberDescr_Type) {
+            PyMemberDescrObject *member = reinterpret_cast<PyMemberDescrObject *>(descr);
+            PyMemberDef *dmem = member->d_member;
+            if (dmem->type == Py_T_OBJECT_EX && !(dmem->flags & Py_READONLY) && dmem->offset > 0 &&
+                    PyType_IsSubtype(type, member->d_common.d_type)) {
+                kind = "slot";
+                offset = dmem->offset;
+            }
+        }
+        Py_DECREF(descr);
+    }
+    else if ((type->tp_flags & Py_TPFLAGS_INLINE_VALUES) && (type->tp_flags & Py_TPFLAGS_MANAGED_DICT)) {
+        PyDictKeysObject *keys = reinterpret_cast<PyHeapTypeObject *>(type)->ht_cached_keys;
+        if (keys != nullptr && keys->dk_kind == DICT_KEYS_SPLIT) {
+            Py_ssize_t index = -1;
+            PyMutex_Lock(&keys->dk_mutex);
+            PyDictUnicodeEntry *entries = DK_UNICODE_ENTRIES(keys);
+            for (Py_ssize_t i = 0; i < keys->dk_nentries; i++) {
+                if (entries[i].me_key == name) {  // attribute names are interned; a miss just means no plan
+                    index = i;
+                    break;
+                }
+            }
+            PyMutex_Unlock(&keys->dk_mutex);
+            if (index >= 0) {
+                kind = "values";
+                offset = type->tp_basicsize + static_cast<Py_ssize_t>(offsetof(PyDictValues, values)) +
+                    index * static_cast<Py_ssize_t>(sizeof(PyObject *));
+            }
+        }
+    }
+    if (kind == nullptr || version == 0 || FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag) != version) {
+        Py_RETURN_NONE;
+    }
+    return Py_BuildValue("(sIn)", kind, version, offset);
 }
 
 
@@ -1750,6 +1898,12 @@ static PyMethodDef paal_rt_methods[] = {
         paal_rt_get_code_state,
         METH_O,
         PyDoc_STR("Return paal runtime state for a code object."),
+    },
+    {
+        "plan_store_attr",
+        paal_rt_plan_store_attr,
+        METH_VARARGS,
+        PyDoc_STR("Plan a STORE_ATTR cache for type.name: (kind, version, offset) or None."),
     },
     {
         "plan_slot_attr",

@@ -233,10 +233,109 @@ GLUE_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
 }
 
 
+# A second glue suite (docs/43): the everyday shapes the first one leaves out - building objects (class instantiation,
+# attribute writes in __init__), keyword calls, f-strings, dict iteration, isinstance/len checks, exceptions as control
+# flow, string methods, attribute updates.
+_GLUE2_PRELUDE = _GLUE_PRELUDE + (
+    'def scaled(x, *, by=1):\n'
+    '    return x * by\n'
+    'class Counter:\n'
+    '    def __init__(self):\n'
+    '        self.n = 0\n'
+    'C = Counter()\n'
+    'WORDS = ["  Alpha%d " % i for i in range(200)]\n'
+    'MIXED = [i if i % 3 else str(i) for i in range(200)]\n'
+    'SPARSE = {i: i for i in range(0, 200, 2)}\n'
+)
+
+GLUE2_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
+    'make_objects': (  # class instantiation: CALL on a class, __init__ with three attribute writes
+        _GLUE2_PRELUDE +
+        'def work(xs):\n'
+        '    out = []\n'
+        '    for i in range(len(xs)):\n'
+        '        out.append(Order(i, 3, "s"))\n'
+        '    return len(out)\n',
+        Expr('ORDERS'),
+    ),
+    'kw_calls': (  # a keyword-argument call per item
+        _GLUE2_PRELUDE +
+        'def work(xs):\n'
+        '    s = 0\n'
+        '    for i in range(len(xs)):\n'
+        '        s += scaled(i, by=2)\n'
+        '    return s\n',
+        Expr('ORDERS'),
+    ),
+    'fstrings': (  # attribute reads formatted into a string
+        _GLUE2_PRELUDE +
+        'def work(xs):\n'
+        '    n = 0\n'
+        '    for o in xs:\n'
+        '        n += len(f"{o.sku}:{o.qty}")\n'
+        '    return n\n',
+        Expr('ORDERS'),
+    ),
+    'dict_items': (  # iterating a dict's items, tuple unpacking
+        _GLUE2_PRELUDE +
+        'def work(d):\n'
+        '    t = 0\n'
+        '    for k, v in d.items():\n'
+        '        t += k * v\n'
+        '    return t\n',
+        Expr('D'),
+    ),
+    'type_checks': (  # isinstance / len branching over mixed values
+        _GLUE2_PRELUDE +
+        'def work(xs):\n'
+        '    n = 0\n'
+        '    for x in xs:\n'
+        '        if isinstance(x, str) and len(x) > 1:\n'
+        '            n += 1\n'
+        '        elif isinstance(x, int):\n'
+        '            n += 2\n'
+        '    return n\n',
+        Expr('MIXED'),
+    ),
+    'try_except': (  # a KeyError as control flow on half the lookups
+        _GLUE2_PRELUDE +
+        'def work(ks):\n'
+        '    n = 0\n'
+        '    for k in ks:\n'
+        '        try:\n'
+        '            n += SPARSE[k]\n'
+        '        except KeyError:\n'
+        '            n -= 1\n'
+        '    return n\n',
+        Expr('KEYS'),
+    ),
+    'str_methods': (  # chained string methods
+        _GLUE2_PRELUDE +
+        'def work(ws):\n'
+        '    n = 0\n'
+        '    for w in ws:\n'
+        '        if w.strip().lower().startswith("alpha1"):\n'
+        '            n += 1\n'
+        '    return n\n',
+        Expr('WORDS'),
+    ),
+    'attr_update': (  # read-modify-write of an attribute
+        _GLUE2_PRELUDE +
+        'def work(xs):\n'
+        '    c = C\n'
+        '    for x in xs:\n'
+        '        c.n = c.n + 1\n'
+        '    return c.n\n',
+        Expr('ORDERS'),
+    ),
+}
+
+
 SUITES: dict[str, dict[str, tuple[str, ta.Any]]] = {
     'glue': GLUE_WORKLOADS,
+    'glue2': GLUE2_WORKLOADS,
     'numeric': NUMERIC_WORKLOADS,
-    'all': {**GLUE_WORKLOADS, **NUMERIC_WORKLOADS},
+    'all': {**GLUE_WORKLOADS, **GLUE2_WORKLOADS, **NUMERIC_WORKLOADS},
 }
 
 
