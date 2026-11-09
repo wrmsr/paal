@@ -6,6 +6,7 @@ debugger's own trace function. BaselineCompiler.compile() builds on this, adding
 """
 import ctypes
 import dataclasses as dc
+import dis
 import types
 import typing as ta
 
@@ -27,7 +28,10 @@ from ..targets import get_native_target
 from .caches import AttrCacheEntry
 from .caches import GlobalCacheCells
 from .caches import MethodCacheEntry
+from .caches import RecordCtor
 from .caches import StoreAttrEntry
+from .caches import module_attr_key
+from .caches import record_ctor_key
 from .frontend import DecodedCode
 from .frontend import UnsupportedError
 from .frontend import decode
@@ -83,6 +87,8 @@ class Codegen:
     inline_pending: bool = False
     # {CALL offset -> how many calls inside its inlined body (any depth) are inlined too} (docs/44)
     inline_nested: dict[int, int] | None = None
+    # {CALL offset -> 'tuple' | 'dataclass'}: records constructed directly (docs/45)
+    record_ctors: dict[int, str] | None = None
 
     # localsplus indices carried unboxed across a loop back-edge (observability)
     loop_carried: tuple[int, ...] = ()
@@ -124,8 +130,13 @@ def build_compiled(code: types.CodeType, cg: Codegen, *, kind: str) -> CompiledC
 
     if cg.method_cache:
         metadata['method_cache'] = dict(cg.method_cache)  # {offset -> MethodCacheEntry}, for observability/tests
-        # the cache bakes the type/func addresses into the code; pin those objects for the code's lifetime (co_extra
-        # holds the metadata) so the addresses - and the version guard's target - stay valid.
+
+    if cg.method_keepalive:
+        # everything the code bakes by address - a method cache's types and functions, an inlined callee's code (its
+        # guard compares that address), a constructed record's class and planned stores (docs/45) - pinned for the
+        # code's lifetime (co_extra holds the metadata), so no address can be freed and reused under a guard. Once
+        # pinned only with a method cache: a function-call inline plan's callee code, or a dataclass's store array,
+        # in a function without one was not.
         metadata['method_cache_keepalive'] = cg.method_keepalive
 
     if cg.inlined:
@@ -138,6 +149,9 @@ def build_compiled(code: types.CodeType, cg: Codegen, *, kind: str) -> CompiledC
     if cg.inline_slotted:
         # {CALL offset -> {callee attr offset -> baked instance byte offset}}: slot-lowered body attrs, observability
         metadata['inline_slotted'] = {off: dict(m) for off, m in cg.inline_slotted.items()}
+
+    if cg.record_ctors:
+        metadata['record_ctors'] = dict(cg.record_ctors)  # {CALL offset -> kind}, observability
 
     if cg.inline_nested:
         metadata['inline_nested'] = dict(cg.inline_nested)  # {CALL offset -> nested inlined calls}, observability
@@ -187,6 +201,13 @@ _FLOAT_BINOP_OPS: dict[int, str] = dict(_INT_BINOP_OPS)
 _INT_CMP_OPS: dict[int, str] = {0: 'csltl', 1: 'cslel', 2: 'ceql', 3: 'cnel', 4: 'csgtl', 5: 'csgel'}
 
 
+# BINARY_OP's oparg for `[]` (3.14 compiles subscripts as a binary op) and the (container, index) types specialized
+_NB_SUBSCR = 26
+_SUBSCR_KINDS: dict[tuple[type, type], str] = {
+    (list, int): 'sub:list_int',
+    (tuple, int): 'sub:tuple_int',
+}
+
 _TO_BOOL_KINDS: dict[type, str] = {
     bool: 'tobool:bool',
     int: 'tobool:int',
@@ -212,13 +233,22 @@ def _plan_specialization(decoded: DecodedCode, fb: FeedbackBuffer) -> tuple[dict
     for block in decoded.blocks:
         for k, instr in enumerate(block.instrs):
             site = readout.get(instr.offset)
+            name = instr.opinfo.name
+            if site is not None and name == 'STORE_SUBSCR' and len(site.operands) == 3:
+                # CPython's STORE_SUBSCR_LIST_INT (docs/45): the container and index types decide; the value is any
+                if site.operands[1].type is list and site.operands[2].type is int:
+                    out[instr.offset] = 'store:list_int'
+                continue
             if site is None or not site.is_monomorphic:
                 continue
 
             types_ = {o.type for o in site.operands}
-            name = instr.opinfo.name
 
-            if name == 'BINARY_OP' and types_ == {int}:
+            if name == 'BINARY_OP' and instr.oparg == _NB_SUBSCR and len(site.operands) == 2:
+                # CPython's BINARY_OP_SUBSCR_LIST_INT / _TUPLE_INT (docs/45)
+                entry = _SUBSCR_KINDS.get((site.operands[0].type, site.operands[1].type))  # type: ignore[arg-type]
+
+            elif name == 'BINARY_OP' and types_ == {int}:
                 op = _INT_BINOP_OPS.get(instr.oparg)
                 entry = f'int:{op}' if op else None
 
@@ -331,6 +361,8 @@ def _specialize_inline_plan(
             value_attrs[instr.offset] = AttrCacheEntry(*entry)
         elif (slot := _rt.plan_slot_attr(recv_type, name)) is not None:
             value_attrs[instr.offset] = AttrCacheEntry(slot[0], slot[1], 0)
+        elif (field := _rt.plan_tuple_field(recv_type, name)) is not None:
+            value_attrs[instr.offset] = AttrCacheEntry.tuple_field(*field)
 
     # The body's own calls (docs/44): each CALL whose recorded callee - from the callee's own CALL-site feedback - is
     # itself inlinable gets a nested plan, specialized the same way, down to _MAX_INLINE_DEPTH levels and within one
@@ -478,11 +510,180 @@ def _plan_attr_cache(
             cache[instr.offset] = AttrCacheEntry(*plan)
         elif (slot := _rt.plan_slot_attr(recv_type, name)) is not None:
             cache[instr.offset] = AttrCacheEntry(slot[0], slot[1], 0)  # LOAD_ATTR_SLOT (docs/42)
+        elif (field := _rt.plan_tuple_field(recv_type, name)) is not None:
+            cache[instr.offset] = AttrCacheEntry.tuple_field(*field)  # a NamedTuple field (docs/45)
         else:
             continue
         keepalive.append(recv_type)
 
     return cache, keepalive
+
+
+def _namedtuple_new(cls: type) -> types.FunctionType | None:
+    # cls's generated NamedTuple __new__, recognized by structure, not name (docs/45): a strict tuple subclass of
+    # metaclass type, with no __init__ of its own, defining `__new__ = lambda _cls, a, b: _tuple_new(_cls, (a, b))` -
+    # positional parameters only, its namespace's _tuple_new being tuple.__new__, its body exactly that one call.
+    if type(cls) is not type or not issubclass(cls, tuple) or cls is tuple or cls.__init__ is not object.__init__:
+        return None
+    fn = getattr(cls.__dict__.get('__new__'), '__func__', None)
+    if not isinstance(fn, types.FunctionType) or fn.__globals__.get('_tuple_new') is not tuple.__new__:
+        return None
+    code = fn.__code__
+    if code.co_flags & 0x0C or code.co_kwonlyargcount or code.co_posonlyargcount or fn.__kwdefaults__:
+        return None  # (no *args / **kwargs, keyword-only or positional-only parameters)
+    if code.co_names != ('_tuple_new',) or code.co_cellvars or code.co_freevars or code.co_nlocals != code.co_argcount:
+        return None
+    params = code.co_varnames[:code.co_argcount]
+    want = ['RESUME', 'LOAD_GLOBAL', *(['LOAD_FAST'] * len(params)), 'BUILD_TUPLE', 'CALL', 'RETURN_VALUE']
+    seen: list[str] = []
+    loaded: list[str] = []
+    for ins in dis.get_instructions(code):
+        if ins.opname in ('LOAD_FAST', 'LOAD_FAST_BORROW'):
+            seen.append('LOAD_FAST')
+            loaded.append(ins.argval)
+        elif ins.opname in ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW'):
+            seen += ['LOAD_FAST', 'LOAD_FAST']
+            loaded += list(ins.argval)
+        elif ins.opname == 'BUILD_TUPLE' and ins.arg != len(params) - 1:
+            return None
+        elif ins.opname == 'CALL' and ins.arg != 2:
+            return None
+        else:
+            seen.append(ins.opname)
+    if seen != want or loaded != list(params):
+        return None
+    return fn
+
+
+class _FieldStore(ta.NamedTuple):
+    # one store of a recognized __init__: the field, and its value - an argument (its index) or a code constant
+    field: str
+    arg: int
+    const: object = None
+
+
+def _dataclass_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore], ta.Any] | None:
+    # cls's __init__ when it only stores fields (docs/45), recognized by structure - the dataclass-generated shape, or a
+    # hand-written one alike: `__dataclass_builtins_object__.__setattr__(self, 'f', a)` from a closure cell holding
+    # object (frozen), or `self.f = a` / `self.f = CONST` - and nothing else. No __post_init__ (raising, its traceback
+    # would lose __init__'s frame), object's own __new__, not abstract. Returns (the function, its stores in order, the
+    # frozen form's cell).
+    if type(cls) is not type or getattr(cls, '__new__') is not object.__new__:
+        return None
+    if getattr(cls, '__abstractmethods__', None) or hasattr(cls, '__post_init__'):
+        return None
+    fn = cls.__dict__.get('__init__')
+    if not isinstance(fn, types.FunctionType):
+        return None
+    code = fn.__code__
+    if code.co_flags & 0x0C or code.co_kwonlyargcount or code.co_posonlyargcount or fn.__kwdefaults__:
+        return None
+    params = list(code.co_varnames[:code.co_argcount])
+    if len(params) < 1 or code.co_nlocals != code.co_argcount:
+        return None
+    ins = [i for i in dis.get_instructions(code) if i.opname not in ('COPY_FREE_VARS', 'RESUME', 'NOP')]
+    if len(ins) < 2 or ins[-1].opname != 'RETURN_VALUE' or ins[-2].opname != 'LOAD_CONST':
+        return None
+    if ins[-2].argval is not None:
+        return None
+    body = ins[:-2]
+    loads = ('LOAD_FAST', 'LOAD_FAST_BORROW')
+    pairs = ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW')
+    self_name, args = params[0], params[1:]
+    stores: list[_FieldStore] = []
+    frozen = None
+    k = 0
+    while k < len(body):
+        b = body[k:k + 7]
+        if b[0].opname == 'LOAD_DEREF' and b[0].argval == '__dataclass_builtins_object__':
+            if (frozen is False or len(b) < 7 or b[1].opname != 'LOAD_ATTR' or b[1].argval != '__setattr__' or
+                    b[2].opname not in loads or b[2].argval != self_name or b[3].opname != 'LOAD_CONST' or
+                    not isinstance(b[3].argval, str) or b[4].opname not in loads or b[4].argval not in args or
+                    b[5].opname != 'CALL' or b[5].arg != 3 or b[6].opname != 'POP_TOP'):
+                return None
+            frozen = True
+            stores.append(_FieldStore(b[3].argval, args.index(b[4].argval)))
+            k += 7
+        elif frozen is True:
+            return None
+        elif b[0].opname in pairs and len(b) >= 2 and b[1].opname == 'STORE_ATTR':
+            if b[0].argval[1] != self_name or b[0].argval[0] not in args:
+                return None
+            frozen = False
+            stores.append(_FieldStore(b[1].argval, args.index(b[0].argval[0])))
+            k += 2
+        elif (b[0].opname in ('LOAD_CONST', 'LOAD_SMALL_INT') and len(b) >= 3 and b[1].opname in loads and
+                b[1].argval == self_name and b[2].opname == 'STORE_ATTR'):
+            frozen = False
+            # (LOAD_CONST's value is the code's own constant; LOAD_SMALL_INT's a small int - an immortal singleton)
+            stores.append(_FieldStore(b[2].argval, -1, b[0].argval))
+            k += 3
+        else:
+            return None
+    if not stores or len({st.field for st in stores}) != len(stores):
+        return None
+    cell = None
+    if frozen:
+        cells = dict(zip(code.co_freevars, fn.__closure__ or ()))
+        cell = cells.get('__dataclass_builtins_object__')
+        if cell is None or cell.cell_contents is not object:
+            return None
+    elif code.co_freevars:
+        return None
+    return fn, stores, cell
+
+
+def _plan_record_ctors(decoded: DecodedCode, fb: FeedbackBuffer) -> tuple[dict[int, RecordCtor], list[object]]:
+    # CALL sites whose recorded callee was always one NamedTuple class, called with exactly its fields positionally
+    # (docs/45): constructed directly - escape analysis's first step (docs/46)
+    readout = fb.readout()
+    out: dict[int, RecordCtor] = {}
+    keep: list[object] = []
+    for instr in decoded.instrs:
+        if instr.opinfo.name != 'CALL':
+            continue
+        site = readout.get(instr.offset)
+        if site is None or site.op not in CALLEE_OPS or not site.operands:
+            continue
+        cls = site.operands[0].type
+        if cls is None:
+            continue
+        if (fn := _namedtuple_new(cls)) is not None:
+            if fn.__code__.co_argcount != instr.oparg + 1 or (version := _rt.type_version(cls)) == 0:
+                continue
+            out[instr.offset] = RecordCtor(id(cls), version, instr.oparg, id(fn), id(fn.__code__))
+            keep += [cls, fn, fn.__code__]
+        elif (dc_init := _dataclass_init(cls)) is not None and dc_init[0].__code__.co_argcount == instr.oparg + 1:
+            # a dataclass, or an __init__ of its shape (docs/45): each field's store planned into a fresh instance, all
+            # at one type version - two words each (see paal_new_dataclass)
+            init, field_stores, cell = dc_init
+            planned = [_rt.plan_field_store(cls, st.field, cell is not None) for st in field_stores]
+            if any(p is None for p in planned) or len({p[1] for p in planned if p is not None}) != 1:
+                continue
+            words: list[int] = []
+            for st, p in zip(field_stores, ta.cast('list[tuple[str, int, int]]', planned)):
+                kind_bits = (p[0] == 'slot') | (2 if st.arg < 0 else 0)
+                words += [(p[2] << 2) | kind_bits, st.arg if st.arg >= 0 else id(st.const)]
+            stores = (ctypes.c_int64 * len(words))(*words)
+            out[instr.offset] = RecordCtor(
+                id(cls), ta.cast('tuple', planned[0])[1], len(field_stores), id(init), id(init.__code__),
+                kind='dataclass', stores_addr=ctypes.addressof(stores), cell_addr=id(cell) if cell is not None else 0)
+            keep += [cls, init, init.__code__, stores, cell, *(st.const for st in field_stores if st.arg < 0)]
+    return out, keep
+
+
+def _plan_module_attrs(decoded: DecodedCode, fb: FeedbackBuffer) -> list[int]:
+    # LOAD_ATTR sites (either form) whose recorded receiver stayed exactly the module type (docs/45): each reads the
+    # module's dict through a self-filling cell, as LOAD_GLOBAL reads globals - CPython's LOAD_ATTR_MODULE
+    readout = fb.readout()
+    return [
+        instr.offset
+        for instr in decoded.instrs
+        if instr.opinfo.name == 'LOAD_ATTR'
+        and (site := readout.get(instr.offset)) is not None
+        and site.is_monomorphic
+        and site.operands[0].type is types.ModuleType
+    ]
 
 
 def _plan_store_cache(
@@ -602,6 +803,7 @@ def codegen(
     store_cache: dict[int, StoreAttrEntry] | None = None
     global_cells: GlobalCacheCells | None = None
     inline_pending = False
+    record_ctors: dict[int, RecordCtor] = {}
 
     if specialize is not None:
         spec, const_rhs = _plan_specialization(decoded, specialize)
@@ -647,6 +849,12 @@ def codegen(
         # every LOAD_GLOBAL gets a self-filling cache cell (docs/42): no feedback needed, the cells fill at run time -
         # the code's own, keyed by offset, and each inlined body's (docs/44), keyed by (callee code, offset)
         global_keys: list[int | tuple[int, int]] = [i.offset for i in decoded.instrs if i.opinfo.name == 'LOAD_GLOBAL']
+        # each LOAD_ATTR whose receiver was always exactly a module: CPython's LOAD_ATTR_MODULE, through a cell too
+        global_keys += [module_attr_key(off) for off in _plan_module_attrs(decoded, specialize)]
+        # each CALL that constructed one NamedTuple class: built directly (docs/45), its namespace checked by a cell
+        record_ctors, ctor_keep = _plan_record_ctors(decoded, specialize)
+        keepalive = (keepalive or []) + ctor_keep
+        global_keys += [record_ctor_key(off) for off, c in record_ctors.items() if c.kind == 'tuple']
         global_keys += [
             inline_global_key(sub, i)
             for p in (inline_plans or {}).values()
@@ -691,6 +899,7 @@ def codegen(
         attr_cache=attr_cache,
         consts=code.co_consts,
         global_cells=global_cells,
+        record_ctors=record_ctors,
         store_cache=store_cache,
         poly_method_cache=poly_method_cache,
         direct_calls=specialize is not None,
@@ -736,6 +945,7 @@ def codegen(
                 if p.nested or (p.alt is not None and p.alt.nested)
             } or None if inline_plans else None
         ),
+        record_ctors={off: c.kind for off, c in record_ctors.items()} or None,
         loop_carried=tuple(sorted(loop_carry.carried)) if loop_carry is not None else (),
         attr_cache=attr_cache or None,
         store_cache=store_cache or None,

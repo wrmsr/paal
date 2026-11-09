@@ -26,6 +26,7 @@ typedef struct {
     PyObject *code_mem;
     PyObject *metadata;
     uint64_t native_calls;
+    uint64_t deopts;           // native runs that handed their frame to the interpreter (observability; relaxed)
     uint64_t generation;       // the install session this state belongs to; a stale generation is reset on next access
     uint64_t tier_up_at;       // if nonzero, re-queue for a specialized recompile once native_calls reaches this
     int run_under_monitoring;  // run the native code even while monitoring is active (@compile_under_instrumentation)
@@ -70,6 +71,15 @@ paal_rt_get_state(PyObject *module);
 // the dict marked shared. Call under the dict's critical section; 0 when the version space is exhausted.
 uint32_t
 paal_rt_dict_keys_version(PyInterpreterState *interp, PyDictObject *dict);
+
+// Run a frame a jitted caller just pushed for a direct call: its native code when the eval-frame hook would run it,
+// else _PyEval_EvalFrame (docs/45). Returns the result (new reference) or NULL with an exception set.
+PyObject *
+paal_rt_eval_pushed_frame(PyThreadState *tstate, _PyInterpreterFrame *frame);
+
+// Does monitoring want this code's events (globally, or local events on the code)? (docs/41, docs/45)
+bool
+paal_rt_code_monitored(PyInterpreterState *interp, PyCodeObject *code);
 
 // Should this running jitted frame continue in the interpreter, because monitoring now wants its events (global or
 // local to its code) and its code did not opt in to running native under monitoring? (docs/41)

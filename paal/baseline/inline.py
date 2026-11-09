@@ -251,9 +251,12 @@ def _resolve_value_attrs(
     for instr in _self_attr_offsets(callee):
         if instr.oparg & 1:
             continue
-        planned = _rt.plan_instance_attr(recv_type, callee_code.co_names[instr.oparg >> 1])
+        name = callee_code.co_names[instr.oparg >> 1]
+        planned = _rt.plan_instance_attr(recv_type, name)
         if planned is not None:
             out[instr.offset] = AttrCacheEntry(*planned)
+        elif (field := _rt.plan_tuple_field(recv_type, name)) is not None:  # self is a NamedTuple (docs/45)
+            out[instr.offset] = AttrCacheEntry.tuple_field(*field)
     return out
 
 

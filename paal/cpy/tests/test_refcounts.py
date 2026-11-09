@@ -15,6 +15,7 @@ from ... import get_compiled_metadata
 from ... import install
 from ... import shutdown
 from ...testing import native_backend
+from ...testing import wait_jit_idle
 
 
 _SRC = """
@@ -122,13 +123,18 @@ def test_optimized_code_keeps_refcounts_balanced() -> None:
             time.sleep(0.01)
 
         tracked = _tracked(ns)
-        results = [fn(*args) for fn, args in calls]
+        # past any late tier-up of a callee (its compile's long-lived allocations would count as leaked blocks)
+        for _ in range(200):
+            results = [fn(*args) for fn, args in calls]
+        wait_jit_idle()
         _quiesce()
         before = [sys.getrefcount(o) for o in tracked]
-        blocks_before = sys.getallocatedblocks()
-        for _ in range(2000):
-            results = [fn(*args) for fn, args in calls]
-        blocks_after = sys.getallocatedblocks()
+        grown = []
+        for _ in range(2):  # two windows: a leak grows both, a one-off allocation elsewhere in the process only one
+            blocks_before = sys.getallocatedblocks()
+            for _ in range(2000):
+                results = [fn(*args) for fn, args in calls]
+            grown.append(sys.getallocatedblocks() - blocks_before)
         after = [sys.getrefcount(o) for o in tracked]  # like `before`, with one round's results alive
         assert results == expected
     finally:
@@ -139,7 +145,7 @@ def test_optimized_code_keeps_refcounts_balanced() -> None:
 
     # leaked temporaries (the big-int products, the result lists) are not in `tracked`: 2000 rounds of ~200 fresh
     # objects each would leave hundreds of thousands of blocks behind. Allow a little allocator noise.
-    assert blocks_after - blocks_before < 2000, (blocks_before, blocks_after)
+    assert min(grown) < 2000, grown
 
 
 _SRC2 = """

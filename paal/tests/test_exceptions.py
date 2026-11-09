@@ -9,6 +9,7 @@ import traceback
 
 import pytest
 
+from .. import get_compile_failure
 from .. import get_compiled_metadata
 from .. import install
 from .. import shutdown
@@ -342,7 +343,9 @@ def test_deopt_inside_a_handler_reraises_in_the_interpreter() -> None:
     install(threshold=1)
     try:
         deopt_inside_handler(0)
-        assert wait_compiled(deopt_inside_handler) == 'READY'
+        state = wait_compiled(deopt_inside_handler)
+        failure = get_compile_failure(deopt_inside_handler)  # (an open flake, docs/42: capture why, if it recurs)
+        assert state == 'READY', (state, failure and failure.reason, failure and failure.detail)
         for _ in range(10):
             assert deopt_inside_handler(0) == expected
     finally:

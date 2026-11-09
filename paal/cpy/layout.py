@@ -62,6 +62,13 @@ class ObjectLayout:
     function_globals_offset: int
     function_builtins_offset: int
 
+    # PyType_Type's address: a CALL site's callee feedback records a class called (docs/45)
+    type_type_addr: int
+
+    # LOAD_ATTR_MODULE (docs/45): the module type and PyModuleObject.md_dict
+    module_type_addr: int
+    module_dict_offset: int
+
     # FOR_ITER over list / tuple / range iterators, inline (docs/43): the iterator types, their fields, and the
     # sequences' size and item storage
     listiter_type_addr: int

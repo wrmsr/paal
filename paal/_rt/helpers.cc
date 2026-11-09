@@ -21,6 +21,7 @@
 #include "internal/pycore_qsbr.h"            // _Py_qsbr_quiescent_state
 #include "internal/pycore_stackref.h"        // _PyStackRef and its ops
 #include "internal/pycore_tstate.h"          // _PyThreadStateImpl (for the qsbr handle)
+#include "internal/pycore_tuple.h"          // _PyTuple_RESET_HASH_CACHE (a NamedTuple constructed directly)
 #include "internal/pycore_unicodeobject.h"   // _PyUnicode_JoinArray (BUILD_STRING)
 
 
@@ -610,6 +611,33 @@ paal_global_cell_refill(_PyInterpreterFrame *frame, PyObject *name, PaalGlobalCe
 }
 
 
+// LOAD_ATTR_MODULE's cache miss (docs/45): refill the site's cell for `name` in the module's dict - the module form
+// only (the dict passed as both globals and builtins) - when the owner is exactly a module and the module type itself
+// has no attribute of that name (a descriptor there would win over the dict: __dict__, __class__). Runs no Python.
+static void
+paal_module_attr_refill(PyObject *owner, PyObject *name, PaalGlobalCell *cell)
+{
+    if (!Py_IS_TYPE(owner, &PyModule_Type) || !PyUnicode_CheckExact(name)) {
+        return;
+    }
+    PyObject *dict = reinterpret_cast<PyModuleObject *>(owner)->md_dict;
+    if (dict == nullptr || !PyDict_CheckExact(dict) || _PyType_Lookup(&PyModule_Type, name) != nullptr) {
+        return;
+    }
+    uint64_t t = _Py_atomic_load_uint64_relaxed(&cell->throttle);
+    if ((t >> 8) == 0) {
+        paal_global_cell_fill(reinterpret_cast<PyDictObject *>(dict), reinterpret_cast<PyDictObject *>(dict), name, cell);
+        uint64_t exp = t & 0xff;
+        if (exp < 12) {
+            exp++;
+        }
+        _Py_atomic_store_uint64_relaxed(&cell->throttle, ((((uint64_t)1 << exp) - 1) << 8) | exp);
+    } else {
+        _Py_atomic_store_uint64_relaxed(&cell->throttle, t - 256);
+    }
+}
+
+
 // LOAD_GLOBAL's cache miss: refill the cell, then the ordinary load, exactly paal_load_global's. Returns the value's
 // stackref bits, or 0 with NameError set.
 static uintptr_t
@@ -1166,6 +1194,27 @@ paal_store_attr_values(PyObject *owner, uintptr_t value_bits, uint32_t version, 
 }
 
 
+// STORE_SUBSCR_LIST_INT (bytecodes.c, free-threaded; docs/45): list[index] = value under the list's own lock, taken
+// without blocking, the old item released after unlocking. 0 - the lock contended, or the index past the end - leaves
+// the store to the generic path. The value is borrowed: the list takes its own reference.
+static int
+paal_store_subscr_list_int(PyObject *list, Py_ssize_t index, PyObject *value)
+{
+    if (!PyMutex_LockFast(&list->ob_mutex)) {  // LOCK_OBJECT
+        return 0;
+    }
+    if (index >= PyList_GET_SIZE(list)) {
+        PyMutex_Unlock(&list->ob_mutex);
+        return 0;
+    }
+    PyObject *old_value = PyList_GET_ITEM(list, index);
+    FT_ATOMIC_STORE_PTR_RELEASE(_PyList_ITEMS(list)[index], Py_NewRef(value));
+    PyMutex_Unlock(&list->ob_mutex);
+    Py_DECREF(old_value);
+    return 1;
+}
+
+
 static int
 paal_store_attr_slot(PyObject *owner, uintptr_t value_bits, uint32_t version, Py_ssize_t offset)
 {
@@ -1190,10 +1239,94 @@ paal_store_attr_slot(PyObject *owner, uintptr_t value_bits, uint32_t version, Py
 static PyObject *const PAAL_NOT_HANDLED = reinterpret_cast<PyObject *>(1);
 static const int PAAL_FAST_ARGS = 8;
 
+// `object.__setattr__` - the wrapper descriptor object's dict holds for the life of the process - and CPython's
+// slot_tp_setattro, the setattro of every class defining a Python-level __setattr__ (static in typeobject.c: read off a
+// probe class). Set once, when the helper table is first fetched - before any generated code runs; until then the
+// fast path below simply never matches.
+static PyObject *paal_object_setattr = nullptr;
+static setattrofunc paal_slot_tp_setattro = nullptr;
+static PyObject *paal_tuple_new_builtin = nullptr;  // tuple.__new__ (tuple's dict holds it for good)
+static PyObject *paal_str_tuple_new = nullptr;      // "_tuple_new", interned (immortal)
+
+static int
+paal_setattr_probe_init()
+{
+    if (_Py_atomic_load_ptr_acquire(&paal_object_setattr) != nullptr) {
+        return 0;
+    }
+    PyObject *probe = PyObject_CallFunction(
+        reinterpret_cast<PyObject *>(&PyType_Type), "s(O){sO}", "_paal_setattr_probe", &PyBaseObject_Type,
+        "__setattr__", Py_None);
+    if (probe == nullptr) {
+        return -1;
+    }
+    paal_slot_tp_setattro = reinterpret_cast<PyTypeObject *>(probe)->tp_setattro;
+    Py_DECREF(probe);
+    PyObject *tuple_new = _PyType_Lookup(&PyTuple_Type, &_Py_ID(__new__));  // borrowed; tuple's dict keeps it
+    PyObject *name = PyUnicode_InternFromString("_tuple_new");
+    if (name == nullptr) {
+        return -1;
+    }
+    _PyUnicode_InternImmortal(PyInterpreterState_Get(), &name);
+    paal_str_tuple_new = name;
+    paal_tuple_new_builtin = tuple_new;
+    PyObject *descr = _PyType_Lookup(&PyBaseObject_Type, &_Py_ID(__setattr__));  // borrowed; object's dict keeps it
+    if (descr == nullptr || !Py_IS_TYPE(descr, &PyWrapperDescr_Type)) {
+        return 0;  // (never: leave the fast path off)
+    }
+    _Py_atomic_store_ptr_release(&paal_object_setattr, descr);
+    return 0;
+}
+
+// wrap_setattr's hackcheck (typeobject.c) for object.__setattr__, in the case it passes plainly: every type on the
+// instance's tp_base chain sets attributes generically or through a Python-level __setattr__ - a frozen dataclass, any
+// ordinary class. Anything else (a C type overriding tp_setattro on the way) is left to the general path, which raises.
+static bool
+paal_generic_setattr_ok(PyTypeObject *tp)
+{
+    for (PyTypeObject *b = tp; b != nullptr; b = b->tp_base) {
+        if (b->tp_setattro != PyObject_GenericSetAttr && b->tp_setattro != paal_slot_tp_setattro) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool
+paal_object_setattr_plain(PyTypeObject *tp)
+{
+    return paal_slot_tp_setattro != nullptr && paal_generic_setattr_ok(tp);
+}
+
+
 static PyObject *
 paal_call_c(PyThreadState *tstate, PyObject *callable, _PyStackRef *args, int total_args)
 {
     PyTypeObject *tp = Py_TYPE(callable);
+    if (callable == _Py_atomic_load_ptr_relaxed(&paal_object_setattr) && total_args == 3) {
+        // object.__setattr__(self, name, value) - how a frozen dataclass's __init__ stores each field (docs/45): the
+        // slot wrapper's own steps (wrapperdescr_call, wrap_setattr) without its argument tuple
+        PyObject *self = PyStackRef_AsPyObjectBorrow(args[0]);
+        if (paal_generic_setattr_ok(Py_TYPE(self)) && !_Py_ReachedRecursionLimit(tstate)) {
+            if (PyObject_GenericSetAttr(
+                    self, PyStackRef_AsPyObjectBorrow(args[1]), PyStackRef_AsPyObjectBorrow(args[2])) < 0) {
+                return nullptr;
+            }
+            return Py_NewRef(Py_None);
+        }
+        return PAAL_NOT_HANDLED;
+    }
+    if (callable == tstate->interp->callable_cache.list_append && total_args == 2) {
+        // CALL_LIST_APPEND (docs/45): the append itself under the list's lock, taken without blocking; contended, the
+        // method descriptor's own path below (its critical section waits)
+        PyObject *self = PyStackRef_AsPyObjectBorrow(args[0]);
+        if (PyList_Check(self) && PyMutex_LockFast(&self->ob_mutex)) {
+            int err = _PyList_AppendTakeRef(
+                reinterpret_cast<PyListObject *>(self), Py_NewRef(PyStackRef_AsPyObjectBorrow(args[1])));
+            PyMutex_Unlock(&self->ob_mutex);
+            return err ? nullptr : Py_NewRef(Py_None);  // (a failed resize released the new reference)
+        }
+    }
     if (tp == &PyCFunction_Type) {
         // CALL_ISINSTANCE / CALL_LEN: the builtins themselves, known by the interpreter's own callable cache - their C
         // operation called directly, without the builtin's argument parsing or result boxing
@@ -1362,7 +1495,7 @@ paal_call_class(
         PyStackRef_XCLOSE(*kwnames_slot);
     }
 
-    PyObject *res = _PyEval_EvalFrame(tstate, callee, 0);
+    PyObject *res = paal_rt_eval_pushed_frame(tstate, callee);
     if (res == nullptr) {
         Py_DECREF(self);
         return nullptr;
@@ -1502,7 +1635,7 @@ paal_call_function_direct(
         if (kwnames_slot != nullptr) {
             PyStackRef_XCLOSE(*kwnames_slot);
         }
-        return _PyEval_EvalFrame(tstate, callee, 0);
+        return paal_rt_eval_pushed_frame(tstate, callee);
     }
     _PyStackRef bound[PAAL_MAX_BOUND];
     if (!paal_bind_args(func, code, args, total_args - nkw, kwnames, bound, nullptr)) {
@@ -1517,7 +1650,7 @@ paal_call_function_direct(
     if (kwnames_slot != nullptr) {
         PyStackRef_XCLOSE(*kwnames_slot);
     }
-    return _PyEval_EvalFrame(tstate, callee, 0);
+    return paal_rt_eval_pushed_frame(tstate, callee);
 }
 
 
@@ -1865,10 +1998,100 @@ paal_rt_set_helper_addr(PyObject *dict, const char *name, uintptr_t addr)
 }
 
 
+// A NamedTuple constructed directly (docs/45): what calling the class does - type_call, the generated
+// `__new__ = lambda _cls, a, b: _tuple_new(_cls, (a, b))`, tuple.__new__'s tuple_subtype_new, object_init accepting
+// the arguments - without the Python frame or the intermediate tuple. The generated code has guarded the class itself
+// and its version (so its __new__ is still `new_fn`); here: the function still runs `new_code`, monitoring does not
+// want that code's events, and its private namespace still maps _tuple_new to tuple.__new__ (read through `cell`, as
+// a global load reads - keys version, entry, value pointer; no lookup, no Python). Any of those failing, or the cell
+// not yet filled, is PAAL_NOT_HANDLED: the ordinary call. Then tuple_subtype_new's own steps. The arguments are
+// borrowed.
+static PyObject *
+paal_new_tuple_record(
+    PyTypeObject *tp, _PyStackRef *args, Py_ssize_t n, PyFunctionObject *new_fn, PyObject *new_code,
+    PaalGlobalCell *cell)
+{
+    if (new_fn->func_code != new_code || !PyDict_CheckExact(new_fn->func_globals) ||
+            paal_rt_code_monitored(PyInterpreterState_Get(), reinterpret_cast<PyCodeObject *>(new_code))) {
+        return PAAL_NOT_HANDLED;
+    }
+    PyDictObject *ns = reinterpret_cast<PyDictObject *>(new_fn->func_globals);
+    PyDictKeysObject *keys = static_cast<PyDictKeysObject *>(_Py_atomic_load_ptr_acquire(&ns->ma_keys));
+    uint32_t version = _Py_atomic_load_uint32_relaxed(&keys->dk_version);
+    uint64_t guard = _Py_atomic_load_uint64_relaxed(&cell->guard);
+    uint64_t entry = _Py_atomic_load_uint64_relaxed(&cell->entry);
+    if (guard == 0 || (guard >> 32) != version || (entry >> 32) != version || (guard & 0xffffffff) != 0 ||
+            !_PyObject_GC_IS_SHARED(ns)) {
+        paal_global_cell_fill(ns, ns, paal_str_tuple_new, cell);  // (no Python: str-keyed tables only)
+        return PAAL_NOT_HANDLED;
+    }
+    PyObject *value = static_cast<PyObject *>(_Py_atomic_load_ptr_relaxed(
+        reinterpret_cast<PyObject **>(reinterpret_cast<char *>(keys) + (entry & 0xffffffff))));
+    if (value != paal_tuple_new_builtin) {  // (a pointer compare: nothing is dereferenced)
+        return PAAL_NOT_HANDLED;
+    }
+    PyObject *obj = tp->tp_alloc(tp, n);
+    if (obj == nullptr) {
+        return nullptr;
+    }
+    for (Py_ssize_t i = 0; i < n; i++) {
+        PyTuple_SET_ITEM(obj, i, PyStackRef_AsPyObjectNew(args[i]));
+    }
+    _PyTuple_RESET_HASH_CACHE(obj);
+    if (!_PyObject_GC_IS_TRACKED(obj)) {  // (PyType_GenericAlloc tracks already)
+        _PyObject_GC_TRACK(obj);
+    }
+    return obj;
+}
+
+
+// A dataclass constructed directly (docs/45): object_new's allocation, then what its generated __init__ does - each
+// field stored as PyObject_GenericSetAttr would store it in a fresh instance, planned per field as two words:
+// `stores[2i]` the byte offset << 2, bit 0 set for a __slots__ member (clear: an inline value, then entered in the
+// values' insertion order, as _PyObject_StoreInstanceAttribute does), bit 1 set for a constant; `stores[2i + 1]` the
+// argument's index, or the constant itself (pinned by the code that holds it). The object is fresh - visible to no
+// other thread - so no lock. The generated code has guarded the class and its version (so its __init__ is still `init_fn`); here: the
+// function still runs `init_code`, monitoring does not want that code's events, and - the frozen form, which stores
+// through `object.__setattr__` read from a closure cell - the cell still holds object. Any of those failing is
+// PAAL_NOT_HANDLED: the ordinary call. The arguments are borrowed.
+static PyObject *
+paal_new_dataclass(
+    PyTypeObject *tp, _PyStackRef *args, Py_ssize_t n, const int64_t *stores, PyFunctionObject *init_fn,
+    PyObject *init_code, PyObject *cell)
+{
+    if (init_fn->func_code != init_code ||
+            paal_rt_code_monitored(PyInterpreterState_Get(), reinterpret_cast<PyCodeObject *>(init_code)) ||
+            (cell != nullptr &&  // (a pointer compare: the content is not dereferenced)
+             _Py_atomic_load_ptr_relaxed(&reinterpret_cast<PyCellObject *>(cell)->ob_ref) !=
+                 reinterpret_cast<PyObject *>(&PyBaseObject_Type))) {
+        return PAAL_NOT_HANDLED;
+    }
+    PyObject *obj = tp->tp_alloc(tp, 0);
+    if (obj == nullptr) {
+        return nullptr;
+    }
+    PyDictValues *values = (tp->tp_flags & Py_TPFLAGS_INLINE_VALUES) ? _PyObject_InlineValues(obj) : nullptr;
+    for (Py_ssize_t i = 0; i < n; i++) {
+        int64_t e = stores[2 * i];
+        int64_t source = stores[2 * i + 1];
+        PyObject **slot = reinterpret_cast<PyObject **>(reinterpret_cast<char *>(obj) + (e >> 2));
+        PyObject *value = (e & 2) ? Py_NewRef(reinterpret_cast<PyObject *>(source)) : PyStackRef_AsPyObjectNew(args[source]);
+        FT_ATOMIC_STORE_PTR_RELEASE(*slot, value);
+        if (!(e & 1)) {
+            _PyDictValues_AddToInsertionOrder(values, slot - values->values);
+        }
+    }
+    return obj;
+}
+
+
 PyObject *
 paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
 {
     if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    if (paal_setattr_probe_init() < 0) {
         return nullptr;
     }
 
@@ -1899,9 +2122,15 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
             dict, "paal_store_attr_values", reinterpret_cast<uintptr_t>(paal_store_attr_values)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_store_attr_slot", reinterpret_cast<uintptr_t>(paal_store_attr_slot)) < 0 ||
         paal_rt_set_helper_addr(
+            dict, "paal_store_subscr_list_int", reinterpret_cast<uintptr_t>(paal_store_subscr_list_int)) < 0 ||
+        paal_rt_set_helper_addr(
             dict, "paal_load_global_cached", reinterpret_cast<uintptr_t>(paal_load_global_cached)) < 0 ||
         paal_rt_set_helper_addr(
             dict, "paal_global_cell_refill", reinterpret_cast<uintptr_t>(paal_global_cell_refill)) < 0 ||
+        paal_rt_set_helper_addr(
+            dict, "paal_module_attr_refill", reinterpret_cast<uintptr_t>(paal_module_attr_refill)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_new_tuple_record", reinterpret_cast<uintptr_t>(paal_new_tuple_record)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_new_dataclass", reinterpret_cast<uintptr_t>(paal_new_dataclass)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_load_name", reinterpret_cast<uintptr_t>(paal_load_name)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_store_name", reinterpret_cast<uintptr_t>(paal_store_name)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_delete_name", reinterpret_cast<uintptr_t>(paal_delete_name)) < 0 ||

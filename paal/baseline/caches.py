@@ -53,9 +53,17 @@ class AttrCacheEntry(ta.NamedTuple):
     value_offset: int
     valid_offset: int
 
+    # a NamedTuple field (docs/45): the item index its _tuplegetter reads, guarded against the tuple's size (offsets
+    # unused); -1 for the other kinds
+    tuple_index: int = -1
+
     @property
     def is_slot(self) -> bool:
         return self.valid_offset == 0
+
+    @classmethod
+    def tuple_field(cls, version: int, index: int) -> AttrCacheEntry:
+        return cls(version, 0, 0, index)
 
 
 class StoreAttrEntry(ta.NamedTuple):
@@ -86,6 +94,38 @@ class GlobalCell(ta.NamedTuple):
     @property
     def is_builtin(self) -> bool:
         return self.filled and (self.guard & 0xFFFF_FFFF) != 0
+
+
+class RecordCtor(ta.NamedTuple):
+    """
+    A CALL constructing a NamedTuple directly (docs/45): the class (guarded by identity and version), its field count
+    (the CALL's argument count), and its generated __new__ (the function and its code) - whose private namespace's
+    _tuple_new is checked through the site's cell (record_ctor_key).
+    """
+
+    type_addr: int
+    version: int
+    nfields: int
+    new_fn_addr: int
+    new_code_addr: int
+
+    # 'tuple' (a NamedTuple: new_fn is its __new__) or 'dataclass' (new_fn is its generated __init__; `stores_addr`
+    # an int64 array of planned field stores, `cell_addr` the frozen form's __dataclass_builtins_object__ cell or 0)
+    kind: str = 'tuple'
+    stores_addr: int = 0
+    cell_addr: int = 0
+
+
+def record_ctor_key(offset: int) -> tuple[int, int]:
+    """The cache-cell key of a RecordCtor CALL site: its __new__'s namespace entry for _tuple_new (docs/45)."""
+
+    return (-2, offset)
+
+
+def module_attr_key(offset: int) -> tuple[int, int]:
+    """The cache-cell key of a LOAD_ATTR_MODULE site (docs/45): a module's dict read through a global-style cell."""
+
+    return (-1, offset)
 
 
 class GlobalCacheCells:

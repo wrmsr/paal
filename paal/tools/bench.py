@@ -3,7 +3,7 @@ A benchmark harness: time hot workloads three ways - the interpreter (ceval), th
 optimizing JIT (specialized) - to see where we actually stand. It measures the *steady-state* speed of the generated
 code, not compile time.
 
-    python -m paal.tools.bench [glue|numeric|all]     (default: glue)
+    python -m paal.tools.bench [glue|glue2|game|numeric|all] [workload ...]     (default: glue)
 
 Two suites. `glue` is the scoreboard (docs/37): ordinary object/dispatch code - attribute reads, method calls, dict
 lookups, small-function call chains - which is what paal is for. `numeric` is the original set of numeric loops (docs
@@ -23,15 +23,11 @@ from .. import install
 from .. import shutdown
 from ..testing import native_backend
 from ..testing import wait_jit_idle
+from .bench_game import GAME_WORKLOADS
+from .bench_game import Expr
 
 
 ##
-
-
-class Expr(str):
-    """A workload arg given as an expression evaluated in the workload's namespace (data built by its own source)."""
-
-    __slots__ = ()
 
 
 # each workload: source defining `work(arg)`, the arg, and the inner-loop trip count (so all do comparable work/call).
@@ -334,8 +330,9 @@ GLUE2_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
 SUITES: dict[str, dict[str, tuple[str, ta.Any]]] = {
     'glue': GLUE_WORKLOADS,
     'glue2': GLUE2_WORKLOADS,
+    'game': GAME_WORKLOADS,
     'numeric': NUMERIC_WORKLOADS,
-    'all': {**GLUE_WORKLOADS, **GLUE2_WORKLOADS, **NUMERIC_WORKLOADS},
+    'all': {**GLUE_WORKLOADS, **GLUE2_WORKLOADS, **GAME_WORKLOADS, **NUMERIC_WORKLOADS},
 }
 
 
@@ -393,6 +390,7 @@ def _settle(
     end = start + max_s
     best = float('inf')
     stale = 0
+    batch = _calls_for(fn, arg, batch, 0.02)
     while (stale < patience or time.monotonic() - start < min_s) and time.monotonic() < end:
         t0 = time.perf_counter()
         for _ in range(batch):
@@ -405,8 +403,18 @@ def _settle(
             stale += 1
 
 
+def _calls_for(fn: ta.Callable, arg: ta.Any, most: int, budget_s: float) -> int:
+    # how many calls fit in about `budget_s` (at most `most`): the glue workloads keep their fixed counts, a
+    # milliseconds-long program (the game suite, docs/45) runs a handful per round instead of hundreds
+    t0 = time.perf_counter()
+    fn(arg)
+    one = time.perf_counter() - t0
+    return max(1, min(most, int(budget_s / max(one, 1e-9))))
+
+
 def _time_call(fn: ta.Callable, arg: ta.Any, *, rounds: int = 7, calls: int = 200) -> float:
-    # ns per call: min over `rounds` of a tight `calls`-call loop.
+    # ns per call: min over `rounds` of a tight `calls`-call loop (fewer calls for a slow workload).
+    calls = _calls_for(fn, arg, calls, 0.05)
     best = float('inf')
     for _ in range(rounds):
         t0 = time.perf_counter()
@@ -416,10 +424,17 @@ def _time_call(fn: ta.Callable, arg: ta.Any, *, rounds: int = 7, calls: int = 20
     return best / calls * 1e9
 
 
+# each workload's result in the interpreter: every JIT column's must equal it (a bench run is a differential test too)
+_EXPECTED: dict[str, ta.Any] = {}
+
+
 def _bench_ceval(workloads: ta.Mapping[str, tuple[str, ta.Any]]) -> dict[str, float]:
     out: dict[str, float] = {}
     for name, (src, arg) in workloads.items():
         fn, a = _make(src, arg)
+        first, second = fn(a), fn(a)
+        if first == second:  # (a workload that keeps state across calls - attr_update's counter - is not checked)
+            _EXPECTED[name] = first
         _settle(fn, a)
         out[name] = _time_call(fn, a)
     return out
@@ -431,10 +446,12 @@ def _bench_jit(
         **install_kwargs: ta.Any,
 ) -> dict[str, float]:
     out: dict[str, float] = {}
+    # each program's namespace is built before the JIT is on: building it - a @dataclass decorator, say - runs a pile of
+    # stdlib code once, which at threshold=1 would queue every function of it ahead of the workload's own
+    made = {name: _make(src, arg) for name, (src, arg) in workloads.items()}
     install(threshold=1, **install_kwargs)
     try:
-        for name, (src, arg) in workloads.items():
-            fn, a = _make(src, arg)
+        for name, (fn, a) in made.items():
             _wait(fn, kind=kind, arg=a)
             # Measure with nothing compiling: the timing helpers themselves are queued on first use (threshold=1), and
             # a concurrent compile's allocation drives stop-the-world GC pauses into the timed thread - which inflated
@@ -443,6 +460,8 @@ def _bench_jit(
             _settle(fn, a)
             wait_jit_idle()
             out[name] = _time_call(fn, a)
+            if name in _EXPECTED and (got := fn(a)) != _EXPECTED[name]:
+                raise AssertionError(f'{name}: the JIT gave {got!r}, the interpreter {_EXPECTED[name]!r}')
     finally:
         shutdown()
     return out

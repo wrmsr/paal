@@ -8,6 +8,7 @@ post-loop locals included.
 """
 import sys
 import time
+import typing as ta
 
 import pytest
 
@@ -263,3 +264,63 @@ def test_truth_tests_and_none_checks_in_a_carried_loop() -> None:
         with pytest.raises(TypeError):                 # a TypeError mid-loop
             ns['counting']([ns['F'](*r) for r in [*rows[:5], (True, 'x')]])
         same(rows)
+
+
+_SIGNAL_SRC = """
+def counting(n):
+    s = 0
+    for i in range(n):
+        s += 1
+    return s
+"""
+
+
+@pytest.mark.parametrize('rebind', [False, True])
+def test_a_signal_handler_sees_and_rebinds_carried_locals(rebind: bool) -> None:
+    # A signal handler runs at a back-edge's periodic check, handed the running frame: it must read the carried
+    # accumulator's current value, and a value it rebinds must stick (docs/45) - the carried locals are spilled around
+    # the pending work
+    import os  # noqa: PLC0415
+    import signal  # noqa: PLC0415
+    import threading  # noqa: PLC0415
+
+    if not hasattr(signal, 'SIGUSR1'):
+        pytest.skip('no SIGUSR1')
+    ns: dict = {}
+    exec(compile(_SIGNAL_SRC, '<signal_carry>', 'exec'), ns)  # noqa: S102
+    fn = ns['counting']
+    seen: list = []
+
+    def handler(signum: int, frame: ta.Any) -> None:
+        while frame is not None and frame.f_code.co_name != 'counting':
+            frame = frame.f_back
+        if frame is None or seen or 'i' not in frame.f_locals:  # (before the loop: nothing to check yet)
+            return
+        seen.append((frame.f_locals['s'], frame.f_locals['i']))
+        if rebind:
+            frame.f_locals['s'] = 1_000_000
+
+    previous = signal.signal(signal.SIGUSR1, handler)
+    try:
+        with jit_session(threshold=1, specialize=True):
+            assert _carried(fn, 1000).get('loop_carried')
+            n = 200_000_000
+            done = threading.Event()
+
+            def send() -> None:
+                # every few milliseconds until the handler has seen the loop (a loaded machine delays any one signal)
+                while not seen and not done.is_set():
+                    time.sleep(0.005)
+                    os.kill(os.getpid(), signal.SIGUSR1)
+
+            sender = threading.Thread(target=send)
+            sender.start()
+            result = fn(n)
+            done.set()
+            sender.join()
+    finally:
+        signal.signal(signal.SIGUSR1, previous)
+    assert seen, 'the handler never ran during the loop'
+    s, i = seen[0]
+    assert s == i + 1, seen  # the value as of the back-edge, not the stale box from before the loop
+    assert result == (1_000_000 + (n - 1 - i) if rebind else n)

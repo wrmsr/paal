@@ -28,12 +28,15 @@ def _callee_feedback(code: types.CodeType) -> FeedbackBuffer | None:
     return feedback_of(get_compiled_metadata(code))
 
 
-@pytest.mark.parametrize('arch', ['arm64', 'amd64'])
-def test_optimized_tier_compiles_for_every_arch(arch: str) -> None:
-    if not native_backend():
-        pytest.skip('no native backend for this arch (the feedback is recorded natively)')
-
-    workloads = {name: bench._make(src, arg) for name, (src, arg) in bench.SUITES['all'].items()}  # noqa: SLF001
+def _compile_all(arch: str, suites: tuple[str, ...], only: str | None = None) -> dict[str, set[str]]:
+    # every workload of `suites` (or just `only`), warmed natively to the optimizing tier, then compiled again for
+    # `arch` from the same feedback; {workload -> the optimizations its compile used}
+    workloads = {
+        name: bench._make(src, arg)  # noqa: SLF001
+        for suite in suites
+        for name, (src, arg) in bench.SUITES[suite].items()
+        if only is None or name == only
+    }
     features: dict[str, set[str]] = {}
     with jit_session(threshold=1, specialize=True):
         for fn, arg in workloads.values():
@@ -63,7 +66,24 @@ def test_optimized_tier_compiles_for_every_arch(arch: str) -> None:
                 )
                 if v
             }
+    return features
+
+
+@pytest.mark.parametrize('arch', ['arm64', 'amd64'])
+def test_optimized_tier_compiles_for_every_arch(arch: str) -> None:
+    if not native_backend():
+        pytest.skip('no native backend for this arch (the feedback is recorded natively)')
+    features = _compile_all(arch, ('glue', 'glue2', 'numeric'))
 
     # the corpus really exercises each optimization on this arch
     seen = set().union(*features.values())
     assert {'attr_cache', 'method_cache', 'inlined', 'loop_carried', 'global_cache', 'inline_nested'} <= seen, features
+
+
+@pytest.mark.parametrize('name', sorted(bench.SUITES['game']))
+@pytest.mark.parametrize('arch', ['arm64', 'amd64'])
+def test_whole_programs_compile_for_every_arch(arch: str, name: str) -> None:
+    # the composition suite (docs/45): whole programs reach op shapes the microbenchmarks do not
+    if not native_backend():
+        pytest.skip('no native backend for this arch (the feedback is recorded natively)')
+    assert _compile_all(arch, ('game',), only=name)

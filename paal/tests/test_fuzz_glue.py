@@ -7,11 +7,13 @@ function runs in the interpreter, is driven to the optimizing tier on typical in
 interpreter on typical AND atypical inputs (other classes, missing attributes, big ints, floats, None): values, and
 exception types and messages. Inputs are rebuilt for every run, since the functions mutate them.
 """
+import dataclasses
 import os
 import random
 import threading
 import time
 import types
+import typing as ta
 
 import pytest
 
@@ -26,6 +28,25 @@ from ..testing import wait_compiled
 
 # seeds per run; a wider sweep is a test-suite switch: PAAL_FUZZ_SEEDS=200 pytest paal/tests/test_fuzz_glue.py
 _SEEDS = int(os.environ.get('PAAL_FUZZ_SEEDS', '6'))
+
+
+class _NT(ta.NamedTuple):
+    # constructed directly at a planned call site, its fields read by index (docs/45)
+    a: object
+    b: object
+
+
+@dataclasses.dataclass(frozen=True)
+class _FD:
+    # a frozen dataclass constructed directly (docs/45)
+    x: object
+    y: object = 0
+
+
+def _namespace() -> dict:
+    # a program's namespace: the records are made here, not by its source - a class decorator run inside a JIT session
+    # queues the whole dataclasses machinery ahead of the program at threshold=1
+    return {'NT': _NT, 'FD': _FD}
 
 
 _PRELUDE = """
@@ -69,6 +90,7 @@ def pair(a, b=3):
     return a - b
 
 K1 = 1
+
 
 def lf(x):
     return x + K1
@@ -206,6 +228,10 @@ _STMTS = [
     'acc.append(wrap([{i}]))',
     'acc.append(wrap({o}) is {o})',
     'acc.append(via({o}))',
+    'acc.append(NT({i}, {o}.v).b)',
+    'acc.append(NT({o}.v, {i}))',
+    'acc.append(FD({i}, {o}.v).y)',
+    'acc.append(FD({o}.v, [{i}]))',
 ]
 
 
@@ -252,7 +278,7 @@ def test_glue_fuzz_matches_the_interpreter(seed: int) -> None:
     src = _PRELUDE + ''.join(_program(rng, n) for n in names)
 
     def fresh() -> dict:
-        ns: dict = {}
+        ns: dict = _namespace()
         exec(compile(src, f'<glue-fuzz-{seed}>', 'exec'), ns)  # noqa: S102
         return ns
 
@@ -304,7 +330,7 @@ def test_glue_fuzz_under_threads(seed: int) -> None:
     rng = random.Random(77 + seed)
     names = [f'f{k}' for k in range(4)]
     src = _PRELUDE + ''.join(_program(rng, n) for n in names)
-    ns: dict = {}
+    ns: dict = _namespace()
     with jit_session(threshold=1, specialize=True):
         exec(compile(src, f'<glue-fuzz-threads-{seed}>', 'exec'), ns)  # noqa: S102
         shared = [_typical(ns, random.Random(seed)), _atypical(ns, random.Random(seed + 1))]
@@ -349,7 +375,7 @@ def test_glue_fuzz_under_chaos(seed: int) -> None:
     rng = random.Random(4242 + seed)
     names = [f'f{k}' for k in range(4)]
     src = _PRELUDE + ''.join(_program(rng, n) for n in names)
-    ns: dict = {}
+    ns: dict = _namespace()
     mon = sys.monitoring
     tool = 4
     with jit_session(threshold=1, specialize=True):
@@ -363,6 +389,11 @@ def test_glue_fuzz_under_chaos(seed: int) -> None:
         unexpected: list = []
         original_get = ns['Box'].get
         original_lf = ns['lf']
+        original_fd_init = ns['FD'].__init__
+
+        def swapped_fd_init(self: ta.Any, x: object, y: object = 0) -> None:
+            object.__setattr__(self, 'x', y)
+            object.__setattr__(self, 'y', x)
 
         def worker(k: int) -> None:
             local = random.Random(k)
@@ -394,10 +425,14 @@ def test_glue_fuzz_under_chaos(seed: int) -> None:
                     elif r < 0.75:
                         ns[f'junk{local.randrange(50)}'] = r
                         ns.pop(f'junk{local.randrange(50)}', None)
-                    elif r < 0.85:  # a global an inlined chain calls, rebound and back
+                    elif r < 0.80:  # a global an inlined chain calls, rebound and back
                         ns['lf'] = lambda x: x + 1
                         time.sleep(0.002)
                         ns['lf'] = original_lf
+                    elif r < 0.85:  # a directly constructed class's __init__ replaced and back
+                        ns['FD'].__init__ = swapped_fd_init
+                        time.sleep(0.002)
+                        ns['FD'].__init__ = original_fd_init
                     else:
                         time.sleep(0.001)
             finally:

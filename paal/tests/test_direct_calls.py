@@ -323,9 +323,97 @@ def class_shapes(x):  # noqa: ANN001, ANN202
     )
 
 
+@dataclasses.dataclass(frozen=True)
+class _Frozen:
+    a: int
+    b: object
+
+    def __post_init__(self) -> None:
+        if self.a < 0:
+            raise ValueError('negative')
+
+
+class _Guarded:
+    __slots__ = ('_v', 'w')
+
+    @property
+    def v(self) -> int:
+        return self._v
+
+    @v.setter
+    def v(self, value: int) -> None:
+        if value == 13:
+            raise ValueError('unlucky')
+        self._v = value * 2
+
+
+class _SetattrMeta(type):
+    pass
+
+
+class _ViaMetaClass(metaclass=_SetattrMeta):
+    pass
+
+
+def setattr_shapes(x):  # noqa: ANN001, ANN202
+    # object.__setattr__ (docs/45): a frozen dataclass's __init__, and called directly - every way it must refuse
+    fr = _Frozen(x, [x])
+    g = _Guarded()
+    object.__setattr__(g, 'v', x)          # a property setter: Python code runs
+    object.__setattr__(g, 'w', 'slot')     # a __slots__ member
+    p = _Plain(1, 2)
+    object.__setattr__(p, 'c', x)          # an ordinary instance's dict
+    errors = []
+    # each a direct CALL (not through *args, which takes another path)
+    for k in range(6):
+        try:
+            if k == 0:
+                object.__setattr__(g, 'v', 13)              # the setter raises
+            elif k == 1:
+                object.__setattr__(g, 'nope', 1)            # no such slot
+            elif k == 2:
+                object.__setattr__(p, 5, 1)                 # type: ignore[arg-type]  # a non-str name
+            elif k == 3:
+                object.__setattr__(_ViaMetaClass, 'z', 1)   # a type: the hackcheck refuses (C-level type_setattro)
+            elif k == 4:
+                object.__setattr__(5, 'z', 1)               # an int: no __dict__
+            else:
+                object.__setattr__(fr, 'a')                 # type: ignore[call-arg]  # the wrong argument count
+            errors.append('ok')
+        except (AttributeError, TypeError, ValueError) as e:
+            errors.append(f'{type(e).__name__}: {e}')
+    return (
+        fr, fr.a, fr.b, _err(_Frozen, -1, None),
+        g.v, g.w, vars(p),  # type: ignore[attr-defined]
+        errors, 'z' in vars(_ViaMetaClass),
+    )
+
+
+class _Appending(list):
+    def append(self, v):  # noqa: ANN001, ANN202
+        super().append(('wrapped', v))
+
+
+def append_shapes(x):  # noqa: ANN001, ANN202
+    # CALL_LIST_APPEND (docs/45): list.append itself, on a list or a subclass; an override is another callable
+    out = []
+    out.append(x)
+    sub = _MyList()
+    sub.append(x)
+    over = _Appending()
+    over.append(x)
+    list.append(out, -x)
+    errors = []
+    try:
+        list.append(5, 1)  # type: ignore[arg-type]  # not a list: the descriptor's own TypeError
+    except TypeError as e:
+        errors.append(str(e))
+    return out, sub, over, errors
+
+
 _CASES = [
     (calls, (3,)), (caught, (2,)), (uncaught, (1,)), (deep, (40,)), (method_forms, (2,)), (builtin_shapes, (4,)),
-    (class_shapes, (6,)),
+    (class_shapes, (6,)), (setattr_shapes, (5,)), (append_shapes, (7,)),
 ]
 
 
@@ -439,3 +527,28 @@ def test_instantiation_binds_keywords_and_defaults(fn) -> None:  # noqa: ANN001
             got = fn(4)
             assert (got if isinstance(got, (str, tuple)) else vars(got)) == (
                 expected if isinstance(expected, (str, tuple)) else vars(expected))
+
+
+def _append_many(target, n):  # noqa: ANN001, ANN202
+    for i in range(n):
+        target.append(i)
+    return len(target)
+
+
+def test_concurrent_appends_all_land() -> None:
+    # four threads appending to one list through CALL_LIST_APPEND's non-blocking lock: a contended append takes the
+    # method descriptor's waiting path - every one lands
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+    import threading  # noqa: PLC0415
+
+    with jit_session(threshold=1, specialize=True):
+        drive_to_optimized(_append_many, [], 10)
+        shared: list = []
+        threads = [threading.Thread(target=_append_many, args=(shared, 20000)) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert len(shared) == 80000
+        assert sorted(shared) == sorted(list(range(20000)) * 4)

@@ -56,6 +56,7 @@ INSTRUMENTED_OPS: frozenset[str] = frozenset({
     'CONTAINS_OP',
     'LOAD_ATTR',   # the receiver operand - profiles receiver types for the (future) method-call inline cache
     'STORE_ATTR',  # (value, owner) - the owner's type plans the attribute-store cache (docs/43)
+    'STORE_SUBSCR',  # (value, container, sub) - list[int] stores (docs/45)
 })
 
 # opcodes whose single feedback word records the callee's code object instead of an operand type (docs/43)
@@ -158,7 +159,7 @@ class FeedbackBuffer:
         for offset, slots in self._sites.items():
             words = [self._word(slots.word_base + k) for k in range(slots.noperands)]
             if slots.op in CALLEE_OPS:
-                operands = tuple(_read_callee(w, resolve_code) for w in words)
+                operands = tuple(_read_callee(w, resolve_code, live) for w in words)
             elif slots.bimorphic:
                 operands = (_read_bimorphic(words[0], self._word(slots.word_base + 1), live),)
             else:
@@ -185,27 +186,28 @@ def _read_bimorphic(first: int, second: int, live: ta.Mapping[int, type]) -> Typ
     return TypeFeedback('bimorphic', live.get(first), type2=live.get(second))
 
 
-def _read_callee(word: int, resolve_code: ta.Callable[[int], types.CodeType | None] | None) -> TypeFeedback:
+def _read_callee(
+        word: int,
+        resolve_code: ta.Callable[[int], types.CodeType | None] | None,
+        live: ta.Mapping[int, type],
+) -> TypeFeedback:
+    # a function's code, or - a class called (docs/45) - the class itself, when either is still alive
     if word == 0:
         return TypeFeedback('unobserved')
     if word == POLYMORPHIC:
         return TypeFeedback('polymorphic')
-    return TypeFeedback('monomorphic', code=resolve_code(word) if resolve_code is not None else None)
+    code = resolve_code(word) if resolve_code is not None else None
+    return TypeFeedback('monomorphic', None if code is not None else live.get(word), code=code)
 
 
 def _live_types() -> dict[int, type]:
     # {address -> type} for every live type, without dereferencing any recorded address: a borrowed type pointer in a
     # feedback word may outlive its type, and its memory may since hold anything. Every live type is reachable through
-    # object's subclass lists (a few thousand types: ~1 ms, once per readout).
-    seen: dict[int, type] = {}
-    stack: list[type] = [object]
-    while stack:
-        t = stack.pop()
-        if id(t) in seen:
-            continue
-        seen[id(t)] = t
-        stack.extend(type.__subclasses__(t))
-    return seen
+    # object's subclass lists (a few thousand types: ~1 ms, once per readout) - walked in C inside a stop-the-world
+    # pause (docs/45): walked from the JIT thread while another thread freed a class, CPython's __subclasses__ crashed.
+    from . import _rt  # noqa: PLC0415  (the runtime extension; feedback stays importable without it at module level)
+
+    return _rt.live_types()
 
 
 def feedback_of(metadata: ta.Mapping[str, ta.Any] | None) -> FeedbackBuffer | None:

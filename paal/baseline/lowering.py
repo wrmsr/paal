@@ -81,7 +81,10 @@ from ..utils import check
 from .caches import AttrCacheEntry
 from .caches import GlobalCacheCells
 from .caches import MethodCacheEntry
+from .caches import RecordCtor
 from .caches import StoreAttrEntry
+from .caches import module_attr_key
+from .caches import record_ctor_key
 from .frontend import Block
 from .frontend import DecodedCode
 from .frontend import DecodedInstr
@@ -240,6 +243,7 @@ class _Lowering:
             attr_cache: dict[int, AttrCacheEntry] | None = None,
             consts: tuple[object, ...] | None = None,
             global_cells: GlobalCacheCells | None = None,
+            record_ctors: dict[int, RecordCtor] | None = None,
             direct_calls: bool = False,
             names: tuple[str, ...] | None = None,
             store_cache: dict[int, StoreAttrEntry] | None = None,
@@ -292,6 +296,7 @@ class _Lowering:
         # LOAD_GLOBAL's self-filling cache cells (docs/42): CPython's LOAD_GLOBAL_MODULE / _BUILTIN guards, read from a
         # per-site cell the slow path fills. None => the plain paal_load_global call (the baseline tier).
         self._global_cells = global_cells
+        self._record_ctors = record_ctors or {}  # {CALL offset -> a NamedTuple constructed directly} (docs/45)
         self._all_global_cells = global_cells  # (inlined bodies' cells included; not swapped out while splicing)
 
         # bytecode offsets at which to bail out to the interpreter: the JIT runs the prefix, then materializes the frame
@@ -962,6 +967,9 @@ class _Lowering:
             return self._lower_method_cache(instr, self._poly_method_cache[instr.offset])
         if instr.offset in self._attr_cache and oi.name == 'LOAD_ATTR':
             return self._lower_attr_cache(instr, self._attr_cache[instr.offset])
+        if oi.name == 'LOAD_ATTR' and self._global_cells is not None and \
+                module_attr_key(instr.offset) in self._global_cells.offsets:
+            return self._lower_module_attr(instr, self._global_cells.addr(module_attr_key(instr.offset)))
         if oi.name == 'LOAD_GLOBAL' and self._global_cells is not None and instr.offset in self._global_cells.offsets:
             return self._lower_global_cache(instr, self._global_cells.addr(instr.offset))
         if oi.name == 'FORMAT_SIMPLE' and self._direct_calls:
@@ -1015,7 +1023,129 @@ class _Lowering:
             return self._lower_specialized_compare(instr, spec.split(':', 1)[1])
         if spec.startswith('tobool:'):
             return self._lower_specialized_to_bool(instr, spec.split(':', 1)[1])
+        if spec.startswith('sub:'):
+            return self._lower_subscr(instr, spec.split(':', 1)[1])
+        if spec == 'store:list_int':
+            return self._lower_store_subscr_list(instr)
         return self._lower_specialized_binop(instr, spec)
+
+    def _subscr_index(self, idx_o: Value, miss: str) -> Value:
+        # a subscript's index: an exact int, non-negative and compact (CPython's _PyLong_IsNonNegativeCompact), as a
+        # machine value; anything else to `miss`
+        self._guard_type(idx_o, _PY_INT_ADDR, miss)
+        tag = self._b.load(self._b.add(idx_o, _LONG['tag_offset']), ty=Ty.L)
+        ok = self._new_cont()
+        self._b.jnz(self._b.cmp('culel', tag, 8, ty=Ty.W), ok, miss)  # lv_tag <= 1 << NON_SIZE_BITS
+        self._b.block(ok)
+        return self._compact_value(idx_o, tag)
+
+    def _subscr_miss(self, instr: DecodedInstr, depth: int) -> None:
+        # a specialized subscript's miss: inside an inlined body the inline deopt, in a carried region flush and
+        # deopt (the generic op runs arbitrary Python - __getitem__, __index__), else the generic op itself
+        if self._inline_ctx is not None:
+            self._b.jmp(self._error_dest(instr, depth))
+        elif self._cur_region:
+            self._flush_carried(depth)
+            self._emit_deopt_to_ceval(instr)
+        else:
+            self._lower_generic(instr)
+
+    def _lower_subscr(self, instr: DecodedInstr, kind: str) -> Env:
+        # BINARY_OP [] specialized from feedback (docs/45): CPython's BINARY_OP_SUBSCR_LIST_INT / _TUPLE_INT. A list is
+        # read as its free-threaded build does (_PyList_GetItemRef: owned by this thread or shared, size then the item
+        # array's capacity, the item taken by try-incref-compare); a tuple's items live as long as the tuple. Any miss -
+        # another type, a negative or big index, out of range, a racing resize - is _subscr_miss.
+        depth = instr.stack_depth
+        base = self._nlp + depth - 2
+        cont = self._borrow_obj(self._b.load(self._slot_addr(base), ty=Ty.L))
+        idx_o = self._borrow_obj(self._b.load(self._slot_addr(base + 1), ty=Ty.L))
+        miss = self._new_cont()
+        after = self._new_cont()
+        strong = self._inline_ctx is not None  # (an inlined body's values live in scratch, which the GC does not scan)
+        self._guard_type(cont, _OBJ.list_type_addr if kind == 'list_int' else _OBJ.tuple_type_addr, miss)
+        index = self._subscr_index(idx_o, miss)
+        size = self._b.load(self._b.add(cont, _OBJ.var_size_offset), ty=Ty.L)
+        in_size = self._new_cont()
+        self._b.jnz(self._b.cmp('cultl', index, size, ty=Ty.W), in_size, miss)
+        self._b.block(in_size)
+        if kind == 'list_int':
+            owned = self._b.cmp(
+                'ceql', self._b.load(self._b.add(cont, _OBJ.ob_tid_offset), ty=Ty.L), self._b.tid, ty=Ty.W)
+            shared = self._b.and_(
+                self._b.load(self._b.add(cont, _OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub'), _OBJ.gc_bits_shared,
+                ty=Ty.W)
+            readable = self._new_cont()
+            self._b.jnz(self._b.or_(owned, shared, ty=Ty.W), readable, miss)
+            self._b.block(readable)
+            items = self._b.load(self._b.add(cont, _OBJ.list_items_offset), ty=Ty.L)
+            has_items = self._new_cont()
+            self._b.jnz_nonnull(items, has_items, miss)
+            self._b.block(has_items)
+            in_cap = self._new_cont()
+            cap = self._b.load(self._b.sub(items, 8), ty=Ty.L)  # the item array's header: its capacity
+            self._b.jnz(self._b.cmp('cultl', index, cap, ty=Ty.W), in_cap, miss)
+            self._b.block(in_cap)
+            item_addr = self._b.add(items, self._b.mul(index, 8))
+            obj = self._b.load(item_addr, ty=Ty.L)
+            has_obj = self._new_cont()
+            self._b.jnz_nonnull(obj, has_obj, miss)
+            self._b.block(has_obj)
+            res = self._b.sr_try_new_compare(item_addr, obj, strong=strong)
+            took = self._new_cont()
+            self._b.jnz_nonnull(res, took, miss)
+            self._b.block(took)
+        else:
+            item = self._b.load(self._b.add(self._b.add(cont, _OBJ.tuple_items_offset), self._b.mul(index, 8)), ty=Ty.L)
+            if strong:
+                self._b.incref(item)
+                res = item
+            else:
+                res = self._b.sr_new(item)
+        self._close_slot(base, 'paal_sr_close')      # DECREF_INPUTS: the container
+        self._close_slot(base + 1, 'paal_sr_close')  # and the index
+        self._b.store(res, self._slot_addr(base), ty=Ty.L)
+        self._sync_sp(depth - 1)
+        self._b.jmp(after)
+
+        self._b.block(miss)
+        self._subscr_miss(instr, depth)
+        if self._inline_ctx is None and not self._cur_region:
+            self._b.jmp(after)
+        self._b.block(after)
+        return {}
+
+    def _lower_store_subscr_list(self, instr: DecodedInstr) -> Env:
+        # STORE_SUBSCR (value, list, sub --) specialized from feedback (docs/45): CPython's STORE_SUBSCR_LIST_INT, the
+        # store itself in paal_store_subscr_list_int (the list's lock, taken without blocking). A miss - another type,
+        # a bad index, a contended lock - is the generic store.
+        depth = instr.stack_depth
+        base = self._nlp + depth - 3
+        value_o = self._borrow_obj(self._b.load(self._slot_addr(base), ty=Ty.L))
+        cont = self._borrow_obj(self._b.load(self._slot_addr(base + 1), ty=Ty.L))
+        idx_o = self._borrow_obj(self._b.load(self._slot_addr(base + 2), ty=Ty.L))
+        miss = self._new_cont()
+        after = self._new_cont()
+        self._guard_type(cont, _OBJ.list_type_addr, miss)
+        index = self._subscr_index(idx_o, miss)
+        self._sync_sp(depth)  # the replaced item's release may run a finalizer: inputs GC-visible
+        self._set_instr_ptr(instr)
+        stored = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_store_subscr_list_int']),
+            [(Ty.L, cont), (Ty.L, index), (Ty.L, value_o)], ty=Ty.W))
+        done = self._new_cont()
+        self._b.jnz(stored, done, miss)
+        self._b.block(done)
+        self._close_slot(base, 'paal_sr_close')      # DECREF_INPUTS: the value (the list took its own reference)
+        self._close_slot(base + 1, 'paal_sr_close')  # the list
+        self._close_slot(base + 2, 'paal_sr_close')  # the index
+        self._sync_sp(depth - 3)
+        self._b.jmp(after)
+
+        self._b.block(miss)
+        self._lower_generic(instr)
+        self._b.jmp(after)
+        self._b.block(after)
+        return {}
 
     def _lower_specialized_to_bool(self, instr: DecodedInstr, kind: str) -> Env:
         # TO_BOOL (value -- res) as CPython's TO_BOOL_BOOL / _INT / _NONE / _STR / _LIST (docs/43): guard the exact type
@@ -1128,6 +1258,24 @@ class _Lowering:
         self._b.block(after)
         return {}
 
+    def _attr_entry_slot(self, owner_o: Value, entry: AttrCacheEntry, miss: str) -> Value:
+        # the address an attribute-cache entry reads, past its kind's own guard (the type version already checked): an
+        # inline value (the values still valid), a __slots__ member (nothing more), or a NamedTuple field (docs/45: the
+        # index inside the tuple's size - a tuple subclass instance can be made shorter than its fields, which
+        # _tuplegetter answers with IndexError)
+        if entry.tuple_index >= 0:
+            size = self._b.load(self._b.add(owner_o, _OBJ.var_size_offset), ty=Ty.L)
+            in_size = self._new_cont()
+            self._b.jnz(self._b.cmp('csgtl', size, entry.tuple_index, ty=Ty.W), in_size, miss)
+            self._b.block(in_size)
+            return self._b.add(owner_o, _OBJ.tuple_items_offset + 8 * entry.tuple_index)
+        if not entry.is_slot:  # LOAD_ATTR_SLOT has no inline values to check (docs/42)
+            valid = self._b.load(self._b.add(owner_o, entry.valid_offset), ty=Ty.W, op='loadub')
+            ok_valid = self._new_cont()
+            self._b.jnz(valid, ok_valid, miss)
+            self._b.block(ok_valid)
+        return self._b.add(owner_o, entry.value_offset)
+
     def _lower_attr_cache(self, instr: DecodedInstr, entry: AttrCacheEntry) -> Env:
         # An instance-value attribute cache for LOAD_ATTR's attribute form (owner -- attr): CPython's
         # LOAD_ATTR_INSTANCE_VALUE, with its exact guards (docs/39). Py_TYPE(owner)->tp_version_tag == the planned
@@ -1150,13 +1298,7 @@ class _Lowering:
         self._b.jnz(self._b.cmp('ceqw', vt, entry.version, ty=Ty.W), ok_version, generic)
 
         self._b.block(ok_version)
-        if not entry.is_slot:  # LOAD_ATTR_SLOT has no inline values to check (docs/42)
-            valid = self._b.load(self._b.add(owner_o, entry.valid_offset), ty=Ty.W, op='loadub')
-            ok_valid = self._new_cont()
-            self._b.jnz(valid, ok_valid, generic)
-            self._b.block(ok_valid)
-
-        slot = self._b.add(owner_o, entry.value_offset)
+        slot = self._attr_entry_slot(owner_o, entry, generic)
         val = self._b.load(slot, ty=Ty.L)
         ok_set = self._new_cont()
         self._b.jnz_nonnull(val, ok_set, generic)
@@ -1231,6 +1373,73 @@ class _Lowering:
         if instr.oparg & 1:  # _PUSH_NULL_CONDITIONAL: the call form's NULL self_or_null above the value
             self._b.store(self._b.sr_null(), self._slot_addr(self._nlp + depth + 1), ty=Ty.L)
         self._sync_sp(depth + 1 + (instr.oparg & 1))
+        return {}
+
+    def _lower_module_attr(self, instr: DecodedInstr, cell: int) -> Env:
+        # LOAD_ATTR (owner -- attr, null?) on a module through its self-filling cell (docs/45): CPython's
+        # LOAD_ATTR_MODULE - the owner exactly a module, its dict's keys version the cell's, the entry still holding the
+        # name - read as LOAD_GLOBAL reads globals. The attribute replaces the owner; the method form pushes a NULL
+        # self above it (a module attribute is never a bound method). A miss refills the cell (no Python) and takes the
+        # ordinary attribute load; in a carried region it flushes and deopts instead.
+        depth = instr.stack_depth
+        slot = self._slot_addr(self._nlp + depth - 1)
+        owner_ref = self._b.load(slot, ty=Ty.L)
+        owner = self._borrow_obj(owner_ref)
+        miss = self._new_cont()
+        after = self._new_cont()
+        is_module = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', self._py_type(owner), _OBJ.module_type_addr, ty=Ty.W), is_module, miss)
+        self._b.block(is_module)
+        guard = self._b.load(Const(cell), ty=Ty.L)
+        filled = self._new_cont()
+        self._b.jnz(self._b.cmp('cnel', guard, 0, ty=Ty.W), filled, miss)
+        self._b.block(filled)
+        module_form = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', self._b.and_(guard, 0xFFFF_FFFF), 0, ty=Ty.W), module_form, miss)
+        self._b.block(module_form)
+        mdict = self._b.load(self._b.add(owner, _OBJ.module_dict_offset), ty=Ty.L)
+        self._guard_exact_shared_dict(mdict, miss)
+        keys = self._b.load(self._b.add(mdict, _OBJ.dict_keys_offset), ty=Ty.L)
+        ver = self._b.load_u32(self._b.add(keys, _OBJ.dictkeys_version_offset))
+        same = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', ver, self._b.shr(guard, 32), ty=Ty.W), same, miss)
+        self._b.block(same)
+        entry = self._b.load(Const(cell + 8), ty=Ty.L)
+        ok_entry = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', self._b.shr(entry, 32), ver, ty=Ty.W), ok_entry, miss)
+        self._b.block(ok_entry)
+        value_addr = self._b.add(keys, self._b.and_(entry, 0xFFFF_FFFF))
+        val = self._b.load(value_addr, ty=Ty.L)
+        has_val = self._new_cont()
+        self._b.jnz_nonnull(val, has_val, miss)
+        self._b.block(has_val)
+        ref = self._b.sr_try_new_compare(value_addr, val)
+        hit = self._new_cont()
+        self._b.jnz_nonnull(ref, hit, miss)
+        self._b.block(hit)
+        self._close_slot(self._nlp + depth - 1, 'paal_sr_close')  # DECREF_INPUTS: the module
+        self._b.store(ref, slot, ty=Ty.L)
+        if instr.oparg & 1:
+            self._b.store(self._b.sr_null(), self._slot_addr(self._nlp + depth), ty=Ty.L)
+        self._sync_sp(depth + (instr.oparg & 1))
+        self._b.jmp(after)
+
+        self._b.block(miss)
+        self._sync_sp(depth)
+        self._b.call(
+            self._fnptr(self._h['paal_module_attr_refill']),
+            [(Ty.L, owner), (Ty.L, Const(id(check.not_none(self._names)[instr.oparg >> 1]))), (Ty.L, Const(cell))],
+            ty=None)
+        if self._cur_region:
+            self._flush_carried(depth)
+            self._emit_deopt_to_ceval(instr)
+        else:
+            if instr.oparg & 1 and self._direct_calls and self._names is not None:
+                self._lower_load_method(instr, self._names[instr.oparg >> 1])
+            else:
+                self._lower_generic(instr)
+            self._b.jmp(after)
+        self._b.block(after)
         return {}
 
     def _inline_load_global(self, instr: DecodedInstr, plan: InlinePlan) -> None:
@@ -1650,33 +1859,44 @@ class _Lowering:
         self._b.block(done)
 
     def _emit_feedback_callee(self, slot_index: int, word_index: int) -> None:
-        # A CALL site's callee (docs/43): the callable's __code__ when it is a plain function, else POLYMORPHIC - the
-        # same monomorphic-or-polymorphic state machine as an operand type. Two loads and a compare; no refcount.
+        # A CALL site's callee (docs/43): the callable's __code__ when it is a plain function, the class itself when it
+        # is a class whose metaclass is exactly type (docs/45), else POLYMORPHIC - the same monomorphic-or-polymorphic
+        # state machine as an operand type. A few loads and compares; no refcount.
         word = self._b.copy(check.not_none(self._feedback).word_addr(word_index))
         callable_o = self._borrow_obj(self._b.load(self._slot_addr(slot_index), ty=Ty.L))
         is_func = self._new_cont()
         not_func = self._new_cont()
-        record = self._new_cont()
-        poly = self._new_cont()
+        is_class = self._new_cont()
+        not_class = self._new_cont()
         done = self._new_cont()
-        self._b.jnz(self._b.cmp('ceql', self._py_type(callable_o), _OBJ.function_type_addr, ty=Ty.W), is_func, not_func)
+        tp = self._py_type(callable_o)
+        self._b.jnz(self._b.cmp('ceql', tp, _OBJ.function_type_addr, ty=Ty.W), is_func, not_func)
         self._b.block(not_func)
+        self._b.jnz(self._b.cmp('ceql', tp, _OBJ.type_type_addr, ty=Ty.W), is_class, not_class)
+        self._b.block(not_class)
         self._b.store(POLYMORPHIC, word, ty=Ty.L)
         self._b.jmp(done)
         self._b.block(is_func)
-        code = self._b.load(self._b.add(callable_o, _OBJ.function_code_offset), ty=Ty.L)
+        self._record_callee(word, self._b.load(self._b.add(callable_o, _OBJ.function_code_offset), ty=Ty.L), done)
+        self._b.block(is_class)
+        self._record_callee(word, callable_o, done)
+        self._b.block(done)
+
+    def _record_callee(self, word: Value, value: Value, done: str) -> None:
+        # the first value seen is recorded; a different one later makes the site POLYMORPHIC
+        record = self._new_cont()
+        poly = self._new_cont()
         cur = self._b.load(word, ty=Ty.L)
         self._b.jnz(self._b.cmp('ceql', cur, 0, ty=Ty.W), record, poly)
         self._b.block(record)
-        self._b.store(code, word, ty=Ty.L)
+        self._b.store(value, word, ty=Ty.L)
         self._b.jmp(done)
-        self._b.block(poly)  # seen before: keep it if the same code, else polymorphic
+        self._b.block(poly)  # seen before: keep it if the same, else polymorphic
         differs = self._new_cont()
-        self._b.jnz(self._b.cmp('ceql', cur, code, ty=Ty.W), done, differs)
+        self._b.jnz(self._b.cmp('ceql', cur, value, ty=Ty.W), done, differs)
         self._b.block(differs)
         self._b.store(POLYMORPHIC, word, ty=Ty.L)
         self._b.jmp(done)
-        self._b.block(done)
 
     def _emit_feedback_operand(self, slot_index: int, word_index: int) -> None:
         # Observe localsplus[slot_index]'s type into feedback word `word_index`, advancing a monomorphic-or-polymorphic
@@ -1702,7 +1922,66 @@ class _Lowering:
         self._b.jmp(done)
         self._b.block(done)
 
-    def _lower_call(self, instr: DecodedInstr, *, kw: bool = False) -> Env:
+    def _lower_record_ctor(self, instr: DecodedInstr, ctor: RecordCtor) -> Env:
+        # CALL constructing a NamedTuple directly (docs/45): the callable exactly the planned class at the planned
+        # version (so its __new__ is still the planned function), no self, then paal_new_tuple_record - which checks the
+        # rest and builds the instance as tuple_subtype_new does. PAAL_NOT_HANDLED, or any guard missing, is the
+        # ordinary call; NULL is an error with the window intact.
+        n_in = 2 + instr.oparg
+        base = self._nlp + instr.stack_depth - n_in
+        cls = self._borrow_obj(self._b.load(self._slot_addr(base), ty=Ty.L))
+        miss = self._new_cont()
+        after = self._new_cont()
+        same = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', cls, ctor.type_addr, ty=Ty.W), same, miss)
+        self._b.block(same)
+        no_self = self._new_cont()
+        self._b.jnz(self._b.sr_is_null(self._b.load(self._slot_addr(base + 1), ty=Ty.L)), no_self, miss)
+        self._b.block(no_self)
+        vt = self._b.load_u32(self._b.add(cls, _TYPE['version_offset']))
+        current = self._new_cont()
+        self._b.jnz(self._b.cmp('ceqw', vt, ctor.version, ty=Ty.W), current, miss)
+        self._b.block(current)
+        self._sync_sp(instr.stack_depth)  # (allocation may collect: the window GC-visible)
+        self._set_instr_ptr(instr)
+        if ctor.kind == 'dataclass':
+            res = check.not_none(self._b.call(
+                self._fnptr(self._h['paal_new_dataclass']),
+                [(Ty.L, cls), (Ty.L, self._slot_addr(base + 2)), (Ty.L, Const(ctor.nfields)),
+                 (Ty.L, Const(ctor.stores_addr)), (Ty.L, Const(ctor.new_fn_addr)), (Ty.L, Const(ctor.new_code_addr)),
+                 (Ty.L, Const(ctor.cell_addr))],
+                ty=Ty.L))
+        else:
+            cell = check.not_none(self._all_global_cells).addr(record_ctor_key(instr.offset))
+            res = check.not_none(self._b.call(
+                self._fnptr(self._h['paal_new_tuple_record']),
+                [(Ty.L, cls), (Ty.L, self._slot_addr(base + 2)), (Ty.L, Const(ctor.nfields)),
+                 (Ty.L, Const(ctor.new_fn_addr)), (Ty.L, Const(ctor.new_code_addr)), (Ty.L, Const(cell))],
+                ty=Ty.L))
+        handled = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', res, 1, ty=Ty.L), miss, handled)  # PAAL_NOT_HANDLED
+        self._b.block(handled)
+        made = self._new_cont()
+        self._b.jnz_nonnull(res, made, self._error_dest(instr, instr.stack_depth))
+        self._b.block(made)
+        self._close_slot(base, 'paal_sr_close')       # DECREF_INPUTS: the class
+        self._close_slot(base + 1, 'paal_sr_xclose')  # the NULL self
+        for k in range(instr.oparg):
+            self._close_slot(base + 2 + k, 'paal_sr_close')  # the field values (the instance took its own references)
+        self._b.store(self._b.sr_steal(res), self._slot_addr(base), ty=Ty.L)
+        self._sync_sp(instr.stack_depth - n_in + 1)
+        self._b.jmp(after)
+
+        self._b.block(miss)
+        self._lower_call(instr, record=False)
+        self._b.jmp(after)
+        self._b.block(after)
+        return {}
+
+    def _lower_call(self, instr: DecodedInstr, *, kw: bool = False, record: bool = True) -> Env:
+        if record and not kw and (ctor := self._record_ctors.get(instr.offset)) is not None and \
+                self._inline_ctx is None:
+            return self._lower_record_ctor(instr, ctor)
         # CALL's bespoke path (kw=True for CALL_KW). The window is [callable, self_or_null, args[oparg] (, kwnames)] at
         # localsplus[base..]. paal_call[_kw] reads it in place and vectorcalls (leaving the inputs live); on success we
         # steal the result and close callable + self_or_null + each arg (+ kwnames), then push the result over the
@@ -2015,12 +2294,7 @@ class _Lowering:
         ok_version = self._new_cont()
         self._b.jnz(self._b.cmp('ceqw', vt, entry.version, ty=Ty.W), ok_version, miss)
         self._b.block(ok_version)
-        if not entry.is_slot:
-            valid = self._b.load(self._b.add(owner_o, entry.valid_offset), ty=Ty.W, op='loadub')
-            ok_valid = self._new_cont()
-            self._b.jnz(valid, ok_valid, miss)
-            self._b.block(ok_valid)
-        slot = self._b.add(owner_o, entry.value_offset)
+        slot = self._attr_entry_slot(owner_o, entry, miss)
         after = self._new_cont()
         self._b.jmp(after)
 
@@ -2874,6 +3148,13 @@ class _Lowering:
 
         self._b.block(slow)
         self._b.store(_PERIODIC_EVERY, countdown, ty=Ty.L)
+        # In a carried region the pending work - a signal handler, handed this very frame - is arbitrary Python that
+        # may read or rebind the frame's locals: spill the carried locals around it (docs/45), as FOR_ITER's generic
+        # path does - flushed before, re-read guarded after, and no second flush on the way out (it would overwrite a
+        # value the handler rebound).
+        spilled = self._cur_region and bool(self._carried_scratch)
+        if spilled:
+            self._flush_carried(instr.stack_depth)
         self._sync_sp(instr.stack_depth)
         self._set_instr_ptr(instr)
         # 0: an exception (pending work raised); 2: monitoring now wants this frame's events - global, or local events
@@ -2882,15 +3163,29 @@ class _Lowering:
         res = check.not_none(self._b.call(
             self._fnptr(self._h[intr.sym]), [(Ty.L, self._tstate), (Ty.L, self._frame)], ty=Ty.L))
         checked = self._new_cont()
-        self._b.jnz_nonnull(res, checked, self._error_dest(instr, instr.stack_depth))
+        if spilled:
+            self._cur_region = False
+            error = self._error_dest(instr, instr.stack_depth)
+            self._cur_region = True
+        else:
+            error = self._error_dest(instr, instr.stack_depth)
+        self._b.jnz_nonnull(res, checked, error)
 
         self._b.block(checked)
         deopt = self._new_cont()
-        self._b.jnz(self._b.cmp('ceql', res, 2, ty=Ty.W), deopt, cont)
+        go_on = self._new_cont() if spilled else cont
+        self._b.jnz(self._b.cmp('ceql', res, 2, ty=Ty.W), deopt, go_on)
         self._b.block(deopt)
-        if self._cur_region:
+        if self._cur_region and not spilled:
             self._flush_carried(instr.stack_depth)
         self._emit_deopt_to_ceval(instr)
+        if spilled:
+            self._b.block(go_on)
+            bail = self._new_cont()
+            self._unbox_carried(bail, check_null=True)
+            self._b.jmp(cont)
+            self._b.block(bail)  # a rebound local no longer an int: the frame is boxed, resume this back-edge in ceval
+            self._emit_deopt_to_ceval(instr)
 
         self._b.block(cont)
         if intr.out:
@@ -2934,11 +3229,12 @@ def lower(
         names: tuple[str, ...] | None = None,
         store_cache: dict[int, StoreAttrEntry] | None = None,
         poly_method_cache: dict[int, tuple[MethodCacheEntry, ...]] | None = None,
+        record_ctors: dict[int, RecordCtor] | None = None,
 ) -> Function:
     return _Lowering(
         decoded, nlocalsplus=nlocalsplus, helpers=helpers, name=name,
         feedback=feedback, registers=registers, specialize=specialize, const_rhs=const_rhs,
         method_cache=method_cache, deopt_at=deopt_at, loop_carry=loop_carry, inline_plans=inline_plans,
         attr_cache=attr_cache, consts=consts, global_cells=global_cells, direct_calls=direct_calls, names=names,
-        store_cache=store_cache, poly_method_cache=poly_method_cache,
+        store_cache=store_cache, poly_method_cache=poly_method_cache, record_ctors=record_ctors,
     ).run()
