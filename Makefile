@@ -25,6 +25,10 @@ all:
 
 .PHONY: venv
 venv:
+	if ! [ -d .venv ] ; then \
+		~/.pyenv/versions/3.14.10t/bin/python -mvenv .venv ; \
+		${MAKE} dep-refresh ; \
+	fi ;
 
 
 ### Deps
