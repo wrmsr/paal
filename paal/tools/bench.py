@@ -1,3 +1,4 @@
+# ruff: noqa: ISC004
 """
 A benchmark harness: time hot workloads three ways - the interpreter (ceval), the baseline JIT (dumb 1:1), and the
 optimizing JIT (specialized) - to see where we actually stand. It measures the *steady-state* speed of the generated

@@ -151,7 +151,7 @@ class StackItem:
     used: bool = False
 
     def __str__(self) -> str:
-        size = f'[{self.size}]' or ''
+        size = f'[{self.size}]'
         typ = '' if self.type is None else f'{self.type} '
         return f'{typ}{self.name}{size} {self.peek}'
 

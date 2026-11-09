@@ -58,6 +58,8 @@ select = ['ALL']
 
 ignore = [
 
+    'RUF036',  # none-not-at-end-of-union
+
     'A005',      # stdlib-module-shadowing
     'ANN001',    # missing-type-function-argument
     'ANN002',    # missing-type-args
@@ -84,6 +86,7 @@ ignore = [
     'C408',      # unnecessary-collection-call
     'C420',      # unnecessary-dict-comprehension-for-iterable
     'C901',      # complex-structure
+    'CPY001',    # missing-copyright-notice-cpy001
     'D',         # docstrings
     'E731',      # lambda-assignment
     'E741',      # ambiguous-variable-name
@@ -100,6 +103,7 @@ ignore = [
     'FLY002',    # static-join-to-f-string
     'FURB122',   # for-loop-writes
     'FURB136',   # if-expr-min-max
+    'ICN001',    # unconventional-import-alias
     'N804',      # invalid-first-argument-name-for-class-method
     'PERF203',   # try-except-in-loop
     'PERF401',   # manual-list-comprehension
@@ -112,6 +116,7 @@ ignore = [
     'PLR0912',   # too-many-branches
     'PLR0913',   # too-many-arguments
     'PLR0915',   # too-many-statements
+    'PLR0917',   # too-many-positional-arguments
     'PLR1714',   # repeated-equality-comparison
     'PLR1730',   # if-stmt-min-max
     'PLR2004',   # magic-value-comparison
@@ -166,7 +171,7 @@ ignore = [
     'TID252',    # relative-imports
     'TRY002',    # raise-vanilla-class
     'TRY003',    # raise-vanilla-args
-    'TRY203',  # useless-try-except
+    'TRY203',    # useless-try-except
     'TRY300',    # try-consider-else
     'TRY301',    # raise-within-try
 
