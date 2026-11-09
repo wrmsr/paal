@@ -1,1 +1,10 @@
-.venv/bin/python
+#!/bin/sh
+set -e
+
+SCRIPT_PATH=$(cd -- "$(dirname -- "$0")" && pwd)
+SCRIPT_PATH="$SCRIPT_PATH/$(basename -- "$0")"
+SCRIPT_DIR=$(dirname "$SCRIPT_PATH")
+
+export PYTHONPATH="$PYTHONPATH:$SCRIPT_DIR:."
+
+exec "$SCRIPT_DIR/.venv/bin/python" "$@"
