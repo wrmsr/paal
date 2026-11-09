@@ -12,10 +12,15 @@ typedef enum {
 } PaalCodeStatus;
 
 
+// The eval-frame hook reads a code's state without taking the runtime lock (docs/38): `status` and `entry` are read
+// with acquire loads and published with release stores; `counter`, `native_calls`, `tier_up_at` and `generation` are
+// accessed with relaxed atomics (the two counters are approximate under contention - only tier-up policy reads them);
+// the COUNTING -> QUEUED and tier-up transitions are claimed by compare-exchange, so exactly one caller enqueues. Every
+// other field, and every multi-field update, is still made under the runtime lock.
 typedef struct {
     PyCodeObject *code;        // borrowed (this state hangs off the code's co_extra slot, freed with it)
     uint64_t counter;
-    PaalCodeStatus status;
+    int status;                // a PaalCodeStatus (int-typed for the atomic accessors)
     PyObject *failure_reason;
     void *entry;
     PyObject *code_mem;
@@ -45,6 +50,11 @@ typedef struct PaalRtState {
     Py_ssize_t compile_queue_cap;
 
     uint64_t threshold;
+
+    // count every native call in PaalCodeState.native_calls (an observability stat - tests use it to prove code ran
+    // native). Off by default: a per-call store to a shared code state bounces its cache line between threads. Calls
+    // are always counted while a tier-up is armed, which is what the counter is for.
+    int call_stats;
 
     PyTypeObject *code_memory_type;
 

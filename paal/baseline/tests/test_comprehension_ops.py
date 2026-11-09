@@ -15,6 +15,7 @@ from ... import _rt
 from ... import get_code_state
 from ... import install
 from ... import shutdown
+from ...cpy.pipeline import legalize
 from ...marks import CompileMarks
 from ...mir.backend import assemble
 from ...opinfo import OP_INFO_BY_NAME
@@ -46,7 +47,8 @@ def _assemble_single(name: str, oparg: int, depth_in: int) -> bytes:
     block = Block(label='bb0', offset=0, entry_depth=depth_in, instrs=(op, ret), successors=())
     decoded = DecodedCode(blocks=(block,), entry_label='bb0', stacksize=depth_in)
 
-    mir = lower(decoded, nlocalsplus=4, helpers=SymbolTable(_rt.get_helper_addrs()), name='t')
+    syms = SymbolTable(_rt.get_helper_addrs())
+    mir = legalize(lower(decoded, nlocalsplus=4, helpers=syms, name='t'), syms)
     return assemble(mir, arch)
 
 
@@ -111,7 +113,7 @@ def test_set_add_type_checks_operand() -> None:
     expected = [_exec_rebound(v) for v in cases()]
     assert expected[0] is None and all(e is not None and e.endswith('object is not a set') for e in expected[1:])
 
-    install(threshold=20)
+    install(threshold=20, call_stats=True)
     try:
         for _ in range(40):
             _exec_rebound(set())

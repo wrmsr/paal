@@ -19,7 +19,7 @@ def test_jit_add_small_int() -> None:
     def f(a):
         return a + 5
 
-    install(threshold=1)
+    install(threshold=1, call_stats=True)
     try:
         assert f(10) == 15
 

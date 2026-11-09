@@ -343,3 +343,38 @@ def test_non_arithmetic_int_op_not_specialized() -> None:
         assert divide(9, 2) == 4.5
     finally:
         shutdown()
+
+
+def test_inplace_operators_specialize() -> None:
+    # `t += x` & co. (BINARY_OP's NB_INPLACE_* opargs) share the plain operators' fast paths: on exactly-int/float
+    # operands in-place is the plain op. A guard miss (a big int, a str) must still give the interpreter's result.
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    def acc(xs, k):  # noqa: ANN001, ANN202
+        t = k
+        for x in xs:
+            t += x
+            t -= 1
+            t *= 1
+        return t
+
+    ints = [1, 2, 3, 4]
+    floats = [0.5, 1.5, 2.5]
+    expected = {(tuple(ints), 0): acc(ints, 0), (tuple(floats), 0.0): acc(floats, 0.0)}
+
+    install(threshold=1, specialize=True)
+    try:
+        for _ in range(3):
+            acc(ints, 0)
+        assert _await_ready(acc) == 'READY'
+        md = _drive_tier_up(acc, ints, 0)
+        specialized = set((md.get('specialized') or {}).values())
+        assert {'int:add', 'int:sub', 'int:mul'} <= specialized, specialized
+        assert acc(ints, 0) == expected[(tuple(ints), 0)]
+        assert acc(floats, 0.0) == expected[(tuple(floats), 0.0)]  # type-guard miss -> generic, same result
+        assert acc([10 ** 40], 10 ** 40) == 2 * 10 ** 40 - 1  # non-compact -> generic
+        with pytest.raises(TypeError):
+            acc(['a'], 'b')  # 'ba' - 1 raises, as in the interpreter
+    finally:
+        shutdown()

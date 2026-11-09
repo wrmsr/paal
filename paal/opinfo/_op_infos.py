@@ -970,12 +970,8 @@ OP_INFOS = [
                     Frame(),
                     Oparg(),
                 ),
-                out='obj',
-                may_error=True,
-            ),
-            Steal(
-                obj='obj',
                 out='res',
+                may_error=True,
             ),
             Null(
                 out='null',

@@ -82,6 +82,11 @@ class InlinePlan:
     # Attrs not here keep the getattr shim.
     slot_attrs: dict[int, int] | None = None
 
+    # {callee LOAD_ATTR offset -> (type version, value byte offset, valid byte offset)}: attrs read off the guarded
+    # receiver of an ordinary (managed-dict) class that resolve to its inline values - CPython's
+    # LOAD_ATTR_INSTANCE_VALUE inside the spliced body (docs/39). Attrs in neither map keep the getattr shim.
+    value_attrs: dict[int, tuple[int, int, int]] | None = None
+
     # a specialization plan for the spliced body, in the CALLEE's offset space, derived from the callee's own recorded
     # feedback (the callee, being called hot, has its own baseline-compiled feedback). None -> the body lowers generic.
     spec: dict[int, str] | None = None
@@ -115,7 +120,9 @@ def plan_is_pure(plan: InlinePlan) -> bool:
     for instr in plan.callee.blocks[0].instrs:
         name = instr.opinfo.name
         if name == 'LOAD_ATTR':
-            if not (plan.slot_attrs and instr.offset in plan.slot_attrs):
+            # a slot or inline-value read runs no Python on its hit path (a miss is an inline deopt)
+            if not ((plan.slot_attrs and instr.offset in plan.slot_attrs) or
+                    (plan.value_attrs and instr.offset in plan.value_attrs)):
                 return False
         elif name in ('BINARY_OP', 'COMPARE_OP'):
             if not (plan.spec and instr.offset in plan.spec):
@@ -149,6 +156,58 @@ def _inlinable_callee(code: types.CodeType) -> DecodedCode | None:
         if instr.opinfo.name == 'LOAD_ATTR' and (instr.oparg & 1):  # method form pushes a 2nd value - out of scope here
             return None
     return decoded
+
+
+def _self_attr_offsets(callee: DecodedCode) -> list[DecodedInstr]:
+    # The body's LOAD_ATTRs whose owner is provably LOAD_FAST 0's value (self): a stack simulation over the one block.
+    out: list[DecodedInstr] = []
+    is_self: list[bool] = []  # parallel operand stack: is this entry LOAD_FAST 0's value?
+
+    for instr in callee.blocks[0].instrs:
+        name = instr.opinfo.name
+
+        if name in ('LOAD_FAST', 'LOAD_FAST_BORROW'):
+            is_self.append(instr.oparg == 0)
+
+        elif name in ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW'):
+            is_self.append((instr.oparg >> 4) == 0)
+            is_self.append((instr.oparg & 0xF) == 0)
+
+        elif name == 'COPY':
+            is_self.append(is_self[-instr.oparg])
+
+        elif name == 'SWAP':
+            is_self[-1], is_self[-instr.oparg] = is_self[-instr.oparg], is_self[-1]
+
+        elif name == 'LOAD_ATTR':
+            owner_is_self = is_self.pop()
+            is_self.append(False)
+            if owner_is_self:
+                out.append(instr)
+
+        else:  # everything else in _INLINE_OPS produces non-self values; walk its stack effect generically
+            oi = instr.opinfo
+            del is_self[len(is_self) - oi.pops(instr.oparg):]
+            is_self.extend([False] * oi.pushes(instr.oparg))
+
+    return out
+
+
+def _resolve_value_attrs(
+        callee: DecodedCode,
+        callee_code: types.CodeType,
+        recv_type: type,
+) -> dict[int, tuple[int, int, int]]:
+    # {LOAD_ATTR offset -> (version, value offset, valid offset)} for each body attr read off self that an ordinary
+    # class keeps in its instances' inline values (docs/39): _rt plans it exactly as for a caller's own attribute cache.
+    out: dict[int, tuple[int, int, int]] = {}
+    for instr in _self_attr_offsets(callee):
+        if instr.oparg & 1:
+            continue
+        planned = _rt.plan_instance_attr(recv_type, callee_code.co_names[instr.oparg >> 1])
+        if planned is not None:
+            out[instr.offset] = planned
+    return out
 
 
 def _resolve_slot_attrs(callee: DecodedCode, callee_code: types.CodeType, recv_type: type) -> dict[int, int]:
@@ -208,7 +267,7 @@ def _resolve_slot_attrs(callee: DecodedCode, callee_code: types.CodeType, recv_t
 
 def analyze_inline(
         decoded: DecodedCode,
-        method_cache: dict[int, tuple[int, int, int]] | None,
+        method_cache: dict[int, tuple[int, int, int, int, int]] | None,
         func_of_addr: dict[int, types.CodeType],
         type_of_addr: dict[int, type] | None = None,
 ) -> tuple[dict[int, InlinePlan], list[object]]:
@@ -234,7 +293,7 @@ def analyze_inline(
                 continue  # the cache only helps an inline when the method load directly feeds a CALL
 
             call = instrs[k + 1]
-            type_addr, _version, func_addr = method_cache[la.offset]
+            type_addr, _version, func_addr, _keys_version, _valid_off = method_cache[la.offset]
 
             callee_code = func_of_addr.get(func_addr)
             if callee_code is None:
@@ -260,6 +319,7 @@ def analyze_inline(
             recv_type = (type_of_addr or {}).get(type_addr)
 
             slot_attrs = _resolve_slot_attrs(callee, callee_code, recv_type) if recv_type is not None else {}
+            value_attrs = _resolve_value_attrs(callee, callee_code, recv_type) if recv_type is not None else {}
 
             plans[call.offset] = InlinePlan(
                 func_addr=func_addr,
@@ -272,6 +332,7 @@ def analyze_inline(
                 callee_framesize=callee_code.co_nlocals + callee_code.co_stacksize,
                 name_addrs=name_addrs,
                 slot_attrs=slot_attrs or None,
+                value_attrs=value_attrs or None,
             )
 
             keepalive.append(callee_code)

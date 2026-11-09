@@ -51,6 +51,7 @@ from .util import clsmerge
 from .util import debug
 from .util import is_cmp
 from .util import new_tmp
+from .util import options
 from .util import phicls
 
 
@@ -143,6 +144,7 @@ def _refindex(t: int, fn: Fn) -> Ref:
 
 
 def _phiins(fn: Fn) -> None:
+    ssa_input = options['ssa_input']
     u = BSet(fn.nblk)
     defs = BSet(fn.nblk)
     nt = fn.ntmp
@@ -157,6 +159,15 @@ def _phiins(fn: Fn) -> None:
             for n in range(fn.tmp[t].nuse):
                 ok = ok and use[n].bid == defb
             if ok or defb == nn(fn.start).id:
+                continue
+            # paal extension (opt-in, util.options['ssa_input']): a single definition whose block dominates every use is
+            # already SSA - no phi can be needed (the temp cannot be live into any block of its def's dominance
+            # frontier). Upstream only recognizes the same-block and start-block cases and otherwise rescans the whole
+            # function for this temp, which makes SSA construction quadratic on input that is already SSA.
+            if ssa_input and all(
+                    use[n].type != UPHI and dom(fn.rpo[defb], fn.rpo[use[n].bid])
+                    for n in range(fn.tmp[t].nuse)
+            ):
                 continue
         u.zero()
         k = KX

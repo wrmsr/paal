@@ -12,6 +12,7 @@ import typing as ta
 from .. import _rt
 from ..codeinfo import CodeInfo
 from ..compiler import CompiledCode
+from ..cpy.pipeline import legalize
 from ..feedback import INSTRUMENTED_OPS
 from ..feedback import FeedbackBuffer
 from ..feedback import SiteSlots
@@ -43,6 +44,12 @@ def sym_name(qualname: str) -> str:
     return 'paal_jit_' + ''.join(c if c.isalnum() else '_' for c in qualname)
 
 
+# A method-cache entry: (type_addr, type_version, func_addr, keys_version, valid_offset). keys_version == 0 marks a
+# dict-less receiver type (type guard only); otherwise an ordinary class, whose instances could shadow the method - the
+# lowering also guards the inline values valid (at valid_offset) and the type's shared keys at keys_version (docs/39).
+MethodCacheEntry: ta.TypeAlias = tuple[int, int, int, int, int]
+
+
 @dc.dataclass(frozen=True)
 class Codegen:
     decoded: DecodedCode
@@ -58,8 +65,8 @@ class Codegen:
     # {BINARY_OP offset -> fast-path symbol} emitted, iff specialize was used
     specialized: dict[int, str] | None = None
 
-    # {LOAD_ATTR offset -> (type, version, func)} addrs
-    method_cache: dict[int, tuple[int, int, int]] | None = None
+    # {LOAD_ATTR offset -> MethodCacheEntry}
+    method_cache: dict[int, MethodCacheEntry] | None = None
     # types/funcs whose baked addresses must stay valid (pin via metadata)
     method_keepalive: list[object] | None = None
 
@@ -74,6 +81,9 @@ class Codegen:
 
     # localsplus indices carried unboxed across a loop back-edge (observability)
     loop_carried: tuple[int, ...] = ()
+
+    # {LOAD_ATTR offset -> (type version, value byte offset, valid byte offset)}: instance-value attribute caches
+    attr_cache: dict[int, tuple[int, int, int]] | None = None
 
 
 def build_compiled(code: types.CodeType, cg: Codegen, *, kind: str) -> CompiledCode:
@@ -123,21 +133,30 @@ def build_compiled(code: types.CodeType, cg: Codegen, *, kind: str) -> CompiledC
     if cg.loop_carried:
         metadata['loop_carried'] = cg.loop_carried  # carried localsplus indices, for observability/tests
 
+    if cg.attr_cache:
+        metadata['attr_cache'] = dict(cg.attr_cache)  # {LOAD_ATTR offset -> (version, value off, valid off)}
+
     return CompiledCode(mem, metadata)
 
 
 # NB_ operator codes (BINARY_OP's oparg) with an inline compact-int fast path -> the machine-op mnemonic used on the
 # unboxed values. Arithmetic-only, and only ops that cannot overflow when both operands are compact (< 2**30 in
 # magnitude, so add/sub < 2**31 and mul < 2**60, within a 63-bit Py_ssize_t). NB_ADD=0, NB_MULTIPLY=5, NB_SUBTRACT=10.
+# The in-place forms (NB_INPLACE_ADD=13, NB_INPLACE_MULTIPLY=18, NB_INPLACE_SUBTRACT=23 - `t += x`) share them: the
+# fast path has guarded both operands to be exactly int (or float), which define no __iadd__ & co., so in-place falls
+# back to the plain operator - CPython's own specializer maps them to the same BINARY_OP_ADD_INT etc.
 _INT_BINOP_OPS: dict[int, str] = {
     0: 'add',
     5: 'mul',
     10: 'sub',
+    13: 'add',
+    18: 'mul',
+    23: 'sub',
 }
 
 
 # float shares the arithmetic op set; the fast path unboxes ob_fval (no compact concept) and reboxes PyFloat_FromDouble.
-_FLOAT_BINOP_OPS: dict[int, str] = {0: 'add', 5: 'mul', 10: 'sub'}
+_FLOAT_BINOP_OPS: dict[int, str] = dict(_INT_BINOP_OPS)
 
 # COMPARE_OP's rich-compare code (oparg >> 5) -> the signed 64-bit machine-compare mnemonic on the unboxed values.
 # Py_LT=0, Py_LE=1, Py_EQ=2, Py_NE=3, Py_GT=4, Py_GE=5.
@@ -272,13 +291,14 @@ def _plan_method_cache(
         decoded: DecodedCode,
         fb: FeedbackBuffer,
         co_names: tuple[str, ...],
-) -> tuple[dict[int, tuple[int, int, int]], list[object]]:
-    # From recorded feedback, build the method inline cache: {LOAD_ATTR (method form) offset -> (type_addr, version,
-    # func_addr)} for monomorphic-receiver sites resolvable per _resolve_method. Also returns the type/func objects to
-    # keep alive (their addresses are baked into the code), pinned by the compiled metadata.
+) -> tuple[dict[int, MethodCacheEntry], list[object]]:
+    # From recorded feedback, build the method inline cache: {LOAD_ATTR (method form) offset -> MethodCacheEntry} for
+    # monomorphic-receiver sites: dict-less types per _resolve_method, ordinary classes per _rt.plan_instance_method.
+    # Also returns the type/func objects to keep alive (their addresses are baked into the code), pinned by the
+    # compiled metadata.
     layout = _rt.get_type_layout()
     readout = fb.readout()
-    cache: dict[int, tuple[int, int, int]] = {}
+    cache: dict[int, MethodCacheEntry] = {}
     keepalive: list[object] = []
 
     for instr in decoded.instrs:
@@ -290,18 +310,57 @@ def _plan_method_cache(
             continue
 
         recv_type = site.operands[0].type
+        name = co_names[instr.oparg >> 1]
         resolved = _resolve_method(
             recv_type,
-            co_names[instr.oparg >> 1],
+            name,
             layout['version_offset'],
             layout['managed_dict_flag'],
         )
-        if resolved is None:
+        if resolved is not None:
+            func, version = resolved
+            cache[instr.offset] = (id(recv_type), version, id(func), 0, 0)
+            keepalive += [recv_type, func]
             continue
 
-        func, version = resolved
-        cache[instr.offset] = (id(recv_type), version, id(func))
-        keepalive += [recv_type, func]
+        planned = _rt.plan_instance_method(recv_type, name)
+        if planned is not None:
+            func, version, keys_version, valid_off = planned
+            cache[instr.offset] = (id(recv_type), version, id(func), keys_version, valid_off)
+            keepalive += [recv_type, func]
+
+    return cache, keepalive
+
+
+def _plan_attr_cache(
+        decoded: DecodedCode,
+        fb: FeedbackBuffer,
+        co_names: tuple[str, ...],
+) -> tuple[dict[int, tuple[int, int, int]], list[object]]:
+    # From recorded feedback, plan an attribute inline cache at each attribute-form LOAD_ATTR (oparg & 1 == 0) whose
+    # receiver stayed one type, when CPython would read it as LOAD_ATTR_INSTANCE_VALUE: the name absent from the type
+    # (no descriptor), stored in the instance's inline values. _rt does the analysis against the real type (the shared
+    # keys index is not reachable from Python). The guards it implies - type version, inline values valid, slot set -
+    # are emitted by the lowering, each miss falling back to the generic getattr (docs/39).
+    readout = fb.readout()
+    cache: dict[int, tuple[int, int, int]] = {}
+    keepalive: list[object] = []
+
+    for instr in decoded.instrs:
+        if instr.opinfo.name != 'LOAD_ATTR' or (instr.oparg & 1):
+            continue
+
+        site = readout.get(instr.offset)
+        if site is None or not site.is_monomorphic or site.operands[0].type is None:
+            continue
+
+        recv_type = site.operands[0].type
+        plan = _rt.plan_instance_attr(recv_type, co_names[instr.oparg >> 1])
+        if plan is None:
+            continue
+
+        cache[instr.offset] = plan
+        keepalive.append(recv_type)
 
     return cache, keepalive
 
@@ -340,6 +399,7 @@ def codegen(
         specialize: FeedbackBuffer | None = None,
         callee_feedback: ta.Callable[[types.CodeType], FeedbackBuffer | None] | None = None,
         deopt_at: frozenset[int] | None = None,
+        inline_refcounts: bool | None = None,
 ) -> Codegen:
     tgt = target if target is not None else get_native_target()
     if tgt.arch not in SUPPORTED_ARCHES:
@@ -358,14 +418,17 @@ def codegen(
     # with fresh instrumentation. const_rhs folds a constant right operand into the fast path.
     spec: dict[int, str] | None = None
     const_rhs: dict[int, int] | None = None
-    method_cache: dict[int, tuple[int, int, int]] | None = None
+    method_cache: dict[int, MethodCacheEntry] | None = None
     keepalive: list[object] | None = None
     loop_carry: LoopCarryPlan | None = None
     inline_plans: dict[int, InlinePlan] | None = None
+    attr_cache: dict[int, tuple[int, int, int]] | None = None
 
     if specialize is not None:
         spec, const_rhs = _plan_specialization(decoded, specialize)
         method_cache, keepalive = _plan_method_cache(decoded, specialize, code.co_names)
+        attr_cache, attr_keep = _plan_attr_cache(decoded, specialize, code.co_names)
+        keepalive = keepalive + attr_keep
 
         # speculative method inlining: splice a hot inlinable leaf method's body into the caller at a method-cache'd
         # CALL. func_of_addr maps each cached callable's address to its code object (the funcs are in `keepalive`).
@@ -397,7 +460,7 @@ def codegen(
     # SymbolTable resolves the _rt shims from the helper table and plain CPython exports (PyObject_Format, the
     # _PyEval_BinaryOps table, ...) directly via ctypes.pythonapi - the generated code calls CPython guts by address.
     helpers = SymbolTable(_rt.get_helper_addrs())
-    mir = lower(
+    ir = lower(
         decoded,
         nlocalsplus=ci.nlocalsplus,
         helpers=helpers,
@@ -410,7 +473,16 @@ def codegen(
         deopt_at=deopt_at,
         loop_carry=loop_carry,
         inline_plans=inline_plans,
+        attr_cache=attr_cache,
+        consts=code.co_consts,
     )
+
+    # the runtime-op passes (tag knowledge, dead frame-state stores), then expand every op inline -> renderable MIR.
+    # Inline refcount fast paths are the optimizing tier's (a specialization plan); the baseline compiles them as calls.
+    # None = the tier default (inline when specializing).
+    if inline_refcounts is None:
+        inline_refcounts = specialize is not None
+    mir = legalize(ir, helpers, inline_refcounts=inline_refcounts)
 
     return Codegen(
         decoded=decoded,
@@ -437,4 +509,5 @@ def codegen(
         ),
         inline_pending=any(p.pending for p in inline_plans.values()) if inline_plans else False,
         loop_carried=tuple(sorted(loop_carry.carried)) if loop_carry is not None else (),
+        attr_cache=attr_cache or None,
     )

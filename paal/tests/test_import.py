@@ -39,7 +39,7 @@ def test_install_delegates() -> None:
         return a + b
 
     assert not is_installed()
-    install(threshold=100)
+    install(threshold=100, call_stats=True)
     try:
         assert is_installed()
         assert f(1, 2) == 3
@@ -54,7 +54,7 @@ def test_code_state_counter() -> None:
     def f(a, b):
         return a + b
 
-    install(threshold=100)
+    install(threshold=100, call_stats=True)
     try:
         for _ in range(5):
             assert f(1, 2) == 3
@@ -206,7 +206,7 @@ def test_attach_code_constant_return() -> None:
     _rt.attach_code(g.__code__, mem, 0)
     assert get_code_state(g)['state'] == 'READY'
 
-    install(threshold=100)
+    install(threshold=100, call_stats=True)
     try:
         assert g() == 'native'
     finally:
@@ -245,7 +245,7 @@ def test_attach_code_receives_code_state() -> None:
 
     _rt.attach_code(g.__code__, mem, 0)
 
-    install(threshold=100)
+    install(threshold=100, call_stats=True)
     try:
         assert g() is True
     finally:
@@ -258,7 +258,7 @@ def test_disable_code() -> None:
 
     disable_code(f)
 
-    install(threshold=1)
+    install(threshold=1, call_stats=True)
     try:
         assert f(1, 2) == 3
         state = get_code_state(f)
@@ -285,7 +285,7 @@ def test_hot_code_reaches_jit_thread() -> None:
             pass
         return C
 
-    install(threshold=3)
+    install(threshold=3, call_stats=True)
     try:
         for _ in range(10):
             assert f(2) is not None
@@ -320,7 +320,7 @@ def test_jit_thread_compiles_add() -> None:
 
     # threshold 2, met at once: the one-shot code that runs right after install() (threading internals) stays
     # below it, so f heads the compile queue rather than waiting behind seconds of cold compiles
-    install(threshold=2)
+    install(threshold=2, call_stats=True)
     try:
         assert f(1, 2) == 3
         assert f(1, 2) == 3
@@ -357,7 +357,7 @@ def test_jit_thread_compiled_add_exception() -> None:
 
     # threshold 2, met at once: the one-shot code that runs right after install() (threading internals) stays
     # below it, so f heads the compile queue rather than waiting behind seconds of cold compiles
-    install(threshold=2)
+    install(threshold=2, call_stats=True)
     try:
         assert f(1, 2) == 3
         assert f(1, 2) == 3
@@ -389,7 +389,7 @@ def test_jit_thread_compiles_const_return() -> None:
 
     # threshold 2, met at once: the one-shot code that runs right after install() (threading internals) stays
     # below it, so g heads the compile queue rather than waiting behind seconds of cold compiles
-    install(threshold=2)
+    install(threshold=2, call_stats=True)
     try:
         assert g() == 'native'
         assert g() == 'native'

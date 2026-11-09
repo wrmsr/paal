@@ -42,13 +42,17 @@ def qbe_to_asm(il: str, arch: str) -> str:
     _qbe_util.set_target(_PYQBE_TARGETS[arch]())
     out = io.StringIO()
     prev = _qbe_main._outf
+    prev_ssa_input = _qbe_util.options['ssa_input']
     _qbe_main._outf = out
     _qbe_main._dbg = False
+    # paal's IL is SSA by construction (FunctionBuilder never reuses a temp), so let pyqbe skip phi insertion for it.
+    _qbe_util.options['ssa_input'] = True
     try:
         _qbe_parse.parse(io.StringIO(il), '<paal-mir>', _qbe_main._dbgfile, _qbe_main._data, _qbe_main._func)
         check.not_none(_qbe_util.T.emitfin)(out)
     finally:
         _qbe_main._outf = prev
+        _qbe_util.options['ssa_input'] = prev_ssa_input
     return out.getvalue()
 
 

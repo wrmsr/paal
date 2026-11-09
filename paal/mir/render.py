@@ -16,6 +16,8 @@ from .nodes import Inst
 from .nodes import Jmp
 from .nodes import Jnz
 from .nodes import Load
+from .nodes import Macro
+from .nodes import Phi
 from .nodes import Ret
 from .nodes import Store
 from .nodes import Temp
@@ -37,8 +39,15 @@ def render_value(v: Value) -> str:
 
 
 def render_inst(inst: Inst) -> str:
+    if isinstance(inst, Macro):
+        raise TypeError(f'unexpanded macro {type(inst).__name__} reached the renderer (run the expansion pass first)')
+
     if isinstance(inst, Copy):
         return f'%{inst.dst.name} ={inst.ty.value} copy {render_value(inst.src)}'
+
+    if isinstance(inst, Phi):
+        args = ', '.join(f'@{lbl} {render_value(v)}' for lbl, v in inst.incoming)
+        return f'%{inst.dst.name} ={inst.ty.value} phi {args}'
 
     if isinstance(inst, (Bin, Cmp)):
         return f'%{inst.dst.name} ={inst.ty.value} {inst.op} {render_value(inst.lhs)}, {render_value(inst.rhs)}'

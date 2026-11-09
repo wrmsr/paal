@@ -473,10 +473,13 @@ paal_call_intrinsic_1(PyThreadState *tstate, uint32_t oparg, PyObject *value)
 }
 
 
-// LOAD_GLOBAL: look name (co_names[oparg>>1]) up in globals then builtins. _PyEval_LoadGlobalStackRef writes a new
-// owning stackref (or PyStackRef_NULL + NameError). We hand back an owned PyObject* (or NULL on error) so the recipe's
-// Steal + the NULL-error path apply unchanged.
-static PyObject *
+// LOAD_GLOBAL: look name (co_names[oparg>>1]) up in globals then builtins. _PyEval_LoadGlobalStackRef writes the value's
+// stackref (or PyStackRef_NULL + NameError). We hand back the stackref's bits as-is, or 0 on error (a valid stackref is
+// never 0 - even PyStackRef_NULL is the tag bit), and the recipe pushes it directly. Keeping the stackref matters
+// under free threading: module-level functions and classes have deferred refcounting, so their stackref is tagged and
+// pushing it touches no refcount. Converting it to an owned PyObject* (as this did) increfed the shared function
+// object on every global load - an atomic add on a cache line every thread calling it contends for (docs/38).
+static uintptr_t
 paal_load_global(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t oparg)
 {
     (void)tstate;
@@ -486,9 +489,9 @@ paal_load_global(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t opa
     _PyStackRef ref;
     _PyEval_LoadGlobalStackRef(frame->f_globals, frame->f_builtins, name, &ref);
     if (PyStackRef_IsNull(ref)) {
-        return nullptr;
+        return 0;
     }
-    return PyStackRef_AsPyObjectSteal(ref);
+    return ref.bits;
 }
 
 
@@ -964,6 +967,19 @@ paal_pop_except(PyThreadState *tstate, PyObject *exc_value)
 }
 
 
+// ceval's STACKREFS_TO_PYOBJECTS (Python/ceval_macros.h, not an installed header), transcribed exactly: a scratch of
+// MAX_STACKREF_SCRATCH + 1 entries passed from its second entry - _PyObjectArray_FromStackRefArray fills up to
+// MAX_STACKREF_SCRATCH of them in place and mallocs (returning the block + 1) beyond that - and freed from one before.
+// paal used a _PY_FASTCALL_SMALL_STACK (5) scratch and freed args_o itself: a 6-10 argument call overran the C stack,
+// and an 11+ argument call freed an interior pointer (docs/39).
+#define PAAL_MAX_STACKREF_SCRATCH 10
+#define PAAL_STACKREFS_TO_PYOBJECTS(ARGS, ARG_COUNT, NAME) \
+    PyObject *NAME##_temp[PAAL_MAX_STACKREF_SCRATCH + 1]; \
+    PyObject **NAME = _PyObjectArray_FromStackRefArray(ARGS, ARG_COUNT, NAME##_temp + 1)
+#define PAAL_STACKREFS_TO_PYOBJECTS_CLEANUP(NAME) \
+    _PyObjectArray_Free((NAME) - 1, NAME##_temp)
+
+
 // CALL (positional). `slots` points at the callable's operand-stack slot; the layout is [callable, self_or_null,
 // arg0..arg{oparg-1}]. A non-null self_or_null is a bound-method receiver and becomes argument 0. We convert the
 // stackref args to a borrowed PyObject* array (via the interpreter's own helper, which boxes where a build needs it)
@@ -982,14 +998,16 @@ paal_call(PyThreadState *tstate, _PyStackRef *slots, int oparg)
         total_args += 1;
     }
 
-    PyObject *scratch[_PY_FASTCALL_SMALL_STACK];
-    PyObject **args_o = _PyObjectArray_FromStackRefArray(arguments, total_args, scratch);
+    PAAL_STACKREFS_TO_PYOBJECTS(arguments, total_args, args_o);
     if (args_o == nullptr) {
         return nullptr;
     }
 
-    PyObject *res = PyObject_Vectorcall(callable, args_o, static_cast<size_t>(total_args), nullptr);
-    _PyObjectArray_Free(args_o, scratch);
+    // args_o[-1] is ours to clobber (the +1 in the scratch), so let the callee use it - as ceval's CALL does; a bound
+    // method then prepends self in place instead of allocating a new argument array.
+    PyObject *res = PyObject_Vectorcall(
+        callable, args_o, static_cast<size_t>(total_args) | PY_VECTORCALL_ARGUMENTS_OFFSET, nullptr);
+    PAAL_STACKREFS_TO_PYOBJECTS_CLEANUP(args_o);
     return res;
 }
 
@@ -1010,16 +1028,16 @@ paal_call_kw(PyThreadState *tstate, _PyStackRef *slots, int oparg)
         total_args += 1;
     }
 
-    PyObject *scratch[_PY_FASTCALL_SMALL_STACK];
-    PyObject **args_o = _PyObjectArray_FromStackRefArray(arguments, total_args, scratch);
+    PAAL_STACKREFS_TO_PYOBJECTS(arguments, total_args, args_o);
     if (args_o == nullptr) {
         return nullptr;
     }
 
     Py_ssize_t nkw = PyTuple_GET_SIZE(kwnames);
     PyObject *res = PyObject_Vectorcall(
-        callable, args_o, static_cast<size_t>(total_args - static_cast<int>(nkw)), kwnames);
-    _PyObjectArray_Free(args_o, scratch);
+        callable, args_o,
+        static_cast<size_t>(total_args - static_cast<int>(nkw)) | PY_VECTORCALL_ARGUMENTS_OFFSET, kwnames);
+    PAAL_STACKREFS_TO_PYOBJECTS_CLEANUP(args_o);
     return res;
 }
 
@@ -1122,6 +1140,21 @@ paal_check_periodic(PyThreadState *tstate)
 }
 
 
+// The slow half of _Py_TryIncrefCompareStackRef, for the attribute inline cache (docs/39): the generated code handles a
+// deferred, immortal or owned-by-this-thread value inline; anything else lands here - an atomic shared-count increment
+// that must then re-check the slot still holds `op` (another thread may have replaced, and freed, it). Returns the new
+// stackref's bits, or 0 if the value moved (the generated code then takes the generic path).
+static uintptr_t
+paal_try_incref_compare(PyObject **src, PyObject *op)
+{
+    _PyStackRef out;
+    if (!_Py_TryIncrefCompareStackRef(src, op, &out)) {
+        return 0;
+    }
+    return out.bits;
+}
+
+
 static int
 paal_rt_set_helper_addr(PyObject *dict, const char *name, uintptr_t addr)
 {
@@ -1191,6 +1224,7 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_dict_merge", reinterpret_cast<uintptr_t>(paal_dict_merge)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_unary_not", reinterpret_cast<uintptr_t>(paal_unary_not)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_for_iter", reinterpret_cast<uintptr_t>(paal_for_iter)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_try_incref_compare", reinterpret_cast<uintptr_t>(paal_try_incref_compare)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_err_occurred", reinterpret_cast<uintptr_t>(paal_err_occurred)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_raise", reinterpret_cast<uintptr_t>(paal_raise)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_push_exc_info", reinterpret_cast<uintptr_t>(paal_push_exc_info)) < 0 ||

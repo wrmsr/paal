@@ -42,7 +42,7 @@ def test_jitted_recursion_reaches_interpreter_depth() -> None:
     with recursion_limit(1000):
         expected = _probe(0)  # the interpreter's answer, from this same call depth
 
-        install(threshold=50)
+        install(threshold=50, call_stats=True)
         try:
             _probe(0)  # ~1000 calls in one go: crosses the threshold
             assert wait_compiled(_probe) == 'READY'
@@ -75,7 +75,7 @@ _RUNAWAY_SCRIPT = textwrap.dedent(
         return s['state']
 
     sys.setrecursionlimit(1000)
-    install(threshold=50)
+    install(threshold=50, call_stats=True)
     try:
         for _ in range(60):
             dive(3)

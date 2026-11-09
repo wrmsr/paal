@@ -176,6 +176,39 @@ class Call(Inst):
     args: tuple[Arg, ...]
 
 
+@dc.dataclass(frozen=True)
+class Phi(Inst):
+    """
+    An SSA join: ``dst`` takes the value of the incoming edge control arrived by - ``incoming`` is ((pred label, value),
+    ...). QBE requires phis at the head of their block. Values otherwise flow between blocks through memory (the frame);
+    phis are for the expansions' own diamonds, whose arms compute one value differently.
+    """
+
+    dst: Temp
+    ty: Ty
+    incoming: tuple[tuple[str, Value], ...]
+
+
+@dc.dataclass(frozen=True)
+class Macro(Inst):
+    """
+    A semantic instruction with no QBE spelling of its own: an operation of the *runtime* (a _PyStackRef close, a
+    refcount, a frame-field update) rather than of the machine. Optimization passes reason about these directly - what
+    a close means is visible here, where after expansion it would be a scatter of loads, compares and branches - and a
+    legalization pass then expands each into plain MIR before rendering. The renderer refuses any that remain.
+
+    Uniform shape so passes can walk defs/uses without knowing every subclass: an optional result and a tuple of
+    operands. Concrete macros (and their expansions) live with the runtime they model - see paal/cpy.
+    """
+
+    dst: Temp | None
+    args: tuple[Value, ...]
+
+    # True if the op may run arbitrary code or reach a safepoint (GC, another thread's stop-the-world): anything that
+    # can observe the frame. Passes that drop or sink frame-state updates must keep them ahead of every such op.
+    observes_frame: ta.ClassVar[bool] = True
+
+
 ##
 # terminators (every block ends in exactly one)
 
@@ -224,3 +257,6 @@ class Function:
     ret: Ty | None
     params: list[Param]
     blocks: list[Block] = dc.field(default_factory=list)
+
+    # facts a producer records for passes (e.g. the frame layout the lowering used); never rendered
+    meta: dict[str, ta.Any] = dc.field(default_factory=dict)

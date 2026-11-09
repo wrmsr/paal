@@ -67,7 +67,7 @@ from .types import BSet
 from .types import Con
 from .types import Fn
 from .types import Ins
-from .types import Num
+from .types import NumTable
 from .types import Phi
 from .types import R
 from .types import Ref
@@ -95,6 +95,16 @@ T: Target = Target(name='')
 
 # Debug-dump flags (qbe main.c's `char debug['Z'+1]`).
 debug: dict[str, bool] = {chr(c): False for c in range(ord('A'), ord('Z') + 1)}
+
+# Options beyond upstream qbe (paal extensions; all default off, so default output stays byte-identical to qbe's):
+#   'ssa_input' - the caller promises every temp has a single definition that dominates its uses (paal's generated IL
+#                 does, by construction). SSA construction then skips phi insertion for such temps instead of
+#                 rescanning the whole function per temp - linear instead of quadratic on SSA-form input. The output is
+#                 equivalent but not byte-identical to upstream's (upstream renames those temps, which shifts register
+#                 allocation tie-breaks), which is why it is opt-in.
+options: dict[str, bool] = {
+    'ssa_input': False,
+}
 
 # String interning table (qbe's itbl); ids are dense indices here, opaque handles either way.
 _intern_ids: dict[str, int] = {}
@@ -404,7 +414,7 @@ def dumpts(bs: BSet, tmp: list[Tmp], f: ta.TextIO) -> None:
     f.write(' ]\n')
 
 
-def runmatch(code: ta.Sequence[int], tn: list[Num], ref: Ref, var: list[Ref]) -> None:
+def runmatch(code: ta.Sequence[int], tn: NumTable, ref: Ref, var: list[Ref]) -> None:
     """The mgen-generated matcher bytecode interpreter (see amd64/isel.py)."""
 
     check(rtype(ref) == RTMP)

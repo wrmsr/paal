@@ -1,0 +1,242 @@
+"""
+Passes over the runtime ops - the start of paal's refcount virtualization: work out, statically, what each stackref's
+ownership is, and stop paying at run time for what is already known.
+
+- `tag_states`: for each stackref temp, whether its tag bit is known set (a borrowed / deferred / NULL ref - closing it
+  is a no-op), known clear (an owned PyObject* - closing it is a real Py_DECREF), or unknown (loaded from memory, or
+  PyStackRef_FromPyObjectNew of an object whose deferred bit is only known at run time).
+- `resolve_known_tags`: drop the closes of known-borrowed refs, and dups of them (a borrowed ref dup'd is itself).
+  Each dropped close is also one fewer frame-observing op for the next pass.
+- `drop_dead_frame_stores`: frame->stackpointer / frame->instr_ptr only matter where something can look at the frame -
+  a call (Python code, a GC, a traceback) or a return. Within a block, a store overwritten by a later one with nothing
+  observing in between is dead. The eager baseline syncs the stackpointer after every instruction; this leaves only the
+  syncs that precede a call or end a block.
+"""
+import enum
+import typing as ta
+
+from ..mir.nodes import Add
+from ..mir.nodes import Call
+from ..mir.nodes import Const
+from ..mir.nodes import Copy
+from ..mir.nodes import Function
+from ..mir.nodes import Inst
+from ..mir.nodes import Jmp
+from ..mir.nodes import Jnz
+from ..mir.nodes import Load
+from ..mir.nodes import Macro
+from ..mir.nodes import Or
+from ..mir.nodes import Store
+from ..mir.nodes import Temp
+from ..mir.nodes import Ty
+from ..mir.nodes import Value
+from .ops import SetInstrPtr
+from .ops import SetStackTop
+from .ops import SrBorrow
+from .ops import SrClose
+from .ops import SrDup
+from .ops import SrSteal
+from .ops import SrXClose
+
+
+##
+
+
+class Tag(enum.Enum):
+    TAGGED = 'tagged'      # low bit known set: closing is a no-op
+    UNTAGGED = 'untagged'  # low bit known clear: an owned object pointer
+    UNKNOWN = 'unknown'
+
+
+def _defs(fn: Function) -> dict[Temp, Inst]:
+    out: dict[Temp, Inst] = {}
+    for blk in fn.blocks:
+        for inst in blk.insts:
+            d = getattr(inst, 'dst', None)
+            if isinstance(d, Temp):
+                out[d] = inst
+    return out
+
+
+def tag_states(fn: Function) -> dict[Temp, Tag]:
+    """Every temp whose stackref tag bit is statically known. Temps are single-definition (FunctionBuilder.tmp)."""
+
+    defs = _defs(fn)
+    memo: dict[Temp, Tag] = {}
+
+    def of(v: Value, depth: int = 0) -> Tag:
+        if isinstance(v, Const):
+            return Tag.TAGGED if v.value & 1 else Tag.UNTAGGED
+        if not isinstance(v, Temp) or depth > 64:
+            return Tag.UNKNOWN
+        if v in memo:
+            return memo[v]
+        inst = defs.get(v)
+        if isinstance(inst, SrBorrow):
+            t = Tag.TAGGED
+        elif isinstance(inst, SrSteal):
+            t = Tag.UNTAGGED  # PyStackRef_FromPyObjectSteal: the object pointer itself (never tagged)
+        elif isinstance(inst, SrDup):
+            t = of(inst.args[0], depth + 1)  # PyStackRef_DUP returns the same bits
+        elif isinstance(inst, Copy):
+            t = of(inst.src, depth + 1)
+        elif isinstance(inst, Or) and isinstance(inst.rhs, Const) and inst.rhs.value & 1:
+            t = Tag.TAGGED
+        else:
+            t = Tag.UNKNOWN
+        memo[v] = t
+        return t
+
+    for d in defs:
+        of(d)
+    return {t: s for t, s in memo.items() if s is not Tag.UNKNOWN}
+
+
+def resolve_known_tags(fn: Function) -> int:
+    """Drop closes of known-borrowed refs; turn dups of them into copies. Returns the number of ops removed."""
+
+    tags = tag_states(fn)
+
+    def tagged(v: Value) -> bool:
+        if isinstance(v, Const):
+            return bool(v.value & 1)
+        return isinstance(v, Temp) and tags.get(v) is Tag.TAGGED
+
+    removed = 0
+    for blk in fn.blocks:
+        out: list[Inst] = []
+        for inst in blk.insts:
+            if isinstance(inst, (SrClose, SrXClose)) and tagged(inst.args[0]):
+                removed += 1
+                continue
+            if isinstance(inst, SrDup) and tagged(inst.args[0]) and inst.dst is not None:
+                out.append(Copy(inst.dst, Ty.L, inst.args[0]))
+                removed += 1
+                continue
+            out.append(inst)
+        blk.insts = out
+    return removed
+
+
+def observes_frame(inst: Inst) -> bool:
+    if isinstance(inst, Call):
+        return True
+    if isinstance(inst, Macro):
+        return inst.observes_frame
+    return False
+
+
+def drop_dead_frame_stores(fn: Function) -> int:
+    """Remove stackpointer / instr_ptr stores overwritten later in the block with no observer in between."""
+
+    removed = 0
+    for blk in fn.blocks:
+        later: set[type] = set()
+        kept: list[Inst] = []
+        for inst in reversed(blk.insts):
+            if isinstance(inst, (SetStackTop, SetInstrPtr)):
+                if type(inst) in later:
+                    removed += 1
+                    continue
+                later.add(type(inst))
+            elif observes_frame(inst):
+                later.clear()
+            kept.append(inst)
+        kept.reverse()
+        blk.insts = kept
+    return removed
+
+
+def forward_frame_slots(fn: Function) -> int:
+    """
+    Forward a value stored to a frame slot to later loads of that slot in the same block, so what is known about the
+    value (its stackref tag, above all) survives the eager lowering's store-then-reload between instructions. A load
+    becomes a Copy of the stored value. QBE forwards these too, for the machine code; this is for the passes.
+
+    Slots are addressed as base + constant: the frame's localsplus (fn.meta['localsplus']) or a private scratch frame
+    (fn.meta['private_bases'], an inline body's - nothing outside this function can reach it). What can change a slot
+    between the store and the load, and so ends a fact:
+      - a store to the same slot (the new value replaces the fact);
+      - for a *local* (index < nlocalsplus): any op that may run arbitrary code - Python can write a caller's locals
+        through frame.f_locals (PEP 667) - i.e. a call or a frame-observing runtime op;
+      - for any frame slot: a call handed the frame, localsplus, or a slot address (a helper may write the window -
+        unpack, the call helpers). Operand-stack slots are otherwise written only by this function's own code.
+    """
+
+    lp = fn.meta.get('localsplus')
+    nlocals = fn.meta.get('nlocalsplus')
+    if not isinstance(lp, Temp) or not isinstance(nlocals, int):
+        return 0
+    private = {b for b in fn.meta.get('private_bases', ()) if isinstance(b, Temp)}
+    frame = next((p.temp for p in fn.params if p.temp.name == 'frame'), None)
+
+    # address temps: t = base + k (base a tracked base), across the whole function (temps are single-definition)
+    addr: dict[Temp, tuple[Temp, int]] = {}
+    for blk in fn.blocks:
+        for inst in blk.insts:
+            if isinstance(inst, Add) and isinstance(inst.lhs, Temp) and isinstance(inst.rhs, Const):
+                if inst.lhs == lp or inst.lhs in private:
+                    addr[inst.dst] = (inst.lhs, inst.rhs.value)
+
+    def frame_handed_over(args: ta.Iterable[Value]) -> bool:
+        return any(
+            isinstance(a, Temp) and (a in (lp, frame) or (a in addr and addr[a][0] == lp))
+            for a in args
+        )
+
+    # extended basic blocks: a block whose only predecessor is already processed starts from that predecessor's exit
+    # facts (the eager lowering splits a continuation block after every may-error call, which would otherwise end
+    # every fact at each of them)
+    preds: dict[str, list[str]] = {b.label: [] for b in fn.blocks}
+    for b in fn.blocks:
+        for succ in _successors(b):
+            preds.setdefault(succ, []).append(b.label)
+    exit_facts: dict[str, dict[tuple[Temp, int], Value]] = {}
+
+    forwarded = 0
+    for blk in fn.blocks:
+        ps = preds.get(blk.label, [])
+        known: dict[tuple[Temp, int], Value] = dict(exit_facts[ps[0]]) if len(ps) == 1 and ps[0] in exit_facts else {}
+        out: list[Inst] = []
+        for inst in blk.insts:
+            if isinstance(inst, Store) and isinstance(inst.addr, Temp) and inst.addr in addr and inst.ty is Ty.L:
+                known[addr[inst.addr]] = inst.val
+            elif isinstance(inst, Store) and isinstance(inst.addr, Temp) and inst.addr in addr:
+                known.pop(addr[inst.addr], None)
+            elif (
+                    isinstance(inst, Load) and inst.op is None and inst.ty is Ty.L and
+                    isinstance(inst.addr, Temp) and addr.get(inst.addr) in known
+            ):
+                out.append(Copy(inst.dst, Ty.L, known[addr[inst.addr]]))
+                forwarded += 1
+                continue
+            elif isinstance(inst, Call) or (isinstance(inst, Macro) and inst.observes_frame):
+                args = [a.val for a in inst.args] if isinstance(inst, Call) else list(inst.args)
+                if isinstance(inst, Call) and frame_handed_over([*args, inst.fn]):
+                    known = {k: v for k, v in known.items() if k[0] != lp}
+                else:
+                    # arbitrary code can rebind a local through f_locals; operand-stack and private slots are safe
+                    known = {k: v for k, v in known.items() if k[0] != lp or k[1] // 8 >= nlocals}
+            out.append(inst)
+        blk.insts = out
+        exit_facts[blk.label] = known
+    return forwarded
+
+
+def _successors(blk: ta.Any) -> tuple[str, ...]:
+    t = blk.term
+    if isinstance(t, Jmp):
+        return (t.target,)
+    if isinstance(t, Jnz):
+        return (t.if_true, t.if_false)
+    return ()
+
+
+def run_passes(fn: Function) -> dict[str, int]:
+    """The runtime-op passes, in order. Returns per-pass change counts (observability / tests)."""
+
+    stats: dict[str, int] = {}
+    stats['forward_frame_slots'] = forward_frame_slots(fn)
+    stats['resolve_known_tags'] = resolve_known_tags(fn)
+    stats['drop_dead_frame_stores'] = drop_dead_frame_stores(fn)
+    return stats

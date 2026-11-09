@@ -40,13 +40,16 @@ def install(
         feedback: bool = False,
         registers: bool = False,
         specialize: bool = False,
+        call_stats: bool = False,
 ) -> None:
     # feedback=True turns on type-feedback instrumentation (a profiling mode feeding the optimizing tier); registers
     # =True turns on register-decoupling mode; specialize=True closes the loop - a feedback-compiled hot function tiers
     # up to a recompile with guarded int fast paths at its monomorphic BINARY_OP sites (implies feedback). All default
     # off - the baseline is a dumb 1:1 executor. Set before compilation starts, so configure before it drains.
+    # call_stats=True counts every native call in get_code_state()['native_calls'] (tests use it to prove code ran
+    # native). Off by default: a per-call store to shared state costs scaling under free threading.
     configure_runtime(feedback=feedback, registers=registers, specialize=specialize)
-    _rt.install(threshold=threshold)
+    _rt.install(threshold=threshold, call_stats=call_stats)
     start_runtime()
 
 

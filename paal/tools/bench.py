@@ -3,12 +3,17 @@ A benchmark harness: time hot workloads three ways - the interpreter (ceval), th
 optimizing JIT (specialized) - to see where we actually stand. It measures the *steady-state* speed of the generated
 code, not compile time.
 
-    python -m paal.tools.bench
+    python -m paal.tools.bench [glue|numeric|all]     (default: glue)
+
+Two suites. `glue` is the scoreboard (docs/37): ordinary object/dispatch code - attribute reads, method calls, dict
+lookups, small-function call chains - which is what paal is for. `numeric` is the original set of numeric loops (docs
+24-33), kept as a regression check for the unboxing/loop-carry machinery.
 
 Each (workload, mode) runs on a FRESH code object under a FRESH install session, so JIT state never carries between
 modes. For each we warm the function to its target tier, then take the min wall-time over several rounds of a tight call
 loop (min = least noise). The table prints ns/call and the speedup vs ceval.
 """
+import sys
 import time
 import typing as ta
 
@@ -22,8 +27,14 @@ from ..testing import native_backend
 ##
 
 
+class Expr(str):
+    """A workload arg given as an expression evaluated in the workload's namespace (data built by its own source)."""
+
+    __slots__ = ()
+
+
 # each workload: source defining `work(arg)`, the arg, and the inner-loop trip count (so all do comparable work/call).
-WORKLOADS: dict[str, tuple[str, ta.Any]] = {
+NUMERIC_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
     'int_loop': (
         'def work(n):\n'
         '    s = 0\n'
@@ -106,10 +117,134 @@ WORKLOADS: dict[str, tuple[str, ta.Any]] = {
 }
 
 
-def _make(src: str) -> ta.Callable[[int], ta.Any]:
+# Shared definitions for the glue suite: plain (managed-dict) classes, a __slots__ class, two classes sharing a method
+# name (a bimorphic call site), and a three-deep chain of tiny functions. Each glue `work` iterates 200 items.
+_GLUE_PRELUDE = (
+    'class Order:\n'
+    '    def __init__(self, qty, price, sku):\n'
+    '        self.qty = qty\n'
+    '        self.price = price\n'
+    '        self.sku = sku\n'
+    '    def total(self):\n'
+    '        return self.qty * self.price\n'
+    '    def is_open(self):\n'
+    '        return self.qty > 0\n'
+    'class Vec:\n'
+    '    __slots__ = ("x", "y")\n'
+    '    def __init__(self, x, y):\n'
+    '        self.x = x\n'
+    '        self.y = y\n'
+    '    def dot(self, o):\n'
+    '        return self.x * o.x + self.y * o.y\n'
+    'class Sq:\n'
+    '    def __init__(self, s):\n'
+    '        self.s = s\n'
+    '    def area(self):\n'
+    '        return self.s * self.s\n'
+    'class Rect:\n'
+    '    def __init__(self, w, h):\n'
+    '        self.w = w\n'
+    '        self.h = h\n'
+    '    def area(self):\n'
+    '        return self.w * self.h\n'
+    'def leaf(x):\n'
+    '    return x + 1\n'
+    'def mid(x):\n'
+    '    return leaf(x) * 2\n'
+    'def top(x):\n'
+    '    return mid(x) - 3\n'
+    'ORDERS = [Order(i % 5, 3, "s%d" % i) for i in range(200)]\n'
+    'VECS = [Vec(i, i + 1) for i in range(200)]\n'
+    'W = Vec(2, 3)\n'
+    'SHAPES = [Sq(i % 7) if i % 2 else Rect(i % 5, 3) for i in range(200)]\n'
+    'D = {i: i * 2 for i in range(100)}\n'
+    'KEYS = list(range(200))\n'
+)
+
+
+GLUE_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
+    'attr_sum': (  # attribute reads on plain instances + in-place add
+        _GLUE_PRELUDE +
+        'def work(xs):\n'
+        '    t = 0\n'
+        '    for o in xs:\n'
+        '        t += o.qty * o.price\n'
+        '    return t\n',
+        Expr('ORDERS'),
+    ),
+    'method_sum': (  # a zero-arg method call on plain instances
+        _GLUE_PRELUDE +
+        'def work(xs):\n'
+        '    t = 0\n'
+        '    for o in xs:\n'
+        '        t += o.total()\n'
+        '    return t\n',
+        Expr('ORDERS'),
+    ),
+    'filter_map': (  # method-call predicate + attribute read + list.append
+        _GLUE_PRELUDE +
+        'def work(xs):\n'
+        '    out = []\n'
+        '    for o in xs:\n'
+        '        if o.is_open():\n'
+        '            out.append(o.sku)\n'
+        '    return out\n',
+        Expr('ORDERS'),
+    ),
+    'slots_dot': (  # a one-arg method on a __slots__ class
+        _GLUE_PRELUDE +
+        'def work(xs):\n'
+        '    s = 0\n'
+        '    for v in xs:\n'
+        '        s = s + v.dot(W)\n'
+        '    return s\n',
+        Expr('VECS'),
+    ),
+    'bimorphic': (  # one call site, two receiver classes alternating
+        _GLUE_PRELUDE +
+        'def work(xs):\n'
+        '    s = 0\n'
+        '    for sh in xs:\n'
+        '        s += sh.area()\n'
+        '    return s\n',
+        Expr('SHAPES'),
+    ),
+    'dict_get': (  # a builtin method call + None test
+        _GLUE_PRELUDE +
+        'def work(ks):\n'
+        '    s = 0\n'
+        '    for k in ks:\n'
+        '        v = D.get(k)\n'
+        '        if v is not None:\n'
+        '            s += v\n'
+        '    return s\n',
+        Expr('KEYS'),
+    ),
+    'call_chain': (  # three nested tiny-function calls per item
+        _GLUE_PRELUDE +
+        'def work(xs):\n'
+        '    s = 0\n'
+        '    for i in range(len(xs)):\n'
+        '        s += top(i)\n'
+        '    return s\n',
+        Expr('ORDERS'),
+    ),
+}
+
+
+SUITES: dict[str, dict[str, tuple[str, ta.Any]]] = {
+    'glue': GLUE_WORKLOADS,
+    'numeric': NUMERIC_WORKLOADS,
+    'all': {**GLUE_WORKLOADS, **NUMERIC_WORKLOADS},
+}
+
+
+def _make(src: str, arg: ta.Any) -> tuple[ta.Callable[[ta.Any], ta.Any], ta.Any]:
     ns: dict = {}
     exec(src, ns)  # noqa: S102
-    return ns['work']
+    if isinstance(arg, Expr):
+        arg = eval(arg, ns)  # noqa: S307
+    return ns['work'], arg
 
 
 def _wait(fn: ta.Callable, *, kind: str | None, arg: ta.Any, deadline_s: float = 15.0) -> None:
@@ -142,36 +277,50 @@ def _time_call(fn: ta.Callable, arg: ta.Any, *, rounds: int = 7, calls: int = 20
     return best / calls * 1e9
 
 
-def _bench_ceval() -> dict[str, float]:
-    return {name: _time_call(_make(src), arg) for name, (src, arg) in WORKLOADS.items()}
+def _bench_ceval(workloads: ta.Mapping[str, tuple[str, ta.Any]]) -> dict[str, float]:
+    out: dict[str, float] = {}
+    for name, (src, arg) in workloads.items():
+        fn, a = _make(src, arg)
+        out[name] = _time_call(fn, a)
+    return out
 
 
-def _bench_jit(kind: str | None, **install_kwargs: ta.Any) -> dict[str, float]:
+def _bench_jit(
+        workloads: ta.Mapping[str, tuple[str, ta.Any]],
+        kind: str | None,
+        **install_kwargs: ta.Any,
+) -> dict[str, float]:
     out: dict[str, float] = {}
     install(threshold=1, **install_kwargs)
     try:
-        for name, (src, arg) in WORKLOADS.items():
-            fn = _make(src)
-            _wait(fn, kind=kind, arg=arg)
-            out[name] = _time_call(fn, arg)
+        for name, (src, arg) in workloads.items():
+            fn, a = _make(src, arg)
+            _wait(fn, kind=kind, arg=a)
+            out[name] = _time_call(fn, a)
     finally:
         shutdown()
     return out
 
 
-def main() -> None:
+def main(argv: ta.Sequence[str] | None = None) -> None:
     if not native_backend():
         print('no native backend for this arch; JIT modes unavailable')
         return
 
-    ceval = _bench_ceval()
-    baseline = _bench_jit(kind='baseline')
-    opto = _bench_jit(kind='optimized', specialize=True)
+    args = list(sys.argv[1:] if argv is None else argv)
+    suite = args[0] if args else 'glue'
+    if suite not in SUITES:
+        raise SystemExit(f'usage: python -m paal.tools.bench [{"|".join(SUITES)}]')
+    workloads = SUITES[suite]
+
+    ceval = _bench_ceval(workloads)
+    baseline = _bench_jit(workloads, kind='baseline')
+    opto = _bench_jit(workloads, kind='optimized', specialize=True)
 
     print(f'{"workload":14} {"ceval ns":>12} {"baseline ns":>14} {"opto ns":>12} '
           f'{"base/ceval":>12} {"opto/ceval":>12}')
     print('-' * 82)
-    for name in WORKLOADS:
+    for name in workloads:
         c, b, o = ceval[name], baseline[name], opto[name]
         print(f'{name:14} {c:12.0f} {b:14.0f} {o:12.0f} {b / c:11.2f}x {o / c:11.2f}x')
     print('\n(ratios < 1.00x mean faster than the interpreter)')

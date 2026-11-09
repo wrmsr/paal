@@ -126,7 +126,7 @@ def analyze_loop_carry(
         specialize: dict[int, str] | None,
         *,
         arg_count: int = 0,
-        method_cache: dict[int, tuple[int, int, int]] | None = None,
+        method_cache: dict[int, tuple[int, int, int, int, int]] | None = None,
         inline_plans: dict[int, InlinePlan] | None = None,
 ) -> LoopCarryPlan | None:
     """Recognize a carried-loop nest (one or more nested `while` loops), or return None. Fail-closed throughout."""

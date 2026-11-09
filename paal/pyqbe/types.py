@@ -473,6 +473,28 @@ class Num:
     r: Ref = R
 
 
+class NumTable:
+    """
+    The amd64 isel's per-temp Num table. qbe allocates it once and memsets it to zero for every block; a list of fresh
+    Num objects per block made that O(blocks x temps) in Python. Entries are instead created on first access and
+    dropped by reset() - the same all-zero view per block, at a cost proportional to the entries a block touches.
+    """
+
+    __slots__ = ('_d',)
+
+    def __init__(self) -> None:
+        self._d: dict[int, Num] = {}
+
+    def __getitem__(self, i: int) -> Num:
+        n = self._d.get(i)
+        if n is None:
+            n = self._d[i] = Num()
+        return n
+
+    def reset(self) -> None:
+        self._d.clear()
+
+
 ##
 # Alias analysis result (qbe struct Alias). The union is split into sym vs loc_{sz,m}.
 

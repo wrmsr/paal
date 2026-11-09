@@ -1,8 +1,10 @@
 """
 Recipe -> MIR, in eager-localsplus mode (the dumb-but-correct default). The operand stack lives in frame->localsplus:
 each instruction loads its inputs from fixed localsplus slots, runs its recipe, and stores its outputs back. The JIT
-owns this plumbing (MIR loads/stores) and the control flow; it calls _rt shims for the _PyStackRef primitives and
-indirect-calls runtime leaves through compile-time-constant addresses.
+owns this plumbing (MIR loads/stores) and the control flow; it emits the _PyStackRef primitives, refcounts and
+frame-state stores as runtime ops (paal/cpy: passes reason about them, then they expand inline - docs/38) and
+indirect-calls runtime leaves through compile-time-constant addresses. The output still contains those ops:
+cpy.pipeline.legalize makes it renderable.
 
 Control flow: the front-end hands us a CFG of basic blocks. Because ALL frame state (locals and the operand stack) lives
 in localsplus memory, a control-flow join needs no phis/block-arguments - values flow through memory and each block is
@@ -11,17 +13,19 @@ just a label. We emit one MIR block per (reachable) CFG block, ending it with th
 the entry; every may_error leaf still splits a fresh continuation block inline.
 
 GC safety (PEP 703): before each Python-running leaf call (may_error) and at every instruction boundary we set
-frame->stackpointer to the live operand depth, so the collector always sees exactly the live stackrefs in localsplus. On
+frame->stackpointer to the live operand depth, so the collector always sees exactly the live stackrefs in localsplus.
+(cpy.passes then drops the boundary stores nothing can observe - only a call or a return can look at the frame.) On
 the error exit we leave the inputs live (the failing call's sync set the top), so frame teardown closes them.
 """
 import dataclasses as dc
 import typing as ta
 
 from .. import _rt
+from ..cpy.builder import FrameFunctionBuilder
+from ..cpy.layout import object_layout
 from ..feedback import POLYMORPHIC
 from ..feedback import FeedbackBuffer
 from ..mir import Function
-from ..mir import FunctionBuilder
 from ..mir import Ty
 from ..mir.nodes import Const
 from ..mir.nodes import Temp
@@ -125,37 +129,28 @@ class _InlineCtx:
 ##
 
 
-# stackref-primitive intrinsic type -> _rt shim key; each takes one 64-bit input and returns one word/long (or void).
-_SHIM_KEY: dict[type[Intrinsic], str] = {
-    Borrow: 'paal_sr_borrow',
-    Dup: 'paal_sr_dup',
-    New: 'paal_sr_new',
-    Steal: 'paal_sr_steal',
-    AsObjectBorrow: 'paal_sr_as_object_borrow',
-    AsObjectSteal: 'paal_sr_as_object_steal',
-    IsNull: 'paal_sr_is_null',
-    IsFalse: 'paal_sr_is_false',
-    IsTrue: 'paal_sr_is_true',
-    IsNone: 'paal_sr_is_none',
-    IsNotNone: 'paal_sr_is_not_none',
-    Close: 'paal_sr_close',
-    XClose: 'paal_sr_xclose',
+# stackref-primitive intrinsic type -> the FrameFunctionBuilder method emitting it as a runtime op (paal/cpy/ops.py).
+# Each takes the one stackref/object input; predicates yield a 0/1 word, the closers nothing, the rest a 64-bit value.
+_SR_OPS: dict[type[Intrinsic], str] = {
+    Borrow: 'sr_borrow',
+    Dup: 'sr_dup',
+    New: 'sr_new',
+    Steal: 'sr_steal',
+    AsObjectBorrow: 'sr_as_obj_borrow',
+    AsObjectSteal: 'sr_as_obj_steal',
+    IsNull: 'sr_is_null',
+    IsFalse: 'sr_is_false',
+    IsTrue: 'sr_is_true',
+    IsNone: 'sr_is_none',
+    IsNotNone: 'sr_is_not_none',
+    Close: 'sr_close',
+    XClose: 'sr_xclose',
 }
 
-# shims returning a 0/1 word (predicates) vs void (the closers); everything else returns a 64-bit long.
-_SHIM_W = (
-    IsNull,
-    IsFalse,
-    IsTrue,
-    IsNone,
-    IsNotNone,
-)
-_SHIM_VOID = (
-    Close,
-    XClose,
-)
-
 _ERROR_LABEL = 'error'
+
+# The object / stackref / frame layout the inlined runtime ops are written against (offsets from the _rt build).
+_OBJ = object_layout()
 
 # The interned bool singletons' PyObject* addresses, baked in as immediates (immortal, never relocated). id(x) is the
 # object's address in CPython, so BoolFromInt materializes Py_True/Py_False with no allocation and no per-op C shim.
@@ -175,12 +170,10 @@ _DEOPT_SENTINEL = _rt.get_deopt_sentinel()
 _FLOAT = _rt.get_float_layout()
 _PY_FLOAT_ADDR = _FLOAT['float_type_addr']
 
-# PyTypeObject layout for the method inline cache (tp_version_tag offset). ob_type_offset + stackref_tag_bits let the
-# hot guards inline two shim calls: Py_TYPE(o) is a load at ob_type_offset, and PyStackRef_AsPyObjectBorrow(ref) is
-# `ref & ~stackref_tag_bits` - the exact op the paal_type / paal_sr_as_object_borrow shims wrap, minus the call.
+# PyTypeObject layout for the method inline cache (tp_version_tag offset). ob_type_offset lets the hot guards read
+# Py_TYPE(o) as one load at ob_type_offset - the exact op the paal_type shim wraps, minus the call.
 _TYPE = _rt.get_type_layout()
 _OB_TYPE_OFFSET = _TYPE['ob_type_offset']
-_STACKREF_OBJ_MASK = ~_TYPE['stackref_tag_bits']  # mask off the tag bit(s) to recover the PyObject* from a stackref
 
 
 class _Lowering:
@@ -195,10 +188,12 @@ class _Lowering:
             registers: bool = False,
             specialize: dict[int, str] | None = None,
             const_rhs: dict[int, int] | None = None,
-            method_cache: dict[int, tuple[int, int, int]] | None = None,
+            method_cache: dict[int, tuple[int, int, int, int, int]] | None = None,
             deopt_at: frozenset[int] | None = None,
             loop_carry: LoopCarryPlan | None = None,
             inline_plans: dict[int, InlinePlan] | None = None,
+            attr_cache: dict[int, tuple[int, int, int]] | None = None,
+            consts: tuple[object, ...] | None = None,
     ) -> None:
         super().__init__()
 
@@ -223,6 +218,13 @@ class _Lowering:
         # tp_version_tag; on a hit push the cached (func, receiver-as-self), skipping the attribute lookup + the bound-
         # method allocation. Only for dict-less receiver types, where no instance attribute can shadow the class method.
         self._method_cache = method_cache or {}
+
+        # {LOAD_ATTR offset -> (type version, value byte offset, valid byte offset)}: instance-value attribute caches -
+        # CPython's LOAD_ATTR_INSTANCE_VALUE, guards and all (docs/39). A miss is the generic getattr.
+        self._attr_cache = attr_cache or {}
+
+        # the code object's co_consts, when known: LOAD_CONST pushes a pinned (tagged) constant - no call, no refcount
+        self._consts = consts
 
         # bytecode offsets at which to bail out to the interpreter: the JIT runs the prefix, then materializes the frame
         # and hands it to ceval to resume from that offset (the fall-back-to-ceval escape hatch the optimizing tier will
@@ -256,15 +258,7 @@ class _Lowering:
         # per register-mode block: operand slots (boxed temp / unboxed temp / None)
         self._vstack: list[_VEntry] = []
 
-        self._b = FunctionBuilder(
-            name,
-            ret=Ty.L,
-            params=[
-                (Ty.L, 'tstate'),
-                (Ty.L, 'frame'),
-                (Ty.L, 'cs'),
-            ],
-        )
+        self._b = FrameFunctionBuilder(name)
 
         self._k = 0
 
@@ -297,24 +291,10 @@ class _Lowering:
         # call site regardless of the callee's depth.
         if self._inline_ctx is not None:
             ctx = self._inline_ctx
-            self._b.call(
-                self._h['paal_set_stacktop'],
-                [
-                    (Ty.L, self._frame),
-                    (Ty.L, ctx.call_nlp + ctx.call_instr.stack_depth),
-                ],
-                ty=None,
-            )
+            self._b.set_stacktop(ctx.call_nlp + ctx.call_instr.stack_depth)
             return
 
-        self._b.call(
-            self._h['paal_set_stacktop'],
-            [
-                (Ty.L, self._frame),
-                (Ty.L, self._nlp + depth),
-            ],
-            ty=None,
-        )
+        self._b.set_stacktop(self._nlp + depth)
 
     def _set_instr_ptr(self, instr: DecodedInstr) -> None:
         # Point frame->instr_ptr at this instruction so a raising helper (or a callee introspecting the frame) sees the
@@ -322,14 +302,7 @@ class _Lowering:
         # While inlining, the running frame is the caller's, so point at the CALL (the callee has no frame of its own).
         if self._inline_ctx is not None:
             instr = self._inline_ctx.call_instr
-        self._b.call(
-            self._h['paal_set_instr_ptr'],
-            [
-                (Ty.L, self._frame),
-                (Ty.W, Const(instr.offset)),
-            ],
-            ty=None,
-        )
+        self._b.set_instr_ptr(instr.offset)
 
     def _new_cont(self) -> str:
         self._k += 1
@@ -361,13 +334,10 @@ class _Lowering:
     def run(self) -> Function:
         self._b.block('start')
 
-        self._lp = self._b.call(  # type: ignore[assignment]
-            self._h['paal_localsplus'],
-            [
-                (Ty.L, self._frame),
-            ],
-            ty=Ty.L,
-        )
+        self._lp = self._b.localsplus()
+        # the frame layout, for cpy.passes.forward_frame_slots: slots >= nlocalsplus are the operand stack
+        self._b.fn.meta['localsplus'] = self._lp
+        self._b.fn.meta['nlocalsplus'] = self._nlp
 
         if self._loop is not None:
             # one 8-byte scratch home per carried local (allocs must live in the start block, per QBE).
@@ -377,6 +347,7 @@ class _Lowering:
         for off, plan in self._inline_plans.items():
             # one scratch frame per inlined call (callee locals + operand stack), GC-invisible, per-invocation.
             self._inline_scratch[off] = self._b.alloc8(plan.callee_framesize * 8)
+            self._b.fn.meta.setdefault('private_bases', []).append(self._inline_scratch[off])
 
         self._b.jmp(self._decoded.entry_label)
 
@@ -479,8 +450,7 @@ class _Lowering:
 
         for i, entry in enumerate(self._vstack):
             if isinstance(entry, _Unboxed):
-                null = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_null']), [], ty=Ty.L))
-                self._b.store(null, self._slot_addr(self._nlp + i), ty=Ty.L)  # GC-safe placeholder
+                self._b.store(self._b.sr_null(), self._slot_addr(self._nlp + i), ty=Ty.L)  # GC-safe placeholder
 
             elif entry is not None:
                 self._b.store(entry, self._slot_addr(self._nlp + i), ty=Ty.L)
@@ -509,8 +479,7 @@ class _Lowering:
 
             # push a dup (owned) / borrow of the local, kept in a temp - the intermediate stack slot is never written.
             ref = self._b.load(self._slot_addr(instr.oparg), ty=Ty.L)
-            shim = 'paal_sr_dup' if name == 'LOAD_FAST' else 'paal_sr_borrow'
-            self._vstack.append(self._b.call(self._fnptr(self._h[shim]), [(Ty.L, ref)], ty=Ty.L))
+            self._vstack.append(self._b.sr_dup(ref) if name == 'LOAD_FAST' else self._b.sr_borrow(ref))
             return True
 
         if name in ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW') and self._cur_region:
@@ -518,21 +487,25 @@ class _Lowering:
             if any(self._carried(s) for s in slots):
                 # a fused pair-load with at least one carried operand: push each half - carried from scratch (unboxed),
                 # the rest a dup/borrow as usual. (No carried operand -> return False, take the proven eager path.)
-                shim = 'paal_sr_dup' if name == 'LOAD_FAST_LOAD_FAST' else 'paal_sr_borrow'
+                dup = name == 'LOAD_FAST_LOAD_FAST'
                 for slot in slots:
                     if self._carried(slot):
                         self._vstack.append(self._load_carried(slot))
                     else:
                         ref = self._b.load(self._slot_addr(slot), ty=Ty.L)
-                        self._vstack.append(self._b.call(self._fnptr(self._h[shim]), [(Ty.L, ref)], ty=Ty.L))
+                        self._vstack.append(self._b.sr_dup(ref) if dup else self._b.sr_borrow(ref))
                 return True
             return False
 
         if name == 'LOAD_SMALL_INT':
             # push the (immortal, cached) small int as a boxed temp, without materializing - so a following const fast
             # path (i + 1) does not force a rebox of an unboxed operand already on the vstack.
-            self._vstack.append(check.not_none(self._b.call(
-                self._fnptr(self._h['paal_small_int']), [(Ty.W, Const(instr.oparg))], ty=Ty.L)))
+            self._vstack.append(self._b.sr_immortal(_OBJ.small_int_addr(instr.oparg)))
+            return True
+
+        if name == 'LOAD_CONST' and self._consts is not None:
+            # co_consts[oparg], pinned by the code object: a constant tagged stackref (docs/39)
+            self._vstack.append(self._b.sr_pinned(id(self._consts[instr.oparg])))
             return True
 
         if name == 'LOAD_CONST':
@@ -540,8 +513,7 @@ class _Lowering:
             # materializing - so a following float/mixed fast path (x * 2.0) does not rebox an unboxed operand.
             obj = check.not_none(self._b.call(
                 self._fnptr(self._h['paal_frame_const']), [(Ty.L, self._frame), (Ty.W, Const(instr.oparg))], ty=Ty.L))
-            self._vstack.append(check.not_none(self._b.call(
-                self._fnptr(self._h['paal_sr_new']), [(Ty.L, obj)], ty=Ty.L)))
+            self._vstack.append(self._b.sr_new(obj))
             return True
 
         if name == 'STORE_FAST' and self._carried(instr.oparg):
@@ -564,7 +536,7 @@ class _Lowering:
                 top if top is not None else self._b.load(self._slot_addr(self._nlp + len(self._vstack)), ty=Ty.L))
             old = self._b.load(self._slot_addr(instr.oparg), ty=Ty.L)
             self._b.store(val, self._slot_addr(instr.oparg), ty=Ty.L)
-            self._b.call(self._fnptr(self._h['paal_sr_xclose']), [(Ty.L, old)], ty=None)
+            self._b.sr_xclose(old)
             return True
 
         if name == 'POP_TOP':
@@ -575,7 +547,7 @@ class _Lowering:
             val = top if top is not None else self._b.load(self._slot_addr(self._nlp + len(self._vstack)), ty=Ty.L)
             self._materialize()
             self._sync_sp(len(self._vstack))
-            self._b.call(self._fnptr(self._h['paal_sr_close']), [(Ty.L, val)], ty=None)
+            self._b.sr_close(val)
             return True
 
         return False
@@ -596,9 +568,9 @@ class _Lowering:
             self._inline_deopts.append((err, len(self._vstack)))
         else:
             err = _ERROR_LABEL
-        self._b.jnz(boxed_o, ok, err)
+        self._b.jnz_nonnull(boxed_o, ok, err)
         self._b.block(ok)
-        return check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, boxed_o)], ty=Ty.L))
+        return self._b.sr_steal(boxed_o)
 
     def _reg_specialized_binop(self, instr: DecodedInstr) -> bool:
         # The trace optimizer's core: a specialized int add/sub/mul whose operands and result stay UNBOXED in registers.
@@ -643,7 +615,7 @@ class _Lowering:
         self._b.block(fast)
         for close in (close_l, close_r):  # consumed int operands -> close (an int close is never a safepoint)
             if close is not None:
-                self._b.call(self._fnptr(self._h['paal_sr_close']), [(Ty.L, close)], ty=None)
+                self._b.sr_close(close)
         self._vstack.pop()
         self._vstack.pop()
         self._vstack.append(_Unboxed(result))
@@ -691,7 +663,7 @@ class _Lowering:
 
         for close in (close_l, close_r):
             if close is not None:
-                self._b.call(self._fnptr(self._h['paal_sr_close']), [(Ty.L, close)], ty=None)
+                self._b.sr_close(close)
         self._vstack.pop()
         self._vstack.pop()
         self._vstack.append(_Unboxed(result, is_float=True))
@@ -760,7 +732,7 @@ class _Lowering:
 
         for close in (close_l, close_r):  # consumed int operands -> close (an int close is never a safepoint)
             if close is not None:
-                self._b.call(self._fnptr(self._h['paal_sr_close']), [(Ty.L, close)], ty=None)
+                self._b.sr_close(close)
         self._vstack.pop()
         self._vstack.pop()
         self._vstack.append(self._materialize_bool(flag, invert_bit=0))  # boxed Py_True/False, immortal (no safepoint)
@@ -867,7 +839,7 @@ class _Lowering:
             boxed = self._rebox(self._b.load(self._carried_scratch[local], ty=Ty.D if fl else Ty.L), fl)
             old = self._b.load(self._slot_addr(local), ty=Ty.L)
             self._b.store(boxed, self._slot_addr(local), ty=Ty.L)
-            self._b.call(self._fnptr(self._h['paal_sr_xclose']), [(Ty.L, old)], ty=None)
+            self._b.sr_xclose(old)
 
     def _slot_extent(self, slot: Slot, instr: DecodedInstr) -> int:
         # how many operand-stack slots this slot spans for this oparg: 1 (a plain value), 0 (an absent conditional), or
@@ -880,6 +852,14 @@ class _Lowering:
         oi = instr.opinfo
         if instr.offset in self._method_cache:
             return self._lower_method_cache(instr, self._method_cache[instr.offset])
+        if instr.offset in self._attr_cache and oi.name == 'LOAD_ATTR':
+            return self._lower_attr_cache(instr, self._attr_cache[instr.offset])
+        if oi.name == 'LOAD_CONST' and self._consts is not None:
+            # co_consts[oparg], pinned by the code object: a constant tagged stackref - no call, no refcount (docs/39)
+            self._b.store(self._b.sr_pinned(id(self._consts[instr.oparg])),
+                          self._slot_addr(self._nlp + instr.stack_depth), ty=Ty.L)
+            self._sync_sp(instr.stack_depth + 1)
+            return {}
         if instr.offset in self._specialize:
             return self._lower_specialized(instr, self._specialize[instr.offset])
         if instr.offset in self._inline_plans:
@@ -914,7 +894,7 @@ class _Lowering:
             return self._lower_specialized_compare(instr, spec.split(':', 1)[1])
         return self._lower_specialized_binop(instr, spec)
 
-    def _lower_method_cache(self, instr: DecodedInstr, entry: tuple[int, int, int]) -> Env:
+    def _lower_method_cache(self, instr: DecodedInstr, entry: tuple[int, int, int, int, int]) -> Env:
         # A method inline cache for LOAD_ATTR's method form (owner -- attr, self_or_null). Guard the receiver is exactly
         # the cached type AND that type's tp_version_tag is unchanged (a reassigned method / MRO change bumps it), then
         # push the cached (func, owner-as-self) - the LOAD_METHOD shape a following CALL consumes as func(owner, ...),
@@ -922,7 +902,11 @@ class _Lowering:
         # resolver's job), where no instance attribute can shadow the class method. No allocation / no Python here (a
         # borrowed type read + a new ref to the immortal-lifetime cached func), so no safepoint or error edge. A guard
         # miss deopts to the generic LOAD_ATTR (which does the full getattr + pushes the bound method + a NULL self).
-        type_addr, version, func_addr = entry
+        # An ordinary (managed-dict) class adds CPython's LOAD_ATTR_METHOD_WITH_VALUES guards (keys_version != 0,
+        # docs/39): the instance's inline values still valid - no separate dict an attribute could live in - and the
+        # type's shared keys still at the planned version, which the planner took with the method's name absent from
+        # them. Any instance gaining that attribute adds the key, resetting the version: the guard then misses.
+        type_addr, version, func_addr, keys_version, valid_off = entry
         base = self._nlp + instr.stack_depth - 1  # owner (the receiver), the single input
         owner = self._b.load(self._slot_addr(base), ty=Ty.L)
         owner_o = self._borrow_obj(owner)
@@ -935,10 +919,22 @@ class _Lowering:
         self._b.jnz(self._b.cmp('ceql', tp, type_addr, ty=Ty.W), vcheck, generic)  # receiver type identity
         self._b.block(vcheck)
         vt = self._b.load_u32(self._b.copy(type_addr + _TYPE['version_offset']))   # the cached type's tp_version_tag
-        self._b.jnz(self._b.cmp('ceql', vt, version, ty=Ty.W), hit, generic)
+        if keys_version:
+            values_ok = self._new_cont()
+            keys_ok = self._new_cont()
+            self._b.jnz(self._b.cmp('ceql', vt, version, ty=Ty.W), values_ok, generic)
+            self._b.block(values_ok)
+            valid = self._b.load(self._b.add(owner_o, valid_off), ty=Ty.W, op='loadub')
+            self._b.jnz(valid, keys_ok, generic)
+            self._b.block(keys_ok)
+            keys = self._b.load(self._b.copy(type_addr + _OBJ.heaptype_cached_keys_offset), ty=Ty.L)
+            kv = self._b.load_u32(self._b.add(keys, _OBJ.dictkeys_version_offset))
+            self._b.jnz(self._b.cmp('ceqw', kv, keys_version, ty=Ty.W), hit, generic)
+        else:
+            self._b.jnz(self._b.cmp('ceql', vt, version, ty=Ty.W), hit, generic)
 
         self._b.block(hit)
-        func_ref = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_new']), [(Ty.L, func_addr)], ty=Ty.L))
+        func_ref = self._b.sr_pinned(func_addr)  # the cached function, pinned by the metadata: no refcount (docs/39)
         self._b.store(func_ref, self._slot_addr(base), ty=Ty.L)      # callable at base (a new ref to the cached func)
         self._b.store(owner, self._slot_addr(base + 1), ty=Ty.L)     # owner moves up to the self_or_null slot (kept)
         self._sync_sp(instr.stack_depth + 1)                          # 1 input -> 2 outputs (net +1)
@@ -952,6 +948,61 @@ class _Lowering:
             self._emit_deopt_to_ceval(instr)
         else:
             self._lower_generic(instr)  # the deopt: generic LOAD_ATTR (getattr + bound method + NULL self)
+            self._b.jmp(after)
+
+        self._b.block(after)
+        return {}
+
+    def _lower_attr_cache(self, instr: DecodedInstr, entry: tuple[int, int, int]) -> Env:
+        # An instance-value attribute cache for LOAD_ATTR's attribute form (owner -- attr): CPython's
+        # LOAD_ATTR_INSTANCE_VALUE, with its exact guards (docs/39). Py_TYPE(owner)->tp_version_tag == the planned
+        # version (unique per type state, so it also pins the type - and with it tp_basicsize, which places the inline
+        # values);
+        # the instance's inline values still valid (not given up for a dict); the value slot non-NULL (the attribute is
+        # set). Then a new reference via _Py_TryIncrefCompareStackRef - deferred/immortal/owned inline, the shared
+        # case in C - which fails if another thread replaced the value meanwhile. No Python runs on the hit path. Any
+        # miss falls back to the generic getattr (the inline deopt); in a carried region it flushes and deopts, like the
+        # method cache.
+        version, value_off, valid_off = entry
+        base = self._nlp + instr.stack_depth - 1  # owner, the single input
+        owner = self._b.load(self._slot_addr(base), ty=Ty.L)
+        owner_o = self._borrow_obj(owner)
+
+        generic = self._new_cont()
+        after = self._new_cont()
+
+        vt = self._b.load_u32(self._b.add(self._py_type(owner_o), _TYPE['version_offset']))
+        ok_version = self._new_cont()
+        self._b.jnz(self._b.cmp('ceqw', vt, version, ty=Ty.W), ok_version, generic)
+
+        self._b.block(ok_version)
+        valid = self._b.load(self._b.add(owner_o, valid_off), ty=Ty.W, op='loadub')
+        ok_valid = self._new_cont()
+        self._b.jnz(valid, ok_valid, generic)
+
+        self._b.block(ok_valid)
+        slot = self._b.add(owner_o, value_off)
+        val = self._b.load(slot, ty=Ty.L)
+        ok_set = self._new_cont()
+        self._b.jnz_nonnull(val, ok_set, generic)
+
+        self._b.block(ok_set)
+        attr = self._b.sr_try_new_compare(slot, val)
+        hit = self._new_cont()
+        self._b.jnz_nonnull(attr, hit, generic)
+
+        self._b.block(hit)
+        self._b.store(attr, self._slot_addr(base), ty=Ty.L)  # attr replaces owner (depth unchanged)
+        self._b.sr_close(owner)                              # DECREF_INPUTS: the owner (frame already shows attr)
+        self._sync_sp(instr.stack_depth)
+        self._b.jmp(after)
+
+        self._b.block(generic)
+        if self._cur_region:
+            self._flush_carried(instr.stack_depth)
+            self._emit_deopt_to_ceval(instr)
+        else:
+            self._lower_generic(instr)
             self._b.jmp(after)
 
         self._b.block(after)
@@ -1032,9 +1083,10 @@ class _Lowering:
         arg_ty = Ty.L if kind == 'int' else Ty.D
         boxed = check.not_none(self._b.call(self._fnptr(self._h[rebox]), [(arg_ty, res_o)], ty=Ty.L))
         fast_ok = self._new_cont()
-        self._b.jnz(boxed, fast_ok, self._error_dest(instr, instr.stack_depth))  # NULL -> handler/exit; inputs live
+        # NULL -> handler/exit; inputs live
+        self._b.jnz_nonnull(boxed, fast_ok, self._error_dest(instr, instr.stack_depth))
         self._b.block(fast_ok)
-        res = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, boxed)], ty=Ty.L))
+        res = self._b.sr_steal(boxed)
         self._close_slot(base, 'paal_sr_close')      # DECREF_INPUTS: left, right owned, no longer needed
         self._close_slot(base + 1, 'paal_sr_close')  # a folded immortal small-int close is a no-op, kept for uniformity
         self._b.store(res, self._slot_addr(base), ty=Ty.L)
@@ -1049,10 +1101,10 @@ class _Lowering:
         return {}
 
     def _borrow_obj(self, ref: Value) -> Value:
-        # PyStackRef_AsPyObjectBorrow(ref): recover the PyObject* by masking off the stackref tag bit(s). Identical to
-        # the paal_sr_as_object_borrow shim (which just wraps this mask), inlined as one AND - no call. Like the shim it
-        # assumes the operand is not an embedded tagged int, which holds for every borrowed operand a guard sees.
-        return self._b.and_(ref, _STACKREF_OBJ_MASK)
+        # PyStackRef_AsPyObjectBorrow(ref): recover the PyObject* by masking off the stackref tag bit(s) - a runtime op,
+        # expanded to one AND (or nothing, when the ref is known untagged). It assumes the operand is not an embedded
+        # tagged int, which holds for every borrowed operand a guard sees.
+        return self._b.sr_as_obj_borrow(ref)
 
     def _py_type(self, obj_o: Value) -> Value:
         # Py_TYPE(obj_o): a plain load of ob_type. Identical to the paal_type shim, inlined as one load - no call.
@@ -1189,10 +1241,10 @@ class _Lowering:
             ty=Ty.L,
         ))
         cont = self._new_cont()
-        self._b.jnz(res_o, cont, self._error_dest(instr, instr.stack_depth))
+        self._b.jnz_nonnull(res_o, cont, self._error_dest(instr, instr.stack_depth))
         self._b.block(cont)
 
-        res = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, res_o)], ty=Ty.L))
+        res = self._b.sr_steal(res_o)
         # DECREF_INPUTS: callable and each arg are non-null (Close); self_or_null may be null (XClose).
         self._close_slot(base, 'paal_sr_close')
         self._close_slot(base + 1, 'paal_sr_xclose')
@@ -1233,12 +1285,11 @@ class _Lowering:
         scratch = self._inline_scratch[instr.offset]
         for i in range(plan.argcount):  # copy self + positional args into scratch locals as OWNED dups (GC-safe roots)
             src = self._b.load(self._slot_addr(base + 1 + i), ty=Ty.L)
-            dup = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_dup']), [(Ty.L, src)], ty=Ty.L))
+            dup = self._b.sr_dup(src)
             self._b.store(dup, self._b.add(scratch, i * 8), ty=Ty.L)
         result = self._lower_inline_body(instr, plan, scratch)  # owned result, ownership transferred to us
         for i in range(plan.argcount):  # release the arg dups
-            self._b.call(self._fnptr(self._h['paal_sr_close']),
-                         [(Ty.L, self._b.load(self._b.add(scratch, i * 8), ty=Ty.L))], ty=None)
+            self._b.sr_close(self._b.load(self._b.add(scratch, i * 8), ty=Ty.L))
         self._close_slot(base, 'paal_sr_close')       # DECREF_INPUTS: callable (owned func ref)
         self._close_slot(base + 1, 'paal_sr_xclose')  # self_or_null (a borrow here -> no-op)
         for k in range(instr.oparg):
@@ -1261,13 +1312,16 @@ class _Lowering:
         # _rebox's OOM edge does the same. LOAD_ATTR (via the name-taking shim - the callee's names, not the frame's)
         # and RETURN_VALUE read the scratch operand stack, so the vstack materializes around them.
         saved = (self._lp, self._nlp, self._feedback, self._specialize, self._const_rhs,
-                 self._method_cache, self._decoded, self._registers, self._vstack, self._inline_plans)
+                 self._method_cache, self._decoded, self._registers, self._vstack, self._inline_plans,
+                 self._attr_cache, self._consts)
         self._lp = scratch
         self._nlp = plan.callee_nlocalsplus
         self._feedback = None
         self._specialize = plan.spec or {}
         self._const_rhs = plan.const_rhs or {}
         self._method_cache = {}
+        self._attr_cache = {}
+        self._consts = None  # (LOAD_CONST is not an inlinable op; never read the caller's consts for the callee)
         self._decoded = plan.callee
         self._registers = True
         self._vstack = []  # the callee's operand stack is empty at entry
@@ -1288,6 +1342,8 @@ class _Lowering:
             if ci.opinfo.name == 'LOAD_ATTR':
                 if plan.slot_attrs and ci.offset in plan.slot_attrs:
                     self._inline_slot_attr(ci, plan.slot_attrs[ci.offset])  # vstack-native baked-offset read
+                elif plan.value_attrs and ci.offset in plan.value_attrs:
+                    self._inline_value_attr(ci, plan.value_attrs[ci.offset])  # vstack-native inline-values read
                 else:
                     self._materialize()  # the getattr path reads/writes the scratch operand stack directly
                     self._inline_load_attr(ci, plan)
@@ -1304,7 +1360,8 @@ class _Lowering:
         self._inline_ctx = None
         self._cur_region = saved_region
         (self._lp, self._nlp, self._feedback, self._specialize, self._const_rhs,
-         self._method_cache, self._decoded, self._registers, self._vstack, self._inline_plans) = saved
+         self._method_cache, self._decoded, self._registers, self._vstack, self._inline_plans,
+         self._attr_cache, self._consts) = saved
         for label, fault_depth in deopts:
             self._emit_inline_deopt(label, fault_depth, ctx)
         self._b.block(cont)  # continue on the success path
@@ -1322,14 +1379,62 @@ class _Lowering:
         if isinstance(entry, _Unboxed):  # cannot happen (an owner is an object, never a raw number); fail closed
             raise UnsupportedError('inline_slot', f'unboxed owner for slot attr at offset {instr.offset}')
         owner_ref = entry if entry is not None else self._b.load(self._slot_addr(self._nlp + pos), ty=Ty.L)
-        val_o = self._b.load(self._b.add(self._borrow_obj(owner_ref), byte_off), ty=Ty.L)
+        slot = self._b.add(self._borrow_obj(owner_ref), byte_off)
+        self._inline_take_attr(instr, pos, owner_ref, slot)
+
+    def _inline_value_attr(self, instr: DecodedInstr, entry: tuple[int, int, int]) -> None:
+        # A body `self.x` on an ordinary class whose instances keep x in their inline values (docs/39): CPython's
+        # LOAD_ATTR_INSTANCE_VALUE guards - type version, inline values valid - then the slot read, all vstack-native.
+        # Any miss is the inline deopt (ceval re-runs the call; the real getattr gives the real answer).
+        version, value_off, valid_off = entry
+        pos = len(self._vstack) - 1  # the owner (== instr.stack_depth - 1)
+        top = self._vstack[pos]
+        if isinstance(top, _Unboxed):  # cannot happen (an owner is an object, never a raw number); fail closed
+            raise UnsupportedError('inline_value_attr', f'unboxed owner for attr at offset {instr.offset}')
+        owner_ref = top if top is not None else self._b.load(self._slot_addr(self._nlp + pos), ty=Ty.L)
+        owner_o = self._borrow_obj(owner_ref)
 
         pre = list(self._vstack)
         miss = self._new_cont()
-        ok = self._new_cont()
-        self._b.jnz(val_o, ok, miss)
+        vt = self._b.load_u32(self._b.add(self._py_type(owner_o), _TYPE['version_offset']))
+        ok_version = self._new_cont()
+        self._b.jnz(self._b.cmp('ceqw', vt, version, ty=Ty.W), ok_version, miss)
+        self._b.block(ok_version)
+        valid = self._b.load(self._b.add(owner_o, valid_off), ty=Ty.W, op='loadub')
+        ok_valid = self._new_cont()
+        self._b.jnz(valid, ok_valid, miss)
+        self._b.block(ok_valid)
+        slot = self._b.add(owner_o, value_off)
+        after = self._new_cont()
+        self._b.jmp(after)
 
-        self._b.block(miss)  # unset slot: materialize the (copied) vstack to scratch, then the inline deopt
+        self._b.block(miss)
+        live = self._vstack
+        self._vstack = pre
+        self._materialize()
+        self._b.jmp(self._error_dest(instr, len(pre)))
+        self._vstack = live
+
+        self._b.block(after)
+        self._inline_take_attr(instr, pos, owner_ref, slot)
+
+    def _inline_take_attr(self, instr: DecodedInstr, pos: int, owner_ref: Value, slot: Value) -> None:
+        # Read the attribute value at `slot` and take a new reference with _Py_TryIncrefCompareStackRef: NULL (unset)
+        # or a lost race with a writer on another thread -> the inline deopt. The value is taken OWNED: a body may still
+        # contain a generic getattr able to rebind the attribute mid-body, and a borrow would dangle. Replaces the owner
+        # on the vstack (closing it).
+        val_o = self._b.load(slot, ty=Ty.L)
+        pre = list(self._vstack)
+        miss = self._new_cont()
+        loaded = self._new_cont()
+        self._b.jnz_nonnull(val_o, loaded, miss)
+
+        self._b.block(loaded)
+        attr = self._b.sr_try_new_compare(slot, val_o)
+        ok = self._new_cont()
+        self._b.jnz_nonnull(attr, ok, miss)
+
+        self._b.block(miss)  # unset or moved: materialize the (copied) vstack to scratch, then the inline deopt
         live = self._vstack
         self._vstack = pre
         self._materialize()
@@ -1337,8 +1442,7 @@ class _Lowering:
         self._vstack = live
 
         self._b.block(ok)
-        attr = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_new']), [(Ty.L, val_o)], ty=Ty.L))
-        self._b.call(self._fnptr(self._h['paal_sr_close']), [(Ty.L, owner_ref)], ty=None)  # DECREF_INPUTS: the owner
+        self._b.sr_close(owner_ref)  # DECREF_INPUTS: the owner
         self._vstack[pos] = attr
 
     def _inline_load_attr(self, instr: DecodedInstr, plan: InlinePlan) -> None:
@@ -1352,9 +1456,9 @@ class _Lowering:
         res_o = check.not_none(self._b.call(
             self._fnptr(self._h['paal_getattr_name']), [(Ty.L, owner_o), (Ty.L, name)], ty=Ty.L))
         ok = self._new_cont()
-        self._b.jnz(res_o, ok, self._error_dest(instr, instr.stack_depth))
+        self._b.jnz_nonnull(res_o, ok, self._error_dest(instr, instr.stack_depth))
         self._b.block(ok)
-        attr = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, res_o)], ty=Ty.L))
+        attr = self._b.sr_steal(res_o)
         self._close_slot(owner_slot, 'paal_sr_close')  # DECREF_INPUTS: the owner
         self._b.store(attr, self._slot_addr(owner_slot), ty=Ty.L)
 
@@ -1375,10 +1479,10 @@ class _Lowering:
             ty=Ty.L,
         ))
         cont = self._new_cont()
-        self._b.jnz(res_o, cont, self._error_dest(instr, instr.stack_depth))
+        self._b.jnz_nonnull(res_o, cont, self._error_dest(instr, instr.stack_depth))
         self._b.block(cont)
 
-        res = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, res_o)], ty=Ty.L))
+        res = self._b.sr_steal(res_o)
         self._close_slot(base, 'paal_sr_close')       # func
         self._close_slot(base + 1, 'paal_sr_xclose')  # null (self_or_null placeholder, always a NULL marker here)
         self._close_slot(base + 2, 'paal_sr_close')   # callargs
@@ -1389,8 +1493,12 @@ class _Lowering:
         return {'result': res}
 
     def _close_slot(self, index: int, shim: str) -> None:
+        # shim: 'paal_sr_close' / 'paal_sr_xclose' - the op's name (both are runtime ops now, expanded inline).
         ref = self._b.load(self._slot_addr(index), ty=Ty.L)
-        self._b.call(self._fnptr(self._h[shim]), [(Ty.L, ref)], ty=None)
+        if shim == 'paal_sr_xclose':
+            self._b.sr_xclose(ref)
+        else:
+            self._b.sr_close(ref)
 
     # exception routing: the error edge of a may_error site at operand depth `fault_depth`
 
@@ -1410,15 +1518,13 @@ class _Lowering:
             self._close_scratch(ctx.scratch, i)                   # the owned arg dups (scratch locals)
         if self._cur_region:
             self._flush_carried(ctx.call_instr.stack_depth)
-        self._b.call(self._h['paal_set_stacktop'],
-                     [(Ty.L, self._frame), (Ty.L, ctx.call_nlp + ctx.call_instr.stack_depth)], ty=None)
-        self._b.call(self._h['paal_set_instr_ptr'],
-                     [(Ty.L, self._frame), (Ty.W, Const(ctx.call_instr.offset))], ty=None)
+        self._b.set_stacktop(ctx.call_nlp + ctx.call_instr.stack_depth)
+        self._b.set_instr_ptr(ctx.call_instr.offset)
         self._b.ret(_DEOPT_SENTINEL)
 
     def _close_scratch(self, scratch: Value, index: int) -> None:
         ref = self._b.load(self._b.add(scratch, index * 8), ty=Ty.L)
-        self._b.call(self._fnptr(self._h['paal_sr_xclose']), [(Ty.L, ref)], ty=None)
+        self._b.sr_xclose(ref)
 
     def _error_dest(self, instr: DecodedInstr, fault_depth: int) -> str:
         # No protecting handler -> the frame exit (return NULL; the runtime records the traceback and unwinds). Else a
@@ -1465,10 +1571,10 @@ class _Lowering:
             off_o = check.not_none(self._b.call(
                 self._fnptr(self._h['PyLong_FromLong']), [(Ty.L, Const(offset))], ty=Ty.L,
             ))
-            off_ref = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, off_o)], ty=Ty.L))
+            off_ref = self._b.sr_steal(off_o)
             self._b.store(off_ref, self._slot_addr(self._nlp + slot), ty=Ty.L)
             slot += 1
-        exc_ref = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, exc)], ty=Ty.L))
+        exc_ref = self._b.sr_steal(exc)
         self._b.store(exc_ref, self._slot_addr(self._nlp + slot), ty=Ty.L)
         self._sync_sp(slot + 1)
         self._b.jmp(f'bb{handler.target}')
@@ -1485,15 +1591,11 @@ class _Lowering:
         base = self._nlp + instr.stack_depth - n_in
         if instr.oparg == 1:
             lasti_ref = self._b.load(self._slot_addr(base), ty=Ty.L)  # values[0]: the saved byte offset (a PyLong)
-            lasti_o = check.not_none(self._b.call(
-                self._fnptr(self._h['paal_sr_as_object_borrow']), [(Ty.L, lasti_ref)], ty=Ty.L,
-            ))
+            lasti_o = self._b.sr_as_obj_borrow(lasti_ref)
             off = check.not_none(self._b.call(self._fnptr(self._h['PyLong_AsLong']), [(Ty.L, lasti_o)], ty=Ty.W))
             self._b.call(self._fnptr(self._h['paal_set_instr_ptr']), [(Ty.L, self._frame), (Ty.W, off)], ty=None)
         exc_ref = self._b.load(self._slot_addr(base + instr.oparg), ty=Ty.L)  # exc_st is the top input
-        exc_o = check.not_none(self._b.call(
-            self._fnptr(self._h['paal_sr_as_object_steal']), [(Ty.L, exc_ref)], ty=Ty.L,
-        ))
+        exc_o = self._b.sr_as_obj_steal(exc_ref)
         self._b.call(self._fnptr(self._h['PyErr_SetRaisedException']), [(Ty.L, exc_o)], ty=None)  # steals exc_o
         depth_after = instr.stack_depth - n_in + instr.opinfo.pushes(instr.oparg)
         self._sync_sp(depth_after)
@@ -1509,9 +1611,7 @@ class _Lowering:
 
         def steal(slot: int) -> Value:
             ref = self._b.load(self._slot_addr(slot), ty=Ty.L)
-            return check.not_none(self._b.call(
-                self._fnptr(self._h['paal_sr_as_object_steal']), [(Ty.L, ref)], ty=Ty.L,
-            ))
+            return self._b.sr_as_obj_steal(ref)
 
         exc: Value = steal(base) if oparg >= 1 else Const(0)      # NULL for a bare raise
         cause: Value = steal(base + 1) if oparg == 2 else Const(0)
@@ -1542,10 +1642,10 @@ class _Lowering:
             ty=Ty.L,
         ))
         cont = self._new_cont()
-        self._b.jnz(res_o, cont, self._error_dest(instr, instr.stack_depth))
+        self._b.jnz_nonnull(res_o, cont, self._error_dest(instr, instr.stack_depth))
         self._b.block(cont)
 
-        res = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, res_o)], ty=Ty.L))
+        res = self._b.sr_steal(res_o)
         for k in range(n_in):
             self._close_slot(base + k, 'paal_sr_close')
         self._b.store(res, self._slot_addr(base), ty=Ty.L)
@@ -1562,9 +1662,8 @@ class _Lowering:
 
         left = self._b.load(self._slot_addr(base), ty=Ty.L)
         right = self._b.load(self._slot_addr(base + 1), ty=Ty.L)
-        borrow = self._h['paal_sr_as_object_borrow']
-        left_o = check.not_none(self._b.call(self._fnptr(borrow), [(Ty.L, left)], ty=Ty.L))
-        right_o = check.not_none(self._b.call(self._fnptr(borrow), [(Ty.L, right)], ty=Ty.L))
+        left_o = self._b.sr_as_obj_borrow(left)
+        right_o = self._b.sr_as_obj_borrow(right)
 
         if self._feedback is not None and instr.offset in self._feedback.sites:
             self._emit_feedback(instr, base)  # record operand types for int comparison specialization
@@ -1577,7 +1676,8 @@ class _Lowering:
             ty=Ty.L,
         ))
         cont = self._new_cont()
-        self._b.jnz(res_o, cont, self._error_dest(instr, instr.stack_depth))  # NULL -> handler/exit; inputs live
+        # NULL -> handler/exit; inputs live
+        self._b.jnz_nonnull(res_o, cont, self._error_dest(instr, instr.stack_depth))
         self._b.block(cont)
 
         # DECREF_INPUTS on the success path: left, right are owned and no longer needed (res_o is independent).
@@ -1598,7 +1698,7 @@ class _Lowering:
             self._b.block(cont2)
             res = self._materialize_bool(b, invert_bit=0)
         else:
-            res = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, res_o)], ty=Ty.L))
+            res = self._b.sr_steal(res_o)
 
         self._b.store(res, self._slot_addr(base), ty=Ty.L)
         self._sync_sp(instr.stack_depth - n_in + 1)
@@ -1610,12 +1710,8 @@ class _Lowering:
         base = self._nlp + instr.stack_depth - 2  # attr at base, func at base+1
         attr_ref = self._b.load(self._slot_addr(base), ty=Ty.L)
         func_ref = self._b.load(self._slot_addr(base + 1), ty=Ty.L)
-        attr_o = check.not_none(self._b.call(
-            self._fnptr(self._h['paal_sr_as_object_steal']), [(Ty.L, attr_ref)], ty=Ty.L,
-        ))
-        func_o = check.not_none(self._b.call(
-            self._fnptr(self._h['paal_sr_as_object_borrow']), [(Ty.L, func_ref)], ty=Ty.L,
-        ))
+        attr_o = self._b.sr_as_obj_steal(attr_ref)
+        func_o = self._b.sr_as_obj_borrow(func_ref)
         self._b.call(
             self._fnptr(self._h['paal_set_function_attribute']),
             [(Ty.L, func_o), (Ty.W, Const(instr.oparg)), (Ty.L, attr_o)],
@@ -1631,9 +1727,7 @@ class _Lowering:
         oparg = instr.oparg
         base = self._nlp + instr.stack_depth - 1  # seq's slot (the only input)
         seq_ref = self._b.load(self._slot_addr(base), ty=Ty.L)
-        seq_o = check.not_none(self._b.call(
-            self._fnptr(self._h['paal_sr_as_object_steal']), [(Ty.L, seq_ref)], ty=Ty.L,
-        ))
+        seq_o = self._b.sr_as_obj_steal(seq_ref)
         self._sync_sp(instr.stack_depth - 1)  # seq consumed (stolen); the output window is not live yet
         self._set_instr_ptr(instr)
         res = check.not_none(self._b.call(
@@ -1671,13 +1765,11 @@ class _Lowering:
         # prev_exc is pushed below it. No may_error (only refcount + the interpreter-internal swap).
         base = self._nlp + instr.stack_depth - 1  # exc at base
         exc_ref = self._b.load(self._slot_addr(base), ty=Ty.L)
-        exc_o = check.not_none(self._b.call(
-            self._fnptr(self._h['paal_sr_as_object_borrow']), [(Ty.L, exc_ref)], ty=Ty.L,
-        ))
+        exc_o = self._b.sr_as_obj_borrow(exc_ref)
         prev_o = check.not_none(self._b.call(
             self._fnptr(self._h['paal_push_exc_info']), [(Ty.L, self._tstate), (Ty.L, exc_o)], ty=Ty.L,
         ))
-        prev_ref = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, prev_o)], ty=Ty.L))
+        prev_ref = self._b.sr_steal(prev_o)
         self._b.store(exc_ref, self._slot_addr(base + 1), ty=Ty.L)   # new_exc = exc (moved up)
         self._b.store(prev_ref, self._slot_addr(base), ty=Ty.L)      # prev_exc below it
         self._sync_sp(instr.stack_depth + 1)
@@ -1702,10 +1794,10 @@ class _Lowering:
         ))
         has_next = self._new_cont()
         no_next = self._new_cont()
-        self._b.jnz(next_o, has_next, no_next)
+        self._b.jnz_nonnull(next_o, has_next, no_next)
 
         self._b.block(has_next)
-        nxt = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_steal']), [(Ty.L, next_o)], ty=Ty.L))
+        nxt = self._b.sr_steal(next_o)
         self._b.store(nxt, self._slot_addr(base + 1), ty=Ty.L)
         self._sync_sp(entry + 1)  # [iter, next]
         self._b.jmp(fallthrough)
@@ -1713,7 +1805,8 @@ class _Lowering:
         self._b.block(no_next)
         err = check.not_none(self._b.call(self._fnptr(self._h['paal_err_occurred']), [(Ty.L, self._tstate)], ty=Ty.L))
         exhausted = self._new_cont()
-        self._b.jnz(err, self._error_dest(instr, entry), exhausted)  # exception set -> handler/exit; else exhausted
+        # exception set -> handler/exit; else exhausted
+        self._b.jnz_nonnull(err, self._error_dest(instr, entry), exhausted)
         self._b.block(exhausted)
         self._sync_sp(entry)  # [iter] stays for the loop-exit block (POP_ITER) to close
         self._b.jmp(exhausted_target)
@@ -1761,7 +1854,7 @@ class _Lowering:
             return
 
         if isinstance(intr, Null):
-            env[intr.out] = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_null']), [], ty=Ty.L))
+            env[intr.out] = self._b.sr_null()
             return
 
         if isinstance(intr, StoreLocal):
@@ -1771,7 +1864,7 @@ class _Lowering:
         if isinstance(intr, CheckLocalBound):
             # if localsplus[index] is NULL, raise UnboundLocalError and take the error exit; else fall through.
             ref = self._b.load(self._slot_addr(self._oparg(intr.index, instr)), ty=Ty.L)
-            isnull = check.not_none(self._b.call(self._fnptr(self._h['paal_sr_is_null']), [(Ty.L, ref)], ty=Ty.W))
+            isnull = self._b.sr_is_null(ref)
             raise_blk = self._new_cont()
             ok = self._new_cont()
             self._b.jnz(isnull, raise_blk, ok)
@@ -1787,10 +1880,9 @@ class _Lowering:
             self._b.block(ok)
             return
 
-        if type(intr) in _SHIM_KEY:
+        if type(intr) in _SR_OPS:
             inp: str = check.not_none(getattr(intr, 'ref', None) or getattr(intr, 'obj', None))
-            rty = Ty.W if isinstance(intr, _SHIM_W) else (None if isinstance(intr, _SHIM_VOID) else Ty.L)
-            res = self._b.call(self._fnptr(self._h[_SHIM_KEY[type(intr)]]), [(Ty.L, env[inp])], ty=rty)
+            res = getattr(self._b, _SR_OPS[type(intr)])(env[inp])
             if res is not None:
                 env[getattr(intr, 'out')] = res  # noqa: B009
             return
@@ -1848,14 +1940,14 @@ class _Lowering:
         # arithmetically (false + flag*(true-false)) and wrapped with no branch and no per-op shim.
         norm = self._b.cmp('ceqw' if invert_bit else 'cnew', flag, 0, ty=Ty.L)
         addr = self._b.add(_PY_FALSE_ADDR, self._b.mul(norm, _PY_TRUE_ADDR - _PY_FALSE_ADDR))
-        return check.not_none(self._b.call(self._fnptr(self._h['paal_sr_new']), [(Ty.L, addr)], ty=Ty.L))
+        return self._b.or_(addr, _OBJ.stackref_tag_deferred)  # PyStackRef_True / PyStackRef_False (immortal, tagged)
 
     def _finish_leaf(self, out: str | None, may_error: bool, res: Temp | None, env: Env, instr: DecodedInstr) -> None:
         if out is not None and res is not None:
             env[out] = res
         if may_error:
             cont = self._new_cont()
-            self._b.jnz(check.not_none(res), cont, self._error_dest(instr, instr.stack_depth))
+            self._b.jnz_nonnull(check.not_none(res), cont, self._error_dest(instr, instr.stack_depth))
             self._b.block(cont)
 
 
@@ -1869,13 +1961,16 @@ def lower(
         registers: bool = False,
         specialize: dict[int, str] | None = None,
         const_rhs: dict[int, int] | None = None,
-        method_cache: dict[int, tuple[int, int, int]] | None = None,
+        method_cache: dict[int, tuple[int, int, int, int, int]] | None = None,
         deopt_at: frozenset[int] | None = None,
         loop_carry: LoopCarryPlan | None = None,
         inline_plans: dict[int, InlinePlan] | None = None,
+        attr_cache: dict[int, tuple[int, int, int]] | None = None,
+        consts: tuple[object, ...] | None = None,
 ) -> Function:
     return _Lowering(
         decoded, nlocalsplus=nlocalsplus, helpers=helpers, name=name,
         feedback=feedback, registers=registers, specialize=specialize, const_rhs=const_rhs,
         method_cache=method_cache, deopt_at=deopt_at, loop_carry=loop_carry, inline_plans=inline_plans,
+        attr_cache=attr_cache, consts=consts,
     ).run()

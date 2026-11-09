@@ -132,17 +132,68 @@ def test_version_change_deopts() -> None:
         shutdown()
 
 
-def test_managed_dict_class_not_cached() -> None:
+def test_managed_dict_class_cached_and_shadowing_respected() -> None:
+    # An ordinary class (instances have a __dict__, so an instance attribute CAN shadow the method) is cached with
+    # CPython's LOAD_ATTR_METHOD_WITH_VALUES guards (docs/39): inline values valid + the type's shared keys at the
+    # version taken with the name absent. Every way of shadowing must still be seen.
     if not _native():
         pytest.skip('no native backend for this arch')
 
-    class Dicty:  # a regular class: instances have __dict__, so an instance attr can shadow the method -> never cached
+    def make():  # noqa: ANN202
+        class Dicty:
+            def m(self):  # noqa: ANN202
+                return 'class'
+
+        return Dicty
+
+    def call_m(o):  # noqa: ANN001, ANN202
+        return o.m()
+
+    install(threshold=1, specialize=True)
+    try:
+        dicty = make()
+        o = dicty()
+        for _ in range(3):
+            call_m(o)
+        assert _await_ready(call_m) == 'READY'
+        md = _drive_tier_up(call_m, o)
+        (entry,) = (md.get('method_cache') or {}).values()
+        assert entry[3] != 0, 'an ordinary class gets the keys-version guard'
+        assert call_m(dicty()) == 'class'
+
+        shadowed = dicty()
+        shadowed.m = lambda: 'instance'  # adds 'm' to the shared keys: their version resets, the guard misses
+        assert call_m(shadowed) == 'instance'
+        assert call_m(dicty()) == 'class'
+
+        via_dict = dicty()
+        via_dict.__dict__['m'] = lambda: 'via-dict'
+        assert call_m(via_dict) == 'via-dict'
+
+        replaced = dicty()
+        replaced.__dict__ = {'m': lambda: 'replaced-dict'}  # inline values no longer valid
+        assert call_m(replaced) == 'replaced-dict'
+
+        dicty.m = lambda self: 'reassigned'  # type version bump
+        assert call_m(dicty()) == 'reassigned'
+    finally:
+        shutdown()
+
+
+def test_managed_dict_shadow_present_at_plan_time_is_not_cached() -> None:
+    # if some instance already shadows the method when the caller tiers up, the name is in the shared keys: no cache
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    class Dicty:
         def m(self):  # noqa: ANN202
             return 'class'
 
     def call_m(o):  # noqa: ANN001, ANN202
         return o.m()
 
+    early = Dicty()
+    early.m = lambda: 'early'  # type: ignore[method-assign]
     install(threshold=1, specialize=True)
     try:
         o = Dicty()
@@ -150,11 +201,8 @@ def test_managed_dict_class_not_cached() -> None:
             call_m(o)
         assert _await_ready(call_m) == 'READY'
         md = _drive_tier_up(call_m, o)
-        assert not md.get('method_cache'), 'a managed-dict class method must not be inline-cached'
-        # and instance shadowing is respected (via the generic LOAD_ATTR)
-        shadowed = Dicty()
-        shadowed.m = lambda: 'instance'  # type: ignore[method-assign]
-        assert call_m(shadowed) == 'instance'
-        assert call_m(Dicty()) == 'class'
+        assert not md.get('method_cache')
+        assert call_m(early) == 'early'
+        assert call_m(o) == 'class'
     finally:
         shutdown()

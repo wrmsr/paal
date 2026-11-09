@@ -1,0 +1,152 @@
+"""
+A FunctionBuilder for generated code that runs as a CPython frame: the standard entry signature, plus emitters for the
+runtime ops in `ops`. Lowering code calls `b.sr_close(ref)` where it used to emit a call to the paal_sr_close shim; the
+op stays visible to the passes and is expanded inline at the end (see `pipeline`).
+"""
+from ..mir import FunctionBuilder
+from ..mir import Ty
+from ..mir.builder import as_value
+from ..mir.nodes import Const
+from ..mir.nodes import Temp
+from ..mir.nodes import Value
+from .layout import object_layout
+from .ops import Decref
+from .ops import Incref
+from .ops import SetInstrPtr
+from .ops import SetStackTop
+from .ops import SrAsObjBorrow
+from .ops import SrAsObjSteal
+from .ops import SrBorrow
+from .ops import SrClose
+from .ops import SrDup
+from .ops import SrIsFalse
+from .ops import SrIsNone
+from .ops import SrIsNotNone
+from .ops import SrIsNull
+from .ops import SrIsTrue
+from .ops import SrNew
+from .ops import SrPredicate
+from .ops import SrSteal
+from .ops import SrTryNewCompare
+from .ops import SrXClose
+
+
+##
+
+
+# The generated code's entry signature - mirrored by PaalJitEntry in _rt/rt.cc. tid (_Py_ThreadId()) and bytecode
+# (_PyFrame_GetBytecode(frame)) are computed once per call by the eval-frame hook: the code needs both and cannot
+# compute either without the thread pointer / an acquire load.
+ENTRY_PARAMS: tuple[tuple[Ty, str], ...] = (
+    (Ty.L, 'tstate'),
+    (Ty.L, 'frame'),
+    (Ty.L, 'cs'),
+    (Ty.L, 'tid'),
+    (Ty.L, 'bytecode'),
+)
+
+
+class FrameFunctionBuilder(FunctionBuilder):
+    def __init__(self, name: str) -> None:
+        super().__init__(name, ret=Ty.L, params=list(ENTRY_PARAMS))
+
+        self.tstate = self.param('tstate')
+        self.frame = self.param('frame')
+        self.tid = self.param('tid')
+        self.bytecode = self.param('bytecode')
+
+        self._lay = object_layout()
+
+    # frame
+
+    def localsplus(self) -> Temp:
+        """The frame's localsplus base (_PyFrame_GetLocalsArray): a fixed offset off the frame."""
+
+        return self.add(self.frame, self._lay.frame_localsplus_offset)
+
+    def set_stacktop(self, depth: int) -> None:
+        self.emit(SetStackTop(None, (self.frame, Const(depth))))
+
+    def set_instr_ptr(self, offset: int) -> None:
+        self.emit(SetInstrPtr(None, (self.frame, self.bytecode, Const(offset))))
+
+    # stackrefs
+
+    def sr_null(self) -> Const:
+        return Const(self._lay.stackref_null)
+
+    def sr_immortal(self, addr: int) -> Const:
+        """PyStackRef_FromPyObjectImmortal of a compile-time-known immortal object: a constant."""
+
+        return Const(addr | self._lay.stackref_tag_deferred)
+
+    def sr_pinned(self, addr: int) -> Const:
+        """
+        A borrowed (tagged) stackref to an object the compiled code itself keeps alive - a code constant (pinned by the
+        code object every running frame holds) or a cached method (pinned by the compiled metadata): a constant, with
+        no refcount traffic, and closing it is a known no-op the passes delete. Sound for the same reason CPython pushes
+        immortal constants tagged: every consumer that keeps a stack value (a store into the heap, a return) takes its
+        own reference from a tagged ref (PyStackRef_AsPyObjectSteal / MakeHeapSafe), and the object outlives the frame.
+        """
+
+        return Const(addr | self._lay.stackref_tag_deferred)
+
+    def _def(self, cls: type, *args: Value | int) -> Temp:
+        d = self.tmp()
+        self.emit(cls(d, tuple(as_value(a) for a in args)))
+        return d
+
+    def sr_borrow(self, ref: Value) -> Temp:
+        return self._def(SrBorrow, ref)
+
+    def sr_dup(self, ref: Value) -> Temp:
+        return self._def(SrDup, ref, self.tid)
+
+    def sr_new(self, obj: Value | int) -> Temp:
+        return self._def(SrNew, obj, self.tid)
+
+    def sr_steal(self, obj: Value) -> Temp:
+        return self._def(SrSteal, obj)
+
+    def sr_try_new_compare(self, src: Value, obj: Value) -> Temp:
+        """A new stackref to `obj` (just loaded from slot `src`), or 0 if another thread replaced it meanwhile."""
+
+        return self._def(SrTryNewCompare, src, obj, self.tid)
+
+    def sr_as_obj_borrow(self, ref: Value) -> Temp:
+        return self._def(SrAsObjBorrow, ref)
+
+    def sr_as_obj_steal(self, ref: Value) -> Temp:
+        return self._def(SrAsObjSteal, ref, self.tid)
+
+    def sr_close(self, ref: Value) -> None:
+        self.emit(SrClose(None, (ref, self.tid)))
+
+    def sr_xclose(self, ref: Value) -> None:
+        self.emit(SrXClose(None, (ref, self.tid)))
+
+    def sr_test(self, cls: type[SrPredicate], ref: Value) -> Temp:
+        return self._def(cls, ref)
+
+    def sr_is_null(self, ref: Value) -> Temp:
+        return self.sr_test(SrIsNull, ref)
+
+    def sr_is_none(self, ref: Value) -> Temp:
+        return self.sr_test(SrIsNone, ref)
+
+    def sr_is_not_none(self, ref: Value) -> Temp:
+        return self.sr_test(SrIsNotNone, ref)
+
+    def sr_is_true(self, ref: Value) -> Temp:
+        return self.sr_test(SrIsTrue, ref)
+
+    def sr_is_false(self, ref: Value) -> Temp:
+        return self.sr_test(SrIsFalse, ref)
+
+    # refcounts
+
+    def incref(self, obj: Value) -> None:
+        self.emit(Incref(None, (obj, self.tid)))
+
+    def decref(self, obj: Value) -> None:
+        self.emit(Decref(None, (obj, self.tid)))

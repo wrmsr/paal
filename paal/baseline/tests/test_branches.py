@@ -46,7 +46,7 @@ def test_if_else_runs_native() -> None:
     if not _native():
         pytest.skip('no native backend for this arch')
 
-    install(threshold=1)
+    install(threshold=1, call_stats=True)
     try:
         assert _choose(1) == 1
         assert _wait_ready(_choose) == 'READY'
@@ -63,7 +63,7 @@ def test_while_loop_runs_native() -> None:
     if not _native():
         pytest.skip('no native backend for this arch')
 
-    install(threshold=1)
+    install(threshold=1, call_stats=True)
     try:
         assert _sum_to(5) == 10
         assert _wait_ready(_sum_to) == 'READY'
@@ -83,7 +83,7 @@ def test_to_bool_exception_propagates() -> None:
         def __bool__(self):
             raise ValueError('boom')
 
-    install(threshold=1)
+    install(threshold=1, call_stats=True)
     try:
         _choose(1)
         assert _wait_ready(_choose) == 'READY'
@@ -104,7 +104,7 @@ def test_compare_op_exception_propagates() -> None:
         def __gt__(self, other):  # `i < n` dispatches to n.__gt__(i)
             raise RuntimeError('cmp boom')
 
-    install(threshold=1)
+    install(threshold=1, call_stats=True)
     try:
         _sum_to(3)
         assert _wait_ready(_sum_to) == 'READY'
@@ -139,7 +139,7 @@ _INTERRUPT_SCRIPT = textwrap.dedent(
 
     # A realistic threshold so only the *hot* target crosses it - threshold=1 would queue every once-called startup
     # function (all of threading's internals) ahead of spin and clog the cold-start compile queue.
-    install(threshold=50)
+    install(threshold=50, call_stats=True)
     try:
         for _ in range(60):
             spin(3)
@@ -195,7 +195,7 @@ def test_native_frames_do_not_leak_locals() -> None:
         def __del__(self) -> None:
             finalized.append(1)
 
-    install(threshold=1)
+    install(threshold=1, call_stats=True)
     try:
         _choose(object())
         _sum_to(1)

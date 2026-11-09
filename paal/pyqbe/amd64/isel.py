@@ -56,7 +56,7 @@ from ..types import Blk
 from ..types import Con
 from ..types import Fn
 from ..types import Ins
-from ..types import Num
+from ..types import NumTable
 from ..types import R
 from ..types import Ref
 from ..types import is_reg
@@ -203,7 +203,7 @@ def _fixarg_at(i: Ins, n: int, k: int, fn: Fn) -> None:
     i.arg[n] = _fixarg(i.arg[n], k, i, n, fn)
 
 
-def _seladdr(r0: Ref, tn: list[Num], fn: Fn) -> Ref:
+def _seladdr(r0: Ref, tn: NumTable, fn: Fn) -> Ref:
     if rtype(r0) == RTMP:
         a = Addr()
         if not _amatch(a, tn, r0, fn):
@@ -246,7 +246,7 @@ def _selcmp(arg: list[Ref], k: int, swap: bool, fn: Fn) -> None:
     _fixarg_at(icmp, 1, k, fn)
 
 
-def _sel(i: Ins, tn: list[Num] | None, fn: Fn) -> None:  # noqa: C901
+def _sel(i: Ins, tn: NumTable | None, fn: Fn) -> None:  # noqa: C901
     if (
             rtype(i.to) == RTMP
             and not is_reg(i.to)
@@ -447,7 +447,7 @@ def _flagi(b: Blk, i0: int, i: int) -> int:
     return -1
 
 
-def _selsel(fn: Fn, b: Blk, idx: int, tn: list[Num]) -> int:
+def _selsel(fn: Fn, b: Blk, idx: int, tn: NumTable) -> int:
     check(b.ins[idx].op == O.sel1)
     isel0 = idx
     while isel0 > 0:
@@ -606,7 +606,7 @@ def _opn(op: int, l: int, r: int) -> int:
     return 2
 
 
-def _refn(r: Ref, tn: list[Num], con: list[Con]) -> int:
+def _refn(r: Ref, tn: NumTable, con: list[Con]) -> int:
     if rtype(r) == RTMP:
         if not tn[r.val].n:
             tn[r.val].n = 2
@@ -658,7 +658,7 @@ _MATCHER: ta.Mapping[int, ta.Sequence[int]] = {
 # end of generated code
 
 
-def _anumber(tn: list[Num], b: Blk, con: list[Con]) -> None:
+def _anumber(tn: NumTable, b: Blk, con: list[Con]) -> None:
     for i in b.ins:
         if rtype(i.to) != RTMP:
             continue
@@ -670,7 +670,7 @@ def _anumber(tn: list[Num], b: Blk, con: list[Con]) -> None:
         n.n = _opn(i.op, n.nl, n.nr)
 
 
-def _adisp(c: Con, tn: list[Num], r: Ref, fn: Fn, s: int) -> Ref:
+def _adisp(c: Con, tn: NumTable, r: Ref, fn: Fn, s: int) -> Ref:
     v = [R] * 2
     while not req(r, R):
         check(rtype(r) == RTMP)
@@ -684,7 +684,7 @@ def _adisp(c: Con, tn: list[Num], r: Ref, fn: Fn, s: int) -> Ref:
     return r
 
 
-def _amatch(a: Addr, tn: list[Num], r: Ref, fn: Fn) -> bool:
+def _amatch(a: Addr, tn: NumTable, r: Ref, fn: Fn) -> bool:
     if rtype(r) != RTMP:
         return False
 
@@ -765,7 +765,7 @@ def amd64_isel(fn: Fn) -> None:
         n *= 2
 
     # process basic blocks
-    n = fn.ntmp
+    num = NumTable()
     for b in iter_blks(fn):
         util.curi = NINS
         for sb in (b.s1, b.s2):
@@ -779,7 +779,7 @@ def amd64_isel(fn: Fn) -> None:
                     check(a < p.narg)
                 p.arg[a] = _fixarg(p.arg[a], p.cls, None, -1, fn)
                 p = p.link
-        num = [Num() for _ in range(n)]
+        num.reset()
         _anumber(num, b, fn.con)
         _seljmp(b, fn)
         idx = b.nins

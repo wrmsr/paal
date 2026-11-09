@@ -1,0 +1,467 @@
+"""
+The implementations: each runtime op in `ops`, written out in plain MIR - paal's hand-transcription of the free-threaded
+3.14 inline functions it replaces. This is the last step before render; the passes have already run on the ops.
+
+Fast paths are inline; slow paths call CPython's own exported functions directly:
+
+    Py_INCREF   owner thread: ob_ref_local + 1 (relaxed store)      else _Py_IncRef      (the atomic shared add)
+    Py_DECREF   owner thread: ob_ref_local - 1; 0 -> _Py_MergeZeroLocalRefcount   else _Py_DecRefShared
+
+"Relaxed" atomics of an aligned word are plain loads and stores on both amd64 and arm64, which is all QBE emits; the one
+true atomic (the shared add) stays behind the call. The owner check compares ob_tid with the `tid` operand, which the
+eval-frame hook computes once per call (_Py_ThreadId(): QBE cannot read the thread pointer).
+
+Where a stackref's tag bit is known statically (see passes.Tag), the tag test folds away: closing a known-borrowed
+stackref emits nothing, closing a known-owned one is a bare Py_DECREF.
+
+Inline refcounting is a tier policy (`inline_refcounts`). Each inline Py_DECREF is several blocks, and pyqbe's cost is
+per block, so the baseline - whose job is to compile fast - keeps every refcount op as one call into C (the _rt shim
+when the tag is unknown, CPython's Py_IncRef/Py_DecRef when it is known untagged). The optimizing tier, compiling hot
+code, inlines the fast paths. Everything else (tag ops, predicates, frame-state stores) is inline in both.
+"""
+import typing as ta
+
+from ..mir.nodes import Add
+from ..mir.nodes import And
+from ..mir.nodes import Arg
+from ..mir.nodes import Bin
+from ..mir.nodes import Block
+from ..mir.nodes import Call
+from ..mir.nodes import Cmp
+from ..mir.nodes import Const
+from ..mir.nodes import Copy
+from ..mir.nodes import Function
+from ..mir.nodes import Inst
+from ..mir.nodes import Jmp
+from ..mir.nodes import Jnz
+from ..mir.nodes import Load
+from ..mir.nodes import Macro
+from ..mir.nodes import Or
+from ..mir.nodes import Phi
+from ..mir.nodes import Store
+from ..mir.nodes import Sub
+from ..mir.nodes import Temp
+from ..mir.nodes import Ty
+from ..mir.nodes import Value
+from .layout import ObjectLayout
+from .layout import object_layout
+from .ops import Decref
+from .ops import Incref
+from .ops import SetInstrPtr
+from .ops import SetStackTop
+from .ops import SrAsObjBorrow
+from .ops import SrAsObjSteal
+from .ops import SrBorrow
+from .ops import SrClose
+from .ops import SrDup
+from .ops import SrIsFalse
+from .ops import SrIsNone
+from .ops import SrIsNotNone
+from .ops import SrIsNull
+from .ops import SrIsTrue
+from .ops import SrNew
+from .ops import SrSteal
+from .ops import SrTryNewCompare
+from .ops import SrXClose
+from .passes import Tag
+from .passes import tag_states
+
+
+##
+
+
+def _imm32(v: int) -> int:
+    """A 32-bit constant as the signed value QBE's w-class compares expect (0xFFFFFFFF -> -1)."""
+
+    v &= 0xFFFF_FFFF
+    return v - (1 << 32) if v & 0x8000_0000 else v
+
+
+class Expander:
+    """Rebuilds a function's blocks, splitting them wherever an expansion needs control flow."""
+
+    def __init__(
+            self,
+            fn: Function,
+            syms: ta.Mapping[str, int],
+            tags: ta.Mapping[Temp, Tag],
+            *,
+            inline_refcounts: bool = True,
+    ) -> None:
+        super().__init__()
+
+        self._fn = fn
+        self._syms = syms
+        self._tags = tags
+        self.inline_refcounts = inline_refcounts
+        self.lay: ObjectLayout = object_layout()
+
+        self._blocks: list[Block] = []
+        self._cur: Block | None = None
+        self._n = 0
+
+    # plumbing
+
+    def tmp(self) -> Temp:
+        self._n += 1
+        return Temp(f'x{self._n}')
+
+    def label(self) -> str:
+        self._n += 1
+        return f'x{self._n}'
+
+    def open(self, label: str) -> None:
+        self._cur = Block(label)
+        self._blocks.append(self._cur)
+
+    @property
+    def cur(self) -> Block:
+        if self._cur is None:
+            raise RuntimeError('no current block')
+        return self._cur
+
+    def emit(self, inst: Inst) -> None:
+        self.cur.insts.append(inst)
+
+    def tag(self, v: Value) -> Tag:
+        if isinstance(v, Const):
+            return Tag.TAGGED if v.value & self.lay.stackref_tag_bits else Tag.UNTAGGED
+        return self._tags.get(v, Tag.UNKNOWN) if isinstance(v, Temp) else Tag.UNKNOWN
+
+    # instruction helpers
+
+    def bin(self, cls: type[Bin], a: Value | int, b: Value | int, ty: Ty = Ty.L) -> Temp:
+        d = self.tmp()
+        self.emit(cls(d, ty, _v(a), _v(b)))
+        return d
+
+    def addr(self, base: Value, off: int) -> Value:
+        return base if off == 0 else self.bin(Add, base, off)
+
+    def cmp(self, op: str, a: Value | int, b: Value | int, ty: Ty = Ty.W) -> Temp:
+        d = self.tmp()
+        self.emit(Cmp(d, ty, op, _v(a), _v(b)))
+        return d
+
+    def load(self, addr: Value, ty: Ty = Ty.L, op: str | None = None) -> Temp:
+        d = self.tmp()
+        self.emit(Load(d, ty, addr, op))
+        return d
+
+    def store(self, val: Value | int, addr: Value, ty: Ty = Ty.L) -> None:
+        self.emit(Store(ty, _v(val), addr))
+
+    def copy(self, dst: Temp, src: Value) -> None:
+        self.emit(Copy(dst, Ty.L, src))
+
+    def call(self, sym: str, args: ta.Sequence[Value], dst: Temp | None = None) -> None:
+        ty = Ty.L if dst is not None else None
+        self.emit(Call(dst, ty, Const(self._syms[sym]), tuple(Arg(Ty.L, a) for a in args)))
+
+    # structured control flow
+
+    def if_(self, cond: Value, then: ta.Callable[[], None], orelse: ta.Callable[[], None] | None = None) -> None:
+        t, cont = self.label(), self.label()
+        f = self.label() if orelse is not None else cont
+        self.cur.term = Jnz(cond, t, f)
+        self.open(t)
+        then()
+        self.cur.term = Jmp(cont)
+        if orelse is not None:
+            self.open(f)
+            orelse()
+            self.cur.term = Jmp(cont)
+        self.open(cont)
+
+    def select(
+            self,
+            cond: Value,
+            then: ta.Callable[[], Value],
+            orelse: ta.Callable[[], Value],
+            ty: Ty = Ty.L,
+    ) -> Temp:
+        """A value computed differently on each arm of `cond`, joined by a phi (each arm may itself branch)."""
+
+        t, f, cont = self.label(), self.label(), self.label()
+        self.cur.term = Jnz(cond, t, f)
+        self.open(t)
+        vt = then()
+        lt = self.cur.label
+        self.cur.term = Jmp(cont)
+        self.open(f)
+        vf = orelse()
+        lf = self.cur.label
+        self.cur.term = Jmp(cont)
+        self.open(cont)
+        d = self.tmp()
+        self.emit(Phi(d, ty, ((lt, vt), (lf, vf))))
+        return d
+
+    def if_tag_clear(self, ref: Value, then: ta.Callable[[], None]) -> None:
+        """Run `then` iff the stackref's tag bit is clear - folded statically when the tag is known."""
+
+        tag = self.tag(ref)
+        if tag is Tag.UNTAGGED:
+            then()
+        elif tag is Tag.UNKNOWN:
+            bit = self.bin(And, ref, self.lay.stackref_tag_bits)
+            t, cont = self.label(), self.label()
+            self.cur.term = Jnz(bit, cont, t)
+            self.open(t)
+            then()
+            self.cur.term = Jmp(cont)
+            self.open(cont)
+
+    def if_tag_set(self, ref: Value, then: ta.Callable[[], None]) -> None:
+        tag = self.tag(ref)
+        if tag is Tag.TAGGED:
+            then()
+        elif tag is Tag.UNKNOWN:
+            bit = self.bin(And, ref, self.lay.stackref_tag_bits)
+            self.if_(bit, then)
+
+    # Py_INCREF / Py_DECREF (refcount.h, Py_GIL_DISABLED)
+
+    def incref(self, obj: Value, tid: Value) -> None:
+        if not self.inline_refcounts:
+            self.call('Py_IncRef', [obj])
+            return
+        lay = self.lay
+        local_addr = self.addr(obj, lay.ob_ref_local_offset)
+        local = self.load(local_addr, Ty.W, 'loaduw')
+        new_local = self.bin(Add, local, 1, Ty.W)
+
+        def mortal() -> None:  # new_local == 0 <=> local was _Py_IMMORTAL_REFCNT_LOCAL: nothing to do
+            owner = self.load(self.addr(obj, lay.ob_tid_offset))
+            self.if_(
+                self.cmp('ceql', owner, tid),
+                lambda: self.store(new_local, local_addr, Ty.W),
+                lambda: self.call('_Py_IncRef', [obj]),
+            )
+
+        self.if_(self.cmp('cnew', new_local, 0), mortal)
+
+    def decref(self, obj: Value, tid: Value) -> None:
+        if not self.inline_refcounts:
+            self.call('Py_DecRef', [obj])
+            return
+        lay = self.lay
+        local_addr = self.addr(obj, lay.ob_ref_local_offset)
+        local = self.load(local_addr, Ty.W, 'loaduw')
+
+        def owned() -> None:
+            new_local = self.bin(Sub, local, 1, Ty.W)
+            self.store(new_local, local_addr, Ty.W)
+            self.if_(self.cmp('ceqw', new_local, 0), lambda: self.call('_Py_MergeZeroLocalRefcount', [obj]))
+
+        def mortal() -> None:
+            owner = self.load(self.addr(obj, lay.ob_tid_offset))
+            self.if_(self.cmp('ceql', owner, tid), owned, lambda: self.call('_Py_DecRefShared', [obj]))
+
+        self.if_(self.cmp('cnew', local, _imm32(lay.immortal_refcnt_local)), mortal)
+
+    # the driver
+
+    def run(self) -> Function:
+        out = Function(self._fn.name, self._fn.ret, list(self._fn.params), meta=dict(self._fn.meta))
+        for blk in self._fn.blocks:
+            self.open(blk.label)
+            for inst in blk.insts:
+                if isinstance(inst, Macro):
+                    impl = _IMPLS.get(type(inst))
+                    if impl is None:
+                        raise TypeError(f'no expansion for macro {type(inst).__name__}')
+                    impl(self, inst)
+                else:
+                    self.emit(inst)
+            self.cur.term = blk.term
+        out.blocks = self._blocks
+        return out
+
+
+def _v(x: Value | int) -> Value:
+    return Const(x) if isinstance(x, int) else x
+
+
+def _dst(m: Macro) -> Temp:
+    if m.dst is None:
+        raise TypeError(f'{type(m).__name__} needs a result')
+    return m.dst
+
+
+##
+# per-op implementations
+
+
+def _sr_borrow(e: Expander, m: Macro) -> None:
+    (ref,) = m.args
+    e.emit(Or(_dst(m), Ty.L, ref, Const(e.lay.stackref_tag_deferred)))
+
+
+def _sr_steal(e: Expander, m: Macro) -> None:
+    (obj,) = m.args
+    e.copy(_dst(m), obj)
+
+
+def _sr_dup(e: Expander, m: Macro) -> None:
+    ref, tid = m.args
+    if not e.inline_refcounts and e.tag(ref) is Tag.UNKNOWN:
+        e.call('paal_sr_dup', [ref], _dst(m))
+        return
+    e.copy(_dst(m), ref)
+    e.if_tag_clear(ref, lambda: e.incref(ref, tid))  # an untagged ref's bits are the object pointer
+
+
+def _sr_new(e: Expander, m: Macro) -> None:
+    # PyStackRef_FromPyObjectNew: an object with deferred refcounting is pushed tagged and NOT incref'd; anything else
+    # is incref'd and pushed untagged. Branch-free result: obj | (deferred ? TAG : 0) - relies on TAG == 1, which the
+    # layout states (asserted).
+    obj, tid = m.args
+    if not e.inline_refcounts:
+        e.call('paal_sr_new', [obj], _dst(m))
+        return
+    lay = e.lay
+    if lay.stackref_tag_deferred != 1:  # pragma: no cover - a layout change on a pin bump
+        raise RuntimeError('SrNew expansion assumes Py_TAG_DEFERRED == 1')
+    bits = e.load(e.addr(obj, lay.ob_gc_bits_offset), Ty.W, 'loadub')
+    deferred = e.cmp('cnew', e.bin(And, bits, lay.gc_bits_deferred, Ty.W), 0, Ty.L)
+    e.emit(Or(_dst(m), Ty.L, obj, deferred))
+    t, cont = e.label(), e.label()
+    e.cur.term = Jnz(deferred, cont, t)
+    e.open(t)
+    e.incref(obj, tid)
+    e.cur.term = Jmp(cont)
+    e.open(cont)
+
+
+def _sr_try_new_compare(e: Expander, m: Macro) -> None:
+    # _Py_TryIncrefCompareStackRef (pycore_stackref.h, Py_GIL_DISABLED): a deferred object is pushed tagged with no
+    # refcount; otherwise _Py_TryIncrefFast - immortal (local + 1 wraps to 0): nothing to do; owned by this thread:
+    # local + 1. Anything else is the shared case - an atomic add and a re-check that `src` still holds obj - in C.
+    src, obj, tid = m.args
+    lay = e.lay
+    if lay.stackref_tag_deferred != 1:  # pragma: no cover - a layout change on a pin bump
+        raise RuntimeError('SrTryNewCompare expansion assumes Py_TAG_DEFERRED == 1')
+
+    def not_deferred() -> Value:
+        local_addr = e.addr(obj, lay.ob_ref_local_offset)
+        new_local = e.bin(Add, e.load(local_addr, Ty.W, 'loaduw'), 1, Ty.W)
+
+        def mortal() -> Value:
+            owner = e.load(e.addr(obj, lay.ob_tid_offset))
+
+            def owned() -> Value:
+                e.store(new_local, local_addr, Ty.W)
+                return obj
+
+            def shared() -> Value:
+                d = e.tmp()
+                e.call('paal_try_incref_compare', [src, obj], d)
+                return d
+
+            return e.select(e.cmp('ceql', owner, tid), owned, shared)
+
+        return e.select(e.cmp('ceqw', new_local, 0), lambda: obj, mortal)
+
+    bits = e.load(e.addr(obj, lay.ob_gc_bits_offset), Ty.W, 'loadub')
+    deferred = e.cmp('cnew', e.bin(And, bits, lay.gc_bits_deferred, Ty.W), 0)
+    res = e.select(deferred, lambda: e.bin(Or, obj, lay.stackref_tag_deferred), not_deferred)
+    e.copy(_dst(m), res)
+
+
+def _sr_as_obj_borrow(e: Expander, m: Macro) -> None:
+    (ref,) = m.args
+    if e.tag(ref) is Tag.UNTAGGED:
+        e.copy(_dst(m), ref)
+    else:
+        e.emit(And(_dst(m), Ty.L, ref, Const(e.lay.stackref_obj_mask)))
+
+
+def _sr_as_obj_steal(e: Expander, m: Macro) -> None:
+    # PyStackRef_AsPyObjectSteal: a tagged (non-owning) ref must become an owned object -> Py_NewRef.
+    ref, tid = m.args
+    dst = _dst(m)
+    if e.tag(ref) is Tag.UNTAGGED:
+        e.copy(dst, ref)
+        return
+    if not e.inline_refcounts and e.tag(ref) is Tag.UNKNOWN:
+        e.call('paal_sr_as_object_steal', [ref], dst)
+        return
+    e.emit(And(dst, Ty.L, ref, Const(e.lay.stackref_obj_mask)))
+    e.if_tag_set(ref, lambda: e.incref(dst, tid))
+
+
+def _sr_close(e: Expander, m: Macro) -> None:
+    # PyStackRef_CLOSE / XCLOSE (identical in this build: NULL carries the tag bit, so its close is already a no-op)
+    ref, tid = m.args
+    if not e.inline_refcounts and e.tag(ref) is Tag.UNKNOWN:
+        e.call('paal_sr_close', [ref])
+        return
+    e.if_tag_clear(ref, lambda: e.decref(ref, tid))
+
+
+def _sr_predicate(addr: ta.Callable[[], int], op: str) -> ta.Callable[[Expander, Macro], None]:
+    def impl(e: Expander, m: Macro) -> None:
+        (ref,) = m.args
+        obj = ref if e.tag(ref) is Tag.UNTAGGED else e.bin(And, ref, e.lay.stackref_obj_mask)
+        e.emit(Cmp(_dst(m), Ty.W, op, obj, Const(addr())))
+    return impl
+
+
+def _sr_is_null(e: Expander, m: Macro) -> None:
+    (ref,) = m.args
+    e.emit(Cmp(_dst(m), Ty.W, 'ceql', ref, Const(e.lay.stackref_null)))
+
+
+def _incref(e: Expander, m: Macro) -> None:
+    obj, tid = m.args
+    e.incref(obj, tid)
+
+
+def _decref(e: Expander, m: Macro) -> None:
+    obj, tid = m.args
+    e.decref(obj, tid)
+
+
+def _set_stacktop(e: Expander, m: Macro) -> None:
+    frame, depth = m.args
+    if not isinstance(depth, Const):
+        raise TypeError('SetStackTop depth must be a constant')
+    lay = e.lay
+    top = e.addr(frame, lay.frame_localsplus_offset + depth.value * lay.stackref_size)
+    e.store(top, e.addr(frame, lay.frame_stackpointer_offset))
+
+
+def _set_instr_ptr(e: Expander, m: Macro) -> None:
+    frame, bytecode, offset = m.args
+    if not isinstance(offset, Const):
+        raise TypeError('SetInstrPtr offset must be a constant')
+    e.store(e.addr(bytecode, offset.value), e.addr(frame, e.lay.frame_instr_ptr_offset))
+
+
+_IMPLS: dict[type[Macro], ta.Callable[[Expander, Macro], None]] = {
+    SrBorrow: _sr_borrow,
+    SrSteal: _sr_steal,
+    SrDup: _sr_dup,
+    SrNew: _sr_new,
+    SrAsObjBorrow: _sr_as_obj_borrow,
+    SrTryNewCompare: _sr_try_new_compare,
+    SrAsObjSteal: _sr_as_obj_steal,
+    SrClose: _sr_close,
+    SrXClose: _sr_close,
+    SrIsNull: _sr_is_null,
+    SrIsNone: _sr_predicate(lambda: id(None), 'ceql'),
+    SrIsNotNone: _sr_predicate(lambda: id(None), 'cnel'),
+    SrIsTrue: _sr_predicate(lambda: id(True), 'ceql'),
+    SrIsFalse: _sr_predicate(lambda: id(False), 'ceql'),
+    Incref: _incref,
+    Decref: _decref,
+    SetStackTop: _set_stacktop,
+    SetInstrPtr: _set_instr_ptr,
+}
+
+
+def expand(fn: Function, syms: ta.Mapping[str, int], *, inline_refcounts: bool = True) -> Function:
+    """Expand every runtime op in `fn` into plain, renderable MIR."""
+
+    return Expander(fn, syms, tag_states(fn), inline_refcounts=inline_refcounts).run()

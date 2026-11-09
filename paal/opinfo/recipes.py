@@ -1264,6 +1264,8 @@ RECIPES: dict[str, Recipe] = {
         dsl_fingerprint='e93963d0a241',
         also_uops=('_PUSH_NULL_CONDITIONAL',),
         body=(
+            # paal_load_global returns the value's stackref itself (0 on error): pushing it keeps a deferred
+            # reference tagged, so a global function load touches no refcount (docs/38).
             LeafCall(
                 sym='paal_load_global',
                 args=(
@@ -1271,12 +1273,8 @@ RECIPES: dict[str, Recipe] = {
                     Frame(),
                     Oparg(),
                 ),
-                out='obj',
-                may_error=True,
-            ),
-            Steal(
-                obj='obj',
                 out='res',
+                may_error=True,
             ),
             Null(
                 out='null',

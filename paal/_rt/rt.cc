@@ -12,9 +12,20 @@
 
 #include "cpython/longintrepr.h"    // PyLongObject layout + _PyLong_SIGN_MASK/_NON_SIZE_BITS (int unbox fast path)
 #include "internal/pycore_ceval.h"  // _PyEval_FrameClearAndPop
+#include "internal/pycore_gc.h"     // _PyGC_BITS_DEFERRED (get_object_layout)
+#include "internal/pycore_long.h"   // _PyLong_SMALL_INTS, _PY_NSMALLNEGINTS (get_object_layout)
+#include "internal/pycore_stackref.h"  // Py_TAG_BITS, PyStackRef_NULL (get_object_layout)
+#include "internal/pycore_dict.h"      // PyDictValues, DK_UNICODE_ENTRIES (plan_instance_attr)
+#include "internal/pycore_typeobject.h"  // _PyType_LookupRef (plan_instance_attr)
+#include "internal/pycore_pyatomic_ft_wrappers.h"  // FT_ATOMIC_LOAD_UINT_RELAXED
 
 
-typedef PyObject *(*PaalJitEntry)(PyThreadState *, _PyInterpreterFrame *, void *);
+// The generated code's entry: (tstate, frame, code state, thread id, bytecode base). The last two are values the
+// generated code cannot compute itself without what QBE lacks - the thread pointer (_Py_ThreadId(): the biased-
+// refcount owner id the inlined incref/decref compare ob_tid against) and an acquire load (_PyFrame_GetBytecode reads
+// the code's thread-local-bytecode array, which another thread may republish; frame->instr_ptr is set relative to it).
+// Both are constant for the whole invocation, so the hook computes them once and passes them in registers.
+typedef PyObject *(*PaalJitEntry)(PyThreadState *, _PyInterpreterFrame *, void *, uintptr_t, _Py_CODEUNIT *);
 
 
 // A distinguished non-PyObject result the generated code returns to signal "I bailed to the interpreter": the frame is
@@ -26,20 +37,12 @@ static PyObject paal_deopt_sentinel_storage;
 
 static PyThread_type_lock paal_rt_lock = nullptr;
 static PaalRtState *paal_rt_active_states = nullptr;
-static Py_tss_t paal_rt_thread_disabled_key = {};
 
 // A per-code-object slot (co_extra) holds this code's PaalCodeState - the PEP 523 companion mechanism for hanging JIT
 // data off a code object with no co_consts pollution and no side registry. The index is registered once per process;
 // the freefunc below reaps the state when the code object is collected. `generation` distinguishes install sessions.
 static Py_ssize_t paal_rt_extra_index = -1;
 static uint64_t paal_rt_generation_counter = 0;
-
-
-static int
-paal_rt_is_thread_disabled()
-{
-    return PyThread_tss_get(&paal_rt_thread_disabled_key) != nullptr;
-}
 
 
 static void
@@ -110,12 +113,12 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
         // A state from a previous install session: an already-compiled (READY) or already-failed result is
         // session-independent and reused as-is (no recompile churn). But a QUEUED state is stale - its request was
         // dropped when the prior session's queue was released - so re-count it. Adopt the current generation either way.
-        if (code_state->generation != state->generation) {
-            if (code_state->status == PAAL_CODE_QUEUED) {
-                code_state->status = PAAL_CODE_COUNTING;
-                code_state->counter = 0;
+        if (_Py_atomic_load_uint64_relaxed(&code_state->generation) != state->generation) {
+            if (_Py_atomic_load_int_acquire(&code_state->status) == PAAL_CODE_QUEUED) {
+                _Py_atomic_store_uint64_relaxed(&code_state->counter, 0);
+                _Py_atomic_store_int_release(&code_state->status, PAAL_CODE_COUNTING);
             }
-            code_state->generation = state->generation;
+            _Py_atomic_store_uint64_relaxed(&code_state->generation, state->generation);
         }
         return code_state;
     }
@@ -279,126 +282,259 @@ paal_rt_leave_recursive_py(PyThreadState *tstate)
 }
 
 
+// Lock-free access to the code-state fields the hook reads (see PaalCodeState in rt.hh).
+static inline int
+paal_cs_status(PaalCodeState *cs)
+{
+    return _Py_atomic_load_int_acquire(&cs->status);
+}
+
+
+static inline void
+paal_cs_set_status(PaalCodeState *cs, int status)
+{
+    _Py_atomic_store_int_release(&cs->status, status);
+}
+
+
+// COUNTING -> QUEUED (or any from -> to), claimed by exactly one caller; returns whether this caller won.
+static inline bool
+paal_cs_claim_status(PaalCodeState *cs, int from, int to)
+{
+    int expected = from;
+    return _Py_atomic_compare_exchange_int(&cs->status, &expected, to) != 0;
+}
+
+
+static inline uint64_t
+paal_cs_bump(uint64_t *field)
+{
+    // an approximate counter: a relaxed load + store, not a locked RMW, so a hot function shared by threads costs no
+    // atomic read-modify-write per call (lost updates under contention only delay tier-up policy a little)
+    uint64_t v = _Py_atomic_load_uint64_relaxed(field) + 1;
+    _Py_atomic_store_uint64_relaxed(field, v);
+    return v;
+}
+
+
+// Enqueue under the runtime lock, after this caller claimed the transition. A session that was uninstalled meanwhile
+// has released its queue: hand the state back to COUNTING rather than enqueue into a dead session.
+static int
+paal_rt_enqueue_claimed(PaalRtState *state, PaalCodeState *code_state, PyCodeObject *code, int revert_status)
+{
+    paal_rt_lock_runtime();
+    if (!state->installed) {
+        if (revert_status >= 0) {
+            paal_cs_set_status(code_state, revert_status);
+        }
+        paal_rt_unlock_runtime();
+        return 0;
+    }
+    int rc = paal_rt_enqueue_code_locked(state, code);
+    paal_rt_unlock_runtime();
+    return rc;
+}
+
+
+// Run a frame on its native code. Owns the frame's lifecycle from here (teardown, or the deopt hand-off to ceval).
 static PyObject *
-paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
+paal_rt_run_native(
+    PyThreadState *tstate, _PyInterpreterFrame *frame, PaalJitEntry entry, PaalCodeState *entry_code_state)
+{
+    // Recursion guards, applied exactly as the default evaluator applies them on entry. Without them a jitted
+    // frame recursing into jitted frames never hit the recursion limit and ran the machine stack out - a segfault
+    // instead of a RecursionError. First the machine-stack check (_PyEval_EvalFrameDefault's entry), then the
+    // Python-depth count (its start_frame). Either failure tears the frame down unlinked and with no traceback
+    // entry, as ceval's does: the frame never started running.
+    if (_Py_EnterRecursiveCallTstate(tstate, "")) {
+        _PyEval_FrameClearAndPop(tstate, frame);
+        return nullptr;
+    }
+    if (paal_rt_enter_recursive_py(tstate)) {
+        paal_rt_leave_recursive_py(tstate);
+        _PyEval_FrameClearAndPop(tstate, frame);
+        return nullptr;
+    }
+
+    // Match the default evaluator's frame lifecycle. Make our frame the current frame while native code runs, so
+    // that (a) sub-calls made from jitted code link their previous pointer to us, (b) sys._getframe()/introspection
+    // sees this frame, and (c) - load-bearing - the cycle GC, which walks live frames via tstate->current_frame,
+    // traces this frame's operand-stack refs during execution.
+    // Link this frame into the thread's frame chain and make it current, exactly as the default evaluator does at
+    // entry. _PyEvalFramePushAndInit does NOT set frame->previous - that is the eval function's job - so without
+    // this a jitted frame's previous is garbage, which breaks the frame chain: nested traceback entries, callee
+    // sys._getframe() walks, current_frame restoration, and the cycle GC's frame traversal all depend on it.
+    frame->previous = tstate->current_frame;
+    tstate->current_frame = frame;
+
+    // Native code evaluates the frame and yields the result (a new reference, or NULL on exception, with
+    // frame->stackpointer left at the live operand depth).
+    PyObject *result = entry(tstate, frame, entry_code_state, _Py_ThreadId(), _PyFrame_GetBytecode(frame));
+
+    // The frame has finished running native code: release its Python-depth count before anything else, as ceval's
+    // return and unwind paths do (ahead of the teardown, which can run finalizers). On a deopt this is load-bearing
+    // too - the default evaluator takes its own count for the frame when it resumes it.
+    paal_rt_leave_recursive_py(tstate);
+
+    if (result == PAAL_DEOPT_SENTINEL) {
+        // The JIT bailed to the interpreter: it materialized the frame (localsplus, stackpointer, instr_ptr at the
+        // resume offset) and returned this sentinel instead of a value. Hand the frame to the default evaluator,
+        // which resumes it from instr_ptr and owns its lifecycle from here (teardown on both return and exception),
+        // so we must NOT do our own teardown below.
+        //
+        // Unwind current_frame to our caller FIRST, matching the hook's not-compiled delegate path. The default
+        // evaluator pushes a C-stack entry frame at entry whose `previous` captures tstate->current_frame, and it
+        // restores current_frame FROM that capture when the frame it ran returns or unwinds - so leaving `frame`
+        // current here would have ceval restore current_frame to the very frame it just cleared and popped. An
+        // interpreted caller immediately re-sets current_frame after the call and masked this; a JITTED caller
+        // does not, and its later traceback materialization or a GC frame scan then dereferenced the dangling
+        // frame (a use-after-free segfault - found by the inline-specialization differential fuzz, docs/32).
+        tstate->current_frame = frame->previous;
+        return _PyEval_EvalFrameDefault(tstate, frame, 0);
+    }
+
+    if (result == nullptr) {
+        // The exception is propagating out of this frame. The default evaluator records the frame in the traceback
+        // as it unwinds; we must too, or JIT frames silently vanish from tracebacks. The line is correct because
+        // the generated code keeps frame->instr_ptr current at may-error points. current_frame == frame here, so
+        // PyThreadState_GetFrame materializes this frame's object.
+        PyFrameObject *frame_obj = PyThreadState_GetFrame(tstate);
+        if (frame_obj != nullptr) {
+            PyTraceBack_Here(frame_obj);
+            Py_DECREF(frame_obj);
+        }
+    }
+
+    // Restore the caller as current, then tear our frame down (clear locals/stack, decref code, pop the data
+    // stack) like the default's RETURN path - without this every local, arguments included, leaks.
+    tstate->current_frame = frame->previous;
+    _PyEval_FrameClearAndPop(tstate, frame);
+    return result;
+
+}
+
+
+// The installed state, published for the hook's lock-free path (release-stored by install, cleared by uninstall). The
+// state is the module state, so a reader that loaded it just before an uninstall still points at live memory.
+static PaalRtState *paal_rt_hot_state = nullptr;
+
+// Per-thread "never JIT on this thread" (the JIT compiler thread itself): a C++ thread_local, read on every frame.
+static thread_local bool paal_rt_tls_disabled = false;
+
+
+// The original, fully locked path: first sight of a code object (its state is created), a state from a previous install
+// session (reset), or another interpreter's frames.
+static PyObject *
+paal_eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
 {
     PaalJitEntry entry = nullptr;
     PaalCodeState *entry_code_state = nullptr;
-
-    if (paal_rt_lock == nullptr || paal_rt_is_thread_disabled()) {
-        return _PyEval_EvalFrameDefault(tstate, frame, throwflag);
-    }
+    bool enqueue_tier_up = false;
+    bool enqueue_first = false;
+    PaalRtState *state = nullptr;
+    PyCodeObject *code = nullptr;
 
     paal_rt_lock_runtime();
 
-    PaalRtState *state = paal_rt_find_active_state(tstate->interp);
+    state = paal_rt_find_active_state(tstate->interp);
     if (state != nullptr) {
-        PyCodeObject *code = _PyFrame_GetCode(frame);
+        code = _PyFrame_GetCode(frame);
         PaalCodeState *code_state = paal_rt_get_or_create_code_state(state, code);
         if (code_state == nullptr) {
             paal_rt_unlock_runtime();
             return nullptr;
         }
+        entry_code_state = code_state;
 
         // throwflag means a resume-with-exception (generators/coroutines), which the baseline never compiles; delegate
         // to the interpreter so we never enter native code with a pending throw.
-        if (code_state->status == PAAL_CODE_READY && throwflag == 0) {
-            entry = reinterpret_cast<PaalJitEntry>(code_state->entry);
+        int status = paal_cs_status(code_state);
+        if (status == PAAL_CODE_READY && throwflag == 0) {
+            entry = reinterpret_cast<PaalJitEntry>(_Py_atomic_load_ptr_acquire(&code_state->entry));
             if (entry != nullptr) {
-                entry_code_state = code_state;
-                code_state->native_calls++;
                 // Tier-up: a feedback-compiled function that has now run hot is re-queued for a specialized recompile.
                 // We keep running the (correct) baseline native code meanwhile; the recompile re-attaches when ready.
-                if (code_state->tier_up_at != 0 && code_state->native_calls >= code_state->tier_up_at) {
-                    code_state->tier_up_at = 0;
-                    (void)paal_rt_enqueue_code_locked(state, code);
+                uint64_t at = _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at);
+                if (at != 0 || state->call_stats) {
+                    uint64_t calls = paal_cs_bump(&code_state->native_calls);
+                    if (at != 0 && calls >= at &&
+                            _Py_atomic_compare_exchange_uint64(&code_state->tier_up_at, &at, 0)) {
+                        enqueue_tier_up = true;
+                    }
                 }
             }
         }
-        else if (code_state->status == PAAL_CODE_COUNTING) {
-            code_state->counter++;
-            if (code_state->counter >= state->threshold) {
-                code_state->status = PAAL_CODE_QUEUED;
-                if (paal_rt_enqueue_code_locked(state, code) < 0) {
-                    paal_rt_unlock_runtime();
-                    return nullptr;
-                }
+        else if (status == PAAL_CODE_COUNTING) {
+            uint64_t n = paal_cs_bump(&code_state->counter);
+            if (n >= state->threshold && paal_cs_claim_status(code_state, PAAL_CODE_COUNTING, PAAL_CODE_QUEUED)) {
+                enqueue_first = true;
             }
+        }
+
+        if (enqueue_tier_up) {
+            (void)paal_rt_enqueue_code_locked(state, code);
+        }
+        if (enqueue_first && paal_rt_enqueue_code_locked(state, code) < 0) {
+            paal_rt_unlock_runtime();
+            return nullptr;
         }
     }
 
     paal_rt_unlock_runtime();
 
     if (entry != nullptr) {
-        // Recursion guards, applied exactly as the default evaluator applies them on entry. Without them a jitted
-        // frame recursing into jitted frames never hit the recursion limit and ran the machine stack out - a segfault
-        // instead of a RecursionError. First the machine-stack check (_PyEval_EvalFrameDefault's entry), then the
-        // Python-depth count (its start_frame). Either failure tears the frame down unlinked and with no traceback
-        // entry, as ceval's does: the frame never started running.
-        if (_Py_EnterRecursiveCallTstate(tstate, "")) {
-            _PyEval_FrameClearAndPop(tstate, frame);
-            return nullptr;
+        return paal_rt_run_native(tstate, frame, entry, entry_code_state);
+    }
+    return _PyEval_EvalFrameDefault(tstate, frame, throwflag);
+}
+
+
+// The eval-frame hook. Its common case - a known code object of the current session - takes no lock (docs/38): the
+// hook runs on every Python frame entry of every thread, so a global mutex here serialized the whole free-threaded
+// program (4 threads ran 11x slower than 1). Only enqueueing a compile request (once per code, once per tier-up) and
+// the rare cases paal_eval_frame_locked handles take the runtime lock.
+static PyObject *
+paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
+{
+    if (paal_rt_tls_disabled) {
+        return _PyEval_EvalFrameDefault(tstate, frame, throwflag);
+    }
+
+    PaalRtState *state = static_cast<PaalRtState *>(_Py_atomic_load_ptr_acquire(&paal_rt_hot_state));
+    if (state == nullptr || _Py_atomic_load_ptr_relaxed(&state->interp) != tstate->interp) {
+        return paal_eval_frame_locked(tstate, frame, throwflag);
+    }
+
+    PyCodeObject *code = _PyFrame_GetCode(frame);
+    PaalCodeState *code_state = paal_rt_find_code_state(state, code);
+    if (code_state == nullptr ||
+            _Py_atomic_load_uint64_relaxed(&code_state->generation) !=
+                _Py_atomic_load_uint64_relaxed(&state->generation)) {
+        return paal_eval_frame_locked(tstate, frame, throwflag);
+    }
+
+    int status = paal_cs_status(code_state);
+    if (status == PAAL_CODE_READY && throwflag == 0) {
+        PaalJitEntry entry = reinterpret_cast<PaalJitEntry>(_Py_atomic_load_ptr_acquire(&code_state->entry));
+        if (entry != nullptr) {
+            uint64_t at = _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at);
+            if (at != 0 || state->call_stats) {
+                uint64_t calls = paal_cs_bump(&code_state->native_calls);
+                if (at != 0 && calls >= at && _Py_atomic_compare_exchange_uint64(&code_state->tier_up_at, &at, 0)) {
+                    (void)paal_rt_enqueue_claimed(state, code_state, code, -1);
+                }
+            }
+            return paal_rt_run_native(tstate, frame, entry, code_state);
         }
-        if (paal_rt_enter_recursive_py(tstate)) {
-            paal_rt_leave_recursive_py(tstate);
-            _PyEval_FrameClearAndPop(tstate, frame);
-            return nullptr;
-        }
-
-        // Match the default evaluator's frame lifecycle. Make our frame the current frame while native code runs, so
-        // that (a) sub-calls made from jitted code link their previous pointer to us, (b) sys._getframe()/introspection
-        // sees this frame, and (c) - load-bearing - the cycle GC, which walks live frames via tstate->current_frame,
-        // traces this frame's operand-stack refs during execution.
-        // Link this frame into the thread's frame chain and make it current, exactly as the default evaluator does at
-        // entry. _PyEvalFramePushAndInit does NOT set frame->previous - that is the eval function's job - so without
-        // this a jitted frame's previous is garbage, which breaks the frame chain: nested traceback entries, callee
-        // sys._getframe() walks, current_frame restoration, and the cycle GC's frame traversal all depend on it.
-        frame->previous = tstate->current_frame;
-        tstate->current_frame = frame;
-
-        // Native code evaluates the frame and yields the result (a new reference, or NULL on exception, with
-        // frame->stackpointer left at the live operand depth).
-        PyObject *result = entry(tstate, frame, entry_code_state);
-
-        // The frame has finished running native code: release its Python-depth count before anything else, as ceval's
-        // return and unwind paths do (ahead of the teardown, which can run finalizers). On a deopt this is load-bearing
-        // too - the default evaluator takes its own count for the frame when it resumes it.
-        paal_rt_leave_recursive_py(tstate);
-
-        if (result == PAAL_DEOPT_SENTINEL) {
-            // The JIT bailed to the interpreter: it materialized the frame (localsplus, stackpointer, instr_ptr at the
-            // resume offset) and returned this sentinel instead of a value. Hand the frame to the default evaluator,
-            // which resumes it from instr_ptr and owns its lifecycle from here (teardown on both return and exception),
-            // so we must NOT do our own teardown below.
-            //
-            // Unwind current_frame to our caller FIRST, matching the hook's not-compiled delegate path. The default
-            // evaluator pushes a C-stack entry frame at entry whose `previous` captures tstate->current_frame, and it
-            // restores current_frame FROM that capture when the frame it ran returns or unwinds - so leaving `frame`
-            // current here would have ceval restore current_frame to the very frame it just cleared and popped. An
-            // interpreted caller immediately re-sets current_frame after the call and masked this; a JITTED caller
-            // does not, and its later traceback materialization or a GC frame scan then dereferenced the dangling
-            // frame (a use-after-free segfault - found by the inline-specialization differential fuzz, docs/32).
-            tstate->current_frame = frame->previous;
-            return _PyEval_EvalFrameDefault(tstate, frame, 0);
-        }
-
-        if (result == nullptr) {
-            // The exception is propagating out of this frame. The default evaluator records the frame in the traceback
-            // as it unwinds; we must too, or JIT frames silently vanish from tracebacks. The line is correct because
-            // the generated code keeps frame->instr_ptr current at may-error points. current_frame == frame here, so
-            // PyThreadState_GetFrame materializes this frame's object.
-            PyFrameObject *frame_obj = PyThreadState_GetFrame(tstate);
-            if (frame_obj != nullptr) {
-                PyTraceBack_Here(frame_obj);
-                Py_DECREF(frame_obj);
+    }
+    else if (status == PAAL_CODE_COUNTING) {
+        uint64_t n = paal_cs_bump(&code_state->counter);
+        if (n >= _Py_atomic_load_uint64_relaxed(&state->threshold) &&
+                paal_cs_claim_status(code_state, PAAL_CODE_COUNTING, PAAL_CODE_QUEUED)) {
+            if (paal_rt_enqueue_claimed(state, code_state, code, PAAL_CODE_COUNTING) < 0) {
+                return nullptr;
             }
         }
-
-        // Restore the caller as current, then tear our frame down (clear locals/stack, decref code, pop the data
-        // stack) like the default's RETURN path - without this every local, arguments included, leaks.
-        tstate->current_frame = frame->previous;
-        _PyEval_FrameClearAndPop(tstate, frame);
-        return result;
     }
 
     return _PyEval_EvalFrameDefault(tstate, frame, throwflag);
@@ -547,6 +683,222 @@ paal_rt_get_type_layout(PyObject *module, PyObject *Py_UNUSED(args))
 }
 
 
+// Everything the inlined CPython internals (paal/cpy) need to replace the stackref / refcount / frame shims with
+// plain loads, stores and compares (docs/38): the free-threaded PyObject header's biased-refcount fields, the
+// _PyStackRef tag encoding, and the _PyInterpreterFrame fields the generated code maintains. All baked in at compile
+// time - never hard-coded, so a layout change on a pin bump shows up here rather than as a silent miscompile.
+static PyObject *
+paal_rt_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    PyObject *d = PyDict_New();
+    if (d == nullptr) {
+        return nullptr;
+    }
+#define PAAL_LAYOUT(name, value) \
+    do { \
+        PyObject *v_ = PyLong_FromUnsignedLongLong(static_cast<unsigned long long>(value)); \
+        if (v_ == nullptr || PyDict_SetItemString(d, name, v_) < 0) { \
+            Py_XDECREF(v_); \
+            Py_DECREF(d); \
+            return nullptr; \
+        } \
+        Py_DECREF(v_); \
+    } while (0)
+    // PyObject header (free-threaded): ob_tid is the owning thread's _Py_ThreadId(); ob_ref_local is the owner's
+    // non-atomic count (UINT32_MAX = immortal); ob_ref_shared is everyone else's (atomic, shifted).
+    PAAL_LAYOUT("ob_tid_offset", offsetof(PyObject, ob_tid));
+    PAAL_LAYOUT("ob_ref_local_offset", offsetof(PyObject, ob_ref_local));
+    PAAL_LAYOUT("ob_ref_shared_offset", offsetof(PyObject, ob_ref_shared));
+    PAAL_LAYOUT("ob_gc_bits_offset", offsetof(PyObject, ob_gc_bits));
+    PAAL_LAYOUT("ob_type_offset", offsetof(PyObject, ob_type));
+    PAAL_LAYOUT("immortal_refcnt_local", _Py_IMMORTAL_REFCNT_LOCAL);
+    PAAL_LAYOUT("gc_bits_deferred", _PyGC_BITS_DEFERRED);
+    // _PyStackRef: the low tag bit set = deferred/borrowed (closing it is a no-op); NULL is the bare tag.
+    PAAL_LAYOUT("stackref_tag_bits", Py_TAG_BITS);
+    PAAL_LAYOUT("stackref_tag_deferred", Py_TAG_DEFERRED);
+    PAAL_LAYOUT("stackref_null", PyStackRef_NULL.bits);
+    PAAL_LAYOUT("stackref_size", sizeof(_PyStackRef));
+    // _PyInterpreterFrame
+    PAAL_LAYOUT("frame_localsplus_offset", offsetof(_PyInterpreterFrame, localsplus));
+    PAAL_LAYOUT("frame_stackpointer_offset", offsetof(_PyInterpreterFrame, stackpointer));
+    PAAL_LAYOUT("frame_instr_ptr_offset", offsetof(_PyInterpreterFrame, instr_ptr));
+    PAAL_LAYOUT("codeunit_size", sizeof(_Py_CODEUNIT));
+    // heap types' shared instance-dict keys, and their version (the method cache's shadowing guard)
+    PAAL_LAYOUT("heaptype_cached_keys_offset", offsetof(PyHeapTypeObject, ht_cached_keys));
+    PAAL_LAYOUT("dictkeys_version_offset", offsetof(PyDictKeysObject, dk_version));
+    // the statically allocated small ints: LOAD_SMALL_INT's value is a compile-time constant address
+    PAAL_LAYOUT("small_int_zero_addr", reinterpret_cast<uintptr_t>(&_PyLong_SMALL_INTS[_PY_NSMALLNEGINTS]));
+    PAAL_LAYOUT("small_int_stride", sizeof(_PyLong_SMALL_INTS[0]));
+#undef PAAL_LAYOUT
+    return d;
+}
+
+
+// Plan an attribute inline cache for `type.name` read off instances (docs/39): CPython's own LOAD_ATTR_INSTANCE_VALUE,
+// whose guards the generated code repeats exactly - the type's version tag, the instance's inline values still valid,
+// the value slot non-NULL. Returns (version, value_offset, valid_offset) - byte offsets from the instance - or None
+// when the shape is not that one. Mirrors specialize.c's ABSENT case: generic getattr, no class attribute of that name
+// anywhere in the MRO (so no descriptor can intervene), inline values, and the name present in the type's shared keys
+// (its slot index is then fixed for the life of those keys; replacing them changes the version). The version is read
+// before and after the lookup and must not have moved, so the absence it vouches for is the one we observed.
+static PyObject *
+paal_rt_plan_instance_attr(PyObject *module, PyObject *args)
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    PyObject *type_obj;
+    PyObject *name;
+    if (!PyArg_ParseTuple(args, "O!U:plan_instance_attr", &PyType_Type, &type_obj, &name)) {
+        return nullptr;
+    }
+    PyTypeObject *type = reinterpret_cast<PyTypeObject *>(type_obj);
+    if (!PyUnicode_CheckExact(name) ||
+            type->tp_getattro != PyObject_GenericGetAttr ||
+            !(type->tp_flags & Py_TPFLAGS_HEAPTYPE) ||
+            !(type->tp_flags & Py_TPFLAGS_INLINE_VALUES) ||
+            !(type->tp_flags & Py_TPFLAGS_MANAGED_DICT)) {
+        Py_RETURN_NONE;
+    }
+    if (!PyUnstable_Type_AssignVersionTag(type)) {
+        Py_RETURN_NONE;
+    }
+    unsigned int version = FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag);
+    PyObject *cls_attr = _PyType_LookupRef(type, name);
+    if (cls_attr != nullptr) {
+        Py_DECREF(cls_attr);
+        Py_RETURN_NONE;  // a class attribute (descriptor or plain): not the instance-value shape
+    }
+    if (PyErr_Occurred()) {
+        return nullptr;
+    }
+    if (version == 0 || FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag) != version) {
+        Py_RETURN_NONE;
+    }
+
+    PyDictKeysObject *keys = reinterpret_cast<PyHeapTypeObject *>(type)->ht_cached_keys;
+    if (keys == nullptr || keys->dk_kind != DICT_KEYS_SPLIT) {
+        Py_RETURN_NONE;
+    }
+    Py_ssize_t index = -1;
+    PyMutex_Lock(&keys->dk_mutex);
+    PyDictUnicodeEntry *entries = DK_UNICODE_ENTRIES(keys);
+    for (Py_ssize_t i = 0; i < keys->dk_nentries; i++) {
+        if (entries[i].me_key == name) {  // attribute names are interned; a miss just means no cache
+            index = i;
+            break;
+        }
+    }
+    PyMutex_Unlock(&keys->dk_mutex);
+    if (index < 0) {
+        Py_RETURN_NONE;
+    }
+
+    Py_ssize_t values_base = type->tp_basicsize;  // _PyObject_InlineValues(obj) == (char *)obj + tp_basicsize
+    Py_ssize_t value_offset = values_base + static_cast<Py_ssize_t>(offsetof(PyDictValues, values))
+        + index * static_cast<Py_ssize_t>(sizeof(PyObject *));
+    Py_ssize_t valid_offset = values_base + static_cast<Py_ssize_t>(offsetof(PyDictValues, valid));
+    return Py_BuildValue("(Inn)", version, value_offset, valid_offset);
+}
+
+
+// get_next_dict_keys_version (Objects/dictobject.c, static there): the interpreter's next dict-keys version, or 0 when
+// the space is exhausted. Transcribed for the pinned build.
+static uint32_t
+paal_rt_next_dict_keys_version(PyInterpreterState *interp)
+{
+    uint32_t v;
+    do {
+        v = _Py_atomic_load_uint32_relaxed(&interp->dict_state.next_keys_version);
+        if (v == 0) {
+            return 0;
+        }
+    } while (!_Py_atomic_compare_exchange_uint32(&interp->dict_state.next_keys_version, &v, v + 1));
+    return v;
+}
+
+
+// Plan a method inline cache for `type.name` called on instances of an ordinary (managed-dict) class (docs/39):
+// CPython's LOAD_ATTR_METHOD_WITH_VALUES. A dict-less type needs only the type-version guard; here an instance attribute
+// of the same name could shadow the method, so two more guards are needed, and this plans them: the instance's inline
+// values still valid (no separate dict to look in), and the type's shared keys still at the version taken here - with
+// the name absent from them. Adding a key to shared keys resets their version, so the moment any instance gets an
+// attribute `name`, the guard fails. Returns (func, type_version, keys_version, valid_offset) or None. Only plain Python
+// functions (the inliner's input), found by a generic getattr with no __getattr__/__getattribute__ override.
+static PyObject *
+paal_rt_plan_instance_method(PyObject *module, PyObject *args)
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    PyObject *type_obj;
+    PyObject *name;
+    if (!PyArg_ParseTuple(args, "O!U:plan_instance_method", &PyType_Type, &type_obj, &name)) {
+        return nullptr;
+    }
+    PyTypeObject *type = reinterpret_cast<PyTypeObject *>(type_obj);
+    if (!PyUnicode_CheckExact(name) ||
+            type->tp_getattro != PyObject_GenericGetAttr ||
+            !(type->tp_flags & Py_TPFLAGS_HEAPTYPE) ||
+            !(type->tp_flags & Py_TPFLAGS_INLINE_VALUES) ||
+            !(type->tp_flags & Py_TPFLAGS_MANAGED_DICT)) {
+        Py_RETURN_NONE;
+    }
+    if (!PyUnstable_Type_AssignVersionTag(type)) {
+        Py_RETURN_NONE;
+    }
+    unsigned int version = FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag);
+    PyObject *func = _PyType_LookupRef(type, name);
+    if (func == nullptr) {
+        if (PyErr_Occurred()) {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+    if (!PyFunction_Check(func) || version == 0 || FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag) != version) {
+        Py_DECREF(func);
+        Py_RETURN_NONE;
+    }
+
+    PyDictKeysObject *keys = reinterpret_cast<PyHeapTypeObject *>(type)->ht_cached_keys;
+    if (keys == nullptr || keys->dk_kind != DICT_KEYS_SPLIT) {
+        Py_DECREF(func);
+        Py_RETURN_NONE;
+    }
+    bool present = false;
+    uint32_t keys_version = 0;
+    PyMutex_Lock(&keys->dk_mutex);
+    PyDictUnicodeEntry *entries = DK_UNICODE_ENTRIES(keys);
+    for (Py_ssize_t i = 0; i < keys->dk_nentries; i++) {
+        PyObject *key = entries[i].me_key;
+        if (key == name || (key != nullptr && PyUnicode_Compare(key, name) == 0)) {
+            present = true;
+            break;
+        }
+    }
+    if (!present) {
+        // _PyDictKeys_GetVersionForCurrentState, under the keys lock so no insertion can slip between the scan and it
+        keys_version = _Py_atomic_load_uint32_relaxed(&keys->dk_version);
+        if (keys_version == 0) {
+            keys_version = paal_rt_next_dict_keys_version(PyInterpreterState_Get());
+            _Py_atomic_store_uint32_relaxed(&keys->dk_version, keys_version);
+        }
+    }
+    PyMutex_Unlock(&keys->dk_mutex);
+    PyErr_Clear();  // PyUnicode_Compare cannot fail on two str, but never leak an error from the scan
+    if (present || keys_version == 0) {
+        Py_DECREF(func);
+        Py_RETURN_NONE;  // some instance already has an attribute of this name (or the version space is exhausted)
+    }
+
+    Py_ssize_t valid_offset = type->tp_basicsize + static_cast<Py_ssize_t>(offsetof(PyDictValues, valid));
+    return Py_BuildValue("(NIIn)", func, version, keys_version, valid_offset);
+}
+
+
 // The byte offset of a __slots__ member's storage in its instances (docs/33). The compile-time inline planner resolves
 // an inlined body's `self.x` on the (guarded) receiver type; when it is a plain object slot, the generated code reads
 // it as one load at this offset instead of a full getattr. PyMemberDescr's d_member is not reachable from Python, so
@@ -580,10 +932,12 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
 
     static char *kwlist[] = {
         const_cast<char *>("threshold"),
+        const_cast<char *>("call_stats"),
         nullptr,
     };
     unsigned long long threshold = 10;
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|K:install", kwlist, &threshold)) {
+    int call_stats = 0;
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|Kp:install", kwlist, &threshold, &call_stats)) {
         return nullptr;
     }
     if (threshold == 0) {
@@ -620,12 +974,16 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
     state->interp = interp;
     state->previous_eval_frame = current;
     state->threshold = static_cast<uint64_t>(threshold);
+    state->call_stats = call_stats;
     state->generation = ++paal_rt_generation_counter;  // a fresh session: prior states are stale and re-count
 
     paal_rt_lock_runtime();
     state->next_active = paal_rt_active_states;
     paal_rt_active_states = state;
     paal_rt_unlock_runtime();
+
+    // publish for the hook's lock-free path (after every field above is set)
+    _Py_atomic_store_ptr_release(&paal_rt_hot_state, state);
 
     _PyInterpreterState_SetEvalFrameFunc(interp, paal_eval_frame);
 
@@ -658,6 +1016,10 @@ paal_rt_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
         state->previous_eval_frame != nullptr ? state->previous_eval_frame : _PyEval_EvalFrameDefault
     );
 
+    if (_Py_atomic_load_ptr_acquire(&paal_rt_hot_state) == state) {
+        _Py_atomic_store_ptr_release(&paal_rt_hot_state, nullptr);
+    }
+
     paal_rt_lock_runtime();
     PaalRtState **link = &paal_rt_active_states;
     while (*link != nullptr) {
@@ -673,7 +1035,7 @@ paal_rt_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
     paal_rt_unlock_runtime();
 
     state->installed = 0;
-    state->interp = nullptr;
+    _Py_atomic_store_ptr_relaxed(&state->interp, nullptr);
     state->previous_eval_frame = nullptr;
     state->next_active = nullptr;
 
@@ -723,10 +1085,12 @@ paal_rt_get_code_state(PyObject *module, PyObject *arg)
 
     paal_rt_lock_runtime();
     PaalCodeState *code_state = paal_rt_find_code_state(state, code);
-    uint64_t counter = code_state != nullptr ? code_state->counter : 0;
-    uint64_t native_calls = code_state != nullptr ? code_state->native_calls : 0;
-    PaalCodeStatus status = code_state != nullptr ? code_state->status : PAAL_CODE_COUNTING;
-    uintptr_t entry_addr = code_state != nullptr ? reinterpret_cast<uintptr_t>(code_state->entry) : 0;
+    uint64_t counter = code_state != nullptr ? _Py_atomic_load_uint64_relaxed(&code_state->counter) : 0;
+    uint64_t native_calls = code_state != nullptr ? _Py_atomic_load_uint64_relaxed(&code_state->native_calls) : 0;
+    PaalCodeStatus status = code_state != nullptr
+        ? static_cast<PaalCodeStatus>(paal_cs_status(code_state)) : PAAL_CODE_COUNTING;
+    uintptr_t entry_addr = code_state != nullptr
+        ? reinterpret_cast<uintptr_t>(_Py_atomic_load_ptr_acquire(&code_state->entry)) : 0;
     PyObject *failure_reason = code_state != nullptr && code_state->failure_reason != nullptr
         ? code_state->failure_reason
         : Py_None;
@@ -857,8 +1221,8 @@ paal_rt_disable_code(PyObject *module, PyObject *arg)
         paal_rt_unlock_runtime();
         return nullptr;
     }
-    code_state->status = PAAL_CODE_DISABLED;
-    code_state->entry = nullptr;
+    paal_cs_set_status(code_state, PAAL_CODE_DISABLED);
+    _Py_atomic_store_ptr_release(&code_state->entry, nullptr);
     paal_rt_unlock_runtime();
 
     Py_RETURN_NONE;
@@ -887,12 +1251,11 @@ paal_rt_enqueue_compile_request(PyObject *module, PyObject *arg)
         return nullptr;
     }
 
-    if (code_state->status != PAAL_CODE_COUNTING) {
+    if (!paal_cs_claim_status(code_state, PAAL_CODE_COUNTING, PAAL_CODE_QUEUED)) {
         paal_rt_unlock_runtime();
         Py_RETURN_FALSE;
     }
 
-    code_state->status = PAAL_CODE_QUEUED;
     if (paal_rt_enqueue_code_locked(state, code) < 0) {
         paal_rt_unlock_runtime();
         return nullptr;
@@ -962,8 +1325,8 @@ paal_rt_mark_failed(PyObject *module, PyObject *args)
 
     Py_INCREF(reason);
     Py_XSETREF(code_state->failure_reason, reason);
-    code_state->status = PAAL_CODE_FAILED;
-    code_state->entry = nullptr;
+    paal_cs_set_status(code_state, PAAL_CODE_FAILED);
+    _Py_atomic_store_ptr_release(&code_state->entry, nullptr);
     paal_rt_unlock_runtime();
 
     Py_RETURN_NONE;
@@ -1044,11 +1407,14 @@ paal_rt_attach_code(PyObject *module, PyObject *args)
     code_state->code_mem = mem_obj;
     code_state->metadata = metadata;
     Py_CLEAR(code_state->failure_reason);
-    code_state->entry = entry;
-    code_state->status = PAAL_CODE_READY;
     // arm tier-up: recompile-with-specialization once native_calls climbs by `tier_up_threshold` from here (0 = never,
     // e.g. the specialized recompile itself, which must not re-tier).
-    code_state->tier_up_at = tier_up_threshold ? code_state->native_calls + tier_up_threshold : 0;
+    _Py_atomic_store_uint64_relaxed(
+        &code_state->tier_up_at,
+        tier_up_threshold ? _Py_atomic_load_uint64_relaxed(&code_state->native_calls) + tier_up_threshold : 0);
+    // publish: entry before status (release), so a lock-free reader that sees READY sees this entry or a newer one
+    _Py_atomic_store_ptr_release(&code_state->entry, entry);
+    paal_cs_set_status(code_state, PAAL_CODE_READY);
     paal_rt_unlock_runtime();
 
     Py_RETURN_NONE;
@@ -1067,18 +1433,7 @@ paal_rt_set_thread_disabled(PyObject *module, PyObject *arg)
         return nullptr;
     }
 
-    if (disabled) {
-        if (PyThread_tss_set(&paal_rt_thread_disabled_key, reinterpret_cast<void *>(1)) != 0) {
-            PyErr_SetString(PyExc_RuntimeError, "failed to set paal thread disabled flag");
-            return nullptr;
-        }
-    }
-    else {
-        if (PyThread_tss_set(&paal_rt_thread_disabled_key, nullptr) != 0) {
-            PyErr_SetString(PyExc_RuntimeError, "failed to clear paal thread disabled flag");
-            return nullptr;
-        }
-    }
+    paal_rt_tls_disabled = disabled != 0;
 
     Py_RETURN_NONE;
 }
@@ -1133,10 +1488,28 @@ static PyMethodDef paal_rt_methods[] = {
         PyDoc_STR("Return the PyTypeObject layout (tp_version_tag offset, managed-dict flag) for the method cache."),
     },
     {
+        "get_object_layout",
+        paal_rt_get_object_layout,
+        METH_NOARGS,
+        PyDoc_STR("Return the PyObject refcount / _PyStackRef / frame layout the inlined CPython internals use."),
+    },
+    {
         "get_deopt_sentinel",
         paal_rt_get_deopt_sentinel,
         METH_NOARGS,
         PyDoc_STR("Return the address of the deopt-to-interpreter sentinel result."),
+    },
+    {
+        "plan_instance_attr",
+        paal_rt_plan_instance_attr,
+        METH_VARARGS,
+        PyDoc_STR("Plan an instance-value attribute cache: (version, value_offset, valid_offset) or None."),
+    },
+    {
+        "plan_instance_method",
+        paal_rt_plan_instance_method,
+        METH_VARARGS,
+        PyDoc_STR("Plan an ordinary-class method cache: (func, type_version, keys_version, valid_offset) or None."),
     },
     {
         "get_member_offset",
@@ -1246,7 +1619,7 @@ paal_rt_exec(PyObject *module)
     }
 
     state->installed = 0;
-    state->interp = nullptr;
+    _Py_atomic_store_ptr_relaxed(&state->interp, nullptr);
     state->previous_eval_frame = nullptr;
     state->generation = 0;
     state->compile_queue = nullptr;
@@ -1254,6 +1627,7 @@ paal_rt_exec(PyObject *module)
     state->compile_queue_len = 0;
     state->compile_queue_cap = 0;
     state->threshold = 10;
+    state->call_stats = 0;
     state->code_memory_type = nullptr;
     state->next_active = nullptr;
 
@@ -1369,12 +1743,6 @@ PyInit__rt(void)
         paal_rt_lock = PyThread_allocate_lock();
         if (paal_rt_lock == nullptr) {
             PyErr_SetString(PyExc_RuntimeError, "failed to allocate paal runtime lock");
-            return nullptr;
-        }
-    }
-    if (!PyThread_tss_is_created(&paal_rt_thread_disabled_key)) {
-        if (PyThread_tss_create(&paal_rt_thread_disabled_key) != 0) {
-            PyErr_SetString(PyExc_RuntimeError, "failed to create paal thread disabled key");
             return nullptr;
         }
     }

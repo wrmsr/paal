@@ -68,6 +68,11 @@ class FunctionBuilder:
             raise RuntimeError('no current block')
         self._cur.insts.append(inst)
 
+    def emit(self, inst: Inst) -> None:
+        """Append an already-built instruction (e.g. a Macro) to the current block."""
+
+        self._emit(inst)
+
     # value-producing instructions return their result temp
 
     def copy(self, src: Value | int, *, ty: Ty = Ty.L) -> Temp:
@@ -153,6 +158,11 @@ class FunctionBuilder:
 
     def jnz(self, cond: Value | int, if_true: str, if_false: str) -> None:
         self._term(Jnz(as_value(cond), if_true, if_false))
+
+    def jnz_nonnull(self, ptr: Value, if_nonnull: str, if_null: str) -> None:
+        # QBE's jnz tests a *word*: given a long it compares only the low 32 bits with 0, so a valid pointer whose low
+        # 32 bits happen to be zero (a 4 GiB-aligned object) would read as NULL. Pointers get a full 64-bit compare.
+        self.jnz(self.cmp('cnel', ptr, 0, ty=Ty.W), if_nonnull, if_null)
 
     def _term(self, term: Ret | Jmp | Jnz) -> None:
         if self._cur is None:
