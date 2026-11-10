@@ -70,6 +70,8 @@ class FunctionBuilder:
     def _emit(self, inst: Inst) -> None:
         if self._cur is None:
             raise RuntimeError('no current block')
+        if self._cur.term is not None:
+            raise RuntimeError(f'block @{self._cur.label} already ends in {type(self._cur.term).__name__}')
         self._cur.insts.append(inst)
 
     def emit(self, inst: Inst) -> None:
@@ -199,4 +201,8 @@ class FunctionBuilder:
     def _term(self, term: Ret | Jmp | Jnz) -> None:
         if self._cur is None:
             raise RuntimeError('no current block')
+        if self._cur.term is not None:
+            # a second terminator would silently replace the first - a deopt's `ret` by a `jmp` past it, say (docs/48's
+            # miscompile). Refusing aborts the compile; the code that was running keeps running.
+            raise RuntimeError(f'block @{self._cur.label} already ends in {type(self._cur.term).__name__}')
         self._cur.term = term

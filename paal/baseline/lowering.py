@@ -1556,16 +1556,22 @@ class _Lowering:
         self._b.block(ok)
         return self._compact_value(idx_o, tag)
 
-    def _subscr_miss(self, instr: DecodedInstr, depth: int) -> None:
+    def _subscr_miss(self, instr: DecodedInstr, depth: int) -> bool:
         # a specialized subscript's miss: inside an inlined body the inline deopt, in a carried region flush and
-        # deopt (the generic op runs arbitrary Python - __getitem__, __index__), else the generic op itself
+        # deopt (the generic op runs arbitrary Python - __getitem__, __index__), else the generic op itself. True when
+        # the path goes on after the op (the generic op ran); False when it left the function (the caller must not
+        # terminate the block again - docs/48's miscompile).
         if self._inline_ctx is not None:
             self._b.jmp(self._error_dest(instr, depth))
-        elif self._cur_region:
+            return False
+        if self._cur_region:
             self._flush_carried(depth)
             self._emit_deopt_to_ceval(instr)
-        elif not self._fl_leaves(instr, depth):
-            self._lower_generic(instr)
+            return False
+        if self._fl_leaves(instr, depth):
+            return False
+        self._lower_generic(instr)
+        return True
 
     def _lower_subscr(self, instr: DecodedInstr, kind: str) -> Env:
         # BINARY_OP [] specialized from feedback (docs/45): CPython's BINARY_OP_SUBSCR_LIST_INT / _TUPLE_INT. A list is
@@ -1625,8 +1631,7 @@ class _Lowering:
         self._b.jmp(after)
 
         self._b.block(miss)
-        self._subscr_miss(instr, depth)
-        if self._inline_ctx is None and not self._cur_region:
+        if self._subscr_miss(instr, depth):
             self._b.jmp(after)
         self._b.block(after)
         return {}

@@ -76,7 +76,6 @@ from .types import Target
 from .types import Tmp
 from .types import Typ
 from .types import rtype
-from .types import symeq
 
 
 ##
@@ -347,21 +346,34 @@ def chuse(r: Ref, du: int, fn: Fn) -> None:
         fn.tmp[r.val].nuse += du
 
 
+def _index_cons(fn: Fn) -> None:
+    # qbe scans fn.con from 1 for the first constant equal to the wanted one, on every newcon/getcon: quadratic in the
+    # constants, which paal's code has thousands of (every baked address). The same answer from a dict of first
+    # indices - brought up to date with whatever was appended since (isel appends constants too; nothing rewrites one).
+    for i in range(fn.con_indexed, fn.ncon):
+        c = fn.con[i]
+        fn.con_index.setdefault((c.type, c.sym.type, c.sym.id, c.bits), i)
+        if c.type == CBITS:
+            fn.con_bits.setdefault(c.bits, i)
+    fn.con_indexed = fn.ncon
+
+
 def new_con(c0: Con, fn: Fn) -> Ref:
     c0.bits = wrap64(c0.bits)
-    for i in range(1, fn.ncon):
-        c1 = fn.con[i]
-        if c0.type == c1.type and symeq(c0.sym, c1.sym) and c0.bits == c1.bits:
-            return CON(i)
+    _index_cons(fn)
+    i = fn.con_index.get((c0.type, c0.sym.type, c0.sym.id, c0.bits))
+    if i is not None:
+        return CON(i)
     fn.con.append(c0.copy())
     return CON(fn.ncon - 1)
 
 
 def get_con(val: int, fn: Fn) -> Ref:
     val = wrap64(val)
-    for c in range(1, fn.ncon):
-        if fn.con[c].type == CBITS and fn.con[c].bits == val:
-            return CON(c)
+    _index_cons(fn)
+    c = fn.con_bits.get(val)
+    if c is not None:
+        return CON(c)
     fn.con.append(Con(type=CBITS, bits=val))
     return CON(fn.ncon - 1)
 

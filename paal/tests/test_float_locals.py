@@ -154,6 +154,15 @@ def held_across_call(xs, k):
     rebind_caller()
     return h * t
 
+def weight(j):
+    return 1.0 / (j + 1)
+
+def dot_rows(u, n):
+    s = 0.0
+    for j in range(n):
+        s += weight(j) * u[j]
+    return s
+
 def spin(n, k):
     s = 0.0
     for i in range(n):
@@ -229,6 +238,27 @@ def test_a_generic_next_that_rebinds_a_local() -> None:
         assert not md.get('loop_carried'), md  # (the unpack keeps loop carry out: this is the float locals' path)
         for n, at in ((10, 3), (10, 11), (10, 0), (5, 1)):
             assert ns['over'](ref['Rebinding'](n, at)) == ref['over'](ref['Rebinding'](n, at)), (n, at)
+
+
+def test_a_subscript_miss_while_a_local_is_held() -> None:
+    # docs/48's open miscompile: `s` held as a double across the call, the specialized u[j] misses (a short list, a
+    # tuple, a float index) - the miss path must hand the frame to the interpreter, not fall through with u and j
+    # still on the stack (the interpreter then multiplied by the list)
+    ns, ref = _make(), _make()
+    with jit_session(threshold=1, specialize=True):
+        u = [0.5, 1.5, 2.5, 3.5]
+        md = _optimized(ns['dot_rows'], u, 4)
+        assert 'sub:list_int' in md.get('specialized', {}).values(), md
+        for args in ((u, 4), (u, 6), (tuple(u), 4), ([0.5, 1.5, 'x'], 3), ([0.5, 1.5, 2.5, 3.5] * 20, 80)):
+            try:
+                mine = ('ok', ns['dot_rows'](*args))
+            except Exception as e:  # noqa: BLE001
+                mine = (type(e).__name__, str(e))
+            try:
+                theirs = ('ok', ref['dot_rows'](*args))
+            except Exception as e:  # noqa: BLE001
+                theirs = (type(e).__name__, str(e))
+            assert mine == theirs, args
 
 
 def test_a_callee_that_rebinds_a_local() -> None:

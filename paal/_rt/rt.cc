@@ -190,64 +190,68 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
 }
 
 
+// The compile queues: FIFOs of code objects awaiting a compile (ring buffers of strong references). Two of them
+// (docs/49): tier-ups - functions already compiled at baseline that have run hot - are served before first compiles,
+// so a hot function's optimizing compile does not wait behind every function the program touched once. (A caller
+// tiered up before its callees have compiled inlines nothing of them; the bounded re-tier, docs/33, recompiles it once
+// they have recorded feedback.)
+
 static int
-paal_rt_enqueue_code_locked(PaalRtState *state, PyCodeObject *code)
+paal_rt_queue_push(PaalCodeQueue *q, PyCodeObject *code)
 {
-    if (state->compile_queue_len == state->compile_queue_cap) {
-        Py_ssize_t new_cap = state->compile_queue_cap == 0 ? 16 : state->compile_queue_cap * 2;
-        PyCodeObject **new_compile_queue = static_cast<PyCodeObject **>(PyMem_RawMalloc(
-            static_cast<size_t>(new_cap) * sizeof(*new_compile_queue)
+    if (q->len == q->cap) {
+        Py_ssize_t new_cap = q->cap == 0 ? 16 : q->cap * 2;
+        PyCodeObject **buf = static_cast<PyCodeObject **>(PyMem_RawMalloc(
+            static_cast<size_t>(new_cap) * sizeof(*buf)
         ));
-        if (new_compile_queue == nullptr) {
+        if (buf == nullptr) {
             PyErr_NoMemory();
             return -1;
         }
 
-        for (Py_ssize_t i = 0; i < state->compile_queue_len; i++) {
-            Py_ssize_t old_index = state->compile_queue_head + i;
-            if (old_index >= state->compile_queue_cap) {
-                old_index -= state->compile_queue_cap;
+        for (Py_ssize_t i = 0; i < q->len; i++) {
+            Py_ssize_t old_index = q->head + i;
+            if (old_index >= q->cap) {
+                old_index -= q->cap;
             }
-            new_compile_queue[i] = state->compile_queue[old_index];
+            buf[i] = q->buf[old_index];
         }
 
-        PyMem_RawFree(state->compile_queue);
-        state->compile_queue = new_compile_queue;
-        state->compile_queue_head = 0;
-        state->compile_queue_cap = new_cap;
+        PyMem_RawFree(q->buf);
+        q->buf = buf;
+        q->head = 0;
+        q->cap = new_cap;
     }
 
-    // FIFO, tier-ups included: a caller's tier-up must not overtake its callees' first compiles - inlining specializes
-    // the spliced body from the callee's recorded feedback, which exists only once the callee has compiled and run.
-    Py_ssize_t index = state->compile_queue_head + state->compile_queue_len;
-    if (index >= state->compile_queue_cap) {
-        index -= state->compile_queue_cap;
+    Py_ssize_t index = q->head + q->len;
+    if (index >= q->cap) {
+        index -= q->cap;
     }
 
     Py_INCREF(code);
-    state->compile_queue[index] = code;
-    state->compile_queue_len++;
+    q->buf[index] = code;
+    q->len++;
     return 0;
 }
 
 
 static PyCodeObject *
-paal_rt_take_compile_request_locked(PaalRtState *state)
+paal_rt_queue_take(PaalCodeQueue *q)
 {
-    if (state->compile_queue_len == 0) {
+    if (q->len == 0) {
         return nullptr;
     }
 
-    PyCodeObject *code = state->compile_queue[state->compile_queue_head];
-    state->compile_queue[state->compile_queue_head] = nullptr;
-    state->compile_queue_head++;
-    if (state->compile_queue_head == state->compile_queue_cap) {
-        state->compile_queue_head = 0;
+    PyCodeObject *code = q->buf[q->head];
+    q->buf[q->head] = nullptr;
+    q->head++;
+    if (q->head == q->cap) {
+        q->head = 0;
     }
-    state->compile_queue_len--;
+    q->len--;
 
-    if (state->compile_queue_len == 0) {
-        state->compile_queue_head = 0;
+    if (q->len == 0) {
+        q->head = 0;
     }
 
     return code;
@@ -255,21 +259,61 @@ paal_rt_take_compile_request_locked(PaalRtState *state)
 
 
 static void
-paal_rt_release_compile_queue(PaalRtState *state)
+paal_rt_queue_release(PaalCodeQueue *q)
 {
-    for (Py_ssize_t i = 0; i < state->compile_queue_len; i++) {
-        Py_ssize_t index = state->compile_queue_head + i;
-        if (index >= state->compile_queue_cap) {
-            index -= state->compile_queue_cap;
+    for (Py_ssize_t i = 0; i < q->len; i++) {
+        Py_ssize_t index = q->head + i;
+        if (index >= q->cap) {
+            index -= q->cap;
         }
-        Py_CLEAR(state->compile_queue[index]);
+        Py_CLEAR(q->buf[index]);
     }
 
-    PyMem_RawFree(state->compile_queue);
-    state->compile_queue = nullptr;
-    state->compile_queue_head = 0;
-    state->compile_queue_len = 0;
-    state->compile_queue_cap = 0;
+    PyMem_RawFree(q->buf);
+    q->buf = nullptr;
+    q->head = 0;
+    q->len = 0;
+    q->cap = 0;
+}
+
+
+static int
+paal_rt_queue_traverse(PaalCodeQueue *q, visitproc visit, void *arg)
+{
+    for (Py_ssize_t i = 0; i < q->len; i++) {
+        Py_ssize_t index = q->head + i;
+        if (index >= q->cap) {
+            index -= q->cap;
+        }
+        Py_VISIT(q->buf[index]);
+    }
+    return 0;
+}
+
+
+static int
+paal_rt_enqueue_code_locked(PaalRtState *state, PyCodeObject *code, bool tier_up)
+{
+    return paal_rt_queue_push(tier_up ? &state->tier_up_queue : &state->compile_queue, code);
+}
+
+
+static PyCodeObject *
+paal_rt_take_compile_request_locked(PaalRtState *state)
+{
+    PyCodeObject *code = paal_rt_queue_take(&state->tier_up_queue);
+    if (code == nullptr) {
+        code = paal_rt_queue_take(&state->compile_queue);
+    }
+    return code;
+}
+
+
+static void
+paal_rt_release_compile_queue(PaalRtState *state)
+{
+    paal_rt_queue_release(&state->tier_up_queue);
+    paal_rt_queue_release(&state->compile_queue);
 }
 
 
@@ -362,7 +406,8 @@ paal_cs_bump(uint64_t *field)
 // Enqueue under the runtime lock, after this caller claimed the transition. A session that was uninstalled meanwhile
 // has released its queue: hand the state back to COUNTING rather than enqueue into a dead session.
 static int
-paal_rt_enqueue_claimed(PaalRtState *state, PaalCodeState *code_state, PyCodeObject *code, int revert_status)
+paal_rt_enqueue_claimed(
+    PaalRtState *state, PaalCodeState *code_state, PyCodeObject *code, int revert_status, bool tier_up)
 {
     paal_rt_lock_runtime();
     if (!state->installed) {
@@ -372,7 +417,7 @@ paal_rt_enqueue_claimed(PaalRtState *state, PaalCodeState *code_state, PyCodeObj
         paal_rt_unlock_runtime();
         return 0;
     }
-    int rc = paal_rt_enqueue_code_locked(state, code);
+    int rc = paal_rt_enqueue_code_locked(state, code, tier_up);
     paal_rt_unlock_runtime();
     return rc;
 }
@@ -582,9 +627,9 @@ paal_eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int th
         }
 
         if (enqueue_tier_up) {
-            (void)paal_rt_enqueue_code_locked(state, code);
+            (void)paal_rt_enqueue_code_locked(state, code, true);
         }
-        if (enqueue_first && paal_rt_enqueue_code_locked(state, code) < 0) {
+        if (enqueue_first && paal_rt_enqueue_code_locked(state, code, false) < 0) {
             paal_rt_unlock_runtime();
             return nullptr;
         }
@@ -616,7 +661,7 @@ paal_rt_enter_ready(
     if (at != 0 || state->call_stats) {
         uint64_t calls = paal_cs_bump(&code_state->native_calls);
         if (at != 0 && calls >= at && _Py_atomic_compare_exchange_uint64(&code_state->tier_up_at, &at, 0)) {
-            (void)paal_rt_enqueue_claimed(state, code_state, code, -1);
+            (void)paal_rt_enqueue_claimed(state, code_state, code, -1, true);
         }
     }
     return paal_rt_run_native(tstate, frame, entry, code_state);
@@ -673,7 +718,7 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
         uint64_t n = paal_cs_bump(&code_state->counter);
         if (n >= _Py_atomic_load_uint64_relaxed(&state->threshold) &&
                 paal_cs_claim_status(code_state, PAAL_CODE_COUNTING, PAAL_CODE_QUEUED)) {
-            if (paal_rt_enqueue_claimed(state, code_state, code, PAAL_CODE_COUNTING) < 0) {
+            if (paal_rt_enqueue_claimed(state, code_state, code, PAAL_CODE_COUNTING, false) < 0) {
                 return nullptr;
             }
         }
@@ -1863,7 +1908,7 @@ paal_rt_enqueue_compile_request(PyObject *module, PyObject *arg)
         Py_RETURN_FALSE;
     }
 
-    if (paal_rt_enqueue_code_locked(state, code) < 0) {
+    if (paal_rt_enqueue_code_locked(state, code, false) < 0) {
         paal_rt_unlock_runtime();
         return nullptr;
     }
@@ -1882,7 +1927,7 @@ paal_rt_get_compile_queue_length(PyObject *module, PyObject *Py_UNUSED(args))
         return nullptr;
     }
     paal_rt_lock_runtime();
-    Py_ssize_t n = state->compile_queue_len;
+    Py_ssize_t n = state->compile_queue.len + state->tier_up_queue.len;
     paal_rt_unlock_runtime();
     return PyLong_FromSsize_t(n);
 }
@@ -2301,10 +2346,8 @@ paal_rt_exec(PyObject *module)
     _Py_atomic_store_ptr_relaxed(&state->interp, nullptr);
     state->previous_eval_frame = nullptr;
     state->generation = 0;
-    state->compile_queue = nullptr;
-    state->compile_queue_head = 0;
-    state->compile_queue_len = 0;
-    state->compile_queue_cap = 0;
+    state->compile_queue = PaalCodeQueue{};
+    state->tier_up_queue = PaalCodeQueue{};
     state->threshold = 10;
     state->call_stats = 0;
     state->code_memory_type = nullptr;
@@ -2343,12 +2386,9 @@ paal_rt_traverse(PyObject *module, visitproc visit, void *arg)
 
     // Per-code states live on their code objects' co_extra, not on the module - the code owns them, so the module does
     // not visit them here (and holds no reference to the codes: no leak). Only the compile queue holds code refs.
-    for (Py_ssize_t i = 0; i < state->compile_queue_len; i++) {
-        Py_ssize_t index = state->compile_queue_head + i;
-        if (index >= state->compile_queue_cap) {
-            index -= state->compile_queue_cap;
-        }
-        Py_VISIT(state->compile_queue[index]);
+    if (paal_rt_queue_traverse(&state->tier_up_queue, visit, arg) < 0 ||
+            paal_rt_queue_traverse(&state->compile_queue, visit, arg) < 0) {
+        return -1;
     }
 
     Py_VISIT(state->code_memory_type);

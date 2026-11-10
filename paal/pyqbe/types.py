@@ -190,7 +190,14 @@ UNDEF = Ref(RCON, 0)  # uninitialized data
 CON_Z = Ref(RCON, 1)  # the constant 0
 
 
+# (TMP is the most constructed ref by far - a few million per large function; the common indices are made once)
+_NTMPS = 1 << 14
+_TMPS = tuple(Ref(RTMP, i) for i in range(_NTMPS))
+
+
 def TMP(x: int) -> Ref:  # noqa: N802
+    if 0 <= x < _NTMPS:
+        return _TMPS[x]
     return Ref(RTMP, x)
 
 
@@ -223,7 +230,7 @@ def req(a: Ref, b: Ref) -> bool:
 
 
 def rtype(r: Ref) -> int:
-    if req(r, R):
+    if r.type == RTMP and r.val == 0:  # req(r, R), inlined: the most called function of a compile
         return -1
     return r.type
 
@@ -263,66 +270,97 @@ def bits_to_f64(b: int) -> float:
 
 
 ##
-# Bit set over temp/register indices (qbe struct BSet). The low word t[0] also serves as a register bitmap, which is
-# why this is a word-array bitset and not a python set. Iteration re-reads the words at each step, exactly like
-# qbe's bsiter, so it behaves identically when the set is mutated mid-iteration.
+# Bit set over temp/register indices (qbe struct BSet). One python int holds every bit, so a union, an intersection, a
+# count or a comparison is one C-level operation however many temps there are (the word array it replaced walked them
+# in python: the compile's hottest spot). `t` is the word view qbe's code expects - t[0] doubles as a register bitmap.
+# Iteration re-reads the set at each step, exactly like qbe's bsiter, so it behaves identically when the set is
+# mutated mid-iteration.
+
+
+class _Words:
+    __slots__ = ('_s',)
+
+    def __init__(self, s: BSet) -> None:
+        super().__init__()
+
+        self._s = s
+
+    def __len__(self) -> int:
+        return self._s.nt
+
+    def __getitem__(self, i: int) -> int:
+        check(0 <= i < self._s.nt)
+        return (self._s.v >> (i * NBIT)) & MASK64
+
+    def __setitem__(self, i: int, w: int) -> None:
+        check(0 <= i < self._s.nt)
+        sh = i * NBIT
+        self._s.v = (self._s.v & ~(MASK64 << sh)) | ((w & MASK64) << sh)
+
+    def __iter__(self) -> ta.Iterator[int]:
+        return ((self._s.v >> (i * NBIT)) & MASK64 for i in range(self._s.nt))
 
 
 class BSet:
-    __slots__ = ('t',)
+    __slots__ = ('cap', 'v')
 
     def __init__(self, n: int = 0) -> None:
         super().__init__()
 
-        self.t: list[int] = []
+        self.v = 0  # the bits
+        self.cap = 0  # the capacity in bits, a whole number of words
         if n:
             self.init(n)
 
     @property
     def nt(self) -> int:
-        return len(self.t)
+        return self.cap // NBIT
+
+    @property
+    def t(self) -> _Words:
+        return _Words(self)
 
     def init(self, n: int) -> None:
-        n = (n + NBIT - 1) // NBIT
-        self.t = [0] * n
+        self.cap = ((n + NBIT - 1) // NBIT) * NBIT
+        self.v = 0
 
     def zero(self) -> None:
-        self.t = [0] * self.nt
+        self.v = 0
 
     def has(self, elt: int) -> bool:
-        check(elt < self.nt * NBIT)
-        return (self.t[elt // NBIT] >> (elt % NBIT)) & 1 != 0
+        check(elt < self.cap)
+        return (self.v >> elt) & 1 != 0
 
     def set(self, elt: int) -> None:
-        check(elt < self.nt * NBIT)
-        self.t[elt // NBIT] |= 1 << (elt % NBIT)
+        check(elt < self.cap)
+        self.v |= 1 << elt
 
     def clr(self, elt: int) -> None:
-        check(elt < self.nt * NBIT)
-        self.t[elt // NBIT] &= MASK64 ^ (1 << (elt % NBIT))
+        check(elt < self.cap)
+        self.v &= ~(1 << elt)
 
     def count(self) -> int:
-        return sum(w.bit_count() for w in self.t)
+        return self.v.bit_count()
 
     def copy(self, b: BSet) -> None:
-        check(self.nt == b.nt)
-        self.t = list(b.t)
+        check(self.cap == b.cap)
+        self.v = b.v
 
     def union(self, b: BSet) -> None:
-        check(self.nt == b.nt)
-        self.t = [x | y for x, y in zip(self.t, b.t)]
+        check(self.cap == b.cap)
+        self.v |= b.v
 
     def inter(self, b: BSet) -> None:
-        check(self.nt == b.nt)
-        self.t = [x & y for x, y in zip(self.t, b.t)]
+        check(self.cap == b.cap)
+        self.v &= b.v
 
     def diff(self, b: BSet) -> None:
-        check(self.nt == b.nt)
-        self.t = [x & (y ^ MASK64) for x, y in zip(self.t, b.t)]
+        check(self.cap == b.cap)
+        self.v &= ~b.v
 
     def equal(self, b: BSet) -> bool:
-        check(self.nt == b.nt)
-        return self.t == b.t
+        check(self.cap == b.cap)
+        return self.v == b.v
 
     def __iter__(self) -> ta.Iterator[int]:
         return self.iter_from(0)
@@ -330,16 +368,10 @@ class BSet:
     def iter_from(self, start: int) -> ta.Iterator[int]:
         i = start
         while True:
-            t = i // NBIT
-            if t >= self.nt:
+            b = self.v >> i  # (re-read: the set may have changed since the last step)
+            if not b:
                 return
-            b = self.t[t] & (MASK64 ^ ((1 << (i % NBIT)) - 1))
-            while not b:
-                t += 1
-                if t >= self.nt:
-                    return
-                b = self.t[t]
-            i = NBIT * t + ((b & -b).bit_length() - 1)
+            i += (b & -b).bit_length() - 1
             yield i
             i += 1
 
@@ -588,6 +620,10 @@ class Fn:
     start: Blk | None = None
     tmp: list[Tmp] = dc.field(default_factory=list)
     con: list[Con] = dc.field(default_factory=list)
+    # newcon/getcon's search of `con`, indexed (first index per key; brought up to date lazily - util._index_cons)
+    con_index: dict[tuple[int, int, int, int], int] = dc.field(default_factory=dict)
+    con_bits: dict[int, int] = dc.field(default_factory=dict)
+    con_indexed: int = 1  # (con[0] is UNDEF, which the scans skip)
     mem: list[Mem] = dc.field(default_factory=list)
     nblk: int = 0
     retty: int = -1  # index in typ[], -1 if no aggregate return

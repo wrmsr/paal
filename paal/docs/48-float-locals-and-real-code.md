@@ -171,22 +171,28 @@ benchmarks, a few dozen functions, this never showed. Options, none tried yet:
 
 - serve tier-up requests before first compiles - the code already proven hot. The queue is FIFO on purpose: a caller's
   tier-up waits for its callees' first compiles, whose recorded feedback inlining specializes from. The bounded re-tier
-  (doc 33) recompiles a caller whose callee had not recorded yet, which may make relaxing that safe;
+  (doc 33) recompiles a caller whose callee had not recorded yet, which may make relaxing that safe (done in doc 49);
 - a higher threshold for the first compile, so only code that stays hot is compiled at all;
 - profiling the compiler itself.
 
-## Open: a wrong operand in spectral_norm, once
+## A wrong operand in spectral_norm, once - found and fixed
 
-The last full-tree run of this stretch failed once in `test_whole_programs_compile_for_every_arch[spectral_norm]`:
+The last full-tree run of the stretch failed once in `test_whole_programs_compile_for_every_arch[spectral_norm]`:
 running `work` under the JIT, `at_times_u`'s `s += eval_a(j, i) * u[j]` raised `TypeError: can't multiply sequence by
-non-int of type 'float'` from the interpreter, at line 19. A deopt handed the interpreter an operand stack holding the
-list `u` where `u[j]` belonged. That is a miscompile. The function has a float local (`s`), so this stretch's float
-locals - the read lookahead, the re-read after the call, pair loads on the vstack - are the first suspects, with the
-float `/` in the inlined `eval_a` next. It did not recur in 26 reruns of that test and the game test, in parallel and
-under load; the full tree passed twice before it. Its trigger is likely the compile order under load: whether
-`eval_a` has recorded feedback when `at_times_u` tiers up decides whether the call is inlined.
+non-int of type 'float'` from the interpreter. A deopt had handed it an operand stack holding the list `u` where
+`u[j]` belonged.
 
-First thing next stretch: reproduce it by forcing each compile order (inlined, not inlined, re-tiered), then fix it.
+The cause was in the specialized subscript's miss path. With a float local held across the op (`s`, re-read after the
+call), the miss writes the pending locals back and deopts - the block ends in a `ret`. The code after it then emitted
+the usual `jmp after` for the generic path, and the MIR builder silently replaced the block's terminator with it. On
+any guard miss, control went on past the subscript with `u` and `j` still on the stack, and `*` saw the list. The miss
+itself is rare in spectral_norm (a racing read, most likely a `_Py_TryIncrefCompare` failure under load), which is why
+it showed once.
+
+Reproduced deterministically with a short list (IndexError expected, the TypeError got), then fixed in two layers:
+the miss path reports whether its path goes on, and the builder refuses a second terminator or an instruction after
+one. A compile that does that now fails, and the code that was running keeps running, instead of being wrong. The
+hardening found no other such site in the tree.
 
 ## Next
 

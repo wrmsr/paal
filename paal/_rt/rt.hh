@@ -17,6 +17,15 @@ typedef enum {
 // accessed with relaxed atomics (the two counters are approximate under contention - only tier-up policy reads them);
 // the COUNTING -> QUEUED and tier-up transitions are claimed by compare-exchange, so exactly one caller enqueues. Every
 // other field, and every multi-field update, is still made under the runtime lock.
+// A FIFO of code objects awaiting a compile: a ring buffer of strong references.
+typedef struct {
+    PyCodeObject **buf;
+    Py_ssize_t head;
+    Py_ssize_t len;
+    Py_ssize_t cap;
+} PaalCodeQueue;
+
+
 typedef struct {
     PyCodeObject *code;        // borrowed (this state hangs off the code's co_extra slot, freed with it)
     uint64_t counter;
@@ -46,10 +55,8 @@ typedef struct PaalRtState {
     // this session's generation so a re-install re-compiles rather than reusing a prior session's state.
     uint64_t generation;
 
-    PyCodeObject **compile_queue;
-    Py_ssize_t compile_queue_head;
-    Py_ssize_t compile_queue_len;
-    Py_ssize_t compile_queue_cap;
+    PaalCodeQueue compile_queue;  // first compiles, in the order the functions crossed the threshold
+    PaalCodeQueue tier_up_queue;  // functions already at baseline that ran hot: served first (docs/49)
 
     uint64_t threshold;
 
