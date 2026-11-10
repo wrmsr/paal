@@ -235,8 +235,11 @@ def test_todays_paths_keep_refcounts_balanced() -> None:
     # attribute stores, uncached method loads, inline iteration - the objects each touches must not drift
     if not native_backend():
         pytest.skip('no native backend for this arch')
+    from ...runtime import _RETIER_THRESHOLD  # noqa: PLC0415
+    from ...runtime import _RUNTIME  # noqa: PLC0415
     from ...testing import drive_to_optimized  # noqa: PLC0415
     from ...testing import jit_session  # noqa: PLC0415
+    from ...testing import wait_jit_idle  # noqa: PLC0415
 
     ns: dict = {}
     exec(_SRC2, ns)  # noqa: S102
@@ -265,6 +268,18 @@ def test_todays_paths_keep_refcounts_balanced() -> None:
             ns['wrap'](1)
         for fn, args in calls:
             drive_to_optimized(fn, *args)
+        # let the bounded re-tiers land before the window (docs/33: an optimized caller whose inlined callee had not
+        # recorded yet recompiles once, after _RETIER_THRESHOLD more calls). A recompile inside the window would show
+        # as drift: the new compile's metadata keeps its classes alive, and the replaced one is retained with the code
+        # object (docs/49) - by design, not a leak of these paths.
+        for _ in range(40):  # until a whole pass compiles nothing (the re-tiers back off, docs/50)
+            before_compiles = _RUNTIME.compiles
+            for _ in range(_RETIER_THRESHOLD + 16):
+                for fn, args in calls:
+                    fn(*args)
+            wait_jit_idle()
+            if _RUNTIME.compiles == before_compiles:
+                break
         tracked: list[object] = [
             big, *xs, *labels, *pts, *vs, *shapes, tup, *tup, ns['Pt'], ns['V'], ns['Sq'], ns['Rect'], ns['leaf'],
             ns['wrap'], ns['Sq'].area, ns['Rect'].area,

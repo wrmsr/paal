@@ -680,9 +680,23 @@ def _adisp(c: Con, tn: NumTable, r: Ref, fn: Fn, s: int) -> Ref:
             break
         runmatch(_MATCHER[_POB], tn, r, v)
         check(rtype(v[0]) == RCON)
-        add_con(c, fn.con[v[0].val], s)
+        if not _add_disp(c, fn.con[v[0].val], s):  # (qbe: `if (!addcon(...)) break;`)
+            break
         r = v[1]
     return r
+
+
+def _add_disp(c0: Con, c1: Con, m: int) -> bool:
+    # add_con for an addressing mode's displacement, refusing a sum outside 32 bits - a deliberate departure from qbe
+    # (docs/50): qbe folds it and emits `BIG(%reg)`, which no assembler accepts (pyasm used to truncate it silently).
+    # Refused, the addition stays an instruction, its constant loaded into a register.
+    saved = c0.copy()
+    if not add_con(c0, c1, m):
+        return False
+    if c0.type == CBITS and (c0.bits < -(1 << 31) or c0.bits > (1 << 31) - 1):
+        c0.type, c0.sym, c0.flt, c0.bits = saved.type, saved.sym, saved.flt, saved.bits
+        return False
+    return True
 
 
 def _amatch(a: Addr, tn: NumTable, r: Ref, fn: Fn) -> bool:
@@ -708,11 +722,11 @@ def _amatch(a: Addr, tn: NumTable, r: Ref, fn: Fn) -> bool:
     s = 1
 
     if p < 0 and co.type != CUNDEF and _amatch(a, tn, rb, fn):
-        return add_con(a.offset, co, 1)
+        return _add_disp(a.offset, co, 1)
     if not req(ro, R):
         check(rtype(ro) == RCON)
         c = fn.con[ro.val]
-        if not add_con(co, c, 1):
+        if not _add_disp(co, c, 1):
             return False
     if not req(rs, R):
         check(rtype(rs) == RCON)

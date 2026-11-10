@@ -66,6 +66,17 @@ class AttrCacheEntry(ta.NamedTuple):
         return cls(version, 0, 0, index)
 
 
+class BuiltinCall(ta.NamedTuple):
+    """
+    A CALL of a builtin function recorded by feedback (docs/50): CPython's CALL_ISINSTANCE / CALL_LEN. The callable
+    is guarded by identity (the builtin lives as long as the builtins module); the common shapes run inline, the rest
+    through the builtin's own C function, and a guard miss is the ordinary call.
+    """
+
+    kind: str  # 'isinstance' | 'len'
+    func_addr: int
+
+
 class StoreAttrEntry(ta.NamedTuple):
     """
     A STORE_ATTR planned as CPython's STORE_ATTR_INSTANCE_VALUE (`values`) or STORE_ATTR_SLOT (`slot`) (docs/43). The

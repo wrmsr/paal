@@ -791,7 +791,13 @@ paal_getattr(PyThreadState *tstate, _PyInterpreterFrame *frame, PyObject *owner,
 
     PyCodeObject *code = _PyFrame_GetCode(frame);
     PyObject *name = PyTuple_GET_ITEM(code->co_names, oparg >> 1);
-    return PyObject_GetAttr(owner, name);
+    PyObject *res = PyObject_GetAttr(owner, name);
+    if (_Py_atomic_load_int_relaxed(&paal_rt_diag_attr_misses)) {
+        // (frame->instr_ptr is this LOAD_ATTR, set before the call; the bytecode may be a thread-local copy)
+        Py_ssize_t units = frame->instr_ptr - _PyFrame_GetBytecode(frame);
+        paal_rt_count_attr_miss(code, units * static_cast<Py_ssize_t>(sizeof(_Py_CODEUNIT)));
+    }
+    return res;
 }
 
 
@@ -1239,6 +1245,68 @@ paal_spill_floats(_PyStackRef *localsplus, const double *homes, uint64_t *pendin
         PyStackRef_XCLOSE(old);
     }
     PyErr_SetRaisedException(exc);
+}
+
+
+// isinstance's negative answer, inline (docs/50). PyObject_IsInstance says no to a plain class only after looking up
+// inst.__class__ - an attribute lookup that a type may override. For a type whose __class__ is object's own (and
+// whose attribute lookup is the generic one) the answer is the mro walk's, which the generated code has already done.
+// Such types are remembered here by (type, version): a direct-mapped table the generated code reads inline - a hit
+// needs both words to match, and a type's version is unique to one state of it, so a torn or stale pair can only
+// miss. Filled by paal_isinstance, the full check, after it has said no.
+struct PaalPlainClassEntry {
+    PyTypeObject *tp;
+    uint32_t version;
+    uint32_t pad;
+};
+
+static PaalPlainClassEntry paal_plain_class_cache[256];
+
+static PyObject *paal_object_class_descr = nullptr;  // object.__dict__['__class__']
+static PyObject *paal_name_class = nullptr;          // '__class__'
+
+static int
+paal_isinstance(PyObject *inst, PyObject *cls)
+{
+    int r = PyObject_IsInstance(inst, cls);
+    if (r != 0 || !PyType_CheckExact(cls)) {
+        return r;
+    }
+    PyTypeObject *tp = Py_TYPE(inst);
+    if (tp->tp_getattro != PyObject_GenericGetAttr) {
+        return r;
+    }
+    if (paal_object_class_descr == nullptr) {
+        PyObject *name = PyUnicode_InternFromString("__class__");
+        PyObject *dict = name != nullptr ? PyObject_GetAttrString(reinterpret_cast<PyObject *>(&PyBaseObject_Type), "__dict__") : nullptr;
+        PyObject *descr = dict != nullptr ? PyObject_GetItem(dict, name) : nullptr;
+        Py_XDECREF(dict);
+        if (descr == nullptr) {
+            Py_XDECREF(name);
+            PyErr_Clear();
+            return r;
+        }
+        PyObject *expected = nullptr;
+        if (!_Py_atomic_compare_exchange_ptr(&paal_name_class, &expected, name)) {
+            Py_DECREF(name);
+        }
+        expected = nullptr;
+        if (!_Py_atomic_compare_exchange_ptr(&paal_object_class_descr, &expected, descr)) {
+            Py_DECREF(descr);
+        }
+    }
+    unsigned int version = _Py_atomic_load_uint_relaxed(&tp->tp_version_tag);
+    if (version == 0) {
+        return r;
+    }
+    PyObject *found = _PyType_LookupRef(tp, static_cast<PyObject *>(_Py_atomic_load_ptr(&paal_name_class)));
+    if (found == static_cast<PyObject *>(_Py_atomic_load_ptr(&paal_object_class_descr))) {
+        PaalPlainClassEntry *e = &paal_plain_class_cache[(reinterpret_cast<uintptr_t>(tp) >> 4) & 255];
+        _Py_atomic_store_ptr_relaxed(&e->tp, tp);
+        _Py_atomic_store_uint32_relaxed(&e->version, version);
+    }
+    Py_XDECREF(found);
+    return r;
 }
 
 
@@ -2194,6 +2262,9 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(
             dict, "paal_store_subscr_list_int", reinterpret_cast<uintptr_t>(paal_store_subscr_list_int)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_unpack_list", reinterpret_cast<uintptr_t>(paal_unpack_list)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_isinstance", reinterpret_cast<uintptr_t>(paal_isinstance)) < 0 ||
+        paal_rt_set_helper_addr(
+            dict, "paal_plain_class_cache", reinterpret_cast<uintptr_t>(paal_plain_class_cache)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_float_pow", reinterpret_cast<uintptr_t>(paal_float_pow)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_spill_floats", reinterpret_cast<uintptr_t>(paal_spill_floats)) < 0 ||
         paal_rt_set_helper_addr(

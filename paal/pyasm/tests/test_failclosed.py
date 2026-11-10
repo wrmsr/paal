@@ -106,3 +106,14 @@ def test_modules_reject_duplicate_symbol():
 def test_amd64_memory_rejects_rsp_index():
     with pytest.raises(ValueError):  # noqa: PT011
         mem(base=AR.RAX, index=AR.RSP, scale=1)
+
+
+def test_amd64_memory_refuses_a_displacement_wider_than_32_bits():
+    # docs/50: a 64-bit absolute address folded into an addressing mode was silently truncated to its low 32 bits
+    from ..amd64.addressing import encode_memory_rm
+
+    encode_memory_rm(mem(base=AR.R8, disp=0x7FFFFFFF), trailing=0)
+    with pytest.raises(ValueError, match='does not fit'):
+        encode_memory_rm(mem(base=AR.R8, disp=0x7C7AFC600000), trailing=0)
+    with pytest.raises(ValueError, match='does not fit'):
+        encode_memory_rm(mem(disp=0x7C7AFC600000), trailing=0)

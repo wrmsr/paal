@@ -71,7 +71,7 @@ def encode_memory_rm(m: Amd64Memory, *, trailing: int) -> EncodedRm:
         if isinstance(m.disp, SymbolRef):
             reloc = _pc32_reloc(m.disp, trailing=trailing)
             return EncodedRm(0, 0, 0b00, 0b101, None, b'\x00\x00\x00\x00', reloc)
-        return EncodedRm(0, 0, 0b00, 0b101, None, sign_extend(m.disp, 32).to_bytes(4, 'little', signed=True))
+        return EncodedRm(0, 0, 0b00, 0b101, None, _i32(m.disp))
 
     if isinstance(m.disp, SymbolRef):
         raise EncodingError('symbolic displacement requires rip-relative addressing')
@@ -132,6 +132,9 @@ def _i8(v: int) -> bytes:
 
 
 def _i32(v: int) -> bytes:
+    # a displacement is at most 32 bits, sign-extended: a wider one is an error here, not a silent truncation (docs/50)
+    if not fits_sint(v, 32):
+        raise ValueError(f'displacement {v:#x} does not fit in 32 bits')
     return sign_extend(v, 32).to_bytes(4, 'little', signed=True)
 
 

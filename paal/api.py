@@ -2,6 +2,7 @@ import types
 import typing as ta
 
 from . import _rt
+from . import diag
 from .codeinfo import CodeInfo
 from .compiler import CompileFailure
 from .feedback import SiteFeedback
@@ -53,6 +54,7 @@ def install(
     # call_stats=True counts every native call in get_code_state()['native_calls'] (tests use it to prove code ran
     # native). Off by default: a per-call store to shared state costs scaling under free threading.
     configure_runtime(feedback=feedback, registers=registers, specialize=specialize)
+    _rt.set_diagnostics(attr_misses=diag.get().attr_misses)  # (counting in a C fallback: no effect on the code)
     _rt.install(threshold=threshold, call_stats=call_stats)
     start_runtime()
 

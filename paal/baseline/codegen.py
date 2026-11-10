@@ -4,6 +4,7 @@ machine-code bytes, WITHOUT installing or swapping anything in. Useful for stepp
 debugger - pass refuse_instrumented=False so the front-end's fail-closed instrumentation check does not trip under the
 debugger's own trace function. BaselineCompiler.compile() builds on this, adding the executable CodeMemory + metadata.
 """
+import builtins
 import ctypes
 import dataclasses as dc
 import dis
@@ -28,6 +29,7 @@ from ..symbols import SymbolTable
 from ..targets import Target
 from ..targets import get_native_target
 from .caches import AttrCacheEntry
+from .caches import BuiltinCall
 from .caches import GlobalCacheCells
 from .caches import MethodCacheEntry
 from .caches import RecordCtor
@@ -40,6 +42,7 @@ from .frontend import DecodedCode
 from .frontend import UnsupportedError
 from .frontend import decode
 from .inline import InlinePlan
+from .inline import ResolvedCallee
 from .inline import analyze_inline
 from .inline import function_call_plan
 from .inline import inline_global_key
@@ -101,10 +104,16 @@ class Codegen:
     inline_slotted: dict[int, dict[int, int]] | None = None
     # an inline site's callee had no recorded feedback yet: a recompile could improve
     inline_pending: bool = False
+    # CALL sites' callees not compiled yet, by recorded address: the runtime recompiles when one lands (docs/50)
+    unresolved_callees: tuple[int, ...] = ()
+    # whether bodies with cold paths were admitted (docs/50): off after a deopt storm
+    cold_paths: bool = True
     # {CALL offset -> how many calls inside its inlined body (any depth) are inlined too} (docs/44)
     inline_nested: dict[int, int] | None = None
     # {CALL offset -> 'tuple' | 'dataclass'}: records constructed directly (docs/45)
     record_ctors: dict[int, str] | None = None
+    # {CALL offset -> 'isinstance' | 'len'}: calls to builtins specialized (docs/50)
+    builtin_calls: dict[int, str] | None = None
 
     # localsplus indices carried unboxed across a loop back-edge (observability)
     loop_carried: tuple[int, ...] = ()
@@ -170,6 +179,9 @@ def build_compiled(code: types.CodeType, cg: Codegen, *, kind: str) -> CompiledC
     if cg.record_ctors:
         metadata['record_ctors'] = dict(cg.record_ctors)  # {CALL offset -> kind}, observability
 
+    if cg.builtin_calls:
+        metadata['builtin_calls'] = dict(cg.builtin_calls)  # {CALL offset -> kind}, observability
+
     if cg.inline_nested:
         metadata['inline_nested'] = dict(cg.inline_nested)  # {CALL offset -> nested inlined calls}, observability
 
@@ -177,6 +189,10 @@ def build_compiled(code: types.CodeType, cg: Codegen, *, kind: str) -> CompiledC
         # an inline site's callee had not recorded feedback yet - the runtime re-arms tier-up once so the caller can
         # recompile (specializing the body, possibly unlocking loop carry) after the callee has run hot (docs/33).
         metadata['inline_pending'] = True
+    if cg.unresolved_callees:
+        metadata['unresolved_callees'] = cg.unresolved_callees
+    if kind == 'optimized':
+        metadata['cold_paths'] = cg.cold_paths  # (docs/50: off after a deopt storm)
 
     if cg.loop_carried:
         metadata['loop_carried'] = cg.loop_carried  # carried localsplus indices, for observability/tests
@@ -350,6 +366,8 @@ def _specialize_inline_plan(
         resolve_code: ta.Callable[[int], types.CodeType | None] | None = None,
         depth: int = 1,
         budget: list[int] | None = None,
+        allow_cold: bool = True,
+        unresolved: list[int] | None = None,
 ) -> InlinePlan:
     # Annotate an inline plan with a specialization plan for the spliced body, derived from the CALLEE's own recorded
     # feedback (the callee, called from a hot loop, is itself hot - its baseline compile recorded type feedback keyed by
@@ -369,7 +387,7 @@ def _specialize_inline_plan(
 
     pending = any(
         (site := readout.get(instr.offset)) is not None and any(o.state == 'unobserved' for o in site.operands)
-        for instr in plan.callee.blocks[0].instrs
+        for instr in plan.hot_instrs()
         if instr.opinfo.name in ('BINARY_OP', 'COMPARE_OP', 'CALL')  # (a CALL: a nested inline still to plan)
     )
 
@@ -381,7 +399,7 @@ def _specialize_inline_plan(
     # deopt), which makes such a body pure.
     value_attrs = dict(plan.value_attrs or {})
     planned = set(plan.slot_attrs or {}) | set(value_attrs)
-    for instr in plan.callee.blocks[0].instrs:
+    for instr in plan.hot_instrs():
         if instr.opinfo.name != 'LOAD_ATTR' or (instr.oparg & 1) or instr.offset in planned:
             continue
         site = readout.get(instr.offset)
@@ -404,14 +422,18 @@ def _specialize_inline_plan(
     nested: dict[int, InlinePlan] = {}
     if depth < _MAX_INLINE_DEPTH and any(i.opinfo.name == 'CALL' for i in plan.callee.instrs):
         callees = _plan_call_callees(fb, resolve_code)
-        for instr in plan.callee.blocks[0].instrs:
-            if instr.opinfo.name != 'CALL' or (callee_code := callees.get(instr.offset)) is None:
+        if unresolved is not None:
+            # the body's own callees not compiled yet (docs/50): the caller recompiles when one of them lands too
+            unresolved += _unresolved_callees(fb, resolve_code)
+        for instr in plan.hot_instrs():
+            if instr.opinfo.name != 'CALL' or (rc := callees.get(instr.offset)) is None:
                 continue
-            sub = function_call_plan(instr, callee_code)
+            sub = function_call_plan(instr, rc.code, bound=rc.bound, allow_cold=allow_cold)
             if sub is None or len(sub.callee.instrs) > budget[0]:
                 continue
             budget[0] -= len(sub.callee.instrs)
-            nested[instr.offset] = _specialize_inline_plan(sub, callee_feedback, resolve_code, depth + 1, budget)
+            nested[instr.offset] = _specialize_inline_plan(
+                sub, callee_feedback, resolve_code, depth + 1, budget, allow_cold, unresolved)
 
     return dc.replace(
         plan,
@@ -704,6 +726,30 @@ def _plan_record_ctors(decoded: DecodedCode, fb: FeedbackBuffer) -> tuple[dict[i
     return out, keep
 
 
+def _plan_builtin_calls(decoded: DecodedCode, fb: FeedbackBuffer) -> tuple[dict[int, BuiltinCall], list[object]]:
+    # CALL sites whose recorded callee was always one known builtin, called with its arity (docs/50): CPython's
+    # CALL_ISINSTANCE and CALL_LEN
+    readout = fb.readout()
+    out: dict[int, BuiltinCall] = {}
+    keep: list[object] = []
+    for instr in decoded.instrs:
+        if instr.opinfo.name != 'CALL':
+            continue
+        site = readout.get(instr.offset)
+        if site is None or site.op not in CALLEE_OPS or not site.operands:
+            continue
+        fn = site.operands[0].builtin
+        if fn is builtins.isinstance and instr.oparg == 2:
+            kind = 'isinstance'
+        elif fn is builtins.len and instr.oparg == 1:
+            kind = 'len'
+        else:
+            continue
+        out[instr.offset] = BuiltinCall(kind, id(fn))
+        keep.append(fn)
+    return out, keep
+
+
 def _plan_module_attrs(decoded: DecodedCode, fb: FeedbackBuffer) -> list[int]:
     # LOAD_ATTR sites (either form) whose recorded receiver stayed exactly the module type (docs/45): each reads the
     # module's dict through a self-filling cell, as LOAD_GLOBAL reads globals - CPython's LOAD_ATTR_MODULE
@@ -744,16 +790,32 @@ def _plan_store_cache(
     return cache, keepalive
 
 
+def _unresolved_callees(
+        fb: FeedbackBuffer,
+        resolve_code: ta.Callable[[int], types.CodeType | None] | None,
+) -> tuple[int, ...]:
+    # the recorded addresses of CALL sites whose feedback settled on one callee that is neither a compiled code, a
+    # live class nor a known builtin: a function not compiled yet (or, rarely, a callee since freed). The runtime
+    # recompiles this code when a code object at such an address compiles (docs/50); it never dereferences them.
+    return tuple(sorted({
+        o.addr
+        for site in fb.readout(resolve_code=resolve_code).values()
+        if site.op in CALLEE_OPS and site.is_monomorphic
+        for o in site.operands
+        if o.code is None and o.type is None and o.builtin is None and o.addr
+    }))
+
+
 def _plan_call_callees(
         fb: FeedbackBuffer,
         resolve_code: ta.Callable[[int], types.CodeType | None] | None,
-) -> dict[int, types.CodeType]:
-    # {CALL offset -> the callee's code} where the CALL-site feedback stayed one code object that the runtime can vouch
-    # is alive (docs/43)
+) -> dict[int, ResolvedCallee]:
+    # {CALL offset -> the callee's code, and whether it was called as a bound method} where the CALL-site feedback
+    # stayed one code object that the runtime can vouch is alive (docs/43, 50)
     if resolve_code is None:
         return {}
     return {
-        off: site.operands[0].code
+        off: ResolvedCallee(site.operands[0].code, site.operands[0].bound)
         for off, site in fb.readout(resolve_code=resolve_code).items()
         if site.op in CALLEE_OPS and site.operands and site.operands[0].code is not None
     }
@@ -808,6 +870,7 @@ def codegen(
         resolve_code: ta.Callable[[int], types.CodeType | None] | None = None,
         deopt_at: frozenset[int] | None = None,
         inline_refcounts: bool | None = None,
+        allow_cold: bool = True,
 ) -> Codegen:
     tgt = target if target is not None else get_native_target()
     comments = comments_enabled()  # (diagnostics only: annotations, never different code - docs/47)
@@ -838,6 +901,8 @@ def codegen(
     global_cells: GlobalCacheCells | None = None
     inline_pending = False
     record_ctors: dict[int, RecordCtor] = {}
+    builtin_calls: dict[int, BuiltinCall] = {}
+    unresolved_callees: tuple[int, ...] = ()
 
     if specialize is not None:
         spec, const_rhs = _plan_specialization(decoded, specialize)
@@ -852,18 +917,29 @@ def codegen(
         type_of_addr = {id(t): t for t in keepalive if isinstance(t, type)}
 
         call_callees = _plan_call_callees(specialize, resolve_code)
+        # A CALL site settled on one callee the runtime cannot vouch for yet - not compiled, so unresolvable - is the
+        # could-improve-later situation (docs/50): with tier-ups served first, a caller's optimizing compile usually
+        # comes before its callees' first ones. The runtime recompiles this code when such a callee compiles.
+        unresolved_callees = _unresolved_callees(specialize, resolve_code)
+        deep_unresolved: list[int] = []  # (the inlined bodies' own, gathered while they are specialized below)
+        inline_pending = bool(unresolved_callees)
         inline_plans, inline_keep = analyze_inline(
             decoded, method_cache, func_of_addr, type_of_addr, call_callees=call_callees,
-            poly_method_cache=poly_method_cache)
+            poly_method_cache=poly_method_cache, allow_cold=allow_cold,
+        )
         keepalive = (keepalive or []) + inline_keep
 
         # specialize each spliced body from its callee's own recorded feedback (callee offset space), when available;
         # then stamp each plan's purity (no ordinary Python on the hit path - the carry-over-call condition, docs/33).
         if inline_plans and callee_feedback is not None:
             inline_plans = {
-                off: _specialize_inline_plan(p, callee_feedback, resolve_code) if p.alt is None else dc.replace(
-                    _specialize_inline_plan(p, callee_feedback, resolve_code),
-                    alt=_specialize_inline_plan(p.alt, callee_feedback, resolve_code),
+                off: _specialize_inline_plan(
+                    p, callee_feedback, resolve_code, allow_cold=allow_cold, unresolved=deep_unresolved)
+                if p.alt is None else dc.replace(
+                    _specialize_inline_plan(
+                        p, callee_feedback, resolve_code, allow_cold=allow_cold, unresolved=deep_unresolved),
+                    alt=_specialize_inline_plan(
+                        p.alt, callee_feedback, resolve_code, allow_cold=allow_cold, unresolved=deep_unresolved),
                 )
                 for off, p in inline_plans.items()
             }
@@ -875,8 +951,11 @@ def codegen(
             # is observable: a generic getattr (a property), a generic operator (a dunder) could run user code, and the
             # re-run would run it again. A body that is impure only because its callee has not recorded feedback yet
             # still asks for the re-tier (`pending`), after which it may specialize into a pure one.
-            inline_pending = any(p.pending for p in inline_plans.values())
+            inline_pending = inline_pending or any(p.pending for p in inline_plans.values())
             inline_plans = {off: p for off, p in inline_plans.items() if p.pure}
+            if deep_unresolved:
+                unresolved_callees = tuple(sorted(set(unresolved_callees) | set(deep_unresolved)))
+                inline_pending = True
             # nested callees' code objects are baked too (their names, the guard's code identity)
             keepalive += [sub.callee_code for p in inline_plans.values() for sub in p.tree()]
 
@@ -888,6 +967,9 @@ def codegen(
         # each CALL that constructed one NamedTuple class: built directly (docs/45), its namespace checked by a cell
         record_ctors, ctor_keep = _plan_record_ctors(decoded, specialize)
         keepalive = (keepalive or []) + ctor_keep
+        # each CALL of a known builtin: isinstance and len as CPython specializes them (docs/50)
+        builtin_calls, builtin_keep = _plan_builtin_calls(decoded, specialize)
+        keepalive += builtin_keep
         global_keys += [record_ctor_key(off) for off, c in record_ctors.items() if c.kind == 'tuple']
         global_keys += [
             inline_global_key(sub, i)
@@ -948,6 +1030,7 @@ def codegen(
         consts=code.co_consts,
         global_cells=global_cells,
         record_ctors=record_ctors,
+        builtin_calls=builtin_calls,
         store_cache=store_cache,
         poly_method_cache=poly_method_cache,
         direct_calls=specialize is not None,
@@ -988,6 +1071,8 @@ def codegen(
             } or None if inline_plans else None
         ),
         inline_pending=inline_pending,
+        unresolved_callees=unresolved_callees,
+        cold_paths=allow_cold,
         inline_nested=(  # noqa
             {
                 off: sum(1 for _ in p.tree()) - 1 - (p.alt is not None)
@@ -996,6 +1081,7 @@ def codegen(
             } or None if inline_plans else None
         ),
         record_ctors={off: c.kind for off, c in record_ctors.items()} or None,
+        builtin_calls={off: bc.kind for off, bc in builtin_calls.items()} or None,
         loop_carried=tuple(sorted(loop_carry.carried)) if loop_carry is not None else (),
         float_locals=tuple(sorted(float_locals.locals)) if float_locals is not None else (),
         attr_cache=attr_cache or None,

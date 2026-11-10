@@ -38,6 +38,7 @@ typedef struct {
     uint64_t deopts;           // native runs that handed their frame to the interpreter (observability; relaxed)
     uint64_t generation;       // the install session this state belongs to; a stale generation is reset on next access
     uint64_t tier_up_at;       // if nonzero, re-queue for a specialized recompile once native_calls reaches this
+    int tier_up_queued;        // a tier-up request waits in the queue: another made meanwhile is served by it (docs/50)
     int run_under_monitoring;  // run the native code even while monitoring is active (@compile_under_instrumentation)
     PyObject *retired_code_mem; // the pre-tier-up CodeMemory, retained (not freed) so a concurrent call can't run freed code
     PyObject *retired_metadata; // the pre-tier-up metadata, retained so the retired code's baked feedback buffer stays live
@@ -57,6 +58,7 @@ typedef struct PaalRtState {
 
     PaalCodeQueue compile_queue;  // first compiles, in the order the functions crossed the threshold
     PaalCodeQueue tier_up_queue;  // functions already at baseline that ran hot: served first (docs/49)
+    int tier_up_streak;           // tier-ups taken in a row while first compiles waited: bounded (docs/50)
 
     uint64_t threshold;
 
@@ -70,6 +72,10 @@ typedef struct PaalRtState {
     PaalRtState *next_active;
 } PaalRtState;
 
+
+// LOAD_ATTR sites taking the generic path, counted per (code, byte offset) while diagnostics ask for it (docs/50)
+extern int paal_rt_diag_attr_misses;
+void paal_rt_count_attr_miss(PyCodeObject *code, Py_ssize_t offset);
 
 PaalRtState *
 paal_rt_get_state(PyObject *module);

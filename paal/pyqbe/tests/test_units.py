@@ -222,3 +222,20 @@ def test_ops_table_matches_c():
     assert ops.optab[O.cnew].cmpeqwl and ops.optab[O.cnew].eqval == 0
     assert ops.optab[O.storeb].pinned
     assert ops.optab[O.copy].argcls[0] == (KW, KL, KS, KD)
+
+
+def test_a_wide_constant_is_not_folded_into_an_address():
+    # docs/50: `loadl (add %p, BIG)` with BIG outside a 32-bit displacement must add in a register, not emit BIG(%p)
+    from ...mir.backend import qbe_to_asm
+
+    il = (
+        'export function l $f(l %p) {\n'
+        '@start\n'
+        '\t%a =l add %p, 139639960681568\n'
+        '\t%v =l loadl %a\n'
+        '\tret %v\n'
+        '}\n'
+    )
+    asm = qbe_to_asm(il, 'amd64')
+    assert '139639960681568(%' not in asm and '0x7f0' not in asm, asm
+    assert '139639960681568' in asm  # loaded into a register

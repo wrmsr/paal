@@ -9,7 +9,14 @@ normal call). Fail-closed: anything not positively recognized yields no plan (th
 The callee must be side-effect-free until any possible deopt, because the inlined body is *speculative*: on any guard
 miss or error it throws away the partial work and re-runs the whole call in the interpreter (deopt-to-ceval at the CALL
 offset). Re-running is only sound if nothing observable happened yet - so the body is limited to reads (LOAD_*, an
-attribute LOAD_ATTR) and pure arithmetic, ending in RETURN_VALUE. No stores, subscripts, calls, or control flow.
+attribute LOAD_ATTR) and pure arithmetic, ending in RETURN_VALUE. No stores, subscripts, calls, or loops.
+
+A body may branch (docs/50): its blocks are *hot* - every op admitted, ending in a return or a forward branch - or
+*cold*, an exception path (a block ending in a raise). A cold block lowers to the inline deopt at its entry, so nothing
+of it runs speculatively: the interpreter re-runs the call and raises as the body would. Any other block refuses the
+body, as before. `check.not_none(x)` - test
+`x is None`, raise or return - is the shape; its callable is a bound method, admitted too (the body's `self` bound
+to the method's).
 """
 import dataclasses as dc
 import types
@@ -44,7 +51,15 @@ _INLINE_OPS: frozenset[str] = frozenset({
     'LOAD_FAST_BORROW',
     'LOAD_FAST_LOAD_FAST',
     'LOAD_FAST_BORROW_LOAD_FAST_BORROW',
-    'LOAD_SMALL_INT',  # oparg is the value; LOAD_CONST is excluded (it would read the *caller's* co_consts, not ours)
+    'LOAD_SMALL_INT',  # oparg is the value
+    'LOAD_CONST',      # the CALLEE's co_consts, baked (the lowering swaps them in for the body)
+    'IS_OP',
+    'NOT_TAKEN',
+    'JUMP_FORWARD',
+    'POP_JUMP_IF_FALSE',
+    'POP_JUMP_IF_TRUE',
+    'POP_JUMP_IF_NONE',
+    'POP_JUMP_IF_NOT_NONE',
     'LOAD_ATTR',
     'LOAD_GLOBAL',
     'CALL',
@@ -123,15 +138,34 @@ class InlinePlan:
     # make a real call, whose effects the deopt's re-run would repeat.
     nested: dict[int, InlinePlan] | None = None
 
+    # the body's cold blocks (docs/50): each lowers to the inline deopt at its entry
+    cold: frozenset[str] = frozenset()
+
+    # a function-call plan whose callable is a bound method of the planned function (docs/50): guarded as such, the
+    # body's first local bound to the method's __self__, the CALL's arguments after it
+    bound: bool = False
+
+    # how many trailing positional parameters the call leaves to the function's defaults (docs/50): the guard checks
+    # the function's __defaults__ has that many, and the body's last locals are bound from it - CPython's
+    # CALL_PY_WITH_DEFAULTS
+    defaults_needed: int = 0
+
     @property
     def is_function_call(self) -> bool:
         return self.code_addr != 0
+
+    def hot_instrs(self) -> ta.Iterator[DecodedInstr]:
+        """The instructions that are spliced: every hot block's, in order."""
+
+        for b in self.callee.blocks:
+            if b.label not in self.cold:
+                yield from b.instrs
 
     @property
     def reads_globals(self) -> bool:
         # the body's own LOAD_GLOBALs are cached against the running frame's globals: its guard then checks that the
         # callee's globals and builtins are the frame's (docs/44)
-        return any(i.opinfo.name == 'LOAD_GLOBAL' for i in self.callee.blocks[0].instrs)
+        return any(i.opinfo.name == 'LOAD_GLOBAL' for i in self.hot_instrs())
 
     def tree(self) -> ta.Iterator[InlinePlan]:
         """This plan, its second arm's and every nested plan, depth first."""
@@ -150,14 +184,23 @@ class InlinePlan:
 _PURE_OPS: frozenset[str] = frozenset({
     'LOAD_FAST', 'LOAD_FAST_BORROW',
     'LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW',
-    'LOAD_SMALL_INT',
+    'LOAD_SMALL_INT', 'LOAD_CONST',
     'COPY', 'SWAP', 'POP_TOP',
+    'IS_OP', 'NOT_TAKEN', 'JUMP_FORWARD',
+    'POP_JUMP_IF_FALSE', 'POP_JUMP_IF_TRUE', 'POP_JUMP_IF_NONE', 'POP_JUMP_IF_NOT_NONE',
     'RETURN_VALUE',
 })
 
 
+class ResolvedCallee(ta.NamedTuple):
+    """A CALL site's recorded callee: a function's code, called plainly or as a bound method (docs/50)."""
+
+    code: types.CodeType
+    bound: bool
+
+
 def plan_is_pure(plan: InlinePlan) -> bool:
-    for instr in plan.callee.blocks[0].instrs:
+    for instr in plan.hot_instrs():
         name = instr.opinfo.name
         if name == 'LOAD_ATTR':
             # a slot or inline-value read runs no Python on its hit path (a miss is an inline deopt)
@@ -179,9 +222,15 @@ def plan_is_pure(plan: InlinePlan) -> bool:
     return True
 
 
-def _inlinable_callee(code: types.CodeType) -> DecodedCode | None:
-    # A single-block, side-effect-free, read-only-arg, no-cell/free leaf ending in RETURN_VALUE. Returns its decoded
-    # form, or None (refuse). Decoding may itself refuse (an unsupported op) -> None.
+def _inlinable_callee(code: types.CodeType, *, allow_cold: bool = True) -> tuple[DecodedCode, frozenset[str]] | None:
+    # A side-effect-free, read-only-arg, no-cell/free leaf: its decoded form and its cold block labels (docs/50), or
+    # None (refuse). Hot blocks admit only _INLINE_OPS and end in RETURN_VALUE or a forward branch - no loops, so the
+    # spliced code is a DAG of the blocks; the entry is hot and some hot block returns. A cold block is any other:
+    # the bet is that it is an error path - `check.not_none`'s is a call to a raising helper that falls through, so
+    # the shape cannot be told from a raise statically. A wrong bet is a deopt on every call, which the runtime
+    # notices (a deopt storm) and recompiles the caller with `allow_cold` off: no cold blocks, the body refused.
+    # Decoding may itself refuse (an unsupported op) -> None; so does any exception handler (an edge we would not
+    # splice).
     if code.co_flags & _CO_BAD_FLAGS or code.co_kwonlyargcount:
         return None
     if code.co_cellvars or code.co_freevars:
@@ -192,25 +241,48 @@ def _inlinable_callee(code: types.CodeType) -> DecodedCode | None:
         decoded = decode(code, refuse_instrumented=False)
     except UnsupportedError:
         return None
-    if len(decoded.blocks) != 1:
+    if any(instr.handler is not None for instr in decoded.instrs):
         return None
-    block = decoded.blocks[0]
-    if block.instrs[-1].opinfo.name != 'RETURN_VALUE':
+    by_label = {b.label: b for b in decoded.blocks}
+
+    def hot(block) -> bool:  # noqa: ANN001
+        for instr in block.instrs:
+            if instr.opinfo.name not in _INLINE_OPS:
+                return False
+            if instr.opinfo.name == 'LOAD_ATTR' and (instr.oparg & 1):  # method form pushes a 2nd value - out of scope
+                return False
+        last = block.instrs[-1]
+        if last.opinfo.name == 'RETURN_VALUE':
+            return True
+        if last.opinfo.control not in ('branch', 'jump', 'next'):
+            return False
+        return all(s in by_label and by_label[s].offset > block.offset for s in block.successors)
+
+    cold = frozenset(b.label for b in decoded.blocks if not hot(b))
+    if decoded.entry_label in cold:
         return None
-    for instr in block.instrs:
-        if instr.opinfo.name not in _INLINE_OPS:
-            return None
-        if instr.opinfo.name == 'LOAD_ATTR' and (instr.oparg & 1):  # method form pushes a 2nd value - out of scope here
-            return None
-    return decoded
+    if cold and not allow_cold:
+        return None
+    if not any(b.label not in cold and b.instrs[-1].opinfo.name == 'RETURN_VALUE' for b in decoded.blocks):
+        return None
+    return decoded, cold
 
 
-def _self_attr_offsets(callee: DecodedCode) -> list[DecodedInstr]:
-    # The body's LOAD_ATTRs whose owner is provably LOAD_FAST 0's value (self): a stack simulation over the one block.
+def _self_attr_offsets(callee: DecodedCode, cold: frozenset[str]) -> list[DecodedInstr]:
+    # The body's LOAD_ATTRs whose owner is provably LOAD_FAST 0's value (self): a stack simulation over each hot block
+    # (what a block inherits on its operand stack is unknown: not self).
     out: list[DecodedInstr] = []
-    is_self: list[bool] = []  # parallel operand stack: is this entry LOAD_FAST 0's value?
+    for block in callee.blocks:
+        if block.label not in cold:
+            out += _self_attrs_in(block.instrs)
+    return out
 
-    for instr in callee.blocks[0].instrs:
+
+def _self_attrs_in(instrs: ta.Sequence[DecodedInstr]) -> list[DecodedInstr]:
+    out: list[DecodedInstr] = []
+    is_self: list[bool] = [False] * instrs[0].stack_depth  # parallel operand stack: is this entry LOAD_FAST 0's value?
+
+    for instr in instrs:
         name = instr.opinfo.name
 
         if name in ('LOAD_FAST', 'LOAD_FAST_BORROW'):
@@ -244,11 +316,12 @@ def _resolve_value_attrs(
         callee: DecodedCode,
         callee_code: types.CodeType,
         recv_type: type,
+        cold: frozenset[str],
 ) -> dict[int, AttrCacheEntry]:
     # {LOAD_ATTR offset -> (version, value offset, valid offset)} for each body attr read off self that an ordinary
     # class keeps in its instances' inline values (docs/39): _rt plans it exactly as for a caller's own attribute cache.
     out: dict[int, AttrCacheEntry] = {}
-    for instr in _self_attr_offsets(callee):
+    for instr in _self_attr_offsets(callee, cold):
         if instr.oparg & 1:
             continue
         name = callee_code.co_names[instr.oparg >> 1]
@@ -260,7 +333,12 @@ def _resolve_value_attrs(
     return out
 
 
-def _resolve_slot_attrs(callee: DecodedCode, callee_code: types.CodeType, recv_type: type) -> dict[int, int]:
+def _resolve_slot_attrs(
+        callee: DecodedCode,
+        callee_code: types.CodeType,
+        recv_type: type,
+        cold: frozenset[str],
+) -> dict[int, int]:
     # {LOAD_ATTR offset -> instance byte offset} for each body attr that is (a) read off the guarded receiver - a stack
     # simulation over the single block proves the owner is LOAD_FAST 0's value - and (b) a plain writable __slots__
     # member on recv_type's MRO, so the runtime read is one load at a baked offset (docs/33). Soundness: the inline hit
@@ -269,30 +347,8 @@ def _resolve_slot_attrs(callee: DecodedCode, callee_code: types.CodeType, recv_t
     # so the MRO resolution here matches every runtime getattr the baked offset replaces. Fail-closed: an unresolvable
     # attr (property, class attr, non-self owner, exotic member) is just not slotted.
     out: dict[int, int] = {}
-    is_self: list[bool] = []  # parallel operand stack: is this entry LOAD_FAST 0's value?
-
-    for instr in callee.blocks[0].instrs:
-        name = instr.opinfo.name
-
-        if name in ('LOAD_FAST', 'LOAD_FAST_BORROW'):
-            is_self.append(instr.oparg == 0)
-
-        elif name in ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW'):
-            is_self.append((instr.oparg >> 4) == 0)
-            is_self.append((instr.oparg & 0xF) == 0)
-
-        elif name == 'COPY':
-            is_self.append(is_self[-instr.oparg])
-
-        elif name == 'SWAP':
-            is_self[-1], is_self[-instr.oparg] = is_self[-instr.oparg], is_self[-1]
-
-        elif name == 'LOAD_ATTR':
-            owner_is_self = is_self.pop()
-            is_self.append(False)
-            if not owner_is_self:
-                continue
-
+    for instr in _self_attr_offsets(callee, cold):
+        if True:  # (each a LOAD_ATTR whose owner is self)
             member = None
             for klass in recv_type.__mro__:
                 if (attr_name := callee_code.co_names[instr.oparg >> 1]) in klass.__dict__:
@@ -307,11 +363,6 @@ def _resolve_slot_attrs(callee: DecodedCode, callee_code: types.CodeType, recv_t
             except (TypeError, ValueError):  # an exotic member (readonly, non-object) - keep the getattr shim
                 continue
 
-        else:  # everything else in _INLINE_OPS produces non-self values; walk its stack effect generically
-            oi = instr.opinfo
-            del is_self[len(is_self) - oi.pops(instr.oparg):]
-            is_self.extend([False] * oi.pushes(instr.oparg))
-
     return out
 
 
@@ -320,8 +371,9 @@ def analyze_inline(
         method_cache: dict[int, MethodCacheEntry] | None,
         func_of_addr: dict[int, types.CodeType],
         type_of_addr: dict[int, type] | None = None,
-        call_callees: dict[int, types.CodeType] | None = None,
+        call_callees: dict[int, ResolvedCallee] | None = None,
         poly_method_cache: dict[int, tuple[MethodCacheEntry, ...]] | None = None,
+        allow_cold: bool = True,
 ) -> tuple[dict[int, InlinePlan], list[object]]:
     """
     {CALL offset -> InlinePlan} for each method-cache'd LOAD_ATTR feeding an inlinable CALL, each CALL whose recorded
@@ -333,7 +385,7 @@ def analyze_inline(
     plans: dict[int, InlinePlan] = {}
     keepalive: list[object] = []
 
-    _plan_function_calls(decoded, call_callees or {}, plans, keepalive)
+    _plan_function_calls(decoded, call_callees or {}, plans, keepalive, allow_cold=allow_cold)
 
     for block in decoded.blocks:
         instrs = block.instrs
@@ -353,7 +405,7 @@ def analyze_inline(
             if call is None:
                 continue  # the cache only helps an inline when the method load feeds a CALL in the same block
 
-            built = [_method_plan(call, e, func_of_addr, type_of_addr) for e in entries]
+            built = [_method_plan(call, e, func_of_addr, type_of_addr, allow_cold=allow_cold) for e in entries]
             if built[0] is None:
                 continue
             plan = built[0]
@@ -370,6 +422,8 @@ def _method_plan(
         entry: MethodCacheEntry,
         func_of_addr: dict[int, types.CodeType],
         type_of_addr: dict[int, type] | None,
+        *,
+        allow_cold: bool = True,
 ) -> InlinePlan | None:
     # The inline plan for one method-cache entry's function at its CALL, or None when it is not inlinable.
     type_addr, func_addr = entry.type_addr, entry.func_addr
@@ -382,19 +436,20 @@ def _method_plan(
     if callee_code.co_argcount != 1 + call.oparg:
         return None
 
-    callee = _inlinable_callee(callee_code)
-    if callee is None:
+    inlinable = _inlinable_callee(callee_code, allow_cold=allow_cold)
+    if inlinable is None:
         return None
+    callee, cold = inlinable
 
     n_in = 2 + call.oparg  # callable, self_or_null, args
 
     # the callee's attribute names, baked from ITS co_names (the running frame's co_names is the caller's).
-    name_addrs = _name_addrs(callee, callee_code)
+    name_addrs = _name_addrs(callee, callee_code, cold)
 
     recv_type = (type_of_addr or {}).get(type_addr)
 
-    slot_attrs = _resolve_slot_attrs(callee, callee_code, recv_type) if recv_type is not None else {}
-    value_attrs = _resolve_value_attrs(callee, callee_code, recv_type) if recv_type is not None else {}
+    slot_attrs = _resolve_slot_attrs(callee, callee_code, recv_type, cold) if recv_type is not None else {}
+    value_attrs = _resolve_value_attrs(callee, callee_code, recv_type, cold) if recv_type is not None else {}
 
     return InlinePlan(
         func_addr=func_addr,
@@ -408,6 +463,7 @@ def _method_plan(
         name_addrs=name_addrs,
         slot_attrs=slot_attrs or None,
         value_attrs=value_attrs or None,
+        cold=cold,
     )
 
 
@@ -424,26 +480,37 @@ def _consuming_call(instrs: ta.Sequence[DecodedInstr], k: int) -> DecodedInstr |
     return None
 
 
-def _name_addrs(callee: DecodedCode, callee_code: types.CodeType) -> dict[int, int]:
+def _name_addrs(callee: DecodedCode, callee_code: types.CodeType, cold: frozenset[str]) -> dict[int, int]:
     # {body LOAD_ATTR / LOAD_GLOBAL offset -> its name's address}, from the CALLEE's co_names
     return {
         ci.offset: id(callee_code.co_names[ci.oparg >> 1])
-        for ci in callee.blocks[0].instrs
+        for b in callee.blocks
+        if b.label not in cold
+        for ci in b.instrs
         if ci.opinfo.name in ('LOAD_ATTR', 'LOAD_GLOBAL')
     }
 
 
-def function_call_plan(instr: DecodedInstr, callee_code: types.CodeType) -> InlinePlan | None:
+def function_call_plan(
+        instr: DecodedInstr,
+        callee_code: types.CodeType,
+        *,
+        bound: bool = False,
+        allow_cold: bool = True,
+) -> InlinePlan | None:
     """
     The plan for inlining plain function `callee_code` at CALL `instr` (docs/43), or None: called with exactly its
-    positional parameters and no receiver. Its attribute reads are planned later, from the callee's own feedback.
+    positional parameters and no receiver - or, `bound`, as a bound method of it with exactly the rest (docs/50). Its
+    attribute reads are planned later, from the callee's own feedback.
     """
 
-    if callee_code.co_argcount != instr.oparg:
+    passed = instr.oparg + (1 if bound else 0)
+    if not passed <= callee_code.co_argcount:
         return None
-    callee = _inlinable_callee(callee_code)
-    if callee is None:
+    inlinable = _inlinable_callee(callee_code, allow_cold=allow_cold)
+    if inlinable is None:
         return None
+    callee, cold = inlinable
     n_in = 2 + instr.oparg
     return InlinePlan(
         func_addr=0,
@@ -454,25 +521,30 @@ def function_call_plan(instr: DecodedInstr, callee_code: types.CodeType) -> Inli
         argcount=callee_code.co_argcount,
         callee_nlocalsplus=callee_code.co_nlocals,
         callee_framesize=callee_code.co_nlocals + callee_code.co_stacksize,
-        name_addrs=_name_addrs(callee, callee_code),
+        name_addrs=_name_addrs(callee, callee_code, cold),
         code_addr=id(callee_code),
+        cold=cold,
+        bound=bound,
+        defaults_needed=callee_code.co_argcount - passed,
     )
 
 
 def _plan_function_calls(
         decoded: DecodedCode,
-        call_callees: dict[int, types.CodeType],
+        call_callees: dict[int, ResolvedCallee],
         plans: dict[int, InlinePlan],
         keepalive: list[object],
+        *,
+        allow_cold: bool,
 ) -> None:
     # Function-call plans (docs/43): a CALL whose callee stayed one code object, called with exactly its positional
-    # parameters and no receiver.
+    # parameters and no receiver - or as a bound method of it (docs/50).
     for instr in decoded.instrs:
-        if instr.opinfo.name != 'CALL' or (callee_code := call_callees.get(instr.offset)) is None:
+        if instr.opinfo.name != 'CALL' or (rc := call_callees.get(instr.offset)) is None:
             continue
-        if (plan := function_call_plan(instr, callee_code)) is not None:
+        if (plan := function_call_plan(instr, rc.code, bound=rc.bound, allow_cold=allow_cold)) is not None:
             plans[instr.offset] = plan
-            keepalive.append(callee_code)
+            keepalive.append(rc.code)
 
 
 def inline_global_key(plan: InlinePlan, instr: DecodedInstr) -> tuple[int, int]:

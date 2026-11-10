@@ -22,6 +22,7 @@ from .. import get_code_state
 from .. import get_compiled_metadata
 from .. import install
 from .. import shutdown
+from ..runtime import _RUNTIME
 from ..testing import native_backend
 from ..testing import wait_jit_idle
 from .bench_game import GAME_WORKLOADS
@@ -462,6 +463,14 @@ def _bench_jit(
             _time_call(fn, a, rounds=1, calls=1)
             _settle(fn, a)
             wait_jit_idle()
+            # ... and until a whole settle pass compiles nothing: `work` being optimized no longer means its callees
+            # are - their tier-ups need their own native calls after their (now later) first compiles (docs/50)
+            for _ in range(20):
+                before = _RUNTIME.compiles
+                _settle(fn, a)
+                wait_jit_idle()
+                if _RUNTIME.compiles == before:
+                    break
             out[name] = _time_call(fn, a)
             if name in _EXPECTED and (got := fn(a)) != _EXPECTED[name]:
                 raise AssertionError(f'{name}: the JIT gave {got!r}, the interpreter {_EXPECTED[name]!r}')

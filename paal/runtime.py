@@ -28,6 +28,15 @@ _TIER_UP_THRESHOLD_NO_FEEDBACK = 64
 # exactly one extra recompile.
 _RETIER_THRESHOLD = 64
 
+# ... and how many times an optimized compile may re-tier that way (docs/50): each time its plans were still held back
+# - a callee without recorded feedback yet - it re-arms, up to this many. A callee not compiled at all is waited for by
+# address instead (unresolved_callees), so this covers only the window between a callee's compile and its feedback.
+_MAX_RETIERS = 3
+
+# A deopt storm (docs/50): this many deopts of one optimized compile (the extension counts them and asks for a
+# recompile every 64) drops the speculation that can cause one - bodies with cold paths - from that code, once.
+_DEOPT_STORM = 64
+
 
 ##
 
@@ -144,6 +153,14 @@ class JitRuntime:
 
         # True while the JIT thread is compiling a request (observability: idle = queue empty and not busy)
         self._busy = False
+        self._compiles = 0  # every compile attempted, for observing that a workload has settled (bench)
+        # {a callee's code address -> the optimized codes whose plans waited on it} (docs/50): when a code at that
+        # address compiles, each is queued for an optimizing recompile. Weak: a waiting code may die first.
+        self._waiting: dict[int, list[weakref.ref]] = {}
+
+    @property
+    def compiles(self) -> int:
+        return self._compiles
 
     def is_idle(self) -> bool:
         """No compile in progress and none queued - nothing is compiling concurrently with the caller."""
@@ -162,6 +179,7 @@ class JitRuntime:
                     continue
 
                 self._busy = True
+                self._compiles += 1
                 try:
                     self._compile_one(code)
                 except Exception:  # noqa: BLE001
@@ -187,8 +205,17 @@ class JitRuntime:
         if prev_feedback is not None:
             # tier up to the optimizing tier; _lookup_feedback lets it specialize inlined callee bodies from the
             # callees' own recorded feedback.
+            prev_md = self._compiled_metadata.get(code) or {}
+            deopts_now = _rt.get_code_state(code)['deopts']
+            storm = (
+                prev_md.get('kind') == 'optimized' and
+                deopts_now - prev_md.get('deopts_at_compile', 0) >= _DEOPT_STORM)
+            allow_cold = prev_md.get('cold_paths', True) and not storm
+            if storm and prev_md.get('storms', 0):
+                return  # one recompile per storm-prone code: a second storm is from something a recompile cannot fix
             compiled = self._opto.compile(
-                code, feedback=prev_feedback, callee_feedback=self._lookup_feedback, resolve_code=self._resolve_code)
+                code, feedback=prev_feedback, callee_feedback=self._lookup_feedback, resolve_code=self._resolve_code,
+                allow_cold=allow_cold)
 
             if isinstance(compiled, CompileFailure):
                 # keep the working baseline code - a tier-up failure is not fatal - but keep the diagnostic retrievable
@@ -197,14 +224,24 @@ class JitRuntime:
                     self._failures[code] = compiled
                 return
             with self._lock:
-                prev_kind = (self._compiled_metadata.get(code) or {}).get('kind')
+                prev = self._compiled_metadata.get(code) or {}
+                prev_kind = prev.get('kind')
+                retiers = prev.get('retiers', 0) + (1 if prev_kind == 'optimized' else 0)
+                ta.cast(dict, compiled.metadata)['retiers'] = retiers  # (build_compiled's dict)
+                ta.cast(dict, compiled.metadata)['deopts_at_compile'] = deopts_now
+                ta.cast(dict, compiled.metadata)['storms'] = prev.get('storms', 0) + (1 if storm else 0)
                 self._compiled_metadata[code] = compiled.metadata
 
-            # Bounded re-tier (docs/33): a FIRST opto compile (replacing the baseline) whose inline callee had not
-            # recorded feedback yet re-arms once with a longer fuse, so the caller recompiles after the callee has
-            # run hot. A re-tier compile (prev_kind already 'optimized') never re-arms - at most two opto compiles.
-            retier = _RETIER_THRESHOLD if (compiled.metadata.get('inline_pending') and prev_kind == 'baseline') else 0
+            # Bounded re-tier (docs/33, 50): an opto compile whose plans were held back re-arms with a longer fuse, up
+            # to _MAX_RETIERS times, so the caller recompiles after its callees have run hot; a callee not compiled
+            # yet re-queues it when that callee compiles (below).
+            retier = _RETIER_THRESHOLD if (
+                compiled.metadata.get('inline_pending') and retiers < _MAX_RETIERS) else 0
             _rt.attach_code(code, compiled.mem, 0, compiled.metadata, retier, _runs_under_monitoring(code))
+            with self._lock:
+                for addr in compiled.metadata.get('unresolved_callees', ()):
+                    self._waiting.setdefault(addr, []).append(weakref.ref(code))
+            self._wake_waiters(code)
             return
 
         compiled = self._compiler.compile(code)
@@ -225,6 +262,18 @@ class JitRuntime:
         if self._specialize and fb is not None:
             tier_up = _TIER_UP_THRESHOLD if fb.sites else _TIER_UP_THRESHOLD_NO_FEEDBACK
         _rt.attach_code(code, compiled.mem, 0, compiled.metadata, tier_up, _runs_under_monitoring(code))
+        self._wake_waiters(code)
+
+    def _wake_waiters(self, code: types.CodeType) -> None:
+        # a code compiled: the optimized codes whose plans waited on a callee at its address recompile (docs/50) - as
+        # tier-ups, ahead of first compiles; a waiter since died is skipped. (An address reused by another code wakes
+        # them for nothing: one recompile, which finds no plan and waits again on whatever it does see.)
+        with self._lock:
+            waiters = self._waiting.pop(id(code), [])
+        for ref in waiters:
+            waiter = ref()
+            if waiter is not None and waiter is not code:
+                _rt.request_tier_up(waiter)
 
     def _resolve_code(self, addr: int) -> types.CodeType | None:
         # a CALL site's recorded callee (docs/43): only a code object this runtime compiled - and so holds weakly and

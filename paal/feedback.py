@@ -25,8 +25,9 @@ looks the address up among the live types (every live type is reachable through 
 since-freed type reads back as ``None`` - and so does an address reused by an object that is not a type.
 
 CALL sites (docs/43) record the callee's *code object* the same way - the callable's ``__code__`` when it is a plain
-function, else POLYMORPHIC. Those addresses are resolved only against code objects the caller can vouch are alive (the
-runtime's compiled codes); anything else reads back as ``None``.
+function, the class when it is one, the callable itself when it is a builtin function (docs/50), else POLYMORPHIC.
+Those addresses are resolved only against objects the reader can vouch are alive: code objects the runtime compiled,
+live types, and the handful of builtins it knows (``isinstance``, ``len``, ...); anything else reads back as ``None``.
 """
 import builtins
 import ctypes
@@ -73,6 +74,9 @@ class TypeFeedback:
     type: builtins.type | None = None  # the observed type when monomorphic and still resolvable
     type2: builtins.type | None = None  # the second type when bimorphic (a bimorphic site's `type` is the first)
     code: types.CodeType | None = None  # a CALL site's: the callee's code, when monomorphic and resolvable
+    builtin: ta.Any = None              # a CALL site's: one of KNOWN_BUILTINS, when that was the callable
+    bound: bool = False                 # a CALL site's: the callable was a bound method of a function running `code`
+    addr: int = 0                       # a CALL site's: the recorded address when it resolved to nothing (docs/50)
 
     @property
     def is_monomorphic(self) -> bool:
@@ -186,18 +190,46 @@ def _read_bimorphic(first: int, second: int, live: ta.Mapping[int, type]) -> Typ
     return TypeFeedback('bimorphic', live.get(first), type2=live.get(second))
 
 
+# A CALL site's word for a bound method (docs/50): its function's code address with this bit set (code objects are
+# 16-byte aligned). The plan then guards the method's __func__ and binds its __self__ as the body's first local.
+BOUND_METHOD_BIT = 2
+
+# A CALL site's word for a builtin function (docs/50): the callable's address with this bit set. The reader resolves
+# it against KNOWN_BUILTINS or settles for "a builtin, not one we plan" - never a function awaiting its compile.
+BUILTIN_BIT = 4
+
+# The builtin functions a CALL site's feedback resolves (docs/50): a recorded callable address is compared with these
+# objects' - never dereferenced. Each lives as long as the builtins module, so its address is never reused.
+KNOWN_BUILTINS: ta.Mapping[int, ta.Any] = {
+    id(builtins.isinstance): builtins.isinstance,
+    id(builtins.len): builtins.len,
+}
+
+
 def _read_callee(
         word: int,
         resolve_code: ta.Callable[[int], types.CodeType | None] | None,
         live: ta.Mapping[int, type],
 ) -> TypeFeedback:
-    # a function's code, or - a class called (docs/45) - the class itself, when either is still alive
+    # a function's code, or - a class called (docs/45) - the class itself, or a known builtin (docs/50), when still
+    # alive
     if word == 0:
         return TypeFeedback('unobserved')
     if word == POLYMORPHIC:
         return TypeFeedback('polymorphic')
+    if word & BOUND_METHOD_BIT:
+        addr = word & ~BOUND_METHOD_BIT
+        code = resolve_code(addr) if resolve_code is not None else None
+        return TypeFeedback('monomorphic', None, code=code, bound=True) if code is not None else (
+            TypeFeedback('monomorphic', None, addr=addr))
+    if word & BUILTIN_BIT:
+        fn = KNOWN_BUILTINS.get(word & ~BUILTIN_BIT)
+        return TypeFeedback('monomorphic', None, builtin=fn)  # (builtin None: one the planner has nothing for)
     code = resolve_code(word) if resolve_code is not None else None
-    return TypeFeedback('monomorphic', None if code is not None else live.get(word), code=code)
+    if code is not None:
+        return TypeFeedback('monomorphic', None, code=code)
+    tp = live.get(word)
+    return TypeFeedback('monomorphic', tp, addr=0 if tp is not None else word)
 
 
 def _live_types() -> dict[int, type]:

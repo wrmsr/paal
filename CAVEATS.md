@@ -37,6 +37,11 @@ each entry gets added when a case is met, without waiting for a full audit.
 - **Sampling profilers.** A profiler sampling from a signal handler at a back-edge sees real locals (docs/45). One
   that reads frames asynchronously, such as py-spy reading process memory, can see a carried local's stale slot, or no
   value at all for an intermediate held only in a register.
+- **Inlined bodies with a cold path** (docs/50). A small function whose body branches - `if v is None: <raise>;
+  return v` - is spliced into its caller with the branch not taken bet cold: reaching it hands the call to the
+  interpreter, which runs it with a real frame. The bet is only about speed: a cold path that turns out to be the
+  common one costs a deopt per call until the runtime notices (64 deopts) and recompiles the caller without such
+  bodies. Nothing observable differs either way.
 - **Inlined calls have no frames.** An inlined callee (docs/29, 43, 44) runs without a frame of its own. It cannot
   raise or call out in the middle: any guard miss or error re-runs the whole call in the interpreter, which then has a
   real frame. So tracebacks, `sys._getframe()` and profilers see a real frame for every call that does anything
@@ -58,6 +63,11 @@ each entry gets added when a case is met, without waiting for a full audit.
 - **Deferred freeing.** paal may release an object a little later than the interpreter would. Reference counts stay
   exact; only the moment changes. A finalizer can run slightly later or at a different point. QSBR quiescent-state
   reports are less frequent in long jitted loops (docs/40).
+- **Replaced compiles are kept.** When a function is recompiled (tier-up, re-tier), the code it replaces and that
+  code's metadata - which pins the classes, functions and cells whose addresses it baked in - are retained until the
+  code object dies: another thread may still be running the old code, and there is no safe point to free it. So a
+  class referenced by a recompiled function's caches holds a few extra references for as long as that function's
+  code object lives (at most a handful of compiles per function). `get_code_state(fn)['retired']` counts them.
 - **Compilation runs on its own thread** and allocates while it works. Code timed while a compile is in flight is
   perturbed, partly through stop-the-world collections. `paal.testing.wait_jit_idle` exists for measurements.
 - **Stop-the-world pauses from the compiler.** Resolving recorded types walks every class inside a brief

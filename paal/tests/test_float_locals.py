@@ -155,7 +155,10 @@ def held_across_call(xs, k):
     return h * t
 
 def weight(j):
-    return 1.0 / (j + 1)
+    k = 0
+    while k < 1:  # (a loop: not an inlinable body - the point is a real call with `s` held across it)
+        k = k + 1
+    return 1.0 / (j + k)
 
 def dot_rows(u, n):
     s = 0.0

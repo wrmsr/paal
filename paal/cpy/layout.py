@@ -54,11 +54,19 @@ class ObjectLayout:
     frame_builtins_offset: int
     dict_keys_offset: int
     dict_type_addr: int
+    bytes_type_addr: int
+    bytearray_type_addr: int
+    dict_used_offset: int  # PyDictObject.ma_used: len(d)
     gc_bits_shared: int
 
     # PyFunction_Type's address and PyFunctionObject.func_code (CALL-site callee feedback, the inlined-call guard), and
     # its globals / builtins (an inlined body reading globals runs only where they are the frame's, docs/44)
     function_type_addr: int
+    builtin_function_type_addr: int  # builtin_function_or_method: len, isinstance, ... (docs/50)
+    function_defaults_offset: int  # PyFunctionObject.func_defaults: the positional defaults tuple, or NULL (docs/50)
+    method_type_addr: int  # a bound method, and its function and self (docs/50)
+    method_func_offset: int
+    method_self_offset: int
     function_code_offset: int
     function_globals_offset: int
     function_builtins_offset: int

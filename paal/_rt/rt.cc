@@ -178,6 +178,7 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
     code_state->deopts = 0;
     code_state->generation = state->generation;
     code_state->tier_up_at = 0;
+    code_state->tier_up_queued = 0;
     code_state->run_under_monitoring = 0;
     code_state->retired_code_mem = nullptr;
     code_state->retired_metadata = nullptr;
@@ -189,6 +190,11 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
     return code_state;
 }
 
+
+// Every this many deopts of one code, its optimizing recompile is asked for (docs/50): a speculative plan that keeps
+// missing - a cold-path inline body whose "cold" path is the common one - is dropped by that recompile. The runtime
+// compiles at most once for it; a storm from anything else costs nothing further.
+#define PAAL_DEOPT_STORM 64
 
 // The compile queues: FIFOs of code objects awaiting a compile (ring buffers of strong references). Two of them
 // (docs/49): tier-ups - functions already compiled at baseline that have run hot - are served before first compiles,
@@ -291,21 +297,45 @@ paal_rt_queue_traverse(PaalCodeQueue *q, visitproc visit, void *arg)
 }
 
 
+// A tier-up is requested from several places (the call count, a callee landing, a deopt storm; docs/50): while one
+// request waits in the queue, the recompile it will get serves every other, so nothing more is queued. The flag is
+// read and written under the runtime lock only; the compile thread clears it as it takes the request.
 static int
-paal_rt_enqueue_code_locked(PaalRtState *state, PyCodeObject *code, bool tier_up)
+paal_rt_enqueue_code_locked(PaalRtState *state, PaalCodeState *code_state, PyCodeObject *code, bool tier_up)
 {
-    return paal_rt_queue_push(tier_up ? &state->tier_up_queue : &state->compile_queue, code);
+    if (!tier_up) {
+        return paal_rt_queue_push(&state->compile_queue, code);
+    }
+    if (code_state->tier_up_queued) {
+        return 0;
+    }
+    int rc = paal_rt_queue_push(&state->tier_up_queue, code);
+    if (rc == 0) {
+        code_state->tier_up_queued = 1;
+    }
+    return rc;
 }
 
+
+// Tier-ups first (docs/49), but not forever: after three in a row with a first compile waiting, the first compile
+// goes - a program's hot path recompiles promptly, and nothing starves behind it (docs/50).
+#define PAAL_TIER_UP_STREAK 3
 
 static PyCodeObject *
 paal_rt_take_compile_request_locked(PaalRtState *state)
 {
-    PyCodeObject *code = paal_rt_queue_take(&state->tier_up_queue);
-    if (code == nullptr) {
-        code = paal_rt_queue_take(&state->compile_queue);
+    if (state->tier_up_queue.len != 0 &&
+            (state->compile_queue.len == 0 || state->tier_up_streak < PAAL_TIER_UP_STREAK)) {
+        state->tier_up_streak++;
+        PyCodeObject *code = paal_rt_queue_take(&state->tier_up_queue);
+        PaalCodeState *code_state = code != nullptr ? paal_rt_find_code_state(state, code) : nullptr;
+        if (code_state != nullptr) {
+            code_state->tier_up_queued = 0;
+        }
+        return code;
     }
-    return code;
+    state->tier_up_streak = 0;
+    return paal_rt_queue_take(&state->compile_queue);
 }
 
 
@@ -417,7 +447,7 @@ paal_rt_enqueue_claimed(
         paal_rt_unlock_runtime();
         return 0;
     }
-    int rc = paal_rt_enqueue_code_locked(state, code, tier_up);
+    int rc = paal_rt_enqueue_code_locked(state, code_state, code, tier_up);
     paal_rt_unlock_runtime();
     return rc;
 }
@@ -494,7 +524,13 @@ paal_rt_run_native(
     paal_rt_leave_recursive_py(tstate);
 
     if (result == PAAL_DEOPT_SENTINEL) {
-        (void)paal_cs_bump(&entry_code_state->deopts);  // (the slow path only: a deopt is about to run ceval)
+        uint64_t deopts = paal_cs_bump(&entry_code_state->deopts);  // (the slow path only: a deopt is about to run ceval)
+        if (deopts % PAAL_DEOPT_STORM == 0) {
+            PaalRtState *storm_state = paal_rt_find_active_state(tstate->interp);
+            if (storm_state != nullptr) {
+                (void)paal_rt_enqueue_claimed(storm_state, entry_code_state, _PyFrame_GetCode(frame), -1, true);
+            }
+        }
         // The JIT bailed to the interpreter: it materialized the frame (localsplus, stackpointer, instr_ptr at the
         // resume offset) and returned this sentinel instead of a value. Hand the frame to the default evaluator,
         // which resumes it from instr_ptr and owns its lifecycle from here (teardown on both return and exception),
@@ -627,9 +663,9 @@ paal_eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int th
         }
 
         if (enqueue_tier_up) {
-            (void)paal_rt_enqueue_code_locked(state, code, true);
+            (void)paal_rt_enqueue_code_locked(state, code_state, code, true);
         }
-        if (enqueue_first && paal_rt_enqueue_code_locked(state, code, false) < 0) {
+        if (enqueue_first && paal_rt_enqueue_code_locked(state, code_state, code, false) < 0) {
             paal_rt_unlock_runtime();
             return nullptr;
         }
@@ -952,11 +988,19 @@ paal_rt_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("frame_builtins_offset", offsetof(_PyInterpreterFrame, f_builtins));
     PAAL_LAYOUT("dict_keys_offset", offsetof(PyDictObject, ma_keys));
     PAAL_LAYOUT("dict_type_addr", reinterpret_cast<uintptr_t>(&PyDict_Type));
+    PAAL_LAYOUT("bytes_type_addr", reinterpret_cast<uintptr_t>(&PyBytes_Type));
+    PAAL_LAYOUT("bytearray_type_addr", reinterpret_cast<uintptr_t>(&PyByteArray_Type));
+    PAAL_LAYOUT("dict_used_offset", offsetof(PyDictObject, ma_used));
     PAAL_LAYOUT("gc_bits_shared", _PyGC_BITS_SHARED);
     // a plain function's code (CALL-site callee feedback and the inlined-call guard, docs/43)
     PAAL_LAYOUT("function_type_addr", reinterpret_cast<uintptr_t>(&PyFunction_Type));
+    PAAL_LAYOUT("builtin_function_type_addr", reinterpret_cast<uintptr_t>(&PyCFunction_Type));
+    PAAL_LAYOUT("method_type_addr", reinterpret_cast<uintptr_t>(&PyMethod_Type));
+    PAAL_LAYOUT("method_func_offset", offsetof(PyMethodObject, im_func));
+    PAAL_LAYOUT("method_self_offset", offsetof(PyMethodObject, im_self));
     PAAL_LAYOUT("function_code_offset", offsetof(PyFunctionObject, func_code));
     PAAL_LAYOUT("function_globals_offset", offsetof(PyFunctionObject, func_globals));
+    PAAL_LAYOUT("function_defaults_offset", offsetof(PyFunctionObject, func_defaults));
     PAAL_LAYOUT("function_builtins_offset", offsetof(PyFunctionObject, func_builtins));
     PAAL_LAYOUT("type_type_addr", reinterpret_cast<uintptr_t>(&PyType_Type));
     PAAL_LAYOUT("module_type_addr", reinterpret_cast<uintptr_t>(&PyModule_Type));
@@ -1718,6 +1762,92 @@ paal_rt_is_installed(PyObject *module, PyObject *Py_UNUSED(args))
 }
 
 
+// Diagnostics (docs/50): LOAD_ATTR sites that took the generic path, {(code, offset): count}. Counted by the generic
+// getattr helper when asked (one relaxed load otherwise); the dict is touched inside its critical section, which a
+// collection or a finalizer running under it may suspend and resume - a plain mutex here could deadlock on a
+// finalizer's own attribute miss.
+int paal_rt_diag_attr_misses = 0;
+static PyObject *paal_rt_attr_miss_counts = nullptr;
+
+static PyObject *
+paal_rt_attr_miss_dict()
+{
+    PyObject *counts = static_cast<PyObject *>(_Py_atomic_load_ptr(&paal_rt_attr_miss_counts));
+    if (counts == nullptr) {
+        PyObject *made = PyDict_New();
+        if (made == nullptr) {
+            return nullptr;
+        }
+        PyObject *expected = nullptr;
+        if (_Py_atomic_compare_exchange_ptr(&paal_rt_attr_miss_counts, &expected, made)) {
+            counts = made;
+        }
+        else {
+            Py_DECREF(made);
+            counts = expected;
+        }
+    }
+    return counts;
+}
+
+void
+paal_rt_count_attr_miss(PyCodeObject *code, Py_ssize_t offset)
+{
+    PyObject *exc = PyErr_GetRaisedException();  // (called after a failed getattr too)
+    PyObject *counts = paal_rt_attr_miss_dict();
+    if (counts != nullptr) {
+        PyObject *key = Py_BuildValue("(On)", code, offset);
+        if (key != nullptr) {
+            Py_BEGIN_CRITICAL_SECTION(counts);
+            PyObject *cur = PyDict_GetItemWithError(counts, key);  // borrowed
+            long long n = cur != nullptr ? PyLong_AsLongLong(cur) : 0;
+            PyObject *val = PyLong_FromLongLong(n + 1);
+            if (val != nullptr) {
+                (void)PyDict_SetItem(counts, key, val);
+                Py_DECREF(val);
+            }
+            Py_END_CRITICAL_SECTION();
+            Py_DECREF(key);
+        }
+    }
+    PyErr_Clear();
+    PyErr_SetRaisedException(exc);
+}
+
+static PyObject *
+paal_rt_set_diagnostics(PyObject *module, PyObject *args, PyObject *kwargs)
+{
+    static char *kwlist[] = {
+        const_cast<char *>("attr_misses"),
+        nullptr,
+    };
+    int attr_misses = 0;
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|p:set_diagnostics", kwlist, &attr_misses)) {
+        return nullptr;
+    }
+    _Py_atomic_store_int_relaxed(&paal_rt_diag_attr_misses, attr_misses);
+    Py_RETURN_NONE;
+}
+
+static PyObject *
+paal_rt_get_attr_misses(PyObject *module, PyObject *args)
+{
+    int reset = 0;
+    if (!PyArg_ParseTuple(args, "|p:get_attr_misses", &reset)) {
+        return nullptr;
+    }
+    PyObject *counts = static_cast<PyObject *>(_Py_atomic_load_ptr(&paal_rt_attr_miss_counts));
+    if (counts == nullptr) {
+        return PyDict_New();
+    }
+    PyObject *copy = PyDict_Copy(counts);
+    if (copy != nullptr && reset) {
+        PyDict_Clear(counts);
+    }
+    return copy;
+}
+
+
 static PyObject *
 paal_rt_get_code_state(PyObject *module, PyObject *arg)
 {
@@ -1746,17 +1876,21 @@ paal_rt_get_code_state(PyObject *module, PyObject *arg)
         ? code_state->failure_reason
         : Py_None;
     Py_INCREF(failure_reason);
+    // superseded compiles kept until the code object dies (a frame may still run them; docs/49)
+    Py_ssize_t retired = code_state != nullptr && code_state->retired_metadata != nullptr
+        ? PyList_GET_SIZE(code_state->retired_metadata) : 0;
     paal_rt_unlock_runtime();
 
     PyObject *result = Py_BuildValue(
-        "{s:K,s:K,s:K,s:K,s:O,s:s,s:O}",
+        "{s:K,s:K,s:K,s:K,s:O,s:s,s:O,s:n}",
         "counter", static_cast<unsigned long long>(counter),
         "native_calls", static_cast<unsigned long long>(native_calls),
         "deopts", static_cast<unsigned long long>(deopts),
         "entry", static_cast<unsigned long long>(entry_addr),
         "disabled", status == PAAL_CODE_DISABLED ? Py_True : Py_False,
         "state", paal_rt_code_status_name(status),
-        "failure_reason", failure_reason
+        "failure_reason", failure_reason,
+        "retired", retired
     );
     Py_DECREF(failure_reason);
     return result;
@@ -1908,7 +2042,7 @@ paal_rt_enqueue_compile_request(PyObject *module, PyObject *arg)
         Py_RETURN_FALSE;
     }
 
-    if (paal_rt_enqueue_code_locked(state, code, false) < 0) {
+    if (paal_rt_enqueue_code_locked(state, nullptr, code, false) < 0) {
         paal_rt_unlock_runtime();
         return nullptr;
     }
@@ -1930,6 +2064,36 @@ paal_rt_get_compile_queue_length(PyObject *module, PyObject *Py_UNUSED(args))
     Py_ssize_t n = state->compile_queue.len + state->tier_up_queue.len;
     paal_rt_unlock_runtime();
     return PyLong_FromSsize_t(n);
+}
+
+
+// A tier-up asked for from outside the hook (docs/50): the runtime re-queues an optimized caller when a callee its
+// plans waited on has compiled. Only a READY code; any armed natural tier-up is disarmed, this one standing in for it.
+static PyObject *
+paal_rt_request_tier_up(PyObject *module, PyObject *arg)
+{
+    PaalRtState *state = paal_rt_get_state(module);
+    if (state == nullptr) {
+        return nullptr;
+    }
+    if (!PyCode_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "expected a code object");
+        return nullptr;
+    }
+    PyCodeObject *code = reinterpret_cast<PyCodeObject *>(arg);
+    paal_rt_lock_runtime();
+    PaalCodeState *code_state = paal_rt_find_code_state(state, code);
+    if (code_state == nullptr || !state->installed || paal_cs_status(code_state) != PAAL_CODE_READY) {
+        paal_rt_unlock_runtime();
+        Py_RETURN_FALSE;
+    }
+    _Py_atomic_store_uint64_relaxed(&code_state->tier_up_at, 0);
+    if (paal_rt_enqueue_code_locked(state, code_state, code, true) < 0) {
+        paal_rt_unlock_runtime();
+        return nullptr;
+    }
+    paal_rt_unlock_runtime();
+    Py_RETURN_TRUE;
 }
 
 
@@ -2212,6 +2376,24 @@ static PyMethodDef paal_rt_methods[] = {
         PyDoc_STR("Return whether the paal eval-frame hook is installed."),
     },
     {
+        "request_tier_up",
+        paal_rt_request_tier_up,
+        METH_O,
+        PyDoc_STR("Queue an optimizing recompile of a READY code (a callee its plans waited on has compiled)."),
+    },
+    {
+        "set_diagnostics",
+        reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(paal_rt_set_diagnostics)),
+        METH_VARARGS | METH_KEYWORDS,
+        PyDoc_STR("Turn the diagnostics counters on or off (attr_misses=bool)."),
+    },
+    {
+        "get_attr_misses",
+        paal_rt_get_attr_misses,
+        METH_VARARGS,
+        PyDoc_STR("The counted LOAD_ATTR generic-path sites: {(code, offset): count}; get_attr_misses(True) resets."),
+    },
+    {
         "get_code_state",
         paal_rt_get_code_state,
         METH_O,
@@ -2348,6 +2530,7 @@ paal_rt_exec(PyObject *module)
     state->generation = 0;
     state->compile_queue = PaalCodeQueue{};
     state->tier_up_queue = PaalCodeQueue{};
+    state->tier_up_streak = 0;
     state->threshold = 10;
     state->call_stats = 0;
     state->code_memory_type = nullptr;

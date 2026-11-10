@@ -26,6 +26,8 @@ import typing as ta
 from .. import _rt
 from ..cpy.builder import FrameFunctionBuilder
 from ..cpy.layout import object_layout
+from ..feedback import BOUND_METHOD_BIT
+from ..feedback import BUILTIN_BIT
 from ..feedback import POLYMORPHIC
 from ..feedback import FeedbackBuffer
 from ..mir import Function
@@ -81,6 +83,7 @@ from ..opinfo.intrinsics import WithExceptStart
 from ..opinfo.intrinsics import XClose
 from ..utils import check
 from .caches import AttrCacheEntry
+from .caches import BuiltinCall
 from .caches import GlobalCacheCells
 from .caches import MethodCacheEntry
 from .caches import RecordCtor
@@ -158,6 +161,15 @@ class _InlineCtx:
     # this is the CALL in the enclosing body - a deopt here releases this body's scratch, then continues as the
     # enclosing body's deopt at that CALL (whose window is still in the enclosing scratch)
     outer_call: DecodedInstr | None = None
+
+
+class _InlineGuardValues(ta.NamedTuple):
+    """What an inline guard established on its hit path (docs/50): the function whose code the body is (the callable,
+    or a bound method's __func__), and its __defaults__ tuple with its size when the call leaves parameters to them."""
+
+    func_o: Value
+    defaults: Value | None
+    ndefaults: Value | None
 
 
 class _PadKey(ta.NamedTuple):
@@ -276,6 +288,7 @@ class _Lowering:
             consts: tuple[object, ...] | None = None,
             global_cells: GlobalCacheCells | None = None,
             record_ctors: dict[int, RecordCtor] | None = None,
+            builtin_calls: dict[int, BuiltinCall] | None = None,
             direct_calls: bool = False,
             names: tuple[str, ...] | None = None,
             store_cache: dict[int, StoreAttrEntry] | None = None,
@@ -337,6 +350,8 @@ class _Lowering:
         # per-site cell the slow path fills. None => the plain paal_load_global call (the baseline tier).
         self._global_cells = global_cells
         self._record_ctors = record_ctors or {}  # {CALL offset -> a NamedTuple constructed directly} (docs/45)
+        self._builtin_calls = builtin_calls or {}  # {CALL offset -> a builtin called: isinstance, len} (docs/50)
+        self._builtin_scratch: Temp | None = None  # one word the builtin paths meet in (set in run())
         self._all_global_cells = global_cells  # (inlined bodies' cells included; not swapped out while splicing)
 
         # bytecode offsets at which to bail out to the interpreter: the JIT runs the prefix, then materializes the frame
@@ -502,6 +517,9 @@ class _Lowering:
             for local in sorted(self._loop.carried):
                 self._carried_scratch[local] = self._b.alloc8(8)
 
+        if self._builtin_calls:
+            self._builtin_scratch = self._b.alloc8(8)
+
         if self._fl is not None:
             self._fl_plan()
             self._fl_lp = self._lp
@@ -513,7 +531,8 @@ class _Lowering:
             # one scratch frame per inlined body (callee locals + operand stack), GC-invisible, per-invocation - each
             # arm and each nested body its own (a nested body runs while its enclosing body's scratch is live).
             for sub in plan.tree():
-                self._plan_scratch[id(sub)] = self._b.alloc8(sub.callee_framesize * 8)
+                # (+ one word: where a branching body's returns meet - docs/50)
+                self._plan_scratch[id(sub)] = self._b.alloc8(sub.callee_framesize * 8 + 8)
                 self._b.fn.meta.setdefault('private_bases', []).append(self._plan_scratch[id(sub)])
 
         self._b.jmp(self._decoded.entry_label)
@@ -2412,18 +2431,40 @@ class _Lowering:
         not_func = self._new_cont()
         is_class = self._new_cont()
         not_class = self._new_cont()
+        is_builtin = self._new_cont()
+        not_builtin = self._new_cont()
+        is_method = self._new_cont()
+        not_method = self._new_cont()
         done = self._new_cont()
         tp = self._py_type(callable_o)
         self._b.jnz(self._b.cmp('ceql', tp, _OBJ.function_type_addr, ty=Ty.W), is_func, not_func)
         self._b.block(not_func)
         self._b.jnz(self._b.cmp('ceql', tp, _OBJ.type_type_addr, ty=Ty.W), is_class, not_class)
         self._b.block(not_class)
+        # a builtin function (len, isinstance, ...; docs/50): the callable itself, marked (BUILTIN_BIT) - resolved only
+        # against the builtins the reader knows, by address; never mistaken for a function not compiled yet
+        self._b.jnz(self._b.cmp('ceql', tp, _OBJ.builtin_function_type_addr, ty=Ty.W), is_builtin, not_builtin)
+        self._b.block(not_builtin)
+        # a bound method of a plain function (docs/50): the function's code, marked (BOUND_METHOD_BIT)
+        self._b.jnz(self._b.cmp('ceql', tp, _OBJ.method_type_addr, ty=Ty.W), is_method, not_method)
+        self._b.block(not_method)
         self._b.store(POLYMORPHIC, word, ty=Ty.L)
         self._b.jmp(done)
+        self._b.block(is_method)
+        im_func = self._b.load(self._b.add(callable_o, _OBJ.method_func_offset), ty=Ty.L)
+        func_is_func = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', self._py_type(im_func), _OBJ.function_type_addr, ty=Ty.W), func_is_func,
+                    not_method)
+        self._b.block(func_is_func)
+        self._record_callee(
+            word, self._b.or_(self._b.load(self._b.add(im_func, _OBJ.function_code_offset), ty=Ty.L), BOUND_METHOD_BIT),
+            done)
         self._b.block(is_func)
         self._record_callee(word, self._b.load(self._b.add(callable_o, _OBJ.function_code_offset), ty=Ty.L), done)
         self._b.block(is_class)
         self._record_callee(word, callable_o, done)
+        self._b.block(is_builtin)
+        self._record_callee(word, self._b.or_(callable_o, BUILTIN_BIT), done)
         self._b.block(done)
 
     def _record_callee(self, word: Value, value: Value, done: str) -> None:
@@ -2465,6 +2506,128 @@ class _Lowering:
         self._b.store(POLYMORPHIC, word, ty=Ty.L)
         self._b.jmp(done)
         self._b.block(done)
+
+    def _lower_builtin_call(self, instr: DecodedInstr, bc: BuiltinCall) -> Env:
+        # CALL of a builtin recorded by feedback (docs/50): CPython's CALL_ISINSTANCE / CALL_LEN. The callable exactly
+        # the planned builtin, no self; then the builtin's work inline for the common shapes and through its own C
+        # function for the rest, the window [callable, NULL, args...] live until the result is made (the call's error
+        # contract: an error leaves the inputs for frame teardown). Any guard miss is the ordinary call.
+        n_in = 2 + instr.oparg
+        depth = instr.stack_depth
+        base = self._nlp + depth - n_in
+        callable_o = self._borrow_obj(self._b.load(self._slot_addr(base), ty=Ty.L))
+        miss = self._new_cont()
+        after = self._new_cont()
+        same = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', callable_o, bc.func_addr, ty=Ty.W), same, miss)
+        self._b.block(same)
+        no_self = self._new_cont()
+        self._b.jnz(self._b.sr_is_null(self._b.load(self._slot_addr(base + 1), ty=Ty.L)), no_self, miss)
+        self._b.block(no_self)
+        self._sync_sp(depth)  # the C paths may run Python; the closes below may run a finalizer
+        self._set_instr_ptr(instr)
+        scratch = check.not_none(self._builtin_scratch)
+        met = self._new_cont()
+        if bc.kind == 'isinstance':
+            self._builtin_isinstance(instr, base, scratch, met)
+            self._b.block(met)
+            res = self._materialize_bool(self._b.load(scratch, ty=Ty.L), invert_bit=0)
+        else:
+            self._builtin_len(instr, base, scratch, met)
+            self._b.block(met)
+            boxed = check.not_none(self._b.call(
+                self._fnptr(self._h['PyLong_FromSsize_t']), [(Ty.L, self._b.load(scratch, ty=Ty.L))], ty=Ty.L))
+            made = self._new_cont()
+            self._b.jnz_nonnull(boxed, made, self._error_dest(instr, depth))
+            self._b.block(made)
+            res = self._b.sr_steal(boxed)
+        self._close_slot(base, 'paal_sr_close')       # DECREF_INPUTS: the builtin
+        self._close_slot(base + 1, 'paal_sr_xclose')  # the NULL self
+        for k in range(instr.oparg):
+            self._close_slot(base + 2 + k, 'paal_sr_close')
+        self._b.store(res, self._slot_addr(base), ty=Ty.L)
+        self._sync_sp(depth - n_in + 1)
+        self._post_call_monitoring_check(instr, depth - n_in + 1)
+        self._b.jmp(after)
+
+        self._b.block(miss)
+        self._lower_call(instr, record=False)
+        self._b.jmp(after)
+        self._b.block(after)
+        return {}
+
+    def _builtin_isinstance(self, instr: DecodedInstr, base: int, scratch: Temp, met: str) -> None:
+        # isinstance(inst, cls) as PyObject_IsInstance decides it, its usual answers inline: the exact type (true,
+        # whatever cls is); for a plain class (its metaclass exactly type, so no __instancecheck__), true when
+        # PyType_IsSubtype - an mro scan in C, no Python - finds it a base, and false when the instance's type is one
+        # whose __class__ is object's own (remembered by type and version in paal_plain_class_cache: the fallback that
+        # could still say yes cannot). Anything else is the full check, paal_isinstance, which also fills that table.
+        # The 0/1 answer meets in `scratch`.
+        inst = self._borrow_obj(self._b.load(self._slot_addr(base + 2), ty=Ty.L))
+        cls = self._borrow_obj(self._b.load(self._slot_addr(base + 3), ty=Ty.L))
+        tp = self._py_type(inst)
+        yes = self._new_cont()
+        no = self._new_cont()
+        not_exact = self._new_cont()
+        plain = self._new_cont()
+        not_sub = self._new_cont()
+        known = self._new_cont()
+        full = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', tp, cls, ty=Ty.W), yes, not_exact)
+        self._b.block(not_exact)
+        self._b.jnz(self._b.cmp('ceql', self._py_type(cls), _OBJ.type_type_addr, ty=Ty.W), plain, full)
+        self._b.block(plain)
+        sub = check.not_none(self._b.call(self._fnptr(self._h['PyType_IsSubtype']), [(Ty.L, tp), (Ty.L, cls)], ty=Ty.W))
+        self._b.jnz(sub, yes, not_sub)
+        self._b.block(not_sub)
+        entry = self._b.add(self._h['paal_plain_class_cache'], self._b.mul(self._b.and_(self._b.shr(tp, 4), 255), 16))
+        self._b.jnz(self._b.cmp('ceql', self._b.load(entry, ty=Ty.L), tp, ty=Ty.W), known, full)
+        self._b.block(known)
+        cached_version = self._b.load_u32(self._b.add(entry, 8))
+        version = self._b.load_u32(self._b.add(tp, _TYPE['version_offset']))
+        self._b.jnz(self._b.cmp('ceqw', cached_version, version, ty=Ty.W), no, full)
+        self._b.block(yes)
+        self._b.store(1, scratch, ty=Ty.L)
+        self._b.jmp(met)
+        self._b.block(no)
+        self._b.store(0, scratch, ty=Ty.L)
+        self._b.jmp(met)
+        self._b.block(full)
+        r = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_isinstance']), [(Ty.L, inst), (Ty.L, cls)], ty=Ty.W))
+        ok = self._new_cont()
+        self._b.jnz(self._b.cmp('csltw', r, 0, ty=Ty.W), self._error_dest(instr, instr.stack_depth), ok)
+        self._b.block(ok)
+        self._b.store(self._b.cmp('cnew', r, 0, ty=Ty.L), scratch, ty=Ty.L)
+        self._b.jmp(met)
+
+    def _builtin_len(self, instr: DecodedInstr, base: int, scratch: Temp, met: str) -> None:
+        # len(x) for the exact builtin containers from their size fields - as their own sq_length / mp_length read
+        # them - and PyObject_Size (which may run a __len__) for anything else. The Py_ssize_t meets in `scratch`.
+        arg = self._borrow_obj(self._b.load(self._slot_addr(base + 2), ty=Ty.L))
+        tp = self._py_type(arg)
+        fields = [
+            (_OBJ.list_type_addr, _OBJ.var_size_offset),
+            (_OBJ.tuple_type_addr, _OBJ.var_size_offset),
+            (_OBJ.unicode_type_addr, _OBJ.unicode_length_offset),
+            (_OBJ.dict_type_addr, _OBJ.dict_used_offset),
+            (_OBJ.bytes_type_addr, _OBJ.var_size_offset),
+            (_OBJ.bytearray_type_addr, _OBJ.var_size_offset),
+        ]
+        for type_addr, offset in fields:
+            hit = self._new_cont()
+            nxt = self._new_cont()
+            self._b.jnz(self._b.cmp('ceql', tp, type_addr, ty=Ty.W), hit, nxt)
+            self._b.block(hit)
+            self._b.store(self._b.load(self._b.add(arg, offset), ty=Ty.L), scratch, ty=Ty.L)
+            self._b.jmp(met)
+            self._b.block(nxt)
+        n = check.not_none(self._b.call(self._fnptr(self._h['PyObject_Size']), [(Ty.L, arg)], ty=Ty.L))
+        ok = self._new_cont()
+        self._b.jnz(self._b.cmp('csltl', n, 0, ty=Ty.W), self._error_dest(instr, instr.stack_depth), ok)
+        self._b.block(ok)
+        self._b.store(n, scratch, ty=Ty.L)
+        self._b.jmp(met)
 
     def _lower_record_ctor(self, instr: DecodedInstr, ctor: RecordCtor) -> Env:
         # CALL constructing a NamedTuple directly (docs/45): the callable exactly the planned class at the planned
@@ -2526,6 +2689,9 @@ class _Lowering:
         if record and not kw and (ctor := self._record_ctors.get(instr.offset)) is not None and \
                 self._inline_ctx is None:
             return self._lower_record_ctor(instr, ctor)
+        if record and not kw and (bc := self._builtin_calls.get(instr.offset)) is not None and \
+                self._inline_ctx is None:
+            return self._lower_builtin_call(instr, bc)
         # CALL's bespoke path (kw=True for CALL_KW). The window is [callable, self_or_null, args[oparg] (, kwnames)] at
         # localsplus[base..]. paal_call[_kw] reads it in place and vectorcalls (leaving the inputs live); on success we
         # steal the result and close callable + self_or_null + each arg (+ kwnames), then push the result over the
@@ -2598,9 +2764,10 @@ class _Lowering:
             arms.append((plan.alt, self._plan_scratch[id(plan.alt)]))
         hits = [self._new_cont() for _ in arms]
         miss = self._new_cont()
+        guarded: list[_InlineGuardValues] = []
         for k, (arm, _) in enumerate(arms):
             next_try = miss if k == len(arms) - 1 else self._new_cont()
-            self._emit_inline_guard(arm, callable_o, base, hits[k], next_try)
+            guarded.append(self._emit_inline_guard(arm, callable_o, base, hits[k], next_try))
             if next_try is not miss:
                 self._b.block(next_try)
 
@@ -2619,13 +2786,30 @@ class _Lowering:
             self._b.jmp(after)
 
         result: Value | None = None
-        for (arm, scratch), hit in zip(arms, hits):
+        for (arm, scratch), hit, gv in zip(arms, hits, guarded):
             self._b.block(hit)
             first_arg = base + (2 if arm.is_function_call else 1)  # a method plan's self is in the self_or_null slot
-            for i in range(arm.argcount):  # copy self + positional args into scratch locals as OWNED dups (GC roots)
-                src = self._b.load(self._slot_addr(first_arg + i), ty=Ty.L)
+            first_local = 0
+            if arm.bound:
+                # the method's __self__ is the body's first local (docs/50), owned: the method object in the window
+                # keeps it alive, but the body's reads want a stackref of their own kind
+                im_self = self._b.load(self._b.add(callable_o, _OBJ.method_self_offset), ty=Ty.L)
+                self._b.store(self._b.sr_new(im_self), scratch, ty=Ty.L)
+                first_local = 1
+            passed = arm.argcount - arm.defaults_needed
+            for i in range(first_local, passed):  # self + positional args into scratch locals as OWNED dups
+                src = self._b.load(self._slot_addr(first_arg + i - first_local), ty=Ty.L)
                 dup = self._b.sr_dup(src)
                 self._b.store(dup, self._b.add(scratch, i * 8), ty=Ty.L)
+            if arm.defaults_needed:
+                # the rest from the function's __defaults__ (the guard found it long enough), its last
+                # `defaults_needed` items in order - CPython's CALL_PY_WITH_DEFAULTS (docs/50); owned like the args
+                defaults, ndefaults = check.not_none(gv.defaults), check.not_none(gv.ndefaults)
+                items = self._b.add(defaults, _OBJ.tuple_items_offset)
+                first_default = self._b.mul(self._b.sub(ndefaults, arm.defaults_needed), 8)
+                for j in range(arm.defaults_needed):
+                    item = self._b.load(self._b.add(self._b.add(items, first_default), j * 8), ty=Ty.L)
+                    self._b.store(self._b.sr_new(item), self._b.add(scratch, (passed + j) * 8), ty=Ty.L)
             # a nested call (one arm; its miss is a deopt) may forward a raw-number result unboxed (docs/44)
             forward = self._inline_ctx is not None and len(arms) == 1
             body_result = self._lower_inline_body(instr, arm, scratch, forward=forward)  # owned, transferred to us
@@ -2650,23 +2834,46 @@ class _Lowering:
         self._b.block(after)
         return {'res': result} if len(arms) == 1 and result is not None else {}
 
-    def _emit_inline_guard(self, plan: InlinePlan, callable_o: Value, base: int, hit: str, miss: str) -> None:
+    def _emit_inline_guard(
+            self, plan: InlinePlan, callable_o: Value, base: int, hit: str, miss: str) -> _InlineGuardValues:
         # the inlined callee's guard: the cached function itself (a method plan), or - a function-call plan (docs/43)
         # - a plain function running the planned code, called with no receiver. A body reading globals also needs the
         # callee's globals and builtins to be the running frame's (docs/44): its global reads use the frame's. (Checked
         # last: only a known function's fields are read.)
         ok = self._new_cont() if plan.reads_globals else hit
+        func_o = callable_o  # the function whose code the body is: the callable, or a bound method's __func__
+        defaults: Value | None = None
+        ndefaults: Value | None = None
         if plan.is_function_call:
+            if plan.bound:
+                # a bound method of the planned function (docs/50): CALL_BOUND_METHOD_EXACT_ARGS's guards
+                is_method = self._new_cont()
+                self._b.jnz(
+                    self._b.cmp('ceql', self._py_type(callable_o), _OBJ.method_type_addr, ty=Ty.W), is_method, miss)
+                self._b.block(is_method)
+                func_o = self._b.load(self._b.add(callable_o, _OBJ.method_func_offset), ty=Ty.L)
             is_func = self._new_cont()
             same_code = self._new_cont()
             self._b.jnz(
-                self._b.cmp('ceql', self._py_type(callable_o), _OBJ.function_type_addr, ty=Ty.W), is_func, miss)
+                self._b.cmp('ceql', self._py_type(func_o), _OBJ.function_type_addr, ty=Ty.W), is_func, miss)
             self._b.block(is_func)
-            code = self._b.load(self._b.add(callable_o, _OBJ.function_code_offset), ty=Ty.L)
+            code = self._b.load(self._b.add(func_o, _OBJ.function_code_offset), ty=Ty.L)
             self._b.jnz(self._b.cmp('ceql', code, plan.code_addr, ty=Ty.W), same_code, miss)
             self._b.block(same_code)
             null_self = self._b.sr_is_null(self._b.load(self._slot_addr(base + 1), ty=Ty.L))
-            self._b.jnz(null_self, ok, miss)
+            if plan.defaults_needed:
+                # parameters the call leaves to the function's defaults (docs/50): __defaults__ must hold that many
+                no_self = self._new_cont()
+                have_defaults = self._new_cont()
+                self._b.jnz(null_self, no_self, miss)
+                self._b.block(no_self)
+                defaults = self._b.load(self._b.add(func_o, _OBJ.function_defaults_offset), ty=Ty.L)
+                self._b.jnz_nonnull(defaults, have_defaults, miss)
+                self._b.block(have_defaults)
+                ndefaults = self._b.load(self._b.add(defaults, _OBJ.var_size_offset), ty=Ty.L)
+                self._b.jnz(self._b.cmp('csgel', ndefaults, plan.defaults_needed, ty=Ty.W), ok, miss)
+            else:
+                self._b.jnz(null_self, ok, miss)
         else:
             self._b.jnz(self._b.cmp('ceql', callable_o, plan.func_addr, ty=Ty.W), ok, miss)
         if plan.reads_globals:
@@ -2675,11 +2882,12 @@ class _Lowering:
             for field, frame_field, next_ in (
                     (_OBJ.function_globals_offset, _OBJ.frame_globals_offset, same_globals),
                     (_OBJ.function_builtins_offset, _OBJ.frame_builtins_offset, hit)):
-                mine = self._b.load(self._b.add(callable_o, field), ty=Ty.L)
+                mine = self._b.load(self._b.add(func_o, field), ty=Ty.L)
                 frames = self._b.load(self._b.add(self._frame, frame_field), ty=Ty.L)
                 self._b.jnz(self._b.cmp('ceql', mine, frames, ty=Ty.W), next_, miss)
                 if next_ is not hit:
                     self._b.block(next_)
+        return _InlineGuardValues(func_o, defaults, ndefaults)
 
     def _lower_inline_body(
             self, call_instr: DecodedInstr, plan: InlinePlan, scratch: Temp, *, forward: bool = False,
@@ -2703,7 +2911,7 @@ class _Lowering:
         self._const_rhs = plan.const_rhs or {}
         self._method_cache = {}
         self._attr_cache = {}
-        self._consts = None  # (LOAD_CONST is not an inlinable op; never read the caller's consts for the callee)
+        self._consts = plan.callee_code.co_consts  # the body's LOAD_CONSTs bake the CALLEE's constants (docs/50)
         self._global_cells = None  # (keyed by the caller's offsets)
         saved_names = self._names
         self._names = None  # the callee's co_names are not the caller's
@@ -2725,52 +2933,85 @@ class _Lowering:
             )
         self._inline_deopts = []
         saved_region = self._cur_region
+        saved_header = self._cur_is_header
         self._cur_region = False  # the callee's local indices must not collide with the caller's carried set
+        self._cur_is_header = False  # (the body's own branches are plain branches)
         result: Value | _Unboxed | None = None
         saved_notes = (self._notes, self._note_prefix)
         if self._notes is not None:
             self._notes = bytecode_notes(plan.callee_code)
             self._note_prefix += f'[inline {plan.callee_code.co_qualname}] '
-        for ci in plan.callee.blocks[0].instrs:
-            self._note(ci)
-            if ci.opinfo.name == 'RETURN_VALUE':
-                if forward and isinstance(self._vstack[-1], _Unboxed):
-                    # a nested body's raw-number result goes to the enclosing body as it is (docs/44): no box to make
-                    # here and take apart there
-                    result = self._vstack[-1]
+        blocks = plan.callee.blocks
+        branching = len(blocks) > 1
+        # A branching body (docs/50): each block is spliced as its own MIR block (the body's operand stack in scratch
+        # between them, as between the frame's own blocks); a cold block is the inline deopt at its entry; the returns
+        # meet at `join`, their value through the scratch's extra word. A straight body is spliced as before, its
+        # result taken where it returns - a nested one's raw number forwarded unboxed.
+        labels = {b.label: self._new_cont() for b in blocks[1:]}
+        join = self._new_cont()
+        result_word = self._b.add(scratch, plan.callee_framesize * 8)
+        for bi, block in enumerate(blocks):
+            if bi:
+                self._b.block(labels[block.label])
+            self._vstack = [None] * block.instrs[0].stack_depth
+            if block.label in plan.cold:
+                self._b.jmp(self._error_dest(block.instrs[0], block.instrs[0].stack_depth))
+                continue
+            env: Env = {}
+            returned = False
+            for ci in block.instrs:
+                self._note(ci)
+                if ci.opinfo.name == 'RETURN_VALUE':
+                    returned = True
+                    if forward and not branching and isinstance(self._vstack[-1], _Unboxed):
+                        # a nested body's raw-number result goes to the enclosing body as it is (docs/44): no box to
+                        # make here and take apart there
+                        result = self._vstack[-1]
+                        break
+                    boxed_fresh = isinstance(self._vstack[-1], _Unboxed)  # (a rebox is a new, untagged reference)
+                    self._materialize()  # a register-resident/unboxed top -> its scratch slot (reboxed if unboxed)
+                    top = self._slot_addr(self._nlp + ci.stack_depth - 1)  # the scratch operand top
+                    if not boxed_fresh:
+                        self._own_strong(top)
+                    if branching:
+                        self._b.store(self._b.load(top, ty=Ty.L), result_word, ty=Ty.L)
+                        self._b.jmp(join)
+                    else:
+                        result = self._b.load(top, ty=Ty.L)
                     break
-                boxed_fresh = isinstance(self._vstack[-1], _Unboxed)  # (a rebox is a new, untagged reference)
-                self._materialize()  # a register-resident/unboxed top -> its scratch slot (reboxed if unboxed)
-                top = self._slot_addr(self._nlp + ci.stack_depth - 1)  # the scratch operand top
-                if not boxed_fresh:
-                    self._own_strong(top)
-                result = self._b.load(top, ty=Ty.L)
-                break
-            if ci.opinfo.name == 'LOAD_GLOBAL':
-                self._materialize()  # the cached read writes its scratch slot directly
-                self._inline_load_global(ci, plan)
-                self._vstack = [None] * (ci.stack_depth + 1 + (ci.oparg & 1))
-            elif ci.opinfo.name == 'CALL':
-                # a nested inline (docs/44; purity planning admits no other CALL): its window materialized, so a deopt
-                # anywhere below releases it from this body's scratch
-                self._materialize()
-                sub = check.not_none(plan.nested)[ci.offset]
-                self._lower_inline_call(ci, sub)
-                forwarded = self._take_inline_forwarded()
-                self._vstack = [None] * (ci.stack_depth - sub.n_in + 1)
-                if forwarded is not None:  # its raw-number result, unboxed (docs/44)
-                    self._vstack[-1] = forwarded
-            elif ci.opinfo.name == 'LOAD_ATTR':
-                if plan.slot_attrs and ci.offset in plan.slot_attrs:
-                    self._inline_slot_attr(ci, plan.slot_attrs[ci.offset])  # vstack-native baked-offset read
-                elif plan.value_attrs and ci.offset in plan.value_attrs:
-                    self._inline_value_attr(ci, plan.value_attrs[ci.offset])  # vstack-native inline-values read
+                if ci.opinfo.name == 'LOAD_GLOBAL':
+                    self._materialize()  # the cached read writes its scratch slot directly
+                    self._inline_load_global(ci, plan)
+                    self._vstack = [None] * (ci.stack_depth + 1 + (ci.oparg & 1))
+                elif ci.opinfo.name == 'CALL':
+                    # a nested inline (docs/44; purity planning admits no other CALL): its window materialized, so a
+                    # deopt anywhere below releases it from this body's scratch
+                    self._materialize()
+                    sub = check.not_none(plan.nested)[ci.offset]
+                    self._lower_inline_call(ci, sub)
+                    forwarded = self._take_inline_forwarded()
+                    self._vstack = [None] * (ci.stack_depth - sub.n_in + 1)
+                    if forwarded is not None:  # its raw-number result, unboxed (docs/44)
+                        self._vstack[-1] = forwarded
+                elif ci.opinfo.name == 'LOAD_ATTR':
+                    if plan.slot_attrs and ci.offset in plan.slot_attrs:
+                        self._inline_slot_attr(ci, plan.slot_attrs[ci.offset])  # vstack-native baked-offset read
+                    elif plan.value_attrs and ci.offset in plan.value_attrs:
+                        self._inline_value_attr(ci, plan.value_attrs[ci.offset])  # vstack-native inline-values read
+                    else:
+                        self._materialize()  # the getattr path reads/writes the scratch operand stack directly
+                        self._inline_load_attr(ci, plan)
+                        self._vstack = [None] * ci.stack_depth  # (owner -- attr): depth unchanged, all materialized
                 else:
-                    self._materialize()  # the getattr path reads/writes the scratch operand stack directly
-                    self._inline_load_attr(ci, plan)
-                    self._vstack = [None] * ci.stack_depth  # (owner -- attr): depth unchanged, all materialized
-            else:
-                self._step(ci)
+                    env = self._step(ci)
+            if not returned:
+                # a hot block ending in a branch or a fall-through into the next: its operand stack to scratch, then
+                # the terminator with the body's labels
+                self._materialize()
+                self._terminate(block.instrs[-1], env, tuple(labels[s] for s in block.successors))
+        if branching:
+            self._b.block(join)
+            result = self._b.load(result_word, ty=Ty.L)
         # Close the body's success block, then emit the collected deopt blocks with the CALLER's state restored
         # (_cur_region back, lp/nlp the caller's, _inline_ctx cleared - see _emit_inline_deopt for why each matters).
         self._notes, self._note_prefix = saved_notes
@@ -2781,6 +3022,7 @@ class _Lowering:
         self._inline_deopts = outer_deopts
         self._inline_ctx = outer_ctx
         self._cur_region = saved_region
+        self._cur_is_header = saved_header
         (self._lp, self._nlp, self._feedback, self._specialize, self._const_rhs,
          self._method_cache, self._decoded, self._registers, self._vstack, self._inline_plans,
          self._attr_cache, self._consts, self._global_cells) = saved
@@ -3828,6 +4070,7 @@ def lower(
         store_cache: dict[int, StoreAttrEntry] | None = None,
         poly_method_cache: dict[int, tuple[MethodCacheEntry, ...]] | None = None,
         record_ctors: dict[int, RecordCtor] | None = None,
+        builtin_calls: dict[int, BuiltinCall] | None = None,
         notes: dict[int, str] | None = None,
         header: str | None = None,
 ) -> Function:
@@ -3838,5 +4081,6 @@ def lower(
         inline_plans=inline_plans,
         attr_cache=attr_cache, consts=consts, global_cells=global_cells, direct_calls=direct_calls, names=names,
         store_cache=store_cache, poly_method_cache=poly_method_cache, record_ctors=record_ctors,
+        builtin_calls=builtin_calls,
         notes=notes, header=header,
     ).run()

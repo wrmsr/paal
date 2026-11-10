@@ -8,10 +8,10 @@ round-trips here will go away. Arch is a parameter (arm64 today, amd64 a flip) -
 """
 # ruff: noqa: SLF001  -- this module deliberately reaches into pyqbe's module-globals; the temporary text bridge
 import io
-import os
 import sys
 import threading
 
+from .. import diag
 from ..pyasm.arches import Arch
 from ..pyasm.sections import SectionKind
 from ..pyasm.text.parsing import assemble_text
@@ -88,12 +88,13 @@ PAAL_DUMP_ASM = (1 << 1)
 
 def comments_enabled() -> bool:
     """
-    PAAL_COMMENTS=1: annotate the emitted IL and asm (docs/47) - a function header, each bytecode instruction's offset,
-    name and source line, the names of the addresses called. A diagnostics switch only: comments never change the code
-    (they never enter pyqbe's IR; test_comments checks the machine code is byte-identical either way).
+    The comments diagnostic (docs/47, `paal.diag`): annotate the emitted IL and asm - a function header, each bytecode
+    instruction's offset, name and source line, the names of the addresses called. A diagnostics switch only: comments
+    never change the code (they never enter pyqbe's IR; test_comments checks the machine code is byte-identical either
+    way).
     """
 
-    return os.environ.get('PAAL_COMMENTS', '') not in ('', '0')
+    return diag.get().comments
 
 
 def assemble(
@@ -105,10 +106,8 @@ def assemble(
     """A MIR Function to self-contained machine code bytes (one .text, no relocations) for `arch`."""
 
     if dump_level is None:
-        try:
-            dump_level = int(os.environ['PAAL_DUMP'])
-        except (KeyError, ValueError):
-            dump_level = 0
+        d = diag.get()
+        dump_level = (PAAL_DUMP_IL if d.dump_il else 0) | (PAAL_DUMP_ASM if d.dump_asm else 0)
 
     il = render_function(fn)
     if dump_level & PAAL_DUMP_IL:

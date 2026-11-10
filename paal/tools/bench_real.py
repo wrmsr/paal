@@ -77,6 +77,8 @@ def picture(name: str = 'http_ping', *, rounds: int = 20, warm_s: float = 60.0, 
     import pstats  # noqa: PLC0415
     import time  # noqa: PLC0415
 
+    from .. import diag  # noqa: PLC0415
+    from ..api import get_code_state  # noqa: PLC0415
     from ..runtime import _RUNTIME  # noqa: PLC0415
     from ..testing import jit_session  # noqa: PLC0415
     from ..testing import wait_jit_idle  # noqa: PLC0415
@@ -109,14 +111,25 @@ def picture(name: str = 'http_ping', *, rounds: int = 20, warm_s: float = 60.0, 
         while time.monotonic() < end:
             fn(a)
         idle = wait_jit_idle(timeout=30.0)
-        tiers: dict[tuple[str, int], str | None] = {}
+        tiers: dict[tuple[str, int], tuple[str | None, int]] = {}
         for ref, md in list(_RUNTIME._compiled_metadata._entries.values()):  # noqa: SLF001
             code = ref()
             if code is not None:
-                tiers[(code.co_filename.rsplit('/', 1)[-1], code.co_firstlineno)] = (md or {}).get('kind')
+                key = (code.co_filename.rsplit('/', 1)[-1], code.co_firstlineno)
+                tiers[key] = ((md or {}).get('kind'), get_code_state(code)['deopts'])
         print(f'\nafter {warm_s:.0f} s under the JIT (queue {"idle" if idle else "still busy"}), the tier of each:')
+        print(f'{"self":>6} {"tier":10} {"deopts":>7}  function')
         for tt, _nc, file, line, func in rows:
-            print(f'{tt / total * 100:5.1f}% {tiers.get((file, line)) or "-":10}  {func}')
+            kind, deopts = tiers.get((file, line), (None, 0))
+            print(f'{tt / total * 100:5.1f}% {kind or "-":10} {deopts:7}  {func}')
+        if diag.get().attr_misses:
+            # the LOAD_ATTR sites that took the generic path during the warm-up (PAAL_DIAG=attr_misses, docs/50)
+            misses = diag.attr_misses()
+            total_misses = sum(m.misses for m in misses)
+            print(f'\nLOAD_ATTR generic-path sites: {total_misses} misses at {len(misses)} sites; top:')
+            for m in misses[:15]:
+                how = 'cache missed' if m.cached else 'uncached'
+                print(f'{m.misses:8}  {how:13} {m.qualname} ({m.filename.rsplit("/", 1)[-1]}:{m.line}) .{m.name}')
 
 
 if __name__ == '__main__':
