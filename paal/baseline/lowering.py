@@ -3353,18 +3353,23 @@ class _Lowering:
         self._vstack = live
 
         self._b.block(after)
-        self._inline_take_attr(instr, pos, owner_ref, slot)
+        self._inline_take_attr(instr, pos, owner_ref, slot, fallback_addr=entry.descr_addr if entry.fallback else 0)
 
-    def _inline_take_attr(self, instr: DecodedInstr, pos: int, owner_ref: Value, slot: Value) -> None:
+    def _inline_take_attr(
+            self, instr: DecodedInstr, pos: int, owner_ref: Value, slot: Value, *, fallback_addr: int = 0) -> None:
         # Read the attribute value at `slot` and take a new reference with _Py_TryIncrefCompareStackRef: NULL (unset)
         # or a lost race with a writer on another thread -> the inline deopt. The value is taken OWNED: a body may still
         # contain a generic getattr able to rebind the attribute mid-body, and a borrow would dangle. Replaces the owner
-        # on the vstack (closing it).
+        # on the vstack (closing it). With `fallback_addr` - a plain class default the plan pinned (docs/52) - an unset
+        # slot reads that default instead of deopting (`_saw_final_input = False`, set on few instances: a getter over
+        # it deopted on every other read); the two answers meet in the owner's scratch slot.
         val_o = self._b.load(slot, ty=Ty.L)
         pre = list(self._vstack)
         miss = self._new_cont()
         loaded = self._new_cont()
-        self._b.jnz_nonnull(val_o, loaded, miss)
+        empty = self._new_cont() if fallback_addr else miss
+        home = self._slot_addr(self._nlp + pos) if fallback_addr else None  # (before the branch: both arms store to it)
+        self._b.jnz_nonnull(val_o, loaded, empty)
 
         self._b.block(loaded)
         # strong: the value is held in the body's registers / scratch - not on any frame's visible stack - across the
@@ -3382,6 +3387,18 @@ class _Lowering:
         self._vstack = live
 
         self._b.block(ok)
+        if fallback_addr:
+            home = check.not_none(home)
+            self._b.store(attr, home, ty=Ty.L)
+            join = self._new_cont()
+            self._b.jmp(join)
+            self._b.block(empty)
+            self._b.store(self._b.sr_new(self._b.copy(fallback_addr)), home, ty=Ty.L)
+            self._b.jmp(join)
+            self._b.block(join)
+            self._b.sr_close(owner_ref)  # DECREF_INPUTS: the owner
+            self._vstack[pos] = None     # the value is in its slot
+            return
         self._b.sr_close(owner_ref)  # DECREF_INPUTS: the owner
         self._vstack[pos] = attr
 

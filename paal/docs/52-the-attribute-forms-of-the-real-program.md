@@ -113,12 +113,11 @@ purity - a weakref's call is `PyWeakref_GetRef`, no Python. Both are the next ch
 
 ## Numbers
 
-The settled survey of the HTTP server on the committed state, before the property form: at 300 seconds the queue is
-still busy (369 compiles), 539-564 µs a request against the interpreter's 490 (doc 50: 570 at two minutes, 725
-unsettled), and 298 generic LOAD_ATTR reads a request at 131 sites, by name `_pipeline` 54, `_p` 22, `state` 20, `ref`
-17, `_next_out` 17. `bench real`'s harness gives up settling long before that and reports 1.72×: not a number to
-quote until compile time comes down - a stdlib regex compile that a test touched at threshold 1 took the JIT thread
-30 seconds for `sre_parse._parse` alone.
+The HTTP server, settled (the long run above): 525 µs a request against the interpreter's 444, 1.18× slower, with
+211 generic LOAD_ATTR reads a request at 82 sites - `_pipeline` 53, `_p` 22, `_next_out` 21, `state` 20, `ref` 18.
+Before the property form, at 300 seconds with the queue still busy: 539-564 µs against 490 and 298 generic reads at
+131 sites (doc 50: 570 at two minutes, 725 unsettled). `bench real`'s harness gives up settling long before the queue
+does and reports 1.72×: not a number to quote until compile time comes down.
 
 The whole-program suite (machine idle): nbody 0.37×, fannkuch 0.92×, spectral_norm 0.60×, binary_trees 1.00×, fasta
 1.06×, mandelbrot 0.07×, ray_dc 0.44×, ray_nt 0.34×, records 0.89×, scheduler 1.11×. The glue spot check: attr_sum
@@ -128,6 +127,55 @@ better than doc 50.
 Gates on the final state: the full tree 2538 passed, 132 skipped, 8 xfailed, with `test_no_boxes_leak` the one
 failure (below); the glue fuzzer 40 seeds clean; the inlining, attribute and call modules sequentially clean;
 `make check` clean.
+
+## The long run, and what it found
+
+You asked for the real benchmark run until the queue settles. It does, at about 590 seconds: 1,488 compiles, 272
+code objects (266 optimized, 6 baseline), 418 of them retired by re-tiers. Settled, a request takes 541 µs against
+the interpreter's 460 - 1.18× slower - with 211 generic attribute reads a request at 82 sites left.
+
+What the run also showed is why the number does not move: once the queue was empty, `compiles` kept climbing by 57 a
+second, and the deopt count reached 4.86M for 2.7M requests - a **permanent deopt storm**. Every one of them is
+`SyncIoPipelineDriver._poll`: the long run tiered it up with two of today's property reads spliced in, `output` and
+`saw_final_input`. The second is `return self._saw_final_input`, a class default (`False`) that most pipelines never
+set on the instance - and inside a spliced body an empty slot was the inline deopt, where the caller's own cache pushes
+the default. So the read deopted on nearly every request, the storm recompile (once per code) could not help, and each
+further 64 deopts queued a tier-up request that the runtime answered by doing nothing - the phantom compiles. The body
+read now takes the default too (both answers meet in the owner's scratch slot), and the test covers the unset instance.
+Re-measured: the queue settles at 744 s with 743 compiles and stays settled (no phantom requests), deopts 5,873 for
+1.34M requests - and the settled request is 525 µs against the interpreter's 444, still 1.18×. The storm was not where
+the time went; the 211 generic attribute reads a request, and whatever a sampled profile of the settled run shows, are.
+Two lessons: a long run must be read for deopts per code, not just per-request time; and a no-op tier-up request should
+not count as a compile.
+
+## Where compile time goes
+
+With plain timers around each phase (a profiler's hook makes every compile refuse, fail-closed): in a 150-second run
+the JIT thread spent 149.8 s compiling 197 functions. Of that, pyqbe (`qbe_to_asm`) took 119.3 s and pyasm 25.1 s -
+96% in the two walls. Everything paal does itself - decode 0.2 s, planning 1.2 s, lowering to MIR 1.1 s, the cpy
+passes 2.0 s, rendering the IL text 0.9 s - is 5.4 s, under 4%. An optimizing compile is 459 ms at the median, 2.8 s at
+the 90th percentile, 3.8 s at most (`IoPipelineHandlerContext._outbound`, 615 bytecodes); a baseline compile 179 ms
+at the median. Per bytecode instruction: 5.3 ms optimized, 3.0 ms baseline.
+
+Inside pyqbe, on that biggest function (11,777 IL lines to 15,228 asm lines in 2.1 s): register allocation - `rega`,
+`spill`, `fill_live` - is about 40%, SSA construction and the nine `fill_use` passes about 20%, GVN and GCM 12%, and
+parsing, instruction selection and emission the rest. pyqbe runs at 0.25 ms per IL line, pyasm at 0.04 ms per asm
+line; both are linear in their input, so the input is the lever that does not touch the walls:
+
+- **IL volume.** An optimized compile averages 2,950 IL lines; `_outbound` has 19 IL lines per bytecode. Counted
+  on its IL, 63% of the instructions and 1,868 of its 2,428 blocks are the cpy expansion's (`@x` blocks) - the
+  inline refcount and stackref forms: every open and close is a diamond of blocks (owned / deferred / immortal /
+  shared, each with the thread-id check), and the register allocator pays for every one of them.
+  `legalize(inline_refcounts=...)` is already a switch; a leaner expansion for the common closes, or helper calls
+  where a value is closed once, would shrink pyqbe's input in proportion.
+- **Recompiles.** `_outbound` was compiled four times in 150 s - 15 s of the thread for one function - by the
+  bounded re-tier (up to three) and the storm recompile. Re-tiering a 600-bytecode function because one callee's
+  feedback was unobserved is the wrong trade at this size: the re-tier should be gated on the function's compile
+  cost, or recompile only the inlined body's plan.
+- **Big functions.** 5 ms a bytecode means a 600-bytecode function costs seconds; the queue drained in 590 s mostly
+  on a few dozen of them. A size cap for the optimizing tier (baseline only above it), or splitting the optimizing
+  compile's work per block, are the policy answers; pyqbe itself is a Python port of QBE and was never going to be
+  fast - a C build of the same QBE behind the same text wall would be the other order of magnitude.
 
 ## What did not change, and what was seen
 

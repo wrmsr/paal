@@ -744,6 +744,10 @@ def test_property_getters_are_spliced() -> None:
             md = dict(get_compiled_metadata(read_mode) or {})
         assert md.get('properties'), md
         assert read_mode(switch(on)) is on and read_mode(switch()) is off
+        base = get_code_state(read_mode)['deopts']
+        for _ in range(50):
+            assert read_mode(switch()) is off  # the unset instance reads the class default inside the body: no deopt
+        assert get_code_state(read_mode)['deopts'] == base
         # balanced references - measured in a window no recompile lands in: each compile's metadata pins the default
         # (docs/50's bounded retention), so a re-tier inside the window would show as drift
         for _ in range(4):
