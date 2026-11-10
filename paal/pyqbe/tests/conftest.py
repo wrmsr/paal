@@ -9,14 +9,17 @@ import pytest
 
 
 QBE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', 'ref', 'qbe'))
+PATCHES_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'patches'))
+CASES_DIR = os.path.join(os.path.dirname(__file__), 'cases')
 
 
 def all_ssa_files(underscore: bool = False) -> list[str]:
     # mirror tools/test.sh: test/[!_]*.ssa; the `_`-prefixed dev/debug inputs are excluded from execution there,
-    # but they are valid IL and we run them through the differential tests
+    # but they are valid IL and we run them through the differential tests. Plus pyqbe's own cases (tests/cases):
+    # the inputs behind the patches the reference is built with, in the corpus format.
     return sorted(
         f
-        for f in glob.glob(os.path.join(QBE_DIR, 'test', '*.ssa'))
+        for f in glob.glob(os.path.join(QBE_DIR, 'test', '*.ssa')) + glob.glob(os.path.join(CASES_DIR, '*.ssa'))
         if underscore or not os.path.basename(f).startswith('_')
     )
 
@@ -32,6 +35,11 @@ def _build_qbe(bdir: str) -> str:
             shutil.copy(f, bdir)
     for sub in ('amd64', 'arm64', 'rv64'):
         shutil.copytree(os.path.join(QBE_DIR, sub), os.path.join(bdir, sub))
+    for patch in sorted(glob.glob(os.path.join(PATCHES_DIR, '*.patch'))):
+        # a fix pyqbe carries that the reference does not have yet (each patch's header says which): applied to the
+        # reference's sources, so the differential suite compares against a reference that computes the same thing
+        with open(patch) as fh:
+            subprocess.run(['patch', '-p1', '-d', bdir], stdin=fh, check=True, capture_output=True)
     subprocess.run(
         ['make', '-j', str(os.cpu_count() or 4), 'qbe'],
         cwd=bdir,

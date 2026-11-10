@@ -49,6 +49,9 @@ session (out of tree) and used as the oracle.
 - `test_units.py` — foundation pieces, plus a C dumper compiled on the fly proving the ops table matches `ops.h`.
 - `test_roundtrip.py` — parser/printer vs `qbe -d P` over the corpus.
 - `test_diff.py` — every middle/back-end stage dump (`-d MNCGKAILSR`) vs the reference, exact equality.
+  The reference is built from the submodule plus `patches/` — fixes pyqbe carries that upstream does not have
+  yet, each with the input that showed it under `tests/cases/` (run like the corpus) — so the comparison is
+  against a reference that computes the same thing.
 - `test_targets.py` — emitted assembly vs the reference for the corpus × all six targets, byte-for-byte; plus
   cross execution under qemu when an `aarch64`/`riscv64` cross gcc and qemu are installed (skipped otherwise,
   like `tools/test.sh`'s exit 77).

@@ -150,6 +150,15 @@ class InlinePlan:
     # CALL_PY_WITH_DEFAULTS
     defaults_needed: int = 0
 
+    # a property read (docs/52): the plan sits at a plain-form LOAD_ATTR, not a CALL; the receiver type's version
+    # guards the property's place on it (a data descriptor: no instance shadows it), the getter is `func_addr`, and
+    # the owner is the body's one argument
+    property_version: int = 0
+
+    # objects the body's planned reads bake by address (docs/52: a shadowed class default, pushed for an empty slot or
+    # guarded by its type's version): pinned by the compiled metadata with the plan's code objects
+    pins: tuple[object, ...] = ()
+
     @property
     def is_function_call(self) -> bool:
         return self.code_addr != 0
@@ -317,9 +326,11 @@ def _resolve_value_attrs(
         callee_code: types.CodeType,
         recv_type: type,
         cold: frozenset[str],
+        pins: list[object],
 ) -> dict[int, AttrCacheEntry]:
     # {LOAD_ATTR offset -> (version, value offset, valid offset)} for each body attr read off self that an ordinary
     # class keeps in its instances' inline values (docs/39): _rt plans it exactly as for a caller's own attribute cache.
+    # A plan that pins a class default (docs/52) adds the default to `pins`.
     out: dict[int, AttrCacheEntry] = {}
     for instr in _self_attr_offsets(callee, cold):
         if instr.oparg & 1:
@@ -327,7 +338,9 @@ def _resolve_value_attrs(
         name = callee_code.co_names[instr.oparg >> 1]
         planned = _rt.plan_instance_attr(recv_type, name)
         if planned is not None:
-            out[instr.offset] = AttrCacheEntry(*planned)
+            out[instr.offset], pinned = AttrCacheEntry.from_plan(planned)
+            if pinned is not None:
+                pins.append(pinned)
         elif (field := _rt.plan_tuple_field(recv_type, name)) is not None:  # self is a NamedTuple (docs/45)
             out[instr.offset] = AttrCacheEntry.tuple_field(*field)
     return out
@@ -401,7 +414,7 @@ def analyze_inline(
             else:
                 continue
 
-            call = _consuming_call(instrs, k)
+            call = consuming_call(instrs, k)
             if call is None:
                 continue  # the cache only helps an inline when the method load feeds a CALL in the same block
 
@@ -432,8 +445,10 @@ def _method_plan(
     if callee_code is None:
         return None
 
-    # the call must pass exactly the callee's positional args: self + CALL oparg == co_argcount, no kwnames.
-    if callee_code.co_argcount != 1 + call.oparg:
+    # the call passes self + CALL oparg positional args; parameters past those come from the function's defaults
+    # (docs/52: `self.f(x)` with `def f(self, x, msg=None)`), guarded and bound at the call as a function-call plan's
+    passed = 1 + call.oparg
+    if passed > callee_code.co_argcount:
         return None
 
     inlinable = _inlinable_callee(callee_code, allow_cold=allow_cold)
@@ -448,8 +463,9 @@ def _method_plan(
 
     recv_type = (type_of_addr or {}).get(type_addr)
 
+    pins: list[object] = []
     slot_attrs = _resolve_slot_attrs(callee, callee_code, recv_type, cold) if recv_type is not None else {}
-    value_attrs = _resolve_value_attrs(callee, callee_code, recv_type, cold) if recv_type is not None else {}
+    value_attrs = _resolve_value_attrs(callee, callee_code, recv_type, cold, pins) if recv_type is not None else {}
 
     return InlinePlan(
         func_addr=func_addr,
@@ -464,15 +480,24 @@ def _method_plan(
         slot_attrs=slot_attrs or None,
         value_attrs=value_attrs or None,
         cold=cold,
+        defaults_needed=callee_code.co_argcount - passed,
+        pins=tuple(pins),
     )
 
 
-def _consuming_call(instrs: ta.Sequence[DecodedInstr], k: int) -> DecodedInstr | None:
-    # The CALL in this block whose window starts at the (func, self) pair the method-form LOAD_ATTR at instrs[k]
-    # pushes - the method's call, after its arguments are computed (docs/43). None if anything in between reaches down
-    # into the pair (it is not then a plain argument computation) or no such CALL follows.
+def consuming_call(instrs: ta.Sequence[DecodedInstr], k: int) -> DecodedInstr | None:
+    """
+    The CALL in this block whose window starts at the (func, self) pair the LOAD_ATTR at instrs[k] pushes - the
+    method's call, after its arguments are computed (docs/43). None if anything in between reaches down into the pair
+    (it is not then a plain argument computation), or no such CALL follows: a CALL_FUNCTION_EX consuming the pair, say,
+    whose second slot is no self slot (docs/52) - the pair must not be made for it.
+    """
+
     base = instrs[k].stack_depth - 1  # the owner's depth: func lands there, self above it
-    for instr in instrs[k + 1:]:
+    start = k + 1
+    if not (instrs[k].oparg & 1) and start < len(instrs) and instrs[start].opinfo.name == 'PUSH_NULL':
+        start += 1  # a plain-form read fused with its PUSH_NULL (docs/52): the pair is complete after it
+    for instr in instrs[start:]:
         if instr.opinfo.name == 'CALL' and instr.stack_depth - 2 - instr.oparg == base:
             return instr
         if instr.stack_depth - instr.opinfo.pops(instr.oparg) < base + 2:
@@ -527,6 +552,56 @@ def function_call_plan(
         bound=bound,
         defaults_needed=callee_code.co_argcount - passed,
     )
+
+
+def property_plan(
+        instr: DecodedInstr,
+        recv_type: type,
+        name: str,
+        *,
+        allow_cold: bool = True,
+) -> tuple[InlinePlan, object] | None:
+    """
+    The plan for splicing a property's getter at the plain-form LOAD_ATTR `instr` that reads `name` off `recv_type`
+    (docs/52) - CPython's LOAD_ATTR_PROPERTY, inlined - plus the property object to pin; or None: the name must be a
+    plain `property` with a plain-function getter of one parameter on a type that resolves attributes as `object` does.
+    """
+
+    prop = next((k.__dict__[name] for k in recv_type.__mro__ if name in k.__dict__), None)
+    if type(prop) is not property or not isinstance(prop.fget, types.FunctionType):
+        return None
+    hooks = ('__getattribute__', '__getattr__')
+    if any(h in k.__dict__ for k in recv_type.__mro__ if k is not object for h in hooks):
+        return None  # the type resolves attributes its own way: the generic path keeps that
+    fget = prop.fget
+    code = fget.__code__
+    if code.co_argcount != 1:
+        return None
+    inlinable = _inlinable_callee(code, allow_cold=allow_cold)
+    if inlinable is None:
+        return None
+    callee, cold = inlinable
+    version = _rt.type_version(recv_type)
+    if not version:
+        return None
+    pins: list[object] = []
+    value_attrs = _resolve_value_attrs(callee, code, recv_type, cold, pins)
+    return InlinePlan(
+        func_addr=id(fget),
+        callee=callee,
+        callee_code=code,
+        base_depth=instr.stack_depth - 1,
+        n_in=1,
+        argcount=1,
+        callee_nlocalsplus=code.co_nlocals,
+        callee_framesize=code.co_nlocals + code.co_stacksize,
+        name_addrs=_name_addrs(callee, code, cold),
+        slot_attrs=_resolve_slot_attrs(callee, code, recv_type, cold) or None,
+        value_attrs=value_attrs or None,
+        cold=cold,
+        property_version=version,
+        pins=tuple(pins),
+    ), prop
 
 
 def _plan_function_calls(

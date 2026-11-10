@@ -6,14 +6,20 @@ free-threaded try-incref. Every miss falls back to the generic getattr.
 
 Each case here is a way for a guard to have to fail - and the result must be exactly the interpreter's.
 """
+import dis
+import re
+import sys
 import threading
 import time
+import traceback
 
 import pytest
 
+from .. import get_code_state
 from .. import get_compiled_metadata
 from ..testing import jit_session
 from ..testing import native_backend
+from ..testing import wait_jit_idle
 
 
 ##
@@ -401,3 +407,357 @@ def test_store_attr_concurrent_writers() -> None:
         for t in threads:
             t.join()
         assert not errors, errors[:3]
+
+
+_DEFAULTS_SRC = """
+import enum
+
+class State(enum.Enum):
+    NEW = 1
+    READY = 2
+
+class Pipe:
+    depth = 0                 # a class default of an immutable type (int), shadowed by the instance value
+    state = State.NEW         # one whose own type is mutable (an enum class): guarded by that type's version too
+    LIMIT = 7                 # class constants read through the instance, set on no instance
+    FLAG = False
+    KINDS = frozenset({int})
+
+    def __init__(self, depth, state):
+        self.depth = depth
+        self.state = state
+
+def read_defaults(p):
+    return p.depth, p.state
+
+def read_constants(p):
+    return p.LIMIT, p.FLAG, p.KINDS
+
+def sum_limit(p, n):
+    s = 0
+    for i in range(n):
+        s += p.LIMIT
+    return s
+"""
+
+
+def _defaults() -> dict:
+    ns: dict = {}
+    exec(compile(_DEFAULTS_SRC, '<defaults>', 'exec'), ns)  # noqa: S102
+    return ns
+
+
+def test_instance_values_shadowing_class_defaults() -> None:
+    # CPython's `shadow` case (docs/52): a class attribute that is not a data descriptor loses to an instance value of
+    # the name, so the instance-value cache applies - the slot being set is its guard. A default of a mutable type (an
+    # enum member) could become a data descriptor through its own class, so that type's version is guarded as well.
+    with _jit():
+        ns = _defaults()
+        pipe, state, read = ns['Pipe'], ns['State'], ns['read_defaults']
+        md = _tier_up(read, pipe(3, state.READY))
+        cache = md.get('attr_cache') or {}
+        assert len(cache) == 2, md
+        by_version = sorted(cache.values(), key=lambda e: e.descr_version)
+        # both defaults ride along as the empty slot's answer; the enum member's type is guarded (its version), the
+        # int's is immutable (0)
+        assert by_version[0].descr_addr == id(0) and by_version[0].descr_version == 0 and by_version[0].fallback
+        assert by_version[1].descr_addr == id(state.NEW) and by_version[1].descr_version and by_version[1].fallback
+        new, ready = state.NEW, state.READY  # (taken now: a __get__ on the class below would answer for these too)
+        p = pipe(5, ready)
+        assert read(p) == (5, ready)
+        bare = pipe.__new__(pipe)  # no instance values of the names: the class defaults, through the generic path
+        assert read(bare) == (0, new)
+        # the enum class gains a __get__: a non-data descriptor, the instance value still wins; then a __set__ too:
+        # its members are data descriptors now and win over the instance values (the default's type version moved)
+        state.__get__ = lambda self, obj, owner=None: ('got', self)
+        assert read(p) == (5, ready)
+        state.__set__ = lambda self, obj, value: None
+        assert read(p) == (5, ('got', new))
+        del state.__set__, state.__get__
+        assert read(p) == (5, ready)
+        pipe.depth = property(lambda self: 'prop')  # a data descriptor on the owner: that version moves
+        assert read(p) == ('prop', ready)
+
+
+def test_class_constants_through_an_instance() -> None:
+    # CPython's LOAD_ATTR_NONDESCRIPTOR_WITH_VALUES (docs/52), with a new reference to the pinned value: identity,
+    # balance, and every way the guards fail - an instance gaining the name (the shared keys move), the class rebinding
+    # it (its version moves), an instance whose inline values were detached.
+    with _jit():
+        ns = _defaults()
+        pipe, state, read = ns['Pipe'], ns['State'], ns['read_constants']
+        p = pipe(1, state.NEW)
+        md = _tier_up(read, p)
+        assert len(md.get('class_value_cache') or {}) == 3, md
+        kinds = pipe.KINDS
+        assert read(p) == (7, False, kinds) and read(p)[2] is kinds
+        before = sys.getrefcount(kinds)
+        for _ in range(500):
+            read(p)
+        assert sys.getrefcount(kinds) == before
+        q = pipe(2, state.NEW)
+        q.FLAG = True  # an instance attribute of the name: no instance can hit any more; both answers stay right
+        assert read(q) == (7, True, kinds) and read(p) == (7, False, kinds)
+        pipe.KINDS = frozenset()  # the class rebinds it
+        assert read(p)[2] == frozenset()
+        r = pipe(3, state.NEW)
+        r.__dict__ = {'LIMIT': 99}  # values detached into a real dict
+        assert read(r) == (99, False, frozenset())
+        # a read inside a carried int loop (the miss path flushes and deopts there)
+        total = ns['sum_limit']
+        md = _tier_up(total, p, 50)
+        assert md.get('loop_carried') and md.get('class_value_cache'), md
+        assert total(p, 50) == 350
+        pipe.LIMIT = 10 ** 30
+        assert total(p, 3) == 3 * 10 ** 30
+
+
+_CLASS_SRC = """
+import enum
+
+class Color(enum.Enum):
+    RED = 1
+    BLUE = 2
+
+class Outer:
+    LIMIT = 3
+    class Inner:
+        pass
+    State = Color
+    def helper(self):
+        return 'helper'
+
+class Pipe:
+    _invalidated = False            # a plain class default: most instances never set it, a few do
+    def __init__(self, invalidate=False):
+        self.n = 0
+        if invalidate:
+            self._invalidated = True
+
+def read_class(cls):
+    return cls.LIMIT, cls.Inner, cls.State, cls.helper
+
+from paal.utils.check import check  # import-bound: the plain-form read (docs/52)
+
+def star_call(xs):
+    out = []
+    for x in xs:
+        out.append(check.not_none(*(x,)))  # CALL_FUNCTION_EX consumes the pair: no self slot, so no fusion
+    return out
+
+def read_member(color_cls):
+    return color_cls.RED
+
+def read_nested():
+    return Outer.State.BLUE
+
+def invalidated(p):
+    return p._invalidated
+"""
+
+
+def _classes() -> dict:
+    ns: dict = {}
+    exec(compile(_CLASS_SRC, '<classes>', 'exec'), ns)  # noqa: S102
+    return ns
+
+
+def test_class_receivers() -> None:
+    # CPython's LOAD_ATTR_CLASS (docs/52): the receiver is the class itself, recorded as such by feedback; a nested
+    # class, a constant, a function read on its class, an enum member (its type mutable: that type's version guarded
+    # too, where CPython gives up). Misses: another class, the class rebinding the name, an instance instead.
+    with _jit():
+        ns = _classes()
+        outer, color, read = ns['Outer'], ns['Color'], ns['read_class']
+        md = _tier_up(read, outer)
+        assert len(md.get('class_attr_cache') or {}) == 4, md
+        assert read(outer) == (3, outer.Inner, color, outer.helper)
+        inner = outer.Inner
+        before = sys.getrefcount(inner), sys.getrefcount(outer.helper)
+        for _ in range(500):
+            read(outer)
+        assert (sys.getrefcount(inner), sys.getrefcount(outer.helper)) == before
+
+        class Other:
+            LIMIT, Inner, State, helper = 9, int, str, len
+
+        assert read(Other) == (9, int, str, len)  # another class: the version differs
+        outer.LIMIT = 4  # the class rebinds a name: its version moves
+        assert read(outer) == (4, inner, color, outer.helper)
+        got = read(outer())  # an instance receiver: the generic path, a bound method in the last place
+        assert got[:3] == (4, inner, color) and got[3].__func__ is outer.helper
+
+        md = _tier_up(ns['read_member'], color)
+        assert md.get('class_attr_cache'), md
+        assert ns['read_member'](color) is color.RED
+        md = _tier_up(ns['read_nested'])
+        assert len(md.get('class_attr_cache') or {}) == 2, md  # Outer.State, then .BLUE on the enum class
+        assert ns['read_nested']() is color.BLUE
+
+
+def test_a_star_call_after_a_plain_method_read_is_not_fused() -> None:
+    # `self._lock.__exit__(*args)` (threading.Condition) deadlocked the test suite when the fused pair met
+    # CALL_FUNCTION_EX, whose second slot is not a self slot (docs/52): the receiver was dropped
+    with _jit():
+        ns = _classes()
+        md = _tier_up(ns['star_call'], [1, 2, 3])
+        assert md.get('fused_nulls') is None, md
+        assert ns['star_call']([4, 5]) == [4, 5]
+        with pytest.raises(ValueError, match='None'):
+            ns['star_call']([None])
+
+
+def test_a_class_default_answers_for_the_empty_slot() -> None:
+    # `_invalidated = False` on the class, True on the few instances that set it (docs/52): one instance-value cache
+    # serves both - the slot when set, the pinned default when not - and no read takes the generic path
+    with _jit():
+        ns = _classes()
+        pipe, read = ns['Pipe'], ns['invalidated']
+        plain, flagged = pipe(), pipe(invalidate=True)
+        md = _tier_up(read, plain)
+        entry = next(iter((md.get('attr_cache') or {}).values()), None)
+        assert entry is not None and entry.fallback and entry.descr_addr == id(False), md
+        assert read(plain) is False and read(flagged) is True
+        plain._invalidated = True
+        assert read(plain) is True
+        del plain._invalidated
+        assert read(plain) is False
+        pipe._invalidated = None  # the class rebinds the default: the version moves
+        assert read(plain) is None and read(flagged) is True
+
+
+_PROPERTY_SRC = """
+import enum
+
+from paal.utils.check import check
+
+class Ref:
+    def __init__(self, p, n=3):
+        self._p = p
+        self._n = n
+
+    @property
+    def pipeline(self):       # the real program's shape: a checked read of an instance value, through a global
+        return check.not_none(self._p)
+
+    @property
+    def doubled(self):
+        return self._n * 2
+
+    @property
+    def loud(self):
+        print('side effect')  # a call the body cannot splice: not pure, never planned
+        return self._n
+
+class Mode(enum.Enum):
+    OFF = 0
+    ON = 1
+
+class Switch:
+    _mode = Mode.OFF           # an enum default (a mutable type): the body's read guards that type's version too
+    def __init__(self, mode=None):
+        if mode is not None:
+            self._mode = mode
+    @property
+    def mode(self):
+        return self._mode
+
+def read(r):
+    return r.pipeline, r.doubled
+
+def read_mode(s):
+    return s.mode
+
+def read_loud(r):
+    return r.loud
+
+def sum_doubled(rs):
+    s = 0
+    for r in rs:
+        s = s + r.doubled
+    return s
+"""
+
+
+def _properties() -> dict:
+    ns: dict = {}
+    exec(compile(_PROPERTY_SRC, '<properties>', 'exec'), ns)  # noqa: S102
+    return ns
+
+
+def test_property_getters_are_spliced() -> None:
+    # CPython's LOAD_ATTR_PROPERTY, inlined (docs/52): the getter's body at the read, guarded by the type's version
+    # (a property is a data descriptor: nothing on the instance shadows it); its deopt re-runs the read in the
+    # interpreter, so a raise inside the getter has the getter's frame; replacing the property takes over; a getter
+    # with a side effect is not pure and keeps the generic path
+    ns = _properties()
+    ref, read = ns['Ref'], ns['read']
+    # (before the session: at threshold 1, dis and the regex compiler would be compiled too - sre_parse._parse alone
+    # takes the JIT thread half a minute - and the queue would starve the functions under test)
+    offsets = {i.argval: i.offset for i in dis.get_instructions(read) if i.opname == 'LOAD_ATTR'}
+    re.compile('None')
+    with _jit():
+        r = ref('P')
+        md = _tier_up(read, r)
+        for _ in range(8):  # the getters' own feedback fills in after their first compile: the bounded re-tier
+            if md.get('properties'):
+                break
+            for _ in range(80):
+                read(r)
+            wait_jit_idle()
+            md = dict(get_compiled_metadata(read) or {})
+        # `doubled` is spliced; `pipeline` is not yet: its body's plain-form method read (`check.not_none`, the fused
+        # shape at top level) is still the generic getattr inside a body, so the body is not pure (docs/52)
+        assert md.get('properties') == (offsets['doubled'],), (md.get('properties'), offsets)
+        assert read(r) == ('P', 6)
+        base = get_code_state(read)['deopts']
+        before = sys.getrefcount(r), sys.getrefcount(r._p)
+        for _ in range(300):
+            assert read(r) == ('P', 6)
+        assert get_code_state(read)['deopts'] == base
+        assert (sys.getrefcount(r), sys.getrefcount(r._p)) == before
+        with pytest.raises(ValueError, match='None') as info:
+            read(ref(None))
+        assert [f.name for f in traceback.extract_tb(info.value.__traceback__)][1:3] == ['read', 'pipeline']
+        md = _tier_up(ns['read_loud'], r)
+        assert not md.get('properties'), md
+        assert ns['read_loud'](r) == 3
+
+        rs = [ref('x', 2)] * 10
+        md = _tier_up(ns['sum_doubled'], rs)
+        assert ns['sum_doubled'](rs) == 40
+
+        ref.doubled = property(lambda self: 'replaced')  # the type's version moves: the new getter, generically
+        assert read(r) == ('P', 'replaced')
+
+        # a getter over an enum-defaulted field (the real program's `state`): the body's read pins the default and
+        # guards its type; an instance without the value misses (the inline deopt) to the class default
+        switch, mode, read_mode = ns['Switch'], ns['Mode'], ns['read_mode']
+        on, off = mode.ON, mode.OFF
+        md = _tier_up(read_mode, switch(on))
+        for _ in range(8):
+            if md.get('properties'):
+                break
+            for _ in range(80):
+                read_mode(switch(on))
+            wait_jit_idle()
+            md = dict(get_compiled_metadata(read_mode) or {})
+        assert md.get('properties'), md
+        assert read_mode(switch(on)) is on and read_mode(switch()) is off
+        # balanced references - measured in a window no recompile lands in: each compile's metadata pins the default
+        # (docs/50's bounded retention), so a re-tier inside the window would show as drift
+        for _ in range(4):
+            wait_jit_idle()
+            retired = get_code_state(read_mode)['retired']
+            off_refs = sys.getrefcount(off)
+            for _ in range(200):
+                read_mode(switch(on))
+                read_mode(switch())
+            if get_code_state(read_mode)['retired'] == retired:
+                assert sys.getrefcount(off) == off_refs
+                break
+        else:
+            pytest.fail('a compile landed in every window')
+        mode.__get__ = lambda self, obj, owner=None: ('got', self)
+        mode.__set__ = lambda self, obj, value: None  # the default's type: a data descriptor now, it wins
+        assert read_mode(switch(on)) == ('got', off)

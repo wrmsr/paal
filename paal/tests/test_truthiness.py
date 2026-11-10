@@ -103,3 +103,45 @@ def test_a_list_released_by_the_truth_test() -> None:
         assert fresh_list_truth(3) == 1
         assert fresh_list_truth(0) == 0
         assert len(_FINALIZED) == 3
+
+
+_READINESS_SRC = """
+import select
+
+def readiness(ready, read_fd, write_fd):
+    readable = writable = False
+    for fd, ev in ready:
+        if ev & select.POLLNVAL:
+            raise ValueError(f'filedescriptor {fd} is not open')
+        if fd == read_fd and ev & (select.POLLIN | select.POLLHUP | select.POLLERR):
+            readable = True
+        if fd == write_fd and ev & (select.POLLOUT | select.POLLHUP | select.POLLERR):
+            writable = True
+    return readable, writable
+"""
+
+
+def test_a_specialized_truth_widened_under_register_pressure() -> None:
+    # The poll loop that hung the real program (docs/51): TO_BOOL_INT's 0/1 flag is widened to a long for the bool
+    # object's address arithmetic, and in a function with this much live state the flag is spilled - as a word, in
+    # qbe's copy pass's eye, that a long then read back with its neighbour's bits above (pyqbe/patches). `writable`
+    # was never True; the caller polled forever.
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+    import select  # noqa: PLC0415
+
+    ns: dict = {}
+    exec(compile(_READINESS_SRC, '<readiness>', 'exec'), ns)  # noqa: S102
+    fn = ns['readiness']
+    rw = select.POLLIN | select.POLLOUT
+    cases = [
+        ([(3, rw)], 3, 3), ([(3, rw)], 3, None), ([(3, select.POLLIN)], 3, 3), ([(3, select.POLLOUT)], None, 3),
+        ([(3, rw), (4, select.POLLIN)], 4, 3), ([(3, select.POLLHUP)], 3, 3), ([], 3, 3),
+    ]
+    expected = [fn(*c) for c in cases]
+    with jit_session(threshold=1, specialize=True):
+        md = drive_to_optimized(fn, *cases[0])
+        assert 'tobool:int' in (md.get('specialized') or {}).values(), md.get('specialized')
+        assert [fn(*c) for c in cases] == expected
+        with pytest.raises(ValueError, match='not open'):
+            fn([(3, select.POLLNVAL)], 3, 3)

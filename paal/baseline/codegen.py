@@ -30,6 +30,8 @@ from ..targets import Target
 from ..targets import get_native_target
 from .caches import AttrCacheEntry
 from .caches import BuiltinCall
+from .caches import ClassAttrEntry
+from .caches import ClassValueEntry
 from .caches import GlobalCacheCells
 from .caches import MethodCacheEntry
 from .caches import RecordCtor
@@ -44,9 +46,11 @@ from .frontend import decode
 from .inline import InlinePlan
 from .inline import ResolvedCallee
 from .inline import analyze_inline
+from .inline import consuming_call
 from .inline import function_call_plan
 from .inline import inline_global_key
 from .inline import plan_is_pure
+from .inline import property_plan
 from .loops import LoopCarryPlan
 from .loops import analyze_loop_carry
 from .lowering import bytecode_notes
@@ -121,6 +125,14 @@ class Codegen:
 
     # {LOAD_ATTR offset -> its instance-value attribute cache}
     attr_cache: dict[int, AttrCacheEntry] | None = None
+    # {LOAD_ATTR offset -> a class attribute read through the instance} (docs/52)
+    class_value_cache: dict[int, ClassValueEntry] | None = None
+    # {LOAD_ATTR offset -> a class receiver's attribute} (docs/52)
+    class_attr_cache: dict[int, ClassAttrEntry] | None = None
+    # plain-form LOAD_ATTR offsets whose method cache is fused with the PUSH_NULL after them (docs/52)
+    fused_nulls: tuple[int, ...] | None = None
+    # plain-form LOAD_ATTR offsets where a property's getter is spliced (docs/52)
+    properties: tuple[int, ...] | None = None
 
     # {STORE_ATTR offset -> its planned store}
     store_cache: dict[int, StoreAttrEntry] | None = None
@@ -208,6 +220,18 @@ def build_compiled(code: types.CodeType, cg: Codegen, *, kind: str) -> CompiledC
 
     if cg.attr_cache:
         metadata['attr_cache'] = dict(cg.attr_cache)  # {LOAD_ATTR offset -> AttrCacheEntry}, for observability/tests
+
+    if cg.class_value_cache:
+        metadata['class_value_cache'] = dict(cg.class_value_cache)  # {LOAD_ATTR offset -> ClassValueEntry}
+
+    if cg.class_attr_cache:
+        metadata['class_attr_cache'] = dict(cg.class_attr_cache)  # {LOAD_ATTR offset -> ClassAttrEntry}
+
+    if cg.fused_nulls:
+        metadata['fused_nulls'] = cg.fused_nulls  # the plain-form method reads fused with their PUSH_NULL
+
+    if cg.properties:
+        metadata['properties'] = cg.properties  # the property reads whose getter is spliced
 
     return CompiledCode(mem, metadata)
 
@@ -398,6 +422,7 @@ def _specialize_inline_plan(
     # LOAD_ATTR_INSTANCE_VALUE or LOAD_ATTR_SLOT, each read carrying its own type-version guard (a miss is the inline
     # deopt), which makes such a body pure.
     value_attrs = dict(plan.value_attrs or {})
+    pins: list[object] = list(plan.pins)
     planned = set(plan.slot_attrs or {}) | set(value_attrs)
     for instr in plan.hot_instrs():
         if instr.opinfo.name != 'LOAD_ATTR' or (instr.oparg & 1) or instr.offset in planned:
@@ -408,7 +433,9 @@ def _specialize_inline_plan(
         recv_type = site.operands[0].type
         name = plan.callee_code.co_names[instr.oparg >> 1]
         if (entry := _rt.plan_instance_attr(recv_type, name)) is not None:
-            value_attrs[instr.offset] = AttrCacheEntry(*entry)
+            value_attrs[instr.offset], pinned = AttrCacheEntry.from_plan(entry)
+            if pinned is not None:
+                pins.append(pinned)  # (a shadowed class default, docs/52: pinned with the plan)
         elif (slot := _rt.plan_slot_attr(recv_type, name)) is not None:
             value_attrs[instr.offset] = AttrCacheEntry(slot[0], slot[1], 0)
         elif (field := _rt.plan_tuple_field(recv_type, name)) is not None:
@@ -437,6 +464,7 @@ def _specialize_inline_plan(
 
     return dc.replace(
         plan,
+        pins=tuple(pins),
         spec=spec or None,
         const_rhs={
             off: v
@@ -483,16 +511,28 @@ def _plan_method_cache(
         decoded: DecodedCode,
         fb: FeedbackBuffer,
         co_names: tuple[str, ...],
-) -> tuple[dict[int, MethodCacheEntry], list[object], dict[int, tuple[MethodCacheEntry, ...]]]:
+) -> tuple[dict[int, MethodCacheEntry], list[object], dict[int, tuple[MethodCacheEntry, ...]], dict[int, int]]:
     # From recorded feedback, build the method inline cache: {LOAD_ATTR (method form) offset -> MethodCacheEntry} for
     # monomorphic-receiver sites: dict-less types per _resolve_method, ordinary classes per _rt.plan_instance_method.
     # Also returns the type/func objects to keep alive (their addresses are baked into the code), pinned by the
-    # compiled metadata.
+    # compiled metadata. A plain-form LOAD_ATTR followed by PUSH_NULL - `check.not_none(x)` on an import-bound
+    # instance, which the compiler never emits in the method form (docs/52) - is planned the same way and fused with
+    # its PUSH_NULL: {LOAD_ATTR offset -> that PUSH_NULL's offset} is the fourth result, the PUSH_NULL then a no-op.
     layout = _rt.get_type_layout()
     readout = fb.readout()
     cache: dict[int, MethodCacheEntry] = {}
     poly: dict[int, tuple[MethodCacheEntry, ...]] = {}
     keepalive: list[object] = []
+    fused: dict[int, int] = {}
+    # (only when a CALL consumes the pair: CALL_FUNCTION_EX takes [callable, NULL, args] with no self slot, so the
+    # pair would lose its receiver - `self._lock.__exit__(*args)`)
+    push_null_after: dict[int, int] = {
+        la.offset: pn.offset
+        for b in decoded.blocks
+        for k, (la, pn) in enumerate(zip(b.instrs, b.instrs[1:]))
+        if la.opinfo.name == 'LOAD_ATTR' and not (la.oparg & 1) and pn.opinfo.name == 'PUSH_NULL' and
+        consuming_call(b.instrs, k) is not None
+    }
 
     def plan_one(recv_type: type, name: str) -> tuple[MethodCacheEntry, object] | None:
         resolved = _resolve_method(
@@ -511,7 +551,10 @@ def _plan_method_cache(
         return None
 
     for instr in decoded.instrs:
-        if instr.opinfo.name != 'LOAD_ATTR' or not (instr.oparg & 1):  # method-load form only (oparg & 1)
+        if instr.opinfo.name != 'LOAD_ATTR':
+            continue
+        method_form = bool(instr.oparg & 1)
+        if not method_form and instr.offset not in push_null_after:
             continue
 
         site = readout.get(instr.offset)
@@ -524,22 +567,53 @@ def _plan_method_cache(
             if (one := plan_one(operand.type, name)) is not None:
                 cache[instr.offset] = one[0]
                 keepalive += [operand.type, one[1]]
+                if not method_form:
+                    fused[instr.offset] = push_null_after[instr.offset]
 
-        elif operand.state == 'bimorphic' and operand.type is not None and operand.type2 is not None:
+        elif method_form and operand.state == 'bimorphic' and operand.type is not None and \
+                operand.type2 is not None:
             # two receiver classes (docs/43): a two-way cache, each entry with its own guards
             first, second = plan_one(operand.type, name), plan_one(operand.type2, name)
             if first is not None and second is not None:
                 poly[instr.offset] = (first[0], second[0])
                 keepalive += [operand.type, first[1], operand.type2, second[1]]
 
-    return cache, keepalive, poly
+    return cache, keepalive, poly, fused
+
+
+def _plan_property_reads(
+        decoded: DecodedCode,
+        fb: FeedbackBuffer,
+        co_names: tuple[str, ...],
+        *,
+        planned: ta.Container[int],
+        allow_cold: bool,
+) -> tuple[dict[int, InlinePlan], list[object]]:
+    # {LOAD_ATTR offset -> the getter's inline plan} for each plain-form read of a property off one receiver type
+    # (docs/52), with the type and the property to pin; sites the attribute caches took are skipped
+    readout = fb.readout()
+    plans: dict[int, InlinePlan] = {}
+    keepalive: list[object] = []
+    for instr in decoded.instrs:
+        if instr.opinfo.name != 'LOAD_ATTR' or (instr.oparg & 1) or instr.offset in planned:
+            continue
+        site = readout.get(instr.offset)
+        if site is None or not site.is_monomorphic or site.operands[0].type is None or \
+                site.operands[0].receiver is not None:
+            continue
+        recv_type = site.operands[0].type
+        planned_prop = property_plan(instr, recv_type, co_names[instr.oparg >> 1], allow_cold=allow_cold)
+        if planned_prop is not None:
+            plans[instr.offset] = planned_prop[0]
+            keepalive += [recv_type, planned_prop[1]]
+    return plans, keepalive
 
 
 def _plan_attr_cache(
         decoded: DecodedCode,
         fb: FeedbackBuffer,
         co_names: tuple[str, ...],
-) -> tuple[dict[int, AttrCacheEntry], list[object]]:
+) -> tuple[dict[int, AttrCacheEntry], list[object], dict[int, ClassValueEntry], dict[int, ClassAttrEntry]]:
     # From recorded feedback, plan an attribute inline cache at each attribute-form LOAD_ATTR (oparg & 1 == 0) whose
     # receiver stayed one type, when CPython would read it as LOAD_ATTR_INSTANCE_VALUE: the name absent from the type
     # (no descriptor), stored in the instance's inline values. _rt does the analysis against the real type (the shared
@@ -547,6 +621,8 @@ def _plan_attr_cache(
     # are emitted by the lowering, each miss falling back to the generic getattr (docs/39).
     readout = fb.readout()
     cache: dict[int, AttrCacheEntry] = {}
+    class_values: dict[int, ClassValueEntry] = {}
+    class_attrs: dict[int, ClassAttrEntry] = {}
     keepalive: list[object] = []
 
     for instr in decoded.instrs:
@@ -559,18 +635,30 @@ def _plan_attr_cache(
 
         recv_type = site.operands[0].type
         name = co_names[instr.oparg >> 1]
+        if (recv := site.operands[0].receiver) is not None:
+            # the receiver was one class, itself (docs/52): its attribute, guarded by the class's version
+            if (ca := _rt.plan_class_attr(recv, name)) is not None:
+                class_attrs[instr.offset] = ClassAttrEntry(ca[0], ca[1], id(ca[2]), ca[3])
+                keepalive += [recv, ca[2]]
+            continue
         plan = _rt.plan_instance_attr(recv_type, name)
         if plan is not None:
-            cache[instr.offset] = AttrCacheEntry(*plan)
+            cache[instr.offset], pinned = AttrCacheEntry.from_plan(plan)
+            if pinned is not None:
+                keepalive.append(pinned)  # the shadowed default, whose type the guard reads (docs/52)
         elif (slot := _rt.plan_slot_attr(recv_type, name)) is not None:
             cache[instr.offset] = AttrCacheEntry(slot[0], slot[1], 0)  # LOAD_ATTR_SLOT (docs/42)
         elif (field := _rt.plan_tuple_field(recv_type, name)) is not None:
             cache[instr.offset] = AttrCacheEntry.tuple_field(*field)  # a NamedTuple field (docs/45)
+        elif (cv := _rt.plan_class_value(recv_type, name)) is not None:
+            # a class constant through the instance (docs/52): the value pinned with the type
+            class_values[instr.offset] = ClassValueEntry(cv[0], cv[1], cv[2], id(cv[3]))
+            keepalive.append(cv[3])
         else:
             continue
         keepalive.append(recv_type)
 
-    return cache, keepalive
+    return cache, keepalive, class_values, class_attrs
 
 
 def _namedtuple_new(cls: type) -> types.FunctionType | None:
@@ -897,8 +985,12 @@ def codegen(
     float_locals: FloatLocalsPlan | None = None
     inline_plans: dict[int, InlinePlan] | None = None
     attr_cache: dict[int, AttrCacheEntry] | None = None
+    class_values: dict[int, ClassValueEntry] | None = None
+    class_attrs: dict[int, ClassAttrEntry] | None = None
+    property_plans: dict[int, InlinePlan] = {}
     store_cache: dict[int, StoreAttrEntry] | None = None
     global_cells: GlobalCacheCells | None = None
+    fused_nulls: dict[int, int] = {}
     inline_pending = False
     record_ctors: dict[int, RecordCtor] = {}
     builtin_calls: dict[int, BuiltinCall] = {}
@@ -906,8 +998,9 @@ def codegen(
 
     if specialize is not None:
         spec, const_rhs = _plan_specialization(decoded, specialize)
-        method_cache, keepalive, poly_method_cache = _plan_method_cache(decoded, specialize, code.co_names)
-        attr_cache, attr_keep = _plan_attr_cache(decoded, specialize, code.co_names)
+        method_cache, keepalive, poly_method_cache, fused_nulls = _plan_method_cache(
+            decoded, specialize, code.co_names)
+        attr_cache, attr_keep, class_values, class_attrs = _plan_attr_cache(decoded, specialize, code.co_names)
         store_cache, store_keep = _plan_store_cache(decoded, specialize, code.co_names)
         keepalive = keepalive + attr_keep + store_keep
 
@@ -956,8 +1049,31 @@ def codegen(
             if deep_unresolved:
                 unresolved_callees = tuple(sorted(set(unresolved_callees) | set(deep_unresolved)))
                 inline_pending = True
-            # nested callees' code objects are baked too (their names, the guard's code identity)
+            # nested callees' code objects are baked too (their names, the guard's code identity), and whatever the
+            # bodies' planned reads pin (docs/52)
             keepalive += [sub.callee_code for p in inline_plans.values() for sub in p.tree()]
+            keepalive += [o for p in inline_plans.values() for sub in p.tree() for o in sub.pins]
+
+        # each plain-form LOAD_ATTR of a property on its one receiver type (docs/52): the getter's body spliced at the
+        # read, specialized from the getter's own feedback and admitted only pure, exactly as a call's body is
+        property_plans, prop_keep = _plan_property_reads(
+            decoded, specialize, code.co_names,
+            planned=set(attr_cache or ()) | set(class_values or ()) | set(class_attrs or ()), allow_cold=allow_cold)
+        if property_plans and callee_feedback is not None:
+            property_plans = {
+                off: _specialize_inline_plan(
+                    p, callee_feedback, resolve_code, allow_cold=allow_cold, unresolved=deep_unresolved)
+                for off, p in property_plans.items()
+            }
+        if property_plans:
+            property_plans = {off: _stamp_purity(p) for off, p in property_plans.items()}
+            inline_pending = inline_pending or any(p.pending for p in property_plans.values())
+            property_plans = {off: p for off, p in property_plans.items() if p.pure}
+            keepalive += prop_keep + [sub.callee_code for p in property_plans.values() for sub in p.tree()]
+            keepalive += [o for p in property_plans.values() for sub in p.tree() for o in sub.pins]
+            if deep_unresolved:
+                unresolved_callees = tuple(sorted(set(unresolved_callees) | set(deep_unresolved)))
+                inline_pending = True
 
         # every LOAD_GLOBAL gets a self-filling cache cell (docs/42): no feedback needed, the cells fill at run time -
         # the code's own, keyed by offset, and each inlined body's (docs/44), keyed by (callee code, offset)
@@ -993,6 +1109,9 @@ def codegen(
                 inline_plans=inline_plans,
                 poly_method_cache=poly_method_cache,
                 attr_cache=attr_cache,
+                class_values=class_values,
+                class_attrs=class_attrs,
+                property_plans=property_plans,
                 global_cells=global_cells.offsets if global_cells is not None else None,
             )
             # the float locals kept as deferred doubles (docs/48) - those the loop does not carry
@@ -1027,6 +1146,10 @@ def codegen(
         float_locals=float_locals,
         inline_plans=inline_plans,
         attr_cache=attr_cache,
+        class_values=class_values,
+        class_attrs=class_attrs,
+        property_plans=property_plans,
+        fused_nulls=frozenset(fused_nulls.values()),
         consts=code.co_consts,
         global_cells=global_cells,
         record_ctors=record_ctors,
@@ -1085,6 +1208,10 @@ def codegen(
         loop_carried=tuple(sorted(loop_carry.carried)) if loop_carry is not None else (),
         float_locals=tuple(sorted(float_locals.locals)) if float_locals is not None else (),
         attr_cache=attr_cache or None,
+        class_value_cache=class_values or None,
+        class_attr_cache=class_attrs or None,
+        fused_nulls=tuple(sorted(fused_nulls)) or None,
+        properties=tuple(sorted(property_plans)) or None,
         store_cache=store_cache or None,
         global_cache=global_cells,
     )

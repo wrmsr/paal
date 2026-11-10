@@ -916,9 +916,12 @@ paal_rt_get_type_layout(PyObject *module, PyObject *Py_UNUSED(args))
         return nullptr;
     }
     return Py_BuildValue(
-        "{s:n,s:k,s:n,s:n}",
+        "{s:n,s:k,s:n,s:n,s:n,s:k}",
         "version_offset", static_cast<Py_ssize_t>(offsetof(PyTypeObject, tp_version_tag)),
         "managed_dict_flag", static_cast<unsigned long>(Py_TPFLAGS_MANAGED_DICT),
+        // tp_flags and the bit that says an object is itself a type (docs/52: a class receiver's guards)
+        "flags_offset", static_cast<Py_ssize_t>(offsetof(PyTypeObject, tp_flags)),
+        "type_subclass_flag", static_cast<unsigned long>(Py_TPFLAGS_TYPE_SUBCLASS),
         // Py_TYPE(o) is o->ob_type - a plain load at this offset (never hard-coded; the free-threaded PyObject_HEAD
         // puts ob_type after the split refcount fields, not at offset 0). Lets the type guard inline the shim call.
         "ob_type_offset", static_cast<Py_ssize_t>(offsetof(PyObject, ob_type)),
@@ -1087,18 +1090,39 @@ paal_rt_plan_instance_attr(PyObject *module, PyObject *args)
     unsigned int version = FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag);
     PyObject *cls_attr = _PyType_LookupRef(type, name);
     if (cls_attr != nullptr) {
-        Py_DECREF(cls_attr);
-        Py_RETURN_NONE;  // a class attribute (descriptor or plain): not the instance-value shape
+        // CPython's classify_descriptor (specialize.c): a data descriptor - property, member, getset, anything with
+        // __set__ - wins over an instance value, and a descriptor whose own type is mutable could become one without
+        // this type's version moving: not this shape. Anything else - a method, a classmethod, a plain class default
+        // (`_state: State = State.NEW`) - an instance value of the name shadows (the specializer's `shadow` case,
+        // docs/52), and the value slot being set is this plan's guard: an instance without it misses to the generic
+        // getattr, which finds the class attribute.
+        PyTypeObject *dt = Py_TYPE(cls_attr);
+        if (dt->tp_descr_set != nullptr) {
+            Py_DECREF(cls_attr);
+            Py_RETURN_NONE;
+        }
+        if (!(dt->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) && !PyUnstable_Type_AssignVersionTag(dt)) {
+            Py_DECREF(cls_attr);
+            Py_RETURN_NONE;
+        }
+        // The default rides along (docs/52). A plain value (no __get__) is the read's answer for an instance without
+        // the attribute, so the generated code pushes it when the slot is empty instead of taking the generic path
+        // (`_invalidated = False`, set on a few instances). A default whose own type is mutable (an enum member:
+        // `_state: State = State.NEW`) could gain a __set__ with no change to this type's version, so the plan
+        // carries that type's version for the generated code to guard as well (CPython gives these up as MUTABLE).
     }
     if (PyErr_Occurred()) {
+        Py_XDECREF(cls_attr);
         return nullptr;
     }
     if (version == 0 || FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag) != version) {
+        Py_XDECREF(cls_attr);
         Py_RETURN_NONE;
     }
 
     PyDictKeysObject *keys = reinterpret_cast<PyHeapTypeObject *>(type)->ht_cached_keys;
     if (keys == nullptr || keys->dk_kind != DICT_KEYS_SPLIT) {
+        Py_XDECREF(cls_attr);
         Py_RETURN_NONE;
     }
     Py_ssize_t index = -1;
@@ -1112,6 +1136,7 @@ paal_rt_plan_instance_attr(PyObject *module, PyObject *args)
     }
     PyMutex_Unlock(&keys->dk_mutex);
     if (index < 0) {
+        Py_XDECREF(cls_attr);
         Py_RETURN_NONE;
     }
 
@@ -1119,7 +1144,91 @@ paal_rt_plan_instance_attr(PyObject *module, PyObject *args)
     Py_ssize_t value_offset = values_base + static_cast<Py_ssize_t>(offsetof(PyDictValues, values))
         + index * static_cast<Py_ssize_t>(sizeof(PyObject *));
     Py_ssize_t valid_offset = values_base + static_cast<Py_ssize_t>(offsetof(PyDictValues, valid));
+    if (cls_attr != nullptr) {
+        PyTypeObject *dt = Py_TYPE(cls_attr);
+        unsigned int dversion = (dt->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) ? 0 : FT_ATOMIC_LOAD_UINT_RELAXED(dt->tp_version_tag);
+        if (!(dt->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) && dversion == 0) {
+            Py_DECREF(cls_attr);
+            Py_RETURN_NONE;
+        }
+        int fallback = dt->tp_descr_get == nullptr;  // a plain value: pushed as-is for an instance without the slot
+        return Py_BuildValue("(InnNIi)", version, value_offset, valid_offset, cls_attr, dversion, fallback);
+    }
     return Py_BuildValue("(Inn)", version, value_offset, valid_offset);
+}
+
+
+// Plan a LOAD_ATTR (plain form) on a class receiver (docs/52) - CPython's LOAD_ATTR_CLASS, and _WITH_METACLASS_CHECK
+// when the metaclass is mutable: the metaclass resolves names as `type` does and has no data descriptor of the name,
+// and the attribute on the class is a plain function or a non-descriptor (a nested class, a constant, an enum
+// member). Where CPython gives up on an attribute whose own type is mutable - an enum member, a nested enum class -
+// that type's version is returned for the generated code to guard. Returns (version, meta_version or 0, value,
+// value_type_version or 0) or None.
+static PyObject *
+paal_rt_plan_class_attr(PyObject *module, PyObject *args)
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    PyObject *cls_obj;
+    PyObject *name;
+    if (!PyArg_ParseTuple(args, "O!U:plan_class_attr", &PyType_Type, &cls_obj, &name)) {
+        return nullptr;
+    }
+    PyTypeObject *cls = reinterpret_cast<PyTypeObject *>(cls_obj);
+    PyTypeObject *meta = Py_TYPE(cls);
+    if (!PyUnicode_CheckExact(name) || meta->tp_getattro != PyType_Type.tp_getattro) {
+        Py_RETURN_NONE;
+    }
+    if (!PyUnstable_Type_AssignVersionTag(cls) || !PyUnstable_Type_AssignVersionTag(meta)) {
+        Py_RETURN_NONE;
+    }
+    unsigned int version = FT_ATOMIC_LOAD_UINT_RELAXED(cls->tp_version_tag);
+    unsigned int meta_version = FT_ATOMIC_LOAD_UINT_RELAXED(meta->tp_version_tag);
+    PyObject *metadescr = _PyType_LookupRef(meta, name);
+    if (metadescr != nullptr) {
+        PyTypeObject *mt = Py_TYPE(metadescr);
+        bool harmless = (mt->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) != 0 && mt->tp_descr_set == nullptr;
+        Py_DECREF(metadescr);
+        if (!harmless) {
+            Py_RETURN_NONE;  // a data descriptor on the metaclass (or one that could become one) wins over the class
+        }
+    }
+    else if (PyErr_Occurred()) {
+        return nullptr;
+    }
+    PyObject *value = _PyType_LookupRef(cls, name);
+    if (value == nullptr) {
+        if (PyErr_Occurred()) {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+    PyTypeObject *vt = Py_TYPE(value);
+    bool plain = vt->tp_descr_get == nullptr && vt->tp_descr_set == nullptr;
+    bool function = vt == &PyFunction_Type;  // a method read on its class is the function itself
+    if (!(plain || function) || version == 0 || meta_version == 0 ||
+            FT_ATOMIC_LOAD_UINT_RELAXED(cls->tp_version_tag) != version ||
+            FT_ATOMIC_LOAD_UINT_RELAXED(meta->tp_version_tag) != meta_version) {
+        Py_DECREF(value);
+        Py_RETURN_NONE;
+    }
+    unsigned int vversion = 0;
+    if (!(vt->tp_flags & Py_TPFLAGS_IMMUTABLETYPE)) {
+        if (!PyUnstable_Type_AssignVersionTag(vt)) {
+            Py_DECREF(value);
+            Py_RETURN_NONE;
+        }
+        vversion = FT_ATOMIC_LOAD_UINT_RELAXED(vt->tp_version_tag);
+        if (vversion == 0) {
+            Py_DECREF(value);
+            Py_RETURN_NONE;
+        }
+    }
+    if (meta->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) {
+        meta_version = 0;  // `type` itself: nothing to re-check
+    }
+    return Py_BuildValue("(IINI)", version, meta_version, value, vversion);
 }
 
 
@@ -1560,6 +1669,84 @@ paal_rt_plan_instance_method(PyObject *module, PyObject *args)
 
     Py_ssize_t valid_offset = type->tp_basicsize + static_cast<Py_ssize_t>(offsetof(PyDictValues, valid));
     return Py_BuildValue("(NIIn)", func, version, keys_version, valid_offset);
+}
+
+
+// Plan a LOAD_ATTR (plain form) of a class attribute read through an instance (docs/52) - CPython's
+// LOAD_ATTR_NONDESCRIPTOR_WITH_VALUES: the name resolves on the type to a non-descriptor (no __get__ and no __set__,
+// of an immutable type - a constant, a nested class, an enum member, a frozenset), the instances' inline values are
+// their dict, and no instance has an attribute of the name (the shared keys lack it, at `keys_version` - the guards
+// of the method cache, docs/39). Returns (type_version, keys_version, valid_offset, value) or None. The value is
+// pinned by the compiled metadata; the generated code pushes a new reference to it.
+static PyObject *
+paal_rt_plan_class_value(PyObject *module, PyObject *args)
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    PyObject *type_obj;
+    PyObject *name;
+    if (!PyArg_ParseTuple(args, "O!U:plan_class_value", &PyType_Type, &type_obj, &name)) {
+        return nullptr;
+    }
+    PyTypeObject *type = reinterpret_cast<PyTypeObject *>(type_obj);
+    if (!PyUnicode_CheckExact(name) ||
+            type->tp_getattro != PyObject_GenericGetAttr ||
+            !(type->tp_flags & Py_TPFLAGS_HEAPTYPE) ||
+            !(type->tp_flags & Py_TPFLAGS_INLINE_VALUES) ||
+            !(type->tp_flags & Py_TPFLAGS_MANAGED_DICT)) {
+        Py_RETURN_NONE;
+    }
+    if (!PyUnstable_Type_AssignVersionTag(type)) {
+        Py_RETURN_NONE;
+    }
+    unsigned int version = FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag);
+    PyObject *value = _PyType_LookupRef(type, name);
+    if (value == nullptr) {
+        if (PyErr_Occurred()) {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+    PyTypeObject *vt = Py_TYPE(value);
+    if (!(vt->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) || vt->tp_descr_get != nullptr || vt->tp_descr_set != nullptr ||
+            version == 0 || FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag) != version) {
+        Py_DECREF(value);
+        Py_RETURN_NONE;
+    }
+
+    PyDictKeysObject *keys = reinterpret_cast<PyHeapTypeObject *>(type)->ht_cached_keys;
+    if (keys == nullptr || keys->dk_kind != DICT_KEYS_SPLIT) {
+        Py_DECREF(value);
+        Py_RETURN_NONE;
+    }
+    bool present = false;
+    uint32_t keys_version = 0;
+    PyMutex_Lock(&keys->dk_mutex);
+    PyDictUnicodeEntry *entries = DK_UNICODE_ENTRIES(keys);
+    for (Py_ssize_t i = 0; i < keys->dk_nentries; i++) {
+        PyObject *key = entries[i].me_key;
+        if (key == name || (key != nullptr && PyUnicode_Compare(key, name) == 0)) {
+            present = true;
+            break;
+        }
+    }
+    if (!present) {
+        keys_version = _Py_atomic_load_uint32_relaxed(&keys->dk_version);
+        if (keys_version == 0) {
+            keys_version = paal_rt_next_dict_keys_version(PyInterpreterState_Get());
+            _Py_atomic_store_uint32_relaxed(&keys->dk_version, keys_version);
+        }
+    }
+    PyMutex_Unlock(&keys->dk_mutex);
+    PyErr_Clear();
+    if (present || keys_version == 0) {
+        Py_DECREF(value);
+        Py_RETURN_NONE;  // some instance already has an attribute of this name (or the version space is exhausted)
+    }
+
+    Py_ssize_t valid_offset = type->tp_basicsize + static_cast<Py_ssize_t>(offsetof(PyDictValues, valid));
+    return Py_BuildValue("(IInN)", version, keys_version, valid_offset, value);
 }
 
 
@@ -2350,6 +2537,20 @@ static PyMethodDef paal_rt_methods[] = {
         paal_rt_plan_instance_method,
         METH_VARARGS,
         PyDoc_STR("Plan an ordinary-class method cache: (func, type_version, keys_version, valid_offset) or None."),
+    },
+    {
+        "plan_class_attr",
+        paal_rt_plan_class_attr,
+        METH_VARARGS,
+        PyDoc_STR("Plan a class receiver's attribute read: (version, meta_version, value, value_type_version) or "
+                  "None."),
+    },
+    {
+        "plan_class_value",
+        paal_rt_plan_class_value,
+        METH_VARARGS,
+        PyDoc_STR("Plan a class attribute read through an instance: (type_version, keys_version, valid_offset, value) "
+                  "or None."),
     },
     {
         "get_member_offset",

@@ -1,0 +1,50 @@
+copy: the identity rule may not name a narrower temp as the result
+
+`%g =l cnew %f, 0` with %f a 0/1 word (isw1) is replaced by %f itself: a
+word temp standing in for a long, which the typing (parse's usecheck)
+forbids on the input. The word's spill slot is four bytes; a long use
+reloads it as eight (or takes the slot as its memory operand), reading
+the neighbouring slot's bits above it. Seen as a wrong result in jitted
+code (paal docs/51); tests/cases/cnew_long.ssa reproduces it with the
+reference built unpatched. The same guard the ext rule has ("do not
+break typing by returning a narrower temp"), for the identity rule.
+
+Applied to the reference qbe at test time (tests/conftest.py builds it
+from the submodule plus this directory), so the differential suite stays
+byte-exact against a reference that computes the right value; pyqbe's
+copy.py carries the fix. Not yet upstream.
+
+--- a/copy.c
++++ b/copy.c
+@@ -221,6 +221,21 @@
+ 	return defwidthle(fn, r, 1);
+ }
+ 
++/* is the ref a temp of a class narrower
++ * than k; a copy must not name one as
++ * the result (a word is no long): the
++ * word's spill slot is four bytes, which
++ * a long instruction taking the slot as
++ * its memory operand reads as eight
++ */
++static int
++narrower(Fn *fn, Ref r, int k)
++{
++	return rtype(r) == RTmp
++		&& KWIDE(k)
++		&& !KWIDE(fn->tmp[r.val].cls);
++}
++
+ /* insert early extub/extuh instructions
+  * for pars used only narrowly; this
+  * helps factoring extensions out of
+@@ -310,7 +325,8 @@
+ 	if (optab[i->op].hasid
+ 	&& KBASE(i->cls) == 0 /* integer only - fp NaN! */
+ 	&& req(i->arg[1], con01[optab[i->op].idval])
+-	&& (!optab[i->op].cmpeqwl || isw1(fn, i->arg[0])))
++	&& (!optab[i->op].cmpeqwl || isw1(fn, i->arg[0]))
++	&& !narrower(fn, i->arg[0], i->cls))
+ 		return i->arg[0];
+ 
+ 	/* idempotent op with identical args */

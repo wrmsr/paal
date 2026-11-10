@@ -136,6 +136,9 @@ def analyze_loop_carry(
         poly_method_cache: ta.Container[int] | None = None,
         attr_cache: ta.Container[int] | None = None,
         global_cells: ta.Container[object] | None = None,
+        class_values: ta.Container[int] | None = None,
+        class_attrs: ta.Container[int] | None = None,
+        property_plans: ta.Container[int] | None = None,
 ) -> LoopCarryPlan | None:
     """Recognize a carried-loop nest (one or more nested `while` loops), or return None. Fail-closed throughout."""
 
@@ -194,8 +197,9 @@ def analyze_loop_carry(
                 if instr.oparg & 1:
                     if instr.offset not in (method_cache or {}) and instr.offset not in (poly_method_cache or ()):
                         return None
-                elif instr.offset not in (attr_cache or ()):
-                    return None
+                elif instr.offset not in (attr_cache or ()) and instr.offset not in (class_values or ()) and \
+                        instr.offset not in (class_attrs or ()) and instr.offset not in (property_plans or ()):
+                    return None  # (docs/52: a class value, a class receiver's attribute, a pure getter: same misses)
                 continue
 
             if name == 'LOAD_GLOBAL':

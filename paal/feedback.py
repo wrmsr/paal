@@ -77,6 +77,7 @@ class TypeFeedback:
     builtin: ta.Any = None              # a CALL site's: one of KNOWN_BUILTINS, when that was the callable
     bound: bool = False                 # a CALL site's: the callable was a bound method of a function running `code`
     addr: int = 0                       # a CALL site's: the recorded address when it resolved to nothing (docs/50)
+    receiver: builtins.type | None = None  # a LOAD_ATTR site's: the one class the receiver was, itself (docs/52)
 
     @property
     def is_monomorphic(self) -> bool:
@@ -184,10 +185,19 @@ def _read_bimorphic(first: int, second: int, live: ta.Mapping[int, type]) -> Typ
     if first == 0:
         return TypeFeedback('unobserved')
     if second == 0:
+        if first & CLASS_RECEIVER_BIT:  # the receiver was one class, recorded itself (docs/52)
+            cls = live.get(first & ~CLASS_RECEIVER_BIT)
+            return TypeFeedback('monomorphic', builtins.type(cls) if cls is not None else None, receiver=cls)
         return TypeFeedback('monomorphic', live.get(first))
-    if second == POLYMORPHIC or first == POLYMORPHIC:
-        return TypeFeedback('polymorphic')
+    if second == POLYMORPHIC or first == POLYMORPHIC or (first | second) & CLASS_RECEIVER_BIT:
+        return TypeFeedback('polymorphic')  # (two classes, or a class and an instance: nothing to plan on)
     return TypeFeedback('bimorphic', live.get(first), type2=live.get(second))
+
+
+# A LOAD_ATTR site's word for a receiver that is itself a class (docs/52): the class's own address with this bit set
+# (type objects are 16-byte aligned), so a class receiver is told from an instance of its metaclass, and two classes
+# count as two receivers.
+CLASS_RECEIVER_BIT = 2
 
 
 # A CALL site's word for a bound method (docs/50): its function's code address with this bit set (code objects are

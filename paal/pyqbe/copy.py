@@ -245,6 +245,15 @@ _EXTCPY: ta.Sequence[int] = (
 )
 
 
+def _narrower(fn: Fn, r: Ref, cls: int) -> bool:
+    # a temp of a narrower class than `cls`. A copy may not name one as the result (the typing parse's usecheck
+    # enforces on the input: a word is no long): `%l =l cnew %w, 0` naming the word flag %w as the long gives
+    # the long's uses a word temp - whose spill slot is four bytes, read as eight by a long instruction that
+    # takes the slot as its memory operand. (Upstream qbe's copy.c has this; the reference build is patched
+    # alike - pyqbe/patches.)
+    return rtype(r) == RTMP and bool(kwide(cls)) and not kwide(fn.tmp[r.val].cls)
+
+
 def copyref(fn: Fn, b: Blk, i: Ins) -> Ref:
     if i.op == O.copy:
         return i.arg[0]
@@ -255,6 +264,7 @@ def copyref(fn: Fn, b: Blk, i: Ins) -> Ref:
             and kbase(i.cls) == 0  # integer only - fp NaN!
             and req(i.arg[1], gvn.con01[optab[i.op].idval])
             and (not optab[i.op].cmpeqwl or _isw1(fn, i.arg[0]))
+            and not _narrower(fn, i.arg[0], i.cls)
     ):
         return i.arg[0]
 

@@ -28,6 +28,7 @@ from ..cpy.builder import FrameFunctionBuilder
 from ..cpy.layout import object_layout
 from ..feedback import BOUND_METHOD_BIT
 from ..feedback import BUILTIN_BIT
+from ..feedback import CLASS_RECEIVER_BIT
 from ..feedback import POLYMORPHIC
 from ..feedback import FeedbackBuffer
 from ..mir import Function
@@ -84,6 +85,8 @@ from ..opinfo.intrinsics import XClose
 from ..utils import check
 from .caches import AttrCacheEntry
 from .caches import BuiltinCall
+from .caches import ClassAttrEntry
+from .caches import ClassValueEntry
 from .caches import GlobalCacheCells
 from .caches import MethodCacheEntry
 from .caches import RecordCtor
@@ -290,6 +293,10 @@ class _Lowering:
             record_ctors: dict[int, RecordCtor] | None = None,
             builtin_calls: dict[int, BuiltinCall] | None = None,
             direct_calls: bool = False,
+            class_values: dict[int, ClassValueEntry] | None = None,
+            fused_nulls: frozenset[int] | None = None,
+            class_attrs: dict[int, ClassAttrEntry] | None = None,
+            property_plans: dict[int, InlinePlan] | None = None,
             names: tuple[str, ...] | None = None,
             store_cache: dict[int, StoreAttrEntry] | None = None,
             poly_method_cache: dict[int, tuple[MethodCacheEntry, ...]] | None = None,
@@ -329,6 +336,15 @@ class _Lowering:
         # {LOAD_ATTR offset -> (type version, value byte offset, valid byte offset)}: instance-value attribute caches -
         # CPython's LOAD_ATTR_INSTANCE_VALUE, guards and all (docs/39). A miss is the generic getattr.
         self._attr_cache = attr_cache or {}
+        # {LOAD_ATTR offset -> ClassValueEntry}: a class attribute read through the instance (docs/52)
+        self._class_values = class_values or {}
+        # {LOAD_ATTR offset -> ClassAttrEntry}: a class receiver's attribute (docs/52)
+        self._class_attrs = class_attrs or {}
+        # {LOAD_ATTR offset -> the property getter's inline plan} (docs/52)
+        self._property_plans = property_plans or {}
+        # PUSH_NULL offsets a plain-form method read before them has fused (docs/52): the pair (func, self) or
+        # (attr, NULL) is complete at that read, so the PUSH_NULL lowers to nothing
+        self._fused_nulls = fused_nulls or frozenset()
 
         # the code object's co_consts, when known: LOAD_CONST pushes a pinned (tagged) constant - no call, no refcount
         self._consts = consts
@@ -527,7 +543,7 @@ class _Lowering:
             self._fl_pending = self._b.alloc8(8)
             self._b.store(0, self._fl_pending, ty=Ty.L)
 
-        for plan in self._inline_plans.values():
+        for plan in [*self._inline_plans.values(), *self._property_plans.values()]:
             # one scratch frame per inlined body (callee locals + operand stack), GC-invisible, per-invocation - each
             # arm and each nested body its own (a nested body runs while its enclosing body's scratch is live).
             for sub in plan.tree():
@@ -636,6 +652,13 @@ class _Lowering:
         # eager path unchanged. In eager mode this is just `_instr`.
         if not self._registers:
             return self._instr(instr)
+        if instr.offset in self._fused_nulls and self._inline_ctx is None:
+            # the PUSH_NULL a plain-form method read has fused (docs/52): its slot is already written, and the
+            # vstack must not push over it - it just grows to the new depth, all in localsplus
+            self._materialize()
+            self._sync_sp(instr.stack_depth + 1)
+            self._vstack = [None] * (instr.stack_depth + 1)
+            return {}
         if self._reg_specialized_binop(instr):  # trace: forward an int add/sub result unboxed
             return {}
         if self._reg_specialized_compare(instr):  # carried loops: int compare on the vstack (no counter rebox)
@@ -1491,6 +1514,9 @@ class _Lowering:
 
     def _instr(self, instr: DecodedInstr) -> Env:
         oi = instr.opinfo
+        if instr.offset in self._fused_nulls and self._inline_ctx is None:
+            self._sync_sp(instr.stack_depth + 1)  # the fused read put self_or_null in this slot already (docs/52)
+            return {}
         if instr.offset in self._method_cache:
             return self._lower_method_cache(instr, (self._method_cache[instr.offset],))
         if instr.offset in self._poly_method_cache and oi.name == 'LOAD_ATTR' and (instr.oparg & 1) and \
@@ -1498,6 +1524,12 @@ class _Lowering:
             return self._lower_method_cache(instr, self._poly_method_cache[instr.offset])
         if instr.offset in self._attr_cache and oi.name == 'LOAD_ATTR':
             return self._lower_attr_cache(instr, self._attr_cache[instr.offset])
+        if instr.offset in self._class_values and oi.name == 'LOAD_ATTR':
+            return self._lower_class_value(instr, self._class_values[instr.offset])
+        if instr.offset in self._class_attrs and oi.name == 'LOAD_ATTR':
+            return self._lower_class_attr(instr, self._class_attrs[instr.offset])
+        if instr.offset in self._property_plans and oi.name == 'LOAD_ATTR' and self._inline_ctx is None:
+            return self._lower_property_read(instr, self._property_plans[instr.offset])
         if oi.name == 'LOAD_ATTR' and self._global_cells is not None and \
                 module_attr_key(instr.offset) in self._global_cells.offsets:
             return self._lower_module_attr(instr, self._global_cells.addr(module_attr_key(instr.offset)))
@@ -1749,6 +1781,10 @@ class _Lowering:
         # type's shared keys still at the planned version, which the planner took with the method's name absent from
         # them. Any instance gaining that attribute adds the key, resetting the version: the guard then misses. A
         # two-way cache (docs/43) chains two such entries, each with its own guards, before the generic path.
+        # The plain form, fused with the PUSH_NULL after it (docs/52: `check.not_none(x)` on an import-bound
+        # instance), is the same cache: a hit is the same (func, self) pair, and a miss the method-form lookup -
+        # (func, self) for a method found on the type, (attr, NULL) otherwise - so the pair is complete either way.
+        fused = not (instr.oparg & 1)
         base = self._nlp + instr.stack_depth - 1  # owner (the receiver), the single input
         owner = self._b.load(self._slot_addr(base), ty=Ty.L)
         owner_o = self._borrow_obj(owner)
@@ -1793,6 +1829,9 @@ class _Lowering:
             # observe the frame's stale carried slots. Rebox the carried locals and re-run this LOAD_ATTR in ceval.
             self._flush_carried(instr.stack_depth)
             self._emit_deopt_to_ceval(instr)
+        elif fused:
+            self._lower_load_method(instr, check.not_none(self._names)[instr.oparg >> 1])
+            self._b.jmp(after)
         else:
             self._lower_generic(instr)  # the deopt: generic LOAD_ATTR (getattr + bound method + NULL self)
             self._b.jmp(after)
@@ -1840,10 +1879,31 @@ class _Lowering:
         self._b.jnz(self._b.cmp('ceqw', vt, entry.version, ty=Ty.W), ok_version, generic)
 
         self._b.block(ok_version)
+        if entry.descr_version:
+            # the shadowed class default's own type still at its version (docs/52): a __set__ added to it would make
+            # the default a data descriptor that wins over the instance value; the version is read off the object, so
+            # a __class__ reassignment is caught too
+            dt = self._b.load(self._b.copy(entry.descr_addr + _OB_TYPE_OFFSET), ty=Ty.L)
+            dv = self._b.load_u32(self._b.add(dt, _TYPE['version_offset']))
+            ok_descr = self._new_cont()
+            self._b.jnz(self._b.cmp('ceqw', dv, entry.descr_version, ty=Ty.W), ok_descr, generic)
+            self._b.block(ok_descr)
         slot = self._attr_entry_slot(owner_o, entry, generic)
         val = self._b.load(slot, ty=Ty.L)
         ok_set = self._new_cont()
-        self._b.jnz_nonnull(val, ok_set, generic)
+        if entry.fallback:
+            # the slot empty: this instance never set the attribute, and the class default - a plain value, pinned,
+            # its place on the type guarded by the version above - is the read's answer (docs/52)
+            empty = self._new_cont()
+            self._b.jnz_nonnull(val, ok_set, empty)
+            self._b.block(empty)
+            default = self._b.sr_new(self._b.copy(entry.descr_addr))
+            self._b.store(default, self._slot_addr(base), ty=Ty.L)
+            self._b.sr_close(owner)
+            self._sync_sp(instr.stack_depth)
+            self._b.jmp(after)
+        else:
+            self._b.jnz_nonnull(val, ok_set, generic)
 
         self._b.block(ok_set)
         attr = self._b.sr_try_new_compare(slot, val)
@@ -1853,6 +1913,147 @@ class _Lowering:
         self._b.block(hit)
         self._b.store(attr, self._slot_addr(base), ty=Ty.L)  # attr replaces owner (depth unchanged)
         self._b.sr_close(owner)                              # DECREF_INPUTS: the owner (frame already shows attr)
+        self._sync_sp(instr.stack_depth)
+        self._b.jmp(after)
+
+        self._b.block(generic)
+        if self._cur_region:
+            self._flush_carried(instr.stack_depth)
+            self._emit_deopt_to_ceval(instr)
+        else:
+            self._lower_generic(instr)
+            self._b.jmp(after)
+
+        self._b.block(after)
+        return {}
+
+    def _lower_class_value(self, instr: DecodedInstr, entry: ClassValueEntry) -> Env:
+        # A class attribute read through an instance (owner -- attr): CPython's LOAD_ATTR_NONDESCRIPTOR_WITH_VALUES
+        # (docs/52). The type's version pins the type and the attribute's value on it; the instance's inline values
+        # still valid and the shared keys still at the planned version (taken with the name absent) mean no instance
+        # shadows it. A hit pushes a new reference to the value - pinned by the compiled metadata, so the address is
+        # baked - and closes the owner; no Python runs. Any miss is the generic getattr (in a carried region: flush and
+        # deopt, as the other caches).
+        base = self._nlp + instr.stack_depth - 1  # owner, the single input
+        owner = self._b.load(self._slot_addr(base), ty=Ty.L)
+        owner_o = self._borrow_obj(owner)
+
+        generic = self._new_cont()
+        after = self._new_cont()
+
+        tp = self._py_type(owner_o)
+        vt = self._b.load_u32(self._b.add(tp, _TYPE['version_offset']))
+        ok_version = self._new_cont()
+        self._b.jnz(self._b.cmp('ceqw', vt, entry.version, ty=Ty.W), ok_version, generic)
+
+        self._b.block(ok_version)
+        valid = self._b.load(self._b.add(owner_o, entry.valid_offset), ty=Ty.W, op='loadub')
+        ok_valid = self._new_cont()
+        self._b.jnz(valid, ok_valid, generic)
+
+        self._b.block(ok_valid)
+        keys = self._b.load(self._b.add(tp, _OBJ.heaptype_cached_keys_offset), ty=Ty.L)
+        kv = self._b.load_u32(self._b.add(keys, _OBJ.dictkeys_version_offset))
+        hit = self._new_cont()
+        self._b.jnz(self._b.cmp('ceqw', kv, entry.keys_version, ty=Ty.W), hit, generic)
+
+        self._b.block(hit)
+        attr = self._b.sr_new(self._b.copy(entry.value_addr))
+        self._b.store(attr, self._slot_addr(base), ty=Ty.L)  # attr replaces owner (depth unchanged)
+        self._b.sr_close(owner)                              # DECREF_INPUTS: the owner
+        self._sync_sp(instr.stack_depth)
+        self._b.jmp(after)
+
+        self._b.block(generic)
+        if self._cur_region:
+            self._flush_carried(instr.stack_depth)
+            self._emit_deopt_to_ceval(instr)
+        else:
+            self._lower_generic(instr)
+            self._b.jmp(after)
+
+        self._b.block(after)
+        return {}
+
+    def _lower_property_read(self, instr: DecodedInstr, plan: InlinePlan) -> Env:
+        # A property's getter spliced at the read (owner -- attr): CPython's LOAD_ATTR_PROPERTY, inlined (docs/52). The
+        # receiver type's version pins the property on it (a data descriptor: no instance shadows it) and so the
+        # getter, whose globals the guard compares with the frame's when the body reads any. The owner becomes the
+        # body's one local, an owned dup in the scratch frame; the body's deopt is the read's - the owner untouched in
+        # its slot, the interpreter re-runs the LOAD_ATTR. The result replaces the owner, which is then closed.
+        base = self._nlp + instr.stack_depth - 1
+        owner = self._b.load(self._slot_addr(base), ty=Ty.L)
+        owner_o = self._borrow_obj(owner)
+        generic = self._new_cont()
+        after = self._new_cont()
+        same_type = self._new_cont()
+        hit = self._new_cont()
+        vt = self._b.load_u32(self._b.add(self._py_type(owner_o), _TYPE['version_offset']))
+        self._b.jnz(self._b.cmp('ceqw', vt, plan.property_version, ty=Ty.W), same_type, generic)
+        self._b.block(same_type)
+        self._emit_inline_guard(plan, self._b.copy(plan.func_addr), base, hit, generic)  # (the globals check)
+
+        self._b.block(hit)
+        scratch = self._plan_scratch[id(plan)]
+        self._b.store(self._b.sr_dup(owner), scratch, ty=Ty.L)  # self: the body's local 0, an owned dup
+        body_result = self._lower_inline_body(instr, plan, scratch)
+        if isinstance(body_result, _Unboxed):  # (only a nested body forwards a raw number; this is the outermost)
+            raise TypeError('a property body forwarded an unboxed result')
+        self._b.sr_close(self._b.load(scratch, ty=Ty.L))  # release the dup
+        self._b.store(body_result, self._slot_addr(base), ty=Ty.L)  # attr replaces owner (depth unchanged)
+        self._b.sr_close(owner)                                    # DECREF_INPUTS: the owner (frame shows attr)
+        self._sync_sp(instr.stack_depth)
+        self._b.jmp(after)
+
+        self._b.block(generic)
+        if self._cur_region:
+            self._flush_carried(instr.stack_depth)
+            self._emit_deopt_to_ceval(instr)
+        else:
+            self._lower_generic(instr)
+            self._b.jmp(after)
+
+        self._b.block(after)
+        return {}
+
+    def _lower_class_attr(self, instr: DecodedInstr, entry: ClassAttrEntry) -> Env:
+        # A class receiver's attribute (owner -- attr): CPython's LOAD_ATTR_CLASS (docs/52). The owner is a type (its
+        # type's flags say so: read before anything type-specific is) at the planned version, which pins the class and
+        # the attribute's place on it; a mutable metaclass at its version too (a data descriptor added to it would win);
+        # and a value whose own type is mutable - an enum member, a nested enum class - at that type's version (a
+        # __get__ added to it would change the read's answer). A hit pushes a new reference to the pinned value and
+        # closes the owner; no Python runs. Any miss is the generic getattr (in a carried region: flush and deopt).
+        base = self._nlp + instr.stack_depth - 1  # owner, the single input
+        owner = self._b.load(self._slot_addr(base), ty=Ty.L)
+        owner_o = self._borrow_obj(owner)
+
+        generic = self._new_cont()
+        after = self._new_cont()
+
+        tp = self._py_type(owner_o)
+        flags = self._b.load(self._b.add(tp, _TYPE['flags_offset']), ty=Ty.L)
+        is_type = self._new_cont()
+        self._b.jnz(self._b.and_(flags, _TYPE['type_subclass_flag']), is_type, generic)
+
+        self._b.block(is_type)
+        vt = self._b.load_u32(self._b.add(owner_o, _TYPE['version_offset']))
+        ok_version = self._new_cont()
+        self._b.jnz(self._b.cmp('ceqw', vt, entry.version, ty=Ty.W), ok_version, generic)
+        self._b.block(ok_version)
+        if entry.meta_version:
+            mv = self._b.load_u32(self._b.add(tp, _TYPE['version_offset']))
+            ok_meta = self._new_cont()
+            self._b.jnz(self._b.cmp('ceqw', mv, entry.meta_version, ty=Ty.W), ok_meta, generic)
+            self._b.block(ok_meta)
+        if entry.value_version:
+            vtp = self._b.load(self._b.copy(entry.value_addr + _OB_TYPE_OFFSET), ty=Ty.L)
+            vv = self._b.load_u32(self._b.add(vtp, _TYPE['version_offset']))
+            ok_value = self._new_cont()
+            self._b.jnz(self._b.cmp('ceqw', vv, entry.value_version, ty=Ty.W), ok_value, generic)
+            self._b.block(ok_value)
+        attr = self._b.sr_new(self._b.copy(entry.value_addr))
+        self._b.store(attr, self._slot_addr(base), ty=Ty.L)  # attr replaces owner (depth unchanged)
+        self._b.sr_close(owner)                              # DECREF_INPUTS: the owner
         self._sync_sp(instr.stack_depth)
         self._b.jmp(after)
 
@@ -2393,7 +2594,13 @@ class _Lowering:
         fb = check.not_none(self._feedback)
         w0 = self._b.copy(fb.word_addr(word_index))
         w1 = self._b.copy(fb.word_addr(word_index + 1))
-        tp = self._py_type(self._borrow_obj(self._b.load(self._slot_addr(slot_index), ty=Ty.L)))
+        obj = self._borrow_obj(self._b.load(self._slot_addr(slot_index), ty=Ty.L))
+        tp_ = self._py_type(obj)
+        # a receiver that is itself a class records itself, tagged (docs/52), so the planner can plan its attribute
+        # - branch-free: the type's word, plus the difference to the tagged class when the type-subclass flag is set
+        flags = self._b.load(self._b.add(tp_, _TYPE['flags_offset']), ty=Ty.L)
+        is_type = self._b.cmp('cnel', self._b.and_(flags, _TYPE['type_subclass_flag']), 0, ty=Ty.L)
+        tp = self._b.add(tp_, self._b.mul(self._b.sub(self._b.or_(obj, CLASS_RECEIVER_BIT), tp_), is_type))
         done = self._new_cont()
         first_unset = self._new_cont()
         first_set = self._new_cont()
@@ -2875,7 +3082,18 @@ class _Lowering:
             else:
                 self._b.jnz(null_self, ok, miss)
         else:
-            self._b.jnz(self._b.cmp('ceql', callable_o, plan.func_addr, ty=Ty.W), ok, miss)
+            same_func = self._new_cont() if plan.defaults_needed else ok
+            self._b.jnz(self._b.cmp('ceql', callable_o, plan.func_addr, ty=Ty.W), same_func, miss)
+            if plan.defaults_needed:
+                # a method called with parameters left to its defaults (docs/52): __defaults__ is read at the call -
+                # it can be rebound on the function with no change to the type's version - and must hold that many
+                self._b.block(same_func)
+                have_defaults = self._new_cont()
+                defaults = self._b.load(self._b.add(callable_o, _OBJ.function_defaults_offset), ty=Ty.L)
+                self._b.jnz_nonnull(defaults, have_defaults, miss)
+                self._b.block(have_defaults)
+                ndefaults = self._b.load(self._b.add(defaults, _OBJ.var_size_offset), ty=Ty.L)
+                self._b.jnz(self._b.cmp('csgel', ndefaults, plan.defaults_needed, ty=Ty.W), ok, miss)
         if plan.reads_globals:
             self._b.block(ok)
             same_globals = self._new_cont()
@@ -2903,7 +3121,8 @@ class _Lowering:
         # and RETURN_VALUE read the scratch operand stack, so the vstack materializes around them.
         saved = (self._lp, self._nlp, self._feedback, self._specialize, self._const_rhs,
                  self._method_cache, self._decoded, self._registers, self._vstack, self._inline_plans,
-                 self._attr_cache, self._consts, self._global_cells)
+                 self._attr_cache, self._consts, self._global_cells, self._class_values, self._class_attrs,
+                 self._property_plans)
         self._lp = scratch
         self._nlp = plan.callee_nlocalsplus
         self._feedback = None
@@ -2911,6 +3130,9 @@ class _Lowering:
         self._const_rhs = plan.const_rhs or {}
         self._method_cache = {}
         self._attr_cache = {}
+        self._class_values = {}
+        self._class_attrs = {}
+        self._property_plans = {}  # (keyed by the caller's offsets)
         self._consts = plan.callee_code.co_consts  # the body's LOAD_CONSTs bake the CALLEE's constants (docs/50)
         self._global_cells = None  # (keyed by the caller's offsets)
         saved_names = self._names
@@ -3025,7 +3247,8 @@ class _Lowering:
         self._cur_is_header = saved_header
         (self._lp, self._nlp, self._feedback, self._specialize, self._const_rhs,
          self._method_cache, self._decoded, self._registers, self._vstack, self._inline_plans,
-         self._attr_cache, self._consts, self._global_cells) = saved
+         self._attr_cache, self._consts, self._global_cells, self._class_values, self._class_attrs,
+         self._property_plans) = saved
         self._names = saved_names
         for label, fault_depth in deopts:
             self._emit_inline_deopt(label, fault_depth, ctx)
@@ -3086,6 +3309,14 @@ class _Lowering:
         ok_version = self._new_cont()
         self._b.jnz(self._b.cmp('ceqw', vt, entry.version, ty=Ty.W), ok_version, miss)
         self._b.block(ok_version)
+        if entry.descr_version:
+            # a shadowed class default of a mutable type (docs/52): its type still at its version, as the caller's own
+            # cache checks it (a __set__ added there would make the default win over the instance value)
+            dt = self._b.load(self._b.copy(entry.descr_addr + _OB_TYPE_OFFSET), ty=Ty.L)
+            dv = self._b.load_u32(self._b.add(dt, _TYPE['version_offset']))
+            ok_descr = self._new_cont()
+            self._b.jnz(self._b.cmp('ceqw', dv, entry.descr_version, ty=Ty.W), ok_descr, miss)
+            self._b.block(ok_descr)
         slot = self._attr_entry_slot(owner_o, entry, miss)
         after = self._new_cont()
         self._b.jmp(after)
@@ -4073,6 +4304,10 @@ def lower(
         builtin_calls: dict[int, BuiltinCall] | None = None,
         notes: dict[int, str] | None = None,
         header: str | None = None,
+        class_values: dict[int, ClassValueEntry] | None = None,
+        fused_nulls: frozenset[int] | None = None,
+        class_attrs: dict[int, ClassAttrEntry] | None = None,
+        property_plans: dict[int, InlinePlan] | None = None,
 ) -> Function:
     return _Lowering(
         decoded, nlocalsplus=nlocalsplus, helpers=helpers, name=name,
@@ -4082,5 +4317,6 @@ def lower(
         attr_cache=attr_cache, consts=consts, global_cells=global_cells, direct_calls=direct_calls, names=names,
         store_cache=store_cache, poly_method_cache=poly_method_cache, record_ctors=record_ctors,
         builtin_calls=builtin_calls,
-        notes=notes, header=header,
+        notes=notes, header=header, class_values=class_values, fused_nulls=fused_nulls, class_attrs=class_attrs,
+        property_plans=property_plans,
     ).run()

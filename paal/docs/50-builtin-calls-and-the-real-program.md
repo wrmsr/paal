@@ -285,7 +285,7 @@ reach the optimizing tier) rather than C functions (64 that never would). The pe
 program's compiles take minutes in all, which is the next thing to look at in the harness - compile time itself (the
 settle rule from doc 48 applies to it as much as to the suites).
 
-## A hang in the poll loop (open)
+## A hang in the poll loop (open - found and fixed in doc 51)
 
 Running the HTTP server longer than the surveys ever had - the churn measurement ran minutes, not sixty seconds -
 every JIT run stopped making progress between 140 and 185 seconds in. Not a crash and not a deadlock: the main

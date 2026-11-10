@@ -57,6 +57,15 @@ class AttrCacheEntry(ta.NamedTuple):
     # unused); -1 for the other kinds
     tuple_index: int = -1
 
+    # an instance value shadowing a class default whose own type is mutable (docs/52: `_state: State = State.NEW`,
+    # an enum member): the default (pinned by the metadata) and its type's version, guarded too - the type could
+    # gain a __set__, which would make the default win, with no change to the owner's version. 0 otherwise.
+    descr_addr: int = 0
+    descr_version: int = 0
+    # the default is a plain value (no __get__): an instance without the attribute reads it, so the empty slot pushes
+    # the default instead of taking the generic path (docs/52: `_invalidated = False`)
+    fallback: bool = False
+
     @property
     def is_slot(self) -> bool:
         return self.valid_offset == 0
@@ -64,6 +73,42 @@ class AttrCacheEntry(ta.NamedTuple):
     @classmethod
     def tuple_field(cls, version: int, index: int) -> AttrCacheEntry:
         return cls(version, 0, 0, index)
+
+    @classmethod
+    def from_plan(cls, plan: tuple) -> tuple[AttrCacheEntry, object | None]:
+        """An instance-value plan (_rt.plan_instance_attr) as an entry, plus the default to pin, if one."""
+
+        if len(plan) == 3:
+            return cls(*plan), None
+        version, value_offset, valid_offset, descr, dversion, fallback = plan
+        return cls(version, value_offset, valid_offset, -1, id(descr), dversion, bool(fallback)), descr
+
+
+class ClassAttrEntry(ta.NamedTuple):
+    """
+    A class receiver's attribute read (docs/52), CPython's LOAD_ATTR_CLASS: the receiver is a type at `version`, its
+    metaclass (when mutable) at `meta_version`, and the value - a function, a nested class, a constant, an enum member,
+    pinned by the metadata - whose own type, when mutable, is at `value_version`. A hit pushes a new reference.
+    """
+
+    version: int
+    meta_version: int
+    value_addr: int
+    value_version: int
+
+
+class ClassValueEntry(ta.NamedTuple):
+    """
+    A class attribute read through an instance, planned as CPython's LOAD_ATTR_NONDESCRIPTOR_WITH_VALUES (docs/52): the
+    name resolves on the type to a non-descriptor, and no instance shadows it. The guards are the method cache's -
+    type version, the instance's inline values still valid, the type's shared keys still at `keys_version` (taken
+    with the name absent) - and a hit pushes a new reference to the value, pinned by the compiled metadata.
+    """
+
+    version: int
+    keys_version: int
+    valid_offset: int
+    value_addr: int
 
 
 class BuiltinCall(ta.NamedTuple):
