@@ -1,0 +1,72 @@
+# Caveats
+
+Where paal's behavior can be told apart from CPython's interpreter, by design or as a known limitation. Full fidelity
+is the default and the goal: nothing here changes a program's results, raised exceptions or refcount correctness.
+These are the corners where introspection, timing or resource accounting can see a difference. This is a living list:
+each entry gets added when a case is met, without waiting for a full audit.
+
+## Values that live outside the frame
+
+- **Unboxed values in registers.** In the optimizing tier, an int or float the code is working on may exist only as a
+  machine number, between the operation that made it and the next point where a real object is needed: a store, a
+  call, a deopt, a return. Allocation is not considered observable. `gc.get_objects()`, `sys.getallocatedblocks()`
+  and `tracemalloc` see fewer objects than under the interpreter. Future virtual records (docs/46) will follow the
+  same rule.
+- **Loop-carried locals.** A carried loop (docs/26, 44) keeps some int and float locals unboxed in scratch across
+  iterations. Their frame slots (`frame.f_locals`, `locals()` from a callee) hold stale values until the loop exits or
+  something forces a flush. The flush points are:
+  - every exit, deopt and error edge;
+  - FOR_ITER's generic `__next__`, whose value is spilled and re-read;
+  - the back-edge's pending work: signal handlers and other pending calls (docs/45).
+  - **Not flushed:** a finalizer (`__del__`) that runs mid-iteration because a STORE_FAST released an object's last
+    reference. It can read stale values through the frame, and a value it rebinds that way is overwritten at the next
+    flush.
+- **Deferred float locals** (docs/48). A float local assigned from a float operation in the optimizing tier is kept as a
+  machine double; its frame slot keeps a stale box. The slot is brought up to date:
+  - before any operation that can run Python (a call, a generic operation), so a callee reading its caller's frame
+    sees current values;
+  - on every deopt and on an exception leaving the frame, so the interpreter and tracebacks see them;
+  - at the back-edge's pending work, and before FOR_ITER's generic `__next__`;
+  - at a block's end, for a local the code after reads from the frame.
+
+  Python that runs at any of those points and rebinds a local through `f_locals` is honored: the local is read back.
+  Between them a local can stay stale across blocks and loop iterations, and a dead one (stored again before any read)
+  until the next such point. On return it is written
+  back only if the frame has a frame object (`sys._getframe()`, a traceback): otherwise nothing can see it. Not covered,
+  as for carried locals: a finalizer run by a closed value mid-block, and anything that reads frames asynchronously.
+- **Sampling profilers.** A profiler sampling from a signal handler at a back-edge sees real locals (docs/45). One
+  that reads frames asynchronously, such as py-spy reading process memory, can see a carried local's stale slot, or no
+  value at all for an intermediate held only in a register.
+- **Inlined calls have no frames.** An inlined callee (docs/29, 43, 44) runs without a frame of its own. It cannot
+  raise or call out in the middle: any guard miss or error re-runs the whole call in the interpreter, which then has a
+  real frame. So tracebacks, `sys._getframe()` and profilers see a real frame for every call that does anything
+  observable. Profilers simply never see the inlined call's frame. Under `sys.monitoring` the JIT steps aside, so PY_START and
+  friends fire as usual.
+
+## Objects created without their constructor running
+
+- **Direct construction** (docs/45). A NamedTuple, or a class whose `__init__` only stores its arguments and
+  constants (dataclass-generated or hand-written alike), is built by allocating it and storing the fields. Its
+  `__new__` and `__init__` do not run as Python, unless monitoring wants their events.
+  - Rebinding the `__new__` or `__init__` function's `__code__`, or the generated `__new__`'s private namespace, is
+    checked on every construction.
+  - A trace or profile hook that is not `sys.monitoring` (`sys.setprofile`, `sys.settrace`) and expects to see those
+    frames won't.
+
+## Timing and freeing
+
+- **Deferred freeing.** paal may release an object a little later than the interpreter would. Reference counts stay
+  exact; only the moment changes. A finalizer can run slightly later or at a different point. QSBR quiescent-state
+  reports are less frequent in long jitted loops (docs/40).
+- **Compilation runs on its own thread** and allocates while it works. Code timed while a compile is in flight is
+  perturbed, partly through stop-the-world collections. `paal.testing.wait_jit_idle` exists for measurements.
+- **Stop-the-world pauses from the compiler.** Resolving recorded types walks every class inside a brief
+  stop-the-world pause on the JIT thread (docs/45; under a millisecond). Other threads pause with it.
+
+## Introspection of compiled code
+
+- **Bytecode and specialization.** paal compiles each code object once per tier. CPython's own specialization of that
+  code's bytecode, which `dis.dis(..., adaptive=True)` shows, does not reflect what the native code does.
+- **Instrumentation of a running frame.** When `sys.monitoring` or a debugger is enabled while a jitted frame runs,
+  the frame moves to the interpreter at its next call boundary or back-edge (docs/41). Events between the enabling and
+  that point are not reported for that frame.

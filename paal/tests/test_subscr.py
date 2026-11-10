@@ -9,6 +9,7 @@ import time
 
 import pytest
 
+from .. import get_code_state
 from .. import get_compiled_metadata
 from ..testing import drive_to_optimized
 from ..testing import jit_session
@@ -38,6 +39,12 @@ def via_inline(rows):
     s = 0
     for r in rows:
         s = s + first(r)
+    return s
+
+def at_one_and_two(xs, n):
+    s = 0
+    for i in range(n):
+        s = s + xs[1] + xs[2]
     return s
 
 def summed(xs, n):
@@ -165,3 +172,18 @@ def test_a_list_resized_by_another_thread() -> None:
         stop.set()
         threads[0].join()
         assert not errors, errors[:3]
+
+
+def test_small_indexes_take_the_fast_path() -> None:
+    # A small int carries CPython's immortality bit in its tag: the index guard must mask it, as
+    # _PyLong_IsNonNegativeCompact does, or every small index but 0 misses. In a carried loop a miss deopts, so the
+    # counter shows it.
+    ns = _make()
+    with jit_session(threshold=1, specialize=True):
+        xs = [10, 20, 30]
+        md = _optimized(ns['at_one_and_two'], xs, 50)
+        assert md.get('loop_carried'), md
+        base = get_code_state(ns['at_one_and_two'])['deopts']
+        for _ in range(5):
+            assert ns['at_one_and_two'](xs, 50) == 2500
+        assert get_code_state(ns['at_one_and_two'])['deopts'] == base

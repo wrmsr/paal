@@ -97,6 +97,10 @@ class Mul(Bin):
     op = 'mul'
 
 
+class Div(Bin):
+    op = 'div'  # signed for integers; IEEE division for d/s
+
+
 class And(Bin):
     op = 'and'
 
@@ -154,7 +158,8 @@ class Store(Inst):
 class Conv(Inst):
     """
     A unary conversion (QBE ``%dst =<ty> <op> <src>``). Used for ``sltof`` - a signed 64-bit int to an IEEE double -
-    when a mixed ``int OP float`` coerces its integer operand before the machine float op.
+    when a mixed ``int OP float`` coerces its integer operand before the machine float op, and ``cast`` - a double's
+    bits as an int.
     """
 
     dst: Temp

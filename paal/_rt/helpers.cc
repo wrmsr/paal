@@ -1,3 +1,5 @@
+#include <cerrno>
+#include <cmath>
 #include <unistd.h>
 
 #include "helpers.hh"
@@ -16,6 +18,7 @@
 #include "internal/pycore_lock.h"            // PyMutex_LockFast (the planned STORE_ATTRs)
 #include "internal/pycore_list.h"            // _PyList_Extend (LIST_EXTEND)
 #include "internal/pycore_opcode_utils.h"    // MAKE_FUNCTION_ANNOTATE (SET_FUNCTION_ATTRIBUTE)
+#include "internal/pycore_pymath.h"          // _Py_ADJUST_ERANGE1 (float ** float)
 #include "internal/pycore_pyerrors.h"        // _PyErr_ExceptionMatches / _PyErr_Format / _PyErr_Clear (spread error rewrites)
 #include "internal/pycore_setobject.h"       // _PySet_Update (SET_UPDATE)
 #include "internal/pycore_qsbr.h"            // _Py_qsbr_quiescent_state
@@ -1194,6 +1197,73 @@ paal_store_attr_values(PyObject *owner, uintptr_t value_bits, uint32_t version, 
 }
 
 
+// float ** float in float_pow's plain case (floatobject.c; docs/48): both finite, the base positive and not 1, the
+// exponent nonzero - libm's pow, its range error adjusted as float_pow adjusts it. Every other case, and an overflow,
+// returns NaN - which the plain case never produces - for the generic op to handle.
+static double
+paal_float_pow(double iv, double iw)
+{
+    if (!(iv > 0.0) || iv == 1.0 || !std::isfinite(iv) || !std::isfinite(iw) || iw == 0.0) {
+        return Py_NAN;
+    }
+    errno = 0;
+    double ix = pow(iv, iw);
+    _Py_ADJUST_ERANGE1(ix);
+    if (errno != 0) {
+        return Py_NAN;
+    }
+    return ix;
+}
+
+
+// The deferred float locals still pending - one bit per local - written back to their frame slots (docs/48): each
+// home's double boxed, stored, the stale box it replaces closed after the store. The mask is cleared first, so a
+// finalizer run by a close finds nothing pending. A pending exception - the frame exit's - is kept across it, and an
+// allocation failure keeps that local's stale box: the frame stays valid either way.
+static void
+paal_spill_floats(_PyStackRef *localsplus, const double *homes, uint64_t *pending)
+{
+    uint64_t bits = *pending;
+    *pending = 0;
+    PyObject *exc = PyErr_GetRaisedException();
+    while (bits != 0) {
+        int i = __builtin_ctzll(bits);
+        bits &= bits - 1;
+        PyObject *f = PyFloat_FromDouble(homes[i]);
+        if (f == nullptr) {
+            PyErr_Clear();
+            continue;
+        }
+        _PyStackRef old = localsplus[i];
+        localsplus[i] = PyStackRef_FromPyObjectSteal(f);
+        PyStackRef_XCLOSE(old);
+    }
+    PyErr_SetRaisedException(exc);
+}
+
+
+// UNPACK_SEQUENCE_LIST (bytecodes.c, free-threaded; docs/48): an exact list of exactly n items, read under its lock
+// taken without blocking - a new reference to each item into the window, the last item first (CPython's order). 0 -
+// contended, or another size - leaves it to the generic unpack, the window untouched.
+static int
+paal_unpack_list(PyObject *list, Py_ssize_t n, _PyStackRef *out)
+{
+    if (!PyMutex_LockFast(&list->ob_mutex)) {  // LOCK_OBJECT
+        return 0;
+    }
+    if (PyList_GET_SIZE(list) != n) {
+        PyMutex_Unlock(&list->ob_mutex);
+        return 0;
+    }
+    PyObject **items = _PyList_ITEMS(list);
+    for (Py_ssize_t i = n; --i >= 0; ) {
+        *out++ = PyStackRef_FromPyObjectNew(items[i]);
+    }
+    PyMutex_Unlock(&list->ob_mutex);
+    return 1;
+}
+
+
 // STORE_SUBSCR_LIST_INT (bytecodes.c, free-threaded; docs/45): list[index] = value under the list's own lock, taken
 // without blocking, the old item released after unlocking. 0 - the lock contended, or the index past the end - leaves
 // the store to the generic path. The value is borrowed: the list takes its own reference.
@@ -2123,6 +2193,9 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_store_attr_slot", reinterpret_cast<uintptr_t>(paal_store_attr_slot)) < 0 ||
         paal_rt_set_helper_addr(
             dict, "paal_store_subscr_list_int", reinterpret_cast<uintptr_t>(paal_store_subscr_list_int)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_unpack_list", reinterpret_cast<uintptr_t>(paal_unpack_list)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_float_pow", reinterpret_cast<uintptr_t>(paal_float_pow)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_spill_floats", reinterpret_cast<uintptr_t>(paal_spill_floats)) < 0 ||
         paal_rt_set_helper_addr(
             dict, "paal_load_global_cached", reinterpret_cast<uintptr_t>(paal_load_global_cached)) < 0 ||
         paal_rt_set_helper_addr(

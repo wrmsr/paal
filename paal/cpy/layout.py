@@ -37,6 +37,7 @@ class ObjectLayout:
     frame_localsplus_offset: int
     frame_stackpointer_offset: int
     frame_instr_ptr_offset: int
+    frame_frame_obj_offset: int  # the frame's PyFrameObject, once anything asked for one
     codeunit_size: int
 
     # PyThreadState.eval_breaker, and the bits that mean pending work (_PY_EVAL_EVENTS_MASK)

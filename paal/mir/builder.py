@@ -15,6 +15,7 @@ from .nodes import Comment
 from .nodes import Const
 from .nodes import Conv
 from .nodes import Copy
+from .nodes import Div
 from .nodes import Function
 from .nodes import Inst
 from .nodes import Jmp
@@ -104,6 +105,11 @@ class FunctionBuilder:
         self._emit(Mul(d, ty, as_value(lhs), as_value(rhs)))
         return d
 
+    def div(self, lhs: Value | int, rhs: Value | int, *, ty: Ty = Ty.L) -> Temp:
+        d = self.tmp()
+        self._emit(Div(d, ty, as_value(lhs), as_value(rhs)))
+        return d
+
     def and_(self, lhs: Value | int, rhs: Value | int, *, ty: Ty = Ty.L) -> Temp:
         d = self.tmp()
         self._emit(And(d, ty, as_value(lhs), as_value(rhs)))
@@ -148,6 +154,13 @@ class FunctionBuilder:
         # signed 64-bit int -> IEEE double (QBE sltof). For a mixed int-OP-float that coerces its integer operand.
         d = self.tmp()
         self._emit(Conv(d, Ty.D, 'sltof', as_value(src)))
+        return d
+
+    def bits(self, src: Value) -> Temp:
+        # an IEEE double's bit pattern as a 64-bit int (QBE cast) - for testing it without a float constant, which
+        # would need a data section the jitted code cannot carry
+        d = self.tmp()
+        self._emit(Conv(d, Ty.L, 'cast', src))
         return d
 
     def alloc8(self, size: int = 8) -> Temp:

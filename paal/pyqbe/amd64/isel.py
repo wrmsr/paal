@@ -390,7 +390,8 @@ def _sel(i: Ins, tn: NumTable | None, fn: Fn) -> None:  # noqa: C901
     elif i.op in (
             O.dbgloc, O.call, O.salloc, O.copy, O.add, O.sub, O.neg, O.mul, O.and_, O.or_, O.xor, O.xtest,
             O.stosi, O.dtosi, O.swtof, O.sltof, O.exts, O.truncd, O.cast,
-    ) or is_xsel(i.op) or is_ext(i.op):
+    ) or is_xsel(i.op) or is_ext(i.op) or (i.op in (O.div, O.rem, O.udiv, O.urem) and kbase(k) == 1):
+        # (a float division: QBE's `if (KBASE(k) == 1) goto Emit` - the integer forms are taken above)
         _emit_table(i, fn)
     elif i.op in (O.alloc4, O.alloc8, O.alloc16):
         salloc(i.to, i.arg[0], fn)

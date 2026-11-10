@@ -26,6 +26,7 @@ from ..testing import native_backend
 from ..testing import wait_jit_idle
 from .bench_game import GAME_WORKLOADS
 from .bench_game import Expr
+from .bench_real import REAL_WORKLOADS
 
 
 ##
@@ -333,6 +334,7 @@ SUITES: dict[str, dict[str, tuple[str, ta.Any]]] = {
     'glue2': GLUE2_WORKLOADS,
     'game': GAME_WORKLOADS,
     'numeric': NUMERIC_WORKLOADS,
+    'real': REAL_WORKLOADS,  # (needs the omcore dev dependency; not in 'all')
     'all': {**GLUE_WORKLOADS, **GLUE2_WORKLOADS, **GAME_WORKLOADS, **NUMERIC_WORKLOADS},
 }
 

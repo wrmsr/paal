@@ -893,6 +893,7 @@ paal_rt_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("frame_localsplus_offset", offsetof(_PyInterpreterFrame, localsplus));
     PAAL_LAYOUT("frame_stackpointer_offset", offsetof(_PyInterpreterFrame, stackpointer));
     PAAL_LAYOUT("frame_instr_ptr_offset", offsetof(_PyInterpreterFrame, instr_ptr));
+    PAAL_LAYOUT("frame_frame_obj_offset", offsetof(_PyInterpreterFrame, frame_obj));
     PAAL_LAYOUT("codeunit_size", sizeof(_Py_CODEUNIT));
     // the eval breaker (the back-edge check reads it inline; any of these bits set means pending work)
     PAAL_LAYOUT("tstate_eval_breaker_offset", offsetof(PyThreadState, eval_breaker));

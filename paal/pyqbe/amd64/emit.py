@@ -394,6 +394,14 @@ def _emitins(i: Ins, e: _E) -> None:  # noqa: C901
     if i.op == O.sub:
         # we have to use the negation trick to handle some 3-address subtractions
         if req(i.to, i.arg[1]) and not req(i.arg[0], i.to):
+            if kbase(i.cls) == 1 and util.options['textonly']:
+                # (the textonly extension) subtract from xmm15 holding the subtrahend, as div does
+                i.arg[1] = TMP(XMM15)
+                _emitf('mov%k %=, %1', i, e)
+                _emitf('mov%k %0, %=', i, e)
+                i.arg[0] = i.to
+                _emit_table(i, e)
+                return
             ineg = Ins(O.neg, i.cls, i.to, [i.to, R])
             _emitins(ineg, e)
             _emitf('add%k %0, %=', i, e)

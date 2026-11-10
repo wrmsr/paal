@@ -65,6 +65,8 @@ _FLOAT_FEED: frozenset[str] = frozenset({
     'float:add',
     'float:sub',
     'float:mul',
+    'float:div',
+    'float:pow',
 })
 
 

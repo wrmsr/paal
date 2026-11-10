@@ -34,6 +34,8 @@ from .caches import RecordCtor
 from .caches import StoreAttrEntry
 from .caches import module_attr_key
 from .caches import record_ctor_key
+from .floatlocals import FloatLocalsPlan
+from .floatlocals import analyze_float_locals
 from .frontend import DecodedCode
 from .frontend import UnsupportedError
 from .frontend import decode
@@ -106,6 +108,7 @@ class Codegen:
 
     # localsplus indices carried unboxed across a loop back-edge (observability)
     loop_carried: tuple[int, ...] = ()
+    float_locals: tuple[int, ...] = ()
 
     # {LOAD_ATTR offset -> its instance-value attribute cache}
     attr_cache: dict[int, AttrCacheEntry] | None = None
@@ -177,6 +180,8 @@ def build_compiled(code: types.CodeType, cg: Codegen, *, kind: str) -> CompiledC
 
     if cg.loop_carried:
         metadata['loop_carried'] = cg.loop_carried  # carried localsplus indices, for observability/tests
+    if cg.float_locals:
+        metadata['float_locals'] = cg.float_locals  # deferred float locals' indices (docs/48)
 
     if cg.store_cache:
         metadata['store_cache'] = dict(cg.store_cache)  # {STORE_ATTR offset -> StoreAttrEntry}, for observability/tests
@@ -208,11 +213,18 @@ _INT_BINOP_OPS: dict[int, str] = {
 
 
 # float shares the arithmetic op set; the fast path unboxes ob_fval (no compact concept) and reboxes PyFloat_FromDouble.
-_FLOAT_BINOP_OPS: dict[int, str] = dict(_INT_BINOP_OPS)
+# Floats also divide - a zero divisor misses, for the interpreter to raise - and power, through float_pow's plain case
+# (paal_float_pow, docs/48).
+_FLOAT_BINOP_OPS: dict[int, str] = {**_INT_BINOP_OPS, 11: 'div', 24: 'div', 8: 'pow', 21: 'pow'}
 
 # COMPARE_OP's rich-compare code (oparg >> 5) -> the signed 64-bit machine-compare mnemonic on the unboxed values.
 # Py_LT=0, Py_LE=1, Py_EQ=2, Py_NE=3, Py_GT=4, Py_GE=5.
 _INT_CMP_OPS: dict[int, str] = {0: 'csltl', 1: 'cslel', 2: 'ceql', 3: 'cnel', 4: 'csgtl', 5: 'csgel'}
+
+
+# ... and the IEEE compare on the unboxed doubles (CPython's COMPARE_OP_FLOAT, docs/48): ordered for <, <=, >, >=, ==
+# (false against a NaN), unordered-or-unequal for != (true against a NaN) - Python's float comparisons exactly.
+_FLOAT_CMP_OPS: dict[int, str] = {0: 'cltd', 1: 'cled', 2: 'ceqd', 3: 'cned', 4: 'cgtd', 5: 'cged'}
 
 
 # BINARY_OP's oparg for `[]` (3.14 compiles subscripts as a binary op) and the (container, index) types specialized
@@ -279,6 +291,12 @@ def _plan_specialization(decoded: DecodedCode, fb: FeedbackBuffer) -> tuple[dict
             elif name == 'COMPARE_OP' and types_ == {int}:
                 mnem = _INT_CMP_OPS.get(instr.oparg >> 5)
                 entry = f'cmp:{mnem}' if mnem else None
+
+            elif name == 'COMPARE_OP' and float in types_ and types_ <= {int, float}:
+                # two floats, or a float and a compact int (exactly a double): 'fcmp:<mnem>[:L|:R]', the int's side
+                mnem = _FLOAT_CMP_OPS.get(instr.oparg >> 5)
+                side = '' if types_ == {float} else ':L' if site.operands[0].type is int else ':R'
+                entry = f'fcmp:{mnem}{side}' if mnem else None
 
             elif name == 'TO_BOOL' and len(types_) == 1:
                 # CPython's TO_BOOL_BOOL / _INT / _NONE / _STR / _LIST (docs/43)
@@ -813,6 +831,7 @@ def codegen(
     poly_method_cache: dict[int, tuple[MethodCacheEntry, ...]] | None = None
     keepalive: list[object] | None = None
     loop_carry: LoopCarryPlan | None = None
+    float_locals: FloatLocalsPlan | None = None
     inline_plans: dict[int, InlinePlan] | None = None
     attr_cache: dict[int, AttrCacheEntry] | None = None
     store_cache: dict[int, StoreAttrEntry] | None = None
@@ -894,6 +913,16 @@ def codegen(
                 attr_cache=attr_cache,
                 global_cells=global_cells.offsets if global_cells is not None else None,
             )
+            # the float locals kept as deferred doubles (docs/48) - those the loop does not carry
+            float_locals = analyze_float_locals(
+                decoded,
+                spec,
+                co_flags=code.co_flags,
+                nlocals=code.co_nlocals,
+                cell_slots={i for i, n in enumerate(code.co_varnames) if n in code.co_cellvars},
+                consts=code.co_consts,
+                exclude=loop_carry.carried if loop_carry is not None else (),
+            )
 
     # SymbolTable resolves the _rt shims from the helper table and plain CPython exports (PyObject_Format, the
     # _PyEval_BinaryOps table, ...) directly via ctypes.pythonapi - the generated code calls CPython guts by address.
@@ -913,6 +942,7 @@ def codegen(
         method_cache=method_cache,
         deopt_at=deopt_at,
         loop_carry=loop_carry,
+        float_locals=float_locals,
         inline_plans=inline_plans,
         attr_cache=attr_cache,
         consts=code.co_consts,
@@ -967,6 +997,7 @@ def codegen(
         ),
         record_ctors={off: c.kind for off, c in record_ctors.items()} or None,
         loop_carried=tuple(sorted(loop_carry.carried)) if loop_carry is not None else (),
+        float_locals=tuple(sorted(float_locals.locals)) if float_locals is not None else (),
         attr_cache=attr_cache or None,
         store_cache=store_cache or None,
         global_cache=global_cells,

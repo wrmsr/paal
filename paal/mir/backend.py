@@ -64,11 +64,13 @@ def _qbe_to_asm_locked(il: str, arch: str, comments: bool) -> str:
     prev = _qbe_main._outf
     prev_ssa_input = _qbe_util.options['ssa_input']
     prev_comments = _qbe_util.options['comments']
+    prev_textonly = _qbe_util.options['textonly']
     _qbe_main._outf = out
     _qbe_main._dbg = False
     # paal's IL is SSA by construction (FunctionBuilder never reuses a temp), so let pyqbe skip phi insertion for it.
     _qbe_util.options['ssa_input'] = True
     _qbe_util.options['comments'] = comments
+    _qbe_util.options['textonly'] = True  # the jitted code is text only: no float constant in a data section
     try:
         _qbe_parse.parse(io.StringIO(il), '<paal-mir>', _qbe_main._dbgfile, _qbe_main._data, _qbe_main._func)
         check.not_none(_qbe_util.T.emitfin)(out)
@@ -76,6 +78,7 @@ def _qbe_to_asm_locked(il: str, arch: str, comments: bool) -> str:
         _qbe_main._outf = prev
         _qbe_util.options['ssa_input'] = prev_ssa_input
         _qbe_util.options['comments'] = prev_comments
+        _qbe_util.options['textonly'] = prev_textonly
     return out.getvalue()
 
 

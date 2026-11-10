@@ -107,6 +107,10 @@ options: dict[str, bool] = {
     # an extension for diagnostics: keep the IL's `#` comments, each on the block it appears in, and write them after
     # that block's label in the asm. They never enter the IR - no pass sees them - so the code is the same either way.
     'comments': False,
+    # an extension for code that cannot carry a data section (paal's jitted code): amd64's float subtraction into its
+    # subtrahend's register goes through the reserved xmm15, as division does, instead of negating - which reads a
+    # sign mask from a data-section constant.
+    'textonly': False,
 }
 
 # String interning table (qbe's itbl); ids are dense indices here, opaque handles either way.
