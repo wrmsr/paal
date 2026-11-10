@@ -77,7 +77,18 @@ def serve_ping(
             _handle_client(conn, addr)
 
 
-def main() -> None:
+def main(argv=None) -> None:
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--jit', action='store_true')
+    args = parser.parse_args(argv)
+
+    if args.jit:
+        import paal
+
+        paal.install()
+
     serve_ping()
 
 
