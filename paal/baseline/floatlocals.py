@@ -33,15 +33,31 @@ from .frontend import DecodedInstr
 
 
 # reads of one local, or two (the fused forms' nibbles)
-_READS: frozenset[str] = frozenset({'LOAD_FAST', 'LOAD_FAST_BORROW'})
-_PAIR_READS: frozenset[str] = frozenset({'LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW'})
+_READS: frozenset[str] = frozenset({
+    'LOAD_FAST',
+    'LOAD_FAST_BORROW',
+})
+_PAIR_READS: frozenset[str] = frozenset({
+    'LOAD_FAST_LOAD_FAST',
+    'LOAD_FAST_BORROW_LOAD_FAST_BORROW',
+})
 
 # every other op whose oparg names a localsplus slot: touching a candidate this way disqualifies it
 _OTHER_ONE: frozenset[str] = frozenset({
-    'LOAD_FAST_CHECK', 'LOAD_FAST_AND_CLEAR', 'DELETE_FAST', 'MAKE_CELL', 'LOAD_DEREF', 'STORE_DEREF', 'DELETE_DEREF',
-    'LOAD_FROM_DICT_OR_DEREF', 'LOAD_CLOSURE',
+    'LOAD_FAST_CHECK',
+    'LOAD_FAST_AND_CLEAR',
+    'DELETE_FAST',
+    'MAKE_CELL',
+    'LOAD_DEREF',
+    'STORE_DEREF',
+    'DELETE_DEREF',
+    'LOAD_FROM_DICT_OR_DEREF',
+    'LOAD_CLOSURE',
 })
-_OTHER_PAIR: frozenset[str] = frozenset({'STORE_FAST_LOAD_FAST', 'STORE_FAST_STORE_FAST'})
+_OTHER_PAIR: frozenset[str] = frozenset({
+    'STORE_FAST_LOAD_FAST',
+    'STORE_FAST_STORE_FAST',
+})
 
 # CO_GENERATOR | CO_COROUTINE | CO_ITERABLE_COROUTINE | CO_ASYNC_GENERATOR: a suspended frame outlives a block
 _GENERATOR_FLAGS = 0x20 | 0x80 | 0x100 | 0x200

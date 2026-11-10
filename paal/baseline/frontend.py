@@ -29,7 +29,11 @@ from .exceptiontable import parse_exception_table
 # markers. EXTENDED_ARG is handled separately (dis has already folded its value into the following instruction's arg).
 # CACHE entries are hidden by dis by default. Skipped ops still occupy offset space (leaders/targets are computed over
 # the real ops only, and every jump target in valid bytecode lands on a real instruction).
-_SKIP: frozenset[str] = frozenset({'RESUME', 'NOT_TAKEN', 'NOP'})
+_SKIP: frozenset[str] = frozenset({
+    'RESUME',
+    'NOT_TAKEN',
+    'NOP',
+})
 
 
 class UnsupportedError(Exception):

@@ -57,8 +57,20 @@ class RecipeError(Exception):
 # Markers whose bespoke lowering owns the op's whole stack effect (variable-arity windows, in-place swaps, multi-output
 # handler entries); the fixed-slot output-production check does not apply to a recipe containing one.
 _SELF_LOWERING = (
-    DoCall, DoCallKw, CallFunctionEx, BuildContainer, ForIter, CompareOp, SwapOp, Reraise, PushExcInfo, RaiseVarargs,
-    UnpackSequence, SetFunctionAttribute, LoadSpecial, WithExceptStart,
+    DoCall,
+    DoCallKw,
+    CallFunctionEx,
+    BuildContainer,
+    ForIter,
+    CompareOp,
+    SwapOp,
+    Reraise,
+    PushExcInfo,
+    RaiseVarargs,
+    UnpackSequence,
+    SetFunctionAttribute,
+    LoadSpecial,
+    WithExceptStart,
 )
 
 

@@ -140,5 +140,12 @@ class SetInstrPtr(Macro):
 
 # ops whose expansion may run a refcount slow path or touch an object's refcount (for analyses that need it)
 REFCOUNTING_OPS: tuple[type[Macro], ...] = (
-    SrDup, SrNew, SrAsObjSteal, SrTryNewCompare, SrClose, SrXClose, Incref, Decref,
+    SrDup,
+    SrNew,
+    SrAsObjSteal,
+    SrTryNewCompare,
+    SrClose,
+    SrXClose,
+    Incref,
+    Decref,
 )

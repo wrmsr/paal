@@ -191,12 +191,22 @@ class InlinePlan:
 # per-instruction in `plan_is_pure`. UNARY_* / TO_BOOL lower as generic leaves (dunders - arbitrary Python), so a
 # body containing them is not pure.
 _PURE_OPS: frozenset[str] = frozenset({
-    'LOAD_FAST', 'LOAD_FAST_BORROW',
-    'LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW',
-    'LOAD_SMALL_INT', 'LOAD_CONST',
-    'COPY', 'SWAP', 'POP_TOP',
-    'IS_OP', 'NOT_TAKEN', 'JUMP_FORWARD',
-    'POP_JUMP_IF_FALSE', 'POP_JUMP_IF_TRUE', 'POP_JUMP_IF_NONE', 'POP_JUMP_IF_NOT_NONE',
+    'LOAD_FAST',
+    'LOAD_FAST_BORROW',
+    'LOAD_FAST_LOAD_FAST',
+    'LOAD_FAST_BORROW_LOAD_FAST_BORROW',
+    'LOAD_SMALL_INT',
+    'LOAD_CONST',
+    'COPY',
+    'SWAP',
+    'POP_TOP',
+    'IS_OP',
+    'NOT_TAKEN',
+    'JUMP_FORWARD',
+    'POP_JUMP_IF_FALSE',
+    'POP_JUMP_IF_TRUE',
+    'POP_JUMP_IF_NONE',
+    'POP_JUMP_IF_NOT_NONE',
     'RETURN_VALUE',
 })
 

@@ -229,16 +229,40 @@ _ERROR_LABEL = 'error'
 # writes them back itself. (Closing a value can run a finalizer: as for carried locals, CAVEATS.md.) Plus the
 # subscripts specialized from feedback, whose misses do the same (_fl_leaves).
 _FL_PASS_OPS: frozenset[str] = frozenset({
-    'COPY', 'SWAP', 'NOP', 'NOT_TAKEN', 'END_FOR', 'POP_ITER', 'POP_TOP', 'EXTENDED_ARG',
-    'LOAD_FAST', 'LOAD_FAST_BORROW', 'LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW', 'LOAD_SMALL_INT',
-    'LOAD_CONST', 'STORE_FAST', 'STORE_FAST_STORE_FAST', 'UNPACK_SEQUENCE',
-    'POP_JUMP_IF_FALSE', 'POP_JUMP_IF_TRUE', 'POP_JUMP_IF_NONE', 'POP_JUMP_IF_NOT_NONE', 'JUMP_FORWARD',
-    'JUMP_BACKWARD', 'JUMP_BACKWARD_NO_INTERRUPT',
+    'COPY',
+    'SWAP',
+    'NOP',
+    'NOT_TAKEN',
+    'END_FOR',
+    'POP_ITER',
+    'POP_TOP',
+    'EXTENDED_ARG',
+    'LOAD_FAST',
+    'LOAD_FAST_BORROW',
+    'LOAD_FAST_LOAD_FAST',
+    'LOAD_FAST_BORROW_LOAD_FAST_BORROW',
+    'LOAD_SMALL_INT',
+    'LOAD_CONST',
+    'STORE_FAST',
+    'STORE_FAST_STORE_FAST',
+    'UNPACK_SEQUENCE',
+    'POP_JUMP_IF_FALSE',
+    'POP_JUMP_IF_TRUE',
+    'POP_JUMP_IF_NONE',
+    'POP_JUMP_IF_NOT_NONE',
+    'JUMP_FORWARD',
+    'JUMP_BACKWARD',
+    'JUMP_BACKWARD_NO_INTERRUPT',
 })
 _ERROR_RAW_LABEL = 'error_raw'
 
 # ops that call arbitrary Python and are followed by the post-call debugger check (docs/41)
-_CALLS_PYTHON = frozenset({'CALL', 'CALL_KW', 'CALL_FUNCTION_EX', 'WITH_EXCEPT_START'})
+_CALLS_PYTHON = frozenset({
+    'CALL',
+    'CALL_KW',
+    'CALL_FUNCTION_EX',
+    'WITH_EXCEPT_START',
+})
 
 # back-edges between full periodic checks (QSBR quiescent-state reports) in a long-running loop (docs/40)
 _PERIODIC_EVERY = 64
@@ -4310,13 +4334,32 @@ def lower(
         property_plans: dict[int, InlinePlan] | None = None,
 ) -> Function:
     return _Lowering(
-        decoded, nlocalsplus=nlocalsplus, helpers=helpers, name=name,
-        feedback=feedback, registers=registers, specialize=specialize, const_rhs=const_rhs,
-        method_cache=method_cache, deopt_at=deopt_at, loop_carry=loop_carry, float_locals=float_locals,
+        decoded,
+        nlocalsplus=nlocalsplus,
+        helpers=helpers,
+        name=name,
+        feedback=feedback,
+        registers=registers,
+        specialize=specialize,
+        const_rhs=const_rhs,
+        method_cache=method_cache,
+        deopt_at=deopt_at,
+        loop_carry=loop_carry,
+        float_locals=float_locals,
         inline_plans=inline_plans,
-        attr_cache=attr_cache, consts=consts, global_cells=global_cells, direct_calls=direct_calls, names=names,
-        store_cache=store_cache, poly_method_cache=poly_method_cache, record_ctors=record_ctors,
+        attr_cache=attr_cache,
+        consts=consts,
+        global_cells=global_cells,
+        direct_calls=direct_calls,
+        names=names,
+        store_cache=store_cache,
+        poly_method_cache=poly_method_cache,
+        record_ctors=record_ctors,
         builtin_calls=builtin_calls,
-        notes=notes, header=header, class_values=class_values, fused_nulls=fused_nulls, class_attrs=class_attrs,
+        notes=notes,
+        header=header,
+        class_values=class_values,
+        fused_nulls=fused_nulls,
+        class_attrs=class_attrs,
         property_plans=property_plans,
     ).run()
