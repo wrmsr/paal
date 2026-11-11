@@ -14,6 +14,7 @@ import pytest
 from ... import get_compiled_metadata
 from ... import install
 from ... import shutdown
+from ...runtime import _RUNTIME
 from ...testing import native_backend
 from ...testing import wait_jit_idle
 
@@ -127,15 +128,24 @@ def test_optimized_code_keeps_refcounts_balanced() -> None:
         for _ in range(200):
             results = [fn(*args) for fn, args in calls]
         wait_jit_idle()
-        _quiesce()
-        before = [sys.getrefcount(o) for o in tracked]
-        grown = []
-        for _ in range(2):  # two windows: a leak grows both, a one-off allocation elsewhere in the process only one
-            blocks_before = sys.getallocatedblocks()
-            for _ in range(2000):
-                results = [fn(*args) for fn, args in calls]
-            grown.append(sys.getallocatedblocks() - blocks_before)
-        after = [sys.getrefcount(o) for o in tracked]  # like `before`, with one round's results alive
+        for _ in range(4):
+            # a window no compile lands in: a deopt storm's recompile or a re-tier (docs/50, 53) landing inside it
+            # pins its plan's objects - the function behind a method cache, a class - and the retired compile keeps
+            # its pins until the code dies (docs/49); that is a plan's reference, not a leak of the generated code
+            wait_jit_idle(timeout=60)
+            _quiesce()
+            compiles = _RUNTIME.compiles
+            before = [sys.getrefcount(o) for o in tracked]
+            grown = []
+            for _ in range(2):  # two windows: a leak grows both, a one-off allocation elsewhere only one
+                blocks_before = sys.getallocatedblocks()
+                for _ in range(2000):
+                    results = [fn(*args) for fn, args in calls]
+                grown.append(sys.getallocatedblocks() - blocks_before)
+            after = [sys.getrefcount(o) for o in tracked]  # like `before`, with one round's results alive
+            wait_jit_idle(timeout=60)
+            if _RUNTIME.compiles == compiles:
+                break
         assert results == expected
     finally:
         shutdown()

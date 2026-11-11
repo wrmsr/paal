@@ -122,14 +122,17 @@ def _rref(m: _RMap, t: int) -> Ref:
 
 def _radd(m: _RMap, t: int, r: int) -> None:
     t_ = util.T
-    check(t >= TMP0 or t == r, 'invalid temporary')
-    check(
-        (t_.gpr0 <= r < t_.gpr0 + t_.ngpr) or (t_.fpr0 <= r < t_.fpr0 + t_.nfpr),
-        'invalid register',
-    )
-    check(not m.b.has(t), 'temporary has mapping')
-    check(not m.b.has(r), 'register already allocated')
-    check(m.n <= t_.ngpr + t_.nfpr, 'too many mappings')
+    # (the checks as before, each call folded away on the hot path - 150k of them a large compile)
+    if not (t >= TMP0 or t == r):
+        check(False, 'invalid temporary')
+    if not ((t_.gpr0 <= r < t_.gpr0 + t_.ngpr) or (t_.fpr0 <= r < t_.fpr0 + t_.nfpr)):
+        check(False, 'invalid register')
+    if m.b.has(t):
+        check(False, 'temporary has mapping')
+    if m.b.has(r):
+        check(False, 'register already allocated')
+    if m.n > t_.ngpr + t_.nfpr:
+        check(False, 'too many mappings')
     m.b.set(t)
     m.b.set(r)
     m.t.append(t)
@@ -186,19 +189,22 @@ def _ralloc(m: _RMap, t: int) -> Ref:
 
 
 def _rfree(m: _RMap, t: int) -> int:
-    check(t >= TMP0 or not (bit(t) & util.T.rglob))
+    if not (t >= TMP0 or not (bit(t) & util.T.rglob)):
+        check(False)
     if not m.b.has(t):
         return -1
     i = 0
     while m.t[i] != t:
         i += 1
-        check(i < m.n)
+        if i >= m.n:
+            check(False)
     r = m.r[i]
     m.b.clr(t)
     m.b.clr(r)
     del m.t[i]
     del m.r[i]
-    check(t >= TMP0 or t == r)
+    if not (t >= TMP0 or t == r):
+        check(False)
     return r
 
 

@@ -574,9 +574,14 @@ def test_class_receivers() -> None:
         assert len(md.get('class_attr_cache') or {}) == 4, md
         assert read(outer) == (3, outer.Inner, color, outer.helper)
         inner = outer.Inner
-        before = sys.getrefcount(inner), sys.getrefcount(outer.helper)
-        for _ in range(500):
-            read(outer)
+        for _ in range(5):  # (a window no compile lands in: a re-tier pins the class and the helper once more)
+            wait_jit_idle()
+            retired = get_code_state(read)['retired']
+            before = sys.getrefcount(inner), sys.getrefcount(outer.helper)
+            for _ in range(500):
+                read(outer)
+            if get_code_state(read)['retired'] == retired:
+                break
         assert (sys.getrefcount(inner), sys.getrefcount(outer.helper)) == before
 
         class Other:

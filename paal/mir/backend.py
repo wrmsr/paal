@@ -13,8 +13,6 @@ import threading
 
 from .. import diag
 from ..pyasm.arches import Arch
-from ..pyasm.sections import SectionKind
-from ..pyasm.text.parsing import assemble_text
 from ..pyqbe import emit as _qbe_emit
 from ..pyqbe import main as _qbe_main
 from ..pyqbe import parse as _qbe_parse
@@ -24,6 +22,8 @@ from ..pyqbe.arm64 import targ as _arm64_targ
 from ..utils import check
 from .nodes import Function
 from .render import render_function
+from .textstage import current_text_stage
+from .textstage import run_text_stage_in_process
 
 
 ##
@@ -112,13 +112,14 @@ def assemble(
     il = render_function(fn)
     if dump_level & PAAL_DUMP_IL:
         print(il, file=sys.stderr)
-
-    asm = qbe_to_asm(il, arch, comments=bool(fn.meta.get('comments')))
-    if dump_level & PAAL_DUMP_ASM:
-        print(asm, file=sys.stderr)
-
-    text = assemble_text(asm, _PYASM_ARCHES[arch]).section(SectionKind.TEXT)
-    if text.relocations:
-        raise RuntimeError(f'jitted code unexpectedly has relocations: {list(text.relocations)!r}')
-
-    return text.data
+    want_asm = bool(dump_level & PAAL_DUMP_ASM)
+    # the text stage: in-process, or this compile thread's worker subprocess (docs/54) - the same text either way
+    stage = current_text_stage()
+    comments = bool(fn.meta.get('comments'))
+    if stage is None:
+        res = run_text_stage_in_process(il, arch, comments=comments, want_asm=want_asm)
+    else:
+        res = stage.run(il, arch, comments=comments, want_asm=want_asm)
+    if want_asm:
+        print(res.asm, file=sys.stderr)
+    return res.data

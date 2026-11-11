@@ -15,6 +15,7 @@ import typing as ta
 import pytest
 
 from .. import get_code_state
+from ..runtime import _RUNTIME
 from ..testing import drive_to_optimized
 from ..testing import jit_session
 from ..testing import native_backend
@@ -421,8 +422,13 @@ def test_no_boxes_leak() -> None:
             _optimized(ns[name], *args)
         wait_jit_idle()
 
-        def window() -> int:
+        def window() -> int | None:
+            # None when a compile landed inside the window: the JIT thread's allocations for it (its IL, its
+            # metadata) are what the block count then measures, not the calls' (docs/54: tracemalloc put every
+            # growing allocation of a failing window in pyqbe's parser)
+            wait_jit_idle()  # (a compile begun before the window would allocate through it; the counter counts starts)
             gc.collect()  # (keeps_frame's frame holds its own frame object: a cycle)
+            compiles = _RUNTIME.compiles
             base = sys.getallocatedblocks()
             for _ in range(1000):
                 for name, args in calls:
@@ -431,14 +437,18 @@ def test_no_boxes_leak() -> None:
                     except TypeError:
                         pass
             gc.collect()
-            return sys.getallocatedblocks() - base
+            grown = sys.getallocatedblocks() - base
+            return grown if _RUNTIME.compiles == compiles else None
 
         # (window itself compiles and tiers up: the JIT thread's allocations for it - kept, with its metadata - first)
         for _ in range(3):
             window()
         wait_jit_idle()
-        # a leaked box per call would grow both windows by thousands of blocks
-        assert min(window(), window()) < 200
+        # a leaked box per call would grow every clean window by thousands of blocks; the count is noisy under free
+        # threading (frees are deferred), so the smallest clean window of several is the measure
+        clean = [w for w in (window() for _ in range(10)) if w is not None]
+        assert clean, 'no window without a compile landing in it'
+        assert min(clean) < 200, clean
 
 
 ##

@@ -315,20 +315,18 @@ def _isalpha(c: str) -> bool:
 
 
 def _getint() -> int:
+    global _pos
+
+    m = _INT_PAT.match(_inf, _pos)
+    if m is None:
+        err('integer expected')
+    digits = m.group(0)
+    _pos = m.end()
+    neg = digits[0] == '-'
     n = 0
-    c = _getc()
-    m = c == '-'
-    if m:
-        c = _getc()
-        if not _isdigit(c):
-            err('integer expected')
-    while True:
-        n = (10 * n + (ord(c) - 48)) & MASK64
-        c = _getc()
-        if not _isdigit(c):
-            break
-    _ungetc(c)
-    if m:
+    for ch in (digits[1:] if neg else digits):  # (the C lexer's digit-at-a-time accumulation, modulo 2**64)
+        n = (10 * n + (ord(ch) - 48)) & MASK64
+    if neg:
         n = (1 + (n ^ MASK64)) & MASK64
     return wrap64(n)
 
@@ -364,17 +362,20 @@ def _lex_quoted(t: int) -> int:
         esc = c == '\\' and not esc
 
 
+_ALPHA_REST = re.compile(r'[A-Za-z$._0-9]*')  # what the C lexer's loop accepts after a token's first character
+_INT_PAT = re.compile(r'-?[0-9]+')
+_WS_PAT = re.compile(r'[ \t]*')
+
+
 def _lex_alpha(t: int, c: str) -> int:
+    global _pos
+
     if not _isalpha(c) and c != '.' and c != '_':
         err(f'invalid character {c!r} ({ord(c) if c else -1})')
-    cs = []
-    while True:
-        cs.append(c)
-        c = _getc()
-        if not (_isalpha(c) or c == '$' or c == '.' or c == '_' or _isdigit(c)):
-            break
-    tokval.str = ''.join(cs)
-    _ungetc(c)
+    # (c was consumed by _getc: the rest of the token is matched in one step - the same characters, one call)
+    m = nn(_ALPHA_REST.match(_inf, _pos))  # (a `*` pattern always matches)
+    tokval.str = c + m.group(0)
+    _pos = m.end()
     if t != TXXX:
         return t
     t = _KWMAP.get(tokval.str, TXXX)
@@ -384,9 +385,10 @@ def _lex_alpha(t: int, c: str) -> int:
 
 
 def _lex() -> int:
+    global _pos
+
+    _pos = nn(_WS_PAT.match(_inf, _pos)).end()  # (a `*` pattern always matches)
     c = _getc()
-    while c in (' ', '\t'):
-        c = _getc()
     tokval.chr = c
     if c == '':
         return TEOF

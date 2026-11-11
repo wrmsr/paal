@@ -49,6 +49,7 @@ class FunctionBuilder:
         self._params = {n: Temp(n) for _, n in params}
         self._n = 0
         self._cur: Block | None = None
+        self._cold_labels: set[str] = set()
 
     @property
     def fn(self) -> Function:
@@ -61,11 +62,19 @@ class FunctionBuilder:
         self._n += 1
         return Temp(f't{self._n}')
 
-    def block(self, label: str) -> Block:
-        b = Block(label)
+    def block(self, label: str, *, cold: bool = False) -> Block:
+        b = Block(label, cold=cold or label in self._cold_labels)
         self._fn.blocks.append(b)
         self._cur = b
         return b
+
+    def mark_cold(self, label: str) -> None:
+        # the block opened later under this label is cold (docs/54): laid out after the hot blocks
+        self._cold_labels.add(label)
+
+    @property
+    def cur_cold(self) -> bool:
+        return self._cur is not None and self._cur.cold
 
     def _emit(self, inst: Inst) -> None:
         if self._cur is None:

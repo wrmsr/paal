@@ -75,7 +75,8 @@ def add_use(tmp: Tmp, ty: int, b: Blk, *, ins: Ins | None = None, phi: Phi | Non
     if n < len(tmp.use):
         tmp.use[n] = u
     else:
-        check(n == len(tmp.use))
+        if n != len(tmp.use):
+            check(False)
         tmp.use.append(u)
 
 
@@ -95,15 +96,17 @@ def fill_use(fn: Fn) -> None:
     for b in iter_blks(fn):
         p = b.phi
         while p is not None:
-            check(rtype(p.to) == RTMP)
+            if p.to.type != RTMP or p.to.val == 0:  # check(rtype(p.to) == RTMP)
+                check(False)
             tp = p.to.val
             tmp[tp].bid = b.id
             tmp[tp].ndef += 1
             tmp[tp].cls = p.cls
             tp = phicls(tp, fn.tmp)
             for a in range(p.narg):
-                if rtype(p.arg[a]) == RTMP:
-                    t = p.arg[a].val
+                pa = p.arg[a]
+                if pa.type == RTMP and pa.val != 0:  # rtype(pa) == RTMP
+                    t = pa.val
                     add_use(tmp[t], UPHI, b, phi=p)
                     t = phicls(t, fn.tmp)
                     if t != tp:
@@ -112,8 +115,9 @@ def fill_use(fn: Fn) -> None:
         for idx in range(b.nins):
             i = b.ins[idx]
             i.iid = idx
-            if not req(i.to, R):
-                check(rtype(i.to) == RTMP)
+            if i.to.type != RTMP or i.to.val != 0:  # not req(i.to, R)
+                if i.to.type != RTMP:  # check(rtype(i.to) == RTMP): val != 0 already
+                    check(False)
                 w = WFULL
                 if is_parbh(i.op):
                     w = WSB + (i.op - O.parsb)
@@ -132,11 +136,12 @@ def fill_use(fn: Fn) -> None:
                 tmp[t].ndef += 1
                 tmp[t].cls = i.cls
             for m in range(2):
-                if rtype(i.arg[m]) == RTMP:
-                    t = i.arg[m].val
-                    add_use(tmp[t], UINS, b, ins=i)
-        if rtype(b.jmp.arg) == RTMP:
-            add_use(tmp[b.jmp.arg.val], UJMP, b)
+                am = i.arg[m]
+                if am.type == RTMP and am.val != 0:  # rtype(am) == RTMP
+                    add_use(tmp[am.val], UINS, b, ins=i)
+        ja = b.jmp.arg
+        if ja.type == RTMP and ja.val != 0:
+            add_use(tmp[ja.val], UJMP, b)
 
 
 def _refindex(t: int, fn: Fn) -> Ref:

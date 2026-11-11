@@ -53,7 +53,7 @@ def _note(line: str, value: Value, symbols: ta.Mapping[int, str] | None) -> str:
     return line
 
 
-def render_inst(inst: Inst, symbols: ta.Mapping[int, str] | None = None) -> str:
+def render_inst(inst: Inst, symbols: ta.Mapping[int, str] | None = None, cold: ta.Container[str] = ()) -> str:
     if isinstance(inst, Comment):
         return f'# {comment_text(inst.text)}'
 
@@ -64,7 +64,7 @@ def render_inst(inst: Inst, symbols: ta.Mapping[int, str] | None = None) -> str:
         return _note(f'%{inst.dst.name} ={inst.ty.value} copy {render_value(inst.src)}', inst.src, symbols)
 
     if isinstance(inst, Phi):
-        args = ', '.join(f'@{lbl} {render_value(v)}' for lbl, v in inst.incoming)
+        args = ', '.join(f'@{block_name(lbl, cold)} {render_value(v)}' for lbl, v in inst.incoming)
         return f'%{inst.dst.name} ={inst.ty.value} phi {args}'
 
     if isinstance(inst, (Bin, Cmp)):
@@ -94,12 +94,19 @@ def render_inst(inst: Inst, symbols: ta.Mapping[int, str] | None = None) -> str:
     raise TypeError(inst)
 
 
-def render_term(term: Term) -> str:
+def block_name(label: str, cold: ta.Container[str] = ()) -> str:
+    # a cold block's label carries the `.cold` suffix in the IL (docs/54): the layout hint pyqbe honours - such blocks
+    # are laid out after every other block of the function - and the text wall carries it as plain label spelling
+    return f'{label}.cold' if label in cold else label
+
+
+def render_term(term: Term, cold: ta.Container[str] = ()) -> str:
     if isinstance(term, Jmp):
-        return f'jmp @{term.target}'
+        return f'jmp @{block_name(term.target, cold)}'
 
     if isinstance(term, Jnz):
-        return f'jnz {render_value(term.cond)}, @{term.if_true}, @{term.if_false}'
+        return (f'jnz {render_value(term.cond)}, @{block_name(term.if_true, cold)}, '
+                f'@{block_name(term.if_false, cold)}')
 
     if isinstance(term, Ret):
         return 'ret' if term.value is None else f'ret {render_value(term.value)}'
@@ -107,12 +114,21 @@ def render_term(term: Term) -> str:
     raise TypeError(term)
 
 
-def render_block(block: Block, symbols: ta.Mapping[int, str] | None = None) -> list[str]:
+def render_block(
+        block: Block, symbols: ta.Mapping[int, str] | None = None, cold: ta.Container[str] = ()) -> list[str]:
     term = check.not_none(block.term, lambda: f'block @{block.label} has no terminator')
-    lines = [f'@{block.label}']
-    lines.extend('\t' + render_inst(i, symbols) for i in block.insts)
-    lines.append('\t' + render_term(term))
+    lines = [f'@{block_name(block.label, cold)}']
+    lines.extend('\t' + render_inst(i, symbols, cold) for i in block.insts)
+    lines.append('\t' + render_term(term, cold))
     return lines
+
+
+def layout(fn: Function) -> list[Block]:
+    """The blocks in emission order (docs/54): the hot ones as built, then the cold ones - a guard's miss, a generic
+    fallback, a deopt, an error pad - so the path a hit takes is contiguous code. Every block ends in its own
+    terminator, so the order is layout only; the entry block is never cold."""
+
+    return [b for b in fn.blocks if not b.cold] + [b for b in fn.blocks if b.cold]
 
 
 def render_function(fn: Function) -> str:
@@ -121,7 +137,8 @@ def render_function(fn: Function) -> str:
     params = ', '.join(f'{p.ty.value} %{p.temp.name}' for p in fn.params)
     sig = f'{fn.ret.value} ' if fn.ret is not None else ''
     lines = [f'function {sig}${fn.name}({params}) {{']
-    for block in fn.blocks:
-        lines.extend(render_block(block, symbols))
+    cold = {b.label for b in fn.blocks if b.cold}
+    for block in layout(fn):
+        lines.extend(render_block(block, symbols, cold))
     lines.append('}')
     return '\n'.join(lines) + '\n'

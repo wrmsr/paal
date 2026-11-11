@@ -42,6 +42,7 @@ def install(
         registers: bool = False,
         specialize: bool = False,
         call_stats: bool = False,
+        compile_workers: int = 0,
 ) -> None:
     # feedback=True turns on type-feedback instrumentation (a profiling mode feeding the optimizing tier)
     #
@@ -55,8 +56,11 @@ def install(
     # native). Off by default: a per-call store to shared state costs scaling under free threading.
     configure_runtime(feedback=feedback, registers=registers, specialize=specialize)
     _rt.set_diagnostics(attr_misses=diag.get().attr_misses)  # (counting in a C fallback: no effect on the code)
+    #
+    # compile_workers=N runs N compile threads, each with a text-stage worker subprocess (docs/54): N compiles at
+    # once through pyqbe and pyasm, so a program reaches its steady state sooner. Default 0: one thread, in-process.
     _rt.install(threshold=threshold, call_stats=call_stats)
-    start_runtime()
+    start_runtime(compile_workers)
 
 
 def uninstall() -> None:

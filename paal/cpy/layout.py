@@ -68,12 +68,29 @@ class ObjectLayout:
     method_type_addr: int  # a bound method, and its function and self (docs/50)
     method_func_offset: int
     method_self_offset: int
+
+    # C callables called directly (docs/54): PyCFunctionObject (a builtin function or bound builtin method) and
+    # PyMethodDescrObject (an unbound method of a C type), their PyMethodDef's function and flags, the METH_* values,
+    # and the thread's C-stack soft limit (the recursion check CPython's METH_O / METH_NOARGS calls make)
+    method_descr_type_addr: int
+    cfunction_ml_offset: int
+    cfunction_self_offset: int
+    method_descr_method_offset: int
+    method_descr_type_offset: int
+    methoddef_meth_offset: int
+    methoddef_flags_offset: int
+    tstate_c_stack_soft_limit_offset: int
+    meth_o: int
+    meth_noargs: int
+    meth_fastcall: int
+    meth_keywords: int
     function_code_offset: int
     function_globals_offset: int
     function_builtins_offset: int
 
     # PyType_Type's address: a CALL site's callee feedback records a class called (docs/45)
     type_type_addr: int
+    super_type_addr: int  # the builtin `super` itself: a LOAD_SUPER_ATTR plan's first guard (docs/54)
 
     # LOAD_ATTR_MODULE (docs/45): the module type and PyModuleObject.md_dict
     module_type_addr: int

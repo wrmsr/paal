@@ -49,7 +49,8 @@ def _uncommented(fn: Function) -> Function:
     # the same function with its comments taken out (and nothing to name addresses with)
     meta = {k: v for k, v in fn.meta.items() if k not in ('comments', 'symbols')}
     out = Function(fn.name, fn.ret, list(fn.params), meta=meta)
-    out.blocks = [Block(b.label, [i for i in b.insts if not isinstance(i, Comment)], b.term) for b in fn.blocks]
+    out.blocks = [
+        Block(b.label, [i for i in b.insts if not isinstance(i, Comment)], b.term, cold=b.cold) for b in fn.blocks]
     return out
 
 

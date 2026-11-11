@@ -247,6 +247,45 @@ paal_rt_queue_push(PaalCodeQueue *q, PyCodeObject *code)
 }
 
 
+// The hottest entry first (docs/54): a queued first compile keeps counting its calls (the hook bumps a QUEUED code's
+// counter too), a queued tier-up has its native_calls; the entry with the largest count is swapped to the head and
+// taken. A scan of the ring per take - a few hundred loads against a compile of hundreds of milliseconds - so the
+// program's hot path compiles before the functions it touched once, and the request time falls sooner.
+// ... but only by a clear margin: an entry jumps the queue when it has been called PAAL_PRIORITY_MARGIN times more
+// than the head, else the order stays first-come - a function called once is not starved by the dozen a test's
+// machinery touched a few times, while a serving program's hot path (thousands of calls while it waits) goes first.
+#define PAAL_PRIORITY_MARGIN 64
+
+static void
+paal_rt_queue_hottest_to_head(PaalCodeQueue *q, PaalRtState *state, bool tier_up)
+{
+    Py_ssize_t best = 0;
+    uint64_t best_count = 0;
+    uint64_t head_count = 0;
+    for (Py_ssize_t i = 0; i < q->len; i++) {
+        Py_ssize_t index = q->head + i;
+        if (index >= q->cap) {
+            index -= q->cap;
+        }
+        PaalCodeState *code_state = paal_rt_find_code_state(state, q->buf[index]);
+        uint64_t count = code_state == nullptr ? 0 : _Py_atomic_load_uint64_relaxed(
+            tier_up ? &code_state->native_calls : &code_state->counter);
+        if (i == 0) {
+            head_count = count;
+        }
+        if (i == 0 || count > best_count) {
+            best = index;
+            best_count = count;
+        }
+    }
+    if (best != q->head && best_count >= head_count + PAAL_PRIORITY_MARGIN) {
+        PyCodeObject *tmp = q->buf[q->head];
+        q->buf[q->head] = q->buf[best];
+        q->buf[best] = tmp;
+    }
+}
+
+
 static PyCodeObject *
 paal_rt_queue_take(PaalCodeQueue *q)
 {
@@ -333,6 +372,7 @@ paal_rt_take_compile_request_locked(PaalRtState *state)
     if (state->tier_up_queue.len != 0 &&
             (state->compile_queue.len == 0 || state->tier_up_streak < PAAL_TIER_UP_STREAK)) {
         state->tier_up_streak++;
+        paal_rt_queue_hottest_to_head(&state->tier_up_queue, state, true);
         PyCodeObject *code = paal_rt_queue_take(&state->tier_up_queue);
         PaalCodeState *code_state = code != nullptr ? paal_rt_find_code_state(state, code) : nullptr;
         if (code_state != nullptr) {
@@ -341,6 +381,7 @@ paal_rt_take_compile_request_locked(PaalRtState *state)
         return code;
     }
     state->tier_up_streak = 0;
+    paal_rt_queue_hottest_to_head(&state->compile_queue, state, false);
     return paal_rt_queue_take(&state->compile_queue);
 }
 
@@ -671,6 +712,9 @@ paal_eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int th
                 enqueue_first = true;
             }
         }
+        else if (status == PAAL_CODE_QUEUED) {
+            paal_cs_bump(&code_state->counter);  // its place in the queue (docs/54)
+        }
 
         if (enqueue_tier_up) {
             (void)paal_rt_enqueue_code_locked(state, code_state, code, true);
@@ -769,6 +813,9 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
             }
         }
     }
+    else if (status == PAAL_CODE_QUEUED) {
+        paal_cs_bump(&code_state->counter);  // its place in the queue (docs/54)
+    }
 
     return _PyEval_EvalFrameDefault(tstate, frame, throwflag);
 }
@@ -813,6 +860,28 @@ paal_rt_eval_pushed_frame(PyThreadState *tstate, _PyInterpreterFrame *frame)
             PaalJitEntry entry = reinterpret_cast<PaalJitEntry>(_Py_atomic_load_ptr_acquire(&code_state->entry));
             if (entry != nullptr) {
                 return paal_rt_enter_ready(tstate, frame, state, code, code_state, entry);
+            }
+        }
+    }
+    return _PyEval_EvalFrame(tstate, frame, 0);
+}
+
+
+PyObject *
+paal_rt_eval_pushed_frame_known(PyThreadState *tstate, _PyInterpreterFrame *frame, PaalCodeState *code_state)
+{
+    if (!paal_rt_tls_disabled) {
+        PaalRtState *state = static_cast<PaalRtState *>(_Py_atomic_load_ptr_acquire(&paal_rt_hot_state));
+        if (state != nullptr && _Py_atomic_load_ptr_relaxed(&state->interp) == tstate->interp &&
+                _Py_atomic_load_uint64_relaxed(&code_state->generation) ==
+                    _Py_atomic_load_uint64_relaxed(&state->generation) &&
+                paal_cs_status(code_state) == PAAL_CODE_READY) {
+            PyCodeObject *code = code_state->code;
+            if (code_state->run_under_monitoring || !paal_rt_monitoring_active(tstate->interp, code)) {
+                PaalJitEntry entry = reinterpret_cast<PaalJitEntry>(_Py_atomic_load_ptr_acquire(&code_state->entry));
+                if (entry != nullptr) {
+                    return paal_rt_enter_ready(tstate, frame, state, code, code_state, entry);
+                }
             }
         }
     }
@@ -1035,11 +1104,27 @@ paal_rt_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("method_type_addr", reinterpret_cast<uintptr_t>(&PyMethod_Type));
     PAAL_LAYOUT("method_func_offset", offsetof(PyMethodObject, im_func));
     PAAL_LAYOUT("method_self_offset", offsetof(PyMethodObject, im_self));
+    // C callables called directly from generated code (docs/54): a builtin function or bound builtin method
+    // (PyCFunctionObject), a method descriptor (PyMethodDescrObject), their PyMethodDef's function and flags, and the
+    // C-stack soft limit the METH_O / METH_NOARGS shapes check as CPython's CALL_BUILTIN_O does
+    PAAL_LAYOUT("method_descr_type_addr", reinterpret_cast<uintptr_t>(&PyMethodDescr_Type));
+    PAAL_LAYOUT("cfunction_ml_offset", offsetof(PyCFunctionObject, m_ml));
+    PAAL_LAYOUT("cfunction_self_offset", offsetof(PyCFunctionObject, m_self));
+    PAAL_LAYOUT("method_descr_method_offset", offsetof(PyMethodDescrObject, d_method));
+    PAAL_LAYOUT("method_descr_type_offset", offsetof(PyMethodDescrObject, d_common.d_type));
+    PAAL_LAYOUT("methoddef_meth_offset", offsetof(PyMethodDef, ml_meth));
+    PAAL_LAYOUT("methoddef_flags_offset", offsetof(PyMethodDef, ml_flags));
+    PAAL_LAYOUT("tstate_c_stack_soft_limit_offset", offsetof(_PyThreadStateImpl, c_stack_soft_limit));
+    PAAL_LAYOUT("meth_o", METH_O);
+    PAAL_LAYOUT("meth_noargs", METH_NOARGS);
+    PAAL_LAYOUT("meth_fastcall", METH_FASTCALL);
+    PAAL_LAYOUT("meth_keywords", METH_KEYWORDS);
     PAAL_LAYOUT("function_code_offset", offsetof(PyFunctionObject, func_code));
     PAAL_LAYOUT("function_globals_offset", offsetof(PyFunctionObject, func_globals));
     PAAL_LAYOUT("function_defaults_offset", offsetof(PyFunctionObject, func_defaults));
     PAAL_LAYOUT("function_builtins_offset", offsetof(PyFunctionObject, func_builtins));
     PAAL_LAYOUT("type_type_addr", reinterpret_cast<uintptr_t>(&PyType_Type));
+    PAAL_LAYOUT("super_type_addr", reinterpret_cast<uintptr_t>(&PySuper_Type));  // LOAD_SUPER_ATTR's guard (docs/54)
     PAAL_LAYOUT("module_type_addr", reinterpret_cast<uintptr_t>(&PyModule_Type));
     PAAL_LAYOUT("module_dict_offset", offsetof(PyModuleObject, md_dict));
     // FOR_ITER over a list, tuple or range iterator, inline (docs/43)
@@ -1296,6 +1381,7 @@ paal_rt_plan_store_attr(PyObject *module, PyObject *args)
     }
     const char *kind = nullptr;
     Py_ssize_t offset = -1;
+    bool plain_class_attr = false;
     if (descr != nullptr) {
         if (Py_TYPE(descr) == &PyMemberDescr_Type) {
             PyMemberDescrObject *member = reinterpret_cast<PyMemberDescrObject *>(descr);
@@ -1306,9 +1392,17 @@ paal_rt_plan_store_attr(PyObject *module, PyObject *args)
                 offset = dmem->offset;
             }
         }
+        else if (Py_TYPE(descr)->tp_descr_set == nullptr) {
+            // a plain value on the class (`_state = State.NEW`, a default) or a non-data descriptor (docs/54): nothing
+            // of it intercepts a store - PyObject_GenericSetAttr stores into the instance - so the instance-value
+            // plan holds, pinned by the type's version (a __set__ arriving later moves it). specialize.c refuses this
+            // case (SPEC_FAIL_ATTR_NON_DESCRIPTOR); its guards are the same, and the program's style is this.
+            plain_class_attr = true;
+        }
         Py_DECREF(descr);
     }
-    else if ((type->tp_flags & Py_TPFLAGS_INLINE_VALUES) && (type->tp_flags & Py_TPFLAGS_MANAGED_DICT)) {
+    if (kind == nullptr && (descr == nullptr || plain_class_attr) &&
+            (type->tp_flags & Py_TPFLAGS_INLINE_VALUES) && (type->tp_flags & Py_TPFLAGS_MANAGED_DICT)) {
         PyDictKeysObject *keys = reinterpret_cast<PyHeapTypeObject *>(type)->ht_cached_keys;
         if (keys != nullptr && keys->dk_kind == DICT_KEYS_SPLIT) {
             Py_ssize_t index = -1;
@@ -2069,6 +2163,61 @@ paal_rt_get_attr_misses(PyObject *module, PyObject *args)
 }
 
 
+// The address of a code object's PaalCodeState, creating it when the code has none yet (docs/54): the state hangs
+// off the code's co_extra and lives as long as the code, which the plan that bakes the address pins. 0 when the
+// runtime has no state (not installed).
+static PyObject *
+paal_rt_code_state_addr(PyObject *module, PyObject *arg)
+{
+    PaalRtState *state = paal_rt_get_state(module);
+    if (state == nullptr) {
+        return nullptr;
+    }
+    if (!PyCode_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "expected a code object");
+        return nullptr;
+    }
+    paal_rt_lock_runtime();
+    PaalCodeState *code_state = paal_rt_get_or_create_code_state(state, reinterpret_cast<PyCodeObject *>(arg));
+    paal_rt_unlock_runtime();
+    if (code_state == nullptr) {
+        return nullptr;
+    }
+    return PyLong_FromUnsignedLongLong(reinterpret_cast<uintptr_t>(code_state));
+}
+
+
+// Can a class be constructed by a constructor splice (docs/54)? What paal_call_class requires - metaclass exactly
+// type, object's __new__, the generic allocator, a heap type, not abstract - and no finalizer (a half-built instance
+// the splice's deopt discards must die silently). The class's version, which the splice guards, moves with any
+// __new__ or __abstractmethods__ assignment; tp_alloc is fixed for a heap type.
+static PyObject *
+paal_rt_plan_ctor_alloc(PyObject *module, PyObject *arg)
+{
+    if (!PyType_Check(arg)) {
+        Py_RETURN_FALSE;
+    }
+    PyTypeObject *tp = reinterpret_cast<PyTypeObject *>(arg);
+    if (Py_TYPE(tp) != &PyType_Type || tp->tp_new != PyBaseObject_Type.tp_new || tp->tp_alloc != PyType_GenericAlloc ||
+            (tp->tp_flags & (Py_TPFLAGS_HEAPTYPE | Py_TPFLAGS_IS_ABSTRACT)) != Py_TPFLAGS_HEAPTYPE ||
+            tp->tp_finalize != nullptr || tp->tp_del != nullptr) {
+        Py_RETURN_FALSE;
+    }
+    Py_RETURN_TRUE;
+}
+
+
+static PyObject *
+paal_rt_get_generic_ops(PyObject *module, PyObject *args)
+{
+    int reset = 0;
+    if (!PyArg_ParseTuple(args, "|p:get_generic_ops", &reset)) {
+        return nullptr;
+    }
+    return paal_helpers_generic_ops(reset);
+}
+
+
 static PyObject *
 paal_rt_get_code_state(PyObject *module, PyObject *arg)
 {
@@ -2661,6 +2810,24 @@ static PyMethodDef paal_rt_methods[] = {
         paal_rt_get_code_state,
         METH_O,
         PyDoc_STR("Return paal runtime state for a code object."),
+    },
+    {
+        "plan_ctor_alloc",
+        paal_rt_plan_ctor_alloc,
+        METH_O,
+        PyDoc_STR("Can a constructor splice allocate this class (docs/54)?"),
+    },
+    {
+        "get_generic_ops",
+        paal_rt_get_generic_ops,
+        METH_VARARGS,
+        PyDoc_STR("The generic-op census: {(code, offset): count}; reset=True clears it (docs/54)."),
+    },
+    {
+        "code_state_addr",
+        paal_rt_code_state_addr,
+        METH_O,
+        PyDoc_STR("The address of a code object's runtime state (created if need be): a known call's pin (docs/54)."),
     },
     {
         "plan_store_attr",

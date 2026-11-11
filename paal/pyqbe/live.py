@@ -19,11 +19,9 @@ from .types import RTMP
 from .types import Blk
 from .types import BSet
 from .types import Fn
-from .types import R
 from .types import Ref
 from .types import Tmp
 from .types import kbase
-from .types import req
 from .types import rtype
 from .util import debug
 from .util import dumpts
@@ -49,7 +47,7 @@ def liveon(v: BSet, b: Blk, s: Blk) -> None:
 
 
 def _bset(r: Ref, b: Blk, nlv: list[int], tmp: list[Tmp]) -> None:
-    if rtype(r) != RTMP:
+    if r.type != RTMP or r.val == 0:  # (rtype(r) != RTMP, inlined: a hot call)
         return
     b.gen.set(r.val)
     if not b.in_.has(r.val):
@@ -110,15 +108,16 @@ def fill_live(f: Fn) -> None:
                     for k in range(2):
                         nlv[k] -= t_.nrsave[k]
                         nlv[k] += m[k]
-                if not req(i.to, R):
-                    check(rtype(i.to) == RTMP)
+                if i.to.type != RTMP or i.to.val != 0:  # not req(i.to, R)
+                    if i.to.type != RTMP:  # check(rtype(i.to) == RTMP)
+                        check(False)
                     t = i.to.val
                     if b.in_.has(t):
                         nlv[kbase(f.tmp[t].cls)] -= 1
                     b.gen.set(t)
                     b.in_.clr(t)
                 for k in range(2):
-                    if rtype(i.arg[k]) == RMEM:
+                    if i.arg[k].type == RMEM:  # (rtype differs from .type only for the null ref, an RTMP)
                         ma = f.mem[i.arg[k].val]
                         _bset(ma.base, b, nlv, f.tmp)
                         _bset(ma.index, b, nlv, f.tmp)

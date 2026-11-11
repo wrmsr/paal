@@ -129,11 +129,17 @@ def _func(fn: Fn) -> None:
     cfg.fill_cfg(fn)
     if fn.rpo[0] is not fn.start:
         die('start block must be first in rpo')
+    # Block layout: reverse postorder, as qbe lays blocks out - except that a block whose label ends in `.cold` (a
+    # layout hint a producer spells into the label: a guard's miss, a fallback, an error pad) goes after every other
+    # block of the function, so the hot path is contiguous code. Every block ends in its own terminator (emit adds
+    # the jump a non-fall-through successor needs), so the order is layout only. An extension over qbe.
+    order = [b for b in fn.rpo[:fn.nblk] if not b.name.endswith('.cold')] + \
+        [b for b in fn.rpo[:fn.nblk] if b.name.endswith('.cold')]
     for n in range(fn.nblk):
         if n == fn.nblk - 1:
-            fn.rpo[n].link = None
+            order[n].link = None
         else:
-            fn.rpo[n].link = fn.rpo[n + 1]
+            order[n].link = order[n + 1]
     if not _dbg:
         nn(t_.emitfn)(fn, _outf)
         _outf.write(f'/* end function {fn.name} */\n\n')

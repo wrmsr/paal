@@ -31,6 +31,11 @@ class MethodCacheEntry(ta.NamedTuple):
     # byte offset of the inline values' `valid` flag in an instance (ordinary classes only)
     valid_offset: int = 0
 
+    # a class receiver (docs/54): the owner IS the class at type_addr (guarded by identity and the class's version), the
+    # attribute a classmethod (1: push the function and the class) or a staticmethod / a plain function read off the
+    # class (2: push the function and NULL). 0: an instance receiver as above.
+    class_receiver: int = 0
+
     @property
     def guards_shadowing(self) -> bool:
         """True for an ordinary class: the instance-shadowing guards (inline values valid, keys version) apply."""
@@ -121,6 +126,25 @@ class BuiltinCall(ta.NamedTuple):
     kind: str  # 'isinstance' | 'len'
     func_addr: int
 
+    # isinstance against an ABC (docs/54): abc.ABCMeta (its address and the version at which its __instancecheck__ is
+    # the standard library's) and _abc._abc_instancecheck, which that method calls - all pinned; 0: no shortcut
+    abc_meta_addr: int = 0
+    abc_meta_version: int = 0
+    abc_check_addr: int = 0
+
+
+class KnownCall(ta.NamedTuple):
+    """
+    A CALL whose callee the plan pinned (docs/54): the function's code (by address, pinned), the code's runtime state
+    (its address is stable for the code's life), and whether the self slot is expected to hold a self (1) or NULL (0)
+    - so that the arguments are exactly the parameters. The generated guard checks all three; a hit calls the known
+    entry, no dispatch and no code-state lookup; a miss is the general call.
+    """
+
+    code_addr: int
+    state_addr: int
+    expected_self: int
+
 
 class StoreAttrEntry(ta.NamedTuple):
     """
@@ -182,6 +206,60 @@ def module_attr_key(offset: int) -> tuple[int, int]:
     """The cache-cell key of a LOAD_ATTR_MODULE site (docs/45): a module's dict read through a global-style cell."""
 
     return (-1, offset)
+
+
+class CCall(ta.NamedTuple):
+    """
+    A CALL of a C callable made directly from generated code (docs/54): CPython's CALL_BUILTIN_O / _FAST /
+    _FAST_WITH_KEYWORDS (`kind` 'builtin': a builtin_function_or_method with no self below it) and
+    CALL_METHOD_DESCRIPTOR_O / _NOARGS / _FAST / _FAST_WITH_KEYWORDS (`kind` 'descr': a method descriptor with the
+    receiver below it, of the descriptor's own type). Nothing is pinned: the callable's type, its PyMethodDef flags and
+    the receiver's type are read and checked at the call, the C function pointer loaded from the object - exactly
+    CPython's guards - so a bound builtin method made fresh each time still takes the direct path.
+    """
+
+    # 'builtin': the self_or_null slot is NULL (pushed by PUSH_NULL / LOAD_GLOBAL + NULL) and the callable a
+    # builtin_function_or_method. 'method': the window came from a method-form LOAD_ATTR - a method descriptor with its
+    # receiver below it (the optimizing tier's method cache pushes the pair), or a builtin_function_or_method with NULL
+    # below it (the baseline's generic read binds the method, which is what its feedback saw) - either shape taken
+    kind: str
+    nargs: int  # the explicit arguments (oparg)
+
+
+class ExcElision(ta.NamedTuple):
+    """
+    A raise elided into its handler (docs/54): an attribute read or delete whose fast path finds the attribute absent -
+    the instance's inline value slot NULL under the type's version - would raise AttributeError into a handler of
+    exactly the shape `except AttributeError: <nothing before POP_EXCEPT>` (a `pass`, a `return x`). Instead the code
+    unwinds to the handler's depth, pushes what PUSH_EXC_INFO would have (the lasti, the handled exception as it is)
+    and enters the handler body at its POP_EXCEPT: no exception object, no traceback, nothing the body could observe.
+    The handler's `AttributeError` is read through its own global cache cell and compared with the builtin at the
+    raise; a rebinding, or an empty cell, raises for real.
+    """
+
+    kind: str          # 'load' (LOAD_ATTR) | 'delete' (DELETE_ATTR)
+    version: int       # the owner type's version tag
+    value_offset: int  # the inline value slot
+    valid_offset: int  # the inline values' valid flag
+    global_offset: int  # the handler's LOAD_GLOBAL of the exception class: its cache cell
+    exc_addr: int      # the builtin exception the op raises (AttributeError)
+    target: int        # the handler body's first instruction (its POP_EXCEPT): the landing label
+    level: int         # the handler's operand-stack depth (HandlerInfo.level)
+    lasti: bool        # whether the handler wants the faulting offset below the exception
+
+
+class SuperAttrEntry(ta.NamedTuple):
+    """
+    A method-form LOAD_SUPER_ATTR planned as CPython's LOAD_SUPER_ATTR_METHOD (docs/54), resolved further: `super`
+    the builtin itself, the class the one the plan resolved (pinned), self's type at `version` - which pins the whole
+    MRO's dicts - and so the lookup's answer is the pinned `attr`, a method descriptor (a function, a slot wrapper, a
+    C method), pushed with self below NULL... as (attr, self): no super object, no bound method. Any miss is the
+    generic lookup.
+    """
+
+    class_addr: int
+    version: int
+    attr_addr: int
 
 
 class GlobalCacheCells:

@@ -397,7 +397,9 @@ def test_jit_thread_compiles_const_return() -> None:
         state = get_code_state(g)
         assert state['entry'] != 0
         assert is_compiled(g)
-        assert get_compiled_metadata(g) == {
+        md = dict(get_compiled_metadata(g) or {})
+        assert md.pop('code_bytes') > 0  # (the machine code's size: arch-dependent, docs/54)
+        assert md == {
             'kind': 'baseline',
             'qualname': g.__qualname__,
             'opcodes': ('LOAD_CONST', 'RETURN_VALUE'),

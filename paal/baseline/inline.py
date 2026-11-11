@@ -26,6 +26,7 @@ from .. import _rt
 from .caches import AttrCacheEntry
 from .caches import ClassAttrEntry
 from .caches import MethodCacheEntry
+from .caches import StoreAttrEntry
 from .frontend import DecodedCode
 from .frontend import DecodedInstr
 from .frontend import UnsupportedError
@@ -173,6 +174,23 @@ class InlinePlan:
     # the body's class-receiver reads (`IoPipeline.State.READY` in a getter; docs/53): planned as the caller's are
     # (docs/52), from the body's own feedback; a miss inside a body is the inline deopt
     class_attrs: dict[int, ClassAttrEntry] | None = None
+    # the body's own globals and builtins dicts (docs/54): a getter or method may come from another module than its
+    # reader, so its global reads resolve in ITS dicts (pinned) - the cells refill from them and the guard compares
+    # the function's dicts with these, not with the running frame's. 0: the frame's (a function-call plan, whose
+    # function is not known at planning - the feedback names only the code)
+    globals_addr: int = 0
+    builtins_addr: int = 0
+    # a constructor splice (docs/54): `Cls(args)` / `Cls(k=v)` with Cls one plain class whose __init__ only stores into
+    # the fresh instance - allocated at the call, __init__'s body spliced with self owned in its local 0, the instance
+    # the result. The class (by identity and version), each parameter's window slot, and the body's stores into self
+    # (CPython's STORE_ATTR_INSTANCE_VALUE / _SLOT; pure: a fresh instance's old value is NULL, no __del__ can run).
+    ctor_class_addr: int = 0
+    ctor_class_version: int = 0
+    ctor_arg_slots: tuple[int, ...] = ()
+    store_attrs: dict[int, StoreAttrEntry] | None = None
+    # a body's own property reads (docs/54): {LOAD_ATTR offset -> the getter's plan}, spliced inside the body as a
+    # caller's are (docs/52) - `_context._pipeline` inside a constructor
+    nested_props: dict[int, InlinePlan] | None = None
     fused_nulls: frozenset[int] = frozenset()
 
     @property
@@ -219,6 +237,8 @@ class InlinePlan:
             yield from self.alt.tree()
         for sub in (self.nested or {}).values():
             yield from sub.tree()
+        for sub in (self.nested_props or {}).values():
+            yield from sub.tree()
 
 
 # Body ops that are mechanically pure (no ordinary Python on their hit path). LOAD_ATTR is pure only when
@@ -238,6 +258,7 @@ _PURE_OPS: frozenset[str] = frozenset({
     'PUSH_NULL',
     'STORE_FAST',  # (once per local: plan_is_pure checks - a second store would close a body value, maybe a __del__)
     'IS_OP',
+    'UNARY_NOT',   # (its operand is a bool: the compiler puts a TO_BOOL before it)
     'NOT_TAKEN',
     'JUMP_FORWARD',
     'POP_JUMP_IF_FALSE',
@@ -266,15 +287,23 @@ def plan_is_pure(plan: InlinePlan) -> bool:
             if stores[instr.oparg] > 1:
                 return False
             continue
+        if name == 'STORE_ATTR':
+            # a constructor body's store into its fresh instance (docs/54): no old value, so no __del__; a miss deopts
+            if not (plan.store_attrs and instr.offset in plan.store_attrs):
+                return False
+            continue
         if name == 'LOAD_ATTR':
             # a slot or inline-value read runs no Python on its hit path (a miss is an inline deopt); so does the
             # body's method cache (docs/53)
             if not ((plan.slot_attrs and instr.offset in plan.slot_attrs) or
                     (plan.value_attrs and instr.offset in plan.value_attrs) or
                     (plan.method_cache and instr.offset in plan.method_cache) or
-                    (plan.class_attrs and instr.offset in plan.class_attrs)):
+                    (plan.class_attrs and instr.offset in plan.class_attrs) or
+                    (plan.nested_props and instr.offset in plan.nested_props and
+                     plan.nested_props[instr.offset].pure)):
                 return False
-        elif name in ('BINARY_OP', 'COMPARE_OP'):
+        elif name in ('BINARY_OP', 'COMPARE_OP', 'TO_BOOL'):
+            # (a TO_BOOL specialized on its type - a bool is itself, None is False - runs no __bool__; docs/54)
             if not (plan.spec and instr.offset in plan.spec):
                 return False
         elif name == 'CALL':
@@ -292,7 +321,9 @@ def plan_is_pure(plan: InlinePlan) -> bool:
     return True
 
 
-def _inlinable_callee(code: types.CodeType, *, allow_cold: bool = True) -> tuple[DecodedCode, frozenset[str]] | None:
+def _inlinable_callee(
+        code: types.CodeType, *, allow_cold: bool = True, ctor: bool = False,
+) -> tuple[DecodedCode, frozenset[str]] | None:
     # A side-effect-free, read-only-arg, no-cell/free leaf: its decoded form and its cold block labels (docs/50), or
     # None (refuse). Hot blocks admit only _INLINE_OPS and end in RETURN_VALUE or a forward branch - no loops, so the
     # spliced code is a DAG of the blocks; the entry is hot and some hot block returns. A cold block is any other:
@@ -301,8 +332,8 @@ def _inlinable_callee(code: types.CodeType, *, allow_cold: bool = True) -> tuple
     # notices (a deopt storm) and recompiles the caller with `allow_cold` off: no cold blocks, the body refused.
     # Decoding may itself refuse (an unsupported op) -> None; so does any exception handler (an edge we would not
     # splice).
-    if code.co_flags & _CO_BAD_FLAGS or code.co_kwonlyargcount:
-        return None
+    if code.co_flags & _CO_BAD_FLAGS or (code.co_kwonlyargcount and not ctor):
+        return None  # (a constructor splice binds keyword-only parameters by name at planning - docs/54)
     if code.co_cellvars or code.co_freevars:
         return None
     # (locals beyond the arguments - walrus temporaries - live in the scratch frame, NULL at entry, released at the
@@ -315,9 +346,11 @@ def _inlinable_callee(code: types.CodeType, *, allow_cold: bool = True) -> tuple
         return None
     by_label = {b.label: b for b in decoded.blocks}
 
+    ops = _INLINE_OPS | {'STORE_ATTR'} if ctor else _INLINE_OPS
+
     def hot(block) -> bool:  # noqa: ANN001
         for instr in block.instrs:
-            if instr.opinfo.name not in _INLINE_OPS:
+            if instr.opinfo.name not in ops:
                 return False
             # (the method form of LOAD_ATTR - `self.ref()` - is admitted since docs/53: an instance value read that way
             # pushes CPython's NULL above it; anything else in that form leaves the body impure, so never spliced)
@@ -456,6 +489,7 @@ def analyze_inline(
         call_callees: dict[int, ResolvedCallee] | None = None,
         poly_method_cache: dict[int, tuple[MethodCacheEntry, ...]] | None = None,
         allow_cold: bool = True,
+        funcs: ta.Mapping[int, types.FunctionType] | None = None,
 ) -> tuple[dict[int, InlinePlan], list[object]]:
     """
     {CALL offset -> InlinePlan} for each method-cache'd LOAD_ATTR feeding an inlinable CALL, each CALL whose recorded
@@ -487,7 +521,8 @@ def analyze_inline(
             if call is None:
                 continue  # the cache only helps an inline when the method load feeds a CALL it can reach
 
-            built = [method_plan(call, e, func_of_addr, type_of_addr, allow_cold=allow_cold) for e in entries]
+            built = [
+                method_plan(call, e, func_of_addr, type_of_addr, allow_cold=allow_cold, funcs=funcs) for e in entries]
             if built[0] is None:
                 continue
             plan = built[0]
@@ -499,6 +534,12 @@ def analyze_inline(
     return plans, keepalive
 
 
+def _func_builtins(fn: types.FunctionType) -> dict:
+    """A function's builtins dict (the typeshed stub lacks the attribute; CPython 3.10+ has it)."""
+
+    return fn.__builtins__  # type: ignore[attr-defined]
+
+
 def method_plan(
         call: DecodedInstr,
         entry: MethodCacheEntry,
@@ -506,9 +547,12 @@ def method_plan(
         type_of_addr: dict[int, type] | None,
         *,
         allow_cold: bool = True,
+        funcs: ta.Mapping[int, types.FunctionType] | None = None,
 ) -> InlinePlan | None:
     # The inline plan for one method-cache entry's function at its CALL, or None when it is not inlinable.
     type_addr, func_addr = entry.type_addr, entry.func_addr
+    if entry.class_receiver == 2:
+        return None  # (a staticmethod or plain function off the class: no self to bind - the call stays a call)
 
     callee_code = func_of_addr.get(func_addr)
     if callee_code is None:
@@ -530,12 +574,17 @@ def method_plan(
     # the callee's attribute names, baked from ITS co_names (the running frame's co_names is the caller's).
     name_addrs = _name_addrs(callee, callee_code, cold)
 
-    recv_type = (type_of_addr or {}).get(type_addr)
+    # (a classmethod's first parameter is the class itself: its attributes are class attributes, planned from the
+    # body's own feedback as class-receiver reads - not instance values of a type)
+    recv_type = (type_of_addr or {}).get(type_addr) if entry.class_receiver == 0 else None
 
     pins: list[object] = []
     slot_attrs = _resolve_slot_attrs(callee, callee_code, recv_type, cold) if recv_type is not None else {}
     value_attrs = _resolve_value_attrs(callee, callee_code, recv_type, cold, pins) if recv_type is not None else {}
 
+    fn = funcs.get(func_addr) if funcs is not None else None  # the function itself, for its dicts (docs/54)
+    if fn is not None:
+        pins += [fn.__globals__, _func_builtins(fn)]
     return InlinePlan(
         func_addr=func_addr,
         callee=callee,
@@ -551,6 +600,8 @@ def method_plan(
         cold=cold,
         defaults_needed=callee_code.co_argcount - passed,
         pins=tuple(pins),
+        globals_addr=id(fn.__globals__) if fn is not None else 0,
+        builtins_addr=id(_func_builtins(fn)) if fn is not None else 0,
     )
 
 
@@ -633,6 +684,137 @@ def _name_addrs(callee: DecodedCode, callee_code: types.CodeType, cold: frozense
         for ci in b.instrs
         if ci.opinfo.name in ('LOAD_ATTR', 'LOAD_GLOBAL')
     }
+
+
+def _self_stores(callee: DecodedCode, cold: frozenset[str]) -> dict[int, bool] | None:
+    # {STORE_ATTR offset -> its owner is LOAD_FAST 0's value} over the hot blocks, by the stack simulation of
+    # _self_attrs_in; None when a hot block's stack is inherited (unknown owners). A store's value may be anything.
+    out: dict[int, bool] = {}
+    for block in callee.blocks:
+        if block.label in cold:
+            continue
+        instrs = block.instrs
+        is_self: list[bool] = [False] * instrs[0].stack_depth
+        for instr in instrs:
+            name = instr.opinfo.name
+            if name in ('LOAD_FAST', 'LOAD_FAST_BORROW'):
+                is_self.append(instr.oparg == 0)
+            elif name in ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW'):
+                is_self.append((instr.oparg >> 4) == 0)
+                is_self.append((instr.oparg & 0xF) == 0)
+            elif name == 'COPY':
+                is_self.append(is_self[-instr.oparg])
+            elif name == 'SWAP':
+                is_self[-1], is_self[-instr.oparg] = is_self[-instr.oparg], is_self[-1]
+            elif name == 'LOAD_ATTR':
+                is_self.pop()
+                is_self.append(False)
+                if instr.oparg & 1:
+                    is_self.append(False)
+            elif name == 'STORE_ATTR':  # (value, owner --): the owner on top
+                owner_is_self = is_self.pop()
+                is_self.pop()
+                out[instr.offset] = owner_is_self
+            else:
+                oi = instr.opinfo
+                del is_self[len(is_self) - oi.pops(instr.oparg):]
+                is_self.extend([False] * oi.pushes(instr.oparg))
+    return out
+
+
+def ctor_plan(
+        instr: DecodedInstr,
+        cls: type,
+        kwnames: tuple[str, ...] | None,
+        *,
+        allow_cold: bool = True,
+) -> InlinePlan | None:
+    """
+    The plan for splicing `cls`'s construction at CALL / CALL_KW `instr` (docs/54), or None. The class: metaclass
+    exactly type, object's __new__, the generic allocator, not abstract, no finalizer (the runtime checks), and an
+    __init__ of its own that is a plain function. The call: every parameter after self bound exactly once from the
+    positional arguments and `kwnames` (no defaults). The body: inlinable, every store an attribute of self planned
+    as CPython would cache it, every hot return `None`, and self never rebound.
+    """
+
+    from .. import _rt  # noqa: PLC0415
+
+    if type(cls) is not type or not _rt.plan_ctor_alloc(cls):
+        return None
+    init = next((k.__dict__['__init__'] for k in cls.__mro__ if '__init__' in k.__dict__), None)
+    if not isinstance(init, types.FunctionType) or init.__defaults__ or init.__kwdefaults__:
+        return None
+    code = init.__code__
+    inlinable = _inlinable_callee(code, allow_cold=allow_cold, ctor=True)
+    if inlinable is None:
+        return None
+    callee, cold = inlinable
+    nparams = code.co_argcount + code.co_kwonlyargcount
+    params = code.co_varnames[:nparams]
+    if nparams < 1 or code.co_argcount < 1:
+        return None
+    kw = tuple(kwnames or ())
+    npos = instr.oparg - len(kw)
+    if npos < 0 or npos > code.co_argcount - 1 or len(set(kw)) != len(kw):
+        return None
+    slots: list[int] = []
+    for j, name in enumerate(params[1:]):
+        if j < npos:
+            if name in kw:
+                return None  # (bound twice: the general call's TypeError)
+            slots.append(j)
+        elif name in kw:
+            slots.append(npos + kw.index(name))
+        else:
+            return None  # (a missing argument: the general call's TypeError)
+    if any(name not in params[1:] for name in kw):
+        return None
+    # every hot return returns None; self never rebound
+    for block in callee.blocks:
+        if block.label in cold:
+            continue
+        last = block.instrs[-1]
+        if last.opinfo.name == 'RETURN_VALUE':
+            prev = block.instrs[-2] if len(block.instrs) > 1 else None
+            if prev is None or prev.opinfo.name != 'LOAD_CONST' or code.co_consts[prev.oparg] is not None:
+                return None
+    stores = _self_stores(callee, cold)
+    if stores is None or not all(stores.values()):
+        return None
+    store_attrs: dict[int, StoreAttrEntry] = {}
+    for off in stores:
+        name = code.co_names[next(i for b in callee.blocks for i in b.instrs if i.offset == off).oparg]
+        planned = _rt.plan_store_attr(cls, name)
+        if planned is None:
+            return None
+        store_attrs[off] = StoreAttrEntry(*planned)
+    version = _rt.type_version(cls)
+    if version == 0:
+        return None
+    n_in = 2 + instr.oparg + (1 if kwnames is not None else 0)
+    plan = InlinePlan(
+        func_addr=id(init),
+        callee=callee,
+        callee_code=code,
+        base_depth=instr.stack_depth - n_in,
+        n_in=n_in,
+        argcount=nparams,
+        callee_nlocalsplus=code.co_nlocals,
+        callee_framesize=code.co_nlocals + code.co_stacksize,
+        name_addrs=_name_addrs(callee, code, cold),
+        code_addr=id(code),
+        cold=cold,
+        pins=(cls, init, init.__globals__, _func_builtins(init)),
+        globals_addr=id(init.__globals__),
+        builtins_addr=id(_func_builtins(init)),
+        ctor_class_addr=id(cls),
+        ctor_class_version=version,
+        ctor_arg_slots=tuple(slots),
+        store_attrs=store_attrs,
+    )
+    if 0 in plan.rebound_locals():
+        return None
+    return plan
 
 
 def function_call_plan(
@@ -719,7 +901,9 @@ def property_plan(
         value_attrs=value_attrs or None,
         cold=cold,
         property_version=version,
-        pins=tuple(pins),
+        pins=(*pins, fget.__globals__, _func_builtins(fget)),
+        globals_addr=id(fget.__globals__),
+        builtins_addr=id(_func_builtins(fget)),
     ), prop
 
 

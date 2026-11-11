@@ -57,12 +57,15 @@ INSTRUMENTED_OPS: frozenset[str] = frozenset({
     'CONTAINS_OP',
     'LOAD_ATTR',   # the receiver operand - profiles receiver types for the (future) method-call inline cache
     'STORE_ATTR',  # (value, owner) - the owner's type plans the attribute-store cache (docs/43)
+    'DELETE_ATTR',  # (owner) - the owner's type plans an elided AttributeError (docs/54)
+    'LOAD_SUPER_ATTR',  # (global_super, class, self) - self's type plans the super lookup (docs/54)
     'STORE_SUBSCR',  # (value, container, sub) - list[int] stores (docs/45)
 })
 
 # opcodes whose single feedback word records the callee's code object instead of an operand type (docs/43)
 CALLEE_OPS: frozenset[str] = frozenset({
     'CALL',
+    'CALL_KW',  # (the callable sits first in its window too: a keyword call's class is a constructor splice's, docs/54)
 })
 
 
@@ -80,6 +83,8 @@ class TypeFeedback:
     receiver: builtins.type | None = None  # a LOAD_ATTR site's: the one class the receiver was, itself (docs/52)
     instance: bool = False              # a CALL site's: the callable was an instance of `type` (not a function, class
     #                                     or builtin - a weakref, a callable object; docs/53)
+    c_function: bool = False            # a CALL site's: the callable was a builtin_function_or_method - a builtin or a
+    #                                     bound builtin method - whichever one (docs/54: called directly)
 
     @property
     def is_monomorphic(self) -> bool:
@@ -210,15 +215,27 @@ BOUND_METHOD_BIT = 2
 # TYPE's address with this bit set (type objects are 16-byte aligned), the same monomorphic-or-polymorphic machine.
 INSTANCE_BIT = 8
 
-# A CALL site's word for a builtin function (docs/50): the callable's address with this bit set. The reader resolves
-# it against KNOWN_BUILTINS or settles for "a builtin, not one we plan" - never a function awaiting its compile.
+# A CALL site's word for a builtin function or a bound builtin method (docs/50, 54): the address of its PyMethodDef
+# (static, 8-aligned) with this bit set - not the object's, which for a bound method (`d.get`) is a fresh allocation
+# at each read. The reader resolves it against KNOWN_BUILTINS or settles for "a builtin, not one we plan" - never a
+# function awaiting its compile.
 BUILTIN_BIT = 4
 
-# The builtin functions a CALL site's feedback resolves (docs/50): a recorded callable address is compared with these
-# objects' - never dereferenced. Each lives as long as the builtins module, so its address is never reused.
+
+def _cfunction_def(fn: ta.Any) -> int:
+    # the PyMethodDef address of a builtin_function_or_method (PyCFunctionObject.m_ml), read where the layout says
+    import ctypes  # noqa: PLC0415
+
+    from .cpy.layout import object_layout  # noqa: PLC0415  (the runtime extension; imported lazily like _rt below)
+
+    return ctypes.c_void_p.from_address(id(fn) + object_layout().cfunction_ml_offset).value or 0
+
+
+# The builtin functions a CALL site's feedback resolves (docs/50): a recorded method-definition address is compared
+# with these - never dereferenced. Each is static for the life of the process.
 KNOWN_BUILTINS: ta.Mapping[int, ta.Any] = {
-    id(builtins.isinstance): builtins.isinstance,
-    id(builtins.len): builtins.len,
+    _cfunction_def(builtins.isinstance): builtins.isinstance,
+    _cfunction_def(builtins.len): builtins.len,
 }
 
 
@@ -240,7 +257,7 @@ def _read_callee(
             TypeFeedback('monomorphic', None, addr=addr))
     if word & BUILTIN_BIT:
         fn = KNOWN_BUILTINS.get(word & ~BUILTIN_BIT)
-        return TypeFeedback('monomorphic', None, builtin=fn)  # (builtin None: one the planner has nothing for)
+        return TypeFeedback('monomorphic', None, builtin=fn, c_function=True)  # (builtin None: not one of those)
     if word & INSTANCE_BIT:
         return TypeFeedback('monomorphic', live.get(word & ~INSTANCE_BIT), instance=True)
     code = resolve_code(word) if resolve_code is not None else None

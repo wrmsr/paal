@@ -96,6 +96,12 @@ paal_rt_dict_keys_version(PyInterpreterState *interp, PyDictObject *dict);
 PyObject *
 paal_rt_eval_pushed_frame(PyThreadState *tstate, _PyInterpreterFrame *frame);
 
+// The same for a frame whose code state the caller's plan pinned (docs/54): no code-state lookup, no dispatch - the
+// generation, status, monitoring and entry checks the hook would make, then the native code (counting toward the
+// callee's tier-up as the hook does), else _PyEval_EvalFrame.
+PyObject *
+paal_rt_eval_pushed_frame_known(PyThreadState *tstate, _PyInterpreterFrame *frame, PaalCodeState *code_state);
+
 // Does monitoring want this code's events (globally, or local events on the code)? (docs/41, docs/45)
 bool
 paal_rt_code_monitored(PyInterpreterState *interp, PyCodeObject *code);

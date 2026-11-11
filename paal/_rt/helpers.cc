@@ -625,6 +625,27 @@ paal_global_cell_fill(PyDictObject *globals, PyDictObject *builtins, PyObject *n
 // site whose dicts keep changing under it (two globals dicts alternating, a module adding names in a loop) costs at
 // most an occasional scan. Runs no Python: the fill scans str-keyed tables only. It is the whole miss path of a
 // global read inside an inlined body (docs/44), which then deopts - nothing it does is observable.
+// The same for explicit dicts (docs/54): an inlined body's own globals and builtins - those of the function the plan
+// pinned - which need not be the running frame's when the body came from another module.
+static void
+paal_global_cell_refill_in(PyObject *globals, PyObject *builtins, PyObject *name, PaalGlobalCell *cell)
+{
+    if (PyDict_CheckExact(globals) && PyDict_CheckExact(builtins) && PyUnicode_CheckExact(name)) {
+        uint64_t t = _Py_atomic_load_uint64_relaxed(&cell->throttle);
+        if ((t >> 8) == 0) {
+            paal_global_cell_fill(reinterpret_cast<PyDictObject *>(globals),
+                                  reinterpret_cast<PyDictObject *>(builtins), name, cell);
+            uint64_t exp = t & 0xff;
+            if (exp < 12) {
+                exp++;
+            }
+            _Py_atomic_store_uint64_relaxed(&cell->throttle, ((((uint64_t)1 << exp) - 1) << 8) | exp);
+        } else {
+            _Py_atomic_store_uint64_relaxed(&cell->throttle, t - 256);
+        }
+    }
+}
+
 static void
 paal_global_cell_refill(_PyInterpreterFrame *frame, PyObject *name, PaalGlobalCell *cell)
 {
@@ -1137,6 +1158,17 @@ paal_push_exc_info(PyThreadState *tstate, PyObject *exc)
 }
 
 
+// The handled exception an elided raise's handler body runs under (docs/54): what PUSH_EXC_INFO would have pushed as
+// prev_exc - tstate->exc_info->exc_value, owned, or None - with exc_info itself left as it is, since no exception is
+// being handled: the body's POP_EXCEPT then restores the very value that is there.
+static PyObject *
+paal_exc_info_value(PyThreadState *tstate)
+{
+    PyObject *prev = tstate->exc_info->exc_value;
+    return Py_NewRef(prev != nullptr ? prev : Py_None);
+}
+
+
 // CHECK_EXC_MATCH: does the raised exception `left` match the except clause's type `right`? First validate that `right`
 // is a legal exception type (raising TypeError otherwise, e.g. `except 5:`), then compare. Returns an immortal bool, or
 // NULL on the validity error.
@@ -1295,6 +1327,28 @@ static PaalPlainClassEntry paal_plain_class_cache[256];
 
 static PyObject *paal_object_class_descr = nullptr;  // object.__dict__['__class__']
 static PyObject *paal_name_class = nullptr;          // '__class__'
+
+static int paal_isinstance(PyObject *inst, PyObject *cls);  // (defined below)
+
+// isinstance against an ABC (docs/54): `ABCMeta.__instancecheck__` is a Python method that returns
+// `_abc._abc_instancecheck(cls, instance)`, so PyObject_IsInstance costs a Python frame per call. When cls's type is
+// exactly ABCMeta at the version the plan pinned (so the method is still the standard library's), call the C function
+// it would call - the same answer, no frame. Anything else is paal_isinstance. `check` is _abc._abc_instancecheck,
+// pinned by the plan.
+static int
+paal_isinstance_abc(PyObject *inst, PyObject *cls, PyTypeObject *abcmeta, unsigned int version, PyObject *check)
+{
+    if (Py_TYPE(cls) == abcmeta && _Py_atomic_load_uint_relaxed(&abcmeta->tp_version_tag) == version) {
+        PyObject *res = PyObject_CallFunctionObjArgs(check, cls, inst, nullptr);
+        if (res == nullptr) {
+            return -1;
+        }
+        int r = PyObject_IsTrue(res);
+        Py_DECREF(res);
+        return r;
+    }
+    return paal_isinstance(inst, cls);
+}
 
 static int
 paal_isinstance(PyObject *inst, PyObject *cls)
@@ -1824,6 +1878,95 @@ paal_call_function_direct(
 
 
 static PyObject *paal_call_kw(PyThreadState *tstate, _PyStackRef *slots, int oparg);  // (defined below)
+static PyObject *paal_call_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window, int oparg);
+
+// The generic-op census (docs/54): compiled under PAAL_DIAG=generic_ops, each generic lowering calls this with its
+// frame and bytecode offset before it runs - which sites of the optimized code still take a generic path, and how
+// often. A diagnostics switch: the counting call is in the code only when asked for. The dict is shared by all
+// threads under its critical section; allocation here can run a collection, so the caller has synced its frame.
+static PyObject *paal_generic_op_counts = nullptr;
+
+static void
+paal_count_generic_op(_PyInterpreterFrame *frame, Py_ssize_t offset)
+{
+    PyObject *exc = PyErr_GetRaisedException();
+    PyObject *counts = static_cast<PyObject *>(_Py_atomic_load_ptr(&paal_generic_op_counts));
+    if (counts == nullptr) {
+        PyObject *made = PyDict_New();
+        if (made != nullptr) {
+            PyObject *expected = nullptr;
+            if (_Py_atomic_compare_exchange_ptr(&paal_generic_op_counts, &expected, made)) {
+                counts = made;
+            }
+            else {
+                Py_DECREF(made);
+                counts = expected;
+            }
+        }
+    }
+    if (counts != nullptr) {
+        PyObject *key = Py_BuildValue("(On)", _PyFrame_GetCode(frame), offset);
+        if (key != nullptr) {
+            Py_BEGIN_CRITICAL_SECTION(counts);
+            PyObject *cur = PyDict_GetItemWithError(counts, key);  // borrowed
+            long long n = cur != nullptr ? PyLong_AsLongLong(cur) : 0;
+            PyObject *val = PyLong_FromLongLong(n + 1);
+            if (val != nullptr) {
+                (void)PyDict_SetItem(counts, key, val);
+                Py_DECREF(val);
+            }
+            Py_END_CRITICAL_SECTION();
+            Py_DECREF(key);
+        }
+    }
+    PyErr_Clear();
+    PyErr_SetRaisedException(exc);
+}
+
+PyObject *
+paal_helpers_generic_ops(int reset)
+{
+    PyObject *counts = static_cast<PyObject *>(_Py_atomic_load_ptr(&paal_generic_op_counts));
+    if (counts == nullptr) {
+        return PyDict_New();
+    }
+    PyObject *copy = PyDict_Copy(counts);
+    if (copy != nullptr && reset) {
+        PyDict_Clear(counts);
+    }
+    return copy;
+}
+
+// A constructor splice's allocation (docs/54): the class's own tp_alloc (PyType_GenericAlloc for the classes the plan
+// admits - it tracks the object for the GC), the instance fresh, nothing of __init__ run yet: the spliced body runs it.
+static PyObject *
+paal_alloc_instance(PyTypeObject *tp)
+{
+    return tp->tp_alloc(tp, 0);
+}
+
+// A known call (docs/54): the generated code guarded that window[0] is a function whose code is code_state->code and
+// that window[1] is NULL or a self as the plan expected, so oparg plus that self is exactly the code's argcount (no
+// defaults, keywords or varargs to bind). Push the frame with the arguments moved in and run it through the pinned
+// code state - no dispatch, no code-state lookup. Out of machine stack, the general path raises as it always has.
+static PyObject *
+paal_call_known(
+    PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window, int oparg, PaalCodeState *code_state)
+{
+    PyCodeObject *code = code_state->code;
+    if (!_PyThreadState_HasStackSpace(tstate, code->co_framesize)) {
+        return paal_call_py(tstate, caller, window, oparg);
+    }
+    int has_self = !PyStackRef_IsNull(window[1]);
+    int total_args = oparg + has_self;
+    _PyStackRef *args = window + 2 - has_self;
+    _PyInterpreterFrame *callee = _PyFrame_PushUnchecked(tstate, window[0], total_args, caller);
+    for (int i = 0; i < total_args; i++) {
+        callee->localsplus[i] = args[i];
+    }
+    caller->stackpointer = window;  // the window belongs to the callee now (CPython's stack_pointer -= 2 + oparg)
+    return paal_rt_eval_pushed_frame_known(tstate, callee, code_state);
+}
 
 
 // CALL_KW in the optimizing tier (docs/43): like paal_call_py, the window [callable, self_or_null, args..., kwnames]
@@ -2286,6 +2429,11 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_sr_null", reinterpret_cast<uintptr_t>(paal_sr_null)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_load_global", reinterpret_cast<uintptr_t>(paal_load_global)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call_py", reinterpret_cast<uintptr_t>(paal_call_py)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_call_known", reinterpret_cast<uintptr_t>(paal_call_known)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_global_cell_refill_in", reinterpret_cast<uintptr_t>(paal_global_cell_refill_in)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_isinstance_abc", reinterpret_cast<uintptr_t>(paal_isinstance_abc)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_count_generic_op", reinterpret_cast<uintptr_t>(paal_count_generic_op)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_alloc_instance", reinterpret_cast<uintptr_t>(paal_alloc_instance)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call_kw_py", reinterpret_cast<uintptr_t>(paal_call_kw_py)) < 0 ||
         paal_rt_set_helper_addr(
             dict, "paal_store_attr_values", reinterpret_cast<uintptr_t>(paal_store_attr_values)) < 0 ||
@@ -2342,6 +2490,7 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_err_occurred", reinterpret_cast<uintptr_t>(paal_err_occurred)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_raise", reinterpret_cast<uintptr_t>(paal_raise)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_push_exc_info", reinterpret_cast<uintptr_t>(paal_push_exc_info)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_exc_info_value", reinterpret_cast<uintptr_t>(paal_exc_info_value)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_check_exc_match", reinterpret_cast<uintptr_t>(paal_check_exc_match)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_pop_except", reinterpret_cast<uintptr_t>(paal_pop_except)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_xclose", reinterpret_cast<uintptr_t>(paal_sr_xclose)) < 0 ||

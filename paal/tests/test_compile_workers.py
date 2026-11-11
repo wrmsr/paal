@@ -1,0 +1,123 @@
+"""Compile workers (docs/54): the text stage - IL text to bytes through pyqbe and pyasm - in a worker subprocess per
+compile thread, byte-identical to the in-process stage; a session with several; a worker that dies is replaced and
+the compile still lands; shutdown leaves no worker behind."""
+import re
+import subprocess
+import threading
+import time
+from unittest import mock
+
+import pytest
+
+from .. import get_compiled_metadata
+from .. import install
+from .. import shutdown
+from ..mir import textstage
+from ..mir.textstage import WorkerTextStage
+from ..mir.textstage import run_text_stage_in_process
+from ..runtime import _RUNTIME
+from ..testing import native_backend
+from ..testing import wait_jit_idle
+
+
+_IL = """export function l $f(l %a, l %b) {
+@start
+    %c =l add %a, %b
+    %d =l mul %c, 3
+    %e =w csltl %d, 100
+    jnz %e, @small, @big
+@small
+    ret %d
+@big
+    %g =l sub %d, 100
+    ret %g
+}
+"""
+
+
+def _worker_count() -> int:
+    out = subprocess.run(  # noqa: S603, S607
+        ['pgrep', '-fc', 'paal.mir.worker'], capture_output=True, text=True, check=False)
+    return int(out.stdout.strip() or 0)
+
+
+def _labels_normalized(asm: str | None) -> str:
+    # pyqbe numbers its block labels from a counter that lives as long as the process: a fresh worker's labels start
+    # low, a long-lived test process's high. The bytes know no labels; the text is compared modulo their numbers.
+    return re.sub(r'\.Lbb\d+', '.Lbb#', asm or '')
+
+
+def test_a_worker_answers_byte_for_byte_what_the_in_process_stage_does() -> None:
+    stage = WorkerTextStage()
+    try:
+        for comments in (False, True):
+            mine = stage.run(_IL, 'amd64', comments=comments, want_asm=True)
+            theirs = run_text_stage_in_process(_IL, 'amd64', comments=comments, want_asm=True)
+            assert mine.data == theirs.data
+            assert _labels_normalized(mine.asm) == _labels_normalized(theirs.asm)
+        assert stage.alive and stage.restarts == 0 and stage.fallbacks == 0
+        # the stage's own error comes back as an error, and the worker lives on
+        with pytest.raises(RuntimeError, match='text stage \\(worker\\)'):
+            stage.run('export function l $g() {\n@start\n    ret %nope\n}\n', 'amd64', comments=False, want_asm=False)
+        assert stage.alive
+        again = stage.run(_IL, 'amd64', comments=False, want_asm=False)
+        assert again.data == theirs.data
+    finally:
+        stage.close()
+    assert not stage.alive
+
+
+def test_a_dead_worker_is_replaced_and_the_compile_still_lands() -> None:
+    stage = WorkerTextStage()
+    try:
+        first = stage.run(_IL, 'amd64', comments=False, want_asm=False)
+        proc = stage._proc  # noqa: SLF001
+        assert proc is not None
+        proc.kill()
+        proc.wait(timeout=5)
+        second = stage.run(_IL, 'amd64', comments=False, want_asm=False)  # found dead before the request: replaced
+        assert second.data == first.data and stage.restarts == 1 and stage.fallbacks == 0 and stage.alive
+        # a worker lost mid-request (the pipe breaks under it): that compile in-process, the next on a fresh worker
+        with mock.patch.object(textstage, 'read_message', side_effect=EOFError('gone')):
+            third = stage.run(_IL, 'amd64', comments=False, want_asm=False)
+        assert third.data == first.data
+        assert stage.fallbacks == 1
+        assert getattr(stage, 'alive') is False  # noqa: B009  (a property mypy would otherwise hold narrowed)
+        fourth = stage.run(_IL, 'amd64', comments=False, want_asm=False)
+        assert fourth.data == first.data
+        assert getattr(stage, 'alive') is True  # noqa: B009
+        assert stage.restarts == 2
+    finally:
+        stage.close()
+
+
+def test_a_session_with_workers_compiles_in_parallel_and_shuts_down_clean() -> None:
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+    src = '\n'.join(
+        f'def f{i}(x):\n    t = 0\n    for k in range(x):\n        t += k * {i} + x\n    return t\n' for i in range(16))
+    ns: dict = {}
+    exec(compile(src, '<workers>', 'exec'), ns)  # noqa: S102
+    fns = [ns[f'f{i}'] for i in range(16)]
+    expected = [f(40) for f in fns]
+    before = _worker_count()
+    install(threshold=1, specialize=True, compile_workers=3)
+    try:
+        for _ in range(4):  # (enough calls to arm and fire each tier-up, in rounds, so the threads share the queue)
+            for f in fns:
+                for _ in range(60):
+                    f(40)
+            wait_jit_idle(timeout=180)
+        names = sorted(t.name for t in threading.enumerate() if t.name.startswith('paal-jit'))
+        assert names == ['paal-jit-0', 'paal-jit-1', 'paal-jit-2'], names
+        assert _worker_count() >= before + 3
+        assert all((get_compiled_metadata(f) or {}).get('kind') == 'optimized' for f in fns)
+        assert [f(40) for f in fns] == expected
+        assert _RUNTIME.compiles >= 32  # (16 baseline compiles, 16 tier-ups, at least)
+    finally:
+        shutdown()
+    deadline = time.monotonic() + 10
+    while _worker_count() > before and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert _worker_count() <= before
+    assert not [t for t in threading.enumerate() if t.name.startswith('paal-jit')]

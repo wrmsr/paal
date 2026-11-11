@@ -1,0 +1,135 @@
+"""super().method / super().__init__ resolved (docs/54): CPython's LOAD_SUPER_ATTR_METHOD taken one step further - with
+`super` the builtin, the class the plan's and self's type at its version, the lookup's answer is the pinned method,
+pushed with self: no super object, no bound method. A changed base, another class or a shadowed `super` is the
+generic lookup; results never differ."""
+import dis
+import sys
+
+import pytest
+
+from .. import get_code_state
+from .. import get_compiled_metadata
+from ..testing import drive_to_optimized
+from ..testing import jit_session
+from ..testing import native_backend
+from ..testing import wait_jit_idle
+
+
+_SRC = """
+class Base:
+    def __init__(self, x):
+        self.x = x
+    def step(self, n):
+        return self.x + n
+
+class Mid(Base):
+    def step(self, n):
+        return super().step(n) * 2
+
+class Leaf(Mid):
+    def __init__(self, x):
+        super().__init__(x)
+        self.tag = 'leaf'
+    def step(self, n):
+        return super().step(n) + 1
+
+class Plain:
+    def __init__(self):
+        super().__init__()       # object.__init__: a slot wrapper
+        self.ready = True
+"""
+
+
+def _super_offsets(fn) -> list[int]:  # noqa: ANN001
+    return [i.offset for i in dis.get_instructions(fn) if i.opname == 'LOAD_SUPER_ATTR']
+
+
+def _optimized(fn, *args) -> dict:  # noqa: ANN001
+    md = dict(drive_to_optimized(fn, *args))
+    for _ in range(8):
+        if md.get('super_attrs'):
+            break
+        for _ in range(60):
+            fn(*args)
+        wait_jit_idle()
+        md = dict(get_compiled_metadata(fn) or {})
+    return md
+
+
+@pytest.fixture
+def ns() -> dict:
+    out: dict = {}
+    exec(compile(_SRC, '<super>', 'exec'), out)  # noqa: S102
+    return out
+
+
+def test_super_methods_resolve_to_the_pinned_method(ns: dict) -> None:
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+    leaf_cls, plain_cls = ns['Leaf'], ns['Plain']
+    leaf = leaf_cls(3)
+    with jit_session(threshold=1, specialize=True):
+        step = ns['Leaf'].step
+        md = _optimized(step, leaf, 4)
+        assert md.get('super_attrs') == tuple(_super_offsets(step)), md.get('super_attrs')
+        mid_step = ns['Mid'].step
+        md = _optimized(mid_step, leaf, 4)
+        assert md.get('super_attrs') == tuple(_super_offsets(mid_step))
+        init = leaf_cls.__init__
+        md = _optimized(init, leaf, 5)
+        assert md.get('super_attrs') == tuple(_super_offsets(init))
+        pinit = plain_cls.__init__
+        md = _optimized(pinit, plain_cls())
+        assert md.get('super_attrs') == tuple(_super_offsets(pinit))  # object.__init__, a slot wrapper
+        base = {f.__name__: get_code_state(f)['deopts'] for f in (step, mid_step, init, pinit)}
+        for i in range(300):
+            assert leaf_cls(i).step(1) == ((i + 1) * 2) + 1
+            p = plain_cls()
+            assert p.ready is True
+        assert {f.__name__: get_code_state(f)['deopts'] for f in (step, mid_step, init, pinit)} == base
+
+
+def test_super_misses_take_the_generic_lookup(ns: dict) -> None:
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+    leaf_cls, mid_cls, base_cls = ns['Leaf'], ns['Mid'], ns['Base']
+    with jit_session(threshold=1, specialize=True):
+        step = leaf_cls.step
+        assert _optimized(step, leaf_cls(3), 4).get('super_attrs')
+        assert leaf_cls(3).step(4) == 15  # ((3 + 4) * 2) + 1
+        # a base's method rebound: self's type version moves, the generic lookup finds the new method
+        mid_cls.step = lambda self, n: 1000 + n
+        assert leaf_cls(3).step(4) == 1005
+        del mid_cls.step  # Mid has no step of its own now: super() from Leaf reaches Base.step
+        assert leaf_cls(3).step(4) == 8
+        # another receiver type: a subclass's version is not the plan's; the generic lookup, the same answer
+        sub = type('Sub', (leaf_cls,), {})
+        assert sub(1).step(1) == 3
+        # `super` shadowed in the module: the first guard misses and the shadow runs
+        seen: list = []
+
+        def shadow(*a):  # noqa: ANN002, ANN202
+            seen.append(a)
+            return base_cls(0)
+
+        ns['super'] = shadow
+        assert leaf_cls(3).step(4) == 5  # Base(0).step(4) + 1
+        assert seen
+        del ns['super']
+        assert leaf_cls(3).step(4) == 8
+
+
+def test_super_keeps_refcounts(ns: dict) -> None:
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+    leaf_cls = ns['Leaf']
+    leaf = leaf_cls(3)
+    with jit_session(threshold=1, specialize=True):
+        step = leaf_cls.step
+        assert _optimized(step, leaf, 4).get('super_attrs')
+        # (the class itself is left out: a type's count is deferred under free threading and drifts by one as the
+        # per-thread counts merge; a leak would be one per call)
+        before = (sys.getrefcount(leaf), sys.getrefcount(ns['Base'].step))
+        for _ in range(500):
+            step(leaf, 4)
+        assert (sys.getrefcount(leaf), sys.getrefcount(ns['Base'].step)) == before

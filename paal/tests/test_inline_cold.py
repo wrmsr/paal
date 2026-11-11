@@ -330,3 +330,43 @@ def test_a_cold_path_that_is_hot_is_dropped_after_a_deopt_storm() -> None:
             assert ns['sum_maybe'](nones) == 0
             assert ns['sum_maybe']([1, None, 2]) == 3
         assert get_code_state(ns['sum_maybe'])['deopts'] == before
+
+
+_STATE_SRC = """
+from paal.utils.check import check
+
+def guard_flag(flag, x):
+    check.state(flag)
+    return x
+
+def guard_both(a, b):
+    check.state(a is not None and b > 0)
+    return b
+
+def guard_exc(x):
+    check.state(x > 0, ValueError)
+    return x
+"""
+
+
+def test_check_state_is_inlined() -> None:
+    # docs/54: check.state's body opens with TO_BOOL on the condition - specialized on bool it is pure in a body, its
+    # miss the inline deopt - and the two-argument form passes the exception class as a positional. All three shapes
+    # splice at their callers; the hot path never leaves the native code; the raise is the interpreter's.
+    ns: dict = {}
+    exec(compile(_STATE_SRC, '<check-state>', 'exec'), ns)  # noqa: S102
+    ref: dict = {}
+    exec(compile(_STATE_SRC, '<check-state-ref>', 'exec'), ref)  # noqa: S102
+    with jit_session(threshold=1, specialize=True):
+        for name, args, bad in (('guard_flag', (True, 3), (False, 3)), ('guard_both', (1, 2), (None, 2)),
+                                ('guard_exc', (3,), (-1,))):
+            fn = ns[name]
+            md = _inlined(fn, *args)
+            assert md.get('inlined'), (name, md)
+            base = get_code_state(fn)['deopts']
+            for _ in range(200):
+                assert fn(*args) == ref[name](*args)
+            assert get_code_state(fn)['deopts'] == base
+            mine, theirs = _outcome(fn, *bad), _outcome(ref[name], *bad)
+            assert mine == theirs, (name, mine, theirs)
+            assert mine[0] == 'ValueError' and mine[2][:2] == [name, 'state'], mine

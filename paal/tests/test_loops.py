@@ -18,6 +18,7 @@ from .. import install
 from .. import shutdown
 from ..baseline.frontend import decode
 from ..baseline.loops import analyze_loop_carry
+from ..testing import wait_jit_idle
 
 
 ##
@@ -368,9 +369,11 @@ def test_carried_call_loop_flush_edges_match_interpreter() -> None:
         shutdown()
 
 
-def test_call_region_not_carried_without_pure_body() -> None:
-    # an impure body (a property attr - arbitrary Python on the hit path) must refuse the carry, while inlining
-    # itself still works: correctness over speed, fail-closed.
+def test_call_region_carried_with_a_pure_property_in_the_body() -> None:
+    # a property attr in the call body was arbitrary Python on the hit path, so the body was impure and the carry
+    # refused (fail-closed). Since docs/54 a body carries the getter's own plan: a pure getter (a slot read, an int
+    # add) spliced inside it keeps the body pure, so the call inlines and the loop carries - and every result is the
+    # interpreter's. (An impure getter still refuses: test_property_side_effects_run_once_across_a_deopt.)
     if not _native():
         pytest.skip('no native backend for this arch')
     src = (
@@ -396,7 +399,14 @@ def test_call_region_not_carried_without_pure_body() -> None:
     try:
         md = _drive_to_optimized(work, q_cls(3), 20)
         assert md.get('kind') == 'optimized'
-        assert not md.get('loop_carried'), 'an impure call body must not be carried'
+        for _ in range(8):  # (the getter's feedback fills in after its first compile: the bounded re-tier)
+            if md.get('inlined') and md.get('loop_carried'):
+                break
+            for _ in range(60):
+                work(q_cls(3), 20)
+            wait_jit_idle()
+            md = dict(get_compiled_metadata(work) or {})
+        assert md.get('inlined') and md.get('loop_carried'), md
         for x, n in [(3, 10), (-7, 5)]:
             assert work(q_cls(x), n) == (n * ((x + 100) * 3 - 1), n), (x, n)
     finally:

@@ -1,3 +1,5 @@
+import dis
+import gc
 import threading
 import time
 import traceback
@@ -12,6 +14,8 @@ from .compiler import format_instructions
 from .feedback import FeedbackBuffer
 from .feedback import feedback_of
 from .marks import marks_of
+from .mir.textstage import WorkerTextStage
+from .mir.textstage import set_text_stage
 from .opto.tier import OptoCompiler
 
 
@@ -123,6 +127,30 @@ class CodeMap(ta.Generic[V]):
         return [c for ref, _ in list(self._entries.values()) if (c := ref()) is not None]
 
 
+def _global_forms_of(code: types.CodeType) -> dict[int, str] | None:
+    # {LOAD_GLOBAL offset -> 'module' | 'builtin'}: where each name is, in the globals and builtins of the functions
+    # running this code (docs/54) - the form CPython's specializer picks per site. Only when every live function of
+    # the code shares one pair of dicts (a code object can back functions of different modules); the generated code
+    # still guards the dicts' versions, and a name that moves deopts.
+    fns = [r for r in gc.get_referrers(code) if isinstance(r, types.FunctionType) and r.__code__ is code]
+    if not fns:
+        return None
+    dicts = {(id(f.__globals__), id(getattr(f, '__builtins__', None))) for f in fns}
+    if len(dicts) != 1:
+        return None
+    g, b = fns[0].__globals__, getattr(fns[0], '__builtins__', None)
+    if not isinstance(b, dict):
+        return None
+    forms: dict[int, str] = {}
+    for ins in dis.get_instructions(code):
+        if ins.opname == 'LOAD_GLOBAL' and isinstance(ins.argval, str):
+            if ins.argval in g:
+                forms[ins.offset] = 'module'
+            elif ins.argval in b:
+                forms[ins.offset] = 'builtin'
+    return forms or None
+
+
 def _runs_under_monitoring(code: types.CodeType) -> bool:
     # Native code emits no monitoring events, so the hook runs a frame in the interpreter while any monitoring is active
     # (a debugger, a profiler, coverage) - except for code marked @compile_under_instrumentation, which opted in to
@@ -161,8 +189,10 @@ class JitRuntime:
         self._thread: threading.Thread | None = None
 
         # True while the JIT thread is compiling a request (observability: idle = queue empty and not busy)
-        self._busy = False
+        self._busy = 0  # compile threads with a compile in flight (docs/54: there may be several)
         self._compiles = 0  # every compile attempted, for observing that a workload has settled (bench)
+        self._threads: list[threading.Thread] = []
+        self._workers: int = 0  # compile threads with a text-stage worker subprocess each (install(compile_workers=))
         # {a callee's code address -> the optimized codes whose plans waited on it} (docs/50): when a code at that
         # address compiles, each is queued for an optimizing recompile. Weak: a waiting code may die first.
         self._waiting: dict[int, list[weakref.ref]] = {}
@@ -174,12 +204,16 @@ class JitRuntime:
     def is_idle(self) -> bool:
         """No compile in progress and none queued - nothing is compiling concurrently with the caller."""
 
-        return not self._busy and _rt.get_compile_queue_length() == 0
+        return self._busy == 0 and _rt.get_compile_queue_length() == 0
 
-    def _run(self, stop: threading.Event) -> None:
+    def _run(self, stop: threading.Event, worker: bool) -> None:
         # `stop` is this thread's own: a later start() makes a new one, so it can never revive a thread whose shutdown
-        # timed out mid-compile - that thread still exits once the compile is done
+        # timed out mid-compile - that thread still exits once the compile is done. With `worker`, this thread's text
+        # stage is a subprocess of its own (docs/54): several compile threads then run pyqbe and pyasm at once, each
+        # in its own process, while the in-process stage stays one compile at a time.
         _rt.set_thread_disabled(True)
+        stage = WorkerTextStage() if worker else None
+        set_text_stage(stage)
         try:
             while not stop.is_set():
                 code = _rt.take_compile_request()
@@ -187,15 +221,20 @@ class JitRuntime:
                     stop.wait(0.01)
                     continue
 
-                self._busy = True
-                self._compiles += 1
+                with self._lock:
+                    self._busy += 1
+                    self._compiles += 1
                 try:
                     self._compile_one(code)
                 except Exception:  # noqa: BLE001
                     self._record_internal_failure(code)
                 finally:
-                    self._busy = False
+                    with self._lock:
+                        self._busy -= 1
         finally:
+            set_text_stage(None)
+            if stage is not None:
+                stage.close()
             _rt.set_thread_disabled(False)
 
     def configure(self, *, feedback: bool = False, registers: bool = False, specialize: bool = False) -> None:
@@ -239,7 +278,8 @@ class JitRuntime:
             started = time.monotonic()
             compiled = self._opto.compile(
                 code, feedback=prev_feedback, callee_feedback=self._lookup_feedback, resolve_code=self._resolve_code,
-                allow_cold=allow_cold, despecialize=despecialize or None)
+                allow_cold=allow_cold, despecialize=despecialize or None,
+                global_forms=_global_forms_of(code))  # (each LOAD_GLOBAL's form, docs/54)
             compile_seconds = time.monotonic() - started
 
             if isinstance(compiled, CompileFailure):
@@ -357,29 +397,39 @@ class JitRuntime:
         with self._lock:
             return self._compiled_metadata.get(code)
 
-    def start(self) -> None:
+    def start(self, compile_workers: int = 0) -> None:
+        # one compile thread with the in-process text stage (the default), or `compile_workers` threads each with a
+        # worker subprocess for its text stage (docs/54)
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
                 return
 
             self._stop_event = threading.Event()
-            self._thread = threading.Thread(
-                target=self._run,
-                args=(self._stop_event,),
-                name='paal-jit',
-                daemon=True,
-            )
-            self._thread.start()
+            self._workers = max(0, compile_workers)
+            n = self._workers or 1
+            self._threads = [
+                threading.Thread(
+                    target=self._run,
+                    args=(self._stop_event, self._workers > 0),
+                    name=f'paal-jit-{i}' if n > 1 else 'paal-jit',
+                    daemon=True,
+                )
+                for i in range(n)
+            ]
+            self._thread = self._threads[0]
+            for t in self._threads:
+                t.start()
 
     def shutdown(self) -> None:
         with self._lock:
-            thread = self._thread
+            threads = self._threads
             self._thread = None
+            self._threads = []
 
             self._stop_event.set()
 
-        if thread is not None:
-            # the thread stops between compiles; one in flight can take seconds on a loaded machine
+        for thread in threads:
+            # a thread stops between compiles; one in flight can take seconds on a loaded machine
             thread.join(timeout=30.0)
             if thread.is_alive():
                 raise RuntimeError('paal JIT thread did not stop')
@@ -391,8 +441,8 @@ _RUNTIME: JitRuntime = JitRuntime()
 ##
 
 
-def start_runtime() -> None:
-    _RUNTIME.start()
+def start_runtime(compile_workers: int = 0) -> None:
+    _RUNTIME.start(compile_workers)
 
 
 def shutdown_runtime() -> None:

@@ -117,8 +117,9 @@ class Expander:
         self._n += 1
         return f'x{self._n}'
 
-    def open(self, label: str) -> None:
-        self._cur = Block(label)
+    def open(self, label: str, *, cold: bool | None = None) -> None:
+        # a block opened for an expansion's own branch inherits the coldness of the block being expanded (docs/54)
+        self._cur = Block(label, cold=(self._cur.cold if self._cur is not None else False) if cold is None else cold)
         self._blocks.append(self._cur)
 
     @property
@@ -273,7 +274,7 @@ class Expander:
     def run(self) -> Function:
         out = Function(self._fn.name, self._fn.ret, list(self._fn.params), meta=dict(self._fn.meta))
         for blk in self._fn.blocks:
-            self.open(blk.label)
+            self.open(blk.label, cold=blk.cold)
             for inst in blk.insts:
                 if isinstance(inst, Macro):
                     impl = _IMPLS.get(type(inst))

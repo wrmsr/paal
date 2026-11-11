@@ -1,0 +1,179 @@
+"""
+The text stage of a compile - IL text in, machine code out - as a pluggable step (docs/54).
+
+paal emits QBE IL as text, pyqbe turns it into assembly text, pyasm turns that into bytes: the walls between the three
+are text, and this module keeps them so. pyqbe is a transliteration of qbe with qbe's module-global state, so one
+process runs one compile at a time through it; to run several compiles at once the runtime gives each of its compile
+threads a *worker*: a subprocess running the same text stage (`paal.mir.worker`), fed the IL over a pipe and answering
+with the bytes. Nothing in pyqbe or pyasm changes; the text they exchange is exactly what the in-process stage
+exchanges, and `test_compile_workers` holds the two byte-identical.
+
+The stage in use is per thread (`set_text_stage`): the default is in-process, which every test runs; a compile thread
+with a worker sets it for itself. A worker that dies answers with its exception once, is closed, and the next
+request starts a fresh one; a request the worker cannot serve falls back to the in-process stage, so a compile never
+fails for want of a worker.
+"""
+import io
+import os
+import pickle
+import struct
+import subprocess
+import sys
+import threading
+import typing as ta
+
+from ..pyasm.sections import SectionKind
+from ..pyasm.text.parsing import assemble_text
+
+
+class TextStageResult(ta.NamedTuple):
+    data: bytes          # the .text bytes, no relocations
+    asm: str | None      # the assembly text, when asked for (diagnostics)
+
+
+def run_text_stage_in_process(il: str, arch: str, *, comments: bool, want_asm: bool) -> TextStageResult:
+    # (imported here: the worker process imports this module too, and backend imports textstage)
+    from .backend import _PYASM_ARCHES  # noqa: PLC0415
+    from .backend import qbe_to_asm  # noqa: PLC0415
+
+    asm = qbe_to_asm(il, arch, comments=comments)
+    text = assemble_text(asm, _PYASM_ARCHES[arch]).section(SectionKind.TEXT)
+    if text.relocations:
+        raise RuntimeError(f'jitted code unexpectedly has relocations: {list(text.relocations)!r}')
+    return TextStageResult(text.data, asm if want_asm else None)
+
+
+class TextStage(ta.Protocol):
+    def run(self, il: str, arch: str, *, comments: bool, want_asm: bool) -> TextStageResult: ...
+
+    def close(self) -> None: ...
+
+
+class InProcessTextStage:
+    def run(self, il: str, arch: str, *, comments: bool, want_asm: bool) -> TextStageResult:
+        return run_text_stage_in_process(il, arch, comments=comments, want_asm=want_asm)
+
+    def close(self) -> None:
+        pass
+
+
+# The wire: a 4-byte length then a pickle, both ways. A request is (il, arch, comments, want_asm); a reply is
+# ('ok', data, asm) or ('error', repr).
+_HDR = struct.Struct('<I')
+
+
+def write_message(f: ta.BinaryIO, obj: object) -> None:
+    payload = pickle.dumps(obj, protocol=pickle.HIGHEST_PROTOCOL)
+    f.write(_HDR.pack(len(payload)))
+    f.write(payload)
+    f.flush()
+
+
+def read_message(f: ta.BinaryIO) -> object:
+    hdr = f.read(_HDR.size)
+    if len(hdr) != _HDR.size:
+        raise EOFError('text-stage pipe closed')
+    (n,) = _HDR.unpack(hdr)
+    payload = f.read(n)
+    if len(payload) != n:
+        raise EOFError('text-stage pipe closed mid-message')
+    return pickle.loads(payload)  # noqa: S301  (our own subprocess, our own pipe)
+
+
+class WorkerTextStage:
+    """The text stage in a subprocess of this interpreter, started on first use."""
+
+    def __init__(self) -> None:
+        self._proc: subprocess.Popen | None = None
+        self.starts = 0          # worker processes started (observability, tests)
+        self.fallbacks = 0       # requests served in-process after a worker failure
+
+    def _start(self) -> subprocess.Popen:
+        # the same interpreter, with this process's import path, so the worker finds the same paal
+        env = dict(os.environ)
+        env['PYTHONPATH'] = os.pathsep.join(p for p in sys.path if p) + (
+            os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else '')
+        self.starts += 1
+        return subprocess.Popen(  # noqa: S603
+            [sys.executable, '-m', 'paal.mir.worker'],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=None,  # the worker's stderr is ours: pyqbe's own diagnostics, if any, land where they always did
+            env=env,
+        )
+
+    def run(self, il: str, arch: str, *, comments: bool, want_asm: bool) -> TextStageResult:
+        try:
+            if self._proc is None or self._proc.poll() is not None:
+                self._proc = self._start()
+            proc = self._proc
+            write_message(ta.cast(ta.BinaryIO, proc.stdin), (il, arch, comments, want_asm))
+            reply = read_message(ta.cast(ta.BinaryIO, proc.stdout))
+        except (OSError, EOFError, pickle.PickleError):
+            # the worker is gone or the pipe is broken: this compile in-process, a fresh worker for the next
+            self.fallbacks += 1
+            self.close()
+            return run_text_stage_in_process(il, arch, comments=comments, want_asm=want_asm)
+        if not isinstance(reply, tuple) or not reply or reply[0] not in ('ok', 'error'):
+            self.fallbacks += 1
+            self.close()
+            return run_text_stage_in_process(il, arch, comments=comments, want_asm=want_asm)
+        if reply[0] == 'error':
+            # the stage itself refused this IL (the same error the in-process stage would raise): raise it here, in
+            # the compile thread, as the in-process stage would - the worker lives on
+            raise RuntimeError(f'text stage (worker): {reply[1]}')
+        return TextStageResult(reply[1], reply[2])
+
+    def close(self) -> None:
+        proc, self._proc = self._proc, None
+        if proc is None:
+            return
+        try:
+            if proc.stdin is not None:
+                proc.stdin.close()
+            proc.wait(timeout=5)
+        except Exception:  # noqa: BLE001
+            proc.kill()
+            proc.wait(timeout=5)
+
+    @property
+    def restarts(self) -> int:
+        """Workers started after the first: one found dead, or one lost mid-request and replaced."""
+
+        return max(0, self.starts - 1)
+
+    @property
+    def alive(self) -> bool:
+        return self._proc is not None and self._proc.poll() is None
+
+
+_tls = threading.local()
+
+
+def set_text_stage(stage: TextStage | None) -> None:
+    """The text stage this thread's compiles use (None: in-process)."""
+
+    _tls.stage = stage
+
+
+def current_text_stage() -> TextStage | None:
+    return getattr(_tls, 'stage', None)
+
+
+def worker_main(inp: ta.BinaryIO, out: ta.BinaryIO) -> None:
+    """The worker's loop: requests in, replies out, until the pipe closes."""
+
+    while True:
+        try:
+            req = read_message(inp)
+        except EOFError:
+            return
+        il, arch, comments, want_asm = ta.cast('tuple[str, str, bool, bool]', req)
+        try:
+            res = run_text_stage_in_process(il, arch, comments=comments, want_asm=want_asm)
+            reply: tuple = ('ok', res.data, res.asm)
+        except Exception as e:  # noqa: BLE001
+            buf = io.StringIO()
+            buf.write(f'{type(e).__name__}: {e}')
+            reply = ('error', buf.getvalue())
+        write_message(out, reply)

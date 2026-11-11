@@ -327,23 +327,23 @@ class BSet:
     def zero(self) -> None:
         self.v = 0
 
+    # (the three hot accessors carry no cap check: a million calls a compile, and a Python int set has no bound to
+    # violate - the cap only shapes `t()`'s word view)
     def has(self, elt: int) -> bool:
-        check(elt < self.cap)
         return (self.v >> elt) & 1 != 0
 
     def set(self, elt: int) -> None:
-        check(elt < self.cap)
         self.v |= 1 << elt
 
     def clr(self, elt: int) -> None:
-        check(elt < self.cap)
         self.v &= ~(1 << elt)
 
     def count(self) -> int:
         return self.v.bit_count()
 
     def copy(self, b: BSet) -> None:
-        check(self.cap == b.cap)
+        if self.cap != b.cap:
+            check(False)
         self.v = b.v
 
     def union(self, b: BSet) -> None:

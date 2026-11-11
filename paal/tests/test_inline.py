@@ -20,6 +20,7 @@ from .. import get_compiled_metadata
 from .. import install
 from .. import shutdown
 from ..testing import native_backend
+from ..testing import wait_jit_idle
 
 
 ##
@@ -329,10 +330,11 @@ def test_inline_body_attrs_are_slot_lowered() -> None:
         shutdown()
 
 
-def test_inline_property_body_is_not_inlined() -> None:
-    # a @property on a __slots__ class is not a member descriptor: the attr would need the getattr shim (the property
-    # runs user code), so the body is impure - and an impure body is not spliced at all (docs/40): any later deopt in it
-    # would re-run the whole call, property included. The call stays a real call; results are unaffected.
+def test_inline_property_body_is_spliced_when_the_getter_is_pure() -> None:
+    # a @property on a __slots__ class is not a member descriptor: the attr runs user code. Before docs/54 that made the
+    # body impure and the call stayed a call (docs/40); a body now carries the getter's own plan - a pure getter (a
+    # slot read and an int add) spliced inside the body, its miss the inline deopt - so the call is inlined whole. A
+    # getter with a side effect is still impure: test_property_side_effects_run_once_across_a_deopt, below.
     if not _native():
         pytest.skip('no native backend for this arch')
 
@@ -362,7 +364,14 @@ def test_inline_property_body_is_not_inlined() -> None:
         _warm_callee(_Q(3), 'step')
         md = _drive_tier_up(loop, _Q(3), 20)
         assert md.get('kind') == 'optimized'
-        assert not md.get('inlined'), 'an impure body must not be inlined'
+        for _ in range(8):  # (the getter's own feedback fills in after its first compile: the bounded re-tier)
+            if md.get('inlined'):
+                break
+            for _ in range(60):
+                loop(_Q(3), 20)
+            wait_jit_idle()
+            md = dict(get_compiled_metadata(loop) or {})
+        assert md.get('inlined'), md
         for x, n in [(3, 10), (-7, 5)]:
             assert loop(_Q(x), n) == n * ((x + 100) * 3 - 1), (x, n)
     finally:
