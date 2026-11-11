@@ -93,6 +93,7 @@ from .caches import ExcElision
 from .caches import GlobalCacheCells
 from .caches import KnownCall
 from .caches import MethodCacheEntry
+from .caches import PropertyCall
 from .caches import RecordCtor
 from .caches import StoreAttrEntry
 from .caches import SuperAttrEntry
@@ -303,6 +304,11 @@ _OB_TYPE_OFFSET = _TYPE['ob_type_offset']
 # a direct C call's argument vector: this many words of per-function scratch (docs/54)
 _C_CALL_MAX_ARGS = 8
 
+# paal_plain_class_cache's index (docs/55): the top _PLAIN_CLASS_BITS bits of the type's address times a 64-bit odd
+# constant (as a signed IL literal) - _rt's paal_plain_class_index
+_PLAIN_CLASS_BITS = 10
+_PLAIN_CLASS_HASH = 0x9E3779B97F4A7C15 - (1 << 64)
+
 
 class _Lowering:
     def __init__(
@@ -338,6 +344,8 @@ class _Lowering:
             super_attrs: dict[int, SuperAttrEntry] | None = None,
             class_attrs: dict[int, ClassAttrEntry] | None = None,
             property_plans: dict[int, InlinePlan] | None = None,
+            property_calls: dict[int, PropertyCall] | None = None,
+            watch_dicts: tuple[int, int] | None = None,
             names: tuple[str, ...] | None = None,
             store_cache: dict[int, StoreAttrEntry] | None = None,
             poly_method_cache: dict[int, tuple[MethodCacheEntry, ...]] | None = None,
@@ -383,6 +391,10 @@ class _Lowering:
         self._class_attrs = class_attrs or {}
         # {LOAD_ATTR offset -> the property getter's inline plan} (docs/52)
         self._property_plans = property_plans or {}
+        self._property_calls = property_calls or {}  # {LOAD_ATTR offset -> a property's getter called} (docs/55)
+        # (globals, builtins) by address (docs/55): the dicts this code was compiled for - checked against the frame's
+        # on entry, so its LOAD_GLOBAL cells may be read by their watched word. None: the versioned cells only.
+        self._watch_dicts = watch_dicts if global_cells is not None and global_cells.watchable else None
         # PUSH_NULL offsets a plain-form method read before them has fused (docs/52): the pair (func, self) or
         # (attr, NULL) is complete at that read, so the PUSH_NULL lowers to nothing
         self._fused_nulls = fused_nulls or frozenset()
@@ -575,7 +587,8 @@ class _Lowering:
 
         # the instrumentation version at entry, for the debugger checks after calls and on back-edges (docs/41)
         self._entry_ivers: Value | None = None
-        if any(i.opinfo.name in _CALLS_PYTHON or i.opinfo.name == 'JUMP_BACKWARD' for i in self._decoded.instrs):
+        if self._property_calls or \
+                any(i.opinfo.name in _CALLS_PYTHON or i.opinfo.name == 'JUMP_BACKWARD' for i in self._decoded.instrs):
             self._entry_ivers = self._b.and_(
                 self._b.load(self._b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L),
                 ~_OBJ.eval_events_mask)
@@ -614,6 +627,22 @@ class _Lowering:
                 self._plan_scratch[id(sub)] = self._b.alloc8(sub.callee_framesize * 8 + 8)
                 self._b.fn.meta.setdefault('private_bases', []).append(self._plan_scratch[id(sub)])
 
+        if self._watch_dicts is not None:
+            # The watched globals' premise (docs/55): this frame runs with the very globals and builtins dicts the
+            # cells are registered under. A code object can back functions of other modules; such a frame resumes
+            # in the interpreter from its first instruction (nothing has run), and a code that keeps arriving so is
+            # recompiled without the premise (the storm names this offset).
+            first = self._decoded.instrs[0]
+            same_globals, same_builtins = self._new_cont(), self._new_cont()
+            other = self._new_cont(cold=True)
+            g = self._b.load(self._b.add(self._frame, _OBJ.frame_globals_offset), ty=Ty.L)
+            self._b.jnz(self._b.cmp('ceql', g, self._watch_dicts[0], ty=Ty.W), same_globals, other)
+            self._b.block(same_globals)
+            bi = self._b.load(self._b.add(self._frame, _OBJ.frame_builtins_offset), ty=Ty.L)
+            self._b.jnz(self._b.cmp('ceql', bi, self._watch_dicts[1], ty=Ty.W), same_builtins, other)
+            self._b.block(other)
+            self._emit_deopt_to_ceval(first)
+            self._b.block(same_builtins)
         self._b.jmp(self._decoded.entry_label)
 
         for block in self._decoded.blocks:
@@ -1603,6 +1632,9 @@ class _Lowering:
             return self._lower_class_attr(instr, self._class_attrs[instr.offset])
         if instr.offset in self._property_plans and oi.name == 'LOAD_ATTR' and self._inline_ctx is None:
             return self._lower_property_read(instr, self._property_plans[instr.offset])
+        if oi.name == 'LOAD_ATTR' and (pc := self._property_calls.get(instr.offset)) is not None and \
+                self._inline_ctx is None and not self._cur_region and self._direct_calls:
+            return self._lower_property_call(instr, pc)
         if oi.name == 'LOAD_ATTR' and self._global_cells is not None and \
                 module_attr_key(instr.offset) in self._global_cells.offsets:
             return self._lower_module_attr(instr, self._global_cells.addr(module_attr_key(instr.offset)))
@@ -1883,6 +1915,13 @@ class _Lowering:
             else:
                 self._b.jnz(self._b.cmp('ceql', tp, type_addr, ty=Ty.W), vcheck, miss)  # receiver type identity
             self._b.block(vcheck)
+            if entry.class_receiver and entry.keys_version:
+                # a class whose metaclass is not `type` (docs/55): the metaclass still at the version it was planned
+                # at - nothing of the name on it, attributes resolved as `type` resolves them
+                meta_ok = self._new_cont()
+                mv = self._b.load_u32(self._b.add(tp, _TYPE['version_offset']))
+                self._b.jnz(self._b.cmp('ceqw', mv, entry.keys_version, ty=Ty.W), meta_ok, generic)
+                self._b.block(meta_ok)
             vt = self._b.load_u32(self._b.copy(type_addr + _TYPE['version_offset']))  # the cached type's version
             if entry.class_receiver == 2:
                 null_self = self._new_cont()
@@ -1968,9 +2007,13 @@ class _Lowering:
         # case in C - which fails if another thread replaced the value meanwhile. No Python runs on the hit path. Any
         # miss falls back to the generic getattr (the inline deopt); in a carried region it flushes and deopts, like the
         # method cache.
+        # The method form (owner -- attr, NULL; docs/55): the same read - a callable held in an attribute is no
+        # method - with the NULL self_or_null pushed beside it, as CPython's LOAD_ATTR_INSTANCE_VALUE does.
         base = self._nlp + instr.stack_depth - 1  # owner, the single input
         owner = self._b.load(self._slot_addr(base), ty=Ty.L)
         owner_o = self._borrow_obj(owner)
+        with_null = instr.oparg & 1
+        depth_after = instr.stack_depth + with_null
 
         generic = self._new_cont(cold=True)
         after = self._new_cont()
@@ -2000,8 +2043,10 @@ class _Lowering:
             self._b.block(empty)
             default = self._b.sr_new(self._b.copy(entry.descr_addr))
             self._b.store(default, self._slot_addr(base), ty=Ty.L)
+            if with_null:
+                self._b.store(self._b.sr_null(), self._slot_addr(base + 1), ty=Ty.L)
+            self._sync_sp(depth_after)
             self._b.sr_close(owner)
-            self._sync_sp(instr.stack_depth)
             self._b.jmp(after)
         elif (el := self._exc_elisions.get(instr.offset)) is not None and self._elision_applies():
             # the slot empty and the read inside `try: ... except AttributeError: pass` (docs/54): the handler body
@@ -2020,14 +2065,19 @@ class _Lowering:
 
         self._b.block(hit)
         self._b.store(attr, self._slot_addr(base), ty=Ty.L)  # attr replaces owner (depth unchanged)
+        if with_null:
+            self._b.store(self._b.sr_null(), self._slot_addr(base + 1), ty=Ty.L)
+        self._sync_sp(depth_after)
         self._b.sr_close(owner)                              # DECREF_INPUTS: the owner (frame already shows attr)
-        self._sync_sp(instr.stack_depth)
         self._b.jmp(after)
 
         self._b.block(generic)
         if self._cur_region:
             self._flush_carried(instr.stack_depth)
             self._emit_deopt_to_ceval(instr)
+        elif with_null and self._direct_calls and self._names is not None:
+            self._lower_load_method(instr, self._names[instr.oparg >> 1])
+            self._b.jmp(after)
         else:
             self._lower_generic(instr)
             self._b.jmp(after)
@@ -2150,6 +2200,46 @@ class _Lowering:
         else:
             self._lower_generic(instr)
             self._b.jmp(after)
+
+        self._b.block(after)
+        return {}
+
+    def _lower_property_call(self, instr: DecodedInstr, pc: PropertyCall) -> Env:
+        # A property's getter called at the read (owner -- attr): CPython's LOAD_ATTR_PROPERTY (docs/55), for a getter
+        # the inliner did not take. The receiver type's version pins the property on it (a data descriptor: no
+        # instance shadows it), and the property pins its getter. paal_call_getter pushes the getter's frame with the
+        # owner moved in as its self and runs it through the pinned code state (or, the getter's code replaced, makes
+        # the ordinary call): the owner's slot is consumed either way, and takes the result. A version miss is the
+        # generic read.
+        depth = instr.stack_depth
+        slot = self._slot_addr(self._nlp + depth - 1)
+        owner = self._b.load(slot, ty=Ty.L)
+        generic = self._new_cont(cold=True)
+        after = self._new_cont()
+        hit = self._new_cont()
+        vt = self._b.load_u32(self._b.add(self._py_type(self._borrow_obj(owner)), _TYPE['version_offset']))
+        self._b.jnz(self._b.cmp('ceqw', vt, pc.version, ty=Ty.W), hit, generic)
+
+        self._b.block(hit)
+        self._sync_sp(depth)  # the owner GC-visible until the getter's frame has it
+        self._set_instr_ptr(instr)
+        res_o = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_call_getter']),
+            [(Ty.L, self._tstate), (Ty.L, self._frame), (Ty.L, slot), (Ty.L, self._b.copy(pc.func_addr)),
+             (Ty.L, self._b.copy(pc.state_addr))],
+            ty=Ty.L,
+        ))
+        cont = self._new_cont()
+        self._b.jnz_nonnull(res_o, cont, self._error_dest(instr, depth - 1))  # (the slot is consumed)
+        self._b.block(cont)
+        self._b.store(self._b.sr_steal(res_o), slot, ty=Ty.L)
+        self._sync_sp(depth)
+        self._post_call_monitoring_check(instr, depth)
+        self._b.jmp(after)
+
+        self._b.block(generic)
+        self._lower_generic(instr)
+        self._b.jmp(after)
 
         self._b.block(after)
         return {}
@@ -2307,7 +2397,19 @@ class _Lowering:
         done = self._new_cont()
         form = self._global_forms.get(instr.offset)
         mismatch = self._new_cont(cold=True) if form is not None else None
-        self._global_cache_hit(cell, out, slow, done, form=form, mismatch=mismatch)
+        watch: tuple[int, int | None, int | None, int] | None = None
+        if self._watch_dicts is not None and self._names is not None:
+            # the watched word first (docs/55): its miss refills it from the frame's dicts - the entry check made
+            # them the ones this code was compiled for
+            watch = (id(self._names[instr.oparg >> 1]), None, None, depth)
+        if watch is not None and not (self._cur_region and self._carried_scratch):
+            # ... and that is the whole of the site: with nothing in the watched word - a name that left the watch -
+            # the slow path's helper reads the versioned words itself before it refills and looks up (docs/55).
+            # Inline, the versioned path was ten blocks a site that a watched site almost never ran.
+            mismatch = None
+            self._global_watched_hit(cell, out, done, watch, strong=False, miss=slow)
+        else:
+            self._global_cache_hit(cell, out, slow, done, form=form, mismatch=mismatch, watch=watch)
 
         if mismatch is not None:
             # the name moved between globals and builtins since the previous tier's cell filled (docs/54): resume this
@@ -2429,9 +2531,15 @@ class _Lowering:
         out = self._slot_addr(self._nlp + depth)
         miss = self._new_cont(cold=True)
         done = self._new_cont()
+        watch: tuple[int, int | None, int | None, int] | None = None
+        if cells.watchable and (plan.globals_addr or self._watch_dicts is not None):
+            # (docs/55) the body's own dicts - its function's, pinned by the plan - or the running frame's, which the
+            # entry check made the ones this code was compiled for
+            watch = (
+                plan.name_addrs[instr.offset], plan.globals_addr or None, plan.builtins_addr or None, depth)
         self._global_cache_hit(
             cell, out, miss, done, strong=True,
-            dicts=(plan.globals_addr, plan.builtins_addr) if plan.globals_addr else None)
+            dicts=(plan.globals_addr, plan.builtins_addr) if plan.globals_addr else None, watch=watch)
 
         self._b.block(miss)
         self._sync_sp(depth)  # (the refill may block on a dict's lock: the frame must be GC-consistent)
@@ -2453,10 +2561,13 @@ class _Lowering:
 
     def _global_cache_hit(
             self, cell: int, out: Value, slow: str, done: str, *, strong: bool = False,
-            dicts: tuple[int, int] | None = None, form: str | None = None, mismatch: str | None = None) -> None:
+            dicts: tuple[int, int] | None = None, form: str | None = None, mismatch: str | None = None,
+            watch: tuple[int, int | None, int | None, int] | None = None) -> None:
         # the cache cell's hit path (see _lower_global_cache): the value to `out` and on to `done`, else to `slow`.
         # The dicts whose keys versions the cell recorded are the running frame's, or - `dicts`, an inlined body with
         # its own (docs/54) - the planned function's globals and builtins, pinned, by address.
+        if watch is not None:
+            self._global_watched_hit(cell, out, done, watch, strong=strong)
         guard = self._b.load(Const(cell), ty=Ty.L)
         filled = self._new_cont()
         self._b.jnz(self._b.cmp('cnel', guard, 0, ty=Ty.W), filled, slow)
@@ -2507,6 +2618,75 @@ class _Lowering:
         self._b.block(ok_builtins)
         self._global_entry_read(bkeys, bver, entry, out, slow, done, strong=strong)
 
+    def _global_watched_hit(
+            self, cell: int, out: Value, done: str, watch: tuple[int, int | None, int | None, int], *,
+            strong: bool, miss: str | None = None) -> None:
+        # The cell's watched word (docs/55; "Watched globals" in _rt/helpers.cc): the name's value itself, vouched for
+        # by a dict watcher - zeroed before the name's value changes - so a hit is one load and the value's kind,
+        # which the word's two low bits carry from when the cell filled. Deferred refcounting (3: a function, a
+        # class, a module): the object's deferred bit read now, as _Py_TryIncrefCompareStackRef reads it, then pushed
+        # tagged with no refcount. Immortal (1): the word is the stackref. Any other object (0), borrowed: a
+        # reference taken by try-incref-compare against the cell word itself. `strong` (an inlined body's scratch,
+        # where the GC does not look): an owned reference in every case. Anything else - the word empty, the deferred
+        # bit gone (interpreter shutdown clears it), the object replaced under the increment - falls through to the
+        # versioned cell that follows, the empty word refilled first (a call that runs no Python; throttled) - or,
+        # with `miss`, goes there instead (the site's slow path, which reads the versioned words in its helper).
+        name_addr, globals_addr, builtins_addr, depth = watch
+        ref_addr = cell + 3 * 8
+        refill = self._new_cont(cold=True)
+        versioned = miss if miss is not None else self._new_cont(cold=True)
+        filled, deferred, other, still, immortal, owned, taken = (self._new_cont() for _ in range(7))
+        v = self._b.load(Const(ref_addr), ty=Ty.L)
+        self._b.jnz(self._b.cmp('cnel', v, 0, ty=Ty.W), filled, refill)
+
+        self._b.block(filled)
+        kind = self._b.and_(v, 3)
+        # (the second target is the one laid out next: the deferred kind - functions, classes - falls through)
+        self._b.jnz(self._b.cmp('cnel', kind, 3, ty=Ty.W), other, deferred)
+
+        self._b.block(deferred)
+        obj = self._b.sub(v, 3)
+        bits = self._b.load(self._b.add(obj, _OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub')
+        self._b.jnz(self._b.and_(bits, _OBJ.gc_bits_deferred, ty=Ty.W), still, versioned)
+        self._b.block(still)
+        if strong:
+            self._b.incref(obj)
+            self._b.store(obj, out, ty=Ty.L)
+        else:
+            self._b.store(self._b.or_(obj, _OBJ.stackref_tag_deferred), out, ty=Ty.L)
+        self._b.jmp(done)
+
+        self._b.block(other)
+        self._b.jnz(self._b.cmp('ceql', kind, 1, ty=Ty.W), immortal, owned)
+
+        self._b.block(immortal)
+        # (the word is PyStackRef_FromPyObjectImmortal's; an immortal held strongly needs no count either)
+        self._b.store(self._b.sub(v, 1) if strong else v, out, ty=Ty.L)
+        self._b.jmp(done)
+
+        self._b.block(owned)
+        ref = self._b.sr_try_new_compare(self._b.copy(ref_addr), v, strong=True)
+        self._b.jnz_nonnull(ref, taken, versioned)
+        self._b.block(taken)
+        self._b.store(ref, out, ty=Ty.L)
+        self._b.jmp(done)
+
+        self._b.block(refill)
+        self._sync_sp(depth)  # (the refill may block on a dict's lock: the frame must be GC-consistent)
+        if globals_addr is not None:
+            self._b.call(
+                self._fnptr(self._h['paal_global_watch_refill_in']),
+                [(Ty.L, self._b.copy(globals_addr)), (Ty.L, self._b.copy(check.not_none(builtins_addr))),
+                 (Ty.L, Const(name_addr)), (Ty.L, Const(cell))], ty=None)
+        else:
+            self._b.call(
+                self._fnptr(self._h['paal_global_watch_refill']),
+                [(Ty.L, self._frame), (Ty.L, Const(name_addr)), (Ty.L, Const(cell))], ty=None)
+        self._b.jmp(versioned)
+
+        if miss is None:
+            self._b.block(versioned)
+
     def _lower_load_method(self, instr: DecodedInstr, name: str) -> Env:
         # The method form of LOAD_ATTR (owner -- attr, self_or_null) without a cache, in the optimizing tier: CPython's
         # own _Py_LoadAttr_StackRefSteal. A plain method found on the type pushes (function, owner) - no bound method
@@ -2517,6 +2697,12 @@ class _Lowering:
         # (the close discipline, docs/42): the helper's own C stack ref is what keeps it visible now.
         depth = instr.stack_depth
         base = self._nlp + depth - 1
+        if self._count_generic_ops and self._inline_ctx is None:
+            # the generic-op census (docs/54) counts the uncached method-form load too (docs/55)
+            self._sync_sp(depth)
+            self._b.call(
+                self._fnptr(self._h['paal_count_generic_op']),
+                [(Ty.L, self._frame), (Ty.L, Const(instr.offset))], ty=None)
         owner = self._b.load(self._slot_addr(base), ty=Ty.L)
         self._sync_sp(depth - 1)
         self._set_instr_ptr(instr)
@@ -3028,6 +3214,8 @@ class _Lowering:
         # the planned builtin, no self; then the builtin's work inline for the common shapes and through its own C
         # function for the rest, the window [callable, NULL, args...] live until the result is made (the call's error
         # contract: an error leaves the inputs for frame teardown). Any guard miss is the ordinary call.
+        # And the builtin classes and objects whose call is one C step (docs/55): type(x), bool(x), weakref.ref(x), a
+        # weakref called, object.__init__ reached through super() - each by the identity the plan names.
         n_in = 2 + instr.oparg
         depth = instr.stack_depth
         base = self._nlp + depth - n_in
@@ -3035,19 +3223,59 @@ class _Lowering:
         miss = self._new_cont(cold=True)
         after = self._new_cont()
         same = self._new_cont()
-        self._b.jnz(self._b.cmp('ceql', callable_o, bc.func_addr, ty=Ty.W), same, miss)
+        if bc.kind == 'weakref_call':
+            # (the callable an instance of exactly weakref.ref - a subclass could define __call__)
+            self._b.jnz(self._b.cmp('ceql', self._py_type(callable_o), bc.func_addr, ty=Ty.W), same, miss)
+        else:
+            self._b.jnz(self._b.cmp('ceql', callable_o, bc.func_addr, ty=Ty.W), same, miss)
         self._b.block(same)
         no_self = self._new_cont()
-        self._b.jnz(self._b.sr_is_null(self._b.load(self._slot_addr(base + 1), ty=Ty.L)), no_self, miss)
+        self_null = self._b.sr_is_null(self._b.load(self._slot_addr(base + 1), ty=Ty.L))
+        if bc.kind == 'object_init':  # (the one shape with a self: the method pair a super() lookup pushed)
+            self._b.jnz(self_null, miss, no_self)
+        else:
+            self._b.jnz(self_null, no_self, miss)
         self._b.block(no_self)
         self._sync_sp(depth)  # the C paths may run Python; the closes below may run a finalizer
         self._set_instr_ptr(instr)
         scratch = check.not_none(self._builtin_scratch)
         met = self._new_cont()
+        res: Value
         if bc.kind == 'isinstance':
             self._builtin_isinstance(instr, bc, base, scratch, met)
             self._b.block(met)
             res = self._materialize_bool(self._b.load(scratch, ty=Ty.L), invert_bit=0)
+        elif bc.kind == 'type1':
+            # type(x): CPython's CALL_TYPE_1 - the argument's type, newly referenced
+            arg = self._borrow_obj(self._b.load(self._slot_addr(base + 2), ty=Ty.L))
+            res = self._b.sr_new(self._py_type(arg))
+        elif bc.kind == 'object_init':
+            # object.__init__(self) with no arguments: object_init accepts and does nothing - None
+            res = self._b.sr_immortal(id(None))
+        elif bc.kind == 'weakref_call':
+            # r(): PyWeakref_GetRef - the referent or None, C, no Python (docs/53; here outside an inlined body)
+            got = check.not_none(self._b.call(
+                self._fnptr(self._h['paal_weakref_call']), [(Ty.L, callable_o)], ty=Ty.L))
+            res = self._b.sr_steal(got)
+        elif bc.kind == 'weakref_new':
+            # weakref.ref(x): what the class's __new__ does with one argument - PyWeakref_NewRef(x, NULL), its
+            # TypeError for an object that cannot be referenced included - without the argument tuple or the two
+            # parses of it (tp_new's and tp_init's)
+            arg = self._borrow_obj(self._b.load(self._slot_addr(base + 2), ty=Ty.L))
+            made_ref = check.not_none(self._b.call(
+                self._fnptr(self._h['PyWeakref_NewRef']), [(Ty.L, arg), (Ty.L, Const(0))], ty=Ty.L))
+            got_ref = self._new_cont()
+            self._b.jnz_nonnull(made_ref, got_ref, self._error_dest(instr, depth))
+            self._b.block(got_ref)
+            res = self._b.sr_steal(made_ref)
+        elif bc.kind == 'bool1':
+            # bool(x): PyObject_IsTrue, as bool's own constructor decides it (it may run a __bool__ or __len__)
+            arg = self._borrow_obj(self._b.load(self._slot_addr(base + 2), ty=Ty.L))
+            truth = check.not_none(self._b.call(self._fnptr(self._h['PyObject_IsTrue']), [(Ty.L, arg)], ty=Ty.W))
+            decided = self._new_cont()
+            self._b.jnz(self._b.cmp('csltw', truth, 0, ty=Ty.W), self._error_dest(instr, depth), decided)
+            self._b.block(decided)
+            res = self._materialize_bool(truth, invert_bit=0)
         else:
             self._builtin_len(instr, base, scratch, met)
             self._b.block(met)
@@ -3096,7 +3324,9 @@ class _Lowering:
         sub = check.not_none(self._b.call(self._fnptr(self._h['PyType_IsSubtype']), [(Ty.L, tp), (Ty.L, cls)], ty=Ty.W))
         self._b.jnz(sub, yes, not_sub)
         self._b.block(not_sub)
-        entry = self._b.add(self._h['paal_plain_class_cache'], self._b.mul(self._b.and_(self._b.shr(tp, 4), 255), 16))
+        # (the table's index: a multiplicative hash of the type's address, as paal_plain_class_index - docs/55)
+        slot = self._b.shr(self._b.mul(tp, _PLAIN_CLASS_HASH), 64 - _PLAIN_CLASS_BITS)
+        entry = self._b.add(self._h['paal_plain_class_cache'], self._b.mul(slot, 16))
         self._b.jnz(self._b.cmp('ceql', self._b.load(entry, ty=Ty.L), tp, ty=Ty.W), known, full)
         self._b.block(known)
         cached_version = self._b.load_u32(self._b.add(entry, 8))
@@ -3295,19 +3525,29 @@ class _Lowering:
         # paal_call_known pushes the frame and runs it through the pinned code state: no dispatch, no code-state
         # lookup. Anything else is the general call. Both paths consume the window and leave the result in the
         # callable's slot; the error contract is paal_call_py's.
+        # With parameters left to their defaults - or a self slot that is not what the exact plan expected, which
+        # is the same thing seen from the other side - the function and its code still guarded, the frame is pushed
+        # by paal_call_known_defaults (docs/55), which reads the self slot and fills the rest from __defaults__.
         oparg = instr.oparg
         callable_o = self._borrow_obj(self._b.load(self._slot_addr(base), ty=Ty.L))
-        is_func, is_code, known, generic, after = (self._new_cont() for _ in range(5))
+        is_func, is_code, known, after = (self._new_cont() for _ in range(4))
+        generic = self._new_cont(cold=True)  # (one callee by the site's feedback: the general call is rare)
+        exact = kc.expected_self >= 0
+        defaults = self._new_cont(cold=exact)
         self._b.jnz(self._b.cmp('ceql', self._py_type(callable_o), _OBJ.function_type_addr, ty=Ty.W), is_func, generic)
         self._b.block(is_func)
         code = self._b.load(self._b.add(callable_o, _OBJ.function_code_offset), ty=Ty.L)
-        self._b.jnz(self._b.cmp('ceql', code, kc.code_addr, ty=Ty.W), is_code, generic)
-        self._b.block(is_code)
-        # (a NULL stackref is the null BITS - the deferred tag on a free-threaded build - not zero: docs/54's lesson)
-        self_null = self._b.cmp(
-            'ceql', self._b.load(self._slot_addr(base + 1), ty=Ty.L), self._b.sr_null(), ty=Ty.W)
-        self._b.jnz(self._b.cmp('ceqw', self_null, 1 - kc.expected_self, ty=Ty.W), known, generic)
-        for label, helper, pinned in ((known, 'paal_call_known', kc.state_addr), (generic, 'paal_call_py', None)):
+        self._b.jnz(self._b.cmp('ceql', code, kc.code_addr, ty=Ty.W), is_code if exact else defaults, generic)
+        arms: list[tuple[str, str, int | None]] = []
+        if exact:
+            self._b.block(is_code)
+            # (a NULL stackref is the null BITS - the deferred tag on a free-threaded build - not zero: docs/54)
+            self_null = self._b.cmp(
+                'ceql', self._b.load(self._slot_addr(base + 1), ty=Ty.L), self._b.sr_null(), ty=Ty.W)
+            self._b.jnz(self._b.cmp('ceqw', self_null, 1 - kc.expected_self, ty=Ty.W), known, defaults)
+            arms.append((known, 'paal_call_known', kc.state_addr))
+        arms += [(defaults, 'paal_call_known_defaults', kc.state_addr), (generic, 'paal_call_py', None)]
+        for label, helper, pinned in arms:
             self._b.block(label)
             extra = [(Ty.L, self._b.copy(pinned))] if pinned is not None else []  # (the code state, in this block)
             res_o = check.not_none(self._b.call(
@@ -3391,6 +3631,12 @@ class _Lowering:
         # frame (CPython's CALL_PY_EXACT_ARGS) or vectorcalls anything else, and consumes the window either way - on
         # an error too, so the fault depth is below it. CALL_KW likewise, binding keywords and defaults
         # (paal_call_kw_py, docs/43). Leaves the result in the callable's slot, the stackpointer above it.
+        if self._count_generic_ops and self._inline_ctx is None:
+            # the generic-op census (docs/54) counts the general call too (docs/55): a CALL no plan took
+            self._sync_sp(instr.stack_depth)
+            self._b.call(
+                self._fnptr(self._h['paal_count_generic_op']),
+                [(Ty.L, self._frame), (Ty.L, Const(instr.offset))], ty=None)
         res_o = check.not_none(self._b.call(
             self._fnptr(self._h['paal_call_kw_py' if kw else 'paal_call_py']),
             [(Ty.L, self._tstate), (Ty.L, self._frame), (Ty.L, self._slot_addr(base)), (Ty.W, Const(oparg))],
@@ -4977,6 +5223,8 @@ def lower(
         fused_nulls: frozenset[int] | None = None,
         class_attrs: dict[int, ClassAttrEntry] | None = None,
         property_plans: dict[int, InlinePlan] | None = None,
+        property_calls: dict[int, PropertyCall] | None = None,
+        watch_dicts: tuple[int, int] | None = None,
 ) -> Function:
     return _Lowering(
         decoded,
@@ -5014,4 +5262,6 @@ def lower(
         fused_nulls=fused_nulls,
         class_attrs=class_attrs,
         property_plans=property_plans,
+        property_calls=property_calls,
+        watch_dicts=watch_dicts,
     ).run()

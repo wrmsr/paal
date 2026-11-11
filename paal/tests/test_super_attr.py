@@ -135,3 +135,115 @@ def test_super_keeps_refcounts(ns: dict) -> None:
         for _ in range(500):
             step(leaf, 4)
         assert (sys.getrefcount(leaf), sys.getrefcount(ns['Base'].step)) == before
+
+
+_SRC_SHAPES = """
+class Base:
+    kind = 'base'
+
+    def __init__(self):
+        self.seen = ['base']
+
+    def who(self):
+        return 'base-' + type(self).__name__
+
+    @property
+    def prop(self):
+        return ('prop', type(self).__name__)
+
+    @classmethod
+    def make(cls):
+        return ('made', cls.__name__)
+
+    def __new__(cls, *a):
+        return object.__new__(cls)
+
+class Mid(Base):
+    def __init__(self):
+        super().__init__()
+        self.seen.append('mid')
+
+    def who(self):
+        return 'mid>' + super().who()
+
+    def attr(self):
+        return super().kind
+
+    def read_prop(self):
+        return super().prop
+
+    @classmethod
+    def make(cls):
+        return ('mid',) + super().make()
+
+    def __new__(cls, *a):
+        return super().__new__(cls)
+
+    def explicit(self):
+        return super(Mid, self).who()
+
+    def missing(self):
+        return super().nothing_here
+
+    def wrong(self, other):
+        return super(Mid, other).who()
+
+class LeafA(Mid):
+    pass
+
+class LeafB(Mid):
+    def who(self):
+        return 'b>' + super().who()
+
+def drive(obj):
+    return (obj.seen, obj.who(), obj.attr(), obj.read_prop(), type(obj).make(), obj.explicit())
+"""
+
+
+def _shape_outcome(fn, *args):  # noqa: ANN001, ANN002, ANN202
+    try:
+        return 'ok', fn(*args)
+    except Exception as e:  # noqa: BLE001
+        return type(e).__name__, str(e)
+
+
+def test_super_with_many_selfs_matches_the_interpreter() -> None:
+    # docs/55: a super() lookup no plan took - its self of several types - is CPython's direct lookup
+    # (_PySuper_Lookup), not a super object: methods, plain attributes, properties, classmethods, __new__, the
+    # explicit form, a missing name and a self that is no instance, each as the interpreter has it
+    ns: dict = {}
+    exec(compile(_SRC_SHAPES, '<super-shapes>', 'exec'), ns)  # noqa: S102
+    ref: dict = {}
+    exec(compile(_SRC_SHAPES, '<super-shapes>', 'exec'), ref)  # noqa: S102
+    kinds = ('Mid', 'LeafA', 'LeafB')
+    with jit_session(threshold=1, specialize=True):
+        for _ in range(60):
+            for k in kinds:
+                assert ns['drive'](ns[k]()) == ref['drive'](ref[k]())
+        wait_jit_idle()
+        for _ in range(200):
+            for k in kinds:
+                assert ns['drive'](ns[k]()) == ref['drive'](ref[k]())
+        for k in kinds:
+            assert _shape_outcome(ns[k]().missing) == _shape_outcome(ref[k]().missing)
+            assert _shape_outcome(ns[k]().missing)[0] == 'AttributeError'
+            assert _shape_outcome(ns[k]().wrong, object()) == _shape_outcome(ref[k]().wrong, object())
+            assert _shape_outcome(ns[k]().wrong, object())[0] == 'TypeError'
+        # `super` rebound: whatever it is now is called, as the interpreter calls it
+
+        class Fake:
+            def __init__(self, *a) -> None:  # noqa: ANN002
+                pass
+
+            def who(self) -> str:
+                return 'fake'
+
+            kind = 'fake-kind'
+
+        mid = ns['Mid']()
+        ns['super'] = Fake
+        assert mid.explicit() == 'fake'
+        assert mid.attr() == 'fake-kind'
+        del ns['super']
+        assert mid.explicit() == 'base-Mid'
+        assert mid.attr() == 'base'

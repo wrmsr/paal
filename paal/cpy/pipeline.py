@@ -5,6 +5,7 @@ codegen (and anything else that lowers by hand) uses before handing a function t
 import typing as ta
 
 from ..mir.nodes import Function
+from ..mir.peephole import sink_compares
 from .expand import expand
 from .passes import run_passes
 
@@ -16,4 +17,6 @@ def legalize(fn: Function, syms: ta.Mapping[str, int], *, inline_refcounts: bool
     """`inline_refcounts`: the tier policy - inline Py_INCREF/Py_DECREF fast paths (opto) or call into C (baseline)."""
 
     run_passes(fn)
-    return expand(fn, syms, inline_refcounts=inline_refcounts)
+    out = expand(fn, syms, inline_refcounts=inline_refcounts)
+    sink_compares(out)  # (each compare next to the branch that consumes it: the backend fuses the pair, docs/55)
+    return out

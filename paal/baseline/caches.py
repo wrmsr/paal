@@ -22,10 +22,12 @@ class MethodCacheEntry(ta.NamedTuple):
     type_addr: int
     version: int
 
-    # the cached plain function (pinned by the compiled metadata)
+    # the cached plain function (pinned by the compiled metadata) - for a class receiver in mode 2, whatever the class
+    # lookup hands back as it stands: a function, a nested class, a slot wrapper or C method (docs/55)
     func_addr: int
 
-    # 0 for a dict-less type; else the shared-keys version taken with the method's name absent from them
+    # 0 for a dict-less type; else the shared-keys version taken with the method's name absent from them. For a class
+    # receiver (below) whose metaclass is not `type`: that metaclass's tp_version_tag, guarded too (docs/55)
     keys_version: int = 0
 
     # byte offset of the inline values' `valid` flag in an instance (ordinary classes only)
@@ -40,7 +42,7 @@ class MethodCacheEntry(ta.NamedTuple):
     def guards_shadowing(self) -> bool:
         """True for an ordinary class: the instance-shadowing guards (inline values valid, keys version) apply."""
 
-        return self.keys_version != 0
+        return self.keys_version != 0 and self.class_receiver == 0
 
 
 class AttrCacheEntry(ta.NamedTuple):
@@ -123,7 +125,10 @@ class BuiltinCall(ta.NamedTuple):
     through the builtin's own C function, and a guard miss is the ordinary call.
     """
 
-    kind: str  # 'isinstance' | 'len'
+    # 'isinstance' | 'len'; and (docs/55) the builtin classes and objects whose call is one C step: 'type1' type(x),
+    # 'bool1' bool(x), 'weakref_new' weakref.ref(x), 'weakref_call' a weakref called (func_addr is weakref.ref: the
+    # callable's type), 'object_init' object.__init__ with the self a super() lookup pushed
+    kind: str
     func_addr: int
 
     # isinstance against an ABC (docs/54): abc.ABCMeta (its address and the version at which its __instancecheck__ is
@@ -138,12 +143,28 @@ class KnownCall(ta.NamedTuple):
     A CALL whose callee the plan pinned (docs/54): the function's code (by address, pinned), the code's runtime state
     (its address is stable for the code's life), and whether the self slot is expected to hold a self (1) or NULL (0)
     - so that the arguments are exactly the parameters. The generated guard checks all three; a hit calls the known
-    entry, no dispatch and no code-state lookup; a miss is the general call.
+    entry, no dispatch and no code-state lookup; a miss is the general call. expected_self -1 (docs/55): the call
+    leaves trailing parameters to their defaults - the function and its code are guarded, and the entry that binds
+    them reads the self slot and the function's __defaults__ at the call (as it does for an exact plan whose self
+    slot turns out the other way).
     """
 
     code_addr: int
     state_addr: int
     expected_self: int
+
+
+class PropertyCall(ta.NamedTuple):
+    """
+    A plain-form LOAD_ATTR of a property whose getter is called, not spliced (docs/55): CPython's LOAD_ATTR_PROPERTY.
+    The receiver type's version pins the property on it (a data descriptor: no instance shadows it); the getter - a
+    plain function of one parameter, pinned - is entered through its code's runtime state (by address; the entry
+    checks the function still runs that code), the receiver its self.
+    """
+
+    version: int
+    func_addr: int
+    state_addr: int
 
 
 class StoreAttrEntry(ta.NamedTuple):
@@ -166,10 +187,23 @@ class GlobalCell(ta.NamedTuple):
     entry: int
     # the slow path's refill throttle
     throttle: int
+    # the watched value (docs/55), 0 = none: the object's address, its two low bits its kind when the cell filled -
+    # 1 immortal, 3 deferred refcounting, 0 any other - while a dict watcher vouches for it
+    ref: int = 0
+    # the watched word's own refill throttle
+    watch_throttle: int = 0
 
     @property
     def filled(self) -> bool:
         return self.guard != 0
+
+    @property
+    def watched(self) -> str | None:
+        """The watched word's kind - 'immortal', 'deferred', 'owned' - or None while it holds no value."""
+
+        if self.ref == 0:
+            return None
+        return {1: 'immortal', 3: 'deferred'}.get(self.ref & 3, 'owned')
 
     @property
     def is_builtin(self) -> bool:
@@ -264,22 +298,48 @@ class SuperAttrEntry(ta.NamedTuple):
 
 class GlobalCacheCells:
     """
-    The LOAD_GLOBAL sites' self-filling cache cells (docs/42): three machine words per site, zeroed (empty), whose
-    addresses are baked into the generated code. The fast path reads them; only the C slow path writes them. Like the
-    feedback buffer, kept alive by the compiled metadata (co_extra) for exactly the code's lifetime, and never resized.
+    The LOAD_GLOBAL sites' self-filling cache cells (docs/42): five machine words per site (PaalGlobalCell), zeroed
+    (empty), whose addresses are baked into the generated code. The fast path reads them; only the C slow path - and,
+    for the watched word (docs/55), the runtime's dict watcher - writes them. Like the feedback buffer, kept alive by
+    the compiled metadata (co_extra) for exactly the code's lifetime, and never resized. With `alloc` / `release`
+    (the runtime's) the block is the runtime's own memory: the watcher holds the cells' addresses, so the block must
+    leave its registry before it is freed - which `release` does, when this object goes.
     """
 
-    _WORDS = 3
+    _WORDS = 5
     _WORD = 8
 
-    def __init__(self, offsets: ta.Iterable[int | tuple[int, int]]) -> None:
+    def __init__(
+            self,
+            offsets: ta.Iterable[int | tuple[int, int]],
+            *,
+            alloc: ta.Callable[[int], int] | None = None,
+            release: ta.Callable[[int, int], None] | None = None,
+    ) -> None:
         super().__init__()
 
         # keys: the code's own LOAD_GLOBAL offsets, and (callee code id, offset) for an inlined body's (docs/44)
         self._index = {off: i for i, off in enumerate(dict.fromkeys(offsets))}
-        self._buf = bytearray(max(1, len(self._index)) * self._WORDS * self._WORD)
-        self._view = (ctypes.c_char * len(self._buf)).from_buffer(self._buf)  # pins the bytearray against resize
-        self._addr = ctypes.addressof(self._view)
+        self._nbytes = max(1, len(self._index)) * self._WORDS * self._WORD
+        self._release: ta.Callable[[int, int], None] | None = None
+        if alloc is not None and release is not None:
+            self._addr = alloc(self._nbytes)
+            self._release = release
+        else:
+            self._buf = bytearray(self._nbytes)
+            self._view = (ctypes.c_char * self._nbytes).from_buffer(self._buf)  # pins the bytearray against resize
+            self._addr = ctypes.addressof(self._view)
+
+    def __del__(self) -> None:
+        release, self._release = getattr(self, '_release', None), None
+        if release is not None:
+            release(self._addr, self._nbytes)
+
+    @property
+    def watchable(self) -> bool:
+        """Whether the cells' watched words may be used (the block is the runtime's, known to its watcher)."""
+
+        return self._release is not None
 
     @property
     def offsets(self) -> ta.KeysView[int | tuple[int, int]]:
@@ -291,7 +351,6 @@ class GlobalCacheCells:
         return self._addr + self._index[offset] * self._WORDS * self._WORD
 
     def read(self, offset: int | tuple[int, int]) -> GlobalCell:
-        base = self._index[offset] * self._WORDS * self._WORD
-        words = [int.from_bytes(self._buf[base + k * self._WORD:base + (k + 1) * self._WORD], 'little')
-                 for k in range(self._WORDS)]
-        return GlobalCell(*words)
+        raw = ctypes.string_at(self.addr(offset), self._WORDS * self._WORD)
+        return GlobalCell(*(
+            int.from_bytes(raw[k * self._WORD:(k + 1) * self._WORD], 'little') for k in range(self._WORDS)))

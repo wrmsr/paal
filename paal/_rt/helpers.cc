@@ -1,5 +1,10 @@
 #include <cerrno>
 #include <cmath>
+#include <iterator>
+#include <new>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
 #include <unistd.h>
 
 #include "helpers.hh"
@@ -25,6 +30,7 @@
 #include "internal/pycore_stackref.h"        // _PyStackRef and its ops
 #include "internal/pycore_tstate.h"          // _PyThreadStateImpl (for the qsbr handle)
 #include "internal/pycore_tuple.h"          // _PyTuple_RESET_HASH_CACHE (a NamedTuple constructed directly)
+#include "internal/pycore_typeobject.h"      // _PySuper_Lookup (LOAD_SUPER_ATTR)
 #include "internal/pycore_unicodeobject.h"   // _PyUnicode_JoinArray (BUILD_STRING)
 
 
@@ -547,6 +553,11 @@ struct PaalGlobalCell {
     uint64_t entry;
     // refill throttle: (misses left to skip << 8) | backoff exponent
     uint64_t throttle;
+    // the watched value (docs/55), 0 = none: the name's value while a dict watcher vouches for it - the object's
+    // address, its two low bits its kind (1 immortal, 3 deferred refcounting, 0 any other: see "Watched globals")
+    uint64_t ref;
+    // the watched word's own refill throttle, encoded as `throttle`
+    uint64_t watch_throttle;
 };
 
 
@@ -618,6 +629,279 @@ paal_global_cell_fill(PyDictObject *globals, PyDictObject *builtins, PyObject *n
         _Py_atomic_store_uint64_relaxed(&cell->entry, entry);
         _Py_atomic_store_uint64_relaxed(&cell->guard, guard);
     }
+}
+
+
+// Watched globals (docs/55). The versioned cell above re-proves on every read what rarely changes: that the dicts'
+// keys are the ones the entry offset was taken in. A dict watcher proves it once - CPython calls it, under the dict's
+// critical section, BEFORE every change to the dict (the mechanism its own optimizer turns globals into constants
+// with) - so a cell can hold the value itself: `ref`, written here under both dicts' critical sections, zeroed by the
+// watcher before the name's value changes in the dict it was found in (or the name appears in the globals that
+// shadowed it), before the dict is cleared, cloned over or deallocated. The generated code reads one word, whose two
+// low bits (an object pointer has none) say what the value was when the cell filled:
+//
+//   - 1, immortal (None, a small int, an interned str - immortal for good): the word IS the stackref,
+//     PyStackRef_FromPyObjectImmortal's; pushed as it stands.
+//   - 3, deferred refcounting (a function, a class, a module): pushed tagged with no refcount, which is what
+//     _Py_TryIncrefCompareStackRef makes of such a value - after the same test it makes, the object's deferred bit
+//     read at the push. (CPython clears that bit in one place a live object can be: the collections of interpreter
+//     shutdown. Read at the push, the cell depends on nothing about when that happens.) A reader that loaded the
+//     word just before the watcher zeroed it holds what the name held a moment ago, and the object outlives the
+//     read: a deferred object is freed only by a collection, which stops the world at a safepoint the reader has
+//     not reached.
+//   - 0, any other object, borrowed: the reader takes its reference by _Py_TryIncrefCompare against the cell word
+//     itself - the watcher zeroes the word before the dict lets go of the object, so an increment that still finds
+//     the word unchanged was taken while the dict held it (the object's memory staying valid meanwhile is QSBR's
+//     guarantee, as for a dict entry read without the lock).
+//
+// Which dicts: the cell's code runs with exactly one globals/builtins pair - the generated code checks the frame's
+// against the pair it was compiled for on entry, an inlined body names its function's - so a cell is only ever
+// registered under that pair, and a registration ends with the dict (DEALLOCATED) or the cell block (released by its
+// owner before it is freed: the block is allocated here for that reason).
+//
+// A name whose value keeps changing is not worth watching - every change costs the watcher a lookup, every read after
+// it a refill: past PAAL_GLOBAL_WATCH_MAX_MUTATIONS events the name is left to the versioned cell, which a changed
+// value never invalidates.
+struct PaalWatchedName {
+    PyObject *name;                       // an interned, immortal str: compared by identity, no reference held
+    std::unordered_set<uint64_t *> refs;  // the `ref` word of every cell planned on the name in this dict
+    uint32_t mutations;                   // watcher events seen for the name
+};
+
+struct PaalWatchedDict {
+    std::unordered_map<Py_hash_t, std::vector<PaalWatchedName>> names;
+};
+
+struct PaalGlobalWatch {
+    // never held across anything that can run Python, collect, or stop the world; taken without detaching, so a
+    // holder of a dict's critical section keeps it while waiting
+    PyMutex mutex;
+    std::unordered_map<PyObject *, PaalWatchedDict> dicts;
+};
+
+static const uint32_t PAAL_GLOBAL_WATCH_MAX_MUTATIONS = 8;
+static const uint64_t PAAL_GLOBAL_REF_IMMORTAL = 1;  // (== Py_TAG_DEFERRED: the word is the stackref)
+static const uint64_t PAAL_GLOBAL_REF_DEFERRED = 3;
+static_assert(PAAL_GLOBAL_REF_IMMORTAL == Py_TAG_DEFERRED, "an immortal's cell word is its stackref");
+static int paal_global_watcher_id = -1;
+static PaalGlobalWatch *paal_global_watch = nullptr;  // allocated once, never freed (watchers fire to the very end)
+
+
+static void
+paal_watched_name_clear(PaalWatchedName &wn)
+{
+    for (uint64_t *ref : wn.refs) {
+        _Py_atomic_store_uint64(ref, 0);  // (sequentially consistent: the compare half of a reader's increment sees it)
+    }
+}
+
+
+static int
+paal_global_watcher(PyDict_WatchEvent event, PyObject *dict, PyObject *key, PyObject *Py_UNUSED(new_value))
+{
+    PaalGlobalWatch *w = paal_global_watch;
+    if (w == nullptr) {
+        return 0;
+    }
+    bool keyed = (event == PyDict_EVENT_ADDED || event == PyDict_EVENT_MODIFIED || event == PyDict_EVENT_DELETED) &&
+        key != nullptr && PyUnicode_CheckExact(key);
+    Py_hash_t hash = keyed ? PyObject_Hash(key) : 0;  // (an exact str's: cached or computed, never Python)
+    PyMutex_LockFlags(&w->mutex, _Py_LOCK_DONT_DETACH);
+    auto it = w->dicts.find(dict);
+    if (it != w->dicts.end()) {
+        if (keyed) {
+            auto names = it->second.names.find(hash);
+            if (names != it->second.names.end()) {
+                for (PaalWatchedName &wn : names->second) {
+                    if (wn.name == key || PyUnicode_Equal(wn.name, key) == 1) {
+                        paal_watched_name_clear(wn);
+                        if (wn.mutations < PAAL_GLOBAL_WATCH_MAX_MUTATIONS) {
+                            wn.mutations++;
+                        }
+                    }
+                }
+            }
+        } else {
+            // cleared, cloned over, deallocated - or a key that is not an exact str, which may equal any name
+            for (auto &names : it->second.names) {
+                for (PaalWatchedName &wn : names.second) {
+                    paal_watched_name_clear(wn);
+                }
+            }
+            if (event == PyDict_EVENT_DEALLOCATED) {
+                w->dicts.erase(it);
+            }
+        }
+    }
+    PyMutex_Unlock(&w->mutex);
+    return 0;
+}
+
+
+// Under the registry's mutex and `dict`'s critical section: put the cell's word among those the watcher zeroes for
+// `name` in `dict` (watching the dict from now on if it was not). False: the name is no longer watched, or the
+// registry could not grow.
+static bool
+paal_global_watch_register(PaalGlobalWatch *w, PyObject *dict, PyObject *name, Py_hash_t hash, uint64_t *ref)
+{
+    try {
+        auto [it, fresh] = w->dicts.try_emplace(dict);
+        if (fresh && PyDict_Watch(paal_global_watcher_id, dict) < 0) {
+            PyErr_Clear();
+            w->dicts.erase(it);
+            return false;
+        }
+        std::vector<PaalWatchedName> &names = it->second.names[hash];
+        for (PaalWatchedName &wn : names) {
+            if (wn.name == name) {
+                if (wn.mutations >= PAAL_GLOBAL_WATCH_MAX_MUTATIONS) {
+                    return false;
+                }
+                wn.refs.insert(ref);
+                return true;
+            }
+        }
+        names.push_back(PaalWatchedName{name, {ref}, 0});
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+
+// Fill the cell's watched word from the live dicts (see above), as paal_global_cell_fill plans the versioned words:
+// under both critical sections, str-keyed combined tables only, the name in globals or - absent there - in builtins.
+// Runs no Python.
+static void
+paal_global_watch_fill(PyDictObject *globals, PyDictObject *builtins, PyObject *name, PaalGlobalCell *cell)
+{
+    PaalGlobalWatch *w = paal_global_watch;
+    if (w == nullptr || paal_global_watcher_id < 0 || !PyUnicode_CHECK_INTERNED(name) || !_Py_IsImmortal(name)) {
+        return;
+    }
+    Py_hash_t hash = PyObject_Hash(name);
+    Py_BEGIN_CRITICAL_SECTION2(reinterpret_cast<PyObject *>(globals), reinterpret_cast<PyObject *>(builtins));
+    PyObject *value = nullptr;
+    bool from_builtins = false;
+    PyDictKeysObject *gk = globals->ma_keys;
+    if (gk->dk_kind == DICT_KEYS_UNICODE) {
+        Py_ssize_t ix = paal_unicode_keys_index(gk, name);
+        if (ix >= 0) {
+            value = DK_UNICODE_ENTRIES(gk)[ix].me_value;
+        } else if (globals != builtins && builtins->ma_keys->dk_kind == DICT_KEYS_UNICODE) {
+            PyDictKeysObject *bk = builtins->ma_keys;
+            Py_ssize_t bix = paal_unicode_keys_index(bk, name);
+            if (bix >= 0) {
+                value = DK_UNICODE_ENTRIES(bk)[bix].me_value;
+                from_builtins = true;
+            }
+        }
+    }
+    if (value != nullptr) {
+        uint64_t bits = reinterpret_cast<uintptr_t>(value);
+        if (_Py_IsImmortal(value)) {
+            bits |= PAAL_GLOBAL_REF_IMMORTAL;
+        }
+        else if (_PyObject_HasDeferredRefcount(value)) {
+            bits |= PAAL_GLOBAL_REF_DEFERRED;
+        }
+        PyMutex_LockFlags(&w->mutex, _Py_LOCK_DONT_DETACH);
+        // (the builtin form is watched in both: the name appearing in globals shadows it)
+        bool ok = paal_global_watch_register(w, reinterpret_cast<PyObject *>(globals), name, hash, &cell->ref) &&
+            (!from_builtins ||
+             paal_global_watch_register(w, reinterpret_cast<PyObject *>(builtins), name, hash, &cell->ref));
+        PyMutex_Unlock(&w->mutex);
+        if (ok) {
+            // still under the critical sections: no change to either dict - so no watcher event - since the lookup
+            _Py_atomic_store_uint64(&cell->ref, bits);
+        }
+    }
+    Py_END_CRITICAL_SECTION2();
+    PyErr_Clear();  // (as paal_global_cell_fill: the scan cannot fail, but never leak an error from it)
+}
+
+
+// The watched word's miss, from generated code: (re)fill it - throttled as the versioned words' refill is, so a name
+// that left the watch (or dicts that never qualify) costs a countdown - and return; the generated code goes on to the
+// versioned cell. Runs no Python. `_in` for explicit dicts (an inlined body's own), else the running frame's.
+static void
+paal_global_watch_refill_in(PyObject *globals, PyObject *builtins, PyObject *name, PaalGlobalCell *cell)
+{
+    uint64_t t = _Py_atomic_load_uint64_relaxed(&cell->watch_throttle);
+    if ((t >> 8) != 0) {
+        _Py_atomic_store_uint64_relaxed(&cell->watch_throttle, t - 256);
+        return;
+    }
+    if (PyDict_CheckExact(globals) && PyDict_CheckExact(builtins) && PyUnicode_CheckExact(name)) {
+        paal_global_watch_fill(reinterpret_cast<PyDictObject *>(globals),
+                               reinterpret_cast<PyDictObject *>(builtins), name, cell);
+    }
+    uint64_t exp = t & 0xff;
+    if (exp < 12) {
+        exp++;
+    }
+    _Py_atomic_store_uint64_relaxed(&cell->watch_throttle, ((((uint64_t)1 << exp) - 1) << 8) | exp);
+}
+
+static void
+paal_global_watch_refill(_PyInterpreterFrame *frame, PyObject *name, PaalGlobalCell *cell)
+{
+    paal_global_watch_refill_in(frame->f_globals, frame->f_builtins, name, cell);
+}
+
+
+// A block of cells for the generated code of one compile (docs/55): zeroed, owned by the compiled metadata, and
+// released through paal_global_cells_release - which first takes its words out of the watch registry, so the watcher
+// never writes to freed memory. (A block never released is merely leaked.)
+uintptr_t
+paal_global_cells_alloc(size_t nbytes)
+{
+    return reinterpret_cast<uintptr_t>(PyMem_RawCalloc(1, nbytes == 0 ? 1 : nbytes));
+}
+
+
+void
+paal_global_cells_release(uintptr_t addr, size_t nbytes)
+{
+    uint64_t *lo = reinterpret_cast<uint64_t *>(addr);
+    uint64_t *hi = reinterpret_cast<uint64_t *>(addr + nbytes);
+    PaalGlobalWatch *w = paal_global_watch;
+    if (w != nullptr) {
+        PyMutex_LockFlags(&w->mutex, _Py_LOCK_DONT_DETACH);
+        for (auto &dict : w->dicts) {
+            for (auto &names : dict.second.names) {
+                for (PaalWatchedName &wn : names.second) {
+                    for (auto ref = wn.refs.begin(); ref != wn.refs.end();) {
+                        ref = (*ref >= lo && *ref < hi) ? wn.refs.erase(ref) : std::next(ref);
+                    }
+                }
+            }
+        }
+        PyMutex_Unlock(&w->mutex);
+    }
+    PyMem_RawFree(reinterpret_cast<void *>(addr));
+}
+
+
+// Whether globals can be watched at all: the interpreter had a dict watcher id to spare (asked for once).
+bool
+paal_global_watch_available(void)
+{
+    static PyMutex once;
+    PyMutex_LockFlags(&once, _Py_LOCK_DONT_DETACH);
+    if (paal_global_watch == nullptr) {
+        PaalGlobalWatch *w = new (std::nothrow) PaalGlobalWatch();
+        if (w != nullptr) {
+            int id = PyDict_AddWatcher(paal_global_watcher);
+            if (id < 0) {
+                PyErr_Clear();
+            }
+            paal_global_watcher_id = id;
+            paal_global_watch = w;
+        }
+    }
+    PyMutex_Unlock(&once);
+    return paal_global_watch != nullptr && paal_global_watcher_id >= 0;
 }
 
 
@@ -693,11 +977,61 @@ paal_module_attr_refill(PyObject *owner, PyObject *name, PaalGlobalCell *cell)
 }
 
 
-// LOAD_GLOBAL's cache miss: refill the cell, then the ordinary load, exactly paal_load_global's. Returns the value's
-// stackref bits, or 0 with NameError set.
+// The versioned words read here as the generated code reads them (docs/42; _lower_global_cache): the frame's
+// globals - and, for the builtin form, its builtins - exact, shared dicts whose keys are at the versions the cell
+// recorded, the entry taken in those very keys, its value referenced by _Py_TryIncrefCompareStackRef. Since docs/55
+// this is where a site that reads by its watched word comes when that word has nothing (a name that left the watch:
+// one that keeps changing): the same guards, behind a call instead of inline at every site. Runs no Python.
+static bool
+paal_global_cell_read(_PyInterpreterFrame *frame, PaalGlobalCell *cell, _PyStackRef *out)
+{
+    uint64_t guard = _Py_atomic_load_uint64_relaxed(&cell->guard);
+    if (guard == 0) {
+        return false;
+    }
+    PyObject *globals = frame->f_globals;
+    if (!PyDict_CheckExact(globals) || !_PyObject_GC_IS_SHARED(globals)) {
+        return false;
+    }
+    PyDictKeysObject *keys = static_cast<PyDictKeysObject *>(
+        _Py_atomic_load_ptr_acquire(&reinterpret_cast<PyDictObject *>(globals)->ma_keys));
+    uint32_t version = _Py_atomic_load_uint32_relaxed(&keys->dk_version);
+    if (version != (guard >> 32)) {
+        return false;
+    }
+    uint64_t entry = _Py_atomic_load_uint64_relaxed(&cell->entry);
+    uint32_t builtins_version = static_cast<uint32_t>(guard & 0xffffffff);
+    if (builtins_version != 0) {
+        // absent from globals at that version; in builtins at this one
+        PyObject *builtins = frame->f_builtins;
+        if (!PyDict_CheckExact(builtins) || !_PyObject_GC_IS_SHARED(builtins)) {
+            return false;
+        }
+        keys = static_cast<PyDictKeysObject *>(
+            _Py_atomic_load_ptr_acquire(&reinterpret_cast<PyDictObject *>(builtins)->ma_keys));
+        version = _Py_atomic_load_uint32_relaxed(&keys->dk_version);
+        if (version != builtins_version) {
+            return false;
+        }
+    }
+    if ((entry >> 32) != version) {
+        return false;
+    }
+    PyObject **slot = reinterpret_cast<PyObject **>(reinterpret_cast<char *>(keys) + (entry & 0xffffffff));
+    PyObject *value = static_cast<PyObject *>(_Py_atomic_load_ptr_relaxed(slot));
+    return value != nullptr && _Py_TryIncrefCompareStackRef(slot, value, out);
+}
+
+
+// LOAD_GLOBAL's cache miss: the versioned cell if it still answers (above), else refill it and make the ordinary
+// load, exactly paal_load_global's. Returns the value's stackref bits, or 0 with NameError set.
 static uintptr_t
 paal_load_global_cached(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t oparg, PaalGlobalCell *cell)
 {
+    _PyStackRef ref;
+    if (paal_global_cell_read(frame, cell, &ref)) {
+        return ref.bits;
+    }
     paal_global_cell_refill(frame, PyTuple_GET_ITEM(_PyFrame_GetCode(frame)->co_names, oparg >> 1), cell);
     return paal_load_global(tstate, frame, oparg);
 }
@@ -1323,7 +1657,28 @@ struct PaalPlainClassEntry {
     uint32_t pad;
 };
 
-static PaalPlainClassEntry paal_plain_class_cache[256];
+// The table's index (docs/55): type objects of one size class sit a fixed stride apart - 1024 bytes for an ordinary
+// heap class - so any few low bits of the address name only a handful of slots (shifted by 4 and masked to 8 bits,
+// 68 classes of one program shared 4 slots and evicted one another on every answer). A multiplicative hash spreads
+// whatever the stride is; the generated code computes the same (the lowering's _PLAIN_CLASS_HASH / _SHIFT).
+static const int PAAL_PLAIN_CLASS_BITS = 10;
+static PaalPlainClassEntry paal_plain_class_cache[1 << PAAL_PLAIN_CLASS_BITS];
+
+static inline size_t
+paal_plain_class_index(PyTypeObject *tp)
+{
+    return static_cast<size_t>(
+        (reinterpret_cast<uintptr_t>(tp) * UINT64_C(0x9E3779B97F4A7C15)) >> (64 - PAAL_PLAIN_CLASS_BITS));
+}
+
+// (for tests and diagnostics: is `tp`, at its current version, in the table?)
+bool
+paal_plain_class_cached(PyTypeObject *tp)
+{
+    PaalPlainClassEntry *e = &paal_plain_class_cache[paal_plain_class_index(tp)];
+    return _Py_atomic_load_ptr_relaxed(&e->tp) == tp &&
+        _Py_atomic_load_uint32_relaxed(&e->version) == _Py_atomic_load_uint_relaxed(&tp->tp_version_tag);
+}
 
 static PyObject *paal_object_class_descr = nullptr;  // object.__dict__['__class__']
 static PyObject *paal_name_class = nullptr;          // '__class__'
@@ -1350,16 +1705,14 @@ paal_isinstance_abc(PyObject *inst, PyObject *cls, PyTypeObject *abcmeta, unsign
     return paal_isinstance(inst, cls);
 }
 
-static int
-paal_isinstance(PyObject *inst, PyObject *cls)
+// Remember `tp` in the table (see above) if its __class__ is object's own: its attribute lookup the generic one - or
+// the type exactly `type` (docs/55): a class's __class__ is looked up on the metatype first, where object's descriptor
+// is a data descriptor and wins - and the name resolving on it to that very descriptor.
+static void
+paal_plain_class_remember(PyTypeObject *tp)
 {
-    int r = PyObject_IsInstance(inst, cls);
-    if (r != 0 || !PyType_CheckExact(cls)) {
-        return r;
-    }
-    PyTypeObject *tp = Py_TYPE(inst);
-    if (tp->tp_getattro != PyObject_GenericGetAttr) {
-        return r;
+    if (tp->tp_getattro != PyObject_GenericGetAttr && tp != &PyType_Type) {
+        return;
     }
     if (paal_object_class_descr == nullptr) {
         PyObject *name = PyUnicode_InternFromString("__class__");
@@ -1369,7 +1722,7 @@ paal_isinstance(PyObject *inst, PyObject *cls)
         if (descr == nullptr) {
             Py_XDECREF(name);
             PyErr_Clear();
-            return r;
+            return;
         }
         PyObject *expected = nullptr;
         if (!_Py_atomic_compare_exchange_ptr(&paal_name_class, &expected, name)) {
@@ -1382,15 +1735,55 @@ paal_isinstance(PyObject *inst, PyObject *cls)
     }
     unsigned int version = _Py_atomic_load_uint_relaxed(&tp->tp_version_tag);
     if (version == 0) {
-        return r;
+        return;
     }
     PyObject *found = _PyType_LookupRef(tp, static_cast<PyObject *>(_Py_atomic_load_ptr(&paal_name_class)));
     if (found == static_cast<PyObject *>(_Py_atomic_load_ptr(&paal_object_class_descr))) {
-        PaalPlainClassEntry *e = &paal_plain_class_cache[(reinterpret_cast<uintptr_t>(tp) >> 4) & 255];
+        PaalPlainClassEntry *e = &paal_plain_class_cache[paal_plain_class_index(tp)];
         _Py_atomic_store_ptr_relaxed(&e->tp, tp);
         _Py_atomic_store_uint32_relaxed(&e->version, version);
     }
     Py_XDECREF(found);
+}
+
+
+// The full isinstance check, with the table filled after a "no" - and (docs/55) a tuple of classes answered as
+// object_recursive_isinstance answers it, item by item in order, without what it pays per item on a miss: an item
+// that is the instance's type, or a plain class it derives from, is a yes; a plain class it does not derive from is
+// a no at once when the instance's type is one the table remembers (the __class__ fallback - an attribute lookup
+// per item - cannot say otherwise). The first item that is anything else (an ABC, a nested tuple, a union), or a
+// type the table does not know, hands the whole check to PyObject_IsInstance: nothing skipped had a side effect.
+static int
+paal_isinstance(PyObject *inst, PyObject *cls)
+{
+    PyTypeObject *tp = Py_TYPE(inst);
+    if (PyTuple_CheckExact(cls)) {
+        bool plain = paal_plain_class_cached(tp);
+        Py_ssize_t n = PyTuple_GET_SIZE(cls);
+        Py_ssize_t i = 0;
+        for (; i < n; i++) {
+            PyObject *item = PyTuple_GET_ITEM(cls, i);
+            if (reinterpret_cast<PyObject *>(tp) == item) {
+                return 1;
+            }
+            if (!PyType_CheckExact(item)) {
+                break;
+            }
+            if (PyType_IsSubtype(tp, reinterpret_cast<PyTypeObject *>(item))) {
+                return 1;
+            }
+            if (!plain) {
+                break;
+            }
+        }
+        if (i == n) {
+            return 0;
+        }
+    }
+    int r = PyObject_IsInstance(inst, cls);
+    if (r == 0 && (PyType_CheckExact(cls) || PyTuple_CheckExact(cls))) {
+        paal_plain_class_remember(tp);
+    }
     return r;
 }
 
@@ -1969,6 +2362,71 @@ paal_call_known(
 }
 
 
+// A known call that leaves trailing parameters to their defaults, or whose self slot is not what the exact plan
+// expected (docs/55). The generated code guarded only that window[0] is a function running code_state->code - a code
+// the plan admitted: no *args, **kwargs or keyword-only parameters. Whether a self is there is read here, and the
+// parameters the arguments do not reach are filled from the function's __defaults__, as ceval's initialize_locals
+// fills them (each a new reference; the tuple read as ceval reads it). Too many arguments, a parameter with no
+// default, no room on the data stack: the general call, which raises what the interpreter raises.
+static PyObject *
+paal_call_known_defaults(
+    PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window, int oparg, PaalCodeState *code_state)
+{
+    PyCodeObject *code = code_state->code;
+    PyFunctionObject *func = reinterpret_cast<PyFunctionObject *>(PyStackRef_AsPyObjectBorrow(window[0]));
+    int has_self = !PyStackRef_IsNull(window[1]);
+    int total_args = oparg + has_self;
+    int argcount = code->co_argcount;
+    int missing = argcount - total_args;
+    PyObject *defaults = func->func_defaults;
+    Py_ssize_t ndefaults = (defaults != nullptr && PyTuple_CheckExact(defaults)) ? PyTuple_GET_SIZE(defaults) : 0;
+    if (missing < 0 || missing > ndefaults || code->co_kwonlyargcount != 0 ||
+            !_PyThreadState_HasStackSpace(tstate, code->co_framesize)) {
+        return paal_call_py(tstate, caller, window, oparg);
+    }
+    _PyStackRef *args = window + 2 - has_self;
+    _PyInterpreterFrame *callee = _PyFrame_PushUnchecked(tstate, window[0], argcount, caller);
+    for (int i = 0; i < total_args; i++) {
+        callee->localsplus[i] = args[i];
+    }
+    for (int j = 0; j < missing; j++) {
+        callee->localsplus[total_args + j] =
+            PyStackRef_FromPyObjectNew(PyTuple_GET_ITEM(defaults, ndefaults - missing + j));
+    }
+    caller->stackpointer = window;  // the window belongs to the callee now
+    return paal_rt_eval_pushed_frame_known(tstate, callee, code_state);
+}
+
+
+// A property's getter called at the read (docs/55): CPython's LOAD_ATTR_PROPERTY. The generated code guarded the
+// receiver type's version, which pins the property and so `fget`, a plain function the plan pinned; `slot` holds the
+// receiver. While the getter still runs the planned code (one parameter, nothing to bind), its frame is pushed with
+// the receiver MOVED in as self and run through the pinned code state. A replaced __code__, or no room on the data
+// stack, is the ordinary call, the receiver closed after it. Either way the slot is consumed - the caller's
+// stackpointer left at it - and the result is an owned reference, or NULL.
+static PyObject *
+paal_call_getter(
+    PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *slot, PyFunctionObject *fget,
+    PaalCodeState *code_state)
+{
+    PyCodeObject *code = code_state->code;
+    if (fget->func_code != reinterpret_cast<PyObject *>(code) ||
+            !_PyThreadState_HasStackSpace(tstate, code->co_framesize)) {
+        _PyStackRef owner = *slot;
+        PyObject *res = PyObject_CallOneArg(reinterpret_cast<PyObject *>(fget), PyStackRef_AsPyObjectBorrow(owner));
+        *slot = PyStackRef_NULL;  // (the close discipline, docs/42: NULLed before its value is closed)
+        caller->stackpointer = slot;
+        PyStackRef_CLOSE(owner);
+        return res;
+    }
+    _PyInterpreterFrame *callee = _PyFrame_PushUnchecked(
+        tstate, PyStackRef_FromPyObjectNew(reinterpret_cast<PyObject *>(fget)), 1, caller);
+    callee->localsplus[0] = *slot;
+    caller->stackpointer = slot;  // the receiver belongs to the getter's frame now
+    return paal_rt_eval_pushed_frame_known(tstate, callee, code_state);
+}
+
+
 // CALL_KW in the optimizing tier (docs/43): like paal_call_py, the window [callable, self_or_null, args..., kwnames]
 // consumed on every path - a plain function (or a bound method's) bound directly (CALL_KW_PY), anything else the
 // general vectorcall with the window then closed CPython's way.
@@ -2113,7 +2571,8 @@ paal_call_kw(PyThreadState *tstate, _PyStackRef *slots, int oparg)
 }
 
 
-// LOAD_SUPER_ATTR: super().attr / super().method (and the explicit super(cls, self) forms). Builds the super object -
+// LOAD_SUPER_ATTR: super().attr / super().method (and the explicit super(cls, self) forms). When `super` is not the
+// builtin (or the class not a class), builds the super object -
 // zero-arg super (oparg & 2 == 0, so nargs 0) introspects tstate->current_frame, which IS this jitted frame (its
 // localsplus[0] is self and __class__ is a freevar cell), so it resolves exactly as the interpreter would - then reads
 // co_names[oparg >> 2] off it. Owned attribute (a bound method for the LOAD_METHOD form) or NULL. The three inputs are
@@ -2124,6 +2583,13 @@ paal_load_super_attr(
     PyObject *global_super, PyObject *cls, PyObject *self)
 {
     (void)tstate;
+    if (global_super == reinterpret_cast<PyObject *>(&PySuper_Type) && PyType_Check(cls)) {
+        // `super` the builtin and a class (docs/55): CPython's LOAD_SUPER_ATTR_ATTR - _PySuper_Lookup, the lookup a
+        // super object would make and the binding it would apply, without the super object (whose zero-argument
+        // form introspects the frame to find these same two values) or the attribute protocol on it
+        PyObject *name = PyTuple_GET_ITEM(_PyFrame_GetCode(frame)->co_names, oparg >> 2);
+        return _PySuper_Lookup(reinterpret_cast<PyTypeObject *>(cls), self, name, nullptr);
+    }
     PyObject *stack[] = {cls, self};
     PyObject *super = PyObject_Vectorcall(global_super, stack, oparg & 2, nullptr);
     if (super == nullptr) {
@@ -2430,7 +2896,11 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_load_global", reinterpret_cast<uintptr_t>(paal_load_global)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call_py", reinterpret_cast<uintptr_t>(paal_call_py)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call_known", reinterpret_cast<uintptr_t>(paal_call_known)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_call_known_defaults", reinterpret_cast<uintptr_t>(paal_call_known_defaults)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_call_getter", reinterpret_cast<uintptr_t>(paal_call_getter)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_global_cell_refill_in", reinterpret_cast<uintptr_t>(paal_global_cell_refill_in)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_global_watch_refill_in", reinterpret_cast<uintptr_t>(paal_global_watch_refill_in)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_global_watch_refill", reinterpret_cast<uintptr_t>(paal_global_watch_refill)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_isinstance_abc", reinterpret_cast<uintptr_t>(paal_isinstance_abc)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_count_generic_op", reinterpret_cast<uintptr_t>(paal_count_generic_op)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_alloc_instance", reinterpret_cast<uintptr_t>(paal_alloc_instance)) < 0 ||

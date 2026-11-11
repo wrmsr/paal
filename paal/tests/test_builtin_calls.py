@@ -11,9 +11,11 @@ import sys
 import pytest
 
 from .. import get_compiled_metadata
+from ..runtime import _RUNTIME
 from ..testing import drive_to_optimized
 from ..testing import jit_session
 from ..testing import native_backend
+from ..testing import wait_jit_idle
 
 
 ##
@@ -172,6 +174,56 @@ def test_a_negative_is_remembered_until_the_class_changes() -> None:
             assert ns['is_a'](ns['Liar'](), ns['B']) is True
 
 
+def test_many_classes_are_remembered_at_once() -> None:
+    # the table is indexed by a hash of the type's address (docs/55): classes made one after another sit a fixed
+    # stride apart in memory, and an index of a few low address bits put all of them in a handful of slots, each
+    # negative answer evicting the last. Most of a program's classes must stay remembered together.
+    from .. import _rt  # noqa: PLC0415
+
+    ns = _make()
+    classes = [type(f'K{i}', (), {}) for i in range(64)]
+    with jit_session(threshold=1, specialize=True):
+        drive_to_optimized(ns['is_a'], ns['A'](), ns['B'])
+        insts = [k() for k in classes]
+        for _ in range(3):
+            for inst in insts:
+                assert ns['is_a'](inst, ns['B']) is False
+        remembered = sum(_rt.plain_class_cached(k) for k in classes)
+        assert remembered >= 48, remembered
+        setattr(classes[0], 'touched', True)  # (a new version: no longer the remembered one)  # noqa: B010
+        assert not _rt.plain_class_cached(classes[0])
+        assert ns['is_a'](insts[0], ns['B']) is False
+        assert _rt.plain_class_cached(classes[0])
+
+
+def test_a_tuple_of_classes() -> None:
+    # (docs/55) a tuple is answered item by item in order, as PyObject_IsInstance answers it: the instance's own type
+    # or a plain base is a yes, a plain class a remembered type does not derive from a no without the per-item
+    # __class__ lookup; an item that is anything else - an ABC, a metaclass with its own check, a nested tuple, not a
+    # class at all - or an instance whose __class__ lies takes the full check, errors included
+    from .. import _rt  # noqa: PLC0415
+
+    def cases(m: dict) -> list:
+        a, b = m['A'](), m['B']()
+        return [
+            (a, (m['B'], int)), (b, (int, m['A'])), (b, (m['B'],)), (1, (str, int)), (1, (str, bytes)),
+            (m['Liar'](), (int, m['B'])), (m['Tagged'](), (int, m['Checked'])), (a, (int, m['Checked'])),
+            (a, (int, (str, (m['A'],)))), (a, ()), ([], (collections.abc.Sequence, int)),
+            (a, (collections.abc.Sequence, int)), (m['A'], (m['B'], int)), (m['A'], (type, int)),
+            (a, (1,)), (a, (m['B'], 1)), (b, (m['B'], 1)),
+        ]
+
+    ns, ref = _make(), _make()
+    with jit_session(threshold=1, specialize=True):
+        drive_to_optimized(ns['is_a'], ns['A'](), ns['B'])
+        for _ in range(3):  # (the first full check of a type remembers it; the later ones take the short way)
+            for (x, cls), (rx, rcls) in zip(cases(ns), cases(ref), strict=True):
+                assert _outcome(ns['is_a'], x, cls) == _outcome(ref['is_a'], rx, rcls), (x, cls)
+        assert _rt.plain_class_cached(ns['A'])   # (a tuple's "no" remembers the type too)
+        assert _rt.plain_class_cached(type)      # (a class as the instance: exactly `type` is remembered)
+        assert not _rt.plain_class_cached(ns['Liar'])
+
+
 def test_a_rebound_builtin_misses_to_the_ordinary_call() -> None:
     ns = _make()
     with jit_session(threshold=1, specialize=True):
@@ -198,13 +250,22 @@ def test_references_are_balanced() -> None:
             ns['is_a'](a, ns['B'])
             ns['size'](xs[0])
             ns['size'](xs[1])
-        before = [sys.getrefcount(o) for o in (a, ns['A'], ns['B'], xs[0], xs[1])]
-        for _ in range(1000):
-            ns['is_a'](a, ns['A'])
-            ns['is_a'](a, ns['B'])
-            ns['size'](xs[0])
-            ns['size'](xs[1])
-        assert [sys.getrefcount(o) for o in (a, ns['A'], ns['B'], xs[0], xs[1])] == before
+        # (a window a recompile lands in is not a measurement, docs/54: a compile pins the classes its plans name -
+        # one reference, once - so each window starts from an idle JIT and is retaken if a compile started in it)
+        before = after = None
+        for _ in range(5):
+            wait_jit_idle()
+            compiles = _RUNTIME.compiles
+            before = [sys.getrefcount(o) for o in (a, ns['A'], ns['B'], xs[0], xs[1])]
+            for _ in range(1000):
+                ns['is_a'](a, ns['A'])
+                ns['is_a'](a, ns['B'])
+                ns['size'](xs[0])
+                ns['size'](xs[1])
+            after = [sys.getrefcount(o) for o in (a, ns['A'], ns['B'], xs[0], xs[1])]
+            if _RUNTIME.compiles == compiles:
+                break
+        assert after == before
 
 
 def test_a_finalizer_run_by_the_closed_argument() -> None:

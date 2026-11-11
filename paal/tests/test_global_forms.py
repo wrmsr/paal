@@ -2,6 +2,11 @@
 One form per settled LOAD_GLOBAL (docs/54): the optimizing tier carries the hit path of the form the baseline's
 cell found the name in - module or builtin, CPython's LOAD_GLOBAL_MODULE / _BUILTIN split - and the other form's cell
 state is a deopt: the interpreter resumes the instruction, so a name moved between the dicts still reads right.
+
+Since docs/55 a site of code compiled for its globals reads by the cell's watched word, which serves a moved name
+with no deopt at all (it holds the value, whichever dict it is in), and the versioned words behind it are read in the
+slow path's helper. The forms are what the generated code carries where there is no watch - an interpreter with no
+dict watcher id to spare, a carried loop region - so these tests compile as if the runtime had none.
 """
 import dis
 
@@ -28,6 +33,13 @@ def _globals(fn) -> dict[int, str]:  # noqa: ANN001
     return names
 
 
+@pytest.fixture(autouse=True)
+def _no_watch(monkeypatch: pytest.MonkeyPatch) -> None:
+    from .. import _rt  # noqa: PLC0415
+
+    monkeypatch.setattr(_rt, 'global_watch_available', lambda: False)
+
+
 def test_one_form_per_settled_global() -> None:
     if not native_backend():
         pytest.skip('no native backend for this arch')
@@ -46,6 +58,7 @@ def test_one_form_per_settled_global() -> None:
             md = dict(get_compiled_metadata(both) or {})
         expect = {off: ('module' if name == 'LIMIT' else 'builtin') for off, name in offsets.items()}
         assert md.get('global_forms') == expect, (md.get('global_forms'), expect)
+        assert not md.get('global_watch')
         base = get_code_state(both)['deopts']
         for _ in range(200):
             assert both([1, 2, 3]) == 13

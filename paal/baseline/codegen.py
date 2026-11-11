@@ -23,6 +23,7 @@ from ..feedback import CALLEE_OPS
 from ..feedback import INSTRUMENTED_OPS
 from ..feedback import FeedbackBuffer
 from ..feedback import SiteSlots
+from ..feedback import TypeFeedback
 from ..mir import Function
 from ..mir.backend import assemble
 from ..mir.backend import comments_enabled
@@ -40,6 +41,7 @@ from .caches import ExcElision
 from .caches import GlobalCacheCells
 from .caches import KnownCall
 from .caches import MethodCacheEntry
+from .caches import PropertyCall
 from .caches import RecordCtor
 from .caches import StoreAttrEntry
 from .caches import SuperAttrEntry
@@ -134,7 +136,10 @@ class Codegen:
     c_calls: dict[int, str] | None = None  # {CALL offset -> 'builtin' | 'descr'}: C callables called directly (docs/54)
     exc_elisions: dict[int, str] | None = None  # {offset -> 'load' | 'delete'}: raises elided into handlers (docs/54)
     global_forms: dict[int, str] | None = None  # {LOAD_GLOBAL offset -> 'module' | 'builtin'}: one form (docs/54)
+    global_watch: bool = False  # compiled for one globals/builtins pair: cells read by their watched word (docs/55)
     super_attrs: tuple[int, ...] | None = None  # the LOAD_SUPER_ATTRs resolved to a pinned method (docs/54)
+    property_calls: tuple[int, ...] | None = None  # the property reads that call their getter directly (docs/55)
+    method_form_values: tuple[int, ...] | None = None  # method-form LOAD_ATTRs read as instance values (docs/55)
 
     # localsplus indices carried unboxed across a loop back-edge (observability)
     loop_carried: tuple[int, ...] = ()
@@ -219,6 +224,12 @@ def build_compiled(code: types.CodeType, cg: Codegen, *, kind: str) -> CompiledC
         metadata['c_calls'] = dict(cg.c_calls)  # the C callables called directly (docs/54), observability
     if cg.exc_elisions:
         metadata['exc_elisions'] = dict(cg.exc_elisions)  # the raises elided into their handlers (docs/54)
+    if cg.global_watch:
+        metadata['global_watch'] = True  # global cells read by their watched word (docs/55), observability
+    if cg.property_calls:
+        metadata['property_calls'] = cg.property_calls  # property reads calling the getter directly (docs/55)
+    if cg.method_form_values:
+        metadata['method_form_values'] = cg.method_form_values  # callables held in attributes, called (docs/55)
     if cg.global_forms:
         metadata['global_forms'] = dict(cg.global_forms)  # each settled LOAD_GLOBAL's one form (docs/54)
     if cg.super_attrs:
@@ -682,21 +693,39 @@ def _plan_method_cache(
         # `Cls.f(x)` with Cls one class, itself (docs/54): a classmethod pushes (its function, Cls), a staticmethod or
         # a plain function on the class (its function, NULL) - no bound method made. Metaclass exactly `type` (a
         # metaclass descriptor of the name would win over the class); the class's version pins the attribute on it.
-        if type(cls) is not type:
-            return None
+        # Another metaclass (docs/55: CPython's LOAD_ATTR_CLASS_WITH_METACLASS_CHECK) when it resolves attributes as
+        # `type` does and has nothing of the name anywhere in its MRO - its version then guarded too (keys_version).
+        # And more than functions (docs/55): whatever the class lookup hands back as it stands, pushed with NULL - a
+        # nested class (`Messages.Error(...)`), a slot wrapper or C method read off the class
+        # (`object.__setattr__(self, ...)`, `socket.close(self)`): all descriptors that return themselves for no
+        # instance, or no descriptors at all.
+        meta = type(cls)
+        meta_version = 0
+        if meta is not type:
+            meta_mro = ta.cast('tuple[type, ...]', meta.__mro__)
+            if any(name in vars(k) for k in meta_mro if k is not object) or any(
+                    h in vars(k) for k in meta_mro if k is not type and k is not object
+                    for h in ('__getattribute__', '__getattr__')):
+                return None
+            meta_version = _rt.type_version(meta)
+            if meta_version == 0:
+                return None
         value = next((k.__dict__[name] for k in cls.__mro__ if name in k.__dict__), None)
+        func: object
         if isinstance(value, classmethod) and isinstance(value.__func__, types.FunctionType):
             func, mode = value.__func__, 1
         elif isinstance(value, staticmethod) and isinstance(value.__func__, types.FunctionType):
             func, mode = value.__func__, 2
-        elif isinstance(value, types.FunctionType):
+        elif isinstance(value, (types.FunctionType, types.WrapperDescriptorType, types.MethodDescriptorType)):
+            func, mode = value, 2
+        elif isinstance(value, type) and not hasattr(type(value), '__get__'):
             func, mode = value, 2
         else:
             return None
         version = _rt.type_version(cls)
         if version == 0:
             return None
-        return MethodCacheEntry(id(cls), version, id(func), class_receiver=mode), func
+        return MethodCacheEntry(id(cls), version, id(func), keys_version=meta_version, class_receiver=mode), func
 
     def plan_one(recv_type: type, name: str) -> tuple[MethodCacheEntry, object] | None:
         resolved = _resolve_method(
@@ -780,6 +809,52 @@ def _plan_property_reads(
     return plans, keepalive
 
 
+def _plan_property_calls(
+        decoded: DecodedCode,
+        fb: FeedbackBuffer,
+        co_names: tuple[str, ...],
+        *,
+        planned: ta.Container[int],
+) -> tuple[dict[int, PropertyCall], list[object]]:
+    # {LOAD_ATTR offset -> PropertyCall} for each plain-form read of a property off one receiver type whose getter
+    # was not spliced (docs/55) - too big, impure, not yet compiled: the getter is called directly, CPython's
+    # LOAD_ATTR_PROPERTY, where the generic read went through the descriptor, a vectorcall and the eval hook. The
+    # getter a plain function of exactly one parameter.
+    readout = fb.readout()
+    plans: dict[int, PropertyCall] = {}
+    keepalive: list[object] = []
+    for instr in decoded.instrs:
+        if instr.opinfo.name != 'LOAD_ATTR' or (instr.oparg & 1) or instr.offset in planned:
+            continue
+        site = readout.get(instr.offset)
+        if site is None or not site.is_monomorphic or site.operands[0].type is None or \
+                site.operands[0].receiver is not None:
+            continue
+        recv_type = site.operands[0].type
+        name = co_names[instr.oparg >> 1]
+        mro = getattr(recv_type, '__mro__', None)
+        if not mro:
+            continue
+        prop = next((vars(k)[name] for k in mro if name in vars(k)), None)
+        if type(prop) is not property or not isinstance(prop.fget, types.FunctionType):
+            continue
+        if any(h in vars(k) for k in mro if k is not object for h in ('__getattribute__', '__getattr__')):
+            continue  # the type resolves attributes its own way: the generic path keeps that
+        fget = prop.fget
+        code = fget.__code__
+        # CO_OPTIMIZED alone of (CO_OPTIMIZED, CO_VARARGS, CO_VARKEYWORDS); no generator / coroutine flags
+        if (code.co_flags & 0x0D) != 0x01 or (code.co_flags & 0x2A0) or code.co_argcount != 1 or \
+                code.co_kwonlyargcount:
+            continue
+        version = _rt.type_version(recv_type)
+        state_addr = _rt.code_state_addr(code)
+        if not version or not state_addr:
+            continue
+        plans[instr.offset] = PropertyCall(version, id(fget), state_addr)
+        keepalive += [recv_type, prop, fget, code]
+    return plans, keepalive
+
+
 def _plan_attr_cache(
         decoded: DecodedCode,
         fb: FeedbackBuffer,
@@ -830,6 +905,38 @@ def _plan_attr_cache(
         keepalive.append(recv_type)
 
     return cache, keepalive, class_values, class_attrs
+
+
+def _plan_method_form_values(
+        decoded: DecodedCode,
+        fb: FeedbackBuffer,
+        co_names: tuple[str, ...],
+        planned: ta.Container[int],
+) -> tuple[dict[int, AttrCacheEntry], list[object]]:
+    # Method-form LOAD_ATTR sites whose attribute is an instance value, not a method (docs/55): a callable kept in an
+    # attribute and called - `self._clock()`, `self.__ref()`. CPython reads it as LOAD_ATTR_INSTANCE_VALUE whatever
+    # the form (the method form pushes a NULL beside the value); the method cache plans only what it finds on the
+    # type, so these went to the generic lookup. Planned exactly as the attribute form's instance values are - and
+    # kept apart from that cache, whose sites the loop and inline analyses take to push one value.
+    readout = fb.readout()
+    cache: dict[int, AttrCacheEntry] = {}
+    keepalive: list[object] = []
+    for instr in decoded.instrs:
+        if instr.opinfo.name != 'LOAD_ATTR' or not (instr.oparg & 1) or instr.offset in planned:
+            continue
+        site = readout.get(instr.offset)
+        if site is None or not site.is_monomorphic or site.operands[0].type is None or \
+                site.operands[0].receiver is not None:
+            continue
+        recv_type = site.operands[0].type
+        plan = _rt.plan_instance_attr(recv_type, co_names[instr.oparg >> 1])
+        if plan is None:
+            continue
+        cache[instr.offset], pinned = AttrCacheEntry.from_plan(plan)
+        if pinned is not None:
+            keepalive.append(pinned)
+        keepalive.append(recv_type)
+    return cache, keepalive
 
 
 def _namedtuple_new(cls: type) -> types.FunctionType | None:
@@ -997,11 +1104,17 @@ def _plan_builtin_calls(decoded: DecodedCode, fb: FeedbackBuffer) -> tuple[dict[
         site = readout.get(instr.offset)
         if site is None or site.op not in CALLEE_OPS or not site.operands:
             continue
-        fn = site.operands[0].builtin
+        callee = site.operands[0]
+        fn = callee.builtin
         if fn is builtins.isinstance and instr.oparg == 2:
             kind = 'isinstance'
         elif fn is builtins.len and instr.oparg == 1:
             kind = 'len'
+        elif (class_kind := _class_call_kind(callee, instr.oparg)) is not None:
+            # a builtin class called, or a weakref (docs/55): guarded by the class's identity - builtin classes
+            # that live as long as the interpreter
+            out[instr.offset] = BuiltinCall(class_kind, id(callee.type))
+            continue
         else:
             continue
         entry = BuiltinCall(kind, id(fn))
@@ -1012,6 +1125,43 @@ def _plan_builtin_calls(decoded: DecodedCode, fb: FeedbackBuffer) -> tuple[dict[
         out[instr.offset] = entry
         keep.append(fn)
     return out, keep
+
+
+def _class_call_kind(callee: TypeFeedback, nargs: int) -> str | None:
+    # the calls of builtin classes that are one C step (docs/55), by the recorded callable: the class itself called
+    # with one argument - type(x) (CPython's CALL_TYPE_1), bool(x), weakref.ref(x) - or an instance of exactly
+    # weakref.ref called with none
+    if not callee.is_monomorphic or callee.type is None:
+        return None
+    if callee.instance:
+        return 'weakref_call' if callee.type is weakref.ref and nargs == 0 else None
+    if nargs != 1:
+        return None
+    if callee.type is type:
+        return 'type1'
+    if callee.type is bool:
+        return 'bool1'
+    if callee.type is weakref.ref:
+        return 'weakref_new'
+    return None
+
+
+def _plan_object_inits(
+        decoded: DecodedCode, super_attrs: ta.Mapping[int, SuperAttrEntry], skip: ta.Container[int],
+) -> dict[int, BuiltinCall]:
+    # `super().__init__()` where the lookup's plan resolved to object.__init__ itself (docs/55): the CALL of no
+    # arguments that consumes the pair does nothing - object_init accepts a bare self and returns - so it is planned
+    # away, guarded by the callable being that very slot wrapper (the super plan's miss path may push anything).
+    object_init = vars(object)['__init__']
+    out: dict[int, BuiltinCall] = {}
+    for block in decoded.blocks:
+        for prev, instr in itertools.pairwise(block.instrs):
+            entry = super_attrs.get(prev.offset)
+            if entry is None or entry.attr_addr != id(object_init) or instr.offset in skip:
+                continue
+            if instr.opinfo.name == 'CALL' and instr.oparg == 0:
+                out[instr.offset] = BuiltinCall('object_init', id(object_init))
+    return out
 
 
 def _abc_shortcut() -> tuple[type, int, object] | None:
@@ -1147,8 +1297,8 @@ def _plan_exc_elisions(
     for instr in decoded.instrs:
         name = instr.opinfo.name
         h = instr.handler
-        if h is None or name not in ('LOAD_ATTR', 'DELETE_ATTR') or (name == 'LOAD_ATTR' and (instr.oparg & 1)):
-            continue
+        if h is None or name not in ('LOAD_ATTR', 'DELETE_ATTR'):
+            continue  # (either form of the read: an absent callable under `except AttributeError`, docs/55)
         if h.target not in shapes:
             shapes[h.target] = _elidable_handler(decoded, h, co_names)
         shape = shapes[h.target]
@@ -1320,8 +1470,10 @@ def _plan_known_calls(
         skip: ta.Container[int],
 ) -> tuple[dict[int, KnownCall], list[object]]:
     # {CALL offset -> KnownCall} for each CALL (not inlined, not a record constructor or a builtin) whose recorded
-    # callee is one function's code, taking exactly the arguments passed - no varargs, keywords or defaults to bind
-    # - so the call is a frame push into the code the plan pins (docs/54). A callee the baseline saw as a bound-method
+    # callee is one function's code, taking exactly the arguments passed - no varargs or keywords to bind - or
+    # leaving trailing parameters to their defaults (docs/55: expected_self -1, the self slot and the defaults read
+    # at the call) - so the call is a frame push into the code the plan pins (docs/54). A callee the baseline saw as
+    # a bound-method
     # object counts: the optimized site's method cache hands the function and its self to the same window, and the
     # guard tells the two shapes apart at run time. The code's runtime state is created now if the callee was never
     # entered, and its address baked.
@@ -1337,8 +1489,10 @@ def _plan_known_calls(
         if (code.co_flags & 0x0D) != 0x01 or code.co_kwonlyargcount:  # CO_OPTIMIZED, no CO_VARARGS/CO_VARKEYWORDS
             continue
         expected_self = code.co_argcount - instr.oparg
-        if expected_self not in (0, 1):
-            continue
+        if expected_self < 0:
+            continue  # (more arguments than parameters: the general call's TypeError)
+        if expected_self > 1:
+            expected_self = -1  # trailing parameters left to their defaults, whichever way the self slot is (docs/55)
         addr = _rt.code_state_addr(code)
         if not addr:
             continue
@@ -1399,6 +1553,7 @@ def codegen(
         allow_cold: bool = True,
         despecialize: frozenset[int] | None = None,
         global_forms_hint: ta.Mapping[int, str] | None = None,
+        global_dicts_hint: tuple[int, int] | None = None,
 ) -> Codegen:
     tgt = target if target is not None else get_native_target()
     comments = comments_enabled()  # (diagnostics only: annotations, never different code - docs/47)
@@ -1430,6 +1585,9 @@ def codegen(
     class_values: dict[int, ClassValueEntry] | None = None
     class_attrs: dict[int, ClassAttrEntry] | None = None
     property_plans: dict[int, InlinePlan] = {}
+    method_form_values: dict[int, AttrCacheEntry] = {}
+    property_calls: dict[int, PropertyCall] = {}
+    watch_dicts: tuple[int, int] | None = None
     store_cache: dict[int, StoreAttrEntry] | None = None
     global_cells: GlobalCacheCells | None = None
     fused_nulls: dict[int, int] = {}
@@ -1455,6 +1613,11 @@ def codegen(
         attr_cache, attr_keep, class_values, class_attrs = _plan_attr_cache(decoded, specialize, code.co_names)
         store_cache, store_keep = _plan_store_cache(decoded, specialize, code.co_names)
         keepalive = keepalive + attr_keep + store_keep
+        # ... and the instance values read in the method form: a callable held in an attribute, called (docs/55)
+        method_form_values, mfv_keep = _plan_method_form_values(
+            decoded, specialize, code.co_names,
+            set(method_cache or ()) | set(poly_method_cache or ()) | set(despecialize or ()))
+        keepalive = keepalive + mfv_keep
 
         # speculative method inlining: splice a hot inlinable leaf method's body into the caller at a method-cache'd
         # CALL. func_of_addr maps each cached callable's address to its code object (the funcs are in `keepalive`).
@@ -1531,6 +1694,13 @@ def codegen(
             if deep_unresolved:
                 unresolved_callees = tuple(sorted(set(unresolved_callees) | set(deep_unresolved)))
                 inline_pending = True
+        # ... and the property reads whose getter is not spliced: the getter called directly (docs/55)
+        property_calls, pcall_keep = _plan_property_calls(
+            decoded, specialize, code.co_names,
+            # (a site despecialized after a storm stays eligible: the storm was a splice's deopt - a getter sent
+            # down its cold tail - and a call has no deopt of its own)
+            planned=set(attr_cache or ()) | set(class_values or ()) | set(class_attrs or ()) | set(property_plans))
+        keepalive = (keepalive or []) + pcall_keep
 
         # every LOAD_GLOBAL gets a self-filling cache cell (docs/42): no feedback needed, the cells fill at run time -
         # the code's own, keyed by offset, and each inlined body's (docs/44), keyed by (callee code, offset)
@@ -1560,10 +1730,16 @@ def codegen(
             decoded, specialize,
             set(inline_plans or {}) | set(record_ctors) | set(builtin_calls) | set(known_calls) | set(ctor_splices))
         # absent-attribute raises into `except AttributeError: pass`-shaped handlers, elided (docs/54)
-        exc_elisions = _plan_exc_elisions(decoded, specialize, code.co_names, attr_cache)
+        exc_elisions = _plan_exc_elisions(
+            decoded, specialize, code.co_names, {**(attr_cache or {}), **method_form_values})
         # super().method / super().__init__ resolved to the pinned method (docs/54)
         super_attrs, super_keep = _plan_super_attrs(decoded, specialize, code)
         keepalive += super_keep
+        # ... and the `super().__init__()` that reaches object.__init__: no call at all (docs/55)
+        builtin_calls.update(_plan_object_inits(
+            decoded, super_attrs,
+            set(inline_plans or {}) | set(record_ctors) | set(builtin_calls) | set(known_calls) | set(ctor_splices) |
+            set(c_calls)))
         global_keys += [
             inline_global_key(sub, i)
             for p in ctor_splices.values()
@@ -1580,7 +1756,18 @@ def codegen(
             if i.opinfo.name == 'LOAD_GLOBAL'
         ]
         if global_keys:
-            global_cells = GlobalCacheCells(global_keys)
+            # (the runtime's own memory when it can watch globals, docs/55: its watcher writes the cells)
+            watchable = _rt.global_watch_available()
+            global_cells = GlobalCacheCells(
+                global_keys,
+                alloc=_rt.global_cells_alloc if watchable else None,
+                release=_rt.global_cells_release if watchable else None)
+        # the dicts this code runs with, when the runtime found exactly one pair (docs/55): compiled for them - an
+        # entry check - its global cells are read by their watched word. Not once the entry check itself has stormed
+        # (a code object that does run under other dicts): its offset is then despecialized.
+        if global_dicts_hint is not None and global_cells is not None and global_cells.watchable and \
+                decoded.instrs and decoded.instrs[0].offset not in (despecialize or ()):
+            watch_dicts = global_dicts_hint
         # each LOAD_GLOBAL whose name the runtime found in the function's globals or its builtins (docs/54): the form
         # - CPython's LOAD_GLOBAL_MODULE / _BUILTIN split - whose hit path alone this tier's code carries
         if global_forms_hint and global_cells is not None:
@@ -1634,10 +1821,12 @@ def codegen(
         loop_carry=loop_carry,
         float_locals=float_locals,
         inline_plans=inline_plans,
-        attr_cache=attr_cache,
+        attr_cache={**(attr_cache or {}), **method_form_values} or attr_cache,  # (both forms' instance values)
         class_values=class_values,
         class_attrs=class_attrs,
         property_plans=property_plans,
+        property_calls=property_calls,
+        watch_dicts=watch_dicts,
         fused_nulls=frozenset(fused_nulls.values()),
         consts=code.co_consts,
         global_cells=global_cells,
@@ -1713,7 +1902,10 @@ def codegen(
         class_attr_cache=class_attrs or None,
         fused_nulls=tuple(sorted(fused_nulls)) or None,
         properties=tuple(sorted(property_plans)) or None,
+        property_calls=tuple(sorted(property_calls)) or None,
+        method_form_values=tuple(sorted(method_form_values)) or None,
         store_cache=store_cache or None,
         global_cache=global_cells,
         global_forms=dict(global_forms) or None,
+        global_watch=watch_dicts is not None,
     )

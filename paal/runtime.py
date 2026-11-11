@@ -127,20 +127,21 @@ class CodeMap(ta.Generic[V]):
         return [c for ref, _ in list(self._entries.values()) if (c := ref()) is not None]
 
 
-def _global_forms_of(code: types.CodeType) -> dict[int, str] | None:
+def _globals_of(code: types.CodeType) -> tuple[dict[int, str] | None, tuple[int, int] | None]:
     # {LOAD_GLOBAL offset -> 'module' | 'builtin'}: where each name is, in the globals and builtins of the functions
     # running this code (docs/54) - the form CPython's specializer picks per site. Only when every live function of
     # the code shares one pair of dicts (a code object can back functions of different modules); the generated code
-    # still guards the dicts' versions, and a name that moves deopts.
+    # still guards the dicts' versions, and a name that moves deopts. And that pair itself, by address (docs/55):
+    # the optimizing tier compiles for it - an entry check - and reads its global cells by their watched word.
     fns = [r for r in gc.get_referrers(code) if isinstance(r, types.FunctionType) and r.__code__ is code]
     if not fns:
-        return None
+        return None, None
     dicts = {(id(f.__globals__), id(getattr(f, '__builtins__', None))) for f in fns}
     if len(dicts) != 1:
-        return None
+        return None, None
     g, b = fns[0].__globals__, getattr(fns[0], '__builtins__', None)
-    if not isinstance(b, dict):
-        return None
+    if type(g) is not dict or type(b) is not dict:
+        return None, None
     forms: dict[int, str] = {}
     for ins in dis.get_instructions(code):
         if ins.opname == 'LOAD_GLOBAL' and isinstance(ins.argval, str):
@@ -148,7 +149,7 @@ def _global_forms_of(code: types.CodeType) -> dict[int, str] | None:
                 forms[ins.offset] = 'module'
             elif ins.argval in b:
                 forms[ins.offset] = 'builtin'
-    return forms or None
+    return forms or None, (id(g), id(b))
 
 
 def _runs_under_monitoring(code: types.CodeType) -> bool:
@@ -218,7 +219,10 @@ class JitRuntime:
             while not stop.is_set():
                 code = _rt.take_compile_request()
                 if code is None:
-                    stop.wait(0.01)
+                    # idle: a plain sleep, not stop.wait(0.01) (docs/55) - an Event's timed wait takes its lock by
+                    # spinning first (forty sched_yield calls on this build), a hundred times a second per compile
+                    # thread: a sampled profile of the settled server found 1.7% of the process's CPU there
+                    time.sleep(0.01)
                     continue
 
                 with self._lock:
@@ -276,10 +280,11 @@ class JitRuntime:
                     return
                 despecialize |= stormed
             started = time.monotonic()
+            global_forms, global_dicts = _globals_of(code)  # (each LOAD_GLOBAL's form, docs/54; the dicts, docs/55)
             compiled = self._opto.compile(
                 code, feedback=prev_feedback, callee_feedback=self._lookup_feedback, resolve_code=self._resolve_code,
                 allow_cold=allow_cold, despecialize=despecialize or None,
-                global_forms=_global_forms_of(code))  # (each LOAD_GLOBAL's form, docs/54)
+                global_forms=global_forms, global_dicts=global_dicts)
             compile_seconds = time.monotonic() - started
 
             if isinstance(compiled, CompileFailure):

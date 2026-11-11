@@ -525,6 +525,40 @@ paal_rt_frame_on_thread_bytecode(PyThreadState *tstate, _PyInterpreterFrame *fra
 }
 
 
+// A returned frame's teardown (docs/55): _PyEval_FrameClearAndPop, transcribed for the frame every native call ends
+// with - owned by the thread, no frame object made for it. That is ceval's clear_thread_frame: _PyFrame_ClearExceptCode
+// (the locals and stack closed from the top down with the stackpointer already dropped, f_locals, then the function),
+// the executable, and the data-stack pop - four calls deep in CPython, once per call made. The frame is already
+// unlinked from the thread, so nothing a finalizer runs here can reach it, or make it a frame object, any more. Any
+// other frame (a frame object took a reference: it may outlive the call) is CPython's own to clear.
+static inline void
+paal_rt_clear_and_pop_frame(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    if (frame->owner != FRAME_OWNED_BY_THREAD || frame->frame_obj != nullptr) {
+        _PyEval_FrameClearAndPop(tstate, frame);
+        return;
+    }
+    _PyStackRef *sp = frame->stackpointer;
+    _PyStackRef *locals = frame->localsplus;
+    frame->stackpointer = locals;
+    while (sp > locals) {
+        sp--;
+        PyStackRef_XCLOSE(*sp);
+    }
+    Py_CLEAR(frame->f_locals);
+    PyStackRef_CLEAR(frame->f_funcobj);
+    PyStackRef_CLEAR(frame->f_executable);
+    // _PyThreadState_PopFrame: the frame at the base of its chunk frees the chunk (CPython's own); else the top drops
+    PyObject **base = reinterpret_cast<PyObject **>(frame);
+    if (base == &tstate->datastack_chunk->data[0]) {
+        _PyThreadState_PopFrame(tstate, frame);
+    }
+    else {
+        tstate->datastack_top = base;
+    }
+}
+
+
 // Run a frame on its native code. Owns the frame's lifecycle from here (teardown, or the deopt hand-off to ceval).
 // (always inlined: the hook and the direct-call entry each run it on every native call - one call layer less, docs/45)
 __attribute__((always_inline)) static inline PyObject *
@@ -604,7 +638,7 @@ paal_rt_run_native(
     // Restore the caller as current, then tear our frame down (clear locals/stack, decref code, pop the data
     // stack) like the default's RETURN path - without this every local, arguments included, leaks.
     tstate->current_frame = frame->previous;
-    _PyEval_FrameClearAndPop(tstate, frame);
+    paal_rt_clear_and_pop_frame(tstate, frame);
     return result;
 
 }
@@ -2219,6 +2253,52 @@ paal_rt_get_generic_ops(PyObject *module, PyObject *args)
 
 
 static PyObject *
+paal_rt_global_cells_alloc(PyObject *module, PyObject *arg)
+{
+    size_t nbytes = PyLong_AsSize_t(arg);
+    if (nbytes == static_cast<size_t>(-1) && PyErr_Occurred()) {
+        return nullptr;
+    }
+    uintptr_t addr = paal_global_cells_alloc(nbytes);
+    if (addr == 0) {
+        return PyErr_NoMemory();
+    }
+    return PyLong_FromUnsignedLongLong(static_cast<unsigned long long>(addr));
+}
+
+
+static PyObject *
+paal_rt_global_cells_release(PyObject *module, PyObject *args)
+{
+    unsigned long long addr = 0;
+    Py_ssize_t nbytes = 0;
+    if (!PyArg_ParseTuple(args, "Kn:global_cells_release", &addr, &nbytes)) {
+        return nullptr;
+    }
+    paal_global_cells_release(static_cast<uintptr_t>(addr), static_cast<size_t>(nbytes));
+    Py_RETURN_NONE;
+}
+
+
+static PyObject *
+paal_rt_global_watch_available(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    return PyBool_FromLong(paal_global_watch_available());
+}
+
+
+static PyObject *
+paal_rt_plain_class_cached(PyObject *module, PyObject *arg)
+{
+    if (!PyType_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "expected a type");
+        return nullptr;
+    }
+    return PyBool_FromLong(paal_plain_class_cached(reinterpret_cast<PyTypeObject *>(arg)));
+}
+
+
+static PyObject *
 paal_rt_get_code_state(PyObject *module, PyObject *arg)
 {
     PaalRtState *state = paal_rt_get_state(module);
@@ -2816,6 +2896,30 @@ static PyMethodDef paal_rt_methods[] = {
         paal_rt_plan_ctor_alloc,
         METH_O,
         PyDoc_STR("Can a constructor splice allocate this class (docs/54)?"),
+    },
+    {
+        "global_cells_alloc",
+        paal_rt_global_cells_alloc,
+        METH_O,
+        PyDoc_STR("A zeroed block of global cache cells, by size in bytes: its address (docs/55)."),
+    },
+    {
+        "global_cells_release",
+        paal_rt_global_cells_release,
+        METH_VARARGS,
+        PyDoc_STR("Take a cell block out of the watch registry and free it (docs/55)."),
+    },
+    {
+        "global_watch_available",
+        paal_rt_global_watch_available,
+        METH_NOARGS,
+        PyDoc_STR("Can this interpreter watch globals dicts (a dict watcher id to spare, docs/55)?"),
+    },
+    {
+        "plain_class_cached",
+        paal_rt_plain_class_cached,
+        METH_O,
+        PyDoc_STR("Is this type remembered in isinstance's negative-answer table (docs/55)?"),
     },
     {
         "get_generic_ops",

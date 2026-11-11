@@ -168,18 +168,27 @@ class Expander:
 
     # structured control flow
 
-    def if_(self, cond: Value, then: ta.Callable[[], None], orelse: ta.Callable[[], None] | None = None) -> None:
+    def if_(
+            self,
+            cond: Value,
+            then: ta.Callable[[], None],
+            orelse: ta.Callable[[], None] | None = None,
+            *,
+            cold_then: bool = False,
+    ) -> None:
+        # (`cold_then`: the then-arm is laid out with the cold blocks - a slow path that almost never runs, docs/55)
+        hot = self.cur.cold
         t, cont = self.label(), self.label()
         f = self.label() if orelse is not None else cont
         self.cur.term = Jnz(cond, t, f)
-        self.open(t)
+        self.open(t, cold=True if cold_then else None)
         then()
         self.cur.term = Jmp(cont)
         if orelse is not None:
-            self.open(f)
+            self.open(f, cold=hot)
             orelse()
             self.cur.term = Jmp(cont)
-        self.open(cont)
+        self.open(cont, cold=hot)
 
     def select(
             self,
@@ -187,20 +196,23 @@ class Expander:
             then: ta.Callable[[], Value],
             orelse: ta.Callable[[], Value],
             ty: Ty = Ty.L,
+            *,
+            cold_then: bool = False,
     ) -> Temp:
         """A value computed differently on each arm of `cond`, joined by a phi (each arm may itself branch)."""
 
+        hot = self.cur.cold
         t, f, cont = self.label(), self.label(), self.label()
         self.cur.term = Jnz(cond, t, f)
-        self.open(t)
+        self.open(t, cold=True if cold_then else hot)
         vt = then()
         lt = self.cur.label
         self.cur.term = Jmp(cont)
-        self.open(f)
+        self.open(f, cold=hot)
         vf = orelse()
         lf = self.cur.label
         self.cur.term = Jmp(cont)
-        self.open(cont)
+        self.open(cont, cold=hot)
         d = self.tmp()
         self.emit(Phi(d, ty, ((lt, vt), (lf, vf))))
         return d
@@ -243,6 +255,15 @@ class Expander:
             in_range = self.cmp('cnew', local, _imm32(lay.immortal_refcnt_local))
         return self.bin(And, owned, in_range, Ty.W)
 
+    def unless_immortal(self, local: Value, slow: ta.Callable[[], None]) -> None:
+        # The hot test's other side (docs/55): an immortal object - None, True, a small int, an interned str, which
+        # values very often are - needs nothing done, and is told by the local count already in hand
+        # (_Py_IsImmortal: ob_ref_local == _Py_IMMORTAL_REFCNT_LOCAL); it used to take the call into CPython that
+        # found the same thing out. What is left - another thread's object, the last reference - is the call, laid
+        # out with the cold blocks.
+        mortal = self.cmp('cnew', local, _imm32(self.lay.immortal_refcnt_local))
+        self.if_(mortal, slow, cold_then=True)
+
     def incref(self, obj: Value, tid: Value) -> None:
         if not self.inline_refcounts:
             self.call('Py_IncRef', [obj])
@@ -252,7 +273,7 @@ class Expander:
         self.if_(
             self.owned_hot(obj, tid, local, closing=False),
             lambda: self.store(self.bin(Add, local, 1, Ty.W), local_addr, Ty.W),
-            lambda: self.call('Py_IncRef', [obj]),  # immortal (a no-op there), or another thread's: the shared add
+            lambda: self.unless_immortal(local, lambda: self.call('Py_IncRef', [obj])),  # another thread's: shared add
         )
 
     def decref(self, obj: Value, tid: Value) -> None:
@@ -264,9 +285,9 @@ class Expander:
         self.if_(
             self.owned_hot(obj, tid, local, closing=True),
             lambda: self.store(self.bin(Sub, local, 1, Ty.W), local_addr, Ty.W),
-            # immortal (a no-op there), another thread's (the shared decrement), or the last local reference (the
-            # merge, which may deallocate - the frame is synced wherever a close happens)
-            lambda: self.call('Py_DecRef', [obj]),
+            # another thread's (the shared decrement), or the last local reference (the merge, which may deallocate -
+            # the frame is synced wherever a close happens)
+            lambda: self.unless_immortal(local, lambda: self.call('Py_DecRef', [obj])),
         )
 
     # the driver
@@ -360,12 +381,18 @@ def _sr_try_new_compare(e: Expander, m: Macro) -> None:
             e.store(e.bin(Add, local, 1, Ty.W), local_addr, Ty.W)
             return obj
 
-        def cold() -> Value:  # immortal (nothing to do there), or another thread's: the shared add and re-check
+        def cold() -> Value:  # another thread's: the shared add and re-check
             d = e.tmp()
             e.call('paal_try_incref_compare', [src, obj], d)
             return d
 
-        return e.select(e.owned_hot(obj, tid, local, closing=False), owned, cold)
+        def not_owned() -> Value:
+            # an immortal needs no count (docs/55; _Py_TryIncrefFast's first case): the object as it stands, owned
+            # in name only - its close is a no-op too
+            return e.select(
+                e.cmp('cnew', local, _imm32(lay.immortal_refcnt_local)), cold, lambda: obj, cold_then=True)
+
+        return e.select(e.owned_hot(obj, tid, local, closing=False), owned, not_owned)
 
     bits = e.load(e.addr(obj, lay.ob_gc_bits_offset), Ty.W, 'loadub')
     deferred = e.cmp('cnew', e.bin(And, bits, lay.gc_bits_deferred, Ty.W), 0)
@@ -386,12 +413,16 @@ def _sr_try_new_compare_strong(e: Expander, m: Macro) -> None:
         e.store(e.bin(Add, local, 1, Ty.W), local_addr, Ty.W)
         return obj
 
-    def cold() -> Value:  # immortal (nothing to do there), or another thread's: the shared add and re-check
+    def cold() -> Value:  # another thread's: the shared add and re-check
         d = e.tmp()
         e.call('paal_try_incref_compare_strong', [src, obj], d)
         return d
 
-    e.copy(_dst(m), e.select(e.owned_hot(obj, tid, local, closing=False), owned, cold))
+    def not_owned() -> Value:  # (an immortal needs no count, docs/55)
+        return e.select(
+            e.cmp('cnew', local, _imm32(lay.immortal_refcnt_local)), cold, lambda: obj, cold_then=True)
+
+    e.copy(_dst(m), e.select(e.owned_hot(obj, tid, local, closing=False), owned, not_owned))
 
 
 def _sr_as_obj_borrow(e: Expander, m: Macro) -> None:

@@ -51,6 +51,7 @@ class OptoCompiler:
             allow_cold: bool = True,
             despecialize: frozenset[int] | None = None,
             global_forms: ta.Mapping[int, str] | None = None,
+            global_dicts: tuple[int, int] | None = None,
     ) -> CompileResult:
         # `feedback` is the buffer the baseline recorded while the function ran hot; the opto tier specializes on it.
         # `callee_feedback` looks up another code object's recorded feedback - how an inlined callee's spliced body gets
@@ -65,6 +66,7 @@ class OptoCompiler:
                 resolve_code=resolve_code,
                 allow_cold=allow_cold,
                 global_forms_hint=global_forms,
+                global_dicts_hint=global_dicts,
                 despecialize=despecialize,
             )
         except UnsupportedError as e:
