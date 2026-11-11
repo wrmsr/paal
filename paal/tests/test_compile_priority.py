@@ -1,6 +1,8 @@
-"""The compile queue serves its hottest entry first (docs/54): a queued first compile keeps counting its calls, and
+"""
+The compile queue serves its hottest entry first (docs/54): a queued first compile keeps counting its calls, and
 the take picks the largest count. Thirty functions called once each queue ahead of one called a thousand times; the
-hot one is ready while most of the thirty still wait."""
+hot one is ready while most of the thirty still wait.
+"""
 import time
 
 from .. import get_code_state

@@ -1,7 +1,9 @@
-"""A store over a plain class attribute (docs/54): `self._state = s` where the class has `_state = NEW` as a default.
+"""
+A store over a plain class attribute (docs/54): `self._state = s` where the class has `_state = NEW` as a default.
 Nothing on the class intercepts the store - a plain value, or a non-data descriptor, has no __set__ - so it is the
 instance-value store CPython's STORE_ATTR_INSTANCE_VALUE makes, pinned by the type's version. The default stays the
-class's; a data descriptor arriving later moves the version and runs."""
+class's; a data descriptor arriving later moves the version and runs.
+"""
 import dis
 
 from .. import _rt

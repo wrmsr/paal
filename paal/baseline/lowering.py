@@ -172,8 +172,10 @@ class _InlineCtx:
 
 
 class _InlineGuardValues(ta.NamedTuple):
-    """What an inline guard established on its hit path (docs/50): the function whose code the body is (the callable,
-    or a bound method's __func__), and its __defaults__ tuple with its size when the call leaves parameters to them."""
+    """
+    What an inline guard established on its hit path (docs/50): the function whose code the body is (the callable,
+    or a bound method's __func__), and its __defaults__ tuple with its size when the call leaves parameters to them.
+    """
 
     func_o: Value
     defaults: Value | None

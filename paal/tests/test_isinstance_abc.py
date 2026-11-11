@@ -1,6 +1,8 @@
-"""isinstance against an ABC (docs/54): ABCMeta.__instancecheck__ is a Python method around _abc._abc_instancecheck;
+"""
+isinstance against an ABC (docs/54): ABCMeta.__instancecheck__ is a Python method around _abc._abc_instancecheck;
 the builtin call plan calls that C function directly while ABCMeta is at the version the plan pinned. The answers are
-the ABC's - a registered virtual subclass included - and a metaclass that overrides __instancecheck__ keeps its own."""
+the ABC's - a registered virtual subclass included - and a metaclass that overrides __instancecheck__ keeps its own.
+"""
 import abc
 
 from .. import get_code_state

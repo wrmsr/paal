@@ -1,6 +1,8 @@
-"""Two strs compared for equality (docs/54): a COMPARE_OP site whose feedback saw str on both sides runs
+"""
+Two strs compared for equality (docs/54): a COMPARE_OP site whose feedback saw str on both sides runs
 _PyUnicode_Equal behind two exact-type guards - C only, so check.equal(a, b)'s body splices. Anything else at the
-site - an int, a str subclass - takes the generic compare and answers as the interpreter does."""
+site - an int, a str subclass - takes the generic compare and answers as the interpreter does.
+"""
 import dis
 
 from .. import get_code_state

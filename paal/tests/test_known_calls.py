@@ -1,7 +1,9 @@
-"""A known call (docs/54): a CALL whose callee the plan pinned pushes the frame and runs it through the pinned code
+"""
+A known call (docs/54): a CALL whose callee the plan pinned pushes the frame and runs it through the pinned code
 state - no dispatch, no code-state lookup. The guard is the function's type and code and the self slot as expected;
 anything else takes the general call. The callee's own tier-up still counts; the recursion limit still holds;
-replacing the function's code misses the guard and stays correct."""
+replacing the function's code misses the guard and stays correct.
+"""
 import dis
 import sys
 

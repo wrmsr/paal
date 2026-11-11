@@ -5,8 +5,6 @@ Python ints are unbounded, so the C semantics of fixed-width arithmetic (wraparo
 bitmaps held in ``unsigned long long``) must be reproduced explicitly via masking.
 """
 
-##
-
 
 NBIT = 64  # CHAR_BIT * sizeof(bits); qbe's NBit
 MASK64 = (1 << 64) - 1

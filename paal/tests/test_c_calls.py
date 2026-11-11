@@ -1,6 +1,8 @@
-"""C callables called directly from generated code (docs/54): CPython's CALL_BUILTIN_O / _FAST / _FAST_WITH_KEYWORDS
+"""
+C callables called directly from generated code (docs/54): CPython's CALL_BUILTIN_O / _FAST / _FAST_WITH_KEYWORDS
 and CALL_METHOD_DESCRIPTOR_O / _NOARGS / _FAST / _FAST_WITH_KEYWORDS. Nothing is pinned: the callable's type, its
-PyMethodDef flags and the receiver's type are checked at the call; every other shape is the general call, inline."""
+PyMethodDef flags and the receiver's type are checked at the call; every other shape is the general call, inline.
+"""
 import dis
 import sys
 

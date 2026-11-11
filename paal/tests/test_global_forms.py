@@ -1,6 +1,8 @@
-"""One form per settled LOAD_GLOBAL (docs/54): the optimizing tier carries the hit path of the form the baseline's
+"""
+One form per settled LOAD_GLOBAL (docs/54): the optimizing tier carries the hit path of the form the baseline's
 cell found the name in - module or builtin, CPython's LOAD_GLOBAL_MODULE / _BUILTIN split - and the other form's cell
-state is a deopt: the interpreter resumes the instruction, so a name moved between the dicts still reads right."""
+state is a deopt: the interpreter resumes the instruction, so a name moved between the dicts still reads right.
+"""
 import dis
 
 import pytest

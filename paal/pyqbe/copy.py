@@ -254,7 +254,7 @@ def _narrower(fn: Fn, r: Ref, cls: int) -> bool:
     return rtype(r) == RTMP and bool(kwide(cls)) and not kwide(fn.tmp[r.val].cls)
 
 
-def copyref(fn: Fn, b: Blk, i: Ins) -> Ref:
+def copyref(fn: Fn, b: Blk, i: Ins, con01: list[Ref]) -> Ref:
     if i.op == O.copy:
         return i.arg[0]
 
@@ -262,7 +262,7 @@ def copyref(fn: Fn, b: Blk, i: Ins) -> Ref:
     if (
             optab[i.op].hasid
             and kbase(i.cls) == 0  # integer only - fp NaN!
-            and req(i.arg[1], gvn.con01[optab[i.op].idval])
+            and req(i.arg[1], con01[optab[i.op].idval])
             and (not optab[i.op].cmpeqwl or _isw1(fn, i.arg[0]))
             and not _narrower(fn, i.arg[0], i.cls)
     ):
@@ -274,13 +274,13 @@ def copyref(fn: Fn, b: Blk, i: Ins) -> Ref:
 
     # integer cmp with identical args
     if (optab[i.op].cmpeqwl or optab[i.op].cmplgtewl) and req(i.arg[0], i.arg[1]):
-        return gvn.con01[optab[i.op].eqval]
+        return con01[optab[i.op].eqval]
 
     # cmpeq/ne 0 with 0/non-0 inference
     if optab[i.op].cmpeqwl and req(i.arg[1], CON_Z):
         ok, z = gvn.zeroval(fn, b, i.arg[0], argcls(i, 0))
         if ok:
-            return gvn.con01[optab[i.op].eqval ^ z ^ 1]
+            return con01[optab[i.op].eqval ^ z ^ 1]
 
     # redundant and mask
     if (
@@ -332,7 +332,7 @@ def _phiarg_of(p: Phi, b: Blk) -> Ref:
     return phiarg(p, b)
 
 
-def phicopyref(fn: Fn, b: Blk, p: Phi) -> Ref:
+def phicopyref(fn: Fn, b: Blk, p: Phi, con01: list[Ref]) -> Ref:
     # identical args
     r = R
     broke = False
@@ -363,7 +363,7 @@ def phicopyref(fn: Fn, b: Blk, p: Phi) -> Ref:
     s: list[Blk | None] = [None, None]
     for n in range(2):
         for c in range(2):
-            if req(p.arg[n], gvn.con01[c]):
+            if req(p.arg[n], con01[c]):
                 s[c] = p.blk[n]
 
     # if s1 ends with a jnz on either b or s2; the inference below is wrong without the jump type checks

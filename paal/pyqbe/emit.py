@@ -29,6 +29,7 @@ from .util import intern
 
 ##
 
+
 _SEC_TEXT = 0
 _SEC_DATA = 1
 _SEC_BSS = 2
@@ -199,6 +200,7 @@ def pe_emitfin(f: ta.TextIO) -> None:
 
 ##
 # Debug file/loc directives.
+
 
 _files: list[int] = []
 _curfile: int = 0

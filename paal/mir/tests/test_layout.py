@@ -1,5 +1,7 @@
-"""Hot/cold block layout (docs/54): cold blocks render after every hot block, in their own order; every block carries
-its own terminator, so the order is layout only."""
+"""
+Hot/cold block layout (docs/54): cold blocks render after every hot block, in their own order; every block carries
+its own terminator, so the order is layout only.
+"""
 from ..builder import FunctionBuilder
 from ..nodes import Ty
 from ..render import layout

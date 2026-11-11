@@ -1,7 +1,9 @@
-"""super().method / super().__init__ resolved (docs/54): CPython's LOAD_SUPER_ATTR_METHOD taken one step further - with
+"""
+super().method / super().__init__ resolved (docs/54): CPython's LOAD_SUPER_ATTR_METHOD taken one step further - with
 `super` the builtin, the class the plan's and self's type at its version, the lookup's answer is the pinned method,
 pushed with self: no super object, no bound method. A changed base, another class or a shadowed `super` is the
-generic lookup; results never differ."""
+generic lookup; results never differ.
+"""
 import dis
 import sys
 

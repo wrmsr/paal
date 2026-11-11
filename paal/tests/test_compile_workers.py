@@ -1,6 +1,8 @@
-"""Compile workers (docs/54): the text stage - IL text to bytes through pyqbe and pyasm - in a worker subprocess per
+"""
+Compile workers (docs/54): the text stage - IL text to bytes through pyqbe and pyasm - in a worker subprocess per
 compile thread, byte-identical to the in-process stage; a session with several; a worker that dies is replaced and
-the compile still lands; shutdown leaves no worker behind."""
+the compile still lands; shutdown leaves no worker behind.
+"""
 import re
 import subprocess
 import threading

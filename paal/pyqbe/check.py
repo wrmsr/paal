@@ -32,6 +32,7 @@ class QbeParseError(QbeError):
 ##
 # Current parse location, set by the parser so that ``err`` can report ``qbe:path:line:``.
 
+
 inpath: str = '-'
 lnum: int = 0
 

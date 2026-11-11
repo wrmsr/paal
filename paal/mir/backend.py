@@ -59,7 +59,6 @@ def qbe_to_asm(il: str, arch: str, *, comments: bool = False) -> str:
 def _qbe_to_asm_locked(il: str, arch: str, comments: bool) -> str:
     _qbe_util.set_target(_PYQBE_TARGETS[arch]())
     _qbe_emit._stash.clear()  # a compile that raised before its emitfin must not leak constants into this one
-    _qbe_parse._pending_comments.clear()
     out = io.StringIO()
     prev = _qbe_main._outf
     prev_ssa_input = _qbe_util.options['ssa_input']
@@ -72,7 +71,13 @@ def _qbe_to_asm_locked(il: str, arch: str, comments: bool) -> str:
     _qbe_util.options['comments'] = comments
     _qbe_util.options['textonly'] = True  # the jitted code is text only: no float constant in a data section
     try:
-        _qbe_parse.parse(io.StringIO(il), '<paal-mir>', _qbe_main._dbgfile, _qbe_main._data, _qbe_main._func)
+        _qbe_parse.parse(
+            io.StringIO(il),
+            '<paal-mir>',
+            _qbe_main._dbgfile,
+            _qbe_main._data,
+            _qbe_main._func,
+        )
         check.not_none(_qbe_util.T.emitfin)(out)
     finally:
         _qbe_main._outf = prev

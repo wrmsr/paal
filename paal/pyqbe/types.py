@@ -19,6 +19,7 @@ from .check import check
 ##
 # Sizing constants (qbe all.h)
 
+
 NINS = 1 << 20  # NIns: hard cap on instructions emitted per function
 NALIGN = 3
 NFIELD = 32  # NField
@@ -31,6 +32,7 @@ TMP0 = NBIT  # first non-register temporary
 ##
 # Ref kinds (qbe enum { RTmp, ... })
 
+
 RTMP = 0
 RCON = 1
 RINT = 2
@@ -42,6 +44,7 @@ RMEM = 6
 
 ##
 # Type classes (qbe enum { Kx = -1, Kw, Kl, Ks, Kd })
+
 
 KX = -1  # "top" class
 KW = 0
@@ -63,6 +66,7 @@ def kbase(k: int) -> int:
 
 ##
 # Comparison codes (qbe enum CmpI / CmpF)
+
 
 CIEQ = 0
 CINE = 1
@@ -92,6 +96,7 @@ NCMP = NCMPI + NCMPF
 ##
 # Sym kinds (qbe Sym.type)
 
+
 SGLO = 0  # direct access
 STHR = 1  # local-exec TLS
 SEXT = 2  # GOT/PLT access
@@ -101,6 +106,7 @@ SEXTTHR = SEXT | STHR  # initial-exec TLS
 ##
 # Use kinds (qbe Use.type)
 
+
 UXXX = 0
 UPHI = 1
 UINS = 2
@@ -109,6 +115,7 @@ UJMP = 3
 
 ##
 # Alias result (qbe enum { NoAlias, MayAlias, MustAlias })
+
 
 NO_ALIAS = 0
 MAY_ALIAS = 1
@@ -130,6 +137,7 @@ def astack(t: int) -> int:
 ##
 # Con kinds (qbe Con.type)
 
+
 CUNDEF = 0
 CBITS = 1
 CADDR = 2
@@ -137,6 +145,7 @@ CADDR = 2
 
 ##
 # Tmp width (qbe Tmp.width; order must match Oload/Oext order)
+
 
 WFULL = 0
 WSB = 1
@@ -163,6 +172,7 @@ FTYP = 8
 
 ##
 # Dat kinds (qbe Dat.type)
+
 
 DSTART = 0
 DEND = 1

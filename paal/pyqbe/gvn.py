@@ -59,8 +59,6 @@ from .util import nopify
 
 ##
 
-con01: list[Ref] = [R, R]  # 0 and 1
-
 
 def _mix(x0: int, x1: int) -> int:
     return (x0 + 17 * x1) & 0xFFFFFFFF
@@ -133,6 +131,8 @@ class _Gvn:
     def __init__(self) -> None:
         super().__init__()
 
+        self.con01: list[Ref] = [R, R]  # 0 and 1
+
         self._gvntbl: list[Ins | None] = []
 
     def _gvndup(self, i: Ins, insert: bool) -> Ins | None:
@@ -189,7 +189,7 @@ class _Gvn:
         prev = None
         p = b.phi
         while p is not None:
-            r = copy.phicopyref(fn, b, p)
+            r = copy.phicopyref(fn, b, p, self.con01)
             if not req(r, R):
                 self._replaceuses(fn, p.to, r)
                 p.to = R
@@ -279,7 +279,7 @@ class _Gvn:
         check(not req(i.to, R))
         self._assoccon(fn, b, i)
 
-        r = copy.copyref(fn, b, i)
+        r = copy.copyref(fn, b, i, self.con01)
         if not req(r, R):
             self._killins(fn, i, r)
             return
@@ -373,8 +373,8 @@ class _Gvn:
     def gvn(self, fn: Fn) -> None:
         """Requires rpo pred ssa use; recreates rpo preds; breaks pred use dom ssa (GCM fixes ssa)."""
 
-        con01[0] = get_con(0, fn)
-        con01[1] = get_con(1, fn)
+        self.con01[0] = get_con(0, fn)
+        self.con01[1] = get_con(1, fn)
 
         # copy.py uses the visit bit
         for b in iter_blks(fn):

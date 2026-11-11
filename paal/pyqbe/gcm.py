@@ -47,6 +47,7 @@ from .util import nopify
 
 ##
 
+
 NOBID = -1
 
 

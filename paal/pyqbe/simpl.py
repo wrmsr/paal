@@ -31,6 +31,7 @@ from .util import new_tmp
 
 ##
 
+
 _BLIT_TBL: ta.Sequence[tuple[int, int, int, int]] = (
     # (store op, load op, cls, size)
     (O.storel, O.load, KL, 8),

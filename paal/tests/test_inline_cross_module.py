@@ -1,7 +1,9 @@
-"""A getter or method from another module splices in its reader (docs/54): its global reads resolve in its own
+"""
+A getter or method from another module splices in its reader (docs/54): its global reads resolve in its own
 module's dicts, pinned with the plan - not in the reader's frame's - and the guard compares the function's dicts with
 the plan's. Rebinding the global is seen (the cell holds the entry, not the value); deleting it is the NameError the
-interpreter raises."""
+interpreter raises.
+"""
 import dis
 
 import pytest

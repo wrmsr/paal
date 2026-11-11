@@ -124,9 +124,11 @@ def render_block(
 
 
 def layout(fn: Function) -> list[Block]:
-    """The blocks in emission order (docs/54): the hot ones as built, then the cold ones - a guard's miss, a generic
+    """
+    The blocks in emission order (docs/54): the hot ones as built, then the cold ones - a guard's miss, a generic
     fallback, a deopt, an error pad - so the path a hit takes is contiguous code. Every block ends in its own
-    terminator, so the order is layout only; the entry block is never cold."""
+    terminator, so the order is layout only; the entry block is never cold.
+    """
 
     return [b for b in fn.blocks if not b.cold] + [b for b in fn.blocks if b.cold]
 

@@ -14,11 +14,9 @@ from . import cfg
 from . import util
 from .bits import MASK64
 from .bits import wrap64
+from .check import QbeParseError
 from .check import check
-from .check import err
 from .check import nn
-from .check import set_inpath
-from .check import set_lnum
 from .ops import NPUBOP
 from .ops import J
 from .ops import O
@@ -95,6 +93,7 @@ from .util import str_
 ##
 # Sub-word and aggregate classes (qbe parse.c local enum; Ksb matches Oarg/Opar/Jret).
 
+
 KSB = 4
 KUB = 5
 KSH = 6
@@ -106,6 +105,7 @@ K0 = 9
 ##
 # Parser states.
 
+
 PXXX = 0
 PLBL = 1
 PPHI = 2
@@ -115,6 +115,7 @@ PEND = 4
 
 ##
 # Tokens (qbe enum Token); values < NPUBOP are op keywords.
+
 
 TXXX = 0
 
@@ -263,203 +264,6 @@ class _TokVal:
 
 tokval = _TokVal()
 
-_inf: str = ''
-_pos: int = 0
-_thead: int = TXXX
-_lnum: int = 0
-
-
-##
-# Parser state (qbe parse.c statics).
-
-curf: Fn = Fn()
-_tmph: dict[str, int] = {}
-_plink: Phi | None = None  # phi whose .link is the append slot; None -> curb.phi
-curb: Blk | None = None
-_blink: Blk | None = None  # block whose .link is the append slot; None -> curf.start
-_blkh: dict[str, Blk] = {}
-_nblk: int = 0
-_rcls: int = 0
-
-
-def _getc() -> str:
-    global _pos
-
-    if _pos < len(_inf):
-        c = _inf[_pos]
-        _pos += 1
-        return c
-    return ''
-
-
-def _ungetc(c: str) -> None:
-    global _pos
-
-    if c != '':
-        _pos -= 1
-
-
-def _bump_lnum() -> None:
-    global _lnum
-
-    _lnum += 1
-    set_lnum(_lnum)
-
-
-def _isdigit(c: str) -> bool:
-    return '0' <= c <= '9'
-
-
-def _isalpha(c: str) -> bool:
-    return ('a' <= c <= 'z') or ('A' <= c <= 'Z')
-
-
-def _getint() -> int:
-    global _pos
-
-    m = _INT_PAT.match(_inf, _pos)
-    if m is None:
-        err('integer expected')
-    digits = m.group(0)
-    _pos = m.end()
-    neg = digits[0] == '-'
-    n = 0
-    for ch in (digits[1:] if neg else digits):  # (the C lexer's digit-at-a-time accumulation, modulo 2**64)
-        n = (10 * n + (ord(ch) - 48)) & MASK64
-    if neg:
-        n = (1 + (n ^ MASK64)) & MASK64
-    return wrap64(n)
-
-
-def _scan_flt() -> float | None:
-    """Match the `_<float>` after a leading 's'/'d' (C: fscanf("_%f")), without consuming on failure."""
-
-    global _pos
-
-    if _pos >= len(_inf) or _inf[_pos] != '_':
-        return None
-    m = _FLT_PAT.match(_inf, _pos + 1)
-    if m is None:
-        return None
-    _pos = m.end()
-    s = m.group(0)
-    if s.lstrip('+-')[:2].lower() == '0x':
-        return float.fromhex(s)
-    return float(s)
-
-
-def _lex_quoted(t: int) -> int:
-    cs = ['"']
-    esc = False
-    while True:
-        c = _getc()
-        if c == '':
-            err('unterminated string')
-        cs.append(c)
-        if c == '"' and not esc:
-            tokval.str = ''.join(cs)
-            return t
-        esc = c == '\\' and not esc
-
-
-_ALPHA_REST = re.compile(r'[A-Za-z$._0-9]*')  # what the C lexer's loop accepts after a token's first character
-_INT_PAT = re.compile(r'-?[0-9]+')
-_WS_PAT = re.compile(r'[ \t]*')
-
-
-def _lex_alpha(t: int, c: str) -> int:
-    global _pos
-
-    if not _isalpha(c) and c != '.' and c != '_':
-        err(f'invalid character {c!r} ({ord(c) if c else -1})')
-    # (c was consumed by _getc: the rest of the token is matched in one step - the same characters, one call)
-    m = nn(_ALPHA_REST.match(_inf, _pos))  # (a `*` pattern always matches)
-    tokval.str = c + m.group(0)
-    _pos = m.end()
-    if t != TXXX:
-        return t
-    t = _KWMAP.get(tokval.str, TXXX)
-    if t == TXXX:
-        err(f'unknown keyword {tokval.str}')
-    return t
-
-
-def _lex() -> int:
-    global _pos
-
-    _pos = nn(_WS_PAT.match(_inf, _pos)).end()  # (a `*` pattern always matches)
-    c = _getc()
-    tokval.chr = c
-    if c == '':
-        return TEOF
-    if (t := _SIMPLE_TOKS.get(c)) is not None:
-        return t
-    if c == 's' and (f := _scan_flt()) is not None:
-        tokval.flts = f
-        return TFLTS
-    if c == 'd' and (f := _scan_flt()) is not None:
-        tokval.fltd = f
-        return TFLTD
-    t = TXXX
-    if c == '%':
-        t = TTMP
-        c = _getc()
-    elif c == '@':
-        t = TLBL
-        c = _getc()
-    elif c == '$':
-        t = TGLO
-        c = _getc()
-        if c == '"':
-            return _lex_quoted(t)
-    elif c == ':':
-        t = TTYP
-        c = _getc()
-    elif c == '#':
-        text: list[str] = []
-        while True:
-            c = _getc()
-            if c == '\n' or c == '':
-                break
-            text.append(c)
-        if util.options['comments']:
-            _keep_comment(''.join(text).strip())
-        _bump_lnum()
-        return TNL
-    elif c == '\n':
-        _bump_lnum()
-        return TNL
-    if t == TXXX:
-        if _isdigit(c) or c == '-':
-            _ungetc(c)
-            tokval.num = _getint()
-            return TINT
-        if c == '"':
-            return _lex_quoted(TSTR)
-    return _lex_alpha(t, c)
-
-
-def _peek() -> int:
-    global _thead
-
-    if _thead == TXXX:
-        _thead = _lex()
-    return _thead
-
-
-def _next() -> int:
-    global _thead
-
-    t = _peek()
-    _thead = TXXX
-    return t
-
-
-def _nextnl() -> int:
-    while (t := _next()) == TNL:
-        pass
-    return t
-
 
 _TTOA: ta.Mapping[int, str] = {
     TLBL: 'label',
@@ -473,749 +277,949 @@ _TTOA: ta.Mapping[int, str] = {
 }
 
 
-def expect(t: int) -> None:
-    t1 = _next()
-    if t == t1:
-        return
-    s1 = _TTOA.get(t, '??')
-    s2 = _TTOA.get(t1, '??')
-    err(f'{s1} expected, got {s2} instead')
+##
+# Parser state.
+
+
+_ALPHA_REST = re.compile(r'[A-Za-z$._0-9]*')  # what the C lexer's loop accepts after a token's first character
+_INT_PAT = re.compile(r'-?[0-9]+')
+_WS_PAT = re.compile(r'[ \t]*')
 
 
 ##
+# Parser
 
 
-def _tmpref() -> Ref:
-    t = _tmph.get(tokval.str)
-    if t is not None:
+def _isdigit(c: str) -> bool:
+    return '0' <= c <= '9'
+
+
+def _isalpha(c: str) -> bool:
+    return ('a' <= c <= 'z') or ('A' <= c <= 'Z')
+
+
+class _Parser:
+    def __init__(
+            self,
+            inpath: str,
+            set_inpath: ta.Callable[[str], None] | None = None,
+            set_lnum: ta.Callable[[int], None] | None = None,
+    ) -> None:
+        super().__init__()
+
+        self._inpath = inpath
+        self._set_inpath = set_inpath
+        self._set_lnum = set_lnum
+
+        # Lexer state.
+        self._inf: str = ''
+        self._pos: int = 0
+        self._thead: int = TXXX
+        self._lnum: int = 0
+
+        # Parser state (qbe parse.c statics).
+        self.curf: Fn = Fn()
+        self._tmph: dict[str, int] = {}
+        self._plink: Phi | None = None  # phi whose .link is the append slot; None -> curb.phi
+        self.curb: Blk | None = None
+        self._blink: Blk | None = None  # block whose .link is the append slot; None -> curf.start
+        self._blkh: dict[str, Blk] = {}
+        self._nblk: int = 0
+        self._rcls: int = 0
+
+        # comments read before the current function's first block (options['comments']): they go to that block
+        self._pending_comments: list[str] = []
+
+    #
+
+    def err(self, msg: str) -> ta.NoReturn:
+        raise QbeParseError(f'qbe:{self._inpath}:{self._lnum}: {msg}')
+
+    #
+
+    def _getc(self) -> str:
+        if self._pos < len(self._inf):
+            c = self._inf[self._pos]
+            self._pos += 1
+            return c
+        return ''
+
+    def _ungetc(self, c: str) -> None:
+        if c != '':
+            self._pos -= 1
+
+    def _bump_lnum(self) -> None:
+        self._lnum += 1
+        if (set_lnum := self._set_lnum) is not None:
+            set_lnum(self._lnum)
+
+    def _getint(self) -> int:
+        m = _INT_PAT.match(self._inf, self._pos)
+        if m is None:
+            self.err('integer expected')
+        digits = m.group(0)
+        self._pos = m.end()
+        neg = digits[0] == '-'
+        n = 0
+        for ch in (digits[1:] if neg else digits):  # (the C lexer's digit-at-a-time accumulation, modulo 2**64)
+            n = (10 * n + (ord(ch) - 48)) & MASK64
+        if neg:
+            n = (1 + (n ^ MASK64)) & MASK64
+        return wrap64(n)
+
+    def _scan_flt(self) -> float | None:
+        """Match the `_<float>` after a leading 's'/'d' (C: fscanf("_%f")), without consuming on failure."""
+
+        if self._pos >= len(self._inf) or self._inf[self._pos] != '_':
+            return None
+        m = _FLT_PAT.match(self._inf, self._pos + 1)
+        if m is None:
+            return None
+        self._pos = m.end()
+        s = m.group(0)
+        if s.lstrip('+-')[:2].lower() == '0x':
+            return float.fromhex(s)
+        return float(s)
+
+    def _lex_quoted(self, t: int) -> int:
+        cs = ['"']
+        esc = False
+        while True:
+            c = self._getc()
+            if c == '':
+                self.err('unterminated string')
+            cs.append(c)
+            if c == '"' and not esc:
+                tokval.str = ''.join(cs)
+                return t
+            esc = c == '\\' and not esc
+
+    def _lex_alpha(self, t: int, c: str) -> int:
+        if not _isalpha(c) and c != '.' and c != '_':
+            self.err(f'invalid character {c!r} ({ord(c) if c else -1})')
+        # (c was consumed by _getc: the rest of the token is matched in one step - the same characters, one call)
+        m = nn(_ALPHA_REST.match(self._inf, self._pos))  # (a `*` pattern always matches)
+        tokval.str = c + m.group(0)
+        self._pos = m.end()
+        if t != TXXX:
+            return t
+        t = _KWMAP.get(tokval.str, TXXX)
+        if t == TXXX:
+            self.err(f'unknown keyword {tokval.str}')
+        return t
+
+    def _lex(self) -> int:
+        self._pos = nn(_WS_PAT.match(self._inf, self._pos)).end()  # (a `*` pattern always matches)
+        c = self._getc()
+        tokval.chr = c
+        if c == '':
+            return TEOF
+        if (t := _SIMPLE_TOKS.get(c)) is not None:
+            return t
+        if c == 's' and (f := self._scan_flt()) is not None:
+            tokval.flts = f
+            return TFLTS
+        if c == 'd' and (f := self._scan_flt()) is not None:
+            tokval.fltd = f
+            return TFLTD
+        t = TXXX
+        if c == '%':
+            t = TTMP
+            c = self._getc()
+        elif c == '@':
+            t = TLBL
+            c = self._getc()
+        elif c == '$':
+            t = TGLO
+            c = self._getc()
+            if c == '"':
+                return self._lex_quoted(t)
+        elif c == ':':
+            t = TTYP
+            c = self._getc()
+        elif c == '#':
+            text: list[str] = []
+            while True:
+                c = self._getc()
+                if c == '\n' or c == '':
+                    break
+                text.append(c)
+            if util.options['comments']:
+                self._keep_comment(''.join(text).strip())
+            self._bump_lnum()
+            return TNL
+        elif c == '\n':
+            self._bump_lnum()
+            return TNL
+        if t == TXXX:
+            if _isdigit(c) or c == '-':
+                self._ungetc(c)
+                tokval.num = self._getint()
+                return TINT
+            if c == '"':
+                return self._lex_quoted(TSTR)
+        return self._lex_alpha(t, c)
+
+    def _peek(self) -> int:
+        if self._thead == TXXX:
+            self._thead = self._lex()
+        return self._thead
+
+    def _next(self) -> int:
+        t = self._peek()
+        self._thead = TXXX
+        return t
+
+    def _nextnl(self) -> int:
+        while (t := self._next()) == TNL:
+            pass
+        return t
+
+    def expect(self, t: int) -> None:
+        t1 = self._next()
+        if t == t1:
+            return
+        s1 = _TTOA.get(t, '??')
+        s2 = _TTOA.get(t1, '??')
+        self.err(f'{s1} expected, got {s2} instead')
+
+    #
+
+    def _tmpref(self) -> Ref:
+        t = self._tmph.get(tokval.str)
+        if t is not None:
+            return TMP(t)
+        t = self.curf.ntmp
+        self._tmph[tokval.str] = t
+        new_tmp(None, KX, self.curf)
+        self.curf.tmp[t].name = tokval.str
         return TMP(t)
-    t = curf.ntmp
-    _tmph[tokval.str] = t
-    new_tmp(None, KX, curf)
-    curf.tmp[t].name = tokval.str
-    return TMP(t)
 
-
-def _parseref() -> Ref:
-    c = Con()
-    tok = _next()
-    if tok == TTMP:
-        return _tmpref()
-    if tok == TINT:
-        c.type = CBITS
-        c.bits = tokval.num
-    elif tok == TFLTS:
-        c.type = CBITS
-        c.bits = f32_to_bits(tokval.flts)
-        c.flt = 1
-    elif tok == TFLTD:
-        c.type = CBITS
-        c.bits = wrap64(f64_to_bits(tokval.fltd))
-        c.flt = 2
-    else:
-        while True:
-            if tok == TEXTERN:
-                c.sym.type |= SEXT
-            elif tok == TTHREAD:
-                c.sym.type |= STHR
-            else:
-                break
-            tok = _next()
-        if tok != TGLO:
-            return R
-        c.type = CADDR
-        c.sym.id = intern(tokval.str)
-    return new_con(c, curf)
-
-
-def _findtyp(i: int) -> int:
-    while i > 0:
-        i -= 1
-        if tokval.str == util.typ[i].name:
-            return i
-    return err(f'undefined type :{tokval.str}')
-
-
-def _parsecls() -> tuple[int, int]:
-    """Parse a class specifier; returns (k, type-index) — the index is only meaningful for KC."""
-
-    t = _next()
-    if t == TTYP:
-        return KC, _findtyp(len(util.typ))
-    if t == TSB:
-        return KSB, 0
-    if t == TUB:
-        return KUB, 0
-    if t == TSH:
-        return KSH, 0
-    if t == TUH:
-        return KUH, 0
-    if t == TW:
-        return KW, 0
-    if t == TL:
-        return KL, 0
-    if t == TS:
-        return KS, 0
-    if t == TD:
-        return KD, 0
-    return err('invalid class specifier')
-
-
-def _parserefl(arg: bool) -> bool:
-    hasenv = False
-    vararg = False
-    expect(TLPAREN)
-    while _peek() != TRPAREN:
-        if util.curi >= NINS:
-            err('too many instructions')
-        if not arg and vararg:
-            err("no parameters allowed after '...'")
-        t = _peek()
-        env = False
-        k = KW
-        ty = 0
-        if t == TDOTS:
-            if vararg:
-                err("only one '...' allowed")
-            vararg = True
-            if arg:
-                util.insb[util.curi] = Ins(O.argv, 0, R, [R, R])
-                util.curi += 1
-            _next()
+    def _parseref(self) -> Ref:
+        c = Con()
+        tok = self._next()
+        if tok == TTMP:
+            return self._tmpref()
+        if tok == TINT:
+            c.type = CBITS
+            c.bits = tokval.num
+        elif tok == TFLTS:
+            c.type = CBITS
+            c.bits = f32_to_bits(tokval.flts)
+            c.flt = 1
+        elif tok == TFLTD:
+            c.type = CBITS
+            c.bits = wrap64(f64_to_bits(tokval.fltd))
+            c.flt = 2
         else:
-            if t == TENV:
-                if hasenv:
-                    err('only one environment allowed')
-                hasenv = True
-                env = True
-                _next()
-                k = KL
-            else:
-                k, ty = _parsecls()
-            r = _parseref()
-            if req(r, R):
-                err('invalid argument')
-            if not arg and rtype(r) != RTMP:
-                err('invalid function parameter')
-            if env:
-                if arg:
-                    i = Ins(O.arge, k, R, [r, R])
+            while True:
+                if tok == TEXTERN:
+                    c.sym.type |= SEXT
+                elif tok == TTHREAD:
+                    c.sym.type |= STHR
                 else:
-                    i = Ins(O.pare, k, r, [R, R])
-            elif k == KC:
-                if arg:
-                    i = Ins(O.argc, KL, R, [TYPE(ty), r])
-                else:
-                    i = Ins(O.parc, KL, r, [TYPE(ty), R])
-            elif k >= KSB:
-                if arg:
-                    i = Ins(O.argsb + (k - KSB), KW, R, [r, R])
-                else:
-                    i = Ins(O.parsb + (k - KSB), KW, r, [R, R])
-            else:
-                if arg:
-                    i = Ins(O.arg, k, R, [r, R])
-                else:
-                    i = Ins(O.par, k, r, [R, R])
-            util.insb[util.curi] = i
-            util.curi += 1
-        if _peek() == TRPAREN:
-            break
-        expect(TCOMMA)
-    expect(TRPAREN)
-    return vararg
+                    break
+                tok = self._next()
+            if tok != TGLO:
+                return R
+            c.type = CADDR
+            c.sym.id = intern(tokval.str)
+        return new_con(c, self.curf)
 
+    def _findtyp(self, i: int) -> int:
+        while i > 0:
+            i -= 1
+            if tokval.str == util.typ[i].name:
+                return i
+        return self.err(f'undefined type :{tokval.str}')
 
-# comments read before the current function's first block (options['comments']): they go to that block
-_pending_comments: list[str] = []
+    def _parsecls(self) -> tuple[int, int]:
+        """Parse a class specifier; returns (k, type-index) — the index is only meaningful for KC."""
 
+        t = self._next()
+        if t == TTYP:
+            return KC, self._findtyp(len(util.typ))
+        if t == TSB:
+            return KSB, 0
+        if t == TUB:
+            return KUB, 0
+        if t == TSH:
+            return KSH, 0
+        if t == TUH:
+            return KUH, 0
+        if t == TW:
+            return KW, 0
+        if t == TL:
+            return KL, 0
+        if t == TS:
+            return KS, 0
+        if t == TD:
+            return KD, 0
+        return self.err('invalid class specifier')
 
-def _keep_comment(text: str) -> None:
-    if curb is not None:
-        curb.comments.append(text)
-    else:
-        _pending_comments.append(text)
-
-
-def _findblk() -> Blk:
-    global _nblk
-
-    b = _blkh.get(tokval.str)
-    if b is None:
-        b = cfg.new_blk()
-        b.id = _nblk
-        _nblk += 1
-        b.name = tokval.str
-        _blkh[tokval.str] = b
-    return b
-
-
-def _append_blk(b: Blk) -> None:
-    if _blink is None:
-        curf.start = b
-    else:
-        _blink.link = b
-
-
-def _append_phi(p: Phi) -> None:
-    global _plink
-
-    if _plink is None:
-        nn(curb).phi = p
-    else:
-        _plink.link = p
-    _plink = p
-
-
-def _closeblk() -> None:
-    global _blink
-
-    idup(nn(curb), util.insb[0:util.curi])
-    _blink = curb
-    util.curi = 0
-
-
-def _ins_tail(op: int, k: int, r: Ref, arg0: Ref, arg1: Ref) -> int:
-    # the Ins: label of qbe's parseline
-    if util.curi >= NINS:
-        err('too many instructions')
-    util.insb[util.curi] = Ins(op, k, r, [arg0, arg1])
-    util.curi += 1
-    return PINS
-
-
-def _parseline(ps: int) -> int:
-    global curb, _plink
-
-    arg: list[Ref] = [R] * NPRED
-    blk: list[Blk | None] = [None] * NPRED
-    t = _nextnl()
-    if ps == PLBL and t not in (TLBL, TRBRACE):
-        err('label or } expected')
-
-    r = R
-    k = KW
-    ty = 0
-
-    if t == TTMP:
-        r = _tmpref()
-        expect(TEQ)
-        k, ty = _parsecls()
-        op = _next()
-    elif t == TRBRACE:
-        return PEND
-    elif t == TLBL:
-        b = _findblk()
-        if curb is not None and curb.jmp.type == J.xxx:
-            _closeblk()
-            curb.jmp.type = J.jmp
-            curb.s1 = b
-        if b.jmp.type != J.xxx:
-            err(f'multiple definitions of block @{b.name}')
-        _append_blk(b)
-        curb = b
-        if _pending_comments:
-            b.comments += _pending_comments
-            _pending_comments.clear()
-        _plink = None
-        expect(TNL)
-        return PPHI
-    elif t == TRET:
-        cb = nn(curb)
-        cb.jmp.type = J.retw + _rcls
-        if _peek() == TNL:
-            cb.jmp.type = J.ret0
-        elif _rcls != K0:
-            r = _parseref()
-            if req(r, R):
-                err('invalid return value')
-            cb.jmp.arg = r
-        expect(TNL)
-        _closeblk()
-        return PLBL
-    elif t in (TJMP, TJNZ):
-        cb = nn(curb)
-        if t == TJMP:
-            cb.jmp.type = J.jmp
-        else:
-            cb.jmp.type = J.jnz
-            r = _parseref()
-            if req(r, R):
-                err('invalid argument for jnz jump')
-            cb.jmp.arg = r
-            expect(TCOMMA)
-        expect(TLBL)
-        cb.s1 = _findblk()
-        if cb.jmp.type != J.jmp:
-            expect(TCOMMA)
-            expect(TLBL)
-            cb.s2 = _findblk()
-        if cb.s1 is curf.start or cb.s2 is curf.start:
-            err('invalid jump to the start block')
-        expect(TNL)
-        _closeblk()
-        return PLBL
-    elif t == THLT:
-        nn(curb).jmp.type = J.hlt
-        expect(TNL)
-        _closeblk()
-        return PLBL
-    elif t == O.dbgloc:
-        expect(TINT)
-        a0 = INT(tokval.num)
-        if a0.val != tokval.num:
-            err('line number too big')
-        if _peek() == TCOMMA:
-            _next()
-            expect(TINT)
-            a1 = INT(tokval.num)
-            if a1.val != tokval.num:
-                err('column number too big')
-        else:
-            a1 = INT(0)
-        return _ins_tail(t, KW, R, a0, a1)
-    elif is_store(t) or t in (TBLIT, TCALL, O.vastart):
-        # operations without result
-        r = R
-        k = KW
-        op = t
-    else:
-        err('label, instruction or jump expected')
-
-    if op == TCALL:
-        curf.leaf = False
-        arg[0] = _parseref()
-        _parserefl(True)
-        expect(TNL)
-        a1 = R
-        if k == KC:
-            k = KL
-            a1 = TYPE(ty)
-        if k >= KSB:
+    def _parserefl(self, arg: bool) -> bool:
+        hasenv = False
+        vararg = False
+        self.expect(TLPAREN)
+        while self._peek() != TRPAREN:
+            if util.curi >= NINS:
+                self.err('too many instructions')
+            if not arg and vararg:
+                self.err("no parameters allowed after '...'")
+            t = self._peek()
+            env = False
             k = KW
-        return _ins_tail(O.call, k, r, arg[0], a1)
-
-    if op == TLOADW:
-        op = O.loadsw
-    if TLOADL <= op <= TLOADD:
-        op = O.load
-    if op in (TALLOC1, TALLOC2):
-        op = O.alloc4
-    if op == O.vastart and not curf.vararg:
-        err('cannot use vastart in non-variadic function')
-    if k >= KSB:
-        err('size class must be w, l, s, or d')
-
-    i = 0
-    if _peek() != TNL:
-        while True:
-            if i == NPRED:
-                err('too many arguments')
-            if op == TPHI:
-                expect(TLBL)
-                blk[i] = _findblk()
-            arg[i] = _parseref()
-            if req(arg[i], R):
-                err('invalid instruction argument')
-            i += 1
-            t = _peek()
-            if t == TNL:
+            ty = 0
+            if t == TDOTS:
+                if vararg:
+                    self.err("only one '...' allowed")
+                vararg = True
+                if arg:
+                    util.insb[util.curi] = Ins(O.argv, 0, R, [R, R])
+                    util.curi += 1
+                self._next()
+            else:
+                if t == TENV:
+                    if hasenv:
+                        self.err('only one environment allowed')
+                    hasenv = True
+                    env = True
+                    self._next()
+                    k = KL
+                else:
+                    k, ty = self._parsecls()
+                r = self._parseref()
+                if req(r, R):
+                    self.err('invalid argument')
+                if not arg and rtype(r) != RTMP:
+                    self.err('invalid function parameter')
+                if env:
+                    if arg:
+                        i = Ins(O.arge, k, R, [r, R])
+                    else:
+                        i = Ins(O.pare, k, r, [R, R])
+                elif k == KC:
+                    if arg:
+                        i = Ins(O.argc, KL, R, [TYPE(ty), r])
+                    else:
+                        i = Ins(O.parc, KL, r, [TYPE(ty), R])
+                elif k >= KSB:
+                    if arg:
+                        i = Ins(O.argsb + (k - KSB), KW, R, [r, R])
+                    else:
+                        i = Ins(O.parsb + (k - KSB), KW, r, [R, R])
+                else:
+                    if arg:
+                        i = Ins(O.arg, k, R, [r, R])
+                    else:
+                        i = Ins(O.par, k, r, [R, R])
+                util.insb[util.curi] = i
+                util.curi += 1
+            if self._peek() == TRPAREN:
                 break
-            if t != TCOMMA:
-                err(', or end of line expected')
-            _next()
-    _next()
+            self.expect(TCOMMA)
+        self.expect(TRPAREN)
+        return vararg
 
-    if op == TPHI:
-        if ps != PPHI or curb is curf.start:
-            err('unexpected phi instruction')
-        phi = Phi(
-            to=r,
-            cls=k,
-            arg=arg[:i],
-            blk=[nn(blk[n]) for n in range(i)],
-        )
-        _append_phi(phi)
-        return PPHI
+    def _keep_comment(self, text: str) -> None:
+        if self.curb is not None:
+            self.curb.comments.append(text)
+        else:
+            self._pending_comments.append(text)
 
-    if op == TBLIT:
-        if util.curi >= NINS - 1:
-            err('too many instructions')
-        util.insb[util.curi] = Ins(O.blit0, 0, R, [arg[0], arg[1]])
-        util.curi += 1
-        if rtype(arg[2]) != RCON:
-            err('blit size must be constant')
-        c = curf.con[arg[2].val]
-        rr = INT(c.bits)
-        if c.type != CBITS or rsval(rr) < 0 or rsval(rr) != c.bits:
-            err('invalid blit size')
-        util.insb[util.curi] = Ins(O.blit1, 0, R, [rr, R])
+    def _findblk(self) -> Blk:
+        b = self._blkh.get(tokval.str)
+        if b is None:
+            b = cfg.new_blk()
+            b.id = self._nblk
+            self._nblk += 1
+            b.name = tokval.str
+            self._blkh[tokval.str] = b
+        return b
+
+    def _append_blk(self, b: Blk) -> None:
+        if self._blink is None:
+            self.curf.start = b
+        else:
+            self._blink.link = b
+
+    def _append_phi(self, p: Phi) -> None:
+        if self._plink is None:
+            nn(self.curb).phi = p
+        else:
+            self._plink.link = p
+        self._plink = p
+
+    def _closeblk(self) -> None:
+        idup(nn(self.curb), util.insb[0:util.curi])
+        self._blink = self.curb
+        util.curi = 0
+
+    def _ins_tail(self, op: int, k: int, r: Ref, arg0: Ref, arg1: Ref) -> int:
+        # the Ins: label of qbe's parseline
+        if util.curi >= NINS:
+            self.err('too many instructions')
+        util.insb[util.curi] = Ins(op, k, r, [arg0, arg1])
         util.curi += 1
         return PINS
 
-    if op >= NPUBOP:
-        err('invalid instruction')
-    return _ins_tail(op, k, r, arg[0], arg[1])
+    def _parseline(self, ps: int) -> int:
+        arg: list[Ref] = [R] * NPRED
+        blk: list[Blk | None] = [None] * NPRED
+        t = self._nextnl()
+        if ps == PLBL and t not in (TLBL, TRBRACE):
+            self.err('label or } expected')
 
+        r = R
+        k = KW
+        ty = 0
 
-def usecheck(r: Ref, k: int, fn: Fn) -> bool:
-    return rtype(r) != RTMP or fn.tmp[r.val].cls == k or (fn.tmp[r.val].cls == KL and k == KW)
-
-
-def typecheck(fn: Fn) -> None:
-    cfg.fill_preds(fn)
-    pb = BSet(fn.nblk)
-    ppb = BSet(fn.nblk)
-    for b in cfg.iter_blks(fn):
-        p = b.phi
-        while p is not None:
-            fn.tmp[p.to.val].cls = p.cls
-            p = p.link
-        for i in b.ins:
-            if rtype(i.to) == RTMP:
-                t = fn.tmp[i.to.val]
-                t.cls, bad = clsmerge(t.cls, i.cls)
-                if bad:
-                    err(f'temporary %{t.name} is assigned with multiple types')
-    for b in cfg.iter_blks(fn):
-        pb.zero()
-        for bp in b.pred:
-            pb.set(bp.id)
-        p = b.phi
-        while p is not None:
-            ppb.zero()
-            t = fn.tmp[p.to.val]
-            for n in range(p.narg):
-                k = t.cls
-                if ppb.has(p.blk[n].id):
-                    err(f'multiple entries for @{p.blk[n].name} in phi %{t.name}')
-                if not usecheck(p.arg[n], k, fn):
-                    err(f'invalid type for operand %{fn.tmp[p.arg[n].val].name} in phi %{t.name}')
-                ppb.set(p.blk[n].id)
-            if not pb.equal(ppb):
-                err(f'predecessors not matched in phi %{t.name}')
-            p = p.link
-        for i in b.ins:
-            for n in range(2):
-                k = optab[i.op].argcls[n][i.cls]
-                rr = i.arg[n]
-                if k == -2:  # Ke
-                    err(f'invalid instruction type in {optab[i.op].name}')
-                if rtype(rr) == RTYPE:
-                    continue
-                if rtype(rr) != -1 and k == KX:
-                    err(f'no {"second" if n == 1 else "first"} operand expected in {optab[i.op].name}')
-                if rtype(rr) == -1 and k != KX:
-                    err(f'missing {"second" if n == 1 else "first"} operand in {optab[i.op].name}')
-                if not usecheck(rr, k, fn):
-                    name = fn.tmp[rr.val].name
-                    err(f'invalid type for {"second" if n == 1 else "first"} operand %{name} in {optab[i.op].name}')
-        rr = b.jmp.arg
-        bad = False
-        if is_ret(b.jmp.type):
-            if b.jmp.type == J.retc:
-                k = KL
-            elif b.jmp.type >= J.retsb:
-                k = KW
+        if t == TTMP:
+            r = self._tmpref()
+            self.expect(TEQ)
+            k, ty = self._parsecls()
+            op = self._next()
+        elif t == TRBRACE:
+            return PEND
+        elif t == TLBL:
+            b = self._findblk()
+            if self.curb is not None and self.curb.jmp.type == J.xxx:
+                self._closeblk()
+                self.curb.jmp.type = J.jmp
+                self.curb.s1 = b
+            if b.jmp.type != J.xxx:
+                self.err(f'multiple definitions of block @{b.name}')
+            self._append_blk(b)
+            self.curb = b
+            if self._pending_comments:
+                b.comments += self._pending_comments
+                self._pending_comments.clear()
+            self._plink = None
+            self.expect(TNL)
+            return PPHI
+        elif t == TRET:
+            cb = nn(self.curb)
+            cb.jmp.type = J.retw + self._rcls
+            if self._peek() == TNL:
+                cb.jmp.type = J.ret0
+            elif self._rcls != K0:
+                r = self._parseref()
+                if req(r, R):
+                    self.err('invalid return value')
+                cb.jmp.arg = r
+            self.expect(TNL)
+            self._closeblk()
+            return PLBL
+        elif t in (TJMP, TJNZ):
+            cb = nn(self.curb)
+            if t == TJMP:
+                cb.jmp.type = J.jmp
             else:
-                k = b.jmp.type - J.retw
-            if not usecheck(rr, k, fn):
+                cb.jmp.type = J.jnz
+                r = self._parseref()
+                if req(r, R):
+                    self.err('invalid argument for jnz jump')
+                cb.jmp.arg = r
+                self.expect(TCOMMA)
+            self.expect(TLBL)
+            cb.s1 = self._findblk()
+            if cb.jmp.type != J.jmp:
+                self.expect(TCOMMA)
+                self.expect(TLBL)
+                cb.s2 = self._findblk()
+            if cb.s1 is self.curf.start or cb.s2 is self.curf.start:
+                self.err('invalid jump to the start block')
+            self.expect(TNL)
+            self._closeblk()
+            return PLBL
+        elif t == THLT:
+            nn(self.curb).jmp.type = J.hlt
+            self.expect(TNL)
+            self._closeblk()
+            return PLBL
+        elif t == O.dbgloc:
+            self.expect(TINT)
+            a0 = INT(tokval.num)
+            if a0.val != tokval.num:
+                self.err('line number too big')
+            if self._peek() == TCOMMA:
+                self._next()
+                self.expect(TINT)
+                a1 = INT(tokval.num)
+                if a1.val != tokval.num:
+                    self.err('column number too big')
+            else:
+                a1 = INT(0)
+            return self._ins_tail(t, KW, R, a0, a1)
+        elif is_store(t) or t in (TBLIT, TCALL, O.vastart):
+            # operations without result
+            r = R
+            k = KW
+            op = t
+        else:
+            self.err('label, instruction or jump expected')
+
+        if op == TCALL:
+            self.curf.leaf = False
+            arg[0] = self._parseref()
+            self._parserefl(True)
+            self.expect(TNL)
+            a1 = R
+            if k == KC:
+                k = KL
+                a1 = TYPE(ty)
+            if k >= KSB:
+                k = KW
+            return self._ins_tail(O.call, k, r, arg[0], a1)
+
+        if op == TLOADW:
+            op = O.loadsw
+        if TLOADL <= op <= TLOADD:
+            op = O.load
+        if op in (TALLOC1, TALLOC2):
+            op = O.alloc4
+        if op == O.vastart and not self.curf.vararg:
+            self.err('cannot use vastart in non-variadic function')
+        if k >= KSB:
+            self.err('size class must be w, l, s, or d')
+
+        i = 0
+        if self._peek() != TNL:
+            while True:
+                if i == NPRED:
+                    self.err('too many arguments')
+                if op == TPHI:
+                    self.expect(TLBL)
+                    blk[i] = self._findblk()
+                arg[i] = self._parseref()
+                if req(arg[i], R):
+                    self.err('invalid instruction argument')
+                i += 1
+                t = self._peek()
+                if t == TNL:
+                    break
+                if t != TCOMMA:
+                    self.err(', or end of line expected')
+                self._next()
+        self._next()
+
+        if op == TPHI:
+            if ps != PPHI or self.curb is self.curf.start:
+                self.err('unexpected phi instruction')
+            phi = Phi(
+                to=r,
+                cls=k,
+                arg=arg[:i],
+                blk=[nn(blk[n]) for n in range(i)],
+            )
+            self._append_phi(phi)
+            return PPHI
+
+        if op == TBLIT:
+            if util.curi >= NINS - 1:
+                self.err('too many instructions')
+            util.insb[util.curi] = Ins(O.blit0, 0, R, [arg[0], arg[1]])
+            util.curi += 1
+            if rtype(arg[2]) != RCON:
+                self.err('blit size must be constant')
+            c = self.curf.con[arg[2].val]
+            rr = INT(c.bits)
+            if c.type != CBITS or rsval(rr) < 0 or rsval(rr) != c.bits:
+                self.err('invalid blit size')
+            util.insb[util.curi] = Ins(O.blit1, 0, R, [rr, R])
+            util.curi += 1
+            return PINS
+
+        if op >= NPUBOP:
+            self.err('invalid instruction')
+        return self._ins_tail(op, k, r, arg[0], arg[1])
+
+    def usecheck(self, r: Ref, k: int, fn: Fn) -> bool:
+        return rtype(r) != RTMP or fn.tmp[r.val].cls == k or (fn.tmp[r.val].cls == KL and k == KW)
+
+    def typecheck(self, fn: Fn) -> None:
+        cfg.fill_preds(fn)
+        pb = BSet(fn.nblk)
+        ppb = BSet(fn.nblk)
+        for b in cfg.iter_blks(fn):
+            p = b.phi
+            while p is not None:
+                fn.tmp[p.to.val].cls = p.cls
+                p = p.link
+            for i in b.ins:
+                if rtype(i.to) == RTMP:
+                    t = fn.tmp[i.to.val]
+                    t.cls, bad = clsmerge(t.cls, i.cls)
+                    if bad:
+                        self.err(f'temporary %{t.name} is assigned with multiple types')
+        for b in cfg.iter_blks(fn):
+            pb.zero()
+            for bp in b.pred:
+                pb.set(bp.id)
+            p = b.phi
+            while p is not None:
+                ppb.zero()
+                t = fn.tmp[p.to.val]
+                for n in range(p.narg):
+                    k = t.cls
+                    if ppb.has(p.blk[n].id):
+                        self.err(f'multiple entries for @{p.blk[n].name} in phi %{t.name}')
+                    if not self.usecheck(p.arg[n], k, fn):
+                        self.err(f'invalid type for operand %{fn.tmp[p.arg[n].val].name} in phi %{t.name}')
+                    ppb.set(p.blk[n].id)
+                if not pb.equal(ppb):
+                    self.err(f'predecessors not matched in phi %{t.name}')
+                p = p.link
+            for i in b.ins:
+                for n in range(2):
+                    k = optab[i.op].argcls[n][i.cls]
+                    rr = i.arg[n]
+                    if k == -2:  # Ke
+                        self.err(f'invalid instruction type in {optab[i.op].name}')
+                    if rtype(rr) == RTYPE:
+                        continue
+                    if rtype(rr) != -1 and k == KX:
+                        self.err(f'no {"second" if n == 1 else "first"} operand expected in {optab[i.op].name}')
+                    if rtype(rr) == -1 and k != KX:
+                        self.err(f'missing {"second" if n == 1 else "first"} operand in {optab[i.op].name}')
+                    if not self.usecheck(rr, k, fn):
+                        name = fn.tmp[rr.val].name
+                        self.err(
+                            f'invalid type for {"second" if n == 1 else "first"} operand %{name} in {optab[i.op].name}',
+                        )
+            rr = b.jmp.arg
+            bad = False
+            if is_ret(b.jmp.type):
+                if b.jmp.type == J.retc:
+                    k = KL
+                elif b.jmp.type >= J.retsb:
+                    k = KW
+                else:
+                    k = b.jmp.type - J.retw
+                if not self.usecheck(rr, k, fn):
+                    bad = True
+            if b.jmp.type == J.jnz and not self.usecheck(rr, KW, fn):
                 bad = True
-        if b.jmp.type == J.jnz and not usecheck(rr, KW, fn):
-            bad = True
-        if bad:
-            err(f'invalid type for jump argument %{fn.tmp[rr.val].name} in block @{b.name}')
-        if b.s1 is not None and b.s1.jmp.type == J.xxx:
-            err(f'block @{b.s1.name} is used undefined')
-        if b.s2 is not None and b.s2.jmp.type == J.xxx:
-            err(f'block @{b.s2.name} is used undefined')
+            if bad:
+                self.err(f'invalid type for jump argument %{fn.tmp[rr.val].name} in block @{b.name}')
+            if b.s1 is not None and b.s1.jmp.type == J.xxx:
+                self.err(f'block @{b.s1.name} is used undefined')
+            if b.s2 is not None and b.s2.jmp.type == J.xxx:
+                self.err(f'block @{b.s2.name} is used undefined')
 
+    def _parsefn(self, lnk: Lnk) -> Fn:
+        # Library use: qbe's err() exits, so its per-function tables are only cleared on success; here err() raises, and
+        # a caller that carries on would find the failed function's blocks and temps still defined. Start every function
+        # clean.
+        self._blkh.clear()
+        self._tmph.clear()
 
-def _parsefn(lnk: Lnk) -> Fn:
-    global curb, _nblk, curf, _rcls, _blink
-
-    # Library use: qbe's err() exits, so its per-function tables are only cleared on success; here err() raises, and a
-    # caller that carries on would find the failed function's blocks and temps still defined. Start every function
-    # clean.
-    _blkh.clear()
-    _tmph.clear()
-
-    # the cast stops mypy from narrowing the global to None across the _parseline calls below
-    curb = ta.cast('Blk | None', None)
-    _nblk = 0
-    util.curi = 0
-    curf = Fn()
-    for i in range(TMP0):
-        if util.T.fpr0 <= i < util.T.fpr0 + util.T.nfpr:
-            new_tmp(None, KD, curf)
+        # the cast stops mypy from narrowing the global to None across the _parseline calls below
+        self.curb = ta.cast('Blk | None', None)
+        self._nblk = 0
+        util.curi = 0
+        self.curf = Fn()
+        for i in range(TMP0):
+            if util.T.fpr0 <= i < util.T.fpr0 + util.T.nfpr:
+                new_tmp(None, KD, self.curf)
+            else:
+                new_tmp(None, KL, self.curf)
+        self.curf.con.append(Con(type=CBITS, bits=0xDEADDEAD))  # UNDEF
+        self.curf.con.append(Con(type=CBITS, bits=0))
+        self.curf.lnk = dc.replace(lnk)
+        self.curf.leaf = True
+        self._blink = None
+        self.curf.retty = KX
+        if self._peek() != TGLO:
+            self._rcls, ty = self._parsecls()
+            if self._rcls == KC:
+                self.curf.retty = ty
         else:
-            new_tmp(None, KL, curf)
-    curf.con.append(Con(type=CBITS, bits=0xDEADDEAD))  # UNDEF
-    curf.con.append(Con(type=CBITS, bits=0))
-    curf.lnk = dc.replace(lnk)
-    curf.leaf = True
-    _blink = None
-    curf.retty = KX
-    if _peek() != TGLO:
-        _rcls, ty = _parsecls()
-        if _rcls == KC:
-            curf.retty = ty
-    else:
-        _rcls = K0
-    if _next() != TGLO:
-        err('function name expected')
-    curf.name = tokval.str
-    curf.vararg = _parserefl(False)
-    if _nextnl() != TLBRACE:
-        err('function body must start with {')
-    ps = PLBL
-    while True:
-        ps = _parseline(ps)
-        if ps == PEND:
-            break
-    if curb is None:
-        err('empty function')
-    if curb.jmp.type == J.xxx:
-        err('last block misses jump')
-    curf.mem = []
-    curf.nblk = _nblk
-    curf.rpo = []
-    _blkh.clear()
-    _tmph.clear()
-    typecheck(curf)
-    return curf
-
-
-def _parsefields(fld: list[Field], ty: Typ, t: int) -> None:
-    n = 0
-    sz = 0
-    al = ty.align
-    while t != TRBRACE:
-        ty1_idx = -1
-        if t == TD:
-            type_, s, a = FD, 8, 3
-        elif t == TL:
-            type_, s, a = FL, 8, 3
-        elif t == TS:
-            type_, s, a = FS, 4, 2
-        elif t == TW:
-            type_, s, a = FW, 4, 2
-        elif t == TH:
-            type_, s, a = FH, 2, 1
-        elif t == TB:
-            type_, s, a = FB, 1, 0
-        elif t == TTYP:
-            type_ = FTYP
-            ty1_idx = _findtyp(len(util.typ) - 1)
-            ty1 = util.typ[ty1_idx]
-            s = ty1.size
-            a = ty1.align
-        else:
-            err('invalid type member specifier')
-        if a > al:
-            al = a
-        a = (1 << a) - 1
-        a = ((sz + a) & ~a) - sz
-        if a:
-            if n < NFIELD:
-                # padding
-                fld.append(Field(FPAD, a))
-                n += 1
-        t = _nextnl()
-        if t == TINT:
-            c = tokval.num
-            t = _nextnl()
-        else:
-            c = 1
-        sz += a + c * s
-        if type_ == FTYP:
-            s = ty1_idx
-        while c > 0 and n < NFIELD:
-            fld.append(Field(type_, s))
-            c -= 1
-            n += 1
-        if t != TCOMMA:
-            break
-        t = _nextnl()
-    if t != TRBRACE:
-        err(', or } expected')
-    fld.append(Field(FEND, 0))
-    a = 1 << al
-    if sz < ty.size:
-        sz = ty.size
-    ty.size = (sz + a - 1) & -a
-    ty.align = al
-
-
-def _parsetyp() -> None:
-    # be careful if extending the syntax to handle nested types: any reference to typ[] might be invalidated!
-    ty = Typ()
-    util.typ.append(ty)
-    ty.isdark = False
-    ty.isunion = False
-    ty.align = -1
-    ty.size = 0
-    if _nextnl() != TTYP or _nextnl() != TEQ:
-        err('type name and then = expected')
-    ty.name = tokval.str
-    t = _nextnl()
-    if t == TALIGN:
-        if _nextnl() != TINT:
-            err('alignment expected')
-        al = 0
-        v = tokval.num
+            self._rcls = K0
+        if self._next() != TGLO:
+            self.err('function name expected')
+        self.curf.name = tokval.str
+        self.curf.vararg = self._parserefl(False)
+        if self._nextnl() != TLBRACE:
+            self.err('function body must start with {')
+        ps = PLBL
         while True:
-            # C: for (al=0; tokval.num /= 2; al++) — truncating division
-            v = -((-v) // 2) if v < 0 else v // 2
-            if not v:
+            ps = self._parseline(ps)
+            if ps == PEND:
                 break
-            al += 1
+        if self.curb is None:
+            self.err('empty function')
+        if self.curb.jmp.type == J.xxx:
+            self.err('last block misses jump')
+        self.curf.mem = []
+        self.curf.nblk = self._nblk
+        self.curf.rpo = []
+        self._blkh.clear()
+        self._tmph.clear()
+        self.typecheck(self.curf)
+        return self.curf
+
+    def _parsefields(self, fld: list[Field], ty: Typ, t: int) -> None:
+        n = 0
+        sz = 0
+        al = ty.align
+        while t != TRBRACE:
+            ty1_idx = -1
+            if t == TD:
+                type_, s, a = FD, 8, 3
+            elif t == TL:
+                type_, s, a = FL, 8, 3
+            elif t == TS:
+                type_, s, a = FS, 4, 2
+            elif t == TW:
+                type_, s, a = FW, 4, 2
+            elif t == TH:
+                type_, s, a = FH, 2, 1
+            elif t == TB:
+                type_, s, a = FB, 1, 0
+            elif t == TTYP:
+                type_ = FTYP
+                ty1_idx = self._findtyp(len(util.typ) - 1)
+                ty1 = util.typ[ty1_idx]
+                s = ty1.size
+                a = ty1.align
+            else:
+                self.err('invalid type member specifier')
+            if a > al:
+                al = a
+            a = (1 << a) - 1
+            a = ((sz + a) & ~a) - sz
+            if a:
+                if n < NFIELD:
+                    # padding
+                    fld.append(Field(FPAD, a))
+                    n += 1
+            t = self._nextnl()
+            if t == TINT:
+                c = tokval.num
+                t = self._nextnl()
+            else:
+                c = 1
+            sz += a + c * s
+            if type_ == FTYP:
+                s = ty1_idx
+            while c > 0 and n < NFIELD:
+                fld.append(Field(type_, s))
+                c -= 1
+                n += 1
+            if t != TCOMMA:
+                break
+            t = self._nextnl()
+        if t != TRBRACE:
+            self.err(', or } expected')
+        fld.append(Field(FEND, 0))
+        a = 1 << al
+        if sz < ty.size:
+            sz = ty.size
+        ty.size = (sz + a - 1) & -a
         ty.align = al
-        t = _nextnl()
-    if t != TLBRACE:
-        err('type body must start with {')
-    t = _nextnl()
-    if t == TINT:
-        ty.isdark = True
-        ty.size = tokval.num
-        if ty.align == -1:
-            err('dark types need alignment')
-        if _nextnl() != TRBRACE:
-            err('} expected')
-        return
-    if t == TLBRACE:
-        ty.isunion = True
-        while True:
-            if t != TLBRACE:
-                err('invalid union member')
-            variant: list[Field] = []
+
+    def _parsetyp(self) -> None:
+        # be careful if extending the syntax to handle nested types: any reference to typ[] might be invalidated!
+        ty = Typ()
+        util.typ.append(ty)
+        ty.isdark = False
+        ty.isunion = False
+        ty.align = -1
+        ty.size = 0
+        if self._nextnl() != TTYP or self._nextnl() != TEQ:
+            self.err('type name and then = expected')
+        ty.name = tokval.str
+        t = self._nextnl()
+        if t == TALIGN:
+            if self._nextnl() != TINT:
+                self.err('alignment expected')
+            al = 0
+            v = tokval.num
+            while True:
+                # C: for (al=0; tokval.num /= 2; al++) — truncating division
+                v = -((-v) // 2) if v < 0 else v // 2
+                if not v:
+                    break
+                al += 1
+            ty.align = al
+            t = self._nextnl()
+        if t != TLBRACE:
+            self.err('type body must start with {')
+        t = self._nextnl()
+        if t == TINT:
+            ty.isdark = True
+            ty.size = tokval.num
+            if ty.align == -1:
+                self.err('dark types need alignment')
+            if self._nextnl() != TRBRACE:
+                self.err('} expected')
+            return
+        if t == TLBRACE:
+            ty.isunion = True
+            while True:
+                if t != TLBRACE:
+                    self.err('invalid union member')
+                variant: list[Field] = []
+                ty.fields.append(variant)
+                self._parsefields(variant, ty, self._nextnl())
+                t = self._nextnl()
+                if t == TRBRACE:
+                    break
+        else:
+            variant = []
             ty.fields.append(variant)
-            _parsefields(variant, ty, _nextnl())
-            t = _nextnl()
+            self._parsefields(variant, ty, t)
+
+    def _parsedatref(self, d: Dat) -> None:
+        d.isref = True
+        d.ref_name = tokval.str
+        d.ref_off = 0
+        t = self._peek()
+        if t == TPLUS:
+            self._next()
+            if self._next() != TINT:
+                self.err('invalid token after offset in ref')
+            d.ref_off = tokval.num
+
+    def _parsedatstr(self, d: Dat) -> None:
+        d.isstr = True
+        d.str_ = tokval.str
+
+    def _parsedat(self, cb: ta.Callable[[Dat], None], lnk: Lnk) -> None:
+        if self._nextnl() != TGLO or self._nextnl() != TEQ:
+            self.err('data name, then = expected')
+        name = tokval.str
+        t = self._nextnl()
+        lnk.align = 8
+        if t == TALIGN:
+            if self._nextnl() != TINT:
+                self.err('alignment expected')
+            if tokval.num <= 0 or tokval.num > 127 or (tokval.num & (tokval.num - 1)) != 0:
+                self.err('invalid alignment')
+            lnk.align = tokval.num
+            t = self._nextnl()
+        d = Dat()
+        d.type = DSTART
+        d.name = name
+        d.lnk = lnk
+        cb(d)
+
+        if t != TLBRACE:
+            self.err('expected data contents in { .. }')
+        while True:
+            t = self._nextnl()
             if t == TRBRACE:
                 break
-    else:
-        variant = []
-        ty.fields.append(variant)
-        _parsefields(variant, ty, t)
-
-
-def _parsedatref(d: Dat) -> None:
-    d.isref = True
-    d.ref_name = tokval.str
-    d.ref_off = 0
-    t = _peek()
-    if t == TPLUS:
-        _next()
-        if _next() != TINT:
-            err('invalid token after offset in ref')
-        d.ref_off = tokval.num
-
-
-def _parsedatstr(d: Dat) -> None:
-    d.isstr = True
-    d.str_ = tokval.str
-
-
-def _parsedat(cb: ta.Callable[[Dat], None], lnk: Lnk) -> None:
-    if _nextnl() != TGLO or _nextnl() != TEQ:
-        err('data name, then = expected')
-    name = tokval.str
-    t = _nextnl()
-    lnk.align = 8
-    if t == TALIGN:
-        if _nextnl() != TINT:
-            err('alignment expected')
-        if tokval.num <= 0 or tokval.num > 127 or (tokval.num & (tokval.num - 1)) != 0:
-            err('invalid alignment')
-        lnk.align = tokval.num
-        t = _nextnl()
-    d = Dat()
-    d.type = DSTART
-    d.name = name
-    d.lnk = lnk
-    cb(d)
-
-    if t != TLBRACE:
-        err('expected data contents in { .. }')
-    while True:
-        t = _nextnl()
-        if t == TRBRACE:
-            break
-        if t == TL:
-            d.type = DL
-        elif t == TW:
-            d.type = DW
-        elif t == TH:
-            d.type = DH
-        elif t == TB:
-            d.type = DB
-        elif t == TS:
-            d.type = DW
-        elif t == TD:
-            d.type = DL
-        elif t == TZ:
-            d.type = DZ
-        else:
-            err(f'invalid size specifier {tokval.chr!r} in data')
-        t = _nextnl()
-        while True:
-            d.isstr = False
-            d.isref = False
-            d.num = 0
-            d.str_ = ''
-            d.ref_name = ''
-            d.ref_off = 0
-            if t == TFLTS:
-                d.num = f32_to_bits(tokval.flts)
-            elif t == TFLTD:
-                d.num = wrap64(f64_to_bits(tokval.fltd))
-            elif t == TINT:
-                d.num = tokval.num
-            elif t == TGLO:
-                _parsedatref(d)
-            elif t == TSTR:
-                _parsedatstr(d)
+            if t == TL:
+                d.type = DL
+            elif t == TW:
+                d.type = DW
+            elif t == TH:
+                d.type = DH
+            elif t == TB:
+                d.type = DB
+            elif t == TS:
+                d.type = DW
+            elif t == TD:
+                d.type = DL
+            elif t == TZ:
+                d.type = DZ
             else:
-                err('constant literal expected')
-            cb(d)
-            t = _nextnl()
-            if t not in (TINT, TFLTS, TFLTD, TSTR, TGLO):
+                self.err(f'invalid size specifier {tokval.chr!r} in data')
+            t = self._nextnl()
+            while True:
+                d.isstr = False
+                d.isref = False
+                d.num = 0
+                d.str_ = ''
+                d.ref_name = ''
+                d.ref_off = 0
+                if t == TFLTS:
+                    d.num = f32_to_bits(tokval.flts)
+                elif t == TFLTD:
+                    d.num = wrap64(f64_to_bits(tokval.fltd))
+                elif t == TINT:
+                    d.num = tokval.num
+                elif t == TGLO:
+                    self._parsedatref(d)
+                elif t == TSTR:
+                    self._parsedatstr(d)
+                else:
+                    self.err('constant literal expected')
+                cb(d)
+                t = self._nextnl()
+                if t not in (TINT, TFLTS, TFLTD, TSTR, TGLO):
+                    break
+            if t == TRBRACE:
                 break
-        if t == TRBRACE:
-            break
-        if t != TCOMMA:
-            err(', or } expected')
-    d.type = DEND
-    cb(d)
+            if t != TCOMMA:
+                self.err(', or } expected')
+        d.type = DEND
+        cb(d)
 
+    def _parselnk(self, lnk: Lnk) -> int:
+        haslnk = False
+        while True:
+            t = self._nextnl()
+            if t == TEXPORT:
+                lnk.export = True
+            elif t == TTHREAD:
+                lnk.thread = True
+            elif t == TCOMMON:
+                lnk.common = True
+            elif t == TSECTION:
+                if lnk.sec is not None:
+                    self.err('only one section allowed')
+                if self._next() != TSTR:
+                    self.err('section "name" expected')
+                lnk.sec = tokval.str
+                if self._peek() == TSTR:
+                    self._next()
+                    lnk.secf = tokval.str
+            else:
+                if t == TFUNC and lnk.thread:
+                    self.err('only data may have thread linkage')
+                if haslnk and t not in (TDATA, TFUNC):
+                    self.err('only data and function have linkage')
+                return t
+            haslnk = True
 
-def _parselnk(lnk: Lnk) -> int:
-    haslnk = False
-    while True:
-        t = _nextnl()
-        if t == TEXPORT:
-            lnk.export = True
-        elif t == TTHREAD:
-            lnk.thread = True
-        elif t == TCOMMON:
-            lnk.common = True
-        elif t == TSECTION:
-            if lnk.sec is not None:
-                err('only one section allowed')
-            if _next() != TSTR:
-                err('section "name" expected')
-            lnk.sec = tokval.str
-            if _peek() == TSTR:
-                _next()
-                lnk.secf = tokval.str
-        else:
-            if t == TFUNC and lnk.thread:
-                err('only data may have thread linkage')
-            if haslnk and t not in (TDATA, TFUNC):
-                err('only data and function have linkage')
-            return t
-        haslnk = True
+    def parse(
+            self,
+            f: ta.TextIO,
+            path: str,
+            dbgfile: ta.Callable[[str], None],
+            data: ta.Callable[[Dat], None],
+            func: ta.Callable[[Fn], None],
+    ) -> None:
+        self._inf = f.read()
+        self._pos = 0
+        self._inpath = path
+        if (set_inpath := self._set_inpath) is not None:
+            set_inpath(path)
+        self._lnum = 1
+        if (set_lnum := self._set_lnum) is not None:
+            set_lnum(1)
+        self._thead = TXXX
+        util.typ.clear()
+        while True:
+            lnk = Lnk()
+            t = self._parselnk(lnk)
+            if t == TDBGFILE:
+                self.expect(TSTR)
+                dbgfile(tokval.str)
+            elif t == TFUNC:
+                lnk.align = 16
+                func(self._parsefn(lnk))
+            elif t == TDATA:
+                self._parsedat(data, lnk)
+            elif t == TTYPE:
+                self._parsetyp()
+            elif t == TEOF:
+                return
+            else:
+                self.err('top-level definition expected')
 
 
 def parse(
@@ -1224,33 +1228,24 @@ def parse(
         dbgfile: ta.Callable[[str], None],
         data: ta.Callable[[Dat], None],
         func: ta.Callable[[Fn], None],
+        set_inpath: ta.Callable[[str], None] | None = None,
+        set_lnum: ta.Callable[[int], None] | None = None,
 ) -> None:
-    global _inf, _pos, _thead, _lnum
-
-    _inf = f.read()
-    _pos = 0
-    set_inpath(path)
-    _lnum = 1
-    set_lnum(1)
-    _thead = TXXX
-    util.typ.clear()
-    while True:
-        lnk = Lnk()
-        t = _parselnk(lnk)
-        if t == TDBGFILE:
-            expect(TSTR)
-            dbgfile(tokval.str)
-        elif t == TFUNC:
-            lnk.align = 16
-            func(_parsefn(lnk))
-        elif t == TDATA:
-            _parsedat(data, lnk)
-        elif t == TTYPE:
-            _parsetyp()
-        elif t == TEOF:
-            return
-        else:
-            err('top-level definition expected')
+    if set_inpath is None:
+        from .check import set_inpath
+    if set_lnum is None:
+        from .check import set_lnum
+    _Parser(
+        path,
+        set_inpath,
+        set_lnum,
+    ).parse(
+        f,
+        path,
+        dbgfile,
+        data,
+        func,
+    )
 
 
 ##

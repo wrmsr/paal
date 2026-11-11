@@ -1,6 +1,8 @@
-"""Method reads on a class receiver (docs/54): `Cls.cm(x)` with a classmethod pushes (its function, Cls), `Cls.sm(x)`
+"""
+Method reads on a class receiver (docs/54): `Cls.cm(x)` with a classmethod pushes (its function, Cls), `Cls.sm(x)`
 with a staticmethod and `Cls.fn(x)` with a plain function push (the function, NULL) - no bound method, no lookup -
-guarded by the class's identity and version. Rebinding the attribute moves the version: the generic path answers."""
+guarded by the class's identity and version. Rebinding the attribute moves the version: the generic path answers.
+"""
 import dis
 
 from .. import _rt

@@ -119,8 +119,10 @@ def get() -> Diagnostics:
 
 
 class AttrMiss(ta.NamedTuple):
-    """One LOAD_ATTR site that took the generic path (docs/50): where, which name, how often, and whether the site had
-    an inline cache that missed (else it was never cached - the baseline tier, or a shape nothing specializes)."""
+    """
+    One LOAD_ATTR site that took the generic path (docs/50): where, which name, how often, and whether the site had
+    an inline cache that missed (else it was never cached - the baseline tier, or a shape nothing specializes).
+    """
 
     qualname: str
     filename: str

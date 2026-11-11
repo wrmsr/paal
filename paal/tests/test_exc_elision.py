@@ -1,7 +1,9 @@
-"""Raises elided into their handlers (docs/54): an instance-value attribute read or delete that finds the attribute
+"""
+Raises elided into their handlers (docs/54): an instance-value attribute read or delete that finds the attribute
 absent, under `except AttributeError:` with nothing before its POP_EXCEPT, enters the handler body directly - no
 exception object, no traceback - with every observable the same: results, the handled exception around it, refcounts;
-a rebinding of AttributeError, or any guard miss, raises for real."""
+a rebinding of AttributeError, or any guard miss, raises for real.
+"""
 import dis
 import sys
 

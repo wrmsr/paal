@@ -1,5 +1,7 @@
-"""The generic-op census (docs/54): under PAAL_DIAG=generic_ops every generic lowering of optimized code counts its
-site, read back per (function, offset, opcode) - the instrument for the diffuse remainder. Off, nothing is counted."""
+"""
+The generic-op census (docs/54): under PAAL_DIAG=generic_ops every generic lowering of optimized code counts its
+site, read back per (function, offset, opcode) - the instrument for the diffuse remainder. Off, nothing is counted.
+"""
 import dis
 
 import pytest

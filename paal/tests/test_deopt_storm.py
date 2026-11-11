@@ -1,4 +1,5 @@
-"""A deopt storm names its site (docs/53).
+"""
+A deopt storm names its site (docs/53).
 
 A site specialized on compact ints that meets two big ints deopts on every run; cold-path pruning cannot fix a hot-path
 guard. The extension counts each deopt at the instruction the interpreter resumed at, and the storm's recompile drops

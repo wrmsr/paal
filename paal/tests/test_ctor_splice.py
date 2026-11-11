@@ -1,8 +1,10 @@
-"""A constructor splice (docs/54): `Cls(args)` / `Cls(k=v)` with a plain class whose __init__ only stores into the
+"""
+A constructor splice (docs/54): `Cls(args)` / `Cls(k=v)` with a plain class whose __init__ only stores into the
 fresh instance is allocated at the call and __init__'s body spliced - self owned in the body's local 0, the stores
 through the attribute-store cache, the instance the result. Positional and keyword calls (keyword-only parameters
 included), a computed field, a property read of an argument, references balanced, a deopt inside the body discarding
-the half-built instance, and the class changed under the plan."""
+the half-built instance, and the class changed under the plan.
+"""
 import dis
 import sys
 
