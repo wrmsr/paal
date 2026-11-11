@@ -29,6 +29,7 @@ from ..cpy.layout import object_layout
 from ..feedback import BOUND_METHOD_BIT
 from ..feedback import BUILTIN_BIT
 from ..feedback import CLASS_RECEIVER_BIT
+from ..feedback import INSTANCE_BIT
 from ..feedback import POLYMORPHIC
 from ..feedback import FeedbackBuffer
 from ..mir import Function
@@ -676,7 +677,7 @@ class _Lowering:
         # eager path unchanged. In eager mode this is just `_instr`.
         if not self._registers:
             return self._instr(instr)
-        if instr.offset in self._fused_nulls and self._inline_ctx is None:
+        if instr.offset in self._fused_nulls:
             # the PUSH_NULL a plain-form method read has fused (docs/52): its slot is already written, and the
             # vstack must not push over it - it just grows to the new depth, all in localsplus
             self._materialize()
@@ -1538,7 +1539,7 @@ class _Lowering:
 
     def _instr(self, instr: DecodedInstr) -> Env:
         oi = instr.opinfo
-        if instr.offset in self._fused_nulls and self._inline_ctx is None:
+        if instr.offset in self._fused_nulls:
             self._sync_sp(instr.stack_depth + 1)  # the fused read put self_or_null in this slot already (docs/52)
             return {}
         if instr.offset in self._method_cache:
@@ -1848,7 +1849,10 @@ class _Lowering:
                 self._b.block(miss)
 
         self._b.block(generic)
-        if self._cur_region:
+        if self._inline_ctx is not None:
+            # inside a body (docs/53): a miss is the inline deopt - the interpreter re-runs the whole call
+            self._b.jmp(self._error_dest(instr, instr.stack_depth))
+        elif self._cur_region:
             # in a carried region the generic getattr must not run - it is arbitrary Python (a descriptor) that could
             # observe the frame's stale carried slots. Rebox the carried locals and re-run this LOAD_ATTR in ceval.
             self._flush_carried(instr.stack_depth)
@@ -2019,11 +2023,14 @@ class _Lowering:
 
         self._b.block(hit)
         scratch = self._plan_scratch[id(plan)]
-        self._b.store(self._b.sr_dup(owner), scratch, ty=Ty.L)  # self: the body's local 0, an owned dup
+        self._b.store(self._b.sr_borrow(owner), scratch, ty=Ty.L)  # self: the body's local 0, a borrow (docs/53)
+        for i in range(1, plan.callee_nlocalsplus):  # the getter's own locals: unbound at entry
+            self._b.store(self._b.sr_null(), self._b.add(scratch, i * 8), ty=Ty.L)
         body_result = self._lower_inline_body(instr, plan, scratch)
         if isinstance(body_result, _Unboxed):  # (only a nested body forwards a raw number; this is the outermost)
             raise TypeError('a property body forwarded an unboxed result')
-        self._b.sr_close(self._b.load(scratch, ty=Ty.L))  # release the dup
+        for i in sorted(plan.rebound_locals()):  # whatever the body bound - over self, or its own locals - is owned
+            self._b.sr_xclose(self._b.load(self._b.add(scratch, i * 8), ty=Ty.L))
         self._b.store(body_result, self._slot_addr(base), ty=Ty.L)  # attr replaces owner (depth unchanged)
         self._b.sr_close(owner)                                    # DECREF_INPUTS: the owner (frame shows attr)
         self._sync_sp(instr.stack_depth)
@@ -2082,7 +2089,9 @@ class _Lowering:
         self._b.jmp(after)
 
         self._b.block(generic)
-        if self._cur_region:
+        if self._inline_ctx is not None:
+            self._b.jmp(self._error_dest(instr, instr.stack_depth))  # inside a body (docs/53): the inline deopt
+        elif self._cur_region:
             self._flush_carried(instr.stack_depth)
             self._emit_deopt_to_ceval(instr)
         else:
@@ -2679,8 +2688,8 @@ class _Lowering:
         # a bound method of a plain function (docs/50): the function's code, marked (BOUND_METHOD_BIT)
         self._b.jnz(self._b.cmp('ceql', tp, _OBJ.method_type_addr, ty=Ty.W), is_method, not_method)
         self._b.block(not_method)
-        self._b.store(POLYMORPHIC, word, ty=Ty.L)
-        self._b.jmp(done)
+        # anything else - a weakref, a callable instance (docs/53): its type, marked (INSTANCE_BIT), the same machine
+        self._record_callee(word, self._b.or_(tp, INSTANCE_BIT), done)
         self._b.block(is_method)
         im_func = self._b.load(self._b.add(callable_o, _OBJ.method_func_offset), ty=Ty.L)
         func_is_func = self._new_cont()
@@ -3021,31 +3030,37 @@ class _Lowering:
             self._b.block(hit)
             first_arg = base + (2 if arm.is_function_call else 1)  # a method plan's self is in the self_or_null slot
             first_local = 0
+            # The body's arguments are BORROWS of the caller's window (docs/53): the window is untouched through the
+            # body and outlives it, so each argument's reference is covered - no refcount on the way in, and a local
+            # the body never rebinds needs no close on the way out (the known-tag pass folds the body's own dups and
+            # closes of them away too). A local the body may rebind holds an owned value after that: closed at the end
+            # (a borrow still there is a no-op close at run time, by its tag).
             if arm.bound:
-                # the method's __self__ is the body's first local (docs/50), owned: the method object in the window
-                # keeps it alive, but the body's reads want a stackref of their own kind
+                # the method's __self__ is the body's first local (docs/50): the method object in the window keeps it
                 im_self = self._b.load(self._b.add(callable_o, _OBJ.method_self_offset), ty=Ty.L)
-                self._b.store(self._b.sr_new(im_self), scratch, ty=Ty.L)
+                self._b.store(self._b.sr_borrow(im_self), scratch, ty=Ty.L)
                 first_local = 1
             passed = arm.argcount - arm.defaults_needed
-            for i in range(first_local, passed):  # self + positional args into scratch locals as OWNED dups
+            for i in range(first_local, passed):  # self + positional args into scratch locals, borrowed
                 src = self._b.load(self._slot_addr(first_arg + i - first_local), ty=Ty.L)
-                dup = self._b.sr_dup(src)
-                self._b.store(dup, self._b.add(scratch, i * 8), ty=Ty.L)
+                self._b.store(self._b.sr_borrow(src), self._b.add(scratch, i * 8), ty=Ty.L)
             if arm.defaults_needed:
                 # the rest from the function's __defaults__ (the guard found it long enough), its last
-                # `defaults_needed` items in order - CPython's CALL_PY_WITH_DEFAULTS (docs/50); owned like the args
+                # `defaults_needed` items in order - CPython's CALL_PY_WITH_DEFAULTS (docs/50); the function in the
+                # window keeps its defaults tuple, the tuple its items: borrowed too
                 defaults, ndefaults = check.not_none(gv.defaults), check.not_none(gv.ndefaults)
                 items = self._b.add(defaults, _OBJ.tuple_items_offset)
                 first_default = self._b.mul(self._b.sub(ndefaults, arm.defaults_needed), 8)
                 for j in range(arm.defaults_needed):
                     item = self._b.load(self._b.add(self._b.add(items, first_default), j * 8), ty=Ty.L)
-                    self._b.store(self._b.sr_new(item), self._b.add(scratch, (passed + j) * 8), ty=Ty.L)
+                    self._b.store(self._b.sr_borrow(item), self._b.add(scratch, (passed + j) * 8), ty=Ty.L)
+            for i in range(arm.argcount, arm.callee_nlocalsplus):  # the body's own locals (docs/53): unbound at entry
+                self._b.store(self._b.sr_null(), self._b.add(scratch, i * 8), ty=Ty.L)
             # a nested call (one arm; its miss is a deopt) may forward a raw-number result unboxed (docs/44)
             forward = self._inline_ctx is not None and len(arms) == 1
             body_result = self._lower_inline_body(instr, arm, scratch, forward=forward)  # owned, transferred to us
-            for i in range(arm.argcount):  # release the arg dups
-                self._b.sr_close(self._b.load(self._b.add(scratch, i * 8), ty=Ty.L))
+            for i in sorted(arm.rebound_locals()):  # release what the body bound: over its arguments, or its own locals
+                self._b.sr_xclose(self._b.load(self._b.add(scratch, i * 8), ty=Ty.L))
             self._close_slot(base, 'paal_sr_close')       # DECREF_INPUTS: callable (owned func ref)
             self._close_slot(base + 1, 'paal_sr_xclose')  # self_or_null (a borrow here -> no-op)
             for k in range(instr.oparg):
@@ -3146,13 +3161,14 @@ class _Lowering:
         saved = (self._lp, self._nlp, self._feedback, self._specialize, self._const_rhs,
                  self._method_cache, self._decoded, self._registers, self._vstack, self._inline_plans,
                  self._attr_cache, self._consts, self._global_cells, self._class_values, self._class_attrs,
-                 self._property_plans)
+                 self._property_plans, self._fused_nulls)
         self._lp = scratch
         self._nlp = plan.callee_nlocalsplus
         self._feedback = None
         self._specialize = plan.spec or {}
         self._const_rhs = plan.const_rhs or {}
-        self._method_cache = {}
+        self._method_cache = plan.method_cache or {}  # the body's own (docs/53), keyed by its offsets
+        self._fused_nulls = plan.fused_nulls
         self._attr_cache = {}
         self._class_values = {}
         self._class_attrs = {}
@@ -3229,6 +3245,11 @@ class _Lowering:
                     self._materialize()  # the cached read writes its scratch slot directly
                     self._inline_load_global(ci, plan)
                     self._vstack = [None] * (ci.stack_depth + 1 + (ci.oparg & 1))
+                elif ci.opinfo.name == 'CALL' and ci.offset in plan.weakref_calls:
+                    # a weakref's call (docs/53): C, no Python; its window materialized for the deopt on a guard miss
+                    self._materialize()
+                    self._inline_weakref_call(ci)
+                    self._vstack = [None] * (ci.stack_depth - 1)
                 elif ci.opinfo.name == 'CALL':
                     # a nested inline (docs/44; purity planning admits no other CALL): its window materialized, so a
                     # deopt anywhere below releases it from this body's scratch
@@ -3239,6 +3260,16 @@ class _Lowering:
                     self._vstack = [None] * (ci.stack_depth - sub.n_in + 1)
                     if forwarded is not None:  # its raw-number result, unboxed (docs/44)
                         self._vstack[-1] = forwarded
+                elif ci.opinfo.name == 'LOAD_ATTR' and plan.class_attrs and ci.offset in plan.class_attrs:
+                    # a class receiver's attribute in the body (docs/53): the attr replaces the owner, a miss deopts
+                    self._materialize()
+                    self._lower_class_attr(ci, plan.class_attrs[ci.offset])
+                    self._vstack = [None] * ci.stack_depth
+                elif ci.opinfo.name == 'LOAD_ATTR' and plan.method_cache and ci.offset in plan.method_cache:
+                    # the body's own method cache (docs/53): (func, self) on a hit, the inline deopt on a miss
+                    self._materialize()
+                    self._lower_method_cache(ci, (plan.method_cache[ci.offset],))
+                    self._vstack = [None] * (ci.stack_depth + 1)
                 elif ci.opinfo.name == 'LOAD_ATTR':
                     if plan.slot_attrs and ci.offset in plan.slot_attrs:
                         self._inline_slot_attr(ci, plan.slot_attrs[ci.offset])  # vstack-native baked-offset read
@@ -3272,7 +3303,7 @@ class _Lowering:
         (self._lp, self._nlp, self._feedback, self._specialize, self._const_rhs,
          self._method_cache, self._decoded, self._registers, self._vstack, self._inline_plans,
          self._attr_cache, self._consts, self._global_cells, self._class_values, self._class_attrs,
-         self._property_plans) = saved
+         self._property_plans, self._fused_nulls) = saved
         self._names = saved_names
         for label, fault_depth in deopts:
             self._emit_inline_deopt(label, fault_depth, ctx)
@@ -3354,6 +3385,8 @@ class _Lowering:
 
         self._b.block(after)
         self._inline_take_attr(instr, pos, owner_ref, slot, fallback_addr=entry.descr_addr if entry.fallback else 0)
+        if instr.oparg & 1:  # the method form of an instance value (docs/53): the value, then CPython's NULL above it
+            self._vstack.append(self._b.sr_null())
 
     def _inline_take_attr(
             self, instr: DecodedInstr, pos: int, owner_ref: Value, slot: Value, *, fallback_addr: int = 0) -> None:
@@ -3498,10 +3531,10 @@ class _Lowering:
         # first - ceval must see them boxed. With _inline_ctx cleared by then, the flush's rebox OOM edge routes to
         # the frame exit instead of queueing another inline deopt (no regress).
         self._b.block(label)
-        for d in range(fault_depth):
-            self._close_scratch(ctx.scratch, ctx.callee_nlp + d)  # the op's live operand-stack inputs (scratch)
-        for i in range(ctx.argcount):
-            self._close_scratch(ctx.scratch, i)                   # the owned arg dups (scratch locals)
+        # the op's live operand-stack inputs and the body's locals (scratch) - arguments (borrows: no-op closes) and its
+        # own, NULL or bound: one call each (docs/53)
+        self._close_slots_cold(self._b.add(ctx.scratch, ctx.callee_nlp * 8), fault_depth)
+        self._close_slots_cold(ctx.scratch, ctx.callee_nlp)
         if ctx.outer_call is not None:
             # a nested body (docs/44): continue as the enclosing body's deopt at its CALL - emitted with the enclosing
             # body's state restored, so this queues on its deopt list
@@ -3514,9 +3547,30 @@ class _Lowering:
         self._b.set_instr_ptr(ctx.call_instr.resume_offset)
         self._b.ret(_DEOPT_SENTINEL)
 
-    def _close_scratch(self, scratch: Value, index: int) -> None:
-        ref = self._b.load(self._b.add(scratch, index * 8), ty=Ty.L)
-        self._b.sr_xclose(ref)
+    def _inline_weakref_call(self, instr: DecodedInstr) -> None:
+        # CALL of a weakref with no arguments inside a body (docs/53): the callable exactly weakref.ref (a subclass
+        # could define __call__) - else the inline deopt - then PyWeakref_GetRef in C, which runs no Python: the
+        # referent (owned) or None. The window [callable, NULL] is consumed; the result takes the callable's slot.
+        depth = instr.stack_depth
+        base = self._nlp + depth - 2
+        callable_o = self._borrow_obj(self._b.load(self._slot_addr(base), ty=Ty.L))
+        ok = self._new_cont()
+        self._b.jnz(
+            self._b.cmp('ceql', self._py_type(callable_o), _OBJ.weakref_type_addr, ty=Ty.W),
+            ok, self._error_dest(instr, depth))
+        self._b.block(ok)
+        res = check.not_none(self._b.call(self._fnptr(self._h['paal_weakref_call']), [(Ty.L, callable_o)], ty=Ty.L))
+        self._close_slot(base, 'paal_sr_close')       # the weakref
+        self._close_slot(base + 1, 'paal_sr_xclose')  # the NULL
+        self._b.store(self._b.sr_steal(res), self._slot_addr(base), ty=Ty.L)
+        self._sync_sp(depth - 1)
+
+    def _close_slots_cold(self, first: Value, n: int) -> None:
+        # Close `n` slots from `first` on a path that almost never runs (docs/53): a landing pad's unwind, a deopt. One
+        # call into the runtime (paal_close_slots: NULL each slot, then close it - the close discipline) instead of the
+        # inline refcount form per slot, which is code the hot path never sees and pyqbe pays for all the same.
+        if n > 0:
+            self._b.call(self._fnptr(self._h['paal_close_slots']), [(Ty.L, first), (Ty.L, Const(n))], ty=None)
 
     def _emit_traceback_here(self) -> None:
         self._b.call(
@@ -3564,8 +3618,7 @@ class _Lowering:
         exc = check.not_none(self._b.call(
             self._fnptr(self._h['PyErr_GetRaisedException']), [(Ty.L, self._tstate)], ty=Ty.L,
         ))
-        for d in range(handler.level, fault_depth):
-            self._close_slot(self._nlp + d, 'paal_sr_xclose')
+        self._close_slots_cold(self._slot_addr(self._nlp + handler.level), fault_depth - handler.level)
         slot = handler.level
         if handler.lasti:
             # lasti exactly as ceval's unwinder pushes it - PyStackRef_TagInt of the faulting instruction's code-unit

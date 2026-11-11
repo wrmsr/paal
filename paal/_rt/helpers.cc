@@ -170,6 +170,37 @@ paal_sr_xclose(_PyStackRef ref)
 }
 
 
+// A weakref's call (docs/53): weakref.ref.__call__ with no arguments is PyWeakref_GetRef - the referent, a new
+// reference, or None when it is gone. No Python runs (no callback fires on a read), so an inlined body may make this
+// call and stay pure; the generated code guards the callable's type (weakref.ref exactly: a subclass could define
+// __call__) and the argument count. Returns an owned reference, never NULL.
+static PyObject *
+paal_weakref_call(PyObject *wr)
+{
+    PyObject *obj = nullptr;
+    if (PyWeakref_GetRef(wr, &obj) < 0 || obj == nullptr) {
+        PyErr_Clear();  // (GetRef fails only for a non-weakref, which the guard excludes)
+        return Py_NewRef(Py_None);
+    }
+    return obj;
+}
+
+
+// Close `n` consecutive stack slots (docs/53): each slot NULLed before its value is closed (the close discipline,
+// docs/42 - a close may run a __del__ that collects, and the slot may still be GC-visible), as the generated code's
+// per-slot form does. One call on the cold paths - an exception landing pad's unwind, an inlined body's deopt - where
+// the per-slot inline refcount form was three blocks a slot of code that almost never runs.
+static void
+paal_close_slots(_PyStackRef *slots, Py_ssize_t n)
+{
+    for (Py_ssize_t i = 0; i < n; i++) {
+        _PyStackRef ref = slots[i];
+        slots[i] = PyStackRef_NULL;
+        PyStackRef_XCLOSE(ref);
+    }
+}
+
+
 static PyObject *
 paal_sr_as_object_borrow(_PyStackRef ref)
 {
@@ -2314,6 +2345,8 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_check_exc_match", reinterpret_cast<uintptr_t>(paal_check_exc_match)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_pop_except", reinterpret_cast<uintptr_t>(paal_pop_except)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_xclose", reinterpret_cast<uintptr_t>(paal_sr_xclose)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_close_slots", reinterpret_cast<uintptr_t>(paal_close_slots)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_weakref_call", reinterpret_cast<uintptr_t>(paal_weakref_call)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_is_false", reinterpret_cast<uintptr_t>(paal_sr_is_false)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_is_true", reinterpret_cast<uintptr_t>(paal_sr_is_true)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_as_object_borrow", reinterpret_cast<uintptr_t>(paal_sr_as_object_borrow)) < 0 ||

@@ -1,4 +1,5 @@
 import threading
+import time
 import traceback
 import types
 import typing as ta
@@ -33,9 +34,17 @@ _RETIER_THRESHOLD = 64
 # address instead (unresolved_callees), so this covers only the window between a callee's compile and its feedback.
 _MAX_RETIERS = 3
 
+# ... and only when the compile itself was cheaper than this (docs/53): a 600-bytecode function takes the JIT thread
+# seconds per compile, and three re-tiers plus a recompile per callee landing were 15 s of it for one function - more
+# than any spliced body in it can return. Past this cost a compile keeps what it got: no re-arm, no wait on a callee.
+_RETIER_MAX_COMPILE_S = 1.0
+
 # A deopt storm (docs/50): this many deopts of one optimized compile (the extension counts them and asks for a
 # recompile every 64) drops the speculation that can cause one - bodies with cold paths - from that code, once.
 _DEOPT_STORM = 64
+# A storm names its sites (docs/53): an instruction that took a quarter of the storm's deopts is despecialized in the
+# recompile. Storms past this many are from something a recompile cannot fix; the code stays as it is.
+_MAX_STORMS = 4
 
 
 ##
@@ -206,16 +215,32 @@ class JitRuntime:
             # tier up to the optimizing tier; _lookup_feedback lets it specialize inlined callee bodies from the
             # callees' own recorded feedback.
             prev_md = self._compiled_metadata.get(code) or {}
-            deopts_now = _rt.get_code_state(code)['deopts']
+            code_state = _rt.get_code_state(code)
+            deopts_now = code_state['deopts']
             storm = (
                 prev_md.get('kind') == 'optimized' and
                 deopts_now - prev_md.get('deopts_at_compile', 0) >= _DEOPT_STORM)
             allow_cold = prev_md.get('cold_paths', True) and not storm
-            if storm and prev_md.get('storms', 0):
-                return  # one recompile per storm-prone code: a second storm is from something a recompile cannot fix
+            despecialize = frozenset(prev_md.get('despecialized', ()))
+            if storm:
+                # The sites that stormed (docs/53): the extension counts each native run's deopt at the instruction the
+                # interpreter resumed at. A hot-path guard - two big ints subtracted at a site specialized on compact
+                # ints, a dead weakref sending an inlined getter down its cold tail, every call - is nothing cold-path
+                # pruning fixes: the recompile drops that instruction's specialization or plan instead. A storm with no
+                # new site to drop (or past _MAX_STORMS) is from something a recompile cannot fix.
+                prev_sites = prev_md.get('deopt_sites_at_compile', {})
+                stormed = frozenset(
+                    off for off, n in code_state['deopt_sites'].items()
+                    if n - prev_sites.get(off, 0) >= _DEOPT_STORM // 4)
+                storms = prev_md.get('storms', 0)
+                if storms >= _MAX_STORMS or (storms and not (stormed - despecialize)):
+                    return
+                despecialize |= stormed
+            started = time.monotonic()
             compiled = self._opto.compile(
                 code, feedback=prev_feedback, callee_feedback=self._lookup_feedback, resolve_code=self._resolve_code,
-                allow_cold=allow_cold)
+                allow_cold=allow_cold, despecialize=despecialize or None)
+            compile_seconds = time.monotonic() - started
 
             if isinstance(compiled, CompileFailure):
                 # keep the working baseline code - a tier-up failure is not fatal - but keep the diagnostic retrievable
@@ -229,18 +254,25 @@ class JitRuntime:
                 retiers = prev.get('retiers', 0) + (1 if prev_kind == 'optimized' else 0)
                 ta.cast(dict, compiled.metadata)['retiers'] = retiers  # (build_compiled's dict)
                 ta.cast(dict, compiled.metadata)['deopts_at_compile'] = deopts_now
+                ta.cast(dict, compiled.metadata)['deopt_sites_at_compile'] = dict(code_state['deopt_sites'])
                 ta.cast(dict, compiled.metadata)['storms'] = prev.get('storms', 0) + (1 if storm else 0)
+                if despecialize:
+                    ta.cast(dict, compiled.metadata)['despecialized'] = tuple(sorted(despecialize))
+                ta.cast(dict, compiled.metadata)['compile_seconds'] = round(compile_seconds, 3)
                 self._compiled_metadata[code] = compiled.metadata
 
             # Bounded re-tier (docs/33, 50): an opto compile whose plans were held back re-arms with a longer fuse, up
             # to _MAX_RETIERS times, so the caller recompiles after its callees have run hot; a callee not compiled
-            # yet re-queues it when that callee compiles (below).
+            # yet re-queues it when that callee compiles (below). Neither for a compile that cost more than
+            # _RETIER_MAX_COMPILE_S (docs/53).
+            cheap = compile_seconds <= _RETIER_MAX_COMPILE_S
             retier = _RETIER_THRESHOLD if (
-                compiled.metadata.get('inline_pending') and retiers < _MAX_RETIERS) else 0
+                cheap and compiled.metadata.get('inline_pending') and retiers < _MAX_RETIERS) else 0
             _rt.attach_code(code, compiled.mem, 0, compiled.metadata, retier, _runs_under_monitoring(code))
-            with self._lock:
-                for addr in compiled.metadata.get('unresolved_callees', ()):
-                    self._waiting.setdefault(addr, []).append(weakref.ref(code))
+            if cheap:
+                with self._lock:
+                    for addr in compiled.metadata.get('unresolved_callees', ()):
+                        self._waiting.setdefault(addr, []).append(weakref.ref(code))
             self._wake_waiters(code)
             return
 

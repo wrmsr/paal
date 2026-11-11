@@ -195,6 +195,10 @@ def _build_specs() -> tuple[Amd64Encoding, ...]:  # noqa: PLR0915
         op_acc = 0xa8 if width == 8 else 0xa9
         gp = (C.GPR, width)
         b.add('test' + suffix, (op_mr,), (_reg(*gp), _rm(*gp)), prefixes=prefixes, rex_w=rex_w, opsize16=opsize16)
+        # TEST is symmetric: GNU as takes the memory operand first too (`testl -68(%rbp), %r9d`, which qbe emits for a
+        # branch on an AND with a spilled operand) and encodes it as the MR form above - so does this
+        b.add('test' + suffix, (op_mr,), (_rm(*gp, reg_ok=False), _reg(*gp)), prefixes=prefixes, rex_w=rex_w,
+              opsize16=opsize16)
         imm_size = 1 if width == 8 else (2 if width == 16 else 4)
         b.add('test' + suffix, (op_acc,), (ImmRole(imm_size, opsize=width), AccRole(width)), prefixes=prefixes,
               rex_w=rex_w, opsize16=opsize16, priority=10)

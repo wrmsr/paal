@@ -11,6 +11,7 @@ import dis
 import os
 import types
 import typing as ta
+import weakref
 
 from .. import _rt
 from ..codeinfo import CodeInfo
@@ -46,9 +47,10 @@ from .frontend import decode
 from .inline import InlinePlan
 from .inline import ResolvedCallee
 from .inline import analyze_inline
-from .inline import consuming_call
+from .inline import consuming_call_across
 from .inline import function_call_plan
 from .inline import inline_global_key
+from .inline import method_plan
 from .inline import plan_is_pure
 from .inline import property_plan
 from .loops import LoopCarryPlan
@@ -412,7 +414,9 @@ def _specialize_inline_plan(
     pending = any(
         (site := readout.get(instr.offset)) is not None and any(o.state == 'unobserved' for o in site.operands)
         for instr in plan.hot_instrs()
-        if instr.opinfo.name in ('BINARY_OP', 'COMPARE_OP', 'CALL')  # (a CALL: a nested inline still to plan)
+        # (a CALL: a nested inline still to plan; a LOAD_ATTR: a body's own reads - docs/53 - whose first native run
+        # may be in flight while this compile reads the buffer, its later sites not yet written)
+        if instr.opinfo.name in ('BINARY_OP', 'COMPARE_OP', 'CALL', 'LOAD_ATTR')
     )
 
     spec, const_rhs = _plan_specialization(plan.callee, fb)
@@ -444,6 +448,71 @@ def _specialize_inline_plan(
     # The body's own calls (docs/44): each CALL whose recorded callee - from the callee's own CALL-site feedback - is
     # itself inlinable gets a nested plan, specialized the same way, down to _MAX_INLINE_DEPTH levels and within one
     # instruction budget for the whole tree.
+    # The body's weakref calls (docs/53): `self.__ref()` - a CALL of no arguments whose callable stayed exactly
+    # weakref.ref (recorded as an instance callable) is PyWeakref_GetRef in C, no Python: pure, its guard the type.
+    weakref_calls: set[int] = set()
+    for instr in plan.hot_instrs():
+        if instr.opinfo.name == 'CALL' and instr.oparg == 0:
+            site = readout.get(instr.offset)
+            if site is not None and site.operands and site.operands[0].instance and \
+                    site.operands[0].type is weakref.ref:
+                weakref_calls.add(instr.offset)
+
+    # The body's plain-form method reads fused with their PUSH_NULL (docs/53): `check.not_none(x)` inside a getter.
+    # Planned as the caller's are (the receiver's type, from the body's own feedback, with CPython's method-cache
+    # guards), the PUSH_NULL lowered to nothing, and the CALL that consumes the pair planned as a METHOD call below.
+    method_cache: dict[int, MethodCacheEntry] = {}
+    fused: set[int] = set()
+    method_calls: dict[int, tuple[MethodCacheEntry, types.FunctionType, type]] = {}
+    layout = _rt.get_type_layout()
+    for block in plan.callee.blocks:
+        if block.label in plan.cold:
+            continue
+        for k, (la, pn) in enumerate(zip(block.instrs, block.instrs[1:])):
+            if la.opinfo.name != 'LOAD_ATTR' or (la.oparg & 1) or pn.opinfo.name != 'PUSH_NULL' or \
+                    la.offset in planned or la.offset in value_attrs:
+                continue
+            site = readout.get(la.offset)
+            if site is None or not site.is_monomorphic or site.operands[0].type is None or \
+                    site.operands[0].receiver is not None:
+                continue
+            call = consuming_call_across(plan.callee, block, k)
+            if call is None:
+                continue
+            recv_type = site.operands[0].type
+            name = plan.callee_code.co_names[la.oparg >> 1]
+            resolved = _resolve_method(recv_type, name, layout['version_offset'], layout['managed_dict_flag'])
+            if resolved is not None:
+                func, version = resolved
+                mentry = MethodCacheEntry(id(recv_type), version, id(func))
+            elif (pm := _rt.plan_instance_method(recv_type, name)) is not None:
+                func, version, keys_version, valid_off = pm
+                mentry = MethodCacheEntry(id(recv_type), version, id(func), keys_version, valid_off)
+            else:
+                continue
+            if not isinstance(func, types.FunctionType):
+                continue
+            method_cache[la.offset] = mentry
+            fused.add(pn.offset)
+            pins += [recv_type, func]
+            method_calls[call.offset] = (mentry, func, recv_type)
+
+    # The body's class-receiver reads (docs/53): `IoPipeline.State.READY` inside `is_ready` - each receiver one class,
+    # itself, planned exactly as a caller's (docs/52) and pinned with its value.
+    class_attrs: dict[int, ClassAttrEntry] = {}
+    for instr in plan.hot_instrs():
+        if instr.opinfo.name != 'LOAD_ATTR' or (instr.oparg & 1) or instr.offset in planned or \
+                instr.offset in value_attrs or instr.offset in method_cache:
+            continue
+        site = readout.get(instr.offset)
+        if site is None or not site.is_monomorphic or (recv := site.operands[0].receiver) is None:
+            continue
+        ca = _rt.plan_class_attr(recv, plan.callee_code.co_names[instr.oparg >> 1])
+        if ca is None:
+            continue
+        class_attrs[instr.offset] = ClassAttrEntry(ca[0], ca[1], id(ca[2]), ca[3])
+        pins += [recv, ca[2]]
+
     if budget is None:
         budget = [_MAX_INLINE_INSTRS - len(plan.callee.instrs)]
     nested: dict[int, InlinePlan] = {}
@@ -453,9 +522,16 @@ def _specialize_inline_plan(
             # the body's own callees not compiled yet (docs/50): the caller recompiles when one of them lands too
             unresolved += _unresolved_callees(fb, resolve_code)
         for instr in plan.hot_instrs():
-            if instr.opinfo.name != 'CALL' or (rc := callees.get(instr.offset)) is None:
+            if instr.opinfo.name != 'CALL' or instr.offset in weakref_calls:
                 continue
-            sub = function_call_plan(instr, rc.code, bound=rc.bound, allow_cold=allow_cold)
+            if (mc := method_calls.get(instr.offset)) is not None:
+                mentry, func, recv_type = mc
+                sub = method_plan(
+                    instr, mentry, {id(func): func.__code__}, {id(recv_type): recv_type}, allow_cold=allow_cold)
+            elif (rc := callees.get(instr.offset)) is not None:
+                sub = function_call_plan(instr, rc.code, bound=rc.bound, allow_cold=allow_cold)
+            else:
+                continue
             if sub is None or len(sub.callee.instrs) > budget[0]:
                 continue
             budget[0] -= len(sub.callee.instrs)
@@ -474,6 +550,10 @@ def _specialize_inline_plan(
         pending=pending,
         value_attrs=value_attrs or None,
         nested=nested or None,
+        weakref_calls=frozenset(weakref_calls),
+        method_cache=method_cache or None,
+        fused_nulls=frozenset(fused),
+        class_attrs=class_attrs or None,
     )
 
 
@@ -531,7 +611,7 @@ def _plan_method_cache(
         for b in decoded.blocks
         for k, (la, pn) in enumerate(zip(b.instrs, b.instrs[1:]))
         if la.opinfo.name == 'LOAD_ATTR' and not (la.oparg & 1) and pn.opinfo.name == 'PUSH_NULL' and
-        consuming_call(b.instrs, k) is not None
+        consuming_call_across(decoded, b, k) is not None
     }
 
     def plan_one(recv_type: type, name: str) -> tuple[MethodCacheEntry, object] | None:
@@ -959,6 +1039,7 @@ def codegen(
         deopt_at: frozenset[int] | None = None,
         inline_refcounts: bool | None = None,
         allow_cold: bool = True,
+        despecialize: frozenset[int] | None = None,
 ) -> Codegen:
     tgt = target if target is not None else get_native_target()
     comments = comments_enabled()  # (diagnostics only: annotations, never different code - docs/47)
@@ -998,6 +1079,10 @@ def codegen(
 
     if specialize is not None:
         spec, const_rhs = _plan_specialization(decoded, specialize)
+        if despecialize:
+            # the sites a deopt storm named (docs/53): generic again, whatever the feedback says
+            spec = {off: v for off, v in spec.items() if off not in despecialize}
+            const_rhs = {off: v for off, v in const_rhs.items() if off not in despecialize}
         method_cache, keepalive, poly_method_cache, fused_nulls = _plan_method_cache(
             decoded, specialize, code.co_names)
         attr_cache, attr_keep, class_values, class_attrs = _plan_attr_cache(decoded, specialize, code.co_names)
@@ -1046,6 +1131,8 @@ def codegen(
             # still asks for the re-tier (`pending`), after which it may specialize into a pure one.
             inline_pending = inline_pending or any(p.pending for p in inline_plans.values())
             inline_plans = {off: p for off, p in inline_plans.items() if p.pure}
+            if despecialize:
+                inline_plans = {off: p for off, p in inline_plans.items() if off not in despecialize}  # (docs/53)
             if deep_unresolved:
                 unresolved_callees = tuple(sorted(set(unresolved_callees) | set(deep_unresolved)))
                 inline_pending = True
@@ -1069,6 +1156,8 @@ def codegen(
             property_plans = {off: _stamp_purity(p) for off, p in property_plans.items()}
             inline_pending = inline_pending or any(p.pending for p in property_plans.values())
             property_plans = {off: p for off, p in property_plans.items() if p.pure}
+            if despecialize:
+                property_plans = {off: p for off, p in property_plans.items() if off not in despecialize}  # (docs/53)
             keepalive += prop_keep + [sub.callee_code for p in property_plans.values() for sub in p.tree()]
             keepalive += [o for p in property_plans.values() for sub in p.tree() for o in sub.pins]
             if deep_unresolved:
@@ -1089,7 +1178,7 @@ def codegen(
         global_keys += [record_ctor_key(off) for off, c in record_ctors.items() if c.kind == 'tuple']
         global_keys += [
             inline_global_key(sub, i)
-            for p in (inline_plans or {}).values()
+            for p in [*(inline_plans or {}).values(), *property_plans.values()]  # (a getter's body too, docs/53)
             for sub in p.tree()
             for i in sub.callee.instrs
             if i.opinfo.name == 'LOAD_GLOBAL'

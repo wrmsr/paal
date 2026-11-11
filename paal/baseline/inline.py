@@ -24,6 +24,7 @@ import typing as ta
 
 from .. import _rt
 from .caches import AttrCacheEntry
+from .caches import ClassAttrEntry
 from .caches import MethodCacheEntry
 from .frontend import DecodedCode
 from .frontend import DecodedInstr
@@ -62,6 +63,8 @@ _INLINE_OPS: frozenset[str] = frozenset({
     'POP_JUMP_IF_NOT_NONE',
     'LOAD_ATTR',
     'LOAD_GLOBAL',
+    'PUSH_NULL',       # a plain-form method read's partner (docs/53): fused away, or a NULL store
+    'STORE_FAST',      # a walrus temporary (docs/53): a local beyond the arguments, stored once
     'CALL',
     'BINARY_OP',
     'COMPARE_OP',
@@ -159,9 +162,41 @@ class InlinePlan:
     # guarded by its type's version): pinned by the compiled metadata with the plan's code objects
     pins: tuple[object, ...] = ()
 
+    # the body's CALLs of a weakref with no arguments (docs/53): PyWeakref_GetRef in C, which runs no Python - the
+    # callable's type guarded, a miss the inline deopt
+    weakref_calls: frozenset[int] = frozenset()
+
+    # the body's own method cache (docs/53): {LOAD_ATTR offset -> entry} for plain-form reads fused with the PUSH_NULL
+    # after them (`check.not_none(x)` inside a getter), and those PUSH_NULLs' offsets; the consuming CALL's nested plan
+    # is then a method plan
+    method_cache: dict[int, MethodCacheEntry] | None = None
+    # the body's class-receiver reads (`IoPipeline.State.READY` in a getter; docs/53): planned as the caller's are
+    # (docs/52), from the body's own feedback; a miss inside a body is the inline deopt
+    class_attrs: dict[int, ClassAttrEntry] | None = None
+    fused_nulls: frozenset[int] = frozenset()
+
     @property
     def is_function_call(self) -> bool:
         return self.code_addr != 0
+
+    def rebound_locals(self) -> frozenset[int]:
+        """
+        The body's locals some spliced instruction rebinds or deletes (docs/53). An argument local the body never
+        rebinds holds the caller's value for the whole body - a borrow of the caller's window, which outlives it -
+        so it is never closed; one the body may rebind holds an owned value after that, and is closed at the end.
+        """
+
+        out: set[int] = set()
+        for b in self.callee.blocks:
+            for i in b.instrs:
+                name = i.opinfo.name
+                if name in ('STORE_FAST', 'DELETE_FAST'):
+                    out.add(i.oparg)
+                elif name == 'STORE_FAST_STORE_FAST':
+                    out.update((i.oparg >> 4, i.oparg & 15))
+                elif name == 'STORE_FAST_LOAD_FAST':
+                    out.add(i.oparg >> 4)
+        return frozenset(out)
 
     def hot_instrs(self) -> ta.Iterator[DecodedInstr]:
         """The instructions that are spliced: every hot block's, in order."""
@@ -200,6 +235,8 @@ _PURE_OPS: frozenset[str] = frozenset({
     'COPY',
     'SWAP',
     'POP_TOP',
+    'PUSH_NULL',
+    'STORE_FAST',  # (once per local: plan_is_pure checks - a second store would close a body value, maybe a __del__)
     'IS_OP',
     'NOT_TAKEN',
     'JUMP_FORWARD',
@@ -219,18 +256,32 @@ class ResolvedCallee(ta.NamedTuple):
 
 
 def plan_is_pure(plan: InlinePlan) -> bool:
+    stores: dict[int, int] = {}
     for instr in plan.hot_instrs():
         name = instr.opinfo.name
+        if name == 'STORE_FAST':
+            # a store closes the slot's old value: NULL for a local's first store (an argument's borrow for its first
+            # rebind) - a second store could close a value the body made, and a __del__ is ordinary Python
+            stores[instr.oparg] = stores.get(instr.oparg, 0) + 1
+            if stores[instr.oparg] > 1:
+                return False
+            continue
         if name == 'LOAD_ATTR':
-            # a slot or inline-value read runs no Python on its hit path (a miss is an inline deopt)
+            # a slot or inline-value read runs no Python on its hit path (a miss is an inline deopt); so does the
+            # body's method cache (docs/53)
             if not ((plan.slot_attrs and instr.offset in plan.slot_attrs) or
-                    (plan.value_attrs and instr.offset in plan.value_attrs)):
+                    (plan.value_attrs and instr.offset in plan.value_attrs) or
+                    (plan.method_cache and instr.offset in plan.method_cache) or
+                    (plan.class_attrs and instr.offset in plan.class_attrs)):
                 return False
         elif name in ('BINARY_OP', 'COMPARE_OP'):
             if not (plan.spec and instr.offset in plan.spec):
                 return False
         elif name == 'CALL':
-            # only as a nested inline whose own body is pure (its guard miss is the inline deopt)
+            # only as a nested inline whose own body is pure (its guard miss is the inline deopt), or a weakref's call
+            # (docs/53: C, no Python; its guard miss the inline deopt too)
+            if instr.offset in plan.weakref_calls:
+                continue
             sub = plan.nested.get(instr.offset) if plan.nested else None
             if sub is None or not sub.pure:
                 return False
@@ -254,8 +305,8 @@ def _inlinable_callee(code: types.CodeType, *, allow_cold: bool = True) -> tuple
         return None
     if code.co_cellvars or code.co_freevars:
         return None
-    if code.co_nlocals != code.co_argcount:  # a local var beyond the args -> would need a real callee local slot
-        return None
+    # (locals beyond the arguments - walrus temporaries - live in the scratch frame, NULL at entry, released at the
+    # end and on a deopt; docs/53)
     try:
         decoded = decode(code, refuse_instrumented=False)
     except UnsupportedError:
@@ -268,8 +319,8 @@ def _inlinable_callee(code: types.CodeType, *, allow_cold: bool = True) -> tuple
         for instr in block.instrs:
             if instr.opinfo.name not in _INLINE_OPS:
                 return False
-            if instr.opinfo.name == 'LOAD_ATTR' and (instr.oparg & 1):  # method form pushes a 2nd value - out of scope
-                return False
+            # (the method form of LOAD_ATTR - `self.ref()` - is admitted since docs/53: an instance value read that way
+            # pushes CPython's NULL above it; anything else in that form leaves the body impure, so never spliced)
         last = block.instrs[-1]
         if last.opinfo.name == 'RETURN_VALUE':
             return True
@@ -277,6 +328,10 @@ def _inlinable_callee(code: types.CodeType, *, allow_cold: bool = True) -> tuple
             return False
         return all(s in by_label and by_label[s].offset > block.offset for s in block.successors)
 
+    # a body with a loop is not inlined (its back-edge block could only be cold: a deopt on every iteration - before
+    # docs/53 admitted STORE_FAST the loop's counter kept its entry block cold, which refused the body as a whole)
+    if any(s in by_label and by_label[s].offset <= b.offset for b in decoded.blocks for s in b.successors):
+        return None
     cold = frozenset(b.label for b in decoded.blocks if not hot(b))
     if decoded.entry_label in cold:
         return None
@@ -320,6 +375,8 @@ def _self_attrs_in(instrs: ta.Sequence[DecodedInstr]) -> list[DecodedInstr]:
         elif name == 'LOAD_ATTR':
             owner_is_self = is_self.pop()
             is_self.append(False)
+            if instr.oparg & 1:
+                is_self.append(False)  # the method form's second value (docs/53)
             if owner_is_self:
                 out.append(instr)
 
@@ -343,8 +400,8 @@ def _resolve_value_attrs(
     # A plan that pins a class default (docs/52) adds the default to `pins`.
     out: dict[int, AttrCacheEntry] = {}
     for instr in _self_attr_offsets(callee, cold):
-        if instr.oparg & 1:
-            continue
+        # (the method form too, docs/53: an instance value read as `self.ref()` - CPython's LOAD_ATTR_INSTANCE_VALUE
+        # with its conditional NULL push)
         name = callee_code.co_names[instr.oparg >> 1]
         planned = _rt.plan_instance_attr(recv_type, name)
         if planned is not None:
@@ -371,6 +428,8 @@ def _resolve_slot_attrs(
     # attr (property, class attr, non-self owner, exotic member) is just not slotted.
     out: dict[int, int] = {}
     for instr in _self_attr_offsets(callee, cold):
+        if instr.oparg & 1:
+            continue  # (a slot read in the method form: not planned, so the body stays impure - docs/53)
         if True:  # (each a LOAD_ATTR whose owner is self)
             member = None
             for klass in recv_type.__mro__:
@@ -424,11 +483,11 @@ def analyze_inline(
             else:
                 continue
 
-            call = consuming_call(instrs, k)
+            call = consuming_call_across(decoded, block, k)
             if call is None:
-                continue  # the cache only helps an inline when the method load feeds a CALL in the same block
+                continue  # the cache only helps an inline when the method load feeds a CALL it can reach
 
-            built = [_method_plan(call, e, func_of_addr, type_of_addr, allow_cold=allow_cold) for e in entries]
+            built = [method_plan(call, e, func_of_addr, type_of_addr, allow_cold=allow_cold) for e in entries]
             if built[0] is None:
                 continue
             plan = built[0]
@@ -440,7 +499,7 @@ def analyze_inline(
     return plans, keepalive
 
 
-def _method_plan(
+def method_plan(
         call: DecodedInstr,
         entry: MethodCacheEntry,
         func_of_addr: dict[int, types.CodeType],
@@ -513,6 +572,56 @@ def consuming_call(instrs: ta.Sequence[DecodedInstr], k: int) -> DecodedInstr | 
         if instr.stack_depth - instr.opinfo.pops(instr.oparg) < base + 2:
             return None
     return None
+
+
+def consuming_call_across(decoded: DecodedCode, block: ta.Any, k: int) -> DecodedInstr | None:
+    """
+    `consuming_call`, following the argument computation across blocks (docs/53): `check.state(a and b)` branches
+    before its CALL, and both arms meet there with the pair still below them. Every path from the read must reach the
+    same CALL with nothing in between reaching down into the pair; a path that leaves the function, raises, or loops
+    back refuses. Same-block consumers are found as before.
+    """
+
+    instrs = block.instrs
+    base = instrs[k].stack_depth - 1
+    start = k + 1
+    if not (instrs[k].oparg & 1) and start < len(instrs) and instrs[start].opinfo.name == 'PUSH_NULL':
+        start += 1
+    by_label = {b.label: b for b in decoded.blocks}
+    found: list[DecodedInstr] = []
+    seen: set[str] = set()
+
+    def walk(label: str, from_index: int) -> bool:
+        blk = by_label[label]
+        for instr in blk.instrs[from_index:]:
+            if instr.handler is not None:
+                return False  # an exception edge we would not follow
+            if instr.opinfo.name == 'CALL' and instr.stack_depth - 2 - instr.oparg == base:
+                found.append(instr)
+                return True
+            if instr.stack_depth - instr.opinfo.pops(instr.oparg) < base + 2:
+                return False
+        if blk.instrs and blk.instrs[-1].opinfo.control in ('return', 'raise', 'reraise', 'for_iter'):
+            return False
+        succs = blk.successors
+        if not succs:
+            return False
+        for s in succs:
+            if by_label[s].offset <= blk.offset:
+                return False  # a back-edge: the pair would be live across a loop
+            if s in seen:
+                continue
+            seen.add(s)
+            if not walk(s, 0):
+                return False
+        return True
+
+    seen.add(block.label)
+    if not walk(block.label, start):
+        return None
+    if not found or any(f is not found[0] for f in found):
+        return None
+    return found[0]
 
 
 def _name_addrs(callee: DecodedCode, callee_code: types.CodeType, cold: frozenset[str]) -> dict[int, int]:

@@ -7,6 +7,7 @@ free-threaded try-incref. Every miss falls back to the generic getattr.
 Each case here is a way for a guard to have to fail - and the result must be exactly the interpreter's.
 """
 import dis
+import gc
 import re
 import sys
 import threading
@@ -699,16 +700,17 @@ def test_property_getters_are_spliced() -> None:
     with _jit():
         r = ref('P')
         md = _tier_up(read, r)
-        for _ in range(8):  # the getters' own feedback fills in after their first compile: the bounded re-tier
-            if md.get('properties'):
+        for _ in range(8):  # the getters' own feedback fills in after their first compile: the bounded re-tiers
+            if len(md.get('properties') or ()) == 2:
                 break
             for _ in range(80):
                 read(r)
             wait_jit_idle()
             md = dict(get_compiled_metadata(read) or {})
-        # `doubled` is spliced; `pipeline` is not yet: its body's plain-form method read (`check.not_none`, the fused
-        # shape at top level) is still the generic getattr inside a body, so the body is not pure (docs/52)
-        assert md.get('properties') == (offsets['doubled'],), (md.get('properties'), offsets)
+        # both getters are spliced: `pipeline`'s body has the plain-form method read `check.not_none` - the fused
+        # shape, inside a body since docs/53 - with the raise as its cold path
+        spliced = set(md.get('properties') or ())
+        assert spliced == {offsets['doubled'], offsets['pipeline']}, (spliced, offsets)
         assert read(r) == ('P', 6)
         base = get_code_state(read)['deopts']
         before = sys.getrefcount(r), sys.getrefcount(r._p)
@@ -765,3 +767,231 @@ def test_property_getters_are_spliced() -> None:
         mode.__get__ = lambda self, obj, owner=None: ('got', self)
         mode.__set__ = lambda self, obj, value: None  # the default's type: a data descriptor now, it wins
         assert read_mode(switch(on)) == ('got', off)
+
+
+def test_a_plain_method_read_fused_across_a_branch() -> None:
+    # `check.state(a and b)` (docs/53): the `and` branches between the read and its CALL; both arms reach the CALL
+    # with the pair below them, so the read is fused all the same - and a raise inside the spliced body is right
+    ns: dict = {}
+    exec(compile(
+        'from paal.utils.check import check\n'
+        'def both(xs):\n'
+        '    n = 0\n'
+        '    for a, b in xs:\n'
+        '        check.state(a is not None and b > 0)\n'
+        '        n += 1\n'
+        '    return n\n', '<fused-branch>', 'exec'), ns)  # noqa: S102
+    with _jit():
+        md = _tier_up(ns['both'], [(1, 2), (3, 4)] * 10)
+        assert md.get('fused_nulls'), md
+        assert ns['both']([(1, 2)] * 5) == 5
+        with pytest.raises(ValueError, match='State'):
+            ns['both']([(1, 2), (None, 1)])
+        with pytest.raises(ValueError, match='State'):
+            ns['both']([(1, 0)])
+
+
+_WEAKREF_SRC = """
+import weakref
+
+from paal.utils.check import check
+
+class Pipe:
+    pass
+
+class Ctx:
+    def __init__(self, pipe):
+        self.__ref = weakref.ref(pipe)
+        self.n = 1
+
+    @property
+    def pipeline(self):          # the real program's `_pipeline` / `_p`: a checked weakref call
+        return check.not_none(self.__ref())
+
+    @property
+    def maybe(self):             # the weakref call alone
+        return self.__ref()
+
+def read(c):
+    return c.pipeline
+
+def read_maybe(c):
+    return c.maybe
+"""
+
+
+def test_a_weakref_call_inside_a_spliced_getter() -> None:
+    # docs/53: a body may call a weakref (PyWeakref_GetRef in C, no Python) and read a method in the plain form fused
+    # with its PUSH_NULL (`check.not_none`, its raise the cold path); the instance value is read in the method form
+    # (`self.__ref()`), CPython's NULL pushed above it. Results, the dead referent, the raise, and balance.
+    ns: dict = {}
+    exec(compile(_WEAKREF_SRC, '<weakref-getter>', 'exec'), ns)  # noqa: S102
+    pipe = ns['Pipe']()
+    c = ns['Ctx'](pipe)
+    with _jit():
+        for name in ('read', 'read_maybe'):
+            fn = ns[name]
+            md = _tier_up(fn, c)
+            for _ in range(8):
+                if md.get('properties'):
+                    break
+                for _ in range(80):
+                    fn(c)
+                wait_jit_idle()
+                md = dict(get_compiled_metadata(fn) or {})
+            assert md.get('properties'), (name, md)
+            assert fn(c) is pipe
+            base = get_code_state(fn)['deopts']
+            before = sys.getrefcount(pipe), sys.getrefcount(c)
+            for _ in range(200):
+                assert fn(c) is pipe
+            assert get_code_state(fn)['deopts'] == base
+            assert (sys.getrefcount(pipe), sys.getrefcount(c)) == before
+        dead = ns['Ctx'](ns['Pipe']())  # its referent is gone
+        assert ns['read_maybe'](dead) is None
+        with pytest.raises(ValueError, match='None') as info:
+            ns['read'](dead)
+        assert [f.name for f in traceback.extract_tb(info.value.__traceback__)][1:3] == ['read', 'pipeline']
+
+
+_WALRUS_SRC = """
+import weakref
+
+class Ref:
+    def __init__(self, ctx):
+        self.ctx = ctx
+
+class Ctx:
+    def __init__(self):
+        self.__ref_ref = None
+        self.a = 7
+
+    @property
+    def ref(self):        # the real program's `ref`: two walrus temporaries, a weakref call, a cold tail that rebuilds
+        if (ref_ref := self.__ref_ref) is not None and (ref := ref_ref()) is not None:
+            return ref
+        ref = Ref(self)
+        self.__ref_ref = weakref.ref(ref)
+        return ref
+
+    @property
+    def first(self):      # a walrus over a plain value
+        if (x := self.a) is not None:
+            return x
+        return 0
+
+def read_ref(c):
+    return c.ref
+
+def read_first(c):
+    return c.first
+"""
+
+
+def test_walrus_temporaries_inside_a_spliced_getter() -> None:
+    # docs/53: a body's locals beyond its arguments (walrus temporaries, each stored once) live in the scratch frame -
+    # NULL at entry, released at the end and on a deopt. The dead referent takes the cold tail through the deopt once
+    # and the rebuilt Ref is answered from then on; references balanced throughout.
+    ns: dict = {}
+    exec(compile(_WALRUS_SRC, '<walrus-getter>', 'exec'), ns)  # noqa: S102
+    c = ns['Ctx']()
+    keep = c.ref  # the cold tail ran once: the weakref answers now
+    assert c.ref is keep
+    with _jit():
+        for name, want in (('read_ref', keep), ('read_first', 7)):
+            fn = ns[name]
+            md = _tier_up(fn, c)
+            for _ in range(8):
+                if md.get('properties'):
+                    break
+                for _ in range(80):
+                    fn(c)
+                wait_jit_idle()
+                md = dict(get_compiled_metadata(fn) or {})
+            assert md.get('properties'), (name, md)
+            assert fn(c) == want
+            base = get_code_state(fn)['deopts']
+            before = sys.getrefcount(keep), sys.getrefcount(c)
+            for _ in range(200):
+                assert fn(c) == want
+            assert get_code_state(fn)['deopts'] == base
+            assert (sys.getrefcount(keep), sys.getrefcount(c)) == before
+        del keep
+        gc.collect()
+        r2 = ns['read_ref'](c)
+        assert type(r2).__name__ == 'Ref' and ns['read_ref'](c) is r2
+        before = sys.getrefcount(r2), sys.getrefcount(c)
+        for _ in range(200):
+            assert ns['read_ref'](c) is r2
+        assert (sys.getrefcount(r2), sys.getrefcount(c)) == before
+
+
+_CLASS_ATTR_SRC = """
+import enum
+
+class IoPipeline:
+    class State(enum.Enum):
+        NEW = 'new'
+        READY = 'ready'
+
+    class K:
+        LIMIT = 10
+
+    def __init__(self):
+        self._state = IoPipeline.State.READY
+        self.n = 3
+
+    @property
+    def is_ready(self):        # the real program's is_ready: a global, then two class-receiver reads (an Enum class)
+        return self._state is IoPipeline.State.READY
+
+    @property
+    def under(self):           # a plain nested class's constant, reassigned later
+        return self.n < IoPipeline.K.LIMIT
+
+def read_ready(p):
+    return p.is_ready
+
+def read_under(p):
+    return p.under
+"""
+
+
+def test_class_receiver_reads_inside_a_spliced_getter() -> None:
+    # docs/53: a body's LOAD_ATTR whose receiver was one class, itself, is planned as a caller's is (docs/52) - the
+    # class at its version, a mutable metaclass at its version, an enum member at its type's version - with the inline
+    # deopt as its miss. Reassigning the constant moves the class's version: the read answers the new value.
+    ns: dict = {}
+    exec(compile(_CLASS_ATTR_SRC, '<class-attr-getter>', 'exec'), ns)  # noqa: S102
+    p = ns['IoPipeline']()
+    ready = ns['IoPipeline'].State.READY
+    with _jit():
+        for name in ('read_ready', 'read_under'):
+            fn = ns[name]
+            md = _tier_up(fn, p)
+            for _ in range(16):  # (the re-tiers' fuses grow - docs/50 - and which compile lands first is the thread's)
+                if md.get('properties'):
+                    break
+                for _ in range(200):
+                    fn(p)
+                wait_jit_idle()
+                md = dict(get_compiled_metadata(fn) or {})
+            assert md.get('properties'), (name, md)
+            assert fn(p) is True
+            for _ in range(5):
+                # (a re-tier landing inside the window pins the member once more - a reference the new compile's
+                # keepalive holds, not a leak: measure a window no compile landed in)
+                wait_jit_idle()
+                retired = get_code_state(fn)['retired']
+                base = get_code_state(fn)['deopts']
+                before = sys.getrefcount(p), sys.getrefcount(ready)
+                for _ in range(200):
+                    assert fn(p) is True
+                if get_code_state(fn)['retired'] == retired:
+                    break
+            assert get_code_state(fn)['deopts'] == base
+            assert (sys.getrefcount(p), sys.getrefcount(ready)) == before
+        ns['IoPipeline'].K.LIMIT = 2
+        assert ns['read_under'](p) is False
+        p._state = ns['IoPipeline'].State.NEW
+        assert ns['read_ready'](p) is False

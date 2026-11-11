@@ -24,6 +24,8 @@
 #include "internal/pycore_tuple.h"                  // _PyTupleIterObject (get_object_layout)
 #include "internal/pycore_list.h"                   // _PyListIterObject (get_object_layout)
 
+static void paal_cs_note_deopt_site(PaalCodeState *code_state, uint32_t off);  // (defined with the frame entry)
+
 
 // The generated code's entry: (tstate, frame, code state, thread id, bytecode base). The last two are values the
 // generated code cannot compute itself without what QBE lacks - the thread pointer (_Py_ThreadId(): the biased-
@@ -182,6 +184,10 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
     code_state->run_under_monitoring = 0;
     code_state->retired_code_mem = nullptr;
     code_state->retired_metadata = nullptr;
+    for (int i = 0; i < PAAL_DEOPT_SITES; i++) {
+        code_state->deopt_site_off[i] = UINT32_MAX;
+        code_state->deopt_site_n[i] = 0;
+    }
 
     if (PyUnstable_Code_SetExtra(reinterpret_cast<PyObject *>(code), paal_rt_extra_index, code_state) != 0) {
         PyMem_RawFree(code_state);
@@ -525,6 +531,10 @@ paal_rt_run_native(
 
     if (result == PAAL_DEOPT_SENTINEL) {
         uint64_t deopts = paal_cs_bump(&entry_code_state->deopts);  // (the slow path only: a deopt is about to run ceval)
+        // the site (docs/53): the frame's instr_ptr is the instruction the interpreter resumes at - the one that deopted
+        paal_cs_note_deopt_site(
+            entry_code_state,
+            static_cast<uint32_t>((frame->instr_ptr - _PyFrame_GetBytecode(frame)) * sizeof(_Py_CODEUNIT)));
         if (deopts % PAAL_DEOPT_STORM == 0) {
             PaalRtState *storm_state = paal_rt_find_active_state(tstate->interp);
             if (storm_state != nullptr) {
@@ -768,6 +778,29 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
 // hook's indirection (_PyEval_EvalFrame's load of interp->eval_frame and the call through it). Any frame that path
 // would not run native - not READY, monitored, the JIT off on this thread, another session - goes through
 // _PyEval_EvalFrame, which takes the hook as usual.
+// Count a deopt at `off` in the code state's small site table (docs/53): the slot holding `off`, else an empty one
+// claimed by compare-exchange (a racing claim of the same offset is seen as the hit it is). Beyond PAAL_DEOPT_SITES
+// distinct sites the rest go unrecorded; the counts are relaxed - advisory to the runtime's storm policy, never
+// load-bearing.
+static void
+paal_cs_note_deopt_site(PaalCodeState *code_state, uint32_t off)
+{
+    for (int i = 0; i < PAAL_DEOPT_SITES; i++) {
+        uint32_t cur = _Py_atomic_load_uint32_relaxed(&code_state->deopt_site_off[i]);
+        if (cur == UINT32_MAX) {
+            if (!_Py_atomic_compare_exchange_uint32(&code_state->deopt_site_off[i], &cur, off) && cur != off) {
+                continue;  // another thread claimed this slot for a different site
+            }
+            cur = off;
+        }
+        if (cur == off) {
+            _Py_atomic_add_uint32(&code_state->deopt_site_n[i], 1);
+            return;
+        }
+    }
+}
+
+
 PyObject *
 paal_rt_eval_pushed_frame(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
@@ -997,6 +1030,7 @@ paal_rt_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("gc_bits_shared", _PyGC_BITS_SHARED);
     // a plain function's code (CALL-site callee feedback and the inlined-call guard, docs/43)
     PAAL_LAYOUT("function_type_addr", reinterpret_cast<uintptr_t>(&PyFunction_Type));
+    PAAL_LAYOUT("weakref_type_addr", reinterpret_cast<uintptr_t>(&_PyWeakref_RefType));  // weakref.ref exactly (docs/53)
     PAAL_LAYOUT("builtin_function_type_addr", reinterpret_cast<uintptr_t>(&PyCFunction_Type));
     PAAL_LAYOUT("method_type_addr", reinterpret_cast<uintptr_t>(&PyMethod_Type));
     PAAL_LAYOUT("method_func_offset", offsetof(PyMethodObject, im_func));
@@ -2066,10 +2100,37 @@ paal_rt_get_code_state(PyObject *module, PyObject *arg)
     // superseded compiles kept until the code object dies (a frame may still run them; docs/49)
     Py_ssize_t retired = code_state != nullptr && code_state->retired_metadata != nullptr
         ? PyList_GET_SIZE(code_state->retired_metadata) : 0;
+    uint32_t site_off[PAAL_DEOPT_SITES];
+    uint32_t site_n[PAAL_DEOPT_SITES];
+    for (int i = 0; i < PAAL_DEOPT_SITES; i++) {
+        site_off[i] = code_state != nullptr
+            ? _Py_atomic_load_uint32_relaxed(&code_state->deopt_site_off[i]) : UINT32_MAX;
+        site_n[i] = code_state != nullptr ? _Py_atomic_load_uint32_relaxed(&code_state->deopt_site_n[i]) : 0;
+    }
     paal_rt_unlock_runtime();
 
+    PyObject *sites = PyDict_New();  // {bytecode offset: deopts there} (docs/53)
+    if (sites == nullptr) {
+        Py_DECREF(failure_reason);
+        return nullptr;
+    }
+    for (int i = 0; i < PAAL_DEOPT_SITES; i++) {
+        if (site_off[i] == UINT32_MAX) {
+            continue;
+        }
+        PyObject *k = PyLong_FromUnsignedLong(site_off[i]);
+        PyObject *v = PyLong_FromUnsignedLong(site_n[i]);
+        int rc = (k != nullptr && v != nullptr) ? PyDict_SetItem(sites, k, v) : -1;
+        Py_XDECREF(k);
+        Py_XDECREF(v);
+        if (rc < 0) {
+            Py_DECREF(sites);
+            Py_DECREF(failure_reason);
+            return nullptr;
+        }
+    }
     PyObject *result = Py_BuildValue(
-        "{s:K,s:K,s:K,s:K,s:O,s:s,s:O,s:n}",
+        "{s:K,s:K,s:K,s:K,s:O,s:s,s:O,s:n,s:N}",
         "counter", static_cast<unsigned long long>(counter),
         "native_calls", static_cast<unsigned long long>(native_calls),
         "deopts", static_cast<unsigned long long>(deopts),
@@ -2077,7 +2138,8 @@ paal_rt_get_code_state(PyObject *module, PyObject *arg)
         "disabled", status == PAAL_CODE_DISABLED ? Py_True : Py_False,
         "state", paal_rt_code_status_name(status),
         "failure_reason", failure_reason,
-        "retired", retired
+        "retired", retired,
+        "deopt_sites", sites
     );
     Py_DECREF(failure_reason);
     return result;

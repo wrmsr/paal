@@ -18,6 +18,12 @@ Inline refcounting is a tier policy (`inline_refcounts`). Each inline Py_DECREF 
 per block, so the baseline - whose job is to compile fast - keeps every refcount op as one call into C (the _rt shim
 when the tag is unknown, CPython's Py_IncRef/Py_DecRef when it is known untagged). The optimizing tier, compiling hot
 code, inlines the fast paths. Everything else (tag ops, predicates, frame-state stores) is inline in both.
+
+The inline form is split hot/cold (docs/53): inline is only the one case that is nearly always true in hot
+single-threaded code - the object owned by this thread with a count that neither drops to zero nor is immortal - as
+ONE fused test and a store; every other case (immortal, another thread's object, the last reference) is one call to
+CPython's own Py_IncRef / Py_DecRef, which dispatch exactly as the inline arms did. Three blocks per refcount op
+instead of six or seven, two branches on the hot path instead of four; what runs in the common case is unchanged.
 """
 import typing as ta
 
@@ -223,43 +229,44 @@ class Expander:
 
     # Py_INCREF / Py_DECREF (refcount.h, Py_GIL_DISABLED)
 
+    def owned_hot(self, obj: Value, tid: Value, local: Value, *, closing: bool) -> Value:
+        # The hot test (docs/53), one word: the object is this thread's (ob_tid == tid) and its local count is one the
+        # inline path may change alone - not immortal, and for a close not the last one either: `1 < local < immortal`
+        # as the unsigned range test `local - 2 <u immortal - 2`; for an open just `local != immortal`.
+        lay = self.lay
+        owner = self.load(self.addr(obj, lay.ob_tid_offset))
+        owned = self.cmp('ceql', owner, tid)
+        if closing:
+            in_range = self.cmp('cultw', self.bin(Sub, local, 2, Ty.W), _imm32(lay.immortal_refcnt_local - 2))
+        else:
+            in_range = self.cmp('cnew', local, _imm32(lay.immortal_refcnt_local))
+        return self.bin(And, owned, in_range, Ty.W)
+
     def incref(self, obj: Value, tid: Value) -> None:
         if not self.inline_refcounts:
             self.call('Py_IncRef', [obj])
             return
-        lay = self.lay
-        local_addr = self.addr(obj, lay.ob_ref_local_offset)
+        local_addr = self.addr(obj, self.lay.ob_ref_local_offset)
         local = self.load(local_addr, Ty.W, 'loaduw')
-        new_local = self.bin(Add, local, 1, Ty.W)
-
-        def mortal() -> None:  # new_local == 0 <=> local was _Py_IMMORTAL_REFCNT_LOCAL: nothing to do
-            owner = self.load(self.addr(obj, lay.ob_tid_offset))
-            self.if_(
-                self.cmp('ceql', owner, tid),
-                lambda: self.store(new_local, local_addr, Ty.W),
-                lambda: self.call('_Py_IncRef', [obj]),
-            )
-
-        self.if_(self.cmp('cnew', new_local, 0), mortal)
+        self.if_(
+            self.owned_hot(obj, tid, local, closing=False),
+            lambda: self.store(self.bin(Add, local, 1, Ty.W), local_addr, Ty.W),
+            lambda: self.call('Py_IncRef', [obj]),  # immortal (a no-op there), or another thread's: the shared add
+        )
 
     def decref(self, obj: Value, tid: Value) -> None:
         if not self.inline_refcounts:
             self.call('Py_DecRef', [obj])
             return
-        lay = self.lay
-        local_addr = self.addr(obj, lay.ob_ref_local_offset)
+        local_addr = self.addr(obj, self.lay.ob_ref_local_offset)
         local = self.load(local_addr, Ty.W, 'loaduw')
-
-        def owned() -> None:
-            new_local = self.bin(Sub, local, 1, Ty.W)
-            self.store(new_local, local_addr, Ty.W)
-            self.if_(self.cmp('ceqw', new_local, 0), lambda: self.call('_Py_MergeZeroLocalRefcount', [obj]))
-
-        def mortal() -> None:
-            owner = self.load(self.addr(obj, lay.ob_tid_offset))
-            self.if_(self.cmp('ceql', owner, tid), owned, lambda: self.call('_Py_DecRefShared', [obj]))
-
-        self.if_(self.cmp('cnew', local, _imm32(lay.immortal_refcnt_local)), mortal)
+        self.if_(
+            self.owned_hot(obj, tid, local, closing=True),
+            lambda: self.store(self.bin(Sub, local, 1, Ty.W), local_addr, Ty.W),
+            # immortal (a no-op there), another thread's (the shared decrement), or the last local reference (the
+            # merge, which may deallocate - the frame is synced wherever a close happens)
+            lambda: self.call('Py_DecRef', [obj]),
+        )
 
     # the driver
 
@@ -346,23 +353,18 @@ def _sr_try_new_compare(e: Expander, m: Macro) -> None:
 
     def not_deferred() -> Value:
         local_addr = e.addr(obj, lay.ob_ref_local_offset)
-        new_local = e.bin(Add, e.load(local_addr, Ty.W, 'loaduw'), 1, Ty.W)
+        local = e.load(local_addr, Ty.W, 'loaduw')
 
-        def mortal() -> Value:
-            owner = e.load(e.addr(obj, lay.ob_tid_offset))
+        def owned() -> Value:
+            e.store(e.bin(Add, local, 1, Ty.W), local_addr, Ty.W)
+            return obj
 
-            def owned() -> Value:
-                e.store(new_local, local_addr, Ty.W)
-                return obj
+        def cold() -> Value:  # immortal (nothing to do there), or another thread's: the shared add and re-check
+            d = e.tmp()
+            e.call('paal_try_incref_compare', [src, obj], d)
+            return d
 
-            def shared() -> Value:
-                d = e.tmp()
-                e.call('paal_try_incref_compare', [src, obj], d)
-                return d
-
-            return e.select(e.cmp('ceql', owner, tid), owned, shared)
-
-        return e.select(e.cmp('ceqw', new_local, 0), lambda: obj, mortal)
+        return e.select(e.owned_hot(obj, tid, local, closing=False), owned, cold)
 
     bits = e.load(e.addr(obj, lay.ob_gc_bits_offset), Ty.W, 'loadub')
     deferred = e.cmp('cnew', e.bin(And, bits, lay.gc_bits_deferred, Ty.W), 0)
@@ -377,23 +379,18 @@ def _sr_try_new_compare_strong(e: Expander, m: Macro) -> None:
     src, obj, tid = m.args
     lay = e.lay
     local_addr = e.addr(obj, lay.ob_ref_local_offset)
-    new_local = e.bin(Add, e.load(local_addr, Ty.W, 'loaduw'), 1, Ty.W)
+    local = e.load(local_addr, Ty.W, 'loaduw')
 
-    def mortal() -> Value:
-        owner = e.load(e.addr(obj, lay.ob_tid_offset))
+    def owned() -> Value:
+        e.store(e.bin(Add, local, 1, Ty.W), local_addr, Ty.W)
+        return obj
 
-        def owned() -> Value:
-            e.store(new_local, local_addr, Ty.W)
-            return obj
+    def cold() -> Value:  # immortal (nothing to do there), or another thread's: the shared add and re-check
+        d = e.tmp()
+        e.call('paal_try_incref_compare_strong', [src, obj], d)
+        return d
 
-        def shared() -> Value:
-            d = e.tmp()
-            e.call('paal_try_incref_compare_strong', [src, obj], d)
-            return d
-
-        return e.select(e.cmp('ceql', owner, tid), owned, shared)
-
-    e.copy(_dst(m), e.select(e.cmp('ceqw', new_local, 0), lambda: obj, mortal))
+    e.copy(_dst(m), e.select(e.owned_hot(obj, tid, local, closing=False), owned, cold))
 
 
 def _sr_as_obj_borrow(e: Expander, m: Macro) -> None:

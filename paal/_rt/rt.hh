@@ -3,6 +3,8 @@
 #include "python.hh"
 
 
+#define PAAL_DEOPT_SITES 8
+
 typedef enum {
     PAAL_CODE_COUNTING = 0,
     PAAL_CODE_QUEUED = 1,
@@ -42,6 +44,10 @@ typedef struct {
     int run_under_monitoring;  // run the native code even while monitoring is active (@compile_under_instrumentation)
     PyObject *retired_code_mem; // the pre-tier-up CodeMemory, retained (not freed) so a concurrent call can't run freed code
     PyObject *retired_metadata; // the pre-tier-up metadata, retained so the retired code's baked feedback buffer stays live
+    // the bytecode offsets this code's native runs deopted at, with counts (docs/53): the first PAAL_DEOPT_SITES
+    // distinct sites, UINT32_MAX an empty slot; relaxed, advisory - the runtime despecializes a storming site
+    uint32_t deopt_site_off[PAAL_DEOPT_SITES];
+    uint32_t deopt_site_n[PAAL_DEOPT_SITES];
 } PaalCodeState;
 
 

@@ -78,6 +78,8 @@ class TypeFeedback:
     bound: bool = False                 # a CALL site's: the callable was a bound method of a function running `code`
     addr: int = 0                       # a CALL site's: the recorded address when it resolved to nothing (docs/50)
     receiver: builtins.type | None = None  # a LOAD_ATTR site's: the one class the receiver was, itself (docs/52)
+    instance: bool = False              # a CALL site's: the callable was an instance of `type` (not a function, class
+    #                                     or builtin - a weakref, a callable object; docs/53)
 
     @property
     def is_monomorphic(self) -> bool:
@@ -204,6 +206,10 @@ CLASS_RECEIVER_BIT = 2
 # 16-byte aligned). The plan then guards the method's __func__ and binds its __self__ as the body's first local.
 BOUND_METHOD_BIT = 2
 
+# A CALL site's word for a callable that is none of the above - an instance of some class, a weakref (docs/53): its
+# TYPE's address with this bit set (type objects are 16-byte aligned), the same monomorphic-or-polymorphic machine.
+INSTANCE_BIT = 8
+
 # A CALL site's word for a builtin function (docs/50): the callable's address with this bit set. The reader resolves
 # it against KNOWN_BUILTINS or settles for "a builtin, not one we plan" - never a function awaiting its compile.
 BUILTIN_BIT = 4
@@ -235,6 +241,8 @@ def _read_callee(
     if word & BUILTIN_BIT:
         fn = KNOWN_BUILTINS.get(word & ~BUILTIN_BIT)
         return TypeFeedback('monomorphic', None, builtin=fn)  # (builtin None: one the planner has nothing for)
+    if word & INSTANCE_BIT:
+        return TypeFeedback('monomorphic', live.get(word & ~INSTANCE_BIT), instance=True)
     code = resolve_code(word) if resolve_code is not None else None
     if code is not None:
         return TypeFeedback('monomorphic', None, code=code)

@@ -49,6 +49,7 @@ class OptoCompiler:
             callee_feedback: ta.Callable[[types.CodeType], FeedbackBuffer | None] | None = None,
             resolve_code: ta.Callable[[int], types.CodeType | None] | None = None,
             allow_cold: bool = True,
+            despecialize: frozenset[int] | None = None,
     ) -> CompileResult:
         # `feedback` is the buffer the baseline recorded while the function ran hot; the opto tier specializes on it.
         # `callee_feedback` looks up another code object's recorded feedback - how an inlined callee's spliced body gets
@@ -62,6 +63,7 @@ class OptoCompiler:
                 callee_feedback=callee_feedback,
                 resolve_code=resolve_code,
                 allow_cold=allow_cold,
+                despecialize=despecialize,
             )
         except UnsupportedError as e:
             return CompileFailure(

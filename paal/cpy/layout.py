@@ -62,6 +62,7 @@ class ObjectLayout:
     # PyFunction_Type's address and PyFunctionObject.func_code (CALL-site callee feedback, the inlined-call guard), and
     # its globals / builtins (an inlined body reading globals runs only where they are the frame's, docs/44)
     function_type_addr: int
+    weakref_type_addr: int  # weakref.ref exactly: its call is a pure C call (docs/53)
     builtin_function_type_addr: int  # builtin_function_or_method: len, isinstance, ... (docs/50)
     function_defaults_offset: int  # PyFunctionObject.func_defaults: the positional defaults tuple, or NULL (docs/50)
     method_type_addr: int  # a bound method, and its function and self (docs/50)
