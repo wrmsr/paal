@@ -13,7 +13,17 @@ lookups, small-function call chains - which is what paal is for. `numeric` is th
 Each (workload, mode) runs on a FRESH code object under a FRESH install session, so JIT state never carries between
 modes. For each we warm the function to its target tier, then take the min wall-time over several rounds of a tight call
 loop (min = least noise). The table prints ns/call and the speedup vs ceval.
+
+`real` runs each column in a process of its own (docs/59). Its programs import a library, and the library's code
+objects outlive a session: what one session compiled the next reuses as it is (rt.cc: a READY result is
+session-independent), so in one process the baseline column's code was what the optimizing column then timed -
+the two columns printed the same number, and neither was the optimizing tier. A real program is also some hundreds
+of functions compiled on one thread: minutes, not seconds, before it is the code the last column is about. The
+table says how long.
 """
+import dataclasses as dc
+import json
+import subprocess
 import sys
 import time
 import typing as ta
@@ -23,6 +33,7 @@ from .. import get_compiled_metadata
 from .. import install
 from .. import shutdown
 from ..runtime import _RUNTIME
+from ..runtime import is_runtime_idle
 from ..testing import native_backend
 from ..testing import wait_jit_idle
 from .bench_game import GAME_WORKLOADS
@@ -348,13 +359,27 @@ def _make(src: str, arg: ta.Any) -> tuple[ta.Callable[[ta.Any], ta.Any], ta.Any]
     return ns['work'], arg
 
 
-def _wait(fn: ta.Callable, *, kind: str | None, arg: ta.Any, deadline_s: float = 60.0, pending_s: float = 10.0) -> None:
+def _wait(
+        fn: ta.Callable,
+        *,
+        kind: str | None,
+        arg: ta.Any,
+        deadline_s: float = 60.0,
+        pending_s: float = 10.0,
+        progress: str | None = None,
+) -> None:
     # warm the function until it reaches READY and, if kind is given, that metadata kind (e.g. 'optimized').
-    end = time.monotonic() + deadline_s
+    # `progress`: a label to report under, every quarter minute, while a long wait goes on (stderr).
+    start = time.monotonic()
+    end = start + deadline_s
     pending_since: float | None = None
+    said = start
     while time.monotonic() < end:
         for _ in range(20):
             fn(arg)
+        if progress is not None and time.monotonic() - said >= 15.0:
+            said = time.monotonic()
+            print(f'  {progress}: {said - start:4.0f} s, {_RUNTIME.compiles} compiles', file=sys.stderr, flush=True)
         state = get_code_state(fn)['state']
         if state == 'FAILED':
             raise RuntimeError(f'{fn} failed to compile')
@@ -431,6 +456,16 @@ def _time_call(fn: ta.Callable, arg: ta.Any, *, rounds: int = 7, calls: int = 20
 # each workload's result in the interpreter: every JIT column's must equal it (a bench run is a differential test too)
 _EXPECTED: dict[str, ta.Any] = {}
 
+# the suites whose columns each run in a process of their own (the module docstring), and how long one waits for a
+# program's outermost function - its coldest, so the last to compile - before giving up
+_OWN_PROCESS = frozenset({'real'})
+_OWN_PROCESS_WAIT_S = 1800.0
+
+# per workload, of the last JIT column run: seconds from install to the measurement, and whether the JIT was still
+# compiling when it was taken (the settle loop below gave up)
+_SETTLED_S: dict[str, float] = {}
+_STILL_COMPILING: set[str] = set()
+
 
 def _bench_ceval(workloads: ta.Mapping[str, tuple[str, ta.Any]]) -> dict[str, float]:
     out: dict[str, float] = {}
@@ -447,16 +482,22 @@ def _bench_ceval(workloads: ta.Mapping[str, tuple[str, ta.Any]]) -> dict[str, fl
 def _bench_jit(
         workloads: ta.Mapping[str, tuple[str, ta.Any]],
         kind: str | None,
+        *,
+        wait_s: float = 60.0,
+        progress: bool = False,
         **install_kwargs: ta.Any,
 ) -> dict[str, float]:
     out: dict[str, float] = {}
+    _SETTLED_S.clear()
+    _STILL_COMPILING.clear()
     # each program's namespace is built before the JIT is on: building it - a @dataclass decorator, say - runs a pile of
     # stdlib code once, which at threshold=1 would queue every function of it ahead of the workload's own
     made = {name: _make(src, arg) for name, (src, arg) in workloads.items()}
     install(threshold=1, **install_kwargs)
     try:
         for name, (fn, a) in made.items():
-            _wait(fn, kind=kind, arg=a)
+            started = time.monotonic()
+            _wait(fn, kind=kind, arg=a, deadline_s=wait_s, progress=f'{name} ({kind})' if progress else None)
             # Measure with nothing compiling: the timing helpers themselves are queued on first use (threshold=1), and
             # a concurrent compile's allocation drives stop-the-world GC pauses into the timed thread - which inflated
             # every JIT column before this (docs/40). Run the helper once, then wait for the JIT thread to go idle.
@@ -471,6 +512,9 @@ def _bench_jit(
                 wait_jit_idle()
                 if _RUNTIME.compiles == before:
                     break
+            _SETTLED_S[name] = time.monotonic() - started
+            if not is_runtime_idle():
+                _STILL_COMPILING.add(name)
             out[name] = _time_call(fn, a)
             if name in _EXPECTED and (got := fn(a)) != _EXPECTED[name]:
                 raise AssertionError(f'{name}: the JIT gave {got!r}, the interpreter {_EXPECTED[name]!r}')
@@ -479,22 +523,75 @@ def _bench_jit(
     return out
 
 
+_COLUMNS = ('ceval', 'baseline', 'opto')
+
+
+@dc.dataclass(frozen=True)
+class _Column:
+    ns: dict[str, float]                                                # per workload, ns a call
+    settled_s: dict[str, float] = dc.field(default_factory=dict)        # ... seconds from install to measuring it
+    still_compiling: list[str] = dc.field(default_factory=list)         # ... those measured with the JIT not idle
+
+
+def _run_column(column: str, workloads: ta.Mapping[str, tuple[str, ta.Any]], *, own_process: bool) -> _Column:
+    if column == 'ceval':
+        return _Column(_bench_ceval(workloads))
+    if own_process:
+        # (the interpreter's results, for this process's differential check: _bench_ceval ran in another)
+        for name, (src, arg) in workloads.items():
+            fn, a = _make(src, arg)
+            first, second = fn(a), fn(a)
+            if first == second:
+                _EXPECTED[name] = first
+    kw: dict[str, ta.Any] = dict(wait_s=_OWN_PROCESS_WAIT_S, progress=True) if own_process else {}
+    if column == 'baseline':
+        ns = _bench_jit(workloads, kind='baseline', **kw)
+    else:
+        ns = _bench_jit(workloads, kind='optimized', specialize=True, **kw)
+    return _Column(ns, dict(_SETTLED_S), sorted(_STILL_COMPILING))
+
+
+def _column_in_own_process(suite: str, column: str, names: ta.Sequence[str]) -> _Column:
+    # this module again, for the one column: its table is a line of JSON on stdout, its progress this process's stderr
+    print(f'{suite}: the {column} column, in its own process', file=sys.stderr, flush=True)
+    proc = subprocess.run(
+        [sys.executable, '-m', __spec__.name, suite, '--column', column, *names],
+        stdout=subprocess.PIPE,
+        check=False,
+        text=True,
+    )
+    if proc.returncode != 0:
+        raise SystemExit(f'the {column} column failed (exit status {proc.returncode})')
+    return _Column(**json.loads(proc.stdout.strip().splitlines()[-1]))
+
+
 def main(argv: ta.Sequence[str] | None = None) -> None:
     if not native_backend():
         print('no native backend for this arch; JIT modes unavailable')
         return
 
     args = list(sys.argv[1:] if argv is None else argv)
+    column: str | None = None
+    if '--column' in args:  # (how a column of an _OWN_PROCESS suite is run: _column_in_own_process)
+        at = args.index('--column')
+        column = args[at + 1] if at + 1 < len(args) else ''
+        del args[at:at + 2]
     suite = args[0] if args else 'glue'
-    if suite not in SUITES or not set(args[1:]) <= set(SUITES[suite]):
+    if suite not in SUITES or not set(args[1:]) <= set(SUITES[suite]) or column not in (None, *_COLUMNS):
         raise SystemExit(f'usage: python -m paal.tools.bench [{"|".join(SUITES)}] [workload ...]')
     workloads = SUITES[suite]
     if args[1:]:  # just these workloads
         workloads = {name: w for name, w in workloads.items() if name in args[1:]}
+    own_process = suite in _OWN_PROCESS
 
-    ceval = _bench_ceval(workloads)
-    baseline = _bench_jit(workloads, kind='baseline')
-    opto = _bench_jit(workloads, kind='optimized', specialize=True)
+    if column is not None:
+        print(json.dumps(dc.asdict(_run_column(column, workloads, own_process=own_process))), flush=True)
+        return
+    if own_process:
+        ran = {c: _column_in_own_process(suite, c, args[1:]) for c in _COLUMNS}
+    else:
+        ran = {c: _run_column(c, workloads, own_process=False) for c in _COLUMNS}
+    ceval, baseline, opto = (ran[c].ns for c in _COLUMNS)
 
     print(f'{"workload":14} {"ceval ns":>12} {"baseline ns":>14} {"opto ns":>12} '
           f'{"base/ceval":>12} {"opto/ceval":>12}')
@@ -503,6 +600,13 @@ def main(argv: ta.Sequence[str] | None = None) -> None:
         c, b, o = ceval[name], baseline[name], opto[name]
         print(f'{name:14} {c:12.0f} {b:14.0f} {o:12.0f} {b / c:11.2f}x {o / c:11.2f}x')
     print('\n(ratios < 1.00x mean faster than the interpreter)')
+    if own_process:
+        # the steady state is not where a real program starts: how long each JIT column ran before its measurement
+        print()
+        for name in workloads:
+            for col in _COLUMNS[1:]:
+                late = ' - STILL COMPILING then: not the steady state' if name in ran[col].still_compiling else ''
+                print(f'{name}: {col} measured {ran[col].settled_s.get(name, 0.0):.0f} s after install{late}')
 
 
 if __name__ == '__main__':
