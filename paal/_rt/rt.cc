@@ -170,6 +170,8 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
     }
 
     code_state->code = code;  // borrowed: the state lives on this code's co_extra and is freed with it
+    code_state->framesize = code->co_framesize;
+    code_state->nlocalsplus = code->co_nlocalsplus;
     code_state->counter = 0;
     code_state->status = PAAL_CODE_COUNTING;
     code_state->failure_reason = nullptr;
@@ -597,7 +599,8 @@ paal_rt_run_native(
 
     // Native code evaluates the frame and yields the result (a new reference, or NULL on exception, with
     // frame->stackpointer left at the live operand depth).
-    PyObject *result = entry(tstate, frame, entry_code_state, _Py_ThreadId(), _PyFrame_GetBytecode(frame));
+    PyObject *result = entry(
+        tstate, frame, entry_code_state, _Py_ThreadId(), paal_frame_bytecode(frame, _PyFrame_GetCode(frame)));
 
     // The frame has finished running native code: release its Python-depth count before anything else, as ceval's
     // return and unwind paths do (ahead of the teardown, which can run finalizers). On a deopt this is load-bearing
@@ -609,7 +612,8 @@ paal_rt_run_native(
         // the site (docs/53): the frame's instr_ptr is the instruction the interpreter resumes at - the one that deopted
         paal_cs_note_deopt_site(
             entry_code_state,
-            static_cast<uint32_t>((frame->instr_ptr - _PyFrame_GetBytecode(frame)) * sizeof(_Py_CODEUNIT)));
+            static_cast<uint32_t>(
+                (frame->instr_ptr - paal_frame_bytecode(frame, _PyFrame_GetCode(frame))) * sizeof(_Py_CODEUNIT)));
         if (deopts % PAAL_DEOPT_STORM == 0) {
             PaalRtState *storm_state = paal_rt_find_active_state(tstate->interp);
             if (storm_state != nullptr) {
@@ -2253,6 +2257,13 @@ paal_rt_get_generic_ops(PyObject *module, PyObject *args)
 
 
 static PyObject *
+paal_rt_code_arena_stats(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    return paal_code_arena_stats();
+}
+
+
+static PyObject *
 paal_rt_global_cells_alloc(PyObject *module, PyObject *arg)
 {
     size_t nbytes = PyLong_AsSize_t(arg);
@@ -2896,6 +2907,12 @@ static PyMethodDef paal_rt_methods[] = {
         paal_rt_plan_ctor_alloc,
         METH_O,
         PyDoc_STR("Can a constructor splice allocate this class (docs/54)?"),
+    },
+    {
+        "code_arena_stats",
+        paal_rt_code_arena_stats,
+        METH_NOARGS,
+        PyDoc_STR("The code arena's state: {forced, chunks, used_bytes, chunk_bytes, off} (docs/56)."),
     },
     {
         "global_cells_alloc",

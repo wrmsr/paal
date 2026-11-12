@@ -20,6 +20,7 @@ the error exit we leave the inputs live (the failing call's sync set the top), s
 import dataclasses as dc
 import dis
 import itertools
+import sys
 import types
 import typing as ta
 
@@ -205,6 +206,10 @@ class _PadSpec:
     fault_depth: int
     offset: int
     traceback: bool
+
+
+# sys._is_immortal (3.14): is the object immortal now - and so for good
+_is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
 
 
 ##
@@ -521,6 +526,12 @@ class _Lowering:
     def _fnptr(self, addr: int) -> Temp:
         return self._b.copy(addr)
 
+    def _pinned_const(self, obj: ta.Any) -> Const:
+        # a code constant as a tagged stackref (sr_pinned), declared immortal when it is: this build interns and
+        # immortalizes every constant but a nested code object, and what is immortal needs no reference taken where
+        # it is returned or stored (docs/56)
+        return self._b.sr_pinned(id(obj), immortal=_is_immortal(obj))
+
     def _slot_addr(self, index: int) -> Temp:
         return self._b.add(self._lp, index * 8)
 
@@ -645,8 +656,14 @@ class _Lowering:
             self._b.block(same_builtins)
         self._b.jmp(self._decoded.entry_label)
 
+        # the bytecode ranges that are loop bodies - from a backward jump's target to the jump - for Block.loop: where
+        # the expansion's inline refcount fast paths pay for their size (docs/56)
+        loop_ranges = [
+            (i.target, i.offset) for i in self._decoded.instrs if i.target is not None and i.target <= i.offset]
         for block in self._decoded.blocks:
+            self._b.in_loop = any(lo <= block.offset <= hi for lo, hi in loop_ranges)
             self._block(block)
+        self._b.in_loop = False
 
         for spec in self._pad_specs:
             self._emit_pad(spec)
@@ -882,7 +899,7 @@ class _Lowering:
 
         if name == 'LOAD_CONST' and self._consts is not None:
             # co_consts[oparg], pinned by the code object: a constant tagged stackref (docs/39)
-            self._vstack.append(self._b.sr_pinned(id(self._consts[instr.oparg])))
+            self._vstack.append(self._pinned_const(self._consts[instr.oparg]))
             return True
 
         if name == 'LOAD_CONST':
@@ -1648,7 +1665,7 @@ class _Lowering:
             return self._lower_load_method(instr, self._names[instr.oparg >> 1])
         if oi.name == 'LOAD_CONST' and self._consts is not None:
             # co_consts[oparg], pinned by the code object: a constant tagged stackref - no call, no refcount (docs/39)
-            self._b.store(self._b.sr_pinned(id(self._consts[instr.oparg])),
+            self._b.store(self._pinned_const(self._consts[instr.oparg]),
                           self._slot_addr(self._nlp + instr.stack_depth), ty=Ty.L)
             self._sync_sp(instr.stack_depth + 1)
             return {}

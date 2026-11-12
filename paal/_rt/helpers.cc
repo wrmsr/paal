@@ -402,11 +402,18 @@ paal_copy_free_vars(_PyInterpreterFrame *frame, uint32_t oparg)
 
 
 // LOAD_DEREF: read the cell at localsplus[oparg]. Owned value, or NULL with NameError set if the cell is empty.
+// As ceval's LOAD_DEREF (_PyCell_GetStackRef), the read first tries without the cell's lock (docs/56: PyCell_Get
+// enters a critical section, a thread-state lookup and two calls, 150 times a request): a try-incref of the value
+// against the cell's own word, which fails - for the locked read - only on an empty cell, or a value replaced or
+// first shared with this thread under the read.
 static PyObject *
 paal_load_deref(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t oparg)
 {
     PyObject *cell = PyStackRef_AsPyObjectBorrow(_PyFrame_GetLocalsArray(frame)[oparg]);
-    PyObject *value = PyCell_Get(cell);  // new ref, or NULL (empty) with no exception set
+    PyObject *value = _Py_TryXGetRef(&reinterpret_cast<PyCellObject *>(cell)->ob_ref);
+    if (value == nullptr) {
+        value = PyCell_Get(cell);  // new ref, or NULL (empty) with no exception set
+    }
     if (value == nullptr) {
         PyObject *name = PyTuple_GetItem(_PyFrame_GetCode(frame)->co_localsplusnames, oparg);
         _PyEval_FormatExcCheckArg(
@@ -2099,7 +2106,8 @@ paal_call_class(
         Py_DECREF(init);
         return nullptr;  // the window is still the caller's: the CALL helper closes it on this error path
     }
-    _PyInterpreterFrame *callee = _PyFrame_PushUnchecked(tstate, PyStackRef_FromPyObjectSteal(init), nparams, caller);
+    _PyInterpreterFrame *callee = paal_frame_push(
+        tstate, PyStackRef_FromPyObjectSteal(init), code, code->co_framesize, code->co_nlocalsplus, nparams, caller);
     callee->localsplus[0] = PyStackRef_FromPyObjectNew(self);
     for (int i = 1; i < nparams; i++) {
         callee->localsplus[i] = exact ? window[1 + i] : bound[i];
@@ -2241,7 +2249,8 @@ paal_call_function_direct(
     int nkw = kwnames != nullptr ? static_cast<int>(PyTuple_GET_SIZE(kwnames)) : 0;
     if (nkw == 0 && code->co_argcount == total_args && code->co_kwonlyargcount == 0) {
         // the callable's reference moves to f_funcobj, each argument's to the callee's local
-        _PyInterpreterFrame *callee = _PyFrame_PushUnchecked(tstate, window[0], total_args, caller);
+        _PyInterpreterFrame *callee = paal_frame_push(
+            tstate, window[0], code, code->co_framesize, code->co_nlocalsplus, total_args, caller);
         for (int i = 0; i < total_args; i++) {
             callee->localsplus[i] = args[i];
         }
@@ -2258,7 +2267,8 @@ paal_call_function_direct(
         return PAAL_NOT_HANDLED;
     }
     int nparams = code->co_argcount + code->co_kwonlyargcount;
-    _PyInterpreterFrame *callee = _PyFrame_PushUnchecked(tstate, window[0], nparams, caller);
+    _PyInterpreterFrame *callee = paal_frame_push(
+        tstate, window[0], code, code->co_framesize, code->co_nlocalsplus, nparams, caller);
     for (int j = 0; j < nparams; j++) {
         callee->localsplus[j] = bound[j];
     }
@@ -2346,14 +2356,14 @@ static PyObject *
 paal_call_known(
     PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window, int oparg, PaalCodeState *code_state)
 {
-    PyCodeObject *code = code_state->code;
-    if (!_PyThreadState_HasStackSpace(tstate, code->co_framesize)) {
+    if (!_PyThreadState_HasStackSpace(tstate, code_state->framesize)) {
         return paal_call_py(tstate, caller, window, oparg);
     }
     int has_self = !PyStackRef_IsNull(window[1]);
     int total_args = oparg + has_self;
     _PyStackRef *args = window + 2 - has_self;
-    _PyInterpreterFrame *callee = _PyFrame_PushUnchecked(tstate, window[0], total_args, caller);
+    _PyInterpreterFrame *callee = paal_frame_push(
+        tstate, window[0], code_state->code, code_state->framesize, code_state->nlocalsplus, total_args, caller);
     for (int i = 0; i < total_args; i++) {
         callee->localsplus[i] = args[i];
     }
@@ -2385,7 +2395,8 @@ paal_call_known_defaults(
         return paal_call_py(tstate, caller, window, oparg);
     }
     _PyStackRef *args = window + 2 - has_self;
-    _PyInterpreterFrame *callee = _PyFrame_PushUnchecked(tstate, window[0], argcount, caller);
+    _PyInterpreterFrame *callee = paal_frame_push(
+        tstate, window[0], code, code_state->framesize, code_state->nlocalsplus, argcount, caller);
     for (int i = 0; i < total_args; i++) {
         callee->localsplus[i] = args[i];
     }
@@ -2419,8 +2430,9 @@ paal_call_getter(
         PyStackRef_CLOSE(owner);
         return res;
     }
-    _PyInterpreterFrame *callee = _PyFrame_PushUnchecked(
-        tstate, PyStackRef_FromPyObjectNew(reinterpret_cast<PyObject *>(fget)), 1, caller);
+    _PyInterpreterFrame *callee = paal_frame_push(
+        tstate, PyStackRef_FromPyObjectNew(reinterpret_cast<PyObject *>(fget)), code, code_state->framesize,
+        code_state->nlocalsplus, 1, caller);
     callee->localsplus[0] = *slot;
     caller->stackpointer = slot;  // the receiver belongs to the getter's frame now
     return paal_rt_eval_pushed_frame_known(tstate, callee, code_state);

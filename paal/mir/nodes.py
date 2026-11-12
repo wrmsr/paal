@@ -269,6 +269,9 @@ class Block:
     # a cold block (docs/54): a guard's miss, a generic fallback, a deopt, an error pad - rendered after every hot
     # block, so the hot path is contiguous machine code (every block ends in its own terminator: order is layout only)
     cold: bool = False
+    # a block of a loop's body, as its producer saw it (docs/56): code that runs many times per entry of the function,
+    # where an expansion's inline fast path pays for its size. A policy hint for the passes; never rendered.
+    loop: bool = False
 
 
 @dc.dataclass(frozen=True)

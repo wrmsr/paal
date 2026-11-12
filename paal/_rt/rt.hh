@@ -2,6 +2,10 @@
 
 #include "python.hh"
 
+// Everything declared here is the extension's own (docs/56): hidden, so a call from one translation unit to another
+// is a direct call, not one through the PLT - these are on the path of every Python call the generated code makes.
+#pragma GCC visibility push(hidden)
+
 
 #define PAAL_DEOPT_SITES 8
 
@@ -30,6 +34,10 @@ typedef struct {
 
 typedef struct {
     PyCodeObject *code;        // borrowed (this state hangs off the code's co_extra slot, freed with it)
+    // the code's co_framesize and co_nlocalsplus (docs/56): fixed for its life, kept here so that pushing a frame for
+    // a call whose state the plan pinned reads this struct - already in hand - and not the code object
+    int32_t framesize;
+    int32_t nlocalsplus;
     uint64_t counter;
     int status;                // a PaalCodeStatus (int-typed for the atomic accessors)
     PyObject *failure_reason;
@@ -110,3 +118,58 @@ paal_rt_code_monitored(PyInterpreterState *interp, PyCodeObject *code);
 // local to its code) and its code did not opt in to running native under monitoring? (docs/41)
 int
 paal_rt_frame_wants_interpreter(PyThreadState *tstate, _PyInterpreterFrame *frame);
+
+
+// A frame's bytecode (docs/56): _PyFrame_GetBytecode. A code object's thread-local bytecode table holds the code's
+// own bytecode at index 0 (codeobject.c: entries[0] = co_code_adaptive - the main thread's index), so a frame at
+// that index needs no load of the table at all; any other index reads it as CPython does.
+static inline _Py_CODEUNIT *
+paal_frame_bytecode(_PyInterpreterFrame *frame, PyCodeObject *code)
+{
+    if (frame->tlbc_index == 0) {
+        return _PyCode_CODE(code);
+    }
+    return reinterpret_cast<_Py_CODEUNIT *>(_PyCode_GetTLBCArray(code)->entries[frame->tlbc_index]);
+}
+
+
+// _PyFrame_PushUnchecked and _PyFrame_Initialize, transcribed (pycore_interpframe.h, 3.14.10; docs/56) - must be
+// guarded by _PyThreadState_HasStackSpace, consumes the reference to `func` - with two differences that change
+// nothing a frame can be asked: the sizes come from the caller (the code's, or a pinned code state's copy of them),
+// and a thread at bytecode index 0 starts the frame on the code's own bytecode without loading the thread-local
+// table to find that out (_PyFrame_InitializeTLBC's answer for index 0, see paal_frame_bytecode). The table was a
+// cache miss of its own on every call: one allocation per code object, read for one pointer.
+static inline _PyInterpreterFrame *
+paal_frame_push(
+    PyThreadState *tstate, _PyStackRef func, PyCodeObject *code, int framesize, int nlocalsplus, int null_locals_from,
+    _PyInterpreterFrame *previous)
+{
+    _PyInterpreterFrame *frame = reinterpret_cast<_PyInterpreterFrame *>(tstate->datastack_top);
+    tstate->datastack_top += framesize;
+    frame->previous = previous;
+    frame->f_funcobj = func;
+    frame->f_executable = PyStackRef_FromPyObjectNew(reinterpret_cast<PyObject *>(code));
+    PyFunctionObject *func_obj = reinterpret_cast<PyFunctionObject *>(PyStackRef_AsPyObjectBorrow(func));
+    frame->f_builtins = func_obj->func_builtins;
+    frame->f_globals = func_obj->func_globals;
+    frame->f_locals = nullptr;
+    frame->stackpointer = frame->localsplus + nlocalsplus;
+    frame->frame_obj = nullptr;
+    if (reinterpret_cast<_PyThreadStateImpl *>(tstate)->tlbc_index == 0) {
+        frame->instr_ptr = _PyCode_CODE(code);
+        frame->tlbc_index = 0;
+    }
+    else {
+        _PyFrame_InitializeTLBC(tstate, frame, code);
+    }
+    frame->return_offset = 0;
+    frame->owner = FRAME_OWNED_BY_THREAD;
+    frame->visited = 0;
+    for (int i = null_locals_from; i < nlocalsplus; i++) {
+        frame->localsplus[i] = PyStackRef_NULL;
+    }
+    return frame;
+}
+
+
+#pragma GCC visibility pop

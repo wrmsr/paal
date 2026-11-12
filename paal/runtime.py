@@ -43,6 +43,19 @@ _MAX_RETIERS = 3
 # than any spliced body in it can return. Past this cost a compile keeps what it got: no re-arm, no wait on a callee.
 _RETIER_MAX_COMPILE_S = 1.0
 
+# ... except once, late (docs/56). The functions past that cost are the program's largest and most central - its
+# dispatch loops, its parser - compiled early, while most of what they call was not compiled yet: every such call
+# stayed the general call for good. Each gets one more optimizing compile when the queue has stood empty this long,
+# with everything it calls known by then; the recompile, as costly as the first, never re-arms.
+_LATE_QUIET_S = 2.0
+
+# A compile thread with nothing to do polls for work this often - and, once it has found none this many times in a
+# row (about a second), this often: a request then waits up to that long for a thread to notice it, against compiles
+# of tenths of seconds.
+_IDLE_POLL_S = 0.01
+_IDLE_SETTLED_AFTER = 100
+_IDLE_SETTLED_POLL_S = 0.05
+
 # A deopt storm (docs/50): this many deopts of one optimized compile (the extension counts them and asks for a
 # recompile every 64) drops the speculation that can cause one - bodies with cold paths - from that code, once.
 _DEOPT_STORM = 64
@@ -197,6 +210,11 @@ class JitRuntime:
         # {a callee's code address -> the optimized codes whose plans waited on it} (docs/50): when a code at that
         # address compiles, each is queued for an optimizing recompile. Weak: a waiting code may die first.
         self._waiting: dict[int, list[weakref.ref]] = {}
+        # the costly compiles whose plans were held back, each owed one late recompile (docs/56); `_quiet_since` when
+        # the queue was first seen empty with nothing compiling, `_late_open` once it stayed so for _LATE_QUIET_S
+        self._late: list[weakref.ref] = []
+        self._quiet_since: float | None = None
+        self._late_open = False
 
     @property
     def compiles(self) -> int:
@@ -205,7 +223,32 @@ class JitRuntime:
     def is_idle(self) -> bool:
         """No compile in progress and none queued - nothing is compiling concurrently with the caller."""
 
-        return self._busy == 0 and _rt.get_compile_queue_length() == 0
+        return self._busy == 0 and _rt.get_compile_queue_length() == 0 and not self._late
+
+    def _take_late(self) -> types.CodeType | None:
+        # with nothing queued: a late recompile to run now (docs/56), once the queue has been quiet long enough -
+        # then one after another (and several at once, with several compile threads) until none is owed
+        now = time.monotonic()
+        with self._lock:
+            if not self._late:
+                self._late_open = False
+                self._quiet_since = None
+                return None
+            if not self._late_open:
+                if self._busy != 0:
+                    self._quiet_since = None
+                    return None
+                if self._quiet_since is None:
+                    self._quiet_since = now
+                    return None
+                if now - self._quiet_since < _LATE_QUIET_S:
+                    return None
+                self._late_open = True
+            while self._late:
+                code = self._late.pop(0)()
+                if code is not None:
+                    return code
+            return None
 
     def _run(self, stop: threading.Event, worker: bool) -> None:
         # `stop` is this thread's own: a later start() makes a new one, so it can never revive a thread whose shutdown
@@ -215,15 +258,22 @@ class JitRuntime:
         _rt.set_thread_disabled(True)
         stage = WorkerTextStage() if worker else None
         set_text_stage(stage)
+        idle = 0
         try:
             while not stop.is_set():
                 code = _rt.take_compile_request()
                 if code is None:
+                    code = self._take_late()
+                if code is None:
                     # idle: a plain sleep, not stop.wait(0.01) (docs/55) - an Event's timed wait takes its lock by
                     # spinning first (forty sched_yield calls on this build), a hundred times a second per compile
-                    # thread: a sampled profile of the settled server found 1.7% of the process's CPU there
-                    time.sleep(0.01)
+                    # thread: a sampled profile of the settled server found 1.7% of the process's CPU there. And a
+                    # thread idle for a second polls five times less often (docs/56): a settled program's compile
+                    # threads were still 0.6% of its CPU, waking four hundred times a second for nothing.
+                    idle += 1
+                    time.sleep(_IDLE_POLL_S if idle < _IDLE_SETTLED_AFTER else _IDLE_SETTLED_POLL_S)
                     continue
+                idle = 0
 
                 with self._lock:
                     self._busy += 1
@@ -318,6 +368,11 @@ class JitRuntime:
                 with self._lock:
                     for addr in compiled.metadata.get('unresolved_callees', ()):
                         self._waiting.setdefault(addr, []).append(weakref.ref(code))
+            elif retiers == 0 and not storm and (
+                    compiled.metadata.get('inline_pending') or compiled.metadata.get('unresolved_callees')):
+                with self._lock:  # one late recompile, when the queue has gone quiet (docs/56)
+                    self._late.append(weakref.ref(code))
+                    ta.cast(dict, compiled.metadata)['late_retier'] = True
             self._wake_waiters(code)
             return
 
@@ -410,6 +465,9 @@ class JitRuntime:
                 return
 
             self._stop_event = threading.Event()
+            self._late = []
+            self._quiet_since = None
+            self._late_open = False
             self._workers = max(0, compile_workers)
             n = self._workers or 1
             self._threads = [
@@ -430,6 +488,7 @@ class JitRuntime:
             threads = self._threads
             self._thread = None
             self._threads = []
+            self._late = []
 
             self._stop_event.set()
 

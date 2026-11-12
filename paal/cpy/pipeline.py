@@ -13,8 +13,14 @@ from .passes import run_passes
 ##
 
 
-def legalize(fn: Function, syms: ta.Mapping[str, int], *, inline_refcounts: bool = True) -> Function:
-    """`inline_refcounts`: the tier policy - inline Py_INCREF/Py_DECREF fast paths (opto) or call into C (baseline)."""
+def legalize(
+        fn: Function,
+        syms: ta.Mapping[str, int],
+        *,
+        inline_refcounts: bool | ta.Literal['loops'] = True,
+) -> Function:
+    """`inline_refcounts`: the tier policy - inline Py_INCREF/Py_DECREF fast paths everywhere, nowhere (the baseline:
+    calls into C), or 'loops': in the blocks of loop bodies only (the optimizing tier, docs/56)."""
 
     run_passes(fn)
     out = expand(fn, syms, inline_refcounts=inline_refcounts)

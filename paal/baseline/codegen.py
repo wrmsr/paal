@@ -70,6 +70,19 @@ from .lowering import bytecode_notes
 from .lowering import lower
 
 
+# Where the optimizing tier inlines refcount fast paths (docs/56). Inline, a close or a dup is three blocks and some
+# eighty bytes where a call into C is one instruction sequence; over a whole serving program the inline forms are 28%
+# of the optimizing compile time and 31% of the machine code. What they buy: up to 17% in loops and in the small
+# methods loops call (the composition suite's object benchmarks) - and about 1% of a serving request, whose glue runs
+# each site once or twice.
+#
+# None (the default): inline throughout every function - the request's time comes first. A number: inline throughout
+# a function of at most that many bytecode instructions, and in a larger one only in the blocks of its own loops that
+# are not cold ('loops'), calls elsewhere. At 64 that measured 12% less compile time and 13% less code for 1.0% more
+# request time (five runs a side), the suite unchanged but for binary_trees (+6%).
+INLINE_REFCOUNTS_SMALL: int | None = None
+
+
 ##
 
 
@@ -99,6 +112,9 @@ class Codegen:
 
     # native machine code for the target arch (one self-contained .text, no relocations)
     code: bytes
+
+    # the refcount policy the code was expanded with: False (calls), True (inline), 'loops' (inline in loops, docs/56)
+    inline_refcounts: bool | ta.Literal['loops'] = False
 
     # set iff feedback instrumentation was requested and there were sites
     feedback: FeedbackBuffer | None = None
@@ -199,6 +215,10 @@ def build_compiled(code: types.CodeType, cg: Codegen, *, kind: str) -> CompiledC
         # pinned only with a method cache: a function-call inline plan's callee code, or a dataclass's store array,
         # in a function without one was not.
         metadata['method_cache_keepalive'] = cg.method_keepalive
+
+    if cg.inline_refcounts:
+        # where refcount fast paths are inline: True (everywhere: a small function) or 'loops' (docs/56), observability
+        metadata['inline_refcounts'] = cg.inline_refcounts
 
     if cg.inlined:
         metadata['inlined'] = cg.inlined  # CALL offsets whose callee was inlined, for observability/tests
@@ -1549,7 +1569,7 @@ def codegen(
         callee_feedback: ta.Callable[[types.CodeType], FeedbackBuffer | None] | None = None,
         resolve_code: ta.Callable[[int], types.CodeType | None] | None = None,
         deopt_at: frozenset[int] | None = None,
-        inline_refcounts: bool | None = None,
+        inline_refcounts: bool | ta.Literal['loops'] | None = None,
         allow_cold: bool = True,
         despecialize: frozenset[int] | None = None,
         global_forms_hint: ta.Mapping[int, str] | None = None,
@@ -1847,10 +1867,16 @@ def codegen(
 
     # the runtime-op passes (tag knowledge, dead frame-state stores), then expand every op inline -> renderable MIR.
     # Inline refcount fast paths are the optimizing tier's (a specialization plan); the baseline compiles them as calls.
-    # None = the tier default (inline when specializing).
-    if inline_refcounts is None:
-        inline_refcounts = specialize is not None
-    mir = legalize(ir, helpers, inline_refcounts=inline_refcounts)
+    # None = the tier default: when specializing, inline - throughout, or by INLINE_REFCOUNTS_SMALL's policy (docs/56).
+    policy: bool | ta.Literal['loops']
+    if inline_refcounts is not None:
+        policy = inline_refcounts
+    elif specialize is None:
+        policy = False
+    else:
+        small = INLINE_REFCOUNTS_SMALL
+        policy = True if small is None or len(decoded.instrs) <= small else 'loops'
+    mir = legalize(ir, helpers, inline_refcounts=policy)
     if comments:
         mir.meta['symbols'] = {addr: name for name, addr in helpers.items()}  # every address the code calls, named
 
@@ -1858,6 +1884,7 @@ def codegen(
         decoded=decoded,
         mir=mir,
         code=assemble(mir, tgt.arch),
+        inline_refcounts=policy,
         feedback=fb,
         specialized=spec,
         method_cache=method_cache,

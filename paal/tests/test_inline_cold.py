@@ -222,10 +222,12 @@ def test_references_are_balanced() -> None:
                 ns['sum_check'](list(range(5)))
 
         run()
+        wait_jit_idle()  # (a recompile in flight pins what it compiles: seen once as +1 on the Checks instance)
         gc.collect()  # (the raises leave exception-traceback cycles, as they do in the interpreter)
         checks = check.not_none.__self__  # type: ignore[attr-defined]
         before = [sys.getrefcount(o) for o in objs] + [sys.getrefcount(checks)]
         run()
+        wait_jit_idle()
         gc.collect()
         after = [sys.getrefcount(o) for o in objs] + [sys.getrefcount(checks)]
         # the objects passed through the inlined bodies: exactly balanced. The Checks instance sits in the frames of

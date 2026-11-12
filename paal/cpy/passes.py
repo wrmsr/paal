@@ -49,7 +49,7 @@ class Tag(enum.Enum):
     UNKNOWN = 'unknown'
 
 
-def _defs(fn: Function) -> dict[Temp, Inst]:
+def definitions(fn: Function) -> dict[Temp, Inst]:
     out: dict[Temp, Inst] = {}
     for blk in fn.blocks:
         for inst in blk.insts:
@@ -62,7 +62,7 @@ def _defs(fn: Function) -> dict[Temp, Inst]:
 def tag_states(fn: Function) -> dict[Temp, Tag]:
     """Every temp whose stackref tag bit is statically known. Temps are single-definition (FunctionBuilder.tmp)."""
 
-    defs = _defs(fn)
+    defs = definitions(fn)
     memo: dict[Temp, Tag] = {}
 
     def of(v: Value, depth: int = 0) -> Tag:

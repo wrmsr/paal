@@ -50,6 +50,8 @@ class FunctionBuilder:
         self._n = 0
         self._cur: Block | None = None
         self._cold_labels: set[str] = set()
+        # whether the blocks opened from now on belong to a loop's body (Block.loop, docs/56): set by the producer
+        self.in_loop = False
 
     @property
     def fn(self) -> Function:
@@ -63,7 +65,7 @@ class FunctionBuilder:
         return Temp(f't{self._n}')
 
     def block(self, label: str, *, cold: bool = False) -> Block:
-        b = Block(label, cold=cold or label in self._cold_labels)
+        b = Block(label, cold=cold or label in self._cold_labels, loop=self.in_loop)
         self._fn.blocks.append(b)
         self._cur = b
         return b

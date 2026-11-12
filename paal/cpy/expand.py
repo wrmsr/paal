@@ -16,8 +16,12 @@ stackref emits nothing, closing a known-owned one is a bare Py_DECREF.
 
 Inline refcounting is a tier policy (`inline_refcounts`). Each inline Py_DECREF is several blocks, and pyqbe's cost is
 per block, so the baseline - whose job is to compile fast - keeps every refcount op as one call into C (the _rt shim
-when the tag is unknown, CPython's Py_IncRef/Py_DecRef when it is known untagged). The optimizing tier, compiling hot
-code, inlines the fast paths. Everything else (tag ops, predicates, frame-state stores) is inline in both.
+when the tag is unknown, CPython's Py_IncRef/Py_DecRef when it is known untagged). The optimizing tier inlines the
+fast paths - everywhere, or under the policy 'loops' only in the blocks of a loop's body (Block.loop) that are not
+cold, with calls elsewhere (docs/56: on a serving request, glue executed once or twice, calls everywhere cost 1% of
+the request's time and saved 28% of the compile time and 31% of the machine code; in a loop the inline form is worth
+up to 17%; codegen.INLINE_REFCOUNTS_SMALL chooses). Everything else (tag ops, predicates, frame-state stores) is
+inline in both.
 
 The inline form is split hot/cold (docs/53): inline is only the one case that is nearly always true in hot
 single-threaded code - the object owned by this thread with a count that neither drops to zero nor is immortal - as
@@ -71,6 +75,7 @@ from .ops import SrTryNewCompare
 from .ops import SrTryNewCompareStrong
 from .ops import SrXClose
 from .passes import Tag
+from .passes import definitions
 from .passes import tag_states
 
 
@@ -93,15 +98,19 @@ class Expander:
             syms: ta.Mapping[str, int],
             tags: ta.Mapping[Temp, Tag],
             *,
-            inline_refcounts: bool = True,
+            inline_refcounts: bool | ta.Literal['loops'] = True,
     ) -> None:
         super().__init__()
 
         self._fn = fn
         self._syms = syms
         self._tags = tags
-        self.inline_refcounts = inline_refcounts
+        self._inline_policy = inline_refcounts
         self.lay: ObjectLayout = object_layout()
+        # objects the lowering declared immortal (FrameFunctionBuilder.note_immortal), and each temp's definition, to
+        # see such a constant through the copies the passes leave
+        self._immortal: ta.Collection[int] = fn.meta.get('immortal', ())
+        self._defs: ta.Mapping[Temp, Inst] = definitions(fn) if self._immortal else {}
 
         self._blocks: list[Block] = []
         self._cur: Block | None = None
@@ -117,10 +126,24 @@ class Expander:
         self._n += 1
         return f'x{self._n}'
 
-    def open(self, label: str, *, cold: bool | None = None) -> None:
-        # a block opened for an expansion's own branch inherits the coldness of the block being expanded (docs/54)
-        self._cur = Block(label, cold=(self._cur.cold if self._cur is not None else False) if cold is None else cold)
+    def open(self, label: str, *, cold: bool | None = None, loop: bool | None = None) -> None:
+        # a block opened for an expansion's own branch inherits the coldness of the block being expanded (docs/54),
+        # and its place in a loop
+        prev = self._cur
+        self._cur = Block(
+            label,
+            cold=(prev.cold if prev is not None else False) if cold is None else cold,
+            loop=(prev.loop if prev is not None else False) if loop is None else loop,
+        )
         self._blocks.append(self._cur)
+
+    @property
+    def inline_refcounts(self) -> bool:
+        """Whether a refcount op expanded in the current block gets its inline fast path (the policy, see above)."""
+
+        if self._inline_policy == 'loops':
+            return self.cur.loop and not self.cur.cold
+        return bool(self._inline_policy)
 
     @property
     def cur(self) -> Block:
@@ -135,6 +158,29 @@ class Expander:
         if isinstance(v, Const):
             return Tag.TAGGED if v.value & self.lay.stackref_tag_bits else Tag.UNTAGGED
         return self._tags.get(v, Tag.UNKNOWN) if isinstance(v, Temp) else Tag.UNKNOWN
+
+    def immortal_const(self, v: Value) -> int | None:
+        """The object's address when `v` is - through copies and the ops that only re-spell a reference - a
+        constant naming an object declared immortal: no refcount op on it does anything (docs/56). Works on a
+        stackref (tagged or not) and on an object pointer."""
+
+        if not self._immortal:
+            return None
+        for _ in range(64):
+            if not isinstance(v, Temp):
+                break
+            d = self._defs.get(v)
+            if isinstance(d, Copy):
+                v = d.src
+            elif isinstance(d, (SrDup, SrBorrow, SrSteal, SrAsObjBorrow, SrAsObjSteal)):
+                v = d.args[0]  # (the same object, as a stackref or as a pointer)
+            else:
+                return None
+        if isinstance(v, Const):
+            addr = v.value & self.lay.stackref_obj_mask
+            if addr in self._immortal:
+                return addr
+        return None
 
     # instruction helpers
 
@@ -295,7 +341,7 @@ class Expander:
     def run(self) -> Function:
         out = Function(self._fn.name, self._fn.ret, list(self._fn.params), meta=dict(self._fn.meta))
         for blk in self._fn.blocks:
-            self.open(blk.label, cold=blk.cold)
+            self.open(blk.label, cold=blk.cold, loop=blk.loop)
             for inst in blk.insts:
                 if isinstance(inst, Macro):
                     impl = _IMPLS.get(type(inst))
@@ -335,6 +381,9 @@ def _sr_steal(e: Expander, m: Macro) -> None:
 
 def _sr_dup(e: Expander, m: Macro) -> None:
     ref, tid = m.args
+    if e.immortal_const(ref) is not None:
+        e.copy(_dst(m), ref)
+        return
     if not e.inline_refcounts and e.tag(ref) is Tag.UNKNOWN:
         e.call('paal_sr_dup', [ref], _dst(m))
         return
@@ -440,6 +489,10 @@ def _sr_as_obj_steal(e: Expander, m: Macro) -> None:
     if e.tag(ref) is Tag.UNTAGGED:
         e.copy(dst, ref)
         return
+    known = e.immortal_const(ref)
+    if known is not None:
+        e.copy(dst, Const(known))  # (Py_NewRef of an immortal: the object)
+        return
     if not e.inline_refcounts and e.tag(ref) is Tag.UNKNOWN:
         e.call('paal_sr_as_object_steal', [ref], dst)
         return
@@ -450,6 +503,8 @@ def _sr_as_obj_steal(e: Expander, m: Macro) -> None:
 def _sr_close(e: Expander, m: Macro) -> None:
     # PyStackRef_CLOSE / XCLOSE (identical in this build: NULL carries the tag bit, so its close is already a no-op)
     ref, tid = m.args
+    if e.immortal_const(ref) is not None:
+        return
     if not e.inline_refcounts and e.tag(ref) is Tag.UNKNOWN:
         e.call('paal_sr_close', [ref])
         return
@@ -471,12 +526,14 @@ def _sr_is_null(e: Expander, m: Macro) -> None:
 
 def _incref(e: Expander, m: Macro) -> None:
     obj, tid = m.args
-    e.incref(obj, tid)
+    if e.immortal_const(obj) is None:
+        e.incref(obj, tid)
 
 
 def _decref(e: Expander, m: Macro) -> None:
     obj, tid = m.args
-    e.decref(obj, tid)
+    if e.immortal_const(obj) is None:
+        e.decref(obj, tid)
 
 
 def _set_stacktop(e: Expander, m: Macro) -> None:
@@ -518,7 +575,12 @@ _IMPLS: dict[type[Macro], ta.Callable[[Expander, Macro], None]] = {
 }
 
 
-def expand(fn: Function, syms: ta.Mapping[str, int], *, inline_refcounts: bool = True) -> Function:
+def expand(
+        fn: Function,
+        syms: ta.Mapping[str, int],
+        *,
+        inline_refcounts: bool | ta.Literal['loops'] = True,
+) -> Function:
     """Expand every runtime op in `fn` into plain, renderable MIR."""
 
     return Expander(fn, syms, tag_states(fn), inline_refcounts=inline_refcounts).run()

@@ -79,18 +79,34 @@ class FrameFunctionBuilder(FunctionBuilder):
     def sr_immortal(self, addr: int) -> Const:
         """PyStackRef_FromPyObjectImmortal of a compile-time-known immortal object: a constant."""
 
+        self.note_immortal(addr)
         return Const(addr | self._lay.stackref_tag_deferred)
 
-    def sr_pinned(self, addr: int) -> Const:
+    def sr_pinned(self, addr: int, *, immortal: bool = False) -> Const:
         """
         A borrowed (tagged) stackref to an object the compiled code itself keeps alive - a code constant (pinned by the
         code object every running frame holds) or a cached method (pinned by the compiled metadata): a constant, with
         no refcount traffic, and closing it is a known no-op the passes delete. Sound for the same reason CPython pushes
         immortal constants tagged: every consumer that keeps a stack value (a store into the heap, a return) takes its
         own reference from a tagged ref (PyStackRef_AsPyObjectSteal / MakeHeapSafe), and the object outlives the frame.
+
+        `immortal`: the object is immortal now, at compile time (see note_immortal).
         """
 
+        if immortal:
+            self.note_immortal(addr)
         return Const(addr | self._lay.stackref_tag_deferred)
+
+    def note_immortal(self, addr: int) -> None:
+        """
+        Declare the object at `addr` immortal (docs/56): None, a small int, a code constant - nearly every one of
+        which this build interns and immortalizes. Immortality is for good, so where such an object reaches a
+        refcount op as a constant, the op is nothing: `return None` took a reference to None by loading its count and
+        owner and testing them, twenty instructions, to find out what the compiler knew. Recorded in
+        fn.meta['immortal'] for the expansion; only ever objects named here, never an address taken on faith.
+        """
+
+        self.fn.meta.setdefault('immortal', set()).add(addr)
 
     def _def(self, cls: type, *args: Value | int) -> Temp:
         d = self.tmp()

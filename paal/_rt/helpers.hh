@@ -2,6 +2,8 @@
 
 #include "python.hh"
 
+#pragma GCC visibility push(hidden)  // (the extension's own: direct calls between its translation units, docs/56)
+
 
 PyObject *
 paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args));
@@ -29,3 +31,5 @@ paal_global_cells_release(uintptr_t addr, size_t nbytes);
 
 bool
 paal_global_watch_available(void);
+
+#pragma GCC visibility pop
