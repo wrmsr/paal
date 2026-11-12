@@ -84,8 +84,8 @@ class CodeMap(ta.Generic[V]):
         self._lock = threading.Lock()
         self._entries: dict[int, tuple[weakref.ref, V]] = {}
 
-    # Entries leave the dict under the lock but are released after it: releasing one can free metadata whose
-    # keepalives held the last reference to another code object, whose callback then re-enters _drop.
+    # Entries leave the dict under the lock but are released after it: releasing one can free metadata whose keepalives
+    # held the last reference to another code object, whose callback then re-enters _drop.
 
     def _drop(self, ref: weakref.ref, key: int) -> None:
         # a dead code's callback: remove its entry - unless the address was already reused by a newer code's entry
@@ -142,10 +142,10 @@ class CodeMap(ta.Generic[V]):
 
 def _globals_of(code: types.CodeType) -> tuple[dict[int, str] | None, tuple[int, int] | None]:
     # {LOAD_GLOBAL offset -> 'module' | 'builtin'}: where each name is, in the globals and builtins of the functions
-    # running this code (docs/54) - the form CPython's specializer picks per site. Only when every live function of
-    # the code shares one pair of dicts (a code object can back functions of different modules); the generated code
-    # still guards the dicts' versions, and a name that moves deopts. And that pair itself, by address (docs/55):
-    # the optimizing tier compiles for it - an entry check - and reads its global cells by their watched word.
+    # running this code (docs/54) - the form CPython's specializer picks per site. Only when every live function of the
+    # code shares one pair of dicts (a code object can back functions of different modules); the generated code still
+    # guards the dicts' versions, and a name that moves deopts. And that pair itself, by address (docs/55): the
+    # optimizing tier compiles for it - an entry check - and reads its global cells by their watched word.
     fns = [r for r in gc.get_referrers(code) if isinstance(r, types.FunctionType) and r.__code__ is code]
     if not fns:
         return None, None
@@ -194,8 +194,8 @@ class JitRuntime:
 
         # Keyed weakly by code object so a compiled/failed function is never pinned alive by this bookkeeping - it dies
         # with its normal referrers, and the _rt co_extra freefunc then reaps the native code + state. (Mirror of the
-        # C-side per-code state, which is the authoritative store; these hold the richer Python objects.)
-        # Keyed by identity, not equality: equal code objects are distinct functions (see CodeMap).
+        # C-side per-code state, which is the authoritative store; these hold the richer Python objects.) Keyed by
+        # identity, not equality: equal code objects are distinct functions (see CodeMap).
         self._failures: CodeMap[CompileFailure] = CodeMap()
         self._compiled_metadata: CodeMap[ta.Mapping] = CodeMap()
 
@@ -253,8 +253,8 @@ class JitRuntime:
     def _run(self, stop: threading.Event, worker: bool) -> None:
         # `stop` is this thread's own: a later start() makes a new one, so it can never revive a thread whose shutdown
         # timed out mid-compile - that thread still exits once the compile is done. With `worker`, this thread's text
-        # stage is a subprocess of its own (docs/54): several compile threads then run pyqbe and pyasm at once, each
-        # in its own process, while the in-process stage stays one compile at a time.
+        # stage is a subprocess of its own (docs/54): several compile threads then run pyqbe and pyasm at once, each in
+        # its own process, while the in-process stage stays one compile at a time.
         _rt.set_thread_disabled(True)
         stage = WorkerTextStage() if worker else None
         set_text_stage(stage)
@@ -349,9 +349,15 @@ class JitRuntime:
             started = time.monotonic()
             global_forms, global_dicts = _globals_of(code)  # (each LOAD_GLOBAL's form, docs/54; the dicts, docs/55)
             compiled = self._opto.compile(
-                code, feedback=prev_feedback, callee_feedback=self._lookup_feedback, resolve_code=self._resolve_code,
-                allow_cold=allow_cold, despecialize=despecialize or None,
-                global_forms=global_forms, global_dicts=global_dicts)
+                code,
+                feedback=prev_feedback,
+                callee_feedback=self._lookup_feedback,
+                resolve_code=self._resolve_code,
+                allow_cold=allow_cold,
+                despecialize=despecialize or None,
+                global_forms=global_forms,
+                global_dicts=global_dicts,
+            )
             compile_seconds = time.monotonic() - started
 
             if isinstance(compiled, CompileFailure):
@@ -379,13 +385,14 @@ class JitRuntime:
             # _RETIER_MAX_COMPILE_S (docs/53).
             cheap = compile_seconds <= _RETIER_MAX_COMPILE_S
             retier = _RETIER_THRESHOLD if (
-                cheap and compiled.metadata.get('inline_pending') and retiers < _MAX_RETIERS) else 0
+                cheap and compiled.metadata.get('inline_pending') and retiers < _MAX_RETIERS
+            ) else 0
             _rt.attach_code(code, compiled.mem, 0, compiled.metadata, retier, _runs_under_monitoring(code))
             # What the new code's deopts are counted from is read now that it is the code that runs - not when its
-            # compile began (docs/62). The code it replaced ran on through the compile, a stormed site deopting on
-            # every call - tens of thousands a second in a hot function, sixty-four in no time at all - and counted
-            # from before the compile those were the new code's storm the moment it landed: one that names no new
-            # site, which gives up every cold path of the function.
+            # compile began (docs/62). The code it replaced ran on through the compile, a stormed site deopting on every
+            # call - tens of thousands a second in a hot function, sixty-four in no time at all - and counted from
+            # before the compile those were the new code's storm the moment it landed: one that names no new site, which
+            # gives up every cold path of the function.
             landed = _rt.get_code_state(code)
             with self._lock:
                 ta.cast(dict, compiled.metadata)['deopts_at_compile'] = landed['deopts']
@@ -551,5 +558,14 @@ def get_runtime_compiled_metadata(code: types.CodeType) -> ta.Mapping[str, ta.An
     return _RUNTIME.get_compiled_metadata(code)
 
 
-def configure_runtime(*, feedback: bool = False, registers: bool = False, specialize: bool = False) -> None:
-    _RUNTIME.configure(feedback=feedback, registers=registers, specialize=specialize)
+def configure_runtime(
+        *,
+        feedback: bool = False,
+        registers: bool = False,
+        specialize: bool = False,
+) -> None:
+    _RUNTIME.configure(
+        feedback=feedback,
+        registers=registers,
+        specialize=specialize,
+    )

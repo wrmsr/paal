@@ -25,9 +25,9 @@ looks the address up among the live types (every live type is reachable through 
 since-freed type reads back as ``None`` - and so does an address reused by an object that is not a type.
 
 CALL sites (docs/43) record the callee's *code object* the same way - the callable's ``__code__`` when it is a plain
-function, the class when it is one, the callable itself when it is a builtin function (docs/50), else POLYMORPHIC.
-Those addresses are resolved only against objects the reader can vouch are alive: code objects the runtime compiled,
-live types, and the handful of builtins it knows (``isinstance``, ``len``, ...); anything else reads back as ``None``.
+function, the class when it is one, the callable itself when it is a builtin function (docs/50), else POLYMORPHIC. Those
+addresses are resolved only against objects the reader can vouch are alive: code objects the runtime compiled, live
+types, and the handful of builtins it knows (``isinstance``, ``len``, ...); anything else reads back as ``None``.
 """
 import builtins
 import ctypes
@@ -73,18 +73,20 @@ CALLEE_OPS: frozenset[str] = frozenset({
 class TypeFeedback:
     """A readout of one observed operand."""
 
-    state: str                         # 'unobserved' | 'monomorphic' | 'bimorphic' | 'polymorphic'
-    type: builtins.type | None = None  # the observed type when monomorphic and still resolvable
+    state: str                          # 'unobserved' | 'monomorphic' | 'bimorphic' | 'polymorphic'
+    type: builtins.type | None = None   # the observed type when monomorphic and still resolvable
     type2: builtins.type | None = None  # the second type when bimorphic (a bimorphic site's `type` is the first)
     code: types.CodeType | None = None  # a CALL site's: the callee's code, when monomorphic and resolvable
     builtin: ta.Any = None              # a CALL site's: one of KNOWN_BUILTINS, when that was the callable
     bound: bool = False                 # a CALL site's: the callable was a bound method of a function running `code`
     addr: int = 0                       # a CALL site's: the recorded address when it resolved to nothing (docs/50)
     receiver: builtins.type | None = None  # a LOAD_ATTR site's: the one class the receiver was, itself (docs/52)
-    instance: bool = False              # a CALL site's: the callable was an instance of `type` (not a function, class
-    #                                     or builtin - a weakref, a callable object; docs/53)
-    c_function: bool = False            # a CALL site's: the callable was a builtin_function_or_method - a builtin or a
-    #                                     bound builtin method - whichever one (docs/54: called directly)
+    # a CALL site's: the callable was an instance of `type` (not a function, class or builtin - a weakref, a callable
+    # object; docs/53)
+    instance: bool = False
+    # a CALL site's: the callable was a builtin_function_or_method - a builtin or a bound builtin method - whichever one
+    # (docs/54: called directly)
+    c_function: bool = False
 
     @property
     def is_monomorphic(self) -> bool:
@@ -95,9 +97,9 @@ class TypeFeedback:
 class SiteFeedback:
     """A readout of one instrumented site: its op and one TypeFeedback per operand (stack order)."""
 
-    offset: int                          # the site's bytecode offset
-    op: str                              # the instrumented opcode name
-    operands: tuple[TypeFeedback, ...]   # one per size-1 input (BINARY_OP: (left, right))
+    offset: int                         # the site's bytecode offset
+    op: str                             # the instrumented opcode name
+    operands: tuple[TypeFeedback, ...]  # one per size-1 input (BINARY_OP: (left, right))
 
     @property
     def is_monomorphic(self) -> bool:
@@ -118,8 +120,8 @@ class SiteSlots:
     """The buffer layout of one site: which words it owns."""
 
     op: str
-    word_base: int   # index of the site's first operand word
-    noperands: int   # number of operand words (contiguous from word_base)
+    word_base: int  # index of the site's first operand word
+    noperands: int  # number of operand words (contiguous from word_base)
 
     # a single-operand site that records up to TWO types (docs/43): word_base holds the first type seen, the next word
     # the second (or POLYMORPHIC once a third appears) - LOAD_ATTR, so a two-class call site can get a two-way cache
@@ -201,15 +203,15 @@ def _read_bimorphic(first: int, second: int, live: ta.Mapping[int, type]) -> Typ
     return TypeFeedback('bimorphic', live.get(first), type2=live.get(second))
 
 
-# The marks below are kept in bits 1 and 2 of a recorded address, and nowhere else: 8-byte alignment is all an
-# address recorded here is sure of (bit 0 is POLYMORPHIC's). Objects from the allocator are 16-byte aligned, but a
-# static type or method definition is a global of the interpreter, laid out by its linker: 32-byte aligned as gcc
-# builds libpython for amd64 linux, 8-byte as clang builds it for macOS - where weakref.ref sits at 8 mod 16, and
-# the bit 3 that once marked "an instance of" was part of its address. (A class called read as an instance of
-# nothing, an instance called as one of the type eight bytes before: no weakref call was ever planned there.)
+# The marks below are kept in bits 1 and 2 of a recorded address, and nowhere else: 8-byte alignment is all an address
+# recorded here is sure of (bit 0 is POLYMORPHIC's). Objects from the allocator are 16-byte aligned, but a static type
+# or method definition is a global of the interpreter, laid out by its linker: 32-byte aligned as gcc builds libpython
+# for amd64 linux, 8-byte as clang builds it for macOS - where weakref.ref sits at 8 mod 16, and the bit 3 that once
+# marked "an instance of" was part of its address. (A class called read as an instance of nothing, an instance called as
+# one of the type eight bytes before: no weakref call was ever planned there.)
 
-# A LOAD_ATTR site's word for a receiver that is itself a class (docs/52): the class's own address with this bit set,
-# so a class receiver is told from an instance of its metaclass, and two classes count as two receivers.
+# A LOAD_ATTR site's word for a receiver that is itself a class (docs/52): the class's own address with this bit set, so
+# a class receiver is told from an instance of its metaclass, and two classes count as two receivers.
 CLASS_RECEIVER_BIT = 2
 
 
@@ -227,8 +229,8 @@ BOUND_METHOD_BIT = 2
 # KNOWN_BUILTINS or settles for "a builtin, not one we plan" - never a function awaiting its compile.
 BUILTIN_BIT = 4
 
-# ... a callable that is none of the above - an instance of some class, a weakref (docs/53): its TYPE's address,
-# marked with both, the same monomorphic-or-polymorphic machine.
+# ... a callable that is none of the above - an instance of some class, a weakref (docs/53): its TYPE's address, marked
+# with both, the same monomorphic-or-polymorphic machine.
 INSTANCE_BITS = BOUND_METHOD_BIT | BUILTIN_BIT
 
 
@@ -241,8 +243,8 @@ def _cfunction_def(fn: ta.Any) -> int:
     return ctypes.c_void_p.from_address(id(fn) + object_layout().cfunction_ml_offset).value or 0
 
 
-# The builtin functions a CALL site's feedback resolves (docs/50): a recorded method-definition address is compared
-# with these - never dereferenced. Each is static for the life of the process.
+# The builtin functions a CALL site's feedback resolves (docs/50): a recorded method-definition address is compared with
+# these - never dereferenced. Each is static for the life of the process.
 KNOWN_BUILTINS: ta.Mapping[int, ta.Any] = {
     _cfunction_def(builtins.isinstance): builtins.isinstance,
     _cfunction_def(builtins.len): builtins.len,

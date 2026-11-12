@@ -1,8 +1,8 @@
 """
-Diagnostics switches (docs/50). This module is the one place in paal that reads them from the environment, and it
-reads them into one frozen record; nothing else looks at `os.environ`. They change what paal prints or counts, never
-what it compiles: the comments switch is checked byte-for-byte (test_comments), and the attribute-miss counter lives
-in the C fallback that the compiled code calls either way.
+Diagnostics switches (docs/50). This module is the one place in paal that reads them from the environment, and it reads
+them into one frozen record; nothing else looks at `os.environ`. They change what paal prints or counts, never what it
+compiles: the comments switch is checked byte-for-byte (test_comments), and the attribute-miss counter lives in the C
+fallback that the compiled code calls either way.
 
     PAAL_DIAG='{"dump": "il,asm", "comments": true, "attr_misses": true}'   a JSON object
     PAAL_DIAG='comments,attr_misses,dump=asm'                               or a comma list of flags

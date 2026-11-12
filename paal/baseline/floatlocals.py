@@ -104,8 +104,10 @@ def small_int_range() -> range:
 
 
 def int_const(value: object, small_ints: range) -> bool:
-    """A constant an int local can be fed: exactly an int (no bool) among the cached small ints - boxing its value
-    gives the constant's own object back."""
+    """
+    A constant an int local can be fed: exactly an int (no bool) among the cached small ints - boxing its value
+    gives the constant's own object back.
+    """
 
     return type(value) is int and value in small_ints
 
