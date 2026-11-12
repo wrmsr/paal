@@ -70,7 +70,20 @@ _CPTR = 2  # replaced by a pointer
 
 
 class _Class:
-    __slots__ = ('class_', 'ishfa', 'hfa_base', 'hfa_size', 'size', 'align', 't', 'nreg', 'ngp', 'nfp', 'reg', 'cls')
+    __slots__ = (
+        'class_',
+        'ishfa',
+        'hfa_base',
+        'hfa_size',
+        'size',
+        'align',
+        't',
+        'nreg',
+        'ngp',
+        'nfp',
+        'reg',
+        'cls',
+    )
 
     def __init__(self) -> None:
         super().__init__()
@@ -286,7 +299,18 @@ class _Arm64Abi:
         for idx in range(i0, i1):
             i = ins[idx]
             c = carg[idx - i0]
-            if i.op in (O.argsb, O.argub, O.parsb, O.parub, O.argsh, O.arguh, O.parsh, O.paruh, O.par, O.arg):
+            if i.op in (
+                    O.argsb,
+                    O.argub,
+                    O.parsb,
+                    O.parub,
+                    O.argsh,
+                    O.arguh,
+                    O.parsh,
+                    O.paruh,
+                    O.par,
+                    O.arg,
+            ):
                 if i.op in (O.argsb, O.argub, O.parsb, O.parub):
                     c.size = 1
                 elif i.op in (O.argsh, O.arguh, O.parsh, O.paruh):

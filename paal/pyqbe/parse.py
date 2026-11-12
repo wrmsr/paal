@@ -1152,8 +1152,8 @@ class Builder:
             ctx.insb[ctx.curi] = i
             ctx.curi += 1
 
-    # Function bodies (qbe parseline). Each statement resolves its names in the order parse.c read them: the result,
-    # its class, then the operands left to right - the numbering of temporaries, blocks and constants depends on it.
+    # Function bodies (qbe parseline). Each statement resolves its names in the order parse.c read them: the result, its
+    # class, then the operands left to right - the numbering of temporaries, blocks and constants depends on it.
 
     def _label(self, rec: il.Label) -> None:
         if self._ps not in (PLBL, PPHI, PINS):

@@ -90,8 +90,8 @@ def _uwl(fn: Fn, r: Ref, w: int) -> bool:
         u = nn(t.use)[un]
         if u.type == UPHI:
             p = nn(u.u_phi)
-            # during gvn, phi nodes may be replaced by other temps; in this case, the replaced phi uses are added
-            # to the replacement temp uses and Phi.to is set to R
+            # during gvn, phi nodes may be replaced by other temps; in this case, the replaced phi uses are added to the
+            # replacement temp uses and Phi.to is set to R
             if p.visit or req(p.to, R):
                 continue
             p.visit = 1
@@ -189,8 +189,8 @@ def _isw1(fn: Fn, r: Ref) -> bool:
 
 def narrowpars(ctx: Context, fn: Fn) -> None:
     """
-    Insert early extub/extuh instructions for pars used only narrowly; this helps factoring extensions out of
-    loops. Needs use; breaks use.
+    Insert early extub/extuh instructions for pars used only narrowly; this helps factoring extensions out of loops.
+    Needs use; breaks use.
     """
 
     # only useful for functions with loops
@@ -247,11 +247,10 @@ _EXTCPY: ta.Sequence[int] = (
 
 
 def _narrower(fn: Fn, r: Ref, cls: int) -> bool:
-    # a temp of a narrower class than `cls`. A copy may not name one as the result (the typing parse's usecheck
-    # enforces on the input: a word is no long): `%l =l cnew %w, 0` naming the word flag %w as the long gives
-    # the long's uses a word temp - whose spill slot is four bytes, read as eight by a long instruction that
-    # takes the slot as its memory operand. (Upstream qbe's copy.c has this; the reference build is patched
-    # alike - pyqbe/patches.)
+    # a temp of a narrower class than `cls`. A copy may not name one as the result (the typing parse's usecheck enforces
+    # on the input: a word is no long): `%l =l cnew %w, 0` naming the word flag %w as the long gives the long's uses a
+    # word temp - whose spill slot is four bytes, read as eight by a long instruction that takes the slot as its memory
+    # operand. (Upstream qbe's copy.c has this; the reference build is patched alike - pyqbe/patches.)
     return rtype(r) == RTMP and bool(kwide(cls)) and not kwide(fn.tmp[r.val].cls)
 
 
@@ -307,8 +306,8 @@ def copyref(fn: Fn, b: Blk, i: Ins, con01: list[Ref]) -> Ref:
         if bit(w) & _EXTCPY[t.width]:
             return i.arg[0]
 
-        # avoid eliding extensions of params inserted in the start block; their point is to make further
-        # extensions redundant
+        # avoid eliding extensions of params inserted in the start block; their point is to make further extensions
+        # redundant
         if (t.def_ is None or not is_par(t.def_.op)) and usewidthle(fn, i.to, e.usew):
             return i.arg[0]
 

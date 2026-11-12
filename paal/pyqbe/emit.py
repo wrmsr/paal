@@ -1,9 +1,9 @@
 """
 Common assembly emission helpers — the translation of qbe's ``emit.c``.
 
-Linkage directives, the streaming data emitter (a small state machine over Dat fragments that turns trailing zero
-runs into .bss/.comm/.fill), the float-constant stash flushed by the per-format emitfin variants, and dwarf
-.file/.loc directives.
+Linkage directives, the streaming data emitter (a small state machine over Dat fragments that turns trailing zero runs
+into .bss/.comm/.fill), the float-constant stash flushed by the per-format emitfin variants, and dwarf .file/.loc
+directives.
 """
 import dataclasses as dc
 import typing as ta

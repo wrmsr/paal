@@ -2,8 +2,8 @@
 The Windows x64 ABI lowering — the translation of qbe's ``amd64/winabi.c``.
 
 Major differences from SysV (see the C source comments): only 4 int + 4 float register slots sharing one counter;
-structs not sized 1/2/4/8 are passed by pointer to a local copy; varargs calls duplicate float args into the
-integer registers; 32 bytes of shadow space are always reserved for the callee.
+structs not sized 1/2/4/8 are passed by pointer to a local copy; varargs calls duplicate float args into the integer
+registers; 32 bytes of shadow space are always reserved for the callee.
 """
 import sys
 
@@ -86,7 +86,14 @@ _APS_ENV_TAG = 6
 
 
 class _ArgClass:
-    __slots__ = ('type', 'style', 'align', 'size', 'cls', 'ref')
+    __slots__ = (
+        'type',
+        'style',
+        'align',
+        'size',
+        'cls',
+        'ref',
+    )
 
     def __init__(self) -> None:
         super().__init__()
@@ -174,8 +181,8 @@ def amd64_winabi_retregs(r: Ref, p: list[int] | None) -> int:
 def amd64_winabi_argregs(r: Ref, p: list[int] | None) -> int:
     check(rtype(r) == RCALL)
 
-    # On SysV, these are counts. Here, a count isn't sufficient, we actually need to know which ones are in use
-    # because they're not necessarily contiguous.
+    # On SysV, these are counts. Here, a count isn't sufficient, we actually need to know which ones are in use because
+    # they're not necessarily contiguous.
     int_passed = (r.val >> 4) & 15
     float_passed = (r.val >> 8) & 15
     env_param = (r.val >> 12) & 1
@@ -212,8 +219,8 @@ class _RegisterUsage:
     def __init__(self) -> None:
         super().__init__()
 
-        # Counter for both int/float as they're counted together. Only if the bool's set in regs_passed is the
-        # given register *actually* needed for a value (i.e. needs to be saved, etc.).
+        # Counter for both int/float as they're counted together. Only if the bool's set in regs_passed is the given
+        # register *actually* needed for a value (i.e. needs to be saved, etc.).
         self.num_regs_passed = 0
 
         # Indexed first by 0=int, 1=float; second by register index in the calling convention.
@@ -222,12 +229,12 @@ class _RegisterUsage:
         self.rax_returned = False
         self.xmm0_returned = False
 
-        # This is also used as where the va_start will start for varargs functions (there's no 'Oparv', so we
-        # need to keep track of a count here.)
+        # This is also used as where the va_start will start for varargs functions (there's no 'Oparv', so we need to
+        # keep track of a count here.)
         self.num_named_args_passed = 0
 
-        # This is set when classifying the arguments for a call (but not when classifying the parameters of a
-        # function definition).
+        # This is set when classifying the arguments for a call (but not when classifying the parameters of a function
+        # definition).
         self.is_varargs_call = False
 
         self.has_env = False
@@ -270,8 +277,8 @@ def _assign_register_or_stack(
 
 
 def _type_is_by_copy(type_: Typ) -> bool:
-    # Note that only these sizes are passed by register, even though e.g. a 5 byte struct would "fit", it still
-    # is passed by copy-and-pointer.
+    # Note that only these sizes are passed by register, even though e.g. a 5 byte struct would "fit", it still is
+    # passed by copy-and-pointer.
     return type_.isdark or type_.size not in (1, 2, 4, 8)
 
 
@@ -376,8 +383,8 @@ class _Amd64WinabiAbi:
         reg_usage = _RegisterUsage()
         ret_arg_class = _ArgClass()
 
-        # Ocall's two arguments are the function to be called in 0, and, if the function returns a non-basic type,
-        # then arg[1] is a reference to the type of the return.
+        # Ocall's two arguments are the function to be called in 0, and, if the function returns a non-basic type, then
+        # arg[1] is a reference to the type of the return.
         il_has_struct_return = not req(call_instr.arg[1], R)
         is_struct_return = False
         if il_has_struct_return:
@@ -388,12 +395,12 @@ class _Amd64WinabiAbi:
             ret_arg_class.size = ret_type.size
         env = self._classify_arguments(reg_usage, ins, earliest, call_idx, arg_classes)
 
-        # We now know which arguments are on the stack and which are in registers, so we can allocate the correct
-        # amount of space to stash the stack-located ones into.
+        # We now know which arguments are on the stack and which are in registers, so we can allocate the correct amount
+        # of space to stash the stack-located ones into.
         stack_usage = 0
         for arg in arg_classes:
-            # stack_usage only accounts for pushes that are for values that don't have enough registers. Large
-            # struct copies are alloca'd separately, and then only have (potentially) 8 bytes to add here.
+            # stack_usage only accounts for pushes that are for values that don't have enough registers. Large struct
+            # copies are alloca'd separately, and then only have (potentially) 8 bytes to add here.
             if arg.style == _APS_INLINE_ON_STACK:
                 if arg.align > 4:
                     err(self._ctx, 'win abi cannot pass alignments > 16')
@@ -416,9 +423,9 @@ class _Amd64WinabiAbi:
             emit(self._ctx, O.copy, call_instr.cls, call_instr.to, TMP(RAX), R)
         else:
             if il_has_struct_return:
-                # In the case that at the IL level, a struct return was specified, but as far as the calling
-                # convention is concerned it's not actually by pointer, we need to store the return value into an
-                # alloca because subsequent IL will still be treating the function return as a pointer.
+                # In the case that at the IL level, a struct return was specified, but as far as the calling convention
+                # is concerned it's not actually by pointer, we need to store the return value into an alloca because
+                # subsequent IL will still be treating the function return as a pointer.
                 return_copy = Ins(O.alloc8, KL, call_instr.to, [get_con(8, func), R])
                 pextra_alloc.append(return_copy)
                 copy = new_tmp(self._ctx, 'abi.copy', KL, func)
@@ -442,8 +449,8 @@ class _Amd64WinabiAbi:
             emit(self._ctx, O.copy, KL, TMP(RAX), env, R)
 
         if reg_usage.is_varargs_call:
-            # Any float arguments need to be duplicated to integer registers. This is required by the calling
-            # convention so that dumping to shadow space can be done without a prototype and for varargs.
+            # Any float arguments need to be duplicated to integer registers. This is required by the calling convention
+            # so that dumping to shadow space can be done without a prototype and for varargs.
             for index, intreg in ((0, RCX), (1, RDX), (2, R8), (3, R9)):
                 if reg_usage.regs_passed[1][index]:
                     emit(self._ctx, O.cast, KL, TMP(intreg), TMP(XMM0 + index), R)
@@ -464,16 +471,16 @@ class _Amd64WinabiAbi:
                 into = _register_for_arg(arg.cls, reg_counter)
                 reg_counter += 1
                 if instr.op == O.argc:
-                    # A small struct being passed by value: the value in the instruction is a pointer, but it needs
-                    # to be loaded into the register.
+                    # A small struct being passed by value: the value in the instruction is a pointer, but it needs to
+                    # be loaded into the register.
                     emit(self._ctx, O.load, arg.cls, into, instr.arg[1], R)
                 else:
                     emit(self._ctx, O.copy, instr.cls, into, instr.arg[0], R)
             elif arg.style == _APS_INLINE_ON_STACK:
                 slot = new_tmp(self._ctx, 'abi.off', KL, func)
                 if instr.op == O.argc:
-                    # A small struct, so it's not passed by copy, but the instruction is a pointer. So we need to
-                    # copy it into the stack slot. (Emitted backwards: store, then load.)
+                    # A small struct, so it's not passed by copy, but the instruction is a pointer. So we need to copy
+                    # it into the stack slot. (Emitted backwards: store, then load.)
                     smalltmp = new_tmp(self._ctx, 'abi.smalltmp', arg.cls, func)
                     emit(self._ctx, O.storel, 0, R, smalltmp, slot)
                     emit(self._ctx, O.load, arg.cls, smalltmp, instr.arg[1], R)
@@ -566,8 +573,8 @@ class _Amd64WinabiAbi:
         offset = new_tmp(self._ctx, 'abi.vastart', KL, func)
         emit(self._ctx, O.storel, 0, R, offset, valist)
 
-        # *8 for sizeof(u64), +16 because the return address and rbp have been pushed by the time we get to the body
-        # of the function.
+        # *8 for sizeof(u64), +16 because the return address and rbp have been pushed by the time we get to the body of
+        # the function.
         emit(self._ctx, O.add, KL, offset, TMP(RBP), get_con(param_reg_usage.num_named_args_passed * 8 + 16, func))
 
     def _lower_vaarg(self, func: Fn, vaarg_instr: Ins) -> None:
@@ -674,8 +681,7 @@ class _Amd64WinabiAbi:
                 emit(self._ctx, O.load, KL, instr.to, SLOT(-slot_offset), R)
                 slot_offset += 2
             elif arg.style == _APS_COPY_AND_POINTER_IN_REGISTER:
-                # Because this has to be a copy (that we own), it is sufficient to just copy the register to the
-                # target.
+                # Because this has to be a copy (that we own), it is sufficient to just copy the register to the target.
                 from_ = _register_for_arg(KL, reg_counter)
                 reg_counter += 1
                 emit(self._ctx, O.copy, KL, instr.to, from_, R)
@@ -697,16 +703,16 @@ class _Amd64WinabiAbi:
 
     def amd64_winabi_abi(self, func: Fn) -> None:
         """
-        Lower generic instructions into the specific details of how arguments are passed and parameters are
-        interpreted for win x64. Reference: https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention
+        Lower generic instructions into the specific details of how arguments are passed and parameters are interpreted
+        for win x64. Reference: https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention
         """
 
         # The first thing to do is lower incoming parameters to this function.
         param_reg_usage = self._lower_func_parameters(func)
 
-        # Walk all blocks, rewriting returns, calls, and varargs handling into their win x64 specific versions.
-        # Skip over the entry block, and do it at the end so that our later modifications can add allocations to the
-        # start block.
+        # Walk all blocks, rewriting returns, calls, and varargs handling into their win x64 specific versions. Skip
+        # over the entry block, and do it at the end so that our later modifications can add allocations to the start
+        # block.
         extra_alloc: list[Ins] = []
         b = nn(func.start).link
         while b is not None:

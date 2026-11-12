@@ -128,8 +128,8 @@ class _Spill:
         check(t >= TMP0, 'cannot spill register')
         s = self._tmp[t].slot
         if s == -1:
-            # specific to NAlign == 3; nice logic to pack stack slots on demand, there can be only one hole and
-            # slot4 points to it (invariant: slot4 <= slot8)
+            # specific to NAlign == 3; nice logic to pack stack slots on demand, there can be only one hole and slot4
+            # points to it (invariant: slot4 <= slot8)
             if kwide(self._tmp[t].cls):
                 s = self._slot8
                 if self._slot4 == self._slot8:
@@ -148,8 +148,8 @@ class _Spill:
 
     def _limit(self, b: BSet, k: int, f: BSet | None) -> None:
         """
-        Restricts b to hold at most k temporaries, preferring those present in f (if given), then those with the
-        largest spill cost.
+        Restricts b to hold at most k temporaries, preferring those present in f (if given), then those with the largest
+        spill cost.
         """
 
         nt = b.count()
@@ -172,8 +172,8 @@ class _Spill:
 
     def _limit2(self, b1: BSet, k1: int, k2: int, f: BSet | None) -> None:
         """
-        Spills temporaries to fit the target limits using the same preferences as _limit(); assumes that k1 gprs and
-        k2 fprs are currently in use.
+        Spills temporaries to fit the target limits using the same preferences as _limit(); assumes that k1 gprs and k2
+        fprs are currently in use.
         """
 
         b2 = BSet(len(self._tmp))

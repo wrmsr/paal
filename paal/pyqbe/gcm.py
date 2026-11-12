@@ -1,9 +1,9 @@
 """
 Global code motion — the translation of qbe's ``gcm.c``.
 
-Computes earliest (dominator-legal) and latest (use-legal) blocks per value, places each at the shallowest loop
-depth in between, removes unused eliminable instructions, sinks cheap ops to their point of use, and re-schedules
-instructions within blocks (dfs over the in-block dependencies, honoring igroup runs).
+Computes earliest (dominator-legal) and latest (use-legal) blocks per value, places each at the shallowest loop depth in
+between, removes unused eliminable instructions, sinks cheap ops to their point of use, and re-schedules instructions
+within blocks (dfs over the in-block dependencies, honoring igroup runs).
 """
 import sys
 
@@ -314,8 +314,8 @@ class _Gcm:
         i.to = r
         fn.tmp[r.val].gcmbid = b.id
         emiti(self._ctx, i)
-        # like C, the recursion rewrites the args of the local copy only — the emitted instruction keeps the
-        # original refs and the recursive clones go unused
+        # like C, the recursion rewrites the args of the local copy only — the emitted instruction keeps the original
+        # refs and the recursive clones go unused
         i.arg[0] = self._sinkref(fn, b, i.arg[0])
         i.arg[1] = self._sinkref(fn, b, i.arg[1])
         return r

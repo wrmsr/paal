@@ -1,8 +1,8 @@
 """
 The System V AMD64 ABI lowering — the translation of qbe's ``amd64/sysv.c``.
 
-Classifies arguments/returns into INTEGER/SSE eightbytes (or memory), lowers calls/params/returns into register
-copies, loads/stores and stack blits, and expands vastart/vaarg against the register-save area.
+Classifies arguments/returns into INTEGER/SSE eightbytes (or memory), lowers calls/params/returns into register copies,
+loads/stores and stack blits, and expands vastart/vaarg against the register-save area.
 """
 import sys
 
@@ -87,7 +87,14 @@ from .types import XMM14
 
 
 class _AClass:
-    __slots__ = ('type', 'inmem', 'align', 'size', 'cls', 'ref')
+    __slots__ = (
+        'type',
+        'inmem',
+        'align',
+        'size',
+        'cls',
+        'ref',
+    )
 
     def __init__(self) -> None:
         super().__init__()
@@ -104,11 +111,38 @@ class _AClass:
 
 
 AMD64_SYSV_RSAVE = (
-    RDI, RSI, RDX, RCX, R8, R9, R10, R11, RAX,
-    XMM0, XMM1, XMM2, XMM3, XMM4, XMM5, XMM6, XMM7,
-    XMM8, XMM9, XMM10, XMM11, XMM12, XMM13, XMM14,
+    RDI,
+    RSI,
+    RDX,
+    RCX,
+    R8,
+    R9,
+    R10,
+    R11,
+    RAX,
+    XMM0,
+    XMM1,
+    XMM2,
+    XMM3,
+    XMM4,
+    XMM5,
+    XMM6,
+    XMM7,
+    XMM8,
+    XMM9,
+    XMM10,
+    XMM11,
+    XMM12,
+    XMM13,
+    XMM14,
 )
-AMD64_SYSV_RCLOB = (RBX, R12, R13, R14, R15)
+AMD64_SYSV_RCLOB = (
+    RBX,
+    R12,
+    R13,
+    R14,
+    R15,
+)
 
 # layout of call's second argument (RCall)
 #
@@ -344,7 +378,14 @@ class _Amd64SysvAbi:
         cnt[1] += 1
         return r
 
-    def _selcall(self, fn: Fn, ins: list[Ins], i0: int, i1: int, rap: list[Ins]) -> None:
+    def _selcall(
+            self,
+            fn: Fn,
+            ins: list[Ins],
+            i0: int,
+            i1: int,
+            rap: list[Ins],
+    ) -> None:
         """Lower the call at ins[i1] with arg instructions ins[i0:i1]; allocas are appended to rap."""
 
         ic = ins[i1]
@@ -455,7 +496,13 @@ class _Amd64SysvAbi:
             off += a.size
         emit(self._ctx, O.salloc, KL, r, get_con(stk, fn), R)
 
-    def _selpar(self, fn: Fn, ins: list[Ins], i0: int, i1: int) -> int:
+    def _selpar(
+            self,
+            fn: Fn,
+            ins: list[Ins],
+            i0: int,
+            i1: int,
+    ) -> int:
         ac = [_AClass() for _ in range(i1 - i0)]
         self._ctx.curi = NINS
         cnt = [0, 0]

@@ -3,13 +3,13 @@
 Shared machinery — the translation of qbe's ``util.c`` (plus the globals from ``main.c``).
 
 Holds the deliberately-global, single-threaded scratch state the C compiler shares across translation units: the
-instruction buffer ``insb``/``curi`` (``curi`` is an integer cursor; backward emission via ``emit`` decrements it
-from ``NINS``), the aggregate type table ``typ``, the string interning table, the selected target ``T``, and the
-debug-flag map. ``curi`` and ``T`` are reassigned, so other modules must access them as ``util.curi``/``util.T``.
+instruction buffer ``insb``/``curi`` (``curi`` is an integer cursor; backward emission via ``emit`` decrements it from
+``NINS``), the aggregate type table ``typ``, the string interning table, the selected target ``T``, and the debug-flag
+map. ``curi`` and ``T`` are reassigned, so other modules must access them as ``util.curi``/``util.T``.
 
 qbe's pool allocators (``alloc``/``freeall``) and growable vectors (``vnew``/``vgrow``) have no counterpart here:
-objects are constructed directly and lists grow natively. Wherever C copies ``Ins`` structs by value out of the
-scratch buffer (``idup``/``add_ins``/``emiti``), this port copies the objects, preserving value semantics.
+objects are constructed directly and lists grow natively. Wherever C copies ``Ins`` structs by value out of the scratch
+buffer (``idup``/``add_ins``/``emiti``), this port copies the objects, preserving value semantics.
 """
 import dataclasses as dc
 import typing as ta
@@ -419,8 +419,8 @@ def chuse(r: Ref, du: int, fn: Fn) -> None:
 
 def _index_cons(fn: Fn) -> None:
     # qbe scans fn.con from 1 for the first constant equal to the wanted one, on every newcon/getcon: quadratic in the
-    # constants, which paal's code has thousands of (every baked address). The same answer from a dict of first
-    # indices - brought up to date with whatever was appended since (isel appends constants too; nothing rewrites one).
+    # constants, which paal's code has thousands of (every baked address). The same answer from a dict of first indices
+    # - brought up to date with whatever was appended since (isel appends constants too; nothing rewrites one).
     for i in range(fn.con_indexed, fn.ncon):
         c = fn.con[i]
         fn.con_index.setdefault((c.type, c.sym.type, c.sym.id, c.bits), i)

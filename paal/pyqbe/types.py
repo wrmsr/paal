@@ -285,10 +285,10 @@ def bits_to_f64(b: int) -> float:
 
 ##
 # Bit set over temp/register indices (qbe struct BSet). One python int holds every bit, so a union, an intersection, a
-# count or a comparison is one C-level operation however many temps there are (the word array it replaced walked them
-# in python: the compile's hottest spot). `t` is the word view qbe's code expects - t[0] doubles as a register bitmap.
-# Iteration re-reads the set at each step, exactly like qbe's bsiter, so it behaves identically when the set is
-# mutated mid-iteration.
+# count or a comparison is one C-level operation however many temps there are (the word array it replaced walked them in
+# python: the compile's hottest spot). `t` is the word view qbe's code expects - t[0] doubles as a register bitmap.
+# Iteration re-reads the set at each step, exactly like qbe's bsiter, so it behaves identically when the set is mutated
+# mid-iteration.
 
 
 class _Words:
@@ -522,8 +522,8 @@ class Num:
 class NumTable:
     """
     The amd64 isel's per-temp Num table. qbe allocates it once and memsets it to zero for every block; a list of fresh
-    Num objects per block made that O(blocks x temps) in Python. Entries are instead created on first access and
-    dropped by reset() - the same all-zero view per block, at a cost proportional to the entries a block touches.
+    Num objects per block made that O(blocks x temps) in Python. Entries are instead created on first access and dropped
+    by reset() - the same all-zero view per block, at a cost proportional to the entries a block touches.
     """
 
     __slots__ = ('_d',)

@@ -98,8 +98,8 @@ def fill_live(ctx: Context, f: Fn) -> None:
                     b.in_.t[0] &= MASK64 ^ nn(t_.retregs)(i.arg[1], m)
                     for k in range(2):
                         nlv[k] -= m[k]
-                        # caller-save registers are used by the callee, in that sense, right in the middle of the
-                        # call, they are live:
+                        # caller-save registers are used by the callee, in that sense, right in the middle of the call,
+                        # they are live:
                         nlv[k] += t_.nrsave[k]
                         if nlv[k] > b.nlive[k]:
                             b.nlive[k] = nlv[k]

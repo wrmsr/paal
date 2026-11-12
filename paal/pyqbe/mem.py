@@ -75,11 +75,11 @@ def promote(ctx: Context, fn: Fn) -> None:
                 s = loadsz(l)
                 continue
             if (
-                    is_store(l.op)
-                    and req(i.to, l.arg[1])
-                    and not req(i.to, l.arg[0])
-                    and (s == -1 or s == storesz(l))
-                    and (k == -1 or k == optab[l.op].argcls[0][0])
+                    is_store(l.op) and
+                    req(i.to, l.arg[1]) and
+                    not req(i.to, l.arg[0]) and
+                    (s == -1 or s == storesz(l)) and
+                    (k == -1 or k == optab[l.op].argcls[0][0])
             ):
                 s = storesz(l)
                 k = optab[l.op].argcls[0][0]
@@ -227,10 +227,10 @@ def coalesce(ctx: Context, fn: Fn) -> None:
         t = fn.tmp[n]
         t.visit = -1
         if (
-                t.alias.type == ALOC
-                and t.alias.slot is t.alias
-                and t.bid == nn(fn.start).id
-                and t.alias.loc_sz != -1
+                t.alias.type == ALOC and
+                t.alias.slot is t.alias and
+                t.bid == nn(fn.start).id and
+                t.alias.loc_sz != -1
         ):
             t.visit = len(sl)
             s = _Slot(

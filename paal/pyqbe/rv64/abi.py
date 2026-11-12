@@ -68,7 +68,16 @@ _CFPINT = 8  # float passed like integer
 
 
 class _Class:
-    __slots__ = ('class_', 'type', 'reg', 'cls', 'off', 'ngp', 'nfp', 'nreg')
+    __slots__ = (
+        'class_',
+        'type',
+        'reg',
+        'cls',
+        'off',
+        'ngp',
+        'nfp',
+        'nreg',
+    )
 
     def __init__(self) -> None:
         super().__init__()

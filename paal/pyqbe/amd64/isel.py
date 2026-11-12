@@ -2,8 +2,8 @@
 amd64 instruction selection — the translation of qbe's ``amd64/isel.c``.
 
 Checks constant placement, keeps immediates in 32 bits, exposes machine register constraints (division, shifts),
-implements fast locals, and recognizes complex addressing modes through the mgen-generated matcher tables
-(transcribed verbatim; interpreted by util.runmatch).
+implements fast locals, and recognizes complex addressing modes through the mgen-generated matcher tables (transcribed
+verbatim; interpreted by util.runmatch).
 
 Invariant: the use counts that are used in _sel() must be sound.
 """
@@ -284,11 +284,11 @@ class _Amd64Isel:
                 m.base = r1
                 r1 = r0
         elif (
-                not (is_store(op) and n == 1)
-                and not is_load(op)
-                and op != O.call
-                and rtype(r0) == RCON
-                and fn.con[r0.val].type == CADDR
+                not (is_store(op) and n == 1) and
+                not is_load(op) and
+                op != O.call and
+                rtype(r0) == RCON and
+                fn.con[r0.val].type == CADDR
         ):
             # turn address operands into lea/mov instructions
             r1 = new_tmp(self._ctx, 'isel', KL, fn)
@@ -352,11 +352,11 @@ class _Amd64Isel:
 
     def _sel(self, i: Ins, tn: NumTable | None, fn: Fn) -> None:  # noqa: C901
         if (
-                rtype(i.to) == RTMP
-                and not is_reg(i.to)
-                and not is_reg(i.arg[0])
-                and not is_reg(i.arg[1])
-                and fn.tmp[i.to.val].nuse == 0
+                rtype(i.to) == RTMP and
+                not is_reg(i.to) and
+                not is_reg(i.arg[0]) and
+                not is_reg(i.arg[1]) and
+                fn.tmp[i.to.val].nuse == 0
         ):
             chuse(i.arg[0], -1, fn)
             chuse(i.arg[1], -1, fn)
@@ -617,8 +617,8 @@ class _Amd64Isel:
                 if rtype(fins.arg[1]) == RCON:
                     fins.arg[0], fins.arg[1] = fins.arg[1], fins.arg[0]
             else:
-                # since flags are not tracked in liveness, the result of the flag-setting instruction has to be
-                # marked as live
+                # since flags are not tracked in liveness, the result of the flag-setting instruction has to be marked
+                # as live
                 if t.nuse == 1:
                     gencpy = True
         # generate conditional moves
@@ -671,8 +671,8 @@ class _Amd64Isel:
             if rtype(fins.arg[1]) == RCON:
                 fins.arg[0], fins.arg[1] = fins.arg[1], fins.arg[0]
         else:
-            # since flags are not tracked in liveness, the result of the flag-setting instruction has to be marked
-            # as live
+            # since flags are not tracked in liveness, the result of the flag-setting instruction has to be marked as
+            # live
             if t.nuse == 1:
                 emit(self._ctx, O.copy, KW, R, r, R)
             b.jmp.type = J.jfieq + CINE

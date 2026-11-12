@@ -2,8 +2,8 @@
 amd64 assembly emission — the translation of qbe's ``amd64/emit.c``.
 
 Most instructions render through the format table ``_OMAP`` interpreted by ``_emitf`` (with the 2-address conversion
-prefixes ``+``/``-``); the special cases (mul/sub/neg/div/copy/addr/call/salloc/swap/cmov) are handled in
-``_emitins``. Frame layout and prologue/epilogue per sysv/winabi variant.
+prefixes ``+``/``-``); the special cases (mul/sub/neg/div/copy/addr/call/salloc/swap/cmov) are handled in ``_emitins``.
+Frame layout and prologue/epilogue per sysv/winabi variant.
 """
 import typing as ta
 
@@ -549,8 +549,7 @@ class _Amd64Emitfn:
         self._emit_table(i, e)
 
     def _emit_table(self, i: Ins, e: _E) -> None:
-        # most instructions are just pulled out of the table _OMAP (this linear search should really be a binary
-        # search)
+        # most instructions are just pulled out of the table _OMAP (this linear search should really be a binary search)
         for op, cls, fmt in _OMAP:
             if op == NOP:
                 die(f'no match for {optab[i.op].name}({"wlsd"[i.cls]})')

@@ -449,13 +449,13 @@ def simpl_cfg(ctx: Context, fn: Fn) -> None:
                 j.s2 = jj.s2
                 done = False
             elif (
-                    j.type == J.jnz
-                    and j.s1 is not None
-                    and j.s2 is not None
-                    and empty[j.s1.id]
-                    and empty[j.s2.id]
-                    and _jmpeq(jmp[j.s1.id], jmp[j.s2.id])
-                    and _jmpnophi(jmp[j.s1.id])
+                    j.type == J.jnz and
+                    j.s1 is not None and
+                    j.s2 is not None and
+                    empty[j.s1.id] and
+                    empty[j.s2.id] and
+                    _jmpeq(jmp[j.s1.id], jmp[j.s2.id]) and
+                    _jmpnophi(jmp[j.s1.id])
             ):
                 jj = jmp[j.s1.id]
                 j.type = jj.type

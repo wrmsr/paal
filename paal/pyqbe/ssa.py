@@ -57,7 +57,14 @@ from .util import phicls
 ##
 
 
-def add_use(tmp: Tmp, ty: int, b: Blk, *, ins: Ins | None = None, phi: Phi | None = None) -> None:
+def add_use(
+        tmp: Tmp,
+        ty: int,
+        b: Blk,
+        *,
+        ins: Ins | None = None,
+        phi: Phi | None = None,
+) -> None:
     if tmp.use is None:
         return
     n = tmp.nuse
