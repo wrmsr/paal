@@ -777,6 +777,8 @@ class Target:
     isel: ta.Callable[[Context, Fn], None] | None = None
     emitfn: ta.Callable[[Context, Fn, ta.Any], None] | None = None
     emitfin: ta.Callable[[Context, ta.Any], None] | None = None
+    # not in C: emitfn's twin that assembles with pyasm instead of writing asm text (asmemit.py), where there is one
+    asmemitfn: ta.Callable[[Context, Fn, ta.Any], None] | None = None
     asloc: str = ''
     assym: str = ''
     cansel: bool = False

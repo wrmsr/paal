@@ -34,10 +34,10 @@ from .types import KS
 from .types import KW
 
 
-ClsSpec: ta.TypeAlias = ta.Union['Cls', 'Agg']
-CallArg: ta.TypeAlias = ta.Union['Arg', 'EnvArg', 'VarArgs']
-FuncParam: ta.TypeAlias = ta.Union['Param', 'EnvParam']
-DataValue: ta.TypeAlias = ta.Union['Int', 'Single', 'Double', 'SymRef', 'Str']
+type ClsSpec = Cls | Agg
+type CallArg = Arg | EnvArg | VarArgs
+type FuncParam = Param | EnvParam
+type DataValue = Int | Single | Double | SymRef | Str
 
 
 ##

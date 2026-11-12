@@ -64,7 +64,7 @@ def _machine() -> str:
 def _libc() -> ta.Any:
     if not sys.platform.startswith('linux') or _machine() not in ('amd64', 'arm64'):
         raise Unavailable(f'stepping needs Linux on amd64 or arm64, not {sys.platform} {platform.machine()}')
-    libc = ctypes.CDLL(None, use_errno=True)
+    libc = ctypes.CDLL(None, use_errno=True)  # type: ignore[unreachable,unused-ignore]
     libc.ptrace.argtypes = [ctypes.c_long, ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p]
     libc.ptrace.restype = ctypes.c_long
     return libc
@@ -166,8 +166,10 @@ _MANGLED = re.compile(r'_ZL?(\d+)')
 
 
 def _elf_functions(path: str) -> tuple[int, list[tuple[int, int, str]]] | None:
-    """(the first loadable segment's address, the file's function symbols as (address, size, name) sorted) - from
-    .symtab where the file has one, else .dynsym; None for anything that is not a readable little-endian ELF64."""
+    """
+    (the first loadable segment's address, the file's function symbols as (address, size, name) sorted) - from
+    .symtab where the file has one, else .dynsym; None for anything that is not a readable little-endian ELF64.
+    """
 
     try:
         with open(path, 'rb') as f:

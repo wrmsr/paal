@@ -19,8 +19,10 @@ def legalize(
         *,
         inline_refcounts: bool | ta.Literal['loops'] = True,
 ) -> Function:
-    """`inline_refcounts`: the tier policy - inline Py_INCREF/Py_DECREF fast paths everywhere, nowhere (the baseline:
-    calls into C), or 'loops': in the blocks of loop bodies only (the optimizing tier, docs/56)."""
+    """
+    `inline_refcounts`: the tier policy - inline Py_INCREF/Py_DECREF fast paths everywhere, nowhere (the baseline:
+    calls into C), or 'loops': in the blocks of loop bodies only (the optimizing tier, docs/56).
+    """
 
     run_passes(fn)
     out = expand(fn, syms, inline_refcounts=inline_refcounts)

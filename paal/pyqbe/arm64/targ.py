@@ -45,6 +45,7 @@ def _arm64_common() -> dict:
     from .abi import arm64_abi
     from .abi import arm64_argregs
     from .abi import arm64_retregs
+    from .asmemit import arm64_asmemitfn
     from .emit import arm64_emitfn
     from .isel import arm64_isel
 
@@ -63,6 +64,7 @@ def _arm64_common() -> dict:
         isel=arm64_isel,
         abi1=arm64_abi,
         emitfn=arm64_emitfn,
+        asmemitfn=arm64_asmemitfn,
         cansel=False,
     )
 

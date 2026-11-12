@@ -1,6 +1,4 @@
-"""
-Plain-MIR peepholes, run on a function after its runtime ops are expanded and before it is rendered.
-"""
+"""Plain-MIR peepholes, run on a function after its runtime ops are expanded and before it is rendered."""
 import collections
 import dataclasses as dc
 import typing as ta

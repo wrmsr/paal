@@ -1,8 +1,10 @@
 """
-The two ways paal hands a function to pyqbe (docs/56) - IL text through pyqbe's parser, or IL records straight to its
-Builder - say the same thing. For real compiles of every bench program, baseline and optimized, for both arches, with
+The ways a function goes from paal through pyqbe to pyasm say the same thing: IL text through pyqbe's parser or IL
+records straight to its Builder (docs/56), and asm text through pyasm's text frontend or pyqbe's asm emitters driving
+pyasm's assemblers (docs/57). For real compiles of every bench program, baseline and optimized, for both arches, with
 comments and without: the records are exactly what pyqbe's parser reads from the text, they render to text the parser
-reads back to the same records, and the asm (comments and all) and machine code are identical either way.
+reads back to the same records, the asm (comments and all) is identical either way, and so is the machine code by
+every route.
 """
 import io
 
@@ -13,9 +15,12 @@ from ..baseline.codegen import codegen
 from ..feedback import feedback_of
 from ..mir.backend import assemble
 from ..mir.backend import qbe_to_asm
+from ..mir.backend import qbe_to_code
 from ..mir.backend import records_to_asm
+from ..mir.backend import records_to_code
 from ..mir.render import render_function
 from ..mir.render import render_records
+from ..mir.textstage import assemble_asm
 from ..pyqbe import il
 from ..pyqbe.parse import parse_records
 from ..runtime import _RUNTIME
@@ -54,8 +59,12 @@ def _check_records(mir, label):
 
 def _check_asm(mir, recs, arch, label):
     comments = bool(mir.meta.get('comments'))
-    assert records_to_asm(recs, arch, comments=comments) == qbe_to_asm(render_function(mir), arch, comments=comments), \
-        label
+    asm = records_to_asm(recs, arch, comments=comments)
+    assert asm == qbe_to_asm(render_function(mir), arch, comments=comments), label
+    # the code: through the asm text and pyasm's text frontend, and through pyqbe's asm emitters from records and text
+    code = assemble_asm(asm, arch, want_asm=False).data
+    assert records_to_code(recs, arch) == code, label
+    assert qbe_to_code(render_function(mir), arch) == code, label
 
 
 @pytest.mark.parametrize('name', sorted(bench.SUITES['all']))

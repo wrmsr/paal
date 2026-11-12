@@ -13,6 +13,7 @@ from ..emit import macho_emitfin
 from ..emit import pe_emitfin
 from ..ops import OPS
 from ..types import Target
+from .asmemit import amd64_sysv_asmemitfn
 from .emit import amd64_sysv_emitfn
 from .emit import amd64_winabi_emitfn
 from .sysv import AMD64_SYSV_RSAVE
@@ -74,6 +75,7 @@ def t_amd64_sysv() -> Target:
         retregs=amd64_sysv_retregs,
         argregs=amd64_sysv_argregs,
         emitfn=amd64_sysv_emitfn,
+        asmemitfn=amd64_sysv_asmemitfn,
         **_amd64_common(),
     )
 
@@ -92,6 +94,7 @@ def t_amd64_apple() -> Target:
         retregs=amd64_sysv_retregs,
         argregs=amd64_sysv_argregs,
         emitfn=amd64_sysv_emitfn,
+        asmemitfn=amd64_sysv_asmemitfn,
         **_amd64_common(),
     )
 

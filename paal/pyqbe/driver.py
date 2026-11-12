@@ -21,6 +21,7 @@ from . import rega
 from . import simpl
 from . import spill
 from . import ssa
+from .check import check
 from .check import die
 from .check import nn
 from .emit import emitdat
@@ -31,28 +32,46 @@ from .types import Fn
 from .util import Context
 
 
+if ta.TYPE_CHECKING:
+    from .asmemit import AsmOut
+
+
 ##
 
 
 class Driver:
+    """
+    The pipeline's output goes to ``outf`` as asm text (the target's ``emitfn``), or - not in C - to ``asm``, assembled
+    with pyasm into a module (the target's ``asmemitfn``, asmemit.py): one or the other.
+    """
+
     def __init__(
             self,
             ctx: Context,
-            outf: ta.TextIO,
+            outf: ta.TextIO | None,
             dbg: bool = False,
+            *,
+            asm: AsmOut | None = None,
     ) -> None:
         super().__init__()
+
+        check((outf is None) != (asm is None), 'asm text or a pyasm module: one output')
 
         self.ctx = ctx
         self.outf = outf
         self.dbg = dbg
+        self.asm = asm
 
     def _data(self, d: Dat) -> None:
         if self.dbg:
             return
-        emitdat(self.ctx, d, self.outf)
+        if self.asm is not None:
+            self.asm.emitdat(self.ctx, d)
+            return
+        outf = nn(self.outf)
+        emitdat(self.ctx, d, outf)
         if d.type == DEND:
-            self.outf.write('/* end data */\n\n')
+            outf.write('/* end data */\n\n')
 
     def _func(self, fn: Fn) -> None:
         ctx = self.ctx
@@ -119,14 +138,19 @@ class Driver:
                 order[n].link = None
             else:
                 order[n].link = order[n + 1]
-        if not self.dbg:
-            nn(t_.emitfn)(ctx, fn, self.outf)
-            self.outf.write(f'/* end function {fn.name} */\n\n')
-        else:
+        if self.dbg:
             sys.stderr.write('\n')
+        elif self.asm is not None:
+            nn(t_.asmemitfn)(ctx, fn, self.asm)
+        else:
+            outf = nn(self.outf)
+            nn(t_.emitfn)(ctx, fn, outf)
+            outf.write(f'/* end function {fn.name} */\n\n')
 
     def _dbgfile(self, fn: str) -> None:
-        emitdbgfile(self.ctx, fn, self.outf)
+        if self.asm is not None:
+            return  # (debug info is text only)
+        emitdbgfile(self.ctx, fn, nn(self.outf))
 
     def parse(
             self,

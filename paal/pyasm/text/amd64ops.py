@@ -14,6 +14,7 @@ from ..errors import AsmParseError
 from ..errors import UnsupportedFeatureError
 from ..relocations import SymbolRef
 from ..relocations import SymbolRefModifier
+from .expressions import eval_int_expression
 
 
 ##
@@ -88,10 +89,9 @@ def _parse_disp(tok: str) -> int | SymbolRef:
     tok = tok.strip()
     if not tok:
         return 0
-    try:
-        return int(tok, 0)
-    except ValueError:
-        return _parse_symbol(tok)
+    if (v := eval_int_expression(tok)) is not None:  # (an int, or an expression of them: pyqbe's `4+-8(%rbp)`)
+        return v
+    return _parse_symbol(tok)
 
 
 def _parse_memory(disp_str: str, inner: str) -> Amd64Memory:
@@ -136,10 +136,9 @@ def parse_amd64_operand(tok: str) -> ta.Any:
 
     if tok.startswith('$'):
         body = tok[1:]
-        try:
-            return _parse_int(body)
-        except AsmParseError:
-            return _parse_symbol(body)
+        if (v := eval_int_expression(body)) is not None:  # (an int, or an expression of them: pyqbe's `$N>>32`)
+            return v
+        return _parse_symbol(body)
 
     if tok.startswith('%'):
         return _reg(tok)

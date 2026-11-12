@@ -667,7 +667,7 @@ def nn_id(b: Blk | None) -> int:
 
 class _Amd64WinabiEmitfn(_Amd64Emitfn):
     class _winabi_id0(ContextKey[int]):  # noqa
-        pass
+        _default = 0
 
     def _winabi_framesz(self, e: _E) -> None:
         from .winabi import AMD64_WINABI_RCLOB

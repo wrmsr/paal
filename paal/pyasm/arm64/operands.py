@@ -12,18 +12,18 @@ from ..relocations import SymbolRef
 from .registers import Arm64Register
 
 
-Arm64Operand: ta.TypeAlias = ta.Union[
+type Arm64Operand = ta.Union[  # noqa
     Arm64Register,
     int,
     SymbolRef,
     Label,
-    'Arm64Condition',
-    'Arm64Barrier',
-    'Arm64BtiKind',
-    'Arm64ShiftedImmediate',
-    'Arm64MemOffset',
-    'Arm64MemPreIndex',
-    'Arm64MemPostIndex',
+    Arm64Condition,
+    Arm64Barrier,
+    Arm64BtiKind,
+    Arm64ShiftedImmediate,
+    Arm64MemOffset,
+    Arm64MemPreIndex,
+    Arm64MemPostIndex,
 ]
 
 

@@ -1,5 +1,7 @@
-"""Plain-MIR peepholes (docs/55): a compare consumed only by its block's branch moves next to it, so the backend
-fuses the pair; one with another use, or consumed elsewhere, stays where it is."""
+"""
+Plain-MIR peepholes (docs/55): a compare consumed only by its block's branch moves next to it, so the backend
+fuses the pair; one with another use, or consumed elsewhere, stays where it is.
+"""
 from ..builder import FunctionBuilder
 from ..nodes import Cmp
 from ..nodes import Temp

@@ -51,6 +51,13 @@ def _parse_reloc_operator(tok: str) -> SymbolRef:
         raise UnsupportedFeatureError(f'TLS relocation operator not supported: :{op}:')
     if op not in _RELOC_OPERATORS:
         raise UnsupportedFeatureError(f'unsupported relocation operator: :{op}:')
+    if after.startswith('"'):
+        # a quoted name (qbe quotes its float-constant labels): the quotes are syntax, an addend may follow them
+        end = after.find('"', 1)
+        if end < 0:
+            raise AsmParseError(f'unterminated quoted symbol: {tok!r}')
+        rest = after[end + 1:]
+        return SymbolRef(after[1:end], int(rest, 0) if rest else 0, _RELOC_OPERATORS[op])
     name, addend = _split_addend(after)
     return SymbolRef(name, addend, _RELOC_OPERATORS[op])
 

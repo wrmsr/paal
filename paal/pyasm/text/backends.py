@@ -59,6 +59,14 @@ _AMD64_BRANCHES: ta.AbstractSet[str] = frozenset([
 # the conditional jumps that relax (jmp + j<cc>); a call is always rel32
 _AMD64_RELAXING = frozenset(m for m in _AMD64_BRANCHES if m not in ('callq', 'call'))
 
+# gas and llvm-mc take a sized mov's immediate modulo its operand size (gas warns): pyqbe stores a 64-bit constant to a
+# stack slot as `movl $N, slot` then `movl $N>>32, 4+slot`, relying on it for the low half
+_AMD64_TRUNCATING_MOVS: ta.Mapping[str, int] = {
+    'movb': 8,
+    'movw': 16,
+    'movl': 32,
+}
+
 
 class Amd64TextBackend(TextBackend):
     arch = Arch.AMD64
@@ -79,6 +87,8 @@ class Amd64TextBackend(TextBackend):
                 operands = [SymbolRef(ref.name, ref.addend, SymbolRefModifier.PLT)]
 
         ops = tuple(o.operand if isinstance(o, Indirect) else o for o in operands)
+        if (bits := _AMD64_TRUNCATING_MOVS.get(mnemonic)) is not None and ops and isinstance(ops[0], int):
+            ops = (ops[0] & ((1 << bits) - 1), *ops[1:])
         enc = encode_amd64_instruction(Amd64Instruction(mnemonic, ops))
         buffer.put(enc.data, enc.relocations)
 

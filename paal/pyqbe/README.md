@@ -26,7 +26,7 @@ runs the same passes in the same order as `main.c`.
 | `types.py`, `ops.py`, `util.py`, `bits.py`, `check.py` | `all.h`, `ops.h`, `util.c` |
 | `parse.py` (+ `il.py`), `cfg.py`, `ssa.py`, `abi.py`, `live.py` | `parse.c`, `cfg.c`, `ssa.c`, `abi.c`, `live.c` |
 | `alias.py`, `load.py`, `mem.py`, `fold.py`, `copy.py`, `gvn.py`, `gcm.py`, `simpl.py`, `ifopt.py` | same names |
-| `spill.py`, `rega.py`, `emit.py`, `main.py` | same names |
+| `spill.py`, `rega.py`, `emit.py` (+ `asmemit.py`), `main.py` | same names |
 | `amd64/`, `arm64/`, `rv64/` | same names (`sysv`/`winabi`/`abi`, `isel`, `emit`, `targ`) |
 
 Notable translation choices: C tagged refs/bitfields become a frozen `Ref` dataclass with the same bit layout;
@@ -39,6 +39,12 @@ The one structural departure is `parse.py`, split in two halves that talk one wa
 (parse.c's lexer and grammar, IL text to records, no Context) and a `Builder` (the rest of parse.c: records to the IR,
 the typecheck, the parse callbacks). `parse()` keeps parse.c's signature; `Driver.build` feeds a Builder records from a
 producer that never writes text (paal's MIR). Records render back to IL the parser reads to the same records.
+
+The emitters have pyasm twins: beside `emit.py` (and `amd64/emit.py`, `arm64/emit.py`), `asmemit.py` assembles each
+function with pyasm's assemblers instead of writing asm text - the emit modules are the only place pyqbe imports pyasm.
+The pyasm emitters subclass the text ones, reading the same `_OMAP` templates into assembler calls, and leave the
+text emitters, and the asm text's match with qbe, untouched. A Target's `asmemitfn` is set where there is one (arm64,
+arm64_apple, amd64_sysv, amd64_apple); `Driver` takes a text file or an `AsmOut` to collect the pyasm module.
 
 ## Tests
 
@@ -53,6 +59,8 @@ session (out of tree) and used as the oracle.
 
 - `test_units.py` — foundation pieces, plus a C dumper compiled on the fly proving the ops table matches `ops.h`.
 - `test_roundtrip.py` — parser/printer vs `qbe -d P` over the corpus.
+- `test_asmemit.py` — the pyasm emitters over the corpus on the four targets that have them: each compile, assembled
+  by the emitter and through the asm text and pyasm's text frontend, links to the same image.
 - `test_il.py` — the parser/Builder split over the corpus: records render to text that reads back the same, a
   Builder fed records builds what `parse()` builds, and records compile to the same assembly; plus the record contract.
 - `test_diff.py` — every middle/back-end stage dump (`-d MNCGKAILSR`) vs the reference, exact equality.

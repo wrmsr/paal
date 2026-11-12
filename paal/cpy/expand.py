@@ -160,9 +160,11 @@ class Expander:
         return self._tags.get(v, Tag.UNKNOWN) if isinstance(v, Temp) else Tag.UNKNOWN
 
     def immortal_const(self, v: Value) -> int | None:
-        """The object's address when `v` is - through copies and the ops that only re-spell a reference - a
+        """
+        The object's address when `v` is - through copies and the ops that only re-spell a reference - a
         constant naming an object declared immortal: no refcount op on it does anything (docs/56). Works on a
-        stackref (tagged or not) and on an object pointer."""
+        stackref (tagged or not) and on an object pointer.
+        """
 
         if not self._immortal:
             return None

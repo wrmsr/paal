@@ -13,12 +13,12 @@ from .registers import Amd64Register
 from .registers import Amd64RegisterClass
 
 
-Amd64Operand: ta.TypeAlias = ta.Union[
+type Amd64Operand = ta.Union[  # Noqa
     Amd64Register,
     int,
     SymbolRef,
     Label,
-    'Amd64Memory',
+    Amd64Memory,
 ]
 
 
