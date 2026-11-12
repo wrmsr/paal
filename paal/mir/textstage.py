@@ -8,6 +8,10 @@ threads a *worker*: a subprocess running the same text stage (`paal.mir.worker`)
 with the bytes. Nothing in pyqbe or pyasm changes; the text they exchange is exactly what the in-process stage
 exchanges, and `test_compile_workers` holds the two byte-identical.
 
+An in-process compile skips the IL text (docs/56): it hands pyqbe the IL as records, which pyqbe would have read from
+the text, and assembles the same asm text with `assemble_asm`. A worker is always sent the text - the cheaper thing to
+put through a pipe.
+
 The stage in use is per thread (`set_text_stage`): the default is in-process, which every test runs; a compile thread
 with a worker sets it for itself. A worker that dies answers with its exception once, is closed, and the next
 request starts a fresh one; a request the worker cannot serve falls back to the in-process stage, so a compile never
@@ -34,16 +38,22 @@ class TextStageResult(ta.NamedTuple):
     asm: str | None      # the assembly text, when asked for (diagnostics)
 
 
-def run_text_stage_in_process(il: str, arch: str, *, comments: bool, want_asm: bool) -> TextStageResult:
+def assemble_asm(asm: str, arch: str, *, want_asm: bool) -> TextStageResult:
+    """The stage's last step, pyqbe's asm text through pyasm: shared with the in-process records path (docs/56)."""
+
     # (imported here: the worker process imports this module too, and backend imports textstage)
     from .backend import _PYASM_ARCHES  # noqa: PLC0415
-    from .backend import qbe_to_asm  # noqa: PLC0415
 
-    asm = qbe_to_asm(il, arch, comments=comments)
     text = assemble_text(asm, _PYASM_ARCHES[arch]).section(SectionKind.TEXT)
     if text.relocations:
         raise RuntimeError(f'jitted code unexpectedly has relocations: {list(text.relocations)!r}')
     return TextStageResult(text.data, asm if want_asm else None)
+
+
+def run_text_stage_in_process(il: str, arch: str, *, comments: bool, want_asm: bool) -> TextStageResult:
+    from .backend import qbe_to_asm  # noqa: PLC0415
+
+    return assemble_asm(qbe_to_asm(il, arch, comments=comments), arch, want_asm=want_asm)
 
 
 class TextStage(ta.Protocol):

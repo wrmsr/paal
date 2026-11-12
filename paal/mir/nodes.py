@@ -1,11 +1,11 @@
 """
 The MIR node hierarchy: a type-based (Java-style) mirror of the slice of QBE IL the baseline tier emits. These are plain
-data nodes - a renderer turns a Function into QBE IL text, which (for now) is handed to the existing pyqbe stack. The
-hierarchy, not a `kind` enum, is the discriminator: render/lowering code branches on `isinstance`.
+data nodes - the renderer turns a Function into QBE IL for pyqbe, as records its Builder takes or as the equivalent
+text (render.py, docs/56). The hierarchy, not a `kind` enum, is the discriminator: render/lowering code branches on
+`isinstance`.
 
 This is deliberately the minimum QBE needed for v1 (loads/stores, integer arithmetic for address math, direct and
-indirect calls, and the jmp/jnz/ret terminators). It will grow and, per the plan, eventually build pyqbe IR / pyasm
-directly with no text in the middle.
+indirect calls, and the jmp/jnz/ret terminators), grown as the tiers needed more.
 """
 import dataclasses as dc
 import enum

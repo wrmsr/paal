@@ -12,6 +12,7 @@ from . import cfg
 from . import gcm
 from . import gvn
 from . import ifopt
+from . import il
 from . import live
 from . import load
 from . import mem
@@ -140,3 +141,18 @@ class Driver:
             self._data,
             self._func,
         )
+
+    def build(
+            self,
+            records: ta.Iterable[il.Record],
+            path: str,
+    ) -> None:
+        """``parse`` without the text: IL records straight to the Builder, the same callbacks run."""
+
+        parse.Builder(
+            self.ctx,
+            path,
+            dbgfile=self._dbgfile,
+            data=self._data,
+            func=self._func,
+        ).feed_all(records)

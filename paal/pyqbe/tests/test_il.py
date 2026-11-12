@@ -1,0 +1,230 @@
+"""
+The parser/Builder split (parse.py) and IL records (il.py). Over the whole corpus: records render to text the parser
+reads back to equal records; a Builder fed the records builds what parse() builds; and a compile fed records - or their
+rendering - emits the same assembly as a compile of the original text. Plus the record-level contract: comment order,
+and the Builder refusing streams IL text could not say.
+"""
+import io
+
+import pytest
+
+from .. import il
+from .. import parse
+from .. import util
+from ..amd64 import targ as amd64_targ
+from ..arm64 import targ as arm64_targ
+from ..check import QbeParseError
+from ..check import nn
+from ..driver import Driver
+from ..ops import O
+from ..util import Context
+from . import harness
+
+
+_TARGETS = {
+    'arm64': arm64_targ.t_arm64,
+    'amd64_sysv': amd64_targ.t_amd64_sysv,
+}
+
+
+def _read(path):
+    with open(path) as f:
+        return f.read()
+
+
+def _records(text, path='-'):
+    return parse.parse_records(io.StringIO(text), path)
+
+
+def _dumps(feed):
+    # print_fn of every function, after parsing (as test_roundtrip compares against qbe -d P)
+    ctx = Context()
+    util.set_target(ctx, harness.make_parse_target())
+    out = io.StringIO()
+    feed(ctx, lambda fn: parse.print_fn(ctx, fn, out))
+    return out.getvalue()
+
+
+def _compile(feed, target):
+    ctx = Context()
+    util.set_target(ctx, _TARGETS[target]())
+    ctx.options['comments'] = True  # (so comment placement reaches the output too)
+    out = io.StringIO()
+    drv = Driver(ctx, out)
+    feed(drv)
+    nn(ctx.T.emitfin)(ctx, out)
+    return out.getvalue()
+
+
+##
+# The corpus.
+
+
+def test_records_render_to_text_that_reads_back_the_same(any_ssa_file):
+    recs = _records(_read(any_ssa_file), any_ssa_file)
+    assert recs
+    text = il.render(recs)
+    assert _records(text) == recs
+    assert il.render(_records(text)) == text
+
+
+def test_a_builder_fed_records_builds_what_parse_builds(any_ssa_file):
+    text = _read(any_ssa_file)
+
+    def by_text(ctx, func):
+        parse.parse(ctx, io.StringIO(text), any_ssa_file, lambda s: None, lambda d: None, func)
+
+    def by_records(ctx, func):
+        b = parse.Builder(ctx, any_ssa_file, dbgfile=lambda s: None, data=lambda d: None, func=func)
+        b.feed_all(_records(text, any_ssa_file))
+
+    assert _dumps(by_records) == _dumps(by_text)
+
+
+@pytest.mark.parametrize('target', sorted(_TARGETS))
+def test_records_compile_to_the_same_asm(any_ssa_file, target):
+    text = _read(any_ssa_file)
+    if harness.target_skipped(text, target):
+        pytest.skip(f'skip-marked for {target}')
+    recs = _records(text, any_ssa_file)
+
+    want = _compile(lambda drv: drv.parse(io.StringIO(text), any_ssa_file), target)
+    assert _compile(lambda drv: drv.build(recs, any_ssa_file), target) == want
+    assert _compile(lambda drv: drv.parse(io.StringIO(il.render(recs)), '-'), target) == want
+
+
+##
+# The record contract.
+
+
+_FN = """\
+function l $f(l %a, w %b) {  # header
+# before the first block
+@start
+\t%c =l add %a, 1  # trailing
+\t# own line
+\tjnz %b, @yes, @no
+@yes
+\tret %c
+@no
+\t%d =l loadl %a
+\tret %d
+}
+"""
+
+
+def test_records_are_in_source_order_with_trailing_comments_after_their_statement():
+    recs = _records(_FN)
+    a = il.Temp('a')
+    assert recs == [
+        il.FuncBegin('f', il.Cls.L, (il.Param(il.Cls.L, 'a'), il.Param(il.Cls.W, 'b'))),
+        il.Comment('header'),
+        il.Comment('before the first block'),
+        il.Label('start'),
+        il.Ins(O.add, (a, il.Int(1)), il.Def('c', il.Cls.L)),
+        il.Comment('trailing'),
+        il.Comment('own line'),
+        il.Jnz(il.Temp('b'), 'yes', 'no'),
+        il.Label('yes'),
+        il.Ret(il.Temp('c')),
+        il.Label('no'),
+        il.Ins(O.load, (a,), il.Def('d', il.Cls.L)),  # loadl: the parser's load
+        il.Ret(il.Temp('d')),
+        il.FuncEnd(),
+    ]
+    assert [r.loc for r in recs] == [1, 1, 2, 3, 4, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+
+
+def test_render_spells_the_parsers_ops():
+    assert il.Ins(O.load, (il.Temp('p'),), il.Def('x', il.Cls.D)).render() == '%x =d load %p'
+    assert il.Ins(O.loadsw, (il.Temp('p'),), il.Def('x', il.Cls.W)).render() == '%x =w loadsw %p'
+    assert il.Ins(O.storel, (il.Int(-1), il.Temp('p'))).render() == 'storel -1, %p'
+    with pytest.raises(il.RenderError):
+        il.Ins(O.copy + 1000, ()).render()
+
+
+def test_every_mnemonic_reads_as_its_op():
+    for name, op in il.MNEMONICS.items():
+        recs = _records(f'function $f() {{\n@s\n\t%x =w {name}\n\tret\n}}\n')
+        assert recs[2] == il.Ins(op, (), il.Def('x', il.Cls.W)), name
+
+
+def test_floats_round_trip():
+    for v in (1.5, -0.0, 1e300, 5e-324, float('inf'), float('-inf'), 0.1):
+        for op in (il.Single(v), il.Double(v)):
+            text = f'function d $f() {{\n@s\n\tret {op.render()}\n}}\n'
+            assert _records(text)[2] == il.Ret(op)
+
+
+def test_render_refuses_what_text_cannot_say():
+    for bad in (
+            il.Temp('1x'),
+            il.Label('a b'),
+            il.Comment('two\nlines'),
+            il.Comment(' padded'),
+            il.DbgFile('unquoted'),
+            il.Global('no good'),
+    ):
+        with pytest.raises(il.RenderError):
+            bad.render()
+
+
+def _build(*recs, comments=False):
+    ctx = Context()
+    util.set_target(ctx, harness.make_parse_target())
+    ctx.options['comments'] = comments
+    fns: list = []
+    parse.Builder(ctx, dbgfile=lambda s: None, data=lambda d: None, func=fns.append).feed_all(recs)
+    return fns
+
+
+_START = (il.FuncBegin('f', il.Cls.L), il.Label('start'))
+_RET = (il.Ret(il.Int(0)), il.FuncEnd())
+
+
+def test_the_builder_builds_a_function():
+    (fn,) = _build(
+        *_START,
+        il.Ins(O.add, (il.Int(1), il.Int(2)), il.Def('x', il.Cls.L)),
+        il.Comment('kept'),
+        il.Ret(il.Temp('x')),
+        il.FuncEnd(),
+        comments=True,
+    )
+    assert fn.name == 'f'
+    assert nn(fn.start).name == 'start'
+    assert nn(fn.start).comments == ['kept']
+
+
+@pytest.mark.parametrize('recs', [
+    # statement order the grammar enforced
+    (il.FuncBegin('f', il.Cls.L), il.Ins(O.copy, (il.Int(1),), il.Def('x', il.Cls.L)), *_RET),
+    (*_START, il.Ins(O.copy, (il.Int(1),), il.Def('x', il.Cls.L)), il.Phi(il.Def('y', il.Cls.L), ()), *_RET),
+    (*_START, il.Ret(il.Int(0)), il.Ret(il.Int(0)), il.FuncEnd()),
+    (il.Label('start'),),
+    (*_START, il.FuncBegin('g'), *_RET),
+    (il.DataItem(il.Size.W, il.Int(1)),),
+    # what IL text cannot say
+    (*_START, il.Ins(O.copy, (il.Int(1 << 63),), il.Def('x', il.Cls.L)), *_RET),
+    (*_START, il.Ins(O.copy, (il.Int(1),), il.Def('1x', il.Cls.L)), *_RET),
+    (*_START, il.Comment('two\nlines'), *_RET),
+    (*_START, il.Ins(O.add, (il.Int(1), il.Int(2))), *_RET),
+    (*_START, il.Ins(O.nop, (), il.Def('x', il.Cls.L)), *_RET),
+    (il.FuncBegin('f'), il.Label('start'), il.Ret(il.Int(0)), il.FuncEnd()),
+    (il.FuncBegin('f', linkage=il.Linkage(thread=True)), il.Label('start'), il.Ret(), il.FuncEnd()),
+])
+def test_the_builder_refuses_streams_text_could_not_say(recs):
+    with pytest.raises(QbeParseError):
+        _build(*recs)
+
+
+@pytest.mark.parametrize(('text', 'want'), [
+    ('function $f() {\n@start\n\tjmp @a\n@a\n\tjmp @a\n@a\n\tret\n}\n', 'qbe:p.ssa:6: multiple definitions of'),
+    ('function $f() {\n@start\n\t%x =l copy 1\n\t%x =d copy d_2.0\n\tret\n}\n', 'qbe:p.ssa:6: temporary %x is'),
+])
+def test_builder_errors_carry_the_line_of_their_statement(text, want):
+    ctx = Context()
+    util.set_target(ctx, harness.make_parse_target())
+    with pytest.raises(QbeParseError) as ei:
+        parse.parse(ctx, io.StringIO(text), 'p.ssa', lambda s: None, lambda d: None, lambda fn: None)
+    assert str(ei.value).startswith(want)

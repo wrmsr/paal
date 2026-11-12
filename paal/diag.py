@@ -30,6 +30,7 @@ class Diagnostics:
     comments: bool = False      # annotate the IL and asm (docs/47)
     attr_misses: bool = False   # count LOAD_ATTR sites that take the generic path, per (code, offset) (docs/50)
     generic_ops: bool = False   # compile a count into every generic lowering: which sites run generic (docs/54)
+    il_text: bool = False       # hand pyqbe the IL as text, through its parser, not as records: the same code (docs/56)
 
     @property
     def any(self) -> bool:

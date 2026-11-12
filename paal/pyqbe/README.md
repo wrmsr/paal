@@ -24,7 +24,7 @@ runs the same passes in the same order as `main.c`.
 | pyqbe | qbe |
 |---|---|
 | `types.py`, `ops.py`, `util.py`, `bits.py`, `check.py` | `all.h`, `ops.h`, `util.c` |
-| `parse.py`, `cfg.py`, `ssa.py`, `abi.py`, `live.py` | `parse.c`, `cfg.c`, `ssa.c`, `abi.c`, `live.c` |
+| `parse.py` (+ `il.py`), `cfg.py`, `ssa.py`, `abi.py`, `live.py` | `parse.c`, `cfg.c`, `ssa.c`, `abi.c`, `live.c` |
 | `alias.py`, `load.py`, `mem.py`, `fold.py`, `copy.py`, `gvn.py`, `gcm.py`, `simpl.py`, `ifopt.py` | same names |
 | `spill.py`, `rega.py`, `emit.py`, `main.py` | same names |
 | `amd64/`, `arm64/`, `rv64/` | same names (`sysv`/`winabi`/`abi`, `isel`, `emit`, `targ`) |
@@ -34,6 +34,11 @@ opcode and jump enums are `IntEnum`s generated from `ops.h`; the backward instru
 (`insb`/`curi`) is kept as module globals in `util.py`, exactly mirroring the C's emission idiom; deliberate C
 quirks (gvn's open-addressing dedup table, gcm's sink ordering, oversized ABI register arrays) are preserved and
 commented rather than "fixed."
+
+The one structural departure is `parse.py`, split in two halves that talk one way through `il.py`'s records: a parser
+(parse.c's lexer and grammar, IL text to records, no Context) and a `Builder` (the rest of parse.c: records to the IR,
+the typecheck, the parse callbacks). `parse()` keeps parse.c's signature; `Driver.build` feeds a Builder records from a
+producer that never writes text (paal's MIR). Records render back to IL the parser reads to the same records.
 
 ## Tests
 
@@ -48,6 +53,8 @@ session (out of tree) and used as the oracle.
 
 - `test_units.py` — foundation pieces, plus a C dumper compiled on the fly proving the ops table matches `ops.h`.
 - `test_roundtrip.py` — parser/printer vs `qbe -d P` over the corpus.
+- `test_il.py` — the parser/Builder split over the corpus: records render to text that reads back the same, a
+  Builder fed records builds what `parse()` builds, and records compile to the same assembly; plus the record contract.
 - `test_diff.py` — every middle/back-end stage dump (`-d MNCGKAILSR`) vs the reference, exact equality.
   The reference is built from the submodule plus `patches/` — fixes pyqbe carries that upstream does not have
   yet, each with the input that showed it under `tests/cases/` (run like the corpus) — so the comparison is
