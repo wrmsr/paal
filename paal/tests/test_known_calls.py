@@ -16,23 +16,20 @@ from ..testing import wait_jit_idle
 
 _SRC = """
 def leaf(x):
-    try:
-        return x + 1
-    except Exception:
-        raise
+    while x is None:  # (a loop on its hot path: what keeps a callee out of the inliner - docs/62: a `try` no longer)
+        pass
+    return x + 1
 
 def other(x):
-    try:
-        return x - 1
-    except Exception:
-        raise
+    while x is None:
+        pass
+    return x - 1
 
 class C:
     def meth(self, x):
-        try:
-            return (self, x)
-        except Exception:
-            raise
+        while x is None:
+            pass
+        return (self, x)
 
 def caller(x):
     return leaf(x)
@@ -67,7 +64,7 @@ def test_a_plain_function_call_is_known() -> None:
             wait_jit_idle()
             md = dict(get_compiled_metadata(caller) or {})
         assert md.get('known_calls') == tuple(_calls(caller)), md
-        assert md.get('inlined') is None  # (the try block keeps the callee out of the inliner)
+        assert md.get('inlined') is None  # (the loop keeps the callee out of the inliner)
         for i in range(200):
             assert caller(i) == i + 1
         assert (get_compiled_metadata(leaf) or {}).get('kind') == 'optimized'

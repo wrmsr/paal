@@ -24,6 +24,7 @@ from ..runtime import _RUNTIME
 from ..targets import Target
 from ..testing import jit_session
 from ..testing import native_backend
+from ..testing import wait_jit_idle
 from ..tools import bench
 
 
@@ -70,6 +71,10 @@ def test_comments_never_change_the_code(name: str, monkeypatch: pytest.MonkeyPat
     fn, a = bench._make(src, arg)  # noqa: SLF001
     with jit_session(threshold=1, specialize=True):
         bench._wait(fn, kind='optimized', arg=a)  # noqa: SLF001
+        # (the two compiles must read the same world: a callee the compile thread lands between them - its state
+        # pinned by a known call in one and not the other - is a different plan, comments or no comments. Seen only
+        # with the machine loaded, when the queue is still draining here.)
+        assert wait_jit_idle(timeout=120.0)
         for arch in ('amd64', 'arm64'):
             plain = _compile(fn, arch, monkeypatch, comments=False)
             noted = _compile(fn, arch, monkeypatch, comments=True)

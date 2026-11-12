@@ -561,12 +561,75 @@ paal_rt_clear_and_pop_frame(PyThreadState *tstate, _PyInterpreterFrame *frame)
 }
 
 
+// A generator's native code yielded (docs/61): it left instr_ptr at the next instruction and the stackpointer below
+// the value, and returned the value - an object of its own - with PAAL_YIELD_TAG set. The rest of ceval's
+// YIELD_VALUE, in its order: the generator suspended, the exception state it lent the thread taken back out of the
+// chain, the frame unlinked (the caller is already current again, and the Python-depth count released). What
+// gen_send_ex2 asserts on return is exactly this.
+#define PAAL_YIELD_TAG (static_cast<uintptr_t>(2))
+#define PAAL_YIELD_FROM_TAG (static_cast<uintptr_t>(4))  // ... a `yield from`'s (YIELD_VALUE's oparg 1)
+
+__attribute__((noinline)) static PyObject *
+paal_rt_finish_yield(PyThreadState *tstate, _PyInterpreterFrame *frame, PyObject *tagged)
+{
+    uintptr_t bits = reinterpret_cast<uintptr_t>(tagged);
+    PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+    gen->gi_frame_state = (bits & PAAL_YIELD_FROM_TAG) ? FRAME_SUSPENDED_YIELD_FROM : FRAME_SUSPENDED;
+    tstate->exc_info = gen->gi_exc_state.previous_item;
+    gen->gi_exc_state.previous_item = nullptr;
+    frame->previous = nullptr;
+    return reinterpret_cast<PyObject *>(bits & ~(PAAL_YIELD_TAG | PAAL_YIELD_FROM_TAG));
+}
+
+
+// A generator function's own call (docs/61): RETURN_GENERATOR (bytecodes.c), when it is the code's very first
+// instruction - no cells to make or free variables to copy before it - on a frame nothing has run in. The generator
+// is made with the frame current, as ceval has it (a coroutine's origin is read off the frame chain), the frame copied
+// into it - its references moved, the borrowed ones made its own - and the thread's frame popped, never cleared. What
+// ceval does around it nets to nothing: it takes the Python-depth count at the frame's start and releases it here.
+// Anything else - a prefix to run first, the depth exhausted (ceval raises), no memory (ceval tries again, and
+// raises as it would) - is the interpreter's, from the frame's start.
+__attribute__((noinline)) static PyObject *
+paal_rt_make_generator(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    PyCodeObject *code = _PyFrame_GetCode(frame);
+    if (_PyCode_CODE(code)[0].op.code == RETURN_GENERATOR && frame->instr_ptr == _PyFrame_GetBytecode(frame) &&
+            frame->owner == FRAME_OWNED_BY_THREAD && frame->frame_obj == nullptr &&
+            tstate->py_recursion_remaining > 0 && PyStackRef_FunctionCheck(frame->f_funcobj)) {
+        frame->previous = tstate->current_frame;
+        tstate->current_frame = frame;
+        PyGenObject *gen = reinterpret_cast<PyGenObject *>(
+            _Py_MakeCoro(reinterpret_cast<PyFunctionObject *>(PyStackRef_AsPyObjectBorrow(frame->f_funcobj))));
+        tstate->current_frame = frame->previous;
+        if (gen != nullptr) {
+            _PyInterpreterFrame *gen_frame = &gen->gi_iframe;
+            frame->instr_ptr++;
+            _PyFrame_Copy(frame, gen_frame);
+            gen->gi_frame_state = FRAME_CREATED;
+            gen_frame->owner = FRAME_OWNED_BY_GENERATOR;
+            _PyThreadState_PopFrame(tstate, frame);
+            return reinterpret_cast<PyObject *>(gen);
+        }
+        PyErr_Clear();
+    }
+    return _PyEval_EvalFrameDefault(tstate, frame, 0);
+}
+
+
 // Run a frame on its native code. Owns the frame's lifecycle from here (teardown, or the deopt hand-off to ceval).
 // (always inlined: the hook and the direct-call entry each run it on every native call - one call layer less, docs/45)
 __attribute__((always_inline)) static inline PyObject *
 paal_rt_run_native(
     PyThreadState *tstate, _PyInterpreterFrame *frame, PaalJitEntry entry, PaalCodeState *entry_code_state)
 {
+    // A generator function's own call (docs/61) - or a coroutine's, an async generator's: its frame runs
+    // RETURN_GENERATOR - the generator made, the frame copied into it - and returns it. That is the interpreter's;
+    // the native code is for the generator's frame, each time it is resumed.
+    if ((_PyFrame_GetCode(frame)->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) &&
+            frame->owner != FRAME_OWNED_BY_GENERATOR) {
+        return paal_rt_make_generator(tstate, frame);
+    }
+
     if (!paal_rt_frame_on_thread_bytecode(tstate, frame)) {
         return _PyEval_EvalFrameDefault(tstate, frame, 0);  // (the frame has not started: ceval takes it whole)
     }
@@ -642,6 +705,9 @@ paal_rt_run_native(
     // Restore the caller as current, then tear our frame down (clear locals/stack, decref code, pop the data
     // stack) like the default's RETURN path - without this every local, arguments included, leaks.
     tstate->current_frame = frame->previous;
+    if (reinterpret_cast<uintptr_t>(result) & PAAL_YIELD_TAG) {
+        return paal_rt_finish_yield(tstate, frame, result);
+    }
     paal_rt_clear_and_pop_frame(tstate, frame);
     return result;
 
@@ -1034,6 +1100,17 @@ paal_rt_get_float_layout(PyObject *module, PyObject *Py_UNUSED(args))
 }
 
 
+// The bits a generator's native code sets in the value it yields (see paal_rt_finish_yield): (yield, yield from).
+// An object's address has its low three bits clear on every platform - and no more than those (docs/57).
+static PyObject *
+paal_rt_get_yield_tags(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    static_assert(alignof(PyObject) >= 8, "the yield tags are bits 1 and 2 of an object's address");
+    return Py_BuildValue("(KK)", static_cast<unsigned long long>(PAAL_YIELD_TAG),
+                         static_cast<unsigned long long>(PAAL_YIELD_FROM_TAG));
+}
+
+
 // The address of the deopt sentinel (see PAAL_DEOPT_SENTINEL) - the generated code returns it to bail to the
 // interpreter, and the eval-frame hook recognizes it. Baked into the generated code at compile time.
 static PyObject *
@@ -1117,6 +1194,7 @@ paal_rt_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("frame_localsplus_offset", offsetof(_PyInterpreterFrame, localsplus));
     PAAL_LAYOUT("frame_stackpointer_offset", offsetof(_PyInterpreterFrame, stackpointer));
     PAAL_LAYOUT("frame_instr_ptr_offset", offsetof(_PyInterpreterFrame, instr_ptr));
+    PAAL_LAYOUT("cell_ref_offset", offsetof(PyCellObject, ob_ref));
     PAAL_LAYOUT("frame_frame_obj_offset", offsetof(_PyInterpreterFrame, frame_obj));
     PAAL_LAYOUT("codeunit_size", sizeof(_Py_CODEUNIT));
     // the eval breaker (the back-edge check reads it inline; any of these bits set means pending work)
@@ -2310,6 +2388,41 @@ paal_rt_plain_class_cached(PyObject *module, PyObject *arg)
 
 
 static PyObject *
+paal_rt_abc_setup(PyObject *module, PyObject *args)
+{
+    PyObject *meta;
+    unsigned int version;
+    PyObject *check;
+    PyObject *abc_module;
+    PyObject *data_type;
+    unsigned long long token;
+    if (!PyArg_ParseTuple(args, "O!IOOO!K:abc_setup", &PyType_Type, &meta, &version, &check, &abc_module,
+                          &PyType_Type, &data_type, &token)) {
+        return nullptr;
+    }
+    return PyBool_FromLong(paal_abc_setup(
+        reinterpret_cast<PyTypeObject *>(meta), version, check, abc_module,
+        reinterpret_cast<PyTypeObject *>(data_type), token));
+}
+
+
+static PyObject *
+paal_rt_abc_remembered(PyObject *module, PyObject *args)
+{
+    PyObject *tp;
+    PyObject *cls;
+    if (!PyArg_ParseTuple(args, "O!O!:abc_remembered", &PyType_Type, &tp, &PyType_Type, &cls)) {
+        return nullptr;
+    }
+    int known = paal_abc_remembered(reinterpret_cast<PyTypeObject *>(tp), cls);
+    if (known < 0) {
+        Py_RETURN_NONE;
+    }
+    return PyBool_FromLong(known);
+}
+
+
+static PyObject *
 paal_rt_get_code_state(PyObject *module, PyObject *arg)
 {
     PaalRtState *state = paal_rt_get_state(module);
@@ -2823,6 +2936,12 @@ static PyMethodDef paal_rt_methods[] = {
         PyDoc_STR("Return the address of the deopt-to-interpreter sentinel result."),
     },
     {
+        "get_yield_tags",
+        paal_rt_get_yield_tags,
+        METH_NOARGS,
+        PyDoc_STR("Return the bits set in the value a generator's native code yields (docs/61): (yield, yield from)."),
+    },
+    {
         "has_generic_getattr",
         paal_rt_has_generic_getattr,
         METH_O,
@@ -2937,6 +3056,20 @@ static PyMethodDef paal_rt_methods[] = {
         paal_rt_plain_class_cached,
         METH_O,
         PyDoc_STR("Is this type remembered in isinstance's negative-answer table (docs/55)?"),
+    },
+    {
+        "abc_setup",
+        paal_rt_abc_setup,
+        METH_VARARGS,
+        PyDoc_STR("Pin abc.ABCMeta (at a version), _abc._abc_instancecheck and the _abc module - with the type of an "
+                  "_abc_impl and the cache token, which its state must show - for isinstance against ABCs (docs/60). "
+                  "True if answers are remembered for this pin."),
+    },
+    {
+        "abc_remembered",
+        paal_rt_abc_remembered,
+        METH_VARARGS,
+        PyDoc_STR("The answer remembered for an instance of a type against an ABC (docs/60), or None."),
     },
     {
         "get_generic_ops",

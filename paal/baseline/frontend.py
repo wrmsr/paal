@@ -152,7 +152,7 @@ def _decode_raw(code: types.CodeType) -> list[_Raw]:
 
         # For jump/branch ops dis resolves the absolute target offset into argval; the raw oparg (ins.arg) is the
         # encoded delta, which the (empty/flag-only) recipes never read.
-        target = ins.argval if opinfo.control in ('jump', 'branch', 'for_iter') else None
+        target = ins.argval if opinfo.control in ('jump', 'branch', 'for_iter', 'send') else None
         raw.append(_Raw(ins.offset, opinfo, oparg, target, prefix))
         prefix = -1
 
@@ -203,9 +203,10 @@ def _control_successors(last: DecodedInstr, fallthrough: str | None) -> tuple[st
         return ()
     if control == 'jump':
         return (f'bb{last.target}',)
-    if control in ('branch', 'for_iter'):
+    if control in ('branch', 'for_iter', 'send'):
         # label[0] is the taken target, label[1] the fallthrough. For a branch it is jnz on branch_flag; for FOR_ITER
-        # the taken edge is the (one-shallower) loop exit and the fallthrough is the loop body with `next` pushed.
+        # the taken edge is the (one-shallower) loop exit and the fallthrough is the loop body with `next` pushed;
+        # for SEND the taken edge is the finished receiver's (its return value where the yielded one would be).
         if fallthrough is None:
             raise UnsupportedError('bad_cfg', f'{control} at offset {last.offset} has no fallthrough block')
         return (f'bb{last.target}', fallthrough)
@@ -213,6 +214,11 @@ def _control_successors(last: DecodedInstr, fallthrough: str | None) -> tuple[st
     if fallthrough is None:
         raise UnsupportedError('bad_cfg', f'block ending at offset {last.offset} falls off the end')
     return (fallthrough,)
+
+
+# co_flags of the code whose frames are suspended and resumed (docs/61; inspect.CO_*): a generator, a coroutine, an
+# async generator (a types.coroutine-wrapped generator is a generator with a flag more)
+_CO_SUSPENDING = 0x20 | 0x80 | 0x200  # CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR
 
 
 def decode(code: types.CodeType, *, refuse_instrumented: bool = True) -> DecodedCode:
@@ -235,6 +241,16 @@ def decode(code: types.CodeType, *, refuse_instrumented: bool = True) -> Decoded
         return None
 
     raw = _decode_raw(code)
+    if any(r.opinfo.control == 'yield' for r in raw):
+        # a frame that is suspended and resumed (docs/61) - a generator's, a coroutine's, an async generator's -
+        # with the RETURN_GENERATOR where the function's own call ends, once
+        if not code.co_flags & _CO_SUSPENDING:
+            raise UnsupportedError('bad_generator', 'a yield in code that is not a generator or a coroutine')
+        if sum(r.opinfo.name == 'RETURN_GENERATOR' for r in raw) != 1:
+            raise UnsupportedError('bad_generator', 'not exactly one RETURN_GENERATOR')
+        for r in raw:
+            if r.opinfo.name == 'YIELD_VALUE' and r.oparg not in (0, 1):
+                raise UnsupportedError('unsupported_op', f'YIELD_VALUE {r.oparg} at {r.offset}')
     if not raw:
         raise UnsupportedError('empty', 'no supported instructions decoded')
 

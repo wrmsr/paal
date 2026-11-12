@@ -17,9 +17,12 @@ from .fingerprint import dsl_fingerprint
 from .intrinsics import BuildContainer
 from .intrinsics import CallFunctionEx
 from .intrinsics import CheckLocalBound
+from .intrinsics import CleanupThrow
 from .intrinsics import CompareOp
 from .intrinsics import DoCall
 from .intrinsics import DoCallKw
+from .intrinsics import EndAsyncFor
+from .intrinsics import EndSend
 from .intrinsics import ForIter
 from .intrinsics import LeafCall
 from .intrinsics import LeafCallInt
@@ -30,10 +33,13 @@ from .intrinsics import PushExcInfo
 from .intrinsics import RaiseVarargs
 from .intrinsics import Ref
 from .intrinsics import Reraise
+from .intrinsics import ReturnGenerator
+from .intrinsics import Send
 from .intrinsics import SetFunctionAttribute
 from .intrinsics import SwapOp
 from .intrinsics import UnpackSequence
 from .intrinsics import WithExceptStart
+from .intrinsics import YieldValue
 from .opinfo import CONTROL_KINDS
 from .opinfo import OpInfo
 from .opinfo import Slot
@@ -71,6 +77,12 @@ _SELF_LOWERING = (
     SetFunctionAttribute,
     LoadSpecial,
     WithExceptStart,
+    YieldValue,
+    ReturnGenerator,
+    Send,
+    EndSend,
+    EndAsyncFor,
+    CleanupThrow,
 )
 
 
@@ -159,7 +171,7 @@ def _build_one(analysis: object, name: str, recipe: Recipe) -> OpInfo:
         may_error = may_error or isinstance(
             intr, (
                 DoCall, DoCallKw, CallFunctionEx, ForIter, BuildContainer, CompareOp, CheckLocalBound, LoadSpecial,
-                WithExceptStart,
+                WithExceptStart, Send, EndAsyncFor,
             ),
         ) or (
             isinstance(intr, (LeafCall, LeafCallTable, LeafCallInt)) and intr.may_error
@@ -274,6 +286,16 @@ SUPPORTED: tuple[str, ...] = (
     'DICT_MERGE',
     'LOAD_FAST_AND_CLEAR',
     'RERAISE',
+    'YIELD_VALUE',
+    'RETURN_GENERATOR',
+    'GET_YIELD_FROM_ITER',
+    'SEND',
+    'END_SEND',
+    'CLEANUP_THROW',
+    'GET_AWAITABLE',
+    'GET_AITER',
+    'GET_ANEXT',
+    'END_ASYNC_FOR',
     'PUSH_EXC_INFO',
     'CHECK_EXC_MATCH',
     'POP_EXCEPT',

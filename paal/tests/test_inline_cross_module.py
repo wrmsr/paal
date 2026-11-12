@@ -96,3 +96,96 @@ def test_a_getter_from_another_module_splices_in_its_reader() -> None:
             call(box, 3)
         mod_b['LIMIT'] = 10
         assert read(box) is True and call(box, 3) == 46
+
+
+_FUNCS_B = """
+LIMIT = 10
+
+def over(n):                 # a plain function reading this module's LIMIT
+    return n > LIMIT
+
+class Checks:
+    def at_most(self, n, k=3):
+        return n <= LIMIT * k
+
+at_most = Checks().at_most   # a bound method, re-exported as a module global (the check module's idiom)
+"""
+
+_FUNCS_A = """
+import funcs_b
+
+def is_over(n):
+    return funcs_b.over(n)
+
+def fits(n):
+    return funcs_b.at_most(n)
+
+def through(fn, n):
+    return fn(n)
+"""
+
+
+def test_a_function_from_another_module_splices_in_its_caller() -> None:
+    # (docs/62) a CALL site's feedback names its callee by code, so the body's dicts are those of some function over
+    # that code - guarded against the function called. Before this the guard required the callee's globals to be
+    # the caller's frame's: across modules it never held, and every such call was a call.
+    import sys  # noqa: PLC0415
+    import types  # noqa: PLC0415
+
+    mod_b = types.ModuleType('funcs_b')
+    exec(compile(_FUNCS_B, '<funcs-b>', 'exec'), mod_b.__dict__)  # noqa: S102
+    sys.modules['funcs_b'] = mod_b
+    try:
+        mod_a: dict = {'__builtins__': __builtins__}
+        exec(compile(_FUNCS_A, '<funcs-a>', 'exec'), mod_a)  # noqa: S102
+        is_over, fits, through = mod_a['is_over'], mod_a['fits'], mod_a['through']
+        over_code, at_most_code = mod_b.over.__code__, mod_b.Checks.at_most.__code__
+        with jit_session(threshold=1, specialize=True, call_stats=True):
+            for fn in (is_over, fits):
+                md = drive_to_optimized(fn, 12)
+                for _ in range(8):
+                    if md.get('inlined'):
+                        break
+                    for _ in range(100):
+                        fn(12)
+                    wait_jit_idle()
+                    md = dict(get_compiled_metadata(fn) or {})
+                assert md.get('inlined'), md
+            is_over(12)
+            fits(12)  # (one call each fills the bodies' cells)
+            entries = get_code_state(over_code)['native_calls'], get_code_state(at_most_code)['native_calls']
+            deopts = get_code_state(is_over)['deopts'], get_code_state(fits)['deopts']
+            for _ in range(200):
+                assert is_over(12) is True and is_over(3) is False
+                assert fits(30) is True and fits(31) is False
+            assert (get_code_state(over_code)['native_calls'], get_code_state(at_most_code)['native_calls']) == entries
+            assert (get_code_state(is_over)['deopts'], get_code_state(fits)['deopts']) == deopts
+            # the global rebound in ITS module is seen; deleted, it is the interpreter's NameError
+            mod_b.__dict__['LIMIT'] = 20
+            assert is_over(12) is False and fits(60) is True
+            del mod_b.__dict__['LIMIT']
+            with pytest.raises(NameError, match='LIMIT'):
+                is_over(12)
+            with pytest.raises(NameError, match='LIMIT'):
+                fits(12)
+            mod_b.__dict__['LIMIT'] = 10
+            assert is_over(12) is True and fits(31) is False
+
+            # a function over the same code in OTHER dicts, at a site that spliced the first: the guard compares
+            # dicts, so this one is called - and reads its own LIMIT
+            md = drive_to_optimized(through, mod_b.over, 12)
+            for _ in range(8):
+                if md.get('inlined'):
+                    break
+                for _ in range(100):
+                    through(mod_b.over, 12)
+                wait_jit_idle()
+                md = dict(get_compiled_metadata(through) or {})
+            assert md.get('inlined'), md
+            other = types.FunctionType(over_code, {'__builtins__': __builtins__, 'LIMIT': 100})
+            for _ in range(50):
+                assert through(mod_b.over, 12) is True
+                assert through(other, 12) is False
+                assert through(other, 101) is True
+    finally:
+        del sys.modules['funcs_b']

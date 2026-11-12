@@ -21,6 +21,18 @@ paal_helpers_generic_ops(int reset);
 // isinstance's negative-answer table (docs/50, 55): is this type, at its current version, remembered in it?
 bool
 paal_plain_class_cached(PyTypeObject *tp);
+
+// isinstance against an ABC, remembered (docs/60). Setup, once: abc.ABCMeta at the version its checks are the
+// standard library's, _abc._abc_instancecheck, and the _abc module with what it reports of itself - the type of an
+// `_abc_impl` and its cache token - against which the address of its invalidation counter is checked. True: answers
+// are remembered for this pin. And what is remembered for an instance of `tp` against `cls`: 1, 0, or -1.
+bool
+paal_abc_setup(PyTypeObject *meta, unsigned int version, PyObject *check, PyObject *abc_module,
+               PyTypeObject *data_type, uint64_t token);
+
+int
+paal_abc_remembered(PyTypeObject *tp, PyObject *cls);
+
 // Watched global cells (docs/55): a zeroed block of cell words owned by one compile's metadata, released (out of the
 // watch registry, then freed) by its owner; and whether this interpreter can watch globals at all.
 uintptr_t

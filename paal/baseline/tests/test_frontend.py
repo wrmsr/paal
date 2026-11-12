@@ -107,11 +107,39 @@ def test_cfg_for_loop() -> None:
 
 def test_refuse_unsupported_op() -> None:
     def f(a):
-        yield a  # a generator: RETURN_GENERATOR/YIELD_VALUE need suspendable frames - deliberately out of scope
+        match a:  # a class pattern: MATCH_CLASS has no recipe
+            case int():
+                return 1
+        return 0
 
     with pytest.raises(UnsupportedError) as ei:
         decode(f.__code__)
     assert ei.value.reason == 'unsupported_op'
+
+
+def test_a_coroutine_decodes_with_its_resumption_points() -> None:
+    async def f(a):
+        return await a + 1
+
+    decoded = decode(f.__code__)
+    enders = [b.instrs[-1].opinfo.name for b in decoded.blocks if b.instrs[-1].opinfo.control in ('yield', 'send')]
+    assert sorted(enders) == ['RETURN_GENERATOR', 'SEND', 'YIELD_VALUE']
+
+
+def test_a_generator_decodes_with_its_resumption_points() -> None:
+    def f(n):
+        for i in range(n):
+            yield i + 1
+
+    decoded = decode(f.__code__)
+    enders = [b.instrs[-1] for b in decoded.blocks if b.instrs[-1].opinfo.control == 'yield']
+    assert [i.opinfo.name for i in enders] == ['RETURN_GENERATOR', 'YIELD_VALUE']
+    # each is followed by a block of its own: where the frame is resumed, the sent value on its stack
+    by_label = {b.label: b for b in decoded.blocks}
+    for b in decoded.blocks:
+        if b.instrs[-1].opinfo.control == 'yield':
+            (after,) = b.successors
+            assert by_label[after].entry_depth == b.instrs[-1].stack_depth - b.instrs[-1].opinfo.pops(0) + 1
 
 
 def test_comprehension_exception_edges_decode() -> None:

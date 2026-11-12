@@ -9,11 +9,14 @@ from .intrinsics import Borrow
 from .intrinsics import BuildContainer
 from .intrinsics import CallFunctionEx
 from .intrinsics import CheckLocalBound
+from .intrinsics import CleanupThrow
 from .intrinsics import Close
 from .intrinsics import CompareOp
 from .intrinsics import DoCall
 from .intrinsics import DoCallKw
 from .intrinsics import Dup
+from .intrinsics import EndAsyncFor
+from .intrinsics import EndSend
 from .intrinsics import ForIter
 from .intrinsics import Frame
 from .intrinsics import Identity
@@ -35,6 +38,8 @@ from .intrinsics import PushExcInfo
 from .intrinsics import RaiseVarargs
 from .intrinsics import Ref
 from .intrinsics import Reraise
+from .intrinsics import ReturnGenerator
+from .intrinsics import Send
 from .intrinsics import SetFunctionAttribute
 from .intrinsics import Steal
 from .intrinsics import StoreLocal
@@ -43,6 +48,7 @@ from .intrinsics import Tstate
 from .intrinsics import UnpackSequence
 from .intrinsics import WithExceptStart
 from .intrinsics import XClose
+from .intrinsics import YieldValue
 from .opinfo import OpInfo
 from .opinfo import StackSlot
 
@@ -1822,6 +1828,289 @@ OP_INFOS = [
         semantic_uop='_RERAISE',
         recipe=(
             Reraise(),
+        ),
+    ),
+
+    OpInfo(
+        name='YIELD_VALUE',
+        inputs=(
+            'retval',
+        ),
+        outputs=(
+            'value',
+        ),
+        has_oparg=True,
+        pure=False,
+        may_error=False,
+        control='yield',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_YIELD_VALUE',
+        recipe=(
+            YieldValue(),
+        ),
+    ),
+
+    OpInfo(
+        name='RETURN_GENERATOR',
+        inputs=(),
+        outputs=(
+            'res',
+        ),
+        has_oparg=False,
+        pure=False,
+        may_error=False,
+        control='yield',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_RETURN_GENERATOR',
+        recipe=(
+            ReturnGenerator(),
+        ),
+    ),
+
+    OpInfo(
+        name='GET_YIELD_FROM_ITER',
+        inputs=(
+            'iterable',
+        ),
+        outputs=(
+            'iter',
+        ),
+        has_oparg=False,
+        pure=False,
+        may_error=True,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_GET_YIELD_FROM_ITER',
+        recipe=(
+            AsObjectBorrow(
+                ref='iterable',
+                out='iterable_o',
+            ),
+            LeafCall(
+                sym='paal_get_yield_from_iter',
+                args=(
+                    Frame(),
+                    Ref(
+                        name='iterable_o',
+                    ),
+                ),
+                out='iter_o',
+                may_error=True,
+            ),
+            Close(
+                ref='iterable',
+            ),
+            Steal(
+                obj='iter_o',
+                out='iter',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='SEND',
+        inputs=(
+            'receiver',
+            'v',
+        ),
+        outputs=(
+            'receiver',
+            'retval',
+        ),
+        has_oparg=True,
+        pure=False,
+        may_error=True,
+        control='send',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_SEND',
+        recipe=(
+            Send(),
+        ),
+    ),
+
+    OpInfo(
+        name='END_SEND',
+        inputs=(
+            'receiver',
+            'value',
+        ),
+        outputs=(
+            'val',
+        ),
+        has_oparg=False,
+        pure=True,
+        may_error=False,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_END_SEND',
+        recipe=(
+            EndSend(),
+        ),
+    ),
+
+    OpInfo(
+        name='CLEANUP_THROW',
+        inputs=(
+            'sub_iter',
+            'last_sent_val',
+            'exc_value_st',
+        ),
+        outputs=(
+            'none',
+            'value',
+        ),
+        has_oparg=False,
+        pure=False,
+        may_error=False,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_CLEANUP_THROW',
+        recipe=(
+            CleanupThrow(),
+        ),
+    ),
+
+    OpInfo(
+        name='GET_AWAITABLE',
+        inputs=(
+            'iterable',
+        ),
+        outputs=(
+            'iter',
+        ),
+        has_oparg=True,
+        pure=False,
+        may_error=True,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_GET_AWAITABLE',
+        recipe=(
+            AsObjectBorrow(
+                ref='iterable',
+                out='iterable_o',
+            ),
+            LeafCall(
+                sym='paal_get_awaitable',
+                args=(
+                    Ref(
+                        name='iterable_o',
+                    ),
+                    Oparg(),
+                ),
+                out='iter_o',
+                may_error=True,
+            ),
+            Close(
+                ref='iterable',
+            ),
+            Steal(
+                obj='iter_o',
+                out='iter',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='GET_AITER',
+        inputs=(
+            'obj',
+        ),
+        outputs=(
+            'iter',
+        ),
+        has_oparg=False,
+        pure=False,
+        may_error=True,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_GET_AITER',
+        recipe=(
+            AsObjectBorrow(
+                ref='obj',
+                out='obj_o',
+            ),
+            LeafCall(
+                sym='paal_get_aiter',
+                args=(
+                    Ref(
+                        name='obj_o',
+                    ),
+                ),
+                out='iter_o',
+                may_error=True,
+            ),
+            Close(
+                ref='obj',
+            ),
+            Steal(
+                obj='iter_o',
+                out='iter',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='GET_ANEXT',
+        inputs=(
+            'aiter',
+        ),
+        outputs=(
+            'aiter',
+            'awaitable',
+        ),
+        has_oparg=False,
+        pure=False,
+        may_error=True,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_GET_ANEXT',
+        recipe=(
+            AsObjectBorrow(
+                ref='aiter',
+                out='aiter_o',
+            ),
+            LeafCall(
+                sym='paal_get_anext',
+                args=(
+                    Ref(
+                        name='aiter_o',
+                    ),
+                ),
+                out='awaitable_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='awaitable_o',
+                out='awaitable',
+            ),
+        ),
+    ),
+
+    OpInfo(
+        name='END_ASYNC_FOR',
+        inputs=(
+            'awaitable_st',
+            'exc_st',
+        ),
+        outputs=(),
+        has_oparg=True,
+        pure=False,
+        may_error=True,
+        control='next',
+        branch_flag='',
+        refuse_when_present=(),
+        semantic_uop='_END_ASYNC_FOR',
+        recipe=(
+            EndAsyncFor(),
         ),
     ),
 

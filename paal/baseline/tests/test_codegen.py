@@ -93,7 +93,10 @@ def test_codegen_while_loop_reaches_native_bytes() -> None:
 
 def test_codegen_refuses_unsupported_op() -> None:
     def f(a):
-        yield a  # a generator: RETURN_GENERATOR/YIELD_VALUE need suspendable frames - deliberately out of scope
+        match a:  # a class pattern: MATCH_CLASS has no recipe
+            case int():
+                return 1
+        return 0
 
     with pytest.raises(UnsupportedError) as ei:
         codegen(f.__code__, refuse_instrumented=False)

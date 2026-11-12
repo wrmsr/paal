@@ -307,6 +307,65 @@ GLUE2_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return n\n',
         Expr('MIXED'),
     ),
+    'abc_checks': (  # isinstance against ABCs (docs/60): a real subclass, registered ones, a tuple with one in it
+        _GLUE2_PRELUDE +
+        'import abc\n'
+        'from collections.abc import Mapping, Sequence\n'
+        'class Node(abc.ABC):\n'
+        '    pass\n'
+        'class Leaf(Node):\n'
+        '    pass\n'
+        'class Foreign:\n'
+        '    pass\n'
+        'Node.register(Foreign)\n'
+        'THINGS = [({}, [], Leaf(), Foreign(), i, str(i))[i % 6] for i in range(200)]\n'
+        'def work(xs):\n'
+        '    n = 0\n'
+        '    for x in xs:\n'
+        '        if isinstance(x, Mapping):\n'
+        '            n += 1\n'
+        '        elif isinstance(x, Node):\n'
+        '            n += 2\n'
+        '        elif isinstance(x, (str, Sequence)):\n'
+        '            n += 3\n'
+        '    return n\n',
+        Expr('THINGS'),
+    ),
+    'gen_pipeline': (  # generators (docs/61): a chain of three, a `yield from`, a generator expression at the end
+        _GLUE2_PRELUDE +
+        'def evens(xs):\n'
+        '    for x in xs:\n'
+        '        if x % 2 == 0:\n'
+        '            yield x\n'
+        'def scaled_by(xs, k):\n'
+        '    for x in xs:\n'
+        '        yield x * k\n'
+        'def both(xs):\n'
+        '    yield from scaled_by(evens(xs), 3)\n'
+        '    yield from scaled_by(xs, 2)\n'
+        'def work(xs):\n'
+        '    return sum(v + 1 for v in both(xs))\n',
+        Expr('KEYS'),
+    ),
+    'await_chain': (  # coroutines (docs/61): calls three awaits deep, each driven to its end without an event loop
+        _GLUE2_PRELUDE +
+        'async def leaf(x):\n'
+        '    return x + 1\n'
+        'async def mid(x):\n'
+        '    return await leaf(x) * 2\n'
+        'async def top(x):\n'
+        '    return await mid(x) + await mid(x + 1)\n'
+        'def work(xs):\n'
+        '    total = 0\n'
+        '    for x in xs:\n'
+        '        c = top(x)\n'
+        '        try:\n'
+        '            c.send(None)\n'
+        '        except StopIteration as e:\n'
+        '            total += e.value\n'
+        '    return total\n',
+        Expr('KEYS'),
+    ),
     'try_except': (  # a KeyError as control flow on half the lookups
         _GLUE2_PRELUDE +
         'def work(ks):\n'

@@ -22,6 +22,11 @@ from .intrinsics import Intrinsic
 #   'jump'     - unconditionally jumps to its target (JUMP_FORWARD/BACKWARD)
 #   'branch'   - jumps to its target when `branch_flag` (a recipe-local 0/1 word) is nonzero, else falls through
 #   'for_iter' - FOR_ITER: bespoke-lowered; taken (exhausted) edge is one operand shallower than the fall-through
+#   'yield'    - a generator's frame leaves the native code here and is resumed at the next instruction (docs/61):
+#                YIELD_VALUE, and RETURN_GENERATOR, which makes the generator. One successor, the fall-through - by
+#                way of another call of the function.
+#   'send'     - SEND: bespoke-lowered; jumps to its target when the receiver finished, else falls through with what
+#                it yielded - the same operand depth on both edges
 CONTROL_KINDS: frozenset[str] = frozenset({
     'next',
     'return',
@@ -30,6 +35,8 @@ CONTROL_KINDS: frozenset[str] = frozenset({
     'for_iter',
     'reraise',
     'raise',
+    'yield',
+    'send',
 })
 
 

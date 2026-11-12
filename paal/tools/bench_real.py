@@ -50,6 +50,106 @@ def work(n):
 """
 
 
+# Three more of omcore's subsystems (docs/61), each a different kind of code: marshaling is reflection-built object
+# graphs walked by type (isinstance, dispatch on classes, dataclass construction); the JSON stream package is
+# generator state machines - a lexer, a parser, a builder, a renderer, each a coroutine pipeline over the last; the
+# SQL builder and renderer are small immutable node classes, method dispatch by node type, and string assembly.
+
+_MARSHAL = """
+import dataclasses as dc
+import enum
+import typing as ta
+
+from omcore import marshal as msh
+
+class Kind(enum.Enum):
+    A = 'a'
+    B = 'b'
+
+@dc.dataclass(frozen=True)
+class Item:
+    sku: str
+    qty: int
+    price: float
+    kind: Kind = Kind.A
+    tags: ta.Sequence[str] = ()
+
+@dc.dataclass(frozen=True)
+class Order:
+    id: int
+    customer: str
+    items: ta.Sequence[Item]
+    notes: ta.Optional[str] = None
+    meta: ta.Mapping[str, int] = dc.field(default_factory=dict)
+
+ORDERS = [
+    Order(
+        i,
+        'customer%d' % i,
+        [Item('sku%d' % j, j, j * 1.5, Kind.B if j % 2 else Kind.A, ('t', 'u')) for j in range(5)],
+        'note' if i % 2 else None,
+        {'a': i},
+    )
+    for i in range(12)
+]
+
+def work(n):
+    out = []
+    for i in range(n):
+        o = ORDERS[i % len(ORDERS)]
+        m = msh.marshal(o)
+        u = msh.unmarshal(m, Order)
+        out.append((m['id'], len(m['items']), u.customer, u.items[-1].price, u.items[0].kind.name))
+    return out
+"""
+
+_JSON_STREAM = """
+import json
+
+from omcore.formats.json import stream
+
+DOCS = [
+    json.dumps({'orders': [
+        {
+            'id': i + k,
+            'customer': 'c%d' % i,
+            'items': [{'sku': 'x%d' % j, 'qty': j, 'price': j * 1.5, 'tags': ['t', 'u']} for j in range(4)],
+            'notes': None,
+            'ok': True,
+        }
+        for i in range(6)
+    ]})
+    for k in range(3)
+]
+
+def work(n):
+    out = []
+    for i in range(n):
+        v = stream.stream_parse_one_value(DOCS[i % len(DOCS)])
+        out.append(stream.StreamJsonRenderer.render_str(stream.yield_events(v)))
+    return out
+"""
+
+_SQL_RENDER = """
+from omcore.sql import queries as sq
+from omcore.sql.params import ParamStyle
+
+Q = sq.Q
+
+def one(k):
+    q = Q.select(
+        [Q.i.id, Q.i.name, Q.i.total],
+        Q.n.orders,
+        Q.and_(Q.eq(Q.i.customer, 'bob%d' % k), Q.gt(Q.i.total, 100 + k), Q.in_(Q.i.status, ['new', 'paid'])),
+    )
+    r = sq.render(q, param_style=ParamStyle.QMARK)
+    return r.s, len(r.params)
+
+def work(n):
+    return [one(k) for k in range(n)]
+"""
+
+
 def _available() -> bool:
     try:
         return importlib.util.find_spec('omcore') is not None and importlib.util.find_spec('x') is not None
@@ -59,6 +159,9 @@ def _available() -> bool:
 
 REAL_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
     'http_ping': (_HTTP_PING, 30),
+    'marshal': (_MARSHAL, 60),
+    'json_stream': (_JSON_STREAM, 3),
+    'sql_render': (_SQL_RENDER, 20),
 } if _available() else {}
 
 
@@ -132,10 +235,226 @@ def picture(name: str = 'http_ping', *, rounds: int = 20, warm_s: float = 60.0, 
                 print(f'{m.misses:8}  {how:13} {m.qualname} ({m.filename.rsplit("/", 1)[-1]}:{m.line}) .{m.name}')
 
 
+def warmup(
+        name: str = 'http_ping',
+        *,
+        threshold: int = 1,
+        workers: int = 0,
+        window_s: float = 10.0,
+        limit_s: float = 900.0,
+) -> None:
+    """
+    A real program from `install` to its steady state (docs/61): the time of a call of the workload, window by
+    window, against the interpreter's - with how far behind the interpreter the run is in work done so far, and when
+    it draws even. Stops once the JIT has been idle for two windows.
+
+        python -m paal.tools.bench_real warmup [workload] [--threshold N] [--workers N]
+    """
+
+    import time  # noqa: PLC0415
+
+    from ..api import install  # noqa: PLC0415
+    from ..api import shutdown  # noqa: PLC0415
+    from ..runtime import _RUNTIME  # noqa: PLC0415
+    from ..runtime import is_runtime_idle  # noqa: PLC0415
+    from .bench import _make  # noqa: PLC0415
+    from .bench import _settle  # noqa: PLC0415
+    from .bench import _time_call  # noqa: PLC0415
+
+    src, arg = REAL_WORKLOADS[name]
+    fn, a = _make(src, arg)
+    fn(a)
+    _settle(fn, a)
+    ceval = _time_call(fn, a) / 1e9  # seconds a call
+    print(f'{name}: {ceval * 1e3:.2f} ms a call in the interpreter')
+    print(f'{"after":>8} {"ms a call":>10} {"/ceval":>7} {"compiles":>9} {"jit":>5} {"calls behind":>13}')
+    install(threshold=threshold, specialize=True, compile_workers=workers)
+    try:
+        start = time.monotonic()
+        calls = 0
+        even_at: float | None = None
+        idle_windows = 0
+        while True:
+            w0 = time.monotonic()
+            n = 0
+            while time.monotonic() - w0 < window_s:
+                fn(a)
+                n += 1
+            now = time.monotonic()
+            calls += n
+            per_call = (now - w0) / n
+            behind = (now - start) / ceval - calls  # (calls the interpreter would have made by now, less those made)
+            if even_at is None and behind <= 0:
+                even_at = now - start
+            idle = is_runtime_idle()
+            print(f'{now - start:6.0f} s {per_call * 1e3:10.2f} {per_call / ceval:6.2f}x {_RUNTIME.compiles:9d} '
+                  f'{"idle" if idle else "busy":>5} {behind:13.0f}', flush=True)
+            idle_windows = idle_windows + 1 if idle else 0
+            if idle_windows >= 2 or now - start > limit_s:
+                break
+        print('even with the interpreter in work done: '
+              + (f'{even_at:.0f} s after install' if even_at is not None else 'not yet'))
+    finally:
+        shutdown()
+
+
+def calls(name: str = 'http_ping', *, warm_s: float = 150.0, top: int = 30) -> None:
+    """
+    The calls a settled real program still makes (docs/62): the functions entered natively most often per call of
+    the workload - each a call that was not inlined, at some 365 instructions against the interpreter's 130 - with
+    why the body cannot be spliced into its callers, or that it could be (then it is the call sites that refuse:
+    a callee not recorded as the only one, an impure body, a missing guard).
+
+        python -m paal.tools.bench_real calls [workload]
+    """
+
+    import gc  # noqa: PLC0415
+    import time  # noqa: PLC0415
+    import types  # noqa: PLC0415
+
+    from ..api import get_code_state  # noqa: PLC0415
+    from ..baseline.inline import why_not_inlinable  # noqa: PLC0415
+    from ..testing import jit_session  # noqa: PLC0415
+    from ..testing import wait_jit_idle  # noqa: PLC0415
+    from .bench import _make  # noqa: PLC0415
+
+    src, arg = REAL_WORKLOADS[name]
+    fn, a = _make(src, arg)
+    with jit_session(threshold=1, specialize=True, call_stats=True):
+        end = time.monotonic() + warm_s
+        while time.monotonic() < end:
+            fn(a)
+        wait_jit_idle(timeout=120.0)
+        for _ in range(30):
+            fn(a)
+        wait_jit_idle(timeout=60.0)
+        codes = [o for o in gc.get_objects() if isinstance(o, types.CodeType)]
+
+        def entries() -> dict[int, int]:
+            return {id(c): get_code_state(c)['native_calls'] for c in codes}
+
+        before = entries()
+        rounds = 20
+        for _ in range(rounds):
+            fn(a)
+        after = entries()
+    rows = sorted(
+        (((after[id(c)] - before[id(c)]) / rounds, c) for c in codes if after[id(c)] - before[id(c)] > 0),
+        key=lambda row: -row[0])
+    total = sum(n for n, _ in rows)
+    by_why: dict[str, float] = {}
+    for n, c in rows:
+        why = why_not_inlinable(c) or '(its body could be: the sites decide)'
+        why = why.split(':')[0] if why.startswith('not compiled') else why
+        by_why[why] = by_why.get(why, 0.0) + n
+    print(f'{name}: {total:.0f} native entries a call of the workload, {len(rows)} functions; by why not inlined:')
+    for why, n in sorted(by_why.items(), key=lambda kv: -kv[1]):
+        print(f'{n:9.1f} {n / total:6.1%}  {why}')
+    print(f'\nthe {top} entered most:')
+    for n, c in rows[:top]:
+        where = f'{c.co_filename.rsplit("/", 1)[-1]}:{c.co_firstlineno}'
+        print(f'{n:9.1f}  {c.co_qualname} ({where}): {why_not_inlinable(c) or "could be"}')
+
+
+def sites(name: str, callee: str, *, warm_s: float = 150.0, top: int = 30) -> None:
+    """
+    Where a function is still called from (docs/62): each call site of `callee` (a qualname) by caller and line -
+    how often it calls per call of the workload, counted in the interpreter by a profile hook - and whether the
+    settled JIT has a splice on that line, against the native entries the callee still gets. `calls` says which
+    functions are entered; this says from where. Entries beyond what the sites with no splice account for are a
+    splice whose guard misses, call after call, with no deopt to show for it.
+
+        python -m paal.tools.bench_real sites <workload> <callee qualname>
+    """
+
+    import collections  # noqa: PLC0415
+    import dis  # noqa: PLC0415
+    import sys  # noqa: PLC0415
+    import time  # noqa: PLC0415
+    import types  # noqa: PLC0415
+
+    from ..api import get_code_state  # noqa: PLC0415
+    from ..api import get_compiled_metadata  # noqa: PLC0415
+    from ..testing import jit_session  # noqa: PLC0415
+    from ..testing import wait_jit_idle  # noqa: PLC0415
+    from .bench import _make  # noqa: PLC0415
+
+    src, arg = REAL_WORKLOADS[name]
+    fn, a = _make(src, arg)
+    fn(a)
+    seen: collections.Counter[tuple[types.CodeType, int]] = collections.Counter()
+    targets: list[types.CodeType] = []
+
+    def profile(frame: types.FrameType, event: str, _arg: object) -> None:
+        if event == 'call' and frame.f_code.co_qualname == callee and frame.f_back is not None:
+            seen[(frame.f_back.f_code, frame.f_back.f_lineno)] += 1
+            if frame.f_code not in targets:
+                targets.append(frame.f_code)
+
+    sys.setprofile(profile)
+    try:
+        fn(a)
+    finally:
+        sys.setprofile(None)
+    if not targets:
+        print(f'{name}: nothing calls {callee}')
+        return
+
+    with jit_session(threshold=1, specialize=True, call_stats=True):
+        end = time.monotonic() + warm_s
+        while time.monotonic() < end:
+            fn(a)
+        wait_jit_idle(timeout=300.0)
+        for _ in range(10):
+            fn(a)
+        wait_jit_idle(timeout=60.0)
+        before = sum(get_code_state(c)['native_calls'] for c in targets)
+        rounds = 10
+        for _ in range(rounds):
+            fn(a)
+        entered = (sum(get_code_state(c)['native_calls'] for c in targets) - before) / rounds
+        rows = []
+        for (code, line), n in seen.most_common():
+            md = get_compiled_metadata(code) or {}
+            on_line = {i.offset for i in dis.get_instructions(code) if i.positions and i.positions.lineno == line}
+            spliced = sorted((set(md.get('inlined') or ()) | set(md.get('properties') or ())) & on_line)
+            rows.append((n, code, line, md, spliced))
+    unspliced = sum(n for n, _, _, _, spliced in rows if not spliced)
+    print(f'{name}: {callee} is called {sum(seen.values())} times a call of the workload interpreted, and entered '
+          f'{entered:.0f} times under the JIT; {unspliced} of the calls are from lines with no splice')
+    for n, code, line, md, spliced in rows[:top]:
+        where = f'{code.co_qualname} ({code.co_filename.rsplit("/", 1)[-1]}:{line})'
+        state = f'spliced at {spliced}' if spliced else f'a call ({md.get("kind") or "not compiled"})'
+        storms = f', {md["storms"]} storms, dropped {md.get("despecialized")}' if md.get('storms') else ''
+        print(f'{n:7d}  {where}: {state}{storms}')
+
+
 if __name__ == '__main__':
     import sys  # noqa: PLC0415
 
-    if len(sys.argv) >= 2 and sys.argv[1] == 'picture':
-        picture(*sys.argv[2:3])
-    else:
-        raise SystemExit('usage: python -m paal.tools.bench_real picture [workload]')
+    def _main(argv: list[str]) -> None:
+        usage = ('usage: python -m paal.tools.bench_real picture [workload]\n'
+                 '       python -m paal.tools.bench_real warmup [workload] [--threshold N] [--workers N]\n'
+                 '       python -m paal.tools.bench_real calls [workload]\n'
+                 '       python -m paal.tools.bench_real sites <workload> <callee qualname>')
+        if len(argv) >= 1 and argv[0] == 'picture':
+            picture(*argv[1:2])
+        elif len(argv) >= 1 and argv[0] == 'calls':
+            calls(*argv[1:2])
+        elif len(argv) == 3 and argv[0] == 'sites' and argv[1] in REAL_WORKLOADS:
+            sites(argv[1], argv[2])
+        elif len(argv) >= 1 and argv[0] == 'warmup':
+            rest = argv[1:]
+            opts = {'--threshold': 1, '--workers': 0}
+            for flag in opts:
+                if flag in rest:
+                    at = rest.index(flag)
+                    opts[flag] = int(rest[at + 1])
+                    del rest[at:at + 2]
+            if len(rest) > 1 or (rest and rest[0] not in REAL_WORKLOADS):
+                raise SystemExit(usage)
+            warmup(*rest, threshold=opts['--threshold'], workers=opts['--workers'])
+        else:
+            raise SystemExit(usage)
+
+    _main(sys.argv[1:])

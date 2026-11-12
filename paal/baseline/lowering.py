@@ -49,11 +49,14 @@ from ..opinfo.intrinsics import Borrow
 from ..opinfo.intrinsics import BuildContainer
 from ..opinfo.intrinsics import CallFunctionEx
 from ..opinfo.intrinsics import CheckLocalBound
+from ..opinfo.intrinsics import CleanupThrow
 from ..opinfo.intrinsics import Close
 from ..opinfo.intrinsics import CompareOp
 from ..opinfo.intrinsics import DoCall
 from ..opinfo.intrinsics import DoCallKw
 from ..opinfo.intrinsics import Dup
+from ..opinfo.intrinsics import EndAsyncFor
+from ..opinfo.intrinsics import EndSend
 from ..opinfo.intrinsics import Frame
 from ..opinfo.intrinsics import Identity
 from ..opinfo.intrinsics import Intrinsic
@@ -301,6 +304,12 @@ _PY_INT_ADDR = _LONG['int_type_addr']
 # the sentinel the generated code returns to bail to the interpreter (the eval-frame hook recognizes it, then resumes
 # the materialized frame in ceval and owns its lifecycle). Baked in as an immediate.
 _DEOPT_SENTINEL = _rt.get_deopt_sentinel()
+# a generator's yielded value is returned with a bit set (docs/61): the runtime, seeing it, leaves the frame
+# suspended instead of tearing it down - and with a second, when the yield is a `yield from`'s
+_YIELD_TAG, _YIELD_FROM_TAG = _rt.get_yield_tags()
+
+# the DSL's name for a stack slot an instruction leaves alone (bytecodes.c)
+_UNUSED_SLOT = 'unused'
 
 # PyFloatObject layout for the float-arithmetic fast path (ob_fval offset + PyFloat_Type's guard address).
 _FLOAT = _rt.get_float_layout()
@@ -449,7 +458,10 @@ class _Lowering:
         # bytecode offsets at which to bail out to the interpreter: the JIT runs the prefix, then materializes the frame
         # and hands it to ceval to resume from that offset (the fall-back-to-ceval escape hatch the optimizing tier will
         # emit at guard-fail points; also a test hook for the resume machinery).
-        self._deopt_at = deopt_at or frozenset()
+        # ... and (docs/61) every CLEANUP_THROW: the handler of an exception thrown into a suspended `yield from`,
+        # which only a throw() or close() - the interpreter's - reaches
+        self._deopt_at = (deopt_at or frozenset()) | frozenset(
+            i.offset for i in decoded.instrs if i.opinfo.name == 'CLEANUP_THROW')
 
         # each instruction's successor in bytecode order (where a post-call deopt resumes)
         by_offset = sorted(decoded.instrs, key=lambda i: i.offset)
@@ -639,8 +651,14 @@ class _Lowering:
             for local in sorted(self._loop.carried):
                 self._carried_scratch[local] = self._b.alloc8(8)
 
-        if self._builtin_calls:
+        if self._builtin_calls or any(
+                sub.builtin_calls
+                for plan in [*self._inline_plans.values(), *self._property_plans.values(), *self._ctor_splices.values()]
+                for sub in plan.tree()):
             self._builtin_scratch = self._b.alloc8(8)
+        self._send_scratch: Temp | None = None
+        if any(i.opinfo.name == 'SEND' for i in self._decoded.instrs):
+            self._send_scratch = self._b.alloc8(8)  # (where paal_send leaves the value)
         if self._c_calls:
             self._ccall_scratch = self._b.alloc8(8 * (3 + _C_CALL_MAX_ARGS))
         if self._exc_elisions:
@@ -679,7 +697,7 @@ class _Lowering:
             self._b.block(other)
             self._emit_deopt_to_ceval(first)
             self._b.block(same_builtins)
-        self._b.jmp(self._decoded.entry_label)
+        self._enter()
 
         # the bytecode ranges that are loop bodies - from a backward jump's target to the jump - for Block.loop: where
         # the expansion's inline refcount fast paths pay for their size (docs/56)
@@ -707,6 +725,136 @@ class _Lowering:
         self._fl_flush_side()  # the frame exit: a traceback's frame sees every local (docs/48)
         self._b.ret(0)
         return self._b.fn
+
+    def _enter(self) -> None:
+        # From the prologue into the code. A function starts at its first block. A generator's frame (docs/61) is
+        # entered once per resumption, wherever it was suspended: after RETURN_GENERATOR the first time, after the
+        # YIELD_VALUE it last left by from then on - by this code or by the interpreter, which may have run any part
+        # of it (a throw(), a deopt). The frame's instr_ptr says which: each such point is the instruction after a
+        # block that ends in one of the two, and that block's successor starts there (its operand stack as the frame
+        # holds it: the sent value on top). A frame at the very first instruction is the function's own call, which
+        # the runtime gives to the interpreter - handled all the same: the entry block runs to RETURN_GENERATOR and
+        # hands over. Anywhere else is not a place this code knows: the frame goes to the interpreter untouched.
+        resumes = sorted(
+            (block.instrs[-1].offset + _OBJ.codeunit_size, block.successors[0])
+            for block in self._decoded.blocks if block.instrs[-1].opinfo.control == 'yield')
+        if not resumes:
+            self._b.jmp(self._decoded.entry_label)
+            return
+        ip = self._b.load(self._b.add(self._frame, _OBJ.frame_instr_ptr_offset), ty=Ty.L)
+        at = self._b.sub(ip, self._b.bytecode)
+        for offset, label in [*resumes, (self._decoded.instrs[0].resume_offset, self._decoded.entry_label)]:
+            other = self._new_cont()
+            self._b.jnz(self._b.cmp('ceql', at, offset, ty=Ty.W), label, other)
+            self._b.block(other)
+        self._b.ret(_DEOPT_SENTINEL)
+
+    def _lower_yield(self, instr: DecodedInstr) -> None:
+        # YIELD_VALUE (retval -- value), bytecodes.c: the frame is left as ceval leaves it - instr_ptr at the next
+        # instruction (the RESUME, where the interpreter would go on), the stackpointer below the value (the sent
+        # value is pushed there by whoever resumes) - and the value returned as an object of its own: a borrowed or
+        # deferred reference becomes a new one, as PyStackRef_MakeHeapSafe makes it. The rest of the suspension -
+        # the generator's state, the exception state it lent the thread, the frame's unlinking - is the runtime's,
+        # told by the tag (paal_rt_run_native). YIELD_VALUE itself never raises. Its oparg 1 is a `yield from`
+        # passing on what its receiver yielded: the same, with the generator left "suspended in a yield from" - the
+        # receiver on top of its stack, where throw(), close() and gi_yieldfrom look for it.
+        if instr.oparg not in (0, 1):
+            raise UnsupportedError('unsupported_op', f'YIELD_VALUE {instr.oparg} at {instr.offset}')
+        if self._inline_ctx is not None or self._fl_active() or self._cur_region:
+            raise UnsupportedError('yield', f'YIELD_VALUE at {instr.offset} inside an inlined body or a carried loop')
+        depth = instr.stack_depth
+        value = self._b.sr_as_obj_steal(self._b.load(self._slot_addr(self._nlp + depth - 1), ty=Ty.L))
+        self._sync_sp(depth - 1)
+        self._b.set_instr_ptr(instr.offset + _OBJ.codeunit_size)
+        self._b.ret(self._b.or_(value, _YIELD_TAG | (_YIELD_FROM_TAG if instr.oparg else 0)))
+
+    def _lower_send(self, instr: DecodedInstr, successors: tuple[str, ...]) -> None:
+        # SEND (receiver, v -- receiver, retval), the path ceval takes under an eval-frame hook (bytecodes.c _SEND):
+        # paal_send gives the receiver the value - its tp_iternext for None on an iterator, else its `send` - and
+        # says how that ended. Yielded: the value replaces `v` and falls through to the YIELD_VALUE. Finished: its
+        # return value does, and SEND jumps to its target (the END_SEND). Raised: `v` is closed and the unwinding
+        # sees the receiver alone.
+        finished, yielded = successors
+        depth = instr.stack_depth
+        receiver = self._borrow_obj(self._b.load(self._slot_addr(self._nlp + depth - 2), ty=Ty.L))
+        v = self._borrow_obj(self._b.load(self._slot_addr(self._nlp + depth - 1), ty=Ty.L))
+        self._sync_sp(depth)  # (the receiver's code is arbitrary Python: both operands visible meanwhile)
+        self._set_instr_ptr(instr)
+        out = check.not_none(self._send_scratch)
+        how = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_send']), [(Ty.L, receiver), (Ty.L, v), (Ty.L, out)], ty=Ty.W))
+        self._close_slot(self._nlp + depth - 1, 'paal_sr_close')
+        ok = self._new_cont()
+        self._b.jnz(self._b.cmp('csltw', how, 0, ty=Ty.W), self._error_dest(instr, depth - 1), ok)
+        self._b.block(ok)
+        self._b.store(self._b.sr_steal(self._b.load(out, ty=Ty.L)), self._slot_addr(self._nlp + depth - 1), ty=Ty.L)
+        self._b.jnz(how, finished, yielded)
+
+    def _lower_end_async_for(self, instr: DecodedInstr) -> Env:
+        # END_ASYNC_FOR (awaitable, exc --): a StopAsyncIteration ends the loop - both operands closed; anything
+        # else is raised again from here (paal_end_async_for sets it), unwinding with both still on the stack and
+        # no traceback entry added, as ceval's `goto exception_unwind`.
+        depth = instr.stack_depth
+        exc = self._borrow_obj(self._b.load(self._slot_addr(self._nlp + depth - 1), ty=Ty.L))
+        self._sync_sp(depth)
+        self._set_instr_ptr(instr)
+        ended = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_end_async_for']), [(Ty.L, self._tstate), (Ty.L, exc)], ty=Ty.W))
+        done = self._new_cont()
+        self._b.jnz(ended, done, self._error_dest(instr, depth, traceback=False))
+        self._b.block(done)
+        self._close_slot(self._nlp + depth - 1, 'paal_sr_close')
+        self._close_slot(self._nlp + depth - 2, 'paal_sr_close')
+        self._sync_sp(depth - 2)
+        return {}
+
+    def _lower_load_deref(self, instr: DecodedInstr) -> Env:
+        # LOAD_DEREF (-- value), bytecodes.c: the cell's value as _PyCell_GetStackRef reads it under free threading -
+        # loaded, then made a reference by _Py_TryIncrefCompareStackRef (sr_try_new_compare: nothing to count for an
+        # immortal or a deferred object, a plain increment for one this thread owns). An empty cell, or a value
+        # another thread owns or has just replaced, is paal_load_deref - the same read with its lock and its
+        # UnboundLocalError. A closure's variables are read on every call of it: 1066 calls of that helper for one
+        # query of sql_render (docs/62).
+        depth = instr.stack_depth
+        out = self._slot_addr(self._nlp + depth)
+        cell = self._borrow_obj(self._b.load(self._slot_addr(instr.oparg), ty=Ty.L))
+        ref_addr = self._b.add(cell, _OBJ.cell_ref_offset)
+        value = self._b.load(ref_addr, ty=Ty.L)
+        bound = self._new_cont()
+        got = self._new_cont()
+        slow = self._new_cont(cold=True)
+        done = self._new_cont()
+        self._b.jnz_nonnull(value, bound, slow)
+        self._b.block(bound)
+        ref = self._b.sr_try_new_compare(ref_addr, value)
+        self._b.jnz_nonnull(ref, got, slow)
+        self._b.block(got)
+        self._b.store(ref, out, ty=Ty.L)
+        self._b.jmp(done)
+        self._b.block(slow)
+        self._sync_sp(depth)
+        self._set_instr_ptr(instr)
+        obj = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_load_deref']),
+            [(Ty.L, self._tstate), (Ty.L, self._frame), (Ty.W, Const(instr.oparg))], ty=Ty.L))
+        ok = self._new_cont()
+        self._b.jnz_nonnull(obj, ok, self._error_dest(instr, depth))
+        self._b.block(ok)
+        self._b.store(self._b.sr_steal(obj), out, ty=Ty.L)
+        self._b.jmp(done)
+        self._b.block(done)
+        self._sync_sp(depth + 1)
+        return {}
+
+    def _lower_end_send(self, instr: DecodedInstr) -> Env:
+        # END_SEND (receiver, value -- val): the value moves down over the finished receiver, which is closed
+        depth = instr.stack_depth
+        low = self._slot_addr(self._nlp + depth - 2)
+        receiver = self._b.load(low, ty=Ty.L)
+        self._b.store(self._b.load(self._slot_addr(self._nlp + depth - 1), ty=Ty.L), low, ty=Ty.L)
+        self._sync_sp(depth - 1)
+        self._b.sr_close(receiver)
+        return {}
 
     def _block(self, block: Block) -> None:
         # (handler-only bytecode blocks stay in bytecode order: laying them out cold correlated with a box-count test
@@ -744,7 +892,22 @@ class _Lowering:
                     return
 
         last = block.instrs[-1]
-        if last.opinfo.control in ('for_iter', 'reraise', 'raise'):
+        if last.opinfo.control == 'yield':
+            # a generator's frame leaves the native code (docs/61): everything of it is in the frame by then
+            if self._loop is not None and block.label == self._loop.preheader:
+                raise UnsupportedError('yield', f'a carried loop entered from the yield at {last.offset}')
+            for instr in block.instrs[:-1]:
+                self._note(instr)
+                self._step(instr)
+            if self._registers:
+                self._materialize()
+            self._note(last)
+            if last.opinfo.name == 'YIELD_VALUE':
+                self._lower_yield(last)
+            else:
+                self._emit_deopt_to_ceval(last)  # RETURN_GENERATOR: the interpreter makes the generator
+            return
+        if last.opinfo.control in ('for_iter', 'reraise', 'raise', 'send'):
             for instr in block.instrs[:-1]:
                 self._note(instr)
                 self._step(instr)
@@ -757,6 +920,8 @@ class _Lowering:
             self._note(last)
             if last.opinfo.control == 'for_iter':
                 self._lower_for_iter(last, block.successors)  # emits its own terminators
+            elif last.opinfo.control == 'send':
+                self._lower_send(last, block.successors)
             elif last.opinfo.control == 'reraise':
                 self._lower_reraise(last)
             else:
@@ -1991,6 +2156,14 @@ class _Lowering:
             return self._lower_unpack(instr)
         if any(isinstance(i, SetFunctionAttribute) for i in oi.recipe):
             return self._lower_set_function_attribute(instr)
+        if any(isinstance(i, EndSend) for i in oi.recipe):
+            return self._lower_end_send(instr)
+        if oi.name == 'LOAD_DEREF' and self._direct_calls and self._inline_ctx is None:
+            return self._lower_load_deref(instr)
+        if any(isinstance(i, EndAsyncFor) for i in oi.recipe):
+            return self._lower_end_async_for(instr)
+        if any(isinstance(i, CleanupThrow) for i in oi.recipe):  # (a deopt point: _block never gets here)
+            raise UnsupportedError('unsupported_op', f'CLEANUP_THROW at {instr.offset} outside its deopt')
 
         return self._lower_generic(instr)
 
@@ -3186,12 +3359,21 @@ class _Lowering:
                 self._fnptr(self._h['paal_count_generic_op']),
                 [(Ty.L, self._frame), (Ty.L, Const(instr.offset))], ty=None)
 
+        # A slot the DSL names `unused` is one the instruction neither reads nor writes: stepped over, like a window.
+        # It must be: the walk binds slots by name, and DICT_MERGE has two of them - (callable, unused, unused, dict,
+        # ... update) - so the second's value, the call's `*args`, was stored back over the first's, the NULL
+        # between the callable and the arguments. CALL_FUNCTION_EX then closed that tuple twice: for a tuple the
+        # stack owned - `f(*self.args, **kw)`, not the borrowed `f(*args, **kw)` of a wrapper - a reference too
+        # few, each call (docs/62: found by CPython's test_operator under the soak).
         env: Env = {}
         off = 0
         input_slots: dict[str, int] = {}
         for slot in oi.inputs:
             sz = self._slot_extent(slot, instr)
-            if sz == 1:  # a present single input; size-0 conditionals bind nothing, size>1 windows pass through
+            if sz == 1 and slot_name(slot) != _UNUSED_SLOT:
+                # a present single input; size-0 conditionals bind nothing, size>1 windows pass through
+                if slot_name(slot) in env:
+                    raise UnsupportedError('opinfo', f'{oi.name}: two inputs named {slot_name(slot)!r}')
                 env[slot_name(slot)] = self._b.load(self._slot_addr(base + off), ty=Ty.L)
                 input_slots[slot_name(slot)] = base + off
             off += sz
@@ -3199,7 +3381,9 @@ class _Lowering:
         off = 0
         for slot in oi.outputs:
             sz = self._slot_extent(slot, instr)
-            if sz == 1:
+            if sz == 1 and slot_name(slot) != _UNUSED_SLOT:
+                if slot_name(slot) in output_slots:
+                    raise UnsupportedError('opinfo', f'{oi.name}: two outputs named {slot_name(slot)!r}')
                 output_slots[slot_name(slot)] = base + off
             off += sz
 
@@ -3221,7 +3405,8 @@ class _Lowering:
             off = 0
             for slot in oi.outputs:
                 sz = self._slot_extent(slot, instr)
-                if sz == 1:  # store present single outputs; skip absent conditionals and pass-through windows
+                if sz == 1 and slot_name(slot) != _UNUSED_SLOT:
+                    # store present single outputs; skip absent conditionals, pass-through windows and `unused`
                     self._b.store(env[slot_name(slot)], self._slot_addr(base + off), ty=Ty.L)
                 off += sz
             self._sync_sp(instr.stack_depth - n_in + oi.pushes(instr.oparg))
@@ -3664,7 +3849,16 @@ class _Lowering:
         self._b.block(after)
         return {}
 
-    def _builtin_isinstance(self, instr: DecodedInstr, bc: BuiltinCall, base: int, scratch: Temp, met: str) -> None:
+    def _builtin_isinstance(
+            self,
+            instr: DecodedInstr,
+            bc: BuiltinCall,
+            base: int,
+            scratch: Temp,
+            met: str,
+            *,
+            remembered_only: bool = False,
+    ) -> None:
         # isinstance(inst, cls) as PyObject_IsInstance decides it, its usual answers inline: the exact type (true,
         # whatever cls is); for a plain class (its metaclass exactly type, so no __instancecheck__), true when
         # PyType_IsSubtype - an mro scan in C, no Python - finds it a base, and false when the instance's type is one
@@ -3703,7 +3897,12 @@ class _Lowering:
         self._b.store(0, scratch, ty=Ty.L)
         self._b.jmp(met)
         self._b.block(full)
-        if bc.abc_meta_addr:
+        if remembered_only:
+            # inside a body (docs/62): only what is known without running Python; -1 - not known - leaves through
+            # the same exit as an error, which in a body is the inline deopt
+            r = check.not_none(self._b.call(
+                self._fnptr(self._h['paal_isinstance_remembered']), [(Ty.L, inst), (Ty.L, cls)], ty=Ty.W))
+        elif bc.abc_meta_addr:
             # an ABC's __instancecheck__ without its Python frame (docs/54), else paal_isinstance
             r = check.not_none(self._b.call(
                 self._fnptr(self._h['paal_isinstance_abc']),
@@ -4418,6 +4617,11 @@ class _Lowering:
                     self._materialize()
                     self._inline_weakref_call(ci)
                     self._vstack = [None] * (ci.stack_depth - 1)
+                elif ci.opinfo.name == 'CALL' and plan.builtin_calls and ci.offset in plan.builtin_calls:
+                    # `type(x)` or an `isinstance` that needs no Python (docs/62); the result replaces the window
+                    self._materialize()
+                    self._inline_builtin_call(ci, plan.builtin_calls[ci.offset])
+                    self._vstack = [None] * (ci.stack_depth - ci.oparg - 1)
                 elif ci.opinfo.name == 'CALL':
                     # a nested inline (docs/44; purity planning admits no other CALL): its window materialized, so a
                     # deopt anywhere below releases it from this body's scratch
@@ -4724,6 +4928,44 @@ class _Lowering:
         self._fl_flush_side()  # the caller's deferred float locals (docs/48)
         self._b.set_instr_ptr(ctx.call_instr.resume_offset)
         self._b.ret(_DEOPT_SENTINEL)
+
+    def _inline_builtin_call(self, instr: DecodedInstr, bc: BuiltinCall) -> None:
+        # CALL of `type` with one argument, or of `isinstance`, inside a body (docs/62): the callable exactly the
+        # planned builtin and no self - else the inline deopt. type(x) is the argument's type, newly referenced.
+        # isinstance is answered as a caller's is (_builtin_isinstance) wherever that runs no Python - the exact type,
+        # a plain class by the mro or the negative table - and past that by what is remembered alone
+        # (paal_isinstance_remembered: an ABC's answer, a tuple of such): not known is the inline deopt too. The
+        # interpreter then runs the call the body stands for, the function itself runs compiled, and its own
+        # isinstance - a real one - leaves the answer for the next time.
+        n_in = 2 + instr.oparg
+        depth = instr.stack_depth
+        base = self._nlp + depth - n_in
+        deopt = self._error_dest(instr, depth)
+        callable_o = self._borrow_obj(self._b.load(self._slot_addr(base), ty=Ty.L))
+        same = self._new_cont()
+        no_self = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', callable_o, bc.func_addr, ty=Ty.W), same, deopt)
+        self._b.block(same)
+        self._b.jnz(self._b.sr_is_null(self._b.load(self._slot_addr(base + 1), ty=Ty.L)), no_self, deopt)
+        self._b.block(no_self)
+        res: Value
+        if bc.kind == 'type1':
+            arg = self._borrow_obj(self._b.load(self._slot_addr(base + 2), ty=Ty.L))
+            res = self._b.sr_new(self._py_type(arg))
+        elif bc.kind == 'isinstance':
+            scratch = check.not_none(self._builtin_scratch)
+            met = self._new_cont()
+            self._builtin_isinstance(instr, bc, base, scratch, met, remembered_only=True)
+            self._b.block(met)
+            res = self._materialize_bool(self._b.load(scratch, ty=Ty.L), invert_bit=0)
+        else:
+            raise UnsupportedError('inline', f'a {bc.kind} call planned in a body')
+        self._close_slot(base, 'paal_sr_close')       # the builtin
+        self._close_slot(base + 1, 'paal_sr_xclose')  # the NULL self
+        for k in range(instr.oparg):
+            self._close_slot(base + 2 + k, 'paal_sr_close')
+        self._b.store(res, self._slot_addr(base), ty=Ty.L)
+        self._sync_sp(depth - n_in + 1)
 
     def _inline_weakref_call(self, instr: DecodedInstr) -> None:
         # CALL of a weakref with no arguments inside a body (docs/53): the callable exactly weakref.ref (a subclass

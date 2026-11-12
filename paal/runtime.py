@@ -261,9 +261,12 @@ class JitRuntime:
         idle = 0
         try:
             while not stop.is_set():
-                code = _rt.take_compile_request()
-                if code is None:
-                    code = self._take_late()
+                try:
+                    code = _rt.take_compile_request()
+                    if code is None:
+                        code = self._take_late()
+                except MemoryError:
+                    code = None  # (as below: an allocation failing here is no reason for compiles to stop for good)
                 if code is None:
                     # idle: a plain sleep, not stop.wait(0.01) (docs/55) - an Event's timed wait takes its lock by
                     # spinning first (forty sched_yield calls on this build), a hundred times a second per compile
@@ -281,7 +284,12 @@ class JitRuntime:
                 try:
                     self._compile_one(code)
                 except Exception:  # noqa: BLE001
-                    self._record_internal_failure(code)
+                    try:
+                        self._record_internal_failure(code)
+                    except Exception:  # noqa: BLE001, S110
+                        # (no memory to say so, either - CPython's test_bytes runs with every allocation failing for
+                        # a while, in every thread, docs/62: the code stays as it was, and this thread lives on)
+                        pass
                 finally:
                     with self._lock:
                         self._busy -= 1
@@ -313,7 +321,7 @@ class JitRuntime:
             storm = (
                 prev_md.get('kind') == 'optimized' and
                 deopts_now - prev_md.get('deopts_at_compile', 0) >= _DEOPT_STORM)
-            allow_cold = prev_md.get('cold_paths', True) and not storm
+            allow_cold = prev_md.get('cold_paths', True)
             despecialize = frozenset(prev_md.get('despecialized', ()))
             if storm:
                 # The sites that stormed (docs/53): the extension counts each native run's deopt at the instruction the
@@ -326,8 +334,17 @@ class JitRuntime:
                     off for off, n in code_state['deopt_sites'].items()
                     if n - prev_sites.get(off, 0) >= _DEOPT_STORM // 4)
                 storms = prev_md.get('storms', 0)
-                if storms >= _MAX_STORMS or (storms and not (stormed - despecialize)):
+                if storms >= _MAX_STORMS:
                     return
+                # What the recompile gives up (docs/62). The sites that stormed lose their plan - an inlined body sent
+                # down a cold path at that call site, and only there: the function's other splices keep their cold
+                # paths, which are good bets where they are. A storm that names no new site - or the last recompile
+                # a storm gets - gives up every cold path, as every storm did before (docs/50); and with those gone
+                # already there is nothing more a recompile can do.
+                if not (stormed - despecialize) or storms >= _MAX_STORMS - 1:
+                    if not allow_cold and storms:
+                        return
+                    allow_cold = False
                 despecialize |= stormed
             started = time.monotonic()
             global_forms, global_dicts = _globals_of(code)  # (each LOAD_GLOBAL's form, docs/54; the dicts, docs/55)
@@ -364,6 +381,15 @@ class JitRuntime:
             retier = _RETIER_THRESHOLD if (
                 cheap and compiled.metadata.get('inline_pending') and retiers < _MAX_RETIERS) else 0
             _rt.attach_code(code, compiled.mem, 0, compiled.metadata, retier, _runs_under_monitoring(code))
+            # What the new code's deopts are counted from is read now that it is the code that runs - not when its
+            # compile began (docs/62). The code it replaced ran on through the compile, a stormed site deopting on
+            # every call - tens of thousands a second in a hot function, sixty-four in no time at all - and counted
+            # from before the compile those were the new code's storm the moment it landed: one that names no new
+            # site, which gives up every cold path of the function.
+            landed = _rt.get_code_state(code)
+            with self._lock:
+                ta.cast(dict, compiled.metadata)['deopts_at_compile'] = landed['deopts']
+                ta.cast(dict, compiled.metadata)['deopt_sites_at_compile'] = dict(landed['deopt_sites'])
             if cheap:
                 with self._lock:
                     for addr in compiled.metadata.get('unresolved_callees', ()):

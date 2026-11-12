@@ -101,7 +101,7 @@ def test_oparg_sized_stack_slots() -> None:
 def test_derived_views_come_from_single_list() -> None:
     assert all(oi in OP_INFOS for oi in PURE_OP_INFOS)
     assert {oi.name for oi in PURE_OP_INFOS} == {
-        'LOAD_FAST', 'LOAD_FAST_BORROW', 'POP_TOP', 'POP_ITER', 'PUSH_NULL', 'UNARY_NOT', 'COPY', 'SWAP',
+        'LOAD_FAST', 'LOAD_FAST_BORROW', 'POP_TOP', 'POP_ITER', 'PUSH_NULL', 'UNARY_NOT', 'COPY', 'SWAP', 'END_SEND',
     }
 
 
@@ -112,6 +112,22 @@ def test_codegen_validates_name_flow() -> None:
 
     with pytest.raises(RecipeError):
         _build_one(analysis, 'BINARY_OP', bad)
+
+
+def test_single_slots_are_named_once() -> None:
+    # The generic lowering binds an op's single stack slots by name: two inputs (or two outputs) of one name would be
+    # one value - the second's - written to both slots. `unused` is the DSL's name for a slot the instruction leaves
+    # alone, stepped over by the lowering, and may repeat: DICT_MERGE's (callable, unused, unused, dict, ...) did,
+    # and the `*args` under it was written over the NULL beside it (docs/62).
+    for oi in OP_INFOS:
+        if any(isinstance(node, _SELF_LOWERING) for node in oi.recipe):
+            continue
+        for slots in (oi.inputs, oi.outputs):
+            names = [slot_name(s) for s in slots if slot_size_expr(s) == '' and slot_name(s) != 'unused']
+            assert len(names) == len(set(names)), f'{oi.name}: a slot name twice in {names}'
+        for node in oi.recipe:
+            for field in ('ref', 'out'):
+                assert getattr(node, field, None) != 'unused', f'{oi.name}: the recipe names an unused slot'
 
 
 def test_every_output_is_produced() -> None:

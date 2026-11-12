@@ -18,11 +18,14 @@ from .intrinsics import AsObjectSteal
 from .intrinsics import BuildContainer
 from .intrinsics import CallFunctionEx
 from .intrinsics import CheckLocalBound
+from .intrinsics import CleanupThrow
 from .intrinsics import Close
 from .intrinsics import CompareOp
 from .intrinsics import DoCall
 from .intrinsics import DoCallKw
 from .intrinsics import Dup
+from .intrinsics import EndAsyncFor
+from .intrinsics import EndSend
 from .intrinsics import ForIter
 from .intrinsics import Frame
 from .intrinsics import Intrinsic
@@ -41,6 +44,8 @@ from .intrinsics import PushExcInfo
 from .intrinsics import RaiseVarargs
 from .intrinsics import Ref
 from .intrinsics import Reraise
+from .intrinsics import ReturnGenerator
+from .intrinsics import Send
 from .intrinsics import SetFunctionAttribute
 from .intrinsics import Steal
 from .intrinsics import StoreLocal
@@ -49,6 +54,7 @@ from .intrinsics import Tstate
 from .intrinsics import UnpackSequence
 from .intrinsics import WithExceptStart
 from .intrinsics import XClose
+from .intrinsics import YieldValue
 
 
 ##
@@ -1520,6 +1526,180 @@ RECIPES: dict[str, Recipe] = {
         control='reraise',
         body=(
             Reraise(),
+        ),
+    ),
+
+    # YIELD_VALUE(retval -- value) and RETURN_GENERATOR(-- res): where a generator's frame leaves the native code
+    # (docs/61). YieldValue marks the lowerer's bespoke terminator - the frame is left as ceval's YIELD_VALUE leaves
+    # it and the value returned to the runtime, which finishes the suspension; ReturnGenerator is the interpreter's.
+    # YIELD_VALUE's oparg 1 is a `yield from`'s: the same, the generator's state saying so.
+    'YIELD_VALUE': Recipe(
+        semantic_uop='_YIELD_VALUE',
+        dsl_fingerprint='5b3230c67369',
+        control='yield',
+        body=(
+            YieldValue(),
+        ),
+    ),
+
+    'RETURN_GENERATOR': Recipe(
+        semantic_uop='_RETURN_GENERATOR',
+        dsl_fingerprint='0ff1934f179f',
+        control='yield',
+        body=(
+            ReturnGenerator(),
+        ),
+    ),
+
+    # `yield from` (docs/61). GET_YIELD_FROM_ITER(iterable -- iter): a generator is its own iterator, anything else
+    # is iterated (PyObject_GetIter); a coroutine object is itself too, in a coroutine - and a TypeError in a
+    # generator that is not one. paal_get_yield_from_iter returns a new reference either way (NULL: the iterable
+    # still on the stack, as ceval's ERROR_NO_POP). SEND and CLEANUP_THROW are the lowerer's (Send, CleanupThrow).
+    'GET_YIELD_FROM_ITER': Recipe(
+        semantic_uop='_GET_YIELD_FROM_ITER',
+        dsl_fingerprint='8e5ee8e1112c',
+        body=(
+            AsObjectBorrow(
+                ref='iterable',
+                out='iterable_o',
+            ),
+            LeafCall(
+                sym='paal_get_yield_from_iter',
+                args=(
+                    Frame(),
+                    Ref(
+                        name='iterable_o',
+                    ),
+                ),
+                out='iter_o',
+                may_error=True,
+            ),
+            Close(
+                ref='iterable',
+            ),
+            Steal(
+                obj='iter_o',
+                out='iter',
+            ),
+        ),
+    ),
+
+    'SEND': Recipe(
+        semantic_uop='_SEND',
+        dsl_fingerprint='725738a42fa0',
+        control='send',
+        body=(
+            Send(),
+        ),
+    ),
+
+    'END_SEND': Recipe(
+        semantic_uop='_END_SEND',
+        dsl_fingerprint='63a34967067a',
+        body=(
+            EndSend(),
+        ),
+    ),
+
+    # `await` and `async for` (docs/61): the awaitable of a value (_PyEval_GetAwaitable; oparg says which `async
+    # with` method it came from, for the error message), an object's async iterator, that iterator's next awaitable
+    # (_PyEval_GetANext) - each a new reference or NULL. ceval closes GET_AWAITABLE's and GET_AITER's operand before
+    # it looks at the result; here an error leaves it for the unwinding to close: once either way.
+    'GET_AWAITABLE': Recipe(
+        semantic_uop='_GET_AWAITABLE',
+        dsl_fingerprint='e833ec73a056',
+        body=(
+            AsObjectBorrow(
+                ref='iterable',
+                out='iterable_o',
+            ),
+            LeafCall(
+                sym='paal_get_awaitable',
+                args=(
+                    Ref(
+                        name='iterable_o',
+                    ),
+                    Oparg(),
+                ),
+                out='iter_o',
+                may_error=True,
+            ),
+            Close(
+                ref='iterable',
+            ),
+            Steal(
+                obj='iter_o',
+                out='iter',
+            ),
+        ),
+    ),
+
+    'GET_AITER': Recipe(
+        semantic_uop='_GET_AITER',
+        dsl_fingerprint='1d4bd5a203fa',
+        body=(
+            AsObjectBorrow(
+                ref='obj',
+                out='obj_o',
+            ),
+            LeafCall(
+                sym='paal_get_aiter',
+                args=(
+                    Ref(
+                        name='obj_o',
+                    ),
+                ),
+                out='iter_o',
+                may_error=True,
+            ),
+            Close(
+                ref='obj',
+            ),
+            Steal(
+                obj='iter_o',
+                out='iter',
+            ),
+        ),
+    ),
+
+    'GET_ANEXT': Recipe(
+        semantic_uop='_GET_ANEXT',
+        dsl_fingerprint='ad7891df7860',
+        body=(
+            AsObjectBorrow(
+                ref='aiter',
+                out='aiter_o',
+            ),
+            LeafCall(
+                sym='paal_get_anext',
+                args=(
+                    Ref(
+                        name='aiter_o',
+                    ),
+                ),
+                out='awaitable_o',
+                may_error=True,
+            ),
+            Steal(
+                obj='awaitable_o',
+                out='awaitable',
+            ),
+        ),
+    ),
+
+    'END_ASYNC_FOR': Recipe(
+        semantic_uop='_END_ASYNC_FOR',
+        dsl_fingerprint='5723ae876338',
+        body=(
+            EndAsyncFor(),
+        ),
+    ),
+
+    'CLEANUP_THROW': Recipe(
+        semantic_uop='_CLEANUP_THROW',
+        dsl_fingerprint='0aead77b31c0',
+        body=(
+            CleanupThrow(),
         ),
     ),
 

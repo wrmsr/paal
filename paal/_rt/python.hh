@@ -20,4 +20,6 @@ static_assert(
     "paal is pinned to exactly CPython " PAAL_PY_VERSION " (free-threaded) - see PAAL_PY_VERSION in paal/_rt/python.hh"
 );
 
+#include "internal/pycore_genobject.h"
+#include "opcode_ids.h"
 #include "internal/pycore_interpframe.h"

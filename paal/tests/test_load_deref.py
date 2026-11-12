@@ -38,6 +38,13 @@ def make_empty(flag):
     if flag:
         late = 1
     return read
+
+def own_cell(flag):
+    def read():
+        return mine
+    if flag:
+        mine = 1
+    return mine    # this function's own cell, read here: unbound is an UnboundLocalError, not the NameError above
 """
 
 
@@ -98,6 +105,16 @@ def test_an_empty_cell_raises_the_interpreters_error() -> None:
         for _ in range(5):
             assert _outcome(empty) == want
         assert full() == 1
+        # ... and a cell of the function's own: ceval's _PyEval_FormatExcUnbound tells the two apart, and so must
+        # this (CPython's test_scope.testUnboundLocal, run under the JIT, found that it did not - docs/62)
+        own = ns['own_cell']
+        drive_to_optimized(own, True)
+        assert own(True) == 1
+        want = _outcome(ref['own_cell'], False)
+        assert want[0] == 'UnboundLocalError', want
+        for _ in range(5):
+            assert _outcome(own, False) == want
+        assert own(True) == 1
 
 
 def test_threads_rebinding_under_readers() -> None:

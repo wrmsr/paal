@@ -310,6 +310,61 @@ class Reraise(Intrinsic):
 
 
 @dc.dataclass(frozen=True)
+class YieldValue(Intrinsic):
+    """
+    YIELD_VALUE(retval -- value): a generator's frame is suspended and `retval` handed to whoever resumed it; the
+    next resumption continues at the following instruction with the sent value pushed where `retval` was. A marker
+    for the lowerer's bespoke terminator (docs/61): the native code returns, and is entered again.
+    """
+
+
+@dc.dataclass(frozen=True)
+class Send(Intrinsic):
+    """
+    SEND(receiver, v -- receiver, retval): a `yield from`'s step - the value sent to the receiver (its `__next__`
+    for None on an iterator, else its `send`). What it yields is `retval`, falling through to the YIELD_VALUE that
+    passes it on; when it finishes, `retval` is its return value and SEND jumps to its target. A marker for the
+    lowerer's bespoke terminator (paal_send; an error closes `v` and unwinds with the receiver).
+    """
+
+
+@dc.dataclass(frozen=True)
+class EndSend(Intrinsic):
+    """
+    END_SEND(receiver, value -- val): the end of a `yield from` - the finished receiver closed, its return value
+    moved down into its slot. A marker for the lowerer's two-slot move.
+    """
+
+
+@dc.dataclass(frozen=True)
+class EndAsyncFor(Intrinsic):
+    """
+    END_ASYNC_FOR(awaitable, exc --): the handler that ends an `async for` - a StopAsyncIteration closes the loop's
+    two operands and falls through; any other exception is raised again, unwinding from here. A marker for the
+    lowerer's bespoke path (paal_end_async_for).
+    """
+
+
+@dc.dataclass(frozen=True)
+class CleanupThrow(Intrinsic):
+    """
+    CLEANUP_THROW(sub_iter, last_sent_val, exc -- none, value): the handler of an exception thrown into a generator
+    suspended in a `yield from`. Reached only by a throw() or close(), which the interpreter runs: a marker the
+    lowerer never lowers - the frame goes to the interpreter at this instruction.
+    """
+
+
+@dc.dataclass(frozen=True)
+class ReturnGenerator(Intrinsic):
+    """
+    RETURN_GENERATOR(-- res): a generator function's first instruction - the frame is copied into a new generator
+    object, which the call returns. A marker: the lowerer leaves it to the interpreter (the runtime never enters
+    native code with a generator function's own call), and the instruction after it is where the first resumption
+    starts.
+    """
+
+
+@dc.dataclass(frozen=True)
 class LoadSpecial(Intrinsic):
     """
     LOAD_SPECIAL(self -- method, self_or_null): `with`'s __enter__ / __exit__ lookup (_INSERT_NULL + _LOAD_SPECIAL). A

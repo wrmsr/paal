@@ -58,13 +58,16 @@ from .frontend import decode
 from .inline import InlinePlan
 from .inline import ResolvedCallee
 from .inline import analyze_inline
+from .inline import cold_bet_is_backed
 from .inline import consuming_call_across
 from .inline import ctor_plan
 from .inline import function_call_plan
+from .inline import impure_blocks
 from .inline import inline_global_key
 from .inline import method_plan
 from .inline import plan_is_pure
 from .inline import property_plan
+from .inline import with_cold
 from .loops import LoopCarryPlan
 from .loops import analyze_loop_carry
 from .lowering import bytecode_notes
@@ -447,6 +450,17 @@ def _stamp_purity(plan: InlinePlan) -> InlinePlan:
         pending = pending or alt.pending
         if not alt.pure:
             alt = None
+    if plan.cold_allowed and not plan_is_pure(plan):
+        # An arm the plan cannot run purely is made cold, not the reason the whole body is refused (docs/62): a call
+        # nothing plans, a read with no cache, an op whose types were never recorded. `check.isinstance(v, cls)` has
+        # one - for a spec that is not a class, a method call of its own - which a class never takes; before this,
+        # no caller could splice it. The bet is any cold block's (docs/50): a call site that does go there deopts,
+        # and a storm of those drops that site's plan.
+        # ... when the body's own runs back it (cold_bet_is_backed): an arm they never took, or one of two they took.
+        bad = impure_blocks(plan)
+        pruned = with_cold(plan, bad) if bad and cold_bet_is_backed(plan, bad) else None
+        if pruned is not None:
+            plan = pruned
     return dc.replace(plan, pure=plan_is_pure(plan), alt=alt, pending=pending)
 
 
@@ -531,6 +545,19 @@ def _specialize_inline_plan(
             if site is not None and site.operands and site.operands[0].instance and \
                     site.operands[0].type is weakref.ref:
                 weakref_calls.add(instr.offset)
+
+    # The body's calls of `type(x)` and `isinstance` (docs/62), planned as a caller's are (docs/50) from the body's
+    # own feedback: in a body the first is a field read and the second answers only where no Python runs.
+    body_builtins: dict[int, BuiltinCall] = {}
+    if any(i.opinfo.name == 'CALL' for i in plan.hot_instrs()):
+        hot_offsets = {i.offset for i in plan.hot_instrs()}
+        planned_builtins, builtin_pins = _plan_builtin_calls(plan.callee, fb)
+        body_builtins = {
+            off: bc for off, bc in planned_builtins.items()
+            if off in hot_offsets and bc.kind in ('type1', 'isinstance')
+        }
+        if body_builtins:
+            pins += builtin_pins
 
     # The body's plain-form method reads fused with their PUSH_NULL (docs/53): `check.not_none(x)` inside a getter.
     # Planned as the caller's are (the receiver's type, from the body's own feedback, with CPython's method-cache
@@ -619,7 +646,7 @@ def _specialize_inline_plan(
             # the body's own callees not compiled yet (docs/50): the caller recompiles when one of them lands too
             unresolved += _unresolved_callees(fb, resolve_code)
         for instr in plan.hot_instrs():
-            if instr.opinfo.name != 'CALL' or instr.offset in weakref_calls:
+            if instr.opinfo.name != 'CALL' or instr.offset in weakref_calls or instr.offset in body_builtins:
                 continue
             if (mc := method_calls.get(instr.offset)) is not None:
                 mentry, func, recv_type = mc
@@ -649,6 +676,13 @@ def _specialize_inline_plan(
         value_attrs=value_attrs or None,
         nested=nested or None,
         weakref_calls=frozenset(weakref_calls),
+        builtin_calls=body_builtins or None,
+        cold_allowed=allow_cold,
+        seen_blocks=frozenset(
+            b.label for b in plan.callee.blocks
+            if any(
+                (site := readout.get(i.offset)) is not None and any(o.state != 'unobserved' for o in site.operands)
+                for i in b.instrs)),
         method_cache=method_cache or None,
         fused_nulls=frozenset(fused),
         class_attrs=class_attrs or None,
@@ -1203,6 +1237,14 @@ def _abc_shortcut() -> tuple[type, int, object] | None:
     version = _rt.type_version(abc.ABCMeta)
     if version == 0:
         return None
+    # ... and its answers remembered (docs/60), when `__subclasscheck__` - what the C function falls back to - is
+    # the library's too: the first pin stays the runtime's (a later, different one keeps the plain shortcut)
+    sub = abc.ABCMeta.__dict__.get('__subclasscheck__')
+    if isinstance(sub, types.FunctionType) and sub.__module__ == 'abc':
+        data_type = type(abc.ABC._abc_impl)  # type: ignore[attr-defined]  # noqa: SLF001
+        token = abc.get_cache_token()
+        if isinstance(token, int):
+            _rt.abc_setup(abc.ABCMeta, version, check_fn, _abc, data_type, token)
     return abc.ABCMeta, version, check_fn
 
 

@@ -1,7 +1,8 @@
 # Caveats
 
 Where paal's behavior can be told apart from CPython's interpreter, by design or as a known limitation. Full fidelity
-is the default and the goal: nothing here changes a program's results, raised exceptions or refcount correctness.
+is the default and the goal: nothing here changes raised exceptions or refcount correctness, and the two entries
+that can change a result say so (the identity of a deferred float; an ABC's debugging helpers).
 These are the corners where introspection, timing or resource accounting can see a difference. This is a living list:
 each entry gets added when a case is met, without waiting for a full audit.
 
@@ -67,6 +68,17 @@ each entry gets added when a case is met, without waiting for a full audit.
   - A trace or profile hook that is not `sys.monitoring` (`sys.setprofile`, `sys.settrace`) and expects to see those
     frames won't.
 
+## Answers remembered
+
+- **isinstance against an ABC** (docs/60). In the optimizing tier the answer of `isinstance(x, SomeABC)` is
+  remembered by the type of `x` and the ABC, each at its current version, for as long as `abc`'s invalidation counter
+  (`abc.get_cache_token()`) stands: any `register`, and any change to either class, asks CPython again. That is what
+  CPython's own two caches depend on, with one exception: the debugging helpers `SomeABC._abc_caches_clear()` and
+  `SomeABC._abc_registry_clear()` empty those caches and move no counter. After one of them CPython computes the
+  answer afresh, and paal still gives the one from before - until the next `register` anywhere. The two differ only
+  if what the answer hangs on also changed without either version or the counter moving: a registry emptied by
+  `_abc_registry_clear()`, or a `__subclasshook__` that reads state of its own. **This one can change a result.**
+
 ## Timing and freeing
 
 - **Deferred freeing.** paal may release an object a little later than the interpreter would. Reference counts stay
@@ -78,9 +90,21 @@ each entry gets added when a case is met, without waiting for a full audit.
   class referenced by a recompiled function's caches holds a few extra references for as long as that function's
   code object lives (at most a handful of compiles per function). `get_code_state(fn)['retired']` counts them.
 - **Compilation runs on its own thread** and allocates while it works. Code timed while a compile is in flight is
-  perturbed, partly through stop-the-world collections. `paal.testing.wait_jit_idle` exists for measurements.
+  perturbed, partly through stop-the-world collections. `paal.testing.wait_jit_idle` exists for measurements. So is
+  code that counts objects: `len(gc.get_objects())` taken on either side of a few lines can differ, by what the
+  compile thread made or freed in between (CPython's `test_descr.test_slots` checks exactly that, and fails under
+  the JIT while compiles are in flight - docs/62). And code that assumes it is the only thread allocating:
+  `_testcapi.set_nomemory`, the allocation-failure hook CPython's tests install around a call
+  (`support.inject_memory_error_cm`), is swapped in and out with no thought for a second thread, and a thread
+  allocating meanwhile can crash inside it - with paal installed the compile thread is one. (Any allocating thread
+  does it, no JIT involved; `test_bytes` under the JIT died of it once in seven runs.) While the hook is in, the
+  compile thread's allocations fail like everyone's: the compile is recorded failed, or not recorded at all, and
+  the thread goes on to the next.
 - **Stop-the-world pauses from the compiler.** Resolving recorded types walks every class inside a brief
-  stop-the-world pause on the JIT thread (docs/45; under a millisecond). Other threads pause with it.
+  stop-the-world pause on the JIT thread (docs/45; under a millisecond). Other threads pause with it. Finding a
+  function that runs a code object - for the dicts its globals are read in (docs/54, 62) - asks the collector for
+  the code's referrers: a walk of the whole heap, stop-the-world under free threading, so as long as the heap is
+  large. Once per optimizing compile, and once per code object called as a plain function from a spliced site.
 
 ## Introspection of compiled code
 

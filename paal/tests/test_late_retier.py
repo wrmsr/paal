@@ -16,10 +16,9 @@ from ..testing import wait_jit_idle
 
 _SRC = """
 def leaf(x):
-    try:
-        return x + 1
-    except Exception:
-        raise
+    while x is None:  # (a loop on its hot path keeps the callee out of the inliner: a known call, docs/54)
+        pass
+    return x + 1
 
 def caller(x):
     return leaf(x) + leaf(x)

@@ -19,11 +19,15 @@ body, as before. `check.not_none(x)` - test
 to the method's).
 """
 import dataclasses as dc
+import gc
+import threading
 import types
 import typing as ta
+import weakref
 
 from .. import _rt
 from .caches import AttrCacheEntry
+from .caches import BuiltinCall
 from .caches import ClassAttrEntry
 from .caches import MethodCacheEntry
 from .caches import StoreAttrEntry
@@ -144,6 +148,12 @@ class InlinePlan:
 
     # the body's cold blocks (docs/50): each lowers to the inline deopt at its entry
     cold: frozenset[str] = frozenset()
+    # ... and whether more may be made so (docs/62): a hot block the plan cannot run purely becomes cold rather than
+    # refusing the body - unless the caller's cold paths were refused after a deopt storm
+    cold_allowed: bool = True
+    # the body's blocks its own runs are known to have reached - one of its recorded sites observed (docs/62); None:
+    # no feedback read. What a bet on an impure arm being cold is weighed against.
+    seen_blocks: frozenset[str] | None = None
 
     # a function-call plan whose callable is a bound method of the planned function (docs/50): guarded as such, the
     # body's first local bound to the method's __self__, the CALL's arguments after it
@@ -166,6 +176,11 @@ class InlinePlan:
     # the body's CALLs of a weakref with no arguments (docs/53): PyWeakref_GetRef in C, which runs no Python - the
     # callable's type guarded, a miss the inline deopt
     weakref_calls: frozenset[int] = frozenset()
+
+    # the body's CALLs of `type` with one argument and of `isinstance` (docs/62), from its own feedback: the first is
+    # a field read; the second is answered in the body only where that runs no Python - the exact type, a plain
+    # class by the mro, an ABC's remembered answer (docs/60) - and is the inline deopt otherwise, as a guard miss is
+    builtin_calls: ta.Mapping[int, BuiltinCall] | None = None
 
     # the body's own method cache (docs/53): {LOAD_ATTR offset -> entry} for plain-form reads fused with the PUSH_NULL
     # after them (`check.not_none(x)` inside a getter), and those PUSH_NULLs' offsets; the consuming CALL's nested plan
@@ -279,71 +294,149 @@ class ResolvedCallee(ta.NamedTuple):
 def plan_is_pure(plan: InlinePlan) -> bool:
     stores: dict[int, int] = {}
     for instr in plan.hot_instrs():
-        name = instr.opinfo.name
-        if name == 'STORE_FAST':
+        if instr.opinfo.name == 'STORE_FAST':
             # a store closes the slot's old value: NULL for a local's first store (an argument's borrow for its first
             # rebind) - a second store could close a value the body made, and a __del__ is ordinary Python
             stores[instr.oparg] = stores.get(instr.oparg, 0) + 1
             if stores[instr.oparg] > 1:
                 return False
-            continue
-        if name == 'STORE_ATTR':
-            # a constructor body's store into its fresh instance (docs/54): no old value, so no __del__; a miss deopts
-            if not (plan.store_attrs and instr.offset in plan.store_attrs):
-                return False
-            continue
-        if name == 'LOAD_ATTR':
-            # a slot or inline-value read runs no Python on its hit path (a miss is an inline deopt); so does the
-            # body's method cache (docs/53)
-            if not ((plan.slot_attrs and instr.offset in plan.slot_attrs) or
-                    (plan.value_attrs and instr.offset in plan.value_attrs) or
-                    (plan.method_cache and instr.offset in plan.method_cache) or
-                    (plan.class_attrs and instr.offset in plan.class_attrs) or
-                    (plan.nested_props and instr.offset in plan.nested_props and
-                     plan.nested_props[instr.offset].pure)):
-                return False
-        elif name in ('BINARY_OP', 'COMPARE_OP', 'TO_BOOL'):
-            # (a TO_BOOL specialized on its type - a bool is itself, None is False - runs no __bool__; docs/54)
-            if not (plan.spec and instr.offset in plan.spec):
-                return False
-        elif name == 'CALL':
-            # only as a nested inline whose own body is pure (its guard miss is the inline deopt), or a weakref's call
-            # (docs/53: C, no Python; its guard miss the inline deopt too)
-            if instr.offset in plan.weakref_calls:
-                continue
-            sub = plan.nested.get(instr.offset) if plan.nested else None
-            if sub is None or not sub.pure:
-                return False
-        elif name == 'LOAD_GLOBAL':
-            pass  # a cache-cell read; a miss refills the cell (no Python) and is the inline deopt (docs/44)
-        elif name not in _PURE_OPS:
+        elif not instr_is_pure(plan, instr):
             return False
     return True
+
+
+def impure_blocks(plan: InlinePlan) -> frozenset[str]:
+    """
+    The hot blocks, other than the entry, holding an instruction the plan cannot run purely (docs/62): a call nothing
+    plans, an attribute read with no cache, an op of unrecorded types. Each can be made cold - the bet any cold block
+    is (docs/50): that this call site does not go there.
+    """
+
+    return frozenset(
+        b.label for b in plan.callee.blocks
+        if b.label not in plan.cold and b.label != plan.callee.entry_label and any(
+            i.opinfo.name != 'STORE_FAST' and not instr_is_pure(plan, i) for i in b.instrs)
+    )
+
+
+def cold_bet_is_backed(plan: InlinePlan, bad: ta.AbstractSet[str]) -> bool:
+    """
+    Whether making the impure blocks `bad` cold is a bet the body's own feedback backs (docs/62). It is when the
+    body's runs never reached them. When they did, it still is if they also reached a block the splice would keep,
+    past the entry: then there are two ways through the body, and this caller may be on the pure one
+    (`check.isinstance`, whose other arm only an ABC takes). With nothing seen on the pure side - `if self.off:
+    return`, then the work - the only evidence is that the impure arm runs: no bet, and the body stays a call.
+    """
+
+    seen = plan.seen_blocks
+    if seen is None:
+        return False
+    if not (set(bad) & seen):
+        return True
+    pruned = with_cold(plan, bad)
+    if pruned is None:
+        return False
+    return any(
+        b.label in seen for b in plan.callee.blocks
+        if b.label not in pruned.cold and b.label != plan.callee.entry_label)
+
+
+def with_cold(plan: InlinePlan, more: ta.AbstractSet[str]) -> InlinePlan | None:
+    """`plan` with `more` blocks cold as well - and whatever only they led to - or None if no return stays hot."""
+
+    by_label = {b.label: b for b in plan.callee.blocks}
+    cold = set(plan.cold) | set(more)
+    reached: set[str] = set()
+    todo = [plan.callee.entry_label] if plan.callee.entry_label not in cold else []
+    while todo:
+        label = todo.pop()
+        if label not in reached:
+            reached.add(label)
+            todo.extend(s for s in by_label[label].successors if s in by_label and s not in cold)
+    if not any(by_label[label].instrs[-1].opinfo.name == 'RETURN_VALUE' for label in reached):
+        return None
+    return dc.replace(plan, cold=frozenset(b.label for b in plan.callee.blocks if b.label not in reached))
+
+
+def instr_is_pure(plan: InlinePlan, instr: DecodedInstr) -> bool:
+    # one instruction of a body, by the plan made for it (a STORE_FAST is the caller's to count: once per local)
+    name = instr.opinfo.name
+    if name == 'STORE_FAST':
+        return True
+    if name == 'STORE_ATTR':
+        # a constructor body's store into its fresh instance (docs/54): no old value, so no __del__; a miss deopts
+        return bool(plan.store_attrs and instr.offset in plan.store_attrs)
+    if name == 'LOAD_ATTR':
+        # a slot or inline-value read runs no Python on its hit path (a miss is an inline deopt); so does the
+        # body's method cache (docs/53)
+        return bool(
+            (plan.slot_attrs and instr.offset in plan.slot_attrs) or
+            (plan.value_attrs and instr.offset in plan.value_attrs) or
+            (plan.method_cache and instr.offset in plan.method_cache) or
+            (plan.class_attrs and instr.offset in plan.class_attrs) or
+            (plan.nested_props and instr.offset in plan.nested_props and plan.nested_props[instr.offset].pure))
+    if name in ('BINARY_OP', 'COMPARE_OP', 'TO_BOOL'):
+        # (a TO_BOOL specialized on its type - a bool is itself, None is False - runs no __bool__; docs/54)
+        return bool(plan.spec and instr.offset in plan.spec)
+    if name == 'CALL':
+        # only as a nested inline whose own body is pure (its guard miss is the inline deopt), or a weakref's call
+        # (docs/53: C, no Python; its guard miss the inline deopt too), or `type(x)` / an `isinstance` that needs
+        # no Python to answer (docs/62)
+        if instr.offset in plan.weakref_calls or (plan.builtin_calls and instr.offset in plan.builtin_calls):
+            return True
+        sub = plan.nested.get(instr.offset) if plan.nested else None
+        return sub is not None and sub.pure
+    if name == 'LOAD_GLOBAL':
+        return True  # a cache-cell read; a miss refills the cell (no Python) and is the inline deopt (docs/44)
+    return name in _PURE_OPS
 
 
 def _inlinable_callee(
         code: types.CodeType, *, allow_cold: bool = True, ctor: bool = False,
 ) -> tuple[DecodedCode, frozenset[str]] | None:
+    found = _inlinable_callee_or_why(code, allow_cold=allow_cold, ctor=ctor)
+    return None if isinstance(found, str) else found
+
+
+def why_not_inlinable(code: types.CodeType) -> str | None:
+    """
+    Why a function's body is never spliced into its callers, whatever the call site - in a few words, for the tools
+    (docs/62) - or None when it could be: its site then decides (the callee recorded there, its purity, its guards).
+    """
+
+    found = _inlinable_callee_or_why(code)
+    return found if isinstance(found, str) else None
+
+
+def _inlinable_callee_or_why(
+        code: types.CodeType, *, allow_cold: bool = True, ctor: bool = False,
+) -> tuple[DecodedCode, frozenset[str]] | str:
     # A side-effect-free, read-only-arg, no-cell/free leaf: its decoded form and its cold block labels (docs/50), or
     # None (refuse). Hot blocks admit only _INLINE_OPS and end in RETURN_VALUE or a forward branch - no loops, so the
     # spliced code is a DAG of the blocks; the entry is hot and some hot block returns. A cold block is any other:
     # the bet is that it is an error path - `check.not_none`'s is a call to a raising helper that falls through, so
     # the shape cannot be told from a raise statically. A wrong bet is a deopt on every call, which the runtime
     # notices (a deopt storm) and recompiles the caller with `allow_cold` off: no cold blocks, the body refused.
-    # Decoding may itself refuse (an unsupported op) -> None; so does any exception handler (an edge we would not
-    # splice).
-    if code.co_flags & _CO_BAD_FLAGS or (code.co_kwonlyargcount and not ctor):
-        return None  # (a constructor splice binds keyword-only parameters by name at planning - docs/54)
+    # Decoding may itself refuse (an unsupported op) -> None.
+    if code.co_flags & (_CO_VARARGS | _CO_VARKEYWORDS):
+        return '*args or **kwargs'
+    if code.co_flags & _CO_BAD_FLAGS:
+        return 'a generator or coroutine'
+    if code.co_kwonlyargcount and not ctor:
+        return 'keyword-only parameters'  # (a constructor splice binds them by name at planning - docs/54)
     if code.co_cellvars or code.co_freevars:
-        return None
+        return 'a closure: cells or free variables'
     # (locals beyond the arguments - walrus temporaries - live in the scratch frame, NULL at entry, released at the
     # end and on a deopt; docs/53)
     try:
         decoded = decode(code, refuse_instrumented=False)
-    except UnsupportedError:
-        return None
-    if any(instr.handler is not None for instr in decoded.instrs):
-        return None
+    except UnsupportedError as e:
+        return f'not compiled: {e.reason}'
+    # (An exception handler in the body is no reason to refuse it - docs/62. A handler's blocks are reached only
+    # through the exception table, never by a branch: below, what the hot path cannot reach is cold. And nothing in
+    # a body raises to a handler: whatever would is the inline deopt - the interpreter runs the call, from its
+    # start, in a frame of its own, and the handler with it. `try: return self._cached / except AttributeError:` is
+    # then its first three instructions.)
     by_label = {b.label: b for b in decoded.blocks}
 
     ops = _INLINE_OPS | {'STORE_ATTR'} if ctor else _INLINE_OPS
@@ -361,17 +454,34 @@ def _inlinable_callee(
             return False
         return all(s in by_label and by_label[s].offset > block.offset for s in block.successors)
 
-    # a body with a loop is not inlined (its back-edge block could only be cold: a deopt on every iteration - before
-    # docs/53 admitted STORE_FAST the loop's counter kept its entry block cold, which refused the body as a whole)
-    if any(s in by_label and by_label[s].offset <= b.offset for b in decoded.blocks for s in b.successors):
-        return None
     cold = frozenset(b.label for b in decoded.blocks if not hot(b))
+    # A body that loops is not inlined: a back-edge's block can only be cold - a deopt, so a call run twice - on
+    # every iteration (before docs/53 admitted STORE_FAST a loop's counter kept its entry block cold, which refused
+    # the body as a whole). A loop the hot path never enters is another matter (docs/62): `check.isinstance`'s
+    # `all(type(x) is type for x in spec)`, which the compiler makes a loop in the body, is behind `type(spec) is
+    # type or ...` - for a class it is never reached. So: refused when a block of some loop is reachable from the
+    # entry through hot blocks alone; a loop reached only through a cold block is that block's bet, like any other.
+    loops = [(by_label[s].offset, b.offset) for b in decoded.blocks for s in b.successors
+             if s in by_label and by_label[s].offset <= b.offset]
+    reached: set[str] = set()
+    todo = [decoded.entry_label] if decoded.entry_label not in cold else []
+    while todo:
+        label = todo.pop()
+        if label not in reached:
+            reached.add(label)
+            todo.extend(s for s in by_label[label].successors if s in by_label and s not in cold)
+    if any(lo <= by_label[label].offset <= hi for label in reached for lo, hi in loops):
+        return 'a loop on its hot path'
+    # (a block the hot path cannot get to - past a cold one - is never run by the splice: cold too, so that nothing
+    # asks whether its ops, which no feedback has seen, are pure)
+    cold = frozenset(b.label for b in decoded.blocks if b.label in cold or b.label not in reached)
     if decoded.entry_label in cold:
-        return None
+        first = next(i.opinfo.name for i in by_label[decoded.entry_label].instrs if i.opinfo.name not in ops)
+        return f'its first block has {first}'
     if cold and not allow_cold:
-        return None
+        return 'a cold path, with cold paths refused'
     if not any(b.label not in cold and b.instrs[-1].opinfo.name == 'RETURN_VALUE' for b in decoded.blocks):
-        return None
+        return 'no return on its hot path'
     return decoded, cold
 
 
@@ -817,6 +927,39 @@ def ctor_plan(
     return plan
 
 
+# {id(code): (the code, a function running it)}, both weak: what function_dicts found last
+_CODE_FUNCTIONS: dict[int, tuple[weakref.ref[types.CodeType], weakref.ref[types.FunctionType]]] = {}
+_CODE_FUNCTIONS_LOCK = threading.Lock()
+
+
+def function_dicts(code: types.CodeType) -> tuple[dict, dict] | None:
+    """
+    The globals and builtins of a function running `code` (docs/62), or None. A CALL site's feedback names its callee
+    by code object - a function is one of any number over the same code - so the dicts a function-call plan's body
+    reads its globals in are a prediction: some live function's. The plan's guard compares them with those of the
+    function actually called, as a method plan's does (docs/54); a function over the same code in other dicts is
+    simply called.
+    """
+
+    with _CODE_FUNCTIONS_LOCK:
+        entry = _CODE_FUNCTIONS.get(id(code))
+    fn = entry[1]() if entry is not None and entry[0]() is code else None
+    if fn is None or fn.__code__ is not code:
+        # (the collector's referrers: a walk of the heap, once per code object while a function of it lives)
+        fn = next((r for r in gc.get_referrers(code) if isinstance(r, types.FunctionType) and r.__code__ is code), None)
+        if fn is None:
+            return None
+        with _CODE_FUNCTIONS_LOCK:
+            if len(_CODE_FUNCTIONS) > 4096:
+                for key in [k for k, (c, f) in _CODE_FUNCTIONS.items() if c() is None or f() is None]:
+                    del _CODE_FUNCTIONS[key]
+            _CODE_FUNCTIONS[id(code)] = (weakref.ref(code), weakref.ref(fn))
+    g, b = fn.__globals__, _func_builtins(fn)
+    if type(g) is not dict or type(b) is not dict:
+        return None
+    return g, b
+
+
 def function_call_plan(
         instr: DecodedInstr,
         callee_code: types.CodeType,
@@ -827,7 +970,10 @@ def function_call_plan(
     """
     The plan for inlining plain function `callee_code` at CALL `instr` (docs/43), or None: called with exactly its
     positional parameters and no receiver - or, `bound`, as a bound method of it with exactly the rest (docs/50). Its
-    attribute reads are planned later, from the callee's own feedback.
+    attribute reads are planned later, from the callee's own feedback. A body that reads globals reads them in its
+    own function's dicts (docs/62) - `check.isinstance(v, cls)`, the bound method a module re-exports, is called from
+    every other module - where one can be found; else in the running frame's, which the guard then requires them
+    to be.
     """
 
     passed = instr.oparg + (1 if bound else 0)
@@ -838,6 +984,8 @@ def function_call_plan(
         return None
     callee, cold = inlinable
     n_in = 2 + instr.oparg
+    dicts = function_dicts(callee_code) if any(
+        i.opinfo.name == 'LOAD_GLOBAL' for b in callee.blocks if b.label not in cold for i in b.instrs) else None
     return InlinePlan(
         func_addr=0,
         callee=callee,
@@ -852,6 +1000,9 @@ def function_call_plan(
         cold=cold,
         bound=bound,
         defaults_needed=callee_code.co_argcount - passed,
+        pins=dicts or (),
+        globals_addr=id(dicts[0]) if dicts is not None else 0,
+        builtins_addr=id(dicts[1]) if dicts is not None else 0,
     )
 
 

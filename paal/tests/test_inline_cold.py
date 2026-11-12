@@ -4,6 +4,7 @@ return x` on a bound method of a module-global instance: the hot path is spliced
 the inline deopt (the interpreter re-runs the call and raises, with the callee's frame in the traceback). Results,
 exceptions and tracebacks against the interpreter; references balanced; what is refused stays refused.
 """
+import dis
 import gc
 import sys
 import time
@@ -312,8 +313,8 @@ def test_tier_up_requests_made_while_one_waits_are_served_by_it() -> None:
 
 def test_a_cold_path_that_is_hot_is_dropped_after_a_deopt_storm() -> None:
     # `maybe`'s tuple-building branch is bet cold and inlined; with every x None the bet is wrong - a deopt per
-    # call. The runtime notices (docs/50) and recompiles sum_maybe without cold-path bodies: the deopts stop, results
-    # stay right.
+    # call. The runtime notices (docs/50) and recompiles sum_maybe without that call site's plan (docs/62: the site
+    # that stormed, not every cold path of the function): the deopts stop, results stay right.
     ns: dict = {}
     exec(compile(_STORM_SRC, '<storm>', 'exec'), ns)  # noqa: S102
     with jit_session(threshold=1, specialize=True):
@@ -321,17 +322,128 @@ def test_a_cold_path_that_is_hot_is_dropped_after_a_deopt_storm() -> None:
         assert md.get('cold_paths') is True
         nones = [None] * 10
         deadline = time.monotonic() + 60.0
-        while (get_compiled_metadata(ns['sum_maybe']) or {}).get('cold_paths') and time.monotonic() < deadline:
+        while (get_compiled_metadata(ns['sum_maybe']) or {}).get('inlined') and time.monotonic() < deadline:
             assert ns['sum_maybe'](nones) == 0
             time.sleep(0.002)
         md = dict(get_compiled_metadata(ns['sum_maybe']) or {})
-        assert md.get('cold_paths') is False and not md.get('inlined'), md
+        assert not md.get('inlined') and md.get('despecialized') and md.get('cold_paths') is True, md
         wait_jit_idle()
         before = get_code_state(ns['sum_maybe'])['deopts']
         for _ in range(100):
             assert ns['sum_maybe'](nones) == 0
             assert ns['sum_maybe']([1, None, 2]) == 3
         assert get_code_state(ns['sum_maybe'])['deopts'] == before
+
+
+_TWO_BETS_SRC = """
+def good(v):
+    if v is None:
+        return (v, 0)[1]  # never taken by `both`: a right bet
+    return v
+
+def bad(v):
+    if v is None:
+        return 0
+    return (v, 1)[0]      # always taken by `both`: a wrong one, a deopt on every call
+
+def both(x):
+    return good(x) + bad(x)
+"""
+
+
+def test_a_storm_drops_its_site_and_only_once() -> None:
+    # (docs/62) `bad`'s splice storms and is dropped; `good`'s stays, and so do the function's cold paths. Called
+    # without a pause - the replaced code deopting all through the recompile: those deopts are not the new code's,
+    # and counted as its own they were a second storm at once, with no new site to drop: every cold path given up.
+    ns: dict = {}
+    exec(compile(_TWO_BETS_SRC, '<two-bets>', 'exec'), ns)  # noqa: S102
+    both = ns['both']
+    good_call, bad_call = [i.offset for i in dis.get_instructions(both) if i.opname == 'CALL']
+    with jit_session(threshold=1, specialize=True):
+        deadline = time.monotonic() + 90.0
+        while time.monotonic() < deadline:
+            md = get_compiled_metadata(both) or {}
+            if md.get('despecialized'):
+                break
+            for _ in range(200):
+                assert both(3) == 6
+        assert md.get('despecialized') == (bad_call,), md
+        spin_until = time.monotonic() + 1.0
+        while time.monotonic() < spin_until:
+            assert both(3) == 6
+        wait_jit_idle()
+        for _ in range(4):  # (the re-tiers that bring `good`'s splice back, if the storm's recompile held it back)
+            for _ in range(200):
+                assert both(3) == 6
+            wait_jit_idle()
+        md = dict(get_compiled_metadata(both) or {})
+        assert md.get('storms') == 1 and md.get('cold_paths') is True, md
+        assert md.get('inlined') == (good_call,), md
+        before = get_code_state(both)['deopts']
+        for _ in range(300):
+            assert both(3) == 6
+        assert get_code_state(both)['deopts'] == before
+
+
+_GUARDED_WORK_SRC = """
+class Tracker:
+    def __init__(self):
+        self.off = False
+        self.seen = {}
+
+    def note(self, key, value):   # an early return, then the work - which every call here does
+        if self.off:
+            return None
+        return self.store(key, value)
+
+    def store(self, key, value):  # (a loop: nothing splices it, so its call is what makes `note`'s arm impure)
+        for k in (key,):
+            self.seen[k] = value
+        return value
+
+    def pick(self, v, spec):      # two ways through: both run, each caller on its own
+        if type(spec) is type:
+            return isinstance(v, spec)
+        return self.unpack(spec)
+
+    def unpack(self, spec):
+        return spec == 'any'
+
+def record(t, k, v):
+    t.note(k, v)
+    return v
+
+def by_class(t, v):
+    return t.pick(v, int)
+
+def by_name(t, v):
+    return t.pick(v, 'any')
+"""
+
+
+def test_a_cold_bet_needs_the_bodys_own_runs_behind_it() -> None:
+    # (docs/62) An impure arm is bet cold only where the body's feedback backs the bet. `note`'s work is impure and
+    # is all its runs ever did past the guard: spliced with that arm cold, every call would deopt until a storm
+    # dropped the site. It is not spliced - and never deopts. `pick` has run both its arms: the caller that passes a
+    # class splices the pure one.
+    ns: dict = {}
+    exec(compile(_GUARDED_WORK_SRC, '<guarded-work>', 'exec'), ns)  # noqa: S102
+    record, by_class, by_name, t = ns['record'], ns['by_class'], ns['by_name'], ns['Tracker']()
+    with jit_session(threshold=1, specialize=True):
+        for _ in range(8):
+            for i in range(100):
+                assert record(t, i, i) == i
+                assert by_class(t, i) is True and by_name(t, i) is True
+            wait_jit_idle()
+        md = dict(get_compiled_metadata(record) or {})
+        assert md.get('kind') == 'optimized' and not md.get('inlined'), md
+        assert get_code_state(record)['deopts'] == 0 and not md.get('storms'), (md, get_code_state(record))
+        assert (get_compiled_metadata(by_class) or {}).get('inlined'), get_compiled_metadata(by_class)
+        assert by_class(t, 'x') is False  # (a type's first "no" is not known in a body: once, the call itself asks)
+        before = get_code_state(by_class)['deopts']
+        for i in range(300):
+            assert by_class(t, i) is True and by_class(t, 'x') is False
+        assert get_code_state(by_class)['deopts'] == before
 
 
 _STATE_SRC = """
@@ -372,3 +484,81 @@ def test_check_state_is_inlined() -> None:
             mine, theirs = _outcome(fn, *bad), _outcome(ref[name], *bad)
             assert mine == theirs, (name, mine, theirs)
             assert mine[0] == 'ValueError' and mine[2][:2] == [name, 'state'], mine
+
+
+_HANDLER_SRC = """
+class Specials:
+    def __init__(self, *names):
+        self.names = names
+
+    @property
+    def set(self):           # the cached-attribute idiom: the handler runs once an instance
+        try:
+            return self._set
+        except AttributeError:
+            pass
+        ret = frozenset(self.names)
+        self._set = ret
+        return ret
+
+    def first(self, d):      # ... and a method whose try usually does raise
+        try:
+            return d.first
+        except AttributeError:
+            return None
+
+class Has:
+    def __init__(self):
+        self.first = 1
+
+class HasNot:
+    def __init__(self):
+        self.second = 2
+
+def member(sp, name):
+    return name in sp.set
+
+def first_of(sp, d):
+    return sp.first(d)
+"""
+
+
+def test_a_body_with_an_exception_handler() -> None:
+    # (docs/62) the handler's blocks are cold - nothing branches to them - and what would raise in the body is the
+    # inline deopt: the interpreter runs the call in a frame of its own, handler and all
+    ns: dict = {}
+    exec(compile(_HANDLER_SRC, '<handler>', 'exec'), ns)  # noqa: S102
+    member, first_of, specials = ns['member'], ns['first_of'], ns['Specials']
+    getter = specials.set.fget.__code__
+    with jit_session(threshold=1, specialize=True, call_stats=True):
+        sp = specials('a', 'b')
+        for _ in range(8):
+            for _ in range(100):
+                assert member(sp, 'a') is True and member(sp, 'z') is False
+            wait_jit_idle()
+        md = dict(get_compiled_metadata(member) or {})
+        assert md.get('properties'), md
+        before = get_code_state(getter)['native_calls']
+        for _ in range(300):
+            assert member(sp, 'b') is True
+        assert get_code_state(getter)['native_calls'] == before  # (the getter's frame is never entered)
+        # an instance not yet cached: the read misses, the call is run for real - once - and caches
+        for i in range(40):
+            fresh = specials(f'n{i}')
+            assert not hasattr(fresh, '_set')
+            assert member(fresh, f'n{i}') is True and member(fresh, 'a') is False
+            assert fresh._set == frozenset({f'n{i}'})  # noqa: SLF001
+
+        # a try that raises on most calls: each is a deopt, the storm drops the splice, the answers never change
+        has, has_not = ns['Has'](), ns['HasNot']()
+        for _ in range(6):
+            for _ in range(100):
+                assert first_of(sp, has) == 1
+            wait_jit_idle()
+        deadline = time.monotonic() + 60.0
+        while (get_compiled_metadata(first_of) or {}).get('inlined') and time.monotonic() < deadline:
+            assert first_of(sp, has_not) is None
+            time.sleep(0.002)
+        wait_jit_idle()
+        for _ in range(200):
+            assert first_of(sp, has_not) is None and first_of(sp, has) == 1

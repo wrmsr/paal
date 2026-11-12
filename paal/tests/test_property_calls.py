@@ -107,7 +107,7 @@ def test_a_getter_is_called_directly() -> None:
         md2 = _planned(read_twice, p)
         assert md.get('property_calls') == tuple(_attrs(read)), md
         assert md2.get('property_calls') == tuple(_attrs(read_twice)), md2
-        assert md.get('properties') is None  # (the try block keeps the getter out of the inliner)
+        assert md.get('properties') is None  # (the getter stores an attribute: not a body the inliner takes)
         wait_jit_idle()
         n0 = p.n
         deopts = get_code_state(read)['deopts']

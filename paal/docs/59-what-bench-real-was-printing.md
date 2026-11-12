@@ -56,11 +56,16 @@ here says what the M4 or the bare machine settle to: the user's rerun does.
 
 ## What the table had right
 
-The baseline column. On this program the baseline tier is 1.6 times *slower* than the interpreter, and a process
-runs baseline code until the optimizing compiles land: here, with the defaults - one compile thread in pure
-Python - that is minutes. The earlier logs give the settle time (88 to 400 seconds, by configuration) as a cost of
-compiling; they do not say that until then the program runs slower than without paal, and by how much. A process
-that lives for a minute loses. That is the practical state of the "real" target, alongside the 0.69x.
+The baseline column. On this program the baseline tier is 1.6 times *slower* than the interpreter - and
+`install()`'s own default is that tier alone (`specialize=False`): a program that installs paal with no arguments
+gets the 1.63x, for good.
+
+**Corrected the same day (docs/61):** this section first said a process runs at that 1.6x until the optimizing
+compiles land. It does not - that was a guess from the two columns, not a measurement. In an optimizing session
+the hot path tiers up first, and the curve (`python -m paal.tools.bench_real warmup`) starts at 1.18x - the cost of
+the eval-frame hook on code not yet compiled - is under the interpreter's time per request after about a minute,
+even with it in work done at about two, and at 0.69x after seven. Slower than the interpreter for the first
+minute, by up to a fifth: that is the warm-up, in this container, on one compile thread.
 
 ## The command now
 
@@ -76,7 +81,7 @@ that lives for a minute loses. That is the practical state of the "real" target,
 
 - Whether a session should reuse what a *differently configured* one compiled is a runtime question (a program
   that installs twice with different settings gets the first's code); the harness no longer depends on the answer.
-- Time to the steady state, and the speed on the way there, are now printed but not improved: compile workers
-  (opt-in, ~110 s here), a threshold that leaves the once-called functions alone, and a baseline tier that is not
-  slower than the interpreter are the three places to look.
+- Time to the steady state is now printed but not improved: compile workers (opt-in, ~110 s here) and the eval-frame
+  hook's cost on uncompiled code are the places to look.
+- `install()` defaulting to the baseline tier alone is the user's call.
 - arm64 and macOS have never been timed by anything but the faulty command.
