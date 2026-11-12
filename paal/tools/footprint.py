@@ -7,14 +7,14 @@ actually ran.
     python -m paal.tools.footprint [workload] [--requests N] [--warm-s S]
 
 A sampled profile says where time goes; this says what a request is, to the instruction: how much code (what the
-instruction caches and TLB see) and which C functions the instructions outside generated code are in. docs/56: a
-settled serving request ran 57% of the interpreter's instructions from five times its code - a megabyte of generated
-machine code, executed about once - and 15% of them in paal's own call helpers.
+instruction caches and TLB see) and which C functions the instructions outside generated code are in. docs/56: a settled
+serving request ran 57% of the interpreter's instructions from five times its code - a megabyte of generated machine
+code, executed about once - and 15% of them in paal's own call helpers.
 
 How: the measured process is a fork of this one that asks to be traced (ptrace), prepares its workload - warms the JIT
-up - and raises SIGUSR1 before and after the stretch to measure; between the two the parent steps it an instruction
-at a time (a few microseconds each: seconds for a request). Only the main thread is traced; compile threads run free.
-Linux on amd64 or arm64; the tracer is ctypes over libc's ptrace - no native code of ours.
+up - and raises SIGUSR1 before and after the stretch to measure; between the two the parent steps it an instruction at a
+time (a few microseconds each: seconds for a request). Only the main thread is traced; compile threads run free. Linux
+on amd64 or arm64; the tracer is ctypes over libc's ptrace - no native code of ours.
 """
 import array
 import bisect

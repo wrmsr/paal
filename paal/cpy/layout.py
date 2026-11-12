@@ -14,8 +14,8 @@ from .. import _rt
 
 @dc.dataclass(frozen=True)
 class ObjectLayout:
-    # PyObject header, free-threaded: biased refcounting. ob_tid is the owner thread's _Py_ThreadId(); the owner
-    # updates ob_ref_local without atomics (UINT32_MAX = immortal), everyone else goes through ob_ref_shared.
+    # PyObject header, free-threaded: biased refcounting. ob_tid is the owner thread's _Py_ThreadId(); the owner updates
+    # ob_ref_local without atomics (UINT32_MAX = immortal), everyone else goes through ob_ref_shared.
     ob_tid_offset: int
     ob_ref_local_offset: int
     ob_ref_shared_offset: int

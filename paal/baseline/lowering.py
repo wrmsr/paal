@@ -1589,8 +1589,8 @@ class _Lowering:
         self._b.store(word, self._fl_pending, ty=Ty.L)
 
     def _fl_spill(self, local: int) -> None:
-        # a local known pending: box its double (or int) into the frame slot, close the stale box after the store,
-        # clear its bit. An allocating leaf: the caller has made the operand stack GC-valid and synced the stackpointer.
+        # a local known pending: box its double (or int) into the frame slot, close the stale box after the store, clear
+        # its bit. An allocating leaf: the caller has made the operand stack GC-valid and synced the stackpointer.
         held = self._fl_load(local)
         boxed = self._rebox(held.val, held.is_float)
         slot = self._b.add(self._fl_lp, local * 8)
@@ -1608,9 +1608,9 @@ class _Lowering:
         self._b.jnz(self._b.cmp('cnel', self._b.load(self._fl_pending, ty=Ty.L), 0, ty=Ty.W), spill, done)
         self._b.block(spill)
         ints = sum(1 << local for local in check.not_none(self._fl).ints)
-        # (It is handed localsplus and writes the locals' slots, never an operand's; and what the op after this is
-        # about to reload is the same on both ways into `done`. Both said to the slot forwarding, which would
-        # otherwise forget every operand at each write-back - cpy.passes.forward_frame_slots.)
+        # (It is handed localsplus and writes the locals' slots, never an operand's; and what the op after this is about
+        # to reload is the same on both ways into `done`. Both said to the slot forwarding, which would otherwise forget
+        # every operand at each write-back - cpy.passes.forward_frame_slots.)
         helper = self._fnptr(self._h['paal_spill_locals'])
         self._b.fn.meta.setdefault('writes_locals_only', set()).add(helper)
         self._b.fn.meta.setdefault('forward_joins', set()).add(done)
@@ -1624,17 +1624,17 @@ class _Lowering:
         self._b.block(done)
 
     def _fl_flush_main(self, depth: int) -> None:
-        # before an op that may run Python looking at this frame: every pending local written back, the frame up to
-        # date on every path from here (the operand stack is materialized; `depth` its height). The Python may rebind a
-        # local through f_locals, so no home is relied on after it.
+        # before an op that may run Python looking at this frame: every pending local written back, the frame up to date
+        # on every path from here (the operand stack is materialized; `depth` its height). The Python may rebind a local
+        # through f_locals, so no home is relied on after it.
         self._sync_sp(depth)
         for local in sorted(self._fl_stored):
             self._fl_spill(local)
-        # a local held from an earlier block - a loop's counter, stored at the end of the last iteration - is tested
-        # and written back here (docs/58): the one call that writes back whatever is pending is for the rest, and at
-        # every such op of a loop it was a tenth of fannkuch's instructions. One read back after the last such op of
-        # this block and not stored since has nothing pending (`_fl_clean`): no test - nbody's six stores into its
-        # bodies' lists each tested five locals just read back, 2% of its instructions.
+        # a local held from an earlier block - a loop's counter, stored at the end of the last iteration - is tested and
+        # written back here (docs/58): the one call that writes back whatever is pending is for the rest, and at every
+        # such op of a loop it was a tenth of fannkuch's instructions. One read back after the last such op of this
+        # block and not stored since has nothing pending (`_fl_clean`): no test - nbody's six stores into its bodies'
+        # lists each tested five locals just read back, 2% of its instructions.
         tested = sorted(self._fl_dirty - self._fl_stored - self._fl_clean)
         if self._fl_flushed:
             # the block's second such op: the first left nothing pending, and what was stored since is written
@@ -1748,8 +1748,14 @@ class _Lowering:
                     return as_int and spec.startswith('cmp:')
                 return False
             in_registers = (
-                name in ('LOAD_FAST', 'LOAD_FAST_BORROW', 'LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW',
-                         'LOAD_SMALL_INT', 'LOAD_CONST') or
+                name in (
+                    'LOAD_FAST',
+                    'LOAD_FAST_BORROW',
+                    'LOAD_FAST_LOAD_FAST',
+                    'LOAD_FAST_BORROW_LOAD_FAST_BORROW',
+                    'LOAD_SMALL_INT',
+                    'LOAD_CONST',
+                ) or
                 (name == 'BINARY_OP' and spec.startswith(('int:', 'float:', 'floatmix:'))) or
                 (name == 'COMPARE_OP' and spec.startswith('fcmp:')) or
                 (name == 'STORE_FAST' and keeps(instr))

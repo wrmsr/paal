@@ -1623,8 +1623,8 @@ def codegen(
 ) -> Codegen:
     tgt = target if target is not None else get_native_target()
     comments = comments_enabled()  # (diagnostics only: annotations, never different code - docs/47)
-    count_generic_ops = diag.get().generic_ops and specialize is not None  # (the optimizing tier only: the baseline
-    #                                                                       lowers everything generic by design)
+    # (the optimizing tier only: the baseline lowers everything generic by design)
+    count_generic_ops = diag.get().generic_ops and specialize is not None
     if tgt.arch not in SUPPORTED_ARCHES:
         raise UnsupportedError('unsupported_target', f'no baseline backend for arch {tgt.arch!r}')
 
@@ -1674,15 +1674,31 @@ def codegen(
             # the sites a deopt storm named (docs/53): generic again, whatever the feedback says
             spec = {off: v for off, v in spec.items() if off not in despecialize}
             const_rhs = {off: v for off, v in const_rhs.items() if off not in despecialize}
-        method_cache, keepalive, poly_method_cache, fused_nulls = _plan_method_cache(
-            decoded, specialize, code.co_names)
-        attr_cache, attr_keep, class_values, class_attrs = _plan_attr_cache(decoded, specialize, code.co_names)
+        (
+            method_cache,
+            keepalive,
+            poly_method_cache,
+            fused_nulls,
+        ) = _plan_method_cache(decoded, specialize, code.co_names)
+        (
+            attr_cache,
+            attr_keep,
+            class_values,
+            class_attrs,
+        ) = _plan_attr_cache(decoded, specialize, code.co_names)
         store_cache, store_keep = _plan_store_cache(decoded, specialize, code.co_names)
         keepalive = keepalive + attr_keep + store_keep
         # ... and the instance values read in the method form: a callable held in an attribute, called (docs/55)
         method_form_values, mfv_keep = _plan_method_form_values(
-            decoded, specialize, code.co_names,
-            set(method_cache or ()) | set(poly_method_cache or ()) | set(despecialize or ()))
+            decoded,
+            specialize,
+            code.co_names,
+            (
+                set(method_cache or ()) |
+                set(poly_method_cache or ()) |
+                set(despecialize or ())
+            ),
+        )
         keepalive = keepalive + mfv_keep
 
         # speculative method inlining: splice a hot inlinable leaf method's body into the caller at a method-cache'd
@@ -1699,8 +1715,14 @@ def codegen(
         deep_unresolved: list[int] = []  # (the inlined bodies' own, gathered while they are specialized below)
         inline_pending = bool(unresolved_callees)
         inline_plans, inline_keep = analyze_inline(
-            decoded, method_cache, func_of_addr, type_of_addr, call_callees=call_callees, funcs=funcs,
-            poly_method_cache=poly_method_cache, allow_cold=allow_cold,
+            decoded,
+            method_cache,
+            func_of_addr,
+            type_of_addr,
+            call_callees=call_callees,
+            funcs=funcs,
+            poly_method_cache=poly_method_cache,
+            allow_cold=allow_cold,
         )
         keepalive = (keepalive or []) + inline_keep
 
@@ -1709,12 +1731,27 @@ def codegen(
         if inline_plans and callee_feedback is not None:
             inline_plans = {
                 off: _specialize_inline_plan(
-                    p, callee_feedback, resolve_code, allow_cold=allow_cold, unresolved=deep_unresolved)
+                    p,
+                    callee_feedback,
+                    resolve_code,
+                    allow_cold=allow_cold,
+                    unresolved=deep_unresolved,
+                )
                 if p.alt is None else dc.replace(
                     _specialize_inline_plan(
-                        p, callee_feedback, resolve_code, allow_cold=allow_cold, unresolved=deep_unresolved),
+                        p,
+                        callee_feedback,
+                        resolve_code,
+                        allow_cold=allow_cold,
+                        unresolved=deep_unresolved,
+                    ),
                     alt=_specialize_inline_plan(
-                        p.alt, callee_feedback, resolve_code, allow_cold=allow_cold, unresolved=deep_unresolved),
+                        p.alt,
+                        callee_feedback,
+                        resolve_code,
+                        allow_cold=allow_cold,
+                        unresolved=deep_unresolved,
+                    ),
                 )
                 for off, p in inline_plans.items()
             }
@@ -1741,12 +1778,25 @@ def codegen(
         # each plain-form LOAD_ATTR of a property on its one receiver type (docs/52): the getter's body spliced at the
         # read, specialized from the getter's own feedback and admitted only pure, exactly as a call's body is
         property_plans, prop_keep = _plan_property_reads(
-            decoded, specialize, code.co_names,
-            planned=set(attr_cache or ()) | set(class_values or ()) | set(class_attrs or ()), allow_cold=allow_cold)
+            decoded,
+            specialize,
+            code.co_names,
+            planned=(
+                set(attr_cache or ()) |
+                set(class_values or ()) |
+                set(class_attrs or ())
+            ),
+            allow_cold=allow_cold,
+        )
         if property_plans and callee_feedback is not None:
             property_plans = {
                 off: _specialize_inline_plan(
-                    p, callee_feedback, resolve_code, allow_cold=allow_cold, unresolved=deep_unresolved)
+                    p,
+                    callee_feedback,
+                    resolve_code,
+                    allow_cold=allow_cold,
+                    unresolved=deep_unresolved,
+                )
                 for off, p in property_plans.items()
             }
         if property_plans:
@@ -1762,10 +1812,18 @@ def codegen(
                 inline_pending = True
         # ... and the property reads whose getter is not spliced: the getter called directly (docs/55)
         property_calls, pcall_keep = _plan_property_calls(
-            decoded, specialize, code.co_names,
+            decoded,
+            specialize,
+            code.co_names,
             # (a site despecialized after a storm stays eligible: the storm was a splice's deopt - a getter sent
             # down its cold tail - and a call has no deopt of its own)
-            planned=set(attr_cache or ()) | set(class_values or ()) | set(class_attrs or ()) | set(property_plans))
+            planned=(
+                set(attr_cache or ()) |
+                set(class_values or ()) |
+                set(class_attrs or ()) |
+                set(property_plans)
+            ),
+        )
         keepalive = (keepalive or []) + pcall_keep
 
         # every LOAD_GLOBAL gets a self-filling cache cell (docs/42): no feedback needed, the cells fill at run time -
@@ -1782,30 +1840,67 @@ def codegen(
         # each remaining CALL of one known plain function taking exactly its arguments: a frame push into the code
         # the plan pins, no dispatch and no code-state lookup (docs/54)
         known_calls, known_keep = _plan_known_calls(
-            decoded, call_callees, set(inline_plans or {}) | set(record_ctors) | set(builtin_calls))
+            decoded,
+            call_callees,
+            (
+                set(inline_plans or {}) |
+                set(record_ctors) |
+                set(builtin_calls)
+            ),
+        )
         keepalive += known_keep
         # each remaining class call whose __init__ only stores into the fresh instance: allocated at the call and
         # __init__'s body spliced (docs/54)
         ctor_splices, ctor_keep, ctor_pending = _plan_ctor_splices(
-            decoded, specialize, code.co_consts, set(inline_plans or {}) | set(record_ctors) | set(builtin_calls),
-            callee_feedback, resolve_code, allow_cold)
+            decoded,
+            specialize,
+            code.co_consts,
+            (
+                set(inline_plans or {}) |
+                set(record_ctors) |
+                set(builtin_calls)
+            ),
+            callee_feedback,
+            resolve_code,
+            allow_cold,
+        )
         keepalive += ctor_keep
         inline_pending = inline_pending or ctor_pending
         # each remaining CALL of a C callable, made directly (docs/54)
         c_calls = _plan_c_calls(
-            decoded, specialize,
-            set(inline_plans or {}) | set(record_ctors) | set(builtin_calls) | set(known_calls) | set(ctor_splices))
+            decoded,
+            specialize,
+            (
+                set(inline_plans or {}) |
+                set(record_ctors) |
+                set(builtin_calls) |
+                set(known_calls) |
+                set(ctor_splices)
+            ),
+        )
         # absent-attribute raises into `except AttributeError: pass`-shaped handlers, elided (docs/54)
         exc_elisions = _plan_exc_elisions(
-            decoded, specialize, code.co_names, {**(attr_cache or {}), **method_form_values})
+            decoded,
+            specialize,
+            code.co_names,
+            {**(attr_cache or {}), **method_form_values},
+        )
         # super().method / super().__init__ resolved to the pinned method (docs/54)
         super_attrs, super_keep = _plan_super_attrs(decoded, specialize, code)
         keepalive += super_keep
         # ... and the `super().__init__()` that reaches object.__init__: no call at all (docs/55)
         builtin_calls.update(_plan_object_inits(
-            decoded, super_attrs,
-            set(inline_plans or {}) | set(record_ctors) | set(builtin_calls) | set(known_calls) | set(ctor_splices) |
-            set(c_calls)))
+            decoded,
+            super_attrs,
+            (
+                set(inline_plans or {}) |
+                set(record_ctors) |
+                set(builtin_calls) |
+                set(known_calls) |
+                set(ctor_splices) |
+                set(c_calls)
+            ),
+        ))
         global_keys += [
             inline_global_key(sub, i)
             for p in ctor_splices.values()
@@ -1813,7 +1908,11 @@ def codegen(
             for i in sub.callee.instrs
             if i.opinfo.name == 'LOAD_GLOBAL'
         ]
-        global_keys += [record_ctor_key(off) for off, c in record_ctors.items() if c.kind == 'tuple']
+        global_keys += [
+            record_ctor_key(off)
+            for off, c in record_ctors.items()
+            if c.kind == 'tuple'
+        ]
         global_keys += [
             inline_global_key(sub, i)
             for p in [*(inline_plans or {}).values(), *property_plans.values()]  # (a getter's body too, docs/53)
@@ -1827,12 +1926,18 @@ def codegen(
             global_cells = GlobalCacheCells(
                 global_keys,
                 alloc=_rt.global_cells_alloc if watchable else None,
-                release=_rt.global_cells_release if watchable else None)
+                release=_rt.global_cells_release if watchable else None,
+            )
         # the dicts this code runs with, when the runtime found exactly one pair (docs/55): compiled for them - an
         # entry check - its global cells are read by their watched word. Not once the entry check itself has stormed
         # (a code object that does run under other dicts): its offset is then despecialized.
-        if global_dicts_hint is not None and global_cells is not None and global_cells.watchable and \
-                decoded.instrs and decoded.instrs[0].offset not in (despecialize or ()):
+        if (
+                global_dicts_hint is not None and
+                global_cells is not None and
+                global_cells.watchable and
+                decoded.instrs and
+                decoded.instrs[0].offset not in (despecialize or ())
+        ):
             watch_dicts = global_dicts_hint
         # each LOAD_GLOBAL whose name the runtime found in the function's globals or its builtins (docs/54): the form
         # - CPython's LOAD_GLOBAL_MODULE / _BUILTIN split - whose hit path alone this tier's code carries
@@ -1878,8 +1983,10 @@ def codegen(
         helpers=helpers,
         name=sym_name(code, 'opt' if specialize is not None else 'base'),
         notes=bytecode_notes(code) if comments else None,
-        header=(f'paal {"opt" if specialize is not None else "base"} {code.co_qualname}  '
-                f'{code.co_filename}:{code.co_firstlineno}  ({tgt.arch})') if comments else None,
+        header=(
+            f'paal {"opt" if specialize is not None else "base"} {code.co_qualname}  '
+            f'{code.co_filename}:{code.co_firstlineno}  ({tgt.arch})'
+        ) if comments else None,
         feedback=fb,
         registers=registers,
         specialize=spec,

@@ -14,12 +14,11 @@ Each (workload, mode) runs on a FRESH code object under a FRESH install session,
 modes. For each we warm the function to its target tier, then take the min wall-time over several rounds of a tight call
 loop (min = least noise). The table prints ns/call and the speedup vs ceval.
 
-`real` runs each column in a process of its own (docs/59). Its programs import a library, and the library's code
-objects outlive a session: what one session compiled the next reuses as it is (rt.cc: a READY result is
-session-independent), so in one process the baseline column's code was what the optimizing column then timed -
-the two columns printed the same number, and neither was the optimizing tier. A real program is also some hundreds
-of functions compiled on one thread: minutes, not seconds, before it is the code the last column is about. The
-table says how long.
+`real` runs each column in a process of its own (docs/59). Its programs import a library, and the library's code objects
+outlive a session: what one session compiled the next reuses as it is (rt.cc: a READY result is session-independent), so
+in one process the baseline column's code was what the optimizing column then timed - the two columns printed the same
+number, and neither was the optimizing tier. A real program is also some hundreds of functions compiled on one thread:
+minutes, not seconds, before it is the code the last column is about. The table says how long.
 """
 import dataclasses as dc
 import json
@@ -557,8 +556,8 @@ def _bench_jit(
         for name, (fn, a) in made.items():
             started = time.monotonic()
             _wait(fn, kind=kind, arg=a, deadline_s=wait_s, progress=f'{name} ({kind})' if progress else None)
-            # Measure with nothing compiling: the timing helpers themselves are queued on first use (threshold=1), and
-            # a concurrent compile's allocation drives stop-the-world GC pauses into the timed thread - which inflated
+            # Measure with nothing compiling: the timing helpers themselves are queued on first use (threshold=1), and a
+            # concurrent compile's allocation drives stop-the-world GC pauses into the timed thread - which inflated
             # every JIT column before this (docs/40). Run the helper once, then wait for the JIT thread to go idle.
             _time_call(fn, a, rounds=1, calls=1)
             _settle(fn, a)
@@ -614,7 +613,7 @@ def _column_in_own_process(suite: str, column: str, names: ta.Sequence[str]) -> 
     # this module again, for the one column: its table is a line of JSON on stdout, its progress this process's stderr
     print(f'{suite}: the {column} column, in its own process', file=sys.stderr, flush=True)
     proc = subprocess.run(
-        [sys.executable, '-m', __spec__.name, suite, '--column', column, *names],
+        [sys.executable, '-m', __spec__.name, suite, '--column', column, *names],  # noqa
         stdout=subprocess.PIPE,
         check=False,
         text=True,

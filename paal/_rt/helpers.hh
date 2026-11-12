@@ -27,8 +27,14 @@ paal_plain_class_cached(PyTypeObject *tp);
 // `_abc_impl` and its cache token - against which the address of its invalidation counter is checked. True: answers
 // are remembered for this pin. And what is remembered for an instance of `tp` against `cls`: 1, 0, or -1.
 bool
-paal_abc_setup(PyTypeObject *meta, unsigned int version, PyObject *check, PyObject *abc_module,
-               PyTypeObject *data_type, uint64_t token);
+paal_abc_setup(
+    PyTypeObject *meta,
+    unsigned int version,
+    PyObject *check,
+    PyObject *abc_module,
+    PyTypeObject *data_type,
+    uint64_t token
+);
 
 int
 paal_abc_remembered(PyTypeObject *tp, PyObject *cls);

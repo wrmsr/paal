@@ -216,8 +216,8 @@ class Phi(Inst):
 class Macro(Inst):
     """
     A semantic instruction with no QBE spelling of its own: an operation of the *runtime* (a _PyStackRef close, a
-    refcount, a frame-field update) rather than of the machine. Optimization passes reason about these directly - what
-    a close means is visible here, where after expansion it would be a scatter of loads, compares and branches - and a
+    refcount, a frame-field update) rather than of the machine. Optimization passes reason about these directly - what a
+    close means is visible here, where after expansion it would be a scatter of loads, compares and branches - and a
     legalization pass then expands each into plain MIR before rendering. The renderer refuses any that remain.
 
     Uniform shape so passes can walk defs/uses without knowing every subclass: an optional result and a tuple of

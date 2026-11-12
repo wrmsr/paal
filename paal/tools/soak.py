@@ -1,8 +1,8 @@
 """
 CPython's own tests as a differential test of the JIT (docs/61): each named test module runs in a process of its own,
-three rounds over, once plainly and once with paal installed (threshold 1, specializing) - the rounds so that the
-later ones run on compiled code. What is reported is what differs: a test that fails or errors only under the JIT, a
-different number of tests run, a process that died.
+three rounds over, once plainly and once with paal installed (threshold 1, specializing) - the rounds so that the later
+ones run on compiled code. What is reported is what differs: a test that fails or errors only under the JIT, a different
+number of tests run, a process that died.
 
     python -m paal.tools.soak test.test_generators test.test_coroutines ...
     python -m paal.tools.soak            (a default set: generators, coroutines, context managers, containers)
@@ -10,9 +10,9 @@ different number of tests run, a process that died.
 
 Each module is reported as soon as both of its runs are done.
 
-A module's tests that fail plainly too - on being run three times in one process, usually - are not the JIT's and
-are not reported. Tests that look at the interpreter itself (tracing, frame internals, reference counts of code
-objects) can differ legitimately: CAVEATS.md lists what the JIT may be told apart by.
+A module's tests that fail plainly too - on being run three times in one process, usually - are not the JIT's and are
+not reported. Tests that look at the interpreter itself (tracing, frame internals, reference counts of code objects) can
+differ legitimately: CAVEATS.md lists what the JIT may be told apart by.
 """
 import concurrent.futures as cf
 import io
@@ -89,16 +89,20 @@ def _run_rounds(module: str, jit: bool) -> dict[str, ta.Any]:
 def _child(module: str, mode: str, timeout_s: float) -> dict[str, ta.Any]:
     try:
         proc = subprocess.run(
-            [sys.executable, '-X', 'faulthandler', '-m', __spec__.name, '--child', module, mode],
-            capture_output=True, text=True, timeout=timeout_s, check=False)
+            [sys.executable, '-X', 'faulthandler', '-m', __spec__.name, '--child', module, mode],  # noqa
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            check=False,
+        )
     except subprocess.TimeoutExpired:
         return {'died': f'no result after {timeout_s:.0f} s'}
     lines = proc.stdout.strip().splitlines()
     try:
         return ta.cast('dict[str, ta.Any]', json.loads(lines[-1]))
     except (IndexError, ValueError):
-        # (both ends of what it said: a fault handler's report begins with the frame that faulted and ends, a
-        # hundred frames of unittest later, with the extension modules loaded)
+        # (both ends of what it said: a fault handler's report begins with the frame that faulted and ends, a hundred
+        # frames of unittest later, with the extension modules loaded)
         err = proc.stderr
         return {
             'died': f'exit status {proc.returncode}',
@@ -124,8 +128,10 @@ def _compare(module: str, plain: dict[str, ta.Any], jit: dict[str, ta.Any]) -> t
             notes.extend('      | ' + d.replace('\n', '\n      | ')[-600:] for d in rj['detail'][:2])
         if rp['run'] != rj['run']:
             notes.append(f'    round {i + 1}: {rj["run"]} tests ran under the JIT, {rp["run"]} plainly')
-    head = (f'{module}: {jit["rounds"][-1]["run"]} tests x{ROUNDS}, {jit.get("compiles")} compiles: '
-            + ('DIFFERS' if notes else 'the same as plain'))
+    head = (
+        f'{module}: {jit["rounds"][-1]["run"]} tests x{ROUNDS}, {jit.get("compiles")} compiles: ' +
+        ('DIFFERS' if notes else 'the same as plain')
+    )
     return bool(notes), [head, *notes]
 
 

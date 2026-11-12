@@ -8,8 +8,8 @@ code. pyqbe takes the IL as records straight to its Builder (docs/56) or as text
 code through its asm emitters, which drive pyasm's assemblers directly (docs/57), or as asm text through pyasm's text
 frontend. The normal in-process path is records and the asm emitters - no text at all (`records_to_code`). A worker is
 sent IL text (`qbe_to_code`); the asm text is written when it is wanted - a dump - or asked for (`via_text`, or the
-`il_text` / `asm_text` diagnostics), through `records_to_asm` and `qbe_to_asm`. Arch is a parameter (arm64 today,
-amd64 a flip) - there is no per-arch code here.
+`il_text` / `asm_text` diagnostics), through `records_to_asm` and `qbe_to_asm`. Arch is a parameter (arm64 today, amd64
+a flip) - there is no per-arch code here.
 """
 import io
 import sys
@@ -130,8 +130,8 @@ def assemble(
 ) -> bytes:
     """
     A MIR Function to self-contained machine code bytes (one .text, no relocations) for `arch`. In-process, pyqbe is
-    handed the function as IL records and assembles it with pyasm itself; `via_text` sends it through both texts
-    instead - the IL text and pyqbe's parser, the asm text and pyasm's text frontend - as the `il_text` and `asm_text`
+    handed the function as IL records and assembles it with pyasm itself; `via_text` sends it through both texts instead
+    - the IL text and pyqbe's parser, the asm text and pyasm's text frontend - as the `il_text` and `asm_text`
     diagnostics do one each. A worker is always sent the IL text, and a dump of the asm goes through the asm text. The
     code is the same every way (docs/56, docs/57).
     """

@@ -848,8 +848,12 @@ paal_rt_code_monitored(PyInterpreterState *interp, PyCodeObject *code)
 // The hook's step for a READY code: count the call toward a tier-up when one is armed, then run the native code.
 __attribute__((always_inline)) static inline PyObject *
 paal_rt_enter_ready(
-    PyThreadState *tstate, _PyInterpreterFrame *frame, PaalRtState *state, PyCodeObject *code,
-    PaalCodeState *code_state, PaalJitEntry entry)
+    PyThreadState *tstate,
+    _PyInterpreterFrame *frame,
+    PaalRtState *state,
+    PyCodeObject *code,
+    PaalCodeState *code_state,
+    PaalJitEntry entry)
 {
     uint64_t at = _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at);
     if (at != 0 || state->call_stats) {

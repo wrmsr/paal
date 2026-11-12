@@ -161,9 +161,9 @@ class Expander:
 
     def immortal_const(self, v: Value) -> int | None:
         """
-        The object's address when `v` is - through copies and the ops that only re-spell a reference - a
-        constant naming an object declared immortal: no refcount op on it does anything (docs/56). Works on a
-        stackref (tagged or not) and on an object pointer.
+        The object's address when `v` is - through copies and the ops that only re-spell a reference - a constant naming
+        an object declared immortal: no refcount op on it does anything (docs/56). Works on a stackref (tagged or not)
+        and on an object pointer.
         """
 
         if not self._immortal:
@@ -305,10 +305,9 @@ class Expander:
 
     def unless_immortal(self, local: Value, slow: ta.Callable[[], None]) -> None:
         # The hot test's other side (docs/55): an immortal object - None, True, a small int, an interned str, which
-        # values very often are - needs nothing done, and is told by the local count already in hand
-        # (_Py_IsImmortal: ob_ref_local == _Py_IMMORTAL_REFCNT_LOCAL); it used to take the call into CPython that
-        # found the same thing out. What is left - another thread's object, the last reference - is the call, laid
-        # out with the cold blocks.
+        # values very often are - needs nothing done, and is told by the local count already in hand (_Py_IsImmortal:
+        # ob_ref_local == _Py_IMMORTAL_REFCNT_LOCAL); it used to take the call into CPython that found the same thing
+        # out. What is left - another thread's object, the last reference - is the call, laid out with the cold blocks.
         mortal = self.cmp('cnew', local, _imm32(self.lay.immortal_refcnt_local))
         self.if_(mortal, slow, cold_then=True)
 

@@ -601,7 +601,11 @@ paal_unicode_entry_offset(PyDictKeysObject *keys, Py_ssize_t ix)
 // take each keys version - with the name absent from globals for the builtin form, so adding it there (which resets
 // globals' version) makes the cell miss. Only combined unicode tables: a split or general table is never planned.
 static void
-paal_global_cell_fill(PyDictObject *globals, PyDictObject *builtins, PyObject *name, PaalGlobalCell *cell)
+paal_global_cell_fill(
+    PyDictObject *globals,
+    PyDictObject *builtins,
+    PyObject *name,
+    PaalGlobalCell *cell)
 {
     PyInterpreterState *interp = PyInterpreterState_Get();
     uint64_t guard = 0;
@@ -1750,7 +1754,11 @@ paal_float_pow(double iv, double iw)
 // is almost never there - was a tenth of fannkuch's instructions, docs/58.)
 static void
 paal_spill_locals(
-    PyThreadState *tstate, _PyStackRef *localsplus, const uint64_t *homes, uint64_t *pending, uint64_t ints)
+    PyThreadState *tstate,
+    _PyStackRef *localsplus,
+    const uint64_t *homes,
+    uint64_t *pending,
+    uint64_t ints)
 {
     uint64_t bits = *pending;
     *pending = 0;
@@ -1973,8 +1981,13 @@ paal_abc_instance(PyObject *inst, PyObject *cls)
 
 // (see helpers.hh)
 bool
-paal_abc_setup(PyTypeObject *meta, unsigned int version, PyObject *check, PyObject *abc_module,
-               PyTypeObject *data_type, uint64_t token)
+paal_abc_setup(
+    PyTypeObject *meta,
+    unsigned int version,
+    PyObject *check,
+    PyObject *abc_module,
+    PyTypeObject *data_type,
+    uint64_t token)
 {
     PyMutex_Lock(&paal_abc_mutex);
     if (paal_abc_meta == nullptr) {
@@ -2009,7 +2022,12 @@ paal_abc_remembered(PyTypeObject *tp, PyObject *cls)
 // it would call - the same answer, no frame - or give the answer it gave before (above). Anything else is
 // paal_isinstance. `check` is _abc._abc_instancecheck, pinned by the plan.
 static int
-paal_isinstance_abc(PyObject *inst, PyObject *cls, PyTypeObject *abcmeta, unsigned int version, PyObject *check)
+paal_isinstance_abc(
+    PyObject *inst,
+    PyObject *cls,
+    PyTypeObject *abcmeta,
+    unsigned int version,
+    PyObject *check)
 {
     if (Py_TYPE(cls) == abcmeta && _Py_atomic_load_uint_relaxed(&abcmeta->tp_version_tag) == version) {
         if (paal_abc_is(cls) && version == paal_abc_meta_version && check == paal_abc_check) {
@@ -2433,7 +2451,11 @@ static bool paal_bind_args(
 // closed, arguments moved); PAAL_NOT_HANDLED leaves it untouched for the general path.
 static PyObject *
 paal_call_class(
-    PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window, int oparg, _PyStackRef *kwnames_slot)
+    PyThreadState *tstate,
+    _PyInterpreterFrame *caller,
+    _PyStackRef *window,
+    int oparg,
+    _PyStackRef *kwnames_slot)
 {
     PyTypeObject *tp = reinterpret_cast<PyTypeObject *>(PyStackRef_AsPyObjectBorrow(window[0]));
     if (!PyStackRef_IsNull(window[1]) || tp->tp_new != PyBaseObject_Type.tp_new ||
@@ -2530,7 +2552,12 @@ paal_call_class(
 
 static bool
 paal_bind_args(
-    PyFunctionObject *func, PyCodeObject *code, _PyStackRef *args, int npos, PyObject *kwnames, _PyStackRef *bound,
+    PyFunctionObject *func,
+    PyCodeObject *code,
+    _PyStackRef *args,
+    int npos,
+    PyObject *kwnames,
+    _PyStackRef *bound,
     bool *from_default_out)
 {
     int argcount = code->co_argcount;
@@ -2620,7 +2647,11 @@ fail:
 // drops to its base before anything can run. PAAL_NOT_HANDLED (window untouched) when the shape is not one of these.
 static PyObject *
 paal_call_function_direct(
-    PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window, _PyStackRef *args, int total_args,
+    PyThreadState *tstate,
+    _PyInterpreterFrame *caller,
+    _PyStackRef *window,
+    _PyStackRef *args,
+    int total_args,
     _PyStackRef *kwnames_slot)
 {
     PyFunctionObject *func = reinterpret_cast<PyFunctionObject *>(PyStackRef_AsPyObjectBorrow(window[0]));
@@ -2738,7 +2769,11 @@ paal_alloc_instance(PyTypeObject *tp)
 // code state - no dispatch, no code-state lookup. Out of machine stack, the general path raises as it always has.
 static PyObject *
 paal_call_known(
-    PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window, int oparg, PaalCodeState *code_state)
+    PyThreadState *tstate,
+    _PyInterpreterFrame *caller,
+    _PyStackRef *window,
+    int oparg,
+    PaalCodeState *code_state)
 {
     if (!_PyThreadState_HasStackSpace(tstate, code_state->framesize)) {
         return paal_call_py(tstate, caller, window, oparg);
@@ -2764,7 +2799,11 @@ paal_call_known(
 // default, no room on the data stack: the general call, which raises what the interpreter raises.
 static PyObject *
 paal_call_known_defaults(
-    PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window, int oparg, PaalCodeState *code_state)
+    PyThreadState *tstate,
+    _PyInterpreterFrame *caller,
+    _PyStackRef *window,
+    int oparg,
+    PaalCodeState *code_state)
 {
     PyCodeObject *code = code_state->code;
     PyFunctionObject *func = reinterpret_cast<PyFunctionObject *>(PyStackRef_AsPyObjectBorrow(window[0]));
@@ -2801,7 +2840,10 @@ paal_call_known_defaults(
 // stackpointer left at it - and the result is an owned reference, or NULL.
 static PyObject *
 paal_call_getter(
-    PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *slot, PyFunctionObject *fget,
+    PyThreadState *tstate,
+    _PyInterpreterFrame *caller,
+    _PyStackRef *slot,
+    PyFunctionObject *fget,
     PaalCodeState *code_state)
 {
     PyCodeObject *code = code_state->code;
@@ -2975,8 +3017,12 @@ paal_call_kw(PyThreadState *tstate, _PyStackRef *slots, int oparg)
 // left live for the generated code to close on success / teardown on error.
 static PyObject *
 paal_load_super_attr(
-    PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t oparg,
-    PyObject *global_super, PyObject *cls, PyObject *self)
+    PyThreadState *tstate,
+    _PyInterpreterFrame *frame,
+    uint32_t oparg,
+    PyObject *global_super,
+    PyObject *cls,
+    PyObject *self)
 {
     (void)tstate;
     if (global_super == reinterpret_cast<PyObject *>(&PySuper_Type) && PyType_Check(cls)) {
@@ -3002,7 +3048,11 @@ paal_load_super_attr(
 // runs __import__ with the given fromlist and level. Owned module (or the from-root) or NULL.
 static PyObject *
 paal_import_name(
-    PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t oparg, PyObject *fromlist, PyObject *level)
+    PyThreadState *tstate,
+    _PyInterpreterFrame *frame,
+    uint32_t oparg,
+    PyObject *fromlist,
+    PyObject *level)
 {
     PyObject *name = PyTuple_GET_ITEM(_PyFrame_GetCode(frame)->co_names, oparg);
     return _PyEval_ImportName(tstate, frame, name, fromlist, level);
@@ -3182,7 +3232,11 @@ paal_rt_set_helper_addr(PyObject *dict, const char *name, uintptr_t addr)
 // borrowed.
 static PyObject *
 paal_new_tuple_record(
-    PyTypeObject *tp, _PyStackRef *args, Py_ssize_t n, PyFunctionObject *new_fn, PyObject *new_code,
+    PyTypeObject *tp,
+    _PyStackRef *args,
+    Py_ssize_t n,
+    PyFunctionObject *new_fn,
+    PyObject *new_code,
     PaalGlobalCell *cell)
 {
     if (new_fn->func_code != new_code || !PyDict_CheckExact(new_fn->func_globals) ||
@@ -3230,8 +3284,13 @@ paal_new_tuple_record(
 // PAAL_NOT_HANDLED: the ordinary call. The arguments are borrowed.
 static PyObject *
 paal_new_dataclass(
-    PyTypeObject *tp, _PyStackRef *args, Py_ssize_t n, const int64_t *stores, PyFunctionObject *init_fn,
-    PyObject *init_code, PyObject *cell)
+    PyTypeObject *tp,
+    _PyStackRef *args,
+    Py_ssize_t n,
+    const int64_t *stores,
+    PyFunctionObject *init_fn,
+    PyObject *init_code,
+    PyObject *cell)
 {
     if (init_fn->func_code != init_code ||
             paal_rt_code_monitored(PyInterpreterState_Get(), reinterpret_cast<PyCodeObject *>(init_code)) ||

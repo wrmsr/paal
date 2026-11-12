@@ -141,7 +141,12 @@ paal_frame_bytecode(_PyInterpreterFrame *frame, PyCodeObject *code)
 // cache miss of its own on every call: one allocation per code object, read for one pointer.
 static inline _PyInterpreterFrame *
 paal_frame_push(
-    PyThreadState *tstate, _PyStackRef func, PyCodeObject *code, int framesize, int nlocalsplus, int null_locals_from,
+    PyThreadState *tstate,
+    _PyStackRef func,
+    PyCodeObject *code,
+    int framesize,
+    int nlocalsplus,
+    int null_locals_from,
     _PyInterpreterFrame *previous)
 {
     _PyInterpreterFrame *frame = reinterpret_cast<_PyInterpreterFrame *>(tstate->datastack_top);

@@ -2,22 +2,22 @@
 The text stage of a compile - IL text in, machine code out - as a pluggable step (docs/54).
 
 paal can emit QBE IL as text, pyqbe turn it into assembly text, and pyasm that into bytes: this module is where those
-walls are kept. pyqbe is a transliteration of qbe with qbe's module-global state, so one
-process runs one compile at a time through it; to run several compiles at once the runtime gives each of its compile
-threads a *worker*: a subprocess running the same text stage (`paal.mir.worker`), fed the IL over a pipe and answering
-with the bytes. Nothing in pyqbe or pyasm changes; the text they exchange is exactly what the in-process stage
-exchanges, and `test_compile_workers` holds the two byte-identical.
+walls are kept. pyqbe is a transliteration of qbe with qbe's module-global state, so one process runs one compile at a
+time through it; to run several compiles at once the runtime gives each of its compile threads a *worker*: a subprocess
+running the same text stage (`paal.mir.worker`), fed the IL over a pipe and answering with the bytes. Nothing in pyqbe
+or pyasm changes; the text they exchange is exactly what the in-process stage exchanges, and `test_compile_workers`
+holds the two byte-identical.
 
 Neither text is needed to compile, and the normal path writes neither. An in-process compile hands pyqbe the IL as
-records (docs/56), which pyqbe would have read from the text; a worker is always sent the IL text - the cheaper thing
-to put through a pipe. Either way pyqbe then assembles the code itself with pyasm (its asm emitters, docs/57) unless
-the asm text is wanted - for a dump, or when asked for (`via_text`, the `asm_text` diagnostic) - when the compile goes
+records (docs/56), which pyqbe would have read from the text; a worker is always sent the IL text - the cheaper thing to
+put through a pipe. Either way pyqbe then assembles the code itself with pyasm (its asm emitters, docs/57) unless the
+asm text is wanted - for a dump, or when asked for (`via_text`, the `asm_text` diagnostic) - when the compile goes
 through the asm text and pyasm's text frontend instead. Every route gives the same code.
 
 The stage in use is per thread (`set_text_stage`): the default is in-process, which every test runs; a compile thread
-with a worker sets it for itself. A worker that dies answers with its exception once, is closed, and the next
-request starts a fresh one; a request the worker cannot serve falls back to the in-process stage, so a compile never
-fails for want of a worker.
+with a worker sets it for itself. A worker that dies answers with its exception once, is closed, and the next request
+starts a fresh one; a request the worker cannot serve falls back to the in-process stage, so a compile never fails for
+want of a worker.
 """
 import io
 import os
@@ -149,8 +149,8 @@ class WorkerTextStage:
             self.close()
             return run_text_stage_in_process(il, arch, comments=comments, want_asm=want_asm)
         if reply[0] == 'error':
-            # the stage itself refused this IL (the same error the in-process stage would raise): raise it here, in
-            # the compile thread, as the in-process stage would - the worker lives on
+            # the stage itself refused this IL (the same error the in-process stage would raise): raise it here, in the
+            # compile thread, as the in-process stage would - the worker lives on
             raise RuntimeError(f'text stage (worker): {reply[1]}')
         return TextStageResult(reply[1], reply[2])
 

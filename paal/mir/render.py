@@ -121,7 +121,10 @@ def render_term(term: Term, cold: ta.Container[str] = ()) -> str:
 
 
 def render_block(
-        block: Block, symbols: ta.Mapping[int, str] | None = None, cold: ta.Container[str] = ()) -> list[str]:
+        block: Block,
+        symbols: ta.Mapping[int, str] | None = None,
+        cold: ta.Container[str] = (),
+) -> list[str]:
     term = check.not_none(block.term, lambda: f'block @{block.label} has no terminator')
     lines = [f'@{block_name(block.label, cold)}']
     lines.extend('\t' + render_inst(i, symbols, cold) for i in block.insts)
