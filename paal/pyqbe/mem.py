@@ -42,14 +42,14 @@ from .types import kbase
 from .types import req
 from .types import rsval
 from .types import rtype
-from .util import debug
+from .util import Context
 from .util import nopify
 
 
 ##
 
 
-def promote(fn: Fn) -> None:
+def promote(ctx: Context, fn: Fn) -> None:
     """Require use, maintains use counts."""
 
     # promote uniform stack slots to temporaries
@@ -103,7 +103,7 @@ def promote(fn: Fn) -> None:
                 t.ndef += 1
             else:
                 if k == -1:
-                    err(f'slot %{fn.tmp[l.arg[0].val].name} is read but never stored to')
+                    err(ctx, f'slot %{fn.tmp[l.arg[0].val].name} is read but never stored to')
                 # try to turn loads into copies so we can eliminate them later
                 if l.op in (O.loadsw, O.loaduw) and k == KL:
                     l.op = O.extsb + (l.op - O.loadsb)
@@ -114,11 +114,11 @@ def promote(fn: Fn) -> None:
                         l.op = O.copy
                 else:
                     l.op = O.extsb + (l.op - O.loadsb)
-    if debug['M']:
+    if ctx.debug['M']:
         from . import parse  # deferred to avoid import cycle headaches
 
         sys.stderr.write('\n> After slot promotion:\n')
-        parse.print_fn(fn, sys.stderr)
+        parse.print_fn(ctx, fn, sys.stderr)
 
 
 ##
@@ -220,7 +220,7 @@ def _maxrpo(hd: Blk, b: Blk) -> None:
         hd.loop = b.id
 
 
-def coalesce(fn: Fn) -> None:
+def coalesce(ctx: Context, fn: Fn) -> None:
     # minimize the stack usage by coalescing slots
     sl: list[_Slot] = []
     for n in range(TMP0, fn.ntmp):
@@ -319,7 +319,7 @@ def coalesce(fn: Fn) -> None:
         else:
             sl1.append(s)
     sl = sl1
-    if debug['M']:
+    if ctx.debug['M']:
         sys.stderr.write('\n> Slot coalescing:\n')
         if stk:
             sys.stderr.write('\tkill [')
@@ -431,7 +431,7 @@ def coalesce(fn: Fn) -> None:
                         nopify(i)
                         nopify(i1)
 
-    if debug['M']:
+    if ctx.debug['M']:
         for s0 in sl:
             if s0.s is not s0:
                 continue
@@ -448,4 +448,4 @@ def coalesce(fn: Fn) -> None:
         sys.stderr.write(f'\tsums {freed}/{fused}/{total} (killed/fused/total)\n\n')
         from . import parse  # deferred to avoid import cycle headaches
 
-        parse.print_fn(fn, sys.stderr)
+        parse.print_fn(ctx, fn, sys.stderr)

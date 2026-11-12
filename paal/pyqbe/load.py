@@ -10,7 +10,6 @@ import dataclasses as dc
 import sys
 import typing as ta
 
-from . import util
 from .alias import alias
 from .alias import escapes
 from .bits import MASK64
@@ -51,6 +50,7 @@ from .types import kwide
 from .types import req
 from .types import rsval
 from .types import rtype
+from .util import Context
 from .util import get_con
 from .util import new_con
 from .util import new_tmp
@@ -128,8 +128,10 @@ _LD_BY_SZ: ta.Mapping[int, int] = {
 
 
 class _LoadOpt:
-    def __init__(self) -> None:
+    def __init__(self, ctx: Context) -> None:
         super().__init__()
+
+        self._ctx = ctx
 
         self._curf: Fn = Fn()
         self._inum: int = 0  # current insertion number
@@ -145,7 +147,7 @@ class _LoadOpt:
         )
         self._inum += 1
         self._ilog.append(ist)
-        to = new_tmp('ld', cls, self._curf)
+        to = new_tmp(self._ctx, 'ld', cls, self._curf)
         nn(ist.ins).to = to
         return to
 
@@ -358,7 +360,7 @@ class _LoadOpt:
                 return bail()
             return r1
 
-        r = new_tmp('ld', sl.cls, self._curf)
+        r = new_tmp(self._ctx, 'ld', sl.cls, self._curf)
         p = Phi(to=r, cls=sl.cls)
         ist = _Insert(
             isphi=True,
@@ -438,12 +440,12 @@ class _LoadOpt:
                 ib.append(i.copy())
             b.ins = ib
         self._ilog.clear()
-        if util.debug['M']:
+        if self._ctx.debug['M']:
             from . import parse  # deferred to avoid import cycle headaches
 
             sys.stderr.write('\n> After load elimination:\n')
-            parse.print_fn(fn, sys.stderr)
+            parse.print_fn(self._ctx, fn, sys.stderr)
 
 
-def load_opt(fn: Fn) -> None:
-    _LoadOpt().load_opt(fn)
+def load_opt(ctx: Context, fn: Fn) -> None:
+    _LoadOpt(ctx).load_opt(fn)

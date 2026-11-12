@@ -47,11 +47,10 @@ from .types import Tmp
 from .types import Use
 from .types import req
 from .types import rtype
+from .util import Context
 from .util import clsmerge
-from .util import debug
 from .util import is_cmp
 from .util import new_tmp
-from .util import options
 from .util import phicls
 
 
@@ -144,12 +143,12 @@ def fill_use(fn: Fn) -> None:
             add_use(tmp[ja.val], UJMP, b)
 
 
-def _refindex(t: int, fn: Fn) -> Ref:
-    return new_tmp(fn.tmp[t].name, fn.tmp[t].cls, fn)
+def _refindex(ctx: Context, t: int, fn: Fn) -> Ref:
+    return new_tmp(ctx, fn.tmp[t].name, fn.tmp[t].cls, fn)
 
 
-def _phiins(fn: Fn) -> None:
-    ssa_input = options['ssa_input']
+def _phiins(ctx: Context, fn: Fn) -> None:
+    ssa_input = ctx.options['ssa_input']
     u = BSet(fn.nblk)
     defs = BSet(fn.nblk)
     nt = fn.ntmp
@@ -188,7 +187,7 @@ def _phiins(fn: Fn) -> None:
                         i.arg[1] = r
                 if req(i.to, TMP(t)):
                     if not b.out.has(t):
-                        r = _refindex(t, fn)
+                        r = _refindex(ctx, t, fn)
                         i.to = r
                     else:
                         if not u.has(b.id):
@@ -223,11 +222,11 @@ class _Name:
     up: _Name | None = None
 
 
-def _rendef(r: Ref, b: Blk, stk: list[_Name | None], fn: Fn) -> Ref:
+def _rendef(ctx: Context, r: Ref, b: Blk, stk: list[_Name | None], fn: Fn) -> Ref:
     t = r.val
     if req(r, R) or not fn.tmp[t].visit:
         return r
-    r1 = _refindex(t, fn)
+    r1 = _refindex(ctx, t, fn)
     fn.tmp[r1.val].visit = t
     stk[t] = _Name(r1, b, stk[t])
     return r1
@@ -244,17 +243,17 @@ def _getstk(t: int, b: Blk, stk: list[_Name | None]) -> Ref:
     return n.r
 
 
-def _renblk(b: Blk, stk: list[_Name | None], fn: Fn) -> None:
+def _renblk(ctx: Context, b: Blk, stk: list[_Name | None], fn: Fn) -> None:
     p = b.phi
     while p is not None:
-        p.to = _rendef(p.to, b, stk, fn)
+        p.to = _rendef(ctx, p.to, b, stk, fn)
         p = p.link
     for i in b.ins:
         for m in range(2):
             t = i.arg[m].val
             if rtype(i.arg[m]) == RTMP and fn.tmp[t].visit:
                 i.arg[m] = _getstk(t, b, stk)
-        i.to = _rendef(i.to, b, stk, fn)
+        i.to = _rendef(ctx, i.to, b, stk, fn)
     t = b.jmp.arg.val
     if rtype(b.jmp.arg) == RTMP and fn.tmp[t].visit:
         b.jmp.arg = _getstk(t, b, stk)
@@ -272,19 +271,19 @@ def _renblk(b: Blk, stk: list[_Name | None], fn: Fn) -> None:
             p = p.link
     s1 = b.dom
     while s1 is not None:
-        _renblk(s1, stk, fn)
+        _renblk(ctx, s1, stk, fn)
         s1 = s1.dlink
 
 
-def ssa(fn: Fn) -> None:
+def ssa(ctx: Context, fn: Fn) -> None:
     """Require rpo and use."""
 
     nt = fn.ntmp
     stk: list[_Name | None] = [None] * nt
-    d = debug['L']
-    debug['L'] = False
+    d = ctx.debug['L']
+    ctx.debug['L'] = False
     fill_dom(fn)
-    if debug['N']:
+    if ctx.debug['N']:
         sys.stderr.write('\n> Dominators:\n')
         for b1 in iter_blks(fn):
             if b1.dom is None:
@@ -296,13 +295,13 @@ def ssa(fn: Fn) -> None:
                 db = db.dlink
             sys.stderr.write('\n')
     fill_fron(fn)
-    fill_live(fn)
-    _phiins(fn)
-    _renblk(nn(fn.start), stk, fn)
-    debug['L'] = d
-    if debug['N']:
+    fill_live(ctx, fn)
+    _phiins(ctx, fn)
+    _renblk(ctx, nn(fn.start), stk, fn)
+    ctx.debug['L'] = d
+    if ctx.debug['N']:
         sys.stderr.write('\n> After SSA construction:\n')
-        parse.print_fn(fn, sys.stderr)
+        parse.print_fn(ctx, fn, sys.stderr)
 
 
 def _phicheck(p: Phi, b: Blk, t: Ref) -> bool:
@@ -314,16 +313,16 @@ def _phicheck(p: Phi, b: Blk, t: Ref) -> bool:
     return False
 
 
-def ssacheck(fn: Fn) -> None:
+def ssacheck(ctx: Context, fn: Fn) -> None:
     """Require use and ssa."""
 
     for tv in range(TMP0, fn.ntmp):
         t = fn.tmp[tv]
         if t.ndef > 1:
-            err(f'ssa temporary %{t.name} defined more than once')
+            err(ctx, f'ssa temporary %{t.name} defined more than once')
         if t.nuse > 0 and t.ndef == 0:
             bu = fn.rpo[nn(t.use)[0].bid]
-            _ssa_err(t, bu)
+            _ssa_err(ctx, t, bu)
     for b in iter_blks(fn):
         p = b.phi
         while p is not None:
@@ -334,10 +333,10 @@ def ssacheck(fn: Fn) -> None:
                 bu = fn.rpo[u.bid]
                 if u.type == UPHI:
                     if _phicheck(nn(u.u_phi), b, r):
-                        _ssa_err(t, bu)
+                        _ssa_err(ctx, t, bu)
                 else:
                     if bu is not b and not sdom(b, bu):
-                        _ssa_err(t, bu)
+                        _ssa_err(ctx, t, bu)
             p = p.link
         for i in b.ins:
             if rtype(i.to) != RTMP:
@@ -349,18 +348,18 @@ def ssacheck(fn: Fn) -> None:
                 bu = fn.rpo[u.bid]
                 if u.type == UPHI:
                     if _phicheck(nn(u.u_phi), b, r):
-                        _ssa_err(t, bu)
+                        _ssa_err(ctx, t, bu)
                 else:
                     if bu is b:
                         if u.type == UINS and nn(u.u_ins).iid <= i.iid:
-                            _ssa_err(t, bu)
+                            _ssa_err(ctx, t, bu)
                     else:
                         if not sdom(b, bu):
-                            _ssa_err(t, bu)
+                            _ssa_err(ctx, t, bu)
 
 
-def _ssa_err(t: Tmp, bu: Blk) -> None:
+def _ssa_err(ctx: Context, t: Tmp, bu: Blk) -> None:
     if t.visit:
         die(f'%{t.name} violates ssa invariant')
     else:
-        err(f'ssa temporary %{t.name} is used undefined in @{bu.name}')
+        err(ctx, f'ssa temporary %{t.name} is used undefined in @{bu.name}')

@@ -26,6 +26,9 @@ from ..pyasm.sections import SectionKind
 from ..pyasm.text.parsing import assemble_text
 
 
+##
+
+
 class TextStageResult(ta.NamedTuple):
     data: bytes          # the .text bytes, no relocations
     asm: str | None      # the assembly text, when asked for (diagnostics)

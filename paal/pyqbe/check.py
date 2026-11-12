@@ -7,6 +7,10 @@ conditions; ``err`` for fatal user-facing errors (e.g. malformed IL), which carr
 import typing as ta
 
 
+if ta.TYPE_CHECKING:
+    from .util import Context
+
+
 T = ta.TypeVar('T')
 
 
@@ -33,22 +37,6 @@ class QbeParseError(QbeError):
 # Current parse location, set by the parser so that ``err`` can report ``qbe:path:line:``.
 
 
-inpath: str = '-'
-lnum: int = 0
-
-
-def set_inpath(p: str) -> None:
-    global inpath
-
-    inpath = p
-
-
-def set_lnum(n: int) -> None:
-    global lnum
-
-    lnum = n
-
-
 def check(cond: object, msg: str = '') -> None:
     if not cond:
         raise QbeCheckError(msg or 'check failed')
@@ -66,5 +54,5 @@ def die(*parts: object) -> ta.NoReturn:
     raise QbeDieError(' '.join(str(p) for p in parts))
 
 
-def err(msg: str) -> ta.NoReturn:
-    raise QbeParseError(f'qbe:{inpath}:{lnum}: {msg}')
+def err(ctx: Context, msg: str) -> ta.NoReturn:
+    raise QbeParseError(f'qbe:{ctx.inpath}:{ctx.lnum}: {msg}')

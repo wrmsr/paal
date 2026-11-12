@@ -8,6 +8,7 @@ from ..types import TMP0
 ##
 # Registers (qbe enum Amd64Reg).
 
+
 RAX = 1  # caller-save
 RCX = 2  # caller-save
 RDX = 3  # caller-save

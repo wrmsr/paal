@@ -1,3 +1,4 @@
+# ruff: noqa: SLF001
 """
 Shared machinery — the translation of qbe's ``util.c`` (plus the globals from ``main.c``).
 
@@ -10,6 +11,7 @@ qbe's pool allocators (``alloc``/``freeall``) and growable vectors (``vnew``/``v
 objects are constructed directly and lists grow natively. Wherever C copies ``Ins`` structs by value out of the
 scratch buffer (``idup``/``add_ins``/``emiti``), this port copies the objects, preserving value semantics.
 """
+import dataclasses as dc
 import typing as ta
 
 from .bits import wrap64
@@ -78,52 +80,125 @@ from .types import Typ
 from .types import rtype
 
 
+T = ta.TypeVar('T')
+U = ta.TypeVar('U')
+
+
 ##
 # Global state (qbe util.c statics + main.c globals).
 
-# The aggregate type table (qbe's `Typ *typ`). Mutated in place only (never reassigned), so direct imports stay valid.
-typ: list[Typ] = []
 
-# The instruction scratch buffer (qbe's `Ins insb[NIns], *curi`). One shared zero Ins fills unused slots, mirroring
-# C's zero-initialized static array; slots are only ever written by whole-object reassignment.
-insb: list[Ins] = [Ins()] * NINS
-curi: int = 0
-
-# The selected target (qbe main.c's `Target T`), set via set_target() before compiling.
-T: Target = Target(name='')
-
-# Debug-dump flags (qbe main.c's `char debug['Z'+1]`).
-debug: dict[str, bool] = {chr(c): False for c in range(ord('A'), ord('Z') + 1)}
-
-# Options beyond upstream qbe (paal extensions; all default off, so default output stays byte-identical to qbe's):
-#   'ssa_input' - the caller promises every temp has a single definition that dominates its uses (paal's generated IL
-#                 does, by construction). SSA construction then skips phi insertion for such temps instead of
-#                 rescanning the whole function per temp - linear instead of quadratic on SSA-form input. The output is
-#                 equivalent but not byte-identical to upstream's (upstream renames those temps, which shifts register
-#                 allocation tie-breaks), which is why it is opt-in.
-options: dict[str, bool] = {
-    'ssa_input': False,
-    # an extension for diagnostics: keep the IL's `#` comments, each on the block it appears in, and write them after
-    # that block's label in the asm. They never enter the IR - no pass sees them - so the code is the same either way.
-    'comments': False,
-    # an extension for code that cannot carry a data section (paal's jitted code): amd64's float subtraction into its
-    # subtrahend's register goes through the reserved xmm15, as division does, instead of negating - which reads a
-    # sign mask from a data-section constant.
-    'textonly': False,
-}
-
-# String interning table (qbe's itbl); ids are dense indices here, opaque handles either way.
-_intern_ids: dict[str, int] = {}
-_intern_strs: list[str] = []
-
-# new_tmp's static name counter.
-_tmp_counter: int = 0
+_NOT_SET = object()
 
 
-def set_target(t: Target) -> None:
-    global T
+class ContextKey(ta.Generic[T]):
+    @dc.dataclass(frozen=True)
+    class Factory(ta.Generic[U]):
+        fn: ta.Callable[[Context], U]
 
-    T = t
+        def __call__(self, ctx: Context) -> U:
+            return self.fn(ctx)
+
+    _default: T | Factory[T] = ta.cast(ta.Any, _NOT_SET)
+
+    @ta.final
+    def __new__(cls):
+        raise TypeError
+
+
+class Context:
+    def __init__(self) -> None:
+        super().__init__()
+
+        # The aggregate type table (qbe's `Typ *typ`). Mutated in place only (never reassigned), so direct imports stay
+        # valid.
+        self.typ: list[Typ] = []
+
+        # The instruction scratch buffer (qbe's `Ins insb[NIns], *curi`). One shared zero Ins fills unused slots,
+        # mirroring C's zero-initialized static array; slots are only ever written by whole-object reassignment.
+        self.insb: list[Ins] = [Ins()] * NINS
+        self.curi: int = 0
+
+        # The selected target (qbe main.c's `Target T`), set via set_target() before compiling.
+        self.T: Target = Target(name='')
+
+        # Debug-dump flags (qbe main.c's `char debug['Z'+1]`).
+        self.debug: dict[str, bool] = {chr(c): False for c in range(ord('A'), ord('Z') + 1)}
+
+        # Options beyond upstream qbe (paal extensions; all default off, so default output stays byte-identical to
+        # qbe's):
+        #   'ssa_input':
+        #     the caller promises every temp has a single definition that dominates its uses (paal's generated IL does,
+        #     by construction). SSA construction then skips phi insertion for such temps instead of rescanning the whole
+        #     function per temp - linear instead of quadratic on SSA-form input. The output is equivalent but not
+        #     byte-identical to upstream's (upstream renames those temps, which shifts register allocation tie-breaks),
+        #     which is why it is opt-in.
+        self.options: dict[str, bool] = {
+            'ssa_input': False,
+            # an extension for diagnostics: keep the IL's `#` comments, each on the block it appears in, and write them
+            # after that block's label in the asm. They never enter the IR - no pass sees them - so the code is the same
+            # either way.
+            'comments': False,
+            # an extension for code that cannot carry a data section (paal's jitted code): amd64's float subtraction
+            # into its subtrahend's register goes through the reserved xmm15, as division does, instead of negating -
+            # which reads a sign mask from a data-section constant.
+            'textonly': False,
+        }
+
+        # String interning table (qbe's itbl); ids are dense indices here, opaque handles either way.
+        self._intern_ids: dict[str, int] = {}
+        self._intern_strs: list[str] = []
+
+        # new_tmp's static name counter.
+        self._tmp_counter: int = 0
+
+        self.storage: dict[type[ContextKey], ta.Any] = {}
+
+        self.inpath: str = '-'
+        self.lnum: int = 0
+
+    def __getitem__(self, key: type[ContextKey[T]]) -> T:
+        try:
+            return self.storage[key]
+        except KeyError:
+            if (dfl := key._default) is _NOT_SET:  # noqa
+                raise
+            if isinstance(dfl, ContextKey.Factory):
+                dfl = dfl(self)
+            self.storage[key] = dfl
+            return dfl
+
+    @ta.overload
+    def get(self, key: type[ContextKey[T]], default: U) -> T | U:
+        ...
+
+    @ta.overload
+    def get(self, key: type[ContextKey[T]]) -> T | None:
+        ...
+
+    def get(self, key, default=None):
+        return self.storage.get(key, default)
+
+    def __setitem__(self, key: type[ContextKey[T]], value: T) -> None:
+        self.storage[key] = value
+
+    def __delitem__(self, key: type[ContextKey[T]]) -> None:
+        del self.storage[key]
+
+
+##
+
+
+def set_target(ctx: Context, t: Target) -> None:
+    ctx.T = t
+
+
+def set_inpath(ctx: Context, p: str) -> None:
+    ctx.inpath = p
+
+
+def set_lnum(ctx: Context, n: int) -> None:
+    ctx.lnum = n
 
 
 ##
@@ -138,18 +213,18 @@ def strhash(s: str) -> int:
     return h
 
 
-def intern(s: str) -> int:
-    i = _intern_ids.get(s)
+def intern(ctx: Context, s: str) -> int:
+    i = ctx._intern_ids.get(s)
     if i is None:
-        i = len(_intern_strs)
-        _intern_ids[s] = i
-        _intern_strs.append(s)
+        i = len(ctx._intern_strs)
+        ctx._intern_ids[s] = i
+        ctx._intern_strs.append(s)
     return i
 
 
-def str_(id_: int) -> str:
-    check(id_ < len(_intern_strs))
-    return _intern_strs[id_]
+def str_(ctx: Context, id_: int) -> str:
+    check(id_ < len(ctx._intern_strs))
+    return ctx._intern_strs[id_]
 
 
 ##
@@ -227,17 +302,15 @@ def argcls(i: Ins, n: int) -> int:
     return optab[i.op].argcls[n][i.cls]
 
 
-def emit(op: int, k: int, to: Ref, arg0: Ref, arg1: Ref) -> None:
-    global curi
-
-    if curi == 0:
+def emit(ctx: Context, op: int, k: int, to: Ref, arg0: Ref, arg1: Ref) -> None:
+    if ctx.curi == 0:
         die('emit, too many instructions')
-    curi -= 1
-    insb[curi] = Ins(op, k, to, [arg0, arg1])
+    ctx.curi -= 1
+    ctx.insb[ctx.curi] = Ins(op, k, to, [arg0, arg1])
 
 
-def emiti(i: Ins) -> None:
-    emit(i.op, i.cls, i.to, i.arg[0], i.arg[1])
+def emiti(ctx: Context, i: Ins) -> None:
+    emit(ctx, i.op, i.cls, i.to, i.arg[0], i.arg[1])
 
 
 def nopify(i: Ins) -> None:
@@ -325,15 +398,13 @@ def phiarg(p: Phi, b: Blk) -> Ref:
     return p.arg[n]
 
 
-def new_tmp(prfx: str | None, k: int, fn: Fn) -> Ref:
-    global _tmp_counter
-
+def new_tmp(ctx: Context, prfx: str | None, k: int, fn: Fn) -> Ref:
     t = fn.ntmp
     tmp = Tmp()
     fn.tmp.append(tmp)
     if prfx is not None:
-        _tmp_counter += 1
-        tmp.name = f'{prfx}.{_tmp_counter}'
+        ctx._tmp_counter += 1
+        tmp.name = f'{prfx}.{ctx._tmp_counter}'
     tmp.cls = k
     tmp.slot = -1
     tmp.nuse = 1
@@ -406,24 +477,24 @@ def is_con_bits(fn: Fn, r: Ref) -> int | None:
     return None
 
 
-def salloc(rt: Ref, rs: Ref, fn: Fn) -> None:
+def salloc(ctx: Context, rt: Ref, rs: Ref, fn: Fn) -> None:
     # we need to make sure the stack remains aligned (rsp = 0) mod 16
     fn.dynalloc = True
     if rtype(rs) == RCON:
         sz = fn.con[rs.val].bits
         if sz < 0 or sz >= 2**31 - 1 - 15:
-            err(f'invalid alloc size {sz}')
+            err(ctx, f'invalid alloc size {sz}')
         sz = (sz + 15) & -16
-        emit(O.salloc, KL, rt, get_con(sz, fn), R)
+        emit(ctx, O.salloc, KL, rt, get_con(sz, fn), R)
     else:
         # r0 = (r + 15) & -16
-        r0 = new_tmp('isel', KL, fn)
-        r1 = new_tmp('isel', KL, fn)
-        emit(O.salloc, KL, rt, r0, R)
-        emit(O.and_, KL, r0, r1, get_con(-16, fn))
-        emit(O.add, KL, r1, rs, get_con(15, fn))
+        r0 = new_tmp(ctx, 'isel', KL, fn)
+        r1 = new_tmp(ctx, 'isel', KL, fn)
+        emit(ctx, O.salloc, KL, rt, r0, R)
+        emit(ctx, O.and_, KL, r0, r1, get_con(-16, fn))
+        emit(ctx, O.add, KL, r1, rs, get_con(15, fn))
         if fn.tmp[rs.val].slot != -1:
-            err(f'unlikely alloc argument %{fn.tmp[rs.val].name} for %{fn.tmp[rt.val].name}')
+            err(ctx, f'unlikely alloc argument %{fn.tmp[rs.val].name} for %{fn.tmp[rt.val].name}')
 
 
 def dumpts(bs: BSet, tmp: list[Tmp], f: ta.TextIO) -> None:

@@ -67,6 +67,7 @@ from .types import kwide
 from .types import req
 from .types import rtype
 from .types import symeq
+from .util import Context
 from .util import new_con
 
 
@@ -282,9 +283,9 @@ def foldint(res: Con, op: int, w: bool, cl: Con, cr: Con) -> bool:
     return False
 
 
-def foldflt(res: Con, op: int, w: bool, cl: Con, cr: Con) -> None:
+def foldflt(ctx: Context, res: Con, op: int, w: bool, cl: Con, cr: Con) -> None:
     if cl.type != CBITS or cr.type != CBITS:
-        err(f"invalid address operand for '{optab[op].name}'")
+        err(ctx, f"invalid address operand for '{optab[op].name}'")
     if w:
         ld = bits_to_f64(cl.bits)
         rd = bits_to_f64(cr.bits)
@@ -357,13 +358,13 @@ def _fdiv(a: float, b: float) -> float:
     return a / b
 
 
-def _opfold(op: int, cls: int, cl: Con, cr: Con, fn: Fn) -> Ref:
+def _opfold(ctx: Context, op: int, cls: int, cl: Con, cr: Con, fn: Fn) -> Ref:
     c = Con()
     if cls in (KW, KL):
         if foldint(c, op, cls == KL, cl, cr):
             return R
     else:
-        foldflt(c, op, cls == KD, cl, cr)
+        foldflt(ctx, c, op, cls == KD, cl, cr)
     if not kwide(cls):
         c.bits &= 0xFFFFFFFF
     r = new_con(c, fn)
@@ -371,7 +372,7 @@ def _opfold(op: int, cls: int, cl: Con, cr: Con, fn: Fn) -> Ref:
     return r
 
 
-def foldref(fn: Fn, i: Ins) -> Ref:
+def foldref(ctx: Context, fn: Fn, i: Ins) -> Ref:
     """Used by GVN."""
 
     if rtype(i.to) != RTMP:
@@ -386,5 +387,5 @@ def foldref(fn: Fn, i: Ins) -> Ref:
         if rtype(rr) != RCON:
             return R
         cr = fn.con[rr.val]
-        return _opfold(i.op, i.cls, cl, cr, fn)
+        return _opfold(ctx, i.op, i.cls, cl, cr, fn)
     return R

@@ -16,6 +16,10 @@ from .bits import MASK64
 from .check import check
 
 
+if ta.TYPE_CHECKING:
+    from .util import Context
+
+
 ##
 # Sizing constants (qbe all.h)
 
@@ -768,11 +772,11 @@ class Target:
     retregs: ta.Callable[[Ref, list[int] | None], int] | None = None
     argregs: ta.Callable[[Ref, list[int] | None], int] | None = None
     memargs: ta.Callable[[int], int] | None = None
-    abi0: ta.Callable[[Fn], None] | None = None
-    abi1: ta.Callable[[Fn], None] | None = None
-    isel: ta.Callable[[Fn], None] | None = None
-    emitfn: ta.Callable[[Fn, ta.Any], None] | None = None
-    emitfin: ta.Callable[[ta.Any], None] | None = None
+    abi0: ta.Callable[[Context, Fn], None] | None = None
+    abi1: ta.Callable[[Context, Fn], None] | None = None
+    isel: ta.Callable[[Context, Fn], None] | None = None
+    emitfn: ta.Callable[[Context, Fn, ta.Any], None] | None = None
+    emitfin: ta.Callable[[Context, ta.Any], None] | None = None
     asloc: str = ''
     assym: str = ''
     cansel: bool = False

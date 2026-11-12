@@ -6,12 +6,13 @@ from .ops import is_argbh
 from .ops import is_parbh
 from .ops import is_retbh
 from .types import Fn
+from .util import Context
 
 
 ##
 
 
-def elimsb(fn: Fn) -> None:
+def elimsb(ctx: Context, fn: Fn) -> None:
     """Eliminate sub-word abi op variants for targets that treat char/short/... as words with arbitrary high bits."""
 
     for b in iter_blks(fn):

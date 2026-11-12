@@ -11,10 +11,8 @@ import re
 import typing as ta
 
 from . import cfg
-from . import util
 from .bits import MASK64
 from .bits import wrap64
-from .check import QbeParseError
 from .check import check
 from .check import nn
 from .ops import NPUBOP
@@ -82,11 +80,15 @@ from .types import f64_to_bits
 from .types import req
 from .types import rsval
 from .types import rtype
+from .util import Context
 from .util import clsmerge
+from .util import err
 from .util import idup
 from .util import intern
 from .util import new_con
 from .util import new_tmp
+from .util import set_inpath
+from .util import set_lnum
 from .util import str_
 
 
@@ -301,15 +303,13 @@ def _isalpha(c: str) -> bool:
 class _Parser:
     def __init__(
             self,
+            ctx: Context,
             inpath: str,
-            set_inpath: ta.Callable[[str], None] | None = None,
-            set_lnum: ta.Callable[[int], None] | None = None,
     ) -> None:
         super().__init__()
 
+        self._ctx = ctx
         self._inpath = inpath
-        self._set_inpath = set_inpath
-        self._set_lnum = set_lnum
 
         # Lexer state.
         self._inf: str = ''
@@ -333,7 +333,7 @@ class _Parser:
     #
 
     def err(self, msg: str) -> ta.NoReturn:
-        raise QbeParseError(f'qbe:{self._inpath}:{self._lnum}: {msg}')
+        raise err(self._ctx, msg)
 
     #
 
@@ -350,8 +350,7 @@ class _Parser:
 
     def _bump_lnum(self) -> None:
         self._lnum += 1
-        if (set_lnum := self._set_lnum) is not None:
-            set_lnum(self._lnum)
+        set_lnum(self._ctx, self._lnum)
 
     def _getint(self) -> int:
         m = _INT_PAT.match(self._inf, self._pos)
@@ -444,7 +443,7 @@ class _Parser:
                 if c == '\n' or c == '':
                     break
                 text.append(c)
-            if util.options['comments']:
+            if self._ctx.options['comments']:
                 self._keep_comment(''.join(text).strip())
             self._bump_lnum()
             return TNL
@@ -491,7 +490,7 @@ class _Parser:
             return TMP(t)
         t = self.curf.ntmp
         self._tmph[tokval.str] = t
-        new_tmp(None, KX, self.curf)
+        new_tmp(self._ctx, None, KX, self.curf)
         self.curf.tmp[t].name = tokval.str
         return TMP(t)
 
@@ -523,13 +522,13 @@ class _Parser:
             if tok != TGLO:
                 return R
             c.type = CADDR
-            c.sym.id = intern(tokval.str)
+            c.sym.id = intern(self._ctx, tokval.str)
         return new_con(c, self.curf)
 
     def _findtyp(self, i: int) -> int:
         while i > 0:
             i -= 1
-            if tokval.str == util.typ[i].name:
+            if tokval.str == self._ctx.typ[i].name:
                 return i
         return self.err(f'undefined type :{tokval.str}')
 
@@ -538,7 +537,7 @@ class _Parser:
 
         t = self._next()
         if t == TTYP:
-            return KC, self._findtyp(len(util.typ))
+            return KC, self._findtyp(len(self._ctx.typ))
         if t == TSB:
             return KSB, 0
         if t == TUB:
@@ -562,7 +561,7 @@ class _Parser:
         vararg = False
         self.expect(TLPAREN)
         while self._peek() != TRPAREN:
-            if util.curi >= NINS:
+            if self._ctx.curi >= NINS:
                 self.err('too many instructions')
             if not arg and vararg:
                 self.err("no parameters allowed after '...'")
@@ -575,8 +574,8 @@ class _Parser:
                     self.err("only one '...' allowed")
                 vararg = True
                 if arg:
-                    util.insb[util.curi] = Ins(O.argv, 0, R, [R, R])
-                    util.curi += 1
+                    self._ctx.insb[self._ctx.curi] = Ins(O.argv, 0, R, [R, R])
+                    self._ctx.curi += 1
                 self._next()
             else:
                 if t == TENV:
@@ -613,8 +612,8 @@ class _Parser:
                         i = Ins(O.arg, k, R, [r, R])
                     else:
                         i = Ins(O.par, k, r, [R, R])
-                util.insb[util.curi] = i
-                util.curi += 1
+                self._ctx.insb[self._ctx.curi] = i
+                self._ctx.curi += 1
             if self._peek() == TRPAREN:
                 break
             self.expect(TCOMMA)
@@ -651,16 +650,16 @@ class _Parser:
         self._plink = p
 
     def _closeblk(self) -> None:
-        idup(nn(self.curb), util.insb[0:util.curi])
+        idup(nn(self.curb), self._ctx.insb[0:self._ctx.curi])
         self._blink = self.curb
-        util.curi = 0
+        self._ctx.curi = 0
 
     def _ins_tail(self, op: int, k: int, r: Ref, arg0: Ref, arg1: Ref) -> int:
         # the Ins: label of qbe's parseline
-        if util.curi >= NINS:
+        if self._ctx.curi >= NINS:
             self.err('too many instructions')
-        util.insb[util.curi] = Ins(op, k, r, [arg0, arg1])
-        util.curi += 1
+        self._ctx.insb[self._ctx.curi] = Ins(op, k, r, [arg0, arg1])
+        self._ctx.curi += 1
         return PINS
 
     def _parseline(self, ps: int) -> int:
@@ -816,18 +815,18 @@ class _Parser:
             return PPHI
 
         if op == TBLIT:
-            if util.curi >= NINS - 1:
+            if self._ctx.curi >= NINS - 1:
                 self.err('too many instructions')
-            util.insb[util.curi] = Ins(O.blit0, 0, R, [arg[0], arg[1]])
-            util.curi += 1
+            self._ctx.insb[self._ctx.curi] = Ins(O.blit0, 0, R, [arg[0], arg[1]])
+            self._ctx.curi += 1
             if rtype(arg[2]) != RCON:
                 self.err('blit size must be constant')
             c = self.curf.con[arg[2].val]
             rr = INT(c.bits)
             if c.type != CBITS or rsval(rr) < 0 or rsval(rr) != c.bits:
                 self.err('invalid blit size')
-            util.insb[util.curi] = Ins(O.blit1, 0, R, [rr, R])
-            util.curi += 1
+            self._ctx.insb[self._ctx.curi] = Ins(O.blit1, 0, R, [rr, R])
+            self._ctx.curi += 1
             return PINS
 
         if op >= NPUBOP:
@@ -917,13 +916,13 @@ class _Parser:
         # the cast stops mypy from narrowing the global to None across the _parseline calls below
         self.curb = ta.cast('Blk | None', None)
         self._nblk = 0
-        util.curi = 0
+        self._ctx.curi = 0
         self.curf = Fn()
         for i in range(TMP0):
-            if util.T.fpr0 <= i < util.T.fpr0 + util.T.nfpr:
-                new_tmp(None, KD, self.curf)
+            if self._ctx.T.fpr0 <= i < self._ctx.T.fpr0 + self._ctx.T.nfpr:
+                new_tmp(self._ctx, None, KD, self.curf)
             else:
-                new_tmp(None, KL, self.curf)
+                new_tmp(self._ctx, None, KL, self.curf)
         self.curf.con.append(Con(type=CBITS, bits=0xDEADDEAD))  # UNDEF
         self.curf.con.append(Con(type=CBITS, bits=0))
         self.curf.lnk = dc.replace(lnk)
@@ -979,8 +978,8 @@ class _Parser:
                 type_, s, a = FB, 1, 0
             elif t == TTYP:
                 type_ = FTYP
-                ty1_idx = self._findtyp(len(util.typ) - 1)
-                ty1 = util.typ[ty1_idx]
+                ty1_idx = self._findtyp(len(self._ctx.typ) - 1)
+                ty1 = self._ctx.typ[ty1_idx]
                 s = ty1.size
                 a = ty1.align
             else:
@@ -1022,7 +1021,7 @@ class _Parser:
     def _parsetyp(self) -> None:
         # be careful if extending the syntax to handle nested types: any reference to typ[] might be invalidated!
         ty = Typ()
-        util.typ.append(ty)
+        self._ctx.typ.append(ty)
         ty.isdark = False
         ty.isunion = False
         ty.align = -1
@@ -1196,13 +1195,11 @@ class _Parser:
         self._inf = f.read()
         self._pos = 0
         self._inpath = path
-        if (set_inpath := self._set_inpath) is not None:
-            set_inpath(path)
+        set_inpath(self._ctx, path)
         self._lnum = 1
-        if (set_lnum := self._set_lnum) is not None:
-            set_lnum(1)
+        set_lnum(self._ctx, 1)
         self._thead = TXXX
-        util.typ.clear()
+        self._ctx.typ.clear()
         while True:
             lnk = Lnk()
             t = self._parselnk(lnk)
@@ -1223,22 +1220,16 @@ class _Parser:
 
 
 def parse(
+        ctx: Context,
         f: ta.TextIO,
         path: str,
         dbgfile: ta.Callable[[str], None],
         data: ta.Callable[[Dat], None],
         func: ta.Callable[[Fn], None],
-        set_inpath: ta.Callable[[str], None] | None = None,
-        set_lnum: ta.Callable[[int], None] | None = None,
 ) -> None:
-    if set_inpath is None:
-        from .check import set_inpath
-    if set_lnum is None:
-        from .check import set_lnum
     _Parser(
+        ctx,
         path,
-        set_inpath,
-        set_lnum,
     ).parse(
         f,
         path,
@@ -1252,7 +1243,7 @@ def parse(
 # Printers (qbe printcon/printref/printfn).
 
 
-def print_con(c: Con, f: ta.TextIO) -> None:
+def print_con(ctx: Context, c: Con, f: ta.TextIO) -> None:
     if c.type == CUNDEF:
         pass
     elif c.type == CADDR:
@@ -1260,7 +1251,7 @@ def print_con(c: Con, f: ta.TextIO) -> None:
             f.write('extern ')
         if c.sym.type & STHR:
             f.write('thread ')
-        f.write(f'${str_(c.sym.id)}')
+        f.write(f'${str_(ctx, c.sym.id)}')
         if c.bits:
             f.write(f'{c.bits:+}')
     elif c.type == CBITS:
@@ -1272,7 +1263,7 @@ def print_con(c: Con, f: ta.TextIO) -> None:
             f.write(str(c.bits))
 
 
-def print_ref(r: Ref, fn: Fn, f: ta.TextIO) -> None:
+def print_ref(ctx: Context, r: Ref, fn: Fn, f: ta.TextIO) -> None:
     t = rtype(r)
     if t == RTMP:
         if r.val < TMP0:
@@ -1283,30 +1274,30 @@ def print_ref(r: Ref, fn: Fn, f: ta.TextIO) -> None:
         if req(r, UNDEF):
             f.write('UNDEF')
         else:
-            print_con(fn.con[r.val], f)
+            print_con(ctx, fn.con[r.val], f)
     elif t == RSLOT:
         f.write(f'S{rsval(r)}')
     elif t == RCALL:
         f.write(f'{r.val:04x}')
     elif t == RTYPE:
-        f.write(f':{util.typ[r.val].name}')
+        f.write(f':{ctx.typ[r.val].name}')
     elif t == RMEM:
         first = True
         m = fn.mem[r.val]
         f.write('[')
         if m.offset.type != CUNDEF:
-            print_con(m.offset, f)
+            print_con(ctx, m.offset, f)
             first = False
         if not req(m.base, R):
             if not first:
                 f.write(' + ')
-            print_ref(m.base, fn, f)
+            print_ref(ctx, m.base, fn, f)
             first = False
         if not req(m.index, R):
             if not first:
                 f.write(' + ')
             f.write(f'{m.scale} * ')
-            print_ref(m.index, fn, f)
+            print_ref(ctx, m.index, fn, f)
         f.write(']')
     elif t == RINT:
         f.write(str(rsval(r)))
@@ -1330,19 +1321,19 @@ _CLS_SUFFIX_OPS = (
 )
 
 
-def print_fn(fn: Fn, f: ta.TextIO) -> None:
+def print_fn(ctx: Context, fn: Fn, f: ta.TextIO) -> None:
     f.write(f'function ${fn.name}() {{\n')
     for b in cfg.iter_blks(fn):
         f.write(f'@{b.name}\n')
         p = b.phi
         while p is not None:
             f.write('\t')
-            print_ref(p.to, fn, f)
+            print_ref(ctx, p.to, fn, f)
             f.write(f' ={_KTOC[p.cls]} phi ')
             check(p.narg > 0)
             for n in range(p.narg):
                 f.write(f'@{p.blk[n].name} ')
-                print_ref(p.arg[n], fn, f)
+                print_ref(ctx, p.arg[n], fn, f)
                 if n == p.narg - 1:
                     f.write('\n')
                 else:
@@ -1351,7 +1342,7 @@ def print_fn(fn: Fn, f: ta.TextIO) -> None:
         for i in b.ins:
             f.write('\t')
             if not req(i.to, R):
-                print_ref(i.to, fn, f)
+                print_ref(ctx, i.to, fn, f)
                 f.write(f' ={_KTOC[i.cls]} ')
             check(bool(optab[i.op].name))
             f.write(optab[i.op].name)
@@ -1359,19 +1350,19 @@ def print_fn(fn: Fn, f: ta.TextIO) -> None:
                 f.write(_KTOC[i.cls])
             if not req(i.arg[0], R):
                 f.write(' ')
-                print_ref(i.arg[0], fn, f)
+                print_ref(ctx, i.arg[0], fn, f)
             if not req(i.arg[1], R):
                 f.write(', ')
-                print_ref(i.arg[1], fn, f)
+                print_ref(ctx, i.arg[1], fn, f)
             f.write('\n')
         jt = b.jmp.type
         if is_ret(jt):
             f.write(f'\t{J(jt).name}')
             if jt != J.ret0 or not req(b.jmp.arg, R):
                 f.write(' ')
-                print_ref(b.jmp.arg, fn, f)
+                print_ref(ctx, b.jmp.arg, fn, f)
             if jt == J.retc:
-                f.write(f', :{util.typ[fn.retty].name}')
+                f.write(f', :{ctx.typ[fn.retty].name}')
             f.write('\n')
         elif jt == J.hlt:
             f.write('\thlt\n')
@@ -1381,7 +1372,7 @@ def print_fn(fn: Fn, f: ta.TextIO) -> None:
         else:
             f.write(f'\t{J(jt).name} ')
             if jt == J.jnz:
-                print_ref(b.jmp.arg, fn, f)
+                print_ref(ctx, b.jmp.arg, fn, f)
                 f.write(', ')
             check(b.s1 is not None and b.s2 is not None)
             f.write(f'@{nn(b.s1).name}, @{nn(b.s2).name}\n')

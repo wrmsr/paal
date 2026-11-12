@@ -39,6 +39,8 @@ from ..types import kwide
 from ..types import req
 from ..types import rsval
 from ..types import rtype
+from ..util import Context
+from ..util import ContextKey
 from ..util import str_
 from .types import A0
 from .types import A7
@@ -57,6 +59,7 @@ from .types import TP
 
 
 ##
+
 
 _KI = -1  # matches Kw and Kl
 _KA = -2  # matches all classes
@@ -180,330 +183,332 @@ def _build_rname() -> ta.Mapping[int, str]:
 _RNAME = _build_rname()
 
 
-def _slot(r: Ref, fn: Fn) -> int:
-    s = rsval(r)
-    check(s <= fn.slot)
-    if s < 0:
-        return 8 * -s
-    return -4 * (fn.slot - s)
+class _Rv64Emitfn:
+    def __init__(self, ctx: Context) -> None:
+        super().__init__()
 
+        self._ctx = ctx
 
-def _emitaddr(c: Con, f: ta.TextIO) -> None:
-    check((c.sym.type & ~SEXT) == SGLO)
-    f.write(str_(c.sym.id))
-    if c.bits:
-        # qbe e786f06 - TODO upstream: fix isel to ensure no offset for SGlo
-        if c.sym.type & SEXT:
-            die('extern with offset is not supported')
-        f.write(f'+{c.bits}')
+    def _slot(self, r: Ref, fn: Fn) -> int:
+        s = rsval(r)
+        check(s <= fn.slot)
+        if s < 0:
+            return 8 * -s
+        return -4 * (fn.slot - s)
 
+    def _emitaddr(self, c: Con, f: ta.TextIO) -> None:
+        check((c.sym.type & ~SEXT) == SGLO)
+        f.write(str_(self._ctx, c.sym.id))
+        if c.bits:
+            # qbe e786f06 - TODO upstream: fix isel to ensure no offset for SGlo
+            if c.sym.type & SEXT:
+                die('extern with offset is not supported')
+            f.write(f'+{c.bits}')
 
-def _emitf(s: str, i: Ins, fn: Fn, f: ta.TextIO) -> None:
-    clschr = ('w', 'l', 's', 'd')
+    def _emitf(self, s: str, i: Ins, fn: Fn, f: ta.TextIO) -> None:
+        clschr = ('w', 'l', 's', 'd')
 
-    f.write('\t')
-    pc = 0
-    while True:
-        k = i.cls
-        while pc < len(s) and s[pc] != '%':
-            f.write(s[pc])
-            pc += 1
-        if pc >= len(s):
-            f.write('\n')
-            return
-        pc += 1  # skip '%'
-        c = s[pc]
-        pc += 1
-        if c == '?':
-            if kbase(k) == 0:
-                f.write('t6')
-            else:
-                f.write('ft11')
-        elif c == 'k':
-            if i.cls != KL:
-                f.write(clschr[i.cls])
-        elif c in ('=', '0'):
-            r = i.to if c == '=' else i.arg[0]
-            check(is_reg(r))
-            f.write(_RNAME[r.val])
-        elif c == '1':
-            r = i.arg[1]
-            rt = rtype(r)
-            if rt == RTMP:
-                check(is_reg(r))
-                f.write(_RNAME[r.val])
-            elif rt == RCON:
-                pcn = fn.con[r.val]
-                check(pcn.type == CBITS)
-                check(-2048 <= pcn.bits < 2048)
-                f.write(str(pcn.bits))
-            else:
-                die('invalid second argument')
-        elif c == 'M':
+        f.write('\t')
+        pc = 0
+        while True:
+            k = i.cls
+            while pc < len(s) and s[pc] != '%':
+                f.write(s[pc])
+                pc += 1
+            if pc >= len(s):
+                f.write('\n')
+                return
+            pc += 1  # skip '%'
             c = s[pc]
             pc += 1
-            check(c in ('0', '1'))
-            r = i.arg[int(c)]
-            rt = rtype(r)
-            if rt == RTMP:
-                f.write(f'0({_RNAME[r.val]})')
-            elif rt == RCON:
-                pcn = fn.con[r.val]
-                check(pcn.type == CADDR)
-                _emitaddr(pcn, f)
-                if is_store(i.op) or (is_load(i.op) and kbase(i.cls) == 1):
-                    # store (and float load) pseudo-instructions need a temporary register in which to load
-                    # the address
-                    f.write(', t6')
-            elif rt == RSLOT:
-                offset = _slot(r, fn)
-                check(-2048 <= offset <= 2047)
-                f.write(f'{offset}(fp)')
-            else:
-                die('invalid address argument')
-        else:
-            die('invalid escape')
-
-
-def _loadaddr(c: Con, rn: str, f: ta.TextIO) -> None:
-    if c.sym.type in (SGLO, SEXT):
-        # qbe e786f06: pc-relative for both - lla (auipc + addi) for a global, lga (auipc + ld from the GOT) for an
-        # extern - so PIE links work
-        f.write(f'\t{"lga" if c.sym.type == SEXT else "lla"} {rn}, ')
-        _emitaddr(c, f)
-        f.write('\n')
-    elif c.sym.type == STHR:
-        off = f'+{c.bits}' if c.bits else ''
-        f.write(f'\tlui {rn}, %tprel_hi({str_(c.sym.id)}){off}\n')
-        f.write(f'\tadd {rn}, {rn}, tp, %tprel_add({str_(c.sym.id)}){off}\n')
-        f.write(f'\taddi {rn}, {rn}, %tprel_lo({str_(c.sym.id)}){off}\n')
-    elif c.sym.type == SEXTTHR:
-        die('extern thread unavailable on rv64')
-    else:
-        die('unreachable')
-
-
-def _loadcon(c: Con, r: int, k: int, f: ta.TextIO) -> None:
-    rn = _RNAME[r]
-    if c.type == CADDR:
-        _loadaddr(c, rn, f)
-    elif c.type == CBITS:
-        n = c.bits
-        if not kwide(k):
-            n = ((n & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000
-        f.write(f'\tli {rn}, {n}\n')
-    else:
-        die('invalid constant')
-
-
-def _fixmem(i: Ins, n: int, fn: Fn, f: ta.TextIO) -> None:
-    r = i.arg[n]
-    if rtype(r) == RCON:
-        c = fn.con[r.val]
-        if c.type == CADDR and c.sym.type != SGLO:
-            _loadcon(c, T6, KL, f)
-            i.arg[n] = TMP(T6)
-    if rtype(r) == RSLOT:
-        s = _slot(r, fn)
-        if s < -2048 or s > 2047:
-            f.write(f'\tli t6, {s}\n')
-            f.write('\tadd t6, fp, t6\n')
-            i.arg[n] = TMP(T6)
-
-
-def _emitins(i: Ins, fn: Fn, f: ta.TextIO) -> None:
-    if i.op == O.copy:
-        if req(i.to, i.arg[0]):
-            return
-        if rtype(i.to) == RSLOT:
-            rt0 = rtype(i.arg[0])
-            if rt0 in (RSLOT, RCON):
-                die('unimplemented')
-            check(is_reg(i.arg[0]))
-            i.arg[1] = i.to
-            i.to = R
-            if i.cls == KW:
-                i.op = O.storew
-            elif i.cls == KL:
-                i.op = O.storel
-            elif i.cls == KS:
-                i.op = O.stores
-            elif i.cls == KD:
-                i.op = O.stored
-            _fixmem(i, 1, fn, f)
-            _emitins_table(i, fn, f)
-            return
-        check(is_reg(i.to))
-        rt0 = rtype(i.arg[0])
-        if rt0 == RCON:
-            _loadcon(fn.con[i.arg[0].val], i.to.val, i.cls, f)
-            return
-        if rt0 == RSLOT:
-            i.op = O.load
-            _fixmem(i, 0, fn, f)
-            _emitins_table(i, fn, f)
-            return
-        check(is_reg(i.arg[0]))
-        _emitins_table(i, fn, f)
-        return
-    if i.op == O.nop:
-        return
-    if i.op == O.addr:
-        check(rtype(i.arg[0]) == RSLOT)
-        rn = _RNAME[i.to.val]
-        s = _slot(i.arg[0], fn)
-        if -s < 2048:
-            f.write(f'\tadd {rn}, fp, {s}\n')
-        else:
-            f.write(f'\tli {rn}, {s}\n\tadd {rn}, fp, {rn}\n')
-        return
-    if i.op == O.call:
-        rt = rtype(i.arg[0])
-        if rt == RCON:
-            con = fn.con[i.arg[0].val]
-            if con.type != CADDR or (con.sym.type & STHR) or con.bits:
-                die('invalid call argument')
-            f.write(f'\tcall {str_(con.sym.id)}\n')
-        elif rt == RTMP:
-            _emitf('jalr %0', i, fn, f)
-        else:
-            die('invalid call argument')
-        return
-    if i.op == O.salloc:
-        _emitf('sub sp, sp, %0', i, fn, f)
-        if not req(i.to, R):
-            _emitf('mv %=, sp', i, fn, f)
-        return
-    if i.op == O.dbgloc:
-        emitdbgloc(i.arg[0].val, i.arg[1].val, f)
-        return
-    if is_load(i.op):
-        _fixmem(i, 0, fn, f)
-    elif is_store(i.op):
-        _fixmem(i, 1, fn, f)
-    _emitins_table(i, fn, f)
-
-
-def _emitins_table(i: Ins, fn: Fn, f: ta.TextIO) -> None:
-    # most instructions are just pulled out of the table _OMAP (linear search, as in C)
-    for op, cls, fmt in _OMAP:
-        if op == NOP:
-            die(f'no match for {optab[i.op].name}({"wlsd"[i.cls]})')
-        if op == i.op and (cls == i.cls or cls == _KA or (cls == _KI and kbase(i.cls) == 0)):
-            _emitf(fmt, i, fn, f)
-            return
-
-
-# Stack-frame layout:
-#
-#   +=============+
-#   | varargs     |
-#   |  save area  |
-#   +-------------+
-#   |  saved ra   |
-#   |  saved fp   |
-#   +-------------+ <- fp
-#   |    ...      |
-#   | spill slots |
-#   |    ...      |
-#   +-------------+
-#   |    ...      |
-#   |   locals    |
-#   |    ...      |
-#   +-------------+
-#   |   padding   |
-#   +-------------+
-#   | callee-save |
-#   |  registers  |
-#   +=============+
-
-_id0: int = 0
-
-
-def rv64_emitfn(fn: Fn, f: ta.TextIO) -> None:  # noqa: C901
-    from .targ import RV64_RCLOB
-
-    global _id0
-
-    emitfnlnk(fn.name, fn.lnk, f)
-
-    if fn.vararg:
-        # TODO: only need space for registers unused by named arguments
-        f.write('\tadd sp, sp, -64\n')
-        for r in range(A0, A7 + 1):
-            f.write(f'\tsd {_RNAME[r]}, {8 * (r - A0)}(sp)\n')
-    f.write('\tsd fp, -16(sp)\n')
-    f.write('\tsd ra, -8(sp)\n')
-    f.write('\tadd fp, sp, -16\n')
-
-    frame = (16 + 4 * fn.slot + 15) & ~15
-    for r in RV64_RCLOB:
-        if fn.reg & bit(r):
-            frame += 8
-    frame = (frame + 15) & ~15
-
-    if frame <= 2048:
-        f.write(f'\tadd sp, sp, -{frame}\n')
-    else:
-        f.write(f'\tli t6, {frame}\n\tsub sp, sp, t6\n')
-    off = 0
-    for r in RV64_RCLOB:
-        if fn.reg & bit(r):
-            f.write(f'\t{"sd" if r < FT0 else "fsd"} {_RNAME[r]}, {off}(sp)\n')
-            off += 8
-
-    lbl = False
-    b: Blk | None = fn.start
-    while b is not None:
-        if lbl or b.npred > 1:
-            f.write(f'.L{_id0 + b.id}:\n')
-        for note in b.comments:
-            f.write(f'\t# {note}\n')
-        for i in b.ins:
-            _emitins(i.copy(), fn, f)
-        lbl = True
-        jt = b.jmp.type
-        if jt == J.hlt:
-            f.write('\tebreak\n')
-        elif jt == J.ret0:
-            if fn.dynalloc:
-                if frame - 16 <= 2048:
-                    f.write(f'\tadd sp, fp, -{frame - 16}\n')
+            if c == '?':
+                if kbase(k) == 0:
+                    f.write('t6')
                 else:
-                    f.write(f'\tli t6, {frame - 16}\n\tsub sp, fp, t6\n')
-            off = 0
-            for r in RV64_RCLOB:
-                if fn.reg & bit(r):
-                    f.write(f'\t{"ld" if r < FT0 else "fld"} {_RNAME[r]}, {off}(sp)\n')
-                    off += 8
-            f.write(f'\tadd sp, fp, {16 + int(fn.vararg) * 64}\n\tld ra, 8(fp)\n\tld fp, 0(fp)\n\tret\n')
-        elif jt == J.jmp:
-            if b.s1 is not b.link:
-                f.write(f'\tj .L{_id0 + _bid(b.s1)}\n')
+                    f.write('ft11')
+            elif c == 'k':
+                if i.cls != KL:
+                    f.write(clschr[i.cls])
+            elif c in ('=', '0'):
+                r = i.to if c == '=' else i.arg[0]
+                check(is_reg(r))
+                f.write(_RNAME[r.val])
+            elif c == '1':
+                r = i.arg[1]
+                rt = rtype(r)
+                if rt == RTMP:
+                    check(is_reg(r))
+                    f.write(_RNAME[r.val])
+                elif rt == RCON:
+                    pcn = fn.con[r.val]
+                    check(pcn.type == CBITS)
+                    check(-2048 <= pcn.bits < 2048)
+                    f.write(str(pcn.bits))
+                else:
+                    die('invalid second argument')
+            elif c == 'M':
+                c = s[pc]
+                pc += 1
+                check(c in ('0', '1'))
+                r = i.arg[int(c)]
+                rt = rtype(r)
+                if rt == RTMP:
+                    f.write(f'0({_RNAME[r.val]})')
+                elif rt == RCON:
+                    pcn = fn.con[r.val]
+                    check(pcn.type == CADDR)
+                    self._emitaddr(pcn, f)
+                    if is_store(i.op) or (is_load(i.op) and kbase(i.cls) == 1):
+                        # store (and float load) pseudo-instructions need a temporary register in which to load
+                        # the address
+                        f.write(', t6')
+                elif rt == RSLOT:
+                    offset = self._slot(r, fn)
+                    check(-2048 <= offset <= 2047)
+                    f.write(f'{offset}(fp)')
+                else:
+                    die('invalid address argument')
             else:
-                lbl = False
-        elif jt == J.jnz:
-            neg = 0
-            if b.link is b.s2:
-                b.s1, b.s2 = b.s2, b.s1
-                neg = 1
-            if rtype(b.jmp.arg) == RSLOT:
-                ii = Ins(0, 0, R, [b.jmp.arg, R])
-                _emitf('lw t6, %M0', ii, fn, f)
-                b.jmp.arg = TMP(T6)
-            check(is_reg(b.jmp.arg))
-            f.write(f'\tb{"ne" if neg else "eq"}z {_RNAME[b.jmp.arg.val]}, .L{_id0 + _bid(b.s2)}\n')
-            if b.s1 is not b.link:
-                f.write(f'\tj .L{_id0 + _bid(b.s1)}\n')
-            else:
-                lbl = False
+                die('invalid escape')
+
+    def _loadaddr(self, c: Con, rn: str, f: ta.TextIO) -> None:
+        if c.sym.type in (SGLO, SEXT):
+            # qbe e786f06: pc-relative for both - lla (auipc + addi) for a global, lga (auipc + ld from the GOT) for an
+            # extern - so PIE links work
+            f.write(f'\t{"lga" if c.sym.type == SEXT else "lla"} {rn}, ')
+            self._emitaddr(c, f)
+            f.write('\n')
+        elif c.sym.type == STHR:
+            off = f'+{c.bits}' if c.bits else ''
+            f.write(f'\tlui {rn}, %tprel_hi({str_(self._ctx, c.sym.id)}){off}\n')
+            f.write(f'\tadd {rn}, {rn}, tp, %tprel_add({str_(self._ctx, c.sym.id)}){off}\n')
+            f.write(f'\taddi {rn}, {rn}, %tprel_lo({str_(self._ctx, c.sym.id)}){off}\n')
+        elif c.sym.type == SEXTTHR:
+            die('extern thread unavailable on rv64')
         else:
-            die(f'unhandled jump {jt}')
-        b = b.link
-    _id0 += fn.nblk
-    elf_emitfnfin(fn.name, f)
+            die('unreachable')
+
+    def _loadcon(self, c: Con, r: int, k: int, f: ta.TextIO) -> None:
+        rn = _RNAME[r]
+        if c.type == CADDR:
+            self._loadaddr(c, rn, f)
+        elif c.type == CBITS:
+            n = c.bits
+            if not kwide(k):
+                n = ((n & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000
+            f.write(f'\tli {rn}, {n}\n')
+        else:
+            die('invalid constant')
+
+    def _fixmem(self, i: Ins, n: int, fn: Fn, f: ta.TextIO) -> None:
+        r = i.arg[n]
+        if rtype(r) == RCON:
+            c = fn.con[r.val]
+            if c.type == CADDR and c.sym.type != SGLO:
+                self._loadcon(c, T6, KL, f)
+                i.arg[n] = TMP(T6)
+        if rtype(r) == RSLOT:
+            s = self._slot(r, fn)
+            if s < -2048 or s > 2047:
+                f.write(f'\tli t6, {s}\n')
+                f.write('\tadd t6, fp, t6\n')
+                i.arg[n] = TMP(T6)
+
+    def _emitins(self, i: Ins, fn: Fn, f: ta.TextIO) -> None:
+        if i.op == O.copy:
+            if req(i.to, i.arg[0]):
+                return
+            if rtype(i.to) == RSLOT:
+                rt0 = rtype(i.arg[0])
+                if rt0 in (RSLOT, RCON):
+                    die('unimplemented')
+                check(is_reg(i.arg[0]))
+                i.arg[1] = i.to
+                i.to = R
+                if i.cls == KW:
+                    i.op = O.storew
+                elif i.cls == KL:
+                    i.op = O.storel
+                elif i.cls == KS:
+                    i.op = O.stores
+                elif i.cls == KD:
+                    i.op = O.stored
+                self._fixmem(i, 1, fn, f)
+                self._emitins_table(i, fn, f)
+                return
+            check(is_reg(i.to))
+            rt0 = rtype(i.arg[0])
+            if rt0 == RCON:
+                self._loadcon(fn.con[i.arg[0].val], i.to.val, i.cls, f)
+                return
+            if rt0 == RSLOT:
+                i.op = O.load
+                self._fixmem(i, 0, fn, f)
+                self._emitins_table(i, fn, f)
+                return
+            check(is_reg(i.arg[0]))
+            self._emitins_table(i, fn, f)
+            return
+        if i.op == O.nop:
+            return
+        if i.op == O.addr:
+            check(rtype(i.arg[0]) == RSLOT)
+            rn = _RNAME[i.to.val]
+            s = self._slot(i.arg[0], fn)
+            if -s < 2048:
+                f.write(f'\tadd {rn}, fp, {s}\n')
+            else:
+                f.write(f'\tli {rn}, {s}\n\tadd {rn}, fp, {rn}\n')
+            return
+        if i.op == O.call:
+            rt = rtype(i.arg[0])
+            if rt == RCON:
+                con = fn.con[i.arg[0].val]
+                if con.type != CADDR or (con.sym.type & STHR) or con.bits:
+                    die('invalid call argument')
+                f.write(f'\tcall {str_(self._ctx, con.sym.id)}\n')
+            elif rt == RTMP:
+                self._emitf('jalr %0', i, fn, f)
+            else:
+                die('invalid call argument')
+            return
+        if i.op == O.salloc:
+            self._emitf('sub sp, sp, %0', i, fn, f)
+            if not req(i.to, R):
+                self._emitf('mv %=, sp', i, fn, f)
+            return
+        if i.op == O.dbgloc:
+            emitdbgloc(self._ctx, i.arg[0].val, i.arg[1].val, f)
+            return
+        if is_load(i.op):
+            self._fixmem(i, 0, fn, f)
+        elif is_store(i.op):
+            self._fixmem(i, 1, fn, f)
+        self._emitins_table(i, fn, f)
+
+    def _emitins_table(self, i: Ins, fn: Fn, f: ta.TextIO) -> None:
+        # most instructions are just pulled out of the table _OMAP (linear search, as in C)
+        for op, cls, fmt in _OMAP:
+            if op == NOP:
+                die(f'no match for {optab[i.op].name}({"wlsd"[i.cls]})')
+            if op == i.op and (cls == i.cls or cls == _KA or (cls == _KI and kbase(i.cls) == 0)):
+                self._emitf(fmt, i, fn, f)
+                return
+
+    # Stack-frame layout:
+    #
+    #   +=============+
+    #   | varargs     |
+    #   |  save area  |
+    #   +-------------+
+    #   |  saved ra   |
+    #   |  saved fp   |
+    #   +-------------+ <- fp
+    #   |    ...      |
+    #   | spill slots |
+    #   |    ...      |
+    #   +-------------+
+    #   |    ...      |
+    #   |   locals    |
+    #   |    ...      |
+    #   +-------------+
+    #   |   padding   |
+    #   +-------------+
+    #   | callee-save |
+    #   |  registers  |
+    #   +=============+
+
+    class _id0(ContextKey[int]):  # noqa
+        _default = 0
+
+    def rv64_emitfn(self, fn: Fn, f: ta.TextIO) -> None:  # noqa: C901
+        from .targ import RV64_RCLOB
+
+        emitfnlnk(self._ctx, fn.name, fn.lnk, f)
+
+        if fn.vararg:
+            # TODO: only need space for registers unused by named arguments
+            f.write('\tadd sp, sp, -64\n')
+            for r in range(A0, A7 + 1):
+                f.write(f'\tsd {_RNAME[r]}, {8 * (r - A0)}(sp)\n')
+        f.write('\tsd fp, -16(sp)\n')
+        f.write('\tsd ra, -8(sp)\n')
+        f.write('\tadd fp, sp, -16\n')
+
+        frame = (16 + 4 * fn.slot + 15) & ~15
+        for r in RV64_RCLOB:
+            if fn.reg & bit(r):
+                frame += 8
+        frame = (frame + 15) & ~15
+
+        if frame <= 2048:
+            f.write(f'\tadd sp, sp, -{frame}\n')
+        else:
+            f.write(f'\tli t6, {frame}\n\tsub sp, sp, t6\n')
+        off = 0
+        for r in RV64_RCLOB:
+            if fn.reg & bit(r):
+                f.write(f'\t{"sd" if r < FT0 else "fsd"} {_RNAME[r]}, {off}(sp)\n')
+                off += 8
+
+        lbl = False
+        b: Blk | None = fn.start
+        while b is not None:
+            if lbl or b.npred > 1:
+                f.write(f'.L{self._ctx[self._id0] + b.id}:\n')
+            for note in b.comments:
+                f.write(f'\t# {note}\n')
+            for i in b.ins:
+                self._emitins(i.copy(), fn, f)
+            lbl = True
+            jt = b.jmp.type
+            if jt == J.hlt:
+                f.write('\tebreak\n')
+            elif jt == J.ret0:
+                if fn.dynalloc:
+                    if frame - 16 <= 2048:
+                        f.write(f'\tadd sp, fp, -{frame - 16}\n')
+                    else:
+                        f.write(f'\tli t6, {frame - 16}\n\tsub sp, fp, t6\n')
+                off = 0
+                for r in RV64_RCLOB:
+                    if fn.reg & bit(r):
+                        f.write(f'\t{"ld" if r < FT0 else "fld"} {_RNAME[r]}, {off}(sp)\n')
+                        off += 8
+                f.write(f'\tadd sp, fp, {16 + int(fn.vararg) * 64}\n\tld ra, 8(fp)\n\tld fp, 0(fp)\n\tret\n')
+            elif jt == J.jmp:
+                if b.s1 is not b.link:
+                    f.write(f'\tj .L{self._ctx[self._id0] + self._bid(b.s1)}\n')
+                else:
+                    lbl = False
+            elif jt == J.jnz:
+                neg = 0
+                if b.link is b.s2:
+                    b.s1, b.s2 = b.s2, b.s1
+                    neg = 1
+                if rtype(b.jmp.arg) == RSLOT:
+                    ii = Ins(0, 0, R, [b.jmp.arg, R])
+                    self._emitf('lw t6, %M0', ii, fn, f)
+                    b.jmp.arg = TMP(T6)
+                check(is_reg(b.jmp.arg))
+                f.write(
+                    f'\tb{"ne" if neg else "eq"}z '
+                    f'{_RNAME[b.jmp.arg.val]}, .L{self._ctx[self._id0] + self._bid(b.s2)}\n',
+                )
+                if b.s1 is not b.link:
+                    f.write(f'\tj .L{self._ctx[self._id0] + self._bid(b.s1)}\n')
+                else:
+                    lbl = False
+            else:
+                die(f'unhandled jump {jt}')
+            b = b.link
+        self._ctx[self._id0] += fn.nblk
+        elf_emitfnfin(self._ctx, fn.name, f)
+
+    def _bid(self, b: Blk | None) -> int:
+        check(b is not None)
+        return b.id  # type: ignore[union-attr]
 
 
-def _bid(b: Blk | None) -> int:
-    check(b is not None)
-    return b.id  # type: ignore[union-attr]
+def rv64_emitfn(ctx: Context, fn: Fn, f: ta.TextIO) -> None:  # noqa: C901
+    _Rv64Emitfn(ctx).rv64_emitfn(fn, f)

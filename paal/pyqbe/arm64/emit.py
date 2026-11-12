@@ -7,7 +7,6 @@ form. Frame layout per the diagram in the C source.
 """
 import typing as ta
 
-from .. import util
 from ..bits import bit
 from ..check import check
 from ..check import die
@@ -70,6 +69,8 @@ from ..types import kwide
 from ..types import req
 from ..types import rsval
 from ..types import rtype
+from ..util import Context
+from ..util import ContextKey
 from ..util import str_
 from .isel import arm64_logimm
 from .types import IP1
@@ -220,403 +221,403 @@ def _rname(r: int, k: int) -> str:
     return die('invalid register')
 
 
-def _slot(r: Ref, e: _E) -> int:
-    s = rsval(r)
-    if s == -1:
-        return 16 + e.frame
-    if s < 0:
-        if e.fn.vararg and not util.T.apple:
-            return 16 + e.frame + 192 - (s + 2)
-        return 16 + e.frame - (s + 2)
-    return 16 + e.padding + 4 * s
-
-
-def _emitf(s: str, i: Ins, e: _E) -> None:
-    e.f.write('\t')
-
-    sp = False
-    pc = 0
-    while True:
-        k = i.cls
-        while pc < len(s) and s[pc] != '%':
-            c = s[pc]
-            if c == ' ' and not sp:
-                e.f.write('\t')
-                sp = True
-            else:
-                e.f.write(c)
-            pc += 1
-        if pc >= len(s):
-            e.f.write('\n')
-            return
-        pc += 1  # skip '%'
-        while True:
-            c = s[pc]
-            pc += 1
-            if c == 'W':
-                k = KW
-                continue
-            if c == 'L':
-                k = KL
-                continue
-            if c == 'S':
-                k = KS
-                continue
-            if c == 'D':
-                k = KD
-                continue
-            break
-        if c == '?':
-            if kbase(k) == 0:
-                e.f.write(_rname(IP1, k))
-            else:
-                e.f.write(_rname(_V31, k))
-        elif c in ('=', '0'):
-            r = i.to if c == '=' else i.arg[0]
-            check(is_reg(r) or req(r, TMP(_V31)))
-            e.f.write(_rname(r.val, k))
-        elif c == '1':
-            r = i.arg[1]
-            rt = rtype(r)
-            if rt == RTMP:
-                check(is_reg(r))
-                e.f.write(_rname(r.val, k))
-            elif rt == RCON:
-                pc2 = e.fn.con[r.val]
-                n = pc2.bits
-                check(pc2.type == CBITS)
-                if (n & ((1 << 64) - 1)) >> 24:
-                    check(arm64_logimm(n, k))
-                    e.f.write(f'#{n & ((1 << 64) - 1)}')
-                elif n & 0xFFF000:
-                    check(not (n & ~0xFFF000))
-                    e.f.write(f'#{n >> 12}, lsl #12')
-                else:
-                    check(not (n & ~0xFFF))
-                    e.f.write(f'#{n}')
-            else:
-                die('invalid second argument')
-        elif c == 'M':
-            c = s[pc]
-            pc += 1
-            check(c in ('0', '1', '='))
-            r = i.to if c == '=' else i.arg[int(c)]
-            rt = rtype(r)
-            if rt == RTMP:
-                check(is_reg(r))
-                e.f.write(f'[{_rname(r.val, KL)}]')
-            elif rt == RSLOT:
-                e.f.write(f'[x29, {_slot(r, e)}]')
-            else:
-                die('todo (arm emit): unhandled ref')
-        else:
-            die('invalid escape')
-
-
-def _loadaddr(c: Con, rn: str, e: _E) -> None:
-    if c.sym.type == SGLO:
-        if util.T.apple:
-            s = '\tadrp\tR, S@pageO\n\tadd\tR, R, S@pageoffO\n'
-        else:
-            s = '\tadrp\tR, SO\n\tadd\tR, R, #:lo12:SO\n'
-    elif c.sym.type in (SEXTTHR, STHR):
-        if c.sym.type == SEXTTHR and not util.T.apple:
-            die('extern thread unavailable on arm64')
-        if util.T.apple:
-            s = '\tadrp\tR, S@tlvppage\n\tldr\tR, [R, S@tlvppageoff]\n'
-        else:
-            s = '\tmrs\tR, tpidr_el0\n\tadd\tR, R, #:tprel_hi12:SO, lsl #12\n\tadd\tR, R, #:tprel_lo12_nc:SO\n'
-    elif c.sym.type == SEXT:
-        # qbe 80d745c: an extern's offset is added after the GOT load (isel splits it off), never folded in here
-        check(c.bits == 0)
-        if util.T.apple:
-            s = '\tadrp\tR, S@gotpage\n\tldr\tR, [R, S@gotpageoff]\n'
-        else:
-            s = '\tadrp\tR, :got:S\n\tldr\tR, [R, #:got_lo12:S]\n'
-    else:
-        s = die('unreachable')
-
-    l = str_(c.sym.id)
-    p = '' if l.startswith('"') else util.T.assym
-    for ch in s:
-        if ch == 'R':
-            e.f.write(rn)
-        elif ch == 'S':
-            e.f.write(p)
-            e.f.write(l)
-        elif ch == 'O':
-            if c.bits:
-                # TODO, handle large offsets
-                e.f.write(f'+{c.bits}')
-        else:
-            e.f.write(ch)
-
-
-def _loadcon(c: Con, r: int, k: int, e: _E) -> None:
-    w = kwide(k)
-    rn = _rname(r, k)
-    n = c.bits
-    if c.type == CADDR:
-        rn = _rname(r, KL)
-        _loadaddr(c, rn, e)
-        return
-    check(c.type == CBITS)
-    if not w:
-        n = ((n & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000
-    if (n | 0xFFFF) == -1 or arm64_logimm(n, k):
-        e.f.write(f'\tmov\t{rn}, #{n}\n')
-    else:
-        e.f.write(f'\tmov\t{rn}, #{n & 0xFFFF}\n')
-        sh = 16
-        n >>= 16
-        while n:
-            if (not w and sh == 32) or sh == 64:
-                break
-            e.f.write(f'\tmovk\t{rn}, #{hex(n & 0xFFFF)}, lsl #{sh}\n')
-            sh += 16
-            n >>= 16
-
-
-def _fixarg(i: Ins, n: int, sz: int, t: int, e: _E) -> bool:
-    r = i.arg[n]
-    if rtype(r) == RSLOT:
-        s = _slot(r, e)
-        if s > sz * 4095:
-            if t < 0:
-                return True
-            i2 = Ins(O.addr, KL, TMP(t), [r, R])
-            _emitins(i2, e)
-            i.arg[n] = TMP(t)
-    return False
-
-
-def _emitins(i: Ins, e: _E) -> None:  # noqa: C901
-    from ..load import loadsz
-    from ..load import storesz
-
-    if i.op == O.nop:
-        return
-    if i.op == O.copy:
-        if req(i.to, i.arg[0]):
-            return
-        if rtype(i.to) == RSLOT:
-            r = i.to
-            if not is_reg(i.arg[0]):
-                i.to = TMP(IP1)
-                _emitins(i, e)
-                i.arg[0] = i.to
-            i.op = O.storew + i.cls
-            i.cls = KW
-            i.arg[1] = r
-            _emitins(i, e)
-            return
-        check(is_reg(i.to))
-        rt = rtype(i.arg[0])
-        if rt == RCON:
-            c = e.fn.con[i.arg[0].val]
-            _loadcon(c, i.to.val, i.cls, e)
-            return
-        if rt == RSLOT:
-            i.op = O.load
-            _emitins_table(i, e)
-            return
-        check(i.to.val != IP1)
-        _emitins_table(i, e)
-        return
-    if i.op == O.addr:
-        check(rtype(i.arg[0]) == RSLOT)
-        rn = _rname(i.to.val, KL)
-        s = _slot(i.arg[0], e)
-        if s <= 4095:
-            e.f.write(f'\tadd\t{rn}, x29, #{s}\n')
-        elif s <= 65535:
-            e.f.write(f'\tmov\t{rn}, #{s}\n\tadd\t{rn}, x29, {rn}\n')
-        else:
-            e.f.write(f'\tmov\t{rn}, #{s & 0xFFFF}\n\tmovk\t{rn}, #{s >> 16}, lsl #16\n\tadd\t{rn}, x29, {rn}\n')
-        return
-    if i.op == O.call and rtype(i.arg[0]) == RCON:
-        c = e.fn.con[i.arg[0].val]
-        if c.type != CADDR or (c.sym.type & STHR) or c.bits:
-            die('invalid call argument')
-        l = str_(c.sym.id)
-        p = '' if l.startswith('"') else util.T.assym
-        e.f.write(f'\tbl\t{p}{l}\n')
-        return
-    if i.op == O.salloc:
-        _emitf('sub sp, sp, %0', i, e)
-        if not req(i.to, R):
-            _emitf('mov %=, sp', i, e)
-        return
-    if i.op == O.dbgloc:
-        emitdbgloc(i.arg[0].val, i.arg[1].val, e.f)
-        return
-    if is_load(i.op):
-        _fixarg(i, 0, loadsz(i), IP1, e)
-    if is_store(i.op):
-        t = -1 if util.T.apple else R18
-        if _fixarg(i, 1, storesz(i), t, e):
-            if req(i.arg[0], TMP(IP1)):
-                e.f.write(f'\tfmov\t{"ds"[i.cls == KW]}31, {"xw"[i.cls == KW]}17\n')
-                i.arg[0] = TMP(_V31)
-                i.op = O.stores + (i.cls - KW)
-            _fixarg(i, 1, storesz(i), IP1, e)
-    _emitins_table(i, e)
-
-
-def _emitins_table(i: Ins, e: _E) -> None:
-    # most instructions are just pulled out of the table _OMAP (linear search, as in C)
-    for op, cls, fmt in _OMAP:
-        if op == NOP:
-            die(f'no match for {optab[i.op].name}({"wlsd"[i.cls]})')
-        if op == i.op and (cls == i.cls or cls == _KA or (cls == _KI and kbase(i.cls) == 0)):
-            _emitf(fmt, i, e)
-            return
-
-
-def _framelayout(e: _E) -> None:
-    from .targ import ARM64_RCLOB
-
-    o = 0
-    for r in ARM64_RCLOB:
-        o += 1 & (e.fn.reg >> r)
-    f = e.fn.slot
-    f = (f + 3) & -4
-    o += o & 1
-    e.padding = 4 * (f - e.fn.slot)
-    e.frame = 4 * f + 8 * o
-
-
-# Stack-frame layout:
-#
-#   +=============+
-#   | varargs     |
-#   |  save area  |
-#   +-------------+
-#   | callee-save |  ^
-#   |  registers  |  |
-#   +-------------+  |
-#   |    ...      |  |
-#   | spill slots |  |
-#   |    ...      |  | e->frame
-#   +-------------+  |
-#   |    ...      |  |
-#   |   locals    |  |
-#   |    ...      |  |
-#   +-------------+  |
-#   | e->padding  |  v
-#   +-------------+
-#   |  saved x29  |
-#   |  saved x30  |
-#   +=============+ <- x29
-
 _CTOA: ta.Mapping[int, tuple[str, str]] = {c: (s, n) for c, s, n in _CMP}
 
-_id0: int = 0
 
+class _Arm64Emitfn:
+    def __init__(self, ctx: Context) -> None:
+        super().__init__()
 
-def arm64_emitfn(fn: Fn, out: ta.TextIO) -> None:  # noqa: C901
-    from .targ import ARM64_RCLOB
+        self._ctx = ctx
 
-    global _id0
+    def _slot(self, r: Ref, e: _E) -> int:
+        s = rsval(r)
+        if s == -1:
+            return 16 + e.frame
+        if s < 0:
+            if e.fn.vararg and not self._ctx.T.apple:
+                return 16 + e.frame + 192 - (s + 2)
+            return 16 + e.frame - (s + 2)
+        return 16 + e.padding + 4 * s
 
-    e = _E(out, fn)
-    if util.T.apple:
-        e.fn.lnk.align = 4
-    emitfnlnk(e.fn.name, e.fn.lnk, e.f)
-    e.f.write('\thint\t#34\n')
-    _framelayout(e)
+    def _emitf(self, s: str, i: Ins, e: _E) -> None:
+        e.f.write('\t')
 
-    if e.fn.vararg and not util.T.apple:
-        for n in range(7, -1, -1):
-            e.f.write(f'\tstr\tq{n}, [sp, -16]!\n')
-        for n in range(7, -1, -2):
-            e.f.write(f'\tstp\tx{n - 1}, x{n}, [sp, -16]!\n')
-
-    if e.frame + 16 <= 512:
-        e.f.write(f'\tstp\tx29, x30, [sp, -{e.frame + 16}]!\n')
-    elif e.frame <= 4095:
-        e.f.write(f'\tsub\tsp, sp, #{e.frame}\n\tstp\tx29, x30, [sp, -16]!\n')
-    elif e.frame <= 65535:
-        e.f.write(f'\tmov\tx16, #{e.frame}\n\tsub\tsp, sp, x16\n\tstp\tx29, x30, [sp, -16]!\n')
-    else:
-        e.f.write(
-            f'\tmov\tx16, #{e.frame & 0xFFFF}\n'
-            f'\tmovk\tx16, #{e.frame >> 16}, lsl #16\n'
-            f'\tsub\tsp, sp, x16\n'
-            f'\tstp\tx29, x30, [sp, -16]!\n',
-        )
-    e.f.write('\tmov\tx29, sp\n')
-    s = (e.frame - e.padding) // 4
-    for r in ARM64_RCLOB:
-        if e.fn.reg & bit(r):
-            s -= 2
-            i = Ins(O.stored if r >= V0 else O.storel, 0, R, [TMP(r), SLOT(s)])
-            _emitins(i, e)
-
-    lbl = False
-    b: Blk | None = e.fn.start
-    while b is not None:
-        if lbl or b.npred > 1:
-            e.f.write(f'{util.T.asloc}{_id0 + b.id}:\n')
-        for note in b.comments:
-            e.f.write(f'\t// {note}\n')
-        for i in b.ins:
-            _emitins(i.copy(), e)
-        lbl = True
-        jt = b.jmp.type
-        if jt == J.hlt:
-            e.f.write('\tbrk\t#1000\n')
-        elif jt == J.ret0:
-            s = (e.frame - e.padding) // 4
-            for r in ARM64_RCLOB:
-                if e.fn.reg & bit(r):
-                    s -= 2
-                    i = Ins(O.load, KD if r >= V0 else KL, TMP(r), [SLOT(s), R])
-                    _emitins(i, e)
-            if e.fn.dynalloc:
-                e.f.write('\tmov sp, x29\n')
-            o = e.frame + 16
-            if e.fn.vararg and not util.T.apple:
-                o += 192
-            if o <= 504:
-                e.f.write(f'\tldp\tx29, x30, [sp], {o}\n')
-            elif o - 16 <= 4095:
-                e.f.write(f'\tldp\tx29, x30, [sp], 16\n\tadd\tsp, sp, #{o - 16}\n')
-            elif o - 16 <= 65535:
-                e.f.write(f'\tldp\tx29, x30, [sp], 16\n\tmov\tx16, #{o - 16}\n\tadd\tsp, sp, x16\n')
+        sp = False
+        pc = 0
+        while True:
+            k = i.cls
+            while pc < len(s) and s[pc] != '%':
+                c = s[pc]
+                if c == ' ' and not sp:
+                    e.f.write('\t')
+                    sp = True
+                else:
+                    e.f.write(c)
+                pc += 1
+            if pc >= len(s):
+                e.f.write('\n')
+                return
+            pc += 1  # skip '%'
+            while True:
+                c = s[pc]
+                pc += 1
+                if c == 'W':
+                    k = KW
+                    continue
+                if c == 'L':
+                    k = KL
+                    continue
+                if c == 'S':
+                    k = KS
+                    continue
+                if c == 'D':
+                    k = KD
+                    continue
+                break
+            if c == '?':
+                if kbase(k) == 0:
+                    e.f.write(_rname(IP1, k))
+                else:
+                    e.f.write(_rname(_V31, k))
+            elif c in ('=', '0'):
+                r = i.to if c == '=' else i.arg[0]
+                check(is_reg(r) or req(r, TMP(_V31)))
+                e.f.write(_rname(r.val, k))
+            elif c == '1':
+                r = i.arg[1]
+                rt = rtype(r)
+                if rt == RTMP:
+                    check(is_reg(r))
+                    e.f.write(_rname(r.val, k))
+                elif rt == RCON:
+                    pc2 = e.fn.con[r.val]
+                    n = pc2.bits
+                    check(pc2.type == CBITS)
+                    if (n & ((1 << 64) - 1)) >> 24:
+                        check(arm64_logimm(n, k))
+                        e.f.write(f'#{n & ((1 << 64) - 1)}')
+                    elif n & 0xFFF000:
+                        check(not (n & ~0xFFF000))
+                        e.f.write(f'#{n >> 12}, lsl #12')
+                    else:
+                        check(not (n & ~0xFFF))
+                        e.f.write(f'#{n}')
+                else:
+                    die('invalid second argument')
+            elif c == 'M':
+                c = s[pc]
+                pc += 1
+                check(c in ('0', '1', '='))
+                r = i.to if c == '=' else i.arg[int(c)]
+                rt = rtype(r)
+                if rt == RTMP:
+                    check(is_reg(r))
+                    e.f.write(f'[{_rname(r.val, KL)}]')
+                elif rt == RSLOT:
+                    e.f.write(f'[x29, {self._slot(r, e)}]')
+                else:
+                    die('todo (arm emit): unhandled ref')
             else:
-                e.f.write(
-                    f'\tldp\tx29, x30, [sp], 16\n'
-                    f'\tmov\tx16, #{(o - 16) & 0xFFFF}\n'
-                    f'\tmovk\tx16, #{(o - 16) >> 16}, lsl #16\n'
-                    f'\tadd\tsp, sp, x16\n',
-                )
-            e.f.write('\tret\n')
-        elif jt == J.jmp:
-            if b.s1 is not b.link:
-                e.f.write(f'\tb\t{util.T.asloc}{_id0 + _bid(b.s1)}\n')
+                die('invalid escape')
+
+    def _loadaddr(self, c: Con, rn: str, e: _E) -> None:
+        if c.sym.type == SGLO:
+            if self._ctx.T.apple:
+                s = '\tadrp\tR, S@pageO\n\tadd\tR, R, S@pageoffO\n'
             else:
-                lbl = False
+                s = '\tadrp\tR, SO\n\tadd\tR, R, #:lo12:SO\n'
+        elif c.sym.type in (SEXTTHR, STHR):
+            if c.sym.type == SEXTTHR and not self._ctx.T.apple:
+                die('extern thread unavailable on arm64')
+            if self._ctx.T.apple:
+                s = '\tadrp\tR, S@tlvppage\n\tldr\tR, [R, S@tlvppageoff]\n'
+            else:
+                s = '\tmrs\tR, tpidr_el0\n\tadd\tR, R, #:tprel_hi12:SO, lsl #12\n\tadd\tR, R, #:tprel_lo12_nc:SO\n'
+        elif c.sym.type == SEXT:
+            # qbe 80d745c: an extern's offset is added after the GOT load (isel splits it off), never folded in here
+            check(c.bits == 0)
+            if self._ctx.T.apple:
+                s = '\tadrp\tR, S@gotpage\n\tldr\tR, [R, S@gotpageoff]\n'
+            else:
+                s = '\tadrp\tR, :got:S\n\tldr\tR, [R, #:got_lo12:S]\n'
         else:
-            c = jt - JJF
-            if c < 0 or c > NCMP:
-                die(f'unhandled jump {jt}')
-            if b.link is b.s2:
-                b.s1, b.s2 = b.s2, b.s1
-                n = 0
+            s = die('unreachable')
+
+        l = str_(self._ctx, c.sym.id)
+        p = '' if l.startswith('"') else self._ctx.T.assym
+        for ch in s:
+            if ch == 'R':
+                e.f.write(rn)
+            elif ch == 'S':
+                e.f.write(p)
+                e.f.write(l)
+            elif ch == 'O':
+                if c.bits:
+                    # TODO, handle large offsets
+                    e.f.write(f'+{c.bits}')
             else:
-                n = 1
-            e.f.write(f'\tb{_CTOA[c][n]}\t{util.T.asloc}{_id0 + _bid(b.s2)}\n')
-            if b.s1 is not b.link:
-                e.f.write(f'\tb\t{util.T.asloc}{_id0 + _bid(b.s1)}\n')
+                e.f.write(ch)
+
+    def _loadcon(self, c: Con, r: int, k: int, e: _E) -> None:
+        w = kwide(k)
+        rn = _rname(r, k)
+        n = c.bits
+        if c.type == CADDR:
+            rn = _rname(r, KL)
+            self._loadaddr(c, rn, e)
+            return
+        check(c.type == CBITS)
+        if not w:
+            n = ((n & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000
+        if (n | 0xFFFF) == -1 or arm64_logimm(n, k):
+            e.f.write(f'\tmov\t{rn}, #{n}\n')
+        else:
+            e.f.write(f'\tmov\t{rn}, #{n & 0xFFFF}\n')
+            sh = 16
+            n >>= 16
+            while n:
+                if (not w and sh == 32) or sh == 64:
+                    break
+                e.f.write(f'\tmovk\t{rn}, #{hex(n & 0xFFFF)}, lsl #{sh}\n')
+                sh += 16
+                n >>= 16
+
+    def _fixarg(self, i: Ins, n: int, sz: int, t: int, e: _E) -> bool:
+        r = i.arg[n]
+        if rtype(r) == RSLOT:
+            s = self._slot(r, e)
+            if s > sz * 4095:
+                if t < 0:
+                    return True
+                i2 = Ins(O.addr, KL, TMP(t), [r, R])
+                self._emitins(i2, e)
+                i.arg[n] = TMP(t)
+        return False
+
+    def _emitins(self, i: Ins, e: _E) -> None:  # noqa: C901
+        from ..load import loadsz
+        from ..load import storesz
+
+        if i.op == O.nop:
+            return
+        if i.op == O.copy:
+            if req(i.to, i.arg[0]):
+                return
+            if rtype(i.to) == RSLOT:
+                r = i.to
+                if not is_reg(i.arg[0]):
+                    i.to = TMP(IP1)
+                    self._emitins(i, e)
+                    i.arg[0] = i.to
+                i.op = O.storew + i.cls
+                i.cls = KW
+                i.arg[1] = r
+                self._emitins(i, e)
+                return
+            check(is_reg(i.to))
+            rt = rtype(i.arg[0])
+            if rt == RCON:
+                c = e.fn.con[i.arg[0].val]
+                self._loadcon(c, i.to.val, i.cls, e)
+                return
+            if rt == RSLOT:
+                i.op = O.load
+                self._emitins_table(i, e)
+                return
+            check(i.to.val != IP1)
+            self._emitins_table(i, e)
+            return
+        if i.op == O.addr:
+            check(rtype(i.arg[0]) == RSLOT)
+            rn = _rname(i.to.val, KL)
+            s = self._slot(i.arg[0], e)
+            if s <= 4095:
+                e.f.write(f'\tadd\t{rn}, x29, #{s}\n')
+            elif s <= 65535:
+                e.f.write(f'\tmov\t{rn}, #{s}\n\tadd\t{rn}, x29, {rn}\n')
             else:
-                lbl = False
-        b = b.link
-    _id0 += e.fn.nblk
-    if not util.T.apple:
-        elf_emitfnfin(fn.name, out)
+                e.f.write(f'\tmov\t{rn}, #{s & 0xFFFF}\n\tmovk\t{rn}, #{s >> 16}, lsl #16\n\tadd\t{rn}, x29, {rn}\n')
+            return
+        if i.op == O.call and rtype(i.arg[0]) == RCON:
+            c = e.fn.con[i.arg[0].val]
+            if c.type != CADDR or (c.sym.type & STHR) or c.bits:
+                die('invalid call argument')
+            l = str_(self._ctx, c.sym.id)
+            p = '' if l.startswith('"') else self._ctx.T.assym
+            e.f.write(f'\tbl\t{p}{l}\n')
+            return
+        if i.op == O.salloc:
+            self._emitf('sub sp, sp, %0', i, e)
+            if not req(i.to, R):
+                self._emitf('mov %=, sp', i, e)
+            return
+        if i.op == O.dbgloc:
+            emitdbgloc(self._ctx, i.arg[0].val, i.arg[1].val, e.f)
+            return
+        if is_load(i.op):
+            self._fixarg(i, 0, loadsz(i), IP1, e)
+        if is_store(i.op):
+            t = -1 if self._ctx.T.apple else R18
+            if self._fixarg(i, 1, storesz(i), t, e):
+                if req(i.arg[0], TMP(IP1)):
+                    e.f.write(f'\tfmov\t{"ds"[i.cls == KW]}31, {"xw"[i.cls == KW]}17\n')
+                    i.arg[0] = TMP(_V31)
+                    i.op = O.stores + (i.cls - KW)
+                self._fixarg(i, 1, storesz(i), IP1, e)
+        self._emitins_table(i, e)
+
+    def _emitins_table(self, i: Ins, e: _E) -> None:
+        # most instructions are just pulled out of the table _OMAP (linear search, as in C)
+        for op, cls, fmt in _OMAP:
+            if op == NOP:
+                die(f'no match for {optab[i.op].name}({"wlsd"[i.cls]})')
+            if op == i.op and (cls == i.cls or cls == _KA or (cls == _KI and kbase(i.cls) == 0)):
+                self._emitf(fmt, i, e)
+                return
+
+    def _framelayout(self, e: _E) -> None:
+        from .targ import ARM64_RCLOB
+
+        o = 0
+        for r in ARM64_RCLOB:
+            o += 1 & (e.fn.reg >> r)
+        f = e.fn.slot
+        f = (f + 3) & -4
+        o += o & 1
+        e.padding = 4 * (f - e.fn.slot)
+        e.frame = 4 * f + 8 * o
+
+    # Stack-frame layout:
+    #
+    #   +=============+
+    #   | varargs     |
+    #   |  save area  |
+    #   +-------------+
+    #   | callee-save |  ^
+    #   |  registers  |  |
+    #   +-------------+  |
+    #   |    ...      |  |
+    #   | spill slots |  |
+    #   |    ...      |  | e->frame
+    #   +-------------+  |
+    #   |    ...      |  |
+    #   |   locals    |  |
+    #   |    ...      |  |
+    #   +-------------+  |
+    #   | e->padding  |  v
+    #   +-------------+
+    #   |  saved x29  |
+    #   |  saved x30  |
+    #   +=============+ <- x29
+
+    class _id0(ContextKey[int]):  # noqa
+        _default = 0
+
+    def arm64_emitfn(self, fn: Fn, out: ta.TextIO) -> None:  # noqa: C901
+        from .targ import ARM64_RCLOB
+
+        e = _E(out, fn)
+        if self._ctx.T.apple:
+            e.fn.lnk.align = 4
+        emitfnlnk(self._ctx, e.fn.name, e.fn.lnk, e.f)
+        e.f.write('\thint\t#34\n')
+        self._framelayout(e)
+
+        if e.fn.vararg and not self._ctx.T.apple:
+            for n in range(7, -1, -1):
+                e.f.write(f'\tstr\tq{n}, [sp, -16]!\n')
+            for n in range(7, -1, -2):
+                e.f.write(f'\tstp\tx{n - 1}, x{n}, [sp, -16]!\n')
+
+        if e.frame + 16 <= 512:
+            e.f.write(f'\tstp\tx29, x30, [sp, -{e.frame + 16}]!\n')
+        elif e.frame <= 4095:
+            e.f.write(f'\tsub\tsp, sp, #{e.frame}\n\tstp\tx29, x30, [sp, -16]!\n')
+        elif e.frame <= 65535:
+            e.f.write(f'\tmov\tx16, #{e.frame}\n\tsub\tsp, sp, x16\n\tstp\tx29, x30, [sp, -16]!\n')
+        else:
+            e.f.write(
+                f'\tmov\tx16, #{e.frame & 0xFFFF}\n'
+                f'\tmovk\tx16, #{e.frame >> 16}, lsl #16\n'
+                f'\tsub\tsp, sp, x16\n'
+                f'\tstp\tx29, x30, [sp, -16]!\n',
+            )
+        e.f.write('\tmov\tx29, sp\n')
+        s = (e.frame - e.padding) // 4
+        for r in ARM64_RCLOB:
+            if e.fn.reg & bit(r):
+                s -= 2
+                i = Ins(O.stored if r >= V0 else O.storel, 0, R, [TMP(r), SLOT(s)])
+                self._emitins(i, e)
+
+        lbl = False
+        b: Blk | None = e.fn.start
+        while b is not None:
+            if lbl or b.npred > 1:
+                e.f.write(f'{self._ctx.T.asloc}{self._ctx[self._id0] + b.id}:\n')
+            for note in b.comments:
+                e.f.write(f'\t// {note}\n')
+            for i in b.ins:
+                self._emitins(i.copy(), e)
+            lbl = True
+            jt = b.jmp.type
+            if jt == J.hlt:
+                e.f.write('\tbrk\t#1000\n')
+            elif jt == J.ret0:
+                s = (e.frame - e.padding) // 4
+                for r in ARM64_RCLOB:
+                    if e.fn.reg & bit(r):
+                        s -= 2
+                        i = Ins(O.load, KD if r >= V0 else KL, TMP(r), [SLOT(s), R])
+                        self._emitins(i, e)
+                if e.fn.dynalloc:
+                    e.f.write('\tmov sp, x29\n')
+                o = e.frame + 16
+                if e.fn.vararg and not self._ctx.T.apple:
+                    o += 192
+                if o <= 504:
+                    e.f.write(f'\tldp\tx29, x30, [sp], {o}\n')
+                elif o - 16 <= 4095:
+                    e.f.write(f'\tldp\tx29, x30, [sp], 16\n\tadd\tsp, sp, #{o - 16}\n')
+                elif o - 16 <= 65535:
+                    e.f.write(f'\tldp\tx29, x30, [sp], 16\n\tmov\tx16, #{o - 16}\n\tadd\tsp, sp, x16\n')
+                else:
+                    e.f.write(
+                        f'\tldp\tx29, x30, [sp], 16\n'
+                        f'\tmov\tx16, #{(o - 16) & 0xFFFF}\n'
+                        f'\tmovk\tx16, #{(o - 16) >> 16}, lsl #16\n'
+                        f'\tadd\tsp, sp, x16\n',
+                    )
+                e.f.write('\tret\n')
+            elif jt == J.jmp:
+                if b.s1 is not b.link:
+                    e.f.write(f'\tb\t{self._ctx.T.asloc}{self._ctx[self._id0] + self._bid(b.s1)}\n')
+                else:
+                    lbl = False
+            else:
+                c = jt - JJF
+                if c < 0 or c > NCMP:
+                    die(f'unhandled jump {jt}')
+                if b.link is b.s2:
+                    b.s1, b.s2 = b.s2, b.s1
+                    n = 0
+                else:
+                    n = 1
+                e.f.write(f'\tb{_CTOA[c][n]}\t{self._ctx.T.asloc}{self._ctx[self._id0] + self._bid(b.s2)}\n')
+                if b.s1 is not b.link:
+                    e.f.write(f'\tb\t{self._ctx.T.asloc}{self._ctx[self._id0] + self._bid(b.s1)}\n')
+                else:
+                    lbl = False
+            b = b.link
+        self._ctx[self._id0] += e.fn.nblk
+        if not self._ctx.T.apple:
+            elf_emitfnfin(self._ctx, fn.name, out)
+
+    def _bid(self, b: Blk | None) -> int:
+        check(b is not None)
+        return b.id  # type: ignore[union-attr]
 
 
-def _bid(b: Blk | None) -> int:
-    check(b is not None)
-    return b.id  # type: ignore[union-attr]
+def arm64_emitfn(ctx: Context, fn: Fn, out: ta.TextIO) -> None:  # noqa: C901
+    _Arm64Emitfn(ctx).arm64_emitfn(fn, out)

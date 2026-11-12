@@ -7,7 +7,6 @@ Replaces in/out liveness with "in registers at block borders" sets.
 """
 import sys
 
-from . import util
 from .bits import MASK64
 from .bits import lo32
 from .bits import wrap32
@@ -36,7 +35,7 @@ from .types import kbase
 from .types import kwide
 from .types import req
 from .types import rtype
-from .util import debug
+from .util import Context
 from .util import dumpts
 from .util import emit
 from .util import emiti
@@ -67,11 +66,11 @@ def _tmpuse(r: Ref, use: int, loop: int, fn: Fn) -> None:
         t.cost = lo32(t.cost + loop)  # cost is a C uint and wraps (deep loop nests overflow it)
 
 
-def fill_cost(fn: Fn) -> None:
+def fill_cost(ctx: Context, fn: Fn) -> None:
     """Evaluate spill costs of temporaries; this also fills usage information. Requires rpo, preds."""
 
     loopiter(fn, _aggreg)
-    if debug['S']:
+    if ctx.debug['S']:
         sys.stderr.write('\n> Loop information:\n')
         for b in iter_blks(fn):
             for pb in b.pred:
@@ -102,7 +101,7 @@ def fill_cost(fn: Fn) -> None:
             _tmpuse(i.arg[0], 1, n, fn)
             _tmpuse(i.arg[1], 1, n, fn)
         _tmpuse(b.jmp.arg, 1, n, fn)
-    if debug['S']:
+    if ctx.debug['S']:
         sys.stderr.write('\n> Spill costs:\n')
         for n in range(TMP0, fn.ntmp):
             # the C prints the uint cost with %d, so it shows up reinterpreted as signed
@@ -114,8 +113,10 @@ def fill_cost(fn: Fn) -> None:
 
 
 class _Spill:
-    def __init__(self) -> None:
+    def __init__(self, ctx: Context) -> None:
         super().__init__()
+
+        self._ctx = ctx
 
         self._tmp: list[Tmp] = []  # current temporaries
         self._locs: int = 0  # stack size used by locals
@@ -179,8 +180,8 @@ class _Spill:
         b2.copy(b1)
         b1.inter(self._mask[0])
         b2.inter(self._mask[1])
-        self._limit(b1, util.T.ngpr - k1, f)
-        self._limit(b2, util.T.nfpr - k2, f)
+        self._limit(b1, self._ctx.T.ngpr - k1, f)
+        self._limit(b2, self._ctx.T.nfpr - k2, f)
         b1.union(b2)
 
     def _sethint(self, u: BSet, r: int) -> None:
@@ -192,11 +193,11 @@ class _Spill:
 
         for t in u.iter_from(TMP0):
             if not v.has(t):
-                emit(O.load, self._tmp[t].cls, TMP(t), self._slot(t), R)
+                emit(self._ctx, O.load, self._tmp[t].cls, TMP(t), self._slot(t), R)
 
     def _store(self, r: Ref, s: int) -> None:
         if s != -1:
-            emit(O.storew + self._tmp[r.val].cls, 0, R, r, SLOT(s))
+            emit(self._ctx, O.storew + self._tmp[r.val].cls, 0, R, r, SLOT(s))
 
     def _regcpy(self, i: Ins) -> bool:
         return i.op == O.copy and is_reg(i.arg[0])
@@ -220,7 +221,7 @@ class _Spill:
             if not (i != 0 and self._regcpy(b.ins[i - 1])):
                 break
         u.copy(v)
-        t_ = util.T
+        t_ = self._ctx.T
         if i != 0 and b.ins[i - 1].op == O.call:
             v.t[0] &= MASK64 ^ nn(t_.retregs)(b.ins[i - 1].arg[1], None)
             self._limit2(v, t_.nrsave[0], t_.nrsave[1], None)
@@ -234,7 +235,7 @@ class _Spill:
         self._sethint(v, r)
         self._reloads(u, v)
         for ip in range(i1 - 1, i - 1, -1):
-            emiti(b.ins[ip])
+            emiti(self._ctx, b.ins[ip])
         return i
 
     def _merge(self, u: BSet, bu: Blk, v: BSet, bv: Blk) -> None:
@@ -255,7 +256,7 @@ class _Spill:
         Be careful with: Ocopy instructions to ensure register constraints.
         """
 
-        t_ = util.T
+        t_ = self._ctx.T
         self._tmp = fn.tmp
         ntmp = fn.ntmp
         u = BSet(ntmp)
@@ -332,7 +333,7 @@ class _Spill:
             b.out.copy(v)
 
             # 2. process the block instructions
-            util.curi = NINS
+            self._ctx.curi = NINS
             idx = b.nins
             while idx != 0:
                 idx -= 1
@@ -390,7 +391,7 @@ class _Spill:
                     if t >= TMP0:
                         # in case i.to was a dead temporary
                         v.clr(t)
-                emiti(i)
+                emiti(self._ctx, i)
                 r = v.t[0]  # Tmp0 is NBit
                 if r:
                     self._sethint(v, r)
@@ -411,13 +412,13 @@ class _Spill:
                     p.to = self._slot(p.to.val)
                 p = p.link
             b.in_.copy(v)
-            idup(b, util.insb[util.curi:NINS])
+            idup(b, self._ctx.insb[self._ctx.curi:NINS])
 
         # align the locals to a 16 byte boundary; specific to NAlign == 3
         self._slot8 += self._slot8 & 3
         fn.slot += self._slot8
 
-        if debug['S']:
+        if self._ctx.debug['S']:
             sys.stderr.write('\n> Block information:\n')
             for b in iter_blks(fn):
                 sys.stderr.write(f'\t{b.name:<10} ({b.loop: 5d}) ')
@@ -425,8 +426,8 @@ class _Spill:
             sys.stderr.write('\n> After spilling:\n')
             from . import parse  # deferred to avoid import cycle headaches
 
-            parse.print_fn(fn, sys.stderr)
+            parse.print_fn(self._ctx, fn, sys.stderr)
 
 
-def spill(fn: Fn) -> None:
-    _Spill().spill(fn)
+def spill(ctx: Context, fn: Fn) -> None:
+    _Spill(ctx).spill(fn)

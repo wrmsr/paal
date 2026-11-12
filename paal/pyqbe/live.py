@@ -7,7 +7,6 @@ rglob/retregs/argregs sets are folded in.
 """
 import sys
 
-from . import util
 from .bits import MASK64
 from .cfg import iter_blks
 from .check import check
@@ -23,7 +22,7 @@ from .types import Ref
 from .types import Tmp
 from .types import kbase
 from .types import rtype
-from .util import debug
+from .util import Context
 from .util import dumpts
 
 
@@ -55,10 +54,10 @@ def _bset(r: Ref, b: Blk, nlv: list[int], tmp: list[Tmp]) -> None:
         b.in_.set(r.val)
 
 
-def fill_live(f: Fn) -> None:
+def fill_live(ctx: Context, f: Fn) -> None:
     """Liveness analysis; requires rpo computation."""
 
-    t_ = util.T
+    t_ = ctx.T
     u = BSet(f.ntmp)
     v = BSet(f.ntmp)
     for b in iter_blks(f):
@@ -131,7 +130,7 @@ def fill_live(f: Fn) -> None:
             continue
         break
 
-    if debug['L']:
+    if ctx.debug['L']:
         sys.stderr.write('\n> Liveness analysis:\n')
         for b in iter_blks(f):
             sys.stderr.write(f'\t{b.name:<10}in:   ')

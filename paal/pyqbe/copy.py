@@ -40,6 +40,7 @@ from .types import kbase
 from .types import kwide
 from .types import req
 from .types import rtype
+from .util import Context
 from .util import argcls
 from .util import is_cmp
 from .util import is_con_bits
@@ -186,7 +187,7 @@ def _isw1(fn: Fn, r: Ref) -> bool:
     return defwidthle(fn, r, 1)
 
 
-def narrowpars(fn: Fn) -> None:
+def narrowpars(ctx: Context, fn: Fn) -> None:
     """
     Insert early extub/extuh instructions for pars used only narrowly; this helps factoring extensions out of
     loops. Needs use; breaks use.
@@ -227,7 +228,7 @@ def narrowpars(fn: Fn) -> None:
             op = O.extuh
             if usewidthle(fn, i.to, 8):
                 op = O.extub
-            r = new_tmp('vw', i.cls, fn)
+            r = new_tmp(ctx, 'vw', i.cls, fn)
             exti = Ins(op, i.cls, i.to, [r, R])
             i.to = r
         b.ins[j + npar] = exti

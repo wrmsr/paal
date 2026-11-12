@@ -7,7 +7,6 @@ inserts the sub-word sign extensions C expects.
 """
 import sys
 
-from .. import util
 from ..cfg import iter_blks
 from ..cfg import new_blk
 from ..check import check
@@ -50,6 +49,7 @@ from ..types import kbase
 from ..types import kwide
 from ..types import req
 from ..types import rtype
+from ..util import Context
 from ..util import emit
 from ..util import emiti
 from ..util import get_con
@@ -63,6 +63,7 @@ from .types import V0
 
 
 ##
+
 
 _CSTK = 1  # pass on the stack
 _CPTR = 2  # replaced by a pointer
@@ -100,6 +101,18 @@ _STORE = {
     KD: O.stored,
 }
 
+
+class _Params:
+    __slots__ = ('ngp', 'nfp', 'stk')
+
+    def __init__(self, ngp: int = 0, nfp: int = 0, stk: int = 0) -> None:
+        super().__init__()
+
+        self.ngp = ngp
+        self.nfp = nfp
+        self.stk = stk
+
+
 # layout of call's second argument (RCall)
 #
 #         13
@@ -111,183 +124,6 @@ _STORE = {
 #        | |     ` fp regs passed              (0..8)
 #        | ` indirect result register x8 used  (0..1)
 #        ` env pointer passed in x9            (0..1)
-
-
-def _isfloatv(t: Typ, cls: list[int]) -> bool:
-    for n in range(t.nunion):
-        for f in t.fields[n]:
-            if f.type == FEND:
-                break
-            if f.type == FS:
-                if cls[0] == KD:
-                    return False
-                cls[0] = KS
-            elif f.type == FD:
-                if cls[0] == KS:
-                    return False
-                cls[0] = KD
-            elif f.type == FTYP:
-                if _isfloatv(util.typ[f.len], cls):
-                    continue
-                return False
-            else:
-                return False
-    return True
-
-
-def _typclass(c: _Class, t: Typ, gp: tuple[int, ...], fp: tuple[int, ...]) -> None:
-    sz = (t.size + 7) & -8
-    c.t = t
-    c.class_ = 0
-    c.ngp = 0
-    c.nfp = 0
-    c.align = 8
-
-    if t.align > 3:
-        err('alignments larger than 8 are not supported')
-
-    c.size = sz
-    hfa_base = [KX]
-    c.ishfa = _isfloatv(t, hfa_base)
-    c.hfa_base = hfa_base[0]
-    hfasz = t.size // (8 if kwide(c.hfa_base) else 4)  # kwide(Kx) == 1, as in C
-    c.ishfa = c.ishfa and not t.isdark and hfasz <= 4
-    c.hfa_size = hfasz
-
-    if c.ishfa:
-        for n in range(hfasz):
-            c.reg[n] = fp[n]
-            c.cls[n] = c.hfa_base
-            c.nfp += 1
-        c.nreg = hfasz
-    elif t.isdark or sz > 16 or sz == 0:
-        # large structs are replaced by a pointer to some caller-allocated memory
-        c.class_ |= _CPTR
-        c.size = 8
-        c.ngp = 1
-        c.reg[0] = gp[0]
-        c.cls[0] = KL
-    else:
-        n = 0
-        while n < sz // 8:
-            c.reg[n] = gp[n]
-            c.cls[n] = KL
-            c.ngp += 1
-            n += 1
-        c.nreg = n
-
-
-def _sttmps(tmp: list[Ref], toff: int, cls: list[int], nreg: int, mem: Ref, fn: Fn) -> None:
-    check(nreg <= 4)
-    off = 0
-    for n in range(nreg):
-        tmp[toff + n] = new_tmp('abi', cls[n], fn)
-        r = new_tmp('abi', KL, fn)
-        emit(_STORE[cls[n]], 0, R, tmp[toff + n], r)
-        emit(O.add, KL, r, mem, get_con(off, fn))
-        off += 8 if kwide(cls[n]) else 4
-
-
-def _ldregs(reg: list[int], cls: list[int], n: int, mem: Ref, fn: Fn) -> None:
-    # TODO, may read out of bounds
-    off = 0
-    for i in range(n):
-        r = new_tmp('abi', KL, fn)
-        emit(O.load, cls[i], TMP(reg[i]), r, R)
-        emit(O.add, KL, r, mem, get_con(off, fn))
-        off += 8 if kwide(cls[i]) else 4
-
-
-def _selret(b: Blk, fn: Fn) -> None:
-    j = b.jmp.type
-
-    if not is_ret(j) or j == J.ret0:
-        return
-
-    r = b.jmp.arg
-    b.jmp.type = J.ret0
-
-    if j == J.retc:
-        cr = _Class()
-        _typclass(cr, util.typ[fn.retty], _GPREG, _FPREG)
-        if cr.class_ & _CPTR:
-            check(rtype(fn.retr) == RTMP)
-            emit(O.blit1, 0, R, INT(nn(cr.t).size), R)
-            emit(O.blit0, 0, R, r, fn.retr)
-            cty = 0
-        else:
-            _ldregs(cr.reg, cr.cls, cr.nreg, r, fn)
-            cty = (cr.nfp << 2) | cr.ngp
-    else:
-        k = j - J.retw
-        if kbase(k) == 0:
-            emit(O.copy, k, TMP(R0), r, R)
-            cty = 1
-        else:
-            emit(O.copy, k, TMP(V0), r, R)
-            cty = 1 << 2
-
-    b.jmp.arg = CALL(cty)
-
-
-def _argsclass(ins: list[Ins], i0: int, i1: int, carg: list[_Class]) -> int:
-    va = False
-    envc = 0
-    gpi = 0
-    fpi = 0
-    ngp = 8
-    nfp = 8
-    for idx in range(i0, i1):
-        i = ins[idx]
-        c = carg[idx - i0]
-        if i.op in (O.argsb, O.argub, O.parsb, O.parub, O.argsh, O.arguh, O.parsh, O.paruh, O.par, O.arg):
-            if i.op in (O.argsb, O.argub, O.parsb, O.parub):
-                c.size = 1
-            elif i.op in (O.argsh, O.arguh, O.parsh, O.paruh):
-                c.size = 2
-            else:
-                c.size = 8
-                if util.T.apple and not kwide(i.cls):
-                    c.size = 4
-            c.align = c.size
-            c.cls[0] = i.cls
-            if va:
-                c.class_ |= _CSTK
-                c.size = 8
-                c.align = 8
-            elif kbase(i.cls) == 0 and ngp > 0:
-                ngp -= 1
-                c.reg[0] = _GPREG[gpi]
-                gpi += 1
-            elif kbase(i.cls) == 1 and nfp > 0:
-                nfp -= 1
-                c.reg[0] = _FPREG[fpi]
-                fpi += 1
-            else:
-                c.class_ |= _CSTK
-        elif i.op in (O.parc, O.argc):
-            _typclass(c, util.typ[i.arg[0].val], _GPREG[gpi:], _FPREG[fpi:])
-            if c.ngp <= ngp:
-                if c.nfp <= nfp:
-                    ngp -= c.ngp
-                    nfp -= c.nfp
-                    gpi += c.ngp
-                    fpi += c.nfp
-                    continue
-                nfp = 0
-            else:
-                ngp = 0
-            c.class_ |= _CSTK
-        elif i.op in (O.pare, O.arge):
-            c.reg[0] = R9
-            c.cls[0] = KL
-            envc = 1
-        elif i.op == O.argv:
-            va = util.T.apple
-        else:
-            die('unreachable')
-
-    return envc << 14 | gpi << 5 | fpi << 9
 
 
 def arm64_retregs(r: Ref, p: list[int] | None) -> int:
@@ -322,452 +158,615 @@ def arm64_argregs(r: Ref, p: list[int] | None) -> int:
     return b | (x8 << R8) | (x9 << R9)
 
 
-def _stkblob(r: Ref, c: _Class, fn: Fn, ilp: list[Ins]) -> None:
-    al = nn(c.t).align - 2  # NAlign == 3
-    if al < 0:
-        al = 0
-    sz = nn(c.t).size if c.class_ & _CPTR else c.size
-    ilp.append(Ins(O.alloc4 + al, KL, r, [get_con(sz, fn), R]))
-
-
-def _align(x: int, al: int) -> int:
-    return (x + al - 1) & -al
-
-
-def _selcall(fn: Fn, ins: list[Ins], i0: int, i1: int, ilp: list[Ins]) -> None:
-    ic = ins[i1]
-    ca = [_Class() for _ in range(i1 - i0)]
-    cty = _argsclass(ins, i0, i1, ca)
-
-    stk = 0
-    for idx in range(i0, i1):
-        i = ins[idx]
-        c = ca[idx - i0]
-        if c.class_ & _CPTR:
-            i.arg[0] = new_tmp('abi', KL, fn)
-            _stkblob(i.arg[0], c, fn, ilp)
-            i.op = O.arg
-        if c.class_ & _CSTK:
-            stk = _align(stk, c.align)
-            stk += c.size
-    stk = _align(stk, 16)
-    rstk = get_con(stk, fn)
-    if stk:
-        emit(O.add, KL, TMP(SP), TMP(SP), rstk)
-
-    cr = _Class()
-    if not req(ic.arg[1], R):
-        _typclass(cr, util.typ[ic.arg[1].val], _GPREG, _FPREG)
-        _stkblob(ic.to, cr, fn, ilp)
-        cty |= (cr.nfp << 2) | cr.ngp
-        if cr.class_ & _CPTR:
-            # spill & rega expect calls to be followed by copies from regs, so we emit a dummy
-            cty |= 1 << 13 | 1
-            emit(O.copy, KW, R, TMP(R0), R)
-        else:
-            tmp = [R] * 4
-            _sttmps(tmp, 0, cr.cls, cr.nreg, ic.to, fn)
-            for n in range(cr.nreg):
-                r = TMP(cr.reg[n])
-                emit(O.copy, cr.cls[n], tmp[n], r, R)
-    else:
-        if kbase(ic.cls) == 0:
-            emit(O.copy, ic.cls, ic.to, TMP(R0), R)
-            cty |= 1
-        else:
-            emit(O.copy, ic.cls, ic.to, TMP(V0), R)
-            cty |= 1 << 2
-
-    emit(O.call, 0, R, ic.arg[0], CALL(cty))
-
-    if cty & (1 << 13):
-        # struct return argument
-        emit(O.copy, KL, TMP(R8), ic.to, R)
-
-    for idx in range(i0, i1):
-        i = ins[idx]
-        c = ca[idx - i0]
-        if c.class_ & _CSTK:
-            continue
-        if i.op == O.arg or i.op == O.arge or is_argbh(i.op):
-            emit(O.copy, c.cls[0], TMP(c.reg[0]), i.arg[0], R)
-        if i.op == O.argc:
-            _ldregs(c.reg, c.cls, c.nreg, i.arg[1], fn)
-
-    # populate the stack
-    off = 0
-    for idx in range(i0, i1):
-        i = ins[idx]
-        c = ca[idx - i0]
-        if not (c.class_ & _CSTK):
-            continue
-        off = _align(off, c.align)
-        r = new_tmp('abi', KL, fn)
-        if i.op == O.arg or is_argbh(i.op):
-            if c.size == 1:
-                op = O.storeb
-            elif c.size == 2:
-                op = O.storeh
-            elif c.size in (4, 8):
-                op = _STORE[c.cls[0]]
-            else:
-                op = die('unreachable')
-            emit(op, 0, R, i.arg[0], r)
-        else:
-            check(i.op == O.argc)
-            emit(O.blit1, 0, R, INT(c.size), R)
-            emit(O.blit0, 0, R, i.arg[1], r)
-        emit(O.add, KL, r, TMP(SP), get_con(off, fn))
-        off += c.size
-    if stk:
-        emit(O.sub, KL, TMP(SP), TMP(SP), rstk)
-
-    for idx in range(i0, i1):
-        i = ins[idx]
-        c = ca[idx - i0]
-        if c.class_ & _CPTR:
-            emit(O.blit1, 0, R, INT(nn(c.t).size), R)
-            emit(O.blit0, 0, R, i.arg[1], i.arg[0])
-
-
-class _Params:
-    __slots__ = ('ngp', 'nfp', 'stk')
-
-    def __init__(self, ngp: int = 0, nfp: int = 0, stk: int = 0) -> None:
+class _Arm64Abi:
+    def __init__(self, ctx: Context) -> None:
         super().__init__()
 
-        self.ngp = ngp
-        self.nfp = nfp
-        self.stk = stk
+        self._ctx = ctx
 
+    def _isfloatv(self, t: Typ, cls: list[int]) -> bool:
+        for n in range(t.nunion):
+            for f in t.fields[n]:
+                if f.type == FEND:
+                    break
+                if f.type == FS:
+                    if cls[0] == KD:
+                        return False
+                    cls[0] = KS
+                elif f.type == FD:
+                    if cls[0] == KS:
+                        return False
+                    cls[0] = KD
+                elif f.type == FTYP:
+                    if self._isfloatv(self._ctx.typ[f.len], cls):
+                        continue
+                    return False
+                else:
+                    return False
+        return True
 
-def _selpar(fn: Fn, ins: list[Ins], i0: int, i1: int) -> _Params:
-    ca = [_Class() for _ in range(i1 - i0)]
-    util.curi = NINS
+    def _typclass(self, c: _Class, t: Typ, gp: tuple[int, ...], fp: tuple[int, ...]) -> None:
+        sz = (t.size + 7) & -8
+        c.t = t
+        c.class_ = 0
+        c.ngp = 0
+        c.nfp = 0
+        c.align = 8
 
-    cty = _argsclass(ins, i0, i1, ca)
-    fn.reg = arm64_argregs(CALL(cty), None)
+        if t.align > 3:
+            err(self._ctx, 'alignments larger than 8 are not supported')
 
-    il: list[Ins] = []
-    tmp = [R] * 16
-    t = 0
-    for idx in range(i0, i1):
-        i = ins[idx]
-        c = ca[idx - i0]
-        if i.op != O.parc or (c.class_ & (_CPTR | _CSTK)):
-            continue
-        _sttmps(tmp, t, c.cls, c.nreg, i.to, fn)
-        _stkblob(i.to, c, fn, il)
-        t += c.nreg
-    for ins_il in reversed(il):
-        emiti(ins_il)
+        c.size = sz
+        hfa_base = [KX]
+        c.ishfa = self._isfloatv(t, hfa_base)
+        c.hfa_base = hfa_base[0]
+        hfasz = t.size // (8 if kwide(c.hfa_base) else 4)  # kwide(Kx) == 1, as in C
+        c.ishfa = c.ishfa and not t.isdark and hfasz <= 4
+        c.hfa_size = hfasz
 
-    if fn.retty >= 0:
-        cr = _Class()
-        _typclass(cr, util.typ[fn.retty], _GPREG, _FPREG)
-        if cr.class_ & _CPTR:
-            fn.retr = new_tmp('abi', KL, fn)
-            emit(O.copy, KL, fn.retr, TMP(R8), R)
-            fn.reg |= 1 << R8
+        if c.ishfa:
+            for n in range(hfasz):
+                c.reg[n] = fp[n]
+                c.cls[n] = c.hfa_base
+                c.nfp += 1
+            c.nreg = hfasz
+        elif t.isdark or sz > 16 or sz == 0:
+            # large structs are replaced by a pointer to some caller-allocated memory
+            c.class_ |= _CPTR
+            c.size = 8
+            c.ngp = 1
+            c.reg[0] = gp[0]
+            c.cls[0] = KL
+        else:
+            n = 0
+            while n < sz // 8:
+                c.reg[n] = gp[n]
+                c.cls[n] = KL
+                c.ngp += 1
+                n += 1
+            c.nreg = n
 
-    t = 0
-    off = 0
-    for idx in range(i0, i1):
-        i = ins[idx]
-        c = ca[idx - i0]
-        if i.op == O.parc and not (c.class_ & _CPTR):
+    def _sttmps(self, tmp: list[Ref], toff: int, cls: list[int], nreg: int, mem: Ref, fn: Fn) -> None:
+        check(nreg <= 4)
+        off = 0
+        for n in range(nreg):
+            tmp[toff + n] = new_tmp(self._ctx, 'abi', cls[n], fn)
+            r = new_tmp(self._ctx, 'abi', KL, fn)
+            emit(self._ctx, _STORE[cls[n]], 0, R, tmp[toff + n], r)
+            emit(self._ctx, O.add, KL, r, mem, get_con(off, fn))
+            off += 8 if kwide(cls[n]) else 4
+
+    def _ldregs(self, reg: list[int], cls: list[int], n: int, mem: Ref, fn: Fn) -> None:
+        # TODO, may read out of bounds
+        off = 0
+        for i in range(n):
+            r = new_tmp(self._ctx, 'abi', KL, fn)
+            emit(self._ctx, O.load, cls[i], TMP(reg[i]), r, R)
+            emit(self._ctx, O.add, KL, r, mem, get_con(off, fn))
+            off += 8 if kwide(cls[i]) else 4
+
+    def _selret(self, b: Blk, fn: Fn) -> None:
+        j = b.jmp.type
+
+        if not is_ret(j) or j == J.ret0:
+            return
+
+        r = b.jmp.arg
+        b.jmp.type = J.ret0
+
+        if j == J.retc:
+            cr = _Class()
+            self._typclass(cr, self._ctx.typ[fn.retty], _GPREG, _FPREG)
+            if cr.class_ & _CPTR:
+                check(rtype(fn.retr) == RTMP)
+                emit(self._ctx, O.blit1, 0, R, INT(nn(cr.t).size), R)
+                emit(self._ctx, O.blit0, 0, R, r, fn.retr)
+                cty = 0
+            else:
+                self._ldregs(cr.reg, cr.cls, cr.nreg, r, fn)
+                cty = (cr.nfp << 2) | cr.ngp
+        else:
+            k = j - J.retw
+            if kbase(k) == 0:
+                emit(self._ctx, O.copy, k, TMP(R0), r, R)
+                cty = 1
+            else:
+                emit(self._ctx, O.copy, k, TMP(V0), r, R)
+                cty = 1 << 2
+
+        b.jmp.arg = CALL(cty)
+
+    def _argsclass(self, ins: list[Ins], i0: int, i1: int, carg: list[_Class]) -> int:
+        va = False
+        envc = 0
+        gpi = 0
+        fpi = 0
+        ngp = 8
+        nfp = 8
+        for idx in range(i0, i1):
+            i = ins[idx]
+            c = carg[idx - i0]
+            if i.op in (O.argsb, O.argub, O.parsb, O.parub, O.argsh, O.arguh, O.parsh, O.paruh, O.par, O.arg):
+                if i.op in (O.argsb, O.argub, O.parsb, O.parub):
+                    c.size = 1
+                elif i.op in (O.argsh, O.arguh, O.parsh, O.paruh):
+                    c.size = 2
+                else:
+                    c.size = 8
+                    if self._ctx.T.apple and not kwide(i.cls):
+                        c.size = 4
+                c.align = c.size
+                c.cls[0] = i.cls
+                if va:
+                    c.class_ |= _CSTK
+                    c.size = 8
+                    c.align = 8
+                elif kbase(i.cls) == 0 and ngp > 0:
+                    ngp -= 1
+                    c.reg[0] = _GPREG[gpi]
+                    gpi += 1
+                elif kbase(i.cls) == 1 and nfp > 0:
+                    nfp -= 1
+                    c.reg[0] = _FPREG[fpi]
+                    fpi += 1
+                else:
+                    c.class_ |= _CSTK
+            elif i.op in (O.parc, O.argc):
+                self._typclass(c, self._ctx.typ[i.arg[0].val], _GPREG[gpi:], _FPREG[fpi:])
+                if c.ngp <= ngp:
+                    if c.nfp <= nfp:
+                        ngp -= c.ngp
+                        nfp -= c.nfp
+                        gpi += c.ngp
+                        fpi += c.nfp
+                        continue
+                    nfp = 0
+                else:
+                    ngp = 0
+                c.class_ |= _CSTK
+            elif i.op in (O.pare, O.arge):
+                c.reg[0] = R9
+                c.cls[0] = KL
+                envc = 1
+            elif i.op == O.argv:
+                va = self._ctx.T.apple
+            else:
+                die('unreachable')
+
+        return envc << 14 | gpi << 5 | fpi << 9
+
+    def _stkblob(self, r: Ref, c: _Class, fn: Fn, ilp: list[Ins]) -> None:
+        al = nn(c.t).align - 2  # NAlign == 3
+        if al < 0:
+            al = 0
+        sz = nn(c.t).size if c.class_ & _CPTR else c.size
+        ilp.append(Ins(O.alloc4 + al, KL, r, [get_con(sz, fn), R]))
+
+    def _align(self, x: int, al: int) -> int:
+        return (x + al - 1) & -al
+
+    def _selcall(self, fn: Fn, ins: list[Ins], i0: int, i1: int, ilp: list[Ins]) -> None:
+        ic = ins[i1]
+        ca = [_Class() for _ in range(i1 - i0)]
+        cty = self._argsclass(ins, i0, i1, ca)
+
+        stk = 0
+        for idx in range(i0, i1):
+            i = ins[idx]
+            c = ca[idx - i0]
+            if c.class_ & _CPTR:
+                i.arg[0] = new_tmp(self._ctx, 'abi', KL, fn)
+                self._stkblob(i.arg[0], c, fn, ilp)
+                i.op = O.arg
             if c.class_ & _CSTK:
-                off = _align(off, c.align)
-                fn.tmp[i.to.val].slot = -(off + 2)
+                stk = self._align(stk, c.align)
+                stk += c.size
+        stk = self._align(stk, 16)
+        rstk = get_con(stk, fn)
+        if stk:
+            emit(self._ctx, O.add, KL, TMP(SP), TMP(SP), rstk)
+
+        cr = _Class()
+        if not req(ic.arg[1], R):
+            self._typclass(cr, self._ctx.typ[ic.arg[1].val], _GPREG, _FPREG)
+            self._stkblob(ic.to, cr, fn, ilp)
+            cty |= (cr.nfp << 2) | cr.ngp
+            if cr.class_ & _CPTR:
+                # spill & rega expect calls to be followed by copies from regs, so we emit a dummy
+                cty |= 1 << 13 | 1
+                emit(self._ctx, O.copy, KW, R, TMP(R0), R)
+            else:
+                tmp = [R] * 4
+                self._sttmps(tmp, 0, cr.cls, cr.nreg, ic.to, fn)
+                for n in range(cr.nreg):
+                    r = TMP(cr.reg[n])
+                    emit(self._ctx, O.copy, cr.cls[n], tmp[n], r, R)
+        else:
+            if kbase(ic.cls) == 0:
+                emit(self._ctx, O.copy, ic.cls, ic.to, TMP(R0), R)
+                cty |= 1
+            else:
+                emit(self._ctx, O.copy, ic.cls, ic.to, TMP(V0), R)
+                cty |= 1 << 2
+
+        emit(self._ctx, O.call, 0, R, ic.arg[0], CALL(cty))
+
+        if cty & (1 << 13):
+            # struct return argument
+            emit(self._ctx, O.copy, KL, TMP(R8), ic.to, R)
+
+        for idx in range(i0, i1):
+            i = ins[idx]
+            c = ca[idx - i0]
+            if c.class_ & _CSTK:
+                continue
+            if i.op == O.arg or i.op == O.arge or is_argbh(i.op):
+                emit(self._ctx, O.copy, c.cls[0], TMP(c.reg[0]), i.arg[0], R)
+            if i.op == O.argc:
+                self._ldregs(c.reg, c.cls, c.nreg, i.arg[1], fn)
+
+        # populate the stack
+        off = 0
+        for idx in range(i0, i1):
+            i = ins[idx]
+            c = ca[idx - i0]
+            if not (c.class_ & _CSTK):
+                continue
+            off = self._align(off, c.align)
+            r = new_tmp(self._ctx, 'abi', KL, fn)
+            if i.op == O.arg or is_argbh(i.op):
+                if c.size == 1:
+                    op = O.storeb
+                elif c.size == 2:
+                    op = O.storeh
+                elif c.size in (4, 8):
+                    op = _STORE[c.cls[0]]
+                else:
+                    op = die('unreachable')
+                emit(self._ctx, op, 0, R, i.arg[0], r)
+            else:
+                check(i.op == O.argc)
+                emit(self._ctx, O.blit1, 0, R, INT(c.size), R)
+                emit(self._ctx, O.blit0, 0, R, i.arg[1], r)
+            emit(self._ctx, O.add, KL, r, TMP(SP), get_con(off, fn))
+            off += c.size
+        if stk:
+            emit(self._ctx, O.sub, KL, TMP(SP), TMP(SP), rstk)
+
+        for idx in range(i0, i1):
+            i = ins[idx]
+            c = ca[idx - i0]
+            if c.class_ & _CPTR:
+                emit(self._ctx, O.blit1, 0, R, INT(nn(c.t).size), R)
+                emit(self._ctx, O.blit0, 0, R, i.arg[1], i.arg[0])
+
+    def _selpar(self, fn: Fn, ins: list[Ins], i0: int, i1: int) -> _Params:
+        ca = [_Class() for _ in range(i1 - i0)]
+        self._ctx.curi = NINS
+
+        cty = self._argsclass(ins, i0, i1, ca)
+        fn.reg = arm64_argregs(CALL(cty), None)
+
+        il: list[Ins] = []
+        tmp = [R] * 16
+        t = 0
+        for idx in range(i0, i1):
+            i = ins[idx]
+            c = ca[idx - i0]
+            if i.op != O.parc or (c.class_ & (_CPTR | _CSTK)):
+                continue
+            self._sttmps(tmp, t, c.cls, c.nreg, i.to, fn)
+            self._stkblob(i.to, c, fn, il)
+            t += c.nreg
+        for ins_il in reversed(il):
+            emiti(self._ctx, ins_il)
+
+        if fn.retty >= 0:
+            cr = _Class()
+            self._typclass(cr, self._ctx.typ[fn.retty], _GPREG, _FPREG)
+            if cr.class_ & _CPTR:
+                fn.retr = new_tmp(self._ctx, 'abi', KL, fn)
+                emit(self._ctx, O.copy, KL, fn.retr, TMP(R8), R)
+                fn.reg |= 1 << R8
+
+        t = 0
+        off = 0
+        for idx in range(i0, i1):
+            i = ins[idx]
+            c = ca[idx - i0]
+            if i.op == O.parc and not (c.class_ & _CPTR):
+                if c.class_ & _CSTK:
+                    off = self._align(off, c.align)
+                    fn.tmp[i.to.val].slot = -(off + 2)
+                    off += c.size
+                else:
+                    for n in range(c.nreg):
+                        r = TMP(c.reg[n])
+                        emit(self._ctx, O.copy, c.cls[n], tmp[t], r, R)
+                        t += 1
+            elif c.class_ & _CSTK:
+                off = self._align(off, c.align)
+                if is_parbh(i.op):
+                    op = O.loadsb + (i.op - O.parsb)
+                else:
+                    op = O.load
+                emit(self._ctx, op, c.cls[0], i.to, SLOT(-(off + 2)), R)
                 off += c.size
             else:
-                for n in range(c.nreg):
-                    r = TMP(c.reg[n])
-                    emit(O.copy, c.cls[n], tmp[t], r, R)
-                    t += 1
-        elif c.class_ & _CSTK:
-            off = _align(off, c.align)
-            if is_parbh(i.op):
-                op = O.loadsb + (i.op - O.parsb)
-            else:
-                op = O.load
-            emit(op, c.cls[0], i.to, SLOT(-(off + 2)), R)
-            off += c.size
-        else:
-            emit(O.copy, c.cls[0], i.to, TMP(c.reg[0]), R)
+                emit(self._ctx, O.copy, c.cls[0], i.to, TMP(c.reg[0]), R)
 
-    return _Params(
-        stk=_align(off, 8),
-        ngp=(cty >> 5) & 15,
-        nfp=(cty >> 9) & 15,
-    )
+        return _Params(
+            stk=self._align(off, 8),
+            ngp=(cty >> 5) & 15,
+            nfp=(cty >> 9) & 15,
+        )
 
+    def _split(self, fn: Fn, b: Blk) -> Blk:
+        fn.nblk += 1
+        bn = new_blk()
+        idup(bn, self._ctx.insb[self._ctx.curi:NINS])
+        self._ctx.curi = NINS
+        b.visit += 1
+        bn.visit = b.visit
+        bn.name = f'{b.name}.{b.visit}'
+        bn.loop = b.loop
+        bn.link = b.link
+        b.link = bn
+        return bn
 
-def _split(fn: Fn, b: Blk) -> Blk:
-    fn.nblk += 1
-    bn = new_blk()
-    idup(bn, util.insb[util.curi:NINS])
-    util.curi = NINS
-    b.visit += 1
-    bn.visit = b.visit
-    bn.name = f'{b.name}.{b.visit}'
-    bn.loop = b.loop
-    bn.link = b.link
-    b.link = bn
-    return bn
+    def _chpred(self, b: Blk, bp: Blk, bp1: Blk) -> None:
+        p = b.phi
+        while p is not None:
+            a = 0
+            while p.blk[a] is not bp:
+                a += 1
+                check(a < p.narg)
+            p.blk[a] = bp1
+            p = p.link
 
+    def _apple_selvaarg(self, fn: Fn, b: Blk, i: Ins) -> None:
+        c8 = get_con(8, fn)
+        ap = i.arg[0]
+        stk8 = new_tmp(self._ctx, 'abi', KL, fn)
+        stk = new_tmp(self._ctx, 'abi', KL, fn)
 
-def _chpred(b: Blk, bp: Blk, bp1: Blk) -> None:
-    p = b.phi
-    while p is not None:
-        a = 0
-        while p.blk[a] is not bp:
-            a += 1
-            check(a < p.narg)
-        p.blk[a] = bp1
-        p = p.link
+        emit(self._ctx, O.storel, 0, R, stk8, ap)
+        emit(self._ctx, O.add, KL, stk8, stk, c8)
+        emit(self._ctx, O.load, i.cls, i.to, stk, R)
+        emit(self._ctx, O.load, KL, stk, ap, R)
 
+    def _arm64_selvaarg(self, fn: Fn, b: Blk, i: Ins) -> None:
+        c8 = get_con(8, fn)
+        c16 = get_con(16, fn)
+        c24 = get_con(24, fn)
+        c28 = get_con(28, fn)
+        ap = i.arg[0]
+        isgp = kbase(i.cls) == 0
 
-def _apple_selvaarg(fn: Fn, b: Blk, i: Ins) -> None:
-    c8 = get_con(8, fn)
-    ap = i.arg[0]
-    stk8 = new_tmp('abi', KL, fn)
-    stk = new_tmp('abi', KL, fn)
+        # @b [...]
+        #        r0 =l add ap, (24 or 28)
+        #        nr =l loadsw r0
+        #        r1 =w csltw nr, 0
+        #        jnz r1, @breg, @bstk
+        #    @breg
+        #        r0 =l add ap, (8 or 16)
+        #        r1 =l loadl r0
+        #        lreg =l add r1, nr
+        #        r0 =w add nr, (8 or 16)
+        #        r1 =l add ap, (24 or 28)
+        #        storew r0, r1
+        #    @bstk
+        #        lstk =l loadl ap
+        #        r0 =l add lstk, 8
+        #        storel r0, ap
+        #    @b0
+        #        %loc =l phi @breg %lreg, @bstk %lstk
+        #        i->to =(i->cls) load %loc
 
-    emit(O.storel, 0, R, stk8, ap)
-    emit(O.add, KL, stk8, stk, c8)
-    emit(O.load, i.cls, i.to, stk, R)
-    emit(O.load, KL, stk, ap, R)
+        loc = new_tmp(self._ctx, 'abi', KL, fn)
+        emit(self._ctx, O.load, i.cls, i.to, loc, R)
+        b0 = self._split(fn, b)
+        b0.jmp.type = b.jmp.type
+        b0.jmp.arg = b.jmp.arg
+        b0.s1 = b.s1
+        b0.s2 = b.s2
+        if b.s1 is not None:
+            self._chpred(b.s1, b, b0)
+        if b.s2 is not None and b.s2 is not b.s1:
+            self._chpred(b.s2, b, b0)
 
+        lreg = new_tmp(self._ctx, 'abi', KL, fn)
+        nr = new_tmp(self._ctx, 'abi', KL, fn)
+        r0 = new_tmp(self._ctx, 'abi', KW, fn)
+        r1 = new_tmp(self._ctx, 'abi', KL, fn)
+        emit(self._ctx, O.storew, KW, R, r0, r1)
+        emit(self._ctx, O.add, KL, r1, ap, c24 if isgp else c28)
+        emit(self._ctx, O.add, KW, r0, nr, c8 if isgp else c16)
+        r0 = new_tmp(self._ctx, 'abi', KL, fn)
+        r1 = new_tmp(self._ctx, 'abi', KL, fn)
+        emit(self._ctx, O.add, KL, lreg, r1, nr)
+        emit(self._ctx, O.load, KL, r1, r0, R)
+        emit(self._ctx, O.add, KL, r0, ap, c8 if isgp else c16)
+        breg = self._split(fn, b)
+        breg.jmp.type = J.jmp
+        breg.s1 = b0
 
-def _arm64_selvaarg(fn: Fn, b: Blk, i: Ins) -> None:
-    c8 = get_con(8, fn)
-    c16 = get_con(16, fn)
-    c24 = get_con(24, fn)
-    c28 = get_con(28, fn)
-    ap = i.arg[0]
-    isgp = kbase(i.cls) == 0
+        lstk = new_tmp(self._ctx, 'abi', KL, fn)
+        r0 = new_tmp(self._ctx, 'abi', KL, fn)
+        emit(self._ctx, O.storel, KW, R, r0, ap)
+        emit(self._ctx, O.add, KL, r0, lstk, c8)
+        emit(self._ctx, O.load, KL, lstk, ap, R)
+        bstk = self._split(fn, b)
+        bstk.jmp.type = J.jmp
+        bstk.s1 = b0
 
-    # @b [...]
-    #        r0 =l add ap, (24 or 28)
-    #        nr =l loadsw r0
-    #        r1 =w csltw nr, 0
-    #        jnz r1, @breg, @bstk
-    #    @breg
-    #        r0 =l add ap, (8 or 16)
-    #        r1 =l loadl r0
-    #        lreg =l add r1, nr
-    #        r0 =w add nr, (8 or 16)
-    #        r1 =l add ap, (24 or 28)
-    #        storew r0, r1
-    #    @bstk
-    #        lstk =l loadl ap
-    #        r0 =l add lstk, 8
-    #        storel r0, ap
-    #    @b0
-    #        %loc =l phi @breg %lreg, @bstk %lstk
-    #        i->to =(i->cls) load %loc
+        b0.phi = Phi(
+            cls=KL,
+            to=loc,
+            arg=[lstk, lreg],
+            blk=[bstk, breg],
+        )
+        r0 = new_tmp(self._ctx, 'abi', KL, fn)
+        r1 = new_tmp(self._ctx, 'abi', KW, fn)
+        b.jmp.type = J.jnz
+        b.jmp.arg = r1
+        b.s1 = breg
+        b.s2 = bstk
+        emit(self._ctx, O.csltw, KW, r1, nr, CON_Z)
+        emit(self._ctx, O.loadsw, KL, nr, r0, R)
+        emit(self._ctx, O.add, KL, r0, ap, c24 if isgp else c28)
 
-    loc = new_tmp('abi', KL, fn)
-    emit(O.load, i.cls, i.to, loc, R)
-    b0 = _split(fn, b)
-    b0.jmp.type = b.jmp.type
-    b0.jmp.arg = b.jmp.arg
-    b0.s1 = b.s1
-    b0.s2 = b.s2
-    if b.s1 is not None:
-        _chpred(b.s1, b, b0)
-    if b.s2 is not None and b.s2 is not b.s1:
-        _chpred(b.s2, b, b0)
+    def _apple_selvastart(self, fn: Fn, p: _Params, ap: Ref) -> None:
+        off = get_con(p.stk, fn)
+        stk = new_tmp(self._ctx, 'abi', KL, fn)
+        arg = new_tmp(self._ctx, 'abi', KL, fn)
 
-    lreg = new_tmp('abi', KL, fn)
-    nr = new_tmp('abi', KL, fn)
-    r0 = new_tmp('abi', KW, fn)
-    r1 = new_tmp('abi', KL, fn)
-    emit(O.storew, KW, R, r0, r1)
-    emit(O.add, KL, r1, ap, c24 if isgp else c28)
-    emit(O.add, KW, r0, nr, c8 if isgp else c16)
-    r0 = new_tmp('abi', KL, fn)
-    r1 = new_tmp('abi', KL, fn)
-    emit(O.add, KL, lreg, r1, nr)
-    emit(O.load, KL, r1, r0, R)
-    emit(O.add, KL, r0, ap, c8 if isgp else c16)
-    breg = _split(fn, b)
-    breg.jmp.type = J.jmp
-    breg.s1 = b0
+        emit(self._ctx, O.storel, 0, R, arg, ap)
+        emit(self._ctx, O.add, KL, arg, stk, off)
+        emit(self._ctx, O.addr, KL, stk, SLOT(-1), R)
 
-    lstk = new_tmp('abi', KL, fn)
-    r0 = new_tmp('abi', KL, fn)
-    emit(O.storel, KW, R, r0, ap)
-    emit(O.add, KL, r0, lstk, c8)
-    emit(O.load, KL, lstk, ap, R)
-    bstk = _split(fn, b)
-    bstk.jmp.type = J.jmp
-    bstk.s1 = b0
+    def _arm64_selvastart(self, fn: Fn, p: _Params, ap: Ref) -> None:
+        rsave = new_tmp(self._ctx, 'abi', KL, fn)
 
-    b0.phi = Phi(
-        cls=KL,
-        to=loc,
-        arg=[lstk, lreg],
-        blk=[bstk, breg],
-    )
-    r0 = new_tmp('abi', KL, fn)
-    r1 = new_tmp('abi', KW, fn)
-    b.jmp.type = J.jnz
-    b.jmp.arg = r1
-    b.s1 = breg
-    b.s2 = bstk
-    emit(O.csltw, KW, r1, nr, CON_Z)
-    emit(O.loadsw, KL, nr, r0, R)
-    emit(O.add, KL, r0, ap, c24 if isgp else c28)
+        r0 = new_tmp(self._ctx, 'abi', KL, fn)
+        emit(self._ctx, O.storel, KW, R, r0, ap)
+        emit(self._ctx, O.add, KL, r0, rsave, get_con(p.stk + 192, fn))
 
+        r0 = new_tmp(self._ctx, 'abi', KL, fn)
+        r1 = new_tmp(self._ctx, 'abi', KL, fn)
+        emit(self._ctx, O.storel, KW, R, r1, r0)
+        emit(self._ctx, O.add, KL, r1, rsave, get_con(64, fn))
+        emit(self._ctx, O.add, KL, r0, ap, get_con(8, fn))
 
-def _apple_selvastart(fn: Fn, p: _Params, ap: Ref) -> None:
-    off = get_con(p.stk, fn)
-    stk = new_tmp('abi', KL, fn)
-    arg = new_tmp('abi', KL, fn)
+        r0 = new_tmp(self._ctx, 'abi', KL, fn)
+        r1 = new_tmp(self._ctx, 'abi', KL, fn)
+        emit(self._ctx, O.storel, KW, R, r1, r0)
+        emit(self._ctx, O.add, KL, r1, rsave, get_con(192, fn))
+        emit(self._ctx, O.addr, KL, rsave, SLOT(-1), R)
+        emit(self._ctx, O.add, KL, r0, ap, get_con(16, fn))
 
-    emit(O.storel, 0, R, arg, ap)
-    emit(O.add, KL, arg, stk, off)
-    emit(O.addr, KL, stk, SLOT(-1), R)
+        r0 = new_tmp(self._ctx, 'abi', KL, fn)
+        emit(self._ctx, O.storew, KW, R, get_con((p.ngp - 8) * 8, fn), r0)
+        emit(self._ctx, O.add, KL, r0, ap, get_con(24, fn))
 
+        r0 = new_tmp(self._ctx, 'abi', KL, fn)
+        emit(self._ctx, O.storew, KW, R, get_con((p.nfp - 8) * 16, fn), r0)
+        emit(self._ctx, O.add, KL, r0, ap, get_con(28, fn))
 
-def _arm64_selvastart(fn: Fn, p: _Params, ap: Ref) -> None:
-    rsave = new_tmp('abi', KL, fn)
+    def arm64_abi(self, fn: Fn) -> None:
+        for b in iter_blks(fn):
+            b.visit = 0
 
-    r0 = new_tmp('abi', KL, fn)
-    emit(O.storel, KW, R, r0, ap)
-    emit(O.add, KL, r0, rsave, get_con(p.stk + 192, fn))
+        # lower parameters
+        b = nn(fn.start)
+        npar = 0
+        for i in b.ins:
+            if not is_par(i.op):
+                break
+            npar += 1
+        p = self._selpar(fn, b.ins, 0, npar)
+        b.ins = [x.copy() for x in self._ctx.insb[self._ctx.curi:NINS]] + b.ins[npar:]
 
-    r0 = new_tmp('abi', KL, fn)
-    r1 = new_tmp('abi', KL, fn)
-    emit(O.storel, KW, R, r1, r0)
-    emit(O.add, KL, r1, rsave, get_con(64, fn))
-    emit(O.add, KL, r0, ap, get_con(8, fn))
-
-    r0 = new_tmp('abi', KL, fn)
-    r1 = new_tmp('abi', KL, fn)
-    emit(O.storel, KW, R, r1, r0)
-    emit(O.add, KL, r1, rsave, get_con(192, fn))
-    emit(O.addr, KL, rsave, SLOT(-1), R)
-    emit(O.add, KL, r0, ap, get_con(16, fn))
-
-    r0 = new_tmp('abi', KL, fn)
-    emit(O.storew, KW, R, get_con((p.ngp - 8) * 8, fn), r0)
-    emit(O.add, KL, r0, ap, get_con(24, fn))
-
-    r0 = new_tmp('abi', KL, fn)
-    emit(O.storew, KW, R, get_con((p.nfp - 8) * 16, fn), r0)
-    emit(O.add, KL, r0, ap, get_con(28, fn))
-
-
-def arm64_abi(fn: Fn) -> None:
-    for b in iter_blks(fn):
-        b.visit = 0
-
-    # lower parameters
-    b = nn(fn.start)
-    npar = 0
-    for i in b.ins:
-        if not is_par(i.op):
-            break
-        npar += 1
-    p = _selpar(fn, b.ins, 0, npar)
-    b.ins = [x.copy() for x in util.insb[util.curi:NINS]] + b.ins[npar:]
-
-    # lower calls, returns, and vararg instructions
-    il: list[Ins] = []
-    b = nn(fn.start)
-    while True:
-        b1 = b.link
-        b = b1 if b1 is not None else nn(fn.start)  # do it last
-        if b.visit:
+        # lower calls, returns, and vararg instructions
+        il: list[Ins] = []
+        b = nn(fn.start)
+        while True:
+            b1 = b.link
+            b = b1 if b1 is not None else nn(fn.start)  # do it last
+            if b.visit:
+                if b is fn.start:
+                    break
+                continue
+            self._ctx.curi = NINS
+            self._selret(b, fn)
+            idx = b.nins
+            while idx != 0:
+                idx -= 1
+                i = b.ins[idx]
+                if i.op == O.call:
+                    i0 = idx
+                    while i0 > 0 and is_arg(b.ins[i0 - 1].op):
+                        i0 -= 1
+                    self._selcall(fn, b.ins, i0, idx, il)
+                    idx = i0
+                elif i.op == O.vastart:
+                    if self._ctx.T.apple:
+                        self._apple_selvastart(fn, p, i.arg[0])
+                    else:
+                        self._arm64_selvastart(fn, p, i.arg[0])
+                elif i.op == O.vaarg:
+                    if self._ctx.T.apple:
+                        self._apple_selvaarg(fn, b, i)
+                    else:
+                        self._arm64_selvaarg(fn, b, i)
+                elif is_arg(i.op):
+                    die('unreachable')
+                else:
+                    emiti(self._ctx, i)
+            if b is fn.start:
+                for ri in reversed(il):
+                    emiti(self._ctx, ri)
+            idup(b, self._ctx.insb[self._ctx.curi:NINS])
             if b is fn.start:
                 break
-            continue
-        util.curi = NINS
-        _selret(b, fn)
-        idx = b.nins
-        while idx != 0:
-            idx -= 1
-            i = b.ins[idx]
-            if i.op == O.call:
+
+        if self._ctx.debug['A']:
+            from .. import parse  # deferred to avoid import cycle headaches
+
+            sys.stderr.write('\n> After ABI lowering:\n')
+            parse.print_fn(self._ctx, fn, sys.stderr)
+
+    def apple_extsb(self, fn: Fn) -> None:
+        """abi0 for apple target; introduces necessary sign extensions in calls and returns."""
+
+        for b in iter_blks(fn):
+            self._ctx.curi = NINS
+            j = b.jmp.type
+            if is_retbh(j):
+                r = new_tmp(self._ctx, 'abi', KW, fn)
+                op = O.extsb + (j - J.retsb)
+                emit(self._ctx, op, KW, r, b.jmp.arg, R)
+                b.jmp.arg = r
+                b.jmp.type = J.retw
+            idx = b.nins
+            while idx > 0:
+                idx -= 1
+                i = b.ins[idx]
+                emiti(self._ctx, i)
+                if i.op != O.call:
+                    continue
                 i0 = idx
+                i1 = idx
                 while i0 > 0 and is_arg(b.ins[i0 - 1].op):
                     i0 -= 1
-                _selcall(fn, b.ins, i0, idx, il)
+                idx2 = i1
+                while idx2 > i0:
+                    idx2 -= 1
+                    i = b.ins[idx2]
+                    emiti(self._ctx, i)
+                    if is_argbh(i.op):
+                        i.to = new_tmp(self._ctx, 'abi', KL, fn)
+                        self._ctx.insb[self._ctx.curi].arg[0] = i.to
+                idx2 = i1
+                while idx2 > i0:
+                    idx2 -= 1
+                    i = b.ins[idx2]
+                    if is_argbh(i.op):
+                        op = O.extsb + (i.op - O.argsb)
+                        emit(self._ctx, op, KW, i.to, i.arg[0], R)
                 idx = i0
-            elif i.op == O.vastart:
-                if util.T.apple:
-                    _apple_selvastart(fn, p, i.arg[0])
-                else:
-                    _arm64_selvastart(fn, p, i.arg[0])
-            elif i.op == O.vaarg:
-                if util.T.apple:
-                    _apple_selvaarg(fn, b, i)
-                else:
-                    _arm64_selvaarg(fn, b, i)
-            elif is_arg(i.op):
-                die('unreachable')
-            else:
-                emiti(i)
-        if b is fn.start:
-            for ri in reversed(il):
-                emiti(ri)
-        idup(b, util.insb[util.curi:NINS])
-        if b is fn.start:
-            break
+            idup(b, self._ctx.insb[self._ctx.curi:NINS])
 
-    if util.debug['A']:
-        from .. import parse  # deferred to avoid import cycle headaches
+        if self._ctx.debug['A']:
+            from .. import parse  # deferred to avoid import cycle headaches
 
-        sys.stderr.write('\n> After ABI lowering:\n')
-        parse.print_fn(fn, sys.stderr)
+            sys.stderr.write('\n> After Apple pre-ABI:\n')
+            parse.print_fn(self._ctx, fn, sys.stderr)
 
 
-def apple_extsb(fn: Fn) -> None:
-    """abi0 for apple target; introduces necessary sign extensions in calls and returns."""
+def arm64_abi(ctx: Context, fn: Fn) -> None:
+    _Arm64Abi(ctx).arm64_abi(fn)
 
-    for b in iter_blks(fn):
-        util.curi = NINS
-        j = b.jmp.type
-        if is_retbh(j):
-            r = new_tmp('abi', KW, fn)
-            op = O.extsb + (j - J.retsb)
-            emit(op, KW, r, b.jmp.arg, R)
-            b.jmp.arg = r
-            b.jmp.type = J.retw
-        idx = b.nins
-        while idx > 0:
-            idx -= 1
-            i = b.ins[idx]
-            emiti(i)
-            if i.op != O.call:
-                continue
-            i0 = idx
-            i1 = idx
-            while i0 > 0 and is_arg(b.ins[i0 - 1].op):
-                i0 -= 1
-            idx2 = i1
-            while idx2 > i0:
-                idx2 -= 1
-                i = b.ins[idx2]
-                emiti(i)
-                if is_argbh(i.op):
-                    i.to = new_tmp('abi', KL, fn)
-                    util.insb[util.curi].arg[0] = i.to
-            idx2 = i1
-            while idx2 > i0:
-                idx2 -= 1
-                i = b.ins[idx2]
-                if is_argbh(i.op):
-                    op = O.extsb + (i.op - O.argsb)
-                    emit(op, KW, i.to, i.arg[0], R)
-            idx = i0
-        idup(b, util.insb[util.curi:NINS])
 
-    if util.debug['A']:
-        from .. import parse  # deferred to avoid import cycle headaches
-
-        sys.stderr.write('\n> After Apple pre-ABI:\n')
-        parse.print_fn(fn, sys.stderr)
+def apple_extsb(ctx: Context, fn: Fn) -> None:
+    _Arm64Abi(ctx).apple_extsb(fn)

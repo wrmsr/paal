@@ -50,6 +50,7 @@ from .types import kbase
 from .types import kwide
 from .types import req
 from .types import rtype
+from .util import Context
 from .util import argcls
 from .util import get_con
 from .util import is_con_bits
@@ -128,8 +129,10 @@ def zeroval(fn: Fn, b: Blk, r: Ref, cls: int) -> tuple[bool, int]:
 
 
 class _Gvn:
-    def __init__(self) -> None:
+    def __init__(self, ctx: Context) -> None:
         super().__init__()
+
+        self._ctx = ctx
 
         self.con01: list[Ref] = [R, R]  # 0 and 1
 
@@ -283,7 +286,7 @@ class _Gvn:
         if not req(r, R):
             self._killins(fn, i, r)
             return
-        r = foldref(fn, i)
+        r = foldref(self._ctx, fn, i)
         if not req(r, R):
             self._killins(fn, i, r)
             return
@@ -384,9 +387,9 @@ class _Gvn:
                 p = p.link
 
         fill_loop(fn)
-        copy.narrowpars(fn)
+        copy.narrowpars(self._ctx, fn)
         fill_use(fn)
-        ssacheck(fn)
+        ssacheck(self._ctx, fn)
 
         nins = 0
         for b in iter_blks(fn):
@@ -403,10 +406,10 @@ class _Gvn:
         self._rebuildcfg(fn)
         self._gvntbl = []
 
-        if util.debug['G']:
+        if self._ctx.debug['G']:
             sys.stderr.write('\n> After GVN:\n')
-            parse.print_fn(fn, sys.stderr)
+            parse.print_fn(self._ctx, fn, sys.stderr)
 
 
-def gvn(fn: Fn) -> None:
-    _Gvn().gvn(fn)
+def gvn(ctx: Context, fn: Fn) -> None:
+    _Gvn(ctx).gvn(fn)

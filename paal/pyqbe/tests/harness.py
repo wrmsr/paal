@@ -21,12 +21,16 @@ from ..bits import bit
 from ..types import Dat
 from ..types import Fn
 from ..types import Target
+from ..util import Context
 
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
 
 
 ##
+
+
+_CONTEXT = Context()  # FIXME
 
 
 def make_parse_target() -> Target:
@@ -51,6 +55,7 @@ def parse_text(
         on_dbgfile: ta.Callable[[str], None] | None = None,
 ) -> None:
     parse.parse(
+        _CONTEXT,
         io.StringIO(text),
         path,
         on_dbgfile if on_dbgfile is not None else lambda s: None,
@@ -63,7 +68,7 @@ def print_all_fns(text: str, path: str = '-') -> str:
     """Parse text and return the print_fn dump of every function, in order."""
 
     out = io.StringIO()
-    parse_text(text, path, on_func=lambda fn: parse.print_fn(fn, out))
+    parse_text(text, path, on_func=lambda fn: parse.print_fn(_CONTEXT, fn, out))
     return out.getvalue()
 
 
@@ -93,7 +98,7 @@ def extract_section(what: str, text: str) -> str:
 
 
 def setup_target() -> None:
-    util.set_target(make_parse_target())
+    util.set_target(_CONTEXT, make_parse_target())
 
 
 ##

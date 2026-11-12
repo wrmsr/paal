@@ -20,9 +20,9 @@ from .types import Ins
 from .types import R
 from .types import Ref
 from .types import req
+from .util import Context
 from .util import add_bins
 from .util import add_ins
-from .util import debug
 from .util import phiarg
 from .util import phiargn
 
@@ -389,14 +389,14 @@ def _jmpnophi(j: _Jmp) -> bool:
     return True
 
 
-def simpl_cfg(fn: Fn) -> None:
+def simpl_cfg(ctx: Context, fn: Fn) -> None:
     """Require cfg rpo, breaks use."""
 
-    if debug['C']:
+    if ctx.debug['C']:
         from . import parse  # deferred: parse<->cfg cycle
 
         sys.stderr.write('\n> Before CFG simplification:\n')
-        parse.print_fn(fn, sys.stderr)
+        parse.print_fn(ctx, fn, sys.stderr)
 
     for b in iter_blks(fn):
         if b.npred == 1:
@@ -478,8 +478,8 @@ def simpl_cfg(fn: Fn) -> None:
 
     fill_cfg(fn)
 
-    if debug['C']:
+    if ctx.debug['C']:
         from . import parse  # deferred: parse<->cfg cycle
 
         sys.stderr.write('\n> After CFG simplification:\n')
-        parse.print_fn(fn, sys.stderr)
+        parse.print_fn(ctx, fn, sys.stderr)

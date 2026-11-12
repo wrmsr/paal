@@ -9,7 +9,6 @@ import dataclasses as dc
 import sys
 import typing as ta
 
-from . import util
 from .bits import bit
 from .bits import wrap32
 from .cfg import iter_blks
@@ -38,7 +37,7 @@ from .types import is_reg
 from .types import kbase
 from .types import req
 from .types import rtype
-from .util import debug
+from .util import Context
 from .util import emit
 from .util import emiti
 from .util import idup
@@ -103,8 +102,10 @@ class _RefSlot:
 
 
 class _Rega:
-    def __init__(self) -> None:
+    def __init__(self, ctx: Context) -> None:
         super().__init__()
+
+        self._ctx = ctx
 
         self._regu: int = 0  # registers used
         self._tmp: list[Tmp] = []  # function temporaries
@@ -147,7 +148,7 @@ class _Rega:
         return TMP(r)
 
     def _radd(self, m: _RMap, t: int, r: int) -> None:
-        t_ = util.T
+        t_ = self._ctx.T
         # (the checks as before, each call folded away on the hot path - 150k of them a large compile)
         if not (t >= TMP0 or t == r):
             check(False, 'invalid temporary')
@@ -167,7 +168,7 @@ class _Rega:
         self._regu |= bit(r)
 
     def _ralloctry(self, m: _RMap, t: int, try_: bool) -> Ref:
-        t_ = util.T
+        t_ = self._ctx.T
         if t < TMP0:
             check(m.b.has(t))
             return TMP(t)
@@ -210,7 +211,7 @@ class _Rega:
         return self._ralloctry(m, t, False)
 
     def _rfree(self, m: _RMap, t: int) -> int:
-        if not (t >= TMP0 or not (bit(t) & util.T.rglob)):
+        if not (t >= TMP0 or not (bit(t) & self._ctx.T.rglob)):
             check(False)
         if not m.b.has(t):
             return -1
@@ -254,19 +255,19 @@ class _Rega:
         s = _MOVED if j == len(self._pm) else status[j]
         if s == _MOVING:
             c = j  # start of cycle
-            emit(O.swap, k[0], R, self._pm[i].src, self._pm[i].dst)
+            emit(self._ctx, O.swap, k[0], R, self._pm[i].src, self._pm[i].dst)
         elif s == _TO_MOVE:
             status[i] = _MOVING
             c = self._pmrec(status, j, k)
             if c == i:
                 c = -1  # end of cycle
             elif c != -1:
-                emit(O.swap, k[0], R, self._pm[i].src, self._pm[i].dst)
+                emit(self._ctx, O.swap, k[0], R, self._pm[i].src, self._pm[i].dst)
             else:
-                emit(O.copy, self._pm[i].cls, self._pm[i].dst, self._pm[i].src, R)
+                emit(self._ctx, O.copy, self._pm[i].cls, self._pm[i].dst, self._pm[i].src, R)
         elif s == _MOVED:
             c = -1
-            emit(O.copy, self._pm[i].cls, self._pm[i].dst, self._pm[i].src, R)
+            emit(self._ctx, O.copy, self._pm[i].cls, self._pm[i].dst, self._pm[i].src, R)
         else:
             c = die('unreachable')
         status[i] = _MOVED
@@ -299,7 +300,7 @@ class _Rega:
         return i.op == O.copy and is_reg(i.arg[0])
 
     def _dopm(self, b: Blk, idx: int, m: _RMap) -> int:
-        t_ = util.T
+        t_ = self._ctx.T
         # m0 snapshots the t/r mappings only (C copies the struct and nulls the bitset)
         m0_t = list(m.t)
         m0_r = list(m.r)
@@ -486,15 +487,15 @@ class _Rega:
                     self._pmadd(TMP(x), TMP(r), self._tmp[t].cls)
                     m.r[j] = x
                     m.b.set(x)
-            util.curi = NINS
+            self._ctx.curi = NINS
             self._pmgen()
-            j = NINS - util.curi
+            j = NINS - self._ctx.curi
             if j == 0:
                 continue
             self._stmov += j
-            s.ins = [x2.copy() for x2 in util.insb[util.curi:NINS]] + s.ins
+            s.ins = [x2.copy() for x2 in self._ctx.insb[self._ctx.curi:NINS]] + s.ins
 
-        if debug['R']:
+        if self._ctx.debug['R']:
             sys.stderr.write('\n> Register mappings:\n')
             for n in range(fn.nblk):
                 b = fn.rpo[n]
@@ -539,9 +540,9 @@ class _Rega:
                     src = self._rref(end[b.id], t)
                     dst = self._rref(beg[s.id], t)
                     self._pmadd(src, dst, self._tmp[t].cls)
-                util.curi = NINS
+                self._ctx.curi = NINS
                 self._pmgen()
-                if util.curi == NINS:
+                if self._ctx.curi == NINS:
                     continue
                 b1 = new_blk()
                 # C int arithmetic: the sum wraps and the division truncates toward zero
@@ -551,9 +552,9 @@ class _Rega:
                 blist = b1
                 fn.nblk += 1
                 b1.name = f'{b.name}_{s.name}'
-                self._stmov += NINS - util.curi
+                self._stmov += NINS - self._ctx.curi
                 self._stblk += 1
-                idup(b1, util.insb[util.curi:NINS])
+                idup(b1, self._ctx.insb[self._ctx.curi:NINS])
                 b1.jmp.type = J.jmp
                 b1.s1 = s
                 if sel == 0:
@@ -568,26 +569,26 @@ class _Rega:
             b.phi = None
         fn.reg = self._regu
 
-        if debug['R']:
+        if self._ctx.debug['R']:
             sys.stderr.write('\n> Register allocation statistics:\n')
             sys.stderr.write(f'\tnew moves:  {self._stmov}\n')
             sys.stderr.write(f'\tnew blocks: {self._stblk}\n')
             sys.stderr.write('\n> After register allocation:\n')
             from . import parse  # deferred to avoid import cycle headaches
 
-            parse.print_fn(fn, sys.stderr)
+            parse.print_fn(self._ctx, fn, sys.stderr)
 
     def _doblk(self, b: Blk, cur: _RMap) -> None:
-        t_ = util.T
+        t_ = self._ctx.T
         if rtype(b.jmp.arg) == RTMP:
             b.jmp.arg = self._ralloc(cur, b.jmp.arg.val)
-        util.curi = NINS
+        self._ctx.curi = NINS
         idx = b.nins
         while idx != 0:
             idx -= 1
-            emiti(b.ins[idx])
-            ipos = util.curi
-            i = util.insb[ipos]
+            emiti(self._ctx, b.ins[idx])
+            ipos = self._ctx.curi
+            i = self._ctx.insb[ipos]
             rf = -1
             skip_args = False
             if i.op == O.call:
@@ -596,9 +597,9 @@ class _Rega:
                     if not (bit(rsv) & rs):
                         self._rfree(cur, rsv)
             elif self._regcpy(i):
-                util.curi += 1
+                self._ctx.curi += 1
                 idx = self._dopm(b, idx, cur)
-                self._stmov += ipos + 1 - util.curi
+                self._stmov += ipos + 1 - self._ctx.curi
                 continue
             else:
                 if i.op == O.copy and is_reg(i.to) and rtype(i.arg[0]) == RTMP:
@@ -610,7 +611,7 @@ class _Rega:
                         rf = self._rfree(cur, r)
                         if rf == -1:
                             check(not is_reg(i.to))
-                            util.curi += 1
+                            self._ctx.curi += 1
                             skip_args = True
                         else:
                             i.to = TMP(rf)
@@ -634,7 +635,7 @@ class _Rega:
             for x in range(nr):
                 ra[x].set(self._ralloc(cur, ra[x].get().val))
             if i.op == O.copy and req(i.to, i.arg[0]):
-                util.curi += 1
+                self._ctx.curi += 1
 
             # try to change the register of a hinted temporary if rf is available
             if rf != -1 and (t := cur.w[rf]) != 0:
@@ -642,7 +643,7 @@ class _Rega:
                     self._tmp[t].visit = -1
                     self._ralloc(cur, t)
                     check(cur.b.has(rf))
-                    emit(O.copy, self._tmp[t].cls, TMP(rt2), TMP(rf), R)
+                    emit(self._ctx, O.copy, self._tmp[t].cls, TMP(rt2), TMP(rf), R)
                     self._stmov += 1
                     cur.w[rf] = 0
                     for x in range(nr):
@@ -650,8 +651,8 @@ class _Rega:
                             ra[x].set(TMP(rf))
                     # one could iterate this logic with the newly freed rt, but in this case the above loop must be
                     # changed
-        idup(b, util.insb[util.curi:NINS])
+        idup(b, self._ctx.insb[self._ctx.curi:NINS])
 
 
-def rega(fn: Fn) -> None:
-    _Rega().rega(fn)
+def rega(ctx: Context, fn: Fn) -> None:
+    _Rega(ctx).rega(fn)

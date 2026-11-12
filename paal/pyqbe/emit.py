@@ -8,7 +8,6 @@ runs into .bss/.comm/.fill), the float-constant stash flushed by the per-format 
 import dataclasses as dc
 import typing as ta
 
-from . import util
 from .bits import MASK64
 from .check import check
 from .check import die
@@ -24,6 +23,8 @@ from .types import Dat
 from .types import Lnk
 from .types import bits_to_f32
 from .types import bits_to_f64
+from .util import Context
+from .util import ContextKey
 from .util import intern
 
 
@@ -40,10 +41,10 @@ _SECS: ta.Sequence[ta.Sequence[str]] = (
 )
 
 
-def emitlnk(n: str, l: Lnk, s: int, f: ta.TextIO) -> None:
-    pfx = '' if n.startswith('"') else util.T.assym
+def emitlnk(ctx: Context, n: str, l: Lnk, s: int, f: ta.TextIO) -> None:
+    pfx = '' if n.startswith('"') else ctx.T.assym
     sfx = ''
-    if util.T.apple and l.thread:
+    if ctx.T.apple and l.thread:
         l.sec = '__DATA'
         l.secf = '__thread_data,thread_local_regular'
         sfx = '$tlv$init'
@@ -64,8 +65,8 @@ def emitlnk(n: str, l: Lnk, s: int, f: ta.TextIO) -> None:
     f.write(f'{pfx}{n}{sfx}:\n')
 
 
-def emitfnlnk(n: str, l: Lnk, f: ta.TextIO) -> None:
-    emitlnk(n, l, _SEC_TEXT, f)
+def emitfnlnk(ctx: Context, n: str, l: Lnk, f: ta.TextIO) -> None:
+    emitlnk(ctx, n, l, _SEC_TEXT, f)
 
 
 # (decl, mask) per Dat type
@@ -76,46 +77,46 @@ _DAT_DI: ta.Mapping[int, tuple[str, int]] = {
     DL: ('\t.quad', MASK64),
 }
 
-_dat_zero: int = 0
+
+class _dat_zero(ContextKey[int]):  # noqa
+    _default = 0
 
 
-def emitdat(d: Dat, f: ta.TextIO) -> None:
-    global _dat_zero
-
+def emitdat(ctx: Context, d: Dat, f: ta.TextIO) -> None:
     if d.type == DSTART:
-        _dat_zero = 0
+        ctx[_dat_zero] = 0
     elif d.type == DEND:
         lnk = d.lnk
         check(lnk is not None)
         lnk = ta.cast('Lnk', lnk)
         if lnk.common:
-            if _dat_zero == -1:
+            if ctx[_dat_zero] == -1:
                 die('invalid common data definition')
-            p = '' if d.name.startswith('"') else util.T.assym
-            f.write(f'.comm {p}{d.name},{_dat_zero}')
+            p = '' if d.name.startswith('"') else ctx.T.assym
+            f.write(f'.comm {p}{d.name},{ctx[_dat_zero]}')
             if lnk.align:
                 f.write(f',{lnk.align}')
             f.write('\n')
-        elif _dat_zero != -1:
-            emitlnk(d.name, lnk, _SEC_BSS, f)
-            f.write(f'\t.fill {_dat_zero},1,0\n')
+        elif ctx[_dat_zero] != -1:
+            emitlnk(ctx, d.name, lnk, _SEC_BSS, f)
+            f.write(f'\t.fill {ctx[_dat_zero]},1,0\n')
     elif d.type == DZ:
-        if _dat_zero != -1:
-            _dat_zero += d.num
+        if ctx[_dat_zero] != -1:
+            ctx[_dat_zero] += d.num
         else:
             f.write(f'\t.fill {d.num},1,0\n')
     else:
-        if _dat_zero != -1:
-            emitlnk(d.name, ta.cast('Lnk', d.lnk), _SEC_DATA, f)
-            if _dat_zero > 0:
-                f.write(f'\t.fill {_dat_zero},1,0\n')
-            _dat_zero = -1
+        if ctx[_dat_zero] != -1:
+            emitlnk(ctx, d.name, ta.cast('Lnk', d.lnk), _SEC_DATA, f)
+            if ctx[_dat_zero] > 0:
+                f.write(f'\t.fill {ctx[_dat_zero]},1,0\n')
+            ctx[_dat_zero] = -1
         if d.isstr:
             if d.type != DB:
-                err("strings only supported for 'b' currently")
+                err(ctx, "strings only supported for 'b' currently")
             f.write(f'\t.ascii {d.str_}\n')
         elif d.isref:
-            p = '' if d.ref_name.startswith('"') else util.T.assym
+            p = '' if d.ref_name.startswith('"') else ctx.T.assym
             f.write(f'{_DAT_DI[d.type][0]} {p}{d.ref_name}{d.ref_off:+}\n')
         else:
             decl, mask = _DAT_DI[d.type]
@@ -136,34 +137,37 @@ class _Asmbits:
     size: int
 
 
-_stash: list[_Asmbits] = []
+class _stash(ContextKey[list[_Asmbits]]):  # noqa
+    _default = ContextKey.Factory(lambda _: [])
 
 
-def stashbits(n: int, size: int) -> int:
+def stashbits(ctx: Context, n: int, size: int) -> int:
     check(size in (4, 8, 16))
     n &= MASK64
-    for i, b in enumerate(_stash):
+    stash = ctx[_stash]
+    for i, b in enumerate(stash):
         if size <= b.size and b.n == n:
             return i
-    _stash.append(_Asmbits(n, size))
-    return len(_stash) - 1
+    stash.append(_Asmbits(n, size))
+    return len(stash) - 1
 
 
-def _emitfin(f: ta.TextIO, sec: ta.Sequence[str]) -> None:
-    if not _stash:
+def _emitfin(ctx: Context, f: ta.TextIO, sec: ta.Sequence[str]) -> None:
+    stash = ctx[_stash]
+    if not stash:
         return
     f.write('/* floating point constants */\n')
     for lg in (4, 3, 2):
-        for i, b in enumerate(_stash):
+        for i, b in enumerate(stash):
             if b.size == (1 << lg):
-                f.write(f'.section {sec[lg - 2]}\n.p2align {lg}\n{util.T.asloc}fp{i}:')
+                f.write(f'.section {sec[lg - 2]}\n.p2align {lg}\n{ctx.T.asloc}fp{i}:')
                 if lg == 4:
                     f.write(f'\n\t.quad {_i64(b.n)}\n\t.quad 0\n\n')
                 elif lg == 3:
                     f.write(f'\n\t.quad {_i64(b.n)} /* {bits_to_f64(b.n):f} */\n\n')
                 elif lg == 2:
                     f.write(f'\n\t.int {_i32(b.n)} /* {bits_to_f32(b.n):f} */\n\n')
-    _stash.clear()
+    stash.clear()
 
 
 def _i64(n: int) -> int:
@@ -176,52 +180,55 @@ def _i32(n: int) -> int:
     return n - (1 << 32) if n >> 31 else n
 
 
-def elf_emitfin(f: ta.TextIO) -> None:
-    _emitfin(f, ('.rodata', '.rodata', '.rodata'))
+def elf_emitfin(ctx: Context, f: ta.TextIO) -> None:
+    _emitfin(ctx, f, ('.rodata', '.rodata', '.rodata'))
     f.write('.section .note.GNU-stack,"",@progbits\n')
 
 
-def elf_emitfnfin(fn: str, f: ta.TextIO) -> None:
+def elf_emitfnfin(ctx: Context, fn: str, f: ta.TextIO) -> None:
     f.write(f'.type {fn}, @function\n')
     f.write(f'.size {fn}, .-{fn}\n')
 
 
-def macho_emitfin(f: ta.TextIO) -> None:
-    _emitfin(f, (
+def macho_emitfin(ctx: Context, f: ta.TextIO) -> None:
+    _emitfin(ctx, f, (
         '__TEXT,__literal4,4byte_literals',
         '__TEXT,__literal8,8byte_literals',
         '__TEXT,__literal16,16byte_literals',
     ))
 
 
-def pe_emitfin(f: ta.TextIO) -> None:
-    _emitfin(f, ('.rodata', '.rodata', '.rodata'))
+def pe_emitfin(ctx: Context, f: ta.TextIO) -> None:
+    _emitfin(ctx, f, ('.rodata', '.rodata', '.rodata'))
 
 
 ##
 # Debug file/loc directives.
 
 
-_files: list[int] = []
-_curfile: int = 0
+class _files(ContextKey[list[int]]):  # noqa
+    _default = ContextKey.Factory(lambda _: [])
 
 
-def emitdbgfile(fn: str, f: ta.TextIO) -> None:
-    global _curfile
+class _curfile(ContextKey[int]):  # noqa
+    _default = 0
 
-    id_ = intern(fn)
-    for n, fid in enumerate(_files):
+
+def emitdbgfile(ctx: Context, fn: str, f: ta.TextIO) -> None:
+    id_ = intern(ctx, fn)
+    files = ctx[_files]
+    for n, fid in enumerate(files):
         if fid == id_:
             # gas requires positive file numbers
-            _curfile = n + 1
+            ctx[_curfile] = n + 1
             return
-    _files.append(id_)
-    _curfile = len(_files)
-    f.write(f'.file {_curfile} {fn}\n')
+    files.append(id_)
+    ctx[_curfile] = len(files)
+    f.write(f'.file {ctx[_curfile]} {fn}\n')
 
 
-def emitdbgloc(line: int, col: int, f: ta.TextIO) -> None:
+def emitdbgloc(ctx: Context, line: int, col: int, f: ta.TextIO) -> None:
     if col != 0:
-        f.write(f'\t.loc {_curfile} {line} {col}\n')
+        f.write(f'\t.loc {ctx[_curfile]} {line} {col}\n')
     else:
-        f.write(f'\t.loc {_curfile} {line}\n')
+        f.write(f'\t.loc {ctx[_curfile]} {line}\n')
