@@ -100,7 +100,9 @@ from .caches import StoreAttrEntry
 from .caches import SuperAttrEntry
 from .caches import module_attr_key
 from .caches import record_ctor_key
+from .floatlocals import INT_FEEDS
 from .floatlocals import FloatLocalsPlan
+from .floatlocals import int_const
 from .floatlocals import touched
 from .frontend import Block
 from .frontend import DecodedCode
@@ -291,6 +293,9 @@ _PY_FALSE_ADDR = id(False)
 # PyLongObject layout for this build (offsets + tag constants), baked into the int-unbox fast path. int_type_addr is
 # PyLong_Type's address, the type-guard immediate (id(int) would match, but keep the whole thing correct-by-build).
 _LONG = _rt.get_long_layout()
+
+# the interpreter's cached small ints: the constants an int local kept as a machine int can be fed (docs/58)
+_SMALL_INTS = range(-_OBJ.small_int_neg_count, _OBJ.small_int_pos_count)
 _PY_INT_ADDR = _LONG['int_type_addr']
 
 # the sentinel the generated code returns to bail to the interpreter (the eval-frame hook recognizes it, then resumes
@@ -481,9 +486,27 @@ class _Lowering:
         # the STORE_FASTs that keep their local as a double; the LOAD_CONSTs of a float that feed one. `_fl_stored`:
         # the locals stored as a double in the block being lowered (known pending).
         self._fl_entry: dict[str, frozenset[int]] = {}
+        # ... and those *known* on entry (docs/58): held, or held once and not written since but by a kept store - what
+        # an op that runs Python may read back after it. `_fl_known`: the same for the block being lowered (a superset
+        # of `_fl_dirty`). `_fl_need`: per instruction offset, the locals read raw after it before the next such op.
+        self._fl_entry_known: dict[str, frozenset[int]] = {}
+        self._fl_known: set[int] = set()
+        self._fl_need: dict[int, frozenset[int]] = {}
+        # ... and those every path after it writes back before storing them again (_fl_plan). `_fl_boxed_feeds`: the
+        # STORE_FASTs of a raw value that are ordinary stores for that reason - the local stays known across them.
+        self._fl_boxed: dict[int, frozenset[int]] = {}
+        self._fl_boxed_feeds: set[int] = set()
+        # the locals held at some point of the function (what the metadata reports as deferred)
+        self._fl_ever: frozenset[int] = frozenset()
         self._fl_kept: set[int] = set()
         self._fl_const_feeds: set[int] = set()
         self._fl_stored: set[int] = set()
+        # ... and `_fl_clean`: the held locals known *not* pending there - read back from the frame, or written back,
+        # earlier in the block and not stored since. A flush point has nothing to test for them (docs/58).
+        # `_fl_flushed`: everything was written back earlier in the block, on its one path - so only what the block
+        # has stored since can be pending, and `_fl_stored` names it.
+        self._fl_clean: set[int] = set()
+        self._fl_flushed = False
         # (LOAD offset, half) of a held local's read whose value would be boxed onto the operand stack before anything
         # took it as a double: those push the frame's box, the local written back first if pending
         self._fl_frame_loads: set[tuple[int, int]] = set()
@@ -625,6 +648,8 @@ class _Lowering:
 
         if self._fl is not None:
             self._fl_plan()
+        if self._fl is not None:  # (_fl_plan drops a plan under which nothing is ever held)
+            self._b.fn.meta['deferred_locals'] = self._fl_ever
             self._fl_lp = self._lp
             self._fl_area = self._b.alloc8(8 * (max(self._fl.locals) + 1))
             self._fl_pending = self._b.alloc8(8)
@@ -700,7 +725,10 @@ class _Lowering:
             self._vstack = [None] * block.instrs[0].stack_depth
         # the locals whose homes hold their values on every path in (docs/48)
         self._fl_dirty = set(self._fl_entry.get(block.label, ())) if self._fl_active() else set()
+        self._fl_known = set(self._fl_entry_known.get(block.label, ())) if self._fl_active() else set()
         self._fl_stored = set()
+        self._fl_clean = set()
+        self._fl_flushed = False
 
         if self._deopt_at:
             for i, instr in enumerate(block.instrs):
@@ -778,6 +806,10 @@ class _Lowering:
             return {}
         if self._reg_float_compare(instr):  # a float compare on the vstack: unboxed operands stay so
             return {}
+        if self._reg_subscr(instr):  # a list or tuple subscript whose index is a raw int on the vstack
+            return {}
+        if self._reg_store_subscr(instr):  # ... and the list store
+            return {}
         if self._reg_instr(instr):
             return {}
         self._materialize()
@@ -788,8 +820,9 @@ class _Lowering:
             # the op may run Python that looks at this frame (docs/48): every pending local written back first, and
             # those the code after relies on read back after it - it may rebind one through f_locals
             if self._fl_rereads(instr):
-                held = set(self._fl_dirty)
+                held = self._fl_known & self._fl_need[instr.offset]  # (those read raw before the next such op)
             self._fl_flush_main(len(self._vstack))
+            self._fl_flushed = True  # (here, on the block's one path: not where a flush is itself conditional)
         env = self._instr(instr)
         # the eager op left the operand stack in localsplus; the vstack is all-materialized at the new depth.
         oi = instr.opinfo
@@ -797,6 +830,7 @@ class _Lowering:
         self._vstack = [None] * depth_after
         if held:
             self._fl_dirty = held
+            self._fl_clean = set(held)  # (read back from the frame: nothing of theirs is pending)
             nxt = self._fl_next_instr[instr.offset]
             reloaded = self._new_cont()
             bail = self._new_cont()
@@ -848,7 +882,7 @@ class _Lowering:
                 # its home holds the value (docs/48): its double - or, where that would only be boxed onto the stack
                 # again, the frame's box
                 if (instr.offset, 0) not in self._fl_frame_loads:
-                    self._vstack.append(_Unboxed(self._b.load(self._fl_home(instr.oparg), ty=Ty.D), is_float=True))
+                    self._vstack.append(self._fl_load(instr.oparg))
                     return True
                 self._fl_settle(instr.oparg)
             if self._carried(instr.oparg):
@@ -875,13 +909,18 @@ class _Lowering:
                         continue
                     if self._fl_deferred(slot):
                         if (instr.offset, half) not in self._fl_frame_loads:
-                            self._vstack.append(_Unboxed(self._b.load(self._fl_home(slot), ty=Ty.D), is_float=True))
+                            self._vstack.append(self._fl_load(slot))
                             continue
                         self._fl_settle(slot)
                     ref = self._b.load(self._slot_addr(slot), ty=Ty.L)
                     self._vstack.append(self._b.sr_dup(ref) if dup else self._b.sr_borrow(ref))
                 return True
             return False
+
+        if name == 'LOAD_SMALL_INT' and self._fl_active() and instr.offset in self._fl_const_feeds:
+            # the value for an int local kept as a machine int (docs/58): `count = 0`
+            self._vstack.append(_Unboxed(Const(instr.oparg)))
+            return True
 
         if name == 'LOAD_SMALL_INT':
             # push the (immortal, cached) small int as a boxed temp, without materializing - so a following const fast
@@ -891,9 +930,14 @@ class _Lowering:
 
         if name == 'LOAD_CONST' and self._consts is not None and self._fl_active() and (
                 instr.offset in self._fl_const_feeds):
+            const = self._consts[instr.oparg]
+            if type(const) is int:
+                # a compact int constant for an int local kept as a machine int (docs/58)
+                self._vstack.append(_Unboxed(Const(const)))
+                return True
             # a float constant for a float local kept as a double (docs/48): its value, read from the constant (a 0.0
             # immediate would need a data section)
-            fval = Const(id(self._consts[instr.oparg]) + _FLOAT['fval_offset'])
+            fval = Const(id(const) + _FLOAT['fval_offset'])
             self._vstack.append(_Unboxed(self._b.load(fval, ty=Ty.D), is_float=True))
             return True
 
@@ -920,16 +964,21 @@ class _Lowering:
             return True
 
         if name == 'STORE_FAST' and self._fl_active() and instr.offset in self._fl_kept:
-            # a float local kept as a double (docs/48): the double to its home, its pending bit set; the frame slot
-            # keeps its stale box until something could look. The homes analysis counted on it: anything else on top
-            # would leave the code after relying on a home never written - fail closed.
+            # a float local kept as a double (docs/48), an int local as a compact machine int (docs/58): the value to
+            # its home, its pending bit set; the frame slot keeps its stale box until something could look. The homes
+            # analysis counted on it: anything else on top would leave the code after relying on a home never
+            # written, or written as the other kind - fail closed.
             top = self._vstack.pop()
-            if not (isinstance(top, _Unboxed) and top.is_float):
-                raise UnsupportedError('float_locals', f'STORE_FAST at {instr.offset} has no double on top')
-            self._b.store(top.val, self._fl_home(instr.oparg), ty=Ty.D)
+            as_int = self._fl_is_int(instr.oparg)
+            if not (isinstance(top, _Unboxed) and top.is_float != as_int):
+                raise UnsupportedError(
+                    'float_locals', f'STORE_FAST at {instr.offset} has no {"int" if as_int else "double"} on top')
+            self._b.store(top.val, self._fl_home(instr.oparg), ty=Ty.L if as_int else Ty.D)
             self._fl_mark(instr.oparg, pending=True)
             self._fl_dirty.add(instr.oparg)
+            self._fl_known.add(instr.oparg)
             self._fl_stored.add(instr.oparg)
+            self._fl_clean.discard(instr.oparg)
             return True
         # (any other store of a candidate is the ordinary store below, its bit cleared)
 
@@ -947,6 +996,11 @@ class _Lowering:
             if self._fl_active() and instr.oparg in check.not_none(self._fl).locals:
                 self._fl_mark(instr.oparg, pending=False)  # the frame holds the value now
                 self._fl_dirty.discard(instr.oparg)
+                self._fl_clean.discard(instr.oparg)
+                if instr.offset in self._fl_boxed_feeds:
+                    self._fl_known.add(instr.oparg)  # (a raw value of its kind, boxed here: _fl_boxed)
+                else:
+                    self._fl_known.discard(instr.oparg)  # (whatever it is: its kind is no longer known)
                 self._fl_stored.discard(instr.oparg)
             self._b.sr_xclose(old)
             return True
@@ -1110,6 +1164,8 @@ class _Lowering:
             val, close = self._unbox_vstack_operand(entry, pos, generic)  # compact int (+ its int/compact guards)
             return self._b.sltof(val), close
         if isinstance(entry, _Unboxed):
+            if not entry.is_float:  # (a raw int where the site's feedback says float: nothing to compile on)
+                raise UnsupportedError('unboxed_kind', 'a raw int reached a float operand')
             return entry.val, None
         ref = entry if entry is not None else self._b.load(self._slot_addr(self._nlp + pos), ty=Ty.L)
         obj = self._borrow_obj(ref)
@@ -1122,12 +1178,15 @@ class _Lowering:
         # A vstack-aware int COMPARE_OP, for carried loops: reads its two top vstack operands (a carried counter is an
         # _Unboxed entry used directly - no rebox; the other guarded int+compact and unboxed), does one machine compare,
         # and pushes the boxed Py_True/False. This keeps a carried loop's `i < n` test from materializing (reboxing) the
-        # counter every iteration. Only in the loop region; elsewhere the proven localsplus path (_lower_specialized_
-        # compare) runs. A guard miss materializes + flushes carried + deopts to ceval (operands are off localsplus).
-        if not self._cur_region:
-            return False
+        # counter every iteration. In the loop region - and anywhere an operand is already raw on the vstack (a held
+        # int local, a forwarded result; docs/58), which the localsplus path would box only to unbox again; elsewhere
+        # that proven path (_lower_specialized_compare) runs, whose miss is the generic compare, not a deopt. A guard
+        # miss materializes + flushes carried (or writes back the deferred locals) + deopts to ceval.
         spec = self._specialize.get(instr.offset)
         if spec is None or not spec.startswith('cmp:') or len(self._vstack) < 2:
+            return False
+        if not self._cur_region and (self._inline_ctx is not None or not any(
+                isinstance(e, _Unboxed) and not e.is_float for e in self._vstack[-2:])):
             return False
         mnem = spec.split(':', 1)[1]
         const = self._const_rhs.get(instr.offset)
@@ -1156,7 +1215,11 @@ class _Lowering:
         self._b.block(generic)  # deopt: operands un-consumed; materialize + flush carried + bail to ceval
         self._vstack = pre
         self._materialize()
-        self._flush_carried(len(pre))
+        if self._cur_region:
+            self._flush_carried(len(pre))
+        else:
+            self._sync_sp(len(pre))  # ceval resumes from this depth
+            self._fl_flush_side()
         self._set_instr_ptr(instr)
         self._b.ret(_DEOPT_SENTINEL)
 
@@ -1221,6 +1284,8 @@ class _Lowering:
         # raw int (nothing to close). A boxed entry is borrowed, guarded exactly int + compact (deopting to `generic` on
         # a miss), and unboxed; its boxed ref is returned so the caller closes it on the success path.
         if isinstance(entry, _Unboxed):
+            if entry.is_float:  # (a raw double where the site's feedback says int: nothing to compile on)
+                raise UnsupportedError('unboxed_kind', 'a raw double reached an int operand')
             return entry.val, None
         ref = entry if entry is not None else self._b.load(self._slot_addr(self._nlp + pos), ty=Ty.L)
         obj = self._borrow_obj(ref)
@@ -1330,7 +1395,8 @@ class _Lowering:
             return True
         spec = self._specialize.get(instr.offset) or ''
         if name == 'BINARY_OP':
-            return spec.startswith('sub:')
+            # (the specialized arithmetic never leaves the vstack: its miss deopts, _reg_specialized_binop)
+            return spec.startswith(('sub:', 'int:', 'float:', 'floatmix:'))
         if name == 'COMPARE_OP':
             return spec.startswith(('cmp:', 'fcmp:'))
         if name == 'TO_BOOL':
@@ -1340,6 +1406,16 @@ class _Lowering:
     def _fl_home(self, local: int) -> Temp:
         return self._b.add(self._fl_area, local * 8)
 
+    def _fl_is_int(self, local: int) -> bool:
+        # the local's home holds a compact machine int, not a double (docs/58)
+        return self._fl is not None and local in self._fl.ints
+
+    def _fl_load(self, local: int) -> _Unboxed:
+        # a held local's value from its home, as its kind
+        if self._fl_is_int(local):
+            return _Unboxed(self._b.load(self._fl_home(local), ty=Ty.L))
+        return _Unboxed(self._b.load(self._fl_home(local), ty=Ty.D), is_float=True)
+
     def _fl_mark(self, local: int, *, pending: bool) -> None:
         # set or clear the local's bit in the pending word
         word = self._b.load(self._fl_pending, ty=Ty.L)
@@ -1348,9 +1424,10 @@ class _Lowering:
         self._b.store(word, self._fl_pending, ty=Ty.L)
 
     def _fl_spill(self, local: int) -> None:
-        # a local known pending: box its double into the frame slot, close the stale box after the store, clear its
-        # bit. An allocating leaf: the caller has made the operand stack GC-valid and synced the stackpointer.
-        boxed = self._rebox(self._b.load(self._fl_home(local), ty=Ty.D), True)
+        # a local known pending: box its double (or int) into the frame slot, close the stale box after the store,
+        # clear its bit. An allocating leaf: the caller has made the operand stack GC-valid and synced the stackpointer.
+        held = self._fl_load(local)
+        boxed = self._rebox(held.val, held.is_float)
         slot = self._b.add(self._fl_lp, local * 8)
         old = self._b.load(slot, ty=Ty.L)
         self._b.store(boxed, slot, ty=Ty.L)
@@ -1358,14 +1435,24 @@ class _Lowering:
         self._b.sr_xclose(old)
 
     def _fl_spill_pending(self) -> None:
-        # every local whose bit is set, written back in one call (paal_spill_floats, keeping any pending exception)
+        # every local whose bit is set, written back in one call (paal_spill_locals, keeping any pending exception) -
+        # each as its kind, by the mask of the int ones
         spill = self._new_cont()
         done = self._new_cont()
-        self._b.jnz(self._b.load(self._fl_pending, ty=Ty.L), spill, done)
+        # (all 64 bits: a `jnz` on the word itself tests its low half, and would pass over locals 32-63 - docs/58)
+        self._b.jnz(self._b.cmp('cnel', self._b.load(self._fl_pending, ty=Ty.L), 0, ty=Ty.W), spill, done)
         self._b.block(spill)
+        ints = sum(1 << local for local in check.not_none(self._fl).ints)
+        # (It is handed localsplus and writes the locals' slots, never an operand's; and what the op after this is
+        # about to reload is the same on both ways into `done`. Both said to the slot forwarding, which would
+        # otherwise forget every operand at each write-back - cpy.passes.forward_frame_slots.)
+        helper = self._fnptr(self._h['paal_spill_locals'])
+        self._b.fn.meta.setdefault('writes_locals_only', set()).add(helper)
+        self._b.fn.meta.setdefault('forward_joins', set()).add(done)
         self._b.call(
-            self._fnptr(self._h['paal_spill_floats']),
-            [(Ty.L, self._fl_lp), (Ty.L, self._fl_area), (Ty.L, self._fl_pending)],
+            helper,
+            [(Ty.L, self._tstate), (Ty.L, self._fl_lp), (Ty.L, self._fl_area), (Ty.L, self._fl_pending),
+             (Ty.L, Const((ints + 2 ** 63) % 2 ** 64 - 2 ** 63))],
             ty=None,
         )
         self._b.jmp(done)
@@ -1378,31 +1465,69 @@ class _Lowering:
         self._sync_sp(depth)
         for local in sorted(self._fl_stored):
             self._fl_spill(local)
-        self._fl_spill_pending()
+        # a local held from an earlier block - a loop's counter, stored at the end of the last iteration - is tested
+        # and written back here (docs/58): the one call that writes back whatever is pending is for the rest, and at
+        # every such op of a loop it was a tenth of fannkuch's instructions. One read back after the last such op of
+        # this block and not stored since has nothing pending (`_fl_clean`): no test - nbody's six stores into its
+        # bodies' lists each tested five locals just read back, 2% of its instructions.
+        tested = sorted(self._fl_dirty - self._fl_stored - self._fl_clean)
+        if self._fl_flushed:
+            # the block's second such op: the first left nothing pending, and what was stored since is written
+            # back above. No test, and no call - five unpacks in a row at the top of nbody's loop had one each.
+            if tested:
+                raise UnsupportedError('float_locals', 'a held local of unknown state after a flush in its block')
+        elif tested:
+            # (... and all of it behind one test of the word: with nothing pending - the common case in a loop of
+            # float locals read back and not stored again - this is what the single call's own test was)
+            some = self._new_cont()
+            none = self._new_cont()
+            self._b.jnz(self._b.cmp('cnel', self._b.load(self._fl_pending, ty=Ty.L), 0, ty=Ty.W), some, none)
+            self._b.block(some)
+            for local in tested:
+                self._fl_spill_if_pending(local)
+            self._fl_spill_pending()
+            self._b.jmp(none)
+            self._b.block(none)
+            self._b.fn.meta.setdefault('forward_joins', set()).add(none)  # (as in _fl_spill_pending)
+        else:
+            self._fl_spill_pending()
         self._fl_dirty.clear()
         self._fl_stored.clear()
+        self._fl_clean.clear()
 
     def _fl_spill_if_pending(self, local: int) -> None:
         # a local whose home holds its value, its frame slot maybe stale: written back if its bit is set
         bit = ((1 << local) + 2 ** 63) % 2 ** 64 - 2 ** 63
         spill = self._new_cont()
         done = self._new_cont()
-        self._b.jnz(self._b.and_(self._b.load(self._fl_pending, ty=Ty.L), bit), spill, done)
+        is_pending = self._b.and_(self._b.load(self._fl_pending, ty=Ty.L), bit)
+        self._b.jnz(self._b.cmp('cnel', is_pending, 0, ty=Ty.W), spill, done)  # (all 64 bits: _fl_spill_pending)
         self._b.block(spill)
         self._fl_spill(local)
         self._b.jmp(done)
         self._b.block(done)
+        self._b.fn.meta.setdefault('forward_joins', set()).add(done)  # (as in _fl_spill_pending)
 
     def _fl_reload(self, bail: str) -> None:
         # Python ran on a side path that rejoins the code - the back-edge's pending work, a generic __next__ - after
         # every pending local was written back. It may have rebound one through f_locals: each local the code after
-        # relies on is read back into its home. Unbound, or no longer a float: `bail`.
+        # relies on is read back into its home. Unbound, or no longer a float (a compact int, for an int local): `bail`.
         for local in sorted(self._fl_dirty):
             ref = self._b.load(self._b.add(self._fl_lp, local * 8), ty=Ty.L)
             bound = self._new_cont()
             self._b.jnz(self._b.sr_is_null(ref), bail, bound)
             self._b.block(bound)
             obj = self._borrow_obj(ref)
+            if self._fl_is_int(local):
+                is_int = self._new_cont()
+                self._b.jnz(self._b.cmp('ceql', self._py_type(obj), _PY_INT_ADDR, ty=Ty.W), is_int, bail)
+                self._b.block(is_int)
+                tag = self._b.load(self._b.add(obj, _LONG['tag_offset']), ty=Ty.L)
+                compact = self._new_cont()
+                self._b.jnz(self._b.cmp('cultl', tag, _LONG['both_compact_limit'], ty=Ty.W), compact, bail)
+                self._b.block(compact)
+                self._b.store(self._compact_value(obj, tag), self._fl_home(local), ty=Ty.L)
+                continue
             ok = self._new_cont()
             self._b.jnz(self._b.cmp('ceql', self._py_type(obj), _PY_FLOAT_ADDR, ty=Ty.W), ok, bail)
             self._b.block(ok)
@@ -1411,6 +1536,8 @@ class _Lowering:
     def _fl_settle(self, local: int) -> None:
         # a held local read as its frame box: written back first if pending (the operand stack made GC-valid for the
         # allocation). Its home still holds the value.
+        if local in self._fl_clean:
+            return
         self._materialize()
         self._sync_sp(len(self._vstack))
         if local in self._fl_stored:
@@ -1418,26 +1545,49 @@ class _Lowering:
             self._fl_stored.discard(local)
         else:
             self._fl_spill_if_pending(local)
+        self._fl_clean.add(local)
 
-    def _fl_stays_double(self, block: Block, k: int, pos: int) -> bool:
-        # the value block.instrs[k] pushes at operand-stack position `pos`: does it reach an op that takes it as a
-        # double - a float op or compare, a store keeping a local as one - with nothing before that materializes the
-        # stack (which would box it)? A guess for speed only: either answer is correct.
+    def _fl_stays_double(self, block: Block, k: int, pos: int, local: int, *, assume_kept: bool = False) -> bool:
+        # the value of held `local` that block.instrs[k] pushes at operand-stack position `pos`: does it reach an op
+        # that takes it raw - for a double, a float op or compare; for an int (docs/58), an int op or compare, or the
+        # int side of a mixed one; for either, a store keeping a local of its kind - with nothing before that
+        # materializes the stack (which would box it)? The answer must be exact about the kind an op takes at that
+        # operand: a raw value handed to an op expecting the other kind is refused there (the compile aborts).
+        # Otherwise a guess for speed only: the frame's box is always a correct answer. `assume_kept` (the need
+        # analysis, which runs before the kept stores are known): any store of a candidate counts as one.
+        as_int = self._fl_is_int(local)
+        plan = check.not_none(self._fl)
+
+        def keeps(store: DecodedInstr) -> bool:
+            return store.oparg in plan.locals if assume_kept else store.offset in self._fl_kept
         for instr in block.instrs[k + 1:]:
             name = instr.opinfo.name
             spec = self._specialize.get(instr.offset) or ''
-            if instr.stack_depth - instr.opinfo.pops(instr.oparg) <= pos:  # this op consumes it
-                return (
-                    (name == 'BINARY_OP' and spec.startswith(('float:', 'floatmix:'))) or
-                    (name == 'COMPARE_OP' and spec.startswith('fcmp:')) or
-                    (name == 'STORE_FAST' and instr.offset in self._fl_kept)
-                )
+            below = instr.stack_depth - instr.opinfo.pops(instr.oparg)
+            if below <= pos:  # this op consumes it, as its operand number `pos - below`
+                parts = spec.split(':')
+                int_operand = {'L': 0, 'R': 1}.get(parts[2]) if len(parts) > 2 else None  # (a mixed op's int side)
+                if name == 'STORE_FAST':
+                    return not as_int and keeps(instr) and not self._fl_is_int(instr.oparg)  # (a float's copy)
+                if name == 'BINARY_OP' and spec.startswith('floatmix:'):
+                    return (pos - below == int_operand) == as_int
+                if name == 'BINARY_OP' and spec.startswith('sub:'):
+                    return as_int and pos - below == 1  # (the index of a list or tuple subscript, _reg_subscr)
+                if name == 'BINARY_OP':
+                    return spec in INT_FEEDS if as_int else spec.startswith('float:')
+                if name == 'STORE_SUBSCR':
+                    return as_int and spec == 'store:list_int' and pos - below == 2  # (_reg_store_subscr)
+                if name == 'COMPARE_OP' and spec.startswith('fcmp:'):
+                    return (pos - below == int_operand) == as_int
+                if name == 'COMPARE_OP':
+                    return as_int and spec.startswith('cmp:')
+                return False
             in_registers = (
                 name in ('LOAD_FAST', 'LOAD_FAST_BORROW', 'LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW',
                          'LOAD_SMALL_INT', 'LOAD_CONST') or
                 (name == 'BINARY_OP' and spec.startswith(('int:', 'float:', 'floatmix:'))) or
                 (name == 'COMPARE_OP' and spec.startswith('fcmp:')) or
-                (name == 'STORE_FAST' and instr.offset in self._fl_kept)
+                (name == 'STORE_FAST' and keeps(instr))
             )
             if not in_registers:
                 return False
@@ -1462,106 +1612,249 @@ class _Lowering:
         # that may run Python ends every home's validity (it may rebind a local through f_locals); the back-edge's
         # pending work and FOR_ITER's generic __next__ re-read them instead (_fl_reload). The lowering follows the same
         # rules block by block, so its state at each point is this one.
+        #
+        # After an op that runs Python a local is read back into its home only if something reads it raw before the
+        # next such op (docs/58) - `_fl_need`, a backward may-analysis. Re-reading every held local after every such
+        # op, as this first did, is a guard and a load each: five int locals re-read after each slice of an inner
+        # loop that used one of them cost more than keeping them saved. A local not read back stays *known* - its
+        # home was valid and nothing but a kept store has written it since - which is what lets a later op like it
+        # read it back (the guard only ever fails for a local rebound through f_locals). So the state is two must
+        # sets: `held` (the home holds the value) inside `known`.
         plan = check.not_none(self._fl)
         blocks = self._decoded.blocks
         preds: dict[str, list[str]] = {b.label: [] for b in blocks}
         for b in blocks:
             for s in b.successors:
                 preds.setdefault(s, []).append(b.label)
+
+        # (Not around a back-edge: what a loop's exit reads is not worth a re-read in every iteration - it reads the
+        # frame once, when it gets there - and what the next iteration reads costs the same guard either way. And
+        # not into a block that does not hold the local at its entry, `held_at`: a raw read there is of the frame's
+        # box whatever this one does.)
+        offset_of = {b.label: b.offset for b in blocks}
+
+        def find_need(held_at: dict[str, frozenset[int]] | None) -> None:
+            need_in: dict[str, frozenset[int]] = {b.label: frozenset() for b in blocks}
+            changed = True
+            while changed:
+                changed = False
+                for b in reversed(blocks):
+                    need: set[int] = set()
+                    for s in b.successors:
+                        if offset_of.get(s, b.offset + 1) > b.offset:
+                            reads = need_in.get(s, frozenset())
+                            need |= reads if held_at is None else reads & held_at.get(s, frozenset())
+                    for k in range(len(b.instrs) - 1, -1, -1):
+                        instr = b.instrs[k]
+                        self._fl_need[instr.offset] = frozenset(need)
+                        name = instr.opinfo.name
+                        if name == 'STORE_FAST':
+                            need.discard(instr.oparg)
+                        elif name in ('LOAD_FAST', 'LOAD_FAST_BORROW'):
+                            if instr.oparg in plan.locals and self._fl_stays_double(
+                                    b, k, instr.stack_depth, instr.oparg, assume_kept=True):
+                                need.add(instr.oparg)
+                        elif name in ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW'):
+                            for half, slot in enumerate((instr.oparg >> 4, instr.oparg & 0xF)):
+                                if slot in plan.locals and self._fl_stays_double(
+                                        b, k, instr.stack_depth + half, slot, assume_kept=True):
+                                    need.add(slot)
+                        elif self._fl_runs_python(instr):
+                            need.clear()
+                    if need != need_in[b.label]:
+                        need_in[b.label] = frozenset(need)
+                        changed = True
+
+        # ... and `_fl_boxed` (backward, must): at each point, the locals that every path writes back - an op that
+        # runs Python - before it stores them again or returns. A store whose value is boxed for certain and read
+        # raw by nothing first is better boxed where it is made: kept, it would be a home written, a bit set, tested
+        # and cleared, and the same box one op later (fannkuch's `checksum` and `perm_count`: 3% of its instructions).
         top = frozenset(plan.locals)
-        entry: dict[str, frozenset[int]] = {b.label: top for b in blocks}
-        entry[self._decoded.entry_label] = frozenset()
-        out: dict[str, frozenset[int] | None] = {}
+        none: frozenset[int] = frozenset()
+        boxed_in: dict[str, frozenset[int]] = {b.label: top for b in blocks}
         changed = True
         while changed:
             changed = False
-            for b in blocks:
-                if b.label != self._decoded.entry_label:
-                    ins = [o for o in (out.get(p, top) for p in preds[b.label]) if o is not None]
-                    new = frozenset.intersection(*ins) if ins else frozenset()
-                    if new != entry[b.label]:
-                        entry[b.label] = new
-                        changed = True
-                o = self._fl_transfer(b, entry[b.label], None)
-                if o != out.get(b.label, top) or b.label not in out:
-                    out[b.label] = o
+            for b in reversed(blocks):
+                succ = [boxed_in[s] for s in b.successors if s in boxed_in]
+                boxed: set[int] = set(frozenset.intersection(*succ)) if succ else set()
+                for instr in reversed(b.instrs):
+                    self._fl_boxed[instr.offset] = frozenset(boxed)
+                    name = instr.opinfo.name
+                    if name == 'STORE_FAST':
+                        boxed.discard(instr.oparg)
+                    elif name == 'RETURN_VALUE':
+                        boxed.clear()  # (the frame's locals die with it, unless something holds the frame)
+                    elif instr.opinfo.control in ('raise', 'reraise') or self._fl_runs_python(instr):
+                        boxed = set(top)
+                if boxed != boxed_in[b.label]:
+                    boxed_in[b.label] = frozenset(boxed)
                     changed = True
-        self._fl_entry = entry
+
+        def find_held() -> dict[str, tuple[frozenset[int], frozenset[int]]]:
+            entry: dict[str, tuple[frozenset[int], frozenset[int]]] = {b.label: (top, top) for b in blocks}
+            entry[self._decoded.entry_label] = (none, none)
+            out: dict[str, tuple[frozenset[int], frozenset[int]] | None] = {}
+            changed = True
+            while changed:
+                changed = False
+                for b in blocks:
+                    if b.label != self._decoded.entry_label:
+                        ins = [o for o in (out.get(p, (top, top)) for p in preds[b.label]) if o is not None]
+                        new = (
+                            frozenset.intersection(*(o[0] for o in ins)) if ins else none,
+                            frozenset.intersection(*(o[1] for o in ins)) if ins else none,
+                        )
+                        if new != entry[b.label]:
+                            entry[b.label] = new
+                            changed = True
+                    o = self._fl_transfer(b, entry[b.label], None)
+                    if o != out.get(b.label, (top, top)) or b.label not in out:
+                        out[b.label] = o
+                        changed = True
+            return entry
+
+        # The two depend on each other - what is read raw decides which stores are kept and what is read back, so
+        # what each block holds; and a read counts only where its block holds the local - so: around, each round
+        # with fewer reads and fewer homes than the last, until a round changes nothing. (Fannkuch's `flips = 0`
+        # before its `while k:` was kept for the compare after the loop, which never held it: a home written, and
+        # boxed with a call at the loop's entry, where an ordinary store of the constant is one instruction.) Any
+        # round's pair is a consistent one - the homes are found from the reads the lowering will use - so the
+        # bound on rounds costs precision only.
+        held_at: dict[str, frozenset[int]] | None = None
+        for _ in range(4):
+            find_need(held_at)
+            entry = find_held()
+            now = {label: state[0] for label, state in entry.items()}
+            if now == held_at:
+                break
+            held_at = now
+        self._fl_entry = {label: state[0] for label, state in entry.items()}
+        self._fl_entry_known = {label: state[1] for label, state in entry.items()}
         for b in blocks:
             self._fl_transfer(b, entry[b.label], self._fl_kept)
         # each held read: its double, or the frame's box (_fl_stays_double) - with the kept stores now all known
+        ever: set[int] = set()
         for b in blocks:
-            h = set(entry[b.label])
+            state = entry[b.label]
             for k, instr in enumerate(b.instrs):
                 if instr.offset in self._deopt_at:
                     break
+                h = state[0]
+                ever |= h
                 name = instr.opinfo.name
                 if name in ('LOAD_FAST', 'LOAD_FAST_BORROW') and instr.oparg in h:
-                    if not self._fl_stays_double(b, k, instr.stack_depth):
+                    if not self._fl_stays_double(b, k, instr.stack_depth, instr.oparg):
                         self._fl_frame_loads.add((instr.offset, 0))
                 elif name in ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW'):
                     for half, slot in enumerate((instr.oparg >> 4, instr.oparg & 0xF)):
-                        if slot in h and not self._fl_stays_double(b, k, instr.stack_depth + half):
+                        if slot in h and not self._fl_stays_double(b, k, instr.stack_depth + half, slot):
                             self._fl_frame_loads.add((instr.offset, half))
-                after = self._fl_step_held(b, k, frozenset(h))
+                after = self._fl_step_held(b, k, state)
                 if after is None:
                     break
-                h = set(after)
+                state = after
+                ever |= state[0]
+        # the locals that are held anywhere. None at all - every store boxed where it is made, nothing read back: a
+        # small recursive function whose `d -= 1` goes straight into two calls - and the plan is dropped (docs/58):
+        # its homes, its pending word and the test of it before every op would be all cost.
+        self._fl_ever = frozenset(ever)
+        if not ever:
+            self._fl = None
+            self._fl_entry = {}
+            self._fl_entry_known = {}
+            self._fl_kept = set()
+            self._fl_const_feeds = set()
+            self._fl_boxed_feeds = set()
+            self._fl_frame_loads = set()
 
-    def _fl_transfer(self, block: Block, held: frozenset[int], kept: set[int] | None) -> frozenset[int] | None:
-        # one block's effect on the held set (None: it never reaches a successor - it deopts or leaves); `kept`, when
-        # given, collects the STORE_FASTs that keep their local as a double and the float constants feeding them
-        h: frozenset[int] | None = held
+    def _fl_transfer(
+            self,
+            block: Block,
+            state: tuple[frozenset[int], frozenset[int]],
+            kept: set[int] | None,
+    ) -> tuple[frozenset[int], frozenset[int]] | None:
+        # one block's effect on the (held, known) sets (None: it never reaches a successor - it deopts or leaves);
+        # `kept`, when given, collects the STORE_FASTs that keep their local raw and the constants feeding them
+        st: tuple[frozenset[int], frozenset[int]] | None = state
         for k in range(len(block.instrs)):
-            h = self._fl_step_held(block, k, check.not_none(h), kept)
-            if h is None:
+            st = self._fl_step_held(block, k, check.not_none(st), kept)
+            if st is None:
                 return None
-        return h
+        return st
 
     def _fl_step_held(
             self,
             block: Block,
             k: int,
-            held: frozenset[int],
+            state: tuple[frozenset[int], frozenset[int]],
             kept: set[int] | None = None,
-    ) -> frozenset[int] | None:
-        # one instruction's effect on the held set (None: the block goes no further)
+    ) -> tuple[frozenset[int], frozenset[int]] | None:
+        # one instruction's effect on the (held, known) sets (None: the block goes no further)
         plan = check.not_none(self._fl)
         instr = block.instrs[k]
         if instr.offset in self._deopt_at:
             return None
-        h = set(held)
+        h = set(state[0])
+        known = set(state[1])
         name = instr.opinfo.name
         if name == 'STORE_FAST' and instr.oparg in plan.locals:
             prev = block.instrs[k - 1] if k > 0 else None
-            if prev is not None and self._fl_feeds(prev, h):
+            feed = prev if prev is not None and self._fl_feeds(prev, h, instr.oparg) else None
+            read_raw = instr.oparg in self._fl_need[instr.offset] or instr.oparg not in self._fl_boxed[instr.offset]
+            if feed is not None and read_raw:
                 h.add(instr.oparg)
+                known.add(instr.oparg)
                 if kept is not None:
                     kept.add(instr.offset)
-                    if prev.opinfo.name == 'LOAD_CONST':
-                        self._fl_const_feeds.add(prev.offset)
+                    if feed.opinfo.name in ('LOAD_CONST', 'LOAD_SMALL_INT'):
+                        self._fl_const_feeds.add(feed.offset)
+            elif feed is not None:
+                # a value of the local's kind that is boxed for certain before anything reads it raw (_fl_boxed):
+                # an ordinary store - of a box of that kind (this code's own, or the constant, or the copied
+                # local's), so the local stays known: `total = 0` before a loop is read back after the GET_ITER
+                h.discard(instr.oparg)
+                known.add(instr.oparg)
+                if kept is not None:
+                    self._fl_boxed_feeds.add(instr.offset)
             else:
                 h.discard(instr.oparg)
+                known.discard(instr.oparg)
         elif name == 'RETURN_VALUE' or instr.opinfo.control in ('raise', 'reraise'):
             return None
-        elif name != 'FOR_ITER' and not self._fl_passes(instr) and not (h and self._fl_rereads(instr)):
-            h.clear()
-        return frozenset(h)
+        elif self._fl_runs_python(instr):
+            # every pending local is written back before it; after it, those read raw before the next op like it are
+            # read back (where the op goes on to a next instruction to resume at, should one have changed)
+            h = (known & self._fl_need[instr.offset]) if self._fl_rereads(instr) else set()
+        return frozenset(h), frozenset(known)
+
+    def _fl_runs_python(self, instr: DecodedInstr) -> bool:
+        # an op the deferred locals do not pass through: the lowering writes every pending one back before it
+        return instr.opinfo.name != 'FOR_ITER' and not self._fl_passes(instr)
 
     def _fl_rereads(self, instr: DecodedInstr) -> bool:
         # an op that may run Python, after which the held locals are read back (_step): one that goes on to the next
         # instruction, its result on the stack - a resume point if a local is no longer a float
         return instr.opinfo.control == 'next' and instr.offset in self._fl_next_instr
 
-    def _fl_feeds(self, prev: DecodedInstr, held: ta.Container[int]) -> bool:
-        # does `prev` leave a double on top for the STORE_FAST after it
+    def _fl_feeds(self, prev: DecodedInstr, held: ta.Container[int], local: int) -> bool:
+        # does `prev` leave a value of `local`'s kind on top for the STORE_FAST after it: a double, or - for an int
+        # local (docs/58) - a compact machine int
         name = prev.opinfo.name
+        as_int = self._fl_is_int(local)
         if name == 'BINARY_OP':
-            return (self._specialize.get(prev.offset) or '').startswith(('float:', 'floatmix:'))
+            spec = self._specialize.get(prev.offset) or ''
+            return spec in INT_FEEDS if as_int else spec.startswith(('float:', 'floatmix:'))
+        if name == 'LOAD_SMALL_INT':
+            return as_int
         if name == 'LOAD_CONST':
-            return self._consts is not None and type(self._consts[prev.oparg]) is float
+            if self._consts is None:
+                return False
+            const = self._consts[prev.oparg]
+            return int_const(const, _SMALL_INTS) if as_int else type(const) is float
         if name in ('LOAD_FAST', 'LOAD_FAST_BORROW'):
-            return prev.oparg in held
+            # a copy of a held float (`zr = tr`); never of an int - the two names are one object (floatlocals.py)
+            return not as_int and prev.oparg in held and not self._fl_is_int(prev.oparg)
         return False
 
     def _fl_flush_on_return(self, depth: int) -> None:
@@ -1589,7 +1882,7 @@ class _Lowering:
         # it is held, or dead - its bit set, so every later flush point writes it back, and nothing reads it first.
         if not self._fl_active() or not self._fl_dirty:
             return
-        live = self._fl_dirty & check.not_none(self._fl).live_out.get(block.label, frozenset())
+        live = (self._fl_dirty - self._fl_clean) & check.not_none(self._fl).live_out.get(block.label, frozenset())
         need = sorted(
             local for local in live
             if any(local not in self._fl_entry.get(s, frozenset()) for s in block.successors)
@@ -1748,20 +2041,43 @@ class _Lowering:
         self._lower_generic(instr)
         return True
 
-    def _lower_subscr(self, instr: DecodedInstr, kind: str) -> Env:
+    def _reg_subscr(self, instr: DecodedInstr) -> bool:
+        # `xs[i]` with `i` a raw int on the vstack - a held int local, a carried counter, `i + 1` (docs/58): the
+        # specialized subscript with that value as its index. The eager form reads its operands from the frame, so
+        # the index was boxed (a call; an allocation above 256) for it to check the box's type and unbox it again.
+        spec = self._specialize.get(instr.offset)
+        if spec not in ('sub:list_int', 'sub:tuple_int') or len(self._vstack) < 2 or self._inline_ctx is not None:
+            return False
+        top = self._vstack[-1]
+        if not isinstance(top, _Unboxed) or top.is_float:
+            return False
+        depth = len(self._vstack)
+        self._vstack.pop()
+        self._materialize()         # the container, and what is under it, to the frame
+        self._sync_sp(depth - 1)    # (the index's slot holds nothing: out of the collector's sight)
+        self._lower_subscr(instr, spec.split(':', 1)[1], raw_index=top.val)
+        self._vstack = [None] * (depth - 1)
+        return True
+
+    def _lower_subscr(self, instr: DecodedInstr, kind: str, *, raw_index: Value | None = None) -> Env:
         # BINARY_OP [] specialized from feedback (docs/45): CPython's BINARY_OP_SUBSCR_LIST_INT / _TUPLE_INT. A list is
         # read as its free-threaded build does (_PyList_GetItemRef: owned by this thread or shared, size then the item
         # array's capacity, the item taken by try-incref-compare); a tuple's items live as long as the tuple. Any miss -
         # another type, a negative or big index, out of range, a racing resize - is _subscr_miss.
+        # `raw_index` (_reg_subscr): the index as a machine int, its frame slot empty - a negative one fails the
+        # unsigned bounds check like any other miss, and a miss boxes it into its slot first, for the generic op.
         depth = instr.stack_depth
         base = self._nlp + depth - 2
         cont = self._borrow_obj(self._b.load(self._slot_addr(base), ty=Ty.L))
-        idx_o = self._borrow_obj(self._b.load(self._slot_addr(base + 1), ty=Ty.L))
         miss = self._new_cont(cold=True)
         after = self._new_cont()
         strong = self._inline_ctx is not None  # (an inlined body's values live in scratch, which the GC does not scan)
         self._guard_type(cont, _OBJ.list_type_addr if kind == 'list_int' else _OBJ.tuple_type_addr, miss)
-        index = self._subscr_index(idx_o, miss)
+        if raw_index is not None:
+            index = raw_index
+        else:
+            idx_o = self._borrow_obj(self._b.load(self._slot_addr(base + 1), ty=Ty.L))
+            index = self._subscr_index(idx_o, miss)
         size = self._b.load(self._b.add(cont, _OBJ.var_size_offset), ty=Ty.L)
         in_size = self._new_cont()
         self._b.jnz(self._b.cmp('cultl', index, size, ty=Ty.W), in_size, miss)
@@ -1800,31 +2116,57 @@ class _Lowering:
             else:
                 res = self._b.sr_new(item)
         self._close_slot(base, 'paal_sr_close')      # DECREF_INPUTS: the container
-        self._close_slot(base + 1, 'paal_sr_close')  # and the index
+        if raw_index is None:
+            self._close_slot(base + 1, 'paal_sr_close')  # and the index
         self._b.store(res, self._slot_addr(base), ty=Ty.L)
         self._sync_sp(depth - 1)
         self._b.jmp(after)
 
         self._b.block(miss)
+        if raw_index is not None:
+            # the index into its slot as an int object (NULL there and the stackpointer over it while it is boxed)
+            self._vstack = [*([None] * (depth - 1)), _Unboxed(raw_index)]
+            self._materialize()
         if self._subscr_miss(instr, depth):
             self._b.jmp(after)
         self._b.block(after)
         return {}
 
-    def _lower_store_subscr_list(self, instr: DecodedInstr) -> Env:
+    def _reg_store_subscr(self, instr: DecodedInstr) -> bool:
+        # `xs[i] = v` with `i` a raw int on the vstack (docs/58): as _reg_subscr, for the specialized list store
+        if self._specialize.get(instr.offset) != 'store:list_int' or len(self._vstack) < 3 or (
+                self._inline_ctx is not None):
+            return False
+        top = self._vstack[-1]
+        if not isinstance(top, _Unboxed) or top.is_float:
+            return False
+        depth = len(self._vstack)
+        self._vstack.pop()
+        self._materialize()         # the value and the list, and what is under them, to the frame
+        self._sync_sp(depth - 1)    # (the index's slot holds nothing: out of the collector's sight)
+        self._lower_store_subscr_list(instr, raw_index=top.val)
+        self._vstack = [None] * (depth - 3)
+        return True
+
+    def _lower_store_subscr_list(self, instr: DecodedInstr, *, raw_index: Value | None = None) -> Env:
         # STORE_SUBSCR (value, list, sub --) specialized from feedback (docs/45): CPython's STORE_SUBSCR_LIST_INT, the
         # store itself in paal_store_subscr_list_int (the list's lock, taken without blocking). A miss - another type,
-        # a bad index, a contended lock - is the generic store.
+        # a bad index, a contended lock - is the generic store. `raw_index` (_reg_store_subscr): the index as a
+        # machine int, its frame slot empty; the helper refuses a negative one, and a miss boxes it into its slot.
         depth = instr.stack_depth
         base = self._nlp + depth - 3
         value_o = self._borrow_obj(self._b.load(self._slot_addr(base), ty=Ty.L))
         cont = self._borrow_obj(self._b.load(self._slot_addr(base + 1), ty=Ty.L))
-        idx_o = self._borrow_obj(self._b.load(self._slot_addr(base + 2), ty=Ty.L))
         miss = self._new_cont(cold=True)
         after = self._new_cont()
         self._guard_type(cont, _OBJ.list_type_addr, miss)
-        index = self._subscr_index(idx_o, miss)
-        self._sync_sp(depth)  # the replaced item's release may run a finalizer: inputs GC-visible
+        if raw_index is not None:
+            index = raw_index
+            self._sync_sp(depth - 1)  # (the value and the list: the index is not an object)
+        else:
+            idx_o = self._borrow_obj(self._b.load(self._slot_addr(base + 2), ty=Ty.L))
+            index = self._subscr_index(idx_o, miss)
+            self._sync_sp(depth)  # the replaced item's release may run a finalizer: inputs GC-visible
         self._set_instr_ptr(instr)
         stored = check.not_none(self._b.call(
             self._fnptr(self._h['paal_store_subscr_list_int']),
@@ -1834,11 +2176,16 @@ class _Lowering:
         self._b.block(done)
         self._close_slot(base, 'paal_sr_close')      # DECREF_INPUTS: the value (the list took its own reference)
         self._close_slot(base + 1, 'paal_sr_close')  # the list
-        self._close_slot(base + 2, 'paal_sr_close')  # the index
+        if raw_index is None:
+            self._close_slot(base + 2, 'paal_sr_close')  # the index
         self._sync_sp(depth - 3)
         self._b.jmp(after)
 
         self._b.block(miss)
+        if raw_index is not None:
+            # the index into its slot as an int object (NULL there and the stackpointer over it while it is boxed)
+            self._vstack = [*([None] * (depth - 1)), _Unboxed(raw_index)]
+            self._materialize()
         if not self._fl_leaves(instr, depth):
             self._lower_generic(instr)
             self._b.jmp(after)

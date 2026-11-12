@@ -77,6 +77,81 @@ def test_forwarded_loads_become_copies() -> None:
     assert any(isinstance(i, Copy) and i.src == v for i in b.fn.blocks[0].insts)
 
 
+def _diamond(b: FrameFunctionBuilder, lp, arm, *, named: bool = True) -> None:  # noqa: ANN001
+    # an operand stored to stack slot 2 and reloaded after a diamond - one arm falls through, `arm` builds the other.
+    # `named`: the join is one the lowering names for forwarding (fn.meta['forward_joins']).
+    if named:
+        b.fn.meta['forward_joins'] = {'join'}
+    v = b.load(b.add(lp, 8 * 8))
+    b.store(v, b.add(lp, 2 * 8))
+    b.jnz(b.load(b.add(lp, 9 * 8)), 'side', 'join')
+    b.block('side')
+    arm()
+    b.jmp('join')
+    b.block('join')
+    b.load(b.add(lp, 2 * 8))
+    b.ret(0)
+
+
+def test_a_fact_both_arms_of_a_diamond_hold_reaches_a_named_join() -> None:
+    b, lp = _fn()
+    _diamond(b, lp, lambda: b.call(Const(0x1000), [], ty=None))  # (not handed the frame: operand slots are safe)
+    assert forward_frame_slots(b.fn) == 1
+
+    b, lp = _fn()
+    _diamond(b, lp, lambda: b.call(Const(0x1000), [], ty=None), named=False)
+    assert forward_frame_slots(b.fn) == 0
+
+
+def test_a_fact_one_arm_of_a_diamond_ends_does_not_reach_the_join() -> None:
+    b, lp = _fn()
+    _diamond(b, lp, lambda: b.call(Const(0x1000), [(Ty.L, lp)], ty=None))  # may write the window
+    assert forward_frame_slots(b.fn) == 0
+
+    b, lp = _fn()
+    _diamond(b, lp, lambda: b.store(b.load(b.add(lp, 10 * 8)), b.add(lp, 2 * 8)))  # another value in the slot
+    assert forward_frame_slots(b.fn) == 0
+
+
+def test_a_fact_does_not_reach_a_loop_header() -> None:
+    # the header's other predecessor is the loop's own end, not yet seen: whatever it stores, the header knows nothing
+    b, lp = _fn()
+    b.fn.meta['forward_joins'] = {'head'}
+    v = b.load(b.add(lp, 8 * 8))
+    b.store(v, b.add(lp, 2 * 8))
+    b.jmp('head')
+    b.block('head')
+    b.load(b.add(lp, 2 * 8))
+    b.store(b.load(b.add(lp, 10 * 8)), b.add(lp, 2 * 8))
+    b.jnz(b.load(b.add(lp, 9 * 8)), 'head', 'out')
+    b.block('out')
+    b.ret(0)
+    assert forward_frame_slots(b.fn) == 0
+
+
+def test_a_writer_of_locals_only_ends_the_facts_of_locals_alone() -> None:
+    # the deferred locals' write-back (docs/58): handed localsplus, it writes local slots - and closes what was in
+    # them, which may run a finalizer that rebinds any local - but never an operand's slot
+    def build(declared: bool):  # noqa: ANN202
+        b, lp = _fn()
+        v = b.load(b.add(lp, 8 * 8))
+        b.store(v, b.add(lp, 1 * 8))                   # local 1
+        b.store(v, b.add(lp, 2 * 8))                   # operand-stack slot 2
+        helper = b.copy(0x1000)
+        if declared:
+            b.fn.meta.setdefault('writes_locals_only', set()).add(helper)
+        b.call(helper, [(Ty.L, lp)], ty=None)
+        local = b.load(b.add(lp, 1 * 8))
+        operand = b.load(b.add(lp, 2 * 8))
+        b.ret(0)
+        forwarded = forward_frame_slots(b.fn)
+        copies = {i.dst for i in b.fn.blocks[0].insts if isinstance(i, Copy) and i.src == v}
+        return forwarded, local in copies, operand in copies
+
+    assert build(declared=False) == (0, False, False)
+    assert build(declared=True) == (1, False, True)
+
+
 def _rebind() -> None:
     sys._getframe(1).f_locals['x'] = 'rebound'  # PEP 667: writes through to the caller's fast local
 

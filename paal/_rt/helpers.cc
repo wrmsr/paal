@@ -1626,29 +1626,43 @@ paal_float_pow(double iv, double iw)
 }
 
 
-// The deferred float locals still pending - one bit per local - written back to their frame slots (docs/48): each
-// home's double boxed, stored, the stale box it replaces closed after the store. The mask is cleared first, so a
-// finalizer run by a close finds nothing pending. A pending exception - the frame exit's - is kept across it, and an
-// allocation failure keeps that local's stale box: the frame stays valid either way.
+// The deferred locals still pending - one bit per local - written back to their frame slots (docs/48): each home's
+// value boxed - a double, or for the locals in `ints` a compact machine int (docs/58) - stored, the stale box it
+// replaces closed after the store. The mask is cleared first, so a finalizer run by a close finds nothing pending. A
+// pending exception - the frame exit's - is kept across it, and an allocation failure keeps that local's stale box:
+// the frame stays valid either way. (The thread state is handed in: this runs before every op that may run Python
+// while anything is pending, and looking the thread state up twice a call - to save and restore an exception that
+// is almost never there - was a tenth of fannkuch's instructions, docs/58.)
 static void
-paal_spill_floats(_PyStackRef *localsplus, const double *homes, uint64_t *pending)
+paal_spill_locals(
+    PyThreadState *tstate, _PyStackRef *localsplus, const uint64_t *homes, uint64_t *pending, uint64_t ints)
 {
     uint64_t bits = *pending;
     *pending = 0;
-    PyObject *exc = PyErr_GetRaisedException();
+    PyObject *exc = tstate->current_exception != nullptr ? _PyErr_GetRaisedException(tstate) : nullptr;
     while (bits != 0) {
         int i = __builtin_ctzll(bits);
         bits &= bits - 1;
-        PyObject *f = PyFloat_FromDouble(homes[i]);
-        if (f == nullptr) {
-            PyErr_Clear();
+        PyObject *boxed;
+        if ((ints >> i) & 1) {
+            boxed = PyLong_FromSsize_t(static_cast<Py_ssize_t>(static_cast<int64_t>(homes[i])));
+        }
+        else {
+            double d;
+            memcpy(&d, &homes[i], sizeof d);
+            boxed = PyFloat_FromDouble(d);
+        }
+        if (boxed == nullptr) {
+            _PyErr_Clear(tstate);
             continue;
         }
         _PyStackRef old = localsplus[i];
-        localsplus[i] = PyStackRef_FromPyObjectSteal(f);
+        localsplus[i] = PyStackRef_FromPyObjectSteal(boxed);
         PyStackRef_XCLOSE(old);
     }
-    PyErr_SetRaisedException(exc);
+    if (exc != nullptr) {
+        _PyErr_SetRaisedException(tstate, exc);
+    }
 }
 
 
@@ -1818,7 +1832,8 @@ paal_unpack_list(PyObject *list, Py_ssize_t n, _PyStackRef *out)
 
 
 // STORE_SUBSCR_LIST_INT (bytecodes.c, free-threaded; docs/45): list[index] = value under the list's own lock, taken
-// without blocking, the old item released after unlocking. 0 - the lock contended, or the index past the end - leaves
+// without blocking, the old item released after unlocking. 0 - the lock contended, or the index past the end, or
+// negative (the generated code hands over a raw machine int, docs/58: one unsigned compare refuses both) - leaves
 // the store to the generic path. The value is borrowed: the list takes its own reference.
 static int
 paal_store_subscr_list_int(PyObject *list, Py_ssize_t index, PyObject *value)
@@ -1826,7 +1841,7 @@ paal_store_subscr_list_int(PyObject *list, Py_ssize_t index, PyObject *value)
     if (!PyMutex_LockFast(&list->ob_mutex)) {  // LOCK_OBJECT
         return 0;
     }
-    if (index >= PyList_GET_SIZE(list)) {
+    if (static_cast<size_t>(index) >= static_cast<size_t>(PyList_GET_SIZE(list))) {
         PyMutex_Unlock(&list->ob_mutex);
         return 0;
     }
@@ -2927,7 +2942,7 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(
             dict, "paal_plain_class_cache", reinterpret_cast<uintptr_t>(paal_plain_class_cache)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_float_pow", reinterpret_cast<uintptr_t>(paal_float_pow)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_spill_floats", reinterpret_cast<uintptr_t>(paal_spill_floats)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_spill_locals", reinterpret_cast<uintptr_t>(paal_spill_locals)) < 0 ||
         paal_rt_set_helper_addr(
             dict, "paal_load_global_cached", reinterpret_cast<uintptr_t>(paal_load_global_cached)) < 0 ||
         paal_rt_set_helper_addr(

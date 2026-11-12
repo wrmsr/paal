@@ -21,6 +21,19 @@ not read before it is stored again.
 Fail-closed: a local is a candidate only if every instruction touching it is a plain LOAD_FAST read or a STORE_FAST,
 and only in a function with no exception handlers (whose implicit edges the liveness would need) that is not a
 generator.
+
+Int locals the same way (docs/58): `pos = pos + n`, `i += 1`, `count = 0` keep a compact int - the machine value
+the specialized int ops already pass between themselves, |v| < 2**30 - in the same kind of home, under the same rules.
+A local is of one kind for the whole function: a float if any store to it is fed by a float op or constant (as it
+always was - `t = 0` followed by `t += x` is a float local with one ordinary store), else an int if fed by an int
+op or a small int. What an int saves is its own shape of the same cost: no box per store (an allocation above 256,
+a call below it), no type and size check per read.
+
+An int local never changes which object a name is bound to, as far as the program can tell: its feeds are the
+specialized int ops, whose result is a new object in the interpreter too (or one of the cached small ints, which is
+what boxing its value gives back), and constants within that cache. Not a copy - after `j = i` the interpreter's
+`j is i` holds, and two homes boxed apart would be two objects - and not a larger constant, which is one object
+every time the code runs. (Float locals do keep both, and can be told apart that way: CAVEATS.md.)
 """
 import dataclasses as dc
 import typing as ta
@@ -63,12 +76,38 @@ _OTHER_PAIR: frozenset[str] = frozenset({
 _GENERATOR_FLAGS = 0x20 | 0x80 | 0x100 | 0x200
 
 
+# the specialized int ops whose result the lowering forwards as a raw compact int (_reg_specialized_binop)
+INT_FEEDS: frozenset[str] = frozenset({'int:add', 'int:sub', 'int:mul'})
+
+
 @dc.dataclass(frozen=True)
 class FloatLocalsPlan:
-    # the localsplus indices kept as deferred doubles
+    # the localsplus indices kept deferred: as doubles, or - those in `ints` - as compact ints
     locals: frozenset[int]
     # per block label: the candidates live at its end (read on some path before being stored again)
     live_out: ta.Mapping[str, frozenset[int]]
+    # the subset of `locals` whose home holds a compact int (docs/58)
+    ints: frozenset[int] = frozenset()
+
+    @property
+    def floats(self) -> frozenset[int]:
+        return self.locals - self.ints
+
+
+def small_int_range() -> range:
+    """The interpreter's cached small ints (-5 .. 256 in this CPython), from the runtime's layout."""
+
+    from ..cpy.layout import object_layout  # noqa: PLC0415  (the runtime extension: kept out of import time)
+
+    lay = object_layout()
+    return range(-lay.small_int_neg_count, lay.small_int_pos_count)
+
+
+def int_const(value: object, small_ints: range) -> bool:
+    """A constant an int local can be fed: exactly an int (no bool) among the cached small ints - boxing its value
+    gives the constant's own object back."""
+
+    return type(value) is int and value in small_ints
 
 
 def pair_slots(oparg: int) -> tuple[int, int]:
@@ -95,7 +134,10 @@ def analyze_float_locals(
         cell_slots: ta.Container[int],
         consts: tuple[object, ...] | None = None,
         exclude: ta.Container[int] = (),
+        small_ints: range | None = None,
 ) -> FloatLocalsPlan | None:
+    # `small_ints`: the interpreter's cached small ints (the constants an int local can be fed) - None keeps int
+    # locals out, floats only
     if not specialize or co_flags & _GENERATOR_FLAGS:
         return None
     if any(instr.handler is not None for instr in decoded.instrs):
@@ -105,6 +147,7 @@ def analyze_float_locals(
     # and is touched only by plain reads and STORE_FAST. Which of its stores keep it as a double is decided per point
     # by the lowering (its homes analysis): any other store is an ordinary one, and the frame holds the value again.
     fed: set[int] = set()
+    int_fed: set[int] = set()
     copies: list[tuple[int, int]] = []  # (stored local, local read) for `a = b`
     bad: set[int] = set()
     for block in decoded.blocks:
@@ -119,20 +162,28 @@ def analyze_float_locals(
                 if spec.startswith(('float:', 'floatmix:')) or (
                         pname == 'LOAD_CONST' and consts is not None and type(consts[prev.oparg]) is float):
                     fed.add(instr.oparg)
+                elif small_ints is not None and (
+                        spec in INT_FEEDS or pname == 'LOAD_SMALL_INT' or (
+                            pname == 'LOAD_CONST' and consts is not None and
+                            int_const(consts[prev.oparg], small_ints))):
+                    int_fed.add(instr.oparg)
                 elif pname in _READS:
                     copies.append((instr.oparg, prev.oparg))
             elif name in _OTHER_ONE or name in _OTHER_PAIR:
                 bad.update(touched(instr))
+    # one kind per local: a float where any store is fed as one - a copy of a float local is such a feed, where the
+    # copy has no kind of its own (an int local is never fed by a copy: see the module docstring)
+    int_fed -= fed
     grew = True
     while grew:
         grew = False
         for dst, src in copies:
-            if src in fed and dst not in fed:
+            if src in fed and dst not in fed and dst not in int_fed:
                 fed.add(dst)
                 grew = True
 
     cands = frozenset(
-        local for local in fed - bad
+        local for local in (fed | int_fed) - bad
         if local < min(nlocals, 64) and local not in cell_slots and local not in exclude  # (one bit each in a word)
     )
     if not cands:
@@ -166,4 +217,4 @@ def analyze_float_locals(
                 live_in[block.label] = inn
                 changed = True
 
-    return FloatLocalsPlan(locals=cands, live_out=live_out)
+    return FloatLocalsPlan(locals=cands, live_out=live_out, ints=cands & int_fed)

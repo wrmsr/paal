@@ -49,6 +49,7 @@ from .caches import module_attr_key
 from .caches import record_ctor_key
 from .floatlocals import FloatLocalsPlan
 from .floatlocals import analyze_float_locals
+from .floatlocals import small_int_range
 from .frontend import DecodedCode
 from .frontend import DecodedInstr
 from .frontend import HandlerInfo
@@ -160,6 +161,7 @@ class Codegen:
     # localsplus indices carried unboxed across a loop back-edge (observability)
     loop_carried: tuple[int, ...] = ()
     float_locals: tuple[int, ...] = ()
+    int_locals: tuple[int, ...] = ()
 
     # {LOAD_ATTR offset -> its instance-value attribute cache}
     attr_cache: dict[int, AttrCacheEntry] | None = None
@@ -271,6 +273,8 @@ def build_compiled(code: types.CodeType, cg: Codegen, *, kind: str) -> CompiledC
         metadata['loop_carried'] = cg.loop_carried  # carried localsplus indices, for observability/tests
     if cg.float_locals:
         metadata['float_locals'] = cg.float_locals  # deferred float locals' indices (docs/48)
+    if cg.int_locals:
+        metadata['int_locals'] = cg.int_locals  # deferred int locals' indices (docs/58)
 
     if cg.store_cache:
         metadata['store_cache'] = dict(cg.store_cache)  # {STORE_ATTR offset -> StoreAttrEntry}, for observability/tests
@@ -1810,7 +1814,8 @@ def codegen(
                 property_plans=property_plans,
                 global_cells=global_cells.offsets if global_cells is not None else None,
             )
-            # the float locals kept as deferred doubles (docs/48) - those the loop does not carry
+            # the float locals kept as deferred doubles (docs/48), the int locals as compact machine ints (docs/58) -
+            # those the loop does not carry
             float_locals = analyze_float_locals(
                 decoded,
                 spec,
@@ -1819,6 +1824,7 @@ def codegen(
                 cell_slots={i for i, n in enumerate(code.co_varnames) if n in code.co_cellvars},
                 consts=code.co_consts,
                 exclude=loop_carry.carried if loop_carry is not None else (),
+                small_ints=small_int_range(),
             )
 
     # SymbolTable resolves the _rt shims from the helper table and plain CPython exports (PyObject_Format, the
@@ -1876,6 +1882,7 @@ def codegen(
     else:
         small = INLINE_REFCOUNTS_SMALL
         policy = True if small is None or len(decoded.instrs) <= small else 'loops'
+    deferred: frozenset[int] = ir.meta.get('deferred_locals', frozenset())
     mir = legalize(ir, helpers, inline_refcounts=policy)
     if comments:
         mir.meta['symbols'] = {addr: name for name, addr in helpers.items()}  # every address the code calls, named
@@ -1923,7 +1930,9 @@ def codegen(
         exc_elisions={off: e.kind for off, e in sorted(exc_elisions.items())} or None,
         super_attrs=tuple(sorted(super_attrs)) or None,
         loop_carried=tuple(sorted(loop_carry.carried)) if loop_carry is not None else (),
-        float_locals=tuple(sorted(float_locals.locals)) if float_locals is not None else (),
+        # (those the lowering holds somewhere: a candidate every store of which is boxed where it is made is not one)
+        float_locals=tuple(sorted(float_locals.floats & deferred)) if float_locals is not None else (),
+        int_locals=tuple(sorted(float_locals.ints & deferred)) if float_locals is not None else (),
         attr_cache=attr_cache or None,
         class_value_cache=class_values or None,
         class_attr_cache=class_attrs or None,

@@ -34,6 +34,15 @@ each entry gets added when a case is met, without waiting for a full audit.
   until the next such point. On return it is written
   back only if the frame has a frame object (`sys._getframe()`, a traceback): otherwise nothing can see it. Not covered,
   as for carried locals: a finalizer run by a closed value mid-block, and anything that reads frames asynchronously.
+- **Deferred int locals** (docs/58). The same, for an int local assigned from a specialized int operation (`+`, `-`,
+  `*` on compact ints) or a small-int constant: kept as a machine int, its frame slot brought up to date at the same
+  points and read back after them. An int local is never fed by a copy of another local or by a constant outside
+  the small-int cache, so which object a name is bound to is what it is under the interpreter.
+- **The identity of a deferred float.** A float local copied from another (`zr = tr`) or assigned a float constant
+  is kept as a double too, and each local is boxed on its own when a box is needed. So after `zr = tr`, `zr is tr` can
+  be False where the interpreter's is True, and a local assigned `0.5` need not be the constant's own object. This one
+  is a difference in a program's result, for a program that compares floats with `is`; values, `==` and hashes are
+  unaffected.
 - **Sampling profilers.** A profiler sampling from a signal handler at a back-edge sees real locals (docs/45). One
   that reads frames asynchronously, such as py-spy reading process memory, can see a carried local's stale slot, or no
   value at all for an intermediate held only in a register.

@@ -10,6 +10,7 @@ import signal
 import sys
 import threading
 import time
+import types
 import typing as ta
 
 import pytest
@@ -406,6 +407,109 @@ def test_a_signal_handler_at_a_back_edge_sees_current_values() -> None:
         signal.signal(signal.SIGUSR1, prev)
     assert seen, 'no signal landed in the loop'
     assert all(s == (3.0, 4.0) for s in seen), seen[:5]
+
+
+def _high_source(fill: int) -> str:
+    # the same shapes, in a function with `fill` other locals first: `n` is local fill + 3
+    filler = '\n'.join(f'    v{i} = None' for i in range(fill))
+    return f"""
+import sys
+
+def peek():
+    return None
+
+def look(name):
+    return sys._getframe(1).f_locals[name]
+
+def held(a, b, flag):
+{filler}
+    n = 0.0
+    n = a * b
+    m = n + 1.0
+    if flag:
+        peek()
+    return n + m, n, m
+
+def seen(a, b, flag):
+{filler}
+    n = 0.0
+    n = a * b
+    m = n + 1.0
+    if flag:
+        return m, look('n'), look('m')
+    return m, n, m
+
+def dead(a, b, flag):
+{filler}
+    n = 0.0
+    if flag:
+        n = a * b
+        m = n + 1.0
+    else:
+        m = 1.0
+    return m, look('n')
+
+def deopts(a, b, w):
+{filler}
+    n = 0.0
+    n = a * b
+    m = n + 1.0
+    return m + w, n          # (`w` of another type: the frame goes to the interpreter with both still deferred)
+
+def raises(a, b, box):
+{filler}
+    n = 0.0
+    n = a * b
+    m = n + 1.0
+    return m + box.value
+
+def caught(a, b):
+    try:
+        raises(a, b, None)
+    except AttributeError as e:
+        seen = e.__traceback__.tb_next.tb_frame.f_locals
+        return seen['n'], seen['m']
+
+def looped(xs, flag):
+{filler}
+    n = 0.0
+    m = 0.0
+    for x in xs:
+        n = n + 2.0
+        m = m + x
+        if flag:
+            peek()
+    return n, m, look('n'), look('m')
+"""
+
+
+@pytest.mark.parametrize('fill', [28, 29, 34, 59, 60])
+def test_locals_past_the_32nd(fill: int) -> None:
+    # The pending word has a bit per local, 64 of them, and a branch on a 64-bit value tests its low half: a test of
+    # the word, or of one bit of it, has to be a 64-bit compare. With `jnz` on the word itself a deferred local
+    # numbered 32 or more was never written back unless a lower one was pending too - so a callee read a stale or
+    # unbound local, and so did the code after the call, which reads it back from the frame: wrong sums, and a crash
+    # where the interpreter took over a frame whose local was never bound (docs/58: from docs/48 until then). Around
+    # the boundary, in the middle, and at the last bits.
+    cases = (('held', (1.5, 2.5, True)), ('seen', (1.5, 2.5, True)), ('dead', (1.5, 2.5, True)),
+             ('dead', (1.5, 2.5, False)), ('looped', ([1.0, 0.5, 5.0, 7.0], True)), ('deopts', (1.5, 2.5, 0.25)),
+             ('raises', (1.5, 2.5, types.SimpleNamespace(value=7.0))))
+    after = (('deopts', (1.5, 2.5, 3)), ('caught', (1.5, 2.5)))  # (once compiled: a deopt, an error)
+    ref: dict = {}
+    exec(compile(_high_source(fill), '<float_locals_high>', 'exec'), ref)  # noqa: S102
+    want = [ref[name](*args) for name, args in cases]
+    want_after = [ref[name](*args) for name, args in after]
+    ns: dict = {}
+    exec(compile(_high_source(fill), '<float_locals_high>', 'exec'), ns)  # noqa: S102
+    with jit_session(threshold=1, specialize=True):
+        deferred: set[int] = set()
+        for name, args in cases:
+            deferred.update(dict(drive_to_optimized(ns[name], *args)).get('float_locals') or ())
+        assert fill + 3 in deferred, deferred  # (`n`; `m` is the next one - past the last bit when fill is 60)
+        assert all(local < 64 for local in deferred), deferred
+        for _ in range(5):
+            assert [ns[name](*args) for name, args in cases] == want
+        assert [ns[name](*args) for name, args in after] == want_after
 
 
 def test_no_boxes_leak() -> None:

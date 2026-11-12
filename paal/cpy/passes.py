@@ -161,7 +161,18 @@ def forward_frame_slots(fn: Function) -> int:
       - for a *local* (index < nlocalsplus): any op that may run arbitrary code - Python can write a caller's locals
         through frame.f_locals (PEP 667) - i.e. a call or a frame-observing runtime op;
       - for any frame slot: a call handed the frame, localsplus, or a slot address (a helper may write the window -
-        unpack, the call helpers). Operand-stack slots are otherwise written only by this function's own code.
+        unpack, the call helpers). Operand-stack slots are otherwise written only by this function's own code. A call
+        the lowering declares a writer of locals only (fn.meta['writes_locals_only'], by its `fn` temp: the deferred
+        locals' write-back, docs/58) ends the facts of locals alone, handed localsplus or not.
+
+    A fact reaches a block from its only predecessor, when that one is already processed (the eager lowering splits a
+    continuation block after every may-error call, which would otherwise end every fact at each of them). And at the
+    joins the lowering names (fn.meta['forward_joins'], by label), from all of them, where they agree: a write-back
+    that is only sometimes needed is a diamond between an operand's store and the op that reloads it (docs/58).
+    Temps are single-definition, and a fact is only ever about a temp defined on the way, so one that every
+    predecessor holds is true however the block was reached - never around a back-edge, whose source is not yet
+    processed. (Not at every join: a forwarded value is one more kept in a register across whatever the arms call,
+    and over all of them that cost more than the reloads it saved - fannkuch ran 4% more generated instructions.)
     """
 
     lp = fn.meta.get('localsplus')
@@ -185,9 +196,9 @@ def forward_frame_slots(fn: Function) -> int:
             for a in args
         )
 
-    # extended basic blocks: a block whose only predecessor is already processed starts from that predecessor's exit
-    # facts (the eager lowering splits a continuation block after every may-error call, which would otherwise end
-    # every fact at each of them)
+    locals_only = fn.meta.get('writes_locals_only', ())
+    joins = fn.meta.get('forward_joins', ())
+
     preds: dict[str, list[str]] = {b.label: [] for b in fn.blocks}
     for b in fn.blocks:
         for succ in _successors(b):
@@ -197,7 +208,14 @@ def forward_frame_slots(fn: Function) -> int:
     forwarded = 0
     for blk in fn.blocks:
         ps = preds.get(blk.label, [])
-        known: dict[tuple[Temp, int], Value] = dict(exit_facts[ps[0]]) if len(ps) == 1 and ps[0] in exit_facts else {}
+        known: dict[tuple[Temp, int], Value] = {}
+        if ps and (len(ps) == 1 or blk.label in joins) and all(p in exit_facts for p in ps):
+            known = dict(exit_facts[ps[0]])
+            for p in ps[1:]:
+                if not known:
+                    break
+                other = exit_facts[p]
+                known = {k: v for k, v in known.items() if other.get(k) == v}
         out: list[Inst] = []
         for inst in blk.insts:
             if isinstance(inst, Store) and isinstance(inst.addr, Temp) and inst.addr in addr and inst.ty is Ty.L:
@@ -213,7 +231,7 @@ def forward_frame_slots(fn: Function) -> int:
                 continue
             elif isinstance(inst, Call) or (isinstance(inst, Macro) and inst.observes_frame):
                 args = [a.val for a in inst.args] if isinstance(inst, Call) else list(inst.args)
-                if isinstance(inst, Call) and frame_handed_over([*args, inst.fn]):
+                if isinstance(inst, Call) and inst.fn not in locals_only and frame_handed_over([*args, inst.fn]):
                     known = {k: v for k, v in known.items() if k[0] != lp}
                 else:
                     # arbitrary code can rebind a local through f_locals; operand-stack and private slots are safe
