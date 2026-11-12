@@ -81,7 +81,8 @@ def test_a_loop_stepped_under_the_interpreter_and_the_jit() -> None:
     assert regions(interp)['python']['instructions'] > 0.8 * interp['instructions']
     # the instructions outside generated code, by C function: all of them, the interpreter's loop first
     assert sum(c['instructions'] for c in interp['c_functions']) == interp['instructions']
-    assert interp['c_functions'][0]['name'] == '_PyEval_EvalFrameDefault'
+    assert interp['c_functions'][0]['name'].partition('.')[0] == \
+        '_PyEval_EvalFrameDefault'  # might be '_PyEval_EvalFrameDefault.localalias.lto_priv.0'
     assert interp['c_functions'][0]['library'] == 'python'
 
     gen = regions(jit)['generated code']
