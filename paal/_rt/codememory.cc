@@ -135,6 +135,7 @@ paal_code_forced_write(void *addr, const void *data, size_t len)
 }
 
 
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 // Install `mov $value, %eax; ret` at `at` by a forced write and call it: does it return `value`?
 static bool
 paal_code_probe_call(char *at, uint32_t value)
@@ -154,7 +155,7 @@ paal_code_probe_call(char *at, uint32_t value)
     __builtin___clear_cache(at, at + sizeof code);
     return reinterpret_cast<uint32_t (*)()>(reinterpret_cast<uintptr_t>(at))() == value;
 }
-
+#endif
 
 // Can code be installed in `base` - a fresh chunk, read+execute, whose first bytes are `nonce` - by forced writes
 // (see "The code arena")? Reads before it writes; leaves the chunk's first two units with probe code in them.
