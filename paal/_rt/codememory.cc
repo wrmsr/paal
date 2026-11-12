@@ -135,7 +135,17 @@ paal_code_forced_write(void *addr, const void *data, size_t len)
 }
 
 
+// Where forced writes can be tried at all: /proc/self/mem is Linux's, and the probe needs a function to install.
+// Everywhere else - macOS above all - the arena is the page-flipping fallback, and the probe's code is not compiled
+// (an unused static function is an error under this extension's -Werror: it broke the darwin build once).
 #if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
+#define PAAL_CODE_FORCED_WRITES 1
+#else
+#define PAAL_CODE_FORCED_WRITES 0
+#endif
+
+
+#if PAAL_CODE_FORCED_WRITES
 // Install `mov $value, %eax; ret` at `at` by a forced write and call it: does it return `value`?
 static bool
 paal_code_probe_call(char *at, uint32_t value)
@@ -143,11 +153,8 @@ paal_code_probe_call(char *at, uint32_t value)
 #if defined(__x86_64__)
     unsigned char code[10] = {0xf3, 0x0f, 0x1e, 0xfa, 0xb8, 0, 0, 0, 0, 0xc3};  // endbr64; mov $value, %eax; ret
     memcpy(code + 5, &value, sizeof value);
-#elif defined(__aarch64__)
-    uint32_t code[2] = {0x52800000u | ((value & 0xffffu) << 5), 0xd65f03c0u};    // mov w0, #value; ret
 #else
-    unsigned char code[1] = {0};
-    return false;
+    uint32_t code[2] = {0x52800000u | ((value & 0xffffu) << 5), 0xd65f03c0u};    // mov w0, #value; ret
 #endif
     if (!paal_code_forced_write(at, code, sizeof code)) {
         return false;
@@ -157,12 +164,13 @@ paal_code_probe_call(char *at, uint32_t value)
 }
 #endif
 
+
 // Can code be installed in `base` - a fresh chunk, read+execute, whose first bytes are `nonce` - by forced writes
 // (see "The code arena")? Reads before it writes; leaves the chunk's first two units with probe code in them.
 static bool
 paal_code_forced_probe(char *base, const unsigned char *nonce, size_t nonce_len)
 {
-#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
+#if PAAL_CODE_FORCED_WRITES
     unsigned char seen[64];
     if (nonce_len > sizeof seen) {
         return false;

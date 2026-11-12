@@ -201,25 +201,35 @@ def _read_bimorphic(first: int, second: int, live: ta.Mapping[int, type]) -> Typ
     return TypeFeedback('bimorphic', live.get(first), type2=live.get(second))
 
 
-# A LOAD_ATTR site's word for a receiver that is itself a class (docs/52): the class's own address with this bit set
-# (type objects are 16-byte aligned), so a class receiver is told from an instance of its metaclass, and two classes
-# count as two receivers.
+# The marks below are kept in bits 1 and 2 of a recorded address, and nowhere else: 8-byte alignment is all an
+# address recorded here is sure of (bit 0 is POLYMORPHIC's). Objects from the allocator are 16-byte aligned, but a
+# static type or method definition is a global of the interpreter, laid out by its linker: 32-byte aligned as gcc
+# builds libpython for amd64 linux, 8-byte as clang builds it for macOS - where weakref.ref sits at 8 mod 16, and
+# the bit 3 that once marked "an instance of" was part of its address. (A class called read as an instance of
+# nothing, an instance called as one of the type eight bytes before: no weakref call was ever planned there.)
+
+# A LOAD_ATTR site's word for a receiver that is itself a class (docs/52): the class's own address with this bit set,
+# so a class receiver is told from an instance of its metaclass, and two classes count as two receivers.
 CLASS_RECEIVER_BIT = 2
 
 
-# A CALL site's word for a bound method (docs/50): its function's code address with this bit set (code objects are
-# 16-byte aligned). The plan then guards the method's __func__ and binds its __self__ as the body's first local.
+# A CALL site's word says what kind of callable it recorded in those two bits - a code, 0 to 3, not flags:
+CALLEE_KIND_MASK = 6
+
+# ... 0: a plain function (its code's address) or a class called (the class's own);
+
+# ... a bound method (docs/50): its function's code address, marked. The plan then guards the method's __func__ and
+# binds its __self__ as the body's first local.
 BOUND_METHOD_BIT = 2
 
-# A CALL site's word for a callable that is none of the above - an instance of some class, a weakref (docs/53): its
-# TYPE's address with this bit set (type objects are 16-byte aligned), the same monomorphic-or-polymorphic machine.
-INSTANCE_BIT = 8
-
-# A CALL site's word for a builtin function or a bound builtin method (docs/50, 54): the address of its PyMethodDef
-# (static, 8-aligned) with this bit set - not the object's, which for a bound method (`d.get`) is a fresh allocation
-# at each read. The reader resolves it against KNOWN_BUILTINS or settles for "a builtin, not one we plan" - never a
-# function awaiting its compile.
+# ... a builtin function or a bound builtin method (docs/50, 54): the address of its PyMethodDef, marked - not the
+# object's, which for a bound method (`d.get`) is a fresh allocation at each read. The reader resolves it against
+# KNOWN_BUILTINS or settles for "a builtin, not one we plan" - never a function awaiting its compile.
 BUILTIN_BIT = 4
+
+# ... a callable that is none of the above - an instance of some class, a weakref (docs/53): its TYPE's address,
+# marked with both, the same monomorphic-or-polymorphic machine.
+INSTANCE_BITS = BOUND_METHOD_BIT | BUILTIN_BIT
 
 
 def _cfunction_def(fn: ta.Any) -> int:
@@ -250,16 +260,17 @@ def _read_callee(
         return TypeFeedback('unobserved')
     if word == POLYMORPHIC:
         return TypeFeedback('polymorphic')
-    if word & BOUND_METHOD_BIT:
-        addr = word & ~BOUND_METHOD_BIT
+    kind = word & CALLEE_KIND_MASK
+    addr = word & ~CALLEE_KIND_MASK
+    if kind == BOUND_METHOD_BIT:
         code = resolve_code(addr) if resolve_code is not None else None
         return TypeFeedback('monomorphic', None, code=code, bound=True) if code is not None else (
             TypeFeedback('monomorphic', None, addr=addr))
-    if word & BUILTIN_BIT:
-        fn = KNOWN_BUILTINS.get(word & ~BUILTIN_BIT)
+    if kind == BUILTIN_BIT:
+        fn = KNOWN_BUILTINS.get(addr)
         return TypeFeedback('monomorphic', None, builtin=fn, c_function=True)  # (builtin None: not one of those)
-    if word & INSTANCE_BIT:
-        return TypeFeedback('monomorphic', live.get(word & ~INSTANCE_BIT), instance=True)
+    if kind == INSTANCE_BITS:
+        return TypeFeedback('monomorphic', live.get(addr), instance=True)
     code = resolve_code(word) if resolve_code is not None else None
     if code is not None:
         return TypeFeedback('monomorphic', None, code=code)

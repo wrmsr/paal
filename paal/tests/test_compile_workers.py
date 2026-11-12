@@ -38,9 +38,11 @@ _IL = """export function l $f(l %a, l %b) {
 
 
 def _worker_count() -> int:
+    # (counted from pgrep's list of pids: `-c` is procps's alone - BSD's pgrep, macOS's, rejects it, and the count
+    # was always 0 there)
     out = subprocess.run(  # noqa: S603, S607
-        ['pgrep', '-fc', 'paal.mir.worker'], capture_output=True, text=True, check=False)
-    return int(out.stdout.strip() or 0)
+        ['pgrep', '-f', 'paal.mir.worker'], capture_output=True, text=True, check=False)
+    return len(out.stdout.split())
 
 
 def _labels_normalized(asm: str | None) -> str:

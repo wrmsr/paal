@@ -169,11 +169,16 @@ import gc, resource, sys
 from paal import _rt
 from paal.testing import drive_to_optimized, jit_session, native_backend
 code = bytes.fromhex(sys.argv[1])
-# the arena's first chunk is mapped with no descriptor to be had: the probe cannot open its file
-soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-resource.setrlimit(resource.RLIMIT_NOFILE, (0, hard))
-first = _rt.CodeMemory(64)
-resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+# the arena's first chunk is mapped with no descriptor to be had: the probe cannot open its file. (Only where
+# there is a probe to defeat: elsewhere - macOS - the arena is this path by construction, and its limits are
+# better left alone.)
+if sys.platform.startswith('linux'):
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (0, hard))
+    first = _rt.CodeMemory(64)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+else:
+    first = _rt.CodeMemory(64)
 stats = _rt.code_arena_stats()
 assert stats['forced'] is False and stats['off'] is False and stats['chunks'] == 1, stats
 # page-granular allocations of the chunk, each writable until it is executable

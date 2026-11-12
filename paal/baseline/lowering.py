@@ -30,7 +30,7 @@ from ..cpy.layout import object_layout
 from ..feedback import BOUND_METHOD_BIT
 from ..feedback import BUILTIN_BIT
 from ..feedback import CLASS_RECEIVER_BIT
-from ..feedback import INSTANCE_BIT
+from ..feedback import INSTANCE_BITS
 from ..feedback import POLYMORPHIC
 from ..feedback import FeedbackBuffer
 from ..mir import Function
@@ -3163,8 +3163,8 @@ class _Lowering:
         # a bound method of a plain function (docs/50): the function's code, marked (BOUND_METHOD_BIT)
         self._b.jnz(self._b.cmp('ceql', tp, _OBJ.method_type_addr, ty=Ty.W), is_method, not_method)
         self._b.block(not_method)
-        # anything else - a weakref, a callable instance (docs/53): its type, marked (INSTANCE_BIT), the same machine
-        self._record_callee(word, self._b.or_(tp, INSTANCE_BIT), done)
+        # anything else - a weakref, a callable instance (docs/53): its type, marked (INSTANCE_BITS), the same machine
+        self._record_callee(word, self._b.or_(tp, INSTANCE_BITS), done)
         self._b.block(is_method)
         im_func = self._b.load(self._b.add(callable_o, _OBJ.method_func_offset), ty=Ty.L)
         func_is_func = self._new_cont()

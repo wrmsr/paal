@@ -174,3 +174,113 @@ def test_feedback_offsets_match_bytecode() -> None:
         assert all(s.is_monomorphic and s.left.type is int and s.right.type is int for s in fb.values())
     finally:
         shutdown()
+
+
+##
+# What a CALL site's word says about its callable (docs/50, 53): a kind in bits 1-2 of an address. An address
+# recorded here is sure only of 8-byte alignment - a static type is a global of the interpreter, wherever its linker
+# put it: on macOS weakref.ref sits at 8 mod 16, and a mark in bit 3 was part of its address.
+
+
+class _Ref:  # (stands in for a static type at an address of 8 mod 16: only the address matters to the reader)
+    pass
+
+
+def _decode(word: int, live: dict, codes: dict | None = None):  # noqa: ANN202
+    from ..feedback import _read_callee  # noqa: PLC0415, PLC2701
+
+    return _read_callee(word, (codes or {}).get, live)
+
+
+@pytest.mark.parametrize('addr', [0x1_0000_1000, 0x1_0000_1008, 0x7F00_0000_0018])
+def test_a_callee_word_reads_back_at_any_8_byte_aligned_address(addr: int) -> None:
+    from ..feedback import BOUND_METHOD_BIT  # noqa: PLC0415
+    from ..feedback import BUILTIN_BIT  # noqa: PLC0415
+    from ..feedback import CALLEE_KIND_MASK  # noqa: PLC0415
+    from ..feedback import INSTANCE_BITS  # noqa: PLC0415
+    from ..feedback import KNOWN_BUILTINS  # noqa: PLC0415
+    from ..feedback import POLYMORPHIC  # noqa: PLC0415
+
+    # the marks fit under 8-byte alignment, apart from the POLYMORPHIC sentinel's bit, and are told apart
+    assert CALLEE_KIND_MASK == 6 and not (CALLEE_KIND_MASK & POLYMORPHIC)
+    assert len({0, BOUND_METHOD_BIT, BUILTIN_BIT, INSTANCE_BITS}) == 4
+    assert all(k & ~CALLEE_KIND_MASK == 0 for k in (BOUND_METHOD_BIT, BUILTIN_BIT, INSTANCE_BITS))
+
+    live = {addr: _Ref}
+    code = test_feedback_off_by_default.__code__
+
+    called = _decode(addr, live)                         # the class itself called: weakref.ref(x)
+    assert (called.state, called.type, called.instance, called.addr) == ('monomorphic', _Ref, False, 0)
+
+    instance = _decode(addr | INSTANCE_BITS, live)       # an instance of it called: r()
+    assert (instance.state, instance.type, instance.instance) == ('monomorphic', _Ref, True)
+
+    plain = _decode(addr, {}, {addr: code})              # a plain function: its code
+    assert (plain.code, plain.bound, plain.type) == (code, False, None)
+
+    bound = _decode(addr | BOUND_METHOD_BIT, {}, {addr: code})
+    assert (bound.code, bound.bound, bound.instance) == (code, True, False)
+
+    unknown = _decode(addr | BUILTIN_BIT, live)          # a builtin the reader does not plan
+    assert (unknown.c_function, unknown.builtin, unknown.type) == (True, None, None)
+    (ml, fn), *_ = KNOWN_BUILTINS.items()
+    known = _decode(ml | BUILTIN_BIT, live)
+    assert known.builtin is fn and known.c_function
+
+    # nothing recorded is mistaken for another kind
+    gone = _decode(addr | INSTANCE_BITS, {})
+    assert (gone.state, gone.type, gone.instance) == ('monomorphic', None, True)
+
+
+def test_every_address_a_call_site_records_is_8_byte_aligned() -> None:
+    import builtins  # noqa: PLC0415
+    import weakref  # noqa: PLC0415
+
+    from ..feedback import KNOWN_BUILTINS  # noqa: PLC0415
+    from ..feedback import _cfunction_def  # noqa: PLC0415, PLC2701
+
+    assert all(addr % 8 == 0 for addr in _rt.live_types())          # classes, and the types of callable instances
+    assert all(ml % 8 == 0 for ml in KNOWN_BUILTINS)                # method definitions
+    assert _cfunction_def(builtins.sorted) % 8 == 0 and _cfunction_def([].append) % 8 == 0
+    assert id(test_feedback_off_by_default.__code__) % 8 == 0       # code objects
+    assert id(weakref.ref) in _rt.live_types()
+
+
+def test_a_weakref_made_and_called_is_recorded_as_what_it_is() -> None:
+    # the generated code's side of it: the class called records the class, an instance called its type, marked
+    import weakref  # noqa: PLC0415
+
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    class A:
+        pass
+
+    def make(x):  # noqa: ANN001, ANN202
+        return weakref.ref(x)
+
+    def call(r):  # noqa: ANN001, ANN202
+        return r()
+
+    a = A()
+    install(threshold=1, feedback=True)
+    try:
+        for fn, arg in ((make, a), (call, weakref.ref(a))):
+            for _ in range(5):
+                fn(arg)
+            assert _await_ready(fn) == 'READY'
+            for _ in range(5):
+                fn(arg)
+        made = _sole_call(make)
+        assert (made.state, made.type, made.instance) == ('monomorphic', weakref.ref, False)
+        deref = _sole_call(call)
+        assert (deref.state, deref.type, deref.instance) == ('monomorphic', weakref.ref, True)
+    finally:
+        shutdown()
+
+
+def _sole_call(fn):  # noqa: ANN001, ANN202
+    fb = get_type_feedback(fn)
+    assert fb is not None
+    (site,) = [s for s in fb.values() if s.op == 'CALL']
+    return site.operands[0]
