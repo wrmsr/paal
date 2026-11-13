@@ -11,11 +11,13 @@ import typing as ta
 
 import pytest
 
+from ... import get_code_state
 from ... import get_compiled_metadata
 from ... import install
 from ... import shutdown
 from ...runtime import _RUNTIME
 from ...testing import native_backend
+from ...testing import settle_jit
 from ...testing import wait_jit_idle
 
 
@@ -124,17 +126,33 @@ def test_optimized_code_keeps_refcounts_balanced() -> None:
             time.sleep(0.01)
 
         tracked = _tracked(ns)
-        # past any late tier-up of a callee (its compile's long-lived allocations would count as leaked blocks)
-        for _ in range(200):
-            results = [fn(*args) for fn, args in calls]
-        wait_jit_idle()
-        for _ in range(4):
+        workload = [fn for fn, _ in calls] + [ns['Order'].total, ns['Order'].is_open]
+        results = expected
+
+        def batch() -> None:
+            nonlocal results
+            for _ in range(200):
+                results = [fn(*args) for fn, args in calls]
+
+        # Past the storms. These workloads' big ints are not what their int sites were specialized for: each such
+        # site deopts sixty-four times, is despecialized by a recompile, and only then does the next one start - two
+        # sites each in attr_sum and method_sum, a third of a thousand deopts and five recompiles in all, each
+        # landing whenever the compile thread gets to it. A fixed warm-up was past them on a quiet machine only.
+        settle_jit(batch, workload)
+
+        def attached() -> list[tuple[int, int]]:
+            # which compile each workload function is running, and how many it has had replaced
+            return [(id(get_compiled_metadata(f)), get_code_state(f)['retired']) for f in workload]
+
+        windows: list[dict] = []  # (said on a failure: what was compiled while the counts were taken)
+        for _ in range(6):
             # a window no compile lands in: a deopt storm's recompile or a re-tier (docs/50, 53) landing inside it
             # pins its plan's objects - the function behind a method cache, a class - and the retired compile keeps
             # its pins until the code dies (docs/49); that is a plan's reference, not a leak of the generated code
             wait_jit_idle(timeout=60)
             _quiesce()
             compiles = _RUNTIME.compiles
+            running = attached()
             before = [sys.getrefcount(o) for o in tracked]
             grown = []
             for _ in range(2):  # two windows: a leak grows both, a one-off allocation elsewhere only one
@@ -144,14 +162,25 @@ def test_optimized_code_keeps_refcounts_balanced() -> None:
                 grown.append(sys.getallocatedblocks() - blocks_before)
             after = [sys.getrefcount(o) for o in tracked]  # like `before`, with one round's results alive
             wait_jit_idle(timeout=60)
-            if _RUNTIME.compiles == compiles:
+            # (a compile already under way when the window opened is in neither count: what is attached says)
+            recompiled = attached() != running
+            windows.append({
+                'compiles': _RUNTIME.compiles - compiles,
+                'workload_recompiled': recompiled,
+                'drifted': sum(1 for b, a in zip(before, after) if a != b),
+            })
+            if _RUNTIME.compiles == compiles and not recompiled:
                 break
+        else:
+            # every window had a compile in it. One that recompiled the workload itself says nothing either way
+            # about the generated code's counts (see above): that is no leak found, and no balance shown.
+            assert not recompiled, f'no window without a recompile of the workload in it: {windows}'
         assert results == expected
     finally:
         shutdown()
 
     drift = [(repr(o)[:40], b, a) for o, b, a in zip(tracked, before, after) if a != b]
-    assert not drift, drift
+    assert not drift, (drift, windows)
 
     # leaked temporaries (the big-int products, the result lists) are not in `tracked`: 2000 rounds of ~200 fresh
     # objects each would leave hundreds of thousands of blocks behind. Allow a little allocator noise.

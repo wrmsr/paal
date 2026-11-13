@@ -71,6 +71,39 @@ def wait_jit_idle(*, timeout: float = 60.0) -> bool:
     return False
 
 
+def settle_jit(
+        run: ta.Callable[[], ta.Any],
+        fns: ta.Iterable[ta.Any] = (),
+        *,
+        passes: int = 40,
+        timeout: float = 60.0,
+) -> bool:
+    """
+    Call `run` - a batch of the workload - until a whole batch leaves the JIT nothing to do: no compile was asked
+    for or made, and none of `fns` handed a frame to the interpreter. True if it came to that within `passes`.
+
+    For a measurement that a compile landing mid-way would spoil - a recompile pins its plan's objects, and the code
+    it replaces keeps its own (docs/49), which a count of references taken around it sees as drift. wait_jit_idle
+    says the queue is empty now; a function still deopting will fill it again a few calls later (a storm asks for a
+    recompile every sixty-four deopts, and takes one recompile per site: docs/53), and on a busy machine each of
+    those lands long after any fixed number of warm-up calls. A batch should be more than one storm's worth of
+    calls. (A function that deopts by design never settles in this sense: leave it out of `fns`.)
+    """
+
+    from . import get_code_state  # noqa: PLC0415
+    from .runtime import _RUNTIME  # noqa: PLC0415
+
+    watched = list(fns)
+    for _ in range(passes):
+        compiles = _RUNTIME.compiles
+        deopts = [get_code_state(f)['deopts'] for f in watched]
+        run()
+        wait_jit_idle(timeout=timeout)
+        if _RUNTIME.compiles == compiles and [get_code_state(f)['deopts'] for f in watched] == deopts:
+            return True
+    return False
+
+
 @contextlib.contextmanager
 def recursion_limit(limit: int) -> ta.Iterator[None]:
     """

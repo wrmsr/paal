@@ -32,6 +32,9 @@ def _mark_int_feedback(code):  # noqa: ANN001, ANN202
     # decode + build a feedback buffer and mark every operand int, as if the function had run hot on ints.
     fb = _plan_feedback(decode(code, refuse_instrumented=False))
     assert fb is not None
+    # (as the recording code would have: a readout resolves a word against the types that were noted, docs/63 -
+    # without this the test passed only after some other test's instrumented code had seen an int)
+    _rt.note_type(int)
     for slots in fb.sites.values():
         for k in range(slots.noperands):
             ctypes.c_uint64.from_address(fb.word_addr(slots.word_base + k)).value = id(int)

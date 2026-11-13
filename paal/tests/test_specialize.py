@@ -265,6 +265,7 @@ def test_constant_operand_folding() -> None:
         d = decode(fn.__code__, refuse_instrumented=False)
         buf = _plan_feedback(d)
         assert buf is not None
+        _rt.note_type(int)  # (as the recording code would have, docs/63: else this passes only after another test)
         for slots in buf.sites.values():
             for k in range(slots.noperands):
                 ctypes.c_uint64.from_address(buf.word_addr(slots.word_base + k)).value = id(int)

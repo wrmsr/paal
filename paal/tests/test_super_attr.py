@@ -11,9 +11,11 @@ import pytest
 
 from .. import get_code_state
 from .. import get_compiled_metadata
+from ..runtime import _RUNTIME
 from ..testing import drive_to_optimized
 from ..testing import jit_session
 from ..testing import native_backend
+from ..testing import settle_jit
 from ..testing import wait_jit_idle
 
 
@@ -129,12 +131,27 @@ def test_super_keeps_refcounts(ns: dict) -> None:
     with jit_session(threshold=1, specialize=True):
         step = leaf_cls.step
         assert _optimized(step, leaf, 4).get('super_attrs')
+
+        def batch() -> None:
+            for _ in range(200):
+                step(leaf, 4)
+
         # (the class itself is left out: a type's count is deferred under free threading and drifts by one as the
         # per-thread counts merge; a leak would be one per call)
-        before = (sys.getrefcount(leaf), sys.getrefcount(ns['Base'].step))
-        for _ in range(500):
-            step(leaf, 4)
-        assert (sys.getrefcount(leaf), sys.getrefcount(ns['Base'].step)) == before
+        for _ in range(4):
+            # past any recompile still to come - a callee's tier-up re-tiers its caller - and then a window none
+            # lands in: a compile pins the functions its plan names, and the one it replaces keeps its own (docs/49),
+            # which is two more references to Base.step and no leak
+            settle_jit(batch, [step, ns['Mid'].step, ns['Base'].step])
+            compiles = _RUNTIME.compiles
+            before = (sys.getrefcount(leaf), sys.getrefcount(ns['Base'].step))
+            for _ in range(500):
+                step(leaf, 4)
+            after = (sys.getrefcount(leaf), sys.getrefcount(ns['Base'].step))
+            wait_jit_idle()
+            if _RUNTIME.compiles == compiles:
+                break
+        assert after == before
 
 
 _SRC_SHAPES = """

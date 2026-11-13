@@ -59,7 +59,9 @@ def compiled(fn: ta.Callable[..., ta.Any], args: ta.Sequence[ta.Any] = ()) -> ta
 
     with contextlib.suppress(Exception):
         fn(*args)
-    state = wait_compiled(fn)
+    # (a long wait costs nothing when the compile is quick, and on a machine with every core taken - several test
+    # runs at once - a function waited more than a minute for its turn in the queue)
+    state = wait_compiled(fn, timeout=300)
     assert state == 'READY', (state, get_compile_failure(fn))
     md = get_compiled_metadata(fn)
     assert md is not None and md['kind'] == 'rote', md
