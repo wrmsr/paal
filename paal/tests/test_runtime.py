@@ -174,3 +174,43 @@ def test_equal_code_objects_keep_separate_metadata() -> None:
     gc.collect()
     assert m.get(fb.__code__) == 'b'
     assert len(m) == 1
+
+
+def test_a_tier_up_dropped_with_its_sessions_queue_is_made_again() -> None:
+    # A tier-up request still waiting when a session ends goes with that session's queue (docs/63). Its code must
+    # not stay at baseline for good in the sessions after: the request's flag left set held off every later one,
+    # and the count that would have made another was zeroed when the first was queued.
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    from ..runtime import _RUNTIME  # noqa: PLC0415
+    from ..runtime import configure_runtime  # noqa: PLC0415
+    from ..testing import drive_to_optimized  # noqa: PLC0415
+    from ..testing import jit_session  # noqa: PLC0415
+
+    def f(a):  # noqa: ANN001, ANN202
+        return a + 1
+
+    # a session with no compile thread: the first compile is made by hand, the tier-up it arms is never taken
+    configure_runtime(specialize=True)
+    _rt.install(threshold=1)
+    try:
+        assert f(1) == 2
+        _rt.set_thread_disabled(True)
+        try:
+            while (code := _rt.take_compile_request()) is not None:
+                if code is f.__code__:
+                    _RUNTIME._compile_one(code)  # noqa: SLF001
+        finally:
+            _rt.set_thread_disabled(False)
+        assert get_code_state(f)['state'] == 'READY'
+        for _ in range(100):
+            assert f(1) == 2
+        assert _rt.get_compile_queue_length() >= 1  # (the tier-up, waiting)
+    finally:
+        _rt.uninstall()
+
+    with jit_session(threshold=1, specialize=True):
+        md = drive_to_optimized(f, 1, timeout=30.0)
+        assert md.get('kind') == 'optimized'
+        assert f(1) == 2

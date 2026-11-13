@@ -18,8 +18,9 @@ body, as before. `check.not_none(x)` - test
 `x is None`, raise or return - is the shape; its callable is a bound method, admitted too (the body's `self` bound
 to the method's).
 """
+import builtins
 import dataclasses as dc
-import gc
+import sys
 import threading
 import types
 import typing as ta
@@ -647,7 +648,7 @@ def analyze_inline(
 def _func_builtins(fn: types.FunctionType) -> dict:
     """A function's builtins dict (the typeshed stub lacks the attribute; CPython 3.10+ has it)."""
 
-    return fn.__builtins__  # type: ignore[attr-defined]
+    return fn.__builtins__  # type: ignore[attr-defined,unused-ignore]
 
 
 def method_plan(
@@ -927,37 +928,189 @@ def ctor_plan(
     return plan
 
 
-# {id(code): (the code, a function running it)}, both weak: what function_dicts found last
-_CODE_FUNCTIONS: dict[int, tuple[weakref.ref[types.CodeType], weakref.ref[types.FunctionType]]] = {}
-_CODE_FUNCTIONS_LOCK = threading.Lock()
+class _DictsNote(ta.NamedTuple):
+    code: weakref.ref[types.CodeType]
+    function: weakref.ref[types.FunctionType] | None  # a function seen running the code
+    module: weakref.ref[types.ModuleType] | None      # the module its globals were the namespace of, if they were
+    several: bool                                     # its functions have been seen running in other dicts too
+
+
+class CodeDicts(ta.NamedTuple):
+    """The globals and builtins a code object's functions run in, as last noted (docs/63)."""
+
+    globals: dict
+    builtins: dict
+    several: bool  # functions of the code have been seen running in more than this one pair
+
+
+# {id(code): where its functions keep their globals}, weak throughout: what the runtime noted from the frames compile
+# requests were made for (docs/63). A re-entrant lock: an entry is dropped by its code's weakref callback, which a
+# collection can run on a thread that is inside one of the locked regions below.
+_CODE_DICTS: dict[int, _DictsNote] = {}
+_CODE_DICTS_LOCK = threading.RLock()
+
+# (the slots themselves: reading `__dict__` off a lazy module as an attribute would import it)
+_MODULE_DICT: ta.Any = vars(types.ModuleType)['__dict__']
+_BUILTINS_DICT: dict = _MODULE_DICT.__get__(builtins)
+
+
+def _module_of(globals_: dict, builtins_: dict) -> types.ModuleType | None:
+    # the module `globals_` is the namespace of, when the builtins are the ordinary ones: something the dicts can be
+    # found again through that - unlike a dict - can be held weakly, and that outlives any one function (a closure
+    # made per call is gone long before its code is next compiled)
+    if builtins_ is not _BUILTINS_DICT:
+        return None
+    name = globals_.get('__name__')
+    mod = sys.modules.get(name) if type(name) is str else None
+    if mod is None or not issubclass(type(mod), types.ModuleType) or _MODULE_DICT.__get__(mod) is not globals_:
+        return None
+    return mod
+
+
+# {id(a module's namespace): the module}, weakly - sys.modules as last looked through, and how many it held then
+_MODULES_BY_DICT: dict[int, weakref.ref[types.ModuleType]] = {}
+_MODULES_INDEXED = [-1]
+
+
+def _module_at(globals_addr: int) -> types.ModuleType | None:
+    # the module whose namespace is the dict at this address, if one is. Looked up in what the last pass over
+    # sys.modules found; a miss with modules imported since makes another pass - on a compile thread, a few
+    # thousand entries, nothing stopped for it.
+    with _CODE_DICTS_LOCK:
+        for again in (False, True):
+            ref = _MODULES_BY_DICT.get(globals_addr)
+            mod = ref() if ref is not None else None
+            if mod is not None and id(_MODULE_DICT.__get__(mod)) == globals_addr:
+                return mod
+            if again or len(sys.modules) == _MODULES_INDEXED[0]:
+                return None
+            mods = list(sys.modules.values())
+            _MODULES_INDEXED[0] = len(mods)
+            _MODULES_BY_DICT.clear()
+            for m in mods:
+                if issubclass(type(m), types.ModuleType):
+                    _MODULES_BY_DICT[id(_MODULE_DICT.__get__(m))] = weakref.ref(m)
+    return None
+
+
+def dicts_by_address(globals_addr: int, builtins_addr: int) -> tuple[dict, dict] | None:
+    """
+    The dicts at those two addresses, if they are a module's namespace and the ordinary builtins (docs/63) - how a
+    compile request finds its frame's dicts again when the function that ran is gone, without having held them.
+    """
+
+    if not globals_addr or builtins_addr != id(_BUILTINS_DICT):
+        return None
+    mod = _module_at(globals_addr)
+    if mod is None:
+        return None
+    globals_ = _MODULE_DICT.__get__(mod)
+    if type(globals_) is not dict:
+        return None
+    return globals_, _BUILTINS_DICT
+
+
+def _noted_dicts(code: types.CodeType, note: _DictsNote) -> tuple[dict, dict] | None:
+    fn = note.function() if note.function is not None else None
+    if fn is not None and fn.__code__ is code:
+        g, b = fn.__globals__, _func_builtins(fn)
+    elif note.module is not None and (mod := note.module()) is not None:
+        g, b = _MODULE_DICT.__get__(mod), _BUILTINS_DICT
+    else:
+        return None
+    if type(g) is not dict or type(b) is not dict:
+        return None
+    return g, b
+
+
+def note_function_dicts(
+        code: types.CodeType,
+        globals_: dict,
+        builtins_: dict,
+        function_ref: weakref.ref[types.FunctionType] | None,
+) -> bool:
+    """
+    Note where a function of `code` runs (docs/63): the globals and builtins of a frame the eval hook made a compile
+    request for, and a weak reference to that frame's function. Nothing is kept alive by it - the function, or the
+    module the globals are the namespace of, is what the dicts are found again through (`code_dicts`). Returns
+    whether the code's functions have been seen in more than one pair of dicts: the pair last noted is still there,
+    and is another.
+    """
+
+    key = id(code)
+    module = _module_of(globals_, builtins_)
+
+    def gone(ref: weakref.ref) -> None:
+        with _CODE_DICTS_LOCK:
+            note = _CODE_DICTS.get(key)
+            if note is not None and note.code is ref:
+                del _CODE_DICTS[key]
+
+    with _CODE_DICTS_LOCK:
+        old = _CODE_DICTS.get(key)
+        if old is not None and old.code() is not code:
+            old = None
+        several = False
+        if old is not None:
+            was = _noted_dicts(code, old)
+            several = old.several or (was is not None and (was[0] is not globals_ or was[1] is not builtins_))
+        if function_ref is None and old is not None and not several:
+            function_ref = old.function
+        _CODE_DICTS[key] = _DictsNote(
+            old.code if old is not None else weakref.ref(code, gone),
+            function_ref,
+            weakref.ref(module) if module is not None else None,
+            several,
+        )
+    return several
+
+
+def note_other_dicts(code: types.CodeType, globals_addr: int, builtins_addr: int) -> bool:
+    """
+    A frame of `code` ran in the dicts at these addresses, which could not be found again (docs/63). Returns - and
+    notes - whether that makes two pairs: the dicts last noted for the code are still there, and are others.
+    """
+
+    with _CODE_DICTS_LOCK:
+        note = _CODE_DICTS.get(id(code))
+        if note is None or note.code() is not code:
+            return False
+        if not note.several:
+            was = _noted_dicts(code, note)
+            if was is None or (id(was[0]), id(was[1])) == (globals_addr, builtins_addr):
+                return False
+            _CODE_DICTS[id(code)] = note._replace(several=True)
+        return True
+
+
+def code_dicts(code: types.CodeType) -> CodeDicts | None:
+    """
+    The globals and builtins of the functions running `code`, as last noted (docs/63), or None: nothing noted, or
+    nothing left to find them through. A prediction - a function is one of any number over a code object - which
+    whatever is compiled from it guards.
+    """
+
+    with _CODE_DICTS_LOCK:
+        note = _CODE_DICTS.get(id(code))
+    if note is None or note.code() is not code:
+        return None
+    dicts = _noted_dicts(code, note)
+    if dicts is None:
+        return None
+    return CodeDicts(dicts[0], dicts[1], note.several)
 
 
 def function_dicts(code: types.CodeType) -> tuple[dict, dict] | None:
     """
     The globals and builtins of a function running `code` (docs/62), or None. A CALL site's feedback names its callee
     by code object - a function is one of any number over the same code - so the dicts a function-call plan's body
-    reads its globals in are a prediction: some live function's. The plan's guard compares them with those of the
-    function actually called, as a method plan's does (docs/54); a function over the same code in other dicts is
-    simply called.
+    reads its globals in are a prediction: those the callee's own compile requests came from (docs/63: the eval hook
+    notes them; nothing is searched for). The plan's guard compares them with those of the function actually called,
+    as a method plan's does (docs/54); a function over the same code in other dicts is simply called.
     """
 
-    with _CODE_FUNCTIONS_LOCK:
-        entry = _CODE_FUNCTIONS.get(id(code))
-    fn = entry[1]() if entry is not None and entry[0]() is code else None
-    if fn is None or fn.__code__ is not code:
-        # (the collector's referrers: a walk of the heap, once per code object while a function of it lives)
-        fn = next((r for r in gc.get_referrers(code) if isinstance(r, types.FunctionType) and r.__code__ is code), None)
-        if fn is None:
-            return None
-        with _CODE_FUNCTIONS_LOCK:
-            if len(_CODE_FUNCTIONS) > 4096:
-                for key in [k for k, (c, f) in _CODE_FUNCTIONS.items() if c() is None or f() is None]:
-                    del _CODE_FUNCTIONS[key]
-            _CODE_FUNCTIONS[id(code)] = (weakref.ref(code), weakref.ref(fn))
-    g, b = fn.__globals__, _func_builtins(fn)
-    if type(g) is not dict or type(b) is not dict:
-        return None
-    return g, b
+    noted = code_dicts(code)
+    return (noted.globals, noted.builtins) if noted is not None else None
 
 
 def function_call_plan(

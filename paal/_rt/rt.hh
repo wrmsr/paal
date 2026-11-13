@@ -23,9 +23,30 @@ typedef enum {
 // accessed with relaxed atomics (the two counters are approximate under contention - only tier-up policy reads them);
 // the COUNTING -> QUEUED and tier-up transitions are claimed by compare-exchange, so exactly one caller enqueues. Every
 // other field, and every multi-field update, is still made under the runtime lock.
-// A FIFO of code objects awaiting a compile: a ring buffer of strong references.
+// Where a compile request came from (docs/63): the frame the hook made it for. The compiler wants the dicts a code
+// object's functions run in - each LOAD_GLOBAL's form, the pair the optimized code is entered for, the dicts an inlined
+// body reads its globals in - and a code object does not say: it found a function by asking the collector for the
+// code's referrers, a walk of the whole heap with the world stopped, per compile. The frame in the hook's hand has
+// them. A request holds nothing of its frame's alive - it may wait a long time, and a namespace dropped meanwhile
+// must go when it is dropped - only the means to find the dicts again if they are still there: a weak reference to
+// the frame's function; and, for when that is gone (a closure made per call), the two dicts' addresses, which the
+// compile thread looks for among the modules' namespaces. All null for a request made from outside the hook.
 typedef struct {
-    PyCodeObject **buf;
+    PyObject *function_ref;
+    uintptr_t globals_addr;
+    uintptr_t builtins_addr;
+} PaalRequestOrigin;
+
+
+typedef struct {
+    PyCodeObject *code;
+    PaalRequestOrigin origin;
+} PaalCompileRequest;
+
+
+// A FIFO of compile requests: a ring buffer of strong references.
+typedef struct {
+    PaalCompileRequest *buf;
     Py_ssize_t head;
     Py_ssize_t len;
     Py_ssize_t cap;

@@ -3619,7 +3619,8 @@ class _Lowering:
         # Record each size-1 input operand's type into this site's feedback words, in stack order (the same slots the
         # input walk above loads). Pure: borrow and Py_TYPE touch no refcount and run no Python, so no safepoint
         # (sync_sp / instr_ptr) is needed, and this writes only to the private feedback buffer, never to localsplus, so
-        # it cannot affect the program's result.
+        # it cannot affect the program's result. (The one call on it - a type noted as a word first takes it,
+        # _note_feedback_type - is held to the same: see there.)
         site = check.not_none(self._feedback).sites[instr.offset]
         if site.bimorphic:  # one operand, up to two types (docs/43)
             self._emit_feedback_bimorphic(base, site.word_base)
@@ -3632,6 +3633,15 @@ class _Lowering:
                 self._emit_feedback_operand(base + off, site.word_base + k)
                 k += 1
             off += sz
+
+    def _note_feedback_type(self, tp: Value) -> None:
+        # A type's address is about to be stored into a feedback word for the first time (docs/63): the runtime notes
+        # the type - `tp`, whatever kind its low bits carry - so that a readout can resolve the address later without
+        # dereferencing it, or looking for it among every live class. Taken once or twice per word in the code's
+        # life. The helper is held to what this path is: it takes a lock without letting go of the thread state,
+        # allocates no object and runs no Python - nothing a collection could start from - so the frame need not be
+        # at a safepoint for it.
+        self._b.call(self._fnptr(self._h['paal_feedback_note_type']), [(Ty.L, tp)], ty=None)
 
     def _emit_feedback_bimorphic(self, slot_index: int, word_index: int) -> None:
         # Up to two types for one operand (docs/43): the first word takes the first type seen, the second word the
@@ -3657,6 +3667,7 @@ class _Lowering:
         cur0 = self._b.load(w0, ty=Ty.L)
         self._b.jnz(self._b.cmp('ceql', cur0, 0, ty=Ty.W), first_unset, first_set)
         self._b.block(first_unset)
+        self._note_feedback_type(tp)
         self._b.store(tp, w0, ty=Ty.L)
         self._b.jmp(done)
         self._b.block(first_set)
@@ -3665,6 +3676,7 @@ class _Lowering:
         cur1 = self._b.load(w1, ty=Ty.L)
         self._b.jnz(self._b.cmp('ceql', cur1, 0, ty=Ty.W), second_unset, second_set)
         self._b.block(second_unset)
+        self._note_feedback_type(tp)
         self._b.store(tp, w1, ty=Ty.L)
         self._b.jmp(done)
         self._b.block(second_set)
@@ -3702,7 +3714,7 @@ class _Lowering:
         self._b.jnz(self._b.cmp('ceql', tp, _OBJ.method_type_addr, ty=Ty.W), is_method, not_method)
         self._b.block(not_method)
         # anything else - a weakref, a callable instance (docs/53): its type, marked (INSTANCE_BITS), the same machine
-        self._record_callee(word, self._b.or_(tp, INSTANCE_BITS), done)
+        self._record_callee(word, self._b.or_(tp, INSTANCE_BITS), done, a_type=True)
         self._b.block(is_method)
         im_func = self._b.load(self._b.add(callable_o, _OBJ.method_func_offset), ty=Ty.L)
         func_is_func = self._new_cont()
@@ -3715,7 +3727,7 @@ class _Lowering:
         self._b.block(is_func)
         self._record_callee(word, self._b.load(self._b.add(callable_o, _OBJ.function_code_offset), ty=Ty.L), done)
         self._b.block(is_class)
-        self._record_callee(word, callable_o, done)
+        self._record_callee(word, callable_o, done, a_type=True)
         self._b.block(is_builtin)
         # its PyMethodDef, not the object (docs/54): a bound builtin method (`d.get`) is made fresh at each read, so
         # its address made the site polymorphic by allocator luck; the method definition is the one static thing
@@ -3724,13 +3736,16 @@ class _Lowering:
             done)
         self._b.block(done)
 
-    def _record_callee(self, word: Value, value: Value, done: str) -> None:
-        # the first value seen is recorded; a different one later makes the site POLYMORPHIC
+    def _record_callee(self, word: Value, value: Value, done: str, *, a_type: bool = False) -> None:
+        # the first value seen is recorded; a different one later makes the site POLYMORPHIC. `a_type`: the value is a
+        # type's address (a class called, a callable instance's type), which a readout resolves as one
         record = self._new_cont()
         poly = self._new_cont()
         cur = self._b.load(word, ty=Ty.L)
         self._b.jnz(self._b.cmp('ceql', cur, 0, ty=Ty.W), record, poly)
         self._b.block(record)
+        if a_type:
+            self._note_feedback_type(value)
         self._b.store(value, word, ty=Ty.L)
         self._b.jmp(done)
         self._b.block(poly)  # seen before: keep it if the same, else polymorphic
@@ -3755,6 +3770,7 @@ class _Lowering:
         done = self._new_cont()
         self._b.jnz(self._b.cmp('ceql', cur, 0, ty=Ty.W), write, seen)  # unobserved -> record the type
         self._b.block(write)
+        self._note_feedback_type(tp)
         self._b.store(tp, word, ty=Ty.L)
         self._b.jmp(done)
         self._b.block(seen)

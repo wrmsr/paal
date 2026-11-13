@@ -154,6 +154,14 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
                 _Py_atomic_store_uint64_relaxed(&code_state->counter, 0);
                 _Py_atomic_store_int_release(&code_state->status, PAAL_CODE_COUNTING);
             }
+            // ... and so is a tier-up request that was still waiting (docs/63): it went with the prior session's
+            // queue, its flag left set - holding off every later request - and its count zeroed when it was queued.
+            // The code would stay at the tier it had for good. Armed again, for its next native call.
+            if (code_state->tier_up_queued) {
+                code_state->tier_up_queued = 0;
+                _Py_atomic_store_uint64_relaxed(
+                    &code_state->tier_up_at, _Py_atomic_load_uint64_relaxed(&code_state->native_calls) + 1);
+            }
             _Py_atomic_store_uint64_relaxed(&code_state->generation, state->generation);
         }
         return code_state;
@@ -204,18 +212,51 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
 // compiles at most once for it; a storm from anything else costs nothing further.
 #define PAAL_DEOPT_STORM 64
 
-// The compile queues: FIFOs of code objects awaiting a compile (ring buffers of strong references). Two of them
+// The compile queues: FIFOs of requests awaiting a compile (ring buffers of strong references). Two of them
 // (docs/49): tier-ups - functions already compiled at baseline that have run hot - are served before first compiles,
 // so a hot function's optimizing compile does not wait behind every function the program touched once. (A caller
 // tiered up before its callees have compiled inlines nothing of them; the bounded re-tier, docs/33, recompiles it once
 // they have recorded feedback.)
 
+// What a request takes from the frame it is made for (docs/63; see PaalRequestOrigin), before the runtime lock: two
+// pointers read and a weak reference made - nothing that waits on anything, the frame being one the hook has not
+// linked into the thread's chain yet. A frame resumed with an exception - throw() into a generator - arrives with
+// that exception set, and then nothing is done that could fail, or would have to clear it: the addresses only.
+static PaalRequestOrigin
+paal_rt_origin_of_frame(_PyInterpreterFrame *frame)
+{
+    PaalRequestOrigin origin = {nullptr, 0, 0};
+    if (frame == nullptr || frame->f_globals == nullptr || frame->f_builtins == nullptr) {
+        return origin;
+    }
+    origin.globals_addr = reinterpret_cast<uintptr_t>(frame->f_globals);
+    origin.builtins_addr = reinterpret_cast<uintptr_t>(frame->f_builtins);
+    if (!PyErr_Occurred() && PyStackRef_FunctionCheck(frame->f_funcobj)) {
+        origin.function_ref = PyWeakref_NewRef(PyStackRef_AsPyObjectBorrow(frame->f_funcobj), nullptr);
+        if (origin.function_ref == nullptr) {
+            PyErr_Clear();
+        }
+    }
+    return origin;
+}
+
+
+static void
+paal_rt_origin_clear(PaalRequestOrigin *origin)
+{
+    Py_CLEAR(origin->function_ref);
+    origin->globals_addr = 0;
+    origin->builtins_addr = 0;
+}
+
+
+// `origin`'s references move into the queue (it is left empty); null, a request from outside the hook.
 static int
-paal_rt_queue_push(PaalCodeQueue *q, PyCodeObject *code)
+paal_rt_queue_push(PaalCodeQueue *q, PyCodeObject *code, PaalRequestOrigin *origin)
 {
     if (q->len == q->cap) {
         Py_ssize_t new_cap = q->cap == 0 ? 16 : q->cap * 2;
-        PyCodeObject **buf = static_cast<PyCodeObject **>(PyMem_RawMalloc(
+        PaalCompileRequest *buf = static_cast<PaalCompileRequest *>(PyMem_RawMalloc(
             static_cast<size_t>(new_cap) * sizeof(*buf)
         ));
         if (buf == nullptr) {
@@ -243,7 +284,13 @@ paal_rt_queue_push(PaalCodeQueue *q, PyCodeObject *code)
     }
 
     Py_INCREF(code);
-    q->buf[index] = code;
+    q->buf[index].code = code;
+    if (origin != nullptr) {
+        q->buf[index].origin = *origin;
+        *origin = PaalRequestOrigin{nullptr, 0, 0};
+    } else {
+        q->buf[index].origin = PaalRequestOrigin{nullptr, 0, 0};
+    }
     q->len++;
     return 0;
 }
@@ -269,7 +316,7 @@ paal_rt_queue_hottest_to_head(PaalCodeQueue *q, PaalRtState *state, bool tier_up
         if (index >= q->cap) {
             index -= q->cap;
         }
-        PaalCodeState *code_state = paal_rt_find_code_state(state, q->buf[index]);
+        PaalCodeState *code_state = paal_rt_find_code_state(state, q->buf[index].code);
         uint64_t count = code_state == nullptr ? 0 : _Py_atomic_load_uint64_relaxed(
             tier_up ? &code_state->native_calls : &code_state->counter);
         if (i == 0) {
@@ -281,22 +328,24 @@ paal_rt_queue_hottest_to_head(PaalCodeQueue *q, PaalRtState *state, bool tier_up
         }
     }
     if (best != q->head && best_count >= head_count + PAAL_PRIORITY_MARGIN) {
-        PyCodeObject *tmp = q->buf[q->head];
+        PaalCompileRequest tmp = q->buf[q->head];
         q->buf[q->head] = q->buf[best];
         q->buf[best] = tmp;
     }
 }
 
 
-static PyCodeObject *
+// The head request, its references the caller's now; `code` null when the queue is empty.
+static PaalCompileRequest
 paal_rt_queue_take(PaalCodeQueue *q)
 {
+    PaalCompileRequest request = {nullptr, {nullptr, 0, 0}};
     if (q->len == 0) {
-        return nullptr;
+        return request;
     }
 
-    PyCodeObject *code = q->buf[q->head];
-    q->buf[q->head] = nullptr;
+    request = q->buf[q->head];
+    q->buf[q->head] = PaalCompileRequest{nullptr, {nullptr, 0, 0}};
     q->head++;
     if (q->head == q->cap) {
         q->head = 0;
@@ -307,7 +356,22 @@ paal_rt_queue_take(PaalCodeQueue *q)
         q->head = 0;
     }
 
-    return code;
+    return request;
+}
+
+
+// Emptying a queue is two steps (docs/63): detached under the runtime lock - the queue left empty, what it held
+// handed to the caller - and released after it. A request's reference may be the last to its code object, and what
+// runs when that goes (its co_extra reaped, whatever its constants' going sets off) is not for under the lock.
+static PaalCodeQueue
+paal_rt_queue_detach(PaalCodeQueue *q)
+{
+    PaalCodeQueue detached = *q;
+    q->buf = nullptr;
+    q->head = 0;
+    q->len = 0;
+    q->cap = 0;
+    return detached;
 }
 
 
@@ -319,7 +383,8 @@ paal_rt_queue_release(PaalCodeQueue *q)
         if (index >= q->cap) {
             index -= q->cap;
         }
-        Py_CLEAR(q->buf[index]);
+        Py_CLEAR(q->buf[index].code);
+        paal_rt_origin_clear(&q->buf[index].origin);
     }
 
     PyMem_RawFree(q->buf);
@@ -338,7 +403,8 @@ paal_rt_queue_traverse(PaalCodeQueue *q, visitproc visit, void *arg)
         if (index >= q->cap) {
             index -= q->cap;
         }
-        Py_VISIT(q->buf[index]);
+        Py_VISIT(q->buf[index].code);
+        Py_VISIT(q->buf[index].origin.function_ref);
     }
     return 0;
 }
@@ -347,16 +413,18 @@ paal_rt_queue_traverse(PaalCodeQueue *q, visitproc visit, void *arg)
 // A tier-up is requested from several places (the call count, a callee landing, a deopt storm; docs/50): while one
 // request waits in the queue, the recompile it will get serves every other, so nothing more is queued. The flag is
 // read and written under the runtime lock only; the compile thread clears it as it takes the request.
+// `origin` (see paal_rt_queue_push): moved into the queue when the request is queued, the caller's still when not.
 static int
-paal_rt_enqueue_code_locked(PaalRtState *state, PaalCodeState *code_state, PyCodeObject *code, bool tier_up)
+paal_rt_enqueue_code_locked(
+    PaalRtState *state, PaalCodeState *code_state, PyCodeObject *code, bool tier_up, PaalRequestOrigin *origin)
 {
     if (!tier_up) {
-        return paal_rt_queue_push(&state->compile_queue, code);
+        return paal_rt_queue_push(&state->compile_queue, code, origin);
     }
     if (code_state->tier_up_queued) {
         return 0;
     }
-    int rc = paal_rt_queue_push(&state->tier_up_queue, code);
+    int rc = paal_rt_queue_push(&state->tier_up_queue, code, origin);
     if (rc == 0) {
         code_state->tier_up_queued = 1;
     }
@@ -368,19 +436,19 @@ paal_rt_enqueue_code_locked(PaalRtState *state, PaalCodeState *code_state, PyCod
 // goes - a program's hot path recompiles promptly, and nothing starves behind it (docs/50).
 #define PAAL_TIER_UP_STREAK 3
 
-static PyCodeObject *
+static PaalCompileRequest
 paal_rt_take_compile_request_locked(PaalRtState *state)
 {
     if (state->tier_up_queue.len != 0 &&
             (state->compile_queue.len == 0 || state->tier_up_streak < PAAL_TIER_UP_STREAK)) {
         state->tier_up_streak++;
         paal_rt_queue_hottest_to_head(&state->tier_up_queue, state, true);
-        PyCodeObject *code = paal_rt_queue_take(&state->tier_up_queue);
-        PaalCodeState *code_state = code != nullptr ? paal_rt_find_code_state(state, code) : nullptr;
+        PaalCompileRequest request = paal_rt_queue_take(&state->tier_up_queue);
+        PaalCodeState *code_state = request.code != nullptr ? paal_rt_find_code_state(state, request.code) : nullptr;
         if (code_state != nullptr) {
             code_state->tier_up_queued = 0;
         }
-        return code;
+        return request;
     }
     state->tier_up_streak = 0;
     paal_rt_queue_hottest_to_head(&state->compile_queue, state, false);
@@ -388,11 +456,21 @@ paal_rt_take_compile_request_locked(PaalRtState *state)
 }
 
 
+// Both queues, emptied: under the runtime lock, into `detached` (two queues), which the caller releases with
+// paal_rt_release_detached_queues once the lock is dropped.
 static void
-paal_rt_release_compile_queue(PaalRtState *state)
+paal_rt_detach_compile_queues(PaalRtState *state, PaalCodeQueue detached[2])
 {
-    paal_rt_queue_release(&state->tier_up_queue);
-    paal_rt_queue_release(&state->compile_queue);
+    detached[0] = paal_rt_queue_detach(&state->tier_up_queue);
+    detached[1] = paal_rt_queue_detach(&state->compile_queue);
+}
+
+
+static void
+paal_rt_release_detached_queues(PaalCodeQueue detached[2])
+{
+    paal_rt_queue_release(&detached[0]);
+    paal_rt_queue_release(&detached[1]);
 }
 
 
@@ -484,20 +562,32 @@ paal_cs_bump(uint64_t *field)
 
 // Enqueue under the runtime lock, after this caller claimed the transition. A session that was uninstalled meanwhile
 // has released its queue: hand the state back to COUNTING rather than enqueue into a dead session.
+// `frame` is the frame the request is made for: the request carries where it came from (docs/63), taken before the
+// lock and - when the request was not queued after all - let go of after it.
+// A tier-up that could not be queued for want of memory is simply not made: its callers go on to run the frame, and
+// must not do so with an exception set.
 static int
 paal_rt_enqueue_claimed(
-    PaalRtState *state, PaalCodeState *code_state, PyCodeObject *code, int revert_status, bool tier_up)
+    PaalRtState *state, PaalCodeState *code_state, PyCodeObject *code, int revert_status, bool tier_up,
+    _PyInterpreterFrame *frame)
 {
+    PaalRequestOrigin origin = paal_rt_origin_of_frame(frame);
     paal_rt_lock_runtime();
     if (!state->installed) {
         if (revert_status >= 0) {
             paal_cs_set_status(code_state, revert_status);
         }
         paal_rt_unlock_runtime();
+        paal_rt_origin_clear(&origin);
         return 0;
     }
-    int rc = paal_rt_enqueue_code_locked(state, code_state, code, tier_up);
+    int rc = paal_rt_enqueue_code_locked(state, code_state, code, tier_up, &origin);
     paal_rt_unlock_runtime();
+    paal_rt_origin_clear(&origin);
+    if (rc < 0 && tier_up) {
+        PyErr_Clear();
+        rc = 0;
+    }
     return rc;
 }
 
@@ -680,7 +770,8 @@ paal_rt_run_native(
         if (deopts % PAAL_DEOPT_STORM == 0) {
             PaalRtState *storm_state = paal_rt_find_active_state(tstate->interp);
             if (storm_state != nullptr) {
-                (void)paal_rt_enqueue_claimed(storm_state, entry_code_state, _PyFrame_GetCode(frame), -1, true);
+                (void)paal_rt_enqueue_claimed(
+                    storm_state, entry_code_state, _PyFrame_GetCode(frame), -1, true, frame);
             }
         }
         // The JIT bailed to the interpreter: it materialized the frame (localsplus, stackpointer, instr_ptr at the
@@ -819,17 +910,19 @@ paal_eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int th
         else if (status == PAAL_CODE_QUEUED) {
             paal_cs_bump(&code_state->counter);  // its place in the queue (docs/54)
         }
-
-        if (enqueue_tier_up) {
-            (void)paal_rt_enqueue_code_locked(state, code_state, code, true);
-        }
-        if (enqueue_first && paal_rt_enqueue_code_locked(state, code_state, code, false) < 0) {
-            paal_rt_unlock_runtime();
-            return nullptr;
-        }
     }
 
     paal_rt_unlock_runtime();
+
+    // The requests go in once the lock is dropped, as the lock-free path's do: each takes where it came from with it
+    // (docs/63). (The transition was claimed above, so no one else queues this code meanwhile.)
+    if (enqueue_tier_up) {
+        (void)paal_rt_enqueue_claimed(state, entry_code_state, code, -1, true, frame);
+    }
+    if (enqueue_first &&
+            paal_rt_enqueue_claimed(state, entry_code_state, code, PAAL_CODE_COUNTING, false, frame) < 0) {
+        return nullptr;
+    }
 
     if (entry != nullptr) {
         return paal_rt_run_native(tstate, frame, entry, entry_code_state);
@@ -859,7 +952,7 @@ paal_rt_enter_ready(
     if (at != 0 || state->call_stats) {
         uint64_t calls = paal_cs_bump(&code_state->native_calls);
         if (at != 0 && calls >= at && _Py_atomic_compare_exchange_uint64(&code_state->tier_up_at, &at, 0)) {
-            (void)paal_rt_enqueue_claimed(state, code_state, code, -1, true);
+            (void)paal_rt_enqueue_claimed(state, code_state, code, -1, true, frame);
         }
     }
     return paal_rt_run_native(tstate, frame, entry, code_state);
@@ -916,7 +1009,7 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
         uint64_t n = paal_cs_bump(&code_state->counter);
         if (n >= _Py_atomic_load_uint64_relaxed(&state->threshold) &&
                 paal_cs_claim_status(code_state, PAAL_CODE_COUNTING, PAAL_CODE_QUEUED)) {
-            if (paal_rt_enqueue_claimed(state, code_state, code, PAAL_CODE_COUNTING, false) < 0) {
+            if (paal_rt_enqueue_claimed(state, code_state, code, PAAL_CODE_COUNTING, false, frame) < 0) {
                 return nullptr;
             }
         }
@@ -1549,73 +1642,62 @@ paal_rt_plan_store_attr(PyObject *module, PyObject *args)
 }
 
 
-// Plan a __slots__ attribute read for `type.name` (docs/42): CPython's LOAD_ATTR_SLOT, whose guards the generated code
-// repeats - the type's version tag, then the member's storage non-NULL. Returns (version, offset) - the member's byte
-// offset in an instance - or None. Mirrors specialize.c's OBJECT_SLOT case: generic getattr, the name resolving in the
-// MRO to an object member descriptor (Py_T_OBJECT_EX or _Py_T_OBJECT, not audited) of a class `type` derives from. A
-// member descriptor is a data descriptor, so no instance __dict__ can shadow it. The version is read before and after
-// the lookup and must not have moved; any later change to the MRO's attributes moves it.
-// Every live type, {address: type} (docs/45): the subclass graph from object, walked inside a stop-the-world pause.
-// CPython's own type.__subclasses__ iterates a type's subclass dict without a lock, and a type deallocated on another
-// thread meanwhile - a class a collection just freed - removes itself from that dict: walked from the JIT thread
-// while the program ran, that crashed (a worker in the suite). Paused, no other thread can create or free a class.
-// Only C runs inside: type.__subclasses__ itself (not a metaclass's override), list and dict inserts keyed by ints.
+// The types the generated code noted as it recorded them (docs/63; helpers.cc): the live type noted at an address, or
+// None - never noted, or gone. What a feedback readout resolves a recorded type pointer with: it never dereferences
+// one, and nothing is searched for.
 static PyObject *
-paal_rt_live_types(PyObject *module, PyObject *Py_UNUSED(args))
+paal_rt_noted_type(PyObject *module, PyObject *arg)
 {
     if (paal_rt_get_state(module) == nullptr) {
         return nullptr;
     }
-    PyObject *name = PyUnicode_FromString("__subclasses__");
-    if (name == nullptr) {
+    void *addr = PyLong_AsVoidPtr(arg);
+    if (addr == nullptr && PyErr_Occurred()) {
         return nullptr;
     }
-    PyObject *subclasses = _PyType_Lookup(&PyType_Type, name);  // borrowed: type's own method (type's dict keeps it)
-    Py_DECREF(name);
-    if (subclasses == nullptr) {
-        PyErr_SetString(PyExc_RuntimeError, "type.__subclasses__ not found");
+    PyObject *type = paal_noted_type(reinterpret_cast<uintptr_t>(addr));
+    if (type == nullptr) {
+        Py_RETURN_NONE;
+    }
+    return type;
+}
+
+
+// Note a type as the generated code does when it first records one (the tests' and tools' way in).
+static PyObject *
+paal_rt_note_type(PyObject *module, PyObject *arg)
+{
+    if (paal_rt_get_state(module) == nullptr) {
         return nullptr;
     }
-    PyObject *seen = PyDict_New();
-    PyObject *stack = PyList_New(0);
-    if (seen == nullptr || stack == nullptr || PyList_Append(stack, reinterpret_cast<PyObject *>(&PyBaseObject_Type))) {
-        Py_XDECREF(seen);
-        Py_XDECREF(stack);
+    if (!PyType_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "expected a type");
         return nullptr;
     }
-    PyInterpreterState *interp = PyInterpreterState_Get();
-    int failed = 0;
-    _PyEval_StopTheWorld(interp);
-    while (!failed && PyList_GET_SIZE(stack) > 0) {
-        Py_ssize_t last = PyList_GET_SIZE(stack) - 1;
-        PyObject *t = Py_NewRef(PyList_GET_ITEM(stack, last));
-        if (PyList_SetSlice(stack, last, last + 1, nullptr) < 0) {
-            Py_DECREF(t);
-            failed = 1;
-            break;
-        }
-        PyObject *key = PyLong_FromVoidPtr(t);
-        int known = key != nullptr ? PyDict_Contains(seen, key) : -1;
-        if (known == 0) {
-            PyObject *subs = PyObject_CallOneArg(subclasses, t);
-            if (subs == nullptr || PyDict_SetItem(seen, key, t) < 0 ||
-                    PyList_SetSlice(stack, PY_SSIZE_T_MAX, PY_SSIZE_T_MAX, subs) < 0) {
-                failed = 1;
-            }
-            Py_XDECREF(subs);
-        } else if (known < 0) {
-            failed = 1;
-        }
-        Py_XDECREF(key);
-        Py_DECREF(t);
-    }
-    _PyEval_StartTheWorld(interp);
-    Py_DECREF(stack);
-    if (failed) {
-        Py_DECREF(seen);
+    paal_feedback_note_type(arg);
+    Py_RETURN_NONE;
+}
+
+
+// The compile thread's upkeep of the noted types: weak references made for those noted since, the strong ones dropped.
+static PyObject *
+paal_rt_settle_noted_types(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    if (paal_rt_get_state(module) == nullptr) {
         return nullptr;
     }
-    return seen;
+    paal_noted_types_settle();
+    Py_RETURN_NONE;
+}
+
+
+static PyObject *
+paal_rt_noted_types_count(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    return PyLong_FromSize_t(paal_noted_types_count());
 }
 
 
@@ -1763,6 +1845,12 @@ paal_rt_plan_tuple_field(PyObject *module, PyObject *args)
 }
 
 
+// Plan a __slots__ attribute read for `type.name` (docs/42): CPython's LOAD_ATTR_SLOT, whose guards the generated code
+// repeats - the type's version tag, then the member's storage non-NULL. Returns (version, offset) - the member's byte
+// offset in an instance - or None. Mirrors specialize.c's OBJECT_SLOT case: generic getattr, the name resolving in the
+// MRO to an object member descriptor (Py_T_OBJECT_EX or _Py_T_OBJECT, not audited) of a class `type` derives from. A
+// member descriptor is a data descriptor, so no instance __dict__ can shadow it. The version is read before and after
+// the lookup and must not have moved; any later change to the MRO's attributes moves it.
 static PyObject *
 paal_rt_plan_slot_attr(PyObject *module, PyObject *args)
 {
@@ -2158,10 +2246,13 @@ paal_rt_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
         }
         link = &(*link)->next_active;
     }
-    paal_rt_release_compile_queue(state);
+    PaalCodeQueue detached[2];
+    paal_rt_detach_compile_queues(state, detached);
     // States (including any left QUEUED with the now-released queue) are no longer enumerable - they live on their code
     // objects' co_extra. A future re-install bumps the generation, so each is reset to COUNTING on its next access.
     paal_rt_unlock_runtime();
+    paal_rt_release_detached_queues(detached);
+    paal_noted_types_settle();  // (docs/63: no compile thread is left to; the registry must not keep a type)
 
     state->installed = 0;
     _Py_atomic_store_ptr_relaxed(&state->interp, nullptr);
@@ -2648,7 +2739,7 @@ paal_rt_enqueue_compile_request(PyObject *module, PyObject *arg)
         Py_RETURN_FALSE;
     }
 
-    if (paal_rt_enqueue_code_locked(state, nullptr, code, false) < 0) {
+    if (paal_rt_enqueue_code_locked(state, nullptr, code, false, nullptr) < 0) {
         paal_rt_unlock_runtime();
         return nullptr;
     }
@@ -2694,7 +2785,7 @@ paal_rt_request_tier_up(PyObject *module, PyObject *arg)
         Py_RETURN_FALSE;
     }
     _Py_atomic_store_uint64_relaxed(&code_state->tier_up_at, 0);
-    if (paal_rt_enqueue_code_locked(state, code_state, code, true) < 0) {
+    if (paal_rt_enqueue_code_locked(state, code_state, code, true, nullptr) < 0) {
         paal_rt_unlock_runtime();
         return nullptr;
     }
@@ -2722,14 +2813,63 @@ paal_rt_take_compile_request(PyObject *module, PyObject *args, PyObject *kwargs)
     (void)timeout;
 
     paal_rt_lock_runtime();
-    PyCodeObject *code = paal_rt_take_compile_request_locked(state);
+    PaalCompileRequest request = paal_rt_take_compile_request_locked(state);
     paal_rt_unlock_runtime();
+    paal_rt_origin_clear(&request.origin);
 
-    if (code == nullptr) {
+    if (request.code == nullptr) {
         Py_RETURN_NONE;
     }
 
-    return reinterpret_cast<PyObject *>(code);
+    return reinterpret_cast<PyObject *>(request.code);
+}
+
+
+// The next request with where it came from (docs/63): (code, function_ref, globals_addr, builtins_addr) - a weak
+// reference to the function of the frame it was made for, and the addresses of that frame's globals and builtins;
+// None, 0, 0 for a request made from outside the hook - or None with nothing queued. Everything that can fail is made
+// before the request is taken: a request is never lost to a failed allocation.
+static PyObject *
+paal_rt_take_compile_request_with_origin(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    PaalRtState *state = paal_rt_get_state(module);
+    if (state == nullptr) {
+        return nullptr;
+    }
+
+    PyObject *result = PyTuple_New(4);
+    if (result == nullptr) {
+        return nullptr;
+    }
+
+    paal_rt_lock_runtime();
+    PaalCompileRequest request = paal_rt_take_compile_request_locked(state);
+    paal_rt_unlock_runtime();
+
+    if (request.code == nullptr) {
+        Py_DECREF(result);
+        Py_RETURN_NONE;
+    }
+
+    PyObject *globals_addr = PyLong_FromVoidPtr(reinterpret_cast<void *>(request.origin.globals_addr));
+    PyObject *builtins_addr = PyLong_FromVoidPtr(reinterpret_cast<void *>(request.origin.builtins_addr));
+    if (globals_addr == nullptr || builtins_addr == nullptr) {
+        // (no memory for two ints: the request is handed over all the same, as one from outside the hook)
+        PyErr_Clear();
+        Py_CLEAR(globals_addr);
+        Py_CLEAR(builtins_addr);
+        paal_rt_origin_clear(&request.origin);
+    }
+    PyObject *items[4] = {
+        reinterpret_cast<PyObject *>(request.code),
+        request.origin.function_ref,
+        globals_addr != nullptr ? globals_addr : PyLong_FromLong(0),
+        builtins_addr != nullptr ? builtins_addr : PyLong_FromLong(0),
+    };
+    for (Py_ssize_t i = 0; i < 4; i++) {
+        PyTuple_SET_ITEM(result, i, items[i] != nullptr ? items[i] : Py_NewRef(Py_None));  // (the references move)
+    }
+    return result;
 }
 
 
@@ -3106,10 +3246,28 @@ static PyMethodDef paal_rt_methods[] = {
         PyDoc_STR("Plan a dataclass field's store into a fresh instance: (kind, version, offset) or None."),
     },
     {
-        "live_types",
-        paal_rt_live_types,
+        "noted_type",
+        paal_rt_noted_type,
+        METH_O,
+        nullptr,
+    },
+    {
+        "note_type",
+        paal_rt_note_type,
+        METH_O,
+        nullptr,
+    },
+    {
+        "settle_noted_types",
+        paal_rt_settle_noted_types,
         METH_NOARGS,
-        PyDoc_STR("Every live type, {address: type}, walked from object inside a stop-the-world pause."),
+        nullptr,
+    },
+    {
+        "noted_types_count",
+        paal_rt_noted_types_count,
+        METH_NOARGS,
+        nullptr,
     },
     {
         "type_version",
@@ -3152,6 +3310,12 @@ static PyMethodDef paal_rt_methods[] = {
         paal_rt_get_compile_queue_length,
         METH_NOARGS,
         PyDoc_STR("The number of code objects waiting in the compile queue."),
+    },
+    {
+        "take_compile_request_with_origin",
+        paal_rt_take_compile_request_with_origin,
+        METH_NOARGS,
+        nullptr,
     },
     {
         "take_compile_request",
@@ -3276,10 +3440,12 @@ paal_rt_clear(PyObject *module)
         return 0;
     }
 
+    PaalCodeQueue detached[2];
     paal_rt_lock_runtime();
-    paal_rt_release_compile_queue(state);
+    paal_rt_detach_compile_queues(state, detached);
     // Per-code states are reaped by the co_extra freefunc when their code objects are collected, not here.
     paal_rt_unlock_runtime();
+    paal_rt_release_detached_queues(detached);
     Py_CLEAR(state->code_memory_type);
 
     return 0;

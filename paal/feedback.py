@@ -20,9 +20,10 @@ store:
     else (a type pointer) : MONOMORPHIC - every execution so far saw this one type
 
 A type pointer is never 0 or 1, so the three states never collide. Stored type pointers are *borrowed* (no refcount is
-touched on the hot path): valid while an observed object of that type is alive. A readout never dereferences one: it
-looks the address up among the live types (every live type is reachable through object's subclass lists), so a
-since-freed type reads back as ``None`` - and so does an address reused by an object that is not a type.
+touched on the hot path): valid while an observed object of that type is alive. A readout never dereferences one: the
+generated code notes each type with the runtime as it first stores its address (docs/63), the runtime holds what was
+noted weakly, and an address is resolved against that - so a since-freed type reads back as ``None``, and so does an
+address reused by anything else.
 
 CALL sites (docs/43) record the callee's *code object* the same way - the callable's ``__code__`` when it is a plain
 function, the class when it is one, the callable itself when it is a builtin function (docs/50), else POLYMORPHIC. Those
@@ -168,7 +169,7 @@ class FeedbackBuffer:
             resolve_code: ta.Callable[[int], types.CodeType | None] | None = None,
     ) -> dict[int, SiteFeedback]:
         # resolve_code: address -> a code object the caller vouches is alive (CALL sites); None resolves none
-        live = _live_types()
+        live = _NotedTypes()
         out: dict[int, SiteFeedback] = {}
         for offset, slots in self._sites.items():
             words = [self._word(slots.word_base + k) for k in range(slots.noperands)]
@@ -182,7 +183,13 @@ class FeedbackBuffer:
         return out
 
 
-def _read_operand(word: int, live: ta.Mapping[int, type]) -> TypeFeedback:
+class TypeLookup(ta.Protocol):
+    """address -> the live type there, or None (what a readout resolves recorded type pointers with)."""
+
+    def get(self, addr: int, /) -> type | None: ...
+
+
+def _read_operand(word: int, live: TypeLookup) -> TypeFeedback:
     if word == 0:
         return TypeFeedback('unobserved')
     if word == POLYMORPHIC:
@@ -190,7 +197,7 @@ def _read_operand(word: int, live: ta.Mapping[int, type]) -> TypeFeedback:
     return TypeFeedback('monomorphic', live.get(word))
 
 
-def _read_bimorphic(first: int, second: int, live: ta.Mapping[int, type]) -> TypeFeedback:
+def _read_bimorphic(first: int, second: int, live: TypeLookup) -> TypeFeedback:
     if first == 0:
         return TypeFeedback('unobserved')
     if second == 0:
@@ -254,7 +261,7 @@ KNOWN_BUILTINS: ta.Mapping[int, ta.Any] = {
 def _read_callee(
         word: int,
         resolve_code: ta.Callable[[int], types.CodeType | None] | None,
-        live: ta.Mapping[int, type],
+        live: TypeLookup,
 ) -> TypeFeedback:
     # a function's code, or - a class called (docs/45) - the class itself, or a known builtin (docs/50), when still
     # alive
@@ -280,14 +287,33 @@ def _read_callee(
     return TypeFeedback('monomorphic', tp, addr=0 if tp is not None else word)
 
 
-def _live_types() -> dict[int, type]:
-    # {address -> type} for every live type, without dereferencing any recorded address: a borrowed type pointer in a
-    # feedback word may outlive its type, and its memory may since hold anything. Every live type is reachable through
-    # object's subclass lists (a few thousand types: ~1 ms, once per readout) - walked in C inside a stop-the-world
-    # pause (docs/45): walked from the JIT thread while another thread freed a class, CPython's __subclasses__ crashed.
-    from . import _rt  # noqa: PLC0415  (the runtime extension; feedback stays importable without it at module level)
+class _NotedTypes:
+    """
+    address -> the live type recorded there, by `get` - without dereferencing any recorded address: a borrowed type
+    pointer in a feedback word may outlive its type, and its memory may since hold anything. The generated code notes
+    each type with the runtime as it first stores its address into a word (docs/63), and the runtime holds what was
+    noted weakly: an address resolves to the type noted at it while that type lives, and to nothing after. (It used
+    to be looked up among every live type - object's subclass graph, walked inside a stop-the-world pause per readout,
+    docs/45.) One answer per address per readout.
+    """
 
-    return _rt.live_types()
+    def __init__(self) -> None:
+        super().__init__()
+
+        from . import _rt  # noqa: PLC0415  (the runtime extension; feedback stays importable without it)
+
+        # (a readout is a point of rest: the types noted since the last one are held weakly from here on - the
+        # runtime's strong reference to a type just noted lasts no longer than to the next readout or poll)
+        _rt.settle_noted_types()
+        self._noted_type = _rt.noted_type
+        self._seen: dict[int, type | None] = {}
+
+    def get(self, addr: int) -> type | None:
+        try:
+            return self._seen[addr]
+        except KeyError:
+            tp = self._seen[addr] = self._noted_type(addr)
+            return tp
 
 
 def feedback_of(metadata: ta.Mapping[str, ta.Any] | None) -> FeedbackBuffer | None:

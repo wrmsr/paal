@@ -50,4 +50,19 @@ paal_global_cells_release(uintptr_t addr, size_t nbytes);
 bool
 paal_global_watch_available(void);
 
+// Types noted as the generated code first records them in a feedback word (docs/63): noting one (the generated code's
+// call, and the tests'); the compile thread's settling of what was noted since; the live type noted at an address
+// (a new reference, or null with no error set); and how many entries there are.
+void
+paal_feedback_note_type(PyObject *tagged);
+
+void
+paal_noted_types_settle(void);
+
+PyObject *
+paal_noted_type(uintptr_t addr);
+
+size_t
+paal_noted_types_count(void);
+
 #pragma GCC visibility pop

@@ -1,6 +1,7 @@
 # ruff: noqa: I001
 import types
 import typing as ta
+import weakref
 
 
 ##
@@ -92,6 +93,14 @@ def request_tier_up(code: types.CodeType) -> bool: ...
 def take_compile_request(timeout: float | None = None) -> types.CodeType | None: ...
 
 
+def take_compile_request_with_origin() -> tuple[
+    types.CodeType,
+    weakref.ref[types.FunctionType] | None,
+    int,
+    int,
+] | None: ...
+
+
 def mark_failed(code: types.CodeType, reason: ta.Any = None) -> None: ...
 
 
@@ -150,7 +159,16 @@ def plan_tuple_field(type_: type, name: str, /) -> tuple[int, int] | None: ...
 def type_version(type_: type, /) -> int: ...
 
 
-def live_types() -> dict[int, type]: ...
+def noted_type(addr: int) -> type | None: ...
+
+
+def note_type(tp: type) -> None: ...
+
+
+def settle_noted_types() -> None: ...
+
+
+def noted_types_count() -> int: ...
 
 
 def plan_field_store(type_: type, name: str, via_object_setattr: bool, /) -> tuple[str, int, int] | None: ...

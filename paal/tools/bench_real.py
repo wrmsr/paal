@@ -242,17 +242,30 @@ def warmup(
         workers: int = 0,
         window_s: float = 10.0,
         limit_s: float = 900.0,
+        ballast_objects: int = 0,
+        ballast_classes: int = 0,
 ) -> None:
     """
     A real program from `install` to its steady state (docs/61): the time of a call of the workload, window by
     window, against the interpreter's - with how far behind the interpreter the run is in work done so far, and when
     it draws even. Stops once the JIT has been idle for two windows.
 
+    And the pauses a running thread sees meanwhile (docs/63): a second thread does nothing but read the clock, and
+    every gap of more than a millisecond between two readings is a pause - a stop-the-world, whoever asked for it.
+    The collector's own are counted beside them (its start and stop callbacks), so what is left is the compiler's.
+    `--ballast-objects N` and `--ballast-classes N` make the process larger first - N small lists, N classes, held
+    for the run and frozen out of the collector's work - which is what a pause that walks the heap, or every class,
+    grows with.
+
         python -m paal.tools.bench_real warmup [workload] [--threshold N] [--workers N]
+            [--ballast-objects N] [--ballast-classes N]
     """
 
+    import gc  # noqa: PLC0415
+    import threading  # noqa: PLC0415
     import time  # noqa: PLC0415
 
+    from ..api import disable_code  # noqa: PLC0415
     from ..api import install  # noqa: PLC0415
     from ..api import shutdown  # noqa: PLC0415
     from ..runtime import _RUNTIME  # noqa: PLC0415
@@ -261,19 +274,57 @@ def warmup(
     from .bench import _settle  # noqa: PLC0415
     from .bench import _time_call  # noqa: PLC0415
 
+    ballast: list[object] = []
+    if ballast_objects or ballast_classes:
+        ballast.append([[i] for i in range(ballast_objects)])
+        ballast.append([type(f'Ballast{i}', (), {}) for i in range(ballast_classes)])
+        gc.collect()
+        gc.freeze()
+
     src, arg = REAL_WORKLOADS[name]
     fn, a = _make(src, arg)
     fn(a)
     _settle(fn, a)
     ceval = _time_call(fn, a) / 1e9  # seconds a call
-    print(f'{name}: {ceval * 1e3:.2f} ms a call in the interpreter')
-    print(f'{"after":>8} {"ms a call":>10} {"/ceval":>7} {"compiles":>9} {"jit":>5} {"calls behind":>13}')
+    print(f'{name}: {ceval * 1e3:.2f} ms a call in the interpreter'
+          + (f', with {ballast_objects} objects and {ballast_classes} classes of ballast' if ballast else ''))
+
+    # the pauses: gaps in a thread that only reads the clock, and the collector's own time
+    pause_s = 0.001
+    gaps: list[float] = []
+    collections: list[float] = []
+    collecting = [0.0]
+    stop = threading.Event()
+
+    def probe() -> None:
+        clock = time.perf_counter
+        last = clock()
+        while not stop.is_set():
+            now = clock()
+            if now - last > pause_s:
+                gaps.append(now - last)
+            last = now
+
+    def collected(phase: str, info: dict) -> None:
+        if phase == 'start':
+            collecting[0] = time.perf_counter()
+        elif collecting[0]:
+            collections.append(time.perf_counter() - collecting[0])
+
+    disable_code(probe)  # (interpreted throughout: the probe is no part of what warms up)
+    disable_code(collected)
+    print(f'{"after":>8} {"ms a call":>10} {"/ceval":>7} {"compiles":>9} {"jit":>5} {"calls behind":>13} '
+          f'{"pauses":>7} {"paused ms":>10} {"worst ms":>9}')
     install(threshold=threshold, specialize=True, compile_workers=workers)
+    prober = threading.Thread(target=probe, daemon=True)
     try:
+        gc.callbacks.append(collected)
+        prober.start()
         start = time.monotonic()
         calls = 0
         even_at: float | None = None
         idle_windows = 0
+        seen = 0
         while True:
             w0 = time.monotonic()
             n = 0
@@ -287,15 +338,25 @@ def warmup(
             if even_at is None and behind <= 0:
                 even_at = now - start
             idle = is_runtime_idle()
+            window, seen = gaps[seen:], len(gaps)
             print(f'{now - start:6.0f} s {per_call * 1e3:10.2f} {per_call / ceval:6.2f}x {_RUNTIME.compiles:9d} '
-                  f'{"idle" if idle else "busy":>5} {behind:13.0f}', flush=True)
+                  f'{"idle" if idle else "busy":>5} {behind:13.0f} '
+                  f'{len(window):7d} {sum(window) * 1e3:10.1f} {max(window, default=0.0) * 1e3:9.1f}', flush=True)
             idle_windows = idle_windows + 1 if idle else 0
             if idle_windows >= 2 or now - start > limit_s:
                 break
+        ran = time.monotonic() - start
         print('even with the interpreter in work done: '
               + (f'{even_at:.0f} s after install' if even_at is not None else 'not yet'))
+        print(f'pauses of over {pause_s * 1e3:.0f} ms seen by a second thread: {len(gaps)}, {sum(gaps) * 1e3:.0f} ms '
+              f'in all ({sum(gaps) / ran * 100:.1f}% of the run), the longest {max(gaps, default=0.0) * 1e3:.1f} ms; '
+              f'the collector ran {len(collections)} times, {sum(collections) * 1e3:.0f} ms in all')
     finally:
+        stop.set()
+        if collected in gc.callbacks:
+            gc.callbacks.remove(collected)
         shutdown()
+        del ballast
 
 
 def calls(name: str = 'http_ping', *, warm_s: float = 150.0, top: int = 30) -> None:
@@ -435,6 +496,7 @@ if __name__ == '__main__':
     def _main(argv: list[str]) -> None:
         usage = ('usage: python -m paal.tools.bench_real picture [workload]\n'
                  '       python -m paal.tools.bench_real warmup [workload] [--threshold N] [--workers N]\n'
+                 '           [--ballast-objects N] [--ballast-classes N]\n'
                  '       python -m paal.tools.bench_real calls [workload]\n'
                  '       python -m paal.tools.bench_real sites <workload> <callee qualname>')
         if len(argv) >= 1 and argv[0] == 'picture':
@@ -445,7 +507,7 @@ if __name__ == '__main__':
             sites(argv[1], argv[2])
         elif len(argv) >= 1 and argv[0] == 'warmup':
             rest = argv[1:]
-            opts = {'--threshold': 1, '--workers': 0}
+            opts = {'--threshold': 1, '--workers': 0, '--ballast-objects': 0, '--ballast-classes': 0}
             for flag in opts:
                 if flag in rest:
                     at = rest.index(flag)
@@ -453,7 +515,9 @@ if __name__ == '__main__':
                     del rest[at:at + 2]
             if len(rest) > 1 or (rest and rest[0] not in REAL_WORKLOADS):
                 raise SystemExit(usage)
-            warmup(*rest, threshold=opts['--threshold'], workers=opts['--workers'])
+            warmup(
+                *rest, threshold=opts['--threshold'], workers=opts['--workers'],
+                ballast_objects=opts['--ballast-objects'], ballast_classes=opts['--ballast-classes'])
         else:
             raise SystemExit(usage)
 

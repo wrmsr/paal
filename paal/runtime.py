@@ -1,5 +1,4 @@
 import dis
-import gc
 import threading
 import time
 import traceback
@@ -8,6 +7,10 @@ import typing as ta
 import weakref
 
 from . import _rt
+from .baseline.inline import code_dicts
+from .baseline.inline import dicts_by_address
+from .baseline.inline import note_function_dicts
+from .baseline.inline import note_other_dicts
 from .baseline.tier import BaselineCompiler
 from .compiler import CompileFailure
 from .compiler import format_instructions
@@ -17,6 +20,12 @@ from .marks import marks_of
 from .mir.textstage import WorkerTextStage
 from .mir.textstage import set_text_stage
 from .opto.tier import OptoCompiler
+
+
+V = ta.TypeVar('V')
+
+
+##
 
 
 # native-call count after the initial (feedback) compile at which a hot function re-queues for a specialized recompile.
@@ -67,9 +76,6 @@ _MAX_STORMS = 4
 ##
 
 
-V = ta.TypeVar('V')
-
-
 class CodeMap(ta.Generic[V]):
     """
     A weak mapping keyed by code object IDENTITY (docs/42). Code objects compare and hash by value: the same source
@@ -81,7 +87,9 @@ class CodeMap(ta.Generic[V]):
     def __init__(self) -> None:
         super().__init__()
 
-        self._lock = threading.Lock()
+        # (re-entrant: _drop is a weakref callback, and a collection can run one on a thread that is inside one of the
+        # locked regions below - which, with a plain lock, then waits for itself)
+        self._lock = threading.RLock()
         self._entries: dict[int, tuple[weakref.ref, V]] = {}
 
     # Entries leave the dict under the lock but are released after it: releasing one can free metadata whose keepalives
@@ -140,21 +148,61 @@ class CodeMap(ta.Generic[V]):
         return [c for ref, _ in list(self._entries.values()) if (c := ref()) is not None]
 
 
-def _globals_of(code: types.CodeType) -> tuple[dict[int, str] | None, tuple[int, int] | None]:
+class CompileRequest(ta.NamedTuple):
+    """
+    A code object to compile and where the request came from (docs/63) - the frame the eval hook made it for: a weak
+    reference to that frame's function, and the addresses of its globals and builtins. Nothing of the frame's is
+    held: these are the means to find its dicts again, if they are still there. None, 0, 0 for a request made from
+    outside the hook (a callee landing, a late recompile, the API).
+    """
+
+    code: types.CodeType
+    function_ref: weakref.ref[types.FunctionType] | None = None
+    globals_addr: int = 0
+    builtins_addr: int = 0
+
+
+def _dicts_of(request: CompileRequest) -> tuple[dict, dict] | None:
+    # The globals and builtins the code's functions run in (docs/63), when there is one pair to name. The requesting
+    # frame's, found again through its function if that still lives, else as the namespace of the module whose dict
+    # is at its globals' address - and noted, for the compiles that will ask without a frame: this code's own later
+    # ones, and its callers' (inline.function_dicts). With no frame behind the request, the pair last noted. None
+    # once the code's functions have been seen in more than one pair (a code object can back functions of different
+    # modules), and when the frame's dicts cannot be found again (a function made per call, in a namespace that is
+    # no module's).
+    code = request.code
+    fn = request.function_ref() if request.function_ref is not None else None
+    if fn is not None and fn.__code__ is code:
+        found: tuple[dict, dict] | None = (fn.__globals__, fn.__builtins__)  # type: ignore[attr-defined,unused-ignore]
+    else:
+        found = dicts_by_address(request.globals_addr, request.builtins_addr)
+    if found is not None and type(found[0]) is dict and type(found[1]) is dict:
+        return None if note_function_dicts(code, found[0], found[1], request.function_ref) else found
+    if request.globals_addr:
+        if note_other_dicts(code, request.globals_addr, request.builtins_addr):
+            return None
+        noted = code_dicts(code)
+        if noted is None or (id(noted.globals), id(noted.builtins)) != (request.globals_addr, request.builtins_addr):
+            return None  # (not the dicts that frame ran in: nothing to say about those)
+        return noted.globals, noted.builtins
+    noted = code_dicts(code)
+    if noted is None or noted.several:
+        return None
+    return noted.globals, noted.builtins
+
+
+def _globals_of(
+        code: types.CodeType,
+        dicts: tuple[dict, dict] | None,
+) -> tuple[dict[int, str] | None, tuple[int, int] | None]:
     # {LOAD_GLOBAL offset -> 'module' | 'builtin'}: where each name is, in the globals and builtins of the functions
-    # running this code (docs/54) - the form CPython's specializer picks per site. Only when every live function of the
-    # code shares one pair of dicts (a code object can back functions of different modules); the generated code still
-    # guards the dicts' versions, and a name that moves deopts. And that pair itself, by address (docs/55): the
-    # optimizing tier compiles for it - an entry check - and reads its global cells by their watched word.
-    fns = [r for r in gc.get_referrers(code) if isinstance(r, types.FunctionType) and r.__code__ is code]
-    if not fns:
+    # running this code (docs/54) - the form CPython's specializer picks per site. Only when there is one pair of dicts
+    # to speak of (_dicts_of); the generated code still guards the dicts' versions, and a name that moves deopts. And
+    # that pair itself, by address (docs/55): the optimizing tier compiles for it - an entry check - and reads its
+    # global cells by their watched word.
+    if dicts is None:
         return None, None
-    dicts = {(id(f.__globals__), id(getattr(f, '__builtins__', None))) for f in fns}
-    if len(dicts) != 1:
-        return None, None
-    g, b = fns[0].__globals__, getattr(fns[0], '__builtins__', None)
-    if type(g) is not dict or type(b) is not dict:
-        return None, None
+    g, b = dicts
     forms: dict[int, str] = {}
     for ins in dis.get_instructions(code):
         if ins.opname == 'LOAD_GLOBAL' and isinstance(ins.argval, str):
@@ -261,13 +309,17 @@ class JitRuntime:
         idle = 0
         try:
             while not stop.is_set():
+                request: CompileRequest | None = None
                 try:
-                    code = _rt.take_compile_request()
-                    if code is None:
-                        code = self._take_late()
+                    # (the types the running code noted since the last look, docs/63: held weakly from here on)
+                    _rt.settle_noted_types()
+                    if (taken := _rt.take_compile_request_with_origin()) is not None:
+                        request = CompileRequest(*taken)
+                    elif (late := self._take_late()) is not None:
+                        request = CompileRequest(late)
                 except MemoryError:
-                    code = None  # (as below: an allocation failing here is no reason for compiles to stop for good)
-                if code is None:
+                    pass  # (as below: an allocation failing here is no reason for compiles to stop for good)
+                if request is None:
                     # idle: a plain sleep, not stop.wait(0.01) (docs/55) - an Event's timed wait takes its lock by
                     # spinning first (forty sched_yield calls on this build), a hundred times a second per compile
                     # thread: a sampled profile of the settled server found 1.7% of the process's CPU there. And a
@@ -281,8 +333,9 @@ class JitRuntime:
                 with self._lock:
                     self._busy += 1
                     self._compiles += 1
+                code = request.code
                 try:
-                    self._compile_one(code)
+                    self._compile_one(code, _dicts_of(request))
                 except Exception:  # noqa: BLE001
                     try:
                         self._record_internal_failure(code)
@@ -291,6 +344,7 @@ class JitRuntime:
                         # a while, in every thread, docs/62: the code stays as it was, and this thread lives on)
                         pass
                 finally:
+                    del request, code  # (an idle compile thread holds no code object)
                     with self._lock:
                         self._busy -= 1
         finally:
@@ -307,9 +361,10 @@ class JitRuntime:
             self._specialize = specialize
             self._compiler = BaselineCompiler(feedback=feedback or specialize, registers=registers)
 
-    def _compile_one(self, code: types.CodeType) -> None:
+    def _compile_one(self, code: types.CodeType, dicts: tuple[dict, dict] | None = None) -> None:
         # A re-queued code that already has recorded feedback is a tier-up: recompile with int fast paths driven by that
-        # feedback, then re-attach (replacing the baseline code). Otherwise it is a fresh compile.
+        # feedback, then re-attach (replacing the baseline code). Otherwise it is a fresh compile. `dicts`: the globals
+        # and builtins its functions run in (_dicts_of), when there is one pair to name.
         prev_feedback = feedback_of(self._compiled_metadata.get(code)) if self._specialize else None
 
         if prev_feedback is not None:
@@ -347,7 +402,8 @@ class JitRuntime:
                     allow_cold = False
                 despecialize |= stormed
             started = time.monotonic()
-            global_forms, global_dicts = _globals_of(code)  # (each LOAD_GLOBAL's form, docs/54; the dicts, docs/55)
+            # (each LOAD_GLOBAL's form, docs/54; the dicts, docs/55)
+            global_forms, global_dicts = _globals_of(code, dicts)
             compiled = self._opto.compile(
                 code,
                 feedback=prev_feedback,

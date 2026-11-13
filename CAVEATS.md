@@ -100,11 +100,15 @@ each entry gets added when a case is met, without waiting for a full audit.
   does it, no JIT involved; `test_bytes` under the JIT died of it once in seven runs.) While the hook is in, the
   compile thread's allocations fail like everyone's: the compile is recorded failed, or not recorded at all, and
   the thread goes on to the next.
-- **Stop-the-world pauses from the compiler.** Resolving recorded types walks every class inside a brief
-  stop-the-world pause on the JIT thread (docs/45; under a millisecond). Other threads pause with it. Finding a
-  function that runs a code object - for the dicts its globals are read in (docs/54, 62) - asks the collector for
-  the code's referrers: a walk of the whole heap, stop-the-world under free threading, so as long as the heap is
-  large. Once per optimizing compile, and once per code object called as a plain function from a spliced site.
+- **No stop-the-world pauses from the compiler** (docs/63): it neither walks the heap nor the classes to find
+  anything - the running code hands it what it needs. One thing is deferred by it, a little: a class first seen by
+  instrumented baseline code is held by the runtime until a compile thread next polls or reads feedback out (10 to
+  50 ms; a compile in flight can stretch it to the gap between two of its readouts). The collector's own pauses
+  remain, and the compile thread's allocations bring collections on sooner.
+- **A function made per call in a namespace that is no module's** - `exec` into a plain dict, then a closure or a
+  lambda made on every call - is compiled without its globals' forms and watched cells (docs/63): by the time its
+  code is compiled the function is gone, and a dict that is not some module's cannot be found again without being
+  held. The same function in a module, or one that lives on in any namespace, is compiled with them.
 
 ## Introspection of compiled code
 

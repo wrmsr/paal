@@ -239,11 +239,17 @@ def test_every_address_a_call_site_records_is_8_byte_aligned() -> None:
     from ..feedback import KNOWN_BUILTINS  # noqa: PLC0415
     from ..feedback import _cfunction_def  # noqa: PLC0415, PLC2701
 
-    assert all(addr % 8 == 0 for addr in _rt.live_types())          # classes, and the types of callable instances
+    seen: set[int] = set()
+    todo: list[type] = [object]
+    while todo:
+        if id(tp := todo.pop()) not in seen:
+            seen.add(id(tp))
+            todo.extend(type.__subclasses__(tp))
+    assert all(addr % 8 == 0 for addr in seen)                      # classes, and the types of callable instances
     assert all(ml % 8 == 0 for ml in KNOWN_BUILTINS)                # method definitions
     assert _cfunction_def(builtins.sorted) % 8 == 0 and _cfunction_def([].append) % 8 == 0
     assert id(test_feedback_off_by_default.__code__) % 8 == 0       # code objects
-    assert id(weakref.ref) in _rt.live_types()
+    assert id(weakref.ref) % 8 == 0
 
 
 def test_a_weakref_made_and_called_is_recorded_as_what_it_is() -> None:

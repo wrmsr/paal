@@ -8,7 +8,9 @@ number of tests run, a process that died.
     python -m paal.tools.soak            (a default set: generators, coroutines, context managers, containers)
     python -m paal.tools.soak --jobs 16 test.test_json ...     (modules at a time; 8 unless said)
 
-Each module is reported as soon as both of its runs are done.
+Each module is reported as soon as both of its runs are done. A compile still in flight when a module's tests are
+done is waited for, however long it takes - the largest functions take half a minute at the optimizing tier, longer
+than shutdown() waits - and a wait worth knowing of is said with the module's line: it is no difference.
 
 A module's tests that fail plainly too - on being run three times in one process, usually - are not the JIT's and are
 not reported. Tests that look at the interpreter itself (tracing, frame internals, reference counts of code objects) can
@@ -19,6 +21,8 @@ import io
 import json
 import subprocess
 import sys
+import threading
+import time
 import typing as ta
 import unittest
 import warnings
@@ -54,6 +58,10 @@ DEFAULT_MODULES: tuple[str, ...] = (
 
 ROUNDS = 3
 
+# a wait for the compile in flight at shutdown that is said, and the longest one waited through
+SLOW_SHUTDOWN_S = 5.0
+MAX_SHUTDOWN_S = 900.0
+
 
 def _run_rounds(module: str, jit: bool) -> dict[str, ta.Any]:
     # (in the child) the module's tests, ROUNDS times; what failed in each
@@ -82,7 +90,22 @@ def _run_rounds(module: str, jit: bool) -> dict[str, ta.Any]:
     out: dict[str, ta.Any] = {'rounds': rounds}
     if jit:
         out['compiles'] = _RUNTIME.compiles
-        shutdown()
+        started = time.monotonic()
+        try:
+            shutdown()
+        except RuntimeError:
+            # The compile in flight outlasted shutdown()'s wait, which says nothing of the tests. Its thread has been
+            # told to stop, and does when that compile is done: wait for that - a thread that never stops is a
+            # finding, and still one - and shut down again, which now has nothing to wait for.
+            deadline = started + MAX_SHUTDOWN_S
+            for t in threading.enumerate():
+                if t.name.startswith('paal-jit'):
+                    t.join(timeout=max(0.0, deadline - time.monotonic()))
+                    if t.is_alive():
+                        raise
+            shutdown()
+        if (waited := time.monotonic() - started) >= SLOW_SHUTDOWN_S:
+            out['shutdown_s'] = round(waited)
     return out
 
 
@@ -132,6 +155,8 @@ def _compare(module: str, plain: dict[str, ta.Any], jit: dict[str, ta.Any]) -> t
         f'{module}: {jit["rounds"][-1]["run"]} tests x{ROUNDS}, {jit.get("compiles")} compiles: ' +
         ('DIFFERS' if notes else 'the same as plain')
     )
+    if 'shutdown_s' in jit:
+        head += f' (shutdown waited {jit["shutdown_s"]} s for the compile in flight)'
     return bool(notes), [head, *notes]
 
 

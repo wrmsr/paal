@@ -9,6 +9,7 @@ import time
 
 import pytest
 
+from .. import _rt
 from .. import get_compiled_metadata
 from .. import get_type_feedback
 from ..testing import drive_to_optimized
@@ -145,6 +146,9 @@ def test_a_recorded_type_that_died_reads_back_as_none() -> None:
         site = next(s for s in (get_type_feedback(read) or {}).values() if s.op == 'LOAD_ATTR')
         assert site.operands[0].type is cls
         del o, cls, site
+        # (the runtime noted the class as `read` recorded it, and holds it until a compile thread's next poll trades
+        # that reference for a weak one - docs/63; done here, so that the collection below is what frees it)
+        _rt.settle_noted_types()
         gc.collect()
         site = next(s for s in (get_type_feedback(read) or {}).values() if s.op == 'LOAD_ATTR')
         assert site.operands[0].state == 'monomorphic' and site.operands[0].type is None
