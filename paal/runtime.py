@@ -11,6 +11,7 @@ from .baseline.inline import code_dicts
 from .baseline.inline import dicts_by_address
 from .baseline.inline import note_function_dicts
 from .baseline.inline import note_other_dicts
+from .baseline.opto import OptoCompiler
 from .baseline.tier import BaselineCompiler
 from .compiler import CompileFailure
 from .compiler import format_instructions
@@ -19,7 +20,6 @@ from .feedback import feedback_of
 from .marks import marks_of
 from .mir.textstage import WorkerTextStage
 from .mir.textstage import set_text_stage
-from .opto.tier import OptoCompiler
 
 
 V = ta.TypeVar('V')

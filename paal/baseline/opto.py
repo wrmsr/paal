@@ -17,15 +17,15 @@ import dataclasses as dc
 import types
 import typing as ta
 
-from ..baseline.codegen import build_compiled
-from ..baseline.codegen import codegen
-from ..baseline.frontend import UnsupportedError
 from ..compiler import CompileFailure
 from ..compiler import CompileResult
 from ..compiler import format_instructions
 from ..feedback import FeedbackBuffer
 from ..targets import Target
 from ..targets import get_native_target
+from .codegen import build_compiled
+from .codegen import codegen
+from .frontend import UnsupportedError
 
 
 ##

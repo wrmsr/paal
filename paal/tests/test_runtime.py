@@ -21,9 +21,9 @@ from .. import _rt
 from .. import compile_under_instrumentation
 from .. import enqueue_compile_request
 from .. import get_code_state
+from ..baseline.opto import OptoCompiler
 from ..baseline.tier import BaselineCompiler
 from ..compiler import CompileResult
-from ..opto.tier import OptoCompiler
 from ..runtime import JitRuntime
 from ..testing import native_backend as _native
 from ..testing import wait_compiled

@@ -16,9 +16,9 @@ from .. import install
 from .. import shutdown
 from ..baseline.codegen import _plan_feedback
 from ..baseline.frontend import decode
+from ..baseline.opto import OptoCompiler
 from ..baseline.tier import BaselineCompiler
 from ..compiler import CompiledCode
-from ..opto import OptoCompiler
 
 
 ##
