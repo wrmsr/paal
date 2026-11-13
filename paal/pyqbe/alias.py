@@ -4,11 +4,14 @@ Pointer alias analysis — the translation of qbe's ``alias.c``.
 Classifies every temp's provenance (stack local / escaping local / constant / symbol / unknown) with base+offset
 tracking, answers may/must-alias queries, and records per-slot store masks for the memory passes.
 """
+import typing as ta
+
 from .bits import MASK64
 from .cfg import iter_blks
 from .check import check
 from .check import die
 from .check import nn
+from .ops import NOP
 from .ops import J
 from .ops import O
 from .ops import is_load
@@ -31,10 +34,10 @@ from .types import RTMP
 from .types import RTYPE
 from .types import Alias
 from .types import Fn
-from .types import R
+from .types import Ins
 from .types import Ref
+from .types import Sym
 from .types import astack
-from .types import req
 from .types import rsval
 from .types import rtype
 from .types import symeq
@@ -44,10 +47,10 @@ from .types import symeq
 
 
 def getalias(a: Alias, r: Ref, fn: Fn) -> None:
-    t = rtype(r)
-    if t == RTMP:
+    t = r.type
+    if t == RTMP and r.val != 0:
         a.set_from(fn.tmp[r.val].alias)
-        if astack(a.type):
+        if a.type & 1:  # astack
             a.type = nn(a.slot).type
         check(a.type != ABOT)
     elif t == RCON:
@@ -66,40 +69,83 @@ def getalias(a: Alias, r: Ref, fn: Fn) -> None:
 def alias(p: Ref, op: int, sp: int, q: Ref, sq: int, fn: Fn) -> tuple[int, int]:
     """qbe alias(): returns (NO_ALIAS/MAY_ALIAS/MUST_ALIAS, delta)."""
 
-    ap = Alias()
-    aq = Alias()
-    getalias(ap, p, fn)
-    getalias(aq, q, fn)
-    ap.offset += op
-    # when delta is meaningful (ovlap == 1), we do not overflow int because sp and sq are bounded by 2^28
-    delta = ap.offset - aq.offset
-    ovlap = ap.offset < aq.offset + sq and aq.offset < ap.offset + sp
+    # (getalias of p and of q, without the two Alias it fills: only a type, a base, an offset and a symbol are read)
+    t = p.type
+    symp = symq = None
+    if t == RTMP and p.val != 0:
+        a = fn.tmp[p.val].alias
+        tp = a.type
+        if tp & 1:  # astack
+            tp = nn(a.slot).type
+        check(tp != ABOT)
+        bp = a.base
+        offp = a.offset
+        if tp == ASYM:
+            symp = a.sym
+    elif t == RCON:
+        c = fn.con[p.val]
+        if c.type == CADDR:
+            tp = ASYM
+            symp = c.sym
+        else:
+            tp = ACON
+        bp = 0
+        offp = c.bits
+    else:
+        die('unreachable')
+    t = q.type
+    if t == RTMP and q.val != 0:
+        a = fn.tmp[q.val].alias
+        tq = a.type
+        if tq & 1:  # astack
+            tq = nn(a.slot).type
+        check(tq != ABOT)
+        bq = a.base
+        offq = a.offset
+        if tq == ASYM:
+            symq = a.sym
+    elif t == RCON:
+        c = fn.con[q.val]
+        if c.type == CADDR:
+            tq = ASYM
+            symq = c.sym
+        else:
+            tq = ACON
+        bq = 0
+        offq = c.bits
+    else:
+        die('unreachable')
 
-    if astack(ap.type) and astack(aq.type):
+    offp += op
+    # when delta is meaningful (ovlap == 1), we do not overflow int because sp and sq are bounded by 2^28
+    delta = offp - offq
+    ovlap = offp < offq + sq and offq < offp + sp
+
+    if tp & 1 and tq & 1:
         # if both are offsets of the same stack slot, they alias iif they overlap
-        if ap.base == aq.base and ovlap:
+        if bp == bq and ovlap:
             return MUST_ALIAS, delta
         return NO_ALIAS, delta
 
-    if ap.type == ASYM and aq.type == ASYM:
+    if tp == ASYM and tq == ASYM:
         # they conservatively alias if the symbols are different, or they alias for sure if they overlap
-        if not symeq(ap.sym, aq.sym):
+        if not symeq(nn(symp), nn(symq)):
             return MAY_ALIAS, delta
         if ovlap:
             return MUST_ALIAS, delta
         return NO_ALIAS, delta
 
-    if (ap.type == ACON and aq.type == ACON) or (ap.type == aq.type and ap.base == aq.base):
-        check(ap.type in (ACON, AUNK))
+    if (tp == ACON and tq == ACON) or (tp == tq and bp == bq):
+        check(tp in (ACON, AUNK))
         # if they have the same base, we can rely on the offsets only
         if ovlap:
             return MUST_ALIAS, delta
         return NO_ALIAS, delta
 
     # if one of the two is unknown there may be aliasing unless the other is provably local
-    if ap.type == AUNK and aq.type != ALOC:
+    if tp == AUNK and tq != ALOC:
         return MAY_ALIAS, delta
-    if aq.type == AUNK and ap.type != ALOC:
+    if tq == AUNK and tp != ALOC:
         return MAY_ALIAS, delta
 
     return NO_ALIAS, delta
@@ -133,78 +179,189 @@ def _store(r: Ref, sz: int, fn: Fn) -> None:
             a.slot.loc_m |= m
 
 
-def fill_alias(fn: Fn) -> None:
-    from .load import storesz  # deferred: alias<->load reference cycle (as in C)
+def _noresult(i: Ins, fn: Fn) -> None:
+    # What qbe's fillalias does with a copy or an add that has no result (it dereferences a null Alias). The parser
+    # refuses to build one, and no pass before this makes one.
+    if i.op == O.copy:
+        nn(None)
+    a0 = Alias()
+    a1 = Alias()
+    getalias(a0, i.arg[0], fn)
+    getalias(a1, i.arg[1], fn)
+    if ACON in (a0.type, a1.type):
+        nn(None)
 
-    for t in range(fn.ntmp):
-        fn.tmp[t].alias.type = ABOT
+
+# Per op: whether an instruction lets its first argument escape, its second (when it has no result, or one of unknown
+# provenance); and the bytes a store writes (0: not a store).
+_ESC0: ta.Sequence[bool] = tuple(not is_load(op) and op != O.blit0 for op in range(NOP))
+_ESC1: ta.Sequence[bool] = tuple(not is_store(op) and op not in (O.argc, O.blit0) for op in range(NOP))
+_STORE_SIZES: ta.Mapping[int, int] = {O.storeb: 1, O.storeh: 2, O.storew: 4, O.stores: 4, O.storel: 8, O.stored: 8}
+STORESZ: ta.Sequence[int] = tuple(_STORE_SIZES.get(op, 0) for op in range(NOP))
+
+_OALLOC4 = int(O.alloc4)
+_OALLOC16 = int(O.alloc16)
+_OCOPY = int(O.copy)
+_OADD = int(O.add)
+_OBLIT0 = int(O.blit0)
+_COPY_ADD = (_OCOPY, _OADD)
+_JRETC = int(J.retc)
+
+
+def fill_alias(fn: Fn) -> None:  # noqa: C901
+    tmp = fn.tmp
+    con = fn.con
+    for t in tmp:
+        t.alias.type = ABOT
     for n in range(fn.nblk):
         b = fn.rpo[n]
         p = b.phi
         while p is not None:
-            check(rtype(p.to) == RTMP)
-            pa = fn.tmp[p.to.val].alias
-            check(pa.type == ABOT)
+            to = p.to
+            if to.type != RTMP or to.val == 0:
+                check(False)
+            pa = tmp[to.val].alias
+            if pa.type != ABOT:
+                check(False)
             pa.type = AUNK
-            pa.base = p.to.val
+            pa.base = to.val
             pa.offset = 0
             pa.slot = None
             p = p.link
+        ins = b.ins
+        nins = len(ins)
         idx = 0
-        while idx < b.nins:
-            i = b.ins[idx]
-            a: Alias | None = None
-            if not req(i.to, R):
-                check(rtype(i.to) == RTMP)
-                a = fn.tmp[i.to.val].alias
-                check(a.type == ABOT)
-                if O.alloc4 <= i.op <= O.alloc16:
+        while idx < nins:
+            i = ins[idx]
+            op = i.op
+            to = i.to
+            arg = i.arg
+            if to.type != RTMP or to.val != 0:
+                if to.type != RTMP:
+                    check(False)
+                a = tmp[to.val].alias
+                if a.type != ABOT:
+                    check(False)
+                if _OALLOC4 <= op <= _OALLOC16:
                     a.type = ALOC
                     a.slot = a
                     a.loc_sz = -1
-                    if rtype(i.arg[0]) == RCON:
-                        c = fn.con[i.arg[0].val]
+                    r = arg[0]
+                    if r.type == RCON:
+                        c = con[r.val]
                         x = c.bits
                         if c.type == CBITS and 0 <= x <= NBIT:
                             a.loc_sz = x
                 else:
                     a.type = AUNK
                     a.slot = None
-                a.base = i.to.val
+                a.base = to.val
                 a.offset = 0
-            if i.op == O.copy:
-                getalias(nn(a), i.arg[0], fn)
-            if i.op == O.add:
-                a0 = Alias()
-                a1 = Alias()
-                getalias(a0, i.arg[0], fn)
-                getalias(a1, i.arg[1], fn)
-                if a0.type == ACON:
-                    nn(a).set_from(a1)
-                    nn(a).offset += a0.offset
-                elif a1.type == ACON:
-                    nn(a).set_from(a0)
-                    nn(a).offset += a1.offset
-            if (req(i.to, R) or nn(a).type == AUNK) and i.op != O.blit0:
-                if not is_load(i.op):
-                    _esc(i.arg[0], fn)
-                if not is_store(i.op) and i.op != O.argc:
-                    _esc(i.arg[1], fn)
-            if i.op == O.blit0:
+                if op == _OCOPY:
+                    getalias(a, arg[0], fn)
+                elif op == _OADD:
+                    # getalias of each operand, then `a = the other one, offset by this one` if one is a constant -
+                    # without the two Alias qbe fills on the way: (type, offset, and the Alias or Con it is read from)
+                    r = arg[0]
+                    s0 = c0 = None
+                    if r.type == RTMP and r.val != 0:
+                        s0 = tmp[r.val].alias
+                        t0 = s0.type
+                        if t0 & 1:  # astack
+                            t0 = nn(s0.slot).type
+                        if t0 == ABOT:
+                            check(False)
+                        off0 = s0.offset
+                    elif r.type == RCON:
+                        c0 = con[r.val]
+                        t0 = ASYM if c0.type == CADDR else ACON
+                        off0 = c0.bits
+                    else:
+                        die('unreachable')
+                    r = arg[1]
+                    s1 = c1 = None
+                    if r.type == RTMP and r.val != 0:
+                        s1 = tmp[r.val].alias
+                        t1 = s1.type
+                        if t1 & 1:  # astack
+                            t1 = nn(s1.slot).type
+                        if t1 == ABOT:
+                            check(False)
+                        off1 = s1.offset
+                    elif r.type == RCON:
+                        c1 = con[r.val]
+                        t1 = ASYM if c1.type == CADDR else ACON
+                        off1 = c1.bits
+                    else:
+                        die('unreachable')
+                    if t0 == ACON:
+                        if s1 is not None:
+                            a.base = s1.base
+                            a.sym = s1.sym
+                            a.loc_sz = s1.loc_sz
+                            a.loc_m = s1.loc_m
+                            a.slot = s1.slot
+                        else:
+                            a.base = 0
+                            a.sym = nn(c1).sym if t1 == ASYM else Sym()
+                            a.loc_sz = 0
+                            a.loc_m = 0
+                            a.slot = None
+                        a.type = t1
+                        a.offset = off1 + off0
+                    elif t1 == ACON:
+                        if s0 is not None:
+                            a.base = s0.base
+                            a.sym = s0.sym
+                            a.loc_sz = s0.loc_sz
+                            a.loc_m = s0.loc_m
+                            a.slot = s0.slot
+                        else:
+                            a.base = 0
+                            a.sym = nn(c0).sym if t0 == ASYM else Sym()
+                            a.loc_sz = 0
+                            a.loc_m = 0
+                            a.slot = None
+                        a.type = t0
+                        a.offset = off0 + off1
+                esc = a.type == AUNK
+            else:
+                if op in _COPY_ADD:
+                    _noresult(i, fn)
+                esc = True
+            if esc:
+                # (_esc of each, in place: most instructions get here)
+                if _ESC0[op]:
+                    r = arg[0]
+                    if r.type == RTMP:
+                        ra = tmp[r.val].alias
+                        if ra.type & 1 and r.val != 0:  # astack
+                            nn(ra.slot).type = AESC
+                    elif r.type > RTYPE:
+                        check(False)
+                if _ESC1[op]:
+                    r = arg[1]
+                    if r.type == RTMP:
+                        ra = tmp[r.val].alias
+                        if ra.type & 1 and r.val != 0:  # astack
+                            nn(ra.slot).type = AESC
+                    elif r.type > RTYPE:
+                        check(False)
+            if op == _OBLIT0:
                 idx += 1
-                i1 = b.ins[idx]
+                i1 = ins[idx]
                 check(i1.op == O.blit1)
                 check(rtype(i1.arg[0]) == RINT)
                 sz = abs(rsval(i1.arg[0]))
-                _store(i.arg[1], sz, fn)
-            if is_store(i.op):
-                _store(i.arg[1], storesz(i), fn)
+                _store(arg[1], sz, fn)
+            elif STORESZ[op]:
+                _store(arg[1], STORESZ[op], fn)
             idx += 1
-        if b.jmp.type != J.retc:
+        if b.jmp.type != _JRETC:
             _esc(b.jmp.arg, fn)
     for b in iter_blks(fn):
         p = b.phi
         while p is not None:
-            for n2 in range(p.narg):
-                _esc(p.arg[n2], fn)
+            for r in p.arg:
+                _esc(r, fn)
             p = p.link

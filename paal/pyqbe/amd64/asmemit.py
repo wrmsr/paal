@@ -4,17 +4,21 @@ Amd64Assembler instead of writing asm text.
 
 The emitter subclasses emit.py's, so frame size, slot offsets, the 2-address conversion and the ``_OMAP`` table walk are
 emit.py's own. What differs is the output: ``_emitf`` reads the same templates (each compiled once to a mnemonic and
-operand specs) into ``Amd64Assembler.emit`` calls, and what emit.py writes by hand - the frame, calls, addresses, the
-jumps - is written here as assembler calls. Every instruction is the one pyasm's text frontend would read from emit.py's
-line, in the spelling it would settle on (a bare ``mov``/``cmov``/``cvtsi2s*`` gets its width suffix, a sized mov's
-immediate is taken modulo its size, a call to a symbol goes through the PLT), and blocks are assembler Labels, so jumps
-relax exactly as the text's do. The ``movl $N>>32, 4+slot`` half of a 64-bit constant's store is computed here, not
-written as an expression.
+operand specs) into instructions for pyasm's encoder, whose bytes go into the Amd64Assembler's buffer, and what emit.py
+writes by hand - the frame, calls, addresses, the jumps - is assembled here likewise. Every instruction is the one
+pyasm's text frontend would read from emit.py's line, in the spelling it would settle on (a bare
+``mov``/``cmov``/``cvtsi2s*`` gets its width suffix, a sized mov's immediate is taken modulo its size, a call to a
+symbol goes through the PLT), and blocks are assembler Labels, so jumps relax exactly as the text's do. The ``movl
+$N>>32, 4+slot`` half of a 64-bit constant's store is computed here, not written as an expression.
+
+All of that happens once for an Ins: what it assembled to is kept (asmemit.py's memo), and the block loop takes the
+bytes from there when the same Ins comes again.
 """
 import functools
 import typing as ta
 
 from ...pyasm.amd64.assembler import Amd64Assembler
+from ...pyasm.amd64.encoding import encode_amd64
 from ...pyasm.amd64.operands import RIP
 from ...pyasm.amd64.operands import Amd64Memory
 from ...pyasm.amd64.registers import Amd64Register
@@ -25,6 +29,11 @@ from ...pyasm.labels import Label
 from ...pyasm.relocations import SymbolRef
 from ...pyasm.relocations import SymbolRefModifier
 from ..asmemit import AsmOut
+from ..asmemit import Encoded
+from ..asmemit import InsMemo
+from ..asmemit import con_key
+from ..asmemit import ins_memo
+from ..asmemit import remember
 from ..asmemit import symbol_name
 from ..bits import bit
 from ..check import check
@@ -54,6 +63,7 @@ from ..types import Blk
 from ..types import Con
 from ..types import Fn
 from ..types import Ins
+from ..types import Mem
 from ..types import R
 from ..types import Ref
 from ..types import is_reg
@@ -101,6 +111,8 @@ _TRUNCATING_MOVS: ta.Mapping[str, int] = {
 }
 
 _CLSTOA = ('l', 'q', 'ss', 'sd')
+
+_JCC: ta.Mapping[int, tuple[str, str]] = {c: (f'j{s}', f'j{n}') for c, (s, n) in _CTOA.items()}
 
 _SIZES: ta.Mapping[str, int] = {
     'D': _SLONG,  # (does not matter for floats)
@@ -175,24 +187,32 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
 
         self._out = out
         self._asm = ta.cast(Amd64Assembler, out.assembler)
+        self._put = self._asm.buffer.put
         self._labels: dict[int, Label] = {}
+
+        # what `_emit` has assembled for the Ins being emitted, while that is being kept for the memo
+        self._rec: list[Encoded] | None = None
 
     def _label(self, b: Blk | None) -> Label:
         bid = nn_id(b)
         if (l := self._labels.get(bid)) is None:
-            l = self._labels[bid] = self._asm.label()
+            l = self._labels[bid] = Label()
         return l
 
     def _emit(self, mnemonic: str, *operands: ta.Any) -> None:
         # the spelling pyasm's text frontend settles a gas mnemonic on (its _normalize_mnemonic), and the sized-mov
         # immediate truncation gas and llvm-mc do
         if mnemonic == 'mov' or mnemonic.startswith('cmov') or mnemonic in ('cvtsi2ss', 'cvtsi2sd'):
-            width = next((o.width for o in operands if isinstance(o, Amd64Register) and o.cls is _GPR), None)
-            if width is not None:
-                mnemonic += _WIDTH_SUFFIXES[width]
+            for o in operands:
+                if isinstance(o, Amd64Register) and o.cls is _GPR:
+                    mnemonic += _WIDTH_SUFFIXES[o.width]
+                    break
         if (bits := _TRUNCATING_MOVS.get(mnemonic)) is not None and operands and isinstance(operands[0], int):
             operands = (operands[0] & ((1 << bits) - 1), *operands[1:])
-        self._asm.emit(mnemonic, *operands)
+        enc = encode_amd64(mnemonic, operands)
+        self._put(*enc)
+        if (rec := self._rec) is not None:
+            rec.append(enc)
 
     #
 
@@ -210,13 +230,17 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
     def _slot_mem(self, ref: Ref, e: _E, delta: int = 0) -> Amd64Memory:
         return Amd64Memory(_reg(e.fp, _SLONG), None, 1, self._slot(ref, e) + delta)
 
-    def _mem(self, ref: Ref, e: _E) -> Amd64Memory:
-        # emit.py's _emit_mem (mutations of the Mem included), as the operand its text reads as
-        m = e.fn.mem[ref.val]
+    def _slotless(self, m: Mem, e: _E) -> Mem:
+        # emit.py's _emit_mem's mutation of a Mem: one based on a slot becomes one based on the frame pointer
         if rtype(m.base) == RSLOT:
             off = Con(type=CBITS, bits=self._slot(m.base, e))
             add_con(m.offset, off, 1)
             m.base = TMP(e.fp)
+        return m
+
+    def _mem(self, ref: Ref, e: _E) -> Amd64Memory:
+        # emit.py's _emit_mem (mutations of the Mem included), as the operand its text reads as
+        m = self._slotless(e.fn.mem[ref.val], e)
         disp: int | SymbolRef = 0 if m.offset.type == CUNDEF else self._con(m.offset)
         if not req(m.base, R):
             base: Amd64Register | None = _reg(m.base.val, _SLONG)
@@ -420,6 +444,33 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
             return
         self._emit_table(i, e)
 
+    def _ref_key(self, r: Ref, e: _E) -> ta.Hashable:
+        """
+        The part of an Ins's memo key (asmemit.py) for a ref that is not a temporary: what emitting the Ins reads
+        through the ref - a constant's bits, a slot's offset from the frame pointer, the parts of an address, which is
+        first brought to the form `_mem` leaves it in - or None for what is not to be keyed on (`con_key`). Nothing is
+        raised here: the key of a ref with something wrong about it is None, and `_emitins` is left to find it, if it
+        looks.
+        """
+
+        try:
+            t = r.type
+            if t == RCON:
+                return con_key(e.fn.con[r.val])
+            if t == RSLOT:
+                return (RSLOT, self._slot(r, e))
+            if t == RMEM:
+                m = self._slotless(e.fn.mem[r.val], e)
+                where = (RMEM, m.base.type, m.base.val, m.index.type, m.index.val, m.scale)
+                if m.offset.type == CUNDEF:
+                    return where
+                if (off := con_key(m.offset)) is None:
+                    return None
+                return (where, off)
+            return (t, r.val)
+        except Exception:  # noqa: BLE001
+            return None
+
     def amd64_sysv_asmemitfn(self, fn: Fn) -> None:  # noqa: C901
         asm = self._asm
         e = _E(ta.cast(ta.TextIO, None), fn)
@@ -450,14 +501,48 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
                 self._emitf('pushq %L0', itmp, e)
                 e.nclob += 1
 
+        # The memo of what an Ins assembles to (asmemit.py). The key is the Ins - its op, its class, its refs: a
+        # temporary's number, and of any other ref what `_ref_key` says - and that, the frame pointer and the textonly
+        # option (the memo's flavor) are all `_emitins` reads to write its instructions. The one thing it writes that
+        # they do not decide, the float negation's reference to its mask constant, relocates, and so is not kept.
+        memo: InsMemo = ins_memo(('amd64', bool(self._ctx.options.get('textonly')), e.fp))
+        memo_get = memo.get
+        ref_key = self._ref_key
+        put = self._put
+        bind = asm.buffer.bind
+        hits: list[bytes] = []  # a block's instructions out of the memo, on their way to the assembler in one piece
+        hit = hits.append
+
         lbl = False
         b: Blk | None = fn.start
         while b is not None:
             if (lbl or b.npred > 1) and any(pb.id >= b.id for pb in b.pred):
                 asm.align(16)  # (the text's `.p2align 4` ahead of a loop header's label)
-            asm.bind(self._label(b))
+            bind(self._label(b))
             for i in b.ins:
+                ref = i.to
+                kt = ref.val if ref.type == RTMP else ref_key(ref, e)
+                arg = i.arg
+                ref = arg[0]
+                k0 = ref.val if ref.type == RTMP else ref_key(ref, e)
+                ref = arg[1]
+                k1 = ref.val if ref.type == RTMP else ref_key(ref, e)
+                key = (i.op, i.cls, kt, k0, k1)
+                data = memo_get(key)
+                if data is not None:
+                    hit(data)
+                    continue
+                if hits:
+                    put(b''.join(hits))
+                    hits.clear()
+                rec: list[Encoded] = []
+                self._rec = rec
                 self._emitins(i.copy(), e)
+                self._rec = None
+                remember(memo, key, rec)
+            if hits:
+                put(b''.join(hits))
+                hits.clear()
             lbl = True
             jt = b.jmp.type
             if jt == J.hlt:
@@ -477,7 +562,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
                 self._emit('ret')
             elif jt == J.jmp:
                 if b.s1 is not b.link:
-                    self._emit('jmp', self._label(b.s1))
+                    asm.emit('jmp', self._label(b.s1))
                 else:
                     lbl = False
             else:
@@ -488,9 +573,9 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
                         n = 0
                     else:
                         n = 1
-                    self._emit(f'j{_CTOA[c][n]}', self._label(b.s2))
+                    asm.emit(_JCC[c][n], self._label(b.s2))
                     if b.s1 is not b.link:
-                        self._emit('jmp', self._label(b.s1))
+                        asm.emit('jmp', self._label(b.s1))
                     else:
                         lbl = False
                 else:

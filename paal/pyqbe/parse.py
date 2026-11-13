@@ -86,6 +86,7 @@ from .types import Lnk
 from .types import Phi
 from .types import R
 from .types import Ref
+from .types import Tmp
 from .types import Typ
 from .types import bits_to_f32
 from .types import bits_to_f64
@@ -95,8 +96,7 @@ from .types import req
 from .types import rsval
 from .types import rtype
 from .util import Context
-from .util import clsmerge
-from .util import idup
+from .util import get_con
 from .util import intern
 from .util import new_con
 from .util import new_tmp
@@ -927,6 +927,13 @@ _DAT_TYPES: ta.Mapping[il.Size, int] = {
 _INT_MIN = -(1 << 63)
 _INT_MAX = (1 << 63) - 1
 
+# a class specifier's class (an aggregate's is found by name)
+_CLS_K: ta.Mapping[il.ClsSpec, int] = {c: int(c) for c in il.Cls}
+
+_OSTOREB = int(O.storeb)
+_OSTORED = int(O.stored)
+_OVASTART = int(O.vastart)
+
 
 class Builder:
     """
@@ -963,7 +970,9 @@ class Builder:
 
         # Function state (qbe parse.c statics).
         self._curf: Fn = Fn()
-        self._tmph: dict[str, int] = {}
+        self._tmph: dict[str, Ref] = {}
+        # the instructions read since the last block was closed (qbe's insb, which the passes fill from its other end)
+        self._insb: list[Ins] = []
         self._plink: Phi | None = None  # phi whose .link is the append slot; None -> curb.phi
         self._curb: Blk | None = None
         self._blink: Blk | None = None  # block whose .link is the append slot; None -> curf.start
@@ -976,6 +985,31 @@ class Builder:
 
         # parse.c's one Dat per data definition, refilled and passed to the data callback for each item
         self._dat = Dat()
+
+        # feed's dispatch: a record's own class to what reads it - the functions, not methods bound to this Builder,
+        # which would make it part of a cycle: with the Context and the function it holds, it is to be freed when the
+        # last reference to it goes, not when the collector next runs
+        cls = type(self)
+        self._readers: ta.Mapping[type, ta.Callable[[ta.Any, ta.Any], None]] = {
+            il.Ins: cls._ins,
+            il.Call: cls._call,
+            il.Label: cls._label,
+            il.Jnz: cls._jnz,
+            il.Jmp: cls._jmp,
+            il.Phi: cls._phi,
+            il.Comment: cls._comment,
+            il.Ret: cls._ret,
+            il.Blit: cls._blit,
+            il.DbgLoc: cls._dbgloc,
+            il.Hlt: cls._hlt,
+            il.FuncBegin: cls._func_begin,
+            il.FuncEnd: cls._func_end,
+            il.DataBegin: cls._data_begin,
+            il.DataItem: cls._data_item,
+            il.DataEnd: cls._data_end,
+            il.TypeDef: cls._typedef,
+            il.DbgFile: cls._dbgfile_rec,
+        }
 
     #
 
@@ -995,25 +1029,31 @@ class Builder:
     #
 
     def _tmpref(self, name: str) -> Ref:
-        t = self._tmph.get(name)
-        if t is not None:
-            return TMP(t)
+        r = self._tmph.get(name)
+        if r is not None:
+            return r
         if not il.is_ident(name):
             self.err(f'invalid temporary name {name!r}')
-        t = self._curf.ntmp
-        self._tmph[name] = t
-        new_tmp(self._ctx, None, KX, self._curf)
-        self._curf.tmp[t].name = name
-        return TMP(t)
+        tmps = self._curf.tmp
+        # (new_tmp with no prefix, and the name: name, def_, use, ndef, nuse, bid, cost, slot, cls)
+        tmps.append(Tmp(name, None, None, 1, 1, 0, 0, -1, KX))
+        self._tmph[name] = r = TMP(len(tmps) - 1)
+        return r
 
     def _ref(self, v: il.Operand) -> Ref:
         if isinstance(v, il.Temp):
+            # (_tmpref, without the call for a temporary seen before: most operands)
+            r = self._tmph.get(v.name)
+            if r is not None:
+                return r
             return self._tmpref(v.name)
         if isinstance(v, il.Int):
             if not _INT_MIN <= v.value <= _INT_MAX:
                 self.err(f'integer constant {v.value} is not a signed 64-bit value')
-            c = Con(type=CBITS, bits=v.value)
-        elif isinstance(v, il.Single):
+            # (new_con of the constant, without making it to look it up: the constants parsed so far that are bits have
+            # no symbol, so the one equal to it is the one get_con finds - the first with these bits)
+            return get_con(v.value, self._curf)
+        if isinstance(v, il.Single):
             c = Con(type=CBITS, bits=f32_to_bits(v.value), flt=1)
         elif isinstance(v, il.Double):
             c = Con(type=CBITS, bits=wrap64(f64_to_bits(v.value)), flt=2)
@@ -1087,24 +1127,23 @@ class Builder:
         self._plink = p
 
     def _closeblk(self) -> None:
-        idup(nn(self._curb), self._ctx.insb[0:self._ctx.curi])
+        nn(self._curb).ins = self._insb
+        self._insb = []
         self._blink = self._curb
-        self._ctx.curi = 0
 
     def _ins_tail(self, op: int, k: int, r: Ref, arg0: Ref, arg1: Ref) -> None:
         # the Ins: label of qbe's parseline
-        ctx = self._ctx
-        if ctx.curi >= NINS:
+        insb = self._insb
+        if len(insb) >= NINS:
             self.err('too many instructions')
-        ctx.insb[ctx.curi] = Ins(op, k, r, [arg0, arg1])
-        ctx.curi += 1
+        insb.append(Ins(op, k, r, [arg0, arg1]))
         self._ps = PINS
 
     def _params(self, params: ta.Iterable[il.FuncParam]) -> None:
-        ctx = self._ctx
+        insb = self._insb
         hasenv = False
         for p in params:
-            if ctx.curi >= NINS:
+            if len(insb) >= NINS:
                 self.err('too many instructions')
             if isinstance(p, il.EnvParam):
                 if hasenv:
@@ -1120,15 +1159,14 @@ class Builder:
                     i = Ins(O.parsb + (k - KSB), KW, r, [R, R])
                 else:
                     i = Ins(O.par, k, r, [R, R])
-            ctx.insb[ctx.curi] = i
-            ctx.curi += 1
+            insb.append(i)
 
     def _args(self, args: ta.Iterable[il.CallArg]) -> None:
-        ctx = self._ctx
+        insb = self._insb
         hasenv = False
         vararg = False
         for a in args:
-            if ctx.curi >= NINS:
+            if len(insb) >= NINS:
                 self.err('too many instructions')
             if isinstance(a, il.VarArgs):
                 if vararg:
@@ -1149,8 +1187,7 @@ class Builder:
                     i = Ins(O.argsb + (k - KSB), KW, R, [r, R])
                 else:
                     i = Ins(O.arg, k, R, [r, R])
-            ctx.insb[ctx.curi] = i
-            ctx.curi += 1
+            insb.append(i)
 
     # Function bodies (qbe parseline). Each statement resolves its names in the order parse.c read them: the result, its
     # class, then the operands left to right - the numbering of temporaries, blocks and constants depends on it.
@@ -1192,19 +1229,25 @@ class Builder:
         self._append_phi(Phi(to=r, cls=k, arg=args, blk=blks))
 
     def _ins(self, rec: il.Ins) -> None:
-        self._expect_body()
+        if self._ps != PPHI and self._ps != PINS:
+            self._expect_body()
         op = rec.op
-        if rec.dst is None:
-            if not (is_store(op) or op == O.vastart):
+        dst = rec.dst
+        if dst is None:
+            if not (_OSTOREB <= op <= _OSTORED or op == _OVASTART):
                 self.err('label, instruction or jump expected')
             r = R
             k = KW
         else:
-            r = self._tmpref(rec.dst.name)
-            k, _ = self._cls(rec.dst.cls)
+            r = self._tmpref(dst.name)
+            kk = _CLS_K.get(dst.cls)
+            if kk is None:
+                k, _ = self._cls(dst.cls)
+            else:
+                k = kk
         if not 0 < op < NPUBOP:
             self.err('invalid instruction')
-        if op == O.vastart and not self._curf.vararg:
+        if op == _OVASTART and not self._curf.vararg:
             self.err('cannot use vastart in non-variadic function')
         if k >= KSB:
             self.err('size class must be w, l, s, or d')
@@ -1212,7 +1255,11 @@ class Builder:
         if n > NPRED:
             self.err('too many arguments')
         args = [self._ref(a) for a in rec.args]
-        self._ins_tail(op, k, r, args[0] if n > 0 else R, args[1] if n > 1 else R)
+        insb = self._insb
+        if len(insb) >= NINS:
+            self.err('too many instructions')
+        insb.append(Ins(op, k, r, [args[0] if n > 0 else R, args[1] if n > 1 else R]))
+        self._ps = PINS
 
     def _call(self, rec: il.Call) -> None:
         self._expect_body()
@@ -1235,22 +1282,20 @@ class Builder:
 
     def _blit(self, rec: il.Blit) -> None:
         self._expect_body()
-        ctx = self._ctx
+        insb = self._insb
         src = self._ref(rec.src)
         dst = self._ref(rec.dst)
         size = self._ref(rec.size)
-        if ctx.curi >= NINS - 1:
+        if len(insb) >= NINS - 1:
             self.err('too many instructions')
-        ctx.insb[ctx.curi] = Ins(O.blit0, 0, R, [src, dst])
-        ctx.curi += 1
+        insb.append(Ins(O.blit0, 0, R, [src, dst]))
         if rtype(size) != RCON:
             self.err('blit size must be constant')
         c = self._curf.con[size.val]
         rr = INT(c.bits)
         if c.type != CBITS or rsval(rr) < 0 or rsval(rr) != c.bits:
             self.err('invalid blit size')
-        ctx.insb[ctx.curi] = Ins(O.blit1, 0, R, [rr, R])
-        ctx.curi += 1
+        insb.append(Ins(O.blit1, 0, R, [rr, R]))
         self._ps = PINS
 
     def _dbgloc(self, rec: il.DbgLoc) -> None:
@@ -1333,6 +1378,7 @@ class Builder:
         self._curb = None
         self._nblk = 0
         ctx.curi = 0
+        self._insb = []
         self._curf = curf = Fn()
         for i in range(TMP0):
             if ctx.T.fpr0 <= i < ctx.T.fpr0 + ctx.T.nfpr:
@@ -1379,19 +1425,28 @@ class Builder:
 
     def typecheck(self, fn: Fn) -> None:
         cfg.fill_preds(fn)
+        tmp = fn.tmp
         pb = BSet(fn.nblk)
         ppb = BSet(fn.nblk)
         for b in cfg.iter_blks(fn):
             p = b.phi
             while p is not None:
-                fn.tmp[p.to.val].cls = p.cls
+                tmp[p.to.val].cls = p.cls
                 p = p.link
             for i in b.ins:
-                if rtype(i.to) == RTMP:
-                    t = fn.tmp[i.to.val]
-                    t.cls, bad = clsmerge(t.cls, i.cls)
-                    if bad:
-                        self.err(f'temporary %{t.name} is assigned with multiple types')
+                to = i.to
+                if to.type == RTMP and to.val != 0:
+                    # (util.clsmerge of the temporary's class and the instruction's)
+                    t = tmp[to.val]
+                    k1 = t.cls
+                    k = i.cls
+                    if k1 == KX:
+                        t.cls = k
+                    elif k1 != k:
+                        if (k1 == KW and k == KL) or (k1 == KL and k == KW):
+                            t.cls = KW
+                        else:
+                            self.err(f'temporary %{t.name} is assigned with multiple types')
         for b in cfg.iter_blks(fn):
             pb.zero()
             for bp in b.pred:
@@ -1411,9 +1466,21 @@ class Builder:
                     self.err(f'predecessors not matched in phi %{t.name}')
                 p = p.link
             for i in b.ins:
+                acls = optab[i.op].argcls
+                cls = i.cls
                 for n in range(2):
-                    k = optab[i.op].argcls[n][i.cls]
+                    k = acls[n][cls]
                     rr = i.arg[n]
+                    # (the usual operands pass every check below: a temporary of the class wanted, a constant, none
+                    # where none is wanted)
+                    if rr.type == RTMP:
+                        if rr.val == 0:
+                            if k == KX:
+                                continue
+                        elif k >= 0 and ((tk := tmp[rr.val].cls) == k or (tk == KL and k == KW)):
+                            continue
+                    elif rr.type == RCON and k >= 0:
+                        continue
                     if k == -2:  # Ke
                         self.err(f'invalid instruction type in {optab[i.op].name}')
                     if rtype(rr) == RTYPE:
@@ -1602,7 +1669,10 @@ class Builder:
 
     def feed(self, rec: il.Record) -> None:
         self._ctx.lnum = rec.loc
-        # (by frequency: instructions and block structure first)
+        if (read := self._readers.get(type(rec))) is not None:
+            read(self, rec)
+            return
+        # (a record of a subclass. By frequency: instructions and block structure first)
         match rec:
             case il.Ins():
                 self._ins(rec)
@@ -1644,8 +1714,14 @@ class Builder:
                 raise TypeError(rec)
 
     def feed_all(self, records: ta.Iterable[il.Record]) -> None:
+        ctx = self._ctx
+        reader = self._readers.get
         for rec in records:
-            self.feed(rec)
+            if (read := reader(type(rec))) is not None:
+                ctx.lnum = rec.loc
+                read(self, rec)
+            else:
+                self.feed(rec)
 
 
 ##

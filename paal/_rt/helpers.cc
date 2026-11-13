@@ -1225,6 +1225,10 @@ paal_build_list(_PyStackRef *values, int oparg)
 }
 
 
+// BUILD_TUPLE leaves a tuple out of the collector's sight when no item's type is one the collector looks at
+// (_PyTuple_FromStackRefStealOnSuccess, gh-139951): a tuple of numbers and strings is nothing to traverse, and a
+// program makes them constantly. PyTuple_New tracks what it makes, so the same decision is made here, on the items'
+// types as ceval makes it, before anything else can see the tuple.
 static PyObject *
 paal_build_tuple(_PyStackRef *values, int oparg)
 {
@@ -1232,8 +1236,14 @@ paal_build_tuple(_PyStackRef *values, int oparg)
     if (tup == nullptr) {
         return nullptr;
     }
+    bool track = false;
     for (int i = 0; i < oparg; i++) {
-        PyTuple_SET_ITEM(tup, i, Py_NewRef(PyStackRef_AsPyObjectBorrow(values[i])));
+        PyObject *item = PyStackRef_AsPyObjectBorrow(values[i]);
+        track = track || PyType_IS_GC(Py_TYPE(item));
+        PyTuple_SET_ITEM(tup, i, Py_NewRef(item));
+    }
+    if (!track && oparg != 0) {  // (the empty tuple is the one there is: not this call's to change)
+        PyObject_GC_UnTrack(tup);
     }
     return tup;
 }

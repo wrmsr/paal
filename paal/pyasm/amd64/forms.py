@@ -29,6 +29,8 @@ from .registers import find_register
 class EncodeFields:
     """Mutable accumulator the roles fill during encoding."""
 
+    __slots__ = ('imm', 'imm_symbol', 'opcode_reg', 'reg_num', 'rel', 'rm')
+
     def __init__(self) -> None:
         super().__init__()
 
@@ -145,22 +147,24 @@ class ImmRole(OperandRole):
         return self.opsize or (self.size * 8)
 
     def _wrapped(self, v: int) -> int | None:
-        ob = self._opsize
-        if not (-(1 << (ob - 1)) <= v < (1 << ob)):
+        ob = self.opsize or (self.size * 8)
+        h = 1 << (ob - 1)
+        if not (-h <= v < (1 << ob)):
             return None
         masked = v & ((1 << ob) - 1)
-        return ((masked ^ (1 << (ob - 1))) - (1 << (ob - 1)))  # signed interpretation at operand size
+        return (masked ^ h) - h  # signed interpretation at operand size
 
     def matches(self, v: ta.Any) -> bool:
-        if not _is_int(v):
+        if type(v) is not int and not _is_int(v):
             return False
         sv = self._wrapped(v)
         if sv is None:
             return False
         bits = self.size * 8
-        if self.signed:
-            return fits_sint(sv, bits)
-        return fits_uint(sv & ((1 << self._opsize) - 1), bits) or fits_sint(sv, bits)
+        h = 1 << (bits - 1)
+        if -h <= sv < h:
+            return True
+        return not self.signed and fits_uint(sv & ((1 << self._opsize) - 1), bits)
 
     def encode(self, v: ta.Any, fields: EncodeFields) -> None:
         fields.imm = check.not_none(self._wrapped(check.isinstance(v, int)))

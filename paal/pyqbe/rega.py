@@ -117,8 +117,19 @@ class _Rega:
         self._stmov: int = 0  # stats: added moves
         self._stblk: int = 0  # stats: added blocks
 
+        # the target's register ranges (read at every mapping added: a few hundred thousand times a large function)
+        t_ = ctx.T
+        self._gpr0 = t_.gpr0
+        self._gpr1 = t_.gpr0 + t_.ngpr
+        self._fpr0 = t_.fpr0
+        self._fpr1 = t_.fpr0 + t_.nfpr
+        self._nreg = t_.ngpr + t_.nfpr
+
     def _hint(self, t: int) -> int:
-        return self._tmp[phicls(t, self._tmp)].hint.r
+        tmp = self._tmp
+        if tmp[t].phi:
+            return tmp[phicls(t, tmp)].hint.r
+        return tmp[t].hint.r
 
     def _sethint(self, t: int, r: int) -> None:
         p = self._tmp[phicls(t, self._tmp)]
@@ -134,9 +145,9 @@ class _Rega:
         ma.b.copy(mb.b)
 
     def _rfind(self, m: _RMap, t: int) -> int:
-        for i in range(m.n):
-            if m.t[i] == t:
-                return m.r[i]
+        ts = m.t
+        if t in ts:
+            return m.r[ts.index(t)]
         return -1
 
     def _rref(self, m: _RMap, t: int) -> Ref:
@@ -148,60 +159,72 @@ class _Rega:
         return TMP(r)
 
     def _radd(self, m: _RMap, t: int, r: int) -> None:
-        t_ = self._ctx.T
-        # (the checks as before, each call folded away on the hot path - 150k of them a large compile)
+        # (the checks, each call folded away on the hot path - 150k of them a large compile; a register is under
+        # TMP0, so its membership is a bit of the set's register word)
+        b = m.b
+        ts = m.t
         if not (t >= TMP0 or t == r):
             check(False, 'invalid temporary')
-        if not ((t_.gpr0 <= r < t_.gpr0 + t_.ngpr) or (t_.fpr0 <= r < t_.fpr0 + t_.nfpr)):
+        if not ((self._gpr0 <= r < self._gpr1) or (self._fpr0 <= r < self._fpr1)):
             check(False, 'invalid register')
-        if m.b.has(t):
+        if t >= TMP0:
+            if t in b.s:
+                check(False, 'temporary has mapping')
+        elif (b.r >> t) & 1:
             check(False, 'temporary has mapping')
-        if m.b.has(r):
+        if (b.r >> r) & 1:
             check(False, 'register already allocated')
-        if m.n > t_.ngpr + t_.nfpr:
+        if len(ts) > self._nreg:
             check(False, 'too many mappings')
-        m.b.set(t)
-        m.b.set(r)
-        m.t.append(t)
+        if t >= TMP0:
+            b.s.add(t)
+            b.r |= 1 << r
+        else:
+            b.r |= (1 << t) | (1 << r)
+        ts.append(t)
         m.r.append(r)
 
-        self._regu |= bit(r)
+        self._regu |= 1 << r
 
     def _ralloctry(self, m: _RMap, t: int, try_: bool) -> Ref:
-        t_ = self._ctx.T
+        b = m.b
         if t < TMP0:
-            check(m.b.has(t))
+            if not (b.r >> t) & 1:
+                check(False)
             return TMP(t)
-        if m.b.has(t):
-            r = self._rfind(m, t)
-            check(r != -1)
-            return TMP(r)
-        r = self._tmp[t].visit
-        if r == -1 or m.b.has(r):
+        if t in b.s:
+            ts = m.t
+            if t not in ts:
+                check(False)
+            return TMP(m.r[ts.index(t)])
+        tmp = self._tmp
+        r = tmp[t].visit
+        # (a register, where it is one: `visit` and a hint's `r` are -1 or a register, of this class)
+        if r == -1 or (b.r >> r) & 1:
             r = self._hint(t)
-        if r == -1 or m.b.has(r):
+        if r == -1 or (b.r >> r) & 1:
             if try_:
                 return R
-            regs = self._tmp[phicls(t, self._tmp)].hint.m
-            regs |= m.b.t[0]
-            if kbase(self._tmp[t].cls) == 0:
-                r0 = t_.gpr0
-                r1 = r0 + t_.ngpr
+            regs = tmp[phicls(t, tmp)].hint.m
+            regs |= b.r
+            if kbase(tmp[t].cls) == 0:
+                r0 = self._gpr0
+                r1 = self._gpr1
             else:
-                r0 = t_.fpr0
-                r1 = r0 + t_.nfpr
+                r0 = self._fpr0
+                r1 = self._fpr1
             for r in range(r0, r1):
-                if not (regs & bit(r)):
+                if not (regs >> r) & 1:
                     break
             else:
                 for r in range(r0, r1):
-                    if not m.b.has(r):
+                    if not (b.r >> r) & 1:
                         break
                 else:
                     return die('no more regs')
         self._radd(m, t, r)
         self._sethint(t, r)
-        self._tmp[t].visit = r
+        tmp[t].visit = r
         h = self._hint(t)
         if h != -1 and h != r:
             m.w[h] = t
@@ -213,17 +236,17 @@ class _Rega:
     def _rfree(self, m: _RMap, t: int) -> int:
         if not (t >= TMP0 or not (bit(t) & self._ctx.T.rglob)):
             check(False)
-        if not m.b.has(t):
+        b = m.b
+        if not b.has(t):
             return -1
-        i = 0
-        while m.t[i] != t:
-            i += 1
-            if i >= m.n:
-                check(False)
+        ts = m.t
+        if t not in ts:
+            check(False)
+        i = ts.index(t)
         r = m.r[i]
-        m.b.clr(t)
-        m.b.clr(r)
-        del m.t[i]
+        b.clr(t)
+        b.clr(r)
+        del ts[i]
         del m.r[i]
         if not (t >= TMP0 or t == r):
             check(False)
@@ -280,20 +303,19 @@ class _Rega:
                 self._pmrec(status, i, [self._pm[i].cls])
 
     def _move(self, r: int, to: Ref, m: _RMap) -> None:
-        rfreed = -1 if req(to, R) else self._rfree(m, to.val)
+        to_r = to.type == RTMP and to.val == 0  # req(to, R)
+        rfreed = -1 if to_r else self._rfree(m, to.val)
         if m.b.has(r):
             # r is used and not by to
             check(rfreed != r)
-            n = 0
-            while m.r[n] != r:
-                n += 1
-                check(n < m.n)
-            t = m.t[n]
+            if r not in m.r:
+                check(False)
+            t = m.t[m.r.index(r)]
             self._rfree(m, t)
             m.b.set(r)
             self._ralloc(m, t)
             m.b.clr(r)
-        t = r if req(to, R) else to.val
+        t = r if to_r else to.val
         self._radd(m, t, r)
 
     def _regcpy(self, i: Ins) -> bool:
@@ -579,63 +601,72 @@ class _Rega:
             parse.print_fn(self._ctx, fn, sys.stderr)
 
     def _doblk(self, b: Blk, cur: _RMap) -> None:
-        t_ = self._ctx.T
+        ctx = self._ctx
+        t_ = ctx.T
+        rglob = t_.rglob
+        insb = ctx.insb
+        mem = self._mem
+        call = O.call
+        copy = O.copy
         if rtype(b.jmp.arg) == RTMP:
             b.jmp.arg = self._ralloc(cur, b.jmp.arg.val)
-        self._ctx.curi = NINS
-        idx = b.nins
+        ctx.curi = NINS
+        ins = b.ins
+        idx = len(ins)
         while idx != 0:
             idx -= 1
-            emiti(self._ctx, b.ins[idx])
-            ipos = self._ctx.curi
-            i = self._ctx.insb[ipos]
+            emiti(ctx, ins[idx])
+            ipos = ctx.curi
+            i = insb[ipos]
+            op = i.op
+            arg = i.arg
+            a0 = arg[0]
             rf = -1
-            skip_args = False
-            if i.op == O.call:
-                rs = nn(t_.argregs)(i.arg[1], None) | t_.rglob
+            if op == call:
+                rs = nn(t_.argregs)(arg[1], None) | rglob
                 for rsv in t_.rsave:
-                    if not (bit(rsv) & rs):
+                    if not ((rs >> rsv) & 1):
                         self._rfree(cur, rsv)
-            elif self._regcpy(i):
-                self._ctx.curi += 1
+            elif op == copy and a0.type == RTMP and 0 < a0.val < TMP0:  # _regcpy(i)
+                ctx.curi += 1
                 idx = self._dopm(b, idx, cur)
-                self._stmov += ipos + 1 - self._ctx.curi
+                self._stmov += ipos + 1 - ctx.curi
                 continue
             else:
-                if i.op == O.copy and is_reg(i.to) and rtype(i.arg[0]) == RTMP:
-                    self._sethint(i.arg[0].val, i.to.val)
-                if not req(i.to, R):
-                    check(rtype(i.to) == RTMP)
-                    r = i.to.val
-                    if not (r < TMP0 and (bit(r) & t_.rglob)):
+                to = i.to
+                r = to.val
+                if to.type == RTMP:
+                    if op == copy and 0 < r < TMP0 and a0.type == RTMP and a0.val != 0:  # is_reg(i.to), a temp copied
+                        self._sethint(a0.val, r)
+                    if r != 0 and not (r < TMP0 and ((rglob >> r) & 1)):  # not req(i.to, R)
                         rf = self._rfree(cur, r)
                         if rf == -1:
-                            check(not is_reg(i.to))
-                            self._ctx.curi += 1
-                            skip_args = True
-                        else:
-                            i.to = TMP(rf)
-            if skip_args:
-                continue
+                            check(not r < TMP0)  # not is_reg(i.to)
+                            ctx.curi += 1
+                            continue
+                        i.to = TMP(rf)
+                else:
+                    check(False)  # check(rtype(i.to) == RTMP), of a result that is not R
             ra: list[_RefSlot] = []
             nr = 0
             for x in range(2):
-                rt = rtype(i.arg[x])
-                if rt == RMEM:
-                    m = self._mem[i.arg[x].val]
-                    if rtype(m.base) == RTMP:
+                a = arg[x]
+                rt = a.type
+                if rt == RMEM:  # (rtype differs from .type only for the null ref, an RTMP)
+                    m = mem[a.val]
+                    if m.base.type == RTMP and m.base.val != 0:
                         self._insert(_RefSlot(m, 'base'), ra, nr)
                         nr += 1
-                    if rtype(m.index) == RTMP:
+                    if m.index.type == RTMP and m.index.val != 0:
                         self._insert(_RefSlot(m, 'index'), ra, nr)
                         nr += 1
-                elif rt == RTMP:
+                elif rt == RTMP and a.val != 0:
                     self._insert(_RefSlot(i, x), ra, nr)
                     nr += 1
             for x in range(nr):
                 ra[x].set(self._ralloc(cur, ra[x].get().val))
-            if i.op == O.copy and req(i.to, i.arg[0]):
-                self._ctx.curi += 1
+            if op == copy and req(i.to, arg[0]):
+                ctx.curi += 1
 
             # try to change the register of a hinted temporary if rf is available
             if rf != -1 and (t := cur.w[rf]) != 0:

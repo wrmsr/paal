@@ -7,6 +7,11 @@ inserts the sub-word sign extensions C expects.
 """
 import sys
 
+from ..abi import ABI_KIND
+from ..abi import ACALL
+from ..abi import AVAARG
+from ..abi import AVASTART
+from ..abi import AXXX
 from ..cfg import iter_blks
 from ..cfg import new_blk
 from ..check import check
@@ -692,6 +697,8 @@ class _Arm64Abi:
         b.ins = [x.copy() for x in self._ctx.insb[self._ctx.curi:NINS]] + b.ins[npar:]
 
         # lower calls, returns, and vararg instructions
+        ctx = self._ctx
+        insb = ctx.insb
         il: list[Ins] = []
         b = nn(fn.start)
         while True:
@@ -701,36 +708,44 @@ class _Arm64Abi:
                 if b is fn.start:
                     break
                 continue
-            self._ctx.curi = NINS
+            ctx.curi = NINS
             self._selret(b, fn)
-            idx = b.nins
+            bins = b.ins
+            idx = len(bins)
             while idx != 0:
                 idx -= 1
-                i = b.ins[idx]
-                if i.op == O.call:
+                i = bins[idx]
+                kind = ABI_KIND[i.op]
+                if kind == AXXX:
+                    # (emiti, of the instruction itself: its block is being made anew, of what is in the buffer)
+                    curi = ctx.curi
+                    if curi == 0:
+                        die('emit, too many instructions')
+                    ctx.curi = curi = curi - 1
+                    insb[curi] = i
+                elif kind == ACALL:
                     i0 = idx
-                    while i0 > 0 and is_arg(b.ins[i0 - 1].op):
+                    while i0 > 0 and is_arg(bins[i0 - 1].op):
                         i0 -= 1
-                    self._selcall(fn, b.ins, i0, idx, il)
+                    self._selcall(fn, bins, i0, idx, il)
                     idx = i0
-                elif i.op == O.vastart:
-                    if self._ctx.T.apple:
+                elif kind == AVASTART:
+                    if ctx.T.apple:
                         self._apple_selvastart(fn, p, i.arg[0])
                     else:
                         self._arm64_selvastart(fn, p, i.arg[0])
-                elif i.op == O.vaarg:
-                    if self._ctx.T.apple:
+                elif kind == AVAARG:
+                    if ctx.T.apple:
                         self._apple_selvaarg(fn, b, i)
                     else:
                         self._arm64_selvaarg(fn, b, i)
-                elif is_arg(i.op):
-                    die('unreachable')
                 else:
-                    emiti(self._ctx, i)
+                    die('unreachable')
             if b is fn.start:
                 for ri in reversed(il):
-                    emiti(self._ctx, ri)
-            idup(b, self._ctx.insb[self._ctx.curi:NINS])
+                    emiti(ctx, ri)
+            # (the instructions in the buffer become the block's own: nothing reads a slot before writing it)
+            b.ins = insb[ctx.curi:NINS]
             if b is fn.start:
                 break
 

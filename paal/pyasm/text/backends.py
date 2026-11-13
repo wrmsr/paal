@@ -9,13 +9,11 @@ import typing as ta
 from ...utils import check
 from ...utils.abstract import Abstract
 from ..amd64.assembler import _BranchRelax  # noqa: PLC2701
-from ..amd64.encoding import encode_amd64_instruction
-from ..amd64.instructions import Amd64Instruction
+from ..amd64.encoding import encode_amd64
 from ..amd64.operands import Amd64Register
 from ..amd64.registers import Amd64RegisterClass
 from ..arches import Arch
-from ..arm64.encoding import encode_arm64_instruction
-from ..arm64.instructions import Arm64Instruction
+from ..arm64.encoding import encode_arm64
 from ..arm64.operands import Arm64Condition
 from ..buffers import CodeBuffer
 from ..buffers import LabelResolver
@@ -89,8 +87,7 @@ class Amd64TextBackend(TextBackend):
         ops = tuple(o.operand if isinstance(o, Indirect) else o for o in operands)
         if (bits := _AMD64_TRUNCATING_MOVS.get(mnemonic)) is not None and ops and isinstance(ops[0], int):
             ops = (ops[0] & ((1 << bits) - 1), *ops[1:])
-        enc = encode_amd64_instruction(Amd64Instruction(mnemonic, ops))
-        buffer.put(enc.data, enc.relocations)
+        buffer.put(*encode_amd64(mnemonic, ops))
 
     def _normalize_mnemonic(self, mnemonic: str, operands: list) -> str:
         # gas infers the operand-size suffix from the register operands; qbe emits bare `mov` and bare `cmov<cc>`
@@ -158,8 +155,7 @@ class Arm64TextBackend(TextBackend):
                 self._emit_label_branch(buffer, mnemonic, operands[:-1], lbl, ref.addend)
                 return
 
-        enc = encode_arm64_instruction(Arm64Instruction(mnemonic, tuple(operands)))
-        buffer.put(enc.data, enc.relocations)
+        buffer.put(*encode_arm64(mnemonic, tuple(operands)))
 
     def _resolve_context_operands(self, mnemonic: str, operands: list) -> list:
         # condition codes (cset/csel/...) and barriers (dmb) arrive parsed as symbols, since they collide with
@@ -178,8 +174,6 @@ class Arm64TextBackend(TextBackend):
         check.arg(addend == 0, 'branch to a local label with an addend is unsupported')
 
         def encoder(offset: int, resolve: LabelResolver) -> bytes:
-            delta = resolve(target) - offset
-            enc = encode_arm64_instruction(Arm64Instruction(mnemonic, (*head, delta)))
-            return enc.data
+            return encode_arm64(mnemonic, (*head, resolve(target) - offset))[0]
 
         buffer.put_patch(4, encoder)

@@ -8,9 +8,8 @@ end of the instruction, so the stored addend is the symbol addend minus 4 minus 
 the displacement field (the immediate, if any).
 """
 import dataclasses as dc
+import typing as ta
 
-from ...utils import check
-from ..bits import fits_sint
 from ..bits import sign_extend
 from ..errors import DecodingError
 from ..errors import EncodingError
@@ -50,6 +49,10 @@ def _log2_scale(scale: int) -> int:
     return {1: 0, 2: 1, 4: 2, 8: 3}[scale]
 
 
+# EncodedRm's fields, as the encoder takes them: a plain tuple, which costs a fraction of the dataclass to make
+MemoryRm: ta.TypeAlias = tuple[int, int, int, int, int | None, bytes, Relocation | None]
+
+
 def encode_register_rm(reg: Amd64Register) -> EncodedRm:
     return EncodedRm(rex_x=0, rex_b=(reg.number >> 3) & 1, mod=0b11, rm=reg.number & 0b111, sib=None, disp=b'')
 
@@ -67,23 +70,26 @@ def _pc32_reloc(ref: SymbolRef, *, trailing: int) -> Relocation:
 
 
 def encode_memory_rm(m: Amd64Memory, *, trailing: int) -> EncodedRm:
-    if m.is_rip_relative:
-        if isinstance(m.disp, SymbolRef):
-            reloc = _pc32_reloc(m.disp, trailing=trailing)
-            return EncodedRm(0, 0, 0b00, 0b101, None, b'\x00\x00\x00\x00', reloc)
-        return EncodedRm(0, 0, 0b00, 0b101, None, _i32(m.disp))
+    return EncodedRm(*memory_rm(m, trailing))
 
-    if isinstance(m.disp, SymbolRef):
+
+def memory_rm(m: Amd64Memory, trailing: int) -> MemoryRm:
+    disp = m.disp
+    base = m.base
+
+    if base is RIP:
+        if isinstance(disp, SymbolRef):
+            return 0, 0, 0b00, 0b101, None, b'\x00\x00\x00\x00', _pc32_reloc(disp, trailing=trailing)
+        return 0, 0, 0b00, 0b101, None, _i32(disp), None
+
+    if isinstance(disp, SymbolRef):
         raise EncodingError('symbolic displacement requires rip-relative addressing')
 
-    disp = m.disp
-    has_base = m.base is not None
-    has_index = m.index is not None
+    index = m.index
 
-    if not has_base:
+    if base is None:
         # no base: SIB with base field 0b101 and mod=00 means disp32 (+ optional scaled index)
-        if has_index:
-            index = check.not_none(m.index)
+        if index is not None:
             index_low = index.number & 0b111
             rex_x = (index.number >> 3) & 1
             scale = _log2_scale(m.scale)
@@ -92,21 +98,18 @@ def encode_memory_rm(m: Amd64Memory, *, trailing: int) -> EncodedRm:
             rex_x = 0
             scale = 0
         sib = (scale << 6) | (index_low << 3) | 0b101
-        return EncodedRm(rex_x, 0, 0b00, 0b100, sib, _i32(disp))
+        return rex_x, 0, 0b00, 0b100, sib, _i32(disp), None
 
-    if not has_index and m.base is not None and (m.base.number & 0b111) != 0b100:
-        # no SIB needed (base is not rsp/r12)
-        base_low = m.base.number & 0b111
-        rex_b = (m.base.number >> 3) & 1
-        mod, dispb = _mod_disp(disp, base_low)
-        return EncodedRm(0, rex_b, mod, base_low, None, dispb)
-
-    # SIB form (base is rsp/r12, or an index is present)
-    base = check.not_none(m.base)
     base_low = base.number & 0b111
     rex_b = (base.number >> 3) & 1
-    if has_index:
-        index = check.not_none(m.index)
+
+    if index is None and base_low != 0b100:
+        # no SIB needed (base is not rsp/r12)
+        mod, dispb = _mod_disp(disp, base_low)
+        return 0, rex_b, mod, base_low, None, dispb, None
+
+    # SIB form (base is rsp/r12, or an index is present)
+    if index is not None:
         index_low = index.number & 0b111
         rex_x = (index.number >> 3) & 1
         scale = _log2_scale(m.scale)
@@ -116,26 +119,22 @@ def encode_memory_rm(m: Amd64Memory, *, trailing: int) -> EncodedRm:
         scale = 0
     mod, dispb = _mod_disp(disp, base_low)
     sib = (scale << 6) | (index_low << 3) | base_low
-    return EncodedRm(rex_x, rex_b, mod, 0b100, sib, dispb)
+    return rex_x, rex_b, mod, 0b100, sib, dispb, None
 
 
 def _mod_disp(disp: int, base_low: int) -> tuple[int, bytes]:
     if disp == 0 and base_low != 0b101:
         return 0b00, b''  # rbp/r13 base cannot use mod=00 (means rip/disp32), so they fall through to disp8
-    if fits_sint(disp, 8):
-        return 0b01, _i8(disp)
+    if -0x80 <= disp < 0x80:
+        return 0b01, (disp & 0xff).to_bytes(1, 'little')
     return 0b10, _i32(disp)
-
-
-def _i8(v: int) -> bytes:
-    return sign_extend(v, 8).to_bytes(1, 'little', signed=True)
 
 
 def _i32(v: int) -> bytes:
     # a displacement is at most 32 bits, sign-extended: a wider one is an error here, not a silent truncation (docs/50)
-    if not fits_sint(v, 32):
+    if not -0x80000000 <= v < 0x80000000:
         raise ValueError(f'displacement {v:#x} does not fit in 32 bits')
-    return sign_extend(v, 32).to_bytes(4, 'little', signed=True)
+    return (v & 0xffffffff).to_bytes(4, 'little')
 
 
 ##

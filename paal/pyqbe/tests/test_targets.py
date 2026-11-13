@@ -1,29 +1,24 @@
 """
-Per-target differential tests: pyqbe's emitted assembly must be byte-identical to the reference qbe's for every
-corpus file and every supported target. Cross targets (arm64, rv64) additionally compile and run under qemu when a
-cross toolchain is installed, mirroring tools/test.sh (and skipping gracefully when it is not, like its exit 77).
+Per-target tests: pyqbe's emitted assembly must be byte-identical to the golden assembly (the reference qbe's,
+golden.py) for every corpus file and every supported target. Cross targets (arm64, rv64) additionally compile and run
+under qemu when a cross toolchain is installed, mirroring qbe's tools/test.sh (and skipping gracefully when it is not,
+like its exit 77).
 """
 import os.path
 import subprocess
-import sys
 
 import pytest
 
+from . import golden
 from . import harness
 
 
 def _run_ours(ssa_file: str, target: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        [sys.executable, '-m', __package__.rpartition('.')[0], '-t', target, ssa_file],
-        check=False,
-        capture_output=True,
-        text=True,
-        cwd=harness.ROOT_DIR,
-    )
+    return golden.run_asm(ssa_file, target)
 
 
 @pytest.mark.parametrize('target', harness.ALL_TARGETS)
-def test_asm_matches_reference(qbe_ref, any_ssa_file, target):
+def test_asm_matches_golden(any_ssa_file, target):
     with open(any_ssa_file) as f:
         text = f.read()
     if harness.target_skipped(text, target):
@@ -31,14 +26,7 @@ def test_asm_matches_reference(qbe_ref, any_ssa_file, target):
 
     ours = _run_ours(any_ssa_file, target)
     assert ours.returncode == 0, ours.stderr
-
-    ref = subprocess.run(
-        [qbe_ref, '-t', target, any_ssa_file],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    assert ours.stdout == ref.stdout
+    assert ours.stdout == golden.read_asm(any_ssa_file, target)
 
 
 @pytest.mark.parametrize('target', ['arm64', 'rv64'])

@@ -204,39 +204,84 @@ UNDEF = Ref(RCON, 0)  # uninitialized data
 CON_Z = Ref(RCON, 1)  # the constant 0
 
 
-# (TMP is the most constructed ref by far - a few million per large function; the common indices are made once)
+# A Ref is immutable and compares by value, so one object can stand for every use of a (kind, value) pair - and making
+# one costs several times a lookup (a frozen dataclass assigns its fields through object.__setattr__). The constructors
+# below hand out shared instances: temporaries from a table for the common indices, everything else from a dict per
+# kind, filled as values are first asked for. The dicts are capped - past the cap a value gets a fresh Ref, as correct,
+# only slower - so that what a process keeps is bounded whatever it compiles. (Two threads asking for a new value at
+# once may each make one: equal, and nothing compares refs by identity.)
 _NTMPS = 1 << 14
 _TMPS = tuple(Ref(RTMP, i) for i in range(_NTMPS))
+
+_REF_CACHE_MAX = 1 << 17
+_REFS: tuple[dict[int, Ref], ...] = tuple({} for _ in range(RMEM + 1))  # by kind
+_BIG_TMPS = _REFS[RTMP]
+_CONS = _REFS[RCON]
+_INTS = _REFS[RINT]
+_TYPES = _REFS[RTYPE]
+_SLOTS = _REFS[RSLOT]
+_CALLS = _REFS[RCALL]
+_MEMS = _REFS[RMEM]
+
+
+def _ref(cache: dict[int, Ref], kind: int, x: int) -> Ref:
+    r = Ref(kind, x)
+    if len(cache) < _REF_CACHE_MAX:
+        cache[x] = r
+    return r
 
 
 def TMP(x: int) -> Ref:  # noqa: N802
     if 0 <= x < _NTMPS:
         return _TMPS[x]
-    return Ref(RTMP, x)
+    r = _BIG_TMPS.get(x)
+    if r is None:
+        r = _ref(_BIG_TMPS, RTMP, x)
+    return r
 
 
 def CON(x: int) -> Ref:  # noqa: N802
-    return Ref(RCON, x)
+    r = _CONS.get(x)
+    if r is None:
+        r = _ref(_CONS, RCON, x)
+    return r
 
 
 def SLOT(x: int) -> Ref:  # noqa: N802
-    return Ref(RSLOT, x & 0x1FFFFFFF)
+    x &= 0x1FFFFFFF
+    r = _SLOTS.get(x)
+    if r is None:
+        r = _ref(_SLOTS, RSLOT, x)
+    return r
 
 
 def TYPE(x: int) -> Ref:  # noqa: N802
-    return Ref(RTYPE, x)
+    r = _TYPES.get(x)
+    if r is None:
+        r = _ref(_TYPES, RTYPE, x)
+    return r
 
 
 def CALL(x: int) -> Ref:  # noqa: N802
-    return Ref(RCALL, x)
+    r = _CALLS.get(x)
+    if r is None:
+        r = _ref(_CALLS, RCALL, x)
+    return r
 
 
 def MEM(x: int) -> Ref:  # noqa: N802
-    return Ref(RMEM, x)
+    r = _MEMS.get(x)
+    if r is None:
+        r = _ref(_MEMS, RMEM, x)
+    return r
 
 
 def INT(x: int) -> Ref:  # noqa: N802
-    return Ref(RINT, x & 0x1FFFFFFF)
+    x &= 0x1FFFFFFF
+    r = _INTS.get(x)
+    if r is None:
+        r = _ref(_INTS, RINT, x)
+    return r
 
 
 def req(a: Ref, b: Ref) -> bool:
@@ -284,14 +329,23 @@ def bits_to_f64(b: int) -> float:
 
 
 ##
-# Bit set over temp/register indices (qbe struct BSet). One python int holds every bit, so a union, an intersection, a
-# count or a comparison is one C-level operation however many temps there are (the word array it replaced walked them in
-# python: the compile's hottest spot). `t` is the word view qbe's code expects - t[0] doubles as a register bitmap.
-# Iteration re-reads the set at each step, exactly like qbe's bsiter, so it behaves identically when the set is mutated
-# mid-iteration.
+# A set of temp/register indices (qbe's struct BSet, which is a bit array as wide as the function has temporaries).
+# What the passes keep in one is small whatever the function's size - the temporaries live at a point, in registers at
+# a point, mentioned by a block: ten or twenty, a few hundred in the largest functions, of tens of thousands - and what
+# they do with it is mostly ask about, add and drop single members, once or more per instruction. So the members are
+# kept sparsely: the indices under NBIT - the machine registers - as the bits of one word, `r`, which is also the word
+# qbe's code reads and writes as `t[0]` (the register bitmap the targets' retregs/argregs speak); the rest in a python
+# set, `s`. A single-member operation costs the same in a function of fifty temporaries and one of fifty thousand,
+# where the bit array (as one python int, and before that as an array of words) made each one as long as the function
+# was large.
+#
+# Iteration is in increasing order, as qbe's bsiter gives it, over the members as they were when it began. (bsiter
+# re-reads the set at each step; nothing here changes a set it is iterating beyond dropping the member in hand.)
 
 
 class _Words:
+    """qbe's `bits t[]` view of a BSet: 64-bit words; word 0 is the register word, the rest are computed."""
+
     __slots__ = ('_s',)
 
     def __init__(self, s: BSet) -> None:
@@ -303,25 +357,41 @@ class _Words:
         return self._s.nt
 
     def __getitem__(self, i: int) -> int:
-        check(0 <= i < self._s.nt)
-        return (self._s.v >> (i * NBIT)) & MASK64
+        if i == 0:
+            return self._s.r
+        check(0 < i < self._s.nt)
+        lo = i * NBIT
+        w = 0
+        for e in self._s.s:
+            if lo <= e < lo + NBIT:
+                w |= 1 << (e - lo)
+        return w
 
     def __setitem__(self, i: int, w: int) -> None:
-        check(0 <= i < self._s.nt)
-        sh = i * NBIT
-        self._s.v = (self._s.v & ~(MASK64 << sh)) | ((w & MASK64) << sh)
+        if i == 0:
+            self._s.r = w & MASK64
+            return
+        check(0 < i < self._s.nt)
+        lo = i * NBIT
+        s = self._s.s
+        for e in [e for e in s if lo <= e < lo + NBIT]:
+            s.discard(e)
+        for k in range(NBIT):
+            if (w >> k) & 1:
+                s.add(lo + k)
 
     def __iter__(self) -> ta.Iterator[int]:
-        return ((self._s.v >> (i * NBIT)) & MASK64 for i in range(self._s.nt))
+        return (self[i] for i in range(self._s.nt))
 
 
 class BSet:
-    __slots__ = ('cap', 'v')
+    __slots__ = ('cap', 'r', 's')
 
     def __init__(self, n: int = 0) -> None:
         super().__init__()
 
-        self.v = 0  # the bits
+        self.r = 0  # the members under NBIT, as bits
+        self.s: set[int] = set()  # the others
         self.cap = 0  # the capacity in bits, a whole number of words
         if n:
             self.init(n)
@@ -336,58 +406,91 @@ class BSet:
 
     def init(self, n: int) -> None:
         self.cap = ((n + NBIT - 1) // NBIT) * NBIT
-        self.v = 0
+        self.r = 0
+        self.s = set()
 
     def zero(self) -> None:
-        self.v = 0
+        self.r = 0
+        if self.s:
+            self.s = set()
 
-    # (the three hot accessors carry no cap check: a million calls a compile, and a Python int set has no bound to
-    # violate - the cap only shapes `t()`'s word view)
     def has(self, elt: int) -> bool:
-        return (self.v >> elt) & 1 != 0
+        if elt >= NBIT:
+            return elt in self.s
+        return (self.r >> elt) & 1 != 0
 
     def set(self, elt: int) -> None:
-        self.v |= 1 << elt
+        if elt >= NBIT:
+            self.s.add(elt)
+        else:
+            self.r |= 1 << elt
 
     def clr(self, elt: int) -> None:
-        self.v &= ~(1 << elt)
+        if elt >= NBIT:
+            self.s.discard(elt)
+        else:
+            self.r &= ~(1 << elt)
 
     def count(self) -> int:
-        return self.v.bit_count()
+        return self.r.bit_count() + len(self.s)
 
     def copy(self, b: BSet) -> None:
         if self.cap != b.cap:
             check(False)
-        self.v = b.v
+        self.r = b.r
+        self.s = b.s.copy()
 
     def union(self, b: BSet) -> None:
-        check(self.cap == b.cap)
-        self.v |= b.v
+        if self.cap != b.cap:
+            check(False)
+        self.r |= b.r
+        if b.s:
+            self.s |= b.s
 
     def inter(self, b: BSet) -> None:
-        check(self.cap == b.cap)
-        self.v &= b.v
+        if self.cap != b.cap:
+            check(False)
+        self.r &= b.r
+        if self.s:
+            self.s &= b.s  # (as long as the smaller of the two)
 
     def diff(self, b: BSet) -> None:
-        check(self.cap == b.cap)
-        self.v &= ~b.v
+        if self.cap != b.cap:
+            check(False)
+        self.r &= ~b.r
+        s = self.s
+        if s and b.s:
+            if len(b.s) > 4 * len(s):
+                self.s = {e for e in s if e not in b.s}  # (`-=` is as long as its right side)
+            else:
+                s -= b.s
 
     def equal(self, b: BSet) -> bool:
-        check(self.cap == b.cap)
-        return self.v == b.v
+        if self.cap != b.cap:
+            check(False)
+        return self.r == b.r and self.s == b.s
+
+    def tmps(self) -> list[int]:
+        """The members from TMP0 up - the temporaries, the registers left out - in increasing order."""
+
+        return sorted(self.s)
 
     def __iter__(self) -> ta.Iterator[int]:
-        return self.iter_from(0)
+        return iter(self.iter_from(0))
 
-    def iter_from(self, start: int) -> ta.Iterator[int]:
-        i = start
-        while True:
-            b = self.v >> i  # (re-read: the set may have changed since the last step)
-            if not b:
-                return
-            i += (b & -b).bit_length() - 1
-            yield i
-            i += 1
+    def iter_from(self, start: int) -> list[int]:
+        if start >= NBIT:
+            if start == NBIT:
+                return sorted(self.s)
+            return sorted(e for e in self.s if e >= start)
+        out = []
+        r = self.r >> start << start
+        while r:
+            low = r & -r
+            out.append(low.bit_length() - 1)
+            r ^= low
+        out.extend(sorted(self.s))
+        return out
 
 
 ##

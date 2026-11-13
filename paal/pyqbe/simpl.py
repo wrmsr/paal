@@ -8,6 +8,7 @@ from .bits import ispow2
 from .bits import ulog2
 from .cfg import iter_blks
 from .check import check
+from .ops import NOP
 from .ops import O
 from .types import CBITS
 from .types import KL
@@ -39,6 +40,10 @@ _BLIT_TBL: ta.Sequence[tuple[int, int, int, int]] = (
     (O.storeh, O.loaduh, KW, 2),
     (O.storeb, O.loadub, KW, 1),
 )
+
+
+# the ops _ins does something with (any op, once it has started a block anew: it emits the rest of it)
+_SIMPL: ta.Sequence[bool] = tuple(op in (O.blit1, O.udiv, O.urem) for op in range(NOP))
 
 
 class _Simpl:
@@ -101,10 +106,12 @@ class _Simpl:
     def simpl(self, fn: Fn) -> None:
         for b in iter_blks(fn):
             new = False
-            idx = b.nins
+            bins = b.ins
+            idx = len(bins)
             while idx != 0:
                 idx -= 1
-                idx, new = self._ins(idx, new, b, fn)
+                if new or _SIMPL[bins[idx].op]:
+                    idx, new = self._ins(idx, new, b, fn)
             if new:
                 idup(b, self._ctx.insb[self._ctx.curi:NINS])
 

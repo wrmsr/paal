@@ -9,10 +9,9 @@ import typing as ta
 from ...utils import check
 from ..assembling import AssemblerBase
 from ..labels import Label
-from .encoding import encode_arm64_instruction
+from .encoding import encode_arm64
 from .immediates import match_movn
 from .immediates import match_movz
-from .instructions import Arm64Instruction
 from .operands import Arm64Condition
 from .operands import Arm64MemPostIndex
 from .operands import Arm64MemPreIndex
@@ -38,17 +37,14 @@ class Arm64Assembler(AssemblerBase, Arm64Registers):
         if mnemonic in _BRANCH_TARGET_LAST and operands and isinstance(operands[-1], Label):
             self._emit_label_branch(mnemonic, operands)
             return
-        enc = encode_arm64_instruction(Arm64Instruction(mnemonic, operands))
-        self.put_bytes(enc.data, enc.relocations)
+        self.put_bytes(*encode_arm64(mnemonic, operands))
 
     def _emit_label_branch(self, mnemonic: str, operands: tuple[Arm64Operand, ...]) -> None:
         target = check.isinstance(operands[-1], Label)
         head = operands[:-1]
 
         def encoder(offset: int, resolve: ta.Callable[[Label], int]) -> bytes:
-            delta = resolve(target) - offset
-            enc = encode_arm64_instruction(Arm64Instruction(mnemonic, (*head, delta)))
-            return enc.data
+            return encode_arm64(mnemonic, (*head, resolve(target) - offset))[0]
 
         self.buffer.put_patch(4, encoder)
 

@@ -193,6 +193,25 @@ def _build_omap() -> tuple[tuple[int, int, str], ...]:
 
 _OMAP = _build_omap()
 
+
+def _omap_format(op: int, cls: int) -> str | None:
+    # qbe's search of the table: the first row for the op that takes the class
+    for o, c, fmt in _OMAP:
+        if o == NOP:
+            break
+        if o == op and (c in (cls, _KA) or (c == _KI and kbase(cls) == 0)):
+            return fmt
+    return None
+
+
+# that search's answer for every op in the table and each of the four classes
+_OMAP_FORMATS: ta.Mapping[tuple[int, int], str] = {
+    (op, cls): fmt
+    for op in sorted({o for o, _, _ in _OMAP if o != NOP})
+    for cls in (KW, KL, KS, KD)
+    if (fmt := _omap_format(op, cls)) is not None
+}
+
 _V31 = 0x1FFFFFFF  # local name for V31
 
 
@@ -468,13 +487,14 @@ class _Arm64Emitfn:
         self._emitins_table(i, e)
 
     def _emitins_table(self, i: Ins, e: _E) -> None:
-        # most instructions are just pulled out of the table _OMAP (linear search, as in C)
-        for op, cls, fmt in _OMAP:
-            if op == NOP:
+        # most instructions are just pulled out of the table _OMAP
+        fmt = _OMAP_FORMATS.get((i.op, i.cls))
+        if fmt is None:
+            # (not in the table - or a class that is none of the four, which the search has its own answer for)
+            fmt = _omap_format(i.op, i.cls)
+            if fmt is None:
                 die(f'no match for {optab[i.op].name}({"wlsd"[i.cls]})')
-            if op == i.op and (cls == i.cls or cls == _KA or (cls == _KI and kbase(i.cls) == 0)):
-                self._emitf(fmt, i, e)
-                return
+        self._emitf(fmt, i, e)
 
     def _framelayout(self, e: _E) -> None:
         from .targ import ARM64_RCLOB

@@ -117,14 +117,17 @@ def fill_cfg(f: Fn) -> None:
 # for dominators computation, read "A Simple, Fast Dominance Algorithm" by K. Cooper, T. Harvey, and K. Kennedy.
 
 
-def _inter(b1: Blk | None, b2: Blk) -> Blk:
-    if b1 is None:
-        return b2
+# (in the walks up the dominator tree below, `x.idom or nn(x.idom)` is nn(x.idom) that only makes the call when it is
+# to raise: the walks are long, and there are many)
+
+
+def _inter(b1: Blk, b2: Blk) -> Blk:
     while b1 is not b2:
         if b1.id < b2.id:
             b1, b2 = b2, b1
-        while b1.id > b2.id:
-            b1 = nn(b1.idom)
+        id2 = b2.id
+        while b1.id > id2:
+            b1 = b1.idom or nn(b1.idom)
     return b1
 
 
@@ -133,14 +136,16 @@ def fill_dom(fn: Fn) -> None:
         b.idom = None
         b.dom = None
         b.dlink = None
+    rpo = fn.rpo
+    start = fn.start
     while True:
         ch = 0
         for n in range(1, fn.nblk):
-            b = fn.rpo[n]
+            b = rpo[n]
             d: Blk | None = None
             for p in b.pred:
-                if p.idom is not None or p is fn.start:
-                    d = _inter(d, p)
+                if p.idom is not None or p is start:
+                    d = p if d is None else _inter(d, p)
             if d is not b.idom:
                 ch += 1
                 b.idom = d
@@ -157,13 +162,51 @@ def sdom(b1: Blk, b2: Blk) -> bool:
     check(b1 is not None and b2 is not None)
     if b1 is b2:
         return False
-    while b2.id > b1.id:
-        b2 = nn(b2.idom)
+    id1 = b1.id
+    while b2.id > id1:
+        b2 = b2.idom or nn(b2.idom)
     return b1 is b2
 
 
 def dom(b1: Blk, b2: Blk) -> bool:
     return b1 is b2 or sdom(b1, b2)
+
+
+def dom_spans(fn: Fn) -> tuple[list[int], list[int]] | None:
+    """
+    The dominator tree numbered so that dominance is two comparisons, not a walk: two lists by block id, (first, last),
+    with which rpo[x] dominates rpo[y] exactly when first[x] <= first[y] <= last[x] - a block's own number, and the
+    largest among the blocks it dominates.
+
+    That is the answer of sdom()'s walk as long as every block of rpo has its index there for id and, all but the
+    first, an idom earlier in rpo - what fill_dom() leaves, and what renumbering the blocks after it need not keep.
+    When it does not hold there is no such numbering: None.
+    """
+
+    rpo = fn.rpo
+    n = len(rpo)
+    if n == 0 or rpo[0].id != 0:
+        return None
+    parent = [0] * n
+    size = [1] * n  # the blocks a block dominates, itself included
+    for x in range(n - 1, 0, -1):  # (a block's dominated blocks all come after it)
+        b = rpo[x]
+        d = b.idom
+        if b.id != x or d is None:
+            return None
+        p = d.id
+        if not 0 <= p < x or rpo[p] is not d:
+            return None
+        parent[x] = p
+        size[p] += size[x]
+    first = [0] * n
+    free = [1] * n  # per block, the next number to give out among the blocks it dominates
+    for x in range(1, n):
+        p = parent[x]
+        f = first[x] = free[p]
+        free[p] = f + size[x]
+        free[x] = f + 1
+    return first, [f + sz - 1 for f, sz in zip(first, size)]
 
 
 def _addfron(a: Blk, b: Blk) -> None:
@@ -243,12 +286,12 @@ def lca(b1: Blk | None, b2: Blk | None) -> Blk:
     if b2 is None:
         return b1
     while b1.depth > b2.depth:
-        b1 = nn(b1.idom)
+        b1 = b1.idom or nn(b1.idom)
     while b2.depth > b1.depth:
-        b2 = nn(b2.idom)
+        b2 = b2.idom or nn(b2.idom)
     while b1 is not b2:
-        b1 = nn(b1.idom)
-        b2 = nn(b2.idom)
+        b1 = b1.idom or nn(b1.idom)
+        b2 = b2.idom or nn(b2.idom)
     return b1
 
 

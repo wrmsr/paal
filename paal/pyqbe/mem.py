@@ -2,16 +2,19 @@
 import dataclasses as dc
 import functools
 import sys
+import typing as ta
 
-from .alias import getalias
+from .alias import STORESZ
 from .bits import MASK64
 from .cfg import iter_blks
 from .cfg import loopiter
 from .check import check
+from .check import die
 from .check import err
 from .check import nn
 from .load import loadsz
 from .load import storesz
+from .ops import NOP
 from .ops import OALLOC
 from .ops import OALLOC1
 from .ops import J
@@ -21,10 +24,12 @@ from .ops import is_load
 from .ops import is_ret
 from .ops import is_store
 from .ops import optab
+from .types import ABOT
 from .types import ALOC
 from .types import CON_Z
 from .types import INT
 from .types import KL
+from .types import RCON
 from .types import RINT
 from .types import RTMP
 from .types import TMP
@@ -32,7 +37,6 @@ from .types import TMP0
 from .types import UINS
 from .types import UJMP
 from .types import UNDEF
-from .types import Alias
 from .types import Blk
 from .types import Fn
 from .types import Ins
@@ -173,14 +177,22 @@ def _radd(r: _Range, n: int) -> None:
 def _slot(r: Ref, fn: Fn, sl: list[_Slot]) -> tuple[_Slot, int] | None:
     """qbe slot(): looks up the tracked slot and offset for ref r, or None."""
 
-    a = Alias()
-    getalias(a, r, fn)
-    if a.type != ALOC:
-        return None
-    t = fn.tmp[a.base]
-    if t.visit < 0:
-        return None
-    return sl[t.visit], a.offset
+    # (alias.getalias of r, without the Alias it fills: only its type, base and offset are read)
+    if r.type == RTMP and r.val != 0:
+        a = fn.tmp[r.val].alias
+        ty = a.type
+        if ty & 1:  # astack
+            ty = nn(a.slot).type
+        check(ty != ABOT)
+        if ty != ALOC:
+            return None
+        t = fn.tmp[a.base]
+        if t.visit < 0:
+            return None
+        return sl[t.visit], a.offset
+    if r.type != RCON:
+        die('unreachable')
+    return None  # (a constant's address or a symbol's: not a slot)
 
 
 def _load(r: Ref, x: int, ip: int, fn: Fn, sl: list[_Slot]) -> None:
@@ -220,7 +232,23 @@ def _maxrpo(hd: Blk, b: Blk) -> None:
         hd.loop = b.id
 
 
-def coalesce(ctx: Context, fn: Fn) -> None:
+# What the liveness scan below does with an instruction, per op.
+_MXXX = 0  # nothing: it neither reads nor writes memory
+_MARGC = 1
+_MLOAD = 2
+_MSTORE = 3
+_MBLIT0 = 4
+_MEMKIND: ta.Sequence[int] = tuple(
+    _MARGC if op == O.argc else
+    _MLOAD if is_load(op) else
+    _MSTORE if is_store(op) else
+    _MBLIT0 if op == O.blit0 else
+    _MXXX
+    for op in range(NOP)
+)
+
+
+def coalesce(ctx: Context, fn: Fn) -> None:  # noqa: C901
     # minimize the stack usage by coalescing slots
     sl: list[_Slot] = []
     for n in range(TMP0, fn.ntmp):
@@ -265,22 +293,26 @@ def coalesce(ctx: Context, fn: Fn) -> None:
         if b.jmp.type == J.retc:
             ip -= 1
             _load(b.jmp.arg, MASK64, ip, fn, sl)
-        for idx in range(b.nins - 1, -1, -1):
-            i = b.ins[idx]
+        bins = b.ins
+        for idx in range(len(bins) - 1, -1, -1):
+            i = bins[idx]
+            kind = _MEMKIND[i.op]
+            if kind == _MXXX:
+                continue
             arg = i.arg
-            if i.op == O.argc:
+            if kind == _MARGC:
                 ip -= 1
                 _load(arg[1], MASK64, ip, fn, sl)
-            if is_load(i.op):
+            elif kind == _MLOAD:
                 x = (1 << loadsz(i)) - 1
                 ip -= 1
                 _load(arg[0], x, ip, fn, sl)
-            if is_store(i.op):
-                x = (1 << storesz(i)) - 1
+            elif kind == _MSTORE:
+                x = (1 << STORESZ[i.op]) - 1
                 _store(arg[1], x, ip, i, None, fn, sl)
                 ip -= 1
-            if i.op == O.blit0:
-                i1 = b.ins[idx + 1]
+            else:
+                i1 = bins[idx + 1]
                 check(i1.op == O.blit1)
                 check(rtype(i1.arg[0]) == RINT)
                 sz = abs(rsval(i1.arg[0]))

@@ -10,14 +10,15 @@ import dataclasses as dc
 import sys
 import typing as ta
 
+from .alias import STORESZ
 from .alias import alias
 from .alias import escapes
 from .bits import MASK64
-from .cfg import dom
 from .cfg import iter_blks
 from .check import check
 from .check import die
 from .check import nn
+from .ops import NOP
 from .ops import O
 from .ops import is_load
 from .ops import is_store
@@ -95,28 +96,27 @@ class _Insert:
     phi_p: Phi | None = None
 
 
+# the bytes a load reads, per op (0: not a load); -1 for `load`, whose class says
+_LOAD_SIZES: ta.Mapping[int, int] = {
+    O.loadsb: 1, O.loadub: 1, O.loadsh: 2, O.loaduh: 2, O.loadsw: 4, O.loaduw: 4, O.load: -1,
+}
+_LOADSZ: ta.Sequence[int] = tuple(_LOAD_SIZES.get(op, 0) for op in range(NOP))
+
+
 def loadsz(l: Ins) -> int:
-    if l.op in (O.loadsb, O.loadub):
-        return 1
-    if l.op in (O.loadsh, O.loaduh):
-        return 2
-    if l.op in (O.loadsw, O.loaduw):
-        return 4
-    if l.op == O.load:
+    sz = _LOADSZ[l.op]
+    if sz > 0:
+        return sz
+    if sz:
         return 8 if kwide(l.cls) else 4
     return die('unreachable')
 
 
 def storesz(s: Ins) -> int:
-    if s.op == O.storeb:
-        return 1
-    if s.op == O.storeh:
-        return 2
-    if s.op in (O.storew, O.stores):
-        return 4
-    if s.op in (O.storel, O.stored):
-        return 8
-    return die('unreachable')
+    sz = STORESZ[s.op]
+    if not sz:
+        die('unreachable')
+    return sz
 
 
 _LD_BY_SZ: ta.Mapping[int, int] = {
@@ -125,6 +125,20 @@ _LD_BY_SZ: ta.Mapping[int, int] = {
     4: O.loaduw,
     8: O.load,
 }
+
+
+# What a backward scan for a slice's contents sees in an instruction, per op.
+_MXXX = 0  # nothing: it neither reads nor writes memory
+_MLOAD = 1
+_MSTORE = 2
+_MBLIT1 = 3
+_MEMKIND: ta.Sequence[int] = tuple(
+    _MLOAD if is_load(op) else _MSTORE if is_store(op) else _MBLIT1 if op == O.blit1 else _MXXX for op in range(NOP)
+)
+
+_OCALL = int(O.call)
+
+_NOT_YET = -2
 
 
 class _LoadOpt:
@@ -152,7 +166,7 @@ class _LoadOpt:
         return to
 
     def _cast(self, r: Ref, cls: int, l: _Loc) -> Ref:
-        if rtype(r) == RCON:
+        if r.type == RCON:
             return r
         check(rtype(r) == RTMP)
         cls0 = self._curf.tmp[r.val].cls
@@ -183,7 +197,7 @@ class _LoadOpt:
         else:
             cls = KL if sl.sz > 4 else KW
         r = sl.ref
-        # sl.ref might not be live here, but its alias base ref will be (see _killsl() below)
+        # sl.ref might not be live here, but its alias base ref will be (see _killbase() below)
         if rtype(r) == RTMP:
             a = self._curf.tmp[r.val].alias
             if a.type in (ALOC, AESC, AUNK):
@@ -209,15 +223,27 @@ class _LoadOpt:
             sl.ref = TMP(a.base)
             sl.off = a.offset
 
-    def _killsl(self, r: Ref, sl: _Slice) -> bool:
+    def _killbase(self, sl: _Slice) -> int:
+        """
+        qbe killsl(), as the temporary whose definition kills the slice (the base its address is computed from), or -1:
+        nothing does.
+        """
+
         if rtype(sl.ref) != RTMP:
-            return False
+            return -1
         a = self._curf.tmp[sl.ref.val].alias
         if a.type in (ALOC, AESC, AUNK):
-            return req(TMP(a.base), r)
+            return a.base
         if a.type in (ACON, ASYM):
-            return False
+            return -1
         return die('unreachable')
+
+    def _bail(self, sl: _Slice, msk: int, il: _Loc, oldl: int, oldt: int) -> Ref:
+        del self._curf.tmp[oldt:]
+        del self._ilog[oldl:]
+        if il.type != LLOAD:
+            return R
+        return self._load(sl, msk, il)
 
     def _def(self, sl: _Slice, msk: int, b: Blk, iidx: int | None, il: _Loc) -> Ref:  # noqa: C901
         """
@@ -230,49 +256,63 @@ class _LoadOpt:
         # -1- b dominates il.blk; so we can use temporaries of b in il.blk
         # -2- if il.type != LNoLoad, then il.blk postdominates the original load; so it is safe to load in il.blk
         # -3- if il.type != LNoLoad, then b postdominates il.blk (and by 2, the original load)
-        check(dom(b, nn(il.blk)))
-        oldl = len(self._ilog)
-        oldt = self._curf.ntmp
+        #
+        # (-1- holds by construction - b is il.blk, or was reached from a block that dominates it through that block's
+        # only predecessor - so it is not checked: the walk up the dominators would be as long as the search is deep,
+        # at every step of it.)
+        curf = self._curf
+        ilog = self._ilog
+        oldl = len(ilog)
+        oldt = len(curf.tmp)
 
-        def bail() -> Ref:
-            del self._curf.tmp[oldt:]
-            del self._ilog[oldl:]
-            if il.type != LLOAD:
-                return R
-            return self._load(sl, msk, il)
-
+        bins = b.ins
         if iidx is None:
-            iidx = b.nins
+            iidx = len(bins)
         cls = KL if sl.sz > 4 else KW
         msks = _mask(sl.sz)
+        # the two things asked of every instruction on the way are the same for all of them: found out at the first
+        kb = _NOT_YET  # _killbase(sl)
+        esc: bool | None = None  # escapes(sl.ref)
 
         i = iidx
         while i > 0:
             i -= 1
-            ins = b.ins[i]
-            if self._killsl(ins.to, sl) or (ins.op == O.call and escapes(sl.ref, self._curf)):
-                return bail()
-            ld = is_load(ins.op)
+            ins = bins[i]
+            op = ins.op
+            if kb == _NOT_YET:
+                kb = self._killbase(sl)
+            to = ins.to
+            if to.val == kb and to.type == RTMP:
+                return self._bail(sl, msk, il, oldl, oldt)
+            if op == _OCALL:
+                if esc is None:
+                    esc = escapes(sl.ref, curf)
+                if esc:
+                    return self._bail(sl, msk, il, oldl, oldt)
+            kind = _MEMKIND[op]
+            if kind == _MXXX:
+                continue
+            ld = kind == _MLOAD
             r = R
             if ld:
-                sz = loadsz(ins)
+                sz = _LOADSZ[op]
+                if sz < 0:
+                    sz = 8 if ins.cls & 1 else 4
                 r1 = ins.arg[0]
-                r = ins.to
-            elif is_store(ins.op):
-                sz = storesz(ins)
+                r = to
+            elif kind == _MSTORE:
+                sz = STORESZ[op]
                 r1 = ins.arg[1]
                 r = ins.arg[0]
-            elif ins.op == O.blit1:
+            else:
                 check(rtype(ins.arg[0]) == RINT)
                 sz = abs(rsval(ins.arg[0]))
                 check(i > 0)
                 i -= 1
-                ins = b.ins[i]
+                ins = bins[i]
                 check(ins.op == O.blit0)
                 r1 = ins.arg[1]
-            else:
-                continue
-            res, off = alias(sl.ref, sl.off, sl.sz, r1, sz, self._curf)
+            res, off = alias(sl.ref, sl.off, sl.sz, r1, sz, curf)
             if res == MUST_ALIAS:
                 sl1 = _Slice(sl.ref, sl.off, sl.sz, sl.cls)
                 if ins.op == O.blit0:
@@ -301,20 +341,20 @@ class _LoadOpt:
                 if ins.op == O.blit0:
                     r = self._def(sl1, _mask(sz), b, i, il)
                     if req(r, R):
-                        return bail()
+                        return self._bail(sl, msk, il, oldl, oldt)
                 if off:
                     cls1 = cls
                     if op == O.shr and off + sl.sz > 4:
                         cls1 = KL
                     r = self._cast(r, cls1, il)
-                    r1 = get_con(8 * off, self._curf)
+                    r1 = get_con(8 * off, curf)
                     r = self._iins(cls1, op, r, r1, il)
                 if (msk1 & msk) != msk1 or off + sz < sl.sz:
                     r = self._maskref(cls, r, msk1 & msk, il)
                 if (msk & (msk1 ^ MASK64)) != 0:
                     r1 = self._def(sl, msk & (msk1 ^ MASK64), b, i, il)
                     if req(r1, R):
-                        return bail()
+                        return self._bail(sl, msk, il, oldl, oldt)
                     r = self._iins(cls, O.or_, r, r1, il)
                 if msk == msks:
                     r = self._cast(r, sl.cls, il)
@@ -322,10 +362,10 @@ class _LoadOpt:
             if res == MAY_ALIAS:
                 if ld:
                     continue
-                return bail()
+                return self._bail(sl, msk, il, oldl, oldt)
             check(res == NO_ALIAS)
 
-        for ist in self._ilog:
+        for ist in ilog:
             if (
                     ist.isphi
                     and ist.bid == b.id
@@ -342,13 +382,15 @@ class _LoadOpt:
 
         p = b.phi
         while p is not None:
-            if self._killsl(p.to, sl):
+            if kb == _NOT_YET:
+                kb = self._killbase(sl)
+            if p.to.val == kb and p.to.type == RTMP:
                 # scanning predecessors in that case would be unsafe
-                return bail()
+                return self._bail(sl, msk, il, oldl, oldt)
             p = p.link
 
         if b.npred == 0:
-            return bail()
+            return self._bail(sl, msk, il, oldl, oldt)
         if b.npred == 1:
             bp = b.pred[0]
             check(bp.loop >= nn(il.blk).loop)
@@ -357,10 +399,10 @@ class _LoadOpt:
                 l.type = LNOLOAD
             r1 = self._def(sl, msk, bp, None, l)
             if req(r1, R):
-                return bail()
+                return self._bail(sl, msk, il, oldl, oldt)
             return r1
 
-        r = new_tmp(self._ctx, 'ld', sl.cls, self._curf)
+        r = new_tmp(self._ctx, 'ld', sl.cls, curf)
         p = Phi(to=r, cls=sl.cls)
         ist = _Insert(
             isphi=True,
@@ -368,7 +410,7 @@ class _LoadOpt:
             phi_m=_Slice(sl.ref, sl.off, sl.sz, sl.cls),
             phi_p=p,
         )
-        self._ilog.append(ist)
+        ilog.append(ist)
         for np in range(b.npred):
             bp = b.pred[np]
             if bp.s2 is None and il.type != LNOLOAD and bp.loop < nn(il.blk).loop:
@@ -378,7 +420,7 @@ class _LoadOpt:
             l = _Loc(ltype, bp.nins, bp)
             r1 = self._def(sl, msks, bp, None, l)
             if req(r1, R):
-                return bail()
+                return self._bail(sl, msk, il, oldl, oldt)
             p.arg.append(r1)
             p.blk.append(bp)
             # XXX - multiplicity in predecessors!!!
@@ -390,56 +432,67 @@ class _LoadOpt:
         """Require rpo ssa alias."""
 
         self._curf = fn
-        self._ilog.clear()
+        ilog = self._ilog
+        ilog.clear()
         self._inum = 0
+        found: list[Ins] = []  # the loads whose contents were found: their second argument has them
         for b in iter_blks(fn):
-            for n in range(b.nins):
-                i = b.ins[n]
-                if not is_load(i.op):
+            for n, i in enumerate(b.ins):
+                sz = _LOADSZ[i.op]
+                if not sz:
                     continue
-                sz = loadsz(i)
+                if sz < 0:
+                    sz = 8 if i.cls & 1 else 4
                 sl = _Slice(i.arg[0], 0, sz, i.cls)
                 l = _Loc(LROOT, n, b)
                 self._rebase(sl)
-                i.arg[1] = self._def(sl, _mask(sz), b, n, l)
+                i.arg[1] = r = self._def(sl, _mask(sz), b, n, l)
+                if r.type != RTMP or r.val != 0:
+                    found.append(i)
+
+        for i in found:
+            ext = O.extsb + (i.op - O.loadsb)
+            if i.op in (O.loadsb, O.loadub, O.loadsh, O.loaduh):
+                i.op = ext
+            elif i.op in (O.loadsw, O.loaduw) and i.cls == KL:
+                i.op = ext
+            else:
+                check(i.op in (O.loadsw, O.loaduw, O.load))
+                i.op = O.copy
+            i.arg[0] = i.arg[1]
+            i.arg[1] = R
 
         # like C's qsort: phis of one block compare equal and keep insertion order (stable sort)
-        self._ilog.sort(key=lambda ist: (ist.bid, 0, 0, 0) if ist.isphi else (ist.bid, 1, ist.off, ist.num))
+        ilog.sort(key=lambda ist: (ist.bid, 0, 0, 0) if ist.isphi else (ist.bid, 1, ist.off, ist.num))
 
         li = 0
-        nlog = len(self._ilog)
+        nlog = len(ilog)
         for n in range(fn.nblk):
+            if li >= nlog:
+                break
+            if ilog[li].bid != n:
+                continue  # (nothing goes in this block: it keeps its instructions as they are)
             b = fn.rpo[n]
-            while li < nlog and self._ilog[li].bid == n and self._ilog[li].isphi:
-                p = nn(self._ilog[li].phi_p)
+            while li < nlog and ilog[li].bid == n and ilog[li].isphi:
+                p = nn(ilog[li].phi_p)
                 p.link = b.phi
                 b.phi = p
                 li += 1
+            bins = b.ins
+            nins = len(bins)
             ib: list[Ins] = []
             ni = 0
             while True:
-                if li < nlog and self._ilog[li].bid == n and not self._ilog[li].isphi and self._ilog[li].off == ni:
-                    i = nn(self._ilog[li].ins)
+                if li < nlog and ilog[li].bid == n and not ilog[li].isphi and ilog[li].off == ni:
+                    ib.append(nn(ilog[li].ins))
                     li += 1
                 else:
-                    if ni == b.nins:
+                    if ni == nins:
                         break
-                    i = b.ins[ni]
+                    ib.append(bins[ni])
                     ni += 1
-                    if is_load(i.op) and not req(i.arg[1], R):
-                        ext = O.extsb + (i.op - O.loadsb)
-                        if i.op in (O.loadsb, O.loadub, O.loadsh, O.loaduh):
-                            i.op = ext
-                        elif i.op in (O.loadsw, O.loaduw) and i.cls == KL:
-                            i.op = ext
-                        else:
-                            check(i.op in (O.loadsw, O.loaduw, O.load))
-                            i.op = O.copy
-                        i.arg[0] = i.arg[1]
-                        i.arg[1] = R
-                ib.append(i.copy())
             b.ins = ib
-        self._ilog.clear()
+        ilog.clear()
         if self._ctx.debug['M']:
             from . import parse  # deferred to avoid import cycle headaches
 

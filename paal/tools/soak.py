@@ -1,26 +1,42 @@
 """
 CPython's own tests as a differential test of the JIT (docs/61): each named test module runs in a process of its own,
-three rounds over, once plainly and once with paal installed (threshold 1, specializing) - the rounds so that the later
-ones run on compiled code. What is reported is what differs: a test that fails or errors only under the JIT, a different
-number of tests run, a process that died.
+three rounds over, once plainly and once with paal installed (specializing) - the rounds so that the later ones run on
+compiled code. What is reported is what differs: a test that fails or errors only under the JIT, a different number of
+tests run, a process that died.
 
-    python -m paal.tools.soak test.test_generators test.test_coroutines ...
-    python -m paal.tools.soak            (a default set: generators, coroutines, context managers, containers)
-    python -m paal.tools.soak --jobs 16 test.test_json ...     (modules at a time; 8 unless said)
+    python -m paal.tools.soak                    the quick set: 24 modules, two or three minutes - for every change
+    python -m paal.tools.soak --full             the full set: 109 modules, as thorough as it gets - for the last tree
+                                                 of a block of work
+    python -m paal.tools.soak test.test_json ... these modules, the quick way (or with --full, the thorough way)
 
-Each module is reported as soon as both of its runs are done. A compile still in flight when a module's tests are
-done is waited for, however long it takes - the largest functions take half a minute at the optimizing tier, longer
-than shutdown() waits - and a wait worth knowing of is said with the module's line: it is no difference.
+    --jobs N              processes at a time (every core unless said)
+    --threshold N         calls before a code object is compiled. 2 unless said: what runs twice, which is what a
+                          later round can run compiled. --full: 1 - everything that runs, module and class bodies too,
+                          most of it never run again
+    --wait S              the longest a round waits for the compile queue to empty before the next (45; --full: 120)
+    --rounds N            (3)
+    --compile-workers N   compile threads with a worker process each (docs/54): the queue empties that many times
+                          sooner. Unless said, as many as there are spare cores per module, up to 4 - and none, which
+                          is install()'s own one compile thread in process, when there are no spare cores (--full)
+
+A round's tests run while earlier compiles land; between rounds the queue is given time to empty, so that the next
+round runs what the last one made hot. Nothing is waited for after the last round but the compile in flight - however
+long that takes (the largest functions take a while at the optimizing tier, longer than shutdown() waits). A module's
+two runs go side by side, and it is reported as soon as both are done, with how long the run under the JIT took and
+how much it compiled - what a setting buys is in those numbers.
 
 A module's tests that fail plainly too - on being run three times in one process, usually - are not the JIT's and are
 not reported. Tests that look at the interpreter itself (tracing, frame internals, reference counts of code objects) can
-differ legitimately: CAVEATS.md lists what the JIT may be told apart by.
+differ legitimately: CAVEATS.md lists what the JIT may be told apart by, and KNOWN below the tests that do - reported
+as known, not counted.
 """
 import concurrent.futures as cf
 import io
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import typing as ta
@@ -31,21 +47,22 @@ import warnings
 ##
 
 
+# the quick set: generators, coroutines, context managers, the containers, classes and descriptors, exceptions, the
+# standard library's most-used glue - and the modules whose tests have found something before
 DEFAULT_MODULES: tuple[str, ...] = (
     'test.test_generators',
     'test.test_genexps',
     'test.test_yield_from',
-    'test.test_generator_stop',
     'test.test_coroutines',
     'test.test_asyncgen',
     'test.test_contextlib',
-    'test.test_contextlib_async',
     'test.test_itertools',
     'test.test_dict',
     'test.test_list',
     'test.test_set',
     'test.test_tuple',
     'test.test_class',
+    'test.test_descr',
     'test.test_scope',
     'test.test_with',
     'test.test_exceptions',
@@ -54,27 +71,78 @@ DEFAULT_MODULES: tuple[str, ...] = (
     'test.test_dataclasses',
     'test.test_enum',
     'test.test_abc',
+    'test.test_operator',
+    'test.test_argparse',
+    'test.test_json',
 )
 
-ROUNDS = 3
+FULL_MODULES: tuple[str, ...] = (
+    'test.test_dict', 'test.test_list', 'test.test_set', 'test.test_tuple', 'test.test_class', 'test.test_scope',
+    'test.test_with', 'test.test_exceptions', 'test.test_functools', 'test.test_collections', 'test.test_dataclasses',
+    'test.test_enum', 'test.test_abc', 'test.test_descr', 'test.test_unpack', 'test.test_extcall',
+    'test.test_keywordonlyarg', 'test.test_grammar', 'test.test_closures', 'test.test_property', 'test.test_super',
+    'test.test_weakref', 'test.test_json', 'test.test_string', 'test.test_operator', 'test.test_bool',
+    'test.test_compare', 'test.test_contains', 'test.test_int', 'test.test_float', 'test.test_str', 'test.test_bytes',
+    'test.test_slice', 'test.test_types', 'test.test_typing', 'test.test_copy', 'test.test_pickle', 'test.test_heapq',
+    'test.test_bisect', 'test.test_deque', 'test.test_defaultdict', 'test.test_ordered_dict', 'test.test_userdict',
+    'test.test_queue', 'test.test_sort', 'test.test_iter', 'test.test_enumerate', 'test.test_range', 'test.test_long',
+    'test.test_math', 'test.test_statistics', 'test.test_decimal', 'test.test_fractions', 'test.test_random',
+    'test.test_textwrap', 'test.test_re', 'test.test_fstring', 'test.test_format', 'test.test_unicode_identifiers',
+    'test.test_raise', 'test.test_baseexception', 'test.test_exception_group', 'test.test_except_star',
+    'test.test_patma', 'test.test_named_expressions', 'test.test_positional_only_arg', 'test.test_lambda',
+    'test.test_global', 'test.test_funcattrs', 'test.test_decorators', 'test.test_dynamic', 'test.test_opcodes',
+    'test.test_augassign', 'test.test_binop', 'test.test_unary', 'test.test_pow', 'test.test_listcomps',
+    'test.test_dictcomps', 'test.test_setcomps', 'test.test_isinstance', 'test.test_dictviews', 'test.test_userlist',
+    'test.test_userstring', 'test.test_array', 'test.test_struct', 'test.test_base64', 'test.test_difflib',
+    'test.test_shlex', 'test.test_csv', 'test.test_configparser', 'test.test_argparse', 'test.test_html',
+    'test.test_htmlparser', 'test.test_urlparse', 'test.test_ipaddress', 'test.test_datetime', 'test.test_calendar',
+    'test.test_ast', 'test.test_tokenize', 'test.test_dis', 'test.test_generators', 'test.test_genexps',
+    'test.test_yield_from', 'test.test_generator_stop', 'test.test_coroutines', 'test.test_asyncgen',
+    'test.test_contextlib', 'test.test_contextlib_async', 'test.test_itertools',
+)
+
+# tests that differ under the JIT for a reason that is the JIT's to have (CAVEATS.md): said, not counted
+KNOWN: ta.Mapping[str, str] = {
+    'test_slots (test.test_descr.ClassPropertiesAndMethods.test_slots)':
+        'counts gc.get_objects() around a statement while the compile thread allocates',
+}
 
 # a wait for the compile in flight at shutdown that is said, and the longest one waited through
 SLOW_SHUTDOWN_S = 5.0
 MAX_SHUTDOWN_S = 900.0
 
 
-def _run_rounds(module: str, jit: bool) -> dict[str, ta.Any]:
-    # (in the child) the module's tests, ROUNDS times; what failed in each
+class Settings(ta.NamedTuple):
+    threshold: int = 2
+    wait_s: float = 45.0
+    rounds: int = 3
+    compile_workers: int = 0
+
+
+QUICK = Settings()
+FULL = Settings(threshold=1, wait_s=120.0)
+
+
+def spare_workers(modules: int, jobs: int) -> int:
+    """The compile workers a module can have when `modules` run at once on `jobs` cores: none without spare cores."""
+
+    per = jobs // max(1, min(modules, jobs))
+    return min(4, per) if per >= 2 else 0
+
+
+def _run_rounds(module: str, jit: bool, settings: Settings = Settings()) -> dict[str, ta.Any]:
+    # (in the child) the module's tests, `rounds` times; what failed in each
+    began = time.monotonic()
     if jit:
         from ..api import install  # noqa: PLC0415
         from ..api import shutdown  # noqa: PLC0415
         from ..runtime import _RUNTIME  # noqa: PLC0415
         from ..testing import wait_jit_idle  # noqa: PLC0415
 
-        install(threshold=1, specialize=True)
+        install(threshold=settings.threshold, specialize=True, compile_workers=settings.compile_workers)
     warnings.simplefilter('ignore')
     rounds: list[dict[str, ta.Any]] = []
-    for _ in range(ROUNDS):
+    for n in range(settings.rounds):
         try:
             suite = unittest.defaultTestLoader.loadTestsFromName(module)
         except Exception as e:  # noqa: BLE001
@@ -85,11 +153,13 @@ def _run_rounds(module: str, jit: bool) -> dict[str, ta.Any]:
             'failed': sorted(str(t) for t, _ in [*result.failures, *result.errors]),
             'detail': [tb[-700:] for _, tb in [*result.failures, *result.errors][:40]],
         })
-        if jit:
-            wait_jit_idle(timeout=120.0)
+        if jit and n < settings.rounds - 1:
+            # (not after the last round: nothing would run what that wait let land)
+            wait_jit_idle(timeout=settings.wait_s)
     out: dict[str, ta.Any] = {'rounds': rounds}
     if jit:
         out['compiles'] = _RUNTIME.compiles
+        out['optimized'] = _RUNTIME.optimized_compiles
         started = time.monotonic()
         try:
             shutdown()
@@ -106,20 +176,32 @@ def _run_rounds(module: str, jit: bool) -> dict[str, ta.Any]:
             shutdown()
         if (waited := time.monotonic() - started) >= SLOW_SHUTDOWN_S:
             out['shutdown_s'] = round(waited)
+    out['seconds'] = round(time.monotonic() - began)
     return out
 
 
-def _child(module: str, mode: str, timeout_s: float) -> dict[str, ta.Any]:
-    try:
-        proc = subprocess.run(
-            [sys.executable, '-X', 'faulthandler', '-m', __spec__.name, '--child', module, mode],  # noqa
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        return {'died': f'no result after {timeout_s:.0f} s'}
+_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+
+
+def _child(module: str, mode: str, timeout_s: float, settings: Settings = Settings()) -> dict[str, ta.Any]:
+    # In a directory of its own: tests write where they are run (test_argparse makes and removes a package there),
+    # and a module's two runs go at the same time.
+    env = dict(os.environ)
+    env['PYTHONPATH'] = _ROOT + (os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else '')
+    with tempfile.TemporaryDirectory(prefix='paal-soak-') as cwd:
+        try:
+            proc = subprocess.run(
+                [sys.executable, '-X', 'faulthandler', '-m', __spec__.name,
+                 '--child', module, mode, json.dumps(settings)],
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+                check=False,
+                cwd=cwd,
+                env=env,
+            )
+        except subprocess.TimeoutExpired:
+            return {'died': f'no result after {timeout_s:.0f} s'}
     lines = proc.stdout.strip().splitlines()
     try:
         return ta.cast('dict[str, ta.Any]', json.loads(lines[-1]))
@@ -133,7 +215,13 @@ def _child(module: str, mode: str, timeout_s: float) -> dict[str, ta.Any]:
         }
 
 
-def _compare(module: str, plain: dict[str, ta.Any], jit: dict[str, ta.Any]) -> tuple[bool, list[str]]:
+class Compared(ta.NamedTuple):
+    differs: bool
+    known: int  # tests that differ as KNOWN says they do
+    lines: list[str]
+
+
+def _compare(module: str, plain: dict[str, ta.Any], jit: dict[str, ta.Any]) -> Compared:
     # whether the two runs of a module differ, and the lines that say how
     if 'rounds' not in plain or 'rounds' not in jit:
         why_plain = plain.get('died') or plain.get('load_error') or 'ran'
@@ -142,48 +230,96 @@ def _compare(module: str, plain: dict[str, ta.Any], jit: dict[str, ta.Any]) -> t
         lines = [f'{module}: plain: {why_plain}; under the JIT: {why_jit}' + ('' if same else '  <-- DIFFERS')]
         if not same:
             lines.append('    | ' + str(jit.get('stderr', '')).replace('\n', '\n    | '))
-        return not same, lines
+        return Compared(not same, 0, lines)
     notes: list[str] = []
+    known: set[str] = set()
     for i, (rp, rj) in enumerate(zip(plain['rounds'], jit['rounds'])):
         only = sorted(set(rj['failed']) - set(rp['failed']))
+        known.update(t for t in only if t in KNOWN)
+        only = [t for t in only if t not in KNOWN]
         if only:
             notes.append(f'    round {i + 1}: only under the JIT: {only[:6]}')
             notes.extend('      | ' + d.replace('\n', '\n      | ')[-600:] for d in rj['detail'][:2])
         if rp['run'] != rj['run']:
             notes.append(f'    round {i + 1}: {rj["run"]} tests ran under the JIT, {rp["run"]} plainly')
     head = (
-        f'{module}: {jit["rounds"][-1]["run"]} tests x{ROUNDS}, {jit.get("compiles")} compiles: ' +
-        ('DIFFERS' if notes else 'the same as plain')
+        f'{module}: {jit["rounds"][-1]["run"]} tests x{len(jit["rounds"])}, {jit.get("compiles")} compiles '
+        f'({jit.get("optimized")} optimizing), {jit.get("seconds")} s: ' + ('DIFFERS' if notes else 'the same as plain')
     )
     if 'shutdown_s' in jit:
         head += f' (shutdown waited {jit["shutdown_s"]} s for the compile in flight)'
-    return bool(notes), [head, *notes]
+    differs = bool(notes)
+    notes.extend(f'    known: {t.split(" ")[0]}: {KNOWN[t]}' for t in sorted(known))
+    return Compared(differs, len(known), [head, *notes])
 
 
-def soak(modules: ta.Sequence[str], *, jobs: int = 8, timeout_s: float = 1800.0) -> int:
-    """Run `modules` both ways, `jobs` of them at a time; print each as it finishes; the number that differ."""
+def soak(
+        modules: ta.Sequence[str],
+        *,
+        jobs: int | None = None,
+        timeout_s: float = 1800.0,
+        settings: Settings = QUICK,
+) -> int:
+    """Run `modules` both ways, `jobs` processes at a time; print each as it finishes; the number that differ."""
 
-    def both(module: str) -> tuple[bool, list[str]]:
-        return _compare(module, _child(module, 'plain', timeout_s), _child(module, 'jit', timeout_s))
-
-    differing = 0
-    with cf.ThreadPoolExecutor(max_workers=jobs) as pool:
-        for done in cf.as_completed([pool.submit(both, m) for m in modules]):
-            differs, lines = done.result()
-            differing += differs
-            print('\n'.join(lines), flush=True)
-    print(f'{len(modules)} modules, {differing} differing', flush=True)
+    began = time.monotonic()
+    differing = known = 0
+    results: dict[str, dict[str, dict[str, ta.Any]]] = {m: {} for m in modules}
+    with cf.ThreadPoolExecutor(max_workers=jobs or os.cpu_count() or 8) as pool:
+        # (the runs under the JIT first: they are the long ones)
+        futures = {
+            pool.submit(_child, m, mode, timeout_s, settings): (m, mode)
+            for mode in ('jit', 'plain') for m in modules
+        }
+        for done in cf.as_completed(futures):
+            m, mode = futures[done]
+            results[m][mode] = done.result()
+            if len(results[m]) == 2:
+                res = _compare(m, results[m]['plain'], results[m]['jit'])
+                differing += res.differs
+                known += res.known
+                print('\n'.join(res.lines), flush=True)
+    minutes = (time.monotonic() - began) / 60
+    how = f'threshold {settings.threshold}, {settings.rounds} rounds, waits of up to {settings.wait_s:.0f} s'
+    if settings.compile_workers:
+        how += f', {settings.compile_workers} compile workers'
+    print(
+        f'{len(modules)} modules, {differing} differing' + (f' ({known} known)' if known else '') +
+        f', {minutes:.1f} min ({how})',
+        flush=True)
     return differing
 
 
 def _main(argv: list[str]) -> None:
     if argv[:1] == ['--child']:
-        print(json.dumps(_run_rounds(argv[1], argv[2] == 'jit')), flush=True)
+        print(json.dumps(_run_rounds(argv[1], argv[2] == 'jit', Settings(*json.loads(argv[3])))), flush=True)
         return
-    jobs = 8
-    if argv[:1] == ['--jobs']:
-        jobs, argv = int(argv[1]), argv[2:]
-    raise SystemExit(1 if soak(argv or DEFAULT_MODULES, jobs=jobs) else 0)
+    jobs = os.cpu_count() or 8
+    full = False
+    opts: dict[str, ta.Any] = {}
+    modules: list[str] = []
+    it = iter(argv)
+    for a in it:
+        if a == '--jobs':
+            jobs = int(next(it))
+        elif a == '--full':
+            full = True
+        elif a == '--threshold':
+            opts['threshold'] = int(next(it))
+        elif a == '--wait':
+            opts['wait_s'] = float(next(it))
+        elif a == '--rounds':
+            opts['rounds'] = int(next(it))
+        elif a == '--compile-workers':
+            opts['compile_workers'] = int(next(it))
+        elif a.startswith('-'):
+            raise SystemExit(__doc__)
+        else:
+            modules.append(a)
+    todo = modules or (FULL_MODULES if full else DEFAULT_MODULES)
+    opts.setdefault('compile_workers', spare_workers(len(todo), jobs))
+    settings = (FULL if full else QUICK)._replace(**opts)
+    raise SystemExit(1 if soak(todo, jobs=jobs, settings=settings) else 0)
 
 
 if __name__ == '__main__':

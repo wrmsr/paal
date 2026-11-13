@@ -16,7 +16,7 @@ import sys
 
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..'))
-CORPUS_DIR = os.path.join(ROOT, 'ref', 'qbe', 'test')
+CORPUS_DIR = os.path.join(ROOT, 'paal', 'pyqbe', 'tests', 'cases')  # (a path, not an import: see above)
 
 # the sibling pyqbe package's dotted name, resolved relatively (never imported - see module docstring)
 PYQBE_MODULE = importlib.util.resolve_name('....pyqbe', __package__)

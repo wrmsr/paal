@@ -8,12 +8,12 @@ bit-width analyses: ``usewidthle`` (forward, over uses) and ``defwidthle`` (back
 import dataclasses as dc
 import typing as ta
 
-from . import gvn
 from .bits import bit
 from .bits import bitwidth
 from .cfg import iter_blks
 from .check import check
 from .check import nn
+from .ops import NOP
 from .ops import J
 from .ops import O
 from .ops import is_ext
@@ -40,11 +40,11 @@ from .types import kbase
 from .types import kwide
 from .types import req
 from .types import rtype
+from .util import ISCMP
 from .util import Context
-from .util import argcls
-from .util import is_cmp
 from .util import is_con_bits
 from .util import new_tmp
+from .util import phiarg
 
 
 ##
@@ -67,23 +67,21 @@ _EXT_TBL: ta.Sequence[_Ext] = (
 )
 
 
-def _ext(i: Ins) -> _Ext | None:
-    if not is_ext(i.op):
-        return None
-    return _EXT_TBL[i.op - O.extsb]
+# the extension an op is, per op (None: it is not one)
+_EXT_OF: ta.Sequence[_Ext | None] = tuple(_EXT_TBL[op - O.extsb] if is_ext(op) else None for op in range(NOP))
 
 
-def _visit(fn: Fn, r: Ref, w: int, f: ta.Callable[[Fn, Ref, int], bool]) -> bool:
-    ret = f(fn, r, w)
-    for b in iter_blks(fn):
-        p = b.phi
-        while p is not None:
-            p.visit = 0
-            p = p.link
+def _visit(fn: Fn, r: Ref, w: int, f: ta.Callable[[Fn, Ref, int, list[Phi]], bool]) -> bool:
+    # (the walk marks the phis it visits, and they are unmarked for the next one: every phi starts unmarked - gvn sees
+    # to it before the first walk)
+    seen: list[Phi] = []
+    ret = f(fn, r, w, seen)
+    for p in seen:
+        p.visit = 0
     return ret
 
 
-def _uwl(fn: Fn, r: Ref, w: int) -> bool:
+def _uwl(fn: Fn, r: Ref, w: int, seen: list[Phi]) -> bool:
     check(rtype(r) == RTMP)
     t = fn.tmp[r.val]
     for un in range(t.nuse):
@@ -95,16 +93,17 @@ def _uwl(fn: Fn, r: Ref, w: int) -> bool:
             if p.visit or req(p.to, R):
                 continue
             p.visit = 1
-            if _uwl(fn, p.to, w):
+            seen.append(p)
+            if _uwl(fn, p.to, w, seen):
                 continue
         elif u.type == UINS:
             i = nn(u.u_ins)
-            if i.op == O.copy and _uwl(fn, i.to, w):
+            if i.op == O.copy and _uwl(fn, i.to, w, seen):
                 continue
-            if (e := _ext(i)) is not None:
+            if (e := _EXT_OF[i.op]) is not None:
                 if e.usew <= w:
                     continue
-                if _uwl(fn, i.to, w):
+                if _uwl(fn, i.to, w, seen):
                     continue
             if i.op == O.and_:
                 if req(r, i.arg[0]):
@@ -124,7 +123,7 @@ def usewidthle(fn: Fn, r: Ref, w: int) -> bool:
     return _visit(fn, r, w, _uwl)
 
 
-def _dwl(fn: Fn, r: Ref, w: int) -> bool:
+def _dwl(fn: Fn, r: Ref, w: int, seen: list[Phi]) -> bool:
     if (v := is_con_bits(fn, r)) is not None and bitwidth(v) <= w:
         return True
     if w <= 0:
@@ -147,11 +146,12 @@ def _dwl(fn: Fn, r: Ref, w: int) -> bool:
         if p.visit and p.visit <= w:
             return True
         p.visit = w
-        return all(_dwl(fn, p.arg[n], w) for n in range(p.narg))
+        seen.append(p)
+        return all(_dwl(fn, p.arg[n], w, seen) for n in range(p.narg))
 
     i = t.def_
     if i.op == O.copy:
-        return _dwl(fn, i.arg[0], w)
+        return _dwl(fn, i.arg[0], w, seen)
     if i.op in (O.shr, O.sar):
         if (v := is_con_bits(fn, i.arg[1])) is not None and 0 < v <= 32:
             if i.op == O.shr and w + v >= 32:
@@ -161,18 +161,18 @@ def _dwl(fn: Fn, r: Ref, w: int) -> bool:
                     w = min(31, w + v)
                 else:
                     w = min(32, w + v)
-        return _dwl(fn, i.arg[0], w)
-    if is_cmp(i.op)[0]:
+        return _dwl(fn, i.arg[0], w, seen)
+    if ISCMP[i.op][0]:
         return w >= 1
     if i.op == O.and_:
-        return _dwl(fn, i.arg[0], w) or _dwl(fn, i.arg[1], w)
+        return _dwl(fn, i.arg[0], w, seen) or _dwl(fn, i.arg[1], w, seen)
     if i.op in (O.or_, O.xor):
-        return _dwl(fn, i.arg[0], w) and _dwl(fn, i.arg[1], w)
-    if (e := _ext(i)) is not None:
+        return _dwl(fn, i.arg[0], w, seen) and _dwl(fn, i.arg[1], w, seen)
+    if (e := _EXT_OF[i.op]) is not None:
         if e.zext and e.usew <= w:
             return True
         w = min(w, e.nopw)
-        return _dwl(fn, i.arg[0], w)
+        return _dwl(fn, i.arg[0], w, seen)
 
     return False
 
@@ -254,47 +254,72 @@ def _narrower(fn: Fn, r: Ref, cls: int) -> bool:
     return rtype(r) == RTMP and bool(kwide(cls)) and not kwide(fn.tmp[r.val].cls)
 
 
-def copyref(fn: Fn, b: Blk, i: Ins, con01: list[Ref]) -> Ref:
-    if i.op == O.copy:
+# the ops copyref has a rule for (but copy, which it takes first): every other op's result is no copy of anything
+_COPYREF: ta.Sequence[bool] = tuple(
+    (o := optab[op]).hasid or o.idemp or o.cmpeqwl or o.cmplgtewl or op == O.and_ or is_ext(op) for op in range(NOP)
+)
+
+_OCOPY = int(O.copy)
+
+
+def copyref(
+        fn: Fn,
+        b: Blk,
+        i: Ins,
+        con01: list[Ref],
+        zeroval: ta.Callable[[Fn, Blk, Ref, int], tuple[bool, int]],
+) -> Ref:
+    """
+    qbe copyref(): the ref i's result is a copy of, or R. `zeroval` is gvn's inference of a value's being zero or not
+    from the jumps that dominate a block.
+    """
+
+    op = i.op
+    if op == _OCOPY:
         return i.arg[0]
+    if not _COPYREF[op]:
+        return R
+    o = optab[op]
+    a0, a1 = i.arg
+    same = a0.val == a1.val and a0.type == a1.type
 
     # op identity value
     if (
-            optab[i.op].hasid
+            o.hasid
             and kbase(i.cls) == 0  # integer only - fp NaN!
-            and req(i.arg[1], con01[optab[i.op].idval])
-            and (not optab[i.op].cmpeqwl or _isw1(fn, i.arg[0]))
-            and not _narrower(fn, i.arg[0], i.cls)
+            and req(a1, con01[o.idval])
+            and (not o.cmpeqwl or _isw1(fn, a0))
+            and not _narrower(fn, a0, i.cls)
     ):
-        return i.arg[0]
+        return a0
 
     # idempotent op with identical args
-    if optab[i.op].idemp and req(i.arg[0], i.arg[1]):
-        return i.arg[0]
+    if o.idemp and same:
+        return a0
 
     # integer cmp with identical args
-    if (optab[i.op].cmpeqwl or optab[i.op].cmplgtewl) and req(i.arg[0], i.arg[1]):
-        return con01[optab[i.op].eqval]
+    if (o.cmpeqwl or o.cmplgtewl) and same:
+        return con01[o.eqval]
 
     # cmpeq/ne 0 with 0/non-0 inference
-    if optab[i.op].cmpeqwl and req(i.arg[1], CON_Z):
-        ok, z = gvn.zeroval(fn, b, i.arg[0], argcls(i, 0))
+    if o.cmpeqwl and req(a1, CON_Z):
+        ok, z = zeroval(fn, b, a0, o.argcls[0][i.cls])
         if ok:
-            return con01[optab[i.op].eqval ^ z ^ 1]
+            return con01[o.eqval ^ z ^ 1]
 
     # redundant and mask
     if (
-            i.op == O.and_
-            and (v := is_con_bits(fn, i.arg[1])) is not None
+            op == O.and_
+            and (v := is_con_bits(fn, a1)) is not None
             and (v > 0 and ((v + 1) & v) == 0)
-            and defwidthle(fn, i.arg[0], bitwidth(v))
+            and defwidthle(fn, a0, bitwidth(v))
     ):
-        return i.arg[0]
+        return a0
 
-    if i.cls == KW and i.op in (O.extsw, O.extuw):
-        return i.arg[0]
+    if i.cls == KW and op in (O.extsw, O.extuw):
+        return a0
 
-    if (e := _ext(i)) is not None and rtype(i.arg[0]) == RTMP:
+    if (e := _EXT_OF[op]) is not None and rtype(a0) == RTMP:
         t = fn.tmp[i.arg[0].val]
         check(kbase(t.cls) == 0)
 
@@ -320,16 +345,10 @@ def copyref(fn: Fn, b: Blk, i: Ins, con01: list[Ref]) -> Ref:
 def _phieq(pa: Phi, pb: Phi) -> bool:
     check(pa.narg == pb.narg)
     for n in range(pa.narg):
-        r = _phiarg_of(pb, pa.blk[n])
+        r = phiarg(pb, pa.blk[n])
         if not req(pa.arg[n], r):
             return False
     return True
-
-
-def _phiarg_of(p: Phi, b: Blk) -> Ref:
-    from .util import phiarg
-
-    return phiarg(p, b)
 
 
 def phicopyref(fn: Fn, b: Blk, p: Phi, con01: list[Ref]) -> Ref:

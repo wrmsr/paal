@@ -253,6 +253,7 @@ class JitRuntime:
         # True while the JIT thread is compiling a request (observability: idle = queue empty and not busy)
         self._busy = 0  # compile threads with a compile in flight (docs/54: there may be several)
         self._compiles = 0  # every compile attempted, for observing that a workload has settled (bench)
+        self._optimized = 0  # the optimizing compiles among them that landed (what a soak's rounds got to run)
         self._threads: list[threading.Thread] = []
         self._workers: int = 0  # compile threads with a text-stage worker subprocess each (install(compile_workers=))
         # {a callee's code address -> the optimized codes whose plans waited on it} (docs/50): when a code at that
@@ -267,6 +268,10 @@ class JitRuntime:
     @property
     def compiles(self) -> int:
         return self._compiles
+
+    @property
+    def optimized_compiles(self) -> int:
+        return self._optimized
 
     def is_idle(self) -> bool:
         """No compile in progress and none queued - nothing is compiling concurrently with the caller."""
@@ -444,6 +449,8 @@ class JitRuntime:
                 cheap and compiled.metadata.get('inline_pending') and retiers < _MAX_RETIERS
             ) else 0
             _rt.attach_code(code, compiled.mem, 0, compiled.metadata, retier, _runs_under_monitoring(code))
+            with self._lock:
+                self._optimized += 1
             # What the new code's deopts are counted from is read now that it is the code that runs - not when its
             # compile began (docs/62). The code it replaced ran on through the compile, a stormed site deopting on every
             # call - tens of thousands a second in a hot function, sixty-four in no time at all - and counted from

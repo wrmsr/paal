@@ -5,20 +5,24 @@ Classifies immediates (12-bit, shifted, cmn-negatable), recognizes logical immed
 arguments into registers, and lowers comparisons/conditional jumps onto cmp/cmn/fcmpe + flag reads.
 """
 import sys
+import typing as ta
 
 from ..bits import MASK64
 from ..bits import wrap32
 from ..bits import wrap64
 from ..cfg import iter_blks
 from ..check import check
+from ..check import die
 from ..check import err
 from ..check import nn
 from ..ops import JJF
+from ..ops import NOP
 from ..ops import OALLOC
 from ..ops import OALLOC1
 from ..ops import OFLAG
 from ..ops import J
 from ..ops import O
+from ..ops import optab
 from ..types import CADDR
 from ..types import CALL
 from ..types import CBITS
@@ -40,15 +44,12 @@ from ..types import R
 from ..types import Ref
 from ..types import kbase
 from ..types import kwide
-from ..types import req
 from ..types import rtype
+from ..util import ISCMP
 from ..util import Context
-from ..util import argcls
 from ..util import cmpop
 from ..util import emit
-from ..util import emiti
 from ..util import get_con
-from ..util import idup
 from ..util import intern
 from ..util import is_cmp
 from ..util import new_con
@@ -122,6 +123,23 @@ def arm64_logimm(x: int, k: int) -> bool:
     return (n & ((n + (n & ((-n) & MASK64))) & MASK64)) & MASK64 == 0
 
 
+# What _sel does with an instruction, per op.
+_SEMIT = 0  # emitted as it is, its arguments fixed
+_SNOP = 1
+_SCMP = 2
+_SALLOC = 3
+_SCALL = 4
+
+_SELKIND: ta.Sequence[int] = tuple(
+    _SALLOC if OALLOC <= op <= OALLOC1 else
+    _SCMP if ISCMP[op][0] else
+    _SCALL if op == O.call else
+    _SNOP if op == O.nop else
+    _SEMIT
+    for op in range(NOP)
+)
+
+
 class _Arm64Isel:
     def __init__(self, ctx: Context) -> None:
         super().__init__()
@@ -131,7 +149,7 @@ class _Arm64Isel:
     def _fixarg(self, r: Ref, k: int, phi: bool, fn: Fn) -> Ref:
         t_ = self._ctx.T
         r0 = r
-        if rtype(r0) == RCON:
+        if r0.type == RCON:
             c = fn.con[r0.val]
             # qbe 80d745c: an extern address (any target) or an apple thread-local is materialized in a register, and
             # any offset is added afterwards - for an extern, after the GOT load (the GOT entry is for the symbol
@@ -175,7 +193,7 @@ class _Arm64Isel:
                 emit(self._ctx, O.load, k, r1, r2, R)
                 emit(self._ctx, O.copy, KL, r2, Ref(RCON, fn.ncon - 1), R)
             return r1
-        if rtype(r0) == RTMP:
+        if r0.type == RTMP and r0.val != 0:
             s = fn.tmp[r0.val].slot
             if s == -1:
                 return r0
@@ -223,29 +241,48 @@ class _Arm64Isel:
         return False
 
     def _sel(self, i: Ins, fn: Fn) -> None:
-        if OALLOC <= i.op <= OALLOC1:
-            i0pos = self._ctx.curi - 1
-            salloc(self._ctx, i.to, i.arg[0], fn)
-            i0 = self._ctx.insb[i0pos]
+        """
+        qbe sel(), of an instruction the caller gives up (qbe passes a copy): where it is emitted, it is the instruction
+        itself that goes to the buffer, its arguments fixed in place.
+        """
+
+        ctx = self._ctx
+        kind = _SELKIND[i.op]
+        if kind == _SALLOC:
+            i0pos = ctx.curi - 1
+            salloc(ctx, i.to, i.arg[0], fn)
+            i0 = ctx.insb[i0pos]
             i0.arg[0] = self._fixarg(i0.arg[0], KL, False, fn)
             return
-        ok, ck, cc = is_cmp(i.op)
-        if ok:
-            emit(self._ctx, OFLAG, i.cls, i.to, R, R)
-            i0 = self._ctx.insb[self._ctx.curi]
+        if kind == _SCMP:
+            _, ck, cc = ISCMP[i.op]
+            emit(ctx, OFLAG, i.cls, i.to, R, R)
+            i0 = ctx.insb[ctx.curi]
             if self._selcmp(i.arg, ck, fn):
                 i0.op = OFLAG + cmpop(cc)
             else:
                 i0.op = OFLAG + cc
             return
-        if i.op == O.call and self._callable(i.arg[0], fn):
-            emiti(self._ctx, i)
+        if kind == _SNOP:
             return
-        if i.op != O.nop:
-            emiti(self._ctx, i)
-            iarg = self._ctx.insb[self._ctx.curi]  # fixarg() can change curi
-            iarg.arg[0] = self._fixarg(iarg.arg[0], argcls(i, 0), False, fn)
-            iarg.arg[1] = self._fixarg(iarg.arg[1], argcls(i, 1), False, fn)
+        curi = ctx.curi
+        if curi == 0:
+            die('emit, too many instructions')
+        ctx.curi = curi = curi - 1
+        ctx.insb[curi] = i
+        if kind == _SCALL and self._callable(i.arg[0], fn):
+            return
+        # (_fixarg leaves a temporary that names no fast local as it is: most arguments)
+        tmp = fn.tmp
+        arg = i.arg
+        acls = optab[i.op].argcls
+        k = i.cls
+        r = arg[0]
+        if r.type != RTMP or tmp[r.val].slot != -1:
+            arg[0] = self._fixarg(r, acls[0][k], False, fn)
+        r = arg[1]
+        if r.type != RTMP or tmp[r.val].slot != -1:
+            arg[1] = self._fixarg(r, acls[1][k], False, fn)
 
     def _seljmp(self, b: Blk, fn: Fn) -> None:
         if b.jmp.type in (J.ret0, J.jmp, J.hlt):
@@ -255,12 +292,13 @@ class _Arm64Isel:
         use = -1
         b.jmp.arg = R
         ir = None
-        idx = b.nins
-        while idx > 0:
-            idx -= 1
-            if req(b.ins[idx].to, r):
-                use = fn.tmp[r.val].nuse
-                ir = b.ins[idx]
+        rt = r.type
+        rv = r.val
+        for i in reversed(b.ins):
+            to = i.to
+            if to.val == rv and to.type == rt:
+                use = fn.tmp[rv].nuse
+                ir = i
                 break
         if ir is not None and use == 1:
             ok, ck, cc = is_cmp(ir.op)
@@ -295,8 +333,10 @@ class _Arm64Isel:
             al += 1
             n *= 2
 
+        ctx = self._ctx
+        sel = self._sel
         for b in iter_blks(fn):
-            self._ctx.curi = NINS
+            ctx.curi = NINS
             for sb in (b.s1, b.s2):
                 if sb is None:
                     break
@@ -309,11 +349,10 @@ class _Arm64Isel:
                     p.arg[a] = self._fixarg(p.arg[a], p.cls, True, fn)
                     p = p.link
             self._seljmp(b, fn)
-            idx = b.nins
-            while idx != 0:
-                idx -= 1
-                self._sel(b.ins[idx].copy(), fn)
-            idup(b, self._ctx.insb[self._ctx.curi:NINS])
+            for i in reversed(b.ins):
+                sel(i, fn)
+            # (the instructions in the buffer become the block's own: nothing reads a slot before writing it)
+            b.ins = ctx.insb[ctx.curi:NINS]
 
         if self._ctx.debug['I']:
             from .. import parse  # deferred to avoid import cycle headaches

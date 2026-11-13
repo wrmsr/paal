@@ -9,7 +9,10 @@ map. ``curi`` and ``T`` are reassigned, so other modules must access them as ``u
 
 qbe's pool allocators (``alloc``/``freeall``) and growable vectors (``vnew``/``vgrow``) have no counterpart here:
 objects are constructed directly and lists grow natively. Wherever C copies ``Ins`` structs by value out of the scratch
-buffer (``idup``/``add_ins``/``emiti``), this port copies the objects, preserving value semantics.
+buffer (``idup``/``add_ins``/``emiti``), these helpers copy the objects, preserving value semantics. A pass that fills
+the buffer with a block's new instructions may instead make the buffer's objects the block's own
+(``b.ins = ctx.insb[ctx.curi:NINS]``), and put an instruction it is done with into the buffer as it is: a slot is never
+read before it is written again, so nothing else gets to see the shared object.
 """
 import dataclasses as dc
 import typing as ta
@@ -18,6 +21,7 @@ from .bits import wrap64
 from .check import check
 from .check import die
 from .check import err
+from .ops import NOP
 from .ops import OCMPD
 from .ops import OCMPD1
 from .ops import OCMPL
@@ -50,7 +54,6 @@ from .types import CIUGE
 from .types import CIUGT
 from .types import CIULE
 from .types import CIULT
-from .types import CON
 from .types import CUNDEF
 from .types import KD
 from .types import KL
@@ -69,7 +72,6 @@ from .types import BSet
 from .types import Con
 from .types import Fn
 from .types import Ins
-from .types import NumTable
 from .types import Phi
 from .types import R
 from .types import Ref
@@ -114,9 +116,11 @@ class Context:
         # valid.
         self.typ: list[Typ] = []
 
-        # The instruction scratch buffer (qbe's `Ins insb[NIns], *curi`). One shared zero Ins fills unused slots,
-        # mirroring C's zero-initialized static array; slots are only ever written by whole-object reassignment.
-        self.insb: list[Ins] = [Ins()] * NINS
+        # The instruction scratch buffer (qbe's `Ins insb[NIns], *curi`). Slots are only ever written by whole-object
+        # reassignment, and none is read before it is written - so an unwritten slot is None, not an Ins as C's zeroed
+        # array would have it: a list of a million references to None is made and dropped, for every compile, at a
+        # quarter of the cost of one to an object that has to count them.
+        self.insb: list[Ins] = ta.cast('list[Ins]', [None] * NINS)
         self.curi: int = 0
 
         # The selected target (qbe main.c's `Target T`), set via set_target() before compiling.
@@ -230,29 +234,43 @@ def str_(ctx: Context, id_: int) -> str:
 ##
 
 
+_ONOP = int(O.nop)
+
+
 def add_ins(vins: list[Ins], i: Ins) -> None:
-    if i.op == O.nop:
-        return
-    vins.append(i.copy())
+    if i.op != _ONOP:
+        arg = i.arg
+        vins.append(Ins(i.op, i.cls, i.to, [arg[0], arg[1]], i.iid))
 
 
 def add_bins(vins: list[Ins], b: Blk) -> None:
     for i in b.ins:
-        add_ins(vins, i)
+        if i.op != _ONOP:
+            arg = i.arg
+            vins.append(Ins(i.op, i.cls, i.to, [arg[0], arg[1]], i.iid))
+
+
+def _build_iscmp() -> tuple[tuple[bool, int, int], ...]:
+    tab = [(False, 0, 0)] * NOP
+    for op in range(OCMPW, OCMPW1 + 1):
+        tab[op] = (True, KW, op - OCMPW)
+    for op in range(OCMPL, OCMPL1 + 1):
+        tab[op] = (True, KL, op - OCMPL)
+    for op in range(OCMPS, OCMPS1 + 1):
+        tab[op] = (True, KS, NCMPI + op - OCMPS)
+    for op in range(OCMPD, OCMPD1 + 1):
+        tab[op] = (True, KD, NCMPI + op - OCMPD)
+    return tuple(tab)
+
+
+# is_cmp's answer per op: it is asked of every instruction, several times a compile
+ISCMP: ta.Sequence[tuple[bool, int, int]] = _build_iscmp()
 
 
 def is_cmp(op: int) -> tuple[bool, int, int]:
     """qbe iscmp(): (is-comparison, operand class, comparison code)."""
 
-    if OCMPW <= op <= OCMPW1:
-        return True, KW, op - OCMPW
-    if OCMPL <= op <= OCMPL1:
-        return True, KL, op - OCMPL
-    if OCMPS <= op <= OCMPS1:
-        return True, KS, NCMPI + op - OCMPS
-    if OCMPD <= op <= OCMPD1:
-        return True, KD, NCMPI + op - OCMPD
-    return False, 0, 0
+    return ISCMP[op]
 
 
 def igroup(b: Blk, n: int) -> tuple[int, int]:
@@ -261,41 +279,50 @@ def igroup(b: Blk, n: int) -> tuple[int, int]:
     par/arg runs, call+args, sel runs).
     """
 
-    ie = b.nins
+    ins = b.ins
+    op = ins[n].op
+    if not GROUPED[op]:
+        return n, n + 1
+    ie = len(ins)
     i = n
-    op = b.ins[i].op
     if op == O.blit0:
         return i, i + 2
     if op == O.blit1:
         return i - 1, i + 1
     if is_par(op):
-        while i > 0 and is_par(b.ins[i - 1].op):
+        while i > 0 and is_par(ins[i - 1].op):
             i -= 1
         i0 = i
-        while i < ie and is_par(b.ins[i].op):
+        while i < ie and is_par(ins[i].op):
             i += 1
         return i0, i
     if op == O.call or is_arg(op):
-        while i > 0 and is_arg(b.ins[i - 1].op):
+        while i > 0 and is_arg(ins[i - 1].op):
             i -= 1
         i0 = i
-        while i < ie and b.ins[i].op != O.call:
+        while i < ie and ins[i].op != O.call:
             i += 1
         check(i < ie)
         return i0, i + 1
     if op == O.sel1:
-        while i > 0 and b.ins[i - 1].op == O.sel1:
+        while i > 0 and ins[i - 1].op == O.sel1:
             i -= 1
         i -= 1
-        check(b.ins[i].op == O.sel0)
+        check(ins[i].op == O.sel0)
         op = O.sel0
     if op == O.sel0:
         i0 = i
         i += 1
-        while i < ie and b.ins[i].op == O.sel1:
+        while i < ie and ins[i].op == O.sel1:
             i += 1
         return i0, i
     return n, n + 1
+
+
+# the ops igroup groups with their neighbours; every other instruction is a group of its own
+GROUPED: ta.Sequence[bool] = tuple(
+    op in (O.blit0, O.blit1, O.call, O.sel0, O.sel1) or is_par(op) or is_arg(op) for op in range(NOP)
+)
 
 
 def argcls(i: Ins, n: int) -> int:
@@ -303,14 +330,20 @@ def argcls(i: Ins, n: int) -> int:
 
 
 def emit(ctx: Context, op: int, k: int, to: Ref, arg0: Ref, arg1: Ref) -> None:
-    if ctx.curi == 0:
+    curi = ctx.curi
+    if curi == 0:
         die('emit, too many instructions')
-    ctx.curi -= 1
-    ctx.insb[ctx.curi] = Ins(op, k, to, [arg0, arg1])
+    ctx.curi = curi = curi - 1
+    ctx.insb[curi] = Ins(op, k, to, [arg0, arg1])
 
 
 def emiti(ctx: Context, i: Ins) -> None:
-    emit(ctx, i.op, i.cls, i.to, i.arg[0], i.arg[1])
+    curi = ctx.curi
+    if curi == 0:
+        die('emit, too many instructions')
+    ctx.curi = curi = curi - 1
+    arg = i.arg
+    ctx.insb[curi] = Ins(i.op, i.cls, i.to, [arg[0], arg[1]])
 
 
 def nopify(i: Ins) -> None:
@@ -323,7 +356,7 @@ def nopify(i: Ins) -> None:
 
 
 def idup(b: Blk, ins: ta.Iterable[Ins]) -> None:
-    b.ins = [i.copy() for i in ins]
+    b.ins = [Ins(i.op, i.cls, i.to, [(arg := i.arg)[0], arg[1]], i.iid) for i in ins]
 
 
 # (negation, swap) per comparison code; -1 negation for float codes (qbe cmptab).
@@ -386,8 +419,8 @@ def phicls(t: int, tmp: list[Tmp]) -> int:
 
 def phiargn(p: Phi | None, b: Blk) -> int:
     if p is not None:
-        for n in range(p.narg):
-            if p.blk[n] is b:
+        for n, pb in enumerate(p.blk):
+            if pb is b:
                 return n
     return -1
 
@@ -399,21 +432,19 @@ def phiarg(p: Phi, b: Blk) -> Ref:
 
 
 def new_tmp(ctx: Context, prfx: str | None, k: int, fn: Fn) -> Ref:
-    t = fn.ntmp
-    tmp = Tmp()
-    fn.tmp.append(tmp)
+    tmps = fn.tmp
+    t = len(tmps)
     if prfx is not None:
-        ctx._tmp_counter += 1
-        tmp.name = f'{prfx}.{ctx._tmp_counter}'
-    tmp.cls = k
-    tmp.slot = -1
-    tmp.nuse = 1
-    tmp.ndef = 1
+        ctx._tmp_counter = n = ctx._tmp_counter + 1
+        # (name, def_, use, ndef, nuse, bid, cost, slot, cls)
+        tmps.append(Tmp(f'{prfx}.{n}', None, None, 1, 1, 0, 0, -1, k))
+    else:
+        tmps.append(Tmp('', None, None, 1, 1, 0, 0, -1, k))
     return TMP(t)
 
 
 def chuse(r: Ref, du: int, fn: Fn) -> None:
-    if rtype(r) == RTMP:
+    if r.type == RTMP and r.val != 0:
         fn.tmp[r.val].nuse += du
 
 
@@ -421,32 +452,49 @@ def _index_cons(fn: Fn) -> None:
     # qbe scans fn.con from 1 for the first constant equal to the wanted one, on every newcon/getcon: quadratic in the
     # constants, which paal's code has thousands of (every baked address). The same answer from a dict of first indices
     # - brought up to date with whatever was appended since (isel appends constants too; nothing rewrites one).
-    for i in range(fn.con_indexed, fn.ncon):
-        c = fn.con[i]
-        fn.con_index.setdefault((c.type, c.sym.type, c.sym.id, c.bits), i)
+    con = fn.con
+    con_index = fn.con_index
+    con_bits = fn.con_bits
+    for i in range(fn.con_indexed, len(con)):
+        c = con[i]
+        con_index.setdefault((c.type, c.sym.type, c.sym.id, c.bits), i)
         if c.type == CBITS:
-            fn.con_bits.setdefault(c.bits, i)
-    fn.con_indexed = fn.ncon
+            con_bits.setdefault(c.bits, i)
+    fn.con_indexed = len(con)
+
+
+# (a function's constants are referred to as often as its temporaries; the refs of the common indices are made once)
+_NCONS = 1 << 13
+_CONS = tuple(Ref(RCON, i) for i in range(_NCONS))
 
 
 def new_con(c0: Con, fn: Fn) -> Ref:
-    c0.bits = wrap64(c0.bits)
-    _index_cons(fn)
-    i = fn.con_index.get((c0.type, c0.sym.type, c0.sym.id, c0.bits))
-    if i is not None:
-        return CON(i)
-    fn.con.append(c0.copy())
-    return CON(fn.ncon - 1)
+    bits = c0.bits
+    if not -0x8000000000000000 <= bits <= 0x7FFFFFFFFFFFFFFF:
+        bits = wrap64(bits)
+    c0.bits = bits
+    con = fn.con
+    if fn.con_indexed != len(con):
+        _index_cons(fn)
+    sym = c0.sym
+    i = fn.con_index.get((c0.type, sym.type, sym.id, bits))
+    if i is None:
+        i = len(con)
+        con.append(Con(c0.type, Sym(sym.type, sym.id), bits, c0.flt))
+    return _CONS[i] if i < _NCONS else Ref(RCON, i)
 
 
 def get_con(val: int, fn: Fn) -> Ref:
-    val = wrap64(val)
-    _index_cons(fn)
-    c = fn.con_bits.get(val)
-    if c is not None:
-        return CON(c)
-    fn.con.append(Con(type=CBITS, bits=val))
-    return CON(fn.ncon - 1)
+    if not -0x8000000000000000 <= val <= 0x7FFFFFFFFFFFFFFF:
+        val = wrap64(val)
+    con = fn.con
+    if fn.con_indexed != len(con):
+        _index_cons(fn)
+    i = fn.con_bits.get(val)
+    if i is None:
+        i = len(con)
+        con.append(Con(CBITS, Sym(), val))
+    return _CONS[i] if i < _NCONS else Ref(RCON, i)
 
 
 def add_con(c0: Con, c1: Con, m: int) -> bool:
@@ -470,7 +518,7 @@ def add_con(c0: Con, c1: Con, m: int) -> bool:
 def is_con_bits(fn: Fn, r: Ref) -> int | None:
     """qbe isconbits(): the CBits payload of r, or None."""
 
-    if rtype(r) == RCON:
+    if r.type == RCON:
         c = fn.con[r.val]
         if c.type == CBITS:
             return c.bits
@@ -504,24 +552,31 @@ def dumpts(bs: BSet, tmp: list[Tmp], f: ta.TextIO) -> None:
     f.write(' ]\n')
 
 
-def runmatch(code: ta.Sequence[int], tn: NumTable, ref: Ref, var: list[Ref]) -> None:
+# The isel matcher's view of a temporary (qbe struct Num): its number, its operands' numbers, its operands. A block's
+# table maps the temporaries the block defines; any other temporary is NUM_TMP.
+Num: ta.TypeAlias = tuple[int, int, int, Ref, Ref]
+NUM_TMP: Num = (2, 0, 0, R, R)
+
+
+def runmatch(code: ta.Sequence[int], tn: ta.Mapping[int, Num], ref: Ref, var: list[Ref]) -> None:
     """The mgen-generated matcher bytecode interpreter (see amd64/isel.py)."""
 
-    check(rtype(ref) == RTMP)
+    if ref.type != RTMP or ref.val == 0:
+        check(False)
     stk: list[Ref] = []
     pc = 0
+    get = tn.get
     while (bc := code[pc]) != 0:
-        if bc in (1, 2):  # pushsym, push
-            check(len(stk) < 20)
-            check(rtype(ref) == RTMP)
-            nl = tn[ref.val].nl
-            nr = tn[ref.val].nr
+        if bc == 1 or bc == 2:  # pushsym, push
+            if len(stk) >= 20 or ref.type != RTMP or ref.val == 0:
+                check(False)
+            _, nl, nr, l, r = get(ref.val, NUM_TMP)
             if bc == 1 and nl > nr:
-                stk.append(tn[ref.val].l)
-                ref = tn[ref.val].r
+                stk.append(l)
+                ref = r
             else:
-                stk.append(tn[ref.val].r)
-                ref = tn[ref.val].l
+                stk.append(r)
+                ref = l
             pc += 1
         elif bc == 3:  # set
             pc += 1
@@ -529,16 +584,19 @@ def runmatch(code: ta.Sequence[int], tn: NumTable, ref: Ref, var: list[Ref]) -> 
             if code[pc + 1] == 0:
                 return
             # fall through to pop
-            check(len(stk) > 0)
+            if not stk:
+                check(False)
             ref = stk.pop()
             pc += 1
         elif bc == 4:  # pop
-            check(len(stk) > 0)
+            if not stk:
+                check(False)
             ref = stk.pop()
             pc += 1
         elif bc == 5:  # switch
-            check(rtype(ref) == RTMP)
-            n = tn[ref.val].n
+            if ref.type != RTMP or ref.val == 0:
+                check(False)
+            n = get(ref.val, NUM_TMP)[0]
             s = pc + 1
             i = code[s]
             s += 1
@@ -551,5 +609,6 @@ def runmatch(code: ta.Sequence[int], tn: NumTable, ref: Ref, var: list[Ref]) -> 
                 i -= 1
             pc += code[s]
         else:  # jump
-            check(bc >= 10)
+            if bc < 10:
+                check(False)
             pc = bc - 10

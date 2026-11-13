@@ -1,13 +1,15 @@
 """
 CodeBuffer accumulates assembled output as a sequence of pieces: literal bytes (with relocations), label bindings,
 alignment padding, fixed-size patches (e.g. arm64 branches awaiting a label offset), and variable-size relaxable items
-(e.g. amd64 jmp/jcc that may be rel8 or rel32).
+(e.g. amd64 jmp/jcc that may be rel8 or rel32). Literal bytes put one after another are one piece - a run - so the
+layout walks the labels, branches and alignments of a buffer, not its every instruction.
 
 `finish()` runs the classic grow-only relaxation fixpoint: lay every piece out, let each relaxable item grow if its
 current form cannot reach its target, and repeat until stable. Growth monotonicity guarantees termination (and is
 checked - a shrinking item is a bug, and we fail closed on it). Then everything is rendered into a Fragment.
 """
 import abc
+import itertools
 import typing as ta
 
 from ..utils import check
@@ -66,11 +68,14 @@ class _Piece(Abstract):
 
 
 class _BytesPiece(_Piece):
-    def __init__(self, data: bytes, relocations: tuple[Relocation, ...]) -> None:
+    """A run of literal bytes: every `put` since the last piece of another kind."""
+
+    def __init__(self) -> None:
         super().__init__()
 
-        self.data = data
-        self.relocations = relocations
+        self.data = bytearray()
+        # each with where in the run the data it came with starts: its offset is relative to that
+        self.relocations: list[tuple[int, Relocation]] = []
 
     def size_at(self, offset: int) -> int:
         return len(self.data)
@@ -127,6 +132,7 @@ class CodeBuffer:
 
         self._pieces: list[_Piece] = []
         self._bound: set[Label] = set()
+        self._run: _BytesPiece | None = None  # the last piece, while that is literal bytes
 
     #
 
@@ -138,55 +144,94 @@ class CodeBuffer:
             raise LabelError(f'label already bound: {label!r}')
         self._bound.add(label)
         self._pieces.append(_BindPiece(label))
+        self._run = None
 
     def put(self, data: bytes, relocations: ta.Sequence[Relocation] = ()) -> None:
         for r in relocations:
             check.arg(0 <= r.offset <= len(data), lambda: f'relocation offset {r.offset} outside data')
-        self._pieces.append(_BytesPiece(bytes(data), tuple(relocations)))
+        if (run := self._run) is None:
+            run = self._run = _BytesPiece()
+            self._pieces.append(run)
+        if relocations:
+            start = len(run.data)
+            run.relocations.extend([(start, r) for r in relocations])
+        run.data += bytes(data)
 
     def put_patch(self, length: int, encoder: PatchEncoder) -> None:
         check.arg(length > 0)
 
         self._pieces.append(_PatchPiece(length, encoder))
+        self._run = None
 
     def put_relaxable(self, item: RelaxableItem) -> None:
         self._pieces.append(_RelaxablePiece(item))
+        self._run = None
 
     def align(self, alignment: int, filler: AlignmentFiller = fill_zeros) -> None:
         check.arg(alignment > 0)
 
         self._pieces.append(_AlignmentPiece(alignment, filler))
+        self._run = None
 
     #
 
     def _lay_out(self) -> tuple[list[int], dict[Label, int]]:
-        offsets: list[int] = [0] * len(self._pieces)
-        label_offsets: dict[Label, int] = {}
+        pieces = self._pieces
+
+        # What the passes below want of the pieces: each one's size (a relaxable's as last asked - it is asked again
+        # whenever it has been offered the chance to grow), which piece each label is, the relaxables to offer, and the
+        # pieces whose size is where they land (the alignments), to be asked for it every pass.
+        sizes: list[int] = []
+        binds: dict[Label, int] = {}
+        relaxables: list[tuple[int, RelaxableItem]] = []
+        placed: list[int] = []
+        for i, p in enumerate(pieces):
+            if isinstance(p, _BindPiece):
+                sizes.append(0)
+                binds[p.label] = i
+            elif isinstance(p, _BytesPiece):
+                sizes.append(len(p.data))
+            elif isinstance(p, _RelaxablePiece):
+                sizes.append(p.item.size())
+                relaxables.append((i, p.item))
+            elif isinstance(p, _PatchPiece):
+                sizes.append(p.length)
+            else:
+                sizes.append(0)
+                placed.append(i)
+
+        offsets: list[int] = []
 
         def resolve(l: Label) -> int:
             try:
-                return label_offsets[l]
+                return offsets[binds[l]]
             except KeyError:
                 raise LabelError(f'label not bound in this buffer: {l!r}') from None
 
         while True:
+            # each piece's offset is the sum of the sizes before it: a running sum from one placed piece to the next
+            offsets.clear()
             pos = 0
-            for i, p in enumerate(self._pieces):
-                offsets[i] = pos
-                pos += p.size_at(pos)
-                if isinstance(p, _BindPiece):
-                    label_offsets[p.label] = offsets[i]
+            start = 0
+            for i in placed:
+                offsets.extend(itertools.accumulate(sizes[start:i], initial=pos))
+                pos = offsets[-1]
+                pos += pieces[i].size_at(pos)
+                start = i + 1
+            offsets.extend(itertools.accumulate(sizes[start:], initial=pos))
+            offsets.pop()  # (where the buffer ends)
 
             changed = False
-            for i, p in enumerate(self._pieces):
-                if isinstance(p, _RelaxablePiece):
-                    before = p.item.size()
-                    if p.item.relax(offsets[i], resolve):
-                        changed = True
-                    check.state(p.item.size() >= before, 'relaxable items may only grow')
+            for i, item in relaxables:
+                if item.relax(offsets[i], resolve):
+                    changed = True
+                size = item.size()
+                if size < sizes[i]:
+                    check.state(False, 'relaxable items may only grow')
+                sizes[i] = size
 
             if not changed:
-                return offsets, label_offsets
+                return offsets, {l: offsets[i] for l, i in binds.items()}
 
     def finish(self, *, alignment: int = 1) -> Fragment:
         offsets, label_offsets = self._lay_out()
@@ -201,17 +246,28 @@ class CodeBuffer:
         relocations: list[Relocation] = []
 
         for p, off in zip(self._pieces, offsets):
-            check.state(len(out) == off)
+            if len(out) != off:
+                check.state(False)
 
-            if isinstance(p, _BytesPiece):
+            if isinstance(p, _BindPiece):
+                pass
+
+            elif isinstance(p, _BytesPiece):
                 out += p.data
-                for r in p.relocations:
+                for start, r in p.relocations:
                     if isinstance(r.target, Label) and r.target not in label_offsets:
                         raise LabelError(f'relocation targets label not bound in this buffer: {r.target!r}')
-                    relocations.append(r.shifted(off))
+                    relocations.append(r.shifted(off + start))
 
-            elif isinstance(p, _BindPiece):
-                pass
+            elif isinstance(p, _RelaxablePiece):
+                data = p.item.encode(off, resolve)
+                check.state(len(data) == p.item.size(), 'relaxable item encoded wrong size')
+                out += data
+
+            elif isinstance(p, _PatchPiece):
+                data = p.encoder(off, resolve)
+                check.state(len(data) == p.length, 'patch encoder returned wrong size')
+                out += data
 
             elif isinstance(p, _AlignmentPiece):
                 pad = p.size_at(off)
@@ -219,16 +275,6 @@ class CodeBuffer:
                     fill = p.filler(pad)
                     check.state(len(fill) == pad, 'alignment filler returned wrong size')
                     out += fill
-
-            elif isinstance(p, _PatchPiece):
-                data = p.encoder(off, resolve)
-                check.state(len(data) == p.length, 'patch encoder returned wrong size')
-                out += data
-
-            elif isinstance(p, _RelaxablePiece):
-                data = p.item.encode(off, resolve)
-                check.state(len(data) == p.item.size(), 'relaxable item encoded wrong size')
-                out += data
 
             else:
                 raise TypeError(p)

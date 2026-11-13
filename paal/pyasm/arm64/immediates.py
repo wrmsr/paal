@@ -106,8 +106,8 @@ class WideMovMatch:
     imm: Arm64ShiftedImmediate
 
 
-def match_movz(value: int, *, width: int) -> WideMovMatch | None:
-    """Matches values representable as a single movz: a 16-bit chunk at a 16-aligned shift, zeros elsewhere."""
+def movz_chunk(value: int, *, width: int) -> tuple[int, int] | None:
+    """`match_movz`, as the bare (imm16, shift) of the match: what an encoder wants of it."""
 
     check.arg(width in (32, 64))
     if not 0 <= value < (1 << width):
@@ -115,7 +115,15 @@ def match_movz(value: int, *, width: int) -> WideMovMatch | None:
 
     for shift in range(0, width, 16):
         if value == (value & (0xffff << shift)):
-            return WideMovMatch('movz', Arm64ShiftedImmediate((value >> shift) & 0xffff, shift))
+            return (value >> shift) & 0xffff, shift
+    return None
+
+
+def match_movz(value: int, *, width: int) -> WideMovMatch | None:
+    """Matches values representable as a single movz: a 16-bit chunk at a 16-aligned shift, zeros elsewhere."""
+
+    if (chunk := movz_chunk(value, width=width)) is not None:
+        return WideMovMatch('movz', Arm64ShiftedImmediate(*chunk))
     return None
 
 

@@ -123,6 +123,10 @@ class _Spill:
         self._slot4: int = 0  # next slot of 4 bytes
         self._slot8: int = 0  # ditto, 8 bytes
         self._mask: list[BSet] = [BSet(), BSet()]  # class masks
+        self._freg: int = 0  # the registers of mask 1, as bits
+        self._fset: set[int] = set()  # the temporaries of mask 1
+        self._told: dict[int, set[int]] = {}  # _sethint: per register set, the temporaries hinted with it
+        self._slotted: set[int] = set()  # the temporaries that have a slot
 
     def _slot(self, t: int) -> Ref:
         check(t >= TMP0, 'cannot spill register')
@@ -144,6 +148,7 @@ class _Spill:
                     self._slot4 = self._slot8
             s += self._locs
             self._tmp[t].slot = s
+            self._slotted.add(t)
         return SLOT(s)
 
     def _limit(self, b: BSet, k: int, f: BSet | None) -> None:
@@ -155,20 +160,21 @@ class _Spill:
         nt = b.count()
         if nt <= k:
             return
-        tarr = []
-        for t in b:
-            b.clr(t)
-            tarr.append(t)
+        tmp = self._tmp
+        tarr = b.iter_from(0)  # (in increasing order: the sort below is stable, and ties keep it)
+        b.zero()
         if nt > 1:
             if f is None:
-                tarr.sort(key=lambda t: -self._tmp[t].cost)
+                tarr.sort(key=lambda t: -tmp[t].cost)
             else:
                 fst = f
-                tarr.sort(key=lambda t: (not fst.has(t), -self._tmp[t].cost))
+                tarr.sort(key=lambda t: (not fst.has(t), -tmp[t].cost))
         for i in range(min(k, nt)):
             b.set(tarr[i])
         for i in range(max(min(k, nt), 0), nt):
-            self._slot(tarr[i])
+            t = tarr[i]
+            if tmp[t].slot == -1:  # (the others have theirs: most of what a block boundary evicts was evicted before)
+                self._slot(t)
 
     def _limit2(self, b1: BSet, k1: int, k2: int, f: BSet | None) -> None:
         """
@@ -176,23 +182,50 @@ class _Spill:
         fprs are currently in use.
         """
 
+        t_ = self._ctx.T
+        fset = self._fset
+        if not (b1.r & self._freg) and (not fset or fset.isdisjoint(b1.s)):
+            # nothing of the second class in it - the usual case: the second set is empty, and limiting it does nothing
+            if b1.r.bit_count() + len(b1.s) > t_.ngpr - k1:
+                self._limit(b1, t_.ngpr - k1, f)
+            return
         b2 = BSet(len(self._tmp))
         b2.copy(b1)
         b1.inter(self._mask[0])
         b2.inter(self._mask[1])
-        self._limit(b1, self._ctx.T.ngpr - k1, f)
-        self._limit(b2, self._ctx.T.nfpr - k2, f)
+        self._limit(b1, t_.ngpr - k1, f)
+        self._limit(b2, t_.nfpr - k2, f)
         b1.union(b2)
 
     def _sethint(self, u: BSet, r: int) -> None:
-        for t in u.iter_from(TMP0):
-            self._tmp[phicls(t, self._tmp)].hint.m |= r
+        # Every temporary in a register is told, at every instruction, which registers are taken (its phi class's
+        # hint gains their bits). The registers rarely change from one instruction to the next and neither do most
+        # of the temporaries, so what was told is remembered - per set of registers, the temporaries that have it -
+        # and only the others are told. (In any order: a hint only gains bits. A phi class is what it was when this
+        # pass began.)
+        told = self._told.get(r)
+        if told is None:
+            if len(self._told) >= 32:
+                self._told.clear()
+            told = self._told[r] = set()
+        new = u.s - told
+        if new:
+            tmp = self._tmp
+            for t in new:
+                p = tmp[t].phi
+                if p:
+                    p = phicls(t, tmp)
+                else:
+                    p = t
+                tmp[p].hint.m |= r
+            told |= new
 
     def _reloads(self, u: BSet, v: BSet) -> None:
         """Reloads temporaries in u that are not in v from their slots."""
 
-        for t in u.iter_from(TMP0):
-            if not v.has(t):
+        d = u.s - v.s
+        if d:
+            for t in sorted(d):
                 emit(self._ctx, O.load, self._tmp[t].cls, TMP(t), self._slot(t), R)
 
     def _store(self, r: Ref, s: int) -> None:
@@ -267,13 +300,21 @@ class _Spill:
         self._locs = fn.slot
         self._slot4 = 0
         self._slot8 = 0
-        for t in range(ntmp):
-            k = 0
+        self._told = {}
+        self._slotted = {t for t in range(TMP0, ntmp) if fn.tmp[t].slot != -1}
+        tmp = fn.tmp
+        freg = 0
+        for t in range(min(TMP0, ntmp)):
             if t_.fpr0 <= t < t_.fpr0 + t_.nfpr:
-                k = 1
-            if t >= TMP0:
-                k = kbase(self._tmp[t].cls)
-            self._mask[k].set(t)
+                freg |= 1 << t
+        # (kbase is 0 or 1 - or -1, of a temporary with no class, which indexes the second mask too)
+        fset = {t for t in range(TMP0, ntmp) if kbase(tmp[t].cls) != 0}
+        self._freg = freg
+        self._fset = fset
+        self._mask[0].r = ((1 << min(TMP0, ntmp)) - 1) & ~freg
+        self._mask[0].s = set(range(TMP0, ntmp)) - fset
+        self._mask[1].r = freg
+        self._mask[1].s = set(fset)
 
         for bn in range(fn.nblk - 1, -1, -1):
             b = fn.rpo[bn]
@@ -327,48 +368,60 @@ class _Spill:
                 self._limit2(v, 0, 0, None)
                 if not v.has(t):
                     b.jmp.arg = self._slot(t)
-            for t in b.out.iter_from(TMP0):
-                if not v.has(t):
+            # (live out of the block and not in a register: in a slot - which most of them have by now)
+            need = b.out.s - v.s - self._slotted
+            if need:
+                for t in sorted(need):
                     self._slot(t)
             b.out.copy(v)
 
             # 2. process the block instructions
-            self._ctx.curi = NINS
-            idx = b.nins
+            ctx = self._ctx
+            ctx.curi = NINS
+            ins = b.ins
+            mem = fn.mem
+            memargs = nn(t_.memargs)
+            copy = O.copy
+            idx = len(ins)
             while idx != 0:
                 idx -= 1
-                i = b.ins[idx]
-                if self._regcpy(i):
+                i = ins[idx]
+                arg = i.arg
+                a0 = arg[0]
+                if i.op == copy and a0.type == RTMP and 0 < a0.val < TMP0:  # _regcpy(i)
                     idx = self._dopm(b, idx, v)
                     continue
                 w.zero()
                 lvarg = [False, False]
-                if not req(i.to, R):
-                    check(rtype(i.to) == RTMP)
-                    t = i.to.val
-                    if v.has(t):
-                        v.clr(t)
+                to = i.to
+                tv = to.val
+                if to.type != RTMP:  # check(rtype(i.to) == RTMP), of a result that is not R
+                    check(False)
+                if tv != 0:  # not req(i.to, R)
+                    if v.has(tv):
+                        v.clr(tv)
                     else:
                         # make sure we have a reg for the result
-                        check(t >= TMP0, 'dead reg')
-                        v.set(t)
-                        w.set(t)
-                j = nn(t_.memargs)(i.op)
+                        check(tv >= TMP0, 'dead reg')
+                        v.set(tv)
+                        w.set(tv)
+                j = memargs(i.op)
                 for n in range(2):
-                    if rtype(i.arg[n]) == RMEM:
+                    if arg[n].type == RMEM:  # (rtype differs from .type only for the null ref, an RTMP)
                         j -= 1
                 for n in range(2):
-                    rt = rtype(i.arg[n])
+                    a = arg[n]
+                    rt = a.type
                     if rt == RMEM:
-                        m = fn.mem[i.arg[n].val]
-                        if rtype(m.base) == RTMP:
+                        m = mem[a.val]
+                        if m.base.type == RTMP and m.base.val != 0:
                             v.set(m.base.val)
                             w.set(m.base.val)
-                        if rtype(m.index) == RTMP:
+                        if m.index.type == RTMP and m.index.val != 0:
                             v.set(m.index.val)
                             w.set(m.index.val)
-                    elif rt == RTMP:
-                        t = i.arg[n].val
+                    elif rt == RTMP and a.val != 0:
+                        t = a.val
                         lvarg[n] = v.has(t)
                         v.set(t)
                         if j <= 0:
@@ -377,22 +430,22 @@ class _Spill:
                 u.copy(v)
                 self._limit2(v, 0, 0, w)
                 for n in range(2):
-                    if rtype(i.arg[n]) == RTMP:
-                        t = i.arg[n].val
+                    a = arg[n]
+                    if a.type == RTMP and a.val != 0:
+                        t = a.val
                         if not v.has(t):
                             # do not reload if the argument is dead
                             if not lvarg[n]:
                                 u.clr(t)
-                            i.arg[n] = self._slot(t)
+                            arg[n] = self._slot(t)
                 self._reloads(u, v)
-                if not req(i.to, R):
-                    t = i.to.val
-                    self._store(i.to, self._tmp[t].slot)
-                    if t >= TMP0:
+                if tv != 0:
+                    self._store(to, self._tmp[tv].slot)
+                    if tv >= TMP0:
                         # in case i.to was a dead temporary
-                        v.clr(t)
-                emiti(self._ctx, i)
-                r = v.t[0]  # Tmp0 is NBit
+                        v.clr(tv)
+                emit(ctx, i.op, i.cls, to, arg[0], arg[1])
+                r = v.r  # Tmp0 is NBit
                 if r:
                     self._sethint(v, r)
             if b is fn.start:

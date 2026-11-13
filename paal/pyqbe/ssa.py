@@ -9,6 +9,7 @@ import sys
 
 from . import parse
 from .cfg import dom
+from .cfg import dom_spans
 from .cfg import fill_dom
 from .cfg import fill_fron
 from .cfg import iter_blks
@@ -18,6 +19,7 @@ from .check import die
 from .check import err
 from .check import nn
 from .live import fill_live
+from .ops import NOP
 from .ops import O
 from .ops import is_ext
 from .ops import is_load
@@ -37,7 +39,6 @@ from .types import WSW
 from .types import WUB
 from .types import WUW
 from .types import Blk
-from .types import BSet
 from .types import Fn
 from .types import Ins
 from .types import Phi
@@ -86,140 +87,212 @@ def add_use(
         tmp.use.append(u)
 
 
+def _op_width(op: int) -> int:
+    w = WFULL
+    if is_parbh(op):
+        w = WSB + (op - O.parsb)
+    if is_load(op) and op != O.load:
+        w = WSB + (op - O.loadsb)
+    if is_ext(op):
+        w = WSB + (op - O.extsb)
+    if is_cmp(op)[0]:
+        w = WUB
+    return w
+
+
+# Tmp.width by the op defining the temporary: for a result of any class but Kw, and for one of class Kw - where a word
+# is the full width
+_WIDTHS = tuple(_op_width(op) for op in range(NOP))
+_WIDTHS_KW = tuple(WFULL if w in (WSW, WUW) else w for w in _WIDTHS)
+
+
 def fill_use(fn: Fn) -> None:
     """Fill usage, width, phi, and class information; must not change .visit fields."""
 
     tmp = fn.tmp
-    for t in range(TMP0, fn.ntmp):
-        tmp[t].def_ = None
-        tmp[t].bid = -1
-        tmp[t].ndef = 0
-        tmp[t].nuse = 0
-        tmp[t].cls = 0
-        tmp[t].phi = 0
-        tmp[t].width = WFULL
-        tmp[t].use = []
+    ntmp = len(tmp)
+    # the new use lists, by temporary: appended to here and counted (Tmp.nuse) at the end. A register's temporary has
+    # no list - its uses go to add_use, which drops them
+    uses: list[list[Use]] = [[] for _ in range(ntmp)]
+    for t in range(TMP0, ntmp):
+        tm = tmp[t]
+        tm.def_ = None
+        tm.bid = -1
+        tm.ndef = 0
+        tm.nuse = 0
+        tm.cls = 0
+        tm.phi = 0
+        tm.width = WFULL
+        tm.use = uses[t]
     for b in iter_blks(fn):
+        bid = b.id
         p = b.phi
         while p is not None:
-            if p.to.type != RTMP or p.to.val == 0:  # check(rtype(p.to) == RTMP)
+            to = p.to
+            if to.type != RTMP or to.val == 0:  # check(rtype(p.to) == RTMP)
                 check(False)
-            tp = p.to.val
-            tmp[tp].bid = b.id
-            tmp[tp].ndef += 1
-            tmp[tp].cls = p.cls
-            tp = phicls(tp, fn.tmp)
-            for a in range(p.narg):
-                pa = p.arg[a]
-                if pa.type == RTMP and pa.val != 0:  # rtype(pa) == RTMP
-                    t = pa.val
-                    add_use(tmp[t], UPHI, b, phi=p)
-                    t = phicls(t, fn.tmp)
+            tp = to.val
+            tm = tmp[tp]
+            tm.bid = bid
+            tm.ndef += 1
+            tm.cls = p.cls
+            if tm.phi:
+                tp = phicls(tp, tmp)
+            for pa in p.arg:
+                t = pa.val
+                if pa.type == RTMP and t != 0:  # rtype(pa) == RTMP
+                    if t >= TMP0:
+                        uses[t].append(Use(UPHI, bid, None, p))
+                    else:
+                        add_use(tmp[t], UPHI, b, phi=p)
+                    if tmp[t].phi:
+                        t = phicls(t, tmp)
                     if t != tp:
                         tmp[t].phi = tp
             p = p.link
-        for idx in range(b.nins):
-            i = b.ins[idx]
+        for idx, i in enumerate(b.ins):
             i.iid = idx
-            if i.to.type != RTMP or i.to.val != 0:  # not req(i.to, R)
-                if i.to.type != RTMP:  # check(rtype(i.to) == RTMP): val != 0 already
-                    check(False)
-                w = WFULL
-                if is_parbh(i.op):
-                    w = WSB + (i.op - O.parsb)
-                if is_load(i.op) and i.op != O.load:
-                    w = WSB + (i.op - O.loadsb)
-                if is_ext(i.op):
-                    w = WSB + (i.op - O.extsb)
-                if is_cmp(i.op)[0]:
-                    w = WUB
-                if w in (WSW, WUW) and i.cls == KW:
-                    w = WFULL
-                t = i.to.val
-                tmp[t].width = w
-                tmp[t].def_ = i
-                tmp[t].bid = b.id
-                tmp[t].ndef += 1
-                tmp[t].cls = i.cls
-            for m in range(2):
-                am = i.arg[m]
-                if am.type == RTMP and am.val != 0:  # rtype(am) == RTMP
-                    add_use(tmp[am.val], UINS, b, ins=i)
-        ja = b.jmp.arg
-        if ja.type == RTMP and ja.val != 0:
-            add_use(tmp[ja.val], UJMP, b)
+            to = i.to
+            if to.type != RTMP:  # check(rtype(i.to) == RTMP), for any but the null ref
+                check(False)
+            t = to.val
+            if t != 0:
+                tm = tmp[t]
+                tm.width = (_WIDTHS_KW if i.cls == KW else _WIDTHS)[i.op]
+                tm.def_ = i
+                tm.bid = bid
+                tm.ndef += 1
+                tm.cls = i.cls
+            for a in i.arg:
+                if a.type == RTMP:
+                    t = a.val
+                    if t >= TMP0:
+                        uses[t].append(Use(UINS, bid, i))
+                    elif t != 0:  # (0 is the null ref)
+                        add_use(tmp[t], UINS, b, ins=i)
+        a = b.jmp.arg
+        if a.type == RTMP:
+            t = a.val
+            if t >= TMP0:
+                uses[t].append(Use(UJMP, bid))
+            elif t != 0:
+                add_use(tmp[t], UJMP, b)
+    for t in range(TMP0, ntmp):
+        tmp[t].nuse = len(uses[t])
 
 
 def _refindex(ctx: Context, t: int, fn: Fn) -> Ref:
     return new_tmp(ctx, fn.tmp[t].name, fn.tmp[t].cls, fn)
 
 
+def _defblks(fn: Fn) -> dict[int, list[Blk]]:
+    """The blocks holding an instruction that defines it, per temporary - in layout order."""
+
+    defblks: dict[int, list[Blk]] = {}
+    for b in iter_blks(fn):
+        for i in b.ins:
+            to = i.to
+            if to.type == RTMP and to.val >= TMP0:
+                bs = defblks.get(to.val)
+                if bs is None:
+                    defblks[to.val] = [b]
+                elif bs[-1] is not b:
+                    bs.append(b)
+    return defblks
+
+
 def _phiins(ctx: Context, fn: Fn) -> None:
     ssa_input = ctx.options['ssa_input']
-    u = BSet(fn.nblk)
-    defs = BSet(fn.nblk)
-    nt = fn.ntmp
-    for t in range(TMP0, nt):
-        fn.tmp[t].visit = 0
-        if fn.tmp[t].phi != 0:
+    tmp = fn.tmp
+    rpo = fn.rpo
+    # qbe walks every instruction of the function for each temporary that gets this far - and each temporary without a
+    # definition does, of which a function can have thousands. The walk zeroes every block's visit count and acts on
+    # the blocks defining the temporary. Here those blocks come from an index made at the first walk (a walk changes
+    # the definitions of its own temporary only), and from the second walk on the only counts to zero are the ones
+    # the walk before raised (`counted`).
+    defblks: dict[int, list[Blk]] | None = None
+    counted: list[Blk] = []
+    u: set[int] = set()  # the ids of the blocks on stk
+    for t in range(TMP0, fn.ntmp):
+        tm = tmp[t]
+        tm.visit = 0
+        if tm.phi != 0:
             continue
-        if fn.tmp[t].ndef == 1:
-            ok = True
-            defb = fn.tmp[t].bid
-            use = nn(fn.tmp[t].use)
-            for n in range(fn.tmp[t].nuse):
-                ok = ok and use[n].bid == defb
-            if ok or defb == nn(fn.start).id:
+        if tm.ndef == 1:
+            defb = tm.bid
+            use = tm.use
+            if use is None:
+                use = nn(use)
+            if len(use) != tm.nuse:
+                use = [use[n] for n in range(tm.nuse)]
+            for us in use:
+                if us.bid != defb:
+                    break
+            else:
+                continue
+            if defb == nn(fn.start).id:
                 continue
             # paal extension (opt-in, util.options['ssa_input']): a single definition whose block dominates every use is
             # already SSA - no phi can be needed (the temp cannot be live into any block of its def's dominance
             # frontier). Upstream only recognizes the same-block and start-block cases and otherwise rescans the whole
             # function for this temp, which makes SSA construction quadratic on input that is already SSA.
-            if ssa_input and all(
-                    use[n].type != UPHI and dom(fn.rpo[defb], fn.rpo[use[n].bid])
-                    for n in range(fn.tmp[t].nuse)
-            ):
-                continue
-        u.zero()
+            if ssa_input:
+                for us in use:
+                    if us.type == UPHI or not dom(rpo[defb], rpo[us.bid]):
+                        break
+                else:
+                    continue
+        if defblks is None:
+            defblks = _defblks(fn)
+            for b in iter_blks(fn):
+                b.visit = 0
+        else:
+            for b in counted:
+                b.visit = 0
+            counted.clear()
         k = KX
         stk: list[Blk] = []
-        for b in iter_blks(fn):
-            b.visit = 0
-            r = R
+        for b in defblks.get(t, ()):
+            r: Ref | None = None
             for i in b.ins:
-                if not req(r, R):
-                    if req(i.arg[0], TMP(t)):
-                        i.arg[0] = r
-                    if req(i.arg[1], TMP(t)):
-                        i.arg[1] = r
-                if req(i.to, TMP(t)):
+                if r is not None:
+                    arg = i.arg
+                    a = arg[0]
+                    if a.type == RTMP and a.val == t:
+                        arg[0] = r
+                    a = arg[1]
+                    if a.type == RTMP and a.val == t:
+                        arg[1] = r
+                to = i.to
+                if to.type == RTMP and to.val == t:
                     if not b.out.has(t):
                         r = _refindex(ctx, t, fn)
                         i.to = r
                     else:
-                        if not u.has(b.id):
-                            u.set(b.id)
+                        if b.id not in u:
+                            u.add(b.id)
                             stk.append(b)
                         k, bad = clsmerge(k, i.cls)
                         if bad:
                             die('invalid input')
-            if not req(r, R) and req(b.jmp.arg, TMP(t)):
-                b.jmp.arg = r
-        defs.copy(u)
+            if r is not None:
+                a = b.jmp.arg
+                if a.type == RTMP and a.val == t:
+                    b.jmp.arg = r
+        defs = frozenset(u)
         while stk:
-            fn.tmp[t].visit = t
+            tm.visit = t
             b = stk.pop()
-            u.clr(b.id)
-            for n in range(b.nfron):
-                a = b.fron[n]
-                a.visit += 1
-                if a.visit == 1:
-                    if a.in_.has(t):
-                        p = Phi(cls=k, to=TMP(t), link=a.phi)
-                        a.phi = p
-                        if not defs.has(a.id) and not u.has(a.id):
-                            u.set(a.id)
-                            stk.append(a)
+            u.discard(b.id)
+            for fb in b.fron:
+                fb.visit += 1
+                if fb.visit == 1:
+                    counted.append(fb)
+                    if fb.in_.has(t):
+                        fb.phi = Phi(cls=k, to=TMP(t), link=fb.phi)
+                        if fb.id not in defs and fb.id not in u:
+                            u.add(fb.id)
+                            stk.append(fb)
 
 
 @dc.dataclass(slots=True)
@@ -304,7 +377,10 @@ def ssa(ctx: Context, fn: Fn) -> None:
     fill_fron(fn)
     fill_live(ctx, fn)
     _phiins(ctx, fn)
-    _renblk(ctx, nn(fn.start), stk, fn)
+    # _renblk renames the temporaries _phiins left a visit mark on, and tests every reference in the function to find
+    # them: with no mark on any temporary - the usual case for code that came in SSA form - it has nothing to do
+    if any(t.visit for t in fn.tmp):
+        _renblk(ctx, nn(fn.start), stk, fn)
     ctx.debug['L'] = d
     if ctx.debug['N']:
         sys.stderr.write('\n> After SSA construction:\n')
@@ -320,49 +396,70 @@ def _phicheck(p: Phi, b: Blk, t: Ref) -> bool:
     return False
 
 
+def _usecheck(ctx: Context, fn: Fn, t: Tmp, b: Blk, r: Ref, i: Ins | None) -> None:
+    """ssacheck's check of each use of one definition: of r (the temporary t), in b, by the instruction i or a phi."""
+
+    for un in range(t.nuse):
+        u = nn(t.use)[un]
+        bu = fn.rpo[u.bid]
+        if u.type == UPHI:
+            if _phicheck(nn(u.u_phi), b, r):
+                _ssa_err(ctx, t, bu)
+        elif bu is b:
+            if i is not None and u.type == UINS and nn(u.u_ins).iid <= i.iid:
+                _ssa_err(ctx, t, bu)
+        elif not sdom(b, bu):
+            _ssa_err(ctx, t, bu)
+
+
 def ssacheck(ctx: Context, fn: Fn) -> None:
     """Require use and ssa."""
 
-    for tv in range(TMP0, fn.ntmp):
-        t = fn.tmp[tv]
+    tmp = fn.tmp
+    rpo = fn.rpo
+    for t in tmp[TMP0:]:
         if t.ndef > 1:
             err(ctx, f'ssa temporary %{t.name} defined more than once')
         if t.nuse > 0 and t.ndef == 0:
-            bu = fn.rpo[nn(t.use)[0].bid]
+            bu = rpo[nn(t.use)[0].bid]
             _ssa_err(ctx, t, bu)
+    # Whether the defining block dominates the block of a use is asked of sdom() in qbe, once per use: a walk up the
+    # dominator tree from the use, to the root for what the start block defines. For an instruction's result the
+    # question is answered here from a numbering of the tree (dom_spans) - the same checks in the same order, as
+    # _usecheck spells them. Where the numbering does not stand for sdom(), _usecheck does the work.
+    first, last = dom_spans(fn) or ([], [])
+    nrpo = len(first)
     for b in iter_blks(fn):
         p = b.phi
         while p is not None:
             r = p.to
-            t = fn.tmp[r.val]
-            for un in range(t.nuse):
-                u = nn(t.use)[un]
-                bu = fn.rpo[u.bid]
-                if u.type == UPHI:
-                    if _phicheck(nn(u.u_phi), b, r):
-                        _ssa_err(ctx, t, bu)
-                else:
-                    if bu is not b and not sdom(b, bu):
-                        _ssa_err(ctx, t, bu)
+            _usecheck(ctx, fn, tmp[r.val], b, r, None)
             p = p.link
+        bid = b.id
+        numbered = 0 <= bid < nrpo and rpo[bid] is b
+        lo = first[bid] if numbered else -1
+        hi = last[bid] if numbered else -1
         for i in b.ins:
-            if rtype(i.to) != RTMP:
-                continue
             r = i.to
-            t = fn.tmp[r.val]
-            for un in range(t.nuse):
-                u = nn(t.use)[un]
-                bu = fn.rpo[u.bid]
-                if u.type == UPHI:
-                    if _phicheck(nn(u.u_phi), b, r):
-                        _ssa_err(ctx, t, bu)
-                else:
-                    if bu is b:
-                        if u.type == UINS and nn(u.u_ins).iid <= i.iid:
-                            _ssa_err(ctx, t, bu)
-                    else:
-                        if not sdom(b, bu):
-                            _ssa_err(ctx, t, bu)
+            if r.type != RTMP or r.val == 0:  # rtype(i.to) != RTMP
+                continue
+            t = tmp[r.val]
+            use = t.use
+            if not numbered or use is None or len(use) != t.nuse:
+                _usecheck(ctx, fn, t, b, r, i)
+                continue
+            iid = i.iid
+            for u in use:
+                fu = first[u.bid]
+                ty = u.type
+                if ty == UPHI:
+                    if _phicheck(u.u_phi or nn(u.u_phi), b, r):
+                        _ssa_err(ctx, t, rpo[u.bid])
+                elif fu == lo:  # in b
+                    if ty == UINS and (u.u_ins or nn(u.u_ins)).iid <= iid:
+                        _ssa_err(ctx, t, rpo[u.bid])
+                elif not lo < fu <= hi:
+                    _ssa_err(ctx, t, rpo[u.bid])
 
 
 def _ssa_err(ctx: Context, t: Tmp, bu: Blk) -> None:

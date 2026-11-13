@@ -36,6 +36,7 @@ from .check import check
 from .check import die
 from .check import err
 from .emit import _stash  # noqa: PLC2701
+from .types import CBITS
 from .types import DB
 from .types import DEND
 from .types import DH
@@ -43,6 +44,8 @@ from .types import DL
 from .types import DSTART
 from .types import DW
 from .types import DZ
+from .types import RCON
+from .types import Con
 from .types import Dat
 from .types import Lnk
 from .util import Context
@@ -105,6 +108,75 @@ def _abs_kind(arch: Arch, size: int) -> RelocationKind:
 def _decode_string(lit: str) -> bytes:
     # a data string as the text frontend reads `.ascii "..."`
     return lit[1:-1].encode('utf-8').decode('unicode_escape').encode('latin-1')
+
+
+##
+# The memo of assembled instructions the target emitters share.
+#
+# Jitted code repeats itself: the same instruction over the same registers, slots and constants recurs all through a
+# function, and from one function to the next. So what a target's `_emitins` assembles for an Ins is kept, under a key
+# holding everything of the Ins its emission reads, and an Ins met before costs a lookup - no template, no operands, no
+# encoding. A memo is per flavor: whatever else, outside the Ins, the emission depends on (each emitter says what).
+#
+# The memos live as long as the process and are shared by its compiling threads, without a lock: an entry is bytes, it
+# is the same whichever thread computes it, and a lost race only computes it twice. A memo that reaches INS_MEMO_MAX
+# entries is emptied and starts over - what recurs is back in it within a function - so a process that compiles forever
+# holds at most that many entries (some 10 MB) a flavor.
+
+
+INS_MEMO_MAX = 1 << 15
+
+InsMemo: ta.TypeAlias = dict[tuple[ta.Any, ...], bytes]
+
+_INS_MEMOS: dict[ta.Hashable, InsMemo] = {}
+
+
+# an instruction as pyasm's encoders hand it over: its bytes, its relocations
+Encoded: ta.TypeAlias = tuple[bytes, ta.Sequence[Relocation]]
+
+
+def ins_memo(flavor: ta.Hashable) -> InsMemo:
+    """A flavor's memo, made when it is first asked for."""
+
+    try:
+        return _INS_MEMOS[flavor]
+    except KeyError:
+        return _INS_MEMOS.setdefault(flavor, {})
+
+
+def forget_ins_memos() -> None:
+    """Empty every memo: for a measurement that is to start from what a new process has."""
+
+    for memo in list(_INS_MEMOS.values()):
+        memo.clear()
+
+
+def con_key(c: Con) -> ta.Hashable:
+    """
+    A constant operand's part of a memo key: its bits - or None for what is not to be keyed on: a symbol's address
+    (which relocates, and whose name is the compile's own), and bits that are not exactly an int (pyasm tells a bool or
+    a float from the int it equals, which a key would not).
+    """
+
+    if c.type == CBITS and type(c.bits) is int:
+        return (RCON, c.bits)
+    return None
+
+
+def remember(memo: InsMemo, key: tuple[ta.Any, ...], encoded: ta.Sequence[Encoded]) -> None:
+    """Keep what an Ins assembled to - unless its key has a None in it (a ref not to be keyed on), or it relocates."""
+
+    if None in key:
+        return
+    for _, relocations in encoded:
+        if relocations:
+            return
+    if len(memo) >= INS_MEMO_MAX:
+        memo.clear()
+    memo[key] = b''.join([data for data, _ in encoded])
+
+
+##
 
 
 _ASSEMBLERS: ta.Mapping[Arch, ta.Callable[[], AssemblerBase]] = {

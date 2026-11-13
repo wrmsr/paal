@@ -6,16 +6,17 @@ between, removes unused eliminable instructions, sinks cheap ops to their point 
 within blocks (dfs over the in-block dependencies, honoring igroup runs).
 """
 import sys
+import typing as ta
 
 from . import parse
 from .cfg import dom
 from .cfg import fill_depth
 from .cfg import fill_loop
 from .cfg import iter_blks
-from .cfg import lca
 from .check import check
 from .check import die
 from .check import nn
+from .ops import NOP
 from .ops import O
 from .ops import is_alloc
 from .ops import is_load
@@ -33,15 +34,16 @@ from .types import Ins
 from .types import Phi
 from .types import R
 from .types import Ref
+from .types import Tmp
 from .types import kbase
 from .types import req
 from .types import rtype
+from .util import GROUPED
+from .util import ISCMP
 from .util import Context
 from .util import add_ins
 from .util import emiti
-from .util import idup
 from .util import igroup
-from .util import is_cmp
 from .util import new_tmp
 from .util import nopify
 
@@ -52,20 +54,36 @@ from .util import nopify
 NOBID = -1
 
 
-def _isdivwl(i: Ins) -> bool:
-    if i.op in (O.div, O.rem, O.udiv, O.urem):
-        return kbase(i.cls) == 0
-    return False
+# Per op: 1 for one that is pinned to its place, 2 for a division - pinned when it is an integer one (it can trap).
+PIN: ta.Sequence[int] = tuple(
+    1 if optab[op].pinned else 2 if op in (O.div, O.rem, O.udiv, O.urem) else 0 for op in range(NOP)
+)
+
+# Per op, likewise: a pinned instruction that can be eliminated if unused.
+_ELIM: ta.Sequence[int] = tuple(
+    1 if is_load(op) or is_alloc(op) else 2 if op in (O.div, O.rem, O.udiv, O.urem) else 0 for op in range(NOP)
+)
+
+# Per op: the argument that is an address _sink looks at (a load's first, a store's second), or -1.
+_ADDRARG: ta.Sequence[int] = tuple(0 if is_load(op) else 1 if is_store(op) else -1 for op in range(NOP))
+
+_CHEAP: ta.Sequence[bool] = tuple(
+    op in (O.neg, O.add, O.sub, O.mul, O.and_, O.or_, O.xor, O.sar, O.shr, O.shl) or ISCMP[op][0] for op in range(NOP)
+)
+
+_ONOP = int(O.nop)
 
 
 def pinned(i: Ins) -> bool:
-    return optab[i.op].pinned or _isdivwl(i)
+    p = PIN[i.op]
+    return p == 1 or (p == 2 and i.cls >> 1 == 0)
 
 
 def _canelim(i: Ins) -> bool:
     """Pinned ins that can be eliminated if unused."""
 
-    return is_load(i.op) or is_alloc(i.op) or _isdivwl(i)
+    p = _ELIM[i.op]
+    return p == 1 or (p == 2 and i.cls >> 1 == 0)
 
 
 class _Gcm:
@@ -75,7 +93,7 @@ class _Gcm:
         self._ctx = ctx
 
     def _schedearly(self, fn: Fn, r: Ref) -> int:
-        if rtype(r) != RTMP:
+        if r.type != RTMP or r.val == 0:
             return 0
 
         t = fn.tmp[r.val]
@@ -83,10 +101,12 @@ class _Gcm:
             return t.gcmbid
 
         b = fn.rpo[t.bid]
-        if t.def_ is not None:
-            check(0 <= t.def_.iid < b.nins)
+        d = t.def_
+        if d is not None:
+            if not 0 <= d.iid < len(b.ins):
+                check(False)
             t.gcmbid = 0  # mark as visiting
-            t.gcmbid = self._earlyins(fn, b, t.def_)
+            t.gcmbid = self._earlyins(fn, b, d)
         else:
             # phis do not move
             t.gcmbid = t.bid
@@ -104,29 +124,48 @@ class _Gcm:
         return b.id if pinned(i) else b0
 
     def _earlyblk(self, fn: Fn, bid: int) -> None:
+        tmp = fn.tmp
+        early = self._schedearly
         b = fn.rpo[bid]
         p = b.phi
         while p is not None:
-            for n in range(p.narg):
-                self._schedearly(fn, p.arg[n])
+            for r in p.arg:
+                early(fn, r)
             p = p.link
         for i in b.ins:
-            if pinned(i):
-                self._schedearly(fn, i.arg[0])
-                self._schedearly(fn, i.arg[1])
-        self._schedearly(fn, b.jmp.arg)
+            pin = PIN[i.op]
+            if pin == 1 or (pin == 2 and i.cls >> 1 == 0):
+                # (_schedearly has nothing to do for most: no temporary, or one it has placed)
+                r, r1 = i.arg
+                if r.type == RTMP and r.val != 0 and tmp[r.val].gcmbid == NOBID:
+                    early(fn, r)
+                if r1.type == RTMP and r1.val != 0 and tmp[r1.val].gcmbid == NOBID:
+                    early(fn, r1)
+        early(fn, b.jmp.arg)
 
     def _lcabid(self, fn: Fn, bid1: int, bid2: int) -> int:
         """Least common ancestor in dom tree."""
 
         if bid1 == NOBID:
             return bid2
-        if bid2 == NOBID:
+        if bid2 in (NOBID, bid1):
             return bid1
 
-        b = lca(fn.rpo[bid1], fn.rpo[bid2])
-        check(b is not None)
-        return b.id
+        # (cfg.lca, in place: each step is to a block's dominator, which every block this far down has)
+        b1: ta.Any = fn.rpo[bid1]
+        b2: ta.Any = fn.rpo[bid2]
+        d1 = b1.depth
+        d2 = b2.depth
+        while d1 > d2:
+            b1 = b1.idom
+            d1 -= 1
+        while d2 > d1:
+            b2 = b2.idom
+            d2 -= 1
+        while b1 is not b2:
+            b1 = b1.idom
+            b2 = b2.idom
+        return b1.id
 
     def _bestbid(self, fn: Fn, earlybid: int, latebid: int) -> int:
         if latebid == NOBID:
@@ -148,7 +187,7 @@ class _Gcm:
     def _schedlate(self, fn: Fn, r: Ref) -> int:
         """Return lca bid of ref uses."""
 
-        if rtype(r) != RTMP:
+        if r.type != RTMP or r.val == 0:
             return NOBID
 
         t = fn.tmp[r.val]
@@ -163,23 +202,34 @@ class _Gcm:
         # reuse gcmbid for late bid
         t.gcmbid = t.bid
         latebid = NOBID
-        for un in range(t.nuse):
-            u = nn(t.use)[un]
-            check(u.bid < fn.nblk)
-            b = fn.rpo[u.bid]
-            if u.type == UPHI:
-                uselatebid = self._latephi(fn, nn(u.u_phi), r)
-            elif u.type == UINS:
-                uselatebid = self._lateins(fn, b, nn(u.u_ins), r)
-            elif u.type == UJMP:
-                uselatebid = self._latejmp(b, r)
-            else:
-                uselatebid = die('unreachable')
-            latebid = self._lcabid(fn, latebid, uselatebid)
+        nuse = t.nuse
+        if nuse:
+            rpo = fn.rpo
+            nblk = fn.nblk
+            use = nn(t.use)
+            for un in range(nuse):
+                u = use[un]
+                if u.bid >= nblk:
+                    check(False)
+                b = rpo[u.bid]
+                ut = u.type
+                if ut == UINS:
+                    uselatebid = self._lateins(fn, b, nn(u.u_ins), r)
+                elif ut == UPHI:
+                    uselatebid = self._latephi(fn, nn(u.u_phi), r)
+                elif ut == UJMP:
+                    uselatebid = self._latejmp(b, r)
+                else:
+                    uselatebid = die('unreachable')
+                if latebid == NOBID:
+                    latebid = uselatebid
+                elif uselatebid != latebid:
+                    latebid = self._lcabid(fn, latebid, uselatebid)
         # latebid may be NOBID if the temp is used in fixed instructions that may be eliminated and are themselves
         # unused transitively
 
-        if t.def_ is not None and not pinned(t.def_):
+        d = t.def_
+        if d is not None and not pinned(d):
             t.gcmbid = self._bestbid(fn, earlybid, latebid)
         # else, keep the early one
 
@@ -189,11 +239,15 @@ class _Gcm:
     def _lateins(self, fn: Fn, b: Blk, i: Ins, r: Ref) -> int:
         """Returns lca bid of uses or NOBID if the definition can be eliminated."""
 
-        check(0 <= i.iid < b.nins)
-        check(req(i.arg[0], r) or req(i.arg[1], r))
+        if not 0 <= i.iid < len(b.ins):
+            check(False)
+        r0, r1 = i.arg
+        if (r0.val != r.val or r0.type != r.type) and (r1.val != r.val or r1.type != r.type):
+            check(False)
 
         latebid = self._schedlate(fn, i.to)
-        if pinned(i):
+        pin = PIN[i.op]
+        if pin == 1 or (pin == 2 and i.cls >> 1 == 0):
             if latebid == NOBID and _canelim(i):
                 return NOBID
             return b.id
@@ -234,16 +288,21 @@ class _Gcm:
                 prev = p
             p = p.link
 
+        late = self._schedlate
         for i in b.ins:
-            if pinned(i):
-                self._schedlate(fn, i.to)
+            pin = PIN[i.op]
+            if pin == 1 or (pin == 2 and i.cls >> 1 == 0):
+                late(fn, i.to)
 
     def _addgcmins(self, fn: Fn, vins: list[Ins]) -> None:
+        """Append each instruction - itself: the caller gives it up - to the end of its target block."""
+
         for i in vins:
             check(rtype(i.to) == RTMP)
             t = fn.tmp[i.to.val]
             b = fn.rpo[t.gcmbid]
-            add_ins(b.ins, i)
+            if i.op != _ONOP:
+                b.ins.append(i)
 
     def _gcmmove(self, fn: Fn) -> None:
         """Move live instructions to the end of their target block; use-before-def errors are fixed by _schedblk."""
@@ -265,44 +324,79 @@ class _Gcm:
             nopify(i)
         self._addgcmins(fn, vins)
 
-    def _schedins(self, fn: Fn, b: Blk, n: int, vins: list[Ins]) -> int:
-        """Dfs ordering; returns the index past the scheduled group."""
+    def _schedins(self, tmp: list[Tmp], b: Blk, done: bytearray, n: int, vins: list[Ins]) -> int:
+        """
+        Dfs ordering; returns the index past the scheduled group. An instruction that igroup groups with its neighbours
+        (GROUPED) is scheduled as qbe does it - a copy goes to vins and the instruction is made a nop, which is how
+        igroup sees its group is gone. Any other is scheduled as it is and marked in `done`, which stands for the nop
+        it would be.
+        """
+
+        ins = b.ins
+        i = ins[n]
+        if not GROUPED[i.op]:
+            if done[n]:
+                return n + 1
+            bid = b.id
+            r, r1 = i.arg
+            if r.type == RTMP and r.val != 0:
+                t = tmp[r.val]
+                d = t.def_
+                if t.bid == bid and d is not None and not done[d.iid]:
+                    self._schedins(tmp, b, done, d.iid, vins)
+            if r1.type == RTMP and r1.val != 0:
+                t = tmp[r1.val]
+                d = t.def_
+                if t.bid == bid and d is not None and not done[d.iid]:
+                    self._schedins(tmp, b, done, d.iid, vins)
+            done[n] = 1
+            if i.op != _ONOP:
+                vins.append(i)
+            return n + 1
 
         i0, i1 = igroup(b, n)
+        bid = b.id
         for idx in range(i0, i1):
-            i = b.ins[idx]
-            for m in range(2):
-                if rtype(i.arg[m]) != RTMP:
-                    continue
-                t = fn.tmp[i.arg[m].val]
-                if t.bid != b.id or t.def_ is None:
-                    continue
-                self._schedins(fn, b, t.def_.iid, vins)
+            if done[idx]:
+                continue
+            for r in ins[idx].arg:
+                if r.type == RTMP and r.val != 0:
+                    t = tmp[r.val]
+                    d = t.def_
+                    if t.bid == bid and d is not None and not done[d.iid]:
+                        self._schedins(tmp, b, done, d.iid, vins)
         for idx in range(i0, i1):
-            i = b.ins[idx]
-            add_ins(vins, i)
-            nopify(i)
+            if done[idx]:
+                continue
+            done[idx] = 1
+            i = ins[idx]
+            if GROUPED[i.op]:
+                add_ins(vins, i)
+                nopify(i)
+            elif i.op != _ONOP:
+                vins.append(i)
         return i1
 
     def _schedblk(self, fn: Fn) -> None:
         """Order ins within a block."""
 
+        tmp = fn.tmp
         for b in iter_blks(fn):
             vins: list[Ins] = []
+            nins = len(b.ins)
+            done = bytearray(nins)
             n = 0
-            while n < b.nins:
-                n = self._schedins(fn, b, n, vins)
-            idup(b, vins)
+            while n < nins:
+                n = self._schedins(tmp, b, done, n, vins)
+            b.ins = vins
 
     def _cheap(self, i: Ins) -> bool:
         if kbase(i.cls) != 0:
             return False
-        if i.op in (O.neg, O.add, O.sub, O.mul, O.and_, O.or_, O.xor, O.sar, O.shr, O.shl):
-            return True
-        return is_cmp(i.op)[0]
+        return _CHEAP[i.op]
 
     def _sinkref(self, fn: Fn, b: Blk, r0: Ref) -> Ref:
-        if rtype(r0) != RTMP:
+        if r0.type != RTMP or r0.val == 0:
             return r0
         t = fn.tmp[r0.val]
         if t.def_ is None or t.bid == b.id or pinned(t.def_) or not self._cheap(t.def_):
@@ -323,13 +417,13 @@ class _Gcm:
     def _sink(self, fn: Fn) -> None:
         """Redistribute trivial ops to point of use to reduce register pressure; requires rpo, use; breaks use."""
 
+        sinkref = self._sinkref
         for b in iter_blks(fn):
             for i in b.ins:
-                if is_load(i.op):
-                    i.arg[0] = self._sinkref(fn, b, i.arg[0])
-                elif is_store(i.op):
-                    i.arg[1] = self._sinkref(fn, b, i.arg[1])
-            b.jmp.arg = self._sinkref(fn, b, b.jmp.arg)
+                m = _ADDRARG[i.op]
+                if m >= 0:
+                    i.arg[m] = sinkref(fn, b, i.arg[m])
+            b.jmp.arg = sinkref(fn, b, b.jmp.arg)
         self._addgcmins(fn, self._ctx.insb[self._ctx.curi:NINS])
 
     def gcm(self, fn: Fn) -> None:

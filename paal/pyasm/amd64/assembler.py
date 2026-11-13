@@ -7,13 +7,11 @@ Symbolic and register/memory operands flow straight through the encoder. Registe
 import typing as ta
 
 from ..assembling import AssemblerBase
-from ..bits import fits_sint
 from ..bits import sign_extend
 from ..buffers import LabelResolver
 from ..buffers import RelaxableItem
 from ..labels import Label
-from .encoding import encode_amd64_instruction
-from .instructions import Amd64Instruction
+from .encoding import encode_amd64
 from .operands import Amd64Operand
 from .registers import Amd64Registers
 from .specs import CONDITION_CODES
@@ -46,29 +44,22 @@ class _BranchRelax(RelaxableItem):
         self._target = target
         self._is_jmp = mnemonic == 'jmp'
         self._long = False
-
-    def _short_len(self) -> int:
-        return 2
-
-    def _long_len(self) -> int:
-        return 5 if self._is_jmp else 6
+        self._size = 2  # the rel8 form's; the rel32 form's is 5 (jmp: e9 cd) or 6 (jcc: 0f 8x cd)
 
     def size(self) -> int:
-        return self._long_len() if self._long else self._short_len()
-
-    def _delta(self, offset: int, resolve: LabelResolver, length: int) -> int:
-        return resolve(self._target) - (offset + length)
+        return self._size
 
     def relax(self, offset: int, resolve: LabelResolver) -> bool:
         if self._long:
             return False
-        if not fits_sint(self._delta(offset, resolve, self._short_len()), 8):
-            self._long = True
-            return True
-        return False
+        if -0x80 <= resolve(self._target) - (offset + 2) <= 0x7f:
+            return False
+        self._long = True
+        self._size = 5 if self._is_jmp else 6
+        return True
 
     def encode(self, offset: int, resolve: LabelResolver) -> bytes:
-        delta = self._delta(offset, resolve, self.size())
+        delta = resolve(self._target) - (offset + self._size)
         if self._long:
             if self._is_jmp:
                 return bytes([0xe9]) + sign_extend(delta, 32).to_bytes(4, 'little', signed=True)
@@ -84,8 +75,7 @@ class Amd64Assembler(AssemblerBase, Amd64Registers):
         if (mnemonic == 'jmp' or mnemonic in _JCC_REL8) and len(operands) == 1 and isinstance(operands[0], Label):
             self.buffer.put_relaxable(_BranchRelax(mnemonic, operands[0]))
             return
-        enc = encode_amd64_instruction(Amd64Instruction(mnemonic, operands, lock=lock))
-        self.put_bytes(enc.data, enc.relocations)
+        self.put_bytes(*encode_amd64(mnemonic, operands, lock=lock))
 
     def lock(self, mnemonic: str, *operands: Amd64Operand) -> None:
         """Emit a lock-prefixed (atomic) read-modify-write instruction."""

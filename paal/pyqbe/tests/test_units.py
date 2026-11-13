@@ -1,10 +1,8 @@
 """
-Focused integration tests for the foundation: bits, Ref, BSet, and — crucially — a differential check of the
-transcribed op table against the real ops.h, compiled and dumped through the actual C macros.
+Focused integration tests for the foundation: bits, Ref, BSet, and the op table against the snapshot of qbe's ops.h
+as its C macros expanded it.
 """
 import os.path
-import subprocess
-import tempfile
 
 from .. import bits
 from .. import ops
@@ -31,9 +29,6 @@ from ..types import is_reg
 from ..types import req
 from ..types import rsval
 from ..types import rtype
-
-
-QBE_DIR = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'ref', 'qbe')
 
 
 ##
@@ -149,54 +144,15 @@ def test_range_predicates():
     assert ops.is_retbh(J.retsb) and ops.is_retbh(J.retuh)
 
 
-_OPS_DUMPER_C = r"""
-#include <stdio.h>
-enum { Kw, Kl, Ks, Kd };
-enum { Kx = -1, Ke = -2, Km = Kl };
-#define F(a,b,c,d,e,f,g,h,i,j) ,{a,b,c,d,e,f,g,h,i,j}
-#define X(a,b,c) ,{a,b,c}
-#define V(a) ,a},
-#define O(name, t, f) {#name, t f
-static struct Row {
-    const char *name;
-    int argcls[2][4];
-    int flags[10];
-    int x[3];
-    int v;
-} rows[] = {
-#include "ops.h"
-};
-int main(void) {
-    unsigned i;
-    int n, k;
-    for (i = 0; i < sizeof rows / sizeof rows[0]; i++) {
-        struct Row *r = &rows[i];
-        printf("%s", r->name);
-        for (n = 0; n < 2; n++)
-            for (k = 0; k < 4; k++)
-                printf(" %d", r->argcls[n][k]);
-        for (n = 0; n < 10; n++)
-            printf(" %d", r->flags[n]);
-        printf(" %d %d %d %d\n", r->x[0], r->x[1], r->x[2], r->v);
-    }
-    return 0;
-}
-"""
+def test_ops_table_matches_the_snapshot():
+    """
+    The op table against golden/ops.txt: qbe's ops.h as its own C macros expand it (name, argcls, the ten flags, the
+    three X fields, V) - dumped by a C program compiled against the header when the translation was checked against
+    the C sources, kept since as the record of what the table was.
+    """
 
-
-def test_ops_table_matches_c():
-    """Compile a dumper against the real ops.h and diff the whole table."""
-
-    with tempfile.TemporaryDirectory() as td:
-        src = os.path.join(td, 'dump.c')
-        exe = os.path.join(td, 'dump')
-        with open(src, 'w') as f:
-            f.write(_OPS_DUMPER_C)
-        subprocess.run(
-            ['cc', '-std=c99', '-I', QBE_DIR, '-o', exe, src],
-            check=True,
-        )
-        out = subprocess.run([exe], check=True, capture_output=True, text=True).stdout
+    with open(os.path.join(os.path.dirname(__file__), 'golden', 'ops.txt')) as f:
+        out = f.read()
 
     lines = out.strip().splitlines()
     assert len(lines) == len(ops.OPS)

@@ -16,6 +16,7 @@ from ..check import die
 from ..check import err
 from ..check import nn
 from ..emit import stashbits
+from ..ops import NOP
 from ..ops import OXSEL
 from ..ops import J
 from ..ops import O
@@ -50,28 +51,28 @@ from ..types import SEXT
 from ..types import SLOT
 from ..types import STHR
 from ..types import TMP
+from ..types import TMP0
 from ..types import Addr
 from ..types import Blk
 from ..types import Con
 from ..types import Fn
 from ..types import Ins
-from ..types import NumTable
 from ..types import R
 from ..types import Ref
-from ..types import is_reg
 from ..types import kbase
 from ..types import kwide
 from ..types import req
 from ..types import rtype
+from ..util import ISCMP
+from ..util import NUM_TMP
 from ..util import Context
+from ..util import Num
 from ..util import add_con
 from ..util import argcls
 from ..util import chuse
 from ..util import cmpop
 from ..util import emit
-from ..util import emiti
 from ..util import get_con
-from ..util import idup
 from ..util import intern
 from ..util import is_cmp
 from ..util import new_con
@@ -138,16 +139,15 @@ def _opn(op: int, l: int, r: int) -> int:
     return 2
 
 
-def _refn(r: Ref, tn: NumTable, con: list[Con]) -> int:
-    if rtype(r) == RTMP:
-        if not tn[r.val].n:
-            tn[r.val].n = 2
-        return tn[r.val].n
-    if rtype(r) == RCON:
-        if con[r.val].type != CBITS:
-            return 1
-        n = con[r.val].bits
-        if n in (8, 4, 2, 1):
+def _refn(r: Ref, tn: ta.Mapping[int, Num], con: list[Con]) -> int:
+    t = r.type
+    if t == RTMP:
+        if r.val == 0:
+            return -(1 << 31)
+        return tn.get(r.val, NUM_TMP)[0]
+    if t == RCON:
+        c = con[r.val]
+        if c.type == CBITS and c.bits in (8, 4, 2, 1):
             return 0
         return 1
     return -(1 << 31)
@@ -192,7 +192,7 @@ _MATCHER: ta.Mapping[int, ta.Sequence[int]] = {
 
 
 def _noimm(r: Ref, fn: Fn) -> bool:
-    if rtype(r) != RCON:
+    if r.type != RCON:
         return False
     c = fn.con[r.val]
     if c.type == CADDR:
@@ -204,18 +204,94 @@ def _noimm(r: Ref, fn: Fn) -> bool:
     return die('invalid constant')
 
 
-def _rslot(r: Ref, fn: Fn) -> int:
-    if rtype(r) != RTMP:
-        return -1
-    return fn.tmp[r.val].slot
-
-
 def _hascon(r: Ref, fn: Fn) -> Con | None:
-    if rtype(r) == RCON:
+    if r.type == RCON:
         return fn.con[r.val]
-    if rtype(r) == RMEM:
+    if r.type == RMEM:
         return fn.mem[r.val].offset
     return None
+
+
+# What _sel does with an instruction, per op.
+_SXXX = 0  # no selection: an op that never reaches isel
+_SEMIT = 1  # emitted as it is, its arguments fixed
+_SLOAD = 2
+_SSTORE = 3
+_SNOP = 4
+_SCMP = 5
+_SDIV = 6
+_SSHIFT = 7
+_SUWTOF = 8
+_SULTOF = 9
+_SFTOU = 10
+_SALLOC = 11
+
+
+def _selkind(op: int) -> int:
+    if op in (O.div, O.rem, O.udiv, O.urem):
+        return _SDIV
+    if op in (O.sar, O.shr, O.shl):
+        return _SSHIFT
+    if op == O.uwtof:
+        return _SUWTOF
+    if op == O.ultof:
+        return _SULTOF
+    if op in (O.stoui, O.dtoui):
+        return _SFTOU
+    if op == O.nop:
+        return _SNOP
+    if is_store(op):
+        return _SSTORE
+    if is_load(op):
+        return _SLOAD
+    if op in (
+            O.dbgloc,
+            O.call,
+            O.salloc,
+            O.copy,
+            O.add,
+            O.sub,
+            O.neg,
+            O.mul,
+            O.and_,
+            O.or_,
+            O.xor,
+            O.xtest,
+            O.stosi,
+            O.dtosi,
+            O.swtof,
+            O.sltof,
+            O.exts,
+            O.truncd,
+            O.cast,
+    ) or is_xsel(op) or is_ext(op):
+        return _SEMIT
+    if op in (O.alloc4, O.alloc8, O.alloc16):
+        return _SALLOC
+    if ISCMP[op][0]:
+        return _SCMP
+    return _SXXX
+
+
+_SELKIND: ta.Sequence[int] = tuple(_selkind(op) for op in range(NOP))
+
+# the first of the addressing patterns _amatch tries, in its order, that a number matches (-1: none), and whether the
+# number matches the displacement pattern _adisp folds
+_FIRSTPAT: ta.Sequence[int] = tuple(
+    next((pat for pat in (_POBIS, _POBI1, _PBIS, _POIS, _PBI1) if m & (1 << pat)), -1) for m in _MATCH
+)
+_HASPOB: ta.Sequence[bool] = tuple(bool(m & (1 << _POB)) for m in _MATCH)
+
+_ZFLAG: ta.Sequence[bool] = tuple(bool(o.zflag) for o in amd64_op())
+_LFLAG: ta.Sequence[bool] = tuple(bool(o.lflag) for o in amd64_op())
+
+# the ops _opn numbers; every other op's result is a plain temporary to the matchers (2)
+_OPNOPS: ta.Sequence[bool] = tuple(op in (O.add, O.mul) for op in range(NOP))
+
+_OCALL = int(O.call)
+_OCOPY = int(O.copy)
+_OSEL0 = int(O.sel0)
+_OSEL1 = int(O.sel1)
 
 
 class _Amd64Isel:
@@ -227,58 +303,89 @@ class _Amd64Isel:
     def _fixarg(self, r0: Ref, k: int, i: Ins | None, n: int, fn: Fn) -> Ref:
         """qbe fixarg(); n identifies which arg slot r0 came from (C compares the Ref pointer), -1 for phi args."""
 
-        t_ = self._ctx.T
+        rt = r0.type
+        if rt == RTMP:
+            # (a temporary is the usual argument, and only one that names a fast local needs anything)
+            if r0.val == 0:
+                return r0
+            s = fn.tmp[r0.val].slot
+            if s == -1:
+                return r0
+            # load fast locals' addresses into temporaries right before the instruction
+            r1 = new_tmp(self._ctx, 'isel', KL, fn)
+            emit(self._ctx, O.addr, KL, r1, SLOT(s), R)
+            return r1
+        if rt != RCON and rt != RMEM:
+            return r0
+
+        ctx = self._ctx
+        op = i.op if i is not None else _OCOPY
+        if rt == RCON and k >> 1 == 0 and (cb := fn.con[r0.val]).type == CBITS:
+            # An integer constant, the usual one. Of the cases below it can only be the three that follow, and is in
+            # none of them most of the time.
+            if op == _OCALL and n == 0:
+                # use a temporary register so that we produce an indirect call
+                r1 = new_tmp(ctx, 'isel', KL, fn)
+                emit(ctx, O.copy, KL, r1, r0, R)
+                return r1
+            if op != _OCOPY and k == KL and (cb.bits < -(1 << 31) or cb.bits > (1 << 31) - 1):
+                # load constants that do not fit in a 32bit signed integer into a long temporary
+                r1 = new_tmp(ctx, 'isel', KL, fn)
+                emit(ctx, O.copy, KL, r1, r0, R)
+                return r1
+            if is_xsel(op):
+                check(i is not None)
+                r1 = new_tmp(ctx, 'isel', nn(i).cls, fn)
+                emit(ctx, O.copy, nn(i).cls, r1, r0, R)
+                return r1
+            return r0
+
+        t_ = ctx.T
         r1 = r0
-        s = _rslot(r0, fn)
-        op = i.op if i is not None else O.copy
-        if kbase(k) == 1 and rtype(r0) == RCON:
+        if rt == RCON and kbase(k) == 1:
             # load floating points from memory slots, they can't be used as immediates
             r1 = MEM(fn.nmem)
             a = Addr()
             a.offset.type = CADDR
-            nb = stashbits(self._ctx, fn.con[r0.val].bits, 8 if kwide(k) else 4)
+            nb = stashbits(ctx, fn.con[r0.val].bits, 8 if kwide(k) else 4)
             # quote the name so that we do not add symbol prefixes on the apple target variant
             buf = f'"{t_.asloc}fp{nb}"'
-            a.offset.sym.id = intern(self._ctx, buf)
+            a.offset.sym.id = intern(ctx, buf)
             fn.mem.append(a)
-        elif op == O.call and n == 0 and rtype(r0) == RCON and fn.con[r0.val].type != CADDR:
+        elif op == _OCALL and n == 0 and rt == RCON and fn.con[r0.val].type != CADDR:
             # use a temporary register so that we produce an indirect call
-            r1 = new_tmp(self._ctx, 'isel', KL, fn)
-            emit(self._ctx, O.copy, KL, r1, r0, R)
-        elif op != O.copy and k == KL and _noimm(r0, fn):
+            r1 = new_tmp(ctx, 'isel', KL, fn)
+            emit(ctx, O.copy, KL, r1, r0, R)
+        elif op != _OCOPY and k == KL and _noimm(r0, fn):
             # load constants that do not fit in a 32bit signed integer into a long temporary
-            r1 = new_tmp(self._ctx, 'isel', KL, fn)
-            emit(self._ctx, O.copy, KL, r1, r0, R)
-        elif s != -1:
-            # load fast locals' addresses into temporaries right before the instruction
-            r1 = new_tmp(self._ctx, 'isel', KL, fn)
-            emit(self._ctx, O.addr, KL, r1, SLOT(s), R)
+            r1 = new_tmp(ctx, 'isel', KL, fn)
+            emit(ctx, O.copy, KL, r1, r0, R)
         elif (
-                op != O.call
+                op != _OCALL
                 and (c := _hascon(r0, fn)) is not None
                 and c.type == CADDR
                 and ((c.sym.type & SEXT) or (t_.apple and c.sym.type == STHR))
         ):
-            r1 = new_tmp(self._ctx, 'isel', KL, fn)
+            r1 = new_tmp(ctx, 'isel', KL, fn)
             if c.bits:
-                r2 = new_tmp(self._ctx, 'isel', KL, fn)
+                r2 = new_tmp(ctx, 'isel', KL, fn)
                 cc = Con(type=CBITS, bits=c.bits)
                 r3 = new_con(cc, fn)
-                emit(self._ctx, O.add, KL, r1, r2, r3)
+                emit(ctx, O.add, KL, r1, r2, r3)
             else:
                 r2 = r1
             if t_.apple and (c.sym.type & STHR):
-                emit(self._ctx, O.copy, KL, r2, TMP(RAX), R)
-                r2 = new_tmp(self._ctx, 'isel', KL, fn)
-                r3 = new_tmp(self._ctx, 'isel', KL, fn)
-                emit(self._ctx, O.call, 0, R, r3, CALL(17))
-                emit(self._ctx, O.copy, KL, TMP(RDI), r2, R)
-                emit(self._ctx, O.load, KL, r3, r2, R)
+                emit(ctx, O.copy, KL, r2, TMP(RAX), R)
+                r2 = new_tmp(ctx, 'isel', KL, fn)
+                r3 = new_tmp(ctx, 'isel', KL, fn)
+                emit(ctx, O.call, 0, R, r3, CALL(17))
+                emit(ctx, O.copy, KL, TMP(RDI), r2, R)
+                emit(ctx, O.load, KL, r3, r2, R)
             cc = c.copy()
             cc.bits = 0
             r3 = new_con(cc, fn)
-            emit(self._ctx, O.addr, KL, r2, r3, R)
-            if rtype(r0) == RMEM:
+            emit(ctx, O.addr, KL, r2, r3, R)
+            if rt == RMEM:
                 m = fn.mem[r0.val]
                 m.offset.type = CUNDEF
                 m.base = r1
@@ -286,34 +393,45 @@ class _Amd64Isel:
         elif (
                 not (is_store(op) and n == 1) and
                 not is_load(op) and
-                op != O.call and
-                rtype(r0) == RCON and
+                op != _OCALL and
+                rt == RCON and
                 fn.con[r0.val].type == CADDR
         ):
             # turn address operands into lea/mov instructions
-            r1 = new_tmp(self._ctx, 'isel', KL, fn)
-            emit(self._ctx, O.addr, KL, r1, r0, R)
-        elif rtype(r0) == RMEM:
+            r1 = new_tmp(ctx, 'isel', KL, fn)
+            emit(ctx, O.addr, KL, r1, r0, R)
+        elif rt == RMEM:
             # eliminate memory operands of the form $foo(%rip, ...)
             m = fn.mem[r0.val]
             if req(m.base, R) and m.offset.type == CADDR:
-                rt = new_tmp(self._ctx, 'isel', KL, fn)
-                emit(self._ctx, O.addr, KL, rt, new_con(m.offset.copy(), fn), R)
+                rb = new_tmp(ctx, 'isel', KL, fn)
+                emit(ctx, O.addr, KL, rb, new_con(m.offset.copy(), fn), R)
                 m.offset.type = CUNDEF
-                m.base = rt
-        elif is_xsel(op) and rtype(r0) == RCON:
+                m.base = rb
+        elif is_xsel(op):
             check(i is not None)
-            r1 = new_tmp(self._ctx, 'isel', nn(i).cls, fn)
-            emit(self._ctx, O.copy, nn(i).cls, r1, r0, R)
+            r1 = new_tmp(ctx, 'isel', nn(i).cls, fn)
+            emit(ctx, O.copy, nn(i).cls, r1, r0, R)
         return r1
 
     def _fixarg_at(self, i: Ins, n: int, k: int, fn: Fn) -> None:
         i.arg[n] = self._fixarg(i.arg[n], k, i, n, fn)
 
-    def _seladdr(self, r0: Ref, tn: NumTable, fn: Fn) -> Ref:
-        if rtype(r0) == RTMP:
-            a = Addr()
-            if not self._amatch(a, tn, r0, fn):
+    def _seladdr(self, r0: Ref, tn: ta.Mapping[int, Num], fn: Fn) -> Ref:
+        if r0.type == RTMP and r0.val != 0:
+            if tn.get(r0.val, NUM_TMP)[0] < 4:
+                # No pattern matches these numbers (_MATCH is 0: a temporary that is not a sum): the address is the
+                # temporary itself, or its fast local's slot. As a base it is used as often as it was as an argument.
+                t = fn.tmp[r0.val]
+                s = t.slot
+                if s == -1:
+                    fn.mem.append(Addr(Con(), r0, R, 1))
+                else:
+                    t.nuse -= 1
+                    fn.mem.append(Addr(Con(), SLOT(s), R, 1))
+                return MEM(len(fn.mem) - 1)
+            a = self._amatch(tn, r0, fn)
+            if a is None:
                 return r0
             if not req(a.base, R) and a.offset.type == CADDR:
                 # apple as does not support $foo(%r0, %r1, M); try to rewrite it or bail out if impossible
@@ -334,80 +452,112 @@ class _Amd64Isel:
             return True
         if op in (NCMPI + CFGT, NCMPI + CFGE):
             return False
-        return rtype(arg[0]) == RCON
+        return arg[0].type == RCON
 
     def _selcmp(self, arg: list[Ref], k: int, swap: bool, fn: Fn) -> None:
+        ctx = self._ctx
         if swap:
             arg[0], arg[1] = arg[1], arg[0]
-        emit(self._ctx, O.xcmp, k, R, arg[1], arg[0])
-        icmp = self._ctx.insb[self._ctx.curi]
-        if rtype(arg[0]) == RCON:
+        emit(ctx, O.xcmp, k, R, arg[1], arg[0])
+        icmp = ctx.insb[ctx.curi]
+        if arg[0].type == RCON:
             check(k != KW)
-            icmp.arg[1] = new_tmp(self._ctx, 'isel', k, fn)
-            emit(self._ctx, O.copy, k, icmp.arg[1], arg[0], R)
-            cur = self._ctx.insb[self._ctx.curi]
+            icmp.arg[1] = new_tmp(ctx, 'isel', k, fn)
+            emit(ctx, O.copy, k, icmp.arg[1], arg[0], R)
+            cur = ctx.insb[ctx.curi]
             self._fixarg_at(cur, 0, k, fn)
         self._fixarg_at(icmp, 0, k, fn)
         self._fixarg_at(icmp, 1, k, fn)
 
-    def _sel(self, i: Ins, tn: NumTable | None, fn: Fn) -> None:  # noqa: C901
-        if (
-                rtype(i.to) == RTMP and
-                not is_reg(i.to) and
-                not is_reg(i.arg[0]) and
-                not is_reg(i.arg[1]) and
-                fn.tmp[i.to.val].nuse == 0
-        ):
-            chuse(i.arg[0], -1, fn)
-            chuse(i.arg[1], -1, fn)
+    def _sel(self, i: Ins, tn: ta.Mapping[int, Num], fn: Fn) -> None:  # noqa: C901
+        """
+        qbe sel(), of an instruction the caller gives up (qbe passes a copy): it is changed in place, and where it is
+        emitted as it is, it is the instruction itself that goes to the buffer.
+        """
+
+        to = i.to
+        tmp = fn.tmp
+        if to.type == RTMP and to.val >= TMP0 and tmp[to.val].nuse == 0:
+            # an unused result, and no register among the operands
+            a0, a1 = i.arg
+            if not (a0.type == RTMP and 0 < a0.val < TMP0) and not (a1.type == RTMP and 0 < a1.val < TMP0):
+                if a0.type == RTMP and a0.val != 0:
+                    tmp[a0.val].nuse -= 1
+                if a1.type == RTMP and a1.val != 0:
+                    tmp[a1.val].nuse -= 1
+                return
+        kind = _SELKIND[i.op]
+        if kind == _SEMIT:
+            self._emit_table(i, fn)
             return
-        i0 = self._ctx.curi
+        if kind == _SLOAD:
+            i.arg[0] = self._seladdr(i.arg[0], tn, fn)
+            self._emit_table(i, fn)
+            return
+        if kind == _SSTORE:
+            if i.arg[0].type == RCON:
+                if i.op == O.stored:
+                    i.op = O.storel
+                if i.op == O.stores:
+                    i.op = O.storew
+            i.arg[1] = self._seladdr(i.arg[1], tn, fn)
+            self._emit_table(i, fn)
+            return
+        if kind == _SNOP:
+            return
+        # (What the paths above emit has no fast local left as an argument - _fixarg has seen every one - so only what
+        # the paths below emit is checked for one, at the end.)
+        ctx = self._ctx
+        i0 = ctx.curi
         k = i.cls
-        if i.op in (O.div, O.rem, O.udiv, O.urem) and kbase(k) != 1:
+        if kind == _SDIV:
+            if kbase(k) == 1:
+                # (a float division: QBE's `if (KBASE(k) == 1) goto Emit`)
+                self._emit_table(i, fn)
+                return
             if i.op in (O.div, O.udiv):
                 r0, r1 = TMP(RAX), TMP(RDX)
             else:
                 r0, r1 = TMP(RDX), TMP(RAX)
-            emit(self._ctx, O.copy, k, i.to, r0, R)
-            emit(self._ctx, O.copy, k, R, r1, R)
-            if rtype(i.arg[1]) == RCON:
+            emit(ctx, O.copy, k, i.to, r0, R)
+            emit(ctx, O.copy, k, R, r1, R)
+            if i.arg[1].type == RCON:
                 # immediates not allowed for divisions in x86
-                r0 = new_tmp(self._ctx, 'isel', k, fn)
+                r0 = new_tmp(ctx, 'isel', k, fn)
             else:
                 r0 = i.arg[1]
             if fn.tmp[r0.val].slot != -1:
-                err(self._ctx, f'unlikely argument %{fn.tmp[r0.val].name} in {optab[i.op].name}')
+                err(ctx, f'unlikely argument %{fn.tmp[r0.val].name} in {optab[i.op].name}')
             if i.op in (O.div, O.rem):
-                emit(self._ctx, O.xidiv, k, R, r0, R)
-                emit(self._ctx, O.sign, k, TMP(RDX), TMP(RAX), R)
+                emit(ctx, O.xidiv, k, R, r0, R)
+                emit(ctx, O.sign, k, TMP(RDX), TMP(RAX), R)
             else:
-                emit(self._ctx, O.xdiv, k, R, r0, R)
-                emit(self._ctx, O.copy, k, TMP(RDX), CON_Z, R)
-            emit(self._ctx, O.copy, k, TMP(RAX), i.arg[0], R)
-            cur = self._ctx.insb[self._ctx.curi]
+                emit(ctx, O.xdiv, k, R, r0, R)
+                emit(ctx, O.copy, k, TMP(RDX), CON_Z, R)
+            emit(ctx, O.copy, k, TMP(RAX), i.arg[0], R)
+            cur = ctx.insb[ctx.curi]
             self._fixarg_at(cur, 0, k, fn)
-            if rtype(i.arg[1]) == RCON:
-                emit(self._ctx, O.copy, k, r0, i.arg[1], R)
-        elif i.op in (O.sar, O.shr, O.shl):
+            if i.arg[1].type == RCON:
+                emit(ctx, O.copy, k, r0, i.arg[1], R)
+        elif kind == _SSHIFT:
             r0 = i.arg[1]
-            if rtype(r0) == RCON:
+            if r0.type == RCON:
                 self._emit_table(i, fn)
                 return
             if fn.tmp[r0.val].slot != -1:
-                err(self._ctx, f'unlikely argument %{fn.tmp[r0.val].name} in {optab[i.op].name}')
+                err(ctx, f'unlikely argument %{fn.tmp[r0.val].name} in {optab[i.op].name}')
             i.arg[1] = TMP(RCX)
-            emit(self._ctx, O.copy, KW, R, TMP(RCX), R)
-            emiti(self._ctx, i)
-            i1 = self._ctx.insb[self._ctx.curi]
-            emit(self._ctx, O.copy, KW, TMP(RCX), r0, R)
-            self._fixarg_at(i1, 0, argcls(i, 0), fn)
-        elif i.op == O.uwtof:
-            r0 = new_tmp(self._ctx, 'utof', KL, fn)
-            emit(self._ctx, O.sltof, k, i.to, r0, R)
-            emit(self._ctx, O.extuw, KL, r0, i.arg[0], R)
-            cur = self._ctx.insb[self._ctx.curi]
+            emit(ctx, O.copy, KW, R, TMP(RCX), R)
+            self._emiti(i)
+            emit(ctx, O.copy, KW, TMP(RCX), r0, R)
+            self._fixarg_at(i, 0, argcls(i, 0), fn)
+        elif kind == _SUWTOF:
+            r0 = new_tmp(ctx, 'utof', KL, fn)
+            emit(ctx, O.sltof, k, i.to, r0, R)
+            emit(ctx, O.extuw, KL, r0, i.arg[0], R)
+            cur = ctx.insb[ctx.curi]
             self._fixarg_at(cur, 0, k, fn)
-        elif i.op == O.ultof:
+        elif kind == _SULTOF:
             # %mask =l and %arg.0, 1
             # %isbig =l shr %arg.0, 63
             # %divided =l shr %arg.0, %isbig
@@ -417,32 +567,32 @@ class _Amd64Isel:
             # %addend =l shl %isbig, 52
             # %sum =l add %cast, %addend
             # %result =d cast %sum
-            r0 = new_tmp(self._ctx, 'utof', k, fn)
+            r0 = new_tmp(ctx, 'utof', k, fn)
             if k == KS:
                 kc, sh = KW, 23
             else:
                 kc, sh = KL, 52
-            tmp = (
-                [new_tmp(self._ctx, 'utof', KL, fn) for _ in range(4)] +
-                [new_tmp(self._ctx, 'utof', kc, fn) for _ in range(3)]
+            tmps = (
+                [new_tmp(ctx, 'utof', KL, fn) for _ in range(4)] +
+                [new_tmp(ctx, 'utof', kc, fn) for _ in range(3)]
             )
-            emit(self._ctx, O.cast, k, i.to, tmp[6], R)
-            emit(self._ctx, O.add, kc, tmp[6], tmp[4], tmp[5])
-            emit(self._ctx, O.shl, kc, tmp[5], tmp[1], get_con(sh, fn))
-            emit(self._ctx, O.cast, kc, tmp[4], r0, R)
-            emit(self._ctx, O.sltof, k, r0, tmp[3], R)
-            emit(self._ctx, O.or_, KL, tmp[3], tmp[0], tmp[2])
-            emit(self._ctx, O.shr, KL, tmp[2], i.arg[0], tmp[1])
-            i2 = self._ctx.insb[self._ctx.curi]
-            self._ctx.curi += 1
-            self._sel(i2, None, fn)
-            emit(self._ctx, O.shr, KL, tmp[1], i.arg[0], get_con(63, fn))
-            cur = self._ctx.insb[self._ctx.curi]
+            emit(ctx, O.cast, k, i.to, tmps[6], R)
+            emit(ctx, O.add, kc, tmps[6], tmps[4], tmps[5])
+            emit(ctx, O.shl, kc, tmps[5], tmps[1], get_con(sh, fn))
+            emit(ctx, O.cast, kc, tmps[4], r0, R)
+            emit(ctx, O.sltof, k, r0, tmps[3], R)
+            emit(ctx, O.or_, KL, tmps[3], tmps[0], tmps[2])
+            emit(ctx, O.shr, KL, tmps[2], i.arg[0], tmps[1])
+            i2 = ctx.insb[ctx.curi]
+            ctx.curi += 1
+            self._sel(i2, tn, fn)
+            emit(ctx, O.shr, KL, tmps[1], i.arg[0], get_con(63, fn))
+            cur = ctx.insb[ctx.curi]
             self._fixarg_at(cur, 0, KL, fn)
-            emit(self._ctx, O.and_, KL, tmp[0], i.arg[0], get_con(1, fn))
-            cur = self._ctx.insb[self._ctx.curi]
+            emit(ctx, O.and_, KL, tmps[0], i.arg[0], get_con(1, fn))
+            cur = ctx.insb[ctx.curi]
             self._fixarg_at(cur, 0, KL, fn)
-        elif i.op in (O.stoui, O.dtoui):
+        elif kind == _SFTOU:
             if i.op == O.stoui:
                 i.op = O.stosi
                 kc = KS
@@ -452,8 +602,8 @@ class _Amd64Isel:
                 kc = KD
                 tmp4 = get_con(0xC3E0000000000000, fn)
             if k == KW:
-                r0 = new_tmp(self._ctx, 'ftou', KL, fn)
-                emit(self._ctx, O.copy, KW, i.to, r0, R)
+                r0 = new_tmp(ctx, 'ftou', KL, fn)
+                emit(ctx, O.copy, KW, i.to, r0, R)
                 i.cls = KL
                 i.to = r0
                 self._emit_table(i, fn)
@@ -468,108 +618,98 @@ class _Amd64Isel:
             #
             # %tmp =l and %mask, %try1
             # %res =l or %tmp, %try0
-            r0 = new_tmp(self._ctx, 'ftou', kc, fn)
-            tmp = [new_tmp(self._ctx, 'ftou', KL, fn) for _ in range(4)]
-            emit(self._ctx, O.or_, KL, i.to, tmp[0], tmp[3])
-            emit(self._ctx, O.and_, KL, tmp[3], tmp[2], tmp[1])
-            emit(self._ctx, i.op, KL, tmp[2], r0, R)
-            emit(self._ctx, O.add, kc, r0, tmp4, i.arg[0])
-            i1 = self._ctx.insb[self._ctx.curi]  # _fixarg() can change curi
+            r0 = new_tmp(ctx, 'ftou', kc, fn)
+            tmps = [new_tmp(ctx, 'ftou', KL, fn) for _ in range(4)]
+            emit(ctx, O.or_, KL, i.to, tmps[0], tmps[3])
+            emit(ctx, O.and_, KL, tmps[3], tmps[2], tmps[1])
+            emit(ctx, i.op, KL, tmps[2], r0, R)
+            emit(ctx, O.add, kc, r0, tmp4, i.arg[0])
+            i1 = ctx.insb[ctx.curi]  # _fixarg() can change curi
             self._fixarg_at(i1, 0, kc, fn)
             self._fixarg_at(i1, 1, kc, fn)
-            emit(self._ctx, O.sar, KL, tmp[1], tmp[0], get_con(63, fn))
-            emit(self._ctx, i.op, KL, tmp[0], i.arg[0], R)
-            cur = self._ctx.insb[self._ctx.curi]
+            emit(ctx, O.sar, KL, tmps[1], tmps[0], get_con(63, fn))
+            emit(ctx, i.op, KL, tmps[0], i.arg[0], R)
+            cur = ctx.insb[ctx.curi]
             self._fixarg_at(cur, 0, KL, fn)
-        elif i.op == O.nop:
-            pass
-        elif is_store(i.op):
-            if rtype(i.arg[0]) == RCON:
-                if i.op == O.stored:
-                    i.op = O.storel
-                if i.op == O.stores:
-                    i.op = O.storew
-            i.arg[1] = self._seladdr(i.arg[1], nn(tn), fn)
-            self._emit_table(i, fn)
-        elif is_load(i.op):
-            i.arg[0] = self._seladdr(i.arg[0], nn(tn), fn)
-            self._emit_table(i, fn)
-        elif i.op in (
-                O.dbgloc,
-                O.call,
-                O.salloc,
-                O.copy,
-                O.add,
-                O.sub,
-                O.neg,
-                O.mul,
-                O.and_,
-                O.or_,
-                O.xor,
-                O.xtest,
-                O.stosi,
-                O.dtosi,
-                O.swtof,
-                O.sltof,
-                O.exts,
-                O.truncd,
-                O.cast,
-        ) or is_xsel(i.op) or is_ext(i.op) or (i.op in (O.div, O.rem, O.udiv, O.urem) and kbase(k) == 1):
-            # (a float division: QBE's `if (KBASE(k) == 1) goto Emit` - the integer forms are taken above)
-            self._emit_table(i, fn)
-        elif i.op in (O.alloc4, O.alloc8, O.alloc16):
-            salloc(self._ctx, i.to, i.arg[0], fn)
+        elif kind == _SALLOC:
+            salloc(ctx, i.to, i.arg[0], fn)
+        elif kind == _SCMP:
+            _, kc, x = ISCMP[i.op]
+            if x == NCMPI + CFEQ:
+                # zf is set when operands are unordered, so we may have to check pf
+                r0 = new_tmp(ctx, 'isel', KW, fn)
+                r1 = new_tmp(ctx, 'isel', KW, fn)
+                emit(ctx, O.and_, KW, i.to, r0, r1)
+                emit(ctx, O.flagfo, k, r1, R, R)
+                i.to = r0
+            elif x == NCMPI + CFNE:
+                r0 = new_tmp(ctx, 'isel', KW, fn)
+                r1 = new_tmp(ctx, 'isel', KW, fn)
+                emit(ctx, O.or_, KW, i.to, r0, r1)
+                emit(ctx, O.flagfuo, k, r1, R, R)
+                i.to = r0
+            swap = self._cmpswap(i.arg, x)
+            if swap:
+                x = cmpop(x)
+            emit(ctx, O.flagieq + x, k, i.to, R, R)
+            self._selcmp(i.arg, kc, swap, fn)
         else:
-            ok, kc, x = is_cmp(i.op)
-            if ok:
-                if x == NCMPI + CFEQ:
-                    # zf is set when operands are unordered, so we may have to check pf
-                    r0 = new_tmp(self._ctx, 'isel', KW, fn)
-                    r1 = new_tmp(self._ctx, 'isel', KW, fn)
-                    emit(self._ctx, O.and_, KW, i.to, r0, r1)
-                    emit(self._ctx, O.flagfo, k, r1, R, R)
-                    i.to = r0
-                elif x == NCMPI + CFNE:
-                    r0 = new_tmp(self._ctx, 'isel', KW, fn)
-                    r1 = new_tmp(self._ctx, 'isel', KW, fn)
-                    emit(self._ctx, O.or_, KW, i.to, r0, r1)
-                    emit(self._ctx, O.flagfuo, k, r1, R, R)
-                    i.to = r0
-                swap = self._cmpswap(i.arg, x)
-                if swap:
-                    x = cmpop(x)
-                emit(self._ctx, O.flagieq + x, k, i.to, R, R)
-                self._selcmp(i.arg, kc, swap, fn)
-            else:
-                die(f'unknown instruction {optab[i.op].name}')
+            die(f'unknown instruction {optab[i.op].name}')
 
+        insb = ctx.insb
         p = i0
-        while p > self._ctx.curi:
+        while p > ctx.curi:
             p -= 1
-            check(_rslot(self._ctx.insb[p].arg[0], fn) == -1)
-            check(_rslot(self._ctx.insb[p].arg[1], fn) == -1)
+            a0, a1 = insb[p].arg
+            if a0.type == RTMP and tmp[a0.val].slot != -1:
+                check(False)
+            if a1.type == RTMP and tmp[a1.val].slot != -1:
+                check(False)
+
+    def _emiti(self, i: Ins) -> None:
+        # util.emiti without the copy, for an instruction _sel was given
+        ctx = self._ctx
+        curi = ctx.curi
+        if curi == 0:
+            die('emit, too many instructions')
+        ctx.curi = curi = curi - 1
+        ctx.insb[curi] = i
 
     def _emit_table(self, i: Ins, fn: Fn) -> None:
         # the Emit: tail of qbe's sel()
-        emiti(self._ctx, i)
-        i1 = self._ctx.insb[self._ctx.curi]  # _fixarg() can change curi
-        self._fixarg_at(i1, 0, argcls(i, 0), fn)
-        self._fixarg_at(i1, 1, argcls(i, 1), fn)
+        ctx = self._ctx
+        curi = ctx.curi
+        if curi == 0:
+            die('emit, too many instructions')
+        ctx.curi = curi = curi - 1
+        ctx.insb[curi] = i
+        tmp = fn.tmp
+        arg = i.arg
+        acls = optab[i.op].argcls
+        k = i.cls
+        # (_fixarg leaves a temporary that names no fast local as it is: most arguments)
+        r = arg[0]
+        if r.type != RTMP or tmp[r.val].slot != -1:
+            arg[0] = self._fixarg(r, acls[0][k], i, 0, fn)
+        r = arg[1]
+        if r.type != RTMP or tmp[r.val].slot != -1:
+            arg[1] = self._fixarg(r, acls[1][k], i, 1, fn)
 
     def _flagi(self, b: Blk, i0: int, i: int) -> int:
         """Index of the flag-setting instruction before position i, or -1."""
 
+        ins = b.ins
         while i > i0:
             i -= 1
-            op = b.ins[i].op
-            if amd64_op()[op].zflag:
+            op = ins[i].op
+            if _ZFLAG[op]:
                 return i
-            if amd64_op()[op].lflag:
+            if _LFLAG[op]:
                 continue
             return -1
         return -1
 
-    def _selsel(self, fn: Fn, b: Blk, idx: int, tn: NumTable) -> int:
+    def _selsel(self, fn: Fn, b: Blk, idx: int, tn: ta.Mapping[int, Num]) -> int:
         check(b.ins[idx].op == O.sel1)
         isel0 = idx
         while isel0 > 0:
@@ -626,7 +766,7 @@ class _Amd64Isel:
         while isel0 < isel1:
             ins1 = b.ins[isel1]
             ins1.op = OXSEL + c
-            self._sel(ins1.copy(), tn, fn)
+            self._sel(ins1, tn, fn)
             isel1 -= 1
         check(not (gencmp and gencpy))
         if gencmp:
@@ -677,23 +817,39 @@ class _Amd64Isel:
                 emit(self._ctx, O.copy, KW, R, r, R)
             b.jmp.type = J.jfieq + CINE
 
-    def _anumber(self, tn: NumTable, b: Blk, con: list[Con]) -> None:
+    def _anumber(self, tn: dict[int, Num], b: Blk, con: list[Con]) -> None:
+        get = tn.get
         for i in b.ins:
-            if rtype(i.to) != RTMP:
+            to = i.to
+            if to.type != RTMP or to.val == 0:
                 continue
-            n = tn[i.to.val]
-            n.l = i.arg[0]
-            n.r = i.arg[1]
-            n.nl = _refn(n.l, tn, con)
-            n.nr = _refn(n.r, tn, con)
-            n.n = _opn(i.op, n.nl, n.nr)
+            l, r = i.arg
+            # (_refn of each operand, in place: this is every instruction of the function)
+            t = l.type
+            if t == RTMP:
+                nl = get(l.val, NUM_TMP)[0] if l.val != 0 else -(1 << 31)
+            elif t == RCON:
+                c = con[l.val]
+                nl = 0 if c.type == CBITS and c.bits in (8, 4, 2, 1) else 1
+            else:
+                nl = -(1 << 31)
+            t = r.type
+            if t == RTMP:
+                nr = get(r.val, NUM_TMP)[0] if r.val != 0 else -(1 << 31)
+            elif t == RCON:
+                c = con[r.val]
+                nr = 0 if c.type == CBITS and c.bits in (8, 4, 2, 1) else 1
+            else:
+                nr = -(1 << 31)
+            op = i.op
+            tn[to.val] = (_opn(op, nl, nr) if _OPNOPS[op] else 2, nl, nr, l, r)
 
-    def _adisp(self, c: Con, tn: NumTable, r: Ref, fn: Fn, s: int) -> Ref:
+    def _adisp(self, c: Con, tn: ta.Mapping[int, Num], r: Ref, fn: Fn, s: int) -> Ref:
         v = [R] * 2
-        while not req(r, R):
-            check(rtype(r) == RTMP)
+        while r.type != RTMP or r.val != 0:
+            check(r.type == RTMP)
             n = _refn(r, tn, fn.con)
-            if not (_MATCH[n] & (1 << _POB)):
+            if not _HASPOB[n]:
                 break
             runmatch(_MATCHER[_POB], tn, r, v)
             check(rtype(v[0]) == RCON)
@@ -706,65 +862,68 @@ class _Amd64Isel:
         # add_con for an addressing mode's displacement, refusing a sum outside 32 bits - a deliberate departure from
         # qbe (docs/50): qbe folds it and emits `BIG(%reg)`, which no assembler accepts (pyasm used to truncate it
         # silently). Refused, the addition stays an instruction, its constant loaded into a register.
-        saved = c0.copy()
+        typ, sym, flt, bits = c0.type, c0.sym, c0.flt, c0.bits
         if not add_con(c0, c1, m):
             return False
         if c0.type == CBITS and (c0.bits < -(1 << 31) or c0.bits > (1 << 31) - 1):
-            c0.type, c0.sym, c0.flt, c0.bits = saved.type, saved.sym, saved.flt, saved.bits
+            c0.type, c0.sym, c0.flt, c0.bits = typ, sym, flt, bits
             return False
         return True
 
-    def _amatch(self, a: Addr, tn: NumTable, r: Ref, fn: Fn) -> bool:
-        if rtype(r) != RTMP:
-            return False
+    def _amatch(self, tn: ta.Mapping[int, Num], r: Ref, fn: Fn) -> Addr | None:
+        """qbe amatch(): the addressing mode the sum r computes, or None."""
+
+        if r.type != RTMP or r.val == 0:
+            return None
 
         n = _refn(r, tn, fn.con)
-        v = [R] * 4
-        p = -1
-        for pat in (_POBIS, _POBI1, _PBIS, _POIS, _PBI1):
-            if _MATCH[n] & (1 << pat):
-                runmatch(_MATCHER[pat], tn, r, v)
-                p = pat
-                break
-        if p < 0:
-            v[1] = r
-
+        p = _FIRSTPAT[n]
         co = Con()
-        ro = v[0]
-        rb = self._adisp(co, tn, v[1], fn, 1)
-        ri = v[2]
-        rs = v[3]
         s = 1
-
-        if p < 0 and co.type != CUNDEF and self._amatch(a, tn, rb, fn):
-            return self._add_disp(a.offset, co, 1)
+        if p >= 0:
+            v = [R] * 4
+            runmatch(_MATCHER[p], tn, r, v)
+            ro, rb, ri, rs = v
+            rb = self._adisp(co, tn, rb, fn, 1)
+        else:
+            ro = ri = rs = R
+            rb = self._adisp(co, tn, r, fn, 1)
+            if co.type != CUNDEF:
+                # displacements were folded: what they are added to is matched on its own, and they go to its offset
+                if rb.type == RTMP and rb.val != 0 and tn.get(rb.val, NUM_TMP)[0] < 4:
+                    # (The usual sum, a temporary that is not one itself and a constant. That temporary matches as
+                    # _seladdr's first case does - itself, or its fast local's slot, and no offset - so the offset is
+                    # the displacements: co, which is in range and nobody else's.)
+                    sl = fn.tmp[rb.val].slot
+                    return Addr(co, rb if sl == -1 else SLOT(sl), R, 1)
+                if (a := self._amatch(tn, rb, fn)) is not None:
+                    return a if self._add_disp(a.offset, co, 1) else None
         if not req(ro, R):
             check(rtype(ro) == RCON)
             c = fn.con[ro.val]
             if not self._add_disp(co, c, 1):
-                return False
+                return None
         if not req(rs, R):
             check(rtype(rs) == RCON)
             c = fn.con[rs.val]
             check(c.type == CBITS)
             s = c.bits
-        ri = self._adisp(co, tn, ri, fn, s)
-        a.offset = co
-        a.base = rb
-        a.index = ri
-        a.scale = s
+        if ri.type != RTMP or ri.val != 0:
+            ri = self._adisp(co, tn, ri, fn, s)
+        base = rb
+        index = ri
 
         if rtype(ri) == RTMP and fn.tmp[ri.val].slot != -1:
-            if a.scale != 1 or fn.tmp[rb.val].slot != -1:
-                return False
-            a.base = ri
-            a.index = rb
-        if not req(a.base, R):
-            check(rtype(a.base) == RTMP)
-            s = fn.tmp[a.base.val].slot
-            if s != -1:
-                a.base = SLOT(s)
-        return True
+            if s != 1 or fn.tmp[rb.val].slot != -1:
+                return None
+            base = ri
+            index = rb
+        if not req(base, R):
+            check(rtype(base) == RTMP)
+            sl = fn.tmp[base.val].slot
+            if sl != -1:
+                base = SLOT(sl)
+        return Addr(co, base, index, s)
 
     def amd64_isel(self, fn: Fn) -> None:
         """Instruction selection; requires use counts (as given by parsing)."""
@@ -794,9 +953,10 @@ class _Amd64Isel:
             n *= 2
 
         # process basic blocks
-        num = NumTable()
+        ctx = self._ctx
+        num: dict[int, Num] = {}
         for b in iter_blks(fn):
-            self._ctx.curi = NINS
+            ctx.curi = NINS
             for sb in (b.s1, b.s2):
                 if sb is None:
                     break
@@ -808,24 +968,29 @@ class _Amd64Isel:
                         check(a < p.narg)
                     p.arg[a] = self._fixarg(p.arg[a], p.cls, None, -1, fn)
                     p = p.link
-            num.reset()
+            num.clear()
             self._anumber(num, b, fn.con)
             self._seljmp(b, fn)
-            idx = b.nins
+            ins = b.ins
+            idx = len(ins)
             while idx != 0:
                 idx -= 1
-                check(b.ins[idx].op != O.sel0)
-                if b.ins[idx].op == O.sel1:
+                i = ins[idx]
+                op = i.op
+                if op == _OSEL0:
+                    check(False)
+                if op == _OSEL1:
                     idx = self._selsel(fn, b, idx, num)
                 else:
-                    self._sel(b.ins[idx].copy(), num, fn)
-            idup(b, self._ctx.insb[self._ctx.curi:NINS])
+                    self._sel(i, num, fn)
+            # (the instructions in the buffer become the block's own: nothing reads a slot before writing it)
+            b.ins = ctx.insb[ctx.curi:NINS]
 
-        if self._ctx.debug['I']:
+        if ctx.debug['I']:
             from .. import parse  # deferred to avoid import cycle headaches
 
             sys.stderr.write('\n> After instruction selection:\n')
-            parse.print_fn(self._ctx, fn, sys.stderr)
+            parse.print_fn(ctx, fn, sys.stderr)
 
 
 def amd64_isel(ctx: Context, fn: Fn) -> None:
