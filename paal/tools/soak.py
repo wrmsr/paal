@@ -15,6 +15,7 @@ tests run, a process that died.
                           most of it never run again
     --wait S              the longest a round waits for the compile queue to empty before the next (45; --full: 120)
     --rounds N            (3)
+    --engine NAME         another engine than the built-in one (paal.engines): 'rote'
     --compile-workers N   compile threads with a worker process each (docs/54): the queue empties that many times
                           sooner. Unless said, as many as there are spare cores per module, up to 4 - and none, which
                           is install()'s own one compile thread in process, when there are no spare cores (--full)
@@ -25,12 +26,16 @@ long that takes (the largest functions take a while at the optimizing tier, long
 two runs go side by side, and it is reported as soon as both are done, with how long the run under the JIT took and
 how much it compiled - what a setting buys is in those numbers.
 
+In both runs `gc.collect()` is made to collect (`_collect_when_asked`): CPython's returns at once, having done
+nothing, when another thread's collection is in progress - and under the JIT there is another thread.
+
 A module's tests that fail plainly too - on being run three times in one process, usually - are not the JIT's and are
 not reported. Tests that look at the interpreter itself (tracing, frame internals, reference counts of code objects) can
 differ legitimately: CAVEATS.md lists what the JIT may be told apart by, and KNOWN below the tests that do - reported
 as known, not counted.
 """
 import concurrent.futures as cf
+import gc
 import io
 import json
 import os
@@ -117,6 +122,7 @@ class Settings(ta.NamedTuple):
     wait_s: float = 45.0
     rounds: int = 3
     compile_workers: int = 0
+    engine: str | None = None  # another engine (paal.engines) than the built-in one
 
 
 QUICK = Settings()
@@ -130,16 +136,66 @@ def spare_workers(modules: int, jobs: int) -> int:
     return min(4, per) if per >= 2 else 0
 
 
+# the longest a gc.collect() waits for another thread's collection to end before it gives up on running its own
+COLLECT_WAIT_S = 120.0
+
+
+def _collect_when_asked() -> None:
+    """
+    (in the child) gc.collect() made to collect. CPython's returns at once, having done nothing, when a collection
+    is in progress on another thread (gc_collect_main: "Don't start a garbage collection if one is already in
+    progress") - and with paal installed there is another thread, the compile thread, whose allocations bring
+    collections on, each as long as the heap is large. A test that collects and then looks for what was freed
+    (support.gc_collect(), then a weak reference or a __del__'s flag) is then a test of that race: three collections
+    asked for, none run, the cycle still there - test_list's test_free_after_iterating and test_descr's
+    test_cycle_through_dict each failed about once in eight runs of their modules on a busy machine, in the rounds
+    with compiles in flight (docs/66). The race is CPython's, with any second thread (CAVEATS.md); what is under
+    test here is the JIT. So a call that started no collection of its own waits for the one in progress and asks
+    again - in the plain run too.
+
+    Which thread a collection ran on is what gc.callbacks tell: 'start' and 'stop' are called on it.
+    """
+
+    real = gc.collect
+    mine = threading.local()
+
+    def on_gc(phase: str, info: ta.Mapping[str, int]) -> None:
+        if phase == 'start':
+            mine.started = mine.collecting = True
+        else:
+            mine.collecting = False
+
+    def collect(*args: ta.Any, **kwargs: ta.Any) -> int:
+        if getattr(mine, 'collecting', False) or on_gc not in gc.callbacks:
+            # asked from inside this thread's own collection (a finalizer's): there is nothing to wait for; and a
+            # test that emptied gc.callbacks has taken away the means to tell
+            return real(*args, **kwargs)
+        deadline = time.monotonic() + COLLECT_WAIT_S
+        while True:
+            mine.started = False
+            n = real(*args, **kwargs)
+            if mine.started or time.monotonic() > deadline or on_gc not in gc.callbacks:
+                return n
+            time.sleep(0.0005)
+
+    gc.callbacks.append(on_gc)
+    gc.collect = collect
+
+
 def _run_rounds(module: str, jit: bool, settings: Settings = Settings()) -> dict[str, ta.Any]:
     # (in the child) the module's tests, `rounds` times; what failed in each
     began = time.monotonic()
+    _collect_when_asked()
     if jit:
         from ..api import install  # noqa: PLC0415
         from ..api import shutdown  # noqa: PLC0415
         from ..runtime import _RUNTIME  # noqa: PLC0415
         from ..testing import wait_jit_idle  # noqa: PLC0415
 
-        install(threshold=settings.threshold, specialize=True, compile_workers=settings.compile_workers)
+        if settings.engine is not None:
+            install(threshold=settings.threshold, engine=settings.engine, compile_workers=settings.compile_workers)
+        else:
+            install(threshold=settings.threshold, specialize=True, compile_workers=settings.compile_workers)
     warnings.simplefilter('ignore')
     rounds: list[dict[str, ta.Any]] = []
     for n in range(settings.rounds):
@@ -283,6 +339,8 @@ def soak(
     how = f'threshold {settings.threshold}, {settings.rounds} rounds, waits of up to {settings.wait_s:.0f} s'
     if settings.compile_workers:
         how += f', {settings.compile_workers} compile workers'
+    if settings.engine is not None:
+        how += f', the {settings.engine} engine'
     print(
         f'{len(modules)} modules, {differing} differing' + (f' ({known} known)' if known else '') +
         f', {minutes:.1f} min ({how})',
@@ -312,6 +370,8 @@ def _main(argv: list[str]) -> None:
             opts['rounds'] = int(next(it))
         elif a == '--compile-workers':
             opts['compile_workers'] = int(next(it))
+        elif a == '--engine':
+            opts['engine'] = next(it)
         elif a.startswith('-'):
             raise SystemExit(__doc__)
         else:

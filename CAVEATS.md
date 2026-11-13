@@ -100,6 +100,14 @@ each entry gets added when a case is met, without waiting for a full audit.
   does it, no JIT involved; `test_bytes` under the JIT died of it once in seven runs.) While the hook is in, the
   compile thread's allocations fail like everyone's: the compile is recorded failed, or not recorded at all, and
   the thread goes on to the next.
+- **`gc.collect()` may find a collection already running, and do nothing.** CPython's starts no collection while
+  one is in progress on another thread - it returns 0 at once - and the compile thread's allocations bring
+  collections on, on that thread, each as long as the heap is large. So `gc.collect()` followed by a look at what
+  was freed (a weak reference, a `__del__`'s flag) can find a cycle made a moment ago still alive: the collection in
+  progress had passed it by, and the one asked for never ran. This is CPython's, with any second thread that
+  allocates (ten lines show it with no JIT at all - docs/66); paal brings the thread. CPython's own tests assume
+  the collection they ask for (`test_list.test_free_after_iterating`, `test_descr.test_cycle_through_dict`), and
+  `paal.tools.soak` gives it to them, by asking again.
 - **No stop-the-world pauses from the compiler** (docs/63): it neither walks the heap nor the classes to find
   anything - the running code hands it what it needs. One thing is deferred by it, a little: a class first seen by
   instrumented baseline code is held by the runtime until a compile thread next polls or reads feedback out (10 to

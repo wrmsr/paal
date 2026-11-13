@@ -5,6 +5,7 @@ from . import _rt
 from . import diag
 from .codeinfo import CodeInfo
 from .compiler import CompileFailure
+from .engines import get_engine
 from .feedback import SiteFeedback
 from .feedback import feedback_of
 from .runtime import configure_runtime
@@ -35,6 +36,26 @@ def get_build_info() -> dict[str, ta.Any]:
     return _rt.get_build_info()
 
 
+# The engine an install() that names none gets, when a test harness set one (the test suite's --engine switch runs
+# the built-in engine's own black-box tests under another): None, always, outside such a run.
+_default_engine: str | None = None
+
+
+def set_default_engine(name: str | None) -> None:
+    global _default_engine  # noqa: PLW0603
+    if name is not None:
+        get_engine(name)  # (no such engine: said now)
+    _default_engine = name
+
+
+def get_default_engine() -> str | None:
+    return _default_engine
+
+
+# the engine of the session last installed in this process (None: the built-in one), once there has been one
+_session_engine: list[str | None] = []
+
+
 def install(
         *,
         threshold: int = 10,
@@ -43,6 +64,7 @@ def install(
         specialize: bool = False,
         call_stats: bool = False,
         compile_workers: int = 0,
+        engine: str | None = None,
 ) -> None:
     # feedback=True turns on type-feedback instrumentation (a profiling mode feeding the optimizing tier)
     #
@@ -54,12 +76,30 @@ def install(
     #
     # call_stats=True counts every native call in get_code_state()['native_calls'] (tests use it to prove code ran
     # native). Off by default: a per-call store to shared state costs scaling under free threading.
-    configure_runtime(feedback=feedback, registers=registers, specialize=specialize)
+    #
+    # engine='name' installs another engine (paal.engines) behind the same hook, queue and compile threads: every
+    # compile request is its to serve, and feedback / registers / specialize - the built-in engine's modes - mean
+    # nothing to it. None, the default, is the built-in engine exactly as it was.
+    if engine is None:
+        engine = _default_engine
+    configure_runtime(
+        feedback=feedback,
+        registers=registers,
+        specialize=specialize,
+        engine=get_engine(engine) if engine is not None else None,
+    )
     _rt.set_diagnostics(attr_misses=diag.get().attr_misses)  # (counting in a C fallback: no effect on the code)
     #
     # compile_workers=N runs N compile threads, each with a text-stage worker subprocess (docs/54): N compiles at
     # once through pyqbe and pyasm, so a program reaches its steady state sooner. Default 0: one thread, in-process.
-    _rt.install(threshold=threshold, call_stats=call_stats)
+    #
+    # What a session compiled, the next reuses as it is - unless the next is another engine's: then the code is not
+    # what this engine would have made, and the runtime counts each function, and has it compiled, again (`fresh`).
+    fresh = False
+    if not _rt.is_installed():
+        fresh = bool(_session_engine) and _session_engine[0] != engine
+        _session_engine[:] = [engine]
+    _rt.install(threshold=threshold, call_stats=call_stats, fresh=fresh)
     start_runtime(compile_workers)
 
 

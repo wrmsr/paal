@@ -118,17 +118,42 @@ def fill_preds(f: Fn) -> None:
 
 
 def _porec(b: Blk | None, f: Fn) -> None:
+    """
+    Number the blocks reachable from `b` in postorder (f.nblk counts them) - qbe's recursion, as a loop: the walk is
+    as deep as the function's longest path is long, and a function compiled on a thread of the program it is part of
+    has that program's recursion limit, which a few hundred instructions in a row are past (docs/66). The order is
+    the recursion's: a block is marked when reached, its successors walked - the one in the shallower loop first -
+    and numbered after them.
+    """
+
     if b is None or b.id != -1:
         return
     b.id = 0  # marker
-    s1 = b.s1
-    s2 = b.s2
-    if s1 is not None and s2 is not None and s1.loop > s2.loop:
-        s1, s2 = s2, s1
-    _porec(s1, f)
-    _porec(s2, f)
-    b.id = f.nblk
-    f.nblk += 1
+    nblk = f.nblk
+    # (a block, its second successor still to walk - None once it has been)
+    stack: list[tuple[Blk, Blk | None]] = []
+    while True:
+        s1 = b.s1
+        s2 = b.s2
+        if s1 is not None and s2 is not None and s1.loop > s2.loop:
+            s1, s2 = s2, s1
+        if s1 is not None and s1.id == -1:
+            stack.append((b, s2))
+            s1.id = 0
+            b = s1
+            continue
+        while True:
+            if s2 is not None and s2.id == -1:
+                stack.append((b, None))
+                s2.id = 0
+                b = s2
+                break
+            b.id = nblk
+            nblk += 1
+            if not stack:
+                f.nblk = nblk
+                return
+            b, s2 = stack.pop()
 
 
 def fill_rpo(f: Fn) -> None:
@@ -281,12 +306,23 @@ def fill_fron(fn: Fn) -> None:
 
 
 def _loopmark(hd: Blk, b: Blk, f: ta.Callable[[Blk, Blk], None]) -> None:
-    if b.id < hd.id or b.visit == hd.id:
+    # qbe's recursion over predecessors, as a loop (see _porec): the same blocks, `f` called on them in the same order
+    hid = hd.id
+    if b.id < hid or b.visit == hid:
         return
-    b.visit = hd.id
+    b.visit = hid
     f(hd, b)
-    for p in b.pred:
-        _loopmark(hd, p, f)
+    stack = [iter(b.pred)]
+    while stack:
+        for p in stack[-1]:
+            if p.id < hid or p.visit == hid:
+                continue
+            p.visit = hid
+            f(hd, p)
+            stack.append(iter(p.pred))
+            break
+        else:
+            stack.pop()
 
 
 def loopiter(fn: Fn, f: ta.Callable[[Blk, Blk], None]) -> None:

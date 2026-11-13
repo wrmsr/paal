@@ -90,6 +90,9 @@ typedef struct PaalRtState {
     // Per-code state lives in each code object's co_extra slot (O(1) lookup, freed with the code - no leak), keyed off
     // this session's generation so a re-install re-compiles rather than reusing a prior session's state.
     uint64_t generation;
+    // the first session of the engine now installed (paal.engines): what an earlier session compiled - or failed to -
+    // was another engine's, and is not this one's to reuse
+    uint64_t reuse_from;
 
     PaalCodeQueue compile_queue;  // first compiles, in the order the functions crossed the threshold
     PaalCodeQueue tier_up_queue;  // functions already at baseline that ran hot: served first (docs/49)

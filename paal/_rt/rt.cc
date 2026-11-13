@@ -149,8 +149,20 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
         // A state from a previous install session: an already-compiled (READY) or already-failed result is
         // session-independent and reused as-is (no recompile churn). But a QUEUED state is stale - its request was
         // dropped when the prior session's queue was released - so re-count it. Adopt the current generation either way.
-        if (_Py_atomic_load_uint64_relaxed(&code_state->generation) != state->generation) {
-            if (_Py_atomic_load_int_acquire(&code_state->status) == PAAL_CODE_QUEUED) {
+        uint64_t generation = _Py_atomic_load_uint64_relaxed(&code_state->generation);
+        if (generation != state->generation) {
+            int status = _Py_atomic_load_int_acquire(&code_state->status);
+            if (generation < state->reuse_from && (status == PAAL_CODE_READY || status == PAAL_CODE_FAILED)) {
+                // ... unless the session was another engine's (install's `fresh`): its code is not what this engine
+                // would have made, nor its failure this engine's. Counted again, and compiled again by the engine
+                // there is now. The old code stays attached until then - a frame may be running it - and is retired
+                // when the new code is attached, as on any recompile; the hook enters native code only when READY.
+                _Py_atomic_store_uint64_relaxed(&code_state->counter, 0);
+                _Py_atomic_store_uint64_relaxed(&code_state->tier_up_at, 0);
+                code_state->tier_up_queued = 0;
+                _Py_atomic_store_int_release(&code_state->status, PAAL_CODE_COUNTING);
+            }
+            else if (status == PAAL_CODE_QUEUED) {
                 _Py_atomic_store_uint64_relaxed(&code_state->counter, 0);
                 _Py_atomic_store_int_release(&code_state->status, PAAL_CODE_COUNTING);
             }
@@ -1373,6 +1385,199 @@ paal_rt_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
 }
 
 
+// What the rote engine (paal/rote) reads of this build beyond get_object_layout: the layout the specialized
+// instructions' micro-ops walk - a type's size and dict offset, an instance's inline values, a dict's keys and their
+// entries, a function's version - again from offsetof/sizeof against the real headers, never hard-coded.
+static PyObject *
+paal_rt_get_rote_layout(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    PyObject *d = PyDict_New();
+    if (d == nullptr) {
+        return nullptr;
+    }
+#define PAAL_LAYOUT(name, value) \
+    do { \
+        PyObject *v_ = PyLong_FromLongLong(static_cast<long long>(value)); \
+        if (v_ == nullptr || PyDict_SetItemString(d, name, v_) < 0) { \
+            Py_XDECREF(v_); \
+            Py_DECREF(d); \
+            return nullptr; \
+        } \
+        Py_DECREF(v_); \
+    } while (0)
+    // PyTypeObject
+    PAAL_LAYOUT("type_basicsize_offset", offsetof(PyTypeObject, tp_basicsize));
+    PAAL_LAYOUT("type_dictoffset_offset", offsetof(PyTypeObject, tp_dictoffset));
+    PAAL_LAYOUT("type_flags_offset", offsetof(PyTypeObject, tp_flags));
+    PAAL_LAYOUT("type_version_offset", offsetof(PyTypeObject, tp_version_tag));
+    PAAL_LAYOUT("type_iternext_offset", offsetof(PyTypeObject, tp_iternext));
+    PAAL_LAYOUT("type_getattro_offset", offsetof(PyTypeObject, tp_getattro));
+    PAAL_LAYOUT("tpflags_managed_dict", Py_TPFLAGS_MANAGED_DICT);
+    PAAL_LAYOUT("tpflags_inline_values", Py_TPFLAGS_INLINE_VALUES);
+    PAAL_LAYOUT("tpflags_heaptype", Py_TPFLAGS_HEAPTYPE);
+    PAAL_LAYOUT("tpflags_method_descriptor", Py_TPFLAGS_METHOD_DESCRIPTOR);
+    // an instance's inline values (PyDictValues, placed after the object: _PyObject_InlineValues) and its managed
+    // dict pointer (before it: _PyObject_ManagedDictPointer)
+    PAAL_LAYOUT("dictvalues_valid_offset", offsetof(PyDictValues, valid));
+    PAAL_LAYOUT("dictvalues_values_offset", offsetof(PyDictValues, values));
+    PAAL_LAYOUT("managed_dict_offset", MANAGED_DICT_OFFSET);
+    // PyDictObject, PyDictKeysObject and its unicode entries (DK_UNICODE_ENTRIES: after dk_indices, which is
+    // 1 << dk_log2_index_bytes bytes long)
+    PAAL_LAYOUT("dict_keys_offset", offsetof(PyDictObject, ma_keys));
+    PAAL_LAYOUT("dict_values_offset", offsetof(PyDictObject, ma_values));
+    PAAL_LAYOUT("dict_used_offset", offsetof(PyDictObject, ma_used));
+    PAAL_LAYOUT("dictkeys_version_offset", offsetof(PyDictKeysObject, dk_version));
+    PAAL_LAYOUT("dictkeys_kind_offset", offsetof(PyDictKeysObject, dk_kind));
+    PAAL_LAYOUT("dictkeys_log2_index_bytes_offset", offsetof(PyDictKeysObject, dk_log2_index_bytes));
+    PAAL_LAYOUT("dictkeys_nentries_offset", offsetof(PyDictKeysObject, dk_nentries));
+    PAAL_LAYOUT("dictkeys_indices_offset", offsetof(PyDictKeysObject, dk_indices));
+    PAAL_LAYOUT("dictkeys_kind_unicode", DICT_KEYS_UNICODE);
+    PAAL_LAYOUT("dictkeys_kind_split", DICT_KEYS_SPLIT);
+    PAAL_LAYOUT("unicode_entry_size", sizeof(PyDictUnicodeEntry));
+    PAAL_LAYOUT("unicode_entry_key_offset", offsetof(PyDictUnicodeEntry, me_key));
+    PAAL_LAYOUT("unicode_entry_value_offset", offsetof(PyDictUnicodeEntry, me_value));
+    PAAL_LAYOUT("heaptype_cached_keys_offset", offsetof(PyHeapTypeObject, ht_cached_keys));
+    // PyFunctionObject, PyCodeObject
+    PAAL_LAYOUT("function_version_offset", offsetof(PyFunctionObject, func_version));
+    PAAL_LAYOUT("function_code_offset", offsetof(PyFunctionObject, func_code));
+    PAAL_LAYOUT("function_globals_offset", offsetof(PyFunctionObject, func_globals));
+    PAAL_LAYOUT("function_builtins_offset", offsetof(PyFunctionObject, func_builtins));
+    PAAL_LAYOUT("code_argcount_offset", offsetof(PyCodeObject, co_argcount));
+    PAAL_LAYOUT("code_flags_offset", offsetof(PyCodeObject, co_flags));
+    PAAL_LAYOUT("code_framesize_offset", offsetof(PyCodeObject, co_framesize));
+    // PyListObject, PyTupleObject, the sequence iterators, PyMemberDescr-style slots
+    PAAL_LAYOUT("list_items_offset", offsetof(PyListObject, ob_item));
+    PAAL_LAYOUT("list_allocated_offset", offsetof(PyListObject, allocated));
+    PAAL_LAYOUT("tuple_items_offset", offsetof(PyTupleObject, ob_item));
+    PAAL_LAYOUT("var_size_offset", offsetof(PyVarObject, ob_size));
+    PAAL_LAYOUT("listiter_seq_offset", offsetof(_PyListIterObject, it_seq));
+    PAAL_LAYOUT("listiter_index_offset", offsetof(_PyListIterObject, it_index));
+    PAAL_LAYOUT("tupleiter_seq_offset", offsetof(_PyTupleIterObject, it_seq));
+    PAAL_LAYOUT("tupleiter_index_offset", offsetof(_PyTupleIterObject, it_index));
+    PAAL_LAYOUT("rangeiter_start_offset", offsetof(_PyRangeIterObject, start));
+    PAAL_LAYOUT("rangeiter_step_offset", offsetof(_PyRangeIterObject, step));
+    PAAL_LAYOUT("rangeiter_len_offset", offsetof(_PyRangeIterObject, len));
+    // the module object's dict; a builtin's and a method descriptor's PyMethodDef
+    PAAL_LAYOUT("module_dict_offset", offsetof(PyModuleObject, md_dict));
+    PAAL_LAYOUT("cfunction_ml_offset", offsetof(PyCFunctionObject, m_ml));
+    PAAL_LAYOUT("cfunction_self_offset", offsetof(PyCFunctionObject, m_self));
+    PAAL_LAYOUT("method_descr_method_offset", offsetof(PyMethodDescrObject, d_method));
+    PAAL_LAYOUT("method_descr_type_offset", offsetof(PyMethodDescrObject, d_common.d_type));
+    PAAL_LAYOUT("methoddef_meth_offset", offsetof(PyMethodDef, ml_meth));
+    PAAL_LAYOUT("methoddef_flags_offset", offsetof(PyMethodDef, ml_flags));
+    PAAL_LAYOUT("member_descr_member_offset", offsetof(PyMemberDescrObject, d_member));
+    // the thread state and the frame
+    PAAL_LAYOUT("tstate_interp_offset", offsetof(PyThreadState, interp));
+    PAAL_LAYOUT("tstate_py_recursion_remaining_offset", offsetof(PyThreadState, py_recursion_remaining));
+    PAAL_LAYOUT("tstate_c_stack_soft_limit_offset", offsetof(_PyThreadStateImpl, c_stack_soft_limit));
+    PAAL_LAYOUT("frame_funcobj_offset", offsetof(_PyInterpreterFrame, f_funcobj));
+    PAAL_LAYOUT("frame_globals_offset", offsetof(_PyInterpreterFrame, f_globals));
+    PAAL_LAYOUT("frame_builtins_offset", offsetof(_PyInterpreterFrame, f_builtins));
+    // the adaptive counter (pycore_backoff.h): value in the high bits, backoff in the low BACKOFF_BITS; a counter
+    // below UNREACHABLE_BACKOFF has run out, one equal to it never does
+    PAAL_LAYOUT("backoff_bits", BACKOFF_BITS);
+    PAAL_LAYOUT("unreachable_backoff", UNREACHABLE_BACKOFF);
+    PAAL_LAYOUT("max_backoff", MAX_BACKOFF);
+    PAAL_LAYOUT("adaptive_warmup_backoff", ADAPTIVE_WARMUP_BACKOFF);
+    // the code state's recompile fuse (rt.hh): the generated code arms it where it hands a frame to the interpreter
+    PAAL_LAYOUT("code_state_native_calls_offset", offsetof(PaalCodeState, native_calls));
+    PAAL_LAYOUT("code_state_tier_up_at_offset", offsetof(PaalCodeState, tier_up_at));
+    // unicode: the state byte(s) a compact-ASCII check reads, and the latin-1 singletons
+    PAAL_LAYOUT("unicode_length_offset", offsetof(PyASCIIObject, length));
+    PAAL_LAYOUT("ascii_object_size", sizeof(PyASCIIObject));
+    // calls
+    PAAL_LAYOUT("type_vectorcall_offset", offsetof(PyTypeObject, tp_vectorcall));
+    PAAL_LAYOUT("tpflags_type_subclass", Py_TPFLAGS_TYPE_SUBCLASS);
+    PAAL_LAYOUT("tpflags_list_subclass", Py_TPFLAGS_LIST_SUBCLASS);
+    PAAL_LAYOUT("interp_callable_len_offset", offsetof(PyInterpreterState, callable_cache.len));
+    PAAL_LAYOUT("interp_callable_isinstance_offset", offsetof(PyInterpreterState, callable_cache.isinstance));
+    PAAL_LAYOUT("interp_callable_list_append_offset", offsetof(PyInterpreterState, callable_cache.list_append));
+    // attributes and globals: the frame's code object (a stackref: _PyFrame_GetCode) and its names (FRAME_CO_NAMES).
+    // (PyType_Check's flag is tpflags_type_subclass, above.)
+    PAAL_LAYOUT("frame_executable_offset", offsetof(_PyInterpreterFrame, f_executable));
+    PAAL_LAYOUT("code_names_offset", offsetof(PyCodeObject, co_names));
+    // data operations
+    // an int's tag (pycore_long.h): _PyLong_IsNonNegativeCompact looks past the immortality bit
+    PAAL_LAYOUT("long_immortality_bit_mask", IMMORTALITY_BIT_MASK);
+    PAAL_LAYOUT("long_non_size_bits", NON_SIZE_BITS);
+    // a list's item array (listobject.c's _PyListArray, in no header): its capacity is the word before the items
+    PAAL_LAYOUT("list_array_allocated_offset", -static_cast<long long>(sizeof(Py_ssize_t)));
+    PAAL_LAYOUT("set_type_addr", reinterpret_cast<uintptr_t>(&PySet_Type));
+    PAAL_LAYOUT("frozenset_type_addr", reinterpret_cast<uintptr_t>(&PyFrozenSet_Type));
+    PAAL_LAYOUT("slice_type_addr", reinterpret_cast<uintptr_t>(&PySlice_Type));
+    // the empty str, and the one-character strs of the ASCII range (_Py_SINGLETON(strings).ascii)
+    PAAL_LAYOUT("empty_str_addr", reinterpret_cast<uintptr_t>(&_Py_STR(empty)));
+    PAAL_LAYOUT("ascii_strings_addr", reinterpret_cast<uintptr_t>(&_Py_SINGLETON(strings).ascii[0]));
+    PAAL_LAYOUT("ascii_strings_stride", sizeof(_Py_SINGLETON(strings).ascii[0]));
+    PAAL_LAYOUT("ascii_strings_count", Py_ARRAY_LENGTH(_Py_SINGLETON(strings).ascii));
+    // BINARY_OP_EXTEND's descriptor (pycore_code.h): the guard and the action its cache entry points to
+    PAAL_LAYOUT("binaryop_descr_guard_offset", offsetof(_PyBinaryOpSpecializationDescr, guard));
+    PAAL_LAYOUT("binaryop_descr_action_offset", offsetof(_PyBinaryOpSpecializationDescr, action));
+#undef PAAL_LAYOUT
+    return d;
+}
+
+
+// Every copy of a code object's bytecode: the code object's own (co_code_adaptive), then each thread's (co_tlbc) -
+// as bytes, read while their threads may be specializing them (a reader gets some mix of before and after, which is
+// all the rote engine's snapshot asks: it decides what to compile a fast path for, not what the fast path trusts).
+static PyObject *
+paal_rt_get_bytecode_copies(PyObject *module, PyObject *arg)
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    if (!PyCode_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "expected a code object");
+        return nullptr;
+    }
+    PyCodeObject *co = reinterpret_cast<PyCodeObject *>(arg);
+    Py_ssize_t nbytes = Py_SIZE(co) * static_cast<Py_ssize_t>(sizeof(_Py_CODEUNIT));
+    PyObject *copies = PyList_New(0);
+    if (copies == nullptr) {
+        return nullptr;
+    }
+    // (sized before anything is read of them: no allocation, so no pause, between loading the array and its entries)
+    Py_ssize_t n = 1;
+#ifdef Py_GIL_DISABLED
+    _PyCodeArray *tlbc = static_cast<_PyCodeArray *>(_Py_atomic_load_ptr_acquire(&co->co_tlbc));
+    if (tlbc != nullptr) {
+        n = tlbc->size;
+    }
+#endif
+    for (Py_ssize_t i = 0; i < n; i++) {
+        PyObject *b = PyBytes_FromStringAndSize(nullptr, nbytes);
+        if (b == nullptr || PyList_Append(copies, b) < 0) {
+            Py_XDECREF(b);
+            Py_DECREF(copies);
+            return nullptr;
+        }
+        Py_DECREF(b);
+    }
+    Py_ssize_t filled = 0;
+    memcpy(PyBytes_AS_STRING(PyList_GET_ITEM(copies, filled++)), co->co_code_adaptive, static_cast<size_t>(nbytes));
+#ifdef Py_GIL_DISABLED
+    // (the array as it is now: replaced, not grown in place - the old one freed only once every thread has passed a
+    // quiescent state, which this one does not between here and the last copy)
+    tlbc = static_cast<_PyCodeArray *>(_Py_atomic_load_ptr_acquire(&co->co_tlbc));
+    for (Py_ssize_t i = 1; tlbc != nullptr && i < tlbc->size && filled < n; i++) {
+        char *entry = static_cast<char *>(_Py_atomic_load_ptr_acquire(&tlbc->entries[i]));
+        if (entry != nullptr) {
+            memcpy(PyBytes_AS_STRING(PyList_GET_ITEM(copies, filled++)), entry, static_cast<size_t>(nbytes));
+        }
+    }
+#endif
+    if (PyList_SetSlice(copies, filled, n, nullptr) < 0) {  // (the copies not there, or not there any more)
+        Py_DECREF(copies);
+        return nullptr;
+    }
+    return copies;
+}
+
+
 // Whether `type` resolves attributes with the generic machinery (tp_getattro == PyObject_GenericGetAttr) - the
 // precondition of every attribute/method cache, exactly as specialize.c tests it. A __getattr__ hook or a
 // __getattribute__ override installs a slot function instead; a builtin listing a plain slot wrapper does not.
@@ -2155,11 +2360,13 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
     static char *kwlist[] = {
         const_cast<char *>("threshold"),
         const_cast<char *>("call_stats"),
+        const_cast<char *>("fresh"),
         nullptr,
     };
     unsigned long long threshold = 10;
     int call_stats = 0;
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|Kp:install", kwlist, &threshold, &call_stats)) {
+    int fresh = 0;
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|Kpp:install", kwlist, &threshold, &call_stats, &fresh)) {
         return nullptr;
     }
     if (threshold == 0) {
@@ -2193,6 +2400,9 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
     state->threshold = static_cast<uint64_t>(threshold);
     state->call_stats = call_stats;
     state->generation = ++paal_rt_generation_counter;  // a fresh session: prior states are stale and re-count
+    if (fresh) {
+        state->reuse_from = state->generation;  // ... and what they compiled is another engine's
+    }
 
     paal_rt_lock_runtime();
     state->next_active = paal_rt_active_states;
@@ -2794,6 +3004,36 @@ paal_rt_request_tier_up(PyObject *module, PyObject *arg)
 }
 
 
+// Arm (or, with 0, disarm) a READY code's recompile request without attaching anything: it is queued once the code
+// has been entered natively `threshold` more times. For an engine that looked at a code again and found nothing to
+// recompile it for yet (paal.engines) - attach_code arms the same counter for one it does recompile.
+static PyObject *
+paal_rt_arm_tier_up(PyObject *module, PyObject *args)
+{
+    PaalRtState *state = paal_rt_get_state(module);
+    if (state == nullptr) {
+        return nullptr;
+    }
+    PyObject *code_obj = nullptr;
+    unsigned long long threshold = 0;
+    if (!PyArg_ParseTuple(args, "O!K:arm_tier_up", &PyCode_Type, &code_obj, &threshold)) {
+        return nullptr;
+    }
+    PyCodeObject *code = reinterpret_cast<PyCodeObject *>(code_obj);
+    paal_rt_lock_runtime();
+    PaalCodeState *code_state = paal_rt_find_code_state(state, code);
+    if (code_state == nullptr || !state->installed || paal_cs_status(code_state) != PAAL_CODE_READY) {
+        paal_rt_unlock_runtime();
+        Py_RETURN_FALSE;
+    }
+    _Py_atomic_store_uint64_relaxed(
+        &code_state->tier_up_at,
+        threshold ? _Py_atomic_load_uint64_relaxed(&code_state->native_calls) + threshold : 0);
+    paal_rt_unlock_runtime();
+    Py_RETURN_TRUE;
+}
+
+
 static PyObject *
 paal_rt_take_compile_request(PyObject *module, PyObject *args, PyObject *kwargs)
 {
@@ -3072,6 +3312,24 @@ static PyMethodDef paal_rt_methods[] = {
         paal_rt_get_object_layout,
         METH_NOARGS,
         PyDoc_STR("Return the PyObject refcount / _PyStackRef / frame layout the inlined CPython internals use."),
+    },
+    {
+        "arm_tier_up",
+        paal_rt_arm_tier_up,
+        METH_VARARGS,
+        PyDoc_STR("Arm a READY code's recompile request for `threshold` native entries from now (0: disarm)."),
+    },
+    {
+        "get_rote_layout",
+        paal_rt_get_rote_layout,
+        METH_NOARGS,
+        PyDoc_STR("Return the layout the rote engine's micro-ops read beyond get_object_layout."),
+    },
+    {
+        "get_bytecode_copies",
+        paal_rt_get_bytecode_copies,
+        METH_O,
+        PyDoc_STR("Return every copy of a code object's bytecode (its own, then each thread's), as bytes."),
     },
     {
         "get_deopt_sentinel",

@@ -112,6 +112,12 @@ def drive_to_optimized(fn: ta.Callable[..., ta.Any], *args: ta.Any, timeout: flo
     """
 
     from . import get_compiled_metadata  # noqa: PLC0415
+    from .api import get_default_engine  # noqa: PLC0415
+
+    if (engine := get_default_engine()) is not None:
+        # the suite is being run under another engine (--engine): "optimized" is that engine's code, given the calls
+        # and the quiet it needs to have compiled what it is going to
+        return _drive_engine(fn, args, engine, timeout)
 
     deadline = time.monotonic() + timeout
     while True:
@@ -126,3 +132,29 @@ def drive_to_optimized(fn: ta.Callable[..., ta.Any], *args: ta.Any, timeout: flo
             except Exception:  # noqa: BLE001, S110
                 pass
         time.sleep(0.005)
+
+
+def _drive_engine(
+        fn: ta.Callable[..., ta.Any],
+        args: ta.Sequence[ta.Any],
+        engine: str,
+        timeout: float,
+) -> ta.Mapping[str, ta.Any]:
+    from . import get_compiled_metadata  # noqa: PLC0415
+
+    deadline = time.monotonic() + timeout
+    rounds = 0
+    while True:
+        md = get_compiled_metadata(fn)
+        if md is not None and md.get('kind') == engine and rounds >= 3:
+            return md
+        if time.monotonic() > deadline:
+            raise AssertionError(f'{getattr(fn, "__name__", fn)} never compiled under the {engine} engine: {md}')
+        for _ in range(50):
+            try:
+                fn(*args)
+            except Exception:  # noqa: BLE001, S110
+                pass
+        wait_jit_idle(timeout=max(0.1, deadline - time.monotonic()))
+        if md is not None and md.get('kind') == engine:
+            rounds += 1

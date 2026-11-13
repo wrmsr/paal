@@ -20,8 +20,9 @@ when the tag is unknown, CPython's Py_IncRef/Py_DecRef when it is known untagged
 fast paths - everywhere, or under the policy 'loops' only in the blocks of a loop's body (Block.loop) that are not
 cold, with calls elsewhere (docs/56: on a serving request, glue executed once or twice, calls everywhere cost 1% of
 the request's time and saved 28% of the compile time and 31% of the machine code; in a loop the inline form is worth
-up to 17%; codegen.INLINE_REFCOUNTS_SMALL chooses). Everything else (tag ops, predicates, frame-state stores) is
-inline in both.
+up to 17%; codegen.INLINE_REFCOUNTS_SMALL chooses). The policy 'hot' inlines them in every block that is not cold
+(the rote engine, docs/66: what it marks cold is each instruction's unspecialized form, behind the specialized one).
+Everything else (tag ops, predicates, frame-state stores) is inline in all of them.
 
 The inline form is split hot/cold (docs/53): inline is only the one case that is nearly always true in hot
 single-threaded code - the object owned by this thread with a count that neither drops to zero nor is immortal - as
@@ -98,7 +99,7 @@ class Expander:
             syms: ta.Mapping[str, int],
             tags: ta.Mapping[Temp, Tag],
             *,
-            inline_refcounts: bool | ta.Literal['loops'] = True,
+            inline_refcounts: bool | ta.Literal['loops', 'hot'] = True,
     ) -> None:
         super().__init__()
 
@@ -143,6 +144,8 @@ class Expander:
 
         if self._inline_policy == 'loops':
             return self.cur.loop and not self.cur.cold
+        if self._inline_policy == 'hot':
+            return not self.cur.cold
         return bool(self._inline_policy)
 
     @property
@@ -580,7 +583,7 @@ def expand(
         fn: Function,
         syms: ta.Mapping[str, int],
         *,
-        inline_refcounts: bool | ta.Literal['loops'] = True,
+        inline_refcounts: bool | ta.Literal['loops', 'hot'] = True,
 ) -> Function:
     """Expand every runtime op in `fn` into plain, renderable MIR."""
 

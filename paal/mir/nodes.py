@@ -147,11 +147,15 @@ class Load(Inst):
 
 @dc.dataclass(frozen=True)
 class Store(Inst):
-    """Store a ``ty``-sized value to ``addr`` (rendered ``storel``/``storew``)."""
+    """
+    Store a ``ty``-sized value to ``addr`` (rendered ``storel``/``storew``). ``op`` overrides the QBE store mnemonic,
+    for a narrower store of a ``w`` value: ``storeh`` (16 bits), ``storeb`` (8).
+    """
 
     ty: Ty
     val: Value
     addr: Value
+    op: str | None = None
 
 
 @dc.dataclass(frozen=True)

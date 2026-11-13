@@ -160,8 +160,8 @@ class FunctionBuilder:
         # over-read a full `loadl` would do at a single-digit int's tail.
         return self.load(addr, ty=Ty.L, op='loaduw')
 
-    def store(self, val: Value | int, addr: Value | int, *, ty: Ty = Ty.L) -> None:
-        self._emit(Store(ty, as_value(val), as_value(addr)))
+    def store(self, val: Value | int, addr: Value | int, *, ty: Ty = Ty.L, op: str | None = None) -> None:
+        self._emit(Store(ty, as_value(val), as_value(addr), op))
 
     def sltof(self, src: Value | int) -> Temp:
         # signed 64-bit int -> IEEE double (QBE sltof). For a mixed int-OP-float that coerces its integer operand.

@@ -17,11 +17,12 @@ def legalize(
         fn: Function,
         syms: ta.Mapping[str, int],
         *,
-        inline_refcounts: bool | ta.Literal['loops'] = True,
+        inline_refcounts: bool | ta.Literal['loops', 'hot'] = True,
 ) -> Function:
     """
     `inline_refcounts`: the tier policy - inline Py_INCREF/Py_DECREF fast paths everywhere, nowhere (the baseline:
-    calls into C), or 'loops': in the blocks of loop bodies only (the optimizing tier, docs/56).
+    calls into C), 'loops': in the blocks of loop bodies only (the optimizing tier, docs/56), or 'hot': in every
+    block not marked cold (the rote engine, docs/66).
     """
 
     run_passes(fn)

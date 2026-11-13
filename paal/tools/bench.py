@@ -31,6 +31,7 @@ from .. import get_code_state
 from .. import get_compiled_metadata
 from .. import install
 from .. import shutdown
+from ..api import get_default_engine
 from ..runtime import _RUNTIME
 from ..runtime import is_runtime_idle
 from ..testing import native_backend
@@ -428,6 +429,8 @@ def _wait(
 ) -> None:
     # warm the function until it reaches READY and, if kind is given, that metadata kind (e.g. 'optimized').
     # `progress`: a label to report under, every quarter minute, while a long wait goes on (stderr).
+    if kind is not None and (engine := get_default_engine()) is not None:
+        kind = engine  # (the tests' harness runs under another engine, conftest --engine: its code is what to wait for)
     start = time.monotonic()
     end = start + deadline_s
     pending_since: float | None = None

@@ -15,6 +15,7 @@ from .baseline.opto import OptoCompiler
 from .baseline.tier import BaselineCompiler
 from .compiler import CompileFailure
 from .compiler import format_instructions
+from .engines import Engine
 from .feedback import FeedbackBuffer
 from .feedback import feedback_of
 from .marks import marks_of
@@ -238,6 +239,10 @@ class JitRuntime:
         # when on, a baseline feedback compile arms tier-up (recompile via the opto tier once hot).
         self._specialize = False
 
+        # another engine (paal.engines), when one is installed: every compile request goes to it instead of the two
+        # compilers above
+        self._engine: Engine | None = None
+
         self._lock = threading.RLock()
 
         # Keyed weakly by code object so a compiled/failed function is never pinned alive by this bookkeeping - it dies
@@ -358,18 +363,64 @@ class JitRuntime:
                 stage.close()
             _rt.set_thread_disabled(False)
 
-    def configure(self, *, feedback: bool = False, registers: bool = False, specialize: bool = False) -> None:
+    def configure(
+            self,
+            *,
+            feedback: bool = False,
+            registers: bool = False,
+            specialize: bool = False,
+            engine: Engine | None = None,
+    ) -> None:
         # Swap in a baseline compiler with the given modes. All default off - the baseline is a dumb 1:1 executor unless
         # asked otherwise. specialize implies feedback (it records the types the fast paths then specialize on) plus
-        # tier-up. Set before the code is (re)compiled.
+        # tier-up. Set before the code is (re)compiled. `engine`: another engine altogether (paal.engines) - the modes
+        # then mean nothing.
         with self._lock:
             self._specialize = specialize
             self._compiler = BaselineCompiler(feedback=feedback or specialize, registers=registers)
+            self._engine = engine
+
+    ##
+    # what an installed engine uses of the runtime
+
+    def engine_compiled(self, code: types.CodeType, metadata: ta.Mapping[str, ta.Any]) -> None:
+        """Record what an engine compiled for `code` (get_compiled_metadata), clearing any failure recorded for it."""
+
+        with self._lock:
+            self._failures.pop(code)
+            self._compiled_metadata[code] = metadata
+
+    def engine_failed(self, code: types.CodeType, failure: CompileFailure, *, keep_code: bool = False) -> None:
+        """
+        Record that an engine could not compile `code`. Unless `keep_code` - a recompile failed, and what is attached
+        still runs - the code is marked failed: the interpreter runs it from here on.
+        """
+
+        with self._lock:
+            self._failures[code] = failure
+            if not keep_code:
+                self._compiled_metadata.pop(code)
+        if not keep_code:
+            _rt.mark_failed(code, failure.reason)
+
+    def runs_under_monitoring(self, code: types.CodeType) -> bool:
+        return _runs_under_monitoring(code)
+
+    def engine_compiled_nothing(self) -> None:
+        """The request an engine is serving turned out to need no compile: it is not counted as one (`compiles`)."""
+
+        with self._lock:
+            self._compiles -= 1
+
+    ##
 
     def _compile_one(self, code: types.CodeType, dicts: tuple[dict, dict] | None = None) -> None:
         # A re-queued code that already has recorded feedback is a tier-up: recompile with int fast paths driven by that
         # feedback, then re-attach (replacing the baseline code). Otherwise it is a fresh compile. `dicts`: the globals
         # and builtins its functions run in (_dicts_of), when there is one pair to name.
+        if (engine := self._engine) is not None:
+            engine.compile_one(self, code, dicts)  # (another engine's request: none of what follows is its)
+            return
         prev_feedback = feedback_of(self._compiled_metadata.get(code)) if self._specialize else None
 
         if prev_feedback is not None:
@@ -626,9 +677,11 @@ def configure_runtime(
         feedback: bool = False,
         registers: bool = False,
         specialize: bool = False,
+        engine: Engine | None = None,
 ) -> None:
     _RUNTIME.configure(
         feedback=feedback,
         registers=registers,
         specialize=specialize,
+        engine=engine,
     )

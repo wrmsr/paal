@@ -119,6 +119,10 @@ from .loops import LoopCarryPlan
 
 Env: ta.TypeAlias = dict[str, Value]
 
+# another engine's per-instruction hook (see _Lowering._site_hook): (the lowering, the instruction) -> what it lowered
+# the instruction to, or None to leave it to the baseline
+SiteHook: ta.TypeAlias = ta.Callable[['_Lowering', DecodedInstr], 'Env | None']
+
 
 def bytecode_notes(code: types.CodeType) -> dict[int, str]:
     """
@@ -370,8 +374,13 @@ class _Lowering:
             poly_method_cache: dict[int, tuple[MethodCacheEntry, ...]] | None = None,
             notes: dict[int, str] | None = None,
             header: str | None = None,
+            site_hook: SiteHook | None = None,
     ) -> None:
         super().__init__()
+
+        # another engine's way in (paal.engines): asked first, at every instruction, to lower it; None from it means
+        # "not mine" and the instruction is lowered as it would have been. The baseline's own compiles have no hook.
+        self._site_hook = site_hook
 
         # comments (docs/47): {offset -> a bytecode instruction's note} - the code's own, swapped for a callee's while
         # its body is spliced - and the function's header line; None when comments are off
@@ -2091,6 +2100,8 @@ class _Lowering:
 
     def _instr(self, instr: DecodedInstr) -> Env:
         oi = instr.opinfo
+        if self._site_hook is not None and (hooked := self._site_hook(self, instr)) is not None:
+            return hooked
         if instr.offset in self._fused_nulls:
             self._sync_sp(instr.stack_depth + 1)  # the fused read put self_or_null in this slot already (docs/52)
             return {}
@@ -3283,9 +3294,13 @@ class _Lowering:
     def _lower_store_cache(self, instr: DecodedInstr, entry: StoreAttrEntry) -> Env:
         # STORE_ATTR (value, owner --) planned as CPython's STORE_ATTR_INSTANCE_VALUE / STORE_ATTR_SLOT (docs/43). The
         # helper locks the owner, re-checks the type version (and for inline values: no materialized dict, values
-        # valid), publishes the value with a release store - stealing its reference - and releases the old value after
-        # unlocking. That release can run a __del__, so the frame is synced first; both window slots stay valid across
-        # it (the value now held by the owner, the owner by us). A miss consumes nothing: the generic setattr.
+        # valid), publishes the value with a release store, and releases the old value after unlocking. That release
+        # can run a __del__, so the frame is synced first - and both window slots must stay valid across it: the
+        # collector looks at them. So the value is lent to the helper, not given (docs/66): it takes a reference of its
+        # own for the owner, and the frame's is closed afterwards. Given - as ceval gives it, having dropped its stack
+        # below both inputs first - the value was the owner's alone while the old one's __del__ ran, and a __del__
+        # that stored to the attribute again freed it under the frame slot still showing it. A miss consumes nothing:
+        # the generic setattr.
         depth = instr.stack_depth
         base = self._nlp + depth - 2
         value = self._b.load(self._slot_addr(base), ty=Ty.L)
@@ -3295,7 +3310,12 @@ class _Lowering:
         helper = 'paal_store_attr_values' if entry.kind == 'values' else 'paal_store_attr_slot'
         stored = check.not_none(self._b.call(
             self._fnptr(self._h[helper]),
-            [(Ty.L, owner_o), (Ty.L, value), (Ty.W, Const(entry.version)), (Ty.L, Const(entry.offset))],
+            [
+                (Ty.L, owner_o),
+                (Ty.L, self._b.sr_borrow(value)),
+                (Ty.W, Const(entry.version)),
+                (Ty.L, Const(entry.offset)),
+            ],
             ty=Ty.W,
         ))
         hit = self._new_cont()
@@ -3304,8 +3324,8 @@ class _Lowering:
         self._b.jnz(stored, hit, generic)
 
         self._b.block(hit)
-        self._b.store(self._b.sr_null(), self._slot_addr(base), ty=Ty.L)  # the value's reference moved into the owner
-        self._close_slot(base + 1, 'paal_sr_close')                        # DECREF_INPUTS: the owner
+        self._close_slot(base, 'paal_sr_close')      # DECREF_INPUTS: the value (the owner holds its own reference)
+        self._close_slot(base + 1, 'paal_sr_close')  # ... and the owner
         self._sync_sp(depth - 2)
         self._b.jmp(after)
 
@@ -5847,6 +5867,7 @@ def lower(
         builtin_calls: dict[int, BuiltinCall] | None = None,
         notes: dict[int, str] | None = None,
         header: str | None = None,
+        site_hook: SiteHook | None = None,
         class_values: dict[int, ClassValueEntry] | None = None,
         fused_nulls: frozenset[int] | None = None,
         class_attrs: dict[int, ClassAttrEntry] | None = None,
@@ -5886,6 +5907,7 @@ def lower(
         builtin_calls=builtin_calls,
         notes=notes,
         header=header,
+        site_hook=site_hook,
         class_values=class_values,
         fused_nulls=fused_nulls,
         class_attrs=class_attrs,

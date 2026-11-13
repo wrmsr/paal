@@ -323,7 +323,7 @@ def _getstk(t: int, b: Blk, stk: list[_Name | None]) -> Ref:
     return n.r
 
 
-def _renblk(ctx: Context, b: Blk, stk: list[_Name | None], fn: Fn) -> None:
+def _renblk1(ctx: Context, b: Blk, stk: list[_Name | None], fn: Fn) -> None:
     p = b.phi
     while p is not None:
         p.to = _rendef(ctx, p.to, b, stk, fn)
@@ -349,10 +349,21 @@ def _renblk(ctx: Context, b: Blk, stk: list[_Name | None], fn: Fn) -> None:
                 p.arg.append(_getstk(t, b, stk))
                 p.blk.append(b)
             p = p.link
-    s1 = b.dom
-    while s1 is not None:
-        _renblk(ctx, s1, stk, fn)
-        s1 = s1.dlink
+
+
+def _renblk(ctx: Context, b: Blk, stk: list[_Name | None], fn: Fn) -> None:
+    # qbe's recursion down the dominator tree, as a loop (cfg._porec says why): each block renamed before the blocks
+    # it dominates, those in their order - nothing is undone on the way back up (_getstk looks past the names of
+    # blocks that do not dominate), so there is no way back up to keep
+    todo = [b]
+    while todo:
+        b = todo.pop()
+        _renblk1(ctx, b, stk, fn)
+        at = len(todo)
+        s1 = b.dom
+        while s1 is not None:
+            todo.insert(at, s1)  # (the first of them on top: the next one renamed)
+            s1 = s1.dlink
 
 
 def ssa(ctx: Context, fn: Fn) -> bool:

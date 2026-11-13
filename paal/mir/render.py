@@ -81,7 +81,8 @@ def render_inst(inst: Inst, symbols: ta.Mapping[int, str] | None = None, cold: t
         return f'%{inst.dst.name} ={inst.ty.value} {op} {render_value(inst.addr)}'
 
     if isinstance(inst, Store):
-        return f'store{inst.ty.value} {render_value(inst.val)}, {render_value(inst.addr)}'
+        op = inst.op if inst.op is not None else f'store{inst.ty.value}'
+        return f'{op} {render_value(inst.val)}, {render_value(inst.addr)}'
 
     if isinstance(inst, Alloc):
         return f'%{inst.dst.name} =l alloc8 {inst.size}'
@@ -239,7 +240,8 @@ class _Records:
             out.append(il.Ins(op, (self._value(inst.addr),), il.Def(inst.dst.name, _CLS[inst.ty])))
 
         elif isinstance(inst, Store):
-            out.append(il.Ins(_STORE_OPS[inst.ty], (self._value(inst.val), self._value(inst.addr))))
+            op = il.MNEMONICS[inst.op] if inst.op is not None else _STORE_OPS[inst.ty]
+            out.append(il.Ins(op, (self._value(inst.val), self._value(inst.addr))))
 
         elif isinstance(inst, Alloc):
             out.append(il.Ins(O.alloc8, (self._int(inst.size),), il.Def(inst.dst.name, il.Cls.L)))

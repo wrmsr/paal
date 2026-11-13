@@ -8,6 +8,15 @@ The pyqbe and pyasm suites are large, slow, and rarely affected by work on paal 
 
 or the environment equivalents, for wrappers that can't pass flags: PAAL_TEST_SKIP_BACKENDS=1, PAAL_TEST_SKIP_PYQBE=1,
 PAAL_TEST_SKIP_PYASM=1. Add `-n auto` (pytest-xdist) to run in parallel.
+
+The JIT's own tests run under another engine (paal.engines) with:
+
+    pytest paal/tests --engine rote
+
+Every install() of the run that names no engine then installs that one, and a test that waits for the optimizing tier
+waits for the engine's code instead. The tests that are about the built-in engine's internals - its tiers, its plans,
+its metadata - say nothing of another engine: those listed in the engine's own skip file
+(paal/<engine>/tests/builtin_suite_skips.txt, a test id or a file per line) are skipped.
 """
 import os
 import pathlib
@@ -32,6 +41,38 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     group.addoption('--skip-backends', action='store_true', help='skip the pyqbe and pyasm test suites')
     group.addoption('--skip-pyqbe', action='store_true', help='skip the pyqbe test suite')
     group.addoption('--skip-pyasm', action='store_true', help='skip the pyasm test suite')
+    group.addoption('--engine', default=None, help='run the JIT tests under this engine (paal.engines)')
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    engine = config.getoption('--engine')
+    if engine is not None:
+        from paal.api import set_default_engine  # noqa: PLC0415
+
+        set_default_engine(engine)
+
+
+def _engine_skips(engine: str) -> set[str]:
+    path = _ROOT / 'paal' / engine / 'tests' / 'builtin_suite_skips.txt'
+    if not path.exists():
+        return set()
+    return {
+        line.split('#', 1)[0].strip()
+        for line in path.read_text().splitlines()
+        if line.split('#', 1)[0].strip()
+    }
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    engine = config.getoption('--engine')
+    if engine is None:
+        return
+    skips = _engine_skips(engine)
+    marker = pytest.mark.skip(reason=f'about the built-in engine, not {engine}')
+    for item in items:
+        file = item.nodeid.split('::', 1)[0]
+        if item.nodeid in skips or file in skips or item.nodeid.split('[', 1)[0] in skips:
+            item.add_marker(marker)
 
 
 def _skipped(config: pytest.Config) -> list[pathlib.Path]:
