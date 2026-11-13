@@ -56,7 +56,7 @@ _Feed: ta.TypeAlias = ta.Callable[[_qbe_driver.Driver], None]
 
 def qbe_to_asm(il: str, arch: str, *, comments: bool = False) -> str:
     """
-    Drive pyqbe (text in, asm text out) in-process, serialized: pyqbe's state is module-global. `comments` carries the
+    Drive pyqbe (text in, asm text out) in-process, with compiler state owned by its Context. `comments` carries the
     IL's comments into the asm beside their blocks' labels (pyqbe's opt-in extension; the code is unchanged).
     """
 

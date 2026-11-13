@@ -2,8 +2,9 @@
 The per-function pass pipeline — the translation of qbe's ``main.c``.
 
 The pass sequence in ``_compile_func`` is the contract the passes rely on: each requires invariants the interleaved
-fill_cfg/fill_use/fill_dom/ssacheck calls establish. Unchanged instructions can keep their use lists; the passes
-and checks retain main.c's order. ``_func`` releases the Driver's owned IR after emission or failure.
+fill_cfg/fill_use/fill_dom/ssacheck calls establish. Unchanged instructions can keep their use lists. The original
+passes/checks retain main.c's order; docs/67's rematerialization, comparison placement and stack-slot reuse run at
+their respective SSA, selection and emission boundaries. ``_func`` releases owned IR after emission or failure.
 """
 import sys
 import typing as ta
@@ -19,16 +20,20 @@ from . import load
 from . import mem
 from . import parse
 from . import rega
+from . import remat
 from . import simpl
 from . import spill
 from . import ssa
+from . import stack
 from .check import check
 from .check import die
 from .check import nn
 from .emit import emitdat
 from .emit import emitdbgfile
+from .ops import O
 from .parse import Builder
 from .types import DEND
+from .types import KL
 from .types import Dat
 from .types import Fn
 from .util import Context
@@ -125,16 +130,20 @@ class Driver:
                 cfg.fill_dom(fn)
             ssa.ssacheck(ctx, fn)
         cfg.free_dead(fn)
+        parameters = {i.to.val for i in nn(fn.start).ins if i.op == O.par and i.cls == KL}
         nn(t_.abi1)(ctx, fn)
         simpl.simpl(ctx, fn)
+        remat.rematerialize(ctx, fn, parameters)
         cfg.fill_cfg(fn)
         ssa.fill_use(fn)
+        ifopt.place_compares(fn)
         nn(t_.isel)(ctx, fn)
         cfg.fill_cfg(fn)
         cfg.free_dead(fn)
         live.fill_live(ctx, fn)
         cfg.fill_loop(fn)
         spill.fill_cost(ctx, fn)
+        first_spill_slot = fn.slot
         spill.spill(ctx, fn)
         rega.rega(ctx, fn)
         cfg.fill_cfg(fn)
@@ -153,6 +162,7 @@ class Driver:
                 order[n].link = None
             else:
                 order[n].link = order[n + 1]
+        stack.reuse_slots(fn, first_spill_slot)
         if self.dbg:
             sys.stderr.write('\n')
         elif self.asm is not None:

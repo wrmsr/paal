@@ -80,11 +80,11 @@ from .lowering import lower
 # methods loops call (the composition suite's object benchmarks) - and about 1% of a serving request, whose glue runs
 # each site once or twice.
 #
-# None (the default): inline throughout every function - the request's time comes first. A number: inline throughout
-# a function of at most that many bytecode instructions, and in a larger one only in the blocks of its own loops that
-# are not cold ('loops'), calls elsewhere. At 64 that measured 12% less compile time and 13% less code for 1.0% more
-# request time (five runs a side), the suite unchanged but for binary_trees (+6%).
-INLINE_REFCOUNTS_SMALL: int | None = None
+# Inline throughout a function of at most this many bytecode instructions; in a larger one inline only in its
+# non-cold loop blocks ('loops'), using helpers elsewhere. None selects inline throughout every function. The default
+# is 64 for space (docs/67): a fresh-process nine-workload mix retained 5.5% less current native code. Execution
+# timings need not improve; docs/56 measured a roughly 1% HTTP cost for this policy. An explicit codegen policy wins.
+INLINE_REFCOUNTS_SMALL: int | None = 64
 
 
 ##

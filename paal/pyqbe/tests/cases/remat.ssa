@@ -1,0 +1,53 @@
+# Parameter-relative addresses used by calls, including stack arguments, phis and loop backedges.
+export function l $remat(l %base, w %flag, w %n) {
+@start
+    %p =l add %base, 8
+    %q =l sub %base, 8
+    %first =l call $sum8(l %p, l %q, l %base, l %p, l %q, l %base, l %p, l %q)
+    jnz %flag, @yes, @no
+@yes
+    %a =l call $sum8(l %q, l %p, l %base, l %q, l %p, l %base, l %q, l %p)
+    jmp @join
+@no
+    %b =l call $sum8(l %p, l %base, l %q, l %p, l %base, l %q, l %p, l %base)
+    jmp @join
+@join
+    %chosen =l phi @yes %p, @no %q
+    %value =l phi @yes %a, @no %b
+    %initial =l add %first, %value
+    jmp @loop
+@loop
+    %i =w phi @join 0, @loop %next
+    %acc =l phi @join %initial, @loop %sum
+    %v =l call $sum8(l %base, l %p, l %q, l %base, l %p, l %q, l %base, l %chosen)
+    %sum =l add %acc, %v
+    %next =w add %i, 1
+    %more =w cultw %next, %n
+    jnz %more, @loop, @done
+@done
+    ret %sum
+}
+
+# >>> driver
+# #include <stdint.h>
+# #include <assert.h>
+# uint64_t sum8(uint64_t a, uint64_t b, uint64_t c, uint64_t d,
+#               uint64_t e, uint64_t f, uint64_t g, uint64_t h) {
+#     return a + 2*b + 3*c + 4*d + 5*e + 6*f + 7*g + 8*h;
+# }
+# extern uint64_t remat(uint64_t, unsigned, unsigned);
+# int main(void) {
+#     uint64_t bases[] = {0, 1, 8, 100000, UINT64_MAX, UINT64_C(0x8000000000000000)};
+#     for (unsigned k = 0; k < sizeof(bases)/sizeof(bases[0]); ++k)
+#     for (unsigned flag = 0; flag < 2; ++flag)
+#     for (unsigned n = 1; n < 10; ++n) {
+#         uint64_t base = bases[k], p = base + 8, q = base - 8;
+#         uint64_t expected = sum8(p, q, base, p, q, base, p, q);
+#         expected += flag ? sum8(q, p, base, q, p, base, q, p)
+#                          : sum8(p, base, q, p, base, q, p, base);
+#         expected += n * sum8(base, p, q, base, p, q, base, flag ? p : q);
+#         assert(remat(base, flag, n) == expected);
+#     }
+#     return 0;
+# }
+# <<<

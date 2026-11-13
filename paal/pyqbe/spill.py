@@ -125,6 +125,8 @@ class _Spill:
         self._fset: set[int] = set()  # the temporaries of mask 1
         self._told: dict[int, set[int]] = {}  # _sethint: per register set, the temporaries hinted with it
         self._slotted: set[int] = set()  # the temporaries that have a slot
+        self._next_use: dict[int, int] = {}  # nearest following use in this block, by original instruction index
+        self._call_position: int = -1  # only call-boundary limits use the local tie breaker
 
     def _slot(self, t: int) -> Ref:
         check(t >= TMP0, 'cannot spill register')
@@ -152,7 +154,7 @@ class _Spill:
     def _limit(self, b: BSet, k: int, f: BSet | None) -> None:
         """
         Restricts b to hold at most k temporaries, preferring those present in f (if given), then those with the largest
-        spill cost.
+        spill cost. At a call, nearby uses break equal-cost ties.
         """
 
         nt = b.count()
@@ -163,7 +165,15 @@ class _Spill:
         b.zero()
         if nt > 1:
             if f is None:
-                tarr.sort(key=lambda t: -tmp[t].cost)
+                if self._call_position < 0:
+                    tarr.sort(key=lambda t: -tmp[t].cost)
+                else:
+                    # Preserve global/loop priorities, but prefer an equally valuable value needed soon after this
+                    # call. Look only within 32 instructions of this block; no graph searches or extra live ranges.
+                    # Physical registers must win even if a virtual's uint cost happens to saturate at UINT_MAX.
+                    end = self._call_position + 33
+                    next_use = self._next_use
+                    tarr.sort(key=lambda t: (t >= TMP0, -tmp[t].cost, min(next_use.get(t, end), end)))
             else:
                 fst = f
                 tarr.sort(key=lambda t: (not fst.has(t), -tmp[t].cost))
@@ -255,7 +265,11 @@ class _Spill:
         t_ = self._ctx.T
         if i != 0 and b.ins[i - 1].op == O.call:
             v.t[0] &= MASK64 ^ nn(t_.retregs)(b.ins[i - 1].arg[1], None)
-            self._limit2(v, t_.nrsave[0], t_.nrsave[1], None)
+            self._call_position = i - 1
+            try:
+                self._limit2(v, t_.nrsave[0], t_.nrsave[1], None)
+            finally:
+                self._call_position = -1
             r = 0
             for rs in t_.rsave:
                 r |= 1 << rs
@@ -316,6 +330,9 @@ class _Spill:
 
         for bn in range(fn.nblk - 1, -1, -1):
             b = fn.rpo[bn]
+            self._next_use = {}
+            if b.jmp.arg.type == RTMP and b.jmp.arg.val >= TMP0:
+                self._next_use[b.jmp.arg.val] = len(b.ins)
             # invariant: all blocks with bigger rpo got their in,out updated.
 
             # 1. find temporaries in registers at the end of the block (put them in v)
@@ -415,11 +432,17 @@ class _Spill:
                         if m.base.type == RTMP and m.base.val != 0:
                             v.set(m.base.val)
                             w.set(m.base.val)
+                            if m.base.val >= TMP0:
+                                self._next_use[m.base.val] = idx
                         if m.index.type == RTMP and m.index.val != 0:
                             v.set(m.index.val)
                             w.set(m.index.val)
+                            if m.index.val >= TMP0:
+                                self._next_use[m.index.val] = idx
                     elif rt == RTMP and a.val != 0:
                         t = a.val
+                        if t >= TMP0:
+                            self._next_use[t] = idx
                         lvarg[n] = v.has(t)
                         v.set(t)
                         if j <= 0:

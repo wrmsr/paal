@@ -1,7 +1,7 @@
 """
-Where the optimizing tier inlines refcount fast paths (docs/56): everywhere by default; with
-codegen.INLINE_REFCOUNTS_SMALL set, throughout a small function, and in a larger one only in the blocks of its loops
-that are not cold - a call into C everywhere else. The policy at the MIR level (a close in a straight block, in a
+Where the optimizing tier inlines refcount fast paths (docs/56, 67): throughout small functions, and in a larger one
+only in its non-cold loop blocks by default; codegen.INLINE_REFCOUNTS_SMALL=None selects everywhere. The policy at
+the MIR level (a close in a straight block, in a
 loop block, in a loop's cold arm), the lowering's marking of loop blocks, the three policies' code sizes for one
 function, and the tier under the default and under a size.
 """
@@ -139,7 +139,7 @@ def large(items, flag):
 def test_the_tier_by_default_and_by_size(small: int | None, monkeypatch: pytest.MonkeyPatch) -> None:
     if not native_backend():
         pytest.skip('no native backend for this arch')
-    assert codegen_mod.INLINE_REFCOUNTS_SMALL is None  # (the default: inline throughout every function)
+    assert codegen_mod.INLINE_REFCOUNTS_SMALL == 64  # the space policy; None still selects inline throughout
     monkeypatch.setattr(codegen_mod, 'INLINE_REFCOUNTS_SMALL', small)
     ns: dict = {}
     ref: dict = {}

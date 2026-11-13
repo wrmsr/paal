@@ -3,7 +3,7 @@
 .globl f
 f:
 	endbr64
-	subq $144, %rsp
+	subq $48, %rsp
 	pushq %rbx
 	pushq %r12
 	pushq %r13
@@ -11,7 +11,7 @@ f:
 	pushq %r15
 	pushq %rsi
 	pushq %rdi
-	movq %r8, 80(%rsp)
+	movq %r8, 56(%rsp)
 	movq %rdx, %rax
 	movq (%rcx), %rdx
 	andq $3, %rdx
@@ -45,53 +45,53 @@ f:
 	movq %rax, %rdx
 	movl $0, %r13d
 Lbb2:
-	movq %r13, 192(%rsp)
-	cmpq 80(%rsp), %r13
+	movq %r13, 80(%rsp)
+	cmpq 56(%rsp), %r13
 	jge Lbb5
-	movq 192(%rsp), %r13
+	movq 80(%rsp), %r13
 	addq $1, %r13
-	movq %r13, 184(%rsp)
+	movq %r13, 80(%rsp)
 	movq %rax, %r13
 	addq %r14, %r13
-	movq %r13, 176(%rsp)
+	movq %r13, 88(%rsp)
 	addq %rdx, %rax
-	movq %rax, 168(%rsp)
-	movq 184(%rsp), %rax
+	movq %rax, 96(%rsp)
+	movq 80(%rsp), %rax
 	addq %rcx, %rdx
-	movq %rdx, 160(%rsp)
+	movq %rdx, 80(%rsp)
 	movq %rcx, %rdx
-	movq 176(%rsp), %rcx
+	movq 88(%rsp), %rcx
 	addq %rsi, %rdx
-	movq %rdx, 152(%rsp)
-	movq 168(%rsp), %rdx
+	movq %rdx, 88(%rsp)
+	movq 96(%rsp), %rdx
 	addq %rdi, %rsi
-	movq %rsi, 144(%rsp)
-	movq 160(%rsp), %rsi
+	movq %rsi, 96(%rsp)
+	movq 80(%rsp), %rsi
 	addq %r8, %rdi
-	movq %rdi, 136(%rsp)
-	movq 152(%rsp), %rdi
+	movq %rdi, 80(%rsp)
+	movq 88(%rsp), %rdi
 	addq %r9, %r8
-	movq %r8, 128(%rsp)
-	movq 144(%rsp), %r8
+	movq %r8, 88(%rsp)
+	movq 96(%rsp), %r8
 	addq %r10, %r9
-	movq %r9, 120(%rsp)
-	movq 136(%rsp), %r9
+	movq %r9, 96(%rsp)
+	movq 80(%rsp), %r9
 	addq %r11, %r10
-	movq %r10, 112(%rsp)
-	movq 128(%rsp), %r10
+	movq %r10, 80(%rsp)
+	movq 88(%rsp), %r10
 	addq %rbx, %r11
-	movq %r11, 96(%rsp)
-	movq 120(%rsp), %r11
+	movq %r11, 88(%rsp)
+	movq 96(%rsp), %r11
 	movq %rbx, %r13
 	addq %r12, %r13
-	movq %r13, 104(%rsp)
-	movq 112(%rsp), %rbx
+	movq %r13, 96(%rsp)
+	movq 80(%rsp), %rbx
 	addq %r15, %r12
-	movq %r12, 88(%rsp)
-	movq 104(%rsp), %r13
-	movq 96(%rsp), %r12
+	movq %r12, 80(%rsp)
+	movq 96(%rsp), %r13
+	movq 88(%rsp), %r12
 	addq %r14, %r15
-	movq 88(%rsp), %r14
+	movq 80(%rsp), %r14
 	xchgq %r15, %r14
 	xchgq %rcx, %rax
 	xchgq %rsi, %rcx
@@ -134,7 +134,7 @@ Lbb5:
 	popq %r13
 	popq %r12
 	popq %rbx
-	addq $144, %rsp
+	addq $48, %rsp
 	ret
 /* end function f */
 

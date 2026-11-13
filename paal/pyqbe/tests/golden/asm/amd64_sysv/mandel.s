@@ -19,16 +19,13 @@ mandel:
 	addsd %xmm5, %xmm6
 	ucomisd ".Lfp2"(%rip), %xmm6
 	ja .Lbb5
-	cmpl $1000, %eax
-	setg %cl
-	movzbl %cl, %ecx
 	subsd %xmm5, %xmm1
 	addsd %xmm3, %xmm1
 	mulsd %xmm4, %xmm2
 	addsd %xmm2, %xmm2
 	addsd %xmm0, %xmm2
-	cmpl $0, %ecx
-	jz .Lbb2
+	cmpl $1000, %eax
+	jle .Lbb2
 	movl $0, %eax
 	jmp .Lbb7
 .Lbb5:

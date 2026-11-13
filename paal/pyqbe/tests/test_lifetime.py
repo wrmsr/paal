@@ -177,6 +177,21 @@ export function d $g(d %x, d %y) {
     ret %v
 }
 """
+    # Exercise the address and spill-slot passes too: two batches of loaded values live across opaque calls, with
+    # parameter-relative addresses reused by each load and its call. The shared records themselves stay immutable.
+    extra = ['export function l $h(l %base, l %target) {', '@start', '%sum0 =l copy 0']
+    for batch in range(2):
+        for n in range(6):
+            k = batch * 6 + n
+            extra.extend((f'%p{k} =l add %base, {k * 8}', f'%v{k} =l load %p{k}'))
+        for n in range(6):
+            k = batch * 6 + n
+            extra.extend((
+                f'%r{k} =l call %target(l %v{k}, l %p{k})',
+                f'%sum{k + 1} =l add %sum{k}, %r{k}',
+            ))
+    extra.extend(('ret %sum12', '}'))
+    text += '\n'.join(extra) + '\n'
     records = parse.parse_records(io.StringIO(text))
     before = il.render(records)
     want = {arch: records_to_code(records, arch) for arch in ('amd64', 'arm64')}

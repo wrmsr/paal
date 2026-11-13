@@ -39,12 +39,9 @@ Lbb1:
 	movsbl (%rbx), %eax
 	cmpl $0, %eax
 	jz Lbb11
-	cmpl $103, %eax
-	setz %al
-	movzbl %al, %eax
 	addq $3, %rbx
-	cmpl $0, %eax
-	jnz Lbb7
+	cmpl $103, %eax
+	jz Lbb7
 	movslq -208(%rbp), %rcx
 	cmpl $48, %ecx
 	jb Lbb5
@@ -169,12 +166,9 @@ Lbb16:
 	movsbl (%rbx), %eax
 	cmpl $0, %eax
 	jz Lbb26
-	cmpl $103, %eax
-	setz %al
-	movzbl %al, %eax
 	addq $3, %rbx
-	cmpl $0, %eax
-	jnz Lbb22
+	cmpl $103, %eax
+	jz Lbb22
 	movslq -208(%rbp), %rcx
 	cmpl $48, %ecx
 	jb Lbb20
@@ -300,12 +294,9 @@ Lbb31:
 	movsbl (%rbx), %eax
 	cmpl $0, %eax
 	jz Lbb41
-	cmpl $103, %eax
-	setz %al
-	movzbl %al, %eax
 	addq $3, %rbx
-	cmpl $0, %eax
-	jnz Lbb37
+	cmpl $103, %eax
+	jz Lbb37
 	movslq -208(%rbp), %rcx
 	cmpl $48, %ecx
 	jb Lbb35
@@ -430,12 +421,9 @@ Lbb46:
 	movsbl (%rbx), %eax
 	cmpl $0, %eax
 	jz Lbb56
-	cmpl $103, %eax
-	setz %al
-	movzbl %al, %eax
 	addq $3, %rbx
-	cmpl $0, %eax
-	jnz Lbb52
+	cmpl $103, %eax
+	jz Lbb52
 	movslq -208(%rbp), %rcx
 	cmpl $48, %ecx
 	jb Lbb50
@@ -561,12 +549,9 @@ Lbb61:
 	movsbl (%rbx), %eax
 	cmpl $0, %eax
 	jz Lbb71
-	cmpl $103, %eax
-	setz %al
-	movzbl %al, %eax
 	addq $3, %rbx
-	cmpl $0, %eax
-	jnz Lbb67
+	cmpl $103, %eax
+	jz Lbb67
 	movslq -208(%rbp), %rcx
 	cmpl $48, %ecx
 	jb Lbb65
@@ -691,12 +676,9 @@ Lbb76:
 	movsbl (%rbx), %eax
 	cmpl $0, %eax
 	jz Lbb86
-	cmpl $103, %eax
-	setz %al
-	movzbl %al, %eax
 	addq $3, %rbx
-	cmpl $0, %eax
-	jnz Lbb82
+	cmpl $103, %eax
+	jz Lbb82
 	movslq -208(%rbp), %rcx
 	cmpl $48, %ecx
 	jb Lbb80
@@ -823,12 +805,9 @@ Lbb91:
 	movsbl (%rbx), %eax
 	cmpl $0, %eax
 	jz Lbb101
-	cmpl $103, %eax
-	setz %al
-	movzbl %al, %eax
 	addq $3, %rbx
-	cmpl $0, %eax
-	jnz Lbb97
+	cmpl $103, %eax
+	jz Lbb97
 	movslq -208(%rbp), %rcx
 	cmpl $48, %ecx
 	jb Lbb95
@@ -956,12 +935,9 @@ Lbb106:
 	movsbl (%rbx), %eax
 	cmpl $0, %eax
 	jz Lbb116
-	cmpl $103, %eax
-	setz %al
-	movzbl %al, %eax
 	addq $3, %rbx
-	cmpl $0, %eax
-	jnz Lbb112
+	cmpl $103, %eax
+	jz Lbb112
 	movslq -208(%rbp), %rcx
 	cmpl $48, %ecx
 	jb Lbb110

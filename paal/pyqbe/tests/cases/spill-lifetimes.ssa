@@ -1,0 +1,75 @@
+# Mixed-width spills in two disjoint call batches, repeated around a loop.
+export function l $spill_lifetimes(l %base, w %n) {
+@start
+    jmp @loop
+@loop
+    %i =w phi @start 0, @loop %next
+    %acc =l phi @start 0, @loop %sum
+    %al0 =l call $makel(l %base, w 0)
+    %aw0 =w call $makew(w 0)
+    %al1 =l call $makel(l %base, w 1)
+    %aw1 =w call $makew(w 1)
+    %al2 =l call $makel(l %base, w 2)
+    %aw2 =w call $makew(w 2)
+    %al3 =l call $makel(l %base, w 3)
+    %aw3 =w call $makew(w 3)
+    %al4 =l call $makel(l %base, w 4)
+    %aw4 =w call $makew(w 4)
+    %al5 =l call $makel(l %base, w 5)
+    %aw5 =w call $makew(w 5)
+    %al6 =l call $makel(l %base, w 6)
+    %aw6 =w call $makew(w 6)
+    %al7 =l call $makel(l %base, w 7)
+    %aw7 =w call $makew(w 7)
+    %a =l call $consume(l %al0, w %aw0, l %al1, w %aw1, l %al2, w %aw2, l %al3, w %aw3, l %al4, w %aw4, l %al5, w %aw5, l %al6, w %aw6, l %al7, w %aw7)
+    %bl0 =l call $makel(l %base, w 8)
+    %bw0 =w call $makew(w 8)
+    %bl1 =l call $makel(l %base, w 9)
+    %bw1 =w call $makew(w 9)
+    %bl2 =l call $makel(l %base, w 10)
+    %bw2 =w call $makew(w 10)
+    %bl3 =l call $makel(l %base, w 11)
+    %bw3 =w call $makew(w 11)
+    %bl4 =l call $makel(l %base, w 12)
+    %bw4 =w call $makew(w 12)
+    %bl5 =l call $makel(l %base, w 13)
+    %bw5 =w call $makew(w 13)
+    %bl6 =l call $makel(l %base, w 14)
+    %bw6 =w call $makew(w 14)
+    %bl7 =l call $makel(l %base, w 15)
+    %bw7 =w call $makew(w 15)
+    %b =l call $consume(l %bl0, w %bw0, l %bl1, w %bw1, l %bl2, w %bw2, l %bl3, w %bw3, l %bl4, w %bw4, l %bl5, w %bw5, l %bl6, w %bw6, l %bl7, w %bw7)
+    %both =l add %a, %b
+    %sum =l add %acc, %both
+    %next =w add %i, 1
+    %more =w cultw %next, %n
+    jnz %more, @loop, @done
+@done
+    ret %sum
+}
+
+# >>> driver
+# #include <stdint.h>
+# #include <assert.h>
+# uint64_t makel(uint64_t base, unsigned id) {
+#     return base ^ (UINT64_C(0x9e3779b97f4a7c15) * (id + 1));
+# }
+# unsigned makew(unsigned id) { return (id * 2654435761u) ^ 0x12345678u; }
+# uint64_t consume(uint64_t l0, unsigned w0, uint64_t l1, unsigned w1, uint64_t l2, unsigned w2, uint64_t l3, unsigned w3, uint64_t l4, unsigned w4, uint64_t l5, unsigned w5, uint64_t l6, unsigned w6, uint64_t l7, unsigned w7) {
+#     return 1*l0 + UINT64_C(2)*w0 + 3*l1 + UINT64_C(4)*w1 + 5*l2 + UINT64_C(6)*w2 + 7*l3 + UINT64_C(8)*w3 + 9*l4 + UINT64_C(10)*w4 + 11*l5 + UINT64_C(12)*w5 + 13*l6 + UINT64_C(14)*w6 + 15*l7 + UINT64_C(16)*w7;
+# }
+# extern uint64_t spill_lifetimes(uint64_t, unsigned);
+# int main(void) {
+#     uint64_t bases[] = {0, 1, UINT64_MAX, UINT64_C(0x8000000000000000)};
+#     for (unsigned k = 0; k < sizeof(bases)/sizeof(bases[0]); ++k) {
+#         uint64_t base = bases[k], expected = 0;
+#         for (unsigned id = 0; id < 16; ++id) {
+#             unsigned weight = 2*(id % 8) + 1;
+#             expected += weight*makel(base, id) + (uint64_t)(weight+1)*makew(id);
+#         }
+#         for (unsigned n = 1; n < 5; ++n)
+#             assert(spill_lifetimes(base, n) == expected*n);
+#     }
+#     return 0;
+# }
+# <<<

@@ -28,9 +28,9 @@ qbeprint0:
 .L1:
 	lb t0, 0(s1)
 	beqz t0, .L5
+	add s1, s1, 3
 	xor t0, t0, 103
 	seqz t0, t0
-	add s1, s1, 3
 	bnez t0, .L4
 	ld t0, -32(fp)
 	lw a1, 0(t0)
@@ -119,9 +119,9 @@ qbeprint1:
 .L10:
 	lb t0, 0(s1)
 	beqz t0, .L14
+	add s1, s1, 3
 	xor t0, t0, 103
 	seqz t0, t0
-	add s1, s1, 3
 	bnez t0, .L13
 	ld t0, -32(fp)
 	lw a1, 0(t0)
@@ -211,9 +211,9 @@ qbeprint2:
 .L19:
 	lb t0, 0(s1)
 	beqz t0, .L23
+	add s1, s1, 3
 	xor t0, t0, 103
 	seqz t0, t0
-	add s1, s1, 3
 	bnez t0, .L22
 	ld t0, -32(fp)
 	lw a1, 0(t0)
@@ -302,9 +302,9 @@ qbeprint3:
 .L28:
 	lb t0, 0(s1)
 	beqz t0, .L32
+	add s1, s1, 3
 	xor t0, t0, 103
 	seqz t0, t0
-	add s1, s1, 3
 	bnez t0, .L31
 	ld t0, -32(fp)
 	lw a1, 0(t0)
@@ -394,9 +394,9 @@ qbeprint4:
 .L37:
 	lb t0, 0(s1)
 	beqz t0, .L41
+	add s1, s1, 3
 	xor t0, t0, 103
 	seqz t0, t0
-	add s1, s1, 3
 	bnez t0, .L40
 	ld t0, -32(fp)
 	lw a1, 0(t0)
@@ -485,9 +485,9 @@ qbeprint5:
 .L46:
 	lb t0, 0(s1)
 	beqz t0, .L50
+	add s1, s1, 3
 	xor t0, t0, 103
 	seqz t0, t0
-	add s1, s1, 3
 	bnez t0, .L49
 	ld t0, -32(fp)
 	lw a1, 0(t0)
@@ -578,9 +578,9 @@ qbeprint6:
 .L55:
 	lb t0, 0(s1)
 	beqz t0, .L59
+	add s1, s1, 3
 	xor t0, t0, 103
 	seqz t0, t0
-	add s1, s1, 3
 	bnez t0, .L58
 	ld t0, -32(fp)
 	lw a1, 0(t0)
@@ -672,9 +672,9 @@ qbeprint7:
 .L64:
 	lb t0, 0(s1)
 	beqz t0, .L68
+	add s1, s1, 3
 	xor t0, t0, 103
 	seqz t0, t0
-	add s1, s1, 3
 	bnez t0, .L67
 	ld t0, -32(fp)
 	lw a1, 0(t0)

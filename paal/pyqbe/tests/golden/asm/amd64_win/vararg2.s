@@ -23,12 +23,9 @@ Lbb1:
 	movsbl (%rsi), %eax
 	cmpl $0, %eax
 	jz Lbb5
-	cmpl $103, %eax
-	setz %al
-	movzbl %al, %eax
 	addq $3, %rsi
-	cmpl $0, %eax
-	jnz Lbb4
+	cmpl $103, %eax
+	jz Lbb4
 	movq -32(%rbp), %rax
 	movl (%rax), %edx
 	addq $8, %rax
@@ -107,12 +104,9 @@ Lbb10:
 	movsbl (%rsi), %eax
 	cmpl $0, %eax
 	jz Lbb14
-	cmpl $103, %eax
-	setz %al
-	movzbl %al, %eax
 	addq $3, %rsi
-	cmpl $0, %eax
-	jnz Lbb13
+	cmpl $103, %eax
+	jz Lbb13
 	movq -32(%rbp), %rax
 	movl (%rax), %edx
 	addq $8, %rax
@@ -192,12 +186,9 @@ Lbb19:
 	movsbl (%rsi), %eax
 	cmpl $0, %eax
 	jz Lbb23
-	cmpl $103, %eax
-	setz %al
-	movzbl %al, %eax
 	addq $3, %rsi
-	cmpl $0, %eax
-	jnz Lbb22
+	cmpl $103, %eax
+	jz Lbb22
 	movq -32(%rbp), %rax
 	movl (%rax), %edx
 	addq $8, %rax
@@ -278,12 +269,9 @@ Lbb28:
 	movsbl (%rsi), %eax
 	cmpl $0, %eax
 	jz Lbb32
-	cmpl $103, %eax
-	setz %al
-	movzbl %al, %eax
 	addq $3, %rsi
-	cmpl $0, %eax
-	jnz Lbb31
+	cmpl $103, %eax
+	jz Lbb31
 	movq -32(%rbp), %rax
 	movl (%rax), %edx
 	addq $8, %rax
@@ -365,12 +353,9 @@ Lbb37:
 	movsbl (%rsi), %eax
 	cmpl $0, %eax
 	jz Lbb41
-	cmpl $103, %eax
-	setz %al
-	movzbl %al, %eax
 	addq $3, %rsi
-	cmpl $0, %eax
-	jnz Lbb40
+	cmpl $103, %eax
+	jz Lbb40
 	movq -32(%rbp), %rax
 	movl (%rax), %edx
 	addq $8, %rax
@@ -451,12 +436,9 @@ Lbb46:
 	movsbl (%rsi), %eax
 	cmpl $0, %eax
 	jz Lbb50
-	cmpl $103, %eax
-	setz %al
-	movzbl %al, %eax
 	addq $3, %rsi
-	cmpl $0, %eax
-	jnz Lbb49
+	cmpl $103, %eax
+	jz Lbb49
 	movq -32(%rbp), %rax
 	movl (%rax), %edx
 	addq $8, %rax
@@ -538,12 +520,9 @@ Lbb55:
 	movsbl (%rsi), %eax
 	cmpl $0, %eax
 	jz Lbb59
-	cmpl $103, %eax
-	setz %al
-	movzbl %al, %eax
 	addq $3, %rsi
-	cmpl $0, %eax
-	jnz Lbb58
+	cmpl $103, %eax
+	jz Lbb58
 	movq -32(%rbp), %rax
 	movl (%rax), %edx
 	addq $8, %rax
@@ -625,12 +604,9 @@ Lbb64:
 	movsbl (%rsi), %eax
 	cmpl $0, %eax
 	jz Lbb68
-	cmpl $103, %eax
-	setz %al
-	movzbl %al, %eax
 	addq $3, %rsi
-	cmpl $0, %eax
-	jnz Lbb67
+	cmpl $103, %eax
+	jz Lbb67
 	movq -32(%rbp), %rax
 	movl (%rax), %edx
 	addq $8, %rax

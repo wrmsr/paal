@@ -20,13 +20,13 @@ mandel:
 	fld ft6, ".Lfp2", t6
 	fgt.d t2, ft5, ft6
 	bnez t2, .L4
-	li t1, 1000
-	slt t1, t1, t0
 	fsub.d ft0, ft0, ft4
 	fadd.d ft0, ft2, ft0
 	fmul.d ft1, ft3, ft1
 	fadd.d ft1, ft1, ft1
 	fadd.d ft1, fa0, ft1
+	li t1, 1000
+	slt t1, t1, t0
 	beqz t1, .L1
 	li a0, 0
 	j .L6

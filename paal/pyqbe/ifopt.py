@@ -10,7 +10,11 @@ from .check import check
 from .gcm import pinned
 from .ops import J
 from .ops import O
+from .types import KL
 from .types import KW
+from .types import RCON
+from .types import RTMP
+from .types import TMP0
 from .types import Blk
 from .types import Fn
 from .types import Ins
@@ -20,6 +24,7 @@ from .util import Context
 from .util import add_bins
 from .util import add_ins
 from .util import idup
+from .util import is_cmp
 from .util import phiarg
 
 
@@ -28,6 +33,38 @@ from .util import phiarg
 
 _MAX_INS = 2
 _MAX_PHIS = 2
+
+
+def place_compares(fn: Fn) -> int:
+    """
+    Restore branch-only integer compares to the end of their block after GCM/rematerialization (docs/67). Selection
+    can then use flags directly, avoiding setcc/movzx/test. Requires fresh uses and instruction indices; preserves
+    both. Do not carry operands across a call or move comparisons of physical registers or memory.
+    """
+
+    moved = 0
+    for b in iter_blks(fn):
+        r = b.jmp.arg
+        if b.jmp.type != J.jnz or r.type != RTMP or r.val < TMP0:
+            continue
+        t = fn.tmp[r.val]
+        i = t.def_
+        if t.nuse != 1 or t.ndef != 1 or t.bid != b.id or i is None:
+            continue
+        ok, kind, _ = is_cmp(i.op)
+        if not ok or kind not in (KW, KL) or i.iid == len(b.ins) - 1:
+            continue
+        if any(a.type != RCON and (a.type != RTMP or a.val < TMP0) for a in i.arg):
+            continue
+        p = i.iid
+        if any(j.op == O.call for j in b.ins[p + 1:]):
+            continue
+        del b.ins[p]
+        b.ins.append(i)
+        for n in range(p, len(b.ins)):
+            b.ins[n].iid = n
+        moved += 1
+    return moved
 
 
 class _Ifconvert:

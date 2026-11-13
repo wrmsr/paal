@@ -3,13 +3,13 @@
 .globl _f
 _f:
 	endbr64
-	subq $144, %rsp
+	subq $48, %rsp
 	pushq %rbx
 	pushq %r12
 	pushq %r13
 	pushq %r14
 	pushq %r15
-	movq %rdx, 64(%rsp)
+	movq %rdx, 40(%rsp)
 	movq (%rdi), %rax
 	andq $3, %rax
 	cmpq $1, %rax
@@ -43,53 +43,53 @@ _f:
 	movl $0, %r13d
 .p2align 4
 Lbb2:
-	movq %r13, 176(%rsp)
-	cmpq 64(%rsp), %r13
+	movq %r13, 64(%rsp)
+	cmpq 40(%rsp), %r13
 	jge Lbb5
-	movq 176(%rsp), %r13
+	movq 64(%rsp), %r13
 	addq $1, %r13
-	movq %r13, 168(%rsp)
+	movq %r13, 64(%rsp)
 	movq %rax, %r13
 	addq %r14, %r13
-	movq %r13, 160(%rsp)
+	movq %r13, 72(%rsp)
 	addq %rdx, %rax
-	movq %rax, 152(%rsp)
-	movq 168(%rsp), %rax
+	movq %rax, 80(%rsp)
+	movq 64(%rsp), %rax
 	addq %rcx, %rdx
-	movq %rdx, 144(%rsp)
+	movq %rdx, 64(%rsp)
 	movq %rcx, %rdx
-	movq 160(%rsp), %rcx
+	movq 72(%rsp), %rcx
 	addq %rsi, %rdx
-	movq %rdx, 136(%rsp)
-	movq 152(%rsp), %rdx
+	movq %rdx, 72(%rsp)
+	movq 80(%rsp), %rdx
 	addq %rdi, %rsi
-	movq %rsi, 128(%rsp)
-	movq 144(%rsp), %rsi
+	movq %rsi, 80(%rsp)
+	movq 64(%rsp), %rsi
 	addq %r8, %rdi
-	movq %rdi, 120(%rsp)
-	movq 136(%rsp), %rdi
+	movq %rdi, 64(%rsp)
+	movq 72(%rsp), %rdi
 	addq %r9, %r8
-	movq %r8, 112(%rsp)
-	movq 128(%rsp), %r8
+	movq %r8, 72(%rsp)
+	movq 80(%rsp), %r8
 	addq %r10, %r9
-	movq %r9, 104(%rsp)
-	movq 120(%rsp), %r9
+	movq %r9, 80(%rsp)
+	movq 64(%rsp), %r9
 	addq %r11, %r10
-	movq %r10, 96(%rsp)
-	movq 112(%rsp), %r10
+	movq %r10, 64(%rsp)
+	movq 72(%rsp), %r10
 	addq %rbx, %r11
-	movq %r11, 80(%rsp)
-	movq 104(%rsp), %r11
+	movq %r11, 72(%rsp)
+	movq 80(%rsp), %r11
 	movq %rbx, %r13
 	addq %r12, %r13
-	movq %r13, 88(%rsp)
-	movq 96(%rsp), %rbx
+	movq %r13, 80(%rsp)
+	movq 64(%rsp), %rbx
 	addq %r15, %r12
-	movq %r12, 72(%rsp)
-	movq 88(%rsp), %r13
-	movq 80(%rsp), %r12
+	movq %r12, 64(%rsp)
+	movq 80(%rsp), %r13
+	movq 72(%rsp), %r12
 	addq %r14, %r15
-	movq 72(%rsp), %r14
+	movq 64(%rsp), %r14
 	xchgq %r15, %r14
 	xchgq %rcx, %rax
 	xchgq %rsi, %rcx
@@ -130,7 +130,7 @@ Lbb5:
 	popq %r13
 	popq %r12
 	popq %rbx
-	addq $144, %rsp
+	addq $48, %rsp
 	ret
 /* end function f */
 
