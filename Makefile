@@ -37,6 +37,14 @@ venv:
 dep-refresh: venv
 	${PYTHON} -mpip install -r requirements-dev.txt
 
+.PHONY: dep-updates
+dep-updates: venv
+	${PYTHON} -m pip list --outdated
+
+.PHONY: dep-freeze
+dep-freeze: venv
+	${PYTHON} -mpip freeze > requirements-frz.txt
+
 
 ### Build
 

@@ -1,7 +1,9 @@
-setuptools==82.0.1
+setuptools==84.2.1
 
-build==1.5.0
-wheel==0.47.0
+build==1.6.1
+wheel==0.48.0
+
+pip==26.3
 
 
 ##
@@ -9,7 +11,7 @@ wheel==0.47.0
 
 flake8-pyproject==1.2.4
 flake8==7.5.0
-ruff==0.17.4
+ruff==0.17.5
 
 mypy==2.4.1
 
@@ -20,9 +22,9 @@ pytest-xdist==3.8.0
 ##
 
 
-omcore==0.0.71
-omdev==0.0.71
+omcore==0.0.72
+omdev==0.0.72
 
 ## Intentionally excluded to force pure-python codepaths
-# omcore[cext,mypyc,plus]==0.0.71
-# omdev[cext]==0.0.71
+# omcore[cext,mypyc,plus]
+# omdev[cext]
