@@ -2,8 +2,8 @@
 A code object to native code, the rote way: the function's bytecode unrolled - every instruction lowered where it
 stands, in order. An instruction of an adaptive family is a site (paal.rote.site): the forms the interpreter has
 specialized it to, guards and fast paths, then the instruction unspecialized. Every other instruction, and the
-unspecialized form of those, is the baseline's lowering of it (paal.baseline.lowering) - this engine is first in line
-at each instruction through that lowering's `site_hook`.
+unspecialized form of those, is the baseline's lowering of it (paal.baseline.lowering) - this engine is first in line at
+each instruction through that lowering's `site_hook`.
 """
 import types
 import typing as ta

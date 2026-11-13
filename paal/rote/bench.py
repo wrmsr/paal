@@ -57,7 +57,11 @@ def _one(suite: str, name: str) -> dict[str, ta.Any]:
 
 def _child(suite: str, name: str) -> dict[str, ta.Any]:
     proc = subprocess.run(
-        [sys.executable, '-m', __spec__.name, '--child', suite, name], stdout=subprocess.PIPE, check=False, text=True)
+        [sys.executable, '-m', __spec__.name, '--child', suite, name],  # noqa
+        stdout=subprocess.PIPE,
+        check=False,
+        text=True,
+    )
     if proc.returncode != 0:
         return {'name': name, 'error': f'exit status {proc.returncode}'}
     return ta.cast('dict[str, ta.Any]', json.loads(proc.stdout.strip().splitlines()[-1]))
