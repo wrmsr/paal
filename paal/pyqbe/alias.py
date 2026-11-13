@@ -32,11 +32,11 @@ from .types import RCON
 from .types import RINT
 from .types import RTMP
 from .types import RTYPE
+from .types import SYM_ZERO
 from .types import Alias
 from .types import Fn
 from .types import Ins
 from .types import Ref
-from .types import Sym
 from .types import astack
 from .types import rsval
 from .types import rtype
@@ -303,7 +303,7 @@ def fill_alias(fn: Fn) -> None:  # noqa: C901
                             a.slot = s1.slot
                         else:
                             a.base = 0
-                            a.sym = nn(c1).sym if t1 == ASYM else Sym()
+                            a.sym = nn(c1).sym if t1 == ASYM else SYM_ZERO
                             a.loc_sz = 0
                             a.loc_m = 0
                             a.slot = None
@@ -318,7 +318,7 @@ def fill_alias(fn: Fn) -> None:  # noqa: C901
                             a.slot = s0.slot
                         else:
                             a.base = 0
-                            a.sym = nn(c0).sym if t0 == ASYM else Sym()
+                            a.sym = nn(c0).sym if t0 == ASYM else SYM_ZERO
                             a.loc_sz = 0
                             a.loc_m = 0
                             a.slot = None

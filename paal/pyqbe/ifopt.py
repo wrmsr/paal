@@ -90,12 +90,13 @@ class _Ifconvert:
         joinb.pred = [ifb]
         joinb.phi = None
 
-    def ifconvert(self, fn: Fn) -> None:
+    def ifconvert(self, fn: Fn) -> bool:
         """Eliminate if-then[-else] graphlets using sel instructions; needs rpo pred use; breaks cfg use."""
 
         if self._ctx.debug['K']:
             sys.stderr.write('\n> If-conversion:\n')
 
+        changed = False
         for ifb in iter_blks(fn):
             r = if_graph(ifb)
             if r is None:
@@ -105,11 +106,13 @@ class _Ifconvert:
                 if self._ctx.debug['K']:
                     sys.stderr.write(f'    @{ifb.name} -> @{thenb.name}, @{elseb.name} -> @{joinb.name}\n')
                 self._convert(ifb, thenb, elseb, joinb)
+                changed = True
 
         if self._ctx.debug['K']:
             sys.stderr.write('\n> After if-conversion:\n')
             parse.print_fn(self._ctx, fn, sys.stderr)
+        return changed
 
 
-def ifconvert(ctx: Context, fn: Fn) -> None:
-    _Ifconvert(ctx).ifconvert(fn)
+def ifconvert(ctx: Context, fn: Fn) -> bool:
+    return _Ifconvert(ctx).ifconvert(fn)

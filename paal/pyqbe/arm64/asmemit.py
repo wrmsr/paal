@@ -13,7 +13,6 @@ as the text's do.
 All of that happens once for an Ins: what it assembled to is kept (asmemit.py's memo), and the block loop takes the
 bytes from there when the same Ins comes again.
 """
-import functools
 import typing as ta
 
 from ...pyasm.arm64.assembler import Arm64Assembler
@@ -53,6 +52,7 @@ from ..types import KD
 from ..types import KL
 from ..types import KS
 from ..types import KW
+from ..types import KX
 from ..types import NCMP
 from ..types import RCON
 from ..types import RSLOT
@@ -83,8 +83,12 @@ from .emit import _Arm64Emitfn  # noqa: PLC2701
 from .emit import _rname  # noqa: PLC2701
 from .isel import arm64_logimm
 from .types import IP1
+from .types import LR
+from .types import R0
 from .types import R18
+from .types import SP
 from .types import V0
+from .types import V30
 
 
 ##
@@ -111,9 +115,19 @@ _KOVERRIDES: ta.Mapping[str, int] = {
 }
 
 
-@functools.cache
+_REGISTER_TABLE = {
+    **{(r, k): _REGISTERS[_rname(r, k)] for r in range(R0, LR + 1) for k in (KX, KW, KL)},
+    **{(r, k): _REGISTERS[_rname(r, k)] for r in range(V0, V30 + 1) for k in (KX, KS, KD)},
+    **{(_V31, k): _REGISTERS[_rname(_V31, k)] for k in (KS, KD)},
+    (SP, KL): _SP,
+}
+
+
 def _reg(r: int, k: int) -> Arm64Register:
-    return _REGISTERS[_rname(r, k)]
+    try:
+        return _REGISTER_TABLE[r, k]
+    except KeyError:
+        return _REGISTERS[_rname(r, k)]  # preserve _rname's checks for an invalid register/class
 
 
 ##
@@ -146,7 +160,6 @@ def _compile_operand(tok: str) -> _Spec:
     return die(f'invalid escape {tok!r}')
 
 
-@functools.cache
 def _compile(s: str) -> tuple[tuple[str, tuple[_Spec, ...]], ...]:
     out = []
     for line in s.split('\n'):
@@ -163,6 +176,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         self._asm = ta.cast(Arm64Assembler, out.assembler)
         self._put = self._asm.buffer.put
         self._labels: dict[int, Label] = {}
+        self._templates: dict[str, tuple[tuple[str, tuple[_Spec, ...]], ...]] = {}
 
         # what `_emit` has assembled for the Ins being emitted, while that is being kept for the memo
         self._rec: list[Encoded] | None = None
@@ -221,7 +235,10 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         return sp.arg
 
     def _emitf(self, s: str, i: Ins, e: _E) -> None:
-        for mnemonic, specs in _compile(s):
+        lines = self._templates.get(s)
+        if lines is None:
+            lines = self._templates[s] = _compile(s)
+        for mnemonic, specs in lines:
             self._emit(mnemonic, *[self._operand(sp, i, e) for sp in specs])
 
     def _loadaddr_asm(self, c: Con, rn: Arm64Register) -> None:
@@ -401,7 +418,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         # The memo of what an Ins assembles to (asmemit.py). The key is the Ins - its op, its class, its refs: a
         # temporary's number, and of any other ref what `_ref_key` says - and that, and whether the target is apple's
         # (the memo's flavor), are all `_emitins` reads to write its instructions.
-        memo: InsMemo = ins_memo(('arm64', self._ctx.T.apple))
+        memo: InsMemo = ins_memo(self._ctx, ('arm64', self._ctx.T.apple))
         memo_get = memo.get
         ref_key = self._ref_key
         put = self._put

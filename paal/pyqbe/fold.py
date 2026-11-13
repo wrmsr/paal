@@ -53,12 +53,12 @@ from .types import KS
 from .types import KW
 from .types import RCON
 from .types import RTMP
+from .types import SYM_ZERO
 from .types import Con
 from .types import Fn
 from .types import Ins
 from .types import R
 from .types import Ref
-from .types import Sym
 from .types import bits_to_f32
 from .types import bits_to_f64
 from .types import f32_to_bits
@@ -130,22 +130,22 @@ def foldint(res: Con, op: int, w: bool, cl: Con, cr: Con) -> bool:
     r_s = cr.bits
     l_u = lo64(l_s)
     r_u = lo64(r_s)
-    sym = Sym()
+    sym = SYM_ZERO
     typ = CBITS
     if op == O.add:
         if cl.type == CADDR:
             if cr.type == CADDR:
                 return True
             typ = CADDR
-            sym = Sym(cl.sym.type, cl.sym.id)
+            sym = cl.sym
         elif cr.type == CADDR:
             typ = CADDR
-            sym = Sym(cr.sym.type, cr.sym.id)
+            sym = cr.sym
     elif op == O.sub:
         if cl.type == CADDR:
             if cr.type != CADDR:
                 typ = CADDR
-                sym = Sym(cl.sym.type, cl.sym.id)
+                sym = cl.sym
             elif not symeq(cl.sym, cr.sym):
                 return True
         elif cr.type == CADDR:
@@ -213,7 +213,7 @@ def foldint(res: Con, op: int, w: bool, cl: Con, cr: Con) -> bool:
         x = l_u
         if cl.type == CADDR:
             typ = CADDR
-            sym = Sym(cl.sym.type, cl.sym.id)
+            sym = cl.sym
     elif OCMPW <= op <= OCMPL1:
         if op <= OCMPW1:
             l_s2 = wrap32(l_s)
@@ -314,7 +314,7 @@ def foldflt(ctx: Context, res: Con, op: int, w: bool, cl: Con, cr: Con) -> None:
         else:
             xd = die('unreachable')
         res.type = CBITS
-        res.sym = Sym()
+        res.sym = SYM_ZERO
         res.bits = wrap64(f64_to_bits(xd))
         res.flt = 2
     else:
@@ -345,7 +345,7 @@ def foldflt(ctx: Context, res: Con, op: int, w: bool, cl: Con, cr: Con) -> None:
         else:
             xs = die('unreachable')
         res.type = CBITS
-        res.sym = Sym()
+        res.sym = SYM_ZERO
         res.bits = f32_to_bits(xs)
         res.flt = 1
 

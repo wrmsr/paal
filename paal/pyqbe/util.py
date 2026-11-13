@@ -2,16 +2,15 @@
 """
 Shared machinery — the translation of qbe's ``util.c`` (plus the globals from ``main.c``).
 
-Holds the deliberately-global, single-threaded scratch state the C compiler shares across translation units: the
-instruction buffer ``insb``/``curi`` (``curi`` is an integer cursor; backward emission via ``emit`` decrements it from
-``NINS``), the aggregate type table ``typ``, the string interning table, the selected target ``T``, and the debug-flag
-map. ``curi`` and ``T`` are reassigned, so other modules must access them as ``util.curi``/``util.T``.
+Each Context owns its instruction scratch buffer, aggregate type table, interned strings, target and debug flags.
+Backward emission decrements ``curi`` from zero: a negative index into ``insb``. The buffer grows at its front, so
+saved negative indices remain valid through a call that emits more instructions. NINS is still the emission limit.
 
 qbe's pool allocators (``alloc``/``freeall``) and growable vectors (``vnew``/``vgrow``) have no counterpart here:
 objects are constructed directly and lists grow natively. Wherever C copies ``Ins`` structs by value out of the scratch
 buffer (``idup``/``add_ins``/``emiti``), these helpers copy the objects, preserving value semantics. A pass that fills
 the buffer with a block's new instructions may instead make the buffer's objects the block's own
-(``b.ins = ctx.insb[ctx.curi:NINS]``), and put an instruction it is done with into the buffer as it is: a slot is never
+(``b.ins = ctx.get_ins()``), and put an instruction it is done with into the buffer as it is: a slot is never
 read before it is written again, so nothing else gets to see the shared object.
 """
 import dataclasses as dc
@@ -54,6 +53,7 @@ from .types import CIUGE
 from .types import CIUGT
 from .types import CIULE
 from .types import CIULT
+from .types import CON
 from .types import CUNDEF
 from .types import KD
 from .types import KL
@@ -65,6 +65,7 @@ from .types import NCMPI
 from .types import NINS
 from .types import RCON
 from .types import RTMP
+from .types import SYM_ZERO
 from .types import TMP
 from .types import TMP0
 from .types import Blk
@@ -75,7 +76,6 @@ from .types import Ins
 from .types import Phi
 from .types import R
 from .types import Ref
-from .types import Sym
 from .types import Target
 from .types import Tmp
 from .types import Typ
@@ -116,11 +116,9 @@ class Context:
         # valid.
         self.typ: list[Typ] = []
 
-        # The instruction scratch buffer (qbe's `Ins insb[NIns], *curi`). Slots are only ever written by whole-object
-        # reassignment, and none is read before it is written - so an unwritten slot is None, not an Ins as C's zeroed
-        # array would have it: a list of a million references to None is made and dropped, for every compile, at a
-        # quarter of the cost of one to an object that has to count them.
-        self.insb: list[Ins] = ta.cast('list[Ins]', [None] * NINS)
+        # The instruction scratch buffer, indexed backward from its end: curi is a negative index, or zero when
+        # empty. Growing at the front keeps saved indices valid, including ones held by a caller of emit().
+        self.insb: list[Ins] = []
         self.curi: int = 0
 
         # The selected target (qbe main.c's `Target T`), set via set_target() before compiling.
@@ -160,6 +158,15 @@ class Context:
 
         self.inpath: str = '-'
         self.lnum: int = 0
+
+    def grow_insb(self, needed: int) -> None:
+        if needed > NINS:
+            die('emit, too many instructions')
+        size = max(64, 1 << (needed - 1).bit_length())
+        self.insb[:0] = ta.cast('list[Ins]', [None] * (size - len(self.insb)))
+
+    def get_ins(self) -> list[Ins]:
+        return self.insb[self.curi:] if self.curi else []
 
     def __getitem__(self, key: type[ContextKey[T]]) -> T:
         try:
@@ -330,20 +337,26 @@ def argcls(i: Ins, n: int) -> int:
 
 
 def emit(ctx: Context, op: int, k: int, to: Ref, arg0: Ref, arg1: Ref) -> None:
-    curi = ctx.curi
-    if curi == 0:
-        die('emit, too many instructions')
-    ctx.curi = curi = curi - 1
+    curi = ctx.curi - 1
+    if -curi > len(ctx.insb):
+        ctx.grow_insb(-curi)
+    ctx.curi = curi
     ctx.insb[curi] = Ins(op, k, to, [arg0, arg1])
 
 
-def emiti(ctx: Context, i: Ins) -> None:
-    curi = ctx.curi
-    if curi == 0:
-        die('emit, too many instructions')
-    ctx.curi = curi = curi - 1
-    arg = i.arg
-    ctx.insb[curi] = Ins(i.op, i.cls, i.to, [arg[0], arg[1]])
+def emiti(ctx: Context, i: Ins, *, copy: bool = True) -> None:
+    """Emit a struct copy, or take ownership when the caller is finished with this instruction."""
+
+    curi = ctx.curi - 1
+    if -curi > len(ctx.insb):
+        ctx.grow_insb(-curi)
+    ctx.curi = curi
+    if copy:
+        arg = i.arg
+        ctx.insb[curi] = Ins(i.op, i.cls, i.to, [arg[0], arg[1]])
+    else:
+        i.iid = 0  # the same positional marker as emiti's freshly constructed copy
+        ctx.insb[curi] = i
 
 
 def nopify(i: Ins) -> None:
@@ -463,11 +476,6 @@ def _index_cons(fn: Fn) -> None:
     fn.con_indexed = len(con)
 
 
-# (a function's constants are referred to as often as its temporaries; the refs of the common indices are made once)
-_NCONS = 1 << 13
-_CONS = tuple(Ref(RCON, i) for i in range(_NCONS))
-
-
 def new_con(c0: Con, fn: Fn) -> Ref:
     bits = c0.bits
     if not -0x8000000000000000 <= bits <= 0x7FFFFFFFFFFFFFFF:
@@ -480,8 +488,8 @@ def new_con(c0: Con, fn: Fn) -> Ref:
     i = fn.con_index.get((c0.type, sym.type, sym.id, bits))
     if i is None:
         i = len(con)
-        con.append(Con(c0.type, Sym(sym.type, sym.id), bits, c0.flt))
-    return _CONS[i] if i < _NCONS else Ref(RCON, i)
+        con.append(Con(c0.type, sym, bits, c0.flt))
+    return CON(i)
 
 
 def get_con(val: int, fn: Fn) -> Ref:
@@ -493,8 +501,8 @@ def get_con(val: int, fn: Fn) -> Ref:
     i = fn.con_bits.get(val)
     if i is None:
         i = len(con)
-        con.append(Con(CBITS, Sym(), val))
-    return _CONS[i] if i < _NCONS else Ref(RCON, i)
+        con.append(Con(CBITS, SYM_ZERO, val))
+    return CON(i)
 
 
 def add_con(c0: Con, c1: Con, m: int) -> bool:
@@ -502,7 +510,7 @@ def add_con(c0: Con, c1: Con, m: int) -> bool:
         return False
     if c0.type == CUNDEF:
         c0.type = c1.type
-        c0.sym = Sym(c1.sym.type, c1.sym.id)
+        c0.sym = c1.sym
         c0.flt = c1.flt
         c0.bits = wrap64(c1.bits * m)
     else:
@@ -510,7 +518,7 @@ def add_con(c0: Con, c1: Con, m: int) -> bool:
             if c0.type == CADDR:
                 return False
             c0.type = CADDR
-            c0.sym = Sym(c1.sym.type, c1.sym.id)
+            c0.sym = c1.sym
         c0.bits = wrap64(c0.bits + c1.bits * m)
     return True
 

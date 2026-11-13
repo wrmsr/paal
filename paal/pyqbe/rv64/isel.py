@@ -40,7 +40,6 @@ from ..types import CIULT
 from ..types import KL
 from ..types import KW
 from ..types import NCMPI
-from ..types import NINS
 from ..types import RCON
 from ..types import RTMP
 from ..types import SLOT
@@ -50,6 +49,7 @@ from ..types import Fn
 from ..types import Ins
 from ..types import R
 from ..types import Ref
+from ..types import Sym
 from ..types import is_reg
 from ..types import kbase
 from ..types import kwide
@@ -108,7 +108,7 @@ class _Rv64Isel:
                 nb = stashbits(self._ctx, c.bits, 8 if kwide(k) else 4)
                 cc = Con(type=CADDR)
                 buf = f'"{self._ctx.T.asloc}fp{nb}"'
-                cc.sym.id = intern(self._ctx, buf)
+                cc.sym = Sym(cc.sym.type, intern(self._ctx, buf))
                 fn.con.append(cc)
                 emit(self._ctx, O.load, k, r1, Ref(RCON, fn.ncon - 1), R)
                 return r1
@@ -245,7 +245,7 @@ class _Rv64Isel:
             n *= 2
 
         for b in iter_blks(fn):
-            self._ctx.curi = NINS
+            self._ctx.curi = 0
             for sb in (b.s1, b.s2):
                 if sb is None:
                     break
@@ -262,7 +262,7 @@ class _Rv64Isel:
             while idx != 0:
                 idx -= 1
                 self._sel(b.ins[idx].copy(), fn)
-            idup(b, self._ctx.insb[self._ctx.curi:NINS])
+            idup(b, self._ctx.get_ins())
 
         if self._ctx.debug['I']:
             from .. import parse  # deferred to avoid import cycle headaches

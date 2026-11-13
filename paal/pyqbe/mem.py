@@ -53,9 +53,10 @@ from .util import nopify
 ##
 
 
-def promote(ctx: Context, fn: Fn) -> None:
+def promote(ctx: Context, fn: Fn) -> bool:
     """Require use, maintains use counts."""
 
+    changed = False
     # promote uniform stack slots to temporaries
     b = nn(fn.start)
     for i in b.ins:
@@ -93,6 +94,7 @@ def promote(ctx: Context, fn: Fn) -> None:
         if not ok:
             continue
         # get rid of the alloc and replace uses
+        changed = True
         nopify(i)
         t.ndef -= 1
         for un in range(t.nuse):
@@ -123,6 +125,7 @@ def promote(ctx: Context, fn: Fn) -> None:
 
         sys.stderr.write('\n> After slot promotion:\n')
         parse.print_fn(ctx, fn, sys.stderr)
+    return changed
 
 
 ##
@@ -248,9 +251,20 @@ _MEMKIND: ta.Sequence[int] = tuple(
 )
 
 
-def coalesce(ctx: Context, fn: Fn) -> None:  # noqa: C901
-    # minimize the stack usage by coalescing slots
+def coalesce(ctx: Context, fn: Fn) -> bool:  # noqa: C901
     sl: list[_Slot] = []
+    try:
+        return _coalesce(ctx, fn, sl)
+    finally:
+        # Representatives point to themselves during coalescing. They are scratch records, so break those cycles
+        # on both success and failure rather than leaving their instructions for the cyclic collector.
+        for s in sl:
+            s.s = None
+
+
+def _coalesce(ctx: Context, fn: Fn, sl: list[_Slot]) -> bool:
+    # minimize the stack usage by coalescing slots
+    changed = False
     for n in range(TMP0, fn.ntmp):
         t = fn.tmp[n]
         t.visit = -1
@@ -333,6 +347,7 @@ def coalesce(ctx: Context, fn: Fn) -> None:  # noqa: C901
     for s in sl:
         for st in s.st:
             if not _rin(s.r, st.ip):
+                changed = True
                 i = nn(st.i)
                 if i.op == O.blit0:
                     nopify(nn(st.i1))
@@ -359,6 +374,7 @@ def coalesce(ctx: Context, fn: Fn) -> None:  # noqa: C901
                 sys.stderr.write(f' %{fn.tmp[t1].name}')
             sys.stderr.write(' ]\n')
     while stk:
+        changed = True
         t1 = stk.pop()
         t = fn.tmp[t1]
         check(t.ndef == 1 and t.def_ is not None)
@@ -415,6 +431,7 @@ def coalesce(ctx: Context, fn: Fn) -> None:  # noqa: C901
             _radd(r, s.r.a)
             _radd(r, s.r.b - 1)
             s.s = s0
+            changed = True
             fused += s.sz
 
     # substitute fused slots
@@ -459,9 +476,11 @@ def coalesce(ctx: Context, fn: Fn) -> None:  # noqa: C901
                         sz = rsval(i1.arg[0])
                         check(sz >= 0)
                         i1.arg[0] = INT(-sz)
+                        changed = True
                     elif off0 == off1:
                         nopify(i)
                         nopify(i1)
+                        changed = True
 
     if ctx.debug['M']:
         for s0 in sl:
@@ -481,3 +500,4 @@ def coalesce(ctx: Context, fn: Fn) -> None:  # noqa: C901
         from . import parse  # deferred to avoid import cycle headaches
 
         parse.print_fn(ctx, fn, sys.stderr)
+    return changed

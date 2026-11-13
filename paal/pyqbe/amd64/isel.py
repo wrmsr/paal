@@ -43,7 +43,6 @@ from ..types import KS
 from ..types import KW
 from ..types import MEM
 from ..types import NCMPI
-from ..types import NINS
 from ..types import RCON
 from ..types import RMEM
 from ..types import RTMP
@@ -59,6 +58,7 @@ from ..types import Fn
 from ..types import Ins
 from ..types import R
 from ..types import Ref
+from ..types import Sym
 from ..types import kbase
 from ..types import kwide
 from ..types import req
@@ -350,7 +350,7 @@ class _Amd64Isel:
             nb = stashbits(ctx, fn.con[r0.val].bits, 8 if kwide(k) else 4)
             # quote the name so that we do not add symbol prefixes on the apple target variant
             buf = f'"{t_.asloc}fp{nb}"'
-            a.offset.sym.id = intern(ctx, buf)
+            a.offset.sym = Sym(a.offset.sym.type, intern(ctx, buf))
             fn.mem.append(a)
         elif op == _OCALL and n == 0 and rt == RCON and fn.con[r0.val].type != CADDR:
             # use a temporary register so that we produce an indirect call
@@ -669,19 +669,19 @@ class _Amd64Isel:
     def _emiti(self, i: Ins) -> None:
         # util.emiti without the copy, for an instruction _sel was given
         ctx = self._ctx
-        curi = ctx.curi
-        if curi == 0:
-            die('emit, too many instructions')
-        ctx.curi = curi = curi - 1
+        curi = ctx.curi - 1
+        if -curi > len(ctx.insb):
+            ctx.grow_insb(-curi)
+        ctx.curi = curi
         ctx.insb[curi] = i
 
     def _emit_table(self, i: Ins, fn: Fn) -> None:
         # the Emit: tail of qbe's sel()
         ctx = self._ctx
-        curi = ctx.curi
-        if curi == 0:
-            die('emit, too many instructions')
-        ctx.curi = curi = curi - 1
+        curi = ctx.curi - 1
+        if -curi > len(ctx.insb):
+            ctx.grow_insb(-curi)
+        ctx.curi = curi
         ctx.insb[curi] = i
         tmp = fn.tmp
         arg = i.arg
@@ -956,7 +956,7 @@ class _Amd64Isel:
         ctx = self._ctx
         num: dict[int, Num] = {}
         for b in iter_blks(fn):
-            ctx.curi = NINS
+            ctx.curi = 0
             for sb in (b.s1, b.s2):
                 if sb is None:
                     break
@@ -984,7 +984,7 @@ class _Amd64Isel:
                 else:
                     self._sel(i, num, fn)
             # (the instructions in the buffer become the block's own: nothing reads a slot before writing it)
-            b.ins = ctx.insb[ctx.curi:NINS]
+            b.ins = ctx.get_ins()
 
         if ctx.debug['I']:
             from .. import parse  # deferred to avoid import cycle headaches

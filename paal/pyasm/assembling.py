@@ -37,9 +37,11 @@ class AssemblerBase:
         self._buf.put(data, relocations)
 
     def align(self, alignment: int) -> None:
+        # Standard fillers are static: a bound callback here would make the buffer own its assembler in a cycle.
         self._buf.align(alignment, self._alignment_filler)
 
-    def _alignment_filler(self, size: int) -> bytes:
+    @staticmethod
+    def _alignment_filler(size: int) -> bytes:
         return bytes(size)
 
     def finish(self, *, alignment: int = 1) -> Fragment:

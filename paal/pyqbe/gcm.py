@@ -23,7 +23,6 @@ from .ops import is_load
 from .ops import is_store
 from .ops import optab
 from .ssa import fill_use
-from .types import NINS
 from .types import RTMP
 from .types import UINS
 from .types import UJMP
@@ -424,7 +423,7 @@ class _Gcm:
                 if m >= 0:
                     i.arg[m] = sinkref(fn, b, i.arg[m])
             b.jmp.arg = sinkref(fn, b, b.jmp.arg)
-        self._addgcmins(fn, self._ctx.insb[self._ctx.curi:NINS])
+        self._addgcmins(fn, self._ctx.get_ins())
 
     def gcm(self, fn: Fn) -> None:
         """Requires use dom; maintains rpo pred dom; breaks use."""
@@ -442,7 +441,7 @@ class _Gcm:
 
         self._gcmmove(fn)
         fill_use(fn)
-        self._ctx.curi = NINS
+        self._ctx.curi = 0
         self._sink(fn)
         fill_use(fn)
         self._schedblk(fn)

@@ -1,8 +1,9 @@
 """
 The per-function pass pipeline — the translation of qbe's ``main.c``.
 
-The pass sequence in ``_func`` is the contract the passes rely on (each requires invariants the interleaved
-fill_cfg/fill_use/fill_dom/ssacheck calls establish); it must match main.c exactly.
+The pass sequence in ``_compile_func`` is the contract the passes rely on: each requires invariants the interleaved
+fill_cfg/fill_use/fill_dom/ssacheck calls establish. Unchanged instructions can keep their use lists; the passes
+and checks retain main.c's order. ``_func`` releases the Driver's owned IR after emission or failure.
 """
 import sys
 import typing as ta
@@ -26,6 +27,7 @@ from .check import die
 from .check import nn
 from .emit import emitdat
 from .emit import emitdbgfile
+from .parse import Builder
 from .types import DEND
 from .types import Dat
 from .types import Fn
@@ -74,6 +76,14 @@ class Driver:
             outf.write('/* end data */\n\n')
 
     def _func(self, fn: Fn) -> None:
+        try:
+            self._compile_func(fn)
+        finally:
+            cfg.free_fn(fn)
+            self.ctx.insb.clear()
+            self.ctx.curi = 0
+
+    def _compile_func(self, fn: Fn) -> None:
         ctx = self.ctx
         t_ = ctx.T
         if self.dbg:
@@ -84,17 +94,17 @@ class Driver:
         nn(t_.abi0)(ctx, fn)
         cfg.fill_cfg(fn)
         ssa.fill_use(fn)
-        mem.promote(ctx, fn)
-        ssa.fill_use(fn)
-        ssa.ssa(ctx, fn)
-        ssa.fill_use(fn)
+        if mem.promote(ctx, fn):
+            ssa.fill_use(fn)
+        if ssa.ssa(ctx, fn):
+            ssa.fill_use(fn)
         ssa.ssacheck(ctx, fn)
         alias.fill_alias(fn)
         load.load_opt(ctx, fn)
         ssa.fill_use(fn)
         alias.fill_alias(fn)
-        mem.coalesce(ctx, fn)
-        ssa.fill_use(fn)
+        if mem.coalesce(ctx, fn):
+            ssa.fill_use(fn)
         cfg.fill_dom(fn)
         ssa.ssacheck(ctx, fn)
         gvn.gvn(ctx, fn)
@@ -106,17 +116,22 @@ class Driver:
         ssa.fill_use(fn)
         ssa.ssacheck(ctx, fn)
         if t_.cansel:
-            ifopt.ifconvert(ctx, fn)
+            changed = ifopt.ifconvert(ctx, fn)
+            old_rpo = fn.rpo
+            # Even an unchanged graph can get a different RPO: GCM has updated the loop weights the traversal uses.
             cfg.fill_cfg(fn)
-            ssa.fill_use(fn)
-            cfg.fill_dom(fn)
+            if changed or len(old_rpo) != fn.nblk or any(b.id != n for n, b in enumerate(old_rpo)):
+                ssa.fill_use(fn)
+                cfg.fill_dom(fn)
             ssa.ssacheck(ctx, fn)
+        cfg.free_dead(fn)
         nn(t_.abi1)(ctx, fn)
         simpl.simpl(ctx, fn)
         cfg.fill_cfg(fn)
         ssa.fill_use(fn)
         nn(t_.isel)(ctx, fn)
         cfg.fill_cfg(fn)
+        cfg.free_dead(fn)
         live.fill_live(ctx, fn)
         cfg.fill_loop(fn)
         spill.fill_cost(ctx, fn)
@@ -157,13 +172,19 @@ class Driver:
             f: ta.TextIO,
             path: str,
     ) -> None:
-        parse.parse(
+        builder = self._builder(path)
+        try:
+            builder.parse(f, path)
+        finally:
+            builder.close()
+
+    def _builder(self, path: str) -> Builder:
+        return parse.Builder(
             self.ctx,
-            f,
             path,
-            self._dbgfile,
-            self._data,
-            self._func,
+            dbgfile=self._dbgfile,
+            data=self._data,
+            func=self._func,
         )
 
     def build(
@@ -173,10 +194,8 @@ class Driver:
     ) -> None:
         """``parse`` without the text: IL records straight to the Builder, the same callbacks run."""
 
-        parse.Builder(
-            self.ctx,
-            path,
-            dbgfile=self._dbgfile,
-            data=self._data,
-            func=self._func,
-        ).feed_all(records)
+        builder = self._builder(path)
+        try:
+            builder.feed_all(records)
+        finally:
+            builder.close()

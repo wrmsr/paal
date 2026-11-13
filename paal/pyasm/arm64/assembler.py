@@ -48,7 +48,8 @@ class Arm64Assembler(AssemblerBase, Arm64Registers):
 
         self.buffer.put_patch(4, encoder)
 
-    def _alignment_filler(self, size: int) -> bytes:
+    @staticmethod
+    def _alignment_filler(size: int) -> bytes:
         check.arg(size % 4 == 0, 'arm64 code alignment must be a multiple of 4')
         return b'\x1f\x20\x03\xd5' * (size // 4)  # nop
 

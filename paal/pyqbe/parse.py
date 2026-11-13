@@ -86,6 +86,7 @@ from .types import Lnk
 from .types import Phi
 from .types import R
 from .types import Ref
+from .types import Sym
 from .types import Tmp
 from .types import Typ
 from .types import bits_to_f32
@@ -1060,12 +1061,8 @@ class Builder:
         elif isinstance(v, il.Global):
             if not il.is_global_name(v.name):
                 self.err(f'invalid symbol name {v.name!r}')
-            c = Con(type=CADDR)
-            if v.extern:
-                c.sym.type |= SEXT
-            if v.thread:
-                c.sym.type |= STHR
-            c.sym.id = intern(self._ctx, v.name)
+            sym = Sym((SEXT if v.extern else 0) | (STHR if v.thread else 0), intern(self._ctx, v.name))
+            c = Con(type=CADDR, sym=sym)
         else:
             raise TypeError(v)
         return new_con(c, self._curf)
@@ -1089,7 +1086,7 @@ class Builder:
         if b is None:
             if not il.is_ident(name):
                 self.err(f'invalid label name {name!r}')
-            b = cfg.new_blk()
+            b = cfg.new_blk(self._curf)
             b.id = self._nblk
             self._nblk += 1
             b.name = name
@@ -1723,6 +1720,17 @@ class Builder:
             else:
                 self.feed(rec)
 
+    def parse(self, f: ta.TextIO, path: str) -> None:
+        """Feed the text parser's records as they are read."""
+
+        _Parser(self.feed).parse(f, path)
+
+    def close(self) -> None:
+        """Release the current graph when this builder owns its functions, including a partially read one."""
+
+        if self._curf.blks:
+            cfg.free_fn(self._curf)
+
 
 ##
 
@@ -1735,18 +1743,7 @@ def parse(
         data: ta.Callable[[Dat], None],
         func: ta.Callable[[Fn], None],
 ) -> None:
-    _Parser(
-        Builder(
-            ctx,
-            path,
-            dbgfile=dbgfile,
-            data=data,
-            func=func,
-        ).feed,
-    ).parse(
-        f,
-        path,
-    )
+    Builder(ctx, path, dbgfile=dbgfile, data=data, func=func).parse(f, path)
 
 
 def parse_records(f: ta.TextIO, path: str = '-') -> list[il.Record]:

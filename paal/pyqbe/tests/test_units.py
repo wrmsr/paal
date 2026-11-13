@@ -4,8 +4,11 @@ as its C macros expanded it.
 """
 import os.path
 
+import pytest
+
 from .. import bits
 from .. import ops
+from .. import types
 from .. import util
 from ..ops import J
 from ..ops import O
@@ -16,6 +19,7 @@ from ..types import KL
 from ..types import KS
 from ..types import KW
 from ..types import NCMPI
+from ..types import NINS
 from ..types import SLOT
 from ..types import TMP
 from ..types import UNDEF
@@ -70,6 +74,76 @@ def test_refs():
     assert not req(UNDEF, CON_Z)
     assert TMP(3) == TMP(3)
     assert len({TMP(3), TMP(3), TMP(4)}) == 2
+
+
+@pytest.mark.parametrize(('name', 'kind', 'masked'), [
+    ('TMP', types.RTMP, False),
+    ('CON', types.RCON, False),
+    ('SLOT', types.RSLOT, True),
+    ('TYPE', types.RTYPE, False),
+    ('CALL', types.RCALL, False),
+    ('MEM', types.RMEM, False),
+    ('INT', types.RINT, True),
+])
+def test_ref_values_across_table_boundaries(name, kind, masked):
+    make = getattr(types, name)
+    for value in (-1, 0, 1, 63, 64, 255, 256, 511, 512, 1023, 1024, 4095, 4096, 8191, 8192,
+                  16383, 16384, 43009, 100000, 1 << 29):
+        want = types.Ref(kind, value & 0x1FFFFFFF if masked else value)
+        got = make(value)
+        assert got == want
+        assert hash(got) == hash(want)
+
+
+def test_symbol_values_are_shared_without_sharing_mutable_payloads():
+    import dataclasses as dc
+
+    a, b = types.Con(), types.Con()
+    assert a.sym is b.sym
+    a.sym = types.Sym(types.STHR, 7)
+    copied = a.copy()
+    assert copied.sym is a.sym
+    copied.sym = types.Sym(types.SEXT, 8)
+    assert a.sym == types.Sym(types.STHR, 7)
+    assert b.sym == types.Sym()
+    with pytest.raises(dc.FrozenInstanceError):
+        setattr(b.sym, 'id', 3)
+
+
+def test_emission_buffer_grows_without_invalidating_saved_positions():
+    from ..check import QbeDieError
+
+    ctx = util.Context()
+    assert ctx.get_ins() == []
+    util.emit(ctx, O.copy, KL, TMP(64), TMP(65), R)
+    position = ctx.curi
+    ins = ctx.insb[position]
+    for n in range(300):
+        util.emit(ctx, O.copy, KL, TMP(n + 66), R, R)
+    assert ctx.insb[position] is ins
+    assert [i.to for i in ctx.get_ins()] == [TMP(n + 66) for n in reversed(range(300))] + [TMP(64)]
+    ctx.curi = 0
+    assert ctx.get_ins() == []
+    util.emit(ctx, O.copy, KL, TMP(999), R, R)
+    assert len(ctx.get_ins()) == 1 and ctx.get_ins()[0].to == TMP(999)
+    with pytest.raises(QbeDieError, match='too many instructions'):
+        ctx.grow_insb(NINS + 1)
+
+
+def test_emission_instruction_ownership():
+    from ..types import Ins
+
+    ctx = util.Context()
+    source = Ins(O.copy, KL, TMP(64), [TMP(65), R], 7)
+    util.emiti(ctx, source)
+    copied = ctx.get_ins()[0]
+    assert copied is not source and copied.arg is not source.arg
+    assert copied.iid == 0
+    copied.arg[0] = TMP(66)
+    assert source.arg[0] == TMP(65)
+    ctx.curi = 0
+    util.emiti(ctx, source, copy=False)
+    assert ctx.get_ins()[0] is source and source.iid == 0
 
 
 def test_float_bits():

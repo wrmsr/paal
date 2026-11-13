@@ -13,7 +13,6 @@ from .ops import O
 from .types import CBITS
 from .types import KL
 from .types import KW
-from .types import NINS
 from .types import RCON
 from .types import Blk
 from .types import Fn
@@ -79,9 +78,11 @@ class _Simpl:
             check(idx > 0)
             check(b.ins[idx - 1].op == O.blit0)
             if not new:
-                self._ctx.curi = NINS
+                self._ctx.curi = 0
                 ni = b.nins - (idx + 1)
                 self._ctx.curi -= ni
+                if ni > len(self._ctx.insb):
+                    self._ctx.grow_insb(ni)
                 for k in range(ni):
                     self._ctx.insb[self._ctx.curi + k] = b.ins[idx + 1 + k].copy()
                 new = True
@@ -113,7 +114,7 @@ class _Simpl:
                 if new or _SIMPL[bins[idx].op]:
                     idx, new = self._ins(idx, new, b, fn)
             if new:
-                idup(b, self._ctx.insb[self._ctx.curi:NINS])
+                idup(b, self._ctx.get_ins())
 
 
 def simpl(ctx: Context, fn: Fn) -> None:

@@ -30,8 +30,53 @@ from .util import phiargn
 ##
 
 
-def new_blk() -> Blk:
-    return Blk()
+def new_blk(fn: Fn | None = None) -> Blk:
+    b = Blk()
+    if fn is not None:
+        fn.blks.append(b)
+    return b
+
+
+def _free_blk(b: Blk) -> None:
+    b.s1 = None
+    b.s2 = None
+    b.link = None
+    b.idom = None
+    b.dom = None
+    b.dlink = None
+    b.pred.clear()
+    b.fron.clear()
+    b.phi = None
+    b.ins.clear()
+
+
+def free_fn(fn: Fn) -> None:
+    """Release the owned IR once its output has been emitted (also on a failed pass)."""
+
+    for b in fn.blks:
+        _free_blk(b)
+    for t in fn.tmp:
+        t.alias.slot = None
+    fn.blks.clear()
+    fn.tmp.clear()
+    fn.con.clear()
+    fn.con_index.clear()
+    fn.con_bits.clear()
+    fn.mem.clear()
+    fn.rpo.clear()
+    fn.start = None
+    fn.nblk = 0
+
+
+def free_dead(fn: Fn) -> None:
+    """Release owned, pruned blocks after the current pass is finished with its old CFG.
+
+    This cannot run inside fill_rpo: GVN can still rescue instructions from the blocks it has just pruned.
+    """
+
+    for b in fn.blks:
+        if b.id == -1:
+            _free_blk(b)
 
 
 def fix_phis(f: Fn) -> None:
@@ -317,7 +362,7 @@ def _uffind(b: Blk, uf: list[Blk | None]) -> Blk:
 def simpl_jmp(fn: Fn) -> None:
     """Requires rpo and no phis, breaks cfg."""
 
-    ret = new_blk()
+    ret = new_blk(fn)
     ret.id = fn.nblk
     fn.nblk += 1
     ret.jmp.type = J.ret0

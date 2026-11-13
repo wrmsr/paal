@@ -30,7 +30,6 @@ from ..types import KD
 from ..types import KL
 from ..types import KS
 from ..types import KW
-from ..types import NINS
 from ..types import RCALL
 from ..types import RTMP
 from ..types import SLOT
@@ -469,7 +468,7 @@ class _Rv64Abi:
     def _selpar(self, fn: Fn, ins: list[Ins], i0: int, i1: int) -> _Params:
         ca = [_Class() for _ in range(i1 - i0)]
         cr = _Class()
-        self._ctx.curi = NINS
+        self._ctx.curi = 0
 
         if fn.retty >= 0:
             self._typclass(cr, self._ctx.typ[fn.retty], True, _GPREG, _FPREG)
@@ -564,7 +563,7 @@ class _Rv64Abi:
                 break
             npar += 1
         p = self._selpar(fn, b.ins, 0, npar)
-        b.ins = [x.copy() for x in self._ctx.insb[self._ctx.curi:NINS]] + b.ins[npar:]
+        b.ins = [x.copy() for x in self._ctx.get_ins()] + b.ins[npar:]
 
         # lower calls, returns, and vararg instructions
         il: list[Ins] = []
@@ -576,7 +575,7 @@ class _Rv64Abi:
                 if b is fn.start:
                     break
                 continue
-            self._ctx.curi = NINS
+            self._ctx.curi = 0
             self._selret(b, fn)
             idx = b.nins
             while idx != 0:
@@ -599,7 +598,7 @@ class _Rv64Abi:
             if b is fn.start:
                 for ri in reversed(il):
                     emiti(self._ctx, ri)
-            idup(b, self._ctx.insb[self._ctx.curi:NINS])
+            idup(b, self._ctx.get_ins())
             if b is fn.start:
                 break
 

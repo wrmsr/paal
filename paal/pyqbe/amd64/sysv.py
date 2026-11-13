@@ -34,7 +34,6 @@ from ..types import KD
 from ..types import KL
 from ..types import KW
 from ..types import KX
-from ..types import NINS
 from ..types import RCALL
 from ..types import RTMP
 from ..types import RTYPE
@@ -509,7 +508,7 @@ class _Amd64SysvAbi:
             i1: int,
     ) -> int:
         ac = [_AClass() for _ in range(i1 - i0)]
-        self._ctx.curi = NINS
+        self._ctx.curi = 0
         cnt = [0, 0]
         aret = _AClass()
 
@@ -575,9 +574,9 @@ class _Amd64SysvAbi:
 
     def _split(self, fn: Fn, b: Blk) -> Blk:
         fn.nblk += 1
-        bn = new_blk()
-        idup(bn, self._ctx.insb[self._ctx.curi:NINS])
-        self._ctx.curi = NINS
+        bn = new_blk(fn)
+        idup(bn, self._ctx.get_ins())
+        self._ctx.curi = 0
         b.visit += 1
         bn.visit = b.visit
         bn.name = f'{b.name}.{b.visit}'
@@ -711,7 +710,7 @@ class _Amd64SysvAbi:
                 break
             npar += 1
         fa = self._selpar(fn, b.ins, 0, npar)
-        b.ins = [x.copy() for x in self._ctx.insb[self._ctx.curi:NINS]] + b.ins[npar:]
+        b.ins = [x.copy() for x in self._ctx.get_ins()] + b.ins[npar:]
 
         # lower calls, returns, and vararg instructions
         ctx = self._ctx
@@ -728,7 +727,7 @@ class _Amd64SysvAbi:
                 if b is fn.start:
                     break
                 continue
-            ctx.curi = NINS
+            ctx.curi = 0
             self._selret(b, fn)
             bins = b.ins
             idx = len(bins)
@@ -738,10 +737,10 @@ class _Amd64SysvAbi:
                 kind = ABI_KIND[i.op]
                 if kind == AXXX:
                     # (emiti, of the instruction itself: its block is being made anew, of what is in the buffer)
-                    curi = ctx.curi
-                    if curi == 0:
-                        die('emit, too many instructions')
-                    ctx.curi = curi = curi - 1
+                    curi = ctx.curi - 1
+                    if -curi > len(insb):
+                        ctx.grow_insb(-curi)
+                    ctx.curi = curi
                     insb[curi] = i
                 elif kind == ACALL:
                     i0 = idx
@@ -759,7 +758,7 @@ class _Amd64SysvAbi:
                 for ri in reversed(ral):
                     emiti(ctx, ri)
             # (the instructions in the buffer become the block's own: nothing reads a slot before writing it)
-            b.ins = insb[ctx.curi:NINS]
+            b.ins = ctx.get_ins()
             if b is fn.start:
                 break
 

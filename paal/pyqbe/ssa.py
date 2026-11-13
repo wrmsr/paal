@@ -355,7 +355,7 @@ def _renblk(ctx: Context, b: Blk, stk: list[_Name | None], fn: Fn) -> None:
         s1 = s1.dlink
 
 
-def ssa(ctx: Context, fn: Fn) -> None:
+def ssa(ctx: Context, fn: Fn) -> bool:
     """Require rpo and use."""
 
     nt = fn.ntmp
@@ -379,12 +379,14 @@ def ssa(ctx: Context, fn: Fn) -> None:
     _phiins(ctx, fn)
     # _renblk renames the temporaries _phiins left a visit mark on, and tests every reference in the function to find
     # them: with no mark on any temporary - the usual case for code that came in SSA form - it has nothing to do
-    if any(t.visit for t in fn.tmp):
+    renamed = any(t.visit for t in fn.tmp)
+    if renamed:
         _renblk(ctx, nn(fn.start), stk, fn)
     ctx.debug['L'] = d
     if ctx.debug['N']:
         sys.stderr.write('\n> After SSA construction:\n')
         parse.print_fn(ctx, fn, sys.stderr)
+    return renamed or fn.ntmp != nt
 
 
 def _phicheck(p: Phi, b: Blk, t: Ref) -> bool:

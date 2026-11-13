@@ -16,7 +16,6 @@ from .check import check
 from .check import nn
 from .live import liveon
 from .ops import O
-from .types import NINS
 from .types import RCALL
 from .types import RMEM
 from .types import RTMP
@@ -39,7 +38,6 @@ from .util import Context
 from .util import dumpts
 from .util import emit
 from .util import emiti
-from .util import idup
 from .util import phicls
 
 
@@ -377,7 +375,7 @@ class _Spill:
 
             # 2. process the block instructions
             ctx = self._ctx
-            ctx.curi = NINS
+            ctx.curi = 0
             ins = b.ins
             mem = fn.mem
             memargs = nn(t_.memargs)
@@ -444,7 +442,7 @@ class _Spill:
                     if tv >= TMP0:
                         # in case i.to was a dead temporary
                         v.clr(tv)
-                emit(ctx, i.op, i.cls, to, arg[0], arg[1])
+                emiti(ctx, i, copy=False)
                 r = v.r  # Tmp0 is NBit
                 if r:
                     self._sethint(v, r)
@@ -465,7 +463,7 @@ class _Spill:
                     p.to = self._slot(p.to.val)
                 p = p.link
             b.in_.copy(v)
-            idup(b, self._ctx.insb[self._ctx.curi:NINS])
+            b.ins = self._ctx.get_ins()
 
         # align the locals to a 16 byte boundary; specific to NAlign == 3
         self._slot8 += self._slot8 & 3

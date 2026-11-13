@@ -46,7 +46,6 @@ from .types import Ins
 from .types import Phi
 from .types import R
 from .types import Ref
-from .types import Sym
 from .types import kwide
 from .types import req
 from .types import rsval
@@ -206,7 +205,7 @@ class _LoadOpt:
                     r1 = get_con(a.offset, self._curf)
                     r = self._iins(KL, O.add, r, r1, l)
             elif a.type in (ACON, ASYM):
-                c = Con(type=CADDR, sym=Sym(a.sym.type, a.sym.id), bits=a.offset)
+                c = Con(type=CADDR, sym=a.sym, bits=a.offset)
                 r = new_con(c, self._curf)
             else:
                 die('unreachable')

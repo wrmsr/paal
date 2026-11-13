@@ -49,6 +49,7 @@ from .types import Con
 from .types import Dat
 from .types import Lnk
 from .util import Context
+from .util import ContextKey
 
 
 ##
@@ -118,36 +119,37 @@ def _decode_string(lit: str) -> bytes:
 # holding everything of the Ins its emission reads, and an Ins met before costs a lookup - no template, no operands, no
 # encoding. A memo is per flavor: whatever else, outside the Ins, the emission depends on (each emitter says what).
 #
-# The memos live as long as the process and are shared by its compiling threads, without a lock: an entry is bytes, it
-# is the same whichever thread computes it, and a lost race only computes it twice. A memo that reaches INS_MEMO_MAX
-# entries is emptied and starts over - what recurs is back in it within a function - so a process that compiles forever
-# holds at most that many entries (some 10 MB) a flavor.
+# A memo belongs to the Context. Independent compiles never mutate shared caches or keep one another's instruction
+# keys alive. A memo that reaches INS_MEMO_MAX entries starts over, bounding a reused Context's storage too.
 
 
 INS_MEMO_MAX = 1 << 15
 
 InsMemo: ta.TypeAlias = dict[tuple[ta.Any, ...], bytes]
 
-_INS_MEMOS: dict[ta.Hashable, InsMemo] = {}
+
+class _ins_memos(ContextKey[dict[ta.Hashable, InsMemo]]):  # noqa: N801
+    _default = ContextKey.Factory(lambda _: {})
 
 
 # an instruction as pyasm's encoders hand it over: its bytes, its relocations
 Encoded: ta.TypeAlias = tuple[bytes, ta.Sequence[Relocation]]
 
 
-def ins_memo(flavor: ta.Hashable) -> InsMemo:
-    """A flavor's memo, made when it is first asked for."""
+def ins_memo(ctx: Context, flavor: ta.Hashable) -> InsMemo:
+    """A flavor's memo within this compilation context."""
 
+    memos = ctx[_ins_memos]
     try:
-        return _INS_MEMOS[flavor]
+        return memos[flavor]
     except KeyError:
-        return _INS_MEMOS.setdefault(flavor, {})
+        return memos.setdefault(flavor, {})
 
 
-def forget_ins_memos() -> None:
-    """Empty every memo: for a measurement that is to start from what a new process has."""
+def forget_ins_memos(ctx: Context) -> None:
+    """Empty this context's instruction memos."""
 
-    for memo in list(_INS_MEMOS.values()):
+    for memo in ctx[_ins_memos].values():
         memo.clear()
 
 

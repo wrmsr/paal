@@ -14,7 +14,6 @@ $N>>32, 4+slot`` half of a 64-bit constant's store is computed here, not written
 All of that happens once for an Ins: what it assembled to is kept (asmemit.py's memo), and the block loop takes the
 bytes from there when the same Ins comes again.
 """
-import functools
 import typing as ta
 
 from ...pyasm.amd64.assembler import Amd64Assembler
@@ -161,7 +160,6 @@ def _compile_operand(tok: str) -> _Spec:
     return die(f'invalid format specifier {tok!r}')
 
 
-@functools.cache
 def _compile(s: str) -> tuple[_Line, ...]:
     out = []
     for line in s.split('\n'):
@@ -172,13 +170,16 @@ def _compile(s: str) -> tuple[_Line, ...]:
     return tuple(out)
 
 
-@functools.cache
+_GP_REGISTERS = {r: tuple(_REGISTERS[n] for n in names) for r, names in _RNAME.items()}
+_FP_REGISTERS = tuple(_REGISTERS[f'xmm{r}'] for r in range(XMM15 - XMM0 + 1))
+
+
 def _reg(r: int, sz: int) -> Amd64Register:
     # (emit.py's _regtoa, to the register itself)
     check(r <= XMM15)
     if r >= XMM0:
-        return _REGISTERS[f'xmm{r - XMM0}']
-    return _REGISTERS[_RNAME[r][sz]]
+        return _FP_REGISTERS[r - XMM0]
+    return _GP_REGISTERS[r][sz]
 
 
 class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
@@ -189,6 +190,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         self._asm = ta.cast(Amd64Assembler, out.assembler)
         self._put = self._asm.buffer.put
         self._labels: dict[int, Label] = {}
+        self._templates: dict[str, tuple[_Line, ...]] = {}
 
         # what `_emit` has assembled for the Ins being emitted, while that is being kept for the memo
         self._rec: list[Encoded] | None = None
@@ -311,7 +313,10 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
             )
             self._emitcopy(i.to, i.arg[0], i.cls, e)
             s = s[1:]
-        for line in _compile(s):
+        lines = self._templates.get(s)
+        if lines is None:
+            lines = self._templates[s] = _compile(s)
+        for line in lines:
             mn = line.mnemonic
             mnemonic = mn if isinstance(mn, str) else mn[0] + _CLSTOA[i.cls] + mn[1]
             self._emit(mnemonic, *[self._operand(sp, i, e) for sp in line.specs])
@@ -505,7 +510,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         # temporary's number, and of any other ref what `_ref_key` says - and that, the frame pointer and the textonly
         # option (the memo's flavor) are all `_emitins` reads to write its instructions. The one thing it writes that
         # they do not decide, the float negation's reference to its mask constant, relocates, and so is not kept.
-        memo: InsMemo = ins_memo(('amd64', bool(self._ctx.options.get('textonly')), e.fp))
+        memo: InsMemo = ins_memo(self._ctx, ('amd64', bool(self._ctx.options.get('textonly')), e.fp))
         memo_get = memo.get
         ref_key = self._ref_key
         put = self._put

@@ -12,7 +12,6 @@ from ..bits import wrap32
 from ..bits import wrap64
 from ..cfg import iter_blks
 from ..check import check
-from ..check import die
 from ..check import err
 from ..check import nn
 from ..ops import JJF
@@ -29,7 +28,6 @@ from ..types import CBITS
 from ..types import CON_Z
 from ..types import KL
 from ..types import KW
-from ..types import NINS
 from ..types import RCON
 from ..types import RTMP
 from ..types import SEXT
@@ -42,6 +40,7 @@ from ..types import Fn
 from ..types import Ins
 from ..types import R
 from ..types import Ref
+from ..types import Sym
 from ..types import kbase
 from ..types import kwide
 from ..types import rtype
@@ -187,7 +186,7 @@ class _Arm64Isel:
                 n = stashbits(self._ctx, c.bits, 8 if kwide(k) else 4)
                 cc = Con(type=CADDR)
                 buf = f'"{t_.asloc}fp{n}"'
-                cc.sym.id = intern(self._ctx, buf)
+                cc.sym = Sym(cc.sym.type, intern(self._ctx, buf))
                 fn.con.append(cc)
                 r2 = new_tmp(self._ctx, 'isel', KL, fn)
                 emit(self._ctx, O.load, k, r1, r2, R)
@@ -265,10 +264,10 @@ class _Arm64Isel:
             return
         if kind == _SNOP:
             return
-        curi = ctx.curi
-        if curi == 0:
-            die('emit, too many instructions')
-        ctx.curi = curi = curi - 1
+        curi = ctx.curi - 1
+        if -curi > len(ctx.insb):
+            ctx.grow_insb(-curi)
+        ctx.curi = curi
         ctx.insb[curi] = i
         if kind == _SCALL and self._callable(i.arg[0], fn):
             return
@@ -336,7 +335,7 @@ class _Arm64Isel:
         ctx = self._ctx
         sel = self._sel
         for b in iter_blks(fn):
-            ctx.curi = NINS
+            ctx.curi = 0
             for sb in (b.s1, b.s2):
                 if sb is None:
                     break
@@ -352,7 +351,7 @@ class _Arm64Isel:
             for i in reversed(b.ins):
                 sel(i, fn)
             # (the instructions in the buffer become the block's own: nothing reads a slot before writing it)
-            b.ins = ctx.insb[ctx.curi:NINS]
+            b.ins = ctx.get_ins()
 
         if self._ctx.debug['I']:
             from .. import parse  # deferred to avoid import cycle headaches

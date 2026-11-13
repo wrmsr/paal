@@ -82,7 +82,8 @@ class Amd64Assembler(AssemblerBase, Amd64Registers):
 
         self.emit(mnemonic, *operands, lock=True)
 
-    def _alignment_filler(self, size: int) -> bytes:
+    @staticmethod
+    def _alignment_filler(size: int) -> bytes:
         return _nop_fill(size)
 
     # a curated set of common named methods (everything else goes through emit)

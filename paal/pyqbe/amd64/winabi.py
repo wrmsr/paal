@@ -21,7 +21,6 @@ from ..types import CALL
 from ..types import INT
 from ..types import KL
 from ..types import KW
-from ..types import NINS
 from ..types import RCALL
 from ..types import RTMP
 from ..types import SLOT
@@ -594,8 +593,8 @@ class _Amd64WinabiAbi:
             param_reg_usage: _RegisterUsage,
             pextra_alloc: list[Ins],
     ) -> None:
-        # global temporary buffer used by emit. Reset to the end, and predecremented when adding to it.
-        self._ctx.curi = NINS
+        # Context's backward instruction buffer: zero is empty, and emission predecrements the cursor.
+        self._ctx.curi = 0
 
         self._lower_block_return(func, block)
 
@@ -623,7 +622,7 @@ class _Amd64WinabiAbi:
             for ea in reversed(pextra_alloc):
                 emiti(self._ctx, ea)
 
-        idup(block, self._ctx.insb[self._ctx.curi:NINS])
+        idup(block, self._ctx.get_ins())
 
     def _lower_func_parameters(self, func: Fn) -> _RegisterUsage:
         """Copy from registers/stack into values."""
@@ -634,8 +633,8 @@ class _Amd64WinabiAbi:
         num_params = end_of_params
         arg_classes = [_ArgClass() for _ in range(num_params)]
 
-        # global temporary buffer used by emit. Reset to the end, and predecremented when adding to it.
-        self._ctx.curi = NINS
+        # Context's backward instruction buffer: zero is empty, and emission predecrements the cursor.
+        self._ctx.curi = 0
 
         reg_counter = 0
         reg_usage = _RegisterUsage()
@@ -694,7 +693,7 @@ class _Amd64WinabiAbi:
         if not req(R, env):
             emit(self._ctx, O.copy, KL, env, TMP(RAX), R)
 
-        num_created = NINS - self._ctx.curi
+        num_created = -self._ctx.curi
         start_block.ins = (
             [self._ctx.insb[self._ctx.curi + k].copy() for k in range(num_created)] + start_block.ins[end_of_params:]
         )

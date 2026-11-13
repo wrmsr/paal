@@ -18,7 +18,6 @@ from .check import die
 from .check import nn
 from .ops import J
 from .ops import O
-from .types import NINS
 from .types import RMEM
 from .types import RSLOT
 from .types import RTMP
@@ -509,13 +508,13 @@ class _Rega:
                     self._pmadd(TMP(x), TMP(r), self._tmp[t].cls)
                     m.r[j] = x
                     m.b.set(x)
-            self._ctx.curi = NINS
+            self._ctx.curi = 0
             self._pmgen()
-            j = NINS - self._ctx.curi
+            j = -self._ctx.curi
             if j == 0:
                 continue
             self._stmov += j
-            s.ins = [x2.copy() for x2 in self._ctx.insb[self._ctx.curi:NINS]] + s.ins
+            s.ins = [x2.copy() for x2 in self._ctx.get_ins()] + s.ins
 
         if self._ctx.debug['R']:
             sys.stderr.write('\n> Register mappings:\n')
@@ -562,11 +561,11 @@ class _Rega:
                     src = self._rref(end[b.id], t)
                     dst = self._rref(beg[s.id], t)
                     self._pmadd(src, dst, self._tmp[t].cls)
-                self._ctx.curi = NINS
+                self._ctx.curi = 0
                 self._pmgen()
-                if self._ctx.curi == NINS:
+                if self._ctx.curi == 0:
                     continue
-                b1 = new_blk()
+                b1 = new_blk(fn)
                 # C int arithmetic: the sum wraps and the division truncates toward zero
                 lsum = wrap32(b.loop + s.loop)
                 b1.loop = -(-lsum // 2) if lsum < 0 else lsum // 2
@@ -574,9 +573,9 @@ class _Rega:
                 blist = b1
                 fn.nblk += 1
                 b1.name = f'{b.name}_{s.name}'
-                self._stmov += NINS - self._ctx.curi
+                self._stmov -= self._ctx.curi
                 self._stblk += 1
-                idup(b1, self._ctx.insb[self._ctx.curi:NINS])
+                idup(b1, self._ctx.get_ins())
                 b1.jmp.type = J.jmp
                 b1.s1 = s
                 if sel == 0:
@@ -610,12 +609,12 @@ class _Rega:
         copy = O.copy
         if rtype(b.jmp.arg) == RTMP:
             b.jmp.arg = self._ralloc(cur, b.jmp.arg.val)
-        ctx.curi = NINS
+        ctx.curi = 0
         ins = b.ins
         idx = len(ins)
         while idx != 0:
             idx -= 1
-            emiti(ctx, ins[idx])
+            emiti(ctx, ins[idx], copy=False)
             ipos = ctx.curi
             i = insb[ipos]
             op = i.op
@@ -682,7 +681,7 @@ class _Rega:
                             ra[x].set(TMP(rf))
                     # one could iterate this logic with the newly freed rt, but in this case the above loop must be
                     # changed
-        idup(b, self._ctx.insb[self._ctx.curi:NINS])
+        b.ins = self._ctx.get_ins()
 
 
 def rega(ctx: Context, fn: Fn) -> None:

@@ -1,8 +1,8 @@
 """
-The CLI and per-function pass pipeline — the translation of qbe's ``main.c``.
+The CLI — the translation of qbe's ``main.c`` entry point.
 
-The pass sequence in ``_func`` is the contract the passes rely on (each requires invariants the interleaved
-fill_cfg/fill_use/fill_dom/ssacheck calls establish); it must match main.c exactly.
+Each invocation makes its own Context and Driver. The per-function pass pipeline and owned-IR cleanup live in
+``driver.py``; library callers use that Driver directly for text or IL records.
 """
 import argparse
 import platform

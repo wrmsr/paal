@@ -7,6 +7,7 @@ choices are the reference compiler's: the first instruction with a value stands 
 ``phicopyref``; jumps are simplified with dominating-branch zero/non-zero inference; instructions still live in killed
 blocks are rescued into the start block.
 """
+import bisect
 import sys
 import typing as ta
 
@@ -14,11 +15,11 @@ from . import copy
 from . import parse
 from . import util
 from .cfg import dom
+from .cfg import dom_spans
 from .cfg import fill_cfg
 from .cfg import fill_loop
 from .cfg import iter_blks
 from .cfg import reachesnotvia
-from .cfg import sdom
 from .check import check
 from .check import die
 from .check import nn
@@ -77,24 +78,16 @@ def cmpeqz(fn: Fn, r: Ref) -> tuple[bool, Ref, int, int]:
     return False, R, 0, 0
 
 
-def _branchdom(fn: Fn, bif: Blk, bbr1: Blk, bbr2: Blk, b: Blk) -> bool:
-    check(bif.jmp.type == J.jnz)
-
-    return b is not bif and dom(bbr1, b) and not reachesnotvia(fn, bbr2, b, bif)
-
-
-def _domzero(fn: Fn, d: Blk, b: Blk) -> tuple[bool, int]:
-    if _branchdom(fn, d, nn(d.s1), nn(d.s2), b):
-        return True, 0
-    if _branchdom(fn, d, nn(d.s2), nn(d.s1), b):
-        return True, 1
-    return False, 0
-
-
 # the ops _assoccon reassociates: the associative ones, and sub, which it takes for an add
 _ASSOC: ta.Sequence[bool] = tuple(optab[O.add if op == O.sub else op].assoc for op in range(NOP))
 
 _ONOP = int(O.nop)
+
+
+class _UseIndex(ta.NamedTuple):
+    nuse: int
+    positions: list[int]
+    indices: list[int]
 
 
 class _Gvn:
@@ -102,6 +95,11 @@ class _Gvn:
         super().__init__()
 
         self._ctx = ctx
+        self._first: list[int] | None = None
+        self._last: list[int] = []
+        self._branch_ranges: list[tuple[int, int, int, int] | None] = []
+        self._use_indices: dict[int, _UseIndex] = {}
+        self._have_dom_info = False
 
         self.con01: list[Ref] = [R, R]  # 0 and 1
 
@@ -115,6 +113,54 @@ class _Gvn:
         # zero it tests (cmpeqz): what zeroval asks of a block's dominators. A visited block's jump, and the comparison
         # behind it, do not change again.
         self._jnzs: dict[tuple[int, int], list[Blk]] = {}
+
+    def _dominates(self, a: Blk, b: Blk) -> bool:
+        first = self._first
+        if first is None:
+            return dom(a, b)
+        return first[a.id] <= first[b.id] <= self._last[a.id]
+
+    def _branchdom(self, fn: Fn, bif: Blk, bbr1: Blk, bbr2: Blk, b: Blk) -> bool:
+        check(bif.jmp.type == J.jnz)
+        return b is not bif and self._dominates(bbr1, b) and not reachesnotvia(fn, bbr2, b, bif)
+
+    def _domzero(self, fn: Fn, d: Blk, b: Blk) -> tuple[bool, int]:
+        if self._branchdom(fn, d, nn(d.s1), nn(d.s2), b):
+            return True, 0
+        if self._branchdom(fn, d, nn(d.s2), nn(d.s1), b):
+            return True, 1
+        return False, 0
+
+    def _dominated_uses(self, fn: Fn, t: int, b: Blk) -> ta.Iterable[int]:
+        """Candidate use indices in their original order; filter larger lists by dominance.
+
+        Uses grow until their temporary is eliminated (which drops its index); block ids do not change until
+        _rebuildcfg. Scan newly appended uses until the list doubles, then rebuild: repeated replacements must not
+        cause a sort for each new use. Short lists keep the simple walk.
+        """
+
+        tmp = fn.tmp[t]
+        first = self._first
+        if first is None or tmp.nuse < 32:
+            return range(tmp.nuse)
+        index = self._use_indices.get(t)
+        if index is None or tmp.nuse < index.nuse or tmp.nuse >= 2 * index.nuse:
+            uses = nn(tmp.use)
+            ordered = sorted((first[uses[n].bid], n) for n in range(tmp.nuse))
+            index = self._use_indices[t] = _UseIndex(
+                tmp.nuse, [p for p, _ in ordered], [n for _, n in ordered])
+        lo = bisect.bisect_left(index.positions, first[b.id])
+        hi = bisect.bisect_right(index.positions, self._last[b.id])
+        if lo == hi and index.nuse == tmp.nuse:
+            return ()
+        if hi - lo == tmp.nuse:
+            return range(tmp.nuse)
+        out = sorted(index.indices[lo:hi])
+        if index.nuse < tmp.nuse:
+            uses = nn(tmp.use)
+            start, end = first[b.id], self._last[b.id]
+            out.extend(n for n in range(index.nuse, tmp.nuse) if start <= first[uses[n].bid] <= end)
+        return out
 
     def _gvndup(self, i: Ins, insert: bool) -> Ins | None:
         a0, a1 = i.arg
@@ -134,16 +180,22 @@ class _Gvn:
         ds = self._jnzs.get((r.type, r.val))
         if ds is None:
             return False, 0
+        first = self._first
+        point = first[b.id] if first is not None else 0
         for d in reversed(ds):
-            if not sdom(d, b):
+            if first is not None and (bounds := self._branch_ranges[d.id]) is not None:
+                lo1, hi1, lo2, hi2 = bounds
+                if not (lo1 <= point <= hi1 or lo2 <= point <= hi2):
+                    continue
+            if d is b or not self._dominates(d, b):
                 continue
             if req(r, d.jmp.arg) and cls == KW:
-                ok, z = _domzero(fn, d, b)
+                ok, z = self._domzero(fn, d, b)
                 if ok:
                     return True, z
             found, arg, cls1, eqval = cmpeqz(fn, d.jmp.arg)
             if found and req(r, arg) and cls == cls1:
-                ok, z = _domzero(fn, d, b)
+                ok, z = self._domzero(fn, d, b)
                 if ok:
                     return True, z ^ eqval
         return False, 0
@@ -183,6 +235,7 @@ class _Gvn:
         for un in range(t1.nuse):
             self._replaceuse(fn, nn(t1.use)[un], r1, r2)
         t1.nuse = 0
+        self._use_indices.pop(r1.val, None)
 
     def _dedupphi(self, fn: Fn, b: Blk) -> None:
         prev = None
@@ -322,16 +375,26 @@ class _Gvn:
         if s0.npred != 1 or rtype(r) != RTMP:
             return
         t = fn.tmp[r.val]
-        for un in range(t.nuse):
+        if t.nuse == 1:
+            u = nn(t.use)[0]
+            if u.type == UJMP and fn.rpo[u.bid] is bif:
+                if cls == KW:
+                    check(bif.jmp.type == J.jnz)
+                return  # _branchdom excludes the branch itself
+        for un in self._dominated_uses(fn, r.val, s0):
             u = nn(t.use)[un]
             b = fn.rpo[u.bid]
             # we may compare an l temp with a w comparison; so check that the use does not involve high bits
-            if self._usecls(u, r, cls) == cls and _branchdom(fn, bif, s0, snon0, b):
+            if self._usecls(u, r, cls) == cls and self._branchdom(fn, bif, s0, snon0, b):
                 self._replaceuse(fn, u, r, CON_Z)
 
     def _dedupjmp(self, fn: Fn, b: Blk) -> None:
         if b.jmp.type != J.jnz:
             return
+        if not self._have_dom_info:
+            self._first, self._last = dom_spans(fn) or (None, [])
+            self._branch_ranges = [None] * fn.nblk if self._first is not None else []
+            self._have_dom_info = True
 
         # propagate jmp arg as 0 through s2
         self._propjnz0(fn, b, nn(b.s2), nn(b.s1), b.jmp.arg, KW)
@@ -362,6 +425,14 @@ class _Gvn:
             return
 
         # a jnz for good: zeroval finds it by what it tests
+        first = self._first
+        if first is not None:
+            lo, hi = first[b.id], self._last[b.id]
+            s1, s2 = nn(b.s1).id, nn(b.s2).id
+            self._branch_ranges[b.id] = (
+                max(lo, first[s1]), min(hi, self._last[s1]),
+                max(lo, first[s2]), min(hi, self._last[s2]),
+            )
         r = b.jmp.arg
         self._jnzs.setdefault((r.type, r.val), []).append(b)
         if found and not req(arg, r):
@@ -408,6 +479,10 @@ class _Gvn:
 
         self._gvntbl = {}
         self._jnzs = {}
+        self._first, self._last = None, []
+        self._branch_ranges = []
+        self._have_dom_info = False
+        self._use_indices = {}
         dedupins = self._dedupins
         for n in range(fn.nblk):
             b = fn.rpo[n]
@@ -415,6 +490,10 @@ class _Gvn:
             for i in b.ins:
                 dedupins(fn, b, i)
             self._dedupjmp(fn, b)
+        # The queries above use the existing dominator tree, even as edges are folded. Rebuilding renumbers blocks.
+        self._first, self._last = None, []
+        self._branch_ranges = []
+        self._use_indices = {}
         self._rebuildcfg(fn)
         self._gvntbl = {}
         self._jnzs = {}

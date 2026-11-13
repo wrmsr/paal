@@ -34,10 +34,14 @@ emission buffer, the emitters remember what an instruction assembled to.
 | `amd64/`, `arm64/`, `rv64/` | same names (`sysv`/`winabi`/`abi`, `isel`, `emit`, `targ`) |
 
 What remains of the translation's choices: C tagged refs/bitfields are a frozen `Ref` dataclass (shared instances,
-handed out by the constructors); opcode and jump enums are `IntEnum`s generated from `ops.h`; the backward
+handed out by the constructors from immutable tables for common indices); opcode and jump enums are `IntEnum`s
+generated from `ops.h`; the backward
 instruction-emission buffer (`insb`/`curi`, on the `Context`) is still how the spiller, the allocator and the
 passes that insert instructions build a block; C quirks that decide the output (gcm's sink ordering, oversized ABI
 register arrays) are preserved and commented rather than "fixed."
+
+paal/docs/65 describes function ownership, compilation-local memos, the growing instruction buffer and GVN's
+dominance indices, with runtime and memory measurements on CPython 3.14.10t.
 
 The one structural departure is `parse.py`, split in two halves that talk one way through `il.py`'s records: a parser
 (parse.c's lexer and grammar, IL text to records, no Context) and a `Builder` (the rest of parse.c: records to the IR,
@@ -64,6 +68,8 @@ and since then by `python -m paal.pyqbe.tests.golden`, which rewrites them from 
 changed (`--check` only lists).
 
 - `test_units.py` — foundation pieces, and the ops table against the snapshot of `ops.h` as its C macros expanded it.
+- `test_lifetime.py` — graph release after success and failure, Context-local caches and concurrent compiles.
+- `test_gvn.py` — dominance-indexed uses preserve order across appends and eliminated temporaries.
 - `test_roundtrip.py` — parser/printer vs the golden `-d P` dump over the corpus.
 - `test_asmemit.py` — the pyasm emitters over the corpus on the four targets that have them: each compile, assembled
   by the emitter and through the asm text and pyasm's text frontend, links to the same image.

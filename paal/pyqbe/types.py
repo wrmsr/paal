@@ -204,84 +204,68 @@ UNDEF = Ref(RCON, 0)  # uninitialized data
 CON_Z = Ref(RCON, 1)  # the constant 0
 
 
-# A Ref is immutable and compares by value, so one object can stand for every use of a (kind, value) pair - and making
-# one costs several times a lookup (a frozen dataclass assigns its fields through object.__setattr__). The constructors
-# below hand out shared instances: temporaries from a table for the common indices, everything else from a dict per
-# kind, filled as values are first asked for. The dicts are capped - past the cap a value gets a fresh Ref, as correct,
-# only slower - so that what a process keeps is bounded whatever it compiles. (Two threads asking for a new value at
-# once may each make one: equal, and nothing compares refs by identity.)
-_NTMPS = 1 << 14
-_TMPS = tuple(Ref(RTMP, i) for i in range(_NTMPS))
+# A Ref is immutable. Fixed tables share the common operands without a process-wide cache that grows with the
+# inputs or needs shared mutations between compiling threads. Larger operands get fresh, equal Refs, freed with
+# their function.
+_NTMP_REFS = 1 << 14
+_NCON_REFS = 1 << 13
+_NSLOT_REFS = 1 << 12
+_NTYPE_REFS = 1 << 6
+_NCALL_REFS = 1 << 9
+_NMEM_REFS = 1 << 10
+_NINT_REFS = 1 << 8
 
-_REF_CACHE_MAX = 1 << 17
-_REFS: tuple[dict[int, Ref], ...] = tuple({} for _ in range(RMEM + 1))  # by kind
-_BIG_TMPS = _REFS[RTMP]
-_CONS = _REFS[RCON]
-_INTS = _REFS[RINT]
-_TYPES = _REFS[RTYPE]
-_SLOTS = _REFS[RSLOT]
-_CALLS = _REFS[RCALL]
-_MEMS = _REFS[RMEM]
-
-
-def _ref(cache: dict[int, Ref], kind: int, x: int) -> Ref:
-    r = Ref(kind, x)
-    if len(cache) < _REF_CACHE_MAX:
-        cache[x] = r
-    return r
+_TMP_REFS = tuple(Ref(RTMP, i) for i in range(_NTMP_REFS))
+_CON_REFS = tuple(Ref(RCON, i) for i in range(_NCON_REFS))
+_SLOT_REFS = tuple(Ref(RSLOT, i) for i in range(_NSLOT_REFS))
+_TYPE_REFS = tuple(Ref(RTYPE, i) for i in range(_NTYPE_REFS))
+_CALL_REFS = tuple(Ref(RCALL, i) for i in range(_NCALL_REFS))
+_MEM_REFS = tuple(Ref(RMEM, i) for i in range(_NMEM_REFS))
+_INT_REFS = tuple(Ref(RINT, i) for i in range(_NINT_REFS))
 
 
 def TMP(x: int) -> Ref:  # noqa: N802
-    if 0 <= x < _NTMPS:
-        return _TMPS[x]
-    r = _BIG_TMPS.get(x)
-    if r is None:
-        r = _ref(_BIG_TMPS, RTMP, x)
-    return r
+    if 0 <= x < _NTMP_REFS:
+        return _TMP_REFS[x]
+    return Ref(RTMP, x)
 
 
 def CON(x: int) -> Ref:  # noqa: N802
-    r = _CONS.get(x)
-    if r is None:
-        r = _ref(_CONS, RCON, x)
-    return r
+    if 0 <= x < _NCON_REFS:
+        return _CON_REFS[x]
+    return Ref(RCON, x)
 
 
 def SLOT(x: int) -> Ref:  # noqa: N802
     x &= 0x1FFFFFFF
-    r = _SLOTS.get(x)
-    if r is None:
-        r = _ref(_SLOTS, RSLOT, x)
-    return r
+    if 0 <= x < _NSLOT_REFS:
+        return _SLOT_REFS[x]
+    return Ref(RSLOT, x)
 
 
 def TYPE(x: int) -> Ref:  # noqa: N802
-    r = _TYPES.get(x)
-    if r is None:
-        r = _ref(_TYPES, RTYPE, x)
-    return r
+    if 0 <= x < _NTYPE_REFS:
+        return _TYPE_REFS[x]
+    return Ref(RTYPE, x)
 
 
 def CALL(x: int) -> Ref:  # noqa: N802
-    r = _CALLS.get(x)
-    if r is None:
-        r = _ref(_CALLS, RCALL, x)
-    return r
+    if 0 <= x < _NCALL_REFS:
+        return _CALL_REFS[x]
+    return Ref(RCALL, x)
 
 
 def MEM(x: int) -> Ref:  # noqa: N802
-    r = _MEMS.get(x)
-    if r is None:
-        r = _ref(_MEMS, RMEM, x)
-    return r
+    if 0 <= x < _NMEM_REFS:
+        return _MEM_REFS[x]
+    return Ref(RMEM, x)
 
 
 def INT(x: int) -> Ref:  # noqa: N802
     x &= 0x1FFFFFFF
-    r = _INTS.get(x)
-    if r is None:
-        r = _ref(_INTS, RINT, x)
-    return r
+    if 0 <= x < _NINT_REFS:
+        return _INT_REFS[x]
+    return Ref(RINT, x)
 
 
 def req(a: Ref, b: Ref) -> bool:
@@ -584,10 +568,13 @@ class Use:
 # Symbol (qbe struct Sym).
 
 
-@dc.dataclass(slots=True)
+@dc.dataclass(frozen=True, slots=True)
 class Sym:
     type: int = SGLO
     id: int = 0
+
+
+SYM_ZERO = Sym()
 
 
 def symeq(s0: Sym, s1: Sym) -> bool:
@@ -601,12 +588,12 @@ def symeq(s0: Sym, s1: Sym) -> bool:
 @dc.dataclass(slots=True)
 class Con:
     type: int = CUNDEF
-    sym: Sym = dc.field(default_factory=Sym)
+    sym: Sym = SYM_ZERO
     bits: int = 0
     flt: int = 0  # 1 -> print as single, 2 -> double
 
     def copy(self) -> Con:
-        return Con(self.type, Sym(self.sym.type, self.sym.id), self.bits, self.flt)
+        return Con(self.type, self.sym, self.bits, self.flt)
 
 
 ##
@@ -653,7 +640,7 @@ class Alias:
     type: int = ABOT
     base: int = 0
     offset: int = 0
-    sym: Sym = dc.field(default_factory=Sym)  # union u.sym
+    sym: Sym = SYM_ZERO  # union u.sym; immutable, so zeroed aliases can share it
     loc_sz: int = 0  # union u.loc.sz (-1 if > NBit)
     loc_m: int = 0  # union u.loc.m
     slot: Alias | None = None
@@ -754,6 +741,10 @@ class Fn:
     leaf: bool = False
     name: str = ''
     lnk: Lnk = dc.field(default_factory=Lnk)
+
+    # All allocated blocks, including ones later pruned from the CFG. The Driver owns the function and unlinks
+    # their cycles after emission; walking start/rpo alone would miss dead loops and old dominator links.
+    blks: list[Blk] = dc.field(default_factory=list, repr=False, compare=False)
 
     @property
     def ntmp(self) -> int:

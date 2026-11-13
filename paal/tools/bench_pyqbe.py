@@ -17,10 +17,9 @@ writes the text. The IL is never run: it calls addresses of the process it was c
 
 The figure to compare is the last line's seconds in all: the cases' compile times added up, however many ran at once.
 
-pyqbe remembers what an instruction assembled to, for the life of the process (pyqbe/asmemit.py), so a compile is
-faster for what the process compiled before it. A process each is the least a compile can count on: every timed
-compile starts with nothing remembered. --one-process is the compile thread's own situation - a compile starts with
-what the cases before it left - and each repeat starts over from nothing.
+Instruction memos belong to each compilation Context (pyqbe/asmemit.py). records_to_code makes a fresh Context, so
+every timed compile starts with an empty memo, including repeats and --one-process runs. --one-process avoids the
+process-per-case overhead and measures consecutive compiles in one interpreter.
 """
 import concurrent.futures as cf
 import cProfile
@@ -79,12 +78,6 @@ def _compile(records: list[ta.Any], arch: str) -> bytes:
     return records_to_code(records, arch)
 
 
-def _forget() -> None:
-    from ..pyqbe import asmemit  # noqa: PLC0415
-
-    asmemit.forget_ins_memos()
-
-
 def _warm(arch: str) -> None:
     # the imports and the first-call work of every pass, outside the timing
     small = min(cases(), key=lambda c: os.path.getsize(c.path))
@@ -101,7 +94,6 @@ def time_case(case: Case, arch: str, repeat: int = 1) -> Timing:
     best = float('inf')
     code = b''
     for _ in range(repeat):
-        _forget()
         t = time.perf_counter()
         code = _compile(records, arch)
         best = min(best, time.perf_counter() - t)
@@ -125,7 +117,6 @@ def _one_process(todo: list[Case], arch: str, repeat: int) -> list[Timing]:
     best = [float('inf')] * len(loaded)
     sizes = [0] * len(loaded)
     for _ in range(repeat):
-        _forget()
         for n, (_, _, records) in enumerate(loaded):
             t = time.perf_counter()
             sizes[n] = len(_compile(records, arch))
