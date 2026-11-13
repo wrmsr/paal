@@ -132,7 +132,8 @@ class _Gvn:
         return False, 0
 
     def _dominated_uses(self, fn: Fn, t: int, b: Blk) -> ta.Iterable[int]:
-        """Candidate use indices in their original order; filter larger lists by dominance.
+        """
+        Candidate use indices in their original order; filter larger lists by dominance.
 
         Uses grow until their temporary is eliminated (which drops its index); block ids do not change until
         _rebuildcfg. Scan newly appended uses until the list doubles, then rebuild: repeated replacements must not

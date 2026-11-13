@@ -69,7 +69,8 @@ def free_fn(fn: Fn) -> None:
 
 
 def free_dead(fn: Fn) -> None:
-    """Release owned, pruned blocks after the current pass is finished with its old CFG.
+    """
+    Release owned, pruned blocks after the current pass is finished with its old CFG.
 
     This cannot run inside fill_rpo: GVN can still rescue instructions from the blocks it has just pruned.
     """
