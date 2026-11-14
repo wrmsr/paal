@@ -1,0 +1,84 @@
+m4
+c39646e62092e52477fecc1a36d048b8f5a07d9f
+
+➜  paal2 git:(master) ./python -m paal.rote.bench all
+interpreter: CPython 3.14.10t, built with PGO and LTO
+workload             ceval ns      rote ns  rote/ceval  compiles
+----------------------------------------------------------------
+attr_sum                 3221         3186       0.99x         1
+method_sum               5656         5312       0.94x         2
+filter_map               5952         5791       0.97x         2
+slots_dot                7640         8707       1.14x         2
+bimorphic                6246         5906       0.95x         3
+dict_get                 3417         3451       1.01x         1
+call_chain              10198        11307       1.11x         4
+make_objects            10096        12468       1.23x         2
+kw_calls                 5317         7263       1.37x         2
+fstrings                10782        12574       1.17x         1
+dict_items               1793         2056       1.15x         1
+type_checks              5302         6228       1.17x         1
+abc_checks              48992        48337       0.99x         3
+gen_pipeline            14975        16362       1.09x         5
+await_chain             57665        66301       1.15x         4
+try_except               7949         8953       1.13x         1
+str_methods              7926         8644       1.09x         1
+attr_update              2505         2964       1.18x         1
+nbody                 1118574      1174298       1.05x         4
+fannkuch              2420048      2265010       0.94x         1
+spectral_norm         1926398      1941269       1.01x         4
+binary_trees           953791      1047279       1.10x         3
+fasta                  377512       414964       1.10x         5
+mandelbrot             841739       986945       1.17x         2
+ray_dc                 713120       618109       0.87x        10
+ray_nt                 793428       871829       1.10x        10
+records                319217       255807       0.80x         7
+scheduler              365995       323761       0.88x        11
+int_loop                50944        62215       1.22x         1
+float_loop              37974        44464       1.17x         1
+poly_chain              78165        70761       0.91x         1
+float_accum             33754        40594       1.20x         1
+nested_loop             62201        67926       1.09x         1
+counter_loop            35398        43422       1.23x         1
+method_loop             60083        64133       1.07x         3
+----------------------------------------------------------------
+geometric mean                                   1.07x
+
+➜  paal2 git:(master) ./python -m paal.tools.bench all
+interpreter: CPython 3.14.10t, built with PGO and LTO
+workload           ceval ns    baseline ns      opto ns   base/ceval   opto/ceval
+----------------------------------------------------------------------------------
+attr_sum               3131           5859         2570        1.87x        0.82x
+method_sum             5033          12198         3120        2.42x        0.62x
+filter_map             5449          15420         3698        2.83x        0.68x
+slots_dot              7679          19681         4939        2.56x        0.64x
+bimorphic              6286          13117         3470        2.09x        0.55x
+dict_get               3415           8047         3262        2.36x        0.96x
+call_chain            10027          19167         4547        1.91x        0.45x
+make_objects          10078          25370         7895        2.52x        0.78x
+kw_calls               5306           8847         6973        1.67x        1.31x
+fstrings              10493          17478        11770        1.67x        1.12x
+dict_items             1770           3171         1648        1.79x        0.93x
+type_checks            5307          13083         3475        2.47x        0.65x
+abc_checks            48257          63312        10078        1.31x        0.21x
+gen_pipeline          14925          18159        16221        1.22x        1.09x
+await_chain           55879          85663        61596        1.53x        1.10x
+try_except             8352          10575         8533        1.27x        1.02x
+str_methods            7950          20602         7959        2.59x        1.00x
+attr_update            2550           6249         2807        2.45x        1.10x
+nbody               1090315        1724631       685813        1.58x        0.63x
+fannkuch            2360675        3133411      2230264        1.33x        0.94x
+spectral_norm       1880859        2444268      1251723        1.30x        0.67x
+binary_trees         932323        2232004      1063111        2.39x        1.14x
+fasta                371906         732768       402267        1.97x        1.08x
+mandelbrot           837833        1156247       116973        1.38x        0.14x
+ray_dc               705781        1301192       284667        1.84x        0.40x
+ray_nt               797611        1032953       270072        1.30x        0.34x
+records              318805         585544       228163        1.84x        0.72x
+scheduler            355878         776057       295900        2.18x        0.83x
+int_loop              51136          74295        61241        1.45x        1.20x
+float_loop            37732          59044         4864        1.56x        0.13x
+poly_chain            78440         106264         8073        1.35x        0.10x
+float_accum           34389          53906         5591        1.57x        0.16x
+nested_loop           63447          92650        11107        1.46x        0.18x
+counter_loop          35844          59514         4990        1.66x        0.14x
+method_loop           59717         141461        25291        2.37x        0.42x
