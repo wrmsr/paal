@@ -3387,14 +3387,28 @@ paal_with_except_start(_PyStackRef *window)
 // Record this frame in the raised exception's traceback - ceval's `error:` label, which every exception raised in (or
 // propagating into) a frame passes through before the handler search (docs/41). Not for a re-raise (RERAISE, a bare
 // `raise`), which ceval routes past it. The line comes from frame->instr_ptr, current at every may-error point.
+//
+// On return an exception is set, whatever happened here: the landing pad takes "the raised exception" next and pushes
+// it for the handler, and a NULL there is a segfault in PUSH_EXC_INFO. Two ways there was none (docs/68):
+//  - the frame object could not be allocated. _PyFrame_MakeAndSetFrameObject then drops the exception being raised and
+//    leaves the allocation's MemoryError, which is what ceval unwinds with - but PyThreadState_GetFrame, the exported
+//    way to the frame object, clears that as well. CPython's test_bytes and test_str raise in a `with` block while
+//    every allocation fails (_testcapi.set_nomemory), and died here once their functions were compiled;
+//  - an error return with no exception set: ceval's `error:` begins by making that a SystemError, and so does this.
 static void
 paal_traceback_here(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
     (void)frame;  // == tstate->current_frame while native code runs
+    if (!PyErr_Occurred()) {
+        PyErr_SetString(PyExc_SystemError, "error return without exception set");
+    }
     PyFrameObject *frame_obj = PyThreadState_GetFrame(tstate);
     if (frame_obj != nullptr) {
         (void)PyTraceBack_Here(frame_obj);
         Py_DECREF(frame_obj);
+    }
+    if (!PyErr_Occurred()) {
+        PyErr_NoMemory();
     }
 }
 

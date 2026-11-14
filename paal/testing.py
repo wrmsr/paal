@@ -8,6 +8,7 @@ never makes the wait give up early. The JIT-fodder functions the tests compile c
 they are jitted even while a debugger's trace function is active.
 """
 import contextlib
+import importlib
 import math
 import sys
 import time
@@ -191,3 +192,42 @@ def _drive_engine(
         wait_jit_idle(timeout=max(0.1, deadline - time.monotonic()))
         if md is not None and md.get('kind') == engine:
             rounds += 1
+
+
+_FAIL_NOTHING = (1, 1)  # _testcapi.set_nomemory's (start, stop): fail after one request, until the first - never
+
+
+def keep_allocation_hook_in() -> bool:
+    """
+    CPython's allocation-failure hook, installed once and never taken out. For a process that will switch it on and
+    off beside other threads - call this before there are any (before install()). False without `_testcapi`.
+
+    `_testcapi.set_nomemory(start, stop)` makes allocations fail - every thread's - and CPython's tests switch it on
+    and off around a call (support.inject_memory_error_cm; test_bytes, test_str, test_class, test_memoryio,
+    test_pickle). On and off is `PyMem_SetAllocator`, three times each way: five words copied into the allocator
+    table while other threads call through it. A thread that allocates or frees at that instant can pick up the new
+    function with the old context and die in the hook (`hook_ffree`, on a NULL) - with paal installed the compile
+    thread is always such a thread, and on a release-built interpreter test_bytes died of it in more than half its
+    full-soak runs (docs/68; docs/62 met it first: CAVEATS.md, "Compilation runs on its own thread"). It is
+    CPython's race - two plain threads do it - and it is never what a test of the JIT is about.
+
+    The hook decides by three counters, and setting those is all set_nomemory does when the hook is already in. So:
+    in from the start, failing nothing, and remove_mem_hooks made to set it back to that. What is asked for is what
+    happens - allocations failing between the two calls, in every thread, the compile thread's too - with no table
+    swapped under anybody.
+    """
+
+    try:
+        testcapi: ta.Any = importlib.import_module('_testcapi')
+    except ImportError:
+        return False
+    set_nomemory = testcapi.set_nomemory
+
+    def remove_mem_hooks() -> None:
+        # (called while every allocation fails, so nothing here may allocate: the arguments go as a tuple that
+        # exists - `set_nomemory(1, 1)` has one made for the call, and when that failed the hook stayed on for good)
+        set_nomemory(*_FAIL_NOTHING)
+
+    remove_mem_hooks()
+    testcapi.remove_mem_hooks = remove_mem_hooks
+    return True

@@ -34,6 +34,8 @@ import sys
 import time
 import typing as ta
 
+from .interpreter import interpreter_build
+
 
 JITCASES_DIR = os.path.join(os.path.dirname(__file__), '..', 'pyqbe', 'tests', 'jitcases')
 
@@ -146,6 +148,7 @@ def bench(
         with cf.ThreadPoolExecutor(max_workers=jobs or os.cpu_count() or 4) as pool:
             timings = list(pool.map(lambda c: _child(c, arch, repeat), todo))
     timings.sort(key=lambda t: t.lines)
+    print(interpreter_build())  # (pyqbe is Python: its seconds are this interpreter's)
     print(f'{"case":<58} {"IL lines":>9} {"seconds":>9} {"ms/line":>8}')
     print('-' * 87)
     for t in timings:

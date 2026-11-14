@@ -27,7 +27,10 @@ two runs go side by side, and it is reported as soon as both are done, with how 
 how much it compiled - what a setting buys is in those numbers.
 
 In both runs `gc.collect()` is made to collect (`_collect_when_asked`): CPython's returns at once, having done
-nothing, when another thread's collection is in progress - and under the JIT there is another thread.
+nothing, when another thread's collection is in progress - and under the JIT there is another thread. And in both
+the tests' allocation-failure hook is put in once, before there is a second thread, and left in
+(`paal.testing.keep_allocation_hook_in`): swapped in and out around a call, as the tests do it, it crashes whatever
+thread is allocating at that instant.
 
 A module's tests that fail plainly too - on being run three times in one process, usually - are not the JIT's and are
 not reported. Tests that look at the interpreter itself (tracing, frame internals, reference counts of code objects) can
@@ -47,6 +50,8 @@ import time
 import typing as ta
 import unittest
 import warnings
+
+from ..testing import keep_allocation_hook_in
 
 
 ##
@@ -186,6 +191,7 @@ def _run_rounds(module: str, jit: bool, settings: Settings = Settings()) -> dict
     # (in the child) the module's tests, `rounds` times; what failed in each
     began = time.monotonic()
     _collect_when_asked()
+    keep_allocation_hook_in()  # (before install(): before there is a second thread)
     if jit:
         from ..api import install  # noqa: PLC0415
         from ..api import shutdown  # noqa: PLC0415

@@ -30,6 +30,7 @@ from ..runtime import _RUNTIME
 from ..testing import wait_jit_idle
 from ..tools import bench as _bench
 from ..tools import footprint
+from ..tools.interpreter import interpreter_build
 
 
 ##
@@ -113,6 +114,7 @@ def main(argv: ta.Sequence[str]) -> None:
             print(f'== {n}')
             print(footprint.render(footprint.measure(_prepare(su, n, engine=True)), top=14))
         return
+    print(interpreter_build())
     print(f'{"workload":16} {"ceval":>11} {"rote":>11} {"rote/ceval":>11}   {"generated":>10} {"libpython":>10} '
           f'{"runtime":>10}')
     print('-' * 88)

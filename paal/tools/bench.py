@@ -39,6 +39,7 @@ from ..testing import wait_jit_idle
 from .bench_game import GAME_WORKLOADS
 from .bench_game import Expr
 from .bench_real import REAL_WORKLOADS
+from .interpreter import interpreter_build
 
 
 ##
@@ -654,6 +655,7 @@ def main(argv: ta.Sequence[str] | None = None) -> None:
         ran = {c: _run_column(c, workloads, own_process=False) for c in _COLUMNS}
     ceval, baseline, opto = (ran[c].ns for c in _COLUMNS)
 
+    print(interpreter_build())
     print(f'{"workload":14} {"ceval ns":>12} {"baseline ns":>14} {"opto ns":>12} '
           f'{"base/ceval":>12} {"opto/ceval":>12}')
     print('-' * 82)

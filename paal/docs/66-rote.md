@@ -4,9 +4,10 @@
 `paal.install(engine='rote')`. It compiles a function to what the interpreter would do for it, instruction by
 instruction - the interpreter's own specialized instructions, reading the interpreter's own inline caches - and
 leaves the specializing to the interpreter. 63 of CPython's 79 specialized instructions have fast paths. On the
-28 bench workloads it runs at 0.91x of the interpreter's time (0.63x to 1.30x), executing about the interpreter's
-number of instructions (1.01x on the programs, 1.15x on the glue); CPython's own tests - 109 modules - run the same
-under it as without it. On the way it found a use-after-free window in the built-in engine's attribute store, a
+28 bench workloads it runs at 1.13x of the interpreter's time (0.81x to 1.72x) - **corrected, docs/68**: this said
+0.91x, which is against an interpreter built without PGO or LTO, one and a half times slower than a release build -
+executing somewhat more than the interpreter's number of instructions; CPython's own tests - 109 modules - run the
+same under it as without it. On the way it found a use-after-free window in the built-in engine's attribute store, a
 test that never tested the tier it named, why long functions silently stayed interpreted, and why
 `gc.collect()` sometimes collects nothing.*
 
@@ -258,6 +259,11 @@ test tests is the JIT.
 
 ## Numbers
 
+**Every number in this section was taken on an interpreter built with plain `./configure` - `-O3`, no profile, no
+LTO - which is not what anyone runs. Against CPython built `--enable-optimizations --with-lto` the timings below
+come to 1.13x, not 0.91x, and the instruction counts are a little worse too: docs/68 has both tables again, and
+what that changes in the reading of them. What follows is as it was written.**
+
 How many instructions a call of each workload executes, the interpreter against this engine
 (`python -m paal.rote.steps glue glue2 game`: one call single-stepped, in a process of its own; exact, whatever
 else the machine is doing), and of the engine's, how many are in generated code, in libpython, and in paal's
@@ -368,7 +374,8 @@ geometric mean                                   0.91x
 (0.91x again on a second run. With other work on the machine the same command gave anything from 1.0x to 1.4x,
 single workloads moving by a quarter between runs - which is what the instruction counts are for.) The built-in
 engine is several times faster than the interpreter on these suites (`python -m paal.tools.bench`): betting pays.
-This is what not betting comes to - the interpreter's speed, a little better.
+This is what not betting comes to - the interpreter's speed, a little better. (Against a release build: a little
+worse, and on code that is mostly calls a good deal worse - docs/68.)
 
 What it costs to have (`python -m paal.rote.census --bench glue glue2 game`): the three suites' 249 functions have
 2,875 sites, 65% of them with a fast path; they are 3.1 MB of machine code - 1,070 bytes a site - and took 60

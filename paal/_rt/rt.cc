@@ -576,31 +576,33 @@ paal_cs_bump(uint64_t *field)
 // has released its queue: hand the state back to COUNTING rather than enqueue into a dead session.
 // `frame` is the frame the request is made for: the request carries where it came from (docs/63), taken before the
 // lock and - when the request was not queued after all - let go of after it.
-// A tier-up that could not be queued for want of memory is simply not made: its callers go on to run the frame, and
-// must not do so with an exception set.
-static int
+// A request that could not be queued for want of memory is simply not made (docs/63, docs/68): a first compile's is
+// asked for again by a later call - the state goes back to `revert_status` - and a tier-up's is not. Nothing here
+// fails: the callers are the eval-frame hook, which goes on to run the frame, and the JIT being unable to queue a
+// compile is no reason for a call to raise MemoryError where the interpreter would have run the function (nor may the
+// frame be abandoned unrun: it owns its arguments). And the exception state is left as it was found - a frame being
+// resumed by gen.throw() arrives with its exception set, which a MemoryError raised here would have replaced.
+static void
 paal_rt_enqueue_claimed(
     PaalRtState *state, PaalCodeState *code_state, PyCodeObject *code, int revert_status, bool tier_up,
     _PyInterpreterFrame *frame)
 {
-    PaalRequestOrigin origin = paal_rt_origin_of_frame(frame);
+    PaalRequestOrigin origin = paal_rt_origin_of_frame(frame);  // (addresses only, while an exception is set)
+    PyObject *resumed_with = PyErr_GetRaisedException();
+    int rc = 0;
     paal_rt_lock_runtime();
-    if (!state->installed) {
-        if (revert_status >= 0) {
-            paal_cs_set_status(code_state, revert_status);
-        }
-        paal_rt_unlock_runtime();
-        paal_rt_origin_clear(&origin);
-        return 0;
+    if (state->installed) {
+        rc = paal_rt_enqueue_code_locked(state, code_state, code, tier_up, &origin);
     }
-    int rc = paal_rt_enqueue_code_locked(state, code_state, code, tier_up, &origin);
+    if ((rc < 0 || !state->installed) && revert_status >= 0) {
+        paal_cs_set_status(code_state, revert_status);
+    }
     paal_rt_unlock_runtime();
     paal_rt_origin_clear(&origin);
-    if (rc < 0 && tier_up) {
+    if (rc < 0) {
         PyErr_Clear();
-        rc = 0;
     }
-    return rc;
+    PyErr_SetRaisedException(resumed_with);
 }
 
 
@@ -782,7 +784,7 @@ paal_rt_run_native(
         if (deopts % PAAL_DEOPT_STORM == 0) {
             PaalRtState *storm_state = paal_rt_find_active_state(tstate->interp);
             if (storm_state != nullptr) {
-                (void)paal_rt_enqueue_claimed(
+                paal_rt_enqueue_claimed(
                     storm_state, entry_code_state, _PyFrame_GetCode(frame), -1, true, frame);
             }
         }
@@ -887,10 +889,21 @@ paal_eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int th
     state = paal_rt_find_active_state(tstate->interp);
     if (state != nullptr) {
         code = _PyFrame_GetCode(frame);
+        // No memory for this code object's state is the JIT's want, not the program's: the interpreter needs none to
+        // run the frame, so it does (docs/68) - this returned NULL, a MemoryError out of a call the interpreter would
+        // have made, with the frame left unrun and uncleared: its arguments leaked, a generator left "executing" for
+        // good. (A frame resumed by gen.throw() arrives with its exception set; that one is kept.)
+        PyObject *resumed_with = throwflag ? PyErr_GetRaisedException() : nullptr;
         PaalCodeState *code_state = paal_rt_get_or_create_code_state(state, code);
         if (code_state == nullptr) {
+            PyErr_Clear();
+        }
+        if (resumed_with != nullptr) {
+            PyErr_SetRaisedException(resumed_with);
+        }
+        if (code_state == nullptr) {
             paal_rt_unlock_runtime();
-            return nullptr;
+            return _PyEval_EvalFrameDefault(tstate, frame, throwflag);
         }
         entry_code_state = code_state;
 
@@ -929,11 +942,10 @@ paal_eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int th
     // The requests go in once the lock is dropped, as the lock-free path's do: each takes where it came from with it
     // (docs/63). (The transition was claimed above, so no one else queues this code meanwhile.)
     if (enqueue_tier_up) {
-        (void)paal_rt_enqueue_claimed(state, entry_code_state, code, -1, true, frame);
+        paal_rt_enqueue_claimed(state, entry_code_state, code, -1, true, frame);
     }
-    if (enqueue_first &&
-            paal_rt_enqueue_claimed(state, entry_code_state, code, PAAL_CODE_COUNTING, false, frame) < 0) {
-        return nullptr;
+    if (enqueue_first) {
+        paal_rt_enqueue_claimed(state, entry_code_state, code, PAAL_CODE_COUNTING, false, frame);
     }
 
     if (entry != nullptr) {
@@ -964,7 +976,7 @@ paal_rt_enter_ready(
     if (at != 0 || state->call_stats) {
         uint64_t calls = paal_cs_bump(&code_state->native_calls);
         if (at != 0 && calls >= at && _Py_atomic_compare_exchange_uint64(&code_state->tier_up_at, &at, 0)) {
-            (void)paal_rt_enqueue_claimed(state, code_state, code, -1, true, frame);
+            paal_rt_enqueue_claimed(state, code_state, code, -1, true, frame);
         }
     }
     return paal_rt_run_native(tstate, frame, entry, code_state);
@@ -1021,9 +1033,7 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
         uint64_t n = paal_cs_bump(&code_state->counter);
         if (n >= _Py_atomic_load_uint64_relaxed(&state->threshold) &&
                 paal_cs_claim_status(code_state, PAAL_CODE_COUNTING, PAAL_CODE_QUEUED)) {
-            if (paal_rt_enqueue_claimed(state, code_state, code, PAAL_CODE_COUNTING, false, frame) < 0) {
-                return nullptr;
-            }
+            paal_rt_enqueue_claimed(state, code_state, code, PAAL_CODE_COUNTING, false, frame);
         }
     }
     else if (status == PAAL_CODE_QUEUED) {

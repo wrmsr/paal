@@ -22,6 +22,7 @@ from .. import shutdown
 from ..runtime import _RUNTIME
 from ..testing import wait_jit_idle
 from ..tools import bench as _bench
+from ..tools.interpreter import interpreter_build
 
 
 ##
@@ -89,6 +90,7 @@ def main(argv: ta.Sequence[str]) -> None:
         else:
             raise SystemExit(__doc__)
     todo = [(su, n) for su, names in picked.items() for n in (names or _bench.SUITES[su])]
+    print(interpreter_build())
     print(f'{"workload":16} {"ceval ns":>12} {"rote ns":>12} {"rote/ceval":>11} {"compiles":>9}')
     print('-' * 64)
     ratios = []

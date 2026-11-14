@@ -97,9 +97,12 @@ each entry gets added when a case is met, without waiting for a full audit.
   `_testcapi.set_nomemory`, the allocation-failure hook CPython's tests install around a call
   (`support.inject_memory_error_cm`), is swapped in and out with no thought for a second thread, and a thread
   allocating meanwhile can crash inside it - with paal installed the compile thread is one. (Any allocating thread
-  does it, no JIT involved; `test_bytes` under the JIT died of it once in seven runs.) While the hook is in, the
-  compile thread's allocations fail like everyone's: the compile is recorded failed, or not recorded at all, and
-  the thread goes on to the next.
+  does it, no JIT involved; `test_bytes` under the JIT died of it once in seven runs, and on an interpreter built
+  with PGO and LTO seven times in twelve - docs/68. `paal.testing.keep_allocation_hook_in` is how paal's own
+  soak and tests switch the hook without swapping it.) While the hook is in, the compile thread's allocations fail
+  like everyone's: the compile is recorded failed, or not recorded at all, and the thread goes on to the next. And
+  the program's own calls go on as they would without paal: a function the JIT has no room to keep state for, or
+  to queue, runs in the interpreter.
 - **`gc.collect()` may find a collection already running, and do nothing.** CPython's starts no collection while
   one is in progress on another thread - it returns 0 at once - and the compile thread's allocations bring
   collections on, on that thread, each as long as the heap is large. So `gc.collect()` followed by a look at what
