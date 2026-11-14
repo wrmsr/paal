@@ -221,12 +221,24 @@ def _control_successors(last: DecodedInstr, fallthrough: str | None) -> tuple[st
 _CO_SUSPENDING = 0x20 | 0x80 | 0x200  # CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR
 
 
+# The most bytecode a code object may have and be compiled (docs/69). A compile's time is linear in the code - some
+# milliseconds an instruction, through every pass - and it has a compile thread to itself for all of it: nothing
+# stops a compile in flight, every other function waits behind it, and shutdown() waits thirty seconds for it and
+# then raises. CPython's test_fstring evaluates an f-string of 65,280 expressions, 650 KB of bytecode, run once: its
+# compile was twenty minutes. (Until pyqbe's walks over the CFG stopped recursing - docs/66 - such a function failed
+# in its first minute, of the recursion limit.) The largest function met in real code is re's _parse, 8 KB.
+MAX_CODE_BYTES = 32 * 1024
+
+
 def decode(code: types.CodeType, *, refuse_instrumented: bool = True) -> DecodedCode:
     # refuse_instrumented=False lets the codegen run under a debugger's trace function (for stepping through the
     # compiler); the production path keeps it True and fails closed - unless the code itself is marked to compile under
     # instrumentation (a @compile_under_instrumentation on the function, carried in its co_consts).
     if refuse_instrumented and _is_instrumented(code) and not marks_of(code).compile_under_instrumentation:
         raise UnsupportedError('instrumented', 'tracing/profiling/monitoring is active; refusing (fail closed)')
+    if len(code.co_code) > MAX_CODE_BYTES:
+        raise UnsupportedError(
+            'too_large', f'{len(code.co_code)} bytes of bytecode: more than {MAX_CODE_BYTES} is not compiled')
 
     # Exception table (zero-cost, table-driven since 3.11): a protected bytecode range has an invisible edge to its
     # handler. We turn each entry into a per-instruction HandlerInfo (the lowerer routes that instruction's error exit

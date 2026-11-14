@@ -17,19 +17,19 @@ _f:
 	str	x19, [x29, 40]
 	mov	w19, w0
 	bl	_g
-	mov	w0, w19
-	add	x2, x29, #16
-	mov	x1, #42
-	movk	x1, #0x0, lsl #16
-	movk	x1, #0x2a, lsl #32
-	str	x1, [x2]
-	mov	x2, #8
 	add	x1, x29, #16
-	add	x2, x1, x2
-	mov	x1, #42
-	movk	x1, #0x0, lsl #16
-	movk	x1, #0x2a, lsl #32
-	str	x1, [x2]
+	mov	x0, #42
+	movk	x0, #0x0, lsl #16
+	movk	x0, #0x2a, lsl #32
+	str	x0, [x1]
+	mov	x1, #8
+	add	x0, x29, #16
+	add	x1, x0, x1
+	mov	x0, #42
+	movk	x0, #0x0, lsl #16
+	movk	x0, #0x2a, lsl #32
+	str	x0, [x1]
+	mov	w0, w19
 	ldr	x19, [x29, 40]
 	ldp	x29, x30, [sp], 48
 	ret

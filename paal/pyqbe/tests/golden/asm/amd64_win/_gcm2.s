@@ -24,8 +24,7 @@ gcm_test2:
 Lbb7:
 	cmpl $0, %ecx
 	jz Lbb10
-	movl %eax, %edi
-	addl $1, %edi
+	leal 1(%rax), %edi
 	cmpl $0, %esi
 	cmovnz %edi, %eax
 	movl $0, %edi

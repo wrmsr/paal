@@ -7,7 +7,9 @@ import typing as ta
 from ..mir.nodes import Function
 from ..mir.peephole import sink_compares
 from .expand import expand
+from .passes import expand_frame_stores
 from .passes import run_passes
+from .passes import sink_frame_stores
 
 
 ##
@@ -26,6 +28,9 @@ def legalize(
     """
 
     run_passes(fn)
-    out = expand(fn, syms, inline_refcounts=inline_refcounts)
+    out = expand(fn, syms, inline_refcounts=inline_refcounts, keep_frame_stores=True)
+    # (the frame-state stores among the expansions: each made where something can look at the frame, docs/69)
+    sink_frame_stores(out)
+    expand_frame_stores(out)
     sink_compares(out)  # (each compare next to the branch that consumes it: the backend fuses the pair, docs/55)
     return out

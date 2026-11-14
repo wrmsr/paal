@@ -46,12 +46,12 @@ qfn1:
 	str	x19, [x29, 40]
 	str	d8, [x29, 32]
 	fmov	s8, s0
-	mov	x3, #0
-	add	x2, x29, #24
-	add	x2, x2, x3
-	str	x1, [x2]
-	mov	w1, #1
 	mov	w19, w0
+	mov	x2, #0
+	add	x0, x29, #24
+	add	x0, x0, x2
+	str	x1, [x0]
+	mov	w1, #1
 	adrp	x0, ctoqbestr
 	add	x0, x0, #:lo12:ctoqbestr
 	bl	printf
@@ -82,12 +82,12 @@ qfn2:
 	str	x19, [x29, 40]
 	str	d8, [x29, 32]
 	fmov	s8, s0
-	mov	x3, #0
-	add	x2, x29, #24
-	add	x2, x2, x3
-	str	x1, [x2]
-	mov	w1, #2
 	mov	w19, w0
+	mov	x2, #0
+	add	x0, x29, #24
+	add	x0, x0, x2
+	str	x1, [x0]
+	mov	w1, #2
 	adrp	x0, ctoqbestr
 	add	x0, x0, #:lo12:ctoqbestr
 	bl	printf
@@ -118,12 +118,12 @@ qfn3:
 	str	x19, [x29, 40]
 	str	d8, [x29, 32]
 	fmov	s8, s0
-	mov	x3, #0
-	add	x2, x29, #24
-	add	x2, x2, x3
-	str	x1, [x2]
-	mov	w1, #3
 	mov	w19, w0
+	mov	x2, #0
+	add	x0, x29, #24
+	add	x0, x0, x2
+	str	x1, [x0]
+	mov	w1, #3
 	adrp	x0, ctoqbestr
 	add	x0, x0, #:lo12:ctoqbestr
 	bl	printf
@@ -183,14 +183,12 @@ qfn5:
 	mov	x29, sp
 	str	x19, [x29, 24]
 	str	d8, [x29, 16]
+	mov	x19, x0
 	ldr	s8, [x29, 40]
 	mov	w1, #5
-	mov	x19, x0
 	adrp	x0, ctoqbestr
 	add	x0, x0, #:lo12:ctoqbestr
 	bl	printf
-	mov	x0, x19
-	mov	x19, x0
 	add	x0, x29, #32
 	bl	pss
 	fmov	s0, s8
@@ -290,8 +288,8 @@ qfn9:
 	stp	x29, x30, [sp, -32]!
 	mov	x29, sp
 	str	x19, [x29, 24]
-	mov	w1, #9
 	mov	x19, x0
+	mov	w1, #9
 	adrp	x0, ctoqbestr
 	add	x0, x0, #:lo12:ctoqbestr
 	bl	printf
@@ -320,9 +318,7 @@ qfn10:
 	ldr	x19, [x29, 56]
 	fmov	s8, s0
 	ldr	x20, [x29, 48]
-	mov	x0, x20
 	mov	w1, #10
-	mov	x20, x0
 	adrp	x0, ctoqbestr
 	add	x0, x0, #:lo12:ctoqbestr
 	bl	printf

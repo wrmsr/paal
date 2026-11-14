@@ -84,6 +84,7 @@ from .emit import _SSHORT  # noqa: PLC2701
 from .emit import _SWORD  # noqa: PLC2701
 from .emit import _Amd64SysvEmitfn  # noqa: PLC2701
 from .emit import nn_id
+from .lea import lea_adds
 from .sysv import AMD64_SYSV_RCLOB
 from .sysv import AMD64_SYSV_RSAVE
 from .types import RBP
@@ -591,4 +592,5 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
 
 
 def amd64_sysv_asmemitfn(ctx: Context, fn: Fn, out: AsmOut) -> None:
+    lea_adds(fn)
     _Amd64SysvAsmEmitfn(ctx, out).amd64_sysv_asmemitfn(fn)

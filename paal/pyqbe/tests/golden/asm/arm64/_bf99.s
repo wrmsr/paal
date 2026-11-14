@@ -1485,41 +1485,40 @@ main:
 	b	.L193
 .L195:
 	mov	x1, #32
-	add	x2, x0, x1
-	mov	x0, x2
-.L197:
+	add	x0, x0, x1
+.L196:
 	ldr	x2, [x0]
 	mov	x1, x0
 	mov	x0, #-8
 	add	x0, x1, x0
 	cmp	w2, #0
-	beq	.L224
+	beq	.L223
+.L197:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L213
 .L198:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L214
-.L199:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L201
+	beq	.L200
 	mov	x1, #8
 	add	x0, x0, x1
-	b	.L199
-.L201:
+	b	.L198
+.L200:
 	mov	x1, #-16
 	add	x19, x0, x1
 	ldr	x0, [x19]
 	bl	putchar
 	ldr	x0, [x19]
 	bl	putchar
-.L202:
+.L201:
 	ldr	x0, [x19]
 	cmp	w0, #0
-	beq	.L204
+	beq	.L203
 	mov	x0, #-8
 	add	x19, x19, x0
-	b	.L202
-.L204:
+	b	.L201
+.L203:
 	mov	x0, #8
 	add	x0, x19, x0
 	ldr	x0, [x0]
@@ -1644,14 +1643,14 @@ main:
 	add	x19, x19, x0
 	ldr	x0, [x19]
 	bl	putchar
-.L205:
+.L204:
 	ldr	x0, [x19]
 	cmp	w0, #0
-	beq	.L207
+	beq	.L206
 	mov	x0, #-8
 	add	x19, x19, x0
-	b	.L205
-.L207:
+	b	.L204
+.L206:
 	mov	x0, #8
 	add	x0, x19, x0
 	ldr	x0, [x0]
@@ -1860,14 +1859,14 @@ main:
 	add	x19, x19, x0
 	ldr	x0, [x19]
 	bl	putchar
-.L208:
+.L207:
 	ldr	x0, [x19]
 	cmp	w0, #0
-	beq	.L210
+	beq	.L209
 	mov	x0, #-8
 	add	x19, x19, x0
-	b	.L208
-.L210:
+	b	.L207
+.L209:
 	mov	x0, #16
 	add	x20, x19, x0
 	ldr	x0, [x20]
@@ -1992,22 +1991,22 @@ main:
 	add	x19, x19, x0
 	ldr	x0, [x19]
 	bl	putchar
-.L211:
+.L210:
 	ldr	x0, [x19]
 	cmp	w0, #0
-	beq	.L213
+	beq	.L212
 	mov	x0, #-8
 	add	x19, x19, x0
-	b	.L211
-.L213:
+	b	.L210
+.L212:
 	mov	x0, #24
 	add	x0, x19, x0
 	ldr	x1, [x0]
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
-	b	.L198
-.L214:
+	b	.L197
+.L213:
 	mov	x2, #10
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -2023,26 +2022,26 @@ main:
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
-.L215:
+.L214:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L217
+	beq	.L216
 	mov	x1, #8
 	add	x0, x0, x1
-	b	.L215
-.L217:
+	b	.L214
+.L216:
 	mov	x1, #-8
 	add	x19, x0, x1
 	ldr	x0, [x19]
 	bl	putchar
-.L218:
+.L217:
 	ldr	x0, [x19]
 	cmp	w0, #0
-	beq	.L220
+	beq	.L219
 	mov	x0, #-8
 	add	x19, x19, x0
-	b	.L218
-.L220:
+	b	.L217
+.L219:
 	mov	x0, #8
 	add	x0, x19, x0
 	ldr	x0, [x0]
@@ -2163,22 +2162,22 @@ main:
 	add	x19, x19, x0
 	ldr	x0, [x19]
 	bl	putchar
-.L221:
+.L220:
 	ldr	x0, [x19]
 	cmp	w0, #0
-	beq	.L223
+	beq	.L222
 	mov	x0, #-8
 	add	x19, x19, x0
-	b	.L221
-.L223:
+	b	.L220
+.L222:
 	mov	x0, #32
 	add	x0, x19, x0
 	ldr	x1, [x0]
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
-	b	.L197
-.L224:
+	b	.L196
+.L223:
 	mov	x17, x1
 	mov	x1, x2
 	mov	x2, x17
@@ -2193,32 +2192,32 @@ main:
 	mov	x3, #-8
 	add	x2, x2, x3
 	str	x1, [x2]
+.L225:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L241
 .L226:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L242
-.L227:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L229
+	beq	.L228
 	mov	x1, #8
 	add	x0, x0, x1
-	b	.L227
-.L229:
+	b	.L226
+.L228:
 	mov	x1, #-16
 	add	x19, x0, x1
 	ldr	x0, [x19]
 	bl	putchar
 	ldr	x0, [x19]
 	bl	putchar
-.L230:
+.L229:
 	ldr	x0, [x19]
 	cmp	w0, #0
-	beq	.L232
+	beq	.L231
 	mov	x0, #-8
 	add	x19, x19, x0
-	b	.L230
-.L232:
+	b	.L229
+.L231:
 	mov	x0, #16
 	add	x0, x19, x0
 	ldr	x0, [x0]
@@ -2339,14 +2338,14 @@ main:
 	add	x19, x19, x0
 	ldr	x0, [x19]
 	bl	putchar
-.L233:
+.L232:
 	ldr	x0, [x19]
 	cmp	w0, #0
-	beq	.L235
+	beq	.L234
 	mov	x0, #-8
 	add	x19, x19, x0
-	b	.L233
-.L235:
+	b	.L232
+.L234:
 	mov	x0, #16
 	add	x0, x19, x0
 	ldr	x0, [x0]
@@ -2551,14 +2550,14 @@ main:
 	add	x19, x19, x0
 	ldr	x0, [x19]
 	bl	putchar
-.L236:
+.L235:
 	ldr	x0, [x19]
 	cmp	w0, #0
-	beq	.L238
+	beq	.L237
 	mov	x0, #-8
 	add	x19, x19, x0
-	b	.L236
-.L238:
+	b	.L235
+.L237:
 	mov	x0, #16
 	add	x1, x19, x0
 	ldr	x0, [x1]
@@ -2678,46 +2677,45 @@ main:
 	add	x19, x19, x0
 	ldr	x0, [x19]
 	bl	putchar
-.L239:
+.L238:
 	ldr	x0, [x19]
 	cmp	w0, #0
-	beq	.L241
+	beq	.L240
 	mov	x0, #-8
 	add	x19, x19, x0
-	b	.L239
-.L241:
+	b	.L238
+.L240:
 	mov	x0, #24
 	add	x0, x19, x0
 	ldr	x1, [x0]
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
-	b	.L226
-.L242:
+	b	.L225
+.L241:
 	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
-.L243:
+.L242:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L245
+	beq	.L244
 	mov	x1, #8
 	add	x0, x0, x1
-	b	.L243
-.L245:
+	b	.L242
+.L244:
 	mov	x1, #-8
-	add	x20, x0, x1
-	ldr	x0, [x20]
+	add	x19, x0, x1
+	ldr	x0, [x19]
 	bl	putchar
-	mov	x19, x20
-.L247:
+.L245:
 	ldr	x0, [x19]
 	cmp	w0, #0
-	beq	.L249
+	beq	.L247
 	mov	x0, #-8
 	add	x19, x19, x0
-	b	.L247
-.L249:
+	b	.L245
+.L247:
 	mov	x20, x19
 	mov	x0, #16
 	add	x0, x20, x0
@@ -2833,28 +2831,28 @@ main:
 	bl	putchar
 	ldr	x0, [x19]
 	bl	putchar
-.L251:
+.L249:
 	ldr	x0, [x19]
 	cmp	w0, #0
-	beq	.L253
+	beq	.L251
 	mov	x0, #8
 	add	x19, x19, x0
-	b	.L251
-.L253:
+	b	.L249
+.L251:
 	mov	x0, #-16
 	add	x19, x19, x0
 	ldr	x0, [x19]
 	bl	putchar
 	ldr	x0, [x19]
 	bl	putchar
-.L254:
+.L252:
 	ldr	x0, [x19]
 	cmp	w0, #0
-	beq	.L256
+	beq	.L254
 	mov	x0, #-8
 	add	x19, x19, x0
-	b	.L254
-.L256:
+	b	.L252
+.L254:
 	mov	x0, #16
 	add	x0, x19, x0
 	ldr	x0, [x0]
@@ -2971,14 +2969,14 @@ main:
 	add	x19, x19, x0
 	ldr	x0, [x19]
 	bl	putchar
-.L257:
+.L255:
 	ldr	x0, [x19]
 	cmp	w0, #0
-	beq	.L259
+	beq	.L257
 	mov	x0, #-8
 	add	x19, x19, x0
-	b	.L257
-.L259:
+	b	.L255
+.L257:
 	mov	x0, #16
 	add	x0, x19, x0
 	ldr	x0, [x0]
@@ -3179,14 +3177,14 @@ main:
 	add	x19, x19, x0
 	ldr	x0, [x19]
 	bl	putchar
-.L260:
+.L258:
 	ldr	x0, [x19]
 	cmp	w0, #0
-	beq	.L262
+	beq	.L260
 	mov	x0, #8
 	add	x19, x19, x0
-	b	.L260
-.L262:
+	b	.L258
+.L260:
 	mov	x0, #32
 	sub	x0, x19, x0
 	ldr	x0, [x0]
@@ -3199,14 +3197,14 @@ main:
 	sub	x19, x19, x0
 	ldr	x0, [x19]
 	bl	putchar
-.L263:
+.L261:
 	ldr	x0, [x19]
 	cmp	w0, #0
-	beq	.L265
+	beq	.L263
 	mov	x0, #-8
 	add	x19, x19, x0
-	b	.L263
-.L265:
+	b	.L261
+.L263:
 	mov	x0, #40
 	add	x0, x19, x0
 	ldr	x0, [x0]

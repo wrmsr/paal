@@ -628,10 +628,10 @@ qbecall6:
 	add fp, sp, -16
 	add sp, sp, -48
 	ld t0, 112(fp)
-	mv a0, t0
-	add t0, fp, 120
-	sd t0, -32(fp)
+	add t1, fp, 120
+	sd t1, -32(fp)
 	add a1, fp, -32
+	mv a0, t0
 	call print
 	add sp, fp, 80
 	ld ra, 8(fp)
@@ -722,10 +722,10 @@ qbecall7:
 	add fp, sp, -16
 	add sp, sp, -48
 	ld t0, 88(fp)
-	mv a0, t0
-	add t0, fp, 96
-	sd t0, -32(fp)
+	add t1, fp, 96
+	sd t1, -32(fp)
 	add a1, fp, -32
+	mv a0, t0
 	call print
 	add sp, fp, 80
 	ld ra, 8(fp)

@@ -71,6 +71,7 @@ from ..util import Context
 from ..util import ContextKey
 from ..util import add_con
 from ..util import str_
+from .lea import lea_adds
 from .sysv import AMD64_SYSV_RCLOB
 from .sysv import AMD64_SYSV_RSAVE
 from .types import RBP
@@ -676,6 +677,7 @@ class _Amd64SysvEmitfn(_Amd64Emitfn):
 
 
 def amd64_sysv_emitfn(ctx: Context, fn: Fn, f: ta.TextIO) -> None:
+    lea_adds(fn)
     _Amd64SysvEmitfn(ctx).amd64_sysv_emitfn(fn, f)
 
 
@@ -780,4 +782,5 @@ class _Amd64WinabiEmitfn(_Amd64Emitfn):
 
 
 def amd64_winabi_emitfn(ctx: Context, fn: Fn, f: ta.TextIO) -> None:
+    lea_adds(fn)
     _Amd64WinabiEmitfn(ctx).amd64_winabi_emitfn(fn, f)

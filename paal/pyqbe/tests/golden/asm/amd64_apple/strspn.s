@@ -3,14 +3,13 @@
 .globl _strspn_
 _strspn_:
 	endbr64
-	movq %rsi, %rax
 	movl $0, %edx
 .p2align 4
 Lbb2:
 	movsbl (%rdi), %ecx
 	cmpl $0, %ecx
-	jz Lbb10
-	movq %rax, %rsi
+	jz Lbb11
+	movq %rsi, %rax
 .p2align 4
 Lbb4:
 	movsbl (%rsi), %r8d
@@ -22,16 +21,17 @@ Lbb4:
 	jmp Lbb4
 Lbb7:
 	cmpl $0, %r8d
-	jz Lbb9
+	jz Lbb10
 	addl $1, %edx
 	addq $1, %rdi
+	movq %rax, %rsi
 	jmp Lbb2
-Lbb9:
-	movl %edx, %eax
-	jmp Lbb11
 Lbb10:
 	movl %edx, %eax
+	jmp Lbb12
 Lbb11:
+	movl %edx, %eax
+Lbb12:
 	ret
 /* end function strspn_ */
 

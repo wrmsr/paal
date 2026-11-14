@@ -10,12 +10,11 @@ f:
 	str	w1, [x2]
 	cmp	w0, #0
 	bne	.L2
-	add	x0, x29, #28
+	add	x1, x29, #28
 	b	.L3
 .L2:
-	add	x0, x29, #24
+	add	x1, x29, #24
 .L3:
-	mov	x1, x0
 	mov	w0, #1
 	str	w0, [x1]
 	add	x0, x29, #24

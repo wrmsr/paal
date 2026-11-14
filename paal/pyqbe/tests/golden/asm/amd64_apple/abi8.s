@@ -43,9 +43,9 @@ _qfn1:
 	subq $40, %rsp
 	pushq %rbx
 	movss %xmm0, -16(%rbp)
+	movl %edi, %ebx
 	movq %rsi, -24(%rbp)
 	movl $1, %esi
-	movl %edi, %ebx
 	leaq _ctoqbestr(%rip), %rdi
 	movl $0, %eax
 	callq _printf
@@ -72,9 +72,9 @@ _qfn2:
 	subq $40, %rsp
 	pushq %rbx
 	movss %xmm0, -16(%rbp)
+	movl %edi, %ebx
 	movq %rsi, -24(%rbp)
 	movl $2, %esi
-	movl %edi, %ebx
 	leaq _ctoqbestr(%rip), %rdi
 	movl $0, %eax
 	callq _printf
@@ -101,9 +101,9 @@ _qfn3:
 	subq $40, %rsp
 	pushq %rbx
 	movss %xmm0, -16(%rbp)
+	movl %edi, %ebx
 	movq %rsi, -24(%rbp)
 	movl $3, %esi
-	movl %edi, %ebx
 	leaq _ctoqbestr(%rip), %rdi
 	movl $0, %eax
 	callq _printf
@@ -150,17 +150,15 @@ _qfn5:
 	movq %rsp, %rbp
 	subq $40, %rsp
 	pushq %rbx
+	movq %rdi, %rbx
 	movss 16(%rbp), %xmm8
 	movss %xmm8, -16(%rbp)
 	movsd %xmm7, %xmm0
 	movq %xmm0, -24(%rbp)
 	movl $5, %esi
-	movq %rdi, %rbx
 	leaq _ctoqbestr(%rip), %rdi
 	movl $0, %eax
 	callq _printf
-	movq %rbx, %rdi
-	movq %rdi, %rbx
 	leaq -24(%rbp), %rdi
 	callq _pss
 	movss -16(%rbp), %xmm0
@@ -264,14 +262,10 @@ _qfn10:
 	pushq %rbx
 	movq 56(%rbp), %rbx
 	movss %xmm0, -16(%rbp)
-	movq %rbx, %rdi
 	movl $10, %esi
-	movq %rdi, %rbx
 	leaq _ctoqbestr(%rip), %rdi
 	movl $0, %eax
 	callq _printf
-	movq %rbx, %rdi
-	movq %rdi, %rbx
 	leaq 32(%rbp), %rdi
 	callq _pbig
 	movss -16(%rbp), %xmm0

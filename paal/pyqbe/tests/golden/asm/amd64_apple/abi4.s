@@ -2,10 +2,8 @@
 .balign 16
 _alpha:
 	endbr64
+	leaq (%rdi, %rdx, 1), %rcx
 	movq %rdi, %rax
-	movq %rax, %rcx
-	addq %rdx, %rcx
-	movq %rax, %rdi
 .p2align 4
 Lbb2:
 	movb %sil, (%rdi)
@@ -32,13 +30,13 @@ _test:
 	movl $65, %esi
 	leaq -20(%rbp), %rdi
 	callq _alpha
+	movzbl -20(%rbp), %eax
+	movb %al, 0(%rbx)
+	movq -19(%rbp), %rax
+	movq %rax, 1(%rbx)
+	movq -11(%rbp), %rax
+	movq %rax, 9(%rbx)
 	movq %rbx, %rax
-	movzbl -20(%rbp), %ecx
-	movb %cl, 0(%rax)
-	movq -19(%rbp), %rcx
-	movq %rcx, 1(%rax)
-	movq -11(%rbp), %rcx
-	movq %rcx, 9(%rax)
 	popq %rbx
 	leave
 	ret

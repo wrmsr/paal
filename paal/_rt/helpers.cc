@@ -3215,6 +3215,13 @@ paal_call_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *wi
 }
 
 
+PyObject *
+paal_helpers_call_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window, int oparg)
+{
+    return paal_call_py(tstate, caller, window, oparg);
+}
+
+
 // CALL_KW: like paal_call, but the slot after the oparg args is a kwnames tuple. The last len(kwnames) of the argument
 // window are the keyword values (named by kwnames); the rest are positional. Owned result or NULL.
 static PyObject *
@@ -3599,7 +3606,7 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_sr_close", reinterpret_cast<uintptr_t>(paal_sr_close)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_null", reinterpret_cast<uintptr_t>(paal_sr_null)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_load_global", reinterpret_cast<uintptr_t>(paal_load_global)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_call_py", reinterpret_cast<uintptr_t>(paal_call_py)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_call_py", reinterpret_cast<uintptr_t>(paal_rt_call_py)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call_known", reinterpret_cast<uintptr_t>(paal_call_known)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call_known_defaults", reinterpret_cast<uintptr_t>(paal_call_known_defaults)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call_getter", reinterpret_cast<uintptr_t>(paal_call_getter)) < 0 ||

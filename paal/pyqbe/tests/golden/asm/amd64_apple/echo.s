@@ -9,8 +9,7 @@ _main:
 	pushq %rbx
 	pushq %r12
 	movq $1663398693, -8(%rbp)
-	movq %rsi, %rbx
-	addq $8, %rbx
+	leaq 8(%rsi), %rbx
 	movl %edi, %r12d
 	subl $1, %r12d
 .p2align 4

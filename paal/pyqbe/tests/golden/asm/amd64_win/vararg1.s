@@ -10,8 +10,7 @@ f:
 	pushq %rbp
 	movq %rsp, %rbp
 	subq $32, %rsp
-	movq %rbp, %rax
-	addq $24, %rax
+	leaq 24(%rbp), %rax
 	movq %rax, -32(%rbp)
 	movq -32(%rbp), %rax
 	addq $8, %rax
@@ -36,8 +35,7 @@ g:
 	pushq %rbp
 	movq %rsp, %rbp
 	subq $32, %rsp
-	movq %rbp, %rax
-	addq $24, %rax
+	leaq 24(%rbp), %rax
 	movq %rax, -32(%rbp)
 	subq $32, %rsp
 	leaq -32(%rbp), %rdx

@@ -9,38 +9,32 @@ chacha20_rounds_qbe:
 	pushq %r13
 	pushq %r14
 	pushq %r15
-	movq %rsi, %rax
 	movq %rdi, 40(%rsp)
-	movl (%rax), %esi
-	movl 4(%rax), %r15d
-	movl 8(%rax), %r9d
-	movl 12(%rax), %ebx
-	movl 16(%rax), %ecx
-	movl 20(%rax), %r14d
-	movl 24(%rax), %edi
-	movl 28(%rax), %r12d
-	movl 32(%rax), %r11d
-	movl 36(%rax), %r13d
-	movl 40(%rax), %edx
-	movl 44(%rax), %r8d
-	movl 48(%rax), %r10d
+	movq %rsi, %rdi
+	movl (%rdi), %eax
+	movl 4(%rdi), %esi
+	movl 8(%rdi), %r9d
+	movl 12(%rdi), %ebx
+	movl 16(%rdi), %r11d
+	movl 20(%rdi), %r14d
+	movl 24(%rdi), %r8d
+	movl 28(%rdi), %r15d
+	movl 32(%rdi), %ecx
+	movl 36(%rdi), %r13d
+	movl 40(%rdi), %edx
+	movl 44(%rdi), %r12d
+	movl 48(%rdi), %r10d
 	movl %r10d, 48(%rsp)
-	movl 52(%rax), %r10d
+	movl 52(%rdi), %r10d
 	movl %r10d, 52(%rsp)
-	movl 56(%rax), %r10d
+	movl 56(%rdi), %r10d
 	movl %r10d, 56(%rsp)
-	movl 60(%rax), %eax
-	movl %eax, 60(%rsp)
+	movl 60(%rdi), %edi
+	movl %edi, 60(%rsp)
 	movl 52(%rsp), %r10d
-	movl 48(%rsp), %eax
+	movl 48(%rsp), %edi
 	movl %ebx, 48(%rsp)
-	xchgl %ecx, %r11d
-	movl %r8d, 52(%rsp)
-	movl %edi, %r8d
-	movl %eax, %edi
-	movl %esi, %eax
-	movl %r15d, %esi
-	movl %r12d, %r15d
+	movl %r12d, 52(%rsp)
 	movl 56(%rsp), %r12d
 	movss 60(%rsp), %xmm15
 	movss %xmm15, 56(%rsp)
@@ -70,8 +64,7 @@ chacha20_rounds_qbe:
 	shrl $24, %r11d
 	xorl %r11d, %esi
 	movl %r10d, %r11d
-	movl %ecx, %r10d
-	addl %esi, %r10d
+	leal (%rcx, %rsi, 1), %r10d
 	movl %r14d, %ecx
 	movl %ebx, %r14d
 	xorl %r10d, %r14d
@@ -86,8 +79,7 @@ chacha20_rounds_qbe:
 	shll $16, %r11d
 	shrl $16, %ebx
 	xorl %ebx, %r11d
-	movl %r13d, %ebx
-	addl %r11d, %ebx
+	leal (%r13, %r11, 1), %ebx
 	movl %ecx, %r13d
 	xorl %ebx, %r13d
 	movl %r13d, %ecx
@@ -102,8 +94,7 @@ chacha20_rounds_qbe:
 	shll $8, %r9d
 	shrl $24, %r13d
 	xorl %r13d, %r9d
-	movl %ebx, %r13d
-	addl %r9d, %r13d
+	leal (%rbx, %r9, 1), %r13d
 	movl %ecx, %ebx
 	xorl %r13d, %ebx
 	movl %edx, %ecx

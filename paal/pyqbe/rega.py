@@ -201,31 +201,40 @@ class _Rega:
         # (a register, where it is one: `visit` and a hint's `r` are -1 or a register, of this class)
         if r == -1 or (b.r >> r) & 1:
             r = self._hint(t)
-        if r == -1 or (b.r >> r) & 1:
-            if try_:
-                return R
-            regs = tmp[phicls(t, tmp)].hint.m
-            regs |= b.r
+        # The registers something else takes at some point of this temporary's life (the spiller's record: every
+        # caller-save register, for one that lives across a call; an argument register while a call's arguments
+        # are set up). QBE looked at these only when the hinted register was busy. But a hint is where the value
+        # came from or goes to once - a parameter's register, a call argument's - and a temporary kept there
+        # across a call is moved off it before the call and back after, every time (docs/69: a quarter of the
+        # instructions rote's code executed were register-to-register moves). So a register that is never taken
+        # from under it is preferred to the hint; the hint decides among the rest.
+        avoid = tmp[phicls(t, tmp)].hint.m
+        if r == -1 or ((b.r | avoid) >> r) & 1:
             if kbase(tmp[t].cls) == 0:
                 r0 = self._gpr0
                 r1 = self._gpr1
             else:
                 r0 = self._fpr0
                 r1 = self._fpr1
-            for r in range(r0, r1):
-                if not (regs >> r) & 1:
+            regs = avoid | b.r
+            for rr in range(r0, r1):
+                if not (regs >> rr) & 1:
+                    r = rr
                     break
             else:
-                for r in range(r0, r1):
-                    if not (b.r >> r) & 1:
-                        break
-                else:
-                    return die('no more regs')
+                if r == -1 or (b.r >> r) & 1:
+                    if try_:
+                        return R
+                    for r in range(r0, r1):
+                        if not (b.r >> r) & 1:
+                            break
+                    else:
+                        return die('no more regs')
         self._radd(m, t, r)
         self._sethint(t, r)
         tmp[t].visit = r
         h = self._hint(t)
-        if h != -1 and h != r:
+        if h != -1 and h != r and not (avoid >> h) & 1:
             m.w[h] = t
         return TMP(r)
 
@@ -388,6 +397,47 @@ class _Rega:
         # TODO, evaluate if this order is really better than the simple postorder
         return (-b.loop, -b.id)
 
+    def _seed(self, b: Blk, cur: _RMap, beg: list[_RMap], done: list[bool]) -> None:
+        """
+        Start a block's end-of-block map from what its successors, where already allocated, begin with: a temporary
+        live out of `b` takes the register the successor has it in (a phi's argument, the phi's), when that register
+        is free. QBE left this to each temporary's memory of its last register (`visit`) and to hints; a block
+        allocated in between - a cold one, where the register was taken - changes that memory, and the next block
+        disagrees with its own successor: a move on the edge, every time it is taken. The successor that is not
+        cold is asked first, then the one deeper in loops.
+        """
+
+        succs = [x for x in (b.s1, b.s2) if x is not None and done[x.id]]
+        if len(succs) == 2:
+            if succs[0] is succs[1]:
+                del succs[1]
+            elif (succs[1].name.endswith('.cold'), -succs[1].loop) < (succs[0].name.endswith('.cold'), -succs[0].loop):
+                succs.reverse()
+        tmp = self._tmp
+        cb = cur.b
+        out = b.out
+        for sb in succs:
+            m = beg[sb.id]
+            p = sb.phi
+            while p is not None:
+                if rtype(p.to) == RTMP and (r := self._rfind(m, p.to.val)) != -1 and not (cb.r >> r) & 1:
+                    for u in range(p.narg):
+                        src = p.arg[u]
+                        if p.blk[u] is b:
+                            # (this block's argument to the phi: where it is live out, in a register and free to go)
+                            if rtype(src) == RTMP and src.val >= TMP0 and src.val not in cb.s and out.has(src.val):
+                                self._radd(cur, src.val, r)
+                                tmp[src.val].visit = r
+                            break
+                p = p.link
+            for j in range(m.n):
+                t = m.t[j]
+                if t >= TMP0 and t not in cb.s and out.has(t):
+                    r = m.r[j]
+                    if not (cb.r >> r) & 1:
+                        self._radd(cur, t, r)
+                        tmp[t].visit = r
+
     def _prio2(self, t1: int, t2: int) -> int:
         """Comparison to order temporaries for allocation at the end of blocks."""
 
@@ -416,6 +466,7 @@ class _Rega:
             self._tmp[t].hint.w = self._loop
             self._tmp[t].visit = -1
         blk = sorted(iter_blks(fn), key=self._carve)
+        done = [False] * fn.nblk
         b0 = nn(fn.start)
         for i in b0.ins:
             if i.op != O.copy or not is_reg(i.arg[0]):
@@ -443,6 +494,7 @@ class _Rega:
                 if r >= TMP0:
                     break
                 self._radd(cur, r, r)
+            self._seed(b, cur, beg, done)
             for t in rl:
                 self._ralloctry(cur, t, True)
             for t in rl:
@@ -456,6 +508,7 @@ class _Rega:
                     b.in_.clr(p.to.val)
                 p = p.link
             self._rcopy(beg[n], cur)
+            done[n] = True
 
         # 3. emit copies shared by multiple edges to the same block
         for s in iter_blks(fn):

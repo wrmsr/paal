@@ -14,8 +14,7 @@ _test:
 	subq $24, %rsp
 	pushq %rbx
 	movl _z(%rip), %eax
-	movl %eax, %ebx
-	addl %eax, %ebx
+	leal (%rax, %rax, 1), %ebx
 	movslq %ebx, %rax
 	movq $4, -16(%rbp)
 	movl $5, -4(%rbp)

@@ -13,6 +13,12 @@ bottom of the stack that is a crash.
 
 It takes a recursion limit raised well past the default (the test's own 5,000; here it is out of the way
 altogether): at 1,000 levels the chain fits either way on an 8 MB stack.
+
+It stopped dying when pyqbe began to share stack slots between spilled values (docs/67, "QBE code quality"): the
+encoder's native frames are a fraction of what they were, and a chain of any depth the interpreter can build on an
+8 MB stack - some 10,000 levels - now fits when resumed natively too. Nothing was fixed: a function whose native
+frame is large still costs more stack to resume than it did to build, and a chain of it would die the same way.
+What this test holds on to is that this one does not.
 """
 import subprocess
 import sys
@@ -58,11 +64,6 @@ _SCRIPT = textwrap.dedent("""
 """)
 
 
-@pytest.mark.xfail(
-    reason='a generator chain built in the interpreter and resumed natively overflows the C stack part-way down; '
-           'closing the rest of it from there crashes (gen_close recurses unchecked)',
-    strict=True,
-)
 def test_a_deep_generator_chain_survives_its_functions_being_compiled() -> None:
     if not native_backend():
         pytest.skip('no native backend for this arch')

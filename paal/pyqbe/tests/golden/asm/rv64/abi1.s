@@ -5,9 +5,8 @@ alpha:
 	sd ra, -8(sp)
 	add fp, sp, -16
 	add sp, sp, -16
+	add t2, a0, a2
 	mv t0, a0
-	add t2, t0, a2
-	mv a0, t0
 .L2:
 	sb a1, 0(a0)
 	mv t1, a0

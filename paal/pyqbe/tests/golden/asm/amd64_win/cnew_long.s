@@ -51,8 +51,7 @@ Lbb2:
 	movq 80(%rsp), %r13
 	addq $1, %r13
 	movq %r13, 80(%rsp)
-	movq %rax, %r13
-	addq %r14, %r13
+	leaq (%rax, %r14, 1), %r13
 	movq %r13, 88(%rsp)
 	addq %rdx, %rax
 	movq %rax, 96(%rsp)
@@ -82,8 +81,7 @@ Lbb2:
 	addq %rbx, %r11
 	movq %r11, 88(%rsp)
 	movq 96(%rsp), %r11
-	movq %rbx, %r13
-	addq %r12, %r13
+	leaq (%rbx, %r12, 1), %r13
 	movq %r13, 96(%rsp)
 	movq 80(%rsp), %rbx
 	addq %r15, %r12

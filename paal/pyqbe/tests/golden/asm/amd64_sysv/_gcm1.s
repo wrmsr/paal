@@ -3,8 +3,7 @@
 .globl ifmv
 ifmv:
 	endbr64
-	movl %esi, %eax
-	addl %edx, %eax
+	leal (%rsi, %rdx, 1), %eax
 	movl %esi, %ecx
 	subl %edx, %ecx
 	cmpl $0, %edi
@@ -26,8 +25,7 @@ hoist1:
 	addl $1, %eax
 	cmpl $0, %edi
 	jnz .Lbb4
-	movl %esi, %ecx
-	addl %edx, %ecx
+	leal (%rsi, %rdx, 1), %ecx
 	addl %ecx, %eax
 	ret
 .type hoist1, @function
@@ -39,8 +37,7 @@ hoist1:
 .globl hoist2
 hoist2:
 	endbr64
-	movl %esi, %ecx
-	addl %edx, %ecx
+	leal (%rsi, %rdx, 1), %ecx
 	movl $0, %eax
 .p2align 4
 .Lbb9:

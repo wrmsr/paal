@@ -9,8 +9,7 @@ test:
 	movl $5, %edi
 Lbb2:
 	movl %r8d, %esi
-	movl %esi, %r8d
-	addl $2, %r8d
+	leal 2(%rsi), %r8d
 	movl $3, %ecx
 Lbb4:
 	movl %esi, %eax

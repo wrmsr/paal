@@ -5,9 +5,8 @@ alpha:
 	sd ra, -8(sp)
 	add fp, sp, -16
 	add sp, sp, -16
+	add t2, a0, a2
 	mv t0, a0
-	add t2, t0, a2
-	mv a0, t0
 .L2:
 	sb a1, 0(a0)
 	mv t1, a0
@@ -36,26 +35,25 @@ test:
 	add fp, sp, -16
 	add sp, sp, -64
 	sd s1, 0(sp)
+	mv s1, a0
 	li a2, 16
 	li a1, 65
-	mv s1, a0
 	add a0, fp, -20
 	call alpha
-	mv a0, s1
 	add t0, fp, -20
 	add t0, t0, 0
 	lbu t0, 0(t0)
-	add t1, a0, 0
+	add t1, s1, 0
 	sb t0, 0(t1)
 	add t0, fp, -20
 	add t0, t0, 1
 	ld t0, 0(t0)
-	add t1, a0, 1
+	add t1, s1, 1
 	sd t0, 0(t1)
 	add t0, fp, -20
 	add t0, t0, 9
 	ld t0, 0(t0)
-	add t1, a0, 9
+	add t1, s1, 9
 	sd t0, 0(t1)
 	ld s1, 0(sp)
 	add sp, fp, 16

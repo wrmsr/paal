@@ -56,12 +56,10 @@ f:
 	add t0, t0, 0
 	ld a0, 0(t0)
 	call phfa3
-	fmv.d fa0, fs1
-	fmv.x.d a1, fa0
+	fmv.x.d a1, fs1
 	lla a0, dfmt
 	call printf
-	fmv.d fa1, fs0
-	fmv.x.d a1, fa1
+	fmv.x.d a1, fs0
 	lla a0, dfmt
 	call printf
 	fld fs0, 0(sp)

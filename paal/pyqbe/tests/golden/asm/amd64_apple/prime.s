@@ -8,8 +8,7 @@ _test:
 .p2align 4
 Lbb2:
 	movl %r8d, %esi
-	movl %esi, %r8d
-	addl $2, %r8d
+	leal 2(%rsi), %r8d
 	movl $3, %ecx
 .p2align 4
 Lbb4:

@@ -6,18 +6,15 @@ t0:
 	sd ra, -8(sp)
 	add fp, sp, -16
 	add sp, sp, -16
-	li t1, 128
-	li t0, 256
-	mv t6, t1
-	mv t1, t0
-	mv t0, t6
-.L2:
+	li t0, 128
+	li t1, 256
+.L1:
 	mv t2, t0
 	srlw t0, t1, 1
-	beqz t0, .L4
+	beqz t0, .L3
 	mv t1, t2
-	j .L2
-.L4:
+	j .L1
+.L3:
 	mv a0, t1
 	add sp, fp, 16
 	ld ra, 8(fp)
@@ -37,13 +34,13 @@ t1:
 	add sp, sp, -16
 	li t1, 256
 	li t0, 128
-.L7:
+.L6:
 	mv t2, t0
 	srlw t0, t1, 1
-	beqz t0, .L9
+	beqz t0, .L8
 	mv t1, t2
-	j .L7
-.L9:
+	j .L6
+.L8:
 	mv a0, t1
 	add sp, fp, 16
 	ld ra, 8(fp)

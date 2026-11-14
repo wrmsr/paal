@@ -120,61 +120,57 @@ go:
 	str	x21, [x29, 40]
 	str	x22, [x29, 32]
 	str	x23, [x29, 24]
-	adrp	x1, glo1
-	add	x1, x1, #:lo12:glo1
-	ldr	w1, [x1]
-	cmp	w0, w1
+	mov	w19, w0
+	adrp	x0, glo1
+	add	x0, x0, #:lo12:glo1
+	ldr	w0, [x0]
+	cmp	w19, w0
 	beq	.L22
-	sxtw	x1, w0
-	mov	x2, #4
-	mul	x19, x1, x2
-	mov	w1, #1
-	add	w21, w0, w1
-	mov	w20, #0
+	sxtw	x0, w19
+	mov	x1, #4
+	mul	x20, x0, x1
+	mov	w0, #1
+	add	w22, w19, w0
+	mov	w21, #0
 .L17:
-	adrp	x1, glo1
-	add	x1, x1, #:lo12:glo1
-	ldr	w1, [x1]
-	cmp	w20, w1
+	adrp	x0, glo1
+	add	x0, x0, #:lo12:glo1
+	ldr	w0, [x0]
+	cmp	w21, w0
 	bge	.L21
-	mov	w1, w0
-	mov	w22, w0
-	mov	w0, w20
-	bl	chk
-	mov	w1, w0
-	mov	w0, w22
-	cmp	w1, #0
-	bne	.L20
-	adrp	x1, glo3
-	add	x1, x1, #:lo12:glo3
-	ldr	x1, [x1]
-	sxtw	x2, w20
-	mov	x3, #8
-	mul	x22, x2, x3
-	add	x1, x1, x22
-	ldr	x1, [x1]
-	add	x2, x1, x19
-	ldr	w1, [x2]
-	mov	w3, #1
-	add	w1, w1, w3
-	str	w1, [x2]
-	mov	w23, w0
+	mov	w1, w19
 	mov	w0, w21
+	bl	chk
+	cmp	w0, #0
+	bne	.L20
+	adrp	x0, glo3
+	add	x0, x0, #:lo12:glo3
+	ldr	x0, [x0]
+	sxtw	x1, w21
+	mov	x2, #8
+	mul	x23, x1, x2
+	add	x0, x0, x23
+	ldr	x0, [x0]
+	add	x1, x0, x20
+	ldr	w0, [x1]
+	mov	w2, #1
+	add	w0, w0, w2
+	str	w0, [x1]
+	mov	w0, w22
 	bl	go
-	mov	w0, w23
-	adrp	x1, glo3
-	add	x1, x1, #:lo12:glo3
-	ldr	x1, [x1]
-	add	x1, x22, x1
-	ldr	x1, [x1]
-	add	x2, x19, x1
-	ldr	w1, [x2]
-	mov	w3, #1
-	sub	w1, w1, w3
-	str	w1, [x2]
+	adrp	x0, glo3
+	add	x0, x0, #:lo12:glo3
+	ldr	x0, [x0]
+	add	x0, x23, x0
+	ldr	x0, [x0]
+	add	x1, x20, x0
+	ldr	w0, [x1]
+	mov	w2, #1
+	sub	w0, w0, w2
+	str	w0, [x1]
 .L20:
-	mov	w1, #1
-	add	w20, w20, w1
+	mov	w0, #1
+	add	w21, w21, w0
 	b	.L17
 .L21:
 	mov	w0, #0

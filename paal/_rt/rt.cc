@@ -192,6 +192,9 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
     code_state->code = code;  // borrowed: the state lives on this code's co_extra and is freed with it
     code_state->framesize = code->co_framesize;
     code_state->nlocalsplus = code->co_nlocalsplus;
+    code_state->exact_args =
+        ((code->co_flags & (CO_VARARGS | CO_VARKEYWORDS | CO_OPTIMIZED)) == CO_OPTIMIZED &&
+            code->co_kwonlyargcount == 0) ? code->co_argcount : -1;
     code_state->counter = 0;
     code_state->status = PAAL_CODE_COUNTING;
     code_state->failure_reason = nullptr;
@@ -720,6 +723,41 @@ paal_rt_make_generator(PyThreadState *tstate, _PyInterpreterFrame *frame)
 }
 
 
+// A frame's native code returned the deopt sentinel (the slow path only: it is about to run ceval - and out of line,
+// shared by everything that enters native code).
+__attribute__((noinline)) static PyObject *
+paal_rt_resume_in_interpreter(PyThreadState *tstate, _PyInterpreterFrame *frame, PaalCodeState *entry_code_state)
+{
+    uint64_t deopts = paal_cs_bump(&entry_code_state->deopts);
+    // the site (docs/53): the frame's instr_ptr is the instruction the interpreter resumes at - the one that deopted
+    paal_cs_note_deopt_site(
+        entry_code_state,
+        static_cast<uint32_t>(
+            (frame->instr_ptr - paal_frame_bytecode(frame, _PyFrame_GetCode(frame))) * sizeof(_Py_CODEUNIT)));
+    if (deopts % PAAL_DEOPT_STORM == 0) {
+        PaalRtState *storm_state = paal_rt_find_active_state(tstate->interp);
+        if (storm_state != nullptr) {
+            paal_rt_enqueue_claimed(
+                storm_state, entry_code_state, _PyFrame_GetCode(frame), -1, true, frame);
+        }
+    }
+    // The JIT bailed to the interpreter: it materialized the frame (localsplus, stackpointer, instr_ptr at the
+    // resume offset) and returned this sentinel instead of a value. Hand the frame to the default evaluator,
+    // which resumes it from instr_ptr and owns its lifecycle from here (teardown on both return and exception),
+    // so we must NOT do our own teardown.
+    //
+    // Unwind current_frame to our caller FIRST, matching the hook's not-compiled delegate path. The default
+    // evaluator pushes a C-stack entry frame at entry whose `previous` captures tstate->current_frame, and it
+    // restores current_frame FROM that capture when the frame it ran returns or unwinds - so leaving `frame`
+    // current here would have ceval restore current_frame to the very frame it just cleared and popped. An
+    // interpreted caller immediately re-sets current_frame after the call and masked this; a JITTED caller
+    // does not, and its later traceback materialization or a GC frame scan then dereferenced the dangling
+    // frame (a use-after-free segfault - found by the inline-specialization differential fuzz, docs/32).
+    tstate->current_frame = frame->previous;
+    return _PyEval_EvalFrameDefault(tstate, frame, 0);
+}
+
+
 // Run a frame on its native code. Owns the frame's lifecycle from here (teardown, or the deopt hand-off to ceval).
 // (always inlined: the hook and the direct-call entry each run it on every native call - one call layer less, docs/45)
 __attribute__((always_inline)) static inline PyObject *
@@ -729,9 +767,16 @@ paal_rt_run_native(
     // A generator function's own call (docs/61) - or a coroutine's, an async generator's: its frame runs
     // RETURN_GENERATOR - the generator made, the frame copied into it - and returns it. That is the interpreter's;
     // the native code is for the generator's frame, each time it is resumed.
-    if ((_PyFrame_GetCode(frame)->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) &&
-            frame->owner != FRAME_OWNED_BY_GENERATOR) {
-        return paal_rt_make_generator(tstate, frame);
+    if (_PyFrame_GetCode(frame)->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) {
+        if (frame->owner != FRAME_OWNED_BY_GENERATOR) {
+            return paal_rt_make_generator(tstate, frame);
+        }
+        // A resume. The generated code's loops report a quiescent state - ceval's does on every back-edge - on the
+        // first back-edge of an invocation and every so many after; a generator's loop, entered anew at each resume,
+        // counts from the start each time and is not made to call out for it every time round (docs/69). So the
+        // resume reports it: nothing above this frame holds what a quiescent state lets go of, as nothing does
+        // above a frame ceval reports one from.
+        _Py_qsbr_quiescent_state(reinterpret_cast<_PyThreadStateImpl *>(tstate)->qsbr);
     }
 
     if (!paal_rt_frame_on_thread_bytecode(tstate, frame)) {
@@ -775,33 +820,7 @@ paal_rt_run_native(
     paal_rt_leave_recursive_py(tstate);
 
     if (result == PAAL_DEOPT_SENTINEL) {
-        uint64_t deopts = paal_cs_bump(&entry_code_state->deopts);  // (the slow path only: a deopt is about to run ceval)
-        // the site (docs/53): the frame's instr_ptr is the instruction the interpreter resumes at - the one that deopted
-        paal_cs_note_deopt_site(
-            entry_code_state,
-            static_cast<uint32_t>(
-                (frame->instr_ptr - paal_frame_bytecode(frame, _PyFrame_GetCode(frame))) * sizeof(_Py_CODEUNIT)));
-        if (deopts % PAAL_DEOPT_STORM == 0) {
-            PaalRtState *storm_state = paal_rt_find_active_state(tstate->interp);
-            if (storm_state != nullptr) {
-                paal_rt_enqueue_claimed(
-                    storm_state, entry_code_state, _PyFrame_GetCode(frame), -1, true, frame);
-            }
-        }
-        // The JIT bailed to the interpreter: it materialized the frame (localsplus, stackpointer, instr_ptr at the
-        // resume offset) and returned this sentinel instead of a value. Hand the frame to the default evaluator,
-        // which resumes it from instr_ptr and owns its lifecycle from here (teardown on both return and exception),
-        // so we must NOT do our own teardown below.
-        //
-        // Unwind current_frame to our caller FIRST, matching the hook's not-compiled delegate path. The default
-        // evaluator pushes a C-stack entry frame at entry whose `previous` captures tstate->current_frame, and it
-        // restores current_frame FROM that capture when the frame it ran returns or unwinds - so leaving `frame`
-        // current here would have ceval restore current_frame to the very frame it just cleared and popped. An
-        // interpreted caller immediately re-sets current_frame after the call and masked this; a JITTED caller
-        // does not, and its later traceback materialization or a GC frame scan then dereferenced the dangling
-        // frame (a use-after-free segfault - found by the inline-specialization differential fuzz, docs/32).
-        tstate->current_frame = frame->previous;
-        return _PyEval_EvalFrameDefault(tstate, frame, 0);
+        return paal_rt_resume_in_interpreter(tstate, frame, entry_code_state);
     }
 
     // (An exception propagating out: the generated code already recorded this frame in its traceback where the error
@@ -839,6 +858,19 @@ static thread_local bool paal_rt_tls_disabled PAAL_TLS_FAST = false;
 // code emits no LINE / CALL / RAISE / ... events, so while any is active the frame must run in the interpreter: that is
 // what makes pdb, profilers and coverage see jitted functions (docs/41). Monitoring changes stop the world, so plain
 // reads are race-free.
+// (the local events of a code that has ever been instrumented: out of line - a code that never was has no table, and
+// that is one test where it is called, not a call)
+__attribute__((noinline)) static bool
+paal_rt_local_monitors_active(_PyCoMonitoringData *m)
+{
+    for (int e = 0; e < _PY_MONITORING_LOCAL_EVENTS; e++) {
+        if (m->local_monitors.tools[e] != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static inline bool
 paal_rt_monitoring_active(PyInterpreterState *interp, PyCodeObject *code)
 {
@@ -849,14 +881,7 @@ paal_rt_monitoring_active(PyInterpreterState *interp, PyCodeObject *code)
         return true;
     }
     _PyCoMonitoringData *m = code->_co_monitoring;
-    if (m != nullptr) {
-        for (int e = 0; e < _PY_MONITORING_LOCAL_EVENTS; e++) {
-            if (m->local_monitors.tools[e] != 0) {
-                return true;
-            }
-        }
-    }
-    return false;
+    return m != nullptr && paal_rt_local_monitors_active(m);
 }
 
 
@@ -1087,6 +1112,77 @@ paal_rt_eval_pushed_frame(PyThreadState *tstate, _PyInterpreterFrame *frame)
         }
     }
     return _PyEval_EvalFrame(tstate, frame, 0);
+}
+
+
+// CALL from native code (the optimizing tier's, the rote engine's), with the commonest case in one piece (docs/69):
+// a plain Python function called with exactly its positional parameters, whose native code the hook would run. That
+// was paal_call_py -> paal_call_function_direct -> paal_rt_eval_pushed_frame: three functions, each with its own
+// prologue and its own reading of the callee, 319 instructions a call - most of what the rote engine executed that
+// ceval does not. Here every test is made once, before anything is touched, and the callee is entered from here.
+//
+// The conditions are those three functions' own, and nothing is assumed that they check:
+//  - the shape: paal_call_function_direct's exact case. A generator's function, a coroutine's, too: its frame is
+//    pushed the same, and paal_rt_run_native's first act is to hand it to paal_rt_make_generator - as here;
+//  - native code as paal_rt_eval_pushed_frame decides it: this thread not the compiler's, a current code state that
+//    is READY and has an entry, monitoring not wanting the code's events;
+//  - nothing to count (paal_rt_enter_ready: no tier-up armed, no call statistics);
+//  - room: the data stack's (as before the push), the machine stack's and the Python depth's (as
+//    paal_rt_run_native's guards - which raise from a frame already pushed; here nothing is pushed until they pass).
+// Then paal_call_function_direct's push and paal_rt_run_native's body, in their order. Anything else - and every
+// rare turn above - is the general call, untouched.
+PyObject *
+paal_rt_call_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window, int oparg)
+{
+    PyObject *callable = PyStackRef_AsPyObjectBorrow(window[0]);
+    if (Py_TYPE(callable) == &PyFunction_Type) {
+        PyCodeObject *code = reinterpret_cast<PyCodeObject *>(
+            reinterpret_cast<PyFunctionObject *>(callable)->func_code);
+        int has_self = !PyStackRef_IsNull(window[1]);
+        int total_args = oparg + has_self;
+        PaalRtState *state = nullptr;
+        PaalCodeState *code_state = nullptr;
+        PaalJitEntry entry = nullptr;
+        // (the shape and the frame's size are read off the code state, which has them from the code - fixed for its
+        // life - and is in hand for everything else)
+        if (!paal_rt_tls_disabled &&
+                (code_state = paal_rt_hot_code_state(tstate, code, &state)) != nullptr &&
+                code_state->exact_args == total_args &&
+                _PyThreadState_HasStackSpace(tstate, code_state->framesize) &&
+                paal_cs_status(code_state) == PAAL_CODE_READY &&
+                (code_state->run_under_monitoring || !paal_rt_monitoring_active(tstate->interp, code)) &&
+                (entry = reinterpret_cast<PaalJitEntry>(_Py_atomic_load_ptr_acquire(&code_state->entry))) != nullptr &&
+                _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at) == 0 && !state->call_stats &&
+                !_Py_MakeRecCheck(tstate) && tstate->py_recursion_remaining > 0) {
+            // the callable's reference moves to f_funcobj, each argument's to the callee's local; the window is the
+            // callee's from here, so it leaves the caller's visible stack before anything can run
+            _PyStackRef *args = window + 2 - has_self;
+            _PyInterpreterFrame *frame = paal_frame_push(
+                tstate, window[0], code, code_state->framesize, code_state->nlocalsplus, total_args, caller);
+            for (int i = 0; i < total_args; i++) {
+                frame->localsplus[i] = args[i];
+            }
+            caller->stackpointer = window;
+            if (code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) {
+                return paal_rt_make_generator(tstate, frame);
+            }
+            if (!paal_rt_frame_on_thread_bytecode(tstate, frame)) {
+                return _PyEval_EvalFrameDefault(tstate, frame, 0);  // (the frame has not started: ceval takes it whole)
+            }
+            tstate->py_recursion_remaining--;
+            frame->previous = tstate->current_frame;
+            tstate->current_frame = frame;
+            PyObject *result = entry(tstate, frame, code_state, _Py_ThreadId(), paal_frame_bytecode(frame, code));
+            paal_rt_leave_recursive_py(tstate);
+            if (result == PAAL_DEOPT_SENTINEL) {
+                return paal_rt_resume_in_interpreter(tstate, frame, code_state);
+            }
+            tstate->current_frame = frame->previous;
+            paal_rt_clear_and_pop_frame(tstate, frame);
+            return result;
+        }
+    }
+    return paal_helpers_call_py(tstate, caller, window, oparg);
 }
 
 

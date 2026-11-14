@@ -24,15 +24,12 @@ _qbeprint0:
 	movl $2122789, -216(%rbp)
 	movl $2123557, -220(%rbp)
 	movl $0, -212(%rbp)
-	movq %rdi, %rbx
-	addq $1, %rbx
+	leaq 1(%rdi), %rbx
 	movl $8, -208(%rbp)
 	movl $48, -204(%rbp)
-	movq %rbp, %rax
-	addq $16, %rax
+	leaq 16(%rbp), %rax
 	movq %rax, -200(%rbp)
-	movq %rbp, %rax
-	addq $-176, %rax
+	leaq -176(%rbp), %rax
 	movq %rax, -192(%rbp)
 .p2align 4
 Lbb1:
@@ -46,8 +43,7 @@ Lbb1:
 	cmpl $48, %ecx
 	jb Lbb5
 	movq -200(%rbp), %rax
-	movq %rax, %rcx
-	addq $8, %rcx
+	leaq 8(%rax), %rcx
 	movq %rcx, -200(%rbp)
 	jmp Lbb6
 Lbb5:
@@ -66,8 +62,7 @@ Lbb7:
 	cmpl $176, %ecx
 	jb Lbb9
 	movq -200(%rbp), %rax
-	movq %rax, %rcx
-	addq $8, %rcx
+	leaq 8(%rax), %rcx
 	movq %rcx, -200(%rbp)
 	jmp Lbb10
 Lbb9:
@@ -113,11 +108,9 @@ _qbecall0:
 	movaps %xmm7, -16(%rbp)
 	movl $8, -208(%rbp)
 	movl $48, -204(%rbp)
-	movq %rbp, %rax
-	addq $16, %rax
+	leaq 16(%rbp), %rax
 	movq %rax, -200(%rbp)
-	movq %rbp, %rax
-	addq $-176, %rax
+	leaq -176(%rbp), %rax
 	movq %rax, -192(%rbp)
 	leaq -208(%rbp), %rsi
 	callq _print
@@ -151,15 +144,12 @@ _qbeprint1:
 	movl $2122789, -216(%rbp)
 	movl $2123557, -220(%rbp)
 	movl $0, -212(%rbp)
-	movq %rsi, %rbx
-	addq $1, %rbx
+	leaq 1(%rsi), %rbx
 	movl $16, -208(%rbp)
 	movl $48, -204(%rbp)
-	movq %rbp, %rax
-	addq $16, %rax
+	leaq 16(%rbp), %rax
 	movq %rax, -200(%rbp)
-	movq %rbp, %rax
-	addq $-176, %rax
+	leaq -176(%rbp), %rax
 	movq %rax, -192(%rbp)
 .p2align 4
 Lbb16:
@@ -173,8 +163,7 @@ Lbb16:
 	cmpl $48, %ecx
 	jb Lbb20
 	movq -200(%rbp), %rax
-	movq %rax, %rcx
-	addq $8, %rcx
+	leaq 8(%rax), %rcx
 	movq %rcx, -200(%rbp)
 	jmp Lbb21
 Lbb20:
@@ -193,8 +182,7 @@ Lbb22:
 	cmpl $176, %ecx
 	jb Lbb24
 	movq -200(%rbp), %rax
-	movq %rax, %rcx
-	addq $8, %rcx
+	leaq 8(%rax), %rcx
 	movq %rcx, -200(%rbp)
 	jmp Lbb25
 Lbb24:
@@ -241,11 +229,9 @@ _qbecall1:
 	movq %rsi, %rdi
 	movl $16, -208(%rbp)
 	movl $48, -204(%rbp)
-	movq %rbp, %rax
-	addq $16, %rax
+	leaq 16(%rbp), %rax
 	movq %rax, -200(%rbp)
-	movq %rbp, %rax
-	addq $-176, %rax
+	leaq -176(%rbp), %rax
 	movq %rax, -192(%rbp)
 	leaq -208(%rbp), %rsi
 	callq _print
@@ -279,15 +265,12 @@ _qbeprint2:
 	movl $2122789, -216(%rbp)
 	movl $2123557, -220(%rbp)
 	movl $0, -212(%rbp)
-	movq %rdi, %rbx
-	addq $1, %rbx
+	leaq 1(%rdi), %rbx
 	movl $8, -208(%rbp)
 	movl $64, -204(%rbp)
-	movq %rbp, %rax
-	addq $16, %rax
+	leaq 16(%rbp), %rax
 	movq %rax, -200(%rbp)
-	movq %rbp, %rax
-	addq $-176, %rax
+	leaq -176(%rbp), %rax
 	movq %rax, -192(%rbp)
 .p2align 4
 Lbb31:
@@ -301,8 +284,7 @@ Lbb31:
 	cmpl $48, %ecx
 	jb Lbb35
 	movq -200(%rbp), %rax
-	movq %rax, %rcx
-	addq $8, %rcx
+	leaq 8(%rax), %rcx
 	movq %rcx, -200(%rbp)
 	jmp Lbb36
 Lbb35:
@@ -321,8 +303,7 @@ Lbb37:
 	cmpl $176, %ecx
 	jb Lbb39
 	movq -200(%rbp), %rax
-	movq %rax, %rcx
-	addq $8, %rcx
+	leaq 8(%rax), %rcx
 	movq %rcx, -200(%rbp)
 	jmp Lbb40
 Lbb39:
@@ -368,11 +349,9 @@ _qbecall2:
 	movaps %xmm7, -16(%rbp)
 	movl $8, -208(%rbp)
 	movl $64, -204(%rbp)
-	movq %rbp, %rax
-	addq $16, %rax
+	leaq 16(%rbp), %rax
 	movq %rax, -200(%rbp)
-	movq %rbp, %rax
-	addq $-176, %rax
+	leaq -176(%rbp), %rax
 	movq %rax, -192(%rbp)
 	leaq -208(%rbp), %rsi
 	callq _print
@@ -406,15 +385,12 @@ _qbeprint3:
 	movl $2122789, -216(%rbp)
 	movl $2123557, -220(%rbp)
 	movl $0, -212(%rbp)
-	movq %r8, %rbx
-	addq $1, %rbx
+	leaq 1(%r8), %rbx
 	movl $40, -208(%rbp)
 	movl $48, -204(%rbp)
-	movq %rbp, %rax
-	addq $16, %rax
+	leaq 16(%rbp), %rax
 	movq %rax, -200(%rbp)
-	movq %rbp, %rax
-	addq $-176, %rax
+	leaq -176(%rbp), %rax
 	movq %rax, -192(%rbp)
 .p2align 4
 Lbb46:
@@ -428,8 +404,7 @@ Lbb46:
 	cmpl $48, %ecx
 	jb Lbb50
 	movq -200(%rbp), %rax
-	movq %rax, %rcx
-	addq $8, %rcx
+	leaq 8(%rax), %rcx
 	movq %rcx, -200(%rbp)
 	jmp Lbb51
 Lbb50:
@@ -448,8 +423,7 @@ Lbb52:
 	cmpl $176, %ecx
 	jb Lbb54
 	movq -200(%rbp), %rax
-	movq %rax, %rcx
-	addq $8, %rcx
+	leaq 8(%rax), %rcx
 	movq %rcx, -200(%rbp)
 	jmp Lbb55
 Lbb54:
@@ -496,11 +470,9 @@ _qbecall3:
 	movq %r8, %rdi
 	movl $40, -208(%rbp)
 	movl $48, -204(%rbp)
-	movq %rbp, %rax
-	addq $16, %rax
+	leaq 16(%rbp), %rax
 	movq %rax, -200(%rbp)
-	movq %rbp, %rax
-	addq $-176, %rax
+	leaq -176(%rbp), %rax
 	movq %rax, -192(%rbp)
 	leaq -208(%rbp), %rsi
 	callq _print
@@ -534,15 +506,12 @@ _qbeprint4:
 	movl $2122789, -216(%rbp)
 	movl $2123557, -220(%rbp)
 	movl $0, -212(%rbp)
-	movq %rdi, %rbx
-	addq $1, %rbx
+	leaq 1(%rdi), %rbx
 	movl $8, -208(%rbp)
 	movl $144, -204(%rbp)
-	movq %rbp, %rax
-	addq $16, %rax
+	leaq 16(%rbp), %rax
 	movq %rax, -200(%rbp)
-	movq %rbp, %rax
-	addq $-176, %rax
+	leaq -176(%rbp), %rax
 	movq %rax, -192(%rbp)
 .p2align 4
 Lbb61:
@@ -556,8 +525,7 @@ Lbb61:
 	cmpl $48, %ecx
 	jb Lbb65
 	movq -200(%rbp), %rax
-	movq %rax, %rcx
-	addq $8, %rcx
+	leaq 8(%rax), %rcx
 	movq %rcx, -200(%rbp)
 	jmp Lbb66
 Lbb65:
@@ -576,8 +544,7 @@ Lbb67:
 	cmpl $176, %ecx
 	jb Lbb69
 	movq -200(%rbp), %rax
-	movq %rax, %rcx
-	addq $8, %rcx
+	leaq 8(%rax), %rcx
 	movq %rcx, -200(%rbp)
 	jmp Lbb70
 Lbb69:
@@ -623,11 +590,9 @@ _qbecall4:
 	movaps %xmm7, -16(%rbp)
 	movl $8, -208(%rbp)
 	movl $144, -204(%rbp)
-	movq %rbp, %rax
-	addq $16, %rax
+	leaq 16(%rbp), %rax
 	movq %rax, -200(%rbp)
-	movq %rbp, %rax
-	addq $-176, %rax
+	leaq -176(%rbp), %rax
 	movq %rax, -192(%rbp)
 	leaq -208(%rbp), %rsi
 	callq _print
@@ -661,15 +626,12 @@ _qbeprint5:
 	movl $2122789, -216(%rbp)
 	movl $2123557, -220(%rbp)
 	movl $0, -212(%rbp)
-	movq %r9, %rbx
-	addq $1, %rbx
+	leaq 1(%r9), %rbx
 	movl $48, -208(%rbp)
 	movl $160, -204(%rbp)
-	movq %rbp, %rax
-	addq $16, %rax
+	leaq 16(%rbp), %rax
 	movq %rax, -200(%rbp)
-	movq %rbp, %rax
-	addq $-176, %rax
+	leaq -176(%rbp), %rax
 	movq %rax, -192(%rbp)
 .p2align 4
 Lbb76:
@@ -683,8 +645,7 @@ Lbb76:
 	cmpl $48, %ecx
 	jb Lbb80
 	movq -200(%rbp), %rax
-	movq %rax, %rcx
-	addq $8, %rcx
+	leaq 8(%rax), %rcx
 	movq %rcx, -200(%rbp)
 	jmp Lbb81
 Lbb80:
@@ -703,8 +664,7 @@ Lbb82:
 	cmpl $176, %ecx
 	jb Lbb84
 	movq -200(%rbp), %rax
-	movq %rax, %rcx
-	addq $8, %rcx
+	leaq 8(%rax), %rcx
 	movq %rcx, -200(%rbp)
 	jmp Lbb85
 Lbb84:
@@ -751,11 +711,9 @@ _qbecall5:
 	movq %r9, %rdi
 	movl $48, -208(%rbp)
 	movl $160, -204(%rbp)
-	movq %rbp, %rax
-	addq $16, %rax
+	leaq 16(%rbp), %rax
 	movq %rax, -200(%rbp)
-	movq %rbp, %rax
-	addq $-176, %rax
+	leaq -176(%rbp), %rax
 	movq %rax, -192(%rbp)
 	leaq -208(%rbp), %rsi
 	callq _print
@@ -790,15 +748,12 @@ _qbeprint6:
 	movl $2122789, -216(%rbp)
 	movl $2123557, -220(%rbp)
 	movl $0, -212(%rbp)
-	movq %rax, %rbx
-	addq $1, %rbx
+	leaq 1(%rax), %rbx
 	movl $48, -208(%rbp)
 	movl $176, -204(%rbp)
-	movq %rbp, %rax
-	addq $72, %rax
+	leaq 72(%rbp), %rax
 	movq %rax, -200(%rbp)
-	movq %rbp, %rax
-	addq $-176, %rax
+	leaq -176(%rbp), %rax
 	movq %rax, -192(%rbp)
 .p2align 4
 Lbb91:
@@ -812,8 +767,7 @@ Lbb91:
 	cmpl $48, %ecx
 	jb Lbb95
 	movq -200(%rbp), %rax
-	movq %rax, %rcx
-	addq $8, %rcx
+	leaq 8(%rax), %rcx
 	movq %rcx, -200(%rbp)
 	jmp Lbb96
 Lbb95:
@@ -832,8 +786,7 @@ Lbb97:
 	cmpl $176, %ecx
 	jb Lbb99
 	movq -200(%rbp), %rax
-	movq %rax, %rcx
-	addq $8, %rcx
+	leaq 8(%rax), %rcx
 	movq %rcx, -200(%rbp)
 	jmp Lbb100
 Lbb99:
@@ -878,16 +831,14 @@ _qbecall6:
 	movaps %xmm6, -32(%rbp)
 	movaps %xmm7, -16(%rbp)
 	movq 64(%rbp), %rax
-	movq %rax, %rdi
 	movl $48, -208(%rbp)
 	movl $176, -204(%rbp)
-	movq %rbp, %rax
-	addq $72, %rax
-	movq %rax, -200(%rbp)
-	movq %rbp, %rax
-	addq $-176, %rax
-	movq %rax, -192(%rbp)
+	leaq 72(%rbp), %rcx
+	movq %rcx, -200(%rbp)
+	leaq -176(%rbp), %rcx
+	movq %rcx, -192(%rbp)
 	leaq -208(%rbp), %rsi
+	movq %rax, %rdi
 	callq _print
 	leave
 	ret
@@ -920,15 +871,12 @@ _qbeprint7:
 	movl $2122789, -216(%rbp)
 	movl $2123557, -220(%rbp)
 	movl $0, -212(%rbp)
-	movq %rax, %rbx
-	addq $1, %rbx
+	leaq 1(%rax), %rbx
 	movl $48, -208(%rbp)
 	movl $48, -204(%rbp)
-	movq %rbp, %rax
-	addq $48, %rax
+	leaq 48(%rbp), %rax
 	movq %rax, -200(%rbp)
-	movq %rbp, %rax
-	addq $-176, %rax
+	leaq -176(%rbp), %rax
 	movq %rax, -192(%rbp)
 .p2align 4
 Lbb106:
@@ -942,8 +890,7 @@ Lbb106:
 	cmpl $48, %ecx
 	jb Lbb110
 	movq -200(%rbp), %rax
-	movq %rax, %rcx
-	addq $8, %rcx
+	leaq 8(%rax), %rcx
 	movq %rcx, -200(%rbp)
 	jmp Lbb111
 Lbb110:
@@ -962,8 +909,7 @@ Lbb112:
 	cmpl $176, %ecx
 	jb Lbb114
 	movq -200(%rbp), %rax
-	movq %rax, %rcx
-	addq $8, %rcx
+	leaq 8(%rax), %rcx
 	movq %rcx, -200(%rbp)
 	jmp Lbb115
 Lbb114:
@@ -1008,16 +954,14 @@ _qbecall7:
 	movaps %xmm6, -32(%rbp)
 	movaps %xmm7, -16(%rbp)
 	movq 40(%rbp), %rax
-	movq %rax, %rdi
 	movl $48, -208(%rbp)
 	movl $48, -204(%rbp)
-	movq %rbp, %rax
-	addq $48, %rax
-	movq %rax, -200(%rbp)
-	movq %rbp, %rax
-	addq $-176, %rax
-	movq %rax, -192(%rbp)
+	leaq 48(%rbp), %rcx
+	movq %rcx, -200(%rbp)
+	leaq -176(%rbp), %rcx
+	movq %rcx, -192(%rbp)
 	leaq -208(%rbp), %rsi
+	movq %rax, %rdi
 	callq _print
 	leave
 	ret

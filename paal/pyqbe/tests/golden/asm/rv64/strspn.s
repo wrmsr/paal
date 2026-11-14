@@ -6,32 +6,31 @@ strspn_:
 	sd ra, -8(sp)
 	add fp, sp, -16
 	add sp, sp, -16
-	mv t0, a1
-	li t1, 0
-	mv t2, t1
-.L2:
+	li t2, 0
+.L1:
 	lb t1, 0(a0)
-	xor t3, t1, 0
-	snez t3, t3
-	beqz t3, .L10
-	mv a1, t0
-.L4:
+	xor t0, t1, 0
+	snez t0, t0
+	beqz t0, .L10
+	mv t0, a1
+.L3:
 	lb t3, 0(a1)
 	xor t4, t3, 0
 	snez t4, t4
-	beqz t4, .L7
+	beqz t4, .L6
 	xor t4, t3, t1
 	snez t4, t4
-	beqz t4, .L7
+	beqz t4, .L6
 	add a1, a1, 1
-	j .L4
-.L7:
+	j .L3
+.L6:
 	xor t1, t3, 0
 	snez t1, t1
 	beqz t1, .L9
 	addw t2, t2, 1
 	add a0, a0, 1
-	j .L2
+	mv a1, t0
+	j .L1
 .L9:
 	mv a0, t2
 	j .L11

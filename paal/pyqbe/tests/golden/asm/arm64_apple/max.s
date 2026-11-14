@@ -20,19 +20,20 @@ _test:
 	add	x1, x1, _arr@pageoff
 	mov	w0, #-1
 L2:
-	ldrb	w2, [x1]
-	cmp	w2, #0
+	mov	w2, w0
+	ldrb	w0, [x1]
+	cmp	w0, #0
 	beq	L5
 	mov	x3, #1
 	add	x1, x1, x3
-	cmp	w0, w2
-	bgt	L2
+	cmp	w2, w0
+	ble	L2
 	mov	w0, w2
 	b	L2
 L5:
-	adrp	x1, _a@page
-	add	x1, x1, _a@pageoff
-	str	w0, [x1]
+	adrp	x0, _a@page
+	add	x0, x0, _a@pageoff
+	str	w2, [x0]
 	ldp	x29, x30, [sp], 16
 	ret
 /* end function test */

@@ -2,8 +2,7 @@
 .balign 16
 gcm_test:
 	endbr64
-	movl %edi, %ecx
-	addl $1, %ecx
+	leal 1(%rdi), %ecx
 	movl $0, %eax
 .p2align 4
 .Lbb2:
@@ -27,8 +26,7 @@ gcm_test2:
 .Lbb7:
 	cmpl $0, %edi
 	jz .Lbb10
-	movl %eax, %esi
-	addl $1, %esi
+	leal 1(%rax), %esi
 	cmpl $0, %edx
 	cmovnz %esi, %eax
 	movl $0, %esi

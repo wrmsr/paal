@@ -4,8 +4,7 @@
 ifmv:
 	endbr64
 	xchgl %edx, %ecx
-	movl %ecx, %eax
-	addl %r8d, %eax
+	leal (%rcx, %r8, 1), %eax
 	subl %r8d, %ecx
 	cmpl $0, %edx
 	cmovz %ecx, %eax
@@ -23,8 +22,7 @@ Lbb4:
 	addl $1, %eax
 	cmpl $0, %ecx
 	jnz Lbb4
-	movl %edx, %ecx
-	addl %r8d, %ecx
+	leal (%rdx, %r8, 1), %ecx
 	addl %ecx, %eax
 	ret
 /* end function hoist1 */

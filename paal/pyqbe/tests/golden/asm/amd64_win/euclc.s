@@ -16,7 +16,8 @@ Lbb2:
 	xchgl %ecx, %esi
 	jmp Lbb2
 Lbb5:
-	movl %esi, %eax
+	movl %esi, %ecx
+	movl %ecx, %eax
 	popq %rsi
 	ret
 /* end function test */

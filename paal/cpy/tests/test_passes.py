@@ -5,16 +5,26 @@ import pytest
 
 from ... import install
 from ... import shutdown
+from ...mir.nodes import Add
+from ...mir.nodes import Call
 from ...mir.nodes import Const
 from ...mir.nodes import Copy
+from ...mir.nodes import Jmp
+from ...mir.nodes import Jnz
 from ...mir.nodes import Load
+from ...mir.nodes import Store
 from ...mir.nodes import Ty
 from ...testing import native_backend
 from ...testing import wait_compiled
 from ..builder import FrameFunctionBuilder
+from ..layout import object_layout
+from ..ops import SetInstrPtr
+from ..ops import SetStackTop
 from ..ops import SrClose
+from ..passes import expand_frame_stores
 from ..passes import forward_frame_slots
 from ..passes import resolve_known_tags
+from ..passes import sink_frame_stores
 
 
 ##
@@ -202,3 +212,139 @@ def test_a_local_rebound_by_a_finalizer_is_seen_by_jitted_code() -> None:
             assert f() == 'rebound-by-del'
     finally:
         shutdown()
+
+
+##
+# frame-state stores, held back to where something can look (docs/69)
+
+
+def _const(v: object) -> int:
+    assert isinstance(v, Const)
+    return v.value
+
+
+def _tops(blk) -> list[int]:  # noqa: ANN001
+    return [_const(i.args[1]) for i in blk.insts if isinstance(i, SetStackTop)]
+
+
+def _blocks(b: FrameFunctionBuilder) -> dict:
+    return {blk.label: blk for blk in b.fn.blocks}
+
+
+def test_a_stackpointer_store_is_made_once_before_the_call_that_can_look() -> None:
+    # three "instructions", each its own block and each syncing the stackpointer; one call, at the end
+    b = FrameFunctionBuilder('t')
+    b.block('start')
+    b.set_stacktop(1)
+    guard = b.cmp('ceql', b.load(b.add(b.frame, 0x100)), 0)
+    b.jnz(guard, 'miss', 'two')
+    b.block('miss', cold=True)
+    b.ret(0)
+    b.block('two')
+    b.set_stacktop(2)
+    b.jmp('three')
+    b.block('three')
+    b.set_stacktop(3)
+    b.call(Const(0x1000), [], ty=None)
+    b.ret(1)
+
+    assert sink_frame_stores(b.fn) == 1
+    blocks = _blocks(b)
+    assert _tops(blocks['start']) == [] and _tops(blocks['two']) == []
+    assert _tops(blocks['three']) == [3]                         # before the call; the return finds it stored
+    assert isinstance(blocks['three'].insts[-1], Call)
+    assert _tops(blocks['miss']) == [1]                          # the miss returns: the runtime reads the frame
+
+
+def test_a_store_only_one_arm_needs_moves_onto_that_edge() -> None:
+    # after the store, one arm overwrites it unseen; the other joins a block that looks at it - a join, which the
+    # entry reaches too, holding nothing back
+    b = FrameFunctionBuilder('t')
+    b.block('start')
+    b.jnz(b.cmp('ceql', b.load(b.add(b.frame, 0x100)), 0), 'head', 'shared')
+    b.block('head')
+    b.set_stacktop(1)
+    b.jnz(b.cmp('ceql', b.load(b.add(b.frame, 0x108)), 0), 'shared', 'hot')
+    b.block('hot')
+    b.set_stacktop(2)
+    b.call(Const(0x1000), [], ty=None)
+    b.ret(1)
+    b.block('shared', cold=True)
+    b.call(Const(0x1000), [], ty=None)
+    b.ret(0)
+
+    sink_frame_stores(b.fn)
+    blocks = _blocks(b)
+    assert _tops(blocks['head']) == [] and _tops(blocks['hot']) == [2] and _tops(blocks['shared']) == []
+    via = [blk for blk in b.fn.blocks if blk.label.startswith('head.fs')]
+    assert len(via) == 1 and via[0].cold and _tops(via[0]) == [1]
+    assert via[0].term == Jmp('shared')
+    term = blocks['head'].term
+    assert isinstance(term, Jnz) and term.if_true == via[0].label and term.if_false == 'hot'
+
+
+def test_a_call_not_handed_the_frame_leaves_the_field_as_stored() -> None:
+    b = FrameFunctionBuilder('t')
+    b.block('start')
+    b.set_stacktop(2)
+    b.call(Const(0x1000), [(Ty.L, Const(7))], ty=None)   # looks (a collection can), cannot write
+    b.set_stacktop(2)                                    # ... so this one is not needed
+    b.call(Const(0x1000), [(Ty.L, b.frame)], ty=None)    # handed the frame: it may have moved the stackpointer
+    b.set_stacktop(2)
+    b.ret(0)
+
+    sink_frame_stores(b.fn)
+    (blk,) = b.fn.blocks
+    kinds = [type(i).__name__ for i in blk.insts]
+    assert kinds == ['SetStackTop', 'Call', 'Call', 'SetStackTop']
+
+
+def test_a_plain_store_to_the_field_replaces_what_was_held_back() -> None:
+    # RERAISE: frame->instr_ptr is set from a value on the stack, after the instruction's own SetInstrPtr
+    lay = object_layout()
+    b = FrameFunctionBuilder('t')
+    b.block('start')
+    b.set_instr_ptr(8)
+    b.store(b.load(b.add(b.frame, 0x100)), b.add(b.frame, lay.frame_instr_ptr_offset))
+    b.call(Const(0x1000), [], ty=None)
+    b.ret(0)
+
+    sink_frame_stores(b.fn)
+    assert not any(isinstance(i, SetInstrPtr) for i in b.fn.blocks[0].insts)
+
+
+def test_a_store_held_back_around_a_loop_is_made_where_the_loop_looks() -> None:
+    b = FrameFunctionBuilder('t')
+    b.block('start')
+    b.set_stacktop(1)
+    b.jmp('loop')
+    b.block('loop')
+    b.set_stacktop(1)
+    b.jnz(b.cmp('ceql', b.load(b.add(b.frame, 0x100)), 0), 'loop', 'out')
+    b.block('out')
+    b.call(Const(0x1000), [], ty=None)
+    b.ret(0)
+
+    sink_frame_stores(b.fn)
+    blocks = _blocks(b)
+    assert _tops(blocks['start']) == [] and _tops(blocks['loop']) == []   # nothing in the loop looks
+    assert _tops(blocks['out']) == [1]
+
+
+def test_the_frame_stores_left_are_expanded_to_plain_stores() -> None:
+    lay = object_layout()
+    b = FrameFunctionBuilder('t')
+    b.block('start')
+    b.set_stacktop(3)
+    b.set_instr_ptr(8)
+    b.ret(0)
+
+    sink_frame_stores(b.fn)
+    expand_frame_stores(b.fn)
+    insts = b.fn.blocks[0].insts
+    assert not any(isinstance(i, (SetStackTop, SetInstrPtr)) for i in insts)
+    stores = [i for i in insts if isinstance(i, Store)]
+    assert len(stores) == 2
+    adds: dict[object, Add] = {i.dst: i for i in insts if isinstance(i, Add)}
+    assert {_const(adds[s.addr].rhs) for s in stores} == {lay.frame_stackpointer_offset, lay.frame_instr_ptr_offset}
+    assert lay.frame_localsplus_offset + 3 * lay.stackref_size in {_const(adds[s.val].rhs) for s in stores}

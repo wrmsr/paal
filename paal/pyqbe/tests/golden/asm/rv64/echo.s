@@ -20,12 +20,11 @@ main:
 	xor t0, s2, 1
 	seqz t0, t0
 	bnez t0, .L4
-	li t0, 32
+	li a2, 32
 	j .L5
 .L4:
-	li t0, 10
+	li a2, 10
 .L5:
-	mv a2, t0
 	ld a1, 0(s1)
 	add a0, fp, -8
 	call printf

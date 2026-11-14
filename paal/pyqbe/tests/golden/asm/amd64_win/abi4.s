@@ -4,10 +4,8 @@ alpha:
 	endbr64
 	pushq %rsi
 	pushq %rdi
+	leaq (%rcx, %r8, 1), %rsi
 	movq %rcx, %rax
-	movq %rax, %rsi
-	addq %r8, %rsi
-	movq %rax, %rcx
 Lbb2:
 	movb %dl, (%rcx)
 	movq %rcx, %rdi
@@ -36,14 +34,14 @@ test:
 	movl $65, %edx
 	leaq -20(%rbp), %rcx
 	callq alpha
-	movq %rsi, %rax
 	subq $-32, %rsp
-	movzbl -20(%rbp), %ecx
-	movb %cl, 0(%rax)
-	movq -19(%rbp), %rcx
-	movq %rcx, 1(%rax)
-	movq -11(%rbp), %rcx
-	movq %rcx, 9(%rax)
+	movzbl -20(%rbp), %eax
+	movb %al, 0(%rsi)
+	movq -19(%rbp), %rax
+	movq %rax, 1(%rsi)
+	movq -11(%rbp), %rax
+	movq %rax, 9(%rsi)
+	movq %rsi, %rax
 	popq %rsi
 	leave
 	ret

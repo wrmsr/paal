@@ -21,6 +21,10 @@ WORD = 8  # bytes: a pointer, a stackref (Ty.L)
 def guard_exact(s: Site, n: int, type_addr: int) -> None:
     """EXIT_IF(!Py_IS_TYPE(o, type)), `o` the nth item from the top."""
 
+    # (a constant the instruction before pushed is of its type every time: no test - Host.constant_operand)
+    known = s.lo.constant_operand(s.instr, n) if s.depth == s.instr.stack_depth and n < 2 else None
+    if known is not None and id(known) == type_addr:
+        return
     tp = s.type_of(s.obj(s.peek(n)))
     s.exit_if(s.b.cmp('cnel', tp, type_addr, ty=Ty.W))
 

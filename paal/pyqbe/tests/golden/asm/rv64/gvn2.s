@@ -7,12 +7,11 @@ test:
 	add fp, sp, -16
 	add sp, sp, -16
 	bnez a0, .L2
-	li t0, 0
+	li a0, 0
 	j .L3
 .L2:
-	li t0, 1
+	li a0, 1
 .L3:
-	mv a0, t0
 	add sp, fp, 16
 	ld ra, 8(fp)
 	ld fp, 0(fp)

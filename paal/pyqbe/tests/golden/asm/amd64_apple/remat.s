@@ -11,101 +11,86 @@ _remat:
 	pushq %r13
 	pushq %r14
 	pushq %r15
-	movq %rdi, %r14
-	addq $8, %r14
-	movq %rdi, %r12
-	subq $8, %r12
+	movl %edx, %r12d
+	movl %esi, %r13d
+	movq %rdi, %rbx
+	leaq 8(%rbx), %r15
+	movq %rbx, %r14
+	subq $8, %r14
 	subq $16, %rsp
 	movq %rsp, %rax
-	movl %esi, %r13d
-	movq %rdi, %rsi
+	movq %rbx, %rsi
 	subq $8, %rsi
 	movq %rsi, 8(%rax)
-	movq %rdi, %rbx
-	addq $8, %rdi
+	leaq 8(%rbx), %rdi
 	movq %rdi, 0(%rax)
 	movq %rbx, %r9
 	movq %rsi, %r8
 	movq %rdi, %rcx
-	movl %edx, %r15d
 	movq %rbx, %rdx
 	callq _sum8
-	movl %r15d, %edx
 	movl %r13d, %esi
-	movq %rbx, %rdi
-	movq %rax, %rbx
+	movq %rax, %r13
 	subq $-16, %rsp
 	cmpl $0, %esi
 	jnz Lbb3
-	movq %r12, %r14
+	movq %r14, %r15
 	subq $16, %rsp
 	movq %rsp, %rax
-	movq %rdi, 8(%rax)
-	movq %rdi, %r12
-	addq $8, %rdi
+	movq %rbx, 8(%rax)
+	leaq 8(%rbx), %rdi
 	movq %rdi, 0(%rax)
-	movl %edx, %r13d
-	movq %r12, %rdx
+	movq %rbx, %rdx
 	subq $8, %rdx
 	movq %rdx, %r9
-	movq %r12, %r8
+	movq %rbx, %r8
 	movq %rdi, %rcx
-	movq %r12, %rsi
+	movq %rbx, %rsi
 	callq _sum8
-	movl %r13d, %edx
-	movq %r12, %rdi
 	subq $-16, %rsp
 	jmp Lbb4
 Lbb3:
 	subq $16, %rsp
 	movq %rsp, %rax
-	movq %rdi, %rsi
-	addq $8, %rsi
+	leaq 8(%rbx), %rsi
 	movq %rsi, 8(%rax)
-	movq %rdi, %r12
+	movq %rbx, %rdi
 	subq $8, %rdi
 	movq %rdi, 0(%rax)
-	movq %r12, %r9
+	movq %rbx, %r9
 	movq %rsi, %r8
 	movq %rdi, %rcx
-	movl %edx, %r13d
-	movq %r12, %rdx
+	movq %rbx, %rdx
 	callq _sum8
-	movl %r13d, %edx
-	movq %r12, %rdi
 	subq $-16, %rsp
 Lbb4:
-	movq %rbx, %r12
-	addq %rax, %r12
-	movl $0, %ebx
+	leaq (%r13, %rax, 1), %r14
+	movl $0, %r13d
 .p2align 4
 Lbb6:
 	subq $16, %rsp
 	movq %rsp, %rax
-	movq %r14, 8(%rax)
-	movq %rdi, 0(%rax)
-	movl %edx, %r15d
-	movq %rdi, %rdx
+	movq %r15, 8(%rax)
+	movq %rbx, 0(%rax)
+	movq %rbx, %rdx
 	subq $8, %rdx
-	movq %rdi, %rsi
-	addq $8, %rsi
+	leaq 8(%rbx), %rsi
 	movq %rdx, %r9
 	movq %rsi, %r8
-	movq %rdi, %rcx
-	movq %rdi, %r13
+	movq %rbx, %rcx
+	movq %rbx, %rdi
 	callq _sum8
-	movl %r15d, %edx
-	movq %r13, %rdi
+	movq %r15, %rcx
 	subq $-16, %rsp
-	movq %r12, %r13
-	addq %rax, %r13
-	addl $1, %ebx
-	cmpl %edx, %ebx
+	leaq (%r14, %rax, 1), %r15
+	addl $1, %r13d
+	cmpl %r12d, %r13d
 	jae Lbb8
-	movq %r13, %r12
+	movq %r15, %r14
+	movq %rcx, %r15
 	jmp Lbb6
 Lbb8:
-	addq %r12, %rax
+	addq %r14, %rax
 	popq %r15
 	popq %r14
 	popq %r13

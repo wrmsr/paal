@@ -36,8 +36,7 @@ main:
 .Lbb8:
 	movl $0, %edi
 .Lbb9:
-	movl %r8d, %eax
-	addl $1, %eax
+	leal 1(%r8), %eax
 	cmpl $0, %edi
 	cmovnz %ecx, %r9d
 	cmovnz %eax, %r8d

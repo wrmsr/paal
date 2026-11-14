@@ -115,63 +115,59 @@ go:
 	sd s3, 16(sp)
 	sd s4, 24(sp)
 	sd s5, 32(sp)
+	mv s1, a0
 	lw t0, glo1
-	xor t0, a0, t0
+	xor t0, s1, t0
 	seqz t0, t0
-	bnez t0, .L21
-	sext.w t0, a0
+	bnez t0, .L20
+	sext.w t0, s1
 	li t1, 4
-	mul s1, t0, t1
-	addw s3, a0, 1
-	li t0, 0
-	mv s2, t0
-.L16:
+	mul s2, t0, t1
+	addw s4, s1, 1
+	li s3, 0
+.L15:
 	lw t0, glo1
-	slt t0, s2, t0
-	beqz t0, .L20
-	mv a1, a0
-	mv s4, a0
-	mv a0, s2
+	slt t0, s3, t0
+	beqz t0, .L19
+	mv a1, s1
+	mv a0, s3
 	call chk
 	mv t0, a0
-	mv a0, s4
 	xor t0, t0, 0
 	seqz t0, t0
-	beqz t0, .L19
+	beqz t0, .L18
 	ld t0, glo3
-	sext.w t1, s2
+	sext.w t1, s3
 	li t2, 8
-	mul s4, t1, t2
-	add t0, t0, s4
+	mul s5, t1, t2
+	add t0, t0, s5
 	ld t0, 0(t0)
-	add t1, t0, s1
+	add t1, t0, s2
 	lw t0, 0(t1)
 	addw t0, t0, 1
 	sw t0, 0(t1)
-	mv s5, a0
-	mv a0, s3
+	mv a0, s4
 	call go
-	mv a0, s5
 	ld t0, glo3
-	add t0, s4, t0
+	add t0, s5, t0
 	ld t0, 0(t0)
-	add t1, s1, t0
+	add t1, s2, t0
 	lw t0, 0(t1)
 	li t2, 1
 	subw t0, t0, t2
 	sw t0, 0(t1)
+.L18:
+	addw s3, s3, 1
+	j .L15
 .L19:
-	addw s2, s2, 1
-	j .L16
-.L20:
 	li a0, 0
-	j .L22
-.L21:
+	j .L21
+.L20:
 	lw t0, glo2
 	addw t0, t0, 1
 	sw t0, glo2, t6
 	li a0, 0
-.L22:
+.L21:
 	ld s1, 0(sp)
 	ld s2, 8(sp)
 	ld s3, 16(sp)
@@ -201,12 +197,11 @@ main:
 	call calloc
 	mv t0, a0
 	sd t0, glo3, t6
-	li t0, 0
-	mv s1, t0
-.L25:
+	li s1, 0
+.L23:
 	lw a0, glo1
 	slt t0, s1, a0
-	beqz t0, .L27
+	beqz t0, .L25
 	li a1, 4
 	call calloc
 	mv t0, a0
@@ -217,8 +212,8 @@ main:
 	add t1, t1, t2
 	sd t0, 0(t1)
 	addw s1, s1, 1
-	j .L25
-.L27:
+	j .L23
+.L25:
 	li a0, 0
 	call go
 	lw t0, glo2

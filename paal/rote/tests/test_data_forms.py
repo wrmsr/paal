@@ -712,3 +712,39 @@ def test_reference_counts() -> None:
     ]
     for body, hot, cold, form in cases:
         _steady(body, hot, cold, form)
+
+
+##
+# an operand the instruction before pushed as a constant: its type is not tested (Host.constant_operand, docs/69)
+
+
+def test_a_constant_operand_is_not_guarded_and_the_other_still_is() -> None:
+    if not native_backend():
+        return
+    cases: list[tuple[str, list[Args], str, list[Args]]] = [
+        # (source, what it was specialized for, the form, what the remaining guard must turn away)
+        ('def f(x):\n    return x + 1\n', [(1,), (0,), (-3,), (2 ** 40,)], 'BINARY_OP_ADD_INT',
+         [(1.5,), (MyInt(2),), ('a',), (None,), (True,)]),
+        ('def f(x):\n    return 3 * x\n', [(1,), (0,), (-3,)], 'BINARY_OP_MULTIPLY_INT',
+         [(1.5,), ('ab',), ([1],), (MyInt(2),)]),
+        ('def f(x):\n    return x - 2.5\n', [(1.5,), (0.0,), (-3.25,)], 'BINARY_OP_SUBTRACT_FLOAT',
+         [(1,), (MyFloat(2.0),), ('a',)]),
+        ("def f(x):\n    return x + '!'\n", [('a',), ('',)], 'BINARY_OP_ADD_UNICODE',
+         [(1,), (MyStr('b'),), (None,)]),
+        ('def f(x):\n    r = 0\n    if x < 100:\n        r = 1\n    return r\n', [(1,), (100,), (1000,)],
+         'COMPARE_OP_INT', [(1.5,), (MyInt(2),), ('a',), (2 ** 80,)]),
+        ("def f(d):\n    return d['k']\n", [({'k': 1},), ({'k': 2, 'j': 3},)], 'BINARY_OP_SUBSCR_DICT',
+         [(MyDict(),), ({},), (['k'],)]),
+    ]
+    for src, args, form, others in cases:
+        check(_fresh(src), args, expect_forms={form}, then=others)
+
+
+def test_a_constant_operand_is_told_only_from_its_own_block() -> None:
+    # the constant is pushed in one arm of a conditional expression: the instruction before the operator, in its
+    # block, is not what pushed its operand
+    if not native_backend():
+        return
+    src = 'def f(x, c):\n    return x + (1 if c else 2.5)\n'
+    check(_fresh(src), [(1, True), (2, True)], expect_forms={'BINARY_OP_ADD_INT'},
+          then=[(1, False), (1.5, False), (1.5, True), ('a', True)])

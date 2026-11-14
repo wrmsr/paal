@@ -42,10 +42,9 @@ L11:
 	mov	w0, w4
 	b	L15
 L13:
+	mov	w1, #1
+	add	w3, w3, w1
 	mov	w1, w0
-	mov	w0, #1
-	add	w3, w3, w0
-	mov	w0, w1
 L15:
 	mov	w2, #1
 	add	w1, w1, w2

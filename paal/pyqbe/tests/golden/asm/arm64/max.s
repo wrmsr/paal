@@ -20,19 +20,20 @@ test:
 	add	x1, x1, #:lo12:arr
 	mov	w0, #-1
 .L2:
-	ldrb	w2, [x1]
-	cmp	w2, #0
+	mov	w2, w0
+	ldrb	w0, [x1]
+	cmp	w0, #0
 	beq	.L5
 	mov	x3, #1
 	add	x1, x1, x3
-	cmp	w0, w2
-	bgt	.L2
+	cmp	w2, w0
+	ble	.L2
 	mov	w0, w2
 	b	.L2
 .L5:
-	adrp	x1, a
-	add	x1, x1, #:lo12:a
-	str	w0, [x1]
+	adrp	x0, a
+	add	x0, x0, #:lo12:a
+	str	w2, [x0]
 	ldp	x29, x30, [sp], 16
 	ret
 .type test, @function

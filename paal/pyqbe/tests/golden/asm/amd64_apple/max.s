@@ -14,21 +14,21 @@ _arr:
 .globl _test
 _test:
 	endbr64
-	leaq _arr(%rip), %rax
-	movq %rax, %rcx
+	leaq _arr(%rip), %rcx
 	movl $-1, %eax
 .p2align 4
 Lbb2:
-	movzbl (%rcx), %edx
-	cmpl $0, %edx
+	movl %eax, %edx
+	movzbl (%rcx), %eax
+	cmpl $0, %eax
 	jz Lbb5
 	addq $1, %rcx
-	cmpl %edx, %eax
-	jg Lbb2
+	cmpl %eax, %edx
+	jle Lbb2
 	movl %edx, %eax
 	jmp Lbb2
 Lbb5:
-	movl %eax, _a(%rip)
+	movl %edx, _a(%rip)
 	ret
 /* end function test */
 

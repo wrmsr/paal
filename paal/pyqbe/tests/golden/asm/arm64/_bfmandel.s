@@ -139,7 +139,7 @@ main:
 .L17:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L1890
+	bne	.L1907
 .L18:
 	mov	x1, #64
 	add	x1, x0, x1
@@ -159,25 +159,24 @@ main:
 	add	x2, x0, x2
 	str	x1, [x2]
 	mov	x1, #8
-	add	x2, x0, x1
-	ldr	x0, [x2]
-	mov	x1, #5
 	add	x0, x0, x1
-	str	x0, [x2]
+	ldr	x1, [x0]
+	mov	x2, #5
+	add	x1, x1, x2
+	str	x1, [x0]
 .L21:
-	ldr	x0, [x2]
-	cmp	w0, #0
+	ldr	x1, [x0]
+	cmp	w1, #0
 	beq	.L26
-	mov	x1, #-1
-	add	x0, x0, x1
-	str	x0, [x2]
-	mov	x0, x2
-.L24:
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+.L23:
 	ldr	x1, [x0]
 	mov	x2, #72
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L21
+	beq	.L25
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -189,48 +188,48 @@ main:
 	mov	x2, #72
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L24
+	b	.L23
+.L25:
+	mov	x0, x2
+	b	.L21
 .L26:
-	mov	x0, #56
-	add	x1, x2, x0
-	ldr	x0, [x1]
+	mov	x1, #56
+	add	x2, x0, x1
+	ldr	x1, [x2]
 	mov	x3, #1
-	add	x0, x0, x3
-	str	x0, [x1]
-	mov	x0, #272
-	add	x1, x2, x0
-	ldr	x0, [x1]
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #272
+	add	x2, x0, x1
+	ldr	x1, [x2]
 	mov	x3, #1
-	add	x0, x0, x3
-	str	x0, [x1]
-	mov	x0, #136
-	add	x2, x2, x0
-	mov	x1, x2
-.L28:
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #136
+	add	x1, x0, x1
+.L27:
 	ldr	x0, [x1]
 	cmp	w0, #0
-	beq	.L30
+	beq	.L29
 	mov	x0, #-72
 	add	x1, x1, x0
-	b	.L28
-.L30:
-	mov	x2, x1
+	b	.L27
+.L29:
 	mov	x0, #24
-	add	x0, x2, x0
-	mov	x1, x2
-.L33:
+	add	x0, x1, x0
+.L30:
 	mov	x2, #24
 	add	x2, x1, x2
 	ldr	x2, [x2]
 	cmp	w2, #0
-	beq	.L35
+	beq	.L32
 	mov	x3, #-1
 	add	x2, x2, x3
 	mov	x3, #24
 	add	x3, x1, x3
 	str	x2, [x3]
-	b	.L33
-.L35:
+	b	.L30
+.L32:
 	mov	x17, x1
 	mov	x1, x2
 	mov	x2, x17
@@ -239,77 +238,114 @@ main:
 	mov	x3, #24
 	add	x2, x2, x3
 	str	x1, [x2]
-.L37:
+.L34:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1888
+	beq	.L1905
 	mov	x1, #48
 	add	x0, x0, x1
-.L39:
+.L36:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L43
-.L40:
+	beq	.L40
+.L37:
 	mov	x1, #56
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L42
+	beq	.L39
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #56
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L40
-.L42:
+	b	.L37
+.L39:
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L39
-.L43:
+	b	.L36
+.L40:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L44:
+.L41:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L1887
-.L45:
+	bne	.L1904
+.L42:
 	mov	x1, #56
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L47
+	beq	.L44
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #56
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L45
-.L47:
+	b	.L42
+.L44:
 	mov	x2, #1
 	add	x1, x1, x2
 	mov	x2, #56
 	add	x2, x0, x2
 	str	x1, [x2]
 	mov	x1, #8
-	add	x2, x0, x1
-	ldr	x0, [x2]
-	mov	x1, #4
 	add	x0, x0, x1
-	str	x0, [x2]
-.L48:
-	ldr	x0, [x2]
-	cmp	w0, #0
-	beq	.L53
-	mov	x1, #-1
-	add	x0, x0, x1
-	str	x0, [x2]
+	ldr	x1, [x0]
+	mov	x2, #4
+	add	x1, x1, x2
+	str	x1, [x0]
+.L45:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L50
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+.L47:
+	ldr	x1, [x0]
+	mov	x2, #72
+	add	x2, x0, x2
+	cmp	w1, #0
+	beq	.L49
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #72
+	add	x1, x0, x1
+	ldr	x1, [x1]
+	mov	x2, #1
+	add	x1, x1, x2
+	mov	x2, #72
+	add	x2, x0, x2
+	str	x1, [x2]
+	b	.L47
+.L49:
 	mov	x0, x2
+	b	.L45
+.L50:
+	mov	x2, #48
+	add	x3, x0, x2
+	ldr	x2, [x3]
+	mov	x4, #1
+	add	x2, x2, x4
+	str	x2, [x3]
+	mov	x2, #7
+	add	x1, x1, x2
+	str	x1, [x0]
 .L51:
 	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L56
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+.L53:
+	ldr	x1, [x0]
 	mov	x2, #72
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L48
+	beq	.L55
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -321,83 +357,50 @@ main:
 	mov	x2, #72
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L51
-.L53:
-	mov	x1, #48
-	add	x3, x2, x1
-	ldr	x1, [x3]
-	mov	x4, #1
-	add	x1, x1, x4
-	str	x1, [x3]
-	mov	x1, #7
-	add	x0, x0, x1
-	str	x0, [x2]
-.L54:
-	ldr	x0, [x2]
-	cmp	w0, #0
-	beq	.L59
-	mov	x1, #-1
-	add	x0, x0, x1
-	str	x0, [x2]
+	b	.L53
+.L55:
 	mov	x0, x2
+	b	.L51
+.L56:
+	mov	x1, #48
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #80
+	sub	x0, x0, x1
 .L57:
 	ldr	x1, [x0]
-	mov	x2, #72
-	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L54
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #72
-	add	x1, x0, x1
-	ldr	x1, [x1]
-	mov	x2, #1
-	add	x1, x1, x2
-	mov	x2, #72
-	add	x2, x0, x2
-	str	x1, [x2]
-	b	.L57
-.L59:
-	mov	x0, #48
-	add	x1, x2, x0
-	ldr	x0, [x1]
-	mov	x3, #1
-	add	x0, x0, x3
-	str	x0, [x1]
-	mov	x0, #80
-	sub	x0, x2, x0
-.L60:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L62
+	beq	.L59
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L60
-.L62:
+	b	.L57
+.L59:
 	mov	x1, #24
 	add	x1, x0, x1
-.L63:
+.L60:
 	ldr	x0, [x1]
 	mov	x2, #48
 	add	x19, x1, x2
 	cmp	w0, #0
-	beq	.L1695
-.L64:
+	beq	.L1712
+.L61:
 	cmp	w0, #0
-	bne	.L1694
-.L65:
+	bne	.L1711
+.L62:
 	ldr	x0, [x19]
 	cmp	w0, #0
-	beq	.L73
+	beq	.L70
 	mov	x0, #56
 	add	x0, x19, x0
-.L67:
+.L64:
 	ldr	x1, [x0]
 	mov	x2, #-48
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L69
+	beq	.L66
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -409,13 +412,13 @@ main:
 	mov	x2, #-48
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L67
-.L69:
+	b	.L64
+.L66:
 	mov	x0, x2
-.L70:
+.L67:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L72
+	beq	.L69
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -437,36 +440,36 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L70
-.L72:
+	b	.L67
+.L69:
 	mov	x1, #64
 	add	x19, x0, x1
-	b	.L65
-.L73:
+	b	.L62
+.L70:
 	mov	x0, #-72
 	add	x0, x19, x0
+.L71:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L73
+	mov	x1, #-72
+	add	x0, x0, x1
+	b	.L71
+.L73:
+	mov	x1, #72
+	add	x0, x0, x1
 .L74:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L76
-	mov	x1, #-72
-	add	x0, x0, x1
-	b	.L74
-.L76:
-	mov	x1, #72
-	add	x0, x0, x1
-.L77:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L85
+	beq	.L82
 	mov	x1, #64
 	add	x0, x0, x1
-.L79:
+.L76:
 	ldr	x1, [x0]
 	mov	x2, #-56
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L81
+	beq	.L78
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -478,13 +481,13 @@ main:
 	mov	x2, #-56
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L79
-.L81:
+	b	.L76
+.L78:
 	mov	x0, x2
-.L82:
+.L79:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L84
+	beq	.L81
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -506,30 +509,30 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L82
-.L84:
+	b	.L79
+.L81:
 	mov	x1, #64
 	add	x0, x0, x1
-	b	.L77
-.L85:
+	b	.L74
+.L82:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L86:
+.L83:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L88
+	beq	.L85
 	mov	x1, #72
 	sub	x0, x0, x1
-	b	.L86
-.L88:
+	b	.L83
+.L85:
 	mov	x1, #56
 	add	x0, x0, x1
-.L89:
+.L86:
 	ldr	x1, [x0]
 	mov	x2, #-56
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L91
+	beq	.L88
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -541,13 +544,13 @@ main:
 	mov	x2, #-56
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L89
-.L91:
+	b	.L86
+.L88:
 	mov	x0, x2
-.L92:
+.L89:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L94
+	beq	.L91
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -563,170 +566,169 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L92
-.L94:
+	b	.L89
+.L91:
 	mov	x1, #72
 	add	x0, x0, x1
 	ldr	x1, [x0]
 	mov	x2, #15
 	add	x1, x1, x2
 	str	x1, [x0]
-.L95:
+.L92:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L120
-.L96:
+	beq	.L117
+.L93:
 	ldr	x2, [x0]
-	mov	x1, #72
-	add	x1, x0, x1
+	mov	x1, x0
+	mov	x0, #72
+	add	x0, x1, x0
 	cmp	w2, #0
-	beq	.L98
+	bne	.L93
 	mov	x0, x1
-	b	.L96
-.L98:
 	mov	x1, #1
 	add	x1, x2, x1
 	str	x1, [x0]
-.L99:
+.L96:
 	mov	x1, #8
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L119
-.L100:
+	bne	.L116
+.L97:
 	mov	x1, #16
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L118
-.L101:
+	bne	.L115
+.L98:
 	mov	x1, #24
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L117
-.L102:
+	bne	.L114
+.L99:
 	mov	x1, #32
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L116
-.L103:
+	bne	.L113
+.L100:
 	mov	x1, #40
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L115
-.L104:
+	bne	.L112
+.L101:
 	mov	x1, #48
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L114
-.L105:
+	bne	.L111
+.L102:
 	mov	x1, #56
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L113
-.L106:
+	bne	.L110
+.L103:
 	mov	x1, #64
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L112
-.L107:
+	bne	.L109
+.L104:
 	mov	x1, #72
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L111
-.L108:
+	bne	.L108
+.L105:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L110
+	beq	.L107
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L108
-.L110:
+	b	.L105
+.L107:
 	mov	x1, #72
 	add	x0, x0, x1
 	ldr	x1, [x0]
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
-	b	.L95
-.L111:
+	b	.L92
+.L108:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #72
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L107
-.L112:
+	b	.L104
+.L109:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #64
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L106
-.L113:
+	b	.L103
+.L110:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #56
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L105
-.L114:
+	b	.L102
+.L111:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #48
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L104
-.L115:
+	b	.L101
+.L112:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #40
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L103
-.L116:
+	b	.L100
+.L113:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L102
-.L117:
+	b	.L99
+.L114:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L101
-.L118:
+	b	.L98
+.L115:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #16
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L100
-.L119:
+	b	.L97
+.L116:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #8
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L99
-.L120:
+	b	.L96
+.L117:
 	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
-.L121:
+.L118:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L123
+	beq	.L120
 	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -735,24 +737,24 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
+	b	.L118
+.L120:
+	mov	x1, #-72
+	add	x0, x0, x1
+.L121:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L123
+	mov	x1, #-72
+	add	x0, x0, x1
 	b	.L121
 .L123:
-	mov	x1, #-72
+	mov	x1, #72
 	add	x0, x0, x1
 .L124:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L126
-	mov	x1, #-72
-	add	x0, x0, x1
-	b	.L124
-.L126:
-	mov	x1, #72
-	add	x0, x0, x1
-.L127:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L156
+	beq	.L153
 	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -761,12 +763,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #40
 	add	x0, x0, x1
-.L129:
+.L126:
 	ldr	x1, [x0]
 	mov	x2, #-32
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L131
+	beq	.L128
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -778,13 +780,13 @@ main:
 	mov	x2, #-32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L129
-.L131:
+	b	.L126
+.L128:
 	mov	x0, x2
-.L132:
+.L129:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L145
+	beq	.L142
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -796,21 +798,21 @@ main:
 	str	x1, [x2]
 	mov	x1, #8
 	sub	x0, x0, x1
-.L134:
+.L131:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L142
+	beq	.L139
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #16
 	add	x0, x0, x1
-.L136:
+.L133:
 	ldr	x1, [x0]
 	mov	x2, #-16
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L138
+	beq	.L135
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -822,13 +824,13 @@ main:
 	mov	x2, #-16
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L136
-.L138:
+	b	.L133
+.L135:
 	mov	x0, x2
-.L139:
+.L136:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L141
+	beq	.L138
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -844,43 +846,61 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L139
-.L141:
+	b	.L136
+.L138:
 	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L134
-.L142:
+	b	.L131
+.L139:
 	mov	x1, #-64
+	add	x0, x0, x1
+.L140:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L129
+	mov	x1, #-72
+	add	x0, x0, x1
+	b	.L140
+.L142:
+	mov	x1, #72
 	add	x0, x0, x1
 .L143:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L132
-	mov	x1, #-72
+	beq	.L145
+	mov	x1, #72
 	add	x0, x0, x1
 	b	.L143
 .L145:
 	mov	x1, #72
-	add	x0, x0, x1
-.L146:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L148
-	mov	x1, #72
-	add	x0, x0, x1
-	b	.L146
-.L148:
-	mov	x1, #72
 	sub	x0, x0, x1
-.L149:
+.L146:
 	ldr	x1, [x0]
 	mov	x2, #8
 	add	x0, x0, x2
 	cmp	w1, #0
-	beq	.L153
+	beq	.L150
+.L147:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L149
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #72
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+	b	.L147
+.L149:
+	mov	x1, #-80
+	add	x0, x0, x1
+	b	.L146
 .L150:
 	ldr	x1, [x0]
 	cmp	w1, #0
@@ -896,24 +916,6 @@ main:
 	str	x1, [x2]
 	b	.L150
 .L152:
-	mov	x1, #-80
-	add	x0, x0, x1
-	b	.L149
-.L153:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L155
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #72
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-	b	.L153
-.L155:
 	mov	x1, #-8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -922,36 +924,36 @@ main:
 	str	x1, [x2]
 	mov	x1, #56
 	add	x0, x0, x1
-	b	.L127
-.L156:
+	b	.L124
+.L153:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L157:
+.L154:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L173
-.L158:
+	beq	.L170
+.L155:
 	mov	x2, #8
 	add	x2, x0, x2
 	ldr	x2, [x2]
 	cmp	w2, #0
-	beq	.L160
+	beq	.L157
 	mov	x3, #-1
 	add	x2, x2, x3
 	mov	x3, #8
 	add	x3, x0, x3
 	str	x2, [x3]
-	b	.L158
-.L160:
+	b	.L155
+.L157:
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #32
 	add	x0, x0, x1
-.L161:
+.L158:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L169
+	beq	.L166
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -963,12 +965,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #24
 	sub	x0, x0, x1
-.L163:
+.L160:
 	ldr	x1, [x0]
 	mov	x2, #-8
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L165
+	beq	.L162
 	mov	x2, #-8
 	add	x2, x0, x2
 	ldr	x2, [x2]
@@ -986,13 +988,13 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L163
-.L165:
+	b	.L160
+.L162:
 	mov	x0, x2
-.L166:
+.L163:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L168
+	beq	.L165
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -1002,18 +1004,18 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L166
-.L168:
+	b	.L163
+.L165:
 	mov	x1, #32
 	add	x0, x0, x1
-	b	.L161
-.L169:
+	b	.L158
+.L166:
 	mov	x1, #-24
 	add	x0, x0, x1
-.L170:
+.L167:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L172
+	beq	.L169
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -1023,8 +1025,8 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L170
-.L172:
+	b	.L167
+.L169:
 	mov	x1, #-8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -1033,14 +1035,14 @@ main:
 	str	x1, [x2]
 	mov	x1, #80
 	sub	x0, x0, x1
-	b	.L157
-.L173:
+	b	.L154
+.L170:
 	mov	x1, #72
 	add	x0, x0, x1
-.L174:
+.L171:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L176
+	beq	.L173
 	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -1049,24 +1051,24 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
+	b	.L171
+.L173:
+	mov	x1, #-72
+	add	x0, x0, x1
+.L174:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L176
+	mov	x1, #-72
+	add	x0, x0, x1
 	b	.L174
 .L176:
-	mov	x1, #-72
+	mov	x1, #72
 	add	x0, x0, x1
 .L177:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L179
-	mov	x1, #-72
-	add	x0, x0, x1
-	b	.L177
-.L179:
-	mov	x1, #72
-	add	x0, x0, x1
-.L180:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L209
+	beq	.L206
 	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -1075,12 +1077,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #48
 	add	x0, x0, x1
-.L182:
+.L179:
 	ldr	x1, [x0]
 	mov	x2, #-40
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L184
+	beq	.L181
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -1092,13 +1094,13 @@ main:
 	mov	x2, #-40
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L182
-.L184:
+	b	.L179
+.L181:
 	mov	x0, x2
-.L185:
+.L182:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L198
+	beq	.L195
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -1110,21 +1112,21 @@ main:
 	str	x1, [x2]
 	mov	x1, #8
 	sub	x0, x0, x1
-.L187:
+.L184:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L195
+	beq	.L192
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #24
 	add	x0, x0, x1
-.L189:
+.L186:
 	ldr	x1, [x0]
 	mov	x2, #-24
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L191
+	beq	.L188
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -1136,13 +1138,13 @@ main:
 	mov	x2, #-24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L189
-.L191:
+	b	.L186
+.L188:
 	mov	x0, x2
-.L192:
+.L189:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L194
+	beq	.L191
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -1158,43 +1160,61 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L192
-.L194:
+	b	.L189
+.L191:
 	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L187
-.L195:
+	b	.L184
+.L192:
 	mov	x1, #-64
+	add	x0, x0, x1
+.L193:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L182
+	mov	x1, #-72
+	add	x0, x0, x1
+	b	.L193
+.L195:
+	mov	x1, #72
 	add	x0, x0, x1
 .L196:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L185
-	mov	x1, #-72
+	beq	.L198
+	mov	x1, #72
 	add	x0, x0, x1
 	b	.L196
 .L198:
-	mov	x1, #72
-	add	x0, x0, x1
-.L199:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L201
-	mov	x1, #72
-	add	x0, x0, x1
-	b	.L199
-.L201:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L202:
+.L199:
 	ldr	x1, [x0]
 	mov	x2, #16
 	add	x0, x0, x2
 	cmp	w1, #0
-	beq	.L206
+	beq	.L203
+.L200:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L202
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #72
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+	b	.L200
+.L202:
+	mov	x1, #-88
+	add	x0, x0, x1
+	b	.L199
 .L203:
 	ldr	x1, [x0]
 	cmp	w1, #0
@@ -1210,24 +1230,6 @@ main:
 	str	x1, [x2]
 	b	.L203
 .L205:
-	mov	x1, #-88
-	add	x0, x0, x1
-	b	.L202
-.L206:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L208
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #72
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-	b	.L206
-.L208:
 	mov	x1, #-16
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -1236,36 +1238,36 @@ main:
 	str	x1, [x2]
 	mov	x1, #48
 	add	x0, x0, x1
-	b	.L180
-.L209:
+	b	.L177
+.L206:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L210:
+.L207:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L226
-.L211:
+	beq	.L223
+.L208:
 	mov	x2, #8
 	add	x2, x0, x2
 	ldr	x2, [x2]
 	cmp	w2, #0
-	beq	.L213
+	beq	.L210
 	mov	x3, #-1
 	add	x2, x2, x3
 	mov	x3, #8
 	add	x3, x0, x3
 	str	x2, [x3]
-	b	.L211
-.L213:
+	b	.L208
+.L210:
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #32
 	add	x0, x0, x1
-.L214:
+.L211:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L222
+	beq	.L219
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -1277,12 +1279,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #24
 	sub	x0, x0, x1
-.L216:
+.L213:
 	ldr	x1, [x0]
 	mov	x2, #-8
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L218
+	beq	.L215
 	mov	x2, #-8
 	add	x2, x0, x2
 	ldr	x2, [x2]
@@ -1300,13 +1302,13 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L216
-.L218:
+	b	.L213
+.L215:
 	mov	x0, x2
-.L219:
+.L216:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L221
+	beq	.L218
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -1316,18 +1318,18 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L219
-.L221:
+	b	.L216
+.L218:
 	mov	x1, #32
 	add	x0, x0, x1
-	b	.L214
-.L222:
+	b	.L211
+.L219:
 	mov	x1, #-24
 	add	x0, x0, x1
-.L223:
+.L220:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L225
+	beq	.L222
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -1337,8 +1339,8 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L223
-.L225:
+	b	.L220
+.L222:
 	mov	x1, #-8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -1347,20 +1349,20 @@ main:
 	str	x1, [x2]
 	mov	x1, #80
 	sub	x0, x0, x1
-	b	.L210
-.L226:
+	b	.L207
+.L223:
 	mov	x1, #72
 	add	x0, x0, x1
-.L227:
+.L224:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L232
+	beq	.L229
 	mov	x1, #32
 	add	x0, x0, x1
-.L229:
+.L226:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L231
+	beq	.L228
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -1370,40 +1372,40 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L229
-.L231:
+	b	.L226
+.L228:
 	mov	x1, #40
 	add	x0, x0, x1
-	b	.L227
-.L232:
+	b	.L224
+.L229:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L233:
+.L230:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L235
+	beq	.L232
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L233
-.L235:
+	b	.L230
+.L232:
 	mov	x1, #72
 	add	x0, x0, x1
 	ldr	x1, [x0]
 	mov	x2, #15
 	add	x1, x1, x2
 	str	x1, [x0]
-.L236:
+.L233:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L243
-.L237:
+	beq	.L240
+.L234:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L239
+	beq	.L236
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L237
-.L239:
+	b	.L234
+.L236:
 	mov	x1, #-72
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -1412,22 +1414,22 @@ main:
 	str	x1, [x2]
 	mov	x1, #144
 	sub	x0, x0, x1
-.L240:
+.L237:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L242
+	beq	.L239
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L240
-.L242:
+	b	.L237
+.L239:
 	mov	x1, #72
 	add	x0, x0, x1
 	ldr	x1, [x0]
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
-	b	.L236
-.L243:
+	b	.L233
+.L240:
 	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -1439,28 +1441,28 @@ main:
 	str	x1, [x2]
 	mov	x1, #144
 	add	x0, x0, x1
+.L241:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L243
+	mov	x1, #72
+	sub	x0, x0, x1
+	b	.L241
+.L243:
+	mov	x1, #72
+	add	x0, x0, x1
 .L244:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L246
-	mov	x1, #72
-	sub	x0, x0, x1
-	b	.L244
-.L246:
-	mov	x1, #72
-	add	x0, x0, x1
-.L247:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L297
+	beq	.L295
 	mov	x1, #24
 	add	x0, x0, x1
-.L249:
+.L246:
 	ldr	x1, [x0]
 	mov	x2, #-24
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L251
+	beq	.L248
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -1472,19 +1474,20 @@ main:
 	mov	x2, #-24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L249
-.L251:
+	b	.L246
+.L248:
+	mov	x17, x2
+	mov	x2, x1
+	mov	x1, x17
 	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x0]
-	mov	x0, x2
-.L253:
-	ldr	x2, [x0]
-	mov	x1, x0
+	add	x2, x2, x3
+	str	x2, [x0]
+.L250:
+	ldr	x2, [x1]
 	mov	x0, #32
 	add	x0, x1, x0
 	cmp	w2, #0
-	beq	.L268
+	beq	.L266
 	mov	x3, #-1
 	add	x2, x2, x3
 	str	x2, [x1]
@@ -1494,12 +1497,12 @@ main:
 	mov	x3, #-1
 	add	x1, x1, x3
 	str	x1, [x2]
-.L255:
+.L252:
 	ldr	x1, [x0]
 	mov	x2, #-32
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L257
+	beq	.L254
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -1511,13 +1514,13 @@ main:
 	mov	x2, #-32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L255
-.L257:
+	b	.L252
+.L254:
 	mov	x0, x2
-.L258:
+.L255:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L253
+	beq	.L265
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -1529,23 +1532,23 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	sub	x0, x0, x1
-.L260:
+.L257:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L267
-.L261:
+	bne	.L264
+.L258:
 	mov	x1, #32
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L263
+	beq	.L260
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L261
-.L263:
+	b	.L258
+.L260:
 	mov	x2, #1
 	add	x1, x1, x2
 	mov	x2, #32
@@ -1553,35 +1556,38 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
-.L264:
+.L261:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L266
+	beq	.L263
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L264
-.L266:
+	b	.L261
+.L263:
 	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L258
-.L267:
+	b	.L255
+.L264:
 	mov	x1, #72
 	sub	x0, x0, x1
-	b	.L260
-.L268:
+	b	.L257
+.L265:
+	mov	x1, x0
+	b	.L250
+.L266:
 	mov	x3, #1
 	add	x2, x2, x3
 	str	x2, [x1]
-.L269:
+.L267:
 	ldr	x1, [x0]
 	mov	x2, #-32
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L271
+	beq	.L269
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -1593,16 +1599,21 @@ main:
 	mov	x2, #-32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L269
-.L271:
+	b	.L267
+.L269:
+	mov	x17, x0
+	mov	x0, x1
+	mov	x1, x17
+	mov	x17, x2
+	mov	x2, x0
+	mov	x0, x17
 	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x0]
-	mov	x0, x2
-.L273:
+	add	x2, x2, x3
+	str	x2, [x1]
+.L271:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L290
+	beq	.L288
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -1614,12 +1625,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #24
 	add	x0, x0, x1
-.L275:
+.L273:
 	ldr	x1, [x0]
 	mov	x2, #-24
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L277
+	beq	.L275
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -1631,13 +1642,13 @@ main:
 	mov	x2, #-24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L275
-.L277:
+	b	.L273
+.L275:
 	mov	x0, x2
-.L278:
+.L276:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L273
+	beq	.L271
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -1649,23 +1660,23 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	sub	x0, x0, x1
-.L280:
+.L278:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L289
-.L281:
+	bne	.L287
+.L279:
 	mov	x1, #24
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L283
+	beq	.L281
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L281
-.L283:
+	b	.L279
+.L281:
 	mov	x2, #1
 	add	x1, x1, x2
 	mov	x2, #24
@@ -1673,84 +1684,84 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
-.L284:
+.L282:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L288
-.L285:
+	bne	.L286
+.L283:
 	mov	x1, #8
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L287
+	beq	.L285
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #8
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L285
-.L287:
+	b	.L283
+.L285:
 	mov	x2, #1
 	add	x1, x1, x2
 	mov	x2, #8
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L278
-.L288:
+	b	.L276
+.L286:
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L284
-.L289:
+	b	.L282
+.L287:
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L280
-.L290:
+	b	.L278
+.L288:
 	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #8
 	add	x0, x0, x1
-.L291:
+.L289:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L296
+	beq	.L294
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #-8
 	add	x0, x0, x1
-.L293:
+.L291:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L295
+	beq	.L293
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L293
-.L295:
+	b	.L291
+.L293:
 	mov	x1, #64
 	sub	x0, x0, x1
-	b	.L291
-.L296:
+	b	.L289
+.L294:
 	mov	x1, #64
 	add	x0, x0, x1
-	b	.L247
-.L297:
+	b	.L244
+.L295:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L298:
+.L296:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L300
+	beq	.L298
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L298
-.L300:
+	b	.L296
+.L298:
 	mov	x1, #-56
 	add	x0, x0, x1
-.L301:
+.L299:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L303
+	beq	.L301
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -1766,8 +1777,8 @@ main:
 	mov	x3, #-1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L301
-.L303:
+	b	.L299
+.L301:
 	mov	x1, #72
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -1779,12 +1790,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #88
 	add	x0, x0, x1
-.L304:
+.L302:
 	ldr	x1, [x0]
 	mov	x2, #-32
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L306
+	beq	.L304
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -1796,19 +1807,19 @@ main:
 	mov	x2, #-32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L304
-.L306:
+	b	.L302
+.L304:
 	mov	x0, x2
-.L307:
+.L305:
 	ldr	x1, [x0]
 	mov	x2, #16
 	add	x2, x0, x2
 	cmp	w1, #0
-	bne	.L1691
-.L308:
+	bne	.L1708
+.L306:
 	ldr	x0, [x2]
 	cmp	w0, #0
-	beq	.L1461
+	beq	.L1477
 	mov	x0, #-56
 	add	x1, x2, x0
 	ldr	x0, [x1]
@@ -1817,12 +1828,12 @@ main:
 	str	x0, [x1]
 	mov	x0, #64
 	sub	x0, x2, x0
-.L310:
+.L308:
 	ldr	x2, [x0]
 	mov	x1, #8
 	add	x1, x0, x1
 	cmp	w2, #0
-	beq	.L315
+	beq	.L313
 	mov	x3, #-1
 	add	x2, x2, x3
 	str	x2, [x0]
@@ -1838,36 +1849,36 @@ main:
 	mov	x4, #1
 	add	x2, x2, x4
 	str	x2, [x3]
-.L312:
+.L310:
 	mov	x2, #8
 	add	x2, x0, x2
 	ldr	x2, [x2]
 	cmp	w2, #0
-	beq	.L314
+	beq	.L312
 	mov	x3, #-1
 	add	x2, x2, x3
 	mov	x3, #8
 	add	x3, x0, x3
 	str	x2, [x3]
-	b	.L312
-.L314:
-	mov	x0, x1
 	b	.L310
-.L315:
+.L312:
 	mov	x0, x1
-.L316:
+	b	.L308
+.L313:
+	mov	x0, x1
+.L314:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L321
+	beq	.L319
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #-16
 	add	x0, x0, x1
-.L318:
+.L316:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L320
+	beq	.L318
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -1883,94 +1894,94 @@ main:
 	mov	x3, #-1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L318
-.L320:
+	b	.L316
+.L318:
 	mov	x1, #24
 	add	x0, x0, x1
-	b	.L316
-.L321:
+	b	.L314
+.L319:
 	mov	x1, #104
 	add	x0, x0, x1
-.L322:
+.L320:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L330
-.L323:
+	beq	.L328
+.L321:
 	mov	x1, #16
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L329
-.L324:
+	bne	.L327
+.L322:
 	mov	x1, #24
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L328
-.L325:
+	bne	.L326
+.L323:
 	mov	x1, #32
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L327
+	beq	.L325
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L325
-.L327:
+	b	.L323
+.L325:
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L322
-.L328:
+	b	.L320
+.L326:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L324
-.L329:
+	b	.L322
+.L327:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #16
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L323
-.L330:
+	b	.L321
+.L328:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L331:
+.L329:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L1460
-.L332:
+	bne	.L1476
+.L330:
 	mov	x1, #24
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L334
+	beq	.L332
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L332
-.L334:
+	b	.L330
+.L332:
 	mov	x1, #72
 	add	x0, x0, x1
-.L335:
+.L333:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L343
+	beq	.L341
 	mov	x1, #40
 	add	x0, x0, x1
-.L337:
+.L335:
 	ldr	x1, [x0]
 	mov	x2, #-32
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L339
+	beq	.L337
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -1982,13 +1993,13 @@ main:
 	mov	x2, #-32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L337
-.L339:
+	b	.L335
+.L337:
 	mov	x0, x2
-.L340:
+.L338:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L342
+	beq	.L340
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -2004,34 +2015,34 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L340
-.L342:
+	b	.L338
+.L340:
 	mov	x1, #64
 	add	x0, x0, x1
-	b	.L335
-.L343:
+	b	.L333
+.L341:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L344:
+.L342:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L346
+	beq	.L344
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L344
-.L346:
+	b	.L342
+.L344:
 	mov	x1, #72
+	add	x0, x0, x1
+.L345:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L350
+	mov	x1, #16
 	add	x0, x0, x1
 .L347:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L352
-	mov	x1, #16
-	add	x0, x0, x1
-.L349:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L351
+	beq	.L349
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -2041,184 +2052,183 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L349
-.L351:
+	b	.L347
+.L349:
 	mov	x1, #56
 	add	x0, x0, x1
-	b	.L347
-.L352:
+	b	.L345
+.L350:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L353:
+.L351:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L355
+	beq	.L353
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L353
-.L355:
+	b	.L351
+.L353:
 	mov	x1, #72
 	add	x0, x0, x1
 	ldr	x1, [x0]
 	mov	x2, #15
 	add	x1, x1, x2
 	str	x1, [x0]
-.L356:
+.L354:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L381
-.L357:
+	beq	.L379
+.L355:
 	ldr	x2, [x0]
-	mov	x1, #72
-	add	x1, x0, x1
+	mov	x1, x0
+	mov	x0, #72
+	add	x0, x1, x0
 	cmp	w2, #0
-	beq	.L359
+	bne	.L355
 	mov	x0, x1
-	b	.L357
-.L359:
 	mov	x1, #1
 	add	x1, x2, x1
 	str	x1, [x0]
-.L360:
+.L358:
 	mov	x1, #8
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L380
-.L361:
+	bne	.L378
+.L359:
 	mov	x1, #16
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L379
-.L362:
+	bne	.L377
+.L360:
 	mov	x1, #24
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L378
-.L363:
+	bne	.L376
+.L361:
 	mov	x1, #32
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L377
-.L364:
+	bne	.L375
+.L362:
 	mov	x1, #40
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L376
-.L365:
+	bne	.L374
+.L363:
 	mov	x1, #48
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L375
-.L366:
+	bne	.L373
+.L364:
 	mov	x1, #56
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L374
-.L367:
+	bne	.L372
+.L365:
 	mov	x1, #64
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L373
-.L368:
+	bne	.L371
+.L366:
 	mov	x1, #72
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L372
-.L369:
+	bne	.L370
+.L367:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L371
+	beq	.L369
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L369
-.L371:
+	b	.L367
+.L369:
 	mov	x1, #72
 	add	x0, x0, x1
 	ldr	x1, [x0]
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
-	b	.L356
-.L372:
+	b	.L354
+.L370:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #72
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L368
-.L373:
+	b	.L366
+.L371:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #64
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L367
-.L374:
+	b	.L365
+.L372:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #56
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L366
-.L375:
+	b	.L364
+.L373:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #48
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L365
-.L376:
+	b	.L363
+.L374:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #40
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L364
-.L377:
+	b	.L362
+.L375:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L363
-.L378:
+	b	.L361
+.L376:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L362
-.L379:
+	b	.L360
+.L377:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #16
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L361
-.L380:
+	b	.L359
+.L378:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #8
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L360
-.L381:
+	b	.L358
+.L379:
 	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
-.L382:
+.L380:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L384
+	beq	.L382
 	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -2227,24 +2237,24 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L382
-.L384:
+	b	.L380
+.L382:
 	mov	x1, #72
 	sub	x0, x0, x1
-.L385:
+.L383:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L387
+	beq	.L385
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L385
-.L387:
+	b	.L383
+.L385:
 	mov	x1, #72
 	add	x0, x0, x1
-.L388:
+.L386:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L417
+	beq	.L415
 	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -2253,12 +2263,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #48
 	add	x0, x0, x1
-.L390:
+.L388:
 	ldr	x1, [x0]
 	mov	x2, #-40
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L392
+	beq	.L390
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -2270,13 +2280,13 @@ main:
 	mov	x2, #-40
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L390
-.L392:
+	b	.L388
+.L390:
 	mov	x0, x2
-.L393:
+.L391:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L406
+	beq	.L404
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -2288,19 +2298,19 @@ main:
 	str	x1, [x2]
 	mov	x1, #8
 	sub	x0, x0, x1
-.L395:
+.L393:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L403
+	beq	.L401
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #16
 	add	x0, x0, x1
-.L397:
+.L395:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L399
+	beq	.L397
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -2310,14 +2320,14 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L397
-.L399:
+	b	.L395
+.L397:
 	mov	x1, #16
 	sub	x0, x0, x1
-.L400:
+.L398:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L402
+	beq	.L400
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -2333,47 +2343,47 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L400
-.L402:
+	b	.L398
+.L400:
 	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L395
-.L403:
+	b	.L393
+.L401:
 	mov	x1, #-64
 	add	x0, x0, x1
+.L402:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L391
+	mov	x1, #-72
+	add	x0, x0, x1
+	b	.L402
 .L404:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L393
-	mov	x1, #-72
-	add	x0, x0, x1
-	b	.L404
-.L406:
 	mov	x1, #72
 	add	x0, x0, x1
+.L405:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L407
+	mov	x1, #72
+	add	x0, x0, x1
+	b	.L405
 .L407:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L409
-	mov	x1, #72
-	add	x0, x0, x1
-	b	.L407
-.L409:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L410:
+.L408:
 	ldr	x1, [x0]
 	mov	x2, #8
 	add	x0, x0, x2
 	cmp	w1, #0
-	beq	.L414
-.L411:
+	beq	.L412
+.L409:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L413
+	beq	.L411
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -2383,15 +2393,15 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L411
-.L413:
+	b	.L409
+.L411:
 	mov	x1, #-80
 	add	x0, x0, x1
-	b	.L410
-.L414:
+	b	.L408
+.L412:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L416
+	beq	.L414
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -2401,8 +2411,8 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L414
-.L416:
+	b	.L412
+.L414:
 	mov	x1, #-8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -2411,36 +2421,36 @@ main:
 	str	x1, [x2]
 	mov	x1, #56
 	add	x0, x0, x1
-	b	.L388
-.L417:
+	b	.L386
+.L415:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L418:
+.L416:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L434
-.L419:
+	beq	.L432
+.L417:
 	mov	x2, #8
 	add	x2, x0, x2
 	ldr	x2, [x2]
 	cmp	w2, #0
-	beq	.L421
+	beq	.L419
 	mov	x3, #-1
 	add	x2, x2, x3
 	mov	x3, #8
 	add	x3, x0, x3
 	str	x2, [x3]
-	b	.L419
-.L421:
+	b	.L417
+.L419:
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #24
 	add	x0, x0, x1
-.L422:
+.L420:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L430
+	beq	.L428
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -2452,12 +2462,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #16
 	sub	x0, x0, x1
-.L424:
+.L422:
 	ldr	x1, [x0]
 	mov	x2, #-8
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L426
+	beq	.L424
 	mov	x2, #-8
 	add	x2, x0, x2
 	ldr	x2, [x2]
@@ -2475,13 +2485,13 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L424
-.L426:
+	b	.L422
+.L424:
 	mov	x0, x2
-.L427:
+.L425:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L429
+	beq	.L427
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -2491,18 +2501,18 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L427
-.L429:
+	b	.L425
+.L427:
 	mov	x1, #24
 	add	x0, x0, x1
-	b	.L422
-.L430:
+	b	.L420
+.L428:
 	mov	x1, #-16
 	add	x0, x0, x1
-.L431:
+.L429:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L433
+	beq	.L431
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -2512,8 +2522,8 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L431
-.L433:
+	b	.L429
+.L431:
 	mov	x1, #-8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -2522,20 +2532,20 @@ main:
 	str	x1, [x2]
 	mov	x1, #80
 	sub	x0, x0, x1
-	b	.L418
-.L434:
+	b	.L416
+.L432:
 	mov	x1, #72
+	add	x0, x0, x1
+.L433:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L441
+	mov	x1, #48
 	add	x0, x0, x1
 .L435:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L443
-	mov	x1, #48
-	add	x0, x0, x1
-.L437:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L439
+	beq	.L437
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -2545,14 +2555,14 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L437
-.L439:
+	b	.L435
+.L437:
 	mov	x1, #-40
 	add	x0, x0, x1
-.L440:
+.L438:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L442
+	beq	.L440
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -2568,28 +2578,28 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L440
-.L442:
+	b	.L438
+.L440:
 	mov	x1, #64
 	add	x0, x0, x1
-	b	.L435
-.L443:
+	b	.L433
+.L441:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L444:
+.L442:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L446
+	beq	.L444
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L444
-.L446:
+	b	.L442
+.L444:
 	mov	x1, #72
 	add	x0, x0, x1
-.L447:
+.L445:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L449
+	beq	.L447
 	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -2598,24 +2608,24 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L447
-.L449:
+	b	.L445
+.L447:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L450:
+.L448:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L452
+	beq	.L450
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L450
-.L452:
+	b	.L448
+.L450:
 	mov	x1, #72
 	add	x0, x0, x1
-.L453:
+.L451:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L482
+	beq	.L480
 	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -2624,12 +2634,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #48
 	add	x0, x0, x1
-.L455:
+.L453:
 	ldr	x1, [x0]
 	mov	x2, #-40
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L457
+	beq	.L455
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -2641,13 +2651,13 @@ main:
 	mov	x2, #-40
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L455
-.L457:
+	b	.L453
+.L455:
 	mov	x0, x2
-.L458:
+.L456:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L471
+	beq	.L469
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -2659,21 +2669,21 @@ main:
 	str	x1, [x2]
 	mov	x1, #8
 	sub	x0, x0, x1
-.L460:
+.L458:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L468
+	beq	.L466
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #16
 	add	x0, x0, x1
-.L462:
+.L460:
 	ldr	x1, [x0]
 	mov	x2, #-16
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L464
+	beq	.L462
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -2685,13 +2695,13 @@ main:
 	mov	x2, #-16
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L462
-.L464:
+	b	.L460
+.L462:
 	mov	x0, x2
-.L465:
+.L463:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L467
+	beq	.L465
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -2707,47 +2717,47 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L465
-.L467:
+	b	.L463
+.L465:
 	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L460
-.L468:
+	b	.L458
+.L466:
 	mov	x1, #-64
 	add	x0, x0, x1
+.L467:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L456
+	mov	x1, #-72
+	add	x0, x0, x1
+	b	.L467
 .L469:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L458
-	mov	x1, #-72
-	add	x0, x0, x1
-	b	.L469
-.L471:
 	mov	x1, #72
 	add	x0, x0, x1
+.L470:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L472
+	mov	x1, #72
+	add	x0, x0, x1
+	b	.L470
 .L472:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L474
-	mov	x1, #72
-	add	x0, x0, x1
-	b	.L472
-.L474:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L475:
+.L473:
 	ldr	x1, [x0]
 	mov	x2, #8
 	add	x0, x0, x2
 	cmp	w1, #0
-	beq	.L479
-.L476:
+	beq	.L477
+.L474:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L478
+	beq	.L476
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -2757,15 +2767,15 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L476
-.L478:
+	b	.L474
+.L476:
 	mov	x1, #-80
 	add	x0, x0, x1
-	b	.L475
-.L479:
+	b	.L473
+.L477:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L481
+	beq	.L479
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -2775,8 +2785,8 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L479
-.L481:
+	b	.L477
+.L479:
 	mov	x1, #-8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -2785,36 +2795,36 @@ main:
 	str	x1, [x2]
 	mov	x1, #56
 	add	x0, x0, x1
-	b	.L453
-.L482:
+	b	.L451
+.L480:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L483:
+.L481:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L499
-.L484:
+	beq	.L497
+.L482:
 	mov	x2, #8
 	add	x2, x0, x2
 	ldr	x2, [x2]
 	cmp	w2, #0
-	beq	.L486
+	beq	.L484
 	mov	x3, #-1
 	add	x2, x2, x3
 	mov	x3, #8
 	add	x3, x0, x3
 	str	x2, [x3]
-	b	.L484
-.L486:
+	b	.L482
+.L484:
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #32
 	add	x0, x0, x1
-.L487:
+.L485:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L495
+	beq	.L493
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -2826,12 +2836,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #24
 	sub	x0, x0, x1
-.L489:
+.L487:
 	ldr	x1, [x0]
 	mov	x2, #-8
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L491
+	beq	.L489
 	mov	x2, #-8
 	add	x2, x0, x2
 	ldr	x2, [x2]
@@ -2849,13 +2859,13 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L489
-.L491:
+	b	.L487
+.L489:
 	mov	x0, x2
-.L492:
+.L490:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L494
+	beq	.L492
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -2865,18 +2875,18 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L492
-.L494:
+	b	.L490
+.L492:
 	mov	x1, #32
 	add	x0, x0, x1
-	b	.L487
-.L495:
+	b	.L485
+.L493:
 	mov	x1, #-24
 	add	x0, x0, x1
-.L496:
+.L494:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L498
+	beq	.L496
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -2886,8 +2896,8 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L496
-.L498:
+	b	.L494
+.L496:
 	mov	x1, #-8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -2896,20 +2906,20 @@ main:
 	str	x1, [x2]
 	mov	x1, #80
 	sub	x0, x0, x1
-	b	.L483
-.L499:
+	b	.L481
+.L497:
 	mov	x1, #72
+	add	x0, x0, x1
+.L498:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L503
+	mov	x1, #32
 	add	x0, x0, x1
 .L500:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L505
-	mov	x1, #32
-	add	x0, x0, x1
-.L502:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L504
+	beq	.L502
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -2919,34 +2929,34 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L502
-.L504:
+	b	.L500
+.L502:
 	mov	x1, #40
 	add	x0, x0, x1
-	b	.L500
-.L505:
+	b	.L498
+.L503:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L506:
+.L504:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L508
+	beq	.L506
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L506
-.L508:
+	b	.L504
+.L506:
 	mov	x1, #72
+	add	x0, x0, x1
+.L507:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L512
+	mov	x1, #24
 	add	x0, x0, x1
 .L509:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L514
-	mov	x1, #24
-	add	x0, x0, x1
-.L511:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L513
+	beq	.L511
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -2956,22 +2966,22 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L511
-.L513:
+	b	.L509
+.L511:
 	mov	x1, #48
 	add	x0, x0, x1
-	b	.L509
-.L514:
+	b	.L507
+.L512:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L515:
+.L513:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L517
+	beq	.L515
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L515
-.L517:
+	b	.L513
+.L515:
 	mov	x1, #72
 	add	x0, x0, x1
 	ldr	x1, [x0]
@@ -2981,18 +2991,18 @@ main:
 	mov	x2, #15
 	add	x1, x1, x2
 	str	x1, [x0]
-.L518:
+.L516:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L525
-.L519:
+	beq	.L523
+.L517:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L521
+	beq	.L519
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L519
-.L521:
+	b	.L517
+.L519:
 	mov	x1, #-72
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -3001,37 +3011,37 @@ main:
 	str	x1, [x2]
 	mov	x1, #144
 	sub	x0, x0, x1
-.L522:
+.L520:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L524
+	beq	.L522
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L522
-.L524:
+	b	.L520
+.L522:
 	mov	x1, #72
 	add	x0, x0, x1
 	ldr	x1, [x0]
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
-	b	.L518
-.L525:
+	b	.L516
+.L523:
 	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
-.L526:
+.L524:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L534
+	beq	.L532
 	mov	x1, #64
 	add	x0, x0, x1
-.L528:
+.L526:
 	ldr	x1, [x0]
 	mov	x2, #-56
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L530
+	beq	.L528
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3043,13 +3053,13 @@ main:
 	mov	x2, #-56
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L528
-.L530:
+	b	.L526
+.L528:
 	mov	x0, x2
-.L531:
+.L529:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L533
+	beq	.L531
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3065,55 +3075,55 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L531
-.L533:
+	b	.L529
+.L531:
 	mov	x1, #64
 	add	x0, x0, x1
-	b	.L526
-.L534:
+	b	.L524
+.L532:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L535:
+.L533:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L537
+	beq	.L535
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L535
-.L537:
+	b	.L533
+.L535:
 	mov	x1, #72
 	add	x0, x0, x1
-.L538:
+.L536:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L542
-.L539:
+	beq	.L540
+.L537:
 	mov	x1, #48
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L541
+	beq	.L539
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #48
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L539
-.L541:
+	b	.L537
+.L539:
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L538
-.L542:
+	b	.L536
+.L540:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L543:
+.L541:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L545
+	beq	.L543
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L543
-.L545:
+	b	.L541
+.L543:
 	mov	x1, #32
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -3122,10 +3132,10 @@ main:
 	str	x1, [x2]
 	mov	x1, #40
 	add	x0, x0, x1
-.L546:
+.L544:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L548
+	beq	.L546
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3141,25 +3151,25 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L546
-.L548:
+	b	.L544
+.L546:
 	mov	x1, #8
 	add	x0, x0, x1
-.L549:
+.L547:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L557
+	beq	.L555
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #-48
 	add	x0, x0, x1
-.L551:
+.L549:
 	ldr	x1, [x0]
 	mov	x2, #40
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L553
+	beq	.L551
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3177,13 +3187,13 @@ main:
 	mov	x3, #2
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L551
-.L553:
+	b	.L549
+.L551:
 	mov	x0, x2
-.L554:
+.L552:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L556
+	beq	.L554
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3193,8 +3203,8 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L554
-.L556:
+	b	.L552
+.L554:
 	mov	x2, #-8
 	add	x3, x0, x2
 	ldr	x2, [x3]
@@ -3206,14 +3216,14 @@ main:
 	str	x1, [x0]
 	mov	x1, #8
 	add	x0, x0, x1
-	b	.L549
-.L557:
+	b	.L547
+.L555:
 	mov	x1, #-8
 	add	x0, x0, x1
-.L558:
+.L556:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L560
+	beq	.L558
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3223,38 +3233,38 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L558
-.L560:
+	b	.L556
+.L558:
 	mov	x1, #-40
 	add	x0, x0, x1
-.L561:
+.L559:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L1459
-.L562:
+	bne	.L1475
+.L560:
 	mov	x2, #48
 	add	x2, x0, x2
 	ldr	x2, [x2]
 	cmp	w2, #0
-	beq	.L564
+	beq	.L562
 	mov	x3, #-1
 	add	x2, x2, x3
 	mov	x3, #48
 	add	x3, x0, x3
 	str	x2, [x3]
-	b	.L562
-.L564:
+	b	.L560
+.L562:
 	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #32
 	add	x0, x0, x1
-.L565:
+.L563:
 	ldr	x1, [x0]
 	mov	x2, #-32
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L567
+	beq	.L565
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3266,18 +3276,23 @@ main:
 	mov	x2, #-32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L565
-.L567:
+	b	.L563
+.L565:
+	mov	x17, x0
+	mov	x0, x1
+	mov	x1, x17
+	mov	x17, x2
+	mov	x2, x0
+	mov	x0, x17
 	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x0]
-	mov	x0, x2
-.L569:
+	add	x2, x2, x3
+	str	x2, [x1]
+.L567:
 	ldr	x1, [x0]
 	mov	x2, #32
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L699
+	beq	.L701
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3291,18 +3306,18 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
-.L571:
+.L569:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L621
+	beq	.L620
 	mov	x1, #16
 	add	x0, x0, x1
-.L573:
+.L571:
 	ldr	x1, [x0]
 	mov	x2, #-16
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L575
+	beq	.L573
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3314,19 +3329,20 @@ main:
 	mov	x2, #-16
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L573
-.L575:
+	b	.L571
+.L573:
+	mov	x17, x2
+	mov	x2, x1
+	mov	x1, x17
 	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x0]
-	mov	x0, x2
-.L577:
-	ldr	x2, [x0]
-	mov	x1, x0
+	add	x2, x2, x3
+	str	x2, [x0]
+.L575:
+	ldr	x2, [x1]
 	mov	x0, #24
 	add	x0, x1, x0
 	cmp	w2, #0
-	beq	.L592
+	beq	.L591
 	mov	x3, #-1
 	add	x2, x2, x3
 	str	x2, [x1]
@@ -3336,12 +3352,12 @@ main:
 	mov	x3, #-1
 	add	x1, x1, x3
 	str	x1, [x2]
-.L579:
+.L577:
 	ldr	x1, [x0]
 	mov	x2, #-24
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L581
+	beq	.L579
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3353,13 +3369,13 @@ main:
 	mov	x2, #-24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L579
-.L581:
+	b	.L577
+.L579:
 	mov	x0, x2
-.L582:
+.L580:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L577
+	beq	.L590
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3371,23 +3387,23 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	sub	x0, x0, x1
-.L584:
+.L582:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L591
-.L585:
+	bne	.L589
+.L583:
 	mov	x1, #24
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L587
+	beq	.L585
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L585
-.L587:
+	b	.L583
+.L585:
 	mov	x2, #1
 	add	x1, x1, x2
 	mov	x2, #24
@@ -3395,35 +3411,38 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
-.L588:
+.L586:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L590
+	beq	.L588
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L588
-.L590:
+	b	.L586
+.L588:
 	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L582
-.L591:
+	b	.L580
+.L589:
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L584
-.L592:
+	b	.L582
+.L590:
+	mov	x1, x0
+	b	.L575
+.L591:
 	mov	x3, #1
 	add	x2, x2, x3
 	str	x2, [x1]
-.L593:
+.L592:
 	ldr	x1, [x0]
 	mov	x2, #-24
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L595
+	beq	.L594
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3435,16 +3454,21 @@ main:
 	mov	x2, #-24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L593
-.L595:
+	b	.L592
+.L594:
+	mov	x17, x0
+	mov	x0, x1
+	mov	x1, x17
+	mov	x17, x2
+	mov	x2, x0
+	mov	x0, x17
 	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x0]
-	mov	x0, x2
-.L597:
+	add	x2, x2, x3
+	str	x2, [x1]
+.L596:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L614
+	beq	.L613
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3456,12 +3480,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #16
 	add	x0, x0, x1
-.L599:
+.L598:
 	ldr	x1, [x0]
 	mov	x2, #-16
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L601
+	beq	.L600
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3473,13 +3497,13 @@ main:
 	mov	x2, #-16
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L599
-.L601:
+	b	.L598
+.L600:
 	mov	x0, x2
-.L602:
+.L601:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L597
+	beq	.L596
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3491,23 +3515,23 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	sub	x0, x0, x1
-.L604:
+.L603:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L613
-.L605:
+	bne	.L612
+.L604:
 	mov	x1, #32
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L607
+	beq	.L606
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L605
-.L607:
+	b	.L604
+.L606:
 	mov	x2, #1
 	add	x1, x1, x2
 	mov	x2, #32
@@ -3515,86 +3539,86 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
-.L608:
+.L607:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L612
-.L609:
+	bne	.L611
+.L608:
 	mov	x1, #8
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L611
+	beq	.L610
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #8
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L609
-.L611:
+	b	.L608
+.L610:
 	mov	x2, #1
 	add	x1, x1, x2
 	mov	x2, #8
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L602
-.L612:
+	b	.L601
+.L611:
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L608
-.L613:
+	b	.L607
+.L612:
 	mov	x1, #72
 	sub	x0, x0, x1
-	b	.L604
-.L614:
+	b	.L603
+.L613:
 	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #8
 	add	x0, x0, x1
-.L615:
+.L614:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L620
+	beq	.L619
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #-8
 	add	x0, x0, x1
-.L617:
+.L616:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L619
+	beq	.L618
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L617
-.L619:
+	b	.L616
+.L618:
 	mov	x1, #-64
 	add	x0, x0, x1
-	b	.L615
-.L620:
+	b	.L614
+.L619:
 	mov	x1, #64
 	add	x0, x0, x1
-	b	.L571
-.L621:
+	b	.L569
+.L620:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L622:
+.L621:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L624
+	beq	.L623
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L622
-.L624:
+	b	.L621
+.L623:
 	mov	x1, #32
 	add	x0, x0, x1
-.L625:
+.L624:
 	ldr	x1, [x0]
 	mov	x2, #-32
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L627
+	beq	.L626
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3606,13 +3630,13 @@ main:
 	mov	x2, #-32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L625
-.L627:
+	b	.L624
+.L626:
 	mov	x0, x2
-.L628:
+.L627:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L661
+	beq	.L662
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3624,10 +3648,10 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
-.L630:
+.L629:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L638
+	beq	.L637
 	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -3636,12 +3660,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #24
 	add	x0, x0, x1
-.L632:
+.L631:
 	ldr	x1, [x0]
 	mov	x2, #-16
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L634
+	beq	.L633
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3653,13 +3677,13 @@ main:
 	mov	x2, #-16
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L632
-.L634:
+	b	.L631
+.L633:
 	mov	x0, x2
-.L635:
+.L634:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L637
+	beq	.L636
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3669,12 +3693,12 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L635
-.L637:
+	b	.L634
+.L636:
 	mov	x1, #64
 	add	x0, x0, x1
-	b	.L630
-.L638:
+	b	.L629
+.L637:
 	mov	x1, #64
 	sub	x2, x0, x1
 	ldr	x1, [x2]
@@ -3683,43 +3707,41 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	sub	x0, x0, x1
-.L639:
+.L638:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L642
-.L640:
+	bne	.L641
+.L639:
 	mov	x1, #32
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L628
+	beq	.L627
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L640
-.L642:
+	b	.L639
+.L641:
 	mov	x1, #8
 	add	x0, x0, x1
-.L643:
+.L642:
 	ldr	x2, [x0]
-	mov	x1, x0
-	mov	x0, #8
-	add	x0, x1, x0
+	mov	x1, #8
+	add	x1, x0, x1
 	cmp	w2, #0
 	bne	.L652
-.L644:
-	ldr	x2, [x0]
-	mov	x1, x0
+.L643:
+	ldr	x2, [x1]
 	mov	x0, #8
 	add	x0, x1, x0
 	cmp	w2, #0
-	bne	.L648
-.L645:
+	bne	.L647
+.L644:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L647
+	beq	.L646
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3729,12 +3751,12 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L645
-.L647:
+	b	.L644
+.L646:
 	mov	x1, #96
 	sub	x0, x0, x1
-	b	.L639
-.L648:
+	b	.L638
+.L647:
 	mov	x3, #-1
 	add	x2, x2, x3
 	str	x2, [x1]
@@ -3744,10 +3766,10 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-.L649:
+.L648:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L651
+	beq	.L650
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3763,24 +3785,24 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L649
-.L651:
+	b	.L648
+.L650:
 	mov	x1, #-8
 	add	x0, x0, x1
-	b	.L644
+	mov	x1, x0
+	b	.L643
 .L652:
 	mov	x3, #-1
 	add	x2, x2, x3
-	str	x2, [x1]
+	str	x2, [x0]
 	mov	x2, #40
-	add	x2, x1, x2
-	ldr	x1, [x2]
+	add	x2, x0, x2
+	ldr	x0, [x2]
 	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
+	add	x0, x0, x3
+	str	x0, [x2]
 .L653:
-	ldr	x2, [x0]
-	mov	x1, x0
+	ldr	x2, [x1]
 	mov	x0, #8
 	add	x0, x1, x0
 	cmp	w2, #0
@@ -3808,7 +3830,7 @@ main:
 .L656:
 	mov	x1, #-16
 	add	x0, x0, x1
-	b	.L643
+	b	.L642
 .L657:
 	mov	x3, #-1
 	add	x2, x2, x3
@@ -3842,16 +3864,17 @@ main:
 .L660:
 	mov	x1, #-8
 	add	x0, x0, x1
+	mov	x1, x0
 	b	.L653
-.L661:
+.L662:
 	mov	x1, #24
 	add	x0, x0, x1
-.L662:
+.L663:
 	ldr	x1, [x0]
 	mov	x2, #-24
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L664
+	beq	.L665
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3863,13 +3886,13 @@ main:
 	mov	x2, #-24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L662
-.L664:
-	mov	x0, x2
+	b	.L663
 .L665:
+	mov	x0, x2
+.L666:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L569
+	beq	.L567
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3881,10 +3904,10 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
-.L667:
+.L668:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L675
+	beq	.L676
 	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -3893,12 +3916,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #16
 	add	x0, x0, x1
-.L669:
+.L670:
 	ldr	x1, [x0]
 	mov	x2, #-8
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L671
+	beq	.L672
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3910,13 +3933,13 @@ main:
 	mov	x2, #-8
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L669
-.L671:
-	mov	x0, x2
+	b	.L670
 .L672:
+	mov	x0, x2
+.L673:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L674
+	beq	.L675
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3926,12 +3949,12 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L672
-.L674:
+	b	.L673
+.L675:
 	mov	x1, #64
 	add	x0, x0, x1
-	b	.L667
-.L675:
+	b	.L668
+.L676:
 	mov	x1, #64
 	sub	x2, x0, x1
 	ldr	x1, [x2]
@@ -3940,23 +3963,22 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	sub	x0, x0, x1
-.L676:
+.L677:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L698
+	beq	.L700
 	mov	x1, #8
-	add	x0, x0, x1
-.L678:
-	ldr	x2, [x0]
-	mov	x1, x0
+	add	x1, x0, x1
+.L679:
+	ldr	x2, [x1]
 	mov	x0, #16
 	add	x0, x1, x0
 	cmp	w2, #0
-	bne	.L688
-.L679:
+	bne	.L689
+.L680:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L684
+	beq	.L685
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3968,10 +3990,10 @@ main:
 	str	x1, [x2]
 	mov	x1, #8
 	sub	x0, x0, x1
-.L681:
+.L682:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L683
+	beq	.L684
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -3987,18 +4009,18 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L681
-.L683:
+	b	.L682
+.L684:
 	mov	x1, #8
 	add	x0, x0, x1
-	b	.L679
-.L684:
+	b	.L680
+.L685:
 	mov	x1, #-8
 	add	x0, x0, x1
-.L685:
+.L686:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L687
+	beq	.L688
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -4008,12 +4030,12 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L685
-.L687:
+	b	.L686
+.L688:
 	mov	x1, #-88
 	add	x0, x0, x1
-	b	.L676
-.L688:
+	b	.L677
+.L689:
 	mov	x3, #-1
 	add	x2, x2, x3
 	str	x2, [x1]
@@ -4023,10 +4045,10 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-.L689:
+.L690:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L694
+	beq	.L695
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -4044,10 +4066,10 @@ main:
 	str	x1, [x2]
 	mov	x1, #8
 	sub	x0, x0, x1
-.L691:
+.L692:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L693
+	beq	.L694
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -4057,18 +4079,18 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L691
-.L693:
+	b	.L692
+.L694:
 	mov	x1, #8
 	add	x0, x0, x1
-	b	.L689
-.L694:
+	b	.L690
+.L695:
 	mov	x1, #-8
 	add	x0, x0, x1
-.L695:
+.L696:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L697
+	beq	.L698
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -4084,253 +4106,269 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L695
-.L697:
+	b	.L696
+.L698:
 	mov	x1, #-8
 	add	x0, x0, x1
-	b	.L678
-.L698:
+	mov	x1, x0
+	b	.L679
+.L700:
 	mov	x1, #48
 	add	x2, x0, x1
 	ldr	x1, [x2]
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L665
-.L699:
+	b	.L666
+.L701:
 	mov	x0, x2
-.L700:
+.L702:
 	ldr	x1, [x0]
 	mov	x2, #-32
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L702
+	bne	.L1474
+.L703:
+	ldr	x1, [x2]
+	mov	x0, #72
+	add	x0, x2, x0
+	cmp	w1, #0
+	beq	.L731
+	mov	x3, #-1
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #32
+	add	x1, x2, x1
+	ldr	x1, [x1]
+	mov	x3, #1
+	add	x1, x1, x3
+	mov	x3, #32
+	add	x2, x2, x3
+	str	x1, [x2]
+.L705:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L707
+	mov	x1, #72
+	add	x0, x0, x1
+	b	.L705
+.L707:
+	mov	x1, #-72
+	add	x0, x0, x1
+.L708:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L730
+	mov	x1, #8
+	add	x0, x0, x1
+.L710:
+	ldr	x2, [x0]
+	mov	x1, #8
+	add	x1, x0, x1
+	cmp	w2, #0
+	bne	.L720
+.L711:
+	ldr	x2, [x1]
+	mov	x0, #8
+	add	x0, x1, x0
+	cmp	w2, #0
+	bne	.L715
+.L712:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L714
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
-	mov	x1, #-32
-	add	x1, x0, x1
-	ldr	x1, [x1]
-	mov	x2, #1
-	add	x1, x1, x2
-	mov	x2, #-32
-	add	x2, x0, x2
+	mov	x1, #24
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L700
-.L702:
-	mov	x0, x2
-.L703:
-	ldr	x2, [x0]
-	mov	x1, #72
-	add	x1, x0, x1
-	cmp	w2, #0
-	bne	.L1434
-.L704:
-	mov	x2, #8
-	add	x2, x0, x2
-	ldr	x2, [x2]
-	cmp	w2, #0
-	bne	.L1433
-.L705:
-	mov	x2, #24
-	add	x2, x0, x2
-	ldr	x2, [x2]
-	cmp	w2, #0
-	bne	.L1432
-.L706:
-	mov	x2, #32
-	add	x2, x0, x2
-	ldr	x2, [x2]
-	cmp	w2, #0
-	beq	.L708
+	b	.L712
+.L714:
+	mov	x1, #96
+	sub	x0, x0, x1
+	b	.L708
+.L715:
 	mov	x3, #-1
 	add	x2, x2, x3
-	mov	x3, #32
-	add	x3, x0, x3
-	str	x2, [x3]
-	b	.L706
-.L708:
-	mov	x0, x1
-.L709:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L715
-.L710:
-	mov	x1, #16
-	add	x1, x0, x1
-	ldr	x1, [x1]
-	cmp	w1, #0
-	bne	.L714
-.L711:
-	mov	x1, #24
-	add	x1, x0, x1
-	ldr	x1, [x1]
-	cmp	w1, #0
-	beq	.L713
-	mov	x2, #-1
-	add	x1, x1, x2
-	mov	x2, #24
-	add	x2, x0, x2
+	str	x2, [x1]
+	mov	x2, #32
+	add	x2, x1, x2
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L711
-.L713:
-	mov	x1, #72
-	add	x0, x0, x1
-	b	.L709
-.L714:
-	mov	x2, #-1
-	add	x1, x1, x2
-	mov	x2, #16
-	add	x2, x0, x2
-	str	x1, [x2]
-	b	.L710
-.L715:
-	mov	x1, #-72
-	add	x0, x0, x1
 .L716:
 	ldr	x1, [x0]
 	cmp	w1, #0
 	beq	.L718
-	mov	x1, #-72
-	add	x0, x0, x1
-	b	.L716
-.L718:
-	mov	x1, #72
-	add	x0, x0, x1
-.L719:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L727
-	mov	x1, #40
-	add	x0, x0, x1
-.L721:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L723
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
-	mov	x1, #32
+	mov	x1, #24
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #-1
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #88
 	sub	x2, x0, x1
 	ldr	x1, [x2]
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L721
-.L723:
-	mov	x1, #-32
+	b	.L716
+.L718:
+	mov	x1, #-8
 	add	x0, x0, x1
-.L724:
+	mov	x1, x0
+	b	.L711
+.L720:
+	mov	x3, #-1
+	add	x2, x2, x3
+	str	x2, [x0]
+	mov	x2, #40
+	add	x2, x0, x2
+	ldr	x0, [x2]
+	mov	x3, #1
+	add	x0, x0, x3
+	str	x0, [x2]
+.L721:
+	ldr	x2, [x1]
+	mov	x0, #8
+	add	x0, x1, x0
+	cmp	w2, #0
+	bne	.L725
+.L722:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L726
+	beq	.L724
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
-	mov	x1, #32
+	mov	x1, #24
 	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #-1
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #88
+	sub	x2, x0, x1
 	ldr	x1, [x2]
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	mov	x1, #8
-	add	x2, x0, x1
+	b	.L722
+.L724:
+	mov	x1, #-16
+	add	x0, x0, x1
+	b	.L710
+.L725:
+	mov	x3, #-1
+	add	x2, x2, x3
+	str	x2, [x1]
+	mov	x2, #32
+	add	x3, x1, x2
+	ldr	x2, [x3]
+	mov	x4, #-1
+	add	x2, x2, x4
+	str	x2, [x3]
+	mov	x2, #80
+	sub	x2, x1, x2
 	ldr	x1, [x2]
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L724
 .L726:
-	mov	x1, #64
-	add	x0, x0, x1
-	b	.L719
-.L727:
-	mov	x1, #-72
-	add	x0, x0, x1
-.L728:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L730
-	mov	x1, #-72
-	add	x0, x0, x1
-	b	.L728
-.L730:
-	mov	x1, #72
-	add	x0, x0, x1
-	ldr	x1, [x0]
-	mov	x2, #15
+	beq	.L728
+	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
+	mov	x1, #24
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+	b	.L726
+.L728:
+	mov	x1, #-8
+	add	x0, x0, x1
+	mov	x1, x0
+	b	.L721
+.L730:
+	mov	x2, x0
+	b	.L703
 .L731:
+	mov	x1, x0
+	mov	x0, x2
+.L732:
+	mov	x2, #8
+	add	x2, x0, x2
+	ldr	x2, [x2]
+	cmp	w2, #0
+	bne	.L1473
+.L733:
+	mov	x2, #24
+	add	x2, x0, x2
+	ldr	x2, [x2]
+	cmp	w2, #0
+	bne	.L1472
+.L734:
+	mov	x2, #32
+	add	x2, x0, x2
+	ldr	x2, [x2]
+	cmp	w2, #0
+	beq	.L736
+	mov	x3, #-1
+	add	x2, x2, x3
+	mov	x3, #32
+	add	x3, x0, x3
+	str	x2, [x3]
+	b	.L734
+.L736:
+	mov	x0, x1
+.L737:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L756
-.L732:
-	ldr	x2, [x0]
-	mov	x1, #72
-	add	x1, x0, x1
-	cmp	w2, #0
-	beq	.L734
-	mov	x0, x1
-	b	.L732
-.L734:
-	mov	x1, #1
-	add	x1, x2, x1
-	str	x1, [x0]
-.L735:
-	mov	x1, #8
-	add	x1, x0, x1
-	ldr	x1, [x1]
-	cmp	w1, #0
-	bne	.L755
-.L736:
+	beq	.L743
+.L738:
 	mov	x1, #16
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L754
-.L737:
+	bne	.L742
+.L739:
 	mov	x1, #24
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L753
-.L738:
-	mov	x1, #32
-	add	x1, x0, x1
-	ldr	x1, [x1]
-	cmp	w1, #0
-	bne	.L752
-.L739:
-	mov	x1, #40
-	add	x1, x0, x1
-	ldr	x1, [x1]
-	cmp	w1, #0
-	bne	.L751
-.L740:
-	mov	x1, #48
-	add	x1, x0, x1
-	ldr	x1, [x1]
-	cmp	w1, #0
-	bne	.L750
+	beq	.L741
+	mov	x2, #-1
+	add	x1, x1, x2
+	mov	x2, #24
+	add	x2, x0, x2
+	str	x1, [x2]
+	b	.L739
 .L741:
-	mov	x1, #56
-	add	x1, x0, x1
-	ldr	x1, [x1]
-	cmp	w1, #0
-	bne	.L749
-.L742:
-	mov	x1, #64
-	add	x1, x0, x1
-	ldr	x1, [x1]
-	cmp	w1, #0
-	bne	.L748
-.L743:
 	mov	x1, #72
-	add	x1, x0, x1
-	ldr	x1, [x1]
-	cmp	w1, #0
-	bne	.L747
+	add	x0, x0, x1
+	b	.L737
+.L742:
+	mov	x2, #-1
+	add	x1, x1, x2
+	mov	x2, #16
+	add	x2, x0, x2
+	str	x1, [x2]
+	b	.L738
+.L743:
+	mov	x1, #-72
+	add	x0, x0, x1
 .L744:
 	ldr	x1, [x0]
 	cmp	w1, #0
@@ -4341,82 +4379,225 @@ main:
 .L746:
 	mov	x1, #72
 	add	x0, x0, x1
+.L747:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L755
+	mov	x1, #40
+	add	x0, x0, x1
+.L749:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L751
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #32
+	sub	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+	b	.L749
+.L751:
+	mov	x1, #-32
+	add	x0, x0, x1
+.L752:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L754
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #32
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #8
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+	b	.L752
+.L754:
+	mov	x1, #64
+	add	x0, x0, x1
+	b	.L747
+.L755:
+	mov	x1, #-72
+	add	x0, x0, x1
+.L756:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L758
+	mov	x1, #-72
+	add	x0, x0, x1
+	b	.L756
+.L758:
+	mov	x1, #72
+	add	x0, x0, x1
+	ldr	x1, [x0]
+	mov	x2, #15
+	add	x1, x1, x2
+	str	x1, [x0]
+.L759:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L784
+.L760:
+	ldr	x2, [x0]
+	mov	x1, x0
+	mov	x0, #72
+	add	x0, x1, x0
+	cmp	w2, #0
+	bne	.L760
+	mov	x0, x1
+	mov	x1, #1
+	add	x1, x2, x1
+	str	x1, [x0]
+.L763:
+	mov	x1, #8
+	add	x1, x0, x1
+	ldr	x1, [x1]
+	cmp	w1, #0
+	bne	.L783
+.L764:
+	mov	x1, #16
+	add	x1, x0, x1
+	ldr	x1, [x1]
+	cmp	w1, #0
+	bne	.L782
+.L765:
+	mov	x1, #24
+	add	x1, x0, x1
+	ldr	x1, [x1]
+	cmp	w1, #0
+	bne	.L781
+.L766:
+	mov	x1, #32
+	add	x1, x0, x1
+	ldr	x1, [x1]
+	cmp	w1, #0
+	bne	.L780
+.L767:
+	mov	x1, #40
+	add	x1, x0, x1
+	ldr	x1, [x1]
+	cmp	w1, #0
+	bne	.L779
+.L768:
+	mov	x1, #48
+	add	x1, x0, x1
+	ldr	x1, [x1]
+	cmp	w1, #0
+	bne	.L778
+.L769:
+	mov	x1, #56
+	add	x1, x0, x1
+	ldr	x1, [x1]
+	cmp	w1, #0
+	bne	.L777
+.L770:
+	mov	x1, #64
+	add	x1, x0, x1
+	ldr	x1, [x1]
+	cmp	w1, #0
+	bne	.L776
+.L771:
+	mov	x1, #72
+	add	x1, x0, x1
+	ldr	x1, [x1]
+	cmp	w1, #0
+	bne	.L775
+.L772:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L774
+	mov	x1, #-72
+	add	x0, x0, x1
+	b	.L772
+.L774:
+	mov	x1, #72
+	add	x0, x0, x1
 	ldr	x1, [x0]
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
-	b	.L731
-.L747:
+	b	.L759
+.L775:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #72
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L743
-.L748:
+	b	.L771
+.L776:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #64
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L742
-.L749:
+	b	.L770
+.L777:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #56
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L741
-.L750:
+	b	.L769
+.L778:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #48
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L740
-.L751:
+	b	.L768
+.L779:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #40
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L739
-.L752:
+	b	.L767
+.L780:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L738
-.L753:
+	b	.L766
+.L781:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L737
-.L754:
+	b	.L765
+.L782:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #16
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L736
-.L755:
+	b	.L764
+.L783:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #8
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L735
-.L756:
+	b	.L763
+.L784:
 	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
-.L757:
+.L785:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L759
+	beq	.L787
 	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -4425,24 +4606,24 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L757
-.L759:
+	b	.L785
+.L787:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L760:
+.L788:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L762
+	beq	.L790
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L760
-.L762:
+	b	.L788
+.L790:
 	mov	x1, #72
 	add	x0, x0, x1
-.L763:
+.L791:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L792
+	beq	.L820
 	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -4451,12 +4632,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #40
 	add	x0, x0, x1
-.L765:
+.L793:
 	ldr	x1, [x0]
 	mov	x2, #-32
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L767
+	beq	.L795
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -4468,13 +4649,13 @@ main:
 	mov	x2, #-32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L765
-.L767:
+	b	.L793
+.L795:
 	mov	x0, x2
-.L768:
+.L796:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L781
+	beq	.L809
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -4486,21 +4667,21 @@ main:
 	str	x1, [x2]
 	mov	x1, #8
 	sub	x0, x0, x1
-.L770:
+.L798:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L778
+	beq	.L806
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #16
 	add	x0, x0, x1
-.L772:
+.L800:
 	ldr	x1, [x0]
 	mov	x2, #-16
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L774
+	beq	.L802
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -4512,13 +4693,13 @@ main:
 	mov	x2, #-16
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L772
-.L774:
+	b	.L800
+.L802:
 	mov	x0, x2
-.L775:
+.L803:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L777
+	beq	.L805
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -4534,47 +4715,47 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L775
-.L777:
+	b	.L803
+.L805:
 	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L770
-.L778:
+	b	.L798
+.L806:
 	mov	x1, #-64
 	add	x0, x0, x1
-.L779:
+.L807:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L768
+	beq	.L796
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L779
-.L781:
+	b	.L807
+.L809:
 	mov	x1, #72
 	add	x0, x0, x1
-.L782:
+.L810:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L784
+	beq	.L812
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L782
-.L784:
+	b	.L810
+.L812:
 	mov	x1, #72
 	sub	x0, x0, x1
-.L785:
+.L813:
 	ldr	x1, [x0]
 	mov	x2, #8
 	add	x0, x0, x2
 	cmp	w1, #0
-	beq	.L789
-.L786:
+	beq	.L817
+.L814:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L788
+	beq	.L816
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -4584,15 +4765,15 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L786
-.L788:
+	b	.L814
+.L816:
 	mov	x1, #-80
 	add	x0, x0, x1
-	b	.L785
-.L789:
+	b	.L813
+.L817:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L791
+	beq	.L819
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -4602,8 +4783,8 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L789
-.L791:
+	b	.L817
+.L819:
 	mov	x1, #-8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -4612,36 +4793,36 @@ main:
 	str	x1, [x2]
 	mov	x1, #56
 	add	x0, x0, x1
-	b	.L763
-.L792:
+	b	.L791
+.L820:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L793:
+.L821:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L809
-.L794:
+	beq	.L837
+.L822:
 	mov	x2, #8
 	add	x2, x0, x2
 	ldr	x2, [x2]
 	cmp	w2, #0
-	beq	.L796
+	beq	.L824
 	mov	x3, #-1
 	add	x2, x2, x3
 	mov	x3, #8
 	add	x3, x0, x3
 	str	x2, [x3]
-	b	.L794
-.L796:
+	b	.L822
+.L824:
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #24
 	add	x0, x0, x1
-.L797:
+.L825:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L805
+	beq	.L833
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -4653,12 +4834,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #16
 	sub	x0, x0, x1
-.L799:
+.L827:
 	ldr	x1, [x0]
 	mov	x2, #-8
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L801
+	beq	.L829
 	mov	x2, #-8
 	add	x2, x0, x2
 	ldr	x2, [x2]
@@ -4676,13 +4857,13 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L799
-.L801:
+	b	.L827
+.L829:
 	mov	x0, x2
-.L802:
+.L830:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L804
+	beq	.L832
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -4692,18 +4873,18 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L802
-.L804:
+	b	.L830
+.L832:
 	mov	x1, #24
 	add	x0, x0, x1
-	b	.L797
-.L805:
+	b	.L825
+.L833:
 	mov	x1, #-16
 	add	x0, x0, x1
-.L806:
+.L834:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L808
+	beq	.L836
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -4713,8 +4894,8 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L806
-.L808:
+	b	.L834
+.L836:
 	mov	x1, #-8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -4723,20 +4904,20 @@ main:
 	str	x1, [x2]
 	mov	x1, #80
 	sub	x0, x0, x1
-	b	.L793
-.L809:
+	b	.L821
+.L837:
 	mov	x1, #72
 	add	x0, x0, x1
-.L810:
+.L838:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L815
+	beq	.L843
 	mov	x1, #24
 	add	x0, x0, x1
-.L812:
+.L840:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L814
+	beq	.L842
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -4746,49 +4927,49 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L812
-.L814:
+	b	.L840
+.L842:
 	mov	x1, #48
 	add	x0, x0, x1
-	b	.L810
-.L815:
+	b	.L838
+.L843:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L816:
+.L844:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L1431
-.L817:
+	bne	.L1471
+.L845:
 	mov	x1, #40
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L819
+	beq	.L847
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #40
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L817
-.L819:
+	b	.L845
+.L847:
 	mov	x1, #72
 	add	x0, x0, x1
 	ldr	x1, [x0]
 	mov	x2, #15
 	add	x1, x1, x2
 	str	x1, [x0]
-.L820:
+.L848:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L827
-.L821:
+	beq	.L855
+.L849:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L823
+	beq	.L851
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L821
-.L823:
+	b	.L849
+.L851:
 	mov	x1, #-72
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -4797,37 +4978,37 @@ main:
 	str	x1, [x2]
 	mov	x1, #144
 	sub	x0, x0, x1
-.L824:
+.L852:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L826
+	beq	.L854
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L824
-.L826:
+	b	.L852
+.L854:
 	mov	x1, #72
 	add	x0, x0, x1
 	ldr	x1, [x0]
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
-	b	.L820
-.L827:
+	b	.L848
+.L855:
 	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
-.L828:
+.L856:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L878
+	beq	.L907
 	mov	x1, #24
 	add	x0, x0, x1
-.L830:
+.L858:
 	ldr	x1, [x0]
 	mov	x2, #-24
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L832
+	beq	.L860
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -4839,19 +5020,20 @@ main:
 	mov	x2, #-24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L830
-.L832:
+	b	.L858
+.L860:
+	mov	x17, x2
+	mov	x2, x1
+	mov	x1, x17
 	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x0]
-	mov	x0, x2
-.L834:
-	ldr	x2, [x0]
-	mov	x1, x0
+	add	x2, x2, x3
+	str	x2, [x0]
+.L862:
+	ldr	x2, [x1]
 	mov	x0, #32
 	add	x0, x1, x0
 	cmp	w2, #0
-	beq	.L849
+	beq	.L878
 	mov	x3, #-1
 	add	x2, x2, x3
 	str	x2, [x1]
@@ -4861,12 +5043,12 @@ main:
 	mov	x3, #-1
 	add	x1, x1, x3
 	str	x1, [x2]
-.L836:
+.L864:
 	ldr	x1, [x0]
 	mov	x2, #-32
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L838
+	beq	.L866
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -4878,13 +5060,13 @@ main:
 	mov	x2, #-32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L836
-.L838:
+	b	.L864
+.L866:
 	mov	x0, x2
-.L839:
+.L867:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L834
+	beq	.L877
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -4896,23 +5078,23 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	sub	x0, x0, x1
-.L841:
+.L869:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L848
-.L842:
+	bne	.L876
+.L870:
 	mov	x1, #32
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L844
+	beq	.L872
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L842
-.L844:
+	b	.L870
+.L872:
 	mov	x2, #1
 	add	x1, x1, x2
 	mov	x2, #32
@@ -4920,35 +5102,38 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
-.L845:
+.L873:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L847
+	beq	.L875
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L845
-.L847:
+	b	.L873
+.L875:
 	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L839
-.L848:
+	b	.L867
+.L876:
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L841
-.L849:
+	b	.L869
+.L877:
+	mov	x1, x0
+	b	.L862
+.L878:
 	mov	x3, #1
 	add	x2, x2, x3
 	str	x2, [x1]
-.L850:
+.L879:
 	ldr	x1, [x0]
 	mov	x2, #-32
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L852
+	beq	.L881
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -4960,16 +5145,21 @@ main:
 	mov	x2, #-32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L850
-.L852:
+	b	.L879
+.L881:
+	mov	x17, x0
+	mov	x0, x1
+	mov	x1, x17
+	mov	x17, x2
+	mov	x2, x0
+	mov	x0, x17
 	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x0]
-	mov	x0, x2
-.L854:
+	add	x2, x2, x3
+	str	x2, [x1]
+.L883:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L871
+	beq	.L900
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -4981,12 +5171,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #24
 	add	x0, x0, x1
-.L856:
+.L885:
 	ldr	x1, [x0]
 	mov	x2, #-24
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L858
+	beq	.L887
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -4998,13 +5188,13 @@ main:
 	mov	x2, #-24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L856
-.L858:
+	b	.L885
+.L887:
 	mov	x0, x2
-.L859:
+.L888:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L854
+	beq	.L883
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -5016,23 +5206,23 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	sub	x0, x0, x1
-.L861:
+.L890:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L870
-.L862:
+	bne	.L899
+.L891:
 	mov	x1, #24
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L864
+	beq	.L893
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L862
-.L864:
+	b	.L891
+.L893:
 	mov	x2, #1
 	add	x1, x1, x2
 	mov	x2, #24
@@ -5040,86 +5230,86 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
-.L865:
+.L894:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L869
-.L866:
+	bne	.L898
+.L895:
 	mov	x1, #8
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L868
+	beq	.L897
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #8
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L866
-.L868:
+	b	.L895
+.L897:
 	mov	x2, #1
 	add	x1, x1, x2
 	mov	x2, #8
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L859
-.L869:
+	b	.L888
+.L898:
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L865
-.L870:
+	b	.L894
+.L899:
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L861
-.L871:
+	b	.L890
+.L900:
 	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #8
 	add	x0, x0, x1
-.L872:
+.L901:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L877
+	beq	.L906
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #-8
 	add	x0, x0, x1
-.L874:
+.L903:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L876
+	beq	.L905
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L874
-.L876:
+	b	.L903
+.L905:
 	mov	x1, #-64
 	add	x0, x0, x1
-	b	.L872
-.L877:
+	b	.L901
+.L906:
 	mov	x1, #64
 	add	x0, x0, x1
-	b	.L828
-.L878:
+	b	.L856
+.L907:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L879:
+.L908:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L881
+	beq	.L910
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L879
-.L881:
+	b	.L908
+.L910:
 	mov	x1, #24
 	add	x0, x0, x1
-.L882:
+.L911:
 	ldr	x1, [x0]
 	mov	x2, #-24
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L884
+	beq	.L913
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -5131,13 +5321,13 @@ main:
 	mov	x2, #-24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L882
-.L884:
+	b	.L911
+.L913:
 	mov	x0, x2
-.L885:
+.L914:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L916
+	beq	.L947
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -5149,10 +5339,10 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
-.L887:
+.L916:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L895
+	beq	.L924
 	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -5161,12 +5351,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #32
 	add	x0, x0, x1
-.L889:
+.L918:
 	ldr	x1, [x0]
 	mov	x2, #-24
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L891
+	beq	.L920
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -5178,13 +5368,13 @@ main:
 	mov	x2, #-24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L889
-.L891:
+	b	.L918
+.L920:
 	mov	x0, x2
-.L892:
+.L921:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L894
+	beq	.L923
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -5194,12 +5384,12 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L892
-.L894:
+	b	.L921
+.L923:
 	mov	x1, #64
 	add	x0, x0, x1
-	b	.L887
-.L895:
+	b	.L916
+.L924:
 	mov	x1, #-64
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -5208,30 +5398,28 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	sub	x0, x0, x1
-.L896:
+.L925:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L885
+	beq	.L914
 	mov	x1, #8
 	add	x0, x0, x1
-.L898:
+.L927:
 	ldr	x2, [x0]
-	mov	x1, x0
-	mov	x0, #16
-	add	x0, x1, x0
+	mov	x1, #16
+	add	x1, x0, x1
 	cmp	w2, #0
-	bne	.L907
-.L899:
-	ldr	x2, [x0]
-	mov	x1, x0
+	bne	.L937
+.L928:
+	ldr	x2, [x1]
 	mov	x0, #8
 	add	x0, x1, x0
 	cmp	w2, #0
-	bne	.L903
-.L900:
+	bne	.L932
+.L929:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L902
+	beq	.L931
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -5241,12 +5429,12 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L900
-.L902:
+	b	.L929
+.L931:
 	mov	x1, #-104
 	add	x0, x0, x1
-	b	.L896
-.L903:
+	b	.L925
+.L932:
 	mov	x3, #-1
 	add	x2, x2, x3
 	str	x2, [x1]
@@ -5256,10 +5444,10 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-.L904:
+.L933:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L906
+	beq	.L935
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -5275,32 +5463,32 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L904
-.L906:
+	b	.L933
+.L935:
 	mov	x1, #-8
 	add	x0, x0, x1
-	b	.L899
-.L907:
+	mov	x1, x0
+	b	.L928
+.L937:
 	mov	x3, #-1
 	add	x2, x2, x3
-	str	x2, [x1]
+	str	x2, [x0]
 	mov	x2, #8
-	add	x2, x1, x2
-	ldr	x1, [x2]
+	add	x2, x0, x2
+	ldr	x0, [x2]
 	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-.L908:
-	ldr	x2, [x0]
-	mov	x1, x0
+	add	x0, x0, x3
+	str	x0, [x2]
+.L938:
+	ldr	x2, [x1]
 	mov	x0, #8
 	add	x0, x1, x0
 	cmp	w2, #0
-	bne	.L912
-.L909:
+	bne	.L942
+.L939:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L911
+	beq	.L941
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -5316,12 +5504,12 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L909
-.L911:
+	b	.L939
+.L941:
 	mov	x1, #-24
 	add	x0, x0, x1
-	b	.L898
-.L912:
+	b	.L927
+.L942:
 	mov	x3, #-1
 	add	x2, x2, x3
 	str	x2, [x1]
@@ -5337,10 +5525,10 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-.L913:
+.L943:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L915
+	beq	.L945
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -5350,20 +5538,21 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L913
-.L915:
+	b	.L943
+.L945:
 	mov	x1, #-8
 	add	x0, x0, x1
-	b	.L908
-.L916:
+	mov	x1, x0
+	b	.L938
+.L947:
 	mov	x1, #32
 	add	x0, x0, x1
-.L917:
+.L948:
 	ldr	x1, [x0]
 	mov	x2, #-32
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L919
+	beq	.L950
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -5375,100 +5564,99 @@ main:
 	mov	x2, #-32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L917
-.L919:
-	mov	x0, x2
-.L920:
-	ldr	x2, [x0]
-	mov	x1, x0
+	b	.L948
+.L950:
+	mov	x1, x2
+.L951:
+	ldr	x2, [x1]
 	mov	x0, #72
 	add	x0, x1, x0
 	cmp	w2, #0
-	bne	.L1398
-.L921:
+	bne	.L1436
+.L952:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L929
-.L922:
+	beq	.L960
+.L953:
 	mov	x1, #24
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L928
-.L923:
+	bne	.L959
+.L954:
 	mov	x1, #32
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L927
-.L924:
+	bne	.L958
+.L955:
 	mov	x1, #40
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L926
+	beq	.L957
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #40
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L924
-.L926:
+	b	.L955
+.L957:
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L921
-.L927:
+	b	.L952
+.L958:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L923
-.L928:
+	b	.L954
+.L959:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L922
-.L929:
+	b	.L953
+.L960:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L930:
+.L961:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L1397
-.L931:
+	bne	.L1435
+.L962:
 	mov	x1, #24
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L1396
-.L932:
+	bne	.L1434
+.L963:
 	mov	x1, #32
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L934
+	beq	.L965
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L932
-.L934:
+	b	.L963
+.L965:
 	mov	x1, #72
 	add	x0, x0, x1
-.L935:
+.L966:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L943
+	beq	.L974
 	mov	x1, #56
 	add	x0, x0, x1
-.L937:
+.L968:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L939
+	beq	.L970
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -5478,14 +5666,14 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L937
-.L939:
+	b	.L968
+.L970:
 	mov	x1, #-48
 	add	x0, x0, x1
-.L940:
+.L971:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L942
+	beq	.L973
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -5501,22 +5689,22 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L940
-.L942:
+	b	.L971
+.L973:
 	mov	x1, #64
 	add	x0, x0, x1
-	b	.L935
-.L943:
+	b	.L966
+.L974:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L944:
+.L975:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L946
+	beq	.L977
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L944
-.L946:
+	b	.L975
+.L977:
 	mov	x1, #32
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -5525,10 +5713,10 @@ main:
 	str	x1, [x2]
 	mov	x1, #40
 	add	x0, x0, x1
-.L947:
+.L978:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L949
+	beq	.L980
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -5544,25 +5732,25 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L947
-.L949:
+	b	.L978
+.L980:
 	mov	x1, #16
 	add	x0, x0, x1
-.L950:
+.L981:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L958
+	beq	.L989
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #-56
 	add	x0, x0, x1
-.L952:
+.L983:
 	ldr	x1, [x0]
 	mov	x2, #40
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L954
+	beq	.L985
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -5580,13 +5768,13 @@ main:
 	mov	x3, #2
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L952
-.L954:
+	b	.L983
+.L985:
 	mov	x0, x2
-.L955:
+.L986:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L957
+	beq	.L988
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -5596,8 +5784,8 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L955
-.L957:
+	b	.L986
+.L988:
 	mov	x2, #-8
 	add	x3, x0, x2
 	ldr	x2, [x3]
@@ -5609,14 +5797,14 @@ main:
 	str	x1, [x0]
 	mov	x1, #16
 	add	x0, x0, x1
-	b	.L950
-.L958:
+	b	.L981
+.L989:
 	mov	x1, #-16
 	add	x0, x0, x1
-.L959:
+.L990:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L961
+	beq	.L992
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -5626,14 +5814,14 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L959
-.L961:
+	b	.L990
+.L992:
 	mov	x1, #-40
 	add	x0, x0, x1
-.L962:
+.L993:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L964
+	beq	.L995
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -5643,19 +5831,19 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L962
-.L964:
+	b	.L993
+.L995:
 	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #32
 	add	x0, x0, x1
-.L965:
+.L996:
 	ldr	x1, [x0]
 	mov	x2, #-32
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L967
+	beq	.L998
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -5667,18 +5855,23 @@ main:
 	mov	x2, #-32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L965
-.L967:
+	b	.L996
+.L998:
+	mov	x17, x0
+	mov	x0, x1
+	mov	x1, x17
+	mov	x17, x2
+	mov	x2, x0
+	mov	x0, x17
 	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x0]
-	mov	x0, x2
-.L969:
+	add	x2, x2, x3
+	str	x2, [x1]
+.L1000:
 	ldr	x1, [x0]
 	mov	x2, #32
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1106
+	beq	.L1141
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -5692,18 +5885,18 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
-.L971:
+.L1002:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1021
+	beq	.L1053
 	mov	x1, #24
 	add	x0, x0, x1
-.L973:
+.L1004:
 	ldr	x1, [x0]
 	mov	x2, #-24
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L975
+	beq	.L1006
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -5715,19 +5908,20 @@ main:
 	mov	x2, #-24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L973
-.L975:
+	b	.L1004
+.L1006:
+	mov	x17, x2
+	mov	x2, x1
+	mov	x1, x17
 	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x0]
-	mov	x0, x2
-.L977:
-	ldr	x2, [x0]
-	mov	x1, x0
+	add	x2, x2, x3
+	str	x2, [x0]
+.L1008:
+	ldr	x2, [x1]
 	mov	x0, #16
 	add	x0, x1, x0
 	cmp	w2, #0
-	beq	.L992
+	beq	.L1024
 	mov	x3, #-1
 	add	x2, x2, x3
 	str	x2, [x1]
@@ -5737,12 +5931,12 @@ main:
 	mov	x3, #-1
 	add	x1, x1, x3
 	str	x1, [x2]
-.L979:
+.L1010:
 	ldr	x1, [x0]
 	mov	x2, #-16
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L981
+	beq	.L1012
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -5754,13 +5948,13 @@ main:
 	mov	x2, #-16
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L979
-.L981:
+	b	.L1010
+.L1012:
 	mov	x0, x2
-.L982:
+.L1013:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L977
+	beq	.L1023
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -5772,23 +5966,23 @@ main:
 	str	x1, [x2]
 	mov	x1, #-72
 	add	x0, x0, x1
-.L984:
+.L1015:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L991
-.L985:
+	bne	.L1022
+.L1016:
 	mov	x1, #32
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L987
+	beq	.L1018
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L985
-.L987:
+	b	.L1016
+.L1018:
 	mov	x2, #1
 	add	x1, x1, x2
 	mov	x2, #32
@@ -5796,35 +5990,38 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
-.L988:
+.L1019:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L990
+	beq	.L1021
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L988
-.L990:
+	b	.L1019
+.L1021:
 	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L982
-.L991:
+	b	.L1013
+.L1022:
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L984
-.L992:
+	b	.L1015
+.L1023:
+	mov	x1, x0
+	b	.L1008
+.L1024:
 	mov	x3, #1
 	add	x2, x2, x3
 	str	x2, [x1]
-.L993:
+.L1025:
 	ldr	x1, [x0]
 	mov	x2, #-16
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L995
+	beq	.L1027
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -5836,16 +6033,21 @@ main:
 	mov	x2, #-16
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L993
-.L995:
+	b	.L1025
+.L1027:
+	mov	x17, x0
+	mov	x0, x1
+	mov	x1, x17
+	mov	x17, x2
+	mov	x2, x0
+	mov	x0, x17
 	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x0]
-	mov	x0, x2
-.L997:
+	add	x2, x2, x3
+	str	x2, [x1]
+.L1029:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1014
+	beq	.L1046
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -5857,10 +6059,10 @@ main:
 	str	x1, [x2]
 	mov	x1, #24
 	add	x0, x0, x1
-.L999:
+.L1031:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1001
+	beq	.L1033
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -5870,14 +6072,14 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L999
-.L1001:
+	b	.L1031
+.L1033:
 	mov	x1, #24
 	sub	x0, x0, x1
-.L1002:
+.L1034:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L997
+	beq	.L1029
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -5889,23 +6091,23 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	sub	x0, x0, x1
-.L1004:
+.L1036:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L1013
-.L1005:
+	bne	.L1045
+.L1037:
 	mov	x1, #24
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L1007
+	beq	.L1039
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1005
-.L1007:
+	b	.L1037
+.L1039:
 	mov	x2, #1
 	add	x1, x1, x2
 	mov	x2, #24
@@ -5913,86 +6115,86 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
-.L1008:
+.L1040:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L1012
-.L1009:
+	bne	.L1044
+.L1041:
 	mov	x1, #8
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L1011
+	beq	.L1043
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #8
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1009
-.L1011:
+	b	.L1041
+.L1043:
 	mov	x2, #1
 	add	x1, x1, x2
 	mov	x2, #8
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1002
-.L1012:
+	b	.L1034
+.L1044:
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L1008
-.L1013:
+	b	.L1040
+.L1045:
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L1004
-.L1014:
+	b	.L1036
+.L1046:
 	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #8
 	add	x0, x0, x1
-.L1015:
+.L1047:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1020
+	beq	.L1052
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #-8
 	add	x0, x0, x1
-.L1017:
+.L1049:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1019
+	beq	.L1051
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L1017
-.L1019:
+	b	.L1049
+.L1051:
 	mov	x1, #64
 	sub	x0, x0, x1
-	b	.L1015
-.L1020:
+	b	.L1047
+.L1052:
 	mov	x1, #64
 	add	x0, x0, x1
-	b	.L971
-.L1021:
+	b	.L1002
+.L1053:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L1022:
+.L1054:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1024
+	beq	.L1056
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L1022
-.L1024:
+	b	.L1054
+.L1056:
 	mov	x1, #24
 	add	x0, x0, x1
-.L1025:
+.L1057:
 	ldr	x1, [x0]
 	mov	x2, #-24
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1027
+	beq	.L1059
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -6004,13 +6206,13 @@ main:
 	mov	x2, #-24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1025
-.L1027:
+	b	.L1057
+.L1059:
 	mov	x0, x2
-.L1028:
+.L1060:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1069
+	beq	.L1102
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -6022,10 +6224,10 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
-.L1030:
+.L1062:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1038
+	beq	.L1070
 	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -6034,12 +6236,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #16
 	add	x0, x0, x1
-.L1032:
+.L1064:
 	ldr	x1, [x0]
 	mov	x2, #-8
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1034
+	beq	.L1066
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -6051,13 +6253,13 @@ main:
 	mov	x2, #-8
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1032
-.L1034:
+	b	.L1064
+.L1066:
 	mov	x0, x2
-.L1035:
+.L1067:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1037
+	beq	.L1069
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -6067,12 +6269,12 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1035
-.L1037:
+	b	.L1067
+.L1069:
 	mov	x1, #64
 	add	x0, x0, x1
-	b	.L1030
-.L1038:
+	b	.L1062
+.L1070:
 	mov	x1, #-64
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -6081,31 +6283,31 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	sub	x0, x0, x1
-.L1039:
+.L1071:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L1048
-.L1040:
+	bne	.L1080
+.L1072:
 	mov	x1, #40
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L1042
+	beq	.L1074
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #40
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1040
-.L1042:
+	b	.L1072
+.L1074:
 	mov	x1, #56
 	add	x0, x0, x1
-.L1043:
+.L1075:
 	ldr	x1, [x0]
 	mov	x2, #-56
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1045
+	beq	.L1077
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -6117,13 +6319,13 @@ main:
 	mov	x2, #-56
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1043
-.L1045:
+	b	.L1075
+.L1077:
 	mov	x0, x2
-.L1046:
+.L1078:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1028
+	beq	.L1060
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -6139,21 +6341,20 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1046
-.L1048:
+	b	.L1078
+.L1080:
 	mov	x1, #8
-	add	x0, x0, x1
-.L1049:
-	ldr	x2, [x0]
-	mov	x1, x0
+	add	x1, x0, x1
+.L1081:
+	ldr	x2, [x1]
 	mov	x0, #16
 	add	x0, x1, x0
 	cmp	w2, #0
-	bne	.L1059
-.L1050:
+	bne	.L1091
+.L1082:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1055
+	beq	.L1087
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -6165,10 +6366,10 @@ main:
 	str	x1, [x2]
 	mov	x1, #8
 	sub	x0, x0, x1
-.L1052:
+.L1084:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1054
+	beq	.L1086
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -6184,18 +6385,18 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1052
-.L1054:
+	b	.L1084
+.L1086:
 	mov	x1, #8
 	add	x0, x0, x1
-	b	.L1050
-.L1055:
+	b	.L1082
+.L1087:
 	mov	x1, #-8
 	add	x0, x0, x1
-.L1056:
+.L1088:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1058
+	beq	.L1090
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -6205,12 +6406,12 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1056
-.L1058:
+	b	.L1088
+.L1090:
 	mov	x1, #-88
 	add	x0, x0, x1
-	b	.L1039
-.L1059:
+	b	.L1071
+.L1091:
 	mov	x3, #-1
 	add	x2, x2, x3
 	str	x2, [x1]
@@ -6220,10 +6421,10 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-.L1060:
+.L1092:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1065
+	beq	.L1097
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -6241,10 +6442,10 @@ main:
 	str	x1, [x2]
 	mov	x1, #8
 	sub	x0, x0, x1
-.L1062:
+.L1094:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1064
+	beq	.L1096
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -6254,18 +6455,18 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1062
-.L1064:
+	b	.L1094
+.L1096:
 	mov	x1, #8
 	add	x0, x0, x1
-	b	.L1060
-.L1065:
+	b	.L1092
+.L1097:
 	mov	x1, #-8
 	add	x0, x0, x1
-.L1066:
+.L1098:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1068
+	beq	.L1100
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -6281,20 +6482,21 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1066
-.L1068:
+	b	.L1098
+.L1100:
 	mov	x1, #-8
 	add	x0, x0, x1
-	b	.L1049
-.L1069:
+	mov	x1, x0
+	b	.L1081
+.L1102:
 	mov	x1, #32
 	add	x0, x0, x1
-.L1070:
+.L1103:
 	ldr	x1, [x0]
 	mov	x2, #-32
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1072
+	beq	.L1105
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -6306,26 +6508,26 @@ main:
 	mov	x2, #-32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1070
-.L1072:
+	b	.L1103
+.L1105:
 	mov	x0, x2
-.L1073:
+.L1106:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L1076
-.L1074:
+	bne	.L1109
+.L1107:
 	mov	x1, #32
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L969
+	beq	.L1000
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1074
-.L1076:
+	b	.L1107
+.L1109:
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -6339,10 +6541,10 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
-.L1077:
+.L1110:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1085
+	beq	.L1118
 	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -6351,12 +6553,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #24
 	add	x0, x0, x1
-.L1079:
+.L1112:
 	ldr	x1, [x0]
 	mov	x2, #-16
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1081
+	beq	.L1114
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -6368,13 +6570,13 @@ main:
 	mov	x2, #-16
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1079
-.L1081:
+	b	.L1112
+.L1114:
 	mov	x0, x2
-.L1082:
+.L1115:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1084
+	beq	.L1117
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -6384,12 +6586,12 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1082
-.L1084:
+	b	.L1115
+.L1117:
 	mov	x1, #64
 	add	x0, x0, x1
-	b	.L1077
-.L1085:
+	b	.L1110
+.L1118:
 	mov	x1, #-64
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -6398,30 +6600,28 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	sub	x0, x0, x1
-.L1086:
+.L1119:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1073
+	beq	.L1106
 	mov	x1, #8
 	add	x0, x0, x1
-.L1088:
+.L1121:
 	ldr	x2, [x0]
-	mov	x1, x0
+	mov	x1, #8
+	add	x1, x0, x1
+	cmp	w2, #0
+	bne	.L1131
+.L1122:
+	ldr	x2, [x1]
 	mov	x0, #8
 	add	x0, x1, x0
 	cmp	w2, #0
-	bne	.L1097
-.L1089:
-	ldr	x2, [x0]
-	mov	x1, x0
-	mov	x0, #8
-	add	x0, x1, x0
-	cmp	w2, #0
-	bne	.L1093
-.L1090:
+	bne	.L1126
+.L1123:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1092
+	beq	.L1125
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -6431,12 +6631,12 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1090
-.L1092:
+	b	.L1123
+.L1125:
 	mov	x1, #-96
 	add	x0, x0, x1
-	b	.L1086
-.L1093:
+	b	.L1119
+.L1126:
 	mov	x3, #-1
 	add	x2, x2, x3
 	str	x2, [x1]
@@ -6446,10 +6646,10 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-.L1094:
+.L1127:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1096
+	beq	.L1129
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -6465,32 +6665,32 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1094
-.L1096:
+	b	.L1127
+.L1129:
 	mov	x1, #-8
 	add	x0, x0, x1
-	b	.L1089
-.L1097:
+	mov	x1, x0
+	b	.L1122
+.L1131:
 	mov	x3, #-1
 	add	x2, x2, x3
-	str	x2, [x1]
+	str	x2, [x0]
 	mov	x2, #32
-	add	x2, x1, x2
-	ldr	x1, [x2]
+	add	x2, x0, x2
+	ldr	x0, [x2]
 	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-.L1098:
-	ldr	x2, [x0]
-	mov	x1, x0
+	add	x0, x0, x3
+	str	x0, [x2]
+.L1132:
+	ldr	x2, [x1]
 	mov	x0, #8
 	add	x0, x1, x0
 	cmp	w2, #0
-	bne	.L1102
-.L1099:
+	bne	.L1136
+.L1133:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1101
+	beq	.L1135
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -6506,12 +6706,12 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1099
-.L1101:
+	b	.L1133
+.L1135:
 	mov	x1, #-16
 	add	x0, x0, x1
-	b	.L1088
-.L1102:
+	b	.L1121
+.L1136:
 	mov	x3, #-1
 	add	x2, x2, x3
 	str	x2, [x1]
@@ -6527,216 +6727,6 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-.L1103:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1105
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #16
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-	b	.L1103
-.L1105:
-	mov	x1, #-8
-	add	x0, x0, x1
-	b	.L1098
-.L1106:
-	mov	x0, x2
-.L1107:
-	ldr	x1, [x0]
-	mov	x2, #-32
-	add	x2, x0, x2
-	cmp	w1, #0
-	beq	.L1109
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #-32
-	add	x1, x0, x1
-	ldr	x1, [x1]
-	mov	x2, #1
-	add	x1, x1, x2
-	mov	x2, #-32
-	add	x2, x0, x2
-	str	x1, [x2]
-	b	.L1107
-.L1109:
-	mov	x0, x2
-.L1110:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1144
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #32
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-.L1112:
-	mov	x1, #40
-	add	x1, x0, x1
-	ldr	x1, [x1]
-	cmp	w1, #0
-	beq	.L1114
-	mov	x2, #-1
-	add	x1, x1, x2
-	mov	x2, #40
-	add	x2, x0, x2
-	str	x1, [x2]
-	b	.L1112
-.L1114:
-	mov	x1, #56
-	add	x0, x0, x1
-.L1115:
-	ldr	x1, [x0]
-	mov	x2, #-56
-	add	x2, x0, x2
-	cmp	w1, #0
-	beq	.L1117
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #-56
-	add	x1, x0, x1
-	ldr	x1, [x1]
-	mov	x2, #1
-	add	x1, x1, x2
-	mov	x2, #-56
-	add	x2, x0, x2
-	str	x1, [x2]
-	b	.L1115
-.L1117:
-	mov	x0, x2
-.L1118:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1120
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #56
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-	mov	x1, #40
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-	b	.L1118
-.L1120:
-	mov	x1, #72
-	add	x0, x0, x1
-.L1121:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1123
-	mov	x1, #72
-	add	x0, x0, x1
-	b	.L1121
-.L1123:
-	mov	x1, #-72
-	add	x0, x0, x1
-.L1124:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1110
-	mov	x1, #8
-	add	x0, x0, x1
-.L1126:
-	ldr	x2, [x0]
-	mov	x1, x0
-	mov	x0, #8
-	add	x0, x1, x0
-	cmp	w2, #0
-	bne	.L1135
-.L1127:
-	ldr	x2, [x0]
-	mov	x1, x0
-	mov	x0, #8
-	add	x0, x1, x0
-	cmp	w2, #0
-	bne	.L1131
-.L1128:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1130
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #16
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-	b	.L1128
-.L1130:
-	mov	x1, #96
-	sub	x0, x0, x1
-	b	.L1124
-.L1131:
-	mov	x3, #-1
-	add	x2, x2, x3
-	str	x2, [x1]
-	mov	x2, #24
-	add	x2, x1, x2
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-.L1132:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1134
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #16
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #-1
-	add	x1, x1, x3
-	str	x1, [x2]
-	mov	x1, #88
-	sub	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-	b	.L1132
-.L1134:
-	mov	x1, #-8
-	add	x0, x0, x1
-	b	.L1127
-.L1135:
-	mov	x3, #-1
-	add	x2, x2, x3
-	str	x2, [x1]
-	mov	x2, #32
-	add	x2, x1, x2
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-.L1136:
-	ldr	x2, [x0]
-	mov	x1, x0
-	mov	x0, #8
-	add	x0, x1, x0
-	cmp	w2, #0
-	bne	.L1140
 .L1137:
 	ldr	x1, [x0]
 	cmp	w1, #0
@@ -6747,6 +6737,174 @@ main:
 	mov	x1, #16
 	add	x2, x0, x1
 	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+	b	.L1137
+.L1139:
+	mov	x1, #-8
+	add	x0, x0, x1
+	mov	x1, x0
+	b	.L1132
+.L1141:
+	mov	x0, x2
+.L1142:
+	ldr	x1, [x0]
+	mov	x2, #-32
+	add	x2, x0, x2
+	cmp	w1, #0
+	beq	.L1144
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #-32
+	add	x1, x0, x1
+	ldr	x1, [x1]
+	mov	x2, #1
+	add	x1, x1, x2
+	mov	x2, #-32
+	add	x2, x0, x2
+	str	x1, [x2]
+	b	.L1142
+.L1144:
+	mov	x0, x2
+.L1145:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1181
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #32
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+.L1147:
+	mov	x1, #40
+	add	x1, x0, x1
+	ldr	x1, [x1]
+	cmp	w1, #0
+	beq	.L1149
+	mov	x2, #-1
+	add	x1, x1, x2
+	mov	x2, #40
+	add	x2, x0, x2
+	str	x1, [x2]
+	b	.L1147
+.L1149:
+	mov	x1, #56
+	add	x0, x0, x1
+.L1150:
+	ldr	x1, [x0]
+	mov	x2, #-56
+	add	x2, x0, x2
+	cmp	w1, #0
+	beq	.L1152
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #-56
+	add	x1, x0, x1
+	ldr	x1, [x1]
+	mov	x2, #1
+	add	x1, x1, x2
+	mov	x2, #-56
+	add	x2, x0, x2
+	str	x1, [x2]
+	b	.L1150
+.L1152:
+	mov	x0, x2
+.L1153:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1155
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #56
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #40
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+	b	.L1153
+.L1155:
+	mov	x1, #72
+	add	x0, x0, x1
+.L1156:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1158
+	mov	x1, #72
+	add	x0, x0, x1
+	b	.L1156
+.L1158:
+	mov	x1, #-72
+	add	x0, x0, x1
+.L1159:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1145
+	mov	x1, #8
+	add	x0, x0, x1
+.L1161:
+	ldr	x2, [x0]
+	mov	x1, #8
+	add	x1, x0, x1
+	cmp	w2, #0
+	bne	.L1171
+.L1162:
+	ldr	x2, [x1]
+	mov	x0, #8
+	add	x0, x1, x0
+	cmp	w2, #0
+	bne	.L1166
+.L1163:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1165
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #16
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+	b	.L1163
+.L1165:
+	mov	x1, #96
+	sub	x0, x0, x1
+	b	.L1159
+.L1166:
+	mov	x3, #-1
+	add	x2, x2, x3
+	str	x2, [x1]
+	mov	x2, #24
+	add	x2, x1, x2
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+.L1167:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1169
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #16
+	add	x2, x0, x1
+	ldr	x1, [x2]
 	mov	x3, #-1
 	add	x1, x1, x3
 	str	x1, [x2]
@@ -6756,12 +6914,53 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1137
-.L1139:
+	b	.L1167
+.L1169:
+	mov	x1, #-8
+	add	x0, x0, x1
+	mov	x1, x0
+	b	.L1162
+.L1171:
+	mov	x3, #-1
+	add	x2, x2, x3
+	str	x2, [x0]
+	mov	x2, #32
+	add	x2, x0, x2
+	ldr	x0, [x2]
+	mov	x3, #1
+	add	x0, x0, x3
+	str	x0, [x2]
+.L1172:
+	ldr	x2, [x1]
+	mov	x0, #8
+	add	x0, x1, x0
+	cmp	w2, #0
+	bne	.L1176
+.L1173:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1175
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #16
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #-1
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #88
+	sub	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+	b	.L1173
+.L1175:
 	mov	x1, #-16
 	add	x0, x0, x1
-	b	.L1126
-.L1140:
+	b	.L1161
+.L1176:
 	mov	x3, #-1
 	add	x2, x2, x3
 	str	x2, [x1]
@@ -6777,10 +6976,10 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-.L1141:
+.L1177:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1143
+	beq	.L1179
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -6790,87 +6989,88 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1141
-.L1143:
+	b	.L1177
+.L1179:
 	mov	x1, #-8
 	add	x0, x0, x1
-	b	.L1136
-.L1144:
+	mov	x1, x0
+	b	.L1172
+.L1181:
 	mov	x1, #72
 	add	x0, x0, x1
-.L1145:
+.L1182:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1151
-.L1146:
+	beq	.L1188
+.L1183:
 	mov	x1, #16
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L1150
-.L1147:
+	bne	.L1187
+.L1184:
 	mov	x1, #24
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L1149
+	beq	.L1186
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1147
-.L1149:
+	b	.L1184
+.L1186:
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L1145
-.L1150:
+	b	.L1182
+.L1187:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #16
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1146
-.L1151:
+	b	.L1183
+.L1188:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L1152:
+.L1189:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L1395
-.L1153:
+	bne	.L1433
+.L1190:
 	mov	x1, #24
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L1394
-.L1154:
+	bne	.L1432
+.L1191:
 	mov	x1, #32
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L1156
+	beq	.L1193
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1154
-.L1156:
+	b	.L1191
+.L1193:
 	mov	x1, #72
 	add	x0, x0, x1
-.L1157:
+.L1194:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1165
+	beq	.L1202
 	mov	x1, #40
 	add	x0, x0, x1
-.L1159:
+.L1196:
 	ldr	x1, [x0]
 	mov	x2, #-32
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1161
+	beq	.L1198
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -6882,13 +7082,13 @@ main:
 	mov	x2, #-32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1159
-.L1161:
+	b	.L1196
+.L1198:
 	mov	x0, x2
-.L1162:
+.L1199:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1164
+	beq	.L1201
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -6904,36 +7104,36 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1162
-.L1164:
+	b	.L1199
+.L1201:
 	mov	x1, #64
 	add	x0, x0, x1
-	b	.L1157
-.L1165:
+	b	.L1194
+.L1202:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L1166:
+.L1203:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1168
+	beq	.L1205
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L1166
-.L1168:
+	b	.L1203
+.L1205:
 	mov	x1, #72
 	add	x0, x0, x1
-.L1169:
+.L1206:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1177
+	beq	.L1214
 	mov	x1, #48
 	add	x0, x0, x1
-.L1171:
+.L1208:
 	ldr	x1, [x0]
 	mov	x2, #-40
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1173
+	beq	.L1210
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -6945,13 +7145,13 @@ main:
 	mov	x2, #-40
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1171
-.L1173:
+	b	.L1208
+.L1210:
 	mov	x0, x2
-.L1174:
+.L1211:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1176
+	beq	.L1213
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -6967,184 +7167,183 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1174
-.L1176:
+	b	.L1211
+.L1213:
 	mov	x1, #64
 	add	x0, x0, x1
-	b	.L1169
-.L1177:
+	b	.L1206
+.L1214:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L1178:
+.L1215:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1180
+	beq	.L1217
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L1178
-.L1180:
+	b	.L1215
+.L1217:
 	mov	x1, #72
 	add	x0, x0, x1
 	ldr	x1, [x0]
 	mov	x2, #15
 	add	x1, x1, x2
 	str	x1, [x0]
-.L1181:
+.L1218:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1206
-.L1182:
+	beq	.L1243
+.L1219:
 	ldr	x2, [x0]
-	mov	x1, #72
-	add	x1, x0, x1
+	mov	x1, x0
+	mov	x0, #72
+	add	x0, x1, x0
 	cmp	w2, #0
-	beq	.L1184
+	bne	.L1219
 	mov	x0, x1
-	b	.L1182
-.L1184:
 	mov	x1, #1
 	add	x1, x2, x1
 	str	x1, [x0]
-.L1185:
+.L1222:
 	mov	x1, #8
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L1205
-.L1186:
+	bne	.L1242
+.L1223:
 	mov	x1, #16
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L1204
-.L1187:
+	bne	.L1241
+.L1224:
 	mov	x1, #24
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L1203
-.L1188:
+	bne	.L1240
+.L1225:
 	mov	x1, #32
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L1202
-.L1189:
+	bne	.L1239
+.L1226:
 	mov	x1, #40
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L1201
-.L1190:
+	bne	.L1238
+.L1227:
 	mov	x1, #48
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L1200
-.L1191:
+	bne	.L1237
+.L1228:
 	mov	x1, #56
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L1199
-.L1192:
+	bne	.L1236
+.L1229:
 	mov	x1, #64
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L1198
-.L1193:
+	bne	.L1235
+.L1230:
 	mov	x1, #72
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L1197
-.L1194:
+	bne	.L1234
+.L1231:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1196
+	beq	.L1233
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L1194
-.L1196:
+	b	.L1231
+.L1233:
 	mov	x1, #72
 	add	x0, x0, x1
 	ldr	x1, [x0]
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
-	b	.L1181
-.L1197:
+	b	.L1218
+.L1234:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #72
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1193
-.L1198:
+	b	.L1230
+.L1235:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #64
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1192
-.L1199:
+	b	.L1229
+.L1236:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #56
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1191
-.L1200:
+	b	.L1228
+.L1237:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #48
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1190
-.L1201:
+	b	.L1227
+.L1238:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #40
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1189
-.L1202:
+	b	.L1226
+.L1239:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1188
-.L1203:
+	b	.L1225
+.L1240:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1187
-.L1204:
+	b	.L1224
+.L1241:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #16
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1186
-.L1205:
+	b	.L1223
+.L1242:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #8
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1185
-.L1206:
+	b	.L1222
+.L1243:
 	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
-.L1207:
+.L1244:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1209
+	beq	.L1246
 	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -7153,24 +7352,24 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L1207
-.L1209:
+	b	.L1244
+.L1246:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L1210:
+.L1247:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1212
+	beq	.L1249
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L1210
-.L1212:
+	b	.L1247
+.L1249:
 	mov	x1, #72
 	add	x0, x0, x1
-.L1213:
+.L1250:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1242
+	beq	.L1279
 	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -7179,12 +7378,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #40
 	add	x0, x0, x1
-.L1215:
+.L1252:
 	ldr	x1, [x0]
 	mov	x2, #-32
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1217
+	beq	.L1254
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -7196,13 +7395,13 @@ main:
 	mov	x2, #-32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1215
-.L1217:
+	b	.L1252
+.L1254:
 	mov	x0, x2
-.L1218:
+.L1255:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1231
+	beq	.L1268
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -7214,21 +7413,21 @@ main:
 	str	x1, [x2]
 	mov	x1, #8
 	sub	x0, x0, x1
-.L1220:
+.L1257:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1228
+	beq	.L1265
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #16
 	add	x0, x0, x1
-.L1222:
+.L1259:
 	ldr	x1, [x0]
 	mov	x2, #-16
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1224
+	beq	.L1261
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -7240,13 +7439,13 @@ main:
 	mov	x2, #-16
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1222
-.L1224:
+	b	.L1259
+.L1261:
 	mov	x0, x2
-.L1225:
+.L1262:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1227
+	beq	.L1264
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -7262,47 +7461,47 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1225
-.L1227:
+	b	.L1262
+.L1264:
 	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L1220
-.L1228:
+	b	.L1257
+.L1265:
 	mov	x1, #-64
 	add	x0, x0, x1
-.L1229:
+.L1266:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1218
+	beq	.L1255
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L1229
-.L1231:
+	b	.L1266
+.L1268:
 	mov	x1, #72
 	add	x0, x0, x1
-.L1232:
+.L1269:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1234
+	beq	.L1271
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L1232
-.L1234:
+	b	.L1269
+.L1271:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L1235:
+.L1272:
 	ldr	x1, [x0]
 	mov	x2, #8
 	add	x0, x0, x2
 	cmp	w1, #0
-	beq	.L1239
-.L1236:
+	beq	.L1276
+.L1273:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1238
+	beq	.L1275
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -7312,15 +7511,15 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1236
-.L1238:
+	b	.L1273
+.L1275:
 	mov	x1, #-80
 	add	x0, x0, x1
-	b	.L1235
-.L1239:
+	b	.L1272
+.L1276:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1241
+	beq	.L1278
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -7330,8 +7529,8 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1239
-.L1241:
+	b	.L1276
+.L1278:
 	mov	x1, #-8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -7340,36 +7539,36 @@ main:
 	str	x1, [x2]
 	mov	x1, #56
 	add	x0, x0, x1
-	b	.L1213
-.L1242:
+	b	.L1250
+.L1279:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L1243:
+.L1280:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1259
-.L1244:
+	beq	.L1296
+.L1281:
 	mov	x2, #8
 	add	x2, x0, x2
 	ldr	x2, [x2]
 	cmp	w2, #0
-	beq	.L1246
+	beq	.L1283
 	mov	x3, #-1
 	add	x2, x2, x3
 	mov	x3, #8
 	add	x3, x0, x3
 	str	x2, [x3]
-	b	.L1244
-.L1246:
+	b	.L1281
+.L1283:
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #32
 	add	x0, x0, x1
-.L1247:
+.L1284:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1255
+	beq	.L1292
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -7381,12 +7580,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #24
 	sub	x0, x0, x1
-.L1249:
+.L1286:
 	ldr	x1, [x0]
 	mov	x2, #-8
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1251
+	beq	.L1288
 	mov	x2, #-8
 	add	x2, x0, x2
 	ldr	x2, [x2]
@@ -7404,215 +7603,9 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1249
-.L1251:
-	mov	x0, x2
-.L1252:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1254
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #8
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-	b	.L1252
-.L1254:
-	mov	x1, #32
-	add	x0, x0, x1
-	b	.L1247
-.L1255:
-	mov	x1, #-24
-	add	x0, x0, x1
-.L1256:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1258
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #24
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-	b	.L1256
-.L1258:
-	mov	x1, #-8
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-	mov	x1, #80
-	sub	x0, x0, x1
-	b	.L1243
-.L1259:
-	mov	x1, #72
-	add	x0, x0, x1
-.L1260:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1262
-	mov	x1, #8
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-	mov	x1, #72
-	add	x0, x0, x1
-	b	.L1260
-.L1262:
-	mov	x1, #-72
-	add	x0, x0, x1
-.L1263:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1265
-	mov	x1, #-72
-	add	x0, x0, x1
-	b	.L1263
-.L1265:
-	mov	x1, #72
-	add	x0, x0, x1
-.L1266:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1295
-	mov	x1, #8
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #-1
-	add	x1, x1, x3
-	str	x1, [x2]
-	mov	x1, #48
-	add	x0, x0, x1
-.L1268:
-	ldr	x1, [x0]
-	mov	x2, #-40
-	add	x2, x0, x2
-	cmp	w1, #0
-	beq	.L1270
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #-40
-	add	x1, x0, x1
-	ldr	x1, [x1]
-	mov	x2, #1
-	add	x1, x1, x2
-	mov	x2, #-40
-	add	x2, x0, x2
-	str	x1, [x2]
-	b	.L1268
-.L1270:
-	mov	x0, x2
-.L1271:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1284
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #40
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-	mov	x1, #8
-	sub	x0, x0, x1
-.L1273:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1281
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #24
-	add	x0, x0, x1
-.L1275:
-	ldr	x1, [x0]
-	mov	x2, #-24
-	add	x2, x0, x2
-	cmp	w1, #0
-	beq	.L1277
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #-24
-	add	x1, x0, x1
-	ldr	x1, [x1]
-	mov	x2, #1
-	add	x1, x1, x2
-	mov	x2, #-24
-	add	x2, x0, x2
-	str	x1, [x2]
-	b	.L1275
-.L1277:
-	mov	x0, x2
-.L1278:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1280
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #24
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-	mov	x1, #32
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-	b	.L1278
-.L1280:
-	mov	x2, #1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #72
-	add	x0, x0, x1
-	b	.L1273
-.L1281:
-	mov	x1, #-64
-	add	x0, x0, x1
-.L1282:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1271
-	mov	x1, #-72
-	add	x0, x0, x1
-	b	.L1282
-.L1284:
-	mov	x1, #72
-	add	x0, x0, x1
-.L1285:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1287
-	mov	x1, #72
-	add	x0, x0, x1
-	b	.L1285
-.L1287:
-	mov	x1, #-72
-	add	x0, x0, x1
+	b	.L1286
 .L1288:
-	ldr	x1, [x0]
-	mov	x2, #16
-	add	x0, x0, x2
-	cmp	w1, #0
-	beq	.L1292
+	mov	x0, x2
 .L1289:
 	ldr	x1, [x0]
 	cmp	w1, #0
@@ -7620,7 +7613,7 @@ main:
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
-	mov	x1, #72
+	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
 	mov	x3, #1
@@ -7628,13 +7621,201 @@ main:
 	str	x1, [x2]
 	b	.L1289
 .L1291:
-	mov	x1, #-88
+	mov	x1, #32
 	add	x0, x0, x1
-	b	.L1288
+	b	.L1284
 .L1292:
+	mov	x1, #-24
+	add	x0, x0, x1
+.L1293:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1294
+	beq	.L1295
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #24
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+	b	.L1293
+.L1295:
+	mov	x1, #-8
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #80
+	sub	x0, x0, x1
+	b	.L1280
+.L1296:
+	mov	x1, #72
+	add	x0, x0, x1
+.L1297:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1299
+	mov	x1, #8
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #72
+	add	x0, x0, x1
+	b	.L1297
+.L1299:
+	mov	x1, #-72
+	add	x0, x0, x1
+.L1300:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1302
+	mov	x1, #-72
+	add	x0, x0, x1
+	b	.L1300
+.L1302:
+	mov	x1, #72
+	add	x0, x0, x1
+.L1303:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1332
+	mov	x1, #8
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #-1
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #48
+	add	x0, x0, x1
+.L1305:
+	ldr	x1, [x0]
+	mov	x2, #-40
+	add	x2, x0, x2
+	cmp	w1, #0
+	beq	.L1307
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #-40
+	add	x1, x0, x1
+	ldr	x1, [x1]
+	mov	x2, #1
+	add	x1, x1, x2
+	mov	x2, #-40
+	add	x2, x0, x2
+	str	x1, [x2]
+	b	.L1305
+.L1307:
+	mov	x0, x2
+.L1308:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1321
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #40
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #8
+	sub	x0, x0, x1
+.L1310:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1318
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #24
+	add	x0, x0, x1
+.L1312:
+	ldr	x1, [x0]
+	mov	x2, #-24
+	add	x2, x0, x2
+	cmp	w1, #0
+	beq	.L1314
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #-24
+	add	x1, x0, x1
+	ldr	x1, [x1]
+	mov	x2, #1
+	add	x1, x1, x2
+	mov	x2, #-24
+	add	x2, x0, x2
+	str	x1, [x2]
+	b	.L1312
+.L1314:
+	mov	x0, x2
+.L1315:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1317
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #24
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #32
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+	b	.L1315
+.L1317:
+	mov	x2, #1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #72
+	add	x0, x0, x1
+	b	.L1310
+.L1318:
+	mov	x1, #-64
+	add	x0, x0, x1
+.L1319:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1308
+	mov	x1, #-72
+	add	x0, x0, x1
+	b	.L1319
+.L1321:
+	mov	x1, #72
+	add	x0, x0, x1
+.L1322:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1324
+	mov	x1, #72
+	add	x0, x0, x1
+	b	.L1322
+.L1324:
+	mov	x1, #-72
+	add	x0, x0, x1
+.L1325:
+	ldr	x1, [x0]
+	mov	x2, #16
+	add	x0, x0, x2
+	cmp	w1, #0
+	beq	.L1329
+.L1326:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1328
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -7644,8 +7825,26 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1292
-.L1294:
+	b	.L1326
+.L1328:
+	mov	x1, #-88
+	add	x0, x0, x1
+	b	.L1325
+.L1329:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1331
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #72
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+	b	.L1329
+.L1331:
 	mov	x1, #-16
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -7654,36 +7853,36 @@ main:
 	str	x1, [x2]
 	mov	x1, #48
 	add	x0, x0, x1
-	b	.L1266
-.L1295:
+	b	.L1303
+.L1332:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L1296:
+.L1333:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1312
-.L1297:
+	beq	.L1349
+.L1334:
 	mov	x2, #8
 	add	x2, x0, x2
 	ldr	x2, [x2]
 	cmp	w2, #0
-	beq	.L1299
+	beq	.L1336
 	mov	x3, #-1
 	add	x2, x2, x3
 	mov	x3, #8
 	add	x3, x0, x3
 	str	x2, [x3]
-	b	.L1297
-.L1299:
+	b	.L1334
+.L1336:
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #32
 	add	x0, x0, x1
-.L1300:
+.L1337:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1308
+	beq	.L1345
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -7695,12 +7894,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #24
 	sub	x0, x0, x1
-.L1302:
+.L1339:
 	ldr	x1, [x0]
 	mov	x2, #-8
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1304
+	beq	.L1341
 	mov	x2, #-8
 	add	x2, x0, x2
 	ldr	x2, [x2]
@@ -7718,13 +7917,13 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1302
-.L1304:
+	b	.L1339
+.L1341:
 	mov	x0, x2
-.L1305:
+.L1342:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1307
+	beq	.L1344
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -7734,18 +7933,18 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1305
-.L1307:
+	b	.L1342
+.L1344:
 	mov	x1, #32
 	add	x0, x0, x1
-	b	.L1300
-.L1308:
+	b	.L1337
+.L1345:
 	mov	x1, #-24
 	add	x0, x0, x1
-.L1309:
+.L1346:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1311
+	beq	.L1348
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -7755,8 +7954,8 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1309
-.L1311:
+	b	.L1346
+.L1348:
 	mov	x1, #-8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -7765,20 +7964,20 @@ main:
 	str	x1, [x2]
 	mov	x1, #80
 	sub	x0, x0, x1
-	b	.L1296
-.L1312:
+	b	.L1333
+.L1349:
 	mov	x1, #72
 	add	x0, x0, x1
-.L1313:
+.L1350:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1318
+	beq	.L1355
 	mov	x1, #32
 	add	x0, x0, x1
-.L1315:
+.L1352:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1317
+	beq	.L1354
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -7788,40 +7987,40 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1315
-.L1317:
+	b	.L1352
+.L1354:
 	mov	x1, #40
 	add	x0, x0, x1
-	b	.L1313
-.L1318:
+	b	.L1350
+.L1355:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L1319:
+.L1356:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1321
+	beq	.L1358
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L1319
-.L1321:
+	b	.L1356
+.L1358:
 	mov	x1, #72
 	add	x0, x0, x1
 	ldr	x1, [x0]
 	mov	x2, #15
 	add	x1, x1, x2
 	str	x1, [x0]
-.L1322:
+.L1359:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1329
-.L1323:
+	beq	.L1366
+.L1360:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1325
+	beq	.L1362
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L1323
-.L1325:
+	b	.L1360
+.L1362:
 	mov	x1, #-72
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -7830,22 +8029,22 @@ main:
 	str	x1, [x2]
 	mov	x1, #144
 	sub	x0, x0, x1
-.L1326:
+.L1363:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1328
+	beq	.L1365
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L1326
-.L1328:
+	b	.L1363
+.L1365:
 	mov	x1, #72
 	add	x0, x0, x1
 	ldr	x1, [x0]
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
-	b	.L1322
-.L1329:
+	b	.L1359
+.L1366:
 	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -7857,326 +8056,68 @@ main:
 	str	x1, [x2]
 	mov	x1, #144
 	add	x0, x0, x1
-.L1330:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1332
-	mov	x1, #-72
-	add	x0, x0, x1
-	b	.L1330
-.L1332:
-	mov	x1, #72
-	add	x0, x0, x1
-.L1333:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1383
-	mov	x1, #24
-	add	x0, x0, x1
-.L1335:
-	ldr	x1, [x0]
-	mov	x2, #-24
-	add	x2, x0, x2
-	cmp	w1, #0
-	beq	.L1337
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #-24
-	add	x1, x0, x1
-	ldr	x1, [x1]
-	mov	x2, #-1
-	add	x1, x1, x2
-	mov	x2, #-24
-	add	x2, x0, x2
-	str	x1, [x2]
-	b	.L1335
-.L1337:
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x0]
-	mov	x0, x2
-.L1339:
-	ldr	x2, [x0]
-	mov	x1, x0
-	mov	x0, #32
-	add	x0, x1, x0
-	cmp	w2, #0
-	beq	.L1354
-	mov	x3, #-1
-	add	x2, x2, x3
-	str	x2, [x1]
-	mov	x2, #24
-	add	x2, x1, x2
-	ldr	x1, [x2]
-	mov	x3, #-1
-	add	x1, x1, x3
-	str	x1, [x2]
-.L1341:
-	ldr	x1, [x0]
-	mov	x2, #-32
-	add	x2, x0, x2
-	cmp	w1, #0
-	beq	.L1343
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #-32
-	add	x1, x0, x1
-	ldr	x1, [x1]
-	mov	x2, #1
-	add	x1, x1, x2
-	mov	x2, #-32
-	add	x2, x0, x2
-	str	x1, [x2]
-	b	.L1341
-.L1343:
-	mov	x0, x2
-.L1344:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1339
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #32
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-	mov	x1, #72
-	sub	x0, x0, x1
-.L1346:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	bne	.L1353
-.L1347:
-	mov	x1, #32
-	add	x1, x0, x1
-	ldr	x1, [x1]
-	cmp	w1, #0
-	beq	.L1349
-	mov	x2, #-1
-	add	x1, x1, x2
-	mov	x2, #32
-	add	x2, x0, x2
-	str	x1, [x2]
-	b	.L1347
-.L1349:
-	mov	x2, #1
-	add	x1, x1, x2
-	mov	x2, #32
-	add	x2, x0, x2
-	str	x1, [x2]
-	mov	x1, #72
-	add	x0, x0, x1
-.L1350:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1352
-	mov	x1, #72
-	add	x0, x0, x1
-	b	.L1350
-.L1352:
-	mov	x1, #8
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-	b	.L1344
-.L1353:
-	mov	x1, #-72
-	add	x0, x0, x1
-	b	.L1346
-.L1354:
-	mov	x3, #1
-	add	x2, x2, x3
-	str	x2, [x1]
-.L1355:
-	ldr	x1, [x0]
-	mov	x2, #-32
-	add	x2, x0, x2
-	cmp	w1, #0
-	beq	.L1357
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #-32
-	add	x1, x0, x1
-	ldr	x1, [x1]
-	mov	x2, #-1
-	add	x1, x1, x2
-	mov	x2, #-32
-	add	x2, x0, x2
-	str	x1, [x2]
-	b	.L1355
-.L1357:
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x0]
-	mov	x0, x2
-.L1359:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1376
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #32
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #-1
-	add	x1, x1, x3
-	str	x1, [x2]
-	mov	x1, #24
-	add	x0, x0, x1
-.L1361:
-	ldr	x1, [x0]
-	mov	x2, #-24
-	add	x2, x0, x2
-	cmp	w1, #0
-	beq	.L1363
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #-24
-	add	x1, x0, x1
-	ldr	x1, [x1]
-	mov	x2, #1
-	add	x1, x1, x2
-	mov	x2, #-24
-	add	x2, x0, x2
-	str	x1, [x2]
-	b	.L1361
-.L1363:
-	mov	x0, x2
-.L1364:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1359
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #24
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-	mov	x1, #72
-	sub	x0, x0, x1
-.L1366:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	bne	.L1375
 .L1367:
-	mov	x1, #24
-	add	x1, x0, x1
-	ldr	x1, [x1]
+	ldr	x1, [x0]
 	cmp	w1, #0
 	beq	.L1369
-	mov	x2, #-1
-	add	x1, x1, x2
-	mov	x2, #24
-	add	x2, x0, x2
-	str	x1, [x2]
+	mov	x1, #-72
+	add	x0, x0, x1
 	b	.L1367
 .L1369:
-	mov	x2, #1
-	add	x1, x1, x2
-	mov	x2, #24
-	add	x2, x0, x2
-	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
 .L1370:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L1374
-.L1371:
-	mov	x1, #8
+	beq	.L1421
+	mov	x1, #24
+	add	x0, x0, x1
+.L1372:
+	ldr	x1, [x0]
+	mov	x2, #-24
+	add	x2, x0, x2
+	cmp	w1, #0
+	beq	.L1374
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #-24
 	add	x1, x0, x1
 	ldr	x1, [x1]
-	cmp	w1, #0
-	beq	.L1373
 	mov	x2, #-1
 	add	x1, x1, x2
-	mov	x2, #8
+	mov	x2, #-24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1371
-.L1373:
-	mov	x2, #1
-	add	x1, x1, x2
-	mov	x2, #8
-	add	x2, x0, x2
-	str	x1, [x2]
-	b	.L1364
+	b	.L1372
 .L1374:
-	mov	x1, #72
-	add	x0, x0, x1
-	b	.L1370
-.L1375:
-	mov	x1, #-72
-	add	x0, x0, x1
-	b	.L1366
+	mov	x17, x2
+	mov	x2, x1
+	mov	x1, x17
+	mov	x3, #1
+	add	x2, x2, x3
+	str	x2, [x0]
 .L1376:
-	mov	x2, #1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
-.L1377:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1382
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #-8
-	add	x0, x0, x1
-.L1379:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1381
-	mov	x1, #72
-	add	x0, x0, x1
-	b	.L1379
-.L1381:
-	mov	x1, #-64
-	add	x0, x0, x1
-	b	.L1377
-.L1382:
-	mov	x1, #64
-	add	x0, x0, x1
-	b	.L1333
-.L1383:
-	mov	x1, #-72
-	add	x0, x0, x1
-.L1384:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1386
-	mov	x1, #-72
-	add	x0, x0, x1
-	b	.L1384
-.L1386:
-	mov	x1, #16
-	add	x2, x0, x1
+	ldr	x2, [x1]
+	mov	x0, #32
+	add	x0, x1, x0
+	cmp	w2, #0
+	beq	.L1392
+	mov	x3, #-1
+	add	x2, x2, x3
+	str	x2, [x1]
+	mov	x2, #24
+	add	x2, x1, x2
 	ldr	x1, [x2]
 	mov	x3, #-1
 	add	x1, x1, x3
 	str	x1, [x2]
-	mov	x1, #32
-	add	x0, x0, x1
-.L1387:
+.L1378:
 	ldr	x1, [x0]
 	mov	x2, #-32
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1389
+	beq	.L1380
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -8188,15 +8129,13 @@ main:
 	mov	x2, #-32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1387
-.L1389:
+	b	.L1378
+.L1380:
 	mov	x0, x2
-.L1390:
+.L1381:
 	ldr	x1, [x0]
-	mov	x2, #16
-	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L308
+	beq	.L1391
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -8206,102 +8145,129 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-.L1392:
-	mov	x1, #16
+	mov	x1, #72
+	sub	x0, x0, x1
+.L1383:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	bne	.L1390
+.L1384:
+	mov	x1, #32
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L1390
+	beq	.L1386
 	mov	x2, #-1
 	add	x1, x1, x2
-	mov	x2, #16
-	add	x2, x0, x2
-	str	x1, [x2]
-	b	.L1392
-.L1394:
-	mov	x2, #-1
-	add	x1, x1, x2
-	mov	x2, #24
-	add	x2, x0, x2
-	str	x1, [x2]
-	b	.L1153
-.L1395:
-	mov	x1, #-72
-	add	x0, x0, x1
-	b	.L1152
-.L1396:
-	mov	x2, #-1
-	add	x1, x1, x2
-	mov	x2, #24
-	add	x2, x0, x2
-	str	x1, [x2]
-	b	.L931
-.L1397:
-	mov	x1, #-72
-	add	x0, x0, x1
-	b	.L930
-.L1398:
-	mov	x3, #-1
-	add	x2, x2, x3
-	str	x2, [x1]
 	mov	x2, #32
-	add	x2, x1, x2
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
+	add	x2, x0, x2
 	str	x1, [x2]
-.L1399:
+	b	.L1384
+.L1386:
+	mov	x2, #1
+	add	x1, x1, x2
+	mov	x2, #32
+	add	x2, x0, x2
+	str	x1, [x2]
+	mov	x1, #72
+	add	x0, x0, x1
+.L1387:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1407
+	beq	.L1389
+	mov	x1, #72
+	add	x0, x0, x1
+	b	.L1387
+.L1389:
 	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	mov	x1, #24
+	b	.L1381
+.L1390:
+	mov	x1, #-72
 	add	x0, x0, x1
-.L1401:
+	b	.L1383
+.L1391:
+	mov	x1, x0
+	b	.L1376
+.L1392:
+	mov	x3, #1
+	add	x2, x2, x3
+	str	x2, [x1]
+.L1393:
 	ldr	x1, [x0]
-	mov	x2, #-16
+	mov	x2, #-32
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1403
+	beq	.L1395
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
-	mov	x1, #-16
+	mov	x1, #-32
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	mov	x2, #-1
 	add	x1, x1, x2
-	mov	x2, #-16
+	mov	x2, #-32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1401
-.L1403:
-	mov	x0, x2
-.L1404:
+	b	.L1393
+.L1395:
+	mov	x17, x0
+	mov	x0, x1
+	mov	x1, x17
+	mov	x17, x2
+	mov	x2, x0
+	mov	x0, x17
+	mov	x3, #1
+	add	x2, x2, x3
+	str	x2, [x1]
+.L1397:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1406
+	beq	.L1414
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
-	mov	x1, #16
+	mov	x1, #32
 	add	x2, x0, x1
 	ldr	x1, [x2]
-	mov	x3, #1
+	mov	x3, #-1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1404
-.L1406:
-	mov	x1, #64
+	mov	x1, #24
 	add	x0, x0, x1
+.L1399:
+	ldr	x1, [x0]
+	mov	x2, #-24
+	add	x2, x0, x2
+	cmp	w1, #0
+	beq	.L1401
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #-24
+	add	x1, x0, x1
+	ldr	x1, [x1]
+	mov	x2, #1
+	add	x1, x1, x2
+	mov	x2, #-24
+	add	x2, x0, x2
+	str	x1, [x2]
 	b	.L1399
-.L1407:
-	mov	x1, #-64
+.L1401:
+	mov	x0, x2
+.L1402:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1397
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #24
 	add	x2, x0, x1
 	ldr	x1, [x2]
 	mov	x3, #1
@@ -8309,65 +8275,306 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	sub	x0, x0, x1
+.L1404:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	bne	.L1413
+.L1405:
+	mov	x1, #24
+	add	x1, x0, x1
+	ldr	x1, [x1]
+	cmp	w1, #0
+	beq	.L1407
+	mov	x2, #-1
+	add	x1, x1, x2
+	mov	x2, #24
+	add	x2, x0, x2
+	str	x1, [x2]
+	b	.L1405
+.L1407:
+	mov	x2, #1
+	add	x1, x1, x2
+	mov	x2, #24
+	add	x2, x0, x2
+	str	x1, [x2]
+	mov	x1, #72
+	add	x0, x0, x1
 .L1408:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1430
+	bne	.L1412
+.L1409:
 	mov	x1, #8
-	add	x0, x0, x1
-.L1410:
-	ldr	x2, [x0]
-	mov	x1, x0
-	mov	x0, #24
-	add	x0, x1, x0
-	cmp	w2, #0
-	bne	.L1420
+	add	x1, x0, x1
+	ldr	x1, [x1]
+	cmp	w1, #0
+	beq	.L1411
+	mov	x2, #-1
+	add	x1, x1, x2
+	mov	x2, #8
+	add	x2, x0, x2
+	str	x1, [x2]
+	b	.L1409
 .L1411:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1416
-	mov	x2, #-1
+	mov	x2, #1
 	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #-16
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
+	mov	x2, #8
+	add	x2, x0, x2
 	str	x1, [x2]
-	mov	x1, #8
-	sub	x0, x0, x1
+	b	.L1402
+.L1412:
+	mov	x1, #72
+	add	x0, x0, x1
+	b	.L1408
 .L1413:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1415
-	mov	x2, #-1
+	mov	x1, #-72
+	add	x0, x0, x1
+	b	.L1404
+.L1414:
+	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
-	mov	x1, #-8
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #-1
-	add	x1, x1, x3
-	str	x1, [x2]
-	mov	x1, #88
-	sub	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-	b	.L1413
-.L1415:
 	mov	x1, #8
 	add	x0, x0, x1
-	b	.L1411
-.L1416:
+.L1415:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1420
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
 	mov	x1, #-8
 	add	x0, x0, x1
 .L1417:
 	ldr	x1, [x0]
 	cmp	w1, #0
 	beq	.L1419
+	mov	x1, #72
+	add	x0, x0, x1
+	b	.L1417
+.L1419:
+	mov	x1, #-64
+	add	x0, x0, x1
+	b	.L1415
+.L1420:
+	mov	x1, #64
+	add	x0, x0, x1
+	b	.L1370
+.L1421:
+	mov	x1, #-72
+	add	x0, x0, x1
+.L1422:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1424
+	mov	x1, #-72
+	add	x0, x0, x1
+	b	.L1422
+.L1424:
+	mov	x1, #16
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #-1
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #32
+	add	x0, x0, x1
+.L1425:
+	ldr	x1, [x0]
+	mov	x2, #-32
+	add	x2, x0, x2
+	cmp	w1, #0
+	beq	.L1427
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #-32
+	add	x1, x0, x1
+	ldr	x1, [x1]
+	mov	x2, #1
+	add	x1, x1, x2
+	mov	x2, #-32
+	add	x2, x0, x2
+	str	x1, [x2]
+	b	.L1425
+.L1427:
+	mov	x0, x2
+.L1428:
+	ldr	x1, [x0]
+	mov	x2, #16
+	add	x2, x0, x2
+	cmp	w1, #0
+	beq	.L306
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #32
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+.L1430:
+	mov	x1, #16
+	add	x1, x0, x1
+	ldr	x1, [x1]
+	cmp	w1, #0
+	beq	.L1428
+	mov	x2, #-1
+	add	x1, x1, x2
+	mov	x2, #16
+	add	x2, x0, x2
+	str	x1, [x2]
+	b	.L1430
+.L1432:
+	mov	x2, #-1
+	add	x1, x1, x2
+	mov	x2, #24
+	add	x2, x0, x2
+	str	x1, [x2]
+	b	.L1190
+.L1433:
+	mov	x1, #-72
+	add	x0, x0, x1
+	b	.L1189
+.L1434:
+	mov	x2, #-1
+	add	x1, x1, x2
+	mov	x2, #24
+	add	x2, x0, x2
+	str	x1, [x2]
+	b	.L962
+.L1435:
+	mov	x1, #-72
+	add	x0, x0, x1
+	b	.L961
+.L1436:
+	mov	x3, #-1
+	add	x2, x2, x3
+	str	x2, [x1]
+	mov	x2, #32
+	add	x2, x1, x2
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+.L1437:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1445
+	mov	x1, #8
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #24
+	add	x0, x0, x1
+.L1439:
+	ldr	x1, [x0]
+	mov	x2, #-16
+	add	x2, x0, x2
+	cmp	w1, #0
+	beq	.L1441
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #-16
+	add	x1, x0, x1
+	ldr	x1, [x1]
+	mov	x2, #-1
+	add	x1, x1, x2
+	mov	x2, #-16
+	add	x2, x0, x2
+	str	x1, [x2]
+	b	.L1439
+.L1441:
+	mov	x0, x2
+.L1442:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1444
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #16
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+	b	.L1442
+.L1444:
+	mov	x1, #64
+	add	x0, x0, x1
+	b	.L1437
+.L1445:
+	mov	x1, #-64
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #72
+	sub	x0, x0, x1
+.L1446:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1469
+	mov	x1, #8
+	add	x1, x0, x1
+.L1448:
+	ldr	x2, [x1]
+	mov	x0, #24
+	add	x0, x1, x0
+	cmp	w2, #0
+	bne	.L1458
+.L1449:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1454
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #-16
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #8
+	sub	x0, x0, x1
+.L1451:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1453
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #-8
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #-1
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #88
+	sub	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+	b	.L1451
+.L1453:
+	mov	x1, #8
+	add	x0, x0, x1
+	b	.L1449
+.L1454:
+	mov	x1, #-8
+	add	x0, x0, x1
+.L1455:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1457
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -8377,12 +8584,12 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1417
-.L1419:
+	b	.L1455
+.L1457:
 	mov	x1, #-96
 	add	x0, x0, x1
-	b	.L1408
-.L1420:
+	b	.L1446
+.L1458:
 	mov	x3, #-1
 	add	x2, x2, x3
 	str	x2, [x1]
@@ -8392,10 +8599,10 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-.L1421:
+.L1459:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1426
+	beq	.L1464
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -8413,10 +8620,10 @@ main:
 	str	x1, [x2]
 	mov	x1, #8
 	sub	x0, x0, x1
-.L1423:
+.L1461:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1425
+	beq	.L1463
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -8426,18 +8633,18 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1423
-.L1425:
+	b	.L1461
+.L1463:
 	mov	x1, #8
 	add	x0, x0, x1
-	b	.L1421
-.L1426:
+	b	.L1459
+.L1464:
 	mov	x1, #-8
 	add	x0, x0, x1
-.L1427:
+.L1465:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1429
+	beq	.L1467
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -8453,209 +8660,53 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1427
-.L1429:
+	b	.L1465
+.L1467:
 	mov	x1, #-16
 	add	x0, x0, x1
-	b	.L1410
-.L1430:
+	mov	x1, x0
+	b	.L1448
+.L1469:
 	mov	x1, #40
 	add	x2, x0, x1
 	ldr	x1, [x2]
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L920
-.L1431:
+	mov	x1, x0
+	b	.L951
+.L1471:
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L816
-.L1432:
+	b	.L844
+.L1472:
 	mov	x3, #-1
 	add	x2, x2, x3
 	mov	x3, #24
 	add	x3, x0, x3
 	str	x2, [x3]
-	b	.L705
-.L1433:
+	b	.L733
+.L1473:
 	mov	x3, #-1
 	add	x2, x2, x3
 	mov	x3, #8
 	add	x3, x0, x3
 	str	x2, [x3]
-	b	.L704
-.L1434:
-	mov	x3, #-1
-	add	x2, x2, x3
-	str	x2, [x0]
-	mov	x2, x0
-	mov	x0, #32
-	add	x0, x2, x0
-	ldr	x0, [x0]
-	mov	x3, #1
-	add	x0, x0, x3
-	mov	x3, #32
-	add	x2, x2, x3
-	str	x0, [x2]
-	mov	x0, x1
-.L1436:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1438
-	mov	x1, #72
-	add	x0, x0, x1
-	b	.L1436
-.L1438:
-	mov	x1, #-72
-	add	x0, x0, x1
-.L1439:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L703
-	mov	x1, #8
-	add	x0, x0, x1
-.L1441:
-	ldr	x2, [x0]
-	mov	x1, x0
-	mov	x0, #8
-	add	x0, x1, x0
-	cmp	w2, #0
-	bne	.L1450
-.L1442:
-	ldr	x2, [x0]
-	mov	x1, x0
-	mov	x0, #8
-	add	x0, x1, x0
-	cmp	w2, #0
-	bne	.L1446
-.L1443:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1445
+	b	.L732
+.L1474:
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
-	mov	x1, #24
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-	b	.L1443
-.L1445:
-	mov	x1, #96
-	sub	x0, x0, x1
-	b	.L1439
-.L1446:
-	mov	x3, #-1
-	add	x2, x2, x3
-	str	x2, [x1]
-	mov	x2, #32
-	add	x2, x1, x2
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-.L1447:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1449
-	mov	x2, #-1
+	mov	x1, #-32
+	add	x1, x0, x1
+	ldr	x1, [x1]
+	mov	x2, #1
 	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #24
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #-1
-	add	x1, x1, x3
+	mov	x2, #-32
+	add	x2, x0, x2
 	str	x1, [x2]
-	mov	x1, #88
-	sub	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-	b	.L1447
-.L1449:
-	mov	x1, #-8
-	add	x0, x0, x1
-	b	.L1442
-.L1450:
-	mov	x3, #-1
-	add	x2, x2, x3
-	str	x2, [x1]
-	mov	x2, #40
-	add	x2, x1, x2
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-.L1451:
-	ldr	x2, [x0]
-	mov	x1, x0
-	mov	x0, #8
-	add	x0, x1, x0
-	cmp	w2, #0
-	bne	.L1455
-.L1452:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1454
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #24
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #-1
-	add	x1, x1, x3
-	str	x1, [x2]
-	mov	x1, #88
-	sub	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-	b	.L1452
-.L1454:
-	mov	x1, #-16
-	add	x0, x0, x1
-	b	.L1441
-.L1455:
-	mov	x3, #-1
-	add	x2, x2, x3
-	str	x2, [x1]
-	mov	x2, #32
-	add	x3, x1, x2
-	ldr	x2, [x3]
-	mov	x4, #-1
-	add	x2, x2, x4
-	str	x2, [x3]
-	mov	x2, #80
-	sub	x2, x1, x2
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-.L1456:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1458
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #24
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-	b	.L1456
-.L1458:
-	mov	x1, #-8
-	add	x0, x0, x1
-	b	.L1451
-.L1459:
+	b	.L702
+.L1475:
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -8665,12 +8716,12 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L561
-.L1460:
+	b	.L559
+.L1476:
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L331
-.L1461:
+	b	.L329
+.L1477:
 	mov	x0, #-16
 	add	x1, x2, x0
 	ldr	x0, [x1]
@@ -8679,12 +8730,12 @@ main:
 	str	x0, [x1]
 	mov	x0, #16
 	add	x0, x2, x0
-.L1462:
+.L1478:
 	ldr	x1, [x0]
 	mov	x2, #-32
 	add	x19, x0, x2
 	cmp	w1, #0
-	beq	.L1464
+	beq	.L1480
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -8696,17 +8747,17 @@ main:
 	mov	x2, #-32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1462
-.L1464:
+	b	.L1478
+.L1480:
 	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
-.L1465:
+.L1481:
 	ldr	x0, [x19]
 	mov	x1, #32
 	add	x20, x19, x1
 	cmp	w0, #0
-	beq	.L1467
+	beq	.L1483
 	mov	x1, #-1
 	add	x0, x0, x1
 	str	x0, [x19]
@@ -8722,204 +8773,203 @@ main:
 	sub	x0, x19, x0
 	ldr	x0, [x0]
 	bl	putchar
-	b	.L1465
-.L1467:
+	b	.L1481
+.L1483:
 	mov	x19, x20
-.L1468:
+.L1484:
 	ldr	x0, [x19]
 	cmp	w0, #0
-	bne	.L1690
-.L1469:
+	bne	.L1707
+.L1485:
 	mov	x1, #-24
 	add	x1, x19, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L1689
-.L1470:
+	bne	.L1706
+.L1486:
 	mov	x1, #16
 	sub	x1, x19, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L1688
-.L1471:
+	bne	.L1705
+.L1487:
 	mov	x1, #8
 	sub	x1, x19, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L1687
-.L1472:
+	bne	.L1704
+.L1488:
 	cmp	w0, #0
-	bne	.L1686
-.L1473:
+	bne	.L1703
+.L1489:
 	mov	x0, #8
 	add	x0, x19, x0
 	ldr	x0, [x0]
 	cmp	w0, #0
-	bne	.L1685
-.L1474:
+	bne	.L1702
+.L1490:
 	mov	x0, #16
 	add	x0, x19, x0
 	ldr	x0, [x0]
 	cmp	w0, #0
-	beq	.L1476
+	beq	.L1492
 	mov	x1, #-1
 	add	x0, x0, x1
 	mov	x1, #16
 	add	x1, x19, x1
 	str	x0, [x1]
-	b	.L1474
-.L1476:
+	b	.L1490
+.L1492:
 	mov	x0, #40
 	add	x0, x19, x0
-.L1477:
+.L1493:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1491
-.L1478:
+	beq	.L1507
+.L1494:
 	mov	x1, #8
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L1490
-.L1479:
+	bne	.L1506
+.L1495:
 	mov	x1, #16
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L1489
-.L1480:
+	bne	.L1505
+.L1496:
 	mov	x1, #24
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L1488
-.L1481:
+	bne	.L1504
+.L1497:
 	mov	x1, #32
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L1487
-.L1482:
+	bne	.L1503
+.L1498:
 	mov	x1, #40
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	bne	.L1486
-.L1483:
+	bne	.L1502
+.L1499:
 	mov	x1, #48
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L1485
+	beq	.L1501
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #48
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1483
-.L1485:
+	b	.L1499
+.L1501:
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L1477
-.L1486:
+	b	.L1493
+.L1502:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #40
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1482
-.L1487:
+	b	.L1498
+.L1503:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1481
-.L1488:
+	b	.L1497
+.L1504:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1480
-.L1489:
+	b	.L1496
+.L1505:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #16
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1479
-.L1490:
+	b	.L1495
+.L1506:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #8
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1478
-.L1491:
+	b	.L1494
+.L1507:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L1492:
+.L1508:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1494
+	beq	.L1510
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L1492
-.L1494:
+	b	.L1508
+.L1510:
 	mov	x1, #72
 	add	x0, x0, x1
-.L1495:
+.L1511:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1499
-.L1496:
+	beq	.L1515
+.L1512:
 	mov	x1, #40
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L1498
+	beq	.L1514
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #40
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1496
-.L1498:
+	b	.L1512
+.L1514:
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L1495
-.L1499:
+	b	.L1511
+.L1515:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L1500:
+.L1516:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1502
+	beq	.L1518
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L1500
-.L1502:
+	b	.L1516
+.L1518:
 	mov	x1, #8
-	add	x2, x0, x1
-	ldr	x0, [x2]
-	mov	x1, #11
 	add	x0, x0, x1
-	str	x0, [x2]
-.L1503:
-	ldr	x0, [x2]
-	cmp	w0, #0
-	beq	.L1508
-	mov	x1, #-1
-	add	x0, x0, x1
-	str	x0, [x2]
-	mov	x0, x2
-.L1506:
+	ldr	x1, [x0]
+	mov	x2, #11
+	add	x1, x1, x2
+	str	x1, [x0]
+.L1519:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1524
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+.L1521:
 	ldr	x1, [x0]
 	mov	x2, #72
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1503
+	beq	.L1523
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -8931,38 +8981,41 @@ main:
 	mov	x2, #72
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1506
-.L1508:
-	mov	x0, #32
-	add	x1, x2, x0
-	ldr	x0, [x1]
+	b	.L1521
+.L1523:
+	mov	x0, x2
+	b	.L1519
+.L1524:
+	mov	x1, #32
+	add	x2, x0, x1
+	ldr	x1, [x2]
 	mov	x3, #1
-	add	x0, x0, x3
-	str	x0, [x1]
-	mov	x0, #104
-	add	x1, x2, x0
-	ldr	x0, [x1]
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #104
+	add	x2, x0, x1
+	ldr	x1, [x2]
 	mov	x3, #1
-	add	x0, x0, x3
-	str	x0, [x1]
-	mov	x0, #8
-	sub	x0, x2, x0
-.L1509:
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #8
+	sub	x0, x0, x1
+.L1525:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1511
+	beq	.L1527
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L1509
-.L1511:
+	b	.L1525
+.L1527:
 	mov	x1, #56
 	add	x0, x0, x1
-.L1512:
+.L1528:
 	ldr	x1, [x0]
 	mov	x2, #-56
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1514
+	beq	.L1530
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -8974,15 +9027,15 @@ main:
 	mov	x2, #-56
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1512
-.L1514:
+	b	.L1528
+.L1530:
 	mov	x0, x2
-.L1515:
+.L1531:
 	ldr	x1, [x0]
 	mov	x2, #56
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1536
+	beq	.L1552
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -8994,40 +9047,40 @@ main:
 	mov	x2, #56
 	add	x2, x0, x2
 	str	x1, [x2]
-.L1517:
+.L1533:
 	cmp	w1, #0
-	beq	.L1519
+	beq	.L1535
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #56
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1517
-.L1519:
+	b	.L1533
+.L1535:
 	mov	x1, #72
 	add	x0, x0, x1
-.L1520:
+.L1536:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1522
+	beq	.L1538
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L1520
-.L1522:
+	b	.L1536
+.L1538:
 	mov	x1, #72
 	sub	x0, x0, x1
-.L1523:
+.L1539:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1515
+	beq	.L1531
 	mov	x1, #56
 	add	x0, x0, x1
-.L1525:
+.L1541:
 	ldr	x1, [x0]
 	mov	x2, #-48
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1527
+	beq	.L1543
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -9039,13 +9092,13 @@ main:
 	mov	x2, #-48
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1525
-.L1527:
+	b	.L1541
+.L1543:
 	mov	x0, x2
-.L1528:
+.L1544:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1535
+	beq	.L1551
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -9057,23 +9110,23 @@ main:
 	str	x1, [x2]
 	mov	x1, #8
 	sub	x0, x0, x1
-.L1530:
+.L1546:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L1534
-.L1531:
+	bne	.L1550
+.L1547:
 	mov	x1, #56
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L1533
+	beq	.L1549
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #56
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1531
-.L1533:
+	b	.L1547
+.L1549:
 	mov	x2, #1
 	add	x1, x1, x2
 	mov	x2, #56
@@ -9081,23 +9134,23 @@ main:
 	str	x1, [x2]
 	mov	x1, #80
 	add	x0, x0, x1
-	b	.L1528
-.L1534:
+	b	.L1544
+.L1550:
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L1530
-.L1535:
+	b	.L1546
+.L1551:
 	mov	x1, #80
 	sub	x0, x0, x1
-	b	.L1523
-.L1536:
+	b	.L1539
+.L1552:
 	mov	x0, x2
-.L1537:
+.L1553:
 	ldr	x1, [x0]
 	mov	x2, #-56
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1539
+	beq	.L1555
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -9109,15 +9162,15 @@ main:
 	mov	x2, #-56
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1537
-.L1539:
+	b	.L1553
+.L1555:
 	mov	x1, x2
-.L1540:
+.L1556:
 	ldr	x0, [x1]
 	mov	x2, #56
 	add	x2, x1, x2
 	cmp	w0, #0
-	beq	.L1580
+	beq	.L1596
 	mov	x2, #-1
 	add	x0, x0, x2
 	str	x0, [x1]
@@ -9131,10 +9184,10 @@ main:
 	str	x0, [x2]
 	mov	x0, #72
 	add	x0, x1, x0
-.L1542:
+.L1558:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1550
+	beq	.L1566
 	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -9143,12 +9196,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #40
 	add	x0, x0, x1
-.L1544:
+.L1560:
 	ldr	x1, [x0]
 	mov	x2, #-32
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1546
+	beq	.L1562
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -9160,13 +9213,13 @@ main:
 	mov	x2, #-32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1544
-.L1546:
+	b	.L1560
+.L1562:
 	mov	x0, x2
-.L1547:
+.L1563:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1549
+	beq	.L1565
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -9176,12 +9229,12 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1547
-.L1549:
+	b	.L1563
+.L1565:
 	mov	x1, #64
 	add	x0, x0, x1
-	b	.L1542
-.L1550:
+	b	.L1558
+.L1566:
 	mov	x1, #-16
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -9190,16 +9243,16 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	sub	x0, x0, x1
-.L1551:
+.L1567:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1556
+	beq	.L1572
 	mov	x1, #40
 	add	x0, x0, x1
-.L1553:
+.L1569:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1555
+	beq	.L1571
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -9209,50 +9262,50 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1553
-.L1555:
+	b	.L1569
+.L1571:
 	mov	x1, #-112
 	add	x0, x0, x1
-	b	.L1551
-.L1556:
+	b	.L1567
+.L1572:
 	mov	x1, #72
 	add	x0, x0, x1
-.L1557:
+.L1573:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1559
+	beq	.L1575
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L1557
-.L1559:
+	b	.L1573
+.L1575:
 	mov	x1, #72
 	sub	x1, x0, x1
-.L1560:
+.L1576:
 	ldr	x2, [x1]
 	mov	x0, #56
 	add	x0, x1, x0
 	cmp	w2, #0
-	beq	.L1576
-.L1561:
+	beq	.L1592
+.L1577:
 	mov	x3, #8
 	add	x3, x1, x3
 	ldr	x3, [x3]
 	cmp	w3, #0
-	beq	.L1563
+	beq	.L1579
 	mov	x4, #-1
 	add	x3, x3, x4
 	mov	x4, #8
 	add	x4, x1, x4
 	str	x3, [x4]
-	b	.L1561
-.L1563:
+	b	.L1577
+.L1579:
 	mov	x3, #-1
 	add	x2, x2, x3
 	str	x2, [x1]
-.L1564:
+.L1580:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1572
+	beq	.L1588
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -9264,12 +9317,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #48
 	sub	x0, x0, x1
-.L1566:
+.L1582:
 	ldr	x1, [x0]
 	mov	x2, #-8
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1568
+	beq	.L1584
 	mov	x2, #-8
 	add	x2, x0, x2
 	ldr	x2, [x2]
@@ -9287,13 +9340,13 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1566
-.L1568:
+	b	.L1582
+.L1584:
 	mov	x0, x2
-.L1569:
+.L1585:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1571
+	beq	.L1587
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -9303,18 +9356,18 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1569
-.L1571:
+	b	.L1585
+.L1587:
 	mov	x1, #56
 	add	x0, x0, x1
-	b	.L1564
-.L1572:
+	b	.L1580
+.L1588:
 	mov	x1, #-48
 	add	x0, x0, x1
-.L1573:
+.L1589:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1575
+	beq	.L1591
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -9324,8 +9377,8 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1573
-.L1575:
+	b	.L1589
+.L1591:
 	mov	x1, #-8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -9334,8 +9387,8 @@ main:
 	str	x1, [x2]
 	mov	x1, #80
 	sub	x1, x0, x1
-	b	.L1560
-.L1576:
+	b	.L1576
+.L1592:
 	mov	x0, #56
 	add	x0, x1, x0
 	ldr	x0, [x0]
@@ -9344,36 +9397,38 @@ main:
 	mov	x2, #56
 	add	x2, x1, x2
 	str	x0, [x2]
-.L1577:
+.L1593:
 	mov	x0, #24
 	add	x0, x1, x0
 	ldr	x0, [x0]
 	cmp	w0, #0
-	beq	.L1579
+	beq	.L1595
 	mov	x2, #-1
 	add	x0, x0, x2
 	mov	x2, #24
 	add	x2, x1, x2
 	str	x0, [x2]
-	b	.L1577
-.L1579:
+	b	.L1593
+.L1595:
 	mov	x2, #1
 	add	x0, x0, x2
 	mov	x2, #24
 	add	x2, x1, x2
 	str	x0, [x2]
-	b	.L1540
-.L1580:
+	b	.L1556
+.L1596:
+	mov	x17, x2
+	mov	x2, x0
+	mov	x0, x17
 	mov	x3, #1
-	add	x0, x0, x3
-	str	x0, [x1]
-	mov	x0, x2
-.L1582:
+	add	x2, x2, x3
+	str	x2, [x1]
+.L1598:
 	ldr	x1, [x0]
 	mov	x2, #-56
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1584
+	beq	.L1600
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -9385,16 +9440,21 @@ main:
 	mov	x2, #-56
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1582
-.L1584:
+	b	.L1598
+.L1600:
+	mov	x17, x0
+	mov	x0, x1
+	mov	x1, x17
+	mov	x17, x2
+	mov	x2, x0
+	mov	x0, x17
 	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x0]
-	mov	x0, x2
-.L1586:
+	add	x2, x2, x3
+	str	x2, [x1]
+.L1602:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1684
+	beq	.L1701
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -9406,16 +9466,16 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
-.L1588:
+.L1604:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1593
+	beq	.L1609
 	mov	x1, #40
 	add	x0, x0, x1
-.L1590:
+.L1606:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1592
+	beq	.L1608
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -9425,50 +9485,48 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1590
-.L1592:
+	b	.L1606
+.L1608:
 	mov	x1, #32
 	add	x0, x0, x1
-	b	.L1588
-.L1593:
+	b	.L1604
+.L1609:
 	mov	x1, #-72
-	add	x1, x0, x1
-	mov	x0, x1
-.L1595:
+	add	x0, x0, x1
+.L1610:
 	ldr	x1, [x0]
 	mov	x2, #8
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1610
-.L1596:
+	beq	.L1626
+.L1611:
 	mov	x2, #8
 	add	x2, x0, x2
 	ldr	x2, [x2]
 	cmp	w2, #0
-	beq	.L1598
+	beq	.L1613
 	mov	x3, #-1
 	add	x2, x2, x3
 	mov	x3, #8
 	add	x3, x0, x3
 	str	x2, [x3]
-	b	.L1596
-.L1598:
+	b	.L1611
+.L1613:
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #56
-	add	x0, x0, x1
-.L1599:
-	ldr	x2, [x0]
-	mov	x1, x0
+	add	x1, x0, x1
+.L1614:
+	ldr	x2, [x1]
 	mov	x0, #48
 	sub	x0, x1, x0
 	cmp	w2, #0
-	bne	.L1603
-.L1600:
+	bne	.L1618
+.L1615:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1602
+	beq	.L1617
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -9478,8 +9536,8 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1600
-.L1602:
+	b	.L1615
+.L1617:
 	mov	x1, #-8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -9488,8 +9546,8 @@ main:
 	str	x1, [x2]
 	mov	x1, #80
 	sub	x0, x0, x1
-	b	.L1595
-.L1603:
+	b	.L1610
+.L1618:
 	mov	x3, #-1
 	add	x2, x2, x3
 	str	x2, [x1]
@@ -9499,12 +9557,12 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-.L1604:
+.L1619:
 	ldr	x1, [x0]
 	mov	x2, #-8
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1606
+	beq	.L1621
 	mov	x2, #-8
 	add	x2, x0, x2
 	ldr	x2, [x2]
@@ -9522,13 +9580,13 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1604
-.L1606:
+	b	.L1619
+.L1621:
 	mov	x0, x2
-.L1607:
+.L1622:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1609
+	beq	.L1624
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -9538,35 +9596,37 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1607
-.L1609:
+	b	.L1622
+.L1624:
 	mov	x1, #56
 	add	x0, x0, x1
-	b	.L1599
-.L1610:
 	mov	x1, x0
-	mov	x0, #8
-	add	x0, x1, x0
-	ldr	x0, [x0]
+	b	.L1614
+.L1626:
+	mov	x17, x2
+	mov	x2, x0
+	mov	x0, x17
+	mov	x1, #8
+	add	x1, x2, x1
+	ldr	x1, [x1]
 	mov	x3, #5
-	add	x0, x0, x3
-	mov	x3, #8
 	add	x1, x1, x3
-	str	x0, [x1]
-.L1612:
-	ldr	x0, [x2]
-	cmp	w0, #0
-	beq	.L1617
-	mov	x1, #-1
-	add	x0, x0, x1
-	str	x0, [x2]
-	mov	x0, x2
-.L1615:
+	mov	x3, #8
+	add	x2, x2, x3
+	str	x1, [x2]
+.L1628:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1633
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+.L1630:
 	ldr	x1, [x0]
 	mov	x2, #72
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1612
+	beq	.L1632
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -9578,38 +9638,41 @@ main:
 	mov	x2, #72
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1615
-.L1617:
-	mov	x0, #32
-	add	x1, x2, x0
-	ldr	x0, [x1]
+	b	.L1630
+.L1632:
+	mov	x0, x2
+	b	.L1628
+.L1633:
+	mov	x1, #32
+	add	x2, x0, x1
+	ldr	x1, [x2]
 	mov	x3, #1
-	add	x0, x0, x3
-	str	x0, [x1]
-	mov	x0, #8
-	sub	x0, x2, x0
-.L1618:
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #8
+	sub	x0, x0, x1
+.L1634:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1620
+	beq	.L1636
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L1618
-.L1620:
+	b	.L1634
+.L1636:
 	mov	x1, #72
 	add	x0, x0, x1
-.L1621:
+.L1637:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1670
+	beq	.L1687
 	mov	x1, #40
 	add	x0, x0, x1
-.L1623:
+.L1639:
 	ldr	x1, [x0]
 	mov	x2, #-40
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1625
+	beq	.L1641
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -9621,19 +9684,20 @@ main:
 	mov	x2, #-40
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1623
-.L1625:
+	b	.L1639
+.L1641:
+	mov	x17, x2
+	mov	x2, x1
+	mov	x1, x17
 	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x0]
-	mov	x0, x2
-.L1627:
-	ldr	x2, [x0]
-	mov	x1, x0
+	add	x2, x2, x3
+	str	x2, [x0]
+.L1643:
+	ldr	x2, [x1]
 	mov	x0, #56
 	add	x0, x1, x0
 	cmp	w2, #0
-	beq	.L1642
+	beq	.L1659
 	mov	x3, #-1
 	add	x2, x2, x3
 	str	x2, [x1]
@@ -9643,10 +9707,10 @@ main:
 	mov	x3, #-1
 	add	x1, x1, x3
 	str	x1, [x2]
-.L1629:
+.L1645:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1631
+	beq	.L1647
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -9656,14 +9720,14 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1629
-.L1631:
+	b	.L1645
+.L1647:
 	mov	x1, #56
 	sub	x0, x0, x1
-.L1632:
+.L1648:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1627
+	beq	.L1658
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -9675,23 +9739,23 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	sub	x0, x0, x1
-.L1634:
+.L1650:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L1641
-.L1635:
+	bne	.L1657
+.L1651:
 	mov	x1, #32
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L1637
+	beq	.L1653
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1635
-.L1637:
+	b	.L1651
+.L1653:
 	mov	x2, #1
 	add	x1, x1, x2
 	mov	x2, #32
@@ -9699,33 +9763,36 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
-.L1638:
+.L1654:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1640
+	beq	.L1656
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L1638
-.L1640:
+	b	.L1654
+.L1656:
 	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1632
-.L1641:
+	b	.L1648
+.L1657:
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L1634
-.L1642:
+	b	.L1650
+.L1658:
+	mov	x1, x0
+	b	.L1643
+.L1659:
 	mov	x3, #1
 	add	x2, x2, x3
 	str	x2, [x1]
-.L1643:
+.L1660:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1645
+	beq	.L1662
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -9735,17 +9802,17 @@ main:
 	mov	x3, #-1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1643
-.L1645:
+	b	.L1660
+.L1662:
 	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #-56
 	add	x0, x0, x1
-.L1646:
+.L1663:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1663
+	beq	.L1680
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -9757,12 +9824,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #40
 	add	x0, x0, x1
-.L1648:
+.L1665:
 	ldr	x1, [x0]
 	mov	x2, #-40
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1650
+	beq	.L1667
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -9774,13 +9841,13 @@ main:
 	mov	x2, #-40
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1648
-.L1650:
+	b	.L1665
+.L1667:
 	mov	x0, x2
-.L1651:
+.L1668:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1646
+	beq	.L1663
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -9792,23 +9859,23 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	sub	x0, x0, x1
-.L1653:
+.L1670:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L1662
-.L1654:
+	bne	.L1679
+.L1671:
 	mov	x1, #24
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L1656
+	beq	.L1673
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1654
-.L1656:
+	b	.L1671
+.L1673:
 	mov	x2, #1
 	add	x1, x1, x2
 	mov	x2, #24
@@ -9816,107 +9883,106 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
-.L1657:
+.L1674:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L1661
-.L1658:
+	bne	.L1678
+.L1675:
 	mov	x1, #8
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L1660
+	beq	.L1677
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #8
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1658
-.L1660:
+	b	.L1675
+.L1677:
 	mov	x2, #1
 	add	x1, x1, x2
 	mov	x2, #8
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1651
-.L1661:
+	b	.L1668
+.L1678:
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L1657
-.L1662:
+	b	.L1674
+.L1679:
 	mov	x1, #72
 	sub	x0, x0, x1
-	b	.L1653
-.L1663:
+	b	.L1670
+.L1680:
 	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #8
 	add	x0, x0, x1
-.L1664:
+.L1681:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1669
+	beq	.L1686
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #-8
 	add	x0, x0, x1
-.L1666:
+.L1683:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1668
+	beq	.L1685
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L1666
-.L1668:
+	b	.L1683
+.L1685:
 	mov	x1, #-64
 	add	x0, x0, x1
-	b	.L1664
-.L1669:
+	b	.L1681
+.L1686:
 	mov	x1, #64
 	add	x0, x0, x1
-	b	.L1621
-.L1670:
+	b	.L1637
+.L1687:
 	mov	x1, #72
 	sub	x0, x0, x1
-.L1671:
+.L1688:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L1683
-.L1672:
+	bne	.L1700
+.L1689:
 	mov	x1, #32
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L1674
+	beq	.L1691
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1672
-.L1674:
+	b	.L1689
+.L1691:
 	mov	x1, #8
-	add	x2, x0, x1
-	ldr	x0, [x2]
-	mov	x1, #5
 	add	x0, x0, x1
-	str	x0, [x2]
-.L1675:
-	ldr	x0, [x2]
-	cmp	w0, #0
-	beq	.L1680
-	mov	x1, #-1
-	add	x0, x0, x1
-	str	x0, [x2]
-	mov	x0, x2
-.L1678:
+	ldr	x1, [x0]
+	mov	x2, #5
+	add	x1, x1, x2
+	str	x1, [x0]
+.L1692:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1697
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+.L1694:
 	ldr	x1, [x0]
 	mov	x2, #72
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1675
+	beq	.L1696
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -9928,65 +9994,68 @@ main:
 	mov	x2, #72
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1678
-.L1680:
-	mov	x0, #32
-	add	x1, x2, x0
-	ldr	x0, [x1]
+	b	.L1694
+.L1696:
+	mov	x0, x2
+	b	.L1692
+.L1697:
+	mov	x1, #32
+	add	x2, x0, x1
+	ldr	x1, [x2]
 	mov	x3, #-1
-	add	x0, x0, x3
-	str	x0, [x1]
-	mov	x0, #8
-	sub	x0, x2, x0
-.L1681:
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #8
+	sub	x0, x0, x1
+.L1698:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1586
+	beq	.L1602
 	mov	x1, #72
 	sub	x0, x0, x1
-	b	.L1681
-.L1683:
+	b	.L1698
+.L1700:
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L1671
-.L1684:
+	b	.L1688
+.L1701:
 	mov	x1, #24
 	add	x1, x0, x1
-	b	.L63
-.L1685:
+	b	.L60
+.L1702:
 	mov	x1, #-1
 	add	x0, x0, x1
 	mov	x1, #8
 	add	x1, x19, x1
 	str	x0, [x1]
-	b	.L1473
-.L1686:
+	b	.L1489
+.L1703:
 	mov	x1, #-1
 	add	x0, x0, x1
 	str	x0, [x19]
-	b	.L1472
-.L1687:
+	b	.L1488
+.L1704:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #8
 	sub	x2, x19, x2
 	str	x1, [x2]
-	b	.L1471
-.L1688:
+	b	.L1487
+.L1705:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #16
 	sub	x2, x19, x2
 	str	x1, [x2]
-	b	.L1470
-.L1689:
+	b	.L1486
+.L1706:
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #-24
 	add	x2, x19, x2
 	str	x1, [x2]
-	b	.L1469
-.L1690:
+	b	.L1485
+.L1707:
 	mov	x1, #-1
 	add	x0, x0, x1
 	str	x0, [x19]
@@ -9994,8 +10063,8 @@ main:
 	add	x0, x19, x0
 	ldr	x0, [x0]
 	bl	putchar
-	b	.L1468
-.L1691:
+	b	.L1484
+.L1708:
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -10005,79 +10074,78 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-.L1692:
+.L1709:
 	mov	x1, #16
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L307
+	beq	.L305
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #16
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1692
-.L1694:
+	b	.L1709
+.L1711:
 	mov	x2, #-1
 	add	x0, x0, x2
 	str	x0, [x1]
-	b	.L64
-.L1695:
+	b	.L61
+.L1712:
 	mov	x0, #-32
 	add	x0, x1, x0
 	ldr	x0, [x0]
 	bl	putchar
-.L1696:
+.L1713:
 	ldr	x0, [x19]
 	cmp	w0, #0
-	beq	.L1700
-.L1697:
+	beq	.L1717
+.L1714:
 	mov	x0, #48
 	add	x0, x19, x0
 	ldr	x0, [x0]
 	cmp	w0, #0
-	beq	.L1699
+	beq	.L1716
 	mov	x1, #-1
 	add	x0, x0, x1
 	mov	x1, #48
 	add	x1, x19, x1
 	str	x0, [x1]
-	b	.L1697
-.L1699:
+	b	.L1714
+.L1716:
 	mov	x0, #72
 	add	x19, x19, x0
-	b	.L1696
-.L1700:
+	b	.L1713
+.L1717:
 	mov	x0, #-72
 	add	x0, x19, x0
-.L1701:
+.L1718:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1703
+	beq	.L1720
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L1701
-.L1703:
+	b	.L1718
+.L1720:
 	mov	x1, #8
-	add	x2, x0, x1
-	ldr	x0, [x2]
-	mov	x1, #10
 	add	x0, x0, x1
-	str	x0, [x2]
-.L1704:
-	ldr	x0, [x2]
-	cmp	w0, #0
-	beq	.L1709
-	mov	x1, #-1
-	add	x0, x0, x1
-	str	x0, [x2]
-	mov	x0, x2
-.L1707:
+	ldr	x1, [x0]
+	mov	x2, #10
+	add	x1, x1, x2
+	str	x1, [x0]
+.L1721:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1726
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+.L1723:
 	ldr	x1, [x0]
 	mov	x2, #72
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1704
+	beq	.L1725
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -10089,36 +10157,39 @@ main:
 	mov	x2, #72
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1707
-.L1709:
-	mov	x0, #40
-	add	x1, x2, x0
-	ldr	x0, [x1]
+	b	.L1723
+.L1725:
+	mov	x0, x2
+	b	.L1721
+.L1726:
+	mov	x1, #40
+	add	x2, x0, x1
+	ldr	x1, [x2]
 	mov	x3, #1
-	add	x0, x0, x3
-	str	x0, [x1]
-	mov	x0, #112
-	add	x1, x2, x0
-	ldr	x0, [x1]
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #112
+	add	x2, x0, x1
+	ldr	x1, [x2]
 	mov	x3, #1
-	add	x0, x0, x3
-	str	x0, [x1]
-	mov	x0, #8
-	sub	x0, x2, x0
-.L1710:
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #8
+	sub	x0, x0, x1
+.L1727:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1712
+	beq	.L1729
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L1710
-.L1712:
+	b	.L1727
+.L1729:
 	mov	x1, #64
 	add	x0, x0, x1
-.L1713:
+.L1730:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1715
+	beq	.L1732
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -10128,16 +10199,16 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1713
-.L1715:
+	b	.L1730
+.L1732:
 	mov	x1, #-64
 	add	x0, x0, x1
-.L1716:
+.L1733:
 	ldr	x1, [x0]
 	mov	x2, #64
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1737
+	beq	.L1754
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -10149,40 +10220,40 @@ main:
 	mov	x2, #64
 	add	x2, x0, x2
 	str	x1, [x2]
-.L1718:
+.L1735:
 	cmp	w1, #0
-	beq	.L1720
+	beq	.L1737
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #64
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1718
-.L1720:
+	b	.L1735
+.L1737:
 	mov	x1, #72
 	add	x0, x0, x1
-.L1721:
+.L1738:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1723
+	beq	.L1740
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L1721
-.L1723:
+	b	.L1738
+.L1740:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L1724:
+.L1741:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1716
+	beq	.L1733
 	mov	x1, #64
 	add	x0, x0, x1
-.L1726:
+.L1743:
 	ldr	x1, [x0]
 	mov	x2, #-56
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1728
+	beq	.L1745
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -10194,13 +10265,13 @@ main:
 	mov	x2, #-56
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1726
-.L1728:
+	b	.L1743
+.L1745:
 	mov	x0, x2
-.L1729:
+.L1746:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1736
+	beq	.L1753
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -10212,23 +10283,23 @@ main:
 	str	x1, [x2]
 	mov	x1, #8
 	sub	x0, x0, x1
-.L1731:
+.L1748:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L1735
-.L1732:
+	bne	.L1752
+.L1749:
 	mov	x1, #64
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L1734
+	beq	.L1751
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #64
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1732
-.L1734:
+	b	.L1749
+.L1751:
 	mov	x2, #1
 	add	x1, x1, x2
 	mov	x2, #64
@@ -10236,21 +10307,21 @@ main:
 	str	x1, [x2]
 	mov	x1, #80
 	add	x0, x0, x1
-	b	.L1729
-.L1735:
+	b	.L1746
+.L1752:
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L1731
-.L1736:
+	b	.L1748
+.L1753:
 	mov	x1, #-80
 	add	x0, x0, x1
-	b	.L1724
-.L1737:
+	b	.L1741
+.L1754:
 	mov	x0, x2
-.L1738:
+.L1755:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1740
+	beq	.L1757
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -10260,16 +10331,16 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1738
-.L1740:
+	b	.L1755
+.L1757:
 	mov	x1, #-64
 	add	x1, x0, x1
-.L1741:
+.L1758:
 	ldr	x0, [x1]
 	mov	x2, #64
 	add	x2, x1, x2
 	cmp	w0, #0
-	beq	.L1781
+	beq	.L1798
 	mov	x2, #-1
 	add	x0, x0, x2
 	str	x0, [x1]
@@ -10283,10 +10354,10 @@ main:
 	str	x0, [x2]
 	mov	x0, #72
 	add	x0, x1, x0
-.L1743:
+.L1760:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1751
+	beq	.L1768
 	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -10295,12 +10366,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #48
 	add	x0, x0, x1
-.L1745:
+.L1762:
 	ldr	x1, [x0]
 	mov	x2, #-40
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1747
+	beq	.L1764
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -10312,13 +10383,13 @@ main:
 	mov	x2, #-40
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1745
-.L1747:
+	b	.L1762
+.L1764:
 	mov	x0, x2
-.L1748:
+.L1765:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1750
+	beq	.L1767
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -10328,12 +10399,12 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1748
-.L1750:
+	b	.L1765
+.L1767:
 	mov	x1, #64
 	add	x0, x0, x1
-	b	.L1743
-.L1751:
+	b	.L1760
+.L1768:
 	mov	x1, #-8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -10342,16 +10413,16 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	sub	x0, x0, x1
-.L1752:
+.L1769:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1757
+	beq	.L1774
 	mov	x1, #48
 	add	x0, x0, x1
-.L1754:
+.L1771:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1756
+	beq	.L1773
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -10361,50 +10432,50 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1754
-.L1756:
+	b	.L1771
+.L1773:
 	mov	x1, #-120
 	add	x0, x0, x1
-	b	.L1752
-.L1757:
+	b	.L1769
+.L1774:
 	mov	x1, #72
 	add	x0, x0, x1
-.L1758:
+.L1775:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1760
+	beq	.L1777
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L1758
-.L1760:
+	b	.L1775
+.L1777:
 	mov	x1, #-72
 	add	x1, x0, x1
-.L1761:
+.L1778:
 	ldr	x2, [x1]
 	mov	x0, #64
 	add	x0, x1, x0
 	cmp	w2, #0
-	beq	.L1777
-.L1762:
+	beq	.L1794
+.L1779:
 	mov	x3, #8
 	add	x3, x1, x3
 	ldr	x3, [x3]
 	cmp	w3, #0
-	beq	.L1764
+	beq	.L1781
 	mov	x4, #-1
 	add	x3, x3, x4
 	mov	x4, #8
 	add	x4, x1, x4
 	str	x3, [x4]
-	b	.L1762
-.L1764:
+	b	.L1779
+.L1781:
 	mov	x3, #-1
 	add	x2, x2, x3
 	str	x2, [x1]
-.L1765:
+.L1782:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1773
+	beq	.L1790
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -10416,12 +10487,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #56
 	sub	x0, x0, x1
-.L1767:
+.L1784:
 	ldr	x1, [x0]
 	mov	x2, #-8
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1769
+	beq	.L1786
 	mov	x2, #-8
 	add	x2, x0, x2
 	ldr	x2, [x2]
@@ -10439,13 +10510,13 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1767
-.L1769:
+	b	.L1784
+.L1786:
 	mov	x0, x2
-.L1770:
+.L1787:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1772
+	beq	.L1789
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -10455,114 +10526,13 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1770
-.L1772:
-	mov	x1, #64
-	add	x0, x0, x1
-	b	.L1765
-.L1773:
-	mov	x1, #-56
-	add	x0, x0, x1
-.L1774:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1776
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #56
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-	b	.L1774
-.L1776:
-	mov	x1, #-8
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x2]
-	mov	x1, #80
-	sub	x1, x0, x1
-	b	.L1761
-.L1777:
-	mov	x0, #64
-	add	x0, x1, x0
-	ldr	x0, [x0]
-	mov	x2, #-1
-	add	x0, x0, x2
-	mov	x2, #64
-	add	x2, x1, x2
-	str	x0, [x2]
-.L1778:
-	mov	x0, #24
-	add	x0, x1, x0
-	ldr	x0, [x0]
-	cmp	w0, #0
-	beq	.L1780
-	mov	x2, #-1
-	add	x0, x0, x2
-	mov	x2, #24
-	add	x2, x1, x2
-	str	x0, [x2]
-	b	.L1778
-.L1780:
-	mov	x2, #1
-	add	x0, x0, x2
-	mov	x2, #24
-	add	x2, x1, x2
-	str	x0, [x2]
-	b	.L1741
-.L1781:
-	mov	x3, #1
-	add	x0, x0, x3
-	str	x0, [x1]
-	mov	x0, x2
-.L1783:
-	ldr	x1, [x0]
-	mov	x2, #-64
-	add	x2, x0, x2
-	cmp	w1, #0
-	beq	.L1785
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #-64
-	add	x1, x0, x1
-	ldr	x1, [x1]
-	mov	x2, #-1
-	add	x1, x1, x2
-	mov	x2, #-64
-	add	x2, x0, x2
-	str	x1, [x2]
-	b	.L1783
-.L1785:
-	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x0]
-	mov	x0, x2
-.L1787:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1886
-	mov	x2, #-1
-	add	x1, x1, x2
-	str	x1, [x0]
-	mov	x1, #64
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #-1
-	add	x1, x1, x3
-	str	x1, [x2]
-	mov	x1, #72
-	add	x0, x0, x1
+	b	.L1787
 .L1789:
-	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	.L1794
-	mov	x1, #48
+	mov	x1, #64
+	add	x0, x0, x1
+	b	.L1782
+.L1790:
+	mov	x1, #-56
 	add	x0, x0, x1
 .L1791:
 	ldr	x1, [x0]
@@ -10571,7 +10541,7 @@ main:
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
-	mov	x1, #16
+	mov	x1, #56
 	add	x2, x0, x1
 	ldr	x1, [x2]
 	mov	x3, #1
@@ -10579,48 +10549,154 @@ main:
 	str	x1, [x2]
 	b	.L1791
 .L1793:
+	mov	x1, #-8
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #80
+	sub	x1, x0, x1
+	b	.L1778
+.L1794:
+	mov	x0, #64
+	add	x0, x1, x0
+	ldr	x0, [x0]
+	mov	x2, #-1
+	add	x0, x0, x2
+	mov	x2, #64
+	add	x2, x1, x2
+	str	x0, [x2]
+.L1795:
+	mov	x0, #24
+	add	x0, x1, x0
+	ldr	x0, [x0]
+	cmp	w0, #0
+	beq	.L1797
+	mov	x2, #-1
+	add	x0, x0, x2
+	mov	x2, #24
+	add	x2, x1, x2
+	str	x0, [x2]
+	b	.L1795
+.L1797:
+	mov	x2, #1
+	add	x0, x0, x2
+	mov	x2, #24
+	add	x2, x1, x2
+	str	x0, [x2]
+	b	.L1758
+.L1798:
+	mov	x17, x2
+	mov	x2, x0
+	mov	x0, x17
+	mov	x3, #1
+	add	x2, x2, x3
+	str	x2, [x1]
+.L1800:
+	ldr	x1, [x0]
+	mov	x2, #-64
+	add	x2, x0, x2
+	cmp	w1, #0
+	beq	.L1802
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #-64
+	add	x1, x0, x1
+	ldr	x1, [x1]
+	mov	x2, #-1
+	add	x1, x1, x2
+	mov	x2, #-64
+	add	x2, x0, x2
+	str	x1, [x2]
+	b	.L1800
+.L1802:
+	mov	x17, x0
+	mov	x0, x1
+	mov	x1, x17
+	mov	x17, x2
+	mov	x2, x0
+	mov	x0, x17
+	mov	x3, #1
+	add	x2, x2, x3
+	str	x2, [x1]
+.L1804:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1903
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #64
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #-1
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #72
+	add	x0, x0, x1
+.L1806:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1811
+	mov	x1, #48
+	add	x0, x0, x1
+.L1808:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1810
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+	mov	x1, #16
+	add	x2, x0, x1
+	ldr	x1, [x2]
+	mov	x3, #1
+	add	x1, x1, x3
+	str	x1, [x2]
+	b	.L1808
+.L1810:
 	mov	x1, #24
 	add	x0, x0, x1
-	b	.L1789
-.L1794:
+	b	.L1806
+.L1811:
 	mov	x1, #-72
-	add	x1, x0, x1
-	mov	x0, x1
-.L1796:
+	add	x0, x0, x1
+.L1812:
 	ldr	x1, [x0]
 	mov	x2, #8
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1811
-.L1797:
+	beq	.L1828
+.L1813:
 	mov	x2, #8
 	add	x2, x0, x2
 	ldr	x2, [x2]
 	cmp	w2, #0
-	beq	.L1799
+	beq	.L1815
 	mov	x3, #-1
 	add	x2, x2, x3
 	mov	x3, #8
 	add	x3, x0, x3
 	str	x2, [x3]
-	b	.L1797
-.L1799:
+	b	.L1813
+.L1815:
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #64
-	add	x0, x0, x1
-.L1800:
-	ldr	x2, [x0]
-	mov	x1, x0
+	add	x1, x0, x1
+.L1816:
+	ldr	x2, [x1]
 	mov	x0, #56
 	sub	x0, x1, x0
 	cmp	w2, #0
-	bne	.L1804
-.L1801:
+	bne	.L1820
+.L1817:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1803
+	beq	.L1819
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -10630,8 +10706,8 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1801
-.L1803:
+	b	.L1817
+.L1819:
 	mov	x1, #-8
 	add	x2, x0, x1
 	ldr	x1, [x2]
@@ -10640,8 +10716,8 @@ main:
 	str	x1, [x2]
 	mov	x1, #80
 	sub	x0, x0, x1
-	b	.L1796
-.L1804:
+	b	.L1812
+.L1820:
 	mov	x3, #-1
 	add	x2, x2, x3
 	str	x2, [x1]
@@ -10651,12 +10727,12 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-.L1805:
+.L1821:
 	ldr	x1, [x0]
 	mov	x2, #-8
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1807
+	beq	.L1823
 	mov	x2, #-8
 	add	x2, x0, x2
 	ldr	x2, [x2]
@@ -10674,13 +10750,13 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1805
-.L1807:
+	b	.L1821
+.L1823:
 	mov	x0, x2
-.L1808:
+.L1824:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1810
+	beq	.L1826
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -10690,35 +10766,37 @@ main:
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1808
-.L1810:
+	b	.L1824
+.L1826:
 	mov	x1, #64
 	add	x0, x0, x1
-	b	.L1800
-.L1811:
 	mov	x1, x0
-	mov	x0, #8
-	add	x0, x1, x0
-	ldr	x0, [x0]
+	b	.L1816
+.L1828:
+	mov	x17, x2
+	mov	x2, x0
+	mov	x0, x17
+	mov	x1, #8
+	add	x1, x2, x1
+	ldr	x1, [x1]
 	mov	x3, #5
-	add	x0, x0, x3
-	mov	x3, #8
 	add	x1, x1, x3
-	str	x0, [x1]
-.L1813:
-	ldr	x0, [x2]
-	cmp	w0, #0
-	beq	.L1818
-	mov	x1, #-1
-	add	x0, x0, x1
-	str	x0, [x2]
-	mov	x0, x2
-.L1816:
+	mov	x3, #8
+	add	x2, x2, x3
+	str	x1, [x2]
+.L1830:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1835
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+.L1832:
 	ldr	x1, [x0]
 	mov	x2, #72
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1813
+	beq	.L1834
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -10730,42 +10808,45 @@ main:
 	mov	x2, #72
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1816
-.L1818:
-	mov	x0, #40
-	add	x1, x2, x0
-	ldr	x0, [x1]
+	b	.L1832
+.L1834:
+	mov	x0, x2
+	b	.L1830
+.L1835:
+	mov	x1, #40
+	add	x2, x0, x1
+	ldr	x1, [x2]
 	mov	x3, #1
-	add	x0, x0, x3
-	str	x0, [x1]
-	mov	x0, #256
-	add	x1, x2, x0
-	ldr	x0, [x1]
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #256
+	add	x2, x0, x1
+	ldr	x1, [x2]
 	mov	x3, #1
-	add	x0, x0, x3
-	str	x0, [x1]
-	mov	x0, #208
-	add	x0, x2, x0
-.L1819:
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #208
+	add	x0, x0, x1
+.L1836:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1821
+	beq	.L1838
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L1819
-.L1821:
+	b	.L1836
+.L1838:
 	mov	x1, #72
 	add	x0, x0, x1
-.L1822:
+.L1839:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1872
+	beq	.L1889
 	mov	x1, #48
 	add	x0, x0, x1
-.L1824:
+.L1841:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1826
+	beq	.L1843
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -10775,21 +10856,19 @@ main:
 	mov	x3, #-1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1824
-.L1826:
+	b	.L1841
+.L1843:
 	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #48
 	sub	x1, x0, x1
-	mov	x0, x1
-.L1828:
-	ldr	x2, [x0]
-	mov	x1, x0
+.L1844:
+	ldr	x2, [x1]
 	mov	x0, #64
 	add	x0, x1, x0
 	cmp	w2, #0
-	beq	.L1843
+	beq	.L1860
 	mov	x3, #-1
 	add	x2, x2, x3
 	str	x2, [x1]
@@ -10799,12 +10878,12 @@ main:
 	mov	x3, #-1
 	add	x1, x1, x3
 	str	x1, [x2]
-.L1830:
+.L1846:
 	ldr	x1, [x0]
 	mov	x2, #-64
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1832
+	beq	.L1848
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -10816,13 +10895,13 @@ main:
 	mov	x2, #-64
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1830
-.L1832:
+	b	.L1846
+.L1848:
 	mov	x0, x2
-.L1833:
+.L1849:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1828
+	beq	.L1859
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -10834,23 +10913,23 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	sub	x0, x0, x1
-.L1835:
+.L1851:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L1842
-.L1836:
+	bne	.L1858
+.L1852:
 	mov	x1, #32
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L1838
+	beq	.L1854
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1836
-.L1838:
+	b	.L1852
+.L1854:
 	mov	x2, #1
 	add	x1, x1, x2
 	mov	x2, #32
@@ -10858,35 +10937,38 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
-.L1839:
+.L1855:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1841
+	beq	.L1857
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L1839
-.L1841:
+	b	.L1855
+.L1857:
 	mov	x1, #8
 	add	x2, x0, x1
 	ldr	x1, [x2]
 	mov	x3, #1
 	add	x1, x1, x3
 	str	x1, [x2]
-	b	.L1833
-.L1842:
+	b	.L1849
+.L1858:
 	mov	x1, #72
 	sub	x0, x0, x1
-	b	.L1835
-.L1843:
+	b	.L1851
+.L1859:
+	mov	x1, x0
+	b	.L1844
+.L1860:
 	mov	x3, #1
 	add	x2, x2, x3
 	str	x2, [x1]
-.L1844:
+.L1861:
 	ldr	x1, [x0]
 	mov	x2, #-64
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1846
+	beq	.L1863
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -10898,16 +10980,21 @@ main:
 	mov	x2, #-64
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1844
-.L1846:
+	b	.L1861
+.L1863:
+	mov	x17, x0
+	mov	x0, x1
+	mov	x1, x17
+	mov	x17, x2
+	mov	x2, x0
+	mov	x0, x17
 	mov	x3, #1
-	add	x1, x1, x3
-	str	x1, [x0]
-	mov	x0, x2
-.L1848:
+	add	x2, x2, x3
+	str	x2, [x1]
+.L1865:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1865
+	beq	.L1882
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -10919,12 +11006,12 @@ main:
 	str	x1, [x2]
 	mov	x1, #48
 	add	x0, x0, x1
-.L1850:
+.L1867:
 	ldr	x1, [x0]
 	mov	x2, #-48
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1852
+	beq	.L1869
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -10936,13 +11023,13 @@ main:
 	mov	x2, #-48
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1850
-.L1852:
+	b	.L1867
+.L1869:
 	mov	x0, x2
-.L1853:
+.L1870:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1848
+	beq	.L1865
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -10954,23 +11041,23 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	sub	x0, x0, x1
-.L1855:
+.L1872:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L1864
-.L1856:
+	bne	.L1881
+.L1873:
 	mov	x1, #24
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L1858
+	beq	.L1875
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #24
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1856
-.L1858:
+	b	.L1873
+.L1875:
 	mov	x2, #1
 	add	x1, x1, x2
 	mov	x2, #24
@@ -10978,110 +11065,109 @@ main:
 	str	x1, [x2]
 	mov	x1, #72
 	add	x0, x0, x1
-.L1859:
+.L1876:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L1863
-.L1860:
+	bne	.L1880
+.L1877:
 	mov	x1, #8
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L1862
+	beq	.L1879
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #8
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1860
-.L1862:
+	b	.L1877
+.L1879:
 	mov	x2, #1
 	add	x1, x1, x2
 	mov	x2, #8
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1853
-.L1863:
+	b	.L1870
+.L1880:
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L1859
-.L1864:
+	b	.L1876
+.L1881:
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L1855
-.L1865:
+	b	.L1872
+.L1882:
 	mov	x2, #1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #8
 	add	x0, x0, x1
-.L1866:
+.L1883:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1871
+	beq	.L1888
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
 	mov	x1, #-8
 	add	x0, x0, x1
-.L1868:
+.L1885:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1870
+	beq	.L1887
 	mov	x1, #72
 	add	x0, x0, x1
-	b	.L1868
-.L1870:
+	b	.L1885
+.L1887:
 	mov	x1, #-64
 	add	x0, x0, x1
-	b	.L1866
-.L1871:
+	b	.L1883
+.L1888:
 	mov	x1, #64
 	add	x0, x0, x1
-	b	.L1822
-.L1872:
+	b	.L1839
+.L1889:
 	mov	x1, #-72
 	add	x0, x0, x1
-.L1873:
+.L1890:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	bne	.L1885
-.L1874:
+	bne	.L1902
+.L1891:
 	mov	x1, #32
 	add	x1, x0, x1
 	ldr	x1, [x1]
 	cmp	w1, #0
-	beq	.L1876
+	beq	.L1893
 	mov	x2, #-1
 	add	x1, x1, x2
 	mov	x2, #32
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1874
-.L1876:
+	b	.L1891
+.L1893:
 	mov	x1, #8
-	add	x2, x0, x1
-	ldr	x0, [x2]
-	mov	x1, #4
-	add	x1, x0, x1
-	str	x1, [x2]
-	mov	x1, #5
 	add	x0, x0, x1
-	str	x0, [x2]
-.L1877:
-	ldr	x0, [x2]
-	cmp	w0, #0
-	beq	.L1882
-	mov	x1, #-1
-	add	x0, x0, x1
-	str	x0, [x2]
-	mov	x0, x2
-.L1880:
+	ldr	x1, [x0]
+	mov	x2, #4
+	add	x2, x1, x2
+	str	x2, [x0]
+	mov	x2, #5
+	add	x1, x1, x2
+	str	x1, [x0]
+.L1894:
+	ldr	x1, [x0]
+	cmp	w1, #0
+	beq	.L1899
+	mov	x2, #-1
+	add	x1, x1, x2
+	str	x1, [x0]
+.L1896:
 	ldr	x1, [x0]
 	mov	x2, #72
 	add	x2, x0, x2
 	cmp	w1, #0
-	beq	.L1877
+	beq	.L1898
 	mov	x2, #-1
 	add	x1, x1, x2
 	str	x1, [x0]
@@ -11093,42 +11179,45 @@ main:
 	mov	x2, #72
 	add	x2, x0, x2
 	str	x1, [x2]
-	b	.L1880
-.L1882:
-	mov	x0, #40
-	add	x1, x2, x0
-	ldr	x0, [x1]
+	b	.L1896
+.L1898:
+	mov	x0, x2
+	b	.L1894
+.L1899:
+	mov	x1, #40
+	add	x2, x0, x1
+	ldr	x1, [x2]
 	mov	x3, #-1
-	add	x0, x0, x3
-	str	x0, [x1]
-	mov	x0, #256
-	add	x1, x2, x0
-	ldr	x0, [x1]
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #256
+	add	x2, x0, x1
+	ldr	x1, [x2]
 	mov	x3, #-1
-	add	x0, x0, x3
-	str	x0, [x1]
-	mov	x0, #208
-	add	x0, x2, x0
-.L1883:
+	add	x1, x1, x3
+	str	x1, [x2]
+	mov	x1, #208
+	add	x0, x0, x1
+.L1900:
 	ldr	x1, [x0]
 	cmp	w1, #0
-	beq	.L1787
+	beq	.L1804
 	mov	x1, #72
 	sub	x0, x0, x1
-	b	.L1883
-.L1885:
+	b	.L1900
+.L1902:
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L1873
-.L1886:
+	b	.L1890
+.L1903:
 	mov	x1, #24
 	add	x0, x0, x1
-	b	.L37
-.L1887:
+	b	.L34
+.L1904:
 	mov	x1, #-72
 	add	x0, x0, x1
-	b	.L44
-.L1888:
+	b	.L41
+.L1905:
 	mov	w0, #0
 	ldr	x19, [x29, 4120]
 	ldr	x20, [x29, 4112]
@@ -11136,7 +11225,7 @@ main:
 	mov	x16, #4112
 	add	sp, sp, x16
 	ret
-.L1890:
+.L1907:
 	mov	x1, #-72
 	add	x0, x0, x1
 	b	.L17

@@ -15,11 +15,11 @@ _f:
 	pushq %rbx
 	movl %edi, %ebx
 	callq _g
+	movq $180388626474, %rax
+	movq %rax, -16(%rbp)
+	movq $180388626474, %rax
+	movq %rax, -8(%rbp)
 	movl %ebx, %eax
-	movq $180388626474, %rcx
-	movq %rcx, -16(%rbp)
-	movq $180388626474, %rcx
-	movq %rcx, -8(%rbp)
 	popq %rbx
 	leave
 	ret

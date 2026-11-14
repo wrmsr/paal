@@ -11,9 +11,8 @@ main:
 	add t1, t0, 1
 	li t0, 0
 	sb t0, 0(t1)
-	li t0, 0
-	mv s1, t0
-.L2:
+	li s1, 0
+.L1:
 	addw t0, s1, 48
 	sb t0, -4(fp)
 	add a0, fp, -4
@@ -22,7 +21,7 @@ main:
 	li t0, 9
 	slt t0, t0, s1
 	xor t0, t0, 1
-	bnez t0, .L2
+	bnez t0, .L1
 	ld s1, 0(sp)
 	add sp, fp, 16
 	ld ra, 8(fp)

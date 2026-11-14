@@ -649,11 +649,16 @@ class _Lowering:
                 ~_OBJ.eval_events_mask)
 
         # the back-edge periodic check's countdown (docs/40): a per-invocation home QBE promotes to a register; 1 so the
-        # first back-edge of every invocation does the full check.
+        # first back-edge of every invocation does the full check. Not where an invocation is a generator's resume
+        # (docs/69): a loop that yields once an iteration is entered once an iteration, and made the full check - a
+        # call into the runtime - every time round. A resume comes through the runtime, which checks what the call
+        # would have (monitoring, before it enters the code at all) and reports the quiescent state itself
+        # (paal_rt_run_native); the countdown is then only for the loop that goes round without yielding.
         self._periodic_countdown: Temp | None = None
         if any(i.opinfo.name == 'JUMP_BACKWARD' for i in self._decoded.instrs):
+            resumed = any(i.opinfo.control == 'yield' for i in self._decoded.instrs)
             self._periodic_countdown = self._b.alloc8(8)
-            self._b.store(1, self._periodic_countdown, ty=Ty.L)
+            self._b.store(_PERIODIC_EVERY if resumed else 1, self._periodic_countdown, ty=Ty.L)
 
         if self._loop is not None:
             # one 8-byte scratch home per carried local (allocs must live in the start block, per QBE).
@@ -5752,16 +5757,18 @@ class _Lowering:
         # after the periodic work, carried locals flushed first (docs/41).
         countdown = check.not_none(self._periodic_countdown)
         entry = check.not_none(self._entry_ivers)
+        # (three tests, three branches: the breaker is the version when nothing is pending - one compare for "pending
+        # or moved" - and the countdown's own. As one boolean, or-ed together, it was twice the instructions on every
+        # trip round every loop.)
         breaker = self._b.load(self._b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L)
-        pending = self._b.and_(breaker, _OBJ.eval_events_mask)
-        moved = self._b.cmp('cnel', self._b.and_(breaker, ~_OBJ.eval_events_mask), entry, ty=Ty.L)
         left = self._b.sub(self._b.load(countdown, ty=Ty.L), 1)
         self._b.store(left, countdown, ty=Ty.L)
-        slow_now = self._b.or_(
-            self._b.or_(self._b.cmp('cnel', pending, 0, ty=Ty.L), self._b.cmp('ceql', left, 0, ty=Ty.L)), moved)
         slow = self._new_cont(cold=True)
         cont = self._new_cont()
-        self._b.jnz(slow_now, slow, cont)
+        counted = self._new_cont()
+        self._b.jnz(self._b.cmp('cnel', breaker, entry, ty=Ty.L), slow, counted)
+        self._b.block(counted)
+        self._b.jnz(left, cont, slow)
 
         self._b.block(slow)
         self._b.store(_PERIODIC_EVERY, countdown, ty=Ty.L)

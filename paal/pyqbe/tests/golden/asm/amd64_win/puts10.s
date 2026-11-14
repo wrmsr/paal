@@ -10,8 +10,7 @@ main:
 	movb $0, -3(%rbp)
 	movl $0, %esi
 Lbb2:
-	movl %esi, %eax
-	addl $48, %eax
+	leal 48(%rsi), %eax
 	movb %al, -4(%rbp)
 	subq $32, %rsp
 	leaq -4(%rbp), %rcx

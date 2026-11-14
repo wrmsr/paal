@@ -2,10 +2,8 @@
 .balign 16
 alpha:
 	endbr64
+	leaq (%rdi, %rdx, 1), %rcx
 	movq %rdi, %rax
-	movq %rax, %rcx
-	addq %rdx, %rcx
-	movq %rax, %rdi
 .p2align 4
 .Lbb2:
 	movb %sil, (%rdi)

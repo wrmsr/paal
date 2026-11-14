@@ -4,10 +4,8 @@ alpha:
 	endbr64
 	pushq %rsi
 	pushq %rdi
+	leaq (%rcx, %r8, 1), %rsi
 	movq %rcx, %rax
-	movq %rax, %rsi
-	addq %r8, %rsi
-	movq %rax, %rcx
 Lbb2:
 	movb %dl, (%rcx)
 	movq %rcx, %rdi

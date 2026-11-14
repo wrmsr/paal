@@ -22,18 +22,15 @@ f:
 	movaps %xmm7, -16(%rbp)
 	movl $8, -208(%rbp)
 	movl $48, -204(%rbp)
-	movq %rbp, %rax
-	addq $16, %rax
+	leaq 16(%rbp), %rax
 	movq %rax, -200(%rbp)
-	movq %rbp, %rax
-	addq $-176, %rax
+	leaq -176(%rbp), %rax
 	movq %rax, -192(%rbp)
 	movslq -208(%rbp), %rcx
 	cmpl $48, %ecx
 	jb .Lbb2
 	movq -200(%rbp), %rax
-	movq %rax, %rcx
-	addq $8, %rcx
+	leaq 8(%rax), %rcx
 	movq %rcx, -200(%rbp)
 	jmp .Lbb3
 .Lbb2:
@@ -46,8 +43,7 @@ f:
 	cmpl $176, %ecx
 	jb .Lbb5
 	movq -200(%rbp), %rax
-	movq %rax, %rcx
-	addq $8, %rcx
+	leaq 8(%rax), %rcx
 	movq %rcx, -200(%rbp)
 	jmp .Lbb6
 .Lbb5:
@@ -87,11 +83,9 @@ g:
 	movaps %xmm7, -16(%rbp)
 	movl $8, -208(%rbp)
 	movl $48, -204(%rbp)
-	movq %rbp, %rax
-	addq $16, %rax
+	leaq 16(%rbp), %rax
 	movq %rax, -200(%rbp)
-	movq %rbp, %rax
-	addq $-176, %rax
+	leaq -176(%rbp), %rax
 	movq %rax, -192(%rbp)
 	leaq -208(%rbp), %rsi
 	callq print

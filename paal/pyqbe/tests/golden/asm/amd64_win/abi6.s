@@ -44,17 +44,15 @@ f:
 	movq 4(%rdi), %rax
 	movq %rax, -60(%rbp)
 	callq phfa3
-	movq %rsi, %xmm1
-	movq %xmm1, %rsi
 	movsd -16(%rbp), %xmm1
 	subq $-32, %rsp
 	subq $32, %rsp
 	leaq dfmt(%rip), %rcx
 	movq %xmm1, %rdx
 	callq printf
-	movq %rsi, %xmm1
 	subq $-32, %rsp
 	subq $32, %rsp
+	movsd %rsi, %xmm1
 	leaq dfmt(%rip), %rcx
 	movq %xmm1, %rdx
 	callq printf

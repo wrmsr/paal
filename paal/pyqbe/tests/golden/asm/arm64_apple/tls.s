@@ -224,9 +224,7 @@ _xaddroff:
 	ldr	x0, [x0, _x@tlvppageoff]
 	ldr	x1, [x0]
 	blr	x1
-	mov	x1, x0
-	mov	x0, x19
-	add	x0, x0, x1
+	add	x0, x19, x0
 	ldr	x19, [x29, 24]
 	ldp	x29, x30, [sp], 32
 	ret

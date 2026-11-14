@@ -103,6 +103,15 @@ each entry gets added when a case is met, without waiting for a full audit.
   like everyone's: the compile is recorded failed, or not recorded at all, and the thread goes on to the next. And
   the program's own calls go on as they would without paal: a function the JIT has no room to keep state for, or
   to queue, runs in the interpreter.
+- **A type the recording code has just met is kept until the compile thread next looks.** The first tier records the
+  types its operations see, and the first time it sees one it notes it (docs/63): a reference, taken where the code
+  runs and given up by the compile thread when it is next between compiles - a twentieth of a second at most when
+  it is idle, as long as the compile in flight takes when it is not. A class made, used and dropped inside that
+  time is not collected by a `gc.collect()` that comes before the compile thread has been round: CPython's
+  `test_weakref`
+  (`test_callback_in_cycle_resurrection`) makes a class, drops it, collects, and expects its weak reference's
+  callback to have run - and under the built-in engine finds it has not, the first time that code runs compiled.
+  The next collection gets it. (The rote engine records nothing, and does not have this.)
 - **`gc.collect()` may find a collection already running, and do nothing.** CPython's starts no collection while
   one is in progress on another thread - it returns 0 at once - and the compile thread's allocations bring
   collections on, on that thread, each as long as the heap is large. So `gc.collect()` followed by a look at what

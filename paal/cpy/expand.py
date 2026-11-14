@@ -54,6 +54,7 @@ from ..mir.nodes import Sub
 from ..mir.nodes import Temp
 from ..mir.nodes import Ty
 from ..mir.nodes import Value
+from ..utils import check
 from .layout import ObjectLayout
 from .layout import object_layout
 from .ops import Decref
@@ -100,8 +101,10 @@ class Expander:
             tags: ta.Mapping[Temp, Tag],
             *,
             inline_refcounts: bool | ta.Literal['loops', 'hot'] = True,
+            keep_frame_stores: bool = False,
     ) -> None:
         super().__init__()
+        self._keep_frame_stores = keep_frame_stores
 
         self._fn = fn
         self._syms = syms
@@ -293,18 +296,51 @@ class Expander:
 
     # Py_INCREF / Py_DECREF (refcount.h, Py_GIL_DISABLED)
 
-    def owned_hot(self, obj: Value, tid: Value, local: Value, *, closing: bool) -> Value:
-        # The hot test (docs/53), one word: the object is this thread's (ob_tid == tid) and its local count is one the
-        # inline path may change alone - not immortal, and for a close not the last one either: `1 < local < immortal`
-        # as the unsigned range test `local - 2 <u immortal - 2`; for an open just `local != immortal`.
+    def owned_hot(
+            self,
+            obj: Value,
+            tid: Value,
+            local: Value,
+            *,
+            closing: bool,
+            then: ta.Callable[[], Value | None],
+            orelse: ta.Callable[[], Value | None],
+    ) -> Temp | None:
+        """
+        The hot test (docs/53): the object is this thread's (ob_tid == tid) and its local count is one the inline path
+        may change alone - not immortal, and for a close not the last one either: `1 < local < immortal` as the
+        unsigned range test `local - 2 <u immortal - 2`; for an open just `local != immortal`. `then` where both
+        hold, `orelse` - one copy of it - where either does not; the two arms' values, where they have them, joined.
+
+        Two tests, two branches (docs/69). As one word - the two compares made 0 or 1 and and-ed, for a single branch
+        - it was four instructions more on every reference count the inline path handles, which is most of them.
+        """
+
         lay = self.lay
+        hot = self.cur.cold
+        mine, fast, other, cont = self.label(), self.label(), self.label(), self.label()
         owner = self.load(self.addr(obj, lay.ob_tid_offset))
-        owned = self.cmp('ceql', owner, tid)
+        self.cur.term = Jnz(self.cmp('ceql', owner, tid), mine, other)
+        self.open(mine, cold=hot)
         if closing:
             in_range = self.cmp('cultw', self.bin(Sub, local, 2, Ty.W), _imm32(lay.immortal_refcnt_local - 2))
         else:
             in_range = self.cmp('cnew', local, _imm32(lay.immortal_refcnt_local))
-        return self.bin(And, owned, in_range, Ty.W)
+        self.cur.term = Jnz(in_range, fast, other)
+        self.open(fast, cold=hot)
+        vt = then()
+        lt = self.cur.label
+        self.cur.term = Jmp(cont)
+        self.open(other, cold=hot)
+        vf = orelse()
+        lf = self.cur.label
+        self.cur.term = Jmp(cont)
+        self.open(cont, cold=hot)
+        if vt is None or vf is None:
+            return None
+        d = self.tmp()
+        self.emit(Phi(d, Ty.L, ((lt, vt), (lf, vf))))
+        return d
 
     def unless_immortal(self, local: Value, slow: ta.Callable[[], None]) -> None:
         # The hot test's other side (docs/55): an immortal object - None, True, a small int, an interned str, which
@@ -320,10 +356,11 @@ class Expander:
             return
         local_addr = self.addr(obj, self.lay.ob_ref_local_offset)
         local = self.load(local_addr, Ty.W, 'loaduw')
-        self.if_(
-            self.owned_hot(obj, tid, local, closing=False),
-            lambda: self.store(self.bin(Add, local, 1, Ty.W), local_addr, Ty.W),
-            lambda: self.unless_immortal(local, lambda: self.call('Py_IncRef', [obj])),  # another thread's: shared add
+        self.owned_hot(
+            obj, tid, local, closing=False,
+            then=lambda: self.store(self.bin(Add, local, 1, Ty.W), local_addr, Ty.W),
+            # another thread's: the shared add
+            orelse=lambda: self.unless_immortal(local, lambda: self.call('Py_IncRef', [obj])),
         )
 
     def decref(self, obj: Value, tid: Value) -> None:
@@ -332,12 +369,12 @@ class Expander:
             return
         local_addr = self.addr(obj, self.lay.ob_ref_local_offset)
         local = self.load(local_addr, Ty.W, 'loaduw')
-        self.if_(
-            self.owned_hot(obj, tid, local, closing=True),
-            lambda: self.store(self.bin(Sub, local, 1, Ty.W), local_addr, Ty.W),
+        self.owned_hot(
+            obj, tid, local, closing=True,
+            then=lambda: self.store(self.bin(Sub, local, 1, Ty.W), local_addr, Ty.W),
             # another thread's (the shared decrement), or the last local reference (the merge, which may deallocate -
             # the frame is synced wherever a close happens)
-            lambda: self.unless_immortal(local, lambda: self.call('Py_DecRef', [obj])),
+            orelse=lambda: self.unless_immortal(local, lambda: self.call('Py_DecRef', [obj])),
         )
 
     # the driver
@@ -347,7 +384,9 @@ class Expander:
         for blk in self._fn.blocks:
             self.open(blk.label, cold=blk.cold, loop=blk.loop)
             for inst in blk.insts:
-                if isinstance(inst, Macro):
+                if self._keep_frame_stores and isinstance(inst, (SetStackTop, SetInstrPtr)):
+                    self.emit(inst)
+                elif isinstance(inst, Macro):
                     impl = _IMPLS.get(type(inst))
                     if impl is None:
                         raise TypeError(f'no expansion for macro {type(inst).__name__}')
@@ -445,7 +484,7 @@ def _sr_try_new_compare(e: Expander, m: Macro) -> None:
             return e.select(
                 e.cmp('cnew', local, _imm32(lay.immortal_refcnt_local)), cold, lambda: obj, cold_then=True)
 
-        return e.select(e.owned_hot(obj, tid, local, closing=False), owned, not_owned)
+        return check.not_none(e.owned_hot(obj, tid, local, closing=False, then=owned, orelse=not_owned))
 
     bits = e.load(e.addr(obj, lay.ob_gc_bits_offset), Ty.W, 'loadub')
     deferred = e.cmp('cnew', e.bin(And, bits, lay.gc_bits_deferred, Ty.W), 0)
@@ -475,7 +514,7 @@ def _sr_try_new_compare_strong(e: Expander, m: Macro) -> None:
         return e.select(
             e.cmp('cnew', local, _imm32(lay.immortal_refcnt_local)), cold, lambda: obj, cold_then=True)
 
-    e.copy(_dst(m), e.select(e.owned_hot(obj, tid, local, closing=False), owned, not_owned))
+    e.copy(_dst(m), check.not_none(e.owned_hot(obj, tid, local, closing=False, then=owned, orelse=not_owned)))
 
 
 def _sr_as_obj_borrow(e: Expander, m: Macro) -> None:
@@ -584,7 +623,13 @@ def expand(
         syms: ta.Mapping[str, int],
         *,
         inline_refcounts: bool | ta.Literal['loops', 'hot'] = True,
+        keep_frame_stores: bool = False,
 ) -> Function:
-    """Expand every runtime op in `fn` into plain, renderable MIR."""
+    """
+    Expand every runtime op in `fn` into plain, renderable MIR - but for SetStackTop / SetInstrPtr when asked to keep
+    them, for passes.sink_frame_stores to place among the expansions (passes.expand_frame_stores then finishes).
+    """
 
-    return Expander(fn, syms, tag_states(fn), inline_refcounts=inline_refcounts).run()
+    return Expander(
+        fn, syms, tag_states(fn), inline_refcounts=inline_refcounts, keep_frame_stores=keep_frame_stores,
+    ).run()

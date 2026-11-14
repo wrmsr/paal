@@ -22,6 +22,9 @@ from ..utils import check
 ##
 
 
+_Before: ta.TypeAlias = tuple[DecodedInstr | None, DecodedInstr | None]
+
+
 class Host:
     def __init__(self, lowering: _Lowering) -> None:
         super().__init__()
@@ -68,6 +71,49 @@ class Host:
             words_at = fn.meta[key] = self._lo._b.tmp()
             fn.blocks[0].insts.insert(0, Alloc(words_at, 8 * words))
         return words_at
+
+    def constant_operand(self, instr: DecodedInstr, n: int) -> type | None:
+        """
+        The exact type of `instr`'s nth operand from the top of the stack (0 or 1), where the instruction that pushed
+        it pushed a constant: LOAD_SMALL_INT, or LOAD_CONST of an int, a float or a str. None for anything else - or
+        for what cannot be told from the instructions just before `instr` in its block (its block: what is there
+        always ran).
+
+        A guard on such an operand's type is true every time. ceval makes it all the same - its instructions do not
+        know one another - and a function unrolled does (docs/69): `x + 1`, `i < n` against a literal, `d['k']`.
+        """
+
+        # (the two instructions before each, in its block: made once per function, kept with it)
+        meta = self._lo._b.fn.meta
+        table: dict[int, _Before] | None = meta.get('rote_before')
+        if table is None:
+            table = meta['rote_before'] = {}
+            for block in self._lo._decoded.blocks:
+                before: _Before = (None, None)
+                for i in block.instrs:
+                    table[i.offset] = before
+                    before = (i, before[0])
+        last, second = table.get(instr.offset, (None, None))
+        if last is None:
+            return None
+        if n == 0:
+            return self._pushed_constant(last)
+        # the item below the top: pushed by the instruction before one that only pushed
+        oi = last.opinfo
+        if n == 1 and second is not None and oi.pops(last.oparg) == 0 and oi.pushes(last.oparg) == 1 and \
+                oi.control == 'next':
+            return self._pushed_constant(second)
+        return None
+
+    def _pushed_constant(self, instr: DecodedInstr) -> type | None:
+        name = instr.opinfo.name
+        if name == 'LOAD_SMALL_INT':
+            return int
+        consts = self._lo._consts
+        if name == 'LOAD_CONST' and consts is not None:
+            tp = type(consts[instr.oparg])
+            return tp if tp in (int, float, str) else None
+        return None
 
     def block(self, *, cold: bool = False) -> str:
         """A fresh block label (`cold`: laid out after the function's hot path)."""

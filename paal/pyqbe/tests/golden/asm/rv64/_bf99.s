@@ -1127,37 +1127,36 @@ main:
 	add t0, t0, -8
 	j .L193
 .L195:
-	add t2, t0, 32
-	mv t0, t2
-.L197:
+	add t0, t0, 32
+.L196:
 	ld t2, 0(t0)
 	mv t1, t0
 	add t0, t0, -8
 	sext.w t3, t2
-	beqz t3, .L224
-.L198:
+	beqz t3, .L223
+.L197:
 	ld t1, 0(t0)
 	sext.w t2, t1
-	beqz t2, .L214
-.L199:
+	beqz t2, .L213
+.L198:
 	ld t1, 0(t0)
 	sext.w t1, t1
-	beqz t1, .L201
+	beqz t1, .L200
 	add t0, t0, 8
-	j .L199
-.L201:
+	j .L198
+.L200:
 	add s1, t0, -16
 	ld a0, 0(s1)
 	call putchar
 	ld a0, 0(s1)
 	call putchar
-.L202:
+.L201:
 	ld t0, 0(s1)
 	sext.w t0, t0
-	beqz t0, .L204
+	beqz t0, .L203
 	add s1, s1, -8
-	j .L202
-.L204:
+	j .L201
+.L203:
 	add t0, s1, 8
 	ld a0, 0(t0)
 	call putchar
@@ -1251,13 +1250,13 @@ main:
 	add s1, s1, 264
 	ld a0, 0(s1)
 	call putchar
-.L205:
+.L204:
 	ld t0, 0(s1)
 	sext.w t0, t0
-	beqz t0, .L207
+	beqz t0, .L206
 	add s1, s1, -8
-	j .L205
-.L207:
+	j .L204
+.L206:
 	add t0, s1, 8
 	ld a0, 0(t0)
 	call putchar
@@ -1414,13 +1413,13 @@ main:
 	add s1, s1, 528
 	ld a0, 0(s1)
 	call putchar
-.L208:
+.L207:
 	ld t0, 0(s1)
 	sext.w t0, t0
-	beqz t0, .L210
+	beqz t0, .L209
 	add s1, s1, -8
-	j .L208
-.L210:
+	j .L207
+.L209:
 	add s2, s1, 16
 	ld t0, 0(s2)
 	add t0, t0, -1
@@ -1514,19 +1513,19 @@ main:
 	add s1, s1, 256
 	ld a0, 0(s1)
 	call putchar
-.L211:
+.L210:
 	ld t0, 0(s1)
 	sext.w t0, t0
-	beqz t0, .L213
+	beqz t0, .L212
 	add s1, s1, -8
-	j .L211
-.L213:
+	j .L210
+.L212:
 	add t0, s1, 24
 	ld t1, 0(t0)
 	add t1, t1, -1
 	sd t1, 0(t0)
-	j .L198
-.L214:
+	j .L197
+.L213:
 	add t1, t1, 10
 	sd t1, 0(t0)
 	add t2, t0, -8
@@ -1538,23 +1537,23 @@ main:
 	ld t1, 0(t0)
 	add t1, t1, -1
 	sd t1, 0(t0)
-.L215:
+.L214:
 	ld t1, 0(t0)
 	sext.w t1, t1
-	beqz t1, .L217
+	beqz t1, .L216
 	add t0, t0, 8
-	j .L215
-.L217:
+	j .L214
+.L216:
 	add s1, t0, -8
 	ld a0, 0(s1)
 	call putchar
-.L218:
+.L217:
 	ld t0, 0(s1)
 	sext.w t0, t0
-	beqz t0, .L220
+	beqz t0, .L219
 	add s1, s1, -8
-	j .L218
-.L220:
+	j .L217
+.L219:
 	add t0, s1, 8
 	ld a0, 0(t0)
 	call putchar
@@ -1645,19 +1644,19 @@ main:
 	add s1, s1, 256
 	ld a0, 0(s1)
 	call putchar
-.L221:
+.L220:
 	ld t0, 0(s1)
 	sext.w t0, t0
-	beqz t0, .L223
+	beqz t0, .L222
 	add s1, s1, -8
-	j .L221
-.L223:
+	j .L220
+.L222:
 	add t0, s1, 32
 	ld t1, 0(t0)
 	add t1, t1, -1
 	sd t1, 0(t0)
-	j .L197
-.L224:
+	j .L196
+.L223:
 	mv t6, t1
 	mv t1, t2
 	mv t2, t6
@@ -1668,29 +1667,29 @@ main:
 	add t1, t1, -2
 	add t2, t2, -8
 	sd t1, 0(t2)
-.L226:
+.L225:
 	ld t1, 0(t0)
 	sext.w t2, t1
-	beqz t2, .L242
-.L227:
+	beqz t2, .L241
+.L226:
 	ld t1, 0(t0)
 	sext.w t1, t1
-	beqz t1, .L229
+	beqz t1, .L228
 	add t0, t0, 8
-	j .L227
-.L229:
+	j .L226
+.L228:
 	add s1, t0, -16
 	ld a0, 0(s1)
 	call putchar
 	ld a0, 0(s1)
 	call putchar
-.L230:
+.L229:
 	ld t0, 0(s1)
 	sext.w t0, t0
-	beqz t0, .L232
+	beqz t0, .L231
 	add s1, s1, -8
-	j .L230
-.L232:
+	j .L229
+.L231:
 	add t0, s1, 16
 	ld a0, 0(t0)
 	call putchar
@@ -1781,13 +1780,13 @@ main:
 	add s1, s1, 264
 	ld a0, 0(s1)
 	call putchar
-.L233:
+.L232:
 	ld t0, 0(s1)
 	sext.w t0, t0
-	beqz t0, .L235
+	beqz t0, .L234
 	add s1, s1, -8
-	j .L233
-.L235:
+	j .L232
+.L234:
 	add t0, s1, 16
 	ld a0, 0(t0)
 	call putchar
@@ -1941,13 +1940,13 @@ main:
 	add s1, s1, 528
 	ld a0, 0(s1)
 	call putchar
-.L236:
+.L235:
 	ld t0, 0(s1)
 	sext.w t0, t0
-	beqz t0, .L238
+	beqz t0, .L237
 	add s1, s1, -8
-	j .L236
-.L238:
+	j .L235
+.L237:
 	add t0, s1, 16
 	ld t1, 0(t0)
 	add a0, t1, -1
@@ -2037,39 +2036,38 @@ main:
 	add s1, s1, 256
 	ld a0, 0(s1)
 	call putchar
-.L239:
+.L238:
 	ld t0, 0(s1)
 	sext.w t0, t0
-	beqz t0, .L241
+	beqz t0, .L240
 	add s1, s1, -8
-	j .L239
-.L241:
+	j .L238
+.L240:
 	add t0, s1, 24
 	ld t1, 0(t0)
 	add t1, t1, -1
 	sd t1, 0(t0)
-	j .L226
-.L242:
+	j .L225
+.L241:
 	add t1, t1, 1
 	sd t1, 0(t0)
-.L243:
+.L242:
 	ld t1, 0(t0)
 	sext.w t1, t1
-	beqz t1, .L245
+	beqz t1, .L244
 	add t0, t0, 8
-	j .L243
-.L245:
-	add s2, t0, -8
-	ld a0, 0(s2)
+	j .L242
+.L244:
+	add s1, t0, -8
+	ld a0, 0(s1)
 	call putchar
-	mv s1, s2
-.L247:
+.L245:
 	ld t0, 0(s1)
 	sext.w t0, t0
-	beqz t0, .L249
+	beqz t0, .L247
 	add s1, s1, -8
-	j .L247
-.L249:
+	j .L245
+.L247:
 	mv s2, s1
 	add t0, s2, 16
 	ld a0, 0(t0)
@@ -2157,25 +2155,25 @@ main:
 	call putchar
 	ld a0, 0(s1)
 	call putchar
-.L251:
+.L249:
 	ld t0, 0(s1)
 	sext.w t0, t0
-	beqz t0, .L253
+	beqz t0, .L251
 	add s1, s1, 8
-	j .L251
-.L253:
+	j .L249
+.L251:
 	add s1, s1, -16
 	ld a0, 0(s1)
 	call putchar
 	ld a0, 0(s1)
 	call putchar
-.L254:
+.L252:
 	ld t0, 0(s1)
 	sext.w t0, t0
-	beqz t0, .L256
+	beqz t0, .L254
 	add s1, s1, -8
-	j .L254
-.L256:
+	j .L252
+.L254:
 	add t0, s1, 16
 	ld a0, 0(t0)
 	call putchar
@@ -2263,13 +2261,13 @@ main:
 	add s1, s1, 264
 	ld a0, 0(s1)
 	call putchar
-.L257:
+.L255:
 	ld t0, 0(s1)
 	sext.w t0, t0
-	beqz t0, .L259
+	beqz t0, .L257
 	add s1, s1, -8
-	j .L257
-.L259:
+	j .L255
+.L257:
 	add t0, s1, 16
 	ld a0, 0(t0)
 	call putchar
@@ -2420,13 +2418,13 @@ main:
 	add s1, s1, 528
 	ld a0, 0(s1)
 	call putchar
-.L260:
+.L258:
 	ld t0, 0(s1)
 	sext.w t0, t0
-	beqz t0, .L262
+	beqz t0, .L260
 	add s1, s1, 8
-	j .L260
-.L262:
+	j .L258
+.L260:
 	li t0, 32
 	sub t0, s1, t0
 	ld a0, 0(t0)
@@ -2439,13 +2437,13 @@ main:
 	sub s1, s1, t0
 	ld a0, 0(s1)
 	call putchar
-.L263:
+.L261:
 	ld t0, 0(s1)
 	sext.w t0, t0
-	beqz t0, .L265
+	beqz t0, .L263
 	add s1, s1, -8
-	j .L263
-.L265:
+	j .L261
+.L263:
 	add t0, s1, 40
 	ld a0, 0(t0)
 	call putchar

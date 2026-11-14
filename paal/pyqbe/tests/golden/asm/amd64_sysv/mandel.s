@@ -9,10 +9,11 @@ mandel:
 	movl $0, %eax
 .p2align 4
 .Lbb2:
+	movsd %xmm1, %xmm4
 	movl %eax, %ecx
 	addl $1, %eax
-	movsd %xmm1, %xmm4
-	mulsd %xmm1, %xmm1
+	movsd %xmm4, %xmm1
+	mulsd %xmm4, %xmm1
 	movsd %xmm2, %xmm5
 	mulsd %xmm2, %xmm5
 	movsd %xmm1, %xmm6

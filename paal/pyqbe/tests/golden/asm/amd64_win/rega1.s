@@ -3,8 +3,7 @@
 .globl f
 f:
 	endbr64
-	movq %rcx, %rax
-	movq %rax, %rdx
+	movq %rcx, %rdx
 	movl $42, %ecx
 Lbb2:
 	movq %rcx, %rax

@@ -11,8 +11,7 @@ main:
 	movl $0, %ebx
 .p2align 4
 .Lbb2:
-	movl %ebx, %eax
-	addl $48, %eax
+	leal 48(%rbx), %eax
 	movb %al, -4(%rbp)
 	leaq -4(%rbp), %rdi
 	callq puts

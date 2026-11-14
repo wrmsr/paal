@@ -29,9 +29,9 @@ _qfn0:
 	adrp	x0, _ctoqbestr@page
 	add	x0, x0, _ctoqbestr@pageoff
 	bl	_printf
-	fmov	s0, s8
 	mov	x0, #16
 	add	sp, sp, x0
+	fmov	s0, s8
 	bl	_ps
 	adrp	x0, _emptystr@page
 	add	x0, x0, _emptystr@pageoff
@@ -51,23 +51,23 @@ _qfn1:
 	str	x19, [x29, 40]
 	str	d8, [x29, 32]
 	fmov	s8, s0
-	mov	x3, #0
-	add	x2, x29, #24
-	add	x2, x2, x3
-	str	x1, [x2]
-	mov	x1, #16
-	sub	sp, sp, x1
-	mov	x1, #0
-	add	x2, sp, x1
-	mov	w1, #1
-	str	w1, [x2]
 	mov	w19, w0
+	mov	x2, #0
+	add	x0, x29, #24
+	add	x0, x0, x2
+	str	x1, [x0]
+	mov	x0, #16
+	sub	sp, sp, x0
+	mov	x0, #0
+	add	x1, sp, x0
+	mov	w0, #1
+	str	w0, [x1]
 	adrp	x0, _ctoqbestr@page
 	add	x0, x0, _ctoqbestr@pageoff
 	bl	_printf
+	mov	x0, #16
+	add	sp, sp, x0
 	mov	w0, w19
-	mov	x1, #16
-	add	sp, sp, x1
 	bl	_pw
 	fmov	s0, s8
 	bl	_ps
@@ -92,23 +92,23 @@ _qfn2:
 	str	x19, [x29, 40]
 	str	d8, [x29, 32]
 	fmov	s8, s0
-	mov	x3, #0
-	add	x2, x29, #24
-	add	x2, x2, x3
-	str	x1, [x2]
-	mov	x1, #16
-	sub	sp, sp, x1
-	mov	x1, #0
-	add	x2, sp, x1
-	mov	w1, #2
-	str	w1, [x2]
 	mov	w19, w0
+	mov	x2, #0
+	add	x0, x29, #24
+	add	x0, x0, x2
+	str	x1, [x0]
+	mov	x0, #16
+	sub	sp, sp, x0
+	mov	x0, #0
+	add	x1, sp, x0
+	mov	w0, #2
+	str	w0, [x1]
 	adrp	x0, _ctoqbestr@page
 	add	x0, x0, _ctoqbestr@pageoff
 	bl	_printf
+	mov	x0, #16
+	add	sp, sp, x0
 	mov	w0, w19
-	mov	x1, #16
-	add	sp, sp, x1
 	bl	_pw
 	add	x0, x29, #24
 	bl	_pfi2
@@ -133,23 +133,23 @@ _qfn3:
 	str	x19, [x29, 40]
 	str	d8, [x29, 32]
 	fmov	s8, s0
-	mov	x3, #0
-	add	x2, x29, #24
-	add	x2, x2, x3
-	str	x1, [x2]
-	mov	x1, #16
-	sub	sp, sp, x1
-	mov	x1, #0
-	add	x2, sp, x1
-	mov	w1, #3
-	str	w1, [x2]
 	mov	w19, w0
+	mov	x2, #0
+	add	x0, x29, #24
+	add	x0, x0, x2
+	str	x1, [x0]
+	mov	x0, #16
+	sub	sp, sp, x0
+	mov	x0, #0
+	add	x1, sp, x0
+	mov	w0, #3
+	str	w0, [x1]
 	adrp	x0, _ctoqbestr@page
 	add	x0, x0, _ctoqbestr@pageoff
 	bl	_printf
+	mov	x0, #16
+	add	sp, sp, x0
 	mov	w0, w19
-	mov	x1, #16
-	add	sp, sp, x1
 	bl	_pw
 	fmov	s0, s8
 	bl	_ps
@@ -208,21 +208,19 @@ _qfn5:
 	mov	x29, sp
 	str	x19, [x29, 24]
 	str	d8, [x29, 16]
-	ldr	s8, [x29, 40]
-	mov	x1, #16
-	sub	sp, sp, x1
-	mov	x1, #0
-	add	x2, sp, x1
-	mov	w1, #5
-	str	w1, [x2]
 	mov	x19, x0
+	ldr	s8, [x29, 40]
+	mov	x0, #16
+	sub	sp, sp, x0
+	mov	x0, #0
+	add	x1, sp, x0
+	mov	w0, #5
+	str	w0, [x1]
 	adrp	x0, _ctoqbestr@page
 	add	x0, x0, _ctoqbestr@pageoff
 	bl	_printf
-	mov	x0, x19
-	mov	x1, #16
-	add	sp, sp, x1
-	mov	x19, x0
+	mov	x0, #16
+	add	sp, sp, x0
 	add	x0, x29, #32
 	bl	_pss
 	fmov	s0, s8
@@ -335,19 +333,19 @@ _qfn9:
 	stp	x29, x30, [sp, -32]!
 	mov	x29, sp
 	str	x19, [x29, 24]
-	mov	x1, #16
-	sub	sp, sp, x1
-	mov	x1, #0
-	add	x2, sp, x1
-	mov	w1, #9
-	str	w1, [x2]
 	mov	x19, x0
+	mov	x0, #16
+	sub	sp, sp, x0
+	mov	x0, #0
+	add	x1, sp, x0
+	mov	w0, #9
+	str	w0, [x1]
 	adrp	x0, _ctoqbestr@page
 	add	x0, x0, _ctoqbestr@pageoff
 	bl	_printf
+	mov	x0, #16
+	add	sp, sp, x0
 	mov	x0, x19
-	mov	x1, #16
-	add	sp, sp, x1
 	bl	_pbig
 	adrp	x0, _emptystr@page
 	add	x0, x0, _emptystr@pageoff
@@ -370,20 +368,18 @@ _qfn10:
 	ldr	x19, [x29, 56]
 	fmov	s8, s0
 	ldr	x20, [x29, 48]
-	mov	x0, x20
-	mov	x1, #16
-	sub	sp, sp, x1
-	mov	x1, #0
-	add	x2, sp, x1
-	mov	w1, #10
-	str	w1, [x2]
-	mov	x20, x0
+	mov	x0, #16
+	sub	sp, sp, x0
+	mov	x0, #0
+	add	x1, sp, x0
+	mov	w0, #10
+	str	w0, [x1]
 	adrp	x0, _ctoqbestr@page
 	add	x0, x0, _ctoqbestr@pageoff
 	bl	_printf
+	mov	x0, #16
+	add	sp, sp, x0
 	mov	x0, x20
-	mov	x1, #16
-	add	sp, sp, x1
 	bl	_pbig
 	fmov	s0, s8
 	bl	_ps

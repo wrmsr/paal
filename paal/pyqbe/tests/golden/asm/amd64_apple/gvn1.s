@@ -3,8 +3,7 @@
 .globl _test
 _test:
 	endbr64
-	movl %edi, %eax
-	addl %esi, %eax
+	leal (%rdi, %rsi, 1), %eax
 	ret
 /* end function test */
 

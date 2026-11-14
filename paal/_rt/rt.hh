@@ -61,6 +61,9 @@ typedef struct {
     int32_t nlocalsplus;
     uint64_t counter;
     int status;                // a PaalCodeStatus (int-typed for the atomic accessors)
+    // the code's co_argcount when a call of exactly that many positional arguments needs nothing bound - no *args,
+    // **kwargs or keyword-only parameters (CPython's CALL_PY_EXACT_ARGS shape) - else -1: fixed for its life (docs/69)
+    int32_t exact_args;
     PyObject *failure_reason;
     void *entry;
     PyObject *code_mem;
@@ -127,6 +130,11 @@ paal_rt_dict_keys_version(PyInterpreterState *interp, PyDictObject *dict);
 // else _PyEval_EvalFrame (docs/45). Returns the result (new reference) or NULL with an exception set.
 PyObject *
 paal_rt_eval_pushed_frame(PyThreadState *tstate, _PyInterpreterFrame *frame);
+
+// CALL from native code: the window [callable, self_or_null, args...] called and consumed, as paal_call_py does it -
+// which this is, with its commonest case (a plain function's exact call into native code) made in one piece (docs/69).
+PyObject *
+paal_rt_call_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window, int oparg);
 
 // The same for a frame whose code state the caller's plan pinned (docs/54): no code-state lookup, no dispatch - the
 // generation, status, monitoring and entry checks the hook would make, then the native code (counting toward the

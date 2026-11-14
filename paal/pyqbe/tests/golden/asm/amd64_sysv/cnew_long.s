@@ -49,8 +49,7 @@ f:
 	movq 64(%rsp), %r13
 	addq $1, %r13
 	movq %r13, 64(%rsp)
-	movq %rax, %r13
-	addq %r14, %r13
+	leaq (%rax, %r14, 1), %r13
 	movq %r13, 72(%rsp)
 	addq %rdx, %rax
 	movq %rax, 80(%rsp)
@@ -80,8 +79,7 @@ f:
 	addq %rbx, %r11
 	movq %r11, 72(%rsp)
 	movq 80(%rsp), %r11
-	movq %rbx, %r13
-	addq %r12, %r13
+	leaq (%rbx, %r12, 1), %r13
 	movq %r13, 80(%rsp)
 	movq 64(%rsp), %rbx
 	addq %r15, %r12

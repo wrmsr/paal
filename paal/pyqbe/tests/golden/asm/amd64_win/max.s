@@ -14,20 +14,20 @@ arr:
 .globl test
 test:
 	endbr64
-	leaq arr(%rip), %rax
-	movq %rax, %rcx
+	leaq arr(%rip), %rcx
 	movl $-1, %eax
 Lbb2:
-	movzbl (%rcx), %edx
-	cmpl $0, %edx
+	movl %eax, %edx
+	movzbl (%rcx), %eax
+	cmpl $0, %eax
 	jz Lbb5
 	addq $1, %rcx
-	cmpl %edx, %eax
-	jg Lbb2
+	cmpl %eax, %edx
+	jle Lbb2
 	movl %edx, %eax
 	jmp Lbb2
 Lbb5:
-	movl %eax, a(%rip)
+	movl %edx, a(%rip)
 	ret
 /* end function test */
 

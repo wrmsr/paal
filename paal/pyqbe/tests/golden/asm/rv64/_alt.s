@@ -6,23 +6,22 @@ test:
 	add fp, sp, -16
 	add sp, sp, -16
 	li t1, 100
-	li t0, 0
-	mv t3, t0
-.L2:
+	li t3, 0
+.L1:
 	li t0, 1
 	subw t3, t0, t3
 	li t0, 10
-	bnez t3, .L5
-.L3:
+	bnez t3, .L4
+.L2:
 	li t2, 1
 	subw t2, t0, t2
-	beqz t0, .L2
+	beqz t0, .L1
 	mv t0, t2
-	j .L3
-.L5:
+	j .L2
+.L4:
 	li t0, 10
 	subw t1, t1, t0
-	bnez t1, .L2
+	bnez t1, .L1
 	add sp, fp, 16
 	ld ra, 8(fp)
 	ld fp, 0(fp)

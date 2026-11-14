@@ -4,8 +4,9 @@
 `paal.install(engine='rote')`. It compiles a function to what the interpreter would do for it, instruction by
 instruction - the interpreter's own specialized instructions, reading the interpreter's own inline caches - and
 leaves the specializing to the interpreter. 63 of CPython's 79 specialized instructions have fast paths. On the
-28 bench workloads it runs at 1.13x of the interpreter's time (0.81x to 1.72x) - **corrected, docs/68**: this said
-0.91x, which is against an interpreter built without PGO or LTO, one and a half times slower than a release build -
+28 bench workloads it ran at 1.13x of the interpreter's time (0.81x to 1.72x) - **corrected, docs/68**: this said
+0.91x, which is against an interpreter built without PGO or LTO, one and a half times slower than a release build;
+**and since, docs/69**: 0.94x of the release build's, after the work there -
 executing somewhat more than the interpreter's number of instructions; CPython's own tests - 109 modules - run the
 same under it as without it. On the way it found a use-after-free window in the built-in engine's attribute store, a
 test that never tested the tier it named, why long functions silently stayed interpreted, and why

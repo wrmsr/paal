@@ -65,4 +65,9 @@ paal_noted_type(uintptr_t addr);
 size_t
 paal_noted_types_count(void);
 
+// paal_call_py, the general CALL from native code - for paal_rt_call_py (rt.cc), which makes the commonest call
+// itself and leaves the rest to this.
+PyObject *
+paal_helpers_call_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window, int oparg);
+
 #pragma GCC visibility pop

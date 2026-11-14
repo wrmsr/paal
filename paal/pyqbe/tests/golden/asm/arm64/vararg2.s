@@ -1319,35 +1319,35 @@ qbecall6:
 	stp	x29, x30, [sp, -48]!
 	mov	x29, sp
 	ldr	x8, [x29, 272]
-	mov	x0, x8
-	mov	x2, #28
-	add	x1, x29, #16
-	add	x2, x1, x2
-	mov	w1, #0
-	str	w1, [x2]
-	mov	x2, #24
-	add	x1, x29, #16
-	add	x2, x1, x2
-	mov	w1, #0
-	str	w1, [x2]
-	mov	x2, #16
-	add	x1, x29, #16
-	add	x3, x1, x2
-	add	x1, x29, #48
-	mov	x2, #192
-	add	x2, x1, x2
-	str	x2, [x3]
-	mov	x3, #8
-	add	x2, x29, #16
-	add	x3, x2, x3
-	mov	x2, #64
-	add	x2, x1, x2
-	str	x2, [x3]
-	mov	x2, #232
-	add	x1, x1, x2
-	add	x2, x29, #16
+	mov	x1, #28
+	add	x0, x29, #16
+	add	x1, x0, x1
+	mov	w0, #0
+	str	w0, [x1]
+	mov	x1, #24
+	add	x0, x29, #16
+	add	x1, x0, x1
+	mov	w0, #0
+	str	w0, [x1]
+	mov	x1, #16
+	add	x0, x29, #16
+	add	x2, x0, x1
+	add	x0, x29, #48
+	mov	x1, #192
+	add	x1, x0, x1
 	str	x1, [x2]
+	mov	x2, #8
 	add	x1, x29, #16
+	add	x2, x1, x2
+	mov	x1, #64
+	add	x1, x0, x1
+	str	x1, [x2]
+	mov	x1, #232
+	add	x0, x0, x1
+	add	x1, x29, #16
+	str	x0, [x1]
+	add	x1, x29, #16
+	mov	x0, x8
 	bl	print
 	ldp	x29, x30, [sp], 240
 	ret
@@ -1515,35 +1515,35 @@ qbecall7:
 	stp	x29, x30, [sp, -48]!
 	mov	x29, sp
 	ldr	x8, [x29, 248]
-	mov	x0, x8
-	mov	x2, #28
-	add	x1, x29, #16
-	add	x2, x1, x2
-	mov	w1, #-128
-	str	w1, [x2]
-	mov	x2, #24
-	add	x1, x29, #16
-	add	x2, x1, x2
-	mov	w1, #0
-	str	w1, [x2]
-	mov	x2, #16
-	add	x1, x29, #16
-	add	x3, x1, x2
-	add	x1, x29, #48
-	mov	x2, #192
-	add	x2, x1, x2
-	str	x2, [x3]
-	mov	x3, #8
-	add	x2, x29, #16
-	add	x3, x2, x3
-	mov	x2, #64
-	add	x2, x1, x2
-	str	x2, [x3]
-	mov	x2, #208
-	add	x1, x1, x2
-	add	x2, x29, #16
+	mov	x1, #28
+	add	x0, x29, #16
+	add	x1, x0, x1
+	mov	w0, #-128
+	str	w0, [x1]
+	mov	x1, #24
+	add	x0, x29, #16
+	add	x1, x0, x1
+	mov	w0, #0
+	str	w0, [x1]
+	mov	x1, #16
+	add	x0, x29, #16
+	add	x2, x0, x1
+	add	x0, x29, #48
+	mov	x1, #192
+	add	x1, x0, x1
 	str	x1, [x2]
+	mov	x2, #8
 	add	x1, x29, #16
+	add	x2, x1, x2
+	mov	x1, #64
+	add	x1, x0, x1
+	str	x1, [x2]
+	mov	x1, #208
+	add	x0, x0, x1
+	add	x1, x29, #16
+	str	x0, [x1]
+	add	x1, x29, #16
+	mov	x0, x8
 	bl	print
 	ldp	x29, x30, [sp], 240
 	ret

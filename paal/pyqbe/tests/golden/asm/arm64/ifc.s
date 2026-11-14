@@ -5,8 +5,11 @@ ifc1:
 	hint	#34
 	stp	x29, x30, [sp, -16]!
 	mov	x29, sp
+	mov	x17, x1
+	mov	x1, x0
+	mov	x0, x17
 	cmp	w2, #0
-	beq	.L2
+	bne	.L2
 	mov	x0, x1
 .L2:
 	ldp	x29, x30, [sp], 16
@@ -22,8 +25,11 @@ ifc2:
 	hint	#34
 	stp	x29, x30, [sp, -16]!
 	mov	x29, sp
+	mov	x17, x1
+	mov	x1, x0
+	mov	x0, x17
 	cmp	w2, #42
-	beq	.L5
+	bne	.L5
 	mov	x0, x1
 .L5:
 	ldp	x29, x30, [sp], 16
@@ -39,8 +45,11 @@ ifc3:
 	hint	#34
 	stp	x29, x30, [sp, -16]!
 	mov	x29, sp
+	mov	x17, x1
+	mov	x1, x0
+	mov	x0, x17
 	cmp	w2, #42
-	bls	.L8
+	bhi	.L8
 	mov	x0, x1
 .L8:
 	ldp	x29, x30, [sp], 16
@@ -56,8 +65,11 @@ ifclts:
 	hint	#34
 	stp	x29, x30, [sp, -16]!
 	mov	x29, sp
+	mov	x17, x1
+	mov	x1, x0
+	mov	x0, x17
 	fcmpe	s0, s1
-	bpl	.L11
+	bmi	.L11
 	mov	x0, x1
 .L11:
 	ldp	x29, x30, [sp], 16
@@ -73,8 +85,11 @@ ifcles:
 	hint	#34
 	stp	x29, x30, [sp, -16]!
 	mov	x29, sp
+	mov	x17, x1
+	mov	x1, x0
+	mov	x0, x17
 	fcmpe	s0, s1
-	bhi	.L14
+	bls	.L14
 	mov	x0, x1
 .L14:
 	ldp	x29, x30, [sp], 16
@@ -90,8 +105,11 @@ ifcgts:
 	hint	#34
 	stp	x29, x30, [sp, -16]!
 	mov	x29, sp
+	mov	x17, x1
+	mov	x1, x0
+	mov	x0, x17
 	fcmpe	s0, s1
-	ble	.L17
+	bgt	.L17
 	mov	x0, x1
 .L17:
 	ldp	x29, x30, [sp], 16
@@ -107,8 +125,11 @@ ifcges:
 	hint	#34
 	stp	x29, x30, [sp, -16]!
 	mov	x29, sp
+	mov	x17, x1
+	mov	x1, x0
+	mov	x0, x17
 	fcmpe	s0, s1
-	blt	.L20
+	bge	.L20
 	mov	x0, x1
 .L20:
 	ldp	x29, x30, [sp], 16
@@ -124,8 +145,11 @@ ifceqs:
 	hint	#34
 	stp	x29, x30, [sp, -16]!
 	mov	x29, sp
+	mov	x17, x1
+	mov	x1, x0
+	mov	x0, x17
 	fcmpe	s0, s1
-	bne	.L23
+	beq	.L23
 	mov	x0, x1
 .L23:
 	ldp	x29, x30, [sp], 16
@@ -141,8 +165,11 @@ ifcnes:
 	hint	#34
 	stp	x29, x30, [sp, -16]!
 	mov	x29, sp
+	mov	x17, x1
+	mov	x1, x0
+	mov	x0, x17
 	fcmpe	s0, s1
-	beq	.L26
+	bne	.L26
 	mov	x0, x1
 .L26:
 	ldp	x29, x30, [sp], 16
@@ -158,8 +185,11 @@ ifcos:
 	hint	#34
 	stp	x29, x30, [sp, -16]!
 	mov	x29, sp
+	mov	x17, x1
+	mov	x1, x0
+	mov	x0, x17
 	fcmpe	s0, s1
-	bvs	.L29
+	bvc	.L29
 	mov	x0, x1
 .L29:
 	ldp	x29, x30, [sp], 16
@@ -175,8 +205,11 @@ ifcuos:
 	hint	#34
 	stp	x29, x30, [sp, -16]!
 	mov	x29, sp
+	mov	x17, x1
+	mov	x1, x0
+	mov	x0, x17
 	fcmpe	s0, s1
-	bvc	.L32
+	bvs	.L32
 	mov	x0, x1
 .L32:
 	ldp	x29, x30, [sp], 16

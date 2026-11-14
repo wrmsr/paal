@@ -657,13 +657,13 @@ _qbecall6:
 	stp	x29, x30, [sp, -48]!
 	mov	x29, sp
 	ldr	x8, [x29, 72]
-	mov	x0, x8
-	add	x1, x29, #48
-	mov	x2, #32
-	add	x1, x1, x2
-	add	x2, x29, #16
-	str	x1, [x2]
+	add	x0, x29, #48
+	mov	x1, #32
+	add	x0, x0, x1
 	add	x1, x29, #16
+	str	x0, [x1]
+	add	x1, x29, #16
+	mov	x0, x8
 	bl	_print
 	ldp	x29, x30, [sp], 48
 	ret
@@ -755,13 +755,13 @@ _qbecall7:
 	stp	x29, x30, [sp, -48]!
 	mov	x29, sp
 	ldr	x8, [x29, 56]
-	mov	x0, x8
-	add	x1, x29, #48
-	mov	x2, #16
-	add	x1, x1, x2
-	add	x2, x29, #16
-	str	x1, [x2]
+	add	x0, x29, #48
+	mov	x1, #16
+	add	x0, x0, x1
 	add	x1, x29, #16
+	str	x0, [x1]
+	add	x1, x29, #16
+	mov	x0, x8
 	bl	_print
 	ldp	x29, x30, [sp], 48
 	ret

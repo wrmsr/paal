@@ -16,7 +16,8 @@ test:
 	xchgl %ecx, %esi
 	jmp .Lbb2
 .Lbb5:
-	movl %esi, %eax
+	movl %esi, %ecx
+	movl %ecx, %eax
 	ret
 .type test, @function
 .size test, .-test

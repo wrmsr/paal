@@ -4,9 +4,9 @@ alpha:
 	hint	#34
 	stp	x29, x30, [sp, -16]!
 	mov	x29, sp
-	mov	x3, x0
-	add	x4, x3, x2
-	mov	x0, x3
+	mov	x3, x2
+	add	x4, x0, x3
+	mov	x2, x0
 .L2:
 	strb	w1, [x0]
 	mov	x5, x0
@@ -16,7 +16,7 @@ alpha:
 	add	w1, w1, w6
 	cmp	x4, x5
 	bne	.L2
-	add	x1, x3, x2
+	add	x1, x2, x3
 	mov	w0, #0
 	strb	w0, [x1]
 	ldp	x29, x30, [sp], 16

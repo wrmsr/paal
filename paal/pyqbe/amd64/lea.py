@@ -1,0 +1,91 @@
+"""
+Three-address additions as `lea` - not in C qbe (docs/69).
+
+After register allocation an integer `add` whose result is in neither operand's register is emitted as a `mov` and
+an `add`: x86's add is two-address. `lea` is the three-address form the machine does have, and the JIT's code is
+full of the case: an address in the frame - `frame + 0x68` for the stack pointer's store, a slot's address for a
+call - computed into a scratch register from a base that stays live.
+
+`lea` leaves the flags alone, and `add` sets them - which the selector uses: a `jnz` on the sum, or a conditional
+move, straight after the addition tests the flags the addition left (isel's _seljmp / _selsel), with no compare
+emitted. So an addition is rewritten only where the next thing that looks at the flags is not looking at its own:
+some instruction that sets them comes first, or the block ends in a jump that does not read them.
+"""
+from ..ops import JJF
+from ..ops import JJF1
+from ..ops import OFLAG
+from ..ops import OFLAG1
+from ..ops import O
+from ..ops import is_xsel
+from ..types import CBITS
+from ..types import MEM
+from ..types import RCON
+from ..types import RTMP
+from ..types import Addr
+from ..types import Con
+from ..types import Fn
+from ..types import R
+from ..types import Ref
+from ..types import is_reg
+from ..types import kbase
+
+
+##
+
+
+_LFLAG: tuple[bool, ...] = ()
+
+
+def lea_adds(fn: Fn) -> int:
+    """Rewrite, in place, each integer add that would take a copy to make two-address; how many were."""
+
+    global _LFLAG  # noqa: PLW0603
+    if not _LFLAG:
+        from .targ import amd64_op  # noqa: PLC0415  (deferred: targ imports the emitters, which import this)
+
+        _LFLAG = tuple(bool(o.lflag) for o in amd64_op())
+    lflag = _LFLAG
+    add = O.add
+    con = fn.con
+    mem = fn.mem
+    n = 0
+    b = fn.start
+    while b is not None:
+        ins = b.ins
+        read = JJF <= b.jmp.type <= JJF1  # are the flags, as left here, read further on?
+        for k in range(len(ins) - 1, -1, -1):
+            i = ins[k]
+            op = i.op
+            if OFLAG <= op <= OFLAG1 or is_xsel(op):
+                read = True
+            elif op == add:
+                if not read and kbase(i.cls) == 0 and is_reg(i.to):
+                    a0, a1 = i.arg
+                    to = i.to.val
+                    addr = _sum(a0, a1, to, con)
+                    if addr is not None:
+                        mem.append(addr)
+                        i.op = O.addr
+                        i.arg = [MEM(len(mem) - 1), R]
+                        n += 1
+                read = False
+            elif not lflag[op]:
+                read = False
+        b = b.link
+    return n
+
+
+def _sum(a0: Ref, a1: Ref, to: int, con: list[Con]) -> Addr | None:
+    # base + displacement, or base + index: both operands' registers other than the result's
+    if a0.type == RCON:
+        a0, a1 = a1, a0
+    if not (a0.type == RTMP and is_reg(a0)) or a0.val == to:
+        return None
+    if a1.type == RCON:
+        c = con[a1.val]
+        if c.type != CBITS or not -(1 << 31) <= c.bits < (1 << 31):
+            return None
+        return Addr(Con(type=CBITS, bits=c.bits), a0, R, 1)
+    if a1.type == RTMP and is_reg(a1) and a1.val != to:
+        return Addr(Con(), a0, a1, 1)
+    return None

@@ -9,12 +9,11 @@ f:
 	li t0, 0
 	sw t0, -8(fp)
 	bnez a0, .L2
-	add t0, fp, -4
+	add t1, fp, -4
 	j .L3
 .L2:
-	add t0, fp, -8
+	add t1, fp, -8
 .L3:
-	mv t1, t0
 	li t0, 1
 	sw t0, 0(t1)
 	lw a0, -8(fp)

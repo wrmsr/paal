@@ -145,8 +145,7 @@ _xaddroff:
 	movq _x@tlvp(%rip), %rdi
 	movq (%rdi), %rax
 	callq *%rax
-	movq %rbx, %rdi
-	addq %rdi, %rax
+	addq %rbx, %rax
 	popq %rbx
 	ret
 /* end function xaddroff */
@@ -160,8 +159,7 @@ _xvalcnt:
 	movq _x@tlvp(%rip), %rdi
 	movq (%rdi), %rax
 	callq *%rax
-	movq %rbx, %rdi
-	movl (%rax, %rdi, 4), %eax
+	movl (%rax, %rbx, 4), %eax
 	popq %rbx
 	ret
 /* end function xvalcnt */

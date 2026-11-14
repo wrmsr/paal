@@ -48,6 +48,7 @@ qfn1:
 	sd s1, 0(sp)
 	fsd fs0, 8(sp)
 	fmv.s fs0, fa0
+	mv s1, a0
 	add t0, fp, -8
 	add t0, t0, 4
 	fsw fa1, 0(t0)
@@ -55,7 +56,6 @@ qfn1:
 	add t0, t0, 0
 	sw a1, 0(t0)
 	li a1, 1
-	mv s1, a0
 	lla a0, ctoqbestr
 	call printf
 	mv a0, s1
@@ -87,6 +87,7 @@ qfn2:
 	sd s1, 0(sp)
 	fsd fs0, 8(sp)
 	fmv.s fs0, fa1
+	mv s1, a0
 	add t0, fp, -8
 	add t0, t0, 4
 	sw a1, 0(t0)
@@ -94,7 +95,6 @@ qfn2:
 	add t0, t0, 0
 	fsw fa0, 0(t0)
 	li a1, 2
-	mv s1, a0
 	lla a0, ctoqbestr
 	call printf
 	mv a0, s1
@@ -126,11 +126,11 @@ qfn3:
 	sd s1, 0(sp)
 	fsd fs0, 8(sp)
 	fmv.s fs0, fa0
+	mv s1, a0
 	add t0, fp, -8
 	add t0, t0, 0
 	sd a1, 0(t0)
 	li a1, 3
-	mv s1, a0
 	lla a0, ctoqbestr
 	call printf
 	mv a0, s1
@@ -190,18 +190,14 @@ qfn5:
 	add sp, sp, -48
 	sd s1, 0(sp)
 	fsd fs0, 8(sp)
+	mv s1, a1
 	fmv.s fs0, fa7
-	mv t0, a0
-	mv a0, a1
-	add t1, fp, -8
-	add t1, t1, 0
-	sd t0, 0(t1)
+	add t0, fp, -8
+	add t0, t0, 0
+	sd a0, 0(t0)
 	li a1, 5
-	mv s1, a0
 	lla a0, ctoqbestr
 	call printf
-	mv a0, s1
-	mv s1, a0
 	add a0, fp, -8
 	call pss
 	fmv.s fa0, fs0
@@ -312,8 +308,8 @@ qfn9:
 	add fp, sp, -16
 	add sp, sp, -32
 	sd s1, 0(sp)
-	li a1, 9
 	mv s1, a0
+	li a1, 9
 	lla a0, ctoqbestr
 	call printf
 	mv a0, s1
@@ -343,9 +339,7 @@ qfn10:
 	ld s1, 24(fp)
 	fmv.s fs0, fa0
 	ld s2, 16(fp)
-	mv a0, s2
 	li a1, 10
-	mv s2, a0
 	lla a0, ctoqbestr
 	call printf
 	mv a0, s2
@@ -376,8 +370,8 @@ qfn11:
 	add fp, sp, -16
 	add sp, sp, -32
 	sd s1, 0(sp)
-	li a1, 11
 	mv s1, a0
+	li a1, 11
 	lla a0, ctoqbestr
 	call printf
 	mv a0, s1

@@ -18,1192 +18,1126 @@ main:
 	addq $7, %rax
 	movq %rax, -4088(%rbp)
 	leaq -4096(%rbp), %rax
-	movq %rax, %rcx
-	addq $16, %rcx
-	movq -4080(%rbp), %rax
-	addq $10, %rax
-	movq %rax, -4080(%rbp)
-	movq %rcx, %rax
-Lbb2:
+	addq $16, %rax
+	movq -4080(%rbp), %rcx
+	addq $10, %rcx
+	movq %rcx, -4080(%rbp)
+Lbb1:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb4
+	jz Lbb3
 	movq -8(%rax), %rdx
 	addq $5, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb2
-Lbb4:
+	jmp Lbb1
+Lbb3:
 	xchgq %rax, %rcx
 	addq $7, %rax
 	movq %rax, (%rcx)
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $10, %rdx
 	movq %rdx, 8(%rcx)
-Lbb6:
+Lbb5:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb8
+	jz Lbb7
 	movq -8(%rax), %rdx
 	addq $5, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb6
-Lbb8:
-	addq $10, %rcx
-	movq %rcx, (%rax)
-	movq 8(%rax), %rcx
-	addq $9, %rcx
-	movq %rcx, 8(%rax)
-	movq %rax, %rcx
-	addq $24, %rcx
-	movq 24(%rax), %rdx
+	jmp Lbb5
+Lbb7:
+	xchgq %rax, %rcx
+	addq $10, %rax
+	movq %rax, (%rcx)
+	movq 8(%rcx), %rax
+	addq $9, %rax
+	movq %rax, 8(%rcx)
+	leaq 24(%rcx), %rax
+	movq 24(%rcx), %rdx
 	addq $8, %rdx
-	movq %rdx, 24(%rax)
-	movq %rcx, %rax
-Lbb10:
+	movq %rdx, 24(%rcx)
+Lbb9:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb12
+	jz Lbb11
 	movq -8(%rax), %rdx
 	addq $4, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb10
-Lbb12:
+	jmp Lbb9
+Lbb11:
 	movq %rax, %rcx
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $14, %rdx
 	movq %rdx, 8(%rcx)
-Lbb14:
+Lbb13:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb16
+	jz Lbb15
 	movq -8(%rax), %rdx
 	addq $7, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb14
-Lbb16:
-	addq $1, %rcx
-	movq %rcx, (%rax)
-	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
+	jmp Lbb13
+Lbb15:
+	xchgq %rax, %rcx
+	addq $1, %rax
+	movq %rax, (%rcx)
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
 	addq $11, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb18:
+	movq %rdx, 8(%rcx)
+Lbb17:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb20
+	jz Lbb19
 	movq -8(%rax), %rdx
 	addq $10, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb18
-Lbb20:
+	jmp Lbb17
+Lbb19:
 	xchgq %rax, %rcx
 	addq $2, %rax
 	movq %rax, (%rcx)
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $19, %rdx
 	movq %rdx, 8(%rcx)
-Lbb22:
+Lbb21:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb24
+	jz Lbb23
 	movq -8(%rax), %rdx
 	addq $6, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb22
-Lbb24:
-	addq $2, %rcx
-	movq %rcx, (%rax)
-	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
+	jmp Lbb21
+Lbb23:
+	xchgq %rax, %rcx
+	addq $2, %rax
+	movq %rax, (%rcx)
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
 	addq $19, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb26:
+	movq %rdx, 8(%rcx)
+Lbb25:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb28
+	jz Lbb27
 	movq -8(%rax), %rdx
 	addq $6, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb26
-Lbb28:
+	jmp Lbb25
+Lbb27:
 	movq %rax, %rcx
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $12, %rdx
 	movq %rdx, 8(%rcx)
-Lbb30:
+Lbb29:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb32
+	jz Lbb31
 	movq -8(%rax), %rdx
 	addq $9, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb30
-Lbb32:
-	addq $1, %rcx
-	movq %rcx, (%rax)
-	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
+	jmp Lbb29
+Lbb31:
+	xchgq %rax, %rcx
+	addq $1, %rax
+	movq %rax, (%rcx)
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
 	addq $10, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb34:
+	movq %rdx, 8(%rcx)
+Lbb33:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb36
+	jz Lbb35
 	movq -8(%rax), %rdx
 	addq $10, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb34
-Lbb36:
+	jmp Lbb33
+Lbb35:
 	xchgq %rax, %rcx
 	addq $1, %rax
 	movq %rax, (%rcx)
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $19, %rdx
 	movq %rdx, 8(%rcx)
-Lbb38:
+Lbb37:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb40
+	jz Lbb39
 	movq -8(%rax), %rdx
 	addq $6, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb38
-Lbb40:
+	jmp Lbb37
+Lbb39:
 	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
 	addq $8, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb42:
+	movq %rdx, 8(%rcx)
+Lbb41:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb44
+	jz Lbb43
 	movq -8(%rax), %rdx
 	addq $4, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb42
-Lbb44:
+	jmp Lbb41
+Lbb43:
 	xchgq %rax, %rcx
 	addq $1, %rax
 	movq %rax, (%rcx)
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $11, %rdx
 	movq %rdx, 8(%rcx)
-Lbb46:
+Lbb45:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb48
+	jz Lbb47
 	movq -8(%rax), %rdx
 	addq $10, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb46
-Lbb48:
-	addq $2, %rcx
-	movq %rcx, (%rax)
-	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
+	jmp Lbb45
+Lbb47:
+	xchgq %rax, %rcx
+	addq $2, %rax
+	movq %rax, (%rcx)
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
 	addq $10, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb50:
+	movq %rdx, 8(%rcx)
+Lbb49:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb52
+	jz Lbb51
 	movq -8(%rax), %rdx
 	addq $10, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb50
-Lbb52:
+	jmp Lbb49
+Lbb51:
 	movq %rax, %rcx
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $8, %rdx
 	movq %rdx, 8(%rcx)
-Lbb54:
+Lbb53:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb56
+	jz Lbb55
 	movq -8(%rax), %rdx
 	addq $4, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb54
-Lbb56:
+	jmp Lbb53
+Lbb55:
 	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
 	addq $14, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb58:
+	movq %rdx, 8(%rcx)
+Lbb57:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb60
+	jz Lbb59
 	movq -8(%rax), %rdx
 	addq $7, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb58
-Lbb60:
+	jmp Lbb57
+Lbb59:
 	xchgq %rax, %rcx
 	addq $1, %rax
 	movq %rax, (%rcx)
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $10, %rdx
 	movq %rdx, 8(%rcx)
-Lbb62:
+Lbb61:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb64
+	jz Lbb63
 	movq -8(%rax), %rdx
 	addq $10, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb62
-Lbb64:
-	addq $1, %rcx
-	movq %rcx, (%rax)
-	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
+	jmp Lbb61
+Lbb63:
+	xchgq %rax, %rcx
+	addq $1, %rax
+	movq %rax, (%rcx)
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
 	addq $10, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb66:
+	movq %rdx, 8(%rcx)
+Lbb65:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb68
+	jz Lbb67
 	movq -8(%rax), %rdx
 	addq $10, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb66
-Lbb68:
+	jmp Lbb65
+Lbb67:
 	movq %rax, %rcx
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $19, %rdx
 	movq %rdx, 8(%rcx)
-Lbb70:
+Lbb69:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb72
+	jz Lbb71
 	movq -8(%rax), %rdx
 	addq $6, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb70
-Lbb72:
+	jmp Lbb69
+Lbb71:
 	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
 	addq $8, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb74:
+	movq %rdx, 8(%rcx)
+Lbb73:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb76
+	jz Lbb75
 	movq -8(%rax), %rdx
 	addq $4, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb74
-Lbb76:
+	jmp Lbb73
+Lbb75:
 	xchgq %rax, %rcx
 	addq $1, %rax
 	movq %rax, (%rcx)
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $11, %rdx
 	movq %rdx, 8(%rcx)
-Lbb78:
+Lbb77:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb80
+	jz Lbb79
 	movq -8(%rax), %rdx
 	addq $10, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb78
-Lbb80:
+	jmp Lbb77
+Lbb79:
 	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
 	addq $11, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb82:
+	movq %rdx, 8(%rcx)
+Lbb81:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb84
+	jz Lbb83
 	movq -8(%rax), %rdx
 	addq $10, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb82
-Lbb84:
+	jmp Lbb81
+Lbb83:
 	movq %rax, %rcx
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $8, %rdx
 	movq %rdx, 8(%rcx)
-Lbb86:
+Lbb85:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb88
+	jz Lbb87
 	movq -8(%rax), %rdx
 	addq $4, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb86
-Lbb88:
-	addq $2, %rcx
-	movq %rcx, (%rax)
-	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
+	jmp Lbb85
+Lbb87:
+	xchgq %rax, %rcx
+	addq $2, %rax
+	movq %rax, (%rcx)
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
 	addq $19, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb90:
+	movq %rdx, 8(%rcx)
+Lbb89:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb92
+	jz Lbb91
 	movq -8(%rax), %rdx
 	addq $6, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb90
-Lbb92:
+	jmp Lbb89
+Lbb91:
 	xchgq %rax, %rcx
 	addq $4, %rax
 	movq %rax, (%rcx)
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $10, %rdx
 	movq %rdx, 8(%rcx)
-Lbb94:
+Lbb93:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb96
+	jz Lbb95
 	movq -8(%rax), %rdx
 	addq $10, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb94
-Lbb96:
-	addq $1, %rcx
-	movq %rcx, (%rax)
-	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
+	jmp Lbb93
+Lbb95:
+	xchgq %rax, %rcx
+	addq $1, %rax
+	movq %rax, (%rcx)
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
 	addq $10, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb98:
+	movq %rdx, 8(%rcx)
+Lbb97:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb100
+	jz Lbb99
 	movq -8(%rax), %rdx
 	addq $10, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb98
-Lbb100:
+	jmp Lbb97
+Lbb99:
 	movq %rax, %rcx
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $8, %rdx
 	movq %rdx, 8(%rcx)
-Lbb102:
+Lbb101:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb104
+	jz Lbb103
 	movq -8(%rax), %rdx
 	addq $4, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb102
-Lbb104:
-	addq $2, %rcx
-	movq %rcx, (%rax)
-	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
+	jmp Lbb101
+Lbb103:
+	xchgq %rax, %rcx
+	addq $2, %rax
+	movq %rax, (%rcx)
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
 	addq $13, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb106:
+	movq %rdx, 8(%rcx)
+Lbb105:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb108
+	jz Lbb107
 	movq -8(%rax), %rdx
 	addq $9, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb106
-Lbb108:
+	jmp Lbb105
+Lbb107:
 	xchgq %rax, %rcx
 	addq $1, %rax
 	movq %rax, (%rcx)
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $12, %rdx
 	movq %rdx, 8(%rcx)
-Lbb110:
+Lbb109:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb112
+	jz Lbb111
 	movq -8(%rax), %rdx
 	addq $8, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb110
-Lbb112:
+	jmp Lbb109
+Lbb111:
 	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
-	addq $12, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb114:
-	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb116
-	movq -8(%rax), %rdx
-	addq $9, %rdx
-	movq %rdx, -8(%rax)
-	addq $-1, %rcx
-	movq %rcx, (%rax)
-	jmp Lbb114
-Lbb116:
-	movq %rax, %rcx
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $12, %rdx
 	movq %rdx, 8(%rcx)
-Lbb118:
+Lbb113:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb120
+	jz Lbb115
 	movq -8(%rax), %rdx
 	addq $9, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb118
-Lbb120:
+	jmp Lbb113
+Lbb115:
 	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
-	addq $5, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb122:
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
+	addq $12, %rdx
+	movq %rdx, 8(%rcx)
+Lbb117:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb124
+	jz Lbb119
+	movq -8(%rax), %rdx
+	addq $9, %rdx
+	movq %rdx, -8(%rax)
+	addq $-1, %rcx
+	movq %rcx, (%rax)
+	jmp Lbb117
+Lbb119:
+	movq %rax, %rcx
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
+	addq $5, %rdx
+	movq %rdx, 8(%rcx)
+Lbb121:
+	movq (%rax), %rcx
+	cmpl $0, %ecx
+	jz Lbb123
 	movq -8(%rax), %rdx
 	addq $2, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb122
-Lbb124:
+	jmp Lbb121
+Lbb123:
 	xchgq %rax, %rcx
 	addq $2, %rax
 	movq %rax, (%rcx)
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $19, %rdx
 	movq %rdx, 8(%rcx)
-Lbb126:
+Lbb125:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb128
+	jz Lbb127
 	movq -8(%rax), %rdx
 	addq $6, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb126
-Lbb128:
-	addq $1, %rcx
-	movq %rcx, (%rax)
-	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
+	jmp Lbb125
+Lbb127:
+	xchgq %rax, %rcx
+	addq $1, %rax
+	movq %rax, (%rcx)
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
 	addq $12, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb130:
+	movq %rdx, 8(%rcx)
+Lbb129:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb132
+	jz Lbb131
 	movq -8(%rax), %rdx
 	addq $8, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb130
-Lbb132:
+	jmp Lbb129
+Lbb131:
 	xchgq %rax, %rcx
 	addq $3, %rax
 	movq %rax, (%rcx)
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $13, %rdx
 	movq %rdx, 8(%rcx)
-Lbb134:
+Lbb133:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb136
+	jz Lbb135
 	movq -8(%rax), %rdx
 	addq $8, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb134
-Lbb136:
-	addq $1, %rcx
-	movq %rcx, (%rax)
-	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
-	addq $10, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb138:
-	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb140
-	movq -8(%rax), %rdx
-	addq $10, %rdx
-	movq %rdx, -8(%rax)
-	addq $-1, %rcx
-	movq %rcx, (%rax)
-	jmp Lbb138
-Lbb140:
-	movq %rax, %rcx
-	movq %rcx, %rax
-	addq $8, %rax
-	movq 8(%rcx), %rdx
-	addq $8, %rdx
-	movq %rdx, 8(%rcx)
-Lbb142:
-	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb144
-	movq -8(%rax), %rdx
-	addq $4, %rdx
-	movq %rdx, -8(%rax)
-	addq $-1, %rcx
-	movq %rcx, (%rax)
-	jmp Lbb142
-Lbb144:
-	addq $1, %rcx
-	movq %rcx, (%rax)
-	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
-	addq $11, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb146:
-	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb148
-	movq -8(%rax), %rdx
-	addq $10, %rdx
-	movq %rdx, -8(%rax)
-	addq $-1, %rcx
-	movq %rcx, (%rax)
-	jmp Lbb146
-Lbb148:
-	movq %rax, %rcx
-	movq %rcx, %rax
-	addq $8, %rax
-	movq 8(%rcx), %rdx
-	addq $11, %rdx
-	movq %rdx, 8(%rcx)
-Lbb150:
-	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb152
-	movq -8(%rax), %rdx
-	addq $10, %rdx
-	movq %rdx, -8(%rax)
-	addq $-1, %rcx
-	movq %rcx, (%rax)
-	jmp Lbb150
-Lbb152:
-	addq $1, %rcx
-	movq %rcx, (%rax)
-	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
-	addq $10, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb154:
-	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb156
-	movq -8(%rax), %rdx
-	addq $10, %rdx
-	movq %rdx, -8(%rax)
-	addq $-1, %rcx
-	movq %rcx, (%rax)
-	jmp Lbb154
-Lbb156:
-	movq %rax, %rcx
-	movq %rcx, %rax
-	addq $8, %rax
-	movq 8(%rcx), %rdx
-	addq $8, %rdx
-	movq %rdx, 8(%rcx)
-Lbb158:
-	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb160
-	movq -8(%rax), %rdx
-	addq $4, %rdx
-	movq %rdx, -8(%rax)
-	addq $-1, %rcx
-	movq %rcx, (%rax)
-	jmp Lbb158
-Lbb160:
-	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
-	addq $10, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb162:
-	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb164
-	movq -8(%rax), %rdx
-	addq $10, %rdx
-	movq %rdx, -8(%rax)
-	addq $-1, %rcx
-	movq %rcx, (%rax)
-	jmp Lbb162
-Lbb164:
+	jmp Lbb133
+Lbb135:
 	xchgq %rax, %rcx
 	addq $1, %rax
 	movq %rax, (%rcx)
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
-	addq $11, %rdx
+	addq $10, %rdx
 	movq %rdx, 8(%rcx)
-Lbb166:
+Lbb137:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb168
+	jz Lbb139
 	movq -8(%rax), %rdx
 	addq $10, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb166
-Lbb168:
-	addq $2, %rcx
-	movq %rcx, (%rax)
+	jmp Lbb137
+Lbb139:
 	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
-	addq $13, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb170:
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
+	addq $8, %rdx
+	movq %rdx, 8(%rcx)
+Lbb141:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb172
+	jz Lbb143
+	movq -8(%rax), %rdx
+	addq $4, %rdx
+	movq %rdx, -8(%rax)
+	addq $-1, %rcx
+	movq %rcx, (%rax)
+	jmp Lbb141
+Lbb143:
+	xchgq %rax, %rcx
+	addq $1, %rax
+	movq %rax, (%rcx)
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
+	addq $11, %rdx
+	movq %rdx, 8(%rcx)
+Lbb145:
+	movq (%rax), %rcx
+	cmpl $0, %ecx
+	jz Lbb147
+	movq -8(%rax), %rdx
+	addq $10, %rdx
+	movq %rdx, -8(%rax)
+	addq $-1, %rcx
+	movq %rcx, (%rax)
+	jmp Lbb145
+Lbb147:
+	movq %rax, %rcx
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
+	addq $11, %rdx
+	movq %rdx, 8(%rcx)
+Lbb149:
+	movq (%rax), %rcx
+	cmpl $0, %ecx
+	jz Lbb151
+	movq -8(%rax), %rdx
+	addq $10, %rdx
+	movq %rdx, -8(%rax)
+	addq $-1, %rcx
+	movq %rcx, (%rax)
+	jmp Lbb149
+Lbb151:
+	xchgq %rax, %rcx
+	addq $1, %rax
+	movq %rax, (%rcx)
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
+	addq $10, %rdx
+	movq %rdx, 8(%rcx)
+Lbb153:
+	movq (%rax), %rcx
+	cmpl $0, %ecx
+	jz Lbb155
+	movq -8(%rax), %rdx
+	addq $10, %rdx
+	movq %rdx, -8(%rax)
+	addq $-1, %rcx
+	movq %rcx, (%rax)
+	jmp Lbb153
+Lbb155:
+	movq %rax, %rcx
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
+	addq $8, %rdx
+	movq %rdx, 8(%rcx)
+Lbb157:
+	movq (%rax), %rcx
+	cmpl $0, %ecx
+	jz Lbb159
+	movq -8(%rax), %rdx
+	addq $4, %rdx
+	movq %rdx, -8(%rax)
+	addq $-1, %rcx
+	movq %rcx, (%rax)
+	jmp Lbb157
+Lbb159:
+	movq %rax, %rcx
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
+	addq $10, %rdx
+	movq %rdx, 8(%rcx)
+Lbb161:
+	movq (%rax), %rcx
+	cmpl $0, %ecx
+	jz Lbb163
+	movq -8(%rax), %rdx
+	addq $10, %rdx
+	movq %rdx, -8(%rax)
+	addq $-1, %rcx
+	movq %rcx, (%rax)
+	jmp Lbb161
+Lbb163:
+	xchgq %rax, %rcx
+	addq $1, %rax
+	movq %rax, (%rcx)
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
+	addq $11, %rdx
+	movq %rdx, 8(%rcx)
+Lbb165:
+	movq (%rax), %rcx
+	cmpl $0, %ecx
+	jz Lbb167
+	movq -8(%rax), %rdx
+	addq $10, %rdx
+	movq %rdx, -8(%rax)
+	addq $-1, %rcx
+	movq %rcx, (%rax)
+	jmp Lbb165
+Lbb167:
+	xchgq %rax, %rcx
+	addq $2, %rax
+	movq %rax, (%rcx)
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
+	addq $13, %rdx
+	movq %rdx, 8(%rcx)
+Lbb169:
+	movq (%rax), %rcx
+	cmpl $0, %ecx
+	jz Lbb171
 	movq -8(%rax), %rdx
 	addq $9, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb170
-Lbb172:
+	jmp Lbb169
+Lbb171:
 	movq %rax, %rcx
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $11, %rdx
 	movq %rdx, 8(%rcx)
-Lbb174:
+Lbb173:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb176
+	jz Lbb175
 	movq -8(%rax), %rdx
 	addq $10, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb174
-Lbb176:
+	jmp Lbb173
+Lbb175:
 	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
 	addq $8, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb178:
+	movq %rdx, 8(%rcx)
+Lbb177:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb180
+	jz Lbb179
 	movq -8(%rax), %rdx
 	addq $4, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb178
-Lbb180:
+	jmp Lbb177
+Lbb179:
 	xchgq %rax, %rcx
 	addq $1, %rax
 	movq %rax, (%rcx)
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $12, %rdx
 	movq %rdx, 8(%rcx)
-Lbb182:
+Lbb181:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb184
+	jz Lbb183
 	movq -8(%rax), %rdx
 	addq $8, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb182
-Lbb184:
+	jmp Lbb181
+Lbb183:
 	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
 	addq $11, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb186:
+	movq %rdx, 8(%rcx)
+Lbb185:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb188
+	jz Lbb187
 	movq -8(%rax), %rdx
 	addq $10, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb186
-Lbb188:
+	jmp Lbb185
+Lbb187:
 	movq %rax, %rcx
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $10, %rdx
 	movq %rdx, 8(%rcx)
-Lbb190:
+Lbb189:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb192
+	jz Lbb191
 	movq -8(%rax), %rdx
 	addq $10, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb190
-Lbb192:
+	jmp Lbb189
+Lbb191:
 	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
 	addq $8, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb194:
+	movq %rdx, 8(%rcx)
+Lbb193:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb196
+	jz Lbb195
 	movq -8(%rax), %rdx
 	addq $4, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb194
-Lbb196:
+	jmp Lbb193
+Lbb195:
 	xchgq %rax, %rcx
 	addq $2, %rax
 	movq %rax, (%rcx)
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $11, %rdx
 	movq %rdx, 8(%rcx)
-Lbb198:
+Lbb197:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb200
+	jz Lbb199
 	movq -8(%rax), %rdx
 	addq $10, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb198
-Lbb200:
-	addq $1, %rcx
-	movq %rcx, (%rax)
-	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
-	addq $12, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb202:
-	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb204
-	movq -8(%rax), %rdx
-	addq $8, %rdx
-	movq %rdx, -8(%rax)
-	addq $-1, %rcx
-	movq %rcx, (%rax)
-	jmp Lbb202
-Lbb204:
+	jmp Lbb197
+Lbb199:
 	xchgq %rax, %rcx
 	addq $1, %rax
 	movq %rax, (%rcx)
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
+	addq $12, %rdx
+	movq %rdx, 8(%rcx)
+Lbb201:
+	movq (%rax), %rcx
+	cmpl $0, %ecx
+	jz Lbb203
+	movq -8(%rax), %rdx
+	addq $8, %rdx
+	movq %rdx, -8(%rax)
+	addq $-1, %rcx
+	movq %rcx, (%rax)
+	jmp Lbb201
+Lbb203:
+	xchgq %rax, %rcx
+	addq $1, %rax
+	movq %rax, (%rcx)
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $19, %rdx
 	movq %rdx, 8(%rcx)
-Lbb206:
+Lbb205:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb208
+	jz Lbb207
 	movq -8(%rax), %rdx
 	addq $6, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb206
-Lbb208:
-	addq $1, %rcx
-	movq %rcx, (%rax)
-	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
+	jmp Lbb205
+Lbb207:
+	xchgq %rax, %rcx
+	addq $1, %rax
+	movq %rax, (%rcx)
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
 	addq $19, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb210:
+	movq %rdx, 8(%rcx)
+Lbb209:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb212
+	jz Lbb211
 	movq -8(%rax), %rdx
 	addq $6, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb210
-Lbb212:
+	jmp Lbb209
+Lbb211:
 	movq %rax, %rcx
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $8, %rdx
 	movq %rdx, 8(%rcx)
-Lbb214:
+Lbb213:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb216
+	jz Lbb215
 	movq -8(%rax), %rdx
 	addq $4, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb214
-Lbb216:
-	addq $1, %rcx
-	movq %rcx, (%rax)
-	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
+	jmp Lbb213
+Lbb215:
+	xchgq %rax, %rcx
+	addq $1, %rax
+	movq %rax, (%rcx)
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
 	addq $13, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb218:
+	movq %rdx, 8(%rcx)
+Lbb217:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb220
+	jz Lbb219
 	movq -8(%rax), %rdx
 	addq $8, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb218
-Lbb220:
+	jmp Lbb217
+Lbb219:
 	xchgq %rax, %rcx
 	addq $2, %rax
 	movq %rax, (%rcx)
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $19, %rdx
 	movq %rdx, 8(%rcx)
-Lbb222:
+Lbb221:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb224
+	jz Lbb223
 	movq -8(%rax), %rdx
 	addq $6, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb222
-Lbb224:
+	jmp Lbb221
+Lbb223:
 	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
 	addq $8, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb226:
+	movq %rdx, 8(%rcx)
+Lbb225:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb228
+	jz Lbb227
 	movq -8(%rax), %rdx
 	addq $4, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb226
-Lbb228:
+	jmp Lbb225
+Lbb227:
 	xchgq %rax, %rcx
 	addq $1, %rax
 	movq %rax, (%rcx)
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $12, %rdx
 	movq %rdx, 8(%rcx)
-Lbb230:
+Lbb229:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb232
+	jz Lbb231
 	movq -8(%rax), %rdx
 	addq $8, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb230
-Lbb232:
+	jmp Lbb229
+Lbb231:
 	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
 	addq $19, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb234:
+	movq %rdx, 8(%rcx)
+Lbb233:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb236
+	jz Lbb235
 	movq -8(%rax), %rdx
 	addq $6, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb234
-Lbb236:
+	jmp Lbb233
+Lbb235:
 	xchgq %rax, %rcx
 	addq $1, %rax
 	movq %rax, (%rcx)
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $11, %rdx
 	movq %rdx, 8(%rcx)
-Lbb238:
+Lbb237:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb240
+	jz Lbb239
 	movq -8(%rax), %rdx
 	addq $10, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb238
-Lbb240:
+	jmp Lbb237
+Lbb239:
 	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
 	addq $13, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb242:
+	movq %rdx, 8(%rcx)
+Lbb241:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb244
+	jz Lbb243
 	movq -8(%rax), %rdx
 	addq $9, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb242
-Lbb244:
+	jmp Lbb241
+Lbb243:
 	movq %rax, %rcx
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $11, %rdx
 	movq %rdx, 8(%rcx)
-Lbb246:
+Lbb245:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb248
+	jz Lbb247
 	movq -8(%rax), %rdx
 	addq $10, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb246
-Lbb248:
+	jmp Lbb245
+Lbb247:
 	movq %rax, %rcx
-	addq $8, %rcx
-	movq 8(%rax), %rdx
+	leaq 8(%rcx), %rax
+	movq 8(%rcx), %rdx
 	addq $10, %rdx
-	movq %rdx, 8(%rax)
-	movq %rcx, %rax
-Lbb250:
+	movq %rdx, 8(%rcx)
+Lbb249:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb252
+	jz Lbb251
 	movq -8(%rax), %rdx
 	addq $10, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb250
-Lbb252:
+	jmp Lbb249
+Lbb251:
 	movq %rax, %rcx
-	movq %rcx, %rax
-	addq $8, %rax
+	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $5, %rdx
 	movq %rdx, 8(%rcx)
-Lbb254:
+Lbb253:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb256
+	jz Lbb255
 	movq -8(%rax), %rdx
 	addq $2, %rdx
 	movq %rdx, -8(%rax)
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	jmp Lbb254
-Lbb256:
+	jmp Lbb253
+Lbb255:
 	addq $13, %rcx
 	movq %rcx, (%rax)
-Lbb257:
+Lbb256:
 	movq (%rax), %rcx
 	cmpl $0, %ecx
-	jz Lbb259
+	jz Lbb258
 	addq $-8, %rax
-	jmp Lbb257
-Lbb259:
+	jmp Lbb256
+Lbb258:
 	addq $32, %rax
-Lbb260:
+Lbb259:
 	movq (%rax), %rcx
-	movq %rax, %rsi
-	addq $-8, %rsi
+	leaq -8(%rax), %rsi
 	cmpl $0, %ecx
-	jz Lbb293
+	jz Lbb291
+Lbb260:
+	movq (%rsi), %rax
+	cmpl $0, %eax
+	jz Lbb280
 Lbb261:
 	movq (%rsi), %rax
 	cmpl $0, %eax
-	jz Lbb281
-Lbb262:
-	movq (%rsi), %rax
-	cmpl $0, %eax
-	jz Lbb264
+	jz Lbb263
 	addq $8, %rsi
-	jmp Lbb262
-Lbb264:
+	jmp Lbb261
+Lbb263:
 	movq %rsi, %rdi
 	addq $-16, %rsi
 	movq -16(%rdi), %rcx
@@ -1214,537 +1148,13 @@ Lbb264:
 	subq $32, %rsp
 	callq putchar
 	subq $-32, %rsp
-Lbb265:
+Lbb264:
 	movq (%rsi), %rax
 	cmpl $0, %eax
-	jz Lbb267
+	jz Lbb266
 	addq $-8, %rsi
-	jmp Lbb265
-Lbb267:
-	movq 8(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 16(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 40(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 48(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 56(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 64(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 72(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 80(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 88(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 96(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 104(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 112(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 120(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 128(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 136(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 144(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 152(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 160(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 168(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 176(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 184(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 192(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 200(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 208(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 216(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 224(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 232(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 240(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 248(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 256(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq %rsi, %rdi
-	addq $264, %rdi
-	movq 264(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq %rdi, %rsi
-Lbb269:
-	movq (%rsi), %rax
-	cmpl $0, %eax
-	jz Lbb271
-	addq $-8, %rsi
-	jmp Lbb269
-Lbb271:
-	movq %rsi, %rdi
-	movq 8(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 16(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 40(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 48(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 56(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 64(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 72(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 80(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 88(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 96(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 104(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 112(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 120(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 128(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 136(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 144(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 152(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 160(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 264(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 272(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 280(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 288(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 296(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 304(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 312(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 320(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 328(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 336(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 344(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 352(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 360(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 368(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 376(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 384(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 392(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 400(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 408(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 416(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 424(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 432(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 440(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 448(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 456(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 464(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 472(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 480(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 488(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 496(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 504(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 512(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 520(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq %rdi, %rsi
-	addq $528, %rsi
-	movq 528(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-Lbb273:
-	movq (%rsi), %rax
-	cmpl $0, %eax
-	jz Lbb275
-	addq $-8, %rsi
-	jmp Lbb273
-Lbb275:
-	movq 16(%rsi), %rax
-	addq $-1, %rax
-	movq %rax, 16(%rsi)
-	movq 8(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 16(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 40(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 48(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 56(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 64(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 72(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 80(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 88(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 96(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 104(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 112(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 120(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 128(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 136(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 144(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 152(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 160(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 168(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 176(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 184(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 192(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 200(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 208(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 216(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 224(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 232(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 240(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 248(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq %rsi, %rdi
-	addq $256, %rdi
-	movq 256(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq %rdi, %rsi
-Lbb277:
-	movq (%rsi), %rax
-	cmpl $0, %eax
-	jz Lbb279
-	addq $-8, %rsi
-	jmp Lbb277
-Lbb279:
-	movq %rsi, %rdi
-	movq %rdi, %rsi
-	addq $24, %rsi
-	movq 24(%rdi), %rax
-	addq $-1, %rax
-	movq %rax, 24(%rdi)
-	jmp Lbb261
-Lbb281:
-	addq $10, %rax
-	movq %rax, (%rsi)
-	movq -8(%rsi), %rax
-	addq $10, %rax
-	movq %rax, -8(%rsi)
-	movq %rsi, %rax
-	subq $16, %rax
-	movq (%rax), %rcx
-	addq $-1, %rcx
-	movq %rcx, (%rax)
-Lbb282:
-	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb284
-	addq $8, %rax
-	jmp Lbb282
-Lbb284:
-	movq %rax, %rdi
-	addq $-8, %rdi
-	movq -8(%rax), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq %rdi, %rsi
-Lbb286:
-	movq (%rsi), %rax
-	cmpl $0, %eax
-	jz Lbb288
-	addq $-8, %rsi
-	jmp Lbb286
-Lbb288:
+	jmp Lbb264
+Lbb266:
 	movq %rsi, %rdi
 	movq 8(%rdi), %rcx
 	subq $32, %rsp
@@ -1862,42 +1272,558 @@ Lbb288:
 	subq $32, %rsp
 	callq putchar
 	subq $-32, %rsp
-	movq %rdi, %rsi
-	addq $256, %rsi
 	movq 256(%rdi), %rcx
 	subq $32, %rsp
 	callq putchar
 	subq $-32, %rsp
-Lbb290:
+	leaq 264(%rdi), %rsi
+	movq 264(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+Lbb268:
 	movq (%rsi), %rax
 	cmpl $0, %eax
-	jz Lbb292
+	jz Lbb270
 	addq $-8, %rsi
-	jmp Lbb290
-Lbb292:
+	jmp Lbb268
+Lbb270:
+	movq %rsi, %rdi
+	movq 8(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 16(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 40(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 48(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 56(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 64(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 72(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 80(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 88(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 96(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 104(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 112(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 120(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 128(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 136(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 144(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 152(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 160(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 264(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 272(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 280(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 288(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 296(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 304(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 312(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 320(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 328(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 336(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 344(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 352(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 360(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 368(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 376(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 384(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 392(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 400(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 408(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 416(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 424(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 432(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 440(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 448(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 456(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 464(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 472(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 480(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 488(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 496(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 504(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 512(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 520(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	leaq 528(%rdi), %rsi
+	movq 528(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+Lbb272:
+	movq (%rsi), %rax
+	cmpl $0, %eax
+	jz Lbb274
+	addq $-8, %rsi
+	jmp Lbb272
+Lbb274:
+	movq %rsi, %rdi
+	movq 16(%rdi), %rax
+	addq $-1, %rax
+	movq %rax, 16(%rdi)
+	movq 8(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 16(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 40(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 48(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 56(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 64(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 72(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 80(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 88(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 96(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 104(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 112(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 120(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 128(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 136(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 144(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 152(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 160(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 168(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 176(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 184(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 192(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 200(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 208(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 216(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 224(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 232(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 240(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 248(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	leaq 256(%rdi), %rsi
+	movq 256(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+Lbb276:
+	movq (%rsi), %rax
+	cmpl $0, %eax
+	jz Lbb278
+	addq $-8, %rsi
+	jmp Lbb276
+Lbb278:
+	movq %rsi, %rdi
+	leaq 24(%rdi), %rsi
+	movq 24(%rdi), %rax
+	addq $-1, %rax
+	movq %rax, 24(%rdi)
+	jmp Lbb260
+Lbb280:
+	addq $10, %rax
+	movq %rax, (%rsi)
+	movq -8(%rsi), %rax
+	addq $10, %rax
+	movq %rax, -8(%rsi)
 	movq %rsi, %rax
-	addq $32, %rax
+	subq $16, %rax
+	movq (%rax), %rcx
+	addq $-1, %rcx
+	movq %rcx, (%rax)
+Lbb281:
+	movq (%rax), %rcx
+	cmpl $0, %ecx
+	jz Lbb283
+	addq $8, %rax
+	jmp Lbb281
+Lbb283:
+	leaq -8(%rax), %rsi
+	movq -8(%rax), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+Lbb284:
+	movq (%rsi), %rax
+	cmpl $0, %eax
+	jz Lbb286
+	addq $-8, %rsi
+	jmp Lbb284
+Lbb286:
+	movq %rsi, %rdi
+	movq 8(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 16(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 40(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 48(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 56(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 64(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 72(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 80(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 88(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 96(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 104(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 112(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 120(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 128(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 136(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 144(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 152(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 160(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 168(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 176(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 184(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 192(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 200(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 208(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 216(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 224(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 232(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 240(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 248(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	leaq 256(%rdi), %rsi
+	movq 256(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+Lbb288:
+	movq (%rsi), %rax
+	cmpl $0, %eax
+	jz Lbb290
+	addq $-8, %rsi
+	jmp Lbb288
+Lbb290:
+	leaq 32(%rsi), %rax
 	movq 32(%rsi), %rcx
 	addq $-1, %rcx
 	movq %rcx, 32(%rsi)
-	jmp Lbb260
-Lbb293:
+	jmp Lbb259
+Lbb291:
 	addq $1, %rcx
 	movq %rcx, (%rax)
 	movq -8(%rax), %rcx
 	addq $-2, %rcx
 	movq %rcx, -8(%rax)
-Lbb294:
+Lbb292:
 	movq (%rsi), %rax
 	cmpl $0, %eax
-	jz Lbb314
-Lbb295:
+	jz Lbb312
+Lbb293:
 	movq (%rsi), %rax
 	cmpl $0, %eax
-	jz Lbb297
+	jz Lbb295
 	addq $8, %rsi
-	jmp Lbb295
-Lbb297:
+	jmp Lbb293
+Lbb295:
 	movq %rsi, %rdi
 	addq $-16, %rsi
 	movq -16(%rdi), %rcx
@@ -1908,143 +1834,142 @@ Lbb297:
 	subq $32, %rsp
 	callq putchar
 	subq $-32, %rsp
+Lbb296:
+	movq (%rsi), %rax
+	cmpl $0, %eax
+	jz Lbb298
+	addq $-8, %rsi
+	jmp Lbb296
 Lbb298:
-	movq (%rsi), %rax
-	cmpl $0, %eax
-	jz Lbb300
-	addq $-8, %rsi
-	jmp Lbb298
-Lbb300:
-	movq 16(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 40(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 48(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 56(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 64(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 72(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 80(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 88(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 96(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 104(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 112(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 120(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 128(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 136(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 144(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 152(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 160(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 168(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 176(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 184(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 192(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 200(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 208(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 216(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 224(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 232(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 240(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 248(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 256(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
 	movq %rsi, %rdi
-	addq $264, %rdi
-	movq 264(%rsi), %rcx
+	movq 16(%rdi), %rcx
 	subq $32, %rsp
 	callq putchar
 	subq $-32, %rsp
-	movq %rdi, %rsi
-Lbb302:
+	movq 40(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 48(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 56(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 64(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 72(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 80(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 88(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 96(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 104(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 112(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 120(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 128(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 136(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 144(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 152(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 160(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 168(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 176(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 184(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 192(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 200(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 208(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 216(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 224(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 232(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 240(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 248(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 256(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	leaq 264(%rdi), %rsi
+	movq 264(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+Lbb300:
 	movq (%rsi), %rax
 	cmpl $0, %eax
-	jz Lbb304
+	jz Lbb302
 	addq $-8, %rsi
-	jmp Lbb302
-Lbb304:
+	jmp Lbb300
+Lbb302:
 	movq %rsi, %rdi
 	movq 16(%rdi), %rcx
 	subq $32, %rsp
@@ -2246,449 +2171,441 @@ Lbb304:
 	subq $32, %rsp
 	callq putchar
 	subq $-32, %rsp
-	movq %rdi, %rsi
-	addq $528, %rsi
+	leaq 528(%rdi), %rsi
 	movq 528(%rdi), %rcx
 	subq $32, %rsp
 	callq putchar
 	subq $-32, %rsp
+Lbb304:
+	movq (%rsi), %rax
+	cmpl $0, %eax
+	jz Lbb306
+	addq $-8, %rsi
+	jmp Lbb304
 Lbb306:
-	movq (%rsi), %rax
-	cmpl $0, %eax
-	jz Lbb308
-	addq $-8, %rsi
-	jmp Lbb306
+	movq %rsi, %rdi
+	movq 16(%rdi), %rax
+	leaq -1(%rax), %rcx
+	movq %rcx, 16(%rdi)
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 40(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 48(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 56(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 64(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 72(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 80(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 88(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 96(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 104(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 112(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 120(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 128(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 136(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 144(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 152(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 160(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 168(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 176(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 184(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 192(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 200(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 208(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 216(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 224(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 232(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 240(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 248(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	leaq 256(%rdi), %rsi
+	movq 256(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
 Lbb308:
-	movq 16(%rsi), %rax
-	movq %rax, %rcx
-	addq $-1, %rcx
-	movq %rcx, 16(%rsi)
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 40(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 48(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 56(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 64(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 72(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 80(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 88(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 96(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 104(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 112(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 120(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 128(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 136(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 144(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 152(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 160(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 168(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 176(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 184(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 192(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 200(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 208(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 216(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 224(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 232(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 240(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 248(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq %rsi, %rdi
-	addq $256, %rdi
-	movq 256(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq %rdi, %rsi
-Lbb310:
 	movq (%rsi), %rax
 	cmpl $0, %eax
-	jz Lbb312
+	jz Lbb310
 	addq $-8, %rsi
-	jmp Lbb310
-Lbb312:
+	jmp Lbb308
+Lbb310:
 	movq %rsi, %rdi
-	movq %rdi, %rsi
-	addq $24, %rsi
+	leaq 24(%rdi), %rsi
 	movq 24(%rdi), %rax
 	addq $-1, %rax
 	movq %rax, 24(%rdi)
-	jmp Lbb294
-Lbb314:
+	jmp Lbb292
+Lbb312:
 	addq $1, %rax
 	movq %rax, (%rsi)
-Lbb315:
+Lbb313:
 	movq (%rsi), %rax
 	cmpl $0, %eax
-	jz Lbb317
+	jz Lbb315
 	addq $8, %rsi
-	jmp Lbb315
-Lbb317:
+	jmp Lbb313
+Lbb315:
 	movq %rsi, %rdi
-	movq %rdi, %rsi
-	addq $-8, %rsi
+	leaq -8(%rdi), %rsi
 	movq -8(%rdi), %rcx
 	subq $32, %rsp
 	callq putchar
 	subq $-32, %rsp
+Lbb317:
+	movq (%rsi), %rax
+	cmpl $0, %eax
+	jz Lbb319
+	addq $-8, %rsi
+	jmp Lbb317
 Lbb319:
-	movq (%rsi), %rax
-	cmpl $0, %eax
-	jz Lbb321
-	addq $-8, %rsi
-	jmp Lbb319
+	movq %rsi, %rdi
+	movq 16(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 40(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 48(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 56(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 64(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 72(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 80(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 88(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 104(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 112(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 120(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 128(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 136(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 144(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 152(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 160(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 168(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 176(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 184(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 192(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 200(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 208(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 216(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	leaq 224(%rdi), %rsi
+	movq 224(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 232(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 240(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 248(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 256(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 224(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
 Lbb321:
-	movq 16(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 40(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 48(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 56(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 64(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 72(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 80(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 88(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 104(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 112(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 120(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 128(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 136(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 144(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 152(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 160(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 168(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 176(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 184(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 192(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 200(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 208(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 216(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq %rsi, %rdi
-	addq $224, %rdi
-	movq 224(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 232(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 240(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 248(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 256(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 224(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq %rdi, %rsi
-Lbb323:
 	movq (%rsi), %rax
 	cmpl $0, %eax
-	jz Lbb325
+	jz Lbb323
 	addq $8, %rsi
-	jmp Lbb323
+	jmp Lbb321
+Lbb323:
+	movq %rsi, %rdi
+	leaq -16(%rdi), %rsi
+	movq -16(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq -16(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
 Lbb325:
-	movq %rsi, %rdi
-	movq %rdi, %rsi
-	addq $-16, %rsi
-	movq -16(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq -16(%rdi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
+	movq (%rsi), %rax
+	cmpl $0, %eax
+	jz Lbb327
+	addq $-8, %rsi
+	jmp Lbb325
 Lbb327:
-	movq (%rsi), %rax
-	cmpl $0, %eax
-	jz Lbb329
-	addq $-8, %rsi
-	jmp Lbb327
-Lbb329:
-	movq 16(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 40(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 48(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 56(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 64(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 72(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 80(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 88(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 104(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 112(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 120(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 128(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 136(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 144(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 152(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 160(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 168(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 176(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 184(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 192(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 200(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 208(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 216(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 224(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 232(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 240(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 248(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
-	movq 256(%rsi), %rcx
-	subq $32, %rsp
-	callq putchar
-	subq $-32, %rsp
 	movq %rsi, %rdi
-	addq $264, %rdi
-	movq 264(%rsi), %rcx
+	movq 16(%rdi), %rcx
 	subq $32, %rsp
 	callq putchar
 	subq $-32, %rsp
-	movq %rdi, %rsi
-Lbb331:
+	movq 40(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 48(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 56(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 64(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 72(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 80(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 88(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 104(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 112(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 120(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 128(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 136(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 144(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 152(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 160(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 168(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 176(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 184(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 192(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 200(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 208(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 216(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 224(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 232(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 240(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 248(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	movq 256(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+	leaq 264(%rdi), %rsi
+	movq 264(%rdi), %rcx
+	subq $32, %rsp
+	callq putchar
+	subq $-32, %rsp
+Lbb329:
 	movq (%rsi), %rax
 	cmpl $0, %eax
-	jz Lbb333
+	jz Lbb331
 	addq $-8, %rsi
-	jmp Lbb331
-Lbb333:
+	jmp Lbb329
+Lbb331:
 	movq %rsi, %rdi
 	movq 16(%rdi), %rcx
 	subq $32, %rsp
@@ -2886,19 +2803,18 @@ Lbb333:
 	subq $32, %rsp
 	callq putchar
 	subq $-32, %rsp
-	movq %rdi, %rsi
-	addq $528, %rsi
+	leaq 528(%rdi), %rsi
 	movq 528(%rdi), %rcx
 	subq $32, %rsp
 	callq putchar
 	subq $-32, %rsp
-Lbb335:
+Lbb333:
 	movq (%rsi), %rax
 	cmpl $0, %eax
-	jz Lbb337
+	jz Lbb335
 	addq $8, %rsi
-	jmp Lbb335
-Lbb337:
+	jmp Lbb333
+Lbb335:
 	movq %rsi, %rax
 	subq $32, %rax
 	movq (%rax), %rcx
@@ -2916,13 +2832,13 @@ Lbb337:
 	subq $32, %rsp
 	callq putchar
 	subq $-32, %rsp
-Lbb338:
+Lbb336:
 	movq (%rsi), %rax
 	cmpl $0, %eax
-	jz Lbb340
+	jz Lbb338
 	addq $-8, %rsi
-	jmp Lbb338
-Lbb340:
+	jmp Lbb336
+Lbb338:
 	movq 40(%rsi), %rcx
 	subq $32, %rsp
 	callq putchar

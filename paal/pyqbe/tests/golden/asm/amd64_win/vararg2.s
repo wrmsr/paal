@@ -14,10 +14,8 @@ qbeprint0:
 	movl $2122789, -40(%rbp)
 	movl $2123557, -44(%rbp)
 	movl $0, -36(%rbp)
-	movq %rcx, %rsi
-	addq $1, %rsi
-	movq %rbp, %rax
-	addq $24, %rax
+	leaq 1(%rcx), %rsi
+	leaq 24(%rbp), %rax
 	movq %rax, -32(%rbp)
 Lbb1:
 	movsbl (%rsi), %eax
@@ -68,8 +66,7 @@ qbecall0:
 	pushq %rbp
 	movq %rsp, %rbp
 	subq $32, %rsp
-	movq %rbp, %rax
-	addq $24, %rax
+	leaq 24(%rbp), %rax
 	movq %rax, -32(%rbp)
 	subq $32, %rsp
 	leaq -32(%rbp), %rdx
@@ -95,10 +92,8 @@ qbeprint1:
 	movl $2122789, -40(%rbp)
 	movl $2123557, -44(%rbp)
 	movl $0, -36(%rbp)
-	movq %rdx, %rsi
-	addq $1, %rsi
-	movq %rbp, %rax
-	addq $32, %rax
+	leaq 1(%rdx), %rsi
+	leaq 32(%rbp), %rax
 	movq %rax, -32(%rbp)
 Lbb10:
 	movsbl (%rsi), %eax
@@ -150,8 +145,7 @@ qbecall1:
 	movq %rsp, %rbp
 	subq $32, %rsp
 	movq %rdx, %rcx
-	movq %rbp, %rax
-	addq $32, %rax
+	leaq 32(%rbp), %rax
 	movq %rax, -32(%rbp)
 	subq $32, %rsp
 	leaq -32(%rbp), %rdx
@@ -177,10 +171,8 @@ qbeprint2:
 	movl $2122789, -40(%rbp)
 	movl $2123557, -44(%rbp)
 	movl $0, -36(%rbp)
-	movq %rdx, %rsi
-	addq $1, %rsi
-	movq %rbp, %rax
-	addq $32, %rax
+	leaq 1(%rdx), %rsi
+	leaq 32(%rbp), %rax
 	movq %rax, -32(%rbp)
 Lbb19:
 	movsbl (%rsi), %eax
@@ -232,8 +224,7 @@ qbecall2:
 	movq %rsp, %rbp
 	subq $32, %rsp
 	movq %rdx, %rcx
-	movq %rbp, %rax
-	addq $32, %rax
+	leaq 32(%rbp), %rax
 	movq %rax, -32(%rbp)
 	subq $32, %rsp
 	leaq -32(%rbp), %rdx
@@ -260,10 +251,8 @@ qbeprint3:
 	movl $2122789, -40(%rbp)
 	movl $2123557, -44(%rbp)
 	movl $0, -36(%rbp)
-	movq %rax, %rsi
-	addq $1, %rsi
-	movq %rbp, %rax
-	addq $56, %rax
+	leaq 1(%rax), %rsi
+	leaq 56(%rbp), %rax
 	movq %rax, -32(%rbp)
 Lbb28:
 	movsbl (%rsi), %eax
@@ -315,12 +304,11 @@ qbecall3:
 	movq %rsp, %rbp
 	subq $32, %rsp
 	movq 48(%rbp), %rax
-	movq %rax, %rcx
-	movq %rbp, %rax
-	addq $56, %rax
-	movq %rax, -32(%rbp)
+	leaq 56(%rbp), %rcx
+	movq %rcx, -32(%rbp)
 	subq $32, %rsp
 	leaq -32(%rbp), %rdx
+	movq %rax, %rcx
 	callq print
 	subq $-32, %rsp
 	leave
@@ -344,10 +332,8 @@ qbeprint4:
 	movl $2122789, -40(%rbp)
 	movl $2123557, -44(%rbp)
 	movl $0, -36(%rbp)
-	movq %rax, %rsi
-	addq $1, %rsi
-	movq %rbp, %rax
-	addq $72, %rax
+	leaq 1(%rax), %rsi
+	leaq 72(%rbp), %rax
 	movq %rax, -32(%rbp)
 Lbb37:
 	movsbl (%rsi), %eax
@@ -399,8 +385,7 @@ qbecall4:
 	movq %rsp, %rbp
 	subq $32, %rsp
 	movq 64(%rbp), %rcx
-	movq %rbp, %rax
-	addq $72, %rax
+	leaq 72(%rbp), %rax
 	movq %rax, -32(%rbp)
 	subq $32, %rsp
 	leaq -32(%rbp), %rdx
@@ -427,10 +412,8 @@ qbeprint5:
 	movl $2122789, -40(%rbp)
 	movl $2123557, -44(%rbp)
 	movl $0, -36(%rbp)
-	movq %rax, %rsi
-	addq $1, %rsi
-	movq %rbp, %rax
-	addq $120, %rax
+	leaq 1(%rax), %rsi
+	leaq 120(%rbp), %rax
 	movq %rax, -32(%rbp)
 Lbb46:
 	movsbl (%rsi), %eax
@@ -482,12 +465,11 @@ qbecall5:
 	movq %rsp, %rbp
 	subq $32, %rsp
 	movq 112(%rbp), %rax
-	movq %rax, %rcx
-	movq %rbp, %rax
-	addq $120, %rax
-	movq %rax, -32(%rbp)
+	leaq 120(%rbp), %rcx
+	movq %rcx, -32(%rbp)
 	subq $32, %rsp
 	leaq -32(%rbp), %rdx
+	movq %rax, %rcx
 	callq print
 	subq $-32, %rsp
 	leave
@@ -511,10 +493,8 @@ qbeprint6:
 	movl $2122789, -40(%rbp)
 	movl $2123557, -44(%rbp)
 	movl $0, -36(%rbp)
-	movq %rax, %rsi
-	addq $1, %rsi
-	movq %rbp, %rax
-	addq $184, %rax
+	leaq 1(%rax), %rsi
+	leaq 184(%rbp), %rax
 	movq %rax, -32(%rbp)
 Lbb55:
 	movsbl (%rsi), %eax
@@ -566,12 +546,11 @@ qbecall6:
 	movq %rsp, %rbp
 	subq $32, %rsp
 	movq 176(%rbp), %rax
-	movq %rax, %rcx
-	movq %rbp, %rax
-	addq $184, %rax
-	movq %rax, -32(%rbp)
+	leaq 184(%rbp), %rcx
+	movq %rcx, -32(%rbp)
 	subq $32, %rsp
 	leaq -32(%rbp), %rdx
+	movq %rax, %rcx
 	callq print
 	subq $-32, %rsp
 	leave
@@ -595,10 +574,8 @@ qbeprint7:
 	movl $2122789, -40(%rbp)
 	movl $2123557, -44(%rbp)
 	movl $0, -36(%rbp)
-	movq %rax, %rsi
-	addq $1, %rsi
-	movq %rbp, %rax
-	addq $96, %rax
+	leaq 1(%rax), %rsi
+	leaq 96(%rbp), %rax
 	movq %rax, -32(%rbp)
 Lbb64:
 	movsbl (%rsi), %eax
@@ -650,12 +627,11 @@ qbecall7:
 	movq %rsp, %rbp
 	subq $32, %rsp
 	movq 88(%rbp), %rax
-	movq %rax, %rcx
-	movq %rbp, %rax
-	addq $96, %rax
-	movq %rax, -32(%rbp)
+	leaq 96(%rbp), %rcx
+	movq %rcx, -32(%rbp)
 	subq $32, %rsp
 	leaq -32(%rbp), %rdx
+	movq %rax, %rcx
 	callq print
 	subq $-32, %rsp
 	leave

@@ -8,10 +8,9 @@ test:
 	add sp, sp, -16
 	li t0, 1
 	sltu a0, t0, a0
-	beqz a0, .L3
-	li t0, 1
-	mv a0, t0
-.L3:
+	beqz a0, .L2
+	li a0, 1
+.L2:
 	add sp, fp, 16
 	ld ra, 8(fp)
 	ld fp, 0(fp)

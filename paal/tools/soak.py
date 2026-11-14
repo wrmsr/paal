@@ -115,6 +115,9 @@ FULL_MODULES: tuple[str, ...] = (
 KNOWN: ta.Mapping[str, str] = {
     'test_slots (test.test_descr.ClassPropertiesAndMethods.test_slots)':
         'counts gc.get_objects() around a statement while the compile thread allocates',
+    'test_callback_in_cycle_resurrection (test.test_weakref.ReferencesTestCase.test_callback_in_cycle_resurrection)':
+        'collects a class its recording code has just noted: the note is its reference until the compile thread '
+        'settles it',
 }
 
 # a wait for the compile in flight at shutdown that is said, and the longest one waited through

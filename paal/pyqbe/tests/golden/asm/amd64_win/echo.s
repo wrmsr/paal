@@ -9,8 +9,7 @@ main:
 	pushq %rsi
 	pushq %rdi
 	movq $1663398693, -8(%rbp)
-	movq %rdx, %rsi
-	addq $8, %rsi
+	leaq 8(%rdx), %rsi
 	movl %ecx, %edi
 	subl $1, %edi
 Lbb1:

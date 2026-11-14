@@ -6,14 +6,14 @@ test:
 	add fp, sp, -16
 	add sp, sp, -16
 	li t2, 0
-	li t1, 0
+	li t3, 0
 	li t0, 0
 .L1:
-	mv t3, t1
 	mv t1, t0
 	addw t0, t0, t3
 	addw t1, t1, t2
 	addw t2, t3, t2
+	mv t3, t1
 	j .L1
 .type test, @function
 .size test, .-test

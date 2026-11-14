@@ -16,12 +16,12 @@ f:
 	movl %ecx, %esi
 	subq $32, %rsp
 	callq g
-	movl %esi, %eax
 	subq $-32, %rsp
-	movq $180388626474, %rcx
-	movq %rcx, -16(%rbp)
-	movq $180388626474, %rcx
-	movq %rcx, -8(%rbp)
+	movq $180388626474, %rax
+	movq %rax, -16(%rbp)
+	movq $180388626474, %rax
+	movq %rax, -8(%rbp)
+	movl %esi, %eax
 	popq %rsi
 	leave
 	ret
@@ -44,8 +44,8 @@ main:
 	subq $32, %rsp
 	movl $0, %ecx
 	callq f
-	movl %esi, %eax
 	subq $-32, %rsp
+	movl %esi, %eax
 	popq %rsi
 	leave
 	ret
