@@ -259,6 +259,8 @@ class JitRuntime:
         self._busy = 0  # compile threads with a compile in flight (docs/54: there may be several)
         self._compiles = 0  # every compile attempted, for observing that a workload has settled (bench)
         self._optimized = 0  # the optimizing compiles among them that landed (what a soak's rounds got to run)
+        self._stale = 0  # ... and those dropped at landing: another compile of the code had landed meanwhile (docs/70)
+        self._landing = threading.Lock()  # one optimizing compile lands at a time
         self._threads: list[threading.Thread] = []
         self._workers: int = 0  # compile threads with a text-stage worker subprocess each (install(compile_workers=))
         # {a callee's code address -> the optimized codes whose plans waited on it} (docs/50): when a code at that
@@ -421,12 +423,15 @@ class JitRuntime:
         if (engine := self._engine) is not None:
             engine.compile_one(self, code, dicts)  # (another engine's request: none of what follows is its)
             return
-        prev_feedback = feedback_of(self._compiled_metadata.get(code)) if self._specialize else None
+        # What this compile is made from: the metadata of the code attached as it begins - read once, and held to see
+        # at landing whether it is still what is attached (below).
+        began_from = self._compiled_metadata.get(code)
+        prev_feedback = feedback_of(began_from) if self._specialize else None
 
         if prev_feedback is not None:
             # tier up to the optimizing tier; _lookup_feedback lets it specialize inlined callee bodies from the
             # callees' own recorded feedback.
-            prev_md = self._compiled_metadata.get(code) or {}
+            prev_md = began_from or {}
             code_state = _rt.get_code_state(code)
             deopts_now = code_state['deopts']
             storm = (
@@ -478,39 +483,61 @@ class JitRuntime:
                 with self._lock:
                     self._failures[code] = compiled
                 return
-            with self._lock:
-                prev = self._compiled_metadata.get(code) or {}
-                prev_kind = prev.get('kind')
-                retiers = prev.get('retiers', 0) + (1 if prev_kind == 'optimized' else 0)
-                ta.cast(dict, compiled.metadata)['retiers'] = retiers  # (build_compiled's dict)
-                ta.cast(dict, compiled.metadata)['deopts_at_compile'] = deopts_now
-                ta.cast(dict, compiled.metadata)['deopt_sites_at_compile'] = dict(code_state['deopt_sites'])
-                ta.cast(dict, compiled.metadata)['storms'] = prev.get('storms', 0) + (1 if storm else 0)
-                if despecialize:
-                    ta.cast(dict, compiled.metadata)['despecialized'] = tuple(sorted(despecialize))
-                ta.cast(dict, compiled.metadata)['compile_seconds'] = round(compile_seconds, 3)
-                self._compiled_metadata[code] = compiled.metadata
+            # One compile of a code lands per code it was made from (docs/70). With several compile threads two
+            # requests for one code are served at once - a storm asks again every 64 deopts, and the code it is about
+            # goes on deopting all through the first one's compile - and they landed in whatever order they finished.
+            # The later could be the staler: made before the earlier one's code had run, knowing nothing of the site
+            # that code then stormed at, it put the inlined body back at that site and took the function's last storm
+            # doing it - after which the function deopted on every call for good (sql_render's BinaryBuilder.binary:
+            # 190,000 deopts at one site, `storms` at its limit, the site not among `despecialized`). So a compile
+            # lands only if what it began from is still what is attached; the landings themselves - metadata, code,
+            # the counts the new code's deopts are measured from - are one at a time, in one order.
+            with self._landing:
+                with self._lock:
+                    prev = self._compiled_metadata.get(code)
+                    stale = prev is not began_from
+                    if not stale:
+                        prev = prev or {}
+                        prev_kind = prev.get('kind')
+                        retiers = prev.get('retiers', 0) + (1 if prev_kind == 'optimized' else 0)
+                        ta.cast(dict, compiled.metadata)['retiers'] = retiers  # (build_compiled's dict)
+                        ta.cast(dict, compiled.metadata)['deopts_at_compile'] = deopts_now
+                        ta.cast(dict, compiled.metadata)['deopt_sites_at_compile'] = dict(code_state['deopt_sites'])
+                        ta.cast(dict, compiled.metadata)['storms'] = prev.get('storms', 0) + (1 if storm else 0)
+                        if despecialize:
+                            ta.cast(dict, compiled.metadata)['despecialized'] = tuple(sorted(despecialize))
+                        ta.cast(dict, compiled.metadata)['compile_seconds'] = round(compile_seconds, 3)
+                        self._compiled_metadata[code] = compiled.metadata
+                if stale:
+                    # Another compile of this code landed meanwhile: this one is dropped, uncounted. What asked for
+                    # it is asked again of the code as it now is - unless that was a storm, which asks for itself
+                    # (every 64 deopts) if the code that landed still has one.
+                    with self._lock:
+                        self._stale += 1
+                    if not storm:
+                        _rt.request_tier_up(code)
+                    return
 
-            # Bounded re-tier (docs/33, 50): an opto compile whose plans were held back re-arms with a longer fuse, up
-            # to _MAX_RETIERS times, so the caller recompiles after its callees have run hot; a callee not compiled
-            # yet re-queues it when that callee compiles (below). Neither for a compile that cost more than
-            # _RETIER_MAX_COMPILE_S (docs/53).
-            cheap = compile_seconds <= _RETIER_MAX_COMPILE_S
-            retier = _RETIER_THRESHOLD if (
-                cheap and compiled.metadata.get('inline_pending') and retiers < _MAX_RETIERS
-            ) else 0
-            _rt.attach_code(code, compiled.mem, 0, compiled.metadata, retier, _runs_under_monitoring(code))
-            with self._lock:
-                self._optimized += 1
-            # What the new code's deopts are counted from is read now that it is the code that runs - not when its
-            # compile began (docs/62). The code it replaced ran on through the compile, a stormed site deopting on every
-            # call - tens of thousands a second in a hot function, sixty-four in no time at all - and counted from
-            # before the compile those were the new code's storm the moment it landed: one that names no new site, which
-            # gives up every cold path of the function.
-            landed = _rt.get_code_state(code)
-            with self._lock:
-                ta.cast(dict, compiled.metadata)['deopts_at_compile'] = landed['deopts']
-                ta.cast(dict, compiled.metadata)['deopt_sites_at_compile'] = dict(landed['deopt_sites'])
+                # Bounded re-tier (docs/33, 50): an opto compile whose plans were held back re-arms with a longer fuse,
+                # up to _MAX_RETIERS times, so the caller recompiles after its callees have run hot; a callee not
+                # compiled yet re-queues it when that callee compiles (below). Neither for a compile that cost more
+                # than _RETIER_MAX_COMPILE_S (docs/53).
+                cheap = compile_seconds <= _RETIER_MAX_COMPILE_S
+                retier = _RETIER_THRESHOLD if (
+                    cheap and compiled.metadata.get('inline_pending') and retiers < _MAX_RETIERS
+                ) else 0
+                _rt.attach_code(code, compiled.mem, 0, compiled.metadata, retier, _runs_under_monitoring(code))
+                with self._lock:
+                    self._optimized += 1
+                # What the new code's deopts are counted from is read now that it is the code that runs - not when its
+                # compile began (docs/62). The code it replaced ran on through the compile, a stormed site deopting on
+                # every call - tens of thousands a second in a hot function, sixty-four in no time at all - and counted
+                # from before the compile those were the new code's storm the moment it landed: one that names no new
+                # site, which gives up every cold path of the function.
+                landed = _rt.get_code_state(code)
+                with self._lock:
+                    ta.cast(dict, compiled.metadata)['deopts_at_compile'] = landed['deopts']
+                    ta.cast(dict, compiled.metadata)['deopt_sites_at_compile'] = dict(landed['deopt_sites'])
             if cheap:
                 with self._lock:
                     for addr in compiled.metadata.get('unresolved_callees', ()):

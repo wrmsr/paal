@@ -20,9 +20,14 @@ change.
    quarter longer; the optimizing tier executes 0.56x on the HTTP request and takes 0.85x. Both run fewer
    instructions per microsecond than the interpreter does. An HTTP request is 17,000 bytecode instructions, 7,400
    different ones, and we turn them into a megabyte of machine code run twice over: a simulation of this CPU's
-   instruction caches and branch target buffer over the stepped traces puts the loss there. That is a model, not a
-   measurement - there are no hardware counters in this container - and section 3 has the one command that would settle
-   it on your workstation.
+   instruction caches and branch target buffer over the stepped traces put the loss there, and your counter runs
+   (section 3, "Counted") confirm the place and the size: of the 383K cycles a request costs rote beyond the
+   interpreter, 303K are cycles in which the front end delivered nothing, and the optimizing tier's 42% fewer
+   instructions buy 11% fewer cycles because its front end starves more, not less. The model's own counts were all
+   wrong, and with the trace decoded the counters name something more specific than size: **in code that runs
+   twice a request, what costs is the taken branches** - a conditional the predictor has never seen is free if it
+   falls through and a mispredict if it does not, and an indirect call is a mispredict. Our generated code takes
+   the jump on its commonest paths and makes every helper call through a register.
 3. **The eval-frame hook costs 15-17% on everything that is not compiled** - 460 instructions on every interpreted
    Python-to-Python call - which is the only reason a tier that compiles everything is needed at all. Both tiers we
    have for that job lose to the interpreter on real code.
@@ -122,7 +127,8 @@ Instructions executed per microsecond, same runs:
 | rote | 4,640 | 8,421 | 9,276 | 7,679 |
 | optimizing tier | 3,765 | 8,318 | 9,165 | 7,971 |
 
-(The HTTP request waits in the kernel on its socket pair, which is why its row is low for all three.) The engines
+(The HTTP request makes a socket pair, writes, reads and closes it - kernel time no engine touches, and part of why
+its row is low for all three; how much is not counted yet.) The engines
 lose most where the code is widest: an HTTP request runs 17,066 bytecode instructions, and the three kinds of
 request between them 7,447 different ones in 268 functions (`python paal/explore/distinct.py http_ping`) - each is
 run two or three times a request.
@@ -149,18 +155,156 @@ and 10,075 redirected branches are that order of cost with nothing else added.
 What this is and is not: it is a simulation with textbook sizes and no prefetcher, of the code side only. It says
 the loss is the right size and in the right place; it does not prove it, and I could not move it with the one knob
 there is (refcounts as calls instead of inline: 11% fewer lines, 1% more instructions, no difference in time I
-could separate from noise). On your workstation, where `perf` works, this would settle it - the mode is on the
-branch and untested, there being no `perf` here:
+could separate from noise). The M4, with six times the first-level instruction cache, is one test: if the model is
+right, `bench real` there has the optimizing tier much nearer its instruction ratio. The other is to count.
 
-    python paal/explore/real.py perf http_ping rote      # and: ceval, builtin
+### Counted
 
-It settles the workload, then runs `perf stat` on itself for fifteen seconds of it, for instructions, cycles,
-instruction-cache, iTLB and branch misses. The M4, with six times the first-level instruction cache, is the other
-test: if the model is right, `bench real` there has the optimizing tier much nearer its instruction ratio.
+`python paal/explore/perfx.py http_ping` (on the branch) settles the workload under each engine in turn and runs
+`perf stat` on itself, four events at a time. It cannot run in the container - the seccomp profile refuses
+`perf_event_open` whatever `perf_event_paranoid` says - so these are your runs on the workstation, the same CPU,
+2026-11-15. Per request, user and kernel together unless it says otherwise:
 
-If it is right, it reorders the work. Instructions saved are only worth their own time; code added costs every
-request. For flat code the measure of a tier is bytes of machine code run per bytecode instruction, and ours are
-at 126 (rote: 938 KB of generated code for those 7,447) and 106 (the optimizing tier: 786 KB).
+| http_ping | interpreter | rote | optimizing tier |
+|---|---|---|---|
+| time while counting | 300 us | 383 us | 266 us |
+| cycles | 1,289K | 1,673K (1.30x) | 1,146K (0.89x) |
+| instructions, user | 1,786K | 1,816K (1.02x) | 1,027K (0.58x) |
+| instructions a cycle, user | 1.53 | 1.19 | 1.01 |
+| instructions, kernel | 57K | 59K | 58K |
+| cycles, kernel | 117K | 143K | 135K |
+| **cycles the front end delivered nothing** | **407K (32%)** | **709K (42%)** | **543K (47%)** |
+| lines of code filled from the second-level cache | 103K | 132K | 82K |
+| lines of code filled from beyond it | 19K | 73K | 56K |
+| redirects at decode (a branch no target buffer had) | 2.9K | 17.3K | 12.7K |
+| mispredicted branches | 12.0K | 16.5K | 14.2K |
+| ... indirect | 8.0K | 4.0K | 4.1K |
+| ... returns | 1.7K | 2.1K | 2.0K |
+| ... conditional (the rest) | 2.3K | 10.3K | 8.1K |
+| uops that came from the op cache | 14% | 5% | 4% |
+| page walks for code | 97 | 192 | 144 |
+| first-level data cache misses | 36.6K | 39.4K | 24.8K |
+| second-level data misses | 16.0K | 21.8K | 15.2K |
+
+- **The stepper and the clock hold.** User instructions are 1.02x and 0.58x of the interpreter's; the stepper said
+  1.02x and 0.56x.
+- **It is the front end.** Rote's request takes 383K cycles more than the interpreter's, and 303K of them are
+  cycles in which the front end had nothing to hand the rest of the core. The optimizing tier runs 759K fewer
+  instructions and only 143K fewer cycles, because its starved cycles went *up* by 137K. With the interpreter's
+  starved cycles it would be at 0.78x and not 0.89x; with the interpreter's per instruction, at 0.65x. The data
+  side, the control, is flat.
+- **The model had the place and the size right and every count wrong.** It said the interpreter's code fits the
+  second-level cache (22 lines a request from beyond it) and rote's does not (17,585). Counted: 19K and 73K - the
+  cache is shared with the request's data and with the kernel, and the core fetches down paths it then abandons.
+  It said 29 and 10,075 branches in no target buffer; redirects at decode alone are 2.9K and 17.3K.
+- **What I wrote here after the first run was wrong**, and is gone: that the model *over*stated instruction-cache
+  misses, from perf's generic `L1-icache-load-misses` (15K a request under rote). On this CPU that event is a
+  tenth of the lines actually filled (205K, counted on both sides of the second-level cache and agreeing to 1%), so
+  it does not count misses as I took it to. I had not checked what it counts.
+- **The kernel's share is 9-12% of the cycles**, for the same 57K instructions - which take 16-22% more cycles in
+  a process full of our code. No engine touches it; it is what the first table of this section could not see.
+- **Compiled code halves the indirect mispredicts and quadruples the conditional ones.** The interpreter's are its
+  dispatch. Ours are the subject of the next part.
+- The instruction TLB is not a cost (I gave the model a 512-entry second level; this CPU's has 1,024), and
+  nothing here runs from the op cache to speak of, the interpreter included.
+
+### Which branches
+
+The counters say how many; the stepped trace says which. `python paal/explore/brkind.py` decodes every branch of
+a trace (`brtrace.py`, which keeps the generated code's bytes) and asks, of each taken one, whether a target
+buffer of this CPU's size would have had its site. Generated code alone, per request:
+
+| | rote | optimizing tier |
+|---|---|---|
+| conditional branches run | 49,614 | 37,830 |
+| ... taken | 13,414 | 9,967 |
+| ... at a site taken *every* time it ran | 12,915 | 9,543 |
+| ... taken, and the site in no target buffer | 5,930 | 4,499 |
+| calls | 5,243 | 5,687 |
+| ... through a register | all | all |
+| ... the site in no target buffer | 2,418 | 2,670 |
+| unconditional jumps | 4,815 | 3,200 |
+| sites with a taken branch, the whole request | 14,854 | 13,326 |
+
+(The interpreter's request has 4,321 such sites. The second-level target buffer holds 7,168.)
+
+A branch site in code that runs twice a request is not in the predictor when it runs. What that costs depends on
+the branch. A conditional one that is not taken costs nothing: with no entry it is predicted not taken. One that
+is taken is a mispredict, found when it executes: sixteen cycles or so, and whatever the front end fetched in the
+meantime. An indirect call has no target to predict: the same. A direct call or jump is corrected at decode, which
+is cheap. So in such code **what a path costs is its taken branches, not its instructions** - and the model's
+count of them matches the counters where they can be compared: conditional mispredicts 7.1K a request (rote) and
+5.7K (optimizing tier) from sites with no entry, on top of the interpreter's own 1.6K of that kind, against 9.2K
+and 7.2K counted; indirect ones 4.7K and 4.1K against 4.0K and 4.1K.
+
+Two habits of our code generation are most of it, and neither is what the code computes:
+
+1. **Every helper call is `movabs $address, %rax; call *%rax`.** An indirect call, at thousands of sites: some
+   2,500 mispredicts a request under either engine. The same call made direct - to a stub shared by every site,
+   which jumps through a table - is a decode redirect at worst, and the one indirect jump is always in the buffer.
+2. **The common path is the taken one.** 96% of the taken conditionals in generated code are at sites that were
+   taken every time: layout, not data. `python paal/explore/brwhat.py` disassembles what they jump over, and it
+   is the reference counts. An incref of this thread's own mortal object - the commonest case there is - read:
+
+        cmp  %rdx, %r13        ; this thread's?
+        jne  A
+        cmp  $-1, %ecx         ; immortal?
+        jne  FAST              ; <- taken, every time
+     A: cmp  $-1, %ecx
+        je   DONE
+        jmp  slow
+     FAST: add $1, %ecx
+        mov  %ecx, 12(%rax)
+     DONE:
+
+   An immortal object took two taken branches. pyqbe, like qbe, lays a `jnz`'s false target after it, and the
+   expansion (`paal/cpy/expand.py`) had phrased each test as the common outcome.
+
+### The first of them, tried
+
+The reference counts, reordered (`count_inline` in `paal/cpy/expand.py`, on the branch `explore/fall-through`,
+one commit on master): immortal? - done; another thread's? - the call, laid out cold; a close of the last
+reference? - the call, cold; and the store falls through. The same three cases, the same code for each, another
+order. A close pays one compare more than the fused range test of docs/69 did.
+
+| http_ping, per request, generated code | rote | optimizing tier |
+|---|---|---|
+| conditional branches taken | 13,414 -> 10,967 | 9,967 -> 8,042 |
+| ... the site in no target buffer | 5,930 -> 4,754 | 4,499 -> 3,610 |
+| instructions, the whole request | 1,795K -> 1,794K | 993.5K -> 989.8K |
+
+A fifth of the taken conditionals, a thousand modelled mispredicts a request: about 1% of its cycles, if the
+sixteen is right. By the clock, one pair of runs a cell (master beside the change, at the same time): rote 4.2 /
+4.5 / 1.4 / 3.0% faster on the four workloads; the optimizing tier 0.3 / 2.7% faster, 2.7% slower, 0.4% slower
+- its run-to-run noise. Rote's is more than a thousand mispredicts account for and I would not quote it before
+the counters have seen it. (My first reading of this, from one run, was "4-5% on both engines". Half of that was
+the stale-landing bug of section 13 in the run I compared against, the rest that cell's own spread.) So: right
+direction, small, cheap, and not on master - it changes how every reference count is laid out and deserves your
+look and a counted run.
+
+What is left on the same list, largest first, for the optimizing tier's HTTP request:
+
+- **the calls through a register**: 5,400 a request, 2,600 of them at a site in no buffer. A direct call to a stub
+  table at the head of each code arena (the stub: one indirect jump a helper, shared, always predicted). Needs
+  relocation at attach; the largest single item.
+- **the stack reference's tag test**: 1,900 taken a request - `test $1, ref; jne` over the whole close, taken
+  when the reference is tagged. A site sees one kind: the first tier can note which (one bit), and the layout
+  follow it; where the value is a known constant it is already folded.
+- **the immortal test**: now one taken branch for an immortal object, some 600 a request. The same bit.
+- **the two expansions that still use `owned_hot`** (a new reference with a result): some 900 a request.
+- **unconditional jumps**: 3,200 a request, decode redirects - blocks pyqbe could have laid end to end.
+
+And under all of it the volume itself: 56K lines of code a request fetched from beyond the second-level cache,
+against the interpreter's 19K. Fewer bytes per bytecode is still the larger prize; the list above is what can be
+had without it.
+
+### What it changes
+
+It reorders the work. Instructions saved are only worth their own time; code added costs every request, and a
+taken branch added costs most. For flat code the measures of a tier are bytes of machine code run per bytecode
+instruction - ours are at 126 (rote: 938 KB of generated code for those 7,447) and 106 (the optimizing tier:
+786 KB) - and taken branches per bytecode instruction: 1.4 for rote's generated code on the HTTP request
+(24,400 for 17,066 bytecodes), 1.1 for the optimizing tier's (19,400). Neither was a number we had.
 
 ## 4. The hook
 
@@ -541,8 +685,12 @@ The work, in the order I would take it:
      frame as it would be there, let the interpreter finish that frame, and continue natively after the call.
      Nothing is run twice, so purity stops mattering. This is the one piece of new compiler machinery I would
      put ahead of any other; it is what lets "inline it" be the answer to most of section 5's list.
-5. **Size.** If section 3 holds up under `perf`: compile call trees not functions, cold arms as exits not code,
-   and count bytes per bytecode instruction as we now count instructions.
+5. **The front end** - section 3 held up under `perf`, and this moves up: it is where the optimizing tier's
+   saved instructions go. First the taken branches, which are cheap to remove (the list at the end of section 3:
+   direct calls through a stub table, the common path falling through, a tag bit from the first tier); then size
+   proper - compile call trees not functions, cold arms as exits not code. Count taken branches and bytes per
+   bytecode instruction as we now count instructions; `brkind.py` does the first from a stepped trace, with no
+   counters needed.
 
 What I would not do: tune rote further as a tier; add inline caches to the baseline tier (docs/62's shelved
 item - B makes the baseline tier unnecessary instead); chase the eval-loop third when frames and attribute lookup
@@ -557,8 +705,25 @@ are larger and ours.
    it?
 3. **The baseline tier.** Retire it from the warm-up path once cache-fed compiles match it, keeping it only as a
    test oracle?
-4. **`perf stat`** on the workstation, and `bench real` on the M4, for section 3. Everything in section 9's item 5
-   waits on that.
+4. **`perf stat`** on the workstation - done, thank you: section 3. Still open: `bench real` on the M4 (six times
+   the first-level instruction cache, a larger target buffer: the optimizing tier should be nearer its
+   instruction ratio there), and one more `perfx.py http_ping` on `explore/fall-through`, which would say what
+   the reordered reference counts are worth - the clock here cannot. The script is on `explore/after-rote`
+   only; it imports nothing but `paal` and takes that from the directory it is run in, so one copy outside the
+   tree measures whatever is checked out (master is the before: the two differ in `paal/cpy/expand.py` alone
+   where code is concerned, and nothing needs rebuilding between them):
+
+       git show explore/after-rote:paal/explore/perfx.py > /tmp/perfx.py
+       git checkout master && python /tmp/perfx.py http_ping
+       git checkout explore/fall-through && python /tmp/perfx.py http_ping
+
+   For the M4, which has no `perf`: `score.py`, on the same branch and run the same way against master - the
+   four workloads under each engine, timed, and on macOS the process's instructions and cycles a unit of work
+   (`proc_pid_rusage`; that read is written from the header and not yet run on macOS - it checks what it gets
+   against the clock and leaves the rows out if they are not a core's numbers):
+
+       git show explore/after-rote:paal/explore/score.py > /tmp/score.py      # where the branch is; copy it over
+       python /tmp/score.py                                                   # on the M4, in master, built
 
 ## 11. What is on the branch
 
@@ -574,7 +739,11 @@ are larger and ours.
 - `paal_rt_call_py`: a bound method expanded and trailing defaults filled on the fast path (section 5) - the
   branch is where it was soaked; master has it too.
 - `paal/explore/*.py`, the measurements, each a script run from the repository root; `paal/explore/README.md` has
-  the command for every table above.
+  the command for every table above - `perfx.py` (the counters), `brtrace.py` / `brkind.py` / `brwhat.py` /
+  `brshow.py` (a trace's branches: by kind, what the always-taken ones jump over, one site's listing) and
+  `stormcheck.py` (section 13) among them.
+
+And a second branch, `explore/fall-through`: one commit on master, the reordered reference counts of section 3.
 
 Validated as far as this: the four workloads give the interpreter's results in every configuration above; the
 branch passes master's test suite (`pytest paal`: 3114 passed, 10 xfailed; `pytest paal/tests paal/rote --engine
@@ -638,3 +807,47 @@ C function not on the list of those known not to) is a point where the body mate
 interpreter makes the call. So a body whose hot path calls out gains nothing from being spliced. That case is the
 other half of item 4 - the callee's own entry, a real frame made cheaply - and the two together are the plan for
 frames: splice what only reads, stores, tests and calls other spliced bodies; call the rest directly.
+
+## 13. What the counting turned up besides
+
+Timing the reordered reference counts meant running master beside it, pair after pair, and three things on
+master showed that were not about branches.
+
+**A function left deopting on every call, for good** (fixed: 96df65a). One master run of the HTTP server never
+settled: 48,961 "compiles" in fifteen minutes where 608 is usual, and 7% slower. Then both trees' sql_render did
+the same. `python paal/explore/stormcheck.py sql_render out.json` caught one: `BinaryBuilder.binary`, 190,000
+deopts at one inlined call site, `storms` at its limit of four, and that site not among `despecialized`. With four
+compile threads, two requests for one code object are served at once - a storm asks again every 64 deopts, and
+the code goes on deopting all through the first compile - and they landed in the order they finished. The later
+could be the staler: begun before the first one's code had run, it knew nothing of the site that code then
+stormed at, put the inlined body back, and spent the last storm doing it. (The "compiles" were requests turned
+away at the limit, one every 64 deopts.) Three of four settle runs met it that hour; none had in the scoreboard's
+runs. Now a compile lands only if the metadata it began from is still what is attached, landings are one at a
+time, and a dropped compile's request is asked again unless it was a storm. Sixteen of sixteen settle since, and
+`paal/tests/test_stale_landing.py` makes two compiles finish out of order.
+
+The same race without a storm - an older plan landing over a newer - could cost speed quietly, and I looked for
+that in the scoreboard's cells: the optimizing tier on fixed master, three runs each, is 0.80 / 0.83 / 0.86x on
+the HTTP server, 0.73-0.74x on marshal, 0.88-0.90x on json_stream and 0.94x on sql_render. Marshal may be 0.02x
+better than its row; the rest is the scoreboard, and the HTTP server's cell moves by more from run to run than
+the 0.02x section 1 gives - which is also why this section's first comparison misled me.
+
+**The line a finished frame reports** (fixed: 013ece8) - docs/67's open item. `RERAISE 1` puts the frame's
+instr_ptr back to the `lasti` its handler was given and unwinds on, and ceval hands the next handler out the same
+`lasti` by reading the frame. Our landing pad handed it the RERAISE's own offset, so a frame left through a `with`
+or an `except ... as e:` ended up in the cleanup: `tb_frame.f_lineno` was the `with` line, or None. Either engine,
+either tier. Its test (`test_finished_frame_lineno.py`) loses its expected failure and gains three shapes.
+
+**A test that asked more than the interpreter gives** (7405ee9). `test_threads_asking_while_classes_are_registered`
+failed once in 144 runs under load: an `isinstance` against an ABC going from yes back to no. The interpreter does
+that by itself, 8 runs in 288 with no JIT (`python paal/explore/abcrace.py`): `_abc._abc_subclasscheck` adds a
+class it found nothing for to the negative cache as its last step, whatever happened since it looked, and a
+registered class is never in the positive cache. That is a race in CPython 3.14t's `_abc.c`, worth reporting
+upstream; our memory of answers repeats it faithfully and is no worse. The test now asks the interpreter before
+blaming the memory.
+
+Why the soak had not shown the first two: it had, the second (docs/67), and both depend on how far the compiles
+have got when a round runs - on a quiet machine with four compile workers a module's soak compiles three times
+what it did beside another soak. With that coverage one more known item shows every time: docs/65's
+`test_generators.test_raise_and_yield_from`, a SIGINT pending at a `send` into a compiled generator delivered
+after the generator instead of inside it. Still open; it is the next thing I would fix on master.

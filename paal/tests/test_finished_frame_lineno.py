@@ -1,14 +1,18 @@
 """
-The line a finished frame reports, when an exception left it through a `with` block or a named `except` (docs/67).
+The line a finished frame reports, when an exception left it through cleanup handlers (docs/67, fixed in docs/70).
 
 CPython's test_exceptions (PEP626Tests: test_lineno_after_with, test_lineno_in_named_except) reads f_lineno off
-the frames of a traceback after the call is over. The interpreter leaves the frame at the cleanup instruction the
-exception went out through - the `with`'s, or the one that unbinds the `except ... as` name - whose line is the
-block's. Compiled code leaves it at the instruction that raised (a line early), or at one with no line at all
-(None). The traceback's own line numbers are right; this is what the frame object says afterwards.
+the frames of a traceback after the call is over. `with`, `except ... as e:` and `finally` end in a cleanup handler
+that re-raises with `RERAISE 1`: it puts frame->instr_ptr back to the `lasti` the handler was given - the
+instruction that raised - and unwinds on. Around that handler there is usually another (the one that pops the
+handled exception), which wants a `lasti` too, and ceval gives it where the frame now says it is: the original
+fault is carried outward, and the frame is left at the line that raised.
 
-Under either engine, at either tier - it is the shared lowering's. It shows in a soak only when those two small
-functions, called once a round, happen to be compiled by the round that checks them.
+The shared lowering's landing pad gave the outer handler the inner RERAISE's own offset. The outer RERAISE then
+restored *that*, and the frame was left in the cleanup: at the `with` line, or at an instruction with no line
+(None). The traceback's own line numbers were right; this is what the frame object says afterwards. Under either
+engine, at either tier; it showed in a soak only when those small functions, called once a round, happened to be
+compiled by the round that checked them.
 """
 import typing as ta
 
@@ -40,26 +44,48 @@ def _in_named_except() -> None:
         1 / 0  # noqa: B018
 
 
-def _lines(f: ta.Callable[[], None]) -> tuple[int | None, ...]:
-    # (as test_exceptions' lineno_after_raise has it)
+def _nested_with() -> None:
+    with _Noop():
+        with _Noop():
+            1 / 0  # noqa: B018
+
+
+def _in_finally() -> None:
+    try:
+        try:
+            1 / 0  # noqa: B018
+        finally:
+            pass
+    finally:
+        pass
+
+
+def _named_except_in_with() -> None:
+    with _Noop():
+        try:
+            1 / 0  # noqa: B018
+        except ZeroDivisionError as ex:  # noqa: F841
+            x = None
+            x.missing  # type: ignore[attr-defined]  # noqa: B018
+
+
+def _lines(f: ta.Callable[[], None]) -> tuple[tuple[int | None, int], ...]:
+    # (as test_exceptions' lineno_after_raise has it - and each traceback entry's own line beside the frame's)
     try:
         f()
     except Exception as ex:  # noqa: BLE001
         t = ex.__traceback__
-    out: list[int | None] = []
+    out: list[tuple[int | None, int]] = []
     t = t.tb_next if t is not None else None
     while t is not None:
         frame = t.tb_frame
-        out.append(None if frame.f_lineno is None else frame.f_lineno - frame.f_code.co_firstlineno)
+        first = frame.f_code.co_firstlineno
+        out.append((None if frame.f_lineno is None else frame.f_lineno - first, t.tb_lineno - first))
         t = t.tb_next
     return tuple(out)
 
 
-@pytest.mark.xfail(
-    reason='a finished frame is left at the raising instruction, not at the cleanup the exception left through',
-    strict=True,
-)
-@pytest.mark.parametrize('fn', [_after_with, _in_named_except])
+@pytest.mark.parametrize('fn', [_after_with, _in_named_except, _nested_with, _in_finally, _named_except_in_with])
 def test_a_finished_frame_reports_the_line_the_interpreter_does(fn: ta.Callable[[], None]) -> None:
     if not native_backend():
         pytest.skip('no native backend for this arch')

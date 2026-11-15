@@ -204,6 +204,8 @@ class _PadKey(ta.NamedTuple):
     offset: int
     # record this frame in the traceback on the way in (an error raised here) - not for a re-raise
     traceback: bool
+    # the `lasti` to push is what frame->instr_ptr says, not this site's offset (a RERAISE that restored it)
+    restored: bool = False
 
 
 @dc.dataclass(frozen=True)
@@ -215,6 +217,7 @@ class _PadSpec:
     fault_depth: int
     offset: int
     traceback: bool
+    restored: bool = False
 
 
 # sys._is_immortal (3.14): is the object immortal now - and so for good
@@ -5043,7 +5046,14 @@ class _Lowering:
         self._b.call(
             self._fnptr(self._h['paal_traceback_here']), [(Ty.L, self._tstate), (Ty.L, self._frame)], ty=None)
 
-    def _error_dest(self, instr: DecodedInstr, fault_depth: int, *, traceback: bool = True) -> str:
+    def _error_dest(
+            self,
+            instr: DecodedInstr,
+            fault_depth: int,
+            *,
+            traceback: bool = True,
+            restored: bool = False,
+    ) -> str:
         # No protecting handler -> the frame exit (return NULL; the runtime records the traceback and unwinds). Else a
         # landing pad that unwinds to the handler and jumps into it. The pad is keyed by (handler, fault_depth, offset)
         # so identical sites reuse one; it is emitted after all blocks (run()), since it can't sit inside its firing
@@ -5064,12 +5074,16 @@ class _Lowering:
         h = instr.handler
         if h is None:
             return _ERROR_LABEL if traceback else _ERROR_RAW_LABEL
-        key = _PadKey(h.target, h.level, h.lasti, fault_depth, instr.offset, traceback)
+        # `restored` (RERAISE with an oparg, which has just put frame->instr_ptr back to the `lasti` its own handler
+        # was given): a handler that wants `lasti` gets that one again, read from the frame - no site's constant
+        restored = restored and h.lasti
+        offset = -1 if restored else instr.offset
+        key = _PadKey(h.target, h.level, h.lasti, fault_depth, offset, traceback, restored)
         label = self._pads.get(key)
         if label is None:
             label = f'xpad{len(self._pads)}'
             self._pads[key] = label
-            self._pad_specs.append(_PadSpec(label, h, fault_depth, instr.offset, traceback))
+            self._pad_specs.append(_PadSpec(label, h, fault_depth, offset, traceback, restored))
         return label
 
     def _emit_pad(self, spec: _PadSpec) -> None:
@@ -5087,7 +5101,21 @@ class _Lowering:
         ))
         self._close_slots_cold(self._slot_addr(self._nlp + handler.level), fault_depth - handler.level)
         slot = handler.level
-        if handler.lasti:
+        if handler.lasti and spec.restored:
+            # ceval's unwinder pushes _PyInterpreterFrame_LASTI(frame): where frame->instr_ptr is. For an error that
+            # is the faulting instruction (below). For a RERAISE with an oparg it is the `lasti` that instruction has
+            # just restored - the original fault, carried from each cleanup handler to the one around it - and not
+            # the RERAISE's own place (docs/70): pushed as a constant, the outer handler's RERAISE then left the
+            # frame's instr_ptr in the inner cleanup, and a frame left that way said so - `tb_frame.f_lineno` after
+            # `with ...: 1/0` was the `with` line, and after an `except ... as e:` body's error None (CPython's own
+            # test_exceptions.PEP626Tests, once the soak ran them compiled).
+            ip = self._b.load(self._b.add(self._frame, _OBJ.frame_instr_ptr_offset), ty=Ty.L)
+            index = self._b.div(self._b.sub(ip, self._b.bytecode), _OBJ.codeunit_size)
+            self._b.store(
+                self._b.add(self._b.mul(index, _OBJ.stackref_int_scale), _OBJ.stackref_int_tag),
+                self._slot_addr(self._nlp + slot), ty=Ty.L)
+            slot += 1
+        elif handler.lasti:
             # lasti exactly as ceval's unwinder pushes it - PyStackRef_TagInt of the faulting instruction's code-unit
             # index, a constant here - so a frame that deopts inside the handler resumes in ceval with the stack ceval
             # expects (a PyLong here was read by ceval's RERAISE as a tagged int: a garbage instr_ptr; docs/41)
@@ -5120,7 +5148,7 @@ class _Lowering:
         depth_after = instr.stack_depth - n_in + instr.opinfo.pushes(instr.oparg)
         self._sync_sp(depth_after)
         # a re-raise goes straight to exception_unwind in ceval: no new traceback entry (docs/41)
-        self._b.jmp(self._error_dest(instr, depth_after, traceback=False))
+        self._b.jmp(self._error_dest(instr, depth_after, traceback=False, restored=bool(instr.oparg)))
 
     def _lower_raise(self, instr: DecodedInstr) -> None:
         # RAISE_VARARGS(oparg): steal the oparg operands (exc, then cause), call paal_raise (which always leaves an

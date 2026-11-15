@@ -8,6 +8,7 @@ module's invalidation counter - so a `register` anywhere, or a change to either 
 """
 import abc
 import collections.abc
+import importlib
 import threading
 import time
 
@@ -261,12 +262,31 @@ def test_the_debugging_helpers_until_the_next_register() -> None:
 
 def test_threads_asking_while_classes_are_registered() -> None:
     # stable pairs keep their answers whatever is registered meanwhile, and a class's answer goes from no to yes
-    # once, at its own registration - never back (a torn or stale entry would show as either)
+    # once, at its own registration - never back (a torn or stale entry would show as either).
+    #
+    # ... except where the interpreter's own goes back (docs/70). `_abc._abc_subclasscheck` adds a class it found
+    # nothing for to the negative cache as its last step, whatever has happened since it looked: a `register` of
+    # that very class and another thread's emptying of the cache in between leave a stale no in a cache that is
+    # current again, and a registered class - which the positive cache never holds, the registry answering each
+    # time - is then no until the next `register` anywhere. With no JIT at all this test's two assertions, as they
+    # were, failed 8 runs in 288 on a loaded machine (once in 144 under the JIT, which only repeats what it is
+    # told). So a no after a yes is paal's only if the interpreter, asked directly with nothing registered
+    # meanwhile, says yes while paal goes on saying no; and at the end a no must be one the interpreter gives too.
     ns = _memory()
     is_shape, shape, square, blob = ns['is_shape'], ns['Shape'], ns['Square'], ns['Blob']
+    check = importlib.import_module('_abc')._abc_instancecheck  # noqa: SLF001
     fresh = [type(f'Fresh{i}', (), {}) for i in range(40)]
     wrong: list[str] = []
     stop = threading.Event()
+
+    def ours_alone(cls: type) -> bool:
+        for _ in range(8):
+            token = abc.get_cache_token()
+            theirs = check(shape, cls())
+            ours = is_shape(cls())
+            if abc.get_cache_token() == token:
+                return theirs is True and ours is not True
+        return False
 
     def ask() -> None:
         registered: set[type] = set()
@@ -277,7 +297,7 @@ def test_threads_asking_while_classes_are_registered() -> None:
                 answer = is_shape(cls())
                 if answer:
                     registered.add(cls)
-                elif cls in registered:
+                elif cls in registered and ours_alone(cls):
                     wrong.append(f'{cls.__name__} went back to no')
 
     with jit_session(threshold=1, specialize=True):
@@ -293,4 +313,5 @@ def test_threads_asking_while_classes_are_registered() -> None:
         for t in threads:
             t.join(timeout=30.0)
         assert not wrong, wrong[:5]
-        assert all(is_shape(cls()) is True for cls in fresh)
+        # every one is registered: yes - or the interpreter's own stale no, repeated (never a no of paal's own)
+        assert all(is_shape(cls()) is True or check(shape, cls()) is False for cls in fresh)
