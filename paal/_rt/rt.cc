@@ -1131,10 +1131,52 @@ paal_rt_eval_pushed_frame(PyThreadState *tstate, _PyInterpreterFrame *frame)
 //    paal_rt_run_native's guards - which raise from a frame already pushed; here nothing is pushed until they pass).
 // Then paal_call_function_direct's push and paal_rt_run_native's body, in their order. Anything else - and every
 // rare turn above - is the general call, untouched.
+
+// EXPERIMENT (docs/70): built with -DPAAL_EXPLORE_COUNTERS, why each call does or does not take the path below, and
+// how each entry through a function's vectorcall slot went (paal/explore/why.py and nohook.py read and zero the
+// counts through these symbols). Unsynchronized: one thread's census.
+#ifdef PAAL_EXPLORE_COUNTERS
+static unsigned long paal_dbg_why[16];
+static unsigned long paal_dbg_vc[4];
+extern "C" __attribute__((visibility("default"))) void
+paal_dbg_dump(unsigned long *out)
+{
+    for (int i = 0; i < 16; i++) { out[i] = paal_dbg_why[i]; paal_dbg_why[i] = 0; }
+}
+extern "C" __attribute__((visibility("default"))) void
+paal_dbg_vc_dump(unsigned long *out)
+{
+    for (int i = 0; i < 4; i++) { out[i] = paal_dbg_vc[i]; paal_dbg_vc[i] = 0; }
+}
+#define PAAL_EXPLORE_COUNT(x) ((x)++)
+#else
+#define PAAL_EXPLORE_COUNT(x) ((void)0)
+#endif
+
 PyObject *
 paal_rt_call_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window, int oparg)
 {
     PyObject *callable = PyStackRef_AsPyObjectBorrow(window[0]);
+    // A bound method called with nothing in the self slot - what a method read in the plain form and then called
+    // is: `check.not_none(x)` with `check` an instance bound by an import, a callback kept in an attribute. ceval's
+    // _MAYBE_EXPAND_METHOD (bytecodes.c), as it does it: the method's function and its self take its place in the
+    // window, each with a reference of its own, the method's reference is released, and the call is one of a
+    // function with a self from here on - on the path below or, failing that, on the general one, which finds the
+    // window as ceval's own expansion would have left it. (The window is on the caller's visible stack throughout;
+    // the release can run a weakref callback, and finds it whole.)
+    if (Py_TYPE(callable) == &PyMethod_Type && PyStackRef_IsNull(window[1])) {
+        PyObject *func = reinterpret_cast<PyMethodObject *>(callable)->im_func;
+        if (Py_TYPE(func) == &PyFunction_Type) {
+            _PyStackRef method = window[0];
+            window[1] = PyStackRef_FromPyObjectNew(reinterpret_cast<PyMethodObject *>(callable)->im_self);
+            window[0] = PyStackRef_FromPyObjectNew(func);
+            PyStackRef_CLOSE(method);
+            callable = func;
+        }
+    }
+#ifdef PAAL_EXPLORE_COUNTERS
+    if (Py_TYPE(callable) != &PyFunction_Type) { paal_dbg_why[0]++; if (Py_TYPE(callable) == &PyMethod_Type) paal_dbg_why[12]++; }
+#endif
     if (Py_TYPE(callable) == &PyFunction_Type) {
         PyCodeObject *code = reinterpret_cast<PyCodeObject *>(
             reinterpret_cast<PyFunctionObject *>(callable)->func_code);
@@ -1143,11 +1185,36 @@ paal_rt_call_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef 
         PaalRtState *state = nullptr;
         PaalCodeState *code_state = nullptr;
         PaalJitEntry entry = nullptr;
+#ifdef PAAL_EXPLORE_COUNTERS
+        {
+            PaalRtState *st2 = nullptr;
+            PaalCodeState *cs2 = paal_rt_tls_disabled ? nullptr : paal_rt_hot_code_state(tstate, code, &st2);
+            if (paal_rt_tls_disabled) paal_dbg_why[1]++;
+            else if (cs2 == nullptr) paal_dbg_why[2]++;
+            else if (cs2->exact_args != total_args) paal_dbg_why[3]++;
+            else if (!_PyThreadState_HasStackSpace(tstate, cs2->framesize)) paal_dbg_why[4]++;
+            else if (paal_cs_status(cs2) != PAAL_CODE_READY) paal_dbg_why[5]++;
+            else if (!(cs2->run_under_monitoring || !paal_rt_monitoring_active(tstate->interp, code))) paal_dbg_why[6]++;
+            else if (_Py_atomic_load_ptr_acquire(&cs2->entry) == nullptr) paal_dbg_why[7]++;
+            else if (_Py_atomic_load_uint64_relaxed(&cs2->tier_up_at) != 0) paal_dbg_why[8]++;
+            else if (st2->call_stats) paal_dbg_why[9]++;
+            else if (_Py_MakeRecCheck(tstate) || tstate->py_recursion_remaining <= 0) paal_dbg_why[10]++;
+            else paal_dbg_why[11]++;
+        }
+#endif
         // (the shape and the frame's size are read off the code state, which has them from the code - fixed for its
         // life - and is in hand for everything else)
+        // EXPERIMENT (docs/70): trailing parameters left to their defaults - `check.not_none(x)` with its `msg=None` -
+        // are this path's too: ceval's initialize_locals for the one shape, positional arguments only and a default
+        // for every parameter not given (func_defaults read as ceval reads it).
+        PyObject *defaults = nullptr;
+        Py_ssize_t missing = 0;
         if (!paal_rt_tls_disabled &&
                 (code_state = paal_rt_hot_code_state(tstate, code, &state)) != nullptr &&
-                code_state->exact_args == total_args &&
+                (code_state->exact_args == total_args ||
+                    (total_args < code_state->exact_args &&
+                        (defaults = reinterpret_cast<PyFunctionObject *>(callable)->func_defaults) != nullptr &&
+                        (missing = code_state->exact_args - total_args) <= PyTuple_GET_SIZE(defaults))) &&
                 _PyThreadState_HasStackSpace(tstate, code_state->framesize) &&
                 paal_cs_status(code_state) == PAAL_CODE_READY &&
                 (code_state->run_under_monitoring || !paal_rt_monitoring_active(tstate->interp, code)) &&
@@ -1161,6 +1228,13 @@ paal_rt_call_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef 
                 tstate, window[0], code, code_state->framesize, code_state->nlocalsplus, total_args, caller);
             for (int i = 0; i < total_args; i++) {
                 frame->localsplus[i] = args[i];
+            }
+            if (code_state->exact_args != total_args) {
+                Py_ssize_t first = PyTuple_GET_SIZE(defaults) - missing;
+                for (Py_ssize_t i = 0; i < missing; i++) {
+                    frame->localsplus[total_args + i] = PyStackRef_FromPyObjectNew(
+                        PyTuple_GET_ITEM(defaults, first + i));
+                }
             }
             caller->stackpointer = window;
             if (code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) {
@@ -1183,6 +1257,137 @@ paal_rt_call_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef 
         }
     }
     return paal_helpers_call_py(tstate, caller, window, oparg);
+}
+
+
+// EXPERIMENT (docs/70): a compiled function entered through its own vectorcall slot (PyFunction_SetVectorcall) and
+// not through an eval-frame hook. A function whose vectorcall is not the default has no version, so ceval never
+// specializes a call of it into a form that pushes its frame inline, and its unspecialized CALL goes through
+// PyObject_Vectorcall - here. Every other function is ceval's own, hook or no hook, with every specialization.
+// The arguments are the caller's (borrowed): each local takes a reference of its own.
+static vectorcallfunc paal_default_function_vectorcall = nullptr;  // (_PyFunction_Vectorcall: not exported; read off a function)
+static PyObject *
+paal_function_vectorcall(PyObject *func_o, PyObject *const *args, size_t nargsf, PyObject *kwnames)
+{
+    PyThreadState *tstate = _PyThreadState_GET();
+    PyCodeObject *code = reinterpret_cast<PyCodeObject *>(reinterpret_cast<PyFunctionObject *>(func_o)->func_code);
+    Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
+    PaalRtState *state = nullptr;
+    PaalCodeState *code_state = nullptr;
+    PaalJitEntry entry = nullptr;
+    if (kwnames == nullptr && !paal_rt_tls_disabled &&
+            (code_state = paal_rt_hot_code_state(tstate, code, &state)) != nullptr &&
+            code_state->exact_args == nargs &&
+            !(code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) &&
+            _PyThreadState_HasStackSpace(tstate, code_state->framesize) &&
+            paal_cs_status(code_state) == PAAL_CODE_READY &&
+            (code_state->run_under_monitoring || !paal_rt_monitoring_active(tstate->interp, code)) &&
+            (entry = reinterpret_cast<PaalJitEntry>(_Py_atomic_load_ptr_acquire(&code_state->entry))) != nullptr &&
+            !state->call_stats &&
+            !_Py_MakeRecCheck(tstate) && tstate->py_recursion_remaining > 0) {
+        PAAL_EXPLORE_COUNT(paal_dbg_vc[0]);
+        _PyInterpreterFrame *frame = paal_frame_push(
+            tstate, PyStackRef_FromPyObjectNew(func_o), code, code_state->framesize, code_state->nlocalsplus,
+            static_cast<int>(nargs), tstate->current_frame);
+        for (Py_ssize_t i = 0; i < nargs; i++) {
+            frame->localsplus[i] = PyStackRef_FromPyObjectNew(args[i]);
+        }
+        if (!paal_rt_frame_on_thread_bytecode(tstate, frame)) {
+            return _PyEval_EvalFrameDefault(tstate, frame, 0);
+        }
+        tstate->py_recursion_remaining--;
+        frame->previous = tstate->current_frame;
+        tstate->current_frame = frame;
+        PyObject *result = entry(tstate, frame, code_state, _Py_ThreadId(), paal_frame_bytecode(frame, code));
+        paal_rt_leave_recursive_py(tstate);
+        if (result == PAAL_DEOPT_SENTINEL) {
+            return paal_rt_resume_in_interpreter(tstate, frame, code_state);
+        }
+        tstate->current_frame = frame->previous;
+        paal_rt_clear_and_pop_frame(tstate, frame);
+        return result;
+    }
+    // Any other shape - keywords, defaults, *args - of a function whose code is ready: the binding is CPython's own
+    // (_PyEval_Vector's, ceval.c), and the frame it makes is run as one a native caller pushed.
+    if (code_state != nullptr && (code->co_flags & CO_OPTIMIZED) && !paal_rt_tls_disabled &&
+            paal_cs_status(code_state) == PAAL_CODE_READY) {
+        PAAL_EXPLORE_COUNT(paal_dbg_vc[2]);
+        size_t total_args = static_cast<size_t>(nargs);
+        if (kwnames != nullptr) {
+            total_args += static_cast<size_t>(PyTuple_GET_SIZE(kwnames));
+        }
+        _PyStackRef stack_array[8];
+        _PyStackRef *arguments = stack_array;
+        if (total_args > 8) {
+            arguments = static_cast<_PyStackRef *>(PyMem_Malloc(sizeof(_PyStackRef) * total_args));
+            if (arguments == nullptr) {
+                return PyErr_NoMemory();
+            }
+        }
+        for (size_t i = 0; i < total_args; i++) {
+            arguments[i] = PyStackRef_FromPyObjectNew(args[i]);
+        }
+        _PyInterpreterFrame *frame = _PyEvalFramePushAndInit(
+            tstate, PyStackRef_FromPyObjectNew(func_o), nullptr, arguments, static_cast<size_t>(nargs), kwnames,
+            nullptr);
+        if (total_args > 8) {
+            PyMem_Free(arguments);
+        }
+        if (frame == nullptr) {
+            return nullptr;
+        }
+        return paal_rt_eval_pushed_frame(tstate, frame);
+    }
+    PAAL_EXPLORE_COUNT(paal_dbg_vc[1]);
+    return paal_default_function_vectorcall(func_o, args, nargsf, kwnames);
+}
+
+static PyObject *
+paal_rt_set_function_entry(PyObject *module, PyObject *args)
+{
+    PyObject *func;
+    int on;
+    if (!PyArg_ParseTuple(args, "O!p", &PyFunction_Type, &func, &on)) {
+        return nullptr;
+    }
+    PyFunctionObject *f = reinterpret_cast<PyFunctionObject *>(func);
+    if (f->vectorcall != paal_function_vectorcall) {
+        if (paal_default_function_vectorcall == nullptr) {
+            paal_default_function_vectorcall = f->vectorcall;
+        }
+        if (f->vectorcall != paal_default_function_vectorcall) {
+            PyErr_SetString(PyExc_ValueError, "the function has a vectorcall of someone else's");
+            return nullptr;
+        }
+    }
+    if (paal_default_function_vectorcall == nullptr) {
+        PyErr_SetString(PyExc_ValueError, "no default vectorcall known yet");
+        return nullptr;
+    }
+    PyFunction_SetVectorcall(f, on ? paal_function_vectorcall : paal_default_function_vectorcall);
+    Py_RETURN_NONE;
+}
+
+// EXPERIMENT (docs/70): a type's version tag or a function's version as it stands - nothing assigned - or 0.
+static PyObject *
+paal_rt_peek_version(PyObject *module, PyObject *arg)
+{
+    if (PyType_Check(arg)) {
+        return PyLong_FromUnsignedLong(
+            FT_ATOMIC_LOAD_UINT_RELAXED(reinterpret_cast<PyTypeObject *>(arg)->tp_version_tag));
+    }
+    if (PyFunction_Check(arg)) {
+        return PyLong_FromUnsignedLong(reinterpret_cast<PyFunctionObject *>(arg)->func_version);
+    }
+    return PyLong_FromLong(0);
+}
+
+// EXPERIMENT: take the eval-frame hook out and leave everything else of the session as it is.
+static PyObject *
+paal_rt_unhook(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    _PyInterpreterState_SetEvalFrameFunc(PyInterpreterState_Get(), _PyEval_EvalFrameDefault);
+    Py_RETURN_NONE;
 }
 
 
@@ -3698,6 +3903,24 @@ static PyMethodDef paal_rt_methods[] = {
         paal_rt_attach_code,
         METH_VARARGS,
         PyDoc_STR("Attach executable native code to a code object."),
+    },
+    {
+        "set_function_entry",
+        paal_rt_set_function_entry,
+        METH_VARARGS,
+        PyDoc_STR("EXPERIMENT: enter a function's compiled code through its vectorcall slot (or stop)."),
+    },
+    {
+        "peek_version",
+        paal_rt_peek_version,
+        METH_O,
+        PyDoc_STR("EXPERIMENT: a type's or a function's version as it stands, or 0."),
+    },
+    {
+        "unhook",
+        paal_rt_unhook,
+        METH_NOARGS,
+        PyDoc_STR("EXPERIMENT: remove the eval-frame hook, leaving the session."),
     },
     {
         "set_thread_disabled",
