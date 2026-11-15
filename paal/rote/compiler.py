@@ -9,7 +9,6 @@ import types
 import typing as ta
 
 from .. import _rt
-from ..baseline.codegen import _plan_feedback
 from ..baseline.codegen import sym_name
 from ..baseline.frontend import DecodedInstr
 from ..baseline.frontend import UnsupportedError
@@ -45,16 +44,6 @@ from .snapshot import Snapshot
 
 KIND = 'rote'
 
-# EXPERIMENT (docs/70): the refcount policy of this engine's code, to be varied by a measurement
-INLINE_REFCOUNTS: ta.Any = 'hot'
-
-# EXPERIMENT (docs/70): rote as a recording stage. When set, a compile carries the baseline tier's feedback buffer
-# (paal.feedback) and every instruction that goes through the baseline's own lowering records into it as the baseline
-# tier's code does - which in this engine's code is where the interpreter's specialized form was not compiled in or
-# did not apply, and every call of a Python function. The fast paths record nothing: what they know is in the
-# interpreter's cache already.
-RECORD: bool = False
-
 
 class _Hook:
     """This engine's lowering of an instruction, ahead of the baseline's (its `site_hook`), for one compile."""
@@ -86,7 +75,6 @@ class Generated(ta.NamedTuple):
     opcodes: tuple[str, ...]
     sites: ta.Mapping[int, SiteStats]
     cells: Cells
-    feedback: ta.Any = None  # (RECORD)
 
 
 def generate(
@@ -110,10 +98,8 @@ def generate(
     cells = Cells(len(decoded.instrs), prev)
     # (code for another machine is generated to be looked at: its sites' calls of the shared stubs lead nowhere)
     hook = _Hook(snapshot, cells, _stubs.native() if tgt == get_native_target() else _stubs.NOWHERE)
-    fb = _plan_feedback(decoded) if RECORD else None
     ir = lower(
         decoded,
-        feedback=fb,
         nlocalsplus=ci.nlocalsplus,
         helpers=helpers,
         name=sym_name(code, KIND),
@@ -128,7 +114,7 @@ def generate(
     )
     # reference counts inline on the fast paths, calls behind them: a site's unspecialized form is the larger half of
     # its code, and cold wherever the interpreter specialized (cpy.expand)
-    mir = legalize(ir, helpers, inline_refcounts=INLINE_REFCOUNTS)
+    mir = legalize(ir, helpers, inline_refcounts='hot')
     if comments:
         mir.meta['symbols'] = {addr: name for name, addr in helpers.items()}
     return Generated(
@@ -136,7 +122,6 @@ def generate(
         tuple(instr.opinfo.name for instr in decoded.instrs),
         {st.offset: st for st in hook.sites},
         cells,
-        fb,
     )
 
 
@@ -166,6 +151,5 @@ def compile_code(
         'sites': gen.sites,
         # what the code counts in, alive as long as it
         'cells': gen.cells,
-        **({'feedback': gen.feedback} if gen.feedback is not None else {}),
         **(metadata or {}),
     })
