@@ -1135,6 +1135,23 @@ PyObject *
 paal_rt_call_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window, int oparg)
 {
     PyObject *callable = PyStackRef_AsPyObjectBorrow(window[0]);
+    // A bound method called with nothing in the self slot (docs/70) - what a method read in the plain form and then
+    // called is: `check.not_none(x)` with `check` an instance bound by an import, a callback kept in an attribute.
+    // ceval's _MAYBE_EXPAND_METHOD (bytecodes.c), as it does it: the method's function and its self take its place in
+    // the window, each with a reference of its own, the method's reference is released, and the call is one of a
+    // function with a self from here on - on the path below or, failing that, on the general one, which finds the
+    // window as ceval's own expansion would have left it. (The window is on the caller's visible stack throughout;
+    // the release can run a weakref's callback, and finds it whole.)
+    if (Py_TYPE(callable) == &PyMethod_Type && PyStackRef_IsNull(window[1])) {
+        PyObject *func = reinterpret_cast<PyMethodObject *>(callable)->im_func;
+        if (Py_TYPE(func) == &PyFunction_Type) {
+            _PyStackRef method = window[0];
+            window[1] = PyStackRef_FromPyObjectNew(reinterpret_cast<PyMethodObject *>(callable)->im_self);
+            window[0] = PyStackRef_FromPyObjectNew(func);
+            PyStackRef_CLOSE(method);
+            callable = func;
+        }
+    }
     if (Py_TYPE(callable) == &PyFunction_Type) {
         PyCodeObject *code = reinterpret_cast<PyCodeObject *>(
             reinterpret_cast<PyFunctionObject *>(callable)->func_code);
@@ -1145,9 +1162,17 @@ paal_rt_call_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef 
         PaalJitEntry entry = nullptr;
         // (the shape and the frame's size are read off the code state, which has them from the code - fixed for its
         // life - and is in hand for everything else)
+        // Trailing parameters left to their defaults (docs/70) - `not_none(self, v, msg=None)` called with one
+        // argument - are this path's too: ceval's initialize_locals for the one shape, positional arguments only and
+        // a default for every parameter not given (func_defaults read as ceval reads it).
+        PyObject *defaults = nullptr;
+        Py_ssize_t missing = 0;
         if (!paal_rt_tls_disabled &&
                 (code_state = paal_rt_hot_code_state(tstate, code, &state)) != nullptr &&
-                code_state->exact_args == total_args &&
+                (code_state->exact_args == total_args ||
+                    (total_args < code_state->exact_args &&
+                        (defaults = reinterpret_cast<PyFunctionObject *>(callable)->func_defaults) != nullptr &&
+                        (missing = code_state->exact_args - total_args) <= PyTuple_GET_SIZE(defaults))) &&
                 _PyThreadState_HasStackSpace(tstate, code_state->framesize) &&
                 paal_cs_status(code_state) == PAAL_CODE_READY &&
                 (code_state->run_under_monitoring || !paal_rt_monitoring_active(tstate->interp, code)) &&
@@ -1161,6 +1186,13 @@ paal_rt_call_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef 
                 tstate, window[0], code, code_state->framesize, code_state->nlocalsplus, total_args, caller);
             for (int i = 0; i < total_args; i++) {
                 frame->localsplus[i] = args[i];
+            }
+            if (code_state->exact_args != total_args) {
+                Py_ssize_t first = PyTuple_GET_SIZE(defaults) - missing;
+                for (Py_ssize_t i = 0; i < missing; i++) {
+                    frame->localsplus[total_args + i] = PyStackRef_FromPyObjectNew(
+                        PyTuple_GET_ITEM(defaults, first + i));
+                }
             }
             caller->stackpointer = window;
             if (code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) {
