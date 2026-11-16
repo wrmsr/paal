@@ -601,18 +601,22 @@ def analyze_inline(
         poly_method_cache: dict[int, tuple[MethodCacheEntry, ...]] | None = None,
         allow_cold: bool = True,
         funcs: ta.Mapping[int, types.FunctionType] | None = None,
+        refused: dict[int, str] | None = None,
 ) -> tuple[dict[int, InlinePlan], list[object]]:
     """
     {CALL offset -> InlinePlan} for each method-cache'd LOAD_ATTR feeding an inlinable CALL, each CALL whose recorded
     callee (`call_callees`, from CALL-site feedback) is an inlinable plain function called without a receiver, and each
     two-way method cache's CALL (a plan for the first class, `alt` for the second; docs/43); plus the objects to keep
     alive (the callee code objects, whose names/consts get baked). Fail-closed.
+
+    `refused`, when given, is told where a callee was known and no plan made (docs/71): {CALL offset -> why, in a few
+    words} - or a method read's own offset, where its CALL was not found. For the tools; nothing is decided from it.
     """
 
     plans: dict[int, InlinePlan] = {}
     keepalive: list[object] = []
 
-    _plan_function_calls(decoded, call_callees or {}, plans, keepalive, allow_cold=allow_cold)
+    _plan_function_calls(decoded, call_callees or {}, plans, keepalive, allow_cold=allow_cold, refused=refused)
 
     for block in decoded.blocks:
         instrs = block.instrs
@@ -630,16 +634,26 @@ def analyze_inline(
 
             call = consuming_call_across(decoded, block, k)
             if call is None:
+                if refused is not None:
+                    refused[la.offset] = 'the CALL of this method read was not found'
                 continue  # the cache only helps an inline when the method load feeds a CALL it can reach
 
             built = [
                 method_plan(call, e, func_of_addr, type_of_addr, allow_cold=allow_cold, funcs=funcs) for e in entries]
             if built[0] is None:
+                # No body for the method read's call. A function-call plan made for the same CALL from its feedback
+                # - where the baseline tier, with no cache at the read, saw a bound method - can never be taken
+                # behind the cache: its guard wants the bound method, and a hit pushes (function, self).
+                plans.pop(call.offset, None)
+                if refused is not None:
+                    refused[call.offset] = 'a method: ' + _why_no_method_plan(call, entries[0], func_of_addr)
                 continue
             plan = built[0]
             if len(built) > 1 and built[1] is not None:
                 plan = dc.replace(plan, alt=built[1])
             plans[call.offset] = plan
+            if refused is not None:
+                refused.pop(call.offset, None)
             keepalive += [p.callee_code for p in built if p is not None]
 
     return plans, keepalive
@@ -716,6 +730,35 @@ def method_plan(
     )
 
 
+def _why_no_method_plan(call: DecodedInstr, entry: MethodCacheEntry, func_of_addr: dict[int, types.CodeType]) -> str:
+    # method_plan's refusals, in its order, in words (for `refused`)
+    if entry.class_receiver == 2:
+        return 'read off its class, no self to bind'
+    code = func_of_addr.get(entry.func_addr)
+    if code is None:
+        return 'not a plain function'
+    return why_not_inlinable(code) or (
+        'more arguments than parameters' if 1 + call.oparg > code.co_argcount else 'refused')
+
+
+def first_impure(plan: InlinePlan) -> str:
+    """What keeps a plan from being pure, in a word or two: the first such instruction of its hot path (the tools')."""
+
+    stores: dict[int, int] = {}
+    for instr in plan.hot_instrs():
+        if instr.opinfo.name == 'STORE_FAST':
+            stores[instr.oparg] = stores.get(instr.oparg, 0) + 1
+            if stores[instr.oparg] > 1:
+                return 'a local stored twice'
+        elif not instr_is_pure(plan, instr):
+            if instr.opinfo.name == 'LOAD_ATTR':
+                # (the form too: the method form of a read no method cache covers is most of these)
+                form = 'method form' if instr.oparg & 1 else 'plain'
+                return f'LOAD_ATTR {plan.callee_code.co_names[instr.oparg >> 1]} ({form})'
+            return instr.opinfo.name
+    return 'nothing'
+
+
 def consuming_call(instrs: ta.Sequence[DecodedInstr], k: int) -> DecodedInstr | None:
     """
     The CALL in this block whose window starts at the (func, self) pair the LOAD_ATTR at instrs[k] pushes - the
@@ -742,6 +785,11 @@ def consuming_call_across(decoded: DecodedCode, block: ta.Any, k: int) -> Decode
     before its CALL, and both arms meet there with the pair still below them. Every path from the read must reach the
     same CALL with nothing in between reaching down into the pair; a path that leaves the function, raises, or loops
     back refuses. Same-block consumers are found as before.
+
+    An instruction on the way may be under an exception handler - in a generator every one is, and in any `try` or
+    `with` - as long as the handler unwinds the pair away: its depth no deeper than the pair's. The pair is two
+    ordinary references to the unwinder whichever form it has. Only a handler that would run with the pair still
+    below it - `f(await x)`, a comprehension in the arguments - is an edge not followed, and refuses.
     """
 
     instrs = block.instrs
@@ -756,8 +804,8 @@ def consuming_call_across(decoded: DecodedCode, block: ta.Any, k: int) -> Decode
     def walk(label: str, from_index: int) -> bool:
         blk = by_label[label]
         for instr in blk.instrs[from_index:]:
-            if instr.handler is not None:
-                return False  # an exception edge we would not follow
+            if instr.handler is not None and instr.handler.level > base:
+                return False  # an exception edge we would not follow: its handler keeps the pair
             if instr.opinfo.name == 'CALL' and instr.stack_depth - 2 - instr.oparg == base:
                 found.append(instr)
                 return True
@@ -1218,6 +1266,7 @@ def _plan_function_calls(
         keepalive: list[object],
         *,
         allow_cold: bool,
+        refused: dict[int, str] | None = None,
 ) -> None:
     # Function-call plans (docs/43): a CALL whose callee stayed one code object, called with exactly its positional
     # parameters and no receiver - or as a bound method of it (docs/50).
@@ -1227,6 +1276,11 @@ def _plan_function_calls(
         if (plan := function_call_plan(instr, rc.code, bound=rc.bound, allow_cold=allow_cold)) is not None:
             plans[instr.offset] = plan
             keepalive.append(rc.code)
+        elif refused is not None:
+            passed = instr.oparg + (1 if rc.bound else 0)
+            refused[instr.offset] = 'a function: ' + (
+                why_not_inlinable(rc.code) or
+                ('more arguments than parameters' if passed > rc.code.co_argcount else 'refused'))
 
 
 def inline_global_key(plan: InlinePlan, instr: DecodedInstr) -> tuple[int, int]:

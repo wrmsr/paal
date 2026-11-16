@@ -1,0 +1,181 @@
+"""callcost.py [VARIANT ...] : what one call costs, by how the callee's frame is reached - instructions, stepped.
+
+Each variant is a loop over a list whose body makes one call of a tiny callee, handing it an object that exists
+already and dropping what comes back - no arithmetic, nothing allocated but what the call itself needs. It is run
+settled under the interpreter and under the optimizing tier, single-stepped at two loop lengths, and the
+difference divided out: instructions an iteration, exact, with everything that does not scale with the loop
+cancelled. `empty` is the loop alone; the table prints each variant's cost over it.
+
+    spliced       a method that returns its argument: pure, so the optimizing tier splices it (no frame)
+    method        a method that stores an attribute first: not spliced, called directly
+    function      a module-level function that stores into a global list
+    kw            the method, called with a keyword argument
+    ex            the method, called with *args
+    dunder_call   an instance called: __call__
+    class_init    a class called: __init__ storing one attribute (an object made and freed too)
+    prop          a property whose getter stores first
+    gen           one resume of a generator that stores and yields (its own loop step over the list included)
+"""
+import os
+import sys
+
+sys.path.insert(0, os.getcwd())
+
+SRC = '''
+class O:
+    def __init__(self):
+        self.k = self
+        self.v = None
+
+    def same(self, x):
+        return x
+
+    def store(self, x):
+        self.v = x
+        return x
+
+    def __call__(self, x):
+        self.v = x
+        return x
+
+    @property
+    def prop(self):
+        self.v = None
+        return self.k
+
+    def gen(self, items):
+        for x in items:
+            self.v = x
+            yield x
+
+
+class P:
+    def __init__(self, x):
+        self.x = x
+
+
+SINK = [None]
+
+
+def func(x):
+    SINK[0] = x
+    return x
+
+
+def empty(n):
+    o = O()
+    for x in [o] * n:
+        pass
+
+
+def spliced(n):
+    o = O()
+    for x in [o] * n:
+        o.same(x)
+
+
+def method(n):
+    o = O()
+    for x in [o] * n:
+        o.store(x)
+
+
+def function(n):
+    o = O()
+    for x in [o] * n:
+        func(x)
+
+
+def kw(n):
+    o = O()
+    for x in [o] * n:
+        o.store(x=x)
+
+
+def ex(n):
+    o = O()
+    args = (o,)
+    for x in [o] * n:
+        o.store(*args)
+
+
+def dunder_call(n):
+    o = O()
+    for x in [o] * n:
+        o(x)
+
+
+def class_init(n):
+    o = O()
+    for x in [o] * n:
+        P(x)
+
+
+def prop(n):
+    o = O()
+    for x in [o] * n:
+        o.prop
+
+
+def gen(n):
+    o = O()
+    for x in o.gen([o] * n):
+        pass
+'''
+
+VARIANTS = ('empty', 'spliced', 'method', 'function', 'kw', 'ex', 'dunder_call', 'class_init', 'prop', 'gen')
+SHORT, LONG = 1000, 3000
+
+
+def measure(variant, engine, n):
+    from paal.tools import footprint
+
+    def prepare():
+        ns: dict = {}
+        exec(compile(SRC, '<callcost>', 'exec'), ns)  # noqa: S102
+        work = ns[variant]
+        for _ in range(20):
+            work(200)
+        if engine != 'ceval':
+            import time
+
+            from paal import install
+            from paal.runtime import _RUNTIME
+            from paal.testing import wait_jit_idle
+            install(threshold=2, specialize=True, compile_workers=2)
+            quiet = 0
+            t0 = time.monotonic()
+            while quiet < 3 and time.monotonic() - t0 < 120:
+                c0 = _RUNTIME.compiles
+                w0 = time.monotonic()
+                while time.monotonic() - w0 < 0.5:
+                    work(200)
+                wait_jit_idle()
+                quiet = quiet + 1 if _RUNTIME.compiles == c0 else 0
+        for _ in range(5):
+            work(n)
+        return lambda: work(n)
+
+    return footprint.measure(prepare, max_instructions=50_000_000).instructions
+
+
+def main(argv):
+    variants = argv or list(VARIANTS)
+    if 'empty' not in variants:
+        variants = ['empty', *variants]
+    rows = {}
+    for v in variants:
+        rows[v] = {}
+        for engine in ('ceval', 'builtin'):
+            rows[v][engine] = (measure(v, engine, LONG) - measure(v, engine, SHORT)) / (LONG - SHORT)
+        print(f'callcost: {v}: {rows[v]["ceval"]:.1f} / {rows[v]["builtin"]:.1f}', file=sys.stderr, flush=True)
+    base = rows['empty']
+    print(f'{"instructions an iteration":28} {"interpreter":>12} {"optimizing":>12}   {"the call alone":>24}')
+    for v in variants:
+        c, b = rows[v]['ceval'], rows[v]['builtin']
+        alone = '' if v == 'empty' else f'{c - base["ceval"]:10.0f} {b - base["builtin"]:12.0f}'
+        print(f'{v:28} {c:12.1f} {b:12.1f}   {alone:>24}')
+
+
+if __name__ == '__main__':
+    main(sys.argv[1:])

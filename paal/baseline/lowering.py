@@ -363,6 +363,7 @@ class _Lowering:
             class_values: dict[int, ClassValueEntry] | None = None,
             fused_nulls: frozenset[int] | None = None,
             known_calls: dict[int, KnownCall] | None = None,
+            dunder_calls: dict[int, MethodCacheEntry] | None = None,
             count_generic_ops: bool = False,
             ctor_splices: dict[int, InlinePlan] | None = None,
             c_calls: dict[int, CCall] | None = None,
@@ -455,6 +456,8 @@ class _Lowering:
         self._record_ctors = record_ctors or {}  # {CALL offset -> a NamedTuple constructed directly} (docs/45)
         self._builtin_calls = builtin_calls or {}  # {CALL offset -> a builtin called: isinstance, len} (docs/50)
         self._known_calls = known_calls or {}  # {CALL offset -> the function the plan pinned} (docs/54)
+        # {CALL offset -> its type and that type's __call__}: an instance called (docs/71)
+        self._dunder_calls = dunder_calls or {}
         self._count_generic_ops = count_generic_ops  # PAAL_DIAG=generic_ops: a count call in every generic lowering
         self._ctor_splices = ctor_splices or {}  # {CALL / CALL_KW offset -> the constructor splice} (docs/54)
         self._c_calls = c_calls or {}  # {CALL offset -> a C callable called directly} (docs/54)
@@ -4212,6 +4215,9 @@ class _Lowering:
             if not kw and record and self._inline_ctx is None and not self._cur_region and \
                     (cc := self._c_calls.get(instr.offset)) is not None:
                 return self._lower_c_call(instr, cc, base, n_in)
+            if not kw and record and self._inline_ctx is None and \
+                    (dc := self._dunder_calls.get(instr.offset)) is not None:
+                self._emit_dunder_call(base, dc)
             res = self._emit_call_py(instr, base, n_in, oparg, kw=kw)
             self._post_call_monitoring_check(instr, instr.stack_depth - n_in + 1)
             return {'res': res}
@@ -4238,6 +4244,34 @@ class _Lowering:
         self._sync_sp(instr.stack_depth - n_in + 1)
         self._post_call_monitoring_check(instr, instr.stack_depth - n_in + 1)
         return {'res': res}
+
+    def _emit_dunder_call(self, base: int, entry: MethodCacheEntry) -> None:
+        # An instance called (docs/71): `obj(a)` is `type(obj).__call__(obj, a)` - the special method is looked up on
+        # the type alone - and CPython gets there through tp_call: an argument tuple made, the name looked up, a
+        # bound call, the function's vectorcall, and under a hook the frame's evaluation through it; three times a
+        # plain call's instructions. When the callable is an instance of the planned type, at the version the plan
+        # resolved __call__ at - a plain function in a class of its MRO - the window (obj, NULL, args) is rewritten
+        # in place to the method call it is: (the function, obj, args), exactly what a method cache's hit leaves
+        # (_lower_method_cache). The CALL below then takes it as it takes any method's. A miss leaves the window as
+        # it was. No call, no allocation, nothing that can fail: the function is pinned by the metadata, and the
+        # instance's reference moves one slot up.
+        callable_ref = self._b.load(self._slot_addr(base), ty=Ty.L)
+        callable_o = self._borrow_obj(callable_ref)
+        vcheck = self._new_cont()
+        no_self = self._new_cont()
+        hit = self._new_cont()
+        after = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', self._py_type(callable_o), entry.type_addr, ty=Ty.W), vcheck, after)
+        self._b.block(vcheck)
+        vt = self._b.load_u32(self._b.copy(entry.type_addr + _TYPE['version_offset']))
+        self._b.jnz(self._b.cmp('ceql', vt, entry.version, ty=Ty.W), no_self, after)
+        self._b.block(no_self)
+        self._b.jnz(self._b.sr_is_null(self._b.load(self._slot_addr(base + 1), ty=Ty.L)), hit, after)
+        self._b.block(hit)
+        self._b.store(self._b.sr_pinned(entry.func_addr), self._slot_addr(base), ty=Ty.L)
+        self._b.store(callable_ref, self._slot_addr(base + 1), ty=Ty.L)
+        self._b.jmp(after)
+        self._b.block(after)
 
     def _emit_call_py(self, instr: DecodedInstr, base: int, n_in: int, oparg: int, *, kw: bool) -> Value:
         # the optimizing tier's CALL (docs/42): paal_call_py moves a plain function's arguments straight into its new
@@ -5894,6 +5928,7 @@ def lower(
         poly_method_cache: dict[int, tuple[MethodCacheEntry, ...]] | None = None,
         record_ctors: dict[int, RecordCtor] | None = None,
         known_calls: dict[int, KnownCall] | None = None,
+        dunder_calls: dict[int, MethodCacheEntry] | None = None,
         count_generic_ops: bool = False,
         ctor_splices: dict[int, InlinePlan] | None = None,
         c_calls: dict[int, CCall] | None = None,
@@ -5934,6 +5969,7 @@ def lower(
         poly_method_cache=poly_method_cache,
         record_ctors=record_ctors,
         known_calls=known_calls,
+        dunder_calls=dunder_calls,
         count_generic_ops=count_generic_ops,
         ctor_splices=ctor_splices,
         c_calls=c_calls,

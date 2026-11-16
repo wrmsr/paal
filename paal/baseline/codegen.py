@@ -61,6 +61,7 @@ from .inline import analyze_inline
 from .inline import cold_bet_is_backed
 from .inline import consuming_call_across
 from .inline import ctor_plan
+from .inline import first_impure
 from .inline import function_call_plan
 from .inline import impure_blocks
 from .inline import inline_global_key
@@ -152,6 +153,7 @@ class Codegen:
     # {CALL offset -> 'isinstance' | 'len'}: calls to builtins specialized (docs/50)
     builtin_calls: dict[int, str] | None = None
     known_calls: tuple[int, ...] | None = None  # the CALLs that take the known entry (docs/54)
+    dunder_calls: tuple[int, ...] | None = None  # the CALLs of an instance turned into its type's __call__ (docs/71)
     ctor_splices: tuple[int, ...] | None = None  # the class calls constructed in place (docs/54)
     c_calls: dict[int, str] | None = None  # {CALL offset -> 'builtin' | 'descr'}: C callables called directly (docs/54)
     exc_elisions: dict[int, str] | None = None  # {offset -> 'load' | 'delete'}: raises elided into handlers (docs/54)
@@ -176,6 +178,8 @@ class Codegen:
     fused_nulls: tuple[int, ...] | None = None
     # plain-form LOAD_ATTR offsets where a property's getter is spliced (docs/52)
     properties: tuple[int, ...] | None = None
+    # {CALL offset -> why its known callee's body is not spliced there} (docs/71; for the tools)
+    inline_refused: dict[int, str] | None = None
 
     # {STORE_ATTR offset -> its planned store}
     store_cache: dict[int, StoreAttrEntry] | None = None
@@ -243,6 +247,8 @@ def build_compiled(code: types.CodeType, cg: Codegen, *, kind: str) -> CompiledC
         metadata['builtin_calls'] = dict(cg.builtin_calls)  # {CALL offset -> kind}, observability
     if cg.known_calls:
         metadata['known_calls'] = cg.known_calls  # the CALLs that take the known entry (docs/54), observability
+    if cg.dunder_calls:
+        metadata['dunder_calls'] = cg.dunder_calls  # the instance calls made as method calls (docs/71)
     if cg.ctor_splices:
         metadata['ctor_splices'] = cg.ctor_splices  # the class calls constructed in place (docs/54), observability
     if cg.c_calls:
@@ -300,6 +306,9 @@ def build_compiled(code: types.CodeType, cg: Codegen, *, kind: str) -> CompiledC
 
     if cg.properties:
         metadata['properties'] = cg.properties  # the property reads whose getter is spliced
+
+    if cg.inline_refused:
+        metadata['inline_refused'] = dict(cg.inline_refused)  # where a known callee is still called, and why
 
     return CompiledCode(mem, metadata)
 
@@ -1124,8 +1133,8 @@ def _plan_record_ctors(decoded: DecodedCode, fb: FeedbackBuffer) -> tuple[dict[i
         if site is None or site.op not in CALLEE_OPS or not site.operands:
             continue
         cls = site.operands[0].type
-        if cls is None:
-            continue
+        if cls is None or site.operands[0].instance:
+            continue  # (an instance of the class called - its __call__, docs/71 - is not the class called)
         if (fn := _namedtuple_new(cls)) is not None:
             if fn.__code__.co_argcount != instr.oparg + 1 or (version := _rt.type_version(cls)) == 0:
                 continue
@@ -1508,6 +1517,8 @@ def _plan_ctor_splices(
             cls = site.operands[0].type
             if not isinstance(cls, type) or site.operands[0].code is not None or site.operands[0].builtin is not None:
                 continue
+            if site.operands[0].instance:
+                continue  # (an instance of the class called, not the class: nothing is constructed - docs/71)
             kwnames: tuple[str, ...] | None = None
             if instr.opinfo.name == 'CALL_KW':
                 prev = block.instrs[k - 1] if k > 0 else None
@@ -1528,6 +1539,39 @@ def _plan_ctor_splices(
             out[instr.offset] = plan
             keep += [*plan.pins, plan.callee_code]
     return out, keep, pending
+
+
+def _plan_dunder_calls(
+        decoded: DecodedCode,
+        fb: FeedbackBuffer,
+        skip: ta.Container[int],
+) -> tuple[dict[int, MethodCacheEntry], list[object]]:
+    # {CALL offset -> (the type, its version, its __call__)} for each CALL whose callable stayed an instance of one
+    # type - not a function, a class or a builtin - whose `__call__`, found as the interpreter finds a special
+    # method (on the type, through its MRO, never on the instance), is a plain function (docs/71). The type's
+    # version pins that: assigning `__call__` anywhere in the MRO moves it. Also the type and the function, to pin.
+    out: dict[int, MethodCacheEntry] = {}
+    keep: list[object] = []
+    readout = fb.readout()
+    for instr in decoded.instrs:
+        if instr.opinfo.name != 'CALL' or instr.offset in skip:
+            continue
+        site = readout.get(instr.offset)
+        if site is None or not site.operands:
+            continue
+        callee = site.operands[0]
+        if not callee.is_monomorphic or not callee.instance or callee.type is None:
+            continue
+        tp = callee.type
+        func = next((k.__dict__['__call__'] for k in tp.__mro__ if '__call__' in k.__dict__), None)
+        if type(func) is not types.FunctionType:
+            continue  # (a slot wrapper, a staticmethod, another callable: the generic call keeps those)
+        version = _rt.type_version(tp)
+        if not version:
+            continue
+        out[instr.offset] = MethodCacheEntry(id(tp), version, id(func))
+        keep += [tp, func]
+    return out, keep
 
 
 def _plan_known_calls(
@@ -1647,6 +1691,7 @@ def codegen(
     loop_carry: LoopCarryPlan | None = None
     float_locals: FloatLocalsPlan | None = None
     inline_plans: dict[int, InlinePlan] | None = None
+    inline_refused: dict[int, str] = {}
     attr_cache: dict[int, AttrCacheEntry] | None = None
     class_values: dict[int, ClassValueEntry] | None = None
     class_attrs: dict[int, ClassAttrEntry] | None = None
@@ -1662,6 +1707,7 @@ def codegen(
     builtin_calls: dict[int, BuiltinCall] = {}
     unresolved_callees: tuple[int, ...] = ()
     known_calls: dict[int, KnownCall] = {}
+    dunder_calls: dict[int, MethodCacheEntry] = {}
     ctor_splices: dict[int, InlinePlan] = {}
     c_calls: dict[int, CCall] = {}
     exc_elisions: dict[int, ExcElision] = {}
@@ -1723,6 +1769,7 @@ def codegen(
             funcs=funcs,
             poly_method_cache=poly_method_cache,
             allow_cold=allow_cold,
+            refused=inline_refused,
         )
         keepalive = (keepalive or []) + inline_keep
 
@@ -1764,6 +1811,12 @@ def codegen(
             # re-run would run it again. A body that is impure only because its callee has not recorded feedback yet
             # still asks for the re-tier (`pending`), after which it may specialize into a pure one.
             inline_pending = inline_pending or any(p.pending for p in inline_plans.values())
+            for off, p in inline_plans.items():
+                if not p.pure:
+                    inline_refused[off] = (
+                        'waiting for its callee to record' if p.pending else f'not pure: {first_impure(p)}')
+                elif despecialize and off in despecialize:
+                    inline_refused[off] = 'dropped after a deopt storm'
             inline_plans = {off: p for off, p in inline_plans.items() if p.pure}
             if despecialize:
                 inline_plans = {off: p for off, p in inline_plans.items() if off not in despecialize}  # (docs/53)
@@ -1849,6 +1902,10 @@ def codegen(
             ),
         )
         keepalive += known_keep
+        # each CALL of an instance of one type whose __call__ is a plain function: made as that method call (docs/71)
+        dunder_calls, dunder_keep = _plan_dunder_calls(
+            decoded, specialize, set(inline_plans or {}) | set(record_ctors) | set(builtin_calls) | set(known_calls))
+        keepalive += dunder_keep
         # each remaining class call whose __init__ only stores into the fresh instance: allocated at the call and
         # __init__'s body spliced (docs/54)
         ctor_splices, ctor_keep, ctor_pending = _plan_ctor_splices(
@@ -2013,6 +2070,7 @@ def codegen(
         direct_calls=specialize is not None,
         names=code.co_names,
         known_calls=known_calls,
+        dunder_calls=dunder_calls,
         count_generic_ops=count_generic_ops,
         ctor_splices=ctor_splices,
         c_calls=c_calls,
@@ -2074,6 +2132,7 @@ def codegen(
         record_ctors={off: c.kind for off, c in record_ctors.items()} or None,
         builtin_calls={off: bc.kind for off, bc in builtin_calls.items()} or None,
         known_calls=tuple(sorted(known_calls)) or None,
+        dunder_calls=tuple(sorted(dunder_calls)) or None,
         ctor_splices=tuple(sorted(ctor_splices)) or None,
         c_calls={off: p.kind for off, p in sorted(c_calls.items())} or None,
         exc_elisions={off: e.kind for off, e in sorted(exc_elisions.items())} or None,
@@ -2087,6 +2146,7 @@ def codegen(
         class_attr_cache=class_attrs or None,
         fused_nulls=tuple(sorted(fused_nulls)) or None,
         properties=tuple(sorted(property_plans)) or None,
+        inline_refused=inline_refused or None,
         property_calls=tuple(sorted(property_calls)) or None,
         method_form_values=tuple(sorted(method_form_values)) or None,
         store_cache=store_cache or None,

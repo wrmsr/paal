@@ -350,17 +350,65 @@ class Expander:
         mortal = self.cmp('cnew', local, _imm32(self.lay.immortal_refcnt_local))
         self.if_(mortal, slow, cold_then=True)
 
+    def count_inline(
+            self,
+            obj: Value,
+            tid: Value,
+            local: Value,
+            *,
+            closing: bool,
+            fast: ta.Callable[[], None],
+            slow: ta.Callable[[], None],
+    ) -> None:
+        """
+        A reference count changed in line, laid out so that the two common cases take no branch and one (docs/70):
+
+            local == immortal?       -> done           (taken for an immortal object: nothing to do)
+            ob_tid != tid?           -> slow, cold     (another thread's object)
+            closing and local < 2?   -> slow, cold     (the last local reference: the merge, which may deallocate)
+            fast                                       (falls through, and into what follows)
+
+        The same three-way split as `owned_hot` with `unless_immortal` in its other arm - immortal: nothing; this
+        thread's with a count the inline path may change alone: `fast`; anything else: `slow` - in a different order.
+        There the commonest case, this thread's mortal object, jumped over the immortal test to reach its store, and
+        an immortal object took two jumps. Code that runs twice a request is not in the branch target buffer when it
+        runs, and a taken branch the predictor has no entry for is a mispredict where a not-taken one is free: what
+        counts in such code is the taken branches on the path, not the instructions. A close pays one compare more
+        than the fused range test did.
+
+        pyqbe lays a jnz's false target directly after it (reverse postorder), which is why each test is phrased as
+        the uncommon outcome.
+        """
+
+        lay = self.lay
+        hot = self.cur.cold
+        mortal, mine, fast_label, slow_label, cont = (self.label() for _ in range(5))
+        self.cur.term = Jnz(self.cmp('ceqw', local, _imm32(lay.immortal_refcnt_local)), cont, mortal)
+        self.open(mortal, cold=hot)
+        owner = self.load(self.addr(obj, lay.ob_tid_offset))
+        self.cur.term = Jnz(self.cmp('cnel', owner, tid), slow_label, mine if closing else fast_label)
+        if closing:
+            self.open(mine, cold=hot)
+            self.cur.term = Jnz(self.cmp('cultw', local, 2), slow_label, fast_label)
+        self.open(fast_label, cold=hot)
+        fast()
+        self.cur.term = Jmp(cont)
+        self.open(slow_label, cold=True)
+        slow()
+        self.cur.term = Jmp(cont)
+        self.open(cont, cold=hot)
+
     def incref(self, obj: Value, tid: Value) -> None:
         if not self.inline_refcounts:
             self.call('Py_IncRef', [obj])
             return
         local_addr = self.addr(obj, self.lay.ob_ref_local_offset)
         local = self.load(local_addr, Ty.W, 'loaduw')
-        self.owned_hot(
+        self.count_inline(
             obj, tid, local, closing=False,
-            then=lambda: self.store(self.bin(Add, local, 1, Ty.W), local_addr, Ty.W),
+            fast=lambda: self.store(self.bin(Add, local, 1, Ty.W), local_addr, Ty.W),
             # another thread's: the shared add
-            orelse=lambda: self.unless_immortal(local, lambda: self.call('Py_IncRef', [obj])),
+            slow=lambda: self.call('Py_IncRef', [obj]),
         )
 
     def decref(self, obj: Value, tid: Value) -> None:
@@ -369,12 +417,12 @@ class Expander:
             return
         local_addr = self.addr(obj, self.lay.ob_ref_local_offset)
         local = self.load(local_addr, Ty.W, 'loaduw')
-        self.owned_hot(
+        self.count_inline(
             obj, tid, local, closing=True,
-            then=lambda: self.store(self.bin(Sub, local, 1, Ty.W), local_addr, Ty.W),
+            fast=lambda: self.store(self.bin(Sub, local, 1, Ty.W), local_addr, Ty.W),
             # another thread's (the shared decrement), or the last local reference (the merge, which may deallocate -
             # the frame is synced wherever a close happens)
-            orelse=lambda: self.unless_immortal(local, lambda: self.call('Py_DecRef', [obj])),
+            slow=lambda: self.call('Py_DecRef', [obj]),
         )
 
     # the driver

@@ -499,7 +499,14 @@ class JitRuntime:
                     if not stale:
                         prev = prev or {}
                         prev_kind = prev.get('kind')
-                        retiers = prev.get('retiers', 0) + (1 if prev_kind == 'optimized' else 0)
+                        # (A recompile because a callee it was waiting for has compiled - fewer unresolved than
+                        # before - is not one of the bounded re-tiers, docs/71: those are for the window after
+                        # that, until the callee has recorded. Counted, three callees landing one after another
+                        # used the whole allowance up, and the last of them was never waited for: its body's
+                        # splice stayed "pending" for good.)
+                        woken = set(compiled.metadata.get('unresolved_callees') or ()) < set(
+                            prev.get('unresolved_callees') or ())
+                        retiers = prev.get('retiers', 0) + (1 if prev_kind == 'optimized' and not woken else 0)
                         ta.cast(dict, compiled.metadata)['retiers'] = retiers  # (build_compiled's dict)
                         ta.cast(dict, compiled.metadata)['deopts_at_compile'] = deopts_now
                         ta.cast(dict, compiled.metadata)['deopt_sites_at_compile'] = dict(code_state['deopt_sites'])

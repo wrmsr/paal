@@ -771,7 +771,16 @@ paal_rt_run_native(
         if (frame->owner != FRAME_OWNED_BY_GENERATOR) {
             return paal_rt_make_generator(tstate, frame);
         }
-        // A resume. The generated code's loops report a quiescent state - ceval's does on every back-edge - on the
+        // A resume. ceval's RESUME after a yield looks at the eval breaker before the generator's next instruction -
+        // so a signal that came in while it was suspended is raised inside it, where its own `except` can see it
+        // (test_generators' test_raise_and_yield_from: SIGINT, then send) - and after a `yield from` or an await does
+        // not, which leaves it to the innermost generator's. The generated code has no such check at its resume
+        // points (docs/65: the signal was delivered after the generator had gone on and returned). So with anything
+        // pending this resume is the interpreter's, which does exactly that; the next one comes back here.
+        if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) {
+            return _PyEval_EvalFrameDefault(tstate, frame, 0);
+        }
+        // The generated code's loops report a quiescent state - ceval's does on every back-edge - on the
         // first back-edge of an invocation and every so many after; a generator's loop, entered anew at each resume,
         // counts from the start each time and is not made to call out for it every time round (docs/69). So the
         // resume reports it: nothing above this frame holds what a quiescent state lets go of, as nothing does
