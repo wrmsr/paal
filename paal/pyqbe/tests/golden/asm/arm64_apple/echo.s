@@ -11,13 +11,10 @@ _main:
 	mov	x2, #29477
 	movk	x2, #0x6325, lsl #16
 	str	x2, [x3]
-	mov	x2, #8
-	add	x19, x1, x2
-	mov	w1, #1
-	sub	w20, w0, w1
+	add	x19, x1, #8
+	sub	w20, w0, #1
 L1:
-	cmp	w20, #0
-	beq	L6
+	cbz	w20, L6
 	cmp	w20, #1
 	beq	L4
 	mov	w1, #32
@@ -26,22 +23,16 @@ L4:
 	mov	w1, #10
 L5:
 	ldr	x0, [x19]
-	mov	x2, #16
-	sub	sp, sp, x2
-	mov	x2, #8
-	add	x2, sp, x2
+	sub	sp, sp, #16
+	add	x2, sp, #8
 	str	w1, [x2]
-	mov	x1, #0
-	add	x1, sp, x1
+	add	x1, sp, #0
 	str	x0, [x1]
 	add	x0, x29, #24
 	bl	_printf
-	mov	x0, #16
-	add	sp, sp, x0
-	mov	x0, #8
-	add	x19, x19, x0
-	mov	w0, #1
-	sub	w20, w20, w0
+	add	sp, sp, #16
+	add	x19, x19, #8
+	sub	w20, w20, #1
 	b	L1
 L6:
 	mov	w0, #0

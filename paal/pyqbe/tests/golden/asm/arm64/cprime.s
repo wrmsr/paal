@@ -15,8 +15,7 @@ main:
 	mov	w1, #2
 	sdiv	w17, w0, w1
 	msub	w1, w17, w1, w0
-	cmp	w1, #0
-	beq	.L5
+	cbz	w1, .L5
 	mov	w2, #1
 	b	.L6
 .L5:
@@ -28,26 +27,21 @@ main:
 	bge	.L11
 	sdiv	w17, w0, w1
 	msub	w5, w17, w1, w0
-	cmp	w5, #0
-	beq	.L10
-	mov	w5, #2
-	add	w1, w1, w5
+	cbz	w5, .L10
+	add	w1, w1, #2
 	b	.L7
 .L10:
 	mov	w2, #0
 .L11:
-	cmp	w2, #0
-	bne	.L13
+	cbnz	w2, .L13
 	mov	w1, w0
 	mov	w0, w4
 	b	.L15
 .L13:
-	mov	w1, #1
-	add	w3, w3, w1
+	add	w3, w3, #1
 	mov	w1, w0
 .L15:
-	mov	w2, #1
-	add	w1, w1, w2
+	add	w1, w1, #1
 	mov	w4, w0
 	b	.L2
 .L17:

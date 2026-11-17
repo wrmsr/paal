@@ -802,7 +802,8 @@ class _Lowering:
         self._set_instr_ptr(instr)
         out = check.not_none(self._send_scratch)
         how = check.not_none(self._b.call(
-            self._fnptr(self._h['paal_send']), [(Ty.L, receiver), (Ty.L, v), (Ty.L, out)], ty=Ty.W))
+            self._fnptr(self._h['paal_send']),
+            [(Ty.L, self._tstate), (Ty.L, receiver), (Ty.L, v), (Ty.L, out)], ty=Ty.W))
         self._close_slot(self._nlp + depth - 1, 'paal_sr_close')
         ok = self._new_cont()
         self._b.jnz(self._b.cmp('csltw', how, 0, ty=Ty.W), self._error_dest(instr, depth - 1), ok)
@@ -4931,7 +4932,7 @@ class _Lowering:
         self._set_instr_ptr(instr)
         res_o = check.not_none(self._b.call(
             self._fnptr(self._h['paal_call_function_ex']),
-            [(Ty.L, self._tstate), (Ty.L, self._slot_addr(base))],
+            [(Ty.L, self._tstate), (Ty.L, self._frame), (Ty.L, self._slot_addr(base))],
             ty=Ty.L,
         ))
         cont = self._new_cont()
@@ -4955,21 +4956,49 @@ class _Lowering:
         # the code of every executing frame, this one included. Native code emits no events, so when the version moved
         # during the call, hand the frame to the interpreter at the next instruction: it runs the rest instrumented, and
         # the debugger sees its lines (docs/41). The frame is materialized here (the eager call path).
+        #
+        # And a call is where ceval looks at the eval breaker (docs/72): _CHECK_PERIODIC ends its CALL, CALL_KW and
+        # CALL_FUNCTION_EX, so a signal that arrived during a C function - `signal.raise_signal`, `os.kill` of
+        # oneself, a pidfd_send_signal - is a KeyboardInterrupt at that line, inside the `try` or `with` around it.
+        # The generated code looked only on back-edges, and the signal surfaced wherever the next loop was
+        # (CPython's test_signal). The breaker is the version when nothing is pending, so the one compare made here
+        # for the version is made on the whole word instead - an instruction less on every call - and when it is
+        # not the version that moved, the pending work is run as a back-edge runs it (paal_check_periodic, by way of
+        # paal_check_pending), with the frame as the call left it: the result in its slot, the stackpointer above
+        # it, every deferred local written back before the call and read back after the instruction (_step). What
+        # it raises is raised at this CALL. The helper is not handed the frame, and the block after is named a join
+        # for the slot forwarding: so the path that never takes this one keeps what it knew - the stackpointer's
+        # store still held back, the result still in its register - and pays nothing for it.
         if self._entry_ivers is None or self._inline_ctx is not None or self._cur_region:
             return
         nxt = self._next_offset.get(instr.offset)
         if nxt is None:
             return
-        ver = self._b.and_(
-            self._b.load(self._b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L), ~_OBJ.eval_events_mask)
+        breaker = self._b.load(self._b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L)
+        slow = self._new_cont(cold=True)
+        pending = self._new_cont(cold=True)
+        checked = self._new_cont(cold=True)
         deopt = self._new_cont(cold=True)
         cont = self._new_cont()
-        self._b.jnz(self._b.cmp('cnel', ver, self._entry_ivers, ty=Ty.W), deopt, cont)
+        self._b.jnz(self._b.cmp('cnel', breaker, self._entry_ivers, ty=Ty.W), slow, cont)
+        self._b.block(slow)
+        ver = self._b.and_(breaker, ~_OBJ.eval_events_mask)
+        self._b.jnz(self._b.cmp('cnel', ver, self._entry_ivers, ty=Ty.W), deopt, pending)
+        self._b.block(pending)
+        self._sync_sp(depth_after)
+        self._set_instr_ptr(instr)
+        # 0: the pending work raised; 2: monitoring now wants this frame's events; 1: go on
+        res = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_check_pending']), [(Ty.L, self._tstate)], ty=Ty.L))
+        self._b.jnz_nonnull(res, checked, self._error_dest(instr, depth_after))
+        self._b.block(checked)
+        self._b.jnz(self._b.cmp('ceql', res, 2, ty=Ty.W), deopt, cont)
         self._b.block(deopt)
         self._b.set_stacktop(self._nlp + depth_after)
         self._fl_flush_side()
         self._b.set_instr_ptr(nxt)
         self._b.ret(_DEOPT_SENTINEL)
+        self._b.fn.meta.setdefault('forward_joins', set()).add(cont)
         self._b.block(cont)
 
     def _close_slot(self, index: int, shim: str) -> None:

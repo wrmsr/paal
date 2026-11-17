@@ -131,6 +131,13 @@ paal_rt_dict_keys_version(PyInterpreterState *interp, PyDictObject *dict);
 PyObject *
 paal_rt_eval_pushed_frame(PyThreadState *tstate, _PyInterpreterFrame *frame);
 
+// A suspended generator - or a coroutine - whose code is compiled, resumed without the type's tp_iternext or am_send,
+// gen_send_ex2 and the hook (docs/72). `arg` is borrowed: the value sent, or nullptr for __next__. 0: it yielded
+// *out; 1: it returned *out; -1: it raised; PAAL_GEN_NOT_TAKEN: nothing was touched, and the general way answers.
+#define PAAL_GEN_NOT_TAKEN (-2)
+int
+paal_rt_gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObject **out);
+
 // CALL from native code: the window [callable, self_or_null, args...] called and consumed, as paal_call_py does it -
 // which this is, with its commonest case (a plain function's exact call into native code) made in one piece (docs/69).
 PyObject *

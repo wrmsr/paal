@@ -4,8 +4,7 @@ gcm_test:
 	hint	#34
 	stp	x29, x30, [sp, -16]!
 	mov	x29, sp
-	mov	w1, #1
-	add	w1, w0, w1
+	add	w1, w0, #1
 	mov	w0, #0
 .L2:
 	add	w0, w0, w1
@@ -29,12 +28,9 @@ gcm_test2:
 	mov	w2, #1
 	mov	w1, #0
 .L7:
-	cmp	w0, #0
-	beq	.L12
-	cmp	w2, #0
-	beq	.L11
-	mov	w2, #1
-	add	w1, w1, w2
+	cbz	w0, .L12
+	cbz	w2, .L11
+	add	w1, w1, #1
 	mov	w2, #0
 .L11:
 	add	w3, w3, w1

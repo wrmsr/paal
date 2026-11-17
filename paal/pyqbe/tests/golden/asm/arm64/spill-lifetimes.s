@@ -86,36 +86,26 @@ spill_lifetimes:
 	ldr	x2, [x29, 32]
 	ldr	w1, [x29, 20]
 	ldr	x0, [x29, 24]
-	mov	x11, #64
-	sub	sp, sp, x11
-	mov	x11, #56
-	add	x11, sp, x11
+	sub	sp, sp, #64
+	add	x11, sp, #56
 	str	w10, [x11]
-	mov	x10, #48
-	add	x10, sp, x10
+	add	x10, sp, #48
 	str	x26, [x10]
-	mov	x10, #40
-	add	x10, sp, x10
+	add	x10, sp, #40
 	str	w25, [x10]
-	mov	x10, #32
-	add	x10, sp, x10
+	add	x10, sp, #32
 	str	x24, [x10]
-	mov	x10, #24
-	add	x10, sp, x10
+	add	x10, sp, #24
 	str	w23, [x10]
-	mov	x10, #16
-	add	x10, sp, x10
+	add	x10, sp, #16
 	str	x20, [x10]
-	mov	x10, #8
-	add	x10, sp, x10
+	add	x10, sp, #8
 	str	w9, [x10]
-	mov	x9, #0
-	add	x9, sp, x9
+	add	x9, sp, #0
 	str	x8, [x9]
 	bl	consume
 	mov	x23, x0
-	mov	x0, #64
-	add	sp, sp, x0
+	add	sp, sp, #64
 	mov	w1, #8
 	mov	x0, x19
 	bl	makel
@@ -184,39 +174,28 @@ spill_lifetimes:
 	ldr	w1, [x29, 20]
 	ldr	x0, [x29, 24]
 	ldr	w20, [x29, 16]
-	mov	x12, #64
-	sub	sp, sp, x12
-	mov	x12, #56
-	add	x12, sp, x12
+	sub	sp, sp, #64
+	add	x12, sp, #56
 	str	w11, [x12]
-	mov	x11, #48
-	add	x11, sp, x11
+	add	x11, sp, #48
 	str	x27, [x11]
-	mov	x11, #40
-	add	x11, sp, x11
+	add	x11, sp, #40
 	str	w26, [x11]
-	mov	x11, #32
-	add	x11, sp, x11
+	add	x11, sp, #32
 	str	x25, [x11]
-	mov	x11, #24
-	add	x11, sp, x11
+	add	x11, sp, #24
 	str	w24, [x11]
-	mov	x11, #16
-	add	x11, sp, x11
+	add	x11, sp, #16
 	str	x10, [x11]
-	mov	x10, #8
-	add	x10, sp, x10
+	add	x10, sp, #8
 	str	w9, [x10]
-	mov	x9, #0
-	add	x9, sp, x9
+	add	x9, sp, #0
 	str	x8, [x9]
 	bl	consume
-	mov	x1, #64
-	add	sp, sp, x1
+	add	sp, sp, #64
 	add	x1, x23, x0
 	add	x24, x22, x1
-	mov	w2, #1
-	add	w21, w21, w2
+	add	w21, w21, #1
 	cmp	w21, w20
 	bcc	.L2
 	add	x0, x22, x1

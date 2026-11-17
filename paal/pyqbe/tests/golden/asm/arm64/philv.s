@@ -10,10 +10,8 @@ t0:
 .L2:
 	mov	w1, w2
 	mov	w2, w0
-	mov	w0, #1
-	lsr	w0, w1, w0
-	cmp	w0, #0
-	bne	.L2
+	lsr	w0, w1, #1
+	cbnz	w0, .L2
 	mov	w0, w1
 	ldp	x29, x30, [sp], 16
 	ret
@@ -33,10 +31,8 @@ t1:
 .L7:
 	mov	w1, w2
 	mov	w2, w0
-	mov	w0, #1
-	lsr	w0, w1, w0
-	cmp	w0, #0
-	bne	.L7
+	lsr	w0, w1, #1
+	cbnz	w0, .L7
 	mov	w0, w1
 	ldp	x29, x30, [sp], 16
 	ret

@@ -13,3313 +13,2048 @@ _main:
 	mov	x1, #0
 	add	x0, x29, #16
 	bl	_memset
-	mov	x1, #8
 	add	x0, x29, #16
-	add	x1, x0, x1
+	add	x1, x0, #8
 	ldr	x0, [x1]
-	mov	x2, #7
-	add	x0, x0, x2
+	add	x0, x0, #7
 	str	x0, [x1]
-	mov	x1, #16
 	add	x0, x29, #16
-	add	x0, x0, x1
+	add	x0, x0, #16
 	ldr	x1, [x0]
-	mov	x2, #10
-	add	x1, x1, x2
+	add	x1, x1, #10
 	str	x1, [x0]
 L1:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L3
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L3
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #5
-	add	x2, x2, x4
+	add	x2, x2, #5
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L1
 L3:
-	mov	x2, #7
-	add	x1, x1, x2
+	add	x1, x1, #7
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #10
-	add	x1, x1, x2
+	add	x1, x1, #10
 	str	x1, [x0]
 L4:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L6
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L6
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #5
-	add	x2, x2, x4
+	add	x2, x2, #5
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L4
 L6:
-	mov	x2, #10
-	add	x1, x1, x2
+	add	x1, x1, #10
 	str	x1, [x0]
-	mov	x1, #8
-	add	x2, x0, x1
-	ldr	x1, [x2]
-	mov	x3, #9
-	add	x1, x1, x3
-	str	x1, [x2]
-	mov	x1, #24
-	add	x0, x0, x1
+	ldr	x1, [x0, #8]
+	add	x1, x1, #9
+	str	x1, [x0, #8]
+	add	x0, x0, #24
 	ldr	x1, [x0]
-	mov	x2, #8
-	add	x1, x1, x2
+	add	x1, x1, #8
 	str	x1, [x0]
 L7:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L9
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L9
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #4
-	add	x2, x2, x4
+	add	x2, x2, #4
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L7
 L9:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #14
-	add	x1, x1, x2
+	add	x1, x1, #14
 	str	x1, [x0]
 L10:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L12
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L12
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #7
-	add	x2, x2, x4
+	add	x2, x2, #7
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L10
 L12:
-	mov	x2, #1
-	add	x1, x1, x2
+	add	x1, x1, #1
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #11
-	add	x1, x1, x2
+	add	x1, x1, #11
 	str	x1, [x0]
 L13:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L15
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L15
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #10
-	add	x2, x2, x4
+	add	x2, x2, #10
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L13
 L15:
-	mov	x2, #2
-	add	x1, x1, x2
+	add	x1, x1, #2
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #19
-	add	x1, x1, x2
+	add	x1, x1, #19
 	str	x1, [x0]
 L16:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L18
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L18
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #6
-	add	x2, x2, x4
+	add	x2, x2, #6
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L16
 L18:
-	mov	x2, #2
-	add	x1, x1, x2
+	add	x1, x1, #2
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #19
-	add	x1, x1, x2
+	add	x1, x1, #19
 	str	x1, [x0]
 L19:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L21
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L21
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #6
-	add	x2, x2, x4
+	add	x2, x2, #6
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L19
 L21:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #12
-	add	x1, x1, x2
+	add	x1, x1, #12
 	str	x1, [x0]
 L22:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L24
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L24
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #9
-	add	x2, x2, x4
+	add	x2, x2, #9
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L22
 L24:
-	mov	x2, #1
-	add	x1, x1, x2
+	add	x1, x1, #1
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #10
-	add	x1, x1, x2
+	add	x1, x1, #10
 	str	x1, [x0]
 L25:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L27
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L27
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #10
-	add	x2, x2, x4
+	add	x2, x2, #10
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L25
 L27:
-	mov	x2, #1
-	add	x1, x1, x2
+	add	x1, x1, #1
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #19
-	add	x1, x1, x2
+	add	x1, x1, #19
 	str	x1, [x0]
 L28:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L30
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L30
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #6
-	add	x2, x2, x4
+	add	x2, x2, #6
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L28
 L30:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #8
-	add	x1, x1, x2
+	add	x1, x1, #8
 	str	x1, [x0]
 L31:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L33
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L33
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #4
-	add	x2, x2, x4
+	add	x2, x2, #4
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L31
 L33:
-	mov	x2, #1
-	add	x1, x1, x2
+	add	x1, x1, #1
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #11
-	add	x1, x1, x2
+	add	x1, x1, #11
 	str	x1, [x0]
 L34:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L36
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L36
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #10
-	add	x2, x2, x4
+	add	x2, x2, #10
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L34
 L36:
-	mov	x2, #2
-	add	x1, x1, x2
+	add	x1, x1, #2
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #10
-	add	x1, x1, x2
+	add	x1, x1, #10
 	str	x1, [x0]
 L37:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L39
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L39
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #10
-	add	x2, x2, x4
+	add	x2, x2, #10
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L37
 L39:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #8
-	add	x1, x1, x2
+	add	x1, x1, #8
 	str	x1, [x0]
 L40:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L42
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L42
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #4
-	add	x2, x2, x4
+	add	x2, x2, #4
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L40
 L42:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #14
-	add	x1, x1, x2
+	add	x1, x1, #14
 	str	x1, [x0]
 L43:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L45
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L45
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #7
-	add	x2, x2, x4
+	add	x2, x2, #7
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L43
 L45:
-	mov	x2, #1
-	add	x1, x1, x2
+	add	x1, x1, #1
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #10
-	add	x1, x1, x2
+	add	x1, x1, #10
 	str	x1, [x0]
 L46:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L48
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L48
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #10
-	add	x2, x2, x4
+	add	x2, x2, #10
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L46
 L48:
-	mov	x2, #1
-	add	x1, x1, x2
+	add	x1, x1, #1
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #10
-	add	x1, x1, x2
+	add	x1, x1, #10
 	str	x1, [x0]
 L49:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L51
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L51
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #10
-	add	x2, x2, x4
+	add	x2, x2, #10
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L49
 L51:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #19
-	add	x1, x1, x2
+	add	x1, x1, #19
 	str	x1, [x0]
 L52:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L54
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L54
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #6
-	add	x2, x2, x4
+	add	x2, x2, #6
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L52
 L54:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #8
-	add	x1, x1, x2
+	add	x1, x1, #8
 	str	x1, [x0]
 L55:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L57
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L57
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #4
-	add	x2, x2, x4
+	add	x2, x2, #4
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L55
 L57:
-	mov	x2, #1
-	add	x1, x1, x2
+	add	x1, x1, #1
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #11
-	add	x1, x1, x2
+	add	x1, x1, #11
 	str	x1, [x0]
 L58:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L60
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L60
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #10
-	add	x2, x2, x4
+	add	x2, x2, #10
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L58
 L60:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #11
-	add	x1, x1, x2
+	add	x1, x1, #11
 	str	x1, [x0]
 L61:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L63
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L63
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #10
-	add	x2, x2, x4
+	add	x2, x2, #10
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L61
 L63:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #8
-	add	x1, x1, x2
+	add	x1, x1, #8
 	str	x1, [x0]
 L64:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L66
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L66
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #4
-	add	x2, x2, x4
+	add	x2, x2, #4
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L64
 L66:
-	mov	x2, #2
-	add	x1, x1, x2
+	add	x1, x1, #2
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #19
-	add	x1, x1, x2
+	add	x1, x1, #19
 	str	x1, [x0]
 L67:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L69
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L69
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #6
-	add	x2, x2, x4
+	add	x2, x2, #6
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L67
 L69:
-	mov	x2, #4
-	add	x1, x1, x2
+	add	x1, x1, #4
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #10
-	add	x1, x1, x2
+	add	x1, x1, #10
 	str	x1, [x0]
 L70:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L72
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L72
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #10
-	add	x2, x2, x4
+	add	x2, x2, #10
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L70
 L72:
-	mov	x2, #1
-	add	x1, x1, x2
+	add	x1, x1, #1
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #10
-	add	x1, x1, x2
+	add	x1, x1, #10
 	str	x1, [x0]
 L73:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L75
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L75
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #10
-	add	x2, x2, x4
+	add	x2, x2, #10
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L73
 L75:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #8
-	add	x1, x1, x2
+	add	x1, x1, #8
 	str	x1, [x0]
 L76:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L78
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L78
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #4
-	add	x2, x2, x4
+	add	x2, x2, #4
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L76
 L78:
-	mov	x2, #2
-	add	x1, x1, x2
+	add	x1, x1, #2
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #13
-	add	x1, x1, x2
+	add	x1, x1, #13
 	str	x1, [x0]
 L79:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L81
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L81
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #9
-	add	x2, x2, x4
+	add	x2, x2, #9
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L79
 L81:
-	mov	x2, #1
-	add	x1, x1, x2
+	add	x1, x1, #1
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #12
-	add	x1, x1, x2
+	add	x1, x1, #12
 	str	x1, [x0]
 L82:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L84
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L84
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #8
-	add	x2, x2, x4
+	add	x2, x2, #8
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L82
 L84:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #12
-	add	x1, x1, x2
+	add	x1, x1, #12
 	str	x1, [x0]
 L85:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L87
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L87
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #9
-	add	x2, x2, x4
+	add	x2, x2, #9
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L85
 L87:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #12
-	add	x1, x1, x2
+	add	x1, x1, #12
 	str	x1, [x0]
 L88:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L90
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L90
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #9
-	add	x2, x2, x4
+	add	x2, x2, #9
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L88
 L90:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #5
-	add	x1, x1, x2
+	add	x1, x1, #5
 	str	x1, [x0]
 L91:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L93
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L93
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #2
-	add	x2, x2, x4
+	add	x2, x2, #2
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L91
 L93:
-	mov	x2, #2
-	add	x1, x1, x2
+	add	x1, x1, #2
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #19
-	add	x1, x1, x2
+	add	x1, x1, #19
 	str	x1, [x0]
 L94:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L96
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L96
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #6
-	add	x2, x2, x4
+	add	x2, x2, #6
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L94
 L96:
-	mov	x2, #1
-	add	x1, x1, x2
+	add	x1, x1, #1
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #12
-	add	x1, x1, x2
+	add	x1, x1, #12
 	str	x1, [x0]
 L97:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L99
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L99
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #8
-	add	x2, x2, x4
+	add	x2, x2, #8
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L97
 L99:
-	mov	x2, #3
-	add	x1, x1, x2
+	add	x1, x1, #3
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #13
-	add	x1, x1, x2
+	add	x1, x1, #13
 	str	x1, [x0]
 L100:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L102
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L102
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #8
-	add	x2, x2, x4
+	add	x2, x2, #8
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L100
 L102:
-	mov	x2, #1
-	add	x1, x1, x2
+	add	x1, x1, #1
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #10
-	add	x1, x1, x2
+	add	x1, x1, #10
 	str	x1, [x0]
 L103:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L105
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L105
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #10
-	add	x2, x2, x4
+	add	x2, x2, #10
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L103
 L105:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #8
-	add	x1, x1, x2
+	add	x1, x1, #8
 	str	x1, [x0]
 L106:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L108
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L108
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #4
-	add	x2, x2, x4
+	add	x2, x2, #4
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L106
 L108:
-	mov	x2, #1
-	add	x1, x1, x2
+	add	x1, x1, #1
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #11
-	add	x1, x1, x2
+	add	x1, x1, #11
 	str	x1, [x0]
 L109:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L111
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L111
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #10
-	add	x2, x2, x4
+	add	x2, x2, #10
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L109
 L111:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #11
-	add	x1, x1, x2
+	add	x1, x1, #11
 	str	x1, [x0]
 L112:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L114
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L114
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #10
-	add	x2, x2, x4
+	add	x2, x2, #10
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L112
 L114:
-	mov	x2, #1
-	add	x1, x1, x2
+	add	x1, x1, #1
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #10
-	add	x1, x1, x2
+	add	x1, x1, #10
 	str	x1, [x0]
 L115:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L117
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L117
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #10
-	add	x2, x2, x4
+	add	x2, x2, #10
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L115
 L117:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #8
-	add	x1, x1, x2
+	add	x1, x1, #8
 	str	x1, [x0]
 L118:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L120
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L120
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #4
-	add	x2, x2, x4
+	add	x2, x2, #4
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L118
 L120:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #10
-	add	x1, x1, x2
+	add	x1, x1, #10
 	str	x1, [x0]
 L121:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L123
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L123
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #10
-	add	x2, x2, x4
+	add	x2, x2, #10
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L121
 L123:
-	mov	x2, #1
-	add	x1, x1, x2
+	add	x1, x1, #1
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #11
-	add	x1, x1, x2
+	add	x1, x1, #11
 	str	x1, [x0]
 L124:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L126
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L126
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #10
-	add	x2, x2, x4
+	add	x2, x2, #10
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L124
 L126:
-	mov	x2, #2
-	add	x1, x1, x2
+	add	x1, x1, #2
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #13
-	add	x1, x1, x2
+	add	x1, x1, #13
 	str	x1, [x0]
 L127:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L129
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L129
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #9
-	add	x2, x2, x4
+	add	x2, x2, #9
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L127
 L129:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #11
-	add	x1, x1, x2
+	add	x1, x1, #11
 	str	x1, [x0]
 L130:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L132
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L132
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #10
-	add	x2, x2, x4
+	add	x2, x2, #10
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L130
 L132:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #8
-	add	x1, x1, x2
+	add	x1, x1, #8
 	str	x1, [x0]
 L133:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L135
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L135
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #4
-	add	x2, x2, x4
+	add	x2, x2, #4
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L133
 L135:
-	mov	x2, #1
-	add	x1, x1, x2
+	add	x1, x1, #1
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #12
-	add	x1, x1, x2
+	add	x1, x1, #12
 	str	x1, [x0]
 L136:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L138
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L138
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #8
-	add	x2, x2, x4
+	add	x2, x2, #8
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L136
 L138:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #11
-	add	x1, x1, x2
+	add	x1, x1, #11
 	str	x1, [x0]
 L139:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L141
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L141
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #10
-	add	x2, x2, x4
+	add	x2, x2, #10
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L139
 L141:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #10
-	add	x1, x1, x2
+	add	x1, x1, #10
 	str	x1, [x0]
 L142:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L144
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L144
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #10
-	add	x2, x2, x4
+	add	x2, x2, #10
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L142
 L144:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #8
-	add	x1, x1, x2
+	add	x1, x1, #8
 	str	x1, [x0]
 L145:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L147
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L147
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #4
-	add	x2, x2, x4
+	add	x2, x2, #4
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L145
 L147:
-	mov	x2, #2
-	add	x1, x1, x2
+	add	x1, x1, #2
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #11
-	add	x1, x1, x2
+	add	x1, x1, #11
 	str	x1, [x0]
 L148:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L150
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L150
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #10
-	add	x2, x2, x4
+	add	x2, x2, #10
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L148
 L150:
-	mov	x2, #1
-	add	x1, x1, x2
+	add	x1, x1, #1
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #12
-	add	x1, x1, x2
+	add	x1, x1, #12
 	str	x1, [x0]
 L151:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L153
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L153
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #8
-	add	x2, x2, x4
+	add	x2, x2, #8
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L151
 L153:
-	mov	x2, #1
-	add	x1, x1, x2
+	add	x1, x1, #1
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #19
-	add	x1, x1, x2
+	add	x1, x1, #19
 	str	x1, [x0]
 L154:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L156
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L156
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #6
-	add	x2, x2, x4
+	add	x2, x2, #6
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L154
 L156:
-	mov	x2, #1
-	add	x1, x1, x2
+	add	x1, x1, #1
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #19
-	add	x1, x1, x2
+	add	x1, x1, #19
 	str	x1, [x0]
 L157:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L159
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L159
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #6
-	add	x2, x2, x4
+	add	x2, x2, #6
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L157
 L159:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #8
-	add	x1, x1, x2
+	add	x1, x1, #8
 	str	x1, [x0]
 L160:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L162
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L162
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #4
-	add	x2, x2, x4
+	add	x2, x2, #4
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L160
 L162:
-	mov	x2, #1
-	add	x1, x1, x2
+	add	x1, x1, #1
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #13
-	add	x1, x1, x2
+	add	x1, x1, #13
 	str	x1, [x0]
 L163:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L165
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L165
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #8
-	add	x2, x2, x4
+	add	x2, x2, #8
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L163
 L165:
-	mov	x2, #2
-	add	x1, x1, x2
+	add	x1, x1, #2
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #19
-	add	x1, x1, x2
+	add	x1, x1, #19
 	str	x1, [x0]
 L166:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L168
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L168
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #6
-	add	x2, x2, x4
+	add	x2, x2, #6
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L166
 L168:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #8
-	add	x1, x1, x2
+	add	x1, x1, #8
 	str	x1, [x0]
 L169:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L171
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L171
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #4
-	add	x2, x2, x4
+	add	x2, x2, #4
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L169
 L171:
-	mov	x2, #1
-	add	x1, x1, x2
+	add	x1, x1, #1
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #12
-	add	x1, x1, x2
+	add	x1, x1, #12
 	str	x1, [x0]
 L172:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L174
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L174
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #8
-	add	x2, x2, x4
+	add	x2, x2, #8
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L172
 L174:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #19
-	add	x1, x1, x2
+	add	x1, x1, #19
 	str	x1, [x0]
 L175:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L177
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L177
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #6
-	add	x2, x2, x4
+	add	x2, x2, #6
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L175
 L177:
-	mov	x2, #1
-	add	x1, x1, x2
+	add	x1, x1, #1
 	str	x1, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #11
-	add	x1, x1, x2
+	add	x1, x1, #11
 	str	x1, [x0]
 L178:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L180
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L180
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #10
-	add	x2, x2, x4
+	add	x2, x2, #10
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L178
 L180:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #13
-	add	x1, x1, x2
+	add	x1, x1, #13
 	str	x1, [x0]
 L181:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L183
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L183
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #9
-	add	x2, x2, x4
+	add	x2, x2, #9
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L181
 L183:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #11
-	add	x1, x1, x2
+	add	x1, x1, #11
 	str	x1, [x0]
 L184:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L186
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L186
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #10
-	add	x2, x2, x4
+	add	x2, x2, #10
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L184
 L186:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #10
-	add	x1, x1, x2
+	add	x1, x1, #10
 	str	x1, [x0]
 L187:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L189
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L189
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #10
-	add	x2, x2, x4
+	add	x2, x2, #10
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L187
 L189:
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #5
-	add	x1, x1, x2
+	add	x1, x1, #5
 	str	x1, [x0]
 L190:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L192
-	mov	x2, #-8
-	add	x3, x0, x2
+	cbz	w1, L192
+	sub	x3, x0, #8
 	ldr	x2, [x3]
-	mov	x4, #2
-	add	x2, x2, x4
+	add	x2, x2, #2
 	str	x2, [x3]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L190
 L192:
-	mov	x2, #13
-	add	x1, x1, x2
+	add	x1, x1, #13
 	str	x1, [x0]
 L193:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L195
-	mov	x1, #-8
-	add	x0, x0, x1
+	cbz	w1, L195
+	sub	x0, x0, #8
 	b	L193
 L195:
-	mov	x1, #32
-	add	x0, x0, x1
+	add	x0, x0, #32
 L196:
 	ldr	x2, [x0]
 	mov	x1, x0
-	mov	x0, #-8
-	add	x0, x1, x0
-	cmp	w2, #0
-	beq	L223
+	sub	x0, x0, #8
+	cbz	w2, L223
 L197:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L213
+	cbz	w1, L213
 L198:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L200
-	mov	x1, #8
-	add	x0, x0, x1
+	cbz	w1, L200
+	add	x0, x0, #8
 	b	L198
 L200:
-	mov	x1, #-16
-	add	x19, x0, x1
+	sub	x19, x0, #16
 	ldr	x0, [x19]
 	bl	_putchar
 	ldr	x0, [x19]
 	bl	_putchar
 L201:
 	ldr	x0, [x19]
-	cmp	w0, #0
-	beq	L203
-	mov	x0, #-8
-	add	x19, x19, x0
+	cbz	w0, L203
+	sub	x19, x19, #8
 	b	L201
 L203:
-	mov	x0, #8
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #8]
 	bl	_putchar
-	mov	x0, #16
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #16]
 	bl	_putchar
-	mov	x0, #40
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #40]
 	bl	_putchar
-	mov	x0, #48
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #48]
 	bl	_putchar
-	mov	x0, #56
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #56]
 	bl	_putchar
-	mov	x0, #64
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #64]
 	bl	_putchar
-	mov	x0, #72
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #72]
 	bl	_putchar
-	mov	x0, #80
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #80]
 	bl	_putchar
-	mov	x0, #88
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #88]
 	bl	_putchar
-	mov	x0, #96
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #96]
 	bl	_putchar
-	mov	x0, #104
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #104]
 	bl	_putchar
-	mov	x0, #112
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #112]
 	bl	_putchar
-	mov	x0, #120
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #120]
 	bl	_putchar
-	mov	x0, #128
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #128]
 	bl	_putchar
-	mov	x0, #136
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #136]
 	bl	_putchar
-	mov	x0, #144
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #144]
 	bl	_putchar
-	mov	x0, #152
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #152]
 	bl	_putchar
-	mov	x0, #160
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #160]
 	bl	_putchar
-	mov	x0, #168
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #168]
 	bl	_putchar
-	mov	x0, #176
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #176]
 	bl	_putchar
-	mov	x0, #184
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #184]
 	bl	_putchar
-	mov	x0, #192
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #192]
 	bl	_putchar
-	mov	x0, #200
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #200]
 	bl	_putchar
-	mov	x0, #208
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #208]
 	bl	_putchar
-	mov	x0, #216
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #216]
 	bl	_putchar
-	mov	x0, #224
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #224]
 	bl	_putchar
-	mov	x0, #232
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #232]
 	bl	_putchar
-	mov	x0, #240
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #240]
 	bl	_putchar
-	mov	x0, #248
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #248]
 	bl	_putchar
-	mov	x0, #256
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #256]
 	bl	_putchar
-	mov	x0, #264
-	add	x19, x19, x0
+	add	x19, x19, #264
 	ldr	x0, [x19]
 	bl	_putchar
 L204:
 	ldr	x0, [x19]
-	cmp	w0, #0
-	beq	L206
-	mov	x0, #-8
-	add	x19, x19, x0
+	cbz	w0, L206
+	sub	x19, x19, #8
 	b	L204
 L206:
-	mov	x0, #8
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #8]
 	bl	_putchar
-	mov	x0, #16
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #16]
 	bl	_putchar
-	mov	x0, #40
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #40]
 	bl	_putchar
-	mov	x0, #48
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #48]
 	bl	_putchar
-	mov	x0, #56
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #56]
 	bl	_putchar
-	mov	x0, #64
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #64]
 	bl	_putchar
-	mov	x0, #72
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #72]
 	bl	_putchar
-	mov	x0, #80
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #80]
 	bl	_putchar
-	mov	x0, #88
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #88]
 	bl	_putchar
-	mov	x0, #96
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #96]
 	bl	_putchar
-	mov	x0, #104
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #104]
 	bl	_putchar
-	mov	x0, #112
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #112]
 	bl	_putchar
-	mov	x0, #120
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #120]
 	bl	_putchar
-	mov	x0, #128
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #128]
 	bl	_putchar
-	mov	x0, #136
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #136]
 	bl	_putchar
-	mov	x0, #144
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #144]
 	bl	_putchar
-	mov	x0, #152
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #152]
 	bl	_putchar
-	mov	x0, #160
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #160]
 	bl	_putchar
-	mov	x0, #264
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #264]
 	bl	_putchar
-	mov	x0, #272
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #272]
 	bl	_putchar
-	mov	x0, #280
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #280]
 	bl	_putchar
-	mov	x0, #288
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #288]
 	bl	_putchar
-	mov	x0, #296
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #296]
 	bl	_putchar
-	mov	x0, #304
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #304]
 	bl	_putchar
-	mov	x0, #312
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #312]
 	bl	_putchar
-	mov	x0, #320
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #320]
 	bl	_putchar
-	mov	x0, #328
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #328]
 	bl	_putchar
-	mov	x0, #336
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #336]
 	bl	_putchar
-	mov	x0, #344
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #344]
 	bl	_putchar
-	mov	x0, #352
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #352]
 	bl	_putchar
-	mov	x0, #360
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #360]
 	bl	_putchar
-	mov	x0, #368
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #368]
 	bl	_putchar
-	mov	x0, #376
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #376]
 	bl	_putchar
-	mov	x0, #384
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #384]
 	bl	_putchar
-	mov	x0, #392
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #392]
 	bl	_putchar
-	mov	x0, #400
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #400]
 	bl	_putchar
-	mov	x0, #408
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #408]
 	bl	_putchar
-	mov	x0, #416
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #416]
 	bl	_putchar
-	mov	x0, #424
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #424]
 	bl	_putchar
-	mov	x0, #432
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #432]
 	bl	_putchar
-	mov	x0, #440
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #440]
 	bl	_putchar
-	mov	x0, #448
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #448]
 	bl	_putchar
-	mov	x0, #456
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #456]
 	bl	_putchar
-	mov	x0, #464
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #464]
 	bl	_putchar
-	mov	x0, #472
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #472]
 	bl	_putchar
-	mov	x0, #480
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #480]
 	bl	_putchar
-	mov	x0, #488
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #488]
 	bl	_putchar
-	mov	x0, #496
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #496]
 	bl	_putchar
-	mov	x0, #504
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #504]
 	bl	_putchar
-	mov	x0, #512
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #512]
 	bl	_putchar
-	mov	x0, #520
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #520]
 	bl	_putchar
-	mov	x0, #528
-	add	x19, x19, x0
+	add	x19, x19, #528
 	ldr	x0, [x19]
 	bl	_putchar
 L207:
 	ldr	x0, [x19]
-	cmp	w0, #0
-	beq	L209
-	mov	x0, #-8
-	add	x19, x19, x0
+	cbz	w0, L209
+	sub	x19, x19, #8
 	b	L207
 L209:
-	mov	x0, #16
-	add	x20, x19, x0
-	ldr	x0, [x20]
-	mov	x1, #-1
-	add	x0, x0, x1
-	str	x0, [x20]
-	mov	x0, #8
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #16]
+	sub	x0, x0, #1
+	str	x0, [x19, #16]
+	ldr	x0, [x19, #8]
 	bl	_putchar
-	ldr	x0, [x20]
+	ldr	x0, [x19, #16]
 	bl	_putchar
-	mov	x0, #40
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #40]
 	bl	_putchar
-	mov	x0, #48
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #48]
 	bl	_putchar
-	mov	x0, #56
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #56]
 	bl	_putchar
-	mov	x0, #64
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #64]
 	bl	_putchar
-	mov	x0, #72
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #72]
 	bl	_putchar
-	mov	x0, #80
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #80]
 	bl	_putchar
-	mov	x0, #88
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #88]
 	bl	_putchar
-	mov	x0, #96
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #96]
 	bl	_putchar
-	mov	x0, #104
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #104]
 	bl	_putchar
-	mov	x0, #112
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #112]
 	bl	_putchar
-	mov	x0, #120
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #120]
 	bl	_putchar
-	mov	x0, #128
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #128]
 	bl	_putchar
-	mov	x0, #136
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #136]
 	bl	_putchar
-	mov	x0, #144
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #144]
 	bl	_putchar
-	mov	x0, #152
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #152]
 	bl	_putchar
-	mov	x0, #160
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #160]
 	bl	_putchar
-	mov	x0, #168
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #168]
 	bl	_putchar
-	mov	x0, #176
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #176]
 	bl	_putchar
-	mov	x0, #184
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #184]
 	bl	_putchar
-	mov	x0, #192
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #192]
 	bl	_putchar
-	mov	x0, #200
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #200]
 	bl	_putchar
-	mov	x0, #208
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #208]
 	bl	_putchar
-	mov	x0, #216
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #216]
 	bl	_putchar
-	mov	x0, #224
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #224]
 	bl	_putchar
-	mov	x0, #232
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #232]
 	bl	_putchar
-	mov	x0, #240
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #240]
 	bl	_putchar
-	mov	x0, #248
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #248]
 	bl	_putchar
-	mov	x0, #256
-	add	x19, x19, x0
+	add	x19, x19, #256
 	ldr	x0, [x19]
 	bl	_putchar
 L210:
 	ldr	x0, [x19]
-	cmp	w0, #0
-	beq	L212
-	mov	x0, #-8
-	add	x19, x19, x0
+	cbz	w0, L212
+	sub	x19, x19, #8
 	b	L210
 L212:
-	mov	x0, #24
-	add	x0, x19, x0
+	add	x0, x19, #24
 	ldr	x1, [x0]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L197
 L213:
-	mov	x2, #10
-	add	x1, x1, x2
+	add	x1, x1, #10
 	str	x1, [x0]
-	mov	x1, #-8
-	add	x2, x0, x1
+	sub	x2, x0, #8
 	ldr	x1, [x2]
-	mov	x3, #10
-	add	x1, x1, x3
+	add	x1, x1, #10
 	str	x1, [x2]
-	mov	x1, #16
-	sub	x0, x0, x1
+	sub	x0, x0, #16
 	ldr	x1, [x0]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 L214:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L216
-	mov	x1, #8
-	add	x0, x0, x1
+	cbz	w1, L216
+	add	x0, x0, #8
 	b	L214
 L216:
-	mov	x1, #-8
-	add	x19, x0, x1
+	sub	x19, x0, #8
 	ldr	x0, [x19]
 	bl	_putchar
 L217:
 	ldr	x0, [x19]
-	cmp	w0, #0
-	beq	L219
-	mov	x0, #-8
-	add	x19, x19, x0
+	cbz	w0, L219
+	sub	x19, x19, #8
 	b	L217
 L219:
-	mov	x0, #8
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #8]
 	bl	_putchar
-	mov	x0, #16
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #16]
 	bl	_putchar
-	mov	x0, #40
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #40]
 	bl	_putchar
-	mov	x0, #48
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #48]
 	bl	_putchar
-	mov	x0, #56
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #56]
 	bl	_putchar
-	mov	x0, #64
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #64]
 	bl	_putchar
-	mov	x0, #72
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #72]
 	bl	_putchar
-	mov	x0, #80
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #80]
 	bl	_putchar
-	mov	x0, #88
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #88]
 	bl	_putchar
-	mov	x0, #96
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #96]
 	bl	_putchar
-	mov	x0, #104
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #104]
 	bl	_putchar
-	mov	x0, #112
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #112]
 	bl	_putchar
-	mov	x0, #120
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #120]
 	bl	_putchar
-	mov	x0, #128
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #128]
 	bl	_putchar
-	mov	x0, #136
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #136]
 	bl	_putchar
-	mov	x0, #144
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #144]
 	bl	_putchar
-	mov	x0, #152
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #152]
 	bl	_putchar
-	mov	x0, #160
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #160]
 	bl	_putchar
-	mov	x0, #168
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #168]
 	bl	_putchar
-	mov	x0, #176
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #176]
 	bl	_putchar
-	mov	x0, #184
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #184]
 	bl	_putchar
-	mov	x0, #192
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #192]
 	bl	_putchar
-	mov	x0, #200
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #200]
 	bl	_putchar
-	mov	x0, #208
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #208]
 	bl	_putchar
-	mov	x0, #216
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #216]
 	bl	_putchar
-	mov	x0, #224
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #224]
 	bl	_putchar
-	mov	x0, #232
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #232]
 	bl	_putchar
-	mov	x0, #240
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #240]
 	bl	_putchar
-	mov	x0, #248
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #248]
 	bl	_putchar
-	mov	x0, #256
-	add	x19, x19, x0
+	add	x19, x19, #256
 	ldr	x0, [x19]
 	bl	_putchar
 L220:
 	ldr	x0, [x19]
-	cmp	w0, #0
-	beq	L222
-	mov	x0, #-8
-	add	x19, x19, x0
+	cbz	w0, L222
+	sub	x19, x19, #8
 	b	L220
 L222:
-	mov	x0, #32
-	add	x0, x19, x0
+	add	x0, x19, #32
 	ldr	x1, [x0]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L196
 L223:
 	mov	x17, x1
 	mov	x1, x2
 	mov	x2, x17
-	mov	x3, #1
-	add	x1, x1, x3
+	add	x1, x1, #1
 	str	x1, [x2]
-	mov	x1, #-8
-	add	x1, x2, x1
+	sub	x1, x2, #8
 	ldr	x1, [x1]
-	mov	x3, #-2
-	add	x1, x1, x3
-	mov	x3, #-8
-	add	x2, x2, x3
+	sub	x1, x1, #2
+	sub	x2, x2, #8
 	str	x1, [x2]
 L225:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L241
+	cbz	w1, L241
 L226:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L228
-	mov	x1, #8
-	add	x0, x0, x1
+	cbz	w1, L228
+	add	x0, x0, #8
 	b	L226
 L228:
-	mov	x1, #-16
-	add	x19, x0, x1
+	sub	x19, x0, #16
 	ldr	x0, [x19]
 	bl	_putchar
 	ldr	x0, [x19]
 	bl	_putchar
 L229:
 	ldr	x0, [x19]
-	cmp	w0, #0
-	beq	L231
-	mov	x0, #-8
-	add	x19, x19, x0
+	cbz	w0, L231
+	sub	x19, x19, #8
 	b	L229
 L231:
-	mov	x0, #16
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #16]
 	bl	_putchar
-	mov	x0, #40
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #40]
 	bl	_putchar
-	mov	x0, #48
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #48]
 	bl	_putchar
-	mov	x0, #56
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #56]
 	bl	_putchar
-	mov	x0, #64
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #64]
 	bl	_putchar
-	mov	x0, #72
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #72]
 	bl	_putchar
-	mov	x0, #80
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #80]
 	bl	_putchar
-	mov	x0, #88
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #88]
 	bl	_putchar
-	mov	x0, #96
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #96]
 	bl	_putchar
-	mov	x0, #104
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #104]
 	bl	_putchar
-	mov	x0, #112
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #112]
 	bl	_putchar
-	mov	x0, #120
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #120]
 	bl	_putchar
-	mov	x0, #128
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #128]
 	bl	_putchar
-	mov	x0, #136
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #136]
 	bl	_putchar
-	mov	x0, #144
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #144]
 	bl	_putchar
-	mov	x0, #152
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #152]
 	bl	_putchar
-	mov	x0, #160
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #160]
 	bl	_putchar
-	mov	x0, #168
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #168]
 	bl	_putchar
-	mov	x0, #176
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #176]
 	bl	_putchar
-	mov	x0, #184
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #184]
 	bl	_putchar
-	mov	x0, #192
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #192]
 	bl	_putchar
-	mov	x0, #200
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #200]
 	bl	_putchar
-	mov	x0, #208
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #208]
 	bl	_putchar
-	mov	x0, #216
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #216]
 	bl	_putchar
-	mov	x0, #224
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #224]
 	bl	_putchar
-	mov	x0, #232
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #232]
 	bl	_putchar
-	mov	x0, #240
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #240]
 	bl	_putchar
-	mov	x0, #248
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #248]
 	bl	_putchar
-	mov	x0, #256
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #256]
 	bl	_putchar
-	mov	x0, #264
-	add	x19, x19, x0
+	add	x19, x19, #264
 	ldr	x0, [x19]
 	bl	_putchar
 L232:
 	ldr	x0, [x19]
-	cmp	w0, #0
-	beq	L234
-	mov	x0, #-8
-	add	x19, x19, x0
+	cbz	w0, L234
+	sub	x19, x19, #8
 	b	L232
 L234:
-	mov	x0, #16
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #16]
 	bl	_putchar
-	mov	x0, #40
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #40]
 	bl	_putchar
-	mov	x0, #48
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #48]
 	bl	_putchar
-	mov	x0, #56
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #56]
 	bl	_putchar
-	mov	x0, #64
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #64]
 	bl	_putchar
-	mov	x0, #72
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #72]
 	bl	_putchar
-	mov	x0, #80
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #80]
 	bl	_putchar
-	mov	x0, #88
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #88]
 	bl	_putchar
-	mov	x0, #96
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #96]
 	bl	_putchar
-	mov	x0, #104
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #104]
 	bl	_putchar
-	mov	x0, #112
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #112]
 	bl	_putchar
-	mov	x0, #120
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #120]
 	bl	_putchar
-	mov	x0, #128
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #128]
 	bl	_putchar
-	mov	x0, #136
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #136]
 	bl	_putchar
-	mov	x0, #144
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #144]
 	bl	_putchar
-	mov	x0, #152
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #152]
 	bl	_putchar
-	mov	x0, #160
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #160]
 	bl	_putchar
-	mov	x0, #264
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #264]
 	bl	_putchar
-	mov	x0, #272
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #272]
 	bl	_putchar
-	mov	x0, #280
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #280]
 	bl	_putchar
-	mov	x0, #288
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #288]
 	bl	_putchar
-	mov	x0, #296
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #296]
 	bl	_putchar
-	mov	x0, #304
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #304]
 	bl	_putchar
-	mov	x0, #312
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #312]
 	bl	_putchar
-	mov	x0, #320
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #320]
 	bl	_putchar
-	mov	x0, #328
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #328]
 	bl	_putchar
-	mov	x0, #336
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #336]
 	bl	_putchar
-	mov	x0, #344
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #344]
 	bl	_putchar
-	mov	x0, #352
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #352]
 	bl	_putchar
-	mov	x0, #360
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #360]
 	bl	_putchar
-	mov	x0, #368
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #368]
 	bl	_putchar
-	mov	x0, #376
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #376]
 	bl	_putchar
-	mov	x0, #384
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #384]
 	bl	_putchar
-	mov	x0, #392
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #392]
 	bl	_putchar
-	mov	x0, #400
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #400]
 	bl	_putchar
-	mov	x0, #408
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #408]
 	bl	_putchar
-	mov	x0, #416
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #416]
 	bl	_putchar
-	mov	x0, #424
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #424]
 	bl	_putchar
-	mov	x0, #432
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #432]
 	bl	_putchar
-	mov	x0, #440
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #440]
 	bl	_putchar
-	mov	x0, #448
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #448]
 	bl	_putchar
-	mov	x0, #456
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #456]
 	bl	_putchar
-	mov	x0, #464
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #464]
 	bl	_putchar
-	mov	x0, #472
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #472]
 	bl	_putchar
-	mov	x0, #480
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #480]
 	bl	_putchar
-	mov	x0, #488
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #488]
 	bl	_putchar
-	mov	x0, #496
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #496]
 	bl	_putchar
-	mov	x0, #504
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #504]
 	bl	_putchar
-	mov	x0, #512
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #512]
 	bl	_putchar
-	mov	x0, #520
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #520]
 	bl	_putchar
-	mov	x0, #528
-	add	x19, x19, x0
+	add	x19, x19, #528
 	ldr	x0, [x19]
 	bl	_putchar
 L235:
 	ldr	x0, [x19]
-	cmp	w0, #0
-	beq	L237
-	mov	x0, #-8
-	add	x19, x19, x0
+	cbz	w0, L237
+	sub	x19, x19, #8
 	b	L235
 L237:
-	mov	x0, #16
-	add	x1, x19, x0
-	ldr	x0, [x1]
-	mov	x2, #-1
-	add	x0, x0, x2
-	str	x0, [x1]
+	ldr	x0, [x19, #16]
+	sub	x0, x0, #1
+	str	x0, [x19, #16]
 	bl	_putchar
-	mov	x0, #40
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #40]
 	bl	_putchar
-	mov	x0, #48
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #48]
 	bl	_putchar
-	mov	x0, #56
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #56]
 	bl	_putchar
-	mov	x0, #64
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #64]
 	bl	_putchar
-	mov	x0, #72
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #72]
 	bl	_putchar
-	mov	x0, #80
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #80]
 	bl	_putchar
-	mov	x0, #88
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #88]
 	bl	_putchar
-	mov	x0, #96
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #96]
 	bl	_putchar
-	mov	x0, #104
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #104]
 	bl	_putchar
-	mov	x0, #112
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #112]
 	bl	_putchar
-	mov	x0, #120
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #120]
 	bl	_putchar
-	mov	x0, #128
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #128]
 	bl	_putchar
-	mov	x0, #136
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #136]
 	bl	_putchar
-	mov	x0, #144
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #144]
 	bl	_putchar
-	mov	x0, #152
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #152]
 	bl	_putchar
-	mov	x0, #160
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #160]
 	bl	_putchar
-	mov	x0, #168
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #168]
 	bl	_putchar
-	mov	x0, #176
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #176]
 	bl	_putchar
-	mov	x0, #184
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #184]
 	bl	_putchar
-	mov	x0, #192
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #192]
 	bl	_putchar
-	mov	x0, #200
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #200]
 	bl	_putchar
-	mov	x0, #208
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #208]
 	bl	_putchar
-	mov	x0, #216
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #216]
 	bl	_putchar
-	mov	x0, #224
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #224]
 	bl	_putchar
-	mov	x0, #232
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #232]
 	bl	_putchar
-	mov	x0, #240
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #240]
 	bl	_putchar
-	mov	x0, #248
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #248]
 	bl	_putchar
-	mov	x0, #256
-	add	x19, x19, x0
+	add	x19, x19, #256
 	ldr	x0, [x19]
 	bl	_putchar
 L238:
 	ldr	x0, [x19]
-	cmp	w0, #0
-	beq	L240
-	mov	x0, #-8
-	add	x19, x19, x0
+	cbz	w0, L240
+	sub	x19, x19, #8
 	b	L238
 L240:
-	mov	x0, #24
-	add	x0, x19, x0
+	add	x0, x19, #24
 	ldr	x1, [x0]
-	mov	x2, #-1
-	add	x1, x1, x2
+	sub	x1, x1, #1
 	str	x1, [x0]
 	b	L225
 L241:
-	mov	x2, #1
-	add	x1, x1, x2
+	add	x1, x1, #1
 	str	x1, [x0]
 L242:
 	ldr	x1, [x0]
-	cmp	w1, #0
-	beq	L244
-	mov	x1, #8
-	add	x0, x0, x1
+	cbz	w1, L244
+	add	x0, x0, #8
 	b	L242
 L244:
-	mov	x1, #-8
-	add	x19, x0, x1
+	sub	x19, x0, #8
 	ldr	x0, [x19]
 	bl	_putchar
 L245:
 	ldr	x0, [x19]
-	cmp	w0, #0
-	beq	L247
-	mov	x0, #-8
-	add	x19, x19, x0
+	cbz	w0, L247
+	sub	x19, x19, #8
 	b	L245
 L247:
 	mov	x20, x19
-	mov	x0, #16
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #16]
 	bl	_putchar
-	mov	x0, #40
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #40]
 	bl	_putchar
-	mov	x0, #48
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #48]
 	bl	_putchar
-	mov	x0, #56
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #56]
 	bl	_putchar
-	mov	x0, #64
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #64]
 	bl	_putchar
-	mov	x0, #72
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #72]
 	bl	_putchar
-	mov	x0, #80
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #80]
 	bl	_putchar
-	mov	x0, #88
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #88]
 	bl	_putchar
-	mov	x0, #104
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #104]
 	bl	_putchar
-	mov	x0, #112
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #112]
 	bl	_putchar
-	mov	x0, #120
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #120]
 	bl	_putchar
-	mov	x0, #128
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #128]
 	bl	_putchar
-	mov	x0, #136
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #136]
 	bl	_putchar
-	mov	x0, #144
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #144]
 	bl	_putchar
-	mov	x0, #152
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #152]
 	bl	_putchar
-	mov	x0, #160
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #160]
 	bl	_putchar
-	mov	x0, #168
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #168]
 	bl	_putchar
-	mov	x0, #176
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #176]
 	bl	_putchar
-	mov	x0, #184
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #184]
 	bl	_putchar
-	mov	x0, #192
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #192]
 	bl	_putchar
-	mov	x0, #200
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #200]
 	bl	_putchar
-	mov	x0, #208
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #208]
 	bl	_putchar
-	mov	x0, #216
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #216]
 	bl	_putchar
-	mov	x0, #224
-	add	x19, x20, x0
+	add	x19, x20, #224
 	ldr	x0, [x19]
 	bl	_putchar
-	mov	x0, #232
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #232]
 	bl	_putchar
-	mov	x0, #240
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #240]
 	bl	_putchar
-	mov	x0, #248
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #248]
 	bl	_putchar
-	mov	x0, #256
-	add	x0, x20, x0
-	ldr	x0, [x0]
+	ldr	x0, [x20, #256]
 	bl	_putchar
 	ldr	x0, [x19]
 	bl	_putchar
 L249:
 	ldr	x0, [x19]
-	cmp	w0, #0
-	beq	L251
-	mov	x0, #8
-	add	x19, x19, x0
+	cbz	w0, L251
+	add	x19, x19, #8
 	b	L249
 L251:
-	mov	x0, #-16
-	add	x19, x19, x0
+	sub	x19, x19, #16
 	ldr	x0, [x19]
 	bl	_putchar
 	ldr	x0, [x19]
 	bl	_putchar
 L252:
 	ldr	x0, [x19]
-	cmp	w0, #0
-	beq	L254
-	mov	x0, #-8
-	add	x19, x19, x0
+	cbz	w0, L254
+	sub	x19, x19, #8
 	b	L252
 L254:
-	mov	x0, #16
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #16]
 	bl	_putchar
-	mov	x0, #40
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #40]
 	bl	_putchar
-	mov	x0, #48
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #48]
 	bl	_putchar
-	mov	x0, #56
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #56]
 	bl	_putchar
-	mov	x0, #64
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #64]
 	bl	_putchar
-	mov	x0, #72
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #72]
 	bl	_putchar
-	mov	x0, #80
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #80]
 	bl	_putchar
-	mov	x0, #88
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #88]
 	bl	_putchar
-	mov	x0, #104
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #104]
 	bl	_putchar
-	mov	x0, #112
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #112]
 	bl	_putchar
-	mov	x0, #120
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #120]
 	bl	_putchar
-	mov	x0, #128
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #128]
 	bl	_putchar
-	mov	x0, #136
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #136]
 	bl	_putchar
-	mov	x0, #144
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #144]
 	bl	_putchar
-	mov	x0, #152
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #152]
 	bl	_putchar
-	mov	x0, #160
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #160]
 	bl	_putchar
-	mov	x0, #168
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #168]
 	bl	_putchar
-	mov	x0, #176
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #176]
 	bl	_putchar
-	mov	x0, #184
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #184]
 	bl	_putchar
-	mov	x0, #192
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #192]
 	bl	_putchar
-	mov	x0, #200
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #200]
 	bl	_putchar
-	mov	x0, #208
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #208]
 	bl	_putchar
-	mov	x0, #216
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #216]
 	bl	_putchar
-	mov	x0, #224
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #224]
 	bl	_putchar
-	mov	x0, #232
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #232]
 	bl	_putchar
-	mov	x0, #240
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #240]
 	bl	_putchar
-	mov	x0, #248
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #248]
 	bl	_putchar
-	mov	x0, #256
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #256]
 	bl	_putchar
-	mov	x0, #264
-	add	x19, x19, x0
+	add	x19, x19, #264
 	ldr	x0, [x19]
 	bl	_putchar
 L255:
 	ldr	x0, [x19]
-	cmp	w0, #0
-	beq	L257
-	mov	x0, #-8
-	add	x19, x19, x0
+	cbz	w0, L257
+	sub	x19, x19, #8
 	b	L255
 L257:
-	mov	x0, #16
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #16]
 	bl	_putchar
-	mov	x0, #40
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #40]
 	bl	_putchar
-	mov	x0, #48
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #48]
 	bl	_putchar
-	mov	x0, #56
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #56]
 	bl	_putchar
-	mov	x0, #64
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #64]
 	bl	_putchar
-	mov	x0, #72
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #72]
 	bl	_putchar
-	mov	x0, #80
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #80]
 	bl	_putchar
-	mov	x0, #88
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #88]
 	bl	_putchar
-	mov	x0, #104
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #104]
 	bl	_putchar
-	mov	x0, #112
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #112]
 	bl	_putchar
-	mov	x0, #120
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #120]
 	bl	_putchar
-	mov	x0, #128
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #128]
 	bl	_putchar
-	mov	x0, #136
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #136]
 	bl	_putchar
-	mov	x0, #144
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #144]
 	bl	_putchar
-	mov	x0, #152
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #152]
 	bl	_putchar
-	mov	x0, #160
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #160]
 	bl	_putchar
-	mov	x0, #264
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #264]
 	bl	_putchar
-	mov	x0, #272
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #272]
 	bl	_putchar
-	mov	x0, #280
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #280]
 	bl	_putchar
-	mov	x0, #288
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #288]
 	bl	_putchar
-	mov	x0, #296
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #296]
 	bl	_putchar
-	mov	x0, #304
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #304]
 	bl	_putchar
-	mov	x0, #312
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #312]
 	bl	_putchar
-	mov	x0, #320
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #320]
 	bl	_putchar
-	mov	x0, #328
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #328]
 	bl	_putchar
-	mov	x0, #336
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #336]
 	bl	_putchar
-	mov	x0, #344
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #344]
 	bl	_putchar
-	mov	x0, #352
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #352]
 	bl	_putchar
-	mov	x0, #360
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #360]
 	bl	_putchar
-	mov	x0, #368
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #368]
 	bl	_putchar
-	mov	x0, #376
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #376]
 	bl	_putchar
-	mov	x0, #384
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #384]
 	bl	_putchar
-	mov	x0, #392
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #392]
 	bl	_putchar
-	mov	x0, #400
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #400]
 	bl	_putchar
-	mov	x0, #408
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #408]
 	bl	_putchar
-	mov	x0, #416
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #416]
 	bl	_putchar
-	mov	x0, #424
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #424]
 	bl	_putchar
-	mov	x0, #432
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #432]
 	bl	_putchar
-	mov	x0, #440
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #440]
 	bl	_putchar
-	mov	x0, #448
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #448]
 	bl	_putchar
-	mov	x0, #456
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #456]
 	bl	_putchar
-	mov	x0, #464
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #464]
 	bl	_putchar
-	mov	x0, #472
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #472]
 	bl	_putchar
-	mov	x0, #480
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #480]
 	bl	_putchar
-	mov	x0, #488
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #488]
 	bl	_putchar
-	mov	x0, #496
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #496]
 	bl	_putchar
-	mov	x0, #504
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #504]
 	bl	_putchar
-	mov	x0, #512
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #512]
 	bl	_putchar
-	mov	x0, #520
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #520]
 	bl	_putchar
-	mov	x0, #528
-	add	x19, x19, x0
+	add	x19, x19, #528
 	ldr	x0, [x19]
 	bl	_putchar
 L258:
 	ldr	x0, [x19]
-	cmp	w0, #0
-	beq	L260
-	mov	x0, #8
-	add	x19, x19, x0
+	cbz	w0, L260
+	add	x19, x19, #8
 	b	L258
 L260:
-	mov	x0, #32
-	sub	x0, x19, x0
+	sub	x0, x19, #32
 	ldr	x0, [x0]
 	bl	_putchar
-	mov	x0, #48
-	sub	x0, x19, x0
+	sub	x0, x19, #48
 	ldr	x0, [x0]
 	bl	_putchar
-	mov	x0, #72
-	sub	x19, x19, x0
+	sub	x19, x19, #72
 	ldr	x0, [x19]
 	bl	_putchar
 L261:
 	ldr	x0, [x19]
-	cmp	w0, #0
-	beq	L263
-	mov	x0, #-8
-	add	x19, x19, x0
+	cbz	w0, L263
+	sub	x19, x19, #8
 	b	L261
 L263:
-	mov	x0, #40
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #40]
 	bl	_putchar
-	mov	x0, #48
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #48]
 	bl	_putchar
-	mov	x0, #56
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #56]
 	bl	_putchar
-	mov	x0, #64
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #64]
 	bl	_putchar
-	mov	x0, #72
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #72]
 	bl	_putchar
-	mov	x0, #80
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #80]
 	bl	_putchar
-	mov	x0, #88
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #88]
 	bl	_putchar
-	mov	x0, #96
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #96]
 	bl	_putchar
-	mov	x0, #104
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #104]
 	bl	_putchar
-	mov	x0, #112
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #112]
 	bl	_putchar
-	mov	x0, #120
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #120]
 	bl	_putchar
-	mov	x0, #128
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #128]
 	bl	_putchar
-	mov	x0, #136
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #136]
 	bl	_putchar
-	mov	x0, #144
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #144]
 	bl	_putchar
-	mov	x0, #152
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #152]
 	bl	_putchar
-	mov	x0, #160
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #160]
 	bl	_putchar
-	mov	x0, #168
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #168]
 	bl	_putchar
-	mov	x0, #176
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #176]
 	bl	_putchar
-	mov	x0, #184
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #184]
 	bl	_putchar
-	mov	x0, #192
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #192]
 	bl	_putchar
-	mov	x0, #200
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #200]
 	bl	_putchar
-	mov	x0, #208
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #208]
 	bl	_putchar
-	mov	x0, #216
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #216]
 	bl	_putchar
-	mov	x0, #224
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #224]
 	bl	_putchar
-	mov	x0, #232
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #232]
 	bl	_putchar
-	mov	x0, #240
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #240]
 	bl	_putchar
-	mov	x0, #248
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #248]
 	bl	_putchar
-	mov	x0, #256
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #256]
 	bl	_putchar
-	mov	x0, #264
-	add	x0, x19, x0
-	ldr	x0, [x0]
+	ldr	x0, [x19, #264]
 	bl	_putchar
 	mov	w0, #0
 	ldr	x19, [x29, 4120]

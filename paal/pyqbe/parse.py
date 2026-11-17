@@ -1886,7 +1886,7 @@ def print_fn(ctx: Context, fn: Fn, f: ta.TextIO) -> None:
                 f.write(f'\tjmp @{nn(b.s1).name}\n')
         else:
             f.write(f'\t{J(jt).name} ')
-            if jt == J.jnz:
+            if not req(b.jmp.arg, R):  # (jnz, and its kin after selection: jz, jnzl, jzl)
                 print_ref(ctx, b.jmp.arg, fn, f)
                 f.write(', ')
             check(b.s1 is not None and b.s2 is not None)

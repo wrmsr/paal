@@ -17,8 +17,7 @@ _mandel:
 	mov	w0, #0
 L2:
 	mov	w1, w0
-	mov	w0, #1
-	add	w0, w1, w0
+	add	w0, w0, #1
 	fmul	d1, d4, d4
 	fmul	d5, d2, d2
 	fadd	d6, d1, d5
@@ -41,8 +40,7 @@ L5:
 	b	L8
 L6:
 	mov	w0, w1
-	mov	w1, #1
-	add	w0, w0, w1
+	add	w0, w0, #1
 L8:
 	ldp	x29, x30, [sp], 16
 	ret
@@ -68,8 +66,7 @@ L11:
 	fmov	d1, d9
 	fmov	d0, d8
 	bl	_mandel
-	cmp	w0, #0
-	bne	L13
+	cbnz	w0, L13
 	mov	w0, #42
 	bl	_putchar
 	b	L14

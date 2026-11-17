@@ -7,8 +7,7 @@ _f:
 	mov	x29, sp
 	str	x19, [x29, 24]
 	ldr	x3, [x0]
-	mov	x4, #3
-	and	x3, x3, x4
+	and	x3, x3, #3
 	cmp	x3, #1
 	cset	w4, ne
 	cmp	w4, #0
@@ -18,8 +17,7 @@ _f:
 	ldr	x1, [x1]
 	add	x3, x15, x1
 	str	x3, [x0]
-	mov	w3, #7
-	add	w3, w16, w3
+	add	w3, w16, #7
 	str	w3, [x0]
 	mov	x14, x1
 	mov	x19, x1
@@ -37,8 +35,7 @@ _f:
 L2:
 	cmp	x0, x2
 	bge	L5
-	mov	x3, #1
-	add	x0, x0, x3
+	add	x0, x0, #1
 	mov	x3, x1
 	add	x1, x1, x14
 	add	x3, x3, x4
@@ -80,8 +77,7 @@ L5:
 	add	x0, x19, x0
 	add	x0, x14, x0
 	add	x0, x1, x0
-	mov	w1, #1
-	add	w1, w16, w1
+	add	w1, w16, #1
 	mov	w1, w1
 	add	x0, x0, x1
 	ldr	x19, [x29, 24]

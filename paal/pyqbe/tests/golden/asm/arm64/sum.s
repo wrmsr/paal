@@ -9,8 +9,7 @@ sum:
 .L2:
 	cmp	w1, #0
 	ble	.L4
-	mov	w3, #1
-	sub	w1, w1, w3
+	sub	w1, w1, #1
 	sxtw	x3, w1
 	mov	x4, #4
 	mul	x3, x3, x4

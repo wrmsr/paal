@@ -5,8 +5,7 @@ f0:
 	hint	#34
 	stp	x29, x30, [sp, -16]!
 	mov	x29, sp
-	mov	x2, #2
-	add	x1, x1, x2
+	add	x1, x1, #2
 	mov	x2, #4
 	mul	x1, x1, x2
 	add	x0, x0, x1
@@ -24,8 +23,7 @@ f1:
 	hint	#34
 	stp	x29, x30, [sp, -16]!
 	mov	x29, sp
-	mov	x2, #2
-	add	x1, x1, x2
+	add	x1, x1, #2
 	mov	x2, #4
 	mul	x1, x1, x2
 	add	x0, x0, x1
@@ -45,8 +43,7 @@ f2:
 	mov	x29, sp
 	mov	x2, #4
 	mul	x1, x1, x2
-	mov	x2, #8
-	add	x1, x1, x2
+	add	x1, x1, #8
 	add	x0, x0, x1
 	ldrsw	x0, [x0]
 	ldp	x29, x30, [sp], 16
@@ -64,8 +61,7 @@ f3:
 	mov	x29, sp
 	mov	x2, #4
 	mul	x1, x1, x2
-	mov	x2, #8
-	add	x1, x1, x2
+	add	x1, x1, #8
 	add	x0, x0, x1
 	ldrsw	x0, [x0]
 	ldp	x29, x30, [sp], 16
@@ -81,12 +77,10 @@ f4:
 	hint	#34
 	stp	x29, x30, [sp, -16]!
 	mov	x29, sp
-	mov	x2, #1
-	add	x1, x1, x2
+	add	x1, x1, #1
 	mov	x2, #4
 	mul	x1, x1, x2
-	mov	x2, #4
-	add	x1, x1, x2
+	add	x1, x1, #4
 	add	x0, x0, x1
 	ldrsw	x0, [x0]
 	ldp	x29, x30, [sp], 16

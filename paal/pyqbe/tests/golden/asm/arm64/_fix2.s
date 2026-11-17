@@ -6,8 +6,7 @@ test:
 	mov	x29, sp
 	mov	w0, #1
 .L2:
-	cmp	w0, #0
-	bne	.L4
+	cbnz	w0, .L4
 	mov	w0, #1
 	b	.L2
 .L4:

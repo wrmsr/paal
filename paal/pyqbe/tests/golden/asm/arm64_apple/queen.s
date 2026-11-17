@@ -50,8 +50,7 @@ L2:
 	sxtw	x10, w10
 	mov	x12, #4
 	mul	x12, x10, x12
-	cmp	w6, #0
-	beq	L5
+	cbz	w6, L5
 	add	x6, x7, x8
 	ldr	x6, [x6]
 	add	x6, x6, x12
@@ -65,8 +64,7 @@ L5:
 	sxtw	x6, w6
 	mov	x14, #4
 	mul	x6, x6, x14
-	cmp	w13, #0
-	beq	L7
+	cbz	w13, L7
 	add	x8, x7, x8
 	ldr	x8, [x8]
 	add	x8, x8, x6
@@ -80,8 +78,7 @@ L7:
 	sxtw	x9, w8
 	mov	x8, #8
 	mul	x8, x9, x8
-	cmp	w13, #0
-	beq	L9
+	cbz	w13, L9
 	add	x13, x7, x8
 	ldr	x13, [x13]
 	add	x12, x12, x13
@@ -89,16 +86,14 @@ L7:
 	add	w2, w12, w2
 L9:
 	and	w10, w10, w11
-	cmp	w10, #0
-	beq	L11
+	cbz	w10, L11
 	add	x7, x7, x8
 	ldr	x7, [x7]
 	add	x6, x6, x7
 	ldr	w6, [x6]
 	add	w2, w6, w2
 L11:
-	mov	w6, #1
-	add	w3, w3, w6
+	add	w3, w3, #1
 	b	L2
 L12:
 	mov	w0, w2
@@ -127,8 +122,7 @@ _go:
 	sxtw	x0, w19
 	mov	x1, #4
 	mul	x20, x0, x1
-	mov	w0, #1
-	add	w22, w19, w0
+	add	w22, w19, #1
 	mov	w21, #0
 L17:
 	adrp	x0, _glo1@page
@@ -139,8 +133,7 @@ L17:
 	mov	w1, w19
 	mov	w0, w21
 	bl	_chk
-	cmp	w0, #0
-	bne	L20
+	cbnz	w0, L20
 	adrp	x0, _glo3@page
 	add	x0, x0, _glo3@pageoff
 	ldr	x0, [x0]
@@ -151,8 +144,7 @@ L17:
 	ldr	x0, [x0]
 	add	x1, x0, x20
 	ldr	w0, [x1]
-	mov	w2, #1
-	add	w0, w0, w2
+	add	w0, w0, #1
 	str	w0, [x1]
 	mov	w0, w22
 	bl	_go
@@ -163,12 +155,10 @@ L17:
 	ldr	x0, [x0]
 	add	x1, x20, x0
 	ldr	w0, [x1]
-	mov	w2, #1
-	sub	w0, w0, w2
+	sub	w0, w0, #1
 	str	w0, [x1]
 L20:
-	mov	w0, #1
-	add	w21, w21, w0
+	add	w21, w21, #1
 	b	L17
 L21:
 	mov	w0, #0
@@ -177,8 +167,7 @@ L22:
 	adrp	x0, _glo2@page
 	add	x0, x0, _glo2@pageoff
 	ldr	w0, [x0]
-	mov	w1, #1
-	add	w0, w0, w1
+	add	w0, w0, #1
 	adrp	x1, _glo2@page
 	add	x1, x1, _glo2@pageoff
 	str	w0, [x1]
@@ -228,8 +217,7 @@ L26:
 	mul	x2, x2, x3
 	add	x1, x1, x2
 	str	x0, [x1]
-	mov	w0, #1
-	add	w19, w19, w0
+	add	w19, w19, #1
 	b	L26
 L28:
 	mov	w0, #0

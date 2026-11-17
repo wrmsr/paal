@@ -22,10 +22,8 @@ _test:
 L2:
 	mov	w2, w0
 	ldrb	w0, [x1]
-	cmp	w0, #0
-	beq	L5
-	mov	x3, #1
-	add	x1, x1, x3
+	cbz	w0, L5
+	add	x1, x1, #1
 	cmp	w2, w0
 	ble	L2
 	mov	w0, w2

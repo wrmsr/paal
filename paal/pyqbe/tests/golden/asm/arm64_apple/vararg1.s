@@ -6,21 +6,18 @@ _f:
 	stp	x29, x30, [sp, -48]!
 	mov	x29, sp
 	add	x0, x29, #48
-	mov	x1, #0
-	add	x0, x0, x1
+	add	x0, x0, #0
 	add	x1, x29, #16
 	str	x0, [x1]
 	add	x0, x29, #16
 	ldr	x0, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	add	x1, x29, #16
 	str	x0, [x1]
 	add	x0, x29, #16
 	ldr	x0, [x0]
 	ldr	d0, [x0]
-	mov	x1, #8
-	add	x0, x0, x1
+	add	x0, x0, #8
 	add	x1, x29, #16
 	str	x0, [x1]
 	ldp	x29, x30, [sp], 48
@@ -35,8 +32,7 @@ _g:
 	stp	x29, x30, [sp, -48]!
 	mov	x29, sp
 	add	x1, x29, #48
-	mov	x2, #0
-	add	x1, x1, x2
+	add	x1, x1, #0
 	add	x2, x29, #16
 	str	x1, [x2]
 	add	x1, x29, #16

@@ -5,9 +5,8 @@ test:
 	hint	#34
 	stp	x29, x30, [sp, -32]!
 	mov	x29, sp
-	mov	x1, #8
 	add	x0, x29, #16
-	add	x1, x0, x1
+	add	x1, x0, #8
 	mov	w0, #16
 	sdiv	w17, w1, w0
 	msub	w0, w17, w0, w1

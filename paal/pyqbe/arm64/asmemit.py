@@ -35,6 +35,7 @@ from ..asmemit import con_key
 from ..asmemit import ins_memo
 from ..asmemit import remember
 from ..asmemit import symbol_name
+from ..bits import MASK32
 from ..bits import MASK64
 from ..bits import bit
 from ..check import check
@@ -55,6 +56,7 @@ from ..types import KW
 from ..types import KX
 from ..types import NCMP
 from ..types import RCON
+from ..types import RMEM
 from ..types import RSLOT
 from ..types import RTMP
 from ..types import SEXT
@@ -79,8 +81,11 @@ from ..util import str_
 from .emit import _CTOA  # noqa: PLC2701
 from .emit import _E  # noqa: PLC2701
 from .emit import _V31  # noqa: PLC2701
+from .emit import JZERO
+from .emit import LOGICAL_OPS
 from .emit import _Arm64Emitfn  # noqa: PLC2701
 from .emit import _rname  # noqa: PLC2701
+from .emit import mem_operand
 from .isel import arm64_logimm
 from .types import IP1
 from .types import LR
@@ -212,6 +217,10 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                 c = e.fn.con[r.val]
                 n = c.bits
                 check(c.type == CBITS)
+                if i.op in LOGICAL_OPS:
+                    n &= MASK64 if k == KL else MASK32
+                    check(arm64_logimm(n, k))
+                    return n
                 if (n & MASK64) >> 24:
                     check(arm64_logimm(n, k))
                     return n & MASK64
@@ -231,6 +240,9 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                 return Arm64MemOffset(_reg(r.val, KL), 0)
             if rt == RSLOT:
                 return Arm64MemOffset(_X29, self._slot(r, e))
+            if rt == RMEM:
+                base, off = mem_operand(e.fn.mem[r.val])
+                return Arm64MemOffset(_reg(base, KL), off)
             return die('todo (arm emit): unhandled ref')
         return sp.arg
 
@@ -380,6 +392,8 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                 return con_key(e.fn.con[r.val])
             if t == RSLOT:
                 return (RSLOT, self._slot(r, e))
+            if t == RMEM:
+                return (RMEM, *mem_operand(e.fn.mem[r.val]))
             return (t, r.val)
         except Exception:  # noqa: BLE001
             return None
@@ -476,6 +490,17 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                     self._sp_add('add', o - 16)
                 emit('ret')
             elif jt == J.jmp:
+                if b.s1 is not b.link:
+                    asm.emit('b', self._label(b.s1))
+            elif jt in JZERO:
+                mns, jk = JZERO[jt]
+                rn = _reg(self._jzreg(b, jk, e), jk)
+                if b.link is b.s2:
+                    b.s1, b.s2 = b.s2, b.s1
+                    n = 0
+                else:
+                    n = 1
+                asm.emit(mns[n], rn, self._label(b.s2))
                 if b.s1 is not b.link:
                     asm.emit('b', self._label(b.s1))
             else:

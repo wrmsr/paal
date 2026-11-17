@@ -1,0 +1,86 @@
+# A jnz on the result of a shift by a variable count, in the shift's own block (docs/72). amd64 branched on the
+# shift's flags - and x86 leaves the flags as they were when the count is zero: the branch then went the way the
+# instruction before the shift had left them. Each function is called with a count of zero and a result that is
+# not zero, after a subtraction that left ZF set (or, for the last, clear with a result of zero).
+
+export function w $shr(l %p, w %a, w %b, w %c, w %d) {
+@start
+	%s =w sub %a, %b
+	storew %s, %p
+	%t =w shr %c, %d
+	jnz %t, @t, @f
+@t
+	ret 1
+@f
+	ret 2
+}
+
+export function w $sar(l %p, w %a, w %b, w %c, w %d) {
+@start
+	%s =w sub %a, %b
+	storew %s, %p
+	%t =w sar %c, %d
+	jnz %t, @t, @f
+@t
+	ret 1
+@f
+	ret 2
+}
+
+export function w $shll(l %p, l %a, l %b, l %c, l %d) {
+@start
+	%s =l sub %a, %b
+	storel %s, %p
+	%t =l shl %c, %d
+	%u =w cnel %t, 0
+	jnz %u, @t, @f
+@t
+	ret 1
+@f
+	ret 2
+}
+
+export function w $zero(l %p, w %a, w %b, w %c, w %d) {
+@start
+	%s =w sub %a, %b
+	storew %s, %p
+	%t =w shr %c, %d
+	jnz %t, @t, @f
+@t
+	ret 1
+@f
+	ret 2
+}
+
+# a constant count that is not zero does set them: this one keeps its flags
+export function w $con(l %p, w %a, w %b, w %c) {
+@start
+	%s =w sub %a, %b
+	storew %s, %p
+	%t =w shr %c, 3
+	jnz %t, @t, @f
+@t
+	ret 1
+@f
+	ret 2
+}
+
+# >>> driver
+# #include <stdio.h>
+# extern int shr(long long *, int, int, int, int), sar(long long *, int, int, int, int);
+# extern int shll(long long *, long long, long long, long long, long long);
+# extern int zero(long long *, int, int, int, int), con(long long *, int, int, int);
+# int main() {
+# 	long long x = 0;
+# 	printf("%d %d %d %d\n", shr(&x, 7, 7, 5, 0), sar(&x, 7, 7, -5, 0), shll(&x, 7, 7, 5, 0), zero(&x, 7, 6, 0, 0));
+# 	printf("%d %d %d %d\n", shr(&x, 7, 6, 5, 3), sar(&x, 7, 6, 5, 1), shll(&x, 7, 6, 0, 4), zero(&x, 7, 7, 5, 9));
+# 	printf("%d %d\n", con(&x, 7, 7, 8), con(&x, 7, 6, 7));
+# 	return 0;
+# }
+# <<<
+
+# >>> output
+# 1 1 1 2
+# 2 1 2 2
+# 1 2
+# <<<

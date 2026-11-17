@@ -10,8 +10,7 @@ _test:
 L2:
 	sdiv	w17, w1, w0
 	msub	w1, w17, w0, w1
-	cmp	w1, #0
-	beq	L4
+	cbz	w1, L4
 	mov	w17, w0
 	mov	w0, w1
 	mov	w1, w17

@@ -1,3 +1,4 @@
+import _signal  # type: ignore[import-not-found]
 import dis
 import threading
 import time
@@ -221,6 +222,28 @@ def _runs_under_monitoring(code: types.CodeType) -> bool:
     return marks_of(code).compile_under_instrumentation
 
 
+# The synchronous signals: a fault is the faulting thread's own, and stays deliverable to it.
+_OWN_SIGNALS = ('SIGSEGV', 'SIGBUS', 'SIGFPE', 'SIGILL', 'SIGTRAP', 'SIGABRT', 'SIGSYS')
+
+
+def _take_no_signals() -> None:
+    # The JIT's own threads take no signals (docs/72). Python runs a signal's handler on the main thread, but the C
+    # handler that notes it runs on whichever thread the kernel hands the signal to - and a CPU-time timer's
+    # (ITIMER_VIRTUAL, ITIMER_PROF: the whole process's time) is handed to the thread that was running when it
+    # expired: a compile thread as often as not, at a moment that has nothing to do with what the main thread is
+    # doing. In a program with no threads of its own that is new - its timer used to expire in the main thread,
+    # between two of its instructions (CPython's test_itimer_virtual met an expiry after its handler had disarmed
+    # the timer) - and on a system that hands a process's signals to any thread, so is every other signal's. With
+    # every asynchronous signal blocked here, the kernel hands them to the program's threads as if these were not
+    # there.
+    # (the C module's functions: `signal`'s own wrap them to turn every number into an enum member, which run in
+    # each compile thread was calls enough of the enum machinery for it to be queued for compiling)
+    if not hasattr(_signal, 'pthread_sigmask'):
+        return
+    own = {getattr(_signal, name) for name in _OWN_SIGNALS if hasattr(_signal, name)}
+    _signal.pthread_sigmask(_signal.SIG_BLOCK, {s for s in _signal.valid_signals() if s not in own})
+
+
 class JitRuntime:
     def __init__(
             self,
@@ -315,6 +338,7 @@ class JitRuntime:
         # timed out mid-compile - that thread still exits once the compile is done. With `worker`, this thread's text
         # stage is a subprocess of its own (docs/54): several compile threads then run pyqbe and pyasm at once, each in
         # its own process, while the in-process stage stays one compile at a time.
+        _take_no_signals()
         _rt.set_thread_disabled(True)
         stage = WorkerTextStage() if worker else None
         set_text_stage(stage)

@@ -89,6 +89,9 @@ each entry gets added when a case is met, without waiting for a full audit.
   code object dies: another thread may still be running the old code, and there is no safe point to free it. So a
   class referenced by a recompiled function's caches holds a few extra references for as long as that function's
   code object lives (at most a handful of compiles per function). `get_code_state(fn)['retired']` counts them.
+- **The compile threads take no signals** (docs/72): they block every asynchronous one, so the kernel delivers a
+  signal - a CPU-time timer's above all - to a thread of the program's, as it did before the JIT was installed.
+  A tool that sends a signal to *every* thread to sample it will not hear from these.
 - **Compilation runs on its own thread** and allocates while it works. Code timed while a compile is in flight is
   perturbed, partly through stop-the-world collections. `paal.testing.wait_jit_idle` exists for measurements. So is
   code that counts objects: `len(gc.get_objects())` taken on either side of a few lines can differ, by what the
@@ -129,6 +132,16 @@ each entry gets added when a case is met, without waiting for a full audit.
   lambda made on every call - is compiled without its globals' forms and watched cells (docs/63): by the time its
   code is compiled the function is gone, and a dict that is not some module's cannot be found again without being
   held. The same function in a module, or one that lives on in any namespace, is compiled with them.
+
+## Depth
+
+- **Deep recursion uses the machine stack.** The interpreter makes a Python-to-Python call inside its own loop, on
+  no machine stack at all, so with `sys.setrecursionlimit(100_000)` it recurses 90,000 deep in an 8 MB thread
+  stack. Compiled code makes each call on the machine stack - about 150 bytes a level once the caller and callee
+  are both at the optimizing tier, several times that while calls still alternate with the interpreter - and at
+  the stack's end raises `RecursionError: Stack overflow`, as the interpreter does for recursion through C. With
+  the default limit of 1,000 nothing changes; a program that raises the limit past some tens of thousands and
+  relies on reaching it needs a larger thread stack under paal (CPython's `test_call.test_super_deep`, docs/72).
 
 ## Introspection of compiled code
 

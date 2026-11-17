@@ -14,6 +14,8 @@ from ..cfg import iter_blks
 from ..check import check
 from ..check import err
 from ..check import nn
+from ..load import loadsz
+from ..load import storesz
 from ..ops import JJF
 from ..ops import NOP
 from ..ops import OALLOC
@@ -21,19 +23,27 @@ from ..ops import OALLOC1
 from ..ops import OFLAG
 from ..ops import J
 from ..ops import O
+from ..ops import is_load
+from ..ops import is_store
 from ..ops import optab
 from ..types import CADDR
 from ..types import CALL
 from ..types import CBITS
+from ..types import CIEQ
+from ..types import CINE
 from ..types import CON_Z
 from ..types import KL
 from ..types import KW
+from ..types import MEM
 from ..types import RCON
 from ..types import RTMP
 from ..types import SEXT
 from ..types import SLOT
 from ..types import STHR
 from ..types import TMP
+from ..types import TMP0
+from ..types import UINS
+from ..types import Addr
 from ..types import Blk
 from ..types import Con
 from ..types import Fn
@@ -43,6 +53,7 @@ from ..types import Ref
 from ..types import Sym
 from ..types import kbase
 from ..types import kwide
+from ..types import req
 from ..types import rtype
 from ..util import ISCMP
 from ..util import Context
@@ -135,6 +146,29 @@ _SELKIND: ta.Sequence[int] = tuple(
     _SCALL if op == O.call else
     _SNOP if op == O.nop else
     _SEMIT
+    for op in range(NOP)
+)
+
+# The jump an integer's (in)equality with zero is, by the compare's class and its condition: jnz and its kin (ops.J).
+_JZERO: ta.Mapping[int, ta.Mapping[int, int]] = {
+    KW: {CIEQ: J.jz, CINE: J.jnz},
+    KL: {CIEQ: J.jzl, CINE: J.jnzl},
+}
+
+# The integer instructions that take a constant second argument as an immediate - not in qbe, which moves every
+# constant but a compare's into a register first - and which of its immediate forms each takes.
+_IMM_NONE = 0
+_IMM_ADD = 1  # a 12-bit immediate, or one shifted left by 12; of a negative constant, the sub of its positive
+_IMM_SUB = 2  # the same, the other way
+_IMM_LOGICAL = 3  # a bitmask immediate (arm64_logimm)
+_IMM_SHIFT = 4  # the amount, which a register's low bits would be
+
+_IMMKIND: ta.Sequence[int] = tuple(
+    _IMM_ADD if op == O.add else
+    _IMM_SUB if op == O.sub else
+    _IMM_LOGICAL if op in (O.and_, O.or_, O.xor) else
+    _IMM_SHIFT if op in (O.shl, O.shr, O.sar) else
+    _IMM_NONE
     for op in range(NOP)
 )
 
@@ -239,6 +273,50 @@ class _Arm64Isel:
                 return True
         return False
 
+    def _selimm(self, i: Ins, kind: int, fn: Fn) -> bool:
+        """
+        Not in qbe. Whether the second argument of an integer instruction - of class Kw or Kl, one of `_IMMKIND`'s -
+        stays a constant: an immediate the instruction encodes, which the emitters print (`%1`). To get there the
+        arguments of a commutative instruction may be swapped, an add of a negative made the sub of its positive (and
+        a sub an add), and the constant replaced by the one the immediate is: its low word for a Kw instruction, a
+        shift's amount taken modulo the width as the register form takes it.
+        """
+
+        arg = i.arg
+        k = i.cls
+        r = arg[1]
+        swap = False
+        if r.type != RCON:
+            # (commutative: a constant first goes second)
+            r = arg[0]
+            if r.type != RCON or kind in (_IMM_SUB, _IMM_SHIFT):
+                return False
+            swap = True
+        c = fn.con[r.val]
+        bits = c.bits
+        if c.type != CBITS or type(bits) is not int:
+            return False
+        op = i.op
+        if kind == _IMM_LOGICAL:
+            if not arm64_logimm(bits, k):
+                return False
+            n = bits
+        elif kind == _IMM_SHIFT:
+            n = bits & (63 if k == KL else 31)
+            if not n:
+                return False  # (`lsl #0` is no instruction of its own: a shift by nothing is left as it was)
+        else:
+            cls_, n = _imm(c, k)
+            if cls_ in (_INLO12, _INHI12):
+                op = O.sub if kind == _IMM_ADD else O.add
+            elif cls_ not in (_IPLO12, _IPHI12):
+                return False
+        if swap:
+            arg[0] = arg[1]
+        i.op = op
+        arg[1] = r if n == bits else get_con(n, fn)
+        return True
+
     def _sel(self, i: Ins, fn: Fn) -> None:
         """
         qbe sel(), of an instruction the caller gives up (qbe passes a copy): where it is emitted, it is the instruction
@@ -274,11 +352,14 @@ class _Arm64Isel:
         # (_fixarg leaves a temporary that names no fast local as it is: most arguments)
         tmp = fn.tmp
         arg = i.arg
-        acls = optab[i.op].argcls
         k = i.cls
+        imm = k in (KW, KL) and (ik := _IMMKIND[i.op]) != _IMM_NONE and self._selimm(i, ik, fn)
+        acls = optab[i.op].argcls
         r = arg[0]
         if r.type != RTMP or tmp[r.val].slot != -1:
             arg[0] = self._fixarg(r, acls[0][k], False, fn)
+        if imm:
+            return
         r = arg[1]
         if r.type != RTMP or tmp[r.val].slot != -1:
             arg[1] = self._fixarg(r, acls[1][k], False, fn)
@@ -302,13 +383,103 @@ class _Arm64Isel:
         if ir is not None and use == 1:
             ok, ck, cc = is_cmp(ir.op)
             if ok:
+                if cc in (CIEQ, CINE) and ck in (KW, KL) and (x := self._zerocmp(ir.arg, ck, fn)) is not None:
+                    # (not in qbe) whether an integer is zero is a branch's own test - cbz, cbnz: no compare, no flags
+                    b.jmp.type = _JZERO[ck][cc]
+                    b.jmp.arg = x
+                    nopify(ir)
+                    return
                 if self._selcmp(ir.arg, ck, fn):
                     cc = cmpop(cc)
                 b.jmp.type = JJF + cc
                 nopify(ir)
                 return
+        if rt == RTMP and rv >= TMP0 and fn.tmp[rv].slot == -1:
+            # (not in qbe) any other value in a register: jnz as it is, its word tested by the branch (cbnz)
+            b.jmp.arg = r
+            return
         self._selcmp([r, CON_Z], KW, fn)
         b.jmp.type = J.jfine
+
+    def _zerocmp(self, arg: list[Ref], k: int, fn: Fn) -> Ref | None:
+        """What an integer (in)equality compares with zero, where that is a temporary a branch can test - or None."""
+
+        x, r = arg
+        if r.type != RCON:
+            x, r = r, x
+            if r.type != RCON:
+                return None
+        if x.type != RTMP or x.val < TMP0 or fn.tmp[x.val].slot != -1:
+            return None
+        c = fn.con[r.val]
+        bits = c.bits
+        if c.type != CBITS or type(bits) is not int or (wrap32(bits) if k == KW else bits) != 0:
+            return None
+        return x
+
+    def _seladdr(self, fn: Fn) -> None:
+        """
+        Not in qbe, whose arm64 selection leaves every address in a register (its amd64 one has the like). An
+        `add base, offset` that is nothing but an address - each of its uses the address of a load or of a store, and
+        the offset one each of them encodes beside a base register: a multiple of the access's size, up to 4095 of
+        them (the scaled unsigned form; pyasm has no unscaled one, so a negative offset stays an add) - becomes their
+        memory operand `[base, #offset]` (a Mem, as amd64's are: the spiller and the register allocator keep its base
+        in a register), and is not computed at all. Requires uses.
+        """
+
+        tmp = fn.tmp
+        con = fn.con
+        mem = fn.mem
+        add = O.add
+        for b in iter_blks(fn):
+            for i in b.ins:
+                if i.op != add or i.cls != KL:
+                    continue
+                to = i.to
+                if to.type != RTMP or to.val < TMP0:
+                    continue
+                base, r = i.arg
+                if r.type != RCON:
+                    base, r = r, base
+                    if r.type != RCON:
+                        continue
+                # (a base that is a machine register, or the address of a fast local, is left alone - and one with more
+                # than one definition, which is not the same value everywhere its sum is used)
+                if base.type != RTMP or base.val < TMP0:
+                    continue
+                tb = tmp[base.val]
+                if tb.slot != -1 or tb.ndef != 1:
+                    continue
+                c = con[r.val]
+                off = c.bits
+                if c.type != CBITS or type(off) is not int or not 0 <= off <= 4095 * 8:
+                    continue
+                t = tmp[to.val]
+                uses = t.use
+                if t.ndef != 1 or not uses:
+                    continue
+                for u in uses:
+                    ui = u.u_ins
+                    if u.type != UINS or ui is None:
+                        break
+                    if is_load(ui.op):
+                        sz = loadsz(ui)
+                        if not req(ui.arg[0], to):
+                            break
+                    elif is_store(ui.op):
+                        sz = storesz(ui)
+                        if not req(ui.arg[1], to) or req(ui.arg[0], to):
+                            break
+                    else:
+                        break
+                    if off % sz or off // sz > 4095:
+                        break
+                else:
+                    for u in uses:
+                        ui = nn(u.u_ins)
+                        mem.append(Addr(Con(CBITS, bits=off), base, R, 1))
+                        ui.arg[0 if is_load(ui.op) else 1] = MEM(len(mem) - 1)
+                    nopify(i)
 
     def arm64_isel(self, fn: Fn) -> None:
         # assign slots to fast allocs
@@ -331,6 +502,8 @@ class _Arm64Isel:
                     nopify(i)
             al += 1
             n *= 2
+
+        self._seladdr(fn)
 
         ctx = self._ctx
         sel = self._sel

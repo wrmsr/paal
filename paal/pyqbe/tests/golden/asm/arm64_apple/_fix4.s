@@ -10,8 +10,7 @@ L2:
 	mov	w2, #10000
 	cmp	w1, w2
 	beq	L9
-	mov	w2, #2
-	add	w0, w0, w2
+	add	w0, w0, #2
 	mov	w2, #3
 L5:
 	mul	w3, w2, w2
@@ -19,14 +18,11 @@ L5:
 	bgt	L8
 	sdiv	w17, w0, w2
 	msub	w3, w17, w2, w0
-	cmp	w3, #0
-	beq	L2
-	mov	w3, #2
-	add	w2, w2, w3
+	cbz	w3, L2
+	add	w2, w2, #2
 	b	L5
 L8:
-	mov	w2, #1
-	add	w1, w1, w2
+	add	w1, w1, #1
 	b	L2
 L9:
 	adrp	x1, _a@page

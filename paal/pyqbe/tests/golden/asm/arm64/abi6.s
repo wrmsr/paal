@@ -16,67 +16,52 @@ f:
 	str	d9, [x29, 48]
 	ldr	d8, [x29, 80]
 	fmov	d9, d6
-	mov	x1, #8
 	add	x0, x29, #32
-	add	x0, x0, x1
+	add	x0, x0, #8
 	str	s5, [x0]
-	mov	x1, #4
 	add	x0, x29, #32
-	add	x0, x0, x1
+	add	x0, x0, #4
 	str	s4, [x0]
-	mov	x1, #0
 	add	x0, x29, #32
-	add	x0, x0, x1
+	add	x0, x0, #0
 	str	s3, [x0]
-	mov	x1, #8
 	add	x0, x29, #16
-	add	x0, x0, x1
+	add	x0, x0, #8
 	str	s2, [x0]
-	mov	x1, #4
 	add	x0, x29, #16
-	add	x0, x0, x1
+	add	x0, x0, #4
 	str	s1, [x0]
-	mov	x1, #0
 	add	x0, x29, #16
-	add	x0, x0, x1
+	add	x0, x0, #0
 	str	s0, [x0]
-	mov	x1, #8
 	add	x0, x29, #16
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	s2, [x0]
-	mov	x1, #4
 	add	x0, x29, #16
-	add	x0, x0, x1
+	add	x0, x0, #4
 	ldr	s1, [x0]
-	mov	x1, #0
 	add	x0, x29, #16
-	add	x0, x0, x1
+	add	x0, x0, #0
 	ldr	s0, [x0]
 	bl	phfa3
-	mov	x1, #8
 	add	x0, x29, #32
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	s2, [x0]
-	mov	x1, #4
 	add	x0, x29, #32
-	add	x0, x0, x1
+	add	x0, x0, #4
 	ldr	s1, [x0]
-	mov	x1, #0
 	add	x0, x29, #32
-	add	x0, x0, x1
+	add	x0, x0, #0
 	ldr	s0, [x0]
 	bl	phfa3
-	mov	x1, #8
 	add	x0, x29, #64
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	s2, [x0]
-	mov	x1, #4
 	add	x0, x29, #64
-	add	x0, x0, x1
+	add	x0, x0, #4
 	ldr	s1, [x0]
-	mov	x1, #0
 	add	x0, x29, #64
-	add	x0, x0, x1
+	add	x0, x0, #0
 	ldr	s0, [x0]
 	bl	phfa3
 	fmov	d0, d9

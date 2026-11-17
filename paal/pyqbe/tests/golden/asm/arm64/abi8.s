@@ -47,9 +47,8 @@ qfn1:
 	str	d8, [x29, 32]
 	fmov	s8, s0
 	mov	w19, w0
-	mov	x2, #0
 	add	x0, x29, #24
-	add	x0, x0, x2
+	add	x0, x0, #0
 	str	x1, [x0]
 	mov	w1, #1
 	adrp	x0, ctoqbestr
@@ -83,9 +82,8 @@ qfn2:
 	str	d8, [x29, 32]
 	fmov	s8, s0
 	mov	w19, w0
-	mov	x2, #0
 	add	x0, x29, #24
-	add	x0, x0, x2
+	add	x0, x0, #0
 	str	x1, [x0]
 	mov	w1, #2
 	adrp	x0, ctoqbestr
@@ -119,9 +117,8 @@ qfn3:
 	str	d8, [x29, 32]
 	fmov	s8, s0
 	mov	w19, w0
-	mov	x2, #0
 	add	x0, x29, #24
-	add	x0, x0, x2
+	add	x0, x0, #0
 	str	x1, [x0]
 	mov	w1, #3
 	adrp	x0, ctoqbestr
@@ -151,13 +148,11 @@ qfn4:
 	hint	#34
 	stp	x29, x30, [sp, -32]!
 	mov	x29, sp
-	mov	x1, #4
 	add	x0, x29, #24
-	add	x0, x0, x1
+	add	x0, x0, #4
 	str	s1, [x0]
-	mov	x1, #0
 	add	x0, x29, #24
-	add	x0, x0, x1
+	add	x0, x0, #0
 	str	s0, [x0]
 	mov	w1, #4
 	adrp	x0, ctoqbestr
@@ -213,13 +208,11 @@ qfn6:
 	hint	#34
 	stp	x29, x30, [sp, -32]!
 	mov	x29, sp
-	mov	x3, #8
 	add	x2, x29, #16
-	add	x2, x2, x3
+	add	x2, x2, #8
 	str	x1, [x2]
-	mov	x2, #0
 	add	x1, x29, #16
-	add	x1, x1, x2
+	add	x1, x1, #0
 	str	x0, [x1]
 	mov	w1, #6
 	adrp	x0, ctoqbestr
@@ -347,17 +340,14 @@ qfn11:
 	hint	#34
 	stp	x29, x30, [sp, -48]!
 	mov	x29, sp
-	mov	x1, #16
 	add	x0, x29, #24
-	add	x0, x0, x1
+	add	x0, x0, #16
 	str	d2, [x0]
-	mov	x1, #8
 	add	x0, x29, #24
-	add	x0, x0, x1
+	add	x0, x0, #8
 	str	d1, [x0]
-	mov	x1, #0
 	add	x0, x29, #24
-	add	x0, x0, x1
+	add	x0, x0, #0
 	str	d0, [x0]
 	mov	w1, #11
 	adrp	x0, ctoqbestr
@@ -381,10 +371,8 @@ main:
 	hint	#34
 	stp	x29, x30, [sp, -64]!
 	mov	x29, sp
-	mov	x0, #16
-	sub	sp, sp, x0
-	mov	x0, #0
-	add	x0, sp, x0
+	sub	sp, sp, #16
+	add	x0, sp, #0
 	adrp	x1, ".Lfp2"
 	add	x1, x1, #:lo12:".Lfp2"
 	ldr	s0, [x1]
@@ -414,12 +402,10 @@ main:
 	add	x0, x0, #:lo12:".Lfp1"
 	ldr	s0, [x0]
 	bl	cfn0
-	mov	x0, #16
-	add	sp, sp, x0
-	mov	x1, #0
+	add	sp, sp, #16
 	adrp	x0, fi1
 	add	x0, x0, #:lo12:fi1
-	add	x0, x0, x1
+	add	x0, x0, #0
 	ldr	x1, [x0]
 	adrp	x0, ".Lfp3"
 	add	x0, x0, #:lo12:".Lfp3"
@@ -429,52 +415,42 @@ main:
 	adrp	x0, ".Lfp4"
 	add	x0, x0, #:lo12:".Lfp4"
 	ldr	s0, [x0]
-	mov	x1, #0
 	adrp	x0, fi2
 	add	x0, x0, #:lo12:fi2
-	add	x0, x0, x1
+	add	x0, x0, #0
 	ldr	x1, [x0]
 	mov	w0, #1
 	bl	cfn2
-	mov	x1, #0
 	adrp	x0, fi3
 	add	x0, x0, #:lo12:fi3
-	add	x0, x0, x1
+	add	x0, x0, #0
 	ldr	x1, [x0]
 	adrp	x0, ".Lfp3"
 	add	x0, x0, #:lo12:".Lfp3"
 	ldr	s0, [x0]
 	mov	w0, #1
 	bl	cfn3
-	mov	x1, #4
 	adrp	x0, ss
 	add	x0, x0, #:lo12:ss
-	add	x0, x0, x1
+	add	x0, x0, #4
 	ldr	s1, [x0]
-	mov	x1, #0
 	adrp	x0, ss
 	add	x0, x0, #:lo12:ss
-	add	x0, x0, x1
+	add	x0, x0, #0
 	ldr	s0, [x0]
 	bl	cfn4
-	mov	x0, #16
-	sub	sp, sp, x0
-	mov	x0, #8
-	add	x0, sp, x0
+	sub	sp, sp, #16
+	add	x0, sp, #8
 	adrp	x1, ".Lfp2"
 	add	x1, x1, #:lo12:".Lfp2"
 	ldr	s0, [x1]
 	str	s0, [x0]
-	mov	x0, #0
-	add	x1, sp, x0
-	mov	x2, #0
+	add	x1, sp, #0
 	adrp	x0, ss
 	add	x0, x0, #:lo12:ss
-	add	x0, x0, x2
+	add	x0, x0, #0
 	ldr	x0, [x0]
-	mov	x2, #0
-	add	x1, x1, x2
-	str	x0, [x1]
+	str	x0, [x1, #0]
 	mov	x0, #10
 	adrp	x1, ".Lfp1"
 	add	x1, x1, #:lo12:".Lfp1"
@@ -498,39 +474,28 @@ main:
 	add	x1, x1, #:lo12:".Lfp1"
 	ldr	d0, [x1]
 	bl	cfn5
-	mov	x0, #16
-	add	sp, sp, x0
-	mov	x1, #8
+	add	sp, sp, #16
 	adrp	x0, lb
 	add	x0, x0, #:lo12:lb
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
-	mov	x2, #0
 	adrp	x0, lb
 	add	x0, x0, #:lo12:lb
-	add	x0, x0, x2
+	add	x0, x0, #0
 	ldr	x0, [x0]
 	bl	cfn6
-	mov	x0, #16
-	sub	sp, sp, x0
-	mov	x0, #0
-	add	x1, sp, x0
-	mov	x2, #0
+	sub	sp, sp, #16
+	add	x1, sp, #0
 	adrp	x0, lb
 	add	x0, x0, #:lo12:lb
-	add	x0, x0, x2
+	add	x0, x0, #0
 	ldr	x0, [x0]
-	mov	x2, #0
-	add	x2, x1, x2
-	str	x0, [x2]
-	mov	x2, #8
+	str	x0, [x1, #0]
 	adrp	x0, lb
 	add	x0, x0, #:lo12:lb
-	add	x0, x0, x2
+	add	x0, x0, #8
 	ldr	x0, [x0]
-	mov	x2, #8
-	add	x1, x1, x2
-	str	x0, [x1]
+	str	x0, [x1, #8]
 	mov	w6, #0
 	mov	w5, #0
 	mov	w4, #0
@@ -539,28 +504,19 @@ main:
 	mov	w1, #0
 	mov	w0, #0
 	bl	cfn7
-	mov	x0, #16
-	add	sp, sp, x0
-	mov	x0, #16
-	sub	sp, sp, x0
-	mov	x0, #0
-	add	x1, sp, x0
-	mov	x2, #0
+	add	sp, sp, #16
+	sub	sp, sp, #16
+	add	x1, sp, #0
 	adrp	x0, lb
 	add	x0, x0, #:lo12:lb
-	add	x0, x0, x2
+	add	x0, x0, #0
 	ldr	x0, [x0]
-	mov	x2, #0
-	add	x2, x1, x2
-	str	x0, [x2]
-	mov	x2, #8
+	str	x0, [x1, #0]
 	adrp	x0, lb
 	add	x0, x0, #:lo12:lb
-	add	x0, x0, x2
+	add	x0, x0, #8
 	ldr	x0, [x0]
-	mov	x2, #8
-	add	x1, x1, x2
-	str	x0, [x1]
+	str	x0, [x1, #8]
 	mov	w7, #0
 	mov	w6, #0
 	mov	w5, #0
@@ -570,72 +526,56 @@ main:
 	mov	w1, #0
 	mov	w0, #0
 	bl	cfn8
-	mov	x0, #16
-	add	sp, sp, x0
-	mov	x1, #0
+	add	sp, sp, #16
 	adrp	x0, big
 	add	x0, x0, #:lo12:big
-	add	x0, x0, x1
+	add	x0, x0, #0
 	ldrb	w0, [x0]
-	mov	x2, #0
 	add	x1, x29, #44
-	add	x1, x1, x2
+	add	x1, x1, #0
 	strb	w0, [x1]
-	mov	x1, #1
 	adrp	x0, big
 	add	x0, x0, #:lo12:big
-	add	x0, x0, x1
+	add	x0, x0, #1
 	ldr	x0, [x0]
-	mov	x2, #1
 	add	x1, x29, #44
-	add	x1, x1, x2
+	add	x1, x1, #1
 	str	x0, [x1]
-	mov	x1, #9
 	adrp	x0, big
 	add	x0, x0, #:lo12:big
-	add	x0, x0, x1
+	add	x0, x0, #9
 	ldr	x0, [x0]
-	mov	x2, #9
 	add	x1, x29, #44
-	add	x1, x1, x2
+	add	x1, x1, #9
 	str	x0, [x1]
 	add	x0, x29, #44
 	bl	cfn9
-	mov	x1, #0
 	adrp	x0, big
 	add	x0, x0, #:lo12:big
-	add	x0, x0, x1
+	add	x0, x0, #0
 	ldrb	w0, [x0]
-	mov	x2, #0
 	add	x1, x29, #24
-	add	x1, x1, x2
+	add	x1, x1, #0
 	strb	w0, [x1]
-	mov	x1, #1
 	adrp	x0, big
 	add	x0, x0, #:lo12:big
-	add	x0, x0, x1
+	add	x0, x0, #1
 	ldr	x0, [x0]
-	mov	x2, #1
 	add	x1, x29, #24
-	add	x1, x1, x2
+	add	x1, x1, #1
 	str	x0, [x1]
-	mov	x1, #9
 	adrp	x0, big
 	add	x0, x0, #:lo12:big
-	add	x0, x0, x1
+	add	x0, x0, #9
 	ldr	x0, [x0]
-	mov	x2, #9
 	add	x1, x29, #24
-	add	x1, x1, x2
+	add	x1, x1, #9
 	str	x0, [x1]
-	mov	x0, #16
-	sub	sp, sp, x0
-	mov	x0, #8
-	add	x1, sp, x0
+	sub	sp, sp, #16
+	add	x1, sp, #8
 	mov	x0, #11
 	str	x0, [x1]
-	mov	x0, #0
-	add	x1, sp, x0
+	add	x1, sp, #0
 	add	x0, x29, #24
 	str	x0, [x1]
 	adrp	x0, ".Lfp0"
@@ -650,22 +590,18 @@ main:
 	mov	w1, #0
 	mov	w0, #0
 	bl	cfn10
-	mov	x0, #16
-	add	sp, sp, x0
-	mov	x1, #16
+	add	sp, sp, #16
 	adrp	x0, ddd
 	add	x0, x0, #:lo12:ddd
-	add	x0, x0, x1
+	add	x0, x0, #16
 	ldr	d2, [x0]
-	mov	x1, #8
 	adrp	x0, ddd
 	add	x0, x0, #:lo12:ddd
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	d1, [x0]
-	mov	x1, #0
 	adrp	x0, ddd
 	add	x0, x0, #:lo12:ddd
-	add	x0, x0, x1
+	add	x0, x0, #0
 	ldr	d0, [x0]
 	bl	cfn11
 	mov	w0, #0

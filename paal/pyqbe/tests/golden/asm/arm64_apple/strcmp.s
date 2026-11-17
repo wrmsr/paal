@@ -7,17 +7,13 @@ _strcmp:
 	mov	x29, sp
 L1:
 	ldrsb	w2, [x0]
-	cmp	w2, #0
-	beq	L5
+	cbz	w2, L5
 	ldrsb	w3, [x1]
-	cmp	w3, #0
-	beq	L5
+	cbz	w3, L5
 	cmp	w2, w3
 	bne	L5
-	mov	x2, #1
-	add	x0, x0, x2
-	mov	x2, #1
-	add	x1, x1, x2
+	add	x0, x0, #1
+	add	x1, x1, #1
 	b	L1
 L5:
 	uxtb	w0, w2

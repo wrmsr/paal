@@ -10,10 +10,8 @@ alpha:
 .L2:
 	strb	w1, [x0]
 	mov	x5, x0
-	mov	x0, #1
-	add	x0, x5, x0
-	mov	w6, #1
-	add	w1, w1, w6
+	add	x0, x0, #1
+	add	w1, w1, #1
 	cmp	x4, x5
 	bne	.L2
 	add	x1, x2, x3
@@ -40,66 +38,50 @@ test:
 	mov	w1, #97
 	add	x0, x29, #76
 	bl	alpha
-	mov	x1, #0
 	add	x0, x29, #76
-	add	x0, x0, x1
+	add	x0, x0, #0
 	ldrb	w0, [x0]
-	mov	x2, #0
 	add	x1, x29, #36
-	add	x1, x1, x2
+	add	x1, x1, #0
 	strb	w0, [x1]
-	mov	x1, #1
 	add	x0, x29, #76
-	add	x0, x0, x1
+	add	x0, x0, #1
 	ldr	x0, [x0]
-	mov	x2, #1
 	add	x1, x29, #36
-	add	x1, x1, x2
+	add	x1, x1, #1
 	str	x0, [x1]
-	mov	x1, #9
 	add	x0, x29, #76
-	add	x0, x0, x1
+	add	x0, x0, #9
 	ldr	x0, [x0]
-	mov	x2, #9
 	add	x1, x29, #36
-	add	x1, x1, x2
+	add	x1, x1, #9
 	str	x0, [x1]
-	mov	x1, #0
 	add	x0, x29, #56
-	add	x0, x0, x1
+	add	x0, x0, #0
 	ldrb	w0, [x0]
-	mov	x2, #0
 	add	x1, x29, #16
-	add	x1, x1, x2
+	add	x1, x1, #0
 	strb	w0, [x1]
-	mov	x1, #1
 	add	x0, x29, #56
-	add	x0, x0, x1
+	add	x0, x0, #1
 	ldr	x0, [x0]
-	mov	x2, #1
 	add	x1, x29, #16
-	add	x1, x1, x2
+	add	x1, x1, #1
 	str	x0, [x1]
-	mov	x1, #9
 	add	x0, x29, #56
-	add	x0, x0, x1
+	add	x0, x0, #9
 	ldr	x0, [x0]
-	mov	x2, #9
 	add	x1, x29, #16
-	add	x1, x1, x2
+	add	x1, x1, #9
 	str	x0, [x1]
-	mov	x0, #32
-	sub	sp, sp, x0
-	mov	x0, #16
-	add	x1, sp, x0
+	sub	sp, sp, #32
+	add	x1, sp, #16
 	add	x0, x29, #36
 	str	x0, [x1]
-	mov	x0, #8
-	add	x1, sp, x0
+	add	x1, sp, #8
 	mov	w0, #9
 	str	w0, [x1]
-	mov	x0, #0
-	add	x1, sp, x0
+	add	x1, sp, #0
 	mov	w0, #8
 	str	w0, [x1]
 	mov	w7, #7
@@ -111,8 +93,7 @@ test:
 	mov	w1, #1
 	add	x0, x29, #16
 	bl	fcb
-	mov	x0, #32
-	add	sp, sp, x0
+	add	sp, sp, #32
 	ldp	x29, x30, [sp], 96
 	ret
 .type test, @function

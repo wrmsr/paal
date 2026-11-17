@@ -5,8 +5,7 @@ test:
 	hint	#34
 	stp	x29, x30, [sp, -16]!
 	mov	x29, sp
-	cmp	w0, #0
-	bne	.L2
+	cbnz	w0, .L2
 	mov	w0, #0
 	b	.L3
 .L2:

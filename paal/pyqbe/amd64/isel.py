@@ -284,6 +284,17 @@ _HASPOB: ta.Sequence[bool] = tuple(bool(m & (1 << _POB)) for m in _MATCH)
 
 _ZFLAG: ta.Sequence[bool] = tuple(bool(o.zflag) for o in amd64_op())
 _LFLAG: ta.Sequence[bool] = tuple(bool(o.lflag) for o in amd64_op())
+_SHIFTS: ta.AbstractSet[int] = frozenset((O.shl, O.shr, O.sar))
+
+
+def _shift_sets_flags(i: Ins, fn: Fn) -> bool:
+    r = i.arg[1]
+    if r.type != RCON:
+        return False
+    c = fn.con[r.val]
+    bits = c.bits
+    return c.type == CBITS and type(bits) is int and (bits & (63 if i.cls == KL else 31)) != 0
+
 
 # the ops _opn numbers; every other op's result is a plain temporary to the matchers (2)
 _OPNOPS: ta.Sequence[bool] = tuple(op in (O.add, O.mul) for op in range(NOP))
@@ -695,14 +706,22 @@ class _Amd64Isel:
         if r.type != RTMP or tmp[r.val].slot != -1:
             arg[1] = self._fixarg(r, acls[1][k], i, 1, fn)
 
-    def _flagi(self, b: Blk, i0: int, i: int) -> int:
-        """Index of the flag-setting instruction before position i, or -1."""
+    def _flagi(self, b: Blk, i0: int, i: int, fn: Fn) -> int:
+        """
+        Index of the flag-setting instruction before position i, or -1.
+
+        Not in qbe: a shift sets the flags only when its count is not zero - x86 leaves them as they were for a count
+        of zero - so only a shift by a constant that is not zero modulo the width is one. A `jnz` on the result of a
+        shift by a register took the branch the instruction *before* the shift had set up, when the count was zero.
+        """
 
         ins = b.ins
         while i > i0:
             i -= 1
             op = ins[i].op
             if _ZFLAG[op]:
+                if op in _SHIFTS and not _shift_sets_flags(ins[i], fn):
+                    return -1
                 return i
             if _LFLAG[op]:
                 continue
@@ -721,7 +740,7 @@ class _Amd64Isel:
         r = b.ins[isel0].arg[0]
         check(rtype(r) == RTMP)
         t = fn.tmp[r.val]
-        fi = self._flagi(b, 0, isel0)
+        fi = self._flagi(b, 0, isel0, fn)
         cr = [R, R]
         gencmp = False
         gencpy = False
@@ -789,7 +808,7 @@ class _Amd64Isel:
             b.jmp.type = J.jmp
             b.s2 = None
             return
-        fi = self._flagi(b, 0, b.nins)
+        fi = self._flagi(b, 0, b.nins, fn)
         if fi == -1 or not req(b.ins[fi].to, r):
             self._selcmp([r, CON_Z], KW, False, fn)
             b.jmp.type = J.jfieq + CINE

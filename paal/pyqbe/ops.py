@@ -228,6 +228,13 @@ class J(enum.IntEnum):
     jffuo = enum.auto()
     hlt = enum.auto()
 
+    # Not in qbe: jnz's kin, for a target that branches on a register's being zero or not without a compare (arm64's
+    # cbz/cbnz; arm64/isel.py). Like jnz - whose test is of a word that is not zero - each takes its argument in a
+    # register through spilling and register allocation, and goes to s1 when its test holds.
+    jz = enum.auto()  # a word that is zero
+    jnzl = enum.auto()  # a long that is not zero
+    jzl = enum.auto()  # a long that is zero
+
 
 NJMP = len(J)  # qbe NJmp
 

@@ -1390,9 +1390,22 @@ paal_unary_not(PyObject *value)
 static PyObject *
 paal_for_iter(PyThreadState *tstate, _PyStackRef iter)
 {
-    (void)tstate;
-
     PyObject *iter_o = PyStackRef_AsPyObjectBorrow(iter);
+    if (Py_TYPE(iter_o) == &PyGen_Type) {
+        // a generator whose code is compiled is resumed directly (docs/72): ceval's FOR_ITER_GEN. What it returned
+        // at its end is dropped, as the loop drops the StopIteration that would carry it - and none is made.
+        PyObject *value;
+        int how = paal_rt_gen_resume(tstate, reinterpret_cast<PyGenObject *>(iter_o), nullptr, &value);
+        if (how == 0) {
+            return value;
+        }
+        if (how != PAAL_GEN_NOT_TAKEN) {
+            if (how == 1) {
+                Py_DECREF(value);
+            }
+            return nullptr;  // exhausted with no exception set, or the generator's own error
+        }
+    }
     iternextfunc func = Py_TYPE(iter_o)->tp_iternext;
     if (func == nullptr) {
         PyErr_Format(PyExc_TypeError, "'%.100s' object is not an iterator", Py_TYPE(iter_o)->tp_name);
@@ -1487,12 +1500,17 @@ paal_end_async_for(PyThreadState *tstate, PyObject *exc)
 static PyObject *paal_name_send = nullptr;  // 'send'
 
 static int
-paal_send(PyObject *receiver, PyObject *v, PyObject **out)
+paal_send(PyThreadState *tstate, PyObject *receiver, PyObject *v, PyObject **out)
 {
     // A generator or a coroutine itself - what ceval's SEND_GEN is for, and cannot do under a hook: its am_send is
     // gen_send_ex2 behind either `send` or `__next__`, answering with a status instead of a StopIteration made,
-    // raised, caught and taken apart again for every `await` that completes (a fifth of a chain of awaits).
+    // raised, caught and taken apart again for every `await` that completes (a fifth of a chain of awaits). And
+    // one whose code is compiled is resumed without gen_send_ex2 and the hook (docs/72).
     if (PyGen_CheckExact(receiver) || PyCoro_CheckExact(receiver)) {
+        int direct = paal_rt_gen_resume(tstate, reinterpret_cast<PyGenObject *>(receiver), v, out);
+        if (direct != PAAL_GEN_NOT_TAKEN) {
+            return direct;
+        }
         PySendResult how = Py_TYPE(receiver)->tp_as_async->am_send(receiver, v, out);
         return how == PYGEN_NEXT ? 0 : how == PYGEN_RETURN ? 1 : -1;
     }
@@ -2892,12 +2910,33 @@ paal_call_function_direct(
 {
     PyFunctionObject *func = reinterpret_cast<PyFunctionObject *>(PyStackRef_AsPyObjectBorrow(window[0]));
     PyCodeObject *code = reinterpret_cast<PyCodeObject *>(func->func_code);
-    if ((code->co_flags & (CO_VARARGS | CO_VARKEYWORDS | CO_OPTIMIZED)) != CO_OPTIMIZED ||
-            !_PyThreadState_HasStackSpace(tstate, code->co_framesize)) {
+    if ((code->co_flags & CO_OPTIMIZED) == 0) {
         return PAAL_NOT_HANDLED;
     }
     PyObject *kwnames = kwnames_slot != nullptr ? PyStackRef_AsPyObjectBorrow(*kwnames_slot) : nullptr;
     int nkw = kwnames != nullptr ? static_cast<int>(PyTuple_GET_SIZE(kwnames)) : 0;
+    if ((code->co_flags & (CO_VARARGS | CO_VARKEYWORDS)) != 0) {
+        // A callee that takes *args or **kwargs (docs/72): ceval's _PY_FRAME_GENERAL and _PY_FRAME_KW, with the
+        // interpreter's own binding - _PyEvalFramePushAndInit, which pushes the frame and runs initialize_locals:
+        // the tuple and the dict made, each TypeError the interpreter's. It takes the callable's reference and
+        // every argument's, on success and on failure alike, while the window is still on the caller's visible
+        // stack (as in ceval, whose stack pointer drops after it); then the window is gone, and the kwnames closed.
+        // Before this the call went to the function's vectorcall: an argument array made, a reference taken to
+        // each argument and to the function, and the frame evaluated through the hook.
+        _PyInterpreterFrame *callee = _PyEvalFramePushAndInit(
+            tstate, window[0], nullptr, args, static_cast<size_t>(total_args - nkw), kwnames, caller);
+        caller->stackpointer = window;
+        if (kwnames_slot != nullptr) {
+            PyStackRef_XCLOSE(*kwnames_slot);
+        }
+        if (callee == nullptr) {
+            return nullptr;
+        }
+        return paal_rt_eval_pushed_frame(tstate, callee);
+    }
+    if (!_PyThreadState_HasStackSpace(tstate, code->co_framesize)) {
+        return PAAL_NOT_HANDLED;
+    }
     if (nkw == 0 && code->co_argcount == total_args && code->co_kwonlyargcount == 0) {
         // the callable's reference moves to f_funcobj, each argument's to the callee's local
         _PyInterpreterFrame *callee = paal_frame_push(
@@ -3315,12 +3354,55 @@ paal_import_from(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t opa
 // a PUSH_NULL when the call has no `**`. Folds in _MAKE_CALLARGS_A_TUPLE (coerce a non-tuple callargs to a tuple, with
 // ceval's exact "argument after * must be iterable" rewrite) then PyObject_Call. Like paal_call, it leaves the input
 // stackrefs live - the generated code closes them on success, frame teardown on error. Owned result or NULL.
+//
+// A Python function, or a bound method of one, called with a tuple and no keywords - `f(*args)`, and
+// `f(*args, **kwargs)` with the dict empty - has its frame pushed here (docs/72): ceval's _PY_FRAME_EX, which ceval
+// itself cannot take under an eval-frame hook, so that every such call went PyObject_Call -> the method's vectorcall
+// -> the function's -> _PyEval_Vector -> the hook. The frame gets a reference of its own to the function, to a
+// method's self and to each of the tuple's items (as _PyEvalFramePushAndInit_Ex gives it), bound by the
+// interpreter's initialize_locals - so a callee with defaults, *args or **kwargs of its own is bound as the
+// interpreter binds it, and a wrong count is its TypeError - and is evaluated as any frame we push is. The window
+// is not touched: its contract with the generated code is the general path's.
+static const Py_ssize_t PAAL_EX_ARGS = 8;
+
 static PyObject *
-paal_call_function_ex(PyThreadState *tstate, _PyStackRef *slots)
+paal_call_function_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *slots)
 {
     PyObject *func = PyStackRef_AsPyObjectBorrow(slots[0]);
     PyObject *callargs = PyStackRef_AsPyObjectBorrow(slots[2]);
     PyObject *kwargs = PyStackRef_IsNull(slots[3]) ? nullptr : PyStackRef_AsPyObjectBorrow(slots[3]);
+
+    if (PyTuple_CheckExact(callargs) && PyTuple_GET_SIZE(callargs) <= PAAL_EX_ARGS &&
+            (kwargs == nullptr || (PyDict_CheckExact(kwargs) && PyDict_GET_SIZE(kwargs) == 0))) {
+        PyObject *target = func;
+        PyObject *self = nullptr;
+        if (Py_TYPE(func) == &PyMethod_Type) {
+            target = reinterpret_cast<PyMethodObject *>(func)->im_func;
+            self = reinterpret_cast<PyMethodObject *>(func)->im_self;
+        }
+        if (Py_TYPE(target) == &PyFunction_Type) {
+            PyCodeObject *code = reinterpret_cast<PyCodeObject *>(
+                reinterpret_cast<PyFunctionObject *>(target)->func_code);
+            if ((code->co_flags & CO_OPTIMIZED) != 0) {
+                _PyStackRef args[PAAL_EX_ARGS + 1];
+                Py_ssize_t n = 0;
+                if (self != nullptr) {
+                    args[n++] = PyStackRef_FromPyObjectNew(self);
+                }
+                Py_ssize_t nargs = PyTuple_GET_SIZE(callargs);
+                for (Py_ssize_t i = 0; i < nargs; i++) {
+                    args[n++] = PyStackRef_FromPyObjectNew(PyTuple_GET_ITEM(callargs, i));
+                }
+                _PyInterpreterFrame *callee = _PyEvalFramePushAndInit(
+                    tstate, PyStackRef_FromPyObjectNew(target), nullptr, args, static_cast<size_t>(n), nullptr,
+                    caller);
+                if (callee == nullptr) {
+                    return nullptr;  // (every reference taken above was consumed)
+                }
+                return paal_rt_eval_pushed_frame(tstate, callee);
+            }
+        }
+    }
 
     PyObject *tuple = nullptr;
     if (!PyTuple_CheckExact(callargs)) {
@@ -3436,6 +3518,16 @@ paal_check_periodic(PyThreadState *tstate, _PyInterpreterFrame *frame)
         }
     }
     return paal_rt_frame_wants_interpreter(tstate, frame) ? 2 : 1;
+}
+
+
+// The same after a call (docs/72), where ceval's CALL ends with its _CHECK_PERIODIC: for the frame that is running,
+// which is the thread's current one - not passed, so that the generated code's passes know this call writes nothing
+// in it (a call handed the frame may have moved its stackpointer, and what was known of its slots ends there).
+static intptr_t
+paal_check_pending(PyThreadState *tstate)
+{
+    return paal_check_periodic(tstate, tstate->current_frame);
 }
 
 
@@ -3719,7 +3811,8 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_store_slice", reinterpret_cast<uintptr_t>(paal_store_slice)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call_intrinsic_1", reinterpret_cast<uintptr_t>(paal_call_intrinsic_1)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_small_int", reinterpret_cast<uintptr_t>(paal_small_int)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_check_periodic", reinterpret_cast<uintptr_t>(paal_check_periodic)) < 0
+        paal_rt_set_helper_addr(dict, "paal_check_periodic", reinterpret_cast<uintptr_t>(paal_check_periodic)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_check_pending", reinterpret_cast<uintptr_t>(paal_check_pending)) < 0
         // NB: raw exported CPython symbols the generated code calls directly (PyObject_Format, PyNumber_Negative,
         // PyObject_GetIter, the _PyEval_BinaryOps dispatch table, ...) are NOT registered here - paal.symbols resolves
         // them via ctypes.pythonapi at compile time. The helper table holds only our own `paal_*` runtime shims.

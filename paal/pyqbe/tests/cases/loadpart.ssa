@@ -1,0 +1,89 @@
+# A load supplied in part by an earlier load or store that begins before it (docs/72). Load forwarding shifted the
+# supplier right and or-ed in the rest without masking it: what the supplier had above its own bytes - a
+# sign-extending load's sign bits, or whatever a stored temporary had above the bytes stored - landed in the upper
+# bytes of the result.
+
+# bytes 2..3 of an 8-byte store, sign-extended
+export function l $one(l %p, l %a) {
+@start
+	storel %a, %p
+	%q =l add %p, 2
+	%v =l loadsh %q
+	ret %v
+}
+
+# the same after a 2-byte signed load of bytes 1..2
+export function l $two(l %p, l %a) {
+@start
+	storel %a, %p
+	%q1 =l add %p, 1
+	%v1 =l loadsh %q1
+	%q2 =l add %p, 2
+	%v2 =l loadsh %q2
+	%r =l xor %v1, %v2
+	ret %r
+}
+
+# a 2-byte store of a temporary with more above it at bytes 1..2, then a 2-byte load of bytes 2..3
+export function l $three(l %p, l %a, l %x) {
+@start
+	storel %a, %p
+	%q1 =l add %p, 1
+	storeh %x, %q1
+	%q2 =l add %p, 2
+	%v =l loaduh %q2
+	ret %v
+}
+
+# ... and a 4-byte load of bytes 2..5 behind a 2-byte signed load of bytes 1..2 and a byte store at 4
+export function l $four(l %p, l %a, l %x) {
+@start
+	storel %a, %p
+	%q1 =l add %p, 1
+	%v1 =l loadsh %q1
+	%q4 =l add %p, 4
+	storeb %x, %q4
+	%q2 =l add %p, 2
+	%v2 =l loaduw %q2
+	%r =l add %v1, %v2
+	ret %r
+}
+
+# >>> driver
+# #include <stdint.h>
+# #include <stdio.h>
+# #include <string.h>
+# extern uint64_t one(unsigned char *, uint64_t), two(unsigned char *, uint64_t);
+# extern uint64_t three(unsigned char *, uint64_t, uint64_t), four(unsigned char *, uint64_t, uint64_t);
+# static uint64_t as[] = {0x123456789abcdef0ull, 0x0102030405060708ull, 0xfff1e2d3c4b5a697ull, 0x8080808080808080ull};
+# int main() {
+# 	unsigned char buf[16];
+# 	int bad = 0;
+# 	for (int i = 0; i < 4; i++) {
+# 		uint64_t a = as[i], x = as[(i + 1) % 4];
+# 		int16_t s1, s2; uint16_t u2; uint32_t w2;
+# 		memset(buf, 0, sizeof buf);
+# 		uint64_t r1 = one(buf, a);
+# 		memcpy(&s2, buf + 2, 2);
+# 		bad += r1 != (uint64_t)(int64_t)s2;
+# 		uint64_t r2 = two(buf, a);
+# 		memcpy(&s1, buf + 1, 2); memcpy(&s2, buf + 2, 2);
+# 		bad += r2 != ((uint64_t)(int64_t)s1 ^ (uint64_t)(int64_t)s2);
+# 		uint64_t r3 = three(buf, a, x);
+# 		memcpy(&u2, buf + 2, 2);
+# 		bad += r3 != u2;
+# 		memset(buf, 0, sizeof buf);
+# 		memcpy(buf, &a, 8);
+# 		memcpy(&s1, buf + 1, 2);
+# 		uint64_t r4 = four(buf, a, x);
+# 		memcpy(&w2, buf + 2, 4);
+# 		bad += r4 != (uint64_t)(int64_t)s1 + w2;
+# 	}
+# 	printf("%d wrong\n", bad);
+# 	return 0;
+# }
+# <<<
+
+# >>> output
+# 0 wrong
+# <<<

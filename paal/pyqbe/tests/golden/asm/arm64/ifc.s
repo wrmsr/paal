@@ -8,8 +8,7 @@ ifc1:
 	mov	x17, x1
 	mov	x1, x0
 	mov	x0, x17
-	cmp	w2, #0
-	bne	.L2
+	cbnz	w2, .L2
 	mov	x0, x1
 .L2:
 	ldp	x29, x30, [sp], 16

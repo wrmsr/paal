@@ -6,9 +6,8 @@ f:
 	stp	x29, x30, [sp, -48]!
 	mov	x29, sp
 	str	x19, [x29, 40]
-	mov	x1, #4
 	add	x0, x29, #20
-	add	x19, x0, x1
+	add	x19, x0, #4
 	add	x1, x29, #20
 	mov	w0, #30600
 	movk	w0, #0x5566, lsl #16

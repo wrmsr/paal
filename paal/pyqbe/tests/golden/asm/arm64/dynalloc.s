@@ -24,9 +24,8 @@ f:
 	movk	x0, #0x0, lsl #16
 	movk	x0, #0x2a, lsl #32
 	str	x0, [x1]
-	mov	x1, #8
 	add	x0, x29, #16
-	add	x1, x0, x1
+	add	x1, x0, #8
 	mov	x0, #42
 	movk	x0, #0x0, lsl #16
 	movk	x0, #0x2a, lsl #32

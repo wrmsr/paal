@@ -348,7 +348,12 @@ class _LoadOpt:
                     r = self._cast(r, cls1, il)
                     r1 = get_con(8 * off, curf)
                     r = self._iins(cls1, op, r, r1, il)
-                if (msk1 & msk) != msk1 or off + sz < sl.sz:
+                # (qbe masks only where `off + sz < sl.sz`: a supplier that begins inside the slice and ends short of
+                # its end. One that begins *before* the slice and ends inside it - shifted right - leaves what was
+                # above its own bytes in the slice's upper ones just the same: a sign-extending load's sign bits, or
+                # whatever the stored temporary had above the bytes stored. So: wherever it does not supply the
+                # slice whole.)
+                if (msk1 & msk) != msk1 or msk1 != msks:
                     r = self._maskref(cls, r, msk1 & msk, il)
                 if (msk & (msk1 ^ MASK64)) != 0:
                     r1 = self._def(sl, msk & (msk1 ^ MASK64), b, i, il)

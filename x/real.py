@@ -1,5 +1,5 @@
 """real.py MODE WORKLOAD ENGINE [OUT [UNITS]]   MODE: time | step | perf     ENGINE: ceval | rote | builtin | baseline"""
-import json, sys, time
+import gc, json, sys, time
 import os; sys.path.insert(0, os.getcwd())
 from paal import install
 from paal.runtime import _RUNTIME
@@ -66,6 +66,13 @@ def run_time(name, engine, out):
         res['compiles'] = _RUNTIME.compiles
         wait_jit_idle()
     res['us'] = min(_unit_time(fn, a, rounds=15) for _ in range(3)) * 1e6
+    # ... and the mean over many calls (docs/72): the best round leaves out what happens every so many - a
+    # collection, a batch of deferred frees - which is part of what a unit costs
+    calls = 1500
+    t = time.perf_counter()
+    for _ in range(calls):
+        fn(a)
+    res['mean_us'] = (time.perf_counter() - t) / (calls * a) * 1e6
     kinds = {}
     try:
         for ref, md in list(_RUNTIME._compiled_metadata._entries.values()):
@@ -76,7 +83,15 @@ def run_time(name, engine, out):
         kinds = {'error': repr(e)}
     res['kinds'] = {str(k): v for k, v in kinds.items()}
     json.dump(res, open(out, 'w'))
-    print(name, engine, f"{res['us']:.1f} us  (ceval before install {res['ceval_before_us']:.1f})", res.get('settle_s'), res['kinds'], flush=True)
+    print(name, engine, f"{res['us']:.1f} us, mean {res['mean_us']:.1f}  (ceval before install {res['ceval_before_us']:.1f})", res.get('settle_s'), res['kinds'], flush=True)
+
+
+def _idle(limit=1800.0):
+    """Insist that the JIT is idle - nothing queued, compiling, or owed late (docs/56) - however long that takes."""
+    t0 = time.monotonic()
+    while not wait_jit_idle(timeout=60.0):
+        if time.monotonic() - t0 > limit:
+            raise SystemExit('the JIT did not go idle: not a settled state to measure')
 
 
 def run_step(name, engine, out, units):
@@ -94,8 +109,25 @@ def run_step(name, engine, out, units):
                 w0 = time.monotonic()
                 while time.monotonic() - w0 < 2.0:
                     fn(a)
-                wait_jit_idle()
+                _idle()
                 quiet = quiet + 1 if _RUNTIME.compiles == c0 else 0
+        # The stepped stretch must hold no compile, and should hold no collection's leftovers (docs/72). A cyclic
+        # collection frees the storage of the dicts it clears through QSBR's delayed queue - some 30,000 frees a
+        # collection for sql_render, a third again of a unit's instructions over four units - and the main thread
+        # pays them at a later check for pending work: inside the stretch, in half of sql_render's measurements
+        # once pending work was run after calls. So: idle (insisted on - on a loaded machine wait_jit_idle's own
+        # deadline passes), a warm-up, idle still - or again; then a collection, and calls enough for what it
+        # queued to have been paid before the stretch begins.
+        for _ in range(8):
+            c0 = _RUNTIME.compiles if engine != 'ceval' else 0
+            for _ in range(30):
+                fn(units)
+            if engine == 'ceval':
+                break
+            _idle()
+            if _RUNTIME.compiles == c0:
+                break
+        gc.collect()
         for _ in range(30):
             fn(units)
         return lambda: fn(units)

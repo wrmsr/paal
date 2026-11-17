@@ -18,20 +18,15 @@ test:
 	beq	.L11
 	cmp	w1, w2
 	blt	.L9
-	mov	w4, #1
-	add	w0, w0, w4
-	mov	w4, #1
-	and	w4, w1, w4
-	cmp	w4, #0
-	bne	.L8
-	mov	w4, #1
-	lsr	w1, w1, w4
+	add	w0, w0, #1
+	and	w4, w1, #1
+	cbnz	w4, .L8
+	lsr	w1, w1, #1
 	b	.L4
 .L8:
 	mov	w4, #3
 	mul	w1, w1, w4
-	mov	w4, #1
-	add	w1, w1, w4
+	add	w1, w1, #1
 	b	.L4
 .L9:
 	mov	w17, w1
@@ -55,8 +50,7 @@ test:
 	add	x2, x2, x4
 	str	w0, [x2]
 	mov	w2, w1
-	mov	w1, #1
-	add	w1, w2, w1
+	add	w1, w1, #1
 	cmp	w3, w0
 	bgt	.L2
 	mov	w3, w0

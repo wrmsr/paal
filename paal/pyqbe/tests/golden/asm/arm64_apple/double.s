@@ -11,8 +11,7 @@ _test:
 	mov	w0, #0
 L2:
 	fadd	d0, d0, d0
-	mov	w1, #1
-	add	w0, w0, w1
+	add	w0, w0, #1
 	adrp	x1, "Lfp1"@page
 	add	x1, x1, "Lfp1"@pageoff
 	ldr	d1, [x1]

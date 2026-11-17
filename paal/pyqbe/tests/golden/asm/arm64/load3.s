@@ -22,8 +22,7 @@ chk:
 	cmp	w1, #0
 	cset	w1, eq
 	and	w0, w0, w1
-	mov	w1, #1
-	eor	w0, w0, w1
+	eor	w0, w0, #1
 	ldp	x29, x30, [sp], 16
 	ret
 .type chk, @function
@@ -40,9 +39,8 @@ main:
 	add	x1, x29, #24
 	mov	w0, #1
 	str	w0, [x1]
-	mov	x1, #4
 	add	x0, x29, #24
-	add	x1, x0, x1
+	add	x1, x0, #4
 	mov	w0, #0
 	str	w0, [x1]
 	bl	rand

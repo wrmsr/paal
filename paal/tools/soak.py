@@ -5,7 +5,7 @@ compiled code. What is reported is what differs: a test that fails or errors onl
 tests run, a process that died.
 
     python -m paal.tools.soak                    the quick set: 24 modules, two or three minutes - for every change
-    python -m paal.tools.soak --full             the full set: 109 modules, as thorough as it gets - for the last tree
+    python -m paal.tools.soak --full             the full set: 111 modules, as thorough as it gets - for the last tree
                                                  of a block of work
     python -m paal.tools.soak test.test_json ... these modules, the quick way (or with --full, the thorough way)
 
@@ -108,7 +108,7 @@ FULL_MODULES: tuple[str, ...] = (
     'test.test_htmlparser', 'test.test_urlparse', 'test.test_ipaddress', 'test.test_datetime', 'test.test_calendar',
     'test.test_ast', 'test.test_tokenize', 'test.test_dis', 'test.test_generators', 'test.test_genexps',
     'test.test_yield_from', 'test.test_generator_stop', 'test.test_coroutines', 'test.test_asyncgen',
-    'test.test_contextlib', 'test.test_contextlib_async', 'test.test_itertools',
+    'test.test_contextlib', 'test.test_contextlib_async', 'test.test_itertools', 'test.test_call', 'test.test_signal',
 )
 
 # tests that differ under the JIT for a reason that is the JIT's to have (CAVEATS.md): said, not counted
@@ -118,7 +118,21 @@ KNOWN: ta.Mapping[str, str] = {
     'test_callback_in_cycle_resurrection (test.test_weakref.ReferencesTestCase.test_callback_in_cycle_resurrection)':
         'collects a class its recording code has just noted: the note is its reference until the compile thread '
         'settles it',
+    'test_original_class_is_gced (test.test_dataclasses.TestSlots.test_original_class_is_gced)':
+        'expects a class it has just replaced to be collected: the same note (docs/72: a loop making such classes '
+        'sees one survive a collection in a tenth of its rounds, on any tree, and never without the JIT)',
+    'test_super_deep (test.test_call.TestRecursion.test_super_deep)':
+        'recurses 90,000 deep: compiled code makes each call on the machine stack (CAVEATS.md, Depth)',
 }
+
+
+def _known(test: str) -> str | None:
+    # the KNOWN entry a failed test's id is - or a subtest's of it: its test's id, then its parameters in parentheses
+    for key in KNOWN:
+        if test == key or test.startswith(key + ' ('):
+            return key
+    return None
+
 
 # a wait for the compile in flight at shutdown that is said, and the longest one waited through
 SLOW_SHUTDOWN_S = 5.0
@@ -300,8 +314,8 @@ def _compare(module: str, plain: dict[str, ta.Any], jit: dict[str, ta.Any]) -> C
     known: set[str] = set()
     for i, (rp, rj) in enumerate(zip(plain['rounds'], jit['rounds'])):
         only = sorted(set(rj['failed']) - set(rp['failed']))
-        known.update(t for t in only if t in KNOWN)
-        only = [t for t in only if t not in KNOWN]
+        known.update(k for t in only if (k := _known(t)) is not None)
+        only = [t for t in only if _known(t) is None]
         if only:
             notes.append(f'    round {i + 1}: only under the JIT: {only[:6]}')
             notes.extend('      | ' + d.replace('\n', '\n      | ')[-600:] for d in rj['detail'][:2])

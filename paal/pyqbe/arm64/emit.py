@@ -7,6 +7,8 @@ form. Frame layout per the diagram in the C source.
 """
 import typing as ta
 
+from ..bits import MASK32
+from ..bits import MASK64
 from ..bits import bit
 from ..check import check
 from ..check import die
@@ -49,6 +51,7 @@ from ..types import KX
 from ..types import NCMP
 from ..types import NCMPI
 from ..types import RCON
+from ..types import RMEM
 from ..types import RSLOT
 from ..types import RTMP
 from ..types import SEXT
@@ -57,6 +60,7 @@ from ..types import SGLO
 from ..types import SLOT
 from ..types import STHR
 from ..types import TMP
+from ..types import Addr
 from ..types import Blk
 from ..types import Con
 from ..types import Fn
@@ -117,6 +121,18 @@ _CMP: ta.Sequence[tuple[int, str, str]] = (
     (NCMPI + CFO, 'vc', 'vs'),
     (NCMPI + CFUO, 'vs', 'vc'),
 )
+
+# the instructions whose constant second argument is a bitmask immediate (isel's _IMM_LOGICAL), not an arithmetic one
+LOGICAL_OPS: ta.AbstractSet[int] = frozenset([O.and_, O.or_, O.xor])
+
+# jnz and its kin (ops.J), which arm64 selection leaves where a branch tests a register itself: the branch taken to s1
+# when the test holds, the one taken to s2 when it does not, and the class the register is tested in
+JZERO: ta.Mapping[int, tuple[tuple[str, str], int]] = {
+    J.jnz: (('cbnz', 'cbz'), KW),
+    J.jz: (('cbz', 'cbnz'), KW),
+    J.jnzl: (('cbnz', 'cbz'), KL),
+    J.jzl: (('cbz', 'cbnz'), KL),
+}
 
 _KI = -1  # matches Kw and Kl
 _KA = -2  # matches all classes
@@ -213,6 +229,16 @@ _OMAP_FORMATS: ta.Mapping[tuple[int, int], str] = {
 }
 
 _V31 = 0x1FFFFFFF  # local name for V31
+
+
+def mem_operand(m: Addr) -> tuple[int, int]:
+    """
+    Not in qbe. A load's or a store's memory operand as selection makes them (isel's _seladdr): its base register and
+    its offset from it - which selection has checked against the access's size.
+    """
+
+    check(is_reg(m.base) and req(m.index, R) and m.offset.type == CBITS)
+    return m.base.val, m.offset.bits
 
 
 def _rname(r: int, k: int) -> str:
@@ -313,7 +339,12 @@ class _Arm64Emitfn:
                     pc2 = e.fn.con[r.val]
                     n = pc2.bits
                     check(pc2.type == CBITS)
-                    if (n & ((1 << 64) - 1)) >> 24:
+                    if i.op in LOGICAL_OPS:
+                        # (not in qbe) a bitmask immediate, as wide as the instruction
+                        n &= MASK64 if k == KL else MASK32
+                        check(arm64_logimm(n, k))
+                        e.f.write(f'#{n}')
+                    elif (n & ((1 << 64) - 1)) >> 24:
                         check(arm64_logimm(n, k))
                         e.f.write(f'#{n & ((1 << 64) - 1)}')
                     elif n & 0xFFF000:
@@ -335,6 +366,9 @@ class _Arm64Emitfn:
                     e.f.write(f'[{_rname(r.val, KL)}]')
                 elif rt == RSLOT:
                     e.f.write(f'[x29, {self._slot(r, e)}]')
+                elif rt == RMEM:
+                    base, off = mem_operand(e.fn.mem[r.val])
+                    e.f.write(f'[{_rname(base, KL)}, #{off}]')
                 else:
                     die('todo (arm emit): unhandled ref')
             else:
@@ -615,6 +649,20 @@ class _Arm64Emitfn:
                     e.f.write(f'\tb\t{self._ctx.T.asloc}{self._ctx[self._id0] + self._bid(b.s1)}\n')
                 else:
                     lbl = False
+            elif jt in JZERO:
+                # (not in qbe) jnz and its kin: a register tested by the branch itself
+                mns, jk = JZERO[jt]
+                rn = _rname(self._jzreg(b, jk, e), jk)
+                if b.link is b.s2:
+                    b.s1, b.s2 = b.s2, b.s1
+                    n = 0
+                else:
+                    n = 1
+                e.f.write(f'\t{mns[n]}\t{rn}, {self._ctx.T.asloc}{self._ctx[self._id0] + self._bid(b.s2)}\n')
+                if b.s1 is not b.link:
+                    e.f.write(f'\tb\t{self._ctx.T.asloc}{self._ctx[self._id0] + self._bid(b.s1)}\n')
+                else:
+                    lbl = False
             else:
                 c = jt - JJF
                 if c < 0 or c > NCMP:
@@ -633,6 +681,16 @@ class _Arm64Emitfn:
         self._ctx[self._id0] += e.fn.nblk
         if not self._ctx.T.apple:
             elf_emitfnfin(self._ctx, fn.name, out)
+
+    def _jzreg(self, b: Blk, k: int, e: _E) -> int:
+        """The register a jnz (or one of its kin) tests: its argument's - loaded into ip1 first, if it was spilled."""
+
+        r = b.jmp.arg
+        if rtype(r) == RSLOT:
+            self._emitins(Ins(O.load, k, TMP(IP1), [r, R]), e)
+            return IP1
+        check(is_reg(r))
+        return r.val
 
     def _bid(self, b: Blk | None) -> int:
         check(b is not None)

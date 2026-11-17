@@ -8,25 +8,19 @@ strspn_:
 	mov	w4, #0
 .L2:
 	ldrsb	w3, [x0]
-	cmp	w3, #0
-	beq	.L11
+	cbz	w3, .L11
 	mov	x2, x1
 .L4:
 	ldrsb	w5, [x1]
-	cmp	w5, #0
-	beq	.L7
+	cbz	w5, .L7
 	cmp	w5, w3
 	beq	.L7
-	mov	x5, #1
-	add	x1, x1, x5
+	add	x1, x1, #1
 	b	.L4
 .L7:
-	cmp	w5, #0
-	beq	.L10
-	mov	w1, #1
-	add	w4, w4, w1
-	mov	x1, #1
-	add	x0, x0, x1
+	cbz	w5, .L10
+	add	w4, w4, #1
+	add	x0, x0, #1
 	mov	x1, x2
 	b	.L2
 .L10:

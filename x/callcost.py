@@ -1,4 +1,5 @@
 """callcost.py [VARIANT ...] : what one call costs, by how the callee's frame is reached - instructions, stepped.
+callcost.py --where VARIANT ... : where one iteration's instructions are, by function, under each engine.
 
 Each variant is a loop over a list whose body makes one call of a tiny callee, handing it an object that exists
 already and dropping what comes back - no arithmetic, nothing allocated but what the call itself needs. It is run
@@ -11,8 +12,11 @@ cancelled. `empty` is the loop alone; the table prints each variant's cost over 
     function      a module-level function that stores into a global list
     kw            the method, called with a keyword argument
     ex            the method, called with *args
+    ex_kw         the method, called with *args and an empty **kwargs
+    varargs       a function that takes *args and **kwargs, called with one argument
     dunder_call   an instance called: __call__
     class_init    a class called: __init__ storing one attribute (an object made and freed too)
+    class_call    a class called, whose __init__ also stores into a global list
     prop          a property whose getter stores first
     gen           one resume of a generator that stores and yields (its own loop step over the list included)
 """
@@ -54,7 +58,17 @@ class P:
         self.x = x
 
 
+class Q:
+    def __init__(self, x):
+        SINK[0] = x
+        self.x = x
+
+
 SINK = [None]
+
+
+def va(*args, **kwargs):
+    SINK[0] = args
 
 
 def func(x):
@@ -99,6 +113,26 @@ def ex(n):
         o.store(*args)
 
 
+def ex_kw(n):
+    o = O()
+    args = (o,)
+    kwargs = {}
+    for x in [o] * n:
+        o.store(*args, **kwargs)
+
+
+def varargs(n):
+    o = O()
+    for x in [o] * n:
+        va(x)
+
+
+def class_call(n):
+    o = O()
+    for x in [o] * n:
+        Q(x)
+
+
 def dunder_call(n):
     o = O()
     for x in [o] * n:
@@ -123,11 +157,14 @@ def gen(n):
         pass
 '''
 
-VARIANTS = ('empty', 'spliced', 'method', 'function', 'kw', 'ex', 'dunder_call', 'class_init', 'prop', 'gen')
+VARIANTS = (
+    'empty', 'spliced', 'method', 'function', 'kw', 'ex', 'ex_kw', 'varargs', 'dunder_call', 'class_init',
+    'class_call', 'prop', 'gen',
+)
 SHORT, LONG = 1000, 3000
 
 
-def measure(variant, engine, n):
+def measure(variant, engine, n, whole=False):
     from paal.tools import footprint
 
     def prepare():
@@ -156,10 +193,34 @@ def measure(variant, engine, n):
             work(n)
         return lambda: work(n)
 
-    return footprint.measure(prepare, max_instructions=50_000_000).instructions
+    fp = footprint.measure(prepare, max_instructions=50_000_000)
+    return fp if whole else fp.instructions
+
+
+def where(variant):
+    """Where one iteration's instructions are, by function, under each engine: the two loop lengths' difference."""
+    for engine in ('ceval', 'builtin'):
+        short, long = measure(variant, engine, SHORT, whole=True), measure(variant, engine, LONG, whole=True)
+        acc: dict = {}
+        for fp, sign in ((long, 1), (short, -1)):
+            for r in fp.regions:
+                if r.name == 'generated code':
+                    acc[r.name] = acc.get(r.name, 0) + sign * r.instructions
+            for c in fp.c_functions:
+                acc[c.name] = acc.get(c.name, 0) + sign * c.instructions
+        per = (long.instructions - short.instructions) / (LONG - SHORT)
+        print(f'{variant} under {"the interpreter" if engine == "ceval" else "the optimizing tier"}: '
+              f'{per:.1f} instructions an iteration')
+        for name, n in sorted(acc.items(), key=lambda kv: -kv[1]):
+            if n / (LONG - SHORT) >= 1:
+                print(f'{n / (LONG - SHORT):10.1f}  {name}')
 
 
 def main(argv):
+    if argv and argv[0] == '--where':
+        for v in argv[1:]:
+            where(v)
+        return
     variants = argv or list(VARIANTS)
     if 'empty' not in variants:
         variants = ['empty', *variants]

@@ -10,10 +10,8 @@ alpha:
 .L2:
 	strb	w1, [x0]
 	mov	x5, x0
-	mov	x0, #1
-	add	x0, x5, x0
-	mov	w6, #1
-	add	w1, w1, w6
+	add	x0, x0, #1
+	add	w1, w1, #1
 	cmp	x4, x5
 	bne	.L2
 	add	x1, x2, x3
@@ -38,26 +36,19 @@ test:
 	mov	w1, #65
 	add	x0, x29, #28
 	bl	alpha
-	mov	x1, #0
 	add	x0, x29, #28
-	add	x0, x0, x1
+	add	x0, x0, #0
 	ldrb	w0, [x0]
-	mov	x1, #0
-	add	x1, x19, x1
-	strb	w0, [x1]
-	mov	x1, #1
+	strb	w0, [x19, #0]
 	add	x0, x29, #28
-	add	x0, x0, x1
+	add	x0, x0, #1
 	ldr	x0, [x0]
-	mov	x1, #1
-	add	x1, x19, x1
+	add	x1, x19, #1
 	str	x0, [x1]
-	mov	x1, #9
 	add	x0, x29, #28
-	add	x0, x0, x1
+	add	x0, x0, #9
 	ldr	x0, [x0]
-	mov	x1, #9
-	add	x1, x19, x1
+	add	x1, x19, #9
 	str	x0, [x1]
 	ldr	x19, [x29, 56]
 	ldp	x29, x30, [sp], 64

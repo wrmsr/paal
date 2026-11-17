@@ -8,34 +8,22 @@ f:
 	add	x1, x29, #16
 	mov	x0, #77
 	str	x0, [x1]
-	mov	x1, #0
 	add	x0, x29, #16
-	add	x0, x0, x1
+	add	x0, x0, #0
 	ldr	x0, [x0]
-	mov	x1, #0
-	add	x1, x8, x1
-	str	x0, [x1]
-	mov	x1, #8
+	str	x0, [x8, #0]
 	add	x0, x29, #16
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x0, [x0]
-	mov	x1, #8
-	add	x1, x8, x1
-	str	x0, [x1]
-	mov	x1, #16
+	str	x0, [x8, #8]
 	add	x0, x29, #16
-	add	x0, x0, x1
+	add	x0, x0, #16
 	ldr	x0, [x0]
-	mov	x1, #16
-	add	x1, x8, x1
-	str	x0, [x1]
-	mov	x1, #24
+	str	x0, [x8, #16]
 	add	x0, x29, #16
-	add	x0, x0, x1
+	add	x0, x0, #24
 	ldr	x0, [x0]
-	mov	x1, #24
-	add	x1, x8, x1
-	str	x0, [x1]
+	str	x0, [x8, #24]
 	ldp	x29, x30, [sp], 32
 	ret
 .type f, @function

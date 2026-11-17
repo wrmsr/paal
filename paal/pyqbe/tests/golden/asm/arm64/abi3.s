@@ -17,9 +17,8 @@ test:
 	ldr	w0, [x0]
 	add	w19, w0, w0
 	sxtw	x0, w19
-	mov	x2, #12
 	add	x1, x29, #16
-	add	x2, x1, x2
+	add	x2, x1, #12
 	add	x3, x29, #16
 	mov	x1, #4
 	str	x1, [x3]
@@ -29,13 +28,11 @@ test:
 	add	x1, x1, #:lo12:F
 	add	x7, x0, x1
 	mov	w6, #6
-	mov	x1, #8
 	add	x0, x29, #16
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x5, [x0]
-	mov	x1, #0
 	add	x0, x29, #16
-	add	x0, x0, x1
+	add	x0, x0, #0
 	ldr	x4, [x0]
 	mov	w3, #3
 	mov	w2, #2

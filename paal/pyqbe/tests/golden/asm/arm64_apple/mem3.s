@@ -7,46 +7,30 @@ _func:
 	add	x1, x29, #24
 	mov	x0, #1
 	str	x0, [x1]
-	mov	x1, #8
 	add	x0, x29, #24
-	add	x1, x0, x1
+	add	x1, x0, #8
 	mov	x0, #2
 	str	x0, [x1]
-	mov	x2, #8
 	add	x0, x29, #24
-	add	x0, x0, x2
+	add	x0, x0, #8
 	ldr	x0, [x0]
-	mov	x2, #8
-	add	x2, x1, x2
-	str	x0, [x2]
-	mov	x2, #0
+	str	x0, [x1, #8]
 	add	x0, x29, #24
-	add	x0, x0, x2
+	add	x0, x0, #0
 	ldr	x0, [x0]
-	mov	x2, #0
-	add	x1, x1, x2
-	str	x0, [x1]
-	mov	x1, #0
+	str	x0, [x1, #0]
 	add	x0, x29, #24
-	add	x0, x0, x1
+	add	x0, x0, #0
 	ldr	x0, [x0]
-	mov	x1, #0
-	add	x1, x8, x1
-	str	x0, [x1]
-	mov	x1, #8
+	str	x0, [x8, #0]
 	add	x0, x29, #24
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x0, [x0]
-	mov	x1, #8
-	add	x1, x8, x1
-	str	x0, [x1]
-	mov	x1, #16
+	str	x0, [x8, #8]
 	add	x0, x29, #24
-	add	x0, x0, x1
+	add	x0, x0, #16
 	ldr	x0, [x0]
-	mov	x1, #16
-	add	x1, x8, x1
-	str	x0, [x1]
+	str	x0, [x8, #16]
 	ldp	x29, x30, [sp], 48
 	ret
 /* end function func */
@@ -60,9 +44,8 @@ _main:
 	mov	x29, sp
 	add	x8, x29, #24
 	bl	_func
-	mov	x1, #16
 	add	x0, x29, #24
-	add	x0, x0, x1
+	add	x0, x0, #16
 	ldr	x0, [x0]
 	cmp	x0, #2
 	beq	L4

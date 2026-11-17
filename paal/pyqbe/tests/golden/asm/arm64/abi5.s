@@ -89,9 +89,8 @@ test:
 	add	x0, x0, #:lo12:fmt1
 	bl	printf
 	bl	t2
-	mov	x2, #0
 	add	x1, x29, #84
-	add	x1, x1, x2
+	add	x1, x1, #0
 	str	x0, [x1]
 	add	x0, x29, #84
 	ldr	w1, [x0]
@@ -99,107 +98,89 @@ test:
 	add	x0, x0, #:lo12:fmt2
 	bl	printf
 	bl	t3
-	mov	x2, #0
 	add	x1, x29, #76
-	add	x1, x1, x2
+	add	x1, x1, #0
 	str	x0, [x1]
 	add	x0, x29, #76
 	ldr	s0, [x0]
-	mov	x1, #4
 	add	x0, x29, #76
-	add	x0, x0, x1
+	add	x0, x0, #4
 	ldr	w1, [x0]
 	fcvt	d0, s0
 	adrp	x0, fmt3
 	add	x0, x0, #:lo12:fmt3
 	bl	printf
 	bl	t4
-	mov	x3, #8
 	add	x2, x29, #144
-	add	x2, x2, x3
+	add	x2, x2, #8
 	str	x1, [x2]
-	mov	x2, #0
 	add	x1, x29, #144
-	add	x1, x1, x2
+	add	x1, x1, #0
 	str	x0, [x1]
 	add	x0, x29, #144
 	ldr	w1, [x0]
-	mov	x2, #8
 	add	x0, x29, #144
-	add	x0, x0, x2
+	add	x0, x0, #8
 	ldr	d0, [x0]
 	adrp	x0, fmt4
 	add	x0, x0, #:lo12:fmt4
 	bl	printf
 	bl	t5
-	mov	x3, #8
 	add	x2, x29, #128
-	add	x2, x2, x3
+	add	x2, x2, #8
 	str	x1, [x2]
-	mov	x2, #0
 	add	x1, x29, #128
-	add	x1, x1, x2
+	add	x1, x1, #0
 	str	x0, [x1]
 	add	x0, x29, #128
 	ldr	s0, [x0]
 	fcvt	d0, s0
-	mov	x1, #8
 	add	x0, x29, #128
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	x1, [x0]
 	adrp	x0, fmt5
 	add	x0, x0, #:lo12:fmt5
 	bl	printf
 	bl	t6
-	mov	x3, #8
 	add	x2, x29, #60
-	add	x2, x2, x3
+	add	x2, x2, #8
 	str	x1, [x2]
-	mov	x2, #0
 	add	x1, x29, #60
-	add	x1, x1, x2
+	add	x1, x1, #0
 	str	x0, [x1]
 	add	x1, x29, #60
 	adrp	x0, fmt6
 	add	x0, x0, #:lo12:fmt6
 	bl	printf
 	bl	t7
-	mov	x3, #8
 	add	x2, x29, #112
-	add	x2, x2, x3
+	add	x2, x2, #8
 	str	x1, [x2]
-	mov	x2, #0
 	add	x1, x29, #112
-	add	x1, x1, x2
+	add	x1, x1, #0
 	str	x0, [x1]
 	add	x0, x29, #112
 	ldr	s0, [x0]
 	fcvt	d0, s0
-	mov	x1, #8
 	add	x0, x29, #112
-	add	x0, x0, x1
+	add	x0, x0, #8
 	ldr	d1, [x0]
 	adrp	x0, fmt7
 	add	x0, x0, #:lo12:fmt7
 	bl	printf
 	bl	t8
-	mov	x3, #8
 	add	x2, x29, #44
-	add	x2, x2, x3
+	add	x2, x2, #8
 	str	x1, [x2]
-	mov	x2, #0
 	add	x1, x29, #44
-	add	x1, x1, x2
+	add	x1, x1, #0
 	str	x0, [x1]
-	mov	x1, #4
 	add	x0, x29, #44
-	add	x2, x0, x1
-	mov	x1, #8
+	add	x2, x0, #4
 	add	x0, x29, #44
-	add	x3, x0, x1
-	mov	x1, #12
+	add	x3, x0, #8
 	add	x0, x29, #44
-	add	x0, x0, x1
+	add	x0, x0, #12
 	add	x1, x29, #44
 	ldr	w1, [x1]
 	ldr	w2, [x2]
@@ -209,13 +190,11 @@ test:
 	add	x0, x0, #:lo12:fmt8
 	bl	printf
 	bl	t9
-	mov	x2, #0
 	add	x1, x29, #36
-	add	x1, x1, x2
+	add	x1, x1, #0
 	str	x0, [x1]
-	mov	x1, #4
 	add	x0, x29, #36
-	add	x0, x0, x1
+	add	x0, x0, #4
 	add	x1, x29, #36
 	ldr	w1, [x1]
 	ldr	s0, [x0]
@@ -224,13 +203,11 @@ test:
 	add	x0, x0, #:lo12:fmt9
 	bl	printf
 	bl	ta
-	mov	x2, #0
 	add	x1, x29, #28
-	add	x1, x1, x2
+	add	x1, x1, #0
 	str	x0, [x1]
-	mov	x1, #4
 	add	x0, x29, #28
-	add	x0, x0, x1
+	add	x0, x0, #4
 	add	x1, x29, #28
 	ldrsb	w1, [x1]
 	ldr	s0, [x0]
@@ -239,16 +216,13 @@ test:
 	add	x0, x0, #:lo12:fmta
 	bl	printf
 	bl	tb
-	mov	x2, #0
 	add	x1, x29, #20
-	add	x1, x1, x2
+	add	x1, x1, #0
 	str	x0, [x1]
-	mov	x1, #1
 	add	x0, x29, #20
-	add	x2, x0, x1
-	mov	x1, #4
+	add	x2, x0, #1
 	add	x0, x29, #20
-	add	x0, x0, x1
+	add	x0, x0, #4
 	add	x1, x29, #20
 	ldrsb	w1, [x1]
 	ldrsb	w2, [x2]

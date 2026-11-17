@@ -616,21 +616,28 @@ paal_rt_enqueue_claimed(
 // two threads specializing one instruction at once tore its inline cache (a BINARY_OP_EXTEND calling through a garbage
 // descriptor). So, as RESUME's _LOAD_BYTECODE does: switch the frame to the thread's copy when it exists; when it does
 // not, return false - this call runs in ceval, whose RESUME creates the copy every later frame then starts on.
-static bool
-paal_rt_frame_on_thread_bytecode(PyThreadState *tstate, _PyInterpreterFrame *frame)
+// (the test in line wherever a frame is entered - the frame is nearly always on its thread's copy already - and the
+// move out of line: with a third caller the compiler stopped inlining the whole of it, and every call paid for one)
+__attribute__((noinline)) static bool
+paal_rt_frame_to_thread_bytecode(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
-    int32_t idx = reinterpret_cast<_PyThreadStateImpl *>(tstate)->tlbc_index;
-    if (frame->tlbc_index == idx) {
-        return true;
-    }
     _Py_CODEUNIT *bytecode = _PyCode_GetTLBCFast(tstate, _PyFrame_GetCode(frame));
     if (bytecode == nullptr) {
         return false;
     }
     ptrdiff_t off = frame->instr_ptr - _PyFrame_GetBytecode(frame);
-    frame->tlbc_index = idx;
+    frame->tlbc_index = reinterpret_cast<_PyThreadStateImpl *>(tstate)->tlbc_index;
     frame->instr_ptr = bytecode + off;
     return true;
+}
+
+__attribute__((always_inline)) static inline bool
+paal_rt_frame_on_thread_bytecode(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    if (frame->tlbc_index == reinterpret_cast<_PyThreadStateImpl *>(tstate)->tlbc_index) {
+        return true;
+    }
+    return paal_rt_frame_to_thread_bytecode(tstate, frame);
 }
 
 
@@ -676,16 +683,22 @@ paal_rt_clear_and_pop_frame(PyThreadState *tstate, _PyInterpreterFrame *frame)
 #define PAAL_YIELD_TAG (static_cast<uintptr_t>(2))
 #define PAAL_YIELD_FROM_TAG (static_cast<uintptr_t>(4))  // ... a `yield from`'s (YIELD_VALUE's oparg 1)
 
-__attribute__((noinline)) static PyObject *
-paal_rt_finish_yield(PyThreadState *tstate, _PyInterpreterFrame *frame, PyObject *tagged)
+__attribute__((always_inline)) static inline PyObject *
+paal_rt_finish_yield_of(PyThreadState *tstate, PyGenObject *gen, _PyInterpreterFrame *frame, PyObject *tagged)
 {
     uintptr_t bits = reinterpret_cast<uintptr_t>(tagged);
-    PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
     gen->gi_frame_state = (bits & PAAL_YIELD_FROM_TAG) ? FRAME_SUSPENDED_YIELD_FROM : FRAME_SUSPENDED;
     tstate->exc_info = gen->gi_exc_state.previous_item;
     gen->gi_exc_state.previous_item = nullptr;
     frame->previous = nullptr;
     return reinterpret_cast<PyObject *>(bits & ~(PAAL_YIELD_TAG | PAAL_YIELD_FROM_TAG));
+}
+
+// (out of line where any frame may be the one: the hook's path, most of whose frames are not generators')
+__attribute__((noinline)) static PyObject *
+paal_rt_finish_yield(PyThreadState *tstate, _PyInterpreterFrame *frame, PyObject *tagged)
+{
+    return paal_rt_finish_yield_of(tstate, _PyGen_GetGeneratorFromFrame(frame), frame, tagged);
 }
 
 
@@ -1224,6 +1237,87 @@ paal_rt_call_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef 
         }
     }
     return paal_helpers_call_py(tstate, caller, window, oparg);
+}
+
+
+// A generator resumed from native code (docs/72): FOR_ITER's and SEND's own way to a compiled generator's frame -
+// what ceval's FOR_ITER_GEN and SEND_GEN are, and cannot be under a hook. The general way is the type's tp_iternext
+// or am_send -> gen_send_ex2 -> _PyEval_EvalFrame -> the hook -> paal_rt_run_native: two hundred instructions around
+// the generator's own, where the interpreter resumes one inside its loop. Here, as in paal_rt_call_py, every test is
+// made once, before anything is touched; then gen_send_ex2's prologue, paal_rt_run_native's body for a resume, and
+// gen_send_ex2's reading of what came back, each as it is there and in that order.
+//
+// The conditions - a "no" to any is PAAL_GEN_NOT_TAKEN with nothing touched, and the general way's to answer:
+//  - the generator is suspended, or made and not yet started (a running or finished one is gen_send_ex2's error or
+//    its StopIteration), and is not being sent a value before its first resume (its TypeError). It is read as
+//    gen_send_ex2 reads it: a generator resumed by two threads at once is no safer or less safe than it was;
+//  - native code as the hook decides it: this thread not the compiler's, a current code state that is READY and has
+//    an entry, monitoring not wanting the code's events; nothing to count (no tier-up armed, no call statistics);
+//  - nothing pending in the eval breaker: with a signal waiting, this resume is the interpreter's
+//    (paal_rt_run_native says why);
+//  - room on the machine stack and in the Python depth, and the frame on this thread's copy of the bytecode - or
+//    moved to it, which is all paal_rt_frame_on_thread_bytecode changes, and what the hook's path would do next.
+//
+// `arg` is borrowed: the value sent, or nullptr for a plain __next__ (None is pushed, as gen_send_ex2 pushes it).
+// 0: the generator yielded *out. 1: it returned *out - None when it simply ended. -1: it raised. *out is a new
+// reference in the first two. The caller holds the generator, as tp_iternext's caller does.
+int
+paal_rt_gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObject **out)
+{
+    int8_t frame_state = gen->gi_frame_state;
+    if (frame_state >= FRAME_EXECUTING || (frame_state == FRAME_CREATED && arg != nullptr && arg != Py_None)) {
+        return PAAL_GEN_NOT_TAKEN;
+    }
+    _PyInterpreterFrame *frame = &gen->gi_iframe;
+    PyCodeObject *code = _PyFrame_GetCode(frame);
+    PaalRtState *state = nullptr;
+    PaalCodeState *code_state = nullptr;
+    PaalJitEntry entry = nullptr;
+    if (paal_rt_tls_disabled ||
+            (code_state = paal_rt_hot_code_state(tstate, code, &state)) == nullptr ||
+            paal_cs_status(code_state) != PAAL_CODE_READY ||
+            !(code_state->run_under_monitoring || !paal_rt_monitoring_active(tstate->interp, code)) ||
+            (entry = reinterpret_cast<PaalJitEntry>(_Py_atomic_load_ptr_acquire(&code_state->entry))) == nullptr ||
+            _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at) != 0 || state->call_stats ||
+            (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) != 0 ||
+            _Py_MakeRecCheck(tstate) || tstate->py_recursion_remaining <= 0 ||
+            !paal_rt_frame_on_thread_bytecode(tstate, frame)) {
+        return PAAL_GEN_NOT_TAKEN;
+    }
+
+    // gen_send_ex2: the value pushed, the generator's exception state linked in above the thread's, the generator
+    // running
+    _PyFrame_StackPush(frame, PyStackRef_FromPyObjectNew(arg != nullptr ? arg : Py_None));
+    gen->gi_exc_state.previous_item = tstate->exc_info;
+    tstate->exc_info = &gen->gi_exc_state;
+    gen->gi_frame_state = FRAME_EXECUTING;
+
+    // paal_rt_run_native, for a resume
+    _Py_qsbr_quiescent_state(reinterpret_cast<_PyThreadStateImpl *>(tstate)->qsbr);
+    tstate->py_recursion_remaining--;
+    frame->previous = tstate->current_frame;
+    tstate->current_frame = frame;
+    PyObject *result = entry(tstate, frame, code_state, _Py_ThreadId(), paal_frame_bytecode(frame, code));
+    paal_rt_leave_recursive_py(tstate);
+    if (result == PAAL_DEOPT_SENTINEL) {
+        result = paal_rt_resume_in_interpreter(tstate, frame, code_state);
+    }
+    else {
+        tstate->current_frame = frame->previous;
+        if (reinterpret_cast<uintptr_t>(result) & PAAL_YIELD_TAG) {
+            *out = paal_rt_finish_yield_of(tstate, gen, frame, result);
+            return 0;
+        }
+        _PyEval_FrameClearAndPop(tstate, frame);  // (a generator's frame: CPython's own clear_gen_frame)
+    }
+
+    // gen_send_ex2 again: a value from a generator still suspended was yielded (the interpreter finished the resume);
+    // any other value is what it returned
+    *out = result;
+    if (result == nullptr) {
+        return -1;
+    }
+    return FRAME_STATE_SUSPENDED(gen->gi_frame_state) ? 0 : 1;
 }
 
 

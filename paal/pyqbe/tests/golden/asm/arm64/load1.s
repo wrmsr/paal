@@ -8,8 +8,7 @@ f:
 	add	x2, x29, #24
 	mov	w1, #0
 	str	w1, [x2]
-	cmp	w0, #0
-	bne	.L2
+	cbnz	w0, .L2
 	add	x1, x29, #28
 	b	.L3
 .L2:

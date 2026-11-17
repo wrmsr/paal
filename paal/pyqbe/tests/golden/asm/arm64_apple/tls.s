@@ -61,101 +61,77 @@ _main:
 	ldr	x1, [x0]
 	blr	x1
 	ldr	w0, [x0]
-	mov	x1, #16
-	sub	sp, sp, x1
-	mov	x1, #8
-	add	x1, sp, x1
+	sub	sp, sp, #16
+	add	x1, sp, #8
 	str	w0, [x1]
-	mov	x0, #0
-	add	x1, sp, x0
+	add	x1, sp, #0
 	mov	w0, #0
 	str	w0, [x1]
 	adrp	x0, _fmti@page
 	add	x0, x0, _fmti@pageoff
 	bl	_printf
-	mov	x0, #16
-	add	sp, sp, x0
+	add	sp, sp, #16
 	add	x0, x29, #24
 	ldr	w0, [x0]
-	mov	x1, #16
-	sub	sp, sp, x1
-	mov	x1, #8
-	add	x1, sp, x1
+	sub	sp, sp, #16
+	add	x1, sp, #8
 	str	w0, [x1]
-	mov	x0, #0
-	add	x1, sp, x0
+	add	x1, sp, #0
 	mov	w0, #1
 	str	w0, [x1]
 	adrp	x0, _fmti@page
 	add	x0, x0, _fmti@pageoff
 	bl	_printf
-	mov	x0, #16
-	add	sp, sp, x0
+	add	sp, sp, #16
 	bl	_xaddr
 	ldr	w0, [x0]
-	mov	x1, #16
-	sub	sp, sp, x1
-	mov	x1, #8
-	add	x1, sp, x1
+	sub	sp, sp, #16
+	add	x1, sp, #8
 	str	w0, [x1]
-	mov	x0, #0
-	add	x1, sp, x0
+	add	x1, sp, #0
 	mov	w0, #0
 	str	w0, [x1]
 	adrp	x0, _fmtx@page
 	add	x0, x0, _fmtx@pageoff
 	bl	_printf
-	mov	x0, #16
-	add	sp, sp, x0
+	add	sp, sp, #16
 	bl	_xaddroff4
 	ldr	w0, [x0]
-	mov	x1, #16
-	sub	sp, sp, x1
-	mov	x1, #8
-	add	x1, sp, x1
+	sub	sp, sp, #16
+	add	x1, sp, #8
 	str	w0, [x1]
-	mov	x0, #0
-	add	x1, sp, x0
+	add	x1, sp, #0
 	mov	w0, #4
 	str	w0, [x1]
 	adrp	x0, _fmtx@page
 	add	x0, x0, _fmtx@pageoff
 	bl	_printf
-	mov	x0, #16
-	add	sp, sp, x0
+	add	sp, sp, #16
 	mov	x0, #8
 	bl	_xaddroff
 	ldr	w0, [x0]
-	mov	x1, #16
-	sub	sp, sp, x1
-	mov	x1, #8
-	add	x1, sp, x1
+	sub	sp, sp, #16
+	add	x1, sp, #8
 	str	w0, [x1]
-	mov	x0, #0
-	add	x1, sp, x0
+	add	x1, sp, #0
 	mov	w0, #8
 	str	w0, [x1]
 	adrp	x0, _fmtx@page
 	add	x0, x0, _fmtx@pageoff
 	bl	_printf
-	mov	x0, #16
-	add	sp, sp, x0
+	add	sp, sp, #16
 	mov	x0, #3
 	bl	_xvalcnt
-	mov	x1, #16
-	sub	sp, sp, x1
-	mov	x1, #8
-	add	x1, sp, x1
+	sub	sp, sp, #16
+	add	x1, sp, #8
 	str	w0, [x1]
-	mov	x0, #0
-	add	x1, sp, x0
+	add	x1, sp, #0
 	mov	w0, #12
 	str	w0, [x1]
 	adrp	x0, _fmtx@page
 	add	x0, x0, _fmtx@pageoff
 	bl	_printf
-	mov	x0, #16
-	add	sp, sp, x0
+	add	sp, sp, #16
 	mov	w0, #0
 	ldp	x29, x30, [sp], 32
 	ret

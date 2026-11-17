@@ -13,13 +13,10 @@ L2:
 	b	L5
 L4:
 	add	w0, w0, w1
-	mov	w2, #1
-	sub	w1, w1, w2
+	sub	w1, w1, #1
 L5:
-	mov	w2, #1
-	sub	w1, w1, w2
-	cmp	w1, #0
-	bne	L2
+	sub	w1, w1, #1
+	cbnz	w1, L2
 	ldp	x29, x30, [sp], 16
 	ret
 /* end function test */
