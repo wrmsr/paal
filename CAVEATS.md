@@ -155,10 +155,12 @@ each entry gets added when a case is met, without waiting for a full audit.
 
 What is said above of the optimizing tier's values outside the frame holds for it in kind; these are its own terms.
 
-- **Not yet sound: one unexplained crash.** A full soak under this engine died once of a segmentation fault (in
-  `test.test_dynamic`, on cfc27da; docs/74, section 8, "One crash") and has not been made to do it again. Until it
-  is found, this engine is for work on the engine. `./python x/soakrerun.py test.test_dynamic` reruns it under gdb.
-
+- **Not yet sound: one crash, reproduced and not fixed.** A full soak under this engine died once of a
+  segmentation fault (in `test.test_dynamic`, on cfc27da); on that tree it reproduces about once in 160 runs of
+  that module. Under gdb, three times the same: an operand-stack slot of the unittest loader's closure holds an
+  address inside its own frame where an object should be (docs/74, section 8, "One crash"). What puts it there is
+  not known. The last tree has not shown it and is not known to be free of it. Until it is fixed, this engine is
+  for work on the engine. `./python x/soakrerun.py test.test_dynamic` reruns it under gdb.
 - **Locals kept as machine numbers.** A local the result of typed arithmetic is stored to has no object until
   something needs one: its frame slot goes on showing what it showed. Everything that can look from this thread -
   a callee, a signal's handler, an iterator's `__next__`, a finalizer, a traceback - finds the real value: the

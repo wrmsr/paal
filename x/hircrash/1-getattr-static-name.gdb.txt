@@ -1,0 +1,108 @@
+warning: Error disabling address space randomization: Operation not permitted
+
+This GDB supports auto-downloading debuginfo from the following URLs:
+  <https://debuginfod.ubuntu.com>
+Enable debuginfod for this session? (y or [n]) [answered N; input not from terminal]
+Debuginfod has been disabled.
+To make this setting permanent, add 'set debuginfod enabled off' to .gdbinit.
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/lib/x86_64-linux-gnu/libthread_db.so.1".
+[New Thread 0x7d057a5e16c0 (LWP 509184)]
+
+Thread 1 "python" received signal SIGSEGV, Segmentation fault.
+0x0000000000000098 in ?? ()
+
+=== CRASH ===
+#0  0x0000000000000098 in ?? ()
+#1  0x00007d057b2e0a3a in PyObject_GetAttr (v=0x7d057b132818, name=0x7d057b6cbe88 <_PyRuntime+53864>) at /work/git/ref/cpython/Objects/object.c:1303
+#2  0x00007d057aadae55 in paal_getattr (tstate=<optimized out>, frame=0x7d057b132810, owner=<optimized out>, oparg=<optimized out>) at paal/_rt/helpers.cc:1213
+#3  0x00007d0579462eca in ?? ()
+#4  0x00007d057ae30b80 in ?? ()
+#5  0x00007d0579462440 in ?? ()
+#6  0x00007d057b132810 in ?? ()
+#7  0x00007d057b713548 in _PyRuntime () from /om/.pyenv/versions/3.14.10t-pgo-lto/lib/libpython3.14t.so.1.0
+#8  0x00005d0175ab43b0 in ?? ()
+#9  0x000002e092150c00 in ?? ()
+#10 0x00007d057b713548 in _PyRuntime () from /om/.pyenv/versions/3.14.10t-pgo-lto/lib/libpython3.14t.so.1.0
+#11 0x0000000000000c00 in ?? ()
+#12 0x000002e0918c5931 in ?? ()
+#13 0x0000000000000001 in ?? ()
+#14 0x00007d057b686540 in ?? () from /om/.pyenv/versions/3.14.10t-pgo-lto/lib/libpython3.14t.so.1.0
+#15 0x0000000000000c00 in ?? ()
+#16 0x000002e092200b80 in ?? ()
+#17 0x00007d057b686540 in ?? () from /om/.pyenv/versions/3.14.10t-pgo-lto/lib/libpython3.14t.so.1.0
+#18 0x000002e0924bb340 in ?? ()
+#19 0x00007d057b132818 in ?? ()
+#20 0x000002e092186400 in ?? ()
+#21 0x00007d057b2c5da4 in _PyObject_MiMalloc (ctx=<optimized out>, nbytes=3072) at /work/git/ref/cpython/Objects/mimalloc/alloc.c:210
+#22 0x00007d057b6bec20 in ?? ()
+#23 0x000002e0900b77f1 in ?? ()
+#24 0x000002e092186400 in ?? ()
+#25 0x0000000000004001 in ?? ()
+#26 0x00007d057b713548 in _PyRuntime () from /om/.pyenv/versions/3.14.10t-pgo-lto/lib/libpython3.14t.so.1.0
+#27 0x00007d057b2cb7f0 in _Py_Dealloc (op=<optimized out>) at /work/git/ref/cpython/Objects/object.c:3245
+#28 0x00000000000001fd in ?? ()
+#29 0x00007ffe9b673750 in ?? ()
+#30 0xae00625270fc2d00 in ?? ()
+#31 0x00007ffe9b673760 in ?? ()
+#32 0x00007d057b132810 in ?? ()
+#33 0x00007d057b713548 in _PyRuntime () from /om/.pyenv/versions/3.14.10t-pgo-lto/lib/libpython3.14t.so.1.0
+#34 0x000002e091f00e00 in ?? ()
+#35 0x000002e092201a80 in ?? ()
+#36 0x0000000000000000 in ?? ()
+rax            0x98                152
+rbx            0x7d057b6cbe88      137462499032712
+rcx            0x5                 5
+rdx            0x7d057b31c0a0      137462495166624
+rsi            0x7d057b6cbe88      137462499032712
+rdi            0x7d057b132818      137462493161496
+rbp            0x7d057b132818      0x7d057b132818
+rsp            0x7ffe9b6735f8      0x7ffe9b6735f8
+r8             0x2e0921430e0       3163546726624
+r9             0x1                 1
+r10            0x2a5ef5bc96d19b2c  3053147787736750892
+r11            0x7d057b132898      137462493161624
+r12            0x2e09001f100       3163511976192
+r13            0x7d057ae30b80      137462490008448
+r14            0x2e091f00ee8       3163544358632
+r15            0x7d057b713548      137462499325256
+rip            0x98                0x98
+eflags         0x10283             [ CF SF IF RF ]
+cs             0x33                51
+ss             0x2b                43
+ds             0x0                 0
+es             0x0                 0
+fs             0x0                 0
+gs             0x0                 0
+fs_base        0x7d057ae30b80      137462490008448
+gs_base        0x0                 0
+   0x68:	Cannot access memory at address 0x68
+
+Thread 2 (Thread 0x7d057a5e16c0 (LWP 509184) "paal-jit"):
+#0  0x00007d057b007bdf in __GI___clock_nanosleep (clock_id=clock_id@entry=1, flags=flags@entry=1, req=req@entry=0x7d057a5dfd30, rem=rem@entry=0x0) at ../sysdeps/unix/sysv/linux/clock_nanosleep.c:78
+#1  0x00007d057b46a24d in pysleep (timeout=<optimized out>) at /work/git/ref/cpython/Modules/timemodule.c:2267
+#2  time_sleep (self=<optimized out>, timeout_obj=<optimized out>) at /work/git/ref/cpython/Modules/timemodule.c:408
+#3  0x00007d057b2f87ab in _PyEval_EvalFrameDefault (tstate=<optimized out>, frame=<optimized out>, throwflag=<optimized out>) at /work/git/ref/cpython/Include/cpython/methodobject.h:50
+#4  0x00007d057b1fdc60 in _PyEval_EvalFrame (throwflag=0, frame=<optimized out>, tstate=0x5d0175aa5780) at /work/git/ref/cpython/Include/internal/pycore_ceval.h:122
+#5  _PyEval_Vector (kwnames=<optimized out>, argcount=4, args=<optimized out>, locals=0x0, func=0x2e092445500, tstate=0x5d0175aa5780) at /work/git/ref/cpython/Python/ceval.c:2116
+#6  _PyFunction_Vectorcall (func=0x2e092445500, stack=<optimized out>, nargsf=<optimized out>, kwnames=<optimized out>) at /work/git/ref/cpython/Objects/call.c:413
+#7  0x00007d057b35bb2a in _PyObject_VectorcallTstate (kwnames=0x0, nargsf=4, args=0x7d057a5e0140, callable=0x2e092445500, tstate=0x5d0175aa5780) at /work/git/ref/cpython/Include/internal/pycore_call.h:177
+#8  _PyObject_VectorcallPrepend (kwnames=0x0, nargsf=<optimized out>, args=0x2e091c8f980, arg=<optimized out>, callable=0x2e092445500, tstate=0x5d0175aa5780) at /work/git/ref/cpython/Objects/call.c:874
+#9  method_vectorcall (method=<optimized out>, args=0x2e091c8f980, nargsf=<optimized out>, kwnames=0x0) at /work/git/ref/cpython/Objects/classobject.c:54
+#10 0x00007d057b2fccea in PyObject_Call (kwargs=0x2e094100140, args=<optimized out>, callable=0x2e0925aea80) at /work/git/ref/cpython/Objects/call.c:373
+#11 PyCFunction_Call (kwargs=0x2e094100140, args=<optimized out>, callable=0x2e0925aea80) at /work/git/ref/cpython/Objects/call.c:381
+
+Thread 1 (Thread 0x7d057ae30b80 (LWP 509044) "python"):
+#0  0x0000000000000098 in ?? ()
+#1  0x00007d057b2e0a3a in PyObject_GetAttr (v=0x7d057b132818, name=0x7d057b6cbe88 <_PyRuntime+53864>) at /work/git/ref/cpython/Objects/object.c:1303
+#2  0x00007d057aadae55 in paal_getattr (tstate=<optimized out>, frame=0x7d057b132810, owner=<optimized out>, oparg=<optimized out>) at paal/_rt/helpers.cc:1213
+#3  0x00007d0579462eca in ?? ()
+#4  0x00007d057ae30b80 in ?? ()
+#5  0x00007d0579462440 in ?? ()
+#6  0x00007d057b132810 in ?? ()
+#7  0x00007d057b713548 in _PyRuntime () from /om/.pyenv/versions/3.14.10t-pgo-lto/lib/libpython3.14t.so.1.0
+#8  0x00005d0175ab43b0 in ?? ()
+#9  0x000002e092150c00 in ?? ()
+#10 0x00007d057b713548 in _PyRuntime () from /om/.pyenv/versions/3.14.10t-pgo-lto/lib/libpython3.14t.so.1.0
+#11 0x0000000000000c00 in ?? ()
+Undefined command: "py-bt".  Try "help".

@@ -1,0 +1,217 @@
+warning: Error disabling address space randomization: Operation not permitted
+
+This GDB supports auto-downloading debuginfo from the following URLs:
+  <https://debuginfod.ubuntu.com>
+Enable debuginfod for this session? (y or [n]) [answered N; input not from terminal]
+Debuginfod has been disabled.
+To make this setting permanent, add 'set debuginfod enabled off' to .gdbinit.
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/lib/x86_64-linux-gnu/libthread_db.so.1".
+[New Thread 0x71d4beea66c0 (LWP 536572)]
+
+Thread 1 "python" received signal SIGSEGV, Segmentation fault.
+0x000071d4bfbf4aba in unicode_fromformat_write_utf8 (writer=0x7ffd8ce0f430, str=0xb00000001 <error: Cannot access memory at address 0xb00000001>, width=-1, precision=200, flags=0) at /work/git/ref/cpython/Objects/unicodeobject.c:2724
+2724	        while (length < precision && str[length]) {
+
+=== CRASH ===
+#0  0x000071d4bfbf4aba in unicode_fromformat_write_utf8 (writer=0x7ffd8ce0f430, str=0xb00000001 <error: Cannot access memory at address 0xb00000001>, width=-1, precision=200, flags=0) at /work/git/ref/cpython/Objects/unicodeobject.c:2724
+#1  0x000071d4bfbebf71 in unicode_fromformat_arg (vargs=0x7ffd8ce0f3a0, f=0x71d4bfd73cb6 "s' object is not callable", writer=<optimized out>) at /work/git/ref/cpython/Objects/unicodeobject.c:3046
+#2  unicode_from_format (writer=writer@entry=0x7ffd8ce0f430, format=<optimized out>, vargs=<optimized out>) at /work/git/ref/cpython/Objects/unicodeobject.c:3231
+#3  0x000071d4bfbeb95f in PyUnicode_FromFormatV (format=<optimized out>, vargs=<optimized out>) at /work/git/ref/cpython/Objects/unicodeobject.c:3265
+#4  0x000071d4bfbf4a2d in _PyErr_FormatV (tstate=0x71d4bffd8548 <_PyRuntime+346408>, exception=0x71d4bff5dc40 <_PyExc_TypeError.lto_priv.0>, format=<optimized out>, vargs=<optimized out>) at /work/git/ref/cpython/Python/errors.c:1229
+#5  0x000071d4bfce4cc3 in _PyErr_Format (tstate=<optimized out>, exception=<optimized out>, format=<optimized out>) at /work/git/ref/cpython/Python/errors.c:1252
+#6  0x000071d4bfba286a in _PyObject_MakeTpCall (tstate=0x71d4bffd8548 <_PyRuntime+346408>, callable=0x71d4bf9f7818, args=<optimized out>, nargs=1, keywords=<optimized out>) at /work/git/ref/cpython/Objects/call.c:212
+#7  0x000071d4bf3a637c in paal_call (oparg=1, slots=0x71d4bf9f7888, tstate=<optimized out>) at paal/_rt/helpers.cc:1744
+rax            0x0                 0
+rbx            0xb00000001         47244640257
+rcx            0xc8                200
+rdx            0xffffffffffffffff  -1
+rsi            0xb00000001         47244640257
+rdi            0x7ffd8ce0f430      140726967006256
+rbp            0xffffffffffffffff  0xffffffffffffffff
+rsp            0x7ffd8ce0f310      0x7ffd8ce0f310
+r8             0x0                 0
+r9             0x7f                127
+r10            0x0                 0
+r11            0x1                 1
+r12            0x0                 0
+r13            0x7ffd8ce0f430      140726967006256
+r14            0xffffffffffffffff  -1
+r15            0x0                 0
+rip            0x71d4bfbf4aba      0x71d4bfbf4aba <unicode_fromformat_write_utf8+74>
+eflags         0x10202             [ IF RF ]
+cs             0x33                51
+ss             0x2b                43
+ds             0x0                 0
+es             0x0                 0
+fs             0x0                 0
+gs             0x0                 0
+fs_base        0x71d4bf6f5b80      125158558751616
+gs_base        0x0                 0
+
+=== frame 1
+#1  0x000071d4bfbebf71 in unicode_fromformat_arg (vargs=0x7ffd8ce0f3a0, f=0x71d4bfd73cb6 "s' object is not callable", writer=<optimized out>) at /work/git/ref/cpython/Objects/unicodeobject.c:3046
+3046	            if (unicode_fromformat_write_utf8(writer, s, width, precision, flags) < 0)
+Stack level 1, frame at 0x7ffd8ce0f430:
+ rip = 0x71d4bfbebf71 in unicode_fromformat_arg (/work/git/ref/cpython/Objects/unicodeobject.c:3046); saved rip = 0x71d4bfbeb95f
+ inlined into frame 2, caller of frame at 0x7ffd8ce0f370
+ source language c.
+ Arglist at unknown address.
+ Locals at unknown address, Previous frame's sp is 0x7ffd8ce0f370
+ Saved registers:
+  rbx at 0x7ffd8ce0f338, rbp at 0x7ffd8ce0f340, r12 at 0x7ffd8ce0f348, r13 at 0x7ffd8ce0f350, r14 at 0x7ffd8ce0f358, r15 at 0x7ffd8ce0f360, rip at 0x7ffd8ce0f368
+No symbol "v" in current context.
+$1 = '\000' <repeats 32 times>
+No symbol "v" in current context.
+0x71d4bf9f2ba8 <buffer>:	""
+0x71d4bf9f2bb8 <buffer>:	""
+
+=== frame 2
+#2  unicode_from_format (writer=writer@entry=0x7ffd8ce0f430, format=<optimized out>, vargs=<optimized out>) at /work/git/ref/cpython/Objects/unicodeobject.c:3231
+3231	            f = unicode_fromformat_arg(writer, f, &vargs2);
+Stack level 2, frame at 0x7ffd8ce0f430:
+ rip = 0x71d4bfbebf71 in unicode_from_format (/work/git/ref/cpython/Objects/unicodeobject.c:3231); saved rip = 0x71d4bfbeb95f
+ called by frame at 0x7ffd8ce0f480, caller of frame at 0x7ffd8ce0f430
+ source language c.
+ Arglist at 0x7ffd8ce0f368, args: writer=writer@entry=0x7ffd8ce0f430, format=<optimized out>, vargs=<optimized out>
+ Locals at 0x7ffd8ce0f368, Previous frame's sp is 0x7ffd8ce0f430
+ Saved registers:
+  rbx at 0x7ffd8ce0f3f8, rbp at 0x7ffd8ce0f400, r12 at 0x7ffd8ce0f408, r13 at 0x7ffd8ce0f410, r14 at 0x7ffd8ce0f418, r15 at 0x7ffd8ce0f420, rip at 0x7ffd8ce0f428
+No symbol "frame" in current context.
+No symbol "frame" in current context.
+No symbol "frame" in current context.
+No symbol "oparg" in current context.
+No symbol "owner" in current context.
+No symbol "frame" in current context.
+
+=== frame 3
+#3  0x000071d4bfbeb95f in PyUnicode_FromFormatV (format=<optimized out>, vargs=<optimized out>) at /work/git/ref/cpython/Objects/unicodeobject.c:3265
+3265	    if (unicode_from_format(&writer, format, vargs) < 0) {
+rax            0x0                 0
+rbx            0x7ffd8ce0f430      140726967006256
+rcx            0xc8                200
+rdx            0xffffffffffffffff  -1
+rsi            0xb00000001         47244640257
+rdi            0x7ffd8ce0f430      140726967006256
+rbp            0x71d4bffd8548      0x71d4bffd8548 <_PyRuntime+346408>
+rsp            0x7ffd8ce0f430      0x7ffd8ce0f430
+r8             0x0                 0
+r9             0x7f                127
+r10            0x0                 0
+r11            0x1                 1
+r12            0x71d4bff5dc40      125158567566400
+r13            0x7ffd8ce0f608      140726967006728
+r14            0x71d4bffd8548      125158568068424
+r15            0x1                 1
+rip            0x71d4bfbeb95f      0x71d4bfbeb95f <PyUnicode_FromFormatV+63>
+eflags         0x10202             [ IF RF ]
+cs             0x33                51
+ss             0x2b                43
+ds             0x0                 0
+es             0x0                 0
+fs             0x0                 0
+gs             0x0                 0
+fs_base        0x71d4bf6f5b80      125158558751616
+gs_base        0x0                 0
+   0x71d4bfbeb833 <PyUnicode_FromFormat+307>:	mov    0x58(%rsp),%rdx
+   0x71d4bfbeb838 <PyUnicode_FromFormat+312>:	sub    %fs:0x28,%rdx
+   0x71d4bfbeb841 <PyUnicode_FromFormat+321>:	jne    0x71d4bfbeb8f3 <PyUnicode_FromFormat+499>
+   0x71d4bfbeb847 <PyUnicode_FromFormat+327>:	add    $0x110,%rsp
+   0x71d4bfbeb84e <PyUnicode_FromFormat+334>:	pop    %rbx
+   0x71d4bfbeb84f <PyUnicode_FromFormat+335>:	ret
+   0x71d4bfbeb850 <PyUnicode_FromFormat+336>:	sub    $0x1,%rsi
+   0x71d4bfbeb854 <PyUnicode_FromFormat+340>:	mov    %rbx,%rax
+   0x71d4bfbeb857 <PyUnicode_FromFormat+343>:	jne    0x71d4bfbeb833 <PyUnicode_FromFormat+307>
+   0x71d4bfbeb859 <PyUnicode_FromFormat+345>:	movzbl 0x31(%rax),%edx
+   0x71d4bfbeb85d <PyUnicode_FromFormat+349>:	mov    %edx,%ecx
+   0x71d4bfbeb85f <PyUnicode_FromFormat+351>:	and    $0x7,%ecx
+   0x71d4bfbeb862 <PyUnicode_FromFormat+354>:	sub    $0x1,%cl
+   0x71d4bfbeb865 <PyUnicode_FromFormat+357>:	jne    0x71d4bfbeb833 <PyUnicode_FromFormat+307>
+   0x71d4bfbeb867 <PyUnicode_FromFormat+359>:	test   $0x8,%dl
+   0x71d4bfbeb86a <PyUnicode_FromFormat+362>:	je     0x71d4bfac0e6d <PyUnicode_FromFormat.cold>
+   0x71d4bfbeb870 <PyUnicode_FromFormat+368>:	and    $0x10,%dl
+   0x71d4bfbeb873 <PyUnicode_FromFormat+371>:	lea    0x48(%rax),%rcx
+   0x71d4bfbeb877 <PyUnicode_FromFormat+375>:	je     0x71d4bfbeb87d <PyUnicode_FromFormat+381>
+   0x71d4bfbeb879 <PyUnicode_FromFormat+377>:	lea    0x38(%rax),%rcx
+   0x71d4bfbeb87d <PyUnicode_FromFormat+381>:	movzbl (%rcx),%edx
+   0x71d4bfbeb880 <PyUnicode_FromFormat+384>:	test   %dl,%dl
+   0x71d4bfbeb882 <PyUnicode_FromFormat+386>:	js     0x71d4bfbeb8a9 <PyUnicode_FromFormat+425>
+   0x71d4bfbeb884 <PyUnicode_FromFormat+388>:	mov    0x353455(%rip),%rcx        # 0x71d4bff3ece0
+   0x71d4bfbeb88b <PyUnicode_FromFormat+395>:	shl    $0x6,%rdx
+   0x71d4bfbeb88f <PyUnicode_FromFormat+399>:	lea    0x17b10(%rdx,%rcx,1),%rbx
+   0x71d4bfbeb897 <PyUnicode_FromFormat+407>:	cmp    %rax,%rbx
+   0x71d4bfbeb89a <PyUnicode_FromFormat+410>:	je     0x71d4bfbeb8a4 <PyUnicode_FromFormat+420>
+   0x71d4bfbeb89c <PyUnicode_FromFormat+412>:	mov    %rax,%rdi
+   0x71d4bfbeb89f <PyUnicode_FromFormat+415>:	call   0x71d4bfb90550 <Py_DECREF>
+   0x71d4bfbeb8a4 <PyUnicode_FromFormat+420>:	mov    %rbx,%rax
+   0x71d4bfbeb8a7 <PyUnicode_FromFormat+423>:	jmp    0x71d4bfbeb833 <PyUnicode_FromFormat+307>
+   0x71d4bfbeb8a9 <PyUnicode_FromFormat+425>:	add    $0xffffff80,%edx
+   0x71d4bfbeb8ac <PyUnicode_FromFormat+428>:	mov    0x35342d(%rip),%rcx        # 0x71d4bff3ece0
+   0x71d4bfbeb8b3 <PyUnicode_FromFormat+435>:	movslq %edx,%rdx
+   0x71d4bfbeb8b6 <PyUnicode_FromFormat+438>:	imul   $0x50,%rdx,%rdx
+   0x71d4bfbeb8ba <PyUnicode_FromFormat+442>:	lea    0x19b10(%rdx,%rcx,1),%rbx
+   0x71d4bfbeb8c2 <PyUnicode_FromFormat+450>:	jmp    0x71d4bfbeb897 <PyUnicode_FromFormat+407>
+   0x71d4bfbeb8c4 <PyUnicode_FromFormat+452>:	mov    %rbx,%rax
+   0x71d4bfbeb8c7 <PyUnicode_FromFormat+455>:	jmp    0x71d4bfbeb833 <PyUnicode_FromFormat+307>
+   0x71d4bfbeb8cc <PyUnicode_FromFormat+460>:	mov    (%rsp),%rdi
+   0x71d4bfbeb8d0 <PyUnicode_FromFormat+464>:	test   %rdi,%rdi
+   0x71d4bfbeb8d3 <PyUnicode_FromFormat+467>:	je     0x71d4bfbeb8f8 <PyUnicode_FromFormat+504>
+   0x71d4bfbeb8d5 <PyUnicode_FromFormat+469>:	xor    %eax,%eax
+   0x71d4bfbeb8d7 <PyUnicode_FromFormat+471>:	mov    %rax,(%rsp)
+   0x71d4bfbeb8db <PyUnicode_FromFormat+475>:	call   0x71d4bfb90550 <Py_DECREF>
+   0x71d4bfbeb8e0 <PyUnicode_FromFormat+480>:	mov    0x3533f9(%rip),%rbx        # 0x71d4bff3ece0
+   0x71d4bfbeb8e7 <PyUnicode_FromFormat+487>:	lea    0xac18(%rbx),%rax
+   0x71d4bfbeb8ee <PyUnicode_FromFormat+494>:	jmp    0x71d4bfbeb833 <PyUnicode_FromFormat+307>
+   0x71d4bfbeb8f3 <PyUnicode_FromFormat+499>:	call   0x71d4bfa8ba00 <__stack_chk_fail@plt>
+   0x71d4bfbeb8f8 <PyUnicode_FromFormat+504>:	mov    0x3533e1(%rip),%rbx        # 0x71d4bff3ece0
+   0x71d4bfbeb8ff <PyUnicode_FromFormat+511>:	jmp    0x71d4bfbeb8e7 <PyUnicode_FromFormat+487>
+   0x71d4bfbeb901 <PyUnicode_FromFormat+513>:	mov    0x3533d8(%rip),%rbx        # 0x71d4bff3ece0
+   0x71d4bfbeb908 <PyUnicode_FromFormat+520>:	lea    0xac18(%rbx),%rdx
+   0x71d4bfbeb90f <PyUnicode_FromFormat+527>:	cmp    %rdx,%rax
+   0x71d4bfbeb912 <PyUnicode_FromFormat+530>:	je     0x71d4bfbeb8e7 <PyUnicode_FromFormat+487>
+   0x71d4bfbeb914 <PyUnicode_FromFormat+532>:	jmp    0x71d4bfac0e76 <PyUnicode_FromFormat-1222794>
+   0x71d4bfbeb919:	nopl   0x0(%rax)
+   0x71d4bfbeb920 <PyUnicode_FromFormatV>:	endbr64
+   0x71d4bfbeb924 <PyUnicode_FromFormatV+4>:	push   %rbx
+   0x71d4bfbeb925 <PyUnicode_FromFormatV+5>:	mov    %rdi,%r8
+   0x71d4bfbeb928 <PyUnicode_FromFormatV+8>:	mov    $0xe,%ecx
+   0x71d4bfbeb92d <PyUnicode_FromFormatV+13>:	mov    %rsi,%rdx
+   0x71d4bfbeb930 <PyUnicode_FromFormatV+16>:	mov    %r8,%rsi
+   0x71d4bfbeb933 <PyUnicode_FromFormatV+19>:	sub    $0x40,%rsp
+   0x71d4bfbeb937 <PyUnicode_FromFormatV+23>:	mov    %fs:0x28,%rax
+   0x71d4bfbeb940 <PyUnicode_FromFormatV+32>:	mov    %rax,0x38(%rsp)
+   0x71d4bfbeb945 <PyUnicode_FromFormatV+37>:	xor    %eax,%eax
+   0x71d4bfbeb947 <PyUnicode_FromFormatV+39>:	mov    %rsp,%rbx
+   0x71d4bfbeb94a <PyUnicode_FromFormatV+42>:	mov    %rbx,%rdi
+   0x71d4bfbeb94d <PyUnicode_FromFormatV+45>:	rep stos %eax,%es:(%rdi)
+   0x71d4bfbeb94f <PyUnicode_FromFormatV+47>:	mov    %rbx,%rdi
+   0x71d4bfbeb952 <PyUnicode_FromFormatV+50>:	movl   $0x7f,0x30(%rsp)
+   0x71d4bfbeb95a <PyUnicode_FromFormatV+58>:	call   0x71d4bfbebb70 <unicode_from_format>
+=> 0x71d4bfbeb95f <PyUnicode_FromFormatV+63>:	test   %eax,%eax
+   0x71d4bfbeb961 <PyUnicode_FromFormatV+65>:	js     0x71d4bfbeb986 <PyUnicode_FromFormatV+102>
+   0x71d4bfbeb963 <PyUnicode_FromFormatV+67>:	mov    %rbx,%rdi
+   0x71d4bfbeb966 <PyUnicode_FromFormatV+70>:	call   0x71d4bfbdec50 <_PyUnicodeWriter_Finish>
+   0x71d4bfbeb96b <PyUnicode_FromFormatV+75>:	mov    0x38(%rsp),%rdx
+   0x71d4bfbeb970 <PyUnicode_FromFormatV+80>:	sub    %fs:0x28,%rdx
+   0x71d4bfbeb979 <PyUnicode_FromFormatV+89>:	jne    0x71d4bfbeb981 <PyUnicode_FromFormatV+97>
+   0x71d4bfbeb97b <PyUnicode_FromFormatV+91>:	add    $0x40,%rsp
+   0x71d4bfbeb97f <PyUnicode_FromFormatV+95>:	pop    %rbx
+   0x71d4bfbeb980 <PyUnicode_FromFormatV+96>:	ret
+   0x71d4bfbeb981 <PyUnicode_FromFormatV+97>:	call   0x71d4bfa8ba00 <__stack_chk_fail@plt>
+   0x71d4bfbeb986 <PyUnicode_FromFormatV+102>:	mov    (%rsp),%rdi
+   0x71d4bfbeb98a <PyUnicode_FromFormatV+106>:	test   %rdi,%rdi
+   0x71d4bfbeb98d <PyUnicode_FromFormatV+109>:	je     0x71d4bfbeb99a <PyUnicode_FromFormatV+122>
+   0x71d4bfbeb98f <PyUnicode_FromFormatV+111>:	xor    %eax,%eax
+   0x71d4bfbeb991 <PyUnicode_FromFormatV+113>:	mov    %rax,(%rsp)
+=> 0x71d4bfbeb95f <PyUnicode_FromFormatV+63>:	test   %eax,%eax
+   0x71d4bfbeb961 <PyUnicode_FromFormatV+65>:	js     0x71d4bfbeb986 <PyUnicode_FromFormatV+102>
+   0x71d4bfbeb963 <PyUnicode_FromFormatV+67>:	mov    %rbx,%rdi
+   0x71d4bfbeb966 <PyUnicode_FromFormatV+70>:	call   0x71d4bfbdec50 <_PyUnicodeWriter_Finish>
+   0x71d4bfbeb96b <PyUnicode_FromFormatV+75>:	mov    0x38(%rsp),%rdx
+   0x71d4bfbeb970 <PyUnicode_FromFormatV+80>:	sub    %fs:0x28,%rdx
+   0x71d4bfbeb979 <PyUnicode_FromFormatV+89>:	jne    0x71d4bfbeb981 <PyUnicode_FromFormatV+97>
+   0x71d4bfbeb97b <PyUnicode_FromFormatV+91>:	add    $0x40,%rsp
+   0x71d4bfbeb97f <PyUnicode_FromFormatV+95>:	pop    %rbx
+   0x71d4bfbeb980 <PyUnicode_FromFormatV+96>:	ret
+   0x71d4bfbeb981 <PyUnicode_FromFormatV+97>:	call   0x71d4bfa8ba00 <__stack_chk_fail@plt>
+   0x71d4bfbeb986 <PyUnicode_FromFormatV+102>:	mov    (%rsp),%rdi

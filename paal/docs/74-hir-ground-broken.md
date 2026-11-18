@@ -59,13 +59,15 @@ timings says what else the machine was doing when it was taken.
    cold path that can run Python is always taken; and compiled in the other of its two frame modes (section 4).
    The built-in engine's black-box suite runs under it (`--engine hir`, and `--engine hir --hookless`), as does
    the soak. Section 8 has what passed, on what tree, and what did not.
-8. **One crash is not explained, and that is the first thing to do next.** The full soak under hir on cfc27da:
-   111 modules, 110 the same as plain, and `test.test_dynamic` died of a segmentation fault - a call or jump to
-   an address that is not mapped, by what its C stack shows - while the unittest loader was listing a class's
-   test methods. Rerun 346 times, at once and under gdb, it has not died again - nor in the last tree's two full
-soaks; the loader's
-   function, rebuilt in the harness, passes every forced path. Section 8, "One crash". **Until it is found the engine is not sound by this
-   project's own standard, and I would not run anything that matters on `engine='hir'`.**
+8. **One crash is not fixed, and that is the first thing to do next.** The full soak under hir on cfc27da:
+   111 modules, 110 the same as plain, and `test.test_dynamic` died of a segmentation fault while the unittest
+   loader was listing a class's test methods. 436 reruns went by before it died again; then, on that tree under
+   gdb, three times in 490 runs. All three are one fact: **in the frame of the loader's closure, operand-stack
+   slot 0 holds `frame + 8` - an address inside the frame itself - where an object should be** (the receiver of
+   `self.testNamePatterns`, twice; the callable of a one-argument call, once), and whatever is handed it calls
+   through garbage. What stores that value there, or fails to store over it, I did not find: the dumps came in
+   the block's last fifteen minutes. Section 8, "One crash". **Until it is found, the engine is not sound by
+   this project's own standard, and I would not run anything that matters on `engine='hir'`.**
 9. **Your questions** - `super()`, `globals()`, the NULL stack pointer, the watcher knob, async, "every opcode" -
    are answered in section 9. Short forms: zero-argument `super()` is *already* the two-argument form in 3.14's
    bytecode wherever it is followed by an attribute; `globals()` in a spliced body is a constant; the NULL stack
@@ -439,6 +441,8 @@ Two trees were run to the end: cfc27da (the engine before the call plans) and th
 | the whole tree, default engine | `pytest paal -n 12` | 3323 passed, 169 skipped, 8 xfailed | the same |
 | black-box suite under hir | `pytest paal/tests --engine hir -n 12` | 429 passed, 231 skipped | the same |
 | ... with no hook | `pytest paal/tests --engine hir --hookless -n 12` | 407 passed, 252 skipped, **1 failed** (below) | the same, the same test |
+| the suite under hir, debug allocator | `PYTHONMALLOC=debug pytest paal/tests --engine hir -n 12` | | 428 passed, 231 skipped, 1 failed (the same test) |
+| hir's tests, counts and debug allocator | `PYTHONMALLOC=debug pytest paal/hir/tests --hir-refs 4` (and `--hir-refs 8` without) | | 102 passed, each |
 | quick soak under hir | `python -m paal.tools.soak --engine hir` | | 24 modules, 0 differing (1 known) |
 | quick soak, no hook | `... --engine hir --hookless` | | 24 modules, 0 differing (1 known) |
 | full soak under hir | `python -m paal.tools.soak --full --engine hir` | 111 modules, **1 differing** (2 known): the crash below | 111 modules, **0 differing** (2 known) |
@@ -461,13 +465,15 @@ after 18 minutes - it rebuilt its graph inside a low-threshold session, so the J
 passes alone, and the tests now build graphs with the JIT off on their thread (162a9fd). Not run: anything on the
 M4, or on macOS at all; the bench suites other than `real` since the plans were shared.
 
-**The test that fails with no hook.** `test_jit_threads_take_no_signals.py::
-test_a_virtual_timer_never_fires_after_its_handler_disarmed_it`, in both suite runs with no hook, both times
-`(round, 5, [4])`: a fifth call of the handler began after the fourth had disarmed the timer. It is a test of
-timing, and it fails elsewhere too: 24 copies at once, each alone in its process - the default engine failed one
-of 24, hir none, no hook none; one at a time - no hook failed 1 of 12, the others none of 6. So it is not only
-the no-hook mode's, and I did not find what it is. It is not in the skip list: it should keep failing until
-someone knows.
+**The test that fails.** `test_jit_threads_take_no_signals.py::
+test_a_virtual_timer_never_fires_after_its_handler_disarmed_it`: in both suite runs with no hook, and once under
+hir behind the hook (the run under the debug allocator, on a loaded machine) - each time `(round, 5, [4])`: a
+fifth call of the handler began after the fourth had disarmed the timer. It is a test of timing, and it is not
+one mode's: 24 copies at once, each alone in its process - the default engine failed one of 24, hir none, no
+hook none; one at a time - no hook failed 1 of 12, the others none of 6. Both tiers make the check after a call
+that the test is about (`_post_call_monitoring_check`; hir's prologue sets up what it needs), so I do not know
+what lets a pending expiry past the disarming call's return. It is not in a skip list: it should keep failing
+until someone knows.
 
 The soak earned its place three times before that: the functions waiting for the entry held strongly (section 6,
 `test_list`, `test_tuple`, `test_scope`); the compile thread's swap check made outside the loop's guard against no
@@ -516,12 +522,15 @@ What was done about it:
 - **Rerun.** The module's JIT run, the full soak's settings, many at once: 12 on cfc27da; under gdb on the last
   tree 26, 56 and 56 at once, then 13 batches of 14 while the last soaks ran. 332 runs; none died.
   `./python x/soakrerun.py test.test_dynamic` is that, kept: a run that dies leaves gdb's account of it.
+  **Then on cfc27da again, under gdb: 90 clean; in the next 52 one died; and of 336 more, with the frame and the
+  generated code dumped at the fault, two** (below). On that tree, then: 3 of 490.
 - **The function, in the harness.** The loader's closure, as written, held to the interpreter with a profile that
   only ever saw the early return and with one that saw everything: every one of its 39 leaving sites and 5 side
   paths forced. It passes.
 - **With CPython's debug allocator** (`PYTHONMALLOC=debug` - `mimalloc_debug` in this build - under which a
   freed object reads as a pattern, so that calling through one faults there and then): 14 more runs under gdb,
-  none died. DEBUG_MALLOC_MORE
+  none died. The engine's own tests (every forced path) and the black-box suite under hir, the same way: 102
+  passed; 428 passed, and the timer test above failed.
 - **Reference counts, on every forced path.** `check()` compares the outcome of single calls, and a reference
   given up twice does not show in one call - the object is usually still there. It can now hold each argument's
   count, over N calls, to what the interpreter leaves it at: on the compiled code, on each forced leaving site and
@@ -537,16 +546,85 @@ What was done about it:
   what the built-in tier's does; whose globals a spliced body's guard compares; every read of a code state's
   entry against the places that clear it (all check for null). Nothing found.
 
-What is known, then: it is rare - one module-run in the 444 of the four full soaks under hir (the last tree's
-among them, clean), none in the 333 with no hook, none in the reruns. If it came in with a change, the change is one of two: between the last clean
-full soak under hir (94f6799) and this one the engine gained the built-in tier's caches and a known call at
+What was known before it was caught: it is rare - one module-run in the 444 of the four full soaks under hir
+(the last tree's among them, clean), none in the 333 with no hook. If it came in with a change, the change is one
+of two: between the last clean full soak under hir (94f6799) and this one the engine gained the built-in tier's caches and a known call at
 *every* call of one function (c8a5661 - the built-in tier itself plans a known call only where it does not
 splice, so that lowering now runs at sites it never did), and the monitoring check in `GuardFunction` (cfc27da,
 which only loads). What is not known is everything else, including whether it is this engine's at all - the
 default engine's last full soak was earlier in the block (9b60ced) and clean.
 
-I have not concluded that it is rare enough to live with, and you should not: a JIT that dies once in several
-hundred process-runs is not sound. It is the first item of section 10.
+**What the ones caught under gdb show** (cfc27da; the last half hour of the block). The first:
+
+```
+Thread 1 "python" received signal SIGSEGV, Segmentation fault.
+#0  0x0000000000000098 in ?? ()
+#1  PyObject_GetAttr (v=0x7d057b132818, name=0x7d057b6cbe88 <_PyRuntime+53864>) at Objects/object.c:1303
+#2  paal_getattr (tstate=<optimized out>, frame=0x7d057b132810, owner=<optimized out>, oparg=<optimized out>)
+        at paal/_rt/helpers.cc:1213
+#3  0x00007d0579462eca in ?? ()                 <- generated code
+```
+
+- It is the wild call the empty C stack said it was: `PyObject_GetAttr` calling a `tp_getattro` of `0x98`.
+- The receiver `v` is `frame + 8`: not an object - an address inside the `_PyInterpreterFrame` the code is
+  running on. `Py_TYPE` of that is the frame's `f_builtins`, and 144 bytes into a dict is not a function pointer.
+
+The second, with more dumped (the frame's words and the generated code, as `x/soakrerun.py` now does): the same three
+frames, `v` again `frame + 8`, the name `testNamePatterns` - so the read is `self.testNamePatterns`, the last
+line of the loader's closure, which has the built-in tier's **class-value plan** under it (c8a5661). The frame:
+its locals in order (`testFunc` bound - the call had got that far), the stack pointer at depth 1, and the one
+stack slot holding `frame + 8`. And the generated code up to the call:
+
+```
+lea    0x80(%r12),%rax        ; r12 is the frame
+mov    %rax,0x40(%r12)        ; frame->stackpointer = depth 1
+lea    0xcc(%r14),%rax
+mov    %rax,0x38(%r12)        ; frame->instr_ptr = this LOAD_ATTR (offset 204)
+mov    $0xc,%ecx              ; oparg
+mov    %r12,%rsi              ; frame
+mov    %r15,%rdi              ; tstate
+movabs $paal_getattr,%rax
+call   *%rax                  ; ... and %rdx, the receiver, is whatever it was
+```
+
+That block is the plan's miss branch - the generic read. It does not load the receiver itself, and I first took
+that for the fault; it is not: the plan's guard, which dominates it, loaded the slot into `%rdx`, and the value
+is simply still there. The frame's words say the same - the slot in memory holds `frame + 8` (so, in that
+dump, does the slot four above it, one past anything the bytecode's stack reaches) - and so does the third
+crash, where no register is involved at all:
+
+```
+#6  _PyObject_MakeTpCall (callable=0x71d4bf9f7818, nargs=1, ...)        <- frame + 8 again
+#7  paal_call (oparg=1, slots=0x71d4bf9f7888, ...) at paal/_rt/helpers.cc:1744
+```
+
+`paal_call` reads its window from the frame; `slots` is slot 0; the callable it found there is `frame + 8`, and
+it died formatting "'%.200s' object is not callable" from that "object"'s type.
+
+So, what is established: the same closure (`shouldIncludeMethod`: five locals, so slot 0 is at `frame + 0x78`),
+the same slot, the same value, at two different instructions - a read whose receiver `LOAD_DEREF` had just
+pushed, a call whose callable a `LOAD_GLOBAL` or a typed method read had just pushed. Not established: where
+`frame + 8` comes from. It is not a stack reference anything should make; it is the address of the frame's
+`previous` field, or - the caller's frame ends exactly where this one begins - what a stack pointer of the
+caller's would be two slots past the caller's end. Three things could put it there: generated code storing a
+computed address where it meant a value (the lowering, or the register allocator handing a store the wrong
+register); a slot the graph believes it holds (`_held`) that this path never wrote, showing what an earlier
+frame left - though a leftover would not be the same value three times; or something outside the function
+writing into the frame.
+
+What I would do first, in this order: (1) on cfc27da, in gdb, at a crash: disassemble the whole function
+(`x/2000i` from its entry; the code object's state has it) and find every store to `0x78(%r12)` and every
+`lea 0x8(%r12)` - there are few; (2) a hardware watchpoint on that slot's address in a run that will crash is
+not available in advance, but the same thing can be had by making the lowering check, in a debug compile, that
+what it stores to a stack slot is not within the frame; (3) the IR of that function before and after
+`cpy.passes.forward_frame_slots`, and pyqbe's output against C qbe's on it.
+`./python x/soakrerun.py test.test_dynamic --batches 20` on cfc27da reproduces it about once in 160 runs, and
+now dumps the frame and the code around the call. (A tree of cfc27da: `git worktree add --detach <dir> cfc27da`,
+copy `paal/_rt.*.so` into its `paal/` - no C has changed since - and run the tool from there.) gdb's output
+for the three crashes, whole, is in `x/hircrash/`.
+
+I have not concluded that it is rare enough to live with, and you should not. It is the first item of
+section 10.
 
 ## 9. Your questions
 
@@ -614,10 +692,9 @@ objects, not numbers the graph can use.)
 
 ## 10. Not done, in the order I would do it
 
-0. **Find the crash** (section 8, "One crash"). `./python x/soakrerun.py test.test_dynamic --batches 20` reruns
-   the module's JIT run 28 at a time under gdb and stops at the first that dies, with the registers and the code
-   around the fault. If it will not die again alone, the same over the whole full set, a module at a time. Nothing
-   else in this list matters before it.
+0. **Fix the crash** (section 8, "One crash"): a stack slot of the loader's closure holding `frame + 8`. It
+   reproduces on cfc27da about once in 160 runs of `./python x/soakrerun.py test.test_dynamic`; the section says
+   what is established, what is not, and what to look at first. Nothing else in this list matters before it.
 1. **The rest of the gap on real programs** (section 8): 3 to 15 per cent more instructions than the built-in
    tier, in calls and attribute reads. `x/hirfoot.py <program> builtin hir` names the C functions; the plans
    declined because they span two instructions (`SitePlans.fused`) are where I would look first. And the timings

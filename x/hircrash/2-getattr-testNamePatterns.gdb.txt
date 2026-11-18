@@ -1,0 +1,249 @@
+warning: Error disabling address space randomization: Operation not permitted
+
+This GDB supports auto-downloading debuginfo from the following URLs:
+  <https://debuginfod.ubuntu.com>
+Enable debuginfod for this session? (y or [n]) [answered N; input not from terminal]
+Debuginfod has been disabled.
+To make this setting permanent, add 'set debuginfod enabled off' to .gdbinit.
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/lib/x86_64-linux-gnu/libthread_db.so.1".
+[New Thread 0x7f64c7e1e6c0 (LWP 536576)]
+
+Thread 1 "python" received signal SIGSEGV, Segmentation fault.
+0x0000000000000098 in ?? ()
+
+=== CRASH ===
+#0  0x0000000000000098 in ?? ()
+#1  0x00007f64c8b1da3a in PyObject_GetAttr (v=0x7f64c896f818, name=0x3f0134ce490) at /work/git/ref/cpython/Objects/object.c:1303
+#2  0x00007f64c8317e55 in paal_getattr (tstate=<optimized out>, frame=0x7f64c896f810, owner=<optimized out>, oparg=<optimized out>) at paal/_rt/helpers.cc:1213
+#3  0x00007f64c6e64c00 in ?? ()
+#4  0x00007f64c866db80 in ?? ()
+#5  0x00007f64c6e62440 in ?? ()
+#6  0x00007f64c896f810 in ?? ()
+#7  0x00007f64c8f50548 in _PyRuntime () from /om/.pyenv/versions/3.14.10t-pgo-lto/lib/libpython3.14t.so.1.0
+rax            0x98                152
+rbx            0x3f0134ce490       4329650840720
+rcx            0x6                 6
+rdx            0x7f64c8b590a0      140070840799392
+rsi            0x3f0134ce490       4329650840720
+rdi            0x7f64c896f818      140070838794264
+rbp            0x7f64c896f818      0x7f64c896f818
+rsp            0x7ffc6a2c0c68      0x7ffc6a2c0c68
+r8             0x0                 0
+r9             0x0                 0
+r10            0x3f013415700       4329650083584
+r11            0x59                89
+r12            0x3f01201f100       4329629151488
+r13            0x7f64c866db80      140070835641216
+r14            0x3f0144e0ee8       4329667694312
+r15            0x7f64c8f50548      140070844958024
+rip            0x98                0x98
+eflags         0x10283             [ CF SF IF RF ]
+cs             0x33                51
+ss             0x2b                43
+ds             0x0                 0
+es             0x0                 0
+fs             0x0                 0
+gs             0x0                 0
+fs_base        0x7f64c866db80      140070835641216
+gs_base        0x0                 0
+
+=== frame 1
+#1  0x00007f64c8b1da3a in PyObject_GetAttr (v=0x7f64c896f818, name=0x3f0134ce490) at /work/git/ref/cpython/Objects/object.c:1303
+1303	        result = (*tp->tp_getattro)(v, name);
+Stack level 1, frame at 0x7ffc6a2c0c90:
+ rip = 0x7f64c8b1da3a in PyObject_GetAttr (/work/git/ref/cpython/Objects/object.c:1303); saved rip = 0x7f64c8317e55
+ called by frame at 0x7ffc6a2c0cb0, caller of frame at 0x7ffc6a2c0c70
+ source language c.
+ Arglist at 0x7ffc6a2c0c68, args: v=0x7f64c896f818, name=0x3f0134ce490
+ Locals at 0x7ffc6a2c0c68, Previous frame's sp is 0x7ffc6a2c0c90
+ Saved registers:
+  rbx at 0x7ffc6a2c0c70, rbp at 0x7ffc6a2c0c78, r12 at 0x7ffc6a2c0c80, rip at 0x7ffc6a2c0c88
+$1 = (PyObject *) 0x7f64c896f818
+$2 = (PyObject *) 0x3f0134ce490
+0x7f64c896f818:	0x00007f64c896f760	0x000003f014a51e40
+0x7f64c896f828:	0x000003f01464ec40	0x000003f01201f100
+0x7f64c896f838:	0x0000000000000000	0x0000000000000000
+0x7f64c896f848:	0x000003f0144e0fb4	0x00007f64c896f890
+0x3f0134ce4b8:	"-\a\202\346\225\351\361\026\002\031"
+0x3f0134ce4c8:	"testNamePatterns"
+
+=== frame 2
+#2  0x00007f64c8317e55 in paal_getattr (tstate=<optimized out>, frame=0x7f64c896f810, owner=<optimized out>, oparg=<optimized out>) at paal/_rt/helpers.cc:1213
+1213	    PyObject *res = PyObject_GetAttr(owner, name);
+Stack level 2, frame at 0x7ffc6a2c0cb0:
+ rip = 0x7f64c8317e55 in paal_getattr (paal/_rt/helpers.cc:1213); saved rip = 0x7f64c6e64c00
+ called by frame at 0x7ffc6a2c0cb8, caller of frame at 0x7ffc6a2c0c90
+ source language c++.
+ Arglist at 0x7ffc6a2c0c88, args: tstate=<optimized out>, frame=0x7f64c896f810, owner=<optimized out>, oparg=<optimized out>
+ Locals at 0x7ffc6a2c0c88, Previous frame's sp is 0x7ffc6a2c0cb0
+ Saved registers:
+  rbx at 0x7ffc6a2c0c90, rbp at 0x7ffc6a2c0c98, r12 at 0x7ffc6a2c0ca0, rip at 0x7ffc6a2c0ca8
+$3 = (_PyInterpreterFrame *) 0x7f64c896f810
+$4 = {f_executable = {bits = 4329667694081}, previous = 0x7f64c896f760, f_funcobj = {bits = 4329673399872}, f_globals = 0x3f01464ec40, f_builtins = 0x3f01201f100, f_locals = 0x0, frame_obj = 0x0, instr_ptr = 0x3f0144e0fb4, stackpointer = 0x7f64c896f890, tlbc_index = 0, return_offset = 0, owner = 0 '\000', visited = 0 '\000', localsplus = {{bits = 4329656051617}}}
+0x7f64c896f810:	0x000003f0144e0e01	0x00007f64c896f760
+0x7f64c896f820:	0x000003f014a51e40	0x000003f01464ec40
+0x7f64c896f830:	0x000003f01201f100	0x0000000000000000
+0x7f64c896f840:	0x0000000000000000	0x000003f0144e0fb4
+0x7f64c896f850:	0x00007f64c896f890	0x0000000000000000
+0x7f64c896f860:	0x000003f0139c67a1	0x000003f014a507c0
+0x7f64c896f870:	0x000003f014158cb0	0x000003f014158680
+0x7f64c896f880:	0x000003f014158710	0x00007f64c896f818
+0x7f64c896f890:	0x0000000000000001	0x0000000000000001
+0x7f64c896f8a0:	0x0000000000000001	0x00007f64c896f818
+0x7f64c896f8b0:	0x0000000000000001	0x000003f0124edc80
+0x7f64c896f8c0:	0x000003f01201f100	0x0000000000000000
+0x7f64c896f8d0:	0x0000000000000000	0x000003f01248c386
+0x7f64c896f8e0:	0x00007f64c896f8f0	0x0000000000000000
+0x7f64c896f8f0:	0x000003f0120df4c0	0x000003f012151ad0
+0x7f64c896f900:	0x000003f01416ea10	0x0000000000000001
+0x7f64c896f910:	0x0000000000000001	0x0000000000000001
+0x7f64c896f920:	0x000003f01201f100	0x0000000000000000
+0x7f64c896f930:	0x0000000000000000	0x000003f0126f85e8
+0x7f64c896f940:	0x00007f64c896f950	0x0000000000000000
+0x7f64c896f950:	0x000003f013c02410	0x00007f64c8eff431
+0x7f64c896f960:	0x000003f013c02cd0	0x0000000000000001
+0x7f64c896f970:	0x00007f64c8eceb01	0x000003f013e97340
+0x7f64c896f980:	0x0000000000000001	0x00007f64c8ec3500
+0x7f64c896f990:	0x00007f64c8eceb01	0x000003f0137cf3d0
+0x7f64c896f9a0:	0x000003f013c02cd0	0x00007f64c8eceb01
+0x7f64c896f9b0:	0x0000000000000001	0x0000000000000001
+0x7f64c896f9c0:	0x000003f0137cf3d1	0x000003f013e97700
+0x7f64c896f9d0:	0x00007f64c8eceb01	0x0000000000000001
+0x7f64c896f9e0:	0x00007f64c896f908	0x0000000000000001
+0x7f64c896f9f0:	0x000003f01464e900	0x000003f01201f100
+0x7f64c896fa00:	0x0000000000000000	0x0000000000000000
+$5 = <optimized out>
+$6 = <optimized out>
+$7 = {ob_base = {ob_base = {ob_tid = 140070835641216, ob_flags = 0, ob_mutex = {_bits = 0 '\000'}, ob_gc_bits = 65 'A', ob_ref_local = 3, ob_ref_shared = 4611686018427387893, ob_type = 0x7f64c8ece940 <PyCode_Type>}, ob_size = 201}, co_consts = 0x3f01409b320, co_names = 0x3f013d69b20, co_exceptiontable = 0x7f64c8f02430 <_PyRuntime+26640>, co_flags = 19, co_argcount = 1, co_posonlyargcount = 0, co_kwonlyargcount = 0, co_stacksize = 4, co_firstlineno = 220, co_nlocalsplus = 5, co_framesize = 19, co_nlocals = 2, co_ncellvars = 1, co_nfreevars = 2, co_version = 10576, co_localsplusnames = 0x3f01409b380, co_localspluskinds = 0x3f013ef0740, co_filename = 0x3f013b1f180, co_name = 0x3f0134ce580, co_qualname = 0x3f013b1f880, co_linetable = 0x3f014683e00, co_weakreflist = 0x3f0183928e0, co_executors = 0x0, _co_cached = 0x3f016182bc0, _co_instrumentation_version = 0, _co_monitoring = 0x0, _co_unique_id = 10205, _co_firsttraceable = 2, co_extra = 0x3f0120a1320, co_tlbc = 0x3f013ee47e0, co_code_adaptive = "<"}
+
+=== frame 3
+#3  0x00007f64c6e64c00 in ?? ()
+rax            0x98                152
+rbx            0xc00               3072
+rcx            0x6                 6
+rdx            0x7f64c8b590a0      140070840799392
+rsi            0x3f0134ce490       4329650840720
+rdi            0x7f64c896f818      140070838794264
+rbp            0x7ffc6a2c0df0      0x7ffc6a2c0df0
+rsp            0x7ffc6a2c0cb0      0x7ffc6a2c0cb0
+r8             0x0                 0
+r9             0x0                 0
+r10            0x3f013415700       4329650083584
+r11            0x59                89
+r12            0x7f64c896f810      140070838794256
+r13            0x7f64c866db80      140070835641216
+r14            0x3f0144e0ee8       4329667694312
+r15            0x7f64c8f50548      140070844958024
+rip            0x7f64c6e64c00      0x7f64c6e64c00
+eflags         0x10283             [ CF SF IF RF ]
+cs             0x33                51
+ss             0x2b                43
+ds             0x0                 0
+es             0x0                 0
+fs             0x0                 0
+gs             0x0                 0
+fs_base        0x7f64c866db80      140070835641216
+gs_base        0x0                 0
+   0x7f64c6e64ad4:	enter  $0x7f64,$0x0
+   0x7f64c6e64ad8:	add    %bh,%bh
+   0x7f64c6e64ada:	rorb   $1,-0x75(%rax)
+   0x7f64c6e64add:	mov    $0xffffff40,%ebp
+   0x7f64c6e64ae2:	jmp    0x7f64c6e62ff9
+   0x7f64c6e64ae7:	mov    %rax,%rdi
+   0x7f64c6e64aea:	movabs $0x7f64c8abad6b,%rax
+   0x7f64c6e64af4:	call   *%rax
+   0x7f64c6e64af6:	mov    -0xc0(%rbp),%rdi
+   0x7f64c6e64afd:	jmp    0x7f64c6e63038
+   0x7f64c6e64b02:	mov    %r15,%rbx
+   0x7f64c6e64b05:	jmp    0x7f64c6e65ace
+   0x7f64c6e64b0a:	mov    %rcx,%rdi
+   0x7f64c6e64b0d:	movabs $0x7f64c8abad6b,%rax
+   0x7f64c6e64b17:	call   *%rax
+   0x7f64c6e64b19:	mov    -0xb8(%rbp),%rdi
+   0x7f64c6e64b20:	mov    -0xc0(%rbp),%rax
+   0x7f64c6e64b27:	jmp    0x7f64c6e630e0
+   0x7f64c6e64b2c:	mov    %rax,%rdi
+   0x7f64c6e64b2f:	movabs $0x7f64c8abad6b,%rax
+   0x7f64c6e64b39:	call   *%rax
+   0x7f64c6e64b3b:	mov    -0xb8(%rbp),%rdi
+   0x7f64c6e64b42:	jmp    0x7f64c6e6310f
+   0x7f64c6e64b47:	mov    %rcx,%rbx
+   0x7f64c6e64b4a:	movabs $0x7f64c8abad6b,%rax
+   0x7f64c6e64b54:	call   *%rax
+   0x7f64c6e64b56:	mov    %rbx,%rcx
+   0x7f64c6e64b59:	jmp    0x7f64c6e6317d
+   0x7f64c6e64b5e:	mov    %rcx,%rbx
+   0x7f64c6e64b61:	lea    0x78(%r12),%rcx
+   0x7f64c6e64b66:	mov    %rcx,0x40(%r12)
+   0x7f64c6e64b6b:	mov    %rax,%rsi
+   0x7f64c6e64b6e:	movabs $0x7f64c831a410,%rax
+   0x7f64c6e64b78:	call   *%rax
+   0x7f64c6e64b7a:	mov    %rbx,%rcx
+   0x7f64c6e64b7d:	jmp    0x7f64c6e631d9
+   0x7f64c6e64b82:	mov    %rcx,%rbx
+   0x7f64c6e64b85:	lea    0x78(%r12),%rax
+   0x7f64c6e64b8a:	mov    %rax,0x40(%r12)
+   0x7f64c6e64b8f:	lea    0xca(%r14),%rax
+   0x7f64c6e64b96:	mov    %rax,0x38(%r12)
+   0x7f64c6e64b9b:	mov    $0x3,%edx
+   0x7f64c6e64ba0:	mov    %r12,%rsi
+   0x7f64c6e64ba3:	mov    %r15,%rdi
+   0x7f64c6e64ba6:	movabs $0x7f64c831a330,%rax
+   0x7f64c6e64bb0:	call   *%rax
+   0x7f64c6e64bb2:	mov    %rbx,%rcx
+   0x7f64c6e64bb5:	cmp    $0x0,%rax
+   0x7f64c6e64bb9:	jne    0x7f64c6e64bc3
+   0x7f64c6e64bbb:	mov    %r15,%rbx
+   0x7f64c6e64bbe:	jmp    0x7f64c6e65ace
+   0x7f64c6e64bc3:	mov    %rax,0x78(%r12)
+   0x7f64c6e64bc8:	jmp    0x7f64c6e631f2
+   0x7f64c6e64bcd:	mov    %rcx,%rbx
+   0x7f64c6e64bd0:	lea    0x80(%r12),%rax
+   0x7f64c6e64bd8:	mov    %rax,0x40(%r12)
+   0x7f64c6e64bdd:	lea    0xcc(%r14),%rax
+   0x7f64c6e64be4:	mov    %rax,0x38(%r12)
+   0x7f64c6e64be9:	mov    $0xc,%ecx
+   0x7f64c6e64bee:	mov    %r12,%rsi
+   0x7f64c6e64bf1:	mov    %r15,%rdi
+   0x7f64c6e64bf4:	movabs $0x7f64c8317e30,%rax
+   0x7f64c6e64bfe:	call   *%rax
+=> 0x7f64c6e64c00:	mov    -0xb0(%rbp),%rdi
+   0x7f64c6e64c07:	mov    %rax,-0x108(%rbp)
+   0x7f64c6e64c0e:	cmp    $0x0,%rax
+   0x7f64c6e64c12:	jne    0x7f64c6e64c1c
+   0x7f64c6e64c14:	mov    %r15,%rbx
+   0x7f64c6e64c17:	jmp    0x7f64c6e65ace
+   0x7f64c6e64c1c:	mov    %rax,0x78(%r12)
+   0x7f64c6e64c21:	movabs $0x7f64c8319480,%rax
+   0x7f64c6e64c2b:	call   *%rax
+   0x7f64c6e64c2d:	mov    %rbx,%rcx
+   0x7f64c6e64c30:	mov    -0x108(%rbp),%rax
+   0x7f64c6e64c37:	mov    %rax,0x78(%r12)
+   0x7f64c6e64c3c:	jmp    0x7f64c6e632dc
+   0x7f64c6e64c41:	mov    %rcx,%rbx
+   0x7f64c6e64c44:	lea    0x80(%r12),%rax
+   0x7f64c6e64c4c:	mov    %rax,0x40(%r12)
+   0x7f64c6e64c51:	movabs $0x7f64c8eceb00,%rdi
+   0x7f64c6e64c5b:	movabs $0x7f64c8abad62,%rax
+   0x7f64c6e64c65:	call   *%rax
+   0x7f64c6e64c67:	mov    %rbx,%rcx
+   0x7f64c6e64c6a:	mov    -0xa8(%rbp),%rax
+   0x7f64c6e64c71:	mov    -0xb0(%rbp),%rdi
+   0x7f64c6e64c78:	jmp    0x7f64c6e6329e
+   0x7f64c6e64c7d:	mov    %rcx,%rbx
+   0x7f64c6e64c80:	lea    0x80(%r12),%rax
+   0x7f64c6e64c88:	mov    %rax,0x40(%r12)
+   0x7f64c6e64c8d:	movabs $0x7f64c8abad6b,%rax
+=> 0x7f64c6e64c00:	mov    -0xb0(%rbp),%rdi
+   0x7f64c6e64c07:	mov    %rax,-0x108(%rbp)
+   0x7f64c6e64c0e:	cmp    $0x0,%rax
+   0x7f64c6e64c12:	jne    0x7f64c6e64c1c
+   0x7f64c6e64c14:	mov    %r15,%rbx
+   0x7f64c6e64c17:	jmp    0x7f64c6e65ace
+   0x7f64c6e64c1c:	mov    %rax,0x78(%r12)
+   0x7f64c6e64c21:	movabs $0x7f64c8319480,%rax
+   0x7f64c6e64c2b:	call   *%rax
+   0x7f64c6e64c2d:	mov    %rbx,%rcx
+   0x7f64c6e64c30:	mov    -0x108(%rbp),%rax
+   0x7f64c6e64c37:	mov    %rax,0x78(%r12)

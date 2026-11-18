@@ -47,6 +47,12 @@ GDB = [
     '-ex', 'bt',
     '-ex', 'info registers',
     '-ex', 'x/24i $pc-48',
+    # what told docs/74's crash apart: the helper's frame argument and the Python frame's words (its locals and
+    # operand stack), and the generated code that made the call, with its registers (each is an error, and no
+    # more, where the frames are not those)
+    '-ex', 'frame 1', '-ex', 'info frame',
+    '-ex', 'frame 2', '-ex', 'p frame', '-ex', 'p *frame', '-ex', 'x/64gx frame',
+    '-ex', 'frame 3', '-ex', 'info registers', '-ex', 'x/90i $pc-300', '-ex', 'x/12i $pc',
     '-ex', 'info proc mappings',
     '-ex', 'thread apply all bt 16',
 ]
