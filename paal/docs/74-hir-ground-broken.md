@@ -6,8 +6,8 @@ without closing the door on async; nothing unsound; arm64 kept working; and work
 
 Every number has its command. Instruction counts are single-stepped on amd64, against the PGO+LTO interpreter; the
 count *inside generated code* is the same to a few instructions from run to run and whatever else the machine is
-doing, and that is the figure quoted (the whole-process count per trip moves by ten or twenty). Timings were taken
-on a machine busy with the soaks, and say so.
+doing, and that is the figure quoted (the whole-process count per trip moves by ten or twenty). Each table of
+timings says what else the machine was doing when it was taken.
 
 ## The short version
 
@@ -16,9 +16,11 @@ on a machine busy with the soaks, and say so.
    numbers and guarded loads; *everything else stays the bytecode instruction it was* and is lowered by the
    baseline tier's own lowering, one instruction at a time, on a frame the graph has put in order first. So the
    engine covered every opcode the baseline covers on its first day, and "typed" grows instruction by instruction
-   without a coverage cliff. On the bench suites all 93 functions that get hot are its own, none refused; their
-   compiles cost what the built-in optimizing tier's do (22 s and 582 KB of code against 20 s and 613 KB, on a
-   busy machine) - `./python x/hircensus.py`, and `--builtin` for the other column.
+   without a coverage cliff. On the bench suites, of the 93 functions that get hot, 91 are its own and none is
+   refused; two left its code often enough to be handed to the built-in tier, which is what the storm policy is
+   for (before the plans of item 3 were shared it kept all 93; I did not look at which two, or why). Its compiles
+   cost about what the built-in optimizing tier's do: 25 s and 693 KB of code against 20 s and 613 KB, the 25 on
+   a busy machine - `./python x/hircensus.py`, and `--builtin` for the other column.
 2. **docs/73's example is the shape it asked for.** `sum_totals` - a loop over frozen dataclasses calling a
    method that multiplies two fields - is, in hir's code, guards, two field loads, a multiply and an add, with the
    accumulator a machine int in a register and the method's body in the loop: **196 instructions of generated code
@@ -35,8 +37,9 @@ on a machine busy with the soaks, and say so.
    embedded lowering that tier's caches, known calls and call plans for whatever the graph leaves as it is.
    **One request of sql_render is now 1.79 million instructions under hir - 1.03x the built-in tier's**; the
    other three programs 1.06x, 1.10x and 1.15x. So: level with the built-in tier on glue code, to within what is
-   left to find, and ahead of it where hir's own typed code applies. Section 8 has the account, and the timings
-   (HIRBENCH_SHORT).
+   left to find, and ahead of it where hir's own typed code applies. And by the clock, taken again as the block
+   ended: **hir behind the hook runs the four programs in 0.74-0.94x of the interpreter's time (it was
+   1.10-1.81x); the built-in tier in 0.71-0.84x; hir with no hook in 0.82-1.02x.** Section 8 has the account.
 4. **It runs with no eval-frame hook, chosen at install**: `install(engine='hir', hookless=True)`. The interpreter
    then pushes frames in line as it does with no JIT; a function's compiled code is reached through the function's
    own `vectorcall`; the interpreter's frames are counted by `sys.monitoring`. Functions are given the entry in
@@ -59,7 +62,8 @@ on a machine busy with the soaks, and say so.
 8. **One crash is not explained, and that is the first thing to do next.** The full soak under hir on cfc27da:
    111 modules, 110 the same as plain, and `test.test_dynamic` died of a segmentation fault - a call or jump to
    an address that is not mapped, by what its C stack shows - while the unittest loader was listing a class's
-   test methods. Rerun some three hundred times, at once and under gdb, it has not died again; the loader's
+   test methods. Rerun 346 times, at once and under gdb, it has not died again - nor in the last tree's two full
+soaks; the loader's
    function, rebuilt in the harness, passes every forced path. Section 8, "One crash". **Until it is found the engine is not sound by this
    project's own standard, and I would not run anything that matters on `engine='hir'`.**
 9. **Your questions** - `super()`, `globals()`, the NULL stack pointer, the watcher knob, async, "every opcode" -
@@ -351,8 +355,8 @@ ns a call, on a machine running the soaks at the time (so: the order of things, 
 | sql_render | 5.48 ms | 0.83x | 1.81x | 1.23x |
 
 That table is from before the changes this section goes on to describe, and from a busy machine: it is here for
-what it showed, and has to be taken again. What it showed is not in doubt, because the instruction counts say it
-too. `./python x/hirreal.py sql_render`: 135 of its code objects are hir's, one the built-in tier's, and in steady
+what it showed, and the one taken as the block ended is further down. What it showed is not in doubt, because
+the instruction counts say it too. `./python x/hirreal.py sql_render`: 135 of its code objects are hir's, one the built-in tier's, and in steady
 state nothing leaves to the interpreter - so it is not churn. `./python x/hirfoot.py sql_render`, one request
 single-stepped:
 
@@ -400,7 +404,20 @@ code, 17 more in paal's runtime - `paal_rt_call_py` 42 thousand against 13, type
 and attribute reads that the built-in tier planned and hir's embedding did not get, or got and declined
 (`fused` pairs - a plan made for two instructions at once is not taken - are the first place I would look).
 
-HIRBENCH_TABLE
+And by the clock, the same command as the table this section began with, as the block ends
+(`./python x/hirbench.py real`, from a snapshot of 162a9fd; the soaks over - though while the two hir columns were
+taken a six-process test run was going on the same 48 cores):
+
+| program | interpreter | built-in tier | hir, hook | hir, no hook |
+| --- | --- | --- | --- | --- |
+| http_ping | 9.34 ms | 0.80x | 0.94x | 1.02x |
+| marshal | 4.87 ms | 0.71x | 0.74x | 0.82x |
+| json_stream | 6.25 ms | 0.80x | 0.85x | 0.90x |
+| sql_render | 5.14 ms | 0.84x | 0.85x | 0.88x |
+
+The order is the instruction counts' order: the built-in tier first, hir behind it by what the counts say, and
+no hook behind that by the frames the interpreter still pushes for whatever has not been given its entry yet and
+by generators' bodies. sql_render, where the counts are 1.03x apart, is 0.85x against 0.84x.
 
 What that makes of the design: the embedded lowering is not a stopgap for unsupported opcodes, it is the
 built-in optimizing tier's whole per-instruction repertoire, available under every instruction the graph does not
@@ -413,8 +430,9 @@ What it does not make: a reason to stop lifting. The spliced bodies of the built
 ### What was run
 
 `paal/hir/tests`: 102 tests, each `check()` in them the four-way comparison of the short version's item 7.
-Two trees were run to the end: cfc27da (the engine before the call plans) and the block's last (LAST_COMMIT: the
-call plans, and nothing else in the engine).
+Two trees were run to the end: cfc27da (the engine before the call plans) and the block's last engine commit,
+3fe811e (the call plans, and nothing else) - its suites and quick soaks on 3fe811e itself, its full soaks on
+162a9fd, which differs only in a helper of the tests.
 
 | what | command | cfc27da | the last tree |
 | --- | --- | --- | --- |
@@ -423,12 +441,12 @@ call plans, and nothing else in the engine).
 | ... with no hook | `pytest paal/tests --engine hir --hookless -n 12` | 407 passed, 252 skipped, **1 failed** (below) | the same, the same test |
 | quick soak under hir | `python -m paal.tools.soak --engine hir` | | 24 modules, 0 differing (1 known) |
 | quick soak, no hook | `... --engine hir --hookless` | | 24 modules, 0 differing (1 known) |
-| full soak under hir | `python -m paal.tools.soak --full --engine hir` | 111 modules, **1 differing** (2 known): the crash below | END_SOAK_HIR |
-| full soak, no hook | `... --full --engine hir --hookless` | 111 modules, 0 differing (2 known) | END_SOAK_HOOKLESS |
+| full soak under hir | `python -m paal.tools.soak --full --engine hir` | 111 modules, **1 differing** (2 known): the crash below | 111 modules, **0 differing** (2 known) |
+| full soak, no hook | `... --full --engine hir --hookless` | 111 modules, 0 differing (2 known) | 111 modules, 0 differing (1 known) |
 | soak, default engine | `python -m paal.tools.soak [--full]` | quick: 24 modules, 0 differing (1 known) | (full, on 9b60ced: 111 modules, 0 differing, 2 known) |
 | lint | `make check` (flake8, ruff, mypy) | clean | clean |
 | the C for the other platform | `-U__linux__ -fsyntax-only`, g++ and clang++ | clean | (no C changed) |
-| arm64 | emulated aarch64 Linux, `paal/hir/tests` | 100 passed, 2 failed (below) | A64_CAND |
+| arm64 | emulated aarch64 Linux, `paal/hir/tests` | 100 passed, 2 failed (below) | 102 passed (47 minutes) |
 
 Earlier full soaks under hir, on 3a24520 and 94f6799: 111 modules, 0 differing each; with no hook, on 94f6799:
 the same.
@@ -441,7 +459,7 @@ compile budget, a 40 s loop), and their knock-ons in the same worker; the ones r
 pass. `paal/hir/tests` on cfc27da: the two failures are that same 30 s join, and a test whose worker was killed
 after 18 minutes - it rebuilt its graph inside a low-threshold session, so the JIT compiled the lifter; it
 passes alone, and the tests now build graphs with the JIT off on their thread (162a9fd). Not run: anything on the
-M4, or on macOS at all.
+M4, or on macOS at all; the bench suites other than `real` since the plans were shared.
 
 **The test that fails with no hook.** `test_jit_threads_take_no_signals.py::
 test_a_virtual_timer_never_fires_after_its_handler_disarmed_it`, in both suite runs with no hook, both times
@@ -496,13 +514,22 @@ clobbered address.
 What was done about it:
 
 - **Rerun.** The module's JIT run, the full soak's settings, many at once: 12 on cfc27da; under gdb on the last
-  tree 26, 56 and 56 at once, then batches of 14 for as long as the block had (RERUNS). None died.
+  tree 26, 56 and 56 at once, then 13 batches of 14 while the last soaks ran. 332 runs; none died.
   `./python x/soakrerun.py test.test_dynamic` is that, kept: a run that dies leaves gdb's account of it.
 - **The function, in the harness.** The loader's closure, as written, held to the interpreter with a profile that
   only ever saw the early return and with one that saw everything: every one of its 39 leaving sites and 5 side
   paths forced. It passes.
-- **With CPython's debug allocator** (`PYTHONMALLOC=debug`, which fills freed memory so that a use after free
-  faults at once): 14 runs under gdb, none died.
+- **With CPython's debug allocator** (`PYTHONMALLOC=debug` - `mimalloc_debug` in this build - under which a
+  freed object reads as a pattern, so that calling through one faults there and then): 14 more runs under gdb,
+  none died. DEBUG_MALLOC_MORE
+- **Reference counts, on every forced path.** `check()` compares the outcome of single calls, and a reference
+  given up twice does not show in one call - the object is usually still there. It can now hold each argument's
+  count, over N calls, to what the interpreter leaves it at: on the compiled code, on each forced leaving site and
+  side path, and on the observed compile (`pytest paal/hir/tests --hir-refs 8`). 102 passed; and the loader's
+  closure the same way with names that are not interned - the names `dir()` gives for an ordinary class are
+  all immortal in this build (111 of 111 for a `TestCase`), which hides a lost reference from every other run
+  of that function here, the crashed one included. (It watches the arguments, not what a
+  function makes for itself.)
 - **Read**, for what could leave generated code holding something dead: what replaces a running function's code
   (retired with its metadata until the code object dies - `rt.cc`, at attach); what the handed-over plans bake by
   address (`SitePlans.keepalive`, kept in the metadata); the graph's own pins behind `GuardIs` and
@@ -510,8 +537,8 @@ What was done about it:
   what the built-in tier's does; whose globals a spliced body's guard compares; every read of a code state's
   entry against the places that clear it (all check for null). Nothing found.
 
-What is known, then: it is rare - one module-run in the 444 of the four full soaks under hir, none in the 333
-with no hook, none in the reruns. If it came in with a change, the change is one of two: between the last clean
+What is known, then: it is rare - one module-run in the 444 of the four full soaks under hir (the last tree's
+among them, clean), none in the 333 with no hook, none in the reruns. If it came in with a change, the change is one of two: between the last clean
 full soak under hir (94f6799) and this one the engine gained the built-in tier's caches and a known call at
 *every* call of one function (c8a5661 - the built-in tier itself plans a known call only where it does not
 splice, so that lowering now runs at sites it never did), and the monitoring check in `GuardFunction` (cfc27da,
@@ -594,7 +621,8 @@ objects, not numbers the graph can use.)
 1. **The rest of the gap on real programs** (section 8): 3 to 15 per cent more instructions than the built-in
    tier, in calls and attribute reads. `x/hirfoot.py <program> builtin hir` names the C functions; the plans
    declined because they span two instructions (`SitePlans.fused`) are where I would look first. And the timings
-   on a quiet machine, every suite, hook and no hook (`x/hirbench.py`).
+   of the other suites (`x/hirbench.py glue`, `glue2`, `game`, `numeric`), which were not retaken after the plans
+   were shared.
 2. **Passes.** There are none; the lifter does what is done. The obvious first ones: hoist a loop-invariant
    unbox (`sum_products` re-reads `k` out of its float every trip); keep the loop's iterator in its slot rather
    than storing it again at every `FOR_ITER`; drop a `GuardType` that an earlier one in the same stretch

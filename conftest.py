@@ -48,6 +48,9 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     group.addoption(
         '--hookless', action='store_true',
         help='... installed with no eval-frame hook (paal.hookless), where the engine can be: --engine hir')
+    group.addoption(
+        '--hir-refs', type=int, default=0, metavar='N',
+        help="paal/hir/tests: hold every checked path's reference counts to the interpreter's over N calls")
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -60,6 +63,10 @@ def pytest_configure(config: pytest.Config) -> None:
         from paal.api import set_default_hookless  # noqa: PLC0415
 
         set_default_hookless(True)
+    if config.getoption('--hir-refs'):
+        from paal.hir import testing as hir_testing  # noqa: PLC0415
+
+        hir_testing.REFS_CALLS = config.getoption('--hir-refs')
 
 
 def _engine_skips(engine: str, *, hookless: bool = False) -> set[str]:

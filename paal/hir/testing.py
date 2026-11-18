@@ -4,6 +4,8 @@ Helpers for this engine's tests: hold a function to what the interpreter does wi
 each instruction that can leave to the interpreter made to (docs/74).
 """
 import contextlib
+import gc
+import sys
 import types
 import typing as ta
 
@@ -84,6 +86,44 @@ def drive(
     raise AssertionError(f'{getattr(fn, "__name__", fn)} was not compiled by the {KIND} engine: {md}')
 
 
+# Calls of each argument set over which reference counts are held to the interpreter's (0: they are not). A test
+# run's `--hir-refs N` sets it: one call's outcome does not show a reference given up twice, or never, on a path -
+# the object is usually still there - and that is exactly what a path taken once in a thousand runs can get wrong
+# (docs/74, "One crash").
+REFS_CALLS = 0
+
+
+def ref_drift(fn: ta.Callable[..., ta.Any], args: Args, calls: int) -> list[int]:
+    """How far each argument's reference count moves over `calls` calls of `fn` with the same arguments."""
+
+    made = list(_args(args))
+
+    def counts() -> list[int]:
+        gc.collect()  # (an exception's traceback holds the frames that held the arguments)
+        return [sys.getrefcount(o) for o in made]
+
+    outcome(fn, made)  # (what a first call caches is not drift)
+    before = counts()
+    for _ in range(calls):
+        outcome(fn, made)
+    return [a - b for a, b in zip(counts(), before)]
+
+
+def _hold_refs(
+        fn: ta.Callable[..., ta.Any],
+        argsets: ta.Sequence[Args],
+        want: ta.Sequence[ta.Sequence[int]] | None,
+        how: str,
+) -> None:
+    if want is None:
+        return
+    slack = max(2, REFS_CALLS // 2)  # (caches take and drop a reference or two; a path that leaks moves it by `calls`)
+    for args, interpreted in zip(argsets, want):
+        got = ref_drift(fn, args, REFS_CALLS)
+        assert all(abs(g - w) < slack for g, w in zip(got, interpreted)), (
+            f'{fn.__name__}: reference counts over {REFS_CALLS} calls, {how}: {got}; the interpreter: {interpreted}')
+
+
 def graph_of(fn: ta.Callable[..., ta.Any]) -> str:
     """
     The graph `fn`'s attached code was made from, printed. Built with the JIT off on this thread: in a session with
@@ -132,11 +172,13 @@ def check(
     target = subject if subject is not None else fn
     argsets = [*typical, *others]
     want = [outcome(fn, a) for a in argsets]
+    want_refs = [ref_drift(fn, a, REFS_CALLS) for a in argsets] if REFS_CALLS else None
     with hir_session(hookless=hookless):
         md = drive(fn, typical, until=target)
         for _ in range(repeat):
             got = [outcome(fn, a) for a in argsets]
             assert same(got, want), f'{fn.__name__}: compiled\n  got  {got}\n  want {want}'
+        _hold_refs(fn, argsets, want_refs, 'compiled')
         assert wait_jit_idle()
         md = get_compiled_metadata(target) or md
         if leaves and md.get('kind') == KIND:
@@ -177,6 +219,7 @@ def check(
                 _rt.attach_code(code, forced.mem, 0, forced.metadata, 0, False)
                 got = [outcome(fn, a) for a in argsets]
                 assert same(got, want), f'{fn.__name__}: with {force}\n  got  {got}\n  want {want}'
+                _hold_refs(fn, argsets, want_refs, f'with {force}')
             # ... and compiled the other way a function is (the lifter's `observed`): asking nothing of the frame
             # after a call, reading it again
             observed = compile_code(
@@ -192,6 +235,7 @@ def check(
             for _ in range(2):
                 got = [outcome(fn, a) for a in argsets]
                 assert same(got, want), f'{fn.__name__}: observed\n  got  {got}\n  want {want}'
+            _hold_refs(fn, argsets, want_refs, 'observed')
             # What is left attached is an ordinary compile again, and the runtime's record of it says so - with the
             # leaves all of the above made counted as before it: a later session in this process, compiling a
             # function that shares the code object, is not to take them for the function's own.
