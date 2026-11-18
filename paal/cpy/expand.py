@@ -65,6 +65,7 @@ from .ops import SrAsObjBorrow
 from .ops import SrAsObjSteal
 from .ops import SrBorrow
 from .ops import SrClose
+from .ops import SrCloseFast
 from .ops import SrDup
 from .ops import SrIsFalse
 from .ops import SrIsNone
@@ -602,6 +603,46 @@ def _sr_close(e: Expander, m: Macro) -> None:
     e.if_tag_clear(ref, lambda: e.decref(ref, tid))
 
 
+def _sr_close_fast(e: Expander, m: Macro) -> None:
+    # SrCloseFast: the arms of a close that run nothing, done; the rest - another thread's object, the last local
+    # reference - told to the caller
+    ref, tid = m.args
+    dst = _dst(m)
+    lay = e.lay
+    if e.immortal_const(ref) is not None or e.tag(ref) is Tag.TAGGED:
+        e.copy(dst, Const(0))
+        return
+
+    def counted() -> Value:
+        local_addr = e.addr(ref, lay.ob_ref_local_offset)
+        local = e.load(local_addr, Ty.W, 'loaduw')
+
+        def mine() -> Value:
+            e.store(e.bin(Sub, local, 1, Ty.W), local_addr, Ty.W)
+            return Const(0)
+
+        def other() -> Value:
+            # immortal: nothing to do. Another thread's: its shared count, where the decrement runs nothing. This
+            # thread's, at its last local reference: the caller's.
+            def mortal() -> Value:
+                def shared() -> Value:
+                    d = e.tmp()
+                    e.call('paal_close_shared_quiet', [ref], d)
+                    return d
+
+                owner = e.load(e.addr(ref, lay.ob_tid_offset))
+                return e.select(e.cmp('cnel', owner, tid), shared, lambda: Const(1))
+
+            return e.select(e.cmp('cnew', local, _imm32(lay.immortal_refcnt_local)), mortal, lambda: Const(0))
+
+        return check.not_none(e.owned_hot(ref, tid, local, closing=True, then=mine, orelse=other))
+
+    if e.tag(ref) is Tag.UNTAGGED:
+        e.copy(dst, counted())
+    else:
+        e.copy(dst, e.select(e.bin(And, ref, lay.stackref_tag_bits), lambda: Const(0), counted))
+
+
 def _sr_predicate(addr: ta.Callable[[], int], op: str) -> ta.Callable[[Expander, Macro], None]:
     def impl(e: Expander, m: Macro) -> None:
         (ref,) = m.args
@@ -654,6 +695,7 @@ _IMPLS: dict[type[Macro], ta.Callable[[Expander, Macro], None]] = {
     SrAsObjSteal: _sr_as_obj_steal,
     SrClose: _sr_close,
     SrXClose: _sr_close,
+    SrCloseFast: _sr_close_fast,
     SrIsNull: _sr_is_null,
     SrIsNone: _sr_predicate(lambda: id(None), 'ceql'),
     SrIsNotNone: _sr_predicate(lambda: id(None), 'cnel'),

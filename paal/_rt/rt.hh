@@ -110,6 +110,13 @@ typedef struct PaalRtState {
 
     PyTypeObject *code_memory_type;
 
+    // Installed with no eval-frame hook (docs/74): frames reach compiled code through their function's vectorcall
+    // (paal_vectorcall_entry), and the interpreter's own frames are counted by sys.monitoring's PY_START.
+    int hookless;
+    PyObject *monitoring_disable;  // sys.monitoring.DISABLE: what the PY_START callback answers for a code given up on
+    PyMutex swap_mutex;
+    PyObject *swap_pending;        // a set of weak references: functions the interpreter still runs, their code compiled
+
     PaalRtState *next_active;
 } PaalRtState;
 
@@ -169,6 +176,25 @@ paal_frame_bytecode(_PyInterpreterFrame *frame, PyCodeObject *code)
         return _PyCode_CODE(code);
     }
     return reinterpret_cast<_Py_CODEUNIT *>(_PyCode_GetTLBCArray(code)->entries[frame->tlbc_index]);
+}
+
+
+// Whether a function is called by pushing its frame: its vectorcall is the one every function is made with
+// (_PyFunction_Vectorcall, which libpython does not export: read off a function at start-up). One whose vectorcall
+// was replaced (PyFunction_SetVectorcall) must be called through it - ceval's own frame pushes are all behind this
+// test, or behind a function version that the replacement clears (docs/72, 74).
+extern vectorcallfunc paal_default_function_vectorcall;
+
+// The entry a function is given in place of the default where no eval-frame hook is installed (docs/74).
+PyObject *
+paal_vectorcall_entry(PyObject *func, PyObject *const *args, size_t nargsf, PyObject *kwnames);
+
+static inline bool
+paal_function_is_plain(PyObject *func)
+{
+    vectorcallfunc vc = reinterpret_cast<PyFunctionObject *>(func)->vectorcall;
+    // (the entry paal gives a function where no hook is installed pushes the frame its code asks for, as these do)
+    return vc == paal_default_function_vectorcall || vc == paal_vectorcall_entry;
 }
 
 

@@ -1,0 +1,392 @@
+"""
+The instructions of the graph. Each is a `Value` - what it computes - or defines nothing (a store, a close).
+
+Two kinds sit side by side. *Typed* instructions work on values where they are - a guard, an unboxing, a machine add -
+and never run Python: one that cannot go on leaves through its `state` (the interpreter takes the frame over, at an
+instruction it then runs itself). A *generic* instruction is a bytecode instruction as the baseline tier lowers it: the
+frame is brought up to its `state` first, the instruction runs on the frame, and what it leaves there is picked up
+with `LoadStack`.
+"""
+import dataclasses as dc
+import typing as ta
+
+from ...baseline.frontend import DecodedInstr
+from .reps import Rep
+from .states import FrameState
+from .values import Value
+
+
+##
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Op(Value):
+    args: list[Value] = dc.field(default_factory=list)
+    state: FrameState | None = None
+
+    def operands(self) -> ta.Sequence[Value]:
+        if self.state is None:
+            return self.args
+        return [*self.args, *self.state.values()]
+
+    def replace_operands(self, repl: ta.Mapping[Value, Value]) -> None:
+        self.args = [repl.get(v, v) for v in self.args]
+        if self.state is not None:
+            self.state = self.state.replaced(repl)
+
+    @property
+    def mnemonic(self) -> str:
+        return type(self).__name__
+
+    def attrs(self) -> str:
+        return ''
+
+
+# the frame
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class LoadLocal(Op):
+    """A local's stack reference as its frame slot has it. The slot goes on owning what it refers to."""
+
+    index: int
+    rep: Rep | None = Rep.REF
+
+    def attrs(self) -> str:
+        return str(self.index)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class StoreLocal(Op):
+    """
+    args[0], an owned stack reference, becomes the local's value, and the value it had is released: one whose
+    release runs nothing (nothing was bound, or a number, a str).
+    """
+
+    index: int
+
+    def attrs(self) -> str:
+        return str(self.index)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class SwapLocal(Op):
+    """
+    args[0], an owned stack reference, becomes the local's value; the result is the reference the local held (or
+    nothing), now the taker's to give up - with a `Release`, once the instruction's stores are all made.
+    """
+
+    index: int
+    rep: Rep | None = Rep.REF
+
+    def attrs(self) -> str:
+        return str(self.index)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Release(Op):
+    """
+    Give up the reference args[0] holds (or nothing), whatever it is to. Where that runs nothing - the object lives
+    on, or is one of those nothing is counted for - it is a few instructions and the code goes on as it was. Where
+    it may deallocate the object, and so run Python (a finalizer, a weakref's callback), that happens on a path of
+    its own, with the frame put in order as `state` first - the interpreter's frame after the instruction `at`, the
+    rest of args (references the same instruction has still to give up) apart. The code then goes on as it was
+    unless the Python that ran took a frame object: then the rest of args are given up too and the interpreter goes
+    on from `state`.
+    """
+
+    at: DecodedInstr
+    # In a compile that takes the frame to be looked at whenever Python runs (the lifter's `observed`): the frame is
+    # put in order as `state` first whatever the reference is to, the reference given up, and the code goes on -
+    # reading the frame again, which is the lifter's to arrange.
+    observed: bool = False
+
+    def attrs(self) -> str:
+        return f'@{self.at.offset}' + (' observed' if self.observed else '')
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class MaterializeLocal(Op):
+    """
+    A pending local gets its object, and the result is a borrow of it. The object is the one the local's slot shows
+    where that is an int (a float) of exactly this value - the one the number was read out of, or the one made for it
+    last time - and otherwise a new one, stored to the slot. So a local whose value has not changed is one object
+    however often it is asked for, as it is in the interpreter.
+
+    With a second argument, a flag: nothing is done where it is clear - the number is then not the local's value
+    (see FrameState.live), the slot is as it should be, and the result is whatever the slot holds, nothing included.
+    """
+
+    index: int
+    rep: Rep | None = Rep.REF
+
+    def attrs(self) -> str:
+        return str(self.index)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class LoadStack(Op):
+    """The stack reference a generic instruction left in the frame's operand stack at `depth`, now this code's own."""
+
+    depth: int
+    rep: Rep | None = Rep.REF
+
+    def attrs(self) -> str:
+        return str(self.depth)
+
+
+# constants
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Const(Op):
+    """An object the code object keeps alive (a constant of its, or an immortal), as a borrowed stack reference."""
+
+    obj: ta.Any
+    rep: Rep | None = Rep.REF
+
+    def attrs(self) -> str:
+        return repr(self.obj)[:40]
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class ConstInt(Op):
+    value: int
+    rep: Rep | None = Rep.INT
+
+    def attrs(self) -> str:
+        return str(self.value)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class ConstBool(Op):
+    value: bool
+    rep: Rep | None = Rep.BOOL
+
+    def attrs(self) -> str:
+        return str(self.value)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class ConstFloat(Op):
+    """A double, read out of the float object `obj` (which the code object keeps alive)."""
+
+    obj: float
+    rep: Rep | None = Rep.FLOAT
+
+    def attrs(self) -> str:
+        return repr(self.obj)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Null(Op):
+    rep: Rep | None = Rep.REF
+
+
+# references
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Dup(Op):
+    """A reference of its own to what args[0] refers to."""
+
+    rep: Rep | None = Rep.REF
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Close(Op):
+    """Give up the reference args[0] holds: one to an object whose deallocation runs no Python (a number, a str)."""
+
+
+# objects
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class GuardType(Op):
+    """
+    args[0] is an instance of exactly `cls`, and `cls` is as it was planned with: its version tag is `version`. Else
+    leave through `state`.
+    """
+
+    cls: type
+    version: int
+
+    def attrs(self) -> str:
+        return f'{self.cls.__name__}@{self.version}'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class GuardUnshadowed(Op):
+    """
+    args[0], an instance of `cls` (guarded), has no attribute of its own of the name a method plan is for: its values
+    are inline still, and the class's shared keys are at `keys_version` - taken with the name absent from them.
+    """
+
+    cls: type
+    keys_version: int
+    valid_offset: int
+
+    def attrs(self) -> str:
+        return f'{self.cls.__name__} keys@{self.keys_version}'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class LoadField(Op):
+    """
+    A new reference to the value at `offset` in args[0], an instance of a guarded type: an instance value (its
+    values inline still - `valid_offset`) or a __slots__ member (`valid_offset` 0). Leaves through `state` where
+    there is none, or another thread replaced it meanwhile.
+    """
+
+    offset: int
+    valid_offset: int
+    rep: Rep | None = Rep.REF
+
+    def attrs(self) -> str:
+        return f'+{self.offset}'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class GuardFunction(Op):
+    """`func` is as it was made: its version is `version`, which assigning its code or defaults clears."""
+
+    func: ta.Any
+    version: int
+
+    def attrs(self) -> str:
+        return f'{self.func.__qualname__}@{self.version}'
+
+
+# numbers
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class UnboxInt(Op):
+    """args[0]'s value, when it is exactly an int in the compact range; else leave through `state`."""
+
+    maybe_null: bool = False  # the operand may be an empty slot's nothing: that leaves too
+    rep: Rep | None = Rep.INT
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class UnboxFloat(Op):
+    """args[0]'s value, when it is exactly a float; else leave through `state`."""
+
+    maybe_null: bool = False  # the operand may be an empty slot's nothing: that leaves too
+    rep: Rep | None = Rep.FLOAT
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class IntToFloat(Op):
+    rep: Rep | None = Rep.FLOAT
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class BoxInt(Op):
+    """A new int object (or the cached one) of args[0]'s value: an owned reference."""
+
+    rep: Rep | None = Rep.REF
+    type: type | None = int
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class BoxFloat(Op):
+    rep: Rep | None = Rep.REF
+    type: type | None = float
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class BoxBool(Op):
+    """True or False for a flag: immortal, so nobody's to give up."""
+
+    rep: Rep | None = Rep.REF
+    type: type | None = bool
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class IntBinary(Op):
+    """`op` ('add', 'sub', 'mul') of two machine ints; a result out of the compact range leaves through `state`."""
+
+    op: str
+    rep: Rep | None = Rep.INT
+
+    def attrs(self) -> str:
+        return self.op
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class FloatBinary(Op):
+    """`op` ('add', 'sub', 'mul', 'div') of two doubles; a division by zero leaves through `state`."""
+
+    op: str
+    rep: Rep | None = Rep.FLOAT
+
+    def attrs(self) -> str:
+        return self.op
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class IntCompare(Op):
+    """`cond` ('lt', 'le', 'eq', 'ne', 'gt', 'ge') of two machine ints."""
+
+    cond: str
+    rep: Rep | None = Rep.BOOL
+
+    def attrs(self) -> str:
+        return self.cond
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class FloatCompare(Op):
+    cond: str
+    rep: Rep | None = Rep.BOOL
+
+    def attrs(self) -> str:
+        return self.cond
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class IsTrue(Op):
+    """Whether args[0], which is True or False, is True."""
+
+    rep: Rep | None = Rep.BOOL
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class BoolNot(Op):
+    rep: Rep | None = Rep.BOOL
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class IsNone(Op):
+    """Whether args[0] refers to None."""
+
+    rep: Rep | None = Rep.BOOL
+
+
+# the frame, seen from outside
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class GuardNoFrameObject(Op):
+    """
+    Python has run since the frame was last this code's alone. Nothing can have written a local of the frame without a
+    frame object to write it through (`f_locals`), so if there is one now the code leaves through `state` and the
+    interpreter reads the locals where they are; if there is none, what this code knows of them stands.
+    """
+
+
+# a bytecode instruction, as it is
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Generic(Op):
+    """
+    `instr` itself, run on the frame once the frame is as `state` has it - `args` are the stack entries it takes, for
+    the record: the frame is where it finds them. A branch instruction's value is its flag.
+    """
+
+    instr: DecodedInstr
+
+    def attrs(self) -> str:
+        return f'{self.instr.opinfo.name} {self.instr.oparg} @{self.instr.offset}'

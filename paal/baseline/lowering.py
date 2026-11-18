@@ -1785,6 +1785,10 @@ class _Lowering:
                 return False
         return False
 
+    def _first_of(self, label: str) -> DecodedInstr:
+        # the first instruction of the block a label names: where the interpreter goes on, entering it
+        return next(b for b in self._decoded.blocks if b.label == label).instrs[0]
+
     def _fl_reload_or_exit(self, reload: bool, label: str) -> None:
         # _fl_reload on a path into block `label`; a miss resumes that block's first instruction in the interpreter
         if not reload:
@@ -1794,7 +1798,7 @@ class _Lowering:
         self._fl_reload(bail)
         self._b.jmp(reloaded)
         self._b.block(bail)
-        self._emit_deopt_to_ceval(next(b for b in self._decoded.blocks if b.label == label).instrs[0])
+        self._emit_deopt_to_ceval(self._first_of(label))
         self._b.block(reloaded)
 
     def _fl_plan(self) -> None:
@@ -4074,6 +4078,7 @@ class _Lowering:
         vt = self._b.load_u32(self._b.copy(plan.ctor_class_addr + _TYPE['version_offset']))
         self._b.jnz(self._b.cmp('ceqw', vt, plan.ctor_class_version, ty=Ty.W), same_version, generic)
         self._b.block(same_version)
+        self._guard_function_version(plan, self._b.copy(plan.func_addr), generic)  # (__init__ as it was made)
         self._sync_sp(depth)  # the allocation can collect
         self._set_instr_ptr(instr)
         obj = check.not_none(self._b.call(
@@ -4520,6 +4525,17 @@ class _Lowering:
         self._b.block(after)
         return {'res': result} if len(arms) == 1 and result is not None else {}
 
+    def _guard_function_version(self, plan: InlinePlan, func_o: Value, miss: str) -> Value:
+        # The function is as it was made (docs/74): its version is the one MAKE_FUNCTION gave it from the planned code.
+        # Assigning its __code__ (or its defaults, its closure) or replacing its vectorcall entry clears the version -
+        # and then the body spliced here is not what a call of the function would run. Neither moves the version of
+        # the type a method is found on, nor the function's identity.
+        same_version = self._new_cont()
+        ver = self._b.load_u32(self._b.add(func_o, _OBJ.function_version_offset))
+        self._b.jnz(self._b.cmp('ceqw', ver, check.not_none(plan.func_version or None), ty=Ty.W), same_version, miss)
+        self._b.block(same_version)
+        return func_o
+
     def _emit_inline_guard(
             self, plan: InlinePlan, callable_o: Value, base: int, hit: str, miss: str) -> _InlineGuardValues:
         # the inlined callee's guard: the cached function itself (a method plan), or - a function-call plan (docs/43)
@@ -4546,6 +4562,7 @@ class _Lowering:
             code = self._b.load(self._b.add(func_o, _OBJ.function_code_offset), ty=Ty.L)
             self._b.jnz(self._b.cmp('ceql', code, plan.code_addr, ty=Ty.W), same_code, miss)
             self._b.block(same_code)
+            func_o = self._guard_function_version(plan, func_o, miss)
             null_self = self._b.sr_is_null(self._b.load(self._slot_addr(base + 1), ty=Ty.L))
             if plan.defaults_needed:
                 # parameters the call leaves to the function's defaults (docs/50): __defaults__ must hold that many
@@ -4561,12 +4578,15 @@ class _Lowering:
             else:
                 self._b.jnz(null_self, ok, miss)
         else:
-            same_func = self._new_cont() if plan.defaults_needed else ok
+            same_func = self._new_cont()
             self._b.jnz(self._b.cmp('ceql', callable_o, plan.func_addr, ty=Ty.W), same_func, miss)
-            if plan.defaults_needed:
+            self._b.block(same_func)
+            self._guard_function_version(plan, callable_o, miss)
+            if not plan.defaults_needed:
+                self._b.jmp(ok)
+            else:
                 # a method called with parameters left to its defaults (docs/52): __defaults__ is read at the call -
                 # it can be rebound on the function with no change to the type's version - and must hold that many
-                self._b.block(same_func)
                 have_defaults = self._new_cont()
                 defaults = self._b.load(self._b.add(callable_o, _OBJ.function_defaults_offset), ty=Ty.L)
                 self._b.jnz_nonnull(defaults, have_defaults, miss)
@@ -5530,7 +5550,7 @@ class _Lowering:
                 self._fl_reload(bail)
             self._b.jmp(reloaded)
             self._b.block(bail)
-            self._emit_deopt_to_ceval(next(b for b in self._decoded.blocks if b.label == fallthrough).instrs[0])
+            self._emit_deopt_to_ceval(self._first_of(fallthrough))
             self._b.block(reloaded)
         self._b.jmp(has_next)
 

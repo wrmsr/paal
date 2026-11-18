@@ -18,6 +18,7 @@ from .ops import SrAsObjBorrow
 from .ops import SrAsObjSteal
 from .ops import SrBorrow
 from .ops import SrClose
+from .ops import SrCloseFast
 from .ops import SrDup
 from .ops import SrIsFalse
 from .ops import SrIsNone
@@ -145,6 +146,9 @@ class FrameFunctionBuilder(FunctionBuilder):
 
     def sr_xclose(self, ref: Value) -> None:
         self.emit(SrXClose(None, (ref, self.tid)))
+
+    def sr_close_fast(self, ref: Value) -> Temp:
+        return self._def(SrCloseFast, ref, self.tid)
 
     def sr_test(self, cls: type[SrPredicate], ref: Value) -> Temp:
         return self._def(cls, ref)

@@ -17,6 +17,9 @@ Every install() of the run that names no engine then installs that one, and a te
 waits for the engine's code instead. The tests that are about the built-in engine's internals - its tiers, its plans,
 its metadata - say nothing of another engine: those listed in the engine's own skip file
 (paal/<engine>/tests/builtin_suite_skips.txt, a test id or a file per line) are skipped.
+
+With `--hookless` as well (an engine that can be: `--engine hir`), those installs are made with no eval-frame hook
+(paal.hookless), and what the engine's hookless_suite_skips.txt lists is skipped too.
 """
 import os
 import pathlib
@@ -42,6 +45,9 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     group.addoption('--skip-pyqbe', action='store_true', help='skip the pyqbe test suite')
     group.addoption('--skip-pyasm', action='store_true', help='skip the pyasm test suite')
     group.addoption('--engine', default=None, help='run the JIT tests under this engine (paal.engines)')
+    group.addoption(
+        '--hookless', action='store_true',
+        help='... installed with no eval-frame hook (paal.hookless), where the engine can be: --engine hir')
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -50,24 +56,32 @@ def pytest_configure(config: pytest.Config) -> None:
         from paal.api import set_default_engine  # noqa: PLC0415
 
         set_default_engine(engine)
+    if config.getoption('--hookless'):
+        from paal.api import set_default_hookless  # noqa: PLC0415
+
+        set_default_hookless(True)
 
 
-def _engine_skips(engine: str) -> set[str]:
-    path = _ROOT / 'paal' / engine / 'tests' / 'builtin_suite_skips.txt'
-    if not path.exists():
-        return set()
-    return {
-        line.split('#', 1)[0].strip()
-        for line in path.read_text().splitlines()
-        if line.split('#', 1)[0].strip()
-    }
+def _engine_skips(engine: str, *, hookless: bool = False) -> set[str]:
+    # (--hookless: what the engine with no eval-frame hook does not do, besides - its own file)
+    names = ['builtin_suite_skips.txt', *(['hookless_suite_skips.txt'] if hookless else [])]
+    skips: set[str] = set()
+    for name in names:
+        path = _ROOT / 'paal' / engine / 'tests' / name
+        if path.exists():
+            skips |= {
+                line.split('#', 1)[0].strip()
+                for line in path.read_text().splitlines()
+                if line.split('#', 1)[0].strip()
+            }
+    return skips
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     engine = config.getoption('--engine')
     if engine is None:
         return
-    skips = _engine_skips(engine)
+    skips = _engine_skips(engine, hookless=bool(config.getoption('--hookless')))
     marker = pytest.mark.skip(reason=f'about the built-in engine, not {engine}')
     for item in items:
         file = item.nodeid.split('::', 1)[0]

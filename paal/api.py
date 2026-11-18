@@ -1,8 +1,10 @@
+import sys
 import types
 import typing as ta
 
 from . import _rt
 from . import diag
+from . import hookless as hookless_session
 from .codeinfo import CodeInfo
 from .compiler import CompileFailure
 from .engines import get_engine
@@ -52,6 +54,16 @@ def get_default_engine() -> str | None:
     return _default_engine
 
 
+# Whether an install() that does not say - of an engine that can be - is installed with no eval-frame hook
+# (paal.hookless). For the tests' harness (conftest.py, --hookless), like the default engine.
+_default_hookless: bool = False
+
+
+def set_default_hookless(hookless: bool) -> None:
+    global _default_hookless  # noqa: PLW0603
+    _default_hookless = hookless
+
+
 # the engine of the session last installed in this process (None: the built-in one), once there has been one
 _session_engine: list[str | None] = []
 
@@ -65,6 +77,7 @@ def install(
         call_stats: bool = False,
         compile_workers: int = 0,
         engine: str | None = None,
+        hookless: bool | None = None,
 ) -> None:
     # feedback=True turns on type-feedback instrumentation (a profiling mode feeding the optimizing tier)
     #
@@ -80,13 +93,26 @@ def install(
     # engine='name' installs another engine (paal.engines) behind the same hook, queue and compile threads: every
     # compile request is its to serve, and feedback / registers / specialize - the built-in engine's modes - mean
     # nothing to it. None, the default, is the built-in engine exactly as it was.
+    #
+    # hookless=True installs no eval-frame hook (paal.hookless, docs/74): compiled code is reached through each
+    # function's own vectorcall, and the interpreter's frames are counted by sys.monitoring. Said at install, for the
+    # session; the engines hosted on the built-in tiers (paal.hir) run either way.
     if engine is None:
         engine = _default_engine
+    eng = get_engine(engine) if engine is not None else None
+    if hookless is None:
+        hookless = _default_hookless and bool(getattr(eng, 'hosted', False))
+    if hookless and not getattr(eng, 'hosted', False):
+        raise ValueError('hookless=True is for an engine hosted on the built-in tiers (engine="hir")')
+    if getattr(eng, 'hosted', False):
+        # an engine hosted on the built-in tiers (paal.hir): the first tier records, and what the engine does not
+        # take is the built-in optimizing tier's
+        specialize = True
     configure_runtime(
         feedback=feedback,
         registers=registers,
         specialize=specialize,
-        engine=get_engine(engine) if engine is not None else None,
+        engine=eng,
     )
     _rt.set_diagnostics(attr_misses=diag.get().attr_misses)  # (counting in a C fallback: no effect on the code)
     #
@@ -99,11 +125,30 @@ def install(
     if not _rt.is_installed():
         fresh = bool(_session_engine) and _session_engine[0] != engine
         _session_engine[:] = [engine]
-    _rt.install(threshold=threshold, call_stats=call_stats, fresh=fresh)
+    if hookless:
+        _rt.install(
+            threshold=threshold,
+            call_stats=call_stats,
+            fresh=fresh,
+            hookless=True,
+            monitoring_disable=sys.monitoring.DISABLE,
+        )
+        if _rt.entry_mode() != 'vectorcall':
+            raise RuntimeError('paal is installed with its eval-frame hook: shut it down before installing without')
+        try:
+            hookless_session.begin()
+        except BaseException:
+            _rt.uninstall()  # (the optimizer's monitoring tool id is somebody else's: nothing is left installed)
+            raise
+    else:
+        _rt.install(threshold=threshold, call_stats=call_stats, fresh=fresh)
+        if _rt.entry_mode() != 'hook':
+            raise RuntimeError('paal is installed with no eval-frame hook: shut it down before installing with one')
     start_runtime(compile_workers)
 
 
 def uninstall() -> None:
+    hookless_session.end()
     _rt.uninstall()
 
 

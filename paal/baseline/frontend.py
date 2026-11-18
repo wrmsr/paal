@@ -102,13 +102,17 @@ class DecodedCode:
         return tuple(instr for block in self.blocks for instr in block.instrs)
 
 
+# monitoring events that are paal's own, by tool id (paal.hookless): no reason to refuse a code object
+OWN_MONITORING: dict[int, int] = {}
+
+
 def _is_instrumented(code: types.CodeType) -> bool:
     if sys.gettrace() is not None or sys.getprofile() is not None:
         return True
     mon = sys.monitoring
     try:
         for tool in range(6):  # the six reserved monitoring tool ids
-            if mon.get_events(tool) or mon.get_local_events(tool, code):
+            if (mon.get_events(tool) & ~OWN_MONITORING.get(tool, 0)) or mon.get_local_events(tool, code):
                 return True
     except (ValueError, TypeError):  # be conservative if the API surprises us
         return True

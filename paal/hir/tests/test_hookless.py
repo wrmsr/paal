@@ -1,0 +1,259 @@
+# ruff: noqa: ANN001, ANN201, ANN202, ANN204, S101
+"""
+A session with no eval-frame hook (paal.hookless, docs/74): the interpreter runs as it does with no JIT, a function's
+compiled code is reached through the function's own vectorcall, and the functions are given that entry in batches,
+each batch inside one stop-the-world on the compile thread.
+"""
+import operator
+import sys
+import threading
+import time
+import typing as ta
+
+import pytest
+
+from ... import _rt
+from ... import get_code_state
+from ... import get_compiled_metadata
+from ... import install
+from ... import shutdown
+from ...runtime import _RUNTIME
+from ...testing import jit_session
+from ...testing import wait_jit_idle
+from ..testing import check
+from ..testing import drive
+from ..testing import hir_session
+from .test_basics import chain
+from .test_basics import count
+from .test_objects import _ITEMS
+from .test_objects import _prewarm
+from .test_objects import sum_totals
+from .test_pending import _FLOATS
+from .test_pending import temps
+
+
+##
+
+
+def _entered(fn, *args, rounds: int = 200):
+    """Call `fn` until it has been given the entry (its code compiled, and a batch made)."""
+
+    for _ in range(rounds):
+        for _ in range(20):
+            # (called from C: a call from compiled code - this helper's, once it is compiled - pushes the frame and
+            # runs the code itself, the interpreter never sees the function run, and it is never put down)
+            operator.call(fn, *args)
+        if _rt.has_vectorcall_entry(fn):
+            return
+        wait_jit_idle(timeout=5.0)
+        time.sleep(0.01)
+    raise AssertionError(f'{fn.__name__} was never given the entry: {get_code_state(fn)}')
+
+
+def scale(a, b=3, *rest, k=1):
+    return (a * b + len(rest)) * k
+
+
+def test_no_hook_is_installed_and_compiled_code_runs() -> None:
+    with hir_session(hookless=True, call_stats=True):
+        assert _rt.entry_mode() == 'vectorcall'
+        assert sys.monitoring.get_tool(sys.monitoring.OPTIMIZER_ID) == 'paal'
+        md = drive(chain, [(2.5, 1.25, 3.5)])
+        assert md['kind'] == 'hir'
+        _entered(chain, 2.5, 1.25, 3.5)
+        before = get_code_state(chain)['native_calls']
+        assert [chain(2.5, 1.25, 3.5) for _ in range(100)] == [(2.5 + 1.25) * 3.5] * 100
+        assert get_code_state(chain)['native_calls'] - before >= 100
+        swaps, swapped = _RUNTIME.swaps
+        assert 1 <= swaps <= swapped
+    assert _rt.entry_mode() is None
+    assert sys.monitoring.get_tool(sys.monitoring.OPTIMIZER_ID) is None
+    # the function keeps the entry: with nothing installed it is run by the interpreter, as it always was
+    assert _rt.has_vectorcall_entry(chain)
+    assert chain(1, 2, 3) == 9 and chain('a', 'b', 2) == 'abab'
+
+
+def test_every_way_of_calling_binds_as_the_interpreter_binds() -> None:
+    want = [
+        scale(2), scale(2, 4), scale(2, 4, 5, 6), scale(2, k=10), scale(a=2, b=5), scale(2, 4, 5, k=2),
+        list(map(scale, [1, 2, 3])), sorted([3, 1, 2], key=scale),
+    ]
+    with hir_session(hookless=True):
+        _entered(scale, 2)
+        for _ in range(3):
+            got = [
+                scale(2), scale(2, 4), scale(2, 4, 5, 6), scale(2, k=10), scale(a=2, b=5), scale(2, 4, 5, k=2),
+                list(map(scale, [1, 2, 3])), sorted([3, 1, 2], key=scale),
+            ]
+            assert got == want
+        calls: list[ta.Callable[[], ta.Any]] = [
+            lambda: scale(),  # type: ignore[call-arg]
+            lambda: scale(1, z=1),  # type: ignore[call-arg]
+            lambda: scale(1, 2, a=1),  # type: ignore[misc]
+        ]
+        for bad in calls:
+            with pytest.raises(TypeError):
+                bad()
+
+
+@pytest.mark.parametrize(('fn', 'typical', 'others'), [
+    (chain, [(2.5, 1.25, 3.5)], [(1, 2, 3), ('a', 'b', 2), (2 ** 40, 1, 2)]),
+    (count, [(10,), (300,)], [(0,), (2.5,)]),
+    (temps, [(_FLOATS, 1.5)], [([], 1.5), ([1, 2, 3], 1.5), (_FLOATS, 'k')]),
+    (sum_totals, [(_ITEMS,)], [([],), ([_ITEMS[0], 3],)]),
+], ids=lambda v: getattr(v, '__name__', None))
+def test_matches_the_interpreter(fn, typical, others) -> None:
+    with hir_session(hookless=True):
+        _prewarm()
+    md = check(fn, typical, others, hookless=True)
+    assert md['kind'] == 'hir', md
+
+
+def test_each_closure_is_given_the_entry_as_it_is_seen() -> None:
+    def make(k):
+        def inner(x):
+            return x * k + 1
+        return inner
+
+    first, second = make(2), make(3)
+    with hir_session(hookless=True):
+        _entered(first, 5)
+        assert not _rt.has_vectorcall_entry(second)  # (its code is compiled; the function has not been seen run)
+        assert operator.call(second, 5) == 16
+        _entered(second, 5)
+        assert [first(5), second(5), make(4)(5)] == [11, 16, 21]
+
+
+def test_a_generator_is_made_and_run() -> None:
+    def gen(n):
+        total = 0
+        for i in range(n):
+            total += i
+            yield total
+
+    def consume(n):
+        return sum(gen(n))
+
+    want = consume(50)
+    with hir_session(hookless=True):
+        for _ in range(60):
+            assert consume(50) == want
+            wait_jit_idle(timeout=5.0)
+        assert not _rt.has_vectorcall_entry(gen)  # (its body is the interpreter's to resume, whatever its entry)
+
+
+def test_errors_and_tracebacks_are_the_interpreters() -> None:
+    def inner(x):
+        return 1 / x
+
+    def outer(x):
+        return inner(x) + 1
+
+    with hir_session(hookless=True):
+        _entered(outer, 2)
+        _entered(inner, 2)
+        with pytest.raises(ZeroDivisionError) as info:
+            outer(0)
+        names = [entry.name for entry in info.traceback]
+        assert names[-2:] == ['outer', 'inner'], names
+
+
+def test_deep_recursion_ends_as_it_does_in_the_interpreter() -> None:
+    def down(n):
+        return 0 if n == 0 else 1 + down(n - 1)
+
+    with hir_session(hookless=True):
+        _entered(down, 20)
+        assert down(200) == 200
+        with pytest.raises(RecursionError):
+            down(10 ** 6)
+        assert down(50) == 50
+
+
+def test_a_vectorcall_the_program_sets_is_left_alone() -> None:
+    testcapi = pytest.importorskip('_testcapi')
+
+    def mine(x):
+        return x + 1
+
+    def theirs(x):
+        return x + 1
+
+    with hir_session(hookless=True):
+        _entered(mine, 1)
+        testcapi.function_setvectorcall(mine)  # (its calls now answer 'overridden')
+        assert [mine(1) for _ in range(50)] == ['overridden'] * 50
+        for _ in range(50):
+            operator.call(theirs, 1)
+        wait_jit_idle(timeout=5.0)
+        testcapi.function_setvectorcall(theirs)  # (before any batch has given it the entry)
+        for _ in range(10):
+            assert operator.call(theirs, 1) == 'overridden'
+            wait_jit_idle(timeout=5.0)
+            time.sleep(0.02)
+        assert not _rt.has_vectorcall_entry(theirs)
+
+
+def test_threads_calling_while_functions_are_given_the_entry() -> None:
+    def make(k):
+        def work(n):
+            total = 0
+            i = 0
+            while i < n:
+                total = total + i * k
+                i = i + 1
+            return total
+        return work
+
+    errors: list = []
+    stop = threading.Event()
+
+    def run(k: int) -> None:
+        try:
+            while not stop.is_set():
+                # a new function of the same code every few calls: each one is seen, put down, and given the entry
+                work = make(k)
+                for _ in range(40):
+                    if work(30) != sum(range(30)) * k:
+                        errors.append((k, work(30)))
+                        return
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    with hir_session(hookless=True):
+        threads = [threading.Thread(target=run, args=(k,)) for k in range(1, 9)]
+        for t in threads:
+            t.start()
+        time.sleep(3.0)
+        stop.set()
+        for t in threads:
+            t.join(30)
+        swaps, swapped = _RUNTIME.swaps
+    assert not errors, errors[:3]
+    assert swaps >= 5 and swapped >= swaps, (swaps, swapped)
+
+
+def test_one_session_with_the_hook_and_the_next_without() -> None:
+    def f(a, b):
+        return a * b + a
+
+    with hir_session():
+        assert _rt.entry_mode() == 'hook'
+        drive(f, [(3, 4)])
+        assert f(3, 4) == 15
+    with hir_session(hookless=True):
+        assert _rt.entry_mode() == 'vectorcall'
+        _entered(f, 3, 4)
+        assert f(3, 4) == 15 and (get_compiled_metadata(f) or {}).get('kind') == 'hir'
+    with hir_session():
+        assert _rt.entry_mode() == 'hook'
+        assert [f(3, 4) for _ in range(50)] == [15] * 50
+
+
+def test_the_switch_is_made_at_install() -> None:
+    with pytest.raises(ValueError, match='hookless'):
+        install(hookless=True)  # (the built-in engine: its sessions have the hook)
+    with jit_session(threshold=2, engine='hir'):
+        with pytest.raises(RuntimeError, match='shut it down'):
+            install(threshold=2, engine='hir', hookless=True)
+    shutdown()

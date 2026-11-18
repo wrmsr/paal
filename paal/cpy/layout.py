@@ -88,6 +88,7 @@ class ObjectLayout:
     function_code_offset: int
     function_globals_offset: int
     function_builtins_offset: int
+    function_version_offset: int  # PyFunctionObject.func_version (32 bits): a spliced body's guard (docs/74)
 
     # PyType_Type's address: a CALL site's callee feedback records a class called (docs/45)
     type_type_addr: int

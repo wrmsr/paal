@@ -1,0 +1,45 @@
+"""
+What is known of how a function has run, as the lifter asks for it: per instruction, the type each operand has had.
+
+Where it comes from is a `Profile`'s business. Today that is the built-in engine's first tier, which records as it
+runs (paal.feedback); the interpreter's own inline caches are another source of the same answers (docs/70).
+"""
+import abc
+import typing as ta
+
+from ...feedback import FeedbackBuffer
+from ...utils.abstract import Abstract
+
+
+##
+
+
+class Profile(Abstract):
+    @abc.abstractmethod
+    def operand_types(self, offset: int) -> ta.Sequence[type | None] | None:
+        """
+        For the instruction at `offset`: the one type each of its operands has been (stack order), None for an
+        operand that has been several or was never seen - or None altogether, when nothing is known of the site.
+        """
+
+        raise NotImplementedError
+
+
+class EmptyProfile(Profile):
+    def operand_types(self, offset: int) -> ta.Sequence[type | None] | None:
+        return None
+
+
+class FeedbackProfile(Profile):
+    """The first tier's recorded feedback (read once: a compile works from one picture)."""
+
+    def __init__(self, feedback: FeedbackBuffer) -> None:
+        super().__init__()
+
+        self._sites = feedback.readout()
+
+    def operand_types(self, offset: int) -> ta.Sequence[type | None] | None:
+        site = self._sites.get(offset)
+        if site is None:
+            return None
+        return tuple(o.type if o.is_monomorphic else None for o in site.operands)

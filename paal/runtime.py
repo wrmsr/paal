@@ -8,6 +8,7 @@ import typing as ta
 import weakref
 
 from . import _rt
+from . import hookless
 from .baseline.inline import code_dicts
 from .baseline.inline import dicts_by_address
 from .baseline.inline import note_function_dicts
@@ -280,6 +281,8 @@ class JitRuntime:
 
         # True while the JIT thread is compiling a request (observability: idle = queue empty and not busy)
         self._busy = 0  # compile threads with a compile in flight (docs/54: there may be several)
+        self._swaps = 0  # stop-the-worlds made to give functions the vectorcall entry (paal.hookless)
+        self._swapped = 0  # ... and the functions given it
         self._compiles = 0  # every compile attempted, for observing that a workload has settled (bench)
         self._optimized = 0  # the optimizing compiles among them that landed (what a soak's rounds got to run)
         self._stale = 0  # ... and those dropped at landing: another compile of the code had landed meanwhile (docs/70)
@@ -306,7 +309,14 @@ class JitRuntime:
     def is_idle(self) -> bool:
         """No compile in progress and none queued - nothing is compiling concurrently with the caller."""
 
-        return self._busy == 0 and _rt.get_compile_queue_length() == 0 and not self._late
+        return self._busy == 0 and _rt.get_compile_queue_length() == 0 and not self._late and \
+            not (hookless.is_active() and _rt.pending_swaps())
+
+    @property
+    def swaps(self) -> tuple[int, int]:
+        """(stop-the-worlds made to give functions the vectorcall entry, functions given it) - paal.hookless."""
+
+        return (self._swaps, self._swapped)
 
     def _take_late(self) -> types.CodeType | None:
         # with nothing queued: a late recompile to run now (docs/56), once the queue has been quiet long enough -
@@ -333,7 +343,7 @@ class JitRuntime:
                     return code
             return None
 
-    def _run(self, stop: threading.Event, worker: bool) -> None:
+    def _run(self, stop: threading.Event, worker: bool, first: bool = True) -> None:
         # `stop` is this thread's own: a later start() makes a new one, so it can never revive a thread whose shutdown
         # timed out mid-compile - that thread still exits once the compile is done. With `worker`, this thread's text
         # stage is a subprocess of its own (docs/54): several compile threads then run pyqbe and pyasm at once, each in
@@ -343,9 +353,19 @@ class JitRuntime:
         stage = WorkerTextStage() if worker else None
         set_text_stage(stage)
         idle = 0
+        swapped_at = 0.0
         try:
             while not stop.is_set():
                 request: CompileRequest | None = None
+                if first and hookless.swap_due(swapped_at, now := time.monotonic()):
+                    # a session with no hook (docs/74): the functions waiting to be given the entry get it, all of
+                    # them inside one stop-the-world - here, on the first compile thread, between compiles
+                    try:
+                        self._swapped += _rt.swap_vectorcalls()
+                        self._swaps += 1
+                    except MemoryError:
+                        pass
+                    swapped_at = now
                 try:
                     # (the types the running code noted since the last look, docs/63: held weakly from here on)
                     _rt.settle_noted_types()
@@ -409,12 +429,23 @@ class JitRuntime:
     ##
     # what an installed engine uses of the runtime
 
-    def engine_compiled(self, code: types.CodeType, metadata: ta.Mapping[str, ta.Any]) -> None:
-        """Record what an engine compiled for `code` (get_compiled_metadata), clearing any failure recorded for it."""
+    def engine_compiled(
+            self,
+            code: types.CodeType,
+            metadata: ta.Mapping[str, ta.Any],
+            *,
+            optimizing: bool = False,
+    ) -> None:
+        """
+        Record what an engine compiled for `code` (get_compiled_metadata), clearing any failure recorded for it.
+        `optimizing`: counted with the optimizing compiles (`optimized_compiles`: what a soak reports).
+        """
 
         with self._lock:
             self._failures.pop(code)
             self._compiled_metadata[code] = metadata
+            if optimizing:
+                self._optimized += 1
 
     def engine_failed(self, code: types.CodeType, failure: CompileFailure, *, keep_code: bool = False) -> None:
         """
@@ -447,6 +478,14 @@ class JitRuntime:
         if (engine := self._engine) is not None:
             engine.compile_one(self, code, dicts)  # (another engine's request: none of what follows is its)
             return
+        self.compile_builtin(code, dicts)
+
+    def compile_builtin(self, code: types.CodeType, dicts: tuple[dict, dict] | None = None) -> None:
+        """
+        Serve a compile request as the built-in engine does. For the runtime with no engine installed, this is every
+        request; an engine hosted on the built-in tiers (paal.hir) calls it for the requests it does not take.
+        """
+
         # What this compile is made from: the metadata of the code attached as it begins - read once, and held to see
         # at landing whether it is still what is attached (below).
         began_from = self._compiled_metadata.get(code)
@@ -617,6 +656,11 @@ class JitRuntime:
         # can vouch is alive - resolves
         return self._compiled_metadata.by_address(addr)
 
+    def lookup_feedback(self, code: types.CodeType) -> FeedbackBuffer | None:
+        """Another code object's recorded type feedback, for an engine splicing its body into a caller."""
+
+        return self._lookup_feedback(code)
+
     def _lookup_feedback(self, code: types.CodeType) -> FeedbackBuffer | None:
         # Another code object's recorded type feedback (for specializing its body when inlined into a caller). The opto
         # tier carries the buffer forward in its metadata, so this resolves whether the code is at baseline or already
@@ -678,7 +722,7 @@ class JitRuntime:
             self._threads = [
                 threading.Thread(
                     target=self._run,
-                    args=(self._stop_event, self._workers > 0),
+                    args=(self._stop_event, self._workers > 0, i == 0),
                     name=f'paal-jit-{i}' if n > 1 else 'paal-jit',
                     daemon=True,
                 )

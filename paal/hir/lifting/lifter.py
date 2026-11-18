@@ -1,0 +1,1512 @@
+"""
+Bytecode to the graph.
+
+The lifter walks the decoded blocks in reverse postorder with the frame as the bytecode leaves it at each point, as
+values: the operand stack, and each local's current value. An instruction either becomes typed instructions on those
+values - where what is known of them, or what the profile says of the site, allows - or stays itself: a `Generic`,
+which runs on the frame.
+
+What the walk keeps true:
+
+- A local's frame slot holds the local's value - a store is made where the bytecode makes it - unless the local is
+  *pending*: its value a machine number (the result of typed arithmetic), kept as one, with the slot left showing
+  what it showed - a number, or nothing: something whose release runs nothing. A pending local gets its object
+  (`MaterializeLocal`) before anything that can run Python or look at the frame; the two instructions that do so
+  only on a side path of theirs - a back-edge's periodic check, FOR_ITER - write pending locals back on that path
+  themselves (the lowering's). The object is always the local's one object: a second name for a pending local
+  (`y = x`), a reference to it kept on the stack, its return, all go through the local's own.
+- The operand stack is not in the frame until an instruction needs it there. A generic instruction's frame state has
+  only objects on it (machine numbers are boxed before one); a typed instruction's may have machine numbers, which
+  are boxed only on the path that leaves.
+- An entry is `owned` when its reference is the stack's to give up. A typed instruction that consumes an owned
+  operand closes it after everything that can leave has passed: the interpreter, taking over, runs the instruction
+  again on operands that are still there.
+- Where blocks meet, each stack entry and each local whose value differs by the way in is a phi. A stack entry that
+  is the same kind of machine number every way in stays one; otherwise it is made an owned object on every edge (in
+  a block of the edge's own where its source has another way to go). A local pending every way in stays pending.
+- Where a loop comes back, what it brings is not known when its first block is lifted. What is known is which locals
+  the loop's blocks store to at all (`_loops`: read off the bytecode, exactly): a local none of them stores is on
+  the way back what it was on the way in. A local every store to which in the loop looks like the result of typed
+  arithmetic (the profile's word) is taken to be a machine number all the way round; an edge that brings it as
+  anything else unboxes it there, behind a guard that leaves to the interpreter at the loop's first instruction.
+"""
+import dataclasses as dc
+import types
+import typing as ta
+
+from ... import _rt
+from ...baseline.frontend import Block as DecodedBlock
+from ...baseline.frontend import DecodedCode
+from ...baseline.frontend import DecodedInstr
+from ...baseline.frontend import decode
+from ...baseline.lowering import UnsupportedError
+from ...cpy.layout import object_layout
+from ...utils import check
+from ..ir.graphs import Block
+from ..ir.graphs import Branch
+from ..ir.graphs import Dispatch
+from ..ir.graphs import ForIter
+from ..ir.graphs import Graph
+from ..ir.graphs import Jump
+from ..ir.graphs import Leave
+from ..ir.graphs import Raise
+from ..ir.graphs import ResumePoint
+from ..ir.graphs import Return
+from ..ir.graphs import Send
+from ..ir.graphs import Term
+from ..ir.graphs import Yield
+from ..ir.ops import BoolNot
+from ..ir.ops import BoxBool
+from ..ir.ops import BoxFloat
+from ..ir.ops import BoxInt
+from ..ir.ops import Close
+from ..ir.ops import Const
+from ..ir.ops import ConstBool
+from ..ir.ops import ConstFloat
+from ..ir.ops import ConstInt
+from ..ir.ops import Dup
+from ..ir.ops import FloatBinary
+from ..ir.ops import FloatCompare
+from ..ir.ops import Generic
+from ..ir.ops import GuardFunction
+from ..ir.ops import GuardNoFrameObject
+from ..ir.ops import GuardType
+from ..ir.ops import GuardUnshadowed
+from ..ir.ops import IntBinary
+from ..ir.ops import IntCompare
+from ..ir.ops import IntToFloat
+from ..ir.ops import IsNone
+from ..ir.ops import IsTrue
+from ..ir.ops import LoadField
+from ..ir.ops import LoadLocal
+from ..ir.ops import LoadStack
+from ..ir.ops import MaterializeLocal
+from ..ir.ops import Null
+from ..ir.ops import Op
+from ..ir.ops import Release
+from ..ir.ops import StoreLocal
+from ..ir.ops import SwapLocal
+from ..ir.ops import UnboxFloat
+from ..ir.ops import UnboxInt
+from ..ir.reps import Rep
+from ..ir.states import FrameState
+from ..ir.states import StackEntry
+from ..ir.values import Phi
+from ..ir.values import Value
+from ..profiles.plans import plan_field
+from ..profiles.plans import plan_method
+from ..profiles.sites import EmptyProfile
+from ..profiles.sites import Profile
+from .errors import HirUnsupportedError
+
+
+##
+
+
+class _Unbound:
+    """A local nothing has been bound to on any way here: its slot is empty."""
+
+
+class _Safe:
+    """A local not known, but for this: its slot is empty, or holds a number - something whose release runs nothing."""
+
+
+_UNBOUND = _Unbound()
+_SAFE = _Safe()
+
+_Local: ta.TypeAlias = Value | _Unbound | _Safe | None  # None: not known - the frame has it
+
+_CODEUNIT = object_layout().codeunit_size
+
+_CO_VARARGS = 0x04
+_CO_VARKEYWORDS = 0x08
+
+# BINARY_OP's oparg (the NB_ codes, in place or not) -> the operation
+_ARITH: ta.Mapping[int, str] = {0: 'add', 13: 'add', 10: 'sub', 23: 'sub', 5: 'mul', 18: 'mul', 11: 'div', 24: 'div'}
+_INT_ARITH = frozenset({'add', 'sub', 'mul'})
+_COMPARE: ta.Mapping[int, str] = {0: 'lt', 1: 'le', 2: 'eq', 3: 'ne', 4: 'gt', 5: 'ge'}
+
+_COMPACT_LIMIT = 1 << 30
+
+_NUMBERS = (Rep.INT, Rep.FLOAT)
+
+# whose values are released without running anything
+_NO_FINALIZER = (int, float, bool, str, bytes, type(None))
+
+# generic instructions that change what a local's slot holds, by the index in their oparg
+_SLOT_WRITERS = frozenset({
+    'LOAD_FAST_AND_CLEAR',
+    'DELETE_FAST',
+})
+
+# generic instructions after which nothing known of the locals is kept
+_LOCAL_WRITERS = _SLOT_WRITERS | frozenset({
+    'MAKE_CELL',
+    'COPY_FREE_VARS',
+    'DELETE_DEREF',
+})
+
+# generic instructions that run nothing which could look at this frame or write its locals
+_NO_PYTHON = frozenset({
+    'MAKE_CELL',
+    'COPY_FREE_VARS',
+    'LOAD_FAST_CHECK',
+    'LOAD_FAST_AND_CLEAR',
+    'LOAD_DEREF',
+    'LOAD_CLOSURE',
+    'PUSH_EXC_INFO',
+    'CHECK_EXC_MATCH',  # (PyErr_GivenExceptionMatches of an exception and a class: PyType_IsSubtype)
+})
+
+_STOPITERATION_ERROR = 3  # (pycore_intrinsics.h: INTRINSIC_STOPITERATION_ERROR)
+
+_ZERO = 0.0  # (a float object to read a number that means nothing out of)
+
+# Instructions this code never runs: the frame is the interpreter's from there on. CLEANUP_THROW is the handler of an
+# exception thrown into a suspended `yield from` or `await` - which only a throw() or a close() reaches, and those are
+# the interpreter's (docs/61).
+_INTERPRETED = frozenset({'CLEANUP_THROW'})
+
+# generic instructions whose Python runs on a side path of theirs, which writes pending locals back before it and
+# asks after the frame itself when it returns (the lowering's): they run with locals pending, and need no guard after
+_SIDE_PATH = frozenset({'JUMP_BACKWARD'})
+
+# the instructions that store the top of the stack to a local: the local's index, of their oparg
+_STORES: ta.Mapping[str, ta.Callable[[int], int]] = {
+    'STORE_FAST': lambda arg: arg,
+    'STORE_FAST_LOAD_FAST': lambda arg: arg >> 4,
+    'STORE_FAST_STORE_FAST': lambda arg: arg >> 4,
+}
+
+
+def _pending(v: _Local) -> bool:
+    return isinstance(v, Value) and v.rep in _NUMBERS
+
+
+@dc.dataclass()
+class _Entry:
+    value: Value
+    owned: bool = False
+    local: int | None = None  # a borrow of this pending local (`value` is its machine number)
+
+
+class _TypeFact(ta.NamedTuple):
+    cls: type
+    version: int
+
+
+@dc.dataclass()
+class _State:
+    stack: list[_Entry]
+    locals: list[_Local]
+    ints: dict[Value, Value]    # an object -> its value as a machine int, where that is known here
+    floats: dict[Value, Value]  # ... as a double
+    # an object -> the type a guard has found it to be an instance of, and the version it found the type at: good
+    # until Python runs (which may change the type)
+    types: dict[Value, _TypeFact] = dc.field(default_factory=dict)
+    # a pending local -> the flag that says whether its number is its value now (FrameState.live), where that is not
+    # simply so
+    live: dict[int, Value] = dc.field(default_factory=dict)
+
+    def copy(self) -> _State:
+        return _State(
+            [dc.replace(e) for e in self.stack],
+            list(self.locals),
+            dict(self.ints),
+            dict(self.floats),
+            dict(self.types),
+            dict(self.live),
+        )
+
+    def number(self, v: _Local) -> Rep | None:
+        """The kind of machine number a local being this is known to be, if it is known to be one."""
+
+        if not isinstance(v, Value):
+            return None
+        if v.rep in _NUMBERS:
+            return v.rep
+        if v.type is int or v in self.ints:
+            return Rep.INT
+        if v.type is float or v in self.floats:
+            return Rep.FLOAT
+        return None
+
+    def droppable(self, v: _Local) -> bool:
+        """Whether a local being this means its slot holds nothing whose release could run anything."""
+
+        if isinstance(v, (_Unbound, _Safe)):
+            return True
+        if not isinstance(v, Value):
+            return False
+        return v.rep in _NUMBERS or v.type in _NO_FINALIZER or v in self.ints or v in self.floats
+
+
+class _NotInlinedError(Exception):
+    """A call's body turned out not to be one this lifter splices in: the call stays a call."""
+
+
+@dc.dataclass()
+class _Inline:
+    """
+    The body of a call being spliced in. It has no frame: its locals and its stack are values only, and whatever of
+    it leaves to the interpreter leaves from the call - the caller's frame as the call found it, the interpreter
+    making the call itself - which is right because nothing in a body spliced in can be seen from outside it until
+    it returns: such a body reads, computes and returns (anything else and it is not spliced).
+    """
+
+    call_state: FrameState  # the frame at the call (with what the callers of a nested splice hold)
+    nparams: int
+    depth: int
+    owned_locals: set[int] = dc.field(default_factory=set)  # the body's locals holding a reference of their own
+    deferred: list[Value] = dc.field(default_factory=list)  # references the body has done with: given up after it
+
+
+_MAX_INLINE_DEPTH = 3
+_MAX_INLINE_INSTRS = 48
+
+_CO_NOT_PLAIN = 0x04 | 0x08 | 0x20 | 0x80 | 0x100 | 0x200  # *args, **kwargs, generators, coroutines of each kind
+
+
+@dc.dataclass()
+class _Arrival:
+    block: Block  # the edge's own block: where its phi values are made
+    state: _State
+
+
+@dc.dataclass()
+class _Join:
+    arrivals: list[_Arrival] = dc.field(default_factory=list)
+    stack_phis: list[Phi] = dc.field(default_factory=list)
+    local_phis: dict[int, Phi] = dc.field(default_factory=dict)
+    live_phis: dict[int, Phi] = dc.field(default_factory=dict)  # (the flags of locals not pending every way in)
+    entry_locals: list[_Local] = dc.field(default_factory=list)
+    opened: bool = False
+
+
+class Lifter:
+    def __init__(
+            self,
+            code: types.CodeType,
+            decoded: DecodedCode,
+            *,
+            nlocalsplus: int,
+            profile: Profile,
+            profiles: ta.Callable[[types.CodeType], Profile | None] | None = None,
+            observed: bool = False,
+    ) -> None:
+        super().__init__()
+
+        # How the frame is taken to stand once Python has run inside an instruction (docs/74). Not `observed`: as
+        # this code left it, unless a frame object exists by then - the one way Python writes a frame's locals - in
+        # which case the interpreter goes on (a guard after the instruction). That keeps what is known of the frame
+        # across calls, and is wrong for a frame something does look at: an exception passing through makes the
+        # frame object (its traceback's), and so does whatever walks the stack - logging, for one - and from then on
+        # every such guard leaves. `observed`: nothing is asked; after anything that can run Python the frame is
+        # read again - locals and stack - as the baseline tier reads it. For a function whose guards keep leaving.
+        self._observed = observed
+
+        self._code = code
+        self._decoded = decoded
+        self._nlocalsplus = nlocalsplus
+        self._profile = profile
+        self._profiles = profiles  # another function's profile, for a body spliced in
+        self._inline: _Inline | None = None
+        self._dispatch: Dispatch | None = None  # the ways in, where there are several, and the block it ends
+        self._dispatch_at: Block | None = None
+        self._handlers: set[str] = set()  # the blocks that are exception handlers' first
+
+        self._by_label = {b.label: b for b in decoded.blocks}
+        self._ordered = sorted(decoded.instrs, key=lambda i: i.offset)
+        self._at = {instr.offset: at for at, instr in enumerate(self._ordered)}
+
+        self._graph: Graph = None  # type: ignore[assignment]
+        self._blocks: dict[str, Block] = {}
+        self._preds: dict[str, int] = {}
+        self._entry_states: dict[str, _State] = {}
+        self._joins: dict[str, _Join] = {}
+        # a loop's first block -> the locals the loop's blocks store to: the kind of machine number every store to it
+        # looks to be of, or None
+        self._loops: dict[str, dict[int, Rep | None]] = {}
+        self._cur: Block = None  # type: ignore[assignment]
+        self._state: _State = None  # type: ignore[assignment]
+
+    # the graph's shape
+
+    def _ways(self, block: DecodedBlock) -> tuple[str, ...]:
+        """
+        Where a block can go: the bytecode's own edges, and - from any instruction of it a handler protects - the
+        handler. For the order blocks are lifted in and for what a loop consists of; nothing is carried along the
+        way to a handler, which finds what it needs in the frame.
+        """
+
+        cut = self._cut(block)
+        ways = list(block.successors) if cut is None else []
+        for instr in block.instrs if cut is None else block.instrs[:cut + 1]:
+            if instr.handler is not None:
+                label = f'bb{instr.handler.target}'
+                if label in self._by_label and label not in ways:
+                    ways.append(label)
+        return tuple(ways)
+
+    @staticmethod
+    def _cut(block: DecodedBlock) -> int | None:
+        """
+        Where in a block the interpreter takes the frame for good: at an instruction this code never runs
+        (_INTERPRETED) - the index of the first, if the block has one. Nothing of the block after it is lifted, and
+        the block goes nowhere.
+        """
+
+        for at, instr in enumerate(block.instrs):
+            if instr.opinfo.name in _INTERPRETED:
+                return at
+        return None
+
+    def _order(self) -> list[DecodedBlock]:
+        """The blocks reached from the entry - handlers too, from what they protect - in reverse postorder."""
+
+        entry = self._by_label[self._decoded.entry_label]
+        seen = {entry.label}
+        post: list[DecodedBlock] = []
+        stack: list[tuple[DecodedBlock, int]] = [(entry, 0)]
+        ways = {b.label: self._ways(b) for b in self._decoded.blocks}
+        while stack:
+            block, i = stack.pop()
+            if i < len(ways[block.label]):
+                stack.append((block, i + 1))
+                nxt = self._by_label[ways[block.label][i]]
+                if nxt.label not in seen:
+                    seen.add(nxt.label)
+                    stack.append((nxt, 0))
+            else:
+                post.append(block)
+        post.reverse()
+        return post
+
+    def _number_fed(self, store: DecodedInstr) -> Rep | None:
+        """What kind of machine number the instruction laid out before a store leaves, going by the profile."""
+
+        at = self._at[store.offset]
+        if at == 0:
+            return None
+        prev = self._ordered[at - 1]
+        if prev.opinfo.name != 'BINARY_OP' or (op := _ARITH.get(prev.oparg)) is None:
+            return None
+        seen = self._profile.operand_types(prev.offset)
+        if seen is None or len(seen) != 2 or not set(seen) <= {int, float}:
+            return None
+        if float in seen:
+            return Rep.FLOAT
+        return Rep.INT if op in _INT_ARITH else None
+
+    def _scan_loops(self, order: list[DecodedBlock]) -> None:
+        """
+        For each block an edge comes back to: the locals stored to in the loop - every block that reaches the edge's
+        source without passing through that block.
+        """
+
+        position = {b.label: at for at, b in enumerate(order)}
+        preds: dict[str, list[str]] = {}
+        for b in order:
+            for s in self._ways(b):
+                preds.setdefault(s, []).append(b.label)
+        members: dict[str, set[str]] = {}
+        for b in order:
+            for s in self._ways(b):
+                if position[s] > position[b.label]:
+                    continue
+                body = members.setdefault(s, {s})
+                work = [b.label]
+                while work:
+                    label = work.pop()
+                    if label in body:
+                        continue
+                    body.add(label)
+                    work.extend(preds.get(label, ()))
+        for header, body in members.items():
+            found: dict[int, Rep | None] = {}
+
+            def note(index: int, rep: Rep | None) -> None:
+                found[index] = rep if found.get(index, rep) is rep else None  # noqa: B023
+
+            for label in body:
+                for instr in self._by_label[label].instrs:
+                    name = instr.opinfo.name
+                    if name in _STORES:
+                        note(_STORES[name](instr.oparg), self._number_fed(instr))
+                        if name == 'STORE_FAST_STORE_FAST':
+                            note(instr.oparg & 15, None)  # (the second value down: nothing is read off for it)
+                    elif name in _SLOT_WRITERS:
+                        note(instr.oparg, None)
+                    elif name in _LOCAL_WRITERS:
+                        for index in range(self._nlocalsplus):
+                            note(index, None)
+                if self._by_label[label].instrs[-1].opinfo.control == 'yield' or label in self._handlers:
+                    # The loop is left and come back into - a generator's, at a yield; any, at a handler. Its
+                    # first block is no longer the one way in, and what was known before the loop is not known
+                    # where it is come back into. No local is taken to be on the way back what it was on the way
+                    # in: each is a phi, or read from the frame.
+                    for index in range(self._nlocalsplus):
+                        found.setdefault(index, None)
+            self._loops[header] = found
+
+    # emitting
+
+    def _emit(self, op: Op, *, block: Block | None = None) -> Op:
+        self._graph.add(op)
+        (block if block is not None else self._cur).ops.append(op)
+        return op
+
+    def _frame_state(self, instr: DecodedInstr, state: _State | None = None) -> FrameState:
+        st = state if state is not None else self._state
+        ctx = self._inline
+        if ctx is not None:
+            # in a body spliced in: the frame at the call, and the references the body holds
+            own = [*ctx.deferred, *(ta.cast(Value, st.locals[i]) for i in sorted(ctx.owned_locals))]
+            own += [e.value for e in st.stack if e.owned and e.value.rep is Rep.REF]
+            return dc.replace(ctx.call_state, drops=(*ctx.call_state.drops, *own))
+        return FrameState(
+            instr,
+            tuple(StackEntry(e.value, e.owned, e.local) for e in st.stack),
+            tuple((i, ta.cast(Value, v)) for i, v in enumerate(st.locals) if _pending(v)),
+            tuple((i, flag) for i, flag in sorted(st.live.items()) if _pending(st.locals[i])),
+        )
+
+    # values
+
+    def _box_number(self, v: Value, *, block: Block | None = None, state: _State | None = None) -> Value:
+        st = state if state is not None else self._state
+        if v.rep is Rep.INT:
+            box = self._emit(BoxInt(args=[v]), block=block)
+            st.ints[box] = v
+        else:
+            box = self._emit(BoxFloat(args=[v]), block=block)
+            st.floats[box] = v
+        return box
+
+    def _materialize_local(self, index: int, *, block: Block | None = None, state: _State | None = None) -> Value:
+        """A pending local gets its object. Borrows of the local on the stack become borrows of that."""
+
+        st = state if state is not None else self._state
+        v = ta.cast(Value, st.locals[index])
+        flag = st.live.pop(index, None)
+        obj: Value
+        if flag is not None:
+            # (where the flag is clear the slot is as it should be - empty, perhaps: the local is read from there)
+            obj = self._emit(MaterializeLocal(index=index, args=[v, flag]), block=block)
+            st.locals[index] = None
+            return obj
+        if self._inline is not None:
+            obj = self._box_number(v, block=block, state=st)  # (no slot: the body's local holds the object)
+            self._inline.owned_locals.add(index)
+        else:
+            obj = self._emit(
+                MaterializeLocal(index=index, args=[v], type=int if v.rep is Rep.INT else float), block=block)
+            (st.ints if v.rep is Rep.INT else st.floats)[obj] = v
+        st.locals[index] = obj
+        for e in st.stack:
+            if e.local == index:
+                e.value, e.owned, e.local = obj, False, None
+        return obj
+
+    def _materialize_locals(self) -> None:
+        for index, v in enumerate(self._state.locals):
+            if _pending(v):
+                self._materialize_local(index)
+
+    def _boxed(self, entry: _Entry, *, block: Block | None = None, state: _State | None = None) -> _Entry:
+        """`entry` as an object: a machine number boxed (an owned reference), a flag as True or False."""
+
+        st = state if state is not None else self._state
+        v = entry.value
+        if entry.local is not None:
+            return _Entry(self._materialize_local(entry.local, block=block, state=st), owned=False)
+        if v.rep is Rep.REF:
+            return entry
+        if v.rep in _NUMBERS:
+            return _Entry(self._box_number(v, block=block, state=st), owned=True)
+        return _Entry(self._emit(BoxBool(args=[v]), block=block), owned=False)
+
+    def _materialize_stack(self) -> None:
+        st = self._state
+        for at in range(len(st.stack)):
+            st.stack[at] = self._boxed(st.stack[at])
+
+    def _owned(self, entry: _Entry, *, block: Block | None = None, state: _State | None = None) -> Value:
+        """`entry` as an object reference that is the taker's own."""
+
+        st = state if state is not None else self._state
+        boxed = self._boxed(entry, block=block, state=st)
+        v = boxed.value
+        if boxed.owned or isinstance(v, (Const, Null, BoxBool)):
+            # (a constant's reference is tagged: nothing is counted for it, and closing it is nothing)
+            return v
+        dup = self._emit(Dup(args=[v], type=v.type), block=block)
+        if v in st.ints:
+            st.ints[dup] = st.ints[v]
+        if v in st.floats:
+            st.floats[dup] = st.floats[v]
+        return dup
+
+    def _type_of(self, entry: _Entry) -> type | None:
+        v = entry.value
+        if v.rep is Rep.INT:
+            return int
+        if v.rep is Rep.FLOAT:
+            return float
+        if v.rep is Rep.BOOL:
+            return bool
+        if v.type is not None:
+            return v.type
+        if v in self._state.ints:
+            return int
+        if v in self._state.floats:
+            return float
+        return None
+
+    def _int_of(self, entry: _Entry, state: FrameState) -> Value:
+        v = entry.value
+        if v.rep is Rep.INT:
+            return v
+        twin = self._state.ints.get(v)
+        if twin is not None:
+            return twin
+        if isinstance(v, Const) and type(v.obj) is int and -_COMPACT_LIMIT < v.obj < _COMPACT_LIMIT:
+            twin = self._emit(ConstInt(value=v.obj))
+        else:
+            twin = self._emit(UnboxInt(args=[v], state=state))
+        self._state.ints[v] = twin
+        return twin
+
+    def _int_to_float(self, v: Value) -> Value:
+        if isinstance(v, ConstInt):
+            # (a float object to read the double out of: converted where the code runs, the back end would make
+            # the constant a datum of its own - and the code has nowhere to keep one)
+            obj = float(v.value)
+            self._graph.pins.append(obj)
+            return self._emit(ConstFloat(obj=obj))
+        return self._emit(IntToFloat(args=[v]))
+
+    def _float_of(self, entry: _Entry, taken_for: type | None, state: FrameState) -> Value:
+        v = entry.value
+        if v.rep is Rep.FLOAT:
+            return v
+        if v.rep is Rep.INT:
+            return self._int_to_float(v)
+        twin = self._state.floats.get(v)
+        if twin is not None:
+            return twin
+        if taken_for is int:  # (a mixed operation's int operand: exactly a double, in the compact range)
+            return self._int_to_float(self._int_of(entry, state))
+        if isinstance(v, Const) and type(v.obj) is float:
+            twin = self._emit(ConstFloat(obj=v.obj))
+        else:
+            twin = self._emit(UnboxFloat(args=[v], state=state))
+        self._state.floats[v] = twin
+        return twin
+
+    def _release_number(self, entry: _Entry) -> None:
+        if entry.owned and entry.value.rep is Rep.REF:
+            self._emit(Close(args=[entry.value]))
+
+    def _guess(self, entry: _Entry, profiled: type | None) -> type | None:
+        """What to take an operand for: what it is known to be, else what the profile has seen it be."""
+
+        known = self._type_of(entry)
+        return known if known is not None else profiled
+
+    # instructions
+
+    def _generic(self, instr: DecodedInstr, *, then: DecodedInstr | None = None) -> Generic:
+        # `then`: where the interpreter goes on if Python ran in the instruction and may have written this frame's
+        # locals - the next instruction unless said; a branch's two ways are the caller's to guard
+        oi = instr.opinfo
+        if self._inline is not None:
+            raise _NotInlinedError(oi.name)
+        n_in = oi.pops(instr.oparg)
+        n_out = oi.pushes(instr.oparg)
+        side_path = oi.name in _SIDE_PATH and not self._observed
+        quiet = self._runs_no_python(instr)
+        if not quiet:
+            self._state.types.clear()
+        if not side_path:
+            self._materialize_locals()
+        self._materialize_stack()
+        st = self._state
+        if n_in > len(st.stack):
+            raise HirUnsupportedError('stack', f'{oi.name} at {instr.offset} takes more than the stack has')
+        op = ta.cast(Generic, self._emit(Generic(
+            instr=instr,
+            args=[e.value for e in st.stack[len(st.stack) - n_in:]],
+            state=self._frame_state(instr),
+            rep=Rep.BOOL if oi.control == 'branch' else None,
+        )))
+        del st.stack[len(st.stack) - n_in:]
+        base = len(st.stack)
+        for j in range(n_out):
+            st.stack.append(_Entry(self._emit(LoadStack(depth=base + j)), owned=True))
+        if oi.name in _LOCAL_WRITERS:
+            st.locals = [None] * len(st.locals)
+            st.live.clear()
+        if not quiet and not side_path and oi.control == 'next':
+            self._ran_python(then if then is not None else self._after(instr))
+        return op
+
+    @staticmethod
+    def _runs_no_python(instr: DecodedInstr) -> bool:
+        name = instr.opinfo.name
+        # (CALL_INTRINSIC_1's INTRINSIC_STOPITERATION_ERROR: every generator's own handler, which looks at the
+        # exception's type and may wrap it)
+        return name in _NO_PYTHON or (name == 'CALL_INTRINSIC_1' and instr.oparg == _STOPITERATION_ERROR)
+
+    def _ran_python(self, then: DecodedInstr, *, block: Block | None = None, state: _State | None = None) -> None:
+        """
+        Python may have run, with the frame in order and the whole operand stack in it: it may have written a local
+        through `f_locals`. See `_observed` for the two things done about it.
+        """
+
+        if self._observed:
+            self._forget(block=block, state=state)
+        else:
+            self._guard_frame(then, block=block, state=state)
+
+    def _forget(self, *, block: Block | None = None, state: _State | None = None) -> None:
+        """Nothing is known of the frame but what it holds: every local, and every stack entry, is read again."""
+
+        st = state if state is not None else self._state
+        st.locals = [None] * len(st.locals)
+        st.live.clear()
+        st.stack = [
+            # (whatever kind of reference the slot holds is the stack's to give up: giving up a borrow is nothing)
+            _Entry(self._emit(LoadStack(depth=depth), block=block), owned=True)
+            for depth in range(len(st.stack))
+        ]
+        st.types.clear()
+
+    def _after(self, instr: DecodedInstr) -> DecodedInstr:
+        at = self._at[instr.offset] + 1
+        if at >= len(self._ordered):
+            raise HirUnsupportedError('layout', f'nothing follows {instr.opinfo.name} at {instr.offset}')
+        return self._ordered[at]
+
+    def _guard_frame(self, then: DecodedInstr, *, block: Block | None = None, state: _State | None = None) -> None:
+        # Python ran (docs/74): it may have written a local of this frame through `f_locals` - which takes a frame
+        # object, so one that exists now is the sign. The interpreter goes on from `then`, reading the locals where
+        # they are.
+        self._emit(GuardNoFrameObject(state=self._frame_state(then, state)), block=block)
+
+    def _load_fast(self, index: int, *, borrow: bool) -> None:
+        st = self._state
+        cur = st.locals[index]
+        if _pending(cur) and index in st.live:
+            self._materialize_local(index)  # (its number may not be its value: read from the frame)
+            cur = None
+        if _pending(cur):
+            if borrow:
+                st.stack.append(_Entry(ta.cast(Value, cur), owned=False, local=index))
+                return
+            cur = self._materialize_local(index)  # (a reference of its own to it: there is one object, the local's)
+        elif not isinstance(cur, Value):
+            if self._inline is not None:
+                raise _NotInlinedError('unbound local')
+            cur = st.locals[index] = self._emit(LoadLocal(index=index))
+        if borrow:
+            st.stack.append(_Entry(cur, owned=False))
+        else:
+            st.stack.append(_Entry(self._owned(_Entry(cur, owned=False)), owned=True))
+
+    def _store_fast(self, index: int) -> Value | None:
+        """
+        Store the top of the stack to a local. The result is the reference the local held, where giving that up may
+        run something: the caller's to release, when the instruction's stores are all made.
+        """
+
+        st = self._state
+        entry = st.stack.pop()
+        if any(e.local == index for e in st.stack):
+            self._materialize_local(index)  # (a borrow of the local still on the stack: of its object as it is now)
+        ctx = self._inline
+        if ctx is not None:
+            if index < ctx.nparams:
+                raise _NotInlinedError('a parameter stored to')  # (its reference is the caller's stack's)
+            if index in ctx.owned_locals:
+                ctx.owned_locals.discard(index)
+                ctx.deferred.append(ta.cast(Value, st.locals[index]))
+            if entry.value.rep in _NUMBERS and entry.local is None:
+                st.locals[index] = entry.value
+            else:
+                st.locals[index] = self._owned(entry)
+                ctx.owned_locals.add(index)
+            return None
+        old = st.locals[index]
+        old_safe = st.droppable(old)
+        st.live.pop(index, None)  # (stored to: whatever it becomes, it is that)
+        if entry.value.rep in _NUMBERS and entry.local is None and old_safe:
+            # stays a machine number: nothing is boxed and nothing stored - the slot keeps what it shows, whose
+            # release runs nothing whenever it comes
+            st.locals[index] = entry.value
+            return None
+        value = self._owned(entry)
+        st.locals[index] = value
+        if old_safe:
+            self._emit(StoreLocal(index=index, args=[value]))
+            return None
+        return self._emit(SwapLocal(index=index, args=[value]))
+
+    def _release(self, instr: DecodedInstr, held: ta.Sequence[Value | None]) -> None:
+        """Give up the references `instr` has taken out of the frame, which is now as the instruction leaves it."""
+
+        st = self._state
+        refs: list[Value] = []
+        for v in held:
+            if v is None or isinstance(v, (Const, Null, BoxBool)):
+                continue
+            if v.type in _NO_FINALIZER or v in st.ints or v in st.floats:
+                self._emit(Close(args=[v]))  # (runs nothing)
+            else:
+                refs.append(v)
+        if not refs:
+            return
+        if self._inline is not None:
+            self._inline.deferred.extend(refs)  # (given up when the body is done: nothing runs inside it)
+            return
+        if self._observed:
+            self._materialize_locals()
+            self._materialize_stack()
+        state = self._frame_state(self._after(instr))
+        for at in range(len(refs)):
+            self._emit(Release(args=refs[at:], state=state, at=instr, observed=self._observed))
+        st.types.clear()  # (Python may have run)
+        if self._observed:
+            self._forget()
+
+    def _pop_top(self, instr: DecodedInstr) -> None:
+        st = self._state
+        entry = st.stack.pop()
+        if not entry.owned or entry.value.rep is not Rep.REF:
+            pass
+        elif self._type_of(entry) in _NO_FINALIZER:
+            self._emit(Close(args=[entry.value]))
+        else:
+            self._release(instr, [entry.value])
+
+    def _binary_op(self, instr: DecodedInstr) -> None:
+        st = self._state
+        op = _ARITH.get(instr.oparg)
+        if op is None:
+            self._generic(instr)
+            return
+        left, right = st.stack[-2], st.stack[-1]
+        profiled = self._profile.operand_types(instr.offset) or (None, None)
+        lt, rt = self._guess(left, profiled[0]), self._guess(right, profiled[1])
+        state = self._frame_state(instr)
+        result: Value
+        if lt is int and rt is int and op in _INT_ARITH:
+            result = self._emit(IntBinary(
+                op=op, args=[self._int_of(left, state), self._int_of(right, state)], state=state))
+        elif {lt, rt} <= {int, float} and float in (lt, rt):
+            result = self._emit(FloatBinary(
+                op=op, args=[self._float_of(left, lt, state), self._float_of(right, rt, state)], state=state))
+        else:
+            self._generic(instr)
+            return
+        del st.stack[-2:]
+        self._release_number(left)
+        self._release_number(right)
+        st.stack.append(_Entry(result))
+
+    def _compare_op(self, instr: DecodedInstr) -> None:
+        st = self._state
+        cond = _COMPARE.get(instr.oparg >> 5)
+        left, right = st.stack[-2], st.stack[-1]
+        profiled = self._profile.operand_types(instr.offset) or (None, None)
+        lt, rt = self._guess(left, profiled[0]), self._guess(right, profiled[1])
+        state = self._frame_state(instr)
+        result: Value
+        if cond is not None and lt is int and rt is int:
+            result = self._emit(IntCompare(cond=cond, args=[self._int_of(left, state), self._int_of(right, state)]))
+        elif cond is not None and {lt, rt} <= {int, float} and float in (lt, rt):
+            result = self._emit(FloatCompare(
+                cond=cond, args=[self._float_of(left, lt, state), self._float_of(right, rt, state)]))
+        else:
+            self._generic(instr)
+            return
+        del st.stack[-2:]
+        self._release_number(left)
+        self._release_number(right)
+        st.stack.append(_Entry(result))
+
+    def _instr(self, instr: DecodedInstr) -> None:
+        st = self._state
+        name = instr.opinfo.name
+        arg = instr.oparg
+        if name == 'LOAD_FAST_BORROW':
+            self._load_fast(arg, borrow=True)
+        elif name == 'LOAD_FAST':
+            self._load_fast(arg, borrow=False)
+        elif name == 'LOAD_FAST_BORROW_LOAD_FAST_BORROW':
+            self._load_fast(arg >> 4, borrow=True)
+            self._load_fast(arg & 15, borrow=True)
+        elif name == 'LOAD_FAST_LOAD_FAST':
+            self._load_fast(arg >> 4, borrow=False)
+            self._load_fast(arg & 15, borrow=False)
+        elif name == 'STORE_FAST':
+            self._release(instr, [self._store_fast(arg)])
+        elif name == 'STORE_FAST_STORE_FAST':
+            self._release(instr, [self._store_fast(arg >> 4), self._store_fast(arg & 15)])
+        elif name == 'STORE_FAST_LOAD_FAST':
+            old = self._store_fast(arg >> 4)
+            self._load_fast(arg & 15, borrow=False)
+            self._release(instr, [old])
+        elif name == 'LOAD_CONST':
+            obj = self._code.co_consts[arg]
+            st.stack.append(_Entry(self._emit(Const(obj=obj, type=type(obj)))))
+        elif name == 'LOAD_SMALL_INT':
+            st.stack.append(_Entry(self._emit(Const(obj=arg, type=int))))
+        elif name == 'PUSH_NULL':
+            st.stack.append(_Entry(self._emit(Null())))
+        elif name in ('POP_TOP', 'POP_ITER', 'END_FOR'):
+            self._pop_top(instr)
+        elif name == 'COPY':
+            entry = st.stack[-arg]
+            if entry.value.rep is Rep.BOOL:
+                st.stack.append(_Entry(entry.value))
+            else:
+                # a second reference to one object: a number is made its object first
+                st.stack[-arg] = entry = self._boxed(entry)
+                st.stack.append(_Entry(self._owned(_Entry(entry.value, owned=False)), owned=True))
+        elif name == 'SWAP':
+            st.stack[-1], st.stack[-arg] = st.stack[-arg], st.stack[-1]
+        elif name == 'LOAD_ATTR' and self._load_attr(instr):
+            pass
+        elif name == 'CALL' and self._call(instr):
+            pass
+        elif name == 'BINARY_OP':
+            self._binary_op(instr)
+        elif name == 'COMPARE_OP':
+            self._compare_op(instr)
+        elif name == 'TO_BOOL' and self._type_of(st.stack[-1]) is bool:
+            pass  # (a bool already: TO_BOOL_BOOL)
+        elif name == 'UNARY_NOT' and st.stack[-1].value.rep is Rep.BOOL:
+            st.stack[-1] = _Entry(self._emit(BoolNot(args=[st.stack[-1].value])))
+        else:
+            self._generic(instr)
+
+    # objects
+
+    def _guard_type(self, v: Value, cls: type, version: int, state: FrameState) -> None:
+        st = self._state
+        if st.types.get(v) == _TypeFact(cls, version):
+            return
+        self._emit(GuardType(args=[v], cls=cls, version=version, state=state))
+        st.types[v] = _TypeFact(cls, version)
+        self._graph.pins.append(cls)
+
+    def _load_attr(self, instr: DecodedInstr) -> bool:
+        """LOAD_ATTR where the owner's type is known or profiled, and what it has of the name is planned."""
+
+        st = self._state
+        owner = st.stack[-1]
+        if owner.value.rep is not Rep.REF or owner.local is not None:
+            return False
+        name = self._code.co_names[instr.oparg >> 1]
+        fact = st.types.get(owner.value)
+        seen = self._profile.operand_types(instr.offset)
+        cls = fact.cls if fact is not None else seen[0] if seen else None
+        if cls is None:
+            return False
+        state = self._frame_state(instr)
+        if instr.oparg & 1:
+            # the method form: (what the type has, the owner) - a call's callable and its first argument
+            method = plan_method(cls, name)
+            if method is None:
+                return False
+            self._guard_type(owner.value, cls, method.version, state)
+            if method.keys_version:
+                self._emit(GuardUnshadowed(
+                    args=[owner.value],
+                    cls=cls,
+                    keys_version=method.keys_version,
+                    valid_offset=method.valid_offset,
+                    state=state,
+                ))
+            self._graph.pins.append(method.member)
+            st.stack[-1] = _Entry(self._emit(Const(obj=method.member, type=type(method.member))))
+            st.stack.append(owner)
+            return True
+        field = plan_field(cls, name)
+        if field is None:
+            return False
+        self._guard_type(owner.value, cls, field.version, state)
+        value = self._emit(LoadField(
+            args=[owner.value], offset=field.offset, valid_offset=field.valid_offset, state=state))
+        st.stack[-1] = _Entry(value, owned=True)
+        if owner.owned:
+            self._release(instr, [owner.value])
+        return True
+
+    def _call(self, instr: DecodedInstr) -> bool:
+        """CALL of a known plain function with positional arguments: its body, where that is one to splice in."""
+
+        st = self._state
+        nargs = instr.oparg
+        if len(st.stack) < nargs + 2:
+            return False
+        callee = st.stack[-(nargs + 2)].value
+        if not isinstance(callee, Const) or not isinstance(callee.obj, types.FunctionType):
+            return False
+        func = callee.obj
+        code = func.__code__
+        first = nargs + (1 if isinstance(st.stack[-(nargs + 1)].value, Null) else 2)  # the arguments, from the top
+        depth = self._inline.depth + 1 if self._inline is not None else 1
+        version = _rt.code_version(code)
+        nparams = (nargs + 1) if first > nargs else nargs
+        if depth > _MAX_INLINE_DEPTH or not version or code.co_flags & _CO_NOT_PLAIN or \
+                code.co_argcount != nparams or code.co_kwonlyargcount or code.co_cellvars or code.co_freevars:
+            return False
+        try:
+            decoded = decode(code, refuse_instrumented=True)
+        except UnsupportedError:
+            return False
+        body = self._by_label_of(decoded)
+        if body is None:
+            return False
+
+        # everything below is undone if the body turns out not to be one to splice
+        outer = (self._state, self._code, self._profile, self._inline, self._at, self._ordered)
+        mark, pins = len(self._cur.ops), len(self._graph.pins)
+        caller = st.copy()
+        self._state = caller
+        try:
+            # the arguments, as the body's first locals: a borrow of a pending local, or a flag, as its object
+            params: list[_Local] = []
+            for at in range(len(caller.stack) - nparams, len(caller.stack)):
+                entry = caller.stack[at]
+                if entry.local is not None or entry.value.rep is Rep.BOOL:
+                    caller.stack[at] = entry = self._boxed(entry)
+                params.append(entry.value)
+            call_state = self._frame_state(instr)
+            self._emit(GuardFunction(func=func, version=version, state=call_state))
+            ctx = _Inline(call_state, nparams, depth)
+            inner = _State(
+                [],
+                params + [_UNBOUND] * (len(code.co_varnames) - nparams),
+                dict(caller.ints),
+                dict(caller.floats),
+                dict(caller.types),
+            )
+            profile = self._profiles(code) if self._profiles is not None else None
+            if profile is None:
+                self._graph.held_back += 1  # (the callee has not run compiled yet: a later compile may splice it)
+            self._state, self._code, self._inline = inner, code, ctx
+            self._profile = profile if profile is not None else EmptyProfile()
+            self._ordered = sorted(decoded.instrs, key=lambda i: i.offset)
+            self._at = {i.offset: n for n, i in enumerate(self._ordered)}
+            for inner_instr in body[:-1]:
+                self._instr(inner_instr)
+            entry = inner.stack.pop()
+            if inner.stack:
+                raise _NotInlinedError('stack')
+            if entry.value.rep is not Rep.REF or entry.local is not None:
+                result = _Entry(entry.value)  # (a machine number: whatever object it becomes is the caller's)
+            elif entry.owned:
+                result = entry
+            else:
+                result = _Entry(self._owned(entry), owned=True)
+            leftovers = [*ctx.deferred, *(ta.cast(Value, inner.locals[i]) for i in sorted(ctx.owned_locals))]
+        except (_NotInlinedError, HirUnsupportedError):
+            del self._cur.ops[mark:]
+            del self._graph.pins[pins:]
+            self._state, self._code, self._profile, self._inline, self._at, self._ordered = outer
+            return False
+        _, self._code, self._profile, self._inline, self._at, self._ordered = outer
+        self._state = caller
+        # (what the body learned of the caller's values holds after it: nothing ran)
+        caller.ints.update(inner.ints)
+        caller.floats.update(inner.floats)
+        caller.types.update(inner.types)
+        operands = caller.stack[len(caller.stack) - (nargs + 2):]
+        del caller.stack[len(caller.stack) - (nargs + 2):]
+        caller.stack.append(result)
+        self._graph.pins.append(func)
+        self._release(instr, [*(e.value for e in operands if e.owned and e.value.rep is Rep.REF), *leftovers])
+        return True
+
+    @staticmethod
+    def _by_label_of(decoded: DecodedCode) -> list[DecodedInstr] | None:
+        """The instructions of a body that is one block ending in a return, if it is that and short."""
+
+        entry = next(b for b in decoded.blocks if b.label == decoded.entry_label)
+        if entry.successors or entry.instrs[-1].opinfo.name != 'RETURN_VALUE' or \
+                len(entry.instrs) > _MAX_INLINE_INSTRS:
+            return None
+        return list(entry.instrs)
+
+    # edges
+
+    def _edge(self, source: Block, label: str, state: _State, *, two_way: bool) -> Block:
+        """
+        Record that `source` goes to the block `label` with `state`; the block its terminator names for that. Where
+        several edges meet, an edge whose source has another way to go gets a block of its own: what its values need
+        done to them to be the phis' is done there.
+        """
+
+        target = self._blocks[label]
+        if self._preds[label] == 1:
+            self._entry_states[label] = state
+            target.preds = [source]
+            return target
+        join = self._joins.setdefault(label, _Join())
+        if two_way:
+            edge = self._graph.new_block('edge')
+            edge.preds = [source]
+            edge.loop = source.loop
+            edge.term = Jump(target=target)
+        else:
+            edge = source
+        arrival = _Arrival(edge, state.copy())
+        join.arrivals.append(arrival)
+        if join.opened:  # a back edge: the block is lifted, its phis are waiting for this
+            self._feed(label, join, arrival)
+        return edge if two_way else target
+
+    def _number_of(self, index: int, rep: Rep, arrival: _Arrival, first: DecodedInstr) -> Value:
+        """
+        An edge's value for a local the block it enters takes to be a machine number: what the edge knows it as, or
+        read out of the local's object - behind a guard, where the edge does not know the object to be one: the
+        interpreter enters the block instead.
+        """
+
+        st, blk = arrival.state, arrival.block
+        cur = st.locals[index]
+        if isinstance(cur, Value) and cur.rep is rep and index not in st.live:
+            return cur
+        if _pending(cur):
+            flagged = index in st.live
+            cur = self._materialize_local(index, block=blk, state=st)  # (the other kind of number: the guard's)
+            if flagged:
+                cur = None  # (what the slot holds, if anything)
+        maybe_null = not isinstance(cur, Value)
+        if not isinstance(cur, Value):
+            cur = st.locals[index] = self._emit(LoadLocal(index=index), block=blk)
+        twins = st.ints if rep is Rep.INT else st.floats
+        twin = twins.get(cur)
+        if twin is not None:
+            return twin
+        if rep is Rep.INT and isinstance(cur, Const) and type(cur.obj) is int and \
+                -_COMPACT_LIMIT < cur.obj < _COMPACT_LIMIT:
+            twin = self._emit(ConstInt(value=cur.obj), block=blk)
+        elif rep is Rep.FLOAT and isinstance(cur, Const) and type(cur.obj) is float:
+            twin = self._emit(ConstFloat(obj=cur.obj), block=blk)
+        else:
+            unbox = UnboxInt if rep is Rep.INT else UnboxFloat
+            twin = self._emit(
+                unbox(args=[cur], state=self._frame_state(first, st), maybe_null=maybe_null), block=blk)
+        twins[cur] = twin
+        return twin
+
+    def _feed(self, label: str, join: _Join, arrival: _Arrival) -> None:
+        target = self._blocks[label]
+        first = self._by_label[label].instrs[0]
+        st, blk = arrival.state, arrival.block
+        target.preds.append(blk)
+        for at, phi in enumerate(join.stack_phis):
+            if phi.rep is Rep.REF:
+                # one phi for the entry, whoever brings it: an object, the stack's own
+                st.stack[at] = _Entry(self._owned(st.stack[at], block=blk, state=st), owned=True)
+        for phi, entry in zip(join.stack_phis, st.stack):
+            phi.incoming.append(entry.value)
+        incoming: dict[int, Value] = {}
+        flags: dict[int, Value] = {}
+        for index, want in enumerate(join.entry_locals):
+            local_phi = join.local_phis.get(index)
+            cur = st.locals[index]
+            if local_phi is not None and local_phi.rep is not Rep.REF:
+                rep = check.not_none(local_phi.rep)
+                live_phi = join.live_phis.get(index)
+                if live_phi is None:
+                    incoming[index] = self._number_of(index, rep, arrival, first)
+                elif isinstance(cur, (_Unbound, _Safe)):
+                    # no value this way in, or one the slot has: the number means nothing, and the flag says so
+                    incoming[index] = self._emit(
+                        ConstInt(value=0) if rep is Rep.INT else ConstFloat(obj=_ZERO), block=blk)
+                    flags[index] = self._emit(ConstBool(value=False), block=blk)
+                elif isinstance(cur, Value) and cur.rep is rep:
+                    incoming[index] = cur
+                    flags[index] = st.live.get(index) or self._emit(ConstBool(value=True), block=blk)
+                else:
+                    incoming[index] = self._number_of(index, rep, arrival, first)
+                    flags[index] = self._emit(ConstBool(value=True), block=blk)
+            elif isinstance(want, _Safe):
+                if _pending(cur):
+                    self._materialize_local(index, block=blk, state=st)
+                elif not st.droppable(cur):
+                    # the loop stored something not known to be a number: asked, here
+                    asked = self._loops.get(label, {}).get(index)
+                    if asked is None:
+                        raise HirUnsupportedError('join', f'local {index} into {label}')
+                    self._number_of(index, asked, arrival, first)
+            elif local_phi is not None:
+                if _pending(cur):
+                    cur = self._materialize_local(index, block=blk, state=st)
+                if not isinstance(cur, Value):
+                    cur = self._emit(LoadLocal(index=index), block=blk)
+                incoming[index] = cur
+            elif isinstance(want, Value):
+                # the block has the local as one value whichever way it is entered: what this edge brings is that
+                # value still (its object made, perhaps) - the loop, by `_loops`, stores nothing to it
+                if isinstance(cur, Value) and cur is not want and \
+                        st.ints.get(cur) is not want and st.floats.get(cur) is not want:
+                    raise HirUnsupportedError('join', f'local {index} into {label} is {cur.name}, was {want.name}')
+            elif _pending(cur):
+                self._materialize_local(index, block=blk, state=st)  # (the block reads the frame for it)
+        for index, local_phi in join.local_phis.items():
+            local_phi.incoming.append(incoming[index])
+        for index, live_phi in join.live_phis.items():
+            live_phi.incoming.append(flags[index])
+
+    def _open(self, block: DecodedBlock) -> _State:
+        """The state a block where several edges meet is entered with: phis, fed by the edges recorded so far."""
+
+        join = self._joins[block.label]
+        target = self._blocks[block.label]
+        first = join.arrivals[0].state
+        looping = len(join.arrivals) < self._preds[block.label]
+        stores = self._loops.get(block.label, {}) if looping else {}
+        st = _State(
+            [],
+            [],
+            {k: v for k, v in first.ints.items() if all(a.state.ints.get(k) is v for a in join.arrivals)},
+            {k: v for k, v in first.floats.items() if all(a.state.floats.get(k) is v for a in join.arrivals)},
+            # (not where a loop comes back: what runs on the way round is not known yet)
+            {} if looping else {
+                k: v for k, v in first.types.items() if all(a.state.types.get(k) == v for a in join.arrivals)},
+        )
+
+        def phi_of(rep: Rep) -> Phi:
+            phi = ta.cast(Phi, self._graph.add(Phi(rep=rep)))
+            target.phis.append(phi)
+            return phi
+
+        for depth in range(len(first.stack)):
+            # a machine number every way in brings as one stays one (not where a loop comes back: what it brings is
+            # not known yet, nor a borrow of a pending local: the local's object is one thing); anything else meets
+            # as an owned object
+            entries = [a.state.stack[depth] for a in join.arrivals]
+            reps = {e.value.rep for e in entries}
+            plain = len(reps) == 1 and not looping and all(e.local is None for e in entries)
+            phi = phi_of(check.not_none(next(iter(reps))) if plain else Rep.REF)
+            join.stack_phis.append(phi)
+            st.stack.append(_Entry(phi, owned=phi.rep is Rep.REF))
+        for index in range(len(first.locals)):
+            vals = [a.state.locals[index] for a in join.arrivals]
+            bound = all(isinstance(v, Value) for v in vals)
+            reps = {v.rep for v in vals if isinstance(v, Value)}
+            rep = next(iter(reps)) if bound and len(reps) == 1 else None
+            droppable = all(a.state.droppable(a.state.locals[index]) for a in join.arrivals)
+            stored = index in stores
+            predicted = stores.get(index)
+            if any(a.state.number(a.state.locals[index]) not in (None, predicted) for a in join.arrivals):
+                # (the other kind of number on the way in - `total = 0`, then floats: its guard would never pass)
+                predicted = None
+            local: _Local
+            lives = [a.state.live.get(index) for a in join.arrivals]
+            flagged = any(f is not None for f in lives)
+            if all(v is vals[0] for v in vals) and all(f is lives[0] for f in lives) and not stored:
+                local = vals[0]  # (where a loop comes back: nothing in the loop stores to it)
+                if lives[0] is not None:
+                    st.live[index] = lives[0]
+            elif predicted is not None and (bound or droppable):
+                # What the loop stores to it looks to be a machine number: taken to be one all the way round. Where
+                # it is not bound every way in - a loop's own temporary, first stored to inside it - a flag goes
+                # round with the number, saying whether the number is the local's value yet.
+                local = join.local_phis.setdefault(index, phi_of(predicted))
+                if not bound or flagged:
+                    st.live[index] = join.live_phis.setdefault(index, phi_of(Rep.BOOL))
+            elif rep in _NUMBERS and not stored:
+                local = join.local_phis.setdefault(index, phi_of(rep))
+                if flagged:
+                    st.live[index] = join.live_phis.setdefault(index, phi_of(Rep.BOOL))
+            elif bound:
+                local = join.local_phis.setdefault(index, phi_of(Rep.REF))
+            elif droppable and not looping:
+                local = _SAFE
+            else:
+                # (unbound on one way and not on another, or - where a loop comes back - whatever the loop leaves it)
+                local = None
+            st.locals.append(local)
+        join.entry_locals = list(st.locals)
+        join.opened = True
+        for arrival in join.arrivals:
+            self._feed(block.label, join, arrival)
+        for phi in target.phis:
+            types_ = {v.type for v in phi.incoming}
+            if not looping and len(types_) == 1:
+                phi.type = next(iter(types_))
+        return st
+
+    # blocks
+
+    def _block(self, block: DecodedBlock) -> None:
+        target = self._blocks[block.label]
+        self._cur = target
+        self._state = st = self._open(block) if block.label in self._joins else self._entry_states.pop(block.label)
+        if len(st.stack) != block.entry_depth:
+            raise HirUnsupportedError(
+                'stack', f'{block.label} entered {len(st.stack)} deep, expected {block.entry_depth}')
+
+        cut = self._cut(block)
+        if cut is not None:
+            for instr in block.instrs[:cut]:
+                self._instr(instr)
+            self._materialize_locals()
+            self._materialize_stack()
+            self._cur.term = Leave(state=self._frame_state(block.instrs[cut]))
+            return
+
+        last = block.instrs[-1]
+        control = last.opinfo.control
+        for instr in block.instrs[:-1]:
+            self._instr(instr)
+
+        term: Term
+        if control == 'next':
+            self._instr(last)
+            term = Jump(target=self._edge(self._cur, block.successors[0], self._state, two_way=False))
+        elif control == 'jump':
+            if last.opinfo.name == 'JUMP_BACKWARD':
+                self._generic(last)  # (the periodic check)
+                if self._observed:
+                    self._forget()  # (it may run a signal's handler)
+            term = Jump(target=self._edge(self._cur, block.successors[0], self._state, two_way=False))
+        elif control == 'return':
+            entry = self._state.stack.pop()
+            if entry.local is not None:
+                entry = self._boxed(entry)  # (the local's own object, as the interpreter returns it)
+            term = Return(value=entry.value, owned=entry.owned)
+        elif control == 'branch':
+            term = self._branch(block, last)
+        elif control == 'for_iter':
+            term = self._for_iter(block, last)
+        elif control == 'yield':
+            term = self._yield(block, last)
+        elif control == 'send':
+            term = self._send(block, last)
+        elif control in ('raise', 'reraise'):
+            self._materialize_locals()  # (making the exception is Python, and what is raised takes the frame)
+            self._materialize_stack()
+            term = Raise(instr=last, state=self._frame_state(last))
+        else:
+            raise HirUnsupportedError('control', f'{last.opinfo.name} at {last.offset}')
+        self._cur.term = term
+
+    def _branch(self, block: DecodedBlock, last: DecodedInstr) -> Term:
+        st = self._state
+        taken, fall = block.successors
+        name = last.opinfo.name
+        top = st.stack[-1]
+        cond: Value
+        when_set, when_clear = taken, fall
+        ran = False
+        if name in ('POP_JUMP_IF_TRUE', 'POP_JUMP_IF_FALSE') and self._type_of(top) is bool:
+            st.stack.pop()
+            cond = top.value if top.value.rep is Rep.BOOL else self._emit(IsTrue(args=[top.value]))
+            if name == 'POP_JUMP_IF_FALSE':
+                when_set, when_clear = fall, taken
+        elif name in ('POP_JUMP_IF_NONE', 'POP_JUMP_IF_NOT_NONE') and top.value.rep is Rep.REF and (
+                not top.owned or self._type_of(top) in _NO_FINALIZER):
+            st.stack.pop()
+            cond = self._emit(IsNone(args=[top.value]))
+            self._release_number(top)
+            if name == 'POP_JUMP_IF_NOT_NONE':
+                when_set, when_clear = fall, taken
+        else:
+            cond = self._generic(last)
+            ran = name in ('POP_JUMP_IF_NONE', 'POP_JUMP_IF_NOT_NONE')  # (a value not None is closed)
+        source = self._cur
+        ways: list[Block] = []
+        if ran and self._observed:
+            self._forget()
+            ran = False
+        for label in (when_set, when_clear):
+            if ran:
+                ways.append(self._guarded_edge(source, label, st.copy()))
+            else:
+                ways.append(self._edge(source, label, st.copy(), two_way=True))
+        return Branch(cond=cond, then=ways[0], orelse=ways[1])
+
+    def _guarded_edge(self, source: Block, label: str, state: _State, *, note: str = 'edge') -> Block:
+        """An edge through a block of its own that first asks whether Python, having run, took a frame object."""
+
+        edge = self._graph.new_block(note)
+        edge.preds = [source]
+        edge.loop = source.loop
+        self._guard_frame(self._by_label[label].instrs[0], block=edge, state=state)
+        edge.term = Jump(target=self._edge(edge, label, state, two_way=False))
+        return edge
+
+    def _yield(self, block: DecodedBlock, last: DecodedInstr) -> Term:
+        """
+        The frame is left - by YIELD_VALUE, or by RETURN_GENERATOR, which is the interpreter's to run (it makes the
+        generator). Whoever resumes it comes in through the dispatch, to the instruction after: with the frame as
+        it was left there, by this code or by the interpreter, of which nothing is known but how deep its stack is.
+        """
+
+        self._materialize_locals()
+        self._materialize_stack()
+        state = self._frame_state(last)
+        label = block.successors[0]
+        check.not_none(self._dispatch).resumes.append(
+            # (the instruction after: where the frame's instr_ptr is left)
+            ResumePoint(last.offset + _CODEUNIT, self._enter_from_frame(label, 'resume')))
+        if last.opinfo.name == 'YIELD_VALUE':
+            return Yield(instr=last, state=state)
+        return Leave(state=state)
+
+    def _enter_from_frame(self, label: str, note: str) -> Block:
+        """
+        A way into the block `label` from outside the graph - a resumption, a landing pad - as a block of its own:
+        nothing is known of the frame but how deep its stack is, and what is on it is the stack's own.
+        """
+
+        target = self._by_label[label]
+        entry = self._graph.new_block(note)
+        entry.preds = [check.not_none(self._dispatch_at)]
+        entry.loop = self._blocks[label].loop
+        state = _State(
+            [_Entry(self._emit(LoadStack(depth=d), block=entry), owned=True) for d in range(target.entry_depth)],
+            [None] * self._nlocalsplus,
+            {},
+            {},
+        )
+        entry.term = Jump(target=self._edge(entry, label, state, two_way=False))
+        return entry
+
+    def _send(self, block: DecodedBlock, last: DecodedInstr) -> Term:
+        # (the receiver's code is Python: it runs with nothing pending, and each way out asks after the frame)
+        self._materialize_locals()
+        self._materialize_stack()
+        st = self._state
+        st.types.clear()
+        source = self._cur
+        state = self._frame_state(last)
+        finished_label, yielded_label = block.successors
+        ways: list[Block] = []
+        for label, note in ((finished_label, 'send finished'), (yielded_label, 'send yielded')):
+            after = st.copy()
+            edge = self._graph.new_block(note)
+            edge.preds = [source]
+            edge.loop = source.loop
+            # the value sent has been given up; what came back is in its place
+            after.stack[-1] = _Entry(self._emit(LoadStack(depth=len(st.stack) - 1), block=edge), owned=True)
+            self._ran_python(self._by_label[label].instrs[0], block=edge, state=after)
+            edge.term = Jump(target=self._edge(edge, label, after, two_way=False))
+            ways.append(edge)
+        return Send(instr=last, state=state, finished=ways[0], yielded=ways[1])
+
+    def _for_iter(self, block: DecodedBlock, last: DecodedInstr) -> Term:
+        # (run with locals pending: where the iterator's `__next__` is Python, the lowering writes them back before
+        # it and asks after the frame when it returns - on that path alone. `observed`: with none pending, and the
+        # frame read again each way out)
+        if self._observed:
+            self._materialize_locals()
+        self._materialize_stack()
+        st = self._state
+        st.types.clear()
+        source = self._cur
+        state = self._frame_state(last)
+        exhausted_label, body_label = block.successors
+        # each way out through a block of its own; the item the body's way leaves on the frame is picked up in its
+        body_state = st.copy()
+        body_edge = self._graph.new_block('for body')
+        body_edge.preds = [source]
+        body_edge.loop = source.loop
+        body_state.stack.append(_Entry(self._emit(LoadStack(depth=len(st.stack)), block=body_edge), owned=True))
+        if self._observed:
+            self._forget(block=body_edge, state=body_state)
+        body_edge.term = Jump(target=self._edge(body_edge, body_label, body_state, two_way=False))
+        exhausted_edge = self._graph.new_block('for exhausted')
+        exhausted_edge.preds = [source]
+        exhausted_state = st.copy()
+        if self._observed:
+            self._forget(block=exhausted_edge, state=exhausted_state)
+        exhausted_edge.term = Jump(target=self._edge(exhausted_edge, exhausted_label, exhausted_state, two_way=False))
+        return ForIter(
+            instr=last,
+            state=state,
+            exhausted=exhausted_edge,
+            body=body_edge,
+            exhausted_at=self._by_label[exhausted_label].instrs[0],
+            body_at=self._by_label[body_label].instrs[0],
+        )
+
+    def lift(self) -> Graph:
+        code = self._code
+        order = self._order()
+        resumed = any(block.instrs[-1].opinfo.control == 'yield' for block in order)
+        self._handlers = {
+            f'bb{instr.handler.target}'
+            for block in order for instr in block.instrs
+            if instr.handler is not None and f'bb{instr.handler.target}' in self._by_label
+        }
+        for block in order:
+            for succ in block.successors if self._cut(block) is None else ():
+                self._preds[succ] = self._preds.get(succ, 0) + 1
+        for label in self._handlers:
+            self._preds[label] = self._preds.get(label, 0) + 1  # (the way in from a landing pad)
+
+        entry_label = self._decoded.entry_label
+        if self._preds.get(entry_label):
+            raise HirUnsupportedError('entry', 'the first block is jumped back to')
+        self._graph = graph = Graph(
+            decoded=self._decoded, nlocalsplus=self._nlocalsplus, entry=None,  # type: ignore[arg-type]
+            observed=self._observed)
+        loops = [
+            (i.target, i.offset) for i in self._decoded.instrs if i.target is not None and i.target <= i.offset]
+        for block in order:
+            hb = graph.new_block(block.label)
+            hb.loop = any(lo <= block.offset <= hi for lo, hi in loops)
+            self._blocks[block.label] = hb
+        graph.entry = self._blocks[entry_label]
+        if resumed or self._handlers:
+            # code with more ways in than its first instruction: a generator's, resumed where its frame was left;
+            # a handler, entered from a landing pad
+            first = self._by_label[entry_label].instrs[0]
+            self._dispatch_at = graph.new_block('dispatch')
+            self._dispatch = Dispatch(start=graph.entry, start_offset=first.resume_offset)
+            self._dispatch_at.term = self._dispatch
+            graph.entry.preds = [self._dispatch_at]
+            graph.entry = self._dispatch_at
+        self._scan_loops(order)
+        for label in sorted(self._handlers):
+            self._dispatch.handlers.append(  # type: ignore[union-attr]
+                ResumePoint(self._by_label[label].offset, self._enter_from_frame(label, 'handler')))
+
+        self._cur = self._blocks[entry_label]
+        nargs = code.co_argcount + code.co_kwonlyargcount + \
+            bool(code.co_flags & _CO_VARARGS) + bool(code.co_flags & _CO_VARKEYWORDS)
+        locals_: list[_Local] = []
+        for index in range(self._nlocalsplus):
+            if index < nargs:
+                locals_.append(self._emit(LoadLocal(index=index)))
+            elif index < code.co_nlocals:
+                locals_.append(_UNBOUND)
+            else:
+                locals_.append(None)
+        self._entry_states[entry_label] = _State([], locals_, {}, {})
+
+        for block in order:
+            self._block(block)
+        return graph
+
+
+def lift(
+        code: types.CodeType,
+        decoded: DecodedCode,
+        *,
+        nlocalsplus: int,
+        profile: Profile,
+        profiles: ta.Callable[[types.CodeType], Profile | None] | None = None,
+        observed: bool = False,
+) -> Graph:
+    return Lifter(
+        code, decoded, nlocalsplus=nlocalsplus, profile=profile, profiles=profiles, observed=observed).lift()

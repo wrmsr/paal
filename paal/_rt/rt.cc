@@ -23,6 +23,8 @@
 #include "internal/pycore_range.h"                  // _PyRangeIterObject (get_object_layout)
 #include "internal/pycore_tuple.h"                  // _PyTupleIterObject (get_object_layout)
 #include "internal/pycore_list.h"                   // _PyListIterObject (get_object_layout)
+#include "internal/pycore_function.h"               // FUNC_VERSION_CLEARED (swap_vectorcalls)
+#include "internal/pycore_pystate.h"                // _PyEval_StopTheWorld (swap_vectorcalls)
 
 static void paal_cs_note_deopt_site(PaalCodeState *code_state, uint32_t off);  // (defined with the frame entry)
 
@@ -882,6 +884,14 @@ static thread_local bool paal_rt_tls_disabled PAAL_TLS_FAST = false;
 // reads are race-free.
 // (the local events of a code that has ever been instrumented: out of line - a code that never was has no table, and
 // that is one test where it is called, not a call)
+// The monitoring events that are paal's own (docs/74), as the low word of the interpreter's global monitors has them:
+// PY_START for the optimizer's tool id, while a session is installed with no hook. They are no reason to keep a
+// frame in the interpreter - compiled code is what the counting is for.
+static uint64_t paal_rt_own_monitors = 0;
+static_assert(PY_MONITORING_EVENT_PY_START == 0, "PY_START is the first monitoring event");
+#define PAAL_OWN_MONITORS (static_cast<uint64_t>(1) << PY_MONITORING_OPTIMIZER_ID)
+
+
 __attribute__((noinline)) static bool
 paal_rt_local_monitors_active(_PyCoMonitoringData *m)
 {
@@ -899,6 +909,7 @@ paal_rt_monitoring_active(PyInterpreterState *interp, PyCodeObject *code)
     static_assert(sizeof(interp->monitors) == 16, "_Py_GlobalMonitors layout changed");
     uint64_t g[2];
     memcpy(g, &interp->monitors, sizeof g);
+    g[0] &= ~_Py_atomic_load_uint64_relaxed(&paal_rt_own_monitors);  // (paal's own: how it counts without a hook)
     if ((g[0] | g[1]) != 0) {
         return true;
     }
@@ -1091,6 +1102,203 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
 }
 
 
+// The entry a function is given in place of _PyFunction_Vectorcall where no eval-frame hook is installed (docs/74):
+// the frame pushed as _PyEval_Vector pushes it, and evaluated by what the hook would have evaluated it with. With
+// no session installed - or another's - that is the interpreter, and the function is called as it always was.
+PyObject *
+paal_vectorcall_entry(PyObject *func, PyObject *const *args, size_t nargsf, PyObject *kwnames)
+{
+    PyFunctionObject *f = reinterpret_cast<PyFunctionObject *>(func);
+    size_t nargs = static_cast<size_t>(PyVectorcall_NARGS(nargsf));
+    PyThreadState *tstate = _PyThreadState_GET();
+    PyObject *locals =
+        (reinterpret_cast<PyCodeObject *>(f->func_code)->co_flags & CO_OPTIMIZED) ? nullptr : f->func_globals;
+    size_t total_args = nargs + (kwnames != nullptr ? static_cast<size_t>(PyTuple_GET_SIZE(kwnames)) : 0);
+    _PyStackRef stack_array[8];
+    _PyStackRef *arguments = stack_array;
+    if (total_args > 8) {
+        arguments = static_cast<_PyStackRef *>(PyMem_Malloc(sizeof(_PyStackRef) * total_args));
+        if (arguments == nullptr) {
+            return PyErr_NoMemory();
+        }
+    }
+    // (_PyEvalFramePushAndInit consumes the references to the function, the locals and every argument)
+    Py_XINCREF(locals);
+    for (size_t i = 0; i < total_args; i++) {
+        arguments[i] = PyStackRef_FromPyObjectNew(args[i]);
+    }
+    _PyInterpreterFrame *frame = _PyEvalFramePushAndInit(
+        tstate, PyStackRef_FromPyObjectNew(func), locals, arguments, nargs, kwnames, nullptr);
+    if (total_args > 8) {
+        PyMem_Free(arguments);
+    }
+    if (frame == nullptr) {
+        return nullptr;
+    }
+    return paal_eval_frame(tstate, frame, 0);
+}
+
+
+// sys.monitoring's PY_START callback where no hook is installed (docs/74): the interpreter has started a frame. Its
+// code is counted toward a compile, as the hook counts it. Where the code is compiled already, the function is one
+// the interpreter still runs itself: it is put down to be given the entry with the next batch. A code object nothing
+// will come of answers DISABLE, and the interpreter stops asking about it.
+static PyObject *
+paal_rt_hookless_start(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
+{
+    PyThreadState *tstate = _PyThreadState_GET();
+    _PyInterpreterFrame *frame = tstate->current_frame;
+    if (nargs < 1 || frame == nullptr || paal_rt_tls_disabled || !PyCode_Check(args[0]) ||
+            reinterpret_cast<PyObject *>(_PyFrame_GetCode(frame)) != args[0]) {
+        Py_RETURN_NONE;
+    }
+    PyCodeObject *code = reinterpret_cast<PyCodeObject *>(args[0]);
+    PaalRtState *state = nullptr;
+    PaalCodeState *code_state = paal_rt_hot_code_state(tstate, code, &state);
+    if (code_state == nullptr) {
+        // first sight of the code object, or a state from an earlier session: the locked path, as the hook's
+        paal_rt_lock_runtime();
+        state = paal_rt_find_active_state(tstate->interp);
+        if (state != nullptr) {
+            code_state = paal_rt_get_or_create_code_state(state, code);
+            if (code_state == nullptr) {
+                PyErr_Clear();
+            }
+        }
+        paal_rt_unlock_runtime();
+        if (code_state == nullptr) {
+            Py_RETURN_NONE;
+        }
+    }
+    if (!state->hookless) {
+        Py_RETURN_NONE;
+    }
+
+    int status = paal_cs_status(code_state);
+    if (status == PAAL_CODE_COUNTING) {
+        uint64_t n = paal_cs_bump(&code_state->counter);
+        if (n >= _Py_atomic_load_uint64_relaxed(&state->threshold) &&
+                paal_cs_claim_status(code_state, PAAL_CODE_COUNTING, PAAL_CODE_QUEUED)) {
+            paal_rt_enqueue_claimed(state, code_state, code, PAAL_CODE_COUNTING, false, frame);
+        }
+    }
+    else if (status == PAAL_CODE_QUEUED) {
+        paal_cs_bump(&code_state->counter);
+    }
+    else if (status == PAAL_CODE_READY) {
+        // (a generator's body is resumed by the interpreter whatever its function's entry is: nothing to gain)
+        PyObject *func = PyStackRef_AsPyObjectBorrow(frame->f_funcobj);
+        if (func != nullptr && PyFunction_Check(func) &&
+                reinterpret_cast<PyFunctionObject *>(func)->vectorcall == paal_default_function_vectorcall &&
+                (code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) == 0) {
+            // (put down weakly: a function waiting for the entry is not kept alive by the wait - nor are the
+            // objects its closure holds, which the program may expect gone as soon as it drops them)
+            PyObject *ref = PyWeakref_NewRef(func, nullptr);
+            if (ref == nullptr) {
+                PyErr_Clear();
+            }
+            else {
+                PyMutex_Lock(&state->swap_mutex);
+                if (state->swap_pending != nullptr && PySet_Add(state->swap_pending, ref) < 0) {
+                    PyErr_Clear();
+                }
+                PyMutex_Unlock(&state->swap_mutex);
+                Py_DECREF(ref);
+            }
+        }
+    }
+    else if (state->monitoring_disable != nullptr) {
+        return Py_NewRef(state->monitoring_disable);
+    }
+    Py_RETURN_NONE;
+}
+
+
+// The functions put down by paal_rt_hookless_start, given the entry - all of them inside one stop-the-world, each as
+// PyFunction_SetVectorcall would be given it (funcobject.c): its version cleared, so that no specialized call site
+// goes on pushing its frame in line, then the entry stored. Returns how many were. (PyFunction_SetVectorcall itself
+// stops the world for each function; the store is no benign race - gh-154821.)
+static PyObject *
+paal_rt_swap_vectorcalls(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    PaalRtState *state = paal_rt_get_state(module);
+    if (state == nullptr) {
+        return nullptr;
+    }
+    PyObject *fresh = PySet_New(nullptr);
+    if (fresh == nullptr) {
+        return nullptr;
+    }
+    PyMutex_Lock(&state->swap_mutex);
+    PyObject *taken = state->swap_pending;
+    state->swap_pending = taken != nullptr ? fresh : nullptr;
+    PyMutex_Unlock(&state->swap_mutex);
+    if (taken == nullptr) {
+        Py_DECREF(fresh);
+        return PyLong_FromLong(0);
+    }
+    PyObject *refs = PySequence_List(taken);
+    Py_DECREF(taken);
+    if (refs == nullptr) {
+        return nullptr;
+    }
+    // the functions still alive, held for the length of the batch
+    PyObject *funcs = PyList_New(0);
+    if (funcs == nullptr) {
+        Py_DECREF(refs);
+        return nullptr;
+    }
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(refs); i++) {
+        PyObject *func = nullptr;
+        if (PyWeakref_GetRef(PyList_GET_ITEM(refs, i), &func) == 1) {
+            if (PyFunction_Check(func) && PyList_Append(funcs, func) < 0) {
+                PyErr_Clear();
+            }
+            Py_DECREF(func);
+        }
+        else {
+            PyErr_Clear();
+        }
+    }
+    Py_DECREF(refs);
+
+    long swapped = 0;
+    Py_ssize_t n = PyList_GET_SIZE(funcs);
+    if (n > 0) {
+        PyInterpreterState *interp = PyInterpreterState_Get();
+        _PyEval_StopTheWorld(interp);
+        for (Py_ssize_t i = 0; i < n; i++) {
+            PyFunctionObject *f = reinterpret_cast<PyFunctionObject *>(PyList_GET_ITEM(funcs, i));
+            if (f->vectorcall != paal_default_function_vectorcall) {
+                continue;  // (given one meanwhile - by a program's own PyFunction_SetVectorcall: left as it is)
+            }
+            if (f->func_version >= FUNC_VERSION_FIRST_VALID) {
+                f->func_version = FUNC_VERSION_CLEARED;
+            }
+            f->vectorcall = paal_vectorcall_entry;
+            swapped++;
+        }
+        _PyEval_StartTheWorld(interp);
+    }
+    Py_DECREF(funcs);
+    return PyLong_FromLong(swapped);
+}
+
+
+static PyObject *
+paal_rt_pending_swaps(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    PaalRtState *state = paal_rt_get_state(module);
+    if (state == nullptr) {
+        return nullptr;
+    }
+    PyMutex_Lock(&state->swap_mutex);
+    Py_ssize_t n = state->swap_pending != nullptr ? PySet_GET_SIZE(state->swap_pending) : 0;
+    PyMutex_Unlock(&state->swap_mutex);
+    return PyLong_FromSsize_t(n);
+}
+
+
 // A frame a jitted caller just pushed for a direct call (docs/45): the hook's fast path above, entered without the
 // hook's indirection (_PyEval_EvalFrame's load of interp->eval_frame and the call through it). Any frame that path
 // would not run native - not READY, monitored, the JIT off on this thread, another session - goes through
@@ -1174,7 +1382,7 @@ paal_rt_call_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef 
             callable = func;
         }
     }
-    if (Py_TYPE(callable) == &PyFunction_Type) {
+    if (Py_TYPE(callable) == &PyFunction_Type && paal_function_is_plain(callable)) {
         PyCodeObject *code = reinterpret_cast<PyCodeObject *>(
             reinterpret_cast<PyFunctionObject *>(callable)->func_code);
         int has_self = !PyStackRef_IsNull(window[1]);
@@ -1589,6 +1797,7 @@ paal_rt_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("function_globals_offset", offsetof(PyFunctionObject, func_globals));
     PAAL_LAYOUT("function_defaults_offset", offsetof(PyFunctionObject, func_defaults));
     PAAL_LAYOUT("function_builtins_offset", offsetof(PyFunctionObject, func_builtins));
+    PAAL_LAYOUT("function_version_offset", offsetof(PyFunctionObject, func_version));
     PAAL_LAYOUT("type_type_addr", reinterpret_cast<uintptr_t>(&PyType_Type));
     PAAL_LAYOUT("super_type_addr", reinterpret_cast<uintptr_t>(&PySuper_Type));  // LOAD_SUPER_ATTR's guard (docs/54)
     PAAL_LAYOUT("module_type_addr", reinterpret_cast<uintptr_t>(&PyModule_Type));
@@ -2214,6 +2423,47 @@ paal_rt_plan_field_store(PyObject *module, PyObject *args)
 }
 
 
+vectorcallfunc paal_default_function_vectorcall = nullptr;
+
+// The vectorcall a function is made with: read off one made here, of an empty code object (see rt.hh).
+static int
+paal_rt_find_default_function_vectorcall(void)
+{
+    if (paal_default_function_vectorcall != nullptr) {
+        return 0;
+    }
+    PyCodeObject *code = PyCode_NewEmpty("<paal>", "<paal>", 1);
+    if (code == nullptr) {
+        return -1;
+    }
+    PyObject *globals = PyDict_New();
+    PyObject *func = globals != nullptr ? PyFunction_New(reinterpret_cast<PyObject *>(code), globals) : nullptr;
+    Py_XDECREF(globals);
+    Py_DECREF(code);
+    if (func == nullptr) {
+        return -1;
+    }
+    paal_default_function_vectorcall = reinterpret_cast<PyFunctionObject *>(func)->vectorcall;
+    Py_DECREF(func);
+    return 0;
+}
+
+
+// The version a spliced body's guard compares a function's with (docs/74): the one MAKE_FUNCTION gives every function
+// made from this code object, and that any change to the function - its code, its defaults, its closure, its
+// vectorcall - clears for good. 0 when the code has none.
+static PyObject *
+paal_rt_code_version(PyObject *module, PyObject *arg)
+{
+    if (!PyCode_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "code_version expects a code object");
+        return nullptr;
+    }
+    uint32_t version = reinterpret_cast<PyCodeObject *>(arg)->co_version;
+    return PyLong_FromUnsignedLong(version >= 2 ? version : 0);  // (pycore_function.h: FUNC_VERSION_FIRST_VALID)
+}
+
+
 // A type's version tag, assigned if it had none (docs/45: a planned guard's target); 0 when the version space is
 // exhausted.
 static PyObject *
@@ -2602,12 +2852,18 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
         const_cast<char *>("threshold"),
         const_cast<char *>("call_stats"),
         const_cast<char *>("fresh"),
+        const_cast<char *>("hookless"),
+        const_cast<char *>("monitoring_disable"),
         nullptr,
     };
     unsigned long long threshold = 10;
     int call_stats = 0;
     int fresh = 0;
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|Kpp:install", kwlist, &threshold, &call_stats, &fresh)) {
+    int hookless = 0;
+    PyObject *monitoring_disable = nullptr;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwargs, "|KpppO:install", kwlist, &threshold, &call_stats, &fresh, &hookless,
+            &monitoring_disable)) {
         return nullptr;
     }
     if (threshold == 0) {
@@ -2618,7 +2874,7 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
     _PyFrameEvalFunction current = _PyInterpreterState_GetEvalFrameFunc(interp);
 
     if (state->installed) {
-        if (state->interp != interp || current != paal_eval_frame) {
+        if (state->interp != interp || (!state->hookless && current != paal_eval_frame)) {
             PyErr_SetString(PyExc_RuntimeError, "paal eval-frame hook state is inconsistent");
             return nullptr;
         }
@@ -2626,9 +2882,16 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
         Py_RETURN_NONE;
     }
 
-    if (current != nullptr && current != _PyEval_EvalFrameDefault) {
+    if (!hookless && current != nullptr && current != _PyEval_EvalFrameDefault) {
         PyErr_SetString(PyExc_RuntimeError, "another eval-frame hook is already installed");
         return nullptr;
+    }
+    PyObject *pending = nullptr;
+    if (hookless) {
+        pending = PySet_New(nullptr);
+        if (pending == nullptr) {
+            return nullptr;
+        }
     }
 
     if (paal_rt_ensure_extra_index() < 0) {
@@ -2640,6 +2903,12 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
     state->previous_eval_frame = current;
     state->threshold = static_cast<uint64_t>(threshold);
     state->call_stats = call_stats;
+    state->hookless = hookless;
+    Py_XSETREF(state->monitoring_disable, hookless ? Py_XNewRef(monitoring_disable) : nullptr);
+    PyMutex_Lock(&state->swap_mutex);
+    Py_XSETREF(state->swap_pending, pending);
+    PyMutex_Unlock(&state->swap_mutex);
+    _Py_atomic_store_uint64_relaxed(&paal_rt_own_monitors, hookless ? PAAL_OWN_MONITORS : 0);
     state->generation = ++paal_rt_generation_counter;  // a fresh session: prior states are stale and re-count
     if (fresh) {
         state->reuse_from = state->generation;  // ... and what they compiled is another engine's
@@ -2653,7 +2922,9 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
     // publish for the hook's lock-free path (after every field above is set)
     _Py_atomic_store_ptr_release(&paal_rt_hot_state, state);
 
-    _PyInterpreterState_SetEvalFrameFunc(interp, paal_eval_frame);
+    if (!hookless) {
+        _PyInterpreterState_SetEvalFrameFunc(interp, paal_eval_frame);
+    }
 
     Py_RETURN_NONE;
 }
@@ -2674,15 +2945,26 @@ paal_rt_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
     PyInterpreterState *interp = PyInterpreterState_Get();
     _PyFrameEvalFunction current = _PyInterpreterState_GetEvalFrameFunc(interp);
 
-    if (state->interp != interp || current != paal_eval_frame) {
+    if (state->interp != interp || (!state->hookless && current != paal_eval_frame)) {
         PyErr_SetString(PyExc_RuntimeError, "paal eval-frame hook is not currently installed");
         return nullptr;
     }
 
-    _PyInterpreterState_SetEvalFrameFunc(
-        interp,
-        state->previous_eval_frame != nullptr ? state->previous_eval_frame : _PyEval_EvalFrameDefault
-    );
+    if (!state->hookless) {
+        _PyInterpreterState_SetEvalFrameFunc(
+            interp,
+            state->previous_eval_frame != nullptr ? state->previous_eval_frame : _PyEval_EvalFrameDefault
+        );
+    }
+    else {
+        // (the functions given the entry keep it: with no session installed it runs them in the interpreter)
+        _Py_atomic_store_uint64_relaxed(&paal_rt_own_monitors, 0);
+        PyMutex_Lock(&state->swap_mutex);
+        Py_CLEAR(state->swap_pending);
+        PyMutex_Unlock(&state->swap_mutex);
+        Py_CLEAR(state->monitoring_disable);
+        state->hookless = 0;
+    }
 
     if (_Py_atomic_load_ptr_acquire(&paal_rt_hot_state) == state) {
         _Py_atomic_store_ptr_release(&paal_rt_hot_state, nullptr);
@@ -2731,11 +3013,41 @@ paal_rt_is_installed(PyObject *module, PyObject *Py_UNUSED(args))
         Py_RETURN_FALSE;
     }
 
-    if (_PyInterpreterState_GetEvalFrameFunc(interp) == paal_eval_frame) {
+    if (state->hookless || _PyInterpreterState_GetEvalFrameFunc(interp) == paal_eval_frame) {
         Py_RETURN_TRUE;
     }
 
     Py_RETURN_FALSE;
+}
+
+
+// How frames reach compiled code in the installed session (docs/74): 'hook' (the eval-frame hook), 'vectorcall' (no
+// hook: each function's own entry), or None with nothing installed.
+static PyObject *
+paal_rt_entry_mode(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    PaalRtState *state = paal_rt_get_state(module);
+    if (state == nullptr) {
+        return nullptr;
+    }
+    if (!state->installed) {
+        Py_RETURN_NONE;
+    }
+    if (_PyInterpreterState_GetEvalFrameFunc(state->interp) == paal_eval_frame) {
+        return PyUnicode_FromString("hook");
+    }
+    return PyUnicode_FromString(state->hookless ? "vectorcall" : "none");
+}
+
+
+static PyObject *
+paal_rt_has_vectorcall_entry(PyObject *module, PyObject *func)
+{
+    if (!PyFunction_Check(func)) {
+        PyErr_SetString(PyExc_TypeError, "expected a function");
+        return nullptr;
+    }
+    return PyBool_FromLong(reinterpret_cast<PyFunctionObject *>(func)->vectorcall == paal_vectorcall_entry);
 }
 
 
@@ -3769,6 +4081,12 @@ static PyMethodDef paal_rt_methods[] = {
         nullptr,
     },
     {
+        "code_version",
+        paal_rt_code_version,
+        METH_O,
+        PyDoc_STR("The function version MAKE_FUNCTION gives functions of this code object, or 0."),
+    },
+    {
         "type_version",
         paal_rt_type_version,
         METH_O,
@@ -3797,6 +4115,36 @@ static PyMethodDef paal_rt_methods[] = {
         paal_rt_disable_code,
         METH_O,
         PyDoc_STR("Disable paal runtime handling for a code object."),
+    },
+    {
+        "entry_mode",
+        paal_rt_entry_mode,
+        METH_NOARGS,
+        PyDoc_STR("How frames reach compiled code: 'hook', 'vectorcall', or None when nothing is installed."),
+    },
+    {
+        "has_vectorcall_entry",
+        paal_rt_has_vectorcall_entry,
+        METH_O,
+        PyDoc_STR("Whether a function has been given paal's vectorcall entry."),
+    },
+    {
+        "hookless_start",
+        reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_rt_hookless_start)),
+        METH_FASTCALL,
+        PyDoc_STR("sys.monitoring's PY_START callback for a session installed with no eval-frame hook."),
+    },
+    {
+        "swap_vectorcalls",
+        paal_rt_swap_vectorcalls,
+        METH_NOARGS,
+        PyDoc_STR("Give every function put down by hookless_start the vectorcall entry, in one stop-the-world."),
+    },
+    {
+        "pending_swaps",
+        paal_rt_pending_swaps,
+        METH_NOARGS,
+        PyDoc_STR("How many functions are waiting for swap_vectorcalls."),
     },
     {
         "enqueue_compile_request",
@@ -3870,6 +4218,10 @@ paal_rt_exec(PyObject *module)
         return -1;
     }
 
+    if (paal_rt_find_default_function_vectorcall() < 0) {
+        return -1;
+    }
+
     PaalRtState *state = paal_rt_get_state(module);
     if (state == nullptr) {
         return -1;
@@ -3926,6 +4278,8 @@ paal_rt_traverse(PyObject *module, visitproc visit, void *arg)
     }
 
     Py_VISIT(state->code_memory_type);
+    Py_VISIT(state->monitoring_disable);
+    Py_VISIT(state->swap_pending);
 
     return 0;
 }
@@ -3946,6 +4300,8 @@ paal_rt_clear(PyObject *module)
     paal_rt_unlock_runtime();
     paal_rt_release_detached_queues(detached);
     Py_CLEAR(state->code_memory_type);
+    Py_CLEAR(state->monitoring_disable);
+    Py_CLEAR(state->swap_pending);
 
     return 0;
 }

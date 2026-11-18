@@ -1,0 +1,14 @@
+# The built-in engine's tests that an engine installed with no eval-frame hook does not pass (conftest.py,
+# --engine hir --hookless), besides those of builtin_suite_skips.txt. Each is here for what the mode is, not for
+# something it gets wrong (paal.hookless, docs/74):
+#
+# - a generator's or coroutine's body is the interpreter's: nothing but the hook sees its resumption. Tests that
+#   wait for a generator's code to be compiled and run, or count what it does compiled, wait for ever.
+# - a function's compiled code is entered once the function has been given the entry, a batch later - or from a
+#   compiled caller. Tests that count native calls from the first one, or read what the first tier recorded after
+#   a fixed number of calls, are about the hook.
+# - the interpreter is CPython's own, with its specialized instructions: it does not honour a vectorcall set on a
+#   property's getter once the read is specialized (LOAD_ATTR_PROPERTY) - plain CPython's behaviour.
+# - the optimizer's monitoring tool id is paal's.
+#
+paal/tests/test_marks.py::test_marked_compiles_under_global_instrumentation  # (takes tool id 5 for itself)

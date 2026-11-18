@@ -162,6 +162,29 @@ paal_sr_close(_PyStackRef ref)
 }
 
 
+// A reference to another thread's object given up only where that runs nothing here (docs/74): _Py_DecRefShared's
+// decrement, made when it is neither the one that deallocates the object (the count merged, and now zero) nor the one
+// that queues it for its owner to merge - which, the owner gone, merges here and may deallocate too. 0: done. 1:
+// nothing has been done, and the reference is still the caller's to give up - the ordinary way, its frame in order.
+static intptr_t
+paal_close_shared_quiet(PyObject *o)
+{
+    Py_ssize_t shared = _Py_atomic_load_ssize_relaxed(&o->ob_ref_shared);
+    for (;;) {
+        if (shared == 0 || shared == _Py_REF_MAYBE_WEAKREF) {
+            return 1;
+        }
+        Py_ssize_t new_shared = shared - (1 << _Py_REF_SHARED_SHIFT);
+        if (new_shared == _Py_REF_MERGED) {
+            return 1;
+        }
+        if (_Py_atomic_compare_exchange_ssize(&o->ob_ref_shared, &shared, new_shared)) {
+            return 0;
+        }
+    }
+}
+
+
 static _PyStackRef
 paal_sr_null()
 {
@@ -2721,7 +2744,7 @@ paal_call_class(
     if (init == nullptr) {
         return PyErr_Occurred() ? nullptr : PAAL_NOT_HANDLED;  // (a lookup error leaves the window to the caller)
     }
-    if (Py_TYPE(init) != &PyFunction_Type) {
+    if (Py_TYPE(init) != &PyFunction_Type || !paal_function_is_plain(init)) {
         Py_DECREF(init);
         return PAAL_NOT_HANDLED;
     }
@@ -3050,7 +3073,8 @@ paal_call_known(
     int oparg,
     PaalCodeState *code_state)
 {
-    if (!_PyThreadState_HasStackSpace(tstate, code_state->framesize)) {
+    if (!_PyThreadState_HasStackSpace(tstate, code_state->framesize) ||
+            !paal_function_is_plain(PyStackRef_AsPyObjectBorrow(window[0]))) {
         return paal_call_py(tstate, caller, window, oparg);
     }
     int has_self = !PyStackRef_IsNull(window[1]);
@@ -3089,6 +3113,7 @@ paal_call_known_defaults(
     PyObject *defaults = func->func_defaults;
     Py_ssize_t ndefaults = (defaults != nullptr && PyTuple_CheckExact(defaults)) ? PyTuple_GET_SIZE(defaults) : 0;
     if (missing < 0 || missing > ndefaults || code->co_kwonlyargcount != 0 ||
+            !paal_function_is_plain(reinterpret_cast<PyObject *>(func)) ||
             !_PyThreadState_HasStackSpace(tstate, code->co_framesize)) {
         return paal_call_py(tstate, caller, window, oparg);
     }
@@ -3123,6 +3148,7 @@ paal_call_getter(
 {
     PyCodeObject *code = code_state->code;
     if (fget->func_code != reinterpret_cast<PyObject *>(code) ||
+            !paal_function_is_plain(reinterpret_cast<PyObject *>(fget)) ||
             !_PyThreadState_HasStackSpace(tstate, code->co_framesize)) {
         _PyStackRef owner = *slot;
         PyObject *res = PyObject_CallOneArg(reinterpret_cast<PyObject *>(fget), PyStackRef_AsPyObjectBorrow(owner));
@@ -3158,7 +3184,7 @@ paal_call_kw_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef 
     int has_self = !PyStackRef_IsNull(window[1]);
     int total_args = oparg + has_self;
     _PyStackRef *args = window + 2 - has_self;
-    if (Py_TYPE(callable) == &PyFunction_Type) {
+    if (Py_TYPE(callable) == &PyFunction_Type && paal_function_is_plain(callable)) {
         PyObject *res = paal_call_function_direct(tstate, caller, window, args, total_args, &window[2 + oparg]);
         if (res != PAAL_NOT_HANDLED) {
             return res;
@@ -3231,7 +3257,7 @@ paal_call_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *wi
         }
     }
 
-    if (Py_TYPE(callable) == &PyFunction_Type) {
+    if (Py_TYPE(callable) == &PyFunction_Type && paal_function_is_plain(callable)) {
         PyObject *res = paal_call_function_direct(tstate, caller, window, args, total_args, nullptr);
         if (res != PAAL_NOT_HANDLED) {
             return res;
@@ -3380,7 +3406,7 @@ paal_call_function_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PySta
             target = reinterpret_cast<PyMethodObject *>(func)->im_func;
             self = reinterpret_cast<PyMethodObject *>(func)->im_self;
         }
-        if (Py_TYPE(target) == &PyFunction_Type) {
+        if (Py_TYPE(target) == &PyFunction_Type && paal_function_is_plain(target)) {
             PyCodeObject *code = reinterpret_cast<PyCodeObject *>(
                 reinterpret_cast<PyFunctionObject *>(target)->func_code);
             if ((code->co_flags & CO_OPTIMIZED) != 0) {
@@ -3589,6 +3615,7 @@ paal_new_tuple_record(
     PaalGlobalCell *cell)
 {
     if (new_fn->func_code != new_code || !PyDict_CheckExact(new_fn->func_globals) ||
+            !paal_function_is_plain(reinterpret_cast<PyObject *>(new_fn)) ||
             paal_rt_code_monitored(PyInterpreterState_Get(), reinterpret_cast<PyCodeObject *>(new_code))) {
         return PAAL_NOT_HANDLED;
     }
@@ -3641,7 +3668,7 @@ paal_new_dataclass(
     PyObject *init_code,
     PyObject *cell)
 {
-    if (init_fn->func_code != init_code ||
+    if (init_fn->func_code != init_code || !paal_function_is_plain(reinterpret_cast<PyObject *>(init_fn)) ||
             paal_rt_code_monitored(PyInterpreterState_Get(), reinterpret_cast<PyCodeObject *>(init_code)) ||
             (cell != nullptr &&  // (a pointer compare: the content is not dereferenced)
              _Py_atomic_load_ptr_relaxed(&reinterpret_cast<PyCellObject *>(cell)->ob_ref) !=
@@ -3697,6 +3724,7 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_sr_steal", reinterpret_cast<uintptr_t>(paal_sr_steal)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_close", reinterpret_cast<uintptr_t>(paal_sr_close)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_sr_null", reinterpret_cast<uintptr_t>(paal_sr_null)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_close_shared_quiet", reinterpret_cast<uintptr_t>(paal_close_shared_quiet)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_load_global", reinterpret_cast<uintptr_t>(paal_load_global)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call_py", reinterpret_cast<uintptr_t>(paal_rt_call_py)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call_known", reinterpret_cast<uintptr_t>(paal_call_known)) < 0 ||

@@ -1,0 +1,365 @@
+# ruff: noqa: ANN001, ANN201, ANN202, S101
+"""
+Locals kept as machine numbers (docs/74): a local the result of typed arithmetic is stored to has no object until
+something needs one - and what the interpreter would show of it, it shows: its value wherever the frame is looked at
+or handed over, and one object for as long as it is not stored to again.
+"""
+import signal
+import sys
+import time
+
+import pytest
+
+from ... import get_compiled_metadata
+from ..testing import check
+from ..testing import drive
+from ..testing import hir_session
+
+
+##
+
+
+def triangle(n):
+    i = 0
+    total = 0
+    while i < n:
+        total = total + i * 2
+        i = i + 1
+    return total
+
+
+def float_sum(xs, k):
+    total = 0.0
+    for x in xs:
+        total += x * k
+    return total
+
+
+def temps(xs, k):
+    total = 0.0
+    for x in xs:
+        t = x * k
+        u = t + 1.0
+        total += t * u
+    return total
+
+
+def from_int_zero(xs, k):
+    total = 0
+    for x in xs:
+        total += x * k
+    return total
+
+
+def early(xs, limit):
+    total = 0.0
+    n = 0
+    for x in xs:
+        if x > limit:
+            break
+        if x < 0.0:
+            continue
+        total = total + x
+        n = n + 1
+    return total, n
+
+
+def nested(n, m):
+    total = 0
+    i = 0
+    while i < n:
+        j = 0
+        row = 0
+        while j < m:
+            row = row + i * j
+            j = j + 1
+        total = total + row
+        i = i + 1
+    return total
+
+
+def swaps(n):
+    a = 0
+    b = 1
+    i = 0
+    while i < n:
+        a, b = b, a + b
+        i = i + 1
+    return a
+
+
+def branchy(xs):
+    lo = 0.0
+    hi = 0.0
+    for x in xs:
+        if x < 0.5:
+            lo = lo + x
+        else:
+            hi = hi + x * 2.0
+    return lo, hi
+
+
+def shown(xs, k, out):
+    total = 0.0
+    for x in xs:
+        total = total + x * k
+        out.append(total)  # (the local's object is made here, each time round)
+    return total
+
+
+def raised_with(xs, k):
+    total = 0.0
+    for x in xs:
+        total = total + x * k
+        if total > 50.0:
+            raise ValueError(total)
+    return total
+
+
+def caught(xs, k):
+    total = 0.0
+    try:
+        for x in xs:
+            total = total + k / x
+    except ZeroDivisionError:
+        return -total
+    return total
+
+
+def never_bound(xs, flag):
+    for x in xs:
+        if flag:
+            t = x * 2.0
+        flag = True
+    return t  # noqa: F821  (unbound when the loop runs no trip)
+
+
+_FLOATS = [float(i) / 8 for i in range(40)]
+
+
+@pytest.mark.parametrize(('fn', 'typical', 'others'), [
+    (triangle, [(50,), (3,)], [(0,), (2 ** 20,), (2.5,), ('x',)]),
+    (float_sum, [(_FLOATS, 1.5)], [([], 1.5), ([1, 2, 3], 1.5), (_FLOATS, 2), ([1.0, 'x'], 1.5), ((1.0, 2.0), 0.5)]),
+    (temps, [(_FLOATS, 1.5)], [([], 1.5), ([1, 2, 3], 1.5), (_FLOATS, 2), (_FLOATS, 'k')]),
+    (from_int_zero, [(_FLOATS, 1.5)], [([], 1.5), ([1, 2], 3), (_FLOATS, 2)]),
+    (early, [(_FLOATS, 3.0)], [(_FLOATS, 100.0), ([-1.0, 2.0, -3.0, 7.0], 5.0), ([], 1.0), ([1, 2], 5)]),
+    (nested, [(12, 9)], [(0, 5), (5, 0), (2 ** 16, 2), (3, 2.5)]),
+    (swaps, [(20,)], [(0,), (1,), (60,), (90,)]),
+    (branchy, [(_FLOATS,)], [([],), ([0.25],), ([1, 0.75],), ([0.75, None],)]),
+    (
+        shown,
+        [lambda: (_FLOATS, 1.5, [])],
+        [lambda: ([], 1.5, []), lambda: ([1, 2], 1.5, []), lambda: (_FLOATS, 1.5, None)],
+    ),
+    (raised_with, [(_FLOATS[:8], 1.5)], [(_FLOATS, 1.5), ([], 1.5), ([40, 50], 1.5)]),
+    (caught, [(_FLOATS[1:], 1.5)], [(_FLOATS, 1.5), ([2.0, 0.0], 1.0), ([2.0, 0], 1.0), ([], 1.0)]),
+    (never_bound, [(_FLOATS, True)], [([], True), ([1.0], False), ([1.0, 2.0], False)]),
+], ids=lambda v: getattr(v, '__name__', None))
+def test_matches_the_interpreter(fn, typical, others) -> None:
+    md = check(fn, typical, others)
+    assert md['kind'] == 'hir', md
+
+
+# one object
+
+
+def alias(a, b):
+    x = a * b
+    y = x
+    return x is y
+
+
+def chained(a, b):
+    x = y = a * b
+    return x is y
+
+
+def twice(a, b, n):
+    out = []
+    t = a * b
+    i = 0
+    while i < n:
+        out.append(t)
+        i = i + 1
+    return all(o is out[0] for o in out)
+
+
+def through(x, n):
+    i = 0
+    while i < n:
+        x = x + 1.5
+        i = i + 1
+    return x
+
+
+def kept(x, n, out):
+    i = 0
+    while i < n:
+        out.append(x)  # (x is not stored to: the same object every time round, the caller's)
+        i = i + 1
+    x = x + 0.0
+    return x
+
+
+@pytest.mark.parametrize(('fn', 'typical'), [
+    (alias, [(1.5, 2.5), (300, 700)]),
+    (chained, [(1.5, 2.5), (300, 700)]),
+    (twice, [(1.5, 2.5, 5), (300, 700, 5)]),
+], ids=lambda v: getattr(v, '__name__', None))
+def test_a_number_is_one_object(fn, typical) -> None:
+    md = check(fn, typical)
+    assert md['kind'] == 'hir', md
+
+
+def test_a_local_not_stored_to_is_the_object_it_was() -> None:
+    big = 12345.678
+    with hir_session():
+        drive(through, [(big, 3)])
+        assert through(big, 0) is big
+        assert through(big, 2) == big + 3.0
+        drive(kept, [lambda: (big, 3, [])])
+        out: list = []
+        assert kept(big, 4, out) == big
+        assert len(out) == 4 and all(o is big for o in out)
+
+
+# the frame, looked at and written from Python that runs on an instruction's side path
+
+
+class _Peeking:
+    """An iterator whose `__next__` looks at - and may write - the locals of the frame that called it."""
+
+    def __init__(self, n, seen, rebind=None) -> None:
+        self._n = n
+        self._i = 0
+        self._seen = seen
+        self._rebind = rebind
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self._i >= self._n:
+            raise StopIteration
+        self._i += 1
+        frame = sys._getframe(1)  # noqa: SLF001
+        if self._rebind is not None and self._i == self._rebind:
+            frame.f_locals['total'] = 1000.0
+        else:
+            self._seen.append(frame.f_locals.get('total'))
+        return float(self._i)
+
+
+def summed(it, k):
+    total = 0.0
+    for x in it:
+        total = total + x * k
+    return total
+
+
+def _summed_list(n, k, seen, rebind=None):
+    # (a list is what the function is compiled for; then an iterator whose __next__ is Python)
+    return summed(_Peeking(n, seen, rebind), k)
+
+
+def test_python_run_by_for_iter_sees_and_writes_pending_locals() -> None:
+    want_seen: list = []
+    want = _summed_list(6, 1.5, want_seen)
+    want_rebound = _summed_list(6, 1.5, [], rebind=4)
+    with hir_session():
+        md = drive(summed, [([1.0, 2.0, 3.0], 1.5)])
+        assert md['kind'] == 'hir'
+        for _ in range(3):
+            seen: list = []
+            assert _summed_list(6, 1.5, seen) == want
+            assert seen == want_seen
+            assert _summed_list(6, 1.5, [], rebind=4) == want_rebound
+        assert (get_compiled_metadata(summed) or {}).get('kind') == 'hir'
+
+
+class _Watching:
+    """An iterator whose `__next__` records what the frame that called it shows of some locals."""
+
+    def __init__(self, n, names, seen) -> None:
+        self._n = n
+        self._i = 0
+        self._names = names
+        self._seen = seen
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self._i >= self._n:
+            raise StopIteration
+        self._i += 1
+        shown = sys._getframe(1).f_locals  # noqa: SLF001
+        self._seen.append(tuple(shown.get(name, 'unbound') for name in self._names))
+        return float(self._i)
+
+
+def with_temps(it, k):
+    total = 0.0
+    for x in it:
+        t = x * k
+        u = t + 1.0
+        total = total + t * u
+    return total
+
+
+def _watched(n, k, seen):
+    return with_temps(_Watching(n, ('t', 'u', 'total'), seen), k)
+
+
+def test_a_loops_own_temporaries_are_shown_as_they_are() -> None:
+    # (on the way into the loop they have no value; from the second trip on, the last trip's)
+    want_seen: list = []
+    want = _watched(5, 1.5, want_seen)
+    assert want_seen[0] == ('unbound', 'unbound', 0.0)
+    with hir_session():
+        md = drive(with_temps, [([1.0, 2.0, 3.0], 1.5)])
+        assert md['kind'] == 'hir'
+        for _ in range(3):
+            seen: list = []
+            assert _watched(5, 1.5, seen) == want
+            assert seen == want_seen
+            assert with_temps([], 1.5) == 0.0
+        assert (get_compiled_metadata(with_temps) or {}).get('kind') == 'hir'
+
+
+def spin(limit):
+    i = 0
+    stop = 0
+    while stop == 0:
+        i = i + 1
+        if i > limit:
+            return -1
+    return i
+
+
+def test_a_signal_handler_sees_and_rebinds_pending_locals() -> None:
+    seen: list = []
+
+    def handler(signum, frame) -> None:
+        if frame.f_code is spin.__code__:
+            seen.append(frame.f_locals['i'])
+            frame.f_locals['stop'] = 1
+
+    with hir_session():
+        md = drive(spin, [(50,)])
+        assert md['kind'] == 'hir'
+        before = signal.signal(signal.SIGALRM, handler)
+        try:
+            for _ in range(5):
+                seen.clear()
+                signal.setitimer(signal.ITIMER_REAL, 0.02)
+                start = time.monotonic()
+                result = spin(1 << 29)
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                assert time.monotonic() - start < 30
+                # the handler ran on a back-edge of the loop: it saw `i` as it was, and the loop saw its `stop`
+                assert len(seen) == 1 and type(seen[0]) is int and seen[0] > 0, seen
+                assert result == seen[0], (result, seen)
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, before)

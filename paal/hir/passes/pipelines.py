@@ -1,0 +1,12 @@
+import typing as ta
+
+from .base import Pass
+
+
+##
+
+
+def default_passes() -> ta.Sequence[Pass]:
+    """The passes a compile runs, in order."""
+
+    return ()

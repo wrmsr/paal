@@ -1,0 +1,811 @@
+"""
+The graph to MIR.
+
+A typed instruction is lowered here, on its values where they are. A generic instruction is the baseline tier's
+lowering of the bytecode instruction (paal.baseline.lowering), which works on the frame: the frame is first made what
+the instruction's frame state says - each stack entry stored to its slot unless the slot is known to hold it already,
+the stack pointer set - and what the instruction leaves in the frame is what the `LoadStack`s after it read. Its
+errors go where the baseline's go: to the frame's exit, or through a landing pad into a handler - and a handler's
+block is, here, the interpreter taking the frame over at the handler's first instruction.
+
+An instruction that leaves (a guard that fails) goes to a block of its own, laid out cold, that puts the frame's
+operand stack back - a machine number boxed on the way - and returns the runtime's deopt sentinel: the interpreter
+goes on at the frame state's instruction (docs/22).
+
+What is in the frame between two such points is whatever the last one left. Nothing looks: a typed instruction calls
+nothing that can collect or run Python (allocating an int or a float is neither), and every instruction that can is
+one of those that bring the frame up to date first.
+"""
+import ctypes
+import types
+import typing as ta
+
+from ... import _rt
+from ...baseline.caches import GlobalCacheCells
+from ...baseline.frontend import DecodedInstr
+from ...baseline.lowering import _DEOPT_SENTINEL
+from ...baseline.lowering import _ERROR_LABEL
+from ...baseline.lowering import _ERROR_RAW_LABEL
+from ...baseline.lowering import _PERIODIC_EVERY
+from ...baseline.lowering import _Lowering
+from ...cpy.layout import object_layout
+from ...mir import Ty
+from ...mir.nodes import Const as MirConst
+from ...mir.nodes import Function
+from ...mir.nodes import Temp
+from ...mir.nodes import Value as MirValue
+from ...utils import check
+from ..ir.graphs import Block
+from ..ir.graphs import Branch
+from ..ir.graphs import Dispatch
+from ..ir.graphs import ForIter
+from ..ir.graphs import Graph
+from ..ir.graphs import Jump
+from ..ir.graphs import Leave
+from ..ir.graphs import Raise
+from ..ir.graphs import Return
+from ..ir.graphs import Send
+from ..ir.graphs import Yield
+from ..ir.ops import BoolNot
+from ..ir.ops import BoxBool
+from ..ir.ops import BoxFloat
+from ..ir.ops import BoxInt
+from ..ir.ops import Close
+from ..ir.ops import Const
+from ..ir.ops import ConstBool
+from ..ir.ops import ConstFloat
+from ..ir.ops import ConstInt
+from ..ir.ops import Dup
+from ..ir.ops import FloatBinary
+from ..ir.ops import FloatCompare
+from ..ir.ops import Generic
+from ..ir.ops import GuardFunction
+from ..ir.ops import GuardNoFrameObject
+from ..ir.ops import GuardType
+from ..ir.ops import GuardUnshadowed
+from ..ir.ops import IntBinary
+from ..ir.ops import IntCompare
+from ..ir.ops import IntToFloat
+from ..ir.ops import IsNone
+from ..ir.ops import IsTrue
+from ..ir.ops import LoadField
+from ..ir.ops import LoadLocal
+from ..ir.ops import LoadStack
+from ..ir.ops import MaterializeLocal
+from ..ir.ops import Null
+from ..ir.ops import Op
+from ..ir.ops import Release
+from ..ir.ops import StoreLocal
+from ..ir.ops import SwapLocal
+from ..ir.ops import UnboxFloat
+from ..ir.ops import UnboxInt
+from ..ir.reps import Rep
+from ..ir.states import FrameState
+from ..ir.states import StackEntry
+from ..ir.values import Phi
+from ..ir.values import Value
+
+
+##
+
+
+_OBJ = object_layout()
+_LONG = _rt.get_long_layout()
+_FLOAT = _rt.get_float_layout()
+_TYPE = _rt.get_type_layout()
+
+_TY: ta.Mapping[Rep, Ty] = {Rep.REF: Ty.L, Rep.INT: Ty.L, Rep.FLOAT: Ty.D, Rep.BOOL: Ty.W}
+
+_INT_COMPARES: ta.Mapping[str, str] = {
+    'lt': 'csltl', 'le': 'cslel', 'eq': 'ceql', 'ne': 'cnel', 'gt': 'csgtl', 'ge': 'csgel'}
+_FLOAT_COMPARES: ta.Mapping[str, str] = {
+    'lt': 'cltd', 'le': 'cled', 'eq': 'ceqd', 'ne': 'cned', 'gt': 'cgtd', 'ge': 'cged'}
+
+# what Py_FatalError is told when an allocation fails where the code cannot go back (docs/74): a buffer that lives as
+# long as the process, since compiled code holds its address
+_OOM_MESSAGE = ctypes.create_string_buffer(b'paal: out of memory in compiled code')
+
+_Held: ta.TypeAlias = dict[int, StackEntry]  # frame slot -> the stack entry it is known to hold
+
+# the typed instructions that can leave to the interpreter through their frame state
+_CAN_LEAVE = (
+    UnboxInt, UnboxFloat, IntBinary, FloatBinary, GuardNoFrameObject, Release,
+    GuardType, GuardUnshadowed, LoadField, GuardFunction,
+)
+
+
+class _Host(_Lowering):
+    """
+    The baseline lowering, kept to lower one generic instruction at a time into this compile's function.
+
+    Two of its instructions run Python only on a side path of theirs: a back-edge's periodic check, FOR_ITER where
+    the iterator is not one it advances itself. The baseline has hooks on exactly those paths, for its own deferred
+    locals (docs/48): what is pending is written back before the call, and what the code after relies on is read
+    back after. Here the first writes this graph's pending locals back (`side_flush`, the lowering's), and the
+    second asks whether the Python that ran took a frame object - through which alone it can have written a local -
+    and hands the frame to the interpreter if so.
+    """
+
+    side_active: bool = False
+    side_flush: ta.Callable[[], None] | None = None  # (taken by the first path that asks: the one before the call)
+    side_firsts: ta.Mapping[str, DecodedInstr] = {}  # a label of the graph's -> where the interpreter enters it
+
+    def _fl_active(self) -> bool:
+        return self.side_active
+
+    def _fl_flush_side(self) -> None:
+        flush, self.side_flush = self.side_flush, None
+        if flush is not None:
+            flush()
+
+    def _fl_reload(self, bail: str) -> None:
+        frame_obj = self._b.load(self._b.add(self._b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
+        none = self._new_cont()
+        self._b.jnz_nonnull(frame_obj, bail, none)
+        self._b.block(none)
+
+    def _first_of(self, label: str) -> DecodedInstr:
+        first = self.side_firsts.get(label)
+        return first if first is not None else super()._first_of(label)
+
+
+class _Leaving(ta.NamedTuple):
+    label: str
+    state: FrameState
+    held: ta.Mapping[int, StackEntry]
+
+
+class Lowerer:
+    def __init__(
+            self,
+            graph: Graph,
+            code: types.CodeType,
+            *,
+            helpers: dict[str, int],
+            name: str,
+            notes: dict[int, str] | None = None,
+            header: str | None = None,
+            global_cells: GlobalCacheCells | None = None,
+            force_leave: int | None = None,
+            force_side: int | None = None,
+    ) -> None:
+        super().__init__()
+
+        # For tests (docs/74): the `force_leave`-th instruction that can leave to the interpreter always does. The
+        # code after it is what a compile with no such thing has; nothing reaches it. And the `force_side`-th
+        # instruction with a path of its own for what may run Python (a `Release`) always takes that path, and comes
+        # back from it as it otherwise would.
+        self._force_leave = force_leave
+        self._force_side = force_side
+        self.leaves = 0  # the instructions that can leave, counted as they are lowered
+        self.sides = 0   # ... those with such a path
+
+        self._graph = graph
+        self._h = helpers
+        self._lo = _Host(
+            graph.decoded,
+            nlocalsplus=graph.nlocalsplus,
+            helpers=helpers,
+            name=name,
+            consts=code.co_consts,
+            names=code.co_names,
+            direct_calls=True,
+            notes=notes,
+            header=header,
+            # the LOAD_GLOBALs that stay bytecode instructions read through the baseline's self-filling cells
+            # (docs/42): the versions of the dicts' keys compared, one load
+            global_cells=global_cells,
+        )
+        self._b = self._lo._b  # noqa: SLF001
+        self._nlp = graph.nlocalsplus
+        self._first_at = {b.offset: b.instrs[0] for b in graph.decoded.blocks}
+
+        root = graph.entry.term
+        self._handler_entries: dict[int, Block] = (
+            {r.offset: r.block for r in root.handlers} if isinstance(root, Dispatch) else {})
+
+        self._t: dict[Value, MirValue] = {}
+        self._homes: dict[Phi, Temp] = {}
+        self._held: _Held = {}
+        self._leaving: list[_Leaving] = []
+        self._leave_labels: dict[tuple[int, tuple[tuple[int, int, bool], ...]], str] = {}
+        self._k = 0
+        self._oom: str | None = None
+
+    # small things
+
+    def _label(self, block: Block) -> str:
+        return f'h{block.number}'
+
+    def _cont(self, *, cold: bool = False) -> str:
+        return self._lo._new_cont(cold=cold)  # noqa: SLF001
+
+    def _slot(self, index: int) -> Temp:
+        return self._lo._slot_addr(index)  # noqa: SLF001
+
+    def _fn(self, name: str) -> Temp:
+        return self._b.copy(self._h[name])
+
+    def _val(self, v: Value) -> MirValue:
+        return self._t[v]
+
+    def _obj(self, v: Value) -> MirValue:
+        """The object a stack reference refers to (its tag masked off)."""
+
+        return self._b.sr_as_obj_borrow(self._val(v))
+
+    def _out_of_memory(self) -> str:
+        # an allocation that failed where there is no way back (the frame's operand stack is not what the
+        # interpreter would have): the process ends - docs/74
+        if self._oom is None:
+            self._oom = self._cont(cold=True)
+        return self._oom
+
+    def _box(self, raw: MirValue, rep: Rep) -> MirValue:
+        """A new object for a machine number: an owned `PyObject *`."""
+
+        if rep is Rep.INT:
+            obj = self._b.call(self._fn('PyLong_FromSsize_t'), [(Ty.L, raw)], ty=Ty.L)
+        else:
+            obj = self._b.call(self._fn('PyFloat_FromDouble'), [(Ty.D, raw)], ty=Ty.L)
+        obj = check.not_none(obj)
+        ok = self._cont()
+        self._b.jnz_nonnull(obj, ok, self._out_of_memory())
+        self._b.block(ok)
+        return obj
+
+    def _bool_ref(self, flag: MirValue) -> MirValue:
+        return self._lo._materialize_bool(flag, invert_bit=0)  # noqa: SLF001
+
+    def _frame_form(self, entry: StackEntry, objects: ta.Mapping[int, MirValue] | None = None) -> MirValue:
+        """
+        A stack entry as its frame slot holds it: an owned reference as it is, a borrowed one tagged. `objects`: the
+        references pending locals have just been given, for an entry that is a borrow of one.
+        """
+
+        v = entry.value
+        if entry.local is not None:
+            return self._b.sr_borrow(check.not_none(objects)[entry.local])
+        if v.rep is Rep.INT or v.rep is Rep.FLOAT:
+            return self._b.sr_steal(self._box(self._val(v), v.rep))
+        if v.rep is Rep.BOOL:
+            return self._bool_ref(self._val(v))
+        if entry.owned or isinstance(v, (Const, Null, BoxBool)):
+            return self._val(v)
+        return self._b.sr_borrow(self._val(v))
+
+    # the frame
+
+    def _sync(self, state: FrameState) -> None:
+        """Bring the frame's operand stack up to `state`, and the stack pointer."""
+
+        for depth, entry in enumerate(state.stack):
+            slot = self._nlp + depth
+            if self._held.get(slot) == entry:
+                continue
+            self._b.store(self._frame_form(entry), self._slot(slot), ty=Ty.L)
+            self._held[slot] = entry
+        self._lo._sync_sp(len(state.stack))  # noqa: SLF001
+
+    def _forget_from(self, depth: int) -> None:
+        for slot in [s for s in self._held if s >= self._nlp + depth]:
+            del self._held[slot]
+
+    def _leave(self, state: FrameState) -> str:
+        """The label of the block that hands the frame to the interpreter at `state`."""
+
+        held = {
+            slot: entry for slot, entry in self._held.items()
+            if slot - self._nlp < len(state.stack) and state.stack[slot - self._nlp] == entry
+        }
+        key = (id(state), tuple(sorted((slot, e.value.number, e.owned) for slot, e in held.items())))
+        label = self._leave_labels.get(key)
+        if label is None:
+            label = self._leave_labels[key] = self._cont(cold=True)
+            self._leaving.append(_Leaving(label, state, held))
+        return label
+
+    def _materialize(self, index: int, raw: MirValue, rep: Rep, live: MirValue | None = None) -> MirValue:
+        """
+        Pending local `index` gets its object (see MaterializeLocal): the reference its slot ends up holding.
+        `live`: the flag that says whether the number is the local's value at all - nothing is done where it is not.
+        """
+
+        b = self._b
+        addr = self._slot(index)
+        done = self._cont()
+        if live is not None:
+            is_live = self._cont()
+            b.jnz(live, is_live, done)
+            b.block(is_live)
+        cur = b.load(addr, ty=Ty.L)
+        make = self._cont()
+        there = self._cont()
+        b.jnz(b.sr_is_null(cur), make, there)
+        b.block(there)
+        obj = b.sr_as_obj_borrow(cur)
+        tp = b.load(b.add(obj, _TYPE['ob_type_offset']), ty=Ty.L)
+        typed = self._cont()
+        if rep is Rep.INT:
+            b.jnz(b.cmp('ceql', tp, _LONG['int_type_addr'], ty=Ty.W), typed, make)
+            b.block(typed)
+            tag = b.load(b.add(obj, _LONG['tag_offset']), ty=Ty.L)
+            compact = self._cont()
+            b.jnz(b.cmp('cultl', tag, _LONG['both_compact_limit'], ty=Ty.W), compact, make)
+            b.block(compact)
+            digit = b.load_u32(b.add(obj, _LONG['digit_offset']))
+            value = b.mul(b.sub(1, b.and_(tag, _LONG['sign_mask'])), digit)
+            b.jnz(b.cmp('ceql', value, raw, ty=Ty.W), done, make)
+        else:
+            b.jnz(b.cmp('ceql', tp, _FLOAT['float_type_addr'], ty=Ty.W), typed, make)
+            b.block(typed)
+            # (the bits, not the value: a zero of the other sign is another float, and a NaN is itself)
+            bits = b.load(b.add(obj, _FLOAT['fval_offset']), ty=Ty.L)
+            b.jnz(b.cmp('ceql', bits, b.bits(raw), ty=Ty.W), done, make)
+        b.block(make)
+        box = b.sr_steal(self._box(raw, rep))
+        old = b.load(addr, ty=Ty.L)
+        b.store(box, addr, ty=Ty.L)
+        b.sr_xclose(old)  # (a number, or nothing: runs nothing)
+        b.jmp(done)
+        b.block(done)
+        return b.load(addr, ty=Ty.L)
+
+    def _flush(self, state: FrameState) -> dict[int, MirValue]:
+        """Every local pending in `state` gets its object: local index -> the reference its slot now holds."""
+
+        live = dict(state.live)
+        return {
+            index: self._materialize(
+                index, self._val(v), check.not_none(v.rep), self._val(live[index]) if index in live else None)
+            for index, v in state.pending
+        }
+
+    def _emit_leaving(self, leaving: _Leaving) -> None:
+        state = leaving.state
+        self._b.block(leaving.label, cold=True)
+        # the objects first: each may be a call, made while the frame still shows what it showed
+        objects = self._flush(state)
+        forms: dict[int, MirValue] = {}
+        for depth, entry in enumerate(state.stack):
+            if leaving.held.get(self._nlp + depth) != entry:
+                forms[depth] = self._frame_form(entry, objects)
+        for depth, form in forms.items():
+            self._b.store(form, self._slot(self._nlp + depth), ty=Ty.L)
+        self._lo._sync_sp(len(state.stack))  # noqa: SLF001
+        self._b.set_instr_ptr(state.instr.resume_offset)
+        for v in state.drops:
+            # what a body spliced in still held: given up with the frame in order (it may run a finalizer)
+            self._b.sr_xclose(self._val(v))
+        self._b.ret(_DEOPT_SENTINEL)
+
+    # instructions
+
+    def _must(self, flag: MirValue, state: FrameState) -> None:
+        """Go on where `flag` is set; leave to the interpreter through `state` where it is not."""
+
+        ok = self._cont()
+        self._b.jnz(flag, ok, self._leave(state))
+        self._b.block(ok)
+
+    def _guard_type(self, obj: MirValue, type_addr: int, miss: str) -> None:
+        ok = self._cont()
+        tp = self._b.load(self._b.add(obj, _TYPE['ob_type_offset']), ty=Ty.L)
+        self._b.jnz(self._b.cmp('ceql', tp, type_addr, ty=Ty.W), ok, miss)
+        self._b.block(ok)
+
+    def _present(self, op: UnboxInt | UnboxFloat, miss: str) -> None:
+        if op.maybe_null:
+            there = self._cont()
+            self._b.jnz(self._b.sr_is_null(self._val(op.args[0])), miss, there)
+            self._b.block(there)
+
+    def _unbox_int(self, op: UnboxInt) -> MirValue:
+        miss = self._leave(check.not_none(op.state))
+        self._present(op, miss)
+        obj = self._obj(op.args[0])
+        self._guard_type(obj, _LONG['int_type_addr'], miss)
+        tag = self._b.load(self._b.add(obj, _LONG['tag_offset']), ty=Ty.L)
+        compact = self._cont()
+        self._b.jnz(self._b.cmp('cultl', tag, _LONG['both_compact_limit'], ty=Ty.W), compact, miss)
+        self._b.block(compact)
+        # (1 - (lv_tag & sign mask)) * ob_digit[0]: the digit a 30-bit value loaded zero-extended
+        digit = self._b.load_u32(self._b.add(obj, _LONG['digit_offset']))
+        sign = self._b.sub(1, self._b.and_(tag, _LONG['sign_mask']))
+        return self._b.mul(sign, digit)
+
+    def _int_binary(self, op: IntBinary) -> MirValue:
+        miss = self._leave(check.not_none(op.state))
+        left, right = self._val(op.args[0]), self._val(op.args[1])
+        make = {'add': self._b.add, 'sub': self._b.sub, 'mul': self._b.mul}[op.op]
+        result = make(left, right, ty=Ty.L)
+        # both operands are under 2**30 in magnitude, so nothing has overflowed the machine word; a result out of
+        # the compact range is the interpreter's (it is run again there, on operands not yet released)
+        limit = _LONG['compact_value_limit']
+        below = self._cont()
+        within = self._cont()
+        self._b.jnz(self._b.cmp('csltl', result, limit, ty=Ty.W), below, miss)
+        self._b.block(below)
+        self._b.jnz(self._b.cmp('csgtl', result, -limit, ty=Ty.W), within, miss)
+        self._b.block(within)
+        return result
+
+    def _op(self, op: Op) -> None:
+        b = self._b
+        out: MirValue | None = None
+        forced = False
+        if op.state is not None and isinstance(op, _CAN_LEAVE) and not (isinstance(op, FloatBinary) and op.op != 'div'):
+            forced = self.leaves == self._force_leave
+            if forced and not isinstance(op, Release):
+                b.jmp(self._leave(op.state))
+                b.block(self._cont())
+            self.leaves += 1
+        if isinstance(op, LoadLocal):
+            out = b.load(self._slot(op.index), ty=Ty.L)
+        elif isinstance(op, LoadStack):
+            out = b.load(self._slot(self._nlp + op.depth), ty=Ty.L)
+            self._held[self._nlp + op.depth] = StackEntry(op, True)
+        elif isinstance(op, Const):
+            out = self._lo._pinned_const(op.obj)  # noqa: SLF001
+        elif isinstance(op, ConstInt):
+            out = MirConst(op.value)
+        elif isinstance(op, ConstBool):
+            out = MirConst(1 if op.value else 0)
+        elif isinstance(op, ConstFloat):
+            out = b.load(id(op.obj) + _FLOAT['fval_offset'], ty=Ty.D)
+        elif isinstance(op, Null):
+            out = b.sr_null()
+        elif isinstance(op, Dup):
+            out = b.sr_dup(self._val(op.args[0]))
+        elif isinstance(op, Close):
+            b.sr_xclose(self._val(op.args[0]))
+        elif isinstance(op, StoreLocal):
+            self._store_local(op)
+        elif isinstance(op, SwapLocal):
+            addr = self._slot(op.index)
+            out = b.load(addr, ty=Ty.L)
+            b.store(self._val(op.args[0]), addr, ty=Ty.L)
+        elif isinstance(op, Release):
+            self._release(op, leave=forced)
+        elif isinstance(op, UnboxInt):
+            out = self._unbox_int(op)
+        elif isinstance(op, MaterializeLocal):
+            out = self._materialize(
+                op.index, self._val(op.args[0]), check.not_none(op.args[0].rep),
+                self._val(op.args[1]) if len(op.args) > 1 else None)
+        elif isinstance(op, UnboxFloat):
+            miss = self._leave(check.not_none(op.state))
+            self._present(op, miss)
+            obj = self._obj(op.args[0])
+            self._guard_type(obj, _FLOAT['float_type_addr'], miss)
+            out = b.load(b.add(obj, _FLOAT['fval_offset']), ty=Ty.D)
+        elif isinstance(op, IntToFloat):
+            out = b.sltof(self._val(op.args[0]))
+        elif isinstance(op, BoxInt):
+            out = b.sr_steal(self._box(self._val(op.args[0]), Rep.INT))
+        elif isinstance(op, BoxFloat):
+            out = b.sr_steal(self._box(self._val(op.args[0]), Rep.FLOAT))
+        elif isinstance(op, BoxBool):
+            out = self._bool_ref(self._val(op.args[0]))
+        elif isinstance(op, IntBinary):
+            out = self._int_binary(op)
+        elif isinstance(op, FloatBinary):
+            miss = self._leave(check.not_none(op.state)) if op.op == 'div' else ''
+            out = self._lo._float_binop(  # noqa: SLF001
+                op.op, self._val(op.args[0]), self._val(op.args[1]), miss)
+        elif isinstance(op, IntCompare):
+            out = b.cmp(_INT_COMPARES[op.cond], self._val(op.args[0]), self._val(op.args[1]), ty=Ty.W)
+        elif isinstance(op, FloatCompare):
+            out = b.cmp(_FLOAT_COMPARES[op.cond], self._val(op.args[0]), self._val(op.args[1]), ty=Ty.W)
+        elif isinstance(op, IsTrue):
+            out = b.sr_is_true(self._val(op.args[0]))
+        elif isinstance(op, IsNone):
+            out = b.sr_is_none(self._val(op.args[0]))
+        elif isinstance(op, BoolNot):
+            out = b.cmp('ceqw', self._val(op.args[0]), 0, ty=Ty.W)
+        elif isinstance(op, GuardType):
+            # the type's version tag: unique to the type as it is, so it says which type too (docs/39)
+            tp = b.load(b.add(self._obj(op.args[0]), _TYPE['ob_type_offset']), ty=Ty.L)
+            version = b.load_u32(b.add(tp, _TYPE['version_offset']))
+            self._must(b.cmp('ceqw', version, op.version, ty=Ty.W), check.not_none(op.state))
+        elif isinstance(op, GuardUnshadowed):
+            # CPython's LOAD_ATTR_METHOD_WITH_VALUES: the instance's values inline still, the class's shared keys
+            # at the version they were planned at
+            state = check.not_none(op.state)
+            valid = b.load(b.add(self._obj(op.args[0]), op.valid_offset), ty=Ty.W, op='loadub')
+            self._must(valid, state)
+            keys = b.load(b.copy(id(op.cls) + _OBJ.heaptype_cached_keys_offset), ty=Ty.L)
+            keys_version = b.load_u32(b.add(keys, _OBJ.dictkeys_version_offset))
+            self._must(b.cmp('ceqw', keys_version, op.keys_version, ty=Ty.W), state)
+        elif isinstance(op, LoadField):
+            # CPython's LOAD_ATTR_INSTANCE_VALUE / LOAD_ATTR_SLOT past the type's guard: the values inline still,
+            # the value there, and a reference to it taken unless another thread replaced it meanwhile
+            state = check.not_none(op.state)
+            obj = self._obj(op.args[0])
+            if op.valid_offset:
+                self._must(b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub'), state)
+            slot = b.add(obj, op.offset)
+            value = b.load(slot, ty=Ty.L)
+            self._must(b.cmp('cnel', value, 0, ty=Ty.W), state)
+            # (a counted reference always: the value is held where no collector looks)
+            out = b.sr_try_new_compare(slot, value, strong=True)
+            self._must(b.cmp('cnel', out, 0, ty=Ty.W), state)
+        elif isinstance(op, GuardFunction):
+            version = b.load_u32(b.copy(id(op.func) + _OBJ.function_version_offset))
+            self._must(b.cmp('ceqw', version, op.version, ty=Ty.W), check.not_none(op.state))
+        elif isinstance(op, GuardNoFrameObject):
+            frame_obj = b.load(b.add(b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
+            none = self._cont()
+            b.jnz_nonnull(frame_obj, self._leave(check.not_none(op.state)), none)
+            b.block(none)
+        elif isinstance(op, Generic):
+            out = self._generic(op)
+        else:
+            raise TypeError(op)
+        if op.rep is not None:
+            self._t[op] = check.not_none(out)
+
+    def _store_local(self, op: StoreLocal) -> None:
+        b = self._b
+        addr = self._slot(op.index)
+        old = b.load(addr, ty=Ty.L)
+        b.store(self._val(op.args[0]), addr, ty=Ty.L)
+        b.sr_xclose(old)  # (a number, or nothing: runs nothing)
+
+    def _release(self, op: Release, *, leave: bool) -> None:
+        # `leave`: for tests - the path that may run Python is always taken, and always ends in the interpreter
+        b = self._b
+        state = check.not_none(op.state)
+        ref = self._val(op.args[0])
+        if op.observed:
+            # the frame in order first, whatever the reference is to; then it is given up, and the code goes on
+            self._sync(state)
+            b.set_instr_ptr(op.at.offset)
+            b.sr_xclose(ref)
+            if leave:
+                for other in op.args[1:]:
+                    b.sr_xclose(self._val(other))
+                b.set_instr_ptr(state.instr.resume_offset)
+                b.ret(_DEOPT_SENTINEL)
+                b.block(self._cont())
+            return
+        slow = self._cont(cold=True)
+        cont = self._cont()
+        if leave or self.sides == self._force_side:
+            b.jmp(slow)
+        else:
+            b.jnz(b.sr_close_fast(ref), slow, cont)
+        self.sides += 1
+
+        # The reference may be the object's last: its deallocation can run Python, which finds the frame as the
+        # interpreter would have it - pending locals given their objects, the operand stack in its slots (a machine
+        # number as an object made for the occasion), the instruction the one being run.
+        b.block(slow, cold=True)
+        objects = self._flush(state)
+        made: list[MirValue] = []
+        for depth, entry in enumerate(state.stack):
+            slot = self._nlp + depth
+            if self._held.get(slot) == entry:
+                continue
+            form = self._frame_form(entry, objects)
+            b.store(form, self._slot(slot), ty=Ty.L)
+            if entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT):
+                made.append(form)
+        self._lo._sync_sp(len(state.stack))  # noqa: SLF001
+        b.set_instr_ptr(op.at.offset)
+        b.sr_xclose(ref)
+        left = self._cont(cold=True)
+        back = self._cont(cold=True)
+        if leave:
+            b.jmp(left)
+        else:
+            # Python that ran can have written this frame's locals only through a frame object (docs/74)
+            frame_obj = b.load(b.add(b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
+            b.jnz_nonnull(frame_obj, left, back)
+        b.block(left, cold=True)
+        for other in op.args[1:]:
+            b.sr_xclose(self._val(other))
+        b.set_instr_ptr(state.instr.resume_offset)
+        b.ret(_DEOPT_SENTINEL)
+        b.block(back, cold=True)
+        for form in made:
+            b.sr_close(form)  # (the stack's machine numbers stay machine numbers)
+        b.jmp(cont)
+        b.block(cont)
+
+    def _on_side_path(
+            self,
+            state: FrameState,
+            firsts: ta.Mapping[str, DecodedInstr],
+            lower: ta.Callable[[], ta.Any],
+    ) -> ta.Any:
+        """
+        Lower (with `lower`) an instruction of the baseline's whose Python runs on a side path of its own: see _Host.
+        """
+
+        lo = self._lo
+        lo.side_active = True
+
+        def flush() -> None:
+            self._flush(state)
+
+        lo.side_flush = flush
+        lo.side_firsts = firsts
+        lo._fl_dirty = {0}  # noqa: SLF001  (the baseline's "something is deferred here")
+        try:
+            return lower()
+        finally:
+            lo.side_active = False
+            lo.side_flush = None
+            lo.side_firsts = {}
+            lo._fl_dirty = set()  # noqa: SLF001
+
+    def _generic(self, op: Generic) -> MirValue | None:
+        instr = op.instr
+        oi = instr.opinfo
+        state = check.not_none(op.state)
+        self._sync(state)
+        self._lo._note(instr)  # noqa: SLF001
+        if oi.name == 'JUMP_BACKWARD' and not self._graph.observed:
+            env = self._on_side_path(state, {}, lambda: self._lo._instr(instr))  # noqa: SLF001
+        else:
+            env = self._lo._instr(instr)  # noqa: SLF001
+        self._forget_from(len(state.stack) - oi.pops(instr.oparg))
+        if oi.control == 'branch':
+            return env[oi.branch_flag]
+        return None
+
+    # blocks
+
+    def _jump(self, block: Block, target: Block) -> None:
+        if target.phis:
+            at = next(i for i, p in enumerate(target.preds) if p is block)
+            for phi in target.phis:
+                self._b.store(self._val(phi.incoming[at]), self._homes[phi], ty=_TY[check.not_none(phi.rep)])
+        self._b.jmp(self._label(target))
+
+    def _return(self, term: Return) -> None:
+        b = self._b
+        v = term.value
+        self._lo._sync_sp(0)  # noqa: SLF001  (the frame is torn down as deep as it says it is)
+        if v.rep is Rep.INT or v.rep is Rep.FLOAT:
+            b.ret(self._box(self._val(v), v.rep))
+        else:
+            b.ret(b.sr_as_obj_steal(self._frame_form(StackEntry(v, term.owned))))
+
+    def _block(self, block: Block) -> None:
+        b = self._b
+        b.in_loop = block.loop
+        b.block(self._label(block))
+        self._held = {}
+        for phi in block.phis:
+            self._t[phi] = b.load(self._homes[phi], ty=_TY[check.not_none(phi.rep)])
+        for op in block.ops:
+            self._op(op)
+        term = block.term
+        if isinstance(term, Jump):
+            self._jump(block, term.target)
+        elif isinstance(term, Branch):
+            b.jnz(self._val(term.cond), self._label(term.then), self._label(term.orelse))
+        elif isinstance(term, Return):
+            self._return(term)
+        elif isinstance(term, Leave):
+            b.jmp(self._leave(term.state))
+        elif isinstance(term, Dispatch):
+            # (as the baseline's _enter, docs/61)
+            if not term.resumes:
+                b.jmp(self._label(term.start))  # (no generator's: the handlers are entered from their pads)
+            else:
+                ip = b.load(b.add(b.frame, _OBJ.frame_instr_ptr_offset), ty=Ty.L)
+                at = b.sub(ip, b.bytecode)
+                ways = [*((r.offset, r.block) for r in term.resumes), (term.start_offset, term.start)]
+                for offset, target in ways:
+                    other = self._cont()
+                    b.jnz(b.cmp('ceql', at, offset, ty=Ty.W), self._label(target), other)
+                    b.block(other)
+                b.ret(_DEOPT_SENTINEL)  # not a place this code knows: the frame is the interpreter's, untouched
+        elif isinstance(term, Raise):
+            self._sync(term.state)
+            self._lo._note(term.instr)  # noqa: SLF001
+            if term.instr.opinfo.control == 'reraise':
+                self._lo._lower_reraise(term.instr)  # noqa: SLF001
+            else:
+                self._lo._lower_raise(term.instr)  # noqa: SLF001
+        elif isinstance(term, Yield):
+            self._sync(term.state)
+            self._lo._note(term.instr)  # noqa: SLF001
+            self._lo._lower_yield(term.instr)  # noqa: SLF001
+        elif isinstance(term, Send):
+            self._sync(term.state)
+            self._lo._note(term.instr)  # noqa: SLF001
+            self._lo._lower_send(  # noqa: SLF001
+                term.instr, (self._label(term.finished), self._label(term.yielded)))
+        elif isinstance(term, ForIter):
+            self._sync(term.state)
+            self._lo._note(term.instr)  # noqa: SLF001
+            exhausted, body = self._label(term.exhausted), self._label(term.body)
+            if self._graph.observed:
+                self._lo._lower_for_iter(term.instr, (exhausted, body))  # noqa: SLF001
+            else:
+                self._on_side_path(
+                    term.state,
+                    {exhausted: term.exhausted_at, body: term.body_at},
+                    lambda: self._lo._lower_for_iter(term.instr, (exhausted, body)))  # noqa: SLF001
+        else:
+            raise TypeError(term)
+
+    def _handler(self, target: int) -> None:
+        # A handler's block (docs/74): a landing pad has unwound the frame's stack to the handler's level and pushed
+        # the exception, exactly as the interpreter's unwinder does. The handler is a block of the graph, entered
+        # here; one the graph does not have is the interpreter's to run.
+        self._b.block(f'bb{target}', cold=True)
+        entry = self._handler_entries.get(target)
+        if entry is not None:
+            self._b.jmp(self._label(entry))  # (the graph's own block for the handler)
+        else:
+            first: DecodedInstr = self._first_at[target]
+            self._lo._emit_deopt_to_ceval(first)  # noqa: SLF001
+
+    def lower(self) -> Function:
+        lo = self._lo
+        b = self._b
+        order = self._graph.reachable()
+        generics = [op.instr for blk in order for op in blk.ops if isinstance(op, Generic)]
+
+        b.block('start')
+        if lo._header is not None:  # noqa: SLF001
+            b.comment(lo._header)  # noqa: SLF001
+        lo._lp = b.localsplus()  # noqa: SLF001
+        b.fn.meta['localsplus'] = lo._lp  # noqa: SLF001
+        b.fn.meta['nlocalsplus'] = self._nlp
+        # what the baseline lowering's instructions expect of its prologue (its run()): the instrumentation version
+        # at entry, for the checks after calls and on back-edges, and the back-edge check's countdown
+        lo._entry_ivers = b.and_(  # noqa: SLF001
+            b.load(b.add(lo._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L),  # noqa: SLF001
+            ~_OBJ.eval_events_mask)
+        lo._periodic_countdown = None  # noqa: SLF001
+        if any(i.opinfo.name == 'JUMP_BACKWARD' for i in generics):
+            lo._periodic_countdown = b.alloc8(8)  # noqa: SLF001
+            # (1: the first back-edge of an invocation makes the full check - but not where an invocation is a
+            # generator's resumption, which comes through the runtime's own: docs/69)
+            root = self._graph.entry.term
+            resumed = isinstance(root, Dispatch) and bool(root.resumes)
+            b.store(_PERIODIC_EVERY if resumed else 1, lo._periodic_countdown, ty=Ty.L)  # noqa: SLF001
+        lo._send_scratch = None  # noqa: SLF001
+        if any(isinstance(blk.term, Send) for blk in order):
+            lo._send_scratch = b.alloc8(8)  # noqa: SLF001  (where paal_send leaves the value)
+        for block in order:
+            for phi in block.phis:
+                self._homes[phi] = b.alloc8(8)
+        b.jmp(self._label(self._graph.entry))
+
+        for block in order:
+            self._block(block)
+        b.in_loop = False
+
+        done: set[int] = set()
+        emitted = 0
+        # (a landing pad's handler block, and what leaving does, can each ask for more of the other)
+        pads = lo._pad_specs  # noqa: SLF001
+        while emitted < len(self._leaving) or len(done) < len({s.handler.target for s in pads}):
+            for leaving in self._leaving[emitted:]:
+                self._emit_leaving(leaving)
+                emitted += 1
+            for spec in list(lo._pad_specs):  # noqa: SLF001
+                if spec.handler.target not in done:
+                    done.add(spec.handler.target)
+                    self._handler(spec.handler.target)
+        for spec in lo._pad_specs:  # noqa: SLF001
+            lo._emit_pad(spec)  # noqa: SLF001
+
+        if self._oom is not None:
+            b.block(self._oom, cold=True)
+            b.call(self._fn('Py_FatalError'), [(Ty.L, MirConst(ctypes.addressof(_OOM_MESSAGE)))], ty=None)
+            b.ret(0)
+
+        b.block(_ERROR_LABEL, cold=True)
+        lo._emit_traceback_here()  # noqa: SLF001
+        b.jmp(_ERROR_RAW_LABEL)
+        b.block(_ERROR_RAW_LABEL, cold=True)
+        b.ret(0)
+        return b.fn

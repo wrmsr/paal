@@ -18,6 +18,7 @@ import typing as ta
 import pytest
 
 from .. import get_code_state
+from ..api import get_default_engine
 from ..runtime import _RUNTIME
 from ..testing import drive_to_optimized
 from ..testing import jit_session
@@ -249,7 +250,8 @@ def _make() -> dict:
 
 def _optimized(fn, *args) -> dict:  # noqa: ANN001, ANN002
     md = dict(drive_to_optimized(fn, *args))
-    assert md.get('int_locals'), md
+    if get_default_engine() is None:  # (the built-in engine's own plan; another engine keeps numbers its own way)
+        assert md.get('int_locals'), md
     return md
 
 
@@ -312,7 +314,8 @@ def test_which_object_a_name_is_bound_to() -> None:
             assert (same, in_list) == (True, True) == ref['one_object'](a, b)[:2]
             assert n1 is n2 and n1 == a + b and more is (b > 0)
         md = _optimized(ns['copied'], 1000, 2000)
-        assert {ns['copied'].__code__.co_varnames[i] for i in md['int_locals']} == {'n', 'm'}, md
+        if get_default_engine() is None:
+            assert {ns['copied'].__code__.co_varnames[i] for i in md['int_locals']} == {'n', 'm'}, md
         for a, b in ((1000, 2000), (1, 2), (-70000, 3)):
             assert ns['copied'](a, b) == ref['copied'](a, b)
         assert ns['copied'](1000, 2000) == (True, 3000, True)

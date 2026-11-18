@@ -180,7 +180,9 @@ def _drive_engine(
     rounds = 0
     while True:
         md = get_compiled_metadata(fn)
-        if md is not None and md.get('kind') == engine and rounds >= 3:
+        # (an engine hosted on the built-in tiers leaves what it does not take to the built-in optimizing tier)
+        kinds = (engine, 'optimized') if engine == 'hir' else (engine,)
+        if md is not None and md.get('kind') in kinds and rounds >= 3:
             return md
         if time.monotonic() > deadline:
             raise AssertionError(f'{getattr(fn, "__name__", fn)} never compiled under the {engine} engine: {md}')
@@ -190,7 +192,7 @@ def _drive_engine(
             except Exception:  # noqa: BLE001, S110
                 pass
         wait_jit_idle(timeout=max(0.1, deadline - time.monotonic()))
-        if md is not None and md.get('kind') == engine:
+        if md is not None and md.get('kind') in kinds:
             rounds += 1
 
 

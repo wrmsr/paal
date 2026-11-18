@@ -1,0 +1,349 @@
+import dataclasses as dc
+import typing as ta
+
+from ...baseline.frontend import DecodedCode
+from ...baseline.frontend import DecodedInstr
+from .ops import Op
+from .states import FrameState
+from .values import Phi
+from .values import Value
+
+
+##
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Term:
+    """How a block ends."""
+
+    def successors(self) -> ta.Sequence[Block]:
+        return ()
+
+    def operands(self) -> ta.Sequence[Value]:
+        return ()
+
+    def replace_operands(self, repl: ta.Mapping[Value, Value]) -> None:
+        pass
+
+    def retarget(self, old: Block, new: Block) -> None:
+        pass
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Jump(Term):
+    target: Block
+
+    def successors(self) -> ta.Sequence[Block]:
+        return (self.target,)
+
+    def retarget(self, old: Block, new: Block) -> None:
+        if self.target is old:
+            self.target = new
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Branch(Term):
+    """To `then` when the flag `cond` is set, else to `orelse`."""
+
+    cond: Value
+    then: Block
+    orelse: Block
+
+    def successors(self) -> ta.Sequence[Block]:
+        return (self.then, self.orelse)
+
+    def operands(self) -> ta.Sequence[Value]:
+        return (self.cond,)
+
+    def replace_operands(self, repl: ta.Mapping[Value, Value]) -> None:
+        self.cond = repl.get(self.cond, self.cond)
+
+    def retarget(self, old: Block, new: Block) -> None:
+        if self.then is old:
+            self.then = new
+        if self.orelse is old:
+            self.orelse = new
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Return(Term):
+    """Return `value`; `owned`: its reference is this code's to hand over."""
+
+    value: Value
+    owned: bool
+
+    def operands(self) -> ta.Sequence[Value]:
+        return (self.value,)
+
+    def replace_operands(self, repl: ta.Mapping[Value, Value]) -> None:
+        self.value = repl.get(self.value, self.value)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Leave(Term):
+    """The interpreter takes the frame over at `state`: an instruction this code does not run itself."""
+
+    state: FrameState
+
+    def operands(self) -> ta.Sequence[Value]:
+        return tuple(self.state.values())
+
+    def replace_operands(self, repl: ta.Mapping[Value, Value]) -> None:
+        self.state = self.state.replaced(repl)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class ForIter(Term):
+    """
+    FOR_ITER as the baseline lowers it, on the frame as `state` has it: to `body` with the next item left on the
+    frame's stack above the iterator, to `exhausted` with the stack as it was.
+    """
+
+    instr: DecodedInstr
+    state: FrameState
+    exhausted: Block
+    body: Block
+    # the first instruction of the bytecode's block each way: where the interpreter goes on if it must
+    exhausted_at: DecodedInstr
+    body_at: DecodedInstr
+
+    def successors(self) -> ta.Sequence[Block]:
+        return (self.exhausted, self.body)
+
+    def operands(self) -> ta.Sequence[Value]:
+        return tuple(self.state.values())
+
+    def replace_operands(self, repl: ta.Mapping[Value, Value]) -> None:
+        self.state = self.state.replaced(repl)
+
+    def retarget(self, old: Block, new: Block) -> None:
+        if self.exhausted is old:
+            self.exhausted = new
+        if self.body is old:
+            self.body = new
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Raise(Term):
+    """
+    RAISE_VARARGS or RERAISE as the baseline lowers it, on the frame as `state` has it: the exception goes where the
+    baseline's goes - out of the frame, or through a landing pad to a handler.
+    """
+
+    instr: DecodedInstr
+    state: FrameState
+
+    def operands(self) -> ta.Sequence[Value]:
+        return tuple(self.state.values())
+
+    def replace_operands(self, repl: ta.Mapping[Value, Value]) -> None:
+        self.state = self.state.replaced(repl)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Yield(Term):
+    """
+    YIELD_VALUE as the baseline lowers it, on the frame as `state` has it: the frame is left as the interpreter leaves
+    it - to be resumed by this code (`Dispatch`) or by the interpreter - and the value on top of its stack returned.
+    """
+
+    instr: DecodedInstr
+    state: FrameState
+
+    def operands(self) -> ta.Sequence[Value]:
+        return tuple(self.state.values())
+
+    def replace_operands(self, repl: ta.Mapping[Value, Value]) -> None:
+        self.state = self.state.replaced(repl)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Send(Term):
+    """
+    SEND as the baseline lowers it, on the frame as `state` has it: the receiver given the value on top of the stack.
+    To `yielded` with what it yielded in that value's place, to `finished` with what it returned.
+    """
+
+    instr: DecodedInstr
+    state: FrameState
+    finished: Block
+    yielded: Block
+
+    def successors(self) -> ta.Sequence[Block]:
+        return (self.finished, self.yielded)
+
+    def operands(self) -> ta.Sequence[Value]:
+        return tuple(self.state.values())
+
+    def replace_operands(self, repl: ta.Mapping[Value, Value]) -> None:
+        self.state = self.state.replaced(repl)
+
+    def retarget(self, old: Block, new: Block) -> None:
+        if self.finished is old:
+            self.finished = new
+        if self.yielded is old:
+            self.yielded = new
+
+
+class ResumePoint(ta.NamedTuple):
+    offset: int  # the bytecode offset the frame's instr_ptr is at
+    block: Block
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Dispatch(Term):
+    """
+    The ways into code that has more than one - the graph's first block ends in this.
+
+    A generator's code is entered once per resumption (docs/61), wherever the frame was suspended. The frame's
+    instr_ptr says where: at the function's first instruction (`start`: its own call), or just past one of the
+    instructions it is left by (`resumes`), where the frame is whatever was left there - by this code or by the
+    interpreter. Anywhere else, the frame is the interpreter's. Code that is no generator's starts at `start`.
+
+    An exception handler is entered from a landing pad (the baseline's), which has unwound the frame's stack to the
+    handler's level and pushed the exception: `handlers`, by the handler's bytecode offset. Nothing jumps there
+    from this block; they are its successors because that is where they are entered from - outside.
+    """
+
+    start: Block
+    start_offset: int
+    resumes: list[ResumePoint] = dc.field(default_factory=list)
+    handlers: list[ResumePoint] = dc.field(default_factory=list)
+
+    def successors(self) -> ta.Sequence[Block]:
+        return (self.start, *(r.block for r in self.resumes), *(r.block for r in self.handlers))
+
+    def retarget(self, old: Block, new: Block) -> None:
+        if self.start is old:
+            self.start = new
+        self.resumes = [ResumePoint(r.offset, new if r.block is old else r.block) for r in self.resumes]
+        self.handlers = [ResumePoint(r.offset, new if r.block is old else r.block) for r in self.handlers]
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Block:
+    number: int
+    note: str = ''
+    phis: list[Phi] = dc.field(default_factory=list)
+    ops: list[Op] = dc.field(default_factory=list)
+    term: Term | None = None
+    preds: list[Block] = dc.field(default_factory=list)  # a phi's incoming values are in this order
+    loop: bool = False  # in a loop's body
+
+    @property
+    def name(self) -> str:
+        return f'b{self.number}'
+
+    def successors(self) -> ta.Sequence[Block]:
+        return self.term.successors() if self.term is not None else ()
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Graph:
+    decoded: DecodedCode
+    nlocalsplus: int
+    entry: Block
+    blocks: list[Block] = dc.field(default_factory=list)
+    next_value: int = 0
+    # objects the lowered code refers to by address and the code object does not keep alive itself: the compiled
+    # code's metadata holds them for as long as the code
+    pins: list[ta.Any] = dc.field(default_factory=list)
+    # lifted to read the frame again after anything that can run Python, asking nothing (the lifter's `observed`)
+    observed: bool = False
+    # calls of known functions left as calls for want of the callee's profile - which a later compile may have
+    held_back: int = 0
+
+    def add(self, value: Value) -> Value:
+        value.number = self.next_value
+        self.next_value += 1
+        return value
+
+    def new_block(self, note: str = '') -> Block:
+        b = Block(number=len(self.blocks), note=note)
+        self.blocks.append(b)
+        return b
+
+    def values(self) -> ta.Iterator[Value]:
+        for b in self.blocks:
+            yield from b.phis
+            yield from b.ops
+
+    def replace(self, repl: ta.Mapping[Value, Value]) -> None:
+        """Every use of a key of `repl` becomes a use of its value (chains followed)."""
+
+        if not repl:
+            return
+        closed: dict[Value, Value] = {}
+        for old in repl:
+            new = repl[old]
+            seen = {old}
+            while new in repl and new not in seen:
+                seen.add(new)
+                new = repl[new]
+            closed[old] = new
+        for b in self.blocks:
+            for phi in b.phis:
+                phi.replace_operands(closed)
+            for op in b.ops:
+                op.replace_operands(closed)
+            if b.term is not None:
+                b.term.replace_operands(closed)
+
+    def reachable(self) -> list[Block]:
+        """The blocks reachable from the entry, in reverse postorder."""
+
+        seen: set[int] = set()
+        post: list[Block] = []
+        stack: list[tuple[Block, int]] = [(self.entry, 0)]
+        seen.add(id(self.entry))
+        while stack:
+            block, i = stack.pop()
+            succs = block.successors()
+            if i < len(succs):
+                stack.append((block, i + 1))
+                nxt = succs[i]
+                if id(nxt) not in seen:
+                    seen.add(id(nxt))
+                    stack.append((nxt, 0))
+            else:
+                post.append(block)
+        post.reverse()
+        return post
+
+
+def dominators(order: ta.Sequence[Block]) -> dict[Block, Block | None]:
+    """Each block's immediate dominator (None for the entry), for blocks given in reverse postorder."""
+
+    index = {b: i for i, b in enumerate(order)}
+    idom: dict[Block, Block | None] = {order[0]: None}
+
+    def meet(a: Block, b: Block) -> Block:
+        while a is not b:
+            while index[a] > index[b]:
+                a = ta.cast(Block, idom[a])
+            while index[b] > index[a]:
+                b = ta.cast(Block, idom[b])
+        return a
+
+    changed = True
+    while changed:
+        changed = False
+        for b in order[1:]:
+            new: Block | None = None
+            for p in b.preds:
+                if p not in index or (p not in idom and p is not order[0]):
+                    continue
+                new = p if new is None else meet(p, new)
+            if new is not None and idom.get(b) is not new:
+                idom[b] = new
+                changed = True
+    return idom
+
+
+def dominates(idom: ta.Mapping[Block, Block | None], a: Block, b: Block) -> bool:
+    cur: Block | None = b
+    while cur is not None:
+        if cur is a:
+            return True
+        cur = idom.get(cur)
+    return False

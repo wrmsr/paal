@@ -15,7 +15,8 @@ tests run, a process that died.
                           most of it never run again
     --wait S              the longest a round waits for the compile queue to empty before the next (45; --full: 120)
     --rounds N            (3)
-    --engine NAME         another engine than the built-in one (paal.engines): 'rote'
+    --engine NAME         another engine than the built-in one (paal.engines): 'rote', 'hir'
+    --hookless            ... installed with no eval-frame hook (paal.hookless): with --engine hir
     --compile-workers N   compile threads with a worker process each (docs/54): the queue empties that many times
                           sooner. Unless said, as many as there are spare cores per module, up to 4 - and none, which
                           is install()'s own one compile thread in process, when there are no spare cores (--full)
@@ -145,6 +146,7 @@ class Settings(ta.NamedTuple):
     rounds: int = 3
     compile_workers: int = 0
     engine: str | None = None  # another engine (paal.engines) than the built-in one
+    hookless: bool = False  # ... installed with no eval-frame hook (paal.hookless)
 
 
 QUICK = Settings()
@@ -216,7 +218,12 @@ def _run_rounds(module: str, jit: bool, settings: Settings = Settings()) -> dict
         from ..testing import wait_jit_idle  # noqa: PLC0415
 
         if settings.engine is not None:
-            install(threshold=settings.threshold, engine=settings.engine, compile_workers=settings.compile_workers)
+            install(
+                threshold=settings.threshold,
+                engine=settings.engine,
+                compile_workers=settings.compile_workers,
+                hookless=settings.hookless,
+            )
         else:
             install(threshold=settings.threshold, specialize=True, compile_workers=settings.compile_workers)
     warnings.simplefilter('ignore')
@@ -363,7 +370,7 @@ def soak(
     if settings.compile_workers:
         how += f', {settings.compile_workers} compile workers'
     if settings.engine is not None:
-        how += f', the {settings.engine} engine'
+        how += f', the {settings.engine} engine' + (' with no hook' if settings.hookless else '')
     print(
         f'{len(modules)} modules, {differing} differing' + (f' ({known} known)' if known else '') +
         f', {minutes:.1f} min ({how})',
@@ -395,6 +402,8 @@ def _main(argv: list[str]) -> None:
             opts['compile_workers'] = int(next(it))
         elif a == '--engine':
             opts['engine'] = next(it)
+        elif a == '--hookless':
+            opts['hookless'] = True
         elif a.startswith('-'):
             raise SystemExit(__doc__)
         else:

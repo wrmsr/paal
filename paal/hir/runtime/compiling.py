@@ -1,0 +1,168 @@
+"""A code object to native code through the graph: lift, the passes, lower, the shared back end."""
+import dataclasses as dc
+import types
+import typing as ta
+
+from ... import _rt
+from ...baseline.caches import GlobalCacheCells
+from ...baseline.codegen import sym_name
+from ...baseline.frontend import UnsupportedError
+from ...baseline.frontend import decode
+from ...baseline.lowering import bytecode_notes
+from ...codeinfo import CodeInfo
+from ...compiler import CompiledCode
+from ...cpy.pipeline import legalize
+from ...mir.backend import assemble
+from ...mir.backend import comments_enabled
+from ...symbols import SymbolTable
+from ...targets import Target
+from ...targets import get_native_target
+from ..ir.graphs import Graph
+from ..ir.ops import Generic
+from ..ir.printing import format_graph
+from ..ir.verifying import verify
+from ..lifting.errors import HirUnsupportedError
+from ..lifting.lifter import lift
+from ..lowering.mirlowering import Lowerer
+from ..passes.base import Pass
+from ..passes.pipelines import default_passes
+from ..profiles.sites import Profile
+
+
+##
+
+
+KIND = 'hir'
+
+
+@dc.dataclass(frozen=True)
+class Generated:
+    """A code object's machine code for a target, and what it was made from."""
+
+    machine: bytes
+    graph: Graph
+    text: str  # the graph as lowered, printed
+    typed: int  # its instructions that are not bytecode instructions as they are
+    generic: int  # ... and those that are
+    leaves: int  # its typed instructions that can leave to the interpreter
+    sides: int  # ... and those with a path of their own for what may run Python
+    global_cells: GlobalCacheCells | None  # what its LOAD_GLOBALs read through: kept for as long as the code
+
+
+# another function's profile, for a body spliced in: None where there is none
+ProfileSource: ta.TypeAlias = ta.Callable[[types.CodeType], Profile | None]
+
+
+@dc.dataclass(frozen=True)
+class Forcing:
+    """For tests (docs/74): make one instruction of the compile take the way out it otherwise seldom takes."""
+
+    leave: int | None = None  # this one, of those that can leave to the interpreter, always does
+    side: int | None = None  # this one, of those with a path of their own for what may run Python, always takes it
+
+
+def build_graph(
+        code: types.CodeType,
+        profile: Profile,
+        *,
+        passes: ta.Sequence[Pass] | None = None,
+        profiles: ProfileSource | None = None,
+        observed: bool = False,
+) -> Graph:
+    """The graph of `code` as it is lowered: lifted, then every pass, verified after each."""
+
+    ci = CodeInfo.from_raw(_rt.get_code_info(code))
+    try:
+        decoded = decode(code, refuse_instrumented=True)
+    except UnsupportedError as e:
+        raise HirUnsupportedError(e.reason, e.detail) from None
+    graph = lift(code, decoded, nlocalsplus=ci.nlocalsplus, profile=profile, profiles=profiles, observed=observed)
+    verify(graph)
+    for p in default_passes() if passes is None else passes:
+        if p.run(graph):
+            verify(graph)
+    return graph
+
+
+def generate(
+        code: types.CodeType,
+        profile: Profile,
+        *,
+        target: Target | None = None,
+        passes: ta.Sequence[Pass] | None = None,
+        profiles: ProfileSource | None = None,
+        observed: bool = False,
+        force: Forcing | None = None,
+) -> Generated:
+    """
+    The machine code for `code` on `target` (the native one unless said - the code only runs there). Raises
+    HirUnsupportedError for a function this engine does not take.
+    """
+
+    tgt = target if target is not None else get_native_target()
+    comments = comments_enabled()  # (diagnostics only: annotations, never different code - docs/47)
+    graph = build_graph(code, profile, passes=passes, profiles=profiles, observed=observed)
+    helpers = SymbolTable(_rt.get_helper_addrs())
+    globals_read = [
+        op.instr.offset
+        for b in graph.reachable() for op in b.ops
+        if isinstance(op, Generic) and op.instr.opinfo.name == 'LOAD_GLOBAL'
+    ]
+    cells = GlobalCacheCells(globals_read) if globals_read else None
+    lowerer = Lowerer(
+        graph,
+        code,
+        helpers=helpers,
+        name=sym_name(code, KIND),
+        notes=bytecode_notes(code) if comments else None,
+        header=(
+            f'paal {KIND} {code.co_qualname}  {code.co_filename}:{code.co_firstlineno}  ({tgt.arch})'
+        ) if comments else None,
+        global_cells=cells,
+        force_leave=force.leave if force is not None else None,
+        force_side=force.side if force is not None else None,
+    )
+    try:
+        ir = lowerer.lower()
+    except UnsupportedError as e:
+        raise HirUnsupportedError(e.reason, e.detail) from None
+    # reference counts inline on the paths that are not cold, calls behind them (docs/66)
+    mir = legalize(ir, helpers, inline_refcounts='hot')
+    if comments:
+        mir.meta['symbols'] = {addr: name for name, addr in helpers.items()}
+    ops = [op for b in graph.reachable() for op in b.ops if op.rep is not None or isinstance(op, Generic)]
+    generic = sum(1 for op in ops if isinstance(op, Generic))
+    return Generated(
+        assemble(mir, tgt.arch), graph, format_graph(graph), len(ops) - generic, generic, lowerer.leaves,
+        lowerer.sides, cells)
+
+
+def compile_code(
+        code: types.CodeType,
+        profile: Profile,
+        *,
+        metadata: ta.Mapping[str, ta.Any] | None = None,
+        profiles: ProfileSource | None = None,
+        observed: bool = False,
+        force: Forcing | None = None,
+) -> CompiledCode:
+    """`generate` for the native target, as executable memory and the metadata the runtime keeps with it."""
+
+    gen = generate(code, profile, profiles=profiles, observed=observed, force=force)
+    mem = _rt.CodeMemory(len(gen.machine))
+    mem.write(0, gen.machine)
+    mem.make_executable()
+    return CompiledCode(mem, {
+        'kind': KIND,
+        'qualname': code.co_qualname,
+        'code_bytes': len(gen.machine),
+        'typed': gen.typed,
+        'generic': gen.generic,
+        'leaves': gen.leaves,
+        'sides': gen.sides,
+        'held_back': gen.graph.held_back,
+        'observed': gen.graph.observed,
+        'global_cells': gen.global_cells,
+        'pins': tuple(gen.graph.pins),
+        **(metadata or {}),
+    })

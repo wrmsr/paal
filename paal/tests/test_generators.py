@@ -17,6 +17,7 @@ import pytest
 from .. import get_code_state
 from .. import get_compile_failure
 from .. import get_compiled_metadata
+from ..api import get_default_engine
 from ..testing import jit_session
 from ..testing import native_backend
 from ..testing import wait_jit_idle
@@ -244,6 +245,8 @@ def _drain(make: ta.Callable[[], ta.Any]) -> tuple:
 
 def _warm(ns: dict, *names: str, drive: ta.Callable[[], ta.Any], want: str = 'optimized') -> None:
     # drive until each named generator function's code is compiled at `want`
+    if want == 'optimized' and (engine := get_default_engine()) is not None:
+        want = engine  # (the suite run under another engine, conftest --engine: its code is what to wait for)
     for _ in range(40):
         for _ in range(30):
             drive()
@@ -292,7 +295,8 @@ def test_generators_match_the_interpreter(ns: dict) -> None:
             wait_jit_idle()
         compiled = {n: (get_compiled_metadata(ns[n]) or {}).get('kind') for n in (
             'count', 'fib', 'raising', 'returning', 'nested', 'leaves', 'floats', 'mixed', 'managed', 'early_return')}
-        assert set(compiled.values()) == {'optimized'}, compiled
+        # (the suite run under another engine, conftest --engine: its code is what they are compiled to)
+        assert set(compiled.values()) == {get_default_engine() or 'optimized'}, compiled
         # ... and the generator expressions: code objects of their own, in their functions' constants
         for name in ('squares', 'pairs', 'joined'):
             for const in ns[name].__code__.co_consts:

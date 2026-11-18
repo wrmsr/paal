@@ -137,6 +137,10 @@ class InlinePlan:
     # callable being a plain function whose __code__ is this code object, with a NULL self_or_null; the arguments
     # start after it. A pure body reads only its arguments, so which function object carries the code is immaterial.
     code_addr: int = 0
+    # The function version a spliced body's guard compares the function's with (docs/74): the one MAKE_FUNCTION gives
+    # every function of this code object. Anything done to the function since - `f.__code__ = ...`, its defaults, its
+    # closure, PyFunction_SetVectorcall - cleared it, and the body spliced is no longer what a call of it would run.
+    func_version: int = 0
 
     # a two-way method cache's second class (docs/43): its own plan for the same CALL, guarded by its own callable;
     # tried when the first plan's guard misses, before the real call
@@ -710,7 +714,10 @@ def method_plan(
     fn = funcs.get(func_addr) if funcs is not None else None  # the function itself, for its dicts (docs/54)
     if fn is not None:
         pins += [fn.__globals__, _func_builtins(fn)]
+    if not _rt.code_version(callee_code):
+        return None
     return InlinePlan(
+        func_version=_rt.code_version(callee_code),
         func_addr=func_addr,
         callee=callee,
         callee_code=callee_code,
@@ -951,7 +958,10 @@ def ctor_plan(
     if version == 0:
         return None
     n_in = 2 + instr.oparg + (1 if kwnames is not None else 0)
+    if not _rt.code_version(code):
+        return None
     plan = InlinePlan(
+        func_version=_rt.code_version(code),
         func_addr=id(init),
         callee=callee,
         callee_code=code,
@@ -1187,7 +1197,10 @@ def function_call_plan(
     n_in = 2 + instr.oparg
     dicts = function_dicts(callee_code) if any(
         i.opinfo.name == 'LOAD_GLOBAL' for b in callee.blocks if b.label not in cold for i in b.instrs) else None
+    if not _rt.code_version(callee_code):
+        return None
     return InlinePlan(
+        func_version=_rt.code_version(callee_code),
         func_addr=0,
         callee=callee,
         callee_code=callee_code,
@@ -1239,7 +1252,10 @@ def property_plan(
         return None
     pins: list[object] = []
     value_attrs = _resolve_value_attrs(callee, code, recv_type, cold, pins)
+    if not _rt.code_version(code):
+        return None
     return InlinePlan(
+        func_version=_rt.code_version(code),
         func_addr=id(fget),
         callee=callee,
         callee_code=code,

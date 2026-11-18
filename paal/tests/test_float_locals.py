@@ -16,6 +16,7 @@ import typing as ta
 import pytest
 
 from .. import get_code_state
+from ..api import get_default_engine
 from ..runtime import _RUNTIME
 from ..testing import drive_to_optimized
 from ..testing import jit_session
@@ -186,7 +187,8 @@ def _make() -> dict:
 
 def _optimized(fn, *args) -> dict:  # noqa: ANN001, ANN002
     md = dict(drive_to_optimized(fn, *args))
-    assert md.get('float_locals'), md
+    if get_default_engine() is None:  # (the built-in engine's own plan; another engine keeps numbers its own way)
+        assert md.get('float_locals'), md
     return md
 
 
