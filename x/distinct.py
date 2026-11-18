@@ -1,6 +1,11 @@
-import collections, os, sys
+import os
+import sys
+
+
 sys.path.insert(0, os.getcwd())
 from paal.tools import bench
+
+
 for name in sys.argv[1:]:
     src, arg = bench.SUITES['real'][name]
     fn, a = bench._make(src, arg)

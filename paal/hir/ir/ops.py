@@ -247,6 +247,16 @@ class LoadField(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True)
+class GuardIs(Op):
+    """args[0] is the very object `obj` (kept alive by the graph). Else leave through `state`."""
+
+    obj: ta.Any
+
+    def attrs(self) -> str:
+        return getattr(self.obj, '__qualname__', type(self.obj).__name__)
+
+
+@dc.dataclass(eq=False, kw_only=True)
 class GuardFunction(Op):
     """`func` is as it was made: its version is `version`, which assigning its code or defaults clears."""
 
@@ -348,6 +358,13 @@ class FloatCompare(Op):
 @dc.dataclass(eq=False, kw_only=True)
 class IsTrue(Op):
     """Whether args[0], which is True or False, is True."""
+
+    rep: Rep | None = Rep.BOOL
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class BoolOf(Op):
+    """Whether args[0] is True, when it is True or False; anything else leaves through `state`."""
 
     rep: Rep | None = Rep.BOOL
 

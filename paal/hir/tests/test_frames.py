@@ -111,3 +111,49 @@ def test_a_function_whose_frame_is_always_looked_at_stays_this_engines(fn, args)
             assert fn(*args) == want
         assert get_code_state(fn)['deopts'] == before  # (nothing leaves any more)
         assert (get_compiled_metadata(fn) or {}).get('kind') == 'hir'
+
+
+class Meter:
+    def __init__(self, n):
+        self.n = n
+
+    def reading(self):
+        return self.n + 1
+
+
+def read_all(meters):
+    total = 0
+    for m in meters:
+        total = total + m.reading()
+    return total
+
+
+def test_a_spliced_body_steps_aside_for_monitoring_of_its_own_code() -> None:
+    # sys.monitoring.set_local_events on the method's code alone: its events come from a frame, so the call is made
+    meters = [Meter(i) for i in range(9)]
+    want = read_all(meters)
+    mon = sys.monitoring
+    tool = 3
+    with hir_session():
+        for _ in range(60):
+            meters[0].reading()
+        md = drive(read_all, [(meters,)])
+        for _ in range(30):
+            if Meter.reading.__code__ in (get_compiled_metadata(read_all) or md).get('callee_feedback', ()):
+                break
+            for _ in range(80):
+                assert read_all(meters) == want
+            assert wait_jit_idle()
+        assert Meter.reading.__code__ in (get_compiled_metadata(read_all) or {}).get('callee_feedback', ())
+        starts: list = []
+        mon.use_tool_id(tool, 'paal-hir-test')
+        try:
+            mon.register_callback(tool, mon.events.PY_START, lambda code, off: starts.append(code.co_name))
+            mon.set_local_events(tool, Meter.reading.__code__, mon.events.PY_START)
+            assert read_all(meters) == want
+        finally:
+            mon.set_local_events(tool, Meter.reading.__code__, 0)
+            mon.register_callback(tool, mon.events.PY_START, None)
+            mon.free_tool_id(tool)
+        assert starts.count('reading') == len(meters), starts
+        assert read_all(meters) == want

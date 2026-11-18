@@ -21,6 +21,7 @@ import sys
 import time
 import types
 
+
 sys.path.insert(0, os.getcwd())
 
 _GEN = 0x20 | 0x80 | 0x200

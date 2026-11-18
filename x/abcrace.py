@@ -1,6 +1,9 @@
 """abcrace.py : test_threads_asking_while_classes_are_registered's body with no JIT - the interpreter alone.
 Exit 1 if an answer went from yes back to no, or a registered class still answers no at the end."""
-import abc, sys, threading, time
+import abc
+import sys
+import threading
+import time
 
 
 class Shape(abc.ABC):

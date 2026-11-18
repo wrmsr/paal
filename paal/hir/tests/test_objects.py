@@ -11,9 +11,9 @@ import typing as ta
 
 import pytest
 
-from ... import get_compiled_metadata
 from ..testing import check
 from ..testing import drive
+from ..testing import graph_of
 from ..testing import hir_session
 
 
@@ -187,19 +187,7 @@ def test_matches_the_interpreter(fn, typical, others) -> None:
 
 
 def _ops(fn) -> str:
-    # the graph the function's compile was made from, as text
-    from ..ir.printing import format_graph  # noqa: PLC0415
-    from ..profiles.sites import FeedbackProfile  # noqa: PLC0415
-    from ..runtime.compiling import build_graph  # noqa: PLC0415
-
-    md = get_compiled_metadata(fn)
-    assert md is not None
-    callees = md.get('callee_feedback', {})
-    return format_graph(build_graph(
-        fn.__code__,
-        FeedbackProfile(md['feedback']),
-        profiles=lambda c: FeedbackProfile(callees[c]) if c in callees else None,
-    ))
+    return graph_of(fn)
 
 
 def test_a_method_call_is_its_body() -> None:

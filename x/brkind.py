@@ -13,6 +13,7 @@ import pickle
 import struct
 import sys
 
+
 prefix = sys.argv[1]
 with open(prefix + '.meta', 'rb') as f:
     meta = pickle.load(f)

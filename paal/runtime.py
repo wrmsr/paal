@@ -357,15 +357,15 @@ class JitRuntime:
         try:
             while not stop.is_set():
                 request: CompileRequest | None = None
-                if first and hookless.swap_due(swapped_at, now := time.monotonic()):
+                try:
                     # a session with no hook (docs/74): the functions waiting to be given the entry get it, all of
                     # them inside one stop-the-world - here, on the first compile thread, between compiles
-                    try:
+                    if first and hookless.swap_due(swapped_at, now := time.monotonic()):
+                        swapped_at = now
                         self._swapped += _rt.swap_vectorcalls()
                         self._swaps += 1
-                    except MemoryError:
-                        pass
-                    swapped_at = now
+                except MemoryError:
+                    pass  # (as below: nothing this loop does may end the thread for want of memory)
                 try:
                     # (the types the running code noted since the last look, docs/63: held weakly from here on)
                     _rt.settle_noted_types()
@@ -655,6 +655,11 @@ class JitRuntime:
         # a CALL site's recorded callee (docs/43): only a code object this runtime compiled - and so holds weakly and
         # can vouch is alive - resolves
         return self._compiled_metadata.by_address(addr)
+
+    def resolve_code(self, addr: int) -> types.CodeType | None:
+        """A call site's recorded callee, by address: a code object this runtime compiled and holds, or None."""
+
+        return self._resolve_code(addr)
 
     def lookup_feedback(self, code: types.CodeType) -> FeedbackBuffer | None:
         """Another code object's recorded type feedback, for an engine splicing its body into a caller."""

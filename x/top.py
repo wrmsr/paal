@@ -1,4 +1,7 @@
-import json, sys
+import json
+import sys
+
+
 f = sys.argv[1]; top = int(sys.argv[2]) if len(sys.argv) > 2 else 40
 d = json.load(open(f))
 u = d['units']; tot = d['instructions']

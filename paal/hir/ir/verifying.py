@@ -16,6 +16,7 @@ from .graphs import Yield
 from .graphs import dominates
 from .graphs import dominators
 from .ops import BoolNot
+from .ops import BoolOf
 from .ops import BoxBool
 from .ops import BoxFloat
 from .ops import BoxInt
@@ -25,6 +26,7 @@ from .ops import FloatBinary
 from .ops import FloatCompare
 from .ops import Generic
 from .ops import GuardFunction
+from .ops import GuardIs
 from .ops import GuardNoFrameObject
 from .ops import GuardType
 from .ops import GuardUnshadowed
@@ -60,6 +62,7 @@ _ARG_REPS: ta.Mapping[type, tuple[Rep, ...]] = {
     StoreLocal: (Rep.REF,),
     SwapLocal: (Rep.REF,),
     GuardType: (Rep.REF,),
+    GuardIs: (Rep.REF,),
     GuardUnshadowed: (Rep.REF,),
     LoadField: (Rep.REF,),
     UnboxInt: (Rep.REF,),
@@ -75,6 +78,7 @@ _ARG_REPS: ta.Mapping[type, tuple[Rep, ...]] = {
     IsTrue: (Rep.REF,),
     IsNone: (Rep.REF,),
     BoolNot: (Rep.BOOL,),
+    BoolOf: (Rep.REF,),
 }
 
 # the instructions that can leave to the interpreter, and so say with what frame
@@ -82,7 +86,7 @@ _NUMBER_REPS = (Rep.INT, Rep.FLOAT)
 
 _NEEDS_STATE = (
     UnboxInt, UnboxFloat, IntBinary, Generic, GuardNoFrameObject, Release,
-    GuardType, GuardUnshadowed, LoadField, GuardFunction,
+    GuardType, GuardUnshadowed, LoadField, GuardFunction, BoolOf, GuardIs,
 )
 
 

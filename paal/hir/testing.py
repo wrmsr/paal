@@ -9,13 +9,16 @@ import typing as ta
 
 from .. import _rt
 from .. import get_compiled_metadata
+from ..runtime import _RUNTIME
 from ..runtime import shutdown_runtime
 from ..testing import jit_session
 from ..testing import wait_jit_idle
+from .ir.printing import format_graph
 from .profiles.sites import FeedbackProfile
 from .profiles.sites import Profile
 from .runtime.compiling import KIND
 from .runtime.compiling import Forcing
+from .runtime.compiling import build_graph
 from .runtime.compiling import compile_code
 
 
@@ -81,6 +84,29 @@ def drive(
     raise AssertionError(f'{getattr(fn, "__name__", fn)} was not compiled by the {KIND} engine: {md}')
 
 
+def graph_of(fn: ta.Callable[..., ta.Any]) -> str:
+    """
+    The graph `fn`'s attached code was made from, printed. Built with the JIT off on this thread: in a session with
+    a low threshold the lifter's own functions would otherwise get hot, and the compile thread would spend the test
+    compiling the compiler.
+    """
+
+    md = get_compiled_metadata(fn)
+    assert md is not None and md.get('kind') == KIND, md
+    callees = md.get('callee_feedback', {})
+    _rt.set_thread_disabled(True)
+    try:
+        return format_graph(build_graph(
+            fn.__code__,
+            FeedbackProfile(md['feedback']),
+            profiles=lambda c: FeedbackProfile(callees[c]) if c in callees else None,
+            observed=bool(md.get('observed')),
+            dicts=(fn.__globals__, fn.__builtins__),  # type: ignore[attr-defined]
+        ))
+    finally:
+        _rt.set_thread_disabled(False)
+
+
 def check(
         fn: ta.Callable[..., ta.Any],
         typical: ta.Sequence[Args],
@@ -118,6 +144,7 @@ def check(
             feedback = md['feedback']
             code = target.__code__
             callees = md.get('callee_feedback', {})
+            dicts = (target.__globals__, target.__builtins__)  # type: ignore[attr-defined]
 
             def profiles(callee: types.CodeType) -> Profile | None:
                 return FeedbackProfile(callees[callee]) if callee in callees else None
@@ -129,6 +156,8 @@ def check(
                 FeedbackProfile(feedback),
                 metadata={'feedback': feedback, 'callee_feedback': callees},
                 profiles=profiles,
+                dicts=dicts,
+                site_plans=md.get('site_plans'),
                 observed=bool(md.get('observed')),
             ).metadata
             forcings = [Forcing(leave=site) for site in range(plain['leaves'])]
@@ -139,6 +168,8 @@ def check(
                     FeedbackProfile(feedback),
                     metadata={'feedback': feedback, 'callee_feedback': callees},
                     profiles=profiles,
+                    dicts=dicts,
+                    site_plans=md.get('site_plans'),
                     observed=bool(md.get('observed')),
                     force=force,
                 )
@@ -153,10 +184,31 @@ def check(
                 FeedbackProfile(feedback),
                 metadata={'feedback': feedback, 'callee_feedback': callees},
                 profiles=profiles,
+                dicts=dicts,
+                site_plans=md.get('site_plans'),
                 observed=True,
             )
             _rt.attach_code(code, observed.mem, 0, observed.metadata, 0, False)
             for _ in range(2):
                 got = [outcome(fn, a) for a in argsets]
                 assert same(got, want), f'{fn.__name__}: observed\n  got  {got}\n  want {want}'
+            # What is left attached is an ordinary compile again, and the runtime's record of it says so - with the
+            # leaves all of the above made counted as before it: a later session in this process, compiling a
+            # function that shares the code object, is not to take them for the function's own.
+            last = compile_code(
+                code,
+                FeedbackProfile(feedback),
+                metadata={
+                    'feedback': feedback,
+                    'callee_feedback': callees,
+                    'retiers': md.get('retiers', 0),
+                    'deopts_at_compile': _rt.get_code_state(code)['deopts'],
+                },
+                profiles=profiles,
+                dicts=dicts,
+                site_plans=md.get('site_plans'),
+                observed=bool(md.get('observed')),
+            )
+            _RUNTIME.engine_compiled(code, last.metadata)
+            _rt.attach_code(code, last.mem, 0, last.metadata, 0, False)
     return md

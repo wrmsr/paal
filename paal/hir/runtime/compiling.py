@@ -5,6 +5,9 @@ import typing as ta
 
 from ... import _rt
 from ...baseline.caches import GlobalCacheCells
+from ...baseline.codegen import PlansTaken
+from ...baseline.codegen import SitePlans
+from ...baseline.codegen import codegen
 from ...baseline.codegen import sym_name
 from ...baseline.frontend import UnsupportedError
 from ...baseline.frontend import decode
@@ -12,6 +15,7 @@ from ...baseline.lowering import bytecode_notes
 from ...codeinfo import CodeInfo
 from ...compiler import CompiledCode
 from ...cpy.pipeline import legalize
+from ...feedback import FeedbackBuffer
 from ...mir.backend import assemble
 from ...mir.backend import comments_enabled
 from ...symbols import SymbolTable
@@ -49,6 +53,35 @@ class Generated:
     global_cells: GlobalCacheCells | None  # what its LOAD_GLOBALs read through: kept for as long as the code
 
 
+def plan_sites(
+        code: types.CodeType,
+        feedback: FeedbackBuffer,
+        *,
+        callee_feedback: ta.Callable[[types.CodeType], FeedbackBuffer | None] | None = None,
+        resolve_code: ta.Callable[[int], types.CodeType | None] | None = None,
+) -> SitePlans | None:
+    """
+    The built-in optimizing tier's plans for `code`'s instructions, from its recorded feedback - for those of them
+    this engine leaves as they are (docs/74). None where that tier would not compile the code at all.
+    """
+
+    out: list[SitePlans] = []
+    try:
+        codegen(
+            code,
+            registers=True,
+            specialize=feedback,
+            callee_feedback=callee_feedback,
+            resolve_code=resolve_code,
+            plans_out=out,
+        )
+    except PlansTaken:
+        pass
+    except UnsupportedError:
+        return None
+    return out[0] if out else None
+
+
 # another function's profile, for a body spliced in: None where there is none
 ProfileSource: ta.TypeAlias = ta.Callable[[types.CodeType], Profile | None]
 
@@ -68,6 +101,7 @@ def build_graph(
         passes: ta.Sequence[Pass] | None = None,
         profiles: ProfileSource | None = None,
         observed: bool = False,
+        dicts: tuple[dict, dict] | None = None,
 ) -> Graph:
     """The graph of `code` as it is lowered: lifted, then every pass, verified after each."""
 
@@ -76,7 +110,9 @@ def build_graph(
         decoded = decode(code, refuse_instrumented=True)
     except UnsupportedError as e:
         raise HirUnsupportedError(e.reason, e.detail) from None
-    graph = lift(code, decoded, nlocalsplus=ci.nlocalsplus, profile=profile, profiles=profiles, observed=observed)
+    graph = lift(
+        code, decoded,
+        nlocalsplus=ci.nlocalsplus, profile=profile, profiles=profiles, observed=observed, dicts=dicts)
     verify(graph)
     for p in default_passes() if passes is None else passes:
         if p.run(graph):
@@ -92,6 +128,8 @@ def generate(
         passes: ta.Sequence[Pass] | None = None,
         profiles: ProfileSource | None = None,
         observed: bool = False,
+        dicts: tuple[dict, dict] | None = None,
+        site_plans: SitePlans | None = None,
         force: Forcing | None = None,
 ) -> Generated:
     """
@@ -101,14 +139,17 @@ def generate(
 
     tgt = target if target is not None else get_native_target()
     comments = comments_enabled()  # (diagnostics only: annotations, never different code - docs/47)
-    graph = build_graph(code, profile, passes=passes, profiles=profiles, observed=observed)
+    graph = build_graph(code, profile, passes=passes, profiles=profiles, observed=observed, dicts=dicts)
     helpers = SymbolTable(_rt.get_helper_addrs())
     globals_read = [
         op.instr.offset
         for b in graph.reachable() for op in b.ops
         if isinstance(op, Generic) and op.instr.opinfo.name == 'LOAD_GLOBAL'
     ]
-    cells = GlobalCacheCells(globals_read) if globals_read else None
+    if site_plans is not None and site_plans.global_cells is not None:
+        cells: GlobalCacheCells | None = site_plans.global_cells  # (the planner's: every planned global read's)
+    else:
+        cells = GlobalCacheCells(globals_read) if globals_read else None
     lowerer = Lowerer(
         graph,
         code,
@@ -119,6 +160,7 @@ def generate(
             f'paal {KIND} {code.co_qualname}  {code.co_filename}:{code.co_firstlineno}  ({tgt.arch})'
         ) if comments else None,
         global_cells=cells,
+        site_plans=site_plans,
         force_leave=force.leave if force is not None else None,
         force_side=force.side if force is not None else None,
     )
@@ -144,11 +186,14 @@ def compile_code(
         metadata: ta.Mapping[str, ta.Any] | None = None,
         profiles: ProfileSource | None = None,
         observed: bool = False,
+        dicts: tuple[dict, dict] | None = None,
+        site_plans: SitePlans | None = None,
         force: Forcing | None = None,
 ) -> CompiledCode:
     """`generate` for the native target, as executable memory and the metadata the runtime keeps with it."""
 
-    gen = generate(code, profile, profiles=profiles, observed=observed, force=force)
+    gen = generate(
+        code, profile, profiles=profiles, observed=observed, dicts=dicts, site_plans=site_plans, force=force)
     mem = _rt.CodeMemory(len(gen.machine))
     mem.write(0, gen.machine)
     mem.make_executable()
@@ -163,6 +208,8 @@ def compile_code(
         'held_back': gen.graph.held_back,
         'observed': gen.graph.observed,
         'global_cells': gen.global_cells,
+        # (kept with the code: the plans, for a compile of the same made again; and what they bake by address)
+        'site_plans': site_plans,
         'pins': tuple(gen.graph.pins),
         **(metadata or {}),
     })

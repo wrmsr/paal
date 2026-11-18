@@ -1,5 +1,10 @@
 """buckets.py WORKLOAD : a unit of work's instructions by what they are for, under each engine (from the stepped runs)."""
-import json, os, re, sys
+import json
+import os
+import re
+import sys
+
+
 name = sys.argv[1]
 CATS = [
     ('the eval loop', r'^_PyEval_EvalFrameDefault'),

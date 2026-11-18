@@ -4,10 +4,17 @@ For each conditional site in generated code that was taken every time it ran (st
 it and its target (what it skips), as mnemonics; the N most common shapes, by taken executions a unit. And the
 instructions just before an indirect call (how the target got into the register).
 """
-import array, bisect, collections, pickle, sys
+import array
+import bisect
+import collections
+import pickle
+import sys
+
+
 sys.path.insert(0, '.')
 from paal.pyasm.arches import Arch
 from paal.pyasm.disasm.sweeps import disassemble
+
 
 prefix = sys.argv[1]
 top = int(sys.argv[2]) if len(sys.argv) > 2 else 25

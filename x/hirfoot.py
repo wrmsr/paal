@@ -1,0 +1,46 @@
+"""
+What one request of a real-program workload executes (paal.tools.footprint: single-stepped), under the built-in
+optimizing tier and under the hir engine: instructions by region, and the functions outside generated code.
+
+    ./python x/hirfoot.py sql_render [builtin|hir|hookless ...]       (builtin and hir unless said)
+"""
+import subprocess
+import sys
+
+
+def one(name: str, engine: str) -> None:
+    from paal.tools import footprint
+
+    def prepare():
+        import paal
+        from paal.testing import wait_jit_idle
+        from paal.tools import bench
+
+        src, arg = bench.SUITES['real'][name]
+        fn, a = bench._make(src, arg)
+        if engine == 'builtin':
+            paal.install(threshold=20, specialize=True, compile_workers=4)
+        else:
+            paal.install(threshold=20, engine='hir', compile_workers=4, hookless=engine == 'hookless')
+        for _ in range(30):
+            for _ in range(5):
+                fn(a)
+            wait_jit_idle(timeout=120.0)
+        for _ in range(20):
+            fn(1)
+        return lambda: fn(1)
+
+    print(f'== {name}, {engine}: one request', flush=True)
+    print(footprint.render(footprint.measure(prepare), top=16), flush=True)
+
+
+def main() -> None:
+    if len(sys.argv) == 4 and sys.argv[1] == '--one':
+        one(sys.argv[2], sys.argv[3])
+        return
+    for engine in sys.argv[2:] or ['builtin', 'hir']:
+        subprocess.run([sys.executable, __file__, '--one', sys.argv[1], engine], check=True)
+
+
+if __name__ == '__main__':
+    main()

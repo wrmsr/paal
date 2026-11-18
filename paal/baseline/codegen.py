@@ -1648,6 +1648,39 @@ def _plan_feedback(decoded: DecodedCode) -> FeedbackBuffer | None:
     return FeedbackBuffer(sites, nwords)
 
 
+class PlansTaken(Exception):  # noqa: N818
+    """codegen(plans_out=...) has handed its plans over, and lowered nothing."""
+
+
+@dc.dataclass(frozen=True, kw_only=True)
+class SitePlans:
+    """
+    The optimizing tier's plans for single instructions - each a cache or a known call lowered on the frame, with the
+    stack effect its instruction has - for an engine that lowers the code itself and leaves instructions as they are
+    (paal.hir, docs/74). What the plans bake by address is in `keepalive`: held for as long as the code.
+    """
+
+    method_cache: ta.Mapping[int, MethodCacheEntry]
+    poly_method_cache: ta.Mapping[int, tuple[MethodCacheEntry, ...]]
+    # the offsets of LOAD_ATTRs planned together with the PUSH_NULL after them, and of those PUSH_NULLs: one
+    # instruction then does the other's work, which an engine that lifts them one by one cannot use
+    fused: frozenset[int]
+    attr_cache: ta.Mapping[int, AttrCacheEntry]
+    class_values: ta.Mapping[int, ClassValueEntry]
+    class_attrs: ta.Mapping[int, ClassAttrEntry]
+    store_cache: ta.Mapping[int, ta.Any]
+    known_calls: ta.Any
+    # The plans that replace a whole call, a constructor or a property read (the lowering's keywords, by name): a
+    # body spliced in with its own scratch frame, a record built in place, a C function or a builtin called
+    # directly. Each is still one instruction's lowering; the lowering's prologue allocates what they run in.
+    calls: ta.Mapping[str, ta.Any]
+    # the cells every planned global read goes through - the code's own LOAD_GLOBALs, a spliced body's, a record
+    # constructor's namespace check - and the form each of the code's own was found in
+    global_cells: GlobalCacheCells | None
+    global_forms: ta.Mapping[int, str]
+    keepalive: list[object]
+
+
 def codegen(
         code: types.CodeType,
         *,
@@ -1664,7 +1697,10 @@ def codegen(
         despecialize: frozenset[int] | None = None,
         global_forms_hint: ta.Mapping[int, str] | None = None,
         global_dicts_hint: tuple[int, int] | None = None,
+        plans_out: list[SitePlans] | None = None,
 ) -> Codegen:
+    # `plans_out`: for an engine that lowers the code itself (paal.hir) and wants this one's plans for the
+    # instructions it leaves as they are - they are appended, and nothing is lowered (PlansTaken is raised).
     tgt = target if target is not None else get_native_target()
     comments = comments_enabled()  # (diagnostics only: annotations, never different code - docs/47)
     # (the optimizing tier only: the baseline lowers everything generic by design)
@@ -2030,6 +2066,38 @@ def codegen(
                 exclude=loop_carry.carried if loop_carry is not None else (),
                 small_ints=small_int_range(),
             )
+
+    if plans_out is not None:
+        # (every call of one known function, here: the calls this tier would splice are calls to that engine unless
+        # it splices them itself)
+        if specialize is not None:
+            known_calls, every_known_keep = _plan_known_calls(decoded, call_callees, set())
+            keepalive = [*(keepalive or ()), *every_known_keep]
+        plans_out.append(SitePlans(
+            method_cache=dict(method_cache or {}),
+            poly_method_cache=dict(poly_method_cache or {}),
+            fused=frozenset(fused_nulls) | frozenset(fused_nulls.values()),
+            attr_cache={**(attr_cache or {}), **method_form_values},
+            class_values=dict(class_values or {}),
+            class_attrs=dict(class_attrs or {}),
+            store_cache=dict(store_cache or {}),
+            known_calls=known_calls,
+            calls=dict(
+                inline_plans=inline_plans,
+                property_plans=property_plans,
+                property_calls=property_calls,
+                record_ctors=record_ctors,
+                builtin_calls=builtin_calls,
+                dunder_calls=dunder_calls,
+                ctor_splices=ctor_splices,
+                c_calls=c_calls,
+                super_attrs=super_attrs,
+            ),
+            global_cells=global_cells,
+            global_forms=dict(global_forms or {}),
+            keepalive=list(keepalive or ()),
+        ))
+        raise PlansTaken
 
     # SymbolTable resolves the _rt shims from the helper table and plain CPython exports (PyObject_Format, the
     # _PyEval_BinaryOps table, ...) directly via ctypes.pythonapi - the generated code calls CPython guts by address.

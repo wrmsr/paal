@@ -12,6 +12,7 @@ import pytest
 from ... import get_compiled_metadata
 from ..testing import check
 from ..testing import drive
+from ..testing import graph_of
 from ..testing import hir_session
 
 
@@ -132,13 +133,9 @@ def test_matches_the_interpreter(fn, subject, typical, others) -> None:
 
 
 def test_a_number_stays_one_between_yields() -> None:
-    from ..ir.printing import format_graph  # noqa: PLC0415
-    from ..profiles.sites import FeedbackProfile  # noqa: PLC0415
-    from ..runtime.compiling import build_graph  # noqa: PLC0415
-
     with hir_session():
-        md = drive(all_of, [(running, _FLOATS, 1.5)], until=running)
-        text = format_graph(build_graph(running.__code__, FeedbackProfile(md['feedback'])))
+        drive(all_of, [(running, _FLOATS, 1.5)], until=running)
+        text = graph_of(running)
         assert 'dispatch start' in text and '\n    yield' in text, text
         assert 'FloatBinary add' in text and 'FloatBinary mul' in text, text
         # the running total is a machine number round the loop, given its object where the frame is left

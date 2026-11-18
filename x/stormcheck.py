@@ -1,13 +1,21 @@
 """stormcheck.py WORKLOAD OUT : real.py's `time` flow exactly (wait_jit_idle each window), with each request counted by
 code object; once a window past 30 s still brings 20 requests, say which codes and what their state is, and stop."""
-import collections, dis, json, os, sys, time
+import collections
+import dis
+import json
+import os
+import sys
+import time
+
+
 sys.path.insert(0, os.getcwd())
-from paal import install
 from paal import _rt
+from paal import install
 from paal.runtime import _RUNTIME
 from paal.testing import wait_jit_idle
 from paal.tools import bench
 from paal.tools.bench_real import REAL_WORKLOADS
+
 
 name, out = sys.argv[1], sys.argv[2]
 src, arg = REAL_WORKLOADS[name]

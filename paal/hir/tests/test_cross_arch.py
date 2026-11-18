@@ -19,6 +19,7 @@ from ..profiles.sites import FeedbackProfile
 from ..profiles.sites import Profile
 from ..runtime.compiling import KIND
 from ..runtime.compiling import generate
+from ..runtime.compiling import plan_sites
 from ..testing import hir_session
 
 
@@ -61,7 +62,14 @@ def test_everything_compiled_assembles_for_both_architectures(suite: str) -> Non
                 for arch in ('arm64', 'amd64'):
                     try:
                         gen = generate(
-                            fn.__code__, FeedbackProfile(fb), target=Target(arch, 'linux'), profiles=_profiles)
+                            fn.__code__,
+                            FeedbackProfile(fb),
+                            target=Target(arch, 'linux'),
+                            profiles=_profiles,
+                            # (with the optimizing tier's plans for what stays as it is, as the engine compiles)
+                            site_plans=plan_sites(
+                                fn.__code__, fb, callee_feedback=lambda c: feedback_of(get_compiled_metadata(c))),
+                        )
                     except HirUnsupportedError:
                         continue  # (what was spliced in natively may since have changed its mind)
                     assert len(gen.machine) > 0, (name, fn.__qualname__, arch)

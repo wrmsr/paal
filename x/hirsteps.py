@@ -14,6 +14,7 @@ from collections import Counter
 from pathlib import Path
 from unittest.mock import patch
 
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
@@ -21,12 +22,12 @@ LOW, HIGH = 100, 200
 
 
 def measure(case: str, engine: str, n: int) -> None:
+    import hirshow
+    from calltrace import Symbols
+
     import paal
     from paal import testing
     from paal.tools import footprint
-
-    import hirshow
-    from calltrace import Symbols
 
     fn, args = hirshow.CASES[case]
     seq = args[0]

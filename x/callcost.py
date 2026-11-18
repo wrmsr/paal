@@ -23,9 +23,10 @@ cancelled. `empty` is the loop alone; the table prints each variant's cost over 
 import os
 import sys
 
+
 sys.path.insert(0, os.getcwd())
 
-SRC = '''
+SRC = """
 class O:
     def __init__(self):
         self.k = self
@@ -155,7 +156,7 @@ def gen(n):
     o = O()
     for x in o.gen([o] * n):
         pass
-'''
+"""
 
 VARIANTS = (
     'empty', 'spliced', 'method', 'function', 'kw', 'ex', 'ex_kw', 'varargs', 'dunder_call', 'class_init',

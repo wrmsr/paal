@@ -1798,6 +1798,10 @@ paal_rt_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("function_defaults_offset", offsetof(PyFunctionObject, func_defaults));
     PAAL_LAYOUT("function_builtins_offset", offsetof(PyFunctionObject, func_builtins));
     PAAL_LAYOUT("function_version_offset", offsetof(PyFunctionObject, func_version));
+    // a code object's own monitoring - sys.monitoring.set_local_events - which a body spliced into a caller must
+    // step aside for, as a frame of its own would (docs/74): the data, and in it the tools by local event
+    PAAL_LAYOUT("code_monitoring_offset", offsetof(PyCodeObject, _co_monitoring));
+    PAAL_LAYOUT("monitoring_local_tools_offset", offsetof(_PyCoMonitoringData, local_monitors));
     PAAL_LAYOUT("type_type_addr", reinterpret_cast<uintptr_t>(&PyType_Type));
     PAAL_LAYOUT("super_type_addr", reinterpret_cast<uintptr_t>(&PySuper_Type));  // LOAD_SUPER_ATTR's guard (docs/54)
     PAAL_LAYOUT("module_type_addr", reinterpret_cast<uintptr_t>(&PyModule_Type));
@@ -1892,6 +1896,10 @@ paal_rt_get_rote_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("heaptype_cached_keys_offset", offsetof(PyHeapTypeObject, ht_cached_keys));
     // PyFunctionObject, PyCodeObject
     PAAL_LAYOUT("function_version_offset", offsetof(PyFunctionObject, func_version));
+    // a code object's own monitoring - sys.monitoring.set_local_events - which a body spliced into a caller must
+    // step aside for, as a frame of its own would (docs/74): the data, and in it the tools by local event
+    PAAL_LAYOUT("code_monitoring_offset", offsetof(PyCodeObject, _co_monitoring));
+    PAAL_LAYOUT("monitoring_local_tools_offset", offsetof(_PyCoMonitoringData, local_monitors));
     PAAL_LAYOUT("function_code_offset", offsetof(PyFunctionObject, func_code));
     PAAL_LAYOUT("function_globals_offset", offsetof(PyFunctionObject, func_globals));
     PAAL_LAYOUT("function_builtins_offset", offsetof(PyFunctionObject, func_builtins));

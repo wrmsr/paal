@@ -40,6 +40,7 @@ as known, not counted.
 """
 import concurrent.futures as cf
 import gc
+import importlib
 import io
 import json
 import os
@@ -226,6 +227,16 @@ def _run_rounds(module: str, jit: bool, settings: Settings = Settings()) -> dict
             )
         else:
             install(threshold=settings.threshold, specialize=True, compile_workers=settings.compile_workers)
+        if settings.hookless:
+            # With no hook the interpreter's frames are counted by sys.monitoring, and CPython instruments a code
+            # object - which allocates - the first time it starts after that was switched on. The function that ends
+            # an allocation-failure window is called inside the window: started for that first time there, it would
+            # raise, and the failures would never end. So it is started once now. (A program's own functions first
+            # called while allocation fails do raise MemoryError at their start in this mode: CAVEATS.md.)
+            try:
+                importlib.import_module('_testcapi').remove_mem_hooks()
+            except ImportError:
+                pass
     warnings.simplefilter('ignore')
     rounds: list[dict[str, ta.Any]] = []
     for n in range(settings.rounds):

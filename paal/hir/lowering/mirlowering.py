@@ -22,7 +22,9 @@ import typing as ta
 
 from ... import _rt
 from ...baseline.caches import GlobalCacheCells
+from ...baseline.codegen import SitePlans
 from ...baseline.frontend import DecodedInstr
+from ...baseline.lowering import _C_CALL_MAX_ARGS
 from ...baseline.lowering import _DEOPT_SENTINEL
 from ...baseline.lowering import _ERROR_LABEL
 from ...baseline.lowering import _ERROR_RAW_LABEL
@@ -47,6 +49,7 @@ from ..ir.graphs import Return
 from ..ir.graphs import Send
 from ..ir.graphs import Yield
 from ..ir.ops import BoolNot
+from ..ir.ops import BoolOf
 from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
@@ -60,6 +63,7 @@ from ..ir.ops import FloatBinary
 from ..ir.ops import FloatCompare
 from ..ir.ops import Generic
 from ..ir.ops import GuardFunction
+from ..ir.ops import GuardIs
 from ..ir.ops import GuardNoFrameObject
 from ..ir.ops import GuardType
 from ..ir.ops import GuardUnshadowed
@@ -110,7 +114,7 @@ _Held: ta.TypeAlias = dict[int, StackEntry]  # frame slot -> the stack entry it 
 # the typed instructions that can leave to the interpreter through their frame state
 _CAN_LEAVE = (
     UnboxInt, UnboxFloat, IntBinary, FloatBinary, GuardNoFrameObject, Release,
-    GuardType, GuardUnshadowed, LoadField, GuardFunction,
+    GuardType, GuardUnshadowed, LoadField, GuardFunction, BoolOf, GuardIs,
 )
 
 
@@ -166,6 +170,7 @@ class Lowerer:
             notes: dict[int, str] | None = None,
             header: str | None = None,
             global_cells: GlobalCacheCells | None = None,
+            site_plans: SitePlans | None = None,
             force_leave: int | None = None,
             force_side: int | None = None,
     ) -> None:
@@ -195,6 +200,9 @@ class Lowerer:
             # the LOAD_GLOBALs that stay bytecode instructions read through the baseline's self-filling cells
             # (docs/42): the versions of the dicts' keys compared, one load
             global_cells=global_cells,
+            # ... and the other instructions that stay themselves are lowered with the optimizing tier's plans for
+            # them, where it has one (docs/74): its attribute and method caches, its known calls
+            **self._host_plans(graph, site_plans),
         )
         self._b = self._lo._b  # noqa: SLF001
         self._nlp = graph.nlocalsplus
@@ -211,6 +219,37 @@ class Lowerer:
         self._leave_labels: dict[tuple[int, tuple[tuple[int, int, bool], ...]], str] = {}
         self._k = 0
         self._oom: str | None = None
+
+    @staticmethod
+    def _host_plans(graph: Graph, plans: SitePlans | None) -> dict[str, ta.Any]:
+        if plans is None:
+            return {}
+        # (only at instructions the graph left as they are, and none of those planned two instructions at a time)
+        generic = {
+            op.instr.offset
+            for block in graph.reachable() for op in block.ops
+            if isinstance(op, Generic)
+        } - plans.fused
+
+        def at(planned: ta.Mapping[int, ta.Any]) -> dict[int, ta.Any] | None:
+            return {off: p for off, p in planned.items() if off in generic} or None
+
+        return dict(
+            method_cache=at(plans.method_cache),
+            poly_method_cache=at(plans.poly_method_cache),
+            attr_cache=at(plans.attr_cache),
+            class_values=at(plans.class_values),
+            class_attrs=at(plans.class_attrs),
+            store_cache=at(plans.store_cache),
+            known_calls=at(plans.known_calls) if isinstance(plans.known_calls, dict) else None,
+            # (the call plans, each keyed by its instruction's offset: a dict's entries kept where the graph left
+            # the instruction as it is; the two that are sets of offsets likewise)
+            **{
+                name: (at(planned) if isinstance(planned, dict) else planned)
+                for name, planned in plans.calls.items()
+                if planned
+            },
+        )
 
     # small things
 
@@ -501,6 +540,11 @@ class Lowerer:
             out = b.sr_is_true(self._val(op.args[0]))
         elif isinstance(op, IsNone):
             out = b.sr_is_none(self._val(op.args[0]))
+        elif isinstance(op, BoolOf):
+            out = b.sr_is_true(self._val(op.args[0]))
+            # (one of the two it must be: or-ed, so the test is one branch)
+            either = b.or_(out, b.sr_is_false(self._val(op.args[0])), ty=Ty.W)
+            self._must(either, check.not_none(op.state))
         elif isinstance(op, BoolNot):
             out = b.cmp('ceqw', self._val(op.args[0]), 0, ty=Ty.W)
         elif isinstance(op, GuardType):
@@ -530,9 +574,26 @@ class Lowerer:
             # (a counted reference always: the value is held where no collector looks)
             out = b.sr_try_new_compare(slot, value, strong=True)
             self._must(b.cmp('cnel', out, 0, ty=Ty.W), state)
+        elif isinstance(op, GuardIs):
+            self._must(
+                b.cmp('ceql', self._obj(op.args[0]), id(op.obj), ty=Ty.W), check.not_none(op.state))
         elif isinstance(op, GuardFunction):
+            state = check.not_none(op.state)
             version = b.load_u32(b.copy(id(op.func) + _OBJ.function_version_offset))
-            self._must(b.cmp('ceqw', version, op.version, ty=Ty.W), check.not_none(op.state))
+            self._must(b.cmp('ceqw', version, op.version, ty=Ty.W), state)
+            # ... and nothing is monitoring the function's code itself (sys.monitoring.set_local_events): a body
+            # spliced in has no frame for its events to come from, so the call is the interpreter's. (The code is
+            # the function's while its version stands. Eleven bytes of tools by event, read as two words.)
+            monitoring = b.load(b.copy(id(op.func.__code__) + _OBJ.code_monitoring_offset), ty=Ty.L)
+            watched = self._cont(cold=True)
+            quiet = self._cont()
+            b.jnz_nonnull(monitoring, watched, quiet)
+            b.block(watched, cold=True)
+            tools = b.add(monitoring, _OBJ.monitoring_local_tools_offset)
+            any_tool = b.or_(b.load(tools, ty=Ty.L), b.load(b.add(tools, 3), ty=Ty.L))
+            self._must(b.cmp('ceql', any_tool, 0, ty=Ty.W), state)
+            b.jmp(quiet)
+            b.block(quiet)
         elif isinstance(op, GuardNoFrameObject):
             frame_obj = b.load(b.add(b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
             none = self._cont()
@@ -771,6 +832,18 @@ class Lowerer:
             root = self._graph.entry.term
             resumed = isinstance(root, Dispatch) and bool(root.resumes)
             b.store(_PERIODIC_EVERY if resumed else 1, lo._periodic_countdown, ty=Ty.L)  # noqa: SLF001
+        # what the optimizing tier's call plans run in (its prologue's, docs/45-54): a word the builtin paths meet
+        # in, the direct C calls' argument vector, and a scratch frame for each body spliced in
+        spliced = [
+            *lo._inline_plans.values(), *lo._property_plans.values(), *lo._ctor_splices.values()]  # noqa: SLF001
+        if lo._builtin_calls or any(sub.builtin_calls for plan in spliced for sub in plan.tree()):  # noqa: SLF001
+            lo._builtin_scratch = b.alloc8(8)  # noqa: SLF001
+        if lo._c_calls:  # noqa: SLF001
+            lo._ccall_scratch = b.alloc8(8 * (3 + _C_CALL_MAX_ARGS))  # noqa: SLF001
+        for plan in spliced:
+            for sub in plan.tree():
+                lo._plan_scratch[id(sub)] = b.alloc8(sub.callee_framesize * 8 + 8)  # noqa: SLF001
+                b.fn.meta.setdefault('private_bases', []).append(lo._plan_scratch[id(sub)])  # noqa: SLF001
         lo._send_scratch = None  # noqa: SLF001
         if any(isinstance(blk.term, Send) for blk in order):
             lo._send_scratch = b.alloc8(8)  # noqa: SLF001  (where paal_send leaves the value)

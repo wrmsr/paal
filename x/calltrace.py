@@ -12,10 +12,12 @@ import os
 import subprocess
 import sys
 
+
 sys.path.insert(0, os.getcwd())
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import callcost  # noqa: E402
+
 
 N = 200
 
@@ -112,7 +114,7 @@ def one_iteration(got, sym, variant):
     counts = collections.Counter()
     for pc in pcs:
         name, _, path = sym.where(pc)
-        if path == '' and name.startswith(f'generated: {variant} ') or (
+        if (path == '' and name.startswith(f'generated: {variant} ')) or (
                 path != '' and name.startswith('_PyEval_EvalFrameDefault')):
             counts[pc] += 1
     anchors = sorted(pc for pc, c in counts.items() if N <= c <= N + 2)

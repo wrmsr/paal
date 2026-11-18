@@ -1,5 +1,9 @@
 """sim2.py PREFIX : sim.py's caches again with a 1024-entry L2 iTLB, and a next-line prefetch variant of the L1i."""
-import array, collections, pickle, sys
+import array
+import collections
+import pickle
+import sys
+
 
 prefix = sys.argv[1]
 meta = pickle.load(open(prefix + '.meta', 'rb'))

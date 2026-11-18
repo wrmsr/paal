@@ -123,8 +123,8 @@ each entry gets added when a case is met, without waiting for a full audit.
   allocates (ten lines show it with no JIT at all - docs/66); paal brings the thread. CPython's own tests assume
   the collection they ask for (`test_list.test_free_after_iterating`, `test_descr.test_cycle_through_dict`), and
   `paal.tools.soak` gives it to them, by asking again.
-- **No stop-the-world pauses from the compiler** (docs/63): it neither walks the heap nor the classes to find
-  anything - the running code hands it what it needs. One thing is deferred by it, a little: a class first seen by
+- **No stop-the-world pauses from the compiler** (docs/63; but see the mode with no hook, below): it neither walks
+  the heap nor the classes to find anything - the running code hands it what it needs. One thing is deferred by it, a little: a class first seen by
   instrumented baseline code is held by the runtime until a compile thread next polls or reads feedback out (10 to
   50 ms; a compile in flight can stretch it to the gap between two of its readouts). The collector's own pauses
   remain, and the compile thread's allocations bring collections on sooner.
@@ -150,3 +150,49 @@ each entry gets added when a case is met, without waiting for a full audit.
 - **Instrumentation of a running frame.** When `sys.monitoring` or a debugger is enabled while a jitted frame runs,
   the frame moves to the interpreter at its next call boundary or back-edge (docs/41). Events between the enabling and
   that point are not reported for that frame.
+
+## The hir engine (`install(engine='hir')`, docs/74)
+
+What is said above of the optimizing tier's values outside the frame holds for it in kind; these are its own terms.
+
+- **Not yet sound: one unexplained crash.** A full soak under this engine died once of a segmentation fault (in
+  `test.test_dynamic`, on cfc27da; docs/74, section 8, "One crash") and has not been made to do it again. Until it
+  is found, this engine is for work on the engine. `./python x/soakrerun.py test.test_dynamic` reruns it under gdb.
+
+- **Locals kept as machine numbers.** A local the result of typed arithmetic is stored to has no object until
+  something needs one: its frame slot goes on showing what it showed. Everything that can look from this thread -
+  a callee, a signal's handler, an iterator's `__next__`, a finalizer, a traceback - finds the real value: the
+  local gets its object first. Another thread reading this thread's frame while it is between two such points
+  (`sys._current_frames()`) can see the earlier value.
+- **Which object a number is.** When such a local gets its object, it is the one its slot already shows if that
+  is an int or a float of exactly its value, and a new one otherwise. So a local not stored to stays one object,
+  as in the interpreter; and `x = x + 0.0` can leave `x` the object it was, where the interpreter makes a new one
+  (the language allows either for immutable values).
+- **Spliced calls have no frames**, as inlined ones above. A body is spliced only if it reads, computes and
+  returns, so nothing can run inside it that would look.
+- **A frame with a frame object is handed to the interpreter** at the next call it makes, unless the function has
+  been compiled to read its frame afresh after every call (which it is after leaving 64 times). Nothing differs
+  but speed.
+- **Out of memory while a frame is being handed to the interpreter is fatal** (`Py_FatalError`): the frame is
+  then neither this code's nor the interpreter's.
+
+## With no eval-frame hook (`install(engine='hir', hookless=True)`, paal.hookless)
+
+- **Stop-the-world pauses.** Unlike everything above (docs/63), this mode makes them: a function's `vectorcall`
+  is changed inside one, as CPython's own `PyFunction_SetVectorcall` changes it. They are batched - at most one
+  every 50 ms, and none when no function is waiting - on the compile thread.
+- **Functions keep the entry.** After `shutdown()` a function that was given paal's entry still has it; it then
+  runs the function in the interpreter. Its version stays cleared, so the interpreter no longer specializes calls
+  of it (`dis.dis(..., adaptive=True)` shows the generic `CALL`).
+- **`sys.monitoring`'s optimizer tool id (5) is paal's** while such a session is installed, with `PY_START`
+  enabled globally: `sys.monitoring.get_tool(5)` is `'paal'`, and a program that wants that id cannot install.
+- **Generators and coroutines run in the interpreter.** Only the hook sees a generator's frame resumed.
+- **Out of memory at a function's first call.** CPython instruments a code object the first time it starts while
+  monitoring is on, and that allocates: with every allocation failing (`_testcapi.set_nomemory`), a function called
+  for the first time raises MemoryError at its start, where the interpreter alone would have run it. CPython's
+  `test_bytes` and `test_str` end their allocation-failure windows with such a call; `paal.tools.soak` makes that
+  one call beforehand.
+- **The interpreter is CPython's own**, with its specialized instructions. One difference from the mode with the
+  hook follows: a property's getter given another vectorcall (`PyFunction_SetVectorcall`) is still run as it was
+  at a read the interpreter has specialized - as in CPython with no JIT. Under the hook it is honoured.
+

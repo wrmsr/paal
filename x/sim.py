@@ -1,7 +1,15 @@
 """sim.py PREFIX : simulate an instruction cache, iTLB and BTB over a stepped pc trace; report the steady half."""
-import array, bisect, collections, os, pickle, sys
+import array
+import bisect
+import collections
+import os
+import pickle
+import sys
+
+
 sys.path.insert(0, os.getcwd())
 from paal.tools import footprint
+
 
 prefix = sys.argv[1]
 meta = pickle.load(open(prefix + '.meta', 'rb'))

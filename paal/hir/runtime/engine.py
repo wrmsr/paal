@@ -21,6 +21,7 @@ from ..profiles.sites import FeedbackProfile
 from ..profiles.sites import Profile
 from .compiling import KIND
 from .compiling import compile_code
+from .compiling import plan_sites
 
 
 ##
@@ -113,6 +114,9 @@ class HirEngine:
                 metadata={'feedback': feedback, 'callee_feedback': callees, 'retiers': retiers},
                 profiles=profiles,
                 observed=observed,
+                dicts=dicts,
+                site_plans=plan_sites(
+                    code, feedback, callee_feedback=runtime.lookup_feedback, resolve_code=runtime.resolve_code),
             )
         except HirUnsupportedError as e:
             self.refused[e.reason] = self.refused.get(e.reason, 0) + 1

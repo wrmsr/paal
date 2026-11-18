@@ -1,9 +1,15 @@
 """brtrace.py WORKLOAD ENGINE OUTPREFIX UNITS : pctrace.py, and the bytes of every compiled function with it."""
-import os, pickle, sys
+import os
+import pickle
+import sys
+
+
 sys.path.insert(0, os.getcwd())
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from paal.tools import footprint
 import real  # noqa (same dir)
+
+from paal.tools import footprint
+
 
 name, engine, out, units = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
 orig = footprint._report

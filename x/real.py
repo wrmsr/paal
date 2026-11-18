@@ -1,11 +1,16 @@
 """real.py MODE WORKLOAD ENGINE [OUT [UNITS]]   MODE: time | step | perf     ENGINE: ceval | rote | builtin | baseline"""
-import gc, json, sys, time
+import gc
+import json
+import sys
+import time
 import os; sys.path.insert(0, os.getcwd())
 from paal import install
 from paal.runtime import _RUNTIME
 from paal.testing import wait_jit_idle
-from paal.tools import bench, footprint
+from paal.tools import bench
+from paal.tools import footprint
 from paal.tools.bench_real import REAL_WORKLOADS
+
 
 WORKERS = 4
 THRESHOLD = 20
@@ -145,7 +150,8 @@ def run_step(name, engine, out, units):
 def run_perf(name, engine, seconds=15):
     """The settled workload under `perf stat`, by itself (needs bare metal: the container refuses the syscall).
     perfx.py is the fuller one: the three engines, per unit of work, more events."""
-    import os, subprocess
+    import os
+    import subprocess
     src, arg = REAL_WORKLOADS[name]
     fn, a = bench._make(src, arg)
     for _ in range(200):

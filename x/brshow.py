@@ -1,8 +1,13 @@
 """brshow.py PREFIX QUALNAME OFFSET [BEFORE AFTER] : the listing around one site of one compiled function."""
-import pickle, sys
+import pickle
+import sys
+
+
 sys.path.insert(0, '.')
 from paal.pyasm.arches import Arch
 from paal.pyasm.disasm.sweeps import disassemble
+
+
 meta = pickle.load(open(sys.argv[1] + '.meta', 'rb'))
 q, off = sys.argv[2], int(sys.argv[3], 16)
 before = int(sys.argv[4]) if len(sys.argv) > 4 else 6
