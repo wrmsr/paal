@@ -1,6 +1,7 @@
 import typing as ta
 
 from .base import Pass
+from .hoisting import HoistUnboxes
 
 
 ##
@@ -9,4 +10,6 @@ from .base import Pass
 def default_passes() -> ta.Sequence[Pass]:
     """The passes a compile runs, in order."""
 
-    return ()
+    return (
+        HoistUnboxes(),
+    )

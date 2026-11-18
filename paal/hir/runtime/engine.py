@@ -106,6 +106,8 @@ class HirEngine:
             callees[callee] = fb
             return FeedbackProfile(fb)
 
+        # (each global read's form and the dicts the code runs with, as the built-in tier's compile is told them)
+        global_forms, global_dicts = runtime.globals_of(code, dicts)
         began = time.perf_counter()
         try:
             compiled = compile_code(
@@ -116,7 +118,13 @@ class HirEngine:
                 observed=observed,
                 dicts=dicts,
                 site_plans=plan_sites(
-                    code, feedback, callee_feedback=runtime.lookup_feedback, resolve_code=runtime.resolve_code),
+                    code,
+                    feedback,
+                    callee_feedback=runtime.lookup_feedback,
+                    resolve_code=runtime.resolve_code,
+                    global_forms=global_forms,
+                    global_dicts=global_dicts,
+                ),
             )
         except HirUnsupportedError as e:
             self.refused[e.reason] = self.refused.get(e.reason, 0) + 1

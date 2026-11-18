@@ -42,6 +42,7 @@ from ...baseline.frontend import decode
 from ...baseline.lowering import UnsupportedError
 from ...cpy.layout import object_layout
 from ...utils import check
+from ...utils.own import replace
 from ..ir.graphs import Block
 from ..ir.graphs import Branch
 from ..ir.graphs import Dispatch
@@ -70,6 +71,7 @@ from ..ir.ops import FloatBinary
 from ..ir.ops import FloatCompare
 from ..ir.ops import Generic
 from ..ir.ops import GuardFunction
+from ..ir.ops import GuardGlobal
 from ..ir.ops import GuardIs
 from ..ir.ops import GuardNoFrameObject
 from ..ir.ops import GuardType
@@ -78,6 +80,7 @@ from ..ir.ops import IntBinary
 from ..ir.ops import IntCompare
 from ..ir.ops import IntToFloat
 from ..ir.ops import IsNone
+from ..ir.ops import IsSame
 from ..ir.ops import IsTrue
 from ..ir.ops import LoadField
 from ..ir.ops import LoadLocal
@@ -212,7 +215,7 @@ class _State:
 
     def copy(self) -> _State:
         return _State(
-            [dc.replace(e) for e in self.stack],
+            [replace(e) for e in self.stack],
             list(self.locals),
             dict(self.ints),
             dict(self.floats),
@@ -259,8 +262,43 @@ class _Inline:
     call_state: FrameState  # the frame at the call (with what the callers of a nested splice hold)
     nparams: int
     depth: int
+    func: types.FunctionType  # the function whose body it is: its globals are what the body's names are read in
     owned_locals: set[int] = dc.field(default_factory=set)  # the body's locals holding a reference of their own
     deferred: list[Value] = dc.field(default_factory=list)  # references the body has done with: given up after it
+
+
+# the types an object of which is of that type for good: `__class__` cannot be assigned
+_FIXED_TYPES = frozenset({
+    int, float, bool, str, bytes, complex, type(None), tuple, frozenset,
+    types.FunctionType, types.BuiltinFunctionType,
+})
+
+
+def _fixed_type(obj: object) -> type | None:
+    """
+    The type to record as known for an object read as a constant: its exact type where that cannot change, else
+    nothing. A module's `__class__` can be assigned, and a class's, and any instance's of a class written in
+    Python; a type recorded for one of those would be believed after it stopped being true.
+    """
+
+    tp = type(obj)
+    return tp if tp in _FIXED_TYPES else None
+
+
+def _is_definition(obj: object) -> bool:
+    """
+    What a global is taken to stay, and so is read as a constant behind a guard (`_load_global`): a function, a
+    builtin, a module, a class. Asked of the object's exact type - `isinstance` would ask the object for its
+    `__class__`, which a program's object may answer with code of its own (and a mock with a lie).
+    """
+
+    tp = type(obj)
+    return (
+        tp is types.FunctionType or
+        tp is types.BuiltinFunctionType or
+        tp is types.ModuleType or
+        issubclass(tp, type)
+    )
 
 
 _MAX_INLINE_DEPTH = 3
@@ -305,8 +343,25 @@ class Lifter:
             profiles: ta.Callable[[types.CodeType], Profile | None] | None = None,
             observed: bool = False,
             dicts: tuple[dict, dict] | None = None,
+            fused: ta.Mapping[int, int] | None = None,
+            watched: bool = False,
     ) -> None:
         super().__init__()
+
+        # The code is compiled for `dicts` and for no others: its entry asks that the frame runs with that very
+        # pair (the lowering's check, docs/76), so what a global is *in those dicts* is what it is for the frame.
+        # A function's own LOAD_GLOBAL of a definition - a function, a class, a builtin, a module - is then a
+        # guard on the name's watched cell and the object as a constant (`_load_global`). Never for code that is
+        # resumed: its frames come back in past the entry.
+        self._watched = watched and dicts is not None
+
+        # The plain-form method reads the built-in tier's planner has a method cache for, each with the PUSH_NULL
+        # after it (docs/52, docs/76): `check.state(x)` on an import-bound instance, which the compiler does not
+        # emit in the method form. LOAD_ATTR's offset -> PUSH_NULL's. Lifted as one generic instruction that pushes
+        # the pair a call takes - the function and the instance, no bound method made - the PUSH_NULL as nothing.
+        self._fused = dict(fused or {})
+        self._fused_nulls: set[int] = set()  # the PUSH_NULLs so taken
+        self._resumed = False  # the code has a yield: set by `lift`
 
         # the globals and builtins the code runs with, where there is one such pair to name: read at compile time
         # for what a global is, which the compiled code then asks again (a guard) each time it relies on it
@@ -482,7 +537,7 @@ class Lifter:
             # in a body spliced in: the frame at the call, and the references the body holds
             own = [*ctx.deferred, *(ta.cast(Value, st.locals[i]) for i in sorted(ctx.owned_locals))]
             own += [e.value for e in st.stack if e.owned and e.value.rep is Rep.REF]
-            return dc.replace(ctx.call_state, drops=(*ctx.call_state.drops, *own))
+            return replace(ctx.call_state, drops=(*ctx.call_state.drops, *own))
         return FrameState(
             instr,
             tuple(StackEntry(e.value, e.owned, e.local) for e in st.stack),
@@ -635,14 +690,21 @@ class Lifter:
 
     # instructions
 
-    def _generic(self, instr: DecodedInstr, *, then: DecodedInstr | None = None) -> Generic:
+    def _generic(
+            self,
+            instr: DecodedInstr,
+            *,
+            then: DecodedInstr | None = None,
+            more_out: int = 0,
+    ) -> Generic:
         # `then`: where the interpreter goes on if Python ran in the instruction and may have written this frame's
-        # locals - the next instruction unless said; a branch's two ways are the caller's to guard
+        # locals - the next instruction unless said; a branch's two ways are the caller's to guard. `more_out`: what
+        # it pushes beyond what the instruction itself does (a read fused with the PUSH_NULL after it: one)
         oi = instr.opinfo
         if self._inline is not None:
             raise _NotInlinedError(oi.name)
         n_in = oi.pops(instr.oparg)
-        n_out = oi.pushes(instr.oparg)
+        n_out = oi.pushes(instr.oparg) + more_out
         side_path = oi.name in _SIDE_PATH and not self._observed
         quiet = self._runs_no_python(instr)
         if not quiet:
@@ -669,6 +731,24 @@ class Lifter:
         if not quiet and not side_path and oi.control == 'next':
             self._ran_python(then if then is not None else self._after(instr))
         return op
+
+    def _fuse(self, instr: DecodedInstr) -> bool:
+        """A plain-form method read and the PUSH_NULL after it as one generic instruction (see `_fused`)."""
+
+        null_at = self._fused.get(instr.offset)
+        if null_at is None or self._inline is not None or (instr.oparg & 1):
+            return False
+        at = self._at[instr.offset] + 1
+        if at + 1 >= len(self._ordered):
+            return False
+        null = self._ordered[at]
+        if null.offset != null_at or null.opinfo.name != 'PUSH_NULL' or f'bb{null.offset}' in self._by_label:
+            return False  # (not the very next instruction of the same block: nothing to fuse)
+        # where Python ran in the read the interpreter goes on *past* the PUSH_NULL: the frame has the pair already
+        self._fused_nulls.add(null.offset)
+        self._graph.fused.add(instr.offset)
+        self._generic(instr, then=self._ordered[at + 1], more_out=1)
+        return True
 
     @staticmethod
     def _runs_no_python(instr: DecodedInstr) -> bool:
@@ -882,7 +962,8 @@ class Lifter:
         elif name == 'LOAD_SMALL_INT':
             st.stack.append(_Entry(self._emit(Const(obj=arg, type=int))))
         elif name == 'PUSH_NULL':
-            st.stack.append(_Entry(self._emit(Null())))
+            if instr.offset not in self._fused_nulls:  # (else the read before it pushed it: `_fuse`)
+                st.stack.append(_Entry(self._emit(Null())))
         elif name in ('POP_TOP', 'POP_ITER', 'END_FOR'):
             self._pop_top(instr)
         elif name == 'COPY':
@@ -897,7 +978,11 @@ class Lifter:
             st.stack[-1], st.stack[-arg] = st.stack[-arg], st.stack[-1]
         elif name == 'LOAD_ATTR' and self._load_attr(instr):
             pass
+        elif name == 'LOAD_ATTR' and self._fuse(instr):
+            pass
         elif name == 'LOAD_GLOBAL' and self._load_global(instr):
+            pass
+        elif name == 'LOAD_GLOBAL' and self._body_global(instr):
             pass
         elif name == 'CALL' and self._call(instr):
             pass
@@ -907,10 +992,27 @@ class Lifter:
             self._compare_op(instr)
         elif name == 'TO_BOOL' and self._to_bool(instr):
             pass
+        elif name == 'IS_OP' and self._is_op(instr):
+            pass
         elif name == 'UNARY_NOT' and st.stack[-1].value.rep is Rep.BOOL:
             st.stack[-1] = _Entry(self._emit(BoolNot(args=[st.stack[-1].value])))
         else:
             self._generic(instr)
+
+    def _is_op(self, instr: DecodedInstr) -> bool:
+        """IS_OP of two references: which objects they are, compared; then each given up as the instruction does."""
+
+        st = self._state
+        left, right = st.stack[-2], st.stack[-1]
+        if left.value.rep is not Rep.REF or right.value.rep is not Rep.REF:
+            return False  # (a machine number has no object to be the same as another: the instruction makes one)
+        del st.stack[-2:]
+        flag = self._emit(IsSame(args=[left.value, right.value]))
+        if instr.oparg & 1:
+            flag = self._emit(BoolNot(args=[flag]))
+        st.stack.append(_Entry(flag))
+        self._release(instr, [entry.value for entry in (left, right) if entry.owned])
+        return True
 
     def _to_bool(self, instr: DecodedInstr) -> bool:
         """TO_BOOL of what is a bool already (TO_BOOL_BOOL): known to be one, or seen to be and asked."""
@@ -991,7 +1093,28 @@ class Lifter:
         name = self._code.co_names[instr.oparg >> 1]
         globals_, builtins_ = self._dicts
         found = globals_.get(name, builtins_.get(name))
-        if not isinstance(found, types.FunctionType) or not self._plain(found.__code__):
+        if (
+                self._watched and
+                not self._resumed and
+                _is_definition(found) and
+                type(globals_) is dict and
+                type(builtins_) is dict and
+                _rt.global_watch_available()
+        ):
+            # A definition, in code compiled for these dicts: no instruction run on the frame at all. The guard
+            # asks the name's watched cell whether it is still this object - a load and a comparison - and leaves
+            # to the interpreter, which reads the name itself, where it is not. Only for definitions: a global the
+            # program keeps assigning would leave every time (and the generic read below serves it).
+            st = self._state
+            self._emit(GuardGlobal(
+                global_name=name, obj=found, globals=globals_, builtins=builtins_, own=True,
+                state=self._frame_state(instr)))
+            self._graph.pins.append(found)
+            st.stack.append(_Entry(self._emit(Const(obj=found, type=_fixed_type(found)))))
+            if instr.oparg & 1:
+                st.stack.append(_Entry(self._emit(Null())))
+            return True
+        if type(found) is not types.FunctionType or not self._plain(found.__code__):
             return False
         self._generic(instr)
         st = self._state
@@ -1004,6 +1127,38 @@ class Lifter:
         st.stack[at] = _Entry(self._emit(Const(obj=found, type=type(found))))
         if with_null:
             st.stack[at + 1] = _Entry(self._emit(Null()))
+        return True
+
+    def _body_global(self, instr: DecodedInstr) -> bool:
+        """
+        LOAD_GLOBAL in a body spliced in (docs/76): the function is known, so its globals and builtins are - the
+        name is looked up now, a guard asks each time that it is still that object, and the stack holds the object
+        as a constant (kept alive by this code). So a body that reads a module's constant, or calls a function of
+        its module - whose body may then be spliced in turn - is one that can be spliced.
+        """
+
+        ctx = self._inline
+        if ctx is None or not _rt.global_watch_available():
+            return False
+        func = ctx.func
+        globals_ = func.__globals__
+        builtins_ = func.__builtins__  # type: ignore[attr-defined]
+        if type(globals_) is not dict or type(builtins_) is not dict:
+            return False
+        name = self._code.co_names[instr.oparg >> 1]
+        if name in globals_:
+            found = globals_[name]
+        elif name in builtins_:
+            found = builtins_[name]
+        else:
+            return False
+        st = self._state
+        self._emit(GuardGlobal(
+            global_name=name, obj=found, globals=globals_, builtins=builtins_, state=self._frame_state(instr)))
+        self._graph.pins.extend((found, func))
+        st.stack.append(_Entry(self._emit(Const(obj=found, type=_fixed_type(found)))))
+        if instr.oparg & 1:
+            st.stack.append(_Entry(self._emit(Null())))
         return True
 
     @staticmethod
@@ -1021,7 +1176,7 @@ class Lifter:
         if len(st.stack) < nargs + 2:
             return False
         callee = st.stack[-(nargs + 2)].value
-        if not isinstance(callee, Const) or not isinstance(callee.obj, types.FunctionType):
+        if not isinstance(callee, Const) or type(callee.obj) is not types.FunctionType:
             return False
         func = callee.obj
         code = func.__code__
@@ -1056,7 +1211,7 @@ class Lifter:
                 params.append(entry.value)
             call_state = self._frame_state(instr)
             self._emit(GuardFunction(func=func, version=version, state=call_state))
-            ctx = _Inline(call_state, nparams, depth)
+            ctx = _Inline(call_state, nparams, depth, func)
             inner = _State(
                 [],
                 params + [_UNBOUND] * (len(code.co_varnames) - nparams),
@@ -1116,27 +1271,31 @@ class Lifter:
     @staticmethod
     def _body_of(decoded: DecodedCode) -> dict[str, DecodedBlock] | None:
         """
-        The blocks of a body that may be spliced, by label: every block reached one way only (no loop, no two ways
-        meeting again), nothing protected by a handler, nothing a generator's, and short.
+        The blocks of a body that may be spliced, by label: no loop, nothing protected by a handler, nothing a
+        generator's, and short. Two ways through it may meet again (docs/76): the body is lifted one way at a time
+        (`_splice`), so a block both ways reach is lifted once for each - and counted once for each here, which is
+        what keeps a body with many such meetings from being spliced into something many times its size.
         """
 
         by_label = {b.label: b for b in decoded.blocks}
-        reached: dict[str, int] = {decoded.entry_label: 0}
-        work = [decoded.entry_label]
+        reached: set[str] = set()
         count = 0
+        # (depth first, each block with the blocks on the way to it: one of those again is a loop)
+        work: list[tuple[str, frozenset[str]]] = [(decoded.entry_label, frozenset({decoded.entry_label}))]
         while work:
-            block = by_label[work.pop()]
+            label, path = work.pop()
+            block = by_label[label]
+            reached.add(label)
             count += len(block.instrs)
+            if count > _MAX_INLINE_INSTRS:
+                return None
             if block.instrs[-1].opinfo.control in ('yield', 'send', 'for_iter') or \
                     any(i.handler is not None for i in block.instrs):
                 return None
             for succ in block.successors:
-                if succ in reached:
+                if succ in path:
                     return None
-                reached[succ] = 1
-                work.append(succ)
-        if count > _MAX_INLINE_INSTRS:
-            return None
+                work.append((succ, path | {succ}))
         return {label: by_label[label] for label in reached}
 
     def _only_raises(self, body: ta.Mapping[str, DecodedBlock], block: DecodedBlock) -> bool:
@@ -1159,6 +1318,7 @@ class Lifter:
                 return
             for instr in block.instrs[:-1]:
                 self._instr(instr)
+            st = self._state  # (a call spliced into the body leaves a state of its own behind it)
             last = block.instrs[-1]
             control = last.opinfo.control
             if control == 'return':
@@ -1188,7 +1348,8 @@ class Lifter:
             top = st.stack[-1]
             cond: Value
             ways = (taken, fall)
-            if name in ('POP_JUMP_IF_TRUE', 'POP_JUMP_IF_FALSE') and self._type_of(top) is bool:
+            if name in ('POP_JUMP_IF_TRUE', 'POP_JUMP_IF_FALSE') and top.value.rep in (Rep.BOOL, Rep.REF):
+                # (what these two pop is True or False itself, whatever is known of it: `_branch`)
                 st.stack.pop()
                 cond = top.value if top.value.rep is Rep.BOOL else self._emit(IsTrue(args=[top.value]))
                 if name == 'POP_JUMP_IF_FALSE':
@@ -1214,7 +1375,7 @@ class Lifter:
                 self._cur = target
                 self._state = st.copy()
                 # (what is held is held per way through the body)
-                self._inline = dc.replace(held, owned_locals=set(held.owned_locals), deferred=list(held.deferred))
+                self._inline = replace(held, owned_locals=set(held.owned_locals), deferred=list(held.deferred))
                 self._splice(body, body[label], exits)
             return
 
@@ -1249,7 +1410,7 @@ class Lifter:
             entries = [s.stack[depth] for _, s in ends]
             head = entries[0]
             if all(e.value is head.value and e.owned == head.owned and e.local == head.local for e in entries):
-                st.stack.append(dc.replace(head))
+                st.stack.append(replace(head))
                 continue
             reps = {e.value.rep for e in entries}
             phi = ta.cast(Phi, self._graph.add(Phi(rep=Rep.REF)))
@@ -1535,7 +1696,11 @@ class Lifter:
         cond: Value
         when_set, when_clear = taken, fall
         ran = False
-        if name in ('POP_JUMP_IF_TRUE', 'POP_JUMP_IF_FALSE') and self._type_of(top) is bool:
+        if name in ('POP_JUMP_IF_TRUE', 'POP_JUMP_IF_FALSE') and top.value.rep in (Rep.BOOL, Rep.REF):
+            # What these two pop is True or False itself: the compiler puts a TO_BOOL before them unless the
+            # instruction before makes one of the two (a comparison, `in`, `is`, `not`), and the interpreter's own
+            # test is which of the two objects it is. So is this one, whatever is known of the value's type; and
+            # the reference, to an object nobody counts, is simply dropped.
             st.stack.pop()
             cond = top.value if top.value.rep is Rep.BOOL else self._emit(IsTrue(args=[top.value]))
             if name == 'POP_JUMP_IF_FALSE':
@@ -1670,7 +1835,7 @@ class Lifter:
     def lift(self) -> Graph:
         code = self._code
         order = self._order()
-        resumed = any(block.instrs[-1].opinfo.control == 'yield' for block in order)
+        resumed = self._resumed = any(block.instrs[-1].opinfo.control == 'yield' for block in order)
         self._handlers = {
             f'bb{instr.handler.target}'
             for block in order for instr in block.instrs
@@ -1736,8 +1901,11 @@ def lift(
         profiles: ta.Callable[[types.CodeType], Profile | None] | None = None,
         observed: bool = False,
         dicts: tuple[dict, dict] | None = None,
+        fused: ta.Mapping[int, int] | None = None,
+        watched: bool = False,
 ) -> Graph:
     return Lifter(
         code, decoded,
-        nlocalsplus=nlocalsplus, profile=profile, profiles=profiles, observed=observed, dicts=dicts,
+        nlocalsplus=nlocalsplus, profile=profile, profiles=profiles, observed=observed, dicts=dicts, fused=fused,
+        watched=watched,
     ).lift()

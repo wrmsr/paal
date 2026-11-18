@@ -68,6 +68,7 @@ timings says what else the machine was doing when it was taken.
    through garbage. What stores that value there, or fails to store over it, I did not find: the dumps came in
    the block's last fifteen minutes. Section 8, "One crash". **Until it is found, the engine is not sound by
    this project's own standard, and I would not run anything that matters on `engine='hir'`.**
+   *(Found and fixed since: docs/75. It was not the engine's - the compiler had been handed the program's `len`.)*
 9. **Your questions** - `super()`, `globals()`, the NULL stack pointer, the watcher knob, async, "every opcode" -
    are answered in section 9. Short forms: zero-argument `super()` is *already* the two-argument form in 3.14's
    bytecode wherever it is followed by an attribute; `globals()` in a spliced body is a constant; the NULL stack
@@ -692,7 +693,7 @@ objects, not numbers the graph can use.)
 
 ## 10. Not done, in the order I would do it
 
-0. **Fix the crash** (section 8, "One crash"): a stack slot of the loader's closure holding `frame + 8`. It
+0. *(Done: docs/75.)* **Fix the crash** (section 8, "One crash"): a stack slot of the loader's closure holding `frame + 8`. It
    reproduces on cfc27da about once in 160 runs of `./python x/soakrerun.py test.test_dynamic`; the section says
    what is established, what is not, and what to look at first. Nothing else in this list matters before it.
 1. **The rest of the gap on real programs** (section 8): 3 to 15 per cent more instructions than the built-in

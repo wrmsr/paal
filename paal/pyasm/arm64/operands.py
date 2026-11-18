@@ -3,10 +3,10 @@ The arm64 operand vocabulary: everything that may appear in an Arm64Instruction'
 distinct types per addressing mode (offset vs pre/post-index) so each load/store form can state exactly what it accepts.
 """
 import dataclasses as dc
-import enum
 import typing as ta
 
 from ...utils import check
+from ...utils.own import Enum
 from ..labels import Label
 from ..relocations import SymbolRef
 from .registers import Arm64Register
@@ -30,7 +30,7 @@ type Arm64Operand = ta.Union[  # noqa
 ##
 
 
-class Arm64Condition(enum.Enum):
+class Arm64Condition(Enum):
     EQ = 0
     NE = 1
     CS = 2
@@ -55,7 +55,7 @@ class Arm64Condition(enum.Enum):
         return Arm64Condition(self.value ^ 1)
 
 
-class Arm64Barrier(enum.Enum):
+class Arm64Barrier(Enum):
     """`dmb` barrier domains (the CRm field); only the subset we use."""
 
     ISHLD = 0b1001
@@ -64,7 +64,7 @@ class Arm64Barrier(enum.Enum):
     SY = 0b1111
 
 
-class Arm64BtiKind(enum.Enum):
+class Arm64BtiKind(Enum):
     """`bti` target kinds (the hint op2<7:6> bits)."""
 
     NONE = 0b00

@@ -1,5 +1,4 @@
 import _signal  # type: ignore[import-not-found]
-import dis
 import threading
 import time
 import traceback
@@ -21,8 +20,11 @@ from .engines import Engine
 from .feedback import FeedbackBuffer
 from .feedback import feedback_of
 from .marks import marks_of
+from .mir.backend import preload as preload_backend
 from .mir.textstage import WorkerTextStage
 from .mir.textstage import set_text_stage
+from .targets import get_native_target
+from .utils.stdlib import dis
 
 
 V = ta.TypeVar('V')
@@ -64,6 +66,12 @@ _LATE_QUIET_S = 2.0
 # A compile thread with nothing to do polls for work this often - and, once it has found none this many times in a
 # row (about a second), this often: a request then waits up to that long for a thread to notice it, against compiles
 # of tenths of seconds.
+# (the compile threads' clock and sleep, as they were when this was imported: a program that replaces `time.sleep`
+# - tests do - is not thereby in the compile loop, which would spin, or call the replacement from a thread it never
+# expected. paal.isolation is the same thought, for the builtins.)
+_monotonic = time.monotonic
+_sleep = time.sleep
+
 _IDLE_POLL_S = 0.01
 _IDLE_SETTLED_AFTER = 100
 _IDLE_SETTLED_POLL_S = 0.05
@@ -321,7 +329,7 @@ class JitRuntime:
     def _take_late(self) -> types.CodeType | None:
         # with nothing queued: a late recompile to run now (docs/56), once the queue has been quiet long enough -
         # then one after another (and several at once, with several compile threads) until none is owed
-        now = time.monotonic()
+        now = _monotonic()
         with self._lock:
             if not self._late:
                 self._late_open = False
@@ -360,7 +368,7 @@ class JitRuntime:
                 try:
                     # a session with no hook (docs/74): the functions waiting to be given the entry get it, all of
                     # them inside one stop-the-world - here, on the first compile thread, between compiles
-                    if first and hookless.swap_due(swapped_at, now := time.monotonic()):
+                    if first and hookless.swap_due(swapped_at, now := _monotonic()):
                         swapped_at = now
                         self._swapped += _rt.swap_vectorcalls()
                         self._swaps += 1
@@ -382,7 +390,7 @@ class JitRuntime:
                     # thread idle for a second polls five times less often (docs/56): a settled program's compile
                     # threads were still 0.6% of its CPU, waking four hundred times a second for nothing.
                     idle += 1
-                    time.sleep(_IDLE_POLL_S if idle < _IDLE_SETTLED_AFTER else _IDLE_SETTLED_POLL_S)
+                    _sleep(_IDLE_POLL_S if idle < _IDLE_SETTLED_AFTER else _IDLE_SETTLED_POLL_S)
                     continue
                 idle = 0
 
@@ -480,6 +488,15 @@ class JitRuntime:
             return
         self.compile_builtin(code, dicts)
 
+    @staticmethod
+    def globals_of(
+            code: types.CodeType,
+            dicts: tuple[dict, dict] | None,
+    ) -> tuple[dict[int, str] | None, tuple[int, int] | None]:
+        """What the optimizing tier's planner is told of the code's globals: each read's form, and the dicts."""
+
+        return _globals_of(code, dicts)
+
     def compile_builtin(self, code: types.CodeType, dicts: tuple[dict, dict] | None = None) -> None:
         """
         Serve a compile request as the built-in engine does. For the runtime with no engine installed, this is every
@@ -525,7 +542,7 @@ class JitRuntime:
                         return
                     allow_cold = False
                 despecialize |= stormed
-            started = time.monotonic()
+            started = _monotonic()
             # (each LOAD_GLOBAL's form, docs/54; the dicts, docs/55)
             global_forms, global_dicts = _globals_of(code, dicts)
             compiled = self._opto.compile(
@@ -538,7 +555,7 @@ class JitRuntime:
                 global_forms=global_forms,
                 global_dicts=global_dicts,
             )
-            compile_seconds = time.monotonic() - started
+            compile_seconds = _monotonic() - started
 
             if isinstance(compiled, CompileFailure):
                 # keep the working baseline code - a tier-up failure is not fatal - but keep the diagnostic retrievable
@@ -718,6 +735,7 @@ class JitRuntime:
             if self._thread is not None and self._thread.is_alive():
                 return
 
+            preload_backend(get_native_target().arch)
             self._stop_event = threading.Event()
             self._late = []
             self._quiet_since = None

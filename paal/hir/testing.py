@@ -142,6 +142,7 @@ def graph_of(fn: ta.Callable[..., ta.Any]) -> str:
             profiles=lambda c: FeedbackProfile(callees[c]) if c in callees else None,
             observed=bool(md.get('observed')),
             dicts=(fn.__globals__, fn.__builtins__),  # type: ignore[attr-defined]
+            site_plans=md.get('site_plans'),
         ))
     finally:
         _rt.set_thread_disabled(False)

@@ -5,6 +5,7 @@ import typing as ta
 from . import _rt
 from . import diag
 from . import hookless as hookless_session
+from . import isolation
 from .codeinfo import CodeInfo
 from .compiler import CompileFailure
 from .engines import get_engine
@@ -108,6 +109,14 @@ def install(
         # an engine hosted on the built-in tiers (paal.hir): the first tier records, and what the engine does not
         # take is the built-in optimizing tier's
         specialize = True
+    # The compiler runs beside the program, and must not resolve its builtins where the program changes them: a
+    # module of the package that some other import hook loaded, without the private ones, is a compiler that can be
+    # handed the program's `len` (paal.isolation). Not to be installed like that.
+    if (shared := isolation.unisolated()):
+        raise RuntimeError(
+            f'modules of the package were not loaded with its own builtins (an import hook ahead of '
+            f'paal.isolation\'s?): {", ".join(shared)}',
+        )
     configure_runtime(
         feedback=feedback,
         registers=registers,

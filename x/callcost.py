@@ -19,6 +19,12 @@ cancelled. `empty` is the loop alone; the table prints each variant's cost over 
     class_call    a class called, whose __init__ also stores into a global list
     prop          a property whose getter stores first
     gen           one resume of a generator that stores and yields (its own loop step over the list included)
+
+and, inside a coroutine driven by hand (no event loop; `await_empty` is their loop alone):
+
+    await_call    `await` of a coroutine method that stores and returns at once: made, sent to, finished
+    async_with    `async with` an object whose __aenter__ and __aexit__ are such coroutines (two of the above)
+    async_for     one step of an async generator that stores and yields (its own loop step included)
 """
 import os
 import sys
@@ -49,6 +55,23 @@ class O:
         return self.k
 
     def gen(self, items):
+        for x in items:
+            self.v = x
+            yield x
+
+    async def astore(self, x):
+        self.v = x
+        return x
+
+    async def __aenter__(self):
+        self.v = None
+        return self
+
+    async def __aexit__(self, *exc):
+        self.v = None
+        return False
+
+    async def agen(self, items):
         for x in items:
             self.v = x
             yield x
@@ -156,12 +179,62 @@ def gen(n):
     o = O()
     for x in o.gen([o] * n):
         pass
+
+
+def _run(coro):
+    try:
+        coro.send(None)
+    except StopIteration:
+        pass
+
+
+async def _await_empty(n):
+    o = O()
+    for x in [o] * n:
+        pass
+
+
+async def _await_call(n):
+    o = O()
+    for x in [o] * n:
+        await o.astore(x)
+
+
+async def _async_with(n):
+    o = O()
+    for x in [o] * n:
+        async with o:
+            pass
+
+
+async def _async_for(n):
+    o = O()
+    async for x in o.agen([o] * n):
+        pass
+
+
+def await_empty(n):
+    _run(_await_empty(n))
+
+
+def await_call(n):
+    _run(_await_call(n))
+
+
+def async_with(n):
+    _run(_async_with(n))
+
+
+def async_for(n):
+    _run(_async_for(n))
 """
 
 VARIANTS = (
     'empty', 'spliced', 'method', 'function', 'kw', 'ex', 'ex_kw', 'varargs', 'dunder_call', 'class_init',
-    'class_call', 'prop', 'gen',
+    'class_call', 'prop', 'gen', 'await_empty', 'await_call', 'async_with', 'async_for',
 )
+# the variants whose loop is inside a coroutine: their base is that loop, not the plain one
+ASYNC = frozenset({'await_call', 'async_with', 'async_for'})
 SHORT, LONG = 1000, 3000
 
 
@@ -225,17 +298,19 @@ def main(argv):
     variants = argv or list(VARIANTS)
     if 'empty' not in variants:
         variants = ['empty', *variants]
+    if ASYNC & set(variants) and 'await_empty' not in variants:
+        variants = ['await_empty', *variants]
     rows = {}
     for v in variants:
         rows[v] = {}
         for engine in ('ceval', 'builtin'):
             rows[v][engine] = (measure(v, engine, LONG) - measure(v, engine, SHORT)) / (LONG - SHORT)
         print(f'callcost: {v}: {rows[v]["ceval"]:.1f} / {rows[v]["builtin"]:.1f}', file=sys.stderr, flush=True)
-    base = rows['empty']
     print(f'{"instructions an iteration":28} {"interpreter":>12} {"optimizing":>12}   {"the call alone":>24}')
     for v in variants:
         c, b = rows[v]['ceval'], rows[v]['builtin']
-        alone = '' if v == 'empty' else f'{c - base["ceval"]:10.0f} {b - base["builtin"]:12.0f}'
+        base = rows['await_empty' if v in ASYNC else 'empty']
+        alone = '' if v in ('empty', 'await_empty') else f'{c - base["ceval"]:10.0f} {b - base["builtin"]:12.0f}'
         print(f'{v:28} {c:12.1f} {b:12.1f}   {alone:>24}')
 
 

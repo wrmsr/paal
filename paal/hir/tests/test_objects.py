@@ -352,3 +352,45 @@ def test_references_are_what_they_were_however_the_code_is_left() -> None:
         assert md['kind'] == 'hir' and md['callee_feedback'], md
     for _ in range(3):
         assert [sys.getrefcount(token), sys.getrefcount(odd)] == before
+
+
+class _ClassProp(classmethod):
+    # a classmethod subclass with a __get__ of its own: read off the class it is the function's result
+    def __get__(self, obj, owner=None):
+        return self.__func__(owner)
+
+
+class _Plus(staticmethod):
+    def __get__(self, obj, owner=None):
+        f = self.__func__
+        return lambda *a: f(*a) + 1000
+
+
+class _Described:
+    @_ClassProp  # type: ignore[arg-type]
+    def maker(cls):  # noqa: N805
+        return lambda x: (cls.__name__, x)  # type: ignore[attr-defined]
+
+    @_Plus
+    def add(a, b):  # noqa: N805
+        return a + b
+
+
+def _use_maker(n):
+    out = None
+    for i in range(n):
+        out = _Described.maker(i)
+    return out
+
+
+def _use_add(n):
+    t = 0
+    for i in range(n):
+        t += _Described.add(i, 1)
+    return t
+
+
+def test_a_subclass_of_classmethod_is_read_through_its_own_get() -> None:
+    # (docs/76: the built-in planner's class-receiver plan took anything that is a classmethod for one)
+    check(_use_maker, [(5,)], [(1,), (0,)])
+    check(_use_add, [(5,)], [(1,), (0,)])

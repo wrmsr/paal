@@ -1,10 +1,11 @@
-import enum
+
+from ...utils.own import Enum
 
 
 ##
 
 
-class Rep(enum.Enum):
+class Rep(Enum):
     """How a value is held where the code runs."""
 
     REF = 'ref'      # a stack reference: a _PyStackRef's bits

@@ -1,8 +1,7 @@
 """Plain-MIR peepholes, run on a function after its runtime ops are expanded and before it is rendered."""
-import collections
-import dataclasses as dc
 import typing as ta
 
+from ..utils.own import field_names
 from .nodes import Arg
 from .nodes import Cmp
 from .nodes import Function
@@ -28,9 +27,9 @@ def _temps(x: ta.Any) -> ta.Iterator[Temp]:
 def inst_uses(inst: Inst) -> ta.Iterator[Temp]:
     """The temps an instruction reads (every operand field but its `dst`)."""
 
-    for f in dc.fields(inst):  # type: ignore[arg-type]
-        if f.name != 'dst':
-            yield from _temps(getattr(inst, f.name))
+    for name in field_names(type(inst)):
+        if name != 'dst':
+            yield from _temps(getattr(inst, name))
 
 
 def sink_compares(fn: Function) -> int:
@@ -43,20 +42,21 @@ def sink_compares(fn: Function) -> int:
     anywhere later in its block.
     """
 
-    uses: collections.Counter[Temp] = collections.Counter()
+    uses: dict[Temp, int] = {}
     for blk in fn.blocks:
         for inst in blk.insts:
-            uses.update(inst_uses(inst))
+            for temp in inst_uses(inst):
+                uses[temp] = uses.get(temp, 0) + 1
         term = blk.term
         if isinstance(term, Jnz) and isinstance(term.cond, Temp):
-            uses[term.cond] += 1
+            uses[term.cond] = uses.get(term.cond, 0) + 1
         elif isinstance(term, Ret) and isinstance(term.value, Temp):
-            uses[term.value] += 1
+            uses[term.value] = uses.get(term.value, 0) + 1
 
     moved = 0
     for blk in fn.blocks:
         term = blk.term
-        if not (isinstance(term, Jnz) and isinstance(term.cond, Temp) and uses[term.cond] == 1):
+        if not (isinstance(term, Jnz) and isinstance(term.cond, Temp) and uses.get(term.cond) == 1):
             continue
         for k in range(len(blk.insts) - 1, -1, -1):
             inst = blk.insts[k]

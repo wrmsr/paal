@@ -12,6 +12,8 @@ import dataclasses as dc
 import enum
 import typing as ta
 
+from ..utils.own import Enum
+from ..utils.own import replace
 from .labels import Label
 
 
@@ -21,14 +23,14 @@ RelocationTarget: ta.TypeAlias = str | Label
 ##
 
 
-class RelocationKind(enum.Enum):
+class RelocationKind(Enum):
     """Empty shared base; each arch defines its own member-bearing subclass."""
 
 
 ##
 
 
-class SymbolRefModifier(enum.Enum):
+class SymbolRefModifier(Enum):
     """
     How an instruction operand refers to a symbol - the arch-textual `@page` / `:lo12:` / `@plt` style operators.
     Which modifiers are legal where is the per-arch encoders' business; they map (modifier, instruction context) to
@@ -61,7 +63,7 @@ class Relocation:
     addend: int = 0
 
     def shifted(self, delta: int) -> Relocation:
-        return dc.replace(self, offset=self.offset + delta)
+        return replace(self, offset=self.offset + delta)
 
     def retargeted(self, target: RelocationTarget, *, addend_delta: int = 0) -> Relocation:
-        return dc.replace(self, target=target, addend=self.addend + addend_delta)
+        return replace(self, target=target, addend=self.addend + addend_delta)

@@ -7,9 +7,7 @@ debugger's own trace function. BaselineCompiler.compile() builds on this, adding
 import builtins
 import ctypes
 import dataclasses as dc
-import dis
 import itertools
-import os
 import types
 import typing as ta
 import weakref
@@ -32,6 +30,8 @@ from ..opinfo import slot_size_expr
 from ..symbols import SymbolTable
 from ..targets import Target
 from ..targets import get_native_target
+from ..utils.own import replace
+from ..utils.stdlib import dis
 from .caches import AttrCacheEntry
 from .caches import BuiltinCall
 from .caches import CCall
@@ -105,7 +105,10 @@ def sym_name(code: types.CodeType, tier: str) -> str:
     line - `paal_opt_Vec_scale__ray_L17`. Not unique, not parsed back; it names the asm label and nothing else.
     """
 
-    stem = os.path.splitext(os.path.basename(code.co_filename))[0]
+    # (the file's name without its directory and extension, by str methods: os.path's are Python code of the
+    # standard library, which a compile thread does not call - paal.isolation)
+    name = code.co_filename.replace('\\', '/').rpartition('/')[2]
+    stem = name.rpartition('.')[0] or name
     return f'paal_{tier}_{_ident(code.co_qualname) or "code"}__{_ident(stem) or "src"}_L{code.co_firstlineno}'
 
 
@@ -448,11 +451,11 @@ def _stamp_purity(plan: InlinePlan) -> InlinePlan:
         stamped = {off: _stamp_purity(sub) for off, sub in nested.items()}
         pending = pending or any(sub.pending for sub in stamped.values())
         nested = {off: sub for off, sub in stamped.items() if sub.pure} or None
-        plan = dc.replace(plan, nested=nested)
+        plan = replace(plan, nested=nested)
     if plan.nested_props:
         props = {off: _stamp_purity(sub) for off, sub in plan.nested_props.items()}
         pending = pending or any(sub.pending for sub in props.values())
-        plan = dc.replace(plan, nested_props={off: sub for off, sub in props.items() if sub.pure} or None)
+        plan = replace(plan, nested_props={off: sub for off, sub in props.items() if sub.pure} or None)
     alt = plan.alt
     if alt is not None:
         alt = _stamp_purity(alt)
@@ -470,7 +473,7 @@ def _stamp_purity(plan: InlinePlan) -> InlinePlan:
         pruned = with_cold(plan, bad) if bad and cold_bet_is_backed(plan, bad) else None
         if pruned is not None:
             plan = pruned
-    return dc.replace(plan, pure=plan_is_pure(plan), alt=alt, pending=pending)
+    return replace(plan, pure=plan_is_pure(plan), alt=alt, pending=pending)
 
 
 # How deep calls inside inlined bodies are themselves inlined (docs/44): `work -> top -> mid -> leaf` is three levels.
@@ -498,7 +501,7 @@ def _specialize_inline_plan(
     if fb is None:
         # the callee is not compiled yet - the body stays generic NOW but could specialize on a recompile once the
         # callee runs hot; `pending` drives the runtime's bounded re-tier.
-        return dc.replace(plan, pending=True)
+        return replace(plan, pending=True)
 
     # `pending` also covers a buffer that EXISTS (allocated at the callee's baseline compile) whose sites are still
     # unobserved - the callee's instrumented code just hasn't run yet, the same could-improve-later situation. A site
@@ -600,7 +603,7 @@ def _specialize_inline_plan(
                 mentry = MethodCacheEntry(id(recv_type), version, id(func), keys_version, valid_off)
             else:
                 continue
-            if not isinstance(func, types.FunctionType):
+            if type(func) is not types.FunctionType:
                 continue
             method_cache[la.offset] = mentry
             fused.add(pn.offset)
@@ -672,7 +675,7 @@ def _specialize_inline_plan(
             nested[instr.offset] = _specialize_inline_plan(
                 sub, callee_feedback, resolve_code, depth + 1, budget, allow_cold, unresolved)
 
-    return dc.replace(
+    return replace(
         plan,
         pins=tuple(pins),
         spec=spec or None,
@@ -719,7 +722,7 @@ def _resolve_method(recv_type: type, name: str, version_offset: int, managed_fla
             member = klass.__dict__[name]
             break
 
-    if not isinstance(member, (types.FunctionType, types.MethodDescriptorType)):
+    if type(member) not in (types.FunctionType, types.MethodDescriptorType):
         return None  # a data descriptor, a classmethod/staticmethod, a slot wrapper: not a plain method call
 
     version = ctypes.c_uint32.from_address(id(recv_type) + version_offset).value
@@ -779,13 +782,17 @@ def _plan_method_cache(
                 return None
         value = next((k.__dict__[name] for k in cls.__mro__ if name in k.__dict__), None)
         func: object
-        if isinstance(value, classmethod) and isinstance(value.__func__, types.FunctionType):
+        # Exactly a classmethod, exactly a staticmethod (docs/76): a subclass of either may have a `__get__` of its
+        # own - `class classproperty(classmethod)` whose `__get__` calls the function - and read off the class it
+        # is then whatever that returns, not the function and the class. (And `type(x) is`, not isinstance, which
+        # asks the object for its `__class__`.)
+        if type(value) is classmethod and type(value.__func__) is types.FunctionType:
             func, mode = value.__func__, 1
-        elif isinstance(value, staticmethod) and isinstance(value.__func__, types.FunctionType):
+        elif type(value) is staticmethod and type(value.__func__) is types.FunctionType:
             func, mode = value.__func__, 2
-        elif isinstance(value, (types.FunctionType, types.WrapperDescriptorType, types.MethodDescriptorType)):
+        elif type(value) in (types.FunctionType, types.WrapperDescriptorType, types.MethodDescriptorType):
             func, mode = value, 2
-        elif isinstance(value, type) and not hasattr(type(value), '__get__'):
+        elif issubclass(type(value), type) and not hasattr(type(value), '__get__'):
             func, mode = value, 2
         else:
             return None
@@ -903,7 +910,7 @@ def _plan_property_calls(
         if not mro:
             continue
         prop = next((vars(k)[name] for k in mro if name in vars(k)), None)
-        if type(prop) is not property or not isinstance(prop.fget, types.FunctionType):
+        if type(prop) is not property or type(prop.fget) is not types.FunctionType:
             continue
         if any(h in vars(k) for k in mro if k is not object for h in ('__getattribute__', '__getattr__')):
             continue  # the type resolves attributes its own way: the generic path keeps that
@@ -1013,7 +1020,7 @@ def _namedtuple_new(cls: type) -> types.FunctionType | None:
     if type(cls) is not type or not issubclass(cls, tuple) or cls is tuple or cls.__init__ is not object.__init__:
         return None
     fn = getattr(cls.__dict__.get('__new__'), '__func__', None)
-    if not isinstance(fn, types.FunctionType) or fn.__globals__.get('_tuple_new') is not tuple.__new__:
+    if type(fn) is not types.FunctionType or fn.__globals__.get('_tuple_new') is not tuple.__new__:
         return None
     code = fn.__code__
     if code.co_flags & 0x0C or code.co_kwonlyargcount or code.co_posonlyargcount or fn.__kwdefaults__:
@@ -1060,7 +1067,7 @@ def _dataclass_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore], t
     if getattr(cls, '__abstractmethods__', None) or hasattr(cls, '__post_init__'):
         return None
     fn = cls.__dict__.get('__init__')
-    if not isinstance(fn, types.FunctionType):
+    if type(fn) is not types.FunctionType:
         return None
     code = fn.__code__
     if code.co_flags & 0x0C or code.co_kwonlyargcount or code.co_posonlyargcount or fn.__kwdefaults__:
@@ -1241,7 +1248,7 @@ def _abc_shortcut() -> tuple[type, int, object] | None:
         return None
     meth = abc.ABCMeta.__dict__.get('__instancecheck__')
     check_fn = getattr(_abc, '_abc_instancecheck', None)
-    if not isinstance(meth, types.FunctionType) or meth.__module__ != 'abc' or check_fn is None:
+    if type(meth) is not types.FunctionType or meth.__module__ != 'abc' or check_fn is None:
         return None
     version = _rt.type_version(abc.ABCMeta)
     if version == 0:
@@ -1249,7 +1256,7 @@ def _abc_shortcut() -> tuple[type, int, object] | None:
     # ... and its answers remembered (docs/60), when `__subclasscheck__` - what the C function falls back to - is
     # the library's too: the first pin stays the runtime's (a later, different one keeps the plain shortcut)
     sub = abc.ABCMeta.__dict__.get('__subclasscheck__')
-    if isinstance(sub, types.FunctionType) and sub.__module__ == 'abc':
+    if type(sub) is types.FunctionType and sub.__module__ == 'abc':
         data_type = type(abc.ABC._abc_impl)  # type: ignore[attr-defined]  # noqa: SLF001
         token = abc.get_cache_token()
         if isinstance(token, int):
@@ -1665,10 +1672,17 @@ class SitePlans:
     # the offsets of LOAD_ATTRs planned together with the PUSH_NULL after them, and of those PUSH_NULLs: one
     # instruction then does the other's work, which an engine that lifts them one by one cannot use
     fused: frozenset[int]
+    # ... the pairs: the LOAD_ATTR's offset -> its PUSH_NULL's. An engine that lifts the two as one instruction -
+    # the read pushing the callable and its self-or-NULL both, the PUSH_NULL nothing - can use the read's plan
+    fused_nulls: ta.Mapping[int, int]
     attr_cache: ta.Mapping[int, AttrCacheEntry]
     class_values: ta.Mapping[int, ClassValueEntry]
     class_attrs: ta.Mapping[int, ClassAttrEntry]
     store_cache: ta.Mapping[int, ta.Any]
+    # the operators with a fast path for the types their site has seen (docs/20 on): a compare of two strs, a
+    # truth test of a bool or a None, a subscript of a list or a tuple by an int, arithmetic the other engine did
+    # not take itself - offset -> the kind, as the lowering's `specialize`
+    specialized: ta.Mapping[int, str]
     known_calls: ta.Any
     # The plans that replace a whole call, a constructor or a property read (the lowering's keywords, by name): a
     # body spliced in with its own scratch frame, a record built in place, a C function or a builtin called
@@ -1678,6 +1692,10 @@ class SitePlans:
     # constructor's namespace check - and the form each of the code's own was found in
     global_cells: GlobalCacheCells | None
     global_forms: ta.Mapping[int, str]
+    # the one pair of globals and builtins dicts the code is compiled for, by address, where there is one (docs/55):
+    # the cells are then read by their watched word - one load - behind a check, at entry, that the frame runs with
+    # that pair. The engine that uses the plans makes the check.
+    watch_dicts: tuple[int, int] | None
     keepalive: list[object]
 
 
@@ -1785,8 +1803,8 @@ def codegen(
 
         # speculative method inlining: splice a hot inlinable leaf method's body into the caller at a method-cache'd
         # CALL. func_of_addr maps each cached callable's address to its code object (the funcs are in `keepalive`).
-        func_of_addr = {id(f): f.__code__ for f in keepalive if isinstance(f, types.FunctionType)}
-        funcs = {id(f): f for f in keepalive if isinstance(f, types.FunctionType)}  # (their dicts, docs/54)
+        func_of_addr = {id(f): f.__code__ for f in keepalive if type(f) is types.FunctionType}
+        funcs = {id(f): f for f in keepalive if type(f) is types.FunctionType}  # (their dicts, docs/54)
         type_of_addr = {id(t): t for t in keepalive if isinstance(t, type)}
 
         call_callees = _plan_call_callees(specialize, resolve_code)
@@ -1820,7 +1838,7 @@ def codegen(
                     allow_cold=allow_cold,
                     unresolved=deep_unresolved,
                 )
-                if p.alt is None else dc.replace(
+                if p.alt is None else replace(
                     _specialize_inline_plan(
                         p,
                         callee_feedback,
@@ -2077,10 +2095,12 @@ def codegen(
             method_cache=dict(method_cache or {}),
             poly_method_cache=dict(poly_method_cache or {}),
             fused=frozenset(fused_nulls) | frozenset(fused_nulls.values()),
+            fused_nulls=dict(fused_nulls),
             attr_cache={**(attr_cache or {}), **method_form_values},
             class_values=dict(class_values or {}),
             class_attrs=dict(class_attrs or {}),
             store_cache=dict(store_cache or {}),
+            specialized=dict(spec or {}),
             known_calls=known_calls,
             calls=dict(
                 inline_plans=inline_plans,
@@ -2095,6 +2115,7 @@ def codegen(
             ),
             global_cells=global_cells,
             global_forms=dict(global_forms or {}),
+            watch_dicts=watch_dicts,
             keepalive=list(keepalive or ()),
         ))
         raise PlansTaken

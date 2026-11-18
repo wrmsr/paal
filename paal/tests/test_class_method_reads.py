@@ -194,3 +194,76 @@ def test_a_class_with_another_metaclass() -> None:
         assert abstract(4) == ('Abstract', 4)  # (another metaclass: untouched)
         del ns['Meta'].make
         assert odd(4) == ('Odd', 4)
+
+
+_SUBCLASSED = """
+class classprop(classmethod):
+    # a classmethod subclass with a __get__ of its own: read off the class it is the function's *result*
+    def __get__(self, obj, owner=None):
+        return self.__func__(owner)
+
+
+class plus(staticmethod):
+    def __get__(self, obj, owner=None):
+        f = self.__func__
+        return lambda *a: f(*a) + 1000
+
+
+class quiet(classmethod):
+    # ... and one without: a classmethod in all but name, and still not planned as one (its type is not exactly it)
+    pass
+
+
+class C:
+    @classprop
+    def maker(cls):
+        return lambda x: (cls.__name__, x)
+
+    @plus
+    def add(a, b):
+        return a + b
+
+    @quiet
+    def name(cls, x):
+        return (cls.__name__, x)
+
+
+def use_maker(n):
+    out = None
+    for i in range(n):
+        out = C.maker(i)
+    return out
+
+
+def use_add(n):
+    t = 0
+    for i in range(n):
+        t += C.add(i, 1)
+    return t
+
+
+def use_name(n):
+    out = None
+    for i in range(n):
+        out = C.name(i)
+    return out
+"""
+
+
+def test_a_subclass_of_classmethod_or_staticmethod_is_read_as_its_own_get_reads_it() -> None:
+    # (docs/76) The class-receiver plan pushed the function and the class for anything that *is a* classmethod: a
+    # subclass whose __get__ calls the function was then called with one argument too many (TypeError, where the
+    # interpreter returned the result). Only exactly a classmethod, exactly a staticmethod, are planned.
+    ns: dict = {}
+    exec(compile(_SUBCLASSED, '<class-method-subclassed>', 'exec'), ns)  # noqa: S102
+    use_maker, use_add, use_name = ns['use_maker'], ns['use_add'], ns['use_name']
+    want = (use_maker(5), use_add(5), use_name(5))
+    assert want == (('C', 4), 5015, ('C', 4))
+    with jit_session(threshold=1, specialize=True):
+        for _ in range(8):
+            for _ in range(40):
+                assert (use_maker(5), use_add(5), use_name(5)) == want
+            wait_jit_idle(timeout=60)
+        for fn in (use_maker, use_add, use_name):
+            assert (get_compiled_metadata(fn) or {}).get('kind') in ('optimized', 'hir'), get_compiled_metadata(fn)
+        assert (use_maker(5), use_add(5), use_name(5)) == want

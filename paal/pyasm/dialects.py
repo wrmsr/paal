@@ -5,10 +5,12 @@ vs plain, ...), so printers and parsers take a dialect.
 """
 import enum
 
+from ..utils.own import Enum
+
 
 ##
 
 
-class AsmDialect(enum.Enum):
+class AsmDialect(Enum):
     ELF = enum.auto()
     MACHO = enum.auto()

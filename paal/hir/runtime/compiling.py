@@ -51,6 +51,7 @@ class Generated:
     leaves: int  # its typed instructions that can leave to the interpreter
     sides: int  # ... and those with a path of their own for what may run Python
     global_cells: GlobalCacheCells | None  # what its LOAD_GLOBALs read through: kept for as long as the code
+    body_cells: GlobalCacheCells | None  # ... and the bodies spliced into it, theirs
 
 
 def plan_sites(
@@ -59,10 +60,14 @@ def plan_sites(
         *,
         callee_feedback: ta.Callable[[types.CodeType], FeedbackBuffer | None] | None = None,
         resolve_code: ta.Callable[[int], types.CodeType | None] | None = None,
+        global_forms: ta.Mapping[int, str] | None = None,
+        global_dicts: tuple[int, int] | None = None,
 ) -> SitePlans | None:
     """
     The built-in optimizing tier's plans for `code`'s instructions, from its recorded feedback - for those of them
-    this engine leaves as they are (docs/74). None where that tier would not compile the code at all.
+    this engine leaves as they are (docs/74). None where that tier would not compile the code at all. `global_forms`
+    and `global_dicts` are what that tier's own compile is told of the code's globals (JitRuntime.globals_of): with
+    them its global reads are planned as its own are - one form each, through the watched word (docs/76).
     """
 
     out: list[SitePlans] = []
@@ -73,6 +78,8 @@ def plan_sites(
             specialize=feedback,
             callee_feedback=callee_feedback,
             resolve_code=resolve_code,
+            global_forms_hint=global_forms,
+            global_dicts_hint=global_dicts,
             plans_out=out,
         )
     except PlansTaken:
@@ -102,8 +109,13 @@ def build_graph(
         profiles: ProfileSource | None = None,
         observed: bool = False,
         dicts: tuple[dict, dict] | None = None,
+        site_plans: SitePlans | None = None,
 ) -> Graph:
-    """The graph of `code` as it is lowered: lifted, then every pass, verified after each."""
+    """
+    The graph of `code` as it is lowered: lifted, then every pass, verified after each. `site_plans`: the built-in
+    tier's plans the code will be lowered with - the lifter takes from them which method reads to lift together
+    with their PUSH_NULL (the plan for such a read does both instructions' work).
+    """
 
     ci = CodeInfo.from_raw(_rt.get_code_info(code))
     try:
@@ -112,7 +124,13 @@ def build_graph(
         raise HirUnsupportedError(e.reason, e.detail) from None
     graph = lift(
         code, decoded,
-        nlocalsplus=ci.nlocalsplus, profile=profile, profiles=profiles, observed=observed, dicts=dicts)
+        nlocalsplus=ci.nlocalsplus, profile=profile, profiles=profiles, observed=observed, dicts=dicts,
+        fused=site_plans.fused_nulls if site_plans is not None else None,
+        # (the planner compiled for these very dicts: the lowering then checks them at entry)
+        watched=(
+            site_plans is not None and dicts is not None and
+            site_plans.watch_dicts == (id(dicts[0]), id(dicts[1]))
+        ))
     verify(graph)
     for p in default_passes() if passes is None else passes:
         if p.run(graph):
@@ -139,7 +157,8 @@ def generate(
 
     tgt = target if target is not None else get_native_target()
     comments = comments_enabled()  # (diagnostics only: annotations, never different code - docs/47)
-    graph = build_graph(code, profile, passes=passes, profiles=profiles, observed=observed, dicts=dicts)
+    graph = build_graph(
+        code, profile, passes=passes, profiles=profiles, observed=observed, dicts=dicts, site_plans=site_plans)
     helpers = SymbolTable(_rt.get_helper_addrs())
     globals_read = [
         op.instr.offset
@@ -176,7 +195,7 @@ def generate(
     generic = sum(1 for op in ops if isinstance(op, Generic))
     return Generated(
         assemble(mir, tgt.arch), graph, format_graph(graph), len(ops) - generic, generic, lowerer.leaves,
-        lowerer.sides, cells)
+        lowerer.sides, cells, lowerer.body_cells)
 
 
 def compile_code(
@@ -208,6 +227,7 @@ def compile_code(
         'held_back': gen.graph.held_back,
         'observed': gen.graph.observed,
         'global_cells': gen.global_cells,
+        'body_cells': gen.body_cells,
         # (kept with the code: the plans, for a compile of the same made again; and what they bake by address)
         'site_plans': site_plans,
         'pins': tuple(gen.graph.pins),

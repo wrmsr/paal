@@ -33,6 +33,7 @@ types, and the handful of builtins it knows (``isinstance``, ``len``, ...); anyt
 import builtins
 import ctypes
 import dataclasses as dc
+import sys
 import types
 import typing as ta
 
@@ -300,7 +301,10 @@ class _NotedTypes:
     def __init__(self) -> None:
         super().__init__()
 
-        from . import _rt  # noqa: PLC0415  (the runtime extension; feedback stays importable without it)
+        # (the runtime extension, by its module object: `from . import _rt` here would be a call into the import
+        # system's Python at every readout - which a compile thread does not make, paal.isolation - and at module
+        # level would make feedback unimportable without the extension)
+        _rt: ta.Any = sys.modules[f'{__package__}._rt']
 
         # (a readout is a point of rest: the types noted since the last one are held weakly from here on - the
         # runtime's strong reference to a type just noted lasts no longer than to the next readout or poll)

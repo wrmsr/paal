@@ -8,14 +8,15 @@ This is deliberately the minimum QBE needed for v1 (loads/stores, integer arithm
 indirect calls, and the jmp/jnz/ret terminators), grown as the tiers needed more.
 """
 import dataclasses as dc
-import enum
 import typing as ta
+
+from ..utils.own import Enum
 
 
 ##
 
 
-class Ty(enum.Enum):
+class Ty(Enum):
     """
     The QBE base types v1 uses: a 64-bit long (pointers, _PyStackRef), a 32-bit word (oparg, bools), and a 64-bit
     double (float-arithmetic fast path: the unboxed ob_fval, passed to/from PyFloat_FromDouble in an FP register).

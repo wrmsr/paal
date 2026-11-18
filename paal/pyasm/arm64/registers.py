@@ -7,11 +7,13 @@ import dataclasses as dc
 import enum
 import typing as ta
 
+from ...utils.own import Enum
+
 
 ##
 
 
-class Arm64RegisterKind(enum.Enum):
+class Arm64RegisterKind(Enum):
     X = enum.auto()    # 64-bit general-purpose (x0..x30)
     W = enum.auto()    # 32-bit general-purpose (w0..w30)
     SP = enum.auto()   # 64-bit stack pointer (encodes as 31)

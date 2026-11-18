@@ -1,11 +1,12 @@
 """The architecture discriminator shared by the object-file writers/readers and the in-memory linker."""
-import enum
+
+from ..utils.own import Enum
 
 
 ##
 
 
-class Arch(enum.Enum):
+class Arch(Enum):
     AMD64 = 'amd64'
     ARM64 = 'arm64'
     RV64 = 'rv64'

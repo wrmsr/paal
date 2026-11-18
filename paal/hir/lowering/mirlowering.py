@@ -63,6 +63,7 @@ from ..ir.ops import FloatBinary
 from ..ir.ops import FloatCompare
 from ..ir.ops import Generic
 from ..ir.ops import GuardFunction
+from ..ir.ops import GuardGlobal
 from ..ir.ops import GuardIs
 from ..ir.ops import GuardNoFrameObject
 from ..ir.ops import GuardType
@@ -71,6 +72,7 @@ from ..ir.ops import IntBinary
 from ..ir.ops import IntCompare
 from ..ir.ops import IntToFloat
 from ..ir.ops import IsNone
+from ..ir.ops import IsSame
 from ..ir.ops import IsTrue
 from ..ir.ops import LoadField
 from ..ir.ops import LoadLocal
@@ -88,6 +90,7 @@ from ..ir.states import FrameState
 from ..ir.states import StackEntry
 from ..ir.values import Phi
 from ..ir.values import Value
+from ..lifting.errors import HirUnsupportedError
 
 
 ##
@@ -111,10 +114,14 @@ _OOM_MESSAGE = ctypes.create_string_buffer(b'paal: out of memory in compiled cod
 
 _Held: ta.TypeAlias = dict[int, StackEntry]  # frame slot -> the stack entry it is known to hold
 
+# the runtime's refill of a global cell's watched word, as a compile calls it (the thread stays attached)
+_WATCH_REFILL = ctypes.PYFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)
+_WATCHED_WORD = 3 * 8  # where in a global cell the watched word is (PaalGlobalCell.ref)
+
 # the typed instructions that can leave to the interpreter through their frame state
 _CAN_LEAVE = (
     UnboxInt, UnboxFloat, IntBinary, FloatBinary, GuardNoFrameObject, Release,
-    GuardType, GuardUnshadowed, LoadField, GuardFunction, BoolOf, GuardIs,
+    GuardType, GuardUnshadowed, LoadField, GuardFunction, BoolOf, GuardIs, GuardGlobal,
 )
 
 
@@ -153,10 +160,20 @@ class _Host(_Lowering):
         return first if first is not None else super()._first_of(label)
 
 
+class _Refill(ta.NamedTuple):
+    """A global cell's watched word to be filled again on the way out (a GuardGlobal that missed)."""
+
+    globals_addr: int
+    builtins_addr: int
+    name_addr: int
+    cell: int
+
+
 class _Leaving(ta.NamedTuple):
     label: str
     state: FrameState
     held: ta.Mapping[int, StackEntry]
+    refill: _Refill | None = None
 
 
 class Lowerer:
@@ -198,8 +215,12 @@ class Lowerer:
             notes=notes,
             header=header,
             # the LOAD_GLOBALs that stay bytecode instructions read through the baseline's self-filling cells
-            # (docs/42): the versions of the dicts' keys compared, one load
+            # (docs/42): the versions of the dicts' keys compared, one load - or, where the planner found the one
+            # pair of dicts the code runs with, through the cells' watched word (docs/55): one load and no
+            # comparison, behind the check `lower` makes at entry
             global_cells=global_cells,
+            global_forms=site_plans.global_forms if site_plans is not None else None,
+            watch_dicts=self._watch_dicts_of(graph, site_plans),
             # ... and the other instructions that stay themselves are lowered with the optimizing tier's plans for
             # them, where it has one (docs/74): its attribute and method caches, its known calls
             **self._host_plans(graph, site_plans),
@@ -216,20 +237,57 @@ class Lowerer:
         self._homes: dict[Phi, Temp] = {}
         self._held: _Held = {}
         self._leaving: list[_Leaving] = []
-        self._leave_labels: dict[tuple[int, tuple[tuple[int, int, bool], ...]], str] = {}
+        self._leave_labels: dict[tuple[int, tuple[tuple[int, int, bool], ...], _Refill | None], str] = {}
+
+        # the cells the bodies spliced in read their globals through (GuardGlobal): one each, the runtime's own
+        # memory - its dict watcher writes them - held with the compiled code; each filled now, so that the first
+        # time through finds what the compile found
+        guards = [op for block in graph.reachable() for op in block.ops if isinstance(op, GuardGlobal)]
+        self._body_cell: dict[GuardGlobal, int] = {}
+        self.body_cells: GlobalCacheCells | None = None
+        checked = self._lo._watch_dicts  # noqa: SLF001
+        if any(guard.own and (id(guard.globals), id(guard.builtins)) != checked for guard in guards):
+            # (the lifter and this must agree on which dicts the entry checks: never code without that check)
+            raise HirUnsupportedError('global', "a guard on the function's own globals, and no check of them at entry")
+        if guards:
+            self.body_cells = GlobalCacheCells(
+                range(len(guards)), alloc=_rt.global_cells_alloc, release=_rt.global_cells_release)
+            refill = _WATCH_REFILL(helpers['paal_global_watch_refill_in'])
+            for index, guard in enumerate(guards):
+                cell = self._body_cell[guard] = self.body_cells.addr(index)
+                refill(id(guard.globals), id(guard.builtins), id(guard.global_name), cell)
+                # A word that did not fill - dicts the watcher does not take, a name it cannot key on - or that
+                # holds something else already (the program rebound the name since the graph was made) would be a
+                # guard that never passes: every call a way out to the interpreter. Such code is not made.
+                word = ctypes.c_uint64.from_address(cell + _WATCHED_WORD).value
+                if word & ~3 != id(guard.obj):
+                    raise HirUnsupportedError(
+                        'global', f'{guard.global_name}, read in a spliced body, is not a name that can be watched')
         self._k = 0
         self._oom: str | None = None
+
+    @staticmethod
+    def _watch_dicts_of(graph: Graph, plans: SitePlans | None) -> tuple[int, int] | None:
+        if plans is None or plans.watch_dicts is None:
+            return None
+        # (not a function that is resumed: a generator's frame comes back in at this code's entry too, and a frame
+        # that is part way through cannot be handed to the interpreter "from its first instruction")
+        root = graph.entry.term
+        if isinstance(root, Dispatch) and root.resumes:
+            return None
+        return plans.watch_dicts
 
     @staticmethod
     def _host_plans(graph: Graph, plans: SitePlans | None) -> dict[str, ta.Any]:
         if plans is None:
             return {}
-        # (only at instructions the graph left as they are, and none of those planned two instructions at a time)
+        # (only at instructions the graph left as they are; and of those planned two instructions at a time - a
+        # method read with the PUSH_NULL after it - only the ones the graph lifted that way: `Graph.fused`)
         generic = {
             op.instr.offset
             for block in graph.reachable() for op in block.ops
             if isinstance(op, Generic)
-        } - plans.fused
+        } - (plans.fused - graph.fused)
 
         def at(planned: ta.Mapping[int, ta.Any]) -> dict[int, ta.Any] | None:
             return {off: p for off, p in planned.items() if off in generic} or None
@@ -241,6 +299,7 @@ class Lowerer:
             class_values=at(plans.class_values),
             class_attrs=at(plans.class_attrs),
             store_cache=at(plans.store_cache),
+            specialize=at(plans.specialized),
             known_calls=at(plans.known_calls) if isinstance(plans.known_calls, dict) else None,
             # (the call plans, each keyed by its instruction's offset: a dict's entries kept where the graph left
             # the instruction as it is; the two that are sets of offsets likewise)
@@ -330,18 +389,18 @@ class Lowerer:
         for slot in [s for s in self._held if s >= self._nlp + depth]:
             del self._held[slot]
 
-    def _leave(self, state: FrameState) -> str:
+    def _leave(self, state: FrameState, refill: _Refill | None = None) -> str:
         """The label of the block that hands the frame to the interpreter at `state`."""
 
         held = {
             slot: entry for slot, entry in self._held.items()
             if slot - self._nlp < len(state.stack) and state.stack[slot - self._nlp] == entry
         }
-        key = (id(state), tuple(sorted((slot, e.value.number, e.owned) for slot, e in held.items())))
+        key = (id(state), tuple(sorted((slot, e.value.number, e.owned) for slot, e in held.items())), refill)
         label = self._leave_labels.get(key)
         if label is None:
             label = self._leave_labels[key] = self._cont(cold=True)
-            self._leaving.append(_Leaving(label, state, held))
+            self._leaving.append(_Leaving(label, state, held, refill))
         return label
 
     def _materialize(self, index: int, raw: MirValue, rep: Rep, live: MirValue | None = None) -> MirValue:
@@ -413,6 +472,14 @@ class Lowerer:
             self._b.store(form, self._slot(self._nlp + depth), ty=Ty.L)
         self._lo._sync_sp(len(state.stack))  # noqa: SLF001
         self._b.set_instr_ptr(state.instr.resume_offset)
+        if (refill := leaving.refill) is not None:
+            # (with the frame in order: the refill takes the dicts' locks, and may wait for them. It runs no Python,
+            # and it is throttled: a name that cannot be watched costs a countdown, not a lookup, each time)
+            self._b.call(
+                self._lo._fnptr(self._h['paal_global_watch_refill_in']),  # noqa: SLF001
+                [(Ty.L, self._b.copy(refill.globals_addr)), (Ty.L, self._b.copy(refill.builtins_addr)),
+                 (Ty.L, MirConst(refill.name_addr)), (Ty.L, MirConst(refill.cell))],
+                ty=None)
         for v in state.drops:
             # what a body spliced in still held: given up with the frame in order (it may run a finalizer)
             self._b.sr_xclose(self._val(v))
@@ -540,6 +607,8 @@ class Lowerer:
             out = b.sr_is_true(self._val(op.args[0]))
         elif isinstance(op, IsNone):
             out = b.sr_is_none(self._val(op.args[0]))
+        elif isinstance(op, IsSame):
+            out = b.cmp('ceql', self._obj(op.args[0]), self._obj(op.args[1]), ty=Ty.W)
         elif isinstance(op, BoolOf):
             out = b.sr_is_true(self._val(op.args[0]))
             # (one of the two it must be: or-ed, so the test is one branch)
@@ -577,6 +646,15 @@ class Lowerer:
         elif isinstance(op, GuardIs):
             self._must(
                 b.cmp('ceql', self._obj(op.args[0]), id(op.obj), ty=Ty.W), check.not_none(op.state))
+        elif isinstance(op, GuardGlobal):
+            # the cell's watched word is the name's value with its kind in the two low bits (docs/55), or nothing
+            cell = self._body_cell[op]
+            word = b.load(b.copy(cell + _WATCHED_WORD), ty=Ty.L)
+            same = self._cont()
+            miss = self._leave(
+                check.not_none(op.state), _Refill(id(op.globals), id(op.builtins), id(op.global_name), cell))
+            b.jnz(b.cmp('ceql', b.and_(word, -4), id(op.obj), ty=Ty.W), same, miss)
+            b.block(same)
         elif isinstance(op, GuardFunction):
             state = check.not_none(op.state)
             version = b.load_u32(b.copy(id(op.func) + _OBJ.function_version_offset))
@@ -850,6 +928,20 @@ class Lowerer:
         for block in order:
             for phi in block.phis:
                 self._homes[phi] = b.alloc8(8)
+        if (watched := lo._watch_dicts) is not None:  # noqa: SLF001
+            # The watched globals' premise (docs/55, as the optimizing tier's prologue has it): this frame runs with
+            # the very globals and builtins dicts the cells are registered under. A code object can back functions
+            # of other modules; such a frame is the interpreter's from its first instruction - nothing has run, the
+            # frame is as it was made - and a code that keeps arriving so storms, and is the built-in tier's.
+            same_globals, same_builtins, other = self._cont(), self._cont(), self._cont(cold=True)
+            g = b.load(b.add(lo._frame, _OBJ.frame_globals_offset), ty=Ty.L)  # noqa: SLF001
+            b.jnz(b.cmp('ceql', g, watched[0], ty=Ty.W), same_globals, other)
+            b.block(same_globals)
+            bi = b.load(b.add(lo._frame, _OBJ.frame_builtins_offset), ty=Ty.L)  # noqa: SLF001
+            b.jnz(b.cmp('ceql', bi, watched[1], ty=Ty.W), same_builtins, other)
+            b.block(other, cold=True)
+            lo._emit_deopt_to_ceval(self._graph.decoded.instrs[0])  # noqa: SLF001
+            b.block(same_builtins)
         b.jmp(self._label(self._graph.entry))
 
         for block in order:

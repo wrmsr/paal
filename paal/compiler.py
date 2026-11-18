@@ -3,11 +3,11 @@ Compile-result types shared by the runtime and the baseline tier. The compiler i
 module is just the small vocabulary of what a compile produces (CompiledCode) or why it didn't (CompileFailure).
 """
 import dataclasses as dc
-import dis
 import types
 import typing as ta
 
 from . import _rt
+from .utils.stdlib import dis
 
 
 ##

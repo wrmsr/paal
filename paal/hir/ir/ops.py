@@ -8,6 +8,7 @@ frame is brought up to its `state` first, the instruction runs on the frame, and
 with `LoadStack`.
 """
 import dataclasses as dc
+import types
 import typing as ta
 
 from ...baseline.frontend import DecodedInstr
@@ -17,6 +18,36 @@ from .values import Value
 
 
 ##
+
+
+# How the printer names an object of the program's that the graph refers to. A graph is printed at every compile, on
+# a compile thread: nothing here may run the program's code - no `repr` (a `__repr__`), no `getattr` (a
+# `__getattr__`, a property), no `isinstance` (a `__class__` property). An object's exact type is asked with
+# `type()`; a class's name is read through `type`'s own getter, past whatever its metaclass would answer.
+_CLASS_NAME = type.__dict__['__name__']
+_CLASS_QUALNAME = type.__dict__['__qualname__']
+_PLAIN_REPR = (int, float, bool, str, bytes, complex, type(None))
+
+
+def class_name(cls: type) -> str:
+    """`cls.__name__`, whatever `cls`'s metaclass would say."""
+
+    return ta.cast(str, _CLASS_NAME.__get__(cls))
+
+
+def describe(obj: object) -> str:
+    tp = type(obj)
+    if tp in _PLAIN_REPR:
+        return repr(obj)[:40]
+    if tp is types.FunctionType:
+        return f'<function {ta.cast(types.FunctionType, obj).__qualname__}>'
+    if tp is types.BuiltinFunctionType:
+        return f'<built-in function {ta.cast(types.BuiltinFunctionType, obj).__name__}>'
+    if tp is types.CodeType:
+        return f'<code {ta.cast(types.CodeType, obj).co_qualname}>'
+    if issubclass(tp, type):
+        return f"<class '{_CLASS_QUALNAME.__get__(obj)}'>"
+    return f'<{class_name(tp)} at {id(obj):#x}>'
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -146,7 +177,7 @@ class Const(Op):
     rep: Rep | None = Rep.REF
 
     def attrs(self) -> str:
-        return repr(self.obj)[:40]
+        return describe(self.obj)
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -212,7 +243,7 @@ class GuardType(Op):
     version: int
 
     def attrs(self) -> str:
-        return f'{self.cls.__name__}@{self.version}'
+        return f'{class_name(self.cls)}@{self.version}'
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -227,7 +258,7 @@ class GuardUnshadowed(Op):
     valid_offset: int
 
     def attrs(self) -> str:
-        return f'{self.cls.__name__} keys@{self.keys_version}'
+        return f'{class_name(self.cls)} keys@{self.keys_version}'
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -253,7 +284,29 @@ class GuardIs(Op):
     obj: ta.Any
 
     def attrs(self) -> str:
-        return getattr(self.obj, '__qualname__', type(self.obj).__name__)
+        return describe(self.obj)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class GuardGlobal(Op):
+    """
+    The name `global_name`, looked up in `globals` and then `builtins`, is still the very object `obj` it was when
+    this was compiled. Asked of a cell's watched word, which the runtime's dict watcher empties before the name's
+    value changes (docs/55). Else leave through `state`, with the word refilled on the way, for next time. In a
+    body spliced in - which has no frame for LOAD_GLOBAL to run on - the dicts are the callee's and the interpreter
+    makes the call; in the function's own code (`own`) they are the ones its entry checked the frame runs with.
+    """
+
+    global_name: str
+    obj: ta.Any
+    globals: dict
+    builtins: dict
+    # the dicts are the compiled function's own, not a spliced callee's: right only in code whose entry checks that
+    # the frame runs with them (a spliced callee's are its function's, which a guard on the function vouches for)
+    own: bool = False
+
+    def attrs(self) -> str:
+        return f'{self.global_name} is {describe(self.obj)}'
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -377,6 +430,13 @@ class BoolNot(Op):
 @dc.dataclass(eq=False, kw_only=True)
 class IsNone(Op):
     """Whether args[0] refers to None."""
+
+    rep: Rep | None = Rep.BOOL
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class IsSame(Op):
+    """Whether args[0] and args[1] refer to one object (IS_OP)."""
 
     rep: Rep | None = Rep.BOOL
 

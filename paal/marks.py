@@ -19,6 +19,8 @@ import dataclasses as dc
 import types
 import typing as ta
 
+from .utils.own import replace
+
 
 F = ta.TypeVar('F', bound=ta.Callable[..., ta.Any])
 
@@ -49,7 +51,7 @@ def marks_of(code: types.CodeType) -> CompileMarks:
 
 def _remark(fn: F, **updates: ta.Any) -> F:
     code = fn.__code__
-    merged = dc.replace(marks_of(code), **updates)
+    merged = replace(marks_of(code), **updates)
     # Drop any prior marks (only ever appended, so the survivors keep their original indices) and append the merged one.
     consts = tuple(c for c in code.co_consts if not isinstance(c, CompileMarks))
     fn.__code__ = code.replace(co_consts=(*consts, merged))

@@ -13,7 +13,6 @@ inline cache). Each fast path carries an inline deopt to the generic lowering to
 (paal._rt's sentinel, see docs/22) is the mechanism the fuller optimizer - trace formation, CFG explosion, guard/rebox
 elimination across ops - will use as it grows here. The baseline tier does none of this; it stays the worrystone.
 """
-import dataclasses as dc
 import types
 import typing as ta
 
@@ -23,6 +22,7 @@ from ..compiler import format_instructions
 from ..feedback import FeedbackBuffer
 from ..targets import Target
 from ..targets import get_native_target
+from ..utils.own import replace
 from .codegen import build_compiled
 from .codegen import codegen
 from .frontend import UnsupportedError
@@ -82,7 +82,7 @@ class OptoCompiler:
         # buffer pinned for the optimized code's lifetime, and get_type_feedback() working after tier-up.)
         return build_compiled(
             code,
-            dc.replace(
+            replace(
                 cg,
                 feedback=feedback,
             ),

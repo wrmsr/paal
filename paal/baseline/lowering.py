@@ -18,7 +18,6 @@ frame->stackpointer to the live operand depth, so the collector always sees exac
 the error exit we leave the inputs live (the failing call's sync set the top), so frame teardown closes them.
 """
 import dataclasses as dc
-import dis
 import itertools
 import sys
 import types
@@ -88,6 +87,7 @@ from ..opinfo.intrinsics import UnpackSequence
 from ..opinfo.intrinsics import WithExceptStart
 from ..opinfo.intrinsics import XClose
 from ..utils import check
+from ..utils.stdlib import dis
 from .caches import AttrCacheEntry
 from .caches import BuiltinCall
 from .caches import CCall

@@ -219,7 +219,7 @@ def _index(mnemonic: str) -> _Index:
             # a role (or a register class) not known here: no index, the forms are tried as the table has them
             index.clear()
             break
-        for combo in itertools.product(*[ta.cast(ta.Mapping[int | str | None, bool], k).items() for k in kinds]):
+        for combo in itertools.product(*[ta.cast('ta.Mapping[int | str | None, bool]', k).items() for k in kinds]):
             candidate = (
                 tuple((i, form.matchers[i]) for i, (_, always) in enumerate(combo) if not always),
                 form,

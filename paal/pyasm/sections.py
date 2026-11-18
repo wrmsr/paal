@@ -9,6 +9,7 @@ import enum
 import typing as ta
 
 from ..utils import check
+from ..utils.own import Enum
 from .bits import align_up
 from .errors import RelocationError
 from .labels import Label
@@ -18,7 +19,7 @@ from .relocations import Relocation
 ##
 
 
-class SectionKind(enum.Enum):
+class SectionKind(Enum):
     TEXT = enum.auto()
     DATA = enum.auto()
     RODATA = enum.auto()

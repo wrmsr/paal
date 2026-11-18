@@ -17,7 +17,6 @@ ownership is, and stop paying at run time for what is already known.
   only a cold path needs (a decref's deallocation, a guard's miss) moves onto that path. `expand_frame_stores` then
   makes plain stores of what is left.
 """
-import enum
 import typing as ta
 
 from ..mir.nodes import Add
@@ -38,6 +37,7 @@ from ..mir.nodes import Store
 from ..mir.nodes import Temp
 from ..mir.nodes import Ty
 from ..mir.nodes import Value
+from ..utils.own import Enum
 from .layout import object_layout
 from .ops import SetInstrPtr
 from .ops import SetStackTop
@@ -52,7 +52,7 @@ from .ops import SrXClose
 ##
 
 
-class Tag(enum.Enum):
+class Tag(Enum):
     TAGGED = 'tagged'      # low bit known set: closing is a no-op
     UNTAGGED = 'untagged'  # low bit known clear: an owned object pointer
     UNKNOWN = 'unknown'

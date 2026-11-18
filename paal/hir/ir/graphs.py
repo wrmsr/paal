@@ -252,6 +252,9 @@ class Graph:
     observed: bool = False
     # calls of known functions left as calls for want of the callee's profile - which a later compile may have
     held_back: int = 0
+    # the offsets of the plain-form LOAD_ATTRs lifted together with the PUSH_NULL after them (docs/76): one generic
+    # instruction that pushes the callable and its self-or-NULL, lowered with the built-in tier's method cache
+    fused: set[int] = dc.field(default_factory=set)
 
     def add(self, value: Value) -> Value:
         value.number = self.next_value

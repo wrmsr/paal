@@ -12,7 +12,6 @@ also how the forms ceval guards with _Py_ReachedRecursionLimit tell how deep the
 After a call that ran what it pleased the frame may no longer be this code's to run, as after the generic CALL; and
 the forms that end in _CHECK_PERIODIC look at the eval breaker there, as ceval does (_after_call: one read for both).
 """
-import dataclasses as dc
 import typing as ta
 import weakref
 
@@ -22,6 +21,7 @@ from ...mir.nodes import Temp
 from ...mir.nodes import Ty
 from ...mir.nodes import Value
 from ...utils import check
+from ...utils.own import replace
 from ..layout import FALSE
 from ..layout import NONE
 from ..layout import TRUE
@@ -190,7 +190,7 @@ def _after(s: Site) -> DecodedInstr:
     (Host.exit_to_ceval is told where by an instruction; of this one it reads the offset and the depth.)
     """
 
-    return dc.replace(
+    return replace(
         s.instr,
         offset=s.instr.offset + CODEUNIT * (1 + s.form.cache_units),
         prefix_offset=-1,

@@ -25,6 +25,7 @@ import enum
 import re
 import typing as ta
 
+from ..utils.own import Enum
 from .ops import NPUBOP
 from .ops import O
 from .ops import optab
@@ -148,7 +149,7 @@ class Agg:
         return _ident(':', self.name)
 
 
-class Size(enum.Enum):
+class Size(Enum):
     """A data item's or a type field's size letter (``z``, zero fill, is data only)."""
 
     B = 'b'

@@ -8,6 +8,7 @@ import sys
 
 import pytest
 
+from ...testing import wait_jit_idle
 from ..testing import check
 from ..testing import drive
 from ..testing import graph_of
@@ -126,15 +127,69 @@ def _graph(fn) -> str:
     return graph_of(fn)
 
 
+def _spliced(fn, argsets) -> str:
+    """`fn`'s graph once its calls are bodies: a compile made before a callee had a profile is made again."""
+
+    drive(fn, argsets)
+    text = _graph(fn)
+    for _ in range(30):
+        if ' CALL ' not in text:
+            break
+        # (on a busy machine the first compile can come before the callee's profile: it asks to be compiled again)
+        for _ in range(80):
+            for args in argsets:
+                fn(*args)
+        assert wait_jit_idle()
+        text = _graph(fn)
+    return text
+
+
+_FRESH = """
+class Account:
+    def __init__(self, balance, limit, frozen):
+        self.balance = balance
+        self.limit = limit
+        self.frozen = frozen
+
+    def headroom(self):
+        if self.frozen:
+            return 0
+        return self.limit - self.balance
+
+    def checked(self):
+        if self.balance < 0:
+            raise ValueError('overdrawn')
+        return self.balance + 1
+
+
+def total_headroom(accounts):
+    t = 0
+    for a in accounts:
+        t += a.headroom()
+    return t
+
+
+def use_checked(a):
+    return a.checked() * 2
+"""
+
+
 def test_a_body_that_branches_is_spliced_with_its_branches() -> None:
+    # (code of this test's own: the module's `Account` is handed odd objects by the tests above, in whatever order
+    # and process the runner puts them, and a method whose profile has seen those is - rightly - not spliced)
+    ns: dict = {'__name__': 'paal_hir_branching_fresh'}
+    exec(compile(_FRESH, '<hir-branching-fresh>', 'exec'), ns)  # noqa: S102
+    total_headroom, use_checked = ns['total_headroom'], ns['use_checked']
+    _A, _FROZEN, _RICH = ns['Account'](10, 100, False), ns['Account'](10, 100, True), ns['Account'](5000, 9000, False)  # noqa
     with hir_session():
-        _prewarm()
-        drive(total_headroom, [([_A, _FROZEN, _RICH] * 6,)])
-        text = _graph(total_headroom)
+        for _ in range(300):
+            for a in (_A, _FROZEN, _RICH):
+                a.headroom()
+                a.checked()
+        text = _spliced(total_headroom, [([_A, _FROZEN, _RICH] * 6,)])
         assert ' CALL ' not in text and 'GuardFunction' in text, text
         assert '; spliced' in text and '; after call' in text, text
-        drive(use_checked, [(_A,), (_RICH,)])
-        text = _graph(use_checked)
+        text = _spliced(use_checked, [(_A,), (_RICH,)])
         # the way that raises is a way out to the interpreter, at the call
         assert ' CALL ' not in text and 'leave' in text, text
 

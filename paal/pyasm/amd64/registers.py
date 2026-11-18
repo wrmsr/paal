@@ -8,11 +8,13 @@ import dataclasses as dc
 import enum
 import typing as ta
 
+from ...utils.own import Enum
+
 
 ##
 
 
-class Amd64RegisterClass(enum.Enum):
+class Amd64RegisterClass(Enum):
     GPR = enum.auto()
     XMM = enum.auto()
 

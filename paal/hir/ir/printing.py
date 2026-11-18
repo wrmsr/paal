@@ -13,6 +13,7 @@ from .graphs import Return
 from .graphs import Send
 from .graphs import Term
 from .graphs import Yield
+from .ops import class_name
 from .states import FrameState
 from .values import Value
 
@@ -73,7 +74,7 @@ def format_block(block: Block) -> ta.Iterator[str]:
         attrs = op.attrs()
         args = ' '.join(_value(a) for a in op.args)
         text = ' '.join(s for s in (op.mnemonic, attrs, args) if s)
-        ty = f'  <{op.type.__name__}>' if op.type is not None else ''
+        ty = f'  <{class_name(op.type)}>' if op.type is not None else ''
         yield f'    {head}{text}{ty}{_state(op.state)}'
     yield f'    {_term(block.term)}'
 

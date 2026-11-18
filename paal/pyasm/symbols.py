@@ -7,18 +7,19 @@ import dataclasses as dc
 import enum
 
 from ..utils.abstract import Abstract
+from ..utils.own import Enum
 from .sections import Section
 
 
 ##
 
 
-class SymbolBinding(enum.Enum):
+class SymbolBinding(Enum):
     LOCAL = enum.auto()
     GLOBAL = enum.auto()
 
 
-class SymbolKind(enum.Enum):
+class SymbolKind(Enum):
     NONE = enum.auto()
     FUNCTION = enum.auto()
     OBJECT = enum.auto()

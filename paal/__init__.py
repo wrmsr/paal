@@ -1,3 +1,9 @@
+# First, before any other module of the package is imported: every one after it is run with the package's own copy
+# of the builtins, which the program's changes to the shared `builtins` module do not reach (paal.isolation).
+from . import isolation as _isolation  # noqa: I001
+
+__builtins__ = _isolation.BUILTINS  # type: ignore[assignment]  # noqa: A001
+
 from .api import (  # noqa
     disable_code,
     enqueue_compile_request,

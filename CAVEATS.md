@@ -89,6 +89,10 @@ each entry gets added when a case is met, without waiting for a full audit.
   code object dies: another thread may still be running the old code, and there is no safe point to free it. So a
   class referenced by a recompiled function's caches holds a few extra references for as long as that function's
   code object lives (at most a handful of compiles per function). `get_code_state(fn)['retired']` counts them.
+- **What compiled code names, it keeps.** A function, class, builtin or module that code compiled by the hir
+  engine read as a global is held by that code (docs/76: the read is a guard and the object itself) - as the
+  built-in tier's caches hold the functions and classes they guard for. Rebinding or deleting the global is seen
+  at once; the object it named is freed when the compiled code that named it is, not before.
 - **The compile threads take no signals** (docs/72): they block every asynchronous one, so the kernel delivers a
   signal - a CPU-time timer's above all - to a thread of the program's, as it did before the JIT was installed.
   A tool that sends a signal to *every* thread to sample it will not hear from these.
@@ -151,16 +155,26 @@ each entry gets added when a case is met, without waiting for a full audit.
   the frame moves to the interpreter at its next call boundary or back-edge (docs/41). Events between the enabling and
   that point are not reported for that frame.
 
+## The compiler shares the interpreter (docs/75)
+
+The compiler is Python, on threads of its own, in the program's interpreter. What that lets the program reach:
+
+- **The builtins are not shared; a snapshot is.** The package's modules run with a copy of the builtins taken when
+  the package is first imported (`paal.isolation`), so replacing `builtins.len` later changes nothing the compiler
+  does. A builtin replaced *before* that import is in the copy for good.
+- **The standard library is shared.** Compile threads call none of its Python functions on the paths measured
+  (`./python -m paal.tools.surface`; a test holds that for its workload), but a module attribute the program
+  replaces is replaced for a compile thread too where it is looked up at use (`time.perf_counter` under a mock):
+  that compile fails and the function stays as it was. The compile loop's own clock and sleep are bound at import.
+- **Finalizers can run on a compile thread** - a collection that happens there runs them - with the JIT off for
+  that thread: they run in the interpreter.
+- **`install()` refuses** (RuntimeError) if any module of the package was loaded by an import hook that did not
+  give it the private builtins.
+
 ## The hir engine (`install(engine='hir')`, docs/74)
 
 What is said above of the optimizing tier's values outside the frame holds for it in kind; these are its own terms.
 
-- **Not yet sound: one crash, reproduced and not fixed.** A full soak under this engine died once of a
-  segmentation fault (in `test.test_dynamic`, on cfc27da); on that tree it reproduces about once in 160 runs of
-  that module. Under gdb, three times the same: an operand-stack slot of the unittest loader's closure holds an
-  address inside its own frame where an object should be (docs/74, section 8, "One crash"). What puts it there is
-  not known. The last tree has not shown it and is not known to be free of it. Until it is fixed, this engine is
-  for work on the engine. `./python x/soakrerun.py test.test_dynamic` reruns it under gdb.
 - **Locals kept as machine numbers.** A local the result of typed arithmetic is stored to has no object until
   something needs one: its frame slot goes on showing what it showed. Everything that can look from this thread -
   a callee, a signal's handler, an iterator's `__next__`, a finalizer, a traceback - finds the real value: the

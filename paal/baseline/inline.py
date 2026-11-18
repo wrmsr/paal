@@ -27,6 +27,7 @@ import typing as ta
 import weakref
 
 from .. import _rt
+from ..utils.own import replace
 from .caches import AttrCacheEntry
 from .caches import BuiltinCall
 from .caches import ClassAttrEntry
@@ -360,7 +361,7 @@ def with_cold(plan: InlinePlan, more: ta.AbstractSet[str]) -> InlinePlan | None:
             todo.extend(s for s in by_label[label].successors if s in by_label and s not in cold)
     if not any(by_label[label].instrs[-1].opinfo.name == 'RETURN_VALUE' for label in reached):
         return None
-    return dc.replace(plan, cold=frozenset(b.label for b in plan.callee.blocks if b.label not in reached))
+    return replace(plan, cold=frozenset(b.label for b in plan.callee.blocks if b.label not in reached))
 
 
 def instr_is_pure(plan: InlinePlan, instr: DecodedInstr) -> bool:
@@ -585,7 +586,7 @@ def _resolve_slot_attrs(
                     member = klass.__dict__[attr_name]
                     break
 
-            if not isinstance(member, types.MemberDescriptorType):
+            if type(member) is not types.MemberDescriptorType:
                 continue
 
             try:
@@ -654,7 +655,7 @@ def analyze_inline(
                 continue
             plan = built[0]
             if len(built) > 1 and built[1] is not None:
-                plan = dc.replace(plan, alt=built[1])
+                plan = replace(plan, alt=built[1])
             plans[call.offset] = plan
             if refused is not None:
                 refused.pop(call.offset, None)
@@ -903,12 +904,10 @@ def ctor_plan(
     as CPython would cache it, every hot return `None`, and self never rebound.
     """
 
-    from .. import _rt  # noqa: PLC0415
-
     if type(cls) is not type or not _rt.plan_ctor_alloc(cls):
         return None
     init = next((k.__dict__['__init__'] for k in cls.__mro__ if '__init__' in k.__dict__), None)
-    if not isinstance(init, types.FunctionType) or init.__defaults__ or init.__kwdefaults__:
+    if type(init) is not types.FunctionType or init.__defaults__ or init.__kwdefaults__:
         return None
     code = init.__code__
     inlinable = _inlinable_callee(code, allow_cold=allow_cold, ctor=True)
@@ -1234,7 +1233,7 @@ def property_plan(
     """
 
     prop = next((k.__dict__[name] for k in recv_type.__mro__ if name in k.__dict__), None)
-    if type(prop) is not property or not isinstance(prop.fget, types.FunctionType):
+    if type(prop) is not property or type(prop.fget) is not types.FunctionType:
         return None
     hooks = ('__getattribute__', '__getattr__')
     if any(h in k.__dict__ for k in recv_type.__mro__ if k is not object for h in hooks):

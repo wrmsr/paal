@@ -23,6 +23,7 @@ from ..pyops.parsing import IfStmt
 from ..pyops.parsing import MacroIfStmt
 from ..pyops.parsing import SimpleStmt
 from ..pyops.parsing import Stmt
+from ..utils.own import replace
 from .intrinsics import AsObjectBorrow
 from .intrinsics import AsObjectSteal
 from .intrinsics import BoolFromInt
@@ -468,13 +469,13 @@ class _Recognizer:
             idx = self._by_out[txt[0]]
             leaf = self._body[idx]
             if isinstance(leaf, LeafCallInt):
-                self._body[idx] = dc.replace(leaf, may_error=True)
+                self._body[idx] = replace(leaf, may_error=True)
                 return
         # `<name> == NULL`: a NULL-returning leaf errored.
         if len(txt) == 3 and txt[1] == '==' and txt[2] == 'NULL' and txt[0] in self._by_out:
             idx = self._by_out[txt[0]]
             if isinstance(self._body[idx], (LeafCall, LeafCallTable)):
-                self._body[idx] = dc.replace(self._body[idx], may_error=True)  # type: ignore[type-var]
+                self._body[idx] = replace(self._body[idx], may_error=True)
                 return
         raise _FailError('error-shape', ' '.join(txt))
 
@@ -501,7 +502,7 @@ class _Recognizer:
         idx = self._by_out.get(value)
         if idx is None or not isinstance(self._body[idx], (LeafCall, LeafCallTable)):
             raise _FailError('error-target', value)
-        self._body[idx] = dc.replace(self._body[idx], may_error=True)  # type: ignore[type-var]
+        self._body[idx] = replace(self._body[idx], may_error=True)
 
     def _walk(self, stmts: list[Stmt]) -> None:
         for st in stmts:

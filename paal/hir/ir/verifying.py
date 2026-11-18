@@ -26,6 +26,7 @@ from .ops import FloatBinary
 from .ops import FloatCompare
 from .ops import Generic
 from .ops import GuardFunction
+from .ops import GuardGlobal
 from .ops import GuardIs
 from .ops import GuardNoFrameObject
 from .ops import GuardType
@@ -34,6 +35,7 @@ from .ops import IntBinary
 from .ops import IntCompare
 from .ops import IntToFloat
 from .ops import IsNone
+from .ops import IsSame
 from .ops import IsTrue
 from .ops import LoadField
 from .ops import MaterializeLocal
@@ -77,6 +79,7 @@ _ARG_REPS: ta.Mapping[type, tuple[Rep, ...]] = {
     FloatCompare: (Rep.FLOAT, Rep.FLOAT),
     IsTrue: (Rep.REF,),
     IsNone: (Rep.REF,),
+    IsSame: (Rep.REF, Rep.REF),
     BoolNot: (Rep.BOOL,),
     BoolOf: (Rep.REF,),
 }
@@ -86,7 +89,7 @@ _NUMBER_REPS = (Rep.INT, Rep.FLOAT)
 
 _NEEDS_STATE = (
     UnboxInt, UnboxFloat, IntBinary, Generic, GuardNoFrameObject, Release,
-    GuardType, GuardUnshadowed, LoadField, GuardFunction, BoolOf, GuardIs,
+    GuardType, GuardUnshadowed, LoadField, GuardFunction, BoolOf, GuardIs, GuardGlobal,
 )
 
 
