@@ -67,6 +67,54 @@ class Emitter(Abstract):
 
         raise NotImplementedError
 
+    @abc.abstractmethod
+    def fn(self, addr: int) -> Temp:
+        """A C function known by its address, to call."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def const(self, obj: object) -> MirValue:
+        """A stack reference to an object the code keeps alive, or one that lives as long as the interpreter."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def bool_ref(self, flag: MirValue) -> MirValue:
+        """A stack reference to True where `flag` is set, to False where it is not."""
+
+        raise NotImplementedError
+
+    @property
+    @abc.abstractmethod
+    def tstate(self) -> MirValue:
+        raise NotImplementedError
+
+    @property
+    @abc.abstractmethod
+    def frame(self) -> MirValue:
+        raise NotImplementedError
+
+    @property
+    @abc.abstractmethod
+    def entry_breaker(self) -> MirValue:
+        """The thread's eval breaker as it was when the code was entered, its pending-work bits apart."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def stack_slot(self, depth: int) -> Temp:
+        """The address of the frame's slot for the operand stack's entry at `depth`."""
+
+        raise NotImplementedError
+
+    @property
+    @abc.abstractmethod
+    def scratch(self) -> Temp:
+        """Words of the function's own, as many as the instruction's class asks (SCRATCH), for it to work in."""
+
+        raise NotImplementedError
+
     # for an instruction that calls something which may run Python, or raise
 
     @abc.abstractmethod
@@ -96,17 +144,30 @@ class Emitter(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def consumed(self, state: FrameState, inputs: int) -> None:
-        """After such an instruction: the top `inputs` entries of `state` are no longer the frame's."""
+    def consumed(self, state: FrameState, inputs: int, *, popped: bool = False) -> None:
+        """
+        After such an instruction: the top `inputs` entries of `state` are no longer the frame's. `popped`: and the
+        frame's stack pointer is to say so now - where what was called has not already moved it.
+        """
 
         raise NotImplementedError
 
     @abc.abstractmethod
-    def raised(self, instr: DecodedInstr, state: FrameState) -> str:
+    def left(self, depth: int, value: Value, ref: MirValue) -> None:
+        """
+        The instruction leaves its result `value` - the owned reference `ref` - in the frame as well, as the
+        operand stack's entry at `depth`, the stack pointer above it: for code that reads the frame again after it.
+        """
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def raised(self, instr: DecodedInstr, state: FrameState, *, taken: int = 0) -> str:
         """
         The label to go to when `instr` has raised - the exception set, the frame as `call_out` left it: this
         frame enters the traceback, then its handler for the instruction (the stack unwound to the handler's level,
-        the exception pushed), or its caller.
+        the exception pushed), or its caller. `taken`: the top entries of `state` that what raised has taken out
+        of the frame already, the stack pointer below them.
         """
 
         raise NotImplementedError

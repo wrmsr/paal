@@ -78,6 +78,12 @@ class Lifting(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
+    def known_type(self, v: Value) -> type | None:
+        """The class `v` is known to be an instance of exactly, here: a guard's finding, or the value's own."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
     def release(
             self,
             instr: DecodedInstr,

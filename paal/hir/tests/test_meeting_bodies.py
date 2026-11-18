@@ -122,8 +122,8 @@ def test_a_body_with_a_loop_or_a_parameter_stored_to_is_still_a_call() -> None:
     with hir_session():
         md = drive(use_loop, [(_S, 3)])
         assert md['kind'] == 'hir', md
-        assert 'CALL' in graph_of(use_loop)
+        assert 'CallKnown' in graph_of(use_loop)
         # (`clamp` assigns to its parameter: a body's arguments are the caller's values, not locals of its own)
         md = drive(use_clamp, [(_S, 5), (_S, 15), (_S, 50)])
         assert md['kind'] == 'hir', md
-        assert 'CALL' in graph_of(use_clamp)
+        assert 'CallKnown' in graph_of(use_clamp)

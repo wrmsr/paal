@@ -33,6 +33,8 @@ from ..lifting.lifter import lift
 from ..lowering.mirlowering import Lowerer
 from ..passes.base import Pass
 from ..passes.pipelines import default_passes
+from ..profiles.plans import NO_CALL_PLANS
+from ..profiles.plans import CallPlans
 from ..profiles.sites import Profile
 
 
@@ -107,6 +109,25 @@ class Forcing:
     side: int | None = None  # this one, of those with a path of their own for what may run Python, always takes it
 
 
+# the built-in tier's call plans this engine has no instruction of its own for: such a CALL stays as it is
+_OTHER_CALL_PLANS = ('inline_plans', 'record_ctors', 'ctor_splices', 'dunder_calls')
+
+
+def _call_plans(site_plans: SitePlans | None) -> CallPlans:
+    if site_plans is None:
+        return NO_CALL_PLANS
+    calls = site_plans.calls
+    others: set[int] = set()
+    for name in _OTHER_CALL_PLANS:
+        others.update(calls.get(name) or ())
+    return CallPlans(
+        known=site_plans.known_calls if isinstance(site_plans.known_calls, dict) else {},
+        c=calls.get('c_calls') or {},
+        builtin=calls.get('builtin_calls') or {},
+        others=frozenset(others),
+    )
+
+
 def build_graph(
         code: types.CodeType,
         profile: Profile,
@@ -138,7 +159,8 @@ def build_graph(
             site_plans is not None and dicts is not None and
             site_plans.watch_dicts == (id(dicts[0]), id(dicts[1]))
         ),
-        despecialize=despecialize)
+        despecialize=despecialize,
+        calls=_call_plans(site_plans))
     verify(graph)
     for p in default_passes() if passes is None else passes:
         if p.run(graph):

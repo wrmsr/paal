@@ -1,14 +1,42 @@
 """
-Calls the engine makes instructions of: a builtin called by its own name, whose answer is a load and a comparison -
-`type(x)`, `isinstance(x, C)`. The callable is known to be the builtin: a constant on the stack, which is what a
-global read of a definition leaves there behind its guard.
+Calls as instructions of the graph.
+
+A builtin called by its own name whose answer is a load and a comparison - `type(x)`, `isinstance(x, C)` - is no call
+at all: the callable is known to be the builtin, a constant on the stack, which is what a global read of a
+definition leaves there behind its guard.
+
+Every other CALL is a call the code makes itself (ops.Call and its kinds), by the site's plan (paal.sites.calls):
+one known function entered through its code's runtime state, a C function called directly, a builtin whose work is
+one step - or, with no plan, the runtime's general call. What the graph knows of the callable is used: a constant
+callable is not asked what it is.
 """
+import ctypes
+import types
+import typing as ta
+
 from ...bytecode.decoding import DecodedInstr
+from ...cpy.layout import object_layout
+from ...sites.caches import BuiltinCall
+from ...sites.caches import KnownCall
+from ..ir.ops import Call
+from ..ir.ops import CallBuiltin
+from ..ir.ops import CallC
+from ..ir.ops import CallKnown
+from ..ir.ops import CheckBreaker
 from ..ir.ops import Const
+from ..ir.ops import CTarget
+from ..ir.ops import Dup
 from ..ir.ops import IsInstance
+from ..ir.ops import LoadField
+from ..ir.ops import LoadLocal
+from ..ir.ops import LoadTupleItem
+from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
+from ..ir.ops import ReadGlobal
 from ..ir.ops import TypeOf
 from ..ir.reps import Rep
+from ..ir.values import Value
+from ..profiles.plans import CallPlans
 from .rules import Lifting
 from .tracking import Entry
 
@@ -16,11 +44,29 @@ from .tracking import Entry
 ##
 
 
+_OBJ = object_layout()
+
+# the builtin plans this engine makes an instruction of (`isinstance` and `type(x)` have typed forms above; where
+# those do not apply the call stays as it is)
+_BUILTIN_KINDS = frozenset({'len', 'bool1', 'weakref_new', 'weakref_call', 'object_init'})
+
+# instructions whose value is never the NULL a self slot holds when there is no self
+_NEVER_NULL = (Const, LoadLocal, LoadField, LoadTupleItem, Dup, MaterializeLocal, ReadGlobal, TypeOf, Call)
+
+# the C calling conventions called directly, and the argument count each takes (None: any, up to the vector's size)
+_C_ARGS_MAX = 8
+
+
+def _word(addr: int) -> int:
+    return ctypes.c_void_p.from_address(addr).value or 0
+
+
 class CallRules:
-    def __init__(self, lifting: Lifting) -> None:
+    def __init__(self, lifting: Lifting, plans: CallPlans) -> None:
         super().__init__()
 
         self._l = lifting
+        self._plans = plans
 
     def builtin(self, instr: DecodedInstr) -> bool:
         """CALL of `type` with one argument, of `isinstance` with two."""
@@ -68,3 +114,138 @@ class CallRules:
         lf.release(instr, [e.value for e in (obj, cls) if e.owned])
         lf.ran_python(lf.after(instr))
         return True
+
+    # the calls that are calls
+
+    def call(self, instr: DecodedInstr) -> bool:
+        """CALL with positional arguments, as a call instruction of the graph's own."""
+
+        lf = self._l
+        plans = self._plans
+        if lf.inline is not None:
+            return False  # (in a body with no frame: nothing may run Python there)
+        if instr.offset in plans.others:
+            return False
+        builtin = plans.builtin.get(instr.offset)
+        if builtin is not None and builtin.kind not in _BUILTIN_KINDS:
+            return False
+        st = lf.state
+        nargs = instr.oparg
+        n_in = nargs + 2
+        if len(st.stack) < n_in or nargs > _C_ARGS_MAX:
+            return False
+        # (asked before the frame is put in order for the call: what is known of the receiver's type holds up to it)
+        callee, receiver = st.stack[-n_in].value, st.stack[-n_in + 1].value
+        target = self._c_target(callee, receiver, nargs)
+
+        lf.call_out()
+        window = st.stack[len(st.stack) - n_in:]
+        callee, receiver = window[0].value, window[1].value
+        has_self = self._has_self(receiver)
+        # (what every kind of call instruction is made with)
+        common: dict[str, ta.Any] = dict(
+            args=[e.value for e in window], instr=instr, state=lf.frame_state(instr), observed=lf.observed)
+        known = plans.known.get(instr.offset)
+        c = plans.c.get(instr.offset)
+        op: Call | None = None
+        if builtin is not None:
+            op = self._builtin(builtin, callee, has_self, common)
+        elif target is not None:
+            op = CallC(method=target.self_addr is None, target=target, **common)
+        elif known is not None:
+            op = self._known(known, callee, has_self, common)
+        elif c is not None and not isinstance(callee, Const):
+            op = CallC(method=c.kind == 'method', **common)
+        if op is None:
+            op = Call(**common)
+        result = lf.emit(op)
+        del st.stack[len(st.stack) - n_in:]
+        st.stack.append(Entry(result, owned=True))
+        then = lf.after(instr)
+        if isinstance(op, (CallC, CallBuiltin)):
+            # (the window was lent: what of it the stack owned is given up now, the result in its place)
+            lf.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
+        lf.emit(CheckBreaker(instr=instr, state=lf.frame_state(then)))
+        lf.ran_python(then)
+        return True
+
+    @staticmethod
+    def _has_self(receiver: Value) -> bool | None:
+        """Whether the self slot holds a self, where the graph says: None where only the frame does."""
+
+        if isinstance(receiver, Null):
+            return False
+        if isinstance(receiver, _NEVER_NULL):
+            return True
+        return None
+
+    @staticmethod
+    def _known(plan: KnownCall, callee: Value, has_self: bool | None, common: dict[str, ta.Any]) -> Call | None:
+        is_function = False
+        if isinstance(callee, Const):
+            func = callee.obj
+            if type(func) is not types.FunctionType or id(func.__code__) != plan.code_addr:
+                return None  # (the site's one function is not what is called here now: the call as it comes)
+            is_function = True
+        exact = plan.expected_self >= 0
+        expects_self = plan.expected_self == 1
+        self_known = False
+        if exact and has_self is not None:
+            # (a self slot known to be the other way: the arguments are not the parameters, and the runtime binds)
+            exact = self_known = has_self == expects_self
+        return CallKnown(
+            code_addr=plan.code_addr,
+            state_addr=plan.state_addr,
+            exact=exact,
+            has_self=expects_self,
+            is_function=is_function,
+            self_known=self_known,
+            **common,
+        )
+
+    @staticmethod
+    def _builtin(
+            plan: BuiltinCall,
+            callee: Value,
+            has_self: bool | None,
+            common: dict[str, ta.Any],
+    ) -> Call | None:
+        with_self = plan.kind == 'object_init'  # (the one shape with a self: the pair a super() lookup pushed)
+        if has_self is not None and has_self != with_self:
+            return None
+        sure = (
+            plan.kind != 'weakref_call' and has_self is not None and
+            isinstance(callee, Const) and id(callee.obj) == plan.func_addr
+        )
+        if isinstance(callee, Const) and not sure and plan.kind != 'weakref_call':
+            return None  # (a constant that is not the builtin)
+        return CallBuiltin(kind=plan.kind, func_addr=plan.func_addr, sure=sure, **common)
+
+    def _c_target(self, callee: Value, receiver: Value, nargs: int) -> CTarget | None:
+        """
+        The C function a constant callable is, where its call can be made directly: a builtin function with
+        nothing below it; a method descriptor whose receiver is known to be of exactly the descriptor's type - as
+        CPython's CALL_BUILTIN_* and CALL_METHOD_DESCRIPTOR_* ask at each call. The calling convention is one of
+        the four those instructions take, with the arguments it takes.
+        """
+
+        if not isinstance(callee, Const):
+            return None
+        obj = callee.obj
+        tp = type(obj)
+        self_addr: int | None
+        if tp is types.BuiltinFunctionType and isinstance(receiver, Null):
+            ml = _word(id(obj) + _OBJ.cfunction_ml_offset)
+            self_addr = _word(id(obj) + _OBJ.cfunction_self_offset)
+        elif tp is types.MethodDescriptorType and self._l.known_type(receiver) is obj.__objclass__:
+            ml = _word(id(obj) + _OBJ.method_descr_method_offset)
+            self_addr = None
+        else:
+            return None
+        flags = ctypes.c_int.from_address(ml + _OBJ.methoddef_flags_offset).value
+        meth = _word(ml + _OBJ.methoddef_meth_offset)
+        fast = flags in (_OBJ.meth_fastcall, _OBJ.meth_fastcall | _OBJ.meth_keywords)
+        if not (fast or (flags == _OBJ.meth_o and nargs == 1) or (flags == _OBJ.meth_noargs and nargs == 0)):
+            return None
+        self._l.pin(obj)
+        return CTarget(meth, flags, self_addr)

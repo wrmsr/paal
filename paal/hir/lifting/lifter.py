@@ -101,6 +101,8 @@ from ..ir.states import FrameState
 from ..ir.states import StackEntry
 from ..ir.values import Phi
 from ..ir.values import Value
+from ..profiles.plans import NO_CALL_PLANS
+from ..profiles.plans import CallPlans
 from ..profiles.sites import EmptyProfile
 from ..profiles.sites import Profile
 from .attributes import AttributeRules
@@ -244,6 +246,7 @@ class Lifter(Lifting):
             fused: ta.Mapping[int, int] | None = None,
             watched: bool = False,
             despecialize: ta.AbstractSet[int] = frozenset(),
+            calls: CallPlans = NO_CALL_PLANS,
     ) -> None:
         super().__init__()
 
@@ -318,7 +321,7 @@ class Lifter(Lifting):
         self._sites_of: DecodedCode | None = None
         self._sites: dict[int, tuple[DecodedBlock, int]] = {}
         self._attributes = AttributeRules(self)
-        self._calls = CallRules(self)
+        self._calls = CallRules(self, calls)
 
     # what a rule works through (Lifting)
 
@@ -350,6 +353,10 @@ class Lifter(Lifting):
 
     def guard_type(self, v: Value, cls: type, version: int, state: FrameState) -> None:
         self._guard_type(v, cls, version, state)
+
+    def known_type(self, v: Value) -> type | None:
+        fact = self._state.types.get(v)
+        return fact.cls if fact is not None else v.type
 
     def release(
             self,
@@ -1040,6 +1047,8 @@ class Lifter(Lifting):
         elif name == 'CALL' and self._calls.builtin(instr):
             pass
         elif name == 'CALL' and self._call(instr):
+            pass
+        elif name == 'CALL' and self._calls.call(instr):
             pass
         elif name == 'BINARY_OP':
             self._binary_op(instr)
@@ -1987,9 +1996,10 @@ def lift(
         fused: ta.Mapping[int, int] | None = None,
         watched: bool = False,
         despecialize: ta.AbstractSet[int] = frozenset(),
+        calls: CallPlans = NO_CALL_PLANS,
 ) -> Graph:
     return Lifter(
         code, decoded,
         nlocalsplus=nlocalsplus, profile=profile, profiles=profiles, observed=observed, dicts=dicts, fused=fused,
-        watched=watched, despecialize=despecialize,
+        watched=watched, despecialize=despecialize, calls=calls,
     ).lift()

@@ -8,6 +8,9 @@ import typing as ta
 from ... import _rt
 from ...sites.attributes import class_member
 from ...sites.attributes import instance_method
+from ...sites.caches import BuiltinCall
+from ...sites.caches import CCall
+from ...sites.caches import KnownCall
 
 
 ##
@@ -155,3 +158,23 @@ def plan_delete(cls: type, name: str) -> DeletePlan | None:
     if read is None or len(read) != 3 or store is None or store[0] != 'values' or (store[1], store[2]) != read[:2]:
         return None
     return DeletePlan(*read)
+
+
+##
+
+
+class CallPlans(ta.NamedTuple):
+    """
+    What the planners every engine shares (paal.sites.calls) made of a function's CALLs, by the instruction's
+    offset: the sites that settled on one function, on a C callable, on a builtin whose work is one step. `others`:
+    the CALLs under a plan this engine has no instruction of its own for yet - a body the built-in tier splices, a
+    record built in place - which stay the bytecode instructions they are.
+    """
+
+    known: ta.Mapping[int, KnownCall]
+    c: ta.Mapping[int, CCall]
+    builtin: ta.Mapping[int, BuiltinCall]
+    others: frozenset[int]
+
+
+NO_CALL_PLANS = CallPlans({}, {}, {}, frozenset())

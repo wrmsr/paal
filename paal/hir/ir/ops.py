@@ -62,6 +62,8 @@ class Op(Value):
     LEAVES: ta.ClassVar[bool] = False
     # ... and whether its lowering has ways that meet again with a value each (the lowering keeps one word for it)
     MEETS: ta.ClassVar[bool] = False
+    # ... and how many words of the function's own it works in (the lowering keeps the most any instruction asks)
+    SCRATCH: ta.ClassVar[int] = 0
 
     def operands(self) -> ta.Sequence[Value]:
         if self.state is None:
@@ -602,6 +604,121 @@ class IsInstance(Op):
 
     ARG_REPS = (Rep.REF, Rep.REF)
     MEETS = True
+
+
+# calls
+#
+# A call is made with the frame in order - the callee may be Python - and the *window* in the frame's slots, as the
+# interpreter has it: the callable, its self or NULL, the arguments (`args`, in that order: for the record, and
+# for what reads the graph - the frame is where the runtime finds them). Its value is the result, a reference of
+# the code's own. An error goes where the CALL's errors go. What follows a call is `CheckBreaker`.
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Call(Op):
+    """
+    CALL, whatever the callable is: the runtime's call (paal_call_py - a plain function's frame pushed with the
+    arguments moved in, anything else through its vectorcall), which takes the window over.
+    """
+
+    instr: DecodedInstr
+    observed: bool = False  # the result is left in the frame as well, where what follows reads it from (the lifter's)
+    rep: Rep | None = Rep.REF
+
+    def attrs(self) -> str:
+        return f'{self.instr.oparg} @{self.instr.offset}'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class CallKnown(Call):
+    """
+    CALL at a site that has settled on one function (paal.sites.calls.KnownCall): where the callable is a function
+    running the code at `code_addr`, its frame is pushed through that code's runtime state (`state_addr`) - no
+    dispatch, no lookup. `exact`: the arguments are exactly the parameters, given a self slot filled or empty as
+    `has_self` says (the plan's `expected_self`); otherwise trailing parameters are left to their defaults, bound
+    by the runtime. Any other callable is the call it would have been (`Call`).
+
+    What the graph knows already is not asked again: `is_function` - the callable is a constant that is a function
+    (its code is still read: `__code__` can be assigned); `self_known` - the self slot is as `has_self` says.
+    """
+
+    code_addr: int
+    state_addr: int
+    exact: bool
+    has_self: bool = False
+    is_function: bool = False
+    self_known: bool = False
+
+    MEETS = True
+
+    def attrs(self) -> str:
+        return f'{super().attrs()} {"exact" if self.exact else "defaults"}'
+
+
+class CTarget(ta.NamedTuple):
+    """A C function called directly: its address, its PyMethodDef's flags, and the `self` it is called with."""
+
+    meth: int
+    flags: int
+    self_addr: int | None  # None: the receiver below the callable (a method descriptor's)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class CallC(Call):
+    """
+    CALL of a C callable, the C function called directly (CPython's CALL_BUILTIN_* and CALL_METHOD_DESCRIPTOR_*,
+    paal.sites.calls.CCall): a builtin function or bound builtin method with nothing below it, or - `method` - a
+    method descriptor with its receiver below it, of the descriptor's own type. The arguments are lent: the window
+    stays the frame's across the call and is the caller's to give up after it (`Release`) - also where the guards
+    refuse (another callable, a calling convention that is not one of the four) and the call is made through the
+    callable's vectorcall, which lends them likewise.
+
+    `target`: the callable is a constant - a builtin function, or a method descriptor whose receiver's type the
+    graph has guarded - so the function, its convention and its self are known here and nothing is asked.
+    """
+
+    method: bool
+    target: CTarget | None = None
+
+    MEETS = True
+    SCRATCH = 10  # the argument vector (8), then the function's PyMethodDef and its self where they are read
+
+    def attrs(self) -> str:
+        return f'{super().attrs()} {"method" if self.method else "builtin"}' + (' known' if self.target else '')
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class CallBuiltin(Call):
+    """
+    CALL of a builtin whose work is one step in C (paal.sites.calls.BuiltinCall, by `kind`): `len(x)`, `bool(x)`,
+    `weakref.ref(x)`, a weakref called, `object.__init__` reached through `super()`. Guarded by the callable's
+    identity (`func_addr`; for a weakref called, its exact type) unless the graph knows it (`sure`); a miss is the
+    callable's vectorcall. The window as for `CallC`: lent, and the caller's to give up.
+    """
+
+    kind: str
+    func_addr: int
+    sure: bool = False
+
+    MEETS = True
+    SCRATCH = 1  # a length, on its way to being an int
+
+    def attrs(self) -> str:
+        return f'{self.kind} {super().attrs()}'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class CheckBreaker(Op):
+    """
+    After a call, as the interpreter ends its CALL: the thread's eval breaker is still what it was when this code
+    was entered. Where it is not: pending work - a signal's handler, the collector - is run, with the frame in order
+    as `state` has it, what it raises raised at the CALL `instr`; and where the breaker says the frame's code is now
+    instrumented (a debugger arrived during the call) the code leaves through `state`, to the instruction after.
+    """
+
+    instr: DecodedInstr
+
+    LEAVES = True
 
 
 @dc.dataclass(eq=False, kw_only=True)

@@ -254,6 +254,7 @@ class Lowerer(Emitter):
         # where a read's several ways meet (LoadField with a default, ReadGlobal): written and read within the one
         # instruction's code
         self._default_home: Temp | None = None
+        self._scratch: Temp | None = None  # words for the instructions that ask (Op.SCRATCH)
         self._pads: dict[tuple[int, int, int, int], str] = {}
         self._pad_specs: list[_Pad] = []
         self._homes: dict[Phi, Temp] = {}
@@ -362,6 +363,34 @@ class Lowerer(Emitter):
     def helper(self, name: str) -> Temp:
         return self._lo._fnptr(self._h[name])  # noqa: SLF001
 
+    def fn(self, addr: int) -> Temp:
+        return self._lo._fnptr(addr)  # noqa: SLF001
+
+    def const(self, obj: object) -> MirValue:
+        return self._lo._pinned_const(obj)  # noqa: SLF001
+
+    def bool_ref(self, flag: MirValue) -> MirValue:
+        return self._bool_ref(flag)
+
+    @property
+    def tstate(self) -> MirValue:
+        return self._lo._tstate  # noqa: SLF001
+
+    @property
+    def frame(self) -> MirValue:
+        return self._lo._frame  # noqa: SLF001
+
+    @property
+    def entry_breaker(self) -> MirValue:
+        return check.not_none(self._lo._entry_ivers)  # noqa: SLF001
+
+    def stack_slot(self, depth: int) -> Temp:
+        return self._slot(self._nlp + depth)
+
+    @property
+    def scratch(self) -> Temp:
+        return check.not_none(self._scratch)
+
     def call_out(self, instr: DecodedInstr, state: FrameState) -> None:
         self._sync(state)
         self._b.set_instr_ptr(instr.offset)
@@ -375,14 +404,22 @@ class Lowerer(Emitter):
     def meet(self) -> Temp:
         return check.not_none(self._default_home)
 
-    def consumed(self, state: FrameState, inputs: int) -> None:
-        self._forget_from(len(state.stack) - inputs)
+    def consumed(self, state: FrameState, inputs: int, *, popped: bool = False) -> None:
+        depth = len(state.stack) - inputs
+        self._forget_from(depth)
+        if popped:
+            self._lo._sync_sp(depth)  # noqa: SLF001
 
-    def raised(self, instr: DecodedInstr, state: FrameState) -> str:
+    def left(self, depth: int, value: Value, ref: MirValue) -> None:
+        self._b.store(ref, self._slot(self._nlp + depth), ty=Ty.L)
+        self._held[self._nlp + depth] = StackEntry(value, True)
+        self._lo._sync_sp(depth + 1)  # noqa: SLF001
+
+    def raised(self, instr: DecodedInstr, state: FrameState, *, taken: int = 0) -> str:
         h = instr.handler
         if h is None:
             return _ERROR_LABEL
-        depth = len(state.stack)
+        depth = len(state.stack) - taken
         key = (h.target, h.level, depth, instr.offset if h.lasti else -1)
         label = self._pads.get(key)
         if label is None:
@@ -1184,6 +1221,9 @@ class Lowerer(Emitter):
                 for block in order for op in block.ops
         ):
             self._default_home = b.alloc8(8)
+        words = max((op.SCRATCH for block in order for op in block.ops), default=0)
+        if words:
+            self._scratch = b.alloc8(8 * words)
         if (watched := lo._watch_dicts) is not None:  # noqa: SLF001
             # The watched globals' premise (docs/55, as the optimizing tier's prologue has it): this frame runs with
             # the very globals and builtins dicts the cells are registered under. A code object can back functions
