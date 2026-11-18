@@ -36,6 +36,10 @@ from .compiling import plan_sites
 STORM = 64
 MAX_STORMS = 4
 
+# the instructions of one function lifted as themselves because a compile said their typed form cannot be made
+# (HirUnsupportedError.site), at most: past that the function is the built-in tier's
+MAX_SITES_GIVEN_UP = 16
+
 # a compile held back for want of a callee's profile is made again after this many more calls, at most this often
 RETIER_AFTER = 64
 MAX_RETIERS = 3
@@ -131,24 +135,33 @@ class HirEngine:
         global_forms, global_dicts = runtime.globals_of(code, dicts)
         began = time.perf_counter()
         try:
-            compiled = compile_code(
-                code,
-                FeedbackProfile(feedback),
-                metadata={'feedback': feedback, 'callee_feedback': callees, 'retiers': retiers, 'storms': storms},
-                profiles=profiles,
-                observed=observed,
-                despecialize=despecialize,
-                dicts=dicts,
-                site_plans=plan_sites(
-                    code,
-                    feedback,
-                    callee_feedback=runtime.lookup_feedback,
-                    resolve_code=runtime.resolve_code,
-                    global_forms=global_forms,
-                    global_dicts=global_dicts,
-                    despecialize=despecialize,
-                ),
-            )
+            while True:
+                try:
+                    compiled = compile_code(
+                        code,
+                        FeedbackProfile(feedback),
+                        metadata={
+                            'feedback': feedback, 'callee_feedback': callees, 'retiers': retiers, 'storms': storms},
+                        profiles=profiles,
+                        observed=observed,
+                        despecialize=despecialize,
+                        dicts=dicts,
+                        site_plans=plan_sites(
+                            code,
+                            feedback,
+                            callee_feedback=runtime.lookup_feedback,
+                            resolve_code=runtime.resolve_code,
+                            global_forms=global_forms,
+                            global_dicts=global_dicts,
+                            despecialize=despecialize,
+                        ),
+                    )
+                    break
+                except HirUnsupportedError as e:
+                    # one instruction whose typed form cannot be made: compiled again with it lifted as itself
+                    if e.site is None or e.site in despecialize or len(despecialize) >= MAX_SITES_GIVEN_UP:
+                        raise
+                    despecialize |= {e.site}
         except HirUnsupportedError as e:
             self.refused[e.reason] = self.refused.get(e.reason, 0) + 1
             runtime.compile_builtin(code, dicts)

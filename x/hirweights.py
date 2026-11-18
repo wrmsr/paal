@@ -36,7 +36,8 @@ def _plan_kind(plans, offset: int) -> str | None:  # noqa: ANN001
             return kind
     for kind, planned in plans.calls.items():
         if planned and offset in planned:
-            return kind
+            entry = planned[offset] if isinstance(planned, dict) else None
+            return f'{kind}: {entry.kind}' if kind in ('builtin_calls', 'c_calls') and hasattr(entry, 'kind') else kind
     if isinstance(plans.known_calls, dict) and offset in plans.known_calls:
         return 'known_calls'
     if plans.global_cells is not None and offset in plans.global_cells.offsets:

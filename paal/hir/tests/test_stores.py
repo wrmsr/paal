@@ -7,6 +7,7 @@ delete, behind the guards that say where the value is, and an absent one under `
 in the handler's body with no exception made. These are the first instructions lowered through the engine's own
 call-out: its frame put in order by its own code, an error routed by its own landing pads.
 """
+import types
 import typing as ta
 
 import pytest
@@ -181,9 +182,16 @@ def test_stores_and_deletes_are_the_interpreters_on_every_way_out(fn, typical, o
     check(fn, typical, others)
 
 
+def _fresh(fn):
+    # (code of its own: a function the cases above have been through has their leaves counted against it - a storm
+    # in the making, which gives its sites up)
+    return types.FunctionType(fn.__code__.replace(), fn.__globals__, fn.__name__)
+
+
 @pytest.mark.parametrize('fn', [store_two, drop, clear], ids=lambda f: f.__name__)
 def test_the_instruction_is_the_engines_own(fn) -> None:
     typical = next(c[1] for c in CASES if c[0] is fn)
+    fn = _fresh(fn)
     with hir_session():
         drive(fn, typical)
         graph = graph_of(fn)
@@ -192,13 +200,14 @@ def test_the_instruction_is_the_engines_own(fn) -> None:
 
 
 def test_a_cache_cleared_whether_or_not_it_was_filled_makes_no_exception() -> None:
+    fresh = _fresh(clear)
     with hir_session():
-        drive(clear, [(_cached(),), (Rec(1),)])
-        assert 'or land in' in graph_of(clear)
-        before = get_code_state(clear)['deopts']
+        drive(fresh, [(_cached(),), (Rec(1),)])
+        assert 'or land in' in graph_of(fresh)
+        before = get_code_state(fresh)['deopts']
         for _ in range(300):
-            assert clear(Rec(1)) == 'gone'
-            assert clear(_cached()) == 'gone'
-        assert get_code_state(clear)['deopts'] == before
-        md = get_compiled_metadata(clear) or {}
+            assert fresh(Rec(1)) == 'gone'
+            assert fresh(_cached()) == 'gone'
+        assert get_code_state(fresh)['deopts'] == before
+        md = get_compiled_metadata(fresh) or {}
         assert md.get('kind') == 'hir' and not md.get('observed'), md

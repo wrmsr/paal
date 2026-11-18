@@ -6,6 +6,9 @@ whatever the program does to either dict afterwards.
 """
 import builtins
 
+import pytest
+
+from ... import get_code_state
 from ... import get_compiled_metadata
 from ...testing import wait_jit_idle
 from ..testing import check
@@ -332,7 +335,9 @@ def test_a_definition_read_as_a_global_is_a_guard_and_a_constant() -> None:
 
 
 def test_a_global_the_program_keeps_assigning_is_not_a_guard() -> None:
-    # not a definition: the read stays the instruction it is (through the watched cell), and nothing leaves
+    # Not a definition: no wager on which object it is - its value is read through the watched cell. A name rebound
+    # on every call empties that cell every time (and the refill is throttled): the read keeps leaving, the storm
+    # names it, and it is lifted as itself - after which nothing leaves, and the function is still this engine's.
     ns: dict = {'__builtins__': builtins, '__name__': 'paal_hir_definitions_counter'}
     exec(compile(_DEFINITIONS, '<hir-definitions-counter>', 'exec'), ns)  # noqa: S102
     bump = ns['bump']
@@ -340,11 +345,23 @@ def test_a_global_the_program_keeps_assigning_is_not_a_guard() -> None:
         md = drive(bump, [(10,)])
         assert md['kind'] == 'hir', md
         text = graph_of(bump)
-        assert 'GuardGlobal COUNTER' not in text and 'LOAD_GLOBAL' in text, text
+        assert 'GuardGlobal COUNTER' not in text and 'ReadGlobal COUNTER' in text, text
         before = ns['COUNTER']
         for _ in range(100):
             bump(10)
         assert ns['COUNTER'] == before + 1000
+        for _ in range(20):
+            for _ in range(40):
+                bump(10)
+            assert wait_jit_idle()
+            if (get_compiled_metadata(bump) or {}).get('despecialized'):
+                break
+        md = get_compiled_metadata(bump) or {}
+        assert md.get('kind') == 'hir' and md.get('despecialized'), md
+        deopts = get_code_state(bump)['deopts']
+        for _ in range(200):
+            bump(10)
+        assert get_code_state(bump)['deopts'] == deopts
 
 
 def test_the_same_code_under_other_globals_reads_its_own_definitions() -> None:
@@ -375,3 +392,80 @@ def test_the_same_code_under_other_globals_reads_its_own_definitions() -> None:
         for _ in range(200):
             assert twin(10) == twin_want
             assert make(10) == want
+
+
+##
+# a global that is whatever the program last made it: read through its watched cell, by the engine's own code
+
+
+_VALUES = """
+LIMIT = 10
+SCALE = 2.5
+REGISTRY = {'a': 1}
+counter = 0
+
+
+def limited(x):
+    return x if x < LIMIT else LIMIT
+
+
+def scaled(x):
+    return x * SCALE
+
+
+def lookup(k):
+    return REGISTRY.get(k, counter)
+
+
+def bump():
+    global counter
+    counter = counter + 1
+    return counter
+
+
+def late():
+    return NOT_YET
+"""
+
+
+def _values() -> dict:
+    ns: dict = {'__name__': 'paal_hir_global_values'}
+    exec(compile(_VALUES, '<hir-global-values>', 'exec'), ns)  # noqa: S102
+    return ns
+
+
+def test_a_globals_value_is_read_through_its_cell_and_seen_when_it_changes() -> None:
+    ns = _values()
+    limited, scaled, lookup, bump = ns['limited'], ns['scaled'], ns['lookup'], ns['bump']
+    with hir_session():
+        for fn, args in ((limited, (3,)), (scaled, (4,)), (lookup, ('a',)), (bump, ())):
+            drive(fn, [args])
+        graph = graph_of(limited)
+        assert 'ReadGlobal LIMIT' in graph and 'LOAD_GLOBAL' not in graph, graph
+        assert [limited(3), limited(30)] == [3, 10]
+        ns['LIMIT'] = 20
+        assert [limited(3), limited(30), limited(15)] == [3, 20, 15]
+        ns['LIMIT'] = 2.5  # (another type: what follows the read is the interpreter's until a recompile)
+        assert limited(3) == 2.5
+        assert scaled(4) == 10.0
+        ns['SCALE'] = 3
+        assert scaled(4) == 12
+        before = bump()
+        assert [bump() for _ in range(50)] == list(range(before + 1, before + 51))
+        assert lookup('zz') == ns['counter']
+        ns['REGISTRY'] = {'zz': 'new'}
+        assert lookup('zz') == 'new'
+        del ns['LIMIT']
+        with pytest.raises(NameError):
+            limited(1)
+        ns['LIMIT'] = 5
+        assert [limited(9) for _ in range(20)] == [5] * 20
+
+
+def test_reads_of_global_values_match_the_interpreter_on_every_way_out() -> None:
+    ns = _values()
+    check(ns['limited'], [(3,), (30,)], [(2.5,), ('a',)])
+    check(ns['scaled'], [(4,)], [(1.5,), ('a',)])
+    check(ns['lookup'], [('a',)], [('b',), (None,)])
+    ns = _values()
+    check(ns['late'], [()], [])

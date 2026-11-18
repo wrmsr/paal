@@ -60,6 +60,8 @@ class Op(Value):
     # in which case it has a `state` to leave through.
     ARG_REPS: ta.ClassVar[tuple[Rep, ...] | None] = None
     LEAVES: ta.ClassVar[bool] = False
+    # ... and whether its lowering has ways that meet again with a value each (the lowering keeps one word for it)
+    MEETS: ta.ClassVar[bool] = False
 
     def operands(self) -> ta.Sequence[Value]:
         if self.state is None:
@@ -572,6 +574,34 @@ class IsSame(Op):
 
 
 # the frame, seen from outside
+
+
+# calls of builtins
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class TypeOf(Op):
+    """`type(x)`: a new reference to the type args[0] is an instance of. Nothing runs."""
+
+    rep: Rep | None = Rep.REF
+
+    ARG_REPS = (Rep.REF,)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class IsInstance(Op):
+    """
+    `isinstance(args[0], args[1])`, as the builtin answers it: at once where the object's type is the very class
+    asked about; otherwise by the interpreter's own function - which may run Python (an `__instancecheck__`, a
+    `__class__` that is a property) and may raise, so with the frame in order: `instr` is the CALL it is, and an
+    error goes where that instruction's errors go.
+    """
+
+    instr: DecodedInstr
+    rep: Rep | None = Rep.BOOL
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+    MEETS = True
 
 
 @dc.dataclass(eq=False, kw_only=True)

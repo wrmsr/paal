@@ -50,6 +50,17 @@ class Lifting(Abstract):
 
         raise NotImplementedError
 
+    @property
+    @abc.abstractmethod
+    def observed(self) -> bool:
+        """
+        The frame is read again - locals and stack - after anything that can run Python, and nothing is asked of
+        it (the lifter's `observed`). An instruction that may run Python must then leave the whole operand stack in
+        the frame whichever way it took: what follows reads it from there.
+        """
+
+        raise NotImplementedError
+
     @abc.abstractmethod
     def emit(self, op: Op) -> Op:
         raise NotImplementedError

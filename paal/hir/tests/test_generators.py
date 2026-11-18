@@ -236,3 +236,123 @@ def test_a_coroutine_under_asyncio_runs_compiled() -> None:
         for _ in range(20):
             assert asyncio.run(gathering(10)) == want
         assert (get_compiled_metadata(ticking) or {}).get('kind') == 'hir'
+
+
+##
+# a generator's globals: its code is entered at every resumption, and asks each time that the frame's dicts are the
+# ones it was compiled for - so what holds for a function's globals holds for a generator's
+
+
+_GEN_GLOBALS = """
+class Shape:
+    SIDES = 4
+
+    def __init__(self, w):
+        self.w = w
+
+    @classmethod
+    def unit(cls):
+        return cls(1)
+
+
+SCALE = 3
+
+
+def helper(x):
+    return x + 1
+
+
+def areas(ws):
+    for w in ws:
+        s = Shape(w)
+        yield helper(s.w) * SCALE + Shape.SIDES
+
+
+def kinds(xs):
+    for x in xs:
+        if type(x) is int:
+            yield 'int'
+        elif isinstance(x, Shape):
+            yield 'shape'
+        else:
+            yield len(xs)
+
+
+def lazy(objs):
+    for o in objs:
+        try:
+            yield o.cached
+        except AttributeError:
+            pass
+        yield None
+
+
+class Holder:
+    def __init__(self, fill):
+        self.n = 0
+        if fill:
+            self.cached = 'kept'
+
+
+def run(gen, arg):
+    return list(gen(arg))
+"""
+
+
+def _gen_globals() -> dict:
+    ns: dict = {'__name__': 'paal_hir_gen_globals'}
+    exec(compile(_GEN_GLOBALS, '<hir-gen-globals>', 'exec'), ns)  # noqa: S102
+    return ns
+
+
+def test_a_generators_globals_are_constants_and_cells_as_a_functions_are() -> None:
+    ns = _gen_globals()
+    run, areas, kinds, lazy = ns['run'], ns['areas'], ns['kinds'], ns['lazy']
+    holder = ns['Holder']
+    check(run, [(areas, [1, 2, 3])], [(areas, []), (areas, [2.5]), (areas, ['a'])], subject=areas)
+    check(run, [(kinds, [1, ns['Shape'](2), 'x'])], [(kinds, []), (kinds, [None])], subject=kinds)
+    check(run, [(lambda: (lazy, [holder(True), holder(False)]))], [(lambda: (lazy, [3]))], subject=lazy)
+
+
+def test_a_generators_global_reads_are_typed_and_seen_when_they_change() -> None:
+    ns = _gen_globals()
+    run, areas = ns['run'], ns['areas']
+    want = run(areas, [1, 2, 3])
+    with hir_session():
+        drive(run, [(areas, [1, 2, 3])], until=areas)
+        graph = graph_of(areas)
+        assert 'Generic LOAD_GLOBAL' not in graph, graph
+        assert 'ReadGlobal SCALE' in graph and 'GuardGlobal helper' in graph, graph
+        assert run(areas, [1, 2, 3]) == want
+        ns['SCALE'] = 10
+        assert run(areas, [1, 2, 3]) == [(w + 1) * 10 + 4 for w in [1, 2, 3]]
+        ns['helper'] = lambda x: x - 1
+        assert run(areas, [1, 2, 3]) == [(w - 1) * 10 + 4 for w in [1, 2, 3]]
+        ns['Shape'].SIDES = 0
+        assert run(areas, [1, 2, 3]) == [(w - 1) * 10 for w in [1, 2, 3]]
+
+
+def test_a_generator_of_the_same_code_under_other_globals_is_the_interpreters() -> None:
+    import types  # noqa: PLC0415
+
+    ns = _gen_globals()
+    run, areas = ns['run'], ns['areas']
+    want = run(areas, [1, 2, 3])
+
+    class Wide:
+        SIDES = 100
+
+        def __init__(self, w):
+            self.w = w * 10
+
+    other = {'__builtins__': ns['__builtins__'], 'Shape': Wide, 'helper': lambda x: x, 'SCALE': 2}
+    twin = types.FunctionType(areas.__code__, other, 'areas_twin')
+    twin_want = [w * 10 * 2 + 100 for w in [1, 2, 3]]
+    with hir_session():
+        drive(run, [(areas, [1, 2, 3])], until=areas)
+        for _ in range(30):
+            assert run(areas, [1, 2, 3]) == want
+            assert run(twin, [1, 2, 3]) == twin_want
+        # one generator of each, advanced in turn: each resumption is checked on its own
+        a, b = areas([1, 2, 3]), twin([1, 2, 3])
+        assert [(next(a), next(b)) for _ in range(3)] == list(zip(want, twin_want))

@@ -80,6 +80,22 @@ class Emitter(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
+    def call_out_aside(self, instr: DecodedInstr, state: FrameState) -> None:
+        """
+        `call_out` on a side path of the instruction's - one the main path does not take: the frame is put in
+        order by stores of this path's own, and what the main path knows of the frame's slots is unchanged.
+        """
+
+        raise NotImplementedError
+
+    @property
+    @abc.abstractmethod
+    def meet(self) -> Temp:
+        """One word of the function's own, for an instruction (MEETS) whose ways meet with a value each."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
     def consumed(self, state: FrameState, inputs: int) -> None:
         """After such an instruction: the top `inputs` entries of `state` are no longer the frame's."""
 

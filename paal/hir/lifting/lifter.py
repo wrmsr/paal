@@ -104,6 +104,7 @@ from ..ir.values import Value
 from ..profiles.sites import EmptyProfile
 from ..profiles.sites import Profile
 from .attributes import AttributeRules
+from .calls import CallRules
 from .errors import HirUnsupportedError
 from .rules import Lifting
 from .tracking import NO_FINALIZER
@@ -255,8 +256,8 @@ class Lifter(Lifting):
         # The code is compiled for `dicts` and for no others: its entry asks that the frame runs with that very
         # pair (the lowering's check, docs/76), so what a global is *in those dicts* is what it is for the frame.
         # A function's own LOAD_GLOBAL of a definition - a function, a class, a builtin, a module - is then a
-        # guard on the name's watched cell and the object as a constant (`_load_global`). Never for code that is
-        # resumed: its frames come back in past the entry.
+        # guard on the name's watched cell and the object as a constant (`_load_global`). A generator's code too:
+        # every resumption comes in through the same entry, and the check with it.
         self._watched = watched and dicts is not None
 
         # The plain-form method reads the built-in tier's planner has a method cache for, each with the PUSH_NULL
@@ -264,9 +265,10 @@ class Lifter(Lifting):
         # emit in the method form. LOAD_ATTR's offset -> PUSH_NULL's. Lifted as one generic instruction that pushes
         # the pair a call takes - the function and the instance, no bound method made - the PUSH_NULL as nothing.
         self._fused = dict(fused or {})
-        # the PUSH_NULLs taken by the read before them, each by its code and offset (a body spliced in has offsets
-        # of its own)
-        self._fused_nulls: set[tuple[types.CodeType, int]] = set()
+        # The PUSH_NULL the read just lifted has done the work of: the very next instruction, lifted as nothing.
+        # Said per lift and taken at once - a body spliced in is lifted again at every call site of its function,
+        # and what one lift of a read did is not what the next must do.
+        self._null_done: tuple[types.CodeType, int] | None = None
         self._resumed = False  # the code has a yield: set by `lift`
 
         # the globals and builtins the code runs with, where there is one such pair to name: read at compile time
@@ -316,6 +318,7 @@ class Lifter(Lifting):
         self._sites_of: DecodedCode | None = None
         self._sites: dict[int, tuple[DecodedBlock, int]] = {}
         self._attributes = AttributeRules(self)
+        self._calls = CallRules(self)
 
     # what a rule works through (Lifting)
 
@@ -334,6 +337,10 @@ class Lifter(Lifting):
     @property
     def inline(self) -> Inline | None:
         return self._inline
+
+    @property
+    def observed(self) -> bool:
+        return self._observed
 
     def emit(self, op: Op) -> Op:
         return self._emit(op)
@@ -369,9 +376,9 @@ class Lifter(Lifting):
         return self._after(instr)
 
     def _find_landings(self, order: ta.Sequence[DecodedBlock]) -> None:
-        # Only in code compiled for its dicts and entered at its entry alone: the handler's `AttributeError` is then
-        # a name of those dicts, which a guard at each read holds to the builtin (see `landing`).
-        if not self._watched or self._resumed or self._dicts is None or not _rt.global_watch_available():
+        # Only in code compiled for its dicts: the handler's `AttributeError` is then a name of those dicts, which a
+        # guard at each read holds to the builtin (see `landing`).
+        if not self._watched or self._dicts is None or not _rt.global_watch_available():
             return
         globals_, builtins_ = self._dicts
         if type(globals_) is not dict or type(builtins_) is not dict:
@@ -408,7 +415,7 @@ class Lifter(Lifting):
         )
 
     def skip(self, instr: DecodedInstr) -> None:
-        self._fused_nulls.add((self._code, instr.offset))
+        self._null_done = (self._code, instr.offset)
 
     def paired_null(self, instr: DecodedInstr) -> DecodedInstr | None:
         decoded = self._decoded
@@ -773,7 +780,7 @@ class Lifter(Lifting):
         if null.offset != null_at or null.opinfo.name != 'PUSH_NULL' or f'bb{null.offset}' in self._by_label:
             return False  # (not the very next instruction of the same block: nothing to fuse)
         # where Python ran in the read the interpreter goes on *past* the PUSH_NULL: the frame has the pair already
-        self._fused_nulls.add((self._code, null.offset))
+        self._null_done = (self._code, null.offset)
         self._graph.fused.add(instr.offset)
         self._generic(instr, then=self._ordered[at + 1], more_out=1)
         return True
@@ -972,6 +979,11 @@ class Lifter(Lifting):
         st = self._state
         name = instr.opinfo.name
         arg = instr.oparg
+        if self._null_done is not None:
+            done, self._null_done = self._null_done, None
+            if done != (self._code, instr.offset) or name != 'PUSH_NULL':
+                raise HirUnsupportedError('fused', f'{name} at {instr.offset} follows a read that took its PUSH_NULL')
+            return  # (the read before it pushed what it pushes)
         if self._inline is None and instr.offset in self._despecialized and name in _SPECULATED:
             self._generic(instr)
         elif name == 'LOAD_FAST_BORROW':
@@ -998,8 +1010,7 @@ class Lifter(Lifting):
         elif name == 'LOAD_SMALL_INT':
             st.stack.append(Entry(self._emit(Const(obj=arg, type=int))))
         elif name == 'PUSH_NULL':
-            if (self._code, instr.offset) not in self._fused_nulls:  # (else the read before it pushed it)
-                st.stack.append(Entry(self._emit(Null())))
+            st.stack.append(Entry(self._emit(Null())))
         elif name in ('POP_TOP', 'POP_ITER', 'END_FOR'):
             self._pop_top(instr)
         elif name == 'COPY':
@@ -1025,6 +1036,8 @@ class Lifter(Lifting):
         elif name == 'LOAD_GLOBAL' and self._load_global(instr):
             pass
         elif name == 'LOAD_GLOBAL' and self._body_global(instr):
+            pass
+        elif name == 'CALL' and self._calls.builtin(instr):
             pass
         elif name == 'CALL' and self._call(instr):
             pass
@@ -1108,7 +1121,6 @@ class Lifter(Lifting):
         found = globals_.get(name, builtins_.get(name))
         if (
                 self._watched and
-                not self._resumed and
                 is_definition(found) and
                 type(globals_) is dict and
                 type(builtins_) is dict and
@@ -1129,7 +1141,6 @@ class Lifter(Lifting):
             return True
         if (
                 self._watched and
-                not self._resumed and
                 (name in globals_ or name in builtins_) and
                 type(globals_) is dict and
                 type(builtins_) is dict and
@@ -1265,6 +1276,7 @@ class Lifter(Lifting):
                 raise NotInlinedError('branches, nested')
         except (NotInlinedError, HirUnsupportedError):
             self._cur = start
+            self._null_done = None
             start.term = None
             del start.ops[mark:]
             del self._graph.pins[pins:]

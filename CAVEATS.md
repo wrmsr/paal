@@ -186,6 +186,12 @@ What is said above of the optimizing tier's values outside the frame holds for i
 - **A frame with a frame object is handed to the interpreter** at the next call it makes, unless the function has
   been compiled to read its frame afresh after every call (which it is after leaving 64 times). Nothing differs
   but speed.
+- **An AttributeError nothing could see is not made** (docs/78). `try: return self._x` / `except AttributeError:`
+  with a body that only loads locals and constants before the handler ends (`pass`, `return default`), and
+  likewise `del self._x`: where the attribute is absent the code goes on in the handler's body. No exception
+  object, no traceback, no `__getattr__`-less message is created, so nothing that counts or traces exceptions
+  sees one (`sys.monitoring`'s `RAISE` is the interpreter's: instrumented code is not compiled). Only while the
+  module's `AttributeError` is the builtin; the built-in optimizing tier does the same for `pass` (docs/54).
 - **Out of memory while a frame is being handed to the interpreter is fatal** (`Py_FatalError`): the frame is
   then neither this code's nor the interpreter's.
 

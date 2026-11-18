@@ -139,3 +139,38 @@ def test_a_fused_read_of_something_else_each_time() -> None:
         ns['box'] = saved
         assert wait_jit_idle()
         assert [total(30) for _ in range(20)] == [want] * 20
+
+
+def test_a_body_spliced_twice_with_other_receivers_is_lifted_afresh_each_time() -> None:
+    # One function's body spliced at two call sites of one caller: at one the receiver's attribute is a method (the
+    # function, and the receiver for its self), at the other a callable kept in the instance (the value, and nothing
+    # for its self). A body is lifted afresh at every site: what one lift of a read did - which of the instructions
+    # after it it took the work of - says nothing of the next.
+    src = """
+class WithMethod:
+    def get(self, x):
+        return x + 1
+
+
+class WithValue:
+    def __init__(self):
+        self.get = abs
+
+
+m = WithMethod()
+v = WithValue()
+
+
+def through(box, x):
+    return box.get(x)
+
+
+def both(x):
+    return through(m, x) + through(v, x)
+"""
+    ns: dict = {'__name__': 'paal_hir_fused_twice'}
+    exec(compile(src, '<hir-fused-twice>', 'exec'), ns)  # noqa: S102
+    for _ in range(80):
+        ns['through'](ns['m'], 3)
+        ns['through'](ns['v'], -3)
+    check(ns['both'], [(3,), (-4,)], [(2.5,), ('a',)])

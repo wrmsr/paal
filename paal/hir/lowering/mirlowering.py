@@ -96,6 +96,7 @@ from ..ir.values import Phi
 from ..ir.values import Value
 from ..lifting.errors import HirUnsupportedError
 from . import attributes as _attributes  # noqa: F401  (its rules)
+from . import calls as _calls  # noqa: F401  (its rules)
 from .rules import RULES
 from .rules import Emitter
 
@@ -236,7 +237,7 @@ class Lowerer(Emitter):
             # comparison, behind the check `lower` makes at entry
             global_cells=global_cells,
             global_forms=site_plans.global_forms if site_plans is not None else None,
-            watch_dicts=self._watch_dicts_of(graph, site_plans),
+            watch_dicts=self._watch_dicts_of(site_plans),
             # ... and the other instructions that stay themselves are lowered with the optimizing tier's plans for
             # them, where it has one (docs/74): its attribute and method caches, its known calls
             **self._host_plans(graph, site_plans),
@@ -284,19 +285,18 @@ class Lowerer(Emitter):
                 word = ctypes.c_uint64.from_address(cell + _WATCHED_WORD).value
                 if (word & ~3 != id(guard.obj)) if isinstance(guard, GuardGlobal) else not word:
                     raise HirUnsupportedError(
-                        'global', f'{guard.global_name}, read through a watched cell, is not a name that can be watched')
+                        'global', f'{guard.global_name}, read through a watched cell, cannot be watched',
+                        # (a read of the function's own, in its own code: that one instruction can stay itself)
+                        site=check.not_none(guard.state).instr.offset if isinstance(guard, ReadGlobal) else None)
         self._k = 0
         self._oom: str | None = None
 
     @staticmethod
-    def _watch_dicts_of(graph: Graph, plans: SitePlans | None) -> tuple[int, int] | None:
+    def _watch_dicts_of(plans: SitePlans | None) -> tuple[int, int] | None:
         if plans is None or plans.watch_dicts is None:
             return None
-        # (not a function that is resumed: a generator's frame comes back in at this code's entry too, and a frame
-        # that is part way through cannot be handed to the interpreter "from its first instruction")
-        root = graph.entry.term
-        if isinstance(root, Dispatch) and root.resumes:
-            return None
+        # (a generator's code too: its frame comes back in at this code's entry at every resumption, and the check
+        # is made each time - see `lower`)
         return plans.watch_dicts
 
     @staticmethod
@@ -359,6 +359,15 @@ class Lowerer(Emitter):
     def call_out(self, instr: DecodedInstr, state: FrameState) -> None:
         self._sync(state)
         self._b.set_instr_ptr(instr.offset)
+
+    def call_out_aside(self, instr: DecodedInstr, state: FrameState) -> None:
+        made = self._order_frame(state)
+        check.state(not made)  # (the lifter made every stack entry an object before an instruction that calls out)
+        self._b.set_instr_ptr(instr.offset)
+
+    @property
+    def meet(self) -> Temp:
+        return check.not_none(self._default_home)
 
     def consumed(self, state: FrameState, inputs: int) -> None:
         self._forget_from(len(state.stack) - inputs)
@@ -841,6 +850,29 @@ class Lowerer(Emitter):
         if op.rep is not None:
             self._t[op] = check.not_none(out)
 
+    def _order_frame(self, state: FrameState) -> list[MirValue]:
+        """
+        On a side path, for something that needs the frame as the interpreter would have it and then comes back:
+        pending locals given their objects, the operand stack in its slots, the stack pointer. What the main path
+        knows of the slots is not changed (the stores are this path's). The result is the objects made for the
+        stack's machine numbers: the caller's to give up when it comes back - on the main path they are numbers
+        still.
+        """
+
+        b = self._b
+        objects = self._flush(state)
+        made: list[MirValue] = []
+        for depth, entry in enumerate(state.stack):
+            slot = self._nlp + depth
+            if self._held.get(slot) == entry:
+                continue
+            form = self._frame_form(entry, objects)
+            b.store(form, self._slot(slot), ty=Ty.L)
+            if entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT):
+                made.append(form)
+        self._lo._sync_sp(len(state.stack))  # noqa: SLF001
+        return made
+
     def _read_global(self, op: ReadGlobal) -> MirValue:
         # The cell's watched word (docs/55): the name's value, with its kind in the two low bits from when the cell
         # filled. A reference that is this code's own is taken whichever kind - the value is held where no collector
@@ -853,9 +885,25 @@ class Lowerer(Emitter):
         home = check.not_none(self._default_home)
         miss = self._leave(
             check.not_none(op.state), _Refill(id(op.globals), id(op.builtins), id(op.global_name), cell))
-        filled, deferred, other, still, immortal, counted, taken, done = (self._cont() for _ in range(8))
+        read, filled, deferred, other, still, immortal, counted, taken, done = (self._cont() for _ in range(9))
+        empty = self._cont(cold=True)
+        b.jmp(read)
+        b.block(read)
         word = b.load(b.copy(cell + _WATCHED_WORD), ty=Ty.L)
-        b.jnz(b.cmp('cnel', word, 0, ty=Ty.W), filled, miss)
+        b.jnz(b.cmp('cnel', word, 0, ty=Ty.W), filled, empty)
+        # The word empty: the name was rebound since it filled (a global the program keeps assigning empties it each
+        # time). Filled again here - a call that runs no Python, but may wait for a dict's lock: the frame's stack
+        # in its slots first - and read again; a name the watcher will not take stays empty, and that is a leave.
+        b.block(empty, cold=True)
+        made = self._order_frame(check.not_none(op.state))
+        b.call(
+            self.helper('paal_global_watch_refill_in'),
+            [(Ty.L, b.copy(id(op.globals))), (Ty.L, b.copy(id(op.builtins))),
+             (Ty.L, MirConst(id(op.global_name))), (Ty.L, MirConst(cell))],
+            ty=None)
+        for form in made:
+            b.sr_close(form)  # (the stack's machine numbers stay machine numbers)
+        b.jnz(b.cmp('cnel', b.load(b.copy(cell + _WATCHED_WORD), ty=Ty.L), 0, ty=Ty.W), read, miss)
         b.block(filled)
         kind = b.and_(word, 3)
         b.jnz(b.cmp('cnel', kind, 3, ty=Ty.W), other, deferred)
@@ -1126,7 +1174,7 @@ class Lowerer(Emitter):
             for phi in block.phis:
                 self._homes[phi] = b.alloc8(8)
         if any(
-                (isinstance(op, LoadField) and op.has_default) or isinstance(op, ReadGlobal)
+                (isinstance(op, LoadField) and op.has_default) or isinstance(op, ReadGlobal) or op.MEETS
                 for block in order for op in block.ops
         ):
             self._default_home = b.alloc8(8)
@@ -1142,7 +1190,14 @@ class Lowerer(Emitter):
             bi = b.load(b.add(lo._frame, _OBJ.frame_builtins_offset), ty=Ty.L)  # noqa: SLF001
             b.jnz(b.cmp('ceql', bi, watched[1], ty=Ty.W), same_builtins, other)
             b.block(other, cold=True)
-            lo._emit_deopt_to_ceval(self._graph.decoded.instrs[0])  # noqa: SLF001
+            root = self._graph.entry.term
+            if isinstance(root, Dispatch) and root.resumes:
+                # A generator's code is entered here at every resumption, wherever its frame was left: the check
+                # is made each time, and a frame of other dicts is the interpreter's as it stands - untouched,
+                # to go on from where it was (as for a place this code does not know: Dispatch).
+                b.ret(_DEOPT_SENTINEL)
+            else:
+                lo._emit_deopt_to_ceval(self._graph.decoded.instrs[0])  # noqa: SLF001
             b.block(same_builtins)
         b.jmp(self._label(self._graph.entry))
 
