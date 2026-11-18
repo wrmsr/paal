@@ -55,6 +55,67 @@ def resolve_method(recv_type: type, name: str, version_offset: int, managed_flag
     return member, version
 
 
+def class_member(cls: type, name: str) -> tuple[MethodCacheEntry, object] | None:
+    # `Cls.f(x)` with Cls one class, itself (docs/54): a classmethod pushes (its function, Cls), a staticmethod or
+    # a plain function on the class (its function, NULL) - no bound method made. Metaclass exactly `type` (a
+    # metaclass descriptor of the name would win over the class); the class's version pins the attribute on it.
+    # Another metaclass (docs/55: CPython's LOAD_ATTR_CLASS_WITH_METACLASS_CHECK) when it resolves attributes as
+    # `type` does and has nothing of the name anywhere in its MRO - its version then guarded too (keys_version).
+    # And more than functions (docs/55): whatever the class lookup hands back as it stands, pushed with NULL - a
+    # nested class (`Messages.Error(...)`), a slot wrapper or C method read off the class
+    # (`object.__setattr__(self, ...)`, `socket.close(self)`): all descriptors that return themselves for no
+    # instance, or no descriptors at all.
+    meta = type(cls)
+    meta_version = 0
+    if meta is not type:
+        meta_mro = ta.cast('tuple[type, ...]', meta.__mro__)
+        if any(name in vars(k) for k in meta_mro if k is not object) or any(
+                h in vars(k) for k in meta_mro if k is not type and k is not object
+                for h in ('__getattribute__', '__getattr__')):
+            return None
+        meta_version = _rt.type_version(meta)
+        if meta_version == 0:
+            return None
+    value = next((k.__dict__[name] for k in cls.__mro__ if name in k.__dict__), None)
+    func: object
+    # Exactly a classmethod, exactly a staticmethod (docs/76): a subclass of either may have a `__get__` of its
+    # own - `class classproperty(classmethod)` whose `__get__` calls the function - and read off the class it
+    # is then whatever that returns, not the function and the class. (And `type(x) is`, not isinstance, which
+    # asks the object for its `__class__`.)
+    if type(value) is classmethod and type(value.__func__) is types.FunctionType:
+        func, mode = value.__func__, 1
+    elif type(value) is staticmethod and type(value.__func__) is types.FunctionType:
+        func, mode = value.__func__, 2
+    elif type(value) in (types.FunctionType, types.WrapperDescriptorType, types.MethodDescriptorType):
+        func, mode = value, 2
+    elif issubclass(type(value), type) and not hasattr(type(value), '__get__'):
+        func, mode = value, 2
+    else:
+        return None
+    version = _rt.type_version(cls)
+    if version == 0:
+        return None
+    return MethodCacheEntry(id(cls), version, id(func), keys_version=meta_version, class_receiver=mode), func
+
+
+def instance_method(recv_type: type, name: str) -> tuple[MethodCacheEntry, object] | None:
+    layout = _rt.get_type_layout()
+    resolved = resolve_method(
+        recv_type,
+        name,
+        layout['version_offset'],
+        layout['managed_dict_flag'],
+    )
+    if resolved is not None:
+        func, version = resolved
+        return MethodCacheEntry(id(recv_type), version, id(func)), func
+    planned = _rt.plan_instance_method(recv_type, name)
+    if planned is not None:
+        func, version, keys_version, valid_off = planned
+        return MethodCacheEntry(id(recv_type), version, id(func), keys_version, valid_off), func
+    return None
+
+
 def plan_method_cache(
         decoded: DecodedCode,
         fb: FeedbackBuffer,
@@ -66,7 +127,6 @@ def plan_method_cache(
     # compiled metadata. A plain-form LOAD_ATTR followed by PUSH_NULL - `check.not_none(x)` on an import-bound
     # instance, which the compiler never emits in the method form (docs/52) - is planned the same way and fused with
     # its PUSH_NULL: {LOAD_ATTR offset -> that PUSH_NULL's offset} is the fourth result, the PUSH_NULL then a no-op.
-    layout = _rt.get_type_layout()
     readout = fb.readout()
     cache: dict[int, MethodCacheEntry] = {}
     poly: dict[int, tuple[MethodCacheEntry, ...]] = {}
@@ -82,64 +142,6 @@ def plan_method_cache(
         consuming_call_across(decoded, b, k) is not None
     }
 
-    def plan_class_receiver(cls: type, name: str) -> tuple[MethodCacheEntry, object] | None:
-        # `Cls.f(x)` with Cls one class, itself (docs/54): a classmethod pushes (its function, Cls), a staticmethod or
-        # a plain function on the class (its function, NULL) - no bound method made. Metaclass exactly `type` (a
-        # metaclass descriptor of the name would win over the class); the class's version pins the attribute on it.
-        # Another metaclass (docs/55: CPython's LOAD_ATTR_CLASS_WITH_METACLASS_CHECK) when it resolves attributes as
-        # `type` does and has nothing of the name anywhere in its MRO - its version then guarded too (keys_version).
-        # And more than functions (docs/55): whatever the class lookup hands back as it stands, pushed with NULL - a
-        # nested class (`Messages.Error(...)`), a slot wrapper or C method read off the class
-        # (`object.__setattr__(self, ...)`, `socket.close(self)`): all descriptors that return themselves for no
-        # instance, or no descriptors at all.
-        meta = type(cls)
-        meta_version = 0
-        if meta is not type:
-            meta_mro = ta.cast('tuple[type, ...]', meta.__mro__)
-            if any(name in vars(k) for k in meta_mro if k is not object) or any(
-                    h in vars(k) for k in meta_mro if k is not type and k is not object
-                    for h in ('__getattribute__', '__getattr__')):
-                return None
-            meta_version = _rt.type_version(meta)
-            if meta_version == 0:
-                return None
-        value = next((k.__dict__[name] for k in cls.__mro__ if name in k.__dict__), None)
-        func: object
-        # Exactly a classmethod, exactly a staticmethod (docs/76): a subclass of either may have a `__get__` of its
-        # own - `class classproperty(classmethod)` whose `__get__` calls the function - and read off the class it
-        # is then whatever that returns, not the function and the class. (And `type(x) is`, not isinstance, which
-        # asks the object for its `__class__`.)
-        if type(value) is classmethod and type(value.__func__) is types.FunctionType:
-            func, mode = value.__func__, 1
-        elif type(value) is staticmethod and type(value.__func__) is types.FunctionType:
-            func, mode = value.__func__, 2
-        elif type(value) in (types.FunctionType, types.WrapperDescriptorType, types.MethodDescriptorType):
-            func, mode = value, 2
-        elif issubclass(type(value), type) and not hasattr(type(value), '__get__'):
-            func, mode = value, 2
-        else:
-            return None
-        version = _rt.type_version(cls)
-        if version == 0:
-            return None
-        return MethodCacheEntry(id(cls), version, id(func), keys_version=meta_version, class_receiver=mode), func
-
-    def plan_one(recv_type: type, name: str) -> tuple[MethodCacheEntry, object] | None:
-        resolved = resolve_method(
-            recv_type,
-            name,
-            layout['version_offset'],
-            layout['managed_dict_flag'],
-        )
-        if resolved is not None:
-            func, version = resolved
-            return MethodCacheEntry(id(recv_type), version, id(func)), func
-        planned = _rt.plan_instance_method(recv_type, name)
-        if planned is not None:
-            func, version, keys_version, valid_off = planned
-            return MethodCacheEntry(id(recv_type), version, id(func), keys_version, valid_off), func
-        return None
-
     for instr in decoded.instrs:
         if instr.opinfo.name != 'LOAD_ATTR':
             continue
@@ -154,14 +156,14 @@ def plan_method_cache(
         name = co_names[instr.oparg >> 1]
 
         if operand.is_monomorphic and operand.receiver is not None:
-            if (one := plan_class_receiver(operand.receiver, name)) is not None:
+            if (one := class_member(operand.receiver, name)) is not None:
                 cache[instr.offset] = one[0]
                 keepalive += [operand.receiver, one[1]]
                 if not method_form:
                     fused[instr.offset] = push_null_after[instr.offset]
             continue
         if operand.is_monomorphic and operand.type is not None:
-            if (one := plan_one(operand.type, name)) is not None:
+            if (one := instance_method(operand.type, name)) is not None:
                 cache[instr.offset] = one[0]
                 keepalive += [operand.type, one[1]]
                 if not method_form:
@@ -170,7 +172,7 @@ def plan_method_cache(
         elif method_form and operand.state == 'bimorphic' and operand.type is not None and \
                 operand.type2 is not None:
             # two receiver classes (docs/43): a two-way cache, each entry with its own guards
-            first, second = plan_one(operand.type, name), plan_one(operand.type2, name)
+            first, second = instance_method(operand.type, name), instance_method(operand.type2, name)
             if first is not None and second is not None:
                 poly[instr.offset] = (first[0], second[0])
                 keepalive += [operand.type, first[1], operand.type2, second[1]]

@@ -29,6 +29,8 @@ from ...baseline.lowering import _ERROR_RAW_LABEL
 from ...baseline.lowering import _PERIODIC_EVERY
 from ...baseline.lowering import _Lowering
 from ...bytecode.decoding import DecodedInstr
+from ...bytecode.decoding import HandlerInfo
+from ...cpy.builder import FrameFunctionBuilder
 from ...cpy.layout import object_layout
 from ...mir import Ty
 from ...mir.nodes import Const as MirConst
@@ -74,12 +76,14 @@ from ..ir.ops import IntToFloat
 from ..ir.ops import IsNone
 from ..ir.ops import IsSame
 from ..ir.ops import IsTrue
+from ..ir.ops import Landing
 from ..ir.ops import LoadField
 from ..ir.ops import LoadLocal
 from ..ir.ops import LoadStack
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import Op
+from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
 from ..ir.ops import StoreLocal
 from ..ir.ops import SwapLocal
@@ -91,6 +95,9 @@ from ..ir.states import StackEntry
 from ..ir.values import Phi
 from ..ir.values import Value
 from ..lifting.errors import HirUnsupportedError
+from . import attributes as _attributes  # noqa: F401  (its rules)
+from .rules import RULES
+from .rules import Emitter
 
 
 ##
@@ -169,6 +176,15 @@ class _Refill(ta.NamedTuple):
     cell: int
 
 
+class _Pad(ta.NamedTuple):
+    """A landing pad of this engine's own: where an instruction of its own lowering goes when it has raised."""
+
+    label: str
+    handler: HandlerInfo
+    depth: int   # the frame's stack depth at the raise
+    offset: int  # the instruction's bytecode offset (pushed where the handler wants the faulting offset)
+
+
 class _Leaving(ta.NamedTuple):
     label: str
     state: FrameState
@@ -176,7 +192,7 @@ class _Leaving(ta.NamedTuple):
     refill: _Refill | None = None
 
 
-class Lowerer:
+class Lowerer(Emitter):
     def __init__(
             self,
             graph: Graph,
@@ -234,6 +250,11 @@ class Lowerer:
             {r.offset: r.block for r in root.handlers} if isinstance(root, Dispatch) else {})
 
         self._t: dict[Value, MirValue] = {}
+        # where a read's several ways meet (LoadField with a default, ReadGlobal): written and read within the one
+        # instruction's code
+        self._default_home: Temp | None = None
+        self._pads: dict[tuple[int, int, int, int], str] = {}
+        self._pad_specs: list[_Pad] = []
         self._homes: dict[Phi, Temp] = {}
         self._held: _Held = {}
         self._leaving: list[_Leaving] = []
@@ -242,8 +263,9 @@ class Lowerer:
         # the cells the bodies spliced in read their globals through (GuardGlobal): one each, the runtime's own
         # memory - its dict watcher writes them - held with the compiled code; each filled now, so that the first
         # time through finds what the compile found
-        guards = [op for block in graph.reachable() for op in block.ops if isinstance(op, GuardGlobal)]
-        self._body_cell: dict[GuardGlobal, int] = {}
+        guards = [
+            op for block in graph.reachable() for op in block.ops if isinstance(op, (GuardGlobal, ReadGlobal))]
+        self._body_cell: dict[GuardGlobal | ReadGlobal, int] = {}
         self.body_cells: GlobalCacheCells | None = None
         checked = self._lo._watch_dicts  # noqa: SLF001
         if any(guard.own and (id(guard.globals), id(guard.builtins)) != checked for guard in guards):
@@ -260,9 +282,9 @@ class Lowerer:
                 # holds something else already (the program rebound the name since the graph was made) would be a
                 # guard that never passes: every call a way out to the interpreter. Such code is not made.
                 word = ctypes.c_uint64.from_address(cell + _WATCHED_WORD).value
-                if word & ~3 != id(guard.obj):
+                if (word & ~3 != id(guard.obj)) if isinstance(guard, GuardGlobal) else not word:
                     raise HirUnsupportedError(
-                        'global', f'{guard.global_name}, read in a spliced body, is not a name that can be watched')
+                        'global', f'{guard.global_name}, read through a watched cell, is not a name that can be watched')
         self._k = 0
         self._oom: str | None = None
 
@@ -309,6 +331,79 @@ class Lowerer:
                 if planned
             },
         )
+
+    # what a rule emits through (Emitter)
+
+    @property
+    def b(self) -> FrameFunctionBuilder:
+        return self._b
+
+    def val(self, v: Value) -> MirValue:
+        return self._val(v)
+
+    def obj(self, v: Value) -> MirValue:
+        return self._obj(v)
+
+    def cont(self, *, cold: bool = False) -> str:
+        return self._cont(cold=cold)
+
+    def leave(self, state: FrameState) -> str:
+        return self._leave(state)
+
+    def must(self, flag: MirValue, state: FrameState) -> None:
+        self._must(flag, state)
+
+    def helper(self, name: str) -> Temp:
+        return self._lo._fnptr(self._h[name])  # noqa: SLF001
+
+    def call_out(self, instr: DecodedInstr, state: FrameState) -> None:
+        self._sync(state)
+        self._b.set_instr_ptr(instr.offset)
+
+    def consumed(self, state: FrameState, inputs: int) -> None:
+        self._forget_from(len(state.stack) - inputs)
+
+    def raised(self, instr: DecodedInstr, state: FrameState) -> str:
+        h = instr.handler
+        if h is None:
+            return _ERROR_LABEL
+        depth = len(state.stack)
+        key = (h.target, h.level, depth, instr.offset if h.lasti else -1)
+        label = self._pads.get(key)
+        if label is None:
+            label = self._pads[key] = self._cont(cold=True)
+            self._pad_specs.append(_Pad(label, h, depth, instr.offset))
+        return label
+
+    def land(self, landing: Landing, state: FrameState) -> None:
+        self._land(landing, state)
+
+    def _emit_pad(self, pad: _Pad) -> None:
+        # A landing pad (this engine's own; the baseline's instructions have theirs): what the interpreter's unwinder
+        # does for an instruction that raised under a handler. The frame enters the traceback; the exception is
+        # taken first, so that nothing the unwinding gives up can lose it; the stack is unwound to the handler's
+        # level; the faulting offset is pushed where the handler wants it, then the exception; and the handler -
+        # a block of the graph, entered from the frame - is gone to.
+        b = self._b
+        h = pad.handler
+        b.block(pad.label, cold=True)
+        b.call(
+            self.helper('paal_traceback_here'),
+            [(Ty.L, self._lo._tstate), (Ty.L, self._lo._frame)], ty=None)  # noqa: SLF001
+        exc = check.not_none(b.call(
+            self.helper('PyErr_GetRaisedException'), [(Ty.L, self._lo._tstate)], ty=Ty.L))  # noqa: SLF001
+        above = pad.depth - h.level
+        if above > 0:
+            b.call(
+                self.helper('paal_close_slots'),
+                [(Ty.L, self._slot(self._nlp + h.level)), (Ty.L, MirConst(above))], ty=None)
+        slot = h.level
+        if h.lasti:
+            b.store(MirConst(_OBJ.tag_int(pad.offset // _OBJ.codeunit_size)), self._slot(self._nlp + slot), ty=Ty.L)
+            slot += 1
+        b.store(b.sr_steal(exc), self._slot(self._nlp + slot), ty=Ty.L)
+        self._lo._sync_sp(slot + 1)  # noqa: SLF001
+        b.jmp(f'bb{h.target}')
 
     # small things
 
@@ -402,6 +497,39 @@ class Lowerer:
             label = self._leave_labels[key] = self._cont(cold=True)
             self._leaving.append(_Leaving(label, state, held, refill))
         return label
+
+    def _land(self, landing: Landing, state: FrameState) -> None:
+        """
+        Go on past a handler's match as if the instruction at `state` had raised into it and matched (ops.Landing):
+        the frame put in order, its stack unwound to the handler's level, then what the match leaves there - the
+        faulting offset where the handler wants one, the exception being handled before, and None in the place of
+        the one never made.
+        """
+
+        b = self._b
+        objects = self._flush(state)
+        for depth, entry in enumerate(state.stack):
+            if self._held.get(self._nlp + depth) != entry:
+                b.store(self._frame_form(entry, objects), self._slot(self._nlp + depth), ty=Ty.L)
+        self._lo._sync_sp(len(state.stack))  # noqa: SLF001
+        b.set_instr_ptr(state.instr.offset)
+        above = len(state.stack) - landing.level
+        if above > 0:
+            # (each slot emptied, then what it held given up: that may run a finalizer, with the frame in order)
+            b.call(
+                self.helper('paal_close_slots'),
+                [(Ty.L, self._slot(self._nlp + landing.level)), (Ty.L, MirConst(above))], ty=None)
+        slot = landing.level
+        if landing.lasti is not None:
+            # (as the interpreter's unwinder pushes it: the instruction's index, a tagged int)
+            b.store(MirConst(_OBJ.tag_int(landing.lasti // _OBJ.codeunit_size)), self._slot(self._nlp + slot), ty=Ty.L)
+            slot += 1
+        handled = check.not_none(b.call(
+            self.helper('paal_exc_info_value'), [(Ty.L, self._lo._tstate)], ty=Ty.L))  # noqa: SLF001
+        b.store(b.sr_steal(handled), self._slot(self._nlp + slot), ty=Ty.L)
+        b.store(self._lo._pinned_const(None), self._slot(self._nlp + slot + 1), ty=Ty.L)  # noqa: SLF001
+        self._lo._sync_sp(slot + 2)  # noqa: SLF001
+        b.jmp(self._label(landing.entry))
 
     def _materialize(self, index: int, raw: MirValue, rep: Rep, live: MirValue | None = None) -> MirValue:
         """
@@ -540,7 +668,8 @@ class Lowerer:
         b = self._b
         out: MirValue | None = None
         forced = False
-        if op.state is not None and isinstance(op, _CAN_LEAVE) and not (isinstance(op, FloatBinary) and op.op != 'div'):
+        can_leave = isinstance(op, _CAN_LEAVE) or op.LEAVES
+        if op.state is not None and can_leave and not (isinstance(op, FloatBinary) and op.op != 'div'):
             forced = self.leaves == self._force_leave
             if forced and not isinstance(op, Release):
                 b.jmp(self._leave(op.state))
@@ -639,10 +768,34 @@ class Lowerer:
                 self._must(b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub'), state)
             slot = b.add(obj, op.offset)
             value = b.load(slot, ty=Ty.L)
-            self._must(b.cmp('cnel', value, 0, ty=Ty.W), state)
-            # (a counted reference always: the value is held where no collector looks)
-            out = b.sr_try_new_compare(slot, value, strong=True)
-            self._must(b.cmp('cnel', out, 0, ty=Ty.W), state)
+            if op.landing is not None:
+                # the slot empty, under a handler whose body is all an absent attribute comes to: gone on with there
+                there, absent = self._cont(), self._cont(cold=True)
+                b.jnz(b.cmp('cnel', value, 0, ty=Ty.W), there, absent)
+                b.block(absent, cold=True)
+                self._land(op.landing, state)
+                b.block(there)
+            if op.has_default:
+                # the slot empty: this instance never set the attribute, and the class's plain value of the name -
+                # its place on the type held by the type's guard - is the read's answer (docs/52)
+                home = check.not_none(self._default_home)
+                there, empty, done = self._cont(), self._cont(cold=True), self._cont()
+                b.jnz(b.cmp('cnel', value, 0, ty=Ty.W), there, empty)
+                b.block(empty, cold=True)
+                b.store(b.sr_new(b.copy(id(op.default))), home, ty=Ty.L)
+                b.jmp(done)
+                b.block(there)
+                found = b.sr_try_new_compare(slot, value, strong=True)
+                self._must(b.cmp('cnel', found, 0, ty=Ty.W), state)
+                b.store(found, home, ty=Ty.L)
+                b.jmp(done)
+                b.block(done)
+                out = b.load(home, ty=Ty.L)
+            else:
+                self._must(b.cmp('cnel', value, 0, ty=Ty.W), state)
+                # (a counted reference always: the value is held where no collector looks)
+                out = b.sr_try_new_compare(slot, value, strong=True)
+                self._must(b.cmp('cnel', out, 0, ty=Ty.W), state)
         elif isinstance(op, GuardIs):
             self._must(
                 b.cmp('ceql', self._obj(op.args[0]), id(op.obj), ty=Ty.W), check.not_none(op.state))
@@ -655,6 +808,8 @@ class Lowerer:
                 check.not_none(op.state), _Refill(id(op.globals), id(op.builtins), id(op.global_name), cell))
             b.jnz(b.cmp('ceql', b.and_(word, -4), id(op.obj), ty=Ty.W), same, miss)
             b.block(same)
+        elif isinstance(op, ReadGlobal):
+            out = self._read_global(op)
         elif isinstance(op, GuardFunction):
             state = check.not_none(op.state)
             version = b.load_u32(b.copy(id(op.func) + _OBJ.function_version_offset))
@@ -679,10 +834,52 @@ class Lowerer:
             b.block(none)
         elif isinstance(op, Generic):
             out = self._generic(op)
+        elif (rule := RULES.get(type(op))) is not None:
+            out = rule(self, op)
         else:
             raise TypeError(op)
         if op.rep is not None:
             self._t[op] = check.not_none(out)
+
+    def _read_global(self, op: ReadGlobal) -> MirValue:
+        # The cell's watched word (docs/55): the name's value, with its kind in the two low bits from when the cell
+        # filled. A reference that is this code's own is taken whichever kind - the value is held where no collector
+        # looks. Deferred (3: a function, a class, a module): counted, once its deferred bit is seen to stand (the
+        # interpreter's shutdown clears it). Immortal (1): nothing to count. Any other object (0): try-incref-compare
+        # against the word itself, which fails if the name was rebound under the increment. Anything else - the word
+        # empty, most of all - is the interpreter's read, with the word refilled on the way out.
+        b = self._b
+        cell = self._body_cell[op]
+        home = check.not_none(self._default_home)
+        miss = self._leave(
+            check.not_none(op.state), _Refill(id(op.globals), id(op.builtins), id(op.global_name), cell))
+        filled, deferred, other, still, immortal, counted, taken, done = (self._cont() for _ in range(8))
+        word = b.load(b.copy(cell + _WATCHED_WORD), ty=Ty.L)
+        b.jnz(b.cmp('cnel', word, 0, ty=Ty.W), filled, miss)
+        b.block(filled)
+        kind = b.and_(word, 3)
+        b.jnz(b.cmp('cnel', kind, 3, ty=Ty.W), other, deferred)
+        b.block(deferred)
+        obj = b.sub(word, 3)
+        bits = b.load(b.add(obj, _OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub')
+        b.jnz(b.and_(bits, _OBJ.gc_bits_deferred, ty=Ty.W), still, miss)
+        b.block(still)
+        b.incref(obj)
+        b.store(obj, home, ty=Ty.L)
+        b.jmp(done)
+        b.block(other)
+        b.jnz(b.cmp('ceql', kind, 1, ty=Ty.W), immortal, counted)
+        b.block(immortal)
+        b.store(b.sub(word, 1), home, ty=Ty.L)
+        b.jmp(done)
+        b.block(counted)
+        ref = b.sr_try_new_compare(b.copy(cell + _WATCHED_WORD), word, strong=True)
+        b.jnz_nonnull(ref, taken, miss)
+        b.block(taken)
+        b.store(ref, home, ty=Ty.L)
+        b.jmp(done)
+        b.block(done)
+        return b.load(home, ty=Ty.L)
 
     def _store_local(self, op: StoreLocal) -> None:
         b = self._b
@@ -928,6 +1125,11 @@ class Lowerer:
         for block in order:
             for phi in block.phis:
                 self._homes[phi] = b.alloc8(8)
+        if any(
+                (isinstance(op, LoadField) and op.has_default) or isinstance(op, ReadGlobal)
+                for block in order for op in block.ops
+        ):
+            self._default_home = b.alloc8(8)
         if (watched := lo._watch_dicts) is not None:  # noqa: SLF001
             # The watched globals' premise (docs/55, as the optimizing tier's prologue has it): this frame runs with
             # the very globals and builtins dicts the cells are registered under. A code object can back functions
@@ -952,16 +1154,21 @@ class Lowerer:
         emitted = 0
         # (a landing pad's handler block, and what leaving does, can each ask for more of the other)
         pads = lo._pad_specs  # noqa: SLF001
-        while emitted < len(self._leaving) or len(done) < len({s.handler.target for s in pads}):
+
+        def targets() -> set[int]:
+            return {s.handler.target for s in pads} | {p.handler.target for p in self._pad_specs}
+
+        while emitted < len(self._leaving) or len(done) < len(targets()):
             for leaving in self._leaving[emitted:]:
                 self._emit_leaving(leaving)
                 emitted += 1
-            for spec in list(lo._pad_specs):  # noqa: SLF001
-                if spec.handler.target not in done:
-                    done.add(spec.handler.target)
-                    self._handler(spec.handler.target)
+            for target in sorted(targets() - done):
+                done.add(target)
+                self._handler(target)
         for spec in lo._pad_specs:  # noqa: SLF001
             lo._emit_pad(spec)  # noqa: SLF001
+        for pad in self._pad_specs:
+            self._emit_pad(pad)
 
         if self._oom is not None:
             b.block(self._oom, cold=True)

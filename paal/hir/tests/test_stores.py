@@ -1,0 +1,204 @@
+# ruff: noqa: ANN001, ANN201, ANN202, ANN204, S101
+"""
+Attribute stores and deletes the engine lowers itself (paal.hir.lifting.attributes): a store into an instance's own
+storage is the runtime's locked store, called with the frame in order - what it replaces may have a finalizer - and
+a miss of any of its guards is the interpreter's store; a delete of an instance's own value is the interpreter's
+delete, behind the guards that say where the value is, and an absent one under `except AttributeError: pass` goes on
+in the handler's body with no exception made. These are the first instructions lowered through the engine's own
+call-out: its frame put in order by its own code, an error routed by its own landing pads.
+"""
+import typing as ta
+
+import pytest
+
+from ... import get_code_state
+from ... import get_compiled_metadata
+from ..testing import check
+from ..testing import drive
+from ..testing import graph_of
+from ..testing import hir_session
+
+
+##
+
+
+class Rec:
+    def __init__(self, v):
+        self.v = v
+        self.w = 0
+
+
+class Slotted:
+    __slots__ = ('v', 'w')
+
+    def __init__(self, v):
+        self.v = v
+        self.w = 0
+
+
+class Watched:
+    def __init__(self, v):
+        self._v = v
+
+    @property
+    def v(self):
+        return self._v
+
+    @v.setter
+    def v(self, value):
+        self._v = value * 2
+
+
+class Loud:
+    """A value whose release runs Python."""
+
+    dropped = 0
+
+    def __del__(self):
+        Loud.dropped += 1
+
+
+class Frozen:
+    __slots__ = ('v',)
+
+    def __setattr__(self, name, value):
+        raise TypeError('frozen')
+
+
+def store(x, v):
+    x.v = v
+    return x.v
+
+
+def store_two(x, a, b):
+    x.v = a
+    x.w = b
+    return x.v, x.w
+
+
+def store_number(x, n):
+    x.v = n + 1
+    return x.v
+
+
+def replace_loud(x):
+    # (what the store replaces is a Loud nobody else holds: its finalizer runs inside the store)
+    before = Loud.dropped
+    x.v = Loud()
+    x.v = None
+    return Loud.dropped - before
+
+
+def drop(x):
+    del x.v
+    return hasattr(x, 'v')
+
+
+def clear(x):
+    try:
+        del x.cache
+    except AttributeError:
+        pass
+    return getattr(x, 'cache', 'gone')
+
+
+def clear_twice(x):
+    n = 0
+    try:
+        del x.cache
+        n += 1
+    except AttributeError:
+        pass
+    try:
+        del x.cache
+        n += 1
+    except AttributeError:
+        return n, 'absent'
+    return n, 'present'
+
+
+def drop_named(x):
+    # (a handler that sees the exception: the delete raises for real, into it)
+    try:
+        del x.v
+    except AttributeError as e:
+        return type(e).__name__, e.name
+    return 'ok'
+
+
+def drop_in_a_loop(xs):
+    n = 0
+    for x in xs:
+        try:
+            del x.v
+        except AttributeError:
+            n += 1
+            continue
+        n += 10
+    return n
+
+
+def _without_v():
+    x = Rec(1)
+    del x.v
+    return x
+
+
+def _cached():
+    x = Rec(1)
+    x.cache = [1, 2]  # type: ignore[attr-defined]
+    return x
+
+
+def _frozen():
+    return Frozen()
+
+
+def _with_dict():
+    x = Rec(1)
+    x.__dict__['zzz'] = 1  # (its values are no longer inline)
+    return x
+
+
+CASES: list[tuple[ta.Any, list, list]] = [
+    (store, [(lambda: (Rec(1), 5))], [(lambda: (Rec(1), 'x')), (lambda: (Slotted(1), 5)), (lambda: (Watched(1), 5)),
+                                      (lambda: (_frozen(), 5)), (lambda: (_with_dict(), 5)), (lambda: (3, 5))]),
+    (store, [(lambda: (Slotted(1), 5))], [(lambda: (Rec(1), 5)), (lambda: (_frozen(), 5))]),
+    (store_two, [(lambda: (Rec(1), 5, 6))], [(lambda: (Slotted(1), 5, 6)), (lambda: (Watched(1), 5, 6))]),
+    (store_number, [(lambda: (Rec(1), 5))], [(lambda: (Rec(1), 2.5)), (lambda: (Rec(1), 'x')), (lambda: (None, 1))]),
+    (replace_loud, [(lambda: (Rec(1),))], [(lambda: (Slotted(1),)), (lambda: (Watched(1),))]),
+    (drop, [(lambda: (Rec(1),))], [(lambda: (_without_v(),)), (lambda: (Slotted(1),)), (lambda: (_with_dict(),)),
+                                  (lambda: (3,))]),
+    (drop_named, [(lambda: (Rec(1),)), (lambda: (_without_v(),))], [(lambda: (Slotted(1),)), (lambda: (3,))]),
+    (drop_in_a_loop, [(lambda: ([Rec(1), _without_v(), Rec(2)],))], [(lambda: ([],)), (lambda: ([Slotted(1), 3],))]),
+    (clear, [(lambda: (_cached(),)), (lambda: (Rec(1),))], [(lambda: (Slotted(1),)), (lambda: (3,))]),
+    (clear_twice, [(lambda: (_cached(),)), (lambda: (Rec(1),))], [(lambda: (_with_dict(),))]),
+]
+
+
+@pytest.mark.parametrize(('fn', 'typical', 'others'), CASES, ids=[f'{c[0].__name__}{i}' for i, c in enumerate(CASES)])
+def test_stores_and_deletes_are_the_interpreters_on_every_way_out(fn, typical, others) -> None:
+    check(fn, typical, others)
+
+
+@pytest.mark.parametrize('fn', [store_two, drop, clear], ids=lambda f: f.__name__)
+def test_the_instruction_is_the_engines_own(fn) -> None:
+    typical = next(c[1] for c in CASES if c[0] is fn)
+    with hir_session():
+        drive(fn, typical)
+        graph = graph_of(fn)
+    assert 'Generic STORE_ATTR' not in graph and 'Generic DELETE_ATTR' not in graph, graph
+    assert 'StoreField' in graph or 'DeleteField' in graph, graph
+
+
+def test_a_cache_cleared_whether_or_not_it_was_filled_makes_no_exception() -> None:
+    with hir_session():
+        drive(clear, [(_cached(),), (Rec(1),)])
+        assert 'or land in' in graph_of(clear)
+        before = get_code_state(clear)['deopts']
+        for _ in range(300):
+            assert clear(Rec(1)) == 'gone'
+            assert clear(_cached()) == 'gone'
+        assert get_code_state(clear)['deopts'] == before
+        md = get_compiled_metadata(clear) or {}
+        assert md.get('kind') == 'hir' and not md.get('observed'), md

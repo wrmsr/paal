@@ -48,6 +48,51 @@ def _elidable_handler(decoded: DecodedCode, handler: HandlerInfo, co_names: tupl
     return load.offset, off
 
 
+# what a handler may run before its POP_EXCEPT without being able to see the exception it handles: locals and
+# constants loaded, the stack shuffled - `pass`, `return x`, `return None`
+_UNSEEING = frozenset({
+    'LOAD_FAST',
+    'LOAD_FAST_BORROW',
+    'LOAD_FAST_LOAD_FAST',
+    'LOAD_FAST_BORROW_LOAD_FAST_BORROW',
+    'LOAD_CONST',
+    'LOAD_SMALL_INT',
+    'SWAP',
+    'COPY',
+})
+
+
+def handler_cannot_see(decoded: DecodedCode, handler: HandlerInfo, co_names: tuple[str, ...]) -> bool:
+    """
+    The handler is `except AttributeError:` with no name bound - PUSH_EXC_INFO; LOAD_GLOBAL AttributeError;
+    CHECK_EXC_MATCH; POP_JUMP_IF_FALSE (to the re-raise); POP_TOP - and nothing it runs from there to its POP_EXCEPT
+    could see the exception: an AttributeError raised into it and one never made are the same to the program. (The
+    caller holds the name to the builtin.) What an engine does with that is its own: enter past the match with the
+    stack the match would have left.
+    """
+
+    by_offset = {i.offset: i for b in decoded.blocks for i in b.instrs}
+    nxt = dict(itertools.pairwise(sorted(by_offset)))
+    entry = next((b for b in decoded.blocks if b.offset == handler.target), None)
+    if entry is None or len(entry.instrs) != 4:
+        return False
+    push, load, match, branch = entry.instrs
+    if (push.opinfo.name, load.opinfo.name, match.opinfo.name, branch.opinfo.name) != (
+            'PUSH_EXC_INFO', 'LOAD_GLOBAL', 'CHECK_EXC_MATCH', 'POP_JUMP_IF_FALSE'):
+        return False
+    if (load.oparg & 1) or co_names[load.oparg >> 1] != 'AttributeError':
+        return False
+    off = nxt.get(branch.offset)
+    while off is not None and by_offset[off].opinfo.name == 'NOT_TAKEN':
+        off = nxt.get(off)
+    if off is None or by_offset[off].opinfo.name != 'POP_TOP':
+        return False
+    off = nxt.get(off)
+    while off is not None and by_offset[off].opinfo.name in _UNSEEING:
+        off = nxt.get(off)
+    return off is not None and by_offset[off].opinfo.name == 'POP_EXCEPT'
+
+
 def plan_exc_elisions(
         decoded: DecodedCode,
         fb: FeedbackBuffer,

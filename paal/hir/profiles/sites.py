@@ -24,9 +24,21 @@ class Profile(Abstract):
 
         raise NotImplementedError
 
+    @abc.abstractmethod
+    def receiver(self, offset: int) -> type | None:
+        """
+        For the attribute read at `offset`: the one class its owner has itself been - `Color.RED`, `Config.make()` -
+        where it has always been that class, the object. None otherwise.
+        """
+
+        raise NotImplementedError
+
 
 class EmptyProfile(Profile):
     def operand_types(self, offset: int) -> ta.Sequence[type | None] | None:
+        return None
+
+    def receiver(self, offset: int) -> type | None:
         return None
 
 
@@ -43,3 +55,10 @@ class FeedbackProfile(Profile):
         if site is None:
             return None
         return tuple(o.type if o.is_monomorphic else None for o in site.operands)
+
+    def receiver(self, offset: int) -> type | None:
+        site = self._sites.get(offset)
+        if site is None or not site.operands:
+            return None
+        owner = site.operands[0]
+        return owner.receiver if owner.is_monomorphic else None

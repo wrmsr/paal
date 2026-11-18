@@ -27,8 +27,14 @@ from .compiling import plan_sites
 ##
 
 
-# times a compile's code has left for the interpreter before the function is given to the built-in optimizing tier
+# Times a compile's code has left for the interpreter before something is done about it (the runtime asks again
+# every so many). What is done is said by where it left (the runtime counts leaves by the instruction the
+# interpreter went on from): an instruction that took a quarter of them is lifted as itself in the next compile -
+# its typed form, or the plan under it, is what kept failing - and a guard on the frame after Python ran is
+# answered with `observed`. A storm that names nothing new, or the last of MAX_STORMS, gives the function to the
+# built-in optimizing tier.
 STORM = 64
+MAX_STORMS = 4
 
 # a compile held back for want of a callee's profile is made again after this many more calls, at most this often
 RETIER_AFTER = 64
@@ -72,21 +78,36 @@ class HirEngine:
             return
         retiers = 0
         observed = False
+        despecialize: frozenset[int] = frozenset()
+        storms = 0
         if prev.get('kind') == KIND:
-            if _rt.get_code_state(code)['deopts'] - prev.get('deopts_at_compile', 0) >= STORM:
-                if prev.get('observed'):
+            state = _rt.get_code_state(code)
+            observed = bool(prev.get('observed'))
+            despecialize = frozenset(prev.get('despecialized', ()))
+            storms = prev.get('storms', 0)
+            if state['deopts'] - prev.get('deopts_at_compile', 0) >= STORM:
+                # Its code keeps leaving: from where?
+                before = prev.get('deopt_sites_at_compile', {})
+                stormed = frozenset(
+                    off for off, n in state['deopt_sites'].items() if n - before.get(off, 0) >= STORM // 4)
+                sites = (stormed & frozenset(prev.get('site_leaves', ()))) - despecialize
+                frame = bool(stormed & frozenset(prev.get('frame_guards', ())))
+                storms += 1
+                if storms > MAX_STORMS or (not sites and observed):
                     runtime.compile_builtin(code, dicts)  # (its optimizing tier, from the same feedback)
                     return
-                # Its code keeps leaving. The first thing to take back is the wager every call is followed by -
-                # that nothing looked at the frame meanwhile (the lifter's `observed`): a frame an exception passes
+                # An instruction named is lifted as itself from now on. And where the guard after a call is what
+                # left - or nothing was named at all - the wager every call is followed by is taken back: that
+                # nothing looked at the frame meanwhile (the lifter's `observed`). A frame an exception passes
                 # through, or one something walks the stack past, loses it every time.
-                observed = True
+                despecialize |= sites
+                if frame or not sites:
+                    observed = True
                 retiers = prev.get('retiers', 0)
             elif not prev.get('held_back') or prev.get('retiers', 0) >= MAX_RETIERS:
                 runtime.engine_compiled_nothing()
                 return
             else:
-                observed = bool(prev.get('observed'))
                 retiers = prev.get('retiers', 0) + 1  # (compiled again: its callees may have profiles by now)
         elif prev.get('kind') != 'baseline':
             runtime.compile_builtin(code, dicts)
@@ -113,9 +134,10 @@ class HirEngine:
             compiled = compile_code(
                 code,
                 FeedbackProfile(feedback),
-                metadata={'feedback': feedback, 'callee_feedback': callees, 'retiers': retiers},
+                metadata={'feedback': feedback, 'callee_feedback': callees, 'retiers': retiers, 'storms': storms},
                 profiles=profiles,
                 observed=observed,
+                despecialize=despecialize,
                 dicts=dicts,
                 site_plans=plan_sites(
                     code,
@@ -124,6 +146,7 @@ class HirEngine:
                     resolve_code=runtime.resolve_code,
                     global_forms=global_forms,
                     global_dicts=global_dicts,
+                    despecialize=despecialize,
                 ),
             )
         except HirUnsupportedError as e:
@@ -144,7 +167,9 @@ class HirEngine:
             return
         md = ta.cast('dict[str, ta.Any]', compiled.metadata)
         md['compile_seconds'] = time.perf_counter() - began
-        md['deopts_at_compile'] = _rt.get_code_state(code)['deopts']
+        landed = _rt.get_code_state(code)
+        md['deopts_at_compile'] = landed['deopts']
+        md['deopt_sites_at_compile'] = dict(landed['deopt_sites'])
         self.compiled += 1
         runtime.engine_compiled(code, md, optimizing=True)
         # a compile that left calls as calls for want of their callees' profiles asks to be made again, a few times

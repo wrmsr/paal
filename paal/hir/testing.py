@@ -141,6 +141,7 @@ def graph_of(fn: ta.Callable[..., ta.Any]) -> str:
             FeedbackProfile(md['feedback']),
             profiles=lambda c: FeedbackProfile(callees[c]) if c in callees else None,
             observed=bool(md.get('observed')),
+            despecialize=frozenset(md.get('despecialized', ())),
             dicts=(fn.__globals__, fn.__builtins__),  # type: ignore[attr-defined]
             site_plans=md.get('site_plans'),
         ))
@@ -202,6 +203,7 @@ def check(
                 dicts=dicts,
                 site_plans=md.get('site_plans'),
                 observed=bool(md.get('observed')),
+                despecialize=frozenset(md.get('despecialized', ())),
             ).metadata
             forcings = [Forcing(leave=site) for site in range(plain['leaves'])]
             forcings += [Forcing(side=site) for site in range(plain['sides'])]
@@ -214,6 +216,7 @@ def check(
                     dicts=dicts,
                     site_plans=md.get('site_plans'),
                     observed=bool(md.get('observed')),
+                    despecialize=frozenset(md.get('despecialized', ())),
                     force=force,
                 )
                 assert forced.metadata['leaves'] == plain['leaves'], (forced.metadata['leaves'], plain['leaves'])
@@ -231,6 +234,7 @@ def check(
                 dicts=dicts,
                 site_plans=md.get('site_plans'),
                 observed=True,
+                despecialize=frozenset(md.get('despecialized', ())),
             )
             _rt.attach_code(code, observed.mem, 0, observed.metadata, 0, False)
             for _ in range(2):
@@ -253,6 +257,7 @@ def check(
                 dicts=dicts,
                 site_plans=md.get('site_plans'),
                 observed=bool(md.get('observed')),
+                despecialize=frozenset(md.get('despecialized', ())),
             )
             _RUNTIME.engine_compiled(code, last.metadata)
             _rt.attach_code(code, last.mem, 0, last.metadata, 0, False)

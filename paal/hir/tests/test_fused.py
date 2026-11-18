@@ -1,9 +1,9 @@
 # ruff: noqa: ANN001, ANN201, ANN202, S101
 """
 A method read the compiler emits in the plain form, with a PUSH_NULL after it (docs/76): `box.add(x)` where `box`
-is bound by an import in the module. The built-in tier's planner has a method cache for such a read that does both
-instructions' work - the function and the instance pushed, no bound method made - and this engine lifts the two as
-one instruction to use it.
+is bound by an import in the module. Where a CALL takes the pair, the read is what the method form's is - a guard on
+the instance's type, then the function and the instance, no bound method made - and the PUSH_NULL is nothing; the
+call's body can then be spliced in like any method's.
 """
 import dis
 import sys
@@ -78,13 +78,14 @@ def test_a_fused_method_read_is_one_instruction_and_no_bound_method() -> None:
     with hir_session():
         md = drive(total, [(50,)])
         assert md['kind'] == 'hir', md
-        plans = md['site_plans']
-        assert plans.fused_nulls, plans
         graph = graph_of(total)
-        # the read is there, generic, and the PUSH_NULL after it is not a value of its own: the one NULL in the
-        # graph is `range`'s, a global read with its own
-        assert 'LOAD_ATTR' in graph, graph
+        # the read is the engine's own - a guard, no instruction left for the built-in tier's cache - the PUSH_NULL
+        # after it is not a value of its own (the one NULL in the graph is `range`'s, a global read with its own),
+        # and the call is the method's body
+        assert 'LOAD_ATTR' not in graph, graph
+        assert 'GuardType' in graph and 'Box@' in graph, graph
         assert graph.count(' Null') <= 1, graph
+        assert graph.count('Generic CALL') == 1, graph  # (`range(n)`: the one call left a call)
         for _ in range(50):
             assert total(50) == want
         # the method rebound on the class: seen

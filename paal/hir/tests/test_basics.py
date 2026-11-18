@@ -117,3 +117,112 @@ def test_against_the_interpreter(name: str) -> None:
     fn, typical, others = _CASES[name]
     md = check(fn, typical, others)
     assert md['kind'] == 'hir'
+
+
+##
+# a function whose first statement is a loop: its first block is come back to
+
+
+def countdown(n):
+    while n > 0:
+        n -= 1
+    return n
+
+
+def drain(xs, limit):
+    while xs:
+        if xs.pop() > limit:
+            return 'over'
+    return 'empty'
+
+
+def halve(x):
+    while x > 1.0:
+        x = x / 2
+    return x
+
+
+@pytest.mark.parametrize(('fn', 'typical', 'others'), [
+    (countdown, [(40,), (3,)], [(0,), (-5,), (2.5,), ('a',)]),
+    (drain, [(lambda: ([1, 2, 3], 9)), (lambda: ([1, 20, 3], 9))], [(lambda: ([], 0)), (lambda: (['a'], 1))]),
+    (halve, [(40.0,), (3.0,)], [(0.5,), (7,), (None,)]),
+], ids=lambda v: getattr(v, '__name__', None))
+def test_a_function_that_begins_with_a_loop_is_this_engines(fn, typical, others) -> None:
+    md = check(fn, typical, others)
+    assert md['kind'] == 'hir', md
+
+
+##
+# closures: what a cell holds is read by the engine's own code
+
+
+_CLOSURES = """
+def adder(k):
+    def add(x):
+        return x + k
+    return add
+
+
+def counter():
+    n = 0
+
+    def bump(by):
+        nonlocal n
+        n = n + by
+        return n
+    return bump
+
+
+def unbound():
+    def read():
+        return missing  # (its cell is empty when read)
+    if False:
+        missing = 1
+    return read
+
+
+def walker(xs, scale):
+    def walk():
+        t = 0
+        for x in xs:
+            t += x * scale
+        return t
+    return walk
+
+
+def call(fn, *args):
+    return fn(*args)
+"""
+
+
+def _closures() -> dict:
+    # (fresh code each time: closures made from one `def` share its code object, and so its profile)
+    ns: dict = {'__name__': 'paal_hir_closures'}
+    exec(compile(_CLOSURES, '<hir-closures>', 'exec'), ns)  # noqa: S102
+    return ns
+
+
+def test_a_closures_cells_are_read_as_the_interpreter_reads_them() -> None:
+    ns = _closures()
+    check(ns['adder'](3), [(4,), (40,)], [(2.5,), ('a',), (None,)])
+    ns = _closures()
+    walk = ns['walker']([1, 2, 3, 4], 3)
+    check(ns['call'], [(walk,)], [(ns['walker']([], 1),), (ns['walker']([1.5, 2], 2),), (ns['walker'](['a'], 2),)],
+          subject=walk)
+    ns = _closures()
+    read = ns['unbound']()
+    check(ns['call'], [(read,)], subject=read)
+    ns = _closures()
+    check(ns['call'], [(lambda: (ns['counter'](), 2))], [(lambda: (ns['counter'](), 2.5))])
+
+
+def test_the_read_of_a_cell_is_typed() -> None:
+    from ..testing import drive  # noqa: PLC0415
+    from ..testing import graph_of  # noqa: PLC0415
+    from ..testing import hir_session  # noqa: PLC0415
+
+    add = _closures()['adder'](7)
+    with hir_session():
+        drive(add, [(1,), (2,)])
+        graph = graph_of(add)
+    assert 'LOAD_DEREF' not in graph and 'LoadField' in graph, graph

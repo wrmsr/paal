@@ -56,6 +56,7 @@ def main() -> None:
                 FeedbackProfile(md['feedback']),
                 profiles=lambda c, callees=callees: FeedbackProfile(callees[c]) if c in callees else None,
                 observed=bool(md.get('observed')),
+                despecialize=frozenset(md.get('despecialized', ())),
                 dicts=dicts,
                 site_plans=plans,
             )

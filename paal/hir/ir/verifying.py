@@ -148,7 +148,7 @@ def verify(graph: Graph) -> None:
             what = f'{op.name} ({op.mnemonic})'
             for v in op.operands():
                 defined_at(v, b, i, what)
-            reps = _ARG_REPS.get(type(op))
+            reps = _ARG_REPS.get(type(op), type(op).ARG_REPS)
             if reps is not None:
                 if len(op.args) != len(reps):
                     raise VerifyError(f'{what} takes {len(reps)} arguments, has {len(op.args)}')
@@ -159,7 +159,7 @@ def verify(graph: Graph) -> None:
                     len(op.args) not in (1, 2) or op.args[0].rep not in _NUMBER_REPS or
                     (len(op.args) == 2 and op.args[1].rep is not Rep.BOOL)):
                 raise VerifyError(f'{what} takes a machine number, and a flag at most')
-            if isinstance(op, _NEEDS_STATE) and op.state is None:
+            if (isinstance(op, _NEEDS_STATE) or op.LEAVES) and op.state is None:
                 raise VerifyError(f'{what} can leave and has no frame state')
             if isinstance(op, Release) and (not op.args or any(a.rep is not Rep.REF for a in op.args)):
                 raise VerifyError(f'{what} takes references')

@@ -154,3 +154,61 @@ def test_the_graph_has_no_generic_identity_test_or_jump() -> None:
         # the compare of two strs stays the instruction it is (with the built-in tier's fast path under it); the
         # jump on its result does not
         assert 'COMPARE_OP' in graph and 'POP_JUMP' not in graph, graph
+
+
+##
+# the jumps on None, of a value that is the stack's own to give up
+
+
+def none_or(make):
+    if make() is None:
+        return 'none'
+    return 'some'
+
+
+def not_none_or(make):
+    if make() is not None:
+        return 'some'
+    return 'none'
+
+
+def none_then_count(make):
+    # (what the jump gives up is gone by the time either way goes on: a finalizer has run, or nothing was there)
+    before = Loud.dropped
+    if make() is None:
+        return ('none', Loud.dropped - before)
+    return ('some', Loud.dropped - before)
+
+
+def none_in_a_loop(makes):
+    n = 0
+    for make in makes:
+        if make() is not None:
+            n += 1
+    return n
+
+
+def _nothing():
+    return None
+
+
+_NONE_CASES = [
+    (none_or, [(_nothing,), (Node,)], [(Loud,), (int,), (lambda: 'x' * 3,)]),
+    (not_none_or, [(_nothing,), (Node,)], [(Loud,), (float,)]),
+    (none_then_count, [(_nothing,), (Loud,)], [(Node,), (int,)]),
+    (none_in_a_loop, [([_nothing, Node, Loud, _nothing],)], [([],), ([int, Loud, Loud],)]),
+]
+
+
+@pytest.mark.parametrize(('fn', 'typical', 'others'), _NONE_CASES, ids=[c[0].__name__ for c in _NONE_CASES])
+def test_a_jump_on_none_gives_up_what_it_tested_on_the_way_it_is_something(fn, typical, others, monkeypatch) -> None:
+    monkeypatch.setattr(testing, 'REFS_CALLS', 10)
+    check(fn, typical, others)
+
+
+def test_a_jump_on_none_of_a_call_result_is_typed() -> None:
+    with hir_session():
+        drive(none_or, [(_nothing,), (Node,)])
+        graph = graph_of(none_or)
+    assert 'POP_JUMP_IF' not in graph, graph
+    assert 'IsNone' in graph and 'Release' in graph, graph

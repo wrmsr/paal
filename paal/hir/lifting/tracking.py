@@ -1,0 +1,152 @@
+"""
+What the lifter keeps of the frame as it walks the bytecode: the operand stack and the locals as values, what is known
+of those values, and - inside a body spliced in - what the body holds. The lifter's rules (attributes, calls) read
+and write these.
+"""
+import dataclasses as dc
+import types
+import typing as ta
+
+from ...utils.dataclasses import replace
+from ..ir.reps import Rep
+from ..ir.states import FrameState
+from ..ir.values import Value
+
+
+##
+
+
+class Unbound:
+    """A local nothing has been bound to on any way here: its slot is empty."""
+
+
+class Safe:
+    """A local not known, but for this: its slot is empty, or holds a number - something whose release runs nothing."""
+
+
+UNBOUND = Unbound()
+SAFE = Safe()
+
+Local: ta.TypeAlias = Value | Unbound | Safe | None  # None: not known - the frame has it
+
+NUMBERS = (Rep.INT, Rep.FLOAT)
+
+# whose values are released without running anything
+NO_FINALIZER = (int, float, bool, str, bytes, type(None))
+
+
+def is_pending(v: Local) -> bool:
+    return isinstance(v, Value) and v.rep in NUMBERS
+
+
+@dc.dataclass()
+class Entry:
+    value: Value
+    owned: bool = False
+    local: int | None = None  # a borrow of this pending local (`value` is its machine number)
+
+
+class TypeFact(ta.NamedTuple):
+    cls: type
+    version: int
+
+
+@dc.dataclass()
+class State:
+    stack: list[Entry]
+    locals: list[Local]
+    ints: dict[Value, Value]    # an object -> its value as a machine int, where that is known here
+    floats: dict[Value, Value]  # ... as a double
+    # an object -> the type a guard has found it to be an instance of, and the version it found the type at: good
+    # until Python runs (which may change the type)
+    types: dict[Value, TypeFact] = dc.field(default_factory=dict)
+    # a pending local -> the flag that says whether its number is its value now (FrameState.live), where that is not
+    # simply so
+    live: dict[int, Value] = dc.field(default_factory=dict)
+
+    def copy(self) -> State:
+        return State(
+            [replace(e) for e in self.stack],
+            list(self.locals),
+            dict(self.ints),
+            dict(self.floats),
+            dict(self.types),
+            dict(self.live),
+        )
+
+    def number(self, v: Local) -> Rep | None:
+        """The kind of machine number a local being this is known to be, if it is known to be one."""
+
+        if not isinstance(v, Value):
+            return None
+        if v.rep in NUMBERS:
+            return v.rep
+        if v.type is int or v in self.ints:
+            return Rep.INT
+        if v.type is float or v in self.floats:
+            return Rep.FLOAT
+        return None
+
+    def droppable(self, v: Local) -> bool:
+        """Whether a local being this means its slot holds nothing whose release could run anything."""
+
+        if isinstance(v, (Unbound, Safe)):
+            return True
+        if not isinstance(v, Value):
+            return False
+        return v.rep in NUMBERS or v.type in NO_FINALIZER or v in self.ints or v in self.floats
+
+
+class NotInlinedError(Exception):
+    """A call's body turned out not to be one this lifter splices in: the call stays a call."""
+
+
+@dc.dataclass()
+class Inline:
+    """
+    The body of a call being spliced in. It has no frame: its locals and its stack are values only, and whatever of
+    it leaves to the interpreter leaves from the call - the caller's frame as the call found it, the interpreter
+    making the call itself - which is right because nothing in a body spliced in can be seen from outside it until
+    it returns: such a body reads, computes and returns (anything else and it is not spliced).
+    """
+
+    call_state: FrameState  # the frame at the call (with what the callers of a nested splice hold)
+    nparams: int
+    depth: int
+    func: types.FunctionType  # the function whose body it is: its globals are what the body's names are read in
+    owned_locals: set[int] = dc.field(default_factory=set)  # the body's locals holding a reference of their own
+    deferred: list[Value] = dc.field(default_factory=list)  # references the body has done with: given up after it
+
+
+# the types an object of which is of that type for good: `__class__` cannot be assigned
+_FIXED_TYPES = frozenset({
+    int, float, bool, str, bytes, complex, type(None), tuple, frozenset,
+    types.FunctionType, types.BuiltinFunctionType,
+})
+
+
+def fixed_type(obj: object) -> type | None:
+    """
+    The type to record as known for an object read as a constant: its exact type where that cannot change, else
+    nothing. A module's `__class__` can be assigned, and a class's, and any instance's of a class written in
+    Python; a type recorded for one of those would be believed after it stopped being true.
+    """
+
+    tp = type(obj)
+    return tp if tp in _FIXED_TYPES else None
+
+
+def is_definition(obj: object) -> bool:
+    """
+    What a global is taken to stay, and so is read as a constant behind a guard (`_load_global`): a function, a
+    builtin, a module, a class. Asked of the object's exact type - `isinstance` would ask the object for its
+    `__class__`, which a program's object may answer with code of its own (and a mock with a lie).
+    """
+
+    tp = type(obj)
+    return (
+        tp is types.FunctionType or
+        tp is types.BuiltinFunctionType or
+        tp is types.ModuleType or
+        issubclass(tp, type)
+    )

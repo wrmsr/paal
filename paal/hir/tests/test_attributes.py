@@ -1,0 +1,372 @@
+# ruff: noqa: ANN001, ANN201, ANN202, ANN204, S101
+"""
+Attribute reads the engine types itself (paal.hir.lifting.attributes), shape by shape: an instance's value behind a
+class default, a NamedTuple's field, a callable kept in an attribute and called, a class's own attribute and its
+methods called off the class, a class's constant read through an instance. Each is held to the interpreter - on the
+typical objects, on the ones that make its guards fail, and with every guard forced to fail - and each is seen to be
+typed: no LOAD_ATTR is left for the built-in tier's lowering.
+"""
+import enum
+import sys
+import typing as ta
+
+import pytest
+
+from ... import get_code_state
+from ... import get_compiled_metadata
+from ..testing import check
+from ..testing import drive
+from ..testing import graph_of
+from ..testing import hir_session
+
+
+##
+
+
+class State(enum.Enum):
+    NEW = 1
+    DONE = 2
+
+
+class Conf:
+    limit = 10  # a plain default: an instance that never set its own reads this
+    state = State.NEW  # a default whose type could gain a `__set__`
+
+    def __init__(self, limit=None, state=None):
+        self.name = 'c'
+        if limit is not None:
+            self.limit = limit
+        if state is not None:
+            self.state = state
+
+
+class Other:
+    limit = -1
+    state = None
+
+    def __init__(self):
+        self.limit = 7
+        self.state = State.DONE
+
+
+class Point(ta.NamedTuple):
+    x: int
+    y: int
+
+
+class Short(tuple):  # (a tuple subclass with a field its instances may be too short for)
+    __slots__ = ()
+    x = Point.x
+    y = Point.y
+
+
+class Handler:
+    LIMIT = 100
+
+    def __init__(self, fn):
+        self.fn = fn
+
+    @classmethod
+    def make(cls, k):
+        return cls.LIMIT + k
+
+    @staticmethod
+    def twice(k):
+        return k * 2
+
+    def plain(self, k):
+        return self.LIMIT - k
+
+    def limited(self, k):
+        return min(k, self.LIMIT)
+
+
+class Sub(Handler):
+    LIMIT = 5
+
+
+def _neg(x):
+    return -x
+
+
+def _inc(x):
+    return x + 1
+
+
+def read_default(c):
+    return c.limit + 1
+
+
+def read_enum_default(c):
+    return c.state
+
+
+def read_tuple(p):
+    return p.x * 10 + p.y
+
+
+def call_value(h, k):
+    return h.fn(k) + 1
+
+
+def read_class_attr():
+    return Handler.LIMIT + 1
+
+
+def read_enum_member():
+    return State.DONE
+
+
+def read_off(cls):
+    return cls.LIMIT
+
+
+def call_classmethod(k):
+    return Handler.make(k)
+
+
+def call_staticmethod(k):
+    return Handler.twice(k) + 1
+
+
+def call_function_off_class(h, k):
+    return Handler.plain(h, k)
+
+
+def read_through_instance(h, k):
+    return h.LIMIT + k
+
+
+def _too_short():
+    return Short((1,))
+
+
+def _shadowing():
+    h = Handler(_neg)
+    h.LIMIT = 3  # (an instance value over the class's constant)
+    return h
+
+
+CASES = [
+    (read_default, [(Conf(5),)], [(Conf(),), (Conf(2.5),), (Other(),), (None,)]),
+    (read_enum_default, [(Conf(state=State.DONE),)], [(Conf(),), (Other(),), (3,)]),
+    (read_tuple, [(Point(3, 4),)], [(Point(2.5, 1),), (_too_short,), ((1, 2),), (Other(),)]),  # type: ignore[arg-type]
+    (call_value, [(Handler(_neg), 3)], [(Handler(_inc), 3), (Handler(len), 'ab'), (Handler(None), 1), (Other(), 1)]),
+    (read_class_attr, [()], []),
+    (read_enum_member, [()], []),
+    (read_off, [(Handler,)], [(Sub,), (Other,), (Handler(_neg),)]),
+    (call_classmethod, [(3,)], [(2.5,), ('a',)]),
+    (call_staticmethod, [(3,)], [(2.5,), ('a',)]),
+    (call_function_off_class, [(Handler(_neg), 3)], [(Sub(_neg), 3), (Other(), 3)]),
+    (read_through_instance, [(Handler(_neg), 3)], [(Sub(_neg), 3), (_shadowing, 3), (Other(), 3)]),
+]
+
+
+@pytest.mark.parametrize(('fn', 'typical', 'others'), CASES, ids=[c[0].__name__ for c in CASES])
+def test_the_read_is_the_interpreters_on_every_way_out(fn, typical, others) -> None:
+    check(fn, typical, others)
+
+
+@pytest.mark.parametrize(('fn', 'typical', 'others'), CASES, ids=[c[0].__name__ for c in CASES])
+def test_the_read_is_typed(fn, typical, others) -> None:
+    with hir_session():
+        drive(fn, typical)
+        graph = graph_of(fn)
+    assert 'LOAD_ATTR' not in graph, graph
+
+
+def test_a_class_changed_under_a_typed_read_is_seen() -> None:
+    # every guard is on what the plan read: change it, and the read is the interpreter's until a recompile
+    class Box:
+        size = 1
+
+        def __init__(self, own):
+            if own:
+                self.size = 2
+
+    def read(b):
+        return b.size
+
+    with hir_session():
+        drive(read, [(Box(True),)])
+        assert 'LOAD_ATTR' not in graph_of(read)
+        own, bare = Box(True), Box(False)
+        assert [read(own), read(bare)] == [2, 1]
+        Box.size = 50  # (the default an instance without its own reads)
+        assert [read(own), read(bare)] == [2, 50]
+        # (a data descriptor: it wins over the instance's value)
+        Box.size = property(lambda self: 99)  # type: ignore[assignment]
+        assert [read(own), read(bare)] == [99, 99]
+        del Box.size
+        assert read(own) == 2
+        with pytest.raises(AttributeError):
+            read(bare)
+
+
+def test_a_class_attribute_rebound_under_a_typed_read_is_seen() -> None:
+    class K:
+        LIMIT = 1
+
+        @classmethod
+        def make(cls, k):
+            return k + cls.LIMIT
+
+    def attr(cls):
+        return cls.LIMIT
+
+    def call(cls, k):
+        return cls.make(k)
+
+    with hir_session():
+        drive(attr, [(K,)])
+        drive(call, [(K, 1)])
+        assert 'LOAD_ATTR' not in graph_of(attr)
+        assert [attr(K), call(K, 1)] == [1, 2]
+        K.LIMIT = 10
+        assert [attr(K), call(K, 1)] == [10, 11]
+        K.make = staticmethod(lambda k: -k)  # type: ignore[method-assign]
+        assert call(K, 1) == -1
+
+
+##
+# a value made on first use and kept: its absence is expected, and is not an exception
+
+
+_LAZY_SRC = """
+class Lazy:
+    def __init__(self, n):
+        self.n = n
+
+    def value(self):
+        try:
+            return self._value
+        except AttributeError:
+            pass
+        v = self._value = self.n * 2
+        return v
+
+    def peek(self, default):
+        try:
+            return self._value
+        except AttributeError:
+            return default
+
+
+def lazy_value(x):
+    return x.value()
+
+
+def lazy_peek(x, d):
+    return x.peek(d)
+
+
+def lazy_inline(x, d):
+    try:
+        v = x._value
+    except AttributeError:
+        v = d
+    return v, d
+"""
+
+
+def _lazy():
+    ns: dict = {'__name__': 'paal_hir_lazy'}
+    exec(compile(_LAZY_SRC, '<hir-lazy>', 'exec'), ns)  # noqa: S102
+    return ns
+
+
+def _filled(ns):
+    x = ns['Lazy'](3)
+    x.value()
+    return x
+
+
+def test_an_absent_value_under_except_attribute_error_is_the_handlers_body_and_no_exception() -> None:
+    ns = _lazy()
+    lazy = ns['Lazy']
+    cases: list[tuple[ta.Any, list, list]] = [
+        (lazy.value, [(lambda: (lazy(4),)), (lambda: (_filled(ns),))], [(lambda: (lazy(2.5),)), (lambda: (object(),))]),
+        (lazy.peek, [(lambda: (lazy(4), 'd')), (lambda: (_filled(ns), 'd'))], [(lambda: (lazy(1), None))]),
+        (ns['lazy_inline'], [(lambda: (lazy(4), 'd')), (lambda: (_filled(ns), 'd'))], [(lambda: (3, 'd'))]),
+    ]
+    for fn, typical, others in cases:
+        check(fn, typical, others)
+
+
+def test_the_elided_raise_makes_no_exception_and_takes_no_frame_object() -> None:
+    ns = _lazy()
+    lazy, peek = ns['Lazy'], ns['Lazy'].peek
+    with hir_session():
+        drive(peek, [(lazy(1), 0), (_filled(ns), 0)])
+        graph = graph_of(peek)
+        assert 'LOAD_ATTR' not in graph and 'or land in' in graph, graph
+        before = get_code_state(peek)['deopts']
+        for _ in range(300):
+            assert peek(lazy(1), 'd') == 'd'
+            assert peek(_filled(ns), 'd') == 6
+        # nothing left for the interpreter, and nothing made the compile give up the frame
+        assert get_code_state(peek)['deopts'] == before
+        md = get_compiled_metadata(peek) or {}
+        assert md.get('kind') == 'hir' and not md.get('observed') and not md.get('despecialized'), md
+
+
+def test_a_handler_that_can_see_the_exception_is_raised_into() -> None:
+    def named(x):
+        try:
+            return x.missing
+        except AttributeError as e:
+            return type(e).__name__, e.name
+
+    def reraised(x):
+        try:
+            return x.missing
+        except AttributeError:
+            raise ValueError('no') from None
+
+    class Bare:
+        def __init__(self):
+            self.other = 1
+
+    check(named, [(lambda: (Bare(),))], [(lambda: (3,))])
+    check(reraised, [(lambda: (Bare(),))], [(lambda: (3,))])
+
+
+def test_an_elided_raise_leaves_the_exception_being_handled_as_it_was_and_counts_right() -> None:
+    ns = _lazy()
+    lazy, peek = ns['Lazy'], ns['Lazy'].peek
+    absent = lazy(1)
+    with hir_session():
+        drive(peek, [(lazy(1), 0), (_filled(ns), 0)])
+        assert 'or land in' in graph_of(peek)
+        # under an outer handled exception: that exception is still the one being handled afterwards
+        seen: list = []
+        try:
+            raise ValueError('outer')
+        except ValueError as outer:
+            for _ in range(50):
+                seen.append((peek(absent, 'd'), sys.exc_info()[1] is outer))
+        assert seen == [('d', True)] * 50
+        assert sys.exc_info()[1] is None
+        # ... and with none
+        for _ in range(50):
+            assert peek(absent, 'd') == 'd'
+            assert sys.exc_info() == (None, None, None)
+        before = sys.getrefcount(absent)
+        for _ in range(500):
+            peek(absent, None)
+        assert sys.getrefcount(absent) == before
+
+
+def test_attribute_error_rebound_in_the_module_is_raised_for_real() -> None:
+    ns = _lazy()
+    lazy, peek = ns['Lazy'], ns['Lazy'].peek
+    absent = lazy(1)
+    with hir_session():
+        drive(peek, [(lazy(1), 0), (_filled(ns), 0)])
+        assert 'or land in' in graph_of(peek)
+        ns['AttributeError'] = KeyError  # the handler's name is now another class: the raise must escape it
+        with pytest.raises(AttributeError):
+            peek(absent, 'd')
+        del ns['AttributeError']
+        for _ in range(20):
+            assert peek(absent, 'd') == 'd'

@@ -1,0 +1,136 @@
+"""
+What a family of the lifter's rules - attributes, calls - works through: the lifter, as much of it as a rule needs.
+A rule looks at one instruction with the frame as the lifter has it (`state`) and either makes typed instructions of
+it and says so, or says no and changes nothing: the instruction then stays itself.
+"""
+import abc
+import types
+import typing as ta
+
+from ...bytecode.decoding import DecodedInstr
+from ...utils.abstract import Abstract
+from ..ir.ops import Landing
+from ..ir.ops import Op
+from ..ir.states import FrameState
+from ..ir.values import Value
+from ..profiles.sites import Profile
+from .tracking import Inline
+from .tracking import State
+
+
+##
+
+
+class Lifting(Abstract):
+    @property
+    @abc.abstractmethod
+    def state(self) -> State:
+        """The frame at the instruction being lifted: the operand stack and the locals, as values."""
+
+        raise NotImplementedError
+
+    @property
+    @abc.abstractmethod
+    def code(self) -> types.CodeType:
+        """The code whose instruction is being lifted: the function's own, or - in a body spliced in - the callee's."""
+
+        raise NotImplementedError
+
+    @property
+    @abc.abstractmethod
+    def profile(self) -> Profile:
+        """... and what is known of how that code has run."""
+
+        raise NotImplementedError
+
+    @property
+    @abc.abstractmethod
+    def inline(self) -> Inline | None:
+        """The body being spliced in, inside one."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def emit(self, op: Op) -> Op:
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def frame_state(self, instr: DecodedInstr) -> FrameState:
+        """The frame as the interpreter would have it on arriving at `instr`, from the state as it is now."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def guard_type(self, v: Value, cls: type, version: int, state: FrameState) -> None:
+        """`v` is an instance of exactly `cls`, at `version` - asked once for as long as nothing can change it."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def release(
+            self,
+            instr: DecodedInstr,
+            held: ta.Sequence[Value | None],
+            *,
+            then: DecodedInstr | None = None,
+    ) -> None:
+        """
+        Give up the references `instr` has taken out of the frame, which is now as the instruction leaves it. `then`:
+        the instruction the interpreter goes on with if giving one up ran Python - the next, unless said.
+        """
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def call_out(self) -> None:
+        """
+        Before an instruction that may run Python: every pending local is given its object and every stack entry
+        made one, and nothing learned of any object's type is kept.
+        """
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def ran_python(self, then: DecodedInstr) -> None:
+        """
+        After one: Python may have run, with the frame in order - and may have written its locals. The interpreter
+        goes on from `then` where it has (see the lifter's `observed`).
+        """
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def pin(self, obj: object) -> None:
+        """Keep `obj` alive for as long as the code made from the graph: it is named there by address."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def paired_null(self, instr: DecodedInstr) -> DecodedInstr | None:
+        """
+        The PUSH_NULL right after `instr`, a plain-form LOAD_ATTR, where the two make what a CALL takes: its
+        callable, and nothing for its self. (`check.state(x)` on an import-bound object: the compiler emits the
+        method form only where it sees a method call.)
+        """
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def landing(self, instr: DecodedInstr, state: FrameState) -> Landing | None:
+        """
+        Where the attribute read `instr` goes on if it finds the attribute absent, where that is in this code: the
+        read stands under `except AttributeError:` of the shape a raise is elided into (ops.Landing). Asking emits
+        the guard that the handler's `AttributeError` is still the builtin, leaving through `state`.
+        """
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def after(self, instr: DecodedInstr) -> DecodedInstr:
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def skip(self, instr: DecodedInstr) -> None:
+        """`instr`'s work has been done by the instruction before it: it is lifted as nothing."""
+
+        raise NotImplementedError

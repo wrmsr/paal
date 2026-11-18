@@ -21,8 +21,11 @@ from ...sites.caches import GlobalCacheCells
 from ...symbols import SymbolTable
 from ...targets import Target
 from ...targets import get_native_target
+from ...utils import check
 from ..ir.graphs import Graph
 from ..ir.ops import Generic
+from ..ir.ops import GuardNoFrameObject
+from ..ir.ops import Release
 from ..ir.printing import format_graph
 from ..ir.verifying import verify
 from ..lifting.errors import HirUnsupportedError
@@ -62,6 +65,7 @@ def plan_sites(
         resolve_code: ta.Callable[[int], types.CodeType | None] | None = None,
         global_forms: ta.Mapping[int, str] | None = None,
         global_dicts: tuple[int, int] | None = None,
+        despecialize: ta.AbstractSet[int] = frozenset(),
 ) -> SitePlans | None:
     """
     The built-in optimizing tier's plans for `code`'s instructions, from its recorded feedback - for those of them
@@ -80,6 +84,8 @@ def plan_sites(
             resolve_code=resolve_code,
             global_forms_hint=global_forms,
             global_dicts_hint=global_dicts,
+            # (the sites this engine's code kept leaving at: that tier drops its plan for each, as for its own)
+            despecialize=frozenset(despecialize) or None,
             plans_out=out,
         )
     except PlansTaken:
@@ -110,6 +116,7 @@ def build_graph(
         observed: bool = False,
         dicts: tuple[dict, dict] | None = None,
         site_plans: SitePlans | None = None,
+        despecialize: ta.AbstractSet[int] = frozenset(),
 ) -> Graph:
     """
     The graph of `code` as it is lowered: lifted, then every pass, verified after each. `site_plans`: the built-in
@@ -130,7 +137,8 @@ def build_graph(
         watched=(
             site_plans is not None and dicts is not None and
             site_plans.watch_dicts == (id(dicts[0]), id(dicts[1]))
-        ))
+        ),
+        despecialize=despecialize)
     verify(graph)
     for p in default_passes() if passes is None else passes:
         if p.run(graph):
@@ -149,6 +157,7 @@ def generate(
         dicts: tuple[dict, dict] | None = None,
         site_plans: SitePlans | None = None,
         force: Forcing | None = None,
+        despecialize: ta.AbstractSet[int] = frozenset(),
 ) -> Generated:
     """
     The machine code for `code` on `target` (the native one unless said - the code only runs there). Raises
@@ -158,7 +167,8 @@ def generate(
     tgt = target if target is not None else get_native_target()
     comments = comments_enabled()  # (diagnostics only: annotations, never different code - docs/47)
     graph = build_graph(
-        code, profile, passes=passes, profiles=profiles, observed=observed, dicts=dicts, site_plans=site_plans)
+        code, profile, passes=passes, profiles=profiles, observed=observed, dicts=dicts, site_plans=site_plans,
+        despecialize=despecialize)
     helpers = SymbolTable(_rt.get_helper_addrs())
     globals_read = [
         op.instr.offset
@@ -208,11 +218,29 @@ def compile_code(
         dicts: tuple[dict, dict] | None = None,
         site_plans: SitePlans | None = None,
         force: Forcing | None = None,
+        despecialize: ta.AbstractSet[int] = frozenset(),
 ) -> CompiledCode:
     """`generate` for the native target, as executable memory and the metadata the runtime keeps with it."""
 
     gen = generate(
-        code, profile, profiles=profiles, observed=observed, dicts=dicts, site_plans=site_plans, force=force)
+        code, profile, profiles=profiles, observed=observed, dicts=dicts, site_plans=site_plans, force=force,
+        despecialize=despecialize)
+    # Where the code can leave for the interpreter, by the instruction the interpreter then goes on from - which is
+    # how the runtime counts a leave. Two kinds, told apart because what a storm at each asks for differs: a guard
+    # that nothing took a frame object while Python ran (the answer is the lifter's `observed`), and everything
+    # else - a typed instruction's guard, a plan under an instruction left as it is (the answer is that instruction
+    # lifted as itself: `despecialize`).
+    frame_guards: set[int] = set()
+    site_leaves: set[int] = set()
+    for block in gen.graph.reachable():
+        for op in block.ops:
+            if isinstance(op, (GuardNoFrameObject, Release)):
+                # (a Release's way out is the same question, asked after a finalizer ran)
+                frame_guards.add(check.not_none(op.state).instr.offset)
+            elif isinstance(op, Generic):
+                site_leaves.add(op.instr.offset)
+            elif op.state is not None:
+                site_leaves.add(op.state.instr.offset)
     mem = _rt.CodeMemory(len(gen.machine))
     mem.write(0, gen.machine)
     mem.make_executable()
@@ -226,6 +254,9 @@ def compile_code(
         'sides': gen.sides,
         'held_back': gen.graph.held_back,
         'observed': gen.graph.observed,
+        'despecialized': tuple(sorted(gen.graph.despecialized)),
+        'frame_guards': tuple(sorted(frame_guards)),
+        'site_leaves': tuple(sorted(site_leaves)),
         'global_cells': gen.global_cells,
         'body_cells': gen.body_cells,
         # (kept with the code: the plans, for a compile of the same made again; and what they bake by address)

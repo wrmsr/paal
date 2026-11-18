@@ -55,6 +55,12 @@ class Op(Value):
     args: list[Value] = dc.field(default_factory=list)
     state: FrameState | None = None
 
+    # What an instruction says of itself, for the verifier and the lowering (the older instructions are listed in
+    # tables there): the representation each argument must have, and whether it can leave to the interpreter -
+    # in which case it has a `state` to leave through.
+    ARG_REPS: ta.ClassVar[tuple[Rep, ...] | None] = None
+    LEAVES: ta.ClassVar[bool] = False
+
     def operands(self) -> ta.Sequence[Value]:
         if self.state is None:
             return self.args
@@ -261,6 +267,20 @@ class GuardUnshadowed(Op):
         return f'{class_name(self.cls)} keys@{self.keys_version}'
 
 
+class Landing(ta.NamedTuple):
+    """
+    Where a read that finds its attribute absent goes on, instead of raising AttributeError: the read stands under
+    `except AttributeError:` with a body that cannot see the exception (paal.sites.handlers), so the raise, the
+    traceback and the match are skipped and the code goes on past the match - the frame's stack unwound to the
+    handler's level, then what the handler would have had there: the exception being handled before (as it is),
+    and None where the new one would be. No exception is ever made.
+    """
+
+    entry: ta.Any  # the block (ir.graphs.Block) gone on with: one entered from the frame, a successor of Dispatch
+    level: int  # the handler's stack depth
+    lasti: int | None  # the read's own bytecode offset, where the handler wants it below the exception
+
+
 @dc.dataclass(eq=False, kw_only=True)
 class LoadField(Op):
     """
@@ -271,10 +291,98 @@ class LoadField(Op):
 
     offset: int
     valid_offset: int
+    # The class has a plain value of the name too, which an instance that never set its own reads (a dataclass
+    # field's default): where the slot is empty the result is `default` (kept alive by the graph), not a leave.
+    has_default: bool = False
+    default: ta.Any = None
+    # ... or the read's absence is expected, and goes on in this code (see Landing) instead of leaving
+    landing: Landing | None = None
     rep: Rep | None = Rep.REF
 
     def attrs(self) -> str:
-        return f'+{self.offset}'
+        return (
+            f'+{self.offset}' +
+            (f' or {describe(self.default)}' if self.has_default else '') +
+            (f' or land in {self.landing.entry.name}' if self.landing is not None else '')
+        )
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class LoadTupleItem(Op):
+    """
+    A new reference to item `index` of args[0], an instance of a guarded tuple subclass (a NamedTuple's field, read
+    by name). Leaves through `state` where the tuple is shorter than that: one made so answers with IndexError.
+    """
+
+    index: int
+    rep: Rep | None = Rep.REF
+
+    ARG_REPS = (Rep.REF,)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return f'[{self.index}]'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class GuardClassVersion(Op):
+    """
+    args[0] - a class, itself - is as it was planned with: its own version tag is `version`, which anything that
+    changes what the class or its bases have of any name clears. Else leave through `state`.
+    """
+
+    version: int
+
+    ARG_REPS = (Rep.REF,)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return f'@{self.version}'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class StoreField(Op):
+    """
+    Store args[1] as the value at `offset` in args[0], an instance of the type that is at `version`: an instance
+    value (`slot` false) or a __slots__ member. The owner takes a reference of its own; the operands' are whoever
+    holds them to give up. The object is locked, its type and its values checked under the lock; anything not as
+    planned leaves through `state` with nothing stored. What was there before is given up inside the store - which
+    may run a finalizer: the instruction runs with the frame in order, as one that can run Python.
+    """
+
+    instr: DecodedInstr
+    version: int
+    offset: int
+    slot: bool = False
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return f'+{self.offset} @{self.version}'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class DeleteField(Op):
+    """
+    Delete the instance value at `offset` of args[0], an instance of a guarded type whose values are inline still
+    (`valid_offset`; else leave through `state`). The value is given up by the interpreter's own delete, called with
+    the frame in order - a finalizer may run. Where there is none: `landing`, if the delete stands under a handler
+    that an absent attribute's raise is elided into (see Landing); else the delete raises, as it does.
+    """
+
+    instr: DecodedInstr
+    attr: str
+    offset: int
+    valid_offset: int
+    landing: Landing | None = None
+
+    ARG_REPS = (Rep.REF,)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return f'.{self.attr} +{self.offset}' + (
+            f' or land in {self.landing.entry.name}' if self.landing is not None else '')
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -307,6 +415,28 @@ class GuardGlobal(Op):
 
     def attrs(self) -> str:
         return f'{self.global_name} is {describe(self.obj)}'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class ReadGlobal(Op):
+    """
+    A new reference to what the name `global_name` is now - in `globals`, else in `builtins` - read from a cell's
+    watched word, as GuardGlobal asks one: the word is the value while the runtime's dict watcher has not emptied
+    it. For a global that is whatever the program last made it - a counter, a registry, a setting - where a guard
+    on one object would keep failing. An empty word leaves through `state`, refilled on the way. `own`: as
+    GuardGlobal's.
+    """
+
+    global_name: str
+    globals: dict
+    builtins: dict
+    own: bool = True
+    rep: Rep | None = Rep.REF
+
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return self.global_name
 
 
 @dc.dataclass(eq=False, kw_only=True)

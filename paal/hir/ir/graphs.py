@@ -209,15 +209,25 @@ class Dispatch(Term):
     start_offset: int
     resumes: list[ResumePoint] = dc.field(default_factory=list)
     handlers: list[ResumePoint] = dc.field(default_factory=list)
+    # Where a raise this code elides goes on (ops.Landing): past a handler's match, with the frame as the match
+    # would have left it. Entered from the instruction that would have raised - the read that found its attribute
+    # absent - and, like a handler, from the frame: by the bytecode offset of the block gone on with.
+    landings: list[ResumePoint] = dc.field(default_factory=list)
 
     def successors(self) -> ta.Sequence[Block]:
-        return (self.start, *(r.block for r in self.resumes), *(r.block for r in self.handlers))
+        return (
+            self.start,
+            *(r.block for r in self.resumes),
+            *(r.block for r in self.handlers),
+            *(r.block for r in self.landings),
+        )
 
     def retarget(self, old: Block, new: Block) -> None:
         if self.start is old:
             self.start = new
         self.resumes = [ResumePoint(r.offset, new if r.block is old else r.block) for r in self.resumes]
         self.handlers = [ResumePoint(r.offset, new if r.block is old else r.block) for r in self.handlers]
+        self.landings = [ResumePoint(r.offset, new if r.block is old else r.block) for r in self.landings]
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -250,6 +260,9 @@ class Graph:
     pins: list[ta.Any] = dc.field(default_factory=list)
     # lifted to read the frame again after anything that can run Python, asking nothing (the lifter's `observed`)
     observed: bool = False
+    # The instructions (by offset) lifted as themselves whatever the profile says: code made from an earlier graph
+    # kept leaving for the interpreter there (the engine's storms). A pass must not put a way out back at one.
+    despecialized: frozenset[int] = frozenset()
     # calls of known functions left as calls for want of the callee's profile - which a later compile may have
     held_back: int = 0
     # the offsets of the plain-form LOAD_ATTRs lifted together with the PUSH_NULL after them (docs/76): one generic

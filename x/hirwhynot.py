@@ -10,7 +10,7 @@ import collections
 import sys
 
 import paal
-from paal.hir.lifting import lifter
+from paal.hir.lifting import tracking
 from paal.testing import wait_jit_idle
 from paal.tools import bench
 
@@ -18,13 +18,13 @@ from paal.tools import bench
 def main() -> None:
     name = sys.argv[1]
     reasons: collections.Counter[str] = collections.Counter()
-    orig = lifter._NotInlinedError.__init__
+    orig = tracking.NotInlinedError.__init__
 
     def init(self: Exception, *args: object) -> None:
         reasons[' '.join(str(a) for a in args)] += 1
         orig(self, *args)
 
-    lifter._NotInlinedError.__init__ = init  # type: ignore[method-assign]
+    tracking.NotInlinedError.__init__ = init  # type: ignore[method-assign]
     src, arg = bench.SUITES['real'][name]
     fn, a = bench._make(src, arg)
     paal.install(threshold=20, engine='hir')

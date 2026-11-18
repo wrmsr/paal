@@ -100,8 +100,8 @@ class HoistUnboxes(Pass):
             if not isinstance(pre.term, Jump) or not all(_dominates(idom, header, b) for b in body):
                 continue
             entry = _entry_state(graph, header)
-            if entry is None:
-                continue
+            if entry is None or entry.instr.offset in graph.despecialized:
+                continue  # (... or code made before kept leaving at the loop's first instruction)
             way = header.preds.index(pre)
             entry = entry.replaced({phi: phi.incoming[way] for phi in header.phis})
             if any(where.get(v) in body or v not in where for v in entry.values()):

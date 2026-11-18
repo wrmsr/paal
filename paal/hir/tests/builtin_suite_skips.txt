@@ -170,3 +170,6 @@ paal/tests/test_int_locals.py::test_constants_and_loops_match_the_interpreter
 paal/tests/test_int_locals.py::test_subscripts_take_a_raw_index
 paal/tests/test_int_locals.py::test_locals_past_the_32nd
 paal/tests/test_exc_elision.py::test_absent_attribute_raises_are_elided
+paal/tests/test_exc_elision.py::test_elision_keeps_the_handled_exception_and_refcounts
+paal/tests/test_exc_elision.py::test_rebound_attribute_error_raises_for_real
+paal/tests/test_attr_cache.py::test_inlined_method_body_reads_inline_values
