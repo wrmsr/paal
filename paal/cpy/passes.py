@@ -37,7 +37,7 @@ from ..mir.nodes import Store
 from ..mir.nodes import Temp
 from ..mir.nodes import Ty
 from ..mir.nodes import Value
-from ..utils.own import Enum
+from ..utils.enum import Enum
 from .layout import object_layout
 from .ops import SetInstrPtr
 from .ops import SetStackTop

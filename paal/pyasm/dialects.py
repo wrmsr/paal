@@ -5,7 +5,7 @@ vs plain, ...), so printers and parsers take a dialect.
 """
 import enum
 
-from ..utils.own import Enum
+from ..utils.enum import Enum
 
 
 ##

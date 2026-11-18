@@ -22,8 +22,8 @@ a forwarding int add/sub (so the stored value is a known compact raw int) and to
 import dataclasses as dc
 import typing as ta
 
-from .caches import MethodCacheEntry
-from .frontend import DecodedCode
+from ..bytecode.decoding import DecodedCode
+from ..sites.caches import MethodCacheEntry
 
 
 if ta.TYPE_CHECKING:

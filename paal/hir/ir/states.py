@@ -1,7 +1,7 @@
 import dataclasses as dc
 import typing as ta
 
-from ...baseline.frontend import DecodedInstr
+from ...bytecode.decoding import DecodedInstr
 from .values import Value
 
 

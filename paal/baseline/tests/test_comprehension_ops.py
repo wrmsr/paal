@@ -15,15 +15,15 @@ from ... import _rt
 from ... import get_code_state
 from ... import install
 from ... import shutdown
+from ...bytecode.decoding import Block
+from ...bytecode.decoding import DecodedCode
+from ...bytecode.decoding import DecodedInstr
 from ...cpy.pipeline import legalize
 from ...marks import CompileMarks
 from ...mir.backend import assemble
 from ...opinfo import OP_INFO_BY_NAME
 from ...symbols import SymbolTable
 from ...testing import wait_compiled
-from ..frontend import Block
-from ..frontend import DecodedCode
-from ..frontend import DecodedInstr
 from ..lowering import lower
 
 

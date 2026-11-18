@@ -19,8 +19,6 @@ import os
 import types
 import typing as ta
 
-from .utils.own import replace
-
 
 ##
 
@@ -101,33 +99,18 @@ def _dump_bits(val: ta.Any) -> tuple[bool, bool]:
 def read(environ: ta.Mapping[str, str] | None = None) -> Diagnostics:
     """The switches as set: PAAL_DIAG, plus the older PAAL_DUMP and PAAL_COMMENTS folded in."""
 
-    env = _process_env if environ is None else environ.get
-    out = parse(env('PAAL_DIAG', ''))
+    env = os.environ if environ is None else environ
+    out = parse(env.get('PAAL_DIAG', ''))
     legacy: dict[str, bool] = {}
-    if (dump := env('PAAL_DUMP', '').strip()).isdigit():
+    if (dump := env.get('PAAL_DUMP', '').strip()).isdigit():
         n = int(dump)
         if n & 1:
             legacy['dump_il'] = True
         if n & 2:
             legacy['dump_asm'] = True
-    if env('PAAL_COMMENTS', '') not in ('', '0'):
+    if env.get('PAAL_COMMENTS', '') not in ('', '0'):
         legacy['comments'] = True
-    return replace(out, **legacy) if legacy else out
-
-
-def _process_env(name: str, default: str = '') -> str:
-    # The process's environment as os.environ has it, read from the dict os.environ keeps it in: os.environ's own
-    # reads are Python code of the standard library, and this is read at every compile, on a compile thread, which
-    # calls none (paal.isolation).
-    data: ta.Any = os.environ._data  # type: ignore[attr-defined]  # noqa: SLF001
-    key: ta.Any = name.encode() if _ENV_IS_BYTES else name.upper()
-    value = data.get(key)
-    if value is None:
-        return default
-    return value.decode(errors='replace') if _ENV_IS_BYTES else value
-
-
-_ENV_IS_BYTES = os.name != 'nt'
+    return dc.replace(out, **legacy) if legacy else out
 
 
 def get() -> Diagnostics:

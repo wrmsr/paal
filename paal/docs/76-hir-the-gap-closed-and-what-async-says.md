@@ -1,5 +1,10 @@
 # 76 - hir: the gap to the built-in tier closed, a first pass, more bodies; and what an asyncio workload says
 
+> **Read docs/77 with this.** Section 10 ("Next") is superseded there; so is the conclusion of section 4 that
+> bodies with loops and calls "need cheap real frames" (the purity wall is hir standing on baseline's lowering, not
+> a want of frames), and the rule of section 7 (what the compiler may ask of the program's objects) is withdrawn
+> with the isolation of docs/75 - the `classmethod`-subclass fix it led to stays.
+
 2026-11-18, the rest of the nine-hour block whose first part is docs/75 (the crash). Your four points, in your
 order: the crash (docs/75); the 3-15% gap on real programs; graph passes; spliced bodies with joins, loops and
 calls. Then "hotspot-style performance in the large", which I took to a workload shaped like what you run.

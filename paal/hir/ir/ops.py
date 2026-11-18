@@ -11,7 +11,7 @@ import dataclasses as dc
 import types
 import typing as ta
 
-from ...baseline.frontend import DecodedInstr
+from ...bytecode.decoding import DecodedInstr
 from .reps import Rep
 from .states import FrameState
 from .values import Value

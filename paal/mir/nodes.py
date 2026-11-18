@@ -10,7 +10,7 @@ indirect calls, and the jmp/jnz/ret terminators), grown as the tiers needed more
 import dataclasses as dc
 import typing as ta
 
-from ..utils.own import Enum
+from ..utils.enum import Enum
 
 
 ##

@@ -22,7 +22,7 @@ knows nothing of a function's entry - only the hook sees those. A program that l
 import sys
 
 from . import _rt
-from .baseline import frontend
+from .bytecode import decoding
 
 
 ##
@@ -52,7 +52,7 @@ def begin() -> None:
     try:
         mon.register_callback(TOOL, mon.events.PY_START, _rt.hookless_start)
         # (the compiler is not to take paal's own counting for somebody wanting the code's events)
-        frontend.OWN_MONITORING[TOOL] = mon.events.PY_START
+        decoding.OWN_MONITORING[TOOL] = mon.events.PY_START
         mon.set_events(TOOL, mon.events.PY_START)
     except BaseException:
         _release()
@@ -74,7 +74,7 @@ def _release() -> None:
             mon.register_callback(TOOL, mon.events.PY_START, None)
             mon.free_tool_id(TOOL)
     finally:
-        frontend.OWN_MONITORING.pop(TOOL, None)
+        decoding.OWN_MONITORING.pop(TOOL, None)
         _active.clear()
 
 

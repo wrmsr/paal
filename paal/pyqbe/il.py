@@ -25,7 +25,7 @@ import enum
 import re
 import typing as ta
 
-from ..utils.own import Enum
+from ..utils.enum import Enum
 from .ops import NPUBOP
 from .ops import O
 from .ops import optab

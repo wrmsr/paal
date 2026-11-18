@@ -38,8 +38,8 @@ every time the code runs. (Float locals do keep both, and can be told apart that
 import dataclasses as dc
 import typing as ta
 
-from .frontend import DecodedCode
-from .frontend import DecodedInstr
+from ..bytecode.decoding import DecodedCode
+from ..bytecode.decoding import DecodedInstr
 
 
 ##

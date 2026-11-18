@@ -21,21 +21,21 @@ import types
 import typing as ta
 
 from ... import _rt
-from ...baseline.caches import GlobalCacheCells
 from ...baseline.codegen import SitePlans
-from ...baseline.frontend import DecodedInstr
 from ...baseline.lowering import _C_CALL_MAX_ARGS
 from ...baseline.lowering import _DEOPT_SENTINEL
 from ...baseline.lowering import _ERROR_LABEL
 from ...baseline.lowering import _ERROR_RAW_LABEL
 from ...baseline.lowering import _PERIODIC_EVERY
 from ...baseline.lowering import _Lowering
+from ...bytecode.decoding import DecodedInstr
 from ...cpy.layout import object_layout
 from ...mir import Ty
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Function
 from ...mir.nodes import Temp
 from ...mir.nodes import Value as MirValue
+from ...sites.caches import GlobalCacheCells
 from ...utils import check
 from ..ir.graphs import Block
 from ..ir.graphs import Branch

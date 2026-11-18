@@ -3,12 +3,16 @@ import dataclasses as dc
 import typing as ta
 import unittest
 
+import pytest
+
 from ..dataclasses import dataclass_descriptor_method
 from ..dataclasses import dataclass_maybe_post_init
+from ..dataclasses import field_names
 from ..dataclasses import install_dataclass_cache_hash
 from ..dataclasses import install_dataclass_kw_only_init
 from ..dataclasses import install_dataclass_repr
 from ..dataclasses import is_immediate_dataclass
+from ..dataclasses import replace
 
 
 ##
@@ -257,3 +261,35 @@ class WithTerseRepr:
 
 def test_terse_repr():
     assert repr(WithTerseRepr('hi', 'there')) == "WithTerseRepr('hi', 'there')"
+
+
+##
+
+
+@dc.dataclass(frozen=True)
+class _Rec:
+    a: int
+    b: str = 'x'
+    c: int = dc.field(default=7, init=False)
+    k: ta.ClassVar[int] = 3
+
+
+def test_replace_is_dataclasses_replace() -> None:
+    r = _Rec(1)
+    assert replace(r) == dc.replace(r) == r and replace(r) is not r
+    assert replace(r, b='y') == dc.replace(r, b='y') == _Rec(1, 'y')
+    assert replace(r, a=2, b='z') == _Rec(2, 'z')
+    assert field_names(_Rec) == ('a', 'b', 'c') == tuple(f.name for f in dc.fields(_Rec))
+    with pytest.raises(TypeError):
+        replace(r, c=1)  # (init=False: dataclasses.replace refuses it too)
+    with pytest.raises(TypeError):
+        replace(r, nope=1)
+
+    @dc.dataclass
+    class WithInitVar:
+        a: int
+        scale: dc.InitVar[int] = 1
+
+    with pytest.raises(TypeError):
+        replace(WithInitVar(1))
+

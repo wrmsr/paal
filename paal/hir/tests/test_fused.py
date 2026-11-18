@@ -5,12 +5,12 @@ is bound by an import in the module. The built-in tier's planner has a method ca
 instructions' work - the function and the instance pushed, no bound method made - and this engine lifts the two as
 one instruction to use it.
 """
+import dis
 import sys
 import types
 
 from ... import get_compiled_metadata
 from ...testing import wait_jit_idle
-from ...utils.stdlib import dis
 from ..testing import check
 from ..testing import drive
 from ..testing import graph_of

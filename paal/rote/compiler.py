@@ -9,14 +9,14 @@ import types
 import typing as ta
 
 from .. import _rt
-from ..baseline.codegen import sym_name
-from ..baseline.frontend import DecodedInstr
-from ..baseline.frontend import UnsupportedError
-from ..baseline.frontend import decode
 from ..baseline.lowering import Env
 from ..baseline.lowering import _Lowering
-from ..baseline.lowering import bytecode_notes
 from ..baseline.lowering import lower
+from ..bytecode.decoding import DecodedInstr
+from ..bytecode.decoding import UnsupportedError
+from ..bytecode.decoding import decode
+from ..bytecode.naming import bytecode_notes
+from ..bytecode.naming import sym_name
 from ..codeinfo import CodeInfo
 from ..compiler import CompiledCode
 from ..compiler import CompileFailure

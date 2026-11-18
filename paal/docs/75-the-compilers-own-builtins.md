@@ -1,5 +1,12 @@
 # 75 - the crash: the compiler was handed the program's `len`
 
+> **Removed the same day** (2026-11-18, docs/77). The cause below stands. The response to it - `paal/isolation.py`
+> and its import hook, the private `dis`, `paal.tools.surface`, the `install()` check, section 3 and most of section
+> 4 - was taken out again: a JIT written in Python shares the interpreter with the program it compiles, openly, and
+> a program that patches `builtins.len` is not one it sets out to survive. The soak no longer runs
+> `test.test_dynamic`. What stayed: `Enum` with the C hash (`paal/utils/enum.py`), `replace` and `field_names`
+> (`paal/utils/dataclasses.py`), and the peephole pass's cheaper counting - compile time, not isolation.
+
 2026-11-18, the first two and a half hours of a nine-hour block. docs/74 ended with one crash, reproduced and not
 fixed: about once in two hundred runs of `test.test_dynamic` under the soak, an operand-stack slot of the unittest
 loader's closure held `frame + 8` where an object should be. This is what it was, how it was found, and what was

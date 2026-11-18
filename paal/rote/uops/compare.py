@@ -8,7 +8,7 @@ The oparg is the instruction's own, known when it is compiled: so is the mask, a
 """
 import typing as ta
 
-from ...baseline.frontend import UnsupportedError
+from ...bytecode.decoding import UnsupportedError
 from ...mir.nodes import Ty
 from ..layout import L
 from ..site import Site

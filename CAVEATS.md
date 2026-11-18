@@ -155,21 +155,18 @@ each entry gets added when a case is met, without waiting for a full audit.
   the frame moves to the interpreter at its next call boundary or back-edge (docs/41). Events between the enabling and
   that point are not reported for that frame.
 
-## The compiler shares the interpreter (docs/75)
+## The compiler shares the interpreter
 
-The compiler is Python, on threads of its own, in the program's interpreter. What that lets the program reach:
+The compiler is Python, on threads of its own, in the program's interpreter - with the program's builtins and its
+standard library. That is by design, and nothing guards it.
 
-- **The builtins are not shared; a snapshot is.** The package's modules run with a copy of the builtins taken when
-  the package is first imported (`paal.isolation`), so replacing `builtins.len` later changes nothing the compiler
-  does. A builtin replaced *before* that import is in the copy for good.
-- **The standard library is shared.** Compile threads call none of its Python functions on the paths measured
-  (`./python -m paal.tools.surface`; a test holds that for its workload), but a module attribute the program
-  replaces is replaced for a compile thread too where it is looked up at use (`time.perf_counter` under a mock):
-  that compile fails and the function stays as it was. The compile loop's own clock and sleep are bound at import.
+- **A program that replaces what the compiler calls can break a compile.** `builtins.len` swapped for something
+  else while a compile runs gives the compiler that something else: wrong code, not a refusal. CPython's
+  `test.test_dynamic` does exactly this (`len` is `lambda x: 4` for a few microseconds at a time) and crashed about
+  once in two hundred runs (docs/75); the soak does not run that module. The JIT is for programs that do not do
+  this.
 - **Finalizers can run on a compile thread** - a collection that happens there runs them - with the JIT off for
   that thread: they run in the interpreter.
-- **`install()` refuses** (RuntimeError) if any module of the package was loaded by an import hook that did not
-  give it the private builtins.
 
 ## The hir engine (`install(engine='hir')`, docs/74)
 

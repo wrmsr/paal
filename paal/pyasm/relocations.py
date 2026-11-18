@@ -12,8 +12,8 @@ import dataclasses as dc
 import enum
 import typing as ta
 
-from ..utils.own import Enum
-from ..utils.own import replace
+from ..utils.dataclasses import replace
+from ..utils.enum import Enum
 from .labels import Label
 
 

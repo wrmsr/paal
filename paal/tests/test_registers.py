@@ -145,9 +145,9 @@ def test_register_mode_compile_parity_over_corpus() -> None:
     import types
 
     from ..baseline import codegen as _codegen_mod
-    from ..baseline import frontend as _frontend_mod
     from ..baseline import lowering as _low_mod
-    from ..baseline.frontend import UnsupportedError
+    from ..bytecode import decoding as _frontend_mod
+    from ..bytecode.decoding import UnsupportedError
 
     def code_objects(*mods):  # noqa: ANN002, ANN202
         seen: set = set()

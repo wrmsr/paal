@@ -7,9 +7,9 @@ import dis
 
 import pytest
 
+from ..decoding import decode
 from ..exceptiontable import ExceptionTableError
 from ..exceptiontable import parse_exception_table
-from ..frontend import decode
 
 
 ##

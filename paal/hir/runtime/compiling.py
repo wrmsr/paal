@@ -4,20 +4,20 @@ import types
 import typing as ta
 
 from ... import _rt
-from ...baseline.caches import GlobalCacheCells
 from ...baseline.codegen import PlansTaken
 from ...baseline.codegen import SitePlans
 from ...baseline.codegen import codegen
-from ...baseline.codegen import sym_name
-from ...baseline.frontend import UnsupportedError
-from ...baseline.frontend import decode
-from ...baseline.lowering import bytecode_notes
+from ...bytecode.decoding import UnsupportedError
+from ...bytecode.decoding import decode
+from ...bytecode.naming import bytecode_notes
+from ...bytecode.naming import sym_name
 from ...codeinfo import CodeInfo
 from ...compiler import CompiledCode
 from ...cpy.pipeline import legalize
 from ...feedback import FeedbackBuffer
 from ...mir.backend import assemble
 from ...mir.backend import comments_enabled
+from ...sites.caches import GlobalCacheCells
 from ...symbols import SymbolTable
 from ...targets import Target
 from ...targets import get_native_target

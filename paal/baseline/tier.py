@@ -10,6 +10,7 @@ opto tier, not here.
 """
 import types
 
+from ..bytecode.decoding import UnsupportedError
 from ..compiler import CompileFailure
 from ..compiler import CompileResult
 from ..compiler import format_instructions
@@ -17,7 +18,6 @@ from ..targets import Target
 from ..targets import get_native_target
 from .codegen import build_compiled
 from .codegen import codegen
-from .frontend import UnsupportedError
 
 
 ##

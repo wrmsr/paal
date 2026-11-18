@@ -1,8 +1,8 @@
 import dataclasses as dc
 import typing as ta
 
-from ...baseline.frontend import DecodedCode
-from ...baseline.frontend import DecodedInstr
+from ...bytecode.decoding import DecodedCode
+from ...bytecode.decoding import DecodedInstr
 from .ops import Op
 from .states import FrameState
 from .values import Phi

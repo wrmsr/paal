@@ -16,8 +16,8 @@ from .. import get_code_state
 from .. import get_compiled_metadata
 from .. import install
 from .. import shutdown
-from ..baseline.frontend import decode
 from ..baseline.loops import analyze_loop_carry
+from ..bytecode.decoding import decode
 from ..testing import wait_jit_idle
 
 

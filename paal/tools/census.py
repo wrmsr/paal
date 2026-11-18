@@ -19,9 +19,9 @@ import sys
 import types
 import typing as ta
 
-from ..baseline.frontend import _SKIP  # noqa: PLC2701
-from ..baseline.frontend import UnsupportedError
-from ..baseline.frontend import decode
+from ..bytecode.decoding import _SKIP  # noqa: PLC2701
+from ..bytecode.decoding import UnsupportedError
+from ..bytecode.decoding import decode
 from ..opinfo import OP_INFO_BY_NAME
 
 

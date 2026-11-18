@@ -45,8 +45,8 @@ import ctypes
 import typing as ta
 
 from .. import _rt
-from ..baseline.frontend import DecodedInstr
 from ..baseline.lowering import Env
+from ..bytecode.decoding import DecodedInstr
 from ..mir.nodes import Temp
 from ..mir.nodes import Ty
 from ..mir.nodes import Value

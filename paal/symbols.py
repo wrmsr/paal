@@ -11,16 +11,10 @@ round-trip. The C[++] runtime is here to *assist* the Python; when we don't need
 The address is looked up once, on the JIT thread, and emitted as an immediate into the machine code. ctypes is never on
 the generated code's call path - it is only how the compiler finds the symbol.
 """
-import _ctypes
 import ctypes
-import typing as ta
 
 
 ##
-
-
-_dlsym: ta.Callable[[int, str], int] = _ctypes.dlsym
-_PYTHONAPI_HANDLE: int = ctypes.pythonapi._handle  # noqa: SLF001
 
 
 def cpython_symbol_addr(name: str) -> int:
@@ -31,13 +25,9 @@ def cpython_symbol_addr(name: str) -> int:
     code cannot reach directly must instead go through a declared `paal_*` shim.
     """
 
-    # dlsym on the running interpreter, called directly: `ctypes.pythonapi.<name>` gets there through Python code
-    # of ctypes', which a compile thread does not run (paal.isolation)
-    try:
-        addr = _dlsym(_PYTHONAPI_HANDLE, name)
-    except OSError:
-        raise AttributeError(f'symbol {name!r} is not exported by the running interpreter') from None
-    if not addr:  # pragma: no cover - a resolved symbol always has an address
+    sym = getattr(ctypes.pythonapi, name)  # dlsym on the running interpreter; AttributeError if absent
+    addr = ctypes.cast(sym, ctypes.c_void_p).value
+    if addr is None:  # pragma: no cover - a resolved symbol always has an address
         raise ValueError(f'symbol {name!r} resolved to a null address')
     return addr
 

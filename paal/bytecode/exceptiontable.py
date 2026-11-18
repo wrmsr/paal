@@ -1,16 +1,10 @@
 """
-Groundwork for exception handling: a parser for CPython 3.14's zero-cost exception table (`co_exceptiontable`).
+A parser for CPython 3.14's zero-cost exception table (`co_exceptiontable`).
 
-Since 3.11 exception handling has been table-driven rather than opcode-driven, so a CFG built only from visible jumps is
-incomplete - a protected bytecode range has an *invisible* edge to its handler. The baseline tier does not lower
-handlers yet (it fails closed on any code with an exception table), but it is unusually well positioned to: because all
-frame state lives in frame->localsplus (eager mode) and every may_error leaf already exits by returning NULL for
-CPython's own exception machinery to unwind, "catching" is the same shape as a branch - route that error exit to the
-handler block instead of the NULL return, with the operand stack unwound to the table-specified depth. This module is
-the first concrete piece of that: a correct, inspectable table parser (validated against dis in tests). Wiring these
-entries into the CFG as exceptional edges, and lowering handler blocks, are the next steps.
-
-Table format (per entry, varints; byte offsets are stored halved): start, length, target, then a packed depth<<1|lasti.
+Since 3.11 exception handling has been table-driven rather than opcode-driven, so a CFG built only from visible jumps
+is incomplete - a protected bytecode range has an *invisible* edge to its handler. The decoder (paal.bytecode
+.decoding) turns these entries into each instruction's handler; this module is the table parser alone, validated
+against dis in its tests.
 """
 import dataclasses as dc
 import types

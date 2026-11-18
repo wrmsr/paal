@@ -9,7 +9,7 @@ import enum
 import typing as ta
 
 from ..utils import check
-from ..utils.own import Enum
+from ..utils.enum import Enum
 from .bits import align_up
 from .errors import RelocationError
 from .labels import Label

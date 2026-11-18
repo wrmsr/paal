@@ -20,10 +20,15 @@ the error exit we leave the inputs live (the failing call's sync set the top), s
 import dataclasses as dc
 import itertools
 import sys
-import types
 import typing as ta
 
 from .. import _rt
+from ..bytecode.decoding import Block
+from ..bytecode.decoding import DecodedCode
+from ..bytecode.decoding import DecodedInstr
+from ..bytecode.decoding import HandlerInfo
+from ..bytecode.decoding import UnsupportedError
+from ..bytecode.naming import bytecode_notes
 from ..cpy.builder import FrameFunctionBuilder
 from ..cpy.layout import object_layout
 from ..feedback import BOUND_METHOD_BIT
@@ -86,32 +91,26 @@ from ..opinfo.intrinsics import Tstate
 from ..opinfo.intrinsics import UnpackSequence
 from ..opinfo.intrinsics import WithExceptStart
 from ..opinfo.intrinsics import XClose
+from ..sites.caches import AttrCacheEntry
+from ..sites.caches import BuiltinCall
+from ..sites.caches import CCall
+from ..sites.caches import ClassAttrEntry
+from ..sites.caches import ClassValueEntry
+from ..sites.caches import ExcElision
+from ..sites.caches import GlobalCacheCells
+from ..sites.caches import KnownCall
+from ..sites.caches import MethodCacheEntry
+from ..sites.caches import PropertyCall
+from ..sites.caches import RecordCtor
+from ..sites.caches import StoreAttrEntry
+from ..sites.caches import SuperAttrEntry
+from ..sites.caches import module_attr_key
+from ..sites.caches import record_ctor_key
 from ..utils import check
-from ..utils.stdlib import dis
-from .caches import AttrCacheEntry
-from .caches import BuiltinCall
-from .caches import CCall
-from .caches import ClassAttrEntry
-from .caches import ClassValueEntry
-from .caches import ExcElision
-from .caches import GlobalCacheCells
-from .caches import KnownCall
-from .caches import MethodCacheEntry
-from .caches import PropertyCall
-from .caches import RecordCtor
-from .caches import StoreAttrEntry
-from .caches import SuperAttrEntry
-from .caches import module_attr_key
-from .caches import record_ctor_key
 from .floatlocals import INT_FEEDS
 from .floatlocals import FloatLocalsPlan
 from .floatlocals import int_const
 from .floatlocals import touched
-from .frontend import Block
-from .frontend import DecodedCode
-from .frontend import DecodedInstr
-from .frontend import HandlerInfo
-from .frontend import UnsupportedError
 from .inline import InlinePlan
 from .inline import inline_global_key
 from .loops import LoopCarryPlan
@@ -122,21 +121,6 @@ Env: ta.TypeAlias = dict[str, Value]
 # another engine's per-instruction hook (see _Lowering._site_hook): (the lowering, the instruction) -> what it lowered
 # the instruction to, or None to leave it to the baseline
 SiteHook: ta.TypeAlias = ta.Callable[['_Lowering', DecodedInstr], 'Env | None']
-
-
-def bytecode_notes(code: types.CodeType) -> dict[int, str]:
-    """
-    {offset -> "24 LOAD_ATTR qty  (line 17)"} for each bytecode instruction of `code`: the comment the lowering writes
-    ahead of its machine code when comments are on (docs/47).
-    """
-
-    out: dict[int, str] = {}
-    for ins in dis.get_instructions(code):
-        line = ins.positions.lineno if ins.positions is not None else None
-        arg = ins.argrepr or (str(ins.arg) if ins.arg is not None else '')
-        out[ins.offset] = f'{ins.offset} {ins.opname}' + (f' {arg}' if arg else '') + (
-            f'  (line {line})' if line is not None else '')
-    return out
 
 
 @dc.dataclass(frozen=True)

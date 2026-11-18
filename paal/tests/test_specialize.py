@@ -254,7 +254,7 @@ def test_constant_operand_folding() -> None:
     from .. import _rt
     from ..baseline.codegen import _plan_feedback
     from ..baseline.codegen import codegen
-    from ..baseline.frontend import decode
+    from ..bytecode.decoding import decode
     from ..mir.render import render_function
 
     # structural: `i + 1` guards only the variable operand (one int type guard), vs two for `a + b`. The type guard is

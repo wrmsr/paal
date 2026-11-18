@@ -35,14 +35,14 @@ import types
 import typing as ta
 
 from ... import _rt
-from ...baseline.frontend import Block as DecodedBlock
-from ...baseline.frontend import DecodedCode
-from ...baseline.frontend import DecodedInstr
-from ...baseline.frontend import decode
-from ...baseline.lowering import UnsupportedError
+from ...bytecode.decoding import Block as DecodedBlock
+from ...bytecode.decoding import DecodedCode
+from ...bytecode.decoding import DecodedInstr
+from ...bytecode.decoding import UnsupportedError
+from ...bytecode.decoding import decode
 from ...cpy.layout import object_layout
 from ...utils import check
-from ...utils.own import replace
+from ...utils.dataclasses import replace
 from ..ir.graphs import Block
 from ..ir.graphs import Branch
 from ..ir.graphs import Dispatch

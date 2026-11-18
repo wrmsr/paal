@@ -11,7 +11,7 @@ import pytest
 
 from .. import get_compiled_metadata
 from ..baseline.codegen import codegen
-from ..baseline.codegen import sym_name
+from ..bytecode.naming import sym_name
 from ..feedback import FeedbackBuffer
 from ..feedback import feedback_of
 from ..mir.backend import assemble

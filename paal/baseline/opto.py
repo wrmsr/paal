@@ -16,16 +16,16 @@ elimination across ops - will use as it grows here. The baseline tier does none 
 import types
 import typing as ta
 
+from ..bytecode.decoding import UnsupportedError
 from ..compiler import CompileFailure
 from ..compiler import CompileResult
 from ..compiler import format_instructions
 from ..feedback import FeedbackBuffer
 from ..targets import Target
 from ..targets import get_native_target
-from ..utils.own import replace
+from ..utils.dataclasses import replace
 from .codegen import build_compiled
 from .codegen import codegen
-from .frontend import UnsupportedError
 
 
 ##

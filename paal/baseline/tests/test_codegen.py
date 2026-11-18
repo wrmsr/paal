@@ -7,9 +7,9 @@ codegen() down through frontend.decode / lowering.lower / mir.backend.assemble a
 import pytest
 
 from ... import _rt
+from ...bytecode.decoding import UnsupportedError
 from ..codegen import Codegen
 from ..codegen import codegen
-from ..frontend import UnsupportedError
 
 
 ##

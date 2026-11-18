@@ -1,5 +1,5 @@
 
-from ...utils.own import Enum
+from ...utils.enum import Enum
 
 
 ##

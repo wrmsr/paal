@@ -12,9 +12,9 @@ import pytest
 from .. import get_code_state
 from .. import get_compile_failure
 from ..api import get_default_engine
-from ..baseline.frontend import MAX_CODE_BYTES
-from ..baseline.frontend import UnsupportedError
-from ..baseline.frontend import decode
+from ..bytecode.decoding import MAX_CODE_BYTES
+from ..bytecode.decoding import UnsupportedError
+from ..bytecode.decoding import decode
 from ..testing import jit_session
 from ..testing import native_backend
 from ..testing import wait_compiled

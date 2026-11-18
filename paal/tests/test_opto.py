@@ -15,9 +15,9 @@ from .. import get_compiled_metadata
 from .. import install
 from .. import shutdown
 from ..baseline.codegen import _plan_feedback
-from ..baseline.frontend import decode
 from ..baseline.opto import OptoCompiler
 from ..baseline.tier import BaselineCompiler
+from ..bytecode.decoding import decode
 from ..compiler import CompiledCode
 
 

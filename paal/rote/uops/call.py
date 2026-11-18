@@ -15,13 +15,13 @@ the forms that end in _CHECK_PERIODIC look at the eval breaker there, as ceval d
 import typing as ta
 import weakref
 
-from ...baseline.frontend import DecodedInstr
+from ...bytecode.decoding import DecodedInstr
 from ...mir.nodes import Const
 from ...mir.nodes import Temp
 from ...mir.nodes import Ty
 from ...mir.nodes import Value
 from ...utils import check
-from ...utils.own import replace
+from ...utils.dataclasses import replace
 from ..layout import FALSE
 from ..layout import NONE
 from ..layout import TRUE

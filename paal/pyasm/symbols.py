@@ -7,7 +7,7 @@ import dataclasses as dc
 import enum
 
 from ..utils.abstract import Abstract
-from ..utils.own import Enum
+from ..utils.enum import Enum
 from .sections import Section
 
 

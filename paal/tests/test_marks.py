@@ -14,8 +14,8 @@ from .. import get_code_state
 from .. import install
 from .. import is_compiled
 from .. import shutdown
-from ..baseline.frontend import UnsupportedError
-from ..baseline.frontend import decode
+from ..bytecode.decoding import UnsupportedError
+from ..bytecode.decoding import decode
 from ..marks import CompileMarks
 from ..marks import marks_of
 

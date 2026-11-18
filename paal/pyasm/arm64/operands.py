@@ -6,7 +6,7 @@ import dataclasses as dc
 import typing as ta
 
 from ...utils import check
-from ...utils.own import Enum
+from ...utils.enum import Enum
 from ..labels import Label
 from ..relocations import SymbolRef
 from .registers import Arm64Register

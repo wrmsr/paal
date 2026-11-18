@@ -2,9 +2,9 @@ import sys
 
 import pytest
 
-from ..frontend import DecodedCode
-from ..frontend import UnsupportedError
-from ..frontend import decode
+from ..decoding import DecodedCode
+from ..decoding import UnsupportedError
+from ..decoding import decode
 
 
 ##

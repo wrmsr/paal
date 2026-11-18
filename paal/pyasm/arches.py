@@ -1,6 +1,6 @@
 """The architecture discriminator shared by the object-file writers/readers and the in-memory linker."""
 
-from ..utils.own import Enum
+from ..utils.enum import Enum
 
 
 ##

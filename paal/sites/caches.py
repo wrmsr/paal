@@ -1,7 +1,8 @@
 """
-The inline-cache plans the optimizing tier compiles in: what a guarded fast path was planned against. Planned in
-codegen from recorded feedback (with the _rt layer's analysis of the real types), consumed by the lowering and the
-inliner, and kept in the compiled metadata for observability.
+What a site was planned against: the record a guarded fast path is compiled from - a receiver type and where its
+attribute lives, a known callee, a global's cell. Planned from recorded feedback by this package's planners (with the
+_rt layer's analysis of the real types), consumed by whichever engine lowers the site, and kept in the compiled
+metadata for observability.
 """
 import ctypes
 import typing as ta

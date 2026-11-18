@@ -23,7 +23,7 @@ from ..pyops.parsing import IfStmt
 from ..pyops.parsing import MacroIfStmt
 from ..pyops.parsing import SimpleStmt
 from ..pyops.parsing import Stmt
-from ..utils.own import replace
+from ..utils.dataclasses import replace
 from .intrinsics import AsObjectBorrow
 from .intrinsics import AsObjectSteal
 from .intrinsics import BoolFromInt

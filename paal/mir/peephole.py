@@ -1,7 +1,7 @@
 """Plain-MIR peepholes, run on a function after its runtime ops are expanded and before it is rendered."""
 import typing as ta
 
-from ..utils.own import field_names
+from ..utils.dataclasses import field_names
 from .nodes import Arg
 from .nodes import Cmp
 from .nodes import Function

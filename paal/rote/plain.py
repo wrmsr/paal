@@ -4,8 +4,8 @@ calls into C for what ceval does inline. Everything not here is the baseline's.
 """
 import typing as ta
 
-from ..baseline.frontend import DecodedInstr
 from ..baseline.lowering import Env
+from ..bytecode.decoding import DecodedInstr
 from ..mir.nodes import Ty
 from .host import Host
 from .layout import L

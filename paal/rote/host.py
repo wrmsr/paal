@@ -8,9 +8,9 @@ engine borrows from the lowering it rides on is a method here, by a public name.
 """
 import typing as ta
 
-from ..baseline.frontend import DecodedInstr
 from ..baseline.lowering import Env
 from ..baseline.lowering import _Lowering
+from ..bytecode.decoding import DecodedInstr
 from ..cpy.builder import FrameFunctionBuilder
 from ..mir.nodes import Alloc
 from ..mir.nodes import Temp

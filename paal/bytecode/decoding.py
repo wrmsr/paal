@@ -1,16 +1,17 @@
 """
-The baseline front-end: a code object to a CFG of recipe-bound basic blocks the lowerer can walk. Decodes the CANONICAL
-bytecode (dis gives the deopt'd, cache-hidden form, so quickening can't taint us), folds EXTENDED_ARG, and fails closed
-- it refuses anything v1 does not model rather than miscompiling it.
+Decoded bytecode: a code object as a CFG of basic blocks of instructions, each bound to its opcode's recipe
+(paal.opinfo) - what every engine starts from. Decodes the CANONICAL bytecode (dis gives the deopt'd, cache-hidden
+form, so quickening can't taint us), folds EXTENDED_ARG, and fails closed - it refuses what it does not model rather
+than let an engine miscompile it.
 
-The CFG is where branches live. Everything (locals AND the operand stack) lives in frame->localsplus memory (eager
-mode), so a control-flow join needs no phis/block-arguments: values flow through memory and the block is just a label.
-The one invariant we must establish is that every block has a statically-known operand-stack entry depth on which all
-predecessors agree - guaranteed by valid CPython bytecode and checked here by a forward worklist. That is the whole
-reason the dumb baseline handles branches (and, later, exception edges) cheaply.
+Every block has a statically-known operand-stack entry depth on which all its predecessors agree - guaranteed by
+valid CPython bytecode and checked here by a forward worklist. An engine that keeps the operand stack in the frame's
+own memory (paal.baseline, paal.rote) needs nothing more at a join; one that keeps values in SSA (paal.hir) places
+its phis from the same depths.
 """
 import bisect
 import dataclasses as dc
+import dis
 import sys
 import types
 
@@ -18,8 +19,7 @@ from ..marks import marks_of
 from ..opinfo import OP_INFO_BY_NAME
 from ..opinfo import OpInfo
 from ..opinfo import eval_size
-from ..utils.own import replace
-from ..utils.stdlib import dis
+from ..utils.dataclasses import replace
 from .exceptiontable import parse_exception_table
 
 
@@ -38,7 +38,7 @@ _SKIP: frozenset[str] = frozenset({
 
 
 class UnsupportedError(Exception):
-    """Raised when a code object cannot be compiled by the baseline tier; carries a machine-readable reason."""
+    """Raised when a code object cannot be compiled; carries a machine-readable reason."""
 
     def __init__(self, reason: str, detail: str) -> None:
         super().__init__(f'{reason}: {detail}')

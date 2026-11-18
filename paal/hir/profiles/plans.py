@@ -5,7 +5,7 @@ as it is now and give the version it is that at - the guard a typed read stands 
 import typing as ta
 
 from ... import _rt
-from ...baseline.codegen import _resolve_method
+from ...sites.attributes import resolve_method
 
 
 ##
@@ -46,7 +46,7 @@ def plan_field(cls: type, name: str) -> FieldPlan | None:
 
 
 def plan_method(cls: type, name: str) -> MethodPlan | None:
-    resolved = _resolve_method(cls, name, _TYPE['version_offset'], _TYPE['managed_dict_flag'])
+    resolved = resolve_method(cls, name, _TYPE['version_offset'], _TYPE['managed_dict_flag'])
     if resolved is not None:
         return MethodPlan(resolved[0], resolved[1], 0, 0)
     planned = _rt.plan_instance_method(cls, name)

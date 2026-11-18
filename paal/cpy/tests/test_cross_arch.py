@@ -11,7 +11,7 @@ import types
 import pytest
 
 from ...baseline.codegen import codegen
-from ...baseline.frontend import UnsupportedError
+from ...bytecode.decoding import UnsupportedError
 from ...targets import Target
 
 

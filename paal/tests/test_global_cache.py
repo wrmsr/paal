@@ -14,7 +14,7 @@ import typing as ta
 import pytest
 
 from .. import get_compiled_metadata
-from ..baseline.caches import GlobalCacheCells
+from ..sites.caches import GlobalCacheCells
 from ..testing import jit_session
 from ..testing import native_backend
 from ..testing import wait_compiled

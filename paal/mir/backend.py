@@ -49,15 +49,6 @@ _PYASM_ARCHES = {
 }
 
 
-def preload(arch: str) -> None:
-    """
-    What a compile for `arch` would import on first use, imported now - by whoever starts the compile threads: a
-    compile thread imports nothing (the import system is Python code of the standard library, paal.isolation).
-    """
-
-    _PYQBE_TARGETS[arch]()
-
-
 _PATH = '<paal-mir>'
 
 _Feed: ta.TypeAlias = ta.Callable[[_qbe_driver.Driver], None]

@@ -19,7 +19,7 @@ import dataclasses as dc
 import types
 import typing as ta
 
-from .utils.own import replace
+from .utils.dataclasses import replace
 
 
 F = ta.TypeVar('F', bound=ta.Callable[..., ta.Any])

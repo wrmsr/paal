@@ -8,7 +8,7 @@ import dataclasses as dc
 import enum
 import typing as ta
 
-from ...utils.own import Enum
+from ...utils.enum import Enum
 
 
 ##
