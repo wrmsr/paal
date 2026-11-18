@@ -286,8 +286,14 @@ class Lowerer(Emitter):
                 if (word & ~3 != id(guard.obj)) if isinstance(guard, GuardGlobal) else not word:
                     raise HirUnsupportedError(
                         'global', f'{guard.global_name}, read through a watched cell, cannot be watched',
-                        # (a read of the function's own, in its own code: that one instruction can stay itself)
-                        site=check.not_none(guard.state).instr.offset if isinstance(guard, ReadGlobal) else None)
+                        # (a read of the function's own, in its own code - a global's value, a module's
+                        # attribute: that one instruction can stay itself. A body's is its call's, and refused.)
+                        site=(
+                            check.not_none(guard.state).instr.offset
+                            if isinstance(guard, ReadGlobal) or
+                            check.not_none(guard.state).instr.opinfo.name == 'LOAD_ATTR'
+                            else None
+                        ))
         self._k = 0
         self._oom: str | None = None
 

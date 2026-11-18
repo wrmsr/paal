@@ -10,10 +10,12 @@ half a per cent between runs of the same tree, so a ratio is good to about that.
 
 ## The short version
 
-1. **On http_ping hir now compiles everything a request runs, and 81% of the bytecodes executed are instructions of
+1. **On http_ping hir now compiles everything a request runs, and 82% of the bytecodes executed are instructions of
    its own graph** - from 56%, with 18.4% run by the built-in tier (`./python x/hirweights.py http_ping`, new).
    Its instructions per request are 0.97x of the built-in tier's with its own code, where they were 1.03x with a
-   fifth of the code being that tier's.
+   fifth of the code being that tier's. In time, on a quiet machine, hir is 0.77 / 0.67 / 0.74 / 0.79x of the
+   interpreter on http_ping / marshal / json_stream / sql_render, against the built-in tier's 0.80 / 0.69 / 0.77 /
+   0.81x: ahead on all four, by 2-4% (section 8a).
 2. **The storms.** hir's only answers to code that kept leaving for the interpreter were the whole function
    compiled `observed`, then the whole function given to the built-in tier. http_ping had 46 such storms. Now a
    storm names its sites, as the built-in tier's does (docs/53): the instruction that kept leaving is lifted as
@@ -33,19 +35,19 @@ half a per cent between runs of the same tree, so a ratio is good to about that.
 
 | one request | typed by hir, start | now | run by the built-in tier, start | now | hir / built-in instructions, start | now |
 | --- | --- | --- | --- | --- | --- | --- |
-| http_ping | 56.2% | 81.5% | 18.4% | 0.1% | 1.030x | 0.974x |
-| marshal | 64.3% | 76.8% | 6.8% | 1.0% | 1.002x | 0.994x |
-| json_stream | 71.9% | 78.0% | 0.0% | 0.0% | 0.99x | 0.95-0.99x |
-| sql_render | 57.3% | 71.2% | 4.7% | 0.1% | 1.007x | 1.012x |
+| http_ping | 56.2% | 82.0% | 18.4% | 0.1% | 1.030x | 0.968x |
+| marshal | 64.3% | 78.5% | 6.8% | 1.0% | 1.002x | 0.983x |
+| json_stream | 71.9% | 78.2% | 0.0% | 0.0% | 0.99x | 0.97x |
+| sql_render | 57.3% | 73.1% | 4.7% | 0.1% | 1.007x | 1.001x |
 
 ("Typed": of the bytecode instructions one request executes, those that are instructions of hir's graph and not
 `Generic`. "Run by the built-in tier": in functions hir had handed over or refused. json_stream's count for the
-built-in tier itself moves 3% between runs - 15.4M to 15.9M - so its ratio is a range: the runs at the last three
-commits gave 0.999x, 0.989x, 0.953x.)
+built-in tier itself moves 3% between runs - 15.4M to 15.9M - so its ratio is looser than the others': the runs at
+the last four commits gave 0.999x, 0.989x, 0.953x, 0.974x.)
 
 The last column, commit by commit on http_ping, is the story of the block: 1.030x; the reads typed, 1.011x; hir
 keeping its functions, 1.064x; raises never made, 1.011x; stores and deletes, 0.981x; cells and globals, 0.988x;
-`isinstance` done wrong, 1.050x; done right, 0.974x.
+`isinstance` done wrong, 1.050x; done right, 0.974x; a module's names, 0.968x.
 
 ## 1. Storms: what was hiding hir
 
@@ -146,6 +148,9 @@ Also:
   what the runtime remembers without running anything (`paal_isinstance_remembered`: a base, a tuple of classes,
   a plain class the type is no kind of, an ABC's remembered answer), and only then makes the full check, with the
   frame in order on a path of its own. Its flag goes straight into the jump after it.
+- A name read off a module that is itself a constant - `check.state`, `os.path.join`: read as a global of the
+  module's dict is. A definition is a guard on the name's cell and the object as a constant, so a function called
+  off a module is one a call can splice; anything else is its value from the cell.
 - **A generator's code, and a coroutine's**: watched globals were withheld from code that is resumed, on the
   ground that its frames come back in past the entry's check of the dicts. They come back in *through* it: every
   resumption enters at `Dispatch`. The check is now made there each time (a frame of other dicts is the
@@ -178,21 +183,21 @@ away), 15% now:
 
 | | http_ping | marshal | json_stream | sql_render |
 | --- | --- | --- | --- | --- |
-| generic, bare | 6.7% | 12.6% | 6.9% | 15.8% |
+| generic, bare | 6.2% | 11.0% | 6.8% | 14.0% |
 | known calls | 2.0% | 1.2% | 1.1% | 3.1% |
-| C calls | 1.3% | 1.0% | 2.5% | 2.8% |
-| the built-in tier's spliced bodies and getters | 2.4% | 1.2% | 0.1% | 0.1% |
-| builtin calls (`len`, weakrefs; `type` and `isinstance` where not typed) | 1.5% | 0.8% | 0.1% | 1.2% |
+| C calls | 1.3% | 1.0% | 2.4% | 2.8% |
+| the built-in tier's spliced bodies and getters | 2.5% | 1.2% | 0.1% | 0.1% |
+| builtin calls (`len`, weakrefs; `type` and `isinstance` where not typed) | 1.5% | 0.8% | 0.1% | 1.1% |
 | operator fast paths | 0.7% | 0.5% | 4.1% | 1.3% |
-| the rest (`__call__`, record constructors, getters called, `super`) | 0.3% | 0.1% | 0.7% | 1.0% |
+| the rest (`__call__`, record constructors, getters called, `super`) | 0.4% | 0.1% | 0.8% | 1.1% |
 
-(`./python x/hirweights.py <program>` at c47e5f8.)
+(`./python x/hirweights.py <program>` at 0f9a950.)
 
 Next, in the order of docs/77 and by these weights:
 
 1. **Calls as hir's own instructions** - a C function, a known function, `len` - through the call-out of
    section 3. With that, nothing under a plan of the built-in tier's is left but its spliced bodies.
-2. **The generic leaf from `paal/opinfo`**: the bare 7-16%. `GET_ITER`, `CONTAINS_OP`, `BUILD_*`,
+2. **The generic leaf from `paal/opinfo`**: the bare 6-14%. `GET_ITER`, `CONTAINS_OP`, `BUILD_*`,
    `UNPACK_SEQUENCE`, the untyped operators: each a helper call over values through the same call-out. Then
    `_Host` goes.
 3. **Inlining as docs/73 section 7 has it.** The storms say where it pays first: 15 of http_ping's 27 are the
@@ -237,19 +242,57 @@ forced, the `observed` compile) - `test_attributes.py`, `test_stores.py`, `test_
 | c47e5f8 (generators' globals, `type`, `isinstance`) | whole tree | 3460 passed |
 | | suite under hir; with no hook | 426 passed; 404 passed, 1 failed - the virtual-timer test (docs/74) |
 | | full soak, hir | 110 modules, 0 differing |
-| | quick soak, hir with no hook | HOOKLESSQ |
+| | quick soak, hir with no hook | 24 modules, 0 differing |
 | 78a02b3 | the changed families on emulated arm64 (72 tests) | 72 passed |
-| 9b520c8 (the last change to the lifter) | LASTROUND |
+| 9b520c8 (the last change to the lifter) | whole tree | 3461 passed |
+| | suite under hir | 426 passed |
+| | quick soaks, hir and built-in tier | 24 modules each, 0 differing |
+| 0f9a950 (a module's names: the last code commit) | whole tree | 3463 passed |
+| | suite under hir | 424 passed, 2 failed: the virtual timer and the docs/42 flake; that file alone, 4 passed |
+| | quick soaks, hir and hir with no hook | 24 modules each, 0 differing |
+| | thorough soak (`--full` settings) of twenty modules under hir | 20 modules, 0 differing |
+| | attribute, fused-read and body-global tests on emulated arm64 | 43 passed |
 
 (110 modules: the full set less `test.test_dynamic`, docs/77.) Along the way, at each of the four commits before:
-whole tree, suite under hir and a quick hir soak, on a copy - the failures were the three of section 7, three
-built-in-tier tests that had only ever seen that tier's metadata because hir gave their functions away (listed as
-skipped under `--engine hir`, their substance now in hir's own tests), and two tests that fail under load on any
-tree (the virtual timer; `test_compile_workers`, which counts worker processes machine-wide).
+whole tree, suite under hir and a quick hir soak, on a copy. Their failures were the `id()` bug of section 7
+(`test_cross_arch[game]`); three built-in-tier tests that had only ever seen that tier's metadata because hir gave
+their functions away (listed as skipped under `--engine hir`, their substance now in hir's own tests); and three
+tests that fail now and then under load on any tree - the virtual timer, `test_compile_workers` (it counts worker
+processes machine-wide, and my measurements start some), and the open flake of docs/42
+(`test_deopt_inside_a_handler_reraises_in_the_interpreter`), whose captured reason this time was `instrumented`.
+
+(The twenty: generators, coroutines, asyncgen, contextlib, itertools, functools, collections, dataclasses, enum,
+typing, json, argparse, re, descr, class, datetime, decimal, statistics, pickle, copy. The full 110 under hir were
+last run two code commits earlier, at c47e5f8.)
 
 Not run: macOS; the `glue`, `glue2`, `game` and `numeric` suites' timings.
 
-TIMINGS
+## 8a. Timings
+
+`./python x/hirbench.py real` at 0f9a950, machine otherwise idle; one call, the least of several rounds, in ms,
+with the ratio to the PGO+LTO interpreter:
+
+| | interpreter | built-in tier | hir | hir, no hook |
+| --- | --- | --- | --- | --- |
+| http_ping | 9.33 | 7.45 (0.80x) | 7.21 (0.77x) | 8.15 (0.87x) |
+| marshal | 4.84 | 3.32 (0.69x) | 3.25 (0.67x) | 3.62 (0.75x) |
+| json_stream | 6.28 | 4.81 (0.77x) | 4.62 (0.74x) | 5.04 (0.80x) |
+| sql_render | 5.16 | 4.20 (0.81x) | 4.09 (0.79x) | 4.20 (0.81x) |
+
+This morning's (docs/76, at 16a0f89), same columns: 9.26 / 7.49 / 7.55 / 8.57; 4.78 / 3.38 / 3.45 / 3.64; 6.16 /
+4.87 / 4.88 / 5.26; 5.13 / 4.23 / 4.15 / 4.26.
+
+hir is ahead of the built-in tier on all four, by 3.2%, 2.1%, 4.0% and 2.5% of that tier's time in the same run,
+and ahead of this morning's hir by 4.5%, 5.8%, 5.2% and 1.3%. The interpreter's own column moved 1-3% between two
+runs today (a run one commit earlier, at 9b520c8, had it at 9.28 / 4.74 / 6.09 / 5.07, the built-in tier at 0.81 /
+0.71 / 0.79 / 0.82x and hir at 0.78 / 0.69 / 0.76 / 0.84x - sql_render then still behind): a point of a ratio is
+noise, and a difference between two engines is best read within one run.
+
+The asyncio workload (`./python x/asyncbench.py`): interpreter 1.227 ms, built-in tier 1.204 ms (0.98x), hir 1.185
+ms (0.97x), hir with no hook 1.322 ms (1.08x). This morning: 1.180, 1.184, 1.226, 1.316. The interpreter's own
+figure moved 4% between the two, so the most this says is that hir no longer trails there (1.226 -> 1.185 ms); it
+does not say anything wins. docs/76's reading of that workload stands: the cost is in calls and resumptions that
+stay calls.
 
 ## 9. Tools
 

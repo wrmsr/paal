@@ -6,16 +6,21 @@ has of the name is planned, the read is guards and a load, or guards and no load
 Every guard leaves to the interpreter at the read, which makes it itself: whatever the program has done to its
 classes since the plan was made, it sees what the interpreter shows.
 """
+import types
+
+from ... import _rt
 from ...bytecode.decoding import DecodedInstr
 from ..ir.ops import Const
 from ..ir.ops import DeleteField
 from ..ir.ops import GuardClassVersion
+from ..ir.ops import GuardGlobal
 from ..ir.ops import GuardIs
 from ..ir.ops import GuardType
 from ..ir.ops import GuardUnshadowed
 from ..ir.ops import LoadField
 from ..ir.ops import LoadTupleItem
 from ..ir.ops import Null
+from ..ir.ops import ReadGlobal
 from ..ir.ops import StoreField
 from ..ir.reps import Rep
 from ..ir.states import FrameState
@@ -31,6 +36,7 @@ from ..profiles.plans import plan_store
 from .rules import Lifting
 from .tracking import Entry
 from .tracking import fixed_type
+from .tracking import is_definition
 
 
 ##
@@ -52,8 +58,11 @@ class AttributeRules:
             return False
         name = lf.code.co_names[instr.oparg >> 1]
 
-        # the owner is a class, itself: known to be (a constant), or seen to be and asked
         v = owner.value
+        if isinstance(v, Const) and type(v.obj) is types.ModuleType:
+            return self._off_module(instr, name, v.obj)
+
+        # the owner is a class, itself: known to be (a constant), or seen to be and asked
         if isinstance(v, Const) and isinstance(v.obj, type):
             return self._off_class(instr, owner, name, v.obj, known=True)
         itself = lf.profile.receiver(instr.offset)
@@ -66,6 +75,39 @@ class AttributeRules:
         if cls is None:
             return False
         return self._off_instance(instr, owner, name, cls)
+
+    # a module
+
+    def _off_module(self, instr: DecodedInstr, name: str, module: types.ModuleType) -> bool:
+        """
+        A name read off a module that is itself a constant here - `check.state`, `os.path`: the module's dict is
+        the module's for good, so the name is read as a global of that dict is. A definition is a guard on the
+        name's watched cell and the object as a constant (a function so read is one a call can splice); anything
+        else is the value from the cell. Only a name the dict has now: one it lacks is the module's `__getattr__`'s,
+        or an error, and the interpreter's either way.
+        """
+
+        lf = self._l
+        st = lf.state
+        names = module.__dict__
+        if type(names) is not dict or name not in names or not _rt.global_watch_available():
+            return False
+        found = names[name]
+        state = lf.frame_state(instr)
+        if is_definition(found):
+            lf.emit(GuardGlobal(global_name=name, obj=found, globals=names, builtins=names, state=state))
+            lf.pin(found)
+            value = Entry(lf.emit(Const(obj=found, type=fixed_type(found))))
+        elif lf.inline is None:
+            read = lf.emit(ReadGlobal(global_name=name, globals=names, builtins=names, own=False, state=state))
+            value = Entry(read, owned=True)
+        else:
+            return False
+        lf.pin(module)
+        st.stack[-1] = value  # (the module was a constant: nothing of it to give up)
+        if instr.oparg & 1:
+            st.stack.append(Entry(lf.emit(Null())))
+        return True
 
     # a class, itself
 

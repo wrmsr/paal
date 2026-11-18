@@ -8,6 +8,7 @@ typed: no LOAD_ATTR is left for the built-in tier's lowering.
 """
 import enum
 import sys
+import types
 import typing as ta
 
 import pytest
@@ -370,3 +371,89 @@ def test_attribute_error_rebound_in_the_module_is_raised_for_real() -> None:
         del ns['AttributeError']
         for _ in range(20):
             assert peek(absent, 'd') == 'd'
+
+
+##
+# a name read off a module that is itself a constant: read as a global of the module's dict is
+
+
+_MODULE_SRC = """
+import {helper} as helper
+
+
+def call_it(x):
+    return helper.inc(x)
+
+
+def read_value(x):
+    return x * helper.SCALE
+
+
+def nested(x):
+    return helper.sub.double(x) + helper.sub.OFFSET
+
+
+def checked(x):
+    return helper.not_none(x).real
+"""
+
+_HELPER_SRC = """
+import types
+
+SCALE = 3
+
+
+def inc(x):
+    return x + 1
+
+
+def not_none(x):
+    if x is None:
+        raise ValueError('none')
+    return x
+
+
+sub = types.ModuleType('paal_hir_helper_sub')
+sub.OFFSET = 100
+sub.double = lambda x: x * 2
+"""
+
+
+def _module_ns(tag: str) -> tuple[ta.Any, dict]:
+    name = f'paal_hir_attr_helper_{tag}'
+    helper = types.ModuleType(name)
+    exec(compile(_HELPER_SRC, f'<{name}>', 'exec'), helper.__dict__)  # noqa: S102
+    sys.modules[name] = helper
+    ns: dict = {'__name__': f'paal_hir_attr_use_{tag}'}
+    exec(compile(_MODULE_SRC.format(helper=name), f'<hir-attr-use-{tag}>', 'exec'), ns)  # noqa: S102
+    return helper, ns
+
+
+def test_names_read_off_a_module_match_the_interpreter_on_every_way_out() -> None:
+    _, ns = _module_ns('check')
+    check(ns['call_it'], [(3,)], [(2.5,), ('a',)])
+    check(ns['read_value'], [(4,)], [(1.5,), ('ab',), (None,)])
+    check(ns['nested'], [(4,)], [(1.5,), ('ab',)])
+    check(ns['checked'], [(4,)], [(None,), (2.5,)])
+
+
+def test_a_modules_names_are_typed_and_a_rebinding_is_seen() -> None:
+    helper, ns = _module_ns('seen')
+    call_it, read_value, nested = ns['call_it'], ns['read_value'], ns['nested']
+    with hir_session():
+        for fn in (call_it, read_value, nested):
+            drive(fn, [(4,)])
+            assert 'LOAD_ATTR' not in graph_of(fn), graph_of(fn)
+        assert 'Generic CALL' not in graph_of(call_it)  # (the function is a constant: its body is spliced in)
+        assert [call_it(4), read_value(4), nested(4)] == [5, 12, 108]
+        helper.SCALE = 10
+        helper.inc = lambda x: x - 1
+        helper.sub.OFFSET = 0
+        assert [call_it(4), read_value(4), nested(4)] == [3, 40, 8]
+        helper.sub = types.SimpleNamespace(double=lambda x: -x, OFFSET=1)
+        assert nested(4) == -3
+        del helper.SCALE
+        with pytest.raises(AttributeError):
+            read_value(4)
+        helper.SCALE = 2
+        assert [read_value(4) for _ in range(20)] == [8] * 20

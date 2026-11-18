@@ -100,6 +100,8 @@ that does not need it - and that test is this table's second column coming down 
 
 ## 5. The order I propose
 
+(Step 1, for attributes, globals, cells and two builtins - and what turned up on the way - is docs/78.)
+
 1. **Planned sites as graph ops.** A cached attribute read or store, a method read, a known call: guards and loads
    in the graph, lowered by hir. This is where guard elimination across the reads of one object, and reference
    counts that cancel, become possible at all - the `sum_totals` list of docs/73 section 3.1.
