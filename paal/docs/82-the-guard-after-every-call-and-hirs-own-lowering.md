@@ -262,7 +262,7 @@ From snapshots of the committed tree, in the background, as DEVELOPING.md has it
 |---|---|
 | hir's tests | 318 passed |
 | quick soak, hir | 24 modules, 0 differing (1 known) |
-| full soak, hir | LAST_SOAK |
+| full soak, hir | 110 modules, 0 differing (2 known), 11.8 min |
 
 | on the way | |
 |---|---|
