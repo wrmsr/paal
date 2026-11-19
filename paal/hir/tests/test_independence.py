@@ -26,11 +26,6 @@ STILL_IMPORTED: dict[str, set[str]] = {
     # the lowering of every instruction left as it is (`Generic`): the built-in tier's, on a frame put in order
     'lowering/mirlowering.py': {
         'codegen.SitePlans',
-        'lowering._C_CALL_MAX_ARGS',
-        'lowering._DEOPT_SENTINEL',
-        'lowering._ERROR_LABEL',
-        'lowering._ERROR_RAW_LABEL',
-        'lowering._PERIODIC_EVERY',
         'lowering._Lowering',
     },
 }

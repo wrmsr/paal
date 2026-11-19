@@ -30,6 +30,11 @@ from ..bytecode.decoding import HandlerInfo
 from ..bytecode.decoding import UnsupportedError
 from ..bytecode.naming import bytecode_notes
 from ..cpy.builder import FrameFunctionBuilder
+from ..cpy.conventions import C_CALL_MAX_ARGS as _C_CALL_MAX_ARGS
+from ..cpy.conventions import DEOPT_SENTINEL as _DEOPT_SENTINEL
+from ..cpy.conventions import ERROR_LABEL as _ERROR_LABEL
+from ..cpy.conventions import ERROR_RAW_LABEL as _ERROR_RAW_LABEL
+from ..cpy.conventions import PERIODIC_EVERY as _PERIODIC_EVERY
 from ..cpy.layout import object_layout
 from ..feedback import BOUND_METHOD_BIT
 from ..feedback import BUILTIN_BIT
@@ -229,9 +234,7 @@ _SR_OPS: dict[type[Intrinsic], str] = {
     XClose: 'sr_xclose',
 }
 
-# The frame exit on an exception: `error` records this frame in the traceback first (ceval's `error:` label), then falls
-# into `error_raw`, which just returns NULL - the target of a re-raise, which ceval routes past `error:` (docs/41).
-_ERROR_LABEL = 'error'
+# (the frame exit on an exception, `error` and `error_raw`: paal.cpy.conventions)
 
 # Ops that deferred float locals pass through without being written back first (docs/48): their every path runs no
 # Python that could look at the frame, or - UNPACK_SEQUENCE's generic path, FOR_ITER's, a back-edge's pending work -
@@ -263,7 +266,6 @@ _FL_PASS_OPS: frozenset[str] = frozenset({
     'JUMP_BACKWARD',
     'JUMP_BACKWARD_NO_INTERRUPT',
 })
-_ERROR_RAW_LABEL = 'error_raw'
 
 # ops that call arbitrary Python and are followed by the post-call debugger check (docs/41)
 _CALLS_PYTHON = frozenset({
@@ -273,8 +275,6 @@ _CALLS_PYTHON = frozenset({
     'WITH_EXCEPT_START',
 })
 
-# back-edges between full periodic checks (QSBR quiescent-state reports) in a long-running loop (docs/40)
-_PERIODIC_EVERY = 64
 
 # The object / stackref / frame layout the inlined runtime ops are written against (offsets from the _rt build).
 _OBJ = object_layout()
@@ -292,9 +292,6 @@ _LONG = _rt.get_long_layout()
 _SMALL_INTS = range(-_OBJ.small_int_neg_count, _OBJ.small_int_pos_count)
 _PY_INT_ADDR = _LONG['int_type_addr']
 
-# the sentinel the generated code returns to bail to the interpreter (the eval-frame hook recognizes it, then resumes
-# the materialized frame in ceval and owns its lifecycle). Baked in as an immediate.
-_DEOPT_SENTINEL = _rt.get_deopt_sentinel()
 # a generator's yielded value is returned with a bit set (docs/61): the runtime, seeing it, leaves the frame
 # suspended instead of tearing it down - and with a second, when the yield is a `yield from`'s
 _YIELD_TAG, _YIELD_FROM_TAG = _rt.get_yield_tags()
@@ -311,8 +308,6 @@ _PY_FLOAT_ADDR = _FLOAT['float_type_addr']
 _TYPE = _rt.get_type_layout()
 _OB_TYPE_OFFSET = _TYPE['ob_type_offset']
 
-# a direct C call's argument vector: this many words of per-function scratch (docs/54)
-_C_CALL_MAX_ARGS = 8
 
 # paal_plain_class_cache's index (docs/55): the top _PLAIN_CLASS_BITS bits of the type's address times a 64-bit odd
 # constant (as a signed IL literal) - _rt's paal_plain_class_index

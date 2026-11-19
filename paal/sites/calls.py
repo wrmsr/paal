@@ -14,6 +14,7 @@ import weakref
 from .. import _rt
 from ..bytecode.decoding import DecodedCode
 from ..bytecode.decoding import DecodedInstr
+from ..cpy.conventions import C_CALL_MAX_ARGS
 from ..feedback import CALLEE_OPS
 from ..feedback import FeedbackBuffer
 from ..feedback import TypeFeedback
@@ -215,8 +216,7 @@ def _window_self_kind(before: ta.Sequence[DecodedInstr], self_depth: int) -> str
     return 'dynamic'
 
 
-# a direct C call's argument vector lives in a per-function scratch (docs/54): this many words
-_C_CALL_MAX_ARGS = 8
+# (a direct C call's argument vector lives in a per-function scratch - docs/54 - of C_CALL_MAX_ARGS words)
 
 
 def plan_c_calls(decoded: DecodedCode, fb: FeedbackBuffer, skip: ta.Container[int]) -> dict[int, CCall]:
@@ -230,7 +230,7 @@ def plan_c_calls(decoded: DecodedCode, fb: FeedbackBuffer, skip: ta.Container[in
     plans: dict[int, CCall] = {}
     for block in decoded.blocks:
         for k, instr in enumerate(block.instrs):
-            if instr.opinfo.name != 'CALL' or instr.offset in skip or instr.oparg > _C_CALL_MAX_ARGS:
+            if instr.opinfo.name != 'CALL' or instr.offset in skip or instr.oparg > C_CALL_MAX_ARGS:
                 continue
             site = readout.get(instr.offset)
             if site is None or not site.is_monomorphic:

@@ -22,15 +22,15 @@ import typing as ta
 
 from ... import _rt
 from ...baseline.codegen import SitePlans
-from ...baseline.lowering import _C_CALL_MAX_ARGS
-from ...baseline.lowering import _DEOPT_SENTINEL
-from ...baseline.lowering import _ERROR_LABEL
-from ...baseline.lowering import _ERROR_RAW_LABEL
-from ...baseline.lowering import _PERIODIC_EVERY
 from ...baseline.lowering import _Lowering
 from ...bytecode.decoding import DecodedInstr
 from ...bytecode.decoding import HandlerInfo
 from ...cpy.builder import FrameFunctionBuilder
+from ...cpy.conventions import C_CALL_MAX_ARGS
+from ...cpy.conventions import DEOPT_SENTINEL
+from ...cpy.conventions import ERROR_LABEL
+from ...cpy.conventions import ERROR_RAW_LABEL
+from ...cpy.conventions import PERIODIC_EVERY
 from ...cpy.layout import object_layout
 from ...mir import Ty
 from ...mir.nodes import Const as MirConst
@@ -440,7 +440,7 @@ class Lowerer(Emitter):
     def raised(self, instr: DecodedInstr, state: FrameState, *, taken: int = 0) -> str:
         h = instr.handler
         if h is None:
-            return _ERROR_LABEL
+            return ERROR_LABEL
         depth = len(state.stack) - taken
         key = (h.target, h.level, depth, instr.offset if h.lasti else -1)
         label = self._pads.get(key)
@@ -806,7 +806,7 @@ class Lowerer(Emitter):
         for v in state.drops:
             # what a body spliced in still held: given up with the frame in order (it may run a finalizer)
             self._b.sr_xclose(self._val(v))
-        self._b.ret(_DEOPT_SENTINEL)
+        self._b.ret(DEOPT_SENTINEL)
 
     # instructions
 
@@ -1140,7 +1140,7 @@ class Lowerer(Emitter):
                 for other in op.args[1:]:
                     b.sr_xclose(self._val(other))
                 b.set_instr_ptr(state.instr.resume_offset)
-                b.ret(_DEOPT_SENTINEL)
+                b.ret(DEOPT_SENTINEL)
                 b.block(self._cont())
             return
         slow = self._cont(cold=True)
@@ -1180,7 +1180,7 @@ class Lowerer(Emitter):
         for other in op.args[1:]:
             b.sr_xclose(self._val(other))
         b.set_instr_ptr(state.instr.resume_offset)
-        b.ret(_DEOPT_SENTINEL)
+        b.ret(DEOPT_SENTINEL)
         b.block(back, cold=True)
         for form in made:
             b.sr_close(form)  # (the stack's machine numbers stay machine numbers)
@@ -1277,7 +1277,7 @@ class Lowerer(Emitter):
                     other = self._cont()
                     b.jnz(b.cmp('ceql', at, offset, ty=Ty.W), self._label(target), other)
                     b.block(other)
-                b.ret(_DEOPT_SENTINEL)  # not a place this code knows: the frame is the interpreter's, untouched
+                b.ret(DEOPT_SENTINEL)  # not a place this code knows: the frame is the interpreter's, untouched
         elif isinstance(term, Raise):
             self._sync(term.state)
             self._lo._note(term.instr)  # noqa: SLF001
@@ -1354,7 +1354,7 @@ class Lowerer(Emitter):
             # generator's resumption, which comes through the runtime's own: docs/69)
             root = self._graph.entry.term
             resumed = isinstance(root, Dispatch) and bool(root.resumes)
-            b.store(_PERIODIC_EVERY if resumed else 1, lo._periodic_countdown, ty=Ty.L)  # noqa: SLF001
+            b.store(PERIODIC_EVERY if resumed else 1, lo._periodic_countdown, ty=Ty.L)  # noqa: SLF001
         # what the optimizing tier's call plans run in (its prologue's, docs/45-54): a word the builtin paths meet
         # in, the direct C calls' argument vector, and a scratch frame for each body spliced in
         spliced = [
@@ -1362,7 +1362,7 @@ class Lowerer(Emitter):
         if lo._builtin_calls or any(sub.builtin_calls for plan in spliced for sub in plan.tree()):  # noqa: SLF001
             lo._builtin_scratch = b.alloc8(8)  # noqa: SLF001
         if lo._c_calls:  # noqa: SLF001
-            lo._ccall_scratch = b.alloc8(8 * (3 + _C_CALL_MAX_ARGS))  # noqa: SLF001
+            lo._ccall_scratch = b.alloc8(8 * (3 + C_CALL_MAX_ARGS))  # noqa: SLF001
         for plan in spliced:
             for sub in plan.tree():
                 lo._plan_scratch[id(sub)] = b.alloc8(sub.callee_framesize * 8 + 8)  # noqa: SLF001
@@ -1409,7 +1409,7 @@ class Lowerer(Emitter):
                 # A generator's code is entered here at every resumption, wherever its frame was left: the check
                 # is made each time, and a frame of other dicts is the interpreter's as it stands - untouched,
                 # to go on from where it was (as for a place this code does not know: Dispatch).
-                b.ret(_DEOPT_SENTINEL)
+                b.ret(DEOPT_SENTINEL)
             else:
                 lo._emit_deopt_to_ceval(self._graph.decoded.instrs[0])  # noqa: SLF001
             b.block(same_builtins)
@@ -1444,9 +1444,9 @@ class Lowerer(Emitter):
             b.call(self._fn('Py_FatalError'), [(Ty.L, MirConst(ctypes.addressof(_OOM_MESSAGE)))], ty=None)
             b.ret(0)
 
-        b.block(_ERROR_LABEL, cold=True)
+        b.block(ERROR_LABEL, cold=True)
         lo._emit_traceback_here()  # noqa: SLF001
-        b.jmp(_ERROR_RAW_LABEL)
-        b.block(_ERROR_RAW_LABEL, cold=True)
+        b.jmp(ERROR_RAW_LABEL)
+        b.block(ERROR_RAW_LABEL, cold=True)
         b.ret(0)
         return b.fn

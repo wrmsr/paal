@@ -3,6 +3,7 @@ Compile workers (docs/54): the text stage - IL text to bytes through pyqbe and p
 compile thread, byte-identical to the in-process stage; a session with several; a worker that dies is replaced and
 the compile still lands; shutdown leaves no worker behind.
 """
+import os
 import re
 import subprocess
 import threading
@@ -38,10 +39,13 @@ _IL = """export function l $f(l %a, l %b) {
 
 
 def _worker_count() -> int:
+    # This process's own workers: its children. (Every paal process on the machine has workers of the same name -
+    # another test process's, a soak's - and counted with them, the comparisons below failed whenever one of
+    # those started or ended a session meanwhile: docs/80.)
     # (counted from pgrep's list of pids: `-c` is procps's alone - BSD's pgrep, macOS's, rejects it, and the count
     # was always 0 there)
     out = subprocess.run(  # noqa: S603, S607
-        ['pgrep', '-f', 'paal.mir.worker'], capture_output=True, text=True, check=False)
+        ['pgrep', '-P', str(os.getpid()), '-f', 'paal.mir.worker'], capture_output=True, text=True, check=False)
     return len(out.stdout.split())
 
 
