@@ -22,6 +22,49 @@ from paal.tools.interpreter import interpreter_build
 COLUMNS: tuple[str, ...] = ('ceval', 'opto', 'hir', 'hir direct', 'hir no hook')
 
 
+def _facts() -> dict:
+    """
+    What a JIT column's process ended with (docs/81) - so that a table of times from a machine nobody can step on
+    says whether the program was compiled when it was timed, and by what: how long each workload took to settle
+    and whether the JIT was still compiling when it was measured; the functions with compiled code, by kind; what
+    the hir engine compiled, refused and failed on; the leaves to the interpreter.
+    """
+
+    import gc
+    import types
+
+    import paal
+    from paal.engines import get_engine
+
+    kinds: dict[str, int] = {}
+    deopts = code_bytes = 0
+    seen: set[int] = set()
+    for o in gc.get_objects():
+        if isinstance(o, types.FunctionType) and id(o.__code__) not in seen:
+            seen.add(id(o.__code__))
+            md = paal.get_compiled_metadata(o)
+            if md:
+                kinds[str(md.get('kind'))] = kinds.get(str(md.get('kind')), 0) + 1
+                code_bytes += int(md.get('code_bytes') or 0)
+                deopts += int((paal.get_code_state(o) or {}).get('deopts') or 0)
+    facts: dict = dict(
+        settled_s={k: round(v) for k, v in bench._SETTLED_S.items()},
+        still_compiling=sorted(bench._STILL_COMPILING),
+        kinds=kinds, code_kb=code_bytes // 1024, deopts=deopts)
+    try:
+        engine = get_engine('hir')
+    except Exception:  # noqa: BLE001
+        return facts
+    facts.update(
+        hir_compiled=getattr(engine, 'compiled', 0),
+        hir_refused=dict(getattr(engine, 'refused', {})),
+        hir_errors=[
+            f'{err.qualname}: {err.traceback.strip().splitlines()[-1][:160]}'
+            for err in getattr(engine, 'errors', [])[-3:]
+        ])
+    return facts
+
+
 def column(name: str, workloads: dict, *, own_process: bool) -> dict[str, float]:
     if name == 'ceval':
         return bench._bench_ceval(workloads)
@@ -61,9 +104,11 @@ def main() -> None:
         workloads = {name: w for name, w in workloads.items() if name in args[1:]}
     own_process = suite in bench._OWN_PROCESS
     if one is not None:
-        print(json.dumps(column(one, workloads, own_process=own_process)), flush=True)
+        ns = column(one, workloads, own_process=own_process)
+        print(json.dumps({'ns': ns, 'facts': _facts() if one != 'ceval' else {}}), flush=True)
         return
     columns: dict[str, dict[str, float]] = {}
+    facts: dict[str, dict] = {}
     for name in chosen:
         if own_process:
             proc = subprocess.run(
@@ -71,7 +116,8 @@ def main() -> None:
                 stdout=subprocess.PIPE, check=False, text=True)
             if proc.returncode != 0:
                 raise SystemExit(f'the {name!r} column failed (exit status {proc.returncode})')
-            columns[name] = json.loads(proc.stdout.strip().splitlines()[-1])
+            got = json.loads(proc.stdout.strip().splitlines()[-1])
+            columns[name], facts[name] = got['ns'], got['facts']
         else:
             columns[name] = column(name, workloads, own_process=False)
     print(interpreter_build())
@@ -81,6 +127,15 @@ def main() -> None:
         ns = [columns[n][name] for n in chosen]
         print(f'{name:16}' + ''.join(f'{v:18.0f}' for v in ns) + ''.join(f'{v / ns[0]:19.2f}x' for v in ns[1:]))
     print('\n(ratios < 1.00x mean faster than the interpreter)')
+    for name, f in facts.items():
+        if not f:
+            continue
+        print(f'\n{name}: settled after {f["settled_s"]} s' +
+              (f'; STILL COMPILING when measured: {f["still_compiling"]}' if f['still_compiling'] else '') +
+              f'; functions by kind {f["kinds"]}, {f["code_kb"]} KB of code, {f["deopts"]} leaves to the interpreter')
+        if 'hir_compiled' in f:
+            print(f'  the hir engine: {f["hir_compiled"]} compiles; refused {f["hir_refused"] or "none"}' +
+                  ''.join(f'\n  failed: {e}' for e in f['hir_errors']))
 
 
 if __name__ == '__main__':

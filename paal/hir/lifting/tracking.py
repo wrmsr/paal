@@ -127,6 +127,7 @@ class Inline:
     # call cannot be made again, and a way out is the interpreter's, from the callee's frame (CalleeFrame.done)
     done: bool = False
     window: int = 0  # the entries of the caller's stack the spliced instruction takes (CalleeFrame.window)
+    quiet: bool = False  # its ways out are not counted (CalleeFrame.quiet)
 
 
 # the types an object of which is of that type for good: `__class__` cannot be assigned
@@ -161,3 +162,18 @@ def is_definition(obj: object) -> bool:
         tp is types.ModuleType or
         issubclass(tp, type)
     )
+
+
+class SplicedSites(ta.NamedTuple):
+    """
+    What the engine says of the sites whose bodies are spliced in, by the offset of the instruction spliced
+    (docs/81). `counted`: each execution of the site is counted, in the word of the compile's counts its place in
+    the tuple names - code made to hold a site's ways out against its executions. `quiet`: that was done, and the
+    splice kept: its ways out are not counted any more.
+    """
+
+    counted: tuple[int, ...] = ()
+    quiet: frozenset[int] = frozenset()
+
+
+NO_SPLICED_SITES = SplicedSites()

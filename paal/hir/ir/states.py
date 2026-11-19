@@ -46,6 +46,9 @@ class CalleeFrame:
     # how many entries of the caller's stack, from the top, the spliced instruction takes: a CALL's window, the
     # one owner of an attribute read whose getter is the body
     window: int = 0
+    # the way out is not counted (docs/81): the engine has counted this site's ways out against its executions once,
+    # in code made for that, and kept the splice
+    quiet: bool = False
 
     def values(self) -> ta.Iterator[Value]:
         for v in self.locals:

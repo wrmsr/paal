@@ -17,6 +17,7 @@ from ..runtime import shutdown_runtime
 from ..testing import jit_session
 from ..testing import wait_jit_idle
 from .ir.printing import format_graph
+from .lifting.tracking import SplicedSites
 from .profiles.sites import FeedbackProfile
 from .profiles.sites import Profile
 from .runtime.compiling import KIND
@@ -120,9 +121,30 @@ def _hold_refs(
         return
     slack = max(2, REFS_CALLS // 2)  # (caches take and drop a reference or two; a path that leaks moves it by `calls`)
     for args, interpreted in zip(argsets, want):
+        compiles = _RUNTIME.compiles
         got = ref_drift(fn, args, REFS_CALLS)
+        landed = 0
+        if not all(abs(g - w) < slack for g, w in zip(got, interpreted)):
+            # A compile that landed among those calls (a loaded machine, an emulated one) is not drift: the new
+            # code keeps what it was specialized on - an argument that is the call's one callee, three or five
+            # times over - and takes it once, where a path that leaks takes it at every call. docs/81 section 13:
+            # with a test's workers starved onto one CPU every nonzero drift was in a window with a compile in it,
+            # and none without. Measured again, once, with the compiler idle; with no compile in between there
+            # is nothing to measure again.
+            wait_jit_idle()
+            landed = _RUNTIME.compiles - compiles
+            if landed:
+                got = ref_drift(fn, args, REFS_CALLS)
         assert all(abs(g - w) < slack for g, w in zip(got, interpreted)), (
-            f'{fn.__name__}: reference counts over {REFS_CALLS} calls, {how}: {got}; the interpreter: {interpreted}')
+            f'{fn.__name__}: reference counts over {REFS_CALLS} calls, {how}: {got}; the interpreter: {interpreted}'
+            + (f' ({landed} compiles landed in a first measurement; this is the second)' if landed else ''))
+
+
+def _spliced_of(md: ta.Mapping[str, ta.Any]) -> SplicedSites:
+    """What the engine said of the spliced sites when it made the code whose metadata this is (docs/81)."""
+
+    counts = md.get('site_counts')
+    return SplicedSites(counts.sites if counts is not None else (), frozenset(md.get('quiet_sites', ())))
 
 
 def graph_of(fn: ta.Callable[..., ta.Any]) -> str:
@@ -143,6 +165,7 @@ def graph_of(fn: ta.Callable[..., ta.Any]) -> str:
             profiles=lambda c: FeedbackProfile(callees[c]) if c in callees else None,
             observed=bool(md.get('observed')),
             despecialize=frozenset(md.get('despecialized', ())),
+            spliced=_spliced_of(md),
             dicts=(fn.__globals__, fn.__builtins__),  # type: ignore[attr-defined]
             site_plans=md.get('site_plans'),
         ))
@@ -216,6 +239,7 @@ def check(
                 site_plans=md.get('site_plans'),
                 observed=bool(md.get('observed')),
                 despecialize=frozenset(md.get('despecialized', ())),
+                spliced=_spliced_of(md),
             ).metadata
             forcings = [Forcing(leave=site) for site in range(plain['leaves'])]
             forcings += [Forcing(side=site) for site in range(plain['sides'])]
@@ -229,6 +253,7 @@ def check(
                     site_plans=md.get('site_plans'),
                     observed=bool(md.get('observed')),
                     despecialize=frozenset(md.get('despecialized', ())),
+                    spliced=_spliced_of(md),
                     force=force,
                     direct_entries=direct,
                 )
@@ -248,6 +273,7 @@ def check(
                 site_plans=md.get('site_plans'),
                 observed=True,
                 despecialize=frozenset(md.get('despecialized', ())),
+                spliced=_spliced_of(md),
                 direct_entries=direct,
             )
             _rt.attach_code(code, observed.mem, 0, observed.metadata, 0, False)
@@ -272,6 +298,7 @@ def check(
                 site_plans=md.get('site_plans'),
                 observed=bool(md.get('observed')),
                 despecialize=frozenset(md.get('despecialized', ())),
+                spliced=_spliced_of(md),
             )
             _RUNTIME.engine_compiled(code, last.metadata)
             _rt.attach_code(code, last.mem, 0, last.metadata, 0, False)

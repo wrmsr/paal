@@ -62,9 +62,14 @@ class Comment(Inst):
     """
     A diagnostic note, rendered ``# text`` (the comments switch, docs/47). It defines and uses nothing: every pass lets
     it through, and pyqbe either drops it or carries it to the asm beside its block's label - the code is the same.
+
+    `heading`: it says what the code after it is part of (an instruction of hir's graph), and is said again at the top
+    of every block opened under it - by the builder, by an expansion - since a block is laid out where the backend
+    puts it, a cold one after everything, and the asm's reader (x/hirlines.py) knows a block only by its comments.
     """
 
     text: str
+    heading: bool = False
 
 
 @dc.dataclass(frozen=True)

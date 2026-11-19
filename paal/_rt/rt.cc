@@ -1579,9 +1579,13 @@ paal_hir_finish_callee(
 {
     int nlocals = static_cast<int>(shape & 0xFFFF);
     int nstack = static_cast<int>((shape >> 16) & 0xFFFF);
-    int offset = static_cast<int>(shape >> 32);
+    int offset = static_cast<int>((shape >> 32) & 0x3FFFFFFF);
     PyCodeObject *code = reinterpret_cast<PyCodeObject *>(reinterpret_cast<PyFunctionObject *>(func)->func_code);
-    paal_hir_note_resume(tstate, caller);
+    // (bit 62: the way out is not counted - the engine has held this site's ways out against its executions, in
+    // code made for that, and kept the splice: docs/81)
+    if (!((shape >> 62) & 1)) {
+        paal_hir_note_resume(tstate, caller);
+    }
 
     // The frame, by the interpreter's own function for a call's (it takes another chunk of the data stack where
     // this one has no room): the callee's parameters as they now stand are its arguments - the code is one whose
@@ -3419,6 +3423,9 @@ paal_rt_get_entry_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("code_state_entry_offset", offsetof(PaalCodeState, entry));
     PAAL_LAYOUT("code_state_generation_offset", offsetof(PaalCodeState, generation));
     PAAL_LAYOUT("code_state_exact_args_offset", offsetof(PaalCodeState, exact_args));
+    PAAL_LAYOUT("code_state_code_offset", offsetof(PaalCodeState, code));
+    PAAL_LAYOUT("code_state_framesize_offset", offsetof(PaalCodeState, framesize));
+    PAAL_LAYOUT("code_state_nlocalsplus_offset", offsetof(PaalCodeState, nlocalsplus));
     // (the stubs - lowering.entries - find a code's state as paal_rt_find_code_state does; the index is reserved
     // at the first install: -1 before it, as a great unsigned number here, which no table is long enough for)
     PAAL_LAYOUT("code_extra_offset", offsetof(PyCodeObject, co_extra));

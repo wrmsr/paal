@@ -115,6 +115,11 @@ _LOOP_INTERRUPT_SCRIPT = textwrap.dedent(
     import itertools, signal, threading, time, sys
     from paal import install, shutdown, get_code_state
 
+    # (the interpreter's own handler, whatever was inherited: a process started in the background of a script has
+    # SIGINT ignored, its children too, and Python then installs no handler - the loop would spin for a reason
+    # that has nothing to do with it)
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+
     def drain(it):
         n = 0
         for _ in it:

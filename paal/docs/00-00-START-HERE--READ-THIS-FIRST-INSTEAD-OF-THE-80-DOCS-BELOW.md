@@ -683,9 +683,20 @@ step, without their answer. It is not the current priority; inlining is.
 
 - The callee-made frame and direct resume (docs/72 section 7, three questions). **Answered 2026-11-19: approved**,
   as proposed, behind a temporary `install(direct_entries=True)`; entries other than a function's start deferred
-  (docs/79 section 8 has the answers). **Built, docs/80**: a call that stays a call is 85 instructions cheaper, a
-  generator's step 55; still behind the switch, which waits for a run on the owner's M4. What a frame costs once
-  the runtime's questions are out of it - about 130 instructions - is docs/80 section 4.
+  (docs/79 section 8 has the answers). **Built, docs/80, and not a win**: a call that stays a call is 48 to 85
+  instructions cheaper, a request 1.5 to 5% fewer instructions - and http_ping takes 5% *longer*, the other
+  programs the same. The switch stays off until that is understood (docs/80 sections 10, 11); the owner's M4
+  passes its tests. Since docs/80 a change to generated code is judged by time on an idle machine and by the code
+  a request executes from, not by instructions stepped.
+  **Understood, docs/81**: the time went at the call sites - questions asked in line at each made a request
+  execute from 833 more cache lines of generated code. With the questions inside two shared entries direct
+  entries are level, not faster, and stay off. What came out of it is the rule everything after is judged by
+  (docs/81 section 2): on the real programs hir runs at about one instruction a cycle, and a 64-byte line of
+  generated code a request passes through costs some fifty cycles where an instruction costs a third of one.
+  `x/hirlines.py` says which instructions of hir's graph those lines are (docs/81 section 10: the embedded
+  lowering a fifth, guards a sixth, calls an eighth, giving references up a twelfth - after its layout, the
+  first thing the table found, took 6.5% off http_ping); that table, not a count of instructions, is the list of
+  what to do next.
 - Whether the hook-free session becomes the default, and what async needs first (generator slots are not wrapped;
   docs/70 section 10, docs/74). Per the owner, hook-free work is discussed before it is built.
 - Retiring the built-in first tier as hir's profile source in favour of the interpreter's own caches (docs/70

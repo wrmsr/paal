@@ -39,6 +39,7 @@ from ..mir.nodes import Bin
 from ..mir.nodes import Block
 from ..mir.nodes import Call
 from ..mir.nodes import Cmp
+from ..mir.nodes import Comment
 from ..mir.nodes import Const
 from ..mir.nodes import Copy
 from ..mir.nodes import Function
@@ -92,6 +93,8 @@ def _imm32(v: int) -> int:
     return v - (1 << 32) if v & 0x8000_0000 else v
 
 
+
+
 class Expander:
     """Rebuilds a function's blocks, splitting them wherever an expansion needs control flow."""
 
@@ -120,6 +123,9 @@ class Expander:
         self._blocks: list[Block] = []
         self._cur: Block | None = None
         self._n = 0
+        # the heading the instruction being expanded stands under (Comment.heading): said again in each block its
+        # expansion opens
+        self._heading: Comment | None = None
 
     # plumbing
 
@@ -141,6 +147,8 @@ class Expander:
             loop=(prev.loop if prev is not None else False) if loop is None else loop,
         )
         self._blocks.append(self._cur)
+        if self._heading is not None:
+            self._cur.insts.append(self._heading)
 
     @property
     def inline_refcounts(self) -> bool:
@@ -431,18 +439,29 @@ class Expander:
     def run(self) -> Function:
         out = Function(self._fn.name, self._fn.ret, list(self._fn.params), meta=dict(self._fn.meta))
         for blk in self._fn.blocks:
+            self._heading = None
             self.open(blk.label, cold=blk.cold, loop=blk.loop)
+            term = blk.term
+            last = blk.insts[-1] if blk.insts else None
             for inst in blk.insts:
                 if self._keep_frame_stores and isinstance(inst, (SetStackTop, SetInstrPtr)):
                     self.emit(inst)
                 elif isinstance(inst, Macro):
+                    if inst is last and type(inst) is SrCloseFast and isinstance(term, Jnz) and term.cond == inst.dst:
+                        # (its result is the block's branch: SrCloseFast's contract)
+                        _sr_close_fast_branch(self, inst, term.if_true, term.if_false)
+                        term = None
+                        continue
                     impl = _IMPLS.get(type(inst))
                     if impl is None:
                         raise TypeError(f'no expansion for macro {type(inst).__name__}')
                     impl(self, inst)
                 else:
+                    if isinstance(inst, Comment) and inst.heading:
+                        self._heading = inst
                     self.emit(inst)
-            self.cur.term = blk.term
+            if term is not None:
+                self.cur.term = term
         out.blocks = self._blocks
         return out
 
@@ -630,8 +649,10 @@ def _sr_close_fast(e: Expander, m: Macro) -> None:
                     e.call('paal_close_shared_quiet', [ref], d)
                     return d
 
+                # (another thread's object is the rare one of these, and the only one with a call in it: out of
+                # line - a close's site is then half the bytes on the way everything else takes, docs/81)
                 owner = e.load(e.addr(ref, lay.ob_tid_offset))
-                return e.select(e.cmp('cnel', owner, tid), shared, lambda: Const(1))
+                return e.select(e.cmp('cnel', owner, tid), shared, lambda: Const(1), cold_then=True)
 
             return e.select(e.cmp('cnew', local, _imm32(lay.immortal_refcnt_local)), mortal, lambda: Const(0))
 
@@ -641,6 +662,51 @@ def _sr_close_fast(e: Expander, m: Macro) -> None:
         e.copy(dst, counted())
     else:
         e.copy(dst, e.select(e.bin(And, ref, lay.stackref_tag_bits), lambda: Const(0), counted))
+
+
+def _sr_close_fast_branch(e: Expander, m: Macro, undone: str, done: str) -> None:
+    """
+    SrCloseFast where its result is its block's branch (`jnz result, undone, done`): no result is made - each arm
+    goes where the branch would have sent it. The same outcomes as _sr_close_fast, decided by the same facts.
+
+    Laid out for the reference that is this thread's and not its last (docs/81: a close is the commonest thing in
+    generated code a request passes through, and what costs there is the lines it lies on and the branches it
+    takes): three tests fall through to the decrement, and the decrement into what comes after the close. The
+    backend lays a branch's second target out next, so each test is written with the rare arm first.
+    """
+
+    ref, tid = m.args
+    lay = e.lay
+    if e.immortal_const(ref) is not None or e.tag(ref) is Tag.TAGGED:
+        e.cur.term = Jmp(done)
+        return
+    hot = e.cur.cold
+    if e.tag(ref) is not Tag.UNTAGGED:
+        counted = e.label()
+        e.cur.term = Jnz(e.bin(And, ref, lay.stackref_tag_bits), done, counted)
+        e.open(counted, cold=hot)
+    local_addr = e.addr(ref, lay.ob_ref_local_offset)
+    local = e.load(local_addr, Ty.W, 'loaduw')
+    # count_inline's order (docs/70): the immortal object leaves by one short branch, everything else that is not
+    # the decrement is out of line, and the decrement falls into what follows the close. One compare more than a
+    # range test for "not the last, not immortal" after the owner's; nothing to jump over (docs/81: 3.5% of a
+    # request of http_ping against that form).
+    mortal, mine, fast, shared = e.label(), e.label(), e.label(), e.label()
+    e.cur.term = Jnz(e.cmp('ceqw', local, _imm32(lay.immortal_refcnt_local)), done, mortal)
+    e.open(mortal, cold=hot)
+    owner = e.load(e.addr(ref, lay.ob_tid_offset))
+    # another thread's: its shared count, where the decrement runs nothing - the one arm with a call in it
+    e.cur.term = Jnz(e.cmp('cnel', owner, tid), shared, mine)
+    e.open(mine, cold=hot)
+    # this thread's, at its last local reference: the caller's
+    e.cur.term = Jnz(e.cmp('cultw', local, 2), undone, fast)
+    e.open(fast, cold=hot)
+    e.store(e.bin(Sub, local, 1, Ty.W), local_addr, Ty.W)
+    e.cur.term = Jmp(done)
+    e.open(shared, cold=True)
+    d = e.tmp()
+    e.call('paal_close_shared_quiet', [ref], d)
+    e.cur.term = Jnz(d, undone, done)
 
 
 def _sr_predicate(addr: ta.Callable[[], int], op: str) -> ta.Callable[[Expander, Macro], None]:

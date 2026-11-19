@@ -1,5 +1,7 @@
 """A code object to native code through the graph: lift, the passes, lower, the shared back end."""
+import ctypes
 import dataclasses as dc
+import sys
 import types
 import typing as ta
 
@@ -30,8 +32,11 @@ from ..ir.printing import format_graph
 from ..ir.verifying import verify
 from ..lifting.errors import HirUnsupportedError
 from ..lifting.lifter import lift
+from ..lifting.tracking import NO_SPLICED_SITES
+from ..lifting.tracking import SplicedSites
+from ..lowering.entries import CALL_FOUND
+from ..lowering.entries import CALL_KNOWN
 from ..lowering.entries import FOR_ITER_STUB
-from ..lowering.entries import direct_entry
 from ..lowering.entries import stubs
 from ..lowering.mirlowering import Lowerer
 from ..passes.base import Pass
@@ -44,8 +49,10 @@ from ..profiles.sites import Profile
 ##
 
 
-# a direct entry starts on a boundary of this many bytes, after the code it is an entry of
-_ENTRY_ALIGN = 16
+# Where a reference count is taken or dropped in line (cpy.pipeline.legalize): in every block not marked cold
+# ('hot'), in loops only ('loops'), everywhere (True), nowhere (False: a call each). A name of the module's so that
+# x/hirvary.py can time the others (docs/81).
+INLINE_REFCOUNTS: ta.Any = 'hot'
 
 
 KIND = 'hir'
@@ -135,6 +142,30 @@ def _call_plans(site_plans: SitePlans | None) -> CallPlans:
     )
 
 
+class SiteCounts:
+    """
+    The executions of the sites a compile counts (docs/81): a word a site, which the code adds to (ops.CountSite)
+    and the engine reads when it next looks at the function. Kept with the code's metadata: the code holds the
+    words' address.
+    """
+
+    def __init__(self, sites: ta.Sequence[int]) -> None:
+        super().__init__()
+
+        self.sites = tuple(sites)
+        self._buf = bytearray(8 * len(self.sites))
+        self._view = (ctypes.c_char * len(self._buf)).from_buffer(self._buf)  # (pins the bytearray)
+        self.addr = ctypes.addressof(self._view)
+
+    def read(self) -> dict[int, int]:
+        """Site (the offset of the instruction spliced) -> how many times it has run."""
+
+        return {
+            site: int.from_bytes(self._buf[8 * at:8 * at + 8], sys.byteorder)
+            for at, site in enumerate(self.sites)
+        }
+
+
 def build_graph(
         code: types.CodeType,
         profile: Profile,
@@ -145,6 +176,7 @@ def build_graph(
         dicts: tuple[dict, dict] | None = None,
         site_plans: SitePlans | None = None,
         despecialize: ta.AbstractSet[int] = frozenset(),
+        spliced: SplicedSites = NO_SPLICED_SITES,
 ) -> Graph:
     """
     The graph of `code` as it is lowered: lifted, then every pass, verified after each. `site_plans`: the built-in
@@ -167,6 +199,7 @@ def build_graph(
             site_plans.watch_dicts == (id(dicts[0]), id(dicts[1]))
         ),
         despecialize=despecialize,
+        spliced=spliced,
         calls=_call_plans(site_plans),
         # (the instructions the built-in tier has a fast path for, by what their site has seen: left with it)
         planned=(
@@ -193,6 +226,8 @@ def generate(
         force: Forcing | None = None,
         despecialize: ta.AbstractSet[int] = frozenset(),
         direct_entries: bool = False,
+        spliced: SplicedSites = NO_SPLICED_SITES,
+        site_counts: int | None = None,
 ) -> Generated:
     """
     The machine code for `code` on `target` (the native one unless said - the code only runs there). Raises
@@ -203,13 +238,16 @@ def generate(
     comments = comments_enabled()  # (diagnostics only: annotations, never different code - docs/47)
     graph = build_graph(
         code, profile, passes=passes, profiles=profiles, observed=observed, dicts=dicts, site_plans=site_plans,
-        despecialize=despecialize)
+        despecialize=despecialize, spliced=spliced)
     helpers = SymbolTable(_rt.get_helper_addrs())
     if direct_entries and target is None:
         # a loop's step over a generator goes through this engine's stub (lowering.entries), which resumes
         # compiled code directly and is the runtime's function for everything else (native code only: the stub is
         # this process's, and runs in it)
-        helpers[FOR_ITER_STUB] = stubs(SymbolTable(_rt.get_helper_addrs()), tgt).for_iter
+        made = stubs(SymbolTable(_rt.get_helper_addrs()), tgt)
+        helpers[CALL_KNOWN] = made.known
+        helpers[CALL_FOUND] = made.found
+        helpers[FOR_ITER_STUB] = made.for_iter
     globals_read = [
         op.instr.offset
         for b in graph.reachable() for op in b.ops
@@ -233,13 +271,14 @@ def generate(
         force_leave=force.leave if force is not None else None,
         force_side=force.side if force is not None else None,
         direct_entries=direct_entries,
+        site_counts=site_counts,
     )
     try:
         ir = lowerer.lower()
     except UnsupportedError as e:
         raise HirUnsupportedError(e.reason, e.detail) from None
     # reference counts inline on the paths that are not cold, calls behind them (docs/66)
-    mir = legalize(ir, helpers, inline_refcounts='hot')
+    mir = legalize(ir, helpers, inline_refcounts=INLINE_REFCOUNTS)
     if comments:
         mir.meta['symbols'] = {addr: name for name, addr in helpers.items()}
     ops = [op for b in graph.reachable() for op in b.ops if op.rep is not None or isinstance(op, Generic)]
@@ -261,12 +300,16 @@ def compile_code(
         force: Forcing | None = None,
         despecialize: ta.AbstractSet[int] = frozenset(),
         direct_entries: bool = False,
+        spliced: SplicedSites = NO_SPLICED_SITES,
 ) -> CompiledCode:
     """`generate` for the native target, as executable memory and the metadata the runtime keeps with it."""
 
+    # (code made to count its spliced sites' executions - docs/81 - adds to words kept with it)
+    counts = SiteCounts(spliced.counted) if spliced.counted else None
     gen = generate(
         code, profile, profiles=profiles, observed=observed, dicts=dicts, site_plans=site_plans, force=force,
-        despecialize=despecialize, direct_entries=direct_entries)
+        despecialize=despecialize, direct_entries=direct_entries, spliced=spliced,
+        site_counts=counts.addr if counts is not None else None)
     # Where the code can leave for the interpreter, by the instruction the interpreter then goes on from - which is
     # how the runtime counts a leave. Two kinds, told apart because what a storm at each asks for differs: a guard
     # that nothing took a frame object while Python ran (the answer is the lifter's `observed`), and everything
@@ -283,23 +326,13 @@ def compile_code(
                 site_leaves.add(op.instr.offset)
             elif op.state is not None:
                 site_leaves.add(op.state.instr.offset)
-    # The code's direct entry (lowering.entries), where it gets one: in the same allocation, after the code.
-    entry = direct_entry(
-        code, SymbolTable(_rt.get_helper_addrs()), get_native_target(), name=sym_name(code, 'direct'),
-    ) if direct_entries else None
-    entry_at = -(-len(gen.machine) // _ENTRY_ALIGN) * _ENTRY_ALIGN
-    mem = _rt.CodeMemory(entry_at + len(entry) if entry is not None else len(gen.machine))
+    mem = _rt.CodeMemory(len(gen.machine))
     mem.write(0, gen.machine)
-    if entry is not None:
-        mem.write(entry_at, entry)
     mem.make_executable()
     return CompiledCode(mem, {
         'kind': KIND,
         'qualname': code.co_qualname,
         'code_bytes': len(gen.machine),
-        # (where in the allocation the direct entry is, if the code got one)
-        'direct_at': entry_at if entry is not None else None,
-        'direct_bytes': len(entry) if entry is not None else 0,
         'typed': gen.typed,
         'generic': gen.generic,
         'leaves': gen.leaves,
@@ -307,6 +340,11 @@ def compile_code(
         'held_back': gen.graph.held_back,
         'observed': gen.graph.observed,
         'despecialized': tuple(sorted(gen.graph.despecialized)),
+        # the sites spliced with ways out of their own; those whose ways out are no longer counted; and, in code
+        # made to count, the counts (docs/81)
+        'spliced_sites': tuple(sorted(gen.graph.spliced)),
+        'quiet_sites': tuple(sorted(spliced.quiet)),
+        'site_counts': counts,
         'frame_guards': tuple(sorted(frame_guards)),
         'site_leaves': tuple(sorted(site_leaves)),
         'global_cells': gen.global_cells,

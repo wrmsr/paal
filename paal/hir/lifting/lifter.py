@@ -58,6 +58,7 @@ from ..ir.graphs import Return
 from ..ir.graphs import Send
 from ..ir.graphs import Term
 from ..ir.graphs import Yield
+from ..ir.ops import BackEdge
 from ..ir.ops import BoolNot
 from ..ir.ops import BoolOf
 from ..ir.ops import BoxBool
@@ -69,6 +70,7 @@ from ..ir.ops import Const
 from ..ir.ops import ConstBool
 from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
+from ..ir.ops import CountSite
 from ..ir.ops import Dup
 from ..ir.ops import FloatBinary
 from ..ir.ops import FloatCompare
@@ -114,6 +116,7 @@ from .errors import HirUnsupportedError
 from .leaves import LeafRules
 from .rules import Lifting
 from .tracking import NO_FINALIZER
+from .tracking import NO_SPLICED_SITES
 from .tracking import NUMBERS
 from .tracking import SAFE
 from .tracking import UNBOUND
@@ -122,6 +125,7 @@ from .tracking import Inline
 from .tracking import Local
 from .tracking import NotInlinedError
 from .tracking import Safe
+from .tracking import SplicedSites
 from .tracking import State
 from .tracking import TypeFact
 from .tracking import Unbound
@@ -131,6 +135,10 @@ from .tracking import is_pending
 
 
 ##
+
+
+# what a loop is made over -> the step the lowering has for it (lowering.loops)
+_LOOP_KINDS: ta.Mapping[type, str] = {list: 'list', tuple: 'tuple', range: 'range', types.GeneratorType: 'generator'}
 
 
 _CODEUNIT = object_layout().codeunit_size
@@ -179,10 +187,6 @@ _ZERO = 0.0  # (a float object to read a number that means nothing out of)
 # exception thrown into a suspended `yield from` or `await` - which only a throw() or a close() reaches, and those are
 # the interpreter's (docs/61).
 _INTERPRETED = frozenset({'CLEANUP_THROW'})
-
-# generic instructions whose Python runs on a side path of theirs, which writes pending locals back before it and
-# asks after the frame itself when it returns (the lowering's): they run with locals pending, and need no guard after
-_SIDE_PATH = frozenset({'JUMP_BACKWARD'})
 
 # the instructions whose typed forms stand behind guards on what the profile or a plan said - the ones a storm can
 # name, and that are then lifted as themselves
@@ -252,8 +256,12 @@ class Lifter(Lifting):
             despecialize: ta.AbstractSet[int] = frozenset(),
             calls: CallPlans = NO_CALL_PLANS,
             planned: ta.AbstractSet[int] = frozenset(),
+            spliced: SplicedSites = NO_SPLICED_SITES,
     ) -> None:
         super().__init__()
+
+        # what the engine says of the sites whose bodies are spliced in: counted, quiet (tracking.SplicedSites)
+        self._spliced = spliced
 
         # The instructions, by offset, whose typed forms kept leaving for the interpreter in code made before (the
         # engine's storms name them): each stays itself, whatever the profile says of it. A call so named is a call
@@ -602,6 +610,7 @@ class Lifter(Lifting):
                 ctx.resumed,
                 ctx.done,
                 ctx.window,
+                ctx.quiet,
             )
             return replace(ctx.call_state, drops=(*ctx.call_state.drops, *own), callee=callee)
         return FrameState(
@@ -771,12 +780,10 @@ class Lifter(Lifting):
             raise NotInlinedError(oi.name)
         n_in = oi.pops(instr.oparg)
         n_out = oi.pushes(instr.oparg) + more_out
-        side_path = oi.name in _SIDE_PATH and not self._observed
         quiet = self._runs_no_python(instr)
         if not quiet:
             self._state.types.clear()
-        if not side_path:
-            self._materialize_locals()
+        self._materialize_locals()
         self._materialize_stack()
         st = self._state
         if n_in > len(st.stack):
@@ -794,7 +801,7 @@ class Lifter(Lifting):
         if oi.name in _LOCAL_WRITERS:
             st.locals = [None] * len(st.locals)
             st.live.clear()
-        if not quiet and not side_path and oi.control == 'next':
+        if not quiet and oi.control == 'next':
             self._ran_python(then if then is not None else self._after(instr))
         return op
 
@@ -1284,8 +1291,9 @@ class Lifter(Lifting):
         if depth > _MAX_INLINE_DEPTH or not version or not self._plain(code):
             return False
         # (parameters the arguments do not reach are their defaults - the function's, as it is now: the guard on
-        # the function is on its version, which assigning `__defaults__` takes away)
-        defaults = func.__defaults__ or ()
+        # the function is on its version, which assigning `__defaults__` clears - or on this very tuple)
+        func_defaults = func.__defaults__
+        defaults = func_defaults or ()
         missing = code.co_argcount - nparams
         if missing < 0 or missing > len(defaults):
             return False
@@ -1313,12 +1321,22 @@ class Lifter(Lifting):
                     caller.stack[at] = entry = self._boxed(entry)
                 params.append(entry.value)
             call_state = self._frame_state(instr)
-            self._emit(GuardFunction(func=func, version=version, state=call_state))
+            self._emit(GuardFunction(
+                func=func, version=version, code=code, defaults=func_defaults, state=call_state,
+                # (a session with no hook: compiled functions are given this runtime's vectorcall)
+                own=_rt.entry_mode() == 'vectorcall'))
+            if func_defaults is not None:
+                self._graph.pins.append(func_defaults)  # (compared by address: it must not be another's)
             for default in defaults[len(defaults) - missing:] if missing else ():
                 params.append(self._emit(Const(obj=default, type=fixed_type(default))))
                 self._graph.pins.append(default)
             ctx = Inline(call_state, code.co_argcount, depth, func, window=window)
             if depth == 1:
+                # (the engine's say of this site - docs/81: its executions counted, in code made for that; or its
+                # ways out not counted any more)
+                if instr.offset in self._spliced.counted:
+                    self._emit(CountSite(index=self._spliced.counted.index(instr.offset)))
+                ctx.quiet = instr.offset in self._spliced.quiet
                 # (the block the caller goes on at when the interpreter has finished the callee: reached, as the
                 # graph has it, by a branch never taken - the ways there are the body's ways out, which are no
                 # edges of the graph)
@@ -1366,6 +1384,8 @@ class Lifter(Lifting):
             # (nothing of the body can fail to go on: the block is not one, and the body simply follows)
             start.term = Jump(target=check.not_none(start.term).successors()[0])
             resumed_at = None
+        if resumed_at is not None:
+            self._graph.spliced.add(instr.offset)  # (a leave counted at this instruction is a way out of the body)
 
         # each way out of the body, back in the caller: the call's operands gone, its result in their place
         ends: list[tuple[Block, State]] = []
@@ -1871,7 +1891,12 @@ class Lifter(Lifting):
             term = Jump(target=self._edge(self._cur, block.successors[0], self._state, two_way=False))
         elif control == 'jump':
             if last.opinfo.name == 'JUMP_BACKWARD':
-                self._generic(last)  # (the periodic check)
+                # the periodic check, with locals pending: written back on the way that may run Python, by the
+                # lowering - which then asks after the frame itself (ops.BackEdge)
+                if self._observed:
+                    self._materialize_locals()  # (nothing pending in a frame that is read again after)
+                self._materialize_stack()
+                self._emit(BackEdge(instr=last, state=self._frame_state(last)))
                 if self._observed:
                     self._forget()  # (it may run a signal's handler)
             term = Jump(target=self._edge(self._cur, block.successors[0], self._state, two_way=False))
@@ -2061,21 +2086,23 @@ class Lifter(Lifting):
             body=body_edge,
             exhausted_at=self._by_label[exhausted_label].instrs[0],
             body_at=self._by_label[body_label].instrs[0],
-            generator=self._iterates_generator(last),
+            kind=self._loop_kind(last),
         )
 
-    def _iterates_generator(self, for_iter: DecodedInstr) -> bool:
+    def _loop_kind(self, for_iter: DecodedInstr) -> str | None:
         """
-        Whether the loop `for_iter` steps has been made over a generator: what its GET_ITER - the nearest one before
-        it in the bytecode - was last seen to be handed. (A wrong answer costs time and nothing else: the lowering
-        asks the object itself.)
+        What the loop `for_iter` steps has been made over: what its GET_ITER - the nearest one before it in the
+        bytecode - was handed, where that has been one type of those the lowering has a path for. (A wrong answer
+        costs time and nothing else: the lowering asks the iterator itself.)
         """
 
         before = [i for i in self._decoded.instrs if i.offset < for_iter.offset and i.opinfo.name == 'GET_ITER']
         if not before:
-            return False
+            return None
         seen = self._profile.operand_types(before[-1].offset)
-        return seen is not None and len(seen) == 1 and seen[0] is types.GeneratorType
+        if seen is None or len(seen) != 1 or seen[0] is None:
+            return None
+        return _LOOP_KINDS.get(seen[0])
 
     def lift(self) -> Graph:
         code = self._code
@@ -2168,9 +2195,10 @@ def lift(
         despecialize: ta.AbstractSet[int] = frozenset(),
         calls: CallPlans = NO_CALL_PLANS,
         planned: ta.AbstractSet[int] = frozenset(),
+        spliced: SplicedSites = NO_SPLICED_SITES,
 ) -> Graph:
     return Lifter(
         code, decoded,
         nlocalsplus=nlocalsplus, profile=profile, profiles=profiles, observed=observed, dicts=dicts, fused=fused,
-        watched=watched, despecialize=despecialize, calls=calls, planned=planned,
+        watched=watched, despecialize=despecialize, calls=calls, planned=planned, spliced=spliced,
     ).lift()

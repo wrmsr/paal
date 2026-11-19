@@ -93,6 +93,9 @@ class SrCloseFast(Macro):
     A close made only where it runs nothing (docs/74): a tagged reference, an immortal object, one of this thread's
     that is not at its last local reference. Then the result is 0. Otherwise nothing has been done and the result is
     1: the reference is still the caller's, to close - with SrClose - where a deallocation may run.
+
+    Where the result is the last thing its block computes and what the block's `jnz` tests, it is used by nothing
+    else: the expansion makes no result there and sends each arm where the branch would (expand.py).
     """
 
     observes_frame = False

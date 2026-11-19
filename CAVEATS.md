@@ -142,7 +142,8 @@ each entry gets added when a case is met, without waiting for a full audit.
 - **Deep recursion uses the machine stack.** The interpreter makes a Python-to-Python call inside its own loop, on
   no machine stack at all, so with `sys.setrecursionlimit(100_000)` it recurses 90,000 deep in an 8 MB thread
   stack. Compiled code makes each call on the machine stack - about 150 bytes a level once the caller and callee
-  are both at the optimizing tier, several times that while calls still alternate with the interpreter - and at
+  are both at the optimizing tier (about 230 under hir's direct entries, which are off: docs/81), several times
+  that while calls still alternate with the interpreter - and at
   the stack's end raises `RecursionError: Stack overflow`, as the interpreter does for recursion through C. With
   the default limit of 1,000 nothing changes; a program that raises the limit past some tens of thousands and
   relies on reaching it needs a larger thread stack under paal (CPython's `test_call.test_super_deep`, docs/72).

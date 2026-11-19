@@ -95,6 +95,17 @@ class FunctionCode:
 
 
 @dc.dataclass(frozen=True)
+class ExecutedCode:
+    """One function's machine code and what of it ran (measure(detail=True)): for attributing it (x/hirlines.py)."""
+
+    qualname: str
+    kind: str
+    entry: int
+    code: bytes
+    counts: ta.Mapping[int, int]  # offset of an instruction that ran -> how many times
+
+
+@dc.dataclass(frozen=True)
 class CFunction:
     library: str       # the region's name ('python', 'paal _rt', 'libc', ...)
     name: str          # from the file's symbol table ('?' where it has no symbol for the address: PLT stubs, mostly)
@@ -107,6 +118,7 @@ class Footprint:
     regions: tuple[Region, ...]        # by instructions, descending
     functions: tuple[FunctionCode, ...]  # generated code entered, by executed bytes, descending
     c_functions: tuple[CFunction, ...] = ()  # the instructions outside generated code, by function, descending
+    executed: tuple[ExecutedCode, ...] = ()  # (measure(detail=True))
 
     def region(self, name: str) -> Region:
         return next((r for r in self.regions if r.name == name), Region(name, 0, 0, 0))
@@ -227,7 +239,12 @@ def _instruction_starts(code: bytes) -> list[int]:
     return [d.address for d in disassemble(arch, code, forensic=True)]
 
 
-def measure(prepare: ta.Callable[[], ta.Callable[[], ta.Any]], *, max_instructions: int = 200_000_000) -> Footprint:
+def measure(
+        prepare: ta.Callable[[], ta.Callable[[], ta.Any]],
+        *,
+        max_instructions: int = 200_000_000,
+        detail: bool = False,
+) -> Footprint:
     """
     Step `prepare()()`: in a forked child, `prepare` readies the work (installs the JIT, warms up - it may start
     threads; the session it installs is left running) and returns the callable whose one call is then stepped.
@@ -315,7 +332,7 @@ def measure(prepare: ta.Callable[[], ta.Callable[[], ta.Any]], *, max_instructio
         except OSError:
             pass
 
-    return _report(pcs, maps, file_starts, functions, code)
+    return _report(pcs, maps, file_starts, functions, code, detail=detail)
 
 
 def _report(
@@ -324,6 +341,8 @@ def _report(
         file_starts: ta.Mapping[str, int],
         functions: list[tuple[int, int, str, str]],
         code: ta.Mapping[int, bytes],
+        *,
+        detail: bool = False,
 ) -> Footprint:
     starts = [m[0] for m in maps]
     n: collections.Counter[str] = collections.Counter()
@@ -375,7 +394,11 @@ def _report(
         fns.append(FunctionCode(qualname, kind, size, sum(offs.values()), executed))
     fns.sort(key=lambda f: -f.executed)
     c_functions = tuple(CFunction(lib, sym, count) for (lib, sym), count in cfn.most_common())
-    return Footprint(len(pcs), regions, tuple(fns), c_functions)
+    ran = tuple(
+        ExecutedCode(functions[j][3], functions[j][2], functions[j][0], code[functions[j][0]], dict(offs))
+        for j, offs in fpcs.items() if functions[j][0] in code
+    ) if detail else ()
+    return Footprint(len(pcs), regions, tuple(fns), c_functions, ran)
 
 
 def render(fp: Footprint, *, top: int = 12) -> str:

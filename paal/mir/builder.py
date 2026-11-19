@@ -50,6 +50,9 @@ class FunctionBuilder:
         self._n = 0
         self._cur: Block | None = None
         self._cold_labels: set[str] = set()
+        # the heading every block opened from here on starts with (Comment.heading) - nothing unless comments are on
+        self._block_note: str | None = None
+        self._headings = 0
         # whether the blocks opened from now on belong to a loop's body (Block.loop, docs/56): set by the producer
         self.in_loop = False
 
@@ -68,6 +71,8 @@ class FunctionBuilder:
         b = Block(label, cold=cold or label in self._cold_labels, loop=self.in_loop)
         self._fn.blocks.append(b)
         self._cur = b
+        if self._block_note is not None:
+            self._emit(Comment(self._block_note, heading=True))
         return b
 
     def mark_cold(self, label: str) -> None:
@@ -95,6 +100,20 @@ class FunctionBuilder:
 
         if self._fn.meta.get('comments'):
             self._emit(Comment(text))
+
+    def heading(self, text: str, *, here: bool = True) -> None:
+        """
+        What the code from here on is part of (Comment.heading; nothing unless comments are on): a note `text #n` -
+        numbered, so two of a kind in a row are told apart - at the top of each block opened under it and, with
+        `here`, at this point of the current one.
+        """
+
+        if not self._fn.meta.get('comments'):
+            return
+        self._headings += 1
+        self._block_note = f'{text} #{self._headings}'
+        if here:
+            self._emit(Comment(self._block_note, heading=True))
 
     # value-producing instructions return their result temp
 

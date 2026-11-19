@@ -50,6 +50,7 @@ from ..ir.graphs import Raise
 from ..ir.graphs import Return
 from ..ir.graphs import Send
 from ..ir.graphs import Yield
+from ..ir.ops import BackEdge
 from ..ir.ops import BoolNot
 from ..ir.ops import BoolOf
 from ..ir.ops import BoxBool
@@ -60,6 +61,7 @@ from ..ir.ops import Const
 from ..ir.ops import ConstBool
 from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
+from ..ir.ops import CountSite
 from ..ir.ops import Dup
 from ..ir.ops import FloatBinary
 from ..ir.ops import FloatCompare
@@ -99,13 +101,15 @@ from ..lifting.errors import HirUnsupportedError
 from . import attributes as _attributes  # noqa: F401  (its rules)
 from . import calls as _calls  # noqa: F401  (its rules)
 from . import leaves as _leaves  # noqa: F401  (its rules)
-from .entries import FOR_ITER_STUB
+from .entries import layout as entry_layout
+from .loops import Step
+from .loops import for_iter
 from .rules import RULES
 from .rules import Emitter
 
 
-##
-
+# paal_hir_finish_callee's `shape`: the bit that says the way out is not counted (CalleeFrame.quiet)
+_QUIET = 1 << 62
 
 _OBJ = object_layout()
 _LONG = _rt.get_long_layout()
@@ -140,35 +144,13 @@ class _Host(_Lowering):
     """
     The baseline lowering, kept to lower one generic instruction at a time into this compile's function.
 
-    Two of its instructions run Python only on a side path of theirs: a back-edge's periodic check, FOR_ITER where
-    the iterator is not one it advances itself. The baseline has hooks on exactly those paths, for its own deferred
-    locals (docs/48): what is pending is written back before the call, and what the code after relies on is read
-    back after. Here the first writes this graph's pending locals back (`side_flush`, the lowering's), and the
-    second asks whether the Python that ran took a frame object - through which alone it can have written a local -
-    and hands the frame to the interpreter if so.
+    Its two instructions that run Python only on a side path of their own - FOR_ITER, and a back-edge's periodic
+    check - are this engine's since docs/81 (lowering.loops), and with them went the baseline's hooks for such
+    paths: nothing it lowers here has locals pending across it (its deferred-locals machinery is off).
     """
 
-    side_active: bool = False
-    side_flush: ta.Callable[[], None] | None = None  # (taken by the first path that asks: the one before the call)
-    side_firsts: ta.Mapping[str, DecodedInstr] = {}  # a label of the graph's -> where the interpreter enters it
-
     def _fl_active(self) -> bool:
-        return self.side_active
-
-    def _fl_flush_side(self) -> None:
-        flush, self.side_flush = self.side_flush, None
-        if flush is not None:
-            flush()
-
-    def _fl_reload(self, bail: str) -> None:
-        frame_obj = self._b.load(self._b.add(self._b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
-        none = self._new_cont()
-        self._b.jnz_nonnull(frame_obj, bail, none)
-        self._b.block(none)
-
-    def _first_of(self, label: str) -> DecodedInstr:
-        first = self.side_firsts.get(label)
-        return first if first is not None else super()._first_of(label)
+        return False
 
 
 class _Refill(ta.NamedTuple):
@@ -211,8 +193,12 @@ class Lowerer(Emitter):
             force_leave: int | None = None,
             force_side: int | None = None,
             direct_entries: bool = False,
+            site_counts: int | None = None,
     ) -> None:
         super().__init__()
+
+        # where the compile's counts of its spliced sites' executions are, in code made to count them (docs/81)
+        self._site_counts = site_counts
 
         # For tests (docs/74): the `force_leave`-th instruction that can leave to the interpreter always does. The
         # code after it is what a compile with no such thing has; nothing reaches it. And the `force_side`-th
@@ -371,6 +357,9 @@ class Lowerer(Emitter):
     def helper(self, name: str) -> Temp:
         return self._lo._fnptr(self._h[name])  # noqa: SLF001
 
+    def has_helper(self, name: str) -> bool:
+        return name in self._h
+
     def fn(self, addr: int) -> Temp:
         return self._lo._fnptr(addr)  # noqa: SLF001
 
@@ -397,6 +386,10 @@ class Lowerer(Emitter):
     @property
     def entry_breaker(self) -> MirValue:
         return check.not_none(self._lo._entry_ivers)  # noqa: SLF001
+
+    @property
+    def trips(self) -> Temp:
+        return check.not_none(self._trips)
 
     @property
     def tid(self) -> MirValue:
@@ -460,6 +453,7 @@ class Lowerer(Emitter):
         # a block of the graph, entered from the frame - is gone to.
         b = self._b
         h = pad.handler
+        b.heading('hir (handler)', here=False)
         b.block(pad.label, cold=True)
         b.call(
             self.helper('paal_traceback_here'),
@@ -690,6 +684,7 @@ class Lowerer(Emitter):
         call = state.instr
         window = callee.window
         base = len(state.stack) - window
+        b.heading('hir (way out)', here=False)
         b.block(leaving.label, cold=True)
         objects = self._flush(state)
         made: list[MirValue] = []  # the objects made of the stack's machine numbers, for as long as the callee runs
@@ -709,7 +704,10 @@ class Lowerer(Emitter):
             for at, ref in enumerate(made_window):
                 b.store(ref, self._slot(self._nlp + base + at), ty=Ty.L)
             self._lo._sync_sp(len(state.stack))  # noqa: SLF001
-            b.call(self.helper('paal_hir_note_resume'), [(Ty.L, tstate), (Ty.L, frame)], ty=None)
+            if not callee.quiet:
+                # (counted as a leave of this code is, at the call - until the engine has held the count against
+                # the site's executions and kept the splice: docs/81)
+                b.call(self.helper('paal_hir_note_resume'), [(Ty.L, tstate), (Ty.L, frame)], ty=None)
             if call.opinfo.name == 'CALL':
                 result = check.not_none(b.call(
                     self.helper('paal_call_py'),
@@ -752,6 +750,8 @@ class Lowerer(Emitter):
             for at, ref in enumerate(refs):
                 b.store(ref, b.add(home, 8 * at), ty=Ty.L)
             shape = len(callee.locals) | (len(callee.stack) << 16) | (callee.instr.resume_offset << 32)
+            if callee.quiet:
+                shape |= _QUIET  # (not counted: as above)
             result = check.not_none(b.call(
                 self.helper('paal_hir_finish_callee'),
                 [
@@ -784,6 +784,7 @@ class Lowerer(Emitter):
         if state.callee is not None:
             self._emit_resuming(leaving)
             return
+        self._b.heading('hir (leave)', here=False)
         self._b.block(leaving.label, cold=True)
         # the objects first: each may be a call, made while the frame still shows what it showed
         objects = self._flush(state)
@@ -863,6 +864,8 @@ class Lowerer(Emitter):
         b = self._b
         out: MirValue | None = None
         forced = False
+        # (diagnostics: nothing unless comments are on - docs/47. What x/hirlines.py reads the asm by.)
+        b.heading(f'hir Generic {op.instr.opinfo.name}' if isinstance(op, Generic) else f'hir {op.mnemonic}')
         can_leave = isinstance(op, _CAN_LEAVE) or op.LEAVES
         if op.state is not None and can_leave and not (isinstance(op, FloatBinary) and op.op != 'div'):
             forced = self.leaves == self._force_leave
@@ -1007,12 +1010,32 @@ class Lowerer(Emitter):
             out = self._read_global(op)
         elif isinstance(op, GuardFunction):
             state = check.not_none(op.state)
-            version = b.load_u32(b.copy(id(op.func) + _OBJ.function_version_offset))
-            self._must(b.cmp('ceqw', version, op.version, ty=Ty.W), state)
+            func_at = id(op.func)
+            if not op.own:
+                # its version, as it was (ops.GuardFunction)
+                version = b.load_u32(b.copy(func_at + _OBJ.function_version_offset))
+                self._must(b.cmp('ceqw', version, op.version, ty=Ty.W), state)
+            else:
+                # a session with no hook, where a compiled function has no version: what the version stood for -
+                # its code, its defaults, and a vectorcall that is this runtime's or the one it was made with
+                lay = entry_layout()
+                self._must(b.cmp(
+                    'ceql', b.load(b.copy(func_at + _OBJ.function_code_offset), ty=Ty.L), id(op.code), ty=Ty.W),
+                    state)
+                self._must(b.cmp(
+                    'ceql', b.load(b.copy(func_at + _OBJ.function_defaults_offset), ty=Ty.L),
+                    id(op.defaults) if op.defaults is not None else 0, ty=Ty.W), state)
+                vectorcall = b.load(b.copy(func_at + lay.function_vectorcall_offset), ty=Ty.L)
+                ours, made_with = self._cont(), self._cont()
+                b.jnz(b.cmp('ceql', vectorcall, lay.function_paal_vectorcall_addr, ty=Ty.W), ours, made_with)
+                b.block(made_with)
+                self._must(b.cmp('ceql', vectorcall, lay.function_default_vectorcall_addr, ty=Ty.W), state)
+                b.jmp(ours)
+                b.block(ours)
             # ... and nothing is monitoring the function's code itself (sys.monitoring.set_local_events): a body
-            # spliced in has no frame for its events to come from, so the call is the interpreter's. (The code is
-            # the function's while its version stands. Eleven bytes of tools by event, read as two words.)
-            monitoring = b.load(b.copy(id(op.func.__code__) + _OBJ.code_monitoring_offset), ty=Ty.L)
+            # spliced in has no frame for its events to come from, so the call is the interpreter's. (The code
+            # is the function's: just asked. Eleven bytes of tools by event, read as two words.)
+            monitoring = b.load(b.copy(id(op.code) + _OBJ.code_monitoring_offset), ty=Ty.L)
             watched = self._cont(cold=True)
             quiet = self._cont()
             b.jnz_nonnull(monitoring, watched, quiet)
@@ -1022,6 +1045,10 @@ class Lowerer(Emitter):
             self._must(b.cmp('ceql', any_tool, 0, ty=Ty.W), state)
             b.jmp(quiet)
             b.block(quiet)
+        elif isinstance(op, CountSite):
+            # one more execution of a site being counted (docs/81): a word of the compile's own, this thread's add
+            word = b.copy(check.not_none(self._site_counts) + 8 * op.index)
+            b.store(b.add(b.load(word, ty=Ty.L), 1), word, ty=Ty.L)
         elif isinstance(op, Resumed):
             out = b.sr_steal(b.load(check.not_none(self._resumed_home), ty=Ty.L))
             if op.observed:
@@ -1187,43 +1214,13 @@ class Lowerer(Emitter):
         b.jmp(cont)
         b.block(cont)
 
-    def _on_side_path(
-            self,
-            state: FrameState,
-            firsts: ta.Mapping[str, DecodedInstr],
-            lower: ta.Callable[[], ta.Any],
-    ) -> ta.Any:
-        """
-        Lower (with `lower`) an instruction of the baseline's whose Python runs on a side path of its own: see _Host.
-        """
-
-        lo = self._lo
-        lo.side_active = True
-
-        def flush() -> None:
-            self._flush(state)
-
-        lo.side_flush = flush
-        lo.side_firsts = firsts
-        lo._fl_dirty = {0}  # noqa: SLF001  (the baseline's "something is deferred here")
-        try:
-            return lower()
-        finally:
-            lo.side_active = False
-            lo.side_flush = None
-            lo.side_firsts = {}
-            lo._fl_dirty = set()  # noqa: SLF001
-
     def _generic(self, op: Generic) -> MirValue | None:
         instr = op.instr
         oi = instr.opinfo
         state = check.not_none(op.state)
         self._sync(state)
         self._lo._note(instr)  # noqa: SLF001
-        if oi.name == 'JUMP_BACKWARD' and not self._graph.observed:
-            env = self._on_side_path(state, {}, lambda: self._lo._instr(instr))  # noqa: SLF001
-        else:
-            env = self._lo._instr(instr)  # noqa: SLF001
+        env = self._lo._instr(instr)  # noqa: SLF001
         self._forget_from(len(state.stack) - oi.pops(instr.oparg))
         if oi.control == 'branch':
             return env[oi.branch_flag]
@@ -1250,6 +1247,7 @@ class Lowerer(Emitter):
     def _block(self, block: Block) -> None:
         b = self._b
         b.in_loop = block.loop
+        b.heading('hir (block)', here=False)
         b.block(self._label(block))
         self._held = {}
         for phi in block.phis:
@@ -1257,6 +1255,7 @@ class Lowerer(Emitter):
         for op in block.ops:
             self._op(op)
         term = block.term
+        b.heading(f'hir {type(term).__name__}')
         if isinstance(term, Jump):
             self._jump(block, term.target)
         elif isinstance(term, Branch):
@@ -1298,23 +1297,24 @@ class Lowerer(Emitter):
             self._sync(term.state)
             self._lo._note(term.instr)  # noqa: SLF001
             exhausted, body = self._label(term.exhausted), self._label(term.body)
-            # Where the loop has been seen made over a generator, its step is this engine's stub (lowering.entries:
-            # the generator's compiled code resumed directly; anything else, the runtime's step). The baseline's
-            # lowering calls the runtime's step by its name among the helpers: for this one instruction the stub
-            # goes by that name.
-            step = self._h['paal_for_iter']
-            if term.generator and self._direct_entries and FOR_ITER_STUB in self._h:
-                self._h['paal_for_iter'] = self._h[FOR_ITER_STUB]
-            try:
-                if self._graph.observed:
-                    self._lo._lower_for_iter(term.instr, (exhausted, body))  # noqa: SLF001
-                else:
-                    self._on_side_path(
-                        term.state,
-                        {exhausted: term.exhausted_at, body: term.body_at},
-                        lambda: self._lo._lower_for_iter(term.instr, (exhausted, body)))  # noqa: SLF001
-            finally:
-                self._h['paal_for_iter'] = step
+            state = term.state
+
+            def flush() -> None:
+                self._flush(state)
+
+            for_iter(self, Step(
+                instr=term.instr,
+                depth=term.instr.stack_depth,
+                exhausted=exhausted,
+                body=body,
+                exhausted_at=term.exhausted_at,
+                body_at=term.body_at,
+                kind=term.kind,
+                raised=self.raised(term.instr, state),
+                # (locals pending are written back on the path that may run Python, and the frame asked after
+                # when it returns; an observed graph has none pending and reads the frame again each way out)
+                flush=None if self._graph.observed else flush,
+            ))
         else:
             raise TypeError(term)
 
@@ -1322,6 +1322,7 @@ class Lowerer(Emitter):
         # A handler's block (docs/74): a landing pad has unwound the frame's stack to the handler's level and pushed
         # the exception, exactly as the interpreter's unwinder does. The handler is a block of the graph, entered
         # here; one the graph does not have is the interpreter's to run.
+        self._b.heading('hir (handler)', here=False)
         self._b.block(f'bb{target}', cold=True)
         entry = self._handler_entries.get(target)
         if entry is not None:
@@ -1334,8 +1335,6 @@ class Lowerer(Emitter):
         lo = self._lo
         b = self._b
         order = self._graph.reachable()
-        generics = [op.instr for blk in order for op in blk.ops if isinstance(op, Generic)]
-
         b.block('start')
         if lo._header is not None:  # noqa: SLF001
             b.comment(lo._header)  # noqa: SLF001
@@ -1348,13 +1347,15 @@ class Lowerer(Emitter):
             b.load(b.add(lo._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L),  # noqa: SLF001
             ~_OBJ.eval_events_mask)
         lo._periodic_countdown = None  # noqa: SLF001
-        if any(i.opinfo.name == 'JUMP_BACKWARD' for i in generics):
-            lo._periodic_countdown = b.alloc8(8)  # noqa: SLF001
+        # the count of trips round a loop to the next full periodic check (ops.BackEdge)
+        self._trips: Temp | None = None
+        if any(isinstance(op, BackEdge) for blk in order for op in blk.ops):
+            self._trips = b.alloc8(8)
             # (1: the first back-edge of an invocation makes the full check - but not where an invocation is a
             # generator's resumption, which comes through the runtime's own: docs/69)
             root = self._graph.entry.term
             resumed = isinstance(root, Dispatch) and bool(root.resumes)
-            b.store(PERIODIC_EVERY if resumed else 1, lo._periodic_countdown, ty=Ty.L)  # noqa: SLF001
+            b.store(PERIODIC_EVERY if resumed else 1, self._trips, ty=Ty.L)
         # what the optimizing tier's call plans run in (its prologue's, docs/45-54): a word the builtin paths meet
         # in, the direct C calls' argument vector, and a scratch frame for each body spliced in
         spliced = [
@@ -1434,6 +1435,7 @@ class Lowerer(Emitter):
             for target in sorted(targets() - done):
                 done.add(target)
                 self._handler(target)
+        b.heading('hir (handler)', here=False)
         for spec in lo._pad_specs:  # noqa: SLF001
             lo._emit_pad(spec)  # noqa: SLF001
         for pad in self._pad_specs:
@@ -1444,6 +1446,7 @@ class Lowerer(Emitter):
             b.call(self._fn('Py_FatalError'), [(Ty.L, MirConst(ctypes.addressof(_OOM_MESSAGE)))], ty=None)
             b.ret(0)
 
+        b.heading('hir (error exit)', here=False)
         b.block(ERROR_LABEL, cold=True)
         lo._emit_traceback_here()  # noqa: SLF001
         b.jmp(ERROR_RAW_LABEL)

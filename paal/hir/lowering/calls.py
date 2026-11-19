@@ -20,8 +20,8 @@ from ..ir.ops import IsInstanceKnown
 from ..ir.ops import TypeOf
 from ..ir.ops import WeakrefGet
 from ..ir.states import FrameState
-from .entries import NOT_TAKEN
-from .entries import layout
+from .entries import CALL_FOUND
+from .entries import CALL_KNOWN
 from .rules import Emitter
 from .rules import lowers
 
@@ -151,21 +151,18 @@ def _result(e: Emitter, op: Call, state: FrameState, n_in: int, ref: MirValue, *
 def _call(e: Emitter, op: Call) -> MirValue | None:
     b = e.b
     state, n_in, window = _window(e, op)
-    direct = not op.kw and e.direct_entries and layout().code_extra_index < 1 << 63
-    callee = e.obj(op.args[0]) if direct else None
     e.call_out(op.instr, state)
-    done = e.cont()
-    if callee is not None:
-        # what is called is not known here - but where it is a function whose code has a direct entry, that
-        _direct(e, op, callee, window, state, n_in, done)
-    res = _taking(e, op, 'paal_call_kw_py' if op.kw else 'paal_call_py', window)
+    if not op.kw and e.has_helper(CALL_FOUND):
+        # (what is called is not known here: where it turns out to be a function whose code can be entered directly,
+        # the entry does - lowering.entries - and is the runtime's call for anything else. The site is as it was:
+        # one call, one argument more)
+        res = _taking(e, op, CALL_FOUND, window, (Ty.L, e.tid))
+    else:
+        res = _taking(e, op, 'paal_call_kw_py' if op.kw else 'paal_call_py', window)
     ok = e.cont()
     b.jnz_nonnull(res, ok, e.raised(op.instr, state, taken=n_in))
     b.block(ok)
-    b.store(res, e.meet, ty=Ty.L)
-    b.jmp(done)
-    b.block(done)
-    return _result(e, op, state, n_in, b.sr_steal(b.load(e.meet, ty=Ty.L)), lent=False)
+    return _result(e, op, state, n_in, b.sr_steal(res), lent=False)
 
 
 @lowers(CallKnown)
@@ -209,9 +206,12 @@ def _call_known(e: Emitter, op: CallKnown) -> MirValue | None:
     arms.append((general, True, 'paal_call_py', False))
     for label, cold, helper, pinned in arms:
         b.block(label, cold=cold)
-        if helper == 'paal_call_known' and e.direct_entries:
-            _direct(e, op, callee, window, state, n_in, done)
-        more = [(Ty.L, b.copy(op.state_addr))] if pinned else []
+        more: list[tuple[Ty, MirValue]] = [(Ty.L, b.copy(op.state_addr))] if pinned else []
+        if helper == 'paal_call_known' and e.has_helper(CALL_KNOWN):
+            # (the direct entry in paal_call_known's place - lowering.entries: its arguments and the thread's id,
+            # its contract, and itself for whatever the entry does not take)
+            helper = CALL_KNOWN
+            more.append((Ty.L, e.tid))
         res = _taking(e, op, helper, window, *more)
         ok = e.cont(cold=cold)
         b.jnz_nonnull(res, ok, e.raised(op.instr, state, taken=n_in))
@@ -220,80 +220,6 @@ def _call_known(e: Emitter, op: CallKnown) -> MirValue | None:
         b.jmp(done)
     b.block(done)
     return _result(e, op, state, n_in, b.sr_steal(b.load(e.meet, ty=Ty.L)), lent=False)
-
-
-def _direct(
-        e: Emitter,
-        op: Call,
-        callee: MirValue,
-        window: Temp,
-        state: FrameState,
-        n_in: int,
-        done: str,
-) -> None:
-    """
-    The callee's direct entry, tried first (lowering.entries, docs/80): the arguments are exactly the parameters
-    here, and the callee - if it has such an entry - makes its own frame from the window. What is asked at the
-    call: that the code has an entry (one load of its state); that the eval breaker is what it was when this frame
-    was entered - nothing pending, and the instrumentation version not moved, which is what lets a frame entered
-    natively enter its callee natively; that the function is called by pushing its frame (its vectorcall is the one
-    every function is made with, or the one this runtime gives it: PyFunction_SetVectorcall is honoured). Any "no",
-    or the entry answering that it did not make the call, and the block goes on to the runtime's call.
-
-    At a site that has settled on one function (CallKnown) the code's state is a constant, and the callable has
-    been found to be a function running that code. At any other (Call) the callable is asked whether it is a
-    function at all, its code's state is found through the code (as the runtime finds it: paal_rt_find_code_state,
-    the loads plain - lowering.entries on why), and the arguments are counted against the parameters - with the
-    self slot, filled or not as it is found.
-    """
-
-    b = e.b
-    lay = layout()
-    today = e.cont()
-
-    def must(flag: MirValue) -> None:
-        on = e.cont()
-        b.jnz(flag, on, today)
-        b.block(on)
-
-    if isinstance(op, CallKnown):
-        entry = b.load(b.copy(op.state_addr + lay.code_state_direct_offset), ty=Ty.L)
-        must(b.cmp('cnel', entry, 0, ty=Ty.W))
-        # (the arguments: after the callable and the self slot, or from the self slot where it holds a self)
-        arguments = b.add(window, 8 if op.has_self else 16)
-    else:
-        must(b.cmp('ceql', _type(e, callee), _OBJ.function_type_addr, ty=Ty.W))
-        extra = b.load(b.add(b.load(b.add(callee, _OBJ.function_code_offset), ty=Ty.L), lay.code_extra_offset))
-        must(b.cmp('cnel', extra, 0, ty=Ty.W))  # (a word of its own: a branch on the pointer tests its lower half)
-        must(b.cmp('csgtl', b.load(b.add(extra, lay.code_extra_size_offset)), lay.code_extra_index, ty=Ty.W))
-        code_state = b.load(b.add(extra, lay.code_extra_entries_offset + lay.code_extra_index * 8))
-        must(b.cmp('cnel', code_state, 0, ty=Ty.W))
-        entry = b.load(b.add(code_state, lay.code_state_direct_offset), ty=Ty.L)
-        must(b.cmp('cnel', entry, 0, ty=Ty.W))
-        has_self = b.cmp('cnel', b.load(b.add(window, 8), ty=Ty.L), b.sr_null(), ty=Ty.L)
-        exact = b.load(b.add(code_state, lay.code_state_exact_args_offset), ty=Ty.L, op='loadsw')
-        must(b.cmp('ceql', exact, b.add(has_self, op.instr.oparg), ty=Ty.W))
-        arguments = b.sub(b.add(window, 16), b.mul(has_self, 8))
-    breaker = b.load(b.add(e.tstate, lay.tstate_eval_breaker_offset), ty=Ty.L)
-    must(b.cmp('ceql', breaker, e.entry_breaker, ty=Ty.W))
-    vectorcall = b.load(b.add(callee, lay.function_vectorcall_offset), ty=Ty.L)
-    call, given = e.cont(), e.cont()
-    b.jnz(b.cmp('ceql', vectorcall, lay.function_default_vectorcall_addr, ty=Ty.W), call, given)
-    b.block(given)
-    b.jnz(b.cmp('ceql', vectorcall, lay.function_paal_vectorcall_addr, ty=Ty.W), call, today)
-    b.block(call)
-    res = check.not_none(b.call(
-        entry,
-        [(Ty.L, e.tstate), (Ty.L, e.frame), (Ty.L, window), (Ty.L, arguments), (Ty.L, e.tid)],
-        ty=Ty.L,
-    ))
-    must(b.cmp('cnel', res, NOT_TAKEN, ty=Ty.W))
-    made = e.cont()
-    b.jnz_nonnull(res, made, e.raised(op.instr, state, taken=n_in))
-    b.block(made)
-    b.store(res, e.meet, ty=Ty.L)
-    b.jmp(done)
-    b.block(today)
 
 
 def _c_stack_ok(e: Emitter, otherwise: str) -> None:

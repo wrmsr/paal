@@ -1,0 +1,280 @@
+# ruff: noqa: ANN001, ANN201, ANN202, ANN204, S101
+"""
+FOR_ITER as this engine lowers it (paal.hir.lowering.loops): the step of the loop there is - a list's, a tuple's, a
+range's in line, a generator's through the stub, by what the profile saw the loop made over - with the runtime's
+step behind it for whatever comes instead. Held to the interpreter with each kind of loop handed every other kind
+of iterable, an iterator that raises, one that looks at the frame, a list that changes under the loop.
+"""
+import pytest
+
+from ..testing import check
+from ..testing import drive
+from ..testing import graph_of
+from ..testing import hir_session
+
+
+##
+
+
+_SRC = """
+import sys
+
+
+def total(xs):
+    n = 0
+    for x in xs:
+        n += x
+    return n
+
+
+def pairs(xs):
+    out = []
+    for i, x in enumerate(xs):
+        out.append((i, x))
+    return out
+
+
+def nested(rows):
+    n = 0
+    for row in rows:
+        for x in row:
+            n += x
+    return n
+
+
+def counted(n):
+    t = 0
+    for i in range(n):
+        t += i
+    return t
+
+
+def stepped(a, b, c):
+    out = []
+    for i in range(a, b, c):
+        out.append(i)
+    return out
+
+
+def early(xs, stop):
+    seen = []
+    for x in xs:
+        if x == stop:
+            break
+        seen.append(x)
+    else:
+        seen.append('all')
+    return seen
+
+
+def grows(xs):
+    n = 0
+    for x in xs:
+        n += 1
+        if len(xs) < 6:
+            xs.append(x)
+    return n, xs
+
+
+def shrinks(xs):
+    seen = []
+    for x in xs:
+        seen.append(x)
+        if xs:
+            xs.pop()
+    return seen
+
+
+def caught(xs):
+    n = 0
+    try:
+        for x in xs:
+            n += x
+    except (TypeError, ValueError, KeyError) as e:
+        return n, type(e).__name__
+    return n, None
+
+
+def pending(xs, k):
+    # a machine number held across the step: written back before a step that may run Python
+    n = k * 2
+    for x in xs:
+        n = n + 1
+    return n
+
+
+def kept(xs):
+    it = iter(xs)
+    first = []
+    for x in it:
+        first.append(x)
+        break
+    return first, list(it)
+
+
+class Counting:
+    def __init__(self, n, fail_at=None):
+        self.i, self.n, self.fail_at = 0, n, fail_at
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self.i == self.fail_at:
+            raise KeyError(self.i)
+        if self.i >= self.n:
+            raise StopIteration
+        self.i += 1
+        return self.i
+
+
+class Peeking:
+    # an iterator that looks at the frame of the loop it is stepped by
+    def __init__(self, n):
+        self.i, self.n, self.saw = 0, n, []
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self.i >= self.n:
+            raise StopIteration
+        self.i += 1
+        self.saw.append(sorted(sys._getframe(1).f_locals))
+        return self.i
+
+
+class Writing(Peeking):
+    # ... and one that writes one of its locals
+    def __next__(self):
+        value = super().__next__()
+        sys._getframe(1).f_locals['n'] = 100
+        return value
+
+
+def gen(n):
+    for i in range(n):
+        yield i * 3
+"""
+
+
+def _ns() -> dict:
+    ns: dict = {'__name__': 'paal_hir_loops'}
+    exec(compile(_SRC, '<hir-loops>', 'exec'), ns)  # noqa: S102
+    return ns
+
+
+# each loop made over one kind as it is profiled, then handed the others
+def _others(ns: dict) -> list:
+    counting, gen = ns['Counting'], ns['gen']
+    return [
+        ([1, 2, 3],), ((4, 5),), (range(4),), (range(2 ** 40, 2 ** 40 + 3),), ({1: 'a', 2: 'b'},), ({7, 8},),
+        (b'ab',), ([],), ((),), (range(0),), (None,), (3,), ([1, 'a'],),
+        lambda: (gen(4),), lambda: (counting(3),), lambda: (counting(5, fail_at=2),), lambda: (iter([1, 2]),),
+        lambda: ({1: 2}.keys(),), lambda: (map(abs, [-1, 2]),),
+    ]
+
+
+@pytest.mark.parametrize('kind', ['list', 'tuple', 'range', 'generator', 'dict', 'iterator'])
+def test_a_loop_profiled_over_one_kind_takes_every_other(kind) -> None:
+    ns = _ns()
+    by_kind: dict[str, list] = {
+        'list': [([1, 2, 3],)],
+        'tuple': [((1, 2, 3),)],
+        'range': [(range(5),)],
+        'generator': [lambda: (ns['gen'](4),)],
+        'dict': [({1: 'a', 2: 'b'},)],
+        'iterator': [lambda: (ns['Counting'](3),)],
+    }
+    typical = by_kind[kind]
+    check(ns['caught'], typical, _others(ns))
+
+
+def test_loops_are_the_interpreters_on_every_way_out() -> None:
+    ns = _ns()
+    counting, peeking, writing = ns['Counting'], ns['Peeking'], ns['Writing']
+    cases: list[tuple[str, list, list]] = [
+        ('total', [([1, 2, 3],)], [((1.5, 2),), ([],), (range(3),), (None,), ([1, 'a'],)]),
+        ('pairs', [(['a', 'b'],)], [((),), ('xy',), (None,)]),
+        ('nested', [([[1, 2], [3]],)], [(((1,), (2, 3)),), ([[1], range(3)],), ([[1], None],), ([],)]),
+        ('counted', [(10,)], [(0,), (-3,), (2 ** 20,), (2.5,)]),
+        ('stepped', [(0, 10, 3)], [(10, 0, -4), (0, 0, 1), (5, 2 ** 40 + 5, 2 ** 39), (0, 3, 0)]),
+        ('early', [([1, 2, 3], 2)], [([1, 2, 3], 9), ([], 1), ((1, 2), 1), (range(5), 3)]),
+        ('grows', [lambda: ([1, 2],)], [lambda: ([],), lambda: ([1, 2, 3, 4, 5, 6, 7],)]),
+        ('shrinks', [lambda: ([1, 2, 3, 4, 5],)], [lambda: ([],), lambda: ([1],)]),
+        ('pending', [([1, 2, 3], 5)], [
+            lambda: (counting(4), 2), lambda: (peeking(2), 3), lambda: (writing(3), 1), ((), 2.5), (None, 1)]),
+        ('kept', [([1, 2, 3],)], [((1, 2),), (range(4),), ([],), lambda: (counting(3),)]),
+    ]
+    for name, typical, others in cases:
+        check(ns[name], typical, others)
+
+
+def test_an_iterator_that_looks_at_the_loops_frame_sees_its_locals() -> None:
+    ns = _ns()
+    pending, peeking = ns['pending'], ns['Peeking']
+    want = peeking(3)
+    assert pending(want, 5) == 13
+    with hir_session():
+        drive(pending, [([1, 2, 3], 5)])
+        seen = peeking(3)
+        assert pending(seen, 5) == 13
+        assert seen.saw == want.saw  # (every local there, each step: the pending one written back before it)
+
+
+@pytest.mark.parametrize(('name', 'typical', 'kind'), [
+    ('total', [([1, 2, 3],)], 'list'),
+    ('early', [((1, 2, 3), 2)], 'tuple'),
+    ('counted', [(10,)], 'range'),
+])
+def test_the_step_is_the_one_for_what_the_loop_was_seen_made_over(name, typical, kind) -> None:
+    fn = _ns()[name]
+    with hir_session():
+        drive(fn, typical)
+        graph = graph_of(fn)
+    assert f'for_iter {kind}' in graph, graph
+
+
+def test_a_signal_on_the_way_round_a_loop_reads_and_writes_its_locals() -> None:
+    # the back-edge's periodic check is this engine's (ops.BackEdge): locals held as machine numbers are written
+    # back before the handler runs, and what the handler writes through the frame is what the loop goes on with
+    import signal
+    import time
+
+    src = """
+def spin(n):
+    total = 0
+    i = 0
+    while i < n:
+        total += i
+        i += 1
+    return total, i, n
+"""
+    ns: dict = {'__name__': 'paal_hir_loops_signal'}
+    exec(compile(src, '<hir-loops-signal>', 'exec'), ns)  # noqa: S102
+    spin = ns['spin']
+    seen: list = []
+
+    def handler(signum, frame):
+        while frame is not None and frame.f_code.co_name != 'spin':
+            frame = frame.f_back
+        if frame is None:
+            return
+        seen.append((frame.f_locals['i'], frame.f_locals['total']))
+        frame.f_locals['n'] = frame.f_locals['i']  # (the loop's bound: it ends at the next test)
+
+    old = signal.signal(signal.SIGALRM, handler)
+    try:
+        with hir_session():
+            drive(spin, [(2000,)])
+            assert spin(1000) == (499500, 1000, 1000)
+            signal.setitimer(signal.ITIMER_REAL, 0.05)
+            began = time.monotonic()
+            total, i, n = spin(10 ** 12)  # (hours, unless the handler's write is seen)
+            assert time.monotonic() - began < 30
+            assert seen and seen[-1][0] == n == i < 10 ** 12, (seen, i, n)
+            assert total == i * (i - 1) // 2 == seen[-1][1]
+            assert spin(1000) == (499500, 1000, 1000)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, old)

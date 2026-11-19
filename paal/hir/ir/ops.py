@@ -451,13 +451,25 @@ class ReadGlobal(Op):
 
 @dc.dataclass(eq=False, kw_only=True)
 class GuardFunction(Op):
-    """`func` is as it was made: its version is `version`, which assigning its code or defaults clears."""
+    """
+    `func` is as it was when its body was spliced in.
+
+    With the eval-frame hook that is one question: its version is `version` still - which assigning its code, its
+    defaults or its vectorcall clears. In a session with no hook (`own`) the version is no use: this runtime gives
+    every compiled function a vectorcall of its own there, which clears it - before docs/81 every splice was lost
+    the moment its callee was compiled. So there the function is asked what the version stood for: it runs `code`,
+    its defaults are `defaults`, and its vectorcall is the one every function is made with or the one this runtime
+    gives. Either way a vectorcall of someone else's leaves: the call is the interpreter's.
+    """
 
     func: ta.Any
     version: int
+    code: ta.Any
+    defaults: tuple | None
+    own: bool = False
 
     def attrs(self) -> str:
-        return f'{self.func.__qualname__}@{self.version}'
+        return f'{self.func.__qualname__}@{self.version}' + (' own' if self.own else '')
 
 
 # numbers
@@ -721,6 +733,36 @@ class CallBuiltin(Call):
 
     def attrs(self) -> str:
         return f'{self.kind} {super().attrs()}'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class BackEdge(Op):
+    """
+    JUMP_BACKWARD's look at the eval breaker on the way round a loop (ceval's _CHECK_PERIODIC), mostly in line: the
+    breaker is still the word this code was entered at, and a count of the trips round has not run out - or the
+    runtime's periodic work is done (a quiescent state reported, what is pending run), with the frame in order as
+    `state` has it. What that raises is raised at `instr`; and where it says the frame's code is now watched, or
+    where the Python it ran took a frame object while locals were pending, the frame is the interpreter's, at
+    `instr`.
+    """
+
+    instr: DecodedInstr
+
+    LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class CountSite(Op):
+    """
+    One more execution of a site whose spliced body is being counted (docs/81): the `index`-th word of the
+    compile's own counts. Only in code made to count - a site whose ways out came to a storm, compiled this way for
+    a while so that they can be held against how often the site runs; settled code counts nothing.
+    """
+
+    index: int
+
+    def attrs(self) -> str:
+        return str(self.index)
 
 
 @dc.dataclass(eq=False, kw_only=True)

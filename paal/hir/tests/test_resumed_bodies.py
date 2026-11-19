@@ -435,6 +435,40 @@ def tagged(s, x):
         assert use(scale(3), 2) == 106 + 16 + 8
 
 
+def test_a_way_out_seldom_taken_is_counted_once_and_the_splice_kept() -> None:
+    # (docs/81) A storm of ways out is not the end of the splice: the caller is made again to count the site's
+    # executions as well, and where few of them took the way out the splice stays - for good, its ways out not
+    # counted again. Settled code counts nothing.
+    ns = _ns()
+    box, cold_call = ns['Box'], ns['cold_call']
+    with hir_session():
+        drive(cold_call, [(box(7), 2)])
+        assert ' in get@' in graph_of(cold_call)
+        full, empty = box(7), box(None)
+        md: dict = {}
+        counting = 0
+        for _ in range(80):
+            for i in range(400):
+                cold_call(empty if i % 20 == 0 else full, 1)  # one in twenty
+            assert wait_jit_idle()
+            md = dict(paal.get_compiled_metadata(cold_call) or {})
+            counting += md.get('site_counts') is not None
+            if md.get('quiet_sites'):
+                break
+        assert md['kind'] == 'hir' and md.get('quiet_sites') and not md.get('despecialized'), md
+        assert md.get('site_counts') is None, md
+        graph = graph_of(cold_call)
+        assert ' in get@' in graph and 'CountSite' not in graph and 'CallKnown' not in graph, graph
+        # ... not counted: no more leaves of this code, however many take the way out
+        before = paal.get_code_state(cold_call)['deopts']
+        for _ in range(300):
+            assert cold_call(empty, 3) == [0, 1, 2]
+        assert wait_jit_idle()
+        assert paal.get_code_state(cold_call)['deopts'] == before
+        assert dict(paal.get_compiled_metadata(cold_call) or {}).get('quiet_sites') == md['quiet_sites']
+        assert cold_call(full, 3) == 7 and cold_call(empty, 2) == [0, 1]
+
+
 def test_a_body_the_interpreter_keeps_finishing_stops_being_spliced() -> None:
     # (the dear way out is counted as a leave of the caller's code is: a storm of them and the call is a call)
     ns = _stores()

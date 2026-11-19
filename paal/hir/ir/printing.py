@@ -54,7 +54,8 @@ def _term(term: Term | None) -> str:
     if isinstance(term, Leave):
         return f'leave{_state(term.state)}'
     if isinstance(term, ForIter):
-        return f'for_iter exhausted {term.exhausted.name} body {term.body.name}{_state(term.state)}'
+        kind = f' {term.kind}' if term.kind is not None else ''
+        return f'for_iter{kind} exhausted {term.exhausted.name} body {term.body.name}{_state(term.state)}'
     if isinstance(term, Yield):
         return f'yield{_state(term.state)}'
     if isinstance(term, Raise):

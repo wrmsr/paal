@@ -1,0 +1,292 @@
+"""
+FOR_ITER, lowered by this engine (docs/81): the step of a loop, on the frame as the graph's terminator has it - the
+iterator in the frame's slot at the top of the operand stack, the next item left in the slot above it on the way
+to the loop's body, nothing on the way out of the loop.
+
+What the built-in tier's lowering does for every loop - CPython's FOR_ITER_LIST, _TUPLE and _RANGE in line, one after
+the other, then the runtime's step - is done here for the loop there is: the first tier records what a loop is made
+over (GET_ITER's operand, paal.feedback), and the step is the one path for that - a list's, a tuple's, a range's
+in line; a generator's through the stub that resumes its compiled code (lowering.entries) - with the runtime's step
+behind it for anything else. A loop the profile says nothing of, or several things, has all three, as before. A
+fifth of the code of a `for`, and no chain of type tests in front of the path taken.
+
+The three in line run no Python, need the iterator to be this thread's alone (as ceval's specializations do in the
+free-threaded build), and are transcribed from the built-in tier's (docs/43), which transcribed ceval's.
+
+The runtime's step can run Python - `__next__` - so it is a side path of the instruction's (ops, `_Host`): pending
+locals are written back before it (`flush`), and after it the frame is asked whether that Python took a frame
+object - through which alone it can have written a local: then the frame is the interpreter's, at the first
+instruction of the way the step went.
+"""
+import typing as ta
+
+from ...bytecode.decoding import DecodedInstr
+from ...cpy.conventions import DEOPT_SENTINEL
+from ...cpy.conventions import PERIODIC_EVERY
+from ...cpy.layout import object_layout
+from ...mir import Ty
+from ...mir.nodes import Value as MirValue
+from ...utils import check
+from ..ir.ops import BackEdge
+from .entries import FOR_ITER_STUB
+from .rules import Emitter
+from .rules import lowers
+
+
+##
+
+
+_OBJ = object_layout()
+
+# what a loop was seen made over (the lifter's reading of the profile) -> the paths in line for it
+KINDS: ta.Mapping[type, str] = {list: 'list', tuple: 'tuple', range: 'range'}
+
+
+class Step(ta.NamedTuple):
+    """One FOR_ITER, as the lowering hands it over."""
+
+    instr: DecodedInstr
+    depth: int                 # the operand stack's depth with the iterator on it
+    exhausted: str             # the labels each way
+    body: str
+    exhausted_at: DecodedInstr  # ... and where the interpreter goes on each way, if it must
+    body_at: DecodedInstr
+    kind: str | None           # 'list', 'tuple', 'range', 'generator'; None: not known
+    raised: str                # where to go when the step has raised (the frame as it is here)
+    flush: ta.Callable[[], None] | None  # writes pending locals back; None: there are none (an observed graph)
+
+
+def for_iter(e: Emitter, step: Step) -> None:
+    b = e.b
+    iter_slot = e.stack_slot(step.depth - 1)
+    next_slot = e.stack_slot(step.depth)
+    iter_ref = b.load(iter_slot, ty=Ty.L)
+    has_next, exhausted, generic = e.cont(), e.cont(), e.cont(cold=step.kind in ('list', 'tuple', 'range'))
+
+    if step.kind != 'generator':
+        it = b.sr_as_obj_borrow(iter_ref)
+        tp = b.load(b.add(it, _OBJ.ob_type_offset), ty=Ty.L)
+        paths = [step.kind] if step.kind is not None else ['list', 'tuple', 'range']
+        for at, kind in enumerate(paths):
+            this, other = e.cont(), (generic if at == len(paths) - 1 else e.cont())
+            b.jnz(b.cmp('ceql', tp, _TYPES[kind](), ty=Ty.W), this, other)
+            b.block(this)
+            _unique(e, it, generic)
+            _INLINE[kind](e, step, it, next_slot, has_next, exhausted, generic)
+            if other != generic:
+                b.block(other)
+    else:
+        b.jmp(generic)
+
+    # the runtime's step (or, for a generator, the stub in its place): a side path - it may run Python
+    b.block(generic, cold=step.kind in ('list', 'tuple', 'range'))
+    e.set_sp(step.depth)
+    if step.flush is not None:
+        step.flush()
+    b.set_instr_ptr(step.instr.offset)
+    helper = FOR_ITER_STUB if step.kind == 'generator' and e.has_helper(FOR_ITER_STUB) else 'paal_for_iter'
+    next_o = check.not_none(b.call(e.helper(helper), [(Ty.L, e.tstate), (Ty.L, iter_ref)], ty=Ty.L))
+    got, no_next = e.cont(), e.cont()
+    b.jnz_nonnull(next_o, got, no_next)
+    b.block(got)
+    b.store(b.sr_steal(next_o), next_slot, ty=Ty.L)
+    _unless_observed(e, step, step.depth + 1, step.body_at)
+    b.jmp(has_next)
+    b.block(no_next)
+    # (NULL: the iterator is exhausted - or it raised, told apart by whether an exception is set)
+    err = check.not_none(b.call(e.helper('paal_err_occurred'), [(Ty.L, e.tstate)], ty=Ty.L))
+    gone = e.cont()
+    b.jnz_nonnull(err, step.raised, gone)
+    b.block(gone)
+    _unless_observed(e, step, step.depth, step.exhausted_at)
+    b.jmp(exhausted)
+
+    b.block(has_next)
+    e.set_sp(step.depth + 1)  # [iter, next]
+    b.jmp(step.body)
+    b.block(exhausted)
+    e.set_sp(step.depth)  # [iter] stays for the loop's exit (POP_ITER) to close
+    b.jmp(step.exhausted)
+
+
+def _unless_observed(e: Emitter, step: Step, depth: int, first: DecodedInstr) -> None:
+    """After Python may have run with locals pending: if it took a frame object, the frame is the interpreter's."""
+
+    if step.flush is None:
+        return
+    b = e.b
+    frame_obj = b.load(b.add(e.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
+    taken, none = e.cont(cold=True), e.cont()
+    b.jnz_nonnull(frame_obj, taken, none)
+    b.block(taken, cold=True)
+    e.set_sp(depth)
+    b.set_instr_ptr(first.resume_offset)  # (past nothing: an EXTENDED_ARG prefix is re-read - docs/43)
+    b.ret(DEOPT_SENTINEL)
+    b.block(none)
+
+
+def _unique(e: Emitter, it: MirValue, miss: str) -> None:
+    """The iterator is this thread's alone - owned by it, one local reference, no shared ones - or `miss`."""
+
+    b = e.b
+    for flag in (
+            lambda: b.cmp('ceql', b.load(b.add(it, _OBJ.ob_tid_offset), ty=Ty.L), b.tid, ty=Ty.W),
+            lambda: b.cmp('ceql', b.load_u32(b.add(it, _OBJ.ob_ref_local_offset)), 1, ty=Ty.W),
+            lambda: b.cmp('ceql', b.load(b.add(it, _OBJ.ob_ref_shared_offset), ty=Ty.L), 0, ty=Ty.W),
+    ):
+        ok = e.cont()
+        b.jnz(flag(), ok, miss)
+        b.block(ok)
+
+
+def _list(e: Emitter, step: Step, it: MirValue, slot: MirValue, has_next: str, exhausted: str, generic: str) -> None:
+    # _PyList_GetItemRefNoLock, transcribed (the list owned by this thread or shared, so a concurrent resize frees
+    # the old item array through QSBR; capacity from the array's header)
+    b = e.b
+    seq = b.load(b.add(it, _OBJ.seqiter_seq_offset), ty=Ty.L)
+    has_seq = e.cont()
+    b.jnz_nonnull(seq, has_seq, generic)
+    b.block(has_seq)
+    owned = b.cmp('ceql', b.load(b.add(seq, _OBJ.ob_tid_offset), ty=Ty.L), b.tid, ty=Ty.W)
+    shared_bit = b.and_(
+        b.load(b.add(seq, _OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub'), _OBJ.gc_bits_shared, ty=Ty.W)
+    readable = e.cont()
+    b.jnz(b.or_(owned, shared_bit, ty=Ty.W), readable, generic)
+    b.block(readable)
+    index_addr = b.add(it, _OBJ.seqiter_index_offset)
+    idx = b.load(index_addr, ty=Ty.L)
+    done, in_size = e.cont(), e.cont()
+    size = b.load(b.add(seq, _OBJ.var_size_offset), ty=Ty.L)
+    b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), in_size, done)
+    b.block(in_size)
+    items = b.load(b.add(seq, _OBJ.list_items_offset), ty=Ty.L)
+    has_items = e.cont()
+    b.jnz_nonnull(items, has_items, done)
+    b.block(has_items)
+    in_cap = e.cont()
+    cap = b.load(b.sub(items, 8), ty=Ty.L)
+    b.jnz(b.cmp('cultl', idx, cap, ty=Ty.W), in_cap, done)
+    b.block(in_cap)
+    item_addr = b.add(items, b.mul(idx, 8))
+    obj = b.load(item_addr, ty=Ty.L)
+    has_obj = e.cont()
+    b.jnz_nonnull(obj, has_obj, generic)  # (a lost race: the slow path)
+    b.block(has_obj)
+    ref = b.sr_try_new_compare(item_addr, obj)
+    took = e.cont()
+    b.jnz_nonnull(ref, took, generic)
+    b.block(took)
+    b.store(b.add(idx, 1), index_addr, ty=Ty.L)
+    b.store(ref, slot, ty=Ty.L)
+    b.jmp(has_next)
+    b.block(done)  # exhausted: it_index = -1, as the free-threaded FOR_ITER_LIST does
+    b.store(-1, index_addr, ty=Ty.L)
+    b.jmp(exhausted)
+
+
+def _tuple(e: Emitter, step: Step, it: MirValue, slot: MirValue, has_next: str, exhausted: str, generic: str) -> None:
+    # tuples are immutable, so the item is alive while the iterator holds the tuple
+    b = e.b
+    seq = b.load(b.add(it, _OBJ.tupleiter_seq_offset), ty=Ty.L)
+    has_seq = e.cont()
+    b.jnz_nonnull(seq, has_seq, exhausted)
+    b.block(has_seq)
+    index_addr = b.add(it, _OBJ.tupleiter_index_offset)
+    idx = b.load(index_addr, ty=Ty.L)
+    inside = e.cont()
+    size = b.load(b.add(seq, _OBJ.var_size_offset), ty=Ty.L)
+    b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), inside, exhausted)
+    b.block(inside)
+    item = b.load(b.add(b.add(seq, _OBJ.tuple_items_offset), b.mul(idx, 8)), ty=Ty.L)
+    b.store(b.add(idx, 1), index_addr, ty=Ty.L)
+    b.store(b.sr_new(item), slot, ty=Ty.L)
+    b.jmp(has_next)
+
+
+def _range(e: Emitter, step: Step, it: MirValue, slot: MirValue, has_next: str, exhausted: str, generic: str) -> None:
+    # three longs; a small value is the immortal small int, any other a new int
+    b = e.b
+    len_addr = b.add(it, _OBJ.rangeiter_len_offset)
+    length = b.load(len_addr, ty=Ty.L)
+    more = e.cont()
+    b.jnz(b.cmp('csgtl', length, 0, ty=Ty.W), more, exhausted)
+    b.block(more)
+    start_addr = b.add(it, _OBJ.rangeiter_start_offset)
+    value = b.load(start_addr, ty=Ty.L)
+    stride = b.load(b.add(it, _OBJ.rangeiter_step_offset), ty=Ty.L)
+    b.store(b.add(value, stride), start_addr, ty=Ty.L)
+    b.store(b.sub(length, 1), len_addr, ty=Ty.L)
+    small, boxed = e.cont(), e.cont()
+    lo, hi = -_OBJ.small_int_neg_count, _OBJ.small_int_pos_count  # the statically allocated small ints
+    b.jnz(b.cmp('cultl', b.sub(value, lo), hi - lo, ty=Ty.W), small, boxed)
+    b.block(small)
+    b.store(
+        b.or_(b.add(_OBJ.small_int_addr(0), b.mul(value, _OBJ.small_int_stride)), _OBJ.stackref_tag_deferred),
+        slot, ty=Ty.L)
+    b.jmp(has_next)
+    b.block(boxed)
+    e.set_sp(step.depth)
+    b.set_instr_ptr(step.instr.offset)
+    long_o = check.not_none(b.call(e.helper('PyLong_FromLong'), [(Ty.L, value)], ty=Ty.L))
+    made = e.cont()
+    b.jnz_nonnull(long_o, made, step.raised)
+    b.block(made)
+    b.store(b.sr_steal(long_o), slot, ty=Ty.L)
+    b.jmp(has_next)
+
+
+_INLINE: ta.Mapping[str, ta.Callable[..., None]] = {'list': _list, 'tuple': _tuple, 'range': _range}
+_TYPES: ta.Mapping[str, ta.Callable[[], int]] = {
+    'list': lambda: _OBJ.listiter_type_addr,
+    'tuple': lambda: _OBJ.tupleiter_type_addr,
+    'range': lambda: _OBJ.rangeiter_type_addr,
+}
+
+
+
+@lowers(BackEdge)
+def _back_edge(e: Emitter, op: BackEdge) -> MirValue | None:
+    # The built-in tier's (docs/40, docs/41), on this engine's frame. Three tests, three branches: the breaker is
+    # the version when nothing is pending - one compare for "pending or moved" - and the count's own. The full
+    # check is the runtime's (paal_check_periodic: the quiescent state is a release store): on the first trip of
+    # an invocation and every PERIODIC_EVERY after, or at once when the breaker says so.
+    b = e.b
+    state = check.not_none(op.state)
+    instr = op.instr
+    breaker = b.load(b.add(e.tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L)
+    left = b.sub(b.load(e.trips, ty=Ty.L), 1)
+    b.store(left, e.trips, ty=Ty.L)
+    slow, counted, cont = e.cont(cold=True), e.cont(), e.cont()
+    b.jnz(b.cmp('cnel', breaker, e.entry_breaker, ty=Ty.W), slow, counted)
+    b.block(counted)
+    b.jnz(b.cmp('cnel', left, 0, ty=Ty.W), cont, slow)
+
+    b.block(slow, cold=True)
+    b.store(PERIODIC_EVERY, e.trips, ty=Ty.L)
+    # a side path: what is pending - a signal's handler, handed this very frame - is Python, which may read the
+    # frame's locals or, through a frame object, write them. Pending locals are given their objects before it.
+    made = e.call_out_aside(instr, state)
+    # 0: the pending work raised; 2: monitoring now wants this frame's events - global, or local events on this
+    # code (sys.monitoring.set_local_events moves no global version; the count bounds the delay); 1: go on
+    went = check.not_none(b.call(e.helper('paal_check_periodic'), [(Ty.L, e.tstate), (Ty.L, e.frame)], ty=Ty.L))
+    checked, hand_over, go_on = e.cont(cold=True), e.cont(cold=True), e.cont(cold=True)
+    b.jnz_nonnull(went, checked, e.raised(instr, state))
+    b.block(checked, cold=True)
+    b.jnz(b.cmp('ceql', went, 2, ty=Ty.W), hand_over, go_on)
+    b.block(go_on, cold=True)
+    if state.pending:
+        # (locals were pending: if that Python took a frame object it may have written one)
+        frame_obj = b.load(b.add(e.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
+        untouched = e.cont(cold=True)
+        b.jnz_nonnull(frame_obj, hand_over, untouched)
+        b.block(untouched, cold=True)
+    for form in made:
+        b.sr_close(form)
+    b.jmp(cont)
+    b.block(hand_over, cold=True)
+    # the frame is in order as it stands - the interpreter's, at this instruction (what was made for the stack's
+    # numbers goes with it)
+    b.set_instr_ptr(instr.resume_offset)
+    b.ret(DEOPT_SENTINEL)
+    b.block(cont)
+    return None

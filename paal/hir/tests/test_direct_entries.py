@@ -12,6 +12,7 @@ import pytest
 
 import paal
 
+from ...testing import recursion_limit
 from ...testing import wait_jit_idle
 from ..testing import check
 from ..testing import drive
@@ -285,19 +286,23 @@ def test_a_callee_a_tool_watches_runs_where_the_tool_sees_it() -> None:
 
 
 def test_recursion_through_direct_entries_ends_as_the_interpreters_does() -> None:
+    # A known Python limit: pyqbe's conftest raises it to 100,000 for a whole session, and a recursion of half that
+    # is ended by the machine stack, not by the count this is about - directly entered code is some 230 bytes of
+    # it a level (CAVEATS.md, Depth; docs/81).
     ns = _ns()
     deep = ns['deep']
-    limit = sys.getrecursionlimit()
-    assert deep(50) == 50
-    with _session():
-        drive(deep, [(50,)])
-        for _ in range(50):
-            assert deep(50) == 50
-        assert wait_jit_idle()
-        assert paal.get_code_state(ns['depth'])['direct']
-        assert deep(limit // 2) == limit // 2
-        assert deep(limit * 3) == 'too deep'
-        assert deep(50) == 50  # (the depth given back at every level)
+    with recursion_limit(1000):
+        limit = sys.getrecursionlimit()
+        assert deep(50) == 50
+        with _session():
+            drive(deep, [(50,)])
+            for _ in range(50):
+                assert deep(50) == 50
+            assert wait_jit_idle()
+            assert paal.get_code_state(ns['depth'])['direct']
+            assert deep(limit // 2) == limit // 2
+            assert deep(limit * 3) == 'too deep'
+            assert deep(50) == 50  # (the depth given back at every level)
 
 
 def test_threads_enter_directly_each_on_its_own_bytecode() -> None:

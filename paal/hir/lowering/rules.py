@@ -116,8 +116,21 @@ class Emitter(Abstract):
 
     @property
     @abc.abstractmethod
+    def trips(self) -> Temp:
+        """A word of the function's own: how many more trips round a loop before the full periodic check."""
+
+        raise NotImplementedError
+
+    @property
+    @abc.abstractmethod
     def tid(self) -> MirValue:
         """This thread's id, as the code was entered with it."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def has_helper(self, name: str) -> bool:
+        """Whether this compile was given a helper of that name (generated code of this engine's: lowering.entries)."""
 
         raise NotImplementedError
 

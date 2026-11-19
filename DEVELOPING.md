@@ -71,7 +71,7 @@ A CPython version bump is: the `ref/cpython` submodule, `paal/pyops`'s extracted
 | the whole tree | `./python -m pytest paal -q -n 44 -p no:cacheprovider` | 3-5 min |
 | hir's own tests | `./python -m pytest paal/hir/tests -q -n 40` | 1-2 min |
 | the built-in suite under another engine | `./python -m pytest paal/tests --engine hir [--hookless] -q -n 44` | 3 min |
-| ... with direct entries (docs/80; a switch until it is the default) | add `--direct-entries` to either of the two above | |
+| ... with direct entries (docs/80; a switch, and off: slower in time) | add `--direct-entries` to either of the two above | |
 | reference counts held on every checked path | `... paal/hir/tests --hir-refs 8` | |
 | without the back ends' suites | `... --skip-backends` (`--skip-pyqbe`, `--skip-pyasm`) | |
 | lint, types | `./python -m ruff check paal` ; `./python -m mypy paal` (`make check` adds flake8) | seconds |
@@ -129,6 +129,21 @@ fully soaked at milestones and at the end.**
      for pointers). An amd64 pass proves nothing here - `test` fuses on amd64 and not on arm64.
 2. **Measured before committing** (section 5): four runs of `x/hirdiff.py`, four minutes. A typed `isinstance`
    committed unmeasured made one program 14% slower and threw away a validation round.
+   **And timed before it is called better** (owner's rule since docs/80): `./python x/hirbench.py real --columns
+   'ceval,hir,<the new thing>'` on an idle machine, both column orders if the difference is small, and the code a
+   request executes from (`x/hirfoot.py`: lines, pages). Direct entries took 2.5% of http_ping's instructions and
+   added 5% to its time; three and a half hours of decisions had been made on the first number.
+   **What a request executes from counts for more than what it executes** (docs/81): on the real programs hir
+   runs at about one instruction a cycle, and a 64-byte line of generated code a request passes through costs
+   some fifty cycles where an instruction costs a third of one. So: work every site does the same way goes into
+   code the sites share (the runtime's, or generated once); what stays in line is laid out so the common way falls
+   straight through - the backend places a branch's *second* target next and blocks marked cold after everything,
+   so write `jnz rare, rare_block, common_block`; and the two to compare before and after are
+   `./python x/hirvary.py <programs> --foot --jobs 6 --repeat 6 was=<module>:<NAME>=<old> now=` (time, six
+   processes a variant, and lines of generated code a request) and `./python x/hirlines.py <program>` (which
+   instructions of the graph those lines are). **Commit the switch** the comparison needs, with the numbers in
+   the message, and take it out in the next commit: a table whose command no commit can run is not a result
+   (docs/81 section 4 has one).
 3. **In the background, from a snapshot.** Anything long imports the tree it runs from, so never run it from
    `/work/git` and keep editing. Make a detached worktree, copy the built extension in, and run from there:
 
@@ -221,10 +236,14 @@ Take them on a machine that is not saturated, or twice):
 | `./python x/hirweights.py <program> [top]` | what one request executes, bytecode by bytecode, and what hir made of each: typed, generic (by the plan under it), not compiled by hir (by function, and why) |
 | `./python x/hirstorms.py <program>` | each of hir's storms: the instruction it left at, what leaves there, the plan under it |
 | `./python x/hirgraph.py <program> <qualname>` | one real function's graph, with its source |
-| `./python x/hirfoot.py <program> [builtin\|hir\|hookless]` | one request by region and by function, absolute |
 | `./python x/hirdiff.py <program> [top] hir direct` | the same comparison between any two of `builtin`, `hir`, `direct` (hir with direct entries); `--one <program> <side>` prints one side whole, as JSON |
 | `./python x/callcost.py [variant ...]` , `--where <variant>` | what one call costs by how the callee's frame is reached, under the interpreter, the built-in tier, hir, hir with direct entries; and where one iteration's instructions are |
-| `./python x/hirentries.py [program ...]` | the direct entries' bytes against the code's |
+| `./python x/hirfoot.py <program> [builtin\|hir\|direct\|hookless ...]` | one request by region: instructions, and the distinct 64-byte lines and 4 KB pages executed from |
+| `./python x/hirlines.py <program> [top]` | the generated code one request executes from, by instruction of the graph: executed instructions, bytes, 64-byte lines, places, bytes a place. Read `lines` first (docs/81). Needs comments in the asm, so it is slow to warm up |
+| `./python x/hirleaves.py <program> [top]` | the leaves to the interpreter a settled call of the workload still makes, by function and bytecode (none, on the four, at docs/81) |
+| `./python x/hirsites.py [program ...]` | what became of the sites whose bodies hir spliced in: counted and kept (`quiet`), given up, still counting |
+| `./python x/hirarch.py <program> [top]` | hir's code for arm64 against amd64, function by function, statically: instructions, bytes, how much is constants put together |
+| `./python x/hirowners.py <program> [hir\|direct]` | whose the tracked objects' reference counts are after warm-up: this thread's, merged, another thread's |
 | `./python x/hirgeneric.py`, `x/hirwhynot.py`, `x/hirsteps.py`, `x/hircensus.py` | static generic counts; why bodies were not spliced; instructions per loop trip; what hir takes of the bench suites; what one call / await / `async with` costs |
 
 - json_stream's count for the built-in tier itself moves 3% between runs; the others' by half a per cent.
@@ -239,6 +258,9 @@ Take them on a machine that is not saturated, or twice):
 | | |
 | --- | --- |
 | `./python x/hirbench.py real` | the four real programs: interpreter, built-in tier, hir, hir with no hook. A column per process, ~15 min. Compare engines within one run: the interpreter's column moves 1-3% between runs. |
+| `./python x/hirvary.py <program>[,...] [--foot] [--jobs 6 --repeat 6] LABEL=module:NAME=<literal> ...` | variants of the hir engine - a module attribute or an `install` argument set otherwise - each timed in a process of its own; `--foot` adds one stepped request (instructions, lines of generated code). **`--jobs 6 --repeat 6`: six processes a variant, six at a time, each kept to the cores of one last-level cache, medians printed** - ten minutes for three variants of one program. Two processes of one configuration differ by up to 4.5%; two a variant cannot show a 3% change, six can (docs/81 section 10) |
+| `./python x/calltime.py` | calls timed in small loops (one callee, 64 callees, callees found at the call, a method of 8 classes). A microbenchmark: it cannot see what large code costs |
+| `./python x/hirperf.py <program> [ceval builtin hir direct] [--calls N]` | hardware counters around the timed calls (`perf stat` on the thread): cycles, instructions, branch / cache / TLB misses, front- and back-end stalls. **For a machine with `perf`** - the container has none (`perf_event_open` is refused); written and tested against a stand-in only |
 | `./python -m paal.tools.bench [glue\|glue2\|game\|numeric\|real]` | the suites under the built-in tier |
 | `./python x/asyncbench.py` | the asyncio workload (340 warm-up runs: it is 2x slower before it settles). Noise 2-4%. |
 | `./python -m paal.tools.bench_real warmup <program> [--ballast-objects N]` | warm-up, and the pauses another thread sees |
@@ -264,6 +286,12 @@ by a test), `get_compiled_metadata(fn)`, `get_code_state(fn)` (`deopts`, `deopt_
   the tests that interrupt a subprocess fail. Start background pytest through `timeout N ...` (GNU timeout resets
   the disposition).
 - Never edit a tree that a running test, bench or soak is importing (section 3's snapshot).
+- A run started in the background of a script (`(nohup validate.sh &)`) has SIGINT and SIGQUIT *ignored*, and so
+  has everything it starts; a Python child then installs no SIGINT handler. Tests that interrupt themselves must
+  set `signal.default_int_handler` (the two "loop is interruptible" tests do, since docs/81). And a whole-tree
+  run is one session: pyqbe's conftest raises the recursion limit to 100,000 for every worker - a test about
+  recursion depth pins its own with `paal.testing.recursion_limit`. **A test that fails in the whole tree and
+  passes alone is not thereby "load"**: look at what the session and the launcher gave it first.
 - Two snapshots must not share an output directory. Give each run absolute output paths of its own.
 - gdb cannot attach to a running process here; run the program under gdb from the start.
 - An agent's sense of elapsed time in a long session runs fast by 2-3x: `date -u` before deciding there is no time.

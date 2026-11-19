@@ -1,33 +1,37 @@
 """
-A compiled function's direct entry (docs/72 section 7, docs/80): the frame made by the callee.
+The direct entry (docs/72 section 7, docs/80): the frame of a call made by generated code, not by the runtime.
 
-A call that stays a call - the callee is known, and not spliced into its caller - used to go through the runtime:
-eight questions asked again at every call (is this the session, is the code ready, is anything watching it, ...),
-then a frame filled field by field by code that knows nothing of the function it is for. A direct entry is a few
-dozen instructions of the callee's own, made when its code is attached, that a compiled caller calls with the
-call's window:
+A call that stays a call - the callee is not spliced into its caller - used to go through the runtime: eight
+questions asked again at every call (is this the session, is the code ready, is anything watching it, ...), then a
+frame filled field by field in C. The direct entry is generated code that a compiled caller calls with the call's
+window and the callee's code's state:
 
-    entry(tstate, caller's frame, window, arguments, thread id) -> the result | NULL | NOT_TAKEN
+    entry(tstate, caller's frame, window, arguments, thread id, the code's state)
+        -> the result | NULL | NOT_TAKEN
 
-It asks what still has to be asked - each a load and a compare, most against constants: the code is READY and no
-recompile is being counted for it; its state is the live session's; nothing watches this code's own events;
-there is room on the data stack, the machine stack, in the Python depth. Any "no" and it returns NOT_TAKEN having
-touched nothing, and the caller makes the call the old way. Otherwise it makes the frame in line - the size, the
-code, where the bytecode is are constants here - moves the arguments in, links the frame and runs the function's
-compiled code on it, exactly as the runtime would have; then unlinks it and clears it: in line where the frame is
-as a returning function leaves it and nothing made a frame object of it, through the runtime otherwise.
+It asks what still has to be asked - each a load and a compare: the code is READY and no recompile is being counted
+for it; its state is the live session's; nothing watches this code's own events; there is room on the data stack,
+the machine stack, in the Python depth. Any "no" and it returns NOT_TAKEN having touched nothing, and the caller
+makes the call the old way. Otherwise it makes the frame in line, moves the arguments in, links the frame and runs
+the function's compiled code on it, exactly as the runtime would have; then unlinks it and clears it: in line
+where the frame is as a returning function leaves it and nothing made a frame object of it, through the runtime
+otherwise.
 
-The entry is the code's, not one compile's: the compiled code it runs is whatever the code's state says is attached
-(read once, as the runtime reads it). So it holds no address of the code it was made beside, and is placed in the
-same allocation, after it - no memory of its own, which where code memory is whole pages would be a page a function.
+There is one entry for the process, made at the first compile that wants it and never freed: what is the code's
+own - the frame's size, the locals, how many of them are arguments, the bytecode, the monitoring table - it reads
+off the state it is handed. (It was an entry a function first, the code's facts constants in it: 850 bytes a
+function, a fifth more cache lines executed a request, and no faster - docs/80.) A code's state points at the
+entry (`_rt.set_direct_entry`) where the code is one it can enter: `has_direct_entry`.
 
 Whether monitoring is on for the interpreter as a whole is not asked here: the caller asks, at the call, whether the
 eval breaker is still what it was when *it* was entered (lowering.calls) - a frame entered natively may enter its
-known callees natively for as long as the instrumentation version has not moved since.
+callees natively for as long as the instrumentation version has not moved since.
 
 The frame is real, linked and current while the body runs: what the body calls, a traceback, the collector, see what
 they would have. A body that leaves hands its frame to the interpreter as ever (paal_hir_direct_deopt), and the
 interpreter's result is the call's.
+
+Beside it, a stub for one of the runtime's functions - a loop's step over a generator: below.
 """
 import threading
 import types
@@ -47,14 +51,8 @@ from ...utils import check
 ##
 
 
-# what a direct entry answers when it has not made the call: nothing was touched (never an object's address)
-NOT_TAKEN = 1
 
-# a function with more locals than this gets no direct entry: its frame is filled by a store a slot
-_MAX_LOCALS = 48
 
-# ... and one with more than this has its locals closed by a loop over them, where fewer are closed one by one
-_MAX_LOCALS_UNROLLED = 8
 
 
 class Layout(ta.NamedTuple):
@@ -93,6 +91,9 @@ class Layout(ta.NamedTuple):
     code_state_entry_offset: int
     code_state_generation_offset: int
     code_state_exact_args_offset: int
+    code_state_code_offset: int
+    code_state_framesize_offset: int
+    code_state_nlocalsplus_offset: int
     code_extra_offset: int
     code_extra_index: int
     code_extra_size_offset: int
@@ -138,39 +139,50 @@ def layout() -> Layout:
     return _LAYOUT[0]
 
 
-def direct_entry(
-        code: types.CodeType,
-        helpers: ta.Mapping[str, int],
-        target: Target,
-        *,
-        name: str,
-) -> bytes | None:
+def has_direct_entry(code: types.CodeType) -> bool:
     """
-    The machine code of `code`'s direct entry - or None where it gets none: a generator's code (its call makes the
-    generator, not a frame to run), code that is not a function's own (no fast locals), one whose arguments are not
-    simply its first locals, one with a great many locals.
+    Whether `code` may be entered through the direct entry: not a generator's code (its call makes the generator,
+    not a frame to run), a function's own (fast locals), its arguments simply its first locals, itself one of the
+    objects the collector alone frees (the frame's reference to it is then no count).
     """
 
     lay = layout()
     facts = _rt.direct_entry_facts(code)
-    nlocals, argcount, flags = facts['nlocalsplus'], facts['argcount'], facts['flags']
-    if (
-            flags & lay.generator_flags or
-            flags & lay.code_optimized_flags != lay.code_optimized_flags or
-            facts['exact_args'] != argcount or
-            not facts['deferred'] or
-            nlocals > _MAX_LOCALS
-    ):
-        return None
-    state = facts['code_state_addr']
+    flags = facts['flags']
+    return not (
+        flags & lay.generator_flags or
+        flags & lay.code_optimized_flags != lay.code_optimized_flags or
+        facts['exact_args'] != facts['argcount'] or
+        not facts['deferred']
+    )
 
-    b = FunctionBuilder(name, ret=Ty.L, params=[
-        (Ty.L, 'tstate'), (Ty.L, 'caller'), (Ty.L, 'window'), (Ty.L, 'args'), (Ty.L, 'tid')])
-    tstate, caller, window, args, tid = (b.param(p) for p in ('tstate', 'caller', 'window', 'args', 'tid'))
+
+def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, found: bool) -> bytes:
+    """
+    The direct entry's machine code, in one of the two places it stands in - one of each for the process, for
+    every code that can be entered this way (`has_direct_entry`):
+
+        paal_call_known(tstate, caller's frame, window, oparg, the code's state), and the thread's id
+            - at a site that has found the callable to be a function running that code (lowering.calls);
+        paal_call_py(tstate, caller's frame, window, oparg), and the thread's id                    [`found`]
+            - at a site that knows nothing of what is called: the entry asks whether it is a function, and finds
+              its code's state through the code (paal_rt_find_code_state, its loads plain).
+
+    Each has its runtime function's contract, and is that function - called with what the entry was called with -
+    for whatever the entry does not take. So a site is one call, as it was: every question is asked here, in code
+    all sites share (docs/80: what a call site executes from costs more than what it executes).
+    """
+
+    lay, obj = layout(), object_layout()
+    names = ['tstate', 'caller', 'window', 'oparg', 'tid'] if found else \
+        ['tstate', 'caller', 'window', 'oparg', 'state', 'tid']
+    b = FunctionBuilder(CALL_FOUND if found else CALL_KNOWN, ret=Ty.L, params=[(Ty.L, n) for n in names])
+    params = {n: b.param(n) for n in names}
+    tstate, caller, window, tid = params['tstate'], params['caller'], params['window'], params['tid']
     count = [0]
 
     def must(flag: ta.Any) -> None:
-        """Go on where `flag` is set; answer NOT_TAKEN where it is not (nothing has been touched yet)."""
+        """Go on where `flag` is set; where it is not the call is the runtime's (nothing has been touched yet)."""
 
         count[0] += 1
         on = f'ok{count[0]}'
@@ -180,28 +192,62 @@ def direct_entry(
     b.block('start')
     here = b.alloc8(8)        # a word of this code's own machine frame: where the machine stack has got to
     bytecode_home = b.alloc8(8)
-    cursor = b.alloc8(8)      # (the loop that closes many locals: the slot it has got to)
+    cursor = b.alloc8(8)      # (the loops over the arguments and the locals: where each has got to)
 
+    function_ref = b.load(window)
+    function = b.and_(function_ref, ~lay.stackref_tag_bits)
+    if found:
+        must(b.cmp('ceql', b.load(b.add(function, obj.ob_type_offset)), obj.function_type_addr, ty=Ty.W))
+        extra = b.load(b.add(b.load(b.add(function, obj.function_code_offset)), lay.code_extra_offset))
+        must(b.cmp('cnel', extra, 0, ty=Ty.W))
+        must(b.cmp('csgtl', b.load(b.add(extra, lay.code_extra_size_offset)), lay.code_extra_index, ty=Ty.W))
+        state = b.load(b.add(extra, lay.code_extra_entries_offset + lay.code_extra_index * 8))
+        must(b.cmp('cnel', state, 0, ty=Ty.W))
+    else:
+        state = params['state']
+    # the code is one that can be entered this way, and hir's code is attached to it (the engine's word)
+    must(b.cmp('cnel', b.load(b.add(state, lay.code_state_direct_offset)), 0, ty=Ty.W))
     # the code is still READY - and what is attached to it, read once: the compiled code this runs
-    must(b.cmp('ceqw', b.load(state + lay.code_state_status_offset, ty=Ty.W), lay.code_state_ready, ty=Ty.W))
-    body = b.load(state + lay.code_state_entry_offset)
+    must(b.cmp(
+        'ceqw', b.load(b.add(state, lay.code_state_status_offset), ty=Ty.W), lay.code_state_ready, ty=Ty.W))
+    body = b.load(b.add(state, lay.code_state_entry_offset))
     must(b.cmp('cnel', body, 0, ty=Ty.W))
     # no recompile is being counted for it (a counted call is the runtime's)
-    must(b.cmp('ceql', b.load(state + lay.code_state_tier_up_at_offset), 0, ty=Ty.W))
+    must(b.cmp('ceql', b.load(b.add(state, lay.code_state_tier_up_at_offset)), 0, ty=Ty.W))
     # the code's state is this session's (one a session before left is adopted by the runtime, at a call of its own)
     must(b.cmp(
-        'ceql', b.load(state + lay.code_state_generation_offset), b.load(lay.live_generation_addr), ty=Ty.W))
+        'ceql', b.load(b.add(state, lay.code_state_generation_offset)), b.load(lay.live_generation_addr), ty=Ty.W))
+    # the function is called by pushing its frame: its vectorcall is the one every function is made with, or the
+    # one this runtime gives it in a session with no hook (PyFunction_SetVectorcall is honoured)
+    vectorcall = b.load(b.add(function, lay.function_vectorcall_offset))
+    b.jnz(b.cmp('ceql', vectorcall, lay.function_default_vectorcall_addr, ty=Ty.W), 'plain', 'given')
+    b.block('given')
+    must(b.cmp('ceql', vectorcall, lay.function_paal_vectorcall_addr, ty=Ty.W))
+    b.jmp('plain')
+    b.block('plain')
+    # the arguments are exactly the parameters - the self slot counted, filled or not as it is found
+    has_self = b.cmp('cnel', b.load(b.add(window, 8)), lay.stackref_null, ty=Ty.L)
+    given = b.add(b.and_(params['oparg'], 0xFFFFFFFF), has_self)  # (a C int: the register's upper half is anything)
+    must(b.cmp('ceql', b.load(b.add(state, lay.code_state_exact_args_offset), ty=Ty.L, op='loadsw'), given, ty=Ty.W))
+    args = b.sub(b.add(window, 16), b.mul(has_self, 8))
+    code = b.load(b.add(state, lay.code_state_code_offset))
     # Nothing watches this code's own events (sys.monitoring.set_local_events). A code that has ever started under
     # monitoring has the table - every one has, in a session with no hook, whose interpreted frames paal counts
     # by its own tool's events - so the table is read where there is one: eleven bytes of tools by event, as two
     # words (paal_rt_local_monitors_active).
-    monitoring = b.load(facts['monitoring_addr'])
-    b.jnz(b.cmp('ceql', monitoring, 0, ty=Ty.W), 'unwatched', 'has_table')
+    monitoring = b.load(b.add(code, obj.code_monitoring_offset))
+    b.jnz(b.cmp('ceql', monitoring, 0, ty=Ty.W), 'no_table', 'has_table')
     b.block('has_table')
-    tools = b.add(monitoring, object_layout().monitoring_local_tools_offset)
+    tools = b.add(monitoring, obj.monitoring_local_tools_offset)
     must(b.cmp('ceql', b.or_(b.load(tools), b.load(b.add(tools, 3))), 0, ty=Ty.W))
-    b.jmp('unwatched')
-    b.block('unwatched')
+    b.jmp('no_table')
+    b.block('no_table')
+    # ... and no tool but paal's own has events set for the interpreter as a whole (paal_rt_monitoring_active: no
+    # caller's frame is at hand here to ask whether the instrumentation version moved since it was entered)
+    monitors = b.add(b.load(b.add(tstate, lay.tstate_interp_offset)), lay.interp_monitors_offset)
+    own = b.load(lay.own_monitors_addr)
+    must(b.cmp('ceql', b.or_(b.load(monitors), own), own, ty=Ty.W))
+    must(b.cmp('ceql', b.load(b.add(monitors, 8)), 0, ty=Ty.W))
 
     # This thread's copy of the bytecode. The main thread's is the code's own; another thread's is in the code's
     # table, if it has been made (the runtime's call makes it). The table is read as the interpreter reads it but
@@ -209,10 +255,10 @@ def direct_entry(
     index = b.load(b.add(tstate, lay.tstate_tlbc_index_offset), ty=Ty.L, op='loadsw')
     b.jnz(index, 'other_thread', 'main_thread')
     b.block('main_thread')
-    b.store(facts['bytecode_addr'], bytecode_home)
+    b.store(b.add(code, lay.code_bytecode_offset), bytecode_home)
     b.jmp('have_bytecode')
     b.block('other_thread')
-    table = b.load(facts['tlbc_addr'])
+    table = b.load(b.add(code, lay.code_tlbc_offset))
     must(b.cmp('csltl', index, b.load(b.add(table, lay.tlbc_size_offset)), ty=Ty.W))
     copy = b.load(b.add(b.add(table, lay.tlbc_entries_offset), b.mul(index, 8)))
     must(b.cmp('cnel', copy, 0, ty=Ty.W))
@@ -221,10 +267,15 @@ def direct_entry(
     b.block('have_bytecode')
     bytecode = b.load(bytecode_home)
 
+    # the frame's size, its locals and how many of them are the arguments, in bytes (fixed for the code's life)
+    frame_bytes = b.mul(b.load(b.add(state, lay.code_state_framesize_offset), ty=Ty.L, op='loadsw'), 8)
+    locals_bytes = b.mul(b.load(b.add(state, lay.code_state_nlocalsplus_offset), ty=Ty.L, op='loadsw'), 8)
+    args_bytes = b.mul(b.load(b.add(state, lay.code_state_exact_args_offset), ty=Ty.L, op='loadsw'), 8)
+
     # room: on the data stack (_PyThreadState_HasStackSpace: no stack at all is top and limit both NULL), on the
     # machine stack (_Py_MakeRecCheck), in the Python depth (_Py_EnterRecursivePy - whose error is the runtime's)
     frame = b.load(b.add(tstate, lay.tstate_datastack_top_offset))
-    top = b.add(frame, facts['framesize'] * 8)
+    top = b.add(frame, frame_bytes)
     must(b.cmp('cultl', top, b.load(b.add(tstate, lay.tstate_datastack_limit_offset)), ty=Ty.W))
     # (a frame at the base of its chunk gives the chunk back when it goes - _PyThreadState_PopFrame: the runtime's)
     chunk = b.load(b.add(tstate, lay.tstate_datastack_chunk_offset))
@@ -238,9 +289,7 @@ def direct_entry(
     # moves in from the window; the code's needs no count (it is one of those the collector alone frees).
     b.store(b.sub(depth, 1, ty=Ty.W), depth_at, ty=Ty.W)
     b.store(top, b.add(tstate, lay.tstate_datastack_top_offset))
-    function_ref = b.load(window)
-    function = b.and_(function_ref, ~lay.stackref_tag_bits)
-    b.store(id(code) | lay.stackref_tag_deferred, b.add(frame, lay.frame_executable_offset))
+    b.store(b.or_(code, lay.stackref_tag_deferred), b.add(frame, lay.frame_executable_offset))
     b.store(caller, b.add(frame, lay.frame_previous_offset))
     b.store(function_ref, b.add(frame, lay.frame_funcobj_offset))
     b.store(b.load(b.add(function, lay.function_globals_offset)), b.add(frame, lay.frame_globals_offset))
@@ -249,21 +298,35 @@ def direct_entry(
     b.store(0, b.add(frame, lay.frame_frame_obj_offset))
     b.store(bytecode, b.add(frame, lay.frame_instr_ptr_offset))
     locals_at = b.add(frame, lay.frame_localsplus_offset)
-    b.store(b.add(locals_at, nlocals * 8), b.add(frame, lay.frame_stackpointer_offset))
+    locals_end = b.add(locals_at, locals_bytes)
+    b.store(locals_end, b.add(frame, lay.frame_stackpointer_offset))
     # (the thread's bytecode index; then return_offset, owner - the thread's is 0 - and visited, in one word)
     b.store(index, b.add(frame, lay.frame_tlbc_index_offset), ty=Ty.W)
     b.store(0, b.add(frame, lay.frame_tlbc_index_offset + 4), ty=Ty.W)
-    # the arguments, each reference moved; the other locals empty
-    for at in range(argcount):
-        b.store(b.load(b.add(args, at * 8)), b.add(locals_at, at * 8))
-    for at in range(argcount, nlocals):
-        b.store(lay.stackref_null, b.add(locals_at, at * 8))
+    # the arguments, each reference moved; then the other locals, empty
+    b.store(0, cursor)
+    b.jmp('arguments')
+    b.block('arguments')
+    at = b.load(cursor)
+    b.jnz(b.cmp('csltl', at, args_bytes, ty=Ty.W), 'argument', 'others')
+    b.block('argument')
+    b.store(b.load(b.add(args, at)), b.add(locals_at, at))
+    b.store(b.add(at, 8), cursor)
+    b.jmp('arguments')
+    b.block('others')
+    at = b.load(cursor)
+    b.jnz(b.cmp('csltl', at, locals_bytes, ty=Ty.W), 'other', 'filled')
+    b.block('other')
+    b.store(lay.stackref_null, b.add(locals_at, at))
+    b.store(b.add(at, 8), cursor)
+    b.jmp('others')
+    b.block('filled')
     # the window is the callee's now: it leaves the caller's stack before anything can look
     b.store(window, b.add(caller, lay.frame_stackpointer_offset))
     b.store(frame, b.add(tstate, lay.tstate_current_frame_offset))
 
     result = check.not_none(b.call(
-        body, [(Ty.L, tstate), (Ty.L, frame), (Ty.L, b.copy(state)), (Ty.L, tid), (Ty.L, bytecode)], ty=Ty.L))
+        body, [(Ty.L, tstate), (Ty.L, frame), (Ty.L, state), (Ty.L, tid), (Ty.L, bytecode)], ty=Ty.L))
 
     # the frame has finished running this code: its count of the Python depth first (as the runtime gives it back)
     b.store(b.add(b.load(depth_at, ty=Ty.W), 1, ty=Ty.W), depth_at, ty=Ty.W)
@@ -280,21 +343,20 @@ def direct_entry(
     b.jnz(b.cmp('ceql', frame_object, 0, ty=Ty.W), 'no_frame_object', 'runtime_clears')
     b.block('no_frame_object')
     sp = b.load(b.add(frame, lay.frame_stackpointer_offset))
-    b.jnz(b.cmp('ceql', sp, b.add(locals_at, nlocals * 8), ty=Ty.W), 'clears', 'runtime_clears')
+    b.jnz(b.cmp('ceql', sp, locals_end, ty=Ty.W), 'clears', 'runtime_clears')
     b.block('clears')
     # the locals from the last to the first, then the function; the frame's memory given back last
-    if nlocals <= _MAX_LOCALS_UNROLLED:
-        for at in reversed(range(nlocals)):
-            b.emit(SrXClose(None, (b.load(b.add(locals_at, at * 8)), tid)))
-    else:
-        b.store(b.add(locals_at, nlocals * 8), cursor)
-        b.jmp('clears_next')
-        b.block('clears_next')
-        slot = b.sub(b.load(cursor), 8)
-        b.store(slot, cursor)
-        b.emit(SrXClose(None, (b.load(slot), tid)))
-        b.jnz(b.cmp('cugtl', slot, locals_at, ty=Ty.W), 'clears_next', 'cleared')
-        b.block('cleared')
+    b.store(locals_end, cursor)
+    b.jmp('clears_next')
+    b.block('clears_next')
+    slot = b.load(cursor)
+    b.jnz(b.cmp('cugtl', slot, locals_at, ty=Ty.W), 'clears_one', 'cleared')
+    b.block('clears_one')
+    below = b.sub(slot, 8)
+    b.store(below, cursor)
+    b.emit(SrXClose(None, (b.load(below), tid)))
+    b.jmp('clears_next')
+    b.block('cleared')
     b.emit(SrXClose(None, (b.load(b.add(frame, lay.frame_funcobj_offset)), tid)))
     b.store(frame, b.add(tstate, lay.tstate_datastack_top_offset))
     b.ret(result)
@@ -306,10 +368,18 @@ def direct_entry(
     b.block('left', cold=True)
     # the code handed the frame to the interpreter, which finishes it and owns it from here
     b.ret(check.not_none(b.call(
-        b.copy(helpers['paal_hir_direct_deopt']), [(Ty.L, tstate), (Ty.L, frame), (Ty.L, b.copy(state))], ty=Ty.L)))
+        b.copy(helpers['paal_hir_direct_deopt']), [(Ty.L, tstate), (Ty.L, frame), (Ty.L, state)], ty=Ty.L)))
 
     b.block('not_taken', cold=True)
-    b.ret(NOT_TAKEN)
+    # the runtime's function, with what this was called with
+    if found:
+        b.ret(check.not_none(b.call(
+            b.copy(helpers['paal_call_py']),
+            [(Ty.L, tstate), (Ty.L, caller), (Ty.L, window), (Ty.L, params['oparg'])], ty=Ty.L)))
+    else:
+        b.ret(check.not_none(b.call(
+            b.copy(helpers['paal_call_known']),
+            [(Ty.L, tstate), (Ty.L, caller), (Ty.L, window), (Ty.L, params['oparg']), (Ty.L, state)], ty=Ty.L)))
 
     # (reference counts in line where the block is not cold, calls behind them: as the code this is an entry of)
     return assemble(legalize(b.fn, helpers, inline_refcounts='hot'), target.arch)
@@ -335,12 +405,16 @@ def direct_entry(
 # over a generator (the lifter's ForIter.generator).
 
 
-# the name the stub goes by among a compile's helpers, where it has it
+# the names the entries and the stub go by among a compile's helpers, where it has them
+CALL_KNOWN = 'paal_hir_call_known'
+CALL_FOUND = 'paal_hir_call_found'
 FOR_ITER_STUB = 'paal_hir_for_iter_stub'
 
 
 class Stubs(ta.NamedTuple):
-    mem: ta.Any    # the code memory it is in
+    mem: ta.Any    # the code memory they are in
+    known: int     # the direct entry in paal_call_known's place (_direct_entry)
+    found: int     # ... in paal_call_py's place: what is called found to be a function, its code's state found
     for_iter: int  # paal_for_iter's place: a generator resumed
 
 
@@ -349,15 +423,26 @@ _STUBS_LOCK = threading.Lock()
 
 
 def stubs(helpers: ta.Mapping[str, int], target: Target) -> Stubs:
-    """The process's stub, made at the first call. `helpers`: the runtime's own functions, by name."""
+    """The process's entry and stub, made at the first call. `helpers`: the runtime's own functions, by name."""
 
     with _STUBS_LOCK:
         if not _STUBS:
-            machine = _for_iter_stub(helpers, target)
-            mem = _rt.CodeMemory(len(machine))
-            mem.write(0, machine)
+            parts = [
+                _direct_entry(helpers, target, found=False),
+                _direct_entry(helpers, target, found=True),
+                _for_iter_stub(helpers, target),
+            ]
+            starts = []
+            size = 0
+            for part in parts:
+                size = -(-size // 64) * 64  # (each on a cache line of its own)
+                starts.append(size)
+                size += len(part)
+            mem = _rt.CodeMemory(size)
+            for start, part in zip(starts, parts):
+                mem.write(start, part)
             mem.make_executable()
-            _STUBS.append(Stubs(mem, mem.addr))
+            _STUBS.append(Stubs(mem, *(mem.addr + start for start in starts)))
         return _STUBS[0]
 
 

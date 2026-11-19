@@ -95,8 +95,8 @@ class Leave(Term):
 @dc.dataclass(eq=False, kw_only=True)
 class ForIter(Term):
     """
-    FOR_ITER as the baseline lowers it, on the frame as `state` has it: to `body` with the next item left on the
-    frame's stack above the iterator, to `exhausted` with the stack as it was.
+    FOR_ITER on the frame as `state` has it (lowering.loops): to `body` with the next item left on the frame's stack
+    above the iterator, to `exhausted` with the stack as it was.
     """
 
     instr: DecodedInstr
@@ -106,8 +106,9 @@ class ForIter(Term):
     # the first instruction of the bytecode's block each way: where the interpreter goes on if it must
     exhausted_at: DecodedInstr
     body_at: DecodedInstr
-    # the loop has been seen made over a generator (the profile's finding at its GET_ITER)
-    generator: bool = False
+    # what the loop has been seen made over - the profile's finding at its GET_ITER: 'list', 'tuple', 'range',
+    # 'generator'; None where it says nothing, or more than one thing (lowering.loops)
+    kind: str | None = None
 
     def successors(self) -> ta.Sequence[Block]:
         return (self.exhausted, self.body)
@@ -267,6 +268,10 @@ class Graph:
     despecialized: frozenset[int] = frozenset()
     # calls of known functions left as calls for want of the callee's profile - which a later compile may have
     held_back: int = 0
+    # the instructions (by offset) whose place a body spliced in has taken, with ways out of its own (docs/79): what
+    # a leave counted there is - a way out of the body, which the engine holds against the site's executions
+    # before it gives the splice up (docs/81)
+    spliced: set[int] = dc.field(default_factory=set)
     # the offsets of the plain-form LOAD_ATTRs lifted together with the PUSH_NULL after them (docs/76): one generic
     # instruction that pushes the callable and its self-or-NULL, lowered with the built-in tier's method cache
     fused: set[int] = dc.field(default_factory=set)

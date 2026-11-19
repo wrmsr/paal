@@ -1,0 +1,72 @@
+diff --git a/paal/cpy/passes.py b/paal/cpy/passes.py
+index 2b15a40..28bb901 100644
+--- a/paal/cpy/passes.py
++++ b/paal/cpy/passes.py
+@@ -157,6 +157,9 @@ def drop_dead_frame_stores(fn: Function) -> int:
+     return removed
+ 
+ 
++# (a name of the module's while it is timed against what was - x/hirvary.py, docs/81)
++FRAME_STORE_LIVENESS = True
++
+ _FrameField = tuple[type, Value]            # which field of which frame: (SetStackTop | SetInstrPtr, the frame)
+ _FieldState = tuple[bool, tuple[Value, ...]]  # (held back and still to be stored?, the op's operands)
+ _FrameState = dict[_FrameField, _FieldState]
+@@ -313,6 +316,48 @@ def sink_frame_stores(fn: Function) -> int:
+                     exits[label] = state
+                     changed = True
+ 
++    # Backward (docs/81): the fields something can still look at, at each block's start, before they are stored
++    # again. A value held back into a meet that does not agree on it is made on its edge - but only if some path
++    # from there comes to an observer before the field's next store. Where every path stores first (a close's
++    # quick arms rejoining its slow one, the next call a few instructions on with a stack pointer of its own),
++    # nobody can see the difference, and it is dropped unmade.
++    keys: frozenset[_FrameField] = frozenset(
++        (type(i), i.args[0]) for b in fn.blocks for i in b.insts if isinstance(i, (SetStackTop, SetInstrPtr)))
++    looked_at: dict[str, frozenset[_FrameField]] = {}   # per block: looked at before it is stored
++    stored: dict[str, frozenset[_FrameField]] = {}      # ... stored before it is looked at
++    for blk in fn.blocks:
++        gen: set[_FrameField] = set()
++        kill: set[_FrameField] = set()
++        for inst in blk.insts:
++            if isinstance(inst, (SetStackTop, SetInstrPtr)):
++                if (key := (type(inst), inst.args[0])) not in gen:
++                    kill.add(key)
++            elif isinstance(inst, Call) or observes_frame(inst):
++                gen |= keys - kill
++                break
++            elif isinstance(inst, (Store, Load)) and isinstance(inst.addr, Temp) and inst.addr in raw:
++                key = raw[inst.addr]
++                if isinstance(inst, Store):
++                    if key not in gen:
++                        kill.add(key)
++                elif key not in kill:
++                    gen.add(key)
++        else:
++            if isinstance(blk.term, Ret) or blk.term is None:
++                gen |= keys - kill
++        looked_at[blk.label], stored[blk.label] = frozenset(gen), frozenset(kill)
++    live: dict[str, frozenset[_FrameField]] = {b.label: looked_at[b.label] for b in fn.blocks}
++    changed = FRAME_STORE_LIVENESS
++    while changed:
++        changed = False
++        for label in reversed(order):
++            after_it: frozenset[_FrameField] = frozenset().union(
++                *(live[t] for t in _successors(by_label[label]) if t in live))
++            now = looked_at[label] | (after_it - stored[label])
++            if now != live[label]:
++                live[label] = now
++                changed = True
++
+     before = sum(isinstance(i, (SetStackTop, SetInstrPtr)) for b in fn.blocks for i in b.insts)
+     edge_blocks: list[tuple[str, Block]] = []  # (after which block, the new block)
+     renamed: dict[tuple[str, str], str] = {}   # (pred, succ) -> the block now between them
+@@ -329,7 +374,7 @@ def sink_frame_stores(fn: Function) -> int:
+         # what each edge must make: held back here, and not held back (as the same value) where the edge goes
+         owed = {
+             s: [key[0](None, args) for key, (held, args) in state.items()
+-                if held and enters[s].get(key) != (True, args)]
++                if held and enters[s].get(key) != (True, args) and (not FRAME_STORE_LIVENESS or key in live[s])]
+             for s in succs
+         }
+         if succs and all(owed[s] for s in succs) and all(owed[s] == owed[succs[0]] for s in succs):
