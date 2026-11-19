@@ -209,6 +209,7 @@ class Lowerer(Emitter):
             site_plans: SitePlans | None = None,
             force_leave: int | None = None,
             force_side: int | None = None,
+            direct_entries: bool = False,
     ) -> None:
         super().__init__()
 
@@ -218,6 +219,8 @@ class Lowerer(Emitter):
         # back from it as it otherwise would.
         self._force_leave = force_leave
         self._force_side = force_side
+        # calls of known functions try the callee's direct entry first (docs/80)
+        self._direct_entries = direct_entries
         self.leaves = 0  # the instructions that can leave, counted as they are lowered
         self.sides = 0   # ... those with such a path
 
@@ -393,6 +396,14 @@ class Lowerer(Emitter):
     @property
     def entry_breaker(self) -> MirValue:
         return check.not_none(self._lo._entry_ivers)  # noqa: SLF001
+
+    @property
+    def tid(self) -> MirValue:
+        return self._b.tid
+
+    @property
+    def direct_entries(self) -> bool:
+        return self._direct_entries
 
     def stack_slot(self, depth: int) -> Temp:
         return self._slot(self._nlp + depth)

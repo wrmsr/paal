@@ -64,6 +64,16 @@ def set_default_hookless(hookless: bool) -> None:
     _default_hookless = hookless
 
 
+# ... and whether such installs give compiled functions direct entries (docs/80), for the same harness
+# (--direct-entries) - while that is a switch at all.
+_default_direct_entries: bool = False
+
+
+def set_default_direct_entries(direct_entries: bool) -> None:
+    global _default_direct_entries  # noqa: PLW0603
+    _default_direct_entries = direct_entries
+
+
 # the engine of the session last installed in this process (None: the built-in one), once there has been one
 _session_engine: list[str | None] = []
 
@@ -78,6 +88,7 @@ def install(
         compile_workers: int = 0,
         engine: str | None = None,
         hookless: bool | None = None,
+        direct_entries: bool | None = None,
 ) -> None:
     # feedback=True turns on type-feedback instrumentation (a profiling mode feeding the optimizing tier)
     #
@@ -104,6 +115,15 @@ def install(
         hookless = _default_hookless and bool(getattr(eng, 'hosted', False))
     if hookless and not getattr(eng, 'hosted', False):
         raise ValueError('hookless=True is for an engine hosted on the built-in tiers (engine="hir")')
+    # direct_entries=True (docs/80; engine='hir'): a compiled function gets an entry of its own that a compiled
+    # caller calls with the call's window - the callee makes its frame, where the runtime made it and asked its eight
+    # questions first. A switch while it soaks: then on, and gone. Not with call_stats, which counts every call.
+    if direct_entries is None:
+        direct_entries = _default_direct_entries and bool(getattr(eng, 'hosted', False))
+    if direct_entries and not hasattr(eng, 'direct_entries'):
+        raise ValueError('direct_entries=True is for the hir engine (engine="hir")')
+    if hasattr(eng, 'direct_entries'):
+        eng.direct_entries = bool(direct_entries) and not call_stats  # type: ignore[union-attr]
     if getattr(eng, 'hosted', False):
         # an engine hosted on the built-in tiers (paal.hir): the first tier records, and what the engine does not
         # take is the built-in optimizing tier's

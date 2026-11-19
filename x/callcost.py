@@ -3,8 +3,8 @@ callcost.py --where VARIANT ... : where one iteration's instructions are, by fun
 
 Each variant is a loop over a list whose body makes one call of a tiny callee, handing it an object that exists
 already and dropping what comes back - no arithmetic, nothing allocated but what the call itself needs. It is run
-settled under the interpreter and under the optimizing tier, single-stepped at two loop lengths, and the
-difference divided out: instructions an iteration, exact, with everything that does not scale with the loop
+settled under the interpreter, the built-in optimizing tier, hir, and hir with direct entries (docs/80),
+single-stepped at two loop lengths, and the difference divided out: instructions an iteration, exact, with everything that does not scale with the loop
 cancelled. `empty` is the loop alone; the table prints each variant's cost over it.
 
     spliced       a method that returns its argument: pure, so the optimizing tier splices it (no frame)
@@ -237,6 +237,15 @@ VARIANTS = (
 ASYNC = frozenset({'await_call', 'async_with', 'async_for'})
 SHORT, LONG = 1000, 3000
 
+# the engines a variant is run under, by column: how each is installed (the interpreter: not at all)
+INSTALLS = {
+    'builtin': dict(specialize=True),
+    'hir': dict(engine='hir'),
+    'direct': dict(engine='hir', direct_entries=True),  # hir, compiled functions entered directly (docs/80)
+}
+ENGINES = ('ceval', 'builtin', 'hir', 'direct')
+TITLES = {'ceval': 'the interpreter', 'builtin': 'the optimizing tier', 'hir': 'hir', 'direct': 'hir, direct entries'}
+
 
 def measure(variant, engine, n, whole=False):
     from paal.tools import footprint
@@ -253,7 +262,7 @@ def measure(variant, engine, n, whole=False):
             from paal import install
             from paal.runtime import _RUNTIME
             from paal.testing import wait_jit_idle
-            install(threshold=2, specialize=True, compile_workers=2)
+            install(threshold=2, compile_workers=2, **INSTALLS[engine])
             quiet = 0
             t0 = time.monotonic()
             while quiet < 3 and time.monotonic() - t0 < 120:
@@ -273,7 +282,7 @@ def measure(variant, engine, n, whole=False):
 
 def where(variant):
     """Where one iteration's instructions are, by function, under each engine: the two loop lengths' difference."""
-    for engine in ('ceval', 'builtin'):
+    for engine in ENGINES:
         short, long = measure(variant, engine, SHORT, whole=True), measure(variant, engine, LONG, whole=True)
         acc: dict = {}
         for fp, sign in ((long, 1), (short, -1)):
@@ -283,8 +292,7 @@ def where(variant):
             for c in fp.c_functions:
                 acc[c.name] = acc.get(c.name, 0) + sign * c.instructions
         per = (long.instructions - short.instructions) / (LONG - SHORT)
-        print(f'{variant} under {"the interpreter" if engine == "ceval" else "the optimizing tier"}: '
-              f'{per:.1f} instructions an iteration')
+        print(f'{variant} under {TITLES[engine]}: {per:.1f} instructions an iteration')
         for name, n in sorted(acc.items(), key=lambda kv: -kv[1]):
             if n / (LONG - SHORT) >= 1:
                 print(f'{n / (LONG - SHORT):10.1f}  {name}')
@@ -303,15 +311,14 @@ def main(argv):
     rows = {}
     for v in variants:
         rows[v] = {}
-        for engine in ('ceval', 'builtin'):
+        for engine in ENGINES:
             rows[v][engine] = (measure(v, engine, LONG) - measure(v, engine, SHORT)) / (LONG - SHORT)
-        print(f'callcost: {v}: {rows[v]["ceval"]:.1f} / {rows[v]["builtin"]:.1f}', file=sys.stderr, flush=True)
-    print(f'{"instructions an iteration":28} {"interpreter":>12} {"optimizing":>12}   {"the call alone":>24}')
+        print(f'callcost: {v}: ' + ' / '.join(f'{rows[v][e]:.1f}' for e in ENGINES), file=sys.stderr, flush=True)
+    print(f'{"instructions an iteration":28}' + ''.join(f'{e:>12}' for e in ENGINES) + '   the call alone')
     for v in variants:
-        c, b = rows[v]['ceval'], rows[v]['builtin']
         base = rows['await_empty' if v in ASYNC else 'empty']
-        alone = '' if v in ('empty', 'await_empty') else f'{c - base["ceval"]:10.0f} {b - base["builtin"]:12.0f}'
-        print(f'{v:28} {c:12.1f} {b:12.1f}   {alone:>24}')
+        alone = '' if v in ('empty', 'await_empty') else ''.join(f'{rows[v][e] - base[e]:10.0f}' for e in ENGINES)
+        print(f'{v:28}' + ''.join(f'{rows[v][e]:12.1f}' for e in ENGINES) + f'   {alone}')
 
 
 if __name__ == '__main__':

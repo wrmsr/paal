@@ -348,6 +348,15 @@ In the order of docs/77, as it stands:
 4. **The passes** (docs/73 M4). With calls, leaves and stores in the graph there is now something for guard and
    load elimination to work across: the `sum_totals` probe is the gate.
 
+*(2026-11-19, after this was read: the first of the two below is answered. docs/72 section 7's three questions -
+yes to the trust rule as written there; a directly entered function is not counted, and `call_stats=True` takes
+today's path; a temporary `install(direct_entries=True)` until a full soak under both engines and an M4 run, then on
+and the switch gone. Ways in other than the start: deferred until the start-only entry has numbers. The second is
+answered too: a body's ways out are to be judged by share, measured by a **counting version** of the caller compiled
+on demand - at a site's storm, instead of giving the splice up at once, the function is compiled with counters at
+that site, swapped in for a window, read, and the splice kept or dropped on what they say. Nothing is counted in
+settled code. Not built.)*
+
 Yours to decide, not mine to start:
 
 - The callee-made frame for calls that stay calls (docs/72 section 7, three questions) - and, the same question

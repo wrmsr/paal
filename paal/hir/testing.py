@@ -11,6 +11,7 @@ import typing as ta
 
 from .. import _rt
 from .. import get_compiled_metadata
+from ..engines import get_engine
 from ..runtime import _RUNTIME
 from ..runtime import shutdown_runtime
 from ..testing import jit_session
@@ -203,12 +204,15 @@ def check(
 
             # (counted on a compile made now: the profile may have moved since the one the session attached - a
             # code object shared with another test's session)
+            # (calls of known functions as the session made them: through direct entries or not - docs/80)
+            direct = bool(getattr(get_engine(KIND), 'direct_entries', False))
             plain = compile_code(
                 code,
                 FeedbackProfile(feedback),
                 metadata={'feedback': feedback, 'callee_feedback': callees},
                 profiles=profiles,
                 dicts=dicts,
+                direct_entries=direct,
                 site_plans=md.get('site_plans'),
                 observed=bool(md.get('observed')),
                 despecialize=frozenset(md.get('despecialized', ())),
@@ -226,6 +230,7 @@ def check(
                     observed=bool(md.get('observed')),
                     despecialize=frozenset(md.get('despecialized', ())),
                     force=force,
+                    direct_entries=direct,
                 )
                 assert forced.metadata['leaves'] == plain['leaves'], (forced.metadata['leaves'], plain['leaves'])
                 _rt.attach_code(code, forced.mem, 0, forced.metadata, 0, False)
@@ -243,6 +248,7 @@ def check(
                 site_plans=md.get('site_plans'),
                 observed=True,
                 despecialize=frozenset(md.get('despecialized', ())),
+                direct_entries=direct,
             )
             _rt.attach_code(code, observed.mem, 0, observed.metadata, 0, False)
             for _ in range(2):

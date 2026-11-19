@@ -4,6 +4,7 @@ workload single-stepped under each (as x/hirfoot.py), and the differences by fun
 the C the generated code calls.
 
     ./python x/hirdiff.py marshal [top]
+    ./python x/hirdiff.py marshal 25 hir direct     # two other sides: builtin, hir, direct (hir + direct entries)
 
 A C function that only one of the two calls much is a plan the other is missing; a generated function that is
 longer under one is that function's code.
@@ -13,6 +14,15 @@ import json
 import subprocess
 import sys
 from collections import Counter
+
+
+# how each side of a comparison is installed
+INSTALLS: dict[str, dict] = {
+    'builtin': dict(specialize=True),
+    'hir': dict(engine='hir'),
+    'direct': dict(engine='hir', direct_entries=True),  # hir, compiled functions entered directly (docs/80)
+}
+TITLES = {'builtin': 'built-in tier', 'hir': 'hir', 'direct': 'hir with direct entries'}
 
 
 def one(name: str, engine: str) -> None:
@@ -26,10 +36,7 @@ def one(name: str, engine: str) -> None:
 
         src, arg = bench.SUITES['real'][name]
         fn, a = bench._make(src, arg)
-        if engine == 'builtin':
-            paal.install(threshold=20, specialize=True, compile_workers=4)
-        else:
-            paal.install(threshold=20, engine='hir', compile_workers=4)
+        paal.install(threshold=20, compile_workers=4, **INSTALLS[engine])
         for _ in range(30):
             for _ in range(5):
                 fn(a)
@@ -67,8 +74,9 @@ def main() -> None:
         return
     name = sys.argv[1]
     top = int(sys.argv[2]) if len(sys.argv) > 2 else 25
-    b, h = measure(name, 'builtin'), measure(name, 'hir')
-    print(f'== {name}: one request, built-in tier {b["instructions"]}, hir {h["instructions"]} '
+    base, against = (sys.argv[3], sys.argv[4]) if len(sys.argv) > 4 else ('builtin', 'hir')
+    b, h = measure(name, base), measure(name, against)
+    print(f'== {name}: one request, {TITLES[base]} {b["instructions"]}, {TITLES[against]} {h["instructions"]} '
           f'({h["instructions"] / b["instructions"]:.3f}x)')
     for region in sorted(set(b['regions']) | set(h['regions']), key=lambda r: -h['regions'].get(r, 0)):
         x, y = b['regions'].get(region, 0), h['regions'].get(region, 0)
@@ -81,7 +89,7 @@ def main() -> None:
     for q, k, n in h['generated']:
         gh[q] += n
         kinds[q] = k if kinds.get(q, k) == k else 'mixed'
-    print('  generated code, by function (hir - built-in):')
+    print('  generated code, by function (second - first):')
     for q in sorted(set(gb) | set(gh), key=lambda q: -abs(gh[q] - gb[q]))[:top]:
         print(f'    {gb[q]:9d} {gh[q]:9d} {gh[q] - gb[q]:+8d}  {kinds.get(q, "-"):9} {q}')
     cb: Counter = Counter()
@@ -90,7 +98,7 @@ def main() -> None:
         cb[f'{lib}: {sym}'] += n
     for lib, sym, n in h['c']:
         ch[f'{lib}: {sym}'] += n
-    print('  outside generated code, by function (hir - built-in):')
+    print('  outside generated code, by function (second - first):')
     for q in sorted(set(cb) | set(ch), key=lambda q: -abs(ch[q] - cb[q]))[:top]:
         print(f'    {cb[q]:9d} {ch[q]:9d} {ch[q] - cb[q]:+8d}  {q}')
 

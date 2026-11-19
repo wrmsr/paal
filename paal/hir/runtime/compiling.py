@@ -30,6 +30,7 @@ from ..ir.printing import format_graph
 from ..ir.verifying import verify
 from ..lifting.errors import HirUnsupportedError
 from ..lifting.lifter import lift
+from ..lowering.entries import direct_entry
 from ..lowering.mirlowering import Lowerer
 from ..passes.base import Pass
 from ..passes.pipelines import default_passes
@@ -39,6 +40,10 @@ from ..profiles.sites import Profile
 
 
 ##
+
+
+# a direct entry starts on a boundary of this many bytes, after the code it is an entry of
+_ENTRY_ALIGN = 16
 
 
 KIND = 'hir'
@@ -185,6 +190,7 @@ def generate(
         site_plans: SitePlans | None = None,
         force: Forcing | None = None,
         despecialize: ta.AbstractSet[int] = frozenset(),
+        direct_entries: bool = False,
 ) -> Generated:
     """
     The machine code for `code` on `target` (the native one unless said - the code only runs there). Raises
@@ -219,6 +225,7 @@ def generate(
         site_plans=site_plans,
         force_leave=force.leave if force is not None else None,
         force_side=force.side if force is not None else None,
+        direct_entries=direct_entries,
     )
     try:
         ir = lowerer.lower()
@@ -246,12 +253,13 @@ def compile_code(
         site_plans: SitePlans | None = None,
         force: Forcing | None = None,
         despecialize: ta.AbstractSet[int] = frozenset(),
+        direct_entries: bool = False,
 ) -> CompiledCode:
     """`generate` for the native target, as executable memory and the metadata the runtime keeps with it."""
 
     gen = generate(
         code, profile, profiles=profiles, observed=observed, dicts=dicts, site_plans=site_plans, force=force,
-        despecialize=despecialize)
+        despecialize=despecialize, direct_entries=direct_entries)
     # Where the code can leave for the interpreter, by the instruction the interpreter then goes on from - which is
     # how the runtime counts a leave. Two kinds, told apart because what a storm at each asks for differs: a guard
     # that nothing took a frame object while Python ran (the answer is the lifter's `observed`), and everything
@@ -268,13 +276,23 @@ def compile_code(
                 site_leaves.add(op.instr.offset)
             elif op.state is not None:
                 site_leaves.add(op.state.instr.offset)
-    mem = _rt.CodeMemory(len(gen.machine))
+    # The code's direct entry (lowering.entries), where it gets one: in the same allocation, after the code.
+    entry = direct_entry(
+        code, SymbolTable(_rt.get_helper_addrs()), get_native_target(), name=sym_name(code, 'direct'),
+    ) if direct_entries else None
+    entry_at = -(-len(gen.machine) // _ENTRY_ALIGN) * _ENTRY_ALIGN
+    mem = _rt.CodeMemory(entry_at + len(entry) if entry is not None else len(gen.machine))
     mem.write(0, gen.machine)
+    if entry is not None:
+        mem.write(entry_at, entry)
     mem.make_executable()
     return CompiledCode(mem, {
         'kind': KIND,
         'qualname': code.co_qualname,
         'code_bytes': len(gen.machine),
+        # (where in the allocation the direct entry is, if the code got one)
+        'direct_at': entry_at if entry is not None else None,
+        'direct_bytes': len(entry) if entry is not None else 0,
         'typed': gen.typed,
         'generic': gen.generic,
         'leaves': gen.leaves,

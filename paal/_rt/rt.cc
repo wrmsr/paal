@@ -162,6 +162,7 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
                 _Py_atomic_store_uint64_relaxed(&code_state->counter, 0);
                 _Py_atomic_store_uint64_relaxed(&code_state->tier_up_at, 0);
                 code_state->tier_up_queued = 0;
+                _Py_atomic_store_ptr_release(&code_state->direct, nullptr);
                 _Py_atomic_store_int_release(&code_state->status, PAAL_CODE_COUNTING);
             }
             else if (status == PAAL_CODE_QUEUED) {
@@ -201,6 +202,7 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
     code_state->status = PAAL_CODE_COUNTING;
     code_state->failure_reason = nullptr;
     code_state->entry = nullptr;
+    code_state->direct = nullptr;
     code_state->code_mem = nullptr;
     code_state->metadata = nullptr;
     code_state->native_calls = 0;
@@ -865,6 +867,9 @@ paal_rt_run_native(
 // The installed state, published for the hook's lock-free path (release-stored by install, cleared by uninstall). The
 // state is the module state, so a reader that loaded it just before an uninstall still points at live memory.
 static PaalRtState *paal_rt_hot_state = nullptr;
+// ... and that session's generation, or 0 with none installed: what a direct entry (docs/80) compares the generation
+// it was made in with - one load of a word that changes at install and uninstall, and nothing to walk at either.
+static uint64_t paal_rt_live_generation = 0;
 
 // Per-thread "never JIT on this thread" (the JIT compiler thread itself): a C++ thread_local, read on every frame. In
 // a dlopen'd extension the default (general-dynamic) model makes every read a __tls_get_addr call; on Linux the
@@ -1602,6 +1607,22 @@ paal_hir_finish_callee(
     frame->instr_ptr = paal_frame_bytecode(frame, code) + offset / static_cast<int>(sizeof(_Py_CODEUNIT));
     // (the interpreter links the frame in and owns it from here: its teardown on return and on an exception)
     return _PyEval_EvalFrameDefault(tstate, frame, 0);
+}
+
+
+// hir's direct entries (docs/80): what one leaves to the runtime. Its frame's native code returned the deopt sentinel:
+// the interpreter takes the frame from where it stands and owns it from there - counted as any leave is. Or the
+// code returned (a result, or NULL with the exception set): the frame, already unlinked, is cleared and popped.
+PyObject *
+paal_hir_direct_deopt(PyThreadState *tstate, _PyInterpreterFrame *frame, PaalCodeState *code_state)
+{
+    return paal_rt_resume_in_interpreter(tstate, frame, code_state);
+}
+
+void
+paal_hir_direct_leave(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    paal_rt_clear_and_pop_frame(tstate, frame);
 }
 
 
@@ -3004,6 +3025,7 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
     paal_rt_unlock_runtime();
 
     // publish for the hook's lock-free path (after every field above is set)
+    _Py_atomic_store_uint64_release(&paal_rt_live_generation, state->generation);
     _Py_atomic_store_ptr_release(&paal_rt_hot_state, state);
 
     if (!hookless) {
@@ -3051,6 +3073,7 @@ paal_rt_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
     }
 
     if (_Py_atomic_load_ptr_acquire(&paal_rt_hot_state) == state) {
+        _Py_atomic_store_uint64_release(&paal_rt_live_generation, 0);
         _Py_atomic_store_ptr_release(&paal_rt_hot_state, nullptr);
     }
 
@@ -3245,6 +3268,144 @@ paal_rt_code_state_addr(PyObject *module, PyObject *arg)
 }
 
 
+// A code's direct entry (docs/80), as the engine that made it says: the address of generated code a compiled caller
+// calls with the call's window (see PaalCodeState.direct), or 0 to take it away. Only for a code that is READY; the
+// memory it is in is the engine's to keep alive with the code it enters (its metadata, which is retired, never freed).
+static PyObject *
+paal_rt_set_direct_entry(PyObject *module, PyObject *args)
+{
+    PaalRtState *state = paal_rt_get_state(module);
+    if (state == nullptr) {
+        return nullptr;
+    }
+    PyObject *code_obj = nullptr;
+    unsigned long long addr = 0;
+    if (!PyArg_ParseTuple(args, "O!K:set_direct_entry", &PyCode_Type, &code_obj, &addr)) {
+        return nullptr;
+    }
+    paal_rt_lock_runtime();
+    PaalCodeState *code_state = paal_rt_find_code_state(state, reinterpret_cast<PyCodeObject *>(code_obj));
+    if (code_state == nullptr || !state->installed || paal_cs_status(code_state) != PAAL_CODE_READY) {
+        paal_rt_unlock_runtime();
+        Py_RETURN_FALSE;
+    }
+    _Py_atomic_store_ptr_release(&code_state->direct, reinterpret_cast<void *>(static_cast<uintptr_t>(addr)));
+    paal_rt_unlock_runtime();
+    Py_RETURN_TRUE;
+}
+
+
+// What a direct entry (docs/80) is made from, of one code object: its frame's size, how many locals, how many
+// arguments, where its bytecode is and where the words are that the entry reads each time - all fixed for the code's
+// life - and the generation of the session that asks. `deferred`: a reference to the code needs no count (the frame's
+// `f_executable` is then a constant).
+static PyObject *
+paal_rt_direct_entry_facts(PyObject *module, PyObject *arg)
+{
+    PaalRtState *state = paal_rt_get_state(module);
+    if (state == nullptr) {
+        return nullptr;
+    }
+    if (!PyCode_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "expected a code object");
+        return nullptr;
+    }
+    PyCodeObject *code = reinterpret_cast<PyCodeObject *>(arg);
+    paal_rt_lock_runtime();
+    PaalCodeState *code_state = paal_rt_get_or_create_code_state(state, code);
+    paal_rt_unlock_runtime();
+    if (code_state == nullptr) {
+        return nullptr;
+    }
+    return Py_BuildValue(
+        "{s:i,s:i,s:i,s:i,s:K,s:K,s:K,s:K,s:K,s:O,s:K}",
+        "framesize", code->co_framesize,
+        "nlocalsplus", code->co_nlocalsplus,
+        "argcount", code->co_argcount,
+        "exact_args", static_cast<int>(code_state->exact_args),
+        "flags", static_cast<unsigned long long>(code->co_flags),
+        "bytecode_addr", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(_PyCode_CODE(code))),
+        "monitoring_addr", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(&code->_co_monitoring)),
+        "tlbc_addr", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(&code->co_tlbc)),
+        "code_state_addr", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(code_state)),
+        "deferred", _PyObject_HasDeferredRefcount(reinterpret_cast<PyObject *>(code)) ? Py_True : Py_False,
+        "generation", static_cast<unsigned long long>(state->generation));
+}
+
+
+// What a direct entry reads and writes of this build (docs/80), from the real headers: the thread state's data
+// stack, depth and current frame; every field of a frame; a function's vectorcall; a code's thread-local bytecode
+// table; the code state's words; and the addresses and constants it compares with.
+static PyObject *
+paal_rt_get_entry_layout(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    PyObject *d = PyDict_New();
+    if (d == nullptr) {
+        return nullptr;
+    }
+#define PAAL_LAYOUT(name, value) \
+    do { \
+        PyObject *v_ = PyLong_FromUnsignedLongLong(static_cast<unsigned long long>(value)); \
+        if (v_ == nullptr || PyDict_SetItemString(d, name, v_) < 0) { \
+            Py_XDECREF(v_); \
+            Py_DECREF(d); \
+            return nullptr; \
+        } \
+        Py_DECREF(v_); \
+    } while (0)
+    static_assert(FRAME_OWNED_BY_THREAD == 0, "a thread's frame is owner 0: the entry stores it with return_offset");
+    static_assert(
+        offsetof(_PyInterpreterFrame, return_offset) == offsetof(_PyInterpreterFrame, tlbc_index) + 4 &&
+            offsetof(_PyInterpreterFrame, localsplus) == offsetof(_PyInterpreterFrame, tlbc_index) + 8,
+        "tlbc_index, return_offset, owner and visited are the eight bytes before localsplus");
+    PAAL_LAYOUT("tstate_datastack_top_offset", offsetof(PyThreadState, datastack_top));
+    PAAL_LAYOUT("tstate_datastack_limit_offset", offsetof(PyThreadState, datastack_limit));
+    PAAL_LAYOUT("tstate_py_recursion_remaining_offset", offsetof(PyThreadState, py_recursion_remaining));
+    PAAL_LAYOUT("tstate_c_stack_soft_limit_offset", offsetof(_PyThreadStateImpl, c_stack_soft_limit));
+    PAAL_LAYOUT("tstate_current_frame_offset", offsetof(PyThreadState, current_frame));
+    PAAL_LAYOUT("tstate_tlbc_index_offset", offsetof(_PyThreadStateImpl, tlbc_index));
+    PAAL_LAYOUT("tstate_eval_breaker_offset", offsetof(PyThreadState, eval_breaker));
+    PAAL_LAYOUT("frame_executable_offset", offsetof(_PyInterpreterFrame, f_executable));
+    PAAL_LAYOUT("frame_previous_offset", offsetof(_PyInterpreterFrame, previous));
+    PAAL_LAYOUT("frame_funcobj_offset", offsetof(_PyInterpreterFrame, f_funcobj));
+    PAAL_LAYOUT("frame_globals_offset", offsetof(_PyInterpreterFrame, f_globals));
+    PAAL_LAYOUT("frame_builtins_offset", offsetof(_PyInterpreterFrame, f_builtins));
+    PAAL_LAYOUT("frame_locals_offset", offsetof(_PyInterpreterFrame, f_locals));
+    PAAL_LAYOUT("frame_frame_obj_offset", offsetof(_PyInterpreterFrame, frame_obj));
+    PAAL_LAYOUT("frame_instr_ptr_offset", offsetof(_PyInterpreterFrame, instr_ptr));
+    PAAL_LAYOUT("frame_stackpointer_offset", offsetof(_PyInterpreterFrame, stackpointer));
+    PAAL_LAYOUT("frame_tlbc_index_offset", offsetof(_PyInterpreterFrame, tlbc_index));
+    PAAL_LAYOUT("frame_localsplus_offset", offsetof(_PyInterpreterFrame, localsplus));
+    PAAL_LAYOUT("function_globals_offset", offsetof(PyFunctionObject, func_globals));
+    PAAL_LAYOUT("function_builtins_offset", offsetof(PyFunctionObject, func_builtins));
+    PAAL_LAYOUT("function_vectorcall_offset", offsetof(PyFunctionObject, vectorcall));
+    PAAL_LAYOUT("function_default_vectorcall_addr", reinterpret_cast<uintptr_t>(paal_default_function_vectorcall));
+    PAAL_LAYOUT("function_paal_vectorcall_addr", reinterpret_cast<uintptr_t>(paal_vectorcall_entry));
+    PAAL_LAYOUT("tlbc_size_offset", offsetof(_PyCodeArray, size));
+    PAAL_LAYOUT("tlbc_entries_offset", offsetof(_PyCodeArray, entries));
+    PAAL_LAYOUT("code_state_status_offset", offsetof(PaalCodeState, status));
+    PAAL_LAYOUT("code_state_tier_up_at_offset", offsetof(PaalCodeState, tier_up_at));
+    PAAL_LAYOUT("code_state_direct_offset", offsetof(PaalCodeState, direct));
+    PAAL_LAYOUT("code_state_entry_offset", offsetof(PaalCodeState, entry));
+    PAAL_LAYOUT("code_state_generation_offset", offsetof(PaalCodeState, generation));
+    PAAL_LAYOUT("tstate_datastack_chunk_offset", offsetof(PyThreadState, datastack_chunk));
+    PAAL_LAYOUT("stack_chunk_data_offset", offsetof(_PyStackChunk, data));
+    PAAL_LAYOUT("code_optimized_flags", CO_OPTIMIZED | CO_NEWLOCALS);
+    PAAL_LAYOUT("code_state_ready", PAAL_CODE_READY);
+    PAAL_LAYOUT("live_generation_addr", reinterpret_cast<uintptr_t>(&paal_rt_live_generation));
+    PAAL_LAYOUT("deopt_sentinel", reinterpret_cast<uintptr_t>(PAAL_DEOPT_SENTINEL));
+    PAAL_LAYOUT("stackref_null", PyStackRef_NULL.bits);
+    PAAL_LAYOUT("stackref_tag_deferred", Py_TAG_DEFERRED);
+    PAAL_LAYOUT("stackref_tag_bits", Py_TAG_BITS);
+    PAAL_LAYOUT("generator_flags", CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR);
+#undef PAAL_LAYOUT
+    return d;
+}
+
+
 // Can a class be constructed by a constructor splice (docs/54)? What paal_call_class requires - metaclass exactly
 // type, object's __new__, the generic allocator, a heap type, not abstract - and no finalizer (a half-built instance
 // the splice's deopt discards must die silently). The class's version, which the splice guards, moves with any
@@ -3388,6 +3549,7 @@ paal_rt_get_code_state(PyObject *module, PyObject *arg)
         ? static_cast<PaalCodeStatus>(paal_cs_status(code_state)) : PAAL_CODE_COUNTING;
     uintptr_t entry_addr = code_state != nullptr
         ? reinterpret_cast<uintptr_t>(_Py_atomic_load_ptr_acquire(&code_state->entry)) : 0;
+    int has_direct = code_state != nullptr && _Py_atomic_load_ptr_relaxed(&code_state->direct) != nullptr;
     PyObject *failure_reason = code_state != nullptr && code_state->failure_reason != nullptr
         ? code_state->failure_reason
         : Py_None;
@@ -3425,11 +3587,12 @@ paal_rt_get_code_state(PyObject *module, PyObject *arg)
         }
     }
     PyObject *result = Py_BuildValue(
-        "{s:K,s:K,s:K,s:K,s:O,s:s,s:O,s:n,s:N}",
+        "{s:K,s:K,s:K,s:K,s:O,s:O,s:s,s:O,s:n,s:N}",
         "counter", static_cast<unsigned long long>(counter),
         "native_calls", static_cast<unsigned long long>(native_calls),
         "deopts", static_cast<unsigned long long>(deopts),
         "entry", static_cast<unsigned long long>(entry_addr),
+        "direct", has_direct ? Py_True : Py_False,
         "disabled", status == PAAL_CODE_DISABLED ? Py_True : Py_False,
         "state", paal_rt_code_status_name(status),
         "failure_reason", failure_reason,
@@ -3869,6 +4032,8 @@ paal_rt_attach_code(PyObject *module, PyObject *args)
         &code_state->tier_up_at,
         tier_up_threshold ? _Py_atomic_load_uint64_relaxed(&code_state->native_calls) + tier_up_threshold : 0);
     code_state->run_under_monitoring = run_under_monitoring;
+    // (the direct entry was the replaced code's own: the engine gives this code its own, if it makes one)
+    _Py_atomic_store_ptr_release(&code_state->direct, nullptr);
     // publish: entry before status (release), so a lock-free reader that sees READY sees this entry or a newer one
     _Py_atomic_store_ptr_release(&code_state->entry, entry);
     paal_cs_set_status(code_state, PAAL_CODE_READY);
@@ -4115,6 +4280,24 @@ static PyMethodDef paal_rt_methods[] = {
         paal_rt_get_generic_ops,
         METH_VARARGS,
         PyDoc_STR("The generic-op census: {(code, offset): count}; reset=True clears it (docs/54)."),
+    },
+    {
+        "set_direct_entry",
+        paal_rt_set_direct_entry,
+        METH_VARARGS,
+        PyDoc_STR("Give a READY code its direct entry, by address (0 takes it away): docs/80."),
+    },
+    {
+        "direct_entry_facts",
+        paal_rt_direct_entry_facts,
+        METH_O,
+        PyDoc_STR("What a code's direct entry is made from: sizes, addresses, the session's generation (docs/80)."),
+    },
+    {
+        "get_entry_layout",
+        paal_rt_get_entry_layout,
+        METH_NOARGS,
+        PyDoc_STR("The offsets and constants a direct entry reads, from this build's headers (docs/80)."),
     },
     {
         "code_state_addr",

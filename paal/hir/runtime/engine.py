@@ -61,6 +61,9 @@ class HirEngine:
     def __init__(self) -> None:
         super().__init__()
 
+        # Compiled functions get direct entries, and calls of known functions use them (docs/80): said at install,
+        # for the session (paal.install(direct_entries=True)) - a switch while it soaks.
+        self.direct_entries = False
         self.compiled = 0  # (observability: tests, benches)
         self.refused: dict[str, int] = {}  # reason -> how many functions
         self.errors: list[HirError] = []  # the last compiles that failed as none should
@@ -145,6 +148,7 @@ class HirEngine:
                         profiles=profiles,
                         observed=observed,
                         despecialize=despecialize,
+                        direct_entries=self.direct_entries,
                         dicts=dicts,
                         site_plans=plan_sites(
                             code,
@@ -187,4 +191,11 @@ class HirEngine:
         runtime.engine_compiled(code, md, optimizing=True)
         # a compile that left calls as calls for want of their callees' profiles asks to be made again, a few times
         again = RETIER_AFTER if md.get('held_back') and retiers < MAX_RETIERS else 0
-        _rt.attach_code(code, compiled.mem, 0, md, again, runtime.runs_under_monitoring(code))
+        # The code's direct entry (lowering.entries), in the same allocation: given to the runtime once the code is
+        # attached. Not for code whose calls are being counted toward another compile - a direct call is not
+        # counted - nor for code made to run with its events watched.
+        watched = runtime.runs_under_monitoring(code)
+        _rt.attach_code(code, compiled.mem, 0, md, again, watched)
+        direct_at = md.get('direct_at')
+        if direct_at is not None and not again and not watched:
+            _rt.set_direct_entry(code, compiled.mem.addr + direct_at)

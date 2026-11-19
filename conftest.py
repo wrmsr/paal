@@ -48,6 +48,9 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     group.addoption(
         '--hookless', action='store_true',
         help='... installed with no eval-frame hook (paal.hookless), where the engine can be: --engine hir')
+    parser.addoption(
+        '--direct-entries', action='store_true',
+        help='... with direct entries for compiled functions (docs/80), where the engine has them: --engine hir')
     group.addoption(
         '--hir-refs', type=int, default=0, metavar='N',
         help="paal/hir/tests: hold every checked path's reference counts to the interpreter's over N calls")
@@ -63,6 +66,10 @@ def pytest_configure(config: pytest.Config) -> None:
         from paal.api import set_default_hookless  # noqa: PLC0415
 
         set_default_hookless(True)
+    if config.getoption('--direct-entries'):
+        from paal.api import set_default_direct_entries  # noqa: PLC0415
+
+        set_default_direct_entries(True)
     if config.getoption('--hir-refs'):
         from paal.hir import testing as hir_testing  # noqa: PLC0415
 

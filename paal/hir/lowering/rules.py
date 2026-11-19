@@ -114,6 +114,20 @@ class Emitter(Abstract):
 
         raise NotImplementedError
 
+    @property
+    @abc.abstractmethod
+    def tid(self) -> MirValue:
+        """This thread's id, as the code was entered with it."""
+
+        raise NotImplementedError
+
+    @property
+    @abc.abstractmethod
+    def direct_entries(self) -> bool:
+        """Calls of known functions try the callee's direct entry first (lowering.entries, docs/80)."""
+
+        raise NotImplementedError
+
     @abc.abstractmethod
     def stack_slot(self, depth: int) -> Temp:
         """The address of the frame's slot for the operand stack's entry at `depth`."""

@@ -20,6 +20,8 @@ from ..ir.ops import IsInstanceKnown
 from ..ir.ops import TypeOf
 from ..ir.ops import WeakrefGet
 from ..ir.states import FrameState
+from .entries import NOT_TAKEN
+from .entries import layout
 from .rules import Emitter
 from .rules import lowers
 
@@ -198,6 +200,8 @@ def _call_known(e: Emitter, op: CallKnown) -> MirValue | None:
     arms.append((general, True, 'paal_call_py', False))
     for label, cold, helper, pinned in arms:
         b.block(label, cold=cold)
+        if helper == 'paal_call_known' and e.direct_entries:
+            _direct(e, op, callee, window, state, n_in, done)
         more = [(Ty.L, b.copy(op.state_addr))] if pinned else []
         res = _taking(e, op, helper, window, *more)
         ok = e.cont(cold=cold)
@@ -207,6 +211,58 @@ def _call_known(e: Emitter, op: CallKnown) -> MirValue | None:
         b.jmp(done)
     b.block(done)
     return _result(e, op, state, n_in, b.sr_steal(b.load(e.meet, ty=Ty.L)), lent=False)
+
+
+def _direct(
+        e: Emitter,
+        op: CallKnown,
+        callee: MirValue,
+        window: Temp,
+        state: FrameState,
+        n_in: int,
+        done: str,
+) -> None:
+    """
+    The callee's direct entry, tried first (lowering.entries, docs/80): the arguments are exactly the parameters
+    here, and the callee - if it has such an entry - makes its own frame from the window. What is asked at the
+    call: that the code has an entry (one load of its state); that the eval breaker is what it was when this frame
+    was entered - nothing pending, and the instrumentation version not moved, which is what lets a frame entered
+    natively enter its callee natively; that the function is called by pushing its frame (its vectorcall is the one
+    every function is made with, or the one this runtime gives it: PyFunction_SetVectorcall is honoured). Any "no",
+    or the entry answering that it did not make the call, and the block goes on to the runtime's call.
+    """
+
+    b = e.b
+    lay = layout()
+    has_entry, quiet, plain, ours, call, answered, made = (e.cont() for _ in range(7))
+    today = e.cont()
+    entry = b.load(b.copy(op.state_addr + lay.code_state_direct_offset), ty=Ty.L)
+    b.jnz(entry, has_entry, today)
+    b.block(has_entry)
+    breaker = b.load(b.add(e.tstate, lay.tstate_eval_breaker_offset), ty=Ty.L)
+    b.jnz(b.cmp('ceql', breaker, e.entry_breaker, ty=Ty.W), quiet, today)
+    b.block(quiet)
+    vectorcall = b.load(b.add(callee, lay.function_vectorcall_offset), ty=Ty.L)
+    b.jnz(b.cmp('ceql', vectorcall, lay.function_default_vectorcall_addr, ty=Ty.W), call, plain)
+    b.block(plain)
+    b.jnz(b.cmp('ceql', vectorcall, lay.function_paal_vectorcall_addr, ty=Ty.W), ours, today)
+    b.block(ours)
+    b.jmp(call)
+    b.block(call)
+    # (the arguments: after the callable and the self slot, or from the self slot where it holds a self)
+    arguments = b.add(window, 8 if op.has_self else 16)
+    res = check.not_none(b.call(
+        entry,
+        [(Ty.L, e.tstate), (Ty.L, e.frame), (Ty.L, window), (Ty.L, arguments), (Ty.L, e.tid)],
+        ty=Ty.L,
+    ))
+    b.jnz(b.cmp('ceql', res, NOT_TAKEN, ty=Ty.W), today, answered)
+    b.block(answered)
+    b.jnz_nonnull(res, made, e.raised(op.instr, state, taken=n_in))
+    b.block(made)
+    b.store(res, e.meet, ty=Ty.L)
+    b.jmp(done)
+    b.block(today)
 
 
 def _c_stack_ok(e: Emitter, otherwise: str) -> None:

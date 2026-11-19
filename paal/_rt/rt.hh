@@ -66,6 +66,12 @@ typedef struct {
     int32_t exact_args;
     PyObject *failure_reason;
     void *entry;
+    // The code's direct entry (docs/80), or nullptr: generated code of this code's own that a compiled caller calls
+    // with the call's window - it makes the frame itself, runs `entry` on it and takes the frame down. Set by the
+    // engine once the code is attached (set_direct_entry), cleared when other code is attached. It asks for itself
+    // what it needs to know of this state (READY, no tier-up being counted), so nothing else here has to keep it
+    // in step. Read with a plain load by generated code.
+    void *direct;
     PyObject *code_mem;
     PyObject *metadata;
     uint64_t native_calls;
@@ -149,6 +155,14 @@ paal_rt_gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObj
 // which this is, with its commonest case (a plain function's exact call into native code) made in one piece (docs/69).
 PyObject *
 paal_rt_call_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window, int oparg);
+
+
+// hir's direct entries (docs/80), the two things one leaves to the runtime: a frame whose code returned the deopt
+// sentinel handed to the interpreter (which owns it from there), and a returned frame's teardown.
+PyObject *
+paal_hir_direct_deopt(PyThreadState *tstate, _PyInterpreterFrame *frame, PaalCodeState *code_state);
+void
+paal_hir_direct_leave(PyThreadState *tstate, _PyInterpreterFrame *frame);
 
 
 // hir: a spliced call's body that cannot go on - counted, and finished by the interpreter from the frame it never

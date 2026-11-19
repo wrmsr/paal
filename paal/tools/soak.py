@@ -17,6 +17,7 @@ tests run, a process that died.
     --rounds N            (3)
     --engine NAME         another engine than the built-in one (paal.engines): 'rote', 'hir'
     --hookless            ... installed with no eval-frame hook (paal.hookless): with --engine hir
+    --direct-entries      ... its compiled functions entered directly by compiled callers (docs/80): with --engine hir
     --compile-workers N   compile threads with a worker process each (docs/54): the queue empties that many times
                           sooner. Unless said, as many as there are spare cores per module, up to 4 - and none, which
                           is install()'s own one compile thread in process, when there are no spare cores (--full)
@@ -150,6 +151,7 @@ class Settings(ta.NamedTuple):
     compile_workers: int = 0
     engine: str | None = None  # another engine (paal.engines) than the built-in one
     hookless: bool = False  # ... installed with no eval-frame hook (paal.hookless)
+    direct_entries: bool = False  # ... compiled functions entered directly (docs/80)
 
 
 QUICK = Settings()
@@ -226,6 +228,7 @@ def _run_rounds(module: str, jit: bool, settings: Settings = Settings()) -> dict
                 engine=settings.engine,
                 compile_workers=settings.compile_workers,
                 hookless=settings.hookless,
+                direct_entries=settings.direct_entries,
             )
         else:
             install(threshold=settings.threshold, specialize=True, compile_workers=settings.compile_workers)
@@ -384,6 +387,7 @@ def soak(
         how += f', {settings.compile_workers} compile workers'
     if settings.engine is not None:
         how += f', the {settings.engine} engine' + (' with no hook' if settings.hookless else '')
+        how += ', direct entries' if settings.direct_entries else ''
     print(
         f'{len(modules)} modules, {differing} differing' + (f' ({known} known)' if known else '') +
         f', {minutes:.1f} min ({how})',
@@ -417,6 +421,8 @@ def _main(argv: list[str]) -> None:
             opts['engine'] = next(it)
         elif a == '--hookless':
             opts['hookless'] = True
+        elif a == '--direct-entries':
+            opts['direct_entries'] = True
         elif a.startswith('-'):
             raise SystemExit(__doc__)
         else:
