@@ -2,9 +2,10 @@
 What paal.hir still imports from paal.baseline: a list that only gets shorter.
 
 hir is to replace the baseline package, not stand on it. What both use lives in packages of its own (paal.bytecode,
-paal.sites, paal.opinfo, paal.feedback); what is listed here is what is left of the two shortcuts hir was built with -
-the built-in tier's planner called for its plans, and its lowering embedded for every instruction hir has not typed.
-A new import from the baseline package fails this test; removing one means removing its line here.
+paal.sites, paal.opinfo, paal.feedback). hir was built with two shortcuts - the built-in tier's planner called for
+its plans, and its lowering embedded for every instruction hir had not typed - and both went in docs/82; what is
+listed here is the scaffolding of the second. A new import from the baseline package fails this test; removing one
+means removing its line here.
 """
 import ast
 import os.path
@@ -17,15 +18,12 @@ from ... import hir
 
 # module (relative to paal/hir) -> the names it imports from paal.baseline, as 'module.name'
 STILL_IMPORTED: dict[str, set[str]] = {
-    # the plans: the built-in tier's code generator run up to where its plans are made
-    'runtime/compiling.py': {
-        'codegen.PlansTaken',
-        'codegen.SitePlans',
-        'codegen.codegen',
-    },
-    # the lowering of every instruction left as it is (`Generic`): the built-in tier's, on a frame put in order
+    # The object this engine's lowering was built around (docs/74), now down to what is not an instruction's
+    # lowering at all: the function's builder and its frame, constants pinned, the stack pointer's store, and the
+    # ends of a generator (yield, send, raise, reraise), a float's arithmetic, the entry's checks, the way out to
+    # the interpreter. No instruction of the graph is lowered by it since docs/82 (lowering.generic), and nothing
+    # is planned by the built-in tier's code generator (runtime.compiling.plan_sites).
     'lowering/mirlowering.py': {
-        'codegen.SitePlans',
         'lowering._Lowering',
     },
 }

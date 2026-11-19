@@ -63,8 +63,7 @@ def main() -> None:
                 gen = generate(
                     o.__code__, FeedbackProfile(fb), target=Target(arch, 'linux'), profiles=profiles,
                     despecialize=frozenset(md.get('despecialized', ())), observed=bool(md.get('observed')),
-                    site_plans=plan_sites(
-                        o.__code__, fb, callee_feedback=lambda c: feedback_of(paal.get_compiled_metadata(c))))
+                    site_plans=plan_sites(o.__code__, fb))
                 decoded = disassemble(Arch(arch), gen.machine, forensic=True)
                 for d in decoded:
                     kinds[arch][d.mnemonic or '?'] += 1

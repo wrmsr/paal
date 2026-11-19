@@ -193,7 +193,6 @@ class HirEngine:
                         site_plans=plan_sites(
                             code,
                             feedback,
-                            callee_feedback=runtime.lookup_feedback,
                             resolve_code=runtime.resolve_code,
                             global_forms=global_forms,
                             global_dicts=global_dicts,

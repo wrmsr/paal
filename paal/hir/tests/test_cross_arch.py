@@ -66,9 +66,8 @@ def test_everything_compiled_assembles_for_both_architectures(suite: str) -> Non
                             FeedbackProfile(fb),
                             target=Target(arch, 'linux'),
                             profiles=_profiles,
-                            # (with the optimizing tier's plans for what stays as it is, as the engine compiles)
-                            site_plans=plan_sites(
-                                fn.__code__, fb, callee_feedback=lambda c: feedback_of(get_compiled_metadata(c))),
+                            # (with its calls and globals planned, as the engine compiles)
+                            site_plans=plan_sites(fn.__code__, fb),
                         )
                     except HirUnsupportedError:
                         continue  # (what was spliced in natively may since have changed its mind)

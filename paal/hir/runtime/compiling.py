@@ -6,9 +6,6 @@ import types
 import typing as ta
 
 from ... import _rt
-from ...baseline.codegen import PlansTaken
-from ...baseline.codegen import SitePlans
-from ...baseline.codegen import codegen
 from ...bytecode.decoding import UnsupportedError
 from ...bytecode.decoding import decode
 from ...bytecode.naming import bytecode_notes
@@ -19,7 +16,14 @@ from ...cpy.pipeline import legalize
 from ...feedback import FeedbackBuffer
 from ...mir.backend import assemble
 from ...mir.backend import comments_enabled
+from ...sites.attributes import plan_super_attrs
 from ...sites.caches import GlobalCacheCells
+from ...sites.calls import plan_builtin_calls
+from ...sites.calls import plan_c_calls
+from ...sites.calls import plan_call_callees
+from ...sites.calls import plan_dunder_calls
+from ...sites.calls import plan_known_calls
+from ...sites.calls import plan_object_inits
 from ...symbols import SymbolTable
 from ...targets import Target
 from ...targets import get_native_target
@@ -30,10 +34,12 @@ from ..ir.ops import GuardNoFrameObject
 from ..ir.ops import Release
 from ..ir.printing import format_graph
 from ..ir.verifying import verify
+from ..lifting.calls import BUILTIN_KINDS
 from ..lifting.errors import HirUnsupportedError
 from ..lifting.lifter import lift
 from ..lifting.tracking import NO_SPLICED_SITES
 from ..lifting.tracking import SplicedSites
+from ..lowering import generic
 from ..lowering.entries import CALL_FOUND
 from ..lowering.entries import CALL_KNOWN
 from ..lowering.entries import FOR_ITER_STUB
@@ -41,8 +47,9 @@ from ..lowering.entries import stubs
 from ..lowering.mirlowering import Lowerer
 from ..passes.base import Pass
 from ..passes.pipelines import default_passes
-from ..profiles.plans import NO_CALL_PLANS
+from ..profiles.plans import PLAIN_CALLS
 from ..profiles.plans import CallPlans
+from ..profiles.plans import SitePlans
 from ..profiles.sites import Profile
 
 
@@ -77,38 +84,75 @@ def plan_sites(
         code: types.CodeType,
         feedback: FeedbackBuffer,
         *,
-        callee_feedback: ta.Callable[[types.CodeType], FeedbackBuffer | None] | None = None,
         resolve_code: ta.Callable[[int], types.CodeType | None] | None = None,
         global_forms: ta.Mapping[int, str] | None = None,
         global_dicts: tuple[int, int] | None = None,
         despecialize: ta.AbstractSet[int] = frozenset(),
 ) -> SitePlans | None:
     """
-    The built-in optimizing tier's plans for `code`'s instructions, from its recorded feedback - for those of them
-    this engine leaves as they are (docs/74). None where that tier would not compile the code at all. `global_forms`
-    and `global_dicts` are what that tier's own compile is told of the code's globals (JitRuntime.globals_of): with
-    them its global reads are planned as its own are - one form each, through the watched word (docs/76).
+    What is planned of `code`'s instructions before it is lifted, from its recorded feedback - this engine's own
+    planning (docs/82): the planners every engine shares (paal.sites) asked directly, for what the lifter has
+    instructions for. Its calls - the site's one known function, a builtin whose work is one step, an instance
+    called through its type's `__call__`, a C callable - and the cells its global reads go through, with the form
+    each read was found in and the pair of dicts the code is compiled for (`global_forms`, `global_dicts`: what
+    the runtime found of the code's globals, JitRuntime.globals_of). None where the code cannot be decoded.
+
+    Until docs/82 this was the built-in tier's code generator, run on every function up to where its plans are
+    made - the plans of its own inliner and its own fast paths among them, for the instructions its lowering,
+    embedded, then ran.
     """
 
-    out: list[SitePlans] = []
     try:
-        codegen(
-            code,
-            registers=True,
-            specialize=feedback,
-            callee_feedback=callee_feedback,
-            resolve_code=resolve_code,
-            global_forms_hint=global_forms,
-            global_dicts_hint=global_dicts,
-            # (the sites this engine's code kept leaving at: that tier drops its plan for each, as for its own)
-            despecialize=frozenset(despecialize) or None,
-            plans_out=out,
-        )
-    except PlansTaken:
-        pass
+        decoded = decode(code, refuse_instrumented=True)
     except UnsupportedError:
         return None
-    return out[0] if out else None
+    keep: list[object] = []
+    known, kept = plan_known_calls(decoded, plan_call_callees(feedback, resolve_code), set())
+    keep += kept
+    # (a builtin of a kind the graph has no instruction for is not planned as one: it is then a C callable's call)
+    builtins, kept = plan_builtin_calls(decoded, feedback)
+    keep += kept
+    super_attrs, kept = plan_super_attrs(decoded, feedback, code)
+    keep += kept
+    builtins.update(plan_object_inits(decoded, super_attrs, set(known) | set(builtins)))
+    builtin = {offset: plan for offset, plan in builtins.items() if plan.kind in BUILTIN_KINDS}
+    taken = set(known) | set(builtin)
+    dunder: dict[int, tuple[type, int, types.FunctionType]] = {}
+    entries, kept = plan_dunder_calls(decoded, feedback, taken)
+    by_address = {id(o): o for o in kept}
+    for offset, entry in entries.items():
+        cls, func = by_address.get(entry.type_addr), by_address.get(entry.func_addr)
+        if isinstance(cls, type) and type(func) is types.FunctionType:
+            dunder[offset] = (cls, entry.version, func)
+            keep += [cls, func]
+    c = plan_c_calls(decoded, feedback, taken | set(dunder))
+
+    # every LOAD_GLOBAL has a cell (docs/42) - the runtime's own memory where it can watch globals (docs/55: its
+    # watcher writes the cells)
+    reads = [i.offset for i in decoded.instrs if i.opinfo.name == 'LOAD_GLOBAL']
+    cells: GlobalCacheCells | None = None
+    if reads:
+        watchable = _rt.global_watch_available()
+        cells = GlobalCacheCells(
+            reads,
+            alloc=_rt.global_cells_alloc if watchable else None,
+            release=_rt.global_cells_release if watchable else None,
+        )
+    # the dicts the code runs with, where the runtime found exactly one pair: not once the entry's check of them
+    # has itself kept failing (its offset is then among `despecialize`)
+    watch_dicts = global_dicts if (
+        global_dicts is not None and cells is not None and cells.watchable and
+        decoded.instrs and decoded.instrs[0].offset not in despecialize
+    ) else None
+    forms = {
+        offset: form for offset, form in (global_forms or {}).items() if cells is not None and offset in cells.offsets}
+    return SitePlans(
+        calls=CallPlans(known=known, c=c, builtin=builtin, others=frozenset(), plain=True, dunder=dunder),
+        global_cells=cells,
+        global_forms=forms,
+        watch_dicts=watch_dicts,
+        keepalive=tuple(keep),
+    )
 
 
 # another function's profile, for a body spliced in: None where there is none
@@ -121,25 +165,6 @@ class Forcing:
 
     leave: int | None = None  # this one, of those that can leave to the interpreter, always does
     side: int | None = None  # this one, of those with a path of their own for what may run Python, always takes it
-
-
-# the built-in tier's call plans this engine has no instruction of its own for: such a CALL stays as it is
-_OTHER_CALL_PLANS = ('inline_plans', 'record_ctors', 'ctor_splices', 'dunder_calls')
-
-
-def _call_plans(site_plans: SitePlans | None) -> CallPlans:
-    if site_plans is None:
-        return NO_CALL_PLANS
-    calls = site_plans.calls
-    others: set[int] = set()
-    for name in _OTHER_CALL_PLANS:
-        others.update(calls.get(name) or ())
-    return CallPlans(
-        known=site_plans.known_calls if isinstance(site_plans.known_calls, dict) else {},
-        c=calls.get('c_calls') or {},
-        builtin=calls.get('builtin_calls') or {},
-        others=frozenset(others),
-    )
 
 
 class SiteCounts:
@@ -179,9 +204,8 @@ def build_graph(
         spliced: SplicedSites = NO_SPLICED_SITES,
 ) -> Graph:
     """
-    The graph of `code` as it is lowered: lifted, then every pass, verified after each. `site_plans`: the built-in
-    tier's plans the code will be lowered with - the lifter takes from them which method reads to lift together
-    with their PUSH_NULL (the plan for such a read does both instructions' work).
+    The graph of `code` as it is lowered: lifted, then every pass, verified after each. `site_plans`: what
+    `plan_sites` made of its calls and its globals.
     """
 
     ci = CodeInfo.from_raw(_rt.get_code_info(code))
@@ -192,7 +216,6 @@ def build_graph(
     graph = lift(
         code, decoded,
         nlocalsplus=ci.nlocalsplus, profile=profile, profiles=profiles, observed=observed, dicts=dicts,
-        fused=site_plans.fused_nulls if site_plans is not None else None,
         # (the planner compiled for these very dicts: the lowering then checks them at entry)
         watched=(
             site_plans is not None and dicts is not None and
@@ -200,12 +223,11 @@ def build_graph(
         ),
         despecialize=despecialize,
         spliced=spliced,
-        calls=_call_plans(site_plans),
-        # (the instructions the built-in tier has a fast path for, by what their site has seen: left with it)
-        planned=(
-            frozenset(site_plans.specialized) | frozenset(site_plans.store_cache)
-            if site_plans is not None else frozenset()
-        ))
+        calls=site_plans.calls if site_plans is not None else PLAIN_CALLS,
+        # (what the rule for an instruction left as it is can run - lowering.generic - and after which of them a
+        # debugger is asked after)
+        runnable=generic.supported,
+        calls_python=generic.runs_a_call)
     verify(graph)
     for p in default_passes() if passes is None else passes:
         if p.run(graph):

@@ -147,6 +147,19 @@ class Emitter(Abstract):
 
         raise NotImplementedError
 
+    @abc.abstractmethod
+    def local_slot(self, index: int) -> Temp:
+        """The address of the frame's slot for the local (or cell) `index`."""
+
+        raise NotImplementedError
+
+    @property
+    @abc.abstractmethod
+    def names(self) -> tuple[str, ...]:
+        """The names of the code being lowered (co_names)."""
+
+        raise NotImplementedError
+
     @property
     @abc.abstractmethod
     def scratch(self) -> Temp:
@@ -204,12 +217,13 @@ class Emitter(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def raised(self, instr: DecodedInstr, state: FrameState, *, taken: int = 0) -> str:
+    def raised(self, instr: DecodedInstr, state: FrameState, *, taken: int = 0, traceback: bool = True) -> str:
         """
         The label to go to when `instr` has raised - the exception set, the frame as `call_out` left it: this
         frame enters the traceback, then its handler for the instruction (the stack unwound to the handler's level,
         the exception pushed), or its caller. `taken`: the top entries of `state` that what raised has taken out
-        of the frame already, the stack pointer below them.
+        of the frame already, the stack pointer below them. `traceback` False: an exception raised again as it
+        came, the frame not entering its traceback a second time (END_ASYNC_FOR, as the interpreter's).
         """
 
         raise NotImplementedError

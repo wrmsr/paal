@@ -257,8 +257,15 @@ class Lifter(Lifting):
             calls: CallPlans = NO_CALL_PLANS,
             planned: ta.AbstractSet[int] = frozenset(),
             spliced: SplicedSites = NO_SPLICED_SITES,
+            runnable: ta.Callable[[DecodedInstr], bool] | None = None,
+            calls_python: ta.Callable[[DecodedInstr], bool] | None = None,
     ) -> None:
         super().__init__()
+        # an instruction left as it is: whether the lowering can run it at all (None: any), and whether it is a
+        # call of Python's, after which a debugger is asked after as after a call of the graph's (None: the
+        # lowering asks)
+        self._runnable = runnable
+        self._calls_python = calls_python
 
         # what the engine says of the sites whose bodies are spliced in: counted, quiet (tracking.SplicedSites)
         self._spliced = spliced
@@ -299,6 +306,9 @@ class Lifter(Lifting):
         # every such guard leaves. `observed`: nothing is asked; after anything that can run Python the frame is
         # read again - locals and stack - as the baseline tier reads it. For a function whose guards keep leaving.
         self._observed = observed
+        # locals are read again after Python ran, where they can be, in place of the guard (`_forget_locals`); the
+        # observed form reads everything again as it is
+        self._rereads = not observed
 
         self._code = code
         self._decoded = decoded
@@ -780,6 +790,8 @@ class Lifter(Lifting):
             raise NotInlinedError(oi.name)
         n_in = oi.pops(instr.oparg)
         n_out = oi.pushes(instr.oparg) + more_out
+        if self._runnable is not None and not self._runnable(instr):
+            raise HirUnsupportedError('generic', f'{oi.name} at {instr.offset}')
         quiet = self._runs_no_python(instr)
         if not quiet:
             self._state.types.clear()
@@ -802,7 +814,10 @@ class Lifter(Lifting):
             st.locals = [None] * len(st.locals)
             st.live.clear()
         if not quiet and oi.control == 'next':
-            self._ran_python(then if then is not None else self._after(instr))
+            after = then if then is not None else self._after(instr)
+            if self._calls_python is not None and self._calls_python(instr):
+                self._emit(CheckBreaker(instr=instr, state=self._frame_state(after)))
+            self._ran_python(after)
         return op
 
     def _as_itself(self, instr: DecodedInstr) -> None:
@@ -845,8 +860,26 @@ class Lifter(Lifting):
 
         if self._observed:
             self._forget(block=block, state=state)
+        elif self._rereads and self._forget_locals(state if state is not None else self._state):
+            pass
         else:
             self._guard_frame(then, block=block, state=state)
+
+    def _forget_locals(self, st: State) -> bool:
+        """
+        The other answer to "Python ran" (docs/82): where every local this code knows anything of is a reference in
+        its slot, nothing is asked - what is known of the locals is dropped, and each is read from the frame when
+        it is next used. A load where the guard was a load, a test and a branch at every call, and a slot written
+        through `f_locals` meanwhile is simply read. (What the operand stack holds stays: nothing writes that, and
+        an object a local was rebound away from is kept by the frame object that did it - CPython's
+        f_overwritten_fast_locals.) False - the guard it is - where a local is held as a machine number, or is
+        known to be one: read again it would be unboxed again.
+        """
+
+        if st.live or any(st.number(v) is not None for v in st.locals) or any(e.local is not None for e in st.stack):
+            return False
+        st.locals = [None] * len(st.locals)
+        return True
 
     def _forget(self, *, block: Block | None = None, state: State | None = None) -> None:
         """Nothing is known of the frame but what it holds: every local, and every stack entry, is read again."""
@@ -1031,7 +1064,7 @@ class Lifter(Lifting):
             return  # (the read before it pushed what it pushes)
         if self._inline is None and instr.offset in self._despecialized and name in _SPECULATED:
             # (a call so named is a call - no body spliced in, no builtin's answer found here - by its plan)
-            if name != 'CALL' or not self._calls.call(instr):
+            if name != 'CALL' or not self._calls.call(instr, speculate=False):
                 self._as_itself(instr)
         elif name == 'LOAD_FAST_BORROW':
             self._load_fast(arg, borrow=True)
@@ -1734,6 +1767,19 @@ class Lifter(Lifting):
             phi.incoming.append(entry.value)
         incoming: dict[int, Value] = {}
         flags: dict[int, Value] = {}
+        # Locals the block was lifted taking to be what they were on the way in - nothing in the loop stores to
+        # them - which this way round has forgotten, or read again: Python ran on it, and nothing was asked then
+        # (`_forget_locals`). Asked here, once for the trip: with no frame object, nothing wrote them, and each is
+        # in its slot what the block takes it to be.
+        reread = {
+            index for index, want in enumerate(join.entry_locals)
+            if self._rereads and index not in join.local_phis and (
+                (isinstance(want, (Value, Unbound)) and st.locals[index] is None) or
+                (isinstance(want, Value) and isinstance(cur := st.locals[index], LoadLocal) and cur.index == index
+                 and cur is not want))
+        }
+        if reread:
+            self._guard_frame(first, block=blk, state=st)
         for index, want in enumerate(join.entry_locals):
             local_phi = join.local_phis.get(index)
             cur = st.locals[index]
@@ -1772,7 +1818,7 @@ class Lifter(Lifting):
                 # the block has the local as one value whichever way it is entered: what this edge brings is that
                 # value still (its object made, perhaps) - the loop, by `_loops`, stores nothing to it
                 if isinstance(cur, Value) and cur is not want and \
-                        st.ints.get(cur) is not want and st.floats.get(cur) is not want:
+                        st.ints.get(cur) is not want and st.floats.get(cur) is not want and index not in reread:
                     raise HirUnsupportedError('join', f'local {index} into {label} is {cur.name}, was {want.name}')
             elif is_pending(cur):
                 self._materialize_local(index, block=blk, state=st)  # (the block reads the frame for it)
@@ -1832,6 +1878,11 @@ class Lifter(Lifting):
                 local = vals[0]  # (where a loop comes back: nothing in the loop stores to it)
                 if lives[0] is not None:
                     st.live[index] = lives[0]
+            elif not looping and self._rereads and all(
+                    isinstance(v, LoadLocal) and v.index == index for v in vals):
+                # (each way in read the slot again, after Python ran on it: the slot is what the block has - a
+                # phi of the readings would carry each to the meeting for a use that may not come)
+                local = None
             elif predicted is not None and (bound or droppable):
                 # What the loop stores to it looks to be a machine number: taken to be one all the way round. Where
                 # it is not bound every way in - a loop's own temporary, first stored to inside it - a flag goes
@@ -1989,7 +2040,7 @@ class Lifter(Lifting):
         edge = self._graph.new_block(note)
         edge.preds = [source]
         edge.loop = source.loop
-        self._guard_frame(self._by_label[label].instrs[0], block=edge, state=state)
+        self._ran_python(self._by_label[label].instrs[0], block=edge, state=state)
         edge.term = Jump(target=self._edge(edge, label, state, two_way=False))
         return edge
 
@@ -2196,9 +2247,12 @@ def lift(
         calls: CallPlans = NO_CALL_PLANS,
         planned: ta.AbstractSet[int] = frozenset(),
         spliced: SplicedSites = NO_SPLICED_SITES,
+        runnable: ta.Callable[[DecodedInstr], bool] | None = None,
+        calls_python: ta.Callable[[DecodedInstr], bool] | None = None,
 ) -> Graph:
     return Lifter(
         code, decoded,
         nlocalsplus=nlocalsplus, profile=profile, profiles=profiles, observed=observed, dicts=dicts, fused=fused,
         watched=watched, despecialize=despecialize, calls=calls, planned=planned, spliced=spliced,
+        runnable=runnable, calls_python=calls_python,
     ).lift()

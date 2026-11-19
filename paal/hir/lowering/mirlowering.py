@@ -21,7 +21,6 @@ import types
 import typing as ta
 
 from ... import _rt
-from ...baseline.codegen import SitePlans
 from ...baseline.lowering import _Lowering
 from ...bytecode.decoding import DecodedInstr
 from ...bytecode.decoding import HandlerInfo
@@ -98,8 +97,10 @@ from ..ir.states import StackEntry
 from ..ir.values import Phi
 from ..ir.values import Value
 from ..lifting.errors import HirUnsupportedError
+from ..profiles.plans import SitePlans
 from . import attributes as _attributes  # noqa: F401  (its rules)
 from . import calls as _calls  # noqa: F401  (its rules)
+from . import generic
 from . import leaves as _leaves  # noqa: F401  (its rules)
 from .entries import layout as entry_layout
 from .loops import Step
@@ -169,6 +170,7 @@ class _Pad(ta.NamedTuple):
     handler: HandlerInfo
     depth: int   # the frame's stack depth at the raise
     offset: int  # the instruction's bytecode offset (pushed where the handler wants the faulting offset)
+    traceback: bool = True  # the frame enters the exception's traceback here (not where it is raised again as it came)
 
 
 class _Leaving(ta.NamedTuple):
@@ -213,6 +215,7 @@ class Lowerer(Emitter):
 
         self._graph = graph
         self._h = helpers
+        self._names: tuple[str, ...] = code.co_names
         self._lo = _Host(
             graph.decoded,
             nlocalsplus=graph.nlocalsplus,
@@ -230,9 +233,6 @@ class Lowerer(Emitter):
             global_cells=global_cells,
             global_forms=site_plans.global_forms if site_plans is not None else None,
             watch_dicts=self._watch_dicts_of(site_plans),
-            # ... and the other instructions that stay themselves are lowered with the optimizing tier's plans for
-            # them, where it has one (docs/74): its attribute and method caches, its known calls
-            **self._host_plans(graph, site_plans),
         )
         self._b = self._lo._b  # noqa: SLF001
         self._nlp = graph.nlocalsplus
@@ -249,7 +249,7 @@ class Lowerer(Emitter):
         self._scratch: Temp | None = None  # words for the instructions that ask (Op.SCRATCH)
         self._callee_home: Temp | None = None
         self._resumed_home: Temp | None = None
-        self._pads: dict[tuple[int, int, int, int], str] = {}
+        self._pads: dict[tuple[int, int, int, int, bool], str] = {}
         self._pad_specs: list[_Pad] = []
         self._homes: dict[Phi, Temp] = {}
         self._held: _Held = {}
@@ -299,39 +299,6 @@ class Lowerer(Emitter):
         # (a generator's code too: its frame comes back in at this code's entry at every resumption, and the check
         # is made each time - see `lower`)
         return plans.watch_dicts
-
-    @staticmethod
-    def _host_plans(graph: Graph, plans: SitePlans | None) -> dict[str, ta.Any]:
-        if plans is None:
-            return {}
-        # (only at instructions the graph left as they are; and of those planned two instructions at a time - a
-        # method read with the PUSH_NULL after it - only the ones the graph lifted that way: `Graph.fused`)
-        generic = {
-            op.instr.offset
-            for block in graph.reachable() for op in block.ops
-            if isinstance(op, Generic)
-        } - (plans.fused - graph.fused)
-
-        def at(planned: ta.Mapping[int, ta.Any]) -> dict[int, ta.Any] | None:
-            return {off: p for off, p in planned.items() if off in generic} or None
-
-        return dict(
-            method_cache=at(plans.method_cache),
-            poly_method_cache=at(plans.poly_method_cache),
-            attr_cache=at(plans.attr_cache),
-            class_values=at(plans.class_values),
-            class_attrs=at(plans.class_attrs),
-            store_cache=at(plans.store_cache),
-            specialize=at(plans.specialized),
-            known_calls=at(plans.known_calls) if isinstance(plans.known_calls, dict) else None,
-            # (the call plans, each keyed by its instruction's offset: a dict's entries kept where the graph left
-            # the instruction as it is; the two that are sets of offsets likewise)
-            **{
-                name: (at(planned) if isinstance(planned, dict) else planned)
-                for name, planned in plans.calls.items()
-                if planned
-            },
-        )
 
     # what a rule emits through (Emitter)
 
@@ -402,6 +369,13 @@ class Lowerer(Emitter):
     def stack_slot(self, depth: int) -> Temp:
         return self._slot(self._nlp + depth)
 
+    def local_slot(self, index: int) -> Temp:
+        return self._slot(index)
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        return self._names
+
     @property
     def scratch(self) -> Temp:
         return check.not_none(self._scratch)
@@ -430,16 +404,16 @@ class Lowerer(Emitter):
         self._held[self._nlp + depth] = StackEntry(value, True)
         self._lo._sync_sp(depth + 1)  # noqa: SLF001
 
-    def raised(self, instr: DecodedInstr, state: FrameState, *, taken: int = 0) -> str:
+    def raised(self, instr: DecodedInstr, state: FrameState, *, taken: int = 0, traceback: bool = True) -> str:
         h = instr.handler
         if h is None:
-            return ERROR_LABEL
+            return ERROR_LABEL if traceback else ERROR_RAW_LABEL
         depth = len(state.stack) - taken
-        key = (h.target, h.level, depth, instr.offset if h.lasti else -1)
+        key = (h.target, h.level, depth, instr.offset if h.lasti else -1, traceback)
         label = self._pads.get(key)
         if label is None:
             label = self._pads[key] = self._cont(cold=True)
-            self._pad_specs.append(_Pad(label, h, depth, instr.offset))
+            self._pad_specs.append(_Pad(label, h, depth, instr.offset, traceback))
         return label
 
     def land(self, landing: Landing, state: FrameState) -> None:
@@ -455,9 +429,10 @@ class Lowerer(Emitter):
         h = pad.handler
         b.heading('hir (handler)', here=False)
         b.block(pad.label, cold=True)
-        b.call(
-            self.helper('paal_traceback_here'),
-            [(Ty.L, self._lo._tstate), (Ty.L, self._lo._frame)], ty=None)  # noqa: SLF001
+        if pad.traceback:
+            b.call(
+                self.helper('paal_traceback_here'),
+                [(Ty.L, self._lo._tstate), (Ty.L, self._lo._frame)], ty=None)  # noqa: SLF001
         exc = check.not_none(b.call(
             self.helper('PyErr_GetRaisedException'), [(Ty.L, self._lo._tstate)], ty=Ty.L))  # noqa: SLF001
         above = pad.depth - h.level
@@ -1220,11 +1195,9 @@ class Lowerer(Emitter):
         state = check.not_none(op.state)
         self._sync(state)
         self._lo._note(instr)  # noqa: SLF001
-        env = self._lo._instr(instr)  # noqa: SLF001
+        flag = generic.lower_generic(self, op)  # (the instruction by its recipe: lowering.generic, docs/82)
         self._forget_from(len(state.stack) - oi.pops(instr.oparg))
-        if oi.control == 'branch':
-            return env[oi.branch_flag]
-        return None
+        return flag
 
     # blocks
 

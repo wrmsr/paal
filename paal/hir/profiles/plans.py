@@ -11,6 +11,7 @@ from ...sites.attributes import class_member
 from ...sites.attributes import instance_method
 from ...sites.caches import BuiltinCall
 from ...sites.caches import CCall
+from ...sites.caches import GlobalCacheCells
 from ...sites.caches import KnownCall
 
 
@@ -207,6 +208,31 @@ class CallPlans(ta.NamedTuple):
     c: ta.Mapping[int, CCall]
     builtin: ta.Mapping[int, BuiltinCall]
     others: frozenset[int]
+    # a CALL none of the plans here covers - a builtin of a kind with no instruction, more arguments than a C call
+    # is made with - is a plain call of the graph's (True), not the bytecode instruction left as it is (docs/82)
+    plain: bool = False
+    # the CALLs whose callable stayed an instance of one type whose `__call__` - found on the type, as the
+    # interpreter finds a special method - is a plain function (paal.sites.calls.plan_dunder_calls): the type, its
+    # version, the function
+    dunder: ta.Mapping[int, tuple[type, int, types.FunctionType]] = {}
 
 
 NO_CALL_PLANS = CallPlans({}, {}, {}, frozenset())
+# ... where nothing was planned at all: every CALL a plain call of the graph's
+PLAIN_CALLS = CallPlans({}, {}, {}, frozenset(), plain=True)
+
+
+class SitePlans(ta.NamedTuple):
+    """
+    What is planned of a function's instructions before it is lifted (runtime.compiling.plan_sites), and kept with
+    the code made from it: its calls, and what its global reads go through - the cells (paal.sites.caches), the
+    form each read was found in, and the one pair of globals and builtins dicts the code is compiled for, by
+    address, where the runtime found one (docs/55: the cells are then read by their watched word, behind a check
+    at entry that the frame runs with that pair). `keepalive`: what the plans name by address.
+    """
+
+    calls: CallPlans
+    global_cells: GlobalCacheCells | None
+    global_forms: ta.Mapping[int, str]
+    watch_dicts: tuple[int, int] | None
+    keepalive: tuple[object, ...]

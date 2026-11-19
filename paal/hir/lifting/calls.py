@@ -43,6 +43,7 @@ from ..ir.values import Value
 from ..profiles.plans import CallPlans
 from .rules import Lifting
 from .tracking import Entry
+from .tracking import fixed_type
 
 
 ##
@@ -52,7 +53,7 @@ _OBJ = object_layout()
 
 # the builtin plans this engine makes an instruction of (`isinstance` and `type(x)` have typed forms above; where
 # those do not apply the call stays as it is)
-_BUILTIN_KINDS = frozenset({'len', 'bool1', 'weakref_new', 'weakref_call', 'object_init'})
+BUILTIN_KINDS = frozenset({'len', 'bool1', 'weakref_new', 'weakref_call', 'object_init'})
 
 # instructions whose value is never the NULL a self slot holds when there is no self
 _NEVER_NULL = (Const, LoadLocal, LoadField, LoadTupleItem, Dup, MaterializeLocal, ReadGlobal, TypeOf, Call)
@@ -168,8 +169,11 @@ class CallRules:
         lf.ran_python(then)
         return True
 
-    def call(self, instr: DecodedInstr) -> bool:
-        """CALL with positional arguments, as a call instruction of the graph's own."""
+    def call(self, instr: DecodedInstr, *, speculate: bool = True) -> bool:
+        """
+        CALL with positional arguments, as a call instruction of the graph's own. `speculate` False: at a site a
+        storm named - nothing that leaves where the callable is not the one it was.
+        """
 
         lf = self._l
         plans = self._plans
@@ -178,16 +182,32 @@ class CallRules:
         if instr.offset in plans.others:
             return False
         builtin = plans.builtin.get(instr.offset)
-        if builtin is not None and builtin.kind not in _BUILTIN_KINDS:
-            return False
+        if builtin is not None and builtin.kind not in BUILTIN_KINDS:
+            if not plans.plain:
+                return False
+            builtin = None
         st = lf.state
         nargs = instr.oparg
         n_in = nargs + 2
-        if len(st.stack) < n_in or nargs > _C_ARGS_MAX:
+        many = nargs > _C_ARGS_MAX
+        if len(st.stack) < n_in or (many and not plans.plain):
             return False
         # (asked before the frame is put in order for the call: what is known of the receiver's type holds up to it)
         callee, receiver = st.stack[-n_in].value, st.stack[-n_in + 1].value
-        target = self._c_target(callee, receiver, nargs)
+        dunder = plans.dunder.get(instr.offset) if speculate else None
+        if dunder is not None and isinstance(receiver, Null):
+            # An instance called (docs/71, docs/82): its type's `__call__` is a plain function, and the call is that
+            # function's, the instance its self - what the interpreter comes to through the type's call slot, a
+            # bound method and a second call. The type, at its version, vouches for the function; the window's
+            # callable and its empty self slot become the function and the instance.
+            cls, version, func = dunder
+            lf.guard_type(callee, cls, version, lf.frame_state(instr))
+            lf.pin(cls)
+            lf.pin(func)
+            st.stack[-n_in + 1] = st.stack[-n_in]
+            st.stack[-n_in] = Entry(lf.emit(Const(obj=func, type=fixed_type(func))))
+            callee, receiver = st.stack[-n_in].value, st.stack[-n_in + 1].value
+        target = None if many else self._c_target(callee, receiver, nargs)
 
         lf.call_out()
         window = st.stack[len(st.stack) - n_in:]
@@ -198,6 +218,8 @@ class CallRules:
             args=[e.value for e in window], instr=instr, state=lf.frame_state(instr), observed=lf.observed)
         known = plans.known.get(instr.offset)
         c = plans.c.get(instr.offset)
+        if many:
+            builtin = known = c = None  # (a plain call: the window is the frame's, however long)
         op: Call | None = None
         if builtin is not None:
             op = self._builtin(builtin, callee, has_self, common)
