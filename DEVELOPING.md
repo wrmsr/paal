@@ -174,6 +174,9 @@ Rerun alone before believing them, and do not judge timing tests on a machine yo
   a process of its own; and the compile-workers test counted every paal process's workers on the machine.)
 - `paal/hir/tests/test_stores.py::test_the_instruction_is_the_engines_own[clear]` - a shape assertion, once in six
   runs under the heaviest load.
+- `paal/hir/tests/test_generators.py::test_a_number_stays_one_between_yields` with `--hir-refs 8` beside other
+  suites - the same kind: the graph it reads was compiled `observed`. Three validations of five (docs/82, docs/83);
+  never alone.
 - `paal/hir/tests/test_generators.py::test_a_coroutine_under_asyncio_runs_compiled` with `--hookless`: **always**
   (docs/80 section 8) - not a flake, a gap: with no hook a coroutine stepped by `_asyncio` is never counted.
 - `test_exceptions.py::test_deopt_inside_a_handler_reraises_in_the_interpreter` - the open flake of docs/42; the
