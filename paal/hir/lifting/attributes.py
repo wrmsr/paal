@@ -10,6 +10,8 @@ import types
 
 from ... import _rt
 from ...bytecode.decoding import DecodedInstr
+from ..ir.ops import CallGetter
+from ..ir.ops import CheckBreaker
 from ..ir.ops import Const
 from ..ir.ops import DeleteField
 from ..ir.ops import GuardClassVersion
@@ -43,6 +45,15 @@ from .tracking import is_definition
 
 
 ##
+
+
+def _one_parameter(code: types.CodeType) -> bool:
+    # CO_OPTIMIZED alone of (CO_OPTIMIZED, CO_VARARGS, CO_VARKEYWORDS); not a generator or a coroutine; one
+    # positional parameter and no keyword-only ones (paal.sites.attributes.plan_property_calls' test)
+    return (
+        (code.co_flags & 0x0D) == 0x01 and not (code.co_flags & 0x2A0) and
+        code.co_argcount == 1 and not code.co_kwonlyargcount
+    )
 
 
 class AttributeRules:
@@ -241,7 +252,27 @@ class AttributeRules:
                 if method_form:
                     lf.state.stack.append(Entry(lf.emit(Null())))
                 return True
-            return False
+            # ... or, a body that is not spliced, the getter called - with the owner, which its stack entry is, and
+            # no detour through the descriptor (docs/82: CPython's LOAD_ATTR_PROPERTY). A getter of one parameter
+            # and nothing to bind, whose code has a state to be entered through.
+            # (the plain form only: in the method form a NULL goes on top of the result, which the frame does not
+            # have when what ran is asked after - that read stays the instruction it is)
+            code = prop.getter.__code__
+            entered = _rt.code_state_addr(code) if _one_parameter(code) and not method_form else 0
+            if not entered:
+                return False
+            lf.call_out()
+            st = lf.state
+            result = lf.emit(CallGetter(
+                args=[st.stack[-1].value], instr=instr, func_addr=id(prop.getter), state_addr=entered,
+                state=lf.frame_state(instr), observed=lf.observed))
+            st.stack[-1] = Entry(result, owned=True)
+            for kept in (cls, prop.getter, code):
+                lf.pin(kept)
+            then = lf.after(instr)
+            lf.emit(CheckBreaker(instr=instr, state=lf.frame_state(then)))
+            lf.ran_python(then)
+            return True
 
         field = plan_field(cls, name)
         if field is not None:

@@ -80,15 +80,10 @@ def main() -> None:
             ops = ', '.join(f'{k}' for k, _ in leaving.get(offset, collections.Counter()).most_common(4))
             kind = None
             if plans is not None:
-                for field in ('method_cache', 'poly_method_cache', 'attr_cache', 'class_values', 'class_attrs',
-                              'store_cache', 'specialized'):
-                    if offset in getattr(plans, field):
+                # (what this engine planned at the site: profiles.plans.SitePlans, docs/82)
+                for field in ('known', 'builtin', 'c', 'dunder'):
+                    if offset in getattr(plans.calls, field):
                         kind = field
-                for field, planned in plans.calls.items():
-                    if planned and offset in planned:
-                        kind = field
-                if kind is None and isinstance(plans.known_calls, dict) and offset in plans.known_calls:
-                    kind = 'known_calls'
             if kind is not None:
                 ops += f' <{kind}>'
                 plan_kinds[kind] += 1

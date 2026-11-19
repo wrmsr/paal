@@ -4,8 +4,8 @@ An instruction left as it is (ops.Generic), by this engine's own rule (paal.hir.
 instruction's recipe run on the frame - containers built from a window of the stack, a sequence unpacked, a
 compare, `f(*args, **kwargs)`, a `with` and its exit, a handler's bookkeeping, a local deleted - each held to the
 interpreter on every way out, references counted. And the two forms that came back as instructions of the graph
-when the built-in tier's plans went: an instance called through its type's `__call__`, and the shortcut for
-unpacking an exact tuple or list.
+when the built-in tier's plans went: an instance called through its type's `__call__`, a property's getter
+called where its body is not spliced, and the shortcut for unpacking an exact tuple or list.
 """
 import typing as ta
 
@@ -33,6 +33,27 @@ class Loud:
         raise ValueError(x)
 
 
+class Box:
+    def __init__(self, items):
+        self.items = items
+
+    @property
+    def total(self):  # (a loop: a body the lifter does not splice)
+        n = 0
+        for x in self.items:
+            n += x
+        return n
+
+
+class Plain:
+    total = 7
+
+
+class Wraps(Box):
+    def __getattr__(self, name):
+        return name
+
+
 class Managed:
     def __init__(self, swallow):
         self.swallow = swallow
@@ -49,6 +70,10 @@ class Managed:
 
 def called(f, a, b):
     return f(a, b) + f(a)
+
+
+def summed(b):
+    return b.total + b.total
 
 
 def unpacked(t):
@@ -108,6 +133,8 @@ def _managed(swallow):
 
 _CASES: list[tuple[ta.Callable[..., ta.Any], list[ta.Any], list[ta.Any]]] = [
     (called, [(Scale(2), 3, 4), (Scale(5), 1, 2)], [(Loud(), 1, 2), (lambda *a: len(a), 1, 2), (max, 3, 4)]),
+    (summed, [(Box([1, 2, 3]),), (Box([]),)], [
+        (Box(['a']),), (Plain(),), (Wraps([4]),), (Box(None),), (None,)]),
     (unpacked, [((1, 2, 3),), ((4, 5, 6),)], [
         ([7, 8, 9],), ('abc',), ((1, 2),), ([1, 2, 3, 4],), (lambda: (iter([1, 2, 3]),)), (5,)]),
     (swapped, [((1, 2),), (('a', 'b'),)], [([3, 4],), ({5: 0, 6: 0},), ((1, 2, 3),)]),
@@ -135,6 +162,13 @@ def test_an_instance_called_is_its_types_call_method_called() -> None:
     # the type asked after once a call; the call a call of the function, the instance its self
     assert 'GuardType Scale' in graph, graph
     assert 'Generic CALL' not in graph, graph
+
+
+def test_a_property_whose_getter_is_not_spliced_is_a_call_of_the_getter() -> None:
+    with hir_session():
+        drive(summed, [(Box([1, 2, 3]),)])
+        graph = graph_of(summed)
+    assert 'CallGetter' in graph and 'Generic LOAD_ATTR' not in graph, graph
 
 
 def test_what_is_left_as_it_is_is_run_by_this_engines_rule() -> None:

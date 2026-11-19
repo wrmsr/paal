@@ -658,6 +658,29 @@ class Call(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True)
+class CallGetter(Op):
+    """
+    A plain read of a property whose getter is called, not spliced (docs/55, docs/82): CPython's LOAD_ATTR_PROPERTY.
+    args[0], the owner - an instance of the type the read was planned for, at the version that pins the property
+    on it (guarded) - is handed to the getter, a plain function of one parameter: its frame is pushed through its
+    code's runtime state (`state_addr`), the owner moved in as its self; where the function (`func_addr`) no longer
+    runs that code, the ordinary call. Either way the owner's stack entry is taken over, as a call's window is.
+    The value is what the getter returned: a reference of the code's own.
+    """
+
+    instr: DecodedInstr
+    func_addr: int
+    state_addr: int
+    observed: bool = False  # the result is left in the frame as well (the lifter's)
+    rep: Rep | None = Rep.REF
+
+    ARG_REPS = (Rep.REF,)
+
+    def attrs(self) -> str:
+        return f'@{self.instr.offset}'
+
+
+@dc.dataclass(eq=False, kw_only=True)
 class CallKnown(Call):
     """
     CALL at a site that has settled on one function (paal.sites.calls.KnownCall): where the callable is a function

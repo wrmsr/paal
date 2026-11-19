@@ -13,6 +13,7 @@ from ...utils import check
 from ..ir.ops import Call
 from ..ir.ops import CallBuiltin
 from ..ir.ops import CallC
+from ..ir.ops import CallGetter
 from ..ir.ops import CallKnown
 from ..ir.ops import CheckBreaker
 from ..ir.ops import IsInstance
@@ -144,6 +145,28 @@ def _result(e: Emitter, op: Call, state: FrameState, n_in: int, ref: MirValue, *
     e.consumed(state, n_in, popped=lent and not op.observed)
     if op.observed:
         e.left(len(state.stack) - n_in, op, ref)
+    return ref
+
+
+@lowers(CallGetter)
+def _call_getter(e: Emitter, op: CallGetter) -> MirValue | None:
+    # (paal_call_getter's contract is a taking call's: the owner's slot consumed, the frame's stack pointer left at
+    # it, on an error too)
+    b = e.b
+    state = check.not_none(op.state)
+    e.call_out(op.instr, state)
+    res = check.not_none(b.call(
+        e.helper('paal_call_getter'),
+        [(Ty.L, e.tstate), (Ty.L, e.frame), (Ty.L, e.stack_slot(len(state.stack) - 1)),
+         (Ty.L, b.copy(op.func_addr)), (Ty.L, b.copy(op.state_addr))],
+        ty=Ty.L))
+    ok = e.cont()
+    b.jnz_nonnull(res, ok, e.raised(op.instr, state, taken=1))
+    b.block(ok)
+    ref = b.sr_steal(res)
+    e.consumed(state, 1)
+    if op.observed:
+        e.left(len(state.stack) - 1, op, ref)
     return ref
 
 

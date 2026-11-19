@@ -8,6 +8,11 @@ nothing after its `=` is the engine as it is.
     ./python x/hirvary.py http_ping as-is= loops=hir.runtime.compiling:INLINE_REFCOUNTS="'loops'"
     ./python x/hirvary.py http_ping,marshal --jobs 6 --repeat 6 as-is= direct=install:direct_entries=True
 
+A SETTING list that begins `@TREE;` is run from another checkout - `TREE/x/hirvary.py` with `TREE` on the path
+(a `git worktree` of another commit, the built `paal/_rt*.so` copied in): one commit against another, in one run.
+
+    ./python x/hirvary.py http_ping --jobs 6 --repeat 6 "then=@/tmp/w;hir.lowering.generic:OWN=False" now=
+
 `--foot`: also one request single-stepped (paal.tools.footprint) - its instructions, and the distinct 64-byte lines
 of generated code and of everything it executed from. Time on an idle machine; the footprint does not mind.
 
@@ -130,10 +135,16 @@ def main() -> None:
     variants = [a.partition('=')[::2] for a in args[1:]]
 
     def run(program: str, settings: str, what: str, cpus: list[int] | None = None) -> dict:
-        cmd = [sys.executable, __file__, '--one', program, settings, what]
+        # (`@TREE;...`: the variant is another checkout's engine - that tree's copy of this script, its paal)
+        script, env = __file__, None
+        if settings.startswith('@'):
+            tree, _, settings = settings[1:].partition(';')
+            script = os.path.join(tree, 'x', 'hirvary.py')
+            env = {**os.environ, 'PYTHONPATH': tree}
+        cmd = [sys.executable, script, '--one', program, settings, what]
         if cpus:
             cmd.append(','.join(map(str, cpus)))
-        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, text=True)
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, text=True, env=env)
         return json.loads([line for line in proc.stdout.splitlines() if line.startswith('JSON ')][-1][5:])
 
     def footed(f: dict) -> str:

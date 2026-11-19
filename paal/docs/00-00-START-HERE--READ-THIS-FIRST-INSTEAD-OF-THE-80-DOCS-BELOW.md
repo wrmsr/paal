@@ -576,10 +576,18 @@ Read `paal/hir/__init__.py` and the header of `lifting/lifter.py` first. What ex
 - **`Generic`**: any instruction with no typed form is *itself* - lowered by the embedded baseline lowering
   (`class _Host(_Lowering)` in `lowering/mirlowering.py`) on "a frame put in order" first. This is what gave full
   coverage on day one, and it is **seam 2**, to be removed.
+  **Removed, docs/82 (2026-11-19):** `Generic` is hir's own rule (`paal/hir/lowering/generic.py`: the
+  instruction's recipe run on the frame, the plain form). `_Host(_Lowering)` remains as scaffolding only - the
+  builder, the frame's bookkeeping, a generator's ends - and is the ONE name left in `test_independence.py`.
 - **Plans**: where the built-in tier has a site plan hir has not made its own (known calls, C calls, its spliced
   bodies and getters, operator fast paths), hir asks that tier's planner (`baseline.codegen.codegen(plans_out=)`)
   and lowers the `Generic` under that plan. **Seam 1**, to be removed. Ten imported names in all, pinned by
   `tests/test_independence.py`.
+  **Removed, docs/82:** hir plans for itself (`runtime.compiling.plan_sites`, over `paal/sites`). With the two
+  seams went the built-in tier's fast paths at the instructions hir leaves as they are, by the owner's leave
+  ("even if it results in a temporary perf loss"): 7 to 8% on the real programs at docs/82's end, after three
+  forms came back as instructions of the graph. docs/82 section 3 lists what is still the plain form - that
+  list, by cost, is the next work, with the last name.
 - **Typed today**: int and float arithmetic and comparisons, truth tests, `is None`, locals, constants; attribute
   reads off instances (inline values, `__slots__`, class defaults behind instance values, NamedTuple fields, class
   constants through `self`), off classes (`Color.RED`, `Config.make(x)`) and off modules; method reads in both

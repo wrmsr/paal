@@ -28,18 +28,16 @@ from paal.tools import bench
 
 
 def _plan_kind(plans, offset: int) -> str | None:  # noqa: ANN001
+    # what this engine planned at the site (profiles.plans.SitePlans: its calls, its global cells). Since docs/82
+    # an instruction left as it is has no plan under it: it is the plain form (lowering.generic)
     if plans is None:
         return None
-    for kind in ('method_cache', 'poly_method_cache', 'attr_cache', 'class_values', 'class_attrs', 'store_cache',
-                 'specialized'):
-        if offset in getattr(plans, kind):
-            return kind
-    for kind, planned in plans.calls.items():
-        if planned and offset in planned:
-            entry = planned[offset] if isinstance(planned, dict) else None
-            return f'{kind}: {entry.kind}' if kind in ('builtin_calls', 'c_calls') and hasattr(entry, 'kind') else kind
-    if isinstance(plans.known_calls, dict) and offset in plans.known_calls:
-        return 'known_calls'
+    calls = plans.calls
+    for kind in ('known', 'builtin', 'c', 'dunder'):
+        planned = getattr(calls, kind)
+        if offset in planned:
+            entry = planned[offset]
+            return f'{kind}: {entry.kind}' if hasattr(entry, 'kind') else kind
     if plans.global_cells is not None and offset in plans.global_cells.offsets:
         return 'global_cell'
     return None
@@ -69,30 +67,7 @@ def _why_attr(code: types.CodeType, instr, profile: FeedbackProfile) -> str:  # 
 
 
 def _planned_attr(code: types.CodeType, instr, profile: FeedbackProfile, plans, kind: str) -> str:  # noqa: ANN001
-    # a LOAD_ATTR the built-in tier planned and hir left to it: which shape of plan
     form = 'method form' if instr.oparg & 1 else 'plain form'
-    seen = profile.operand_types(instr.offset)
-    cls = seen[0] if seen else None
-    name = code.co_names[instr.oparg >> 1]
-    mine = None
-    if cls is not None:
-        mine = plan_method(cls, name) if instr.oparg & 1 else plan_field(cls, name)
-    own = 'hir plans it too' if mine is not None else 'hir has no plan'
-    if kind == 'attr_cache':
-        e = plans.attr_cache[instr.offset]
-        shape = (
-            'tuple field' if e.tuple_index >= 0 else
-            'value behind a class default, fallback' if e.fallback else
-            'value behind a class default' if e.descr_addr else
-            'slot' if e.is_slot else
-            'instance value')
-        return f'attr_cache: {shape}, {form}; {own}'
-    if kind == 'method_cache':
-        e = plans.method_cache[instr.offset]
-        shape = {0: 'instance receiver', 1: 'class receiver, classmethod', 2: 'class receiver, function'}[
-            e.class_receiver]
-        fused = ', with its PUSH_NULL' if instr.offset in plans.fused_nulls else ''
-        return f'method_cache: {shape}{fused}, {form}; {own}'
     return f'{kind}: {form}'
 
 
@@ -141,7 +116,7 @@ def main() -> None:
             )
         finally:
             _rt.set_thread_disabled(False)
-        fused_away = (plans.fused - graph.fused) if plans is not None else frozenset()
+        fused_away: frozenset[int] = frozenset()
         for block in graph.reachable():
             for op in block.ops:
                 if not isinstance(op, Generic):
