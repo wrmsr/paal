@@ -118,12 +118,15 @@ def test_a_body_whose_ways_meet_again_is_spliced() -> None:
             assert md['callee_feedback'], md
 
 
-def test_a_body_with_a_loop_or_a_parameter_stored_to_is_still_a_call() -> None:
+def test_a_body_with_a_loop_is_still_a_call_and_a_parameter_stored_to_is_the_interpreters_from_there() -> None:
     with hir_session():
         md = drive(use_loop, [(_S, 3)])
         assert md['kind'] == 'hir', md
         assert 'CallKnown' in graph_of(use_loop)
-        # (`clamp` assigns to its parameter: a body's arguments are the caller's values, not locals of its own)
+        # `clamp` assigns to its parameter on two of its three ways - a body's arguments are the caller's values,
+        # not locals of its own. The way that does not is spliced; the others go on in the interpreter, in
+        # `clamp`, from the store (docs/79).
         md = drive(use_clamp, [(_S, 5), (_S, 15), (_S, 50)])
         assert md['kind'] == 'hir', md
-        assert 'CallKnown' in graph_of(use_clamp)
+        graph = graph_of(use_clamp)
+        assert 'CallKnown' not in graph and ' in clamp@' in graph and 'Resumed' in graph, graph

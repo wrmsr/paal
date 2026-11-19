@@ -30,6 +30,7 @@ What the walk keeps true:
   arithmetic (the profile's word) is taken to be a machine number all the way round; an edge that brings it as
   anything else unboxes it there, behind a guard that leaves to the interpreter at the loop's first instruction.
 """
+import ctypes
 import dataclasses as dc
 import types
 import typing as ta
@@ -63,6 +64,7 @@ from ..ir.ops import BoolOf
 from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
+from ..ir.ops import CheckBreaker
 from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import ConstBool
@@ -92,11 +94,13 @@ from ..ir.ops import Null
 from ..ir.ops import Op
 from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
+from ..ir.ops import Resumed
 from ..ir.ops import StoreLocal
 from ..ir.ops import SwapLocal
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
 from ..ir.reps import Rep
+from ..ir.states import CalleeFrame
 from ..ir.states import FrameState
 from ..ir.states import StackEntry
 from ..ir.values import Phi
@@ -108,6 +112,7 @@ from ..profiles.sites import Profile
 from .attributes import AttributeRules
 from .calls import CallRules
 from .errors import HirUnsupportedError
+from .leaves import LeafRules
 from .rules import Lifting
 from .tracking import NO_FINALIZER
 from .tracking import NUMBERS
@@ -247,6 +252,7 @@ class Lifter(Lifting):
             watched: bool = False,
             despecialize: ta.AbstractSet[int] = frozenset(),
             calls: CallPlans = NO_CALL_PLANS,
+            planned: ta.AbstractSet[int] = frozenset(),
     ) -> None:
         super().__init__()
 
@@ -322,6 +328,7 @@ class Lifter(Lifting):
         self._sites: dict[int, tuple[DecodedBlock, int]] = {}
         self._attributes = AttributeRules(self)
         self._calls = CallRules(self, calls)
+        self._leaves = LeafRules(self, planned)
 
     # what a rule works through (Lifting)
 
@@ -370,10 +377,14 @@ class Lifter(Lifting):
     def pin(self, obj: object) -> None:
         self._graph.pins.append(obj)
 
-    def call_out(self) -> None:
-        self._state.types.clear()
+    def call_out(self, *, quiet: bool = False) -> None:
+        if not quiet:
+            self._state.types.clear()
         self._materialize_locals()
         self._materialize_stack()
+
+    def runs_no_python(self, instr: DecodedInstr) -> bool:
+        return self._runs_no_python(instr)
 
     def ran_python(self, then: DecodedInstr) -> None:
         self._state.types.clear()
@@ -579,7 +590,22 @@ class Lifter(Lifting):
             # in a body spliced in: the frame at the call, and the references the body holds
             own = [*ctx.deferred, *(ta.cast(Value, st.locals[i]) for i in sorted(ctx.owned_locals))]
             own += [e.value for e in st.stack if e.owned and e.value.rep is Rep.REF]
-            return replace(ctx.call_state, drops=(*ctx.call_state.drops, *own))
+            if ctx.resumed is None:
+                return replace(ctx.call_state, drops=(*ctx.call_state.drops, *own))
+            # ... and, where the body can say so, where it has got to: the callee's own frame at `instr`
+            if any(v is not UNBOUND and not isinstance(v, Value) for v in st.locals):
+                raise NotInlinedError('a local of the body that is not a value')
+            callee = CalleeFrame(
+                ctx.func,
+                instr,
+                tuple(v if isinstance(v, Value) else None for v in st.locals),
+                tuple(StackEntry(e.value, e.owned, e.local) for e in st.stack),
+                ctx.resumed,
+                ctx.site,
+                ctx.done,
+                ctx.window,
+            )
+            return replace(ctx.call_state, drops=(*ctx.call_state.drops, *own), callee=callee)
         return FrameState(
             instr,
             tuple(StackEntry(e.value, e.owned, e.local) for e in st.stack),
@@ -774,6 +800,13 @@ class Lifter(Lifting):
             self._ran_python(then if then is not None else self._after(instr))
         return op
 
+    def _as_itself(self, instr: DecodedInstr) -> None:
+        """`instr` with no typed form: by its recipe where that is one call (lifting.leaves), else as it is."""
+
+        # (an instruction that writes the frame's locals stays the lifter's to follow: `_generic`)
+        if instr.opinfo.name in _LOCAL_WRITERS or not self._leaves.leaf(instr):
+            self._generic(instr)
+
     def _fuse(self, instr: DecodedInstr) -> bool:
         """A plain-form method read and the PUSH_NULL after it as one generic instruction (see `_fused`)."""
 
@@ -940,7 +973,7 @@ class Lifter(Lifting):
         st = self._state
         op = _ARITH.get(instr.oparg)
         if op is None:
-            self._generic(instr)
+            self._as_itself(instr)
             return
         left, right = st.stack[-2], st.stack[-1]
         profiled = self._profile.operand_types(instr.offset) or (None, None)
@@ -954,7 +987,7 @@ class Lifter(Lifting):
             result = self._emit(FloatBinary(
                 op=op, args=[self._float_of(left, lt, state), self._float_of(right, rt, state)], state=state))
         else:
-            self._generic(instr)
+            self._as_itself(instr)
             return
         del st.stack[-2:]
         self._release_number(left)
@@ -975,7 +1008,7 @@ class Lifter(Lifting):
             result = self._emit(FloatCompare(
                 cond=cond, args=[self._float_of(left, lt, state), self._float_of(right, rt, state)]))
         else:
-            self._generic(instr)
+            self._as_itself(instr)
             return
         del st.stack[-2:]
         self._release_number(left)
@@ -992,7 +1025,9 @@ class Lifter(Lifting):
                 raise HirUnsupportedError('fused', f'{name} at {instr.offset} follows a read that took its PUSH_NULL')
             return  # (the read before it pushed what it pushes)
         if self._inline is None and instr.offset in self._despecialized and name in _SPECULATED:
-            self._generic(instr)
+            # (a call so named is a call - no body spliced in, no builtin's answer found here - by its plan)
+            if name != 'CALL' or not self._calls.call(instr):
+                self._as_itself(instr)
         elif name == 'LOAD_FAST_BORROW':
             self._load_fast(arg, borrow=True)
         elif name == 'LOAD_FAST':
@@ -1050,6 +1085,8 @@ class Lifter(Lifting):
             pass
         elif name == 'CALL' and self._calls.call(instr):
             pass
+        elif name == 'CALL_KW' and self._calls.call_kw(instr):
+            pass
         elif name == 'BINARY_OP':
             self._binary_op(instr)
         elif name == 'COMPARE_OP':
@@ -1061,7 +1098,7 @@ class Lifter(Lifting):
         elif name == 'UNARY_NOT' and st.stack[-1].value.rep is Rep.BOOL:
             st.stack[-1] = Entry(self._emit(BoolNot(args=[st.stack[-1].value])))
         else:
-            self._generic(instr)
+            self._as_itself(instr)
 
     def _is_op(self, instr: DecodedInstr) -> bool:
         """IS_OP of two references: which objects they are, compared; then each given up as the instruction does."""
@@ -1166,7 +1203,7 @@ class Lifter(Lifting):
             return True
         if type(found) is not types.FunctionType or not self._plain(found.__code__):
             return False
-        self._generic(instr)
+        self._as_itself(instr)
         st = self._state
         with_null = instr.oparg & 1
         at = len(st.stack) - 1 - with_null
@@ -1228,19 +1265,37 @@ class Lifter(Lifting):
         callee = st.stack[-(nargs + 2)].value
         if not isinstance(callee, Const) or type(callee.obj) is not types.FunctionType:
             return False
-        func = callee.obj
-        code = func.__code__
         # (callable, self or nothing, the arguments: with a self - a method read off its receiver - it is the first)
         nparams = nargs if isinstance(st.stack[-(nargs + 1)].value, Null) else nargs + 1
+        return self._splice_function(instr, callee.obj, nparams, nargs + 2)
+
+    def splice(self, instr: DecodedInstr, func: types.FunctionType, nparams: int, window: int) -> bool:
+        return self._splice_function(instr, func, nparams, window)
+
+    def _splice_function(self, instr: DecodedInstr, func: types.FunctionType, nparams: int, window: int) -> bool:
+        """
+        The body of `func` in place of `instr`, which takes the top `window` entries of the stack - the last
+        `nparams` of them the function's arguments - and leaves the function's result: a CALL's window, or the
+        owner of an attribute read whose getter `func` is.
+        """
+
+        st = self._state
+        code = func.__code__
         depth = self._inline.depth + 1 if self._inline is not None else 1
         version = _rt.code_version(code)
-        if depth > _MAX_INLINE_DEPTH or not version or not self._plain(code) or code.co_argcount != nparams:
+        if depth > _MAX_INLINE_DEPTH or not version or not self._plain(code):
+            return False
+        # (parameters the arguments do not reach are their defaults - the function's, as it is now: the guard on
+        # the function is on its version, which assigning `__defaults__` takes away)
+        defaults = func.__defaults__ or ()
+        missing = code.co_argcount - nparams
+        if missing < 0 or missing > len(defaults):
             return False
         try:
             decoded = decode(code, refuse_instrumented=True)
         except UnsupportedError:
             return False
-        body = self._body_of(decoded)
+        body = self._body_of(decoded, handlers=depth == 1)
         if body is None:
             return False
 
@@ -1261,10 +1316,27 @@ class Lifter(Lifting):
                 params.append(entry.value)
             call_state = self._frame_state(instr)
             self._emit(GuardFunction(func=func, version=version, state=call_state))
-            ctx = Inline(call_state, nparams, depth, func)
+            for default in defaults[len(defaults) - missing:] if missing else ():
+                params.append(self._emit(Const(obj=default, type=fixed_type(default))))
+                self._graph.pins.append(default)
+            ctx = Inline(call_state, code.co_argcount, depth, func, window=window)
+            if depth == 1:
+                # (the block the caller goes on at when the interpreter has finished the callee: reached, as the
+                # graph has it, by a branch never taken - the ways there are the body's ways out, which are no
+                # edges of the graph)
+                resumed = self._graph.new_block('resumed')
+                first = self._graph.new_block('spliced')
+                for made in (resumed, first):
+                    made.preds = [start]
+                    made.loop = start.loop
+                start.term = Branch(cond=self._emit(ConstBool(value=True)), then=first, orelse=resumed)
+                self._cur = first
+                site = ctypes.create_string_buffer(16)
+                self._graph.pins.append(site)
+                ctx.resumed, ctx.site = resumed, ctypes.addressof(site)
             inner = State(
                 [],
-                params + [UNBOUND] * (len(code.co_varnames) - nparams),
+                params + [UNBOUND] * (len(code.co_varnames) - code.co_argcount),
                 dict(caller.ints),
                 dict(caller.floats),
                 dict(caller.types),
@@ -1293,6 +1365,11 @@ class Lifter(Lifting):
             return False
         _, self._code, self._profile, self._inline, self._at, self._ordered, self._decoded = outer
         self._graph.pins += [func, code]
+        resumed_at: Block | None = ctx.resumed
+        if resumed_at is not None and not self._resumes_at(resumed_at):
+            # (nothing of the body can fail to go on: the block is not one, and the body simply follows)
+            start.term = Jump(target=check.not_none(start.term).successors()[0])
+            resumed_at = None
 
         # each way out of the body, back in the caller: the call's operands gone, its result in their place
         ends: list[tuple[Block, State]] = []
@@ -1303,14 +1380,48 @@ class Lifter(Lifting):
             after.floats.update(way.state.floats)
             after.types.update(way.state.types)
             self._cur, self._state = way.block, after
-            operands = after.stack[len(after.stack) - (nargs + 2):]
-            del after.stack[len(after.stack) - (nargs + 2):]
+            operands = after.stack[len(after.stack) - window:]
+            del after.stack[len(after.stack) - window:]
             after.stack.append(way.result)
             leftovers = [
                 *way.held.deferred,
                 *(ta.cast(Value, way.state.locals[i]) for i in sorted(way.held.owned_locals)),
             ]
             self._release(instr, [*(e.value for e in operands if e.owned and e.value.rep is Rep.REF), *leftovers])
+            ends.append((self._cur, self._state))
+        if resumed_at is not None:
+            # ... and the way the interpreter finished the callee: its result, where the call's would be - Python
+            # has run, as in any call
+            after = caller.copy()
+            self._cur, self._state = resumed_at, after
+            operands = after.stack[len(after.stack) - window:]
+            del after.stack[len(after.stack) - window:]
+            after.types.clear()
+            result = self._emit(Resumed(depth=len(after.stack), observed=self._observed))
+            after.stack.append(Entry(result, owned=True))
+            self._release(instr, [e.value for e in operands if e.owned and e.value.rep is Rep.REF])
+            then = self._after(instr)
+            if instr.opinfo.name == 'CALL':  # (the interpreter looks at the eval breaker as a CALL ends, only)
+                self._emit(CheckBreaker(instr=instr, state=self._frame_state(then)))
+            self._ran_python(then)
+            # Where every other way out of the body leaves a machine number, this one's object is taken for one too
+            # - a guard, with the interpreter going on past the call where it is not - so that the ways meet as
+            # numbers: the body's own result is not made an object for the sake of the way seldom taken.
+            reps = {way.result.value.rep for way in exits}
+            rep = next(iter(reps)) if len(reps) == 1 else Rep.REF
+            if rep is not Rep.REF:
+                st = self._state
+                top = st.stack[-1]
+                state = self._frame_state(then)
+                number: Value
+                if rep is Rep.INT:
+                    number = self._int_of(top, state)
+                elif rep is Rep.FLOAT:
+                    number = self._float_of(top, float, state)
+                else:
+                    number = self._emit(BoolOf(args=[top.value], state=state))
+                st.stack[-1] = Entry(number)
+                self._release_number(top)
             ends.append((self._cur, self._state))
         if len(ends) == 1:
             self._cur, self._state = ends[0]
@@ -1320,8 +1431,45 @@ class Lifter(Lifting):
             self._state = self._meet(self._cur, ends)
         return True
 
+    def _resumes_at(self, block: Block) -> bool:
+        """Whether any frame state made so far says the interpreter may finish a callee and go on at `block`."""
+
+        def there(state: FrameState | None) -> bool:
+            return state is not None and state.callee is not None and state.callee.resumed is block
+
+        for b in self._graph.blocks[block.number:]:
+            if any(there(op.state) for op in b.ops) or (isinstance(b.term, Leave) and there(b.term.state)):
+                return True
+        return False
+
+    def _body_instr(self, instr: DecodedInstr) -> bool:
+        """
+        Lift one instruction of a body being spliced in. False: this way through the body ends here - `instr` is
+        one this code has no form for in a body, and the body can say where it has got to (docs/79), so the
+        interpreter goes on from it, in the callee.
+        """
+
+        ctx = self._inline
+        if ctx is None or ctx.resumed is None:
+            self._instr(instr)
+            return True
+        cur, mark = self._cur, len(self._cur.ops)
+        before = self._state.copy()
+        held = set(ctx.owned_locals), list(ctx.deferred), ctx.done
+        try:
+            self._instr(instr)
+        except NotInlinedError:
+            if self._cur is not cur or self._inline is not ctx:
+                raise  # (not undone from here)
+            del cur.ops[mark:]
+            self._state = before
+            ctx.owned_locals, ctx.deferred, ctx.done = held
+            cur.term = Leave(state=self._frame_state(instr))
+            return False
+        return True
+
     @staticmethod
-    def _body_of(decoded: DecodedCode) -> dict[str, DecodedBlock] | None:
+    def _body_of(decoded: DecodedCode, *, handlers: bool = False) -> dict[str, DecodedBlock] | None:
         """
         The blocks of a body that may be spliced, by label: no loop, nothing protected by a handler, nothing a
         generator's, and short. Two ways through it may meet again (docs/76): the body is lifted one way at a time
@@ -1341,8 +1489,11 @@ class Lifter(Lifting):
             count += len(block.instrs)
             if count > _MAX_INLINE_INSTRS:
                 return None
+            # (`handlers`: for a body that can say where it has got to. Nothing of a spliced body raises in this
+            # code - an instruction that would leaves - so one under a handler is as good as any: where it leaves,
+            # the interpreter raises in the callee's frame, and the handler is the interpreter's)
             if block.instrs[-1].opinfo.control in ('yield', 'send', 'for_iter') or \
-                    any(i.handler is not None for i in block.instrs):
+                    (not handlers and any(i.handler is not None for i in block.instrs)):
                 return None
             for succ in block.successors:
                 if succ in path:
@@ -1369,14 +1520,16 @@ class Lifter(Lifting):
                 self._cur.term = Leave(state=self._frame_state(block.instrs[0]))
                 return
             for instr in block.instrs[:-1]:
-                self._instr(instr)
+                if not self._body_instr(instr):
+                    return
             st = self._state  # (a call spliced into the body leaves a state of its own behind it)
             last = block.instrs[-1]
             control = last.opinfo.control
+            resumable = self._inline is not None and self._inline.resumed is not None
             if control == 'return':
-                entry = st.stack.pop()
-                if st.stack:
+                if len(st.stack) != 1:
                     raise NotInlinedError('stack')
+                entry = st.stack.pop()
                 if entry.value.rep is not Rep.REF or entry.local is not None:
                     result = Entry(entry.value)  # (a machine number: whatever object it becomes is the caller's)
                 elif entry.owned:
@@ -1386,14 +1539,18 @@ class Lifter(Lifting):
                 exits.append(_Exit(self._cur, st, check.not_none(self._inline), result))
                 return
             if control == 'next':
-                self._instr(last)
+                if not self._body_instr(last):
+                    return
                 block = body[block.successors[0]]
                 continue
             if control == 'jump' and last.opinfo.name != 'JUMP_BACKWARD':
                 block = body[block.successors[0]]
                 continue
             if control != 'branch':
-                raise NotInlinedError(last.opinfo.name)
+                if not resumable:
+                    raise NotInlinedError(last.opinfo.name)
+                self._cur.term = Leave(state=self._frame_state(last))  # (the interpreter's, from here)
+                return
 
             taken, fall = block.successors
             name = last.opinfo.name
@@ -1414,6 +1571,9 @@ class Lifter(Lifting):
                     self._release(last, [top.value])  # (in a body: given up when the body is done)
                 if name == 'POP_JUMP_IF_NOT_NONE':
                     ways = (fall, taken)
+            elif resumable:
+                self._cur.term = Leave(state=self._frame_state(last))  # (a branch on something else)
+                return
             else:
                 raise NotInlinedError(name)
             source = self._cur
@@ -1997,9 +2157,10 @@ def lift(
         watched: bool = False,
         despecialize: ta.AbstractSet[int] = frozenset(),
         calls: CallPlans = NO_CALL_PLANS,
+        planned: ta.AbstractSet[int] = frozenset(),
 ) -> Graph:
     return Lifter(
         code, decoded,
         nlocalsplus=nlocalsplus, profile=profile, profiles=profiles, observed=observed, dicts=dicts, fused=fused,
-        watched=watched, despecialize=despecialize, calls=calls,
+        watched=watched, despecialize=despecialize, calls=calls, planned=planned,
     ).lift()

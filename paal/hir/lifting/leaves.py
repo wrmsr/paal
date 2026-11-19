@@ -1,0 +1,178 @@
+"""
+The instructions with no typed form that are, in the interpreter, one call: `x in y`, `x[k] = v`, `iter(x)`, an
+operator on objects. Each is lifted as itself all the same - a `Leaf` - from its recipe (paal.opinfo): the objects it
+takes are values of the graph, lent to the helper the recipe names; what it leaves is a value of the graph; what the
+recipe closes is given up after it, the way the graph gives anything up.
+
+One translation for every such instruction: a recipe is data, and this reads it. What a recipe says that this does
+not read - a variable number of operands, a local, a window built in place - stays the bytecode instruction it is.
+"""
+import typing as ta
+
+from ...bytecode.decoding import DecodedInstr
+from ...opinfo import OpInfo
+from ...opinfo import eval_size
+from ...opinfo import slot_name
+from ...opinfo import slot_size_expr
+from ...opinfo.intrinsics import AsObjectBorrow
+from ...opinfo.intrinsics import BoolFromInt
+from ...opinfo.intrinsics import Close
+from ...opinfo.intrinsics import Identity
+from ...opinfo.intrinsics import LeafCall
+from ...opinfo.intrinsics import LeafCallInt
+from ...opinfo.intrinsics import LeafCallTable
+from ...opinfo.intrinsics import New
+from ...opinfo.intrinsics import Steal
+from ...opinfo.intrinsics import XClose
+from ..ir.ops import Leaf
+from ..ir.reps import Rep
+from .rules import Lifting
+from .tracking import Entry
+
+
+##
+
+
+# what a recipe may be made of, to be read here
+_READ = (AsObjectBorrow, LeafCall, LeafCallInt, LeafCallTable, Steal, New, Close, XClose, BoolFromInt, Identity)
+
+# Instructions with a recipe of that kind which are not lifted from it: the ones the lifter has forms of its own
+# for whenever it can (a constant, a pop), the reads that go through a cache of the code's (a global's cell, an
+# attribute's), and the back-edge's check, which is a path of its own.
+_NOT_LEAVES = frozenset({
+    'LOAD_CONST', 'LOAD_SMALL_INT', 'POP_TOP', 'END_FOR', 'POP_ITER', 'NOP', 'RESUME',
+    'LOAD_GLOBAL', 'LOAD_ATTR', 'LOAD_DEREF', 'LOAD_NAME',
+    'FORMAT_SIMPLE',
+})
+
+_UNUSED = 'unused'
+
+
+class LeafShape(ta.NamedTuple):
+    """What a recipe takes and leaves, for one oparg: read once per instruction kind."""
+
+    pops: int
+    # the recipe's named inputs: name -> the entry's place among those popped (0: the deepest)
+    inputs: ta.Mapping[str, int]
+    kept: int        # the entries, deepest first, that stay where they are: passed through
+    result: str | None  # the name of the one new value left, if any
+    rep: Rep | None     # ... and how it comes: a reference, or a flag (None: nothing new)
+
+
+def _shape(oi: OpInfo, oparg: int) -> LeafShape | None:
+    if oi.name in _NOT_LEAVES or oi.control != 'next' or not oi.recipe:
+        return None
+    if not all(isinstance(i, _READ) for i in oi.recipe):
+        return None
+    if any(isinstance(i, LeafCall) and i.sym == 'paal_check_periodic' for i in oi.recipe):
+        return None
+    inputs: dict[str, int] = {}
+    layout: list[tuple[str, int]] = []  # each input slot: its name and how many entries it is
+    at = 0
+    for slot in oi.inputs:
+        size = eval_size(slot_size_expr(slot), oparg)
+        name = slot_name(slot)
+        layout.append((name, size))
+        if size == 1 and name != _UNUSED:
+            if name in inputs:
+                return None
+            inputs[name] = at
+        at += size
+    pops = at
+    # the outputs: the inputs' own slots again, deepest first, as far as they go - then at most one new value
+    kept = 0
+    result: str | None = None
+    for k, slot in enumerate(oi.outputs):
+        size = eval_size(slot_size_expr(slot), oparg)
+        name = slot_name(slot)
+        if size == 0:
+            continue
+        if result is None and k < len(layout) and layout[k] == (name, size) and kept == sum(s for _, s in layout[:k]):
+            kept += size
+            continue
+        if result is not None or size != 1:
+            return None
+        result = name
+    # (what is popped is given up by name: an entry popped that the recipe has no name for is not read here)
+    at = 0
+    for name, size in layout:
+        if at >= kept and (size != 1 or name == _UNUSED):
+            return None
+        at += size
+    rep: Rep | None = None
+    if result is not None:
+        maker = next((i for i in oi.recipe if getattr(i, 'out', None) == result), None)
+        if isinstance(maker, BoolFromInt):
+            rep = Rep.BOOL
+        elif isinstance(maker, (Steal, New)):
+            rep = Rep.REF
+        else:
+            return None
+    return LeafShape(pops, inputs, kept, result, rep)
+
+
+_SHAPES: dict[tuple[str, int], LeafShape | None] = {}
+
+
+def shape_of(instr: DecodedInstr) -> LeafShape | None:
+    """The shape of `instr` as a leaf, or None where it is not one."""
+
+    oi = instr.opinfo
+    # (the sizes depend on the oparg for the instructions that step over a window: `LIST_APPEND i`)
+    key = (oi.name, instr.oparg if any(slot_size_expr(s) for s in (*oi.inputs, *oi.outputs)) else 0)
+    try:
+        return _SHAPES[key]
+    except KeyError:
+        shape = _SHAPES[key] = _shape(oi, instr.oparg)
+        return shape
+
+
+class LeafRules:
+    def __init__(self, lifting: Lifting, planned: ta.AbstractSet[int]) -> None:
+        super().__init__()
+
+        self._l = lifting
+        # the instructions, by offset, under a plan of the built-in tier's that this engine has not made its own
+        # (an operator's fast path for the types its site has seen): those stay as they are, with their plan
+        self._planned = planned
+
+    def leaf(self, instr: DecodedInstr) -> bool:
+        lf = self._l
+        if lf.inline is not None or instr.offset in self._planned:
+            return False  # (in a body with no frame: nothing may run Python there)
+        shape = shape_of(instr)
+        st = lf.state
+        if shape is None or len(st.stack) < shape.pops:
+            return False
+        base = len(st.stack) - shape.pops
+        names = list(shape.inputs)
+        # (a reference the stack owns, given up by the instruction: its release may run a finalizer)
+        owned = any(e.owned and e.value.rep is Rep.REF for e in st.stack[base + shape.kept:])
+        quiet = lf.runs_no_python(instr) and not owned
+        lf.call_out(quiet=quiet)
+        taken = st.stack[base:]
+        rep = shape.rep
+        if rep is Rep.BOOL and lf.observed:
+            rep = Rep.REF  # (the frame is read again after it: what it leaves there is True or False itself)
+        result = lf.emit(Leaf(
+            args=[taken[shape.inputs[name]].value for name in names],
+            instr=instr,
+            names=tuple(names),
+            pops=shape.pops - shape.kept,
+            gives_up=tuple(
+                (at, base + shape.inputs[name])
+                for at, name in enumerate(names)
+                if shape.inputs[name] >= shape.kept and
+                taken[shape.inputs[name]].owned and taken[shape.inputs[name]].value.rep is Rep.REF
+            ),
+            state=lf.frame_state(instr),
+            observed=lf.observed,
+            rep=rep,
+        ))
+        del st.stack[base + shape.kept:]
+        if shape.result is not None:
+            # (a flag is nobody's to give up; nor is the True or False an observed compile makes of it)
+            st.stack.append(Entry(result, owned=shape.rep is Rep.REF))
+        if not quiet:
+            lf.ran_python(lf.after(instr))
+        return True

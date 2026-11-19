@@ -54,6 +54,21 @@ def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
     b = e.b
     state = check.not_none(op.state)
     owner, value = op.args
+    if op.keeps:
+        # (in a spliced body: nothing runs - what was there comes back, a reference to give up after the body)
+        kept = check.not_none(b.call(
+            e.helper('paal_store_attr_slot_keep' if op.slot else 'paal_store_attr_values_keep'),
+            [
+                (Ty.L, e.obj(owner)),
+                (Ty.L, b.sr_borrow(e.val(value))),
+                (Ty.W, MirConst(op.version)),
+                (Ty.L, MirConst(op.offset)),
+                (Ty.L, e.meet),
+            ],
+            ty=Ty.W,
+        ))
+        e.must(kept, state)
+        return b.load(e.meet, ty=Ty.L)
     e.call_out(op.instr, state)
     stored = check.not_none(b.call(
         e.helper('paal_store_attr_slot' if op.slot else 'paal_store_attr_values'),

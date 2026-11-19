@@ -99,11 +99,18 @@ class Lifting(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def call_out(self) -> None:
+    def call_out(self, *, quiet: bool = False) -> None:
         """
         Before an instruction that may run Python: every pending local is given its object and every stack entry
-        made one, and nothing learned of any object's type is kept.
+        made one, and nothing learned of any object's type is kept. `quiet`: it runs no Python - the frame is put
+        in order for what it may raise, and what is known of types stands.
         """
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def runs_no_python(self, instr: DecodedInstr) -> bool:
+        """`instr`, as the interpreter runs it, runs nothing that could look at this frame or write its locals."""
 
         raise NotImplementedError
 
@@ -112,6 +119,16 @@ class Lifting(Abstract):
         """
         After one: Python may have run, with the frame in order - and may have written its locals. The interpreter
         goes on from `then` where it has (see the lifter's `observed`).
+        """
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def splice(self, instr: DecodedInstr, func: types.FunctionType, nparams: int, window: int) -> bool:
+        """
+        The body of `func` in place of `instr`, where it is one to splice in: `instr` takes the top `window`
+        entries of the stack, the last `nparams` of them the function's arguments, and leaves its result. False,
+        and nothing changed, where the body is not spliced.
         """
 
         raise NotImplementedError

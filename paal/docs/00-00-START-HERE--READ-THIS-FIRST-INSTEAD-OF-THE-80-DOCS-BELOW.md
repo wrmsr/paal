@@ -480,6 +480,10 @@ The HTTP server, in order of what turned out to matter:
 
 ## 6. Where it is going
 
+*(docs/79, written the same night, did the first three steps of 6.4 in part: calls and one-call instructions are
+hir's own, and a spliced body need no longer be pure. It changes "as built" and "not built" in 6.3 and the list in
+6.4 - read it next. The diagnosis, the design and the rules here stand.)*
+
 ### 6.1 The diagnosis hir answers
 
 The built-in optimizing tier has the right fast paths - type and shape guards, inline-value and slot loads,

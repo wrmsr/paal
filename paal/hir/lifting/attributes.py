@@ -26,15 +26,18 @@ from ..ir.reps import Rep
 from ..ir.states import FrameState
 from ..ir.values import Value
 from ..profiles.plans import FieldPlan
+from ..profiles.plans import StorePlan
 from ..profiles.plans import plan_class_attr
 from ..profiles.plans import plan_class_member
 from ..profiles.plans import plan_class_value
 from ..profiles.plans import plan_delete
 from ..profiles.plans import plan_field
 from ..profiles.plans import plan_method
+from ..profiles.plans import plan_property
 from ..profiles.plans import plan_store
 from .rules import Lifting
 from .tracking import Entry
+from .tracking import Inline
 from .tracking import fixed_type
 from .tracking import is_definition
 
@@ -228,6 +231,18 @@ class AttributeRules:
                     lf.skip(null)
                 return True
 
+        prop = plan_property(cls, name) if lf.inline is None else None
+        if prop is not None:
+            # a property: the getter's body, in place of the read (docs/79) - a call of the getter with the
+            # owner, which the read's one stack entry is
+            lf.guard_type(owner.value, cls, prop.version, state)
+            if lf.splice(instr, prop.getter, 1, 1):
+                lf.pin(cls)
+                if method_form:
+                    lf.state.stack.append(Entry(lf.emit(Null())))
+                return True
+            return False
+
         field = plan_field(cls, name)
         if field is not None:
             # the instance's own value - in the method form, a callable kept in an attribute: called with nothing
@@ -268,8 +283,11 @@ class AttributeRules:
 
         lf = self._l
         st = lf.state
-        if lf.inline is not None:
-            return False  # (a body spliced in changes nothing that can be seen)
+        body = lf.inline
+        if body is not None and body.resumed is None:
+            # (a body that cannot say where it has got to changes nothing that can be seen: its way out is the
+            # call made again)
+            return False
         owner = st.stack[-1]
         if owner.value.rep is not Rep.REF or owner.local is not None:
             return False
@@ -281,6 +299,8 @@ class AttributeRules:
         plan = plan_store(cls, lf.code.co_names[instr.oparg])
         if plan is None:
             return False
+        if body is not None:
+            return self._store_in_body(instr, body, cls, plan)
         lf.call_out()  # (what the store replaces is given up inside it: a finalizer may run)
         value, owner = st.stack[-2], st.stack[-1]
         lf.emit(StoreField(
@@ -295,6 +315,37 @@ class AttributeRules:
         del st.stack[-2:]
         lf.release(instr, [e.value for e in (value, owner) if e.owned])
         lf.ran_python(lf.after(instr))
+        return True
+
+    def _store_in_body(self, instr: DecodedInstr, body: Inline, cls: type, plan: StorePlan) -> bool:
+        """
+        The store, in the body of a call spliced in (docs/79). Nothing may run there - the body has no frame for
+        anything to find - so what the store replaces is not given up inside it: it comes back as a reference of
+        the body's, given up with the rest when the body is done. From here the body has done something that can
+        be seen: a way out after it is not the call made again but the callee finished from where it stands.
+        """
+
+        lf = self._l
+        st = lf.state
+        value, owner = st.stack[-2], st.stack[-1]
+        if value.value.rep is not Rep.REF or value.local is not None:
+            return False  # (a machine number has no object to store: the body does not make one)
+        state = lf.frame_state(instr)  # (before the store: where a guard of it misses, nothing is stored)
+        was = lf.emit(StoreField(
+            args=[owner.value, value.value],
+            instr=instr,
+            version=plan.version,
+            offset=plan.offset,
+            slot=plan.slot,
+            keeps=True,
+            rep=Rep.REF,
+            state=state,
+        ))
+        lf.pin(cls)
+        del st.stack[-2:]
+        body.deferred.append(was)
+        body.done = True
+        lf.release(instr, [e.value for e in (value, owner) if e.owned])
         return True
 
     def delete(self, instr: DecodedInstr) -> bool:

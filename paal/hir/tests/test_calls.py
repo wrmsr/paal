@@ -257,7 +257,7 @@ def test_calls_are_the_interpreters_on_every_way_out() -> None:
         ('known_twice', [([1, 2], [3])], [([], []), ([1], None)]),
         ('known_nested', [([1, 2, 3],)], [([],), ([2.5],)]),
         ('known_defaults', [([1, 2],)], [([],), (None,)]),
-        ('known_method', [(lambda: acc(1), [1, 2])], [(lambda: acc(1.5), [1]), (lambda: acc(0), None)]),
+        ('known_method', [lambda: (acc(1), [1, 2])], [lambda: (acc(1.5), [1]), lambda: (acc(0), None)]),
         ('known_raises', [([1, 2],)], [([1, -2],), (None,)]),
         ('known_caught', [([1, 2],), ([3, -4],)], [([],), (None,)]),
         ('known_caught_with_stack', [([1, 2], 10), ([3, -4], 10)], [([], 2.5), (None, 1)]),
@@ -268,9 +268,9 @@ def test_calls_are_the_interpreters_on_every_way_out() -> None:
         ('c_get', [({'a': 1}, 'a')], [({}, 'a'), ({1: 2}, []), (None, 1)]),
         ('c_str', [('abcab', 'b')], [('', 'b'), ('abc', ''), ('abc', 3)]),
         ('c_builtins', [([3, 1, 2],)], [([-1.5, 2],), ([],), ([1, 'a'],)]),
-        ('c_pop', [(lambda: {'a': 1}, 'a')], [(dict, 'a'), (dict, [])]),
+        ('c_pop', [lambda: ({'a': 1}, 'a')], [lambda: ({}, 'a'), lambda: ({}, [])]),
         ('c_join', [(['a', 'b'],)], [([],), (['a', 1],)]),
-        ('c_bound', [(lambda: [1], 2)], [(list, None)]),
+        ('c_bound', [lambda: ([1], 2)], [lambda: ([], None)]),
         ('c_any_receiver', [([1, 2, 1], 1), ('abca', 'a')], [((1, 1), 1), (b'aa', b'a'), (3, 1)]),
         ('one_bool', [([1],), (0,)], [(loud(2),), (loud(0),), (None,), (loud(99),)]),
         ('one_bool_caught', [([1],)], [(loud(99),), (loud(1),)]),
@@ -278,7 +278,7 @@ def test_calls_are_the_interpreters_on_every_way_out() -> None:
         ('one_weakref_dead', [(weakref.ref(target),)], [(dead,), (len,)]),
         ('one_init', [(1,)], [('s',)]),
         ('general_class', [(1,)], [(None,)]),
-        ('general_instance', [(lambda: acc(1), [1, 2])], [(lambda: acc(1), None)]),
+        ('general_instance', [lambda: (acc(1), [1, 2])], [lambda: (acc(1), None)]),
         ('general_passed', [(len, [1]), (ns['total'], [1, 2])], [(str, 3), (3, 3), (ns['general_class'], 2)]),
         ('general_closure', [(1,)], [(2.5,), ('s',)]),
         ('general_raises', [(lambda x: 1 / x, 2)], [(lambda x: 1 / x, 0), (lambda x: x.y, 0)]),
@@ -294,7 +294,7 @@ def test_calls_are_the_interpreters_on_every_way_out() -> None:
     ('c_len', [([1, 2],)], 'CallBuiltin len'),
     ('c_join', [(['a', 'b'],)], 'CallC'),
     ('c_builtins', [([3, 1, 2],)], 'CallC'),
-    ('c_bound', [(lambda: [1], 2)], 'CallC'),
+    ('c_bound', [lambda: ([1], 2)], 'CallC'),
     ('one_bool', [([1],)], 'CallBuiltin bool1'),
     ('general_passed', [(len, [1]), (str, 2)], 'Call '),
 ])
@@ -393,3 +393,42 @@ def test_arguments_and_results_keep_their_counts() -> None:
         after = sys.getrefcount(d[key]), sys.getrefcount(key)
     assert before == after, (before, after)
 
+
+
+def test_keyword_calls_are_the_interpreters_on_every_way_out() -> None:
+    src = """
+def scaled(xs, k=2, extra=0):
+    n = extra
+    for x in xs:
+        n += x * k
+    return n
+
+
+def kw(xs):
+    return scaled(xs, extra=1) + scaled(xs=xs, k=3) + scaled(xs, 4, extra=2)
+
+
+def kw_builtin(xs):
+    return sorted(xs, reverse=True), max(xs, default=None)
+
+
+def kw_wrong(xs):
+    try:
+        return scaled(xs, nope=1)
+    except TypeError as e:
+        return str(e)
+
+
+def kw_class(a, b):
+    return dict(a=a, b=b), int('7', base=8)
+"""
+    ns: dict = {'__name__': 'paal_hir_calls_kw'}
+    exec(compile(src, '<hir-calls-kw>', 'exec'), ns)  # noqa: S102
+    check(ns['kw'], [([1, 2],)], [([],), ([1.5],), (None,)])
+    check(ns['kw_builtin'], [([3, 1, 2],)], [([],), ([1, 'a'],)])
+    check(ns['kw_wrong'], [([1, 2],)], [(None,)])
+    check(ns['kw_class'], [(1, 2)], [(None, [])])
+    with hir_session():
+        drive(ns['kw'], [([1, 2],)])
+        graph = graph_of(ns['kw'])
+    assert graph.count(' kw ') == 3 and 'Generic CALL_KW' not in graph, graph

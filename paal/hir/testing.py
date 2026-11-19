@@ -190,8 +190,16 @@ def check(
             callees = md.get('callee_feedback', {})
             dicts = (target.__globals__, target.__builtins__)  # type: ignore[attr-defined]
 
+            # (one picture for every compile below: a callee's first tier goes on recording whenever the interpreter
+            # calls it - which a forced way out makes it do - and a body finished by the interpreter records nothing)
+            pictures: dict[types.CodeType, Profile] = {}
+
             def profiles(callee: types.CodeType) -> Profile | None:
-                return FeedbackProfile(callees[callee]) if callee in callees else None
+                if callee not in callees:
+                    return None
+                if callee not in pictures:
+                    pictures[callee] = FeedbackProfile(callees[callee])
+                return pictures[callee]
 
             # (counted on a compile made now: the profile may have moved since the one the session attached - a
             # code object shared with another test's session)

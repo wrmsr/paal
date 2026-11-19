@@ -16,7 +16,9 @@ from ..ir.ops import CallC
 from ..ir.ops import CallKnown
 from ..ir.ops import CheckBreaker
 from ..ir.ops import IsInstance
+from ..ir.ops import IsInstanceKnown
 from ..ir.ops import TypeOf
+from ..ir.ops import WeakrefGet
 from ..ir.states import FrameState
 from .rules import Emitter
 from .rules import lowers
@@ -60,7 +62,8 @@ def _is_instance(e: Emitter, op: IsInstance) -> MirValue | None:
     b.store(remembered, e.meet, ty=Ty.W)
     b.jmp(done)
     b.block(full, cold=True)
-    e.call_out_aside(op.instr, state)
+    made = e.call_out_aside(op.instr, state)
+    check.state(not made)  # (the lifter made every stack entry an object before this instruction)
     answer = check.not_none(b.call(e.helper('paal_isinstance'), [(Ty.L, obj), (Ty.L, cls)], ty=Ty.W))
     answered = e.cont(cold=True)
     b.jnz(b.cmp('csltw', answer, 0, ty=Ty.W), e.raised(op.instr, state), answered)
@@ -72,6 +75,32 @@ def _is_instance(e: Emitter, op: IsInstance) -> MirValue | None:
     return b.cmp('cnew', b.load(e.meet, ty=Ty.W), 0, ty=Ty.W)
 
 
+@lowers(IsInstanceKnown)
+def _is_instance_known(e: Emitter, op: IsInstanceKnown) -> MirValue | None:
+    b = e.b
+    state = check.not_none(op.state)
+    obj, cls = e.obj(op.args[0]), e.obj(op.args[1])
+    exact, other, done = e.cont(), e.cont(), e.cont()
+    b.jnz(b.cmp('ceql', _type(e, obj), cls, ty=Ty.W), exact, other)
+    b.block(exact)
+    b.store(1, e.meet, ty=Ty.W)
+    b.jmp(done)
+    b.block(other)
+    remembered = check.not_none(b.call(
+        e.helper('paal_isinstance_remembered'), [(Ty.L, obj), (Ty.L, cls)], ty=Ty.W))
+    e.must(b.cmp('csgew', remembered, 0, ty=Ty.W), state)  # (not known: the interpreter's to find out)
+    b.store(remembered, e.meet, ty=Ty.W)
+    b.jmp(done)
+    b.block(done)
+    return b.cmp('cnew', b.load(e.meet, ty=Ty.W), 0, ty=Ty.W)
+
+
+@lowers(WeakrefGet)
+def _weakref_get(e: Emitter, op: WeakrefGet) -> MirValue | None:
+    b = e.b
+    return b.sr_steal(check.not_none(b.call(e.helper('paal_weakref_call'), [(Ty.L, e.obj(op.args[0]))], ty=Ty.L)))
+
+
 # the calls that are calls
 
 
@@ -79,7 +108,7 @@ def _window(e: Emitter, op: Call) -> tuple[FrameState, int, Temp]:
     """The call's frame state, how many entries its window is, and where in the frame the window starts."""
 
     state = check.not_none(op.state)
-    n_in = 2 + op.instr.oparg
+    n_in = op.window
     return state, n_in, e.stack_slot(len(state.stack) - n_in)
 
 
@@ -121,7 +150,7 @@ def _call(e: Emitter, op: Call) -> MirValue | None:
     b = e.b
     state, n_in, window = _window(e, op)
     e.call_out(op.instr, state)
-    res = _taking(e, op, 'paal_call_py', window)
+    res = _taking(e, op, 'paal_call_kw_py' if op.kw else 'paal_call_py', window)
     ok = e.cont()
     b.jnz_nonnull(res, ok, e.raised(op.instr, state, taken=n_in))
     b.block(ok)
@@ -421,11 +450,13 @@ def _check_breaker(e: Emitter, op: CheckBreaker) -> MirValue | None:
     version = b.and_(breaker, ~_OBJ.eval_events_mask)
     b.jnz(b.cmp('cnel', version, e.entry_breaker, ty=Ty.W), leave, pending)
     b.block(pending, cold=True)
-    e.call_out_aside(op.instr, state)
+    made = e.call_out_aside(op.instr, state)
     # 0: the pending work raised; 2: monitoring now wants this frame's events; 1: go on
     went = check.not_none(b.call(e.helper('paal_check_pending'), [(Ty.L, e.tstate)], ty=Ty.L))
     b.jnz_nonnull(went, checked, e.raised(op.instr, state))
     b.block(checked, cold=True)
+    for form in made:
+        b.sr_close(form)
     b.jnz(b.cmp('ceql', went, 2, ty=Ty.W), leave, cont)
     b.block(cont)
     return None

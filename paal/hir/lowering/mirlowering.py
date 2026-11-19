@@ -85,6 +85,7 @@ from ..ir.ops import Null
 from ..ir.ops import Op
 from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
+from ..ir.ops import Resumed
 from ..ir.ops import StoreLocal
 from ..ir.ops import SwapLocal
 from ..ir.ops import UnboxFloat
@@ -97,6 +98,7 @@ from ..ir.values import Value
 from ..lifting.errors import HirUnsupportedError
 from . import attributes as _attributes  # noqa: F401  (its rules)
 from . import calls as _calls  # noqa: F401  (its rules)
+from . import leaves as _leaves  # noqa: F401  (its rules)
 from .rules import RULES
 from .rules import Emitter
 
@@ -255,6 +257,8 @@ class Lowerer(Emitter):
         # instruction's code
         self._default_home: Temp | None = None
         self._scratch: Temp | None = None  # words for the instructions that ask (Op.SCRATCH)
+        self._callee_home: Temp | None = None
+        self._resumed_home: Temp | None = None
         self._pads: dict[tuple[int, int, int, int], str] = {}
         self._pad_specs: list[_Pad] = []
         self._homes: dict[Phi, Temp] = {}
@@ -366,6 +370,12 @@ class Lowerer(Emitter):
     def fn(self, addr: int) -> Temp:
         return self._lo._fnptr(addr)  # noqa: SLF001
 
+    def address(self, name: str) -> int:
+        return self._h[name]
+
+    def set_sp(self, depth: int) -> None:
+        self._lo._sync_sp(depth)  # noqa: SLF001
+
     def const(self, obj: object) -> MirValue:
         return self._lo._pinned_const(obj)  # noqa: SLF001
 
@@ -395,10 +405,10 @@ class Lowerer(Emitter):
         self._sync(state)
         self._b.set_instr_ptr(instr.offset)
 
-    def call_out_aside(self, instr: DecodedInstr, state: FrameState) -> None:
+    def call_out_aside(self, instr: DecodedInstr, state: FrameState) -> list[MirValue]:
         made = self._order_frame(state)
-        check.state(not made)  # (the lifter made every stack entry an object before an instruction that calls out)
         self._b.set_instr_ptr(instr.offset)
+        return made
 
     @property
     def meet(self) -> Temp:
@@ -639,8 +649,121 @@ class Lowerer(Emitter):
             for index, v in state.pending
         }
 
+    def _own(self, v: Value) -> MirValue:
+        """A reference to what `v` is, for a frame to own: a new one to an object, a machine number's own object."""
+
+        if v.rep is Rep.INT or v.rep is Rep.FLOAT:
+            return self._b.sr_steal(self._box(self._val(v), v.rep))
+        if v.rep is Rep.BOOL:
+            return self._bool_ref(self._val(v))
+        if isinstance(v, Null):
+            return self._b.sr_null()
+        return self._b.sr_new(self._obj(v))
+
+    def _emit_resuming(self, leaving: _Leaving) -> None:
+        """
+        A way out of the body of a call spliced in, which says where the body has got to (states.CalleeFrame,
+        docs/79). This frame is put in order as it stands while the call is being made - its stack below the
+        call's window, the call the instruction being run. Then the call's result is had another way: the call
+        made after all, where nothing the body did can be seen; otherwise the callee's frame described - its
+        locals and its stack, each a reference made for it - and made by the runtime, the interpreter finishing
+        the callee from it. Then the body's own references are given up, and this code goes on where the graph
+        says, with the result; or, the callee having raised, where the call's errors go - the window, which a call
+        would have taken, given up first.
+        """
+
+        b = self._b
+        state = leaving.state
+        callee = check.not_none(state.callee)
+        call = state.instr
+        window = callee.window
+        base = len(state.stack) - window
+        b.block(leaving.label, cold=True)
+        objects = self._flush(state)
+        made: list[MirValue] = []  # the objects made of the stack's machine numbers, for as long as the callee runs
+        for depth, entry in enumerate(state.stack[:base]):
+            if leaving.held.get(self._nlp + depth) != entry:
+                form = self._frame_form(entry, objects)
+                b.store(form, self._slot(self._nlp + depth), ty=Ty.L)
+                if entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT):
+                    made.append(form)
+        b.set_instr_ptr(call.offset)
+        tstate, frame = self._lo._tstate, self._lo._frame  # noqa: SLF001
+        if not callee.done:
+            # Nothing the body did can be seen: the call is made after all, by the runtime's own call - the callee's
+            # code runs it from its start. The window it takes is one made for it (the caller's own references to
+            # the callable and the arguments are given up where every way out of the body gives them up).
+            made_window = [self._own(entry.value) for entry in state.stack[base:]]
+            for at, ref in enumerate(made_window):
+                b.store(ref, self._slot(self._nlp + base + at), ty=Ty.L)
+            self._lo._sync_sp(len(state.stack))  # noqa: SLF001
+            b.call(
+                self.helper('paal_hir_note_resume'),
+                [(Ty.L, tstate), (Ty.L, frame), (Ty.L, b.copy(callee.site))], ty=None)
+            if call.opinfo.name == 'CALL':
+                result = check.not_none(b.call(
+                    self.helper('paal_call_py'),
+                    [(Ty.L, tstate), (Ty.L, frame), (Ty.L, self._slot(self._nlp + base)),
+                     (Ty.W, MirConst(call.oparg))],
+                    ty=Ty.L,
+                ))
+            else:
+                # ... or, the body being a property's getter, the read made after all: the interpreter's own
+                # attribute read of the owner, lent to it - then the reference made for it given up, its slot
+                # emptied first
+                check.state(call.opinfo.name == 'LOAD_ATTR' and window == 1)
+                result = check.not_none(b.call(
+                    self.helper('paal_getattr'),
+                    [(Ty.L, tstate), (Ty.L, frame), (Ty.L, self._obj(state.stack[base].value)),
+                     (Ty.W, MirConst(call.oparg))],
+                    ty=Ty.L,
+                ))
+                b.store(b.sr_null(), self._slot(self._nlp + base), ty=Ty.L)
+                self._lo._sync_sp(base)  # noqa: SLF001
+                b.sr_close(made_window[0])
+        else:
+            self._lo._sync_sp(base)  # noqa: SLF001
+            home = check.not_none(self._callee_home)
+            refs = [
+                *(self._own(v) if v is not None else b.sr_null() for v in callee.locals),
+                *(self._own(e.value) for e in callee.stack),
+            ]
+            for at, ref in enumerate(refs):
+                b.store(ref, b.add(home, 8 * at), ty=Ty.L)
+            shape = len(callee.locals) | (len(callee.stack) << 16) | (callee.instr.resume_offset << 32)
+            result = check.not_none(b.call(
+                self.helper('paal_hir_finish_callee'),
+                [
+                    (Ty.L, tstate),
+                    (Ty.L, frame),
+                    (Ty.L, b.copy(id(callee.func))),
+                    (Ty.L, home),
+                    (Ty.L, MirConst(shape)),
+                    (Ty.L, b.copy(callee.site)),
+                ],
+                ty=Ty.L,
+            ))
+        for v in state.drops:
+            b.sr_xclose(self._val(v))
+        returned, raised = self._cont(cold=True), self._cont(cold=True)
+        b.jnz_nonnull(result, returned, raised)
+        b.block(raised, cold=True)
+        for entry in state.stack[base:]:
+            v = entry.value
+            if entry.owned and v.rep is Rep.REF and not isinstance(v, (Const, Null, BoxBool)):
+                b.sr_xclose(self._val(v))
+        b.jmp(self.raised(call, state, taken=window))
+        b.block(returned, cold=True)
+        for form in made:
+            b.sr_close(form)  # (the stack's machine numbers stay machine numbers, where the code goes on)
+        b.store(result, check.not_none(self._resumed_home), ty=Ty.L)
+        b.jmp(self._label(callee.resumed))
+
     def _emit_leaving(self, leaving: _Leaving) -> None:
         state = leaving.state
+        if state.callee is not None:
+            self._emit_resuming(leaving)
+            return
         self._b.block(leaving.label, cold=True)
         # the objects first: each may be a call, made while the frame still shows what it showed
         objects = self._flush(state)
@@ -879,6 +1002,10 @@ class Lowerer(Emitter):
             self._must(b.cmp('ceql', any_tool, 0, ty=Ty.W), state)
             b.jmp(quiet)
             b.block(quiet)
+        elif isinstance(op, Resumed):
+            out = b.sr_steal(b.load(check.not_none(self._resumed_home), ty=Ty.L))
+            if op.observed:
+                self.left(op.depth, op, out)
         elif isinstance(op, GuardNoFrameObject):
             frame_obj = b.load(b.add(b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
             none = self._cont()
@@ -1224,6 +1351,17 @@ class Lowerer(Emitter):
         words = max((op.SCRATCH for block in order for op in block.ops), default=0)
         if words:
             self._scratch = b.alloc8(8 * words)
+        # where the frames of spliced bodies are described, for the interpreter to finish them from (docs/79): the
+        # most values any of them has; and the word such a callee's result comes back in
+        callees = [
+            state.callee
+            for block in order
+            for state in (*(op.state for op in block.ops), block.term.state if isinstance(block.term, Leave) else None)
+            if state is not None and state.callee is not None
+        ]
+        if callees:
+            self._callee_home = b.alloc8(8 * max(len(c.locals) + len(c.stack) for c in callees))
+            self._resumed_home = b.alloc8(8)
         if (watched := lo._watch_dicts) is not None:  # noqa: SLF001
             # The watched globals' premise (docs/55, as the optimizing tier's prologue has it): this frame runs with
             # the very globals and builtins dicts the cells are registered under. A code object can back functions

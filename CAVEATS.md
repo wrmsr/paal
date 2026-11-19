@@ -181,8 +181,14 @@ What is said above of the optimizing tier's values outside the frame holds for i
   is an int or a float of exactly its value, and a new one otherwise. So a local not stored to stays one object,
   as in the interpreter; and `x = x + 0.0` can leave `x` the object it was, where the interpreter makes a new one
   (the language allows either for immutable values).
-- **Spliced calls have no frames**, as inlined ones above. A body is spliced only if it reads, computes and
-  returns, so nothing can run inside it that would look.
+- **Spliced calls have no frames**, as inlined ones above, and nothing runs inside one that would look: what a
+  spliced body cannot do without running Python it does not do - the call is made after all, or (once the body
+  has stored something) the interpreter finishes the callee from a frame made for it there, which shows the
+  callee where it stands (docs/79).
+- **What an attribute store inside a spliced method replaces is freed when the method's body ends**, not at the
+  store: `self._buf = new` in a method spliced into its caller releases the old `_buf` a few instructions later,
+  back in the caller. A finalizer run by that release finds the caller's frame at the call, and no frame of the
+  method's. (Objects freed slightly later: "Timing and freeing" above.)
 - **A frame with a frame object is handed to the interpreter** at the next call it makes, unless the function has
   been compiled to read its frame afresh after every call (which it is after leaving 64 times). Nothing differs
   but speed.

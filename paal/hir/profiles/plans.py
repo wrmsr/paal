@@ -3,6 +3,7 @@ Where an attribute of a type is to be found, as a compile asks: the runtime's pl
 engine shares (paal.sites), which read the type as it is now and give the version it is that at - the guard a typed
 read stands behind.
 """
+import types
 import typing as ta
 
 from ... import _rt
@@ -124,6 +125,37 @@ def plan_class_value(cls: type, name: str) -> ClassValuePlan | None:
         return None
     version, keys_version, valid_offset, value = planned
     return ClassValuePlan(value, version, keys_version, valid_offset)
+
+
+class PropertyPlan(ta.NamedTuple):
+    """
+    A property a type has under a name, read off an instance: its getter - a plain function - called with the
+    instance (CPython's LOAD_ATTR_PROPERTY). The type's version pins it: a property is a data descriptor, which
+    no instance shadows, and its getter cannot be assigned.
+    """
+
+    getter: ta.Any  # (the function: typed so, a checker reads the field as a method of the record)
+    version: int
+
+
+def plan_property(cls: type, name: str) -> PropertyPlan | None:
+    found: object = None
+    for k in cls.__mro__:
+        d = k.__dict__
+        # (a class that answers attribute reads itself - or again, after an AttributeError - is not read this way)
+        if k is not object and ('__getattribute__' in d or '__getattr__' in d):
+            return None
+        if found is None and name in d:
+            found = d[name]
+    if type(found) is not property:
+        return None
+    getter = found.fget
+    if type(getter) is not types.FunctionType:
+        return None
+    version = _rt.type_version(cls)
+    if not version:
+        return None
+    return PropertyPlan(getter, version)
 
 
 class StorePlan(ta.NamedTuple):

@@ -34,8 +34,12 @@ def _state(state: FrameState | None) -> str:
     pending = ''.join(f' {i}={_value(v)}' for i, v in state.pending)
     live = ''.join(f' {i}={_value(v)}' for i, v in state.live)
     drops = ' '.join(_value(v) for v in state.drops)
+    callee = ''
+    if (c := state.callee) is not None:
+        inner = ' '.join(('' if e.owned else '&') + _value(e.value) for e in c.stack)
+        callee = f' in {c.func.__name__}@{c.instr.offset}[{inner}]'
     return f'  @{state.instr.offset}[{stack}]' + (f' pending{pending}' if pending else '') + (
-        f' live{live}' if live else '') + (f' drops {drops}' if drops else '')
+        f' live{live}' if live else '') + (f' drops {drops}' if drops else '') + callee
 
 
 def _term(term: Term | None) -> str:

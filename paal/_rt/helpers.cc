@@ -1777,6 +1777,52 @@ paal_store_attr_values(PyObject *owner, uintptr_t value_bits, uint32_t version, 
 }
 
 
+// ... and for a store made where nothing may run (hir: the body of a call spliced in, docs/79): the same store, but
+// what was there is not released - a finalizer is Python - it is handed back in *old, a stack reference of the
+// caller's own (the null bits where nothing was there), to give up when it can. *old is written only on a 1.
+static int
+paal_store_attr_values_keep(
+    PyObject *owner, uintptr_t value_bits, uint32_t version, Py_ssize_t offset, _PyStackRef *old)
+{
+    if (!PyMutex_LockFast(&owner->ob_mutex)) {
+        return 0;
+    }
+    if (FT_ATOMIC_LOAD_UINT_RELAXED(Py_TYPE(owner)->tp_version_tag) != version ||
+            _PyObject_GetManagedDict(owner) != nullptr ||
+            !FT_ATOMIC_LOAD_UINT8(_PyObject_InlineValues(owner)->valid)) {
+        PyMutex_Unlock(&owner->ob_mutex);
+        return 0;
+    }
+    PyObject **value_ptr = reinterpret_cast<PyObject **>(reinterpret_cast<char *>(owner) + offset);
+    PyObject *old_value = *value_ptr;
+    FT_ATOMIC_STORE_PTR_RELEASE(*value_ptr, PyStackRef_AsPyObjectSteal(_PyStackRef{.bits = value_bits}));
+    if (old_value == nullptr) {
+        PyDictValues *values = _PyObject_InlineValues(owner);
+        _PyDictValues_AddToInsertionOrder(values, value_ptr - values->values);
+    }
+    PyMutex_Unlock(&owner->ob_mutex);
+    *old = old_value != nullptr ? PyStackRef_FromPyObjectSteal(old_value) : PyStackRef_NULL;
+    return 1;
+}
+
+
+static int
+paal_store_attr_slot_keep(
+    PyObject *owner, uintptr_t value_bits, uint32_t version, Py_ssize_t offset, _PyStackRef *old)
+{
+    if (FT_ATOMIC_LOAD_UINT_RELAXED(Py_TYPE(owner)->tp_version_tag) != version ||
+            !PyMutex_LockFast(&owner->ob_mutex)) {
+        return 0;
+    }
+    PyObject **addr = reinterpret_cast<PyObject **>(reinterpret_cast<char *>(owner) + offset);
+    PyObject *old_value = *addr;
+    FT_ATOMIC_STORE_PTR_RELEASE(*addr, PyStackRef_AsPyObjectSteal(_PyStackRef{.bits = value_bits}));
+    PyMutex_Unlock(&owner->ob_mutex);
+    *old = old_value != nullptr ? PyStackRef_FromPyObjectSteal(old_value) : PyStackRef_NULL;
+    return 1;
+}
+
+
 // float ** float in float_pow's plain case (floatobject.c; docs/48): both finite, the base positive and not 1, the
 // exponent nonzero - libm's pow, its range error adjusted as float_pow adjusts it. Every other case, and an overflow,
 // returns NaN - which the plain case never produces - for the generic op to handle.
@@ -3727,6 +3773,10 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_close_shared_quiet", reinterpret_cast<uintptr_t>(paal_close_shared_quiet)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_load_global", reinterpret_cast<uintptr_t>(paal_load_global)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call_py", reinterpret_cast<uintptr_t>(paal_rt_call_py)) < 0 ||
+        paal_rt_set_helper_addr(
+            dict, "paal_hir_finish_callee", reinterpret_cast<uintptr_t>(paal_hir_finish_callee)) < 0 ||
+        paal_rt_set_helper_addr(
+            dict, "paal_hir_note_resume", reinterpret_cast<uintptr_t>(paal_hir_note_resume)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call_known", reinterpret_cast<uintptr_t>(paal_call_known)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call_known_defaults", reinterpret_cast<uintptr_t>(paal_call_known_defaults)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call_getter", reinterpret_cast<uintptr_t>(paal_call_getter)) < 0 ||
@@ -3742,6 +3792,10 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(
             dict, "paal_store_attr_values", reinterpret_cast<uintptr_t>(paal_store_attr_values)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_store_attr_slot", reinterpret_cast<uintptr_t>(paal_store_attr_slot)) < 0 ||
+        paal_rt_set_helper_addr(
+            dict, "paal_store_attr_values_keep", reinterpret_cast<uintptr_t>(paal_store_attr_values_keep)) < 0 ||
+        paal_rt_set_helper_addr(
+            dict, "paal_store_attr_slot_keep", reinterpret_cast<uintptr_t>(paal_store_attr_slot_keep)) < 0 ||
         paal_rt_set_helper_addr(
             dict, "paal_store_subscr_list_int", reinterpret_cast<uintptr_t>(paal_store_subscr_list_int)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_unpack_list", reinterpret_cast<uintptr_t>(paal_unpack_list)) < 0 ||

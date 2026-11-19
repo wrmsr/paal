@@ -74,6 +74,18 @@ class Emitter(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
+    def address(self, name: str) -> int:
+        """Where a table of the runtime's or the interpreter's is, by its name."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def set_sp(self, depth: int) -> None:
+        """The frame's stack pointer, at the operand stack's `depth`."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
     def const(self, obj: object) -> MirValue:
         """A stack reference to an object the code keeps alive, or one that lives as long as the interpreter."""
 
@@ -128,10 +140,13 @@ class Emitter(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def call_out_aside(self, instr: DecodedInstr, state: FrameState) -> None:
+    def call_out_aside(self, instr: DecodedInstr, state: FrameState) -> list[MirValue]:
         """
         `call_out` on a side path of the instruction's - one the main path does not take: the frame is put in
-        order by stores of this path's own, and what the main path knows of the frame's slots is unchanged.
+        order by stores of this path's own, and what the main path knows of the frame's slots is unchanged. The
+        result is the objects made for the occasion of the stack's machine numbers, in the frame now: the path's
+        to give up before it rejoins the main one, where they are numbers still. (Where the path raises instead
+        they are the frame's, and go with it.)
         """
 
         raise NotImplementedError

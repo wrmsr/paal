@@ -352,15 +352,21 @@ class StoreField(Op):
     holds them to give up. The object is locked, its type and its values checked under the lock; anything not as
     planned leaves through `state` with nothing stored. What was there before is given up inside the store - which
     may run a finalizer: the instruction runs with the frame in order, as one that can run Python.
+
+    `keeps`: in the body of a call spliced in, where nothing may run - what was there is not given up but is the
+    instruction's value, a reference of the code's own (or nothing: the null reference), for the body to give up
+    when it is done; the frame is not touched.
     """
 
     instr: DecodedInstr
     version: int
     offset: int
     slot: bool = False
+    keeps: bool = False
 
     ARG_REPS = (Rep.REF, Rep.REF)
     LEAVES = True
+    MEETS = True  # (the word what was there comes back in)
 
     def attrs(self) -> str:
         return f'+{self.offset} @{self.version}'
@@ -623,10 +629,18 @@ class Call(Op):
 
     instr: DecodedInstr
     observed: bool = False  # the result is left in the frame as well, where what follows reads it from (the lifter's)
+    # CALL_KW: the window's last entry is the tuple of the keyword arguments' names (paal_call_kw_py binds them)
+    kw: bool = False
     rep: Rep | None = Rep.REF
 
+    @property
+    def window(self) -> int:
+        """How many stack entries the window is."""
+
+        return 2 + self.instr.oparg + (1 if self.kw else 0)
+
     def attrs(self) -> str:
-        return f'{self.instr.oparg} @{self.instr.offset}'
+        return f'{self.instr.oparg} @{self.instr.offset}' + (' kw' if self.kw else '')
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -722,12 +736,80 @@ class CheckBreaker(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True)
+class IsInstanceKnown(Op):
+    """
+    `isinstance(args[0], args[1])` where the answer is to be had without running anything: the object's type is
+    the very class; or the runtime knows it (paal_isinstance_remembered - a base of the type's, a plain class the
+    type is no kind of, an ABC's remembered answer). Where it does not, the instruction leaves through `state`,
+    and the call is whoever takes over's to make. For the body of a call spliced in, where nothing may run.
+    """
+
+    rep: Rep | None = Rep.BOOL
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+    LEAVES = True
+    MEETS = True
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class WeakrefGet(Op):
+    """
+    A weak reference called - args[0], known to be exactly a `weakref.ref` - for what it refers to: a new reference
+    to that, or to None where it is gone (PyWeakref_GetRef). Nothing runs and nothing is raised.
+    """
+
+    rep: Rep | None = Rep.REF
+
+    ARG_REPS = (Rep.REF,)
+
+
+@dc.dataclass(eq=False, kw_only=True)
 class GuardNoFrameObject(Op):
     """
     Python has run since the frame was last this code's alone. Nothing can have written a local of the frame without a
     frame object to write it through (`f_locals`), so if there is one now the code leaves through `state` and the
     interpreter reads the locals where they are; if there is none, what this code knows of them stands.
     """
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Resumed(Op):
+    """
+    The result of a call whose body was spliced in, on the way where the body could not go on and the interpreter
+    finished the callee from the frame it never had (states.CalleeFrame, docs/79): a reference of the code's own.
+    The first instruction of the block such a way arrives at. `depth`: where on the operand stack the result goes -
+    `observed`: it is left in the frame as well.
+    """
+
+    depth: int
+    observed: bool = False
+    rep: Rep | None = Rep.REF
+
+
+# a bytecode instruction that is one call
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Leaf(Op):
+    """
+    `instr`, by its recipe (paal.opinfo): the helper the interpreter's instruction comes down to, called on the
+    objects `args` are - the recipe's inputs `names`, lent to it - with the frame in order, since most can run
+    Python (an `__eq__`, an `__iter__`) and all can raise: an error goes where the instruction's errors go. Its
+    value is what the recipe leaves that was not there before, if anything: a reference of the code's own, or a
+    flag where the recipe makes a bool of an int (`x in y`, a truth test). `pops`: how many of the frame's stack
+    entries it takes. `gives_up`: of `args`, those whose reference the stack owned - by index, with the entry's
+    depth - which the instruction gives up itself once the helper has returned, as the interpreter's does: the
+    frame is in order then, each one's slot emptied first, so a finalizer finds the frame as it should.
+    """
+
+    instr: DecodedInstr
+    names: tuple[str, ...]
+    pops: int
+    gives_up: tuple[tuple[int, int], ...] = ()
+    observed: bool = False  # what it leaves is left in the frame as well (the lifter's)
+
+    def attrs(self) -> str:
+        return f'{self.instr.opinfo.name} {self.instr.oparg} @{self.instr.offset}'
 
 
 # a bytecode instruction, as it is

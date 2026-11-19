@@ -150,6 +150,21 @@ paal_rt_gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObj
 PyObject *
 paal_rt_call_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window, int oparg);
 
+
+// hir: a spliced call's body that cannot go on - counted, and finished by the interpreter from the frame it never
+// had (rt.cc)
+struct PaalHirResumeSite;
+void
+paal_hir_note_resume(PyThreadState *tstate, _PyInterpreterFrame *caller, PaalHirResumeSite *site);
+PyObject *
+paal_hir_finish_callee(
+    PyThreadState *tstate,
+    _PyInterpreterFrame *caller,
+    PyObject *func,
+    _PyStackRef *values,
+    uint64_t shape,
+    PaalHirResumeSite *site);
+
 // The same for a frame whose code state the caller's plan pinned (docs/54): no code-state lookup, no dispatch - the
 // generation, status, monitoring and entry checks the hook would make, then the native code (counting toward the
 // callee's tier-up as the hook does), else _PyEval_EvalFrame.

@@ -13,7 +13,9 @@ callable is not asked what it is.
 import ctypes
 import types
 import typing as ta
+import weakref
 
+from ... import _rt
 from ...bytecode.decoding import DecodedInstr
 from ...cpy.layout import object_layout
 from ...sites.caches import BuiltinCall
@@ -27,6 +29,7 @@ from ..ir.ops import Const
 from ..ir.ops import CTarget
 from ..ir.ops import Dup
 from ..ir.ops import IsInstance
+from ..ir.ops import IsInstanceKnown
 from ..ir.ops import LoadField
 from ..ir.ops import LoadLocal
 from ..ir.ops import LoadTupleItem
@@ -34,6 +37,7 @@ from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import ReadGlobal
 from ..ir.ops import TypeOf
+from ..ir.ops import WeakrefGet
 from ..ir.reps import Rep
 from ..ir.values import Value
 from ..profiles.plans import CallPlans
@@ -76,7 +80,11 @@ class CallRules:
         if len(st.stack) < nargs + 2:
             return False
         callee, nothing = st.stack[-(nargs + 2)].value, st.stack[-(nargs + 1)].value
-        if not isinstance(callee, Const) or not isinstance(nothing, Null):
+        if not isinstance(nothing, Null):
+            return False
+        if nargs == 0 and self._l.profile.called_instance(instr.offset) is weakref.ref:
+            return self._weakref_get(instr)
+        if not isinstance(callee, Const):
             return False
         if any(e.value.rep is not Rep.REF or e.local is not None for e in st.stack[len(st.stack) - nargs:]):
             return False  # (a machine number has no object to ask: the call makes one)
@@ -97,11 +105,35 @@ class CallRules:
             lf.release(instr, [x.value])
         return True
 
+    def _weakref_get(self, instr: DecodedInstr) -> bool:
+        """A weak reference called with nothing: what it refers to, or None (`self._owner()`)."""
+
+        lf = self._l
+        st = lf.state
+        ref = st.stack[-2]
+        version = _rt.type_version(weakref.ref)
+        if ref.value.rep is not Rep.REF or ref.local is not None or not version:
+            return False
+        lf.guard_type(ref.value, weakref.ref, version, lf.frame_state(instr))
+        got = lf.emit(WeakrefGet(args=[ref.value]))
+        del st.stack[-2:]
+        st.stack.append(Entry(got, owned=True))
+        if ref.owned:
+            lf.release(instr, [ref.value])
+        return True
+
     def _is_instance(self, instr: DecodedInstr) -> bool:
         lf = self._l
         st = lf.state
         if lf.inline is not None:
-            return False  # (it may run Python: not in a body with no frame)
+            # In a body with no frame nothing may run: the answer where it is to be had without (the type itself,
+            # what the runtime remembers), and the body's way out where it is not.
+            obj, cls = st.stack[-2], st.stack[-1]
+            answer = lf.emit(IsInstanceKnown(args=[obj.value, cls.value], state=lf.frame_state(instr)))
+            del st.stack[-4:]
+            st.stack.append(Entry(answer))
+            lf.release(instr, [e.value for e in (obj, cls) if e.owned])
+            return True
         if lf.observed:
             # (its answer is a flag of this code's own, and its common way stores nothing: code that reads the
             # stack back from the frame after it would find neither - there it stays the call it is)
@@ -116,6 +148,25 @@ class CallRules:
         return True
 
     # the calls that are calls
+
+    def call_kw(self, instr: DecodedInstr) -> bool:
+        """CALL_KW: the runtime's call, which binds the keywords (the window's last entry is their names)."""
+
+        lf = self._l
+        st = lf.state
+        n_in = instr.oparg + 3
+        if lf.inline is not None or instr.offset in self._plans.others or len(st.stack) < n_in:
+            return False
+        lf.call_out()
+        window = st.stack[len(st.stack) - n_in:]
+        result = lf.emit(Call(
+            args=[e.value for e in window], instr=instr, state=lf.frame_state(instr), observed=lf.observed, kw=True))
+        del st.stack[len(st.stack) - n_in:]
+        st.stack.append(Entry(result, owned=True))
+        then = lf.after(instr)
+        lf.emit(CheckBreaker(instr=instr, state=lf.frame_state(then)))
+        lf.ran_python(then)
+        return True
 
     def call(self, instr: DecodedInstr) -> bool:
         """CALL with positional arguments, as a call instruction of the graph's own."""

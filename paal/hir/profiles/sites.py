@@ -34,11 +34,24 @@ class Profile(Abstract):
         raise NotImplementedError
 
 
+    @abc.abstractmethod
+    def called_instance(self, offset: int) -> type | None:
+        """
+        For the CALL at `offset`: the one type whose instances - not the type itself, not a function - have been
+        what was called there: a weakref, an object with a `__call__`. None otherwise.
+        """
+
+        raise NotImplementedError
+
+
 class EmptyProfile(Profile):
     def operand_types(self, offset: int) -> ta.Sequence[type | None] | None:
         return None
 
     def receiver(self, offset: int) -> type | None:
+        return None
+
+    def called_instance(self, offset: int) -> type | None:
         return None
 
 
@@ -62,3 +75,10 @@ class FeedbackProfile(Profile):
             return None
         owner = site.operands[0]
         return owner.receiver if owner.is_monomorphic else None
+
+    def called_instance(self, offset: int) -> type | None:
+        site = self._sites.get(offset)
+        if site is None or not site.operands:
+            return None
+        callee = site.operands[0]
+        return callee.type if callee.is_monomorphic and callee.instance else None

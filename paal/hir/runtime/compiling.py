@@ -160,7 +160,12 @@ def build_graph(
             site_plans.watch_dicts == (id(dicts[0]), id(dicts[1]))
         ),
         despecialize=despecialize,
-        calls=_call_plans(site_plans))
+        calls=_call_plans(site_plans),
+        # (the instructions the built-in tier has a fast path for, by what their site has seen: left with it)
+        planned=(
+            frozenset(site_plans.specialized) | frozenset(site_plans.store_cache)
+            if site_plans is not None else frozenset()
+        ))
     verify(graph)
     for p in default_passes() if passes is None else passes:
         if p.run(graph):
