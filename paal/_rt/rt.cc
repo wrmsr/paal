@@ -1533,44 +1533,28 @@ paal_rt_gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObj
 // missed, or it came to an instruction the caller's code has no form for. The caller's code then gets the call's
 // result another way - the call made after all, or the callee finished by the interpreter (below) - and goes on.
 //
-// `site`: two words of the calling code's own, and what a wrong bet costs. A body that cannot go on once in a
-// while is the splice working (the first use of a lazy value); one that cannot every time is a call made the slow
-// way. Every PAAL_DEOPT_STORM-th time the clock is read, and that many within PAAL_HIR_RESUME_STORM_NS is a storm:
-// the caller's code state is told what a storm of leaves at the CALL would have told it, and the code is made
-// again - the engine's policy names the CALL, which is then a call. `caller`'s instr_ptr is at the CALL.
-#define PAAL_HIR_RESUME_STORM_NS 2000000
-
-struct PaalHirResumeSite {
-    uint64_t count;
-    int64_t stamp;
-};
-
+// What a wrong bet costs is counted. A body that cannot go on once in a while is the splice working (the first
+// use of a lazy value); one that cannot every time is a call made the slow way. Each such ending is counted as a
+// leave of the caller's code is (paal_rt_resume_in_interpreter) - though the caller does not leave - at the CALL,
+// where `caller`'s instr_ptr is: PAAL_DEOPT_STORM of them and the code is made again, the engine's policy naming
+// the CALL, which is then a call.
 void
-paal_hir_note_resume(PyThreadState *tstate, _PyInterpreterFrame *caller, PaalHirResumeSite *site)
+paal_hir_note_resume(PyThreadState *tstate, _PyInterpreterFrame *caller)
 {
-    uint64_t n = _Py_atomic_add_uint64(&site->count, 1) + 1;
-    if (n % PAAL_DEOPT_STORM != 0) {
-        return;
-    }
-    PyTime_t now = 0;
-    (void)PyTime_MonotonicRaw(&now);
-    int64_t before = _Py_atomic_exchange_int64(&site->stamp, now);
-    if (before == 0 || now - before >= PAAL_HIR_RESUME_STORM_NS) {
-        return;
-    }
     PyCodeObject *caller_code = _PyFrame_GetCode(caller);
     PaalRtState *state = nullptr;
     PaalCodeState *caller_state = paal_rt_hot_code_state(tstate, caller_code, &state);
     if (caller_state == nullptr || state == nullptr) {
         return;
     }
-    uint32_t call_offset = static_cast<uint32_t>(
-        (caller->instr_ptr - paal_frame_bytecode(caller, caller_code)) * sizeof(_Py_CODEUNIT));
-    for (int i = 0; i < PAAL_DEOPT_STORM; i++) {
-        paal_cs_bump(&caller_state->deopts);
-        paal_cs_note_deopt_site(caller_state, call_offset);
+    uint64_t deopts = paal_cs_bump(&caller_state->deopts);
+    paal_cs_note_deopt_site(
+        caller_state,
+        static_cast<uint32_t>(
+            (caller->instr_ptr - paal_frame_bytecode(caller, caller_code)) * sizeof(_Py_CODEUNIT)));
+    if (deopts % PAAL_DEOPT_STORM == 0) {
+        paal_rt_enqueue_claimed(state, caller_state, caller_code, -1, true, caller);
     }
-    paal_rt_enqueue_claimed(state, caller_state, caller_code, -1, true, caller);
 }
 
 
@@ -1586,33 +1570,13 @@ paal_hir_finish_callee(
     _PyInterpreterFrame *caller,
     PyObject *func,
     _PyStackRef *values,
-    uint64_t shape,
-    PaalHirResumeSite *site)
+    uint64_t shape)
 {
     int nlocals = static_cast<int>(shape & 0xFFFF);
     int nstack = static_cast<int>((shape >> 16) & 0xFFFF);
     int offset = static_cast<int>(shape >> 32);
     PyCodeObject *code = reinterpret_cast<PyCodeObject *>(reinterpret_cast<PyFunctionObject *>(func)->func_code);
-
-    // This way out is dear - the rest of the callee is the interpreter's - so it is counted as a leave of the
-    // caller's code is (paal_rt_resume_in_interpreter), not by the clock: PAAL_DEOPT_STORM of them at one CALL and
-    // the code is made again with that call a call. (`site` is the call's words all the same: unused here.)
-    (void)site;
-    {
-        PyCodeObject *caller_code = _PyFrame_GetCode(caller);
-        PaalRtState *state = nullptr;
-        PaalCodeState *caller_state = paal_rt_hot_code_state(tstate, caller_code, &state);
-        if (caller_state != nullptr && state != nullptr) {
-            uint64_t deopts = paal_cs_bump(&caller_state->deopts);
-            paal_cs_note_deopt_site(
-                caller_state,
-                static_cast<uint32_t>(
-                    (caller->instr_ptr - paal_frame_bytecode(caller, caller_code)) * sizeof(_Py_CODEUNIT)));
-            if (deopts % PAAL_DEOPT_STORM == 0) {
-                paal_rt_enqueue_claimed(state, caller_state, caller_code, -1, true, caller);
-            }
-        }
-    }
+    paal_hir_note_resume(tstate, caller);
 
     // The frame, by the interpreter's own function for a call's (it takes another chunk of the data stack where
     // this one has no room): the callee's parameters as they now stand are its arguments - the code is one whose

@@ -116,7 +116,13 @@ fully soaked at milestones and at the end.**
    attached. Write the test with the feature; most bugs of a new instruction die here in seconds.
    - Tests that share a code object share its profile, its compiled code and its *deopt counts* across tests in a
      worker: give a test fresh code (`exec(compile(src, ...))`, or `types.FunctionType(fn.__code__.replace(), ...)`).
-     Two tests failed only on emulated arm64, under another order, for exactly this.
+     Two tests failed only on emulated arm64, under another order, for exactly this - and two more only under the
+     whole tree's order or `--hir-refs`, once a spliced body's ways out were counted too (docs/79). An assertion
+     about a graph's *shape* belongs on code nothing else has run.
+   - `check`'s argument sets may be callables that make the arguments - the whole tuple: `lambda: (Acc(), 3)`. A
+     callable *in* the tuple (`(lambda: Acc(), 3)`) is passed as it is, the function under test fails the same way
+     compiled and interpreted, and the test passes having tested nothing (seven such cases, docs/79). Look at the
+     graph of a new test's function once.
    - Any per-local bitmask or "first N" structure gets a test at 31/32 and 63/64: a bare `jnz` on a 64-bit value
      tests its low 32 bits, and that left locals 32-63 wrong from docs/48 to docs/58 (write `cmp cnel x, 0` first; `jnz_nonnull`
      for pointers). An amd64 pass proves nothing here - `test` fuses on amd64 and not on arm64.
@@ -144,7 +150,8 @@ fully soaked at milestones and at the end.**
 Rerun alone before believing them, and do not judge timing tests on a machine you loaded yourself:
 
 - `test_jit_threads_take_no_signals.py::test_a_virtual_timer_never_fires_after_its_handler_disarmed_it` - under
-  load, in every mode. Unexplained; deliberately not skipped.
+  load, in every mode: about every other run with so much as `test_compile_workers.py` beside it, never alone
+  (docs/79). Unexplained; deliberately not skipped.
 - `test_compile_workers.py::test_a_session_with_workers_compiles_in_parallel_and_shuts_down_clean` - counts worker
   processes machine-wide: fails while anything else with compile workers runs (a soak, `x/hirdiff.py`).
 - `test_exceptions.py::test_deopt_inside_a_handler_reraises_in_the_interpreter` - the open flake of docs/42; the

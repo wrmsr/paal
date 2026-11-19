@@ -4,8 +4,11 @@ Spliced bodies whose ways meet again (docs/76): `v = a if c else b; return v * 2
 adjust a value before a common tail, `x or y`. The body is lifted one way at a time, so the tail both ways reach
 is there once for each; the ways come together where every spliced body's ways do, after the call.
 """
+import types
+
 import pytest
 
+from ...testing import wait_jit_idle
 from .. import testing
 from ..testing import check
 from ..testing import drive
@@ -126,7 +129,13 @@ def test_a_body_with_a_loop_is_still_a_call_and_a_parameter_stored_to_is_the_int
         # `clamp` assigns to its parameter on two of its three ways - a body's arguments are the caller's values,
         # not locals of its own. The way that does not is spliced; the others go on in the interpreter, in
         # `clamp`, from the store (docs/79).
-        md = drive(use_clamp, [(_S, 5), (_S, 15), (_S, 50)])
+        # (on code of its own: the cases above have run `use_clamp` down those other ways, each time counted against
+        # its call site - a storm in the making, which makes the call a call)
+        fresh = types.FunctionType(use_clamp.__code__.replace(), use_clamp.__globals__, use_clamp.__name__)
+        for x in (5, 15, 50) * 8:
+            _S.clamp(x)  # (the body's own profile, before its caller is compiled)
+        assert wait_jit_idle()
+        md = drive(fresh, [(_S, 5), (_S, 15), (_S, 50)])
         assert md['kind'] == 'hir', md
-        graph = graph_of(use_clamp)
+        graph = graph_of(fresh)
         assert 'CallKnown' not in graph and ' in clamp@' in graph and 'Resumed' in graph, graph

@@ -156,8 +156,8 @@ def test_the_callers_code_goes_on_and_what_the_body_did_is_done_once() -> None:
         assert made == list(range(1, 30))  # (once each: nothing is made twice)
         assert [lazy(o) for o in fresh] == values and all(a is b._value for a, b in zip(values, fresh))
         assert made == list(range(1, 30))
-        # ... and the caller never left its own code for it
-        assert paal.get_code_state(lazy)['deopts'] == before
+        # ... and the caller never left its own code for it (each such ending is counted, as a leave is)
+        assert paal.get_code_state(lazy)['deopts'] == before + 29
         assert (paal.get_compiled_metadata(lazy) or {})['kind'] == 'hir'
 
 
@@ -232,7 +232,7 @@ def test_a_body_that_never_goes_on_stops_being_spliced() -> None:
         empty = box(None)
         md: dict = {}
         for _ in range(40):
-            for _ in range(2000):
+            for _ in range(200):
                 cold_call(empty, 1)
             assert wait_jit_idle()
             md = dict(paal.get_compiled_metadata(cold_call) or {})
@@ -419,6 +419,10 @@ def tagged(s, x):
     scale, use, tagged = ns['Scale'], ns['use'], ns['tagged']
     check(use, [(scale(3), 2)], [(scale(2.5), 2), (scale(3), 'a'), (scale('a'), 2), (None, 1)])
     check(tagged, [(scale(3), 2)], [(scale(None), None)])
+    # (the shape, on code of its own: every way out the cases above took was counted against these call sites)
+    ns = {'__name__': 'paal_hir_resumed_defaults'}
+    exec(compile(src, '<hir-resumed-defaults>', 'exec'), ns)  # noqa: S102
+    scale, use = ns['Scale'], ns['use']
     with hir_session():
         drive(use, [(scale(3), 2)])
         graph = graph_of(use)
@@ -557,7 +561,8 @@ def test_a_property_read_is_spliced_and_seen_when_the_class_changes() -> None:
         assert 'GuardFunction Node.items' in graph and 'Resumed' in graph, graph
         before = paal.get_code_state(read_items)['deopts']
         assert [read_items(node(n)) for n in range(1, 20)] == list(range(1, 20))  # (each a first use)
-        assert paal.get_code_state(read_items)['deopts'] == before
+        assert paal.get_code_state(read_items)['deopts'] == before + 19  # (counted; the code was not left)
+        assert (paal.get_compiled_metadata(read_items) or {})['kind'] == 'hir'
         # the property replaced on the class: the guard on the class's version sees it
         node.value = property(lambda self: 100)
         assert read(node(3)) == 101
@@ -648,6 +653,10 @@ def test_a_weakref_called_and_an_isinstance_known_are_instructions_a_body_may_ho
     ]
     for name, typical, others in cases:
         check(ns[name], typical, others)
+    # (the shapes, on code of its own: every way out the cases above took was counted against these call sites)
+    ns = _known()
+    owner, part, base, sub = ns['Owner'], ns['Part'], ns['Base'], ns['Sub']
+    live = part(kept := owner(3))
     with hir_session():
         drive(ns['use_owner'], [(live,)])
         graph = graph_of(ns['use_owner'])

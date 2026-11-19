@@ -20,23 +20,26 @@ good to about that. Every number has its command.
    call's result is had another way - the call made after all, or, once the body has done something observable,
    the callee finished by the interpreter from a frame described by the graph and made on the spot (docs/73
    section 7's frame state with a parent, for one level) - and the code continues at a block of the graph. A body
-   may store attributes, stand under a handler, take defaults, and come to an instruction it has no form for on one
-   of its ways. Section 3.
-4. **What that bought on the real programs is structure, not yet speed.** Of the executed bytecodes, 91 / 87 /
-   85 / 86% are hir's own instructions (82 / 78.5 / 78 / 73% at docs/78), and the built-in tier's spliced bodies
-   under hir fell from 1.6% of http_ping's bytecodes to 0.5%. Instructions per request moved by 1%:
+   may store attributes, stand under a handler, take defaults, call a weak reference, ask an `isinstance` whose
+   answer is known, be a property's getter, and come to an instruction it has no form for on one of its ways.
+   Section 3.
+4. **On the real programs that is mostly structure so far, and a per cent or two of speed.** Of the executed
+   bytecodes, 91 / 88 / 85 / 86% are hir's own instructions (82 / 78.5 / 78 / 73% at docs/78); the built-in tier's
+   spliced bodies under hir fell from 1.6% of http_ping's bytecodes to 0.4%.
 
    | one request | typed by hir, docs/78 | now | hir / built-in instructions, docs/78 | now |
    | --- | --- | --- | --- | --- |
-   | http_ping | 82.0% | 91.1% | 0.968x | 0.954x |
-   | marshal | 78.5% | 87.1% | 0.983x | 0.976x |
-   | json_stream | 78.2% | 84.7% | ~0.97x | 0.93x (one run; this one moves 3%) |
-   | sql_render | 73.1% | 86.1% | 1.001x | 0.991x |
+   | http_ping | 82.0% | 91.4% | 0.968x | 0.949x |
+   | marshal | 78.5% | 87.6% | 0.983x | 0.974x |
+   | json_stream | 78.2% | 84.7% | ~0.97x | 0.96x (0.93-0.96x over five runs: the built-in tier's own count moves 3%) |
+   | sql_render | 73.1% | 86.1% | 1.001x | 0.992x |
 
-   (`./python x/hirweights.py <program>`, `./python x/hirdiff.py <program>`, at ce84fba.) I expected more from item
-   3 and say in section 3.4 why it is not there: the bodies that kept leaving were not rare paths, they are once a
-   request, and where a body stops is where the cost of the call is.
-5. **Two things I got wrong and one I nearly shipped**, all found by measuring or by tests that existed. Section 5.
+   (`./python x/hirweights.py <program>`, `./python x/hirdiff.py <program>`, at 5f4aa7e. Time: section 7.) I
+   expected more from item 3 and say in section 3.4 why it is not there yet: on these programs the paths a body
+   cannot take are not rare, they are once a request, and where a body stops is at a call - which a body still
+   cannot make.
+5. **Three things I got wrong**, each found by the four instruction counts before a commit, and one in my own
+   tests. Section 5.
 
 ## 1. Calls
 
@@ -49,7 +52,7 @@ pads (docs/78 section 3):
 | `Call` | no plan; `CALL_KW` | the runtime's general call (`paal_call_py`, `paal_call_kw_py`), which takes the window over |
 | `CallKnown` | the site settled on one function (`paal.sites.calls.KnownCall`) | the frame pushed through the code's runtime state (`paal_call_known`), or with defaults bound (`paal_call_known_defaults`) |
 | `CallC` | a C callable (`CCall`) | the C function called directly, CPython's `CALL_BUILTIN_*` / `CALL_METHOD_DESCRIPTOR_*`; the window lent |
-| `CallBuiltin` | `len`, `bool`, `weakref.ref(x)`, a weakref called, `object.__init__` | the one step in C; the window lent |
+| `CallBuiltin` | `len`, `bool`, `weakref.ref(x)`, `object.__init__` (a weakref called is `WeakrefGet`, section 3.2) | the one step in C; the window lent |
 | `CheckBreaker` | after every one of them | the interpreter's look at the eval breaker as its CALL ends (signals raised at the call, a debugger arriving) |
 
 What the graph knows is not asked again, which is the point of having them in the graph:
@@ -137,43 +140,75 @@ What a body may now be:
   after all, or the callee finished - while the other ways are code. At least one way must return as code.
 - **Taking defaults.** `s.by(x)` for `def by(self, x, extra=1)`: the default is a constant; the guard on the
   function is on its version, which assigning `__defaults__` takes away (tested).
+- **A property's getter.** The splice starts from a `LOAD_ATTR` as it does from a CALL: the read's one stack entry
+  is the getter's argument, the guard is the type's version (a property is a data descriptor, and its getter
+  cannot be assigned), for a class that does not answer attribute reads itself. Its way out is the getter called
+  after all, through its code's runtime state (`paal_call_getter`, the built-in tier's `LOAD_ATTR_PROPERTY`).
+- **Calling what runs nothing.** A weak reference called (`self._owner()`: `WeakrefGet`, typed outside bodies
+  too), and `isinstance` where the answer is to be had without running anything (`IsInstanceKnown`: the type
+  itself, or what the runtime remembers - the body's way out where it does not). With the getter as a body, your
+  `return check.not_none(self.__ref())` is one body with no call left in it.
 - **A body inside a body** stays as it was: pure, its way out the outer callee at the inner call - which composes,
   because the outer one can now say where that is.
 
 ### 3.3 Every bet has its check
 
 A body that cannot go on once in a while is the splice working. One that cannot every time is a call made the
-slow way, and nothing would say so - the caller no longer leaves, so the storm counter no longer moves. So:
+slow way, and nothing would say so - the caller no longer leaves, so its count of leaves no longer moves. So each
+way out of a body is counted **as a leave of the caller's code is**, at the CALL, though the caller does not leave
+(`paal_hir_note_resume`): 64 at one site and the engine's storm policy names the CALL, and the code is made again
+with a `CallKnown` there (`test_a_body_that_never_goes_on_stops_being_spliced`,
+`test_a_body_the_interpreter_keeps_finishing_...`). That is the policy every other speculation has; I tried a
+laxer one first (section 5).
 
-- the cheap way out is checked **by rate**: every 64th at a call site the clock is read, and 64 within 2 ms tells
-  the caller's code state what a storm of leaves at that CALL would have (`paal_hir_note_resume`);
-- the dear way out is **counted as a leave is**: 64 at a call site, whenever.
-
-Either way the engine's storm policy names the CALL and the code is made again with a `CallKnown` there
-(`test_a_body_that_never_goes_on_stops_being_spliced`, `test_a_body_the_interpreter_keeps_finishing_...`).
+It has the weakness the storm policy has everywhere: 64 is a count, not a share. A body that goes on 99 times in
+100 is given up after 6,400 calls as surely as one that never does. A share needs the count of the times it *did*
+go on, which is a write on the hot path, in code many threads run. Not built; said here because this is the place
+it will first matter.
 
 ### 3.4 What it did, and did not
 
-On http_ping (`./python x/hirstorms.py http_ping`): 28 storms -> 21 with the first way out alone; 25 with stores
-in bodies, whose dear way out storms where it is taken every request (three `if not self._prepared: self._prepared
-= True; ...` methods - correctly given up). The built-in tier's spliced bodies under hir went from 265 to 75 of a
-request's 16,665 bytecodes: hir splices most of them itself now.
+Instructions per request against the built-in tier, commit by commit on http_ping (`./python x/hirdiff.py
+http_ping`; hir's own count in thousands, which is steadier than the ratio):
 
-Instructions per request did not move beyond noise from this item: 0.959x before it, 0.954-0.959x after. Why I
-think that is, in order of confidence:
+| | hir / built-in | hir, thousands |
+| --- | --- | --- |
+| docs/78 | 0.968x | - |
+| calls (8f1dbd5) | 0.959x | 942.6 |
+| the leaf, keyword calls (c5d9145) | 0.961x | 940.6 |
+| bodies that go on - first version, the interpreter finishing every way out (not committed) | 0.987x | 968.5 |
+| ... the call made after all (not committed alone) | 0.959x | 939.5 |
+| ... stores in bodies, the dear way out checked by the clock (not committed) | 0.970x | 953.5 |
+| ... counted as a leave (ce84fba) | 0.954x | 940.4 |
+| property getters (34f54b1) | 0.955x | 939.0 |
+| weakref and isinstance in bodies, checked by the clock (not committed) | 0.966x | 948.4 |
+| ... every way out counted (5f4aa7e) | 0.949x | 933.4 |
+
+marshal went 0.978x -> 0.974x over item 3, sql_render 0.991x -> 0.992x.
+
+The built-in tier's spliced bodies under hir went from 265 to 62 of a request's 16,665 bytecodes - hir splices
+most of them itself - and its property splices from 138 to 104. Storms on http_ping: 28 -> 24 (`./python
+x/hirstorms.py http_ping`); what they name has changed - 15 of the 24 are now hir's own bodies, counted and given
+up, where 16 of the 28 were the built-in tier's.
+
+Why the gain is one per cent and not ten, in order of confidence:
 
 1. **The paths in question are not rare, they are once a request.** Every request makes new pipeline objects, and
-   each lazy value's first use is one of those bodies' other path. With the call made after all that path costs a
-   call - the same call the site cost after its storm had turned the splice off. The gain is the sites that stay
-   spliced for their hot path; on this program the hot path of those sites runs two or three times a request.
-2. **Where a body stops is where the cost is.** `check.not_none(self._x)` splices and always did. What does not is
-   a body that calls something else, and that still ends the way there (in a body: no frame for the callee's
-   callee). That is the lazy frame of docs/73 section 7 for a call-out *inside* a body - not built.
-3. The property getters (7 of the remaining storms, 0.8% of the bytecodes) are still the built-in tier's splices:
-   hir's own splice starts from a CALL, and a property read is a `LOAD_ATTR`.
+   each lazy value's first use is a body's other way. About 60 times a request a body cannot go on, spread over
+   sites that each miss once or twice (counted: `paal_hir_note_resume`'s own instructions in `x/hirdiff.py
+   http_ping 400`). With the call made after all that costs a call - the same call the site cost once its storm
+   had turned the splice off - so what is won is the sites whose hot way runs often enough between misses, and on
+   this program a site's hot way runs two or three times a request.
+2. **Where a body stops is at a call.** `./python x/hirwhynot.py http_ping`: of 412 splices not made, 162 stopped
+   at a `CALL` in the body and 143 had no way through that returns - which is, nearly always, a call on the only
+   way. A body cannot make a call: the callee's caller would have no frame. That is docs/73 section 7's lazy
+   frame around a call-out *inside* a body, and it is not built.
+3. A body that takes its other way is finished in the callee's compiled code *from its start*, or - after a store
+   - by the interpreter. Neither goes on from where the body stood in compiled code; that needs the callee's code
+   to have ways in (section 8).
 
-So the honest reading: item 3 removed the reason bodies had to be pure and the cost of being wrong, and the
-programs do not show it yet because what they need next is the call-out from inside a body.
+So the reading I would stand behind: item 3 removed the reason bodies had to be pure and the cost to the caller of
+a body being wrong, and the programs show a per cent of it because what their bodies need next is to call.
 
 ## 4. What is left of the built-in tier in hir
 
@@ -184,12 +219,12 @@ of the bytecodes one request executes (`./python x/hirweights.py`):
 | --- | --- | --- | --- | --- |
 | generic, no plan | 3.0% | 4.7% | 3.9% | 7.1% |
 | operator fast paths (`specialized`) | 0.7% | 0.5% | 4.1% | 1.3% |
-| the built-in tier's spliced bodies, getters, constructors | 1.5% | 1.2% | 0.4% | 0.5% |
+| the built-in tier's spliced bodies, getters, constructors | 1.3% | 0.6% | 0.4% | 0.5% |
 | builtin calls not typed (`isinstance`, `type` in observed code) | 0.1% | 0.7% | 0.0% | 1.0% |
 | the rest (`__call__`, `super`, polymorphic method reads) | 0.2% | 0.1% | 0.4% | 0.7% |
 
-Statically, of what hir compiles of http_ping: 1,582 generic instructions of 13,381 (`./python x/hirgeneric.py
-http_ping`; 3,855 of 13,909 at docs/77). By opcode: `LOAD_ATTR` 612 (no profile, or a method form with no plan),
+Statically, of what hir compiles of http_ping: 1,561 generic instructions of 13,455 (`./python x/hirgeneric.py
+http_ping`; 3,855 of 13,909 at docs/77). By opcode: `LOAD_ATTR` 597 (no profile, or a method form with no plan),
 `JUMP_BACKWARD` 142, `POP_EXCEPT` 113, `COMPARE_OP` 109, `FORMAT_SIMPLE` 74, `BUILD_STRING` 72, `PUSH_EXC_INFO` 69,
 `BUILD_LIST` / `_TUPLE` / `_MAP` 121, `UNPACK_SEQUENCE` 40.
 
@@ -213,8 +248,11 @@ What taking `_Host` out still needs, largest first:
   request per site, code that had been compiled calls. The fix is the distinction of 3.2 - the interpreter only
   where the call cannot be made again. Found by the four `x/hirdiff.py` runs before committing; it would have
   passed every test.
-- **Counting the dear way out by the clock.** With stores in bodies, a body whose way out after the store is taken
-  every request never reached 64 in 2 ms, and stayed spliced at 1.5% of http_ping. Counted as a leave now.
+- **Checking the bet by the clock.** My first check on a body's ways out was a rate: 64 at a site within 2 ms.
+  A site that misses once or twice a request never trips it, and there were sixty such misses a request: with
+  stores in bodies http_ping went to 0.970x, with weakrefs and `isinstance` to 0.966x, each time from bodies that
+  "worked" by that check and lost. Counted as leaves are, both came back and past (0.954x, 0.949x). The count has
+  its own weakness (3.3), but it is the engine's one policy and not a second.
 - **Tests that tested nothing.** `check`'s argument sets may be callables that *make the arguments*; I wrote
   callables as arguments (`(lambda: Acc(), 3)`), which passes a function where an object was meant - the function
   under test raised `AttributeError` compiled and interpreted alike, and the test passed. Seven cases in three new
@@ -231,26 +269,89 @@ now.
 
 ## 6. What was run
 
-VALIDATION
+From detached snapshot worktrees with the built extension copied in (`DEVELOPING.md` section 3), while work went on.
+
+| commit | what | result |
+| --- | --- | --- |
+| 8f1dbd5 (calls) | built-in suite under hir; hookless; quick soak hir | 426 passed; 405 passed; 24 modules, 0 differing |
+| c5d9145 (the leaf) | built-in suite under hir; quick soak hir | 426 passed; 24 modules, 0 differing |
+| ce84fba (bodies) | `pytest paal -n 20` | 3,494 passed, 2 failed: the virtual-timer test and the compile-workers count, both on DEVELOPING.md's list of what fails under load - soaks were running |
+| | built-in suite under hir; hookless | 425 and 404 passed, the virtual-timer test failing in each |
+| | `paal/hir/tests --hir-refs 8` | 272 passed |
+| | quick soaks: hir, built-in, hir hookless | 24 modules, 0 differing, each |
+| | full soak, hir | 110 modules, 0 differing (2 known), 14.7 min |
+| | emulated arm64 (`x/a64`): the three new test files and `test_independence`; then `test_meeting_bodies`, `test_branching_bodies`, `test_stores`, `test_basics`, `test_objects` | 35 passed; 68 passed |
+| 5f4aa7e (the last code) | `pytest paal -n 14` | 3,497 passed, 2 failed: the virtual-timer test, and one of mine (below) |
+| | built-in suite under hir; hookless | 426 passed; 404 passed and the virtual-timer test |
+| | `paal/hir/tests`; with `--hir-refs 8` | 275 passed; 274 passed and one of mine (below) |
+| | quick soaks: hir, hir hookless, built-in | 24 modules, 0 differing, each |
+| | full soak, hir | 110 modules, 0 differing (2 known), 13.5 min |
+| | emulated arm64: `test_resumed_bodies`, `test_calls`, `test_leaves`, `test_builtin_calls`, `test_independence` | 42 passed, 19 min |
+| | the thorough soak of ten modules alone, under hir: `test_weakref`, `test_property`, `test_descr`, `test_dataclasses`, `test_functools`, `test_collections`, `test_enum`, `test_class`, `test_contextlib`, `test_abc` | 0 differing (2 known), 3.2 min |
+| | full soak, hir with no hook; full soak, the built-in engine | 110 modules, 0 differing (2 known), each (15.5 min, run together) |
+
+The two of mine: shape assertions (`'CallKnown' not in graph`) on functions the cases before them had run down
+their bodies' other ways. Those are counted against the call site now, and under the whole tree's test order, or
+with reference counts held (more calls), the site had been given up before the assertion looked. Code of their own
+(37ba255); both files then pass twice under `--hir-refs 8`. It is docs/78's lesson a third time - a test that shares
+a code object shares its counts - and this block added a new thing to share.
+
+The runtime: `rt.cc` and `helpers.cc` compile with `-U__linux__ -fsyntax-only` under `-Wall -Wextra -Werror`, and
+build for aarch64 (the emulated runs use that build).
+
+The virtual-timer test (`test_a_virtual_timer_never_fires_after_its_handler_disarmed_it`) failed in five of the
+six loaded runs above. Alone it passes six times of six, on this tree and on the tree from before this block
+(93a1c7b); run beside `test_compile_workers.py` with four workers on an otherwise idle machine it fails about every
+other time on both (2 of 4 here, 2 of 3 there). So it is not this block's, and it is not "now and then" either: any
+other process with compile threads next to it is enough. It is the one DEVELOPING.md calls unexplained, and still is.
+
+Not run: macOS. The whole of `paal/hir/tests` under emulation (the families touched: 145 tests). A storm of a body's ways out in a
+session with no hook (the count goes through the session's code-state lookup, which is published for such sessions
+too - by reading; the hookless suite passes, but the storm tests run hooked). `bench glue|glue2|game|numeric`, `x/asyncbench.py`.
 
 ## 7. Timings
 
-TIMINGS
+`./python x/hirbench.py real` at 37ba255 (5f4aa7e's code), the machine otherwise idle, each column a process of its
+own; milliseconds a call of the workload, and against the interpreter (PGO+LTO):
+
+| | interpreter | built-in tiers | hir | hir, no hook |
+| --- | --- | --- | --- | --- |
+| http_ping | 9.35 | 7.60 (0.81x) | 7.23 (0.77x) | 7.79 (0.83x) |
+| marshal | 4.92 | 3.28 (0.67x) | 3.15 (0.64x) | 3.34 (0.68x) |
+| json_stream | 6.22 | 4.83 (0.78x) | 4.63 (0.74x) | 5.00 (0.80x) |
+| sql_render | 5.09 | 4.25 (0.83x) | 4.11 (0.81x) | 4.21 (0.83x) |
+
+Against docs/78's table (same command, same machine, a day apart; the interpreter's column moved by 0.2-1.6%):
+
+- **hir under the hook**: 7.21 / 3.25 / 4.62 / 4.09 then, 7.23 / 3.15 / 4.63 / 4.11 now. marshal is 3% faster; the
+  other three did not move. The instruction counts said 1-2% and the clock agrees with "little".
+- **hir with no hook**: 8.15 / 3.62 / 5.04 / 4.20 then, 7.79 / 3.34 / 5.00 / 4.21 now: http_ping 4% and marshal 8%
+  faster. I did not look for why; the likeliest reason is that calls made by hir's own instructions reach the
+  runtime's frame push directly where the built-in tier's lowering under a plan did not always (a guess - not
+  measured).
+- hir is ahead of the built-in tiers on all four by 3-5% (2-4% at docs/78).
+
+Not retaken: `x/asyncbench.py`, the glue, game and numeric suites.
 
 ## 8. Next
 
 In the order of docs/77, as it stands:
 
 1. **The call-out from inside a body**: the callee's frame made lazily around a call that is not spliced (docs/73
-   section 7's "lazy frame-materialization point"), from the same `CalleeFrame` - the description exists, what is
-   missing is making the frame, calling, and taking it down again without the interpreter. That is what lets a
-   body that calls something stay a body, and by 3.4 it is where the programs' calls are.
-2. **Property getters and constructors as hir's own splices** (the splice started from a `LOAD_ATTR`, from a class
-   called): with 1, the built-in tier's spliced bodies are no longer asked for and seam 1 is planning only.
+   section 7's "lazy frame-materialization point"), from the same `CalleeFrame` - the description exists; what is
+   missing is making the frame, calling with it as the caller, and taking it down again without the interpreter.
+   By 3.4 that is where the programs' bodies stop (305 of 412 on http_ping).
+2. **Constructors as hir's own splices** (the splice started from a class called), and the rest of what the
+   built-in tier still splices under hir: with 1, its spliced bodies are no longer asked for and seam 1 is
+   planning only.
 3. **Seam 2**: section 4's list, attribute reads first.
 4. **The passes** (docs/73 M4). With calls, leaves and stores in the graph there is now something for guard and
    load elimination to work across: the `sum_totals` probe is the gate.
 
-Not mine to start: the callee-made frame for calls that stay calls (docs/72 section 7, three questions), and
-whether a resumed callee should have compiled entries of its own to go on at - which is the same question from the
-other side.
+Yours to decide, not mine to start:
+
+- The callee-made frame for calls that stay calls (docs/72 section 7, three questions) - and, the same question
+  from the other side: whether a function's compiled code should have **ways in** other than its start, so that
+  a body that cannot go on is finished in compiled code from where it stood. hir has the mechanism for generators
+  and handlers (`Dispatch`); a way in per place a body can stop is new compiled code per callee.
+- Whether a body's ways out should be judged by share and not by count (3.3), given what the count costs.

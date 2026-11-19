@@ -697,9 +697,7 @@ class Lowerer(Emitter):
             for at, ref in enumerate(made_window):
                 b.store(ref, self._slot(self._nlp + base + at), ty=Ty.L)
             self._lo._sync_sp(len(state.stack))  # noqa: SLF001
-            b.call(
-                self.helper('paal_hir_note_resume'),
-                [(Ty.L, tstate), (Ty.L, frame), (Ty.L, b.copy(callee.site))], ty=None)
+            b.call(self.helper('paal_hir_note_resume'), [(Ty.L, tstate), (Ty.L, frame)], ty=None)
             if call.opinfo.name == 'CALL':
                 result = check.not_none(b.call(
                     self.helper('paal_call_py'),
@@ -708,19 +706,30 @@ class Lowerer(Emitter):
                     ty=Ty.L,
                 ))
             else:
-                # ... or, the body being a property's getter, the read made after all: the interpreter's own
-                # attribute read of the owner, lent to it - then the reference made for it given up, its slot
-                # emptied first
+                # ... or, the body being a property's getter, the getter called after all: its frame pushed with
+                # the owner moved in, through its code's runtime state (CPython's LOAD_ATTR_PROPERTY, as the
+                # built-in tier calls a getter it does not splice: docs/55) - the guards this code has made are
+                # the read's. Where that code has no state to be entered through, the interpreter's own attribute
+                # read of the owner, lent to it: the reference made for it given up after, its slot emptied first.
                 check.state(call.opinfo.name == 'LOAD_ATTR' and window == 1)
-                result = check.not_none(b.call(
-                    self.helper('paal_getattr'),
-                    [(Ty.L, tstate), (Ty.L, frame), (Ty.L, self._obj(state.stack[base].value)),
-                     (Ty.W, MirConst(call.oparg))],
-                    ty=Ty.L,
-                ))
-                b.store(b.sr_null(), self._slot(self._nlp + base), ty=Ty.L)
-                self._lo._sync_sp(base)  # noqa: SLF001
-                b.sr_close(made_window[0])
+                entered_through = _rt.code_state_addr(callee.func.__code__)
+                if entered_through:
+                    result = check.not_none(b.call(
+                        self.helper('paal_call_getter'),
+                        [(Ty.L, tstate), (Ty.L, frame), (Ty.L, self._slot(self._nlp + base)),
+                         (Ty.L, b.copy(id(callee.func))), (Ty.L, b.copy(entered_through))],
+                        ty=Ty.L,
+                    ))
+                else:
+                    result = check.not_none(b.call(
+                        self.helper('paal_getattr'),
+                        [(Ty.L, tstate), (Ty.L, frame), (Ty.L, self._obj(state.stack[base].value)),
+                         (Ty.W, MirConst(call.oparg))],
+                        ty=Ty.L,
+                    ))
+                    b.store(b.sr_null(), self._slot(self._nlp + base), ty=Ty.L)
+                    self._lo._sync_sp(base)  # noqa: SLF001
+                    b.sr_close(made_window[0])
         else:
             self._lo._sync_sp(base)  # noqa: SLF001
             home = check.not_none(self._callee_home)
@@ -739,7 +748,6 @@ class Lowerer(Emitter):
                     (Ty.L, b.copy(id(callee.func))),
                     (Ty.L, home),
                     (Ty.L, MirConst(shape)),
-                    (Ty.L, b.copy(callee.site)),
                 ],
                 ty=Ty.L,
             ))

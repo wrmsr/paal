@@ -117,13 +117,12 @@ class Inline:
     owned_locals: set[int] = dc.field(default_factory=set)  # the body's locals holding a reference of their own
     deferred: list[Value] = dc.field(default_factory=list)  # references the body has done with: given up after it
     # Where the body can say how far it has got (docs/79): the block of the caller's the code goes on at once the
-    # interpreter has finished the callee from there, and the words the runtime counts such endings in. A frame
+    # call's result has been had another way. A frame
     # state made inside the body then carries the callee's own frame (states.CalleeFrame), and whatever of the body
     # cannot go on - a guard missed, an instruction with no typed form - goes on in the interpreter *in the
     # callee*: what the body did before is not done again, so it may do what can be seen. Without (a body inside
     # a body): the way out is the call made again, and the body must be one that can be: it reads, computes, returns.
     resumed: ta.Any = None  # (graphs.Block)
-    site: int = 0
     # the body has done something that can be seen - a store - on the way it is being lifted along: from here the
     # call cannot be made again, and a way out is the interpreter's, from the callee's frame (CalleeFrame.done)
     done: bool = False

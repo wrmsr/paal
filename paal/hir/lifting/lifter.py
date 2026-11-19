@@ -30,7 +30,6 @@ What the walk keeps true:
   arithmetic (the profile's word) is taken to be a machine number all the way round; an edge that brings it as
   anything else unboxes it there, behind a guard that leaves to the interpreter at the loop's first instruction.
 """
-import ctypes
 import dataclasses as dc
 import types
 import typing as ta
@@ -601,7 +600,6 @@ class Lifter(Lifting):
                 tuple(v if isinstance(v, Value) else None for v in st.locals),
                 tuple(StackEntry(e.value, e.owned, e.local) for e in st.stack),
                 ctx.resumed,
-                ctx.site,
                 ctx.done,
                 ctx.window,
             )
@@ -1331,9 +1329,7 @@ class Lifter(Lifting):
                     made.loop = start.loop
                 start.term = Branch(cond=self._emit(ConstBool(value=True)), then=first, orelse=resumed)
                 self._cur = first
-                site = ctypes.create_string_buffer(16)
-                self._graph.pins.append(site)
-                ctx.resumed, ctx.site = resumed, ctypes.addressof(site)
+                ctx.resumed = resumed
             inner = State(
                 [],
                 params + [UNBOUND] * (len(code.co_varnames) - code.co_argcount),

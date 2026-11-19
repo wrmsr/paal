@@ -42,9 +42,6 @@ class CalleeFrame:
     locals: tuple[Value | None, ...]
     stack: tuple[StackEntry, ...]
     resumed: ta.Any  # the graph's block (graphs.Block) the caller goes on at
-    # two words kept with the code, by address: how often this call's body has gone on in the interpreter, and when
-    # that was last looked at (the runtime's check that the splice is worth having)
-    site: int = 0
     done: bool = False
     # how many entries of the caller's stack, from the top, the spliced instruction takes: a CALL's window, the
     # one owner of an attribute read whose getter is the body
@@ -64,7 +61,6 @@ class CalleeFrame:
             tuple(repl.get(v, v) if v is not None else None for v in self.locals),
             tuple(StackEntry(repl.get(e.value, e.value), e.owned, e.local) for e in self.stack),
             self.resumed,
-            self.site,
             self.done,
             self.window,
         )
