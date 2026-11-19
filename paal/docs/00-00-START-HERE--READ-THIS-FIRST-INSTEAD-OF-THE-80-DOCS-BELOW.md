@@ -585,8 +585,9 @@ Read `paal/hir/__init__.py` and the header of `lifting/lifter.py` first. What ex
   `tests/test_independence.py`.
   **Removed, docs/82:** hir plans for itself (`runtime.compiling.plan_sites`, over `paal/sites`). With the two
   seams went the built-in tier's fast paths at the instructions hir leaves as they are, by the owner's leave
-  ("even if it results in a temporary perf loss"): 7 to 8% on the real programs at docs/82's end, after three
-  forms came back as instructions of the graph. docs/82 section 3 lists what is still the plain form - that
+  ("even if it results in a temporary perf loss"): at docs/82's end 5 to 8% on http_ping, marshal and
+  sql_render and **22% on json_stream** (hir behind the built-in tier there), after four forms came back as
+  hir's own. Time all four programs, always. docs/82 section 3 lists what is still the plain form - that
   list, by cost, is the next work, with the last name.
 - **Typed today**: int and float arithmetic and comparisons, truth tests, `is None`, locals, constants; attribute
   reads off instances (inline values, `__slots__`, class defaults behind instance values, NamedTuple fields, class

@@ -85,6 +85,9 @@ _OBJ = object_layout()
 # the longest sequence unpacked in line where it is an exact tuple (a load and a count an item)
 _UNPACK_IN_LINE = 8
 
+# COMPARE_OP's operation (oparg >> 5) for `==` and for `!=`: Py_EQ, Py_NE
+_EQUALITY = (2, 3)
+
 # a stack reference's own operations, by the builder's name for each
 _SR_OPS: ta.Mapping[type[Intrinsic], str] = {
     Borrow: 'sr_borrow',
@@ -382,6 +385,28 @@ def _compare(at: _At, shape: CompareOp) -> None:
     base = at.depth - 2
     left = b.sr_as_obj_borrow(at.load(base))
     right = b.sr_as_obj_borrow(at.load(base + 1))
+    done = None
+    if (oparg >> 5) in _EQUALITY:
+        # CPython's own shortcut, as every tier of it has it (COMPARE_OP_STR): `==` or `!=` of two exact strs is
+        # _PyUnicode_Equal - C, nothing run, nothing made (the bools are immortal), nothing that can fail - and
+        # giving a str up runs nothing either. Anything else is the object protocol's, below.
+        done = e.cont()
+        general = e.cont(cold=True)
+        one, both = e.cont(), e.cont()
+        b.jnz(b.cmp('ceql', b.load(b.add(left, _OBJ.ob_type_offset), ty=Ty.L), _OBJ.unicode_type_addr, ty=Ty.W),
+              one, general)
+        b.block(one)
+        b.jnz(b.cmp('ceql', b.load(b.add(right, _OBJ.ob_type_offset), ty=Ty.L), _OBJ.unicode_type_addr, ty=Ty.W),
+              both, general)
+        b.block(both)
+        equal = check.not_none(b.call(e.helper('_PyUnicode_Equal'), [(Ty.L, left), (Ty.L, right)], ty=Ty.W))
+        at.close(base)
+        at.close(base + 1)
+        flag = b.cmp('cnew' if (oparg >> 5) == _EQUALITY[0] else 'ceqw', equal, 0, ty=Ty.W)
+        at.store(e.bool_ref(flag), base)
+        e.set_sp(base + 1)
+        b.jmp(done)
+        b.block(general, cold=True)
     at.may_fail()
     res_o = check.not_none(b.call(
         e.helper('PyObject_RichCompare'), [(Ty.L, left), (Ty.L, right), (Ty.W, MirConst(oparg >> 5))], ty=Ty.L))
@@ -402,6 +427,9 @@ def _compare(at: _At, shape: CompareOp) -> None:
         res = b.sr_steal(res_o)
     at.store(res, base)
     e.set_sp(base + 1)
+    if done is not None:
+        b.jmp(done)
+        b.block(done)
 
 
 def _unpack(at: _At, shape: UnpackSequence) -> None:

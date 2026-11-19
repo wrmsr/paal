@@ -95,6 +95,19 @@ def compared(a, b):
     return (a < b, a == b, a >= b, a is b, a in (b, 1), 'x' if a != b else 'y')
 
 
+class Text(str):
+    __slots__ = ()
+
+    def __eq__(self, other):
+        return 'asked'
+
+    __hash__ = str.__hash__
+
+
+def same_text(a, b):
+    return a == b, a != b, 'y' if a == b else 'n'
+
+
 def spread(f, args, named):
     return f(*args, **named)
 
@@ -140,6 +153,8 @@ _CASES: list[tuple[ta.Callable[..., ta.Any], list[ta.Any], list[ta.Any]]] = [
     (swapped, [((1, 2),), (('a', 'b'),)], [([3, 4],), ({5: 0, 6: 0},), ((1, 2, 3),)]),
     (built, [(1, 2, 3), ('a', 'b', 'c')], [(1.5, 'b', None), ([], 2, 3), ((), (), ())]),
     (compared, [(1, 2), (2, 2)], [('a', 'b'), (1.5, 2), ('a', 2), (None, None), ([1], [1])]),
+    (same_text, [('ab', 'ab'), ('ab', 'cd'), ('', 'x' * 40)], [
+        ('ab', 1), (None, 'ab'), (b'ab', 'ab'), (Text('ab'), 'ab'), ('ab', Text('ab')), (1.5, 1.5)]),
     (spread, [(_named, (1, 2), {'a': 3}), (_named, (), {})], [
         (_named, [4, 5], {}), (max, (3, 9), {}), (_named, 5, {}), (_named, (1,), {1: 2}), (len, (), {'x': 1})]),
     (merged, [([1], [2], {'a': 1}), ([], [3, 4], {})], [((5,), 'ab', {'k': 0}), (5, [], {}), ([], [], [])]),
