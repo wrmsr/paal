@@ -71,6 +71,7 @@ A CPython version bump is: the `ref/cpython` submodule, `paal/pyops`'s extracted
 | the whole tree | `./python -m pytest paal -q -n 44 -p no:cacheprovider` | 3-5 min |
 | hir's own tests | `./python -m pytest paal/hir/tests -q -n 40` | 1-2 min |
 | the built-in suite under another engine | `./python -m pytest paal/tests --engine hir [--hookless] -q -n 44` | 3 min |
+| ... with direct entries (docs/80; a switch until it is the default) | add `--direct-entries` to either of the two above | |
 | reference counts held on every checked path | `... paal/hir/tests --hir-refs 8` | |
 | without the back ends' suites | `... --skip-backends` (`--skip-pyqbe`, `--skip-pyasm`) | |
 | lint, types | `./python -m ruff check paal` ; `./python -m mypy paal` (`make check` adds flake8) | seconds |
@@ -149,11 +150,13 @@ fully soaked at milestones and at the end.**
 
 Rerun alone before believing them, and do not judge timing tests on a machine you loaded yourself:
 
-- `test_jit_threads_take_no_signals.py::test_a_virtual_timer_never_fires_after_its_handler_disarmed_it` - under
-  load, in every mode: about every other run with so much as `test_compile_workers.py` beside it, never alone
-  (docs/79). Unexplained; deliberately not skipped.
-- `test_compile_workers.py::test_a_session_with_workers_compiles_in_parallel_and_shuts_down_clean` - counts worker
-  processes machine-wide: fails while anything else with compile workers runs (a soak, `x/hirdiff.py`).
+- (Two that were on this list are explained and fixed, docs/80: the virtual-timer test failed because a
+  pytest-xdist worker has a second thread that takes signals - a test of *when* a signal's handler runs belongs in
+  a process of its own; and the compile-workers test counted every paal process's workers on the machine.)
+- `paal/hir/tests/test_stores.py::test_the_instruction_is_the_engines_own[clear]` - a shape assertion, once in six
+  runs under the heaviest load.
+- `paal/hir/tests/test_generators.py::test_a_coroutine_under_asyncio_runs_compiled` with `--hookless`: **always**
+  (docs/80 section 8) - not a flake, a gap: with no hook a coroutine stepped by `_asyncio` is never counted.
 - `test_exceptions.py::test_deopt_inside_a_handler_reraises_in_the_interpreter` - the open flake of docs/42; the
   reason it captures is `instrumented`.
 - `test_hot_loop_is_interruptible`, `test_infinite_for_loop_is_interruptible` - 30 s subprocess limits under load;
@@ -207,7 +210,10 @@ days the logs said "faster than the interpreter" from scratch scripts while `ben
 tool was timing the wrong tier. The owner: "you said it's faster than the interpreter, but I'm having trouble
 reproducing that.") A scratch script worth quoting moves into `paal/tools` or `x/` in the same block.
 
-**Instruction counts** (single-stepped; they do not move with load, so they can be taken while a soak runs):
+**Instruction counts** (single-stepped; a settled process's do not move with load - but whether it had settled
+does: the tools wait for the compile queue and count rounds with no new compile, and on a machine where a compile
+takes seconds a round passes with one still to come. `x/callcost.py` once gave 527 / 520 for what is 552 / 468.
+Take them on a machine that is not saturated, or twice):
 
 | | |
 | --- | --- |
@@ -216,7 +222,10 @@ reproducing that.") A scratch script worth quoting moves into `paal/tools` or `x
 | `./python x/hirstorms.py <program>` | each of hir's storms: the instruction it left at, what leaves there, the plan under it |
 | `./python x/hirgraph.py <program> <qualname>` | one real function's graph, with its source |
 | `./python x/hirfoot.py <program> [builtin\|hir\|hookless]` | one request by region and by function, absolute |
-| `./python x/hirgeneric.py`, `x/hirwhynot.py`, `x/hirsteps.py`, `x/hircensus.py`, `x/callcost.py` | static generic counts; why bodies were not spliced; instructions per loop trip; what hir takes of the bench suites; what one call / await / `async with` costs |
+| `./python x/hirdiff.py <program> [top] hir direct` | the same comparison between any two of `builtin`, `hir`, `direct` (hir with direct entries); `--one <program> <side>` prints one side whole, as JSON |
+| `./python x/callcost.py [variant ...]` , `--where <variant>` | what one call costs by how the callee's frame is reached, under the interpreter, the built-in tier, hir, hir with direct entries; and where one iteration's instructions are |
+| `./python x/hirentries.py [program ...]` | the direct entries' bytes against the code's |
+| `./python x/hirgeneric.py`, `x/hirwhynot.py`, `x/hirsteps.py`, `x/hircensus.py` | static generic counts; why bodies were not spliced; instructions per loop trip; what hir takes of the bench suites; what one call / await / `async with` costs |
 
 - json_stream's count for the built-in tier itself moves 3% between runs; the others' by half a per cent.
 - Measure **one request** (`fn(1)`), not a whole bench call (minutes of single-stepping).
@@ -246,6 +255,9 @@ by a test), `get_compiled_metadata(fn)`, `get_code_state(fn)` (`deopts`, `deopt_
 
 - `pgrep -f PATTERN` / `pkill -f PATTERN` match the calling shell itself (the pattern is on its command line): a
   kill loop kills the command. Select by `/proc/$pid/cwd` or `exe`, or `ps ... | grep '[p]attern'`.
+- ... and a pattern on a *path* misses what was started with a relative one: a kill by the snapshot's directory
+  left its `callcost.py` and its pytest running (their command lines have no directory in them), and two runs
+  wrote one output file for twenty minutes. Keep the pid of what you start, or select by `/proc/$pid/cwd`.
 - A foreground command past about two minutes is moved to the background; launch long jobs in the background on
   purpose and wait for their completion, with their output in a file of their own.
 - A process started in the background has SIGINT *ignored*; Python then installs no KeyboardInterrupt handler and

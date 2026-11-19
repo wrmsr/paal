@@ -683,7 +683,9 @@ step, without their answer. It is not the current priority; inlining is.
 
 - The callee-made frame and direct resume (docs/72 section 7, three questions). **Answered 2026-11-19: approved**,
   as proposed, behind a temporary `install(direct_entries=True)`; entries other than a function's start deferred
-  (docs/79 section 8 has the answers). When to build it relative to docs/79's own next step is not settled.
+  (docs/79 section 8 has the answers). **Built, docs/80**: a call that stays a call is 85 instructions cheaper, a
+  generator's step 55; still behind the switch, which waits for a run on the owner's M4. What a frame costs once
+  the runtime's questions are out of it - about 130 instructions - is docs/80 section 4.
 - Whether the hook-free session becomes the default, and what async needs first (generator slots are not wrapped;
   docs/70 section 10, docs/74). Per the owner, hook-free work is discussed before it is built.
 - Retiring the built-in first tier as hir's profile source in favour of the interpreter's own caches (docs/70
