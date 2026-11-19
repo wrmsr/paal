@@ -2061,7 +2061,21 @@ class Lifter(Lifting):
             body=body_edge,
             exhausted_at=self._by_label[exhausted_label].instrs[0],
             body_at=self._by_label[body_label].instrs[0],
+            generator=self._iterates_generator(last),
         )
+
+    def _iterates_generator(self, for_iter: DecodedInstr) -> bool:
+        """
+        Whether the loop `for_iter` steps has been made over a generator: what its GET_ITER - the nearest one before
+        it in the bytecode - was last seen to be handed. (A wrong answer costs time and nothing else: the lowering
+        asks the object itself.)
+        """
+
+        before = [i for i in self._decoded.instrs if i.offset < for_iter.offset and i.opinfo.name == 'GET_ITER']
+        if not before:
+            return False
+        seen = self._profile.operand_types(before[-1].offset)
+        return seen is not None and len(seen) == 1 and seen[0] is types.GeneratorType
 
     def lift(self) -> Graph:
         code = self._code

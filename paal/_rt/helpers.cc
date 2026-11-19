@@ -3781,6 +3781,8 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
             dict, "paal_hir_direct_deopt", reinterpret_cast<uintptr_t>(paal_hir_direct_deopt)) < 0 ||
         paal_rt_set_helper_addr(
             dict, "paal_hir_direct_leave", reinterpret_cast<uintptr_t>(paal_hir_direct_leave)) < 0 ||
+        paal_rt_set_helper_addr(
+            dict, "paal_hir_gen_ended", reinterpret_cast<uintptr_t>(paal_hir_gen_ended)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call_known", reinterpret_cast<uintptr_t>(paal_call_known)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call_known_defaults", reinterpret_cast<uintptr_t>(paal_call_known_defaults)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call_getter", reinterpret_cast<uintptr_t>(paal_call_getter)) < 0 ||

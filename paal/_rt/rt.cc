@@ -1626,6 +1626,31 @@ paal_hir_direct_leave(PyThreadState *tstate, _PyInterpreterFrame *frame)
 }
 
 
+// hir's FOR_ITER stub (lowering.entries) resumed a generator's compiled code, and it came back with anything but
+// a yield: `result` is what it returned - the generator's end -, NULL - it raised -, or the sentinel - its code
+// handed the frame to the interpreter, which finishes the resume. paal_rt_gen_resume's ending and paal_for_iter's
+// reading of it: the next value where the interpreter's resume yielded one; NULL otherwise, with the generator's
+// exception set, or with none - the loop is over, and what the generator returned is dropped as the loop drops the
+// StopIteration that would have carried it.
+PyObject *
+paal_hir_gen_ended(PyThreadState *tstate, PyGenObject *gen, PaalCodeState *code_state, PyObject *result)
+{
+    _PyInterpreterFrame *frame = &gen->gi_iframe;
+    if (result == PAAL_DEOPT_SENTINEL) {
+        result = paal_rt_resume_in_interpreter(tstate, frame, code_state);
+    }
+    else {
+        tstate->current_frame = frame->previous;
+        _PyEval_FrameClearAndPop(tstate, frame);  // (a generator's frame: CPython's own clear_gen_frame)
+    }
+    if (result == nullptr || FRAME_STATE_SUSPENDED(gen->gi_frame_state)) {
+        return result;
+    }
+    Py_DECREF(result);
+    return nullptr;
+}
+
+
 PyObject *
 paal_rt_eval_pushed_frame_known(PyThreadState *tstate, _PyInterpreterFrame *frame, PaalCodeState *code_state)
 {
@@ -3025,7 +3050,9 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
     paal_rt_unlock_runtime();
 
     // publish for the hook's lock-free path (after every field above is set)
-    _Py_atomic_store_uint64_release(&paal_rt_live_generation, state->generation);
+    // (the word generated code compares a code state's generation with before entering its code directly: no
+    // generation's in a session that counts every call - a direct entry counts none)
+    _Py_atomic_store_uint64_release(&paal_rt_live_generation, state->call_stats ? 0 : state->generation);
     _Py_atomic_store_ptr_release(&paal_rt_hot_state, state);
 
     if (!hookless) {
@@ -3391,6 +3418,33 @@ paal_rt_get_entry_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("code_state_direct_offset", offsetof(PaalCodeState, direct));
     PAAL_LAYOUT("code_state_entry_offset", offsetof(PaalCodeState, entry));
     PAAL_LAYOUT("code_state_generation_offset", offsetof(PaalCodeState, generation));
+    PAAL_LAYOUT("code_state_exact_args_offset", offsetof(PaalCodeState, exact_args));
+    // (the stubs - lowering.entries - find a code's state as paal_rt_find_code_state does; the index is reserved
+    // at the first install: -1 before it, as a great unsigned number here, which no table is long enough for)
+    PAAL_LAYOUT("code_extra_offset", offsetof(PyCodeObject, co_extra));
+    PAAL_LAYOUT("code_extra_index", static_cast<uint64_t>(paal_rt_extra_index));
+    PAAL_LAYOUT("code_extra_size_offset", offsetof(PaalCodeObjectExtra, ce_size));
+    PAAL_LAYOUT("code_extra_entries_offset", offsetof(PaalCodeObjectExtra, ce_extras));
+    PAAL_LAYOUT("code_bytecode_offset", offsetof(PyCodeObject, co_code_adaptive));
+    PAAL_LAYOUT("code_tlbc_offset", offsetof(PyCodeObject, co_tlbc));
+    PAAL_LAYOUT("tstate_interp_offset", offsetof(PyThreadState, interp));
+    PAAL_LAYOUT("tstate_exc_info_offset", offsetof(PyThreadState, exc_info));
+    PAAL_LAYOUT("tstate_tid_offset", offsetof(_PyThreadStateImpl, brc) + offsetof(struct _brc_thread_state, tid));
+    PAAL_LAYOUT("interp_monitors_offset", offsetof(PyInterpreterState, monitors));
+    PAAL_LAYOUT("own_monitors_addr", reinterpret_cast<uintptr_t>(&paal_rt_own_monitors));
+    PAAL_LAYOUT("gen_type_addr", reinterpret_cast<uintptr_t>(&PyGen_Type));
+    PAAL_LAYOUT("gen_frame_state_offset", offsetof(PyGenObject, gi_frame_state));
+    PAAL_LAYOUT("gen_iframe_offset", offsetof(PyGenObject, gi_iframe));
+    PAAL_LAYOUT("gen_exc_state_offset", offsetof(PyGenObject, gi_exc_state));
+    PAAL_LAYOUT("exc_previous_item_offset", offsetof(_PyErr_StackItem, previous_item));
+    PAAL_LAYOUT("stackref_none", PyStackRef_None.bits);
+    PAAL_LAYOUT("yield_tag", PAAL_YIELD_TAG);
+    PAAL_LAYOUT("yield_from_tag", PAAL_YIELD_FROM_TAG);
+    // (a generator's states as the byte holds them: the three it can be resumed from are the three highest)
+    PAAL_LAYOUT("frame_created", static_cast<uint8_t>(FRAME_CREATED));
+    PAAL_LAYOUT("frame_suspended", static_cast<uint8_t>(FRAME_SUSPENDED));
+    PAAL_LAYOUT("frame_suspended_yield_from", static_cast<uint8_t>(FRAME_SUSPENDED_YIELD_FROM));
+    PAAL_LAYOUT("frame_executing", static_cast<uint8_t>(FRAME_EXECUTING));
     PAAL_LAYOUT("tstate_datastack_chunk_offset", offsetof(PyThreadState, datastack_chunk));
     PAAL_LAYOUT("stack_chunk_data_offset", offsetof(_PyStackChunk, data));
     PAAL_LAYOUT("code_optimized_flags", CO_OPTIMIZED | CO_NEWLOCALS);

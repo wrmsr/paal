@@ -30,7 +30,9 @@ from ..ir.printing import format_graph
 from ..ir.verifying import verify
 from ..lifting.errors import HirUnsupportedError
 from ..lifting.lifter import lift
+from ..lowering.entries import FOR_ITER_STUB
 from ..lowering.entries import direct_entry
+from ..lowering.entries import stubs
 from ..lowering.mirlowering import Lowerer
 from ..passes.base import Pass
 from ..passes.pipelines import default_passes
@@ -203,6 +205,11 @@ def generate(
         code, profile, passes=passes, profiles=profiles, observed=observed, dicts=dicts, site_plans=site_plans,
         despecialize=despecialize)
     helpers = SymbolTable(_rt.get_helper_addrs())
+    if direct_entries and target is None:
+        # a loop's step over a generator goes through this engine's stub (lowering.entries), which resumes
+        # compiled code directly and is the runtime's function for everything else (native code only: the stub is
+        # this process's, and runs in it)
+        helpers[FOR_ITER_STUB] = stubs(SymbolTable(_rt.get_helper_addrs()), tgt).for_iter
     globals_read = [
         op.instr.offset
         for b in graph.reachable() for op in b.ops

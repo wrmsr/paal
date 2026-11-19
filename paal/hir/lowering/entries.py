@@ -29,10 +29,12 @@ The frame is real, linked and current while the body runs: what the body calls, 
 they would have. A body that leaves hands its frame to the interpreter as ever (paal_hir_direct_deopt), and the
 interpreter's result is the call's.
 """
+import threading
 import types
 import typing as ta
 
 from ... import _rt
+from ...cpy.layout import object_layout
 from ...cpy.ops import SrXClose
 from ...cpy.pipeline import legalize
 from ...mir.backend import assemble
@@ -90,6 +92,30 @@ class Layout(ta.NamedTuple):
     code_state_direct_offset: int
     code_state_entry_offset: int
     code_state_generation_offset: int
+    code_state_exact_args_offset: int
+    code_extra_offset: int
+    code_extra_index: int
+    code_extra_size_offset: int
+    code_extra_entries_offset: int
+    code_bytecode_offset: int
+    code_tlbc_offset: int
+    tstate_interp_offset: int
+    tstate_exc_info_offset: int
+    tstate_tid_offset: int
+    interp_monitors_offset: int
+    own_monitors_addr: int
+    gen_type_addr: int
+    gen_frame_state_offset: int
+    gen_iframe_offset: int
+    gen_exc_state_offset: int
+    exc_previous_item_offset: int
+    stackref_none: int
+    yield_tag: int
+    yield_from_tag: int
+    frame_created: int
+    frame_suspended: int
+    frame_suspended_yield_from: int
+    frame_executing: int
     code_optimized_flags: int
     code_state_ready: int
     live_generation_addr: int
@@ -105,7 +131,10 @@ _LAYOUT: list[Layout] = []
 
 def layout() -> Layout:
     if not _LAYOUT:
-        _LAYOUT.append(Layout(**_rt.get_entry_layout()))
+        made = Layout(**_rt.get_entry_layout())
+        if made.code_extra_index >= 1 << 63:
+            return made  # (asked before any install: the runtime has no place in a code's extras yet)
+        _LAYOUT.append(made)
     return _LAYOUT[0]
 
 
@@ -162,8 +191,17 @@ def direct_entry(
     # the code's state is this session's (one a session before left is adopted by the runtime, at a call of its own)
     must(b.cmp(
         'ceql', b.load(state + lay.code_state_generation_offset), b.load(lay.live_generation_addr), ty=Ty.W))
-    # nothing watches this code's own events
-    must(b.cmp('ceql', b.load(facts['monitoring_addr']), 0, ty=Ty.W))
+    # Nothing watches this code's own events (sys.monitoring.set_local_events). A code that has ever started under
+    # monitoring has the table - every one has, in a session with no hook, whose interpreted frames paal counts
+    # by its own tool's events - so the table is read where there is one: eleven bytes of tools by event, as two
+    # words (paal_rt_local_monitors_active).
+    monitoring = b.load(facts['monitoring_addr'])
+    b.jnz(b.cmp('ceql', monitoring, 0, ty=Ty.W), 'unwatched', 'has_table')
+    b.block('has_table')
+    tools = b.add(monitoring, object_layout().monitoring_local_tools_offset)
+    must(b.cmp('ceql', b.or_(b.load(tools), b.load(b.add(tools, 3))), 0, ty=Ty.W))
+    b.jmp('unwatched')
+    b.block('unwatched')
 
     # This thread's copy of the bytecode. The main thread's is the code's own; another thread's is in the code's
     # table, if it has been made (the runtime's call makes it). The table is read as the interpreter reads it but
@@ -237,7 +275,9 @@ def direct_entry(
     # (the runtime's paal_rt_clear_and_pop_frame, in its order). In line: where the frame is the thread's alone and
     # as deep as a returning function leaves it. Anything else is the runtime's.
     b.store(caller, b.add(tstate, lay.tstate_current_frame_offset))
-    b.jnz(b.load(b.add(frame, lay.frame_frame_obj_offset)), 'runtime_clears', 'no_frame_object')
+    # (compared, not branched on: a branch on a pointer tests its lower half)
+    frame_object = b.load(b.add(frame, lay.frame_frame_obj_offset))
+    b.jnz(b.cmp('ceql', frame_object, 0, ty=Ty.W), 'no_frame_object', 'runtime_clears')
     b.block('no_frame_object')
     sp = b.load(b.add(frame, lay.frame_stackpointer_offset))
     b.jnz(b.cmp('ceql', sp, b.add(locals_at, nlocals * 8), ty=Ty.W), 'clears', 'runtime_clears')
@@ -273,3 +313,204 @@ def direct_entry(
 
     # (reference counts in line where the block is not cold, calls behind them: as the code this is an entry of)
     return assemble(legalize(b.fn, helpers, inline_refcounts='hot'), target.arch)
+
+
+##
+# The stub: one of the runtime's functions, as generated code that finds the generator's compiled code itself.
+#
+# A loop over a generator steps it through the runtime's generic step (paal_for_iter -> paal_rt_gen_resume), which
+# asks everything again in C behind two prologues. The stub stands where that function stood - the same arguments,
+# the same contract - and for a generator whose code is compiled does the work in line; anything else, and every
+# "no" before anything is touched, is the runtime's function, called with what the stub was called with.
+#
+# It is made once for the process (it holds nothing of a session or of a code object: the code's state is found
+# through the code, as paal_rt_find_code_state finds it) and is never freed.
+#
+# No caller's frame is at hand here to ask the trust rule of (lowering.calls), so what watches is asked as the
+# runtime asks it: no tool but paal's own has events set for the interpreter as a whole, and none for the
+# generator's code.
+#
+# A stub that turns out not to be for what it was called with costs a few dozen instructions more than the
+# runtime's function alone would have. So a loop's step is the stub only where the profile has seen the loop made
+# over a generator (the lifter's ForIter.generator).
+
+
+# the name the stub goes by among a compile's helpers, where it has it
+FOR_ITER_STUB = 'paal_hir_for_iter_stub'
+
+
+class Stubs(ta.NamedTuple):
+    mem: ta.Any    # the code memory it is in
+    for_iter: int  # paal_for_iter's place: a generator resumed
+
+
+_STUBS: list[Stubs] = []
+_STUBS_LOCK = threading.Lock()
+
+
+def stubs(helpers: ta.Mapping[str, int], target: Target) -> Stubs:
+    """The process's stub, made at the first call. `helpers`: the runtime's own functions, by name."""
+
+    with _STUBS_LOCK:
+        if not _STUBS:
+            machine = _for_iter_stub(helpers, target)
+            mem = _rt.CodeMemory(len(machine))
+            mem.write(0, machine)
+            mem.make_executable()
+            _STUBS.append(Stubs(mem, mem.addr))
+        return _STUBS[0]
+
+
+class _Stub:
+    """A stub being built: its checks, each going on or to `general` - the runtime's function."""
+
+    def __init__(self, name: str, params: ta.Sequence[str]) -> None:
+        self.b = FunctionBuilder(name, ret=Ty.L, params=[(Ty.L, p) for p in params])
+        self.params = [self.b.param(p) for p in params]
+        self._count = 0
+        self.b.block('start')
+
+    def must(self, flag: ta.Any) -> None:
+        self._count += 1
+        on = f'ok{self._count}'
+        self.b.jnz(flag, on, 'general')
+        self.b.block(on)
+
+    def state_of(self, code: ta.Any) -> ta.Any:
+        """The runtime's state of `code` (paal_rt_find_code_state, its loads plain: lowering.entries on why)."""
+
+        b, lay = self.b, layout()
+        extra = b.load(b.add(code, lay.code_extra_offset))
+        self.must(b.cmp('cnel', extra, 0, ty=Ty.W))
+        self.must(b.cmp('csgtl', b.load(b.add(extra, lay.code_extra_size_offset)), lay.code_extra_index, ty=Ty.W))
+        state = b.load(b.add(extra, lay.code_extra_entries_offset + lay.code_extra_index * 8))
+        self.must(b.cmp('cnel', state, 0, ty=Ty.W))
+        return state
+
+    def unwatched(self, tstate: ta.Any) -> None:
+        """No tool but paal's own has events set for the interpreter (paal_rt_monitoring_active's first half)."""
+
+        b, lay = self.b, layout()
+        monitors = b.add(b.load(b.add(tstate, lay.tstate_interp_offset)), lay.interp_monitors_offset)
+        own = b.load(lay.own_monitors_addr)
+        self.must(b.cmp('ceql', b.or_(b.load(monitors), own), own, ty=Ty.W))
+        self.must(b.cmp('ceql', b.load(b.add(monitors, 8)), 0, ty=Ty.W))
+
+    def finish(self, helpers: ta.Mapping[str, int], target: Target, general: str) -> bytes:
+        b = self.b
+        b.block('general', cold=True)
+        b.ret(check.not_none(b.call(b.copy(helpers[general]), [(Ty.L, p) for p in self.params], ty=Ty.L)))
+        return assemble(legalize(b.fn, helpers, inline_refcounts='hot'), target.arch)
+
+
+def _for_iter_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
+    """
+    paal_for_iter(tstate, iter), for a generator whose code is compiled: resumed here (ceval's FOR_ITER_GEN; the
+    runtime's paal_rt_gen_resume, its conditions and its order) - the next value, or NULL: with the generator's
+    exception set, or with none where it has ended.
+
+    No quiescent state is reported, where the runtime's resume reports one each time: the loop this is a step of
+    reports them as every loop of generated code does, and reporting less often only delays what waits on it.
+    """
+
+    lay, obj = layout(), object_layout()
+    stub = _Stub('paal_hir_for_iter_stub', ['tstate', 'iter'])
+    b = stub.b
+    tstate, iterator = stub.params
+    here = b.alloc8(8)
+    bytecode_home = b.alloc8(8)
+    gen = b.and_(iterator, ~lay.stackref_tag_bits)
+    stub.must(b.cmp('ceql', b.load(b.add(gen, obj.ob_type_offset)), lay.gen_type_addr, ty=Ty.W))
+    # suspended, or made and not yet started: the three highest values of the byte (a plain step sends nothing)
+    state_at = b.add(gen, lay.gen_frame_state_offset)
+    stub.must(b.cmp('cugew', b.load(state_at, ty=Ty.W, op='loadub'), lay.frame_created, ty=Ty.W))
+    frame = b.add(gen, lay.gen_iframe_offset)
+    code = b.and_(b.load(b.add(frame, lay.frame_executable_offset)), ~lay.stackref_tag_bits)
+    state = stub.state_of(code)
+    # native code as the runtime decides it: READY with code attached, nothing to count, the live session's,
+    # nothing watching - the code's own events, the interpreter's - and nothing pending (with a signal waiting the
+    # resume is the interpreter's: paal_rt_run_native says why)
+    stub.must(b.cmp(
+        'ceqw', b.load(b.add(state, lay.code_state_status_offset), ty=Ty.W), lay.code_state_ready, ty=Ty.W))
+    body = b.load(b.add(state, lay.code_state_entry_offset))
+    stub.must(b.cmp('cnel', body, 0, ty=Ty.W))
+    stub.must(b.cmp('ceql', b.load(b.add(state, lay.code_state_tier_up_at_offset)), 0, ty=Ty.W))
+    stub.must(b.cmp(
+        'ceql', b.load(b.add(state, lay.code_state_generation_offset)), b.load(lay.live_generation_addr), ty=Ty.W))
+    monitoring = b.load(b.add(code, obj.code_monitoring_offset))
+    b.jnz(b.cmp('ceql', monitoring, 0, ty=Ty.W), 'no_table', 'has_table')
+    b.block('has_table')
+    tools = b.add(monitoring, obj.monitoring_local_tools_offset)
+    stub.must(b.cmp('ceql', b.or_(b.load(tools), b.load(b.add(tools, 3))), 0, ty=Ty.W))
+    b.jmp('no_table')
+    b.block('no_table')
+    stub.unwatched(tstate)
+    breaker = b.load(b.add(tstate, lay.tstate_eval_breaker_offset))
+    stub.must(b.cmp('ceql', b.and_(breaker, obj.eval_events_mask), 0, ty=Ty.W))
+    # room on the machine stack and in the Python depth; the frame on this thread's copy of the bytecode
+    stub.must(b.cmp('cugel', here, b.load(b.add(tstate, lay.tstate_c_stack_soft_limit_offset)), ty=Ty.W))
+    depth_at = b.add(tstate, lay.tstate_py_recursion_remaining_offset)
+    depth = b.load(depth_at, ty=Ty.W)
+    stub.must(b.cmp('csgtw', depth, 0, ty=Ty.W))
+    index = b.load(b.add(tstate, lay.tstate_tlbc_index_offset), ty=Ty.L, op='loadsw')
+    stub.must(b.cmp(
+        'ceql', b.load(b.add(frame, lay.frame_tlbc_index_offset), ty=Ty.L, op='loadsw'), index, ty=Ty.W))
+    b.jnz(index, 'other_thread', 'main_thread')
+    b.block('main_thread')
+    b.store(b.add(code, lay.code_bytecode_offset), bytecode_home)
+    b.jmp('have_bytecode')
+    b.block('other_thread')
+    # (the frame is on this thread's copy: the copy is there)
+    table = b.load(b.add(code, lay.code_tlbc_offset))
+    b.store(b.load(b.add(b.add(table, lay.tlbc_entries_offset), b.mul(index, 8))), bytecode_home)
+    b.jmp('have_bytecode')
+    b.block('have_bytecode')
+    bytecode = b.load(bytecode_home)
+
+    # gen_send_ex2: None pushed, the generator's exception state linked in above the thread's, the generator running
+    sp_at = b.add(frame, lay.frame_stackpointer_offset)
+    sp = b.load(sp_at)
+    b.store(lay.stackref_none, sp)
+    b.store(b.add(sp, 8), sp_at)
+    exc_state = b.add(gen, lay.gen_exc_state_offset)
+    previous_item = b.add(exc_state, lay.exc_previous_item_offset)
+    exc_info = b.add(tstate, lay.tstate_exc_info_offset)
+    b.store(b.load(exc_info), previous_item)
+    b.store(exc_state, exc_info)
+    b.store(lay.frame_executing, state_at, ty=Ty.W, op='storeb')
+    # paal_rt_run_native, for a resume
+    b.store(b.sub(depth, 1, ty=Ty.W), depth_at, ty=Ty.W)
+    current = b.add(tstate, lay.tstate_current_frame_offset)
+    previous = b.add(frame, lay.frame_previous_offset)
+    b.store(b.load(current), previous)
+    b.store(frame, current)
+    tid = b.load(b.add(tstate, lay.tstate_tid_offset))
+    result = check.not_none(b.call(
+        body, [(Ty.L, tstate), (Ty.L, frame), (Ty.L, state), (Ty.L, tid), (Ty.L, bytecode)], ty=Ty.L))
+    b.store(b.add(b.load(depth_at, ty=Ty.W), 1, ty=Ty.W), depth_at, ty=Ty.W)
+    b.jnz(b.cmp('ceql', result, lay.deopt_sentinel, ty=Ty.W), 'ended', 'came_back')
+    b.block('came_back')
+    b.jnz(b.and_(result, lay.yield_tag), 'yielded', 'ended')
+
+    b.block('yielded')
+    # the rest of ceval's YIELD_VALUE, in its order (paal_rt_finish_yield_of): the frame off the thread, the
+    # generator suspended, its exception state taken back out of the chain
+    b.store(b.load(previous), current)
+    b.jnz(b.and_(result, lay.yield_from_tag), 'yielded_from', 'yielded_plain')
+    b.block('yielded_plain')
+    b.store(lay.frame_suspended, state_at, ty=Ty.W, op='storeb')
+    b.jmp('suspended')
+    b.block('yielded_from')
+    b.store(lay.frame_suspended_yield_from, state_at, ty=Ty.W, op='storeb')
+    b.jmp('suspended')
+    b.block('suspended')
+    b.store(b.load(previous_item), exc_info)
+    b.store(0, previous_item)
+    b.store(0, previous)
+    b.ret(b.and_(result, ~(lay.yield_tag | lay.yield_from_tag)))
+
+    b.block('ended', cold=True)
+    b.ret(check.not_none(b.call(
+        b.copy(helpers['paal_hir_gen_ended']), [(Ty.L, tstate), (Ty.L, gen), (Ty.L, state), (Ty.L, result)],
+        ty=Ty.L)))
+    return stub.finish(helpers, target, 'paal_for_iter')

@@ -627,6 +627,8 @@ class Call(Op):
     arguments moved in, anything else through its vectorcall), which takes the window over.
     """
 
+    MEETS = True  # (a function's way - through its direct entry, where it has one - and any other callable's)
+
     instr: DecodedInstr
     observed: bool = False  # the result is left in the frame as well, where what follows reads it from (the lifter's)
     # CALL_KW: the window's last entry is the tuple of the keyword arguments' names (paal_call_kw_py binds them)

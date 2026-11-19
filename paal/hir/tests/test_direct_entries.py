@@ -252,6 +252,38 @@ def test_a_traceback_through_directly_entered_frames_is_the_interpreters() -> No
     assert [name for name, _ in want] == ['raises', 'picky']
 
 
+def test_a_callee_a_tool_watches_runs_where_the_tool_sees_it() -> None:
+    # events set for the callee's code alone (sys.monitoring.set_local_events): its direct entry asks, at each
+    # call, and the call is the interpreter's while they are set
+    ns = _ns()
+    plain, total = ns['plain'], ns['total']
+    mon = sys.monitoring
+    tool = mon.PROFILER_ID
+    seen: list[str] = []
+    with _session():
+        drive(plain, [([1, 2, 3],)])
+        for _ in range(50):
+            plain([1, 2, 3])
+        assert wait_jit_idle()
+        assert paal.get_code_state(total)['direct']
+        mon.use_tool_id(tool, 'paal-direct-entries-test')
+        try:
+            mon.register_callback(tool, mon.events.PY_START, lambda code, offset: seen.append(code.co_name))
+            mon.set_local_events(tool, total.__code__, mon.events.PY_START)
+            for _ in range(5):
+                assert plain([1, 2, 3]) == 7
+            assert seen == ['total'] * 5, seen
+            mon.set_local_events(tool, total.__code__, 0)
+            for _ in range(5):
+                assert plain([1, 2, 3]) == 7
+            assert seen == ['total'] * 5, seen
+        finally:
+            mon.set_local_events(tool, total.__code__, 0)
+            mon.register_callback(tool, mon.events.PY_START, None)
+            mon.free_tool_id(tool)
+        assert plain([1, 2, 3]) == 7
+
+
 def test_recursion_through_direct_entries_ends_as_the_interpreters_does() -> None:
     ns = _ns()
     deep = ns['deep']
@@ -313,3 +345,352 @@ def test_a_callee_made_again_is_entered_through_its_new_entry() -> None:
             assert wait_jit_idle()
         assert plain([1.5, 2]) == 4.5 and plain([1, 2, 3]) == 7
         assert (paal.get_compiled_metadata(total) or {})['kind'] in ('hir', 'optimized')
+
+
+##
+# A callee found at the call, and a generator stepped by the stub (lowering.entries): where what is called or
+# iterated is not known when the caller is compiled. What they do cannot be told from what the runtime's functions
+# do - that is the point - so which of the two ran is read off the instructions executed: the work single-stepped
+# (paal.tools.footprint), in a process of its own.
+
+
+_STEPPED = r"""
+import json, sys
+from paal.tools import footprint
+
+SRC = '''
+class A:
+    def __init__(self):
+        self.n = 0
+
+    def step(self, x):
+        self.n += x
+        return self.n
+
+
+class B(A):
+    def step(self, x):
+        self.n += x + 1
+        return self.n
+
+
+class C(A):
+    def step(self, x):
+        self.n += x + 2
+        return self.n
+
+
+def calls(objs, n):
+    t = 0
+    for i in range(n):
+        for o in objs:
+            t += o.step(i)
+    return t
+
+
+def gen(n):
+    for i in range(n):
+        yield i
+
+
+def loops(n):
+    t = 0
+    for x in gen(n):
+        t += x
+    return t
+'''
+
+def prepare(name, mode):
+    def go():
+        import paal
+        from paal.testing import wait_jit_idle
+        ns = {}
+        exec(SRC, ns)
+        objs = [ns['A'](), ns['B'](), ns['C']()]
+        work = (lambda n: ns['calls'](objs, n)) if name == 'calls' else ns['loops']
+        want = work(40)
+        paal.install(threshold=2, engine='hir', direct_entries=mode != 'plain', hookless=mode == 'hookless')
+        for _ in range(40):
+            for _ in range(10):
+                work(40)
+            wait_jit_idle(timeout=60.0)
+        kinds = {f: (paal.get_compiled_metadata(ns[f]) or {}).get('kind') for f in ('calls', 'loops', 'gen')}
+        kinds['step'] = (paal.get_compiled_metadata(ns['A'].step) or {}).get('kind')
+        print(json.dumps({'kinds': [name, mode, kinds]}), flush=True)
+        return lambda: work(400)
+    return go
+
+out = {}
+try:
+    for name in ('calls', 'loops'):
+        for mode in ('plain', 'direct', 'hookless'):
+            fp = footprint.measure(prepare(name, mode))
+            out[f'{name} {mode}'] = {
+                'instructions': fp.instructions,
+                'c': {c.name: c.instructions for c in fp.c_functions if c.library == 'paal _rt'},
+            }
+except footprint.Unavailable as e:
+    out = {'unavailable': str(e)}
+print(json.dumps(out))
+"""
+
+
+def test_unknown_callees_and_generators_are_entered_directly_where_the_runtime_was_called() -> None:
+    import json
+    import subprocess
+
+    res = subprocess.run(  # noqa: S603
+        [sys.executable, '-W', 'ignore', '-c', _STEPPED], capture_output=True, text=True, timeout=900, check=False)
+    assert res.returncode == 0, (res.returncode, res.stdout[-500:], res.stderr[-2000:])
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    if 'unavailable' in out:
+        pytest.skip(out['unavailable'])
+
+    def ran(case: str, function: str) -> int:
+        return out[case]['c'].get(function, 0)
+
+    # a method of three classes, called 1200 times: the runtime's general call each time - or none of it
+    assert ran('calls plain', 'paal_rt_call_py') > 1200 * 50, out['calls plain']
+    # (the call of the work itself, once)
+    assert ran('calls direct', 'paal_rt_call_py') < 1200 * 2, out['calls direct']
+    assert ran('calls direct', 'paal_rt_eval_pushed_frame') < 1200 * 2, out['calls direct']
+    # ... in a session with no hook as well (where every code has a monitoring table: paal's own counting)
+    assert ran('calls hookless', 'paal_rt_call_py') < 1200 * 2, out['calls hookless']
+    assert ran('loops hookless', 'paal_rt_gen_resume') < 400 * 5, out['loops hookless']
+    # a generator resumed 400 times: the runtime's resume each time - or its ending alone, once
+    assert ran('loops plain', 'paal_rt_gen_resume') > 400 * 50, out['loops plain']
+    # (the first step or two of the work stepped: before its loop's code is entered)
+    assert ran('loops direct', 'paal_rt_gen_resume') < 400 * 5, out['loops direct']
+    assert ran('loops direct', 'paal_hir_gen_ended') > 0, out['loops direct']
+    # (which functions ran, not how many instructions in all: what each compile makes of the loop varies more
+    # between runs than a step's worth - x/callcost.py is where a call's and a step's cost are measured)
+
+
+_STUB_SRC = """
+class Leaf:
+    def __init__(self, v):
+        self.v = v
+
+    def render(self, out):
+        out.append(self.v)
+        return 1
+
+
+class Pair:
+    def __init__(self, a, b):
+        self.a, self.b = a, b
+
+    def render(self, out):
+        return self.a.render(out) + self.b.render(out)
+
+
+class Loud:
+    def render(self, out):
+        raise KeyError('loud')
+
+
+class Shy:
+    def render(self, out, more=None):
+        out.append(more)
+        return 0
+
+
+class Callable:
+    def __call__(self, out):
+        out.append('called')
+        return 5
+
+
+class Box:
+    def __init__(self, v):
+        self.v = v
+
+    def __eq__(self, other):
+        return type(other) is Box and other.v == self.v
+
+    __hash__ = None
+
+
+def render_all(nodes):
+    out = []
+    n = 0
+    for node in nodes:
+        n += node.render(out)
+    return n, out
+
+
+def apply(fs, x):
+    return [f(x) for f in fs]
+
+
+def double(x):
+    return x * 2
+
+
+def negate(x):
+    return -x
+
+
+def describe(x):
+    return str(x)
+
+
+def countdown(n):
+    while n > 0:
+        yield n
+        n -= 1
+
+
+def evens(xs):
+    for x in xs:
+        if x % 2 == 0:
+            yield x
+
+
+def failing(xs):
+    for x in xs:
+        if x < 0:
+            raise ValueError(x)
+        yield x
+
+
+def chained(xs):
+    yield from evens(xs)
+    return 'done'
+
+
+def drain(it):
+    out = []
+    for x in it:
+        out.append(x)
+    return out
+
+
+def drain_countdown(n):
+    return drain(countdown(n))
+
+
+def drain_evens(xs):
+    return drain(evens(xs))
+
+
+def drain_failing(xs):
+    try:
+        return drain(failing(xs))
+    except ValueError as e:
+        return 'failed', e.args
+
+
+def drain_chained(xs):
+    return drain(chained(xs))
+
+
+def drain_broken(xs):
+    out = []
+    for x in evens(xs):
+        if x > 4:
+            break
+        out.append(x)
+    return out
+
+
+def drain_twice(xs):
+    g = evens(xs)
+    return drain(g), drain(g)
+"""
+
+
+def test_unknown_callees_and_generator_loops_are_the_interpreters_on_every_way_out(monkeypatch) -> None:
+    from .. import testing
+
+    monkeypatch.setattr(testing, 'hir_session', lambda **kw: hir_session(direct_entries=True, **kw))
+    ns: dict = {'__name__': 'paal_hir_stubs'}
+    exec(compile(_STUB_SRC, '<hir-stubs>', 'exec'), ns)  # noqa: S102
+    leaf, pair, loud, shy, called = ns['Leaf'], ns['Pair'], ns['Loud'], ns['Shy'], ns['Callable']
+    double, negate, describe = ns['double'], ns['negate'], ns['describe']
+
+    def tree() -> tuple:
+        return ([leaf(1), pair(leaf(2), leaf(3)), leaf(4), pair(pair(leaf(5), leaf(6)), leaf(7))],)
+
+    cases: list[tuple[str, list, list]] = [
+        ('render_all', [tree], [
+            lambda: ([],),
+            lambda: ([leaf(1), loud()],),          # a callee that raises
+            lambda: ([leaf(1), shy()],),           # ... that takes a default: not exactly its parameters
+            lambda: ([leaf(1), 3],),               # ... that has no such method
+            lambda: ([pair(leaf(1), loud())],),
+        ]),
+        ('apply', [([double, negate, describe], 3)], [
+            ([double, len], 'ab'),                 # a C function among them
+            lambda: ([double, called()], []),      # an instance called
+            ([double, ns['Box']], 2),              # a class called
+            ([negate], 'a'),                       # a callee that raises
+            ([lambda x, y: x], 1),                 # too few arguments
+        ]),
+        ('drain_countdown', [(5,)], [(0,), (1,), (2.5,), ('a',)]),
+        ('drain_evens', [([1, 2, 3, 4],)], [([],), ([1.5, 2.0],), (None,), ([2, 'a'],)]),
+        ('drain_failing', [([1, 2],)], [([1, -2, 3],), ([],), (None,)]),
+        ('drain_chained', [([1, 2, 3, 4],)], [([],), ([2, 'a'],)]),
+        ('drain_broken', [([2, 4, 6, 8],)], [([],), ([1, 3],), ([6],)]),
+        ('drain_twice', [([1, 2, 4],)], [([],)]),
+    ]
+    for name, typical, others in cases:
+        check(ns[name], typical, others)
+
+
+def test_a_generator_stepped_by_a_stub_is_seen_as_the_interpreter_shows_it() -> None:
+    # the generator's frame while it runs, its caller, and its state between steps
+    src = """
+import sys
+
+
+def watched(n):
+    for i in range(n):
+        f = sys._getframe()
+        yield f.f_code.co_name, f.f_back.f_code.co_name, f.f_lineno, i
+
+
+def watch(n):
+    g = watched(n)
+    seen = []
+    for item in g:
+        seen.append((item, g.gi_running, g.gi_frame.f_lineno, g.gi_suspended))
+    return seen, g.gi_frame, g.gi_running
+"""
+    ns: dict = {'__name__': 'paal_hir_stubs_watch'}
+    exec(compile(src, '<hir-stubs-watch>', 'exec'), ns)  # noqa: S102
+    watch = ns['watch']
+    want = watch(3)
+    with _session():
+        drive(watch, [(3,)])
+        for _ in range(50):
+            assert watch(3) == want
+        assert wait_jit_idle()
+        assert watch(3) == want and watch(0) == ([], None, False)
+
+
+def test_threads_step_generators_through_the_stub_each_on_its_own_bytecode() -> None:
+    ns: dict = {'__name__': 'paal_hir_stubs_threads'}
+    exec(compile(_STUB_SRC, '<hir-stubs-threads>', 'exec'), ns)  # noqa: S102
+    drain_evens, render_all, leaf, pair = ns['drain_evens'], ns['render_all'], ns['Leaf'], ns['Pair']
+    with _session():
+        drive(drain_evens, [([1, 2, 3, 4],)])
+        drive(render_all, [lambda: ([leaf(1), pair(leaf(2), leaf(3))],)])
+        for _ in range(50):
+            drain_evens([1, 2, 3, 4])
+        assert wait_jit_idle()
+        wrong: list = []
+
+        def work(k):
+            for i in range(2000):
+                if drain_evens([i, k, 2 * i]) != [x for x in (i, k, 2 * i) if x % 2 == 0]:
+                    wrong.append((k, i))
+                if render_all([leaf(k), pair(leaf(i), leaf(k))]) != (3, [k, i, k]):
+                    wrong.append((k, i, 'render'))
+
+        threads = [threading.Thread(target=work, args=(k,)) for k in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert not wrong, wrong[:5]

@@ -61,6 +61,7 @@ INSTRUMENTED_OPS: frozenset[str] = frozenset({
     'DELETE_ATTR',  # (owner) - the owner's type plans an elided AttributeError (docs/54)
     'LOAD_SUPER_ATTR',  # (global_super, class, self) - self's type plans the super lookup (docs/54)
     'STORE_SUBSCR',  # (value, container, sub) - list[int] stores (docs/45)
+    'GET_ITER',  # (iterable) - a loop made over a generator is stepped by resuming it directly (docs/80)
 })
 
 # opcodes whose single feedback word records the callee's code object instead of an operand type (docs/43)

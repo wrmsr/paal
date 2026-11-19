@@ -99,6 +99,7 @@ from ..lifting.errors import HirUnsupportedError
 from . import attributes as _attributes  # noqa: F401  (its rules)
 from . import calls as _calls  # noqa: F401  (its rules)
 from . import leaves as _leaves  # noqa: F401  (its rules)
+from .entries import FOR_ITER_STUB
 from .rules import RULES
 from .rules import Emitter
 
@@ -1297,13 +1298,23 @@ class Lowerer(Emitter):
             self._sync(term.state)
             self._lo._note(term.instr)  # noqa: SLF001
             exhausted, body = self._label(term.exhausted), self._label(term.body)
-            if self._graph.observed:
-                self._lo._lower_for_iter(term.instr, (exhausted, body))  # noqa: SLF001
-            else:
-                self._on_side_path(
-                    term.state,
-                    {exhausted: term.exhausted_at, body: term.body_at},
-                    lambda: self._lo._lower_for_iter(term.instr, (exhausted, body)))  # noqa: SLF001
+            # Where the loop has been seen made over a generator, its step is this engine's stub (lowering.entries:
+            # the generator's compiled code resumed directly; anything else, the runtime's step). The baseline's
+            # lowering calls the runtime's step by its name among the helpers: for this one instruction the stub
+            # goes by that name.
+            step = self._h['paal_for_iter']
+            if term.generator and self._direct_entries and FOR_ITER_STUB in self._h:
+                self._h['paal_for_iter'] = self._h[FOR_ITER_STUB]
+            try:
+                if self._graph.observed:
+                    self._lo._lower_for_iter(term.instr, (exhausted, body))  # noqa: SLF001
+                else:
+                    self._on_side_path(
+                        term.state,
+                        {exhausted: term.exhausted_at, body: term.body_at},
+                        lambda: self._lo._lower_for_iter(term.instr, (exhausted, body)))  # noqa: SLF001
+            finally:
+                self._h['paal_for_iter'] = step
         else:
             raise TypeError(term)
 

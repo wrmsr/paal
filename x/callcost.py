@@ -4,12 +4,14 @@ callcost.py --where VARIANT ... : where one iteration's instructions are, by fun
 Each variant is a loop over a list whose body makes one call of a tiny callee, handing it an object that exists
 already and dropping what comes back - no arithmetic, nothing allocated but what the call itself needs. It is run
 settled under the interpreter, the built-in optimizing tier, hir, and hir with direct entries (docs/80),
-single-stepped at two loop lengths, and the difference divided out: instructions an iteration, exact, with everything that does not scale with the loop
-cancelled. `empty` is the loop alone; the table prints each variant's cost over it.
+single-stepped at two loop lengths, and the difference divided out: instructions an iteration, exact, with
+everything that does not scale with the loop cancelled. `empty` is the loop alone; the table prints each variant's
+cost over it.
 
     spliced       a method that returns its argument: pure, so the optimizing tier splices it (no frame)
     method        a method that stores an attribute first: not spliced, called directly
     function      a module-level function that stores into a global list
+    poly          the storing method, of four classes in turn: no one callee at the site (its attribute load too)
     kw            the method, called with a keyword argument
     ex            the method, called with *args
     ex_kw         the method, called with *args and an empty **kwargs
@@ -77,6 +79,24 @@ class O:
             yield x
 
 
+class O1(O):
+    def store(self, x):
+        self.v = x
+        return x
+
+
+class O2(O):
+    def store(self, x):
+        self.v = x
+        return x
+
+
+class O3(O):
+    def store(self, x):
+        self.v = x
+        return x
+
+
 class P:
     def __init__(self, x):
         self.x = x
@@ -122,6 +142,11 @@ def function(n):
     o = O()
     for x in [o] * n:
         func(x)
+
+
+def poly(n):
+    for x in [O(), O1(), O2(), O3()] * (n // 4):
+        x.store(x)
 
 
 def kw(n):
@@ -230,7 +255,7 @@ def async_for(n):
 """
 
 VARIANTS = (
-    'empty', 'spliced', 'method', 'function', 'kw', 'ex', 'ex_kw', 'varargs', 'dunder_call', 'class_init',
+    'empty', 'spliced', 'method', 'function', 'poly', 'kw', 'ex', 'ex_kw', 'varargs', 'dunder_call', 'class_init',
     'class_call', 'prop', 'gen', 'await_empty', 'await_call', 'async_with', 'async_for',
 )
 # the variants whose loop is inside a coroutine: their base is that loop, not the plain one

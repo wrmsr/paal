@@ -106,6 +106,8 @@ class ForIter(Term):
     # the first instruction of the bytecode's block each way: where the interpreter goes on if it must
     exhausted_at: DecodedInstr
     body_at: DecodedInstr
+    # the loop has been seen made over a generator (the profile's finding at its GET_ITER)
+    generator: bool = False
 
     def successors(self) -> ta.Sequence[Block]:
         return (self.exhausted, self.body)
