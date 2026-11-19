@@ -127,6 +127,10 @@ fully soaked at milestones and at the end.**
    - Any per-local bitmask or "first N" structure gets a test at 31/32 and 63/64: a bare `jnz` on a 64-bit value
      tests its low 32 bits, and that left locals 32-63 wrong from docs/48 to docs/58 (write `cmp cnel x, 0` first; `jnz_nonnull`
      for pointers). An amd64 pass proves nothing here - `test` fuses on amd64 and not on arm64.
+   - **hir imports nothing of the built-in tier's** (docs/83): not `paal.baseline`, and nothing that imports it.
+     `paal/hir/tests/test_independence.py` fails on either, naming the chain. What both engines need goes in a
+     shared package (`paal/bytecode`, `paal/sites`, `paal/opinfo`, `paal/feedback`, `paal/cpy`, `paal/mir`); a
+     fast path the built-in tier has is written again as hir's own instruction, never borrowed.
 2. **Measured before committing** (section 5): four runs of `x/hirdiff.py`, four minutes. A typed `isinstance`
    committed unmeasured made one program 14% slower and threw away a validation round.
    **And timed before it is called better** (owner's rule since docs/80): `./python x/hirbench.py real --columns
@@ -245,7 +249,7 @@ Take them on a machine that is not saturated, or twice):
 | `./python x/hirsites.py [program ...]` | what became of the sites whose bodies hir spliced in: counted and kept (`quiet`), given up, still counting |
 | `./python x/hirarch.py <program> [top]` | hir's code for arm64 against amd64, function by function, statically: instructions, bytes, how much is constants put together |
 | `./python x/hirowners.py <program> [hir\|direct]` | whose the tracked objects' reference counts are after warm-up: this thread's, merged, another thread's |
-| `./python x/hirgeneric.py`, `x/hirwhynot.py`, `x/hirsteps.py`, `x/hircensus.py` | static generic counts; why bodies were not spliced; instructions per loop trip; what hir takes of the bench suites; what one call / await / `async with` costs |
+| `./python x/hirgeneric.py <program>`, `x/hirwhynot.py`, `x/hirsteps.py`, `x/hircensus.py` | what stays a bytecode instruction in hir's code, by opcode (static); why bodies were not spliced; instructions per loop trip; what hir takes of the bench suites; what one call / await / `async with` costs |
 
 - json_stream's count for the built-in tier itself moves 3% between runs; the others' by half a per cent.
 - Measure **one request** (`fn(1)`), not a whole bench call (minutes of single-stepping).

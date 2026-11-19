@@ -47,7 +47,7 @@ from ..lowering.entries import stubs
 from ..lowering.mirlowering import Lowerer
 from ..passes.base import Pass
 from ..passes.pipelines import default_passes
-from ..profiles.plans import PLAIN_CALLS
+from ..profiles.plans import NO_CALL_PLANS
 from ..profiles.plans import CallPlans
 from ..profiles.plans import SitePlans
 from ..profiles.sites import Profile
@@ -76,8 +76,9 @@ class Generated:
     generic: int  # ... and those that are
     leaves: int  # its typed instructions that can leave to the interpreter
     sides: int  # ... and those with a path of their own for what may run Python
-    global_cells: GlobalCacheCells | None  # what its LOAD_GLOBALs read through: kept for as long as the code
-    body_cells: GlobalCacheCells | None  # ... and the bodies spliced into it, theirs
+    # the cells its guards on globals read - its own and those of the bodies spliced into it: kept for as long as
+    # the code
+    body_cells: GlobalCacheCells | None
 
 
 def plan_sites(
@@ -85,7 +86,6 @@ def plan_sites(
         feedback: FeedbackBuffer,
         *,
         resolve_code: ta.Callable[[int], types.CodeType | None] | None = None,
-        global_forms: ta.Mapping[int, str] | None = None,
         global_dicts: tuple[int, int] | None = None,
         despecialize: ta.AbstractSet[int] = frozenset(),
 ) -> SitePlans | None:
@@ -93,13 +93,9 @@ def plan_sites(
     What is planned of `code`'s instructions before it is lifted, from its recorded feedback - this engine's own
     planning (docs/82): the planners every engine shares (paal.sites) asked directly, for what the lifter has
     instructions for. Its calls - the site's one known function, a builtin whose work is one step, an instance
-    called through its type's `__call__`, a C callable - and the cells its global reads go through, with the form
-    each read was found in and the pair of dicts the code is compiled for (`global_forms`, `global_dicts`: what
-    the runtime found of the code's globals, JitRuntime.globals_of). None where the code cannot be decoded.
-
-    Until docs/82 this was the built-in tier's code generator, run on every function up to where its plans are
-    made - the plans of its own inliner and its own fast paths among them, for the instructions its lowering,
-    embedded, then ran.
+    called through its type's `__call__`, a C callable - and the pair of globals and builtins dicts the code is
+    compiled for (`global_dicts`: the one pair the runtime found it running with, JitRuntime.globals_of). None
+    where the code cannot be decoded.
     """
 
     try:
@@ -127,29 +123,16 @@ def plan_sites(
             keep += [cls, func]
     c = plan_c_calls(decoded, feedback, taken | set(dunder))
 
-    # every LOAD_GLOBAL has a cell (docs/42) - the runtime's own memory where it can watch globals (docs/55: its
-    # watcher writes the cells)
-    reads = [i.offset for i in decoded.instrs if i.opinfo.name == 'LOAD_GLOBAL']
-    cells: GlobalCacheCells | None = None
-    if reads:
-        watchable = _rt.global_watch_available()
-        cells = GlobalCacheCells(
-            reads,
-            alloc=_rt.global_cells_alloc if watchable else None,
-            release=_rt.global_cells_release if watchable else None,
-        )
-    # the dicts the code runs with, where the runtime found exactly one pair: not once the entry's check of them
-    # has itself kept failing (its offset is then among `despecialize`)
+    # The dicts the code runs with, where the runtime found exactly one pair and can watch them (docs/55) - for
+    # code that reads a global at all, and not once the entry's check of them has itself kept failing (its offset
+    # is then among `despecialize`).
     watch_dicts = global_dicts if (
-        global_dicts is not None and cells is not None and cells.watchable and
-        decoded.instrs and decoded.instrs[0].offset not in despecialize
+        global_dicts is not None and _rt.global_watch_available() and
+        any(i.opinfo.name == 'LOAD_GLOBAL' for i in decoded.instrs) and
+        decoded.instrs[0].offset not in despecialize
     ) else None
-    forms = {
-        offset: form for offset, form in (global_forms or {}).items() if cells is not None and offset in cells.offsets}
     return SitePlans(
-        calls=CallPlans(known=known, c=c, builtin=builtin, others=frozenset(), plain=True, dunder=dunder),
-        global_cells=cells,
-        global_forms=forms,
+        calls=CallPlans(known=known, c=c, builtin=builtin, dunder=dunder),
         watch_dicts=watch_dicts,
         keepalive=tuple(keep),
     )
@@ -223,7 +206,7 @@ def build_graph(
         ),
         despecialize=despecialize,
         spliced=spliced,
-        calls=site_plans.calls if site_plans is not None else PLAIN_CALLS,
+        calls=site_plans.calls if site_plans is not None else NO_CALL_PLANS,
         # (what the rule for an instruction left as it is can run - lowering.generic - and after which of them a
         # debugger is asked after)
         runnable=generic.supported,
@@ -270,15 +253,6 @@ def generate(
         helpers[CALL_KNOWN] = made.known
         helpers[CALL_FOUND] = made.found
         helpers[FOR_ITER_STUB] = made.for_iter
-    globals_read = [
-        op.instr.offset
-        for b in graph.reachable() for op in b.ops
-        if isinstance(op, Generic) and op.instr.opinfo.name == 'LOAD_GLOBAL'
-    ]
-    if site_plans is not None and site_plans.global_cells is not None:
-        cells: GlobalCacheCells | None = site_plans.global_cells  # (the planner's: every planned global read's)
-    else:
-        cells = GlobalCacheCells(globals_read) if globals_read else None
     lowerer = Lowerer(
         graph,
         code,
@@ -288,7 +262,6 @@ def generate(
         header=(
             f'paal {KIND} {code.co_qualname}  {code.co_filename}:{code.co_firstlineno}  ({tgt.arch})'
         ) if comments else None,
-        global_cells=cells,
         site_plans=site_plans,
         force_leave=force.leave if force is not None else None,
         force_side=force.side if force is not None else None,
@@ -307,7 +280,7 @@ def generate(
     generic = sum(1 for op in ops if isinstance(op, Generic))
     return Generated(
         assemble(mir, tgt.arch), graph, format_graph(graph), len(ops) - generic, generic, lowerer.leaves,
-        lowerer.sides, cells, lowerer.body_cells)
+        lowerer.sides, lowerer.body_cells)
 
 
 def compile_code(
@@ -369,7 +342,6 @@ def compile_code(
         'site_counts': counts,
         'frame_guards': tuple(sorted(frame_guards)),
         'site_leaves': tuple(sorted(site_leaves)),
-        'global_cells': gen.global_cells,
         'body_cells': gen.body_cells,
         # (kept with the code: the plans, for a compile of the same made again; and what they bake by address)
         'site_plans': site_plans,

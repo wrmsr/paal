@@ -249,7 +249,7 @@ A list to check a plan against. Each has a reason above or in section 7.
 | Free-threaded CPython only; one pinned release (3.14.10t); internals used freely | docs/00, 35 |
 | The only native code is `paal/_rt`; no compiled dependencies; pyqbe and pyasm are the back end | 2026-11-10 |
 | Targets: Zen 2 and later (amd64 Linux), M4 and later (arm64, macOS and Linux). arm64 is as important as amd64 and cannot run here except emulated: every change must at least assemble for it, and must not use amd64-only tricks | 2026-11-08, -15 |
-| **hir never depends on baseline.** Shared machinery is extracted to neutral packages (`paal/bytecode`, `paal/sites`, `paal/opinfo`, `paal/cpy`, `paal/mir`) for both; baseline keeps running untouched until the owner removes it. `paal/hir/tests/test_independence.py` pins the ten names still imported; the list only shrinks | 2026-11-18 |
+| **hir never depends on baseline.** Shared machinery is extracted to neutral packages (`paal/bytecode`, `paal/sites`, `paal/opinfo`, `paal/cpy`, `paal/mir`) for both; baseline keeps running untouched until the owner removes it. **Done, docs/83 (2026-11-19):** `paal.hir` imports nothing from `paal.baseline` and nothing that does, and `paal/hir/tests/test_independence.py` holds it there (direct imports, and everything reached through what it imports; one module is not followed - `paal/runtime.py`, the session's runtime, which runs every engine and is the only module between the two: docs/83 section 4 on what it still takes from the built-in tier). Never add an import that makes that test fail | 2026-11-18, -19 |
 | **Inlined calls get no real frames.** Frame states with a parent chain; frames are made on the cold way out. Do not propose "cheap real frames" for inlined bodies | docs/73, 2026-11-18 |
 | No import hooks, no isolation of the compiler from the program | 2026-11-18 |
 | No hardening against misbehaving programs; skip the test | 2026-11-18 |
@@ -577,8 +577,11 @@ Read `paal/hir/__init__.py` and the header of `lifting/lifter.py` first. What ex
   (`class _Host(_Lowering)` in `lowering/mirlowering.py`) on "a frame put in order" first. This is what gave full
   coverage on day one, and it is **seam 2**, to be removed.
   **Removed, docs/82 (2026-11-19):** `Generic` is hir's own rule (`paal/hir/lowering/generic.py`: the
-  instruction's recipe run on the frame, the plain form). `_Host(_Lowering)` remains as scaffolding only - the
-  builder, the frame's bookkeeping, a generator's ends - and is the ONE name left in `test_independence.py`.
+  instruction's recipe run on the frame, the plain form). `_Host(_Lowering)` remained as scaffolding only - the
+  builder, the frame's bookkeeping, a generator's ends - the one name left in `test_independence.py`.
+  **Gone, docs/83 (2026-11-19):** the scaffolding is hir's own (`Lowerer` makes its builder and frame; the ends
+  of a block - raise, reraise, yield, send - are `paal/hir/lowering/ends.py`). **hir imports nothing of the
+  built-in tier's.**
 - **Plans**: where the built-in tier has a site plan hir has not made its own (known calls, C calls, its spliced
   bodies and getters, operator fast paths), hir asks that tier's planner (`baseline.codegen.codegen(plans_out=)`)
   and lowers the `Generic` under that plan. **Seam 1**, to be removed. Ten imported names in all, pinned by
@@ -588,7 +591,7 @@ Read `paal/hir/__init__.py` and the header of `lifting/lifter.py` first. What ex
   ("even if it results in a temporary perf loss"): at docs/82's end 5 to 8% on http_ping, marshal and
   sql_render and **22% on json_stream** (hir behind the built-in tier there), after four forms came back as
   hir's own. Time all four programs, always. docs/82 section 3 lists what is still the plain form - that
-  list, by cost, is the next work, with the last name.
+  list, by cost, is the next work (the owner, 2026-11-19: not to be started unasked; docs/83 section 5).
 - **Typed today**: int and float arithmetic and comparisons, truth tests, `is None`, locals, constants; attribute
   reads off instances (inline values, `__slots__`, class defaults behind instance values, NamedTuple fields, class
   constants through `self`), off classes (`Color.RED`, `Config.make(x)`) and off modules; method reads in both

@@ -28,8 +28,8 @@ from paal.tools import bench
 
 
 def _plan_kind(plans, offset: int) -> str | None:  # noqa: ANN001
-    # what this engine planned at the site (profiles.plans.SitePlans: its calls, its global cells). Since docs/82
-    # an instruction left as it is has no plan under it: it is the plain form (lowering.generic)
+    # what this engine planned at the site (profiles.plans.SitePlans: its calls). Since docs/82 an instruction
+    # left as it is has no plan under it: it is the plain form (lowering.generic)
     if plans is None:
         return None
     calls = plans.calls
@@ -38,8 +38,6 @@ def _plan_kind(plans, offset: int) -> str | None:  # noqa: ANN001
         if offset in planned:
             entry = planned[offset]
             return f'{kind}: {entry.kind}' if hasattr(entry, 'kind') else kind
-    if plans.global_cells is not None and offset in plans.global_cells.offsets:
-        return 'global_cell'
     return None
 
 

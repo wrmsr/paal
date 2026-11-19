@@ -173,8 +173,8 @@ class HirEngine:
             callees[callee] = fb
             return FeedbackProfile(fb)
 
-        # (each global read's form and the dicts the code runs with, as the built-in tier's compile is told them)
-        global_forms, global_dicts = runtime.globals_of(code, dicts)
+        # (the one pair of globals and builtins dicts the runtime found the code running with, if it found one)
+        _, global_dicts = runtime.globals_of(code, dicts)
         began = time.perf_counter()
         try:
             while True:
@@ -194,7 +194,6 @@ class HirEngine:
                             code,
                             feedback,
                             resolve_code=runtime.resolve_code,
-                            global_forms=global_forms,
                             global_dicts=global_dicts,
                             despecialize=despecialize,
                         ),

@@ -156,7 +156,7 @@ class CallRules:
         lf = self._l
         st = lf.state
         n_in = instr.oparg + 3
-        if lf.inline is not None or instr.offset in self._plans.others or len(st.stack) < n_in:
+        if lf.inline is not None or len(st.stack) < n_in:
             return False
         lf.call_out()
         window = st.stack[len(st.stack) - n_in:]
@@ -179,18 +179,14 @@ class CallRules:
         plans = self._plans
         if lf.inline is not None:
             return False  # (in a body with no frame: nothing may run Python there)
-        if instr.offset in plans.others:
-            return False
         builtin = plans.builtin.get(instr.offset)
         if builtin is not None and builtin.kind not in BUILTIN_KINDS:
-            if not plans.plain:
-                return False
-            builtin = None
+            builtin = None  # (a kind with no instruction of the graph's: a call like any other)
         st = lf.state
         nargs = instr.oparg
         n_in = nargs + 2
-        many = nargs > _C_ARGS_MAX
-        if len(st.stack) < n_in or (many and not plans.plain):
+        many = nargs > _C_ARGS_MAX  # (more than a C call is made with: a plain call, the window the frame's)
+        if len(st.stack) < n_in:
             return False
         # (asked before the frame is put in order for the call: what is known of the receiver's type holds up to it)
         callee, receiver = st.stack[-n_in].value, st.stack[-n_in + 1].value

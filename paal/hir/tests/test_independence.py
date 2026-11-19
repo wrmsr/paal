@@ -1,11 +1,23 @@
 """
-What paal.hir still imports from paal.baseline: a list that only gets shorter.
+paal.hir imports nothing from paal.baseline - and nothing that does.
 
 hir is to replace the baseline package, not stand on it. What both use lives in packages of its own (paal.bytecode,
-paal.sites, paal.opinfo, paal.feedback). hir was built with two shortcuts - the built-in tier's planner called for
-its plans, and its lowering embedded for every instruction hir had not typed - and both went in docs/82; what is
-listed here is the scaffolding of the second. A new import from the baseline package fails this test; removing one
-means removing its line here.
+paal.sites, paal.opinfo, paal.feedback, paal.cpy, paal.mir). hir was built with two shortcuts - the built-in tier's
+planner called for its plans, and its lowering embedded for every instruction hir had not typed - and this file
+held the list of names that came through them, which could only get shorter: ten, then five (docs/80), then one
+(docs/82), then none (docs/83). What it holds now is that it stays none:
+
+- no module of paal.hir - its tests and their helper included - imports paal.baseline;
+- and no module the engine imports does, however far in: the packages the two engines share are shared, not a
+  way round. (The engine and its test helper; its tests also use the session's tools, paal.tools, which time and
+  soak every engine.)
+
+One module is not followed: paal.runtime, the session's runtime. It runs every engine there is, the built-in tier
+among them - today it is the first tier, whose recorded profile hir compiles from, and where a request hir does not
+take goes; and the runtime keeps, with that tier's code (paal.baseline.inline), which globals and builtins a code
+object runs with. That is the session's dependence on the built-in tier, and hir's only through the session: an
+engine handed work by a runtime, not an importer of the other engine. It is the one module there is between the
+two - with it followed, this test names it; with any other way round, this test fails.
 """
 import ast
 import os.path
@@ -16,62 +28,124 @@ from ... import hir
 ##
 
 
-# module (relative to paal/hir) -> the names it imports from paal.baseline, as 'module.name'
-STILL_IMPORTED: dict[str, set[str]] = {
-    # The object this engine's lowering was built around (docs/74), now down to what is not an instruction's
-    # lowering at all: the function's builder and its frame, constants pinned, the stack pointer's store, and the
-    # ends of a generator (yield, send, raise, reraise), a float's arithmetic, the entry's checks, the way out to
-    # the interpreter. No instruction of the graph is lowered by it since docs/82 (lowering.generic), and nothing
-    # is planned by the built-in tier's code generator (runtime.compiling.plan_sites).
-    'lowering/mirlowering.py': {
-        'lowering._Lowering',
-    },
-}
+# The session's runtime (above): reached from hir - an engine is driven by it and asks it for profiles - and not
+# followed from there. Nothing else is left out: not paal's root package, its api, its test helpers.
+SESSION = frozenset({'paal.runtime'})
+
+_PAAL = os.path.dirname(os.path.dirname(os.path.abspath(hir.__file__)))  # .../paal
 
 
-def _baseline_imports() -> dict[str, set[str]]:
+def _path(module: str) -> str | None:
+    """The source file of a module of paal's, by its dotted name: None where there is none (a name in a module)."""
+
+    base = os.path.join(os.path.dirname(_PAAL), *module.split('.'))
+    for candidate in (base + '.py', os.path.join(base, '__init__.py')):
+        if os.path.exists(candidate):
+            return candidate
+    return None
+
+
+def _module(path: str) -> str:
+    rel = os.path.relpath(path, os.path.dirname(_PAAL))[:-len('.py')].replace(os.sep, '.')
+    return rel.removesuffix('.__init__')
+
+
+def _imports(path: str) -> set[str]:
+    """What a source file imports of paal: each module named, and each name imported from one (it may be a module)."""
+
+    module = _module(path)
+    package = module if path.endswith('__init__.py') else module.rpartition('.')[0]
+    with open(path) as f:
+        tree = ast.parse(f.read())
+    out: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            out.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                base = package.split('.')
+                base = base[:len(base) - (node.level - 1)]
+                source = '.'.join([*base, *([node.module] if node.module else [])])
+            else:
+                source = node.module or ''
+            out.add(source)
+            out.update(f'{source}.{alias.name}' for alias in node.names)
+    return {m for m in out if m == 'paal' or m.startswith('paal.')}
+
+
+def _is_baseline(module: str) -> bool:
+    return module == 'paal.baseline' or module.startswith('paal.baseline.')
+
+
+def _hir_sources(*, tests: bool) -> list[str]:
     root = os.path.dirname(os.path.abspath(hir.__file__))
-    found: dict[str, set[str]] = {}
-    for where, dirs, files in os.walk(root):
-        dirs[:] = [d for d in dirs if d not in ('tests', '__pycache__')]
-        for name in files:
-            if not name.endswith('.py'):
-                continue
-            path = os.path.join(where, name)
-            rel = os.path.relpath(path, root)
-            # this module's package, as the dotted path under `paal`: 'hir.runtime' for hir/runtime/compiling.py
-            package = ['hir', *os.path.dirname(rel).split(os.sep)] if os.path.dirname(rel) else ['hir']
-            with open(path) as f:
-                tree = ast.parse(f.read())
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    for alias in node.names:
-                        if alias.name.startswith('paal.baseline'):
-                            found.setdefault(rel, set()).add(alias.name.removeprefix('paal.baseline').lstrip('.'))
-                elif isinstance(node, ast.ImportFrom):
-                    if node.level:
-                        base = ['paal', *package][:len(package) + 1 - (node.level - 1)]
-                        module = '.'.join([*base, *((node.module or '').split('.') if node.module else [])])
-                    else:
-                        module = node.module or ''
-                    if module == 'paal.baseline' or module.startswith('paal.baseline.'):
-                        inner = module.removeprefix('paal.baseline').lstrip('.')
-                        for alias in node.names:
-                            found.setdefault(rel, set()).add(f'{inner}.{alias.name}' if inner else alias.name)
-                    elif module == 'paal':
-                        for alias in node.names:
-                            if alias.name == 'baseline':
-                                found.setdefault(rel, set()).add('')
-    return found
+    return [
+        os.path.join(where, name)
+        for where, dirs, files in os.walk(root)
+        if '__pycache__' not in where and (tests or os.path.basename(where) != 'tests')
+        for name in files
+        if name.endswith('.py')
+    ]
 
 
-def test_what_hir_imports_from_baseline_is_only_what_is_listed() -> None:
-    found = _baseline_imports()
-    listed = {os.path.join(*rel.split('/')): names for rel, names in STILL_IMPORTED.items()}
-    assert found == listed
+def test_no_module_of_hir_imports_baseline() -> None:
+    found = {
+        os.path.relpath(path, _PAAL): sorted(m for m in _imports(path) if _is_baseline(m))
+        for path in _hir_sources(tests=True)
+    }
+    assert {rel: names for rel, names in found.items() if names} == {}
 
 
-def test_the_graph_its_passes_the_lifter_and_the_profiles_import_nothing_of_baseline() -> None:
-    # (docs/73's dependency rule: a graph is built, transformed, printed and verified with no engine under it)
-    inner = ('ir', 'passes', 'lifting', 'profiles')
-    assert not [rel for rel in _baseline_imports() if rel.split(os.sep)[0] in inner]
+def test_nothing_hir_imports_reaches_baseline() -> None:
+    # Every module reached from the engine's own - its test helper too, its tests not: they drive it with the
+    # session's tools (paal.tools), which run every engine - the session's runtime not followed: how each was
+    # first reached.
+    reached: dict[str, str | None] = {}
+    work: list[tuple[str, str | None]] = [(_module(path), None) for path in _hir_sources(tests=False)]
+    while work:
+        module, via = work.pop()
+        if module in reached:
+            continue
+        path = _path(module)
+        if path is None:
+            continue  # (a name imported from a module, not a module)
+        reached[module] = via
+        if module in SESSION:
+            continue
+        work.extend((m, module) for m in _imports(path) if m not in reached)
+
+    def chain(module: str) -> str:
+        links = [module]
+        while (via := reached[links[-1]]) is not None:
+            links.append(via)
+        return ' <- '.join(links)
+
+    assert [chain(m) for m in sorted(reached) if _is_baseline(m)] == []
+    # (and the walk went somewhere: the packages hir shares are among what it found, and the runtime it stops at)
+    assert {'paal.sites.calls', 'paal.cpy.builder', 'paal.opinfo.intrinsics', 'paal.mir.nodes'} <= set(reached)
+    assert SESSION <= set(reached)
+
+
+def test_the_runtime_is_the_only_module_between_the_two() -> None:
+    # what the exclusion above leaves out, said outright: of the modules hir reaches, the session's runtime is the
+    # one that imports the built-in tier - so that a second one cannot appear behind it unnoticed
+    reached: set[str] = set()
+    work = [_module(path) for path in _hir_sources(tests=False)]
+    while work:
+        module = work.pop()
+        path = _path(module)
+        if module in reached or path is None or _is_baseline(module):
+            continue
+        reached.add(module)
+        work.extend(_imports(path))
+    importers = sorted(
+        m for m in reached
+        if any(_is_baseline(i) for i in _imports(check_path(m)))
+    )
+    assert importers == sorted(SESSION)
+
+
+def check_path(module: str) -> str:
+    path = _path(module)
+    assert path is not None, module
+    return path

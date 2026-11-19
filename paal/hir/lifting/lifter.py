@@ -251,11 +251,9 @@ class Lifter(Lifting):
             profiles: ta.Callable[[types.CodeType], Profile | None] | None = None,
             observed: bool = False,
             dicts: tuple[dict, dict] | None = None,
-            fused: ta.Mapping[int, int] | None = None,
             watched: bool = False,
             despecialize: ta.AbstractSet[int] = frozenset(),
             calls: CallPlans = NO_CALL_PLANS,
-            planned: ta.AbstractSet[int] = frozenset(),
             spliced: SplicedSites = NO_SPLICED_SITES,
             runnable: ta.Callable[[DecodedInstr], bool] | None = None,
             calls_python: ta.Callable[[DecodedInstr], bool] | None = None,
@@ -283,11 +281,6 @@ class Lifter(Lifting):
         # every resumption comes in through the same entry, and the check with it.
         self._watched = watched and dicts is not None
 
-        # The plain-form method reads the built-in tier's planner has a method cache for, each with the PUSH_NULL
-        # after it (docs/52, docs/76): `check.state(x)` on an import-bound instance, which the compiler does not
-        # emit in the method form. LOAD_ATTR's offset -> PUSH_NULL's. Lifted as one generic instruction that pushes
-        # the pair a call takes - the function and the instance, no bound method made - the PUSH_NULL as nothing.
-        self._fused = dict(fused or {})
         # The PUSH_NULL the read just lifted has done the work of: the very next instruction, lifted as nothing.
         # Said per lift and taken at once - a body spliced in is lifted again at every call site of its function,
         # and what one lift of a read did is not what the next must do.
@@ -304,7 +297,8 @@ class Lifter(Lifting):
         # across calls, and is wrong for a frame something does look at: an exception passing through makes the
         # frame object (its traceback's), and so does whatever walks the stack - logging, for one - and from then on
         # every such guard leaves. `observed`: nothing is asked; after anything that can run Python the frame is
-        # read again - locals and stack - as the baseline tier reads it. For a function whose guards keep leaving.
+        # read again - locals and stack - from where the interpreter keeps them. For a function whose guards keep
+        # leaving.
         self._observed = observed
         # locals are read again after Python ran, where they can be, in place of the guard (`_forget_locals`); the
         # observed form reads everything again as it is
@@ -345,7 +339,7 @@ class Lifter(Lifting):
         self._sites: dict[int, tuple[DecodedBlock, int]] = {}
         self._attributes = AttributeRules(self)
         self._calls = CallRules(self, calls)
-        self._leaves = LeafRules(self, planned)
+        self._leaves = LeafRules(self)
 
     # what a rule works through (Lifting)
 
@@ -780,16 +774,14 @@ class Lifter(Lifting):
             instr: DecodedInstr,
             *,
             then: DecodedInstr | None = None,
-            more_out: int = 0,
     ) -> Generic:
         # `then`: where the interpreter goes on if Python ran in the instruction and may have written this frame's
-        # locals - the next instruction unless said; a branch's two ways are the caller's to guard. `more_out`: what
-        # it pushes beyond what the instruction itself does (a read fused with the PUSH_NULL after it: one)
+        # locals - the next instruction unless said; a branch's two ways are the caller's to guard.
         oi = instr.opinfo
         if self._inline is not None:
             raise NotInlinedError(oi.name)
         n_in = oi.pops(instr.oparg)
-        n_out = oi.pushes(instr.oparg) + more_out
+        n_out = oi.pushes(instr.oparg)
         if self._runnable is not None and not self._runnable(instr):
             raise HirUnsupportedError('generic', f'{oi.name} at {instr.offset}')
         quiet = self._runs_no_python(instr)
@@ -826,24 +818,6 @@ class Lifter(Lifting):
         # (an instruction that writes the frame's locals stays the lifter's to follow: `_generic`)
         if instr.opinfo.name in _LOCAL_WRITERS or not self._leaves.leaf(instr):
             self._generic(instr)
-
-    def _fuse(self, instr: DecodedInstr) -> bool:
-        """A plain-form method read and the PUSH_NULL after it as one generic instruction (see `_fused`)."""
-
-        null_at = self._fused.get(instr.offset)
-        if null_at is None or self._inline is not None or (instr.oparg & 1):
-            return False
-        at = self._at[instr.offset] + 1
-        if at + 1 >= len(self._ordered):
-            return False
-        null = self._ordered[at]
-        if null.offset != null_at or null.opinfo.name != 'PUSH_NULL' or f'bb{null.offset}' in self._by_label:
-            return False  # (not the very next instruction of the same block: nothing to fuse)
-        # where Python ran in the read the interpreter goes on *past* the PUSH_NULL: the frame has the pair already
-        self._null_done = (self._code, null.offset)
-        self._graph.fused.add(instr.offset)
-        self._generic(instr, then=self._ordered[at + 1], more_out=1)
-        return True
 
     @staticmethod
     def _runs_no_python(instr: DecodedInstr) -> bool:
@@ -1108,8 +1082,6 @@ class Lifter(Lifting):
         elif name == 'STORE_ATTR' and self._attributes.store(instr):
             pass
         elif name == 'DELETE_ATTR' and self._attributes.delete(instr):
-            pass
-        elif name == 'LOAD_ATTR' and self._fuse(instr):
             pass
         elif name == 'LOAD_DEREF' and self._load_deref(instr):
             pass
@@ -2241,18 +2213,16 @@ def lift(
         profiles: ta.Callable[[types.CodeType], Profile | None] | None = None,
         observed: bool = False,
         dicts: tuple[dict, dict] | None = None,
-        fused: ta.Mapping[int, int] | None = None,
         watched: bool = False,
         despecialize: ta.AbstractSet[int] = frozenset(),
         calls: CallPlans = NO_CALL_PLANS,
-        planned: ta.AbstractSet[int] = frozenset(),
         spliced: SplicedSites = NO_SPLICED_SITES,
         runnable: ta.Callable[[DecodedInstr], bool] | None = None,
         calls_python: ta.Callable[[DecodedInstr], bool] | None = None,
 ) -> Graph:
     return Lifter(
         code, decoded,
-        nlocalsplus=nlocalsplus, profile=profile, profiles=profiles, observed=observed, dicts=dicts, fused=fused,
-        watched=watched, despecialize=despecialize, calls=calls, planned=planned, spliced=spliced,
+        nlocalsplus=nlocalsplus, profile=profile, profiles=profiles, observed=observed, dicts=dicts,
+        watched=watched, despecialize=despecialize, calls=calls, spliced=spliced,
         runnable=runnable, calls_python=calls_python,
     ).lift()

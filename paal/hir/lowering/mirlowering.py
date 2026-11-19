@@ -1,12 +1,15 @@
 """
 The graph to MIR.
 
-A typed instruction is lowered here, on its values where they are. A generic instruction is the baseline tier's
-lowering of the bytecode instruction (paal.baseline.lowering), which works on the frame: the frame is first made what
-the instruction's frame state says - each stack entry stored to its slot unless the slot is known to hold it already,
-the stack pointer set - and what the instruction leaves in the frame is what the `LoadStack`s after it read. Its
-errors go where the baseline's go: to the frame's exit, or through a landing pad into a handler - and a handler's
-block is, here, the interpreter taking the frame over at the handler's first instruction.
+A typed instruction is lowered here, on its values where they are. An instruction left as it is works on the frame
+(lowering.generic): the frame is first made what the instruction's frame state says - each stack entry stored to
+its slot unless the slot is known to hold it already, the stack pointer set - and what the instruction leaves in
+the frame is what the `LoadStack`s after it read. What raises goes to the frame's exit, or through a landing pad
+into a handler - a block of the graph, or, one the graph does not have, the interpreter taking the frame over at
+the handler's first instruction.
+
+Everything in the function is this engine's (docs/83): the builder and the frame it works on, the constants it
+pins, the pads, the ends of a block (lowering.ends), the way out to the interpreter.
 
 An instruction that leaves (a guard that fails) goes to a block of its own, laid out cold, that puts the frame's
 operand stack back - a machine number boxed on the way - and returns the runtime's deopt sentinel: the interpreter
@@ -17,15 +20,14 @@ nothing that can collect or run Python (allocating an int or a float is neither)
 one of those that bring the frame up to date first.
 """
 import ctypes
+import sys
 import types
 import typing as ta
 
 from ... import _rt
-from ...baseline.lowering import _Lowering
 from ...bytecode.decoding import DecodedInstr
 from ...bytecode.decoding import HandlerInfo
 from ...cpy.builder import FrameFunctionBuilder
-from ...cpy.conventions import C_CALL_MAX_ARGS
 from ...cpy.conventions import DEOPT_SENTINEL
 from ...cpy.conventions import ERROR_LABEL
 from ...cpy.conventions import ERROR_RAW_LABEL
@@ -102,6 +104,10 @@ from . import attributes as _attributes  # noqa: F401  (its rules)
 from . import calls as _calls  # noqa: F401  (its rules)
 from . import generic
 from . import leaves as _leaves  # noqa: F401  (its rules)
+from .ends import raise_varargs
+from .ends import reraise
+from .ends import send
+from .ends import yield_value
 from .entries import layout as entry_layout
 from .loops import Step
 from .loops import for_iter
@@ -130,6 +136,13 @@ _OOM_MESSAGE = ctypes.create_string_buffer(b'paal: out of memory in compiled cod
 
 _Held: ta.TypeAlias = dict[int, StackEntry]  # frame slot -> the stack entry it is known to hold
 
+# the two bools, by address: a flag is made the one or the other by arithmetic
+_PY_TRUE_ADDR = id(True)
+_PY_FALSE_ADDR = id(False)
+
+# sys._is_immortal (3.14): is the object immortal now - and so for good
+_is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
+
 # the runtime's refill of a global cell's watched word, as a compile calls it (the thread stays attached)
 _WATCH_REFILL = ctypes.PYFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)
 _WATCHED_WORD = 3 * 8  # where in a global cell the watched word is (PaalGlobalCell.ref)
@@ -139,19 +152,6 @@ _CAN_LEAVE = (
     UnboxInt, UnboxFloat, IntBinary, FloatBinary, GuardNoFrameObject, Release,
     GuardType, GuardUnshadowed, LoadField, GuardFunction, BoolOf, GuardIs, GuardGlobal,
 )
-
-
-class _Host(_Lowering):
-    """
-    The baseline lowering, kept to lower one generic instruction at a time into this compile's function.
-
-    Its two instructions that run Python only on a side path of their own - FOR_ITER, and a back-edge's periodic
-    check - are this engine's since docs/81 (lowering.loops), and with them went the baseline's hooks for such
-    paths: nothing it lowers here has locals pending across it (its deferred-locals machinery is off).
-    """
-
-    def _fl_active(self) -> bool:
-        return False
 
 
 class _Refill(ta.NamedTuple):
@@ -171,6 +171,9 @@ class _Pad(ta.NamedTuple):
     depth: int   # the frame's stack depth at the raise
     offset: int  # the instruction's bytecode offset (pushed where the handler wants the faulting offset)
     traceback: bool = True  # the frame enters the exception's traceback here (not where it is raised again as it came)
+    # the faulting instruction a handler is given is where the frame's instruction pointer is - a RERAISE has just
+    # put it back to where the exception was first raised - and not this instruction (docs/70)
+    restored: bool = False
 
 
 class _Leaving(ta.NamedTuple):
@@ -190,7 +193,6 @@ class Lowerer(Emitter):
             name: str,
             notes: dict[int, str] | None = None,
             header: str | None = None,
-            global_cells: GlobalCacheCells | None = None,
             site_plans: SitePlans | None = None,
             force_leave: int | None = None,
             force_side: int | None = None,
@@ -216,25 +218,23 @@ class Lowerer(Emitter):
         self._graph = graph
         self._h = helpers
         self._names: tuple[str, ...] = code.co_names
-        self._lo = _Host(
-            graph.decoded,
-            nlocalsplus=graph.nlocalsplus,
-            helpers=helpers,
-            name=name,
-            consts=code.co_consts,
-            names=code.co_names,
-            direct_calls=True,
-            notes=notes,
-            header=header,
-            # the LOAD_GLOBALs that stay bytecode instructions read through the baseline's self-filling cells
-            # (docs/42): the versions of the dicts' keys compared, one load - or, where the planner found the one
-            # pair of dicts the code runs with, through the cells' watched word (docs/55): one load and no
-            # comparison, behind the check `lower` makes at entry
-            global_cells=global_cells,
-            global_forms=site_plans.global_forms if site_plans is not None else None,
-            watch_dicts=self._watch_dicts_of(site_plans),
-        )
-        self._b = self._lo._b  # noqa: SLF001
+        # the function being made, and the frame it runs as: the two things its code is called with
+        self._b = FrameFunctionBuilder(name)
+        if notes is not None:
+            self._b.fn.meta['comments'] = True  # (docs/47: bytecode notes and the graph's headings, in the asm)
+        self._notes = notes
+        self._header = header
+        self._frame = self._b.param('frame')
+        self._tstate = self._b.param('tstate')
+        self._lp: Temp = Temp('lp')  # the frame's localsplus (lower())
+        self._k = 0  # labels made
+        # the breaker word's version at entry, for the checks after calls and on back-edges (lower())
+        self._entry_ivers: Temp | None = None
+        # a word where the runtime leaves what a SEND came back with (lower(), where the graph has one)
+        self._send_home: Temp | None = None
+        # the pair of globals and builtins dicts the code is compiled for, by address, where there is one
+        # (docs/55): checked against the frame's at entry
+        self._watch_dicts = site_plans.watch_dicts if site_plans is not None else None
         self._nlp = graph.nlocalsplus
         self._first_at = {b.offset: b.instrs[0] for b in graph.decoded.blocks}
 
@@ -249,7 +249,7 @@ class Lowerer(Emitter):
         self._scratch: Temp | None = None  # words for the instructions that ask (Op.SCRATCH)
         self._callee_home: Temp | None = None
         self._resumed_home: Temp | None = None
-        self._pads: dict[tuple[int, int, int, int, bool], str] = {}
+        self._pads: dict[tuple[int, int, int, int, bool, bool], str] = {}
         self._pad_specs: list[_Pad] = []
         self._homes: dict[Phi, Temp] = {}
         self._held: _Held = {}
@@ -263,7 +263,7 @@ class Lowerer(Emitter):
             op for block in graph.reachable() for op in block.ops if isinstance(op, (GuardGlobal, ReadGlobal))]
         self._body_cell: dict[GuardGlobal | ReadGlobal, int] = {}
         self.body_cells: GlobalCacheCells | None = None
-        checked = self._lo._watch_dicts  # noqa: SLF001
+        checked = self._watch_dicts
         if any(guard.own and (id(guard.globals), id(guard.builtins)) != checked for guard in guards):
             # (the lifter and this must agree on which dicts the entry checks: never code without that check)
             raise HirUnsupportedError('global', "a guard on the function's own globals, and no check of them at entry")
@@ -292,14 +292,6 @@ class Lowerer(Emitter):
         self._k = 0
         self._oom: str | None = None
 
-    @staticmethod
-    def _watch_dicts_of(plans: SitePlans | None) -> tuple[int, int] | None:
-        if plans is None or plans.watch_dicts is None:
-            return None
-        # (a generator's code too: its frame comes back in at this code's entry at every resumption, and the check
-        # is made each time - see `lower`)
-        return plans.watch_dicts
-
     # what a rule emits through (Emitter)
 
     @property
@@ -322,37 +314,37 @@ class Lowerer(Emitter):
         self._must(flag, state)
 
     def helper(self, name: str) -> Temp:
-        return self._lo._fnptr(self._h[name])  # noqa: SLF001
+        return self._b.copy(self._h[name])
 
     def has_helper(self, name: str) -> bool:
         return name in self._h
 
     def fn(self, addr: int) -> Temp:
-        return self._lo._fnptr(addr)  # noqa: SLF001
+        return self._b.copy(addr)
 
     def address(self, name: str) -> int:
         return self._h[name]
 
     def set_sp(self, depth: int) -> None:
-        self._lo._sync_sp(depth)  # noqa: SLF001
+        self._set_sp(depth)
 
     def const(self, obj: object) -> MirValue:
-        return self._lo._pinned_const(obj)  # noqa: SLF001
+        return self._pinned(obj)
 
     def bool_ref(self, flag: MirValue) -> MirValue:
         return self._bool_ref(flag)
 
     @property
     def tstate(self) -> MirValue:
-        return self._lo._tstate  # noqa: SLF001
+        return self._tstate
 
     @property
     def frame(self) -> MirValue:
-        return self._lo._frame  # noqa: SLF001
+        return self._frame
 
     @property
     def entry_breaker(self) -> MirValue:
-        return check.not_none(self._lo._entry_ivers)  # noqa: SLF001
+        return check.not_none(self._entry_ivers)
 
     @property
     def trips(self) -> Temp:
@@ -377,6 +369,10 @@ class Lowerer(Emitter):
         return self._names
 
     @property
+    def send_home(self) -> Temp:
+        return check.not_none(self._send_home)
+
+    @property
     def scratch(self) -> Temp:
         return check.not_none(self._scratch)
 
@@ -397,55 +393,81 @@ class Lowerer(Emitter):
         depth = len(state.stack) - inputs
         self._forget_from(depth)
         if popped:
-            self._lo._sync_sp(depth)  # noqa: SLF001
+            self._set_sp(depth)
 
     def left(self, depth: int, value: Value, ref: MirValue) -> None:
         self._b.store(ref, self._slot(self._nlp + depth), ty=Ty.L)
         self._held[self._nlp + depth] = StackEntry(value, True)
-        self._lo._sync_sp(depth + 1)  # noqa: SLF001
+        self._set_sp(depth + 1)
 
-    def raised(self, instr: DecodedInstr, state: FrameState, *, taken: int = 0, traceback: bool = True) -> str:
+    def raised(
+            self,
+            instr: DecodedInstr,
+            state: FrameState,
+            *,
+            taken: int = 0,
+            traceback: bool = True,
+            restored: bool = False,
+    ) -> str:
+        # No handler around the instruction: the frame's exit (NULL returned; the runtime unwinds). Else a landing
+        # pad that unwinds to the handler and goes into it - one for each handler, depth and faulting instruction,
+        # emitted after every block (`lower`). The instruction matters only to a handler that is given it (`lasti`),
+        # and not where it is read back from the frame (`restored`).
         h = instr.handler
         if h is None:
             return ERROR_LABEL if traceback else ERROR_RAW_LABEL
         depth = len(state.stack) - taken
-        key = (h.target, h.level, depth, instr.offset if h.lasti else -1, traceback)
+        restored = restored and h.lasti
+        key = (h.target, h.level, depth, instr.offset if h.lasti and not restored else -1, traceback, restored)
         label = self._pads.get(key)
         if label is None:
             label = self._pads[key] = self._cont(cold=True)
-            self._pad_specs.append(_Pad(label, h, depth, instr.offset, traceback))
+            self._pad_specs.append(_Pad(label, h, depth, instr.offset, traceback, restored))
         return label
 
     def land(self, landing: Landing, state: FrameState) -> None:
         self._land(landing, state)
 
     def _emit_pad(self, pad: _Pad) -> None:
-        # A landing pad (this engine's own; the baseline's instructions have theirs): what the interpreter's unwinder
-        # does for an instruction that raised under a handler. The frame enters the traceback; the exception is
-        # taken first, so that nothing the unwinding gives up can lose it; the stack is unwound to the handler's
-        # level; the faulting offset is pushed where the handler wants it, then the exception; and the handler -
-        # a block of the graph, entered from the frame - is gone to.
+        # A landing pad: what the interpreter's unwinder does for an instruction that raised under a handler. The
+        # frame enters the traceback (ceval's `error:` - not for an exception raised again as it came); the
+        # exception is taken first, so that nothing the unwinding gives up can lose it; the stack is unwound to the
+        # handler's level, each slot emptied and given up (one may be empty already); the faulting instruction is
+        # pushed where the handler is given it, then the exception; and the handler - a block of the graph,
+        # entered from the frame - is gone to.
         b = self._b
         h = pad.handler
         b.heading('hir (handler)', here=False)
         b.block(pad.label, cold=True)
         if pad.traceback:
-            b.call(
-                self.helper('paal_traceback_here'),
-                [(Ty.L, self._lo._tstate), (Ty.L, self._lo._frame)], ty=None)  # noqa: SLF001
+            self._traceback_here()
         exc = check.not_none(b.call(
-            self.helper('PyErr_GetRaisedException'), [(Ty.L, self._lo._tstate)], ty=Ty.L))  # noqa: SLF001
+            self.helper('PyErr_GetRaisedException'), [(Ty.L, self._tstate)], ty=Ty.L))
         above = pad.depth - h.level
         if above > 0:
             b.call(
                 self.helper('paal_close_slots'),
                 [(Ty.L, self._slot(self._nlp + h.level)), (Ty.L, MirConst(above))], ty=None)
         slot = h.level
-        if h.lasti:
+        if h.lasti and pad.restored:
+            # The unwinder pushes where the frame's instruction pointer is. For an error that is the faulting
+            # instruction (below). For a RERAISE with an oparg it is the `lasti` that instruction has just put
+            # back - the original fault, carried from each cleanup handler to the one around it - and not the
+            # RERAISE's own place (docs/70): a constant here left the frame, after the outer handler's RERAISE,
+            # pointing into the inner cleanup, and `tb_frame.f_lineno` said so.
+            ip = b.load(b.add(self._frame, _OBJ.frame_instr_ptr_offset), ty=Ty.L)
+            index = b.div(b.sub(ip, b.bytecode), _OBJ.codeunit_size)
+            b.store(
+                b.add(b.mul(index, _OBJ.stackref_int_scale), _OBJ.stackref_int_tag),
+                self._slot(self._nlp + slot), ty=Ty.L)
+            slot += 1
+        elif h.lasti:
+            # (as the unwinder pushes it - the tagged int of the instruction's index - so that a frame the
+            # interpreter takes over inside the handler has the stack it expects, docs/41)
             b.store(MirConst(_OBJ.tag_int(pad.offset // _OBJ.codeunit_size)), self._slot(self._nlp + slot), ty=Ty.L)
             slot += 1
         b.store(b.sr_steal(exc), self._slot(self._nlp + slot), ty=Ty.L)
-        self._lo._sync_sp(slot + 1)  # noqa: SLF001
+        self._set_sp(slot + 1)
         b.jmp(f'bb{h.target}')
 
     # small things
@@ -454,10 +476,69 @@ class Lowerer(Emitter):
         return f'h{block.number}'
 
     def _cont(self, *, cold: bool = False) -> str:
-        return self._lo._new_cont(cold=cold)  # noqa: SLF001
+        # a label for where an instruction's code goes on; `cold` lays its block out after the hot ones (docs/54) -
+        # as is any made while a cold block is being emitted (the branches of a path already out of line)
+        self._k += 1
+        label = f'k{self._k}'
+        if cold or self._b.cur_cold:
+            self._b.mark_cold(label)
+        return label
 
     def _slot(self, index: int) -> Temp:
-        return self._lo._slot_addr(index)  # noqa: SLF001
+        """The address of the frame's slot `index` - a local's, or one of the operand stack's above them."""
+
+        return self._b.add(self._lp, index * 8)
+
+    def _set_sp(self, depth: int) -> None:
+        """The frame's stack pointer: its operand stack is `depth` entries, as far as anything looking can tell."""
+
+        self._b.set_stacktop(self._nlp + depth)
+
+    def _pinned(self, obj: ta.Any) -> MirValue:
+        # an object the code names by address - a constant of the code's, a singleton - as a tagged stack reference,
+        # declared immortal when it is: this build interns and immortalizes every constant but a nested code
+        # object, and what is immortal needs no reference taken where it is returned or stored (docs/56)
+        return self._b.sr_pinned(id(obj), immortal=_is_immortal(obj))
+
+    def _note(self, instr: DecodedInstr) -> None:
+        # a bytecode instruction's comment, when comments are on (docs/47)
+        if self._notes is not None:
+            self._b.comment(self._notes.get(instr.offset, f'{instr.offset} {instr.opinfo.name}'))
+
+    def _hand_over(self, instr: DecodedInstr) -> None:
+        """
+        The whole frame given to the interpreter at `instr`'s boundary, where it is in order as it stands - its
+        locals and operand stack in their slots: the stack pointer at the instruction's depth, the instruction
+        pointer at it (past nothing: an EXTENDED_ARG before it is read again, docs/43), and the sentinel returned
+        that whoever entered this code takes the frame over on.
+        """
+
+        self._set_sp(instr.stack_depth)
+        self._b.set_instr_ptr(instr.resume_offset)
+        self._b.ret(DEOPT_SENTINEL)
+
+    def _traceback_here(self) -> None:
+        self._b.call(self.helper('paal_traceback_here'), [(Ty.L, self._tstate), (Ty.L, self._frame)], ty=None)
+
+    def _float_binary(self, op: str, left: MirValue, right: MirValue, miss: str) -> MirValue:
+        # One float operation on two doubles, exactly as float's own slot computes it (docs/48). Division misses on
+        # a zero divisor (+0.0 or -0.0, as float_div tests it) so that the interpreter raises; power is float_pow's
+        # plain case (paal_float_pow), NaN meaning another case or an overflow. A miss goes to `miss`, nothing taken.
+        b = self._b
+        if op in ('add', 'sub', 'mul'):
+            return {'add': b.add, 'sub': b.sub, 'mul': b.mul}[op](left, right, ty=Ty.D)
+        ok = self._cont()
+        if op == 'div':
+            # nonzero: any bit but the sign set (a 0.0 constant would be a relocation into a data section)
+            magnitude = b.and_(b.bits(right), 0x7FFF_FFFF_FFFF_FFFF)
+            b.jnz(b.cmp('cnel', magnitude, 0, ty=Ty.W), ok, miss)
+            b.block(ok)
+            return b.div(left, right, ty=Ty.D)
+        check.state(op == 'pow', op)
+        res = check.not_none(b.call(self.helper('paal_float_pow'), [(Ty.D, left), (Ty.D, right)], ty=Ty.D))
+        b.jnz(b.cmp('cod', res, res, ty=Ty.W), ok, miss)  # (ordered: not NaN)
+        b.block(ok)
+        return res
 
     def _fn(self, name: str) -> Temp:
         return self._b.copy(self._h[name])
@@ -491,7 +572,12 @@ class Lowerer(Emitter):
         return obj
 
     def _bool_ref(self, flag: MirValue) -> MirValue:
-        return self._lo._materialize_bool(flag, invert_bit=0)  # noqa: SLF001
+        # True or False for a flag, as an immortal tagged stack reference: the flag made a clean 0 or 1, and the
+        # singleton's address picked by arithmetic (false + flag * (true - false)) - no branch, no call
+        b = self._b
+        norm = b.cmp('cnew', flag, 0, ty=Ty.L)
+        addr = b.add(_PY_FALSE_ADDR, b.mul(norm, _PY_TRUE_ADDR - _PY_FALSE_ADDR))
+        return b.or_(addr, _OBJ.stackref_tag_deferred)
 
     def _frame_form(self, entry: StackEntry, objects: ta.Mapping[int, MirValue] | None = None) -> MirValue:
         """
@@ -521,7 +607,7 @@ class Lowerer(Emitter):
                 continue
             self._b.store(self._frame_form(entry), self._slot(slot), ty=Ty.L)
             self._held[slot] = entry
-        self._lo._sync_sp(len(state.stack))  # noqa: SLF001
+        self._set_sp(len(state.stack))
 
     def _forget_from(self, depth: int) -> None:
         for slot in [s for s in self._held if s >= self._nlp + depth]:
@@ -554,7 +640,7 @@ class Lowerer(Emitter):
         for depth, entry in enumerate(state.stack):
             if self._held.get(self._nlp + depth) != entry:
                 b.store(self._frame_form(entry, objects), self._slot(self._nlp + depth), ty=Ty.L)
-        self._lo._sync_sp(len(state.stack))  # noqa: SLF001
+        self._set_sp(len(state.stack))
         b.set_instr_ptr(state.instr.offset)
         above = len(state.stack) - landing.level
         if above > 0:
@@ -568,10 +654,10 @@ class Lowerer(Emitter):
             b.store(MirConst(_OBJ.tag_int(landing.lasti // _OBJ.codeunit_size)), self._slot(self._nlp + slot), ty=Ty.L)
             slot += 1
         handled = check.not_none(b.call(
-            self.helper('paal_exc_info_value'), [(Ty.L, self._lo._tstate)], ty=Ty.L))  # noqa: SLF001
+            self.helper('paal_exc_info_value'), [(Ty.L, self._tstate)], ty=Ty.L))
         b.store(b.sr_steal(handled), self._slot(self._nlp + slot), ty=Ty.L)
-        b.store(self._lo._pinned_const(None), self._slot(self._nlp + slot + 1), ty=Ty.L)  # noqa: SLF001
-        self._lo._sync_sp(slot + 2)  # noqa: SLF001
+        b.store(self._pinned(None), self._slot(self._nlp + slot + 1), ty=Ty.L)
+        self._set_sp(slot + 2)
         b.jmp(self._label(landing.entry))
 
     def _materialize(self, index: int, raw: MirValue, rep: Rep, live: MirValue | None = None) -> MirValue:
@@ -670,7 +756,7 @@ class Lowerer(Emitter):
                 if entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT):
                     made.append(form)
         b.set_instr_ptr(call.offset)
-        tstate, frame = self._lo._tstate, self._lo._frame  # noqa: SLF001
+        tstate, frame = self._tstate, self._frame
         if not callee.done:
             # Nothing the body did can be seen: the call is made after all, by the runtime's own call - the callee's
             # code runs it from its start. The window it takes is one made for it (the caller's own references to
@@ -678,7 +764,7 @@ class Lowerer(Emitter):
             made_window = [self._own(entry.value) for entry in state.stack[base:]]
             for at, ref in enumerate(made_window):
                 b.store(ref, self._slot(self._nlp + base + at), ty=Ty.L)
-            self._lo._sync_sp(len(state.stack))  # noqa: SLF001
+            self._set_sp(len(state.stack))
             if not callee.quiet:
                 # (counted as a leave of this code is, at the call - until the engine has held the count against
                 # the site's executions and kept the splice: docs/81)
@@ -713,10 +799,10 @@ class Lowerer(Emitter):
                         ty=Ty.L,
                     ))
                     b.store(b.sr_null(), self._slot(self._nlp + base), ty=Ty.L)
-                    self._lo._sync_sp(base)  # noqa: SLF001
+                    self._set_sp(base)
                     b.sr_close(made_window[0])
         else:
-            self._lo._sync_sp(base)  # noqa: SLF001
+            self._set_sp(base)
             home = check.not_none(self._callee_home)
             refs = [
                 *(self._own(v) if v is not None else b.sr_null() for v in callee.locals),
@@ -769,13 +855,13 @@ class Lowerer(Emitter):
                 forms[depth] = self._frame_form(entry, objects)
         for depth, form in forms.items():
             self._b.store(form, self._slot(self._nlp + depth), ty=Ty.L)
-        self._lo._sync_sp(len(state.stack))  # noqa: SLF001
+        self._set_sp(len(state.stack))
         self._b.set_instr_ptr(state.instr.resume_offset)
         if (refill := leaving.refill) is not None:
             # (with the frame in order: the refill takes the dicts' locks, and may wait for them. It runs no Python,
             # and it is throttled: a name that cannot be watched costs a countdown, not a lookup, each time)
             self._b.call(
-                self._lo._fnptr(self._h['paal_global_watch_refill_in']),  # noqa: SLF001
+                self._b.copy(self._h['paal_global_watch_refill_in']),
                 [(Ty.L, self._b.copy(refill.globals_addr)), (Ty.L, self._b.copy(refill.builtins_addr)),
                  (Ty.L, MirConst(refill.name_addr)), (Ty.L, MirConst(refill.cell))],
                 ty=None)
@@ -854,7 +940,7 @@ class Lowerer(Emitter):
             out = b.load(self._slot(self._nlp + op.depth), ty=Ty.L)
             self._held[self._nlp + op.depth] = StackEntry(op, True)
         elif isinstance(op, Const):
-            out = self._lo._pinned_const(op.obj)  # noqa: SLF001
+            out = self._pinned(op.obj)
         elif isinstance(op, ConstInt):
             out = MirConst(op.value)
         elif isinstance(op, ConstBool):
@@ -899,8 +985,7 @@ class Lowerer(Emitter):
             out = self._int_binary(op)
         elif isinstance(op, FloatBinary):
             miss = self._leave(check.not_none(op.state)) if op.op == 'div' else ''
-            out = self._lo._float_binop(  # noqa: SLF001
-                op.op, self._val(op.args[0]), self._val(op.args[1]), miss)
+            out = self._float_binary(op.op, self._val(op.args[0]), self._val(op.args[1]), miss)
         elif isinstance(op, IntCompare):
             out = b.cmp(_INT_COMPARES[op.cond], self._val(op.args[0]), self._val(op.args[1]), ty=Ty.W)
         elif isinstance(op, FloatCompare):
@@ -1062,7 +1147,7 @@ class Lowerer(Emitter):
             b.store(form, self._slot(slot), ty=Ty.L)
             if entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT):
                 made.append(form)
-        self._lo._sync_sp(len(state.stack))  # noqa: SLF001
+        self._set_sp(len(state.stack))
         return made
 
     def _read_global(self, op: ReadGlobal) -> MirValue:
@@ -1167,7 +1252,7 @@ class Lowerer(Emitter):
             b.store(form, self._slot(slot), ty=Ty.L)
             if entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT):
                 made.append(form)
-        self._lo._sync_sp(len(state.stack))  # noqa: SLF001
+        self._set_sp(len(state.stack))
         b.set_instr_ptr(op.at.offset)
         b.sr_xclose(ref)
         left = self._cont(cold=True)
@@ -1194,7 +1279,7 @@ class Lowerer(Emitter):
         oi = instr.opinfo
         state = check.not_none(op.state)
         self._sync(state)
-        self._lo._note(instr)  # noqa: SLF001
+        self._note(instr)
         flag = generic.lower_generic(self, op)  # (the instruction by its recipe: lowering.generic, docs/82)
         self._forget_from(len(state.stack) - oi.pops(instr.oparg))
         return flag
@@ -1211,7 +1296,7 @@ class Lowerer(Emitter):
     def _return(self, term: Return) -> None:
         b = self._b
         v = term.value
-        self._lo._sync_sp(0)  # noqa: SLF001  (the frame is torn down as deep as it says it is)
+        self._set_sp(0)  # (the frame is torn down as deep as it says it is)
         if v.rep is Rep.INT or v.rep is Rep.FLOAT:
             b.ret(self._box(self._val(v), v.rep))
         else:
@@ -1238,7 +1323,7 @@ class Lowerer(Emitter):
         elif isinstance(term, Leave):
             b.jmp(self._leave(term.state))
         elif isinstance(term, Dispatch):
-            # (as the baseline's _enter, docs/61)
+            # (docs/61: a generator's code is entered once for each resumption)
             if not term.resumes:
                 b.jmp(self._label(term.start))  # (no generator's: the handlers are entered from their pads)
             else:
@@ -1252,23 +1337,22 @@ class Lowerer(Emitter):
                 b.ret(DEOPT_SENTINEL)  # not a place this code knows: the frame is the interpreter's, untouched
         elif isinstance(term, Raise):
             self._sync(term.state)
-            self._lo._note(term.instr)  # noqa: SLF001
+            self._note(term.instr)
             if term.instr.opinfo.control == 'reraise':
-                self._lo._lower_reraise(term.instr)  # noqa: SLF001
+                reraise(self, term.instr, term.state)
             else:
-                self._lo._lower_raise(term.instr)  # noqa: SLF001
+                raise_varargs(self, term.instr, term.state)
         elif isinstance(term, Yield):
             self._sync(term.state)
-            self._lo._note(term.instr)  # noqa: SLF001
-            self._lo._lower_yield(term.instr)  # noqa: SLF001
+            self._note(term.instr)
+            yield_value(self, term.instr, term.state)
         elif isinstance(term, Send):
             self._sync(term.state)
-            self._lo._note(term.instr)  # noqa: SLF001
-            self._lo._lower_send(  # noqa: SLF001
-                term.instr, (self._label(term.finished), self._label(term.yielded)))
+            self._note(term.instr)
+            send(self, term.instr, term.state, self._label(term.finished), self._label(term.yielded))
         elif isinstance(term, ForIter):
             self._sync(term.state)
-            self._lo._note(term.instr)  # noqa: SLF001
+            self._note(term.instr)
             exhausted, body = self._label(term.exhausted), self._label(term.body)
             state = term.state
 
@@ -1302,24 +1386,21 @@ class Lowerer(Emitter):
             self._b.jmp(self._label(entry))  # (the graph's own block for the handler)
         else:
             first: DecodedInstr = self._first_at[target]
-            self._lo._emit_deopt_to_ceval(first)  # noqa: SLF001
+            self._hand_over(first)
 
     def lower(self) -> Function:
-        lo = self._lo
         b = self._b
         order = self._graph.reachable()
         b.block('start')
-        if lo._header is not None:  # noqa: SLF001
-            b.comment(lo._header)  # noqa: SLF001
-        lo._lp = b.localsplus()  # noqa: SLF001
-        b.fn.meta['localsplus'] = lo._lp  # noqa: SLF001
+        if self._header is not None:
+            b.comment(self._header)
+        self._lp = b.localsplus()
+        b.fn.meta['localsplus'] = self._lp
         b.fn.meta['nlocalsplus'] = self._nlp
-        # what the baseline lowering's instructions expect of its prologue (its run()): the instrumentation version
-        # at entry, for the checks after calls and on back-edges, and the back-edge check's countdown
-        lo._entry_ivers = b.and_(  # noqa: SLF001
-            b.load(b.add(lo._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L),  # noqa: SLF001
-            ~_OBJ.eval_events_mask)
-        lo._periodic_countdown = None  # noqa: SLF001
+        # the breaker word's version as the code is entered: what the checks after calls and on back-edges compare
+        # the word with (one compare for "something is pending, or the code is watched now")
+        self._entry_ivers = b.and_(
+            b.load(b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L), ~_OBJ.eval_events_mask)
         # the count of trips round a loop to the next full periodic check (ops.BackEdge)
         self._trips: Temp | None = None
         if any(isinstance(op, BackEdge) for blk in order for op in blk.ops):
@@ -1329,21 +1410,8 @@ class Lowerer(Emitter):
             root = self._graph.entry.term
             resumed = isinstance(root, Dispatch) and bool(root.resumes)
             b.store(PERIODIC_EVERY if resumed else 1, self._trips, ty=Ty.L)
-        # what the optimizing tier's call plans run in (its prologue's, docs/45-54): a word the builtin paths meet
-        # in, the direct C calls' argument vector, and a scratch frame for each body spliced in
-        spliced = [
-            *lo._inline_plans.values(), *lo._property_plans.values(), *lo._ctor_splices.values()]  # noqa: SLF001
-        if lo._builtin_calls or any(sub.builtin_calls for plan in spliced for sub in plan.tree()):  # noqa: SLF001
-            lo._builtin_scratch = b.alloc8(8)  # noqa: SLF001
-        if lo._c_calls:  # noqa: SLF001
-            lo._ccall_scratch = b.alloc8(8 * (3 + C_CALL_MAX_ARGS))  # noqa: SLF001
-        for plan in spliced:
-            for sub in plan.tree():
-                lo._plan_scratch[id(sub)] = b.alloc8(sub.callee_framesize * 8 + 8)  # noqa: SLF001
-                b.fn.meta.setdefault('private_bases', []).append(lo._plan_scratch[id(sub)])  # noqa: SLF001
-        lo._send_scratch = None  # noqa: SLF001
         if any(isinstance(blk.term, Send) for blk in order):
-            lo._send_scratch = b.alloc8(8)  # noqa: SLF001  (where paal_send leaves the value)
+            self._send_home = b.alloc8(8)
         for block in order:
             for phi in block.phis:
                 self._homes[phi] = b.alloc8(8)
@@ -1366,16 +1434,16 @@ class Lowerer(Emitter):
         if callees:
             self._callee_home = b.alloc8(8 * max(len(c.locals) + len(c.stack) for c in callees))
             self._resumed_home = b.alloc8(8)
-        if (watched := lo._watch_dicts) is not None:  # noqa: SLF001
+        if (watched := self._watch_dicts) is not None:
             # The watched globals' premise (docs/55, as the optimizing tier's prologue has it): this frame runs with
             # the very globals and builtins dicts the cells are registered under. A code object can back functions
             # of other modules; such a frame is the interpreter's from its first instruction - nothing has run, the
             # frame is as it was made - and a code that keeps arriving so storms, and is the built-in tier's.
             same_globals, same_builtins, other = self._cont(), self._cont(), self._cont(cold=True)
-            g = b.load(b.add(lo._frame, _OBJ.frame_globals_offset), ty=Ty.L)  # noqa: SLF001
+            g = b.load(b.add(self._frame, _OBJ.frame_globals_offset), ty=Ty.L)
             b.jnz(b.cmp('ceql', g, watched[0], ty=Ty.W), same_globals, other)
             b.block(same_globals)
-            bi = b.load(b.add(lo._frame, _OBJ.frame_builtins_offset), ty=Ty.L)  # noqa: SLF001
+            bi = b.load(b.add(self._frame, _OBJ.frame_builtins_offset), ty=Ty.L)
             b.jnz(b.cmp('ceql', bi, watched[1], ty=Ty.W), same_builtins, other)
             b.block(other, cold=True)
             root = self._graph.entry.term
@@ -1385,7 +1453,7 @@ class Lowerer(Emitter):
                 # to go on from where it was (as for a place this code does not know: Dispatch).
                 b.ret(DEOPT_SENTINEL)
             else:
-                lo._emit_deopt_to_ceval(self._graph.decoded.instrs[0])  # noqa: SLF001
+                self._hand_over(self._graph.decoded.instrs[0])
             b.block(same_builtins)
         b.jmp(self._label(self._graph.entry))
 
@@ -1396,10 +1464,8 @@ class Lowerer(Emitter):
         done: set[int] = set()
         emitted = 0
         # (a landing pad's handler block, and what leaving does, can each ask for more of the other)
-        pads = lo._pad_specs  # noqa: SLF001
-
         def targets() -> set[int]:
-            return {s.handler.target for s in pads} | {p.handler.target for p in self._pad_specs}
+            return {p.handler.target for p in self._pad_specs}
 
         while emitted < len(self._leaving) or len(done) < len(targets()):
             for leaving in self._leaving[emitted:]:
@@ -1408,9 +1474,6 @@ class Lowerer(Emitter):
             for target in sorted(targets() - done):
                 done.add(target)
                 self._handler(target)
-        b.heading('hir (handler)', here=False)
-        for spec in lo._pad_specs:  # noqa: SLF001
-            lo._emit_pad(spec)  # noqa: SLF001
         for pad in self._pad_specs:
             self._emit_pad(pad)
 
@@ -1421,7 +1484,7 @@ class Lowerer(Emitter):
 
         b.heading('hir (error exit)', here=False)
         b.block(ERROR_LABEL, cold=True)
-        lo._emit_traceback_here()  # noqa: SLF001
+        self._traceback_here()
         b.jmp(ERROR_RAW_LABEL)
         b.block(ERROR_RAW_LABEL, cold=True)
         b.ret(0)

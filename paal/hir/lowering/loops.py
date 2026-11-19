@@ -13,7 +13,7 @@ fifth of the code of a `for`, and no chain of type tests in front of the path ta
 The three in line run no Python, need the iterator to be this thread's alone (as ceval's specializations do in the
 free-threaded build), and are transcribed from the built-in tier's (docs/43), which transcribed ceval's.
 
-The runtime's step can run Python - `__next__` - so it is a side path of the instruction's (ops, `_Host`): pending
+The runtime's step can run Python - `__next__` - so it is a side path of the instruction's (ops): pending
 locals are written back before it (`flush`), and after it the frame is asked whether that Python took a frame
 object - through which alone it can have written a local: then the frame is the interpreter's, at the first
 instruction of the way the step went.

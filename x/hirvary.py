@@ -11,7 +11,7 @@ nothing after its `=` is the engine as it is.
 A SETTING list that begins `@TREE;` is run from another checkout - `TREE/x/hirvary.py` with `TREE` on the path
 (a `git worktree` of another commit, the built `paal/_rt*.so` copied in): one commit against another, in one run.
 
-    ./python x/hirvary.py http_ping --jobs 6 --repeat 6 "then=@/tmp/w;hir.lowering.generic:OWN=False" now=
+    ./python x/hirvary.py http_ping --jobs 6 --repeat 6 "then=@/tmp/w;" now=
 
 `--foot`: also one request single-stepped (paal.tools.footprint) - its instructions, and the distinct 64-byte lines
 of generated code and of everything it executed from. Time on an idle machine; the footprint does not mind.
@@ -27,10 +27,10 @@ it costs each alike. Times come out a little higher than alone; compare within o
 For experiments (docs/81): what a request executes from against what it executes.
 """
 import ast
-import importlib
 import collections
 import concurrent.futures
 import glob
+import importlib
 import json
 import os
 import queue

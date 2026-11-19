@@ -129,8 +129,8 @@ class ForIter(Term):
 @dc.dataclass(eq=False, kw_only=True)
 class Raise(Term):
     """
-    RAISE_VARARGS or RERAISE as the baseline lowers it, on the frame as `state` has it: the exception goes where the
-    baseline's goes - out of the frame, or through a landing pad to a handler.
+    RAISE_VARARGS or RERAISE as the interpreter runs it, on the frame as `state` has it: the exception goes out of
+    the frame, or through a landing pad to a handler (lowering.ends).
     """
 
     instr: DecodedInstr
@@ -146,8 +146,8 @@ class Raise(Term):
 @dc.dataclass(eq=False, kw_only=True)
 class Yield(Term):
     """
-    YIELD_VALUE as the baseline lowers it, on the frame as `state` has it: the frame is left as the interpreter leaves
-    it - to be resumed by this code (`Dispatch`) or by the interpreter - and the value on top of its stack returned.
+    YIELD_VALUE on the frame as `state` has it (lowering.ends): the frame is left as the interpreter leaves it - to
+    be resumed by this code (`Dispatch`) or by the interpreter - and the value on top of its stack returned.
     """
 
     instr: DecodedInstr
@@ -163,8 +163,8 @@ class Yield(Term):
 @dc.dataclass(eq=False, kw_only=True)
 class Send(Term):
     """
-    SEND as the baseline lowers it, on the frame as `state` has it: the receiver given the value on top of the stack.
-    To `yielded` with what it yielded in that value's place, to `finished` with what it returned.
+    SEND on the frame as `state` has it (lowering.ends): the receiver given the value on top of the stack. To
+    `yielded` with what it yielded in that value's place, to `finished` with what it returned.
     """
 
     instr: DecodedInstr
@@ -203,8 +203,8 @@ class Dispatch(Term):
     instructions it is left by (`resumes`), where the frame is whatever was left there - by this code or by the
     interpreter. Anywhere else, the frame is the interpreter's. Code that is no generator's starts at `start`.
 
-    An exception handler is entered from a landing pad (the baseline's), which has unwound the frame's stack to the
-    handler's level and pushed the exception: `handlers`, by the handler's bytecode offset. Nothing jumps there
+    An exception handler is entered from a landing pad, which has unwound the frame's stack to the handler's
+    level and pushed the exception: `handlers`, by the handler's bytecode offset. Nothing jumps there
     from this block; they are its successors because that is where they are entered from - outside.
     """
 
@@ -272,9 +272,6 @@ class Graph:
     # a leave counted there is - a way out of the body, which the engine holds against the site's executions
     # before it gives the splice up (docs/81)
     spliced: set[int] = dc.field(default_factory=set)
-    # the offsets of the plain-form LOAD_ATTRs lifted together with the PUSH_NULL after them (docs/76): one generic
-    # instruction that pushes the callable and its self-or-NULL, lowered with the built-in tier's method cache
-    fused: set[int] = dc.field(default_factory=set)
 
     def add(self, value: Value) -> Value:
         value.number = self.next_value

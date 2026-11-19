@@ -3,7 +3,7 @@ The instructions of the graph. Each is a `Value` - what it computes - or defines
 
 Two kinds sit side by side. *Typed* instructions work on values where they are - a guard, an unboxing, a machine add -
 and never run Python: one that cannot go on leaves through its `state` (the interpreter takes the frame over, at an
-instruction it then runs itself). A *generic* instruction is a bytecode instruction as the baseline tier lowers it: the
+instruction it then runs itself). A *generic* instruction is a bytecode instruction as the interpreter runs it: the
 frame is brought up to its `state` first, the instruction runs on the frame, and what it leaves there is picked up
 with `LoadStack`.
 """

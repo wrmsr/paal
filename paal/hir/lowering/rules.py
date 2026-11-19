@@ -162,6 +162,13 @@ class Emitter(Abstract):
 
     @property
     @abc.abstractmethod
+    def send_home(self) -> Temp:
+        """A word of the function's own where the runtime leaves what a SEND came back with (lowering.ends)."""
+
+        raise NotImplementedError
+
+    @property
+    @abc.abstractmethod
     def scratch(self) -> Temp:
         """Words of the function's own, as many as the instruction's class asks (SCRATCH), for it to work in."""
 
@@ -217,13 +224,23 @@ class Emitter(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def raised(self, instr: DecodedInstr, state: FrameState, *, taken: int = 0, traceback: bool = True) -> str:
+    def raised(
+            self,
+            instr: DecodedInstr,
+            state: FrameState,
+            *,
+            taken: int = 0,
+            traceback: bool = True,
+            restored: bool = False,
+    ) -> str:
         """
         The label to go to when `instr` has raised - the exception set, the frame as `call_out` left it: this
         frame enters the traceback, then its handler for the instruction (the stack unwound to the handler's level,
         the exception pushed), or its caller. `taken`: the top entries of `state` that what raised has taken out
         of the frame already, the stack pointer below them. `traceback` False: an exception raised again as it
-        came, the frame not entering its traceback a second time (END_ASYNC_FOR, as the interpreter's).
+        came, the frame not entering its traceback a second time (a RERAISE, END_ASYNC_FOR: as the interpreter's).
+        `restored`: the instruction has just put the frame's instruction pointer back to where the exception was
+        first raised (RERAISE with an oparg), and a handler that is given the faulting instruction is given that.
         """
 
         raise NotImplementedError

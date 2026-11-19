@@ -1,11 +1,12 @@
 """
-What stays a bytecode instruction in the hir engine's code for a real-program workload, and whether the built-in
-tier's planner had a plan for it: over every function the engine compiled, by opcode.
+What stays a bytecode instruction in the hir engine's code for a real-program workload: over every function the
+engine compiled, by opcode.
 
     ./python x/hirgeneric.py http_ping
 
-"planned" is an instruction lowered with one of the built-in tier's caches or call plans under it; the rest run
-the generic way - a C call into the interpreter's own machinery - every time.
+Each runs the plain way - the interpreter's own step, a C call - every time (paal.hir.lowering.generic). Until
+docs/82 some had one of the built-in tier's caches or call plans under them, and this printed which; none has
+now. `x/hirweights.py` says what each costs in a request.
 """
 import collections
 import gc
@@ -34,7 +35,6 @@ def main() -> None:
     # (a graph is lifted with the dicts its code was compiled for, which the plans name by address)
     dict_at = {id(o): o for o in gc.get_objects() if type(o) is dict}
     total: collections.Counter[str] = collections.Counter()
-    planned: collections.Counter[str] = collections.Counter()
     typed = 0
     functions = 0
     for code in [o for o in gc.get_objects() if isinstance(o, types.CodeType)]:
@@ -62,35 +62,18 @@ def main() -> None:
             )
         finally:
             _rt.set_thread_disabled(False)
-        have: set[int] = set()
-        if plans is not None:
-            for mapping in (
-                    plans.method_cache, plans.poly_method_cache, plans.attr_cache, plans.class_values,
-                    plans.class_attrs, plans.store_cache, plans.specialized):
-                have |= set(mapping)
-            if isinstance(plans.known_calls, dict):
-                have |= set(plans.known_calls)
-            for planned_calls in plans.calls.values():
-                if planned_calls:
-                    have |= set(planned_calls)
-            if plans.global_cells is not None:
-                have |= set(plans.global_cells.offsets)
-            have -= plans.fused - graph.fused
         for block in graph.reachable():
             for op in block.ops:
                 if isinstance(op, Generic):
                     opname = op.instr.opinfo.name
                     total[opname] += 1
-                    if op.instr.offset in have:
-                        planned[opname] += 1
                 elif op.rep is not None:
                     typed += 1
     generic = sum(total.values())
-    print(f'{name}: {functions} functions compiled by hir; {typed} typed instructions, {generic} generic '
-          f'({sum(planned.values())} of them planned)')
-    print(f'  {"opcode":28} {"generic":>8} {"planned":>8} {"unplanned":>10}')
+    print(f'{name}: {functions} functions compiled by hir; {typed} typed instructions, {generic} generic')
+    print(f'  {"opcode":28} {"generic":>8}')
     for opname, n in total.most_common(40):
-        print(f'  {opname:28} {n:8d} {planned[opname]:8d} {n - planned[opname]:10d}')
+        print(f'  {opname:28} {n:8d}')
 
 
 if __name__ == '__main__':

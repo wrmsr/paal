@@ -128,17 +128,14 @@ def shape_of(instr: DecodedInstr) -> LeafShape | None:
 
 
 class LeafRules:
-    def __init__(self, lifting: Lifting, planned: ta.AbstractSet[int]) -> None:
+    def __init__(self, lifting: Lifting) -> None:
         super().__init__()
 
         self._l = lifting
-        # the instructions, by offset, under a plan of the built-in tier's that this engine has not made its own
-        # (an operator's fast path for the types its site has seen): those stay as they are, with their plan
-        self._planned = planned
 
     def leaf(self, instr: DecodedInstr) -> bool:
         lf = self._l
-        if lf.inline is not None or instr.offset in self._planned:
+        if lf.inline is not None:
             return False  # (in a body with no frame: nothing may run Python there)
         shape = shape_of(instr)
         st = lf.state

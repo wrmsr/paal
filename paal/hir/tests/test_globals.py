@@ -41,7 +41,7 @@ def test_a_global_rebound_and_a_builtin_shadowed_are_seen() -> None:
     want = use(50)
     with hir_session():
         md = drive(use, [(50,)])
-        assert md['kind'] == 'hir' and md['global_cells'] is not None, md
+        assert md['kind'] == 'hir' and md['body_cells'] is not None, md
         for _ in range(100):
             assert use(50) == want
         ns['K'] = 4
