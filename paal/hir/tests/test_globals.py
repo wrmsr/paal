@@ -1,8 +1,9 @@
 # ruff: noqa: ANN001, ANN201, ANN202, S101
 """
-Globals and builtins read by code this engine compiled (docs/74): a LOAD_GLOBAL that stays a bytecode instruction
-reads through the baseline's self-filling cell - the versions of the two dicts' keys compared, one load - and sees
-whatever the program does to either dict afterwards.
+Globals and builtins read by code this engine compiled (docs/74, docs/83): a global is what the compile found, held
+by a guard on a cell of this engine's that the runtime's watcher of the two dicts writes - or, where the LOAD_GLOBAL
+stays a bytecode instruction, the interpreter's own lookup - and either way the code sees whatever the program
+does to either dict afterwards.
 """
 import builtins
 
