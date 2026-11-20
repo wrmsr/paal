@@ -2,19 +2,19 @@
 .balign 4
 _test:
 	hint	#34
-	movz	w1, #100
-	movz	w0, #0
+	movz	w0, #100
+	movz	w1, #0
 L1:
-	cmp	w1, #10
-	ble	L3
-	sub	w0, w0, w1
-	b	L4
-L3:
-	add	w0, w0, w1
-	sub	w1, w1, #1
-L4:
-	sub	w1, w1, #1
-	cbnz	w1, L1
+	mov	w3, w1
+	add	w1, w1, w0
+	sub	w2, w0, #1
+	sub	w3, w3, w0
+	cmp	w0, #10
+	csel	w1, w1, w3, le
+	csel	w0, w2, w0, le
+	sub	w0, w0, #1
+	cbnz	w0, L1
+	mov	w0, w1
 	ret
 /* end function test */
 

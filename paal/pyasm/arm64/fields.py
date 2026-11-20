@@ -528,20 +528,20 @@ class MemPairField(Arm64OperandField):
 
 @dc.dataclass(frozen=True)
 class MemSImm9Field(Arm64OperandField):
-    """The single-register pre/post-index 9-bit signed offset (str x0, [sp, -16]! and friends)."""
+    """The single-register unscaled / pre-index / post-index 9-bit signed offset (`ldur`/`stur`, `str [sp, -16]!`)."""
 
-    mode: type  # Arm64MemPreIndex | Arm64MemPostIndex
+    mode: type  # Arm64MemOffset | Arm64MemPreIndex | Arm64MemPostIndex
 
     @property
     def bit_mask(self) -> int:
         return (0b11111 << 5) | (0x1ff << 12)
 
     def matches(self, v: ta.Any) -> bool:
-        if type(v) is not self.mode or not isinstance(v, (Arm64MemPreIndex, Arm64MemPostIndex)):
+        if type(v) is not self.mode or not isinstance(v, (Arm64MemOffset, Arm64MemPreIndex, Arm64MemPostIndex)):
             return False
         if not (v.base.kind is Arm64RegisterKind.X or v.base.kind is Arm64RegisterKind.SP):
             return False
-        return fits_sint(v.offset, 9)
+        return isinstance(v.offset, int) and fits_sint(v.offset, 9)
 
     def encode(self, v: ta.Any) -> EncodedOperand:
         return (v.base.index << 5) | (to_unsigned(v.offset, 9) << 12), None

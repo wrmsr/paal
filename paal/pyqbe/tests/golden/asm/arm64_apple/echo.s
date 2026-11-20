@@ -12,14 +12,11 @@ _main:
 	add	x19, x1, #8
 	sub	w20, w0, #1
 L1:
-	cbz	w20, L6
-	cmp	w20, #1
-	beq	L4
+	cbz	w20, L3
 	mov	w1, #32
-	b	L5
-L4:
-	movz	w1, #10
-L5:
+	movz	w0, #10
+	cmp	w20, #1
+	csel	w1, w0, w1, eq
 	ldr	x0, [x19]
 	sub	sp, sp, #16
 	add	x2, sp, #8
@@ -32,7 +29,7 @@ L5:
 	add	x19, x19, #8
 	sub	w20, w20, #1
 	b	L1
-L6:
+L3:
 	movz	w0, #0
 	ldp	x20, x19, [x29, #32]
 	ldp	x29, x30, [sp], 48

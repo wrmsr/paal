@@ -247,10 +247,9 @@ L63:
 	cbz	w1, L65
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #48
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-48]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-48]
 	b	L63
 L65:
 	mov	x0, x2
@@ -291,10 +290,9 @@ L75:
 	cbz	w1, L77
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #56
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-56]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-56]
 	b	L75
 L77:
 	mov	x0, x2
@@ -331,10 +329,9 @@ L85:
 	cbz	w1, L87
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #56
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-56]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-56]
 	b	L85
 L87:
 	mov	x0, x2
@@ -473,10 +470,9 @@ L124:
 	cbz	w1, L126
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	b	L124
 L126:
 	mov	x0, x2
@@ -501,10 +497,9 @@ L131:
 	cbz	w1, L133
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #16
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-16]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-16]
 	b	L131
 L133:
 	mov	x0, x2
@@ -567,10 +562,9 @@ L148:
 	str	x1, [x0, #72]
 	b	L148
 L150:
-	sub	x2, x0, #8
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-8]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-8]
 	add	x0, x0, #56
 	b	L122
 L151:
@@ -593,25 +587,21 @@ L156:
 	cbz	w1, L164
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	sub	x0, x0, #24
 L158:
 	ldr	x1, [x0]
 	sub	x2, x0, #8
 	cbz	w1, L160
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	sub	x2, x2, #1
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
-	sub	x2, x0, #48
-	ldr	x1, [x2]
+	stp	x2, x1, [x0, #-8]
+	ldur	x1, [x0, #-48]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-48]
 	b	L158
 L160:
 	mov	x0, x2
@@ -639,10 +629,9 @@ L165:
 	str	x1, [x0, #24]
 	b	L165
 L167:
-	sub	x2, x0, #8
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-8]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-8]
 	sub	x0, x0, #80
 	b	L152
 L168:
@@ -677,10 +666,9 @@ L177:
 	cbz	w1, L179
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #40
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-40]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-40]
 	b	L177
 L179:
 	mov	x0, x2
@@ -705,10 +693,9 @@ L184:
 	cbz	w1, L186
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #24
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-24]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-24]
 	b	L184
 L186:
 	mov	x0, x2
@@ -771,10 +758,9 @@ L201:
 	str	x1, [x0, #72]
 	b	L201
 L203:
-	sub	x2, x0, #16
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-16]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-16]
 	add	x0, x0, #48
 	b	L175
 L204:
@@ -797,25 +783,21 @@ L209:
 	cbz	w1, L217
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	sub	x0, x0, #24
 L211:
 	ldr	x1, [x0]
 	sub	x2, x0, #8
 	cbz	w1, L213
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	sub	x2, x2, #1
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
-	sub	x2, x0, #48
-	ldr	x1, [x2]
+	stp	x2, x1, [x0, #-8]
+	ldur	x1, [x0, #-48]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-48]
 	b	L211
 L213:
 	mov	x0, x2
@@ -843,10 +825,9 @@ L218:
 	str	x1, [x0, #24]
 	b	L218
 L220:
-	sub	x2, x0, #8
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-8]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-8]
 	sub	x0, x0, #80
 	b	L205
 L221:
@@ -889,10 +870,9 @@ L232:
 	add	x0, x0, #72
 	b	L232
 L234:
-	sub	x2, x0, #72
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-72]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-72]
 	sub	x0, x0, #144
 L235:
 	ldr	x1, [x0]
@@ -929,10 +909,9 @@ L244:
 	cbz	w1, L246
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #24
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-24]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-24]
 	b	L244
 L246:
 	mov	x17, x2
@@ -955,10 +934,9 @@ L249:
 	cbz	w1, L251
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	b	L249
 L251:
 	mov	x0, x2
@@ -1009,10 +987,9 @@ L264:
 	cbz	w1, L266
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	b	L264
 L266:
 	mov	x3, x2
@@ -1036,10 +1013,9 @@ L269:
 	cbz	w1, L271
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #24
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-24]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-24]
 	b	L269
 L271:
 	mov	x0, x2
@@ -1139,10 +1115,9 @@ L298:
 	cbz	w1, L300
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	b	L298
 L300:
 	mov	x0, x2
@@ -1153,10 +1128,9 @@ L301:
 L302:
 	ldr	x0, [x2]
 	cbz	w0, L1447
-	sub	x1, x2, #56
-	ldr	x0, [x1]
+	ldur	x0, [x2, #-56]
 	add	x0, x0, #1
-	str	x0, [x1]
+	stur	x0, [x2, #-56]
 	sub	x0, x2, #64
 L304:
 	ldr	x2, [x0]
@@ -1164,10 +1138,9 @@ L304:
 	cbz	w2, L309
 	sub	x2, x2, #1
 	str	x2, [x0]
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #1
-	str	x2, [x3]
+	stur	x2, [x0, #-8]
 	ldr	x2, [x0, #24]
 	add	x2, x2, #1
 	str	x2, [x0, #24]
@@ -1254,10 +1227,9 @@ L331:
 	cbz	w1, L333
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	b	L331
 L333:
 	mov	x0, x2
@@ -1294,10 +1266,9 @@ L343:
 	cbz	w1, L345
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #72
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-72]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-72]
 	b	L343
 L345:
 	add	x0, x0, #56
@@ -1432,10 +1403,9 @@ L383:
 	cbz	w1, L385
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #40
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-40]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-40]
 	b	L383
 L385:
 	mov	x0, x2
@@ -1459,10 +1429,9 @@ L390:
 	cbz	w1, L392
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #16
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-16]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-16]
 	b	L390
 L392:
 	sub	x0, x0, #16
@@ -1525,10 +1494,9 @@ L407:
 	str	x1, [x0, #72]
 	b	L407
 L409:
-	sub	x2, x0, #8
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-8]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-8]
 	add	x0, x0, #56
 	b	L381
 L410:
@@ -1551,25 +1519,21 @@ L415:
 	cbz	w1, L423
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #24
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-24]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-24]
 	sub	x0, x0, #16
 L417:
 	ldr	x1, [x0]
 	sub	x2, x0, #8
 	cbz	w1, L419
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	sub	x2, x2, #1
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
-	sub	x2, x0, #56
-	ldr	x1, [x2]
+	stp	x2, x1, [x0, #-8]
+	ldur	x1, [x0, #-56]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-56]
 	b	L417
 L419:
 	mov	x0, x2
@@ -1597,10 +1561,9 @@ L424:
 	str	x1, [x0, #16]
 	b	L424
 L426:
-	sub	x2, x0, #8
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-8]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-8]
 	sub	x0, x0, #80
 	b	L411
 L427:
@@ -1614,10 +1577,9 @@ L430:
 	cbz	w1, L432
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #40
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-40]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-40]
 	b	L430
 L432:
 	sub	x0, x0, #40
@@ -1675,10 +1637,9 @@ L448:
 	cbz	w1, L450
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #40
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-40]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-40]
 	b	L448
 L450:
 	mov	x0, x2
@@ -1703,10 +1664,9 @@ L455:
 	cbz	w1, L457
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #16
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-16]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-16]
 	b	L455
 L457:
 	mov	x0, x2
@@ -1769,10 +1729,9 @@ L472:
 	str	x1, [x0, #72]
 	b	L472
 L474:
-	sub	x2, x0, #8
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-8]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-8]
 	add	x0, x0, #56
 	b	L446
 L475:
@@ -1795,25 +1754,21 @@ L480:
 	cbz	w1, L488
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	sub	x0, x0, #24
 L482:
 	ldr	x1, [x0]
 	sub	x2, x0, #8
 	cbz	w1, L484
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	sub	x2, x2, #1
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
-	sub	x2, x0, #48
-	ldr	x1, [x2]
+	stp	x2, x1, [x0, #-8]
+	ldur	x1, [x0, #-48]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-48]
 	b	L482
 L484:
 	mov	x0, x2
@@ -1841,10 +1796,9 @@ L489:
 	str	x1, [x0, #24]
 	b	L489
 L491:
-	sub	x2, x0, #8
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-8]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-8]
 	sub	x0, x0, #80
 	b	L476
 L492:
@@ -1915,10 +1869,9 @@ L512:
 	add	x0, x0, #72
 	b	L512
 L514:
-	sub	x2, x0, #72
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-72]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-72]
 	sub	x0, x0, #144
 L515:
 	ldr	x1, [x0]
@@ -1944,10 +1897,9 @@ L521:
 	cbz	w1, L523
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #56
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-56]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-56]
 	b	L521
 L523:
 	mov	x0, x2
@@ -2004,14 +1956,12 @@ L539:
 	cbz	w1, L541
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #8
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-8]
 	sub	x1, x1, #1
-	str	x1, [x2]
-	sub	x2, x0, #40
-	ldr	x1, [x2]
+	stur	x1, [x0, #-8]
+	ldur	x1, [x0, #-40]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-40]
 	b	L539
 L541:
 	add	x0, x0, #8
@@ -2041,18 +1991,15 @@ L547:
 	cbz	w1, L549
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #40
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-40]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-40]
 	b	L547
 L549:
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	sub	x2, x2, #1
-	str	x2, [x3]
 	add	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	add	x0, x0, #8
 	b	L542
 L550:
@@ -2087,10 +2034,9 @@ L558:
 	cbz	w1, L560
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	b	L558
 L560:
 	mov	x3, x2
@@ -2119,10 +2065,9 @@ L565:
 	cbz	w1, L567
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #16
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-16]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-16]
 	b	L565
 L567:
 	mov	x17, x2
@@ -2145,10 +2090,9 @@ L570:
 	cbz	w1, L572
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #24
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-24]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-24]
 	b	L570
 L572:
 	mov	x0, x2
@@ -2199,10 +2143,9 @@ L585:
 	cbz	w1, L587
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #24
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-24]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-24]
 	b	L585
 L587:
 	mov	x3, x2
@@ -2226,10 +2169,9 @@ L590:
 	cbz	w1, L592
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #16
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-16]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-16]
 	b	L590
 L592:
 	mov	x0, x2
@@ -2310,10 +2252,9 @@ L616:
 	cbz	w1, L618
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	b	L616
 L618:
 	mov	x0, x2
@@ -2339,10 +2280,9 @@ L623:
 	cbz	w1, L625
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #16
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-16]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-16]
 	b	L623
 L625:
 	mov	x0, x2
@@ -2359,10 +2299,9 @@ L628:
 	add	x0, x0, #64
 	b	L621
 L629:
-	sub	x2, x0, #64
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-64]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-64]
 	sub	x0, x0, #72
 L630:
 	ldr	x1, [x0]
@@ -2409,10 +2348,9 @@ L640:
 	ldr	x1, [x0, #24]
 	sub	x1, x1, #1
 	str	x1, [x0, #24]
-	sub	x2, x0, #88
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-88]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-88]
 	b	L640
 L642:
 	sub	x0, x0, #8
@@ -2436,10 +2374,9 @@ L645:
 	ldr	x1, [x0, #24]
 	sub	x1, x1, #1
 	str	x1, [x0, #24]
-	sub	x2, x0, #88
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-88]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-88]
 	b	L645
 L647:
 	sub	x0, x0, #16
@@ -2450,10 +2387,9 @@ L648:
 	ldr	x2, [x1, #32]
 	sub	x2, x2, #1
 	str	x2, [x1, #32]
-	sub	x2, x1, #80
-	ldr	x1, [x2]
-	add	x1, x1, #1
-	str	x1, [x2]
+	ldur	x2, [x1, #-80]
+	add	x2, x2, #1
+	stur	x2, [x1, #-80]
 L649:
 	ldr	x1, [x0]
 	cbnz	w1, L651
@@ -2475,10 +2411,9 @@ L653:
 	cbz	w1, L655
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #24
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-24]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-24]
 	b	L653
 L655:
 	mov	x0, x2
@@ -2504,10 +2439,9 @@ L660:
 	cbz	w1, L662
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #8
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-8]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-8]
 	b	L660
 L662:
 	mov	x0, x2
@@ -2524,10 +2458,9 @@ L665:
 	add	x0, x0, #64
 	b	L658
 L666:
-	sub	x2, x0, #64
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-64]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-64]
 	sub	x0, x0, #72
 L667:
 	ldr	x1, [x0]
@@ -2554,10 +2487,9 @@ L672:
 	ldr	x1, [x0, #32]
 	sub	x1, x1, #1
 	str	x1, [x0, #32]
-	sub	x2, x0, #80
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-80]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-80]
 	b	L672
 L674:
 	add	x0, x0, #8
@@ -2590,10 +2522,9 @@ L680:
 	ldr	x1, [x0, #24]
 	sub	x1, x1, #1
 	str	x1, [x0, #24]
-	sub	x2, x0, #88
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-88]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-88]
 	sub	x0, x0, #8
 L682:
 	ldr	x1, [x0]
@@ -2617,10 +2548,9 @@ L686:
 	ldr	x1, [x0, #32]
 	sub	x1, x1, #1
 	str	x1, [x0, #32]
-	sub	x2, x0, #80
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-80]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-80]
 	b	L686
 L688:
 	sub	x0, x0, #8
@@ -2639,10 +2569,9 @@ L691:
 	cbz	w1, L693
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	b	L691
 L693:
 	mov	x1, x2
@@ -2700,10 +2629,9 @@ L707:
 	ldr	x1, [x0, #24]
 	sub	x1, x1, #1
 	str	x1, [x0, #24]
-	sub	x2, x0, #88
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-88]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-88]
 	b	L707
 L709:
 	sub	x0, x0, #8
@@ -2727,10 +2655,9 @@ L712:
 	ldr	x1, [x0, #24]
 	sub	x1, x1, #1
 	str	x1, [x0, #24]
-	sub	x2, x0, #88
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-88]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-88]
 	b	L712
 L714:
 	sub	x0, x0, #16
@@ -2741,10 +2668,9 @@ L715:
 	ldr	x2, [x1, #32]
 	sub	x2, x2, #1
 	str	x2, [x1, #32]
-	sub	x2, x1, #80
-	ldr	x1, [x2]
-	add	x1, x1, #1
-	str	x1, [x2]
+	ldur	x2, [x1, #-80]
+	add	x2, x2, #1
+	stur	x2, [x1, #-80]
 L716:
 	ldr	x1, [x0]
 	cbz	w1, L718
@@ -2816,10 +2742,9 @@ L738:
 	cbz	w1, L740
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	b	L738
 L740:
 	sub	x0, x0, #32
@@ -2968,10 +2893,9 @@ L781:
 	cbz	w1, L783
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	b	L781
 L783:
 	mov	x0, x2
@@ -2996,10 +2920,9 @@ L788:
 	cbz	w1, L790
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #16
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-16]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-16]
 	b	L788
 L790:
 	mov	x0, x2
@@ -3062,10 +2985,9 @@ L805:
 	str	x1, [x0, #72]
 	b	L805
 L807:
-	sub	x2, x0, #8
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-8]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-8]
 	add	x0, x0, #56
 	b	L779
 L808:
@@ -3088,25 +3010,21 @@ L813:
 	cbz	w1, L821
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #24
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-24]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-24]
 	sub	x0, x0, #16
 L815:
 	ldr	x1, [x0]
 	sub	x2, x0, #8
 	cbz	w1, L817
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	sub	x2, x2, #1
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
-	sub	x2, x0, #56
-	ldr	x1, [x2]
+	stp	x2, x1, [x0, #-8]
+	ldur	x1, [x0, #-56]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-56]
 	b	L815
 L817:
 	mov	x0, x2
@@ -3134,10 +3052,9 @@ L822:
 	str	x1, [x0, #16]
 	b	L822
 L824:
-	sub	x2, x0, #8
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-8]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-8]
 	sub	x0, x0, #80
 	b	L809
 L825:
@@ -3184,10 +3101,9 @@ L837:
 	add	x0, x0, #72
 	b	L837
 L839:
-	sub	x2, x0, #72
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-72]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-72]
 	sub	x0, x0, #144
 L840:
 	ldr	x1, [x0]
@@ -3213,10 +3129,9 @@ L846:
 	cbz	w1, L848
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #24
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-24]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-24]
 	b	L846
 L848:
 	mov	x17, x2
@@ -3239,10 +3154,9 @@ L851:
 	cbz	w1, L853
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	b	L851
 L853:
 	mov	x0, x2
@@ -3293,10 +3207,9 @@ L866:
 	cbz	w1, L868
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	b	L866
 L868:
 	mov	x3, x2
@@ -3320,10 +3233,9 @@ L871:
 	cbz	w1, L873
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #24
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-24]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-24]
 	b	L871
 L873:
 	mov	x0, x2
@@ -3404,10 +3316,9 @@ L897:
 	cbz	w1, L899
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #24
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-24]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-24]
 	b	L897
 L899:
 	mov	x0, x2
@@ -3433,10 +3344,9 @@ L904:
 	cbz	w1, L906
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #24
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-24]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-24]
 	b	L904
 L906:
 	mov	x0, x2
@@ -3453,10 +3363,9 @@ L909:
 	add	x0, x0, #64
 	b	L902
 L910:
-	sub	x2, x0, #64
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-64]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-64]
 	sub	x0, x0, #72
 L911:
 	ldr	x1, [x0]
@@ -3475,10 +3384,9 @@ L915:
 	cbz	w1, L917
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #16
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-16]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-16]
 	b	L915
 L917:
 	sub	x0, x0, #104
@@ -3486,23 +3394,20 @@ L917:
 L918:
 	sub	x2, x2, #1
 	str	x2, [x1]
-	sub	x2, x1, #8
-	ldr	x1, [x2]
-	add	x1, x1, #1
-	str	x1, [x2]
+	ldur	x2, [x1, #-8]
+	add	x2, x2, #1
+	stur	x2, [x1, #-8]
 L919:
 	ldr	x1, [x0]
 	cbz	w1, L921
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #16
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-16]
 	sub	x1, x1, #1
-	str	x1, [x2]
-	sub	x2, x0, #96
-	ldr	x1, [x2]
+	stur	x1, [x0, #-16]
+	ldur	x1, [x0, #-96]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-96]
 	b	L919
 L921:
 	sub	x0, x0, #8
@@ -3523,14 +3428,12 @@ L924:
 	cbz	w1, L926
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #16
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-16]
 	sub	x1, x1, #1
-	str	x1, [x2]
-	sub	x2, x0, #96
-	ldr	x1, [x2]
+	stur	x1, [x0, #-16]
+	ldur	x1, [x0, #-96]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-96]
 	b	L924
 L926:
 	sub	x0, x0, #24
@@ -3538,23 +3441,20 @@ L926:
 L927:
 	sub	x2, x2, #1
 	str	x2, [x1]
-	sub	x3, x1, #8
-	ldr	x2, [x3]
+	ldur	x2, [x1, #-8]
 	sub	x2, x2, #1
-	str	x2, [x3]
-	sub	x2, x1, #88
-	ldr	x1, [x2]
-	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x2, [x1, #-8]
+	ldur	x2, [x1, #-88]
+	add	x2, x2, #1
+	stur	x2, [x1, #-88]
 L928:
 	ldr	x1, [x0]
 	cbz	w1, L930
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #16
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-16]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-16]
 	b	L928
 L930:
 	sub	x0, x0, #8
@@ -3568,10 +3468,9 @@ L932:
 	cbz	w1, L934
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	b	L932
 L934:
 	mov	x1, x2
@@ -3630,10 +3529,9 @@ L952:
 	cbz	w1, L954
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #48
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-48]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-48]
 	b	L952
 L954:
 	sub	x0, x0, #48
@@ -3669,14 +3567,12 @@ L962:
 	cbz	w1, L964
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #8
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-8]
 	sub	x1, x1, #1
-	str	x1, [x2]
-	sub	x2, x0, #40
-	ldr	x1, [x2]
+	stur	x1, [x0, #-8]
+	ldur	x1, [x0, #-40]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-40]
 	b	L962
 L964:
 	add	x0, x0, #16
@@ -3706,18 +3602,15 @@ L970:
 	cbz	w1, L972
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #40
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-40]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-40]
 	b	L970
 L972:
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	sub	x2, x2, #1
-	str	x2, [x3]
 	add	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	add	x0, x0, #16
 	b	L965
 L973:
@@ -3752,10 +3645,9 @@ L980:
 	cbz	w1, L982
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	b	L980
 L982:
 	mov	x3, x2
@@ -3784,10 +3676,9 @@ L987:
 	cbz	w1, L989
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #24
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-24]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-24]
 	b	L987
 L989:
 	mov	x17, x2
@@ -3810,10 +3701,9 @@ L992:
 	cbz	w1, L994
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #16
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-16]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-16]
 	b	L992
 L994:
 	mov	x0, x2
@@ -3864,10 +3754,9 @@ L1007:
 	cbz	w1, L1009
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #16
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-16]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-16]
 	b	L1007
 L1009:
 	mov	x3, x2
@@ -3890,10 +3779,9 @@ L1012:
 	cbz	w1, L1014
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #24
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-24]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-24]
 	b	L1012
 L1014:
 	sub	x0, x0, #24
@@ -3974,10 +3862,9 @@ L1038:
 	cbz	w1, L1040
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #24
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-24]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-24]
 	b	L1038
 L1040:
 	mov	x0, x2
@@ -4003,10 +3890,9 @@ L1045:
 	cbz	w1, L1047
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #8
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-8]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-8]
 	b	L1045
 L1047:
 	mov	x0, x2
@@ -4023,10 +3909,9 @@ L1050:
 	add	x0, x0, #64
 	b	L1043
 L1051:
-	sub	x2, x0, #64
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-64]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-64]
 	sub	x0, x0, #72
 L1052:
 	ldr	x1, [x0]
@@ -4045,10 +3930,9 @@ L1056:
 	cbz	w1, L1058
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #56
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-56]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-56]
 	b	L1056
 L1058:
 	mov	x0, x2
@@ -4087,10 +3971,9 @@ L1065:
 	ldr	x1, [x0, #24]
 	sub	x1, x1, #1
 	str	x1, [x0, #24]
-	sub	x2, x0, #80
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-80]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-80]
 	b	L1065
 L1067:
 	add	x0, x0, #8
@@ -4123,10 +4006,9 @@ L1073:
 	ldr	x1, [x0, #16]
 	sub	x1, x1, #1
 	str	x1, [x0, #16]
-	sub	x2, x0, #88
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-88]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-88]
 	sub	x0, x0, #8
 L1075:
 	ldr	x1, [x0]
@@ -4150,10 +4032,9 @@ L1079:
 	ldr	x1, [x0, #24]
 	sub	x1, x1, #1
 	str	x1, [x0, #24]
-	sub	x2, x0, #80
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-80]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-80]
 	b	L1079
 L1081:
 	sub	x0, x0, #8
@@ -4167,10 +4048,9 @@ L1083:
 	cbz	w1, L1085
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	b	L1083
 L1085:
 	mov	x0, x2
@@ -4203,10 +4083,9 @@ L1092:
 	cbz	w1, L1094
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #16
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-16]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-16]
 	b	L1092
 L1094:
 	mov	x0, x2
@@ -4223,10 +4102,9 @@ L1097:
 	add	x0, x0, #64
 	b	L1090
 L1098:
-	sub	x2, x0, #64
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-64]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-64]
 	sub	x0, x0, #72
 L1099:
 	ldr	x1, [x0]
@@ -4266,10 +4144,9 @@ L1107:
 	ldr	x1, [x0, #16]
 	sub	x1, x1, #1
 	str	x1, [x0, #16]
-	sub	x2, x0, #88
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-88]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-88]
 	b	L1107
 L1109:
 	sub	x0, x0, #8
@@ -4293,10 +4170,9 @@ L1112:
 	ldr	x1, [x0, #16]
 	sub	x1, x1, #1
 	str	x1, [x0, #16]
-	sub	x2, x0, #88
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-88]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-88]
 	b	L1112
 L1114:
 	sub	x0, x0, #16
@@ -4307,10 +4183,9 @@ L1115:
 	ldr	x2, [x1, #24]
 	sub	x2, x2, #1
 	str	x2, [x1, #24]
-	sub	x2, x1, #80
-	ldr	x1, [x2]
-	add	x1, x1, #1
-	str	x1, [x2]
+	ldur	x2, [x1, #-80]
+	add	x2, x2, #1
+	stur	x2, [x1, #-80]
 L1116:
 	ldr	x1, [x0]
 	cbnz	w1, L1118
@@ -4332,10 +4207,9 @@ L1120:
 	cbz	w1, L1122
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	b	L1120
 L1122:
 	mov	x0, x2
@@ -4361,10 +4235,9 @@ L1128:
 	cbz	w1, L1130
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #56
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-56]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-56]
 	b	L1128
 L1130:
 	mov	x0, x2
@@ -4427,10 +4300,9 @@ L1145:
 	ldr	x1, [x0, #16]
 	sub	x1, x1, #1
 	str	x1, [x0, #16]
-	sub	x2, x0, #88
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-88]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-88]
 	b	L1145
 L1147:
 	sub	x0, x0, #8
@@ -4454,10 +4326,9 @@ L1150:
 	ldr	x1, [x0, #16]
 	sub	x1, x1, #1
 	str	x1, [x0, #16]
-	sub	x2, x0, #88
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-88]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-88]
 	b	L1150
 L1152:
 	sub	x0, x0, #16
@@ -4468,10 +4339,9 @@ L1153:
 	ldr	x2, [x1, #24]
 	sub	x2, x2, #1
 	str	x2, [x1, #24]
-	sub	x2, x1, #80
-	ldr	x1, [x2]
-	add	x1, x1, #1
-	str	x1, [x2]
+	ldur	x2, [x1, #-80]
+	add	x2, x2, #1
+	stur	x2, [x1, #-80]
 L1154:
 	ldr	x1, [x0]
 	cbz	w1, L1156
@@ -4532,10 +4402,9 @@ L1172:
 	cbz	w1, L1174
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	b	L1172
 L1174:
 	mov	x0, x2
@@ -4573,10 +4442,9 @@ L1184:
 	cbz	w1, L1186
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #40
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-40]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-40]
 	b	L1184
 L1186:
 	mov	x0, x2
@@ -4725,10 +4593,9 @@ L1227:
 	cbz	w1, L1229
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	b	L1227
 L1229:
 	mov	x0, x2
@@ -4753,10 +4620,9 @@ L1234:
 	cbz	w1, L1236
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #16
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-16]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-16]
 	b	L1234
 L1236:
 	mov	x0, x2
@@ -4819,10 +4685,9 @@ L1251:
 	str	x1, [x0, #72]
 	b	L1251
 L1253:
-	sub	x2, x0, #8
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-8]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-8]
 	add	x0, x0, #56
 	b	L1225
 L1254:
@@ -4845,25 +4710,21 @@ L1259:
 	cbz	w1, L1267
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	sub	x0, x0, #24
 L1261:
 	ldr	x1, [x0]
 	sub	x2, x0, #8
 	cbz	w1, L1263
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	sub	x2, x2, #1
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
-	sub	x2, x0, #48
-	ldr	x1, [x2]
+	stp	x2, x1, [x0, #-8]
+	ldur	x1, [x0, #-48]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-48]
 	b	L1261
 L1263:
 	mov	x0, x2
@@ -4891,10 +4752,9 @@ L1268:
 	str	x1, [x0, #24]
 	b	L1268
 L1270:
-	sub	x2, x0, #8
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-8]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-8]
 	sub	x0, x0, #80
 	b	L1255
 L1271:
@@ -4929,10 +4789,9 @@ L1280:
 	cbz	w1, L1282
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #40
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-40]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-40]
 	b	L1280
 L1282:
 	mov	x0, x2
@@ -4957,10 +4816,9 @@ L1287:
 	cbz	w1, L1289
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #24
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-24]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-24]
 	b	L1287
 L1289:
 	mov	x0, x2
@@ -5023,10 +4881,9 @@ L1304:
 	str	x1, [x0, #72]
 	b	L1304
 L1306:
-	sub	x2, x0, #16
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-16]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-16]
 	add	x0, x0, #48
 	b	L1278
 L1307:
@@ -5049,25 +4906,21 @@ L1312:
 	cbz	w1, L1320
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	sub	x0, x0, #24
 L1314:
 	ldr	x1, [x0]
 	sub	x2, x0, #8
 	cbz	w1, L1316
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	sub	x2, x2, #1
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
-	sub	x2, x0, #48
-	ldr	x1, [x2]
+	stp	x2, x1, [x0, #-8]
+	ldur	x1, [x0, #-48]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-48]
 	b	L1314
 L1316:
 	mov	x0, x2
@@ -5095,10 +4948,9 @@ L1321:
 	str	x1, [x0, #24]
 	b	L1321
 L1323:
-	sub	x2, x0, #8
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-8]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-8]
 	sub	x0, x0, #80
 	b	L1308
 L1324:
@@ -5141,10 +4993,9 @@ L1335:
 	add	x0, x0, #72
 	b	L1335
 L1337:
-	sub	x2, x0, #72
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-72]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-72]
 	sub	x0, x0, #144
 L1338:
 	ldr	x1, [x0]
@@ -5181,10 +5032,9 @@ L1347:
 	cbz	w1, L1349
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #24
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-24]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-24]
 	b	L1347
 L1349:
 	mov	x17, x2
@@ -5207,10 +5057,9 @@ L1352:
 	cbz	w1, L1354
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	b	L1352
 L1354:
 	mov	x0, x2
@@ -5261,10 +5110,9 @@ L1367:
 	cbz	w1, L1369
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	b	L1367
 L1369:
 	mov	x3, x2
@@ -5288,10 +5136,9 @@ L1372:
 	cbz	w1, L1374
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #24
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-24]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-24]
 	b	L1372
 L1374:
 	mov	x0, x2
@@ -5375,10 +5222,9 @@ L1398:
 	cbz	w1, L1400
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	b	L1398
 L1400:
 	mov	x0, x2
@@ -5430,10 +5276,9 @@ L1412:
 	cbz	w1, L1414
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #16
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-16]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-16]
 	b	L1412
 L1414:
 	mov	x0, x2
@@ -5450,10 +5295,9 @@ L1417:
 	add	x0, x0, #64
 	b	L1410
 L1418:
-	sub	x2, x0, #64
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-64]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-64]
 	sub	x0, x0, #72
 L1419:
 	ldr	x1, [x0]
@@ -5468,24 +5312,21 @@ L1422:
 	cbz	w1, L1427
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #16
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-16]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-16]
 	sub	x0, x0, #8
 L1424:
 	ldr	x1, [x0]
 	cbz	w1, L1426
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #8
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-8]
 	sub	x1, x1, #1
-	str	x1, [x2]
-	sub	x2, x0, #88
-	ldr	x1, [x2]
+	stur	x1, [x0, #-8]
+	ldur	x1, [x0, #-88]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-88]
 	b	L1424
 L1426:
 	add	x0, x0, #8
@@ -5497,10 +5338,9 @@ L1428:
 	cbz	w1, L1430
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #8
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-8]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-8]
 	b	L1428
 L1430:
 	sub	x0, x0, #96
@@ -5516,24 +5356,21 @@ L1432:
 	cbz	w1, L1437
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #16
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-16]
 	sub	x1, x1, #1
-	str	x1, [x2]
-	sub	x2, x0, #96
-	ldr	x1, [x2]
+	stur	x1, [x0, #-16]
+	ldur	x1, [x0, #-96]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-96]
 	sub	x0, x0, #8
 L1434:
 	ldr	x1, [x0]
 	cbz	w1, L1436
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #8
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-8]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-8]
 	b	L1434
 L1436:
 	add	x0, x0, #8
@@ -5545,14 +5382,12 @@ L1438:
 	cbz	w1, L1440
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #8
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-8]
 	sub	x1, x1, #1
-	str	x1, [x2]
-	sub	x2, x0, #88
-	ldr	x1, [x2]
+	stur	x1, [x0, #-8]
+	ldur	x1, [x0, #-88]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-88]
 	b	L1438
 L1440:
 	sub	x0, x0, #16
@@ -5586,10 +5421,9 @@ L1446:
 	sub	x0, x0, #72
 	b	L325
 L1447:
-	sub	x1, x2, #16
-	ldr	x0, [x1]
+	ldur	x0, [x2, #-16]
 	add	x0, x0, #1
-	str	x0, [x1]
+	stur	x0, [x2, #-16]
 	add	x0, x2, #16
 L1448:
 	ldr	x1, [x0]
@@ -5597,10 +5431,9 @@ L1448:
 	cbz	w1, L1450
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	b	L1448
 L1450:
 	add	x1, x1, #1
@@ -5614,8 +5447,7 @@ L1451:
 	ldr	x0, [x19, #32]
 	sub	x0, x0, #1
 	str	x0, [x19, #32]
-	sub	x0, x19, #16
-	ldr	x0, [x0]
+	ldur	x0, [x19, #-16]
 	bl	_putchar
 	b	L1451
 L1453:
@@ -5624,16 +5456,13 @@ L1454:
 	ldr	x0, [x19]
 	cbnz	w0, L1672
 L1455:
-	sub	x1, x19, #24
-	ldr	x1, [x1]
+	ldur	x1, [x19, #-24]
 	cbnz	w1, L1671
 L1456:
-	sub	x1, x19, #16
-	ldr	x1, [x1]
+	ldur	x1, [x19, #-16]
 	cbnz	w1, L1670
 L1457:
-	sub	x1, x19, #8
-	ldr	x1, [x1]
+	ldur	x1, [x19, #-8]
 	cbnz	w1, L1669
 L1458:
 	cbnz	w0, L1668
@@ -5767,10 +5596,9 @@ L1498:
 	cbz	w1, L1500
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #56
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-56]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-56]
 	b	L1498
 L1500:
 	mov	x0, x2
@@ -5807,10 +5635,9 @@ L1511:
 	cbz	w1, L1513
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #48
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-48]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-48]
 	b	L1511
 L1513:
 	mov	x0, x2
@@ -5851,10 +5678,9 @@ L1523:
 	cbz	w1, L1525
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #56
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-56]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-56]
 	b	L1523
 L1525:
 	mov	x1, x2
@@ -5881,10 +5707,9 @@ L1530:
 	cbz	w1, L1532
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #32
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-32]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-32]
 	b	L1530
 L1532:
 	mov	x0, x2
@@ -5901,10 +5726,9 @@ L1535:
 	add	x0, x0, #64
 	b	L1528
 L1536:
-	sub	x2, x0, #16
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-16]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-16]
 	sub	x0, x0, #72
 L1537:
 	ldr	x1, [x0]
@@ -5949,25 +5773,21 @@ L1550:
 	cbz	w1, L1558
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #56
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-56]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-56]
 	sub	x0, x0, #48
 L1552:
 	ldr	x1, [x0]
 	sub	x2, x0, #8
 	cbz	w1, L1554
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	sub	x2, x2, #1
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
-	sub	x2, x0, #24
-	ldr	x1, [x2]
+	stp	x2, x1, [x0, #-8]
+	ldur	x1, [x0, #-24]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-24]
 	b	L1552
 L1554:
 	mov	x0, x2
@@ -5995,10 +5815,9 @@ L1559:
 	str	x1, [x0, #48]
 	b	L1559
 L1561:
-	sub	x2, x0, #8
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-8]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-8]
 	sub	x1, x0, #80
 	b	L1546
 L1562:
@@ -6027,10 +5846,9 @@ L1567:
 	cbz	w1, L1569
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #56
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-56]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-56]
 	b	L1567
 L1569:
 	mov	x3, x2
@@ -6094,33 +5912,28 @@ L1583:
 	str	x1, [x0, #48]
 	b	L1583
 L1585:
-	sub	x2, x0, #8
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-8]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-8]
 	sub	x0, x0, #80
 	b	L1578
 L1586:
 	sub	x2, x2, #1
 	str	x2, [x1]
-	sub	x2, x1, #56
-	ldr	x1, [x2]
-	add	x1, x1, #1
-	str	x1, [x2]
+	ldur	x2, [x1, #-56]
+	add	x2, x2, #1
+	stur	x2, [x1, #-56]
 L1587:
 	ldr	x1, [x0]
 	sub	x2, x0, #8
 	cbz	w1, L1589
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	sub	x2, x2, #1
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
-	sub	x2, x0, #24
-	ldr	x1, [x2]
+	stp	x2, x1, [x0, #-8]
+	ldur	x1, [x0, #-24]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-24]
 	b	L1587
 L1589:
 	mov	x0, x2
@@ -6183,10 +5996,9 @@ L1605:
 	cbz	w1, L1607
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #40
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-40]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-40]
 	b	L1605
 L1607:
 	mov	x17, x2
@@ -6208,10 +6020,9 @@ L1610:
 	cbz	w1, L1612
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #56
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-56]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-56]
 	b	L1610
 L1612:
 	sub	x0, x0, #56
@@ -6261,10 +6072,9 @@ L1625:
 	cbz	w1, L1627
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #56
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-56]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-56]
 	b	L1625
 L1627:
 	add	x1, x1, #1
@@ -6285,10 +6095,9 @@ L1630:
 	cbz	w1, L1632
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #40
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-40]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-40]
 	b	L1630
 L1632:
 	mov	x0, x2
@@ -6414,24 +6223,20 @@ L1668:
 	b	L1458
 L1669:
 	sub	x1, x1, #1
-	sub	x2, x19, #8
-	str	x1, [x2]
+	stur	x1, [x19, #-8]
 	b	L1457
 L1670:
 	sub	x1, x1, #1
-	sub	x2, x19, #16
-	str	x1, [x2]
+	stur	x1, [x19, #-16]
 	b	L1456
 L1671:
 	sub	x1, x1, #1
-	sub	x2, x19, #24
-	str	x1, [x2]
+	stur	x1, [x19, #-24]
 	b	L1455
 L1672:
 	sub	x0, x0, #1
 	str	x0, [x19]
-	sub	x0, x19, #56
-	ldr	x0, [x0]
+	ldur	x0, [x19, #-56]
 	bl	_putchar
 	b	L1454
 L1673:
@@ -6451,8 +6256,7 @@ L1676:
 	str	x0, [x1]
 	b	L60
 L1677:
-	sub	x0, x1, #32
-	ldr	x0, [x0]
+	ldur	x0, [x1, #-32]
 	bl	_putchar
 L1678:
 	ldr	x0, [x19]
@@ -6516,10 +6320,9 @@ L1695:
 	cbz	w1, L1697
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #64
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-64]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-64]
 	b	L1695
 L1697:
 	sub	x0, x0, #64
@@ -6556,10 +6359,9 @@ L1708:
 	cbz	w1, L1710
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #56
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-56]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-56]
 	b	L1708
 L1710:
 	mov	x0, x2
@@ -6599,10 +6401,9 @@ L1720:
 	cbz	w1, L1722
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #64
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-64]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-64]
 	b	L1720
 L1722:
 	sub	x1, x0, #64
@@ -6629,10 +6430,9 @@ L1727:
 	cbz	w1, L1729
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #40
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-40]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-40]
 	b	L1727
 L1729:
 	mov	x0, x2
@@ -6649,10 +6449,9 @@ L1732:
 	add	x0, x0, #64
 	b	L1725
 L1733:
-	sub	x2, x0, #8
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-8]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-8]
 	sub	x0, x0, #72
 L1734:
 	ldr	x1, [x0]
@@ -6697,25 +6496,21 @@ L1747:
 	cbz	w1, L1755
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #64
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-64]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-64]
 	sub	x0, x0, #56
 L1749:
 	ldr	x1, [x0]
 	sub	x2, x0, #8
 	cbz	w1, L1751
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	sub	x2, x2, #1
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
-	sub	x2, x0, #16
-	ldr	x1, [x2]
+	stp	x2, x1, [x0, #-8]
+	ldur	x1, [x0, #-16]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-16]
 	b	L1749
 L1751:
 	mov	x0, x2
@@ -6743,10 +6538,9 @@ L1756:
 	str	x1, [x0, #56]
 	b	L1756
 L1758:
-	sub	x2, x0, #8
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-8]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-8]
 	sub	x1, x0, #80
 	b	L1743
 L1759:
@@ -6775,10 +6569,9 @@ L1764:
 	cbz	w1, L1766
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #64
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-64]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-64]
 	b	L1764
 L1766:
 	mov	x3, x2
@@ -6842,33 +6635,28 @@ L1780:
 	str	x1, [x0, #56]
 	b	L1780
 L1782:
-	sub	x2, x0, #8
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-8]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-8]
 	sub	x0, x0, #80
 	b	L1775
 L1783:
 	sub	x2, x2, #1
 	str	x2, [x1]
-	sub	x2, x1, #64
-	ldr	x1, [x2]
-	add	x1, x1, #1
-	str	x1, [x2]
+	ldur	x2, [x1, #-64]
+	add	x2, x2, #1
+	stur	x2, [x1, #-64]
 L1784:
 	ldr	x1, [x0]
 	sub	x2, x0, #8
 	cbz	w1, L1786
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	sub	x2, x2, #1
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
-	sub	x2, x0, #16
-	ldr	x1, [x2]
+	stp	x2, x1, [x0, #-8]
+	ldur	x1, [x0, #-16]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-16]
 	b	L1784
 L1786:
 	mov	x0, x2
@@ -6933,10 +6721,9 @@ L1802:
 	cbz	w1, L1804
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #48
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-48]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-48]
 	b	L1802
 L1804:
 	add	x1, x1, #1
@@ -6957,10 +6744,9 @@ L1807:
 	cbz	w1, L1809
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #64
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-64]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-64]
 	b	L1807
 L1809:
 	mov	x0, x2
@@ -7011,10 +6797,9 @@ L1822:
 	cbz	w1, L1824
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #64
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-64]
 	sub	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-64]
 	b	L1822
 L1824:
 	mov	x3, x2
@@ -7038,10 +6823,9 @@ L1827:
 	cbz	w1, L1829
 	sub	x1, x1, #1
 	str	x1, [x0]
-	sub	x2, x0, #48
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-48]
 	add	x1, x1, #1
-	str	x1, [x2]
+	stur	x1, [x0, #-48]
 	b	L1827
 L1829:
 	mov	x0, x2

@@ -5,8 +5,7 @@ _sum:
 	hint	#34
 	stp	x29, x30, [sp, -32]!
 	mov	x29, sp
-	str	x1, [x29, 24]
-	str	x0, [x29, 16]
+	stp	x0, x1, [x29, #16]
 	ldr	s0, [x29, 16]
 	ldr	s1, [x29, 24]
 	fadd	s0, s0, s1

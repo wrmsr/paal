@@ -3,10 +3,10 @@
 .globl f
 f:
 	endbr64
-	imulq $8, %rcx, %rax
+	leaq (, %rcx, 8), %rax
 	leaq a(%rip), %rcx
 	addq %rcx, %rax
-	imulq $4, %rdx, %rcx
+	leaq (, %rdx, 4), %rcx
 	addq %rcx, %rax
 	movl (%rax), %eax
 	ret

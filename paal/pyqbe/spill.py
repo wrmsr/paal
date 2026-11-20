@@ -15,8 +15,10 @@ from .check import check
 from .check import nn
 from .live import liveon
 from .ops import O
+from .ops import is_store
 from .types import RCALL
 from .types import RMEM
+from .types import RSLOT
 from .types import RTMP
 from .types import SLOT
 from .types import TMP
@@ -32,6 +34,7 @@ from .types import is_reg
 from .types import kbase
 from .types import kwide
 from .types import req
+from .types import rsval
 from .types import rtype
 from .util import Context
 from .util import dumpts
@@ -517,3 +520,171 @@ class _Spill:
 
 def spill(ctx: Context, fn: Fn) -> None:
     _Spill(ctx).spill(fn)
+
+
+def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]]:
+    """
+    Sink hot spill stores whose spill slot is read only in `.cold` blocks (or on cold edges) onto the hot -> `.cold`
+    entry edges where the spilled temporary is still live in a register (`b.out.has(tid)`).
+
+    Runs immediately after `spill()` (before `rega()`), when every spill slot >= `first_slot` belongs to a single SSA
+    temporary. Eliminates hot spill stores at defs without increasing hot register pressure; `rega()` emits the sunk
+    stores at the start of each `.cold` edge block before parallel-move register shuffles.
+    """
+
+    if fn.start is None or fn.start.name.endswith('.cold'):
+        return {}
+    nblk = fn.nblk
+    rpo = fn.rpo[:nblk]
+    if not any(b.name.endswith('.cold') for b in rpo):
+        return {}
+
+    slot_to_tmp: dict[int, int] = {}
+    blocked: set[int] = set()
+    for tid in range(TMP0, fn.ntmp):
+        s = fn.tmp[tid].slot
+        if s >= first_slot:
+            if s in slot_to_tmp:
+                blocked.add(s)
+            else:
+                slot_to_tmp[s] = tid
+    if not slot_to_tmp:
+        return {}
+
+    cold_use: list[set[int]] = [set() for _ in range(nblk)]
+    cold_def: list[set[int]] = [set() for _ in range(nblk)]
+    hot_store_cnt: dict[int, int] = {}
+
+    for b in rpo:
+        cold = b.name.endswith('.cold')
+        p = b.phi
+        while p is not None:
+            if p.to.type == RSLOT and (s := rsval(p.to)) >= first_slot:
+                if not cold:
+                    blocked.add(s)
+                else:
+                    cold_def[b.id].add(s)
+                    blocked.add(s)
+            for u in range(p.narg):
+                src = p.arg[u]
+                pb = p.blk[u]
+                if src.type == RTMP and src.val >= TMP0:
+                    s = fn.tmp[src.val].slot
+                    if s >= first_slot and not pb.out.has(src.val):
+                        if not pb.name.endswith('.cold') and not cold:
+                            blocked.add(s)
+                        elif cold:
+                            cold_use[b.id].add(s)
+                        else:
+                            cold_use[pb.id].add(s)
+            p = p.link
+        for succ in (b.s1, b.s2):
+            if succ is None:
+                continue
+            for tid in succ.in_.s:
+                s = fn.tmp[tid].slot
+                if s >= first_slot and not b.out.has(tid):
+                    if not cold and not succ.name.endswith('.cold'):
+                        blocked.add(s)
+                    elif succ.name.endswith('.cold'):
+                        cold_use[succ.id].add(s)
+                    else:
+                        cold_use[b.id].add(s)
+        u_set: set[int] = set()
+        d_set: set[int] = set()
+        for ins in b.ins:
+            is_st = is_store(ins.op) or (ins.op == O.copy and ins.to.type == RSLOT)
+            for idx_a, r in enumerate(ins.arg):
+                if r.type == RSLOT and (s := rsval(r)) >= first_slot:
+                    if is_store(ins.op) and idx_a == 1:
+                        continue
+                    if not cold:
+                        blocked.add(s)
+                    elif s not in d_set:
+                        u_set.add(s)
+                elif r.type == RMEM:
+                    m = fn.mem[r.val]
+                    for ma in (m.base, m.index):
+                        if ma.type == RSLOT and (s := rsval(ma)) >= first_slot:
+                            blocked.add(s)
+            if is_st:
+                sr = ins.to if ins.op == O.copy else ins.arg[1]
+                if sr.type == RSLOT and (s := rsval(sr)) >= first_slot:
+                    if not cold:
+                        hot_store_cnt[s] = hot_store_cnt.get(s, 0) + 1
+                    else:
+                        d_set.add(s)
+                        blocked.add(s)
+            if ins.op == O.addr and ins.arg[0].type == RSLOT and (s := rsval(ins.arg[0])) >= first_slot:
+                blocked.add(s)
+        if b.jmp.arg.type == RSLOT and (s := rsval(b.jmp.arg)) >= first_slot:
+            if not cold:
+                blocked.add(s)
+            elif s not in d_set:
+                u_set.add(s)
+        if cold:
+            cold_use[b.id] |= u_set
+            cold_def[b.id] |= d_set
+
+    if not hot_store_cnt:
+        return {}
+
+    live_in: list[set[int]] = [set(cold_use[i]) for i in range(nblk)]
+    changed = True
+    while changed:
+        changed = False
+        for b in reversed(rpo):
+            if not b.name.endswith('.cold'):
+                continue
+            out: set[int] = set()
+            for sc in (b.s1, b.s2):
+                if sc is not None and sc.name.endswith('.cold'):
+                    out |= live_in[sc.id]
+            new_in = cold_use[b.id] | (out - cold_def[b.id])
+            if new_in != live_in[b.id]:
+                live_in[b.id] = new_in
+                changed = True
+
+    hot_cold_edges: list[tuple[Blk, Blk]] = []
+    for b in rpo:
+        if b.name.endswith('.cold'):
+            continue
+        for sc in (b.s1, b.s2):
+            if sc is not None and sc.name.endswith('.cold'):
+                if sc is b.s2 and b.s1 is b.s2:
+                    continue
+                hot_cold_edges.append((b, sc))
+
+    sunk_slots: set[int] = set()
+    edge_spills: dict[tuple[int, int], list[int]] = {}
+    for s in hot_store_cnt:
+        if s in blocked or s not in slot_to_tmp:
+            continue
+        tid = slot_to_tmp[s]
+        edges: list[tuple[int, int]] = []
+        ok = True
+        for b, sc in hot_cold_edges:
+            if s in live_in[sc.id]:
+                if not b.out.has(tid):
+                    ok = False
+                    break
+                edges.append((b.id, sc.id))
+        if ok and edges:
+            sunk_slots.add(s)
+            for e in edges:
+                edge_spills.setdefault(e, []).append(tid)
+
+    if not sunk_slots:
+        return {}
+
+    for b in rpo:
+        if b.name.endswith('.cold'):
+            continue
+        b.ins = [
+            ins for ins in b.ins
+            if not (
+                (is_store(ins.op) and ins.arg[1].type == RSLOT and rsval(ins.arg[1]) in sunk_slots)
+                or (ins.op == O.copy and ins.to.type == RSLOT and rsval(ins.to) in sunk_slots)
+            )
+        ]
+    return edge_spills

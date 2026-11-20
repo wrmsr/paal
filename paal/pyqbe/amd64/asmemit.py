@@ -34,7 +34,6 @@ from ..asmemit import con_key
 from ..asmemit import ins_memo
 from ..asmemit import remember
 from ..asmemit import symbol_name
-from ..bits import MASK64
 from ..bits import bit
 from ..check import check
 from ..check import die
@@ -74,7 +73,6 @@ from ..types import rtype
 from ..util import Context
 from ..util import add_con
 from ..util import str_
-from . import emit as _amd64_emit
 from .emit import _CMOV  # noqa: PLC2701
 from .emit import _CTOA  # noqa: PLC2701
 from .emit import _E  # noqa: PLC2701
@@ -193,7 +191,6 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         self._asm = ta.cast(Amd64Assembler, out.assembler)
         self._put = self._asm.buffer.put
         self._labels: dict[int, Label] = {}
-        self._lit_labels: dict[int, Label] = {}
         self._templates: dict[str, tuple[_Line, ...]] = {}
 
         # what `_emit` has assembled for the Ins being emitted, while that is being kept for the memo
@@ -203,11 +200,6 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         bid = nn_id(b)
         if (l := self._labels.get(bid)) is None:
             l = self._labels[bid] = Label()
-        return l
-
-    def _lit_label(self, pid: int) -> Label:
-        if (l := self._lit_labels.get(pid)) is None:
-            l = self._lit_labels[pid] = Label()
         return l
 
     def _emit(self, mnemonic: str, *operands: ta.Any) -> None:
@@ -220,10 +212,6 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
                     break
         if (bits := _TRUNCATING_MOVS.get(mnemonic)) is not None and operands and isinstance(operands[0], int):
             operands = (operands[0] & ((1 << bits) - 1), *operands[1:])
-        if any(isinstance(o, Amd64Memory) and o.is_rip_relative and isinstance(o.disp, Label) for o in operands):
-            self._rec = None  # PC-relative patch: never memoize
-            self._asm.emit(mnemonic, *operands)
-            return
         enc = encode_amd64(mnemonic, operands)
         self._put(*enc)
         if (rec := self._rec) is not None:
@@ -255,11 +243,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
 
     def _mem(self, ref: Ref, e: _E) -> Amd64Memory:
         # emit.py's _emit_mem (mutations of the Mem included), as the operand its text reads as
-        m0 = e.fn.mem[ref.val]
-        if m0.scale == -1:
-            pid = e.pool_entry(m0.offset.bits & MASK64)
-            return Amd64Memory(RIP, None, 1, self._lit_label(pid))
-        m = self._slotless(m0, e)
+        m = self._slotless(e.fn.mem[ref.val], e)
         disp: int | SymbolRef = 0 if m.offset.type == CUNDEF else self._con(m.offset)
         if not req(m.base, R):
             base: Amd64Register | None = _reg(m.base.val, _SLONG)
@@ -388,16 +372,18 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
             if req(i.to, i.arg[0]):
                 return
             t0 = rtype(i.arg[0])
+            if kbase(i.cls) == 1 and t0 == RCON:
+                check(e.fn.con[i.arg[0].val].type == CBITS and e.fn.con[i.arg[0].val].bits == 0)
+                if is_reg(i.to):
+                    r_to = _reg(i.to.val, _SLONG)
+                    self._emit('xorps' if i.cls == KS else 'xorpd', r_to, r_to)
+                else:
+                    self._emit('movl' if i.cls == KS else 'movq', 0, self._slot_mem(i.to, e))
+                return
             if i.cls == KL and t0 == RCON and e.fn.con[i.arg[0].val].type == CBITS:
                 val = e.fn.con[i.arg[0].val].bits
                 if is_reg(i.to) and 0 <= val <= 0xFFFFFFFF:
                     self._emitf('movl %W0, %W=', i, e)
-                    return
-                if is_reg(i.to) and _amd64_emit.POOL_MOV and self._ctx.options.get('textonly') and (
-                        val < -(1 << 31) or val > 0xFFFFFFFF
-                ):
-                    pid = e.pool_entry(val & MASK64)
-                    self._emit('movq', Amd64Memory(RIP, None, 1, self._lit_label(pid)), _reg(i.to.val, _SLONG))
                     return
                 if rtype(i.to) == RSLOT and (val < -(1 << 31) or val > (1 << 31) - 1):
                     self._emitf('movl %0, %=', i, e)
@@ -495,18 +481,11 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         try:
             t = r.type
             if t == RCON:
-                if _amd64_emit.POOL_MOV and self._ctx.options.get('textonly'):
-                    c = e.fn.con[r.val]
-                    if c.type == CBITS and type(c.bits) is int and (c.bits < -(1 << 31) or c.bits > 0xFFFFFFFF):
-                        return None
                 return con_key(e.fn.con[r.val])
             if t == RSLOT:
                 return (RSLOT, self._slot(r, e))
             if t == RMEM:
-                m0 = e.fn.mem[r.val]
-                if m0.scale == -1:
-                    return None
-                m = self._slotless(m0, e)
+                m = self._slotless(e.fn.mem[r.val], e)
                 where = (RMEM, m.base.type, m.base.val, m.index.type, m.index.val, m.scale)
                 if m.offset.type == CUNDEF:
                     return where
@@ -551,10 +530,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         # temporary's number, and of any other ref what `_ref_key` says - and that, the frame pointer and the textonly
         # option (the memo's flavor) are all `_emitins` reads to write its instructions. The one thing it writes that
         # they do not decide, the float negation's reference to its mask constant, relocates, and so is not kept.
-        memo: InsMemo = ins_memo(
-            self._ctx,
-            ('amd64', bool(self._ctx.options.get('textonly')), _amd64_emit.POOL_MOV, e.fp),
-        )
+        memo: InsMemo = ins_memo(self._ctx, ('amd64', bool(self._ctx.options.get('textonly')), e.fp))
         memo_get = memo.get
         ref_key = self._ref_key
         put = self._put
@@ -632,11 +608,6 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
                     die(f'unhandled jump {jt}')
             b = b.link
         self._ctx[self._sysv_id0] += fn.nblk
-        if e.pool_order:
-            asm.align(8)
-            for pid, val in enumerate(e.pool_order):
-                bind(self._lit_label(pid))
-                put(val.to_bytes(8, 'little'))
         self._out.end_function()
 
 

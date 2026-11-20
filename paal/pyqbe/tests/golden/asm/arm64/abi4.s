@@ -37,13 +37,11 @@ test:
 	add	x0, x29, #28
 	add	x0, x0, #1
 	ldr	x0, [x0]
-	add	x1, x19, #1
-	str	x0, [x1]
+	stur	x0, [x19, #1]
 	add	x0, x29, #28
 	add	x0, x0, #9
 	ldr	x0, [x0]
-	add	x1, x19, #9
-	str	x0, [x1]
+	stur	x0, [x19, #9]
 	ldr	x19, [x29, 56]
 	ldp	x29, x30, [sp], 64
 	ret

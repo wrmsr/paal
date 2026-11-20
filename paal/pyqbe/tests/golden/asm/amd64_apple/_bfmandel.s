@@ -1530,10 +1530,9 @@ Lbb343:
 	jz Lbb345
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	leaq -72(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -72(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -72(%rax)
 	jmp Lbb343
 Lbb345:
 	addq $56, %rax
@@ -1913,10 +1912,9 @@ Lbb430:
 	jz Lbb432
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	leaq -40(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -40(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -40(%rax)
 	jmp Lbb430
 Lbb432:
 	addq $-40, %rax
@@ -2373,10 +2371,9 @@ Lbb539:
 	movq -8(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -8(%rax)
-	leaq -40(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -40(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -40(%rax)
 	jmp Lbb539
 Lbb541:
 	addq $8, %rax
@@ -2412,10 +2409,9 @@ Lbb547:
 	jz Lbb549
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	leaq -40(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -40(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -40(%rax)
 	jmp Lbb547
 Lbb549:
 	movq -8(%rax), %rdx
@@ -2774,10 +2770,9 @@ Lbb628:
 	addq $64, %rax
 	jmp Lbb621
 Lbb629:
-	leaq -64(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -64(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -64(%rax)
 	subq $72, %rax
 .p2align 4
 Lbb630:
@@ -2836,10 +2831,9 @@ Lbb640:
 	movq 24(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	leaq -88(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -88(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -88(%rax)
 	jmp Lbb640
 Lbb642:
 	addq $-8, %rax
@@ -2867,10 +2861,9 @@ Lbb645:
 	movq 24(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	leaq -88(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -88(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -88(%rax)
 	jmp Lbb645
 Lbb647:
 	addq $-16, %rax
@@ -2881,10 +2874,9 @@ Lbb648:
 	movq 32(%rcx), %rdx
 	addq $-1, %rdx
 	movq %rdx, 32(%rcx)
-	leaq -80(%rcx), %rdx
-	movq (%rdx), %rcx
-	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq -80(%rcx), %rdx
+	addq $1, %rdx
+	movq %rdx, -80(%rcx)
 .p2align 4
 Lbb649:
 	movq (%rax), %rcx
@@ -2965,10 +2957,9 @@ Lbb665:
 	addq $64, %rax
 	jmp Lbb658
 Lbb666:
-	leaq -64(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -64(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -64(%rax)
 	subq $72, %rax
 .p2align 4
 Lbb667:
@@ -3003,10 +2994,9 @@ Lbb672:
 	movq 32(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
-	leaq -80(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -80(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -80(%rax)
 	jmp Lbb672
 Lbb674:
 	addq $8, %rax
@@ -3043,10 +3033,9 @@ Lbb680:
 	movq 24(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	leaq -88(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -88(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -88(%rax)
 	subq $8, %rax
 .p2align 4
 Lbb682:
@@ -3074,10 +3063,9 @@ Lbb686:
 	movq 32(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
-	leaq -80(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -80(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -80(%rax)
 	jmp Lbb686
 Lbb688:
 	addq $-8, %rax
@@ -3172,10 +3160,9 @@ Lbb707:
 	movq 24(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	leaq -88(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -88(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -88(%rax)
 	jmp Lbb707
 Lbb709:
 	addq $-8, %rax
@@ -3203,10 +3190,9 @@ Lbb712:
 	movq 24(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	leaq -88(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -88(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -88(%rax)
 	jmp Lbb712
 Lbb714:
 	addq $-16, %rax
@@ -3217,10 +3203,9 @@ Lbb715:
 	movq 32(%rcx), %rdx
 	addq $-1, %rdx
 	movq %rdx, 32(%rcx)
-	leaq -80(%rcx), %rdx
-	movq (%rdx), %rcx
-	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq -80(%rcx), %rdx
+	addq $1, %rdx
+	movq %rdx, -80(%rcx)
 .p2align 4
 Lbb716:
 	movq (%rax), %rcx
@@ -3310,10 +3295,9 @@ Lbb738:
 	jz Lbb740
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	leaq -32(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -32(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -32(%rax)
 	jmp Lbb738
 Lbb740:
 	addq $-32, %rax
@@ -4112,10 +4096,9 @@ Lbb919:
 	movq -16(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -16(%rax)
-	leaq -96(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -96(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -96(%rax)
 	jmp Lbb919
 Lbb921:
 	addq $-8, %rax
@@ -4143,10 +4126,9 @@ Lbb924:
 	movq -16(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -16(%rax)
-	leaq -96(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -96(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -96(%rax)
 	jmp Lbb924
 Lbb926:
 	addq $-24, %rax
@@ -4157,10 +4139,9 @@ Lbb927:
 	movq -8(%rcx), %rdx
 	addq $-1, %rdx
 	movq %rdx, -8(%rcx)
-	leaq -88(%rcx), %rdx
-	movq (%rdx), %rcx
-	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq -88(%rcx), %rdx
+	addq $1, %rdx
+	movq %rdx, -88(%rcx)
 .p2align 4
 Lbb928:
 	movq (%rax), %rcx
@@ -4267,10 +4248,9 @@ Lbb952:
 	jz Lbb954
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	leaq -48(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -48(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -48(%rax)
 	jmp Lbb952
 Lbb954:
 	addq $-48, %rax
@@ -4315,10 +4295,9 @@ Lbb962:
 	movq -8(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -8(%rax)
-	leaq -40(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -40(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -40(%rax)
 	jmp Lbb962
 Lbb964:
 	addq $16, %rax
@@ -4788,10 +4767,9 @@ Lbb1065:
 	movq 24(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	leaq -80(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -80(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -80(%rax)
 	jmp Lbb1065
 Lbb1067:
 	addq $8, %rax
@@ -4828,10 +4806,9 @@ Lbb1073:
 	movq 16(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 16(%rax)
-	leaq -88(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -88(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -88(%rax)
 	subq $8, %rax
 .p2align 4
 Lbb1075:
@@ -4859,10 +4836,9 @@ Lbb1079:
 	movq 24(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	leaq -80(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -80(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -80(%rax)
 	jmp Lbb1079
 Lbb1081:
 	addq $-8, %rax
@@ -4994,10 +4970,9 @@ Lbb1107:
 	movq 16(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 16(%rax)
-	leaq -88(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -88(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -88(%rax)
 	jmp Lbb1107
 Lbb1109:
 	addq $-8, %rax
@@ -5025,10 +5000,9 @@ Lbb1112:
 	movq 16(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 16(%rax)
-	leaq -88(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -88(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -88(%rax)
 	jmp Lbb1112
 Lbb1114:
 	addq $-16, %rax
@@ -5039,10 +5013,9 @@ Lbb1115:
 	movq 24(%rcx), %rdx
 	addq $-1, %rdx
 	movq %rdx, 24(%rcx)
-	leaq -80(%rcx), %rdx
-	movq (%rdx), %rcx
-	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq -80(%rcx), %rdx
+	addq $1, %rdx
+	movq %rdx, -80(%rcx)
 .p2align 4
 Lbb1116:
 	movq (%rax), %rcx
@@ -5181,10 +5154,9 @@ Lbb1145:
 	movq 16(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 16(%rax)
-	leaq -88(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -88(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -88(%rax)
 	jmp Lbb1145
 Lbb1147:
 	addq $-8, %rax
@@ -5212,10 +5184,9 @@ Lbb1150:
 	movq 16(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 16(%rax)
-	leaq -88(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -88(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -88(%rax)
 	jmp Lbb1150
 Lbb1152:
 	addq $-16, %rax
@@ -5226,10 +5197,9 @@ Lbb1153:
 	movq 24(%rcx), %rdx
 	addq $-1, %rdx
 	movq %rdx, 24(%rcx)
-	leaq -80(%rcx), %rdx
-	movq (%rdx), %rcx
-	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq -80(%rcx), %rdx
+	addq $1, %rdx
+	movq %rdx, -80(%rcx)
 .p2align 4
 Lbb1154:
 	movq (%rax), %rcx
@@ -6415,10 +6385,9 @@ Lbb1424:
 	movq -8(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -8(%rax)
-	leaq -88(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -88(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -88(%rax)
 	jmp Lbb1424
 Lbb1426:
 	addq $8, %rax
@@ -6455,10 +6424,9 @@ Lbb1432:
 	movq -16(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -16(%rax)
-	leaq -96(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -96(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -96(%rax)
 	subq $8, %rax
 .p2align 4
 Lbb1434:
@@ -6486,10 +6454,9 @@ Lbb1438:
 	movq -8(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -8(%rax)
-	leaq -88(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -88(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -88(%rax)
 	jmp Lbb1438
 Lbb1440:
 	addq $-16, %rax
@@ -6553,8 +6520,7 @@ Lbb1451:
 	movq 32(%rbx), %rax
 	addq $-1, %rax
 	movq %rax, 32(%rbx)
-	leaq -16(%rbx), %rax
-	movq (%rax), %rdi
+	movq -16(%rbx), %rdi
 	callq _putchar
 	jmp Lbb1451
 Lbb1453:
@@ -6571,14 +6537,12 @@ Lbb1455:
 	jnz Lbb1671
 .p2align 4
 Lbb1456:
-	leaq -16(%rbx), %rcx
-	movq (%rcx), %rcx
+	movq -16(%rbx), %rcx
 	testl %ecx, %ecx
 	jnz Lbb1670
 .p2align 4
 Lbb1457:
-	leaq -8(%rbx), %rcx
-	movq (%rcx), %rcx
+	movq -8(%rbx), %rcx
 	testl %ecx, %ecx
 	jnz Lbb1669
 .p2align 4
@@ -7312,10 +7276,9 @@ Lbb1625:
 	jz Lbb1627
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	leaq -56(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -56(%rax), %rcx
 	addq $-1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -56(%rax)
 	jmp Lbb1625
 Lbb1627:
 	addq $1, %rcx
@@ -7493,13 +7456,11 @@ Lbb1668:
 	jmp Lbb1458
 Lbb1669:
 	addq $-1, %rcx
-	leaq -8(%rbx), %rdx
-	movq %rcx, (%rdx)
+	movq %rcx, -8(%rbx)
 	jmp Lbb1457
 Lbb1670:
 	addq $-1, %rcx
-	leaq -16(%rbx), %rdx
-	movq %rcx, (%rdx)
+	movq %rcx, -16(%rbx)
 	jmp Lbb1456
 Lbb1671:
 	addq $-1, %rcx
@@ -7609,10 +7570,9 @@ Lbb1695:
 	jz Lbb1697
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	leaq -64(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -64(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -64(%rax)
 	jmp Lbb1695
 Lbb1697:
 	addq $-64, %rax
@@ -7709,10 +7669,9 @@ Lbb1720:
 	jz Lbb1722
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	leaq -64(%rax), %rdx
-	movq (%rdx), %rcx
+	movq -64(%rax), %rcx
 	addq $1, %rcx
-	movq %rcx, (%rdx)
+	movq %rcx, -64(%rax)
 	jmp Lbb1720
 Lbb1722:
 	leaq -64(%rax), %rcx

@@ -45,3 +45,56 @@ def test_dominated_uses_match_the_ordered_walk():
         want = [n for n, u in enumerate((tmp.use or [])[:tmp.nuse]) if cfg.dom(b, fn.rpo[u.bid])]
         assert list(gvn._dominated_uses(fn, 1, b)) == want
     cfg.free_fn(fn)
+
+
+def test_defwidthle_does_not_poison_failed_phi_visits():
+    """
+    A failed `_dwl(phi, w1)` on one branch of `or`/`and` must not leave `phi.visit = w1` behind to make a sibling
+    branch asking `_dwl(phi, w2)` with `w2 >= w1` falsely return True, and shifts by `>= bits` do not shrink width.
+    """
+    import io
+
+    from .. import copy as qcopy
+    from .. import parse
+    from .. import ssa
+    from .. import util
+    from ..amd64.targ import t_amd64_sysv
+
+    il = """
+export function l $f(l %cond, l %a, l %b) {
+@start
+	jnz %cond, @t, @e
+@t
+	jmp @j
+@e
+	jmp @j
+@j
+	%p =l phi @t %a, @e %b
+	%s1 =w shr %p, 24
+	%e1 =l extuw %s1
+	%e2 =l extsb %e1
+	%m1 =w and %e2, 255
+	%s2 =l shr %p, 24
+	%m2 =w and %s2, 4294967040
+	%comb =w or %m1, %m2
+	%w =l extuw %comb
+	%sh32 =w shr %a, 32
+	%sh32l =l extuw %sh32
+	%r =l add %w, %sh32l
+	ret %r
+}
+"""
+    ctx = util.Context()
+    util.set_target(ctx, t_amd64_sysv())
+    fns: list[Fn] = []
+    parse.parse(ctx, io.StringIO(il), '-', lambda _: None, lambda _: None, fns.append)
+    fn = fns[0]
+    cfg.fill_cfg(fn)
+    ssa.fill_use(fn)
+    by_name = {t.name: TMP(idx) for idx, t in enumerate(fn.tmp) if t.name}
+    # `%p` is an arbitrary 64-bit value, so `%comb` / `%w` can have bits above bit 7 set.
+    assert not qcopy.defwidthle(fn, by_name['w'], 8)
+    assert not qcopy.defwidthle(fn, by_name['w'], 31)
+    # 32-bit `shr` by 32 masks count mod 32 (= 0), so it does not narrow `%a`.
+    assert not qcopy.defwidthle(fn, by_name['sh32'], 1)
+    cfg.free_fn(fn)

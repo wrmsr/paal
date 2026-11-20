@@ -26,7 +26,7 @@ f1:
 .globl f2
 f2:
 	endbr64
-	imulq $2, %rsi, %rax
+	leaq (%rsi, %rsi, 1), %rax
 	addq %rdi, %rax
 	leaq a(%rip), %rcx
 	addq %rcx, %rax

@@ -198,8 +198,7 @@ qfn6:
 	hint	#34
 	stp	x29, x30, [sp, -32]!
 	mov	x29, sp
-	str	x1, [x29, 24]
-	str	x0, [x29, 16]
+	stp	x0, x1, [x29, #16]
 	mov	w1, #6
 	adrp	x0, ctoqbestr
 	add	x0, x0, #:lo12:ctoqbestr
@@ -293,9 +292,8 @@ qfn10:
 	mov	x29, sp
 	stp	x20, x19, [x29, #32]
 	str	d8, [x29, 24]
-	ldr	x19, [x29, 56]
+	ldp	x20, x19, [x29, #48]
 	fmov	s8, s0
-	ldr	x20, [x29, 48]
 	movz	w1, #10
 	adrp	x0, ctoqbestr
 	add	x0, x0, #:lo12:ctoqbestr
@@ -324,8 +322,7 @@ qfn11:
 	hint	#34
 	stp	x29, x30, [sp, -48]!
 	mov	x29, sp
-	str	d2, [x29, 40]
-	str	d1, [x29, 32]
+	stp	d1, d2, [x29, #32]
 	str	d0, [x29, 24]
 	movz	w1, #11
 	adrp	x0, ctoqbestr

@@ -73,13 +73,11 @@ spill_lifetimes:
 	bl	makew
 	mov	w10, w0
 	ldr	w9, [x29, 16]
-	ldr	x8, [x29, 24]
+	ldp	x8, x6, [x29, #24]
 	ldr	w7, [x29, 20]
-	ldr	x6, [x29, 32]
 	ldr	w5, [x29, 40]
-	ldr	x4, [x29, 48]
+	ldp	x4, x2, [x29, #48]
 	ldr	w3, [x29, 44]
-	ldr	x2, [x29, 56]
 	ldr	w1, [x29, 64]
 	ldr	x0, [x29, 72]
 	sub	sp, sp, #64
@@ -159,16 +157,13 @@ spill_lifetimes:
 	bl	makew
 	mov	w10, w0
 	ldr	w9, [x29, 16]
-	ldr	x8, [x29, 24]
+	ldp	x8, x6, [x29, #24]
 	ldr	w7, [x29, 20]
-	ldr	x6, [x29, 32]
 	ldr	w5, [x29, 40]
-	ldr	x4, [x29, 48]
+	ldp	x4, x2, [x29, #48]
 	ldr	w3, [x29, 44]
-	ldr	x2, [x29, 56]
 	ldr	w1, [x29, 64]
-	ldr	x0, [x29, 72]
-	ldr	x23, [x29, 80]
+	ldp	x0, x23, [x29, #72]
 	ldr	w20, [x29, 68]
 	sub	sp, sp, #64
 	add	x11, sp, #56

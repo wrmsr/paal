@@ -11,7 +11,7 @@ f:
 	pushq %r15
 	movq %rdx, 64(%rsp)
 	movq (%rdi), %rax
-	andq $3, %rax
+	andl $3, %eax
 	cmpq $1, %rax
 	setnz %cl
 	movzbl %cl, %ecx

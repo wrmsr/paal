@@ -500,7 +500,7 @@ class _Rega:
             return +1 if self._hint(t1) != -1 else -1
         return self._tmp[t1].cost - self._tmp[t2].cost
 
-    def rega(self, fn: Fn) -> None:
+    def rega(self, fn: Fn, *, cold_spills: ta.Mapping[tuple[int, int], list[int]] | None = None) -> None:
         """Register allocation; depends on rpo, phi, cost, (and obviously spill)."""
 
         # 1. setup
@@ -568,6 +568,7 @@ class _Rega:
             if s.npred <= 1:
                 continue
             m = beg[s.id]
+            ignore_cold = not s.name.endswith('.cold') and any(not pb.name.endswith('.cold') for pb in s.pred)
 
             # rl maps a register that is live at the beginning of s to the one used in all predecessors (if any, -1
             # otherwise)
@@ -579,6 +580,8 @@ class _Rega:
                 if rtype(p.to) == RTMP and (r := self._rfind(m, p.to.val)) != -1:
                     for u in range(p.narg):
                         b = p.blk[u]
+                        if ignore_cold and b.name.endswith('.cold'):
+                            continue
                         src = p.arg[u]
                         if rtype(src) != RTMP:
                             continue
@@ -597,6 +600,8 @@ class _Rega:
                 if rl2[r] or t < TMP0:  # TODO, remove this
                     continue
                 for pb in s.pred:
+                    if ignore_cold and pb.name.endswith('.cold'):
+                        continue
                     x = self._rfind(end[pb.id], t)
                     if x == -1:  # spilled
                         continue
@@ -667,10 +672,20 @@ class _Rega:
                     src = self._rref(end[b.id], t)
                     dst = self._rref(beg[s.id], t)
                     self._pmadd(src, dst, self._tmp[t].cls)
+                extra = cold_spills.get((b.id, s.id)) if cold_spills else None
                 self._ctx.curi = 0
                 self._pmgen(end[b.id].b.r | beg[s.id].b.r)
-                if self._ctx.curi == 0:
+                if self._ctx.curi == 0 and not extra:
                     continue
+                edge_ins: list[Ins] = []
+                if extra:
+                    for tid in extra:
+                        r = self._rfind(end[b.id], tid)
+                        check(r != -1, 'cold-sunk spill temp not in register at hot->cold edge')
+                        t_obj = self._tmp[tid]
+                        edge_ins.append(Ins(O.storew + t_obj.cls, 0, R, [TMP(r), SLOT(t_obj.slot)]))
+                if self._ctx.curi != 0:
+                    edge_ins.extend(self._ctx.get_ins())
                 b1 = new_blk(fn)
                 # C int arithmetic: the sum wraps and the division truncates toward zero
                 lsum = wrap32(b.loop + s.loop)
@@ -681,9 +696,9 @@ class _Rega:
                 b1.name = f'{b.name}_{s.name}'
                 if (b.name.endswith('.cold') or s.name.endswith('.cold')) and not b1.name.endswith('.cold'):
                     b1.name = f'{b1.name}.cold'
-                self._stmov -= self._ctx.curi
+                self._stmov += len(edge_ins)
                 self._stblk += 1
-                idup(b1, self._ctx.get_ins())
+                idup(b1, edge_ins)
                 b1.jmp.type = J.jmp
                 b1.s1 = s
                 if sel == 0:
@@ -825,5 +840,5 @@ class _Rega:
         b.ins = self._ctx.get_ins()
 
 
-def rega(ctx: Context, fn: Fn) -> None:
-    _Rega(ctx).rega(fn)
+def rega(ctx: Context, fn: Fn, *, cold_spills: ta.Mapping[tuple[int, int], list[int]] | None = None) -> None:
+    _Rega(ctx).rega(fn, cold_spills=cold_spills)

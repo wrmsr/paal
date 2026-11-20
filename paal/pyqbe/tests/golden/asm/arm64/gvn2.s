@@ -3,12 +3,10 @@
 .globl test
 test:
 	hint	#34
-	cbnz	w0, .L2
-	movz	w0, #0
-	b	.L3
-.L2:
+	mov	w1, w0
 	mov	w0, #1
-.L3:
+	cmp	w1, #0
+	csel	w0, w0, wzr, ne
 	ret
 .type test, @function
 .size test, .-test

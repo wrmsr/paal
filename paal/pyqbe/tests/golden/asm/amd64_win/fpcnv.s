@@ -46,8 +46,8 @@ ltos:
 	endbr64
 	pushq %rsi
 	movq %rcx, %rsi
-	movq %rsi, %rax
-	andq $1, %rax
+	movl %esi, %eax
+	andl $1, %eax
 	movq %rsi, %rdx
 	shrq $63, %rdx
 	movl %edx, %ecx
@@ -70,8 +70,8 @@ ltod:
 	endbr64
 	pushq %rsi
 	movq %rcx, %rsi
-	movq %rsi, %rax
-	andq $1, %rax
+	movl %esi, %eax
+	andl $1, %eax
 	movq %rsi, %rdx
 	shrq $63, %rdx
 	movl %edx, %ecx

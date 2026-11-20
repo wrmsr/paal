@@ -7,7 +7,6 @@ Frame layout and prologue/epilogue per sysv/winabi variant.
 """
 import typing as ta
 
-from ..bits import MASK64
 from ..bits import bit
 from ..check import check
 from ..check import die
@@ -84,12 +83,8 @@ from .types import XMM15
 ##
 
 
-# Also pool standalone 64-bit movabsq -> movq .Llit(%rip), %reg in textonly mode (A/B tunable).
-POOL_MOV: bool = False
-
-
 class _E:
-    __slots__ = ('f', 'fn', 'fp', 'fsz', 'nclob', 'pool', 'pool_order')
+    __slots__ = ('f', 'fn', 'fp', 'fsz', 'nclob')
 
     def __init__(self, f: ta.TextIO, fn: Fn) -> None:
         super().__init__()
@@ -99,16 +94,6 @@ class _E:
         self.fp = 0
         self.fsz = 0
         self.nclob = 0
-        self.pool: dict[int, int] = {}
-        self.pool_order: list[int] = []
-
-    def pool_entry(self, u64: int) -> int:
-        pid = self.pool.get(u64)
-        if pid is None:
-            pid = len(self.pool_order)
-            self.pool[u64] = pid
-            self.pool_order.append(u64)
-        return pid
 
 
 # (cmp code, set suffix, negated suffix)
@@ -261,9 +246,6 @@ _CTOA: ta.Mapping[int, tuple[str, str]] = {c: (s, n) for c, s, n in _CMP}
 
 
 class _Amd64Emitfn:
-    class _lit0(ContextKey[int]):  # noqa
-        _default = 0
-
     def __init__(self, ctx: Context) -> None:
         super().__init__()
 
@@ -407,10 +389,6 @@ class _Amd64Emitfn:
 
     def _emit_mem(self, ref: Ref, e: _E) -> None:
         m = e.fn.mem[ref.val]
-        if m.scale == -1:
-            pid = e.pool_entry(m.offset.bits & MASK64)
-            e.f.write(f'{self._ctx.T.asloc}lit{self._ctx[self._lit0] + pid}(%rip)')
-            return
         if rtype(m.base) == RSLOT:
             off = Con(type=CBITS, bits=self._slot(m.base, e))
             add_con(m.offset, off, 1)
@@ -487,17 +465,17 @@ class _Amd64Emitfn:
             if req(i.to, i.arg[0]):
                 return
             t0 = rtype(i.arg[0])
+            if kbase(i.cls) == 1 and t0 == RCON:
+                check(e.fn.con[i.arg[0].val].type == CBITS and e.fn.con[i.arg[0].val].bits == 0)
+                if is_reg(i.to):
+                    self._emitf('xorps %=, %=' if i.cls == KS else 'xorpd %=, %=', i, e)
+                else:
+                    self._emitf('movl $0, %=' if i.cls == KS else 'movq $0, %=', i, e)
+                return
             if i.cls == KL and t0 == RCON and e.fn.con[i.arg[0].val].type == CBITS:
                 val = e.fn.con[i.arg[0].val].bits
                 if is_reg(i.to) and 0 <= val <= 0xFFFFFFFF:
                     self._emitf('movl %W0, %W=', i, e)
-                    return
-                if is_reg(i.to) and POOL_MOV and self._ctx.options.get('textonly') and (
-                        val < -(1 << 31) or val > 0xFFFFFFFF
-                ):
-                    pid = e.pool_entry(val & MASK64)
-                    e.f.write(f'\tmovq {self._ctx.T.asloc}lit{self._ctx[self._lit0] + pid}(%rip), '
-                              f'%{self._regtoa(i.to.val, _SLONG)}\n')
                     return
                 if rtype(i.to) == RSLOT and (val < -(1 << 31) or val > (1 << 31) - 1):
                     self._emitf('movl %0, %=', i, e)
@@ -712,13 +690,6 @@ class _Amd64SysvEmitfn(_Amd64Emitfn):
                     die(f'unhandled jump {jt}')
             b = b.link
         self._ctx[self._sysv_id0] += fn.nblk
-        if e.pool_order:
-            lit0 = self._ctx[self._lit0]
-            asloc = self._ctx.T.asloc
-            f.write('\t.balign 8\n')
-            for pid, val in enumerate(e.pool_order):
-                f.write(f'{asloc}lit{lit0 + pid}:\n\t.quad {val}\n')
-            self._ctx[self._lit0] = lit0 + len(e.pool_order)
         if not self._ctx.T.apple:
             elf_emitfnfin(self._ctx, fn.name, f)
 

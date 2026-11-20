@@ -301,10 +301,6 @@ def _shift_sets_flags(i: Ins, fn: Fn) -> bool:
 _OPNOPS: ta.Sequence[bool] = tuple(op in (O.add, O.mul) for op in range(NOP))
 
 _OCALL = int(O.call)
-# Pool 64-bit CBITS constants in O.call and O.xcmp into per-function RIP-relative literals in textonly (JIT) mode.
-POOL_CMP_CALL: bool = True
-
-
 _OCOPY = int(O.copy)
 _OSEL0 = int(O.sel0)
 _OSEL1 = int(O.sel1)
@@ -340,24 +336,11 @@ class _Amd64Isel:
             # An integer constant, the usual one. Of the cases below it can only be the three that follow, and is in
             # none of them most of the time.
             if op == _OCALL and n == 0:
-                if POOL_CMP_CALL and ctx.options.get('textonly'):
-                    fn.mem.append(Addr(Con(type=CBITS, bits=cb.bits), R, R, -1))
-                    return MEM(len(fn.mem) - 1)
                 # use a temporary register so that we produce an indirect call
                 r1 = new_tmp(ctx, 'isel', KL, fn)
                 emit(ctx, O.copy, KL, r1, r0, R)
                 return r1
             if op != _OCOPY and k == KL and (cb.bits < -(1 << 31) or cb.bits > (1 << 31) - 1):
-                if (
-                        POOL_CMP_CALL
-                        and op == O.xcmp
-                        and n == 0
-                        and i is not None
-                        and i.arg[1].type == RTMP
-                        and ctx.options.get('textonly')
-                ):
-                    fn.mem.append(Addr(Con(type=CBITS, bits=cb.bits), R, R, -1))
-                    return MEM(len(fn.mem) - 1)
                 # load constants that do not fit in a 32bit signed integer into a long temporary
                 r1 = new_tmp(ctx, 'isel', KL, fn)
                 emit(ctx, O.copy, KL, r1, r0, R)
@@ -372,11 +355,19 @@ class _Amd64Isel:
         t_ = ctx.T
         r1 = r0
         if rt == RCON and kbase(k) == 1:
+            fc = fn.con[r0.val]
+            if fc.type == CBITS and fc.bits == 0:
+                # +0.0 (all zero bits; not -0.0) zeroes an xmm register directly via xorps/xorpd, avoiding .rodata.
+                if op == _OCOPY:
+                    return CON_Z
+                r1 = new_tmp(ctx, 'isel', k, fn)
+                emit(ctx, O.copy, k, r1, CON_Z, R)
+                return r1
             # load floating points from memory slots, they can't be used as immediates
             r1 = MEM(fn.nmem)
             a = Addr()
             a.offset.type = CADDR
-            nb = stashbits(ctx, fn.con[r0.val].bits, 8 if kwide(k) else 4)
+            nb = stashbits(ctx, fc.bits, 8 if kwide(k) else 4)
             # quote the name so that we do not add symbol prefixes on the apple target variant
             buf = f'"{t_.asloc}fp{nb}"'
             a.offset.sym = Sym(a.offset.sym.type, intern(ctx, buf))
@@ -762,13 +753,19 @@ class _Amd64Isel:
         cr = [R, R]
         gencmp = False
         gencpy = False
+        gentest: tuple[int, Ref, Ref] | None = None
         swap = False
         k = KW
         c = CINE
         if fi == -1 or not req(b.ins[fi].to, r):
-            gencmp = True
-            cr[0] = r
-            cr[1] = CON_Z
+            if (ta_res := self._find_and_test(b, r, KW, CINE, isel0, fn)) is not None:
+                di, tk, ta0, ta1 = ta_res
+                gentest = (tk, ta0, ta1)
+                nopify(di)
+            else:
+                gencmp = True
+                cr[0] = r
+                cr[1] = CON_Z
         else:
             fins = b.ins[fi]
             ok, k2, c2 = is_cmp(fins.op)
@@ -779,20 +776,38 @@ class _Amd64Isel:
                     if t.nuse == 1:
                         gencpy = True
                 else:
-                    k, c = k2, c2
-                    swap = self._cmpswap(fins.arg, c)
-                    if swap:
-                        c = cmpop(c)
-                    if t.nuse == 1:
-                        gencmp = True
-                        cr[0] = fins.arg[0]
-                        cr[1] = fins.arg[1]
-                        nopify(fins)
+                    fused = False
+                    if t.nuse == 1 and c2 in (CIEQ, CINE) and k2 in (KW, KL):
+                        other = (
+                            fins.arg[0] if req(fins.arg[1], CON_Z)
+                            else (fins.arg[1] if req(fins.arg[0], CON_Z) else R)
+                        )
+                        if not req(other, R) and (ta_res := self._find_and_test(b, other, k2, c2, fi, fn)) is not None:
+                            di, tk, ta0, ta1 = ta_res
+                            c = c2
+                            gentest = (tk, ta0, ta1)
+                            nopify(di)
+                            nopify(fins)
+                            fused = True
+                    if not fused:
+                        k, c = k2, c2
+                        swap = self._cmpswap(fins.arg, c)
+                        if swap:
+                            c = cmpop(c)
+                        if t.nuse == 1:
+                            gencmp = True
+                            cr[0] = fins.arg[0]
+                            cr[1] = fins.arg[1]
+                            nopify(fins)
             elif fins.op == O.and_ and t.nuse == 1 and (rtype(fins.arg[0]) == RTMP or rtype(fins.arg[1]) == RTMP):
                 fins.op = O.xtest
                 fins.to = R
                 if rtype(fins.arg[1]) == RCON:
                     fins.arg[0], fins.arg[1] = fins.arg[1], fins.arg[0]
+                if fins.cls == KL and fins.arg[0].type == RCON:
+                    con = fn.con[fins.arg[0].val]
+                    if con.type == CBITS and 0 <= con.bits <= 0x7FFFFFFF:
+                        fins.cls = KW
             else:
                 # since flags are not tracked in liveness, the result of the flag-setting instruction has to be marked
                 # as live
@@ -806,21 +821,35 @@ class _Amd64Isel:
             self._sel(ins1, tn, fn)
             isel1 -= 1
         check(not (gencmp and gencpy))
-        if gencmp:
+        if gentest is not None:
+            tk, ta0, ta1 = gentest
+            emit(self._ctx, O.xtest, tk, R, ta0, ta1)
+            itest = self._ctx.insb[self._ctx.curi]
+            self._fixarg_at(itest, 0, tk, fn)
+            self._fixarg_at(itest, 1, tk, fn)
+        elif gencmp:
             self._selcmp(cr, k, swap, fn)
         if gencpy:
             emit(self._ctx, O.copy, KW, R, r, R)
         nopify(b.ins[isel0])
         return isel0
 
-    def _try_sel_and_test(self, b: Blk, r: Ref, k: int, c: int, limit: int, fn: Fn) -> bool:
-        """Fuse a single-use same-block `and` tested against zero into `xtest` (including KL `and` + KW test)."""
+    def _find_and_test(
+            self,
+            b: Blk,
+            r: Ref,
+            k: int,
+            c: int,
+            limit: int,
+            fn: Fn,
+    ) -> tuple[Ins, int, Ref, Ref] | None:
+        """Find a single-use same-block `and` tested against zero that lowers directly to `xtest`."""
 
         if c not in (CIEQ, CINE) or k not in (KW, KL) or r.type != RTMP or r.val < TMP0:
-            return False
+            return None
         t = fn.tmp[r.val]
         if t.nuse != 1 or t.bid != b.id or t.def_ is None or t.def_.op != O.and_:
-            return False
+            return None
         di = t.def_
         # Locate di in b.ins[:limit] without crossing a call (which would extend operands across a call boundary).
         found = False
@@ -830,32 +859,41 @@ class _Amd64Isel:
                 found = True
                 break
             if ins_j.op == O.call:
-                return False
+                return None
         if not found:
-            return False
+            return None
         a0, a1 = di.arg
         if (a0.type == RTMP and 0 < a0.val < TMP0) or (a1.type == RTMP and 0 < a1.val < TMP0):
-            return False
+            return None
         if a0.type != RTMP and a1.type != RTMP:
-            return False
+            return None
         if a1.type == RCON:
             a0, a1 = a1, a0
         if a0.type == RCON:
             con = fn.con[a0.val]
             if con.type != CBITS:
-                return False
+                return None
             if di.cls == KL and k == KW:
                 if not 0 <= con.bits <= 0x7FFFFFFF:
-                    return False
+                    return None
                 tk = KW
             elif di.cls == k:
                 tk = KW if 0 <= con.bits <= 0x7FFFFFFF else k
             else:
-                return False
+                return None
         else:
             if di.cls != k:
-                return False
+                return None
             tk = k
+        return di, tk, a0, a1
+
+    def _try_sel_and_test(self, b: Blk, r: Ref, k: int, c: int, limit: int, fn: Fn) -> bool:
+        """Fuse a single-use same-block `and` tested against zero into `xtest` (including KL `and` + KW test)."""
+
+        res = self._find_and_test(b, r, k, c, limit, fn)
+        if res is None:
+            return False
+        di, tk, a0, a1 = res
         emit(self._ctx, O.xtest, tk, R, a0, a1)
         itest = self._ctx.insb[self._ctx.curi]
         self._fixarg_at(itest, 0, tk, fn)
@@ -917,7 +955,8 @@ class _Amd64Isel:
                 emit(self._ctx, O.copy, KW, R, r, R)
             b.jmp.type = J.jfieq + CINE
 
-    def _anumber(self, tn: dict[int, Num], b: Blk, con: list[Con]) -> None:
+    def _anumber(self, tn: dict[int, Num], b: Blk, fn: Fn) -> None:
+        con = fn.con
         get = tn.get
         for i in b.ins:
             to = i.to
@@ -942,7 +981,25 @@ class _Amd64Isel:
             else:
                 nr = -(1 << 31)
             op = i.op
-            tn[to.val] = (_opn(op, nl, nr) if _OPNOPS[op] else 2, nl, nr, l, r)
+            if _OPNOPS[op]:
+                tn[to.val] = (_opn(op, nl, nr), nl, nr, l, r)
+            elif op == O.shl and i.cls == KL and nl >= 2 and r.type == RCON:
+                c = con[r.val]
+                if c.type == CBITS and c.bits in (1, 2, 3):
+                    # Treat `shl %idx, 1/2/3` identically to `mul %idx, 2/4/8` for SIB scale matching.
+                    tn[to.val] = (3, nl, 0, l, get_con(1 << c.bits, fn))
+                else:
+                    tn[to.val] = (2, nl, nr, l, r)
+            elif op == O.sub and i.cls == KL and r.type == RCON:
+                c = con[r.val]
+                if c.type == CBITS and -(1 << 31) < c.bits <= (1 << 31) - 1:
+                    neg = -c.bits
+                    nr_neg = 0 if neg in (8, 4, 2, 1) else 1
+                    tn[to.val] = (_opn(O.add, nl, nr_neg), nl, nr_neg, l, get_con(neg, fn))
+                else:
+                    tn[to.val] = (2, nl, nr, l, r)
+            else:
+                tn[to.val] = (2, nl, nr, l, r)
 
     def _adisp(self, c: Con, tn: ta.Mapping[int, Num], r: Ref, fn: Fn, s: int) -> Ref:
         v = [R] * 2
@@ -1069,7 +1126,7 @@ class _Amd64Isel:
                     p.arg[a] = self._fixarg(p.arg[a], p.cls, None, -1, fn)
                     p = p.link
             num.clear()
-            self._anumber(num, b, fn.con)
+            self._anumber(num, b, fn)
             self._seljmp(b, fn)
             ins = b.ins
             idx = len(ins)

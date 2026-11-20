@@ -14,7 +14,7 @@ f:
 	movq %r8, 80(%rsp)
 	movq %rdx, %rax
 	movq (%rcx), %rdx
-	andq $3, %rdx
+	andl $3, %edx
 	cmpq $1, %rdx
 	setnz %sil
 	movzbl %sil, %esi

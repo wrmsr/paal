@@ -126,7 +126,7 @@ class _Simpl:
                     elif v == 1:
                         i.op = O.copy
                         i.arg[1] = R
-                    elif ispow2(v) and (v > 8 or not self._ctx.T.name.startswith('amd64')):
+                    elif ispow2(v):
                         i.op = O.shl
                         i.arg[1] = get_con(ulog2(v), fn)
         if new:

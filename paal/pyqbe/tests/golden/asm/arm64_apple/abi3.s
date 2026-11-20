@@ -25,8 +25,7 @@ _test:
 	add	x1, x1, _F@pageoff
 	add	x7, x0, x1
 	mov	w6, #6
-	ldr	x5, [x29, 24]
-	ldr	x4, [x29, 16]
+	ldp	x4, x5, [x29, #16]
 	mov	w3, #3
 	mov	w2, #2
 	mov	w1, #1

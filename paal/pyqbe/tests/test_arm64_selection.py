@@ -108,13 +108,20 @@ def _immediate_cases() -> list[Case]:
             add(cls, 'add', c, lambda x, c, b: x + c, {'add', 'sub'}, imm, first=True)
             add(cls, 'sub', c, lambda x, c, b: c - x, {'add', 'sub'}, False, first=True)
         for c in _LOGICAL_CONSTS:
-            imm = encode_logical_immediate(c & ((1 << bits) - 1), width=bits) is not None
+            mask = (1 << bits) - 1
+            if (c & mask) == mask:
+                # bitwise NOT (`xor x, -1`) lowers to `mvn`, not `eor` with a register/immediate
+                add(cls, 'xor', c, lambda x, c, b: x ^ c, {'mvn'}, False)
+                add(cls, 'xor', c, lambda x, c, b: x ^ c, {'mvn'}, False, first=True)
+            else:
+                imm = encode_logical_immediate(c & mask, width=bits) is not None
+                add(cls, 'xor', c, lambda x, c, b: x ^ c, {'eor'}, imm)
+                add(cls, 'xor', c, lambda x, c, b: x ^ c, {'eor'}, imm, first=True)
+            imm = encode_logical_immediate(c & mask, width=bits) is not None
             add(cls, 'and', c, lambda x, c, b: x & c, {'and'}, imm)
             add(cls, 'or', c, lambda x, c, b: x | c, {'orr'}, imm)
-            add(cls, 'xor', c, lambda x, c, b: x ^ c, {'eor'}, imm)
             add(cls, 'and', c, lambda x, c, b: x & c, {'and'}, imm, first=True)
             add(cls, 'or', c, lambda x, c, b: x | c, {'orr'}, imm, first=True)
-            add(cls, 'xor', c, lambda x, c, b: x ^ c, {'eor'}, imm, first=True)
         for c in _SHIFT_AMOUNTS:
             # the amount is taken modulo the width, as the register form takes it - and a shift by nothing stays a
             # register's (`lsl #0` is no instruction of its own)
@@ -324,9 +331,9 @@ def _offsets(size: int) -> list[int]:
 
 
 def _folds(off: int, size: int) -> bool:
-    """Whether a load or store of `size` bytes takes `off` beside its base: the scaled unsigned 12-bit form."""
+    """Whether a load or store of `size` bytes takes `off` beside its base: scaled unsigned 12-bit or unscaled simm9."""
 
-    return off >= 0 and off % size == 0 and off // size <= 4095
+    return (off >= 0 and off % size == 0 and off // size <= 4095) or (-256 <= off <= 255)
 
 
 class MemCase(ta.NamedTuple):
@@ -407,13 +414,29 @@ def _memory_cases() -> list[MemCase]:
         f'{{ uint64_t r = escapes(p); CHECK("escapes", r == {at16}ull && '
         f'stored(p, 16, 8, (uint64_t)(uintptr_t)(p + 16))); }}',
     )
-    # an offset one access can take and another cannot: neither does
+    # an offset one access can take (scaled 4-byte) and another cannot (neither scaled 8-byte nor simm9): neither does
     other(
         'mixed',
-        'l $mixed(l %p, w %x) {\n@start\n\t%a =l add %p, 4\n\t%v =l loadl %a\n\tstorew %x, %a\n\tret %v\n}\n',
+        'l $mixed(l %p, w %x) {\n@start\n\t%a =l add %p, 260\n\t%v =l loadl %a\n\tstorew %x, %a\n\tret %v\n}\n',
         'extern uint64_t mixed(unsigned char *, uint32_t);',
-        f'{{ uint64_t r = mixed(p, {_STORED & M32}u); CHECK("mixed", r == {_load_value(_LOADL, 4)}ull && '
+        f'{{ uint64_t r = mixed(p, {_STORED & M32}u); CHECK("mixed", r == {_load_value(_LOADL, 260)}ull && '
+        f'stored(p, 260, 4, {_STORED}ull)); }}',
+    )
+    # unaligned small offset: loadl takes ldur [p, #4] and storew takes str [p, #4]
+    other(
+        'mixed_ldur',
+        'l $mixed_ldur(l %p, w %x) {\n@start\n\t%a =l add %p, 4\n\t%v =l loadl %a\n\tstorew %x, %a\n\tret %v\n}\n',
+        'extern uint64_t mixed_ldur(unsigned char *, uint32_t);',
+        f'{{ uint64_t r = mixed_ldur(p, {_STORED & M32}u); CHECK("mixed_ldur", r == {_load_value(_LOADL, 4)}ull && '
         f'stored(p, 4, 4, {_STORED}ull)); }}',
+    )
+    # sub base, con folds into ldur/stur with negative offset
+    other(
+        'sub_neg',
+        'l $sub_neg(l %p, l %x) {\n@start\n\t%a =l sub %p, 16\n\t%v =l loadl %a\n\tstorel %x, %a\n\tret %v\n}\n',
+        'extern uint64_t sub_neg(unsigned char *, uint64_t);',
+        f'{{ uint64_t r = sub_neg(p, {_STORED}ull); CHECK("sub_neg", r == {_load_value(_LOADL, -16)}ull && '
+        f'stored(p, -16, 8, {_STORED}ull)); }}',
     )
     # an address used in other blocks than its own, one of them a loop
     total = (_load_value(_LOADL, 24) * 5) & M64
@@ -458,7 +481,10 @@ def _memory_driver(cases: ta.Sequence[MemCase | BranchCase]) -> str:
     return '\n'.join(lines)
 
 
-_ACCESS_MNEMONICS = frozenset(['ldr', 'ldrb', 'ldrsb', 'ldrh', 'ldrsh', 'ldrsw', 'str', 'strb', 'strh'])
+_ACCESS_MNEMONICS = frozenset([
+    'ldr', 'ldrb', 'ldrsb', 'ldrh', 'ldrsh', 'ldrsw', 'str', 'strb', 'strh',
+    'ldur', 'ldurb', 'ldursb', 'ldurh', 'ldursh', 'ldursw', 'stur', 'sturb', 'sturh',
+])
 
 
 def test_addresses_that_are_memory_operands(tmp_path: ta.Any) -> None:
@@ -485,8 +511,15 @@ def test_addresses_that_are_memory_operands(tmp_path: ta.Any) -> None:
     assert not any(line.endswith(', #16') for line in bodies['rmw'])
     assert sum(line.endswith(', #16') for line in bodies['escapes']) == 1
     assert not any(line.endswith(', #16]') for line in bodies['escapes'])
-    assert sum(line.endswith(', #4') for line in bodies['mixed']) == 1
-    assert not any(line.endswith(', #4]') for line in bodies['mixed'])
+    assert sum(line.endswith(', #260') for line in bodies['mixed']) == 1
+    assert not any(line.endswith(', #260]') for line in bodies['mixed'])
+    assert sum(line.endswith(', #4]') for line in bodies['mixed_ldur']) == 2
+    assert any(line.startswith('ldur\t') for line in bodies['mixed_ldur']), bodies['mixed_ldur']
+    assert not any(line.endswith(', #4') for line in bodies['mixed_ldur'])
+    assert sum(line.endswith(', #-16]') for line in bodies['sub_neg']) == 2
+    assert any(line.startswith('ldur\t') for line in bodies['sub_neg']), bodies['sub_neg']
+    assert any(line.startswith('stur\t') for line in bodies['sub_neg']), bodies['sub_neg']
+    assert not any(line.startswith('sub\t') for line in bodies['sub_neg']), bodies['sub_neg']
     assert sum(line.endswith(', #24]') for line in bodies['blocks']) == 2
     assert not any(line.endswith(', #24') for line in bodies['blocks'])
     _check_bytes(il, text, str(tmp_path))
@@ -624,3 +657,446 @@ def test_branches_that_test_a_register(tmp_path: ta.Any) -> None:
         assert body[at - 1].startswith(f'ldr\t{reg}, [x29, '), body[at - 1]
     _check_bytes(il, text, str(tmp_path))
     _run(text, _memory_driver(cases), str(tmp_path))
+
+
+def test_textonly_literal_pool(tmp_path: ta.Any) -> None:
+    from ..arm64.asmemit import arm64_asmemitfn
+    from ..arm64.emit import arm64_emitfn
+    from ..arm64.types import R0
+    from ..ops import J
+    from ..ops import O
+    from ..types import CBITS
+    from ..types import CON
+    from ..types import KL
+    from ..types import TMP
+    from ..types import Blk
+    from ..types import Con
+    from ..types import Fn
+    from ..types import Ins
+    from ..types import R
+
+    def compile_text(src: str, *, textonly: bool) -> str:
+        ctx = Context()
+        ctx.options['textonly'] = textonly
+        util.set_target(ctx, arm64_targ.t_arm64())
+        out = io.StringIO()
+        Driver(ctx, out).parse(io.StringIO(src), '-')
+        nn(ctx.T.emitfin)(ctx, out)
+        return out.getvalue()
+
+    def compile_code(src: str, *, textonly: bool) -> tuple[bytes, int]:
+        ctx = Context()
+        ctx.options['textonly'] = textonly
+        util.set_target(ctx, arm64_targ.t_arm64())
+        out = AsmOut(Arch.ARM64)
+        Driver(ctx, None, asm=out).parse(io.StringIO(src), '-')
+        sec = out.finish(ctx).section(SectionKind.TEXT)
+        return bytes(sec.data), len(sec.relocations)
+
+    c1 = 0x123456789ABCDEF0
+    c2 = 0x0FEDCBA987654321
+    il = (
+        'export function l $pool_use(l %x, l %flag) {\n'
+        '@start\n'
+        '\tjnz %flag, @a, @b\n'
+        '@a\n'
+        f'\t%r1 =l add %x, {c1}\n'
+        f'\t%r2 =l xor %r1, {c2}\n'
+        '\tret %r2\n'
+        '@b\n'
+        f'\t%r3 =l xor %x, {c1}\n'
+        '\tret %r3\n'
+        '}\n'
+    )
+    text = compile_text(il, textonly=True)
+    # Both occurrences of c1 share one deduplicated pool entry; no movk for 3-4 chunk constants.
+    assert text.count('.Llit') >= 3
+    assert text.count('.quad ') == 2
+    assert '\tmovk\t' not in text
+    # Non-textonly leaves the pool disabled.
+    assert '.Llit' not in compile_text(il, textonly=False)
+
+    code, nreloc = compile_code(il, textonly=True)
+    assert nreloc == 0
+    by_text = assemble_text(text, Arch.ARM64, dialect=AsmDialect.ELF).section(SectionKind.TEXT)
+    assert len(by_text.relocations) == 0
+    assert bytes(by_text.data) == code
+    gnu = _gnu_as_code(text, str(tmp_path))
+    if gnu is not None:
+        assert gnu == code
+
+    drv = (
+        '#include <stdint.h>\n'
+        '#include <stdio.h>\n'
+        'extern uint64_t pool_use(uint64_t, uint64_t);\n'
+        'int main(void) {\n'
+        f'    uint64_t a = pool_use(0x42ull, 1);\n'
+        f'    uint64_t w1 = ((0x42ull + {c1}ull) ^ {c2}ull);\n'
+        f'    uint64_t b = pool_use(0x42ull, 0);\n'
+        f'    uint64_t w2 = (0x42ull ^ {c1}ull);\n'
+        '    if (a != w1 || b != w2) { printf("mismatch\\n"); return 1; }\n'
+        '    return 0;\n'
+        '}\n'
+    )
+    _run(text, drv, str(tmp_path))
+
+    # Over the 900 KB conservative size guard: pool must stay disabled so ldr Xt, label cannot overflow +-1 MiB.
+    big_fn = Fn(name='huge_fn', leaf=True)
+    big_blk = Blk(id=0, name='start')
+    big_blk.ins = [Ins(O.nop)] * 60_000 + [Ins(O.copy, KL, TMP(R0), [CON(2), R])]
+    big_blk.jmp.type = J.ret0
+    big_fn.start = big_blk
+    big_fn.nblk = 1
+    big_fn.con = [Con(type=CBITS, bits=0), Con(type=CBITS, bits=0), Con(type=CBITS, bits=c1)]
+    ctx = Context()
+    ctx.options['textonly'] = True
+    util.set_target(ctx, arm64_targ.t_arm64())
+    buf = io.StringIO()
+    arm64_emitfn(ctx, big_fn, buf)
+    big_text = buf.getvalue()
+    assert '.Llit' not in big_text
+    assert '\tmovk\t' in big_text
+    out = AsmOut(Arch.ARM64)
+    ctx2 = Context()
+    ctx2.options['textonly'] = True
+    util.set_target(ctx2, arm64_targ.t_arm64())
+    arm64_asmemitfn(ctx2, big_fn, out)
+    big_code = bytes(out.finish(ctx2).section(SectionKind.TEXT).data)
+    assert bytes(assemble_text(big_text, Arch.ARM64, dialect=AsmDialect.ELF).section(SectionKind.TEXT).data) == big_code
+
+
+def test_load_store_pairing(tmp_path: ta.Any) -> None:
+    from ..arm64.pair import pair_block
+    from ..arm64.types import R0
+    from ..arm64.types import R1
+    from ..ops import O
+    from ..types import CBITS
+    from ..types import KL
+    from ..types import MEM
+    from ..types import TMP
+    from ..types import Addr
+    from ..types import Con
+    from ..types import Fn
+    from ..types import Ins
+    from ..types import R
+
+    il = """
+export function $st_adj(l %p, l %a, l %b) {
+@start
+	%p8 =l add %p, 8
+	storel %a, %p
+	storel %b, %p8
+	ret
+}
+export function $st_rev(l %p, l %a, l %b) {
+@start
+	%p8 =l add %p, 8
+	storel %b, %p8
+	storel %a, %p
+	ret
+}
+export function $st_zero(l %p) {
+@start
+	%p8 =l add %p, 8
+	storel 0, %p
+	storel 0, %p8
+	ret
+}
+export function l $ld_adj(l %p) {
+@start
+	%p8 =l add %p, 8
+	%a =l loadl %p
+	%b =l loadl %p8
+	%s =l add %a, %b
+	ret %s
+}
+export function d $fp_pair(l %p, l %q) {
+@start
+	%p8 =l add %p, 8
+	%q8 =l add %q, 8
+	%a =d loadd %p
+	%b =d loadd %p8
+	stored %a, %q
+	stored %b, %q8
+	%s =d add %a, %b
+	ret %s
+}
+export function l $st_win(l %p, l %a, l %b, l %d) {
+@start
+	%p8 =l add %p, 8
+	storel %a, %p
+	%c =l add %d, 7
+	storel %b, %p8
+	%r =l add %c, %a
+	ret %r
+}
+export function l $ld_win(l %p, l %x) {
+@start
+	%p8 =l add %p, 8
+	%a =l loadl %p
+	%t =l add %x, 7
+	%b =l loadl %p8
+	%s =l add %a, %b
+	%r =l add %s, %t
+	ret %r
+}
+export function l $ld_chase(l %p) {
+@start
+	%q =l loadl %p
+	%q8 =l add %q, 8
+	%v =l loadl %q8
+	ret %v
+}
+export function l $st_alias(l %p, l %q, l %a, l %b) {
+@start
+	%p8 =l add %p, 8
+	storel %a, %p
+	%v =l loadl %q
+	storel %b, %p8
+	ret %v
+}
+export function l $ld_alias(l %p, l %q, l %v) {
+@start
+	%p8 =l add %p, 8
+	%a =l loadl %p
+	storel %v, %q
+	%b =l loadl %p8
+	%s =l add %a, %b
+	ret %s
+}
+export function $st_unaligned(l %p, l %a, l %b) {
+@start
+	%p4 =l add %p, 4
+	%p12 =l add %p, 12
+	storel %a, %p4
+	storel %b, %p12
+	ret
+}
+export function $st_oor(l %p, l %a, l %b) {
+@start
+	%p1 =l add %p, 512
+	%p2 =l add %p, 520
+	storel %a, %p1
+	storel %b, %p2
+	ret
+}
+"""
+    text = _text(il)
+    bodies = _bodies(text)
+
+    assert any(line.startswith('stp\tx1, x2, [x0]') for line in bodies['st_adj']), bodies['st_adj']
+    assert any(line.startswith('stp\tx1, x2, [x0]') for line in bodies['st_rev']), bodies['st_rev']
+    assert any(line.startswith('stp\txzr, xzr, [x0]') for line in bodies['st_zero']), bodies['st_zero']
+    assert any(line.startswith('ldp\t') for line in bodies['ld_adj']), bodies['ld_adj']
+    assert any(line.startswith('ldp\td') for line in bodies['fp_pair']), bodies['fp_pair']
+    assert any(line.startswith('stp\td') for line in bodies['fp_pair']), bodies['fp_pair']
+    assert any(line.startswith('stp\t') for line in bodies['st_win']), bodies['st_win']
+    assert any(line.startswith('ldp\t') for line in bodies['ld_win']), bodies['ld_win']
+
+    # Safety guards: must NOT form pairs across aliasing barriers, base clobber, unaligned, or >504 offsets.
+    assert not any(line.startswith('ldp\t') for line in bodies['ld_chase']), bodies['ld_chase']
+    assert not any(line.startswith('stp\t') for line in bodies['st_alias']), bodies['st_alias']
+    assert not any(line.startswith('ldp\t') for line in bodies['ld_alias']), bodies['ld_alias']
+    assert not any(line.startswith('stp\t') for line in bodies['st_unaligned']), bodies['st_unaligned']
+    assert not any(line.startswith('stp\t') for line in bodies['st_oor']), bodies['st_oor']
+
+    # Direct pair_block unit guards for ARM64 ldp UNPREDICTABLE (Rt == Rt2) and base-overwrite (c1.reg == base).
+    fn = Fn(name='g')
+    fn.mem = [Addr(Con(CBITS, bits=0), TMP(R0), R, 1), Addr(Con(CBITS, bits=8), TMP(R0), R, 1)]
+    ins_same_rt = [
+        Ins(O.load, KL, TMP(R1), [MEM(0), R]),
+        Ins(O.load, KL, TMP(R1), [MEM(1), R]),
+    ]
+    assert pair_block(ins_same_rt, fn, lambda _: 0) is None
+    ins_clobber_base = [
+        Ins(O.load, KL, TMP(R0), [MEM(0), R]),
+        Ins(O.load, KL, TMP(R1), [MEM(1), R]),
+    ]
+    assert pair_block(ins_clobber_base, fn, lambda _: 0) is None
+
+    _check_bytes(il, text, str(tmp_path))
+
+    drv = """
+#include <stdint.h>
+#include <stdio.h>
+extern void st_adj(uint64_t *, uint64_t, uint64_t);
+extern void st_rev(uint64_t *, uint64_t, uint64_t);
+extern void st_zero(uint64_t *);
+extern uint64_t ld_adj(uint64_t *);
+extern double fp_pair(double *, double *);
+extern uint64_t st_win(uint64_t *, uint64_t, uint64_t, uint64_t);
+extern uint64_t ld_win(uint64_t *, uint64_t);
+extern uint64_t ld_chase(uint64_t *);
+extern uint64_t st_alias(uint64_t *, uint64_t *, uint64_t, uint64_t);
+extern uint64_t ld_alias(uint64_t *, uint64_t *, uint64_t);
+int main(void) {
+    uint64_t buf[4] = {0, 0, 0, 0};
+    st_adj(buf, 0x1111ull, 0x2222ull);
+    if (buf[0] != 0x1111ull || buf[1] != 0x2222ull) return 1;
+    st_rev(buf, 0x3333ull, 0x4444ull);
+    if (buf[0] != 0x3333ull || buf[1] != 0x4444ull) return 2;
+    if (ld_adj(buf) != 0x7777ull) return 3;
+    st_zero(buf);
+    if (buf[0] != 0 || buf[1] != 0) return 4;
+    double dsrc[2] = {1.5, 2.25}, ddst[2] = {0.0, 0.0};
+    if (fp_pair(dsrc, ddst) != 3.75 || ddst[0] != 1.5 || ddst[1] != 2.25) return 5;
+    if (st_win(buf, 10, 20, 23) != 40 || buf[0] != 10 || buf[1] != 20) return 6;
+    if (ld_win(buf, 5) != 42) return 7;
+    uint64_t node[2] = {0, 0x9999ull};
+    buf[0] = (uint64_t)(uintptr_t)node;
+    if (ld_chase(buf) != 0x9999ull) return 8;
+    buf[0] = 1; buf[1] = 2;
+    if (st_alias(buf, &buf[0], 100, 200) != 100 || buf[0] != 100 || buf[1] != 200) return 9;
+    buf[0] = 5; buf[1] = 6;
+    if (ld_alias(buf, &buf[1], 70) != 75) return 10;
+    return 0;
+}
+"""
+    _run(text, drv, str(tmp_path))
+
+
+def test_conditional_select(tmp_path: ta.Any) -> None:
+    il = """
+export function l $max_l(l %a, l %b) {
+@start
+	%c =w csgtl %a, %b
+	jnz %c, @t, @f
+@t
+	jmp @j
+@f
+	jmp @j
+@j
+	%r =l phi @t %a, @f %b
+	ret %r
+}
+export function l $sel_zero_else(l %a, l %b) {
+@start
+	%c =w csltl %a, %b
+	jnz %c, @t, @f
+@t
+	%v =l add %a, 5
+	jmp @j
+@f
+	jmp @j
+@j
+	%r =l phi @t %v, @f 0
+	ret %r
+}
+export function l $sel_zero_then(l %x, l %y) {
+@start
+	%c =w ceql %x, 10
+	jnz %c, @t, @f
+@t
+	jmp @j
+@f
+	jmp @j
+@j
+	%r =l phi @t 0, @f %y
+	ret %r
+}
+export function l $sel_const_first(l %x, l %a, l %b) {
+@start
+	%c =w csltl 10, %x
+	jnz %c, @t, @f
+@t
+	jmp @j
+@f
+	jmp @j
+@j
+	%r =l phi @t %a, @f %b
+	ret %r
+}
+export function l $sel_and_mask(l %x, l %a, l %b) {
+@start
+	%m =l and %x, 15
+	%c =w cnel %m, 0
+	jnz %c, @t, @f
+@t
+	jmp @j
+@f
+	jmp @j
+@j
+	%r =l phi @t %a, @f %b
+	ret %r
+}
+export function l $sel_two_phis(l %a, l %b) {
+@start
+	%c =w csltl %a, %b
+	jnz %c, @t, @f
+@t
+	jmp @j
+@f
+	jmp @j
+@j
+	%lo =l phi @t %a, @f %b
+	%hi =l phi @t %b, @f %a
+	%d =l sub %hi, %lo
+	ret %d
+}
+export function l $sel_fp_lt(d %x, d %y, l %a, l %b) {
+@start
+	%c =w cltd %x, %y
+	jnz %c, @t, @f
+@t
+	jmp @j
+@f
+	jmp @j
+@j
+	%r =l phi @t %a, @f %b
+	ret %r
+}
+export function l $sel_fp_eq(d %x, d %y, l %a, l %b) {
+@start
+	%c =w ceqd %x, %y
+	jnz %c, @t, @f
+@t
+	jmp @j
+@f
+	jmp @j
+@j
+	%r =l phi @t %a, @f %b
+	ret %r
+}
+"""
+    text = _text(il)
+    bodies = _bodies(text)
+    for name in (
+        'max_l', 'sel_zero_else', 'sel_zero_then', 'sel_const_first',
+        'sel_and_mask', 'sel_two_phis', 'sel_fp_lt', 'sel_fp_eq',
+    ):
+        assert any(line.startswith('csel\t') for line in bodies[name]), (name, bodies[name])
+    assert any(', xzr, ' in line for line in bodies['sel_zero_else']), bodies['sel_zero_else']
+    assert any(', xzr, ' in line for line in bodies['sel_zero_then']), bodies['sel_zero_then']
+    assert any(line.startswith('tst\t') for line in bodies['sel_and_mask']), bodies['sel_and_mask']
+    assert sum(line.startswith('csel\t') for line in bodies['sel_two_phis']) == 2, bodies['sel_two_phis']
+    assert any(line.startswith('fcmpe\t') for line in bodies['sel_fp_lt']), bodies['sel_fp_lt']
+    assert any(line.startswith('fcmpe\t') for line in bodies['sel_fp_eq']), bodies['sel_fp_eq']
+
+    _check_bytes(il, text, str(tmp_path))
+
+    drv = """
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+extern int64_t max_l(int64_t, int64_t);
+extern int64_t sel_zero_else(int64_t, int64_t);
+extern int64_t sel_zero_then(int64_t, int64_t);
+extern int64_t sel_const_first(int64_t, int64_t, int64_t);
+extern int64_t sel_and_mask(int64_t, int64_t, int64_t);
+extern int64_t sel_two_phis(int64_t, int64_t);
+extern int64_t sel_fp_lt(double, double, int64_t, int64_t);
+extern int64_t sel_fp_eq(double, double, int64_t, int64_t);
+int main(void) {
+    if (max_l(3, 7) != 7 || max_l(9, -2) != 9) return 1;
+    if (sel_zero_else(3, 7) != 8 || sel_zero_else(7, 3) != 0) return 2;
+    if (sel_zero_then(10, 99) != 0 || sel_zero_then(11, 99) != 99) return 3;
+    if (sel_const_first(11, 100, 200) != 100 || sel_const_first(10, 100, 200) != 200) return 4;
+    if (sel_and_mask(0x10, 10, 20) != 20 || sel_and_mask(0x12, 10, 20) != 10) return 5;
+    if (sel_two_phis(10, 25) != 15 || sel_two_phis(25, 10) != 15) return 6;
+    if (sel_fp_lt(1.0, 2.0, 11, 22) != 11 || sel_fp_lt(2.0, 1.0, 11, 22) != 22) return 7;
+    if (sel_fp_lt(NAN, 1.0, 11, 22) != 22 || sel_fp_lt(1.0, NAN, 11, 22) != 22) return 8;
+    if (sel_fp_eq(1.5, 1.5, 11, 22) != 11 || sel_fp_eq(NAN, NAN, 11, 22) != 22) return 9;
+    return 0;
+}
+"""
+    _run(text, drv, str(tmp_path))

@@ -18,18 +18,18 @@ gcm_test:
 .balign 16
 gcm_test2:
 	hint	#34
-	movz	w3, #0
-	mov	w2, #1
+	movz	w2, #0
+	mov	w3, #1
 	movz	w1, #0
 .L4:
-	cbz	w0, .L8
-	cbz	w2, .L7
-	add	w1, w1, #1
-	movz	w2, #0
-.L7:
-	add	w3, w3, w1
+	cbz	w0, .L6
+	add	w4, w1, #1
+	cmp	w3, #0
+	csel	w1, w4, w1, ne
+	csel	w3, wzr, w3, ne
+	add	w2, w2, w1
 	b	.L4
-.L8:
+.L6:
 	ret
 .type gcm_test2, @function
 .size gcm_test2, .-gcm_test2

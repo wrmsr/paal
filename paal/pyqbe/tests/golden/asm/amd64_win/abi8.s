@@ -417,27 +417,27 @@ main:
 	movq $0, 48(%rax)
 	movq $0, 40(%rax)
 	movq $0, 32(%rax)
-	movss "Lfp0"(%rip), %xmm3
-	movss "Lfp0"(%rip), %xmm2
-	movss "Lfp0"(%rip), %xmm1
-	movss "Lfp0"(%rip), %xmm0
+	xorps %xmm3, %xmm3
+	xorps %xmm2, %xmm2
+	xorps %xmm1, %xmm1
+	xorps %xmm0, %xmm0
 	callq cfn0
 	subq $-80, %rsp
 	subq $32, %rsp
 	movq fi1(%rip), %r8
-	movss "Lfp1"(%rip), %xmm1
+	movss "Lfp0"(%rip), %xmm1
 	movl $1, %ecx
 	callq cfn1
 	subq $-32, %rsp
 	subq $32, %rsp
-	movss "Lfp2"(%rip), %xmm2
+	movss "Lfp1"(%rip), %xmm2
 	movq fi2(%rip), %rdx
 	movl $1, %ecx
 	callq cfn2
 	subq $-32, %rsp
 	subq $32, %rsp
 	movq fi3(%rip), %r8
-	movss "Lfp1"(%rip), %xmm1
+	movss "Lfp0"(%rip), %xmm1
 	movl $1, %ecx
 	callq cfn3
 	subq $-32, %rsp
@@ -454,10 +454,10 @@ main:
 	movq $0, 48(%rax)
 	movq $0, 40(%rax)
 	movq $0, 32(%rax)
-	movsd "Lfp0"(%rip), %xmm3
-	movsd "Lfp0"(%rip), %xmm2
-	movsd "Lfp0"(%rip), %xmm1
-	movsd "Lfp0"(%rip), %xmm0
+	xorpd %xmm3, %xmm3
+	xorpd %xmm2, %xmm2
+	xorpd %xmm1, %xmm1
+	xorpd %xmm0, %xmm0
 	callq cfn5
 	subq $-80, %rsp
 	subq $32, %rsp
@@ -570,17 +570,12 @@ main:
 
 /* floating point constants */
 .section .rodata
-.p2align 3
-Lfp0:
-	.quad 0 /* 0.000000 */
-
-.section .rodata
 .p2align 2
-Lfp1:
+Lfp0:
 	.int 1074580685 /* 2.200000 */
 
 .section .rodata
 .p2align 2
-Lfp2:
+Lfp1:
 	.int 1079194419 /* 3.300000 */
 

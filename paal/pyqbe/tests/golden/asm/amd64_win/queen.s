@@ -10,9 +10,9 @@ chk:
 	pushq %rsi
 	pushq %rdi
 	movslq %ecx, %rdi
-	imulq $8, %rdi, %rdi
+	shlq $3, %rdi
 	movslq %edx, %r8
-	imulq $4, %r8, %r8
+	shlq $2, %r8
 	xorl %esi, %esi
 	xorl %eax, %eax
 Lbb1:
@@ -36,9 +36,9 @@ Lbb1:
 	setl %r14b
 	movzbl %r14b, %r14d
 	movslq %r11d, %r11
-	imulq $8, %r11, %r11
+	shlq $3, %r11
 	movslq %r9d, %r13
-	imulq $4, %r13, %r13
+	shlq $2, %r13
 	testl %r12d, %r14d
 	jz Lbb4
 	movq (%r10, %r11, 1), %r9
@@ -51,7 +51,7 @@ Lbb4:
 	setge %bl
 	movzbl %bl, %ebx
 	movslq %r9d, %r9
-	imulq $4, %r9, %r9
+	shlq $2, %r9
 	testl %r12d, %ebx
 	jz Lbb6
 	movq (%r10, %r11, 1), %r11
@@ -64,7 +64,7 @@ Lbb6:
 	setge %r12b
 	movzbl %r12b, %r12d
 	movslq %r11d, %r11
-	imulq $8, %r11, %r11
+	shlq $3, %r11
 	testl %r14d, %r12d
 	jz Lbb8
 	movq (%r10, %r11, 1), %r14
@@ -107,7 +107,7 @@ go:
 	cmpl %eax, %esi
 	jz Lbb19
 	movslq %esi, %rdi
-	imulq $4, %rdi, %rdi
+	shlq $2, %rdi
 	leal 1(%rsi), %r12d
 	xorl %ebx, %ebx
 Lbb14:

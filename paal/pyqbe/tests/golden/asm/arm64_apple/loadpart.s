@@ -37,8 +37,7 @@ _two:
 _three:
 	hint	#34
 	str	x1, [x0]
-	add	x0, x0, #1
-	strh	w2, [x0]
+	sturh	w2, [x0, #1]
 	lsr	w0, w2, #8
 	and	w0, w0, #255
 	lsr	w1, w1, #16

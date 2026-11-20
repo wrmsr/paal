@@ -128,3 +128,50 @@ def test_a_redefined_temporary_is_not_treated_as_a_constant(function):
     before = list(fn.start.ins)
     assert not remat.rematerialize(ctx, fn, set())
     assert fn.start.ins == before
+
+
+def test_select_groups_stay_contiguous(function):
+    ctx, fn = function
+    cond = new_tmp(ctx, 'cond', KL, fn)
+    const = new_tmp(ctx, 'const', KL, fn)
+    r0 = new_tmp(ctx, 'r0', KL, fn)
+    r1 = new_tmp(ctx, 'r1', KL, fn)
+    c = get_con(42, fn)
+    defn = Ins(O.copy, KL, const, [c, R])
+    sel0 = Ins(O.sel0, KL, R, [cond, R])
+    sel1a = Ins(O.sel1, KL, r0, [const, cond])
+    sel1b = Ins(O.sel1, KL, r1, [cond, const])
+    fn.start.ins = [defn, sel0, sel1a, sel1b]
+    assert remat.rematerialize(ctx, fn, set())
+    ops_order = [i.op for i in fn.start.ins]
+    # sel0 must remain immediately followed by both sel1 instructions
+    idx = ops_order.index(O.sel0)
+    assert ops_order[idx:idx + 3] == [O.sel0, O.sel1, O.sel1]
+
+
+def test_call_free_inner_loop_keeps_hoisted_constant(function):
+    ctx, fn = function
+    val = new_tmp(ctx, 'const', KL, fn)
+    x = new_tmp(ctx, 'x', KL, fn)
+    y = new_tmp(ctx, 'y', KL, fn)
+    c = get_con(0x123456789ABCDEF0, fn)
+    start = fn.start
+    loop = cfg.new_blk(fn)
+    done = cfg.new_blk(fn)
+    start.link = start.s1 = loop
+    start.jmp.type = J.jmp
+    start.loop = 1
+    start.ins = [Ins(O.copy, KL, val, [c, R]), Ins(O.add, KL, x, [val, val])]
+    loop.link = loop.s2 = done
+    loop.s1 = loop
+    loop.jmp.type = J.jnz
+    loop.jmp.arg = x
+    loop.loop = 10
+    loop.ins = [Ins(O.add, KL, y, [x, val])]
+    done.jmp.type = J.ret0
+    done.loop = 1
+    cfg.fill_cfg(fn)
+    assert remat.rematerialize(ctx, fn, set())
+    # Loop body must still reference the hoisted definition rather than cloning the constant inside the loop.
+    assert [i.op for i in loop.ins] == [O.add]
+    assert loop.ins[0].arg[1] == val

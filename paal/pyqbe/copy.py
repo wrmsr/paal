@@ -151,15 +151,17 @@ def _dwl(fn: Fn, r: Ref, w: int, seen: list[Phi]) -> bool:
         p = nn(p)
         if p.visit and p.visit <= w:
             return True
+        prev = p.visit
         p.visit = w
-        seen.append(p)
-        return all(_dwl(fn, p.arg[n], w, seen) for n in range(p.narg))
+        ok = all(_dwl(fn, p.arg[n], w, seen) for n in range(p.narg))
+        p.visit = prev
+        return ok
 
     i = t.def_
     if i.op == O.copy:
         return _dwl(fn, i.arg[0], w, seen)
     if i.op in (O.shr, O.sar):
-        if (v := is_con_bits(fn, i.arg[1])) is not None and 0 < v <= bits:
+        if (v := is_con_bits(fn, i.arg[1])) is not None and 0 < v < bits:
             if i.op == O.shr and w + v >= bits:
                 return True
             if w < bits:

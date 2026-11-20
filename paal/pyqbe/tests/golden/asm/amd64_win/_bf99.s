@@ -1650,9 +1650,9 @@ Lbb213:
 	addq $10, %rax
 	movq %rax, -8(%rsi)
 	leaq -16(%rsi), %rax
-	movq (%rax), %rcx
+	movq -16(%rsi), %rcx
 	addq $-1, %rcx
-	movq %rcx, (%rax)
+	movq %rcx, -16(%rsi)
 Lbb214:
 	movq (%rax), %rcx
 	testl %ecx, %ecx
@@ -2814,18 +2814,17 @@ Lbb256:
 	addq $8, %rsi
 	jmp Lbb256
 Lbb258:
-	leaq -32(%rsi), %rax
-	movq (%rax), %rcx
+	movq %rsi, %rdi
+	movq -32(%rdi), %rcx
 	subq $32, %rsp
 	callq putchar
 	subq $-32, %rsp
-	leaq -48(%rsi), %rax
-	movq (%rax), %rcx
+	movq -48(%rdi), %rcx
 	subq $32, %rsp
 	callq putchar
 	subq $-32, %rsp
-	subq $72, %rsi
-	movq (%rsi), %rcx
+	leaq -72(%rdi), %rsi
+	movq -72(%rdi), %rcx
 	subq $32, %rsp
 	callq putchar
 	subq $-32, %rsp

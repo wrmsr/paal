@@ -25,9 +25,8 @@ f:
 	add	x1, x0, #192
 	str	x1, [x29, 32]
 	add	x1, x0, #64
-	str	x1, [x29, 24]
 	add	x0, x0, #192
-	str	x0, [x29, 16]
+	stp	x0, x1, [x29, #16]
 	ldrsw	x1, [x29, 40]
 	tbnz	w1, #31, .L2
 	ldr	x0, [x29, 16]
@@ -86,9 +85,8 @@ g:
 	add	x2, x1, #192
 	str	x2, [x29, 32]
 	add	x2, x1, #64
-	str	x2, [x29, 24]
 	add	x1, x1, #192
-	str	x1, [x29, 16]
+	stp	x1, x2, [x29, #16]
 	add	x1, x29, #16
 	bl	print
 	ldp	x29, x30, [sp], 240

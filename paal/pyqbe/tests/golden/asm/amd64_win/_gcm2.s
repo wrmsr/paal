@@ -8,7 +8,7 @@ Lbb1:
 	addl %ecx, %eax
 	cmpl $10, %eax
 	jl Lbb1
-	imull $2, %eax, %eax
+	shll $1, %eax
 	ret
 /* end function gcm_test */
 

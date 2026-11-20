@@ -157,3 +157,154 @@ def test_a_64_bit_constant_stored_to_a_slot():
     want = bytes.fromhex('c745f811325476c745fc98badcfe')  # (llvm-mc's and gas's)
     assert out.assembler.finish().data == want
     assert assemble_text('.text\n' + f.getvalue(), Arch.AMD64).sections[0].data == want
+
+
+def test_amd64_isel_and_peepholes(tmp_path):
+    import subprocess
+
+    from ...pyasm.sections import SectionKind
+
+    il = """
+export function l $shl_addr(l %p, l %i) {
+@start
+	%off =l shl %i, 3
+	%a =l add %p, %off
+	%v =l loadl %a
+	ret %v
+}
+export function l $sub_addr(l %p) {
+@start
+	%a =l sub %p, 16
+	%v =l loadl %a
+	ret %v
+}
+export function d $fp_pzero() {
+@start
+	ret d_0.0
+}
+export function d $fp_nzero() {
+@start
+	ret d_-0.0
+}
+export function d $fp_add_pzero(d %x) {
+@start
+	%r =d add %x, d_0.0
+	ret %r
+}
+export function l $and_narrow(l %x) {
+@start
+	%m =l and %x, 7
+	ret %m
+}
+export function l $and_neg(l %x) {
+@start
+	%m =l and %x, -2
+	ret %m
+}
+export function l $shl_lea(l %x) {
+@start
+	%y =l shl %x, 1
+	%z =l shl %x, 3
+	%r =l add %y, %z
+	ret %r
+}
+export function l $sel_and_test(l %x, l %a, l %b) {
+@start
+	%m =l and %x, 15
+	%c =w cnel %m, 0
+	jnz %c, @t, @f
+@t
+	jmp @j
+@f
+	jmp @j
+@j
+	%r =l phi @t %a, @f %b
+	ret %r
+}
+"""
+    ctx = _ctx('amd64_sysv')
+    out_s = io.StringIO()
+    Driver(ctx, out_s).parse(io.StringIO(il), '-')
+    nn(ctx.T.emitfin)(ctx, out_s)
+    text = out_s.getvalue()
+
+    bodies: dict[str, list[str]] = {}
+    cur: list[str] | None = None
+    for line in text.splitlines():
+        if line.endswith(':') and not line.startswith(('.L', '\t')):
+            cur = bodies.setdefault(line[:-1], [])
+        elif cur is not None and line.startswith('\t') and not line.startswith('\t.'):
+            cur.append(line.strip())
+
+    # shl 3 folds into (, %rsi, 8) addressing with no shl or add
+    assert any(', 8)' in l for l in bodies['shl_addr']), bodies['shl_addr']
+    assert not any(l.startswith(('shl', 'add')) for l in bodies['shl_addr']), bodies['shl_addr']
+    # sub 16 folds into -16(%rdi) with no sub
+    assert any('-16(' in l for l in bodies['sub_addr']), bodies['sub_addr']
+    assert not any(l.startswith('sub') for l in bodies['sub_addr']), bodies['sub_addr']
+    # +0.0 uses xorpd (zero .rodata); -0.0 must NOT use xorpd
+    assert any(l.startswith('xorpd ') for l in bodies['fp_pzero']), bodies['fp_pzero']
+    assert any(l.startswith('xorpd ') for l in bodies['fp_add_pzero']), bodies['fp_add_pzero']
+    assert not any(l.startswith('xorpd ') for l in bodies['fp_nzero']), bodies['fp_nzero']
+    # non-negative 32-bit mask narrows to andl; negative mask stays andq
+    assert any(l.startswith('andl $7,') for l in bodies['and_narrow']), bodies['and_narrow']
+    assert any(l.startswith('andq $-2,') for l in bodies['and_neg']), bodies['and_neg']
+    # 3-address shl 1/3 uses lea
+    assert any(l.startswith('leaq ') for l in bodies['shl_lea']), bodies['shl_lea']
+    # and + cne 0 + sel fuses into testb/testl + cmov
+    assert any(l.startswith('test') for l in bodies['sel_and_test']), bodies['sel_and_test']
+    assert any(l.startswith('cmov') for l in bodies['sel_and_test']), bodies['sel_and_test']
+
+    # textonly +0.0 produces zero relocations
+    ctx_to = Context()
+    ctx_to.options['textonly'] = True
+    util.set_target(ctx_to, amd64_targ.t_amd64_sysv())
+    out_to = AsmOut(Arch.AMD64)
+    Driver(ctx_to, None, asm=out_to).parse(
+        io.StringIO('export function d $z() {\n@start\n\tret d_0.0\n}\n'), '-',
+    )
+    assert len(out_to.finish(ctx_to).section(SectionKind.TEXT).relocations) == 0
+
+    # Byte-for-byte link identity between emit.py and asmemit.py
+    by_text = assemble_text(text, Arch.AMD64, dialect=AsmDialect.ELF)
+    by_pyasm = _by_pyasm(il, 'amd64_sysv')
+    want, _ = _link(by_text, Arch.AMD64, [])
+    got, _ = _link(by_pyasm, Arch.AMD64, [])
+    assert got.data == want.data
+
+    # Native runtime execution check
+    asm_p = os.path.join(tmp_path, 't.s')
+    drv_p = os.path.join(tmp_path, 'd.c')
+    exe_p = os.path.join(tmp_path, 't.exe')
+    with open(asm_p, 'w') as f:
+        f.write(text)
+    with open(drv_p, 'w') as f:
+        f.write("""
+#include <stdint.h>
+#include <string.h>
+extern uint64_t shl_addr(uint64_t *, uint64_t);
+extern uint64_t sub_addr(uint64_t *);
+extern double fp_pzero(void);
+extern double fp_nzero(void);
+extern double fp_add_pzero(double);
+extern uint64_t and_narrow(uint64_t);
+extern uint64_t and_neg(uint64_t);
+extern uint64_t shl_lea(uint64_t);
+extern uint64_t sel_and_test(uint64_t, uint64_t, uint64_t);
+static uint64_t dbits(double d) { uint64_t u; memcpy(&u, &d, 8); return u; }
+int main(void) {
+    uint64_t arr[6] = {10, 20, 30, 40, 50, 60};
+    if (shl_addr(arr, 4) != 50) return 1;
+    if (sub_addr(arr + 4) != 30) return 2;
+    if (dbits(fp_pzero()) != 0ull) return 3;
+    if (dbits(fp_nzero()) != 0x8000000000000000ull) return 4;
+    if (dbits(fp_add_pzero(-0.0)) != 0ull) return 5;
+    if (and_narrow(0x123456789abcdef5ull) != 5ull) return 6;
+    if (and_neg(0x123456789abcdef5ull) != 0x123456789abcdef4ull) return 7;
+    if (shl_lea(7) != 70) return 8;
+    if (sel_and_test(0x10, 11, 22) != 22 || sel_and_test(0x13, 11, 22) != 11) return 9;
+    return 0;
+}
+""")
+    subprocess.run(['cc', '-o', exe_p, drv_p, asm_p], check=True)
+    subprocess.run([exe_p], check=True)

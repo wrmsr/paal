@@ -33,6 +33,8 @@ def _format_memory(m: Amd64Memory, *, dialect: AsmDialect) -> str:
     if m.is_rip_relative:
         if isinstance(m.disp, SymbolRef):
             return f'{_format_symbol_ref(m.disp, dialect=dialect)}(%rip)'
+        if isinstance(m.disp, Label):
+            return f'{m.disp.name if m.disp.name is not None else repr(m.disp)}(%rip)'
         return f'{m.disp}(%rip)'
 
     if isinstance(m.disp, SymbolRef):

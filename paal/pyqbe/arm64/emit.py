@@ -15,13 +15,17 @@ from ..check import die
 from ..emit import elf_emitfnfin
 from ..emit import emitdbgloc
 from ..emit import emitfnlnk
+from ..load import loadsz
+from ..load import storesz
 from ..ops import JJF
 from ..ops import NOP
 from ..ops import OFLAG
+from ..ops import OXSEL
 from ..ops import J
 from ..ops import O
 from ..ops import is_load
 from ..ops import is_store
+from ..ops import is_xsel
 from ..ops import optab
 from ..types import CADDR
 from ..types import CBITS
@@ -78,6 +82,9 @@ from ..util import Context
 from ..util import ContextKey
 from ..util import str_
 from .isel import arm64_logimm
+from .pair import XZR_REG
+from .pair import MemPair
+from .pair import pair_block
 from .types import IP1
 from .types import LR
 from .types import R0
@@ -222,6 +229,7 @@ def _build_omap() -> tuple[tuple[int, int, str], ...]:
         (O.afcmp, _KA, 'fcmpe %0, %1'),
     ]
     omap.extend((OFLAG + c, _KI, f'cset %=, {s}') for c, s, _ in _CMP)
+    omap.extend((OXSEL + c, _KI, f'csel %=, %0, %1, {s}') for c, s, _ in _CMP)
     omap.append((NOP, 0, ''))
     return tuple(omap)
 
@@ -245,6 +253,12 @@ _OMAP_FORMATS: ta.Mapping[tuple[int, int], str] = {
     for op in sorted({o for o, _, _ in _OMAP if o != NOP})
     for cls in (KW, KL, KS, KD)
     if (fmt := _omap_format(op, cls)) is not None
+}
+
+_UNSCALED_FORMATS: ta.Mapping[tuple[int, int], str] = {
+    (op, cls): (fmt.replace('ldr', 'ldur', 1) if is_load(op) else fmt.replace('str', 'stur', 1))
+    for (op, cls), fmt in _OMAP_FORMATS.items()
+    if is_load(op) or is_store(op)
 }
 
 _V31 = 0x1FFFFFFF  # local name for V31
@@ -361,7 +375,10 @@ class _Arm64Emitfn:
                     pc2 = e.fn.con[r.val]
                     n = pc2.bits
                     check(pc2.type == CBITS)
-                    if i.op in LOGICAL_OPS:
+                    if is_xsel(i.op):
+                        check(n == 0)
+                        e.f.write('xzr' if k == KL else 'wzr')
+                    elif i.op in LOGICAL_OPS:
                         # (not in qbe) a bitmask immediate, as wide as the instruction
                         n &= MASK64 if k == KL else MASK32
                         check(arm64_logimm(n, k))
@@ -522,10 +539,16 @@ class _Arm64Emitfn:
         return False
 
     def _emitins(self, i: Ins, e: _E) -> None:  # noqa: C901
-        from ..load import loadsz
-        from ..load import storesz
-
         if i.op == O.nop:
+            return
+        if (
+                i.op == O.xor
+                and i.arg[1].type == RCON
+                and e.fn.con[i.arg[1].val].type == CBITS
+                and (e.fn.con[i.arg[1].val].bits & (MASK64 if i.cls == KL else MASK32))
+                == (MASK64 if i.cls == KL else MASK32)
+        ):
+            self._emitf('mvn %=, %0', i, e)
             return
         if i.op == O.copy:
             if req(i.to, i.arg[0]):
@@ -606,12 +629,24 @@ class _Arm64Emitfn:
 
     def _emitins_table(self, i: Ins, e: _E) -> None:
         # most instructions are just pulled out of the table _OMAP
-        fmt = _OMAP_FORMATS.get((i.op, i.cls))
+        unscaled = False
+        if is_load(i.op) and i.arg[0].type == RMEM:
+            _, off = mem_operand(e.fn.mem[i.arg[0].val])
+            unscaled = off < 0 or (off % loadsz(i)) != 0
+        elif is_store(i.op) and i.arg[1].type == RMEM:
+            _, off = mem_operand(e.fn.mem[i.arg[1].val])
+            unscaled = off < 0 or (off % storesz(i)) != 0
+        if unscaled:
+            fmt: str | None = _UNSCALED_FORMATS.get((i.op, i.cls))
+        else:
+            fmt = _OMAP_FORMATS.get((i.op, i.cls))
         if fmt is None:
             # (not in the table - or a class that is none of the four, which the search has its own answer for)
             fmt = _omap_format(i.op, i.cls)
             if fmt is None:
                 die(f'no match for {optab[i.op].name}({"wlsd"[i.cls]})')
+            if unscaled:
+                fmt = fmt.replace('ldr', 'ldur', 1) if is_load(i.op) else fmt.replace('str', 'stur', 1)
         self._emitf(fmt, i, e)
 
     def _framelayout(self, e: _E) -> None:
@@ -780,8 +815,17 @@ class _Arm64Emitfn:
                 e.f.write(f'{self._ctx.T.asloc}{self._ctx[self._id0] + b.id}:\n')
             for note in b.comments:
                 e.f.write(f'\t// {note}\n')
-            for i in b.ins:
-                self._emitins(i.copy(), e)
+            paired = pair_block(b.ins, e.fn, lambda r: self._slot(r, e))
+            for item in (b.ins if paired is None else paired):
+                if isinstance(item, MemPair):
+                    mnem = 'stp' if item.is_store else 'ldp'
+                    rn1 = 'xzr' if item.r1 == XZR_REG else _rname(item.r1, item.cls)
+                    rn2 = 'xzr' if item.r2 == XZR_REG else _rname(item.r2, item.cls)
+                    bname = _rname(item.base, KL)
+                    mem = f'[{bname}]' if item.off == 0 else f'[{bname}, #{item.off}]'
+                    e.f.write(f'\t{mnem}\t{rn1}, {rn2}, {mem}\n')
+                else:
+                    self._emitins(item.copy(), e)
             lbl = True
             jt = b.jmp.type
             if jt == J.hlt:

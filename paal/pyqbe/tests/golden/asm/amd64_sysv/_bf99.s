@@ -1490,9 +1490,9 @@ main:
 	addq $10, %rax
 	movq %rax, -8(%rbx)
 	leaq -16(%rbx), %rax
-	movq (%rax), %rcx
+	movq -16(%rbx), %rcx
 	addq $-1, %rcx
-	movq %rcx, (%rax)
+	movq %rcx, -16(%rbx)
 .p2align 4
 .Lbb214:
 	movq (%rax), %rcx
@@ -2161,14 +2161,13 @@ main:
 	addq $8, %rbx
 	jmp .Lbb256
 .Lbb258:
-	leaq -32(%rbx), %rax
-	movq (%rax), %rdi
+	movq %rbx, %r12
+	movq -32(%r12), %rdi
 	callq putchar
-	leaq -48(%rbx), %rax
-	movq (%rax), %rdi
+	movq -48(%r12), %rdi
 	callq putchar
-	subq $72, %rbx
-	movq (%rbx), %rdi
+	leaq -72(%r12), %rbx
+	movq -72(%r12), %rdi
 	callq putchar
 .p2align 4
 .Lbb259:

@@ -34,9 +34,8 @@ qbeprint0:
 	add	x1, x0, #192
 	str	x1, [x29, 48]
 	add	x1, x0, #64
-	str	x1, [x29, 40]
 	add	x0, x0, #192
-	str	x0, [x29, 32]
+	stp	x0, x1, [x29, #32]
 .L1:
 	ldrsb	w0, [x19]
 	cbz	w0, .L11
@@ -113,9 +112,8 @@ qbecall0:
 	add	x2, x1, #192
 	str	x2, [x29, 32]
 	add	x2, x1, #64
-	str	x2, [x29, 24]
 	add	x1, x1, #192
-	str	x1, [x29, 16]
+	stp	x1, x2, [x29, #16]
 	add	x1, x29, #16
 	bl	print
 	ldp	x29, x30, [sp], 240
@@ -160,9 +158,8 @@ qbeprint1:
 	add	x1, x0, #192
 	str	x1, [x29, 48]
 	add	x1, x0, #64
-	str	x1, [x29, 40]
 	add	x0, x0, #192
-	str	x0, [x29, 32]
+	stp	x0, x1, [x29, #32]
 .L14:
 	ldrsb	w0, [x19]
 	cbz	w0, .L24
@@ -240,9 +237,8 @@ qbecall1:
 	add	x2, x1, #192
 	str	x2, [x29, 32]
 	add	x2, x1, #64
-	str	x2, [x29, 24]
 	add	x1, x1, #192
-	str	x1, [x29, 16]
+	stp	x1, x2, [x29, #16]
 	add	x1, x29, #16
 	bl	print
 	ldp	x29, x30, [sp], 240
@@ -287,9 +283,8 @@ qbeprint2:
 	add	x1, x0, #192
 	str	x1, [x29, 48]
 	add	x1, x0, #64
-	str	x1, [x29, 40]
 	add	x0, x0, #192
-	str	x0, [x29, 32]
+	stp	x0, x1, [x29, #32]
 .L27:
 	ldrsb	w0, [x19]
 	cbz	w0, .L37
@@ -366,9 +361,8 @@ qbecall2:
 	add	x2, x1, #192
 	str	x2, [x29, 32]
 	add	x2, x1, #64
-	str	x2, [x29, 24]
 	add	x1, x1, #192
-	str	x1, [x29, 16]
+	stp	x1, x2, [x29, #16]
 	add	x1, x29, #16
 	bl	print
 	ldp	x29, x30, [sp], 240
@@ -413,9 +407,8 @@ qbeprint3:
 	add	x1, x0, #192
 	str	x1, [x29, 48]
 	add	x1, x0, #64
-	str	x1, [x29, 40]
 	add	x0, x0, #192
-	str	x0, [x29, 32]
+	stp	x0, x1, [x29, #32]
 .L40:
 	ldrsb	w0, [x19]
 	cbz	w0, .L50
@@ -493,9 +486,8 @@ qbecall3:
 	add	x2, x1, #192
 	str	x2, [x29, 32]
 	add	x2, x1, #64
-	str	x2, [x29, 24]
 	add	x1, x1, #192
-	str	x1, [x29, 16]
+	stp	x1, x2, [x29, #16]
 	add	x1, x29, #16
 	bl	print
 	ldp	x29, x30, [sp], 240
@@ -540,9 +532,8 @@ qbeprint4:
 	add	x1, x0, #192
 	str	x1, [x29, 48]
 	add	x1, x0, #64
-	str	x1, [x29, 40]
 	add	x0, x0, #192
-	str	x0, [x29, 32]
+	stp	x0, x1, [x29, #32]
 .L53:
 	ldrsb	w0, [x19]
 	cbz	w0, .L63
@@ -619,9 +610,8 @@ qbecall4:
 	add	x2, x1, #192
 	str	x2, [x29, 32]
 	add	x2, x1, #64
-	str	x2, [x29, 24]
 	add	x1, x1, #192
-	str	x1, [x29, 16]
+	stp	x1, x2, [x29, #16]
 	add	x1, x29, #16
 	bl	print
 	ldp	x29, x30, [sp], 240
@@ -666,9 +656,8 @@ qbeprint5:
 	add	x1, x0, #192
 	str	x1, [x29, 48]
 	add	x1, x0, #64
-	str	x1, [x29, 40]
 	add	x0, x0, #192
-	str	x0, [x29, 32]
+	stp	x0, x1, [x29, #32]
 .L66:
 	ldrsb	w0, [x19]
 	cbz	w0, .L76
@@ -746,9 +735,8 @@ qbecall5:
 	add	x2, x1, #192
 	str	x2, [x29, 32]
 	add	x2, x1, #64
-	str	x2, [x29, 24]
 	add	x1, x1, #192
-	str	x1, [x29, 16]
+	stp	x1, x2, [x29, #16]
 	add	x1, x29, #16
 	bl	print
 	ldp	x29, x30, [sp], 240
@@ -792,9 +780,8 @@ qbeprint6:
 	add	x1, x0, #192
 	str	x1, [x29, 48]
 	add	x1, x0, #64
-	str	x1, [x29, 40]
 	add	x0, x0, #232
-	str	x0, [x29, 32]
+	stp	x0, x1, [x29, #32]
 .L79:
 	ldrsb	w0, [x19]
 	cbz	w0, .L89
@@ -870,9 +857,8 @@ qbecall6:
 	add	x1, x0, #192
 	str	x1, [x29, 32]
 	add	x1, x0, #64
-	str	x1, [x29, 24]
 	add	x0, x0, #232
-	str	x0, [x29, 16]
+	stp	x0, x1, [x29, #16]
 	add	x1, x29, #16
 	mov	x0, x8
 	bl	print
@@ -918,9 +904,8 @@ qbeprint7:
 	add	x1, x0, #192
 	str	x1, [x29, 48]
 	add	x1, x0, #64
-	str	x1, [x29, 40]
 	add	x0, x0, #208
-	str	x0, [x29, 32]
+	stp	x0, x1, [x29, #32]
 .L92:
 	ldrsb	w0, [x19]
 	cbz	w0, .L102
@@ -997,9 +982,8 @@ qbecall7:
 	add	x1, x0, #192
 	str	x1, [x29, 32]
 	add	x1, x0, #64
-	str	x1, [x29, 24]
 	add	x0, x0, #208
-	str	x0, [x29, 16]
+	stp	x0, x1, [x29, #16]
 	add	x1, x29, #16
 	mov	x0, x8
 	bl	print

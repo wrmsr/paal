@@ -8,9 +8,9 @@ _chk:
 	pushq %r13
 	pushq %r14
 	movslq %edi, %rdx
-	imulq $8, %rdx, %rdx
+	shlq $3, %rdx
 	movslq %esi, %r8
-	imulq $4, %r8, %r8
+	shlq $2, %r8
 	xorl %ecx, %ecx
 	xorl %eax, %eax
 .p2align 4
@@ -35,9 +35,9 @@ Lbb1:
 	setl %r14b
 	movzbl %r14b, %r14d
 	movslq %r11d, %r11
-	imulq $8, %r11, %r11
+	shlq $3, %r11
 	movslq %r9d, %r13
-	imulq $4, %r13, %r13
+	shlq $2, %r13
 	testl %r12d, %r14d
 	jz Lbb4
 	movq (%r10, %r11, 1), %r9
@@ -50,7 +50,7 @@ Lbb4:
 	setge %bl
 	movzbl %bl, %ebx
 	movslq %r9d, %r9
-	imulq $4, %r9, %r9
+	shlq $2, %r9
 	testl %r12d, %ebx
 	jz Lbb6
 	movq (%r10, %r11, 1), %r11
@@ -63,7 +63,7 @@ Lbb6:
 	setge %r12b
 	movzbl %r12b, %r12d
 	movslq %r11d, %r11
-	imulq $8, %r11, %r11
+	shlq $3, %r11
 	testl %r14d, %r12d
 	jz Lbb8
 	movq (%r10, %r11, 1), %r14
@@ -104,7 +104,7 @@ _go:
 	cmpl %eax, %ebx
 	jz Lbb19
 	movslq %ebx, %r12
-	imulq $4, %r12, %r12
+	shlq $2, %r12
 	leal 1(%rbx), %r14d
 	xorl %r13d, %r13d
 .p2align 4

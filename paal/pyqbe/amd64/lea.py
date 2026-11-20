@@ -18,6 +18,7 @@ from ..ops import OFLAG1
 from ..ops import O
 from ..ops import is_xsel
 from ..types import CBITS
+from ..types import KL
 from ..types import KW
 from ..types import MEM
 from ..types import RCON
@@ -29,6 +30,7 @@ from ..types import R
 from ..types import Ref
 from ..types import is_reg
 from ..types import kbase
+from .types import RSP
 
 
 ##
@@ -53,6 +55,8 @@ def lea_adds(fn: Fn) -> int:
     lflag = _LFLAG
     add = O.add
     sub = O.sub
+    shl = O.shl
+    and_ = O.and_
     copy = O.copy
     xcmp = O.xcmp
     con = fn.con
@@ -74,6 +78,30 @@ def lea_adds(fn: Fn) -> int:
                         i.op = O.xtest
                         i.arg = [i.arg[1], i.arg[1]]
                         n += 1
+                read = False
+            elif op == and_:
+                # `andq $imm, %reg` with 0 <= imm <= 0x7fffffff is bit- and flag-identical to `andl $imm, %reg32`
+                # (zero-extends upper 32 bits, drops REX.W on both `mov` and `and`).
+                if i.cls == KL and is_reg(i.to):
+                    a0, a1 = i.arg
+                    rc = a1 if a1.type == RCON else (a0 if a0.type == RCON else R)
+                    if rc.type == RCON:
+                        c = con[rc.val]
+                        if c.type == CBITS and 0 <= c.bits <= 0x7FFFFFFF:
+                            i.cls = KW
+                            n += 1
+                read = False
+            elif op == shl:
+                if not read and kbase(i.cls) == 0 and is_reg(i.to):
+                    a0, a1 = i.arg
+                    if a0.type == RTMP and is_reg(a0) and a0.val != i.to.val and a0.val != RSP and a1.type == RCON:
+                        c = con[a1.val]
+                        if c.type == CBITS and c.bits in (1, 2, 3):
+                            shl_addr = Addr(Con(), a0, a0, 1) if c.bits == 1 else Addr(Con(), R, a0, 1 << c.bits)
+                            mem.append(shl_addr)
+                            i.op = O.addr
+                            i.arg = [MEM(len(mem) - 1), R]
+                            n += 1
                 read = False
             elif op == add:
                 if not read and kbase(i.cls) == 0 and is_reg(i.to):

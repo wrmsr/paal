@@ -3,10 +3,16 @@ amd64 symbolic-operand (relocation-bearing) encodings - branches, rip-relative s
 validated by comparing our instruction bytes against llvm-mc's -filetype=obj section bytes for the same text, and
 checking that our emitted relocation kinds and addends are what we expect.
 """
+from ...arches import Arch
+from ...disasm.sweeps import disassemble
+from ...labels import Label
 from ...relocations import SymbolRef
 from ...relocations import SymbolRefModifier
+from ...sections import SectionKind
 from ...tests.tools.llvmmc import assemble_object
 from ...tests.tools.llvmmc import object_section_bytes
+from ...text.parsing import assemble_text
+from ..assembler import Amd64Assembler
 from ..encoding import encode_amd64_instruction
 from ..instructions import Amd64Instruction
 from ..operands import rip
@@ -58,3 +64,53 @@ def test_symbolic_bytes_match_llvm():
         '\n'.join(f'  {l!r}: ours={encode_amd64_instruction(i).data.hex()}'
                   for (i, _, _), l in zip(corpus, lines))
     )
+
+
+def test_rip_relative_local_label_patching():
+    lbl = Label('.Llit0')
+    assert format_amd64_instruction(Amd64Instruction('movq', (rip(lbl), R.RAX))) == 'movq .Llit0(%rip), %rax'
+    assert format_amd64_instruction(Amd64Instruction('callq', (rip(lbl),))) == 'callq *.Llit0(%rip)'
+
+    a = Amd64Assembler()
+    lit0 = Label('.Llit0')
+    lit1 = Label('.Llit1')
+    a.emit('movq', rip(lit0), R.RAX)
+    a.emit('cmpq', rip(lit1), R.RDI)
+    a.emit('leaq', rip(lit0), R.RCX)
+    a.emit('callq', rip(lit1))
+    a.emit('ret')
+    a.align(8)
+    a.bind(lit0)
+    a.buffer.put((0x1122334455667788).to_bytes(8, 'little'))
+    a.bind(lit1)
+    a.buffer.put((0xAABBCCDDEEFF0011).to_bytes(8, 'little'))
+    fin = a.finish()
+    assert not fin.relocations
+
+    text = (
+        '.text\n'
+        '\tmovq .Llit0(%rip), %rax\n'
+        '\tcmpq .Llit1(%rip), %rdi\n'
+        '\tleaq .Llit0(%rip), %rcx\n'
+        '\tcallq *.Llit1(%rip)\n'
+        '\tret\n'
+        '\t.balign 8\n'
+        '.Llit0:\n'
+        '\t.quad 0x1122334455667788\n'
+        '.Llit1:\n'
+        '\t.quad 0xaabbccddeeff0011\n'
+    )
+    mod = assemble_text(text, Arch.AMD64)
+    sec = mod.section(SectionKind.TEXT)
+    assert not sec.relocations
+    assert sec.data == fin.data
+
+    obj = assemble_object('x86_64-linux-gnu', text)
+    ref = object_section_bytes(obj, '.text')
+    assert fin.data == ref
+
+    # Disassemble the instruction prefix (up to ret) and verify round-trip text rendering
+    code_end = fin.data.index(b'\xc3') + 1
+    decoded = disassemble(Arch.AMD64, fin.data[:code_end])
+    assert [d.instruction.mnemonic for d in decoded] == ['movq', 'cmpq', 'leaq', 'callq', 'ret']
+    assert all(d.instruction.operands and d.instruction.operands[0].is_rip_relative for d in decoded[:-1])

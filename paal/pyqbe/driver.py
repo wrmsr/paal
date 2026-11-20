@@ -133,8 +133,8 @@ class Driver:
         parameters = {i.to.val for i in nn(fn.start).ins if i.op == O.par and i.cls == KL}
         nn(t_.abi1)(ctx, fn)
         simpl.simpl(ctx, fn)
-        remat.rematerialize(ctx, fn, parameters)
         cfg.fill_cfg(fn)
+        remat.rematerialize(ctx, fn, parameters)
         ssa.fill_use(fn)
         ifopt.place_compares(fn)
         nn(t_.isel)(ctx, fn)
@@ -145,7 +145,8 @@ class Driver:
         spill.fill_cost(ctx, fn)
         first_spill_slot = fn.slot
         spill.spill(ctx, fn)
-        rega.rega(ctx, fn)
+        cold_spills = spill.sink_cold_spills(fn, first_spill_slot)
+        rega.rega(ctx, fn, cold_spills=cold_spills)
         cfg.fill_cfg(fn)
         cfg.simpl_jmp(fn)
         cfg.fill_cfg(fn)

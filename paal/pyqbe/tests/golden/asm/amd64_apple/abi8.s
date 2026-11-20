@@ -308,26 +308,26 @@ _main:
 	subq $16, %rsp
 	movq %rsp, %rax
 	movq $1092511334, 0(%rax)
-	movss "Lfp1"(%rip), %xmm7
-	movss "Lfp1"(%rip), %xmm6
-	movss "Lfp1"(%rip), %xmm5
-	movss "Lfp1"(%rip), %xmm4
-	movss "Lfp1"(%rip), %xmm3
-	movss "Lfp1"(%rip), %xmm2
-	movss "Lfp1"(%rip), %xmm1
-	movss "Lfp1"(%rip), %xmm0
+	xorps %xmm7, %xmm7
+	xorps %xmm6, %xmm6
+	xorps %xmm5, %xmm5
+	xorps %xmm4, %xmm4
+	xorps %xmm3, %xmm3
+	xorps %xmm2, %xmm2
+	xorps %xmm1, %xmm1
+	xorps %xmm0, %xmm0
 	callq _cfn0
 	subq $-16, %rsp
 	movq _fi1(%rip), %rsi
-	movss "Lfp2"(%rip), %xmm0
+	movss "Lfp1"(%rip), %xmm0
 	movl $1, %edi
 	callq _cfn1
-	movss "Lfp3"(%rip), %xmm0
+	movss "Lfp2"(%rip), %xmm0
 	movq _fi2(%rip), %rsi
 	movl $1, %edi
 	callq _cfn2
 	movq _fi3(%rip), %rsi
-	movss "Lfp2"(%rip), %xmm0
+	movss "Lfp1"(%rip), %xmm0
 	movl $1, %edi
 	callq _cfn3
 	movsd _ss(%rip), %xmm0
@@ -337,13 +337,13 @@ _main:
 	movq $1092511334, 0(%rax)
 	movl $10, %edi
 	movsd _ss(%rip), %xmm7
-	movsd "Lfp1"(%rip), %xmm6
-	movsd "Lfp1"(%rip), %xmm5
-	movsd "Lfp1"(%rip), %xmm4
-	movsd "Lfp1"(%rip), %xmm3
-	movsd "Lfp1"(%rip), %xmm2
-	movsd "Lfp1"(%rip), %xmm1
-	movsd "Lfp1"(%rip), %xmm0
+	xorpd %xmm6, %xmm6
+	xorpd %xmm5, %xmm5
+	xorpd %xmm4, %xmm4
+	xorpd %xmm3, %xmm3
+	xorpd %xmm2, %xmm2
+	xorpd %xmm1, %xmm1
+	xorpd %xmm0, %xmm0
 	callq _cfn5
 	subq $-16, %rsp
 	movq _lb(%rip), %rdi
@@ -444,11 +444,6 @@ _main:
 /* end function main */
 
 /* floating point constants */
-.section __TEXT,__literal8,8byte_literals
-.p2align 3
-Lfp1:
-	.quad 0 /* 0.000000 */
-
 .section __TEXT,__literal4,4byte_literals
 .p2align 2
 Lfp0:
@@ -456,11 +451,11 @@ Lfp0:
 
 .section __TEXT,__literal4,4byte_literals
 .p2align 2
-Lfp2:
+Lfp1:
 	.int 1074580685 /* 2.200000 */
 
 .section __TEXT,__literal4,4byte_literals
 .p2align 2
-Lfp3:
+Lfp2:
 	.int 1079194419 /* 3.300000 */
 

@@ -52,8 +52,8 @@ wtod:
 .globl ltos
 ltos:
 	endbr64
-	movq %rdi, %rax
-	andq $1, %rax
+	movl %edi, %eax
+	andl $1, %eax
 	movq %rdi, %rdx
 	shrq $63, %rdx
 	movl %edx, %ecx
@@ -76,8 +76,8 @@ ltos:
 .globl ltod
 ltod:
 	endbr64
-	movq %rdi, %rax
-	andq $1, %rax
+	movl %edi, %eax
+	andl $1, %eax
 	movq %rdi, %rdx
 	shrq $63, %rdx
 	movl %edx, %ecx

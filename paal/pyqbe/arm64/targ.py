@@ -65,7 +65,7 @@ def _arm64_common() -> dict:
         abi1=arm64_abi,
         emitfn=arm64_emitfn,
         asmemitfn=arm64_asmemitfn,
-        cansel=False,
+        cansel=True,
     )
 
 

@@ -9,7 +9,7 @@ gcm_test:
 	addl %ecx, %eax
 	cmpl $10, %eax
 	jl .Lbb1
-	imull $2, %eax, %eax
+	shll $1, %eax
 	ret
 .type gcm_test, @function
 .size gcm_test, .-gcm_test

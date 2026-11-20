@@ -136,15 +136,16 @@ def main() -> None:
 
     def run(program: str, settings: str, what: str, cpus: list[int] | None = None) -> dict:
         # (`@TREE;...`: the variant is another checkout's engine - that tree's copy of this script, its paal)
-        script, env = __file__, None
+        script, env, cwd = __file__, None, None
         if settings.startswith('@'):
             tree, _, settings = settings[1:].partition(';')
             script = os.path.join(tree, 'x', 'hirvary.py')
             env = {**os.environ, 'PYTHONPATH': tree}
+            cwd = tree
         cmd = [sys.executable, script, '--one', program, settings, what]
         if cpus:
             cmd.append(','.join(map(str, cpus)))
-        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, text=True, env=env)
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, text=True, env=env, cwd=cwd)
         return json.loads([line for line in proc.stdout.splitlines() if line.startswith('JSON ')][-1][5:])
 
     def footed(f: dict) -> str:

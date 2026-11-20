@@ -160,6 +160,8 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('orr', 0x2a000000, _w(0), _w(5), _w(16)))
     put(_spec('eor', 0xca000000, _x(0), _x(5), _x(16)))
     put(_spec('eor', 0x4a000000, _w(0), _w(5), _w(16)))
+    put(_spec('mvn', 0xaa2003e0, _x(0), _x(16), priority=10))
+    put(_spec('mvn', 0x2a2003e0, _w(0), _w(16), priority=10))
     put(_spec('tst', 0xea00001f, _x(5), _x(16), priority=10))
     put(_spec('tst', 0x6a00001f, _w(5), _w(16), priority=10))
 
@@ -330,6 +332,28 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('ldr', 0xfd400000, _vd(0), MemUImm12Field(8)))
     put(_spec('str', 0x3d800000, _vq(0), MemUImm12Field(16)))
     put(_spec('ldr', 0x3dc00000, _vq(0), MemUImm12Field(16)))
+
+    # loads and stores - unscaled signed 9-bit offset
+
+    put(_spec('sturb', 0x38000000, _w(0), MemSImm9Field(Arm64MemOffset)))
+    put(_spec('ldurb', 0x38400000, _w(0), MemSImm9Field(Arm64MemOffset)))
+    put(_spec('ldursb', 0x38800000, _x(0), MemSImm9Field(Arm64MemOffset)))
+    put(_spec('ldursb', 0x38c00000, _w(0), MemSImm9Field(Arm64MemOffset)))
+    put(_spec('sturh', 0x78000000, _w(0), MemSImm9Field(Arm64MemOffset)))
+    put(_spec('ldurh', 0x78400000, _w(0), MemSImm9Field(Arm64MemOffset)))
+    put(_spec('ldursh', 0x78800000, _x(0), MemSImm9Field(Arm64MemOffset)))
+    put(_spec('ldursh', 0x78c00000, _w(0), MemSImm9Field(Arm64MemOffset)))
+    put(_spec('stur', 0xb8000000, _w(0), MemSImm9Field(Arm64MemOffset)))
+    put(_spec('ldur', 0xb8400000, _w(0), MemSImm9Field(Arm64MemOffset)))
+    put(_spec('ldursw', 0xb8800000, _x(0), MemSImm9Field(Arm64MemOffset)))
+    put(_spec('stur', 0xf8000000, _x(0), MemSImm9Field(Arm64MemOffset)))
+    put(_spec('ldur', 0xf8400000, _x(0), MemSImm9Field(Arm64MemOffset)))
+    put(_spec('stur', 0xbc000000, _vs(0), MemSImm9Field(Arm64MemOffset)))
+    put(_spec('ldur', 0xbc400000, _vs(0), MemSImm9Field(Arm64MemOffset)))
+    put(_spec('stur', 0xfc000000, _vd(0), MemSImm9Field(Arm64MemOffset)))
+    put(_spec('ldur', 0xfc400000, _vd(0), MemSImm9Field(Arm64MemOffset)))
+    put(_spec('stur', 0x3c800000, _vq(0), MemSImm9Field(Arm64MemOffset)))
+    put(_spec('ldur', 0x3cc00000, _vq(0), MemSImm9Field(Arm64MemOffset)))
 
     # loads and stores - single register pre/post-index
 

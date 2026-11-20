@@ -46,6 +46,7 @@ from ..ops import J
 from ..ops import O
 from ..ops import is_load
 from ..ops import is_store
+from ..ops import is_xsel
 from ..types import CADDR
 from ..types import CBITS
 from ..types import CON_Z
@@ -88,6 +89,9 @@ from .emit import _Arm64Emitfn  # noqa: PLC2701
 from .emit import _rname  # noqa: PLC2701
 from .emit import mem_operand
 from .isel import arm64_logimm
+from .pair import XZR_REG
+from .pair import MemPair
+from .pair import pair_block
 from .types import IP1
 from .types import LR
 from .types import R0
@@ -226,6 +230,9 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                 c = e.fn.con[r.val]
                 n = c.bits
                 check(c.type == CBITS)
+                if is_xsel(i.op):
+                    check(n == 0)
+                    return Arm64Registers.XZR if k == KL else Arm64Registers.WZR
                 if i.op in LOGICAL_OPS:
                     n &= MASK64 if k == KL else MASK32
                     check(arm64_logimm(n, k))
@@ -305,6 +312,15 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
     def _emitins(self, i: Ins, e: _E) -> None:  # noqa: C901
         emit = self._emit
         if i.op == O.nop:
+            return
+        if (
+                i.op == O.xor
+                and i.arg[1].type == RCON
+                and e.fn.con[i.arg[1].val].type == CBITS
+                and (e.fn.con[i.arg[1].val].bits & (MASK64 if i.cls == KL else MASK32))
+                == (MASK64 if i.cls == KL else MASK32)
+        ):
+            self._emitf('mvn %=, %0', i, e)
             return
         if i.op == O.copy:
             if req(i.to, i.arg[0]):
@@ -468,7 +484,17 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         while b is not None:
             # (every block gets its label - binding one costs no code - where the text writes only those jumped to)
             bind(self._label(b))
-            for i in b.ins:
+            paired = pair_block(b.ins, e.fn, lambda r: self._slot(r, e))
+            for item in (b.ins if paired is None else paired):
+                if isinstance(item, MemPair):
+                    if hits:
+                        put(b''.join(hits))
+                        hits.clear()
+                    r1 = Arm64Registers.XZR if item.r1 == XZR_REG else _reg(item.r1, item.cls)
+                    r2 = Arm64Registers.XZR if item.r2 == XZR_REG else _reg(item.r2, item.cls)
+                    emit('stp' if item.is_store else 'ldp', r1, r2, Arm64MemOffset(_reg(item.base, KL), item.off))
+                    continue
+                i = item
                 ref = i.to
                 kt = ref.val if ref.type == RTMP else ref_key(ref, e)
                 arg = i.arg

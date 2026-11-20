@@ -97,9 +97,9 @@ class _Ifconvert:
         if joinb.npred != 2 or not self._okjoin(joinb):
             return False
         check(thenb is not elseb)
-        if thenb is not ifb and not self._okbranch(thenb):
+        if thenb is not ifb and (thenb.name.endswith('.cold') or not self._okbranch(thenb)):
             return False
-        if elseb is not ifb and not self._okbranch(elseb):
+        if elseb is not ifb and (elseb.name.endswith('.cold') or not self._okbranch(elseb)):
             return False
         return True
 

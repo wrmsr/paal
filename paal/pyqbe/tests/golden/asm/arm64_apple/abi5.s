@@ -119,8 +119,7 @@ _test:
 	bl	_printf
 	add	sp, sp, #16
 	bl	_t4
-	str	x1, [x29, 152]
-	str	x0, [x29, 144]
+	stp	x0, x1, [x29, #144]
 	ldr	w0, [x29, 144]
 	ldr	d0, [x29, 152]
 	sub	sp, sp, #16
@@ -133,8 +132,7 @@ _test:
 	bl	_printf
 	add	sp, sp, #16
 	bl	_t5
-	str	x1, [x29, 136]
-	str	x0, [x29, 128]
+	stp	x0, x1, [x29, #128]
 	ldr	s0, [x29, 128]
 	fcvt	d0, s0
 	ldr	x0, [x29, 136]
@@ -161,8 +159,7 @@ _test:
 	bl	_printf
 	add	sp, sp, #16
 	bl	_t7
-	str	x1, [x29, 120]
-	str	x0, [x29, 112]
+	stp	x0, x1, [x29, #112]
 	ldr	s0, [x29, 112]
 	fcvt	d0, s0
 	ldr	d1, [x29, 120]

@@ -3,12 +3,8 @@
 .globl ifc1
 ifc1:
 	hint	#34
-	mov	x17, x1
-	mov	x1, x0
-	mov	x0, x17
-	cbnz	w2, .L2
-	mov	x0, x1
-.L2:
+	cmp	w2, #0
+	csel	x0, x1, x0, ne
 	ret
 .type ifc1, @function
 .size ifc1, .-ifc1
@@ -19,13 +15,8 @@ ifc1:
 .globl ifc2
 ifc2:
 	hint	#34
-	mov	x17, x1
-	mov	x1, x0
-	mov	x0, x17
 	cmp	w2, #42
-	bne	.L5
-	mov	x0, x1
-.L5:
+	csel	x0, x1, x0, ne
 	ret
 .type ifc2, @function
 .size ifc2, .-ifc2
@@ -36,13 +27,8 @@ ifc2:
 .globl ifc3
 ifc3:
 	hint	#34
-	mov	x17, x1
-	mov	x1, x0
-	mov	x0, x17
 	cmp	w2, #42
-	bhi	.L8
-	mov	x0, x1
-.L8:
+	csel	x0, x1, x0, hi
 	ret
 .type ifc3, @function
 .size ifc3, .-ifc3
@@ -53,13 +39,8 @@ ifc3:
 .globl ifclts
 ifclts:
 	hint	#34
-	mov	x17, x1
-	mov	x1, x0
-	mov	x0, x17
 	fcmpe	s0, s1
-	bmi	.L11
-	mov	x0, x1
-.L11:
+	csel	x0, x1, x0, mi
 	ret
 .type ifclts, @function
 .size ifclts, .-ifclts
@@ -70,13 +51,8 @@ ifclts:
 .globl ifcles
 ifcles:
 	hint	#34
-	mov	x17, x1
-	mov	x1, x0
-	mov	x0, x17
 	fcmpe	s0, s1
-	bls	.L14
-	mov	x0, x1
-.L14:
+	csel	x0, x1, x0, ls
 	ret
 .type ifcles, @function
 .size ifcles, .-ifcles
@@ -87,13 +63,8 @@ ifcles:
 .globl ifcgts
 ifcgts:
 	hint	#34
-	mov	x17, x1
-	mov	x1, x0
-	mov	x0, x17
 	fcmpe	s0, s1
-	bgt	.L17
-	mov	x0, x1
-.L17:
+	csel	x0, x1, x0, gt
 	ret
 .type ifcgts, @function
 .size ifcgts, .-ifcgts
@@ -104,13 +75,8 @@ ifcgts:
 .globl ifcges
 ifcges:
 	hint	#34
-	mov	x17, x1
-	mov	x1, x0
-	mov	x0, x17
 	fcmpe	s0, s1
-	bge	.L20
-	mov	x0, x1
-.L20:
+	csel	x0, x1, x0, ge
 	ret
 .type ifcges, @function
 .size ifcges, .-ifcges
@@ -121,13 +87,8 @@ ifcges:
 .globl ifceqs
 ifceqs:
 	hint	#34
-	mov	x17, x1
-	mov	x1, x0
-	mov	x0, x17
 	fcmpe	s0, s1
-	beq	.L23
-	mov	x0, x1
-.L23:
+	csel	x0, x1, x0, eq
 	ret
 .type ifceqs, @function
 .size ifceqs, .-ifceqs
@@ -138,13 +99,8 @@ ifceqs:
 .globl ifcnes
 ifcnes:
 	hint	#34
-	mov	x17, x1
-	mov	x1, x0
-	mov	x0, x17
 	fcmpe	s0, s1
-	bne	.L26
-	mov	x0, x1
-.L26:
+	csel	x0, x1, x0, ne
 	ret
 .type ifcnes, @function
 .size ifcnes, .-ifcnes
@@ -155,13 +111,8 @@ ifcnes:
 .globl ifcos
 ifcos:
 	hint	#34
-	mov	x17, x1
-	mov	x1, x0
-	mov	x0, x17
 	fcmpe	s0, s1
-	bvc	.L29
-	mov	x0, x1
-.L29:
+	csel	x0, x1, x0, vc
 	ret
 .type ifcos, @function
 .size ifcos, .-ifcos
@@ -172,13 +123,8 @@ ifcos:
 .globl ifcuos
 ifcuos:
 	hint	#34
-	mov	x17, x1
-	mov	x1, x0
-	mov	x0, x17
 	fcmpe	s0, s1
-	bvs	.L32
-	mov	x0, x1
-.L32:
+	csel	x0, x1, x0, vs
 	ret
 .type ifcuos, @function
 .size ifcuos, .-ifcuos

@@ -24,12 +24,10 @@ main:
 .L1:
 	ldr	x1, [x0]
 	cbz	w1, .L3
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #5
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L1
 .L3:
 	add	x1, x1, #7
@@ -41,12 +39,10 @@ main:
 .L4:
 	ldr	x1, [x0]
 	cbz	w1, .L6
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #5
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L4
 .L6:
 	add	x1, x1, #10
@@ -61,12 +57,10 @@ main:
 .L7:
 	ldr	x1, [x0]
 	cbz	w1, .L9
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #4
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L7
 .L9:
 	add	x0, x0, #8
@@ -76,12 +70,10 @@ main:
 .L10:
 	ldr	x1, [x0]
 	cbz	w1, .L12
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #7
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L10
 .L12:
 	add	x1, x1, #1
@@ -93,12 +85,10 @@ main:
 .L13:
 	ldr	x1, [x0]
 	cbz	w1, .L15
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #10
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L13
 .L15:
 	add	x1, x1, #2
@@ -110,12 +100,10 @@ main:
 .L16:
 	ldr	x1, [x0]
 	cbz	w1, .L18
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #6
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L16
 .L18:
 	add	x1, x1, #2
@@ -127,12 +115,10 @@ main:
 .L19:
 	ldr	x1, [x0]
 	cbz	w1, .L21
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #6
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L19
 .L21:
 	add	x0, x0, #8
@@ -142,12 +128,10 @@ main:
 .L22:
 	ldr	x1, [x0]
 	cbz	w1, .L24
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #9
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L22
 .L24:
 	add	x1, x1, #1
@@ -159,12 +143,10 @@ main:
 .L25:
 	ldr	x1, [x0]
 	cbz	w1, .L27
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #10
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L25
 .L27:
 	add	x1, x1, #1
@@ -176,12 +158,10 @@ main:
 .L28:
 	ldr	x1, [x0]
 	cbz	w1, .L30
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #6
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L28
 .L30:
 	add	x0, x0, #8
@@ -191,12 +171,10 @@ main:
 .L31:
 	ldr	x1, [x0]
 	cbz	w1, .L33
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #4
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L31
 .L33:
 	add	x1, x1, #1
@@ -208,12 +186,10 @@ main:
 .L34:
 	ldr	x1, [x0]
 	cbz	w1, .L36
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #10
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L34
 .L36:
 	add	x1, x1, #2
@@ -225,12 +201,10 @@ main:
 .L37:
 	ldr	x1, [x0]
 	cbz	w1, .L39
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #10
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L37
 .L39:
 	add	x0, x0, #8
@@ -240,12 +214,10 @@ main:
 .L40:
 	ldr	x1, [x0]
 	cbz	w1, .L42
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #4
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L40
 .L42:
 	add	x0, x0, #8
@@ -255,12 +227,10 @@ main:
 .L43:
 	ldr	x1, [x0]
 	cbz	w1, .L45
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #7
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L43
 .L45:
 	add	x1, x1, #1
@@ -272,12 +242,10 @@ main:
 .L46:
 	ldr	x1, [x0]
 	cbz	w1, .L48
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #10
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L46
 .L48:
 	add	x1, x1, #1
@@ -289,12 +257,10 @@ main:
 .L49:
 	ldr	x1, [x0]
 	cbz	w1, .L51
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #10
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L49
 .L51:
 	add	x0, x0, #8
@@ -304,12 +270,10 @@ main:
 .L52:
 	ldr	x1, [x0]
 	cbz	w1, .L54
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #6
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L52
 .L54:
 	add	x0, x0, #8
@@ -319,12 +283,10 @@ main:
 .L55:
 	ldr	x1, [x0]
 	cbz	w1, .L57
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #4
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L55
 .L57:
 	add	x1, x1, #1
@@ -336,12 +298,10 @@ main:
 .L58:
 	ldr	x1, [x0]
 	cbz	w1, .L60
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #10
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L58
 .L60:
 	add	x0, x0, #8
@@ -351,12 +311,10 @@ main:
 .L61:
 	ldr	x1, [x0]
 	cbz	w1, .L63
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #10
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L61
 .L63:
 	add	x0, x0, #8
@@ -366,12 +324,10 @@ main:
 .L64:
 	ldr	x1, [x0]
 	cbz	w1, .L66
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #4
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L64
 .L66:
 	add	x1, x1, #2
@@ -383,12 +339,10 @@ main:
 .L67:
 	ldr	x1, [x0]
 	cbz	w1, .L69
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #6
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L67
 .L69:
 	add	x1, x1, #4
@@ -400,12 +354,10 @@ main:
 .L70:
 	ldr	x1, [x0]
 	cbz	w1, .L72
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #10
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L70
 .L72:
 	add	x1, x1, #1
@@ -417,12 +369,10 @@ main:
 .L73:
 	ldr	x1, [x0]
 	cbz	w1, .L75
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #10
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L73
 .L75:
 	add	x0, x0, #8
@@ -432,12 +382,10 @@ main:
 .L76:
 	ldr	x1, [x0]
 	cbz	w1, .L78
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #4
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L76
 .L78:
 	add	x1, x1, #2
@@ -449,12 +397,10 @@ main:
 .L79:
 	ldr	x1, [x0]
 	cbz	w1, .L81
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #9
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L79
 .L81:
 	add	x1, x1, #1
@@ -466,12 +412,10 @@ main:
 .L82:
 	ldr	x1, [x0]
 	cbz	w1, .L84
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #8
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L82
 .L84:
 	add	x0, x0, #8
@@ -481,12 +425,10 @@ main:
 .L85:
 	ldr	x1, [x0]
 	cbz	w1, .L87
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #9
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L85
 .L87:
 	add	x0, x0, #8
@@ -496,12 +438,10 @@ main:
 .L88:
 	ldr	x1, [x0]
 	cbz	w1, .L90
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #9
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L88
 .L90:
 	add	x0, x0, #8
@@ -511,12 +451,10 @@ main:
 .L91:
 	ldr	x1, [x0]
 	cbz	w1, .L93
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #2
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L91
 .L93:
 	add	x1, x1, #2
@@ -528,12 +466,10 @@ main:
 .L94:
 	ldr	x1, [x0]
 	cbz	w1, .L96
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #6
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L94
 .L96:
 	add	x1, x1, #1
@@ -545,12 +481,10 @@ main:
 .L97:
 	ldr	x1, [x0]
 	cbz	w1, .L99
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #8
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L97
 .L99:
 	add	x1, x1, #3
@@ -562,12 +496,10 @@ main:
 .L100:
 	ldr	x1, [x0]
 	cbz	w1, .L102
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #8
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L100
 .L102:
 	add	x1, x1, #1
@@ -579,12 +511,10 @@ main:
 .L103:
 	ldr	x1, [x0]
 	cbz	w1, .L105
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #10
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L103
 .L105:
 	add	x0, x0, #8
@@ -594,12 +524,10 @@ main:
 .L106:
 	ldr	x1, [x0]
 	cbz	w1, .L108
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #4
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L106
 .L108:
 	add	x1, x1, #1
@@ -611,12 +539,10 @@ main:
 .L109:
 	ldr	x1, [x0]
 	cbz	w1, .L111
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #10
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L109
 .L111:
 	add	x0, x0, #8
@@ -626,12 +552,10 @@ main:
 .L112:
 	ldr	x1, [x0]
 	cbz	w1, .L114
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #10
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L112
 .L114:
 	add	x1, x1, #1
@@ -643,12 +567,10 @@ main:
 .L115:
 	ldr	x1, [x0]
 	cbz	w1, .L117
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #10
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L115
 .L117:
 	add	x0, x0, #8
@@ -658,12 +580,10 @@ main:
 .L118:
 	ldr	x1, [x0]
 	cbz	w1, .L120
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #4
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L118
 .L120:
 	add	x0, x0, #8
@@ -673,12 +593,10 @@ main:
 .L121:
 	ldr	x1, [x0]
 	cbz	w1, .L123
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #10
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L121
 .L123:
 	add	x1, x1, #1
@@ -690,12 +608,10 @@ main:
 .L124:
 	ldr	x1, [x0]
 	cbz	w1, .L126
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #10
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L124
 .L126:
 	add	x1, x1, #2
@@ -707,12 +623,10 @@ main:
 .L127:
 	ldr	x1, [x0]
 	cbz	w1, .L129
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #9
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L127
 .L129:
 	add	x0, x0, #8
@@ -722,12 +636,10 @@ main:
 .L130:
 	ldr	x1, [x0]
 	cbz	w1, .L132
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #10
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L130
 .L132:
 	add	x0, x0, #8
@@ -737,12 +649,10 @@ main:
 .L133:
 	ldr	x1, [x0]
 	cbz	w1, .L135
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #4
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L133
 .L135:
 	add	x1, x1, #1
@@ -754,12 +664,10 @@ main:
 .L136:
 	ldr	x1, [x0]
 	cbz	w1, .L138
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #8
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L136
 .L138:
 	add	x0, x0, #8
@@ -769,12 +677,10 @@ main:
 .L139:
 	ldr	x1, [x0]
 	cbz	w1, .L141
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #10
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L139
 .L141:
 	add	x0, x0, #8
@@ -784,12 +690,10 @@ main:
 .L142:
 	ldr	x1, [x0]
 	cbz	w1, .L144
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #10
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L142
 .L144:
 	add	x0, x0, #8
@@ -799,12 +703,10 @@ main:
 .L145:
 	ldr	x1, [x0]
 	cbz	w1, .L147
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #4
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L145
 .L147:
 	add	x1, x1, #2
@@ -816,12 +718,10 @@ main:
 .L148:
 	ldr	x1, [x0]
 	cbz	w1, .L150
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #10
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L148
 .L150:
 	add	x1, x1, #1
@@ -833,12 +733,10 @@ main:
 .L151:
 	ldr	x1, [x0]
 	cbz	w1, .L153
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #8
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L151
 .L153:
 	add	x1, x1, #1
@@ -850,12 +748,10 @@ main:
 .L154:
 	ldr	x1, [x0]
 	cbz	w1, .L156
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #6
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L154
 .L156:
 	add	x1, x1, #1
@@ -867,12 +763,10 @@ main:
 .L157:
 	ldr	x1, [x0]
 	cbz	w1, .L159
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #6
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L157
 .L159:
 	add	x0, x0, #8
@@ -882,12 +776,10 @@ main:
 .L160:
 	ldr	x1, [x0]
 	cbz	w1, .L162
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #4
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L160
 .L162:
 	add	x1, x1, #1
@@ -899,12 +791,10 @@ main:
 .L163:
 	ldr	x1, [x0]
 	cbz	w1, .L165
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #8
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L163
 .L165:
 	add	x1, x1, #2
@@ -916,12 +806,10 @@ main:
 .L166:
 	ldr	x1, [x0]
 	cbz	w1, .L168
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #6
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L166
 .L168:
 	add	x0, x0, #8
@@ -931,12 +819,10 @@ main:
 .L169:
 	ldr	x1, [x0]
 	cbz	w1, .L171
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #4
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L169
 .L171:
 	add	x1, x1, #1
@@ -948,12 +834,10 @@ main:
 .L172:
 	ldr	x1, [x0]
 	cbz	w1, .L174
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #8
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L172
 .L174:
 	add	x0, x0, #8
@@ -963,12 +847,10 @@ main:
 .L175:
 	ldr	x1, [x0]
 	cbz	w1, .L177
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #6
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L175
 .L177:
 	add	x1, x1, #1
@@ -980,12 +862,10 @@ main:
 .L178:
 	ldr	x1, [x0]
 	cbz	w1, .L180
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #10
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L178
 .L180:
 	add	x0, x0, #8
@@ -995,12 +875,10 @@ main:
 .L181:
 	ldr	x1, [x0]
 	cbz	w1, .L183
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #9
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L181
 .L183:
 	add	x0, x0, #8
@@ -1010,12 +888,10 @@ main:
 .L184:
 	ldr	x1, [x0]
 	cbz	w1, .L186
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #10
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L184
 .L186:
 	add	x0, x0, #8
@@ -1025,12 +901,10 @@ main:
 .L187:
 	ldr	x1, [x0]
 	cbz	w1, .L189
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #10
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L187
 .L189:
 	add	x0, x0, #8
@@ -1040,12 +914,10 @@ main:
 .L190:
 	ldr	x1, [x0]
 	cbz	w1, .L192
-	sub	x3, x0, #8
-	ldr	x2, [x3]
+	ldur	x2, [x0, #-8]
 	add	x2, x2, #2
-	str	x2, [x3]
 	sub	x1, x1, #1
-	str	x1, [x0]
+	stp	x2, x1, [x0, #-8]
 	b	.L190
 .L192:
 	add	x1, x1, #13
@@ -1340,10 +1212,9 @@ main:
 .L213:
 	add	x1, x1, #10
 	str	x1, [x0]
-	sub	x2, x0, #8
-	ldr	x1, [x2]
+	ldur	x1, [x0, #-8]
 	add	x1, x1, #10
-	str	x1, [x2]
+	stur	x1, [x0, #-8]
 	sub	x0, x0, #16
 	ldr	x1, [x0]
 	sub	x1, x1, #1
@@ -1438,10 +1309,9 @@ main:
 .L223:
 	add	x2, x2, #1
 	str	x2, [x1]
-	sub	x2, x1, #8
-	ldr	x1, [x2]
-	sub	x1, x1, #2
-	str	x1, [x2]
+	ldur	x2, [x1, #-8]
+	sub	x2, x2, #2
+	stur	x2, [x1, #-8]
 .L224:
 	ldr	x1, [x0]
 	cbz	w1, .L240
@@ -1977,11 +1847,9 @@ main:
 	add	x19, x19, #8
 	b	.L256
 .L258:
-	sub	x0, x19, #32
-	ldr	x0, [x0]
+	ldur	x0, [x19, #-32]
 	bl	putchar
-	sub	x0, x19, #48
-	ldr	x0, [x0]
+	ldur	x0, [x19, #-48]
 	bl	putchar
 	sub	x19, x19, #72
 	ldr	x0, [x19]
