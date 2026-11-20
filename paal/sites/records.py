@@ -12,7 +12,7 @@ import typing as ta
 from .. import _rt
 from ..bytecode.decoding import DecodedCode
 from ..feedback import CALLEE_OPS
-from ..feedback import FeedbackBuffer
+from ..feedback import Readout
 from .caches import RecordCtor
 
 
@@ -133,7 +133,7 @@ def _dataclass_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore], t
     return fn, stores, cell
 
 
-def plan_record_ctors(decoded: DecodedCode, fb: FeedbackBuffer) -> tuple[dict[int, RecordCtor], list[object]]:
+def plan_record_ctors(decoded: DecodedCode, fb: Readout) -> tuple[dict[int, RecordCtor], list[object]]:
     # CALL sites whose recorded callee was always one NamedTuple class, called with exactly its fields positionally
     # (docs/45): constructed directly - escape analysis's first step (docs/46)
     readout = fb.readout()

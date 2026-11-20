@@ -10,10 +10,10 @@ from ...bytecode.decoding import UnsupportedError
 from ...bytecode.decoding import decode
 from ...bytecode.naming import bytecode_notes
 from ...bytecode.naming import sym_name
+from ...codedicts import dicts_by_address
 from ...codeinfo import CodeInfo
 from ...compiler import CompiledCode
 from ...cpy.pipeline import legalize
-from ...feedback import FeedbackBuffer
 from ...mir.backend import assemble
 from ...mir.backend import comments_enabled
 from ...sites.attributes import plan_super_attrs
@@ -50,7 +50,16 @@ from ..passes.pipelines import default_passes
 from ..profiles.plans import NO_CALL_PLANS
 from ..profiles.plans import CallPlans
 from ..profiles.plans import SitePlans
+from ..profiles.sites import EmptyProfile
 from ..profiles.sites import Profile
+from ..profiling.hints import InterpreterHints
+from ..profiling.reading import RecordedProfile
+from ..profiling.reading import SiteReadout
+from ..profiling.recording import Recording
+from ..profiling.store import ProfileStore
+from .tiers import BY_KIND
+from .tiers import OPTIMIZING
+from .tiers import Tier
 
 
 ##
@@ -62,7 +71,7 @@ from ..profiles.sites import Profile
 INLINE_REFCOUNTS: ta.Any = 'hot'
 
 
-KIND = 'hir'
+KIND = OPTIMIZING.kind  # what the optimizing tier's code is, in its metadata
 
 
 @dc.dataclass(frozen=True)
@@ -83,18 +92,17 @@ class Generated:
 
 def plan_sites(
         code: types.CodeType,
-        feedback: FeedbackBuffer,
+        profile: Profile,
         *,
-        resolve_code: ta.Callable[[int], types.CodeType | None] | None = None,
         global_dicts: tuple[int, int] | None = None,
         despecialize: ta.AbstractSet[int] = frozenset(),
 ) -> SitePlans | None:
     """
-    What is planned of `code`'s instructions before it is lifted, from its recorded feedback - this engine's own
-    planning (docs/82): the planners every engine shares (paal.sites) asked directly, for what the lifter has
+    What is planned of `code`'s instructions before it is lifted, from its profile - this engine's own planning
+    (docs/82): the planners every engine shares (paal.sites) asked directly, for what the lifter has
     instructions for. Its calls - the site's one known function, a builtin whose work is one step, an instance
     called through its type's `__call__`, a C callable - and the pair of globals and builtins dicts the code is
-    compiled for (`global_dicts`: the one pair the runtime found it running with, JitRuntime.globals_of). None
+    compiled for (`global_dicts`: the one pair the runtime found it running with, by address). None
     where the code cannot be decoded.
     """
 
@@ -103,7 +111,8 @@ def plan_sites(
     except UnsupportedError:
         return None
     keep: list[object] = []
-    known, kept = plan_known_calls(decoded, plan_call_callees(feedback, resolve_code), set())
+    feedback = SiteReadout(profile, decoded)  # (the profile, in the planners' terms)
+    known, kept = plan_known_calls(decoded, plan_call_callees(feedback, feedback.resolved), set())
     keep += kept
     # (a builtin of a kind the graph has no instruction for is not planned as one: it is then a C callable's call)
     builtins, kept = plan_builtin_calls(decoded, feedback)
@@ -174,38 +183,98 @@ class SiteCounts:
         }
 
 
-def build_graph(
-        code: types.CodeType,
-        profile: Profile,
+@dc.dataclass(frozen=True, kw_only=True)
+class Inputs:
+    """
+    What one compile of a code object is made from: its tier, and what the tier is given. A tier that speculates
+    on nothing is given nothing to speculate from; what a function's history says of it (`observed`,
+    `despecialize`, `spliced`) applies in any tier.
+    """
+
+    tier: Tier = OPTIMIZING
+    # how the function has run - and, for the bodies of the functions it calls, how those have
+    profile: Profile = EmptyProfile()
+    profiles: ProfileSource | None = None
+    # what the compile's code records (profiling.recording)
+    recording: Recording | None = None
+    # the globals and builtins the code is compiled for, and what `plan_sites` made of its calls
+    dicts: tuple[dict, dict] | None = None
+    site_plans: SitePlans | None = None
+    # a frame that is looked at whenever Python runs; instructions lifted as themselves; the spliced sites counted
+    observed: bool = False
+    despecialize: ta.AbstractSet[int] = frozenset()
+    spliced: SplicedSites = NO_SPLICED_SITES
+
+
+def made_from(
+        md: ta.Mapping[str, ta.Any],
         *,
-        passes: ta.Sequence[Pass] | None = None,
-        profiles: ProfileSource | None = None,
-        observed: bool = False,
         dicts: tuple[dict, dict] | None = None,
-        site_plans: SitePlans | None = None,
-        despecialize: ta.AbstractSet[int] = frozenset(),
-        spliced: SplicedSites = NO_SPLICED_SITES,
-) -> Graph:
+        resolve_code: ta.Callable[[int], types.CodeType | None] | None = None,
+) -> Inputs:
     """
-    The graph of `code` as it is lowered: lifted, then every pass, verified after each. `site_plans`: what
-    `plan_sites` made of its calls and its globals.
+    What the compile whose metadata is `md` was made from, read again now - to make the same compile again (a
+    test's, a tool's), or one that differs from it in one thing (`dataclasses.replace`). `dicts`: the globals and
+    builtins it ran with, where it was compiled for a pair (looked for by their addresses unless given).
     """
+
+    tier = BY_KIND[md['kind']]
+    store = md['profile']
+    site_plans: SitePlans | None = md.get('site_plans')
+    if dicts is None and site_plans is not None and site_plans.watch_dicts is not None:
+        # (the pair it was compiled for, found again by address: a module's namespace and the ordinary builtins)
+        dicts = dicts_by_address(*site_plans.watch_dicts)
+    callees: ta.Mapping[types.CodeType, ProfileStore] = md.get('callee_profiles', {})
+    # (one picture a callee, for every compile made from these inputs: its recording may still be going on)
+    pictures: dict[types.CodeType, Profile] = {}
+
+    def profiles(callee: types.CodeType) -> Profile | None:
+        if callee not in callees:
+            return None
+        if callee not in pictures:
+            pictures[callee] = RecordedProfile(callees[callee], resolve_code=resolve_code)
+        return pictures[callee]
+
+    probes = tier.probes()
+    counts = md.get('site_counts')
+    return Inputs(
+        tier=tier,
+        profile=(
+            RecordedProfile(store, resolve_code=resolve_code) if tier.speculates else
+            InterpreterHints(md['hints']) if md.get('hints') else
+            EmptyProfile()
+        ),
+        profiles=profiles if tier.speculates else None,
+        recording=Recording(probes, store) if probes else None,
+        dicts=dicts if tier.speculates else None,
+        site_plans=site_plans,
+        observed=bool(md.get('observed')),
+        despecialize=frozenset(md.get('despecialized', ())),
+        spliced=SplicedSites(counts.sites if counts is not None else (), frozenset(md.get('quiet_sites', ()))),
+    )
+
+
+def build_graph(code: types.CodeType, made: Inputs, *, passes: ta.Sequence[Pass] | None = None) -> Graph:
+    """The graph of `code` as it is lowered: lifted, then every pass, verified after each."""
 
     ci = CodeInfo.from_raw(_rt.get_code_info(code))
     try:
         decoded = decode(code, refuse_instrumented=True)
     except UnsupportedError as e:
         raise HirUnsupportedError(e.reason, e.detail) from None
+    dicts, site_plans = made.dicts, made.site_plans
     graph = lift(
         code, decoded,
-        nlocalsplus=ci.nlocalsplus, profile=profile, profiles=profiles, observed=observed, dicts=dicts,
+        nlocalsplus=ci.nlocalsplus, profile=made.profile, profiles=made.profiles, observed=made.observed,
+        dicts=dicts,
         # (the planner compiled for these very dicts: the lowering then checks them at entry)
         watched=(
             site_plans is not None and dicts is not None and
             site_plans.watch_dicts == (id(dicts[0]), id(dicts[1]))
         ),
-        despecialize=despecialize,
-        spliced=spliced,
+        despecialize=made.despecialize,
+        spliced=made.spliced,
+        recording=made.recording,
         calls=site_plans.calls if site_plans is not None else NO_CALL_PLANS,
         # (what the rule for an instruction left as it is can run - lowering.generic - and after which of them a
         # debugger is asked after)
@@ -220,18 +289,12 @@ def build_graph(
 
 def generate(
         code: types.CodeType,
-        profile: Profile,
+        made: Inputs,
         *,
         target: Target | None = None,
         passes: ta.Sequence[Pass] | None = None,
-        profiles: ProfileSource | None = None,
-        observed: bool = False,
-        dicts: tuple[dict, dict] | None = None,
-        site_plans: SitePlans | None = None,
         force: Forcing | None = None,
-        despecialize: ta.AbstractSet[int] = frozenset(),
         direct_entries: bool = False,
-        spliced: SplicedSites = NO_SPLICED_SITES,
         site_counts: int | None = None,
 ) -> Generated:
     """
@@ -241,26 +304,25 @@ def generate(
 
     tgt = target if target is not None else get_native_target()
     comments = comments_enabled()  # (diagnostics only: annotations, never different code - docs/47)
-    graph = build_graph(
-        code, profile, passes=passes, profiles=profiles, observed=observed, dicts=dicts, site_plans=site_plans,
-        despecialize=despecialize, spliced=spliced)
+    tier, site_plans = made.tier, made.site_plans
+    graph = build_graph(code, made, passes=passes)
     helpers = SymbolTable(_rt.get_helper_addrs())
     if direct_entries and target is None:
         # a loop's step over a generator goes through this engine's stub (lowering.entries), which resumes
         # compiled code directly and is the runtime's function for everything else (native code only: the stub is
         # this process's, and runs in it)
-        made = stubs(SymbolTable(_rt.get_helper_addrs()), tgt)
-        helpers[CALL_KNOWN] = made.known
-        helpers[CALL_FOUND] = made.found
-        helpers[FOR_ITER_STUB] = made.for_iter
+        entries = stubs(SymbolTable(_rt.get_helper_addrs()), tgt)
+        helpers[CALL_KNOWN] = entries.known
+        helpers[CALL_FOUND] = entries.found
+        helpers[FOR_ITER_STUB] = entries.for_iter
     lowerer = Lowerer(
         graph,
         code,
         helpers=helpers,
-        name=sym_name(code, KIND),
+        name=sym_name(code, tier.kind),
         notes=bytecode_notes(code) if comments else None,
         header=(
-            f'paal {KIND} {code.co_qualname}  {code.co_filename}:{code.co_firstlineno}  ({tgt.arch})'
+            f'paal {tier.kind} {code.co_qualname}  {code.co_filename}:{code.co_firstlineno}  ({tgt.arch})'
         ) if comments else None,
         site_plans=site_plans,
         force_leave=force.leave if force is not None else None,
@@ -285,25 +347,19 @@ def generate(
 
 def compile_code(
         code: types.CodeType,
-        profile: Profile,
+        made: Inputs,
         *,
         metadata: ta.Mapping[str, ta.Any] | None = None,
-        profiles: ProfileSource | None = None,
-        observed: bool = False,
-        dicts: tuple[dict, dict] | None = None,
-        site_plans: SitePlans | None = None,
         force: Forcing | None = None,
-        despecialize: ta.AbstractSet[int] = frozenset(),
         direct_entries: bool = False,
-        spliced: SplicedSites = NO_SPLICED_SITES,
 ) -> CompiledCode:
     """`generate` for the native target, as executable memory and the metadata the runtime keeps with it."""
 
+    tier, spliced, site_plans = made.tier, made.spliced, made.site_plans
     # (code made to count its spliced sites' executions - docs/81 - adds to words kept with it)
     counts = SiteCounts(spliced.counted) if spliced.counted else None
     gen = generate(
-        code, profile, profiles=profiles, observed=observed, dicts=dicts, site_plans=site_plans, force=force,
-        despecialize=despecialize, direct_entries=direct_entries, spliced=spliced,
+        code, made, force=force, direct_entries=direct_entries,
         site_counts=counts.addr if counts is not None else None)
     # Where the code can leave for the interpreter, by the instruction the interpreter then goes on from - which is
     # how the runtime counts a leave. Two kinds, told apart because what a storm at each asks for differs: a guard
@@ -325,7 +381,10 @@ def compile_code(
     mem.write(0, gen.machine)
     mem.make_executable()
     return CompiledCode(mem, {
-        'kind': KIND,
+        'kind': tier.kind,
+        'tier': tier.name,
+        # (the words its code writes are kept for as long as the code is, whoever made the compile)
+        'records_into': made.recording.store if made.recording is not None else None,
         'qualname': code.co_qualname,
         'code_bytes': len(gen.machine),
         'typed': gen.typed,

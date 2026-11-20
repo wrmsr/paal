@@ -110,6 +110,8 @@ from ..profiles.plans import NO_CALL_PLANS
 from ..profiles.plans import CallPlans
 from ..profiles.sites import EmptyProfile
 from ..profiles.sites import Profile
+from ..profiling.recording import Recorder
+from ..profiling.recording import Recording
 from .attributes import AttributeRules
 from .calls import CallRules
 from .errors import HirUnsupportedError
@@ -255,6 +257,7 @@ class Lifter(Lifting):
             despecialize: ta.AbstractSet[int] = frozenset(),
             calls: CallPlans = NO_CALL_PLANS,
             spliced: SplicedSites = NO_SPLICED_SITES,
+            recording: Recording | None = None,
             runnable: ta.Callable[[DecodedInstr], bool] | None = None,
             calls_python: ta.Callable[[DecodedInstr], bool] | None = None,
     ) -> None:
@@ -340,6 +343,8 @@ class Lifter(Lifting):
         self._attributes = AttributeRules(self)
         self._calls = CallRules(self, calls)
         self._leaves = LeafRules(self)
+        # what this compile's code records (profiling.recording): a `Record` before each instruction a probe watches
+        self._recorder = Recorder(self, recording) if recording is not None and recording.probes else None
 
     # what a rule works through (Lifting)
 
@@ -1036,6 +1041,8 @@ class Lifter(Lifting):
             if done != (self._code, instr.offset) or name != 'PUSH_NULL':
                 raise HirUnsupportedError('fused', f'{name} at {instr.offset} follows a read that took its PUSH_NULL')
             return  # (the read before it pushed what it pushes)
+        if self._recorder is not None:
+            self._recorder.before(instr)
         if self._inline is None and instr.offset in self._despecialized and name in _SPECULATED:
             # (a call so named is a call - no body spliced in, no builtin's answer found here - by its plan)
             if name != 'CALL' or not self._calls.call(instr, speculate=False):
@@ -1909,6 +1916,8 @@ class Lifter(Lifting):
             self._instr(instr)
 
         term: Term
+        if control != 'next' and self._recorder is not None:
+            self._recorder.before(last)  # (an instruction that ends its block is lifted below, not by `_instr`)
         if control == 'next':
             self._instr(last)
             term = Jump(target=self._edge(self._cur, block.successors[0], self._state, two_way=False))
@@ -2217,12 +2226,13 @@ def lift(
         despecialize: ta.AbstractSet[int] = frozenset(),
         calls: CallPlans = NO_CALL_PLANS,
         spliced: SplicedSites = NO_SPLICED_SITES,
+        recording: Recording | None = None,
         runnable: ta.Callable[[DecodedInstr], bool] | None = None,
         calls_python: ta.Callable[[DecodedInstr], bool] | None = None,
 ) -> Graph:
     return Lifter(
         code, decoded,
         nlocalsplus=nlocalsplus, profile=profile, profiles=profiles, observed=observed, dicts=dicts,
-        watched=watched, despecialize=despecialize, calls=calls, spliced=spliced,
+        watched=watched, despecialize=despecialize, calls=calls, spliced=spliced, recording=recording,
         runnable=runnable, calls_python=calls_python,
     ).lift()

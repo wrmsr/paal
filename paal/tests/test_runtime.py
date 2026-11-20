@@ -21,6 +21,7 @@ from .. import _rt
 from .. import compile_under_instrumentation
 from .. import enqueue_compile_request
 from .. import get_code_state
+from ..baseline.engine import BuiltinEngine
 from ..baseline.opto import OptoCompiler
 from ..baseline.tier import BaselineCompiler
 from ..compiler import CompileResult
@@ -77,7 +78,7 @@ def test_fresh_compile_crash_marks_failed_and_thread_survives() -> None:
     # the hook must be installed for the per-code co_extra machinery; the huge threshold means only this test's manual
     # enqueues ever reach the queue, and the global runtime thread is never started, so `runtime` is its sole consumer.
     _rt.install(threshold=1 << 30)
-    runtime = JitRuntime(compiler=_BoomBaselineCompiler())
+    runtime = JitRuntime(builtin=BuiltinEngine(compiler=_BoomBaselineCompiler()))
     runtime.start()
     try:
         enqueue_compile_request(_boom_fresh)
@@ -110,7 +111,7 @@ def test_tier_up_crash_keeps_working_baseline_and_thread_survives() -> None:
     # The global runtime thread is never started, so `runtime` is the queue's sole consumer; the threshold is high
     # enough that only the test's warm loops cross it.
     _rt.install(threshold=1000)
-    runtime = JitRuntime(opto=_BoomOptoCompiler())
+    runtime = JitRuntime(builtin=BuiltinEngine(opto=_BoomOptoCompiler()))
     runtime.configure(specialize=True)  # baseline-with-feedback first; tier-up goes through the (poisoned) opto tier
     runtime.start()
     try:

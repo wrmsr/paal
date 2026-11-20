@@ -174,14 +174,16 @@ def _drive_engine(
         engine: str,
         timeout: float,
 ) -> ta.Mapping[str, ta.Any]:
+    from . import get_compile_failure  # noqa: PLC0415
     from . import get_compiled_metadata  # noqa: PLC0415
 
     deadline = time.monotonic() + timeout
     rounds = 0
     while True:
         md = get_compiled_metadata(fn)
-        # (an engine hosted on the built-in tiers leaves what it does not take to the built-in optimizing tier)
-        kinds = (engine, 'optimized') if engine == 'hir' else (engine,)
+        # (hir: code made from its profile - or first-tier code its next tier refused, which then stays)
+        refused = engine == 'hir' and get_compile_failure(fn) is not None
+        kinds = (engine, 'hir_first') if refused else (engine,)
         if md is not None and md.get('kind') in kinds and rounds >= 3:
             return md
         if time.monotonic() > deadline:

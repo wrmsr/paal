@@ -349,7 +349,7 @@ def test_a_callee_made_again_is_entered_through_its_new_entry() -> None:
                 assert plain([1.5, 2]) == 4.5  # (floats: the callee's int arithmetic leaves, a storm)
             assert wait_jit_idle()
         assert plain([1.5, 2]) == 4.5 and plain([1, 2, 3]) == 7
-        assert (paal.get_compiled_metadata(total) or {})['kind'] in ('hir', 'optimized')
+        assert (paal.get_compiled_metadata(total) or {})['kind'] in ('hir', 'hir_first')
 
 
 ##

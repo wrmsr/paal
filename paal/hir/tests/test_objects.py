@@ -349,7 +349,7 @@ def test_references_are_what_they_were_however_the_code_is_left() -> None:
     before = [sys.getrefcount(token), sys.getrefcount(odd)]
     for fn in (weigh, take):
         md = check(fn, [(holders[0],)], [(holders[1],), (Holder(None, 1),), (Other(1, 2),)])
-        assert md['kind'] == 'hir' and md['callee_feedback'], md
+        assert md['kind'] == 'hir' and md['callee_profiles'], md
     for _ in range(3):
         assert [sys.getrefcount(token), sys.getrefcount(odd)] == before
 

@@ -1,20 +1,26 @@
 """
 The hir engine, as the runtime sees it (paal.engines).
 
-For now it is hosted on the built-in engine's runtime (docs/74): the eval-frame hook, the queue, and the first tier,
-whose recorded feedback is the profile a function is lifted with. A request for a function the first tier has run
-hot is this engine's to serve; anything it does not take - a first compile, a function it does not lift yet - is
-the built-in engine's, exactly as if this one were not installed. And a function whose code from here keeps leaving
-for the interpreter (the runtime asks again every so many times) is handed to the built-in optimizing tier too.
+Every compile request of a session is this engine's to serve, and every compile it makes is its own (docs/84). A
+function starts in the first tier (runtime.tiers): every instruction as itself, and what its code sees recorded
+(profiling). When that code has run a while the runtime asks again, and the function is made in the next tier -
+from what was recorded. What happens to it after that is its own history, kept with its code: an instruction
+whose typed form keeps failing is lifted as itself the next time, a frame that turns out to be looked at is
+treated as one, a body spliced in whose ways out are taken is counted and given up.
+
+What the engine cannot compile, it does not hand to another engine. A function the first tier refuses is the
+interpreter's. A function the next tier refuses keeps its first-tier code; one whose optimized code keeps
+leaving, past what a recompile can answer, goes back to the first tier for good.
 """
+import dataclasses as dc
 import time
 import traceback
 import types
 import typing as ta
 
 from ... import _rt
-from ...feedback import FeedbackBuffer
-from ...feedback import feedback_of
+from ...compiler import CompileFailure
+from ...compiler import format_instructions
 from ...runtime import JitRuntime
 from ...symbols import SymbolTable
 from ...targets import get_native_target
@@ -22,11 +28,20 @@ from ..lifting.errors import HirUnsupportedError
 from ..lifting.tracking import SplicedSites
 from ..lowering.entries import has_direct_entry
 from ..lowering.entries import stubs
-from ..profiles.sites import FeedbackProfile
+from ..profiles.sites import EmptyProfile
 from ..profiles.sites import Profile
-from .compiling import KIND
+from ..profiling.hints import InterpreterHints
+from ..profiling.hints import take as take_hints
+from ..profiling.reading import RecordedProfile
+from ..profiling.recording import Recording
+from ..profiling.store import ProfileStore
+from .compiling import Inputs
 from .compiling import compile_code
 from .compiling import plan_sites
+from .tiers import BY_KIND
+from .tiers import ENTRY
+from .tiers import TIERS
+from .tiers import Tier
 
 
 ##
@@ -36,13 +51,13 @@ from .compiling import plan_sites
 # every so many). What is done is said by where it left (the runtime counts leaves by the instruction the
 # interpreter went on from): an instruction that took a quarter of them is lifted as itself in the next compile -
 # its typed form, or the plan under it, is what kept failing - and a guard on the frame after Python ran is
-# answered with `observed`. A storm that names nothing new, or the last of MAX_STORMS, gives the function to the
-# built-in optimizing tier.
+# answered with `observed`. A storm that names nothing new, or the last of MAX_STORMS, sends the function back to
+# the first tier, where nothing is taken for granted, and it stays there.
 STORM = 64
 MAX_STORMS = 4
 
 # the instructions of one function lifted as themselves because a compile said their typed form cannot be made
-# (HirUnsupportedError.site), at most: past that the function is the built-in tier's
+# (HirUnsupportedError.site), at most: past that the tier refuses the function
 MAX_SITES_GIVEN_UP = 16
 
 # a compile held back for want of a callee's profile is made again after this many more calls, at most this often
@@ -68,9 +83,29 @@ class HirError(ta.NamedTuple):
     traceback: str
 
 
+@dc.dataclass(frozen=True)
+class Plan:
+    """The next compile of a function: its tier, and what the function's history says of it."""
+
+    tier: Tier
+    # the function stays in this tier whatever the tier's own `then`: nothing asks for it again
+    settled: bool = False
+    # where the tier may be made from the interpreter's hints (profiling.hints): this compile is - until one has
+    # been wrong
+    hinted: bool = True
+    # a frame that is looked at (the lifter's `observed`), instructions lifted as themselves
+    observed: bool = False
+    despecialize: frozenset[int] = frozenset()
+    storms: int = 0
+    retiers: int = 0
+    # the spliced sites whose executions this compile counts, and those whose ways out are no longer counted
+    counted: tuple[int, ...] = ()
+    quiet: frozenset[int] = frozenset()
+
+
 class HirEngine:
-    # the built-in engine's tiers run under this one: its first tier records what this compiles from
-    hosted = True
+    # its code can be reached with no eval-frame hook (paal.hookless)
+    hookless = True
 
     def __init__(self) -> None:
         super().__init__()
@@ -78,13 +113,14 @@ class HirEngine:
         # Compiled functions get direct entries, and calls of known functions use them (docs/80): said at install,
         # for the session (paal.install(direct_entries=True)) - a switch while it soaks.
         self.direct_entries = False
-        self.compiled = 0  # (observability: tests, benches)
-        self.refused: dict[str, int] = {}  # reason -> how many functions
+        self.compiled = 0  # compiles made from a profile (observability: tests, benches)
+        self.by_tier: dict[str, int] = {}  # tier's name -> compiles
+        self.refused: dict[str, int] = {}  # reason -> how many compiles
         self.errors: list[HirError] = []  # the last compiles that failed as none should
 
     @property
     def name(self) -> str:
-        return KIND
+        return 'hir'
 
     def compile_one(
             self,
@@ -93,148 +129,252 @@ class HirEngine:
             dicts: tuple[dict, dict] | None,
     ) -> None:
         prev = runtime.get_compiled_metadata(code)
-        feedback = feedback_of(prev) if prev is not None else None
-        if prev is None or feedback is None:
-            runtime.compile_builtin(code, dicts)
+        tier = BY_KIND.get(str(prev.get('kind'))) if prev is not None else None
+        plan: Plan | None
+        if prev is None or tier is None:
+            plan = Plan(ENTRY)  # (nothing of this engine's is attached: the function begins)
+        else:
+            # Its code is asked about again. Something to answer in the tier it is in - it keeps leaving, a count
+            # has been read - is answered there; else the count it was attached with has run out, and it has run
+            # long enough for the next tier, which is made knowing what the function's history says of it.
+            plan = self._review(code, prev) if tier.speculates else None
+            if plan is None and prev.get('hints') and (left := self._left(code, prev)) is not None:
+                # Code made from the interpreter's hints has left for the interpreter: a hint was wrong. What an
+                # execution did after it left was not recorded, so what was recorded leans the hint's way - not
+                # something to make the next tier from. The same tier again, from nothing, to run - and record -
+                # for as long again.
+                plan = Plan(
+                    tier, hinted=False, observed=bool(prev.get('observed')) or left, storms=prev.get('storms', 0))
+            if plan is None and tier.then is not None and not prev.get('settled'):
+                plan = Plan(
+                    TIERS[tier.then],
+                    observed=bool(prev.get('observed')),
+                    despecialize=frozenset(prev.get('despecialized', ())),
+                    storms=prev.get('storms', 0),
+                    quiet=frozenset(prev.get('quiet_sites', ())),
+                )
+        if plan is None:
+            runtime.engine_compiled_nothing()
             return
-        retiers = 0
-        observed = False
-        despecialize: frozenset[int] = frozenset()
-        storms = 0
+        self._compile(runtime, code, dicts, prev, plan)
+
+    @staticmethod
+    def _left(code: types.CodeType, prev: ta.Mapping[str, ta.Any]) -> bool | None:
+        """
+        Whether the code whose metadata is `prev` has left for the interpreter since it was attached: None if not,
+        else whether a guard on the frame after Python ran was among what left (the lifter's `observed` answers it).
+        """
+
+        state = _rt.get_code_state(code)
+        if state['deopts'] - prev.get('deopts_at_compile', 0) <= 0:
+            return None
+        before = prev.get('deopt_sites_at_compile', {})
+        return any(state['deopt_sites'].get(off, 0) > before.get(off, 0) for off in prev.get('frame_guards', ()))
+
+    ##
+    # a function whose optimized code is asked about again
+
+    def _review(self, code: types.CodeType, prev: ta.Mapping[str, ta.Any]) -> Plan | None:
+        """
+        What to do about code made from a profile that the runtime asks about again - because it keeps leaving for
+        the interpreter, or because the count it was attached with has run out. None: nothing.
+        """
+
+        tier = BY_KIND[str(prev.get('kind'))]
+        state = _rt.get_code_state(code)
+        observed = bool(prev.get('observed'))
+        despecialize = frozenset(prev.get('despecialized', ()))
+        storms = prev.get('storms', 0)
+        retiers = prev.get('retiers', 0)
+        quiet = frozenset(prev.get('quiet_sites', ()))
         counted: tuple[int, ...] = ()
-        quiet: frozenset[int] = frozenset()
-        if prev.get('kind') == KIND:
-            state = _rt.get_code_state(code)
-            observed = bool(prev.get('observed'))
-            despecialize = frozenset(prev.get('despecialized', ()))
-            storms = prev.get('storms', 0)
-            quiet = frozenset(prev.get('quiet_sites', ()))
-            before = prev.get('deopt_sites_at_compile', {})
-            # Code made to count (docs/81): each counted site's ways out, held against how often it ran. More than
-            # one in KEEP_ONE_IN, and the splice is given up - the site is a call from now on. Fewer, of enough
-            # executions to say, and it is kept for good: its ways out are not counted any more.
-            counts = prev.get('site_counts')
-            decided: set[int] = set()
-            if counts is not None:
-                for site, ran in counts.read().items():
-                    decided.add(site)
-                    out = state['deopt_sites'].get(site, 0) - before.get(site, 0)
-                    if out * KEEP_ONE_IN > ran:
-                        despecialize |= {site}
-                    elif ran >= COUNTED_ENOUGH:
-                        quiet |= {site}
-            if state['deopts'] - prev.get('deopts_at_compile', 0) >= STORM:
-                # Its code keeps leaving: from where?
-                stormed = frozenset(
-                    off for off, n in state['deopt_sites'].items() if n - before.get(off, 0) >= STORM // 4)
-                sites = (stormed & frozenset(prev.get('site_leaves', ()))) - despecialize - quiet - decided
-                frame = bool(stormed & frozenset(prev.get('frame_guards', ())))
-                if counts is None:
-                    # The ways out of a body spliced in are not leaves of this code - it goes on - and a count of
-                    # them says nothing without the count of what did not take them: the function is made again
-                    # to count those sites, for a while, and the rest is decided when that is read (above).
-                    counted = tuple(sorted(sites & frozenset(prev.get('spliced_sites', ()))))
-                    sites -= frozenset(counted)
-                if sites or frame or not (counted or decided):
-                    storms += 1
-                    if storms > MAX_STORMS or (not sites and observed):
-                        runtime.compile_builtin(code, dicts)  # (its optimizing tier, from the same feedback)
-                        return
-                    # An instruction named is lifted as itself from now on. And where the guard after a call is
-                    # what left - or nothing was named at all - the wager every call is followed by is taken back:
-                    # that nothing looked at the frame meanwhile (the lifter's `observed`). A frame an exception
-                    # passes through, or one something walks the stack past, loses it every time.
-                    despecialize |= sites
-                    if frame or not sites:
-                        observed = True
-                retiers = prev.get('retiers', 0)
-            elif counts is not None:
-                retiers = prev.get('retiers', 0)  # (the count's time is up with no storm: read above, and settled)
-            elif not prev.get('held_back') or prev.get('retiers', 0) >= MAX_RETIERS:
-                runtime.engine_compiled_nothing()
-                return
-            else:
-                retiers = prev.get('retiers', 0) + 1  # (compiled again: its callees may have profiles by now)
-        elif prev.get('kind') != 'baseline':
-            runtime.compile_builtin(code, dicts)
-            return
+        before = prev.get('deopt_sites_at_compile', {})
+        # Code made to count (docs/81): each counted site's ways out, held against how often it ran. More than
+        # one in KEEP_ONE_IN, and the splice is given up - the site is a call from now on. Fewer, of enough
+        # executions to say, and it is kept for good: its ways out are not counted any more.
+        counts = prev.get('site_counts')
+        decided: set[int] = set()
+        if counts is not None:
+            for site, ran in counts.read().items():
+                decided.add(site)
+                out = state['deopt_sites'].get(site, 0) - before.get(site, 0)
+                if out * KEEP_ONE_IN > ran:
+                    despecialize |= {site}
+                elif ran >= COUNTED_ENOUGH:
+                    quiet |= {site}
+        if state['deopts'] - prev.get('deopts_at_compile', 0) >= STORM:
+            # Its code keeps leaving: from where?
+            stormed = frozenset(
+                off for off, n in state['deopt_sites'].items() if n - before.get(off, 0) >= STORM // 4)
+            sites = (stormed & frozenset(prev.get('site_leaves', ()))) - despecialize - quiet - decided
+            frame = bool(stormed & frozenset(prev.get('frame_guards', ())))
+            if counts is None:
+                # The ways out of a body spliced in are not leaves of this code - it goes on - and a count of
+                # them says nothing without the count of what did not take them: the function is made again
+                # to count those sites, for a while, and the rest is decided when that is read (above).
+                counted = tuple(sorted(sites & frozenset(prev.get('spliced_sites', ()))))
+                sites -= frozenset(counted)
+            if sites or frame or not (counted or decided):
+                storms += 1
+                if storms > MAX_STORMS or (not sites and observed):
+                    # nothing more a compile from a profile can do: the first tier, with nothing asked of the
+                    # frame either (what it kept leaving at may have been just that)
+                    return Plan(ENTRY, settled=True, observed=True, storms=storms)
+                # An instruction named is lifted as itself from now on. And where the guard after a call is
+                # what left - or nothing was named at all - the wager every call is followed by is taken back:
+                # that nothing looked at the frame meanwhile (the lifter's `observed`). A frame an exception
+                # passes through, or one something walks the stack past, loses it every time.
+                despecialize |= sites
+                if frame or not sites:
+                    observed = True
+        elif counts is not None:
+            pass  # (the count's time is up with no storm: read above, and settled)
+        elif not prev.get('held_back') or retiers >= MAX_RETIERS:
+            return None
+        else:
+            retiers += 1  # (compiled again: its callees may have profiles by now)
+        return Plan(
+            tier, observed=observed, despecialize=despecialize, storms=storms, retiers=retiers,
+            counted=counted, quiet=quiet)
 
-        # (the types the running code noted since the compile thread last looked: a site whose type is not yet in
-        # the registry reads as one never seen)
-        _rt.settle_noted_types()
+    ##
+    # one compile
 
-        # the profiles of the functions whose bodies the compile splices in (kept with it: what it was made from)
-        callees: dict[types.CodeType, FeedbackBuffer] = {}
+    def _compile(
+            self,
+            runtime: JitRuntime,
+            code: types.CodeType,
+            dicts: tuple[dict, dict] | None,
+            prev: ta.Mapping[str, ta.Any] | None,
+            plan: Plan,
+    ) -> None:
+        tier = plan.tier
+        # the code object's profile: made with its first compile, kept with every one after
+        store = prev.get('profile') if prev is not None else None
+        if not isinstance(store, ProfileStore):
+            store = ProfileStore()
+        probes = tier.probes()
+        recording = Recording(probes, store) if probes else None
 
-        def profiles(callee: types.CodeType) -> Profile | None:
-            fb = runtime.lookup_feedback(callee)
-            if fb is None:
-                return None
-            callees[callee] = fb
-            return FeedbackProfile(fb)
+        # What the tier takes for granted, it is given; a tier that speculates on nothing is given nothing.
+        profile: Profile = EmptyProfile()
+        profiles: ta.Callable[[types.CodeType], Profile | None] | None = None
+        callees: dict[types.CodeType, ProfileStore] = {}
+        if tier.speculates:
+            profile = RecordedProfile(store, resolve_code=runtime.resolve_code)
 
-        # (the one pair of globals and builtins dicts the runtime found the code running with, if it found one)
-        _, global_dicts = runtime.globals_of(code, dicts)
+            def profiles(callee: types.CodeType) -> Profile | None:
+                # the profile of a function whose body the compile splices in (kept with it: what it was made from)
+                md = runtime.get_compiled_metadata(callee)
+                theirs = md.get('profile') if md is not None else None
+                if not isinstance(theirs, ProfileStore):
+                    return None
+                callees[callee] = theirs
+                return RecordedProfile(theirs, resolve_code=runtime.resolve_code)
+        else:
+            dicts = None
+            if tier.hints and plan.hinted and not plan.settled:
+                # what the interpreter's own specialization says of the code, there before anything of ours ran
+                profile = InterpreterHints(take_hints(code))
+
+        made = Inputs(
+            tier=tier,
+            profile=profile,
+            profiles=profiles,
+            recording=recording,
+            dicts=dicts,
+            observed=plan.observed,
+            despecialize=plan.despecialize,
+            spliced=SplicedSites(plan.counted, plan.quiet),
+        )
         began = time.perf_counter()
         try:
             while True:
+                if tier.speculates:
+                    made = dc.replace(made, site_plans=plan_sites(
+                        code,
+                        profile,
+                        # (the one pair of dicts the runtime found the code running with, if it found one)
+                        global_dicts=(id(dicts[0]), id(dicts[1])) if dicts is not None else None,
+                        despecialize=made.despecialize,
+                    ))
                 try:
                     compiled = compile_code(
                         code,
-                        FeedbackProfile(feedback),
+                        made,
                         metadata={
-                            'feedback': feedback, 'callee_feedback': callees, 'retiers': retiers, 'storms': storms},
-                        profiles=profiles,
-                        observed=observed,
-                        despecialize=despecialize,
-                        spliced=SplicedSites(counted, quiet),
-                        direct_entries=self.direct_entries,
-                        dicts=dicts,
-                        site_plans=plan_sites(
-                            code,
-                            feedback,
-                            resolve_code=runtime.resolve_code,
-                            global_dicts=global_dicts,
-                            despecialize=despecialize,
-                        ),
+                            'profile': store, 'callee_profiles': callees, 'retiers': plan.retiers,
+                            'storms': plan.storms, 'settled': plan.settled,
+                            'hints': profile.snapshot if isinstance(profile, InterpreterHints) else None},
+                        direct_entries=self.direct_entries and tier.speculates,
                     )
                     break
                 except HirUnsupportedError as e:
                     # one instruction whose typed form cannot be made: compiled again with it lifted as itself
-                    if e.site is None or e.site in despecialize or len(despecialize) >= MAX_SITES_GIVEN_UP:
+                    given_up = made.despecialize
+                    if e.site is None or e.site in given_up or len(given_up) >= MAX_SITES_GIVEN_UP:
                         raise
-                    despecialize |= {e.site}
+                    made = dc.replace(made, despecialize=frozenset(given_up) | {e.site})
         except HirUnsupportedError as e:
             self.refused[e.reason] = self.refused.get(e.reason, 0) + 1
-            runtime.compile_builtin(code, dicts)
+            self._cannot(runtime, code, dicts, prev, plan, e.reason, e.detail)
             return
         except MemoryError:
             raise
         except Exception as e:  # noqa: BLE001
-            # A compile that failed for no reason it should have - this engine's bug - is not the function's loss:
-            # the built-in optimizing tier takes it, and the failure is kept to be looked at (`errors`, and under
-            # `refused` by its type).
+            # A compile that failed for no reason it should have - this engine's bug - is kept to be looked at
+            # (`errors`, and under `refused` by its type), and the function goes where a refused one goes.
             reason = f'error: {type(e).__name__}'
             self.refused[reason] = self.refused.get(reason, 0) + 1
             self.errors.append(HirError(code.co_qualname, ''.join(traceback.format_exception(e))))
             del self.errors[:-MAX_ERRORS_KEPT]
-            runtime.compile_builtin(code, dicts)
+            self._cannot(runtime, code, dicts, prev, plan, 'internal_error', self.errors[-1].traceback)
             return
         md = ta.cast('dict[str, ta.Any]', compiled.metadata)
         md['compile_seconds'] = time.perf_counter() - began
         landed = _rt.get_code_state(code)
         md['deopts_at_compile'] = landed['deopts']
         md['deopt_sites_at_compile'] = dict(landed['deopt_sites'])
-        self.compiled += 1
-        runtime.engine_compiled(code, md, optimizing=True)
-        # a compile that left calls as calls for want of their callees' profiles asks to be made again, a few times
-        again = RETIER_AFTER if md.get('held_back') and retiers < MAX_RETIERS else 0
+        self.by_tier[tier.name] = self.by_tier.get(tier.name, 0) + 1
+        if tier.speculates:
+            self.compiled += 1
+        runtime.engine_compiled(code, md, optimizing=tier.speculates)
+        # When the runtime asks about the function again, by entries of this code (0: only if it keeps leaving).
         if md.get('site_counts') is not None:
             again = COUNT_FOR  # (code made to count: read, and made again without, after this many calls of it)
+        elif md.get('held_back') and plan.retiers < MAX_RETIERS:
+            # a compile that left calls as calls for want of their callees' profiles asks to be made again, a few
+            # times
+            again = RETIER_AFTER
+        else:
+            again = 0 if plan.settled or tier.then is None else tier.promote_after
         # The direct entry (lowering.entries: one for the process) is made this code's too, once the code is
         # attached - where the code is one it can enter. Not for code whose calls are being counted toward another
         # compile - a direct call is not counted - nor for code made to run with its events watched.
         watched = runtime.runs_under_monitoring(code)
         _rt.attach_code(code, compiled.mem, 0, md, again, watched)
-        if self.direct_entries and not again and not watched and has_direct_entry(code):
+        if self.direct_entries and tier.speculates and not again and not watched and has_direct_entry(code):
             _rt.set_direct_entry(code, stubs(SymbolTable(_rt.get_helper_addrs()), get_native_target()).known)
+
+    def _cannot(
+            self,
+            runtime: JitRuntime,
+            code: types.CodeType,
+            dicts: tuple[dict, dict] | None,
+            prev: ta.Mapping[str, ta.Any] | None,
+            plan: Plan,
+            reason: str,
+            detail: str,
+    ) -> None:
+        """A compile could not be made: where the function goes."""
+
+        was = BY_KIND.get(str(prev.get('kind'))) if prev is not None else None
+        if plan.tier.speculates and was is not None and was.speculates:
+            # optimized code that could not be made again: back to the first tier, for good
+            self._compile(
+                runtime, code, dicts, prev, Plan(ENTRY, settled=True, observed=plan.observed, storms=plan.storms))
+            return
+        failure = CompileFailure(reason=reason, detail=detail, instructions=format_instructions(code))
+        # this engine's code is attached and still right - the first tier's, which goes on running: kept. With
+        # nothing attached the function is the interpreter's from here on.
+        runtime.engine_failed(code, failure, keep_code=was is not None)

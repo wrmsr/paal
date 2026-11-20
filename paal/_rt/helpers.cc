@@ -2359,6 +2359,90 @@ paal_feedback_note_type(PyObject *tagged)
 }
 
 
+// A probe's word where it changes (helpers.hh). Racing threads may each see it empty and each write: the last one
+// stays, and the next execution that sees another value marks the word - a record lost for one execution, never a
+// wrong one.
+void
+paal_profile_seen(uint64_t *word, uintptr_t value, long a_type)
+{
+    uint64_t cur = _Py_atomic_load_uint64_relaxed(word);
+    if (cur == 0) {
+        if (a_type) {
+            paal_feedback_note_type(reinterpret_cast<PyObject *>(value));
+        }
+        _Py_atomic_store_uint64_relaxed(word, static_cast<uint64_t>(value));
+    } else if (cur != static_cast<uint64_t>(value) && cur != 1) {
+        _Py_atomic_store_uint64_relaxed(word, 1);
+    }
+}
+
+
+void
+paal_profile_seen_two(uint64_t *words, uintptr_t value)
+{
+    uint64_t seen = static_cast<uint64_t>(value);
+    uint64_t first = _Py_atomic_load_uint64_relaxed(&words[0]);
+    if (first == 0) {
+        paal_feedback_note_type(reinterpret_cast<PyObject *>(value));
+        _Py_atomic_store_uint64_relaxed(&words[0], seen);
+        return;
+    }
+    if (first == seen) {
+        return;
+    }
+    uint64_t second = _Py_atomic_load_uint64_relaxed(&words[1]);
+    if (second == 0) {
+        paal_feedback_note_type(reinterpret_cast<PyObject *>(value));
+        _Py_atomic_store_uint64_relaxed(&words[1], seen);
+    } else if (second != seen && second != 1) {
+        _Py_atomic_store_uint64_relaxed(&words[1], 1);
+    }
+}
+
+
+void
+paal_profile_callee(uint64_t *word, PyObject *callable)
+{
+    uintptr_t value;
+    long a_type = 0;
+    PyTypeObject *tp = Py_TYPE(callable);
+    if (tp == &PyFunction_Type) {
+        value = reinterpret_cast<uintptr_t>(reinterpret_cast<PyFunctionObject *>(callable)->func_code);
+    } else if (tp == &PyType_Type) {
+        value = reinterpret_cast<uintptr_t>(callable);
+        a_type = 1;
+    } else if (tp == &PyCFunction_Type) {
+        value = reinterpret_cast<uintptr_t>(reinterpret_cast<PyCFunctionObject *>(callable)->m_ml) | 4;
+    } else if (tp == &PyMethod_Type &&
+               Py_TYPE(reinterpret_cast<PyMethodObject *>(callable)->im_func) == &PyFunction_Type) {
+        PyObject *func = reinterpret_cast<PyMethodObject *>(callable)->im_func;
+        value = reinterpret_cast<uintptr_t>(reinterpret_cast<PyFunctionObject *>(func)->func_code) | 2;
+    } else {
+        value = reinterpret_cast<uintptr_t>(tp) | 6;
+        a_type = 1;
+    }
+    uint64_t cur = _Py_atomic_load_uint64_relaxed(word);
+    if (cur != static_cast<uint64_t>(value) && cur != 1) {
+        paal_profile_seen(word, value, a_type);
+    }
+}
+
+
+void
+paal_profile_owner(uint64_t *words, PyObject *owner)
+{
+    PyTypeObject *tp = Py_TYPE(owner);
+    uintptr_t seen = PyType_HasFeature(tp, Py_TPFLAGS_TYPE_SUBCLASS)
+        ? (reinterpret_cast<uintptr_t>(owner) | 2)
+        : reinterpret_cast<uintptr_t>(tp);
+    uint64_t first = _Py_atomic_load_uint64_relaxed(&words[0]);
+    uint64_t second = _Py_atomic_load_uint64_relaxed(&words[1]);
+    if (first != static_cast<uint64_t>(seen) && second != static_cast<uint64_t>(seen) && second != 1) {
+        paal_profile_seen_two(words, seen);
+    }
+}
+
+
 // A compile thread's part (see above), at rest: each type noted since the last call gets its weak reference and
 // loses the registry's strong one - possibly the last, so outside the mutex - and what the recording threads set
 // aside is let go of. Now and then, the entries of types that have died are dropped.
@@ -3793,6 +3877,11 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_count_generic_op", reinterpret_cast<uintptr_t>(paal_count_generic_op)) < 0 ||
         paal_rt_set_helper_addr(
             dict, "paal_feedback_note_type", reinterpret_cast<uintptr_t>(paal_feedback_note_type)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_profile_seen", reinterpret_cast<uintptr_t>(paal_profile_seen)) < 0 ||
+        paal_rt_set_helper_addr(
+            dict, "paal_profile_seen_two", reinterpret_cast<uintptr_t>(paal_profile_seen_two)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_profile_callee", reinterpret_cast<uintptr_t>(paal_profile_callee)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_profile_owner", reinterpret_cast<uintptr_t>(paal_profile_owner)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_alloc_instance", reinterpret_cast<uintptr_t>(paal_alloc_instance)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call_kw_py", reinterpret_cast<uintptr_t>(paal_call_kw_py)) < 0 ||
         paal_rt_set_helper_addr(

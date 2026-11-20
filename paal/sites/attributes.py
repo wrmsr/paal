@@ -12,7 +12,7 @@ import typing as ta
 from .. import _rt
 from ..bytecode.consumers import consuming_call_across
 from ..bytecode.decoding import DecodedCode
-from ..feedback import FeedbackBuffer
+from ..feedback import Readout
 from .caches import AttrCacheEntry
 from .caches import ClassAttrEntry
 from .caches import ClassValueEntry
@@ -118,7 +118,7 @@ def instance_method(recv_type: type, name: str) -> tuple[MethodCacheEntry, objec
 
 def plan_method_cache(
         decoded: DecodedCode,
-        fb: FeedbackBuffer,
+        fb: Readout,
         co_names: tuple[str, ...],
 ) -> tuple[dict[int, MethodCacheEntry], list[object], dict[int, tuple[MethodCacheEntry, ...]], dict[int, int]]:
     # From recorded feedback, build the method inline cache: {LOAD_ATTR (method form) offset -> MethodCacheEntry} for
@@ -182,7 +182,7 @@ def plan_method_cache(
 
 def plan_property_calls(
         decoded: DecodedCode,
-        fb: FeedbackBuffer,
+        fb: Readout,
         co_names: tuple[str, ...],
         *,
         planned: ta.Container[int],
@@ -228,7 +228,7 @@ def plan_property_calls(
 
 def plan_attr_cache(
         decoded: DecodedCode,
-        fb: FeedbackBuffer,
+        fb: Readout,
         co_names: tuple[str, ...],
 ) -> tuple[dict[int, AttrCacheEntry], list[object], dict[int, ClassValueEntry], dict[int, ClassAttrEntry]]:
     # From recorded feedback, plan an attribute inline cache at each attribute-form LOAD_ATTR (oparg & 1 == 0) whose
@@ -280,7 +280,7 @@ def plan_attr_cache(
 
 def plan_method_form_values(
         decoded: DecodedCode,
-        fb: FeedbackBuffer,
+        fb: Readout,
         co_names: tuple[str, ...],
         planned: ta.Container[int],
 ) -> tuple[dict[int, AttrCacheEntry], list[object]]:
@@ -310,7 +310,7 @@ def plan_method_form_values(
     return cache, keepalive
 
 
-def plan_module_attrs(decoded: DecodedCode, fb: FeedbackBuffer) -> list[int]:
+def plan_module_attrs(decoded: DecodedCode, fb: Readout) -> list[int]:
     # LOAD_ATTR sites (either form) whose recorded receiver stayed exactly the module type (docs/45): each reads the
     # module's dict through a self-filling cell, as LOAD_GLOBAL reads globals - CPython's LOAD_ATTR_MODULE
     readout = fb.readout()
@@ -326,7 +326,7 @@ def plan_module_attrs(decoded: DecodedCode, fb: FeedbackBuffer) -> list[int]:
 
 def plan_store_cache(
         decoded: DecodedCode,
-        fb: FeedbackBuffer,
+        fb: Readout,
         co_names: tuple[str, ...],
 ) -> tuple[dict[int, StoreAttrEntry], list[object]]:
     # STORE_ATTR sites whose owner (the second operand) stayed one type that _rt can plan a store for (docs/43)
@@ -354,7 +354,7 @@ _METHOD_DESCRIPTOR_FLAG = 1 << 17  # Py_TPFLAGS_METHOD_DESCRIPTOR
 
 
 def plan_super_attrs(
-        decoded: DecodedCode, fb: FeedbackBuffer, code: types.CodeType,
+        decoded: DecodedCode, fb: Readout, code: types.CodeType,
 ) -> tuple[dict[int, SuperAttrEntry], list[object]]:
     # Each method-form LOAD_SUPER_ATTR whose self stayed one type T (docs/54): the class is the one of T's MRO that
     # owns this very code (the method being compiled - `super()` names no other), and `super(cls, self).name` is then

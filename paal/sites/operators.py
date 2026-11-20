@@ -8,7 +8,7 @@ at one instruction may assume, and nothing about how an engine lowers it.
 
 
 from ..bytecode.decoding import DecodedCode
-from ..feedback import FeedbackBuffer
+from ..feedback import Readout
 
 
 ##
@@ -65,7 +65,7 @@ _TO_BOOL_KINDS: dict[type, str] = {
 }
 
 
-def plan_specialization(decoded: DecodedCode, fb: FeedbackBuffer) -> tuple[dict[int, str], dict[int, int]]:
+def plan_specialization(decoded: DecodedCode, fb: Readout) -> tuple[dict[int, str], dict[int, int]]:
     # From recorded feedback, pick the BINARY_OP / COMPARE_OP sites that stayed monomorphic-int (or -float, for
     # arithmetic) with a fast-path operator. The plan value is '<kind>:<op>' - 'int:add', 'float:mul', 'cmp:csltl' -
     # naming the fast-path family and the machine op; the lowering dispatches on the family prefix.

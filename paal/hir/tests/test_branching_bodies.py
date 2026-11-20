@@ -225,5 +225,5 @@ def test_references_are_what_they_were_whichever_way_the_body_went() -> None:
             holders[1].pick()
     before = [sys.getrefcount(o) for o in (token, spare, odd)]
     md = check(picked, [(holders[0],), (holders[1],)], [(holders[2],), (holders[3],)])
-    assert md['kind'] == 'hir' and md['callee_feedback'], md
+    assert md['kind'] == 'hir' and md['callee_profiles'], md
     assert [sys.getrefcount(o) for o in (token, spare, odd)] == before

@@ -21,8 +21,9 @@ from paal.engines import get_engine
 from paal.hir.ir.ops import Generic
 from paal.hir.profiles.plans import plan_field
 from paal.hir.profiles.plans import plan_method
-from paal.hir.profiles.sites import FeedbackProfile
+from paal.hir.profiles.sites import Profile
 from paal.hir.runtime.compiling import build_graph
+from paal.hir.runtime.compiling import made_from
 from paal.testing import wait_jit_idle
 from paal.tools import bench
 
@@ -41,7 +42,7 @@ def _plan_kind(plans, offset: int) -> str | None:  # noqa: ANN001
     return None
 
 
-def _why_attr(code: types.CodeType, instr, profile: FeedbackProfile) -> str:  # noqa: ANN001
+def _why_attr(code: types.CodeType, instr, profile: Profile) -> str:  # noqa: ANN001
     # why hir's own lifter did not type this LOAD_ATTR (its own rules, asked again)
     seen = profile.operand_types(instr.offset)
     if not seen:
@@ -64,7 +65,7 @@ def _why_attr(code: types.CodeType, instr, profile: FeedbackProfile) -> str:  # 
     return 'plain: not an instance value or slot'
 
 
-def _planned_attr(code: types.CodeType, instr, profile: FeedbackProfile, plans, kind: str) -> str:  # noqa: ANN001
+def _planned_attr(code: types.CodeType, instr, profile: Profile, plans, kind: str) -> str:  # noqa: ANN001
     form = 'method form' if instr.oparg & 1 else 'plain form'
     return f'{kind}: {form}'
 
@@ -84,7 +85,6 @@ def main() -> None:
     errors = list(engine.errors)
     paal.shutdown()
 
-    dict_at = {id(o): o for o in gc.get_objects() if type(o) is dict}
     kinds: dict[tuple[types.CodeType, int], str] = {}
     whys: dict[tuple[types.CodeType, int], str] = {}
     compiled: set[types.CodeType] = set()
@@ -94,24 +94,11 @@ def main() -> None:
             continue
         compiled.add(code)
         plans = md.get('site_plans')
-        callees = md.get('callee_feedback', {})
-        dicts = None
-        if plans is not None and plans.watch_dicts is not None:
-            g, b = (dict_at.get(addr) for addr in plans.watch_dicts)
-            if g is not None and b is not None:
-                dicts = (g, b)
-        profile = FeedbackProfile(md['feedback'])
+        made = made_from(md)
+        profile = made.profile
         _rt.set_thread_disabled(True)
         try:
-            graph = build_graph(
-                code,
-                profile,
-                profiles=lambda c, callees=callees: FeedbackProfile(callees[c]) if c in callees else None,
-                observed=bool(md.get('observed')),
-                despecialize=frozenset(md.get('despecialized', ())),
-                dicts=dicts,
-                site_plans=plans,
-            )
+            graph = build_graph(code, made)
         finally:
             _rt.set_thread_disabled(False)
         fused_away: frozenset[int] = frozenset()

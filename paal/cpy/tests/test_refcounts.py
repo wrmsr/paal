@@ -274,7 +274,7 @@ def test_todays_paths_keep_refcounts_balanced() -> None:
     # attribute stores, uncached method loads, inline iteration - the objects each touches must not drift
     if not native_backend():
         pytest.skip('no native backend for this arch')
-    from ...runtime import _RETIER_THRESHOLD  # noqa: PLC0415
+    from ...baseline.engine import _RETIER_THRESHOLD  # noqa: PLC0415
     from ...runtime import _RUNTIME  # noqa: PLC0415
     from ...testing import drive_to_optimized  # noqa: PLC0415
     from ...testing import jit_session  # noqa: PLC0415

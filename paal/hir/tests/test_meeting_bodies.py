@@ -118,7 +118,7 @@ def test_a_body_whose_ways_meet_again_is_spliced() -> None:
             graph = graph_of(fn)
             # the call is its body: the callee's fields read here, and no call made
             assert 'spliced' in graph and 'CALL' not in graph, graph
-            assert md['callee_feedback'], md
+            assert md['callee_profiles'], md
 
 
 def test_a_body_with_a_loop_is_still_a_call_and_a_parameter_stored_to_is_the_interpreters_from_there() -> None:

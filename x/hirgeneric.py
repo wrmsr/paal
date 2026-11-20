@@ -16,8 +16,8 @@ import types
 import paal
 from paal import _rt
 from paal.hir.ir.ops import Generic
-from paal.hir.profiles.sites import FeedbackProfile
 from paal.hir.runtime.compiling import build_graph
+from paal.hir.runtime.compiling import made_from
 from paal.testing import wait_jit_idle
 from paal.tools import bench
 
@@ -32,8 +32,6 @@ def main() -> None:
             fn(a)
         wait_jit_idle(timeout=120.0)
     paal.shutdown()
-    # (a graph is lifted with the dicts its code was compiled for, which the plans name by address)
-    dict_at = {id(o): o for o in gc.get_objects() if type(o) is dict}
     total: collections.Counter[str] = collections.Counter()
     typed = 0
     functions = 0
@@ -42,24 +40,9 @@ def main() -> None:
         if not md or md.get('kind') != 'hir':
             continue
         functions += 1
-        plans = md.get('site_plans')
-        callees = md.get('callee_feedback', {})
-        dicts = None
-        if plans is not None and plans.watch_dicts is not None:
-            g, b = (dict_at.get(addr) for addr in plans.watch_dicts)
-            if g is not None and b is not None:
-                dicts = (g, b)
         _rt.set_thread_disabled(True)
         try:
-            graph = build_graph(
-                code,
-                FeedbackProfile(md['feedback']),
-                profiles=lambda c, callees=callees: FeedbackProfile(callees[c]) if c in callees else None,
-                observed=bool(md.get('observed')),
-                despecialize=frozenset(md.get('despecialized', ())),
-                dicts=dicts,
-                site_plans=plans,
-            )
+            graph = build_graph(code, made_from(md))
         finally:
             _rt.set_thread_disabled(False)
         for block in graph.reachable():

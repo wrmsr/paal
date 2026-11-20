@@ -126,7 +126,7 @@ def test_a_body_that_reads_a_global_is_spliced_and_sees_the_global_change() -> N
             assert use_doubled(m) == 10
         assert wait_jit_idle()
         assert use_doubled(m) == 10
-        assert (get_compiled_metadata(use_doubled) or {}).get('kind') in ('hir', 'optimized')
+        assert (get_compiled_metadata(use_doubled) or {}).get('kind') in ('hir', 'hir_first')
 
 
 def test_a_builtin_shadowed_by_a_global_after_the_compile_is_seen() -> None:
@@ -156,7 +156,8 @@ def test_a_builtin_shadowed_by_a_global_after_the_compile_is_seen() -> None:
 def test_globals_the_watcher_does_not_take_make_no_guard_that_never_passes() -> None:
     # A module's globals with a key that is not a str (legal, and the dict is then not the kind the watcher keys
     # on): the cell for a name read in a spliced body does not fill. A guard on it would never pass - every call a
-    # way out to the interpreter - so the engine makes no code for the caller at all; the built-in tier takes it.
+    # way out to the interpreter - so the engine makes no such code for the caller: the compile from its profile is
+    # refused, and the function keeps its first-tier code (docs/84).
     src = (
         'class Bag:\n'
         '    def __init__(self, v):\n'
@@ -179,7 +180,7 @@ def test_globals_the_watcher_does_not_take_make_no_guard_that_never_passes() -> 
             assert wait_jit_idle()
         assert refused.get('global', 0) > before, refused
         md = get_compiled_metadata(use) or {}
-        assert md.get('kind') == 'optimized', md
+        assert md.get('kind') == 'hir_first', md
         ns['FACTOR'] = 6
         assert [use(bag) for _ in range(30)] == [31] * 30
 

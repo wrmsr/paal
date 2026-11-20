@@ -64,7 +64,7 @@ def test_a_global_rebound_and_a_builtin_shadowed_are_seen() -> None:
             pass
         else:
             raise AssertionError('called None')
-        assert (get_compiled_metadata(use) or {}).get('kind') in ('hir', 'optimized')
+        assert (get_compiled_metadata(use) or {}).get('kind') in ('hir', 'hir_first')
 
 
 _HELPERS = """
@@ -131,7 +131,7 @@ def test_a_function_called_through_a_global_is_its_body() -> None:
         assert md['kind'] == 'hir', md
         spliced = {ns['area'].__code__, ns['clamp'].__code__}
         for _ in range(30):
-            if spliced <= set((get_compiled_metadata(total) or {}).get('callee_feedback', ())):
+            if spliced <= set((get_compiled_metadata(total) or {}).get('callee_profiles', ())):
                 break
             # (compiled before its callees had profiles: it asks to be compiled again, and is)
             for _ in range(80):

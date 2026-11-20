@@ -11,8 +11,8 @@ from collections import Counter
 import paal
 from paal.engines import get_engine
 from paal.hir.ir.ops import Generic
-from paal.hir.profiles.sites import FeedbackProfile
 from paal.hir.runtime.compiling import build_graph
+from paal.hir.runtime.compiling import made_from
 from paal.testing import wait_jit_idle
 from paal.tools import bench
 
@@ -59,18 +59,12 @@ def main() -> None:
                 if md and md.get('kind') == 'hir':
                     ops['typed'] += md['typed']
                     ops['generic'] += md['generic']
-                    ops['spliced calls'] += len(md.get('callee_feedback', {}))
+                    ops['spliced calls'] += len(md.get('callee_profiles', {}))
                     ops['observed'] += bool(md.get('observed'))
                     seconds += md.get('compile_seconds', 0.0)
                     size += md['code_bytes']
                     if generic:
-                        callees = md.get('callee_feedback', {})
-                        graph = build_graph(
-                            code,
-                            FeedbackProfile(md['feedback']),
-                            profiles=lambda c, callees=callees: FeedbackProfile(callees[c]) if c in callees else None,
-                            observed=bool(md.get('observed')),
-                        )
+                        graph = build_graph(code, made_from(md))
                         stay.update(
                             op.instr.opinfo.name
                             for block in graph.reachable() for op in block.ops if isinstance(op, Generic))

@@ -17,6 +17,7 @@ from .. import _rt
 from .. import get_code_state
 from .. import get_compiled_metadata
 from ..api import get_default_engine
+from ..engines import get_engine
 from ..runtime import _RUNTIME
 from ..testing import drive_to_optimized
 from ..testing import jit_session
@@ -65,7 +66,8 @@ def test_a_compile_that_finishes_after_a_later_one_landed_is_dropped(monkeypatch
         results: list = []
         first_compiled = threading.Event()
         release = threading.Event()
-        real = _RUNTIME._opto.compile  # noqa: SLF001
+        opto = get_engine('builtin')._opto  # type: ignore[attr-defined]  # noqa: SLF001
+        real = opto.compile
 
         def compile_(c, **kwargs):  # noqa: ANN001, ANN003, ANN202
             out = real(c, **kwargs)
@@ -76,7 +78,7 @@ def test_a_compile_that_finishes_after_a_later_one_landed_is_dropped(monkeypatch
                     release.wait(30.0)
             return out
 
-        monkeypatch.setattr(_RUNTIME._opto, 'compile', compile_)  # noqa: SLF001
+        monkeypatch.setattr(opto, 'compile', compile_)
         try:
             stale = _RUNTIME._stale  # noqa: SLF001
             assert _rt.request_tier_up(code)
@@ -103,6 +105,6 @@ def test_a_compile_that_finishes_after_a_later_one_landed_is_dropped(monkeypatch
             assert get_code_state(code)['entry'] != entry
         finally:
             release.set()
-            monkeypatch.setattr(_RUNTIME._opto, 'compile', real)  # noqa: SLF001
+            monkeypatch.setattr(opto, 'compile', real)
         for _ in range(50):
             assert total(xs) == 45

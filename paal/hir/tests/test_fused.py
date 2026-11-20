@@ -98,7 +98,7 @@ def test_a_fused_method_read_is_one_instruction_and_no_bound_method() -> None:
         assert [total(50) for _ in range(20)] == [sum(i - 3 for i in range(50))] * 20
         assert wait_jit_idle()
         assert total(50) == sum(i - 3 for i in range(50))
-        assert (get_compiled_metadata(total) or {}).get('kind') in ('hir', 'optimized')
+        assert (get_compiled_metadata(total) or {}).get('kind') in ('hir', 'hir_first')
 
 
 def test_fused_reads_match_the_interpreter_on_every_way_out() -> None:

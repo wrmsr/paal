@@ -47,6 +47,7 @@ class Engine(ta.Protocol):
 
 # name -> 'module:attribute' of a zero-argument callable that makes the engine
 _ENGINES: dict[str, str] = {
+    'builtin': 'paal.baseline.engine:BuiltinEngine',
     'rote': 'paal.rote.engine:RoteEngine',
     'hir': 'paal.hir.runtime.engine:HirEngine',
 }

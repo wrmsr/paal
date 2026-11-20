@@ -173,3 +173,24 @@ paal/tests/test_exc_elision.py::test_absent_attribute_raises_are_elided
 paal/tests/test_exc_elision.py::test_elision_keeps_the_handled_exception_and_refcounts
 paal/tests/test_exc_elision.py::test_rebound_attribute_error_raises_for_real
 paal/tests/test_attr_cache.py::test_inlined_method_body_reads_inline_values
+#
+# docs/84: this engine's first tier is its own. Until then a session of it ran the built-in first tier, and these
+# passed by looking at that tier: its code's kind ("baseline"), its feedback buffer and what generated code notes
+# in it, the built-in optimizing tier compiled from that buffer, the symbols in its listings. (This engine's own
+# recording has its own tests: paal/hir/tests/test_profiling.py, test_tiers.py.)
+paal/tests/test_comments.py::test_the_il_and_asm_are_annotated
+paal/tests/test_cross_arch_opto.py::test_optimized_tier_compiles_for_every_arch
+paal/tests/test_cross_arch_opto.py::test_whole_programs_compile_for_every_arch
+paal/tests/test_feedback.py::test_a_weakref_made_and_called_is_recorded_as_what_it_is
+paal/tests/test_feedback.py::test_binary_op_records_both_operands
+paal/tests/test_feedback.py::test_feedback_offsets_match_bytecode
+paal/tests/test_feedback.py::test_operands_tracked_independently
+paal/tests/test_feedback.py::test_polymorphic_operand_poisons_only_itself
+paal/tests/test_feedback.py::test_unary_op_single_operand
+paal/tests/test_import.py::test_jit_thread_compiled_add_exception
+paal/tests/test_import.py::test_jit_thread_compiles_add
+paal/tests/test_inline_functions.py::test_a_recorded_type_that_died_reads_back_as_none
+paal/tests/test_inline_functions.py::test_call_site_feedback_records_the_callee_code
+paal/tests/test_noted_types.py::test_the_generated_code_notes_what_it_records
+paal/tests/test_specialize.py::test_specialize_off_by_default
+paal/tests/test_unpack.py::test_a_list_unpack_takes_the_fast_path

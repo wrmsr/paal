@@ -16,7 +16,7 @@ from ..bytecode.decoding import DecodedCode
 from ..bytecode.decoding import DecodedInstr
 from ..cpy.conventions import C_CALL_MAX_ARGS
 from ..feedback import CALLEE_OPS
-from ..feedback import FeedbackBuffer
+from ..feedback import Readout
 from ..feedback import TypeFeedback
 from .caches import BuiltinCall
 from .caches import CCall
@@ -36,7 +36,7 @@ class ResolvedCallee(ta.NamedTuple):
 
 
 def unresolved_callee_sites(
-        fb: FeedbackBuffer,
+        fb: Readout,
         resolve_code: ta.Callable[[int], types.CodeType | None] | None,
 ) -> tuple[int, ...]:
     # the recorded addresses of CALL sites whose feedback settled on one callee that is neither a compiled code, a
@@ -52,7 +52,7 @@ def unresolved_callee_sites(
 
 
 def plan_call_callees(
-        fb: FeedbackBuffer,
+        fb: Readout,
         resolve_code: ta.Callable[[int], types.CodeType | None] | None,
 ) -> dict[int, ResolvedCallee]:
     # {CALL offset -> the callee's code, and whether it was called as a bound method} where the CALL-site feedback
@@ -103,7 +103,7 @@ def plan_known_calls(
     return out, keep
 
 
-def plan_builtin_calls(decoded: DecodedCode, fb: FeedbackBuffer) -> tuple[dict[int, BuiltinCall], list[object]]:
+def plan_builtin_calls(decoded: DecodedCode, fb: Readout) -> tuple[dict[int, BuiltinCall], list[object]]:
     # CALL sites whose recorded callee was always one known builtin, called with its arity (docs/50): CPython's
     # CALL_ISINSTANCE and CALL_LEN
     readout = fb.readout()
@@ -219,7 +219,7 @@ def _window_self_kind(before: ta.Sequence[DecodedInstr], self_depth: int) -> str
 # (a direct C call's argument vector lives in a per-function scratch - docs/54 - of C_CALL_MAX_ARGS words)
 
 
-def plan_c_calls(decoded: DecodedCode, fb: FeedbackBuffer, skip: ta.Container[int]) -> dict[int, CCall]:
+def plan_c_calls(decoded: DecodedCode, fb: Readout, skip: ta.Container[int]) -> dict[int, CCall]:
     # Each remaining CALL whose callable was a C callable (docs/54): a builtin_function_or_method - a builtin (abs,
     # sorted, ...) or a bound builtin method (`g = d.get; g(k)`) - with NULL below it, or a method-form LOAD_ATTR's
     # window (`l.append(x)`, `d.get(k)`, `s.lower()`) - a method descriptor with its receiver below it, or the bound
@@ -247,7 +247,7 @@ def plan_c_calls(decoded: DecodedCode, fb: FeedbackBuffer, skip: ta.Container[in
 
 def plan_dunder_calls(
         decoded: DecodedCode,
-        fb: FeedbackBuffer,
+        fb: Readout,
         skip: ta.Container[int],
 ) -> tuple[dict[int, MethodCacheEntry], list[object]]:
     # {CALL offset -> (the type, its version, its __call__)} for each CALL whose callable stayed an instance of one

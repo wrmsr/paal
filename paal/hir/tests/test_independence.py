@@ -12,26 +12,22 @@ held the list of names that came through them, which could only get shorter: ten
   way round. (The engine and its test helper; its tests also use the session's tools, paal.tools, which time and
   soak every engine.)
 
-One module is not followed: paal.runtime, the session's runtime. It runs every engine there is, the built-in tier
-among them - today it is the first tier, whose recorded profile hir compiles from, and where a request hir does not
-take goes. That is the session's dependence on the built-in tier, and hir's only through the session: an engine
-handed work by a runtime, not an importer of the other engine. It is the one module there is between the two - with
-it followed, this test names it; with any other way round, this test fails. And what it takes of that tier is held
-to its two compilers (the last test): which dicts a code object runs with was a third thing, kept with code of
-that tier's, and is paal.codedicts now.
+Nothing is left out of the second (docs/84). Until then one module was: the session's runtime, which imported the
+built-in tiers whichever engine a session ran - they were the first tier under this engine, and where its refusals
+went. This engine has its own first tier now and hands nothing to another; the built-in engine is one engine
+among others, named in the registry (paal.engines) and imported when a session asks for it. A session of this
+engine loads no module of paal.baseline at all, which the last test here checks in a process of its own.
 """
 import ast
 import os.path
+import subprocess
+import sys
 
 from ... import hir
 
 
 ##
 
-
-# The session's runtime (above): reached from hir - an engine is driven by it and asks it for profiles - and not
-# followed from there. Nothing else is left out: not paal's root package, its api, its test helpers.
-SESSION = frozenset({'paal.runtime'})
 
 _PAAL = os.path.dirname(os.path.dirname(os.path.abspath(hir.__file__)))  # .../paal
 
@@ -99,8 +95,7 @@ def test_no_module_of_hir_imports_baseline() -> None:
 
 def test_nothing_hir_imports_reaches_baseline() -> None:
     # Every module reached from the engine's own - its test helper too, its tests not: they drive it with the
-    # session's tools (paal.tools), which run every engine - the session's runtime not followed: how each was
-    # first reached.
+    # session's tools (paal.tools), which run every engine - and how each was first reached.
     reached: dict[str, str | None] = {}
     work: list[tuple[str, str | None]] = [(_module(path), None) for path in _hir_sources(tests=False)]
     while work:
@@ -111,8 +106,6 @@ def test_nothing_hir_imports_reaches_baseline() -> None:
         if path is None:
             continue  # (a name imported from a module, not a module)
         reached[module] = via
-        if module in SESSION:
-            continue
         work.extend((m, module) for m in _imports(path) if m not in reached)
 
     def chain(module: str) -> str:
@@ -122,41 +115,45 @@ def test_nothing_hir_imports_reaches_baseline() -> None:
         return ' <- '.join(links)
 
     assert [chain(m) for m in sorted(reached) if _is_baseline(m)] == []
-    # (and the walk went somewhere: the packages hir shares are among what it found, and the runtime it stops at)
-    assert {'paal.sites.calls', 'paal.cpy.builder', 'paal.opinfo.intrinsics', 'paal.mir.nodes'} <= set(reached)
-    assert SESSION <= set(reached)
+    # (and the walk went somewhere: the packages hir shares are among what it found, and the session's runtime)
+    assert {
+        'paal.sites.calls', 'paal.cpy.builder', 'paal.opinfo.intrinsics', 'paal.mir.nodes', 'paal.runtime',
+        'paal.engines', 'paal.codedicts',
+    } <= set(reached)
 
 
-def test_the_runtime_is_the_only_module_between_the_two() -> None:
-    # what the exclusion above leaves out, said outright: of the modules hir reaches, the session's runtime is the
-    # one that imports the built-in tier - so that a second one cannot appear behind it unnoticed
-    reached: set[str] = set()
-    work = [_module(path) for path in _hir_sources(tests=False)]
-    while work:
-        module = work.pop()
-        path = _path(module)
-        if module in reached or path is None or _is_baseline(module):
-            continue
-        reached.add(module)
-        work.extend(_imports(path))
-    importers = sorted(
-        m for m in reached
-        if any(_is_baseline(i) for i in _imports(check_path(m)))
-    )
-    assert importers == sorted(SESSION)
+_SESSION = """
+import sys
+import paal
+from paal.testing import wait_jit_idle
+
+def total(xs, k):
+    t = 0
+    for x in xs:
+        t += x * k
+    return t
+
+def use(xs):
+    return total(xs, 2) + len(xs)
+
+paal.install(threshold=2, engine='hir')
+for _ in range(40):
+    for _ in range(10):
+        assert use([1, 2, 3]) == 15
+    wait_jit_idle(timeout=30.0)
+    if (paal.get_compiled_metadata(use) or {}).get('kind') == 'hir':
+        break
+print(sorted(m for m in sys.modules if m == 'paal.baseline' or m.startswith('paal.baseline.')))
+print((paal.get_compiled_metadata(use) or {}).get('kind'), (paal.get_compiled_metadata(total) or {}).get('kind'))
+"""
 
 
-def check_path(module: str) -> str:
-    path = _path(module)
-    assert path is not None, module
-    return path
-
-
-def test_the_runtime_takes_two_compilers_of_the_built_in_tier_and_nothing_else() -> None:
-    # (the first tier, which records the profile hir compiles from, and the optimizing tier a request hir does not
-    # take goes to: what is left to replace before paal.baseline can go - docs/83 section 4)
-    taken = sorted(m for m in _imports(check_path('paal.runtime')) if _is_baseline(m))
-    assert taken == [
-        'paal.baseline.opto', 'paal.baseline.opto.OptoCompiler',
-        'paal.baseline.tier', 'paal.baseline.tier.BaselineCompiler',
-    ]
+def test_a_session_of_this_engine_loads_no_module_of_baseline() -> None:
+    # (a process of its own: this one has loaded the built-in engine for other tests long since)
+    out = subprocess.run(  # noqa: S603
+        [sys.executable, '-c', _SESSION], capture_output=True, text=True, timeout=300, check=False,
+        cwd=os.path.dirname(_PAAL))
+    assert out.returncode == 0, out.stderr[-2000:]
+    loaded, kinds = out.stdout.strip().splitlines()[-2:]
+    assert loaded == '[]', loaded
+    assert kinds == 'hir hir', kinds  # (and the session did its work: both functions made from their profiles)

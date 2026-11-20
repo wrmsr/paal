@@ -9,8 +9,8 @@ import sys
 
 import paal
 from paal.hir.ir.printing import format_graph
-from paal.hir.profiles.sites import FeedbackProfile
 from paal.hir.runtime.compiling import build_graph
+from paal.hir.runtime.compiling import made_from
 from paal.hir.testing import drive
 from paal.hir.testing import hir_session
 
@@ -73,13 +73,8 @@ def main() -> None:
         for _ in range(50):
             ITEMS[0].total()  # (a callee has a profile of its own before its caller is compiled)
         md = drive(fn, [args])
-        print({k: v for k, v in md.items() if k not in ('feedback', 'pins', 'callee_feedback')})
-        callees = md.get('callee_feedback', {})
-        print(format_graph(build_graph(
-            fn.__code__,
-            FeedbackProfile(md['feedback']),
-            profiles=lambda c: FeedbackProfile(callees[c]) if c in callees else None,
-        )))
+        print({k: v for k, v in md.items() if k not in ('profile', 'records_into', 'pins', 'callee_profiles')})
+        print(format_graph(build_graph(fn.__code__, made_from(md))))
         print(paal.get_code_state(fn))
 
 

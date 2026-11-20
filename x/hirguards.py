@@ -31,9 +31,8 @@ def main() -> None:
     from paal.hir.ir.graphs import dominates
     from paal.hir.ir.graphs import dominators
     from paal.hir.lifting.errors import HirUnsupportedError
-    from paal.hir.profiles.sites import FeedbackProfile
     from paal.hir.runtime.compiling import build_graph
-    from paal.hir.testing import _spliced_of
+    from paal.hir.runtime.compiling import made_from
     from paal.runtime import _RUNTIME
     from paal.testing import wait_jit_idle
     from paal.tools import bench
@@ -77,15 +76,10 @@ def main() -> None:
             continue
         seen.add(id(o.__code__))
         md = paal.get_compiled_metadata(o)
-        if md is None or md.get('kind') != 'hir' or 'feedback' not in md:
+        if md is None or md.get('kind') != 'hir' or 'profile' not in md:
             continue
-        callees = md.get('callee_feedback', {})
         try:
-            graph = build_graph(
-                o.__code__, FeedbackProfile(md['feedback']),
-                profiles=lambda c, callees=callees: FeedbackProfile(callees[c]) if c in callees else None,
-                observed=bool(md.get('observed')), despecialize=frozenset(md.get('despecialized', ())),
-                spliced=_spliced_of(md), dicts=(o.__globals__, o.__builtins__), site_plans=md.get('site_plans'))
+            graph = build_graph(o.__code__, made_from(md))
         except HirUnsupportedError:
             failed += 1
             continue

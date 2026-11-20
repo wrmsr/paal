@@ -11,7 +11,7 @@ import typing as ta
 from .. import _rt
 from ..bytecode.decoding import DecodedCode
 from ..bytecode.decoding import HandlerInfo
-from ..feedback import FeedbackBuffer
+from ..feedback import Readout
 from .caches import AttrCacheEntry
 from .caches import ExcElision
 
@@ -95,7 +95,7 @@ def handler_cannot_see(decoded: DecodedCode, handler: HandlerInfo, co_names: tup
 
 def plan_exc_elisions(
         decoded: DecodedCode,
-        fb: FeedbackBuffer,
+        fb: Readout,
         co_names: tuple[str, ...],
         attr_cache: ta.Mapping[int, AttrCacheEntry],
 ) -> dict[int, ExcElision]:

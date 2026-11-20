@@ -130,6 +130,19 @@ class SiteSlots:
     bimorphic: bool = False
 
 
+class Readout(ta.Protocol):
+    """
+    What the site planners (paal.sites) ask of an engine's profile, however it was recorded: each instrumented
+    site's readout, by bytecode offset. The built-in tiers' `FeedbackBuffer` is one; an engine with a profile of
+    its own gives its answers in these terms (paal.hir.profiling.reading).
+    """
+
+    def readout(
+            self,
+            resolve_code: ta.Callable[[int], types.CodeType | None] | None = None,
+    ) -> dict[int, SiteFeedback]: ...
+
+
 class FeedbackBuffer:
     """
     A per-code feedback buffer: one machine word per observed operand, addressed by the generated code via `addr`.

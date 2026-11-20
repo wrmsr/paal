@@ -107,27 +107,23 @@ def install(
     #
     # hookless=True installs no eval-frame hook (paal.hookless, docs/74): compiled code is reached through each
     # function's own vectorcall, and the interpreter's frames are counted by sys.monitoring. Said at install, for the
-    # session; the engines hosted on the built-in tiers (paal.hir) run either way.
+    # session; for an engine whose code can be entered that way (it says so: `hookless` - paal.hir).
     if engine is None:
         engine = _default_engine
     eng = get_engine(engine) if engine is not None else None
     if hookless is None:
-        hookless = _default_hookless and bool(getattr(eng, 'hosted', False))
-    if hookless and not getattr(eng, 'hosted', False):
-        raise ValueError('hookless=True is for an engine hosted on the built-in tiers (engine="hir")')
+        hookless = _default_hookless and bool(getattr(eng, 'hookless', False))
+    if hookless and not getattr(eng, 'hookless', False):
+        raise ValueError('hookless=True is for an engine whose code can be entered with no hook (engine="hir")')
     # direct_entries=True (docs/80; engine='hir'): a compiled function gets an entry of its own that a compiled
     # caller calls with the call's window - the callee makes its frame, where the runtime made it and asked its eight
     # questions first. A switch while it soaks: then on, and gone. Not with call_stats, which counts every call.
     if direct_entries is None:
-        direct_entries = _default_direct_entries and bool(getattr(eng, 'hosted', False))
+        direct_entries = _default_direct_entries and hasattr(eng, 'direct_entries')
     if direct_entries and not hasattr(eng, 'direct_entries'):
         raise ValueError('direct_entries=True is for the hir engine (engine="hir")')
     if hasattr(eng, 'direct_entries'):
         eng.direct_entries = bool(direct_entries) and not call_stats  # type: ignore[union-attr]
-    if getattr(eng, 'hosted', False):
-        # an engine hosted on the built-in tiers (paal.hir): the first tier records, and what the engine does not
-        # take is the built-in optimizing tier's
-        specialize = True
     configure_runtime(
         feedback=feedback,
         registers=registers,

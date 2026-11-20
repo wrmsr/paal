@@ -6,15 +6,15 @@ instruction it left at most, and the typed instructions of the graph that leave 
     ./python x/hirstorms.py http_ping
 """
 import collections
-import gc
+import dataclasses as dc
 import sys
 import types
 
 import paal
 from paal import _rt
-from paal.hir.profiles.sites import FeedbackProfile
 from paal.hir.runtime import engine as eng
 from paal.hir.runtime.compiling import build_graph
+from paal.hir.runtime.compiling import made_from
 from paal.testing import wait_jit_idle
 from paal.tools import bench
 
@@ -42,30 +42,15 @@ def main() -> None:
         wait_jit_idle(timeout=120.0)
     paal.shutdown()
 
-    dict_at = {id(o): o for o in gc.get_objects() if type(o) is dict}
     print(f'{name}: {len(storms)} storms')
     reasons: collections.Counter[str] = collections.Counter()
     plan_kinds: collections.Counter[str] = collections.Counter()
     for code, observed, state, md in storms:
         sites = sorted(dict(state.get('deopt_sites', {})).items(), key=lambda s: -s[1])[:2]
         plans = md.get('site_plans')
-        dicts = None
-        if plans is not None and plans.watch_dicts is not None:
-            g, b = (dict_at.get(addr) for addr in plans.watch_dicts)
-            if g is not None and b is not None:
-                dicts = (g, b)
-        callees = md.get('callee_feedback', {})
         _rt.set_thread_disabled(True)
         try:
-            graph = build_graph(
-                code,
-                FeedbackProfile(md['feedback']),
-                profiles=lambda c, callees=callees: FeedbackProfile(callees[c]) if c in callees else None,
-                observed=observed,
-                despecialize=frozenset(md.get('despecialized', ())),
-                dicts=dicts,
-                site_plans=plans,
-            )
+            graph = build_graph(code, dc.replace(made_from(md), observed=observed))
         finally:
             _rt.set_thread_disabled(False)
         leaving: dict[int, collections.Counter[str]] = {}

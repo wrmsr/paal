@@ -1,0 +1,206 @@
+# ruff: noqa: ANN001, ANN201, ANN202, ANN204, S101
+"""
+The tiers of this engine (paal.hir.runtime.tiers, docs/84): a function begins in the first - its own code, and
+recording - and is made again from what was recorded; what cannot be compiled goes to the interpreter or stays in
+the first tier, never to another engine; and a tier is an entry in a table.
+"""
+import dataclasses as dc
+import typing as ta
+
+import pytest
+
+from ... import _rt
+from ... import get_code_state
+from ... import get_compile_failure
+from ... import get_compiled_metadata
+from ...engines import get_engine
+from ...testing import wait_jit_idle
+from ..lifting.errors import HirUnsupportedError
+from ..profiling.kinds.operand_types import OperandTypes
+from ..profiling.reading import RecordedProfile
+from ..profiling.store import ProfileStore
+from ..runtime import compiling
+from ..runtime import engine as engine_module
+from ..runtime import tiers
+from ..runtime.engine import MAX_STORMS
+from ..runtime.engine import STORM
+from ..runtime.engine import HirEngine
+from ..runtime.tiers import FIRST
+from ..runtime.tiers import OPTIMIZING
+from ..runtime.tiers import Tier
+from ..testing import hir_session
+
+
+##
+
+
+def _fresh(src: str, name: str) -> ta.Callable[..., ta.Any]:
+    ns: dict = {}
+    exec(compile(src, f'<hir-tiers-{name}>', 'exec'), ns)  # noqa: S102
+    return ns[name]
+
+
+_SUM = 'def total(xs, k):\n    t = 0\n    for x in xs:\n        t += x * k\n    return t\n'
+
+
+def _kinds_seen(fn, args, want, *, rounds: int = 60) -> list[str]:
+    """Call `fn` until its code is of kind `want`: the kinds its code was, in the order they were seen."""
+
+    seen: list[str] = []
+    for _ in range(rounds):
+        for _ in range(4):
+            fn(*args)
+        assert wait_jit_idle()
+        md = get_compiled_metadata(fn)
+        kind = str(md.get('kind')) if md is not None else 'none'
+        if not seen or seen[-1] != kind:
+            seen.append(kind)
+        if kind == want:
+            break
+    return seen
+
+
+def test_a_function_begins_in_the_first_tier_and_is_made_again_from_what_it_recorded() -> None:
+    total = _fresh(_SUM, 'total')
+    with hir_session():
+        counts = dict(get_engine('hir').by_tier)  # type: ignore[attr-defined]
+        total([1, 2], 3)
+        total([1, 2], 3)
+        assert wait_jit_idle()
+        first = get_compiled_metadata(total)
+        assert first is not None and (first['kind'], first['tier']) == ('hir_first', 'first'), first
+        store = first['profile']
+        assert isinstance(store, ProfileStore) and first['records_into'] is store
+        assert first['typed'] >= 0 and not first['settled']
+        seen = _kinds_seen(total, ([1, 2], 3), 'hir')
+        assert seen[-1] == 'hir', seen
+        md = get_compiled_metadata(total)
+        assert md is not None and md['tier'] == 'optimizing' and md['profile'] is store, md
+        assert md['records_into'] is None  # (the optimizing tier records nothing)
+        # ... made from what the first tier's code saw: the loop's arithmetic is two ints'
+        at = next(off for off in store.offsets('operand_types'))
+        assert RecordedProfile(store).read(OperandTypes, at) is not None
+        now = get_engine('hir').by_tier  # type: ignore[attr-defined]
+        assert now.get('first', 0) > counts.get('first', 0) and now.get('optimizing', 0) > counts.get('optimizing', 0)
+        assert [total([1, 2, 3], 2) for _ in range(20)] == [12] * 20
+
+
+def test_what_the_first_tier_cannot_compile_is_the_interpreters(monkeypatch) -> None:
+    total = _fresh(_SUM, 'total')
+    real = engine_module.compile_code
+
+    def refusing(code, made, **kwargs):
+        if code is total.__code__:
+            raise HirUnsupportedError('test', 'refused for the test')
+        return real(code, made, **kwargs)
+
+    monkeypatch.setattr(engine_module, 'compile_code', refusing)
+    with hir_session():
+        refused = get_engine('hir').refused  # type: ignore[attr-defined]
+        before = refused.get('test', 0)
+        for _ in range(6):
+            assert [total([1, 2, 3], 2) for _ in range(10)] == [12] * 10
+            assert wait_jit_idle()
+        assert refused.get('test', 0) == before + 1  # (asked once: a failed code object is not asked about again)
+        assert get_compiled_metadata(total) is None
+        failure = get_compile_failure(total)
+        assert failure is not None and failure.reason == 'test', failure
+        assert get_code_state(total)['state'] == 'FAILED'
+
+
+def test_what_the_next_tier_cannot_compile_keeps_its_first_tier_code(monkeypatch) -> None:
+    total = _fresh(_SUM, 'total')
+    real = engine_module.compile_code
+
+    def refusing(code, made, **kwargs):
+        if code is total.__code__ and made.tier.speculates:
+            raise HirUnsupportedError('test', 'refused for the test')
+        return real(code, made, **kwargs)
+
+    monkeypatch.setattr(engine_module, 'compile_code', refusing)
+    with hir_session():
+        for _ in range(8):
+            assert [total([1, 2, 3], 2) for _ in range(10)] == [12] * 10
+            assert wait_jit_idle()
+        md = get_compiled_metadata(total)
+        assert md is not None and md['kind'] == 'hir_first', md
+        failure = get_compile_failure(total)
+        assert failure is not None and failure.reason == 'test', failure
+        assert get_code_state(total)['state'] == 'READY'
+        refused = get_engine('hir').refused['test']  # type: ignore[attr-defined]
+        for _ in range(4):  # (and it is not asked about again)
+            assert [total([1, 2, 3], 2) for _ in range(30)] == [12] * 30
+            assert wait_jit_idle()
+        assert get_engine('hir').refused['test'] == refused  # type: ignore[attr-defined]
+
+
+def test_a_compile_that_fails_as_none_should_is_kept_to_look_at_and_goes_where_a_refusal_goes(monkeypatch) -> None:
+    total = _fresh(_SUM, 'total')
+    real = engine_module.compile_code
+
+    def broken(code, made, **kwargs):
+        if code is total.__code__ and made.tier.speculates:
+            raise RuntimeError('a bug of the engine')
+        return real(code, made, **kwargs)
+
+    monkeypatch.setattr(engine_module, 'compile_code', broken)
+    with hir_session():
+        errors = get_engine('hir').errors  # type: ignore[attr-defined]
+        before = len(errors)
+        for _ in range(8):
+            assert [total([1, 2, 3], 2) for _ in range(10)] == [12] * 10
+            assert wait_jit_idle()
+        assert len(errors) == before + 1 and 'a bug of the engine' in errors[-1].traceback
+        md = get_compiled_metadata(total)
+        assert md is not None and md['kind'] == 'hir_first', md
+
+
+def test_code_that_keeps_leaving_past_what_a_recompile_answers_goes_back_to_the_first_tier(monkeypatch) -> None:
+    # (the engine's decision, on a function's history as its metadata has it)
+    monkeypatch.setattr(_rt, 'get_code_state', lambda code: {'deopts': 10 * STORM, 'deopt_sites': {4: 10 * STORM}})
+    prev = {'kind': 'hir', 'storms': MAX_STORMS, 'deopts_at_compile': 0, 'site_leaves': (4,), 'despecialized': ()}
+    code = _fresh(_SUM, 'total').__code__
+    plan = HirEngine()._review(code, prev)  # noqa: SLF001
+    assert plan is not None and plan.tier is FIRST and plan.settled and plan.observed, plan
+    # ... and before that: the instruction it left at is lifted as itself, in the same tier
+    plan = HirEngine()._review(code, {**prev, 'storms': 0})  # noqa: SLF001
+    assert plan is not None and plan.tier is OPTIMIZING and plan.despecialize == {4} and plan.storms == 1, plan
+
+
+def test_a_tier_is_an_entry_in_a_table(monkeypatch) -> None:
+    # A third tier between the two, for this test: made from the profile like the optimizing one, recording one
+    # kind like the first - and a function goes through all three, with nothing else told about it.
+    first = dc.replace(FIRST, then='warm')
+    warm = Tier(
+        name='warm', kind='hir_warm', speculates=True, hints=False, records=frozenset({'callees'}),
+        promote_after=8, then='optimizing')
+    table = {t.name: t for t in (first, warm, OPTIMIZING)}
+    by_kind = {t.kind: t for t in table.values()}
+    for module in (tiers, engine_module, compiling):
+        if hasattr(module, 'TIERS'):
+            monkeypatch.setattr(module, 'TIERS', table)
+        monkeypatch.setattr(module, 'BY_KIND', by_kind)
+    monkeypatch.setattr(engine_module, 'ENTRY', first)
+
+    src = (
+        'def helper(x):\n    return x + 1\n'
+        'def use(xs):\n    t = 0\n    for x in xs:\n        t += helper(x)\n    return t\n'
+    )
+    ns: dict = {}
+    exec(compile(src, '<hir-tiers-three>', 'exec'), ns)  # noqa: S102
+    use = ns['use']
+    with hir_session():
+        seen = _kinds_seen(use, ([1, 2, 3],), 'hir')
+        assert seen == ['hir_first', 'hir_warm', 'hir'] or seen == ['none', 'hir_first', 'hir_warm', 'hir'], seen
+        md = get_compiled_metadata(use)
+        assert md is not None and md['tier'] == 'optimizing'
+        assert [use([1, 2, 3]) for _ in range(20)] == [9] * 20
+
+
+def test_a_tier_records_the_kinds_its_policy_names() -> None:
+    assert {p.name for p in FIRST.probes()} >= {'operand_types', 'receivers', 'callees'}
+    assert OPTIMIZING.probes() == ()
+    only = dc.replace(FIRST, records=frozenset({'callees'}))
+    assert [p.name for p in only.probes()] == ['callees']
+    with pytest.raises(KeyError):
+        dc.replace(FIRST, records=frozenset({'no_such_kind'})).probes()

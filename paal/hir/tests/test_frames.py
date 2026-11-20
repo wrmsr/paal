@@ -139,12 +139,12 @@ def test_a_spliced_body_steps_aside_for_monitoring_of_its_own_code() -> None:
             meters[0].reading()
         md = drive(read_all, [(meters,)])
         for _ in range(30):
-            if Meter.reading.__code__ in (get_compiled_metadata(read_all) or md).get('callee_feedback', ()):
+            if Meter.reading.__code__ in (get_compiled_metadata(read_all) or md).get('callee_profiles', ()):
                 break
             for _ in range(80):
                 assert read_all(meters) == want
             assert wait_jit_idle()
-        assert Meter.reading.__code__ in (get_compiled_metadata(read_all) or {}).get('callee_feedback', ())
+        assert Meter.reading.__code__ in (get_compiled_metadata(read_all) or {}).get('callee_profiles', ())
         starts: list = []
         mon.use_tool_id(tool, 'paal-hir-test')
         try:

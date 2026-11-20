@@ -5,7 +5,8 @@ to the loop's body, nothing on the way out of the loop.
 
 What the built-in tier's lowering does for every loop - CPython's FOR_ITER_LIST, _TUPLE and _RANGE in line, one after
 the other, then the runtime's step - is done here for the loop there is: the first tier records what a loop is made
-over (GET_ITER's operand, paal.feedback), and the step is the one path for that - a list's, a tuple's, a range's
+over (GET_ITER's operand: profiling.kinds.operand_types), and the step is the one path for that - a list's, a
+tuple's, a range's
 in line; a generator's through the stub that resumes its compiled code (lowering.entries) - with the runtime's step
 behind it for anything else. A loop the profile says nothing of, or several things, has all three, as before. A
 fifth of the code of a `for`, and no chain of type tests in front of the path taken.

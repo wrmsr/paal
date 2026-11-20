@@ -19,14 +19,14 @@ def main() -> None:
     name = sys.argv[1]
     top = int(sys.argv[2]) if len(sys.argv) > 2 else 12
 
+    import dataclasses as dc
     import gc
     import types
 
     import paal
-    from paal.feedback import feedback_of
     from paal.hir.lifting.errors import HirUnsupportedError
-    from paal.hir.profiles.sites import FeedbackProfile
     from paal.hir.runtime.compiling import generate
+    from paal.hir.runtime.compiling import made_from
     from paal.hir.runtime.compiling import plan_sites
     from paal.pyasm.arches import Arch
     from paal.pyasm.disasm.sweeps import disassemble
@@ -42,10 +42,6 @@ def main() -> None:
             fn(a)
         wait_jit_idle(timeout=120.0)
 
-    def profiles(code: types.CodeType):
-        fb = feedback_of(paal.get_compiled_metadata(code))
-        return FeedbackProfile(fb) if fb is not None else None
-
     rows = []
     kinds: dict[str, collections.Counter] = {'amd64': collections.Counter(), 'arm64': collections.Counter()}
     seen: set[int] = set()
@@ -54,16 +50,14 @@ def main() -> None:
             continue
         seen.add(id(o.__code__))
         md = paal.get_compiled_metadata(o)
-        fb = feedback_of(md)
-        if md is None or fb is None or md.get('kind') != 'hir':
+        if md is None or md.get('kind') != 'hir':
             continue
+        made = made_from(md)
+        made = dc.replace(made, site_plans=plan_sites(o.__code__, made.profile))
         sizes = {}
         try:
             for arch in ('amd64', 'arm64'):
-                gen = generate(
-                    o.__code__, FeedbackProfile(fb), target=Target(arch, 'linux'), profiles=profiles,
-                    despecialize=frozenset(md.get('despecialized', ())), observed=bool(md.get('observed')),
-                    site_plans=plan_sites(o.__code__, fb))
+                gen = generate(o.__code__, made, target=Target(arch, 'linux'))
                 decoded = disassemble(Arch(arch), gen.machine, forensic=True)
                 for d in decoded:
                     kinds[arch][d.mnemonic or '?'] += 1

@@ -9,6 +9,7 @@ import pytest
 
 from .. import get_compiled_metadata
 from .. import runtime as rt_mod
+from ..baseline import engine as builtin_mod
 from ..testing import jit_session
 from ..testing import native_backend
 from ..testing import wait_jit_idle
@@ -36,7 +37,7 @@ def _native():  # noqa: ANN202
 
 
 def test_a_costly_compile_is_recompiled_once_when_the_queue_is_quiet(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(rt_mod, '_RETIER_MAX_COMPILE_S', 0.0)  # every optimizing compile counts as costly
+    monkeypatch.setattr(builtin_mod, '_RETIER_MAX_COMPILE_S', 0.0)  # every optimizing compile counts as costly
     monkeypatch.setattr(rt_mod, '_LATE_QUIET_S', 0.2)
     ns: dict = {}
     exec(compile(_SRC, '<late>', 'exec'), ns)  # noqa: S102
@@ -65,7 +66,7 @@ def test_a_costly_compile_is_recompiled_once_when_the_queue_is_quiet(monkeypatch
 
 
 def test_idle_waits_for_what_is_owed(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(rt_mod, '_RETIER_MAX_COMPILE_S', 0.0)
+    monkeypatch.setattr(builtin_mod, '_RETIER_MAX_COMPILE_S', 0.0)
     monkeypatch.setattr(rt_mod, '_LATE_QUIET_S', 0.5)
     ns: dict = {}
     exec(compile(_SRC, '<late-idle>', 'exec'), ns)  # noqa: S102

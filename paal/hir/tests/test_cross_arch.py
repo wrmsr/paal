@@ -2,33 +2,31 @@
 """
 What this engine emits, compiled for the other architecture too: everything must go through pyqbe and pyasm for arm64
 (linux and darwin share the backend) as well as amd64. Only the native one can be run here, so the bench workloads
-are warmed natively - which records their feedback and says which functions this engine takes - and each of those is
-then compiled again for every architecture from the same feedback.
+are warmed natively - which records their profiles and says which functions this engine takes - and each of those is
+then compiled again for every architecture, in both tiers: from the same profile, and as the first tier makes it.
 """
+import dataclasses as dc
 import types
 
 import pytest
 
 from ... import get_compiled_metadata
-from ...feedback import feedback_of
 from ...targets import Target
 from ...testing import wait_jit_idle
 from ...tools import bench
 from ..lifting.errors import HirUnsupportedError
-from ..profiles.sites import FeedbackProfile
-from ..profiles.sites import Profile
+from ..profiling.recording import Recording
+from ..profiling.store import ProfileStore
 from ..runtime.compiling import KIND
+from ..runtime.compiling import Inputs
 from ..runtime.compiling import generate
+from ..runtime.compiling import made_from
 from ..runtime.compiling import plan_sites
+from ..runtime.tiers import FIRST
 from ..testing import hir_session
 
 
 ##
-
-
-def _profiles(code: types.CodeType) -> Profile | None:
-    fb = feedback_of(get_compiled_metadata(code))
-    return FeedbackProfile(fb) if fb is not None else None
 
 
 def _functions(ns_fn: types.FunctionType) -> list[types.FunctionType]:
@@ -56,19 +54,18 @@ def test_everything_compiled_assembles_for_both_architectures(suite: str) -> Non
         for name, (work, _) in workloads.items():
             for fn in _functions(work):  # type: ignore[arg-type]
                 md = get_compiled_metadata(fn)
-                fb = feedback_of(md)
-                if md is None or fb is None or md.get('kind') != KIND:
+                if md is None or md.get('kind') != KIND:
                     continue
+                made = made_from(md)
+                # (with its calls planned, as the engine compiles)
+                made = dc.replace(made, site_plans=plan_sites(fn.__code__, made.profile))
+                first = Inputs(tier=FIRST, recording=Recording(FIRST.probes(), ProfileStore()))
                 for arch in ('arm64', 'amd64'):
+                    target = Target(arch, 'linux')
+                    # the first tier's code: every instruction itself, and the recording
+                    assert len(generate(fn.__code__, first, target=target).machine) > 0, (name, fn.__qualname__, arch)
                     try:
-                        gen = generate(
-                            fn.__code__,
-                            FeedbackProfile(fb),
-                            target=Target(arch, 'linux'),
-                            profiles=_profiles,
-                            # (with its calls and globals planned, as the engine compiles)
-                            site_plans=plan_sites(fn.__code__, fb),
-                        )
+                        gen = generate(fn.__code__, made, target=target)
                     except HirUnsupportedError:
                         continue  # (what was spliced in natively may since have changed its mind)
                     assert len(gen.machine) > 0, (name, fn.__qualname__, arch)
