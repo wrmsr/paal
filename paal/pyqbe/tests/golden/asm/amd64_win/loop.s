@@ -4,11 +4,11 @@
 test:
 	endbr64
 	movl $100, %ecx
-	movl $0, %eax
-Lbb2:
+	xorl %eax, %eax
+Lbb1:
 	addl %ecx, %eax
 	subl $1, %ecx
-	jnz Lbb2
+	jnz Lbb1
 	movl %eax, a(%rip)
 	ret
 /* end function test */

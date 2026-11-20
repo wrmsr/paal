@@ -3,31 +3,31 @@
 .globl _f
 _f:
 	endbr64
-	subq $48, %rsp
+	subq $32, %rsp
 	pushq %rbx
 	pushq %r12
 	pushq %r13
 	pushq %r14
 	pushq %r15
 	movl %edi, %r14d
-	movl $0, 64(%rsp)
-	movl $0, 68(%rsp)
-	movl $0, 72(%rsp)
-	movl $0, 76(%rsp)
-	movl $0, %r13d
-	movl $0, %r12d
-	movl $0, %ebx
-	movl $0, %r11d
-	movl $0, %r10d
-	movl $0, %r9d
-	movl $0, %r8d
-	movl $0, %edi
-	movl $0, %esi
-	movl $0, %edx
-	movl $0, %ecx
-	movl $0, %eax
+	movl $0, 52(%rsp)
+	movl $0, 48(%rsp)
+	movl $0, 40(%rsp)
+	movl $0, 44(%rsp)
+	xorl %r13d, %r13d
+	xorl %r12d, %r12d
+	xorl %ebx, %ebx
+	xorl %r11d, %r11d
+	xorl %r10d, %r10d
+	xorl %r9d, %r9d
+	xorl %r8d, %r8d
+	xorl %edi, %edi
+	xorl %esi, %esi
+	xorl %edx, %edx
+	xorl %ecx, %ecx
+	xorl %eax, %eax
 .p2align 4
-Lbb2:
+Lbb1:
 	addl $1, %eax
 	addl $2, %ecx
 	addl $3, %edx
@@ -40,38 +40,38 @@ Lbb2:
 	addl $10, %ebx
 	addl $11, %r12d
 	addl $12, %r13d
-	movl 76(%rsp), %r15d
+	movl 44(%rsp), %r15d
 	addl $13, %r15d
 	movl %r15d, 60(%rsp)
-	movl 72(%rsp), %r15d
+	movl 40(%rsp), %r15d
 	addl $14, %r15d
-	movl %r15d, 44(%rsp)
-	movl 68(%rsp), %r15d
+	movl %r15d, 40(%rsp)
+	movl 48(%rsp), %r15d
 	addl $15, %r15d
-	movl %r15d, 48(%rsp)
-	movl 64(%rsp), %r15d
+	movl %r15d, 44(%rsp)
+	movl 52(%rsp), %r15d
 	addl $16, %r15d
-	movl %r15d, 52(%rsp)
+	movl %r15d, 48(%rsp)
 	subl $1, %r14d
 	movl %r14d, 56(%rsp)
-	movl 44(%rsp), %r15d
+	movl 40(%rsp), %r15d
 	movl 60(%rsp), %r14d
-	jz Lbb4
-	movss 52(%rsp), %xmm15
-	movss %xmm15, 64(%rsp)
+	jz Lbb3
 	movss 48(%rsp), %xmm15
-	movss %xmm15, 68(%rsp)
-	movl %r15d, 72(%rsp)
-	movl %r14d, 76(%rsp)
+	movss %xmm15, 52(%rsp)
+	movss 44(%rsp), %xmm15
+	movss %xmm15, 48(%rsp)
+	movl %r15d, 40(%rsp)
+	movl %r14d, 44(%rsp)
 	movl 56(%rsp), %r14d
-	jmp Lbb2
-Lbb4:
+	jmp Lbb1
+Lbb3:
 	addl %ecx, %eax
-	movl %eax, 40(%rsp)
-	movl 52(%rsp), %r15d
-	movl 48(%rsp), %eax
-	movl 44(%rsp), %ecx
-	addl 40(%rsp), %edx
+	movl %eax, 52(%rsp)
+	movl 48(%rsp), %r15d
+	movl 44(%rsp), %eax
+	movl 40(%rsp), %ecx
+	addl 52(%rsp), %edx
 	addl %esi, %edx
 	addl %edi, %edx
 	addl %r8d, %edx
@@ -90,7 +90,7 @@ Lbb4:
 	popq %r13
 	popq %r12
 	popq %rbx
-	addq $48, %rsp
+	addq $32, %rsp
 	ret
 /* end function f */
 

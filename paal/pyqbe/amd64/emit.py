@@ -7,6 +7,7 @@ Frame layout and prologue/epilogue per sysv/winabi variant.
 """
 import typing as ta
 
+from ..bits import MASK64
 from ..bits import bit
 from ..check import check
 from ..check import die
@@ -83,8 +84,12 @@ from .types import XMM15
 ##
 
 
+# Also pool standalone 64-bit movabsq -> movq .Llit(%rip), %reg in textonly mode (A/B tunable).
+POOL_MOV: bool = False
+
+
 class _E:
-    __slots__ = ('f', 'fn', 'fp', 'fsz', 'nclob')
+    __slots__ = ('f', 'fn', 'fp', 'fsz', 'nclob', 'pool', 'pool_order')
 
     def __init__(self, f: ta.TextIO, fn: Fn) -> None:
         super().__init__()
@@ -94,6 +99,16 @@ class _E:
         self.fp = 0
         self.fsz = 0
         self.nclob = 0
+        self.pool: dict[int, int] = {}
+        self.pool_order: list[int] = []
+
+    def pool_entry(self, u64: int) -> int:
+        pid = self.pool.get(u64)
+        if pid is None:
+            pid = len(self.pool_order)
+            self.pool[u64] = pid
+            self.pool_order.append(u64)
+        return pid
 
 
 # (cmp code, set suffix, negated suffix)
@@ -150,15 +165,15 @@ def _build_omap() -> tuple[tuple[int, int, str], ...]:
         (O.loadsw, KW, 'movl %M0, %W='),
         (O.loaduw, _KI, 'movl %M0, %W='),
         (O.loadsh, _KI, 'movsw%k %M0, %='),
-        (O.loaduh, _KI, 'movzw%k %M0, %='),
+        (O.loaduh, _KI, 'movzwl %M0, %W='),
         (O.loadsb, _KI, 'movsb%k %M0, %='),
-        (O.loadub, _KI, 'movzb%k %M0, %='),
+        (O.loadub, _KI, 'movzbl %M0, %W='),
         (O.extsw, KL, 'movslq %W0, %L='),
         (O.extuw, KL, 'movl %W0, %W='),
         (O.extsh, _KI, 'movsw%k %H0, %='),
-        (O.extuh, _KI, 'movzw%k %H0, %='),
+        (O.extuh, _KI, 'movzwl %H0, %W='),
         (O.extsb, _KI, 'movsb%k %B0, %='),
-        (O.extub, _KI, 'movzb%k %B0, %='),
+        (O.extub, _KI, 'movzbl %B0, %W='),
         (O.exts, KD, 'cvtss2sd %0, %='),
         (O.truncd, KS, 'cvtsd2ss %0, %='),
         (O.stosi, _KI, 'cvttss2si%k %0, %='),
@@ -179,12 +194,12 @@ def _build_omap() -> tuple[tuple[int, int, str], ...]:
         (O.xtest, _KI, 'test%k %0, %1'),
     ]
     omap.extend(
-        (O.flagieq + c, _KI, f'set{s} %B=\n\tmovzb%k %B=, %=')
+        (O.flagieq + c, _KI, f'set{s} %B=\n\tmovzbl %B=, %W=')
         for c, s, _ in _CMP
     )
     omap.extend([
-        (O.flagfeq, _KI, 'setz %B=\n\tmovzb%k %B=, %='),
-        (O.flagfne, _KI, 'setnz %B=\n\tmovzb%k %B=, %='),
+        (O.flagfeq, _KI, 'setz %B=\n\tmovzbl %B=, %W='),
+        (O.flagfne, _KI, 'setnz %B=\n\tmovzbl %B=, %W='),
         (NOP, 0, ''),
     ])
     return tuple(omap)
@@ -246,6 +261,9 @@ _CTOA: ta.Mapping[int, tuple[str, str]] = {c: (s, n) for c, s, n in _CMP}
 
 
 class _Amd64Emitfn:
+    class _lit0(ContextKey[int]):  # noqa
+        _default = 0
+
     def __init__(self, ctx: Context) -> None:
         super().__init__()
 
@@ -389,6 +407,10 @@ class _Amd64Emitfn:
 
     def _emit_mem(self, ref: Ref, e: _E) -> None:
         m = e.fn.mem[ref.val]
+        if m.scale == -1:
+            pid = e.pool_entry(m.offset.bits & MASK64)
+            e.f.write(f'{self._ctx.T.asloc}lit{self._ctx[self._lit0] + pid}(%rip)')
+            return
         if rtype(m.base) == RSLOT:
             off = Con(type=CBITS, bits=self._slot(m.base, e))
             add_con(m.offset, off, 1)
@@ -470,6 +492,13 @@ class _Amd64Emitfn:
                 if is_reg(i.to) and 0 <= val <= 0xFFFFFFFF:
                     self._emitf('movl %W0, %W=', i, e)
                     return
+                if is_reg(i.to) and POOL_MOV and self._ctx.options.get('textonly') and (
+                        val < -(1 << 31) or val > 0xFFFFFFFF
+                ):
+                    pid = e.pool_entry(val & MASK64)
+                    e.f.write(f'\tmovq {self._ctx.T.asloc}lit{self._ctx[self._lit0] + pid}(%rip), '
+                              f'%{self._regtoa(i.to.val, _SLONG)}\n')
+                    return
                 if rtype(i.to) == RSLOT and (val < -(1 << 31) or val > (1 << 31) - 1):
                     self._emitf('movl %0, %=', i, e)
                     self._emitf('movl %0>>32, 4+%=', i, e)
@@ -535,6 +564,8 @@ class _Amd64Emitfn:
                 e.f.write('\n')
             elif rt == RTMP:
                 self._emitf('callq *%L0', i, e)
+            elif rt == RMEM:
+                self._emitf('callq *%M0', i, e)
             else:
                 die('invalid call argument')
             return
@@ -566,6 +597,15 @@ class _Amd64Emitfn:
                     self._emitf('mov %0, %=', i, e)
                 self._emitf(_CMOV[i.op - OXSEL][1], i, e)
             return
+        if i.op == O.xtest and rtype(i.arg[0]) == RCON:
+            c = e.fn.con[i.arg[0].val]
+            if c.type == CBITS and 0 <= c.bits <= 127:
+                if is_reg(i.arg[1]):
+                    self._emitf('testb %0, %B1', i, e)
+                    return
+                if rtype(i.arg[1]) in (RSLOT, RMEM):
+                    self._emitf('testb %0, %M1', i, e)
+                    return
         self._emit_table(i, e)
 
     def _emit_table(self, i: Ins, e: _E) -> None:
@@ -672,6 +712,13 @@ class _Amd64SysvEmitfn(_Amd64Emitfn):
                     die(f'unhandled jump {jt}')
             b = b.link
         self._ctx[self._sysv_id0] += fn.nblk
+        if e.pool_order:
+            lit0 = self._ctx[self._lit0]
+            asloc = self._ctx.T.asloc
+            f.write('\t.balign 8\n')
+            for pid, val in enumerate(e.pool_order):
+                f.write(f'{asloc}lit{lit0 + pid}:\n\t.quad {val}\n')
+            self._ctx[self._lit0] = lit0 + len(e.pool_order)
         if not self._ctx.T.apple:
             elf_emitfnfin(self._ctx, fn.name, f)
 

@@ -29,7 +29,7 @@ remat:
 	mv a2, s1
 	call sum8
 	mv s3, a0
-	bnez s5, .L3
+	bnez s5, .L2
 	mv s6, s4
 	add a0, s1, 8
 	li t0, 8
@@ -42,8 +42,8 @@ remat:
 	mv a1, s1
 	call sum8
 	mv t0, a0
-	j .L4
-.L3:
+	j .L3
+.L2:
 	add a1, s1, 8
 	li t0, 8
 	sub a0, s1, t0
@@ -55,10 +55,10 @@ remat:
 	mv a2, s1
 	call sum8
 	mv t0, a0
-.L4:
+.L3:
 	add s4, s3, t0
 	li s3, 0
-.L5:
+.L4:
 	li t0, 8
 	sub a2, s1, t0
 	add a1, s1, 8
@@ -73,10 +73,10 @@ remat:
 	add s5, s4, t0
 	addw s3, s3, 1
 	sltu t1, s3, s2
-	beqz t1, .L7
+	beqz t1, .L6
 	mv s4, s5
-	j .L5
-.L7:
+	j .L4
+.L6:
 	add a0, s4, t0
 	ld s1, 0(sp)
 	ld s2, 8(sp)

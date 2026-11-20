@@ -4,12 +4,12 @@ test:
 	endbr64
 	movl $1, %eax
 .p2align 4
-.Lbb2:
-	cmpl $0, %eax
-	jnz .Lbb4
+.Lbb1:
+	testl %eax, %eax
+	jnz .Lbb3
 	movl $1, %eax
-	jmp .Lbb2
-.Lbb4:
+	jmp .Lbb1
+.Lbb3:
 	ret
 .type test, @function
 .size test, .-test

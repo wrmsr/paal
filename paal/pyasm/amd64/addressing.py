@@ -13,6 +13,7 @@ import typing as ta
 from ..bits import sign_extend
 from ..errors import DecodingError
 from ..errors import EncodingError
+from ..labels import Label
 from ..relocations import Relocation
 from ..relocations import SymbolRef
 from ..relocations import SymbolRefModifier
@@ -80,9 +81,11 @@ def memory_rm(m: Amd64Memory, trailing: int) -> MemoryRm:
     if base is RIP:
         if isinstance(disp, SymbolRef):
             return 0, 0, 0b00, 0b101, None, b'\x00\x00\x00\x00', _pc32_reloc(disp, trailing=trailing)
+        if isinstance(disp, Label):
+            raise EncodingError('unpatched label displacement')
         return 0, 0, 0b00, 0b101, None, _i32(disp), None
 
-    if isinstance(disp, SymbolRef):
+    if isinstance(disp, (SymbolRef, Label)):
         raise EncodingError('symbolic displacement requires rip-relative addressing')
 
     index = m.index

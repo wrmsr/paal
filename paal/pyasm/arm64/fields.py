@@ -345,6 +345,24 @@ class ShiftAmountField(Arm64OperandField):
 
 
 @dc.dataclass(frozen=True)
+class BitHighField(Arm64OperandField):
+    """The high half (bits 32..63) of tbz/tbnz's bit index, stored in b40 (bits 23:19) with b5 pinned to 1."""
+
+    @property
+    def bit_mask(self) -> int:
+        return 0x1f << 19
+
+    def matches(self, v: ta.Any) -> bool:
+        return isinstance(v, int) and not isinstance(v, bool) and 32 <= v < 64
+
+    def encode(self, v: ta.Any) -> EncodedOperand:
+        return (check.isinstance(v, int) - 32) << 19, None
+
+    def decode(self, word: int) -> ta.Any:
+        return 32 + ((word >> 19) & 0x1f)
+
+
+@dc.dataclass(frozen=True)
 class BranchField(Arm64OperandField):
     """
     A pc-relative branch target: an int byte delta (from the instruction itself), or - where `symbol_kind` permits -
@@ -356,7 +374,7 @@ class BranchField(Arm64OperandField):
 
     @property
     def shift(self) -> int:
-        return 5 if self.bits == 19 else 0
+        return 5 if self.bits in (14, 19) else 0
 
     @property
     def bit_mask(self) -> int:

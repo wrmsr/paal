@@ -47,9 +47,9 @@ _main:
 	pushq %rbp
 	movq %rsp, %rbp
 	subq $16, %rsp
-	movl $0, %ecx
+	xorl %ecx, %ecx
 	leaq _thread(%rip), %rdx
-	movl $0, %esi
+	xorl %esi, %esi
 	leaq -16(%rbp), %rdi
 	callq _pthread_create
 	movq -16(%rbp), %rdi
@@ -59,42 +59,42 @@ _main:
 	movq (%rdi), %rax
 	callq *%rax
 	movl (%rax), %edx
-	movl $0, %esi
+	xorl %esi, %esi
 	leaq _fmti(%rip), %rdi
-	movl $0, %eax
+	xorl %eax, %eax
 	callq _printf
 	movl -8(%rbp), %edx
 	movl $1, %esi
 	leaq _fmti(%rip), %rdi
-	movl $0, %eax
+	xorl %eax, %eax
 	callq _printf
 	callq _xaddr
 	movl (%rax), %edx
-	movl $0, %esi
+	xorl %esi, %esi
 	leaq _fmtx(%rip), %rdi
-	movl $0, %eax
+	xorl %eax, %eax
 	callq _printf
 	callq _xaddroff4
 	movl (%rax), %edx
 	movl $4, %esi
 	leaq _fmtx(%rip), %rdi
-	movl $0, %eax
+	xorl %eax, %eax
 	callq _printf
 	movl $8, %edi
 	callq _xaddroff
 	movl (%rax), %edx
 	movl $8, %esi
 	leaq _fmtx(%rip), %rdi
-	movl $0, %eax
+	xorl %eax, %eax
 	callq _printf
 	movl $3, %edi
 	callq _xvalcnt
 	movq %rax, %rdx
 	movl $12, %esi
 	leaq _fmtx(%rip), %rdi
-	movl $0, %eax
+	xorl %eax, %eax
 	callq _printf
-	movl $0, %eax
+	xorl %eax, %eax
 	leave
 	ret
 /* end function main */

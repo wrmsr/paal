@@ -4,10 +4,8 @@
 test:
 	endbr64
 	movq %rcx, %rax
-	leaq s(%rip), %rcx
-	addq $0, %rcx
-	movq (%rcx), %rcx
-	movq %rcx, 0(%rax)
+	movq s(%rip), %rcx
+	movq %rcx, (%rax)
 	leaq s(%rip), %rcx
 	addq $8, %rcx
 	movq (%rcx), %rcx

@@ -11,7 +11,7 @@ func:
 	movq 0(%rsp), %rcx
 	movq %rcx, 8(%rsp)
 	movq 0(%rsp), %rcx
-	movq %rcx, 0(%rax)
+	movq %rcx, (%rax)
 	movq 8(%rsp), %rcx
 	movq %rcx, 8(%rax)
 	movq 16(%rsp), %rcx
@@ -34,12 +34,12 @@ main:
 	subq $-32, %rsp
 	movq 16(%rax), %rax
 	cmpq $2, %rax
-	jz Lbb4
+	jz Lbb3
 	subq $32, %rsp
 	callq abort
 	subq $-32, %rsp
-Lbb4:
-	movl $0, %eax
+Lbb3:
+	xorl %eax, %eax
 	leave
 	ret
 /* end function main */

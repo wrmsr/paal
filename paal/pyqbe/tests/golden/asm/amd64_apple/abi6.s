@@ -13,8 +13,8 @@ _f:
 	pushq %rbp
 	movq %rsp, %rbp
 	subq $64, %rsp
-	movsd %xmm7, -16(%rbp)
-	movsd %xmm4, -8(%rbp)
+	movsd %xmm7, -8(%rbp)
+	movsd %xmm4, -16(%rbp)
 	movq %xmm5, -64(%rbp)
 	movq %xmm6, -56(%rbp)
 	movq %xmm2, -48(%rbp)
@@ -30,11 +30,11 @@ _f:
 	movsd -64(%rbp), %xmm0
 	movsd -56(%rbp), %xmm1
 	callq _phfa3
-	movsd -8(%rbp), %xmm0
+	movsd -16(%rbp), %xmm0
 	leaq _dfmt(%rip), %rdi
 	movl $1, %eax
 	callq _printf
-	movsd -16(%rbp), %xmm0
+	movsd -8(%rbp), %xmm0
 	leaq _dfmt(%rip), %rdi
 	movl $1, %eax
 	callq _printf

@@ -9,13 +9,13 @@ test:
 	li t1, 747
 	li t0, 380
 .L1:
-	beqz t0, .L4
+	beqz t0, .L3
 	remw t1, t1, t0
 	mv t6, t0
 	mv t0, t1
 	mv t1, t6
 	j .L1
-.L4:
+.L3:
 	mv a0, t1
 	add sp, fp, 16
 	ld ra, 8(fp)

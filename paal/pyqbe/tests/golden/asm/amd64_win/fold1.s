@@ -12,10 +12,7 @@ f1:
 .globl f2
 f2:
 	endbr64
-	movl $8, %ecx
-	movl $4294967040, %eax
-	cltd
-	idivl %ecx
+	movl $4294967264, %eax
 	ret
 /* end function f2 */
 
@@ -24,11 +21,7 @@ f2:
 .globl f3
 f3:
 	endbr64
-	movl $7, %ecx
-	movl $4294967284, %eax
-	cltd
-	idivl %ecx
-	movl %edx, %eax
+	movl $4294967291, %eax
 	ret
 /* end function f3 */
 
@@ -37,7 +30,7 @@ f3:
 .globl f4
 f4:
 	endbr64
-	movl $0, %eax
+	xorl %eax, %eax
 	ret
 /* end function f4 */
 
@@ -47,7 +40,6 @@ f4:
 f5:
 	endbr64
 	movl $1, %eax
-	shrl $0, %eax
 	ret
 /* end function f5 */
 
@@ -56,11 +48,7 @@ f5:
 .globl f6
 f6:
 	endbr64
-	movl $7, %ecx
-	movl $0, %eax
-	movl $0, %edx
-	divl %ecx
-	movl %edx, %eax
+	xorl %eax, %eax
 	ret
 /* end function f6 */
 

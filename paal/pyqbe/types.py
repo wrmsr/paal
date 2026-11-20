@@ -550,6 +550,7 @@ class Phi:
 class Jmp:
     type: int = 0
     arg: Ref = R
+    bit: int = 0
 
 
 ##

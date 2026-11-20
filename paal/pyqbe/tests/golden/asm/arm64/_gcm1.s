@@ -3,15 +3,12 @@
 .globl ifmv
 ifmv:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	cbnz	w0, .L2
 	sub	w0, w1, w2
 	b	.L3
 .L2:
 	add	w0, w1, w2
 .L3:
-	ldp	x29, x30, [sp], 16
 	ret
 .type ifmv, @function
 .size ifmv, .-ifmv
@@ -22,16 +19,13 @@ ifmv:
 .globl hoist1
 hoist1:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
-	mov	w3, #0
-.L6:
+	movz	w3, #0
+.L5:
 	sub	w0, w0, #1
 	add	w3, w3, #1
-	cbnz	w0, .L6
+	cbnz	w0, .L5
 	add	w0, w1, w2
 	add	w0, w0, w3
-	ldp	x29, x30, [sp], 16
 	ret
 .type hoist1, @function
 .size hoist1, .-hoist1
@@ -42,16 +36,13 @@ hoist1:
 .globl hoist2
 hoist2:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	add	w2, w1, w2
-	mov	w1, #0
-.L11:
+	movz	w1, #0
+.L8:
 	sub	w0, w0, #1
 	add	w1, w1, w2
-	cbnz	w0, .L11
+	cbnz	w0, .L8
 	add	w0, w2, w1
-	ldp	x29, x30, [sp], 16
 	ret
 .type hoist2, @function
 .size hoist2, .-hoist2

@@ -26,10 +26,10 @@ main:
 	movq %rax, -8(%rbp)
 	movl -4(%rbp), %eax
 	cmpl $1, %eax
-	jz .Lbb4
+	jz .Lbb3
 	callq abort
-.Lbb4:
-	movl $0, %eax
+.Lbb3:
+	xorl %eax, %eax
 	leave
 	ret
 .type main, @function

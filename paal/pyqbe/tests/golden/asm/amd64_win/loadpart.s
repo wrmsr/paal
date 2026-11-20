@@ -48,7 +48,6 @@ three:
 	andl $65280, %ecx
 	orl %ecx, %eax
 	movl %eax, %eax
-	movzwq %ax, %rax
 	ret
 /* end function three */
 

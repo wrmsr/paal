@@ -11,21 +11,21 @@ f:
 	pushq %r15
 	pushq %rsi
 	pushq %rdi
-	movq %r8, 56(%rsp)
+	movq %r8, 80(%rsp)
 	movq %rdx, %rax
 	movq (%rcx), %rdx
 	andq $3, %rdx
 	cmpq $1, %rdx
 	setnz %sil
 	movzbl %sil, %esi
-	cmpl $0, %esi
+	testl %esi, %esi
 	setnz %sil
-	movzbq %sil, %rsi
-	movq %rsi, 64(%rsp)
+	movzbl %sil, %esi
+	movq %rsi, 88(%rsp)
 	cmpq $3, %rdx
 	setnz %dl
 	movzbl %dl, %edx
-	movl %edx, 72(%rsp)
+	movl %edx, 96(%rsp)
 	movq (%rax), %rax
 	addq %rax, %rsi
 	movq %rsi, (%rcx)
@@ -43,53 +43,53 @@ f:
 	movq %rax, %rsi
 	movq %rax, %rcx
 	movq %rax, %rdx
-	movl $0, %r13d
-Lbb2:
-	movq %r13, 80(%rsp)
-	cmpq 56(%rsp), %r13
-	jge Lbb5
-	movq 80(%rsp), %r13
+	xorl %r13d, %r13d
+Lbb1:
+	movq %r13, 56(%rsp)
+	cmpq 80(%rsp), %r13
+	jge Lbb3
+	movq 56(%rsp), %r13
 	addq $1, %r13
-	movq %r13, 80(%rsp)
+	movq %r13, 56(%rsp)
 	leaq (%rax, %r14, 1), %r13
-	movq %r13, 88(%rsp)
+	movq %r13, 64(%rsp)
 	addq %rdx, %rax
-	movq %rax, 96(%rsp)
-	movq 80(%rsp), %rax
+	movq %rax, 72(%rsp)
+	movq 56(%rsp), %rax
 	addq %rcx, %rdx
-	movq %rdx, 80(%rsp)
+	movq %rdx, 56(%rsp)
 	movq %rcx, %rdx
-	movq 88(%rsp), %rcx
+	movq 64(%rsp), %rcx
 	addq %rsi, %rdx
-	movq %rdx, 88(%rsp)
-	movq 96(%rsp), %rdx
+	movq %rdx, 64(%rsp)
+	movq 72(%rsp), %rdx
 	addq %rdi, %rsi
-	movq %rsi, 96(%rsp)
-	movq 80(%rsp), %rsi
+	movq %rsi, 72(%rsp)
+	movq 56(%rsp), %rsi
 	addq %r8, %rdi
-	movq %rdi, 80(%rsp)
-	movq 88(%rsp), %rdi
+	movq %rdi, 56(%rsp)
+	movq 64(%rsp), %rdi
 	addq %r9, %r8
-	movq %r8, 88(%rsp)
-	movq 96(%rsp), %r8
+	movq %r8, 64(%rsp)
+	movq 72(%rsp), %r8
 	addq %r10, %r9
-	movq %r9, 96(%rsp)
-	movq 80(%rsp), %r9
+	movq %r9, 72(%rsp)
+	movq 56(%rsp), %r9
 	addq %r11, %r10
-	movq %r10, 80(%rsp)
-	movq 88(%rsp), %r10
+	movq %r10, 56(%rsp)
+	movq 64(%rsp), %r10
 	addq %rbx, %r11
-	movq %r11, 88(%rsp)
-	movq 96(%rsp), %r11
+	movq %r11, 64(%rsp)
+	movq 72(%rsp), %r11
 	leaq (%rbx, %r12, 1), %r13
-	movq %r13, 96(%rsp)
-	movq 80(%rsp), %rbx
+	movq %r13, 72(%rsp)
+	movq 56(%rsp), %rbx
 	addq %r15, %r12
-	movq %r12, 80(%rsp)
-	movq 96(%rsp), %r13
-	movq 88(%rsp), %r12
+	movq %r12, 56(%rsp)
+	movq 72(%rsp), %r13
+	movq 64(%rsp), %r12
 	addq %r14, %r15
-	movq 80(%rsp), %r14
+	movq 56(%rsp), %r14
 	xchgq %r15, %r14
 	xchgq %rcx, %rax
 	xchgq %rsi, %rcx
@@ -101,14 +101,14 @@ Lbb2:
 	xchgq %rbx, %r11
 	xchgq %r12, %rbx
 	xchgq %r13, %r12
-	jmp Lbb2
-Lbb5:
+	jmp Lbb1
+Lbb3:
 	movq %rdx, %r13
 	movq %rcx, %rdx
-	movq 64(%rsp), %rcx
+	movq 88(%rsp), %rcx
 	imulq %rax, %rcx
 	movq %rcx, 56(%rsp)
-	movl 72(%rsp), %ecx
+	movl 96(%rsp), %ecx
 	addq 56(%rsp), %r13
 	addq %r13, %rdx
 	addq %rsi, %rdx

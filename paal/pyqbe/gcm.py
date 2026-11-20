@@ -394,23 +394,25 @@ class _Gcm:
             return False
         return _CHEAP[i.op]
 
-    def _sinkref(self, fn: Fn, b: Blk, r0: Ref) -> Ref:
+    def _sinkref(self, fn: Fn, b: Blk, r0: Ref, sunk: dict[int, Ref], is_addr: bool = False) -> Ref:
         if r0.type != RTMP or r0.val == 0:
             return r0
+        prev = sunk.get(r0.val)
+        if prev is not None:
+            return prev
         t = fn.tmp[r0.val]
         if t.def_ is None or t.bid == b.id or pinned(t.def_) or not self._cheap(t.def_):
             return r0
+        if b.loop > fn.rpo[t.bid].loop and not (is_addr and t.def_.op in (O.add, O.sub, O.shl)):
+            return r0
 
-        # sink t.def_ to b
+        # Sink only the leaf op (not recursive operand trees, which duplicated code) and share within block b.
         i = t.def_.copy()
         r = new_tmp(self._ctx, 'snk', t.cls, fn)
         i.to = r
         fn.tmp[r.val].gcmbid = b.id
         emiti(self._ctx, i)
-        # like C, the recursion rewrites the args of the local copy only — the emitted instruction keeps the original
-        # refs and the recursive clones go unused
-        i.arg[0] = self._sinkref(fn, b, i.arg[0])
-        i.arg[1] = self._sinkref(fn, b, i.arg[1])
+        sunk[r0.val] = r
         return r
 
     def _sink(self, fn: Fn) -> None:
@@ -418,12 +420,28 @@ class _Gcm:
 
         sinkref = self._sinkref
         for b in iter_blks(fn):
+            sunk: dict[int, Ref] = {}
             for i in b.ins:
                 m = _ADDRARG[i.op]
                 if m >= 0:
-                    i.arg[m] = sinkref(fn, b, i.arg[m])
-            b.jmp.arg = sinkref(fn, b, b.jmp.arg)
+                    i.arg[m] = sinkref(fn, b, i.arg[m], sunk, True)
+            b.jmp.arg = sinkref(fn, b, b.jmp.arg, sunk, False)
         self._addgcmins(fn, self._ctx.get_ins())
+
+    def _dce_after_sink(self, fn: Fn) -> None:
+        """Remove unpinned instructions left unused after sinking so they never enter spilling."""
+
+        nuse = [t.nuse for t in fn.tmp]
+        for b in reversed(fn.rpo[:fn.nblk]):
+            for i in reversed(b.ins):
+                if i.op == _ONOP or pinned(i):
+                    continue
+                to = i.to
+                if to.type == RTMP and to.val != 0 and nuse[to.val] == 0:
+                    for a in i.arg:
+                        if a.type == RTMP and a.val != 0:
+                            nuse[a.val] -= 1
+                    nopify(i)
 
     def gcm(self, fn: Fn) -> None:
         """Requires use dom; maintains rpo pred dom; breaks use."""
@@ -444,6 +462,7 @@ class _Gcm:
         self._ctx.curi = 0
         self._sink(fn)
         fill_use(fn)
+        self._dce_after_sink(fn)
         self._schedblk(fn)
 
         if self._ctx.debug['G']:

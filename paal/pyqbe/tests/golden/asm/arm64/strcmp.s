@@ -3,8 +3,6 @@
 .globl strcmp
 strcmp:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 .L1:
 	ldrsb	w2, [x0]
 	cbz	w2, .L5
@@ -19,7 +17,6 @@ strcmp:
 	uxtb	w0, w2
 	ldrb	w1, [x1]
 	sub	w0, w0, w1
-	ldp	x29, x30, [sp], 16
 	ret
 .type strcmp, @function
 .size strcmp, .-strcmp

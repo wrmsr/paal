@@ -12,6 +12,8 @@ from ..buffers import LabelResolver
 from ..buffers import RelaxableItem
 from ..labels import Label
 from .encoding import encode_amd64
+from .operands import RIP
+from .operands import Amd64Memory
 from .operands import Amd64Operand
 from .registers import Amd64Registers
 from .specs import CONDITION_CODES
@@ -75,7 +77,30 @@ class Amd64Assembler(AssemblerBase, Amd64Registers):
         if (mnemonic == 'jmp' or mnemonic in _JCC_REL8) and len(operands) == 1 and isinstance(operands[0], Label):
             self.buffer.put_relaxable(_BranchRelax(mnemonic, operands[0]))
             return
+        for idx, op in enumerate(operands):
+            if isinstance(op, Amd64Memory) and op.is_rip_relative and isinstance(op.disp, Label):
+                self._emit_rip_label(mnemonic, operands, idx, op.disp, lock=lock)
+                return
         self.put_bytes(*encode_amd64(mnemonic, operands, lock=lock))
+
+    def _emit_rip_label(
+            self,
+            mnemonic: str,
+            operands: tuple[Amd64Operand, ...],
+            idx: int,
+            target: Label,
+            *,
+            lock: bool = False,
+    ) -> None:
+        zero_ops = (*operands[:idx], Amd64Memory(RIP, None, 1, 0), *operands[idx + 1:])
+        size = len(encode_amd64(mnemonic, zero_ops, lock=lock)[0])
+
+        def encoder(offset: int, resolve: LabelResolver) -> bytes:
+            delta = resolve(target) - (offset + size)
+            patched = (*operands[:idx], Amd64Memory(RIP, None, 1, delta), *operands[idx + 1:])
+            return encode_amd64(mnemonic, patched, lock=lock)[0]
+
+        self.buffer.put_patch(size, encoder)
 
     def lock(self, mnemonic: str, *operands: Amd64Operand) -> None:
         """Emit a lock-prefixed (atomic) read-modify-write instruction."""

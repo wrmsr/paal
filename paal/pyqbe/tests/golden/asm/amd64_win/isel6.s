@@ -19,7 +19,7 @@ main:
 	movl $1, %ecx
 	callq myfunc
 	subq $-80, %rsp
-	movl $0, %eax
+	xorl %eax, %eax
 	leave
 	ret
 /* end function main */

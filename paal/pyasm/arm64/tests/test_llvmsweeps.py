@@ -13,6 +13,7 @@ from ..encoding import encode_arm64_instruction
 from ..fields import AddSubImmField
 from ..fields import AdrpField
 from ..fields import BarrierField
+from ..fields import BitHighField
 from ..fields import BranchField
 from ..fields import BtiField
 from ..fields import CondField
@@ -76,6 +77,8 @@ def _field_samples(f):  # noqa: PLR0911
     if isinstance(f, ImmField):
         hi = (f.limit if f.limit is not None else (1 << f.bits)) - 1
         return [0, 1, hi]
+    if isinstance(f, BitHighField):
+        return [32, 33, 63]
     if isinstance(f, BranchField):
         lim = (1 << (f.bits - 1)) * 4
         return [4, -4, lim - 4, -lim]
@@ -181,7 +184,9 @@ def test_encodings_match_gnu_as():
     corpus = [
         (inst, text, data)
         for inst, text, data in _sweep_corpus()
-        if inst.mnemonic not in ('b', 'bl', 'adrp', 'cbz', 'cbnz') and not inst.mnemonic.startswith('b.')
+        if inst.mnemonic not in ('b', 'bl', 'adrp', 'cbz', 'cbnz', 'tbz', 'tbnz')
+        and not inst.mnemonic.startswith('b.')
+        and not (inst.mnemonic == 'ldr' and isinstance(inst.operands[-1], int))
     ]
 
     text = '.arch armv8.1-a\n.text\n' + '\n'.join(t for _, t, _ in corpus) + '\n'

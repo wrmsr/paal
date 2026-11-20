@@ -9,7 +9,7 @@ main:
 	leaq fmt(%rip), %rdi
 	movl $1, %eax
 	callq printf
-	movl $0, %eax
+	xorl %eax, %eax
 	leave
 	ret
 .type main, @function

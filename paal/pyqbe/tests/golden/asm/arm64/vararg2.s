@@ -18,90 +18,59 @@ qbeprint0:
 	stp	x29, x30, [sp, -80]!
 	mov	x29, sp
 	str	x19, [x29, 72]
-	add	x2, x29, #24
-	mov	w1, #25637
+	movz	w1, #25637
 	movk	w1, #0x20, lsl #16
-	str	w1, [x2]
-	add	x2, x29, #20
-	mov	w1, #26405
+	str	w1, [x29, 24]
+	movz	w1, #26405
 	movk	w1, #0x20, lsl #16
-	str	w1, [x2]
-	add	x2, x29, #28
-	mov	w1, #0
-	str	w1, [x2]
+	str	w1, [x29, 20]
+	str	wzr, [x29, 28]
 	add	x19, x0, #1
-	add	x0, x29, #32
-	add	x1, x0, #28
 	mov	w0, #-128
-	str	w0, [x1]
-	add	x0, x29, #32
-	add	x1, x0, #24
+	str	w0, [x29, 60]
 	mov	w0, #-56
-	str	w0, [x1]
-	add	x0, x29, #32
-	add	x2, x0, #16
+	str	w0, [x29, 56]
 	add	x0, x29, #80
 	add	x1, x0, #192
-	str	x1, [x2]
-	add	x1, x29, #32
-	add	x2, x1, #8
+	str	x1, [x29, 48]
 	add	x1, x0, #64
-	str	x1, [x2]
+	str	x1, [x29, 40]
 	add	x0, x0, #192
-	add	x1, x29, #32
-	str	x0, [x1]
+	str	x0, [x29, 32]
 .L1:
 	ldrsb	w0, [x19]
 	cbz	w0, .L11
 	add	x19, x19, #3
 	cmp	w0, #103
 	beq	.L7
-	add	x0, x29, #32
-	add	x0, x0, #24
-	ldrsw	x1, [x0]
-	cmp	w1, #0
-	blt	.L5
-	add	x0, x29, #32
-	ldr	x0, [x0]
+	ldrsw	x1, [x29, 56]
+	tbnz	w1, #31, .L5
+	ldr	x0, [x29, 32]
 	add	x1, x0, #8
-	add	x2, x29, #32
-	str	x1, [x2]
+	str	x1, [x29, 32]
 	b	.L6
 .L5:
-	add	x0, x29, #32
-	add	x0, x0, #8
-	ldr	x0, [x0]
+	ldr	x0, [x29, 40]
 	add	x0, x0, x1
 	add	w1, w1, #8
-	add	x2, x29, #32
-	add	x2, x2, #24
-	str	w1, [x2]
+	str	w1, [x29, 56]
 .L6:
 	ldr	w1, [x0]
 	add	x0, x29, #24
 	bl	printf
 	b	.L1
 .L7:
-	add	x0, x29, #32
-	add	x0, x0, #28
-	ldrsw	x1, [x0]
-	cmp	w1, #0
-	blt	.L9
-	add	x0, x29, #32
-	ldr	x0, [x0]
+	ldrsw	x1, [x29, 60]
+	tbnz	w1, #31, .L9
+	ldr	x0, [x29, 32]
 	add	x1, x0, #8
-	add	x2, x29, #32
-	str	x1, [x2]
+	str	x1, [x29, 32]
 	b	.L10
 .L9:
-	add	x0, x29, #32
-	add	x0, x0, #16
-	ldr	x0, [x0]
+	ldr	x0, [x29, 48]
 	add	x0, x0, x1
 	add	w1, w1, #16
-	add	x2, x29, #32
-	add	x2, x2, #28
-	str	w1, [x2]
+	str	w1, [x29, 60]
 .L10:
 	ldr	d0, [x0]
 	add	x0, x29, #20
@@ -136,26 +105,17 @@ qbecall0:
 	stp	x0, x1, [sp, -16]!
 	stp	x29, x30, [sp, -48]!
 	mov	x29, sp
-	add	x1, x29, #16
-	add	x2, x1, #28
 	mov	w1, #-128
-	str	w1, [x2]
-	add	x1, x29, #16
-	add	x2, x1, #24
+	str	w1, [x29, 44]
 	mov	w1, #-56
-	str	w1, [x2]
-	add	x1, x29, #16
-	add	x3, x1, #16
+	str	w1, [x29, 40]
 	add	x1, x29, #48
 	add	x2, x1, #192
-	str	x2, [x3]
-	add	x2, x29, #16
-	add	x3, x2, #8
+	str	x2, [x29, 32]
 	add	x2, x1, #64
-	str	x2, [x3]
+	str	x2, [x29, 24]
 	add	x1, x1, #192
-	add	x2, x29, #16
-	str	x1, [x2]
+	str	x1, [x29, 16]
 	add	x1, x29, #16
 	bl	print
 	ldp	x29, x30, [sp], 240
@@ -184,96 +144,65 @@ qbeprint1:
 	stp	x29, x30, [sp, -80]!
 	mov	x29, sp
 	str	x19, [x29, 72]
-	add	x2, x29, #24
-	mov	w0, #25637
+	movz	w0, #25637
 	movk	w0, #0x20, lsl #16
-	str	w0, [x2]
-	add	x2, x29, #20
-	mov	w0, #26405
+	str	w0, [x29, 24]
+	movz	w0, #26405
 	movk	w0, #0x20, lsl #16
-	str	w0, [x2]
-	add	x2, x29, #28
-	mov	w0, #0
-	str	w0, [x2]
+	str	w0, [x29, 20]
+	str	wzr, [x29, 28]
 	add	x19, x1, #1
-	add	x0, x29, #32
-	add	x1, x0, #28
 	mov	w0, #-128
-	str	w0, [x1]
-	add	x0, x29, #32
-	add	x1, x0, #24
+	str	w0, [x29, 60]
 	mov	w0, #-48
-	str	w0, [x1]
-	add	x0, x29, #32
-	add	x2, x0, #16
+	str	w0, [x29, 56]
 	add	x0, x29, #80
 	add	x1, x0, #192
-	str	x1, [x2]
-	add	x1, x29, #32
-	add	x2, x1, #8
+	str	x1, [x29, 48]
 	add	x1, x0, #64
-	str	x1, [x2]
+	str	x1, [x29, 40]
 	add	x0, x0, #192
-	add	x1, x29, #32
-	str	x0, [x1]
-.L16:
+	str	x0, [x29, 32]
+.L14:
 	ldrsb	w0, [x19]
-	cbz	w0, .L26
+	cbz	w0, .L24
 	add	x19, x19, #3
 	cmp	w0, #103
-	beq	.L22
-	add	x0, x29, #32
-	add	x0, x0, #24
-	ldrsw	x1, [x0]
-	cmp	w1, #0
-	blt	.L20
-	add	x0, x29, #32
-	ldr	x0, [x0]
+	beq	.L20
+	ldrsw	x1, [x29, 56]
+	tbnz	w1, #31, .L18
+	ldr	x0, [x29, 32]
 	add	x1, x0, #8
-	add	x2, x29, #32
-	str	x1, [x2]
-	b	.L21
-.L20:
-	add	x0, x29, #32
-	add	x0, x0, #8
-	ldr	x0, [x0]
+	str	x1, [x29, 32]
+	b	.L19
+.L18:
+	ldr	x0, [x29, 40]
 	add	x0, x0, x1
 	add	w1, w1, #8
-	add	x2, x29, #32
-	add	x2, x2, #24
-	str	w1, [x2]
-.L21:
+	str	w1, [x29, 56]
+.L19:
 	ldr	w1, [x0]
 	add	x0, x29, #24
 	bl	printf
-	b	.L16
-.L22:
-	add	x0, x29, #32
-	add	x0, x0, #28
-	ldrsw	x1, [x0]
-	cmp	w1, #0
-	blt	.L24
-	add	x0, x29, #32
-	ldr	x0, [x0]
+	b	.L14
+.L20:
+	ldrsw	x1, [x29, 60]
+	tbnz	w1, #31, .L22
+	ldr	x0, [x29, 32]
 	add	x1, x0, #8
-	add	x2, x29, #32
-	str	x1, [x2]
-	b	.L25
-.L24:
-	add	x0, x29, #32
-	add	x0, x0, #16
-	ldr	x0, [x0]
+	str	x1, [x29, 32]
+	b	.L23
+.L22:
+	ldr	x0, [x29, 48]
 	add	x0, x0, x1
 	add	w1, w1, #16
-	add	x2, x29, #32
-	add	x2, x2, #28
-	str	w1, [x2]
-.L25:
+	str	w1, [x29, 60]
+.L23:
 	ldr	d0, [x0]
 	add	x0, x29, #20
 	bl	printf
-	b	.L16
-.L26:
+	b	.L14
+.L24:
 	add	x0, x29, #28
 	bl	puts
 	ldr	x19, [x29, 72]
@@ -303,26 +232,17 @@ qbecall1:
 	stp	x29, x30, [sp, -48]!
 	mov	x29, sp
 	mov	x0, x1
-	add	x1, x29, #16
-	add	x2, x1, #28
 	mov	w1, #-128
-	str	w1, [x2]
-	add	x1, x29, #16
-	add	x2, x1, #24
+	str	w1, [x29, 44]
 	mov	w1, #-48
-	str	w1, [x2]
-	add	x1, x29, #16
-	add	x3, x1, #16
+	str	w1, [x29, 40]
 	add	x1, x29, #48
 	add	x2, x1, #192
-	str	x2, [x3]
-	add	x2, x29, #16
-	add	x3, x2, #8
+	str	x2, [x29, 32]
 	add	x2, x1, #64
-	str	x2, [x3]
+	str	x2, [x29, 24]
 	add	x1, x1, #192
-	add	x2, x29, #16
-	str	x1, [x2]
+	str	x1, [x29, 16]
 	add	x1, x29, #16
 	bl	print
 	ldp	x29, x30, [sp], 240
@@ -351,96 +271,65 @@ qbeprint2:
 	stp	x29, x30, [sp, -80]!
 	mov	x29, sp
 	str	x19, [x29, 72]
-	add	x2, x29, #24
-	mov	w1, #25637
+	movz	w1, #25637
 	movk	w1, #0x20, lsl #16
-	str	w1, [x2]
-	add	x2, x29, #20
-	mov	w1, #26405
+	str	w1, [x29, 24]
+	movz	w1, #26405
 	movk	w1, #0x20, lsl #16
-	str	w1, [x2]
-	add	x2, x29, #28
-	mov	w1, #0
-	str	w1, [x2]
+	str	w1, [x29, 20]
+	str	wzr, [x29, 28]
 	add	x19, x0, #1
-	add	x0, x29, #32
-	add	x1, x0, #28
 	mov	w0, #-112
-	str	w0, [x1]
-	add	x0, x29, #32
-	add	x1, x0, #24
+	str	w0, [x29, 60]
 	mov	w0, #-56
-	str	w0, [x1]
-	add	x0, x29, #32
-	add	x2, x0, #16
+	str	w0, [x29, 56]
 	add	x0, x29, #80
 	add	x1, x0, #192
-	str	x1, [x2]
-	add	x1, x29, #32
-	add	x2, x1, #8
+	str	x1, [x29, 48]
 	add	x1, x0, #64
-	str	x1, [x2]
+	str	x1, [x29, 40]
 	add	x0, x0, #192
-	add	x1, x29, #32
-	str	x0, [x1]
-.L31:
+	str	x0, [x29, 32]
+.L27:
 	ldrsb	w0, [x19]
-	cbz	w0, .L41
+	cbz	w0, .L37
 	add	x19, x19, #3
 	cmp	w0, #103
-	beq	.L37
-	add	x0, x29, #32
-	add	x0, x0, #24
-	ldrsw	x1, [x0]
-	cmp	w1, #0
-	blt	.L35
-	add	x0, x29, #32
-	ldr	x0, [x0]
+	beq	.L33
+	ldrsw	x1, [x29, 56]
+	tbnz	w1, #31, .L31
+	ldr	x0, [x29, 32]
 	add	x1, x0, #8
-	add	x2, x29, #32
-	str	x1, [x2]
-	b	.L36
-.L35:
-	add	x0, x29, #32
-	add	x0, x0, #8
-	ldr	x0, [x0]
+	str	x1, [x29, 32]
+	b	.L32
+.L31:
+	ldr	x0, [x29, 40]
 	add	x0, x0, x1
 	add	w1, w1, #8
-	add	x2, x29, #32
-	add	x2, x2, #24
-	str	w1, [x2]
-.L36:
+	str	w1, [x29, 56]
+.L32:
 	ldr	w1, [x0]
 	add	x0, x29, #24
 	bl	printf
-	b	.L31
-.L37:
-	add	x0, x29, #32
-	add	x0, x0, #28
-	ldrsw	x1, [x0]
-	cmp	w1, #0
-	blt	.L39
-	add	x0, x29, #32
-	ldr	x0, [x0]
+	b	.L27
+.L33:
+	ldrsw	x1, [x29, 60]
+	tbnz	w1, #31, .L35
+	ldr	x0, [x29, 32]
 	add	x1, x0, #8
-	add	x2, x29, #32
-	str	x1, [x2]
-	b	.L40
-.L39:
-	add	x0, x29, #32
-	add	x0, x0, #16
-	ldr	x0, [x0]
+	str	x1, [x29, 32]
+	b	.L36
+.L35:
+	ldr	x0, [x29, 48]
 	add	x0, x0, x1
 	add	w1, w1, #16
-	add	x2, x29, #32
-	add	x2, x2, #28
-	str	w1, [x2]
-.L40:
+	str	w1, [x29, 60]
+.L36:
 	ldr	d0, [x0]
 	add	x0, x29, #20
 	bl	printf
-	b	.L31
-.L41:
+	b	.L27
+.L37:
 	add	x0, x29, #28
 	bl	puts
 	ldr	x19, [x29, 72]
@@ -469,26 +358,17 @@ qbecall2:
 	stp	x0, x1, [sp, -16]!
 	stp	x29, x30, [sp, -48]!
 	mov	x29, sp
-	add	x1, x29, #16
-	add	x2, x1, #28
 	mov	w1, #-112
-	str	w1, [x2]
-	add	x1, x29, #16
-	add	x2, x1, #24
+	str	w1, [x29, 44]
 	mov	w1, #-56
-	str	w1, [x2]
-	add	x1, x29, #16
-	add	x3, x1, #16
+	str	w1, [x29, 40]
 	add	x1, x29, #48
 	add	x2, x1, #192
-	str	x2, [x3]
-	add	x2, x29, #16
-	add	x3, x2, #8
+	str	x2, [x29, 32]
 	add	x2, x1, #64
-	str	x2, [x3]
+	str	x2, [x29, 24]
 	add	x1, x1, #192
-	add	x2, x29, #16
-	str	x1, [x2]
+	str	x1, [x29, 16]
 	add	x1, x29, #16
 	bl	print
 	ldp	x29, x30, [sp], 240
@@ -517,96 +397,65 @@ qbeprint3:
 	stp	x29, x30, [sp, -80]!
 	mov	x29, sp
 	str	x19, [x29, 72]
-	add	x1, x29, #24
-	mov	w0, #25637
+	movz	w0, #25637
 	movk	w0, #0x20, lsl #16
-	str	w0, [x1]
-	add	x1, x29, #20
-	mov	w0, #26405
+	str	w0, [x29, 24]
+	movz	w0, #26405
 	movk	w0, #0x20, lsl #16
-	str	w0, [x1]
-	add	x1, x29, #28
-	mov	w0, #0
-	str	w0, [x1]
+	str	w0, [x29, 20]
+	str	wzr, [x29, 28]
 	add	x19, x4, #1
-	add	x0, x29, #32
-	add	x1, x0, #28
 	mov	w0, #-128
-	str	w0, [x1]
-	add	x0, x29, #32
-	add	x1, x0, #24
+	str	w0, [x29, 60]
 	mov	w0, #-24
-	str	w0, [x1]
-	add	x0, x29, #32
-	add	x2, x0, #16
+	str	w0, [x29, 56]
 	add	x0, x29, #80
 	add	x1, x0, #192
-	str	x1, [x2]
-	add	x1, x29, #32
-	add	x2, x1, #8
+	str	x1, [x29, 48]
 	add	x1, x0, #64
-	str	x1, [x2]
+	str	x1, [x29, 40]
 	add	x0, x0, #192
-	add	x1, x29, #32
-	str	x0, [x1]
-.L46:
+	str	x0, [x29, 32]
+.L40:
 	ldrsb	w0, [x19]
-	cbz	w0, .L56
+	cbz	w0, .L50
 	add	x19, x19, #3
 	cmp	w0, #103
-	beq	.L52
-	add	x0, x29, #32
-	add	x0, x0, #24
-	ldrsw	x1, [x0]
-	cmp	w1, #0
-	blt	.L50
-	add	x0, x29, #32
-	ldr	x0, [x0]
+	beq	.L46
+	ldrsw	x1, [x29, 56]
+	tbnz	w1, #31, .L44
+	ldr	x0, [x29, 32]
 	add	x1, x0, #8
-	add	x2, x29, #32
-	str	x1, [x2]
-	b	.L51
-.L50:
-	add	x0, x29, #32
-	add	x0, x0, #8
-	ldr	x0, [x0]
+	str	x1, [x29, 32]
+	b	.L45
+.L44:
+	ldr	x0, [x29, 40]
 	add	x0, x0, x1
 	add	w1, w1, #8
-	add	x2, x29, #32
-	add	x2, x2, #24
-	str	w1, [x2]
-.L51:
+	str	w1, [x29, 56]
+.L45:
 	ldr	w1, [x0]
 	add	x0, x29, #24
 	bl	printf
-	b	.L46
-.L52:
-	add	x0, x29, #32
-	add	x0, x0, #28
-	ldrsw	x1, [x0]
-	cmp	w1, #0
-	blt	.L54
-	add	x0, x29, #32
-	ldr	x0, [x0]
+	b	.L40
+.L46:
+	ldrsw	x1, [x29, 60]
+	tbnz	w1, #31, .L48
+	ldr	x0, [x29, 32]
 	add	x1, x0, #8
-	add	x2, x29, #32
-	str	x1, [x2]
-	b	.L55
-.L54:
-	add	x0, x29, #32
-	add	x0, x0, #16
-	ldr	x0, [x0]
+	str	x1, [x29, 32]
+	b	.L49
+.L48:
+	ldr	x0, [x29, 48]
 	add	x0, x0, x1
 	add	w1, w1, #16
-	add	x2, x29, #32
-	add	x2, x2, #28
-	str	w1, [x2]
-.L55:
+	str	w1, [x29, 60]
+.L49:
 	ldr	d0, [x0]
 	add	x0, x29, #20
 	bl	printf
-	b	.L46
-.L56:
+	b	.L40
+.L50:
 	add	x0, x29, #28
 	bl	puts
 	ldr	x19, [x29, 72]
@@ -636,26 +485,17 @@ qbecall3:
 	stp	x29, x30, [sp, -48]!
 	mov	x29, sp
 	mov	x0, x4
-	add	x1, x29, #16
-	add	x2, x1, #28
 	mov	w1, #-128
-	str	w1, [x2]
-	add	x1, x29, #16
-	add	x2, x1, #24
+	str	w1, [x29, 44]
 	mov	w1, #-24
-	str	w1, [x2]
-	add	x1, x29, #16
-	add	x3, x1, #16
+	str	w1, [x29, 40]
 	add	x1, x29, #48
 	add	x2, x1, #192
-	str	x2, [x3]
-	add	x2, x29, #16
-	add	x3, x2, #8
+	str	x2, [x29, 32]
 	add	x2, x1, #64
-	str	x2, [x3]
+	str	x2, [x29, 24]
 	add	x1, x1, #192
-	add	x2, x29, #16
-	str	x1, [x2]
+	str	x1, [x29, 16]
 	add	x1, x29, #16
 	bl	print
 	ldp	x29, x30, [sp], 240
@@ -684,96 +524,65 @@ qbeprint4:
 	stp	x29, x30, [sp, -80]!
 	mov	x29, sp
 	str	x19, [x29, 72]
-	add	x2, x29, #24
-	mov	w1, #25637
+	movz	w1, #25637
 	movk	w1, #0x20, lsl #16
-	str	w1, [x2]
-	add	x2, x29, #20
-	mov	w1, #26405
+	str	w1, [x29, 24]
+	movz	w1, #26405
 	movk	w1, #0x20, lsl #16
-	str	w1, [x2]
-	add	x2, x29, #28
-	mov	w1, #0
-	str	w1, [x2]
+	str	w1, [x29, 20]
+	str	wzr, [x29, 28]
 	add	x19, x0, #1
-	add	x0, x29, #32
-	add	x1, x0, #28
 	mov	w0, #-32
-	str	w0, [x1]
-	add	x0, x29, #32
-	add	x1, x0, #24
+	str	w0, [x29, 60]
 	mov	w0, #-56
-	str	w0, [x1]
-	add	x0, x29, #32
-	add	x2, x0, #16
+	str	w0, [x29, 56]
 	add	x0, x29, #80
 	add	x1, x0, #192
-	str	x1, [x2]
-	add	x1, x29, #32
-	add	x2, x1, #8
+	str	x1, [x29, 48]
 	add	x1, x0, #64
-	str	x1, [x2]
+	str	x1, [x29, 40]
 	add	x0, x0, #192
-	add	x1, x29, #32
-	str	x0, [x1]
-.L61:
+	str	x0, [x29, 32]
+.L53:
 	ldrsb	w0, [x19]
-	cbz	w0, .L71
+	cbz	w0, .L63
 	add	x19, x19, #3
 	cmp	w0, #103
-	beq	.L67
-	add	x0, x29, #32
-	add	x0, x0, #24
-	ldrsw	x1, [x0]
-	cmp	w1, #0
-	blt	.L65
-	add	x0, x29, #32
-	ldr	x0, [x0]
+	beq	.L59
+	ldrsw	x1, [x29, 56]
+	tbnz	w1, #31, .L57
+	ldr	x0, [x29, 32]
 	add	x1, x0, #8
-	add	x2, x29, #32
-	str	x1, [x2]
-	b	.L66
-.L65:
-	add	x0, x29, #32
-	add	x0, x0, #8
-	ldr	x0, [x0]
+	str	x1, [x29, 32]
+	b	.L58
+.L57:
+	ldr	x0, [x29, 40]
 	add	x0, x0, x1
 	add	w1, w1, #8
-	add	x2, x29, #32
-	add	x2, x2, #24
-	str	w1, [x2]
-.L66:
+	str	w1, [x29, 56]
+.L58:
 	ldr	w1, [x0]
 	add	x0, x29, #24
 	bl	printf
-	b	.L61
-.L67:
-	add	x0, x29, #32
-	add	x0, x0, #28
-	ldrsw	x1, [x0]
-	cmp	w1, #0
-	blt	.L69
-	add	x0, x29, #32
-	ldr	x0, [x0]
+	b	.L53
+.L59:
+	ldrsw	x1, [x29, 60]
+	tbnz	w1, #31, .L61
+	ldr	x0, [x29, 32]
 	add	x1, x0, #8
-	add	x2, x29, #32
-	str	x1, [x2]
-	b	.L70
-.L69:
-	add	x0, x29, #32
-	add	x0, x0, #16
-	ldr	x0, [x0]
+	str	x1, [x29, 32]
+	b	.L62
+.L61:
+	ldr	x0, [x29, 48]
 	add	x0, x0, x1
 	add	w1, w1, #16
-	add	x2, x29, #32
-	add	x2, x2, #28
-	str	w1, [x2]
-.L70:
+	str	w1, [x29, 60]
+.L62:
 	ldr	d0, [x0]
 	add	x0, x29, #20
 	bl	printf
-	b	.L61
-.L71:
+	b	.L53
+.L63:
 	add	x0, x29, #28
 	bl	puts
 	ldr	x19, [x29, 72]
@@ -802,26 +611,17 @@ qbecall4:
 	stp	x0, x1, [sp, -16]!
 	stp	x29, x30, [sp, -48]!
 	mov	x29, sp
-	add	x1, x29, #16
-	add	x2, x1, #28
 	mov	w1, #-32
-	str	w1, [x2]
-	add	x1, x29, #16
-	add	x2, x1, #24
+	str	w1, [x29, 44]
 	mov	w1, #-56
-	str	w1, [x2]
-	add	x1, x29, #16
-	add	x3, x1, #16
+	str	w1, [x29, 40]
 	add	x1, x29, #48
 	add	x2, x1, #192
-	str	x2, [x3]
-	add	x2, x29, #16
-	add	x3, x2, #8
+	str	x2, [x29, 32]
 	add	x2, x1, #64
-	str	x2, [x3]
+	str	x2, [x29, 24]
 	add	x1, x1, #192
-	add	x2, x29, #16
-	str	x1, [x2]
+	str	x1, [x29, 16]
 	add	x1, x29, #16
 	bl	print
 	ldp	x29, x30, [sp], 240
@@ -850,96 +650,65 @@ qbeprint5:
 	stp	x29, x30, [sp, -80]!
 	mov	x29, sp
 	str	x19, [x29, 72]
-	add	x1, x29, #24
-	mov	w0, #25637
+	movz	w0, #25637
 	movk	w0, #0x20, lsl #16
-	str	w0, [x1]
-	add	x1, x29, #20
-	mov	w0, #26405
+	str	w0, [x29, 24]
+	movz	w0, #26405
 	movk	w0, #0x20, lsl #16
-	str	w0, [x1]
-	add	x1, x29, #28
-	mov	w0, #0
-	str	w0, [x1]
+	str	w0, [x29, 20]
+	str	wzr, [x29, 28]
 	add	x19, x5, #1
-	add	x0, x29, #32
-	add	x1, x0, #28
 	mov	w0, #-16
-	str	w0, [x1]
-	add	x0, x29, #32
-	add	x1, x0, #24
+	str	w0, [x29, 60]
 	mov	w0, #-16
-	str	w0, [x1]
-	add	x0, x29, #32
-	add	x2, x0, #16
+	str	w0, [x29, 56]
 	add	x0, x29, #80
 	add	x1, x0, #192
-	str	x1, [x2]
-	add	x1, x29, #32
-	add	x2, x1, #8
+	str	x1, [x29, 48]
 	add	x1, x0, #64
-	str	x1, [x2]
+	str	x1, [x29, 40]
 	add	x0, x0, #192
-	add	x1, x29, #32
-	str	x0, [x1]
-.L76:
+	str	x0, [x29, 32]
+.L66:
 	ldrsb	w0, [x19]
-	cbz	w0, .L86
+	cbz	w0, .L76
 	add	x19, x19, #3
 	cmp	w0, #103
-	beq	.L82
-	add	x0, x29, #32
-	add	x0, x0, #24
-	ldrsw	x1, [x0]
-	cmp	w1, #0
-	blt	.L80
-	add	x0, x29, #32
-	ldr	x0, [x0]
+	beq	.L72
+	ldrsw	x1, [x29, 56]
+	tbnz	w1, #31, .L70
+	ldr	x0, [x29, 32]
 	add	x1, x0, #8
-	add	x2, x29, #32
-	str	x1, [x2]
-	b	.L81
-.L80:
-	add	x0, x29, #32
-	add	x0, x0, #8
-	ldr	x0, [x0]
+	str	x1, [x29, 32]
+	b	.L71
+.L70:
+	ldr	x0, [x29, 40]
 	add	x0, x0, x1
 	add	w1, w1, #8
-	add	x2, x29, #32
-	add	x2, x2, #24
-	str	w1, [x2]
-.L81:
+	str	w1, [x29, 56]
+.L71:
 	ldr	w1, [x0]
 	add	x0, x29, #24
 	bl	printf
-	b	.L76
-.L82:
-	add	x0, x29, #32
-	add	x0, x0, #28
-	ldrsw	x1, [x0]
-	cmp	w1, #0
-	blt	.L84
-	add	x0, x29, #32
-	ldr	x0, [x0]
+	b	.L66
+.L72:
+	ldrsw	x1, [x29, 60]
+	tbnz	w1, #31, .L74
+	ldr	x0, [x29, 32]
 	add	x1, x0, #8
-	add	x2, x29, #32
-	str	x1, [x2]
-	b	.L85
-.L84:
-	add	x0, x29, #32
-	add	x0, x0, #16
-	ldr	x0, [x0]
+	str	x1, [x29, 32]
+	b	.L75
+.L74:
+	ldr	x0, [x29, 48]
 	add	x0, x0, x1
 	add	w1, w1, #16
-	add	x2, x29, #32
-	add	x2, x2, #28
-	str	w1, [x2]
-.L85:
+	str	w1, [x29, 60]
+.L75:
 	ldr	d0, [x0]
 	add	x0, x29, #20
 	bl	printf
-	b	.L76
-.L86:
+	b	.L66
+.L76:
 	add	x0, x29, #28
 	bl	puts
 	ldr	x19, [x29, 72]
@@ -969,26 +738,17 @@ qbecall5:
 	stp	x29, x30, [sp, -48]!
 	mov	x29, sp
 	mov	x0, x5
-	add	x1, x29, #16
-	add	x2, x1, #28
 	mov	w1, #-16
-	str	w1, [x2]
-	add	x1, x29, #16
-	add	x2, x1, #24
+	str	w1, [x29, 44]
 	mov	w1, #-16
-	str	w1, [x2]
-	add	x1, x29, #16
-	add	x3, x1, #16
+	str	w1, [x29, 40]
 	add	x1, x29, #48
 	add	x2, x1, #192
-	str	x2, [x3]
-	add	x2, x29, #16
-	add	x3, x2, #8
+	str	x2, [x29, 32]
 	add	x2, x1, #64
-	str	x2, [x3]
+	str	x2, [x29, 24]
 	add	x1, x1, #192
-	add	x2, x29, #16
-	str	x1, [x2]
+	str	x1, [x29, 16]
 	add	x1, x29, #16
 	bl	print
 	ldp	x29, x30, [sp], 240
@@ -1018,96 +778,63 @@ qbeprint6:
 	mov	x29, sp
 	str	x19, [x29, 72]
 	ldr	x8, [x29, 304]
-	add	x1, x29, #24
-	mov	w0, #25637
+	movz	w0, #25637
 	movk	w0, #0x20, lsl #16
-	str	w0, [x1]
-	add	x1, x29, #20
-	mov	w0, #26405
+	str	w0, [x29, 24]
+	movz	w0, #26405
 	movk	w0, #0x20, lsl #16
-	str	w0, [x1]
-	add	x1, x29, #28
-	mov	w0, #0
-	str	w0, [x1]
+	str	w0, [x29, 20]
+	str	wzr, [x29, 28]
 	add	x19, x8, #1
-	add	x0, x29, #32
-	add	x1, x0, #28
-	mov	w0, #0
-	str	w0, [x1]
-	add	x0, x29, #32
-	add	x1, x0, #24
-	mov	w0, #0
-	str	w0, [x1]
-	add	x0, x29, #32
-	add	x2, x0, #16
+	str	wzr, [x29, 60]
+	str	wzr, [x29, 56]
 	add	x0, x29, #80
 	add	x1, x0, #192
-	str	x1, [x2]
-	add	x1, x29, #32
-	add	x2, x1, #8
+	str	x1, [x29, 48]
 	add	x1, x0, #64
-	str	x1, [x2]
+	str	x1, [x29, 40]
 	add	x0, x0, #232
-	add	x1, x29, #32
-	str	x0, [x1]
-.L91:
+	str	x0, [x29, 32]
+.L79:
 	ldrsb	w0, [x19]
-	cbz	w0, .L101
+	cbz	w0, .L89
 	add	x19, x19, #3
 	cmp	w0, #103
-	beq	.L97
-	add	x0, x29, #32
-	add	x0, x0, #24
-	ldrsw	x1, [x0]
-	cmp	w1, #0
-	blt	.L95
-	add	x0, x29, #32
-	ldr	x0, [x0]
+	beq	.L85
+	ldrsw	x1, [x29, 56]
+	tbnz	w1, #31, .L83
+	ldr	x0, [x29, 32]
 	add	x1, x0, #8
-	add	x2, x29, #32
-	str	x1, [x2]
-	b	.L96
-.L95:
-	add	x0, x29, #32
-	add	x0, x0, #8
-	ldr	x0, [x0]
+	str	x1, [x29, 32]
+	b	.L84
+.L83:
+	ldr	x0, [x29, 40]
 	add	x0, x0, x1
 	add	w1, w1, #8
-	add	x2, x29, #32
-	add	x2, x2, #24
-	str	w1, [x2]
-.L96:
+	str	w1, [x29, 56]
+.L84:
 	ldr	w1, [x0]
 	add	x0, x29, #24
 	bl	printf
-	b	.L91
-.L97:
-	add	x0, x29, #32
-	add	x0, x0, #28
-	ldrsw	x1, [x0]
-	cmp	w1, #0
-	blt	.L99
-	add	x0, x29, #32
-	ldr	x0, [x0]
+	b	.L79
+.L85:
+	ldrsw	x1, [x29, 60]
+	tbnz	w1, #31, .L87
+	ldr	x0, [x29, 32]
 	add	x1, x0, #8
-	add	x2, x29, #32
-	str	x1, [x2]
-	b	.L100
-.L99:
-	add	x0, x29, #32
-	add	x0, x0, #16
-	ldr	x0, [x0]
+	str	x1, [x29, 32]
+	b	.L88
+.L87:
+	ldr	x0, [x29, 48]
 	add	x0, x0, x1
 	add	w1, w1, #16
-	add	x2, x29, #32
-	add	x2, x2, #28
-	str	w1, [x2]
-.L100:
+	str	w1, [x29, 60]
+.L88:
 	ldr	d0, [x0]
 	add	x0, x29, #20
 	bl	printf
-	b	.L91
-.L101:
+	b	.L79
+.L89:
 	add	x0, x29, #28
 	bl	puts
 	ldr	x19, [x29, 72]
@@ -1137,26 +864,15 @@ qbecall6:
 	stp	x29, x30, [sp, -48]!
 	mov	x29, sp
 	ldr	x8, [x29, 272]
-	add	x0, x29, #16
-	add	x1, x0, #28
-	mov	w0, #0
-	str	w0, [x1]
-	add	x0, x29, #16
-	add	x1, x0, #24
-	mov	w0, #0
-	str	w0, [x1]
-	add	x0, x29, #16
-	add	x2, x0, #16
+	str	wzr, [x29, 44]
+	str	wzr, [x29, 40]
 	add	x0, x29, #48
 	add	x1, x0, #192
-	str	x1, [x2]
-	add	x1, x29, #16
-	add	x2, x1, #8
+	str	x1, [x29, 32]
 	add	x1, x0, #64
-	str	x1, [x2]
+	str	x1, [x29, 24]
 	add	x0, x0, #232
-	add	x1, x29, #16
-	str	x0, [x1]
+	str	x0, [x29, 16]
 	add	x1, x29, #16
 	mov	x0, x8
 	bl	print
@@ -1187,96 +903,64 @@ qbeprint7:
 	mov	x29, sp
 	str	x19, [x29, 72]
 	ldr	x8, [x29, 280]
-	add	x1, x29, #24
-	mov	w0, #25637
+	movz	w0, #25637
 	movk	w0, #0x20, lsl #16
-	str	w0, [x1]
-	add	x1, x29, #20
-	mov	w0, #26405
+	str	w0, [x29, 24]
+	movz	w0, #26405
 	movk	w0, #0x20, lsl #16
-	str	w0, [x1]
-	add	x1, x29, #28
-	mov	w0, #0
-	str	w0, [x1]
+	str	w0, [x29, 20]
+	str	wzr, [x29, 28]
 	add	x19, x8, #1
-	add	x0, x29, #32
-	add	x1, x0, #28
 	mov	w0, #-128
-	str	w0, [x1]
-	add	x0, x29, #32
-	add	x1, x0, #24
-	mov	w0, #0
-	str	w0, [x1]
-	add	x0, x29, #32
-	add	x2, x0, #16
+	str	w0, [x29, 60]
+	str	wzr, [x29, 56]
 	add	x0, x29, #80
 	add	x1, x0, #192
-	str	x1, [x2]
-	add	x1, x29, #32
-	add	x2, x1, #8
+	str	x1, [x29, 48]
 	add	x1, x0, #64
-	str	x1, [x2]
+	str	x1, [x29, 40]
 	add	x0, x0, #208
-	add	x1, x29, #32
-	str	x0, [x1]
-.L106:
+	str	x0, [x29, 32]
+.L92:
 	ldrsb	w0, [x19]
-	cbz	w0, .L116
+	cbz	w0, .L102
 	add	x19, x19, #3
 	cmp	w0, #103
-	beq	.L112
-	add	x0, x29, #32
-	add	x0, x0, #24
-	ldrsw	x1, [x0]
-	cmp	w1, #0
-	blt	.L110
-	add	x0, x29, #32
-	ldr	x0, [x0]
+	beq	.L98
+	ldrsw	x1, [x29, 56]
+	tbnz	w1, #31, .L96
+	ldr	x0, [x29, 32]
 	add	x1, x0, #8
-	add	x2, x29, #32
-	str	x1, [x2]
-	b	.L111
-.L110:
-	add	x0, x29, #32
-	add	x0, x0, #8
-	ldr	x0, [x0]
+	str	x1, [x29, 32]
+	b	.L97
+.L96:
+	ldr	x0, [x29, 40]
 	add	x0, x0, x1
 	add	w1, w1, #8
-	add	x2, x29, #32
-	add	x2, x2, #24
-	str	w1, [x2]
-.L111:
+	str	w1, [x29, 56]
+.L97:
 	ldr	w1, [x0]
 	add	x0, x29, #24
 	bl	printf
-	b	.L106
-.L112:
-	add	x0, x29, #32
-	add	x0, x0, #28
-	ldrsw	x1, [x0]
-	cmp	w1, #0
-	blt	.L114
-	add	x0, x29, #32
-	ldr	x0, [x0]
+	b	.L92
+.L98:
+	ldrsw	x1, [x29, 60]
+	tbnz	w1, #31, .L100
+	ldr	x0, [x29, 32]
 	add	x1, x0, #8
-	add	x2, x29, #32
-	str	x1, [x2]
-	b	.L115
-.L114:
-	add	x0, x29, #32
-	add	x0, x0, #16
-	ldr	x0, [x0]
+	str	x1, [x29, 32]
+	b	.L101
+.L100:
+	ldr	x0, [x29, 48]
 	add	x0, x0, x1
 	add	w1, w1, #16
-	add	x2, x29, #32
-	add	x2, x2, #28
-	str	w1, [x2]
-.L115:
+	str	w1, [x29, 60]
+.L101:
 	ldr	d0, [x0]
 	add	x0, x29, #20
 	bl	printf
-	b	.L106
-.L116:
+	b	.L92
+.L102:
 	add	x0, x29, #28
 	bl	puts
 	ldr	x19, [x29, 72]
@@ -1306,26 +990,16 @@ qbecall7:
 	stp	x29, x30, [sp, -48]!
 	mov	x29, sp
 	ldr	x8, [x29, 248]
-	add	x0, x29, #16
-	add	x1, x0, #28
 	mov	w0, #-128
-	str	w0, [x1]
-	add	x0, x29, #16
-	add	x1, x0, #24
-	mov	w0, #0
-	str	w0, [x1]
-	add	x0, x29, #16
-	add	x2, x0, #16
+	str	w0, [x29, 44]
+	str	wzr, [x29, 40]
 	add	x0, x29, #48
 	add	x1, x0, #192
-	str	x1, [x2]
-	add	x1, x29, #16
-	add	x2, x1, #8
+	str	x1, [x29, 32]
 	add	x1, x0, #64
-	str	x1, [x2]
+	str	x1, [x29, 24]
 	add	x0, x0, #208
-	add	x1, x29, #16
-	str	x0, [x1]
+	str	x0, [x29, 16]
 	add	x1, x29, #16
 	mov	x0, x8
 	bl	print

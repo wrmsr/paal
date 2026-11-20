@@ -9,10 +9,7 @@ func:
 	sw t0, -8(fp)
 	add t0, fp, -8
 	add t1, t0, 4
-	add t0, fp, -8
-	add t0, t0, 0
-	lw t0, 0(t0)
-	add t1, t1, 0
+	lw t0, -8(fp)
 	sw t0, 0(t1)
 	li t0, 2
 	sw t0, -8(fp)
@@ -45,9 +42,9 @@ main:
 	lw t0, 0(t0)
 	xor t0, t0, 1
 	seqz t0, t0
-	bnez t0, .L4
+	bnez t0, .L3
 	call abort
-.L4:
+.L3:
 	li a0, 0
 	add sp, fp, 16
 	ld ra, 8(fp)

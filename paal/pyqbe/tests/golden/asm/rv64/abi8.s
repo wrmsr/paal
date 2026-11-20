@@ -500,12 +500,8 @@ main:
 	call cfn8
 	li t0, -16
 	sub sp, sp, t0
-	lla t0, big
-	add t0, t0, 0
-	lbu t0, 0(t0)
-	add t1, fp, -48
-	add t1, t1, 0
-	sb t0, 0(t1)
+	lbu t0, big
+	sb t0, -48(fp)
 	lla t0, big
 	add t0, t0, 1
 	ld t0, 0(t0)
@@ -529,12 +525,8 @@ main:
 	add t1, t0, 0
 	add t0, fp, -72
 	sd t0, 0(t1)
-	lla t0, big
-	add t0, t0, 0
-	lbu t0, 0(t0)
-	add t1, fp, -72
-	add t1, t1, 0
-	sb t0, 0(t1)
+	lbu t0, big
+	sb t0, -72(fp)
 	lla t0, big
 	add t0, t0, 1
 	ld t0, 0(t0)
@@ -559,12 +551,8 @@ main:
 	call cfn10
 	li t0, -16
 	sub sp, sp, t0
-	lla t0, ddd
-	add t0, t0, 0
-	ld t0, 0(t0)
-	add t1, fp, -24
-	add t1, t1, 0
-	sd t0, 0(t1)
+	ld t0, ddd
+	sd t0, -24(fp)
 	lla t0, ddd
 	add t0, t0, 8
 	ld t0, 0(t0)

@@ -5,33 +5,33 @@ strspn_:
 	endbr64
 	pushq %rsi
 	pushq %rdi
-	movl $0, %edi
-Lbb2:
+	xorl %edi, %edi
+Lbb1:
 	movsbl (%rcx), %esi
-	cmpl $0, %esi
-	jz Lbb11
+	testl %esi, %esi
+	jz Lbb9
 	movq %rdx, %rax
-Lbb4:
+Lbb3:
 	movsbl (%rdx), %r8d
-	cmpl $0, %r8d
-	jz Lbb7
+	testl %r8d, %r8d
+	jz Lbb6
 	cmpl %esi, %r8d
-	jz Lbb7
+	jz Lbb6
 	addq $1, %rdx
-	jmp Lbb4
-Lbb7:
-	cmpl $0, %r8d
-	jz Lbb10
+	jmp Lbb3
+Lbb6:
+	testl %r8d, %r8d
+	jz Lbb8
 	addl $1, %edi
 	addq $1, %rcx
 	movq %rax, %rdx
-	jmp Lbb2
+	jmp Lbb1
+Lbb8:
+	movl %edi, %eax
+	jmp Lbb10
+Lbb9:
+	movl %edi, %eax
 Lbb10:
-	movl %edi, %eax
-	jmp Lbb12
-Lbb11:
-	movl %edi, %eax
-Lbb12:
 	popq %rdi
 	popq %rsi
 	ret

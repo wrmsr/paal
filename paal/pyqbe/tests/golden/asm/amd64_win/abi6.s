@@ -18,12 +18,12 @@ f:
 	pushq %rdi
 	movq 48(%rbp), %rsi
 	movq %r9, %rdi
-	movsd %xmm2, -16(%rbp)
+	movsd %xmm2, -8(%rbp)
 	movq %rdx, %rbx
 	movq %rcx, %rax
 	subq $32, %rsp
 	leaq -32(%rbp), %rcx
-	movl 0(%rax), %edx
+	movl (%rax), %edx
 	movl %edx, -32(%rbp)
 	movq 4(%rax), %rax
 	movq %rax, -28(%rbp)
@@ -31,7 +31,7 @@ f:
 	subq $-32, %rsp
 	subq $32, %rsp
 	leaq -48(%rbp), %rcx
-	movl 0(%rbx), %eax
+	movl (%rbx), %eax
 	movl %eax, -48(%rbp)
 	movq 4(%rbx), %rax
 	movq %rax, -44(%rbp)
@@ -39,12 +39,12 @@ f:
 	subq $-32, %rsp
 	subq $32, %rsp
 	leaq -64(%rbp), %rcx
-	movl 0(%rdi), %eax
+	movl (%rdi), %eax
 	movl %eax, -64(%rbp)
 	movq 4(%rdi), %rax
 	movq %rax, -60(%rbp)
 	callq phfa3
-	movsd -16(%rbp), %xmm1
+	movsd -8(%rbp), %xmm1
 	subq $-32, %rsp
 	subq $32, %rsp
 	leaq dfmt(%rip), %rcx

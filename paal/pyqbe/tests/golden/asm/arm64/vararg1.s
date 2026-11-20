@@ -17,67 +17,40 @@ f:
 	stp	x0, x1, [sp, -16]!
 	stp	x29, x30, [sp, -48]!
 	mov	x29, sp
-	add	x0, x29, #16
-	add	x1, x0, #28
 	mov	w0, #-128
-	str	w0, [x1]
-	add	x0, x29, #16
-	add	x1, x0, #24
+	str	w0, [x29, 44]
 	mov	w0, #-56
-	str	w0, [x1]
-	add	x0, x29, #16
-	add	x2, x0, #16
+	str	w0, [x29, 40]
 	add	x0, x29, #48
 	add	x1, x0, #192
-	str	x1, [x2]
-	add	x1, x29, #16
-	add	x2, x1, #8
+	str	x1, [x29, 32]
 	add	x1, x0, #64
-	str	x1, [x2]
+	str	x1, [x29, 24]
 	add	x0, x0, #192
-	add	x1, x29, #16
-	str	x0, [x1]
-	add	x0, x29, #16
-	add	x0, x0, #24
-	ldrsw	x1, [x0]
-	cmp	w1, #0
-	blt	.L2
-	add	x0, x29, #16
-	ldr	x0, [x0]
+	str	x0, [x29, 16]
+	ldrsw	x1, [x29, 40]
+	tbnz	w1, #31, .L2
+	ldr	x0, [x29, 16]
 	add	x1, x0, #8
-	add	x2, x29, #16
-	str	x1, [x2]
+	str	x1, [x29, 16]
 	b	.L3
 .L2:
-	add	x0, x29, #16
-	add	x0, x0, #8
-	ldr	x0, [x0]
+	ldr	x0, [x29, 24]
 	add	x0, x0, x1
 	add	w1, w1, #8
-	add	x2, x29, #16
-	add	x2, x2, #24
-	str	w1, [x2]
+	str	w1, [x29, 40]
 .L3:
-	add	x0, x29, #16
-	add	x0, x0, #28
-	ldrsw	x1, [x0]
-	cmp	w1, #0
-	blt	.L5
-	add	x0, x29, #16
-	ldr	x0, [x0]
+	ldrsw	x1, [x29, 44]
+	tbnz	w1, #31, .L5
+	ldr	x0, [x29, 16]
 	add	x1, x0, #8
-	add	x2, x29, #16
-	str	x1, [x2]
+	str	x1, [x29, 16]
 	b	.L6
 .L5:
-	add	x0, x29, #16
-	add	x0, x0, #16
-	ldr	x0, [x0]
+	ldr	x0, [x29, 32]
 	add	x0, x0, x1
 	add	w1, w1, #16
-	add	x2, x29, #16
-	add	x2, x2, #28
-	str	w1, [x2]
+	str	w1, [x29, 44]
 .L6:
 	ldr	d0, [x0]
 	ldp	x29, x30, [sp], 240
@@ -105,26 +78,17 @@ g:
 	stp	x0, x1, [sp, -16]!
 	stp	x29, x30, [sp, -48]!
 	mov	x29, sp
-	add	x1, x29, #16
-	add	x2, x1, #28
 	mov	w1, #-128
-	str	w1, [x2]
-	add	x1, x29, #16
-	add	x2, x1, #24
+	str	w1, [x29, 44]
 	mov	w1, #-56
-	str	w1, [x2]
-	add	x1, x29, #16
-	add	x3, x1, #16
+	str	w1, [x29, 40]
 	add	x1, x29, #48
 	add	x2, x1, #192
-	str	x2, [x3]
-	add	x2, x29, #16
-	add	x3, x2, #8
+	str	x2, [x29, 32]
 	add	x2, x1, #64
-	str	x2, [x3]
+	str	x2, [x29, 24]
 	add	x1, x1, #192
-	add	x2, x29, #16
-	str	x1, [x2]
+	str	x1, [x29, 16]
 	add	x1, x29, #16
 	bl	print
 	ldp	x29, x30, [sp], 240

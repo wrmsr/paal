@@ -5,12 +5,9 @@ _remat:
 	hint	#34
 	stp	x29, x30, [sp, -64]!
 	mov	x29, sp
-	str	x19, [x29, 56]
-	str	x20, [x29, 48]
-	str	x21, [x29, 40]
-	str	x22, [x29, 32]
-	str	x23, [x29, 24]
-	str	x24, [x29, 16]
+	stp	x20, x19, [x29, #48]
+	stp	x22, x21, [x29, #32]
+	stp	x24, x23, [x29, #16]
 	mov	w20, w2
 	mov	w23, w1
 	mov	x19, x0
@@ -26,7 +23,7 @@ _remat:
 	mov	x2, x19
 	bl	_sum8
 	mov	x21, x0
-	cbnz	w23, L3
+	cbnz	w23, L2
 	mov	x24, x22
 	add	x0, x19, #8
 	sub	x2, x19, #8
@@ -37,8 +34,8 @@ _remat:
 	mov	x3, x0
 	mov	x1, x19
 	bl	_sum8
-	b	L4
-L3:
+	b	L3
+L2:
 	add	x1, x19, #8
 	sub	x0, x19, #8
 	mov	x7, x1
@@ -48,10 +45,10 @@ L3:
 	mov	x3, x0
 	mov	x2, x19
 	bl	_sum8
-L4:
+L3:
 	add	x22, x21, x0
-	mov	w21, #0
-L6:
+	movz	w21, #0
+L4:
 	sub	x2, x19, #8
 	add	x1, x19, #8
 	mov	x7, x24
@@ -64,17 +61,14 @@ L6:
 	add	x23, x22, x0
 	add	w21, w21, #1
 	cmp	w21, w20
-	bcs	L8
+	bcs	L6
 	mov	x22, x23
-	b	L6
-L8:
+	b	L4
+L6:
 	add	x0, x22, x0
-	ldr	x19, [x29, 56]
-	ldr	x20, [x29, 48]
-	ldr	x21, [x29, 40]
-	ldr	x22, [x29, 32]
-	ldr	x23, [x29, 24]
-	ldr	x24, [x29, 16]
+	ldp	x20, x19, [x29, #48]
+	ldp	x22, x21, [x29, #32]
+	ldp	x24, x23, [x29, #16]
 	ldp	x29, x30, [sp], 64
 	ret
 /* end function remat */

@@ -6,13 +6,13 @@ alpha:
 	pushq %rdi
 	leaq (%rcx, %r8, 1), %rsi
 	movq %rcx, %rax
-Lbb2:
+Lbb1:
 	movb %dl, (%rcx)
 	movq %rcx, %rdi
 	addq $1, %rcx
 	addl $1, %edx
 	cmpq %rdi, %rsi
-	jnz Lbb2
+	jnz Lbb1
 	movb $0, (%rax, %r8, 1)
 	popq %rdi
 	popq %rsi

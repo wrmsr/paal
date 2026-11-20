@@ -34,33 +34,31 @@ main:
 	hint	#34
 	stp	x29, x30, [sp, -32]!
 	mov	x29, sp
-	mov	x3, #0
+	movz	x3, #0
 	adrp	x2, thread
 	add	x2, x2, #:lo12:thread
-	mov	x1, #0
+	movz	x1, #0
 	add	x0, x29, #16
 	bl	pthread_create
-	add	x0, x29, #16
-	ldr	x0, [x0]
+	ldr	x0, [x29, 16]
 	add	x1, x29, #24
 	bl	pthread_join
 	mrs	x0, tpidr_el0
 	add	x0, x0, #:tprel_hi12:i, lsl #12
 	add	x0, x0, #:tprel_lo12_nc:i
 	ldr	w2, [x0]
-	mov	w1, #0
+	movz	w1, #0
 	adrp	x0, fmti
 	add	x0, x0, #:lo12:fmti
 	bl	printf
-	add	x0, x29, #24
-	ldr	w2, [x0]
+	ldr	w2, [x29, 24]
 	mov	w1, #1
 	adrp	x0, fmti
 	add	x0, x0, #:lo12:fmti
 	bl	printf
 	bl	xaddr
 	ldr	w2, [x0]
-	mov	w1, #0
+	movz	w1, #0
 	adrp	x0, fmtx
 	add	x0, x0, #:lo12:fmtx
 	bl	printf
@@ -84,7 +82,7 @@ main:
 	adrp	x0, fmtx
 	add	x0, x0, #:lo12:fmtx
 	bl	printf
-	mov	w0, #0
+	movz	w0, #0
 	ldp	x29, x30, [sp], 32
 	ret
 .type main, @function
@@ -95,8 +93,6 @@ main:
 .balign 16
 thread:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	mrs	x1, tpidr_el0
 	add	x1, x1, #:tprel_hi12:i+3, lsl #12
 	add	x1, x1, #:tprel_lo12_nc:i+3
@@ -106,7 +102,6 @@ thread:
 	add	x0, x0, #:tprel_hi12:i, lsl #12
 	add	x0, x0, #:tprel_lo12_nc:i
 	ldrsw	x0, [x0]
-	ldp	x29, x30, [sp], 16
 	ret
 .type thread, @function
 .size thread, .-thread
@@ -116,12 +111,9 @@ thread:
 .balign 16
 xaddr:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	mrs	x0, tpidr_el0
 	add	x0, x0, #:tprel_hi12:x, lsl #12
 	add	x0, x0, #:tprel_lo12_nc:x
-	ldp	x29, x30, [sp], 16
 	ret
 .type xaddr, @function
 .size xaddr, .-xaddr
@@ -131,12 +123,9 @@ xaddr:
 .balign 16
 xaddroff4:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	mrs	x0, tpidr_el0
 	add	x0, x0, #:tprel_hi12:x+4, lsl #12
 	add	x0, x0, #:tprel_lo12_nc:x+4
-	ldp	x29, x30, [sp], 16
 	ret
 .type xaddroff4, @function
 .size xaddroff4, .-xaddroff4
@@ -146,13 +135,10 @@ xaddroff4:
 .balign 16
 xaddroff:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	mrs	x1, tpidr_el0
 	add	x1, x1, #:tprel_hi12:x, lsl #12
 	add	x1, x1, #:tprel_lo12_nc:x
 	add	x0, x0, x1
-	ldp	x29, x30, [sp], 16
 	ret
 .type xaddroff, @function
 .size xaddroff, .-xaddroff
@@ -162,16 +148,12 @@ xaddroff:
 .balign 16
 xvalcnt:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
-	mov	x1, #4
-	mul	x0, x0, x1
+	lsl	x0, x0, #2
 	mrs	x1, tpidr_el0
 	add	x1, x1, #:tprel_hi12:x, lsl #12
 	add	x1, x1, #:tprel_lo12_nc:x
 	add	x0, x0, x1
 	ldr	w0, [x0]
-	ldp	x29, x30, [sp], 16
 	ret
 .type xvalcnt, @function
 .size xvalcnt, .-xvalcnt

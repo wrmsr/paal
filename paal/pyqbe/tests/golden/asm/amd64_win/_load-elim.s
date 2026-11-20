@@ -3,7 +3,7 @@
 .globl f
 f:
 	endbr64
-	movl $0, %eax
+	xorl %eax, %eax
 	ret
 /* end function f */
 

@@ -14,25 +14,22 @@ _arr:
 .globl _test
 _test:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	adrp	x1, _arr@page
 	add	x1, x1, _arr@pageoff
 	mov	w0, #-1
-L2:
+L1:
 	mov	w2, w0
 	ldrb	w0, [x1]
-	cbz	w0, L5
+	cbz	w0, L4
 	add	x1, x1, #1
 	cmp	w2, w0
-	ble	L2
+	ble	L1
 	mov	w0, w2
-	b	L2
-L5:
+	b	L1
+L4:
 	adrp	x0, _a@page
 	add	x0, x0, _a@pageoff
 	str	w2, [x0]
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function test */
 

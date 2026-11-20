@@ -3,18 +3,14 @@
 .globl f
 f:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
-	mov	w2, #0
-.L2:
+	movz	w2, #0
+.L1:
 	sub	w0, w0, #1
-	cmp	w0, #0
-	blt	.L4
+	tbnz	w0, #31, .L3
 	ldr	w2, [x1]
-	b	.L2
-.L4:
+	b	.L1
+.L3:
 	mov	w0, w2
-	ldp	x29, x30, [sp], 16
 	ret
 .type f, @function
 .size f, .-f

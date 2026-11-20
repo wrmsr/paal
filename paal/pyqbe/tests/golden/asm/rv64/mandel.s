@@ -31,11 +31,11 @@ mandel:
 	j .L1
 .L4:
 	li a0, 0
-	j .L7
+	j .L6
 .L5:
 	mv t0, t1
 	addw a0, t0, 1
-.L7:
+.L6:
 	add sp, fp, 16
 	ld ra, 8(fp)
 	ld fp, 0(fp)
@@ -55,33 +55,33 @@ main:
 	fsd fs0, 0(sp)
 	fsd fs1, 8(sp)
 	fld fs1, ".Lfp3", t6
-.L9:
+.L8:
 	fld fs0, ".Lfp3", t6
-.L10:
+.L9:
 	fmv.d fa1, fs1
 	fmv.d fa0, fs0
 	call mandel
 	mv t0, a0
-	bnez t0, .L12
+	bnez t0, .L11
 	li a0, 42
 	call putchar
-	j .L13
-.L12:
+	j .L12
+.L11:
 	li a0, 32
 	call putchar
-.L13:
+.L12:
 	fld ft0, ".Lfp5", t6
 	fadd.d fs0, fs0, ft0
 	fld ft0, ".Lfp4", t6
 	fgt.d t0, fs0, ft0
-	beqz t0, .L10
+	beqz t0, .L9
 	li a0, 10
 	call putchar
 	fld ft0, ".Lfp5", t6
 	fadd.d fs1, fs1, ft0
 	fld ft0, ".Lfp4", t6
 	fgt.d t0, fs1, ft0
-	beqz t0, .L9
+	beqz t0, .L8
 	li a0, 0
 	fld fs0, 0(sp)
 	fld fs1, 8(sp)

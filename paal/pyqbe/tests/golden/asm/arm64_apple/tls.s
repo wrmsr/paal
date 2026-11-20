@@ -46,14 +46,13 @@ _main:
 	hint	#34
 	stp	x29, x30, [sp, -32]!
 	mov	x29, sp
-	mov	x3, #0
+	movz	x3, #0
 	adrp	x2, _thread@page
 	add	x2, x2, _thread@pageoff
-	mov	x1, #0
+	movz	x1, #0
 	add	x0, x29, #16
 	bl	_pthread_create
-	add	x0, x29, #16
-	ldr	x0, [x0]
+	ldr	x0, [x29, 16]
 	add	x1, x29, #24
 	bl	_pthread_join
 	adrp	x0, _i@tlvppage
@@ -64,15 +63,13 @@ _main:
 	sub	sp, sp, #16
 	add	x1, sp, #8
 	str	w0, [x1]
-	add	x1, sp, #0
-	mov	w0, #0
-	str	w0, [x1]
+	add	x0, sp, #0
+	str	wzr, [x0]
 	adrp	x0, _fmti@page
 	add	x0, x0, _fmti@pageoff
 	bl	_printf
 	add	sp, sp, #16
-	add	x0, x29, #24
-	ldr	w0, [x0]
+	ldr	w0, [x29, 24]
 	sub	sp, sp, #16
 	add	x1, sp, #8
 	str	w0, [x1]
@@ -88,9 +85,8 @@ _main:
 	sub	sp, sp, #16
 	add	x1, sp, #8
 	str	w0, [x1]
-	add	x1, sp, #0
-	mov	w0, #0
-	str	w0, [x1]
+	add	x0, sp, #0
+	str	wzr, [x0]
 	adrp	x0, _fmtx@page
 	add	x0, x0, _fmtx@pageoff
 	bl	_printf
@@ -132,7 +128,7 @@ _main:
 	add	x0, x0, _fmtx@pageoff
 	bl	_printf
 	add	sp, sp, #16
-	mov	w0, #0
+	movz	w0, #0
 	ldp	x29, x30, [sp], 32
 	ret
 /* end function main */
@@ -141,8 +137,6 @@ _main:
 .balign 4
 _thread:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	adrp	x0, _i@tlvppage
 	ldr	x0, [x0, _i@tlvppageoff]
 	ldr	x1, [x0]
@@ -155,7 +149,6 @@ _thread:
 	ldr	x1, [x0]
 	blr	x1
 	ldrsw	x0, [x0]
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function thread */
 
@@ -163,13 +156,10 @@ _thread:
 .balign 4
 _xaddr:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	adrp	x0, _x@tlvppage
 	ldr	x0, [x0, _x@tlvppageoff]
 	ldr	x1, [x0]
 	blr	x1
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function xaddr */
 
@@ -177,14 +167,11 @@ _xaddr:
 .balign 4
 _xaddroff4:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	adrp	x0, _x@tlvppage
 	ldr	x0, [x0, _x@tlvppageoff]
 	ldr	x1, [x0]
 	blr	x1
 	add	x0, x0, #4
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function xaddroff4 */
 
@@ -213,8 +200,7 @@ _xvalcnt:
 	stp	x29, x30, [sp, -32]!
 	mov	x29, sp
 	str	x19, [x29, 24]
-	mov	x1, #4
-	mul	x19, x0, x1
+	lsl	x19, x0, #2
 	adrp	x0, _x@tlvppage
 	ldr	x0, [x0, _x@tlvppageoff]
 	ldr	x1, [x0]

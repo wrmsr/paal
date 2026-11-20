@@ -5,8 +5,7 @@ chacha20_rounds_qbe:
 	hint	#34
 	stp	x29, x30, [sp, -32]!
 	mov	x29, sp
-	str	x19, [x29, 24]
-	str	x20, [x29, 16]
+	stp	x20, x19, [x29, #16]
 	mov	x2, x1
 	ldr	w1, [x2]
 	ldr	w4, [x2, #4]
@@ -24,8 +23,8 @@ chacha20_rounds_qbe:
 	ldr	w8, [x2, #52]
 	ldr	w11, [x2, #56]
 	ldr	w2, [x2, #60]
-	mov	w13, #10
-.L2:
+	movz	w13, #10
+.L1:
 	add	w1, w19, w1
 	eor	w20, w5, w1
 	lsl	w5, w20, #16
@@ -187,7 +186,7 @@ chacha20_rounds_qbe:
 	lsr	w20, w20, #25
 	eor	w19, w19, w20
 	sub	w13, w13, #10
-	cbnz	w13, .L2
+	cbnz	w13, .L1
 	str	w1, [x0]
 	str	w4, [x0, #4]
 	str	w7, [x0, #8]
@@ -204,8 +203,7 @@ chacha20_rounds_qbe:
 	str	w8, [x0, #52]
 	str	w11, [x0, #56]
 	str	w2, [x0, #60]
-	ldr	x19, [x29, 24]
-	ldr	x20, [x29, 16]
+	ldp	x20, x19, [x29, #16]
 	ldp	x29, x30, [sp], 32
 	ret
 .type chacha20_rounds_qbe, @function

@@ -539,11 +539,14 @@ def _branch_cases() -> list[BranchCase]:
     # anything else is a compare and flags
     add('ceql_1', 'l %x', branch('\t%c =w ceql %x, 1\n'), None, lambda x: 1 if x == 1 else 2)
     add('cnel_m1', 'l %x', branch('\t%c =w cnel %x, -1\n'), None, lambda x: 1 if x != M64 else 2)
-    add('csltl_0', 'l %x', branch('\t%c =w csltl %x, 0\n'), None, lambda x: 1 if x >> 63 else 2)
+    add('csltl_0', 'l %x', branch('\t%c =w csltl %x, 0\n'), 'tb', lambda x: 1 if x >> 63 else 2)
     add('cultl_5', 'l %x', branch('\t%c =w cultl %x, 5\n'), None, lambda x: 1 if x < 5 else 2)
     add('ceql_hi', 'l %x', branch(f'\t%c =w ceql %x, {1 << 32}\n'), None, lambda x: 1 if x == 1 << 32 else 2)
-    # a mask, then whether anything is left
-    add('and_4', 'l %x', branch('\t%m =l and %x, 4\n\t%c =w cnel %m, 0\n'), 'x', lambda x: 1 if x & 4 else 2)
+    # a single-bit mask folds directly into tbz/tbnz; a multi-bit mask folds into tst + b.cc
+    add('and_4', 'l %x', branch('\t%m =l and %x, 4\n\t%c =w cnel %m, 0\n'), 'tb', lambda x: 1 if x & 4 else 2)
+    add('and_hi_bit', 'l %x', branch(f'\t%m =l and %x, {1 << 40}\n\t%c =w ceql %m, 0\n'), 'tb',
+        lambda x: 1 if not (x & (1 << 40)) else 2)
+    add('and_255', 'l %x', branch('\t%m =l and %x, 255\n\t%c =w cnel %m, 0\n'), 'tst', lambda x: 1 if x & 255 else 2)
     # a compare that is also a value: the value is made, and its word tested
     add(
         'both', 'l %x',
@@ -569,21 +572,21 @@ def _branch_cases() -> list[BranchCase]:
     total = sum(k + 3 for k in range(n))
     add(
         'spilled', 'l %x',
-        f'@start\n\t%m =l and %x, 255\n{live}\t%c =w cnel %m, 0\n\tjnz %c, @t, @f\n'
+        f'@start\n\t%m =l xor %x, 7\n{live}\t%c =w cnel %m, 0\n\tjnz %c, @t, @f\n'
         f'@t\n\t%s0 =l copy 0\n{sums}\tret %s{n}\n'
         f'@f\n\t%v0 =l copy 0\n{diffs}\tret %v{n}\n',
         'x',
-        lambda x: total * x if x & 255 else -total * x,
+        lambda x: total * x if (x ^ 7) else -total * x,
         ret='l',
     )
     # the same of a plain jnz: the word of a value
     add(
         'spilled_w', 'l %x',
-        f'@start\n\t%m =w and %x, 255\n{live}\tjnz %m, @t, @f\n'
+        f'@start\n\t%m =w xor %x, 7\n{live}\tjnz %m, @t, @f\n'
         f'@t\n\t%s0 =l copy 0\n{sums}\tret %s{n}\n'
         f'@f\n\t%v0 =l copy 0\n{diffs}\tret %v{n}\n',
         'w',
-        lambda x: total * x if x & 255 else -total * x,
+        lambda x: total * x if ((x ^ 7) & M32) else -total * x,
         ret='l',
     )
     return out
@@ -600,6 +603,12 @@ def test_branches_that_test_a_register(tmp_path: ta.Any) -> None:
         if c.tests is None:
             assert not tested, (c.name, body)
             assert any(line.startswith(('cmp\t', 'cmn\t')) for line in body), (c.name, body)
+        elif c.tests == 'tb':
+            assert not tested, (c.name, body)
+            assert any(line.startswith(('tbz\t', 'tbnz\t')) for line in body), (c.name, body)
+        elif c.tests == 'tst':
+            assert not tested, (c.name, body)
+            assert any(line.startswith('tst\t') for line in body), (c.name, body)
         else:
             assert tested == [c.tests], (c.name, body)
             # and nothing is compared with zero for a conditional branch to read

@@ -22,7 +22,7 @@ qfn0:
 	pushq %rsi
 	movq 80(%rbp), %rsi
 	subq $32, %rsp
-	movl $0, %edx
+	xorl %edx, %edx
 	leaq ctoqbestr(%rip), %rcx
 	callq printf
 	subq $-32, %rsp
@@ -49,7 +49,7 @@ qfn1:
 	subq $40, %rsp
 	pushq %rsi
 	movq %r8, -24(%rbp)
-	movss %xmm1, -16(%rbp)
+	movss %xmm1, -4(%rbp)
 	movl %ecx, %esi
 	subq $32, %rsp
 	movl $1, %edx
@@ -59,7 +59,7 @@ qfn1:
 	subq $32, %rsp
 	movl %esi, %ecx
 	callq pw
-	movss -16(%rbp), %xmm0
+	movss -4(%rbp), %xmm0
 	subq $-32, %rsp
 	subq $32, %rsp
 	callq ps
@@ -86,7 +86,7 @@ qfn2:
 	movq %rsp, %rbp
 	subq $40, %rsp
 	pushq %rsi
-	movss %xmm2, -16(%rbp)
+	movss %xmm2, -4(%rbp)
 	movq %rdx, -24(%rbp)
 	movl %ecx, %esi
 	subq $32, %rsp
@@ -101,7 +101,7 @@ qfn2:
 	subq $32, %rsp
 	leaq -24(%rbp), %rcx
 	callq pfi2
-	movss -16(%rbp), %xmm0
+	movss -4(%rbp), %xmm0
 	subq $-32, %rsp
 	subq $32, %rsp
 	callq ps
@@ -125,7 +125,7 @@ qfn3:
 	subq $40, %rsp
 	pushq %rsi
 	movq %r8, -24(%rbp)
-	movss %xmm1, -16(%rbp)
+	movss %xmm1, -4(%rbp)
 	movl %ecx, %esi
 	subq $32, %rsp
 	movl $3, %edx
@@ -135,7 +135,7 @@ qfn3:
 	subq $32, %rsp
 	movl %esi, %ecx
 	callq pw
-	movss -16(%rbp), %xmm0
+	movss -4(%rbp), %xmm0
 	subq $-32, %rsp
 	subq $32, %rsp
 	callq ps
@@ -462,9 +462,7 @@ main:
 	subq $-80, %rsp
 	subq $32, %rsp
 	leaq -16(%rbp), %rcx
-	leaq lb(%rip), %rax
-	addq $0, %rax
-	movq (%rax), %rax
+	movq lb(%rip), %rax
 	movq %rax, -16(%rbp)
 	leaq lb(%rip), %rax
 	addq $8, %rax
@@ -476,9 +474,7 @@ main:
 	movq %rsp, %rax
 	leaq -32(%rbp), %rcx
 	movq %rcx, 56(%rax)
-	leaq lb(%rip), %rcx
-	addq $0, %rcx
-	movq (%rcx), %rcx
+	movq lb(%rip), %rcx
 	movq %rcx, -32(%rbp)
 	leaq lb(%rip), %rcx
 	addq $8, %rcx
@@ -487,19 +483,17 @@ main:
 	movq $0, 48(%rax)
 	movq $0, 40(%rax)
 	movq $0, 32(%rax)
-	movl $0, %r9d
-	movl $0, %r8d
-	movl $0, %edx
-	movl $0, %ecx
+	xorl %r9d, %r9d
+	xorl %r8d, %r8d
+	xorl %edx, %edx
+	xorl %ecx, %ecx
 	callq cfn7
 	subq $-64, %rsp
 	subq $80, %rsp
 	movq %rsp, %rax
 	leaq -48(%rbp), %rcx
 	movq %rcx, 64(%rax)
-	leaq lb(%rip), %rcx
-	addq $0, %rcx
-	movq (%rcx), %rcx
+	movq lb(%rip), %rcx
 	movq %rcx, -48(%rbp)
 	leaq lb(%rip), %rcx
 	addq $8, %rcx
@@ -509,17 +503,15 @@ main:
 	movq $0, 48(%rax)
 	movq $0, 40(%rax)
 	movq $0, 32(%rax)
-	movl $0, %r9d
-	movl $0, %r8d
-	movl $0, %edx
-	movl $0, %ecx
+	xorl %r9d, %r9d
+	xorl %r8d, %r8d
+	xorl %edx, %edx
+	xorl %ecx, %ecx
 	callq cfn8
 	subq $-80, %rsp
 	subq $32, %rsp
 	leaq -72(%rbp), %rcx
-	leaq big(%rip), %rax
-	addq $0, %rax
-	movzbl (%rax), %eax
+	movzbl big(%rip), %eax
 	movb %al, -72(%rbp)
 	leaq big(%rip), %rax
 	addq $1, %rax
@@ -537,9 +529,7 @@ main:
 	movq $1092721050, 72(%rax)
 	leaq -96(%rbp), %rcx
 	movq %rcx, 64(%rax)
-	leaq big(%rip), %rcx
-	addq $0, %rcx
-	movzbl (%rcx), %ecx
+	movzbl big(%rip), %ecx
 	movb %cl, -96(%rbp)
 	leaq big(%rip), %rcx
 	addq $1, %rcx
@@ -553,17 +543,15 @@ main:
 	movq $0, 48(%rax)
 	movq $0, 40(%rax)
 	movq $0, 32(%rax)
-	movl $0, %r9d
-	movl $0, %r8d
-	movl $0, %edx
-	movl $0, %ecx
+	xorl %r9d, %r9d
+	xorl %r8d, %r8d
+	xorl %edx, %edx
+	xorl %ecx, %ecx
 	callq cfn10
 	subq $-96, %rsp
 	subq $32, %rsp
 	leaq -120(%rbp), %rcx
-	leaq ddd(%rip), %rax
-	addq $0, %rax
-	movq (%rax), %rax
+	movq ddd(%rip), %rax
 	movq %rax, -120(%rbp)
 	leaq ddd(%rip), %rax
 	addq $8, %rax
@@ -575,7 +563,7 @@ main:
 	movq %rax, -104(%rbp)
 	callq cfn11
 	subq $-32, %rsp
-	movl $0, %eax
+	xorl %eax, %eax
 	leave
 	ret
 /* end function main */

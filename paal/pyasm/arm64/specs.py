@@ -18,6 +18,7 @@ from .fields import AdrpField
 from .fields import Arm64OperandField
 from .fields import Arm64RelocationKind
 from .fields import BarrierField
+from .fields import BitHighField
 from .fields import BranchField
 from .fields import BtiField
 from .fields import CondField
@@ -289,6 +290,12 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('cbz', 0x34000000, _w(0), BranchField(19)))
     put(_spec('cbnz', 0xb5000000, _x(0), BranchField(19)))
     put(_spec('cbnz', 0x35000000, _w(0), BranchField(19)))
+    put(_spec('tbz', 0x36000000, _w(0), ImmField(19, 5), BranchField(14), priority=10))
+    put(_spec('tbz', 0x36000000, _x(0), ImmField(19, 5), BranchField(14), decode_when=lambda _: False))
+    put(_spec('tbz', 0xb6000000, _x(0), BitHighField(), BranchField(14)))
+    put(_spec('tbnz', 0x37000000, _w(0), ImmField(19, 5), BranchField(14), priority=10))
+    put(_spec('tbnz', 0x37000000, _x(0), ImmField(19, 5), BranchField(14), decode_when=lambda _: False))
+    put(_spec('tbnz', 0xb7000000, _x(0), BitHighField(), BranchField(14)))
     put(_spec('blr', 0xd63f0000, _xo(5)))
     put(_spec('br', 0xd61f0000, _xo(5)))
     put(_spec('ret', 0xd65f03c0, priority=10))
@@ -297,6 +304,10 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     # pc-relative
 
     put(_spec('adrp', 0x90000000, _x(0), AdrpField()))
+    put(_spec('ldr', 0x58000000, _x(0), BranchField(19)))
+    put(_spec('ldr', 0x18000000, _w(0), BranchField(19)))
+    put(_spec('ldr', 0x5c000000, _vd(0), BranchField(19)))
+    put(_spec('ldr', 0x1c000000, _vs(0), BranchField(19)))
 
     # loads and stores - unsigned scaled offset
 
@@ -339,6 +350,8 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('ldp', 0xa9c00000, _x(0), _x(10), MemPairField(8, Arm64MemPreIndex)))
     put(_spec('stp', 0xa8800000, _x(0), _x(10), MemPairField(8, Arm64MemPostIndex)))
     put(_spec('ldp', 0xa8c00000, _x(0), _x(10), MemPairField(8, Arm64MemPostIndex)))
+    put(_spec('stp', 0x6d000000, _vd(0), _vd(10), MemPairField(8, Arm64MemOffset)))
+    put(_spec('ldp', 0x6d400000, _vd(0), _vd(10), MemPairField(8, Arm64MemOffset)))
 
     # acquire/release and exclusives
 

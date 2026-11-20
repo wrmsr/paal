@@ -332,13 +332,14 @@ class _Gvn:
                 a0, a1 = a1, a0
 
         pin = PIN[op]
-        if op == _ONOP or pin == 1 or (pin == 2 and cls >> 1 == 0):
+        if op == _ONOP or pin == 1:
             return
+        int_div = pin == 2 and cls >> 1 == 0
 
         # (when sel instructions are inserted before gvn, we may want to optimize them here: for now a sel is pinned)
         if i.to.type == RTMP and i.to.val == 0:
             check(False)
-        if _ASSOC[op] and cls >> 1 == 0 and a1.type == RCON and a0.type == RTMP and a0.val != 0:
+        if not int_div and _ASSOC[op] and cls >> 1 == 0 and a1.type == RCON and a0.type == RTMP and a0.val != 0:
             self._assoccon(fn, b, i)
 
         r = copy.copyref(fn, b, i, self.con01, self.zeroval)
@@ -350,6 +351,8 @@ class _Gvn:
             if r.type != RTMP or r.val != 0:
                 self._killins(fn, i, r)
                 return
+        if int_div:
+            return
         i1 = self._gvndup(i, True)
         if i1 is not None:
             self._killins(fn, i, i1.to)

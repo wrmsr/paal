@@ -5,14 +5,11 @@ chk:
 	sd fp, -16(sp)
 	sd ra, -8(sp)
 	add fp, sp, -16
-	add sp, sp, -32
-	sd s1, 0(sp)
+	add sp, sp, -16
 	sext.w t0, a0
-	li t1, 8
-	mul t2, t0, t1
+	sll t2, t0, 3
 	sext.w t0, a1
-	li t1, 4
-	mul t3, t0, t1
+	sll t3, t0, 2
 	li t1, 0
 	li t0, 0
 .L1:
@@ -23,44 +20,39 @@ chk:
 	add a2, t5, t2
 	ld a3, 0(a2)
 	sext.w a2, t1
-	li a4, 4
-	mul a4, a2, a4
+	sll a4, a2, 2
 	add a3, a3, a4
 	lw a3, 0(a3)
 	addw t0, a3, t0
-	li a3, 8
-	mul a2, a2, a3
+	sll a2, a2, 3
 	add a2, t5, a2
 	ld a2, 0(a2)
 	add a2, a2, t3
 	lw a2, 0(a2)
 	addw t0, t0, a2
 	addw a2, a0, t1
-	slt a7, a2, t4
-	addw a4, a1, t1
-	slt a3, a4, t4
-	and t4, a7, a3
-	sext.w a5, a2
-	li a2, 8
-	mul a2, a5, a2
-	sext.w a4, a4
-	li a6, 4
-	mul a6, a4, a6
+	slt a4, a2, t4
+	addw a3, a1, t1
+	slt a6, a3, t4
+	and t4, a4, a6
+	sext.w a2, a2
+	sll a2, a2, 3
+	sext.w a3, a3
+	sll a5, a3, 2
 	beqz t4, .L4
 	add t4, t5, a2
 	ld t4, 0(t4)
-	add t4, t4, a6
+	add t4, t4, a5
 	lw t4, 0(t4)
 	addw t0, t0, t4
 .L4:
 	subw t4, a1, t1
-	slt a4, t4, 0
-	xor a4, a4, 1
-	and a7, a7, a4
+	slt a3, t4, 0
+	xor a3, a3, 1
+	and a4, a4, a3
 	sext.w t4, t4
-	li s1, 4
-	mul t4, t4, s1
-	beqz a7, .L6
+	sll t4, t4, 2
+	beqz a4, .L6
 	add a2, t5, a2
 	ld a2, 0(a2)
 	add a2, a2, t4
@@ -68,21 +60,20 @@ chk:
 	addw t0, a2, t0
 .L6:
 	subw a2, a0, t1
-	slt a5, a2, 0
-	xor a5, a5, 1
-	and a7, a3, a5
-	sext.w a3, a2
-	li a2, 8
-	mul a2, a3, a2
-	beqz a7, .L8
-	add a7, t5, a2
-	ld a7, 0(a7)
-	add a6, a6, a7
-	lw a6, 0(a6)
-	addw t0, a6, t0
+	slt a4, a2, 0
+	xor a4, a4, 1
+	and a6, a6, a4
+	sext.w a2, a2
+	sll a2, a2, 3
+	beqz a6, .L8
+	add a6, t5, a2
+	ld a6, 0(a6)
+	add a5, a5, a6
+	lw a5, 0(a5)
+	addw t0, a5, t0
 .L8:
-	and a4, a4, a5
-	beqz a4, .L10
+	and a3, a3, a4
+	beqz a3, .L10
 	add t5, t5, a2
 	ld t5, 0(t5)
 	add t4, t4, t5
@@ -93,7 +84,6 @@ chk:
 	j .L1
 .L11:
 	mv a0, t0
-	ld s1, 0(sp)
 	add sp, fp, 16
 	ld ra, 8(fp)
 	ld fp, 0(fp)
@@ -121,8 +111,7 @@ go:
 	seqz t0, t0
 	bnez t0, .L20
 	sext.w t0, s1
-	li t1, 4
-	mul s2, t0, t1
+	sll s2, t0, 2
 	addw s4, s1, 1
 	li s3, 0
 .L15:
@@ -138,8 +127,7 @@ go:
 	beqz t0, .L18
 	ld t0, glo3
 	sext.w t1, s3
-	li t2, 8
-	mul s5, t1, t2
+	sll s5, t1, 3
 	add t0, t0, s5
 	ld t0, 0(t0)
 	add t1, t0, s2
@@ -207,8 +195,7 @@ main:
 	mv t0, a0
 	ld t1, glo3
 	sext.w t2, s1
-	li t3, 8
-	mul t2, t2, t3
+	sll t2, t2, 3
 	add t1, t1, t2
 	sd t0, 0(t1)
 	addw s1, s1, 1

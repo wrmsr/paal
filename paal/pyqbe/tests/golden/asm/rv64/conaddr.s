@@ -43,8 +43,7 @@ f2:
 	sd ra, -8(sp)
 	add fp, sp, -16
 	add sp, sp, -16
-	li t0, 2
-	mul t0, a1, t0
+	sll t0, a1, 1
 	add t0, a0, t0
 	lla t1, a
 	add t0, t0, t1

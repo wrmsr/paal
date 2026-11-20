@@ -21,9 +21,8 @@ _qfn0:
 	str	d8, [x29, 24]
 	ldr	s8, [x29, 32]
 	sub	sp, sp, #16
-	add	x1, sp, #0
-	mov	w0, #0
-	str	w0, [x1]
+	add	x0, sp, #0
+	str	wzr, [x0]
 	adrp	x0, _ctoqbestr@page
 	add	x0, x0, _ctoqbestr@pageoff
 	bl	_printf
@@ -49,9 +48,7 @@ _qfn1:
 	str	d8, [x29, 32]
 	fmov	s8, s0
 	mov	w19, w0
-	add	x0, x29, #24
-	add	x0, x0, #0
-	str	x1, [x0]
+	str	x1, [x29, 24]
 	sub	sp, sp, #16
 	add	x1, sp, #0
 	mov	w0, #1
@@ -86,9 +83,7 @@ _qfn2:
 	str	d8, [x29, 32]
 	fmov	s8, s0
 	mov	w19, w0
-	add	x0, x29, #24
-	add	x0, x0, #0
-	str	x1, [x0]
+	str	x1, [x29, 24]
 	sub	sp, sp, #16
 	add	x1, sp, #0
 	mov	w0, #2
@@ -123,9 +118,7 @@ _qfn3:
 	str	d8, [x29, 32]
 	fmov	s8, s0
 	mov	w19, w0
-	add	x0, x29, #24
-	add	x0, x0, #0
-	str	x1, [x0]
+	str	x1, [x29, 24]
 	sub	sp, sp, #16
 	add	x1, sp, #0
 	mov	w0, #3
@@ -156,12 +149,8 @@ _qfn4:
 	hint	#34
 	stp	x29, x30, [sp, -32]!
 	mov	x29, sp
-	add	x0, x29, #24
-	add	x0, x0, #4
-	str	s1, [x0]
-	add	x0, x29, #24
-	add	x0, x0, #0
-	str	s0, [x0]
+	str	s1, [x29, 28]
+	str	s0, [x29, 24]
 	sub	sp, sp, #16
 	add	x1, sp, #0
 	mov	w0, #4
@@ -192,7 +181,7 @@ _qfn5:
 	ldr	s8, [x29, 40]
 	sub	sp, sp, #16
 	add	x1, sp, #0
-	mov	w0, #5
+	movz	w0, #5
 	str	w0, [x1]
 	adrp	x0, _ctoqbestr@page
 	add	x0, x0, _ctoqbestr@pageoff
@@ -220,12 +209,8 @@ _qfn6:
 	hint	#34
 	stp	x29, x30, [sp, -32]!
 	mov	x29, sp
-	add	x2, x29, #16
-	add	x2, x2, #8
-	str	x1, [x2]
-	add	x1, x29, #16
-	add	x1, x1, #0
-	str	x0, [x1]
+	str	x1, [x29, 24]
+	str	x0, [x29, 16]
 	sub	sp, sp, #16
 	add	x1, sp, #0
 	mov	w0, #6
@@ -302,7 +287,7 @@ _qfn9:
 	mov	x19, x0
 	sub	sp, sp, #16
 	add	x1, sp, #0
-	mov	w0, #9
+	movz	w0, #9
 	str	w0, [x1]
 	adrp	x0, _ctoqbestr@page
 	add	x0, x0, _ctoqbestr@pageoff
@@ -325,15 +310,14 @@ _qfn10:
 	hint	#34
 	stp	x29, x30, [sp, -48]!
 	mov	x29, sp
-	str	x19, [x29, 40]
-	str	x20, [x29, 32]
+	stp	x20, x19, [x29, #32]
 	str	d8, [x29, 24]
 	ldr	x19, [x29, 56]
 	fmov	s8, s0
 	ldr	x20, [x29, 48]
 	sub	sp, sp, #16
 	add	x1, sp, #0
-	mov	w0, #10
+	movz	w0, #10
 	str	w0, [x1]
 	adrp	x0, _ctoqbestr@page
 	add	x0, x0, _ctoqbestr@pageoff
@@ -348,8 +332,7 @@ _qfn10:
 	adrp	x0, _emptystr@page
 	add	x0, x0, _emptystr@pageoff
 	bl	_puts
-	ldr	x19, [x29, 40]
-	ldr	x20, [x29, 32]
+	ldp	x20, x19, [x29, #32]
 	ldr	d8, [x29, 24]
 	ldp	x29, x30, [sp], 48
 	ret
@@ -362,18 +345,12 @@ _qfn11:
 	hint	#34
 	stp	x29, x30, [sp, -48]!
 	mov	x29, sp
-	add	x0, x29, #24
-	add	x0, x0, #16
-	str	d2, [x0]
-	add	x0, x29, #24
-	add	x0, x0, #8
-	str	d1, [x0]
-	add	x0, x29, #24
-	add	x0, x0, #0
-	str	d0, [x0]
+	str	d2, [x29, 40]
+	str	d1, [x29, 32]
+	str	d0, [x29, 24]
 	sub	sp, sp, #16
 	add	x1, sp, #0
-	mov	w0, #11
+	movz	w0, #11
 	str	w0, [x1]
 	adrp	x0, _ctoqbestr@page
 	add	x0, x0, _ctoqbestr@pageoff
@@ -397,47 +374,31 @@ _main:
 	mov	x29, sp
 	sub	sp, sp, #16
 	add	x0, sp, #0
-	adrp	x1, "Lfp2"@page
-	add	x1, x1, "Lfp2"@pageoff
+	adrp	x1, "Lfp1"@page
+	add	x1, x1, "Lfp1"@pageoff
 	ldr	s0, [x1]
 	str	s0, [x0]
-	adrp	x0, "Lfp1"@page
-	add	x0, x0, "Lfp1"@pageoff
-	ldr	s7, [x0]
-	adrp	x0, "Lfp1"@page
-	add	x0, x0, "Lfp1"@pageoff
-	ldr	s6, [x0]
-	adrp	x0, "Lfp1"@page
-	add	x0, x0, "Lfp1"@pageoff
-	ldr	s5, [x0]
-	adrp	x0, "Lfp1"@page
-	add	x0, x0, "Lfp1"@pageoff
-	ldr	s4, [x0]
-	adrp	x0, "Lfp1"@page
-	add	x0, x0, "Lfp1"@pageoff
-	ldr	s3, [x0]
-	adrp	x0, "Lfp1"@page
-	add	x0, x0, "Lfp1"@pageoff
-	ldr	s2, [x0]
-	adrp	x0, "Lfp1"@page
-	add	x0, x0, "Lfp1"@pageoff
-	ldr	s1, [x0]
-	adrp	x0, "Lfp1"@page
-	add	x0, x0, "Lfp1"@pageoff
-	ldr	s0, [x0]
+	fmov	s7, wzr
+	fmov	s6, wzr
+	fmov	s5, wzr
+	fmov	s4, wzr
+	fmov	s3, wzr
+	fmov	s2, wzr
+	fmov	s1, wzr
+	fmov	s0, wzr
 	bl	_cfn0
 	add	sp, sp, #16
 	adrp	x0, _fi1@page
 	add	x0, x0, _fi1@pageoff
 	add	x0, x0, #0
 	ldr	x1, [x0]
-	adrp	x0, "Lfp3"@page
-	add	x0, x0, "Lfp3"@pageoff
+	adrp	x0, "Lfp2"@page
+	add	x0, x0, "Lfp2"@pageoff
 	ldr	s0, [x0]
 	mov	w0, #1
 	bl	_cfn1
-	adrp	x0, "Lfp4"@page
-	add	x0, x0, "Lfp4"@pageoff
+	adrp	x0, "Lfp3"@page
+	add	x0, x0, "Lfp3"@pageoff
 	ldr	s0, [x0]
 	adrp	x0, _fi2@page
 	add	x0, x0, _fi2@pageoff
@@ -449,8 +410,8 @@ _main:
 	add	x0, x0, _fi3@pageoff
 	add	x0, x0, #0
 	ldr	x1, [x0]
-	adrp	x0, "Lfp3"@page
-	add	x0, x0, "Lfp3"@pageoff
+	adrp	x0, "Lfp2"@page
+	add	x0, x0, "Lfp2"@pageoff
 	ldr	s0, [x0]
 	mov	w0, #1
 	bl	_cfn3
@@ -465,38 +426,23 @@ _main:
 	bl	_cfn4
 	sub	sp, sp, #16
 	add	x0, sp, #8
-	adrp	x1, "Lfp2"@page
-	add	x1, x1, "Lfp2"@pageoff
+	adrp	x1, "Lfp1"@page
+	add	x1, x1, "Lfp1"@pageoff
 	ldr	s0, [x1]
 	str	s0, [x0]
 	add	x1, sp, #0
 	adrp	x0, _ss@page
 	add	x0, x0, _ss@pageoff
-	add	x0, x0, #0
 	ldr	x0, [x0]
-	str	x0, [x1, #0]
-	mov	x0, #10
-	adrp	x1, "Lfp1"@page
-	add	x1, x1, "Lfp1"@pageoff
-	ldr	d6, [x1]
-	adrp	x1, "Lfp1"@page
-	add	x1, x1, "Lfp1"@pageoff
-	ldr	d5, [x1]
-	adrp	x1, "Lfp1"@page
-	add	x1, x1, "Lfp1"@pageoff
-	ldr	d4, [x1]
-	adrp	x1, "Lfp1"@page
-	add	x1, x1, "Lfp1"@pageoff
-	ldr	d3, [x1]
-	adrp	x1, "Lfp1"@page
-	add	x1, x1, "Lfp1"@pageoff
-	ldr	d2, [x1]
-	adrp	x1, "Lfp1"@page
-	add	x1, x1, "Lfp1"@pageoff
-	ldr	d1, [x1]
-	adrp	x1, "Lfp1"@page
-	add	x1, x1, "Lfp1"@pageoff
-	ldr	d0, [x1]
+	str	x0, [x1]
+	movz	x0, #10
+	fmov	d6, xzr
+	fmov	d5, xzr
+	fmov	d4, xzr
+	fmov	d3, xzr
+	fmov	d2, xzr
+	fmov	d1, xzr
+	fmov	d0, xzr
 	bl	_cfn5
 	add	sp, sp, #16
 	adrp	x0, _lb@page
@@ -512,52 +458,47 @@ _main:
 	add	x1, sp, #0
 	adrp	x0, _lb@page
 	add	x0, x0, _lb@pageoff
-	add	x0, x0, #0
 	ldr	x0, [x0]
-	str	x0, [x1, #0]
+	str	x0, [x1]
 	adrp	x0, _lb@page
 	add	x0, x0, _lb@pageoff
 	add	x0, x0, #8
 	ldr	x0, [x0]
 	str	x0, [x1, #8]
-	mov	w6, #0
-	mov	w5, #0
-	mov	w4, #0
-	mov	w3, #0
-	mov	w2, #0
-	mov	w1, #0
-	mov	w0, #0
+	movz	w6, #0
+	movz	w5, #0
+	movz	w4, #0
+	movz	w3, #0
+	movz	w2, #0
+	movz	w1, #0
+	movz	w0, #0
 	bl	_cfn7
 	add	sp, sp, #16
 	sub	sp, sp, #16
 	add	x1, sp, #0
 	adrp	x0, _lb@page
 	add	x0, x0, _lb@pageoff
-	add	x0, x0, #0
 	ldr	x0, [x0]
-	str	x0, [x1, #0]
+	str	x0, [x1]
 	adrp	x0, _lb@page
 	add	x0, x0, _lb@pageoff
 	add	x0, x0, #8
 	ldr	x0, [x0]
 	str	x0, [x1, #8]
-	mov	w7, #0
-	mov	w6, #0
-	mov	w5, #0
-	mov	w4, #0
-	mov	w3, #0
-	mov	w2, #0
-	mov	w1, #0
-	mov	w0, #0
+	movz	w7, #0
+	movz	w6, #0
+	movz	w5, #0
+	movz	w4, #0
+	movz	w3, #0
+	movz	w2, #0
+	movz	w1, #0
+	movz	w0, #0
 	bl	_cfn8
 	add	sp, sp, #16
 	adrp	x0, _big@page
 	add	x0, x0, _big@pageoff
-	add	x0, x0, #0
 	ldrb	w0, [x0]
-	add	x1, x29, #44
-	add	x1, x1, #0
-	strb	w0, [x1]
+	strb	w0, [x29, 44]
 	adrp	x0, _big@page
 	add	x0, x0, _big@pageoff
 	add	x0, x0, #1
@@ -576,11 +517,8 @@ _main:
 	bl	_cfn9
 	adrp	x0, _big@page
 	add	x0, x0, _big@pageoff
-	add	x0, x0, #0
 	ldrb	w0, [x0]
-	add	x1, x29, #24
-	add	x1, x1, #0
-	strb	w0, [x1]
+	strb	w0, [x29, 24]
 	adrp	x0, _big@page
 	add	x0, x0, _big@pageoff
 	add	x0, x0, #1
@@ -597,7 +535,7 @@ _main:
 	str	x0, [x1]
 	sub	sp, sp, #16
 	add	x1, sp, #8
-	mov	x0, #11
+	movz	x0, #11
 	str	x0, [x1]
 	add	x1, sp, #0
 	add	x0, x29, #24
@@ -605,14 +543,14 @@ _main:
 	adrp	x0, "Lfp0"@page
 	add	x0, x0, "Lfp0"@pageoff
 	ldr	s0, [x0]
-	mov	w7, #0
-	mov	w6, #0
-	mov	w5, #0
-	mov	w4, #0
-	mov	w3, #0
-	mov	w2, #0
-	mov	w1, #0
-	mov	w0, #0
+	movz	w7, #0
+	movz	w6, #0
+	movz	w5, #0
+	movz	w4, #0
+	movz	w3, #0
+	movz	w2, #0
+	movz	w1, #0
+	movz	w0, #0
 	bl	_cfn10
 	add	sp, sp, #16
 	adrp	x0, _ddd@page
@@ -628,17 +566,12 @@ _main:
 	add	x0, x0, #0
 	ldr	d0, [x0]
 	bl	_cfn11
-	mov	w0, #0
+	movz	w0, #0
 	ldp	x29, x30, [sp], 64
 	ret
 /* end function main */
 
 /* floating point constants */
-.section __TEXT,__literal8,8byte_literals
-.p2align 3
-Lfp1:
-	.quad 0 /* 0.000000 */
-
 .section __TEXT,__literal4,4byte_literals
 .p2align 2
 Lfp0:
@@ -646,16 +579,16 @@ Lfp0:
 
 .section __TEXT,__literal4,4byte_literals
 .p2align 2
-Lfp2:
+Lfp1:
 	.int 1092511334 /* 9.900000 */
 
 .section __TEXT,__literal4,4byte_literals
 .p2align 2
-Lfp3:
+Lfp2:
 	.int 1074580685 /* 2.200000 */
 
 .section __TEXT,__literal4,4byte_literals
 .p2align 2
-Lfp4:
+Lfp3:
 	.int 1079194419 /* 3.300000 */
 

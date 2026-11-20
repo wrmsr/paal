@@ -3,35 +3,35 @@
 .globl _strspn_
 _strspn_:
 	endbr64
-	movl $0, %edx
+	xorl %edx, %edx
 .p2align 4
-Lbb2:
+Lbb1:
 	movsbl (%rdi), %ecx
-	cmpl $0, %ecx
-	jz Lbb11
+	testl %ecx, %ecx
+	jz Lbb9
 	movq %rsi, %rax
 .p2align 4
-Lbb4:
+Lbb3:
 	movsbl (%rsi), %r8d
-	cmpl $0, %r8d
-	jz Lbb7
+	testl %r8d, %r8d
+	jz Lbb6
 	cmpl %ecx, %r8d
-	jz Lbb7
+	jz Lbb6
 	addq $1, %rsi
-	jmp Lbb4
-Lbb7:
-	cmpl $0, %r8d
-	jz Lbb10
+	jmp Lbb3
+Lbb6:
+	testl %r8d, %r8d
+	jz Lbb8
 	addl $1, %edx
 	addq $1, %rdi
 	movq %rax, %rsi
-	jmp Lbb2
+	jmp Lbb1
+Lbb8:
+	movl %edx, %eax
+	jmp Lbb10
+Lbb9:
+	movl %edx, %eax
 Lbb10:
-	movl %edx, %eax
-	jmp Lbb12
-Lbb11:
-	movl %edx, %eax
-Lbb12:
 	ret
 /* end function strspn_ */
 

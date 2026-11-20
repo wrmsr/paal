@@ -34,10 +34,10 @@ _main:
 	movq %rsp, %rbp
 	subq $8, %rsp
 	pushq %rbx
-	movl $0, %edi
+	xorl %edi, %edi
 	callq _f
 	movl %eax, %ebx
-	movl $0, %edi
+	xorl %edi, %edi
 	callq _f
 	movl %ebx, %eax
 	popq %rbx

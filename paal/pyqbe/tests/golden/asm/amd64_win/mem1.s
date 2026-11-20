@@ -16,7 +16,7 @@ blit:
 	movq %rcx, 1(%rsp)
 	movb $221, 0(%rsp)
 	movl 0(%rsp), %ecx
-	movl %ecx, 0(%rax)
+	movl %ecx, (%rax)
 	movq 4(%rsp), %rcx
 	movq %rcx, 4(%rax)
 	addq $16, %rsp

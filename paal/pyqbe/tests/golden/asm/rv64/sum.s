@@ -15,8 +15,7 @@ sum:
 	li t1, 1
 	subw a1, a1, t1
 	sext.w t1, a1
-	li t2, 4
-	mul t1, t1, t2
+	sll t1, t1, 2
 	add t1, a0, t1
 	lw t1, 0(t1)
 	addw t0, t0, t1

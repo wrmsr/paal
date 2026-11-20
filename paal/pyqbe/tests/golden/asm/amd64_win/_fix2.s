@@ -3,12 +3,12 @@
 test:
 	endbr64
 	movl $1, %eax
-Lbb2:
-	cmpl $0, %eax
-	jnz Lbb4
+Lbb1:
+	testl %eax, %eax
+	jnz Lbb3
 	movl $1, %eax
-	jmp Lbb2
-Lbb4:
+	jmp Lbb1
+Lbb3:
 	ret
 /* end function test */
 

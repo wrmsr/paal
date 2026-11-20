@@ -18,6 +18,7 @@ from ..ops import OFLAG1
 from ..ops import O
 from ..ops import is_xsel
 from ..types import CBITS
+from ..types import KW
 from ..types import MEM
 from ..types import RCON
 from ..types import RTMP
@@ -37,7 +38,12 @@ _LFLAG: tuple[bool, ...] = ()
 
 
 def lea_adds(fn: Fn) -> int:
-    """Rewrite, in place, each integer add that would take a copy to make two-address; how many were."""
+    """
+    Post-RA flag-aware amd64 peepholes run before emission (both text and pyasm):
+    - 3-address integer `add` and `sub reg, imm32` -> `lea` when flags are dead
+    - `mov $0, %reg` -> `xorl %eXX, %eXX` when flags are dead
+    - `cmp $0, %reg` -> `test %reg, %reg` (flag-identical for all integer conditions)
+    """
 
     global _LFLAG  # noqa: PLW0603
     if not _LFLAG:
@@ -46,6 +52,9 @@ def lea_adds(fn: Fn) -> int:
         _LFLAG = tuple(bool(o.lflag) for o in amd64_op())
     lflag = _LFLAG
     add = O.add
+    sub = O.sub
+    copy = O.copy
+    xcmp = O.xcmp
     con = fn.con
     mem = fn.mem
     n = 0
@@ -58,6 +67,14 @@ def lea_adds(fn: Fn) -> int:
             op = i.op
             if OFLAG <= op <= OFLAG1 or is_xsel(op):
                 read = True
+            elif op == xcmp:
+                if kbase(i.cls) == 0 and is_reg(i.arg[1]) and i.arg[0].type == RCON:
+                    c = con[i.arg[0].val]
+                    if c.type == CBITS and c.bits == 0:
+                        i.op = O.xtest
+                        i.arg = [i.arg[1], i.arg[1]]
+                        n += 1
+                read = False
             elif op == add:
                 if not read and kbase(i.cls) == 0 and is_reg(i.to):
                     a0, a1 = i.arg
@@ -69,6 +86,26 @@ def lea_adds(fn: Fn) -> int:
                         i.arg = [MEM(len(mem) - 1), R]
                         n += 1
                 read = False
+            elif op == sub:
+                if not read and kbase(i.cls) == 0 and is_reg(i.to):
+                    a0, a1 = i.arg
+                    if a0.type == RTMP and is_reg(a0) and a0.val != i.to.val and a1.type == RCON:
+                        c = con[a1.val]
+                        if c.type == CBITS and -(1 << 31) < c.bits <= (1 << 31) - 1:
+                            mem.append(Addr(Con(type=CBITS, bits=-c.bits), a0, R, 1))
+                            i.op = O.addr
+                            i.arg = [MEM(len(mem) - 1), R]
+                            n += 1
+                read = False
+            elif op == copy:
+                if not read and kbase(i.cls) == 0 and is_reg(i.to) and i.arg[0].type == RCON:
+                    c = con[i.arg[0].val]
+                    if c.type == CBITS and c.bits == 0:
+                        i.op = O.xor
+                        i.cls = KW
+                        i.arg = [i.to, i.to]
+                        n += 1
+                        read = False
             elif not lflag[op]:
                 read = False
         b = b.link

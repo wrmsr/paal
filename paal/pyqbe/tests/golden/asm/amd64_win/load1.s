@@ -5,7 +5,7 @@ f:
 	endbr64
 	subq $16, %rsp
 	movl $0, 0(%rsp)
-	cmpl $0, %ecx
+	testl %ecx, %ecx
 	leaq 4(%rsp), %rcx
 	leaq 0(%rsp), %rax
 	cmovz %rcx, %rax

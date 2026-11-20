@@ -3,26 +3,23 @@
 .globl _f
 _f:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	mov	x2, x0
-	mov	x0, #42
-L2:
+	movz	x0, #42
+L1:
 	mov	x1, x0
 	sub	x0, x2, #1
-	cbnz	w1, L5
+	cbnz	w1, L4
 	sub	x2, x2, #1
-	cbz	w2, L7
+	cbz	w2, L6
 	mov	x2, x0
-	b	L2
-L5:
+	b	L1
+L4:
 	sub	x2, x2, #1
-	cbz	w2, L7
+	cbz	w2, L6
 	mov	x2, x0
-	b	L2
-L7:
+	b	L1
+L6:
 	mov	x0, x1
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function f */
 

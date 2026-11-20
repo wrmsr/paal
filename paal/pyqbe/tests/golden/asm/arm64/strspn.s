@@ -3,33 +3,30 @@
 .globl strspn_
 strspn_:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
-	mov	w4, #0
-.L2:
+	movz	w4, #0
+.L1:
 	ldrsb	w3, [x0]
-	cbz	w3, .L11
+	cbz	w3, .L9
 	mov	x2, x1
-.L4:
+.L3:
 	ldrsb	w5, [x1]
-	cbz	w5, .L7
+	cbz	w5, .L6
 	cmp	w5, w3
-	beq	.L7
+	beq	.L6
 	add	x1, x1, #1
-	b	.L4
-.L7:
-	cbz	w5, .L10
+	b	.L3
+.L6:
+	cbz	w5, .L8
 	add	w4, w4, #1
 	add	x0, x0, #1
 	mov	x1, x2
-	b	.L2
+	b	.L1
+.L8:
+	mov	w0, w4
+	b	.L10
+.L9:
+	mov	w0, w4
 .L10:
-	mov	w0, w4
-	b	.L12
-.L11:
-	mov	w0, w4
-.L12:
-	ldp	x29, x30, [sp], 16
 	ret
 .type strspn_, @function
 .size strspn_, .-strspn_

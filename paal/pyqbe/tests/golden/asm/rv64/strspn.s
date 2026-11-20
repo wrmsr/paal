@@ -11,7 +11,7 @@ strspn_:
 	lb t1, 0(a0)
 	xor t0, t1, 0
 	snez t0, t0
-	beqz t0, .L10
+	beqz t0, .L9
 	mv t0, a1
 .L3:
 	lb t3, 0(a1)
@@ -26,17 +26,17 @@ strspn_:
 .L6:
 	xor t1, t3, 0
 	snez t1, t1
-	beqz t1, .L9
+	beqz t1, .L8
 	addw t2, t2, 1
 	add a0, a0, 1
 	mv a1, t0
 	j .L1
+.L8:
+	mv a0, t2
+	j .L10
 .L9:
 	mv a0, t2
-	j .L11
 .L10:
-	mv a0, t2
-.L11:
 	add sp, fp, 16
 	ld ra, 8(fp)
 	ld fp, 0(fp)

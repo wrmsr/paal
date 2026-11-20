@@ -93,11 +93,9 @@ _test:
 	bl	_printf
 	add	sp, sp, #16
 	bl	_t2
-	add	x1, x29, #84
-	add	x1, x1, #0
-	str	x0, [x1]
-	add	x0, x29, #84
-	ldr	w0, [x0]
+	add	x17, x29, #84
+	str	x0, [x17]
+	ldr	w0, [x29, 84]
 	sub	sp, sp, #16
 	add	x1, sp, #0
 	str	w0, [x1]
@@ -106,14 +104,10 @@ _test:
 	bl	_printf
 	add	sp, sp, #16
 	bl	_t3
-	add	x1, x29, #76
-	add	x1, x1, #0
-	str	x0, [x1]
-	add	x0, x29, #76
-	ldr	s0, [x0]
-	add	x0, x29, #76
-	add	x0, x0, #4
-	ldr	w0, [x0]
+	add	x17, x29, #76
+	str	x0, [x17]
+	ldr	s0, [x29, 76]
+	ldr	w0, [x29, 80]
 	fcvt	d0, s0
 	sub	sp, sp, #16
 	add	x1, sp, #8
@@ -125,17 +119,10 @@ _test:
 	bl	_printf
 	add	sp, sp, #16
 	bl	_t4
-	add	x2, x29, #144
-	add	x2, x2, #8
-	str	x1, [x2]
-	add	x1, x29, #144
-	add	x1, x1, #0
-	str	x0, [x1]
-	add	x0, x29, #144
-	ldr	w0, [x0]
-	add	x1, x29, #144
-	add	x1, x1, #8
-	ldr	d0, [x1]
+	str	x1, [x29, 152]
+	str	x0, [x29, 144]
+	ldr	w0, [x29, 144]
+	ldr	d0, [x29, 152]
 	sub	sp, sp, #16
 	add	x1, sp, #8
 	str	d0, [x1]
@@ -146,18 +133,11 @@ _test:
 	bl	_printf
 	add	sp, sp, #16
 	bl	_t5
-	add	x2, x29, #128
-	add	x2, x2, #8
-	str	x1, [x2]
-	add	x1, x29, #128
-	add	x1, x1, #0
-	str	x0, [x1]
-	add	x0, x29, #128
-	ldr	s0, [x0]
+	str	x1, [x29, 136]
+	str	x0, [x29, 128]
+	ldr	s0, [x29, 128]
 	fcvt	d0, s0
-	add	x0, x29, #128
-	add	x0, x0, #8
-	ldr	x0, [x0]
+	ldr	x0, [x29, 136]
 	sub	sp, sp, #16
 	add	x1, sp, #8
 	str	x0, [x1]
@@ -168,12 +148,10 @@ _test:
 	bl	_printf
 	add	sp, sp, #16
 	bl	_t6
-	add	x2, x29, #60
-	add	x2, x2, #8
-	str	x1, [x2]
-	add	x1, x29, #60
-	add	x1, x1, #0
-	str	x0, [x1]
+	add	x17, x29, #68
+	str	x1, [x17]
+	add	x17, x29, #60
+	str	x0, [x17]
 	sub	sp, sp, #16
 	add	x1, sp, #0
 	add	x0, x29, #60
@@ -183,18 +161,11 @@ _test:
 	bl	_printf
 	add	sp, sp, #16
 	bl	_t7
-	add	x2, x29, #112
-	add	x2, x2, #8
-	str	x1, [x2]
-	add	x1, x29, #112
-	add	x1, x1, #0
-	str	x0, [x1]
-	add	x0, x29, #112
-	ldr	s0, [x0]
+	str	x1, [x29, 120]
+	str	x0, [x29, 112]
+	ldr	s0, [x29, 112]
 	fcvt	d0, s0
-	add	x0, x29, #112
-	add	x0, x0, #8
-	ldr	d1, [x0]
+	ldr	d1, [x29, 120]
 	sub	sp, sp, #16
 	add	x0, sp, #8
 	str	d1, [x0]
@@ -205,23 +176,14 @@ _test:
 	bl	_printf
 	add	sp, sp, #16
 	bl	_t8
-	add	x2, x29, #44
-	add	x2, x2, #8
-	str	x1, [x2]
-	add	x1, x29, #44
-	add	x1, x1, #0
-	str	x0, [x1]
-	add	x0, x29, #44
-	add	x1, x0, #4
-	add	x0, x29, #44
-	add	x2, x0, #8
-	add	x0, x29, #44
-	add	x3, x0, #12
-	add	x0, x29, #44
-	ldr	w0, [x0]
-	ldr	w1, [x1]
-	ldr	w2, [x2]
-	ldr	w3, [x3]
+	add	x17, x29, #52
+	str	x1, [x17]
+	add	x17, x29, #44
+	str	x0, [x17]
+	ldr	w0, [x29, 44]
+	ldr	w1, [x29, 48]
+	ldr	w2, [x29, 52]
+	ldr	w3, [x29, 56]
 	sub	sp, sp, #32
 	add	x4, sp, #24
 	str	w3, [x4]
@@ -236,14 +198,10 @@ _test:
 	bl	_printf
 	add	sp, sp, #32
 	bl	_t9
-	add	x1, x29, #36
-	add	x1, x1, #0
-	str	x0, [x1]
-	add	x0, x29, #36
-	add	x1, x0, #4
-	add	x0, x29, #36
-	ldr	w0, [x0]
-	ldr	s0, [x1]
+	add	x17, x29, #36
+	str	x0, [x17]
+	ldr	w0, [x29, 36]
+	ldr	s0, [x29, 40]
 	fcvt	d0, s0
 	sub	sp, sp, #16
 	add	x1, sp, #8
@@ -255,14 +213,10 @@ _test:
 	bl	_printf
 	add	sp, sp, #16
 	bl	_ta
-	add	x1, x29, #28
-	add	x1, x1, #0
-	str	x0, [x1]
-	add	x0, x29, #28
-	add	x1, x0, #4
-	add	x0, x29, #28
-	ldrsb	w0, [x0]
-	ldr	s0, [x1]
+	add	x17, x29, #28
+	str	x0, [x17]
+	ldrsb	w0, [x29, 28]
+	ldr	s0, [x29, 32]
 	fcvt	d0, s0
 	sub	sp, sp, #16
 	add	x1, sp, #8
@@ -274,17 +228,13 @@ _test:
 	bl	_printf
 	add	sp, sp, #16
 	bl	_tb
-	add	x1, x29, #20
-	add	x1, x1, #0
-	str	x0, [x1]
+	add	x17, x29, #20
+	str	x0, [x17]
 	add	x0, x29, #20
 	add	x1, x0, #1
-	add	x0, x29, #20
-	add	x2, x0, #4
-	add	x0, x29, #20
-	ldrsb	w0, [x0]
+	ldrsb	w0, [x29, 20]
 	ldrsb	w1, [x1]
-	ldr	s0, [x2]
+	ldr	s0, [x29, 24]
 	fcvt	d0, s0
 	sub	sp, sp, #32
 	add	x2, sp, #16

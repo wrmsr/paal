@@ -3,17 +3,14 @@
 .globl _t0
 _t0:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	mov	w0, #128
 	mov	w2, #256
-L2:
+L1:
 	mov	w1, w2
 	mov	w2, w0
 	lsr	w0, w1, #1
-	cbnz	w0, L2
+	cbnz	w0, L1
 	mov	w0, w1
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function t0 */
 
@@ -22,17 +19,14 @@ L2:
 .globl _t1
 _t1:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	mov	w2, #256
 	mov	w0, #128
-L7:
+L5:
 	mov	w1, w2
 	mov	w2, w0
 	lsr	w0, w1, #1
-	cbnz	w0, L7
+	cbnz	w0, L5
 	mov	w0, w1
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function t1 */
 

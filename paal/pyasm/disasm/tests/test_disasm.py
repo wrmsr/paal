@@ -87,7 +87,7 @@ def test_cstool_cross_check_amd64():
                              next(p for p in corpus_files() if os.path.basename(p) == 'queen.ssa'))
     # capstone and we must agree on instruction boundaries (same instruction count); multi-byte nops both render
     # as some nop, so normalize those out
-    ours = [m for di in disassemble(Arch.AMD64, data) if (m := di.mnemonic) not in ('nopl', 'nopw')]
+    ours = [m for di in disassemble(Arch.AMD64, data) if (m := di.mnemonic) not in ('nop', 'nopl', 'nopw')]
 
     proc = subprocess.run([cstool, 'x64', data.hex()], capture_output=True, check=True, timeout=60)  # noqa: S603
     cap = []

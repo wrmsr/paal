@@ -77,12 +77,12 @@ eq2:
 	setnp %cl
 	movzbl %cl, %ecx
 	andl %ecx, %eax
-	jnz .Lbb12
-	movl $0, %eax
-	jmp .Lbb13
-.Lbb12:
+	jnz .Lbb7
+	xorl %eax, %eax
+	jmp .Lbb8
+.Lbb7:
 	movl $1, %eax
-.Lbb13:
+.Lbb8:
 	ret
 .type eq2, @function
 .size eq2, .-eq2
@@ -99,17 +99,17 @@ eq3:
 	setnp %cl
 	movzbl %cl, %ecx
 	andl %ecx, %eax
-	jnz .Lbb16
-	movl $0, %eax
-	jmp .Lbb17
-.Lbb16:
+	jnz .Lbb11
+	xorl %eax, %eax
+	jmp .Lbb12
+.Lbb11:
 	ucomisd %xmm1, %xmm0
 	setz %al
 	movzbl %al, %eax
 	setnp %cl
 	movzbl %cl, %ecx
 	andl %ecx, %eax
-.Lbb17:
+.Lbb12:
 	ret
 .type eq3, @function
 .size eq3, .-eq3
@@ -142,12 +142,12 @@ ne2:
 	setp %cl
 	movzbl %cl, %ecx
 	orl %ecx, %eax
-	jnz .Lbb22
-	movl $0, %eax
-	jmp .Lbb23
-.Lbb22:
+	jnz .Lbb16
+	xorl %eax, %eax
+	jmp .Lbb17
+.Lbb16:
 	movl $1, %eax
-.Lbb23:
+.Lbb17:
 	ret
 .type ne2, @function
 .size ne2, .-ne2
@@ -164,17 +164,17 @@ ne3:
 	setp %cl
 	movzbl %cl, %ecx
 	orl %ecx, %eax
-	jnz .Lbb26
-	movl $0, %eax
-	jmp .Lbb27
-.Lbb26:
+	jnz .Lbb20
+	xorl %eax, %eax
+	jmp .Lbb21
+.Lbb20:
 	ucomisd %xmm1, %xmm0
 	setnz %al
 	movzbl %al, %eax
 	setp %cl
 	movzbl %cl, %ecx
 	orl %ecx, %eax
-.Lbb27:
+.Lbb21:
 	ret
 .type ne3, @function
 .size ne3, .-ne3

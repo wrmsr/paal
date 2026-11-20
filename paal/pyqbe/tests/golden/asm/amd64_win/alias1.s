@@ -12,7 +12,7 @@ Lbb1:
 	cmpl $5, %eax
 	leaq 4(%rsp), %rax
 	jnz Lbb1
-	movl $0, %eax
+	xorl %eax, %eax
 	addq $16, %rsp
 	ret
 /* end function main */

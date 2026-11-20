@@ -20,7 +20,7 @@ qfn0:
 	mov	x29, sp
 	str	d8, [x29, 24]
 	ldr	s8, [x29, 32]
-	mov	w1, #0
+	movz	w1, #0
 	adrp	x0, ctoqbestr
 	add	x0, x0, #:lo12:ctoqbestr
 	bl	printf
@@ -47,9 +47,7 @@ qfn1:
 	str	d8, [x29, 32]
 	fmov	s8, s0
 	mov	w19, w0
-	add	x0, x29, #24
-	add	x0, x0, #0
-	str	x1, [x0]
+	str	x1, [x29, 24]
 	mov	w1, #1
 	adrp	x0, ctoqbestr
 	add	x0, x0, #:lo12:ctoqbestr
@@ -82,9 +80,7 @@ qfn2:
 	str	d8, [x29, 32]
 	fmov	s8, s0
 	mov	w19, w0
-	add	x0, x29, #24
-	add	x0, x0, #0
-	str	x1, [x0]
+	str	x1, [x29, 24]
 	mov	w1, #2
 	adrp	x0, ctoqbestr
 	add	x0, x0, #:lo12:ctoqbestr
@@ -117,9 +113,7 @@ qfn3:
 	str	d8, [x29, 32]
 	fmov	s8, s0
 	mov	w19, w0
-	add	x0, x29, #24
-	add	x0, x0, #0
-	str	x1, [x0]
+	str	x1, [x29, 24]
 	mov	w1, #3
 	adrp	x0, ctoqbestr
 	add	x0, x0, #:lo12:ctoqbestr
@@ -148,12 +142,8 @@ qfn4:
 	hint	#34
 	stp	x29, x30, [sp, -32]!
 	mov	x29, sp
-	add	x0, x29, #24
-	add	x0, x0, #4
-	str	s1, [x0]
-	add	x0, x29, #24
-	add	x0, x0, #0
-	str	s0, [x0]
+	str	s1, [x29, 28]
+	str	s0, [x29, 24]
 	mov	w1, #4
 	adrp	x0, ctoqbestr
 	add	x0, x0, #:lo12:ctoqbestr
@@ -180,7 +170,7 @@ qfn5:
 	str	d8, [x29, 16]
 	mov	x19, x0
 	ldr	s8, [x29, 40]
-	mov	w1, #5
+	movz	w1, #5
 	adrp	x0, ctoqbestr
 	add	x0, x0, #:lo12:ctoqbestr
 	bl	printf
@@ -208,12 +198,8 @@ qfn6:
 	hint	#34
 	stp	x29, x30, [sp, -32]!
 	mov	x29, sp
-	add	x2, x29, #16
-	add	x2, x2, #8
-	str	x1, [x2]
-	add	x1, x29, #16
-	add	x1, x1, #0
-	str	x0, [x1]
+	str	x1, [x29, 24]
+	str	x0, [x29, 16]
 	mov	w1, #6
 	adrp	x0, ctoqbestr
 	add	x0, x0, #:lo12:ctoqbestr
@@ -282,7 +268,7 @@ qfn9:
 	mov	x29, sp
 	str	x19, [x29, 24]
 	mov	x19, x0
-	mov	w1, #9
+	movz	w1, #9
 	adrp	x0, ctoqbestr
 	add	x0, x0, #:lo12:ctoqbestr
 	bl	printf
@@ -305,13 +291,12 @@ qfn10:
 	hint	#34
 	stp	x29, x30, [sp, -48]!
 	mov	x29, sp
-	str	x19, [x29, 40]
-	str	x20, [x29, 32]
+	stp	x20, x19, [x29, #32]
 	str	d8, [x29, 24]
 	ldr	x19, [x29, 56]
 	fmov	s8, s0
 	ldr	x20, [x29, 48]
-	mov	w1, #10
+	movz	w1, #10
 	adrp	x0, ctoqbestr
 	add	x0, x0, #:lo12:ctoqbestr
 	bl	printf
@@ -324,8 +309,7 @@ qfn10:
 	adrp	x0, emptystr
 	add	x0, x0, #:lo12:emptystr
 	bl	puts
-	ldr	x19, [x29, 40]
-	ldr	x20, [x29, 32]
+	ldp	x20, x19, [x29, #32]
 	ldr	d8, [x29, 24]
 	ldp	x29, x30, [sp], 48
 	ret
@@ -340,16 +324,10 @@ qfn11:
 	hint	#34
 	stp	x29, x30, [sp, -48]!
 	mov	x29, sp
-	add	x0, x29, #24
-	add	x0, x0, #16
-	str	d2, [x0]
-	add	x0, x29, #24
-	add	x0, x0, #8
-	str	d1, [x0]
-	add	x0, x29, #24
-	add	x0, x0, #0
-	str	d0, [x0]
-	mov	w1, #11
+	str	d2, [x29, 40]
+	str	d1, [x29, 32]
+	str	d0, [x29, 24]
+	movz	w1, #11
 	adrp	x0, ctoqbestr
 	add	x0, x0, #:lo12:ctoqbestr
 	bl	printf
@@ -373,47 +351,31 @@ main:
 	mov	x29, sp
 	sub	sp, sp, #16
 	add	x0, sp, #0
-	adrp	x1, ".Lfp2"
-	add	x1, x1, #:lo12:".Lfp2"
+	adrp	x1, ".Lfp1"
+	add	x1, x1, #:lo12:".Lfp1"
 	ldr	s0, [x1]
 	str	s0, [x0]
-	adrp	x0, ".Lfp1"
-	add	x0, x0, #:lo12:".Lfp1"
-	ldr	s7, [x0]
-	adrp	x0, ".Lfp1"
-	add	x0, x0, #:lo12:".Lfp1"
-	ldr	s6, [x0]
-	adrp	x0, ".Lfp1"
-	add	x0, x0, #:lo12:".Lfp1"
-	ldr	s5, [x0]
-	adrp	x0, ".Lfp1"
-	add	x0, x0, #:lo12:".Lfp1"
-	ldr	s4, [x0]
-	adrp	x0, ".Lfp1"
-	add	x0, x0, #:lo12:".Lfp1"
-	ldr	s3, [x0]
-	adrp	x0, ".Lfp1"
-	add	x0, x0, #:lo12:".Lfp1"
-	ldr	s2, [x0]
-	adrp	x0, ".Lfp1"
-	add	x0, x0, #:lo12:".Lfp1"
-	ldr	s1, [x0]
-	adrp	x0, ".Lfp1"
-	add	x0, x0, #:lo12:".Lfp1"
-	ldr	s0, [x0]
+	fmov	s7, wzr
+	fmov	s6, wzr
+	fmov	s5, wzr
+	fmov	s4, wzr
+	fmov	s3, wzr
+	fmov	s2, wzr
+	fmov	s1, wzr
+	fmov	s0, wzr
 	bl	cfn0
 	add	sp, sp, #16
 	adrp	x0, fi1
 	add	x0, x0, #:lo12:fi1
 	add	x0, x0, #0
 	ldr	x1, [x0]
-	adrp	x0, ".Lfp3"
-	add	x0, x0, #:lo12:".Lfp3"
+	adrp	x0, ".Lfp2"
+	add	x0, x0, #:lo12:".Lfp2"
 	ldr	s0, [x0]
 	mov	w0, #1
 	bl	cfn1
-	adrp	x0, ".Lfp4"
-	add	x0, x0, #:lo12:".Lfp4"
+	adrp	x0, ".Lfp3"
+	add	x0, x0, #:lo12:".Lfp3"
 	ldr	s0, [x0]
 	adrp	x0, fi2
 	add	x0, x0, #:lo12:fi2
@@ -425,8 +387,8 @@ main:
 	add	x0, x0, #:lo12:fi3
 	add	x0, x0, #0
 	ldr	x1, [x0]
-	adrp	x0, ".Lfp3"
-	add	x0, x0, #:lo12:".Lfp3"
+	adrp	x0, ".Lfp2"
+	add	x0, x0, #:lo12:".Lfp2"
 	ldr	s0, [x0]
 	mov	w0, #1
 	bl	cfn3
@@ -441,38 +403,23 @@ main:
 	bl	cfn4
 	sub	sp, sp, #16
 	add	x0, sp, #8
-	adrp	x1, ".Lfp2"
-	add	x1, x1, #:lo12:".Lfp2"
+	adrp	x1, ".Lfp1"
+	add	x1, x1, #:lo12:".Lfp1"
 	ldr	s0, [x1]
 	str	s0, [x0]
 	add	x1, sp, #0
 	adrp	x0, ss
 	add	x0, x0, #:lo12:ss
-	add	x0, x0, #0
 	ldr	x0, [x0]
-	str	x0, [x1, #0]
-	mov	x0, #10
-	adrp	x1, ".Lfp1"
-	add	x1, x1, #:lo12:".Lfp1"
-	ldr	d6, [x1]
-	adrp	x1, ".Lfp1"
-	add	x1, x1, #:lo12:".Lfp1"
-	ldr	d5, [x1]
-	adrp	x1, ".Lfp1"
-	add	x1, x1, #:lo12:".Lfp1"
-	ldr	d4, [x1]
-	adrp	x1, ".Lfp1"
-	add	x1, x1, #:lo12:".Lfp1"
-	ldr	d3, [x1]
-	adrp	x1, ".Lfp1"
-	add	x1, x1, #:lo12:".Lfp1"
-	ldr	d2, [x1]
-	adrp	x1, ".Lfp1"
-	add	x1, x1, #:lo12:".Lfp1"
-	ldr	d1, [x1]
-	adrp	x1, ".Lfp1"
-	add	x1, x1, #:lo12:".Lfp1"
-	ldr	d0, [x1]
+	str	x0, [x1]
+	movz	x0, #10
+	fmov	d6, xzr
+	fmov	d5, xzr
+	fmov	d4, xzr
+	fmov	d3, xzr
+	fmov	d2, xzr
+	fmov	d1, xzr
+	fmov	d0, xzr
 	bl	cfn5
 	add	sp, sp, #16
 	adrp	x0, lb
@@ -488,52 +435,47 @@ main:
 	add	x1, sp, #0
 	adrp	x0, lb
 	add	x0, x0, #:lo12:lb
-	add	x0, x0, #0
 	ldr	x0, [x0]
-	str	x0, [x1, #0]
+	str	x0, [x1]
 	adrp	x0, lb
 	add	x0, x0, #:lo12:lb
 	add	x0, x0, #8
 	ldr	x0, [x0]
 	str	x0, [x1, #8]
-	mov	w6, #0
-	mov	w5, #0
-	mov	w4, #0
-	mov	w3, #0
-	mov	w2, #0
-	mov	w1, #0
-	mov	w0, #0
+	movz	w6, #0
+	movz	w5, #0
+	movz	w4, #0
+	movz	w3, #0
+	movz	w2, #0
+	movz	w1, #0
+	movz	w0, #0
 	bl	cfn7
 	add	sp, sp, #16
 	sub	sp, sp, #16
 	add	x1, sp, #0
 	adrp	x0, lb
 	add	x0, x0, #:lo12:lb
-	add	x0, x0, #0
 	ldr	x0, [x0]
-	str	x0, [x1, #0]
+	str	x0, [x1]
 	adrp	x0, lb
 	add	x0, x0, #:lo12:lb
 	add	x0, x0, #8
 	ldr	x0, [x0]
 	str	x0, [x1, #8]
-	mov	w7, #0
-	mov	w6, #0
-	mov	w5, #0
-	mov	w4, #0
-	mov	w3, #0
-	mov	w2, #0
-	mov	w1, #0
-	mov	w0, #0
+	movz	w7, #0
+	movz	w6, #0
+	movz	w5, #0
+	movz	w4, #0
+	movz	w3, #0
+	movz	w2, #0
+	movz	w1, #0
+	movz	w0, #0
 	bl	cfn8
 	add	sp, sp, #16
 	adrp	x0, big
 	add	x0, x0, #:lo12:big
-	add	x0, x0, #0
 	ldrb	w0, [x0]
-	add	x1, x29, #44
-	add	x1, x1, #0
-	strb	w0, [x1]
+	strb	w0, [x29, 44]
 	adrp	x0, big
 	add	x0, x0, #:lo12:big
 	add	x0, x0, #1
@@ -552,11 +494,8 @@ main:
 	bl	cfn9
 	adrp	x0, big
 	add	x0, x0, #:lo12:big
-	add	x0, x0, #0
 	ldrb	w0, [x0]
-	add	x1, x29, #24
-	add	x1, x1, #0
-	strb	w0, [x1]
+	strb	w0, [x29, 24]
 	adrp	x0, big
 	add	x0, x0, #:lo12:big
 	add	x0, x0, #1
@@ -573,7 +512,7 @@ main:
 	str	x0, [x1]
 	sub	sp, sp, #16
 	add	x1, sp, #8
-	mov	x0, #11
+	movz	x0, #11
 	str	x0, [x1]
 	add	x1, sp, #0
 	add	x0, x29, #24
@@ -581,14 +520,14 @@ main:
 	adrp	x0, ".Lfp0"
 	add	x0, x0, #:lo12:".Lfp0"
 	ldr	s0, [x0]
-	mov	w7, #0
-	mov	w6, #0
-	mov	w5, #0
-	mov	w4, #0
-	mov	w3, #0
-	mov	w2, #0
-	mov	w1, #0
-	mov	w0, #0
+	movz	w7, #0
+	movz	w6, #0
+	movz	w5, #0
+	movz	w4, #0
+	movz	w3, #0
+	movz	w2, #0
+	movz	w1, #0
+	movz	w0, #0
 	bl	cfn10
 	add	sp, sp, #16
 	adrp	x0, ddd
@@ -604,7 +543,7 @@ main:
 	add	x0, x0, #0
 	ldr	d0, [x0]
 	bl	cfn11
-	mov	w0, #0
+	movz	w0, #0
 	ldp	x29, x30, [sp], 64
 	ret
 .type main, @function
@@ -613,28 +552,23 @@ main:
 
 /* floating point constants */
 .section .rodata
-.p2align 3
-.Lfp1:
-	.quad 0 /* 0.000000 */
-
-.section .rodata
 .p2align 2
 .Lfp0:
 	.int 1092721050 /* 10.100000 */
 
 .section .rodata
 .p2align 2
-.Lfp2:
+.Lfp1:
 	.int 1092511334 /* 9.900000 */
 
 .section .rodata
 .p2align 2
-.Lfp3:
+.Lfp2:
 	.int 1074580685 /* 2.200000 */
 
 .section .rodata
 .p2align 2
-.Lfp4:
+.Lfp3:
 	.int 1079194419 /* 3.300000 */
 
 .section .note.GNU-stack,"",@progbits

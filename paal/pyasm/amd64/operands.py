@@ -34,7 +34,7 @@ class Amd64Memory:
     base: Amd64Register | None = None
     index: Amd64Register | None = None
     scale: int = 1
-    disp: int | SymbolRef = 0
+    disp: int | Label | SymbolRef = 0
 
     def __post_init__(self) -> None:
         check.arg(self.scale in (1, 2, 4, 8), lambda: f'invalid scale: {self.scale}')
@@ -46,6 +46,8 @@ class Amd64Memory:
             check.arg(self.base.cls is Amd64RegisterClass.GPR and self.base.width == 64)
         if self.base is RIP:
             check.arg(self.index is None, 'rip-relative addressing takes no index')
+        else:
+            check.arg(not isinstance(self.disp, Label), 'label displacement requires rip-relative addressing')
 
     @property
     def is_rip_relative(self) -> bool:
@@ -57,10 +59,10 @@ def mem(
         base: Amd64Register | None = None,
         index: Amd64Register | None = None,
         scale: int = 1,
-        disp: int | SymbolRef = 0,
+        disp: int | Label | SymbolRef = 0,
 ) -> Amd64Memory:
     return Amd64Memory(base, index, scale, disp)
 
 
-def rip(disp: int | SymbolRef) -> Amd64Memory:
+def rip(disp: int | Label | SymbolRef) -> Amd64Memory:
     return Amd64Memory(RIP, None, 1, disp)

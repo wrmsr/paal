@@ -3,7 +3,7 @@
 .globl chacha20_rounds_qbe
 chacha20_rounds_qbe:
 	endbr64
-	subq $48, %rsp
+	subq $32, %rsp
 	pushq %rbx
 	pushq %r12
 	pushq %r13
@@ -12,351 +12,337 @@ chacha20_rounds_qbe:
 	pushq %rsi
 	pushq %rdi
 	movq %rdx, %rdi
-	movq %rcx, 56(%rsp)
+	movq %rcx, 80(%rsp)
 	movl (%rdi), %eax
 	movl 4(%rdi), %esi
 	movl 8(%rdi), %r9d
 	movl 12(%rdi), %ebx
-	movl 16(%rdi), %r11d
+	movl 16(%rdi), %ecx
 	movl 20(%rdi), %r14d
-	movl 24(%rdi), %r8d
+	movl %ebx, %r8d
+	movl 24(%rdi), %ebx
 	movl 28(%rdi), %r15d
-	movl 32(%rdi), %ecx
+	movl 32(%rdi), %r11d
 	movl 36(%rdi), %r13d
 	movl 40(%rdi), %edx
 	movl 44(%rdi), %r12d
 	movl 48(%rdi), %r10d
-	movl %r10d, 64(%rsp)
+	movl %r10d, 60(%rsp)
 	movl 52(%rdi), %r10d
-	movl %r10d, 68(%rsp)
+	movl %r10d, 64(%rsp)
 	movl 56(%rdi), %r10d
-	movl %r10d, 72(%rsp)
+	movl %r10d, 56(%rsp)
 	movl 60(%rdi), %edi
-	movl %edi, 76(%rsp)
-	movl 68(%rsp), %r10d
-	movl 64(%rsp), %edi
-	movl %ebx, 64(%rsp)
-	movl %r12d, 68(%rsp)
-	movl 72(%rsp), %r12d
-	movss 76(%rsp), %xmm15
-	movss %xmm15, 72(%rsp)
-	movl $10, 76(%rsp)
-Lbb2:
-	addl %r11d, %eax
-	movl %edi, %ebx
-	xorl %eax, %ebx
-	movl %ebx, %edi
+	movl %edi, 72(%rsp)
+	movl 64(%rsp), %r10d
+	movl 60(%rsp), %edi
+	movl %r8d, 68(%rsp)
+	movl %r12d, 64(%rsp)
+	movl 56(%rsp), %r12d
+	movss 72(%rsp), %xmm15
+	movss %xmm15, 60(%rsp)
+	movl $10, 72(%rsp)
+Lbb1:
+	addl %ecx, %eax
+	movl %edi, %r8d
+	xorl %eax, %r8d
+	movl %r8d, %edi
 	shll $16, %edi
-	shrl $16, %ebx
-	xorl %ebx, %edi
-	addl %edi, %ecx
-	movl %r11d, %ebx
-	xorl %ecx, %ebx
-	movl %ebx, %r11d
-	shll $12, %r11d
-	shrl $20, %ebx
-	xorl %r11d, %ebx
-	addl %ebx, %eax
-	movl %edi, %r11d
-	xorl %eax, %r11d
-	movl %esi, %edi
-	movl %r11d, %esi
-	shll $8, %esi
-	shrl $24, %r11d
-	xorl %r11d, %esi
-	movl %r10d, %r11d
-	leal (%rcx, %rsi, 1), %r10d
-	movl %r14d, %ecx
-	movl %ebx, %r14d
-	xorl %r10d, %r14d
-	movl %r14d, %ebx
-	shll $7, %ebx
-	shrl $25, %r14d
-	xorl %ebx, %r14d
-	addl %ecx, %edi
-	movl %r11d, %ebx
-	xorl %edi, %ebx
-	movl %ebx, %r11d
-	shll $16, %r11d
-	shrl $16, %ebx
-	xorl %ebx, %r11d
-	leal (%r13, %r11, 1), %ebx
-	movl %ecx, %r13d
-	xorl %ebx, %r13d
-	movl %r13d, %ecx
-	shll $12, %ecx
-	shrl $20, %r13d
-	xorl %r13d, %ecx
-	addl %ecx, %edi
-	movl %r11d, %r13d
-	xorl %edi, %r13d
-	movl %r9d, %r11d
-	movl %r13d, %r9d
-	shll $8, %r9d
-	shrl $24, %r13d
-	xorl %r13d, %r9d
-	leal (%rbx, %r9, 1), %r13d
-	movl %ecx, %ebx
-	xorl %r13d, %ebx
-	movl %edx, %ecx
-	movl %ebx, %edx
-	shll $7, %edx
-	shrl $25, %ebx
-	xorl %ebx, %edx
-	addl %r8d, %r11d
-	xorl %r11d, %r12d
-	movl %r12d, %ebx
-	shll $16, %ebx
-	shrl $16, %r12d
-	xorl %r12d, %ebx
-	addl %ebx, %ecx
-	movl %r8d, %r12d
-	xorl %ecx, %r12d
-	movl %r12d, %r8d
+	shrl $16, %r8d
+	xorl %r8d, %edi
+	addl %edi, %r11d
+	xorl %r11d, %ecx
+	movl %ecx, %r8d
 	shll $12, %r8d
-	shrl $20, %r12d
-	xorl %r12d, %r8d
-	addl %r8d, %r11d
-	movl %ebx, %r12d
-	xorl %r11d, %r12d
-	movl %r12d, %ebx
-	shll $8, %ebx
-	shrl $24, %r12d
-	xorl %ebx, %r12d
-	addl %r12d, %ecx
-	movl %r8d, %ebx
-	xorl %ecx, %ebx
-	movl %ebx, %r8d
-	shll $7, %r8d
+	shrl $20, %ecx
+	xorl %ecx, %r8d
+	addl %r8d, %eax
+	xorl %eax, %edi
+	movl %esi, %ecx
+	movl %edi, %esi
+	shll $8, %esi
+	shrl $24, %edi
+	xorl %edi, %esi
+	addl %esi, %r11d
+	xorl %r11d, %r8d
+	movl %r12d, %edi
+	movl %r8d, %r12d
+	shll $7, %r12d
+	shrl $25, %r8d
+	xorl %r8d, %r12d
+	leal (%r14, %rcx, 1), %r8d
+	xorl %r8d, %r10d
+	movl %r10d, %ecx
+	shll $16, %ecx
+	shrl $16, %r10d
+	xorl %r10d, %ecx
+	addl %ecx, %r13d
+	movl %r14d, %r10d
+	xorl %r13d, %r10d
+	movl %r10d, %r14d
+	shll $12, %r14d
+	shrl $20, %r10d
+	xorl %r10d, %r14d
+	addl %r14d, %r8d
+	xorl %r8d, %ecx
+	movl %r9d, %r10d
+	movl %ecx, %r9d
+	shll $8, %r9d
+	shrl $24, %ecx
+	xorl %ecx, %r9d
+	addl %r9d, %r13d
+	xorl %r13d, %r14d
+	movl %r14d, %ecx
+	shll $7, %ecx
+	shrl $25, %r14d
+	xorl %r14d, %ecx
+	addl %ebx, %r10d
+	movl %edi, %r14d
+	xorl %r10d, %r14d
+	movl %r14d, %edi
+	shll $16, %edi
+	shrl $16, %r14d
+	xorl %r14d, %edi
+	addl %edi, %edx
+	movl %ebx, %r14d
+	xorl %edx, %r14d
+	movl %r14d, %ebx
+	shll $12, %ebx
+	shrl $20, %r14d
+	xorl %r14d, %ebx
+	addl %ebx, %r10d
+	xorl %r10d, %edi
+	movl %edi, %r14d
+	shll $8, %r14d
+	shrl $24, %edi
+	xorl %edi, %r14d
+	addl %r14d, %edx
+	xorl %edx, %ebx
+	movl %ebx, %edi
+	shll $7, %edi
 	shrl $25, %ebx
-	xorl %ebx, %r8d
+	xorl %ebx, %edi
 	movl %r15d, %ebx
-	addl 64(%rsp), %ebx
-	movl %ebx, 80(%rsp)
-	movl 72(%rsp), %ebx
-	xorl 80(%rsp), %ebx
-	movl %ebx, 84(%rsp)
-	movl 84(%rsp), %ebx
+	addl 68(%rsp), %ebx
+	movl %ebx, 68(%rsp)
+	movl 60(%rsp), %ebx
+	xorl 68(%rsp), %ebx
+	movl %ebx, 56(%rsp)
+	movl 56(%rsp), %ebx
 	shll $16, %ebx
-	movl %ebx, 88(%rsp)
-	movl 84(%rsp), %ebx
+	movl %ebx, 60(%rsp)
+	movl 56(%rsp), %ebx
 	shrl $16, %ebx
-	movl %ebx, 84(%rsp)
-	movl 88(%rsp), %ebx
-	xorl 84(%rsp), %ebx
-	movl %ebx, 84(%rsp)
-	movl 68(%rsp), %ebx
-	addl 84(%rsp), %ebx
-	movl %ebx, 88(%rsp)
+	movl %ebx, 56(%rsp)
+	movl 60(%rsp), %ebx
+	xorl 56(%rsp), %ebx
+	movl %ebx, 60(%rsp)
+	movl 64(%rsp), %ebx
+	addl 60(%rsp), %ebx
+	movl %ebx, 64(%rsp)
 	movl %r15d, %ebx
-	xorl 88(%rsp), %ebx
-	movl %ebx, 92(%rsp)
-	movl 80(%rsp), %ebx
-	movl 92(%rsp), %r15d
+	xorl 64(%rsp), %ebx
+	movl %ebx, 56(%rsp)
+	movl 68(%rsp), %ebx
+	movl 56(%rsp), %r15d
 	shll $12, %r15d
-	movl %r15d, 80(%rsp)
-	movl 92(%rsp), %r15d
+	movl %r15d, 68(%rsp)
+	movl 56(%rsp), %r15d
 	shrl $20, %r15d
-	movl %r15d, 92(%rsp)
-	movl 80(%rsp), %r15d
-	xorl 92(%rsp), %r15d
-	movl %r15d, 80(%rsp)
-	addl 80(%rsp), %ebx
-	movl %ebx, 92(%rsp)
-	movl 84(%rsp), %ebx
-	xorl 92(%rsp), %ebx
-	movl %ebx, 84(%rsp)
-	movl 88(%rsp), %ebx
-	movl 84(%rsp), %r15d
+	movl %r15d, 56(%rsp)
+	movl 68(%rsp), %r15d
+	xorl 56(%rsp), %r15d
+	movl %r15d, 56(%rsp)
+	addl 56(%rsp), %ebx
+	movl %ebx, 68(%rsp)
+	movl 60(%rsp), %ebx
+	xorl 68(%rsp), %ebx
+	movl %ebx, 60(%rsp)
+	movl 64(%rsp), %ebx
+	movl 60(%rsp), %r15d
 	shll $8, %r15d
-	movl %r15d, 88(%rsp)
-	movl 84(%rsp), %r15d
+	movl %r15d, 64(%rsp)
+	movl 60(%rsp), %r15d
 	shrl $24, %r15d
-	movl %r15d, 84(%rsp)
-	movl 88(%rsp), %r15d
-	xorl 84(%rsp), %r15d
-	movl %r15d, 84(%rsp)
-	addl 84(%rsp), %ebx
-	movl %ebx, 88(%rsp)
-	movl 80(%rsp), %ebx
-	xorl 88(%rsp), %ebx
-	movl %ebx, 80(%rsp)
-	movl 92(%rsp), %ebx
-	movl 80(%rsp), %r15d
+	movl %r15d, 60(%rsp)
+	movl 64(%rsp), %r15d
+	xorl 60(%rsp), %r15d
+	movl %r15d, 64(%rsp)
+	addl 64(%rsp), %ebx
+	movl %ebx, 60(%rsp)
+	movl 56(%rsp), %ebx
+	xorl 60(%rsp), %ebx
+	movl %ebx, 56(%rsp)
+	movl 68(%rsp), %ebx
+	movl 56(%rsp), %r15d
 	shll $7, %r15d
-	movl %r15d, 92(%rsp)
-	movl 80(%rsp), %r15d
+	movl %r15d, 68(%rsp)
+	movl 56(%rsp), %r15d
 	shrl $25, %r15d
-	movl %r15d, 80(%rsp)
-	movl 92(%rsp), %r15d
-	xorl 80(%rsp), %r15d
-	movl %r15d, 80(%rsp)
-	addl %edx, %eax
-	movl %eax, 92(%rsp)
-	movl 84(%rsp), %eax
-	xorl 92(%rsp), %eax
-	movl %eax, 84(%rsp)
-	movl 92(%rsp), %eax
-	movl 84(%rsp), %r15d
+	movl %r15d, 56(%rsp)
+	movl 68(%rsp), %r15d
+	xorl 56(%rsp), %r15d
+	movl %r15d, 56(%rsp)
+	addl %ecx, %eax
+	movl %eax, 68(%rsp)
+	movl 64(%rsp), %eax
+	xorl 68(%rsp), %eax
+	movl %eax, 64(%rsp)
+	movl 68(%rsp), %eax
+	movl 64(%rsp), %r15d
 	shll $16, %r15d
-	movl %r15d, 92(%rsp)
-	movl 84(%rsp), %r15d
+	movl %r15d, 68(%rsp)
+	movl 64(%rsp), %r15d
 	shrl $16, %r15d
-	movl %r15d, 84(%rsp)
-	movl 92(%rsp), %r15d
-	xorl 84(%rsp), %r15d
-	movl %r15d, 84(%rsp)
-	addl 84(%rsp), %ecx
-	movl %ecx, 92(%rsp)
-	movl 84(%rsp), %ecx
-	xorl 92(%rsp), %edx
-	movl %edx, 84(%rsp)
-	movl 92(%rsp), %edx
-	movl 84(%rsp), %r15d
-	shll $12, %r15d
-	movl %r15d, 92(%rsp)
-	movl 84(%rsp), %r15d
-	shrl $20, %r15d
-	movl %r15d, 84(%rsp)
-	movl 92(%rsp), %r15d
-	xorl 84(%rsp), %r15d
-	movl %r15d, 84(%rsp)
-	addl %r15d, %eax
-	movl %ecx, %r15d
+	movl %r15d, 64(%rsp)
+	movl 68(%rsp), %r15d
+	xorl 64(%rsp), %r15d
+	movl %r15d, 64(%rsp)
+	addl 64(%rsp), %edx
+	movl %edx, 68(%rsp)
+	movl 64(%rsp), %r15d
+	xorl 68(%rsp), %ecx
+	movl %ecx, 64(%rsp)
+	movl 68(%rsp), %edx
+	movl 64(%rsp), %ecx
+	shll $12, %ecx
+	movl %ecx, 68(%rsp)
+	movl 64(%rsp), %ecx
+	shrl $20, %ecx
+	movl %ecx, 64(%rsp)
+	movl 68(%rsp), %ecx
+	xorl 64(%rsp), %ecx
+	movl %ecx, 64(%rsp)
+	addl %ecx, %eax
 	xorl %eax, %r15d
 	movl %r15d, %ecx
 	shll $8, %ecx
 	shrl $24, %r15d
 	xorl %r15d, %ecx
 	addl %ecx, %edx
-	movl 84(%rsp), %r15d
+	movl 64(%rsp), %r15d
 	xorl %edx, %r15d
-	movl %r15d, 84(%rsp)
-	movl 84(%rsp), %r15d
+	movl %r15d, 64(%rsp)
+	movl 64(%rsp), %r15d
 	shll $7, %r15d
-	movl %r15d, 92(%rsp)
-	movl 84(%rsp), %r15d
+	movl %r15d, 68(%rsp)
+	movl 64(%rsp), %r15d
 	shrl $25, %r15d
-	movl %r15d, 84(%rsp)
-	movl 92(%rsp), %r15d
-	xorl 84(%rsp), %r15d
-	movl %r15d, 84(%rsp)
-	addl %r8d, %edi
-	movl %edi, 92(%rsp)
-	movl 88(%rsp), %edi
-	xorl 92(%rsp), %esi
-	movl %esi, 88(%rsp)
-	movl 92(%rsp), %esi
-	movl 88(%rsp), %r15d
+	movl %r15d, 64(%rsp)
+	movl 68(%rsp), %r15d
+	xorl 64(%rsp), %r15d
+	movl %r15d, 68(%rsp)
+	addl %edi, %r8d
+	movl %r8d, 64(%rsp)
+	movl 60(%rsp), %r8d
+	xorl 64(%rsp), %esi
+	movl %esi, 60(%rsp)
+	movl 64(%rsp), %esi
+	movl 60(%rsp), %r15d
 	shll $16, %r15d
-	movl %r15d, 92(%rsp)
-	movl 88(%rsp), %r15d
+	movl %r15d, 64(%rsp)
+	movl 60(%rsp), %r15d
 	shrl $16, %r15d
-	movl %r15d, 88(%rsp)
-	movl 92(%rsp), %r15d
-	xorl 88(%rsp), %r15d
-	movl %r15d, 88(%rsp)
-	addl 88(%rsp), %edi
-	movl %edi, 92(%rsp)
-	movl 88(%rsp), %edi
-	xorl 92(%rsp), %r8d
-	movl %r8d, 88(%rsp)
-	movl 92(%rsp), %r8d
-	movl 88(%rsp), %r15d
-	shll $12, %r15d
-	movl %r15d, 92(%rsp)
-	movl 88(%rsp), %r15d
-	shrl $20, %r15d
-	movl %r15d, 88(%rsp)
-	movl 92(%rsp), %r15d
-	xorl 88(%rsp), %r15d
-	movl %r15d, 88(%rsp)
-	addl %r15d, %esi
-	movl %edi, %r15d
+	movl %r15d, 60(%rsp)
+	movl 64(%rsp), %r15d
+	xorl 60(%rsp), %r15d
+	movl %r15d, 60(%rsp)
+	addl 60(%rsp), %r8d
+	movl %r8d, 64(%rsp)
+	movl 60(%rsp), %r15d
+	xorl 64(%rsp), %edi
+	movl %edi, 60(%rsp)
+	movl 64(%rsp), %r8d
+	movl 60(%rsp), %edi
+	shll $12, %edi
+	movl %edi, 64(%rsp)
+	movl 60(%rsp), %edi
+	shrl $20, %edi
+	movl %edi, 60(%rsp)
+	movl 64(%rsp), %edi
+	xorl 60(%rsp), %edi
+	movl %edi, 60(%rsp)
+	addl %edi, %esi
 	xorl %esi, %r15d
 	movl %r15d, %edi
 	shll $8, %edi
 	shrl $24, %r15d
 	xorl %r15d, %edi
 	addl %edi, %r8d
-	movl 88(%rsp), %r15d
+	movl 60(%rsp), %r15d
 	xorl %r8d, %r15d
-	movl %r15d, 88(%rsp)
-	movl 88(%rsp), %r15d
+	movl %r15d, 60(%rsp)
+	movl 60(%rsp), %r15d
 	shll $7, %r15d
-	movl %r15d, 92(%rsp)
-	movl 88(%rsp), %r15d
+	movl %r15d, 64(%rsp)
+	movl 60(%rsp), %r15d
 	shrl $25, %r15d
-	movl %r15d, 88(%rsp)
-	movl 92(%rsp), %r15d
-	xorl 88(%rsp), %r15d
-	movl %r15d, 88(%rsp)
-	addl 80(%rsp), %r11d
-	movl %r11d, 92(%rsp)
-	movl 80(%rsp), %r11d
-	xorl 92(%rsp), %r9d
-	movl %r9d, 80(%rsp)
-	movl 92(%rsp), %r9d
-	movl 80(%rsp), %r15d
+	movl %r15d, 60(%rsp)
+	movl 64(%rsp), %r15d
+	xorl 60(%rsp), %r15d
+	movl %r15d, 64(%rsp)
+	addl 56(%rsp), %r10d
+	movl %r10d, 60(%rsp)
+	movl 56(%rsp), %r10d
+	xorl 60(%rsp), %r9d
+	movl %r9d, 56(%rsp)
+	movl 60(%rsp), %r9d
+	movl 56(%rsp), %r15d
 	shll $16, %r15d
-	movl %r15d, 92(%rsp)
-	movl 80(%rsp), %r15d
+	movl %r15d, 60(%rsp)
+	movl 56(%rsp), %r15d
 	shrl $16, %r15d
-	movl %r15d, 80(%rsp)
-	movl 92(%rsp), %r15d
-	xorl 80(%rsp), %r15d
-	movl %r15d, 80(%rsp)
-	addl 80(%rsp), %r10d
-	movl %r10d, 92(%rsp)
-	movl 80(%rsp), %r10d
-	xorl 92(%rsp), %r11d
-	movl %r11d, 80(%rsp)
-	movl 92(%rsp), %r11d
-	movl 80(%rsp), %r15d
-	shll $12, %r15d
-	movl %r15d, 92(%rsp)
-	movl 80(%rsp), %r15d
-	shrl $20, %r15d
-	movl %r15d, 80(%rsp)
-	movl 92(%rsp), %r15d
-	xorl 80(%rsp), %r15d
-	movl %r15d, 80(%rsp)
-	addl %r15d, %r9d
-	movl %r10d, %r15d
+	movl %r15d, 56(%rsp)
+	movl 60(%rsp), %r15d
+	xorl 56(%rsp), %r15d
+	movl %r15d, 56(%rsp)
+	addl 56(%rsp), %r11d
+	movl %r11d, 60(%rsp)
+	movl 56(%rsp), %r15d
+	xorl 60(%rsp), %r10d
+	movl %r10d, 56(%rsp)
+	movl 60(%rsp), %r11d
+	movl 56(%rsp), %r10d
+	shll $12, %r10d
+	movl %r10d, 60(%rsp)
+	movl 56(%rsp), %r10d
+	shrl $20, %r10d
+	movl %r10d, 56(%rsp)
+	movl 60(%rsp), %r10d
+	xorl 56(%rsp), %r10d
+	movl %r10d, 56(%rsp)
+	addl %r10d, %r9d
 	xorl %r9d, %r15d
 	movl %r15d, %r10d
 	shll $8, %r10d
 	shrl $24, %r15d
 	xorl %r15d, %r10d
 	addl %r10d, %r11d
-	movl 80(%rsp), %r15d
+	movl 56(%rsp), %r15d
 	xorl %r11d, %r15d
-	movl %r15d, 80(%rsp)
-	movl 80(%rsp), %r15d
+	movl %r15d, 56(%rsp)
+	movl 56(%rsp), %r15d
 	shll $7, %r15d
-	movl %r15d, 92(%rsp)
-	movl 80(%rsp), %r15d
+	movl %r15d, 60(%rsp)
+	movl 56(%rsp), %r15d
 	shrl $25, %r15d
-	movl %r15d, 80(%rsp)
-	movl 92(%rsp), %r15d
-	xorl 80(%rsp), %r15d
-	movl %r15d, 80(%rsp)
-	addl %r14d, %ebx
-	movl %r12d, %r15d
-	xorl %ebx, %r15d
-	movl %r15d, %r12d
-	shll $16, %r12d
-	shrl $16, %r15d
-	xorl %r15d, %r12d
-	addl %r12d, %r13d
+	movl %r15d, 56(%rsp)
+	movl 60(%rsp), %r15d
+	xorl 56(%rsp), %r15d
+	movl %r15d, 60(%rsp)
+	addl %r12d, %ebx
+	xorl %ebx, %r14d
 	movl %r14d, %r15d
-	xorl %r13d, %r15d
-	movl %r15d, %r14d
+	shll $16, %r15d
+	shrl $16, %r14d
+	xorl %r14d, %r15d
+	addl %r15d, %r13d
+	xorl %r13d, %r12d
+	movl %r12d, %r14d
 	shll $12, %r14d
-	shrl $20, %r15d
-	xorl %r15d, %r14d
+	shrl $20, %r12d
+	xorl %r12d, %r14d
 	addl %r14d, %ebx
-	movl %r12d, %r15d
 	xorl %ebx, %r15d
 	movl %r15d, %r12d
 	shll $8, %r12d
@@ -366,39 +352,38 @@ Lbb2:
 	xorl %r13d, %r14d
 	movl %r14d, %r15d
 	shll $7, %r15d
-	movl %r15d, 92(%rsp)
+	movl %r15d, 56(%rsp)
 	shrl $25, %r14d
-	movl %r14d, 96(%rsp)
-	movl 76(%rsp), %r14d
-	movl 92(%rsp), %r15d
-	xorl 96(%rsp), %r15d
-	movl %r15d, 92(%rsp)
+	movl %r14d, 76(%rsp)
+	movl 72(%rsp), %r14d
+	movl 56(%rsp), %r15d
+	xorl 76(%rsp), %r15d
+	movl %r15d, 56(%rsp)
 	subl $10, %r14d
-	movl %r14d, 96(%rsp)
-	movl 88(%rsp), %r15d
-	movl 84(%rsp), %r14d
-	jz Lbb4
-	movl %ebx, 64(%rsp)
-	movl %r8d, 68(%rsp)
-	movl %r15d, %r8d
-	movl 80(%rsp), %r15d
-	movl %ecx, 72(%rsp)
-	movl %r11d, %ecx
-	movl 92(%rsp), %r11d
-	movss 96(%rsp), %xmm15
-	movss %xmm15, 76(%rsp)
-	jmp Lbb2
-Lbb4:
+	movl %r14d, 76(%rsp)
+	movl 64(%rsp), %r15d
+	movl 68(%rsp), %r14d
+	jz Lbb3
+	movl %ebx, 68(%rsp)
+	movl %r15d, %ebx
+	movl 60(%rsp), %r15d
+	movl %r8d, 64(%rsp)
+	movl %ecx, 60(%rsp)
+	movl 56(%rsp), %ecx
+	movss 76(%rsp), %xmm15
+	movss %xmm15, 72(%rsp)
+	jmp Lbb1
+Lbb3:
 	movl %esi, %r15d
 	movl %eax, %esi
 	movl %ecx, %eax
-	movq 56(%rsp), %rcx
+	movq 80(%rsp), %rcx
 	movl %esi, (%rcx)
-	movl 88(%rsp), %esi
+	movl 64(%rsp), %esi
 	movl %r15d, 4(%rcx)
-	movl 80(%rsp), %r15d
+	movl 60(%rsp), %r15d
 	movl %r9d, 8(%rcx)
-	movl 92(%rsp), %r9d
+	movl 56(%rsp), %r9d
 	movl %ebx, 12(%rcx)
 	movl %r9d, 16(%rcx)
 	movl %r14d, 20(%rcx)
@@ -419,7 +404,7 @@ Lbb4:
 	popq %r13
 	popq %r12
 	popq %rbx
-	addq $48, %rsp
+	addq $32, %rsp
 	ret
 /* end function chacha20_rounds_qbe */
 

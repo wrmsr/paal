@@ -5,45 +5,45 @@ test:
 	endbr64
 	subq $4000, %rsp
 	pushq %rsi
-	movl $0, %esi
+	xorl %esi, %esi
 	movl $1, %ecx
-Lbb2:
+Lbb1:
 	cmpl $1000, %ecx
-	jge Lbb14
+	jge Lbb12
 	movl %ecx, %edx
-	movl $0, %eax
-Lbb4:
+	xorl %eax, %eax
+Lbb3:
 	cmpl $1, %ecx
-	jz Lbb11
+	jz Lbb9
 	cmpl %edx, %ecx
-	jl Lbb9
+	jl Lbb8
 	addl $1, %eax
-	testl $1, %ecx
-	jnz Lbb8
+	testb $1, %cl
+	jnz Lbb7
 	shrl $1, %ecx
-	jmp Lbb4
-Lbb8:
+	jmp Lbb3
+Lbb7:
 	imull $3, %ecx, %ecx
 	addl $1, %ecx
-	jmp Lbb4
-Lbb9:
+	jmp Lbb3
+Lbb8:
 	xchgl %ecx, %edx
 	movslq %edx, %rdx
 	movl 8(%rsp, %rdx, 4), %edx
 	addl %edx, %eax
-	jmp Lbb12
-Lbb11:
+	jmp Lbb10
+Lbb9:
 	movl %edx, %ecx
-Lbb12:
+Lbb10:
 	movslq %ecx, %rdx
 	movl %eax, 8(%rsp, %rdx, 4)
 	movl %ecx, %edx
 	addl $1, %ecx
 	cmpl %eax, %esi
-	jg Lbb2
+	jg Lbb1
 	movl %eax, %esi
-	jmp Lbb2
-Lbb14:
+	jmp Lbb1
+Lbb12:
 	movl %esi, a(%rip)
 	popq %rsi
 	addq $4000, %rsp

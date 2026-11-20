@@ -13,8 +13,8 @@ test:
 	movq %rsp, %rbp
 	subq $24, %rsp
 	pushq %rbx
-	movl z(%rip), %eax
-	leal (%rax, %rax, 1), %ebx
+	movl z(%rip), %ebx
+	addl %ebx, %ebx
 	movslq %ebx, %rax
 	movq $4, -16(%rbp)
 	movl $5, -4(%rbp)

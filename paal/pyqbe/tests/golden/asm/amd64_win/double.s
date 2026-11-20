@@ -3,14 +3,14 @@
 .globl test
 test:
 	endbr64
-	movl $0, %eax
+	xorl %eax, %eax
 	movsd "Lfp0"(%rip), %xmm0
-Lbb2:
+Lbb1:
 	addsd %xmm0, %xmm0
 	addl $1, %eax
 	movsd "Lfp1"(%rip), %xmm1
 	ucomisd %xmm0, %xmm1
-	jae Lbb2
+	jae Lbb1
 	movl %eax, a(%rip)
 	ret
 /* end function test */

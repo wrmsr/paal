@@ -7,7 +7,7 @@ _f:
 	movq %rdi, %rax
 	movq $77, 0(%rsp)
 	movq 0(%rsp), %rcx
-	movq %rcx, 0(%rax)
+	movq %rcx, (%rax)
 	movq 8(%rsp), %rcx
 	movq %rcx, 8(%rax)
 	movq 16(%rsp), %rcx

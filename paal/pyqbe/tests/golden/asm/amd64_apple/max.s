@@ -17,17 +17,17 @@ _test:
 	leaq _arr(%rip), %rcx
 	movl $-1, %eax
 .p2align 4
-Lbb2:
+Lbb1:
 	movl %eax, %edx
 	movzbl (%rcx), %eax
-	cmpl $0, %eax
-	jz Lbb5
+	testl %eax, %eax
+	jz Lbb4
 	addq $1, %rcx
 	cmpl %eax, %edx
-	jle Lbb2
+	jle Lbb1
 	movl %edx, %eax
-	jmp Lbb2
-Lbb5:
+	jmp Lbb1
+Lbb4:
 	movl %edx, _a(%rip)
 	ret
 /* end function test */

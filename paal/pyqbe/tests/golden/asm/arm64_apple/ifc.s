@@ -3,15 +3,12 @@
 .globl _ifc1
 _ifc1:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	mov	x17, x1
 	mov	x1, x0
 	mov	x0, x17
 	cbnz	w2, L2
 	mov	x0, x1
 L2:
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function ifc1 */
 
@@ -20,8 +17,6 @@ L2:
 .globl _ifc2
 _ifc2:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	mov	x17, x1
 	mov	x1, x0
 	mov	x0, x17
@@ -29,7 +24,6 @@ _ifc2:
 	bne	L5
 	mov	x0, x1
 L5:
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function ifc2 */
 
@@ -38,8 +32,6 @@ L5:
 .globl _ifc3
 _ifc3:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	mov	x17, x1
 	mov	x1, x0
 	mov	x0, x17
@@ -47,7 +39,6 @@ _ifc3:
 	bhi	L8
 	mov	x0, x1
 L8:
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function ifc3 */
 
@@ -56,8 +47,6 @@ L8:
 .globl _ifclts
 _ifclts:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	mov	x17, x1
 	mov	x1, x0
 	mov	x0, x17
@@ -65,7 +54,6 @@ _ifclts:
 	bmi	L11
 	mov	x0, x1
 L11:
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function ifclts */
 
@@ -74,8 +62,6 @@ L11:
 .globl _ifcles
 _ifcles:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	mov	x17, x1
 	mov	x1, x0
 	mov	x0, x17
@@ -83,7 +69,6 @@ _ifcles:
 	bls	L14
 	mov	x0, x1
 L14:
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function ifcles */
 
@@ -92,8 +77,6 @@ L14:
 .globl _ifcgts
 _ifcgts:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	mov	x17, x1
 	mov	x1, x0
 	mov	x0, x17
@@ -101,7 +84,6 @@ _ifcgts:
 	bgt	L17
 	mov	x0, x1
 L17:
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function ifcgts */
 
@@ -110,8 +92,6 @@ L17:
 .globl _ifcges
 _ifcges:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	mov	x17, x1
 	mov	x1, x0
 	mov	x0, x17
@@ -119,7 +99,6 @@ _ifcges:
 	bge	L20
 	mov	x0, x1
 L20:
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function ifcges */
 
@@ -128,8 +107,6 @@ L20:
 .globl _ifceqs
 _ifceqs:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	mov	x17, x1
 	mov	x1, x0
 	mov	x0, x17
@@ -137,7 +114,6 @@ _ifceqs:
 	beq	L23
 	mov	x0, x1
 L23:
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function ifceqs */
 
@@ -146,8 +122,6 @@ L23:
 .globl _ifcnes
 _ifcnes:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	mov	x17, x1
 	mov	x1, x0
 	mov	x0, x17
@@ -155,7 +129,6 @@ _ifcnes:
 	bne	L26
 	mov	x0, x1
 L26:
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function ifcnes */
 
@@ -164,8 +137,6 @@ L26:
 .globl _ifcos
 _ifcos:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	mov	x17, x1
 	mov	x1, x0
 	mov	x0, x17
@@ -173,7 +144,6 @@ _ifcos:
 	bvc	L29
 	mov	x0, x1
 L29:
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function ifcos */
 
@@ -182,8 +152,6 @@ L29:
 .globl _ifcuos
 _ifcuos:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	mov	x17, x1
 	mov	x1, x0
 	mov	x0, x17
@@ -191,7 +159,6 @@ _ifcuos:
 	bvs	L32
 	mov	x0, x1
 L32:
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function ifcuos */
 

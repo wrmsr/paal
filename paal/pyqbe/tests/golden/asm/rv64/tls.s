@@ -175,8 +175,7 @@ xvalcnt:
 	sd ra, -8(sp)
 	add fp, sp, -16
 	add sp, sp, -16
-	li t0, 4
-	mul t0, a0, t0
+	sll t0, a0, 2
 	lui t1, %tprel_hi(x)
 	add t1, t1, tp, %tprel_add(x)
 	addi t1, t1, %tprel_lo(x)

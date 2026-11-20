@@ -31,10 +31,10 @@ _f:
 	mov	x6, x1
 	mov	x5, x1
 	mov	x4, x1
-	mov	x0, #0
-L2:
+	movz	x0, #0
+L1:
 	cmp	x0, x2
-	bge	L5
+	bge	L3
 	add	x0, x0, #1
 	mov	x3, x1
 	add	x1, x1, x14
@@ -61,8 +61,8 @@ L2:
 	mov	x6, x5
 	mov	x5, x4
 	mov	x4, x3
-	b	L2
-L5:
+	b	L1
+L3:
 	mul	x0, x15, x1
 	add	x0, x4, x0
 	add	x0, x5, x0

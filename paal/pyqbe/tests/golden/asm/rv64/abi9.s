@@ -8,11 +8,8 @@ f:
 	add sp, sp, -32
 	li t0, 77
 	sd t0, -16(fp)
-	add t0, fp, -16
-	add t0, t0, 0
-	ld t0, 0(t0)
-	add t1, a0, 0
-	sd t0, 0(t1)
+	ld t0, -16(fp)
+	sd t0, 0(a0)
 	add t0, fp, -16
 	add t0, t0, 8
 	ld t0, 0(t0)

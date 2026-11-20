@@ -6,7 +6,7 @@ ifmv:
 	xchgl %edx, %ecx
 	leal (%rcx, %r8, 1), %eax
 	subl %r8d, %ecx
-	cmpl $0, %edx
+	testl %edx, %edx
 	cmovz %ecx, %eax
 	ret
 /* end function ifmv */
@@ -16,12 +16,12 @@ ifmv:
 .globl hoist1
 hoist1:
 	endbr64
-	movl $0, %eax
-Lbb4:
+	xorl %eax, %eax
+Lbb3:
 	subl $1, %ecx
 	addl $1, %eax
-	cmpl $0, %ecx
-	jnz Lbb4
+	testl %ecx, %ecx
+	jnz Lbb3
 	leal (%rdx, %r8, 1), %ecx
 	addl %ecx, %eax
 	ret
@@ -33,12 +33,12 @@ Lbb4:
 hoist2:
 	endbr64
 	addl %r8d, %edx
-	movl $0, %eax
-Lbb9:
+	xorl %eax, %eax
+Lbb6:
 	subl $1, %ecx
 	addl %edx, %eax
-	cmpl $0, %ecx
-	jnz Lbb9
+	testl %ecx, %ecx
+	jnz Lbb6
 	addl %edx, %eax
 	ret
 /* end function hoist2 */

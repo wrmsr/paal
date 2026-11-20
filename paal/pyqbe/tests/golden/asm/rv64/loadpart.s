@@ -74,9 +74,7 @@ three:
 	li t2, 65280
 	and t1, t1, t2
 	or t0, t0, t1
-	zext.w t0, t0
-	sext.w t0, t0
-	zext.h a0, t0
+	zext.w a0, t0
 	add sp, fp, 16
 	ld ra, 8(fp)
 	ld fp, 0(fp)

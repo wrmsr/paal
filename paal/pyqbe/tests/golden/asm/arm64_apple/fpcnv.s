@@ -3,12 +3,9 @@
 .globl _fneg
 _fneg:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	fmov	w0, s0
 	eor	w0, w0, #2147483648
 	fmov	s0, w0
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function fneg */
 
@@ -17,11 +14,8 @@ _fneg:
 .globl _ftrunc
 _ftrunc:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	fcvtzs	w0, d0
 	scvtf	d0, w0
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function ftrunc */
 
@@ -30,10 +24,7 @@ _ftrunc:
 .globl _wtos
 _wtos:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	ucvtf	s0, w0
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function wtos */
 
@@ -42,10 +33,7 @@ _wtos:
 .globl _wtod
 _wtod:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	ucvtf	d0, w0
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function wtod */
 
@@ -54,10 +42,7 @@ _wtod:
 .globl _ltos
 _ltos:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	ucvtf	s0, x0
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function ltos */
 
@@ -66,10 +51,7 @@ _ltos:
 .globl _ltod
 _ltod:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	ucvtf	d0, x0
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function ltod */
 
@@ -78,10 +60,7 @@ _ltod:
 .globl _stow
 _stow:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	fcvtzu	w0, s0
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function stow */
 
@@ -90,10 +69,7 @@ _stow:
 .globl _dtow
 _dtow:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	fcvtzu	w0, d0
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function dtow */
 
@@ -102,10 +78,7 @@ _dtow:
 .globl _stol
 _stol:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	fcvtzu	x0, s0
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function stol */
 
@@ -114,10 +87,7 @@ _stol:
 .globl _dtol
 _dtol:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	fcvtzu	x0, d0
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function dtol */
 

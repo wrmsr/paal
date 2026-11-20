@@ -9,7 +9,6 @@ import dataclasses as dc
 import sys
 import typing as ta
 
-from .bits import wrap32
 from .check import check
 from .check import nn
 from .ops import J
@@ -378,7 +377,8 @@ def lca(b1: Blk | None, b2: Blk | None) -> Blk:
 
 
 def _multloop(hd: Blk, b: Blk) -> None:
-    b.loop = wrap32(b.loop * 10)  # loop is a C int and wraps on deep nests (>= 10 levels)
+    if b.loop < 100_000_000:
+        b.loop *= 10
 
 
 def fill_loop(fn: Fn) -> None:
@@ -424,6 +424,37 @@ def simpl_jmp(fn: Fn) -> None:
             b.s2 = None
         last = b
     nn(last).link = ret
+
+    # Merge single-predecessor unconditional-jump chains (a -> b) of matching hot/cold polarity (or into the sole
+    # return block) so post-rega edge/trampoline blocks disappear instead of emitting extra jumps and labels.
+    pred_cnt: dict[int, int] = {}
+    for b in iter_blks(fn):
+        if b.s1 is not None:
+            pred_cnt[b.s1.id] = pred_cnt.get(b.s1.id, 0) + 1
+        if b.s2 is not None:
+            pred_cnt[b.s2.id] = pred_cnt.get(b.s2.id, 0) + 1
+    absorbed: set[int] = set()
+    for a in iter_blks(fn):
+        if a.id in absorbed:
+            continue
+        while a.jmp.type == J.jmp and a.s1 is not None:
+            b = a.s1
+            if (
+                    b is a
+                    or b is fn.start
+                    or b.id in absorbed
+                    or pred_cnt.get(b.id, 0) != 1
+                    or (b is not ret and a.name.endswith('.cold') != b.name.endswith('.cold'))
+            ):
+                break
+            if b.ins:
+                a.ins.extend(b.ins)
+            if b.comments:
+                a.comments.extend(b.comments)
+            a.jmp = b.jmp
+            a.s1 = b.s1
+            a.s2 = b.s2
+            absorbed.add(b.id)
 
 
 def _reachrec(b: Blk | None, to: Blk) -> bool:

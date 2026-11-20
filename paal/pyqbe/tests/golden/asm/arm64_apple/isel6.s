@@ -12,14 +12,14 @@ _main:
 	mov	x7, #8
 	mov	x6, #7
 	mov	x5, #6
-	mov	x4, #5
+	movz	x4, #5
 	mov	x3, #4
 	mov	x2, #3
 	mov	x1, #2
 	mov	x0, #1
 	bl	_myfunc
 	add	sp, sp, #16
-	mov	w0, #0
+	movz	w0, #0
 	ldp	x29, x30, [sp], 16
 	ret
 /* end function main */

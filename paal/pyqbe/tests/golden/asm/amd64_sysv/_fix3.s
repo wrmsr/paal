@@ -3,22 +3,21 @@
 test:
 	endbr64
 	movl $100, %ecx
-	movl $0, %eax
+	xorl %eax, %eax
 .p2align 4
-.Lbb2:
+.Lbb1:
 	cmpl $10, %ecx
 	setle %dil
 	movzbl %dil, %edi
 	movl %eax, %esi
 	addl %ecx, %eax
-	movl %ecx, %edx
-	subl $1, %edx
+	leal -1(%rcx), %edx
 	subl %ecx, %esi
-	cmpl $0, %edi
+	testl %edi, %edi
 	cmovz %esi, %eax
 	cmovnz %edx, %ecx
 	subl $1, %ecx
-	jnz .Lbb2
+	jnz .Lbb1
 	ret
 .type test, @function
 .size test, .-test

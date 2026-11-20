@@ -10,7 +10,7 @@ main:
 	pushq %rdi
 	subq $32, %rsp
 	movl $4096, %r8d
-	movl $0, %edx
+	xorl %edx, %edx
 	leaq -4096(%rbp), %rcx
 	callq memset
 	subq $-32, %rsp
@@ -20,7 +20,7 @@ main:
 	leaq -4096(%rbp), %rax
 Lbb1:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
+	testl %ecx, %ecx
 	jz Lbb3
 	addq $-1, %rcx
 	movq %rcx, (%rax)
@@ -49,63 +49,63 @@ Lbb3:
 	movq 128(%rcx), %rdx
 	addq $15, %rdx
 	movq %rdx, 128(%rcx)
+Lbb4:
+	movq (%rax), %rcx
+	testl %ecx, %ecx
+	jz Lbb11
 Lbb5:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb12
-Lbb6:
-	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb8
+	testl %ecx, %ecx
+	jz Lbb7
 	addq $72, %rax
-	jmp Lbb6
-Lbb8:
+	jmp Lbb5
+Lbb7:
 	addq $1, %rcx
 	movq %rcx, (%rax)
-Lbb9:
+Lbb8:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb11
+	testl %ecx, %ecx
+	jz Lbb10
 	addq $-72, %rax
-	jmp Lbb9
-Lbb11:
+	jmp Lbb8
+Lbb10:
 	movq %rax, %rcx
 	addq $72, %rax
 	movq 72(%rcx), %rdx
 	addq $-1, %rdx
 	movq %rdx, 72(%rcx)
-	jmp Lbb5
-Lbb12:
+	jmp Lbb4
+Lbb11:
 	addq $1, %rcx
 	movq %rcx, (%rax)
-Lbb13:
+Lbb12:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb17
-Lbb14:
-	movq 64(%rax), %rcx
-	cmpl $0, %ecx
+	testl %ecx, %ecx
 	jz Lbb16
-	addq $-1, %rcx
-	movq %rcx, 64(%rax)
-	jmp Lbb14
-Lbb16:
-	addq $72, %rax
-	jmp Lbb13
-Lbb17:
-	addq $-72, %rax
-Lbb18:
-	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1926
-Lbb19:
+Lbb13:
 	movq 64(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb21
+	testl %ecx, %ecx
+	jz Lbb15
 	addq $-1, %rcx
 	movq %rcx, 64(%rax)
-	jmp Lbb19
-Lbb21:
+	jmp Lbb13
+Lbb15:
+	addq $72, %rax
+	jmp Lbb12
+Lbb16:
+	addq $-72, %rax
+Lbb17:
+	movq (%rax), %rcx
+	testl %ecx, %ecx
+	jnz Lbb1866
+Lbb18:
+	movq 64(%rax), %rcx
+	testl %ecx, %ecx
+	jz Lbb20
+	addq $-1, %rcx
+	movq %rcx, 64(%rax)
+	jmp Lbb18
+Lbb20:
 	xchgq %rax, %rcx
 	addq $1, %rax
 	movq %rax, 64(%rcx)
@@ -113,27 +113,27 @@ Lbb21:
 	movq 8(%rcx), %rdx
 	addq $5, %rdx
 	movq %rdx, 8(%rcx)
-Lbb23:
+Lbb21:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb28
+	testl %ecx, %ecx
+	jz Lbb26
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-Lbb25:
+Lbb23:
 	movq (%rax), %rcx
 	leaq 72(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb27
+	testl %ecx, %ecx
+	jz Lbb25
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 72(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb25
-Lbb27:
-	movq %rdx, %rax
 	jmp Lbb23
-Lbb28:
+Lbb25:
+	movq %rdx, %rax
+	jmp Lbb21
+Lbb26:
 	movq 56(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 56(%rax)
@@ -141,57 +141,57 @@ Lbb28:
 	addq $1, %rcx
 	movq %rcx, 272(%rax)
 	leaq 136(%rax), %rcx
-Lbb29:
+Lbb27:
 	movq (%rcx), %rax
-	cmpl $0, %eax
-	jz Lbb31
+	testl %eax, %eax
+	jz Lbb29
 	addq $-72, %rcx
-	jmp Lbb29
-Lbb31:
+	jmp Lbb27
+Lbb29:
 	leaq 24(%rcx), %rax
-Lbb32:
+Lbb30:
 	movq 24(%rcx), %rdx
-	cmpl $0, %edx
-	jz Lbb34
+	testl %edx, %edx
+	jz Lbb32
 	addq $-1, %rdx
 	movq %rdx, 24(%rcx)
-	jmp Lbb32
-Lbb34:
+	jmp Lbb30
+Lbb32:
 	addq $1, %rdx
 	movq %rdx, 24(%rcx)
+Lbb33:
+	movq (%rax), %rcx
+	testl %ecx, %ecx
+	jz Lbb1865
+	addq $48, %rax
 Lbb35:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1924
-	addq $48, %rax
-Lbb37:
-	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb41
+	testl %ecx, %ecx
+	jz Lbb39
+Lbb36:
+	movq 56(%rax), %rcx
+	testl %ecx, %ecx
+	jz Lbb38
+	addq $-1, %rcx
+	movq %rcx, 56(%rax)
+	jmp Lbb36
 Lbb38:
-	movq 56(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb40
-	addq $-1, %rcx
-	movq %rcx, 56(%rax)
-	jmp Lbb38
-Lbb40:
 	addq $72, %rax
-	jmp Lbb37
-Lbb41:
+	jmp Lbb35
+Lbb39:
 	addq $-72, %rax
-Lbb42:
+Lbb40:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1923
-Lbb43:
+	testl %ecx, %ecx
+	jnz Lbb1864
+Lbb41:
 	movq 56(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb45
+	testl %ecx, %ecx
+	jz Lbb43
 	addq $-1, %rcx
 	movq %rcx, 56(%rax)
-	jmp Lbb43
-Lbb45:
+	jmp Lbb41
+Lbb43:
 	xchgq %rax, %rcx
 	addq $1, %rax
 	movq %rax, 56(%rcx)
@@ -199,95 +199,95 @@ Lbb45:
 	movq 8(%rcx), %rdx
 	addq $4, %rdx
 	movq %rdx, 8(%rcx)
-Lbb47:
+Lbb44:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb52
+	testl %ecx, %ecx
+	jz Lbb49
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-Lbb49:
+Lbb46:
 	movq (%rax), %rcx
 	leaq 72(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb51
+	testl %ecx, %ecx
+	jz Lbb48
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 72(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb49
-Lbb51:
+	jmp Lbb46
+Lbb48:
 	movq %rdx, %rax
-	jmp Lbb47
-Lbb52:
+	jmp Lbb44
+Lbb49:
 	movq 48(%rax), %rdx
 	addq $1, %rdx
 	movq %rdx, 48(%rax)
 	addq $7, %rcx
 	movq %rcx, (%rax)
-Lbb53:
+Lbb50:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb58
+	testl %ecx, %ecx
+	jz Lbb55
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-Lbb55:
+Lbb52:
 	movq (%rax), %rcx
 	leaq 72(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb57
+	testl %ecx, %ecx
+	jz Lbb54
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 72(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb55
-Lbb57:
+	jmp Lbb52
+Lbb54:
 	movq %rdx, %rax
-	jmp Lbb53
-Lbb58:
+	jmp Lbb50
+Lbb55:
 	movq 48(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 48(%rax)
 	subq $80, %rax
-Lbb59:
+Lbb56:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb61
+	testl %ecx, %ecx
+	jz Lbb58
 	addq $-72, %rax
-	jmp Lbb59
-Lbb61:
+	jmp Lbb56
+Lbb58:
 	leaq 24(%rax), %rcx
-Lbb62:
+Lbb59:
 	movq (%rcx), %rax
 	leaq 48(%rcx), %rsi
-	cmpl $0, %eax
-	jz Lbb1729
-Lbb63:
-	cmpl $0, %eax
-	jnz Lbb1728
-Lbb64:
+	testl %eax, %eax
+	jz Lbb1677
+Lbb60:
+	testl %eax, %eax
+	jnz Lbb1676
+Lbb61:
 	movq (%rsi), %rax
-	cmpl $0, %eax
-	jz Lbb72
+	testl %eax, %eax
+	jz Lbb69
 	leaq 56(%rsi), %rax
-Lbb66:
+Lbb63:
 	movq (%rax), %rcx
 	leaq -48(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb68
+	testl %ecx, %ecx
+	jz Lbb65
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -48(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -48(%rax)
-	jmp Lbb66
-Lbb68:
+	jmp Lbb63
+Lbb65:
 	movq %rdx, %rax
-Lbb69:
+Lbb66:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb71
+	testl %ecx, %ecx
+	jz Lbb68
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 48(%rax), %rcx
@@ -299,42 +299,42 @@ Lbb69:
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb69
-Lbb71:
+	jmp Lbb66
+Lbb68:
 	leaq 64(%rax), %rsi
-	jmp Lbb64
-Lbb72:
+	jmp Lbb61
+Lbb69:
 	leaq -72(%rsi), %rax
+Lbb70:
+	movq (%rax), %rcx
+	testl %ecx, %ecx
+	jz Lbb72
+	addq $-72, %rax
+	jmp Lbb70
+Lbb72:
+	addq $72, %rax
 Lbb73:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb75
-	addq $-72, %rax
-	jmp Lbb73
-Lbb75:
-	addq $72, %rax
-Lbb76:
-	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb84
+	testl %ecx, %ecx
+	jz Lbb81
 	addq $64, %rax
-Lbb78:
+Lbb75:
 	movq (%rax), %rcx
 	leaq -56(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb80
+	testl %ecx, %ecx
+	jz Lbb77
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -56(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -56(%rax)
-	jmp Lbb78
-Lbb80:
+	jmp Lbb75
+Lbb77:
 	movq %rdx, %rax
-Lbb81:
+Lbb78:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb83
+	testl %ecx, %ecx
+	jz Lbb80
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 56(%rax), %rcx
@@ -346,37 +346,37 @@ Lbb81:
 	movq 16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb81
-Lbb83:
+	jmp Lbb78
+Lbb80:
 	addq $64, %rax
-	jmp Lbb76
-Lbb84:
+	jmp Lbb73
+Lbb81:
 	addq $-72, %rax
+Lbb82:
+	movq (%rax), %rcx
+	testl %ecx, %ecx
+	jz Lbb84
+	subq $72, %rax
+	jmp Lbb82
+Lbb84:
+	addq $56, %rax
 Lbb85:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb87
-	subq $72, %rax
-	jmp Lbb85
-Lbb87:
-	addq $56, %rax
-Lbb88:
-	movq (%rax), %rcx
 	leaq -56(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb90
+	testl %ecx, %ecx
+	jz Lbb87
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -56(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -56(%rax)
-	jmp Lbb88
-Lbb90:
+	jmp Lbb85
+Lbb87:
 	movq %rdx, %rax
-Lbb91:
+Lbb88:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb93
+	testl %ecx, %ecx
+	jz Lbb90
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 56(%rax), %rcx
@@ -385,188 +385,188 @@ Lbb91:
 	movq 40(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 40(%rax)
-	jmp Lbb91
-Lbb93:
+	jmp Lbb88
+Lbb90:
 	movq %rax, %rcx
 	leaq 72(%rcx), %rax
 	movq 72(%rcx), %rdx
 	addq $15, %rdx
 	movq %rdx, 72(%rcx)
-Lbb95:
+Lbb91:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb120
-Lbb96:
+	testl %ecx, %ecx
+	jz Lbb115
+Lbb92:
 	movq (%rax), %rdx
 	movq %rax, %rcx
 	addq $72, %rax
-	cmpl $0, %edx
-	jnz Lbb96
+	testl %edx, %edx
+	jnz Lbb92
 	movq %rcx, %rax
 	leaq 1(%rdx), %rcx
 	movq %rcx, (%rax)
-Lbb99:
+Lbb94:
 	movq 8(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb119
-Lbb100:
-	movq 16(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb118
-Lbb101:
-	movq 24(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb117
-Lbb102:
-	movq 32(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb116
-Lbb103:
-	movq 40(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb115
-Lbb104:
-	movq 48(%rax), %rcx
-	cmpl $0, %ecx
+	testl %ecx, %ecx
 	jnz Lbb114
-Lbb105:
-	movq 56(%rax), %rcx
-	cmpl $0, %ecx
+Lbb95:
+	movq 16(%rax), %rcx
+	testl %ecx, %ecx
 	jnz Lbb113
-Lbb106:
-	movq 64(%rax), %rcx
-	cmpl $0, %ecx
+Lbb96:
+	movq 24(%rax), %rcx
+	testl %ecx, %ecx
 	jnz Lbb112
-Lbb107:
-	movq 72(%rax), %rcx
-	cmpl $0, %ecx
+Lbb97:
+	movq 32(%rax), %rcx
+	testl %ecx, %ecx
 	jnz Lbb111
-Lbb108:
+Lbb98:
+	movq 40(%rax), %rcx
+	testl %ecx, %ecx
+	jnz Lbb110
+Lbb99:
+	movq 48(%rax), %rcx
+	testl %ecx, %ecx
+	jnz Lbb109
+Lbb100:
+	movq 56(%rax), %rcx
+	testl %ecx, %ecx
+	jnz Lbb108
+Lbb101:
+	movq 64(%rax), %rcx
+	testl %ecx, %ecx
+	jnz Lbb107
+Lbb102:
+	movq 72(%rax), %rcx
+	testl %ecx, %ecx
+	jnz Lbb106
+Lbb103:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb110
+	testl %ecx, %ecx
+	jz Lbb105
 	addq $-72, %rax
-	jmp Lbb108
-Lbb110:
+	jmp Lbb103
+Lbb105:
 	movq %rax, %rcx
 	addq $72, %rax
 	movq 72(%rcx), %rdx
 	addq $-1, %rdx
 	movq %rdx, 72(%rcx)
-	jmp Lbb95
-Lbb111:
+	jmp Lbb91
+Lbb106:
 	addq $-1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb107
-Lbb112:
+	jmp Lbb102
+Lbb107:
 	addq $-1, %rcx
 	movq %rcx, 64(%rax)
-	jmp Lbb106
-Lbb113:
+	jmp Lbb101
+Lbb108:
 	addq $-1, %rcx
 	movq %rcx, 56(%rax)
-	jmp Lbb105
-Lbb114:
+	jmp Lbb100
+Lbb109:
 	addq $-1, %rcx
 	movq %rcx, 48(%rax)
-	jmp Lbb104
-Lbb115:
+	jmp Lbb99
+Lbb110:
 	addq $-1, %rcx
 	movq %rcx, 40(%rax)
-	jmp Lbb103
-Lbb116:
+	jmp Lbb98
+Lbb111:
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb102
-Lbb117:
+	jmp Lbb97
+Lbb112:
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb101
-Lbb118:
+	jmp Lbb96
+Lbb113:
 	addq $-1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb100
-Lbb119:
+	jmp Lbb95
+Lbb114:
 	addq $-1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb99
-Lbb120:
+	jmp Lbb94
+Lbb115:
 	addq $1, %rcx
 	movq %rcx, (%rax)
-Lbb121:
+Lbb116:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb123
+	testl %ecx, %ecx
+	jz Lbb118
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
 	addq $72, %rax
-	jmp Lbb121
-Lbb123:
+	jmp Lbb116
+Lbb118:
 	addq $-72, %rax
-Lbb124:
+Lbb119:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb126
+	testl %ecx, %ecx
+	jz Lbb121
 	addq $-72, %rax
-	jmp Lbb124
-Lbb126:
+	jmp Lbb119
+Lbb121:
 	addq $72, %rax
-Lbb127:
+Lbb122:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb156
+	testl %ecx, %ecx
+	jz Lbb151
 	movq 8(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 8(%rax)
 	addq $40, %rax
-Lbb129:
+Lbb124:
 	movq (%rax), %rcx
 	leaq -32(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb131
+	testl %ecx, %ecx
+	jz Lbb126
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -32(%rax)
-	jmp Lbb129
-Lbb131:
+	jmp Lbb124
+Lbb126:
 	movq %rdx, %rax
-Lbb132:
+Lbb127:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb145
+	testl %ecx, %ecx
+	jz Lbb140
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
 	subq $8, %rax
-Lbb134:
+Lbb129:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb142
+	testl %ecx, %ecx
+	jz Lbb137
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	addq $16, %rax
-Lbb136:
+Lbb131:
 	movq (%rax), %rcx
 	leaq -16(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb138
+	testl %ecx, %ecx
+	jz Lbb133
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -16(%rax)
-	jmp Lbb136
-Lbb138:
+	jmp Lbb131
+Lbb133:
 	movq %rdx, %rax
-Lbb139:
+Lbb134:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb141
+	testl %ecx, %ecx
+	jz Lbb136
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
@@ -575,96 +575,96 @@ Lbb139:
 	movq 32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb139
-Lbb141:
+	jmp Lbb134
+Lbb136:
 	addq $1, %rcx
 	movq %rcx, (%rax)
 	addq $72, %rax
-	jmp Lbb134
-Lbb142:
+	jmp Lbb129
+Lbb137:
 	addq $-64, %rax
-Lbb143:
+Lbb138:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb132
+	testl %ecx, %ecx
+	jz Lbb127
 	addq $-72, %rax
-	jmp Lbb143
-Lbb145:
+	jmp Lbb138
+Lbb140:
 	addq $72, %rax
-Lbb146:
+Lbb141:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb148
+	testl %ecx, %ecx
+	jz Lbb143
 	addq $72, %rax
-	jmp Lbb146
-Lbb148:
+	jmp Lbb141
+Lbb143:
 	subq $72, %rax
-Lbb149:
+Lbb144:
 	movq (%rax), %rcx
 	addq $8, %rax
-	cmpl $0, %ecx
-	jz Lbb153
-Lbb150:
+	testl %ecx, %ecx
+	jz Lbb148
+Lbb145:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb152
+	testl %ecx, %ecx
+	jz Lbb147
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 72(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb150
-Lbb152:
+	jmp Lbb145
+Lbb147:
 	addq $-80, %rax
-	jmp Lbb149
-Lbb153:
+	jmp Lbb144
+Lbb148:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb155
+	testl %ecx, %ecx
+	jz Lbb150
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 72(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb153
-Lbb155:
+	jmp Lbb148
+Lbb150:
 	movq -8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -8(%rax)
 	addq $56, %rax
-	jmp Lbb127
-Lbb156:
+	jmp Lbb122
+Lbb151:
 	addq $-72, %rax
-Lbb157:
+Lbb152:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb173
-Lbb158:
+	testl %ecx, %ecx
+	jz Lbb168
+Lbb153:
 	movq 8(%rax), %rdx
-	cmpl $0, %edx
-	jz Lbb160
+	testl %edx, %edx
+	jz Lbb155
 	addq $-1, %rdx
 	movq %rdx, 8(%rax)
-	jmp Lbb158
-Lbb160:
+	jmp Lbb153
+Lbb155:
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	addq $32, %rax
-Lbb161:
+Lbb156:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb169
+	testl %ecx, %ecx
+	jz Lbb164
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -32(%rax)
 	subq $24, %rax
-Lbb163:
+Lbb158:
 	movq (%rax), %rcx
 	leaq -8(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb165
+	testl %ecx, %ecx
+	jz Lbb160
 	movq -8(%rax), %rdx
 	addq $-1, %rdx
 	movq %rdx, -8(%rax)
@@ -673,116 +673,116 @@ Lbb163:
 	movq -48(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -48(%rax)
-	jmp Lbb163
-Lbb165:
+	jmp Lbb158
+Lbb160:
 	movq %rdx, %rax
-Lbb166:
+Lbb161:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb168
+	testl %ecx, %ecx
+	jz Lbb163
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb166
-Lbb168:
-	addq $32, %rax
 	jmp Lbb161
-Lbb169:
+Lbb163:
+	addq $32, %rax
+	jmp Lbb156
+Lbb164:
 	addq $-24, %rax
-Lbb170:
+Lbb165:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb172
+	testl %ecx, %ecx
+	jz Lbb167
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb170
-Lbb172:
+	jmp Lbb165
+Lbb167:
 	movq -8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -8(%rax)
 	subq $80, %rax
-	jmp Lbb157
-Lbb173:
+	jmp Lbb152
+Lbb168:
 	addq $72, %rax
-Lbb174:
+Lbb169:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb176
+	testl %ecx, %ecx
+	jz Lbb171
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
 	addq $72, %rax
-	jmp Lbb174
-Lbb176:
+	jmp Lbb169
+Lbb171:
 	addq $-72, %rax
-Lbb177:
+Lbb172:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb179
+	testl %ecx, %ecx
+	jz Lbb174
 	addq $-72, %rax
-	jmp Lbb177
-Lbb179:
+	jmp Lbb172
+Lbb174:
 	addq $72, %rax
-Lbb180:
+Lbb175:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb209
+	testl %ecx, %ecx
+	jz Lbb204
 	movq 8(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 8(%rax)
 	addq $48, %rax
-Lbb182:
+Lbb177:
 	movq (%rax), %rcx
 	leaq -40(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb184
+	testl %ecx, %ecx
+	jz Lbb179
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -40(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -40(%rax)
-	jmp Lbb182
-Lbb184:
+	jmp Lbb177
+Lbb179:
 	movq %rdx, %rax
-Lbb185:
+Lbb180:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb198
+	testl %ecx, %ecx
+	jz Lbb193
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 40(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 40(%rax)
 	subq $8, %rax
-Lbb187:
+Lbb182:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb195
+	testl %ecx, %ecx
+	jz Lbb190
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	addq $24, %rax
-Lbb189:
+Lbb184:
 	movq (%rax), %rcx
 	leaq -24(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb191
+	testl %ecx, %ecx
+	jz Lbb186
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -24(%rax)
-	jmp Lbb189
-Lbb191:
+	jmp Lbb184
+Lbb186:
 	movq %rdx, %rax
-Lbb192:
+Lbb187:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb194
+	testl %ecx, %ecx
+	jz Lbb189
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
@@ -791,96 +791,96 @@ Lbb192:
 	movq 32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb192
-Lbb194:
+	jmp Lbb187
+Lbb189:
 	addq $1, %rcx
 	movq %rcx, (%rax)
 	addq $72, %rax
-	jmp Lbb187
-Lbb195:
+	jmp Lbb182
+Lbb190:
 	addq $-64, %rax
+Lbb191:
+	movq (%rax), %rcx
+	testl %ecx, %ecx
+	jz Lbb180
+	addq $-72, %rax
+	jmp Lbb191
+Lbb193:
+	addq $72, %rax
+Lbb194:
+	movq (%rax), %rcx
+	testl %ecx, %ecx
+	jz Lbb196
+	addq $72, %rax
+	jmp Lbb194
 Lbb196:
-	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb185
 	addq $-72, %rax
-	jmp Lbb196
-Lbb198:
-	addq $72, %rax
-Lbb199:
-	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb201
-	addq $72, %rax
-	jmp Lbb199
-Lbb201:
-	addq $-72, %rax
-Lbb202:
+Lbb197:
 	movq (%rax), %rcx
 	addq $16, %rax
-	cmpl $0, %ecx
-	jz Lbb206
-Lbb203:
+	testl %ecx, %ecx
+	jz Lbb201
+Lbb198:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb205
+	testl %ecx, %ecx
+	jz Lbb200
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 72(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb203
-Lbb205:
+	jmp Lbb198
+Lbb200:
 	addq $-88, %rax
-	jmp Lbb202
-Lbb206:
+	jmp Lbb197
+Lbb201:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb208
+	testl %ecx, %ecx
+	jz Lbb203
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 72(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb206
-Lbb208:
+	jmp Lbb201
+Lbb203:
 	movq -16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -16(%rax)
 	addq $48, %rax
-	jmp Lbb180
-Lbb209:
+	jmp Lbb175
+Lbb204:
 	addq $-72, %rax
-Lbb210:
+Lbb205:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb226
-Lbb211:
+	testl %ecx, %ecx
+	jz Lbb221
+Lbb206:
 	movq 8(%rax), %rdx
-	cmpl $0, %edx
-	jz Lbb213
+	testl %edx, %edx
+	jz Lbb208
 	addq $-1, %rdx
 	movq %rdx, 8(%rax)
-	jmp Lbb211
-Lbb213:
+	jmp Lbb206
+Lbb208:
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	addq $32, %rax
-Lbb214:
+Lbb209:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb222
+	testl %ecx, %ecx
+	jz Lbb217
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -32(%rax)
 	subq $24, %rax
-Lbb216:
+Lbb211:
 	movq (%rax), %rcx
 	leaq -8(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb218
+	testl %ecx, %ecx
+	jz Lbb213
 	movq -8(%rax), %rdx
 	addq $-1, %rdx
 	movq %rdx, -8(%rax)
@@ -889,327 +889,327 @@ Lbb216:
 	movq -48(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -48(%rax)
-	jmp Lbb216
-Lbb218:
+	jmp Lbb211
+Lbb213:
 	movq %rdx, %rax
-Lbb219:
+Lbb214:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb221
+	testl %ecx, %ecx
+	jz Lbb216
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb219
-Lbb221:
-	addq $32, %rax
 	jmp Lbb214
-Lbb222:
+Lbb216:
+	addq $32, %rax
+	jmp Lbb209
+Lbb217:
 	addq $-24, %rax
-Lbb223:
+Lbb218:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb225
+	testl %ecx, %ecx
+	jz Lbb220
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb223
-Lbb225:
+	jmp Lbb218
+Lbb220:
 	movq -8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -8(%rax)
 	subq $80, %rax
-	jmp Lbb210
-Lbb226:
+	jmp Lbb205
+Lbb221:
 	addq $72, %rax
-Lbb227:
+Lbb222:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb232
+	testl %ecx, %ecx
+	jz Lbb227
 	addq $32, %rax
-Lbb229:
+Lbb224:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb231
+	testl %ecx, %ecx
+	jz Lbb226
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -288(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -288(%rax)
-	jmp Lbb229
-Lbb231:
+	jmp Lbb224
+Lbb226:
 	addq $40, %rax
-	jmp Lbb227
-Lbb232:
+	jmp Lbb222
+Lbb227:
 	addq $-72, %rax
-Lbb233:
+Lbb228:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb235
+	testl %ecx, %ecx
+	jz Lbb230
 	addq $-72, %rax
-	jmp Lbb233
-Lbb235:
+	jmp Lbb228
+Lbb230:
 	movq %rax, %rcx
 	leaq 72(%rcx), %rax
 	movq 72(%rcx), %rdx
 	addq $15, %rdx
 	movq %rdx, 72(%rcx)
-Lbb237:
+Lbb231:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb245
-Lbb238:
+	testl %ecx, %ecx
+	jz Lbb238
+Lbb232:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb240
+	testl %ecx, %ecx
+	jz Lbb234
 	addq $72, %rax
-	jmp Lbb238
-Lbb240:
+	jmp Lbb232
+Lbb234:
 	movq -72(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -72(%rax)
 	subq $144, %rax
-Lbb241:
+Lbb235:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb243
+	testl %ecx, %ecx
+	jz Lbb237
 	addq $-72, %rax
-	jmp Lbb241
-Lbb243:
+	jmp Lbb235
+Lbb237:
 	movq %rax, %rcx
 	leaq 72(%rcx), %rax
 	movq 72(%rcx), %rdx
 	addq $-1, %rdx
 	movq %rdx, 72(%rcx)
-	jmp Lbb237
-Lbb245:
+	jmp Lbb231
+Lbb238:
 	addq $1, %rcx
 	movq %rcx, (%rax)
 	movq 168(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 168(%rax)
 	addq $144, %rax
-Lbb246:
+Lbb239:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb248
+	testl %ecx, %ecx
+	jz Lbb241
 	subq $72, %rax
-	jmp Lbb246
-Lbb248:
+	jmp Lbb239
+Lbb241:
 	addq $72, %rax
-Lbb249:
+Lbb242:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb300
+	testl %ecx, %ecx
+	jz Lbb291
 	addq $24, %rax
-Lbb251:
+Lbb244:
 	movq (%rax), %rcx
 	leaq -24(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb253
+	testl %ecx, %ecx
+	jz Lbb246
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -24(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -24(%rax)
-	jmp Lbb251
-Lbb253:
+	jmp Lbb244
+Lbb246:
 	xchgq %rdx, %rcx
 	addq $1, %rdx
 	movq %rdx, (%rax)
-Lbb255:
+Lbb247:
 	movq (%rcx), %rdx
 	leaq 32(%rcx), %rax
-	cmpl $0, %edx
-	jz Lbb271
+	testl %edx, %edx
+	jz Lbb263
 	addq $-1, %rdx
 	movq %rdx, (%rcx)
 	movq 24(%rcx), %rdx
 	addq $-1, %rdx
 	movq %rdx, 24(%rcx)
-Lbb257:
+Lbb249:
 	movq (%rax), %rcx
 	leaq -32(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb259
+	testl %ecx, %ecx
+	jz Lbb251
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -32(%rax)
-	jmp Lbb257
-Lbb259:
+	jmp Lbb249
+Lbb251:
 	movq %rdx, %rax
-Lbb260:
+Lbb252:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb270
+	testl %ecx, %ecx
+	jz Lbb262
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
 	subq $72, %rax
-Lbb262:
+Lbb254:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb269
-Lbb263:
+	testl %ecx, %ecx
+	jnz Lbb261
+Lbb255:
 	movq 32(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb265
+	testl %ecx, %ecx
+	jz Lbb257
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb263
-Lbb265:
+	jmp Lbb255
+Lbb257:
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
 	addq $72, %rax
-Lbb266:
+Lbb258:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb268
+	testl %ecx, %ecx
+	jz Lbb260
 	addq $72, %rax
-	jmp Lbb266
-Lbb268:
+	jmp Lbb258
+Lbb260:
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb260
-Lbb269:
+	jmp Lbb252
+Lbb261:
 	subq $72, %rax
-	jmp Lbb262
-Lbb270:
+	jmp Lbb254
+Lbb262:
 	movq %rax, %rcx
-	jmp Lbb255
-Lbb271:
+	jmp Lbb247
+Lbb263:
 	addq $1, %rdx
 	movq %rdx, (%rcx)
-Lbb272:
+Lbb264:
 	movq (%rax), %rcx
 	leaq -32(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb274
+	testl %ecx, %ecx
+	jz Lbb266
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -32(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -32(%rax)
-	jmp Lbb272
-Lbb274:
+	jmp Lbb264
+Lbb266:
 	xchgq %rax, %rcx
 	xchgq %rdx, %rax
 	addq $1, %rdx
 	movq %rdx, (%rcx)
-Lbb276:
+Lbb267:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb293
+	testl %ecx, %ecx
+	jz Lbb284
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 32(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
 	addq $24, %rax
-Lbb278:
+Lbb269:
 	movq (%rax), %rcx
 	leaq -24(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb280
+	testl %ecx, %ecx
+	jz Lbb271
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -24(%rax)
-	jmp Lbb278
-Lbb280:
+	jmp Lbb269
+Lbb271:
 	movq %rdx, %rax
-Lbb281:
+Lbb272:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb276
+	testl %ecx, %ecx
+	jz Lbb267
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
 	subq $72, %rax
-Lbb283:
+Lbb274:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb292
-Lbb284:
+	testl %ecx, %ecx
+	jnz Lbb283
+Lbb275:
 	movq 24(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb286
+	testl %ecx, %ecx
+	jz Lbb277
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb284
-Lbb286:
+	jmp Lbb275
+Lbb277:
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
 	addq $72, %rax
-Lbb287:
+Lbb278:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb291
-Lbb288:
+	testl %ecx, %ecx
+	jnz Lbb282
+Lbb279:
 	movq 8(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb290
+	testl %ecx, %ecx
+	jz Lbb281
 	addq $-1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb288
-Lbb290:
+	jmp Lbb279
+Lbb281:
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb281
-Lbb291:
+	jmp Lbb272
+Lbb282:
 	addq $72, %rax
-	jmp Lbb287
-Lbb292:
+	jmp Lbb278
+Lbb283:
 	addq $-72, %rax
-	jmp Lbb283
-Lbb293:
+	jmp Lbb274
+Lbb284:
 	addq $1, %rcx
 	movq %rcx, (%rax)
 	addq $8, %rax
-Lbb294:
+Lbb285:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb299
+	testl %ecx, %ecx
+	jz Lbb290
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	addq $-8, %rax
-Lbb296:
+Lbb287:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb298
+	testl %ecx, %ecx
+	jz Lbb289
 	addq $72, %rax
-	jmp Lbb296
-Lbb298:
+	jmp Lbb287
+Lbb289:
 	subq $64, %rax
-	jmp Lbb294
-Lbb299:
+	jmp Lbb285
+Lbb290:
 	addq $64, %rax
-	jmp Lbb249
-Lbb300:
+	jmp Lbb242
+Lbb291:
 	addq $-72, %rax
-Lbb301:
+Lbb292:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb303
+	testl %ecx, %ecx
+	jz Lbb294
 	addq $-72, %rax
-	jmp Lbb301
-Lbb303:
+	jmp Lbb292
+Lbb294:
 	addq $-56, %rax
-Lbb304:
+Lbb295:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb306
+	testl %ecx, %ecx
+	jz Lbb297
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 8(%rax), %rcx
@@ -1218,46 +1218,45 @@ Lbb304:
 	movq 32(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb304
-Lbb306:
+	jmp Lbb295
+Lbb297:
 	movq 72(%rax), %rcx
 	leaq 19(%rcx), %rdx
 	movq %rdx, 72(%rax)
 	addq $26, %rcx
 	movq %rcx, 72(%rax)
 	addq $88, %rax
-Lbb307:
+Lbb298:
 	movq (%rax), %rcx
 	leaq -32(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb309
+	testl %ecx, %ecx
+	jz Lbb300
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -32(%rax)
-	jmp Lbb307
-Lbb309:
+	jmp Lbb298
+Lbb300:
 	movq %rdx, %rax
-Lbb310:
+Lbb301:
 	movq (%rax), %rcx
 	leaq 16(%rax), %rdx
-	cmpl $0, %ecx
-	jnz Lbb1725
-Lbb311:
+	testl %ecx, %ecx
+	jnz Lbb1673
+Lbb302:
 	movq (%rdx), %rax
-	cmpl $0, %eax
-	jz Lbb1492
+	testl %eax, %eax
+	jz Lbb1447
 	movq -56(%rdx), %rax
 	addq $1, %rax
 	movq %rax, -56(%rdx)
-	movq %rdx, %rax
-	subq $64, %rax
-Lbb313:
+	leaq -64(%rdx), %rax
+Lbb304:
 	movq (%rax), %rdx
 	leaq 8(%rax), %rcx
-	cmpl $0, %edx
-	jz Lbb318
+	testl %edx, %edx
+	jz Lbb309
 	addq $-1, %rdx
 	movq %rdx, (%rax)
 	movq -8(%rax), %rdx
@@ -1266,29 +1265,29 @@ Lbb313:
 	movq 24(%rax), %rdx
 	addq $1, %rdx
 	movq %rdx, 24(%rax)
-Lbb315:
+Lbb306:
 	movq 8(%rax), %rdx
-	cmpl $0, %edx
-	jz Lbb317
+	testl %edx, %edx
+	jz Lbb308
 	addq $-1, %rdx
 	movq %rdx, 8(%rax)
-	jmp Lbb315
-Lbb317:
+	jmp Lbb306
+Lbb308:
 	movq %rcx, %rax
-	jmp Lbb313
-Lbb318:
+	jmp Lbb304
+Lbb309:
 	movq %rcx, %rax
-Lbb319:
+Lbb310:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb324
+	testl %ecx, %ecx
+	jz Lbb315
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	addq $-16, %rax
-Lbb321:
+Lbb312:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb323
+	testl %ecx, %ecx
+	jz Lbb314
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 8(%rax), %rcx
@@ -1297,79 +1296,79 @@ Lbb321:
 	movq 32(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb321
-Lbb323:
+	jmp Lbb312
+Lbb314:
 	addq $24, %rax
-	jmp Lbb319
-Lbb324:
+	jmp Lbb310
+Lbb315:
 	addq $104, %rax
-Lbb325:
+Lbb316:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb333
-Lbb326:
+	testl %ecx, %ecx
+	jz Lbb324
+Lbb317:
 	movq 16(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb332
-Lbb327:
+	testl %ecx, %ecx
+	jnz Lbb323
+Lbb318:
 	movq 24(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb331
-Lbb328:
+	testl %ecx, %ecx
+	jnz Lbb322
+Lbb319:
 	movq 32(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb330
+	testl %ecx, %ecx
+	jz Lbb321
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb328
-Lbb330:
+	jmp Lbb319
+Lbb321:
 	addq $72, %rax
-	jmp Lbb325
-Lbb331:
+	jmp Lbb316
+Lbb322:
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb327
-Lbb332:
+	jmp Lbb318
+Lbb323:
 	addq $-1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb326
-Lbb333:
+	jmp Lbb317
+Lbb324:
 	addq $-72, %rax
-Lbb334:
+Lbb325:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1491
-Lbb335:
+	testl %ecx, %ecx
+	jnz Lbb1446
+Lbb326:
 	movq 24(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb337
+	testl %ecx, %ecx
+	jz Lbb328
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb335
-Lbb337:
+	jmp Lbb326
+Lbb328:
 	addq $72, %rax
-Lbb338:
+Lbb329:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb346
+	testl %ecx, %ecx
+	jz Lbb337
 	addq $40, %rax
-Lbb340:
+Lbb331:
 	movq (%rax), %rcx
 	leaq -32(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb342
+	testl %ecx, %ecx
+	jz Lbb333
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -32(%rax)
-	jmp Lbb340
-Lbb342:
+	jmp Lbb331
+Lbb333:
 	movq %rdx, %rax
-Lbb343:
+Lbb334:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb345
+	testl %ecx, %ecx
+	jz Lbb336
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 32(%rax), %rcx
@@ -1378,228 +1377,227 @@ Lbb343:
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
+	jmp Lbb334
+Lbb336:
+	addq $64, %rax
+	jmp Lbb329
+Lbb337:
+	addq $-72, %rax
+Lbb338:
+	movq (%rax), %rcx
+	testl %ecx, %ecx
+	jz Lbb340
+	addq $-72, %rax
+	jmp Lbb338
+Lbb340:
+	addq $72, %rax
+Lbb341:
+	movq (%rax), %rcx
+	testl %ecx, %ecx
+	jz Lbb346
+	addq $16, %rax
+Lbb343:
+	movq (%rax), %rcx
+	testl %ecx, %ecx
+	jz Lbb345
+	addq $-1, %rcx
+	movq %rcx, (%rax)
+	leaq -72(%rax), %rdx
+	movq (%rdx), %rcx
+	addq $1, %rcx
+	movq %rcx, (%rdx)
 	jmp Lbb343
 Lbb345:
-	addq $64, %rax
-	jmp Lbb338
+	addq $56, %rax
+	jmp Lbb341
 Lbb346:
 	addq $-72, %rax
 Lbb347:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
+	testl %ecx, %ecx
 	jz Lbb349
 	addq $-72, %rax
 	jmp Lbb347
 Lbb349:
-	addq $72, %rax
-Lbb350:
-	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb355
-	addq $16, %rax
-Lbb352:
-	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb354
-	addq $-1, %rcx
-	movq %rcx, (%rax)
-	movq %rax, %rdx
-	subq $72, %rdx
-	movq (%rdx), %rcx
-	addq $1, %rcx
-	movq %rcx, (%rdx)
-	jmp Lbb352
-Lbb354:
-	addq $56, %rax
-	jmp Lbb350
-Lbb355:
-	addq $-72, %rax
-Lbb356:
-	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb358
-	addq $-72, %rax
-	jmp Lbb356
-Lbb358:
 	movq %rax, %rcx
 	leaq 72(%rcx), %rax
 	movq 72(%rcx), %rdx
 	addq $15, %rdx
 	movq %rdx, 72(%rcx)
-Lbb360:
+Lbb350:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb385
-Lbb361:
+	testl %ecx, %ecx
+	jz Lbb374
+Lbb351:
 	movq (%rax), %rdx
 	movq %rax, %rcx
 	addq $72, %rax
-	cmpl $0, %edx
-	jnz Lbb361
+	testl %edx, %edx
+	jnz Lbb351
 	movq %rcx, %rax
 	leaq 1(%rdx), %rcx
 	movq %rcx, (%rax)
-Lbb364:
+Lbb353:
 	movq 8(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb384
-Lbb365:
+	testl %ecx, %ecx
+	jnz Lbb373
+Lbb354:
 	movq 16(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb383
-Lbb366:
+	testl %ecx, %ecx
+	jnz Lbb372
+Lbb355:
 	movq 24(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb382
-Lbb367:
+	testl %ecx, %ecx
+	jnz Lbb371
+Lbb356:
 	movq 32(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb381
-Lbb368:
+	testl %ecx, %ecx
+	jnz Lbb370
+Lbb357:
 	movq 40(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb380
-Lbb369:
+	testl %ecx, %ecx
+	jnz Lbb369
+Lbb358:
 	movq 48(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb379
-Lbb370:
+	testl %ecx, %ecx
+	jnz Lbb368
+Lbb359:
 	movq 56(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb378
-Lbb371:
+	testl %ecx, %ecx
+	jnz Lbb367
+Lbb360:
 	movq 64(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb377
-Lbb372:
+	testl %ecx, %ecx
+	jnz Lbb366
+Lbb361:
 	movq 72(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb376
-Lbb373:
+	testl %ecx, %ecx
+	jnz Lbb365
+Lbb362:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb375
+	testl %ecx, %ecx
+	jz Lbb364
 	addq $-72, %rax
-	jmp Lbb373
-Lbb375:
+	jmp Lbb362
+Lbb364:
 	movq %rax, %rcx
 	addq $72, %rax
 	movq 72(%rcx), %rdx
 	addq $-1, %rdx
 	movq %rdx, 72(%rcx)
-	jmp Lbb360
-Lbb376:
+	jmp Lbb350
+Lbb365:
 	addq $-1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb372
-Lbb377:
+	jmp Lbb361
+Lbb366:
 	addq $-1, %rcx
 	movq %rcx, 64(%rax)
-	jmp Lbb371
-Lbb378:
+	jmp Lbb360
+Lbb367:
 	addq $-1, %rcx
 	movq %rcx, 56(%rax)
-	jmp Lbb370
-Lbb379:
+	jmp Lbb359
+Lbb368:
 	addq $-1, %rcx
 	movq %rcx, 48(%rax)
-	jmp Lbb369
-Lbb380:
+	jmp Lbb358
+Lbb369:
 	addq $-1, %rcx
 	movq %rcx, 40(%rax)
-	jmp Lbb368
-Lbb381:
+	jmp Lbb357
+Lbb370:
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb367
-Lbb382:
+	jmp Lbb356
+Lbb371:
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb366
-Lbb383:
+	jmp Lbb355
+Lbb372:
 	addq $-1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb365
-Lbb384:
+	jmp Lbb354
+Lbb373:
 	addq $-1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb364
-Lbb385:
+	jmp Lbb353
+Lbb374:
 	addq $1, %rcx
 	movq %rcx, (%rax)
-Lbb386:
+Lbb375:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb388
+	testl %ecx, %ecx
+	jz Lbb377
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
 	addq $72, %rax
-	jmp Lbb386
-Lbb388:
+	jmp Lbb375
+Lbb377:
 	subq $72, %rax
-Lbb389:
+Lbb378:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb391
+	testl %ecx, %ecx
+	jz Lbb380
 	addq $-72, %rax
-	jmp Lbb389
-Lbb391:
+	jmp Lbb378
+Lbb380:
 	addq $72, %rax
-Lbb392:
+Lbb381:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb421
+	testl %ecx, %ecx
+	jz Lbb410
 	movq 8(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 8(%rax)
 	addq $48, %rax
-Lbb394:
+Lbb383:
 	movq (%rax), %rcx
 	leaq -40(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb396
+	testl %ecx, %ecx
+	jz Lbb385
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -40(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -40(%rax)
-	jmp Lbb394
-Lbb396:
+	jmp Lbb383
+Lbb385:
 	movq %rdx, %rax
-Lbb397:
+Lbb386:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb410
+	testl %ecx, %ecx
+	jz Lbb399
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 40(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 40(%rax)
 	subq $8, %rax
-Lbb399:
+Lbb388:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb407
+	testl %ecx, %ecx
+	jz Lbb396
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	addq $16, %rax
-Lbb401:
+Lbb390:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb403
+	testl %ecx, %ecx
+	jz Lbb392
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -16(%rax)
-	jmp Lbb401
-Lbb403:
+	jmp Lbb390
+Lbb392:
 	subq $16, %rax
-Lbb404:
+Lbb393:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb406
+	testl %ecx, %ecx
+	jz Lbb395
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
@@ -1608,96 +1606,96 @@ Lbb404:
 	movq 24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb404
-Lbb406:
+	jmp Lbb393
+Lbb395:
 	addq $1, %rcx
 	movq %rcx, (%rax)
 	addq $72, %rax
-	jmp Lbb399
-Lbb407:
+	jmp Lbb388
+Lbb396:
 	addq $-64, %rax
-Lbb408:
+Lbb397:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb397
+	testl %ecx, %ecx
+	jz Lbb386
 	addq $-72, %rax
-	jmp Lbb408
-Lbb410:
+	jmp Lbb397
+Lbb399:
 	addq $72, %rax
-Lbb411:
+Lbb400:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb413
+	testl %ecx, %ecx
+	jz Lbb402
 	addq $72, %rax
-	jmp Lbb411
-Lbb413:
+	jmp Lbb400
+Lbb402:
 	addq $-72, %rax
-Lbb414:
+Lbb403:
 	movq (%rax), %rcx
 	addq $8, %rax
-	cmpl $0, %ecx
-	jz Lbb418
-Lbb415:
+	testl %ecx, %ecx
+	jz Lbb407
+Lbb404:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb417
+	testl %ecx, %ecx
+	jz Lbb406
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 72(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb415
-Lbb417:
+	jmp Lbb404
+Lbb406:
 	addq $-80, %rax
-	jmp Lbb414
-Lbb418:
+	jmp Lbb403
+Lbb407:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb420
+	testl %ecx, %ecx
+	jz Lbb409
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 72(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb418
-Lbb420:
+	jmp Lbb407
+Lbb409:
 	movq -8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -8(%rax)
 	addq $56, %rax
-	jmp Lbb392
-Lbb421:
+	jmp Lbb381
+Lbb410:
 	addq $-72, %rax
-Lbb422:
+Lbb411:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb438
-Lbb423:
+	testl %ecx, %ecx
+	jz Lbb427
+Lbb412:
 	movq 8(%rax), %rdx
-	cmpl $0, %edx
-	jz Lbb425
+	testl %edx, %edx
+	jz Lbb414
 	addq $-1, %rdx
 	movq %rdx, 8(%rax)
-	jmp Lbb423
-Lbb425:
+	jmp Lbb412
+Lbb414:
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	addq $24, %rax
-Lbb426:
+Lbb415:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb434
+	testl %ecx, %ecx
+	jz Lbb423
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -24(%rax)
 	subq $16, %rax
-Lbb428:
+Lbb417:
 	movq (%rax), %rcx
 	leaq -8(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb430
+	testl %ecx, %ecx
+	jz Lbb419
 	movq -8(%rax), %rdx
 	addq $-1, %rdx
 	movq %rdx, -8(%rax)
@@ -1706,65 +1704,64 @@ Lbb428:
 	movq -56(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -56(%rax)
-	jmp Lbb428
-Lbb430:
+	jmp Lbb417
+Lbb419:
 	movq %rdx, %rax
-Lbb431:
+Lbb420:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb433
+	testl %ecx, %ecx
+	jz Lbb422
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb431
-Lbb433:
+	jmp Lbb420
+Lbb422:
 	addq $24, %rax
-	jmp Lbb426
-Lbb434:
+	jmp Lbb415
+Lbb423:
 	addq $-16, %rax
-Lbb435:
+Lbb424:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb437
+	testl %ecx, %ecx
+	jz Lbb426
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb435
-Lbb437:
+	jmp Lbb424
+Lbb426:
 	movq -8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -8(%rax)
 	subq $80, %rax
-	jmp Lbb422
-Lbb438:
+	jmp Lbb411
+Lbb427:
 	addq $72, %rax
-Lbb439:
+Lbb428:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb447
+	testl %ecx, %ecx
+	jz Lbb436
 	addq $48, %rax
-Lbb441:
+Lbb430:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb443
+	testl %ecx, %ecx
+	jz Lbb432
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	movq %rax, %rdx
-	subq $40, %rdx
+	leaq -40(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-	jmp Lbb441
-Lbb443:
+	jmp Lbb430
+Lbb432:
 	addq $-40, %rax
-Lbb444:
+Lbb433:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb446
+	testl %ecx, %ecx
+	jz Lbb435
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 40(%rax), %rcx
@@ -1773,94 +1770,94 @@ Lbb444:
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb444
-Lbb446:
+	jmp Lbb433
+Lbb435:
 	addq $64, %rax
-	jmp Lbb439
-Lbb447:
+	jmp Lbb428
+Lbb436:
 	addq $-72, %rax
-Lbb448:
+Lbb437:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb450
+	testl %ecx, %ecx
+	jz Lbb439
 	addq $-72, %rax
-	jmp Lbb448
-Lbb450:
+	jmp Lbb437
+Lbb439:
 	addq $72, %rax
-Lbb451:
+Lbb440:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb453
+	testl %ecx, %ecx
+	jz Lbb442
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
 	addq $72, %rax
-	jmp Lbb451
-Lbb453:
+	jmp Lbb440
+Lbb442:
 	addq $-72, %rax
-Lbb454:
+Lbb443:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb456
+	testl %ecx, %ecx
+	jz Lbb445
 	addq $-72, %rax
-	jmp Lbb454
-Lbb456:
+	jmp Lbb443
+Lbb445:
 	addq $72, %rax
-Lbb457:
+Lbb446:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb486
+	testl %ecx, %ecx
+	jz Lbb475
 	movq 8(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 8(%rax)
 	addq $48, %rax
-Lbb459:
+Lbb448:
 	movq (%rax), %rcx
 	leaq -40(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb461
+	testl %ecx, %ecx
+	jz Lbb450
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -40(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -40(%rax)
-	jmp Lbb459
-Lbb461:
+	jmp Lbb448
+Lbb450:
 	movq %rdx, %rax
-Lbb462:
+Lbb451:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb475
+	testl %ecx, %ecx
+	jz Lbb464
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 40(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 40(%rax)
 	subq $8, %rax
-Lbb464:
+Lbb453:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb472
+	testl %ecx, %ecx
+	jz Lbb461
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	addq $16, %rax
-Lbb466:
+Lbb455:
 	movq (%rax), %rcx
 	leaq -16(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb468
+	testl %ecx, %ecx
+	jz Lbb457
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -16(%rax)
-	jmp Lbb466
-Lbb468:
+	jmp Lbb455
+Lbb457:
 	movq %rdx, %rax
-Lbb469:
+Lbb458:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb471
+	testl %ecx, %ecx
+	jz Lbb460
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
@@ -1869,96 +1866,96 @@ Lbb469:
 	movq 32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb469
-Lbb471:
+	jmp Lbb458
+Lbb460:
 	addq $1, %rcx
 	movq %rcx, (%rax)
 	addq $72, %rax
-	jmp Lbb464
-Lbb472:
+	jmp Lbb453
+Lbb461:
 	addq $-64, %rax
-Lbb473:
+Lbb462:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb462
+	testl %ecx, %ecx
+	jz Lbb451
 	addq $-72, %rax
-	jmp Lbb473
-Lbb475:
+	jmp Lbb462
+Lbb464:
 	addq $72, %rax
-Lbb476:
+Lbb465:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb478
+	testl %ecx, %ecx
+	jz Lbb467
 	addq $72, %rax
-	jmp Lbb476
-Lbb478:
+	jmp Lbb465
+Lbb467:
 	addq $-72, %rax
-Lbb479:
+Lbb468:
 	movq (%rax), %rcx
 	addq $8, %rax
-	cmpl $0, %ecx
-	jz Lbb483
-Lbb480:
+	testl %ecx, %ecx
+	jz Lbb472
+Lbb469:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb482
+	testl %ecx, %ecx
+	jz Lbb471
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 72(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb480
-Lbb482:
+	jmp Lbb469
+Lbb471:
 	addq $-80, %rax
-	jmp Lbb479
-Lbb483:
+	jmp Lbb468
+Lbb472:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb485
+	testl %ecx, %ecx
+	jz Lbb474
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 72(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb483
-Lbb485:
+	jmp Lbb472
+Lbb474:
 	movq -8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -8(%rax)
 	addq $56, %rax
-	jmp Lbb457
-Lbb486:
+	jmp Lbb446
+Lbb475:
 	addq $-72, %rax
-Lbb487:
+Lbb476:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb503
-Lbb488:
+	testl %ecx, %ecx
+	jz Lbb492
+Lbb477:
 	movq 8(%rax), %rdx
-	cmpl $0, %edx
-	jz Lbb490
+	testl %edx, %edx
+	jz Lbb479
 	addq $-1, %rdx
 	movq %rdx, 8(%rax)
-	jmp Lbb488
-Lbb490:
+	jmp Lbb477
+Lbb479:
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	addq $32, %rax
-Lbb491:
+Lbb480:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb499
+	testl %ecx, %ecx
+	jz Lbb488
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -32(%rax)
 	subq $24, %rax
-Lbb493:
+Lbb482:
 	movq (%rax), %rcx
 	leaq -8(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb495
+	testl %ecx, %ecx
+	jz Lbb484
 	movq -8(%rax), %rdx
 	addq $-1, %rdx
 	movq %rdx, -8(%rax)
@@ -1967,97 +1964,97 @@ Lbb493:
 	movq -48(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -48(%rax)
-	jmp Lbb493
-Lbb495:
+	jmp Lbb482
+Lbb484:
 	movq %rdx, %rax
-Lbb496:
+Lbb485:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb498
+	testl %ecx, %ecx
+	jz Lbb487
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb496
-Lbb498:
+	jmp Lbb485
+Lbb487:
 	addq $32, %rax
-	jmp Lbb491
-Lbb499:
+	jmp Lbb480
+Lbb488:
 	addq $-24, %rax
-Lbb500:
+Lbb489:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb502
+	testl %ecx, %ecx
+	jz Lbb491
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb500
-Lbb502:
+	jmp Lbb489
+Lbb491:
 	movq -8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -8(%rax)
 	subq $80, %rax
-	jmp Lbb487
-Lbb503:
+	jmp Lbb476
+Lbb492:
 	addq $72, %rax
+Lbb493:
+	movq (%rax), %rcx
+	testl %ecx, %ecx
+	jz Lbb498
+	addq $32, %rax
+Lbb495:
+	movq (%rax), %rcx
+	testl %ecx, %ecx
+	jz Lbb497
+	addq $-1, %rcx
+	movq %rcx, (%rax)
+	movq -288(%rax), %rcx
+	addq $1, %rcx
+	movq %rcx, -288(%rax)
+	jmp Lbb495
+Lbb497:
+	addq $40, %rax
+	jmp Lbb493
+Lbb498:
+	addq $-72, %rax
+Lbb499:
+	movq (%rax), %rcx
+	testl %ecx, %ecx
+	jz Lbb501
+	addq $-72, %rax
+	jmp Lbb499
+Lbb501:
+	addq $72, %rax
+Lbb502:
+	movq (%rax), %rcx
+	testl %ecx, %ecx
+	jz Lbb507
+	addq $24, %rax
 Lbb504:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb509
-	addq $32, %rax
-Lbb506:
-	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb508
+	testl %ecx, %ecx
+	jz Lbb506
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -288(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -288(%rax)
-	jmp Lbb506
-Lbb508:
-	addq $40, %rax
 	jmp Lbb504
-Lbb509:
-	addq $-72, %rax
-Lbb510:
-	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb512
-	addq $-72, %rax
-	jmp Lbb510
-Lbb512:
-	addq $72, %rax
-Lbb513:
-	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb518
-	addq $24, %rax
-Lbb515:
-	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb517
-	addq $-1, %rcx
-	movq %rcx, (%rax)
-	movq -288(%rax), %rcx
-	addq $1, %rcx
-	movq %rcx, -288(%rax)
-	jmp Lbb515
-Lbb517:
+Lbb506:
 	addq $48, %rax
-	jmp Lbb513
-Lbb518:
+	jmp Lbb502
+Lbb507:
 	addq $-72, %rax
-Lbb519:
+Lbb508:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb521
+	testl %ecx, %ecx
+	jz Lbb510
 	addq $-72, %rax
-	jmp Lbb519
-Lbb521:
+	jmp Lbb508
+Lbb510:
 	movq %rax, %rcx
 	leaq 72(%rcx), %rax
 	movq 72(%rcx), %rdx
@@ -2065,59 +2062,59 @@ Lbb521:
 	movq %rsi, 72(%rcx)
 	addq $15, %rdx
 	movq %rdx, 72(%rcx)
-Lbb523:
+Lbb511:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb531
-Lbb524:
+	testl %ecx, %ecx
+	jz Lbb518
+Lbb512:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb526
+	testl %ecx, %ecx
+	jz Lbb514
 	addq $72, %rax
-	jmp Lbb524
-Lbb526:
+	jmp Lbb512
+Lbb514:
 	movq -72(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -72(%rax)
 	subq $144, %rax
-Lbb527:
+Lbb515:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb529
+	testl %ecx, %ecx
+	jz Lbb517
 	addq $-72, %rax
-	jmp Lbb527
-Lbb529:
+	jmp Lbb515
+Lbb517:
 	movq %rax, %rcx
 	leaq 72(%rcx), %rax
 	movq 72(%rcx), %rdx
 	addq $-1, %rdx
 	movq %rdx, 72(%rcx)
-	jmp Lbb523
-Lbb531:
+	jmp Lbb511
+Lbb518:
 	addq $1, %rcx
 	movq %rcx, (%rax)
-Lbb532:
+Lbb519:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb540
+	testl %ecx, %ecx
+	jz Lbb527
 	addq $64, %rax
-Lbb534:
+Lbb521:
 	movq (%rax), %rcx
 	leaq -56(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb536
+	testl %ecx, %ecx
+	jz Lbb523
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -56(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -56(%rax)
-	jmp Lbb534
-Lbb536:
+	jmp Lbb521
+Lbb523:
 	movq %rdx, %rax
-Lbb537:
+Lbb524:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb539
+	testl %ecx, %ecx
+	jz Lbb526
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 56(%rax), %rcx
@@ -2126,76 +2123,75 @@ Lbb537:
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb537
-Lbb539:
+	jmp Lbb524
+Lbb526:
 	addq $64, %rax
-	jmp Lbb532
-Lbb540:
+	jmp Lbb519
+Lbb527:
 	addq $-72, %rax
-Lbb541:
+Lbb528:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb543
+	testl %ecx, %ecx
+	jz Lbb530
 	addq $-72, %rax
-	jmp Lbb541
-Lbb543:
+	jmp Lbb528
+Lbb530:
 	addq $72, %rax
-Lbb544:
+Lbb531:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb548
-Lbb545:
+	testl %ecx, %ecx
+	jz Lbb535
+Lbb532:
 	movq 48(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb547
+	testl %ecx, %ecx
+	jz Lbb534
 	addq $-1, %rcx
 	movq %rcx, 48(%rax)
-	jmp Lbb545
-Lbb547:
+	jmp Lbb532
+Lbb534:
 	addq $72, %rax
-	jmp Lbb544
-Lbb548:
+	jmp Lbb531
+Lbb535:
 	addq $-72, %rax
-Lbb549:
+Lbb536:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb551
+	testl %ecx, %ecx
+	jz Lbb538
 	addq $-72, %rax
-	jmp Lbb549
-Lbb551:
+	jmp Lbb536
+Lbb538:
 	movq 32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
 	addq $40, %rax
-Lbb552:
+Lbb539:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb554
+	testl %ecx, %ecx
+	jz Lbb541
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -8(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -8(%rax)
-	movq %rax, %rdx
-	subq $40, %rdx
+	leaq -40(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-	jmp Lbb552
-Lbb554:
+	jmp Lbb539
+Lbb541:
 	addq $8, %rax
-Lbb555:
+Lbb542:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb563
+	testl %ecx, %ecx
+	jz Lbb550
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	addq $-48, %rax
-Lbb557:
+Lbb544:
 	movq (%rax), %rcx
 	leaq 40(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb559
+	testl %ecx, %ecx
+	jz Lbb546
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 40(%rax), %rcx
@@ -2204,866 +2200,853 @@ Lbb557:
 	movq 32(%rax), %rcx
 	addq $2, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb557
-Lbb559:
+	jmp Lbb544
+Lbb546:
 	movq %rdx, %rax
-Lbb560:
+Lbb547:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb562
+	testl %ecx, %ecx
+	jz Lbb549
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	movq %rax, %rdx
-	subq $40, %rdx
+	leaq -40(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-	jmp Lbb560
-Lbb562:
+	jmp Lbb547
+Lbb549:
 	movq -8(%rax), %rdx
 	addq $-1, %rdx
 	movq %rdx, -8(%rax)
 	addq $1, %rcx
 	movq %rcx, (%rax)
 	addq $8, %rax
-	jmp Lbb555
-Lbb563:
+	jmp Lbb542
+Lbb550:
 	addq $-8, %rax
-Lbb564:
+Lbb551:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb566
+	testl %ecx, %ecx
+	jz Lbb553
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb564
-Lbb566:
+	jmp Lbb551
+Lbb553:
 	addq $-40, %rax
-Lbb567:
+Lbb554:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1490
-Lbb568:
+	testl %ecx, %ecx
+	jnz Lbb1445
+Lbb555:
 	movq 48(%rax), %rdx
-	cmpl $0, %edx
-	jz Lbb570
+	testl %edx, %edx
+	jz Lbb557
 	addq $-1, %rdx
 	movq %rdx, 48(%rax)
-	jmp Lbb568
-Lbb570:
+	jmp Lbb555
+Lbb557:
 	addq $1, %rcx
 	movq %rcx, (%rax)
 	addq $32, %rax
-Lbb571:
+Lbb558:
 	movq (%rax), %rcx
 	leaq -32(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb573
+	testl %ecx, %ecx
+	jz Lbb560
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -32(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -32(%rax)
-	jmp Lbb571
-Lbb573:
+	jmp Lbb558
+Lbb560:
 	xchgq %rax, %rcx
 	xchgq %rdx, %rax
 	addq $1, %rdx
 	movq %rdx, (%rcx)
-Lbb575:
+Lbb561:
 	movq (%rax), %rcx
 	leaq 32(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb709
+	testl %ecx, %ecx
+	jz Lbb690
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 32(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
 	addq $72, %rax
-Lbb577:
+Lbb563:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb628
+	testl %ecx, %ecx
+	jz Lbb612
 	addq $16, %rax
-Lbb579:
+Lbb565:
 	movq (%rax), %rcx
 	leaq -16(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb581
+	testl %ecx, %ecx
+	jz Lbb567
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -16(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -16(%rax)
-	jmp Lbb579
-Lbb581:
+	jmp Lbb565
+Lbb567:
 	xchgq %rdx, %rcx
 	addq $1, %rdx
 	movq %rdx, (%rax)
-Lbb583:
+Lbb568:
 	movq (%rcx), %rdx
 	leaq 24(%rcx), %rax
-	cmpl $0, %edx
-	jz Lbb599
+	testl %edx, %edx
+	jz Lbb584
 	addq $-1, %rdx
 	movq %rdx, (%rcx)
 	movq 16(%rcx), %rdx
 	addq $-1, %rdx
 	movq %rdx, 16(%rcx)
-Lbb585:
+Lbb570:
 	movq (%rax), %rcx
 	leaq -24(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb587
+	testl %ecx, %ecx
+	jz Lbb572
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -24(%rax)
-	jmp Lbb585
-Lbb587:
+	jmp Lbb570
+Lbb572:
 	movq %rdx, %rax
-Lbb588:
+Lbb573:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb598
+	testl %ecx, %ecx
+	jz Lbb583
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
 	subq $72, %rax
-Lbb590:
+Lbb575:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb597
-Lbb591:
+	testl %ecx, %ecx
+	jnz Lbb582
+Lbb576:
 	movq 24(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb593
+	testl %ecx, %ecx
+	jz Lbb578
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb591
-Lbb593:
+	jmp Lbb576
+Lbb578:
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
 	addq $72, %rax
-Lbb594:
+Lbb579:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb596
+	testl %ecx, %ecx
+	jz Lbb581
 	addq $72, %rax
-	jmp Lbb594
-Lbb596:
+	jmp Lbb579
+Lbb581:
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb588
-Lbb597:
+	jmp Lbb573
+Lbb582:
 	addq $-72, %rax
-	jmp Lbb590
-Lbb598:
+	jmp Lbb575
+Lbb583:
 	movq %rax, %rcx
-	jmp Lbb583
-Lbb599:
+	jmp Lbb568
+Lbb584:
 	addq $1, %rdx
 	movq %rdx, (%rcx)
-Lbb600:
+Lbb585:
 	movq (%rax), %rcx
 	leaq -24(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb602
+	testl %ecx, %ecx
+	jz Lbb587
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -24(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -24(%rax)
-	jmp Lbb600
-Lbb602:
+	jmp Lbb585
+Lbb587:
 	xchgq %rax, %rcx
 	xchgq %rdx, %rax
 	addq $1, %rdx
 	movq %rdx, (%rcx)
-Lbb604:
+Lbb588:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb621
+	testl %ecx, %ecx
+	jz Lbb605
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
 	addq $16, %rax
-Lbb606:
+Lbb590:
 	movq (%rax), %rcx
 	leaq -16(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb608
+	testl %ecx, %ecx
+	jz Lbb592
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -16(%rax)
-	jmp Lbb606
-Lbb608:
+	jmp Lbb590
+Lbb592:
 	movq %rdx, %rax
-Lbb609:
+Lbb593:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb604
+	testl %ecx, %ecx
+	jz Lbb588
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 16(%rax)
 	subq $72, %rax
-Lbb611:
+Lbb595:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb620
-Lbb612:
+	testl %ecx, %ecx
+	jnz Lbb604
+Lbb596:
 	movq 32(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb614
+	testl %ecx, %ecx
+	jz Lbb598
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb612
-Lbb614:
+	jmp Lbb596
+Lbb598:
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
 	addq $72, %rax
-Lbb615:
+Lbb599:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb619
-Lbb616:
+	testl %ecx, %ecx
+	jnz Lbb603
+Lbb600:
 	movq 8(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb618
+	testl %ecx, %ecx
+	jz Lbb602
 	addq $-1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb616
-Lbb618:
+	jmp Lbb600
+Lbb602:
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb609
-Lbb619:
+	jmp Lbb593
+Lbb603:
 	addq $72, %rax
-	jmp Lbb615
-Lbb620:
+	jmp Lbb599
+Lbb604:
 	subq $72, %rax
-	jmp Lbb611
-Lbb621:
+	jmp Lbb595
+Lbb605:
 	addq $1, %rcx
 	movq %rcx, (%rax)
 	addq $8, %rax
-Lbb622:
+Lbb606:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb627
+	testl %ecx, %ecx
+	jz Lbb611
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	addq $-8, %rax
-Lbb624:
+Lbb608:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb626
+	testl %ecx, %ecx
+	jz Lbb610
 	addq $72, %rax
-	jmp Lbb624
-Lbb626:
+	jmp Lbb608
+Lbb610:
 	addq $-64, %rax
-	jmp Lbb622
-Lbb627:
+	jmp Lbb606
+Lbb611:
 	addq $64, %rax
-	jmp Lbb577
-Lbb628:
+	jmp Lbb563
+Lbb612:
 	addq $-72, %rax
-Lbb629:
+Lbb613:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb631
+	testl %ecx, %ecx
+	jz Lbb615
 	addq $-72, %rax
-	jmp Lbb629
-Lbb631:
+	jmp Lbb613
+Lbb615:
 	addq $32, %rax
-Lbb632:
+Lbb616:
 	movq (%rax), %rcx
 	leaq -32(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb634
+	testl %ecx, %ecx
+	jz Lbb618
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -32(%rax)
-	jmp Lbb632
-Lbb634:
+	jmp Lbb616
+Lbb618:
 	movq %rdx, %rax
-Lbb635:
+Lbb619:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb670
+	testl %ecx, %ecx
+	jz Lbb652
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
 	addq $72, %rax
-Lbb637:
+Lbb621:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb645
+	testl %ecx, %ecx
+	jz Lbb629
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
 	addq $24, %rax
-Lbb639:
+Lbb623:
 	movq (%rax), %rcx
 	leaq -16(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb641
+	testl %ecx, %ecx
+	jz Lbb625
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -16(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -16(%rax)
-	jmp Lbb639
-Lbb641:
+	jmp Lbb623
+Lbb625:
 	movq %rdx, %rax
-Lbb642:
+Lbb626:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb644
+	testl %ecx, %ecx
+	jz Lbb628
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb642
-Lbb644:
+	jmp Lbb626
+Lbb628:
 	addq $64, %rax
-	jmp Lbb637
-Lbb645:
-	movq %rax, %rdx
-	subq $64, %rdx
+	jmp Lbb621
+Lbb629:
+	leaq -64(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
 	subq $72, %rax
-Lbb646:
+Lbb630:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb649
-Lbb647:
+	testl %ecx, %ecx
+	jnz Lbb633
+Lbb631:
 	movq 32(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb635
+	testl %ecx, %ecx
+	jz Lbb619
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb647
-Lbb649:
+	jmp Lbb631
+Lbb633:
 	addq $8, %rax
-Lbb650:
+Lbb634:
 	movq (%rax), %rdx
 	leaq 8(%rax), %rcx
-	cmpl $0, %edx
-	jnz Lbb660
-Lbb651:
+	testl %edx, %edx
+	jnz Lbb643
+Lbb635:
 	movq (%rcx), %rdx
 	leaq 8(%rcx), %rax
-	cmpl $0, %edx
-	jnz Lbb655
-Lbb652:
+	testl %edx, %edx
+	jnz Lbb639
+Lbb636:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb654
+	testl %ecx, %ecx
+	jz Lbb638
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb652
-Lbb654:
+	jmp Lbb636
+Lbb638:
 	subq $96, %rax
-	jmp Lbb646
-Lbb655:
+	jmp Lbb630
+Lbb639:
 	addq $-1, %rdx
 	movq %rdx, (%rcx)
 	movq 32(%rcx), %rdx
 	addq $1, %rdx
 	movq %rdx, 32(%rcx)
-Lbb656:
+Lbb640:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb658
+	testl %ecx, %ecx
+	jz Lbb642
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	movq %rax, %rdx
-	subq $88, %rdx
+	leaq -88(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-	jmp Lbb656
-Lbb658:
+	jmp Lbb640
+Lbb642:
 	addq $-8, %rax
 	movq %rax, %rcx
-	jmp Lbb651
-Lbb660:
+	jmp Lbb635
+Lbb643:
 	addq $-1, %rdx
 	movq %rdx, (%rax)
 	movq 40(%rax), %rdx
 	addq $1, %rdx
 	movq %rdx, 40(%rax)
-Lbb661:
+Lbb644:
 	movq (%rcx), %rdx
 	leaq 8(%rcx), %rax
-	cmpl $0, %edx
-	jnz Lbb665
-Lbb662:
+	testl %edx, %edx
+	jnz Lbb648
+Lbb645:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb664
+	testl %ecx, %ecx
+	jz Lbb647
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	movq %rax, %rdx
-	subq $88, %rdx
+	leaq -88(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-	jmp Lbb662
-Lbb664:
+	jmp Lbb645
+Lbb647:
 	addq $-16, %rax
-	jmp Lbb650
-Lbb665:
+	jmp Lbb634
+Lbb648:
 	addq $-1, %rdx
 	movq %rdx, (%rcx)
 	movq 32(%rcx), %rdx
 	addq $-1, %rdx
 	movq %rdx, 32(%rcx)
-	movq %rcx, %rdx
-	subq $80, %rdx
+	leaq -80(%rcx), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-Lbb666:
+Lbb649:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb668
+	testl %ecx, %ecx
+	jnz Lbb651
+	addq $-8, %rax
+	movq %rax, %rcx
+	jmp Lbb644
+Lbb651:
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb666
-Lbb668:
-	addq $-8, %rax
-	movq %rax, %rcx
-	jmp Lbb661
-Lbb670:
+	jmp Lbb649
+Lbb652:
 	addq $24, %rax
-Lbb671:
+Lbb653:
 	movq (%rax), %rcx
 	leaq -24(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb673
+	testl %ecx, %ecx
+	jz Lbb655
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -24(%rax)
-	jmp Lbb671
-Lbb673:
+	jmp Lbb653
+Lbb655:
 	movq %rdx, %rax
-Lbb674:
+Lbb656:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb575
+	testl %ecx, %ecx
+	jz Lbb561
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
 	addq $72, %rax
-Lbb676:
+Lbb658:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb684
+	testl %ecx, %ecx
+	jz Lbb666
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
 	addq $16, %rax
-Lbb678:
+Lbb660:
 	movq (%rax), %rcx
 	leaq -8(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb680
+	testl %ecx, %ecx
+	jz Lbb662
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -8(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -8(%rax)
-	jmp Lbb678
-Lbb680:
+	jmp Lbb660
+Lbb662:
 	movq %rdx, %rax
-Lbb681:
+Lbb663:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb683
+	testl %ecx, %ecx
+	jz Lbb665
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb681
-Lbb683:
+	jmp Lbb663
+Lbb665:
 	addq $64, %rax
-	jmp Lbb676
-Lbb684:
-	movq %rax, %rdx
-	subq $64, %rdx
+	jmp Lbb658
+Lbb666:
+	leaq -64(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
 	subq $72, %rax
-Lbb685:
+Lbb667:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb708
+	testl %ecx, %ecx
+	jz Lbb689
 	leaq 8(%rax), %rcx
-Lbb687:
+Lbb669:
 	movq (%rcx), %rdx
 	leaq 16(%rcx), %rax
-	cmpl $0, %edx
-	jnz Lbb697
-Lbb688:
+	testl %edx, %edx
+	jnz Lbb679
+Lbb670:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb693
+	testl %ecx, %ecx
+	jz Lbb675
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
 	subq $8, %rax
-Lbb690:
+Lbb672:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb692
+	testl %ecx, %ecx
+	jz Lbb674
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 32(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
-	movq %rax, %rdx
-	subq $80, %rdx
+	leaq -80(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-	jmp Lbb690
-Lbb692:
+	jmp Lbb672
+Lbb674:
 	addq $8, %rax
-	jmp Lbb688
-Lbb693:
+	jmp Lbb670
+Lbb675:
 	addq $-8, %rax
-Lbb694:
+Lbb676:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb696
+	testl %ecx, %ecx
+	jz Lbb678
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb694
-Lbb696:
+	jmp Lbb676
+Lbb678:
 	addq $-88, %rax
-	jmp Lbb685
-Lbb697:
+	jmp Lbb667
+Lbb679:
 	addq $-1, %rdx
 	movq %rdx, (%rcx)
 	movq 40(%rcx), %rdx
 	addq $1, %rdx
 	movq %rdx, 40(%rcx)
-Lbb698:
+Lbb680:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb703
+	testl %ecx, %ecx
+	jz Lbb685
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	movq %rax, %rdx
-	subq $88, %rdx
+	leaq -88(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
 	subq $8, %rax
-Lbb700:
+Lbb682:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb702
+	testl %ecx, %ecx
+	jnz Lbb684
+	addq $8, %rax
+	jmp Lbb680
+Lbb684:
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb700
-Lbb702:
-	addq $8, %rax
-	jmp Lbb698
-Lbb703:
+	jmp Lbb682
+Lbb685:
 	addq $-8, %rax
-Lbb704:
+Lbb686:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb706
+	testl %ecx, %ecx
+	jz Lbb688
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 32(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
-	movq %rax, %rdx
-	subq $80, %rdx
+	leaq -80(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-	jmp Lbb704
-Lbb706:
+	jmp Lbb686
+Lbb688:
 	addq $-8, %rax
 	movq %rax, %rcx
-	jmp Lbb687
-Lbb708:
+	jmp Lbb669
+Lbb689:
 	movq 48(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 48(%rax)
-	jmp Lbb674
-Lbb709:
+	jmp Lbb656
+Lbb690:
 	movq %rdx, %rax
-Lbb710:
+Lbb691:
 	movq (%rax), %rcx
 	leaq -32(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb712
+	testl %ecx, %ecx
+	jz Lbb693
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -32(%rax)
-	jmp Lbb710
-Lbb712:
+	jmp Lbb691
+Lbb693:
 	movq %rdx, %rcx
-Lbb713:
+Lbb694:
 	movq (%rcx), %rdx
 	leaq 72(%rcx), %rax
-	cmpl $0, %edx
-	jz Lbb741
+	testl %edx, %edx
+	jz Lbb720
 	addq $-1, %rdx
 	movq %rdx, (%rcx)
 	movq 32(%rcx), %rdx
 	addq $1, %rdx
 	movq %rdx, 32(%rcx)
-Lbb715:
+Lbb696:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb717
+	testl %ecx, %ecx
+	jz Lbb698
 	addq $72, %rax
-	jmp Lbb715
-Lbb717:
+	jmp Lbb696
+Lbb698:
 	addq $-72, %rax
-Lbb718:
+Lbb699:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb740
+	testl %ecx, %ecx
+	jz Lbb719
 	addq $8, %rax
-Lbb720:
+Lbb701:
 	movq (%rax), %rdx
 	leaq 8(%rax), %rcx
-	cmpl $0, %edx
-	jnz Lbb730
-Lbb721:
+	testl %edx, %edx
+	jnz Lbb710
+Lbb702:
 	movq (%rcx), %rdx
 	leaq 8(%rcx), %rax
-	cmpl $0, %edx
-	jnz Lbb725
-Lbb722:
+	testl %edx, %edx
+	jnz Lbb706
+Lbb703:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb724
+	testl %ecx, %ecx
+	jz Lbb705
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb722
-Lbb724:
+	jmp Lbb703
+Lbb705:
 	subq $96, %rax
-	jmp Lbb718
-Lbb725:
+	jmp Lbb699
+Lbb706:
 	addq $-1, %rdx
 	movq %rdx, (%rcx)
 	movq 32(%rcx), %rdx
 	addq $1, %rdx
 	movq %rdx, 32(%rcx)
-Lbb726:
+Lbb707:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb728
+	testl %ecx, %ecx
+	jz Lbb709
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	movq %rax, %rdx
-	subq $88, %rdx
+	leaq -88(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-	jmp Lbb726
-Lbb728:
+	jmp Lbb707
+Lbb709:
 	addq $-8, %rax
 	movq %rax, %rcx
-	jmp Lbb721
-Lbb730:
+	jmp Lbb702
+Lbb710:
 	addq $-1, %rdx
 	movq %rdx, (%rax)
 	movq 40(%rax), %rdx
 	addq $1, %rdx
 	movq %rdx, 40(%rax)
-Lbb731:
+Lbb711:
 	movq (%rcx), %rdx
 	leaq 8(%rcx), %rax
-	cmpl $0, %edx
-	jnz Lbb735
-Lbb732:
+	testl %edx, %edx
+	jnz Lbb715
+Lbb712:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb734
+	testl %ecx, %ecx
+	jz Lbb714
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	movq %rax, %rdx
-	subq $88, %rdx
+	leaq -88(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-	jmp Lbb732
-Lbb734:
+	jmp Lbb712
+Lbb714:
 	addq $-16, %rax
-	jmp Lbb720
-Lbb735:
+	jmp Lbb701
+Lbb715:
 	addq $-1, %rdx
 	movq %rdx, (%rcx)
 	movq 32(%rcx), %rdx
 	addq $-1, %rdx
 	movq %rdx, 32(%rcx)
-	movq %rcx, %rdx
-	subq $80, %rdx
+	leaq -80(%rcx), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-Lbb736:
+Lbb716:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb738
+	testl %ecx, %ecx
+	jz Lbb718
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb736
-Lbb738:
+	jmp Lbb716
+Lbb718:
 	addq $-8, %rax
 	movq %rax, %rcx
-	jmp Lbb731
-Lbb740:
+	jmp Lbb711
+Lbb719:
 	movq %rax, %rcx
-	jmp Lbb713
-Lbb741:
+	jmp Lbb694
+Lbb720:
 	xchgq %rax, %rcx
-Lbb742:
+Lbb721:
 	movq 8(%rax), %rdx
-	cmpl $0, %edx
-	jnz Lbb1489
-Lbb743:
+	testl %edx, %edx
+	jnz Lbb1444
+Lbb722:
 	movq 24(%rax), %rdx
-	cmpl $0, %edx
-	jnz Lbb1488
-Lbb744:
+	testl %edx, %edx
+	jnz Lbb1443
+Lbb723:
 	movq 32(%rax), %rdx
-	cmpl $0, %edx
-	jz Lbb746
+	testl %edx, %edx
+	jz Lbb725
 	addq $-1, %rdx
 	movq %rdx, 32(%rax)
-	jmp Lbb744
-Lbb746:
+	jmp Lbb723
+Lbb725:
 	movq %rcx, %rax
-Lbb747:
+Lbb726:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb753
-Lbb748:
+	testl %ecx, %ecx
+	jz Lbb732
+Lbb727:
 	movq 16(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb752
-Lbb749:
+	testl %ecx, %ecx
+	jnz Lbb731
+Lbb728:
 	movq 24(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb751
+	testl %ecx, %ecx
+	jz Lbb730
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb749
-Lbb751:
+	jmp Lbb728
+Lbb730:
 	addq $72, %rax
-	jmp Lbb747
-Lbb752:
+	jmp Lbb726
+Lbb731:
 	addq $-1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb748
-Lbb753:
+	jmp Lbb727
+Lbb732:
 	addq $-72, %rax
-Lbb754:
+Lbb733:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb756
+	testl %ecx, %ecx
+	jz Lbb735
 	addq $-72, %rax
-	jmp Lbb754
-Lbb756:
+	jmp Lbb733
+Lbb735:
 	addq $72, %rax
-Lbb757:
+Lbb736:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb765
+	testl %ecx, %ecx
+	jz Lbb744
 	addq $40, %rax
-Lbb759:
+Lbb738:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb761
+	testl %ecx, %ecx
+	jz Lbb740
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	movq %rax, %rdx
-	subq $32, %rdx
+	leaq -32(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-	jmp Lbb759
-Lbb761:
+	jmp Lbb738
+Lbb740:
 	addq $-32, %rax
-Lbb762:
+Lbb741:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb764
+	testl %ecx, %ecx
+	jz Lbb743
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 32(%rax), %rcx
@@ -3072,199 +3055,199 @@ Lbb762:
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb762
-Lbb764:
+	jmp Lbb741
+Lbb743:
 	addq $64, %rax
-	jmp Lbb757
-Lbb765:
+	jmp Lbb736
+Lbb744:
 	addq $-72, %rax
-Lbb766:
+Lbb745:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb768
+	testl %ecx, %ecx
+	jz Lbb747
 	addq $-72, %rax
-	jmp Lbb766
-Lbb768:
+	jmp Lbb745
+Lbb747:
 	movq %rax, %rcx
 	leaq 72(%rcx), %rax
 	movq 72(%rcx), %rdx
 	addq $15, %rdx
 	movq %rdx, 72(%rcx)
-Lbb770:
+Lbb748:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb795
-Lbb771:
+	testl %ecx, %ecx
+	jz Lbb772
+Lbb749:
 	movq (%rax), %rdx
 	movq %rax, %rcx
 	addq $72, %rax
-	cmpl $0, %edx
-	jnz Lbb771
+	testl %edx, %edx
+	jnz Lbb749
 	movq %rcx, %rax
 	leaq 1(%rdx), %rcx
 	movq %rcx, (%rax)
-Lbb774:
+Lbb751:
 	movq 8(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb794
-Lbb775:
+	testl %ecx, %ecx
+	jnz Lbb771
+Lbb752:
 	movq 16(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb793
-Lbb776:
+	testl %ecx, %ecx
+	jnz Lbb770
+Lbb753:
 	movq 24(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb792
-Lbb777:
+	testl %ecx, %ecx
+	jnz Lbb769
+Lbb754:
 	movq 32(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb791
-Lbb778:
+	testl %ecx, %ecx
+	jnz Lbb768
+Lbb755:
 	movq 40(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb790
-Lbb779:
+	testl %ecx, %ecx
+	jnz Lbb767
+Lbb756:
 	movq 48(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb789
-Lbb780:
+	testl %ecx, %ecx
+	jnz Lbb766
+Lbb757:
 	movq 56(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb788
-Lbb781:
+	testl %ecx, %ecx
+	jnz Lbb765
+Lbb758:
 	movq 64(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb787
-Lbb782:
+	testl %ecx, %ecx
+	jnz Lbb764
+Lbb759:
 	movq 72(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb786
-Lbb783:
+	testl %ecx, %ecx
+	jnz Lbb763
+Lbb760:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb785
+	testl %ecx, %ecx
+	jz Lbb762
 	addq $-72, %rax
-	jmp Lbb783
-Lbb785:
+	jmp Lbb760
+Lbb762:
 	movq %rax, %rcx
 	addq $72, %rax
 	movq 72(%rcx), %rdx
 	addq $-1, %rdx
 	movq %rdx, 72(%rcx)
-	jmp Lbb770
-Lbb786:
+	jmp Lbb748
+Lbb763:
 	addq $-1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb782
-Lbb787:
+	jmp Lbb759
+Lbb764:
 	addq $-1, %rcx
 	movq %rcx, 64(%rax)
-	jmp Lbb781
-Lbb788:
+	jmp Lbb758
+Lbb765:
 	addq $-1, %rcx
 	movq %rcx, 56(%rax)
-	jmp Lbb780
-Lbb789:
+	jmp Lbb757
+Lbb766:
 	addq $-1, %rcx
 	movq %rcx, 48(%rax)
-	jmp Lbb779
-Lbb790:
+	jmp Lbb756
+Lbb767:
 	addq $-1, %rcx
 	movq %rcx, 40(%rax)
-	jmp Lbb778
-Lbb791:
+	jmp Lbb755
+Lbb768:
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb777
-Lbb792:
+	jmp Lbb754
+Lbb769:
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb776
-Lbb793:
+	jmp Lbb753
+Lbb770:
 	addq $-1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb775
-Lbb794:
+	jmp Lbb752
+Lbb771:
 	addq $-1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb774
-Lbb795:
+	jmp Lbb751
+Lbb772:
 	addq $1, %rcx
 	movq %rcx, (%rax)
-Lbb796:
+Lbb773:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb798
+	testl %ecx, %ecx
+	jz Lbb775
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
 	addq $72, %rax
-	jmp Lbb796
-Lbb798:
+	jmp Lbb773
+Lbb775:
 	addq $-72, %rax
-Lbb799:
+Lbb776:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb801
+	testl %ecx, %ecx
+	jz Lbb778
 	addq $-72, %rax
-	jmp Lbb799
-Lbb801:
+	jmp Lbb776
+Lbb778:
 	addq $72, %rax
-Lbb802:
+Lbb779:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb831
+	testl %ecx, %ecx
+	jz Lbb808
 	movq 8(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 8(%rax)
 	addq $40, %rax
-Lbb804:
+Lbb781:
 	movq (%rax), %rcx
 	leaq -32(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb806
+	testl %ecx, %ecx
+	jz Lbb783
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -32(%rax)
-	jmp Lbb804
-Lbb806:
+	jmp Lbb781
+Lbb783:
 	movq %rdx, %rax
-Lbb807:
+Lbb784:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb820
+	testl %ecx, %ecx
+	jz Lbb797
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
 	subq $8, %rax
-Lbb809:
+Lbb786:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb817
+	testl %ecx, %ecx
+	jz Lbb794
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	addq $16, %rax
-Lbb811:
+Lbb788:
 	movq (%rax), %rcx
 	leaq -16(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb813
+	testl %ecx, %ecx
+	jz Lbb790
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -16(%rax)
-	jmp Lbb811
-Lbb813:
+	jmp Lbb788
+Lbb790:
 	movq %rdx, %rax
-Lbb814:
+Lbb791:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb816
+	testl %ecx, %ecx
+	jz Lbb793
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
@@ -3273,96 +3256,96 @@ Lbb814:
 	movq 24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb814
-Lbb816:
+	jmp Lbb791
+Lbb793:
 	addq $1, %rcx
 	movq %rcx, (%rax)
 	addq $72, %rax
-	jmp Lbb809
-Lbb817:
+	jmp Lbb786
+Lbb794:
 	addq $-64, %rax
-Lbb818:
+Lbb795:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb807
+	testl %ecx, %ecx
+	jz Lbb784
 	addq $-72, %rax
-	jmp Lbb818
-Lbb820:
+	jmp Lbb795
+Lbb797:
 	addq $72, %rax
-Lbb821:
+Lbb798:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb823
+	testl %ecx, %ecx
+	jz Lbb800
 	addq $72, %rax
-	jmp Lbb821
-Lbb823:
+	jmp Lbb798
+Lbb800:
 	subq $72, %rax
-Lbb824:
+Lbb801:
 	movq (%rax), %rcx
 	addq $8, %rax
-	cmpl $0, %ecx
-	jz Lbb828
-Lbb825:
+	testl %ecx, %ecx
+	jz Lbb805
+Lbb802:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb827
+	testl %ecx, %ecx
+	jz Lbb804
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 72(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb825
-Lbb827:
+	jmp Lbb802
+Lbb804:
 	addq $-80, %rax
-	jmp Lbb824
-Lbb828:
+	jmp Lbb801
+Lbb805:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb830
+	testl %ecx, %ecx
+	jz Lbb807
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 72(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb828
-Lbb830:
+	jmp Lbb805
+Lbb807:
 	movq -8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -8(%rax)
 	addq $56, %rax
-	jmp Lbb802
-Lbb831:
+	jmp Lbb779
+Lbb808:
 	addq $-72, %rax
-Lbb832:
+Lbb809:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb848
-Lbb833:
+	testl %ecx, %ecx
+	jz Lbb825
+Lbb810:
 	movq 8(%rax), %rdx
-	cmpl $0, %edx
-	jz Lbb835
+	testl %edx, %edx
+	jz Lbb812
 	addq $-1, %rdx
 	movq %rdx, 8(%rax)
-	jmp Lbb833
-Lbb835:
+	jmp Lbb810
+Lbb812:
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	addq $24, %rax
-Lbb836:
+Lbb813:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb844
+	testl %ecx, %ecx
+	jz Lbb821
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -24(%rax)
 	subq $16, %rax
-Lbb838:
+Lbb815:
 	movq (%rax), %rcx
 	leaq -8(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb840
+	testl %ecx, %ecx
+	jz Lbb817
 	movq -8(%rax), %rdx
 	addq $-1, %rdx
 	movq %rdx, -8(%rax)
@@ -3371,577 +3354,573 @@ Lbb838:
 	movq -56(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -56(%rax)
-	jmp Lbb838
-Lbb840:
+	jmp Lbb815
+Lbb817:
 	movq %rdx, %rax
-Lbb841:
+Lbb818:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb843
+	testl %ecx, %ecx
+	jz Lbb820
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb841
-Lbb843:
+	jmp Lbb818
+Lbb820:
 	addq $24, %rax
-	jmp Lbb836
-Lbb844:
+	jmp Lbb813
+Lbb821:
 	addq $-16, %rax
-Lbb845:
+Lbb822:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb847
+	testl %ecx, %ecx
+	jz Lbb824
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb845
-Lbb847:
+	jmp Lbb822
+Lbb824:
 	movq -8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -8(%rax)
 	subq $80, %rax
-	jmp Lbb832
-Lbb848:
+	jmp Lbb809
+Lbb825:
 	addq $72, %rax
-Lbb849:
+Lbb826:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb854
+	testl %ecx, %ecx
+	jz Lbb831
 	addq $24, %rax
-Lbb851:
+Lbb828:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb853
+	testl %ecx, %ecx
+	jz Lbb830
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -288(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -288(%rax)
-	jmp Lbb851
-Lbb853:
+	jmp Lbb828
+Lbb830:
 	addq $48, %rax
-	jmp Lbb849
-Lbb854:
+	jmp Lbb826
+Lbb831:
 	addq $-72, %rax
-Lbb855:
+Lbb832:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1487
-Lbb856:
+	testl %ecx, %ecx
+	jnz Lbb1442
+Lbb833:
 	movq 40(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb858
+	testl %ecx, %ecx
+	jz Lbb835
 	addq $-1, %rcx
 	movq %rcx, 40(%rax)
-	jmp Lbb856
-Lbb858:
+	jmp Lbb833
+Lbb835:
 	movq %rax, %rcx
 	leaq 72(%rcx), %rax
 	movq 72(%rcx), %rdx
 	addq $15, %rdx
 	movq %rdx, 72(%rcx)
-Lbb860:
+Lbb836:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb868
-Lbb861:
+	testl %ecx, %ecx
+	jz Lbb843
+Lbb837:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb863
+	testl %ecx, %ecx
+	jz Lbb839
 	addq $72, %rax
-	jmp Lbb861
-Lbb863:
+	jmp Lbb837
+Lbb839:
 	movq -72(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -72(%rax)
 	subq $144, %rax
-Lbb864:
+Lbb840:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb866
+	testl %ecx, %ecx
+	jz Lbb842
 	addq $-72, %rax
-	jmp Lbb864
-Lbb866:
+	jmp Lbb840
+Lbb842:
 	movq %rax, %rcx
 	leaq 72(%rcx), %rax
 	movq 72(%rcx), %rdx
 	addq $-1, %rdx
 	movq %rdx, 72(%rcx)
-	jmp Lbb860
-Lbb868:
+	jmp Lbb836
+Lbb843:
 	addq $1, %rcx
 	movq %rcx, (%rax)
-Lbb869:
+Lbb844:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb920
+	testl %ecx, %ecx
+	jz Lbb893
 	addq $24, %rax
-Lbb871:
+Lbb846:
 	movq (%rax), %rcx
 	leaq -24(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb873
+	testl %ecx, %ecx
+	jz Lbb848
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -24(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -24(%rax)
-	jmp Lbb871
-Lbb873:
+	jmp Lbb846
+Lbb848:
 	xchgq %rdx, %rcx
 	addq $1, %rdx
 	movq %rdx, (%rax)
-Lbb875:
+Lbb849:
 	movq (%rcx), %rdx
 	leaq 32(%rcx), %rax
-	cmpl $0, %edx
-	jz Lbb891
+	testl %edx, %edx
+	jz Lbb865
 	addq $-1, %rdx
 	movq %rdx, (%rcx)
 	movq 24(%rcx), %rdx
 	addq $-1, %rdx
 	movq %rdx, 24(%rcx)
-Lbb877:
+Lbb851:
 	movq (%rax), %rcx
 	leaq -32(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb879
+	testl %ecx, %ecx
+	jz Lbb853
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -32(%rax)
-	jmp Lbb877
-Lbb879:
+	jmp Lbb851
+Lbb853:
 	movq %rdx, %rax
-Lbb880:
+Lbb854:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb890
+	testl %ecx, %ecx
+	jz Lbb864
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
 	subq $72, %rax
-Lbb882:
+Lbb856:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb889
-Lbb883:
+	testl %ecx, %ecx
+	jnz Lbb863
+Lbb857:
 	movq 32(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb885
+	testl %ecx, %ecx
+	jz Lbb859
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb883
-Lbb885:
+	jmp Lbb857
+Lbb859:
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
 	addq $72, %rax
-Lbb886:
+Lbb860:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb888
+	testl %ecx, %ecx
+	jz Lbb862
 	addq $72, %rax
-	jmp Lbb886
-Lbb888:
+	jmp Lbb860
+Lbb862:
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb880
-Lbb889:
+	jmp Lbb854
+Lbb863:
 	addq $-72, %rax
-	jmp Lbb882
-Lbb890:
+	jmp Lbb856
+Lbb864:
 	movq %rax, %rcx
-	jmp Lbb875
-Lbb891:
+	jmp Lbb849
+Lbb865:
 	addq $1, %rdx
 	movq %rdx, (%rcx)
-Lbb892:
+Lbb866:
 	movq (%rax), %rcx
 	leaq -32(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb894
+	testl %ecx, %ecx
+	jz Lbb868
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -32(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -32(%rax)
-	jmp Lbb892
-Lbb894:
+	jmp Lbb866
+Lbb868:
 	xchgq %rax, %rcx
 	xchgq %rdx, %rax
 	addq $1, %rdx
 	movq %rdx, (%rcx)
-Lbb896:
+Lbb869:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb913
+	testl %ecx, %ecx
+	jz Lbb886
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 32(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
 	addq $24, %rax
-Lbb898:
+Lbb871:
 	movq (%rax), %rcx
 	leaq -24(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb900
+	testl %ecx, %ecx
+	jz Lbb873
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -24(%rax)
-	jmp Lbb898
-Lbb900:
+	jmp Lbb871
+Lbb873:
 	movq %rdx, %rax
-Lbb901:
+Lbb874:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb896
+	testl %ecx, %ecx
+	jz Lbb869
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
 	subq $72, %rax
-Lbb903:
+Lbb876:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb912
-Lbb904:
+	testl %ecx, %ecx
+	jnz Lbb885
+Lbb877:
 	movq 24(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb906
+	testl %ecx, %ecx
+	jz Lbb879
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb904
-Lbb906:
+	jmp Lbb877
+Lbb879:
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
 	addq $72, %rax
-Lbb907:
+Lbb880:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb911
-Lbb908:
+	testl %ecx, %ecx
+	jnz Lbb884
+Lbb881:
 	movq 8(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb910
+	testl %ecx, %ecx
+	jz Lbb883
 	addq $-1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb908
-Lbb910:
+	jmp Lbb881
+Lbb883:
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb901
-Lbb911:
+	jmp Lbb874
+Lbb884:
 	addq $72, %rax
-	jmp Lbb907
-Lbb912:
+	jmp Lbb880
+Lbb885:
 	addq $-72, %rax
-	jmp Lbb903
-Lbb913:
+	jmp Lbb876
+Lbb886:
 	addq $1, %rcx
 	movq %rcx, (%rax)
 	addq $8, %rax
-Lbb914:
+Lbb887:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb919
+	testl %ecx, %ecx
+	jz Lbb892
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	addq $-8, %rax
-Lbb916:
+Lbb889:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb918
+	testl %ecx, %ecx
+	jz Lbb891
 	addq $72, %rax
-	jmp Lbb916
-Lbb918:
+	jmp Lbb889
+Lbb891:
 	addq $-64, %rax
-	jmp Lbb914
-Lbb919:
+	jmp Lbb887
+Lbb892:
 	addq $64, %rax
-	jmp Lbb869
-Lbb920:
+	jmp Lbb844
+Lbb893:
 	addq $-72, %rax
-Lbb921:
+Lbb894:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb923
+	testl %ecx, %ecx
+	jz Lbb896
 	addq $-72, %rax
-	jmp Lbb921
-Lbb923:
+	jmp Lbb894
+Lbb896:
 	addq $24, %rax
-Lbb924:
+Lbb897:
 	movq (%rax), %rcx
 	leaq -24(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb926
+	testl %ecx, %ecx
+	jz Lbb899
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -24(%rax)
-	jmp Lbb924
-Lbb926:
+	jmp Lbb897
+Lbb899:
 	movq %rdx, %rax
-Lbb927:
+Lbb900:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb960
+	testl %ecx, %ecx
+	jz Lbb931
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
 	addq $72, %rax
-Lbb929:
+Lbb902:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb937
+	testl %ecx, %ecx
+	jz Lbb910
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
 	addq $32, %rax
-Lbb931:
+Lbb904:
 	movq (%rax), %rcx
 	leaq -24(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb933
+	testl %ecx, %ecx
+	jz Lbb906
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -24(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -24(%rax)
-	jmp Lbb931
-Lbb933:
+	jmp Lbb904
+Lbb906:
 	movq %rdx, %rax
-Lbb934:
+Lbb907:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb936
+	testl %ecx, %ecx
+	jz Lbb909
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb934
-Lbb936:
+	jmp Lbb907
+Lbb909:
 	addq $64, %rax
-	jmp Lbb929
-Lbb937:
+	jmp Lbb902
+Lbb910:
 	movq -64(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -64(%rax)
 	subq $72, %rax
-Lbb938:
+Lbb911:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb927
+	testl %ecx, %ecx
+	jz Lbb900
 	addq $8, %rax
-Lbb940:
+Lbb913:
 	movq (%rax), %rdx
 	leaq 16(%rax), %rcx
-	cmpl $0, %edx
-	jnz Lbb950
-Lbb941:
+	testl %edx, %edx
+	jnz Lbb922
+Lbb914:
 	movq (%rcx), %rdx
 	leaq 8(%rcx), %rax
-	cmpl $0, %edx
-	jnz Lbb945
-Lbb942:
+	testl %edx, %edx
+	jnz Lbb918
+Lbb915:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb944
+	testl %ecx, %ecx
+	jz Lbb917
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -16(%rax)
-	jmp Lbb942
-Lbb944:
+	jmp Lbb915
+Lbb917:
 	addq $-104, %rax
-	jmp Lbb938
-Lbb945:
+	jmp Lbb911
+Lbb918:
 	addq $-1, %rdx
 	movq %rdx, (%rcx)
 	movq -8(%rcx), %rdx
 	addq $1, %rdx
 	movq %rdx, -8(%rcx)
-Lbb946:
+Lbb919:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb948
+	testl %ecx, %ecx
+	jz Lbb921
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -16(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -16(%rax)
-	movq %rax, %rdx
-	subq $96, %rdx
+	leaq -96(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-	jmp Lbb946
-Lbb948:
+	jmp Lbb919
+Lbb921:
 	addq $-8, %rax
 	movq %rax, %rcx
-	jmp Lbb941
-Lbb950:
+	jmp Lbb914
+Lbb922:
 	addq $-1, %rdx
 	movq %rdx, (%rax)
 	movq 8(%rax), %rdx
 	addq $1, %rdx
 	movq %rdx, 8(%rax)
-Lbb951:
+Lbb923:
 	movq (%rcx), %rdx
 	leaq 8(%rcx), %rax
-	cmpl $0, %edx
-	jnz Lbb955
-Lbb952:
+	testl %edx, %edx
+	jnz Lbb927
+Lbb924:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb954
+	testl %ecx, %ecx
+	jz Lbb926
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -16(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -16(%rax)
-	movq %rax, %rdx
-	subq $96, %rdx
+	leaq -96(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-	jmp Lbb952
-Lbb954:
+	jmp Lbb924
+Lbb926:
 	addq $-24, %rax
-	jmp Lbb940
-Lbb955:
+	jmp Lbb913
+Lbb927:
 	addq $-1, %rdx
 	movq %rdx, (%rcx)
 	movq -8(%rcx), %rdx
 	addq $-1, %rdx
 	movq %rdx, -8(%rcx)
-	movq %rcx, %rdx
-	subq $88, %rdx
+	leaq -88(%rcx), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-Lbb956:
+Lbb928:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb958
+	testl %ecx, %ecx
+	jz Lbb930
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -16(%rax)
-	jmp Lbb956
-Lbb958:
+	jmp Lbb928
+Lbb930:
 	addq $-8, %rax
 	movq %rax, %rcx
-	jmp Lbb951
-Lbb960:
+	jmp Lbb923
+Lbb931:
 	addq $32, %rax
-Lbb961:
+Lbb932:
 	movq (%rax), %rcx
 	leaq -32(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb963
+	testl %ecx, %ecx
+	jz Lbb934
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -32(%rax)
-	jmp Lbb961
-Lbb963:
+	jmp Lbb932
+Lbb934:
 	movq %rdx, %rcx
-Lbb964:
+Lbb935:
 	movq (%rcx), %rdx
 	leaq 72(%rcx), %rax
-	cmpl $0, %edx
-	jnz Lbb1452
-Lbb965:
+	testl %edx, %edx
+	jnz Lbb1409
+Lbb936:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb973
-Lbb966:
+	testl %ecx, %ecx
+	jz Lbb944
+Lbb937:
 	movq 24(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb972
-Lbb967:
+	testl %ecx, %ecx
+	jnz Lbb943
+Lbb938:
 	movq 32(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb971
-Lbb968:
+	testl %ecx, %ecx
+	jnz Lbb942
+Lbb939:
 	movq 40(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb970
+	testl %ecx, %ecx
+	jz Lbb941
 	addq $-1, %rcx
 	movq %rcx, 40(%rax)
-	jmp Lbb968
-Lbb970:
+	jmp Lbb939
+Lbb941:
 	addq $72, %rax
-	jmp Lbb965
-Lbb971:
+	jmp Lbb936
+Lbb942:
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb967
-Lbb972:
+	jmp Lbb938
+Lbb943:
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb966
-Lbb973:
+	jmp Lbb937
+Lbb944:
 	addq $-72, %rax
-Lbb974:
+Lbb945:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1451
-Lbb975:
+	testl %ecx, %ecx
+	jnz Lbb1408
+Lbb946:
 	movq 24(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1450
-Lbb976:
+	testl %ecx, %ecx
+	jnz Lbb1407
+Lbb947:
 	movq 32(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb978
+	testl %ecx, %ecx
+	jz Lbb949
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb976
-Lbb978:
+	jmp Lbb947
+Lbb949:
 	addq $72, %rax
-Lbb979:
+Lbb950:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb987
+	testl %ecx, %ecx
+	jz Lbb958
 	addq $56, %rax
-Lbb981:
+Lbb952:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb983
+	testl %ecx, %ecx
+	jz Lbb954
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	movq %rax, %rdx
-	subq $48, %rdx
+	leaq -48(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-	jmp Lbb981
-Lbb983:
+	jmp Lbb952
+Lbb954:
 	addq $-48, %rax
-Lbb984:
+Lbb955:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb986
+	testl %ecx, %ecx
+	jz Lbb957
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 48(%rax), %rcx
@@ -3950,52 +3929,51 @@ Lbb984:
 	movq 16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb984
-Lbb986:
+	jmp Lbb955
+Lbb957:
 	addq $64, %rax
-	jmp Lbb979
-Lbb987:
+	jmp Lbb950
+Lbb958:
 	addq $-72, %rax
-Lbb988:
+Lbb959:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb990
+	testl %ecx, %ecx
+	jz Lbb961
 	addq $-72, %rax
-	jmp Lbb988
-Lbb990:
+	jmp Lbb959
+Lbb961:
 	movq 32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
 	addq $40, %rax
-Lbb991:
+Lbb962:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb993
+	testl %ecx, %ecx
+	jz Lbb964
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -8(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -8(%rax)
-	movq %rax, %rdx
-	subq $40, %rdx
+	leaq -40(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-	jmp Lbb991
-Lbb993:
+	jmp Lbb962
+Lbb964:
 	addq $16, %rax
-Lbb994:
+Lbb965:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1002
+	testl %ecx, %ecx
+	jz Lbb973
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	addq $-56, %rax
-Lbb996:
+Lbb967:
 	movq (%rax), %rcx
 	leaq 40(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb998
+	testl %ecx, %ecx
+	jz Lbb969
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 40(%rax), %rcx
@@ -4004,379 +3982,379 @@ Lbb996:
 	movq 32(%rax), %rcx
 	addq $2, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb996
-Lbb998:
+	jmp Lbb967
+Lbb969:
 	movq %rdx, %rax
-Lbb999:
+Lbb970:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1001
+	testl %ecx, %ecx
+	jz Lbb972
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -40(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -40(%rax)
-	jmp Lbb999
-Lbb1001:
+	jmp Lbb970
+Lbb972:
 	movq -8(%rax), %rdx
 	addq $-1, %rdx
 	movq %rdx, -8(%rax)
 	addq $1, %rcx
 	movq %rcx, (%rax)
 	addq $16, %rax
-	jmp Lbb994
-Lbb1002:
+	jmp Lbb965
+Lbb973:
 	addq $-16, %rax
-Lbb1003:
+Lbb974:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
+	testl %ecx, %ecx
+	jz Lbb976
+	addq $-1, %rcx
+	movq %rcx, (%rax)
+	movq 16(%rax), %rcx
+	addq $1, %rcx
+	movq %rcx, 16(%rax)
+	jmp Lbb974
+Lbb976:
+	addq $-40, %rax
+Lbb977:
+	movq (%rax), %rcx
+	testl %ecx, %ecx
+	jz Lbb979
+	addq $-1, %rcx
+	movq %rcx, (%rax)
+	movq 40(%rax), %rcx
+	addq $1, %rcx
+	movq %rcx, 40(%rax)
+	jmp Lbb977
+Lbb979:
+	addq $1, %rcx
+	movq %rcx, (%rax)
+	addq $32, %rax
+Lbb980:
+	movq (%rax), %rcx
+	leaq -32(%rax), %rdx
+	testl %ecx, %ecx
+	jz Lbb982
+	addq $-1, %rcx
+	movq %rcx, (%rax)
+	movq -32(%rax), %rcx
+	addq $-1, %rcx
+	movq %rcx, -32(%rax)
+	jmp Lbb980
+Lbb982:
+	xchgq %rax, %rcx
+	xchgq %rdx, %rax
+	addq $1, %rdx
+	movq %rdx, (%rcx)
+Lbb983:
+	movq (%rax), %rcx
+	leaq 32(%rax), %rdx
+	testl %ecx, %ecx
+	jz Lbb1119
+	addq $-1, %rcx
+	movq %rcx, (%rax)
+	movq 32(%rax), %rcx
+	addq $-1, %rcx
+	movq %rcx, 32(%rax)
+	addq $72, %rax
+Lbb985:
+	movq (%rax), %rcx
+	testl %ecx, %ecx
+	jz Lbb1034
+	addq $24, %rax
+Lbb987:
+	movq (%rax), %rcx
+	leaq -24(%rax), %rdx
+	testl %ecx, %ecx
+	jz Lbb989
+	addq $-1, %rcx
+	movq %rcx, (%rax)
+	movq -24(%rax), %rcx
+	addq $-1, %rcx
+	movq %rcx, -24(%rax)
+	jmp Lbb987
+Lbb989:
+	xchgq %rdx, %rcx
+	addq $1, %rdx
+	movq %rdx, (%rax)
+Lbb990:
+	movq (%rcx), %rdx
+	leaq 16(%rcx), %rax
+	testl %edx, %edx
+	jz Lbb1006
+	addq $-1, %rdx
+	movq %rdx, (%rcx)
+	movq 24(%rcx), %rdx
+	addq $-1, %rdx
+	movq %rdx, 24(%rcx)
+Lbb992:
+	movq (%rax), %rcx
+	leaq -16(%rax), %rdx
+	testl %ecx, %ecx
+	jz Lbb994
+	addq $-1, %rcx
+	movq %rcx, (%rax)
+	movq -16(%rax), %rcx
+	addq $1, %rcx
+	movq %rcx, -16(%rax)
+	jmp Lbb992
+Lbb994:
+	movq %rdx, %rax
+Lbb995:
+	movq (%rax), %rcx
+	testl %ecx, %ecx
 	jz Lbb1005
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb1003
-Lbb1005:
-	addq $-40, %rax
-Lbb1006:
-	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1008
-	addq $-1, %rcx
-	movq %rcx, (%rax)
-	movq 40(%rax), %rcx
-	addq $1, %rcx
-	movq %rcx, 40(%rax)
-	jmp Lbb1006
-Lbb1008:
-	addq $1, %rcx
-	movq %rcx, (%rax)
-	addq $32, %rax
-Lbb1009:
-	movq (%rax), %rcx
-	leaq -32(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1011
-	addq $-1, %rcx
-	movq %rcx, (%rax)
-	movq -32(%rax), %rcx
-	addq $-1, %rcx
-	movq %rcx, -32(%rax)
-	jmp Lbb1009
-Lbb1011:
-	xchgq %rax, %rcx
-	xchgq %rdx, %rax
-	addq $1, %rdx
-	movq %rdx, (%rcx)
-Lbb1013:
-	movq (%rax), %rcx
-	leaq 32(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1154
-	addq $-1, %rcx
-	movq %rcx, (%rax)
-	movq 32(%rax), %rcx
-	addq $-1, %rcx
-	movq %rcx, 32(%rax)
-	addq $72, %rax
-Lbb1015:
-	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1066
-	addq $24, %rax
-Lbb1017:
-	movq (%rax), %rcx
-	leaq -24(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1019
-	addq $-1, %rcx
-	movq %rcx, (%rax)
-	movq -24(%rax), %rcx
-	addq $-1, %rcx
-	movq %rcx, -24(%rax)
-	jmp Lbb1017
-Lbb1019:
-	xchgq %rdx, %rcx
-	addq $1, %rdx
-	movq %rdx, (%rax)
-Lbb1021:
-	movq (%rcx), %rdx
-	leaq 16(%rcx), %rax
-	cmpl $0, %edx
-	jz Lbb1037
-	addq $-1, %rdx
-	movq %rdx, (%rcx)
-	movq 24(%rcx), %rdx
-	addq $-1, %rdx
-	movq %rdx, 24(%rcx)
-Lbb1023:
-	movq (%rax), %rcx
-	leaq -16(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1025
-	addq $-1, %rcx
-	movq %rcx, (%rax)
-	movq -16(%rax), %rcx
-	addq $1, %rcx
-	movq %rcx, -16(%rax)
-	jmp Lbb1023
-Lbb1025:
-	movq %rdx, %rax
-Lbb1026:
-	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1036
-	addq $-1, %rcx
-	movq %rcx, (%rax)
-	movq 16(%rax), %rcx
-	addq $1, %rcx
-	movq %rcx, 16(%rax)
 	addq $-72, %rax
-Lbb1028:
+Lbb997:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1035
-Lbb1029:
+	testl %ecx, %ecx
+	jnz Lbb1004
+Lbb998:
 	movq 32(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1031
+	testl %ecx, %ecx
+	jz Lbb1000
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb1029
-Lbb1031:
+	jmp Lbb998
+Lbb1000:
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
 	addq $72, %rax
-Lbb1032:
+Lbb1001:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1034
+	testl %ecx, %ecx
+	jz Lbb1003
 	addq $72, %rax
-	jmp Lbb1032
-Lbb1034:
+	jmp Lbb1001
+Lbb1003:
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb1026
-Lbb1035:
+	jmp Lbb995
+Lbb1004:
 	addq $-72, %rax
-	jmp Lbb1028
-Lbb1036:
+	jmp Lbb997
+Lbb1005:
 	movq %rax, %rcx
-	jmp Lbb1021
-Lbb1037:
+	jmp Lbb990
+Lbb1006:
 	addq $1, %rdx
 	movq %rdx, (%rcx)
-Lbb1038:
+Lbb1007:
 	movq (%rax), %rcx
 	leaq -16(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1040
+	testl %ecx, %ecx
+	jz Lbb1009
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -16(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -16(%rax)
-	jmp Lbb1038
-Lbb1040:
+	jmp Lbb1007
+Lbb1009:
 	xchgq %rax, %rcx
 	xchgq %rdx, %rax
 	addq $1, %rdx
 	movq %rdx, (%rcx)
-Lbb1042:
+Lbb1010:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1059
+	testl %ecx, %ecx
+	jz Lbb1027
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 16(%rax)
 	addq $24, %rax
-Lbb1044:
+Lbb1012:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1046
+	testl %ecx, %ecx
+	jz Lbb1014
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -24(%rax)
-	jmp Lbb1044
-Lbb1046:
+	jmp Lbb1012
+Lbb1014:
 	subq $24, %rax
-Lbb1047:
+Lbb1015:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1042
+	testl %ecx, %ecx
+	jz Lbb1010
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
 	subq $72, %rax
-Lbb1049:
+Lbb1017:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1058
-Lbb1050:
+	testl %ecx, %ecx
+	jnz Lbb1026
+Lbb1018:
 	movq 24(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1052
+	testl %ecx, %ecx
+	jz Lbb1020
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb1050
-Lbb1052:
+	jmp Lbb1018
+Lbb1020:
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
 	addq $72, %rax
-Lbb1053:
+Lbb1021:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1057
-Lbb1054:
+	testl %ecx, %ecx
+	jnz Lbb1025
+Lbb1022:
 	movq 8(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1056
+	testl %ecx, %ecx
+	jz Lbb1024
 	addq $-1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb1054
-Lbb1056:
+	jmp Lbb1022
+Lbb1024:
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb1047
-Lbb1057:
+	jmp Lbb1015
+Lbb1025:
 	addq $72, %rax
-	jmp Lbb1053
-Lbb1058:
+	jmp Lbb1021
+Lbb1026:
 	addq $-72, %rax
-	jmp Lbb1049
-Lbb1059:
+	jmp Lbb1017
+Lbb1027:
 	addq $1, %rcx
 	movq %rcx, (%rax)
 	addq $8, %rax
-Lbb1060:
+Lbb1028:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1065
+	testl %ecx, %ecx
+	jz Lbb1033
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	addq $-8, %rax
-Lbb1062:
+Lbb1030:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1064
+	testl %ecx, %ecx
+	jz Lbb1032
 	addq $72, %rax
-	jmp Lbb1062
-Lbb1064:
+	jmp Lbb1030
+Lbb1032:
 	subq $64, %rax
-	jmp Lbb1060
-Lbb1065:
+	jmp Lbb1028
+Lbb1033:
 	addq $64, %rax
-	jmp Lbb1015
-Lbb1066:
+	jmp Lbb985
+Lbb1034:
 	addq $-72, %rax
-Lbb1067:
+Lbb1035:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1069
+	testl %ecx, %ecx
+	jz Lbb1037
 	addq $-72, %rax
-	jmp Lbb1067
-Lbb1069:
+	jmp Lbb1035
+Lbb1037:
 	addq $24, %rax
-Lbb1070:
+Lbb1038:
 	movq (%rax), %rcx
 	leaq -24(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1072
+	testl %ecx, %ecx
+	jz Lbb1040
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -24(%rax)
-	jmp Lbb1070
-Lbb1072:
+	jmp Lbb1038
+Lbb1040:
 	movq %rdx, %rax
-Lbb1073:
+Lbb1041:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1115
+	testl %ecx, %ecx
+	jz Lbb1082
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
 	addq $72, %rax
-Lbb1075:
+Lbb1043:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1083
+	testl %ecx, %ecx
+	jz Lbb1051
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
 	addq $16, %rax
-Lbb1077:
+Lbb1045:
 	movq (%rax), %rcx
 	leaq -8(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1079
+	testl %ecx, %ecx
+	jz Lbb1047
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -8(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -8(%rax)
-	jmp Lbb1077
-Lbb1079:
+	jmp Lbb1045
+Lbb1047:
 	movq %rdx, %rax
-Lbb1080:
+Lbb1048:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1082
+	testl %ecx, %ecx
+	jz Lbb1050
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb1080
-Lbb1082:
+	jmp Lbb1048
+Lbb1050:
 	addq $64, %rax
-	jmp Lbb1075
-Lbb1083:
+	jmp Lbb1043
+Lbb1051:
 	movq -64(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -64(%rax)
 	subq $72, %rax
-Lbb1084:
+Lbb1052:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1093
-Lbb1085:
+	testl %ecx, %ecx
+	jnz Lbb1061
+Lbb1053:
 	movq 40(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1087
+	testl %ecx, %ecx
+	jz Lbb1055
 	addq $-1, %rcx
 	movq %rcx, 40(%rax)
-	jmp Lbb1085
-Lbb1087:
+	jmp Lbb1053
+Lbb1055:
 	addq $56, %rax
-Lbb1088:
+Lbb1056:
 	movq (%rax), %rcx
 	leaq -56(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1090
+	testl %ecx, %ecx
+	jz Lbb1058
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -56(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -56(%rax)
-	jmp Lbb1088
-Lbb1090:
+	jmp Lbb1056
+Lbb1058:
 	movq %rdx, %rax
-Lbb1091:
+Lbb1059:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1073
+	testl %ecx, %ecx
+	jz Lbb1041
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 56(%rax), %rcx
@@ -4385,341 +4363,335 @@ Lbb1091:
 	movq 40(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 40(%rax)
-	jmp Lbb1091
-Lbb1093:
+	jmp Lbb1059
+Lbb1061:
 	leaq 8(%rax), %rcx
-Lbb1094:
+Lbb1062:
 	movq (%rcx), %rdx
 	leaq 16(%rcx), %rax
-	cmpl $0, %edx
-	jnz Lbb1104
-Lbb1095:
+	testl %edx, %edx
+	jnz Lbb1072
+Lbb1063:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1100
+	testl %ecx, %ecx
+	jz Lbb1068
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 16(%rax)
 	subq $8, %rax
-Lbb1097:
+Lbb1065:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1099
+	testl %ecx, %ecx
+	jz Lbb1067
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	movq %rax, %rdx
-	subq $80, %rdx
+	leaq -80(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-	jmp Lbb1097
-Lbb1099:
+	jmp Lbb1065
+Lbb1067:
 	addq $8, %rax
-	jmp Lbb1095
-Lbb1100:
+	jmp Lbb1063
+Lbb1068:
 	addq $-8, %rax
-Lbb1101:
+Lbb1069:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1103
+	testl %ecx, %ecx
+	jz Lbb1071
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb1101
-Lbb1103:
+	jmp Lbb1069
+Lbb1071:
 	addq $-88, %rax
-	jmp Lbb1084
-Lbb1104:
+	jmp Lbb1052
+Lbb1072:
 	addq $-1, %rdx
 	movq %rdx, (%rcx)
 	movq 32(%rcx), %rdx
 	addq $1, %rdx
 	movq %rdx, 32(%rcx)
-Lbb1105:
+Lbb1073:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1110
+	testl %ecx, %ecx
+	jz Lbb1078
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 16(%rax)
-	movq %rax, %rdx
-	subq $88, %rdx
+	leaq -88(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
 	subq $8, %rax
-Lbb1107:
+Lbb1075:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1109
+	testl %ecx, %ecx
+	jnz Lbb1077
+	addq $8, %rax
+	jmp Lbb1073
+Lbb1077:
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb1107
-Lbb1109:
-	addq $8, %rax
-	jmp Lbb1105
-Lbb1110:
+	jmp Lbb1075
+Lbb1078:
 	addq $-8, %rax
-Lbb1111:
+Lbb1079:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1113
+	testl %ecx, %ecx
+	jz Lbb1081
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	movq %rax, %rdx
-	subq $80, %rdx
+	leaq -80(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-	jmp Lbb1111
-Lbb1113:
+	jmp Lbb1079
+Lbb1081:
 	addq $-8, %rax
 	movq %rax, %rcx
-	jmp Lbb1094
-Lbb1115:
+	jmp Lbb1062
+Lbb1082:
 	addq $32, %rax
-Lbb1116:
+Lbb1083:
 	movq (%rax), %rcx
 	leaq -32(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1118
+	testl %ecx, %ecx
+	jz Lbb1085
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -32(%rax)
-	jmp Lbb1116
-Lbb1118:
+	jmp Lbb1083
+Lbb1085:
 	movq %rdx, %rax
-Lbb1119:
+Lbb1086:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1122
-Lbb1120:
+	testl %ecx, %ecx
+	jnz Lbb1089
+Lbb1087:
 	movq 32(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1013
+	testl %ecx, %ecx
+	jz Lbb983
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb1120
-Lbb1122:
+	jmp Lbb1087
+Lbb1089:
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
 	addq $72, %rax
-Lbb1123:
+Lbb1090:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1131
+	testl %ecx, %ecx
+	jz Lbb1098
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
 	addq $24, %rax
-Lbb1125:
+Lbb1092:
 	movq (%rax), %rcx
 	leaq -16(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1127
+	testl %ecx, %ecx
+	jz Lbb1094
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -16(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -16(%rax)
-	jmp Lbb1125
-Lbb1127:
+	jmp Lbb1092
+Lbb1094:
 	movq %rdx, %rax
-Lbb1128:
+Lbb1095:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1130
+	testl %ecx, %ecx
+	jz Lbb1097
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb1128
-Lbb1130:
+	jmp Lbb1095
+Lbb1097:
 	addq $64, %rax
-	jmp Lbb1123
-Lbb1131:
+	jmp Lbb1090
+Lbb1098:
 	movq -64(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -64(%rax)
 	subq $72, %rax
-Lbb1132:
+Lbb1099:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1119
+	testl %ecx, %ecx
+	jz Lbb1086
 	addq $8, %rax
-Lbb1134:
+Lbb1101:
 	movq (%rax), %rdx
 	leaq 8(%rax), %rcx
-	cmpl $0, %edx
-	jnz Lbb1144
-Lbb1135:
+	testl %edx, %edx
+	jnz Lbb1110
+Lbb1102:
 	movq (%rcx), %rdx
 	leaq 8(%rcx), %rax
-	cmpl $0, %edx
-	jnz Lbb1139
-Lbb1136:
+	testl %edx, %edx
+	jnz Lbb1106
+Lbb1103:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1138
+	testl %ecx, %ecx
+	jz Lbb1105
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb1136
-Lbb1138:
+	jmp Lbb1103
+Lbb1105:
 	addq $-96, %rax
-	jmp Lbb1132
-Lbb1139:
+	jmp Lbb1099
+Lbb1106:
 	addq $-1, %rdx
 	movq %rdx, (%rcx)
 	movq 24(%rcx), %rdx
 	addq $1, %rdx
 	movq %rdx, 24(%rcx)
-Lbb1140:
+Lbb1107:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1142
+	testl %ecx, %ecx
+	jz Lbb1109
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 16(%rax)
-	movq %rax, %rdx
-	subq $88, %rdx
+	leaq -88(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-	jmp Lbb1140
-Lbb1142:
+	jmp Lbb1107
+Lbb1109:
 	addq $-8, %rax
 	movq %rax, %rcx
-	jmp Lbb1135
-Lbb1144:
+	jmp Lbb1102
+Lbb1110:
 	addq $-1, %rdx
 	movq %rdx, (%rax)
 	movq 32(%rax), %rdx
 	addq $1, %rdx
 	movq %rdx, 32(%rax)
-Lbb1145:
+Lbb1111:
 	movq (%rcx), %rdx
 	leaq 8(%rcx), %rax
-	cmpl $0, %edx
-	jnz Lbb1149
-Lbb1146:
+	testl %edx, %edx
+	jnz Lbb1115
+Lbb1112:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1148
+	testl %ecx, %ecx
+	jz Lbb1114
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 16(%rax)
-	movq %rax, %rdx
-	subq $88, %rdx
+	leaq -88(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-	jmp Lbb1146
-Lbb1148:
+	jmp Lbb1112
+Lbb1114:
 	addq $-16, %rax
-	jmp Lbb1134
-Lbb1149:
+	jmp Lbb1101
+Lbb1115:
 	addq $-1, %rdx
 	movq %rdx, (%rcx)
 	movq 24(%rcx), %rdx
 	addq $-1, %rdx
 	movq %rdx, 24(%rcx)
-	movq %rcx, %rdx
-	subq $80, %rdx
+	leaq -80(%rcx), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-Lbb1150:
+Lbb1116:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1152
+	testl %ecx, %ecx
+	jnz Lbb1118
+	addq $-8, %rax
+	movq %rax, %rcx
+	jmp Lbb1111
+Lbb1118:
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb1150
-Lbb1152:
-	addq $-8, %rax
-	movq %rax, %rcx
-	jmp Lbb1145
-Lbb1154:
+	jmp Lbb1116
+Lbb1119:
 	movq %rdx, %rax
-Lbb1155:
+Lbb1120:
 	movq (%rax), %rcx
 	leaq -32(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1157
+	testl %ecx, %ecx
+	jz Lbb1122
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -32(%rax)
-	jmp Lbb1155
-Lbb1157:
+	jmp Lbb1120
+Lbb1122:
 	movq %rdx, %rax
-Lbb1158:
+Lbb1123:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1194
+	testl %ecx, %ecx
+	jz Lbb1157
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
-Lbb1160:
+Lbb1125:
 	movq 40(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1162
+	testl %ecx, %ecx
+	jz Lbb1127
 	addq $-1, %rcx
 	movq %rcx, 40(%rax)
-	jmp Lbb1160
-Lbb1162:
+	jmp Lbb1125
+Lbb1127:
 	addq $56, %rax
-Lbb1163:
+Lbb1128:
 	movq (%rax), %rcx
 	leaq -56(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1165
+	testl %ecx, %ecx
+	jz Lbb1130
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -56(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -56(%rax)
-	jmp Lbb1163
-Lbb1165:
+	jmp Lbb1128
+Lbb1130:
 	movq %rdx, %rax
-Lbb1166:
+Lbb1131:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1168
+	testl %ecx, %ecx
+	jz Lbb1133
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 56(%rax), %rcx
@@ -4728,189 +4700,186 @@ Lbb1166:
 	movq 40(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 40(%rax)
-	jmp Lbb1166
-Lbb1168:
+	jmp Lbb1131
+Lbb1133:
 	addq $72, %rax
-Lbb1169:
+Lbb1134:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1171
+	testl %ecx, %ecx
+	jz Lbb1136
 	addq $72, %rax
-	jmp Lbb1169
-Lbb1171:
+	jmp Lbb1134
+Lbb1136:
 	addq $-72, %rax
-Lbb1172:
+Lbb1137:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1158
+	testl %ecx, %ecx
+	jz Lbb1123
 	addq $8, %rax
-Lbb1174:
+Lbb1139:
 	movq (%rax), %rdx
 	leaq 8(%rax), %rcx
-	cmpl $0, %edx
-	jnz Lbb1184
-Lbb1175:
+	testl %edx, %edx
+	jnz Lbb1148
+Lbb1140:
 	movq (%rcx), %rdx
 	leaq 8(%rcx), %rax
-	cmpl $0, %edx
-	jnz Lbb1179
-Lbb1176:
+	testl %edx, %edx
+	jnz Lbb1144
+Lbb1141:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1178
+	testl %ecx, %ecx
+	jz Lbb1143
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb1176
-Lbb1178:
+	jmp Lbb1141
+Lbb1143:
 	subq $96, %rax
-	jmp Lbb1172
-Lbb1179:
+	jmp Lbb1137
+Lbb1144:
 	addq $-1, %rdx
 	movq %rdx, (%rcx)
 	movq 24(%rcx), %rdx
 	addq $1, %rdx
 	movq %rdx, 24(%rcx)
-Lbb1180:
+Lbb1145:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1182
+	testl %ecx, %ecx
+	jz Lbb1147
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 16(%rax)
-	movq %rax, %rdx
-	subq $88, %rdx
+	leaq -88(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-	jmp Lbb1180
-Lbb1182:
+	jmp Lbb1145
+Lbb1147:
 	addq $-8, %rax
 	movq %rax, %rcx
-	jmp Lbb1175
-Lbb1184:
+	jmp Lbb1140
+Lbb1148:
 	addq $-1, %rdx
 	movq %rdx, (%rax)
 	movq 32(%rax), %rdx
 	addq $1, %rdx
 	movq %rdx, 32(%rax)
-Lbb1185:
+Lbb1149:
 	movq (%rcx), %rdx
 	leaq 8(%rcx), %rax
-	cmpl $0, %edx
-	jnz Lbb1189
-Lbb1186:
+	testl %edx, %edx
+	jnz Lbb1153
+Lbb1150:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1188
+	testl %ecx, %ecx
+	jz Lbb1152
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 16(%rax)
-	movq %rax, %rdx
-	subq $88, %rdx
+	leaq -88(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-	jmp Lbb1186
-Lbb1188:
+	jmp Lbb1150
+Lbb1152:
 	addq $-16, %rax
-	jmp Lbb1174
-Lbb1189:
+	jmp Lbb1139
+Lbb1153:
 	addq $-1, %rdx
 	movq %rdx, (%rcx)
 	movq 24(%rcx), %rdx
 	addq $-1, %rdx
 	movq %rdx, 24(%rcx)
-	movq %rcx, %rdx
-	subq $80, %rdx
+	leaq -80(%rcx), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-Lbb1190:
+Lbb1154:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1192
+	testl %ecx, %ecx
+	jz Lbb1156
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb1190
-Lbb1192:
+	jmp Lbb1154
+Lbb1156:
 	addq $-8, %rax
 	movq %rax, %rcx
-	jmp Lbb1185
-Lbb1194:
+	jmp Lbb1149
+Lbb1157:
 	addq $72, %rax
-Lbb1195:
+Lbb1158:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1201
-Lbb1196:
+	testl %ecx, %ecx
+	jz Lbb1164
+Lbb1159:
 	movq 16(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1200
-Lbb1197:
+	testl %ecx, %ecx
+	jnz Lbb1163
+Lbb1160:
 	movq 24(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1199
+	testl %ecx, %ecx
+	jz Lbb1162
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb1197
-Lbb1199:
+	jmp Lbb1160
+Lbb1162:
 	addq $72, %rax
-	jmp Lbb1195
-Lbb1200:
+	jmp Lbb1158
+Lbb1163:
 	addq $-1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb1196
-Lbb1201:
+	jmp Lbb1159
+Lbb1164:
 	addq $-72, %rax
-Lbb1202:
+Lbb1165:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1449
-Lbb1203:
+	testl %ecx, %ecx
+	jnz Lbb1406
+Lbb1166:
 	movq 24(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1448
-Lbb1204:
+	testl %ecx, %ecx
+	jnz Lbb1405
+Lbb1167:
 	movq 32(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1206
+	testl %ecx, %ecx
+	jz Lbb1169
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb1204
-Lbb1206:
+	jmp Lbb1167
+Lbb1169:
 	addq $72, %rax
-Lbb1207:
+Lbb1170:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1215
+	testl %ecx, %ecx
+	jz Lbb1178
 	addq $40, %rax
-Lbb1209:
+Lbb1172:
 	movq (%rax), %rcx
 	leaq -32(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1211
+	testl %ecx, %ecx
+	jz Lbb1174
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -32(%rax)
-	jmp Lbb1209
-Lbb1211:
+	jmp Lbb1172
+Lbb1174:
 	movq %rdx, %rax
-Lbb1212:
+Lbb1175:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1214
+	testl %ecx, %ecx
+	jz Lbb1177
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 32(%rax), %rcx
@@ -4919,42 +4888,42 @@ Lbb1212:
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb1212
-Lbb1214:
+	jmp Lbb1175
+Lbb1177:
 	addq $64, %rax
-	jmp Lbb1207
-Lbb1215:
+	jmp Lbb1170
+Lbb1178:
 	addq $-72, %rax
-Lbb1216:
+Lbb1179:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1218
+	testl %ecx, %ecx
+	jz Lbb1181
 	addq $-72, %rax
-	jmp Lbb1216
-Lbb1218:
+	jmp Lbb1179
+Lbb1181:
 	addq $72, %rax
-Lbb1219:
+Lbb1182:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1227
+	testl %ecx, %ecx
+	jz Lbb1190
 	addq $48, %rax
-Lbb1221:
+Lbb1184:
 	movq (%rax), %rcx
 	leaq -40(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1223
+	testl %ecx, %ecx
+	jz Lbb1186
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -40(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -40(%rax)
-	jmp Lbb1221
-Lbb1223:
+	jmp Lbb1184
+Lbb1186:
 	movq %rdx, %rax
-Lbb1224:
+Lbb1187:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1226
+	testl %ecx, %ecx
+	jz Lbb1189
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 40(%rax), %rcx
@@ -4963,199 +4932,199 @@ Lbb1224:
 	movq 16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb1224
-Lbb1226:
+	jmp Lbb1187
+Lbb1189:
 	addq $64, %rax
-	jmp Lbb1219
-Lbb1227:
+	jmp Lbb1182
+Lbb1190:
 	addq $-72, %rax
-Lbb1228:
+Lbb1191:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1230
+	testl %ecx, %ecx
+	jz Lbb1193
 	addq $-72, %rax
-	jmp Lbb1228
-Lbb1230:
+	jmp Lbb1191
+Lbb1193:
 	movq %rax, %rcx
 	leaq 72(%rcx), %rax
 	movq 72(%rcx), %rdx
 	addq $15, %rdx
 	movq %rdx, 72(%rcx)
-Lbb1232:
+Lbb1194:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1257
-Lbb1233:
+	testl %ecx, %ecx
+	jz Lbb1218
+Lbb1195:
 	movq (%rax), %rdx
 	movq %rax, %rcx
 	addq $72, %rax
-	cmpl $0, %edx
-	jnz Lbb1233
+	testl %edx, %edx
+	jnz Lbb1195
 	movq %rcx, %rax
 	leaq 1(%rdx), %rcx
 	movq %rcx, (%rax)
-Lbb1236:
+Lbb1197:
 	movq 8(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1256
-Lbb1237:
+	testl %ecx, %ecx
+	jnz Lbb1217
+Lbb1198:
 	movq 16(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1255
-Lbb1238:
+	testl %ecx, %ecx
+	jnz Lbb1216
+Lbb1199:
 	movq 24(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1254
-Lbb1239:
+	testl %ecx, %ecx
+	jnz Lbb1215
+Lbb1200:
 	movq 32(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1253
-Lbb1240:
+	testl %ecx, %ecx
+	jnz Lbb1214
+Lbb1201:
 	movq 40(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1252
-Lbb1241:
+	testl %ecx, %ecx
+	jnz Lbb1213
+Lbb1202:
 	movq 48(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1251
-Lbb1242:
+	testl %ecx, %ecx
+	jnz Lbb1212
+Lbb1203:
 	movq 56(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1250
-Lbb1243:
+	testl %ecx, %ecx
+	jnz Lbb1211
+Lbb1204:
 	movq 64(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1249
-Lbb1244:
+	testl %ecx, %ecx
+	jnz Lbb1210
+Lbb1205:
 	movq 72(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1248
-Lbb1245:
+	testl %ecx, %ecx
+	jnz Lbb1209
+Lbb1206:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1247
+	testl %ecx, %ecx
+	jz Lbb1208
 	addq $-72, %rax
-	jmp Lbb1245
-Lbb1247:
+	jmp Lbb1206
+Lbb1208:
 	movq %rax, %rcx
 	addq $72, %rax
 	movq 72(%rcx), %rdx
 	addq $-1, %rdx
 	movq %rdx, 72(%rcx)
-	jmp Lbb1232
-Lbb1248:
+	jmp Lbb1194
+Lbb1209:
 	addq $-1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb1244
-Lbb1249:
+	jmp Lbb1205
+Lbb1210:
 	addq $-1, %rcx
 	movq %rcx, 64(%rax)
-	jmp Lbb1243
-Lbb1250:
+	jmp Lbb1204
+Lbb1211:
 	addq $-1, %rcx
 	movq %rcx, 56(%rax)
-	jmp Lbb1242
-Lbb1251:
+	jmp Lbb1203
+Lbb1212:
 	addq $-1, %rcx
 	movq %rcx, 48(%rax)
-	jmp Lbb1241
-Lbb1252:
+	jmp Lbb1202
+Lbb1213:
 	addq $-1, %rcx
 	movq %rcx, 40(%rax)
-	jmp Lbb1240
-Lbb1253:
+	jmp Lbb1201
+Lbb1214:
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb1239
-Lbb1254:
+	jmp Lbb1200
+Lbb1215:
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb1238
-Lbb1255:
+	jmp Lbb1199
+Lbb1216:
 	addq $-1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb1237
-Lbb1256:
+	jmp Lbb1198
+Lbb1217:
 	addq $-1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb1236
-Lbb1257:
+	jmp Lbb1197
+Lbb1218:
 	addq $1, %rcx
 	movq %rcx, (%rax)
-Lbb1258:
+Lbb1219:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1260
+	testl %ecx, %ecx
+	jz Lbb1221
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
 	addq $72, %rax
-	jmp Lbb1258
-Lbb1260:
+	jmp Lbb1219
+Lbb1221:
 	addq $-72, %rax
-Lbb1261:
+Lbb1222:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1263
+	testl %ecx, %ecx
+	jz Lbb1224
 	addq $-72, %rax
-	jmp Lbb1261
-Lbb1263:
+	jmp Lbb1222
+Lbb1224:
 	addq $72, %rax
-Lbb1264:
+Lbb1225:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1293
+	testl %ecx, %ecx
+	jz Lbb1254
 	movq 8(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 8(%rax)
 	addq $40, %rax
-Lbb1266:
+Lbb1227:
 	movq (%rax), %rcx
 	leaq -32(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1268
+	testl %ecx, %ecx
+	jz Lbb1229
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -32(%rax)
-	jmp Lbb1266
-Lbb1268:
+	jmp Lbb1227
+Lbb1229:
 	movq %rdx, %rax
-Lbb1269:
+Lbb1230:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1282
+	testl %ecx, %ecx
+	jz Lbb1243
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
 	subq $8, %rax
-Lbb1271:
+Lbb1232:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1279
+	testl %ecx, %ecx
+	jz Lbb1240
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	addq $16, %rax
-Lbb1273:
+Lbb1234:
 	movq (%rax), %rcx
 	leaq -16(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1275
+	testl %ecx, %ecx
+	jz Lbb1236
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -16(%rax)
-	jmp Lbb1273
-Lbb1275:
+	jmp Lbb1234
+Lbb1236:
 	movq %rdx, %rax
-Lbb1276:
+Lbb1237:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1278
+	testl %ecx, %ecx
+	jz Lbb1239
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
@@ -5164,96 +5133,96 @@ Lbb1276:
 	movq 32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb1276
-Lbb1278:
+	jmp Lbb1237
+Lbb1239:
 	addq $1, %rcx
 	movq %rcx, (%rax)
 	addq $72, %rax
-	jmp Lbb1271
-Lbb1279:
+	jmp Lbb1232
+Lbb1240:
 	addq $-64, %rax
-Lbb1280:
+Lbb1241:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1269
+	testl %ecx, %ecx
+	jz Lbb1230
 	addq $-72, %rax
-	jmp Lbb1280
-Lbb1282:
+	jmp Lbb1241
+Lbb1243:
 	addq $72, %rax
-Lbb1283:
+Lbb1244:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1285
+	testl %ecx, %ecx
+	jz Lbb1246
 	addq $72, %rax
-	jmp Lbb1283
-Lbb1285:
+	jmp Lbb1244
+Lbb1246:
 	addq $-72, %rax
-Lbb1286:
+Lbb1247:
 	movq (%rax), %rcx
 	addq $8, %rax
-	cmpl $0, %ecx
-	jz Lbb1290
-Lbb1287:
+	testl %ecx, %ecx
+	jz Lbb1251
+Lbb1248:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1289
+	testl %ecx, %ecx
+	jz Lbb1250
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 72(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb1287
-Lbb1289:
+	jmp Lbb1248
+Lbb1250:
 	addq $-80, %rax
-	jmp Lbb1286
-Lbb1290:
+	jmp Lbb1247
+Lbb1251:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1292
+	testl %ecx, %ecx
+	jz Lbb1253
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 72(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb1290
-Lbb1292:
+	jmp Lbb1251
+Lbb1253:
 	movq -8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -8(%rax)
 	addq $56, %rax
-	jmp Lbb1264
-Lbb1293:
+	jmp Lbb1225
+Lbb1254:
 	addq $-72, %rax
-Lbb1294:
+Lbb1255:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1310
-Lbb1295:
+	testl %ecx, %ecx
+	jz Lbb1271
+Lbb1256:
 	movq 8(%rax), %rdx
-	cmpl $0, %edx
-	jz Lbb1297
+	testl %edx, %edx
+	jz Lbb1258
 	addq $-1, %rdx
 	movq %rdx, 8(%rax)
-	jmp Lbb1295
-Lbb1297:
+	jmp Lbb1256
+Lbb1258:
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	addq $32, %rax
-Lbb1298:
+Lbb1259:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1306
+	testl %ecx, %ecx
+	jz Lbb1267
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -32(%rax)
 	subq $24, %rax
-Lbb1300:
+Lbb1261:
 	movq (%rax), %rcx
 	leaq -8(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1302
+	testl %ecx, %ecx
+	jz Lbb1263
 	movq -8(%rax), %rdx
 	addq $-1, %rdx
 	movq %rdx, -8(%rax)
@@ -5262,116 +5231,116 @@ Lbb1300:
 	movq -48(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -48(%rax)
-	jmp Lbb1300
-Lbb1302:
+	jmp Lbb1261
+Lbb1263:
 	movq %rdx, %rax
-Lbb1303:
+Lbb1264:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1305
+	testl %ecx, %ecx
+	jz Lbb1266
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb1303
-Lbb1305:
+	jmp Lbb1264
+Lbb1266:
 	addq $32, %rax
-	jmp Lbb1298
-Lbb1306:
+	jmp Lbb1259
+Lbb1267:
 	addq $-24, %rax
-Lbb1307:
+Lbb1268:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1309
+	testl %ecx, %ecx
+	jz Lbb1270
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb1307
-Lbb1309:
+	jmp Lbb1268
+Lbb1270:
 	movq -8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -8(%rax)
 	subq $80, %rax
-	jmp Lbb1294
-Lbb1310:
+	jmp Lbb1255
+Lbb1271:
 	addq $72, %rax
-Lbb1311:
+Lbb1272:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1313
+	testl %ecx, %ecx
+	jz Lbb1274
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
 	addq $72, %rax
-	jmp Lbb1311
-Lbb1313:
+	jmp Lbb1272
+Lbb1274:
 	addq $-72, %rax
-Lbb1314:
+Lbb1275:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1316
+	testl %ecx, %ecx
+	jz Lbb1277
 	addq $-72, %rax
-	jmp Lbb1314
-Lbb1316:
+	jmp Lbb1275
+Lbb1277:
 	addq $72, %rax
-Lbb1317:
+Lbb1278:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1346
+	testl %ecx, %ecx
+	jz Lbb1307
 	movq 8(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 8(%rax)
 	addq $48, %rax
-Lbb1319:
+Lbb1280:
 	movq (%rax), %rcx
 	leaq -40(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1321
+	testl %ecx, %ecx
+	jz Lbb1282
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -40(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -40(%rax)
-	jmp Lbb1319
-Lbb1321:
+	jmp Lbb1280
+Lbb1282:
 	movq %rdx, %rax
-Lbb1322:
+Lbb1283:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1335
+	testl %ecx, %ecx
+	jz Lbb1296
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 40(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 40(%rax)
 	subq $8, %rax
-Lbb1324:
+Lbb1285:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1332
+	testl %ecx, %ecx
+	jz Lbb1293
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	addq $24, %rax
-Lbb1326:
+Lbb1287:
 	movq (%rax), %rcx
 	leaq -24(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1328
+	testl %ecx, %ecx
+	jz Lbb1289
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -24(%rax)
-	jmp Lbb1326
-Lbb1328:
+	jmp Lbb1287
+Lbb1289:
 	movq %rdx, %rax
-Lbb1329:
+Lbb1290:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1331
+	testl %ecx, %ecx
+	jz Lbb1292
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
@@ -5380,96 +5349,96 @@ Lbb1329:
 	movq 32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb1329
-Lbb1331:
+	jmp Lbb1290
+Lbb1292:
 	addq $1, %rcx
 	movq %rcx, (%rax)
 	addq $72, %rax
-	jmp Lbb1324
-Lbb1332:
+	jmp Lbb1285
+Lbb1293:
 	addq $-64, %rax
-Lbb1333:
+Lbb1294:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1322
+	testl %ecx, %ecx
+	jz Lbb1283
 	addq $-72, %rax
-	jmp Lbb1333
-Lbb1335:
+	jmp Lbb1294
+Lbb1296:
 	addq $72, %rax
-Lbb1336:
+Lbb1297:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1338
+	testl %ecx, %ecx
+	jz Lbb1299
 	addq $72, %rax
-	jmp Lbb1336
-Lbb1338:
+	jmp Lbb1297
+Lbb1299:
 	addq $-72, %rax
-Lbb1339:
+Lbb1300:
 	movq (%rax), %rcx
 	addq $16, %rax
-	cmpl $0, %ecx
-	jz Lbb1343
-Lbb1340:
+	testl %ecx, %ecx
+	jz Lbb1304
+Lbb1301:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1342
+	testl %ecx, %ecx
+	jz Lbb1303
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 72(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb1340
-Lbb1342:
+	jmp Lbb1301
+Lbb1303:
 	addq $-88, %rax
-	jmp Lbb1339
-Lbb1343:
+	jmp Lbb1300
+Lbb1304:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1345
+	testl %ecx, %ecx
+	jz Lbb1306
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 72(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb1343
-Lbb1345:
+	jmp Lbb1304
+Lbb1306:
 	movq -16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -16(%rax)
 	addq $48, %rax
-	jmp Lbb1317
-Lbb1346:
+	jmp Lbb1278
+Lbb1307:
 	addq $-72, %rax
-Lbb1347:
+Lbb1308:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1363
-Lbb1348:
+	testl %ecx, %ecx
+	jz Lbb1324
+Lbb1309:
 	movq 8(%rax), %rdx
-	cmpl $0, %edx
-	jz Lbb1350
+	testl %edx, %edx
+	jz Lbb1311
 	addq $-1, %rdx
 	movq %rdx, 8(%rax)
-	jmp Lbb1348
-Lbb1350:
+	jmp Lbb1309
+Lbb1311:
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	addq $32, %rax
-Lbb1351:
+Lbb1312:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1359
+	testl %ecx, %ecx
+	jz Lbb1320
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -32(%rax)
 	subq $24, %rax
-Lbb1353:
+Lbb1314:
 	movq (%rax), %rcx
 	leaq -8(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1355
+	testl %ecx, %ecx
+	jz Lbb1316
 	movq -8(%rax), %rdx
 	addq $-1, %rdx
 	movq %rdx, -8(%rax)
@@ -5478,737 +5447,731 @@ Lbb1353:
 	movq -48(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -48(%rax)
-	jmp Lbb1353
-Lbb1355:
+	jmp Lbb1314
+Lbb1316:
 	movq %rdx, %rax
-Lbb1356:
+Lbb1317:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1358
+	testl %ecx, %ecx
+	jz Lbb1319
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb1356
-Lbb1358:
+	jmp Lbb1317
+Lbb1319:
 	addq $32, %rax
-	jmp Lbb1351
-Lbb1359:
+	jmp Lbb1312
+Lbb1320:
 	addq $-24, %rax
-Lbb1360:
+Lbb1321:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1362
+	testl %ecx, %ecx
+	jz Lbb1323
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb1360
-Lbb1362:
+	jmp Lbb1321
+Lbb1323:
 	movq -8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -8(%rax)
 	subq $80, %rax
-	jmp Lbb1347
-Lbb1363:
+	jmp Lbb1308
+Lbb1324:
 	addq $72, %rax
-Lbb1364:
+Lbb1325:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1369
+	testl %ecx, %ecx
+	jz Lbb1330
 	addq $32, %rax
-Lbb1366:
+Lbb1327:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1368
+	testl %ecx, %ecx
+	jz Lbb1329
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -288(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -288(%rax)
-	jmp Lbb1366
-Lbb1368:
+	jmp Lbb1327
+Lbb1329:
 	addq $40, %rax
-	jmp Lbb1364
-Lbb1369:
+	jmp Lbb1325
+Lbb1330:
 	addq $-72, %rax
-Lbb1370:
+Lbb1331:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1372
+	testl %ecx, %ecx
+	jz Lbb1333
 	addq $-72, %rax
-	jmp Lbb1370
-Lbb1372:
+	jmp Lbb1331
+Lbb1333:
 	movq %rax, %rcx
 	leaq 72(%rcx), %rax
 	movq 72(%rcx), %rdx
 	addq $15, %rdx
 	movq %rdx, 72(%rcx)
-Lbb1374:
+Lbb1334:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1382
-Lbb1375:
+	testl %ecx, %ecx
+	jz Lbb1341
+Lbb1335:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1377
+	testl %ecx, %ecx
+	jz Lbb1337
 	addq $72, %rax
-	jmp Lbb1375
-Lbb1377:
+	jmp Lbb1335
+Lbb1337:
 	movq -72(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -72(%rax)
 	subq $144, %rax
-Lbb1378:
+Lbb1338:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1380
+	testl %ecx, %ecx
+	jz Lbb1340
 	addq $-72, %rax
-	jmp Lbb1378
-Lbb1380:
+	jmp Lbb1338
+Lbb1340:
 	movq %rax, %rcx
 	leaq 72(%rcx), %rax
 	movq 72(%rcx), %rdx
 	addq $-1, %rdx
 	movq %rdx, 72(%rcx)
-	jmp Lbb1374
-Lbb1382:
+	jmp Lbb1334
+Lbb1341:
 	addq $1, %rcx
 	movq %rcx, (%rax)
 	movq 168(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 168(%rax)
 	addq $144, %rax
-Lbb1383:
+Lbb1342:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1385
+	testl %ecx, %ecx
+	jz Lbb1344
 	addq $-72, %rax
-	jmp Lbb1383
-Lbb1385:
+	jmp Lbb1342
+Lbb1344:
 	addq $72, %rax
-Lbb1386:
+Lbb1345:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1437
+	testl %ecx, %ecx
+	jz Lbb1394
 	addq $24, %rax
-Lbb1388:
+Lbb1347:
 	movq (%rax), %rcx
 	leaq -24(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1390
+	testl %ecx, %ecx
+	jz Lbb1349
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -24(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -24(%rax)
-	jmp Lbb1388
-Lbb1390:
+	jmp Lbb1347
+Lbb1349:
 	xchgq %rdx, %rcx
 	addq $1, %rdx
 	movq %rdx, (%rax)
-Lbb1392:
+Lbb1350:
 	movq (%rcx), %rdx
 	leaq 32(%rcx), %rax
-	cmpl $0, %edx
-	jz Lbb1408
+	testl %edx, %edx
+	jz Lbb1366
 	addq $-1, %rdx
 	movq %rdx, (%rcx)
 	movq 24(%rcx), %rdx
 	addq $-1, %rdx
 	movq %rdx, 24(%rcx)
-Lbb1394:
+Lbb1352:
 	movq (%rax), %rcx
 	leaq -32(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1396
+	testl %ecx, %ecx
+	jz Lbb1354
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -32(%rax)
-	jmp Lbb1394
-Lbb1396:
+	jmp Lbb1352
+Lbb1354:
 	movq %rdx, %rax
-Lbb1397:
+Lbb1355:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1407
+	testl %ecx, %ecx
+	jz Lbb1365
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
 	subq $72, %rax
-Lbb1399:
+Lbb1357:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1406
-Lbb1400:
+	testl %ecx, %ecx
+	jnz Lbb1364
+Lbb1358:
 	movq 32(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1402
+	testl %ecx, %ecx
+	jz Lbb1360
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb1400
-Lbb1402:
+	jmp Lbb1358
+Lbb1360:
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
 	addq $72, %rax
-Lbb1403:
+Lbb1361:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1405
+	testl %ecx, %ecx
+	jz Lbb1363
 	addq $72, %rax
-	jmp Lbb1403
-Lbb1405:
+	jmp Lbb1361
+Lbb1363:
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb1397
-Lbb1406:
+	jmp Lbb1355
+Lbb1364:
 	addq $-72, %rax
-	jmp Lbb1399
-Lbb1407:
+	jmp Lbb1357
+Lbb1365:
 	movq %rax, %rcx
-	jmp Lbb1392
-Lbb1408:
+	jmp Lbb1350
+Lbb1366:
 	addq $1, %rdx
 	movq %rdx, (%rcx)
-Lbb1409:
+Lbb1367:
 	movq (%rax), %rcx
 	leaq -32(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1411
+	testl %ecx, %ecx
+	jz Lbb1369
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -32(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -32(%rax)
-	jmp Lbb1409
-Lbb1411:
+	jmp Lbb1367
+Lbb1369:
 	xchgq %rax, %rcx
 	xchgq %rdx, %rax
 	addq $1, %rdx
 	movq %rdx, (%rcx)
-Lbb1413:
+Lbb1370:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1430
+	testl %ecx, %ecx
+	jz Lbb1387
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 32(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
 	addq $24, %rax
-Lbb1415:
+Lbb1372:
 	movq (%rax), %rcx
 	leaq -24(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1417
+	testl %ecx, %ecx
+	jz Lbb1374
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -24(%rax)
-	jmp Lbb1415
-Lbb1417:
+	jmp Lbb1372
+Lbb1374:
 	movq %rdx, %rax
-Lbb1418:
+Lbb1375:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1413
+	testl %ecx, %ecx
+	jz Lbb1370
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
 	subq $72, %rax
-Lbb1420:
+Lbb1377:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1429
-Lbb1421:
+	testl %ecx, %ecx
+	jnz Lbb1386
+Lbb1378:
 	movq 24(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1423
+	testl %ecx, %ecx
+	jz Lbb1380
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb1421
-Lbb1423:
+	jmp Lbb1378
+Lbb1380:
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
 	addq $72, %rax
-Lbb1424:
+Lbb1381:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1428
-Lbb1425:
+	testl %ecx, %ecx
+	jnz Lbb1385
+Lbb1382:
 	movq 8(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1427
+	testl %ecx, %ecx
+	jz Lbb1384
 	addq $-1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb1425
-Lbb1427:
+	jmp Lbb1382
+Lbb1384:
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb1418
-Lbb1428:
+	jmp Lbb1375
+Lbb1385:
 	addq $72, %rax
-	jmp Lbb1424
-Lbb1429:
+	jmp Lbb1381
+Lbb1386:
 	addq $-72, %rax
-	jmp Lbb1420
-Lbb1430:
+	jmp Lbb1377
+Lbb1387:
 	addq $1, %rcx
 	movq %rcx, (%rax)
 	addq $8, %rax
-Lbb1431:
+Lbb1388:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1436
+	testl %ecx, %ecx
+	jz Lbb1393
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	addq $-8, %rax
-Lbb1433:
+Lbb1390:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1435
+	testl %ecx, %ecx
+	jz Lbb1392
 	addq $72, %rax
-	jmp Lbb1433
-Lbb1435:
+	jmp Lbb1390
+Lbb1392:
 	addq $-64, %rax
-	jmp Lbb1431
-Lbb1436:
+	jmp Lbb1388
+Lbb1393:
 	addq $64, %rax
-	jmp Lbb1386
-Lbb1437:
+	jmp Lbb1345
+Lbb1394:
 	addq $-72, %rax
-Lbb1438:
+Lbb1395:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1440
+	testl %ecx, %ecx
+	jz Lbb1397
 	addq $-72, %rax
-	jmp Lbb1438
-Lbb1440:
+	jmp Lbb1395
+Lbb1397:
 	movq 16(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 16(%rax)
 	addq $32, %rax
-Lbb1441:
+Lbb1398:
 	movq (%rax), %rcx
 	leaq -32(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1443
+	testl %ecx, %ecx
+	jz Lbb1400
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -32(%rax)
-	jmp Lbb1441
-Lbb1443:
+	jmp Lbb1398
+Lbb1400:
 	movq %rdx, %rax
-Lbb1444:
+Lbb1401:
 	movq (%rax), %rcx
 	leaq 16(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb311
+	testl %ecx, %ecx
+	jz Lbb302
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
-Lbb1446:
+Lbb1403:
 	movq 16(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1444
+	testl %ecx, %ecx
+	jz Lbb1401
 	addq $-1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb1446
-Lbb1448:
+	jmp Lbb1403
+Lbb1405:
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb1203
-Lbb1449:
+	jmp Lbb1166
+Lbb1406:
 	addq $-72, %rax
-	jmp Lbb1202
-Lbb1450:
+	jmp Lbb1165
+Lbb1407:
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb975
-Lbb1451:
+	jmp Lbb946
+Lbb1408:
 	addq $-72, %rax
-	jmp Lbb974
-Lbb1452:
+	jmp Lbb945
+Lbb1409:
 	addq $-1, %rdx
 	movq %rdx, (%rcx)
 	movq 32(%rcx), %rdx
 	addq $1, %rdx
 	movq %rdx, 32(%rcx)
-Lbb1453:
+Lbb1410:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1461
+	testl %ecx, %ecx
+	jz Lbb1418
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
 	addq $24, %rax
-Lbb1455:
+Lbb1412:
 	movq (%rax), %rcx
 	leaq -16(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1457
+	testl %ecx, %ecx
+	jz Lbb1414
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -16(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -16(%rax)
-	jmp Lbb1455
-Lbb1457:
+	jmp Lbb1412
+Lbb1414:
 	movq %rdx, %rax
-Lbb1458:
+Lbb1415:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1460
+	testl %ecx, %ecx
+	jz Lbb1417
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb1458
-Lbb1460:
+	jmp Lbb1415
+Lbb1417:
 	addq $64, %rax
-	jmp Lbb1453
-Lbb1461:
+	jmp Lbb1410
+Lbb1418:
 	movq -64(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -64(%rax)
 	subq $72, %rax
-Lbb1462:
+Lbb1419:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1485
+	testl %ecx, %ecx
+	jz Lbb1441
 	leaq 8(%rax), %rcx
-Lbb1464:
+Lbb1421:
 	movq (%rcx), %rdx
 	leaq 24(%rcx), %rax
-	cmpl $0, %edx
-	jnz Lbb1474
-Lbb1465:
+	testl %edx, %edx
+	jnz Lbb1431
+Lbb1422:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1470
+	testl %ecx, %ecx
+	jz Lbb1427
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -16(%rax)
 	subq $8, %rax
-Lbb1467:
+Lbb1424:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1469
+	testl %ecx, %ecx
+	jz Lbb1426
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -8(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -8(%rax)
-	movq %rax, %rdx
-	subq $88, %rdx
+	leaq -88(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-	jmp Lbb1467
-Lbb1469:
+	jmp Lbb1424
+Lbb1426:
 	addq $8, %rax
-	jmp Lbb1465
-Lbb1470:
+	jmp Lbb1422
+Lbb1427:
 	addq $-8, %rax
-Lbb1471:
+Lbb1428:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1473
+	testl %ecx, %ecx
+	jz Lbb1430
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -8(%rax)
-	jmp Lbb1471
-Lbb1473:
+	jmp Lbb1428
+Lbb1430:
 	addq $-96, %rax
-	jmp Lbb1462
-Lbb1474:
+	jmp Lbb1419
+Lbb1431:
 	addq $-1, %rdx
 	movq %rdx, (%rcx)
 	movq 8(%rcx), %rdx
 	addq $1, %rdx
 	movq %rdx, 8(%rcx)
-Lbb1475:
+Lbb1432:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1480
+	testl %ecx, %ecx
+	jz Lbb1437
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -16(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -16(%rax)
-	movq %rax, %rdx
-	subq $96, %rdx
+	leaq -96(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
 	subq $8, %rax
-Lbb1477:
+Lbb1434:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1479
+	testl %ecx, %ecx
+	jz Lbb1436
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -8(%rax)
-	jmp Lbb1477
-Lbb1479:
+	jmp Lbb1434
+Lbb1436:
 	addq $8, %rax
-	jmp Lbb1475
-Lbb1480:
+	jmp Lbb1432
+Lbb1437:
 	addq $-8, %rax
-Lbb1481:
+Lbb1438:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1483
+	testl %ecx, %ecx
+	jz Lbb1440
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -8(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -8(%rax)
-	movq %rax, %rdx
-	subq $88, %rdx
+	leaq -88(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-	jmp Lbb1481
-Lbb1483:
+	jmp Lbb1438
+Lbb1440:
 	addq $-16, %rax
 	movq %rax, %rcx
-	jmp Lbb1464
-Lbb1485:
+	jmp Lbb1421
+Lbb1441:
 	movq 40(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 40(%rax)
 	movq %rax, %rcx
-	jmp Lbb964
-Lbb1487:
+	jmp Lbb935
+Lbb1442:
 	addq $-72, %rax
-	jmp Lbb855
-Lbb1488:
+	jmp Lbb832
+Lbb1443:
 	addq $-1, %rdx
 	movq %rdx, 24(%rax)
-	jmp Lbb743
-Lbb1489:
+	jmp Lbb722
+Lbb1444:
 	addq $-1, %rdx
 	movq %rdx, 8(%rax)
-	jmp Lbb742
-Lbb1490:
+	jmp Lbb721
+Lbb1445:
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 40(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 40(%rax)
-	jmp Lbb567
-Lbb1491:
+	jmp Lbb554
+Lbb1446:
 	addq $-72, %rax
-	jmp Lbb334
-Lbb1492:
+	jmp Lbb325
+Lbb1447:
 	movq -16(%rdx), %rax
 	addq $1, %rax
 	movq %rax, -16(%rdx)
 	leaq 16(%rdx), %rax
-Lbb1493:
+Lbb1448:
 	movq (%rax), %rcx
 	leaq -32(%rax), %rsi
-	cmpl $0, %ecx
-	jz Lbb1495
+	testl %ecx, %ecx
+	jz Lbb1450
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -32(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -32(%rax)
-	jmp Lbb1493
-Lbb1495:
+	jmp Lbb1448
+Lbb1450:
 	addq $1, %rcx
 	movq %rcx, (%rax)
-Lbb1496:
+Lbb1451:
 	movq (%rsi), %rax
 	leaq 32(%rsi), %rdi
-	cmpl $0, %eax
-	jz Lbb1498
+	testl %eax, %eax
+	jz Lbb1453
 	addq $-1, %rax
 	movq %rax, (%rsi)
 	movq 32(%rsi), %rax
 	addq $-1, %rax
 	movq %rax, 32(%rsi)
-	movq %rsi, %rax
-	subq $16, %rax
+	leaq -16(%rsi), %rax
 	movq (%rax), %rcx
 	subq $32, %rsp
 	callq putchar
 	subq $-32, %rsp
-	jmp Lbb1496
-Lbb1498:
+	jmp Lbb1451
+Lbb1453:
 	movq %rdi, %rsi
-Lbb1499:
+Lbb1454:
 	movq (%rsi), %rax
-	cmpl $0, %eax
-	jnz Lbb1724
-Lbb1500:
+	testl %eax, %eax
+	jnz Lbb1672
+Lbb1455:
 	movq -24(%rsi), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1723
-Lbb1501:
-	movq %rsi, %rcx
-	subq $16, %rcx
+	testl %ecx, %ecx
+	jnz Lbb1671
+Lbb1456:
+	leaq -16(%rsi), %rcx
 	movq (%rcx), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1722
-Lbb1502:
-	movq %rsi, %rcx
-	subq $8, %rcx
+	testl %ecx, %ecx
+	jnz Lbb1670
+Lbb1457:
+	leaq -8(%rsi), %rcx
 	movq (%rcx), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1721
-Lbb1503:
-	cmpl $0, %eax
-	jnz Lbb1720
-Lbb1504:
+	testl %ecx, %ecx
+	jnz Lbb1669
+Lbb1458:
+	testl %eax, %eax
+	jnz Lbb1668
+Lbb1459:
 	movq 8(%rsi), %rax
-	cmpl $0, %eax
-	jnz Lbb1719
-Lbb1505:
+	testl %eax, %eax
+	jnz Lbb1667
+Lbb1460:
 	movq 16(%rsi), %rax
-	cmpl $0, %eax
-	jz Lbb1507
+	testl %eax, %eax
+	jz Lbb1462
 	addq $-1, %rax
 	movq %rax, 16(%rsi)
-	jmp Lbb1505
-Lbb1507:
+	jmp Lbb1460
+Lbb1462:
 	leaq 40(%rsi), %rax
-Lbb1508:
+Lbb1463:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1522
-Lbb1509:
+	testl %ecx, %ecx
+	jz Lbb1477
+Lbb1464:
 	movq 8(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1521
-Lbb1510:
+	testl %ecx, %ecx
+	jnz Lbb1476
+Lbb1465:
 	movq 16(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1520
-Lbb1511:
+	testl %ecx, %ecx
+	jnz Lbb1475
+Lbb1466:
 	movq 24(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1519
-Lbb1512:
+	testl %ecx, %ecx
+	jnz Lbb1474
+Lbb1467:
 	movq 32(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1518
-Lbb1513:
+	testl %ecx, %ecx
+	jnz Lbb1473
+Lbb1468:
 	movq 40(%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1517
-Lbb1514:
+	testl %ecx, %ecx
+	jnz Lbb1472
+Lbb1469:
 	movq 48(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1516
+	testl %ecx, %ecx
+	jz Lbb1471
 	addq $-1, %rcx
 	movq %rcx, 48(%rax)
-	jmp Lbb1514
-Lbb1516:
+	jmp Lbb1469
+Lbb1471:
 	addq $72, %rax
-	jmp Lbb1508
-Lbb1517:
+	jmp Lbb1463
+Lbb1472:
 	addq $-1, %rcx
 	movq %rcx, 40(%rax)
-	jmp Lbb1513
-Lbb1518:
+	jmp Lbb1468
+Lbb1473:
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb1512
-Lbb1519:
+	jmp Lbb1467
+Lbb1474:
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb1511
-Lbb1520:
+	jmp Lbb1466
+Lbb1475:
 	addq $-1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb1510
-Lbb1521:
+	jmp Lbb1465
+Lbb1476:
 	addq $-1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb1509
-Lbb1522:
+	jmp Lbb1464
+Lbb1477:
 	addq $-72, %rax
-Lbb1523:
+Lbb1478:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1525
+	testl %ecx, %ecx
+	jz Lbb1480
 	addq $-72, %rax
-	jmp Lbb1523
-Lbb1525:
+	jmp Lbb1478
+Lbb1480:
 	addq $72, %rax
-Lbb1526:
+Lbb1481:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1530
-Lbb1527:
+	testl %ecx, %ecx
+	jz Lbb1485
+Lbb1482:
 	movq 40(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1529
+	testl %ecx, %ecx
+	jz Lbb1484
 	addq $-1, %rcx
 	movq %rcx, 40(%rax)
-	jmp Lbb1527
-Lbb1529:
+	jmp Lbb1482
+Lbb1484:
 	addq $72, %rax
-	jmp Lbb1526
-Lbb1530:
+	jmp Lbb1481
+Lbb1485:
 	addq $-72, %rax
-Lbb1531:
+Lbb1486:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1533
+	testl %ecx, %ecx
+	jz Lbb1488
 	addq $-72, %rax
-	jmp Lbb1531
-Lbb1533:
+	jmp Lbb1486
+Lbb1488:
 	movq %rax, %rcx
 	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $11, %rdx
 	movq %rdx, 8(%rcx)
-Lbb1535:
+Lbb1489:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1540
+	testl %ecx, %ecx
+	jz Lbb1494
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-Lbb1537:
+Lbb1491:
 	movq (%rax), %rcx
 	leaq 72(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1539
+	testl %ecx, %ecx
+	jz Lbb1493
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 72(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb1537
-Lbb1539:
+	jmp Lbb1491
+Lbb1493:
 	movq %rdx, %rax
-	jmp Lbb1535
-Lbb1540:
+	jmp Lbb1489
+Lbb1494:
 	movq 32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
@@ -6216,227 +6179,226 @@ Lbb1540:
 	addq $1, %rcx
 	movq %rcx, 104(%rax)
 	subq $8, %rax
-Lbb1541:
+Lbb1495:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1543
+	testl %ecx, %ecx
+	jz Lbb1497
 	addq $-72, %rax
-	jmp Lbb1541
-Lbb1543:
+	jmp Lbb1495
+Lbb1497:
 	addq $56, %rax
-Lbb1544:
+Lbb1498:
 	movq (%rax), %rcx
 	leaq -56(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1546
+	testl %ecx, %ecx
+	jz Lbb1500
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -56(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -56(%rax)
-	jmp Lbb1544
-Lbb1546:
+	jmp Lbb1498
+Lbb1500:
 	movq %rdx, %rax
-Lbb1547:
+Lbb1501:
 	movq (%rax), %rcx
 	leaq 56(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1568
+	testl %ecx, %ecx
+	jz Lbb1522
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 56(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 56(%rax)
-Lbb1549:
-	cmpl $0, %ecx
-	jz Lbb1551
+Lbb1503:
+	testl %ecx, %ecx
+	jz Lbb1505
 	addq $-1, %rcx
 	movq %rcx, 56(%rax)
-	jmp Lbb1549
-Lbb1551:
+	jmp Lbb1503
+Lbb1505:
 	addq $72, %rax
-Lbb1552:
+Lbb1506:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1554
+	testl %ecx, %ecx
+	jz Lbb1508
 	addq $72, %rax
-	jmp Lbb1552
-Lbb1554:
+	jmp Lbb1506
+Lbb1508:
 	subq $72, %rax
-Lbb1555:
+Lbb1509:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1547
+	testl %ecx, %ecx
+	jz Lbb1501
 	addq $56, %rax
-Lbb1557:
+Lbb1511:
 	movq (%rax), %rcx
 	leaq -48(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1559
+	testl %ecx, %ecx
+	jz Lbb1513
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -48(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -48(%rax)
-	jmp Lbb1557
-Lbb1559:
+	jmp Lbb1511
+Lbb1513:
 	movq %rdx, %rax
-Lbb1560:
+Lbb1514:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1567
+	testl %ecx, %ecx
+	jz Lbb1521
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 48(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 48(%rax)
 	subq $8, %rax
-Lbb1562:
+Lbb1516:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1566
-Lbb1563:
+	testl %ecx, %ecx
+	jnz Lbb1520
+Lbb1517:
 	movq 56(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1565
+	testl %ecx, %ecx
+	jz Lbb1519
 	addq $-1, %rcx
 	movq %rcx, 56(%rax)
-	jmp Lbb1563
-Lbb1565:
+	jmp Lbb1517
+Lbb1519:
 	addq $1, %rcx
 	movq %rcx, 56(%rax)
 	addq $80, %rax
-	jmp Lbb1560
-Lbb1566:
+	jmp Lbb1514
+Lbb1520:
 	addq $-72, %rax
-	jmp Lbb1562
-Lbb1567:
+	jmp Lbb1516
+Lbb1521:
 	subq $80, %rax
-	jmp Lbb1555
-Lbb1568:
+	jmp Lbb1509
+Lbb1522:
 	movq %rdx, %rax
-Lbb1569:
+Lbb1523:
 	movq (%rax), %rcx
 	leaq -56(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1571
+	testl %ecx, %ecx
+	jz Lbb1525
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -56(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -56(%rax)
-	jmp Lbb1569
-Lbb1571:
+	jmp Lbb1523
+Lbb1525:
 	movq %rdx, %rcx
-Lbb1572:
+Lbb1526:
 	movq (%rcx), %rax
 	leaq 56(%rcx), %rdx
-	cmpl $0, %eax
-	jz Lbb1612
+	testl %eax, %eax
+	jz Lbb1566
 	addq $-1, %rax
 	movq %rax, (%rcx)
 	movq 56(%rcx), %rax
 	addq $1, %rax
 	movq %rax, 56(%rcx)
 	leaq 72(%rcx), %rax
-Lbb1574:
+Lbb1528:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1582
+	testl %ecx, %ecx
+	jz Lbb1536
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
 	addq $40, %rax
-Lbb1576:
+Lbb1530:
 	movq (%rax), %rcx
 	leaq -32(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1578
+	testl %ecx, %ecx
+	jz Lbb1532
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -32(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -32(%rax)
-	jmp Lbb1576
-Lbb1578:
+	jmp Lbb1530
+Lbb1532:
 	movq %rdx, %rax
-Lbb1579:
+Lbb1533:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1581
+	testl %ecx, %ecx
+	jz Lbb1535
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb1579
-Lbb1581:
+	jmp Lbb1533
+Lbb1535:
 	addq $64, %rax
-	jmp Lbb1574
-Lbb1582:
+	jmp Lbb1528
+Lbb1536:
 	movq -16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -16(%rax)
 	subq $72, %rax
-Lbb1583:
+Lbb1537:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1588
+	testl %ecx, %ecx
+	jz Lbb1542
 	addq $40, %rax
-Lbb1585:
+Lbb1539:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1587
+	testl %ecx, %ecx
+	jz Lbb1541
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb1585
-Lbb1587:
+	jmp Lbb1539
+Lbb1541:
 	addq $-112, %rax
-	jmp Lbb1583
-Lbb1588:
+	jmp Lbb1537
+Lbb1542:
 	addq $72, %rax
-Lbb1589:
+Lbb1543:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1591
+	testl %ecx, %ecx
+	jz Lbb1545
 	addq $72, %rax
-	jmp Lbb1589
-Lbb1591:
-	movq %rax, %rcx
-	subq $72, %rcx
-Lbb1592:
+	jmp Lbb1543
+Lbb1545:
+	leaq -72(%rax), %rcx
+Lbb1546:
 	movq (%rcx), %rdx
 	leaq 56(%rcx), %rax
-	cmpl $0, %edx
-	jz Lbb1608
-Lbb1593:
+	testl %edx, %edx
+	jz Lbb1562
+Lbb1547:
 	movq 8(%rcx), %rsi
-	cmpl $0, %esi
-	jz Lbb1595
+	testl %esi, %esi
+	jz Lbb1549
 	addq $-1, %rsi
 	movq %rsi, 8(%rcx)
-	jmp Lbb1593
-Lbb1595:
+	jmp Lbb1547
+Lbb1549:
 	addq $-1, %rdx
 	movq %rdx, (%rcx)
-Lbb1596:
+Lbb1550:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1604
+	testl %ecx, %ecx
+	jz Lbb1558
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -56(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -56(%rax)
 	subq $48, %rax
-Lbb1598:
+Lbb1552:
 	movq (%rax), %rcx
 	leaq -8(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1600
+	testl %ecx, %ecx
+	jz Lbb1554
 	movq -8(%rax), %rdx
 	addq $-1, %rdx
 	movq %rdx, -8(%rax)
@@ -6445,155 +6407,153 @@ Lbb1598:
 	movq -24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -24(%rax)
-	jmp Lbb1598
-Lbb1600:
+	jmp Lbb1552
+Lbb1554:
 	movq %rdx, %rax
-Lbb1601:
+Lbb1555:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1603
+	testl %ecx, %ecx
+	jz Lbb1557
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb1601
-Lbb1603:
+	jmp Lbb1555
+Lbb1557:
 	addq $56, %rax
-	jmp Lbb1596
-Lbb1604:
+	jmp Lbb1550
+Lbb1558:
 	addq $-48, %rax
-Lbb1605:
+Lbb1559:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1607
+	testl %ecx, %ecx
+	jz Lbb1561
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 48(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 48(%rax)
-	jmp Lbb1605
-Lbb1607:
+	jmp Lbb1559
+Lbb1561:
 	movq -8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -8(%rax)
-	movq %rax, %rcx
-	subq $80, %rcx
-	jmp Lbb1592
-Lbb1608:
+	leaq -80(%rax), %rcx
+	jmp Lbb1546
+Lbb1562:
 	movq 56(%rcx), %rax
 	addq $-1, %rax
 	movq %rax, 56(%rcx)
-Lbb1609:
+Lbb1563:
 	movq 24(%rcx), %rax
-	cmpl $0, %eax
-	jz Lbb1611
+	testl %eax, %eax
+	jz Lbb1565
 	addq $-1, %rax
 	movq %rax, 24(%rcx)
-	jmp Lbb1609
-Lbb1611:
+	jmp Lbb1563
+Lbb1565:
 	addq $1, %rax
 	movq %rax, 24(%rcx)
-	jmp Lbb1572
-Lbb1612:
+	jmp Lbb1526
+Lbb1566:
 	xchgq %rdx, %rax
 	addq $1, %rdx
 	movq %rdx, (%rcx)
-Lbb1614:
+Lbb1567:
 	movq (%rax), %rcx
 	leaq -56(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1616
+	testl %ecx, %ecx
+	jz Lbb1569
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -56(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -56(%rax)
-	jmp Lbb1614
-Lbb1616:
+	jmp Lbb1567
+Lbb1569:
 	xchgq %rax, %rcx
 	xchgq %rdx, %rax
 	addq $1, %rdx
 	movq %rdx, (%rcx)
-Lbb1618:
+Lbb1570:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1718
+	testl %ecx, %ecx
+	jz Lbb1666
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 56(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 56(%rax)
 	addq $72, %rax
-Lbb1620:
+Lbb1572:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1625
+	testl %ecx, %ecx
+	jz Lbb1577
 	addq $40, %rax
-Lbb1622:
+Lbb1574:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1624
+	testl %ecx, %ecx
+	jz Lbb1576
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb1622
-Lbb1624:
+	jmp Lbb1574
+Lbb1576:
 	addq $32, %rax
-	jmp Lbb1620
-Lbb1625:
+	jmp Lbb1572
+Lbb1577:
 	addq $-72, %rax
-Lbb1626:
+Lbb1578:
 	movq (%rax), %rcx
 	leaq 8(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1642
-Lbb1627:
+	testl %ecx, %ecx
+	jz Lbb1593
+Lbb1579:
 	movq 8(%rax), %rdx
-	cmpl $0, %edx
-	jz Lbb1629
+	testl %edx, %edx
+	jz Lbb1581
 	addq $-1, %rdx
 	movq %rdx, 8(%rax)
-	jmp Lbb1627
-Lbb1629:
+	jmp Lbb1579
+Lbb1581:
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	leaq 56(%rax), %rcx
-Lbb1630:
+Lbb1582:
 	movq (%rcx), %rdx
-	movq %rcx, %rax
-	subq $48, %rax
-	cmpl $0, %edx
-	jnz Lbb1634
-Lbb1631:
+	leaq -48(%rcx), %rax
+	testl %edx, %edx
+	jnz Lbb1586
+Lbb1583:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1633
+	testl %ecx, %ecx
+	jz Lbb1585
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 48(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 48(%rax)
-	jmp Lbb1631
-Lbb1633:
+	jmp Lbb1583
+Lbb1585:
 	movq -8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -8(%rax)
 	subq $80, %rax
-	jmp Lbb1626
-Lbb1634:
+	jmp Lbb1578
+Lbb1586:
 	addq $-1, %rdx
 	movq %rdx, (%rcx)
 	movq -56(%rcx), %rdx
 	addq $1, %rdx
 	movq %rdx, -56(%rcx)
-Lbb1635:
+Lbb1587:
 	movq (%rax), %rcx
 	leaq -8(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1637
+	testl %ecx, %ecx
+	jz Lbb1589
 	movq -8(%rax), %rdx
 	addq $-1, %rdx
 	movq %rdx, -8(%rax)
@@ -6602,416 +6562,413 @@ Lbb1635:
 	movq -24(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -24(%rax)
-	jmp Lbb1635
-Lbb1637:
+	jmp Lbb1587
+Lbb1589:
 	movq %rdx, %rax
-Lbb1638:
+Lbb1590:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1640
+	testl %ecx, %ecx
+	jz Lbb1592
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb1638
-Lbb1640:
+	jmp Lbb1590
+Lbb1592:
 	addq $56, %rax
 	movq %rax, %rcx
-	jmp Lbb1630
-Lbb1642:
+	jmp Lbb1582
+Lbb1593:
 	movq %rax, %rcx
 	movq %rdx, %rax
 	movq 8(%rcx), %rdx
 	addq $5, %rdx
 	movq %rdx, 8(%rcx)
-Lbb1644:
+Lbb1594:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1649
+	testl %ecx, %ecx
+	jz Lbb1599
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-Lbb1646:
+Lbb1596:
 	movq (%rax), %rcx
 	leaq 72(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1648
+	testl %ecx, %ecx
+	jz Lbb1598
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 72(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb1646
-Lbb1648:
+	jmp Lbb1596
+Lbb1598:
 	movq %rdx, %rax
-	jmp Lbb1644
-Lbb1649:
+	jmp Lbb1594
+Lbb1599:
 	movq 32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
 	subq $8, %rax
-Lbb1650:
+Lbb1600:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1652
+	testl %ecx, %ecx
+	jz Lbb1602
 	addq $-72, %rax
-	jmp Lbb1650
-Lbb1652:
+	jmp Lbb1600
+Lbb1602:
 	addq $72, %rax
-Lbb1653:
+Lbb1603:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1703
+	testl %ecx, %ecx
+	jz Lbb1652
 	addq $40, %rax
-Lbb1655:
+Lbb1605:
 	movq (%rax), %rcx
 	leaq -40(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1657
+	testl %ecx, %ecx
+	jz Lbb1607
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -40(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -40(%rax)
-	jmp Lbb1655
-Lbb1657:
+	jmp Lbb1605
+Lbb1607:
 	xchgq %rdx, %rcx
 	addq $1, %rdx
 	movq %rdx, (%rax)
-Lbb1659:
+Lbb1608:
 	movq (%rcx), %rdx
 	leaq 56(%rcx), %rax
-	cmpl $0, %edx
-	jz Lbb1675
+	testl %edx, %edx
+	jz Lbb1624
 	addq $-1, %rdx
 	movq %rdx, (%rcx)
 	movq 40(%rcx), %rdx
 	addq $-1, %rdx
 	movq %rdx, 40(%rcx)
-Lbb1661:
+Lbb1610:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1663
+	testl %ecx, %ecx
+	jz Lbb1612
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -56(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -56(%rax)
-	jmp Lbb1661
-Lbb1663:
+	jmp Lbb1610
+Lbb1612:
 	subq $56, %rax
-Lbb1664:
+Lbb1613:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1674
+	testl %ecx, %ecx
+	jz Lbb1623
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 56(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 56(%rax)
 	subq $72, %rax
-Lbb1666:
+Lbb1615:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1673
-Lbb1667:
+	testl %ecx, %ecx
+	jnz Lbb1622
+Lbb1616:
 	movq 32(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1669
+	testl %ecx, %ecx
+	jz Lbb1618
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb1667
-Lbb1669:
+	jmp Lbb1616
+Lbb1618:
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
 	addq $72, %rax
-Lbb1670:
+Lbb1619:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1672
+	testl %ecx, %ecx
+	jz Lbb1621
 	addq $72, %rax
-	jmp Lbb1670
-Lbb1672:
+	jmp Lbb1619
+Lbb1621:
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb1664
-Lbb1673:
+	jmp Lbb1613
+Lbb1622:
 	addq $-72, %rax
-	jmp Lbb1666
-Lbb1674:
+	jmp Lbb1615
+Lbb1623:
 	movq %rax, %rcx
-	jmp Lbb1659
-Lbb1675:
+	jmp Lbb1608
+Lbb1624:
 	addq $1, %rdx
 	movq %rdx, (%rcx)
-Lbb1676:
+Lbb1625:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1678
+	testl %ecx, %ecx
+	jz Lbb1627
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	movq %rax, %rdx
-	subq $56, %rdx
+	leaq -56(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $-1, %rcx
 	movq %rcx, (%rdx)
-	jmp Lbb1676
-Lbb1678:
+	jmp Lbb1625
+Lbb1627:
 	addq $1, %rcx
 	movq %rcx, (%rax)
 	addq $-56, %rax
-Lbb1679:
+Lbb1628:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1696
+	testl %ecx, %ecx
+	jz Lbb1645
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 56(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 56(%rax)
 	addq $40, %rax
-Lbb1681:
+Lbb1630:
 	movq (%rax), %rcx
 	leaq -40(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1683
+	testl %ecx, %ecx
+	jz Lbb1632
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -40(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -40(%rax)
-	jmp Lbb1681
-Lbb1683:
+	jmp Lbb1630
+Lbb1632:
 	movq %rdx, %rax
-Lbb1684:
+Lbb1633:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1679
+	testl %ecx, %ecx
+	jz Lbb1628
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 40(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 40(%rax)
 	subq $72, %rax
-Lbb1686:
+Lbb1635:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1695
-Lbb1687:
+	testl %ecx, %ecx
+	jnz Lbb1644
+Lbb1636:
 	movq 24(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1689
+	testl %ecx, %ecx
+	jz Lbb1638
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb1687
-Lbb1689:
+	jmp Lbb1636
+Lbb1638:
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
 	addq $72, %rax
-Lbb1690:
+Lbb1639:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1694
-Lbb1691:
+	testl %ecx, %ecx
+	jnz Lbb1643
+Lbb1640:
 	movq 8(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1693
+	testl %ecx, %ecx
+	jz Lbb1642
 	addq $-1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb1691
-Lbb1693:
+	jmp Lbb1640
+Lbb1642:
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb1684
-Lbb1694:
+	jmp Lbb1633
+Lbb1643:
 	addq $72, %rax
-	jmp Lbb1690
-Lbb1695:
+	jmp Lbb1639
+Lbb1644:
 	subq $72, %rax
-	jmp Lbb1686
-Lbb1696:
+	jmp Lbb1635
+Lbb1645:
 	addq $1, %rcx
 	movq %rcx, (%rax)
 	addq $8, %rax
-Lbb1697:
+Lbb1646:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1702
+	testl %ecx, %ecx
+	jz Lbb1651
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	addq $-8, %rax
-Lbb1699:
+Lbb1648:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1701
+	testl %ecx, %ecx
+	jz Lbb1650
 	addq $72, %rax
-	jmp Lbb1699
-Lbb1701:
+	jmp Lbb1648
+Lbb1650:
 	addq $-64, %rax
-	jmp Lbb1697
-Lbb1702:
+	jmp Lbb1646
+Lbb1651:
 	addq $64, %rax
-	jmp Lbb1653
-Lbb1703:
+	jmp Lbb1603
+Lbb1652:
 	subq $72, %rax
-Lbb1704:
+Lbb1653:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1717
-Lbb1705:
+	testl %ecx, %ecx
+	jnz Lbb1665
+Lbb1654:
 	movq 32(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1707
+	testl %ecx, %ecx
+	jz Lbb1656
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb1705
-Lbb1707:
+	jmp Lbb1654
+Lbb1656:
 	movq %rax, %rcx
 	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $5, %rdx
 	movq %rdx, 8(%rcx)
-Lbb1709:
+Lbb1657:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1714
+	testl %ecx, %ecx
+	jz Lbb1662
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-Lbb1711:
+Lbb1659:
 	movq (%rax), %rcx
 	leaq 72(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1713
+	testl %ecx, %ecx
+	jz Lbb1661
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 72(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb1711
-Lbb1713:
+	jmp Lbb1659
+Lbb1661:
 	movq %rdx, %rax
-	jmp Lbb1709
-Lbb1714:
+	jmp Lbb1657
+Lbb1662:
 	movq 32(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
 	subq $8, %rax
-Lbb1715:
+Lbb1663:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1618
+	testl %ecx, %ecx
+	jz Lbb1570
 	subq $72, %rax
-	jmp Lbb1715
-Lbb1717:
+	jmp Lbb1663
+Lbb1665:
 	addq $-72, %rax
-	jmp Lbb1704
-Lbb1718:
+	jmp Lbb1653
+Lbb1666:
 	leaq 24(%rax), %rcx
-	jmp Lbb62
-Lbb1719:
+	jmp Lbb59
+Lbb1667:
 	addq $-1, %rax
 	movq %rax, 8(%rsi)
-	jmp Lbb1504
-Lbb1720:
+	jmp Lbb1459
+Lbb1668:
 	addq $-1, %rax
 	movq %rax, (%rsi)
-	jmp Lbb1503
-Lbb1721:
+	jmp Lbb1458
+Lbb1669:
 	addq $-1, %rcx
-	movq %rsi, %rdx
-	subq $8, %rdx
+	leaq -8(%rsi), %rdx
 	movq %rcx, (%rdx)
-	jmp Lbb1502
-Lbb1722:
+	jmp Lbb1457
+Lbb1670:
 	addq $-1, %rcx
-	movq %rsi, %rdx
-	subq $16, %rdx
+	leaq -16(%rsi), %rdx
 	movq %rcx, (%rdx)
-	jmp Lbb1501
-Lbb1723:
+	jmp Lbb1456
+Lbb1671:
 	addq $-1, %rcx
 	movq %rcx, -24(%rsi)
-	jmp Lbb1500
-Lbb1724:
+	jmp Lbb1455
+Lbb1672:
 	addq $-1, %rax
 	movq %rax, (%rsi)
 	movq -56(%rsi), %rcx
 	subq $32, %rsp
 	callq putchar
 	subq $-32, %rsp
-	jmp Lbb1499
-Lbb1725:
+	jmp Lbb1454
+Lbb1673:
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 32(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
-Lbb1726:
+Lbb1674:
 	movq 16(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb310
+	testl %ecx, %ecx
+	jz Lbb301
 	addq $-1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb1726
-Lbb1728:
+	jmp Lbb1674
+Lbb1676:
 	addq $-1, %rax
 	movq %rax, (%rcx)
-	jmp Lbb63
-Lbb1729:
+	jmp Lbb60
+Lbb1677:
 	movq -32(%rcx), %rcx
 	subq $32, %rsp
 	callq putchar
 	subq $-32, %rsp
-Lbb1730:
+Lbb1678:
 	movq (%rsi), %rax
-	cmpl $0, %eax
-	jz Lbb1734
-Lbb1731:
+	testl %eax, %eax
+	jz Lbb1682
+Lbb1679:
 	movq 48(%rsi), %rax
-	cmpl $0, %eax
-	jz Lbb1733
+	testl %eax, %eax
+	jz Lbb1681
 	addq $-1, %rax
 	movq %rax, 48(%rsi)
-	jmp Lbb1731
-Lbb1733:
+	jmp Lbb1679
+Lbb1681:
 	addq $72, %rsi
-	jmp Lbb1730
-Lbb1734:
+	jmp Lbb1678
+Lbb1682:
 	leaq -72(%rsi), %rax
-Lbb1735:
+Lbb1683:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1737
+	testl %ecx, %ecx
+	jz Lbb1685
 	addq $-72, %rax
-	jmp Lbb1735
-Lbb1737:
+	jmp Lbb1683
+Lbb1685:
 	movq %rax, %rcx
 	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
 	addq $10, %rdx
 	movq %rdx, 8(%rcx)
-Lbb1739:
+Lbb1686:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1744
+	testl %ecx, %ecx
+	jz Lbb1691
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-Lbb1741:
+Lbb1688:
 	movq (%rax), %rcx
 	leaq 72(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1743
+	testl %ecx, %ecx
+	jz Lbb1690
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 72(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb1741
-Lbb1743:
+	jmp Lbb1688
+Lbb1690:
 	movq %rdx, %rax
-	jmp Lbb1739
-Lbb1744:
+	jmp Lbb1686
+Lbb1691:
 	movq 40(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 40(%rax)
@@ -7019,228 +6976,226 @@ Lbb1744:
 	addq $1, %rcx
 	movq %rcx, 112(%rax)
 	subq $8, %rax
-Lbb1745:
+Lbb1692:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1747
+	testl %ecx, %ecx
+	jz Lbb1694
 	addq $-72, %rax
-	jmp Lbb1745
-Lbb1747:
+	jmp Lbb1692
+Lbb1694:
 	addq $64, %rax
-Lbb1748:
+Lbb1695:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1750
+	testl %ecx, %ecx
+	jz Lbb1697
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	movq %rax, %rdx
-	subq $64, %rdx
+	leaq -64(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-	jmp Lbb1748
-Lbb1750:
+	jmp Lbb1695
+Lbb1697:
 	addq $-64, %rax
-Lbb1751:
+Lbb1698:
 	movq (%rax), %rcx
 	leaq 64(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1772
+	testl %ecx, %ecx
+	jz Lbb1719
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 64(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 64(%rax)
-Lbb1753:
-	cmpl $0, %ecx
-	jz Lbb1755
+Lbb1700:
+	testl %ecx, %ecx
+	jz Lbb1702
 	addq $-1, %rcx
 	movq %rcx, 64(%rax)
-	jmp Lbb1753
-Lbb1755:
+	jmp Lbb1700
+Lbb1702:
 	addq $72, %rax
-Lbb1756:
+Lbb1703:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1758
+	testl %ecx, %ecx
+	jz Lbb1705
 	addq $72, %rax
-	jmp Lbb1756
-Lbb1758:
+	jmp Lbb1703
+Lbb1705:
 	addq $-72, %rax
-Lbb1759:
+Lbb1706:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1751
+	testl %ecx, %ecx
+	jz Lbb1698
 	addq $64, %rax
-Lbb1761:
+Lbb1708:
 	movq (%rax), %rcx
 	leaq -56(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1763
+	testl %ecx, %ecx
+	jz Lbb1710
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -56(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -56(%rax)
-	jmp Lbb1761
-Lbb1763:
+	jmp Lbb1708
+Lbb1710:
 	movq %rdx, %rax
-Lbb1764:
+Lbb1711:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1771
+	testl %ecx, %ecx
+	jz Lbb1718
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 56(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 56(%rax)
 	subq $8, %rax
-Lbb1766:
+Lbb1713:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1770
-Lbb1767:
+	testl %ecx, %ecx
+	jnz Lbb1717
+Lbb1714:
 	movq 64(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1769
+	testl %ecx, %ecx
+	jz Lbb1716
 	addq $-1, %rcx
 	movq %rcx, 64(%rax)
-	jmp Lbb1767
-Lbb1769:
+	jmp Lbb1714
+Lbb1716:
 	addq $1, %rcx
 	movq %rcx, 64(%rax)
 	addq $80, %rax
-	jmp Lbb1764
-Lbb1770:
+	jmp Lbb1711
+Lbb1717:
 	addq $-72, %rax
-	jmp Lbb1766
-Lbb1771:
+	jmp Lbb1713
+Lbb1718:
 	addq $-80, %rax
-	jmp Lbb1759
-Lbb1772:
+	jmp Lbb1706
+Lbb1719:
 	movq %rdx, %rax
-Lbb1773:
+Lbb1720:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1775
+	testl %ecx, %ecx
+	jz Lbb1722
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-	movq %rax, %rdx
-	subq $64, %rdx
+	leaq -64(%rax), %rdx
 	movq (%rdx), %rcx
 	addq $1, %rcx
 	movq %rcx, (%rdx)
-	jmp Lbb1773
-Lbb1775:
+	jmp Lbb1720
+Lbb1722:
 	leaq -64(%rax), %rcx
-Lbb1776:
+Lbb1723:
 	movq (%rcx), %rax
 	leaq 64(%rcx), %rdx
-	cmpl $0, %eax
-	jz Lbb1816
+	testl %eax, %eax
+	jz Lbb1763
 	addq $-1, %rax
 	movq %rax, (%rcx)
 	movq 64(%rcx), %rax
 	addq $1, %rax
 	movq %rax, 64(%rcx)
 	leaq 72(%rcx), %rax
-Lbb1778:
+Lbb1725:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1786
+	testl %ecx, %ecx
+	jz Lbb1733
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
 	addq $48, %rax
-Lbb1780:
+Lbb1727:
 	movq (%rax), %rcx
 	leaq -40(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1782
+	testl %ecx, %ecx
+	jz Lbb1729
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -40(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -40(%rax)
-	jmp Lbb1780
-Lbb1782:
+	jmp Lbb1727
+Lbb1729:
 	movq %rdx, %rax
-Lbb1783:
+Lbb1730:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1785
+	testl %ecx, %ecx
+	jz Lbb1732
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 40(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 40(%rax)
-	jmp Lbb1783
-Lbb1785:
+	jmp Lbb1730
+Lbb1732:
 	addq $64, %rax
-	jmp Lbb1778
-Lbb1786:
+	jmp Lbb1725
+Lbb1733:
 	movq -8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -8(%rax)
 	subq $72, %rax
-Lbb1787:
+Lbb1734:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1792
+	testl %ecx, %ecx
+	jz Lbb1739
 	addq $48, %rax
-Lbb1789:
+Lbb1736:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1791
+	testl %ecx, %ecx
+	jz Lbb1738
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb1789
-Lbb1791:
+	jmp Lbb1736
+Lbb1738:
 	addq $-120, %rax
-	jmp Lbb1787
-Lbb1792:
+	jmp Lbb1734
+Lbb1739:
 	addq $72, %rax
-Lbb1793:
+Lbb1740:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1795
+	testl %ecx, %ecx
+	jz Lbb1742
 	addq $72, %rax
-	jmp Lbb1793
-Lbb1795:
+	jmp Lbb1740
+Lbb1742:
 	leaq -72(%rax), %rcx
-Lbb1796:
+Lbb1743:
 	movq (%rcx), %rdx
 	leaq 64(%rcx), %rax
-	cmpl $0, %edx
-	jz Lbb1812
-Lbb1797:
+	testl %edx, %edx
+	jz Lbb1759
+Lbb1744:
 	movq 8(%rcx), %rsi
-	cmpl $0, %esi
-	jz Lbb1799
+	testl %esi, %esi
+	jz Lbb1746
 	addq $-1, %rsi
 	movq %rsi, 8(%rcx)
-	jmp Lbb1797
-Lbb1799:
+	jmp Lbb1744
+Lbb1746:
 	addq $-1, %rdx
 	movq %rdx, (%rcx)
-Lbb1800:
+Lbb1747:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1808
+	testl %ecx, %ecx
+	jz Lbb1755
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -64(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -64(%rax)
 	subq $56, %rax
-Lbb1802:
+Lbb1749:
 	movq (%rax), %rcx
 	leaq -8(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1804
+	testl %ecx, %ecx
+	jz Lbb1751
 	movq -8(%rax), %rdx
 	addq $-1, %rdx
 	movq %rdx, -8(%rax)
@@ -7249,155 +7204,153 @@ Lbb1802:
 	movq -16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -16(%rax)
-	jmp Lbb1802
-Lbb1804:
+	jmp Lbb1749
+Lbb1751:
 	movq %rdx, %rax
-Lbb1805:
+Lbb1752:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1807
+	testl %ecx, %ecx
+	jz Lbb1754
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb1805
-Lbb1807:
+	jmp Lbb1752
+Lbb1754:
 	addq $64, %rax
-	jmp Lbb1800
-Lbb1808:
+	jmp Lbb1747
+Lbb1755:
 	addq $-56, %rax
-Lbb1809:
+Lbb1756:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1811
+	testl %ecx, %ecx
+	jz Lbb1758
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 56(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 56(%rax)
-	jmp Lbb1809
-Lbb1811:
+	jmp Lbb1756
+Lbb1758:
 	movq -8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -8(%rax)
-	movq %rax, %rcx
-	subq $80, %rcx
-	jmp Lbb1796
-Lbb1812:
+	leaq -80(%rax), %rcx
+	jmp Lbb1743
+Lbb1759:
 	movq 64(%rcx), %rax
 	addq $-1, %rax
 	movq %rax, 64(%rcx)
-Lbb1813:
+Lbb1760:
 	movq 24(%rcx), %rax
-	cmpl $0, %eax
-	jz Lbb1815
+	testl %eax, %eax
+	jz Lbb1762
 	addq $-1, %rax
 	movq %rax, 24(%rcx)
-	jmp Lbb1813
-Lbb1815:
+	jmp Lbb1760
+Lbb1762:
 	addq $1, %rax
 	movq %rax, 24(%rcx)
-	jmp Lbb1776
-Lbb1816:
+	jmp Lbb1723
+Lbb1763:
 	xchgq %rdx, %rax
 	addq $1, %rdx
 	movq %rdx, (%rcx)
-Lbb1818:
+Lbb1764:
 	movq (%rax), %rcx
 	leaq -64(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1820
+	testl %ecx, %ecx
+	jz Lbb1766
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -64(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -64(%rax)
-	jmp Lbb1818
-Lbb1820:
+	jmp Lbb1764
+Lbb1766:
 	xchgq %rax, %rcx
 	xchgq %rdx, %rax
 	addq $1, %rdx
 	movq %rdx, (%rcx)
-Lbb1822:
+Lbb1767:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1922
+	testl %ecx, %ecx
+	jz Lbb1863
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 64(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 64(%rax)
 	addq $72, %rax
-Lbb1824:
+Lbb1769:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1829
+	testl %ecx, %ecx
+	jz Lbb1774
 	addq $48, %rax
-Lbb1826:
+Lbb1771:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1828
+	testl %ecx, %ecx
+	jz Lbb1773
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 16(%rax)
-	jmp Lbb1826
-Lbb1828:
+	jmp Lbb1771
+Lbb1773:
 	addq $24, %rax
-	jmp Lbb1824
-Lbb1829:
+	jmp Lbb1769
+Lbb1774:
 	addq $-72, %rax
-Lbb1830:
+Lbb1775:
 	movq (%rax), %rcx
 	leaq 8(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1846
-Lbb1831:
+	testl %ecx, %ecx
+	jz Lbb1790
+Lbb1776:
 	movq 8(%rax), %rdx
-	cmpl $0, %edx
-	jz Lbb1833
+	testl %edx, %edx
+	jz Lbb1778
 	addq $-1, %rdx
 	movq %rdx, 8(%rax)
-	jmp Lbb1831
-Lbb1833:
+	jmp Lbb1776
+Lbb1778:
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	leaq 64(%rax), %rcx
-Lbb1834:
+Lbb1779:
 	movq (%rcx), %rdx
-	movq %rcx, %rax
-	subq $56, %rax
-	cmpl $0, %edx
-	jnz Lbb1838
-Lbb1835:
+	leaq -56(%rcx), %rax
+	testl %edx, %edx
+	jnz Lbb1783
+Lbb1780:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1837
+	testl %ecx, %ecx
+	jz Lbb1782
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 56(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 56(%rax)
-	jmp Lbb1835
-Lbb1837:
+	jmp Lbb1780
+Lbb1782:
 	movq -8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -8(%rax)
 	subq $80, %rax
-	jmp Lbb1830
-Lbb1838:
+	jmp Lbb1775
+Lbb1783:
 	addq $-1, %rdx
 	movq %rdx, (%rcx)
 	movq -64(%rcx), %rdx
 	addq $1, %rdx
 	movq %rdx, -64(%rcx)
-Lbb1839:
+Lbb1784:
 	movq (%rax), %rcx
 	leaq -8(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1841
+	testl %ecx, %ecx
+	jz Lbb1786
 	movq -8(%rax), %rdx
 	addq $-1, %rdx
 	movq %rdx, -8(%rax)
@@ -7406,50 +7359,50 @@ Lbb1839:
 	movq -16(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -16(%rax)
-	jmp Lbb1839
-Lbb1841:
+	jmp Lbb1784
+Lbb1786:
 	movq %rdx, %rax
-Lbb1842:
+Lbb1787:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1844
+	testl %ecx, %ecx
+	jz Lbb1789
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb1842
-Lbb1844:
+	jmp Lbb1787
+Lbb1789:
 	addq $64, %rax
 	movq %rax, %rcx
-	jmp Lbb1834
-Lbb1846:
+	jmp Lbb1779
+Lbb1790:
 	movq %rax, %rcx
 	movq %rdx, %rax
 	movq 8(%rcx), %rdx
 	addq $5, %rdx
 	movq %rdx, 8(%rcx)
-Lbb1848:
+Lbb1791:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1853
+	testl %ecx, %ecx
+	jz Lbb1796
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-Lbb1850:
+Lbb1793:
 	movq (%rax), %rcx
 	leaq 72(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1852
+	testl %ecx, %ecx
+	jz Lbb1795
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 72(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb1850
-Lbb1852:
+	jmp Lbb1793
+Lbb1795:
 	movq %rdx, %rax
-	jmp Lbb1848
-Lbb1853:
+	jmp Lbb1791
+Lbb1796:
 	movq 40(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 40(%rax)
@@ -7457,224 +7410,223 @@ Lbb1853:
 	addq $1, %rcx
 	movq %rcx, 256(%rax)
 	addq $208, %rax
-Lbb1854:
+Lbb1797:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1856
+	testl %ecx, %ecx
+	jz Lbb1799
 	addq $-72, %rax
-	jmp Lbb1854
-Lbb1856:
+	jmp Lbb1797
+Lbb1799:
 	addq $72, %rax
-Lbb1857:
+Lbb1800:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1907
+	testl %ecx, %ecx
+	jz Lbb1849
 	addq $48, %rax
-Lbb1859:
+Lbb1802:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1861
+	testl %ecx, %ecx
+	jz Lbb1804
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -48(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -48(%rax)
-	jmp Lbb1859
-Lbb1861:
+	jmp Lbb1802
+Lbb1804:
 	addq $1, %rcx
 	movq %rcx, (%rax)
-	movq %rax, %rcx
-	subq $48, %rcx
-Lbb1862:
+	leaq -48(%rax), %rcx
+Lbb1805:
 	movq (%rcx), %rdx
 	leaq 64(%rcx), %rax
-	cmpl $0, %edx
-	jz Lbb1878
+	testl %edx, %edx
+	jz Lbb1821
 	addq $-1, %rdx
 	movq %rdx, (%rcx)
 	movq 48(%rcx), %rdx
 	addq $-1, %rdx
 	movq %rdx, 48(%rcx)
-Lbb1864:
+Lbb1807:
 	movq (%rax), %rcx
 	leaq -64(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1866
+	testl %ecx, %ecx
+	jz Lbb1809
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -64(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -64(%rax)
-	jmp Lbb1864
-Lbb1866:
+	jmp Lbb1807
+Lbb1809:
 	movq %rdx, %rax
-Lbb1867:
+Lbb1810:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1877
+	testl %ecx, %ecx
+	jz Lbb1820
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 64(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 64(%rax)
 	subq $72, %rax
-Lbb1869:
+Lbb1812:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1876
-Lbb1870:
+	testl %ecx, %ecx
+	jnz Lbb1819
+Lbb1813:
 	movq 32(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1872
+	testl %ecx, %ecx
+	jz Lbb1815
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb1870
-Lbb1872:
+	jmp Lbb1813
+Lbb1815:
 	addq $1, %rcx
 	movq %rcx, 32(%rax)
 	addq $72, %rax
-Lbb1873:
+Lbb1816:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1875
+	testl %ecx, %ecx
+	jz Lbb1818
 	addq $72, %rax
-	jmp Lbb1873
-Lbb1875:
+	jmp Lbb1816
+Lbb1818:
 	movq 8(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb1867
-Lbb1876:
+	jmp Lbb1810
+Lbb1819:
 	subq $72, %rax
-	jmp Lbb1869
-Lbb1877:
+	jmp Lbb1812
+Lbb1820:
 	movq %rax, %rcx
-	jmp Lbb1862
-Lbb1878:
+	jmp Lbb1805
+Lbb1821:
 	addq $1, %rdx
 	movq %rdx, (%rcx)
-Lbb1879:
+Lbb1822:
 	movq (%rax), %rcx
 	leaq -64(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1881
+	testl %ecx, %ecx
+	jz Lbb1824
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -64(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, -64(%rax)
-	jmp Lbb1879
-Lbb1881:
+	jmp Lbb1822
+Lbb1824:
 	xchgq %rax, %rcx
 	xchgq %rdx, %rax
 	addq $1, %rdx
 	movq %rdx, (%rcx)
-Lbb1883:
+Lbb1825:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1900
+	testl %ecx, %ecx
+	jz Lbb1842
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 64(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 64(%rax)
 	addq $48, %rax
-Lbb1885:
+Lbb1827:
 	movq (%rax), %rcx
 	leaq -48(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1887
+	testl %ecx, %ecx
+	jz Lbb1829
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq -48(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, -48(%rax)
-	jmp Lbb1885
-Lbb1887:
+	jmp Lbb1827
+Lbb1829:
 	movq %rdx, %rax
-Lbb1888:
+Lbb1830:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1883
+	testl %ecx, %ecx
+	jz Lbb1825
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 48(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 48(%rax)
 	subq $72, %rax
-Lbb1890:
+Lbb1832:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1899
-Lbb1891:
+	testl %ecx, %ecx
+	jnz Lbb1841
+Lbb1833:
 	movq 24(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1893
+	testl %ecx, %ecx
+	jz Lbb1835
 	addq $-1, %rcx
 	movq %rcx, 24(%rax)
-	jmp Lbb1891
-Lbb1893:
+	jmp Lbb1833
+Lbb1835:
 	addq $1, %rcx
 	movq %rcx, 24(%rax)
 	addq $72, %rax
-Lbb1894:
+Lbb1836:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1898
-Lbb1895:
+	testl %ecx, %ecx
+	jnz Lbb1840
+Lbb1837:
 	movq 8(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1897
+	testl %ecx, %ecx
+	jz Lbb1839
 	addq $-1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb1895
-Lbb1897:
+	jmp Lbb1837
+Lbb1839:
 	addq $1, %rcx
 	movq %rcx, 8(%rax)
-	jmp Lbb1888
-Lbb1898:
+	jmp Lbb1830
+Lbb1840:
 	addq $72, %rax
-	jmp Lbb1894
-Lbb1899:
+	jmp Lbb1836
+Lbb1841:
 	addq $-72, %rax
-	jmp Lbb1890
-Lbb1900:
+	jmp Lbb1832
+Lbb1842:
 	addq $1, %rcx
 	movq %rcx, (%rax)
 	addq $8, %rax
-Lbb1901:
+Lbb1843:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1906
+	testl %ecx, %ecx
+	jz Lbb1848
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	addq $-8, %rax
-Lbb1903:
+Lbb1845:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1905
+	testl %ecx, %ecx
+	jz Lbb1847
 	addq $72, %rax
-	jmp Lbb1903
-Lbb1905:
+	jmp Lbb1845
+Lbb1847:
 	addq $-64, %rax
-	jmp Lbb1901
-Lbb1906:
+	jmp Lbb1843
+Lbb1848:
 	addq $64, %rax
-	jmp Lbb1857
-Lbb1907:
+	jmp Lbb1800
+Lbb1849:
 	addq $-72, %rax
-Lbb1908:
+Lbb1850:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jnz Lbb1921
-Lbb1909:
+	testl %ecx, %ecx
+	jnz Lbb1862
+Lbb1851:
 	movq 32(%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1911
+	testl %ecx, %ecx
+	jz Lbb1853
 	addq $-1, %rcx
 	movq %rcx, 32(%rax)
-	jmp Lbb1909
-Lbb1911:
+	jmp Lbb1851
+Lbb1853:
 	movq %rax, %rcx
 	leaq 8(%rcx), %rax
 	movq 8(%rcx), %rdx
@@ -7682,27 +7634,27 @@ Lbb1911:
 	movq %rsi, 8(%rcx)
 	addq $5, %rdx
 	movq %rdx, 8(%rcx)
-Lbb1913:
+Lbb1854:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1918
+	testl %ecx, %ecx
+	jz Lbb1859
 	addq $-1, %rcx
 	movq %rcx, (%rax)
-Lbb1915:
+Lbb1856:
 	movq (%rax), %rcx
 	leaq 72(%rax), %rdx
-	cmpl $0, %ecx
-	jz Lbb1917
+	testl %ecx, %ecx
+	jz Lbb1858
 	addq $-1, %rcx
 	movq %rcx, (%rax)
 	movq 72(%rax), %rcx
 	addq $1, %rcx
 	movq %rcx, 72(%rax)
-	jmp Lbb1915
-Lbb1917:
+	jmp Lbb1856
+Lbb1858:
 	movq %rdx, %rax
-	jmp Lbb1913
-Lbb1918:
+	jmp Lbb1854
+Lbb1859:
 	movq 40(%rax), %rcx
 	addq $-1, %rcx
 	movq %rcx, 40(%rax)
@@ -7710,29 +7662,29 @@ Lbb1918:
 	addq $-1, %rcx
 	movq %rcx, 256(%rax)
 	addq $208, %rax
-Lbb1919:
+Lbb1860:
 	movq (%rax), %rcx
-	cmpl $0, %ecx
-	jz Lbb1822
+	testl %ecx, %ecx
+	jz Lbb1767
 	subq $72, %rax
-	jmp Lbb1919
-Lbb1921:
+	jmp Lbb1860
+Lbb1862:
 	addq $-72, %rax
-	jmp Lbb1908
-Lbb1922:
+	jmp Lbb1850
+Lbb1863:
 	addq $24, %rax
-	jmp Lbb35
-Lbb1923:
+	jmp Lbb33
+Lbb1864:
 	addq $-72, %rax
-	jmp Lbb42
-Lbb1924:
-	movl $0, %eax
+	jmp Lbb40
+Lbb1865:
+	xorl %eax, %eax
 	popq %rdi
 	popq %rsi
 	leave
 	ret
-Lbb1926:
+Lbb1866:
 	addq $-72, %rax
-	jmp Lbb18
+	jmp Lbb17
 /* end function main */
 

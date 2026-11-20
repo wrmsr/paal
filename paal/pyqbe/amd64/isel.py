@@ -34,6 +34,7 @@ from ..types import CFGT
 from ..types import CFLE
 from ..types import CFLT
 from ..types import CFNE
+from ..types import CIEQ
 from ..types import CINE
 from ..types import CON_Z
 from ..types import CUNDEF
@@ -300,6 +301,10 @@ def _shift_sets_flags(i: Ins, fn: Fn) -> bool:
 _OPNOPS: ta.Sequence[bool] = tuple(op in (O.add, O.mul) for op in range(NOP))
 
 _OCALL = int(O.call)
+# Pool 64-bit CBITS constants in O.call and O.xcmp into per-function RIP-relative literals in textonly (JIT) mode.
+POOL_CMP_CALL: bool = True
+
+
 _OCOPY = int(O.copy)
 _OSEL0 = int(O.sel0)
 _OSEL1 = int(O.sel1)
@@ -335,11 +340,24 @@ class _Amd64Isel:
             # An integer constant, the usual one. Of the cases below it can only be the three that follow, and is in
             # none of them most of the time.
             if op == _OCALL and n == 0:
+                if POOL_CMP_CALL and ctx.options.get('textonly'):
+                    fn.mem.append(Addr(Con(type=CBITS, bits=cb.bits), R, R, -1))
+                    return MEM(len(fn.mem) - 1)
                 # use a temporary register so that we produce an indirect call
                 r1 = new_tmp(ctx, 'isel', KL, fn)
                 emit(ctx, O.copy, KL, r1, r0, R)
                 return r1
             if op != _OCOPY and k == KL and (cb.bits < -(1 << 31) or cb.bits > (1 << 31) - 1):
+                if (
+                        POOL_CMP_CALL
+                        and op == O.xcmp
+                        and n == 0
+                        and i is not None
+                        and i.arg[1].type == RTMP
+                        and ctx.options.get('textonly')
+                ):
+                    fn.mem.append(Addr(Con(type=CBITS, bits=cb.bits), R, R, -1))
+                    return MEM(len(fn.mem) - 1)
                 # load constants that do not fit in a 32bit signed integer into a long temporary
                 r1 = new_tmp(ctx, 'isel', KL, fn)
                 emit(ctx, O.copy, KL, r1, r0, R)
@@ -795,6 +813,56 @@ class _Amd64Isel:
         nopify(b.ins[isel0])
         return isel0
 
+    def _try_sel_and_test(self, b: Blk, r: Ref, k: int, c: int, limit: int, fn: Fn) -> bool:
+        """Fuse a single-use same-block `and` tested against zero into `xtest` (including KL `and` + KW test)."""
+
+        if c not in (CIEQ, CINE) or k not in (KW, KL) or r.type != RTMP or r.val < TMP0:
+            return False
+        t = fn.tmp[r.val]
+        if t.nuse != 1 or t.bid != b.id or t.def_ is None or t.def_.op != O.and_:
+            return False
+        di = t.def_
+        # Locate di in b.ins[:limit] without crossing a call (which would extend operands across a call boundary).
+        found = False
+        for j in range(limit - 1, -1, -1):
+            ins_j = b.ins[j]
+            if ins_j is di:
+                found = True
+                break
+            if ins_j.op == O.call:
+                return False
+        if not found:
+            return False
+        a0, a1 = di.arg
+        if (a0.type == RTMP and 0 < a0.val < TMP0) or (a1.type == RTMP and 0 < a1.val < TMP0):
+            return False
+        if a0.type != RTMP and a1.type != RTMP:
+            return False
+        if a1.type == RCON:
+            a0, a1 = a1, a0
+        if a0.type == RCON:
+            con = fn.con[a0.val]
+            if con.type != CBITS:
+                return False
+            if di.cls == KL and k == KW:
+                if not 0 <= con.bits <= 0x7FFFFFFF:
+                    return False
+                tk = KW
+            elif di.cls == k:
+                tk = KW if 0 <= con.bits <= 0x7FFFFFFF else k
+            else:
+                return False
+        else:
+            if di.cls != k:
+                return False
+            tk = k
+        emit(self._ctx, O.xtest, tk, R, a0, a1)
+        itest = self._ctx.insb[self._ctx.curi]
+        self._fixarg_at(itest, 0, tk, fn)
+        self._fixarg_at(itest, 1, tk, fn)
+        nopify(di)
+        return True
+
     def _seljmp(self, b: Blk, fn: Fn) -> None:
         if b.jmp.type in (J.ret0, J.jmp, J.hlt):
             return
@@ -810,12 +878,21 @@ class _Amd64Isel:
             return
         fi = self._flagi(b, 0, b.nins, fn)
         if fi == -1 or not req(b.ins[fi].to, r):
+            if self._try_sel_and_test(b, r, KW, CINE, b.nins, fn):
+                b.jmp.type = J.jfieq + CINE
+                return
             self._selcmp([r, CON_Z], KW, False, fn)
             b.jmp.type = J.jfieq + CINE
             return
         fins = b.ins[fi]
         ok, k, c = is_cmp(fins.op)
         if ok and c != NCMPI + CFEQ and c != NCMPI + CFNE:  # see sel(), selsel()
+            if t.nuse == 1 and c in (CIEQ, CINE) and k in (KW, KL):
+                other = fins.arg[0] if req(fins.arg[1], CON_Z) else (fins.arg[1] if req(fins.arg[0], CON_Z) else R)
+                if not req(other, R) and self._try_sel_and_test(b, other, k, c, fi, fn):
+                    nopify(fins)
+                    b.jmp.type = J.jfieq + c
+                    return
             swap = self._cmpswap(fins.arg, c)
             if swap:
                 c = cmpop(c)
@@ -829,6 +906,10 @@ class _Amd64Isel:
             b.jmp.type = J.jfieq + CINE
             if rtype(fins.arg[1]) == RCON:
                 fins.arg[0], fins.arg[1] = fins.arg[1], fins.arg[0]
+            if fins.cls == KL and fins.arg[0].type == RCON:
+                con = fn.con[fins.arg[0].val]
+                if con.type == CBITS and 0 <= con.bits <= 0x7FFFFFFF:
+                    fins.cls = KW
         else:
             # since flags are not tracked in liveness, the result of the flag-setting instruction has to be marked as
             # live

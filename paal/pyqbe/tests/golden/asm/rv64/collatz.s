@@ -12,12 +12,12 @@ test:
 .L1:
 	slt t2, t1, 1000
 	li t0, 0
-	beqz t2, .L13
+	beqz t2, .L12
 	mv t2, t1
 .L3:
 	xor t4, t1, 1
 	snez t4, t4
-	beqz t4, .L10
+	beqz t4, .L9
 	slt t4, t1, t2
 	bnez t4, .L8
 	addw t0, t0, 1
@@ -35,20 +35,18 @@ test:
 	mv t1, t2
 	mv t2, t6
 	sext.w t2, t2
-	li t4, 4
-	mul t4, t2, t4
+	sll t4, t2, 2
 	li t2, -4000
 	add t2, fp, t2
 	add t2, t2, t4
 	lw t2, 0(t2)
 	addw t0, t0, t2
-	j .L11
-.L10:
+	j .L10
+.L9:
 	mv t1, t2
-.L11:
+.L10:
 	sext.w t2, t1
-	li t4, 4
-	mul t4, t2, t4
+	sll t4, t2, 2
 	li t2, -4000
 	add t2, fp, t2
 	add t2, t2, t4
@@ -60,7 +58,7 @@ test:
 	beqz t2, .L1
 	mv t3, t0
 	j .L1
-.L13:
+.L12:
 	sw t3, a, t6
 	add sp, fp, 16
 	ld ra, 8(fp)

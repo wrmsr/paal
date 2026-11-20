@@ -37,12 +37,12 @@ main:
 	subq $8, %rsp
 	pushq %rsi
 	subq $32, %rsp
-	movl $0, %ecx
+	xorl %ecx, %ecx
 	callq f
 	movl %eax, %esi
 	subq $-32, %rsp
 	subq $32, %rsp
-	movl $0, %ecx
+	xorl %ecx, %ecx
 	callq f
 	subq $-32, %rsp
 	movl %esi, %eax

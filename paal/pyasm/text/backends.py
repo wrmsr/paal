@@ -10,6 +10,8 @@ from ...utils import check
 from ...utils.abstract import Abstract
 from ..amd64.assembler import _BranchRelax  # noqa: PLC2701
 from ..amd64.encoding import encode_amd64
+from ..amd64.operands import RIP
+from ..amd64.operands import Amd64Memory
 from ..amd64.operands import Amd64Register
 from ..amd64.registers import Amd64RegisterClass
 from ..arches import Arch
@@ -87,6 +89,34 @@ class Amd64TextBackend(TextBackend):
         ops = tuple(o.operand if isinstance(o, Indirect) else o for o in operands)
         if (bits := _AMD64_TRUNCATING_MOVS.get(mnemonic)) is not None and ops and isinstance(ops[0], int):
             ops = (ops[0] & ((1 << bits) - 1), *ops[1:])
+        for idx, op in enumerate(ops):
+            if (
+                    isinstance(op, Amd64Memory)
+                    and op.is_rip_relative
+                    and isinstance(op.disp, SymbolRef)
+                    and op.disp.modifier is SymbolRefModifier.PLAIN
+                    and (lbl := same_section_label(op.disp.name)) is not None
+            ):
+                addend = op.disp.addend
+                zero_ops = (*ops[:idx], Amd64Memory(RIP, None, 1, 0), *ops[idx + 1:])
+                size = len(encode_amd64(mnemonic, zero_ops)[0])
+
+                def _rip_enc(
+                        offset: int,
+                        resolve: LabelResolver,
+                        _m: str = mnemonic,
+                        _ops: tuple = ops,
+                        _idx: int = idx,
+                        _lbl: Label = lbl,
+                        _add: int = addend,
+                        _sz: int = size,
+                ) -> bytes:
+                    delta = resolve(_lbl) + _add - (offset + _sz)
+                    patched = (*_ops[:_idx], Amd64Memory(RIP, None, 1, delta), *_ops[_idx + 1:])
+                    return encode_amd64(_m, patched)[0]
+
+                buffer.put_patch(size, _rip_enc)
+                return
         buffer.put(*encode_amd64(mnemonic, ops))
 
     def _normalize_mnemonic(self, mnemonic: str, operands: list) -> str:
@@ -123,7 +153,7 @@ class Amd64TextBackend(TextBackend):
 _ARM64_BRANCH_ALIASES: ta.Mapping[str, str] = {f'b{c.name.lower()}': f'b.{c.name.lower()}' for c in Arm64Condition}
 
 _ARM64_LABEL_BRANCHES: ta.AbstractSet[str] = frozenset([
-    'b', 'bl', 'cbz', 'cbnz', 'tbz', 'tbnz', *(f'b.{c.name.lower()}' for c in Arm64Condition),
+    'b', 'bl', 'cbz', 'cbnz', 'tbz', 'tbnz', 'ldr', *(f'b.{c.name.lower()}' for c in Arm64Condition),
 ])
 
 # mnemonics whose trailing operand is a condition code

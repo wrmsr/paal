@@ -3,7 +3,7 @@
 .globl _ifc1
 _ifc1:
 	endbr64
-	cmpl $0, %edx
+	testl %edx, %edx
 	mov %rsi, %rax
 	cmovz %rdi, %rax
 	ret

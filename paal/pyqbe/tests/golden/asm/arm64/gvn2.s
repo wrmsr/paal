@@ -3,15 +3,12 @@
 .globl test
 test:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	cbnz	w0, .L2
-	mov	w0, #0
+	movz	w0, #0
 	b	.L3
 .L2:
 	mov	w0, #1
 .L3:
-	ldp	x29, x30, [sp], 16
 	ret
 .type test, @function
 .size test, .-test

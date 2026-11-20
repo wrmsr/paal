@@ -43,6 +43,7 @@ from ..types import CIUGE
 from ..types import CIUGT
 from ..types import CIULE
 from ..types import CIULT
+from ..types import CON_Z
 from ..types import KD
 from ..types import KL
 from ..types import KS
@@ -90,7 +91,7 @@ from .types import V30
 
 
 class _E:
-    __slots__ = ('f', 'fn', 'frame', 'padding')
+    __slots__ = ('f', 'fn', 'frame', 'padding', 'use_pool', 'pool', 'pool_order')
 
     def __init__(self, f: ta.TextIO, fn: Fn) -> None:
         super().__init__()
@@ -99,6 +100,17 @@ class _E:
         self.fn = fn
         self.frame = 0
         self.padding = 0
+        self.use_pool = False
+        self.pool: dict[int, int] = {}
+        self.pool_order: list[int] = []
+
+    def pool_entry(self, u64: int) -> int:
+        pid = self.pool.get(u64)
+        if pid is None:
+            pid = len(self.pool_order)
+            self.pool[u64] = pid
+            self.pool_order.append(u64)
+        return pid
 
 
 _CMP: ta.Sequence[tuple[int, str, str]] = (
@@ -123,7 +135,7 @@ _CMP: ta.Sequence[tuple[int, str, str]] = (
 )
 
 # the instructions whose constant second argument is a bitmask immediate (isel's _IMM_LOGICAL), not an arithmetic one
-LOGICAL_OPS: ta.AbstractSet[int] = frozenset([O.and_, O.or_, O.xor])
+LOGICAL_OPS: ta.AbstractSet[int] = frozenset([O.and_, O.or_, O.xor, O.xtest])
 
 # jnz and its kin (ops.J), which arm64 selection leaves where a branch tests a register itself: the branch taken to s1
 # when the test holds, the one taken to s2 when it does not, and the class the register is tested in
@@ -132,6 +144,12 @@ JZERO: ta.Mapping[int, tuple[tuple[str, str], int]] = {
     J.jz: (('cbz', 'cbnz'), KW),
     J.jnzl: (('cbnz', 'cbz'), KL),
     J.jzl: (('cbz', 'cbnz'), KL),
+}
+
+# bit-test branches: (tbz/tbnz mnemonics, fallback b.cc conditions when target exceeds +-32 KB range)
+JTBIT: ta.Mapping[int, tuple[tuple[str, str], tuple[str, str]]] = {
+    J.jtbz: (('tbz', 'tbnz'), ('eq', 'ne')),
+    J.jtbnz: (('tbnz', 'tbz'), ('ne', 'eq')),
 }
 
 _KI = -1  # matches Kw and Kl
@@ -200,6 +218,7 @@ def _build_omap() -> tuple[tuple[int, int, str], ...]:
         (O.call, KW, 'blr %L0'),
         (O.acmp, _KI, 'cmp %0, %1'),
         (O.acmn, _KI, 'cmn %0, %1'),
+        (O.xtest, _KI, 'tst %0, %1'),
         (O.afcmp, _KA, 'fcmpe %0, %1'),
     ]
     omap.extend((OFLAG + c, _KI, f'cset %=, {s}') for c, s, _ in _CMP)
@@ -327,8 +346,11 @@ class _Arm64Emitfn:
                     e.f.write(_rname(_V31, k))
             elif c in ('=', '0'):
                 r = i.to if c == '=' else i.arg[0]
-                check(is_reg(r) or req(r, TMP(_V31)))
-                e.f.write(_rname(r.val, k))
+                if c == '0' and r.type == RCON and e.fn.con[r.val].type == CBITS and e.fn.con[r.val].bits == 0:
+                    e.f.write('xzr' if k == KL else 'wzr')
+                else:
+                    check(is_reg(r) or req(r, TMP(_V31)))
+                    e.f.write(_rname(r.val, k))
             elif c == '1':
                 r = i.arg[1]
                 rt = rtype(r)
@@ -412,6 +434,56 @@ class _Arm64Emitfn:
             else:
                 e.f.write(ch)
 
+    @staticmethod
+    def _movwide_ops(n: int, w: int) -> list[tuple[str, int, int]]:
+        """Optimal (mnemonic, imm16, shift) sequence for an integer constant not representable by a single mov."""
+
+        nchunks = 4 if w else 2
+        u = n & (MASK64 if w else MASK32)
+        chunks = [(u >> (16 * i)) & 0xFFFF for i in range(nchunks)]
+        ones = chunks.count(0xFFFF)
+        zeros = chunks.count(0)
+        ops: list[tuple[str, int, int]] = []
+        if ones > zeros:
+            first = True
+            for i, ch in enumerate(chunks):
+                if ch != 0xFFFF:
+                    if first:
+                        ops.append(('movn', (~ch) & 0xFFFF, 16 * i))
+                        first = False
+                    else:
+                        ops.append(('movk', ch, 16 * i))
+        else:
+            first = True
+            for i, ch in enumerate(chunks):
+                if ch != 0:
+                    if first:
+                        ops.append(('movz', ch, 16 * i))
+                        first = False
+                    else:
+                        ops.append(('movk', ch, 16 * i))
+        if not ops:
+            ops.append(('movz', 0, 0))
+        return ops
+
+    class _lit0(ContextKey[int]):  # noqa
+        _default = 0
+
+    def _can_use_pool(self, fn: Fn) -> bool:
+        """
+        Enable per-function PC-relative 64-bit literal pools in `.text` for self-contained JIT code (`textonly`),
+        guarded against AArch64 `ldr Xt, label`'s +-1 MiB PC-relative range.
+        """
+
+        if not self._ctx.options.get('textonly'):
+            return False
+        nins = 0
+        b = fn.start
+        while b is not None:
+            nins += len(b.ins)
+            b = b.link
+        return nins * 16 + fn.nblk * 40 + len(fn.con) * 8 < 900_000
+
     def _loadcon(self, c: Con, r: int, k: int, e: _E) -> None:
         w = kwide(k)
         rn = _rname(r, k)
@@ -426,21 +498,22 @@ class _Arm64Emitfn:
         if (n | 0xFFFF) == -1 or arm64_logimm(n, k):
             e.f.write(f'\tmov\t{rn}, #{n}\n')
         else:
-            e.f.write(f'\tmov\t{rn}, #{n & 0xFFFF}\n')
-            sh = 16
-            n >>= 16
-            while n:
-                if (not w and sh == 32) or sh == 64:
-                    break
-                e.f.write(f'\tmovk\t{rn}, #{hex(n & 0xFFFF)}, lsl #{sh}\n')
-                sh += 16
-                n >>= 16
+            ops = self._movwide_ops(n, w)
+            if w and e.use_pool and len(ops) >= 3:
+                pid = e.pool_entry(n & MASK64)
+                e.f.write(f'\tldr\t{rn}, {self._ctx.T.asloc}lit{self._ctx[self._lit0] + pid}\n')
+                return
+            for mnem, imm16, sh in ops:
+                if sh:
+                    e.f.write(f'\t{mnem}\t{rn}, #{hex(imm16)}, lsl #{sh}\n')
+                else:
+                    e.f.write(f'\t{mnem}\t{rn}, #{imm16}\n')
 
     def _fixarg(self, i: Ins, n: int, sz: int, t: int, e: _E) -> bool:
         r = i.arg[n]
         if rtype(r) == RSLOT:
             s = self._slot(r, e)
-            if s > sz * 4095:
+            if s > sz * 4095 or (s % sz) != 0:
                 if t < 0:
                     return True
                 i2 = Ins(O.addr, KL, TMP(t), [r, R])
@@ -459,6 +532,17 @@ class _Arm64Emitfn:
                 return
             if rtype(i.to) == RSLOT:
                 r = i.to
+                if (
+                        kbase(i.cls) == 0
+                        and rtype(i.arg[0]) == RCON
+                        and e.fn.con[i.arg[0].val].type == CBITS
+                        and e.fn.con[i.arg[0].val].bits == 0
+                ):
+                    i.op = O.storew + i.cls
+                    i.cls = KW
+                    i.arg = [CON_Z, r]
+                    self._emitins(i, e)
+                    return
                 if not is_reg(i.arg[0]):
                     i.to = TMP(IP1)
                     self._emitins(i, e)
@@ -568,15 +652,97 @@ class _Arm64Emitfn:
     class _id0(ContextKey[int]):  # noqa
         _default = 0
 
-    def arm64_emitfn(self, fn: Fn, out: ta.TextIO) -> None:  # noqa: C901
+    def _omit_fp(self, e: _E) -> bool:
+        fn = e.fn
+        if not fn.leaf or fn.vararg or fn.dynalloc or e.frame != 0:
+            return False
+        b = fn.start
+        while b is not None:
+            if b.jmp.arg.type == RSLOT:
+                return False
+            for i in b.ins:
+                if i.to.type == RSLOT or i.arg[0].type == RSLOT or i.arg[1].type == RSLOT:
+                    return False
+            b = b.link
+        return True
+
+    def _rclob_plan(self, e: _E) -> list[tuple[str, int, int, int]]:
+        """Plan callee-saved register save/restore ops, pairing consecutive GPRs into stp/ldp when offset fits."""
+
         from .targ import ARM64_RCLOB
 
+        entries: list[tuple[int, int]] = []
+        s = (e.frame - e.padding) // 4
+        for r in ARM64_RCLOB:
+            if e.fn.reg & bit(r):
+                s -= 2
+                entries.append((r, s))
+        plan: list[tuple[str, int, int, int]] = []
+        idx = 0
+        n = len(entries)
+        while idx < n:
+            r0, s0 = entries[idx]
+            if idx + 1 < n and (r0 < V0) == (entries[idx + 1][0] < V0):
+                r1, s1 = entries[idx + 1]
+                off = self._slot(SLOT(s1), e)
+                if 0 <= off <= 504 and (off & 7) == 0:
+                    plan.append(('pair', r1, r0, off))
+                    idx += 2
+                    continue
+            plan.append(('single', r0, s0, 0))
+            idx += 1
+        return plan
+
+    @staticmethod
+    def _block_max_offsets(e: _E) -> dict[int, int] | None:
+        """
+        Conservative per-block start/end byte upper-bound positions, used only when the function has tbz/tbnz
+        branches (whose 14-bit signed offset is +-32 KB). Returning None means no tbz/tbnz exists in the function.
+        """
+
+        has_tb = False
+        b = e.fn.start
+        while b is not None:
+            if b.jmp.type in JTBIT:
+                has_tb = True
+                break
+            b = b.link
+        if not has_tb:
+            return None
+        # Worst-case byte count per QBE instruction (copy of 64-bit con / store-to-far-slot / swap <= 24 bytes)
+        # and per block terminator (<= 32 bytes including epilogue).
+        offs: dict[int, int] = {}
+        pos = 0
+        b = e.fn.start
+        while b is not None:
+            offs[b.id] = pos
+            pos += len(b.ins) * 16 + 40
+            b = b.link
+        offs[-1] = pos
+        return offs
+
+    @staticmethod
+    def _tbz_in_range(tb_off: dict[int, int] | None, b: Blk, target: Blk | None) -> bool:
+        if tb_off is None or target is None:
+            return False
+        # Include b's own conservative body span when branching forward/backward.
+        b_start = tb_off[b.id]
+        b_end = tb_off[b.link.id] if b.link is not None else tb_off[-1]
+        t_start = tb_off[target.id]
+        dist = max(abs(b_start - t_start), abs(b_end - t_start))
+        return dist < 28000
+
+    def arm64_emitfn(self, fn: Fn, out: ta.TextIO) -> None:  # noqa: C901
         e = _E(out, fn)
+        e.use_pool = self._can_use_pool(fn)
         if self._ctx.T.apple:
             e.fn.lnk.align = 4
         emitfnlnk(self._ctx, e.fn.name, e.fn.lnk, e.f)
         e.f.write('\thint\t#34\n')
         self._framelayout(e)
+        omit_fp = self._omit_fp(e)
+        rclob_plan = [] if omit_fp else self._rclob_plan(e)
+        tb_off = self._block_max_offsets(e)
 
         if e.fn.vararg and not self._ctx.T.apple:
             for n in range(7, -1, -1):
@@ -584,26 +750,28 @@ class _Arm64Emitfn:
             for n in range(7, -1, -2):
                 e.f.write(f'\tstp\tx{n - 1}, x{n}, [sp, -16]!\n')
 
-        if e.frame + 16 <= 512:
-            e.f.write(f'\tstp\tx29, x30, [sp, -{e.frame + 16}]!\n')
-        elif e.frame <= 4095:
-            e.f.write(f'\tsub\tsp, sp, #{e.frame}\n\tstp\tx29, x30, [sp, -16]!\n')
-        elif e.frame <= 65535:
-            e.f.write(f'\tmov\tx16, #{e.frame}\n\tsub\tsp, sp, x16\n\tstp\tx29, x30, [sp, -16]!\n')
-        else:
-            e.f.write(
-                f'\tmov\tx16, #{e.frame & 0xFFFF}\n'
-                f'\tmovk\tx16, #{e.frame >> 16}, lsl #16\n'
-                f'\tsub\tsp, sp, x16\n'
-                f'\tstp\tx29, x30, [sp, -16]!\n',
-            )
-        e.f.write('\tmov\tx29, sp\n')
-        s = (e.frame - e.padding) // 4
-        for r in ARM64_RCLOB:
-            if e.fn.reg & bit(r):
-                s -= 2
-                i = Ins(O.stored if r >= V0 else O.storel, 0, R, [TMP(r), SLOT(s)])
-                self._emitins(i, e)
+        if not omit_fp:
+            if e.frame + 16 <= 512:
+                e.f.write(f'\tstp\tx29, x30, [sp, -{e.frame + 16}]!\n')
+            elif e.frame <= 4095:
+                e.f.write(f'\tsub\tsp, sp, #{e.frame}\n\tstp\tx29, x30, [sp, -16]!\n')
+            elif e.frame <= 65535:
+                e.f.write(f'\tmov\tx16, #{e.frame}\n\tsub\tsp, sp, x16\n\tstp\tx29, x30, [sp, -16]!\n')
+            else:
+                e.f.write(
+                    f'\tmov\tx16, #{e.frame & 0xFFFF}\n'
+                    f'\tmovk\tx16, #{e.frame >> 16}, lsl #16\n'
+                    f'\tsub\tsp, sp, x16\n'
+                    f'\tstp\tx29, x30, [sp, -16]!\n',
+                )
+            e.f.write('\tmov\tx29, sp\n')
+            for kind, a, b_arg, off in rclob_plan:
+                if kind == 'pair':
+                    rk = KD if a >= V0 else KL
+                    e.f.write(f'\tstp\t{_rname(a, rk)}, {_rname(b_arg, rk)}, [x29, #{off}]\n')
+                else:
+                    i = Ins(O.stored if a >= V0 else O.storel, 0, R, [TMP(a), SLOT(b_arg)])
+                    self._emitins(i, e)
 
         lbl = False
         b: Blk | None = e.fn.start
@@ -619,30 +787,32 @@ class _Arm64Emitfn:
             if jt == J.hlt:
                 e.f.write('\tbrk\t#1000\n')
             elif jt == J.ret0:
-                s = (e.frame - e.padding) // 4
-                for r in ARM64_RCLOB:
-                    if e.fn.reg & bit(r):
-                        s -= 2
-                        i = Ins(O.load, KD if r >= V0 else KL, TMP(r), [SLOT(s), R])
-                        self._emitins(i, e)
-                if e.fn.dynalloc:
-                    e.f.write('\tmov sp, x29\n')
-                o = e.frame + 16
-                if e.fn.vararg and not self._ctx.T.apple:
-                    o += 192
-                if o <= 504:
-                    e.f.write(f'\tldp\tx29, x30, [sp], {o}\n')
-                elif o - 16 <= 4095:
-                    e.f.write(f'\tldp\tx29, x30, [sp], 16\n\tadd\tsp, sp, #{o - 16}\n')
-                elif o - 16 <= 65535:
-                    e.f.write(f'\tldp\tx29, x30, [sp], 16\n\tmov\tx16, #{o - 16}\n\tadd\tsp, sp, x16\n')
-                else:
-                    e.f.write(
-                        f'\tldp\tx29, x30, [sp], 16\n'
-                        f'\tmov\tx16, #{(o - 16) & 0xFFFF}\n'
-                        f'\tmovk\tx16, #{(o - 16) >> 16}, lsl #16\n'
-                        f'\tadd\tsp, sp, x16\n',
-                    )
+                if not omit_fp:
+                    for kind, a, b_arg, off in rclob_plan:
+                        if kind == 'pair':
+                            rk = KD if a >= V0 else KL
+                            e.f.write(f'\tldp\t{_rname(a, rk)}, {_rname(b_arg, rk)}, [x29, #{off}]\n')
+                        else:
+                            i = Ins(O.load, KD if a >= V0 else KL, TMP(a), [SLOT(b_arg), R])
+                            self._emitins(i, e)
+                    if e.fn.dynalloc:
+                        e.f.write('\tmov sp, x29\n')
+                    o = e.frame + 16
+                    if e.fn.vararg and not self._ctx.T.apple:
+                        o += 192
+                    if o <= 504:
+                        e.f.write(f'\tldp\tx29, x30, [sp], {o}\n')
+                    elif o - 16 <= 4095:
+                        e.f.write(f'\tldp\tx29, x30, [sp], 16\n\tadd\tsp, sp, #{o - 16}\n')
+                    elif o - 16 <= 65535:
+                        e.f.write(f'\tldp\tx29, x30, [sp], 16\n\tmov\tx16, #{o - 16}\n\tadd\tsp, sp, x16\n')
+                    else:
+                        e.f.write(
+                            f'\tldp\tx29, x30, [sp], 16\n'
+                            f'\tmov\tx16, #{(o - 16) & 0xFFFF}\n'
+                            f'\tmovk\tx16, #{(o - 16) >> 16}, lsl #16\n'
+                            f'\tadd\tsp, sp, x16\n',
+                        )
                 e.f.write('\tret\n')
             elif jt == J.jmp:
                 if b.s1 is not b.link:
@@ -663,6 +833,25 @@ class _Arm64Emitfn:
                     e.f.write(f'\tb\t{self._ctx.T.asloc}{self._ctx[self._id0] + self._bid(b.s1)}\n')
                 else:
                     lbl = False
+            elif jt in JTBIT:
+                mns, bccs = JTBIT[jt]
+                bit_idx = b.jmp.bit
+                jk = KW if bit_idx < 32 else KL
+                rn = _rname(self._jzreg(b, jk, e), jk)
+                if b.link is b.s2:
+                    b.s1, b.s2 = b.s2, b.s1
+                    n = 0
+                else:
+                    n = 1
+                lbl_s2 = f'{self._ctx.T.asloc}{self._ctx[self._id0] + self._bid(b.s2)}'
+                if self._tbz_in_range(tb_off, b, b.s2):
+                    e.f.write(f'\t{mns[n]}\t{rn}, #{bit_idx}, {lbl_s2}\n')
+                else:
+                    e.f.write(f'\ttst\t{rn}, #{1 << bit_idx}\n\tb{bccs[n]}\t{lbl_s2}\n')
+                if b.s1 is not b.link:
+                    e.f.write(f'\tb\t{self._ctx.T.asloc}{self._ctx[self._id0] + self._bid(b.s1)}\n')
+                else:
+                    lbl = False
             else:
                 c = jt - JJF
                 if c < 0 or c > NCMP:
@@ -679,6 +868,13 @@ class _Arm64Emitfn:
                     lbl = False
             b = b.link
         self._ctx[self._id0] += e.fn.nblk
+        if e.pool_order:
+            lit0 = self._ctx[self._lit0]
+            asloc = self._ctx.T.asloc
+            e.f.write('\t.balign 8\n')
+            for pid, val in enumerate(e.pool_order):
+                e.f.write(f'{asloc}lit{lit0 + pid}:\n\t.quad {val}\n')
+            self._ctx[self._lit0] = lit0 + len(e.pool_order)
         if not self._ctx.T.apple:
             elf_emitfnfin(self._ctx, fn.name, out)
 

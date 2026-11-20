@@ -36,9 +36,9 @@ f:
 	mv t5, t1
 	mv t4, t1
 	mv t3, t1
-.L2:
+.L1:
 	slt t2, t0, a2
-	beqz t2, .L5
+	beqz t2, .L3
 	add t0, t0, 1
 	mv t2, t1
 	add t1, t1, s1
@@ -65,8 +65,8 @@ f:
 	mv t5, t4
 	mv t4, t3
 	mv t3, t2
-	j .L2
-.L5:
+	j .L1
+.L3:
 	mul t0, s2, t1
 	add t0, t3, t0
 	add t0, t4, t0

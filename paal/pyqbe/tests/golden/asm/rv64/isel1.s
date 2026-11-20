@@ -6,12 +6,10 @@ f:
 	sd ra, -8(sp)
 	add fp, sp, -16
 	add sp, sp, -16
-	li t0, 8
-	mul t0, a0, t0
+	sll t0, a0, 3
 	lla t1, a
 	add t0, t0, t1
-	li t1, 4
-	mul t1, a1, t1
+	sll t1, a1, 2
 	add t0, t0, t1
 	lw a0, 0(t0)
 	add sp, fp, 16

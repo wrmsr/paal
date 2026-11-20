@@ -3,11 +3,8 @@
 .globl lt
 lt:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	fcmpe	d0, d1
 	cset	w0, mi
-	ldp	x29, x30, [sp], 16
 	ret
 .type lt, @function
 .size lt, .-lt
@@ -18,11 +15,8 @@ lt:
 .globl le
 le:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	fcmpe	d0, d1
 	cset	w0, ls
-	ldp	x29, x30, [sp], 16
 	ret
 .type le, @function
 .size le, .-le
@@ -33,11 +27,8 @@ le:
 .globl gt
 gt:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	fcmpe	d0, d1
 	cset	w0, gt
-	ldp	x29, x30, [sp], 16
 	ret
 .type gt, @function
 .size gt, .-gt
@@ -48,11 +39,8 @@ gt:
 .globl ge
 ge:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	fcmpe	d0, d1
 	cset	w0, ge
-	ldp	x29, x30, [sp], 16
 	ret
 .type ge, @function
 .size ge, .-ge
@@ -63,11 +51,8 @@ ge:
 .globl eq1
 eq1:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	fcmpe	d0, d1
 	cset	w0, eq
-	ldp	x29, x30, [sp], 16
 	ret
 .type eq1, @function
 .size eq1, .-eq1
@@ -78,16 +63,13 @@ eq1:
 .globl eq2
 eq2:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	fcmpe	d0, d1
-	beq	.L12
-	mov	w0, #0
-	b	.L13
-.L12:
+	beq	.L7
+	movz	w0, #0
+	b	.L8
+.L7:
 	mov	w0, #1
-.L13:
-	ldp	x29, x30, [sp], 16
+.L8:
 	ret
 .type eq2, @function
 .size eq2, .-eq2
@@ -98,17 +80,14 @@ eq2:
 .globl eq3
 eq3:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	fcmpe	d0, d1
-	beq	.L16
-	mov	w0, #0
-	b	.L17
-.L16:
+	beq	.L11
+	movz	w0, #0
+	b	.L12
+.L11:
 	fcmpe	d0, d1
 	cset	w0, eq
-.L17:
-	ldp	x29, x30, [sp], 16
+.L12:
 	ret
 .type eq3, @function
 .size eq3, .-eq3
@@ -119,11 +98,8 @@ eq3:
 .globl ne1
 ne1:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	fcmpe	d0, d1
 	cset	w0, ne
-	ldp	x29, x30, [sp], 16
 	ret
 .type ne1, @function
 .size ne1, .-ne1
@@ -134,16 +110,13 @@ ne1:
 .globl ne2
 ne2:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	fcmpe	d0, d1
-	bne	.L22
-	mov	w0, #0
-	b	.L23
-.L22:
+	bne	.L16
+	movz	w0, #0
+	b	.L17
+.L16:
 	mov	w0, #1
-.L23:
-	ldp	x29, x30, [sp], 16
+.L17:
 	ret
 .type ne2, @function
 .size ne2, .-ne2
@@ -154,17 +127,14 @@ ne2:
 .globl ne3
 ne3:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	fcmpe	d0, d1
-	bne	.L26
-	mov	w0, #0
-	b	.L27
-.L26:
+	bne	.L20
+	movz	w0, #0
+	b	.L21
+.L20:
 	fcmpe	d0, d1
 	cset	w0, ne
-.L27:
-	ldp	x29, x30, [sp], 16
+.L21:
 	ret
 .type ne3, @function
 .size ne3, .-ne3
@@ -175,11 +145,8 @@ ne3:
 .globl o
 o:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	fcmpe	d0, d1
 	cset	w0, vc
-	ldp	x29, x30, [sp], 16
 	ret
 .type o, @function
 .size o, .-o
@@ -190,11 +157,8 @@ o:
 .globl uo
 uo:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	fcmpe	d0, d1
 	cset	w0, vs
-	ldp	x29, x30, [sp], 16
 	ret
 .type uo, @function
 .size uo, .-uo

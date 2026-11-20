@@ -156,3 +156,55 @@ def test_unfamiliar_or_escaped_spill_locations_keep_the_original_layout(function
     assert not reuse_slots(fn, 0)
     assert fn.slot == 6
     assert [i.arg for i in fn.start.ins] == before
+
+
+def test_cold_tail_layout_does_not_prevent_interference_slot_reuse(function):
+    fn = function
+    fn.slot = 8
+    fn.tmp = [Tmp(cls=KL, slot=0), Tmp(cls=KL, slot=2)]
+    start = fn.start
+    hot = cfg.new_blk(fn)
+    hot.name = 'hot'
+    cold = cfg.new_blk(fn)
+    cold.name = 'miss.cold'
+    # Place cold at the end of b.link, mirroring driver.py's hot/cold partition.
+    start.s1 = hot
+    start.s2 = cold
+    start.jmp.type = J.jnz
+    start.jmp.arg = TMP(1)
+    start.ins = [Ins(O.storel, KW, R, [CON_Z, SLOT(0)])]
+    hot.jmp.type = J.ret0
+    hot.ins = [
+        Ins(O.storel, KW, R, [CON_Z, SLOT(2)]),
+        Ins(O.copy, KL, TMP(1), [SLOT(2), R]),
+    ]
+    cold.jmp.type = J.ret0
+    cold.ins = [Ins(O.copy, KL, TMP(1), [SLOT(0), R])]
+    start.link = hot
+    hot.link = cold
+    cold.link = None
+    cfg.fill_cfg(fn)
+    assert reuse_slots(fn, 0)
+    assert fn.slot == 4
+    # SLOT(0) is only live into cold and SLOT(2) only in hot, so they do not interfere.
+    assert fn.tmp[0].slot == fn.tmp[1].slot == 0
+
+
+def test_prefer_high_places_hotter_spill_closest_to_frame_pointer(function):
+    fn = function
+    fn.slot = 8
+    fn.tmp = [Tmp(cls=KL, slot=0), Tmp(cls=KL, slot=2)]
+    fn.start.ins = [
+        Ins(O.storel, KW, R, [CON_Z, SLOT(0)]),
+        Ins(O.storel, KW, R, [CON_Z, SLOT(2)]),
+        Ins(O.copy, KL, TMP(1), [SLOT(2), R]),
+        Ins(O.copy, KL, TMP(1), [SLOT(2), R]),
+        Ins(O.copy, KL, TMP(1), [SLOT(2), R]),
+        Ins(O.copy, KL, TMP(1), [SLOT(0), R]),
+    ]
+    cfg.fill_cfg(fn)
+    assert reuse_slots(fn, 0, prefer_high=True)
+    assert fn.slot == 4
+    # SLOT(2) is accessed 4x vs SLOT(0) 2x, so SLOT(2) gets the higher offset (closest to %rbp).
+    assert fn.tmp[1].slot == 2
+    assert fn.tmp[0].slot == 0

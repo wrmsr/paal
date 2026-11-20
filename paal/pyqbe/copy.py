@@ -20,6 +20,7 @@ from .ops import is_ext
 from .ops import is_par
 from .ops import optab
 from .types import CON_Z
+from .types import KL
 from .types import KW
 from .types import RTMP
 from .types import UINS
@@ -113,6 +114,10 @@ def _uwl(fn: Fn, r: Ref, w: int, seen: list[Phi]) -> bool:
                     rc = i.arg[0]
                 if (v := is_con_bits(fn, rc)) is not None and bitwidth(v) <= w:
                     continue
+            if i.op in (O.storeb, O.storeh, O.storew) and req(r, i.arg[0]) and not req(r, i.arg[1]):
+                sw = 8 if i.op == O.storeb else 16 if i.op == O.storeh else 32
+                if sw <= w:
+                    continue
         return False
     return True
 
@@ -131,8 +136,9 @@ def _dwl(fn: Fn, r: Ref, w: int, seen: list[Phi]) -> bool:
     if rtype(r) != RTMP:
         return False
     t = fn.tmp[r.val]
-    if t.cls != KW:
+    if t.cls not in (KW, KL):
         return False
+    bits = 64 if t.cls == KL else 32
 
     if t.def_ is None:
         # phi def
@@ -153,17 +159,23 @@ def _dwl(fn: Fn, r: Ref, w: int, seen: list[Phi]) -> bool:
     if i.op == O.copy:
         return _dwl(fn, i.arg[0], w, seen)
     if i.op in (O.shr, O.sar):
-        if (v := is_con_bits(fn, i.arg[1])) is not None and 0 < v <= 32:
-            if i.op == O.shr and w + v >= 32:
+        if (v := is_con_bits(fn, i.arg[1])) is not None and 0 < v <= bits:
+            if i.op == O.shr and w + v >= bits:
                 return True
-            if w < 32:
+            if w < bits:
                 if i.op == O.sar:
-                    w = min(31, w + v)
+                    w = min(bits - 1, w + v)
                 else:
-                    w = min(32, w + v)
+                    w = min(bits, w + v)
         return _dwl(fn, i.arg[0], w, seen)
     if ISCMP[i.op][0]:
         return w >= 1
+    if i.op == O.loadub:
+        return w >= 8
+    if i.op == O.loaduh:
+        return w >= 16
+    if i.op == O.loaduw:
+        return w >= 32
     if i.op == O.and_:
         return _dwl(fn, i.arg[0], w, seen) or _dwl(fn, i.arg[1], w, seen)
     if i.op in (O.or_, O.xor):
@@ -297,6 +309,13 @@ def copyref(
     if o.idemp and same:
         return a0
 
+    # integer self-cancelling ops (x - x == 0, x ^ x == 0) and absorbing zero (x * 0 == 0, x & 0 == 0)
+    if kbase(i.cls) == 0:
+        if same and op in (O.sub, O.xor):
+            return CON_Z
+        if op in (O.mul, O.and_) and req(a1, CON_Z):
+            return CON_Z
+
     # integer cmp with identical args
     if (o.cmpeqwl or o.cmplgtewl) and same:
         return con01[o.eqval]
@@ -308,13 +327,10 @@ def copyref(
             return con01[o.eqval ^ z ^ 1]
 
     # redundant and mask
-    if (
-            op == O.and_
-            and (v := is_con_bits(fn, a1)) is not None
-            and (v > 0 and ((v + 1) & v) == 0)
-            and defwidthle(fn, a0, bitwidth(v))
-    ):
-        return a0
+    if op == O.and_ and (v := is_con_bits(fn, a1)) is not None and not _narrower(fn, a0, i.cls):
+        all_ones = -1 if i.cls == KL else 0xFFFFFFFF
+        if v == all_ones or (v > 0 and ((v + 1) & v) == 0 and defwidthle(fn, a0, bitwidth(v))):
+            return a0
 
     if i.cls == KW and op in (O.extsw, O.extuw):
         return a0

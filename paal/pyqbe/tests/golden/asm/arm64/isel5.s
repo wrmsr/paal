@@ -11,7 +11,7 @@ main:
 	adrp	x0, fmt
 	add	x0, x0, #:lo12:fmt
 	bl	printf
-	mov	w0, #0
+	movz	w0, #0
 	ldp	x29, x30, [sp], 16
 	ret
 .type main, @function

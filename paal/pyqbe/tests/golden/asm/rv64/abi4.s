@@ -7,14 +7,14 @@ alpha:
 	add sp, sp, -16
 	add t2, a0, a2
 	mv t0, a0
-.L2:
+.L1:
 	sb a1, 0(a0)
 	mv t1, a0
 	add a0, a0, 1
 	addw a1, a1, 1
 	xor t1, t2, t1
 	seqz t1, t1
-	beqz t1, .L2
+	beqz t1, .L1
 	add t1, t0, a2
 	li t0, 0
 	sb t0, 0(t1)
@@ -40,11 +40,8 @@ test:
 	li a1, 65
 	add a0, fp, -20
 	call alpha
-	add t0, fp, -20
-	add t0, t0, 0
-	lbu t0, 0(t0)
-	add t1, s1, 0
-	sb t0, 0(t1)
+	lbu t0, -20(fp)
+	sb t0, 0(s1)
 	add t0, fp, -20
 	add t0, t0, 1
 	ld t0, 0(t0)

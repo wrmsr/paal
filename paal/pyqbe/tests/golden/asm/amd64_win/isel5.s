@@ -11,7 +11,7 @@ main:
 	movq %xmm1, %rdx
 	callq printf
 	subq $-32, %rsp
-	movl $0, %eax
+	xorl %eax, %eax
 	leave
 	ret
 /* end function main */

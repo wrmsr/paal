@@ -8,16 +8,16 @@ _main:
 	subq $24, %rsp
 	pushq %rbx
 	movb $0, -3(%rbp)
-	movl $0, %ebx
+	xorl %ebx, %ebx
 .p2align 4
-Lbb2:
+Lbb1:
 	leal 48(%rbx), %eax
 	movb %al, -4(%rbp)
 	leaq -4(%rbp), %rdi
 	callq _puts
 	addl $1, %ebx
 	cmpl $9, %ebx
-	jle Lbb2
+	jle Lbb1
 	popq %rbx
 	leave
 	ret

@@ -6,14 +6,14 @@ t0:
 	movl $128, %edx
 	movl $256, %eax
 .p2align 4
-.Lbb2:
+.Lbb1:
 	movl %edx, %ecx
 	movl %eax, %edx
 	shrl $1, %edx
-	jz .Lbb4
+	jz .Lbb3
 	movl %ecx, %eax
-	jmp .Lbb2
-.Lbb4:
+	jmp .Lbb1
+.Lbb3:
 	ret
 .type t0, @function
 .size t0, .-t0
@@ -27,14 +27,14 @@ t1:
 	movl $256, %eax
 	movl $128, %edx
 .p2align 4
-.Lbb7:
+.Lbb5:
 	movl %edx, %ecx
 	movl %eax, %edx
 	shrl $1, %edx
-	jz .Lbb9
+	jz .Lbb7
 	movl %ecx, %eax
-	jmp .Lbb7
-.Lbb9:
+	jmp .Lbb5
+.Lbb7:
 	ret
 .type t1, @function
 .size t1, .-t1

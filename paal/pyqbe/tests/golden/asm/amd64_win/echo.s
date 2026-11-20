@@ -10,11 +10,10 @@ main:
 	pushq %rdi
 	movq $1663398693, -8(%rbp)
 	leaq 8(%rdx), %rsi
-	movl %ecx, %edi
-	subl $1, %edi
+	leal -1(%rcx), %edi
 Lbb1:
-	cmpl $0, %edi
-	jz Lbb4
+	testl %edi, %edi
+	jz Lbb3
 	cmpl $1, %edi
 	movl $32, %ecx
 	movl $10, %eax
@@ -28,8 +27,8 @@ Lbb1:
 	addq $8, %rsi
 	subl $1, %edi
 	jmp Lbb1
-Lbb4:
-	movl $0, %eax
+Lbb3:
+	xorl %eax, %eax
 	popq %rdi
 	popq %rsi
 	leave

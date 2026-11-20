@@ -7,19 +7,14 @@ _f:
 	mov	x29, sp
 	add	x0, x29, #48
 	add	x0, x0, #0
-	add	x1, x29, #16
-	str	x0, [x1]
-	add	x0, x29, #16
-	ldr	x0, [x0]
+	str	x0, [x29, 16]
+	ldr	x0, [x29, 16]
 	add	x0, x0, #8
-	add	x1, x29, #16
-	str	x0, [x1]
-	add	x0, x29, #16
-	ldr	x0, [x0]
+	str	x0, [x29, 16]
+	ldr	x0, [x29, 16]
 	ldr	d0, [x0]
 	add	x0, x0, #8
-	add	x1, x29, #16
-	str	x0, [x1]
+	str	x0, [x29, 16]
 	ldp	x29, x30, [sp], 48
 	ret
 /* end function f */
@@ -33,8 +28,7 @@ _g:
 	mov	x29, sp
 	add	x1, x29, #48
 	add	x1, x1, #0
-	add	x2, x29, #16
-	str	x1, [x2]
+	str	x1, [x29, 16]
 	add	x1, x29, #16
 	bl	_print
 	ldp	x29, x30, [sp], 48

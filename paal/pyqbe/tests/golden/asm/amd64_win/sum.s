@@ -4,16 +4,16 @@
 sum:
 	endbr64
 	pushq %rsi
-	movl $0, %eax
-Lbb2:
-	cmpl $0, %edx
-	jle Lbb4
+	xorl %eax, %eax
+Lbb1:
+	testl %edx, %edx
+	jle Lbb3
 	subl $1, %edx
 	movslq %edx, %rsi
 	movl (%rcx, %rsi, 4), %esi
 	addl %esi, %eax
-	jmp Lbb2
-Lbb4:
+	jmp Lbb1
+Lbb3:
 	popq %rsi
 	ret
 /* end function sum */

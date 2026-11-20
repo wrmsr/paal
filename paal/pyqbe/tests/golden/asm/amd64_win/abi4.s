@@ -6,13 +6,13 @@ alpha:
 	pushq %rdi
 	leaq (%rcx, %r8, 1), %rsi
 	movq %rcx, %rax
-Lbb2:
+Lbb1:
 	movb %dl, (%rcx)
 	movq %rcx, %rdi
 	addq $1, %rcx
 	addl $1, %edx
 	cmpq %rdi, %rsi
-	jnz Lbb2
+	jnz Lbb1
 	movb $0, (%rax, %r8, 1)
 	popq %rdi
 	popq %rsi
@@ -36,7 +36,7 @@ test:
 	callq alpha
 	subq $-32, %rsp
 	movzbl -20(%rbp), %eax
-	movb %al, 0(%rsi)
+	movb %al, (%rsi)
 	movq -19(%rbp), %rax
 	movq %rax, 1(%rsi)
 	movq -11(%rbp), %rax

@@ -6,16 +6,16 @@ test:
 	pushq %rsi
 	movl $747, %esi
 	movl $380, %ecx
-Lbb2:
+Lbb1:
 	movl %esi, %eax
 	cltd
 	idivl %ecx
 	movl %edx, %esi
-	cmpl $0, %esi
-	jz Lbb4
+	testl %esi, %esi
+	jz Lbb3
 	xchgl %ecx, %esi
-	jmp Lbb2
-Lbb4:
+	jmp Lbb1
+Lbb3:
 	movl %ecx, a(%rip)
 	popq %rsi
 	ret

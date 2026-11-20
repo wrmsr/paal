@@ -162,7 +162,8 @@ class Driver:
                 order[n].link = None
             else:
                 order[n].link = order[n + 1]
-        stack.reuse_slots(fn, first_spill_slot)
+        prefer_high = t_.name.startswith('amd64') and (not fn.leaf or fn.dynalloc) and not fn.vararg
+        stack.reuse_slots(fn, first_spill_slot, prefer_high=prefer_high)
         if self.dbg:
             sys.stderr.write('\n')
         elif self.asm is not None:

@@ -26,8 +26,8 @@ g:
 	sd ra, -8(sp)
 	add fp, sp, -16
 	add sp, sp, -16
-.L3:
-	beqz a0, .L3
+.L2:
+	beqz a0, .L2
 	zext.h t1, a0
 	li t0, 65536
 	or t0, t1, t0

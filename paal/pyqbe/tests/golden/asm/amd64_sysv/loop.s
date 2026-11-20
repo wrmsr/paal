@@ -4,12 +4,12 @@
 test:
 	endbr64
 	movl $100, %ecx
-	movl $0, %eax
+	xorl %eax, %eax
 .p2align 4
-.Lbb2:
+.Lbb1:
 	addl %ecx, %eax
 	subl $1, %ecx
-	jnz .Lbb2
+	jnz .Lbb1
 	movl %eax, a(%rip)
 	ret
 .type test, @function

@@ -11,8 +11,7 @@ gcm_test:
 	addw t0, t0, t2
 	slt t1, t0, 10
 	bnez t1, .L1
-	li t1, 2
-	mulw a0, t0, t1
+	sllw a0, t0, 1
 	add sp, fp, 16
 	ld ra, 8(fp)
 	ld fp, 0(fp)
@@ -31,15 +30,15 @@ gcm_test2:
 	li t2, 0
 	li t1, 1
 	li t0, 0
-.L5:
-	beqz a0, .L9
-	beqz t1, .L8
+.L4:
+	beqz a0, .L8
+	beqz t1, .L7
 	addw t0, t0, 1
 	li t1, 0
-.L8:
+.L7:
 	addw t2, t2, t0
-	j .L5
-.L9:
+	j .L4
+.L8:
 	add sp, fp, 16
 	ld ra, 8(fp)
 	ld fp, 0(fp)

@@ -28,10 +28,7 @@ blit:
 	lhu t0, 0(t0)
 	add t2, t1, 8
 	sh t0, 0(t2)
-	add t0, fp, -12
-	add t0, t0, 0
-	ld t0, 0(t0)
-	add t1, t1, 0
+	ld t0, -12(fp)
 	sd t0, 0(t1)
 	li t0, 221
 	sb t0, -12(fp)

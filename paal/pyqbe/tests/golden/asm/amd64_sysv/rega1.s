@@ -6,22 +6,21 @@ f:
 	movq %rdi, %rcx
 	movl $42, %edi
 .p2align 4
-.Lbb2:
+.Lbb1:
 	movq %rdi, %rax
-	movq %rcx, %rdi
-	subq $1, %rdi
-	cmpl $0, %eax
-	jnz .Lbb5
+	leaq -1(%rcx), %rdi
+	testl %eax, %eax
+	jnz .Lbb4
 	subq $1, %rcx
-	jz .Lbb7
+	jz .Lbb6
 	movq %rdi, %rcx
-	jmp .Lbb2
-.Lbb5:
+	jmp .Lbb1
+.Lbb4:
 	subq $1, %rcx
-	jz .Lbb7
+	jz .Lbb6
 	movq %rdi, %rcx
-	jmp .Lbb2
-.Lbb7:
+	jmp .Lbb1
+.Lbb6:
 	ret
 .type f, @function
 .size f, .-f

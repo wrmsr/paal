@@ -16,8 +16,10 @@ from .cfg import new_blk
 from .check import check
 from .check import die
 from .check import nn
+from .ops import NOP
 from .ops import J
 from .ops import O
+from .ops import optab
 from .types import RMEM
 from .types import RSLOT
 from .types import RTMP
@@ -47,6 +49,12 @@ from .util import phicls
 
 
 _NPM = 64  # max copies in a parallel move
+
+_TWO_ADDR: ta.Sequence[bool] = tuple(
+    op in (O.add, O.sub, O.and_, O.or_, O.xor, O.mul, O.shl, O.shr, O.sar, O.neg)
+    for op in range(NOP)
+)
+_COMMUTES: ta.Sequence[bool] = tuple(bool(optab[op].commutes) for op in range(NOP))
 
 
 class _RMap:
@@ -123,6 +131,13 @@ class _Rega:
         self._fpr0 = t_.fpr0
         self._fpr1 = t_.fpr0 + t_.nfpr
         self._nreg = t_.ngpr + t_.nfpr
+        self._two_addr = t_.name.startswith('amd64')
+        rsave_mask = 0
+        for rs in t_.rsave:
+            rsave_mask |= 1 << rs
+        self._rsave_mask = rsave_mask & ~t_.rglob
+        self._gpr_mask = ((1 << self._gpr1) - (1 << self._gpr0)) & ~t_.rglob
+        self._fpr_mask = ((1 << self._fpr1) - (1 << self._fpr0)) & ~t_.rglob
 
     def _hint(self, t: int) -> int:
         tmp = self._tmp
@@ -271,7 +286,7 @@ class _Rega:
             die('no more pm slots')
         self._pm.append(_Pm(src, dst, k))
 
-    def _pmrec(self, status: list[int], i: int, k: list[int]) -> int:
+    def _pmrec(self, status: list[int], i: int, k: list[int], live_regs: int) -> int:
         # note, this routine might emit too many large instructions
         if req(self._pm[i].src, self._pm[i].dst):
             status[i] = _MOVED
@@ -285,11 +300,40 @@ class _Rega:
             j = len(self._pm)
         s = _MOVED if j == len(self._pm) else status[j]
         if s == _MOVING:
+            # On 3-address RISC targets (arm64/rv64), O.swap expands to 3 movs via ip0, so a k-cycle (k >= 3)
+            # broken with a free scratch register takes k+1 movs instead of 3*(k-1). Only pick a register that is
+            # already used in the function or caller-saved so prologue/epilogue saves never grow.
+            if not self._two_addr:
+                cyc = [j]
+                u = j
+                while u != i:
+                    for nxt in range(len(self._pm)):
+                        if req(self._pm[nxt].dst, self._pm[u].src):
+                            u = nxt
+                            break
+                    cyc.append(u)
+                if len(cyc) >= 3:
+                    bank = self._gpr_mask if kbase(k[0]) == 0 else self._fpr_mask
+                    avail = (self._regu | self._rsave_mask) & bank & ~live_regs
+                    if avail:
+                        t_reg = (avail & -avail).bit_length() - 1
+                        self._regu |= 1 << t_reg
+                        c_last = self._pm[i].cls
+                        emit(self._ctx, O.copy, c_last, self._pm[i].dst, TMP(t_reg), R)
+                        for u in reversed(cyc[:-1]):
+                            emit(self._ctx, O.copy, self._pm[u].cls, self._pm[u].dst, self._pm[u].src, R)
+                        emit(self._ctx, O.copy, c_last, TMP(t_reg), self._pm[j].dst, R)
+                        for u in cyc:
+                            status[u] = _MOVED
+                        return -(j + 2)
             c = j  # start of cycle
             emit(self._ctx, O.swap, k[0], R, self._pm[i].src, self._pm[i].dst)
         elif s == _TO_MOVE:
             status[i] = _MOVING
-            c = self._pmrec(status, j, k)
+            c = self._pmrec(status, j, k, live_regs)
+            if c <= -2:
+                # Cycle already emitted via a scratch register; unwind silently until its entry node.
+                return -1 if c == -(i + 2) else c
             if c == i:
                 c = -1  # end of cycle
             elif c != -1:
@@ -304,11 +348,17 @@ class _Rega:
         status[i] = _MOVED
         return c
 
-    def _pmgen(self) -> None:
+    def _pmgen(self, live_regs: int = 0) -> None:
+        used = live_regs | self._ctx.T.rglob
+        for pm in self._pm:
+            if pm.src.type == RTMP and 0 < pm.src.val < TMP0:
+                used |= 1 << pm.src.val
+            if pm.dst.type == RTMP and 0 < pm.dst.val < TMP0:
+                used |= 1 << pm.dst.val
         status = [_TO_MOVE] * len(self._pm)
         for i in range(len(self._pm)):
             if status[i] == _TO_MOVE:
-                self._pmrec(status, i, [self._pm[i].cls])
+                self._pmrec(status, i, [self._pm[i].cls], used)
 
     def _move(self, r: int, to: Ref, m: _RMap) -> None:
         to_r = to.type == RTMP and to.val == 0  # req(to, R)
@@ -367,7 +417,10 @@ class _Rega:
             r = ins.arg[0].val
             if self._rfind(m, r) == -1:
                 self._radd(m, r, r)
-        self._pmgen()
+        live_regs = m.b.r
+        for rr in m0_r:
+            live_regs |= 1 << rr
+        self._pmgen(live_regs)
         return i
 
     def _rfind_in(self, ts: list[int], rs: list[int], t: int) -> int:
@@ -562,7 +615,7 @@ class _Rega:
                     m.r[j] = x
                     m.b.set(x)
             self._ctx.curi = 0
-            self._pmgen()
+            self._pmgen(m.b.r)
             j = -self._ctx.curi
             if j == 0:
                 continue
@@ -615,7 +668,7 @@ class _Rega:
                     dst = self._rref(beg[s.id], t)
                     self._pmadd(src, dst, self._tmp[t].cls)
                 self._ctx.curi = 0
-                self._pmgen()
+                self._pmgen(end[b.id].b.r | beg[s.id].b.r)
                 if self._ctx.curi == 0:
                     continue
                 b1 = new_blk(fn)
@@ -626,6 +679,8 @@ class _Rega:
                 blist = b1
                 fn.nblk += 1
                 b1.name = f'{b.name}_{s.name}'
+                if (b.name.endswith('.cold') or s.name.endswith('.cold')) and not b1.name.endswith('.cold'):
+                    b1.name = f'{b1.name}.cold'
                 self._stmov -= self._ctx.curi
                 self._stblk += 1
                 idup(b1, self._ctx.get_ins())
@@ -697,6 +752,39 @@ class _Rega:
                             ctx.curi += 1
                             continue
                         i.to = TMP(rf)
+                        if op == copy:
+                            if (
+                                    a0.type == RTMP
+                                    and a0.val >= TMP0
+                                    and a0.val not in cur.b.s
+                                    and self._tmp[a0.val].visit == -1
+                                    and self._hint(a0.val) == -1
+                                    and kbase(self._tmp[a0.val].cls) == kbase(i.cls)
+                                    and not ((self._tmp[phicls(a0.val, self._tmp)].hint.m >> rf) & 1)
+                            ):
+                                self._tmp[a0.val].visit = rf
+                        elif self._two_addr and _TWO_ADDR[op]:
+                            if (
+                                    a0.type == RTMP
+                                    and a0.val >= TMP0
+                                    and a0.val not in cur.b.s
+                                    and self._tmp[a0.val].visit == -1
+                                    and self._hint(a0.val) == -1
+                                    and kbase(self._tmp[a0.val].cls) == kbase(i.cls)
+                                    and not ((self._tmp[phicls(a0.val, self._tmp)].hint.m >> rf) & 1)
+                            ):
+                                self._tmp[a0.val].visit = rf
+                            elif (
+                                    _COMMUTES[op]
+                                    and arg[1].type == RTMP
+                                    and arg[1].val >= TMP0
+                                    and arg[1].val not in cur.b.s
+                                    and self._tmp[arg[1].val].visit == -1
+                                    and self._hint(arg[1].val) == -1
+                                    and kbase(self._tmp[arg[1].val].cls) == kbase(i.cls)
+                                    and not ((self._tmp[phicls(arg[1].val, self._tmp)].hint.m >> rf) & 1)
+                            ):
+                                self._tmp[arg[1].val].visit = rf
                 else:
                     check(False)  # check(rtype(i.to) == RTMP), of a result that is not R
             ra: list[_RefSlot] = []

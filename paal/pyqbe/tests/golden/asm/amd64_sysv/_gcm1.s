@@ -6,7 +6,7 @@ ifmv:
 	leal (%rsi, %rdx, 1), %eax
 	movl %esi, %ecx
 	subl %edx, %ecx
-	cmpl $0, %edi
+	testl %edi, %edi
 	cmovz %ecx, %eax
 	ret
 .type ifmv, @function
@@ -18,13 +18,13 @@ ifmv:
 .globl hoist1
 hoist1:
 	endbr64
-	movl $0, %eax
+	xorl %eax, %eax
 .p2align 4
-.Lbb4:
+.Lbb3:
 	subl $1, %edi
 	addl $1, %eax
-	cmpl $0, %edi
-	jnz .Lbb4
+	testl %edi, %edi
+	jnz .Lbb3
 	leal (%rsi, %rdx, 1), %ecx
 	addl %ecx, %eax
 	ret
@@ -38,13 +38,13 @@ hoist1:
 hoist2:
 	endbr64
 	leal (%rsi, %rdx, 1), %ecx
-	movl $0, %eax
+	xorl %eax, %eax
 .p2align 4
-.Lbb9:
+.Lbb6:
 	subl $1, %edi
 	addl %ecx, %eax
-	cmpl $0, %edi
-	jnz .Lbb9
+	testl %edi, %edi
+	jnz .Lbb6
 	addl %ecx, %eax
 	ret
 .type hoist2, @function

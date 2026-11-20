@@ -37,7 +37,6 @@ from ..asmemit import remember
 from ..asmemit import symbol_name
 from ..bits import MASK32
 from ..bits import MASK64
-from ..bits import bit
 from ..check import check
 from ..check import die
 from ..load import loadsz
@@ -49,6 +48,7 @@ from ..ops import is_load
 from ..ops import is_store
 from ..types import CADDR
 from ..types import CBITS
+from ..types import CON_Z
 from ..types import KD
 from ..types import KL
 from ..types import KS
@@ -81,6 +81,7 @@ from ..util import str_
 from .emit import _CTOA  # noqa: PLC2701
 from .emit import _E  # noqa: PLC2701
 from .emit import _V31  # noqa: PLC2701
+from .emit import JTBIT
 from .emit import JZERO
 from .emit import LOGICAL_OPS
 from .emit import _Arm64Emitfn  # noqa: PLC2701
@@ -181,6 +182,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         self._asm = ta.cast(Arm64Assembler, out.assembler)
         self._put = self._asm.buffer.put
         self._labels: dict[int, Label] = {}
+        self._lit_labels: dict[int, Label] = {}
         self._templates: dict[str, tuple[tuple[str, tuple[_Spec, ...]], ...]] = {}
 
         # what `_emit` has assembled for the Ins being emitted, while that is being kept for the memo
@@ -190,6 +192,11 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         bid = self._bid(b)
         if (l := self._labels.get(bid)) is None:
             l = self._labels[bid] = Label()
+        return l
+
+    def _lit_label(self, pid: int) -> Label:
+        if (l := self._lit_labels.get(pid)) is None:
+            l = self._lit_labels[pid] = Label()
         return l
 
     def _emit(self, mnemonic: str, *operands: ta.Any) -> None:
@@ -205,6 +212,8 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         kind = sp.kind
         if kind == '=' or kind == '0':
             r = i.to if kind == '=' else i.arg[0]
+            if kind == '0' and r.type == RCON and e.fn.con[r.val].type == CBITS and e.fn.con[r.val].bits == 0:
+                return Arm64Registers.XZR if k == KL else Arm64Registers.WZR
             check(is_reg(r) or req(r, TMP(_V31)))
             return _reg(r.val, k)
         if kind == '1':
@@ -284,15 +293,14 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         if (n | 0xFFFF) == -1 or arm64_logimm(n, k):
             emit('mov', rn, n)
         else:
-            emit('mov', rn, n & 0xFFFF)
-            sh = 16
-            n >>= 16
-            while n:
-                if (not w and sh == 32) or sh == 64:
-                    break
-                emit('movk', rn, Arm64ShiftedImmediate(n & 0xFFFF, sh))
-                sh += 16
-                n >>= 16
+            ops = self._movwide_ops(n, w)
+            if w and e.use_pool and len(ops) >= 3:
+                pid = e.pool_entry(n & MASK64)
+                self._rec = None  # PC-relative patch: never memoize
+                self._asm.emit('ldr', rn, self._lit_label(pid))
+                return
+            for mnem, imm16, sh in ops:
+                emit(mnem, rn, Arm64ShiftedImmediate(imm16, sh))
 
     def _emitins(self, i: Ins, e: _E) -> None:  # noqa: C901
         emit = self._emit
@@ -303,6 +311,17 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                 return
             if rtype(i.to) == RSLOT:
                 r = i.to
+                if (
+                        kbase(i.cls) == 0
+                        and rtype(i.arg[0]) == RCON
+                        and e.fn.con[i.arg[0].val].type == CBITS
+                        and e.fn.con[i.arg[0].val].bits == 0
+                ):
+                    i.op = O.storew + i.cls
+                    i.cls = KW
+                    i.arg = [CON_Z, r]
+                    self._emitins(i, e)
+                    return
                 if not is_reg(i.arg[0]):
                     i.to = TMP(IP1)
                     self._emitins(i, e)
@@ -399,16 +418,17 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             return None
 
     def arm64_asmemitfn(self, fn: Fn) -> None:  # noqa: C901
-        from .targ import ARM64_RCLOB
-
         asm = self._asm
         emit = self._emit
         e = _E(ta.cast(ta.TextIO, None), fn)
+        e.use_pool = self._can_use_pool(fn)
         if self._ctx.T.apple:
             e.fn.lnk.align = 4
         self._out.begin_function(self._ctx, e.fn.name, e.fn.lnk)
         emit('hint', 34)
         self._framelayout(e)
+        omit_fp = self._omit_fp(e)
+        rclob_plan = [] if omit_fp else self._rclob_plan(e)
 
         if e.fn.vararg and not self._ctx.T.apple:
             for n in range(7, -1, -1):
@@ -416,23 +436,27 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             for n in range(7, -1, -2):
                 emit('stp', _REGISTERS[f'x{n - 1}'], _REGISTERS[f'x{n}'], Arm64MemPreIndex(_SP, -16))
 
-        if e.frame + 16 <= 512:
-            emit('stp', _X29, _X30, Arm64MemPreIndex(_SP, -(e.frame + 16)))
-        else:
-            self._sp_add('sub', e.frame)
-            emit('stp', _X29, _X30, Arm64MemPreIndex(_SP, -16))
-        emit('mov', _X29, _SP)
-        s = (e.frame - e.padding) // 4
-        for r in ARM64_RCLOB:
-            if e.fn.reg & bit(r):
-                s -= 2
-                i = Ins(O.stored if r >= V0 else O.storel, 0, R, [TMP(r), SLOT(s)])
-                self._emitins(i, e)
+        if not omit_fp:
+            if e.frame + 16 <= 512:
+                emit('stp', _X29, _X30, Arm64MemPreIndex(_SP, -(e.frame + 16)))
+            else:
+                self._sp_add('sub', e.frame)
+                emit('stp', _X29, _X30, Arm64MemPreIndex(_SP, -16))
+            emit('mov', _X29, _SP)
+            for kind, a, b_arg, off in rclob_plan:
+                if kind == 'pair':
+                    rk = KD if a >= V0 else KL
+                    emit('stp', _reg(a, rk), _reg(b_arg, rk), Arm64MemOffset(_X29, off))
+                else:
+                    i = Ins(O.stored if a >= V0 else O.storel, 0, R, [TMP(a), SLOT(b_arg)])
+                    self._emitins(i, e)
+
+        tb_off = self._block_max_offsets(e)
 
         # The memo of what an Ins assembles to (asmemit.py). The key is the Ins - its op, its class, its refs: a
         # temporary's number, and of any other ref what `_ref_key` says - and that, and whether the target is apple's
         # (the memo's flavor), are all `_emitins` reads to write its instructions.
-        memo: InsMemo = ins_memo(self._ctx, ('arm64', self._ctx.T.apple))
+        memo: InsMemo = ins_memo(self._ctx, ('arm64', self._ctx.T.apple, e.use_pool))
         memo_get = memo.get
         ref_key = self._ref_key
         put = self._put
@@ -463,8 +487,9 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                 rec: list[Encoded] = []
                 self._rec = rec
                 self._emitins(i.copy(), e)
+                if self._rec is not None:
+                    remember(memo, key, rec)
                 self._rec = None
-                remember(memo, key, rec)
             if hits:
                 put(b''.join(hits))
                 hits.clear()
@@ -472,22 +497,24 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             if jt == J.hlt:
                 emit('brk', 1000)
             elif jt == J.ret0:
-                s = (e.frame - e.padding) // 4
-                for r in ARM64_RCLOB:
-                    if e.fn.reg & bit(r):
-                        s -= 2
-                        i = Ins(O.load, KD if r >= V0 else KL, TMP(r), [SLOT(s), R])
-                        self._emitins(i, e)
-                if e.fn.dynalloc:
-                    emit('mov', _SP, _X29)
-                o = e.frame + 16
-                if e.fn.vararg and not self._ctx.T.apple:
-                    o += 192
-                if o <= 504:
-                    emit('ldp', _X29, _X30, Arm64MemPostIndex(_SP, o))
-                else:
-                    emit('ldp', _X29, _X30, Arm64MemPostIndex(_SP, 16))
-                    self._sp_add('add', o - 16)
+                if not omit_fp:
+                    for kind, a, b_arg, off in rclob_plan:
+                        if kind == 'pair':
+                            rk = KD if a >= V0 else KL
+                            emit('ldp', _reg(a, rk), _reg(b_arg, rk), Arm64MemOffset(_X29, off))
+                        else:
+                            i = Ins(O.load, KD if a >= V0 else KL, TMP(a), [SLOT(b_arg), R])
+                            self._emitins(i, e)
+                    if e.fn.dynalloc:
+                        emit('mov', _SP, _X29)
+                    o = e.frame + 16
+                    if e.fn.vararg and not self._ctx.T.apple:
+                        o += 192
+                    if o <= 504:
+                        emit('ldp', _X29, _X30, Arm64MemPostIndex(_SP, o))
+                    else:
+                        emit('ldp', _X29, _X30, Arm64MemPostIndex(_SP, 16))
+                        self._sp_add('add', o - 16)
                 emit('ret')
             elif jt == J.jmp:
                 if b.s1 is not b.link:
@@ -501,6 +528,23 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                 else:
                     n = 1
                 asm.emit(mns[n], rn, self._label(b.s2))
+                if b.s1 is not b.link:
+                    asm.emit('b', self._label(b.s1))
+            elif jt in JTBIT:
+                mns, bccs = JTBIT[jt]
+                bit_idx = b.jmp.bit
+                jk = KW if bit_idx < 32 else KL
+                rn = _reg(self._jzreg(b, jk, e), jk)
+                if b.link is b.s2:
+                    b.s1, b.s2 = b.s2, b.s1
+                    n = 0
+                else:
+                    n = 1
+                if self._tbz_in_range(tb_off, b, b.s2):
+                    asm.emit(mns[n], rn, bit_idx, self._label(b.s2))
+                else:
+                    emit('tst', rn, 1 << bit_idx)
+                    asm.emit(f'b.{bccs[n]}', self._label(b.s2))
                 if b.s1 is not b.link:
                     asm.emit('b', self._label(b.s1))
             else:
@@ -517,6 +561,11 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                     asm.emit('b', self._label(b.s1))
             b = b.link
         self._ctx[self._id0] += e.fn.nblk
+        if e.pool_order:
+            asm.align(8)
+            for pid, val in enumerate(e.pool_order):
+                bind(self._lit_label(pid))
+                put(val.to_bytes(8, 'little'))
         self._out.end_function()
 
 

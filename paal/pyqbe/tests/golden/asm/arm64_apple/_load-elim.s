@@ -3,10 +3,7 @@
 .globl _f
 _f:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
-	mov	w0, #0
-	ldp	x29, x30, [sp], 16
+	movz	w0, #0
 	ret
 /* end function f */
 

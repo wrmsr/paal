@@ -13,7 +13,7 @@ test:
 	li t0, 3
 .L2:
 	remw t3, t1, t0
-	beqz t3, .L8
+	beqz t3, .L7
 	addw t0, t0, 2
 	mulw t3, t0, t0
 	slt t3, t1, t3
@@ -31,7 +31,7 @@ test:
 	ld ra, 8(fp)
 	ld fp, 0(fp)
 	ret
-.L8:
+.L7:
 	mv t1, t4
 	j .L1
 .type test, @function

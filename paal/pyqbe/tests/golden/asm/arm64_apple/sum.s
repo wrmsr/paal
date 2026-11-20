@@ -3,23 +3,19 @@
 .globl _sum
 _sum:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
-	mov	w2, #0
-L2:
+	movz	w2, #0
+L1:
 	cmp	w1, #0
-	ble	L4
+	ble	L3
 	sub	w1, w1, #1
 	sxtw	x3, w1
-	mov	x4, #4
-	mul	x3, x3, x4
+	lsl	x3, x3, #2
 	add	x3, x0, x3
 	ldr	w3, [x3]
 	add	w2, w2, w3
-	b	L2
-L4:
+	b	L1
+L3:
 	mov	w0, w2
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function sum */
 

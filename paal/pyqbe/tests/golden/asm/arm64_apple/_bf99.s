@@ -10,14 +10,12 @@ _main:
 	str	x19, [x29, 4120]
 	str	x20, [x29, 4112]
 	mov	x2, #4096
-	mov	x1, #0
+	movz	x1, #0
 	add	x0, x29, #16
 	bl	_memset
-	add	x0, x29, #16
-	add	x1, x0, #8
-	ldr	x0, [x1]
+	ldr	x0, [x29, 24]
 	add	x0, x0, #7
-	str	x0, [x1]
+	str	x0, [x29, 24]
 	add	x0, x29, #16
 	add	x0, x0, #16
 	ldr	x1, [x0]
@@ -1438,36 +1436,32 @@ L222:
 	str	x1, [x0]
 	b	L196
 L223:
-	mov	x17, x1
-	mov	x1, x2
-	mov	x2, x17
-	add	x1, x1, #1
-	str	x1, [x2]
-	sub	x1, x2, #8
-	ldr	x1, [x1]
+	add	x2, x2, #1
+	str	x2, [x1]
+	sub	x2, x1, #8
+	ldr	x1, [x2]
 	sub	x1, x1, #2
-	sub	x2, x2, #8
 	str	x1, [x2]
+L224:
+	ldr	x1, [x0]
+	cbz	w1, L240
 L225:
 	ldr	x1, [x0]
-	cbz	w1, L241
-L226:
-	ldr	x1, [x0]
-	cbz	w1, L228
+	cbz	w1, L227
 	add	x0, x0, #8
-	b	L226
-L228:
+	b	L225
+L227:
 	sub	x19, x0, #16
 	ldr	x0, [x19]
 	bl	_putchar
 	ldr	x0, [x19]
 	bl	_putchar
-L229:
+L228:
 	ldr	x0, [x19]
-	cbz	w0, L231
+	cbz	w0, L230
 	sub	x19, x19, #8
-	b	L229
-L231:
+	b	L228
+L230:
 	ldr	x0, [x19, #16]
 	bl	_putchar
 	ldr	x0, [x19, #40]
@@ -1529,12 +1523,12 @@ L231:
 	add	x19, x19, #264
 	ldr	x0, [x19]
 	bl	_putchar
-L232:
+L231:
 	ldr	x0, [x19]
-	cbz	w0, L234
+	cbz	w0, L233
 	sub	x19, x19, #8
-	b	L232
-L234:
+	b	L231
+L233:
 	ldr	x0, [x19, #16]
 	bl	_putchar
 	ldr	x0, [x19, #40]
@@ -1638,12 +1632,12 @@ L234:
 	add	x19, x19, #528
 	ldr	x0, [x19]
 	bl	_putchar
-L235:
+L234:
 	ldr	x0, [x19]
-	cbz	w0, L237
+	cbz	w0, L236
 	sub	x19, x19, #8
-	b	L235
-L237:
+	b	L234
+L236:
 	ldr	x0, [x19, #16]
 	sub	x0, x0, #1
 	str	x0, [x19, #16]
@@ -1705,35 +1699,35 @@ L237:
 	add	x19, x19, #256
 	ldr	x0, [x19]
 	bl	_putchar
-L238:
+L237:
 	ldr	x0, [x19]
-	cbz	w0, L240
+	cbz	w0, L239
 	sub	x19, x19, #8
-	b	L238
-L240:
+	b	L237
+L239:
 	add	x0, x19, #24
 	ldr	x1, [x0]
 	sub	x1, x1, #1
 	str	x1, [x0]
-	b	L225
-L241:
+	b	L224
+L240:
 	add	x1, x1, #1
 	str	x1, [x0]
-L242:
+L241:
 	ldr	x1, [x0]
-	cbz	w1, L244
+	cbz	w1, L243
 	add	x0, x0, #8
-	b	L242
-L244:
+	b	L241
+L243:
 	sub	x19, x0, #8
 	ldr	x0, [x19]
 	bl	_putchar
-L245:
+L244:
 	ldr	x0, [x19]
-	cbz	w0, L247
+	cbz	w0, L246
 	sub	x19, x19, #8
-	b	L245
-L247:
+	b	L244
+L246:
 	mov	x20, x19
 	ldr	x0, [x20, #16]
 	bl	_putchar
@@ -1794,23 +1788,23 @@ L247:
 	bl	_putchar
 	ldr	x0, [x19]
 	bl	_putchar
-L249:
+L247:
 	ldr	x0, [x19]
-	cbz	w0, L251
+	cbz	w0, L249
 	add	x19, x19, #8
-	b	L249
-L251:
+	b	L247
+L249:
 	sub	x19, x19, #16
 	ldr	x0, [x19]
 	bl	_putchar
 	ldr	x0, [x19]
 	bl	_putchar
-L252:
+L250:
 	ldr	x0, [x19]
-	cbz	w0, L254
+	cbz	w0, L252
 	sub	x19, x19, #8
-	b	L252
-L254:
+	b	L250
+L252:
 	ldr	x0, [x19, #16]
 	bl	_putchar
 	ldr	x0, [x19, #40]
@@ -1870,12 +1864,12 @@ L254:
 	add	x19, x19, #264
 	ldr	x0, [x19]
 	bl	_putchar
-L255:
+L253:
 	ldr	x0, [x19]
-	cbz	w0, L257
+	cbz	w0, L255
 	sub	x19, x19, #8
-	b	L255
-L257:
+	b	L253
+L255:
 	ldr	x0, [x19, #16]
 	bl	_putchar
 	ldr	x0, [x19, #40]
@@ -1977,12 +1971,12 @@ L257:
 	add	x19, x19, #528
 	ldr	x0, [x19]
 	bl	_putchar
-L258:
+L256:
 	ldr	x0, [x19]
-	cbz	w0, L260
+	cbz	w0, L258
 	add	x19, x19, #8
-	b	L258
-L260:
+	b	L256
+L258:
 	sub	x0, x19, #32
 	ldr	x0, [x0]
 	bl	_putchar
@@ -1992,12 +1986,12 @@ L260:
 	sub	x19, x19, #72
 	ldr	x0, [x19]
 	bl	_putchar
-L261:
+L259:
 	ldr	x0, [x19]
-	cbz	w0, L263
+	cbz	w0, L261
 	sub	x19, x19, #8
-	b	L261
-L263:
+	b	L259
+L261:
 	ldr	x0, [x19, #40]
 	bl	_putchar
 	ldr	x0, [x19, #48]
@@ -2056,7 +2050,7 @@ L263:
 	bl	_putchar
 	ldr	x0, [x19, #264]
 	bl	_putchar
-	mov	w0, #0
+	movz	w0, #0
 	ldr	x19, [x29, 4120]
 	ldr	x20, [x29, 4112]
 	ldp	x29, x30, [sp], 16

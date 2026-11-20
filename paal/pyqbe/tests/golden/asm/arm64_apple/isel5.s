@@ -15,7 +15,7 @@ _main:
 	add	x0, x0, _fmt@pageoff
 	bl	_printf
 	add	sp, sp, #16
-	mov	w0, #0
+	movz	w0, #0
 	ldp	x29, x30, [sp], 16
 	ret
 /* end function main */

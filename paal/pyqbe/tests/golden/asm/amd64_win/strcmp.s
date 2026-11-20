@@ -6,10 +6,10 @@ strcmp:
 	pushq %rsi
 Lbb1:
 	movsbl (%rcx), %eax
-	cmpl $0, %eax
+	testl %eax, %eax
 	jz Lbb5
 	movsbl (%rdx), %esi
-	cmpl $0, %esi
+	testl %esi, %esi
 	jz Lbb5
 	cmpl %esi, %eax
 	jnz Lbb5

@@ -3,23 +3,23 @@
 _test:
 	endbr64
 	movl $100, %eax
-	movl $0, %edx
+	xorl %edx, %edx
 .p2align 4
-Lbb2:
+Lbb1:
 	negl %edx
 	addl $1, %edx
-	jnz Lbb5
+	jnz Lbb4
 	movl $10, %ecx
 .p2align 4
-Lbb4:
+Lbb3:
 	movl %ecx, %esi
 	subl $1, %ecx
-	cmpl $0, %esi
-	jz Lbb2
-	jmp Lbb4
-Lbb5:
+	testl %esi, %esi
+	jz Lbb1
+	jmp Lbb3
+Lbb4:
 	subl $10, %eax
-	jnz Lbb2
+	jnz Lbb1
 	ret
 /* end function test */
 

@@ -3,15 +3,15 @@
 .globl _f
 _f:
 	endbr64
-	movl $0, %eax
+	xorl %eax, %eax
 .p2align 4
-Lbb2:
+Lbb1:
 	subl $1, %edi
-	cmpl $0, %edi
-	jl Lbb4
+	testl %edi, %edi
+	jl Lbb3
 	movl (%rsi), %eax
-	jmp Lbb2
-Lbb4:
+	jmp Lbb1
+Lbb3:
 	ret
 /* end function f */
 

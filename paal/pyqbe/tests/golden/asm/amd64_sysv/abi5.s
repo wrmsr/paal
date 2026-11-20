@@ -87,13 +87,13 @@ test:
 	callq t1
 	movq %rax, %rsi
 	leaq fmt1(%rip), %rdi
-	movl $0, %eax
+	xorl %eax, %eax
 	callq printf
 	callq t2
 	movq %rax, -80(%rbp)
 	movl -80(%rbp), %esi
 	leaq fmt2(%rip), %rdi
-	movl $0, %eax
+	xorl %eax, %eax
 	callq printf
 	callq t3
 	movq %rax, -88(%rbp)
@@ -127,7 +127,7 @@ test:
 	movq %rax, -96(%rbp)
 	leaq -104(%rbp), %rsi
 	leaq fmt6(%rip), %rdi
-	movl $0, %eax
+	xorl %eax, %eax
 	callq printf
 	callq t7
 	movsd %xmm0, %xmm15
@@ -151,7 +151,7 @@ test:
 	movl -112(%rbp), %ecx
 	movl -108(%rbp), %r8d
 	leaq fmt8(%rip), %rdi
-	movl $0, %eax
+	xorl %eax, %eax
 	callq printf
 	callq t9
 	movq %rax, -128(%rbp)

@@ -1,5 +1,4 @@
-"""Reuse spill storage with conservative live intervals, after register allocation and block layout (docs/67)."""
-import heapq
+"""Reuse spill storage with exact interference coloring and frequency ordering, after regalloc (docs/67)."""
 import itertools
 
 from .cfg import iter_blks
@@ -17,11 +16,15 @@ from .types import rsval
 ##
 
 
-def reuse_slots(fn: Fn, first_slot: int) -> bool:
+def reuse_slots(fn: Fn, first_slot: int, *, prefer_high: bool = False) -> bool:
     """
     Keep explicit allocations and incoming arguments fixed; reuse only the spiller's private, unaddressed slots.
-    Exact block liveness extends first/last accesses across branches and loops. Intervals conservatively include
-    lifetime holes, so a small linear scan suffices without an interference graph. All sizes are in four-byte units.
+    Exact block-level liveness builds a per-slot interference bitmask graph (immune to `.cold` block layout order
+    and lifetime holes), and greedy coloring assigns storage in decreasing order of hot access weight. All sizes are
+    in four-byte units.
+
+    When ``prefer_high`` is set (amd64 frame-pointer functions, where offsets are ``-4 * (fn.slot - s)``), the
+    assigned spill area is mirrored so the hottest slots sit closest to ``%rbp`` (1-byte ``disp8``).
 
     Unknown or address-taken spill locations leave the original layout intact. A partial write counts as a read of
     its whole slot rather than killing the remaining bytes. No instructions, register assignments or CFG edges move.
@@ -45,11 +48,9 @@ def reuse_slots(fn: Fn, first_slot: int) -> bool:
     nblk = fn.nblk
     use = [0] * nblk
     kill = [0] * nblk
-    begins = [0] * nblk
-    ends = [0] * nblk
-    first = [-1] * nslot
-    last = [-1] * nslot
-    point = 0
+    used = 0
+    hot_weight = [0] * nslot
+    cold_weight = [0] * nslot
     unsupported = False
 
     def slot_index(r: Ref) -> int:
@@ -70,45 +71,60 @@ def reuse_slots(fn: Fn, first_slot: int) -> bool:
                 return n
         return -1
 
-    def access(r: Ref, width: int, write: bool = False) -> tuple[int, int]:
-        nonlocal unsupported
+    def access(r: Ref, width: int, write: bool = False) -> tuple[int, int, int]:
+        nonlocal unsupported, used
         n = slot_index(r)
         if n == -1:
-            return 0, 0
+            return 0, 0, 0
         if width > widths[n]:
             unsupported = True
-        if first[n] == -1:
-            first[n] = point
-        last[n] = point
         bit = 1 << n
-        return (0, bit) if write and width == widths[n] else (bit, 0)
+        used |= bit
+        if write:
+            return (0, bit, bit) if width == widths[n] else (bit, 0, bit)
+        return bit, 0, 0
+
+    blk_ins_ops: list[list[tuple[int, int, int]]] = [[] for _ in range(nblk)]
+    blk_jmp_reads = [0] * nblk
 
     for b in blocks:
         if b.phi is not None:
             return False  # allocation must have resolved every phi
         bid = b.id
-        begins[bid] = point
-        point += 1
+        is_cold = b.name.endswith('.cold')
+        w_blk = max(1, b.loop)
+        w_arr = cold_weight if is_cold else hot_weight
         u = k = 0
+        ops_list = blk_ins_ops[bid]
         for i in b.ins:
             width = 2 if i.op in (O.storel, O.stored) else 1 if is_store(i.op) else 1 + kwide(i.cls)
-            reads, writes = access(i.to, width, True)
+            reads, kills, all_wr = access(i.to, width, True)
             for arg, r in enumerate(i.arg):
                 if i.op == O.addr and r.type == RSLOT and rsval(r) >= first_slot:
                     return False
-                rd, wr = access(r, width, (is_store(i.op) and arg == 1) or i.op == O.swap)
+                is_wr = (is_store(i.op) and arg == 1) or i.op == O.swap
+                rd, kl, wr = access(r, width, is_wr)
                 reads |= rd
-                writes |= wr
+                kills |= kl
+                all_wr |= wr
                 if i.op == O.swap:
                     reads |= wr  # swap reads both of the locations it writes
+            touched = reads | all_wr
+            if touched:
+                ops_list.append((reads, kills, all_wr))
+                m = touched
+                while m:
+                    bit = m & -m
+                    w_arr[bit.bit_length() - 1] += w_blk
+                    m ^= bit
             u |= reads & ~k
-            k |= writes
-            point += 1
-        reads, _ = access(b.jmp.arg, 1)
-        use[bid] = u | (reads & ~k)
+            k |= kills
+        jreads, _, _ = access(b.jmp.arg, 1)
+        if jreads:
+            blk_jmp_reads[bid] = jreads
+            w_arr[jreads.bit_length() - 1] += w_blk
+        use[bid] = u | (jreads & ~k)
         kill[bid] = k
-        ends[bid] = point
-        point += 1
     if unsupported:
         return False
 
@@ -129,40 +145,56 @@ def reuse_slots(fn: Fn, first_slot: int) -> bool:
             outgoing[bid] = out
         if not changed:
             break
-    # Only the earliest and latest live boundary can extend an interval. Enumerating every live bit in every block
-    # is quadratic on large functions with many values live through their cold tails. Visit each location once in
-    # each direction instead; accesses inside a block have already contributed their own first/last positions.
-    seen = 0
-    for b in blocks:
-        for mask, pos in ((incoming[b.id], begins[b.id]), (outgoing[b.id], ends[b.id])):
-            unseen = mask & ~seen
-            seen |= mask
-            while unseen:
-                bit = unseen & -unseen
-                n = bit.bit_length() - 1
-                first[n] = min(first[n], pos) if first[n] != -1 else pos
-                unseen ^= bit
-    seen = 0
-    for b in reversed(blocks):
-        for mask, pos in ((outgoing[b.id], ends[b.id]), (incoming[b.id], begins[b.id])):
-            unseen = mask & ~seen
-            seen |= mask
-            while unseen:
-                bit = unseen & -unseen
-                n = bit.bit_length() - 1
-                last[n] = max(last[n], pos)
-                unseen ^= bit
 
-    active: list[tuple[int, int, int]] = []
-    busy = 0
-    size = 0
-    locations: dict[int, int] = {}
+    # Exact interference graph: a written slot interferes with every slot live immediately after the instruction
+    # (and any slot read/written by the same instruction). Pairwise-connect entry live-ins too in case of uninit reads.
+    interf = [0] * nslot
+    for b in blocks:
+        bid = b.id
+        live = outgoing[bid] | blk_jmp_reads[bid]
+        for reads, kills, all_wr in reversed(blk_ins_ops[bid]):
+            if all_wr:
+                live_w = live | all_wr | reads
+                m = all_wr
+                while m:
+                    bit = m & -m
+                    w = bit.bit_length() - 1
+                    interf[w] |= live_w ^ bit
+                    m ^= bit
+            live = (live & ~kills) | reads
+    if fn.start is not None:
+        entry_live = incoming[fn.start.id]
+        m = entry_live
+        while m:
+            bit = m & -m
+            n = bit.bit_length() - 1
+            interf[n] |= entry_live ^ bit
+            m ^= bit
+    for n in range(nslot):
+        m = interf[n]
+        if m:
+            bit_n = 1 << n
+            while m:
+                bit = m & -m
+                interf[bit.bit_length() - 1] |= bit_n
+                m ^= bit
+
     extent = (fn.slot - first_slot + 1) & -2
     even_positions = ((1 << extent) - 1) // 3  # 010101...: starts aligned for an eight-byte value
-    for n in sorted((n for n in range(nslot) if first[n] != -1), key=lambda n: (first[n], n)):
-        while active and active[0][0] < first[n]:
-            _, pos, width = heapq.heappop(active)
-            busy &= ~(((1 << width) - 1) << pos)
+    active_slots = [n for n in range(nslot) if (used >> n) & 1]
+    active_slots.sort(key=lambda n: (-hot_weight[n], -cold_weight[n], n))
+
+    placed_pos = [-1] * nslot
+    placed_mask = [0] * nslot
+    colored = 0
+    size = 0
+    for n in active_slots:
+        busy = 0
+        nb = interf[n] & colored
+        while nb:
+            bit = nb & -nb
+            busy |= placed_mask[bit.bit_length() - 1]
+            nb ^= bit
         width = widths[n]
         mask = (1 << width) - 1
         free = ~busy
@@ -171,14 +203,26 @@ def reuse_slots(fn: Fn, first_slot: int) -> bool:
         if not free:
             return False
         pos = (free & -free).bit_length() - 1
-        busy |= mask << pos
-        size = max(size, pos + width)
-        locations[slots[n]] = first_slot + pos
-        heapq.heappush(active, (last[n], pos, width))
+        placed_pos[n] = pos
+        placed_mask[n] = mask << pos
+        colored |= 1 << n
+        if pos + width > size:
+            size = pos + width
+
     # Preserve the spiller's 16-byte area alignment. ARM64 puts padding before the slots; changing the total's
     # parity relative to first_slot would misalign eight-byte spills despite their aligned relative positions.
     size = (size + 3) & -4
-    if first_slot + size >= fn.slot:
+    if first_slot + size > fn.slot:
+        return False
+
+    locations: dict[int, int] = {}
+    for n in active_slots:
+        pos = placed_pos[n]
+        if prefer_high:
+            pos = size - pos - widths[n]
+        locations[slots[n]] = first_slot + pos
+
+    if first_slot + size == fn.slot and all(locations[s] == s for s in locations):
         return False
 
     def rewrite(r: Ref) -> Ref:

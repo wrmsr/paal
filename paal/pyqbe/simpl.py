@@ -11,6 +11,7 @@ from .check import check
 from .ops import NOP
 from .ops import O
 from .types import CBITS
+from .types import CON_Z
 from .types import KL
 from .types import KW
 from .types import RCON
@@ -42,7 +43,7 @@ _BLIT_TBL: ta.Sequence[tuple[int, int, int, int]] = (
 
 
 # the ops _ins does something with (any op, once it has started a block anew: it emits the rest of it)
-_SIMPL: ta.Sequence[bool] = tuple(op in (O.blit1, O.udiv, O.urem) for op in range(NOP))
+_SIMPL: ta.Sequence[bool] = tuple(op in (O.blit1, O.udiv, O.urem, O.mul) for op in range(NOP))
 
 
 class _Simpl:
@@ -61,13 +62,17 @@ class _Simpl:
                 if fwd:
                     off -= size
                 r = new_tmp(self._ctx, 'blt', KL, fn)
-                r1 = new_tmp(self._ctx, 'blt', KL, fn)
-                ro = get_con(off, fn)
-                emit(self._ctx, st, 0, R, r, r1)
-                emit(self._ctx, O.add, KL, r1, sd[1], ro)
-                r1 = new_tmp(self._ctx, 'blt', KL, fn)
-                emit(self._ctx, ld, cls, r, r1, R)
-                emit(self._ctx, O.add, KL, r1, sd[0], ro)
+                if off == 0:
+                    emit(self._ctx, st, 0, R, r, sd[1])
+                    emit(self._ctx, ld, cls, r, sd[0], R)
+                else:
+                    ro = get_con(off, fn)
+                    r1 = new_tmp(self._ctx, 'blt', KL, fn)
+                    emit(self._ctx, st, 0, R, r, r1)
+                    emit(self._ctx, O.add, KL, r1, sd[1], ro)
+                    r1 = new_tmp(self._ctx, 'blt', KL, fn)
+                    emit(self._ctx, ld, cls, r, r1, R)
+                    emit(self._ctx, O.add, KL, r1, sd[0], ro)
                 if not fwd:
                     off += size
 
@@ -94,12 +99,36 @@ class _Simpl:
                 c = fn.con[r.val]
                 if c.type == CBITS and ispow2(c.bits):
                     n = ulog2(c.bits)
-                    if i.op == O.urem:
+                    if n == 0:
+                        if i.op == O.urem:
+                            i.op = O.copy
+                            i.arg[0] = CON_Z
+                            i.arg[1] = R
+                        else:
+                            i.op = O.copy
+                            i.arg[1] = R
+                    elif i.op == O.urem:
                         i.op = O.and_
                         i.arg[1] = get_con((1 << n) - 1, fn)
                     else:
                         i.op = O.shr
                         i.arg[1] = get_con(n, fn)
+        elif i.op == O.mul:
+            r = i.arg[1]
+            if kbase(i.cls) == 0 and rtype(r) == RCON:
+                c = fn.con[r.val]
+                if c.type == CBITS:
+                    v = c.bits if i.cls == KL else (c.bits & 0xFFFFFFFF)
+                    if v == 0:
+                        i.op = O.copy
+                        i.arg[0] = CON_Z
+                        i.arg[1] = R
+                    elif v == 1:
+                        i.op = O.copy
+                        i.arg[1] = R
+                    elif ispow2(v) and (v > 8 or not self._ctx.T.name.startswith('amd64')):
+                        i.op = O.shl
+                        i.arg[1] = get_con(ulog2(v), fn)
         if new:
             emiti(self._ctx, i)
         return idx, new

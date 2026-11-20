@@ -17,9 +17,9 @@ _f:
 _g:
 	endbr64
 .p2align 4
-Lbb3:
-	cmpl $0, %edi
-	jz Lbb3
+Lbb2:
+	testl %edi, %edi
+	jz Lbb2
 	movzwl %di, %ecx
 	movl %ecx, %eax
 	orl $65536, %eax

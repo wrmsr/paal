@@ -54,11 +54,11 @@ hoist2:
 	add sp, sp, -16
 	addw t1, a1, a2
 	li t0, 0
-.L9:
+.L8:
 	li t2, 1
 	subw a0, a0, t2
 	addw t0, t0, t1
-	bnez a0, .L9
+	bnez a0, .L8
 	addw a0, t1, t0
 	add sp, fp, 16
 	ld ra, 8(fp)

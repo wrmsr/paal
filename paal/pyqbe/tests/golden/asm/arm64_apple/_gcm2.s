@@ -2,17 +2,13 @@
 .balign 4
 _gcm_test:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	add	w1, w0, #1
-	mov	w0, #0
-L2:
+	movz	w0, #0
+L1:
 	add	w0, w0, w1
 	cmp	w0, #10
-	blt	L2
-	mov	w1, #2
-	mul	w0, w0, w1
-	ldp	x29, x30, [sp], 16
+	blt	L1
+	lsl	w0, w0, #1
 	ret
 /* end function gcm_test */
 
@@ -20,21 +16,18 @@ L2:
 .balign 4
 _gcm_test2:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
-	mov	w3, #0
+	movz	w3, #0
 	mov	w2, #1
-	mov	w1, #0
-L7:
-	cbz	w0, L12
-	cbz	w2, L11
+	movz	w1, #0
+L4:
+	cbz	w0, L8
+	cbz	w2, L7
 	add	w1, w1, #1
-	mov	w2, #0
-L11:
+	movz	w2, #0
+L7:
 	add	w3, w3, w1
-	b	L7
-L12:
-	ldp	x29, x30, [sp], 16
+	b	L4
+L8:
 	ret
 /* end function gcm_test2 */
 

@@ -116,21 +116,21 @@ qbeprint1:
 	add s1, a1, 1
 	add t0, fp, 32
 	sd t0, -32(fp)
-.L10:
+.L8:
 	lb t0, 0(s1)
-	beqz t0, .L14
+	beqz t0, .L12
 	add s1, s1, 3
 	xor t0, t0, 103
 	seqz t0, t0
-	bnez t0, .L13
+	bnez t0, .L11
 	ld t0, -32(fp)
 	lw a1, 0(t0)
 	add t0, t0, 8
 	sd t0, -32(fp)
 	add a0, fp, -40
 	call printf
-	j .L10
-.L13:
+	j .L8
+.L11:
 	ld t0, -32(fp)
 	fld ft0, 0(t0)
 	add t0, t0, 8
@@ -138,8 +138,8 @@ qbeprint1:
 	fmv.x.d a1, ft0
 	add a0, fp, -44
 	call printf
-	j .L10
-.L14:
+	j .L8
+.L12:
 	add a0, fp, -36
 	call puts
 	ld s1, 0(sp)
@@ -208,21 +208,21 @@ qbeprint2:
 	add s1, a0, 1
 	add t0, fp, 24
 	sd t0, -32(fp)
-.L19:
+.L15:
 	lb t0, 0(s1)
-	beqz t0, .L23
+	beqz t0, .L19
 	add s1, s1, 3
 	xor t0, t0, 103
 	seqz t0, t0
-	bnez t0, .L22
+	bnez t0, .L18
 	ld t0, -32(fp)
 	lw a1, 0(t0)
 	add t0, t0, 8
 	sd t0, -32(fp)
 	add a0, fp, -40
 	call printf
-	j .L19
-.L22:
+	j .L15
+.L18:
 	ld t0, -32(fp)
 	fld ft0, 0(t0)
 	add t0, t0, 8
@@ -230,8 +230,8 @@ qbeprint2:
 	fmv.x.d a1, ft0
 	add a0, fp, -44
 	call printf
-	j .L19
-.L23:
+	j .L15
+.L19:
 	add a0, fp, -36
 	call puts
 	ld s1, 0(sp)
@@ -299,21 +299,21 @@ qbeprint3:
 	add s1, a4, 1
 	add t0, fp, 56
 	sd t0, -32(fp)
-.L28:
+.L22:
 	lb t0, 0(s1)
-	beqz t0, .L32
+	beqz t0, .L26
 	add s1, s1, 3
 	xor t0, t0, 103
 	seqz t0, t0
-	bnez t0, .L31
+	bnez t0, .L25
 	ld t0, -32(fp)
 	lw a1, 0(t0)
 	add t0, t0, 8
 	sd t0, -32(fp)
 	add a0, fp, -40
 	call printf
-	j .L28
-.L31:
+	j .L22
+.L25:
 	ld t0, -32(fp)
 	fld ft0, 0(t0)
 	add t0, t0, 8
@@ -321,8 +321,8 @@ qbeprint3:
 	fmv.x.d a1, ft0
 	add a0, fp, -44
 	call printf
-	j .L28
-.L32:
+	j .L22
+.L26:
 	add a0, fp, -36
 	call puts
 	ld s1, 0(sp)
@@ -391,21 +391,21 @@ qbeprint4:
 	add s1, a0, 1
 	add t0, fp, 24
 	sd t0, -32(fp)
-.L37:
+.L29:
 	lb t0, 0(s1)
-	beqz t0, .L41
+	beqz t0, .L33
 	add s1, s1, 3
 	xor t0, t0, 103
 	seqz t0, t0
-	bnez t0, .L40
+	bnez t0, .L32
 	ld t0, -32(fp)
 	lw a1, 0(t0)
 	add t0, t0, 8
 	sd t0, -32(fp)
 	add a0, fp, -40
 	call printf
-	j .L37
-.L40:
+	j .L29
+.L32:
 	ld t0, -32(fp)
 	fld ft0, 0(t0)
 	add t0, t0, 8
@@ -413,8 +413,8 @@ qbeprint4:
 	fmv.x.d a1, ft0
 	add a0, fp, -44
 	call printf
-	j .L37
-.L41:
+	j .L29
+.L33:
 	add a0, fp, -36
 	call puts
 	ld s1, 0(sp)
@@ -482,21 +482,21 @@ qbeprint5:
 	add s1, a5, 1
 	add t0, fp, 64
 	sd t0, -32(fp)
-.L46:
+.L36:
 	lb t0, 0(s1)
-	beqz t0, .L50
+	beqz t0, .L40
 	add s1, s1, 3
 	xor t0, t0, 103
 	seqz t0, t0
-	bnez t0, .L49
+	bnez t0, .L39
 	ld t0, -32(fp)
 	lw a1, 0(t0)
 	add t0, t0, 8
 	sd t0, -32(fp)
 	add a0, fp, -40
 	call printf
-	j .L46
-.L49:
+	j .L36
+.L39:
 	ld t0, -32(fp)
 	fld ft0, 0(t0)
 	add t0, t0, 8
@@ -504,8 +504,8 @@ qbeprint5:
 	fmv.x.d a1, ft0
 	add a0, fp, -44
 	call printf
-	j .L46
-.L50:
+	j .L36
+.L40:
 	add a0, fp, -36
 	call puts
 	ld s1, 0(sp)
@@ -575,21 +575,21 @@ qbeprint6:
 	add s1, t0, 1
 	add t0, fp, 120
 	sd t0, -32(fp)
-.L55:
+.L43:
 	lb t0, 0(s1)
-	beqz t0, .L59
+	beqz t0, .L47
 	add s1, s1, 3
 	xor t0, t0, 103
 	seqz t0, t0
-	bnez t0, .L58
+	bnez t0, .L46
 	ld t0, -32(fp)
 	lw a1, 0(t0)
 	add t0, t0, 8
 	sd t0, -32(fp)
 	add a0, fp, -40
 	call printf
-	j .L55
-.L58:
+	j .L43
+.L46:
 	ld t0, -32(fp)
 	fld ft0, 0(t0)
 	add t0, t0, 8
@@ -597,8 +597,8 @@ qbeprint6:
 	fmv.x.d a1, ft0
 	add a0, fp, -44
 	call printf
-	j .L55
-.L59:
+	j .L43
+.L47:
 	add a0, fp, -36
 	call puts
 	ld s1, 0(sp)
@@ -669,21 +669,21 @@ qbeprint7:
 	add s1, t0, 1
 	add t0, fp, 96
 	sd t0, -32(fp)
-.L64:
+.L50:
 	lb t0, 0(s1)
-	beqz t0, .L68
+	beqz t0, .L54
 	add s1, s1, 3
 	xor t0, t0, 103
 	seqz t0, t0
-	bnez t0, .L67
+	bnez t0, .L53
 	ld t0, -32(fp)
 	lw a1, 0(t0)
 	add t0, t0, 8
 	sd t0, -32(fp)
 	add a0, fp, -40
 	call printf
-	j .L64
-.L67:
+	j .L50
+.L53:
 	ld t0, -32(fp)
 	fld ft0, 0(t0)
 	add t0, t0, 8
@@ -691,8 +691,8 @@ qbeprint7:
 	fmv.x.d a1, ft0
 	add a0, fp, -44
 	call printf
-	j .L64
-.L68:
+	j .L50
+.L54:
 	add a0, fp, -36
 	call puts
 	ld s1, 0(sp)

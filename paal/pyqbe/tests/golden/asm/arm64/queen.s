@@ -3,101 +3,90 @@
 .globl chk
 chk:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	sxtw	x2, w0
-	mov	x3, #8
-	mul	x4, x2, x3
+	lsl	x4, x2, #3
 	sxtw	x2, w1
-	mov	x3, #4
-	mul	x5, x2, x3
-	mov	w3, #0
-	mov	w2, #0
-.L2:
+	lsl	x5, x2, #2
+	movz	w3, #0
+	movz	w2, #0
+.L1:
 	adrp	x6, glo1
 	add	x6, x6, #:lo12:glo1
-	ldr	w6, [x6]
-	cmp	w3, w6
-	bge	.L12
-	adrp	x7, glo3
-	add	x7, x7, #:lo12:glo3
-	ldr	x7, [x7]
-	add	x8, x7, x4
-	ldr	x9, [x8]
-	sxtw	x8, w3
-	mov	x10, #4
-	mul	x10, x8, x10
-	add	x9, x9, x10
-	ldr	w9, [x9]
-	add	w2, w9, w2
-	mov	x9, #8
-	mul	x8, x8, x9
-	add	x8, x7, x8
-	ldr	x8, [x8]
-	add	x8, x8, x5
+	ldr	w9, [x6]
+	cmp	w3, w9
+	bge	.L11
+	adrp	x6, glo3
+	add	x6, x6, #:lo12:glo3
+	ldr	x7, [x6]
+	add	x6, x7, x4
+	ldr	x8, [x6]
+	sxtw	x6, w3
+	lsl	x10, x6, #2
+	add	x8, x8, x10
 	ldr	w8, [x8]
-	add	w2, w2, w8
-	add	w8, w0, w3
-	cmp	w8, w6
-	cset	w13, lt
-	add	w10, w1, w3
-	cmp	w10, w6
-	cset	w9, lt
-	and	w6, w13, w9
-	sxtw	x11, w8
-	mov	x8, #8
-	mul	x8, x11, x8
-	sxtw	x10, w10
-	mov	x12, #4
-	mul	x12, x10, x12
-	cbz	w6, .L5
-	add	x6, x7, x8
+	add	w2, w8, w2
+	lsl	x6, x6, #3
+	add	x6, x7, x6
 	ldr	x6, [x6]
-	add	x6, x6, x12
+	add	x6, x6, x5
 	ldr	w6, [x6]
 	add	w2, w2, w6
-.L5:
+	add	w8, w0, w3
+	cmp	w8, w9
+	cset	w10, lt
+	add	w6, w1, w3
+	cmp	w6, w9
+	cset	w12, lt
+	sxtw	x8, w8
+	lsl	x8, x8, #3
+	sxtw	x6, w6
+	lsl	x11, x6, #2
+	tst	w10, w12
+	beq	.L4
+	add	x6, x7, x8
+	ldr	x6, [x6]
+	add	x6, x6, x11
+	ldr	w6, [x6]
+	add	w2, w2, w6
+.L4:
 	sub	w6, w1, w3
 	cmp	w6, #0
-	cset	w10, ge
-	and	w13, w13, w10
+	cset	w9, ge
 	sxtw	x6, w6
-	mov	x14, #4
-	mul	x6, x6, x14
-	cbz	w13, .L7
+	lsl	x6, x6, #2
+	tst	w10, w9
+	beq	.L6
 	add	x8, x7, x8
 	ldr	x8, [x8]
 	add	x8, x8, x6
 	ldr	w8, [x8]
 	add	w2, w8, w2
-.L7:
+.L6:
 	sub	w8, w0, w3
 	cmp	w8, #0
-	cset	w11, ge
-	and	w13, w9, w11
-	sxtw	x9, w8
-	mov	x8, #8
-	mul	x8, x9, x8
-	cbz	w13, .L9
-	add	x13, x7, x8
-	ldr	x13, [x13]
-	add	x12, x12, x13
-	ldr	w12, [x12]
-	add	w2, w12, w2
-.L9:
-	and	w10, w10, w11
-	cbz	w10, .L11
+	cset	w10, ge
+	sxtw	x8, w8
+	lsl	x8, x8, #3
+	tst	w12, w10
+	beq	.L8
+	add	x12, x7, x8
+	ldr	x12, [x12]
+	add	x11, x11, x12
+	ldr	w11, [x11]
+	add	w2, w11, w2
+.L8:
+	tst	w9, w10
+	beq	.L10
 	add	x7, x7, x8
 	ldr	x7, [x7]
 	add	x6, x6, x7
 	ldr	w6, [x6]
 	add	w2, w6, w2
-.L11:
+.L10:
 	add	w3, w3, #1
-	b	.L2
-.L12:
+	b	.L1
+.L11:
 	mov	w0, w2
-	ldp	x29, x30, [sp], 16
 	ret
 .type chk, @function
 .size chk, .-chk
@@ -110,38 +99,34 @@ go:
 	hint	#34
 	stp	x29, x30, [sp, -64]!
 	mov	x29, sp
-	str	x19, [x29, 56]
-	str	x20, [x29, 48]
-	str	x21, [x29, 40]
-	str	x22, [x29, 32]
+	stp	x20, x19, [x29, #48]
+	stp	x22, x21, [x29, #32]
 	str	x23, [x29, 24]
 	mov	w19, w0
 	adrp	x0, glo1
 	add	x0, x0, #:lo12:glo1
 	ldr	w0, [x0]
 	cmp	w19, w0
-	beq	.L22
+	beq	.L20
 	sxtw	x0, w19
-	mov	x1, #4
-	mul	x20, x0, x1
+	lsl	x20, x0, #2
 	add	w22, w19, #1
-	mov	w21, #0
-.L17:
+	movz	w21, #0
+.L15:
 	adrp	x0, glo1
 	add	x0, x0, #:lo12:glo1
 	ldr	w0, [x0]
 	cmp	w21, w0
-	bge	.L21
+	bge	.L19
 	mov	w1, w19
 	mov	w0, w21
 	bl	chk
-	cbnz	w0, .L20
+	cbnz	w0, .L18
 	adrp	x0, glo3
 	add	x0, x0, #:lo12:glo3
 	ldr	x0, [x0]
 	sxtw	x1, w21
-	mov	x2, #8
-	mul	x23, x1, x2
+	lsl	x23, x1, #3
 	add	x0, x0, x23
 	ldr	x0, [x0]
 	add	x1, x0, x20
@@ -159,13 +144,13 @@ go:
 	ldr	w0, [x1]
 	sub	w0, w0, #1
 	str	w0, [x1]
-.L20:
+.L18:
 	add	w21, w21, #1
-	b	.L17
-.L21:
-	mov	w0, #0
-	b	.L23
-.L22:
+	b	.L15
+.L19:
+	movz	w0, #0
+	b	.L21
+.L20:
 	adrp	x0, glo2
 	add	x0, x0, #:lo12:glo2
 	ldr	w0, [x0]
@@ -173,12 +158,10 @@ go:
 	adrp	x1, glo2
 	add	x1, x1, #:lo12:glo2
 	str	w0, [x1]
-	mov	w0, #0
-.L23:
-	ldr	x19, [x29, 56]
-	ldr	x20, [x29, 48]
-	ldr	x21, [x29, 40]
-	ldr	x22, [x29, 32]
+	movz	w0, #0
+.L21:
+	ldp	x20, x19, [x29, #48]
+	ldp	x22, x21, [x29, #32]
 	ldr	x23, [x29, 24]
 	ldp	x29, x30, [sp], 64
 	ret
@@ -204,27 +187,26 @@ main:
 	adrp	x1, glo3
 	add	x1, x1, #:lo12:glo3
 	str	x0, [x1]
-	mov	w19, #0
-.L26:
+	movz	w19, #0
+.L23:
 	adrp	x0, glo1
 	add	x0, x0, #:lo12:glo1
 	ldr	w0, [x0]
 	cmp	w19, w0
-	bge	.L28
+	bge	.L25
 	mov	w1, #4
 	bl	calloc
 	adrp	x1, glo3
 	add	x1, x1, #:lo12:glo3
 	ldr	x1, [x1]
 	sxtw	x2, w19
-	mov	x3, #8
-	mul	x2, x2, x3
+	lsl	x2, x2, #3
 	add	x1, x1, x2
 	str	x0, [x1]
 	add	w19, w19, #1
-	b	.L26
-.L28:
-	mov	w0, #0
+	b	.L23
+.L25:
+	movz	w0, #0
 	bl	go
 	adrp	x0, glo2
 	add	x0, x0, #:lo12:glo2

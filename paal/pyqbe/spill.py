@@ -8,7 +8,6 @@ Replaces in/out liveness with "in registers at block borders" sets.
 import sys
 
 from .bits import MASK64
-from .bits import lo32
 from .bits import wrap32
 from .cfg import iter_blks
 from .cfg import loopiter
@@ -45,7 +44,10 @@ from .util import phicls
 
 
 def _aggreg(hd: Blk, b: Blk) -> None:
-    # aggregate looping information at loop headers
+    # aggregate looping information at loop headers; ignore .cold pads inside hot loops so cold helper/deopt
+    # caller-save pressure does not evict hot loop-carried values
+    if b.name.endswith('.cold') and not hd.name.endswith('.cold'):
+        return
     hd.gen.union(b.gen)
     for k in range(2):
         if b.nlive[k] > hd.nlive[k]:
@@ -61,7 +63,8 @@ def _tmpuse(r: Ref, use: int, loop: int, fn: Fn) -> None:
         t = fn.tmp[r.val]
         t.nuse += use
         t.ndef += not use
-        t.cost = lo32(t.cost + loop)  # cost is a C uint and wraps (deep loop nests overflow it)
+        c = t.cost + loop
+        t.cost = 0x7FFFFFFF if c > 0x7FFFFFFF else c
 
 
 def fill_cost(ctx: Context, fn: Fn) -> None:
@@ -89,11 +92,13 @@ def fill_cost(ctx: Context, fn: Fn) -> None:
             t = fn.tmp[p.to.val]
             _tmpuse(p.to, 0, 0, fn)
             for a in range(p.narg):
-                n = p.blk[a].loop
-                t.cost = lo32(t.cost + n)
+                pb = p.blk[a]
+                n = 1 if pb.name.endswith('.cold') else min(pb.loop * 16, 0x10000000)
+                c = t.cost + n
+                t.cost = 0x7FFFFFFF if c > 0x7FFFFFFF else c
                 _tmpuse(p.arg[a], 1, n, fn)
             p = p.link
-        n = b.loop
+        n = 1 if b.name.endswith('.cold') else min(b.loop * 16, 0x10000000)
         for i in b.ins:
             _tmpuse(i.to, 0, n, fn)
             _tmpuse(i.arg[0], 1, n, fn)
@@ -284,7 +289,7 @@ class _Spill:
         return i
 
     def _merge(self, u: BSet, bu: Blk, v: BSet, bv: Blk) -> None:
-        if bu.loop <= bv.loop:
+        if bu.loop <= bv.loop and not (not bu.name.endswith('.cold') and bv.name.endswith('.cold')):
             u.union(v)
         else:
             for t in v:
@@ -363,14 +368,21 @@ class _Spill:
                         self._limit(u, n, None)
                     v.union(u)
             elif s1 is not None:
-                # avoid reloading temporaries in the middle of loops
+                # avoid reloading temporaries in the middle of loops; at a hot/cold branch protect the hot
+                # successor's register set rather than intersecting with the cold pad
                 v.zero()
                 liveon(w, b, s1)
                 self._merge(v, b, w, s1)
                 if s2 is not None:
                     liveon(u, b, s2)
                     self._merge(v, b, u, s2)
-                    w.inter(u)
+                    c1 = s1.name.endswith('.cold')
+                    c2 = s2.name.endswith('.cold')
+                    if not b.name.endswith('.cold') and c1 != c2:
+                        if c1:
+                            w.copy(u)
+                    else:
+                        w.inter(u)
                 self._limit2(v, 0, 0, w)
             else:
                 v.copy(b.out)

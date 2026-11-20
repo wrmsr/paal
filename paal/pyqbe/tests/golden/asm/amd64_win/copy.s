@@ -16,9 +16,9 @@ f:
 .globl g
 g:
 	endbr64
-Lbb3:
-	cmpl $0, %ecx
-	jz Lbb3
+Lbb2:
+	testl %ecx, %ecx
+	jz Lbb2
 	movzwl %cx, %ecx
 	movl %ecx, %eax
 	orl $65536, %eax

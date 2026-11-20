@@ -6,10 +6,10 @@ _strcmp:
 .p2align 4
 Lbb1:
 	movsbl (%rdi), %eax
-	cmpl $0, %eax
+	testl %eax, %eax
 	jz Lbb5
 	movsbl (%rsi), %ecx
-	cmpl $0, %ecx
+	testl %ecx, %ecx
 	jz Lbb5
 	cmpl %ecx, %eax
 	jnz Lbb5

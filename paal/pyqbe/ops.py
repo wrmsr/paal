@@ -234,6 +234,8 @@ class J(enum.IntEnum):
     jz = enum.auto()  # a word that is zero
     jnzl = enum.auto()  # a long that is not zero
     jzl = enum.auto()  # a long that is zero
+    jtbz = enum.auto()  # bit b.jmp.bit of arg is zero (arm64 tbz/tbnz)
+    jtbnz = enum.auto()  # bit b.jmp.bit of arg is not zero (arm64 tbz/tbnz)
 
 
 NJMP = len(J)  # qbe NJmp

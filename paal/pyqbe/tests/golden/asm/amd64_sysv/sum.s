@@ -3,17 +3,17 @@
 .globl sum
 sum:
 	endbr64
-	movl $0, %eax
+	xorl %eax, %eax
 .p2align 4
-.Lbb2:
-	cmpl $0, %esi
-	jle .Lbb4
+.Lbb1:
+	testl %esi, %esi
+	jle .Lbb3
 	subl $1, %esi
 	movslq %esi, %rcx
 	movl (%rdi, %rcx, 4), %ecx
 	addl %ecx, %eax
-	jmp .Lbb2
-.Lbb4:
+	jmp .Lbb1
+.Lbb3:
 	ret
 .type sum, @function
 .size sum, .-sum

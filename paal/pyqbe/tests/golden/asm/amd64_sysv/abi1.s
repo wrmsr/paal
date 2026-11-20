@@ -5,13 +5,13 @@ alpha:
 	leaq (%rdi, %rdx, 1), %rcx
 	movq %rdi, %rax
 .p2align 4
-.Lbb2:
+.Lbb1:
 	movb %sil, (%rdi)
 	movq %rdi, %r8
 	addq $1, %rdi
 	addl $1, %esi
 	cmpq %r8, %rcx
-	jnz .Lbb2
+	jnz .Lbb1
 	movb $0, (%rax, %rdx, 1)
 	ret
 .type alpha, @function

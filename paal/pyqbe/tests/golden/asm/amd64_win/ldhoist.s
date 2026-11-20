@@ -3,14 +3,14 @@
 .globl f
 f:
 	endbr64
-	movl $0, %eax
-Lbb2:
+	xorl %eax, %eax
+Lbb1:
 	subl $1, %ecx
-	cmpl $0, %ecx
-	jl Lbb4
+	testl %ecx, %ecx
+	jl Lbb3
 	movl (%rdx), %eax
-	jmp Lbb2
-Lbb4:
+	jmp Lbb1
+Lbb3:
 	ret
 /* end function f */
 

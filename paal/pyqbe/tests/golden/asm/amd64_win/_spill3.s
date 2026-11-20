@@ -3,15 +3,15 @@
 test:
 	endbr64
 	pushq %rsi
-	movl $0, %edx
-	movl $0, %ecx
-	movl $0, %eax
-Lbb2:
+	xorl %edx, %edx
+	xorl %ecx, %ecx
+	xorl %eax, %eax
+Lbb1:
 	movl %ecx, %esi
 	movl %eax, %ecx
 	addl %esi, %eax
 	addl %edx, %ecx
 	addl %esi, %edx
-	jmp Lbb2
+	jmp Lbb1
 /* end function test */
 

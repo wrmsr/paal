@@ -12,7 +12,7 @@ main:
 .L1:
 	xor t1, t3, 201
 	snez t1, t1
-	beqz t1, .L15
+	beqz t1, .L13
 	li t1, 2
 	remw t1, t0, t1
 	xor t1, t1, 0
@@ -37,24 +37,24 @@ main:
 	bnez t2, .L11
 	mv t1, t0
 	mv t0, t4
-	j .L13
+	j .L12
 .L11:
 	addw t3, t3, 1
 	mv t1, t0
-.L13:
+.L12:
 	addw t1, t1, 1
 	mv t4, t0
 	mv t0, t1
 	j .L1
-.L15:
+.L13:
 	xor t0, t4, 1229
 	snez t0, t0
-	bnez t0, .L17
+	bnez t0, .L15
 	li a0, 0
-	j .L18
-.L17:
+	j .L16
+.L15:
 	li a0, 1
-.L18:
+.L16:
 	add sp, fp, 16
 	ld ra, 8(fp)
 	ld fp, 0(fp)

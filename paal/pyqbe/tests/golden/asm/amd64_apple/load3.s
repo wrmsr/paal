@@ -2,7 +2,7 @@
 .balign 16
 _rand:
 	endbr64
-	movl $0, %eax
+	xorl %eax, %eax
 	ret
 /* end function rand */
 
@@ -13,7 +13,7 @@ _chk:
 	cmpl $1, %edi
 	setz %al
 	movzbl %al, %eax
-	cmpl $0, %esi
+	testl %esi, %esi
 	setz %cl
 	movzbl %cl, %ecx
 	andl %ecx, %eax
@@ -32,7 +32,7 @@ _main:
 	movl $1, -8(%rbp)
 	movl $0, -4(%rbp)
 	callq _rand
-	movl $0, %esi
+	xorl %esi, %esi
 	movl $1, %edi
 	callq _chk
 	leave

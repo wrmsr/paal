@@ -17,23 +17,16 @@ test:
 	ldr	w0, [x0]
 	add	w19, w0, w0
 	sxtw	x0, w19
-	add	x1, x29, #16
-	add	x2, x1, #12
-	add	x3, x29, #16
 	mov	x1, #4
-	str	x1, [x3]
-	mov	w1, #5
-	str	w1, [x2]
+	str	x1, [x29, 16]
+	movz	w1, #5
+	str	w1, [x29, 28]
 	adrp	x1, F
 	add	x1, x1, #:lo12:F
 	add	x7, x0, x1
 	mov	w6, #6
-	add	x0, x29, #16
-	add	x0, x0, #8
-	ldr	x5, [x0]
-	add	x0, x29, #16
-	add	x0, x0, #0
-	ldr	x4, [x0]
+	ldr	x5, [x29, 24]
+	ldr	x4, [x29, 16]
 	mov	w3, #3
 	mov	w2, #2
 	mov	w1, #1

@@ -13,7 +13,7 @@ shr:
 	movl %ecx, (%rdx)
 	movl %esi, %ecx
 	shrl %cl, %eax
-	cmpl $0, %eax
+	testl %eax, %eax
 	jnz Lbb2
 	movl $2, %eax
 	jmp Lbb3
@@ -40,7 +40,7 @@ sar:
 	movl %ecx, (%rdx)
 	movl %esi, %ecx
 	sarl %cl, %eax
-	cmpl $0, %eax
+	testl %eax, %eax
 	jnz Lbb6
 	movl $2, %eax
 	jmp Lbb7
@@ -67,7 +67,7 @@ shll:
 	movq %rcx, (%rdx)
 	movl %esi, %ecx
 	shlq %cl, %rax
-	cmpq $0, %rax
+	testq %rax, %rax
 	jnz Lbb10
 	movl $2, %eax
 	jmp Lbb11
@@ -94,7 +94,7 @@ zero:
 	movl %ecx, (%rdx)
 	movl %esi, %ecx
 	shrl %cl, %eax
-	cmpl $0, %eax
+	testl %eax, %eax
 	jnz Lbb14
 	movl $2, %eax
 	jmp Lbb15

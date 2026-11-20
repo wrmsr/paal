@@ -26,12 +26,12 @@ main:
 	subq $-32, %rsp
 	movl -4(%rbp), %eax
 	cmpl $1, %eax
-	jz Lbb4
+	jz Lbb3
 	subq $32, %rsp
 	callq abort
 	subq $-32, %rsp
-Lbb4:
-	movl $0, %eax
+Lbb3:
+	xorl %eax, %eax
 	leave
 	ret
 /* end function main */

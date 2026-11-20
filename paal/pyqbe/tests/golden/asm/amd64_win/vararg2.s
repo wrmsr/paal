@@ -19,7 +19,7 @@ qbeprint0:
 	movq %rax, -32(%rbp)
 Lbb1:
 	movsbl (%rsi), %eax
-	cmpl $0, %eax
+	testl %eax, %eax
 	jz Lbb5
 	addq $3, %rsi
 	cmpl $103, %eax
@@ -95,13 +95,13 @@ qbeprint1:
 	leaq 1(%rdx), %rsi
 	leaq 32(%rbp), %rax
 	movq %rax, -32(%rbp)
-Lbb10:
+Lbb8:
 	movsbl (%rsi), %eax
-	cmpl $0, %eax
-	jz Lbb14
+	testl %eax, %eax
+	jz Lbb12
 	addq $3, %rsi
 	cmpl $103, %eax
-	jz Lbb13
+	jz Lbb11
 	movq -32(%rbp), %rax
 	movl (%rax), %edx
 	addq $8, %rax
@@ -110,8 +110,8 @@ Lbb10:
 	leaq -40(%rbp), %rcx
 	callq printf
 	subq $-32, %rsp
-	jmp Lbb10
-Lbb13:
+	jmp Lbb8
+Lbb11:
 	movq -32(%rbp), %rax
 	movsd (%rax), %xmm1
 	addq $8, %rax
@@ -121,8 +121,8 @@ Lbb13:
 	movq %xmm1, %rdx
 	callq printf
 	subq $-32, %rsp
-	jmp Lbb10
-Lbb14:
+	jmp Lbb8
+Lbb12:
 	subq $32, %rsp
 	leaq -36(%rbp), %rcx
 	callq puts
@@ -174,13 +174,13 @@ qbeprint2:
 	leaq 1(%rdx), %rsi
 	leaq 32(%rbp), %rax
 	movq %rax, -32(%rbp)
-Lbb19:
+Lbb15:
 	movsbl (%rsi), %eax
-	cmpl $0, %eax
-	jz Lbb23
+	testl %eax, %eax
+	jz Lbb19
 	addq $3, %rsi
 	cmpl $103, %eax
-	jz Lbb22
+	jz Lbb18
 	movq -32(%rbp), %rax
 	movl (%rax), %edx
 	addq $8, %rax
@@ -189,8 +189,8 @@ Lbb19:
 	leaq -40(%rbp), %rcx
 	callq printf
 	subq $-32, %rsp
-	jmp Lbb19
-Lbb22:
+	jmp Lbb15
+Lbb18:
 	movq -32(%rbp), %rax
 	movsd (%rax), %xmm1
 	addq $8, %rax
@@ -200,8 +200,8 @@ Lbb22:
 	movq %xmm1, %rdx
 	callq printf
 	subq $-32, %rsp
-	jmp Lbb19
-Lbb23:
+	jmp Lbb15
+Lbb19:
 	subq $32, %rsp
 	leaq -36(%rbp), %rcx
 	callq puts
@@ -247,20 +247,20 @@ qbeprint3:
 	movq %rsp, %rbp
 	subq $56, %rsp
 	pushq %rsi
-	movq 48(%rbp), %rax
+	movq 48(%rbp), %rsi
 	movl $2122789, -40(%rbp)
 	movl $2123557, -44(%rbp)
 	movl $0, -36(%rbp)
-	leaq 1(%rax), %rsi
+	addq $1, %rsi
 	leaq 56(%rbp), %rax
 	movq %rax, -32(%rbp)
-Lbb28:
+Lbb22:
 	movsbl (%rsi), %eax
-	cmpl $0, %eax
-	jz Lbb32
+	testl %eax, %eax
+	jz Lbb26
 	addq $3, %rsi
 	cmpl $103, %eax
-	jz Lbb31
+	jz Lbb25
 	movq -32(%rbp), %rax
 	movl (%rax), %edx
 	addq $8, %rax
@@ -269,8 +269,8 @@ Lbb28:
 	leaq -40(%rbp), %rcx
 	callq printf
 	subq $-32, %rsp
-	jmp Lbb28
-Lbb31:
+	jmp Lbb22
+Lbb25:
 	movq -32(%rbp), %rax
 	movsd (%rax), %xmm1
 	addq $8, %rax
@@ -280,8 +280,8 @@ Lbb31:
 	movq %xmm1, %rdx
 	callq printf
 	subq $-32, %rsp
-	jmp Lbb28
-Lbb32:
+	jmp Lbb22
+Lbb26:
 	subq $32, %rsp
 	leaq -36(%rbp), %rcx
 	callq puts
@@ -328,20 +328,20 @@ qbeprint4:
 	movq %rsp, %rbp
 	subq $56, %rsp
 	pushq %rsi
-	movq 64(%rbp), %rax
+	movq 64(%rbp), %rsi
 	movl $2122789, -40(%rbp)
 	movl $2123557, -44(%rbp)
 	movl $0, -36(%rbp)
-	leaq 1(%rax), %rsi
+	addq $1, %rsi
 	leaq 72(%rbp), %rax
 	movq %rax, -32(%rbp)
-Lbb37:
+Lbb29:
 	movsbl (%rsi), %eax
-	cmpl $0, %eax
-	jz Lbb41
+	testl %eax, %eax
+	jz Lbb33
 	addq $3, %rsi
 	cmpl $103, %eax
-	jz Lbb40
+	jz Lbb32
 	movq -32(%rbp), %rax
 	movl (%rax), %edx
 	addq $8, %rax
@@ -350,8 +350,8 @@ Lbb37:
 	leaq -40(%rbp), %rcx
 	callq printf
 	subq $-32, %rsp
-	jmp Lbb37
-Lbb40:
+	jmp Lbb29
+Lbb32:
 	movq -32(%rbp), %rax
 	movsd (%rax), %xmm1
 	addq $8, %rax
@@ -361,8 +361,8 @@ Lbb40:
 	movq %xmm1, %rdx
 	callq printf
 	subq $-32, %rsp
-	jmp Lbb37
-Lbb41:
+	jmp Lbb29
+Lbb33:
 	subq $32, %rsp
 	leaq -36(%rbp), %rcx
 	callq puts
@@ -408,20 +408,20 @@ qbeprint5:
 	movq %rsp, %rbp
 	subq $56, %rsp
 	pushq %rsi
-	movq 112(%rbp), %rax
+	movq 112(%rbp), %rsi
 	movl $2122789, -40(%rbp)
 	movl $2123557, -44(%rbp)
 	movl $0, -36(%rbp)
-	leaq 1(%rax), %rsi
+	addq $1, %rsi
 	leaq 120(%rbp), %rax
 	movq %rax, -32(%rbp)
-Lbb46:
+Lbb36:
 	movsbl (%rsi), %eax
-	cmpl $0, %eax
-	jz Lbb50
+	testl %eax, %eax
+	jz Lbb40
 	addq $3, %rsi
 	cmpl $103, %eax
-	jz Lbb49
+	jz Lbb39
 	movq -32(%rbp), %rax
 	movl (%rax), %edx
 	addq $8, %rax
@@ -430,8 +430,8 @@ Lbb46:
 	leaq -40(%rbp), %rcx
 	callq printf
 	subq $-32, %rsp
-	jmp Lbb46
-Lbb49:
+	jmp Lbb36
+Lbb39:
 	movq -32(%rbp), %rax
 	movsd (%rax), %xmm1
 	addq $8, %rax
@@ -441,8 +441,8 @@ Lbb49:
 	movq %xmm1, %rdx
 	callq printf
 	subq $-32, %rsp
-	jmp Lbb46
-Lbb50:
+	jmp Lbb36
+Lbb40:
 	subq $32, %rsp
 	leaq -36(%rbp), %rcx
 	callq puts
@@ -489,20 +489,20 @@ qbeprint6:
 	movq %rsp, %rbp
 	subq $56, %rsp
 	pushq %rsi
-	movq 176(%rbp), %rax
+	movq 176(%rbp), %rsi
 	movl $2122789, -40(%rbp)
 	movl $2123557, -44(%rbp)
 	movl $0, -36(%rbp)
-	leaq 1(%rax), %rsi
+	addq $1, %rsi
 	leaq 184(%rbp), %rax
 	movq %rax, -32(%rbp)
-Lbb55:
+Lbb43:
 	movsbl (%rsi), %eax
-	cmpl $0, %eax
-	jz Lbb59
+	testl %eax, %eax
+	jz Lbb47
 	addq $3, %rsi
 	cmpl $103, %eax
-	jz Lbb58
+	jz Lbb46
 	movq -32(%rbp), %rax
 	movl (%rax), %edx
 	addq $8, %rax
@@ -511,8 +511,8 @@ Lbb55:
 	leaq -40(%rbp), %rcx
 	callq printf
 	subq $-32, %rsp
-	jmp Lbb55
-Lbb58:
+	jmp Lbb43
+Lbb46:
 	movq -32(%rbp), %rax
 	movsd (%rax), %xmm1
 	addq $8, %rax
@@ -522,8 +522,8 @@ Lbb58:
 	movq %xmm1, %rdx
 	callq printf
 	subq $-32, %rsp
-	jmp Lbb55
-Lbb59:
+	jmp Lbb43
+Lbb47:
 	subq $32, %rsp
 	leaq -36(%rbp), %rcx
 	callq puts
@@ -570,20 +570,20 @@ qbeprint7:
 	movq %rsp, %rbp
 	subq $56, %rsp
 	pushq %rsi
-	movq 88(%rbp), %rax
+	movq 88(%rbp), %rsi
 	movl $2122789, -40(%rbp)
 	movl $2123557, -44(%rbp)
 	movl $0, -36(%rbp)
-	leaq 1(%rax), %rsi
+	addq $1, %rsi
 	leaq 96(%rbp), %rax
 	movq %rax, -32(%rbp)
-Lbb64:
+Lbb50:
 	movsbl (%rsi), %eax
-	cmpl $0, %eax
-	jz Lbb68
+	testl %eax, %eax
+	jz Lbb54
 	addq $3, %rsi
 	cmpl $103, %eax
-	jz Lbb67
+	jz Lbb53
 	movq -32(%rbp), %rax
 	movl (%rax), %edx
 	addq $8, %rax
@@ -592,8 +592,8 @@ Lbb64:
 	leaq -40(%rbp), %rcx
 	callq printf
 	subq $-32, %rsp
-	jmp Lbb64
-Lbb67:
+	jmp Lbb50
+Lbb53:
 	movq -32(%rbp), %rax
 	movsd (%rax), %xmm1
 	addq $8, %rax
@@ -603,8 +603,8 @@ Lbb67:
 	movq %xmm1, %rdx
 	callq printf
 	subq $-32, %rsp
-	jmp Lbb64
-Lbb68:
+	jmp Lbb50
+Lbb54:
 	subq $32, %rsp
 	leaq -36(%rbp), %rcx
 	callq puts

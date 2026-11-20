@@ -3,11 +3,8 @@
 .globl _slt
 _slt:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	cmp	w0, w1
 	cset	w0, lt
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function slt */
 
@@ -16,11 +13,8 @@ _slt:
 .globl _sle
 _sle:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	cmp	w0, w1
 	cset	w0, le
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function sle */
 
@@ -29,11 +23,8 @@ _sle:
 .globl _sgt
 _sgt:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	cmp	w0, w1
 	cset	w0, gt
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function sgt */
 
@@ -42,11 +33,8 @@ _sgt:
 .globl _sge
 _sge:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	cmp	w0, w1
 	cset	w0, ge
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function sge */
 
@@ -55,11 +43,8 @@ _sge:
 .globl _ult
 _ult:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	cmp	w0, w1
 	cset	w0, cc
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function ult */
 
@@ -68,11 +53,8 @@ _ult:
 .globl _ule
 _ule:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	cmp	w0, w1
 	cset	w0, ls
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function ule */
 
@@ -81,11 +63,8 @@ _ule:
 .globl _ugt
 _ugt:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	cmp	w0, w1
 	cset	w0, hi
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function ugt */
 
@@ -94,11 +73,8 @@ _ugt:
 .globl _uge
 _uge:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	cmp	w0, w1
 	cset	w0, cs
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function uge */
 
@@ -107,11 +83,8 @@ _uge:
 .globl _eq
 _eq:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	cmp	w0, w1
 	cset	w0, eq
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function eq */
 
@@ -120,11 +93,8 @@ _eq:
 .globl _ne
 _ne:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	cmp	w0, w1
 	cset	w0, ne
-	ldp	x29, x30, [sp], 16
 	ret
 /* end function ne */
 

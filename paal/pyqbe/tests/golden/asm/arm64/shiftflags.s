@@ -3,8 +3,6 @@
 .globl shr
 shr:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	sub	w1, w1, w2
 	str	w1, [x0]
 	lsr	w0, w3, w4
@@ -14,7 +12,6 @@ shr:
 .L2:
 	mov	w0, #1
 .L3:
-	ldp	x29, x30, [sp], 16
 	ret
 .type shr, @function
 .size shr, .-shr
@@ -25,8 +22,6 @@ shr:
 .globl sar
 sar:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	sub	w1, w1, w2
 	str	w1, [x0]
 	asr	w0, w3, w4
@@ -36,7 +31,6 @@ sar:
 .L6:
 	mov	w0, #1
 .L7:
-	ldp	x29, x30, [sp], 16
 	ret
 .type sar, @function
 .size sar, .-sar
@@ -47,8 +41,6 @@ sar:
 .globl shll
 shll:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	sub	x1, x1, x2
 	str	x1, [x0]
 	lsl	x0, x3, x4
@@ -58,7 +50,6 @@ shll:
 .L10:
 	mov	w0, #1
 .L11:
-	ldp	x29, x30, [sp], 16
 	ret
 .type shll, @function
 .size shll, .-shll
@@ -69,8 +60,6 @@ shll:
 .globl zero
 zero:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	sub	w1, w1, w2
 	str	w1, [x0]
 	lsr	w0, w3, w4
@@ -80,7 +69,6 @@ zero:
 .L14:
 	mov	w0, #1
 .L15:
-	ldp	x29, x30, [sp], 16
 	ret
 .type zero, @function
 .size zero, .-zero
@@ -91,8 +79,6 @@ zero:
 .globl con
 con:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
 	sub	w1, w1, w2
 	str	w1, [x0]
 	lsr	w0, w3, #3
@@ -102,7 +88,6 @@ con:
 .L18:
 	mov	w0, #1
 .L19:
-	ldp	x29, x30, [sp], 16
 	ret
 .type con, @function
 .size con, .-con

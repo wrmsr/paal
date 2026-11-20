@@ -3,25 +3,23 @@
 .globl f
 f:
 	hint	#34
-	stp	x29, x30, [sp, -16]!
-	mov	x29, sp
-	mov	w16, #0
-	mov	w15, #0
-	mov	w14, #0
-	mov	w13, #0
-	mov	w12, #0
-	mov	w11, #0
-	mov	w10, #0
-	mov	w9, #0
-	mov	w8, #0
-	mov	w7, #0
-	mov	w6, #0
-	mov	w5, #0
-	mov	w4, #0
-	mov	w3, #0
-	mov	w2, #0
-	mov	w1, #0
-.L2:
+	movz	w16, #0
+	movz	w15, #0
+	movz	w14, #0
+	movz	w13, #0
+	movz	w12, #0
+	movz	w11, #0
+	movz	w10, #0
+	movz	w9, #0
+	movz	w8, #0
+	movz	w7, #0
+	movz	w6, #0
+	movz	w5, #0
+	movz	w4, #0
+	movz	w3, #0
+	movz	w2, #0
+	movz	w1, #0
+.L1:
 	add	w1, w1, #1
 	add	w2, w2, #2
 	add	w3, w3, #3
@@ -39,7 +37,7 @@ f:
 	add	w15, w15, #15
 	add	w16, w16, #16
 	sub	w0, w0, #1
-	cbnz	w0, .L2
+	cbnz	w0, .L1
 	add	w0, w1, w2
 	add	w0, w3, w0
 	add	w0, w4, w0
@@ -55,7 +53,6 @@ f:
 	add	w0, w14, w0
 	add	w0, w15, w0
 	add	w0, w16, w0
-	ldp	x29, x30, [sp], 16
 	ret
 .type f, @function
 .size f, .-f

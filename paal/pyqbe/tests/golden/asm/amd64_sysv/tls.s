@@ -35,51 +35,51 @@ main:
 	pushq %rbp
 	movq %rsp, %rbp
 	subq $16, %rsp
-	movl $0, %ecx
+	xorl %ecx, %ecx
 	leaq thread(%rip), %rdx
-	movl $0, %esi
+	xorl %esi, %esi
 	leaq -16(%rbp), %rdi
 	callq pthread_create
 	movq -16(%rbp), %rdi
 	leaq -8(%rbp), %rsi
 	callq pthread_join
 	movl %fs:i@tpoff, %edx
-	movl $0, %esi
+	xorl %esi, %esi
 	leaq fmti(%rip), %rdi
-	movl $0, %eax
+	xorl %eax, %eax
 	callq printf
 	movl -8(%rbp), %edx
 	movl $1, %esi
 	leaq fmti(%rip), %rdi
-	movl $0, %eax
+	xorl %eax, %eax
 	callq printf
 	callq xaddr
 	movl (%rax), %edx
-	movl $0, %esi
+	xorl %esi, %esi
 	leaq fmtx(%rip), %rdi
-	movl $0, %eax
+	xorl %eax, %eax
 	callq printf
 	callq xaddroff4
 	movl (%rax), %edx
 	movl $4, %esi
 	leaq fmtx(%rip), %rdi
-	movl $0, %eax
+	xorl %eax, %eax
 	callq printf
 	movl $8, %edi
 	callq xaddroff
 	movl (%rax), %edx
 	movl $8, %esi
 	leaq fmtx(%rip), %rdi
-	movl $0, %eax
+	xorl %eax, %eax
 	callq printf
 	movl $3, %edi
 	callq xvalcnt
 	movq %rax, %rdx
 	movl $12, %esi
 	leaq fmtx(%rip), %rdi
-	movl $0, %eax
+	xorl %eax, %eax
 	callq printf
-	movl $0, %eax
+	xorl %eax, %eax
 	leave
 	ret
 .type main, @function
