@@ -255,6 +255,10 @@ Take them on a machine that is not saturated, or twice):
 | `./python x/hirgeneric.py <program>`, `x/hirwhynot.py`, `x/hirsteps.py`, `x/hircensus.py` | what stays a bytecode instruction in hir's code, by opcode (static); why bodies were not spliced; instructions per loop trip; what hir takes of the bench suites; what one call / await / `async with` costs |
 
 - json_stream's count for the built-in tier itself moves 3% between runs; the others' by half a per cent.
+- **"Did this change the generated code?" is a footprint question, not a timing one** (docs/83):
+  `./python x/hirvary.py <programs> --foot --jobs 4 --repeat 1 "before=@W;" after=` (`W` a worktree of the other
+  commit). Where the code is the same, a stepped request's generated-code instructions are equal or within 0.2%
+  (what each process happened to compile). Timing needed three runs to say the same of a 1% median.
 - Measure **one request** (`fn(1)`), not a whole bench call (minutes of single-stepping).
 - The footprint tool forks: stop the compile threads (`paal.runtime.shutdown_runtime()` - *not* `paal.shutdown()`,
   which uninstalls) and `gc.collect()` before the measured call, or the fork frees their queues inside it.
