@@ -45,7 +45,6 @@ def _load_tuple_item(e: Emitter, op: LoadTupleItem) -> MirValue | None:
     return out
 
 
-
 @lowers(StoreField)
 def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
     # CPython's STORE_ATTR_INSTANCE_VALUE / STORE_ATTR_SLOT, in a helper: they lock the object and publish with a

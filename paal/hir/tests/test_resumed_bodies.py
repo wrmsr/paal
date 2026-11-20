@@ -244,7 +244,6 @@ def test_a_body_that_never_goes_on_stops_being_spliced() -> None:
         assert cold_call(empty, 3) == [0, 1, 2] and cold_call(box(5), 3) == 5
 
 
-
 _STORES = """
 import sys
 

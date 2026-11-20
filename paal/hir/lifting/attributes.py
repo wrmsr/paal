@@ -418,4 +418,3 @@ class AttributeRules:
             lf.release(instr, [owner.value])
         lf.ran_python(lf.after(instr))
         return True
-

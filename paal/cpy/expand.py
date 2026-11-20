@@ -93,8 +93,6 @@ def _imm32(v: int) -> int:
     return v - (1 << 32) if v & 0x8000_0000 else v
 
 
-
-
 class Expander:
     """Rebuilds a function's blocks, splitting them wherever an expansion needs control flow."""
 

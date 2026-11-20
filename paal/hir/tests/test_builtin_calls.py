@@ -140,4 +140,3 @@ def test_the_call_is_an_instruction_of_the_graph(name, args, op) -> None:
         graph = graph_of(fn)
         fn(*args)
     assert op in graph and 'Generic CALL' not in graph, graph
-

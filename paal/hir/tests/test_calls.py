@@ -394,7 +394,6 @@ def test_arguments_and_results_keep_their_counts() -> None:
     assert before == after, (before, after)
 
 
-
 def test_keyword_calls_are_the_interpreters_on_every_way_out() -> None:
     src = """
 def scaled(xs, k=2, extra=0):

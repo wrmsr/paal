@@ -51,10 +51,6 @@ from ...utils import check
 ##
 
 
-
-
-
-
 class Layout(ta.NamedTuple):
     """This build's offsets and constants, as the runtime reads them off the headers (_rt.get_entry_layout)."""
 

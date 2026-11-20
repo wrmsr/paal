@@ -1463,6 +1463,7 @@ class Lowerer(Emitter):
 
         done: set[int] = set()
         emitted = 0
+
         # (a landing pad's handler block, and what leaving does, can each ask for more of the other)
         def targets() -> set[int]:
             return {p.handler.target for p in self._pad_specs}

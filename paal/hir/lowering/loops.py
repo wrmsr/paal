@@ -243,7 +243,6 @@ _TYPES: ta.Mapping[str, ta.Callable[[], int]] = {
 }
 
 
-
 @lowers(BackEdge)
 def _back_edge(e: Emitter, op: BackEdge) -> MirValue | None:
     # The built-in tier's (docs/40, docs/41), on this engine's frame. Three tests, three branches: the breaker is

@@ -169,7 +169,7 @@ CASES: list[tuple[ta.Any, list, list]] = [
     (store_number, [(lambda: (Rec(1), 5))], [(lambda: (Rec(1), 2.5)), (lambda: (Rec(1), 'x')), (lambda: (None, 1))]),
     (replace_loud, [(lambda: (Rec(1),))], [(lambda: (Slotted(1),)), (lambda: (Watched(1),))]),
     (drop, [(lambda: (Rec(1),))], [(lambda: (_without_v(),)), (lambda: (Slotted(1),)), (lambda: (_with_dict(),)),
-                                  (lambda: (3,))]),
+                                   (lambda: (3,))]),
     (drop_named, [(lambda: (Rec(1),)), (lambda: (_without_v(),))], [(lambda: (Slotted(1),)), (lambda: (3,))]),
     (drop_in_a_loop, [(lambda: ([Rec(1), _without_v(), Rec(2)],))], [(lambda: ([],)), (lambda: ([Slotted(1), 3],))]),
     (clear, [(lambda: (_cached(),)), (lambda: (Rec(1),))], [(lambda: (Slotted(1),)), (lambda: (3,))]),

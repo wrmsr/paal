@@ -11,19 +11,20 @@ pip==26.3
 
 flake8-pyproject==1.2.4
 flake8==7.5.0
-ruff==0.17.5
+ruff==0.17.6
 
 mypy==2.4.1
 
 pytest==9.0.3
+pytest-timeout==2.4.0
 pytest-xdist==3.8.0
 
 
 ##
 
 
-omcore==0.0.72
-omdev==0.0.72
+omcore==0.0.74
+omdev==0.0.74
 
 ## Intentionally excluded to force pure-python codepaths
 # omcore[cext,mypyc,plus]

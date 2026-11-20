@@ -33,7 +33,6 @@ class Profile(Abstract):
 
         raise NotImplementedError
 
-
     @abc.abstractmethod
     def called_instance(self, offset: int) -> type | None:
         """

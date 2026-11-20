@@ -292,4 +292,3 @@ def test_replace_is_dataclasses_replace() -> None:
 
     with pytest.raises(TypeError):
         replace(WithInitVar(1))
-
