@@ -12,6 +12,20 @@ What the graph has no instruction of its own for is a *generic* instruction: the
 as the interpreter runs it (`lowering.generic`), on a frame brought up to date for it. So an instruction has a place
 here from the start, and a typed instruction is an optimization of one - never a precondition for compiling.
 
-The engine is its own from the bytecode to the MIR (docs/83): it imports nothing of the built-in tier's
-(paal.baseline), and nothing that does (tests/test_independence.py).
+The engine is its own from the first compile of a function to the last (docs/83, docs/84): it imports nothing of
+the built-in tiers' (paal.baseline), nothing that does, and a session of it loads none of them
+(tests/test_independence.py).
+
+Where things are:
+
+- `ir`: the graph - values, instructions, frame states, the verifier and the printer.
+- `lifting`: bytecode to graph (`lifter`), with the rule families that type instructions (`attributes`, `calls`,
+  `leaves`) and what a site can be typed as, given a type (`plans`).
+- `passes`: graph to graph.
+- `lowering`: graph to MIR - a rule a kind of instruction (`rules`), the function around them (`mirlowering`).
+- `profiling`: what the engine records of running code and how it reads it back - and what the lifter asks of
+  it (`profile`). A kind of profiling is one module there (`profiling/__init__.py` says how to add one).
+- `runtime`: the tiers as a table of policies (`tiers`), what one compile is made from (`compiling.Inputs`), and
+  the engine that takes a function from tier to tier (`engine`).
+- `testing`, `tests`: `testing.check` holds a function to the interpreter on every way out, in every tier.
 """

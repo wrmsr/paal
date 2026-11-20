@@ -1,19 +1,19 @@
 """
 What is known of how a function has run, as the lifter asks for it.
 
-A `Profile` answers one thing: what a kind of profiling (profiling.probes) found at an instruction - `read`. The
+A `Profile` answers one thing: what a kind of profiling (probes) found at an instruction - `read`. The
 questions the lifter's rules ask most are put here in their terms, each a reading of a probe or two. Where the
-answers come from is a profile's business: this engine's own recording (profiling.reading), and whatever else
-knows something of the same instructions.
+answers come from is a profile's business: this engine's own recording (reading), the interpreter's own
+specialization (hints), whatever else knows something of the same instructions.
 """
 import abc
 import typing as ta
 
 from ...utils.abstract import Abstract
-from ..profiling.kinds.callees import Callees
-from ..profiling.kinds.operand_types import OperandTypes
-from ..profiling.kinds.receivers import Receivers
-from ..profiling.probes import Probe
+from .kinds.callees import Callees
+from .kinds.operand_types import OperandTypes
+from .kinds.receivers import Receivers
+from .probes import Probe
 
 
 T = ta.TypeVar('T')

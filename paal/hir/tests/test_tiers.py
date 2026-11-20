@@ -98,10 +98,16 @@ def test_what_the_first_tier_cannot_compile_is_the_interpreters(monkeypatch) -> 
     with hir_session():
         refused = get_engine('hir').refused  # type: ignore[attr-defined]
         before = refused.get('test', 0)
-        for _ in range(6):
+        for _ in range(3):
             assert [total([1, 2, 3], 2) for _ in range(10)] == [12] * 10
             assert wait_jit_idle()
-        assert refused.get('test', 0) == before + 1  # (asked once: a failed code object is not asked about again)
+        # (one request: the compile tried from the interpreter's hints, where it had any, and then from nothing)
+        tried = refused.get('test', 0) - before
+        assert tried in (1, 2), refused
+        for _ in range(3):  # ... and a failed code object is not asked about again
+            assert [total([1, 2, 3], 2) for _ in range(10)] == [12] * 10
+            assert wait_jit_idle()
+        assert refused.get('test', 0) - before == tried
         assert get_compiled_metadata(total) is None
         failure = get_compile_failure(total)
         assert failure is not None and failure.reason == 'test', failure

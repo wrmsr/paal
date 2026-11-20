@@ -1,7 +1,5 @@
 """A code object to native code through the graph: lift, the passes, lower, the shared back end."""
-import ctypes
 import dataclasses as dc
-import sys
 import types
 import typing as ta
 
@@ -37,6 +35,9 @@ from ..ir.verifying import verify
 from ..lifting.calls import BUILTIN_KINDS
 from ..lifting.errors import HirUnsupportedError
 from ..lifting.lifter import lift
+from ..lifting.plans import NO_CALL_PLANS
+from ..lifting.plans import CallPlans
+from ..lifting.plans import SitePlans
 from ..lifting.tracking import NO_SPLICED_SITES
 from ..lifting.tracking import SplicedSites
 from ..lowering import generic
@@ -47,12 +48,11 @@ from ..lowering.entries import stubs
 from ..lowering.mirlowering import Lowerer
 from ..passes.base import Pass
 from ..passes.pipelines import default_passes
-from ..profiles.plans import NO_CALL_PLANS
-from ..profiles.plans import CallPlans
-from ..profiles.plans import SitePlans
-from ..profiles.sites import EmptyProfile
-from ..profiles.sites import Profile
 from ..profiling.hints import InterpreterHints
+from ..profiling.kinds.executions import Executions
+from ..profiling.probes import the
+from ..profiling.profile import EmptyProfile
+from ..profiling.profile import Profile
 from ..profiling.reading import RecordedProfile
 from ..profiling.reading import SiteReadout
 from ..profiling.recording import Recording
@@ -159,30 +159,6 @@ class Forcing:
     side: int | None = None  # this one, of those with a path of their own for what may run Python, always takes it
 
 
-class SiteCounts:
-    """
-    The executions of the sites a compile counts (docs/81): a word a site, which the code adds to (ops.CountSite)
-    and the engine reads when it next looks at the function. Kept with the code's metadata: the code holds the
-    words' address.
-    """
-
-    def __init__(self, sites: ta.Sequence[int]) -> None:
-        super().__init__()
-
-        self.sites = tuple(sites)
-        self._buf = bytearray(8 * len(self.sites))
-        self._view = (ctypes.c_char * len(self._buf)).from_buffer(self._buf)  # (pins the bytearray)
-        self.addr = ctypes.addressof(self._view)
-
-    def read(self) -> dict[int, int]:
-        """Site (the offset of the instruction spliced) -> how many times it has run."""
-
-        return {
-            site: int.from_bytes(self._buf[8 * at:8 * at + 8], sys.byteorder)
-            for at, site in enumerate(self.sites)
-        }
-
-
 @dc.dataclass(frozen=True, kw_only=True)
 class Inputs:
     """
@@ -200,7 +176,8 @@ class Inputs:
     # the globals and builtins the code is compiled for, and what `plan_sites` made of its calls
     dicts: tuple[dict, dict] | None = None
     site_plans: SitePlans | None = None
-    # a frame that is looked at whenever Python runs; instructions lifted as themselves; the spliced sites counted
+    # a frame that is looked at whenever Python runs; instructions lifted as themselves; what the engine says of
+    # the sites whose bodies are spliced in
     observed: bool = False
     despecialize: ta.AbstractSet[int] = frozenset()
     spliced: SplicedSites = NO_SPLICED_SITES
@@ -236,7 +213,11 @@ def made_from(
         return pictures[callee]
 
     probes = tier.probes()
-    counts = md.get('site_counts')
+    only: dict[str, frozenset[int]] = {}
+    if (counted := md.get('counted_sites')):
+        # (code made to count some of its sites' executions - docs/81)
+        probes = (*probes, the(Executions))
+        only[Executions.name] = frozenset(counted)
     return Inputs(
         tier=tier,
         profile=(
@@ -245,12 +226,12 @@ def made_from(
             EmptyProfile()
         ),
         profiles=profiles if tier.speculates else None,
-        recording=Recording(probes, store) if probes else None,
+        recording=Recording(probes, store, only) if probes else None,
         dicts=dicts if tier.speculates else None,
         site_plans=site_plans,
         observed=bool(md.get('observed')),
         despecialize=frozenset(md.get('despecialized', ())),
-        spliced=SplicedSites(counts.sites if counts is not None else (), frozenset(md.get('quiet_sites', ()))),
+        spliced=SplicedSites(frozenset(md.get('quiet_sites', ()))),
     )
 
 
@@ -295,7 +276,6 @@ def generate(
         passes: ta.Sequence[Pass] | None = None,
         force: Forcing | None = None,
         direct_entries: bool = False,
-        site_counts: int | None = None,
 ) -> Generated:
     """
     The machine code for `code` on `target` (the native one unless said - the code only runs there). Raises
@@ -328,7 +308,6 @@ def generate(
         force_leave=force.leave if force is not None else None,
         force_side=force.side if force is not None else None,
         direct_entries=direct_entries,
-        site_counts=site_counts,
     )
     try:
         ir = lowerer.lower()
@@ -356,11 +335,7 @@ def compile_code(
     """`generate` for the native target, as executable memory and the metadata the runtime keeps with it."""
 
     tier, spliced, site_plans = made.tier, made.spliced, made.site_plans
-    # (code made to count its spliced sites' executions - docs/81 - adds to words kept with it)
-    counts = SiteCounts(spliced.counted) if spliced.counted else None
-    gen = generate(
-        code, made, force=force, direct_entries=direct_entries,
-        site_counts=counts.addr if counts is not None else None)
+    gen = generate(code, made, force=force, direct_entries=direct_entries)
     # Where the code can leave for the interpreter, by the instruction the interpreter then goes on from - which is
     # how the runtime counts a leave. Two kinds, told apart because what a storm at each asks for differs: a guard
     # that nothing took a frame object while Python ran (the answer is the lifter's `observed`), and everything
@@ -395,10 +370,11 @@ def compile_code(
         'observed': gen.graph.observed,
         'despecialized': tuple(sorted(gen.graph.despecialized)),
         # the sites spliced with ways out of their own; those whose ways out are no longer counted; and, in code
-        # made to count, the counts (docs/81)
+        # made to count their executions, which it counts (docs/81)
         'spliced_sites': tuple(sorted(gen.graph.spliced)),
         'quiet_sites': tuple(sorted(spliced.quiet)),
-        'site_counts': counts,
+        'counted_sites': tuple(sorted(
+            made.recording.only.get(Executions.name, ()) if made.recording is not None else ())),
         'frame_guards': tuple(sorted(frame_guards)),
         'site_leaves': tuple(sorted(site_leaves)),
         'body_cells': gen.body_cells,

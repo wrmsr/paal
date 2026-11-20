@@ -70,7 +70,6 @@ from ..ir.ops import Const
 from ..ir.ops import ConstBool
 from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
-from ..ir.ops import CountSite
 from ..ir.ops import Dup
 from ..ir.ops import FloatBinary
 from ..ir.ops import FloatCompare
@@ -106,16 +105,16 @@ from ..ir.states import FrameState
 from ..ir.states import StackEntry
 from ..ir.values import Phi
 from ..ir.values import Value
-from ..profiles.plans import NO_CALL_PLANS
-from ..profiles.plans import CallPlans
-from ..profiles.sites import EmptyProfile
-from ..profiles.sites import Profile
+from ..profiling.profile import EmptyProfile
+from ..profiling.profile import Profile
 from ..profiling.recording import Recorder
 from ..profiling.recording import Recording
 from .attributes import AttributeRules
 from .calls import CallRules
 from .errors import HirUnsupportedError
 from .leaves import LeafRules
+from .plans import NO_CALL_PLANS
+from .plans import CallPlans
 from .rules import Lifting
 from .tracking import NO_FINALIZER
 from .tracking import NO_SPLICED_SITES
@@ -1344,10 +1343,7 @@ class Lifter(Lifting):
                 self._graph.pins.append(default)
             ctx = Inline(call_state, code.co_argcount, depth, func, window=window)
             if depth == 1:
-                # (the engine's say of this site - docs/81: its executions counted, in code made for that; or its
-                # ways out not counted any more)
-                if instr.offset in self._spliced.counted:
-                    self._emit(CountSite(index=self._spliced.counted.index(instr.offset)))
+                # (the engine's say of this site - docs/81: its ways out are not counted any more)
                 ctx.quiet = instr.offset in self._spliced.quiet
                 # (the block the caller goes on at when the interpreter has finished the callee: reached, as the
                 # graph has it, by a branch never taken - the ways there are the body's ways out, which are no

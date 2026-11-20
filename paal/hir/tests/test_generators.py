@@ -6,6 +6,7 @@ ran the frame last, the other can run it next. What is typed between two yields 
 known of the frame before a yield is not known after it.
 """
 import asyncio
+import types
 
 import pytest
 
@@ -133,9 +134,13 @@ def test_matches_the_interpreter(fn, subject, typical, others) -> None:
 
 
 def test_a_number_stays_one_between_yields() -> None:
+    # (code of its own: `running`'s is what the tests above force every way out of - its leaves are counted
+    # against it, and a compile of it made after enough of them asks nothing of the frame: another shape. It
+    # failed for that, now and then, in a whole-suite run under load.)
+    fresh = types.FunctionType(running.__code__.replace(), running.__globals__, 'running')
     with hir_session():
-        drive(all_of, [(running, _FLOATS, 1.5)], until=running)
-        text = graph_of(running)
+        drive(all_of, [(fresh, _FLOATS, 1.5)], until=fresh)
+        text = graph_of(fresh)
         assert 'dispatch start' in text and '\n    yield' in text, text
         assert 'FloatBinary add' in text and 'FloatBinary mul' in text, text
         # the running total is a machine number round the loop, given its object where the frame is left

@@ -89,9 +89,10 @@ git add -A paal && ./python -m mypy paal 2>&1 | tail -1 | grep -q Success \
     && ./python -m ruff check paal 2>&1 | grep -q "All checks passed" && git commit -q -m "..."
 ```
 
-mypy is not optional: a `NameError` inside the lifter is an *engine error*, which sends the function to the
-built-in tier - nothing fails except a test that asks who compiled it. `get_engine('hir').refused` and `.errors`
-say what an engine gave up on and why; look at them before believing a hir number.
+mypy is not optional: a `NameError` inside the lifter is an *engine error*, which leaves the function in hir's first
+tier (or, from the first tier, in the interpreter) - nothing fails except a test that asks who compiled it.
+`get_engine('hir').refused` and `.errors` say what the engine gave up on and why, and `.by_tier` how many compiles
+each tier made; look at them (`./python x/hirrefused.py <program>`) before believing a hir number.
 
 ### Git
 
@@ -112,9 +113,11 @@ fully soaked at milestones and at the end.**
 1. **In the small.** For hir, `paal/hir/testing.check(fn, typical, others)` holds a function to the interpreter:
    the compiled outcome against the interpreter's on the typical arguments and on the ones that break its guards;
    then compiled once per instruction that can leave to the interpreter with that one forced to leave; once per
-   side path forced; and compiled `observed`. `graph_of(fn)` prints the graph (with the JIT off on the calling
-   thread - otherwise the session compiles the compiler). `drive(fn, argsets)` runs until the engine's code is
-   attached. Write the test with the feature; most bugs of a new instruction die here in seconds.
+   side path forced; compiled `observed`; and as the first tier makes it, from nothing and from the interpreter's
+   hints as they stand. `graph_of(fn)` prints the graph (with the JIT off on the calling thread - otherwise the
+   session compiles the compiler). `drive(fn, argsets)` runs until the code made from the profile is attached;
+   `record(fn, argsets)` runs it as first-tier code and hands back what was recorded. Write the test with the
+   feature; most bugs of a new instruction die here in seconds.
    - Tests that share a code object share its profile, its compiled code and its *deopt counts* across tests in a
      worker: give a test fresh code (`exec(compile(src, ...))`, or `types.FunctionType(fn.__code__.replace(), ...)`).
      Two tests failed only on emulated arm64, under another order, for exactly this - and two more only under the
@@ -127,10 +130,23 @@ fully soaked at milestones and at the end.**
    - Any per-local bitmask or "first N" structure gets a test at 31/32 and 63/64: a bare `jnz` on a 64-bit value
      tests its low 32 bits, and that left locals 32-63 wrong from docs/48 to docs/58 (write `cmp cnel x, 0` first; `jnz_nonnull`
      for pointers). An amd64 pass proves nothing here - `test` fuses on amd64 and not on arm64.
-   - **hir imports nothing of the built-in tier's** (docs/83): not `paal.baseline`, and nothing that imports it.
-     `paal/hir/tests/test_independence.py` fails on either, naming the chain. What both engines need goes in a
-     shared package (`paal/bytecode`, `paal/sites`, `paal/opinfo`, `paal/feedback`, `paal/cpy`, `paal/mir`); a
-     fast path the built-in tier has is written again as hir's own instruction, never borrowed.
+   - **hir imports nothing of the built-in tier's, and a session of it loads none of it** (docs/83, docs/84): not
+     `paal.baseline`, nothing that imports it, nothing left out. `paal/hir/tests/test_independence.py` fails on
+     any of the three, naming the chain. What both engines need goes in a shared package (`paal/bytecode`,
+     `paal/sites`, `paal/opinfo`, `paal/feedback`, `paal/cpy`, `paal/mir`, `paal/codedicts.py`); a fast path the
+     built-in tier has is written again as hir's own instruction, never borrowed. hir hands no function to
+     another engine: what its first tier refuses is the interpreter's, what a later tier refuses keeps its
+     first-tier code.
+   - **Where a thing goes in hir** (docs/84; `paal/hir/__init__.py` has the map). One concern, one place:
+     - *a new kind of profiling*: one module in `paal/hir/profiling/kinds/` (a `Probe`: which instructions and
+       operands, how many words, the recording code, the readout) and its name in `kinds/__init__.py`. Nothing in
+       the lifter, the lowering, the store or the engine. `profile.read(TheProbe, offset)` asks for it.
+     - *a new tier*: an entry in `paal/hir/runtime/tiers.py` (a `Tier`: made from the profile or not, from the
+       interpreter's hints or not, which kinds it records, when and what is next). The engine goes by the table.
+     - *what a compile is made from*: `runtime.compiling.Inputs`, one record; `made_from(md)` makes the same
+       compile again from a function's metadata (tests, tools - never by hand).
+     If a change of one of these kinds needs edits in more places than that, the structure has slipped: fix that
+     first.
 2. **Measured before committing** (section 5): four runs of `x/hirdiff.py`, four minutes. A typed `isinstance`
    committed unmeasured made one program 14% slower and threw away a validation round.
    **And timed before it is called better** (owner's rule since docs/80): `./python x/hirbench.py real --columns
@@ -175,9 +191,10 @@ Rerun alone before believing them, and do not judge timing tests on a machine yo
 - `paal/hir/tests/test_stores.py::test_the_instruction_is_the_engines_own[clear]` - a shape assertion, once in six
   runs under the heaviest load; with it, sometimes, its neighbour
   `test_a_cache_cleared_whether_or_not_it_was_filled_makes_no_exception` (the same function's code).
-- `paal/hir/tests/test_generators.py::test_a_number_stays_one_between_yields` with `--hir-refs 8` beside other
-  suites - the same kind: the graph it reads was compiled `observed`. Three validations of five (docs/82, docs/83);
-  never alone.
+- (`paal/hir/tests/test_generators.py::test_a_number_stays_one_between_yields` was here - four validations of
+  six. It read the graph of a function whose code the tests before it force every way out of, so that under a
+  whole suite's load the leaves counted against that code came to a storm and the compile it read was
+  `observed`. It has code of its own since docs/84. A shape assertion on shared code is this failure waiting.)
 - `paal/hir/tests/test_generators.py::test_a_coroutine_under_asyncio_runs_compiled` with `--hookless`: **always**
   (docs/80 section 8) - not a flake, a gap: with no hook a coroutine stepped by `_asyncio` is never counted.
 - `test_exceptions.py::test_deopt_inside_a_handler_reraises_in_the_interpreter` - the open flake of docs/42; the
@@ -253,6 +270,10 @@ Take them on a machine that is not saturated, or twice):
 | `./python x/hirsites.py [program ...]` | what became of the sites whose bodies hir spliced in: counted and kept (`quiet`), given up, still counting |
 | `./python x/hirarch.py <program> [top]` | hir's code for arm64 against amd64, function by function, statically: instructions, bytes, how much is constants put together |
 | `./python x/hirowners.py <program> [hir\|direct]` | whose the tracked objects' reference counts are after warm-up: this thread's, merged, another thread's |
+| `./python x/hirrefused.py <program>` | where each function ended up: by tier, compiles a tier, what was refused and why, hints taken and wrong (docs/84). **Run it before believing a hir number** |
+| `./python x/hirtier1cost.py <program>` | what a first-tier compile costs and how much code it makes: the built-in first tier, hir's, hir's with nothing recorded |
+| `./python x/hirprobesize.py <program>` | what each kind of profiling adds to the first tier's code, in bytes a site. Run it on a new kind |
+| `./python x/specunderhook.py plain\|hook\|hookless` | what the interpreter itself specializes while paal is installed and nothing is compiled |
 | `./python x/hirgeneric.py <program>`, `x/hirwhynot.py`, `x/hirsteps.py`, `x/hircensus.py` | what stays a bytecode instruction in hir's code, by opcode (static); why bodies were not spliced; instructions per loop trip; what hir takes of the bench suites; what one call / await / `async with` costs |
 
 - json_stream's count for the built-in tier itself moves 3% between runs; the others' by half a per cent.
@@ -268,9 +289,15 @@ Take them on a machine that is not saturated, or twice):
 
 **Time** (only on an otherwise idle machine - never while a suite, a soak or a single-stepping run is going):
 
+**Every variant of a timing run from a snapshot, never the tree you are editing.** `x/hirvary.py`'s `LABEL=` with
+no `@TREE` runs the working tree, and a run takes half an hour: a process started between two edits fails to
+import, its stderr is discarded, and the whole run dies (docs/84). `"after=@$S/wNN;"` with `wNN` a
+`git worktree add --detach` of HEAD and the built `_rt` copied in - as for validation (section 3).
+
 | | |
 | --- | --- |
 | `./python x/hirbench.py real` | the four real programs: interpreter, built-in tier, hir, hir with no hook. A column per process, ~15 min. Compare engines within one run: the interpreter's column moves 1-3% between runs. |
+| `./python x/hirwarm.py <program> [--repeat 3] ["LABEL=@TREE;settings" ...]` | what warming up costs: cumulative seconds after 1 to 300 calls from a cold process - interpreter, built-in engine, hir (docs/84). Settled time says nothing of this |
 | `./python x/hirvary.py <program>[,...] [--foot] [--jobs 6 --repeat 6] LABEL=module:NAME=<literal> ...` | variants of the hir engine - a module attribute or an `install` argument set otherwise - each timed in a process of its own; `--foot` adds one stepped request (instructions, lines of generated code). **`--jobs 6 --repeat 6`: six processes a variant, six at a time, each kept to the cores of one last-level cache, medians printed** - ten minutes for three variants of one program. Two processes of one configuration differ by up to 4.5%; two a variant cannot show a 3% change, six can (docs/81 section 10). A variant `LABEL=@TREE;...` is run from another checkout (a `git worktree` with the built `_rt` copied in): one commit against another in one run (docs/82) |
 | `./python x/calltime.py` | calls timed in small loops (one callee, 64 callees, callees found at the call, a method of 8 classes). A microbenchmark: it cannot see what large code costs |
 | `./python x/hirperf.py <program> [ceval builtin hir direct] [--calls N]` | hardware counters around the timed calls (`perf stat` on the thread): cycles, instructions, branch / cache / TLB misses, front- and back-end stalls. **For a machine with `perf`** - the container has none (`perf_event_open` is refused); written and tested against a stand-in only |

@@ -29,7 +29,8 @@ class Tier:
     # where it is not made from the profile: it may be made from what the interpreter's own specialization says
     # of the code instead (profiling.hints) - a guess, there before anything of ours has run
     hints: bool
-    # the kinds of profiling its code records, by name: None for every kind there is
+    # the kinds of profiling its code records, by name: None for every kind there is (that is recorded as a matter
+    # of course: profiling.probes, `always`)
     records: frozenset[str] | None
     # after this many entries of its code the next tier's compile is asked for (0: never)
     promote_after: int
@@ -39,7 +40,7 @@ class Tier:
     def probes(self) -> tuple[Probe, ...]:
         have = kinds()
         if self.records is None:
-            return tuple(have.values())
+            return tuple(p for p in have.values() if p.always)
         return tuple(have[name] for name in sorted(self.records))
 
 

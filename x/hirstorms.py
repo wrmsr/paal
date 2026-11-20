@@ -65,7 +65,7 @@ def main() -> None:
             ops = ', '.join(f'{k}' for k, _ in leaving.get(offset, collections.Counter()).most_common(4))
             kind = None
             if plans is not None:
-                # (what this engine planned at the site: profiles.plans.SitePlans, docs/82)
+                # (what this engine planned at the site: lifting.plans.SitePlans, docs/82)
                 for field in ('known', 'builtin', 'c', 'dunder'):
                     if offset in getattr(plans.calls, field):
                         kind = field

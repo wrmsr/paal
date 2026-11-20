@@ -1,15 +1,16 @@
 """
 Pluggable JIT engines.
 
-paal's built-in engine is two tiers in one runtime: the baseline compiler and the optimizing compiler that recompiles
-what the baseline profiled (paal.baseline). An *engine* is another way to turn a code object into native code behind
-the same eval-frame hook, the same compile queue and compile threads, the same code memory and the same back end. The
-runtime hands an installed engine each compile request it takes off the queue; what a request means - a first compile,
-a recompile the runtime's counters asked for - and what to do about it is the engine's business.
+An *engine* is a way to turn a code object into native code behind the session's machinery: the eval-frame hook
+(or none), the compile queue and compile threads, the code memory and the back end. The runtime hands the session's
+engine each compile request it takes off the queue; what a request means - a first compile, a recompile the
+runtime's counters asked for - and what to do about it is the engine's business.
 
-    paal.install(engine='rote')
+    paal.install(engine='hir')
 
-An engine is named here and imported when first asked for, so that one nobody installs costs nothing.
+The built-in engine - the baseline compiler and the optimizing compiler that recompiles what the baseline profiled
+(paal.baseline) - is the one a session gets when it names none, and an engine like the others (docs/84): named
+here, and imported when first asked for, so that one nobody installs costs nothing and is not even loaded.
 """
 import importlib
 import types

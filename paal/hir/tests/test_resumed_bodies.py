@@ -451,13 +451,13 @@ def test_a_way_out_seldom_taken_is_counted_once_and_the_splice_kept() -> None:
                 cold_call(empty if i % 20 == 0 else full, 1)  # one in twenty
             assert wait_jit_idle()
             md = dict(paal.get_compiled_metadata(cold_call) or {})
-            counting += md.get('site_counts') is not None
+            counting += bool(md.get('counted_sites'))
             if md.get('quiet_sites'):
                 break
         assert md['kind'] == 'hir' and md.get('quiet_sites') and not md.get('despecialized'), md
-        assert md.get('site_counts') is None, md
+        assert not md.get('counted_sites'), md
         graph = graph_of(cold_call)
-        assert ' in get@' in graph and 'CountSite' not in graph and 'CallKnown' not in graph, graph
+        assert ' in get@' in graph and 'Record executions' not in graph and 'CallKnown' not in graph, graph
         # ... not counted: no more leaves of this code, however many take the way out
         before = paal.get_code_state(cold_call)['deopts']
         for _ in range(300):

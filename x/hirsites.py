@@ -42,7 +42,7 @@ def one(name: str) -> None:
             spliced += len(md.get('spliced_sites', ()))
             quiet += len(md.get('quiet_sites', ()))
             given_up += len(md.get('despecialized', ()))
-            counting += md.get('site_counts') is not None
+            counting += bool(md.get('counted_sites'))
             storms += int(md.get('storms', 0))
     paal.shutdown()
     print(f'{name:12} {functions:4d} functions by hir; {spliced:4d} sites spliced with a way out, {quiet:3d} of them '

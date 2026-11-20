@@ -1,7 +1,8 @@
 """
-Where each function of a real-program workload ended up in a hir session (docs/83 section 9, for the first-tier
-design): compiled by hir, still on the first tier's code (never hot enough to be compiled again), refused by hir
-and why, or failed by the first tier itself (the interpreter runs those for good).
+Where each function of a real-program workload ended up in a hir session (docs/84): in which tier's code, how
+many compiles each tier made, what was refused and why, what the first tier could not compile at all (the
+interpreter runs those for good), and how many first-tier compiles were made from the interpreter's hints - and
+how many of those were made again from nothing because a hint was wrong.
 
     ./python x/hirrefused.py marshal
 """
@@ -38,4 +39,6 @@ for o in gc.get_objects():
             f = paal.get_compile_failure(o)
             reason = f.reason if f is not None else '?'
             failed[reason] = failed.get(reason, 0) + 1
-print(name, 'kinds', kinds, '| hir compiled', engine.compiled, '| hir refused', dict(engine.refused), '| first tier failed', failed)
+print(f'{name}: code by kind {kinds}')
+print(f'  compiles by tier {dict(engine.by_tier)}; refused {dict(engine.refused)}; first tier failed {failed}')
+print(f'  made from the interpreter\'s hints: {dict(engine.hints)}')

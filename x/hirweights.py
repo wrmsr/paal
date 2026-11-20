@@ -19,9 +19,9 @@ from paal import _rt
 from paal.bytecode.decoding import decode
 from paal.engines import get_engine
 from paal.hir.ir.ops import Generic
-from paal.hir.profiles.plans import plan_field
-from paal.hir.profiles.plans import plan_method
-from paal.hir.profiles.sites import Profile
+from paal.hir.lifting.plans import plan_field
+from paal.hir.lifting.plans import plan_method
+from paal.hir.profiling.profile import Profile
 from paal.hir.runtime.compiling import build_graph
 from paal.hir.runtime.compiling import made_from
 from paal.testing import wait_jit_idle
@@ -29,7 +29,7 @@ from paal.tools import bench
 
 
 def _plan_kind(plans, offset: int) -> str | None:  # noqa: ANN001
-    # what this engine planned at the site (profiles.plans.SitePlans: its calls). Since docs/82 an instruction
+    # what this engine planned at the site (lifting.plans.SitePlans: its calls). Since docs/82 an instruction
     # left as it is has no plan under it: it is the plain form (lowering.generic)
     if plans is None:
         return None

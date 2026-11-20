@@ -15,7 +15,6 @@ from ...bytecode.decoding import decode
 from ...mir.nodes import Ty
 from ..ir.values import Value
 from ..lowering.rules import Emitter
-from ..profiles.sites import EmptyProfile
 from ..profiling import probes
 from ..profiling.kinds.callees import Callee
 from ..profiling.kinds.callees import Callees
@@ -25,6 +24,7 @@ from ..profiling.kinds.receivers import Receiver
 from ..profiling.kinds.receivers import Receivers
 from ..profiling.probes import Lookup
 from ..profiling.probes import Probe
+from ..profiling.profile import EmptyProfile
 from ..profiling.reading import RecordedProfile
 from ..profiling.reading import SiteReadout
 from ..profiling.store import ProfileStore

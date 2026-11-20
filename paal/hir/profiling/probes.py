@@ -40,6 +40,8 @@ class Lookup(ta.NamedTuple):
 class Probe(Abstract, ta.Generic[T]):
     # what the probe's words are filed under in a store, and what a tier's policy names it by
     name: ta.ClassVar[str]
+    # recorded by a tier that records every kind there is - or (False) only where a compile asks for it by name
+    always: ta.ClassVar[bool] = True
 
     @abc.abstractmethod
     def watches(self, instr: DecodedInstr) -> ta.Sequence[int] | None:

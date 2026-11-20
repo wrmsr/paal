@@ -42,10 +42,14 @@ def _record(e: Emitter, op: Record) -> MirValue | None:
 
 
 class Recording(ta.NamedTuple):
-    """What a compile records: these kinds of profiling, into this store (the code object's own)."""
+    """
+    What a compile records: these kinds of profiling, into this store (the code object's own). `only`: a kind
+    named there is recorded at those instructions (by offset) and no others.
+    """
 
     probes: tuple[Probe, ...]
     store: ProfileStore
+    only: ta.Mapping[str, ta.AbstractSet[int]] = {}
 
 
 class Recorder:
@@ -57,6 +61,7 @@ class Recorder:
         self._l = lifting
         self._probes = recording.probes
         self._store = recording.store
+        self._only = recording.only
 
     def before(self, instr: DecodedInstr) -> None:
         lf = self._l
@@ -65,8 +70,10 @@ class Recorder:
         stack = lf.state.stack
         base = len(stack) - instr.opinfo.pops(instr.oparg)
         for probe in self._probes:
+            if (only := self._only.get(probe.name)) is not None and instr.offset not in only:
+                continue
             places = probe.watches(instr)
-            if places is None or base < 0:
+            if places is None or (places and base < 0):
                 continue
             seen = [stack[base + place].value for place in places]
             if any(isinstance(v, Null) for v in seen):

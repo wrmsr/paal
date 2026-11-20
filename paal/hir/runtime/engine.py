@@ -28,10 +28,12 @@ from ..lifting.errors import HirUnsupportedError
 from ..lifting.tracking import SplicedSites
 from ..lowering.entries import has_direct_entry
 from ..lowering.entries import stubs
-from ..profiles.sites import EmptyProfile
-from ..profiles.sites import Profile
 from ..profiling.hints import InterpreterHints
 from ..profiling.hints import take as take_hints
+from ..profiling.kinds.executions import Executions
+from ..profiling.probes import the
+from ..profiling.profile import EmptyProfile
+from ..profiling.profile import Profile
 from ..profiling.reading import RecordedProfile
 from ..profiling.recording import Recording
 from ..profiling.store import ProfileStore
@@ -115,6 +117,9 @@ class HirEngine:
         self.direct_entries = False
         self.compiled = 0  # compiles made from a profile (observability: tests, benches)
         self.by_tier: dict[str, int] = {}  # tier's name -> compiles
+        # compiles made from the interpreter's hints ('taken'); those made again from nothing because the code of
+        # one had left ('wrong'), or because one could not be made at all ('failed')
+        self.hints: dict[str, int] = {}
         self.refused: dict[str, int] = {}  # reason -> how many compiles
         self.errors: list[HirError] = []  # the last compiles that failed as none should
 
@@ -138,13 +143,15 @@ class HirEngine:
             # has been read - is answered there; else the count it was attached with has run out, and it has run
             # long enough for the next tier, which is made knowing what the function's history says of it.
             plan = self._review(code, prev) if tier.speculates else None
-            if plan is None and prev.get('hints') and (left := self._left(code, prev)) is not None:
+            if plan is None and prev.get('hints') and self._left(code, prev):
                 # Code made from the interpreter's hints has left for the interpreter: a hint was wrong. What an
                 # execution did after it left was not recorded, so what was recorded leans the hint's way - not
                 # something to make the next tier from. The same tier again, from nothing, to run - and record -
                 # for as long again.
-                plan = Plan(
-                    tier, hinted=False, observed=bool(prev.get('observed')) or left, storms=prev.get('storms', 0))
+                # (What left may also have been a guard on the frame: whether the frame is one that is looked at
+                # is for a storm to say, not for one leave.)
+                plan = Plan(tier, hinted=False, observed=bool(prev.get('observed')), storms=prev.get('storms', 0))
+                self.hints['wrong'] = self.hints.get('wrong', 0) + 1
             if plan is None and tier.then is not None and not prev.get('settled'):
                 plan = Plan(
                     TIERS[tier.then],
@@ -159,17 +166,10 @@ class HirEngine:
         self._compile(runtime, code, dicts, prev, plan)
 
     @staticmethod
-    def _left(code: types.CodeType, prev: ta.Mapping[str, ta.Any]) -> bool | None:
-        """
-        Whether the code whose metadata is `prev` has left for the interpreter since it was attached: None if not,
-        else whether a guard on the frame after Python ran was among what left (the lifter's `observed` answers it).
-        """
+    def _left(code: types.CodeType, prev: ta.Mapping[str, ta.Any]) -> bool:
+        """Whether the code whose metadata is `prev` has left for the interpreter since it was attached."""
 
-        state = _rt.get_code_state(code)
-        if state['deopts'] - prev.get('deopts_at_compile', 0) <= 0:
-            return None
-        before = prev.get('deopt_sites_at_compile', {})
-        return any(state['deopt_sites'].get(off, 0) > before.get(off, 0) for off in prev.get('frame_guards', ()))
+        return _rt.get_code_state(code)['deopts'] - prev.get('deopts_at_compile', 0) > 0
 
     ##
     # a function whose optimized code is asked about again
@@ -192,10 +192,10 @@ class HirEngine:
         # Code made to count (docs/81): each counted site's ways out, held against how often it ran. More than
         # one in KEEP_ONE_IN, and the splice is given up - the site is a call from now on. Fewer, of enough
         # executions to say, and it is kept for good: its ways out are not counted any more.
-        counts = prev.get('site_counts')
+        counts = self._counts(prev)
         decided: set[int] = set()
         if counts is not None:
-            for site, ran in counts.read().items():
+            for site, ran in counts.items():
                 decided.add(site)
                 out = state['deopt_sites'].get(site, 0) - before.get(site, 0)
                 if out * KEEP_ONE_IN > ran:
@@ -237,6 +237,21 @@ class HirEngine:
             tier, observed=observed, despecialize=despecialize, storms=storms, retiers=retiers,
             counted=counted, quiet=quiet)
 
+    @staticmethod
+    def _counts(prev: ta.Mapping[str, ta.Any]) -> dict[int, int] | None:
+        """In code made to count some of its sites' executions (docs/81): site -> how often it has run. Else None."""
+
+        counted = prev.get('counted_sites')
+        store = prev.get('profile')
+        if not counted or not isinstance(store, ProfileStore):
+            return None
+        base = prev.get('counts_at_compile', {})
+        out: dict[int, int] = {}
+        for site in counted:
+            words = store.read(Executions.name, site)
+            out[site] = (words[0] if words else 0) - base.get(site, 0)
+        return out
+
     ##
     # one compile
 
@@ -254,10 +269,16 @@ class HirEngine:
         if not isinstance(store, ProfileStore):
             store = ProfileStore()
         probes = tier.probes()
-        recording = Recording(probes, store) if probes else None
+        only: dict[str, frozenset[int]] = {}
+        if plan.counted:
+            # the sites whose executions this compile counts, whatever else its tier records (docs/81)
+            probes = (*probes, the(Executions))
+            only[Executions.name] = frozenset(plan.counted)
+        recording = Recording(probes, store, only) if probes else None
 
         # What the tier takes for granted, it is given; a tier that speculates on nothing is given nothing.
         profile: Profile = EmptyProfile()
+        hinted = False  # the compile is made from the interpreter's hints
         profiles: ta.Callable[[types.CodeType], Profile | None] | None = None
         callees: dict[types.CodeType, ProfileStore] = {}
         if tier.speculates:
@@ -276,6 +297,9 @@ class HirEngine:
             if tier.hints and plan.hinted and not plan.settled:
                 # what the interpreter's own specialization says of the code, there before anything of ours ran
                 profile = InterpreterHints(take_hints(code))
+                if profile.snapshot:
+                    hinted = True
+                    self.hints['taken'] = self.hints.get('taken', 0) + 1
 
         made = Inputs(
             tier=tier,
@@ -285,7 +309,7 @@ class HirEngine:
             dicts=dicts,
             observed=plan.observed,
             despecialize=plan.despecialize,
-            spliced=SplicedSites(plan.counted, plan.quiet),
+            spliced=SplicedSites(plan.quiet),
         )
         began = time.perf_counter()
         try:
@@ -317,7 +341,7 @@ class HirEngine:
                     made = dc.replace(made, despecialize=frozenset(given_up) | {e.site})
         except HirUnsupportedError as e:
             self.refused[e.reason] = self.refused.get(e.reason, 0) + 1
-            self._cannot(runtime, code, dicts, prev, plan, e.reason, e.detail)
+            self._cannot(runtime, code, dicts, prev, plan, hinted, e.reason, e.detail)
             return
         except MemoryError:
             raise
@@ -328,19 +352,23 @@ class HirEngine:
             self.refused[reason] = self.refused.get(reason, 0) + 1
             self.errors.append(HirError(code.co_qualname, ''.join(traceback.format_exception(e))))
             del self.errors[:-MAX_ERRORS_KEPT]
-            self._cannot(runtime, code, dicts, prev, plan, 'internal_error', self.errors[-1].traceback)
+            self._cannot(runtime, code, dicts, prev, plan, hinted, 'internal_error', self.errors[-1].traceback)
             return
         md = ta.cast('dict[str, ta.Any]', compiled.metadata)
         md['compile_seconds'] = time.perf_counter() - began
         landed = _rt.get_code_state(code)
         md['deopts_at_compile'] = landed['deopts']
         md['deopt_sites_at_compile'] = dict(landed['deopt_sites'])
+        # (a count is the code object's, and goes on from one compile to the next: this code's runs are what
+        # the count gains from here)
+        md['counts_at_compile'] = {
+            site: (store.read(Executions.name, site) or (0,))[0] for site in md.get('counted_sites', ())}
         self.by_tier[tier.name] = self.by_tier.get(tier.name, 0) + 1
         if tier.speculates:
             self.compiled += 1
         runtime.engine_compiled(code, md, optimizing=tier.speculates)
         # When the runtime asks about the function again, by entries of this code (0: only if it keeps leaving).
-        if md.get('site_counts') is not None:
+        if md.get('counted_sites'):
             again = COUNT_FOR  # (code made to count: read, and made again without, after this many calls of it)
         elif md.get('held_back') and plan.retiers < MAX_RETIERS:
             # a compile that left calls as calls for want of their callees' profiles asks to be made again, a few
@@ -363,11 +391,20 @@ class HirEngine:
             dicts: tuple[dict, dict] | None,
             prev: ta.Mapping[str, ta.Any] | None,
             plan: Plan,
+            hinted: bool,
             reason: str,
             detail: str,
     ) -> None:
         """A compile could not be made: where the function goes."""
 
+        if hinted:
+            # It was made from the interpreter's hints: the same compile from nothing, before the function loses
+            # anything for a guess. (A hint makes typed code, and typed code can ask of the back end what the
+            # plain code does not: seventy locals held as machine numbers round one loop are more values across
+            # an edge than its parallel move takes - docs/84.)
+            self.hints['failed'] = self.hints.get('failed', 0) + 1
+            self._compile(runtime, code, dicts, prev, dc.replace(plan, hinted=False))
+            return
         was = BY_KIND.get(str(prev.get('kind'))) if prev is not None else None
         if plan.tier.speculates and was is not None and was.speculates:
             # optimized code that could not be made again: back to the first tier, for good

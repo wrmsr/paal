@@ -18,10 +18,10 @@ from ..runtime import shutdown_runtime
 from ..testing import jit_session
 from ..testing import wait_jit_idle
 from .ir.printing import format_graph
-from .profiles.sites import EmptyProfile
 from .profiling.hints import InterpreterHints
 from .profiling.hints import take as take_hints
 from .profiling.probes import Probe
+from .profiling.profile import EmptyProfile
 from .profiling.reading import RecordedProfile
 from .profiling.recording import Recording
 from .profiling.store import ProfileStore

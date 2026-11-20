@@ -62,7 +62,6 @@ from ..ir.ops import Const
 from ..ir.ops import ConstBool
 from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
-from ..ir.ops import CountSite
 from ..ir.ops import Dup
 from ..ir.ops import FloatBinary
 from ..ir.ops import FloatCompare
@@ -99,7 +98,7 @@ from ..ir.states import StackEntry
 from ..ir.values import Phi
 from ..ir.values import Value
 from ..lifting.errors import HirUnsupportedError
-from ..profiles.plans import SitePlans
+from ..lifting.plans import SitePlans
 from . import attributes as _attributes  # noqa: F401  (its rules)
 from . import calls as _calls  # noqa: F401  (its rules)
 from . import generic
@@ -197,12 +196,8 @@ class Lowerer(Emitter):
             force_leave: int | None = None,
             force_side: int | None = None,
             direct_entries: bool = False,
-            site_counts: int | None = None,
     ) -> None:
         super().__init__()
-
-        # where the compile's counts of its spliced sites' executions are, in code made to count them (docs/81)
-        self._site_counts = site_counts
 
         # For tests (docs/74): the `force_leave`-th instruction that can leave to the interpreter always does. The
         # code after it is what a compile with no such thing has; nothing reaches it. And the `force_side`-th
@@ -1105,10 +1100,6 @@ class Lowerer(Emitter):
             self._must(b.cmp('ceql', any_tool, 0, ty=Ty.W), state)
             b.jmp(quiet)
             b.block(quiet)
-        elif isinstance(op, CountSite):
-            # one more execution of a site being counted (docs/81): a word of the compile's own, this thread's add
-            word = b.copy(check.not_none(self._site_counts) + 8 * op.index)
-            b.store(b.add(b.load(word, ty=Ty.L), 1), word, ty=Ty.L)
         elif isinstance(op, Resumed):
             out = b.sr_steal(b.load(check.not_none(self._resumed_home), ty=Ty.L))
             if op.observed:

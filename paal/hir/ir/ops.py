@@ -775,20 +775,6 @@ class BackEdge(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True)
-class CountSite(Op):
-    """
-    One more execution of a site whose spliced body is being counted (docs/81): the `index`-th word of the
-    compile's own counts. Only in code made to count - a site whose ways out came to a storm, compiled this way for
-    a while so that they can be held against how often the site runs; settled code counts nothing.
-    """
-
-    index: int
-
-    def attrs(self) -> str:
-        return str(self.index)
-
-
-@dc.dataclass(eq=False, kw_only=True)
 class CheckBreaker(Op):
     """
     After a call, as the interpreter ends its CALL: the thread's eval breaker is still what it was when this code

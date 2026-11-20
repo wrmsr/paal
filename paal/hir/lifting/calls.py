@@ -40,7 +40,7 @@ from ..ir.ops import TypeOf
 from ..ir.ops import WeakrefGet
 from ..ir.reps import Rep
 from ..ir.values import Value
-from ..profiles.plans import CallPlans
+from .plans import CallPlans
 from .rules import Lifting
 from .tracking import Entry
 from .tracking import fixed_type

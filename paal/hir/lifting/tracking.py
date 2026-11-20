@@ -167,12 +167,10 @@ def is_definition(obj: object) -> bool:
 class SplicedSites(ta.NamedTuple):
     """
     What the engine says of the sites whose bodies are spliced in, by the offset of the instruction spliced
-    (docs/81). `counted`: each execution of the site is counted, in the word of the compile's counts its place in
-    the tuple names - code made to hold a site's ways out against its executions. `quiet`: that was done, and the
-    splice kept: its ways out are not counted any more.
+    (docs/81). `quiet`: the site's ways out were held against its executions (counted: profiling.kinds.executions),
+    and the splice kept - its ways out are not counted any more.
     """
 
-    counted: tuple[int, ...] = ()
     quiet: frozenset[int] = frozenset()
 
 

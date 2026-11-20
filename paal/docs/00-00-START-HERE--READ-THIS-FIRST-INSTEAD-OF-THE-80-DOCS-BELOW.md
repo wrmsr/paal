@@ -592,6 +592,19 @@ Read `paal/hir/__init__.py` and the header of `lifting/lifter.py` first. What ex
   sql_render and **22% on json_stream** (hir behind the built-in tier there), after four forms came back as
   hir's own. Time all four programs, always. docs/82 section 3 lists what is still the plain form - that
   list, by cost, is the next work (the owner, 2026-11-19: not to be started unasked; docs/83 section 5).
+- **Tiers and profile: hir's own, docs/84 (2026-11-20).** Until then a hir session ran the built-in first tier
+  for every function (its code recorded the profile hir compiled from) and handed the built-in optimizing tier
+  whatever hir refused. Now every compile of a session is hir's: a first tier (every instruction as itself, or
+  typed where the interpreter's own specialization already said the operand types - a hint taken until it is
+  wrong once), which records into a store of hir's own, and the optimizing tier made from that. A tier is a
+  policy in a table (`paal/hir/runtime/tiers.py`); a kind of profiling is one module
+  (`paal/hir/profiling/kinds/`); what a compile is made from is one record (`runtime.compiling.Inputs`). What hir
+  cannot compile goes to the interpreter (first tier) or keeps its first-tier code - never to another engine.
+  The built-in engine is one engine among others (`paal/baseline/engine.py`, named in `paal/engines.py`): a hir
+  session loads no module of `paal.baseline`. The owner, 2026-11-20: "I want hir to be free to control and
+  implement and deprecate and remove its own profiling desires"; and on structure: "hackable and composable ...
+  centralization of concerns ... minimizing the number of files/places in code I'd have to touch to wire up a new
+  kind of profiling". Read docs/84 before touching any of it.
 - **Typed today**: int and float arithmetic and comparisons, truth tests, `is None`, locals, constants; attribute
   reads off instances (inline values, `__slots__`, class defaults behind instance values, NamedTuple fields, class
   constants through `self`), off classes (`Color.RED`, `Config.make(x)`) and off modules; method reads in both

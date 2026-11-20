@@ -12,7 +12,6 @@ from ...bytecode.decoding import DecodedCode
 from ...feedback import KNOWN_BUILTINS
 from ...feedback import SiteFeedback
 from ...feedback import TypeFeedback
-from ..profiles.sites import Profile
 from .kinds.callees import Callee
 from .kinds.callees import Callees
 from .kinds.operand_types import OperandTypes
@@ -22,6 +21,7 @@ from .kinds.receivers import Receivers
 from .probes import Lookup
 from .probes import Probe
 from .probes import the
+from .profile import Profile
 from .store import ProfileStore
 
 

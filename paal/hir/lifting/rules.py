@@ -13,7 +13,7 @@ from ..ir.ops import Landing
 from ..ir.ops import Op
 from ..ir.states import FrameState
 from ..ir.values import Value
-from ..profiles.sites import Profile
+from ..profiling.profile import Profile
 from .tracking import Inline
 from .tracking import State
 
