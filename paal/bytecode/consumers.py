@@ -1,6 +1,4 @@
-"""
-Which instruction consumes what another pushed: queries over decoded bytecode.
-"""
+"""Which instruction consumes what another pushed: queries over decoded bytecode."""
 import typing as ta
 
 from .decoding import DecodedCode

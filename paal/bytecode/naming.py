@@ -1,6 +1,4 @@
-"""
-What a compiled code object is called in a dump, and what is written beside its machine code: for every engine.
-"""
+"""What a compiled code object is called in a dump, and what is written beside its machine code: for every engine."""
 import dis
 import os.path
 import types

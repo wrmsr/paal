@@ -173,7 +173,8 @@ Rerun alone before believing them, and do not judge timing tests on a machine yo
   pytest-xdist worker has a second thread that takes signals - a test of *when* a signal's handler runs belongs in
   a process of its own; and the compile-workers test counted every paal process's workers on the machine.)
 - `paal/hir/tests/test_stores.py::test_the_instruction_is_the_engines_own[clear]` - a shape assertion, once in six
-  runs under the heaviest load.
+  runs under the heaviest load; with it, sometimes, its neighbour
+  `test_a_cache_cleared_whether_or_not_it_was_filled_makes_no_exception` (the same function's code).
 - `paal/hir/tests/test_generators.py::test_a_number_stays_one_between_yields` with `--hir-refs 8` beside other
   suites - the same kind: the graph it reads was compiled `observed`. Three validations of five (docs/82, docs/83);
   never alone.

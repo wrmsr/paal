@@ -17,11 +17,11 @@ from .. import _rt
 from .. import enqueue_compile_request
 from .. import get_code_state
 from .. import get_compiled_metadata
-from ..baseline.inline import code_dicts
-from ..baseline.inline import dicts_by_address
-from ..baseline.inline import function_dicts
-from ..baseline.inline import note_function_dicts
-from ..baseline.inline import note_other_dicts
+from ..codedicts import code_dicts
+from ..codedicts import dicts_by_address
+from ..codedicts import function_dicts
+from ..codedicts import note_function_dicts
+from ..codedicts import note_other_dicts
 from ..testing import drive_to_optimized
 from ..testing import jit_session
 from ..testing import wait_jit_idle

@@ -14,10 +14,11 @@ held the list of names that came through them, which could only get shorter: ten
 
 One module is not followed: paal.runtime, the session's runtime. It runs every engine there is, the built-in tier
 among them - today it is the first tier, whose recorded profile hir compiles from, and where a request hir does not
-take goes; and the runtime keeps, with that tier's code (paal.baseline.inline), which globals and builtins a code
-object runs with. That is the session's dependence on the built-in tier, and hir's only through the session: an
-engine handed work by a runtime, not an importer of the other engine. It is the one module there is between the
-two - with it followed, this test names it; with any other way round, this test fails.
+take goes. That is the session's dependence on the built-in tier, and hir's only through the session: an engine
+handed work by a runtime, not an importer of the other engine. It is the one module there is between the two - with
+it followed, this test names it; with any other way round, this test fails. And what it takes of that tier is held
+to its two compilers (the last test): which dicts a code object runs with was a third thing, kept with code of
+that tier's, and is paal.codedicts now.
 """
 import ast
 import os.path
@@ -149,3 +150,13 @@ def check_path(module: str) -> str:
     path = _path(module)
     assert path is not None, module
     return path
+
+
+def test_the_runtime_takes_two_compilers_of_the_built_in_tier_and_nothing_else() -> None:
+    # (the first tier, which records the profile hir compiles from, and the optimizing tier a request hir does not
+    # take goes to: what is left to replace before paal.baseline can go - docs/83 section 4)
+    taken = sorted(m for m in _imports(check_path('paal.runtime')) if _is_baseline(m))
+    assert taken == [
+        'paal.baseline.opto', 'paal.baseline.opto.OptoCompiler',
+        'paal.baseline.tier', 'paal.baseline.tier.BaselineCompiler',
+    ]

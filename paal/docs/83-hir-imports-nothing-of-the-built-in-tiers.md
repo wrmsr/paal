@@ -208,3 +208,46 @@ above.
 - I said the generated code would not change at all and then measured 1.1% on http_ping. It took three runs to
   say that it was nothing; the stepped footprint, which does not depend on timing, said so in one. For "did this
   change the code?" the footprint is the first thing to run, not the last.
+
+## 9. Afterwards: the registry moved, and what the first tier's profile is
+
+Your reply: move the registry "off the bat", and - how does the built-in tier power hir through profiles, what
+exactly does it collect, and is that a coupling already?
+
+**The registry** is `paal/codedicts.py` (`2d1ed71`): moved whole and unchanged out of `paal/baseline/inline.py`.
+`paal/runtime.py` now takes two things of the built-in tier's - `BaselineCompiler` and `OptoCompiler` - and
+`test_independence.py` holds it to exactly those. Run on a snapshot of that commit: the whole tree, 3,564 passed and 2 failed - the two shape tests of
+`test_stores.py` on DEVELOPING.md's now-and-then list (`[clear]` and its neighbour), which passed five runs of
+five of their file alone afterwards; quick soaks of the built-in tier and of hir, 24 modules each, nothing
+differing.
+
+**What the first tier records** (so that the answer is in the log, not only in a conversation). Every function is
+compiled first by the built-in first tier, whose code writes into a buffer of its own as it runs
+(`paal/feedback.py`: one 64-bit word per observed operand, a state machine: never seen -> one type -> several):
+
+- for fourteen opcodes, the type of each operand: `BINARY_OP` (which is also subscript reads on this CPython),
+  `COMPARE_OP`, `UNARY_NEGATIVE`, `UNARY_INVERT`, `UNARY_NOT`, `TO_BOOL`, `IS_OP`, `CONTAINS_OP`, `STORE_ATTR`,
+  `DELETE_ATTR`, `LOAD_SUPER_ATTR`, `STORE_SUBSCR`, `GET_ITER`, and `LOAD_ATTR` - which has two words: up to two
+  receiver types, or "the receiver was this one class, itself";
+- for `CALL` and `CALL_KW`, one word for what was called: a function's code object (marked if through a bound
+  method), a builtin by its method definition, a class, or the type of an instance that was called.
+
+hir asks three questions of it (`paal/hir/profiles/sites.py`: `operand_types`, `receiver`, `called_instance`), its
+planner reads the call words (`runtime.compiling.plan_sites` over `paal/sites`), and a body spliced in is lifted
+from its callee's buffer. Everything else hir knows it gets for itself: the live objects at compile time (a
+type's layout and version, a global's value behind a watcher), where its own code leaves (`_rt`'s count per
+instruction), and how often a spliced site ran (its own counting code, docs/81).
+
+**Where the coupling is.** The format, the readout and the list of opcodes are shared (`paal/feedback.py`). The
+layout of a buffer is `_plan_feedback` in `paal/baseline/codegen.py` and the code that writes the words is
+`_emit_feedback*` in `paal/baseline/lowering.py`, some 180 lines inside the first tier's lowering. So anything new
+that has to be seen *before* hir's first compile is a change to the built-in tier, whose optimizing tier reads the
+same buffer. And apart from who owns the code, the profile has limits of its shape: it stops when hir's code
+takes over (a guard that keeps failing is given up, never re-learned); one type or "several", with no counts - no
+branch weights, no "nine in ten"; one buffer per code object, so a helper called with ints here and strs there is
+"several" in both places.
+
+It is not what limits the next block: subscripts, truth tests, class calls, `super()` and two-type method reads are
+all in the profile already. The first thing that will want more is layout by how often a branch is taken (docs/81:
+lines and taken branches are the cost), which needs counts.
+

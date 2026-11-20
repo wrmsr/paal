@@ -9,12 +9,12 @@ import weakref
 
 from . import _rt
 from . import hookless
-from .baseline.inline import code_dicts
-from .baseline.inline import dicts_by_address
-from .baseline.inline import note_function_dicts
-from .baseline.inline import note_other_dicts
 from .baseline.opto import OptoCompiler
 from .baseline.tier import BaselineCompiler
+from .codedicts import code_dicts
+from .codedicts import dicts_by_address
+from .codedicts import note_function_dicts
+from .codedicts import note_other_dicts
 from .compiler import CompileFailure
 from .compiler import format_instructions
 from .engines import Engine
@@ -169,7 +169,7 @@ def _dicts_of(request: CompileRequest) -> tuple[dict, dict] | None:
     # The globals and builtins the code's functions run in (docs/63), when there is one pair to name. The requesting
     # frame's, found again through its function if that still lives, else as the namespace of the module whose dict
     # is at its globals' address - and noted, for the compiles that will ask without a frame: this code's own later
-    # ones, and its callers' (inline.function_dicts). With no frame behind the request, the pair last noted. None
+    # ones, and its callers' (codedicts.function_dicts). With no frame behind the request, the pair last noted. None
     # once the code's functions have been seen in more than one pair (a code object can back functions of different
     # modules), and when the frame's dicts cannot be found again (a function made per call, in a namespace that is
     # no module's).
