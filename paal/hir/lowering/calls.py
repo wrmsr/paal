@@ -15,6 +15,7 @@ from ..ir.ops import CallBuiltin
 from ..ir.ops import CallC
 from ..ir.ops import CallGetter
 from ..ir.ops import CallKnown
+from ..ir.ops import CallRecord
 from ..ir.ops import CheckBreaker
 from ..ir.ops import IsInstance
 from ..ir.ops import IsInstanceKnown
@@ -463,6 +464,53 @@ def _call_builtin(e: Emitter, op: CallBuiltin) -> MirValue | None:
         b.block(called, cold=True)
         b.store(b.sr_steal(res), e.meet, ty=Ty.L)
         b.jmp(done)
+
+    b.block(done)
+    return _result(e, op, state, n_in, b.load(e.meet, ty=Ty.L), lent=True)
+
+
+@lowers(CallRecord)
+def _call_record(e: Emitter, op: CallRecord) -> MirValue | None:
+    # A NamedTuple made in place (docs/86). The callable is the planned class - by identity, with nothing below it
+    # - at the planned version, so its `__new__` is the planned function; the runtime checks that function is
+    # still what it was made as (its namespace's `_tuple_new`, through the site's cell - which the first execution
+    # fills) and builds the instance from the window's fields. Anything that does not hold is the callable's
+    # vectorcall. The window is lent throughout; an error leaves it the frame's.
+    b = e.b
+    ctor = op.ctor
+    state, n_in, window = _window(e, op)
+    e.call_out(op.instr, state)  # (the allocation may collect: the window is the frame's meanwhile)
+    callee = e.obj(op.args[0])
+    miss = e.cont(cold=True)
+    done = e.cont()
+    error = e.raised(op.instr, state)
+    same, alone, current, handled, made = (e.cont() for _ in range(5))
+    b.jnz(b.cmp('ceql', callee, ctor.type_addr, ty=Ty.W), same, miss)
+    b.block(same)
+    b.jnz(b.cmp('ceql', e.val(op.args[1]), b.sr_null(), ty=Ty.W), alone, miss)
+    b.block(alone)
+    version = b.load_u32(b.add(callee, _TYPE['version_offset']))
+    b.jnz(b.cmp('ceqw', version, ctor.version, ty=Ty.W), current, miss)
+    b.block(current)
+    res = check.not_none(b.call(
+        e.helper('paal_new_tuple_record'),
+        [(Ty.L, callee), (Ty.L, b.add(window, 16)), (Ty.L, MirConst(ctor.nfields)),
+         (Ty.L, MirConst(ctor.new_fn_addr)), (Ty.L, MirConst(ctor.new_code_addr)), (Ty.L, MirConst(op.cell))],
+        ty=Ty.L))
+    b.jnz(b.cmp('ceql', res, 1, ty=Ty.W), miss, handled)  # (1: not handled - nothing was done)
+    b.block(handled)
+    b.jnz_nonnull(res, made, error)
+    b.block(made)
+    b.store(b.sr_steal(res), e.meet, ty=Ty.L)
+    b.jmp(done)
+
+    b.block(miss, cold=True)
+    called = e.cont(cold=True)
+    other = _lending(e, op, window)
+    b.jnz_nonnull(other, called, error)
+    b.block(called, cold=True)
+    b.store(b.sr_steal(other), e.meet, ty=Ty.L)
+    b.jmp(done)
 
     b.block(done)
     return _result(e, op, state, n_in, b.load(e.meet, ty=Ty.L), lent=True)

@@ -151,9 +151,8 @@ def test_the_graph_has_no_generic_identity_test_or_jump() -> None:
         assert 'IS_OP' not in graph and 'POP_JUMP' not in graph, graph
         drive(compared, [(_STRS[0], _STRS[0]), (_STRS[0], _STRS[1])])
         graph = graph_of(compared)
-        # the compare of two strs stays the instruction it is (with the built-in tier's fast path under it); the
-        # jump on its result does not
-        assert 'COMPARE_OP' in graph and 'POP_JUMP' not in graph, graph
+        # the compare of two strs is a flag (ops.StrEqual, docs/86), and the jump on it a branch
+        assert 'StrEqual' in graph and 'COMPARE_OP' not in graph and 'POP_JUMP' not in graph, graph
 
 
 ##

@@ -16,12 +16,14 @@ from ...mir.backend import assemble
 from ...mir.backend import comments_enabled
 from ...sites.attributes import plan_super_attrs
 from ...sites.caches import GlobalCacheCells
+from ...sites.caches import RecordCtor
 from ...sites.calls import plan_builtin_calls
 from ...sites.calls import plan_c_calls
 from ...sites.calls import plan_call_callees
 from ...sites.calls import plan_dunder_calls
 from ...sites.calls import plan_known_calls
 from ...sites.calls import plan_object_inits
+from ...sites.records import plan_record_ctors
 from ...symbols import SymbolTable
 from ...targets import Target
 from ...targets import get_native_target
@@ -131,6 +133,15 @@ def plan_sites(
             dunder[offset] = (cls, entry.version, func)
             keep += [cls, func]
     c = plan_c_calls(decoded, feedback, taken | set(dunder))
+    # NamedTuples made in place (docs/86): each site's check of the class's `__new__` goes through a cell of the
+    # runtime's, kept with the plans
+    records: dict[int, tuple[RecordCtor, int]] = {}
+    ctors, kept = plan_record_ctors(decoded, feedback)
+    ctors = {offset: ctor for offset, ctor in ctors.items() if ctor.kind == 'tuple' and offset not in taken}
+    if ctors and _rt.global_watch_available():
+        cells = GlobalCacheCells(list(ctors), alloc=_rt.global_cells_alloc, release=_rt.global_cells_release)
+        records = {offset: (ctor, cells.addr(offset)) for offset, ctor in ctors.items()}
+        keep += [*kept, cells]
 
     # The dicts the code runs with, where the runtime found exactly one pair and can watch them (docs/55) - for
     # code that reads a global at all, and not once the entry's check of them has itself kept failing (its offset
@@ -141,7 +152,7 @@ def plan_sites(
         decoded.instrs[0].offset not in despecialize
     ) else None
     return SitePlans(
-        calls=CallPlans(known=known, c=c, builtin=builtin, dunder=dunder),
+        calls=CallPlans(known=known, c=c, builtin=builtin, dunder=dunder, records=records),
         watch_dicts=watch_dicts,
         keepalive=tuple(keep),
     )
@@ -256,6 +267,7 @@ def build_graph(code: types.CodeType, made: Inputs, *, passes: ta.Sequence[Pass]
         despecialize=made.despecialize,
         spliced=made.spliced,
         recording=made.recording,
+        speculates=made.tier.speculates,
         calls=site_plans.calls if site_plans is not None else NO_CALL_PLANS,
         # (what the rule for an instruction left as it is can run - lowering.generic - and after which of them a
         # debugger is asked after)

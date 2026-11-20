@@ -100,6 +100,7 @@ from ..ir.values import Value
 from ..lifting.errors import HirUnsupportedError
 from ..lifting.plans import SitePlans
 from . import attributes as _attributes  # noqa: F401  (its rules)
+from . import builtins as _builtins  # noqa: F401  (its rules)
 from . import calls as _calls  # noqa: F401  (its rules)
 from . import generic
 from . import leaves as _leaves  # noqa: F401  (its rules)

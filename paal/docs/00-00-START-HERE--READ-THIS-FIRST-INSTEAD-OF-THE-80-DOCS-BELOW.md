@@ -605,6 +605,13 @@ Read `paal/hir/__init__.py` and the header of `lifting/lifter.py` first. What ex
   implement and deprecate and remove its own profiling desires"; and on structure: "hackable and composable ...
   centralization of concerns ... minimizing the number of files/places in code I'd have to touch to wire up a new
   kind of profiling". Read docs/84 before touching any of it.
+- **The performance block began, docs/86 (2026-11-20).** `x/hirdiff.py json_stream` showed the whole gap to the
+  built-in engine there was NamedTuples made through the general call; `CallRecord` (made in place), `StrEqual`
+  (two strs compared, a flag) and `GuardEmptyDict` (`f(*args, **kwargs)` with no keywords makes no dict) took
+  json_stream to 0.821x and sql_render to 0.949x of where they were. `paal/baseline` stays - the owner: "keep it
+  running and happy for the foreseeable future". The wrapper splice (docs/81 section 9) is approved and needs a
+  closure's body spliced first (docs/86 section 4). What is next is docs/86 section 7 - run `x/hirdiff.py` before
+  choosing.
 - **Typed today**: int and float arithmetic and comparisons, truth tests, `is None`, locals, constants; attribute
   reads off instances (inline values, `__slots__`, class defaults behind instance values, NamedTuple fields, class
   constants through `self`), off classes (`Color.RED`, `Config.make(x)`) and off modules; method reads in both

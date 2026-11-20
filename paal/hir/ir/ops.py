@@ -12,6 +12,7 @@ import types
 import typing as ta
 
 from ...bytecode.decoding import DecodedInstr
+from ...sites.caches import RecordCtor
 from .reps import Rep
 from .states import FrameState
 from .values import Value
@@ -552,6 +553,23 @@ class IntCompare(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True)
+class StrEqual(Op):
+    """
+    Whether two exact strs are equal - `negate`: are not - as a flag: `==` and `!=` where both operands are known
+    to be strs (CPython's COMPARE_OP_STR). The runtime's comparison is C that runs nothing, makes nothing and cannot
+    fail, so the operands stay where they are, no bool is made, and a branch on the result is a branch on the flag.
+    """
+
+    negate: bool = False
+    rep: Rep | None = Rep.BOOL
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+
+    def attrs(self) -> str:
+        return 'ne' if self.negate else 'eq'
+
+
+@dc.dataclass(eq=False, kw_only=True)
 class FloatCompare(Op):
     cond: str
     rep: Rep | None = Rep.BOOL
@@ -759,6 +777,25 @@ class CallBuiltin(Call):
 
 
 @dc.dataclass(eq=False, kw_only=True)
+class CallRecord(Call):
+    """
+    CALL of a NamedTuple class with exactly its fields (paal.sites.records, docs/86): the instance made in place -
+    allocated as the class allocates, each field a new reference - where the callable is that very class at the
+    planned version and its generated `__new__` is still what it was (the runtime's paal_new_tuple_record checks
+    the rest, through the site's `cell`). Anything else is the callable's vectorcall. The window as for `CallC`:
+    lent, and the caller's to give up.
+    """
+
+    ctor: RecordCtor
+    cell: int
+
+    MEETS = True
+
+    def attrs(self) -> str:
+        return f'record {super().attrs()}'
+
+
+@dc.dataclass(eq=False, kw_only=True)
 class BackEdge(Op):
     """
     JUMP_BACKWARD's look at the eval breaker on the way round a loop (ceval's _CHECK_PERIODIC), mostly in line: the
@@ -813,6 +850,17 @@ class WeakrefGet(Op):
 
     rep: Rep | None = Rep.REF
 
+    ARG_REPS = (Rep.REF,)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class GuardEmptyDict(Op):
+    """
+    args[0] is exactly a dict, and empty; else the code leaves through `state`. What `**kwargs` is where a call
+    passes it on and no keyword was given - then nothing need be made of it (docs/86).
+    """
+
+    LEAVES = True
     ARG_REPS = (Rep.REF,)
 
 

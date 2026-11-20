@@ -12,6 +12,7 @@ from ...sites.attributes import instance_method
 from ...sites.caches import BuiltinCall
 from ...sites.caches import CCall
 from ...sites.caches import KnownCall
+from ...sites.caches import RecordCtor
 
 
 ##
@@ -210,6 +211,10 @@ class CallPlans(ta.NamedTuple):
     # interpreter finds a special method - is a plain function (paal.sites.calls.plan_dunder_calls): the type, its
     # version, the function
     dunder: ta.Mapping[int, tuple[type, int, types.FunctionType]] = {}
+    # the CALLs whose callable stayed one NamedTuple class, called with exactly its fields
+    # (paal.sites.records.plan_record_ctors): the plan, and the address of the cell the runtime's check of the
+    # class's `__new__` goes through
+    records: ta.Mapping[int, tuple[RecordCtor, int]] = {}
 
 
 NO_CALL_PLANS = CallPlans({}, {}, {})

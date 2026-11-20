@@ -24,6 +24,7 @@ from ..ir.ops import Call
 from ..ir.ops import CallBuiltin
 from ..ir.ops import CallC
 from ..ir.ops import CallKnown
+from ..ir.ops import CallRecord
 from ..ir.ops import CheckBreaker
 from ..ir.ops import Const
 from ..ir.ops import CTarget
@@ -216,8 +217,13 @@ class CallRules:
         c = plans.c.get(instr.offset)
         if many:
             builtin = known = c = None  # (a plain call: the window is the frame's, however long)
+        record = plans.records.get(instr.offset) if speculate and not many else None
         op: Call | None = None
-        if builtin is not None:
+        if record is not None and has_self is not True and (
+                not isinstance(callee, Const) or id(callee.obj) == record[0].type_addr):
+            # (a callable the graph knows to be something else is a call like any other)
+            op = CallRecord(ctor=record[0], cell=record[1], **common)
+        elif builtin is not None:
             op = self._builtin(builtin, callee, has_self, common)
         elif target is not None:
             op = CallC(method=target.self_addr is None, target=target, **common)
@@ -231,7 +237,7 @@ class CallRules:
         del st.stack[len(st.stack) - n_in:]
         st.stack.append(Entry(result, owned=True))
         then = lf.after(instr)
-        if isinstance(op, (CallC, CallBuiltin)):
+        if isinstance(op, (CallC, CallBuiltin, CallRecord)):
             # (the window was lent: what of it the stack owned is given up now, the result in its place)
             lf.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
         lf.emit(CheckBreaker(instr=instr, state=lf.frame_state(then)))

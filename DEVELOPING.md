@@ -270,6 +270,7 @@ Take them on a machine that is not saturated, or twice):
 | `./python x/hirsites.py [program ...]` | what became of the sites whose bodies hir spliced in: counted and kept (`quiet`), given up, still counting |
 | `./python x/hirarch.py <program> [top]` | hir's code for arm64 against amd64, function by function, statically: instructions, bytes, how much is constants put together |
 | `./python x/hirowners.py <program> [hir\|direct]` | whose the tracked objects' reference counts are after warm-up: this thread's, merged, another thread's |
+| `./python x/hirgenericwhy.py <program> <OPCODE>` | for the instructions of one opcode hir leaves as they are: what the profile says of their operands, by site (docs/86). What a typed form would have to cover |
 | `./python x/hirrefused.py <program>` | where each function ended up: by tier, compiles a tier, what was refused and why, hints taken and wrong (docs/84). **Run it before believing a hir number** |
 | `./python x/hirtier1cost.py <program>` | what a first-tier compile costs and how much code it makes: the built-in first tier, hir's, hir's with nothing recorded |
 | `./python x/hirprobesize.py <program>` | what each kind of profiling adds to the first tier's code, in bytes a site. Run it on a new kind |
@@ -284,6 +285,10 @@ Take them on a machine that is not saturated, or twice):
 - Measure **one request** (`fn(1)`), not a whole bench call (minutes of single-stepping).
 - The footprint tool forks: stop the compile threads (`paal.runtime.shutdown_runtime()` - *not* `paal.shutdown()`,
   which uninstalls) and `gc.collect()` before the measured call, or the fork frees their queues inside it.
+- **Where hir is behind the built-in engine, `x/hirdiff.py <program>` says which C functions one runs and the
+  other does not** - ten minutes, and it names the missing form (docs/86: json_stream's whole gap was NamedTuples
+  made through the general call, after a block spent on a guess). Run it before choosing what to type next; a
+  count of bytecodes left as they are does not show what a *typed* call costs when it is the general one.
 - **Before believing any hir number, run `hirweights` and `hirstorms`.** hir once looked level with the built-in
   tier because a fifth of the program had been handed to that tier.
 

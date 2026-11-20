@@ -74,6 +74,7 @@ from ..ir.ops import Dup
 from ..ir.ops import FloatBinary
 from ..ir.ops import FloatCompare
 from ..ir.ops import Generic
+from ..ir.ops import GuardEmptyDict
 from ..ir.ops import GuardFunction
 from ..ir.ops import GuardGlobal
 from ..ir.ops import GuardIs
@@ -96,6 +97,7 @@ from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
 from ..ir.ops import Resumed
 from ..ir.ops import StoreLocal
+from ..ir.ops import StrEqual
 from ..ir.ops import SwapLocal
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
@@ -199,6 +201,7 @@ _SPECULATED = frozenset({
     'CALL',
     'BINARY_OP',
     'COMPARE_OP',
+    'BUILD_MAP',
     'TO_BOOL',
 })
 
@@ -257,6 +260,7 @@ class Lifter(Lifting):
             calls: CallPlans = NO_CALL_PLANS,
             spliced: SplicedSites = NO_SPLICED_SITES,
             recording: Recording | None = None,
+            speculates: bool = True,
             runnable: ta.Callable[[DecodedInstr], bool] | None = None,
             calls_python: ta.Callable[[DecodedInstr], bool] | None = None,
     ) -> None:
@@ -302,6 +306,11 @@ class Lifter(Lifting):
         # read again - locals and stack - from where the interpreter keeps them. For a function whose guards keep
         # leaving.
         self._observed = observed
+        # The compile takes for granted what nothing has told it, where that is the likely case (a tier's
+        # `speculates`): beside what a profile says, which a compile made from none simply does not have.
+        self._speculates = speculates
+        # instructions lifted already, with the one before them (by offset): the lifter passes them over
+        self._taken: set[int] = set()
         # locals are read again after Python ran, where they can be, in place of the guard (`_forget_locals`); the
         # observed form reads everything again as it is
         self._rereads = not observed
@@ -1023,6 +1032,10 @@ class Lifter(Lifting):
         elif cond is not None and {lt, rt} <= {int, float} and float in (lt, rt):
             result = self._emit(FloatCompare(
                 cond=cond, args=[self._float_of(left, lt, state), self._float_of(right, rt, state)]))
+        elif cond in ('eq', 'ne') and lt is str and rt is str and self._strs(left, right, state):
+            # two strs, equal or not (docs/86): a flag, the operands where they are - and giving a str up runs
+            # nothing
+            result = self._emit(StrEqual(negate=cond == 'ne', args=[left.value, right.value]))
         else:
             self._as_itself(instr)
             return
@@ -1030,6 +1043,47 @@ class Lifter(Lifting):
         self._release_number(left)
         self._release_number(right)
         st.stack.append(Entry(result))
+
+    def _no_keywords(self, instr: DecodedInstr) -> bool:
+        """
+        `f(*args, **kwargs)` where `kwargs` holds nothing (docs/86): BUILD_MAP 0, the local, DICT_MERGE - a dict
+        made and the local's keys copied into it, for CALL_FUNCTION_EX to take apart again. Where the local is
+        an empty dict - no keyword was given: a wrapper's usual call - nothing is made: the three are a guard
+        that it is, and the call's keywords are none at all, which is what an empty dict says to whatever is
+        called. A local that does hold something leaves, and the interpreter makes the dict.
+        """
+
+        if not self._speculates or self._inline is not None or instr.oparg != 0:
+            return False
+        at = self._at[instr.offset]
+        rest = self._ordered[at + 1:at + 4]
+        if len(rest) < 3 or any(f'bb{i.offset}' in self._by_label for i in rest):
+            return False  # (not three more instructions of this block)
+        load, merge, call = rest
+        if load.opinfo.name not in ('LOAD_FAST', 'LOAD_FAST_BORROW') or \
+                (merge.opinfo.name, merge.oparg) != ('DICT_MERGE', 1) or call.opinfo.name != 'CALL_FUNCTION_EX':
+            return False
+        st = self._state
+        state = self._frame_state(instr)  # (the interpreter's, should it take over: about to make the dict)
+        self._load_fast(load.oparg, borrow=True)
+        entry = st.stack.pop()
+        if entry.value.rep is not Rep.REF or entry.local is not None:
+            return False
+        self._emit(GuardEmptyDict(args=[entry.value], state=state))
+        st.stack.append(Entry(self._emit(Null())))
+        self._taken.update((load.offset, merge.offset))
+        return True
+
+    def _strs(self, left: Entry, right: Entry, state: FrameState) -> bool:
+        """Hold two operands to being exactly strs - a guard for each not known to be one. False: not here."""
+
+        version = _rt.type_version(str)
+        if not version or any(e.value.rep is not Rep.REF or e.local is not None for e in (left, right)):
+            return False
+        for entry in (left, right):
+            if self._type_of(entry) is not str:
+                self._guard_type(entry.value, str, version, state)
+        return True
 
     def _instr(self, instr: DecodedInstr) -> None:
         st = self._state
@@ -1040,6 +1094,9 @@ class Lifter(Lifting):
             if done != (self._code, instr.offset) or name != 'PUSH_NULL':
                 raise HirUnsupportedError('fused', f'{name} at {instr.offset} follows a read that took its PUSH_NULL')
             return  # (the read before it pushed what it pushes)
+        if self._inline is None and instr.offset in self._taken:
+            self._taken.discard(instr.offset)
+            return  # (lifted with the instruction before it)
         if self._recorder is not None:
             self._recorder.before(instr)
         if self._inline is None and instr.offset in self._despecialized and name in _SPECULATED:
@@ -1071,6 +1128,8 @@ class Lifter(Lifting):
             st.stack.append(Entry(self._emit(Const(obj=arg, type=int))))
         elif name == 'PUSH_NULL':
             st.stack.append(Entry(self._emit(Null())))
+        elif name == 'BUILD_MAP' and self._no_keywords(instr):
+            pass
         elif name in ('POP_TOP', 'POP_ITER', 'END_FOR'):
             self._pop_top(instr)
         elif name == 'COPY':
@@ -2223,6 +2282,7 @@ def lift(
         calls: CallPlans = NO_CALL_PLANS,
         spliced: SplicedSites = NO_SPLICED_SITES,
         recording: Recording | None = None,
+        speculates: bool = True,
         runnable: ta.Callable[[DecodedInstr], bool] | None = None,
         calls_python: ta.Callable[[DecodedInstr], bool] | None = None,
 ) -> Graph:
@@ -2230,5 +2290,6 @@ def lift(
         code, decoded,
         nlocalsplus=nlocalsplus, profile=profile, profiles=profiles, observed=observed, dicts=dicts,
         watched=watched, despecialize=despecialize, calls=calls, spliced=spliced, recording=recording,
+        speculates=speculates,
         runnable=runnable, calls_python=calls_python,
     ).lift()
