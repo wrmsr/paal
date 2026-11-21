@@ -61,6 +61,12 @@ class Profile(Abstract):
         callee = self.read(Callees, offset)
         return callee.cls if callee is not None and callee.kind == 'instance' else None
 
+    def called_class(self, offset: int) -> type | None:
+        """For the CALL at `offset`: the one class (its metaclass `type`) that has been what was called there."""
+
+        callee = self.read(Callees, offset)
+        return callee.cls if callee is not None and callee.kind == 'class' else None
+
 
 class EmptyProfile(Profile):
     """Nothing is known: what a compile that speculates on nothing is made from."""

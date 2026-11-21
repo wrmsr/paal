@@ -2408,7 +2408,9 @@ paal_profile_callee(uint64_t *word, PyObject *callable)
     PyTypeObject *tp = Py_TYPE(callable);
     if (tp == &PyFunction_Type) {
         value = reinterpret_cast<uintptr_t>(reinterpret_cast<PyFunctionObject *>(callable)->func_code);
-    } else if (tp == &PyType_Type) {
+    } else if (tp == &PyType_Type || (PyType_Check(callable) && tp->tp_call == PyType_Type.tp_call)) {
+        // (a class - one whose metaclass calls it as `type` calls one: `type` itself, or a metaclass with no
+        // `__call__` of its own, an ABC's among them)
         value = reinterpret_cast<uintptr_t>(callable);
         a_type = 1;
     } else if (tp == &PyCFunction_Type) {
@@ -2603,6 +2605,40 @@ paal_isinstance_remembered(PyObject *inst, PyObject *cls)
 }
 
 
+// ... and where the answer is one a site can keep (docs/87): `cls` a class whose metaclass is `type`, or a tuple of
+// nothing but such - asked about by a constant of the site's, so always this one. What isinstance says then hangs on
+// the instance's type as it is and on nothing else - its mro for yes; for no, that and its `__class__` being
+// object's own (the negative table's terms) - and a type's version is unique to one state of one type. The site's
+// two words: the version the answer was last no for, and the one it was last yes for; the generated code compares
+// the type's version with each, in line, before it comes here. A version of 0 - none assigned - is never kept, nor
+// one that moved while the answer was being found.
+static int
+paal_isinstance_site(PyObject *inst, PyObject *cls, uint64_t *words)
+{
+    PyTypeObject *tp = Py_TYPE(inst);
+    uint32_t version = FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag);
+    int known = paal_isinstance_remembered(inst, cls);
+    if (known < 0 || version == 0) {
+        return known;
+    }
+    Py_ssize_t n = 1;
+    PyObject *const *items = &cls;
+    if (PyTuple_CheckExact(cls)) {
+        n = PyTuple_GET_SIZE(cls);
+        items = &PyTuple_GET_ITEM(cls, 0);
+    }
+    for (Py_ssize_t i = 0; i < n; i++) {
+        if (!PyType_CheckExact(items[i])) {
+            return known;  // (an ABC's answer is its caches', which a registration changes: not the site's to keep)
+        }
+    }
+    if (FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) == version) {
+        _Py_atomic_store_uint64_relaxed(&words[known], version);
+    }
+    return known;
+}
+
+
 // UNPACK_SEQUENCE_LIST (bytecodes.c, free-threaded; docs/48): an exact list of exactly n items, read under its lock
 // taken without blocking - a new reference to each item into the window, the last item first (CPython's order). 0 -
 // contended, or another size - leaves it to the generic unpack, the window untouched.
@@ -2622,6 +2658,129 @@ paal_unpack_list(PyObject *list, Py_ssize_t n, _PyStackRef *out)
     }
     PyMutex_Unlock(&list->ob_mutex);
     return 1;
+}
+
+
+// A local held as a machine number is given its object (docs/87): hir's MaterializeLocal, and every local so held on
+// every way out of its typed code - which is why this is the runtime's and not the generated code's, where it was a
+// hundred and fifty bytes for each of them at each way out. The slot keeps what it has where that is already an int
+// (a float) of this very value - the bits, for a float: a zero of the other sign is another float, a NaN is itself.
+// Else a new object is stored, and what the slot held - a number, or nothing: closing it runs nothing - given up.
+// An allocation that fails ends the process, as the generated code's own does (docs/74): the frame is by then not
+// one the interpreter can take.
+static void
+paal_local_int(_PyStackRef *slot, Py_ssize_t value)
+{
+    _PyStackRef cur = *slot;
+    if (!PyStackRef_IsNull(cur)) {
+        PyObject *obj = PyStackRef_AsPyObjectBorrow(cur);
+        if (PyLong_CheckExact(obj) && _PyLong_IsCompact(reinterpret_cast<PyLongObject *>(obj)) &&
+                _PyLong_CompactValue(reinterpret_cast<PyLongObject *>(obj)) == value) {
+            return;
+        }
+    }
+    PyObject *boxed = PyLong_FromSsize_t(value);
+    if (boxed == nullptr) {
+        Py_FatalError("paal: out of memory in compiled code");
+    }
+    *slot = PyStackRef_FromPyObjectSteal(boxed);
+    PyStackRef_XCLOSE(cur);
+}
+
+
+static void
+paal_local_float(_PyStackRef *slot, double value)
+{
+    _PyStackRef cur = *slot;
+    if (!PyStackRef_IsNull(cur)) {
+        PyObject *obj = PyStackRef_AsPyObjectBorrow(cur);
+        if (PyFloat_CheckExact(obj)) {
+            double held = PyFloat_AS_DOUBLE(obj);
+            if (memcmp(&held, &value, sizeof held) == 0) {
+                return;
+            }
+        }
+    }
+    PyObject *boxed = PyFloat_FromDouble(value);
+    if (boxed == nullptr) {
+        Py_FatalError("paal: out of memory in compiled code");
+    }
+    *slot = PyStackRef_FromPyObjectSteal(boxed);
+    PyStackRef_XCLOSE(cur);
+}
+
+
+// `x[i]` of exactly a tuple, a list or a str by a machine int - negative: from the end (docs/87). A new counted
+// reference to the item, or null with no error set where there is none to give this way: the index out of range, a
+// list that is another thread's and not yet marked shared, or one read while it changed. The generated code then
+// leaves to the interpreter, which answers either way - with the item, taking the lock this may not wait for, or
+// with the type's own IndexError. These run nothing, collect nothing and wait for nothing: called mid-instruction,
+// the frame not in order (see paal_feedback_note_type).
+static PyObject *
+paal_tuple_item(PyObject *tuple, Py_ssize_t index)
+{
+    Py_ssize_t size = PyTuple_GET_SIZE(tuple);
+    if (index < 0) {
+        index += size;
+    }
+    if (static_cast<size_t>(index) >= static_cast<size_t>(size)) {
+        return nullptr;
+    }
+    return Py_NewRef(PyTuple_GET_ITEM(tuple, index));  // (a tuple's items are its own for good)
+}
+
+
+// listobject.c's list_get_item_ref, as far as it goes without the list's lock (its `list_item_impl` is behind a
+// critical section): the list this thread's own, or marked shared - its item arrays are then freed only once no
+// thread can be reading them; the index within the size and within the capacity of the array as loaded, each read
+// once; the item taken so that it cannot be one another thread has just replaced.
+static PyObject *
+paal_list_item(PyObject *list, Py_ssize_t index)
+{
+    if (!_Py_IsOwnedByCurrentThread(list) && !_PyObject_GC_IS_SHARED(list)) {
+        return nullptr;
+    }
+    Py_ssize_t size = PyList_GET_SIZE(list);
+    if (index < 0) {
+        index += size;
+    }
+    if (static_cast<size_t>(index) >= static_cast<size_t>(size)) {
+        return nullptr;
+    }
+    PyObject **items = static_cast<PyObject **>(
+        _Py_atomic_load_ptr(&reinterpret_cast<PyListObject *>(list)->ob_item));
+    if (items == nullptr) {
+        return nullptr;
+    }
+    // (listobject.c's _PyListArray: the capacity is the word before the items)
+    Py_ssize_t capacity = _Py_atomic_load_ssize_relaxed(reinterpret_cast<Py_ssize_t *>(items) - 1);
+    if (static_cast<size_t>(index) >= static_cast<size_t>(capacity)) {
+        return nullptr;
+    }
+    return _Py_TryXGetRef(&items[index]);
+}
+
+
+// (unicodeobject.c's unicode_getitem: one character as a str - of the ASCII range, the one str there is of it)
+static PyObject *
+paal_str_item(PyObject *str, Py_ssize_t index)
+{
+    Py_ssize_t size = PyUnicode_GET_LENGTH(str);
+    if (index < 0) {
+        index += size;
+    }
+    if (static_cast<size_t>(index) >= static_cast<size_t>(size)) {
+        return nullptr;
+    }
+    Py_UCS4 ch = PyUnicode_READ_CHAR(str, index);
+    if (ch < 128) {
+        return reinterpret_cast<PyObject *>(&_Py_SINGLETON(strings).ascii[ch]);  // (immortal)
+    }
+    PyObject *made = PyUnicode_FromOrdinal(static_cast<int>(ch));  // (a str: its making collects nothing)
+    if (made == nullptr) {
+        PyErr_Clear();
+    }
+    return made;
 }
 
 
@@ -3894,9 +4053,15 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(
             dict, "paal_store_subscr_list_int", reinterpret_cast<uintptr_t>(paal_store_subscr_list_int)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_unpack_list", reinterpret_cast<uintptr_t>(paal_unpack_list)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_local_int", reinterpret_cast<uintptr_t>(paal_local_int)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_local_float", reinterpret_cast<uintptr_t>(paal_local_float)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_tuple_item", reinterpret_cast<uintptr_t>(paal_tuple_item)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_list_item", reinterpret_cast<uintptr_t>(paal_list_item)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_str_item", reinterpret_cast<uintptr_t>(paal_str_item)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_isinstance", reinterpret_cast<uintptr_t>(paal_isinstance)) < 0 ||
         paal_rt_set_helper_addr(
             dict, "paal_isinstance_remembered", reinterpret_cast<uintptr_t>(paal_isinstance_remembered)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_isinstance_site", reinterpret_cast<uintptr_t>(paal_isinstance_site)) < 0 ||
         paal_rt_set_helper_addr(
             dict, "paal_plain_class_cache", reinterpret_cast<uintptr_t>(paal_plain_class_cache)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_float_pow", reinterpret_cast<uintptr_t>(paal_float_pow)) < 0 ||

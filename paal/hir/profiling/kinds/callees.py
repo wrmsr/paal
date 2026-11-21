@@ -7,7 +7,7 @@ object, which for a bound method is made anew at every read:
 - a plain function: its code object (a function is one of any number over a code object; the plan guards it);
 - a bound method of a plain function: that function's code object, marked;
 - a builtin function or bound builtin method: its method definition, marked - static for the process's life;
-- a class whose metaclass is `type`: the class;
+- a class called as `type` calls one - its metaclass `type`, or one with no `__call__` of its own: the class;
 - anything else - an instance with a `__call__`, a weakref, a method descriptor: its type, marked.
 """
 import dataclasses as dc

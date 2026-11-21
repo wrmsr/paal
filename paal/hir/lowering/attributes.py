@@ -9,6 +9,7 @@ from ...mir.nodes import Value as MirValue
 from ...utils import check
 from ..ir.ops import DeleteField
 from ..ir.ops import GuardClassVersion
+from ..ir.ops import GuardNoDict
 from ..ir.ops import LoadTupleItem
 from ..ir.ops import StoreField
 from .rules import Emitter
@@ -26,6 +27,14 @@ _TYPE = _rt.get_type_layout()
 def _guard_class_version(e: Emitter, op: GuardClassVersion) -> MirValue | None:
     version = e.b.load_u32(e.b.add(e.obj(op.args[0]), _TYPE['version_offset']))
     e.must(e.b.cmp('ceqw', version, op.version, ty=Ty.W), check.not_none(op.state))
+    return None
+
+
+@lowers(GuardNoDict)
+def _guard_no_dict(e: Emitter, op: GuardNoDict) -> MirValue | None:
+    b = e.b
+    held = b.load(b.add(e.obj(op.args[0]), op.offset), ty=Ty.L)
+    e.must(b.cmp('ceql', held, 0, ty=Ty.W), check.not_none(op.state))
     return None
 
 

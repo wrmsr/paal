@@ -660,6 +660,42 @@ def use_of_type(v):
 
 def call_weak(r):
     return r()
+
+
+class Checks:
+    # (a checker as a library writes one: the way that fails is a call - of what raises - not a `raise`)
+    def not_none(self, v, msg=None, /):
+        if v is None:
+            self._raise(ValueError, 'must not be None', msg)
+        return v
+
+    def _raise(self, exception_type, default_message, message):
+        raise exception_type(message or default_message)
+
+
+check = Checks()
+
+
+class Wired:
+    def __init__(self, owner):
+        self._owner = weakref.ref(owner)
+        self.asked = 0
+
+    @property
+    def owner(self):
+        return check.not_none(self._owner())
+
+    def counted_owner(self):
+        self.asked = self.asked + 1
+        return check.not_none(self._owner())
+
+
+def use_wired(p):
+    return p.owner.n
+
+
+def use_counted(p):
+    return p.counted_owner().n, p.asked
 """
 
 
@@ -698,3 +734,38 @@ def test_a_weakref_called_and_an_isinstance_known_are_instructions_a_body_may_ho
         drive(ns['use_of_type'], [(base(),), (sub(),)])
         graph = graph_of(ns['use_of_type'])
         assert 'IsInstanceKnown' in graph and 'Call' not in graph, graph
+
+
+def test_a_body_inside_a_body_may_end_one_way_in_a_call(monkeypatch) -> None:
+    # `check.not_none(x)` inside a property: the checker's failing way calls what raises, and a body inside a body
+    # has no frame to make that call from - that way out is its own call made again, by the interpreter, from the
+    # frame of the body it is in (docs/87). Before, the one call stopped the property from being spliced at all.
+    monkeypatch.setattr(testing, 'REFS_CALLS', 10)
+    ns = _known()
+    owner, wired = ns['Owner'], ns['Wired']
+    kept = owner(3)
+    cases: list[tuple[str, list, list]] = [
+        ('use_wired', [(wired(kept),)], [(wired(owner(4)),), (3,), (None,)]),
+        ('use_counted', [(lambda: (wired(kept),))], [(lambda: (wired(owner(4)),)), (lambda: (3,))]),
+    ]
+    for name, typical, others in cases:
+        check(ns[name], typical, others)
+    ns = _known()
+    owner, wired = ns['Owner'], ns['Wired']
+    kept = owner(3)
+    with hir_session():
+        for _ in range(300):
+            wired(kept).owner  # noqa: B018
+            wired(kept).counted_owner()
+        drive(ns['use_wired'], [(wired(kept),)])
+        graph = graph_of(ns['use_wired'])
+        # the property and the check in it: a weak reference called, a test - no call is left, and no read
+        assert 'WeakrefGet' in graph and 'IsNone' in graph and 'Call' not in graph and 'LOAD_ATTR' not in graph, graph
+        drive(ns['use_counted'], [(lambda: (wired(kept),))])
+        assert 'StoreField' in graph_of(ns['use_counted']), graph_of(ns['use_counted'])
+        for _ in range(20):
+            gone = wired(owner(4))
+            with pytest.raises(ValueError, match='must not be None'):
+                ns['use_counted'](gone)
+            assert gone.asked == 1  # (what the body did before the check was done once)
+            assert ns['use_counted'](wired(kept)) == (3, 1)

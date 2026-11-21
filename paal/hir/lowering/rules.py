@@ -142,6 +142,15 @@ class Emitter(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
+    def site_words(self, count: int = 1, initial: int = 0) -> int:
+        """
+        The address of `count` words of memory that are this compile's own, kept as long as its code, each holding
+        `initial`: a site's cache, read by the code in line and filled by the runtime (lowering.sitewords).
+        """
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
     def stack_slot(self, depth: int) -> Temp:
         """The address of the frame's slot for the operand stack's entry at `depth`."""
 

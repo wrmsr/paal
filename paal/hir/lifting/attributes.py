@@ -6,6 +6,7 @@ has of the name is planned, the read is guards and a load, or guards and no load
 Every guard leaves to the interpreter at the read, which makes it itself: whatever the program has done to its
 classes since the plan was made, it sees what the interpreter shows.
 """
+import sys
 import types
 
 from ... import _rt
@@ -17,6 +18,7 @@ from ..ir.ops import DeleteField
 from ..ir.ops import GuardClassVersion
 from ..ir.ops import GuardGlobal
 from ..ir.ops import GuardIs
+from ..ir.ops import GuardNoDict
 from ..ir.ops import GuardType
 from ..ir.ops import GuardUnshadowed
 from ..ir.ops import LoadField
@@ -35,8 +37,11 @@ from .plans import plan_class_value
 from .plans import plan_delete
 from .plans import plan_field
 from .plans import plan_method
+from .plans import plan_method_behind_dict
+from .plans import plan_own_value
 from .plans import plan_property
 from .plans import plan_store
+from .plans import plan_super
 from .rules import Lifting
 from .tracking import Entry
 from .tracking import Inline
@@ -45,6 +50,10 @@ from .tracking import is_definition
 
 
 ##
+
+
+# BINARY_OP's oparg for `x[i]` (NB_SUBSCR)
+_SUBSCR = 26
 
 
 def _one_parameter(code: types.CodeType) -> bool:
@@ -241,6 +250,18 @@ class AttributeRules:
                 if null is not None:
                     lf.skip(null)
                 return True
+            lazy = plan_method_behind_dict(cls, name)
+            if lazy is not None:
+                # (a type whose instances get a dict on first use - `io.StringIO`: the type's method, while the
+                # instance has none)
+                lf.guard_type(owner.value, cls, lazy.version, state)
+                lf.emit(GuardNoDict(args=[owner.value], offset=lazy.dict_offset, state=state))
+                lf.pin(lazy.member)
+                st.stack[-1] = Entry(lf.emit(Const(obj=lazy.member, type=fixed_type(lazy.member))))
+                st.stack.append(owner)
+                if null is not None:
+                    lf.skip(null)
+                return True
 
         prop = plan_property(cls, name) if lf.inline is None else None
         if prop is not None:
@@ -307,6 +328,92 @@ class AttributeRules:
             return True
         return False
 
+    # an instance's own value, read through its dict
+
+    def own_value(self, instr: DecodedInstr) -> bool:
+        """
+        `obj.__dict__['name']` - LOAD_ATTR `__dict__`, a constant str, BINARY_OP `[]`, one after another: the
+        instance's own value of the name, whatever the class has of it. (How a property that shadows its field
+        reads the field: a dataclass library's generated getters are this one line, and with it an instruction of
+        the graph their bodies are spliced where they are read.) Read as an instance value is, past the type's
+        guard; an instance with no value of the name, or whose values are no longer inline, leaves at the read of
+        `__dict__` - the interpreter makes the dict and finds the value, or raises KeyError.
+        """
+
+        lf = self._l
+        st = lf.state
+        if instr.oparg & 1 or lf.code.co_names[instr.oparg >> 1] != '__dict__':
+            return False
+        const = lf.next_in_block(instr)
+        subscr = lf.next_in_block(const) if const is not None else None
+        if const is None or subscr is None or const.opinfo.name != 'LOAD_CONST' or \
+                subscr.opinfo.name != 'BINARY_OP' or subscr.oparg != _SUBSCR:
+            return False
+        name = lf.code.co_consts[const.oparg]
+        owner = st.stack[-1]
+        if type(name) is not str or owner.value.rep is not Rep.REF or owner.local is not None:
+            return False
+        fact = st.types.get(owner.value)
+        seen = lf.profile.operand_types(instr.offset)
+        cls = fact.cls if fact is not None else seen[0] if seen else None
+        if cls is None:
+            return False
+        plan = plan_own_value(cls, sys.intern(name))
+        if plan is None:
+            return False
+        state = lf.frame_state(instr)
+        lf.guard_type(owner.value, cls, plan.version, state)
+        value = lf.emit(LoadField(
+            args=[owner.value], offset=plan.offset, valid_offset=plan.valid_offset, state=state))
+        st.stack[-1] = Entry(value, owned=True)
+        lf.take(const)
+        lf.take(subscr)
+        if owner.owned:
+            lf.release(instr, [owner.value], then=lf.after(subscr))
+        return True
+
+    # `super()`
+
+    def load_super(self, instr: DecodedInstr) -> bool:
+        """
+        LOAD_SUPER_ATTR, the method form, with no arguments to `super` - `super().__init__(...)`: the global, the
+        method's class (its `__class__` cell's), self. Where self's type is known or profiled, what the lookup finds
+        is found now: the function, as a constant, with self beside it - no `super` object, no walk of the MRO, and
+        a call that knows what it calls (and may splice it). The guards are the interpreter's own questions,
+        answered once: the global is `super`; the class is the one this method is defined on; self's type is as it
+        was.
+        """
+
+        lf = self._l
+        st = lf.state
+        if (instr.oparg & 3) != 1 or len(st.stack) < 3:
+            return False  # (the plain form, or `super(a, b)`)
+        named, cls, me = st.stack[-3], st.stack[-2], st.stack[-1]
+        if not (isinstance(named.value, Const) and named.value.obj is super):
+            return False
+        if any(e.value.rep is not Rep.REF or e.local is not None for e in (cls, me)):
+            return False
+        fact = st.types.get(me.value)
+        seen = lf.profile.operand_types(instr.offset)
+        of = fact.cls if fact is not None else seen[2] if seen and len(seen) == 3 else None
+        if of is None:
+            return False
+        plan = plan_super(of, lf.code, lf.code.co_names[instr.oparg >> 2])
+        if plan is None:
+            return False
+        state = lf.frame_state(instr)
+        if not (isinstance(cls.value, Const) and cls.value.obj is plan.owner):
+            lf.emit(GuardIs(args=[cls.value], obj=plan.owner, state=state))
+        lf.guard_type(me.value, of, plan.version, state)
+        lf.pin(plan.owner)
+        lf.pin(plan.found)
+        del st.stack[-3:]
+        st.stack.append(Entry(lf.emit(Const(obj=plan.found, type=fixed_type(plan.found)))))
+        st.stack.append(me)
+        if cls.owned:
+            lf.release(instr, [cls.value])
+        return True
+
     # stores and deletes
 
     def store(self, instr: DecodedInstr) -> bool:
@@ -359,8 +466,12 @@ class AttributeRules:
         lf = self._l
         st = lf.state
         value, owner = st.stack[-2], st.stack[-1]
-        if value.value.rep is not Rep.REF or value.local is not None:
-            return False  # (a machine number has no object to store: the body does not make one)
+        if value.local is not None:
+            return False
+        if value.value.rep is not Rep.REF:
+            # (a machine number - `self.n = self.n + 1` - is given its object here: made by a call that runs
+            # nothing, and the body's own to give up once it is stored)
+            st.stack[-2] = value = lf.as_object(value)
         state = lf.frame_state(instr)  # (before the store: where a guard of it misses, nothing is stored)
         was = lf.emit(StoreField(
             args=[owner.value, value.value],

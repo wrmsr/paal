@@ -610,14 +610,31 @@ Read `paal/hir/__init__.py` and the header of `lifting/lifter.py` first. What ex
   (two strs compared, a flag) and `GuardEmptyDict` (`f(*args, **kwargs)` with no keywords makes no dict) took
   json_stream to 0.821x and sql_render to 0.949x of where they were. `paal/baseline` stays - the owner: "keep it
   running and happy for the foreseeable future". The wrapper splice (docs/81 section 9) is approved and needs a
-  closure's body spliced first (docs/86 section 4). What is next is docs/86 section 7 - run `x/hirdiff.py` before
-  choosing.
+  closure's body spliced first (docs/86 section 4).
+- **Parity with the built-in engine, docs/87 (2026-11-21).** `x/hirforms.py` (new: what the graph has for each
+  instruction a request executes, the typed ones too, and why a body was not spliced) showed hir had no typed
+  subscript, a truth test only of a bool, and several kinds of call it knew the callee of and made the general
+  way. Eleven forms and four things about spliced bodies later hir executes 0.85x to 0.96x of the built-in
+  engine's instructions a request on the four programs (it began the block at 0.94x to 1.03x), takes 0.82x to
+  0.90x of its time, and 0.85x to 0.94x of its own at the block's start. A function keeps at most sixteen locals
+  as machine numbers, and a way out gives each its object by a call of the runtime's (a seventy-local loop was
+  421 KB of code). **The wrapper splice**: a closure's body is spliced (its first step); `*args`/`**kwargs` as virtual
+  values is NOT built, and should not be before the owner answers docs/87 section 8 - the wrapper's point is a
+  call-out, a call-out from a body needs the body's frame (docs/73), and the frame needs the real tuple and dict.
+  `make check` (flake8, ruff, mypy) is the commit gate, `make fix` before it. A full soak found CPython's
+  `test_queue` `test_reentrancy` failing under the JIT: a cycle's `__del__` run by a collection on the compile
+  thread, beside the test's loop (CAVEATS.md; `x/finalizerthread.py` fails the same way with no JIT) - it is in
+  the soak's `KNOWN`. What is next is docs/87 section 11 - run `x/hirdiff.py` and `x/hirforms.py` before choosing.
 - **Typed today**: int and float arithmetic and comparisons, truth tests, `is None`, locals, constants; attribute
   reads off instances (inline values, `__slots__`, class defaults behind instance values, NamedTuple fields, class
   constants through `self`), off classes (`Color.RED`, `Config.make(x)`) and off modules; method reads in both
   bytecode forms; attribute stores and deletes; closure cells; globals (a definition - function, class, module,
   builtin - is a guard on a watched word and then a graph constant; other globals are one load); `type(x)`;
-  `isinstance` (exact type inline, then the remembered-answer helper); jumps on None.
+  `isinstance` (exact type inline, then the remembered-answer helper); jumps on None. Since docs/87: truth of a
+  list, tuple, str, bytes, dict, int and None (`Truth`); `x[i]` of a tuple, list or str by an int (`Item`);
+  `isinstance` against a constant class or tuple of classes with the answer kept at the site; `super().m(...)`;
+  a dataclass made in place (`CallRecord dataclass`, also omlish's shape); `obj.__dict__['name']`; a method read
+  off a type with a lazily made dict (`io.StringIO`); a closure's free variables in a spliced body.
 - **Leaving**: a typed instruction that fails puts the frame in order on a cold path and returns the deopt sentinel;
   the interpreter continues at that instruction (the runtime's deopt of docs/22). **Single frame only.**
 - **Two frame modes**: by default hir wagers that nothing takes a *frame object* while its code runs

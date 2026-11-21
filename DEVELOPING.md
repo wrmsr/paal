@@ -82,10 +82,11 @@ Do **not** run `paal/hir/tests` with `--engine hir` in one pytest run with the h
 have both installs, and the 57 failures say "paal is installed with no eval-frame hook".
 
 **Gate a commit on the checks' own exit status, not on a pipeline's** (`cmd | tail; git commit` has committed type
-errors more than once):
+errors more than once), after `make fix` (the owner runs it: what it rewrites - a docstring's layout, an import's
+order - is otherwise theirs to commit):
 
 ```
-git add -A paal && make check > /tmp/check.txt 2>&1 && git commit -q -m "..."
+make fix > /tmp/fix.txt 2>&1; make check > /tmp/check.txt 2>&1 && git add -A paal && git commit -q -m "..."
 ```
 
 mypy is not optional: a `NameError` inside the lifter is an *engine error*, which leaves the function in hir's first
@@ -270,6 +271,7 @@ Take them on a machine that is not saturated, or twice):
 | `./python x/hirarch.py <program> [top]` | hir's code for arm64 against amd64, function by function, statically: instructions, bytes, how much is constants put together |
 | `./python x/hirowners.py <program> [hir\|direct]` | whose the tracked objects' reference counts are after warm-up: this thread's, merged, another thread's |
 | `./python x/hirgenericwhy.py <program> <OPCODE>` | for the instructions of one opcode hir leaves as they are: what the profile says of their operands, by site (docs/86). What a typed form would have to cover |
+| `./python x/hirforms.py <program> [OPCODE [Form]] [--top N]`, `... <program> --unspliced` | what the graph has for each bytecode instruction a request executes - the *typed* ones too: a call through the general call, a subscript left to the interpreter's helper are both "typed" (docs/87). With an opcode: its sites by executions, each with its source line, what the profile saw, what was called, and - where a body was tried and not spliced - the chain of reasons. **The list of sites to hold beside `x/hirdiff.py`'s C functions.** `--unspliced`: those reasons added up over every site, by kind and by callee - it grows when the graph comes to know more callees, which is not a loss. |
 | `./python x/hirrefused.py <program>` | where each function ended up: by tier, compiles a tier, what was refused and why, hints taken and wrong (docs/84). **Run it before believing a hir number** |
 | `./python x/hirtier1cost.py <program>` | what a first-tier compile costs and how much code it makes: the built-in first tier, hir's, hir's with nothing recorded |
 | `./python x/hirprobesize.py <program>` | what each kind of profiling adds to the first tier's code, in bytes a site. Run it on a new kind |
@@ -288,6 +290,15 @@ Take them on a machine that is not saturated, or twice):
   other does not** - ten minutes, and it names the missing form (docs/86: json_stream's whole gap was NamedTuples
   made through the general call, after a block spent on a guess). Run it before choosing what to type next; a
   count of bytecodes left as they are does not show what a *typed* call costs when it is the general one.
+  **`x/hirforms.py <program> <OPCODE>` then names the sites** (docs/87): hir had no typed subscript at all, and
+  nothing that counts instructions left as bytecode could say so - they were `Leaf`s, which count as typed.
+- **A test that asserts a typed form of an attribute must give the attribute its place** (docs/87): a class's
+  shared keys take a name first stored from outside its methods only among its first thirty-odd instances, and
+  one name more after that. Store it from a method (`__static_attributes__`), or the test passes or fails by
+  the order the suite ran in.
+- **A function held to the interpreter by `check` must answer the same every time it is called**: no counter on a
+  class it bumps, nothing it accumulates. And no wall-clock bound in a test: the same compile is thirty times
+  slower on the emulated arm64 run.
 - **Before believing any hir number, run `hirweights` and `hirstorms`.** hir once looked level with the built-in
   tier because a fifth of the program had been handed to that tier.
 

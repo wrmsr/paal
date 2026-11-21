@@ -41,6 +41,48 @@ def _type_of(e: Emitter, op: TypeOf) -> MirValue | None:
     return b.sr_new(b.load(b.add(e.obj(op.args[0]), _TYPE['ob_type_offset']), ty=Ty.L))
 
 
+# A site's cached answers (ops.IsInstance.cached): two words - the version of the type the answer was last no for,
+# then the one it was last yes for - and what each holds while it holds neither: more than a version can be.
+_NO_VERSION = 1 << 40
+
+
+def _remembered(e: Emitter, obj: MirValue, cls: MirValue, cached: bool, done: str) -> MirValue:
+    """
+    isinstance's answer where it is to be had without running anything, in two steps. In line - the answer goes to
+    the instruction's word, and on to `done`: the object's type is the class itself; or, `cached`, the site has the
+    answer for the type as it is - a version says which type and which state of it (docs/39), so a word compared is
+    the whole question, once for yes and once for no. Then the runtime's (which fills the site's word where the
+    answer is one to keep): the result here - 1, 0, or less where it is not known.
+    """
+
+    b = e.b
+    tp = b.load(b.add(obj, _TYPE['ob_type_offset']), ty=Ty.L)
+    yes, asked = e.cont(), e.cont()
+    if cached:
+        words = e.site_words(2, _NO_VERSION)
+        version = b.load_u32(b.add(tp, _TYPE['version_offset']))
+        at = b.copy(words)
+        other, no = e.cont(), e.cont()
+        b.jnz(b.cmp('ceql', b.load(b.add(at, 8), ty=Ty.L), version, ty=Ty.W), yes, other)
+        b.block(other)
+        b.jnz(b.cmp('ceql', b.load(at, ty=Ty.L), version, ty=Ty.W), no, asked)
+        b.block(no)
+        b.store(0, e.meet, ty=Ty.W)
+        b.jmp(done)
+        b.block(yes)
+        b.store(1, e.meet, ty=Ty.W)
+        b.jmp(done)
+        b.block(asked)
+        return check.not_none(b.call(
+            e.helper('paal_isinstance_site'), [(Ty.L, obj), (Ty.L, cls), (Ty.L, at)], ty=Ty.W))
+    b.jnz(b.cmp('ceql', tp, cls, ty=Ty.W), yes, asked)
+    b.block(yes)
+    b.store(1, e.meet, ty=Ty.W)
+    b.jmp(done)
+    b.block(asked)
+    return check.not_none(b.call(e.helper('paal_isinstance_remembered'), [(Ty.L, obj), (Ty.L, cls)], ty=Ty.W))
+
+
 @lowers(IsInstance)
 def _is_instance(e: Emitter, op: IsInstance) -> MirValue | None:
     # PyObject_IsInstance's own first question, in line: the object's type is the class itself. Then what the
@@ -52,15 +94,8 @@ def _is_instance(e: Emitter, op: IsInstance) -> MirValue | None:
     b = e.b
     state = check.not_none(op.state)
     obj, cls = e.obj(op.args[0]), e.obj(op.args[1])
-    exact, other, known, full, done = e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont()
-    tp = b.load(b.add(obj, _TYPE['ob_type_offset']), ty=Ty.L)
-    b.jnz(b.cmp('ceql', tp, cls, ty=Ty.W), exact, other)
-    b.block(exact)
-    b.store(1, e.meet, ty=Ty.W)
-    b.jmp(done)
-    b.block(other)
-    remembered = check.not_none(b.call(
-        e.helper('paal_isinstance_remembered'), [(Ty.L, obj), (Ty.L, cls)], ty=Ty.W))
+    known, full, done = e.cont(), e.cont(cold=True), e.cont()
+    remembered = _remembered(e, obj, cls, op.cached, done)
     b.jnz(b.cmp('csltw', remembered, 0, ty=Ty.W), full, known)
     b.block(known)
     b.store(remembered, e.meet, ty=Ty.W)
@@ -84,14 +119,8 @@ def _is_instance_known(e: Emitter, op: IsInstanceKnown) -> MirValue | None:
     b = e.b
     state = check.not_none(op.state)
     obj, cls = e.obj(op.args[0]), e.obj(op.args[1])
-    exact, other, done = e.cont(), e.cont(), e.cont()
-    b.jnz(b.cmp('ceql', _type(e, obj), cls, ty=Ty.W), exact, other)
-    b.block(exact)
-    b.store(1, e.meet, ty=Ty.W)
-    b.jmp(done)
-    b.block(other)
-    remembered = check.not_none(b.call(
-        e.helper('paal_isinstance_remembered'), [(Ty.L, obj), (Ty.L, cls)], ty=Ty.W))
+    done = e.cont()
+    remembered = _remembered(e, obj, cls, op.cached, done)
     e.must(b.cmp('csgew', remembered, 0, ty=Ty.W), state)  # (not known: the interpreter's to find out)
     b.store(remembered, e.meet, ty=Ty.W)
     b.jmp(done)
@@ -471,11 +500,12 @@ def _call_builtin(e: Emitter, op: CallBuiltin) -> MirValue | None:
 
 @lowers(CallRecord)
 def _call_record(e: Emitter, op: CallRecord) -> MirValue | None:
-    # A NamedTuple made in place (docs/86). The callable is the planned class - by identity, with nothing below it
-    # - at the planned version, so its `__new__` is the planned function; the runtime checks that function is
-    # still what it was made as (its namespace's `_tuple_new`, through the site's cell - which the first execution
-    # fills) and builds the instance from the window's fields. Anything that does not hold is the callable's
-    # vectorcall. The window is lent throughout; an error leaves it the frame's.
+    # A record made in place: a NamedTuple (docs/86), a dataclass (docs/87). The callable is the planned class - by
+    # identity, with nothing below it - at the planned version, so its `__new__` (its `__init__`) is the planned
+    # function; the runtime checks that function is still what it was made as (a NamedTuple's namespace's
+    # `_tuple_new`, through the site's cell - which the first execution fills) and builds the instance from the
+    # window's fields. Anything that does not hold is the callable's vectorcall. The window is lent throughout; an
+    # error leaves it the frame's.
     b = e.b
     ctor = op.ctor
     state, n_in, window = _window(e, op)
@@ -492,11 +522,31 @@ def _call_record(e: Emitter, op: CallRecord) -> MirValue | None:
     version = b.load_u32(b.add(callee, _TYPE['version_offset']))
     b.jnz(b.cmp('ceqw', version, ctor.version, ty=Ty.W), current, miss)
     b.block(current)
-    res = check.not_none(b.call(
-        e.helper('paal_new_tuple_record'),
-        [(Ty.L, callee), (Ty.L, b.add(window, 16)), (Ty.L, MirConst(ctor.nfields)),
-         (Ty.L, MirConst(ctor.new_fn_addr)), (Ty.L, MirConst(ctor.new_code_addr)), (Ty.L, MirConst(op.cell))],
-        ty=Ty.L))
+    if ctor.meta_addr:
+        # (a class of another metaclass than `type`: that metaclass, still, and as it was - with no `__call__` of
+        # its own, so that calling the class is `type`'s call of it)
+        its, as_it_was = e.cont(), e.cont()
+        b.jnz(b.cmp('ceql', _type(e, callee), ctor.meta_addr, ty=Ty.W), its, miss)
+        b.block(its)
+        meta_version = b.load_u32(b.copy(ctor.meta_addr + _TYPE['version_offset']))
+        b.jnz(b.cmp('ceqw', meta_version, ctor.meta_version, ty=Ty.W), as_it_was, miss)
+        b.block(as_it_was)
+    if ctor.kind == 'dataclass':
+        # (object's allocation, then each of the generated `__init__`'s stores, as planned: paal_new_dataclass -
+        # which asks that the function still runs the code it was read as, and that the frozen form's cell still
+        # holds `object`)
+        res = check.not_none(b.call(
+            e.helper('paal_new_dataclass'),
+            [(Ty.L, callee), (Ty.L, b.add(window, 16)), (Ty.L, MirConst(ctor.nfields)),
+             (Ty.L, MirConst(ctor.stores_addr)), (Ty.L, MirConst(ctor.new_fn_addr)),
+             (Ty.L, MirConst(ctor.new_code_addr)), (Ty.L, MirConst(ctor.cell_addr))],
+            ty=Ty.L))
+    else:
+        res = check.not_none(b.call(
+            e.helper('paal_new_tuple_record'),
+            [(Ty.L, callee), (Ty.L, b.add(window, 16)), (Ty.L, MirConst(ctor.nfields)),
+             (Ty.L, MirConst(ctor.new_fn_addr)), (Ty.L, MirConst(ctor.new_code_addr)), (Ty.L, MirConst(op.cell))],
+            ty=Ty.L))
     b.jnz(b.cmp('ceql', res, 1, ty=Ty.W), miss, handled)  # (1: not handled - nothing was done)
     b.block(handled)
     b.jnz_nonnull(res, made, error)

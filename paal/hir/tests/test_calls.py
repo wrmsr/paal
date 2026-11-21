@@ -431,3 +431,62 @@ def kw_class(a, b):
         drive(ns['kw'], [([1, 2],)])
         graph = graph_of(ns['kw'])
     assert graph.count(' kw ') == 3 and 'Generic CALL_KW' not in graph, graph
+
+
+_INSTANCES = """
+class Scale:
+    def __init__(self, k):
+        self.k = k
+
+    def __call__(self, x):
+        return x * self.k
+
+
+class Walk:
+    def __init__(self):
+        self.seen = []
+
+    def __call__(self, part):
+        for p in part:
+            self.seen.append(p)
+        return len(self.seen)
+
+
+def scaled(s, x):
+    return s(x) + 1
+
+
+def walked(w, part):
+    return w(part)
+"""
+
+
+def test_an_instance_called_is_its_types_function_known_to_the_call() -> None:
+    # (docs/87: the type's guard makes the callable the type's `__call__`, a constant - and a call whose callable is
+    # a constant function knows it, whatever the site was seen to call: its body, or the known call)
+    ns: dict = {'__name__': 'paal_hir_calls_instances'}
+    exec(compile(_INSTANCES, '<hir-calls-instances>', 'exec'), ns)  # noqa: S102
+    scale, walk, scaled, walked = ns['Scale'], ns['Walk'], ns['scaled'], ns['walked']
+    check(scaled, [(scale(2), 3), (scale(5), 1)], [(scale(2.5), 3), (scale('a'), 2), (len, 'ab'), (None, 1)])
+    check(walked, [(lambda: (walk(), [1, 2]))], [
+        (lambda: (walk(), ())), (lambda: (len, 'ab')), (lambda: (walk(), None))])
+    ns = {'__name__': 'paal_hir_calls_instances'}
+    exec(compile(_INSTANCES, '<hir-calls-instances>', 'exec'), ns)  # noqa: S102
+    scale, walk, scaled, walked = ns['Scale'], ns['Walk'], ns['scaled'], ns['walked']
+    with hir_session():
+        s, w = scale(2), walk()
+        for _ in range(300):
+            s(1)
+            w([1])
+        drive(scaled, [(s, 3)])
+        graph = graph_of(scaled)
+        for _ in range(30):
+            if 'Call' not in graph:
+                break
+            for _ in range(80):
+                scaled(s, 3)
+            graph = graph_of(scaled)
+        assert 'GuardType Scale' in graph and 'Call' not in graph, graph  # (the body)
+        drive(walked, [(w, [1, 2])])
+        graph = graph_of(walked)
+        assert 'CallKnown' in graph and 'Call ' not in graph, graph  # (a loop: a call, of what it knows)

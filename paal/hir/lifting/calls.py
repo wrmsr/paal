@@ -26,9 +26,11 @@ from ..ir.ops import CallC
 from ..ir.ops import CallKnown
 from ..ir.ops import CallRecord
 from ..ir.ops import CheckBreaker
+from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import CTarget
 from ..ir.ops import Dup
+from ..ir.ops import GuardIs
 from ..ir.ops import IsInstance
 from ..ir.ops import IsInstanceKnown
 from ..ir.ops import LoadField
@@ -40,6 +42,7 @@ from ..ir.ops import ReadGlobal
 from ..ir.ops import TypeOf
 from ..ir.ops import WeakrefGet
 from ..ir.reps import Rep
+from ..ir.states import FrameState
 from ..ir.values import Value
 from .plans import CallPlans
 from .rules import Lifting
@@ -67,6 +70,14 @@ def _word(addr: int) -> int:
     return ctypes.c_void_p.from_address(addr).value or 0
 
 
+def _plain_classes(asked: object) -> bool:
+    """Whether `asked` is a class whose metaclass is `type`, or a tuple of nothing but such."""
+
+    if type(asked) is tuple:
+        return bool(asked) and all(type(item) is type for item in asked)
+    return type(asked) is type
+
+
 class CallRules:
     def __init__(self, lifting: Lifting, plans: CallPlans) -> None:
         super().__init__()
@@ -81,28 +92,37 @@ class CallRules:
         nargs = instr.oparg
         if len(st.stack) < nargs + 2:
             return False
-        callee, nothing = st.stack[-(nargs + 2)].value, st.stack[-(nargs + 1)].value
+        callee, nothing = self._l.settle(nargs + 2), self._l.settle(nargs + 1)
         if not isinstance(nothing, Null):
             return False
         if nargs == 0 and self._l.profile.called_instance(instr.offset) is weakref.ref:
             return self._weakref_get(instr)
-        if not isinstance(callee, Const):
-            return False
         if any(e.value.rep is not Rep.REF or e.local is not None for e in st.stack[len(st.stack) - nargs:]):
             return False  # (a machine number has no object to ask: the call makes one)
+        if not isinstance(callee, Const):
+            # `type` come by some other way than its name - a closure's `type_ = type`, an attribute - and seen
+            # to be what is called here: held to it by a guard
+            held = st.stack[-(nargs + 2)]
+            if nargs != 1 or self._l.profile.called_class(instr.offset) is not type or \
+                    callee.rep is not Rep.REF or held.local is not None:
+                return False
+            self._l.emit(GuardIs(args=[callee], obj=type, state=self._l.frame_state(instr)))
+            return self._type_of(instr, held)
         if callee.obj is type and nargs == 1:
             return self._type_of(instr)
         if callee.obj is isinstance and nargs == 2:
             return self._is_instance(instr)
         return False
 
-    def _type_of(self, instr: DecodedInstr) -> bool:
+    def _type_of(self, instr: DecodedInstr, callee: Entry | None = None) -> bool:
         lf = self._l
         st = lf.state
         x = st.stack[-1]
         found = lf.emit(TypeOf(args=[x.value]))
         del st.stack[-3:]
         st.stack.append(Entry(found, owned=True))
+        if callee is not None and callee.owned:
+            lf.emit(Close(args=[callee.value]))  # (`type`, by the guard: giving it up runs nothing)
         if x.owned:
             lf.release(instr, [x.value])
         return True
@@ -124,6 +144,24 @@ class CallRules:
             lf.release(instr, [ref.value])
         return True
 
+    def _kept(self, asked: Value, state: FrameState) -> bool:
+        """
+        Whether what `isinstance` is asked about is one thing at this site, and of the kind a site keeps its
+        answers for (ops.IsInstance.cached): a constant; or a global that is such a thing now -
+        `SCALAR_TYPES = (str, int, float)` - held to being that very object by a guard.
+        """
+
+        lf = self._l
+        if isinstance(asked, Const):
+            return _plain_classes(asked.obj)
+        if isinstance(asked, ReadGlobal):
+            now = asked.globals.get(asked.global_name, asked.builtins.get(asked.global_name))
+            if _plain_classes(now):
+                lf.emit(GuardIs(args=[asked], obj=now, state=state))
+                lf.pin(now)
+                return True
+        return False
+
     def _is_instance(self, instr: DecodedInstr) -> bool:
         lf = self._l
         st = lf.state
@@ -131,7 +169,9 @@ class CallRules:
             # In a body with no frame nothing may run: the answer where it is to be had without (the type itself,
             # what the runtime remembers), and the body's way out where it is not.
             obj, cls = st.stack[-2], st.stack[-1]
-            answer = lf.emit(IsInstanceKnown(args=[obj.value, cls.value], state=lf.frame_state(instr)))
+            state = lf.frame_state(instr)
+            answer = lf.emit(IsInstanceKnown(
+                args=[obj.value, cls.value], cached=self._kept(cls.value, state), state=state))
             del st.stack[-4:]
             st.stack.append(Entry(answer))
             lf.release(instr, [e.value for e in (obj, cls) if e.owned])
@@ -142,7 +182,9 @@ class CallRules:
             return False
         lf.call_out()
         obj, cls = st.stack[-2], st.stack[-1]
-        answer = lf.emit(IsInstance(args=[obj.value, cls.value], instr=instr, state=lf.frame_state(instr)))
+        state = lf.frame_state(instr)
+        answer = lf.emit(IsInstance(
+            args=[obj.value, cls.value], instr=instr, cached=self._kept(cls.value, state), state=state))
         del st.stack[-4:]
         st.stack.append(Entry(answer))
         lf.release(instr, [e.value for e in (obj, cls) if e.owned])
@@ -190,7 +232,7 @@ class CallRules:
         if len(st.stack) < n_in:
             return False
         # (asked before the frame is put in order for the call: what is known of the receiver's type holds up to it)
-        callee, receiver = st.stack[-n_in].value, st.stack[-n_in + 1].value
+        callee, receiver = lf.settle(n_in), lf.settle(n_in - 1)
         dunder = plans.dunder.get(instr.offset) if speculate else None
         if dunder is not None and isinstance(receiver, Null):
             # An instance called (docs/71, docs/82): its type's `__call__` is a plain function, and the call is that
@@ -204,6 +246,8 @@ class CallRules:
             st.stack[-n_in + 1] = st.stack[-n_in]
             st.stack[-n_in] = Entry(lf.emit(Const(obj=func, type=fixed_type(func))))
             callee, receiver = st.stack[-n_in].value, st.stack[-n_in + 1].value
+            if lf.splice(instr, func, nargs + 1, n_in):
+                return True  # (the function is a constant now, as any method found on a type is: its body)
         target = None if many else self._c_target(callee, receiver, nargs)
 
         lf.call_out()
@@ -214,6 +258,10 @@ class CallRules:
         common: dict[str, ta.Any] = dict(
             args=[e.value for e in window], instr=instr, state=lf.frame_state(instr), observed=lf.observed)
         known = plans.known.get(instr.offset)
+        if known is None and speculate:
+            # (no plan from what the site was seen to call - and the graph knows what is called all the same: a
+            # function found on a type by an instance called or by `super()`, one a closure holds)
+            known = self._known_function(callee, nargs)
         c = plans.c.get(instr.offset)
         if many:
             builtin = known = c = None  # (a plain call: the window is the frame's, however long)
@@ -253,6 +301,28 @@ class CallRules:
         if isinstance(receiver, _NEVER_NULL):
             return True
         return None
+
+    def _known_function(self, callee: Value, nargs: int) -> KnownCall | None:
+        """
+        The plan of a call whose callable is a constant here and a plain function - as the planner every engine
+        shares makes one from what a site was seen to call (paal.sites.calls.plan_known_calls: the same terms).
+        """
+
+        if not isinstance(callee, Const) or type(callee.obj) is not types.FunctionType:
+            return None
+        code = callee.obj.__code__
+        if (code.co_flags & 0x0D) != 0x01 or code.co_kwonlyargcount:  # (CO_OPTIMIZED, no *args, no **kwargs)
+            return None
+        expected_self = code.co_argcount - nargs
+        if expected_self < 0:
+            return None  # (more arguments than parameters: the general call's TypeError)
+        if expected_self > 1:
+            expected_self = -1  # (trailing parameters left to their defaults)
+        addr = _rt.code_state_addr(code)
+        if not addr:
+            return None
+        self._l.pin(code)
+        return KnownCall(id(code), addr, expected_self)
 
     @staticmethod
     def _known(plan: KnownCall, callee: Value, has_self: bool | None, common: dict[str, ta.Any]) -> Call | None:

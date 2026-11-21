@@ -6,6 +6,7 @@ at one instruction may assume, and nothing about how an engine lowers it.
 """
 import ctypes
 import dis
+import sys
 import types
 import typing as ta
 
@@ -62,13 +63,74 @@ class _FieldStore(ta.NamedTuple):
     const: object = None
 
 
+def _called_as_type(cls: type) -> bool:
+    """Whether `cls`'s metaclass calls it as `type` does: it has no `__call__` of its own anywhere above `type`."""
+
+    meta_mro = ta.cast('tuple[type, ...]', type(cls).__mro__)
+    return all('__call__' not in k.__dict__ for k in meta_mro if k is not type and k is not object)
+
+
+def _dict_store_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore]] | None:
+    # cls's __init__ when all it does is store its arguments into the instance's own dict (docs/87) - the shape a
+    # dataclass library generates for fields that properties of the same names read back:
+    #     d = self.__dict__
+    #     d['f'] = f
+    # and nothing else. object's own __new__, not abstract, no __post_init__ - as `_dataclass_init` asks.
+    if getattr(cls, '__new__') is not object.__new__:
+        return None
+    if getattr(cls, '__abstractmethods__', None) or hasattr(cls, '__post_init__'):
+        return None
+    fn = cls.__dict__.get('__init__')
+    if type(fn) is not types.FunctionType:
+        return None
+    code = fn.__code__
+    if code.co_flags & 0x0C or code.co_kwonlyargcount or code.co_posonlyargcount or fn.__kwdefaults__:
+        return None
+    if code.co_freevars or code.co_cellvars or code.co_nlocals != code.co_argcount + 1 or code.co_argcount < 2:
+        return None
+    params = list(code.co_varnames[:code.co_argcount])
+    held = code.co_varnames[code.co_argcount]
+    self_name, args = params[0], params[1:]
+    ins = [i for i in dis.get_instructions(code) if i.opname not in ('RESUME', 'NOP')]
+    loads = ('LOAD_FAST', 'LOAD_FAST_BORROW')
+    pairs = ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW')
+    if len(ins) < 5 or ins[-1].opname != 'RETURN_VALUE' or ins[-2].opname != 'LOAD_CONST' or \
+            ins[-2].argval is not None:
+        return None
+    if (ins[0].opname not in loads or ins[0].argval != self_name or ins[1].opname != 'LOAD_ATTR' or
+            ins[1].argval != '__dict__' or ins[2].opname != 'STORE_FAST' or ins[2].argval != held):
+        return None
+    body = ins[3:-2]
+    stores: list[_FieldStore] = []
+    k = 0
+    while k < len(body):
+        b = body[k:k + 4]
+        if b[0].opname in pairs and len(b) >= 3:
+            value, where = b[0].argval
+            rest = b[1:3]
+            k += 3
+        elif b[0].opname in loads and len(b) >= 4 and b[1].opname in loads:
+            value, where = b[0].argval, b[1].argval
+            rest = b[2:4]
+            k += 4
+        else:
+            return None
+        if value not in args or where != held or rest[0].opname != 'LOAD_CONST' or \
+                type(rest[0].argval) is not str or rest[1].opname != 'STORE_SUBSCR':
+            return None
+        stores.append(_FieldStore(sys.intern(rest[0].argval), args.index(value)))
+    if not stores or len({st.field for st in stores}) != len(stores):
+        return None
+    return fn, stores
+
+
 def _dataclass_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore], ta.Any] | None:
     # cls's __init__ when it only stores fields (docs/45), recognized by structure - the dataclass-generated shape, or a
     # hand-written one alike: `__dataclass_builtins_object__.__setattr__(self, 'f', a)` from a closure cell holding
     # object (frozen), or `self.f = a` / `self.f = CONST` - and nothing else. No __post_init__ (raising, its traceback
     # would lose __init__'s frame), object's own __new__, not abstract. Returns (the function, its stores in order, the
     # frozen form's cell).
-    if type(cls) is not type or getattr(cls, '__new__') is not object.__new__:
+    if getattr(cls, '__new__') is not object.__new__:
         return None
     if getattr(cls, '__abstractmethods__', None) or hasattr(cls, '__post_init__'):
         return None
@@ -133,9 +195,18 @@ def _dataclass_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore], t
     return fn, stores, cell
 
 
-def plan_record_ctors(decoded: DecodedCode, fb: Readout) -> tuple[dict[int, RecordCtor], list[object]]:
+def plan_record_ctors(
+        decoded: DecodedCode,
+        fb: Readout,
+        *,
+        extended: bool = False,
+) -> tuple[dict[int, RecordCtor], list[object]]:
     # CALL sites whose recorded callee was always one NamedTuple class, called with exactly its fields positionally
     # (docs/45): constructed directly - escape analysis's first step (docs/46)
+    #
+    # `extended` (docs/87; an engine whose code holds a plan's `meta_addr` / `meta_version` too): also a class
+    # whose metaclass is not `type` but calls it as `type` does, and an `__init__` that stores its arguments
+    # through the instance's dict.
     readout = fb.readout()
     out: dict[int, RecordCtor] = {}
     keep: list[object] = []
@@ -148,11 +219,38 @@ def plan_record_ctors(decoded: DecodedCode, fb: Readout) -> tuple[dict[int, Reco
         cls = site.operands[0].type
         if cls is None or site.operands[0].instance:
             continue  # (an instance of the class called - its __call__, docs/71 - is not the class called)
+        meta_addr = meta_version = 0
+        if type(cls) is not type:
+            # (a class of another metaclass: one that calls it as `type` does, for as long as that metaclass is as
+            # it is - which the plan says, for the code made from it to hold to)
+            if not extended or not isinstance(cls, type) or not _called_as_type(cls):
+                continue
+            meta_addr, meta_version = id(type(cls)), _rt.type_version(type(cls))
+            if not meta_version:
+                continue
+            keep.append(type(cls))
         if (fn := _namedtuple_new(cls)) is not None:
             if fn.__code__.co_argcount != instr.oparg + 1 or (version := _rt.type_version(cls)) == 0:
                 continue
             out[instr.offset] = RecordCtor(id(cls), version, instr.oparg, id(fn), id(fn.__code__))
             keep += [cls, fn, fn.__code__]
+        elif extended and (by_dict := _dict_store_init(cls)) is not None and \
+                by_dict[0].__code__.co_argcount == instr.oparg + 1:
+            # each store planned as the instance's own value of the name is read (_rt.plan_own_value): its place
+            # among the inline values, whatever the class has of the name
+            init, field_stores = by_dict
+            places = [_rt.plan_own_value(cls, st.field) for st in field_stores]
+            if any(p is None for p in places) or len({p[0] for p in places if p is not None}) != 1:
+                continue
+            placed: list[int] = []
+            for st, place in zip(field_stores, ta.cast('list[tuple[int, int, int]]', places)):
+                placed += [place[1] << 2, st.arg]
+            stores = (ctypes.c_int64 * len(placed))(*placed)
+            out[instr.offset] = RecordCtor(
+                id(cls), ta.cast('tuple', places[0])[0], len(field_stores), id(init), id(init.__code__),
+                kind='dataclass', stores_addr=ctypes.addressof(stores), meta_addr=meta_addr,
+                meta_version=meta_version)
+            keep += [cls, init, init.__code__, stores]
         elif (dc_init := _dataclass_init(cls)) is not None and dc_init[0].__code__.co_argcount == instr.oparg + 1:
             # a dataclass, or an __init__ of its shape (docs/45): each field's store planned into a fresh instance, all
             # at one type version - two words each (see paal_new_dataclass)
@@ -167,6 +265,7 @@ def plan_record_ctors(decoded: DecodedCode, fb: Readout) -> tuple[dict[int, Reco
             stores = (ctypes.c_int64 * len(words))(*words)
             out[instr.offset] = RecordCtor(
                 id(cls), ta.cast('tuple', planned[0])[1], len(field_stores), id(init), id(init.__code__),
-                kind='dataclass', stores_addr=ctypes.addressof(stores), cell_addr=id(cell) if cell is not None else 0)
+                kind='dataclass', stores_addr=ctypes.addressof(stores), cell_addr=id(cell) if cell is not None else 0,
+                meta_addr=meta_addr, meta_version=meta_version)
             keep += [cls, init, init.__code__, stores, cell, *(st.const for st in field_stores if st.arg < 0)]
     return out, keep

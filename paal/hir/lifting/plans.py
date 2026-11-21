@@ -96,12 +96,50 @@ def plan_field(cls: type, name: str) -> FieldPlan | None:
     return None
 
 
+def plan_own_value(cls: type, name: str) -> FieldPlan | None:
+    """
+    `obj.__dict__[name]` for an `obj` that is exactly a `cls`: the instance's own value of the name, whatever the
+    class has of it (a property that shadows its field reads the field so). Its place, as a field's.
+    """
+
+    planned = _rt.plan_own_value(cls, name)
+    return FieldPlan(*planned) if planned is not None else None
+
+
 def plan_method(cls: type, name: str) -> MethodPlan | None:
     planned = instance_method(cls, name)
     if planned is None:
         return None
     entry, member = planned
     return MethodPlan(member, entry.version, entry.keys_version, entry.valid_offset)
+
+
+class LazyDictMethodPlan(ta.NamedTuple):
+    """
+    A method of a type whose instances have a dict made on first use - a C type with a dict slot: `io.StringIO`.
+    What a read of the name finds is the type's method for as long as the instance has no dict yet: the word at
+    `dict_offset` in it is nothing (CPython's LOAD_ATTR_METHOD_LAZY_DICT).
+    """
+
+    member: object
+    version: int
+    dict_offset: int
+
+
+_MANAGED_DICT = _rt.get_type_layout()['managed_dict_flag']
+
+
+def plan_method_behind_dict(cls: type, name: str) -> LazyDictMethodPlan | None:
+    offset = getattr(cls, '__dictoffset__', 0)
+    if offset <= 0 or (cls.__flags__ & _MANAGED_DICT) or not _rt.has_generic_getattr(cls):
+        return None
+    member = next((k.__dict__[name] for k in cls.__mro__ if name in k.__dict__), None)
+    if type(member) not in (types.FunctionType, types.MethodDescriptorType):
+        return None  # (a data descriptor, a classmethod, a slot wrapper: not a plain method call)
+    version = _rt.type_version(cls)
+    if not version:
+        return None
+    return LazyDictMethodPlan(member, version, offset)
 
 
 def plan_class_member(cls: type, name: str) -> ClassMemberPlan | None:
@@ -157,6 +195,44 @@ def plan_property(cls: type, name: str) -> PropertyPlan | None:
     if not version:
         return None
     return PropertyPlan(getter, version)
+
+
+class SuperPlan(ta.NamedTuple):
+    """
+    What `super().name` finds, in a method whose self is of one type: the class the method is defined on - what
+    `super()` names - and the first `name` after that class in the type's MRO, which holds for as long as the type
+    is at `version` (a change to any class of the MRO moves it).
+    """
+
+    owner: type
+    version: int
+    found: object
+
+
+# Py_TPFLAGS_METHOD_DESCRIPTOR: what a method-form read pushes beside its self - a function, a slot wrapper, a C
+# method
+_METHOD_DESCRIPTOR = 1 << 17
+
+
+def plan_super(cls: type, code: types.CodeType, name: str) -> SuperPlan | None:
+    """
+    The method-form `super().name` of the method whose code is `code`, for a self that is exactly a `cls`
+    (CPython's LOAD_SUPER_ATTR_METHOD, with its lookup done now: paal.sites.attributes.plan_super_attrs' terms).
+    """
+
+    mro = cls.__mro__
+    owner = next((
+        k for k in mro
+        if any(type(v) is types.FunctionType and v.__code__ is code for v in k.__dict__.values())), None)
+    if owner is None:
+        return None
+    found = next((k.__dict__[name] for k in mro[mro.index(owner) + 1:] if name in k.__dict__), None)
+    if found is None or not (type(found).__flags__ & _METHOD_DESCRIPTOR):
+        return None
+    version = _rt.type_version(cls)
+    if not version:
+        return None
+    return SuperPlan(owner, version, found)
 
 
 class StorePlan(ta.NamedTuple):

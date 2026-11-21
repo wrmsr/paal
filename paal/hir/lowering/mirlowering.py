@@ -113,6 +113,7 @@ from .loops import Step
 from .loops import for_iter
 from .rules import RULES
 from .rules import Emitter
+from .sitewords import SiteWords
 
 
 # paal_hir_finish_callee's `shape`: the bit that says the way out is not counted (CalleeFrame.quiet)
@@ -259,6 +260,8 @@ class Lowerer(Emitter):
             op for block in graph.reachable() for op in block.ops if isinstance(op, (GuardGlobal, ReadGlobal))]
         self._body_cell: dict[GuardGlobal | ReadGlobal, int] = {}
         self.body_cells: GlobalCacheCells | None = None
+        # the words its sites' caches are (Emitter.site_words): the compile's, kept with its code
+        self.words = SiteWords()
         checked = self._watch_dicts
         if any(guard.own and (id(guard.globals), id(guard.builtins)) != checked for guard in guards):
             # (the lifter and this must agree on which dicts the entry checks: never code without that check)
@@ -547,6 +550,9 @@ class Lowerer(Emitter):
 
         return self._b.sr_as_obj_borrow(self._val(v))
 
+    def site_words(self, count: int = 1, initial: int = 0) -> int:
+        return self.words.words(count, initial)
+
     def _out_of_memory(self) -> str:
         # an allocation that failed where there is no way back (the frame's operand stack is not what the
         # interpreter would have): the process ends - docs/74
@@ -662,6 +668,8 @@ class Lowerer(Emitter):
         `live`: the flag that says whether the number is the local's value at all - nothing is done where it is not.
         """
 
+        # The runtime's (helpers.cc: the slot's own object where it is this number already, else a new one in its
+        # place): one call here, at every way out of the code for every local so held.
         b = self._b
         addr = self._slot(index)
         done = self._cont()
@@ -669,35 +677,10 @@ class Lowerer(Emitter):
             is_live = self._cont()
             b.jnz(live, is_live, done)
             b.block(is_live)
-        cur = b.load(addr, ty=Ty.L)
-        make = self._cont()
-        there = self._cont()
-        b.jnz(b.sr_is_null(cur), make, there)
-        b.block(there)
-        obj = b.sr_as_obj_borrow(cur)
-        tp = b.load(b.add(obj, _TYPE['ob_type_offset']), ty=Ty.L)
-        typed = self._cont()
         if rep is Rep.INT:
-            b.jnz(b.cmp('ceql', tp, _LONG['int_type_addr'], ty=Ty.W), typed, make)
-            b.block(typed)
-            tag = b.load(b.add(obj, _LONG['tag_offset']), ty=Ty.L)
-            compact = self._cont()
-            b.jnz(b.cmp('cultl', tag, _LONG['both_compact_limit'], ty=Ty.W), compact, make)
-            b.block(compact)
-            digit = b.load_u32(b.add(obj, _LONG['digit_offset']))
-            value = b.mul(b.sub(1, b.and_(tag, _LONG['sign_mask'])), digit)
-            b.jnz(b.cmp('ceql', value, raw, ty=Ty.W), done, make)
+            b.call(self.helper('paal_local_int'), [(Ty.L, addr), (Ty.L, raw)], ty=None)
         else:
-            b.jnz(b.cmp('ceql', tp, _FLOAT['float_type_addr'], ty=Ty.W), typed, make)
-            b.block(typed)
-            # (the bits, not the value: a zero of the other sign is another float, and a NaN is itself)
-            bits = b.load(b.add(obj, _FLOAT['fval_offset']), ty=Ty.L)
-            b.jnz(b.cmp('ceql', bits, b.bits(raw), ty=Ty.W), done, make)
-        b.block(make)
-        box = b.sr_steal(self._box(raw, rep))
-        old = b.load(addr, ty=Ty.L)
-        b.store(box, addr, ty=Ty.L)
-        b.sr_xclose(old)  # (a number, or nothing: runs nothing)
+            b.call(self.helper('paal_local_float'), [(Ty.L, addr), (Ty.D, raw)], ty=None)
         b.jmp(done)
         b.block(done)
         return b.load(addr, ty=Ty.L)

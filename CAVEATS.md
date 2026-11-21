@@ -167,7 +167,12 @@ standard library. That is by design, and nothing guards it.
   once in two hundred runs (docs/75); the soak does not run that module. The JIT is for programs that do not do
   this.
 - **Finalizers can run on a compile thread** - a collection that happens there runs them - with the JIT off for
-  that thread: they run in the interpreter.
+  that thread: they run in the interpreter. So the `__del__`s of a program of one thread run *beside* its code, not
+  only between its instructions, as they do in any free-threaded program with a second thread that allocates.
+  CPython's `test_queue` has a test written for one thread (`test_reentrancy`: a `__del__` and a loop that each
+  take the next number and put it on a queue, which is then expected in order) and it fails under the JIT when a
+  collection on the compile thread runs those `__del__`s - docs/87; `x/finalizerthread.py` shows the same failure
+  with no JIT and a thread that only allocates, and none in a run where no other thread collected.
 
 ## The hir engine (`install(engine='hir')`, docs/74)
 

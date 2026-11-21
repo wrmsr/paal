@@ -363,3 +363,38 @@ def test_a_signal_handler_sees_and_rebinds_pending_locals() -> None:
         finally:
             signal.setitimer(signal.ITIMER_REAL, 0)
             signal.signal(signal.SIGALRM, before)
+
+
+def _many(count: int):
+    # (a call-free loop of `count` number locals, each stored to every time round)
+    body = ''.join(f'        x{k} = i + scale + {k}\n' for k in range(count))
+    ns: dict = {}
+    exec(  # noqa: S102
+        f'def many(n, scale, flag):\n    i = 0\n    t = 0\n    while flag[0] and i < n:\n{body}'
+        f'        t = t + x0 + x{count // 2} + x{count - 1}\n        i = i + 1\n    return i, t\n',
+        ns,
+    )
+    return ns['many']
+
+
+def test_a_function_keeps_only_so_many_locals_as_numbers() -> None:
+    # Every number local is an object for every way out of the code to make: seventy of them, in a loop, were
+    # 1.6 MB of code and half a minute in the back end (docs/87). The ones past the count are objects in their
+    # slots - and the function is what the interpreter's is, on every way out, either way.
+    from ..lifting.lifter import _MAX_NUMBER_LOCALS  # noqa: PLC0415
+    from ..testing import graph_of  # noqa: PLC0415
+
+    md = check(_many(_MAX_NUMBER_LOCALS + 4), [(5, 1, [1]), (9, 2, [1])], [
+        (3, 2.5, [1]), (4, 2 ** 40, [1]), (5, 1, [0]), (0, 1, [1]), (3, 'x', [1]), (3, 1, None)])
+    assert md['kind'] == 'hir', md
+    fresh = _many(70)
+    with hir_session():
+        md = drive(fresh, [(5, 1, [1]), (9, 2, [1])])
+        graph = graph_of(fresh)
+    edges = [line for line in graph.splitlines() if 'BackEdge' in line]
+    assert edges, graph
+    for line in edges:
+        pending = line.partition(' pending ')[2].split()
+        assert 0 < len(pending) <= _MAX_NUMBER_LOCALS, line
+    # (its size, not its time: on an emulated machine the same compile is forty seconds)
+    assert md['code_bytes'] < 200_000, md['code_bytes']

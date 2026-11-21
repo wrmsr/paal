@@ -28,6 +28,15 @@ class Rec:
         self.v = v
         self.w = 0
 
+    def fill(self):
+        # `cache` is stored to from a method, so every instance has a place for it from the class's making. A name
+        # first stored from outside the class is given a place only while the class's shared keys still grow -
+        # among its first thirty-odd instances, and one name more after that (CPython's `dk_usable`, counted down by
+        # every instance made) - and an instance that gets none keeps the value in a dict of its own, which no plan
+        # reads. Which name gets the last place is then the order the tests ran in (docs/87).
+        self.cache = [1, 2]
+        return self
+
 
 class Slotted:
     __slots__ = ('v', 'w')
@@ -146,9 +155,7 @@ def _without_v():
 
 
 def _cached():
-    x = Rec(1)
-    x.cache = [1, 2]  # type: ignore[attr-defined]
-    return x
+    return Rec(1).fill()
 
 
 def _frozen():
@@ -157,23 +164,32 @@ def _frozen():
 
 def _with_dict():
     x = Rec(1)
-    x.__dict__['zzz'] = 1  # (its values are no longer inline)
+    # (a key that is no str: the dict is its own from here, and its values are no longer inline)
+    x.__dict__[0] = 1  # type: ignore[index]
+    return x
+
+
+def _with_dict_object():
+    x = Rec(1)
+    x.__dict__  # noqa: B018  (a dict object made for it, its values still the inline ones)
     return x
 
 
 CASES: list[tuple[ta.Any, list, list]] = [
     (store, [(lambda: (Rec(1), 5))], [(lambda: (Rec(1), 'x')), (lambda: (Slotted(1), 5)), (lambda: (Watched(1), 5)),
-                                      (lambda: (_frozen(), 5)), (lambda: (_with_dict(), 5)), (lambda: (3, 5))]),
+                                      (lambda: (_frozen(), 5)), (lambda: (_with_dict(), 5)),
+                                      (lambda: (_with_dict_object(), 5)), (lambda: (3, 5))]),
     (store, [(lambda: (Slotted(1), 5))], [(lambda: (Rec(1), 5)), (lambda: (_frozen(), 5))]),
     (store_two, [(lambda: (Rec(1), 5, 6))], [(lambda: (Slotted(1), 5, 6)), (lambda: (Watched(1), 5, 6))]),
     (store_number, [(lambda: (Rec(1), 5))], [(lambda: (Rec(1), 2.5)), (lambda: (Rec(1), 'x')), (lambda: (None, 1))]),
     (replace_loud, [(lambda: (Rec(1),))], [(lambda: (Slotted(1),)), (lambda: (Watched(1),))]),
     (drop, [(lambda: (Rec(1),))], [(lambda: (_without_v(),)), (lambda: (Slotted(1),)), (lambda: (_with_dict(),)),
-                                   (lambda: (3,))]),
+                                   (lambda: (_with_dict_object(),)), (lambda: (3,))]),
     (drop_named, [(lambda: (Rec(1),)), (lambda: (_without_v(),))], [(lambda: (Slotted(1),)), (lambda: (3,))]),
     (drop_in_a_loop, [(lambda: ([Rec(1), _without_v(), Rec(2)],))], [(lambda: ([],)), (lambda: ([Slotted(1), 3],))]),
     (clear, [(lambda: (_cached(),)), (lambda: (Rec(1),))], [(lambda: (Slotted(1),)), (lambda: (3,))]),
-    (clear_twice, [(lambda: (_cached(),)), (lambda: (Rec(1),))], [(lambda: (_with_dict(),))]),
+    (clear_twice, [(lambda: (_cached(),)), (lambda: (Rec(1),))], [(lambda: (_with_dict(),)),
+                                                                  (lambda: (_with_dict_object().fill(),))]),
 ]
 
 

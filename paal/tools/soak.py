@@ -128,6 +128,13 @@ KNOWN: ta.Mapping[str, str] = {
         'sees one survive a collection in a tenth of its rounds, on any tree, and never without the JIT)',
     'test_super_deep (test.test_call.TestRecursion.test_super_deep)':
         'recurses 90,000 deep: compiled code makes each call on the machine stack (CAVEATS.md, Depth)',
+    **{
+        f'test_reentrancy (test.test_queue.{cls}.test_reentrancy)':
+            'its __del__ and its loop each take the next number and put it, and it expects them out in order: a '
+            'collection on the compile thread runs the __del__ beside the loop (CAVEATS.md; x/finalizerthread.py: '
+            'any second thread that allocates does it, with no JIT)'
+        for cls in ('CSimpleQueueTest', 'PySimpleQueueTest')
+    },
 }
 
 

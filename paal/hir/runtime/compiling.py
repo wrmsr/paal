@@ -48,6 +48,7 @@ from ..lowering.entries import CALL_KNOWN
 from ..lowering.entries import FOR_ITER_STUB
 from ..lowering.entries import stubs
 from ..lowering.mirlowering import Lowerer
+from ..lowering.sitewords import SiteWords
 from ..passes.base import Pass
 from ..passes.pipelines import default_passes
 from ..profiling.hints import InterpreterHints
@@ -90,6 +91,8 @@ class Generated:
     # the cells its guards on globals read - its own and those of the bodies spliced into it: kept for as long as
     # the code
     body_cells: GlobalCacheCells | None
+    # ... and the words its sites' caches are (lowering.sitewords)
+    site_words: SiteWords
 
 
 def plan_sites(
@@ -133,15 +136,20 @@ def plan_sites(
             dunder[offset] = (cls, entry.version, func)
             keep += [cls, func]
     c = plan_c_calls(decoded, feedback, taken | set(dunder))
-    # NamedTuples made in place (docs/86): each site's check of the class's `__new__` goes through a cell of the
-    # runtime's, kept with the plans
+    # Records made in place: a NamedTuple (docs/86) - each site's check of the class's `__new__` goes through a
+    # cell of the runtime's, kept with the plans - and a dataclass, or a class whose `__init__` only stores its
+    # fields (docs/87), which needs none: what its plan holds to is the class's version and the function's code.
     records: dict[int, tuple[RecordCtor, int]] = {}
-    ctors, kept = plan_record_ctors(decoded, feedback)
-    ctors = {offset: ctor for offset, ctor in ctors.items() if ctor.kind == 'tuple' and offset not in taken}
-    if ctors and _rt.global_watch_available():
-        cells = GlobalCacheCells(list(ctors), alloc=_rt.global_cells_alloc, release=_rt.global_cells_release)
-        records = {offset: (ctor, cells.addr(offset)) for offset, ctor in ctors.items()}
-        keep += [*kept, cells]
+    ctors, kept = plan_record_ctors(decoded, feedback, extended=True)
+    ctors = {offset: ctor for offset, ctor in ctors.items() if offset not in taken}
+    tuples = [offset for offset, ctor in ctors.items() if ctor.kind == 'tuple']
+    if tuples and _rt.global_watch_available():
+        cells = GlobalCacheCells(tuples, alloc=_rt.global_cells_alloc, release=_rt.global_cells_release)
+        records.update((offset, (ctors[offset], cells.addr(offset))) for offset in tuples)
+        keep.append(cells)
+    records.update((offset, (ctor, 0)) for offset, ctor in ctors.items() if ctor.kind == 'dataclass')
+    if records:
+        keep += kept
 
     # The dicts the code runs with, where the runtime found exactly one pair and can watch them (docs/55) - for
     # code that reads a global at all, and not once the entry's check of them has itself kept failing (its offset
@@ -333,7 +341,7 @@ def generate(
     generic = sum(1 for op in ops if isinstance(op, Generic))
     return Generated(
         assemble(mir, tgt.arch), graph, format_graph(graph), len(ops) - generic, generic, lowerer.leaves,
-        lowerer.sides, lowerer.body_cells)
+        lowerer.sides, lowerer.body_cells, lowerer.words)
 
 
 def compile_code(
@@ -390,6 +398,7 @@ def compile_code(
         'frame_guards': tuple(sorted(frame_guards)),
         'site_leaves': tuple(sorted(site_leaves)),
         'body_cells': gen.body_cells,
+        'site_words': gen.site_words,
         # (kept with the code: the plans, for a compile of the same made again; and what they bake by address)
         'site_plans': site_plans,
         'pins': tuple(gen.graph.pins),

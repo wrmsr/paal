@@ -1609,6 +1609,15 @@ paal_hir_finish_callee(
     }
     frame->stackpointer = stack + nstack;
     frame->instr_ptr = paal_frame_bytecode(frame, code) + offset / static_cast<int>(sizeof(_Py_CODEUNIT));
+    if (code->co_nfreevars > 0 && frame->instr_ptr->op.code != COPY_FREE_VARS) {
+        // A closure's body (docs/87): its first instruction, COPY_FREE_VARS, puts the function's cells in the
+        // frame, and the frame is entered past it - so they are put there here, as that instruction would have.
+        PyObject *closure = reinterpret_cast<PyFunctionObject *>(func)->func_closure;
+        int first = code->co_nlocalsplus - code->co_nfreevars;
+        for (int i = 0; i < code->co_nfreevars; i++) {
+            frame->localsplus[first + i] = PyStackRef_FromPyObjectNew(PyTuple_GET_ITEM(closure, i));
+        }
+    }
     // (the interpreter links the frame in and owns it from here: its teardown on return and on an exception)
     return _PyEval_EvalFrameDefault(tstate, frame, 0);
 }
@@ -2554,6 +2563,94 @@ paal_rt_plan_field_store(PyObject *module, PyObject *args)
         Py_RETURN_NONE;
     }
     return Py_BuildValue("(sIn)", kind, version, offset);
+}
+
+
+// The getter of the `__dict__` attribute every class with a dict of its instances' has (typeobject.c's subtype_dict,
+// static there): read off a class made for the purpose, once.
+static getter paal_instance_dict_getter = nullptr;
+
+static int
+paal_rt_find_instance_dict_getter(void)
+{
+    if (paal_instance_dict_getter != nullptr) {
+        return 0;
+    }
+    PyObject *probe = PyObject_CallFunction(
+        reinterpret_cast<PyObject *>(&PyType_Type), "s(O){}", "_paal_dict_probe", &PyBaseObject_Type);
+    if (probe == nullptr) {
+        return -1;
+    }
+    PyObject *descr = _PyType_LookupRef(reinterpret_cast<PyTypeObject *>(probe), &_Py_ID(__dict__));
+    if (descr != nullptr && Py_TYPE(descr) == &PyGetSetDescr_Type) {
+        paal_instance_dict_getter = reinterpret_cast<PyGetSetDescrObject *>(descr)->d_getset->get;
+    }
+    Py_XDECREF(descr);
+    Py_DECREF(probe);
+    return PyErr_Occurred() ? -1 : 0;
+}
+
+
+// `obj.__dict__[name]` for instances of `type` (docs/87): the instance's own value of the name, whatever the class has
+// of it - how a property that shadows its field reads the field. (version, value_offset, valid_offset), as
+// plan_instance_attr's, or None: the type's attribute reads are the generic ones, its `__dict__` is the one every
+// class has (so reading it gives the instance's own dict, and nothing else runs), its instances keep their values
+// inline, and the name has a place among the shared keys. An instance whose values are no longer inline, or that
+// has no value of the name, is the generated code's to leave for: the interpreter makes the dict, or raises KeyError.
+static PyObject *
+paal_rt_plan_own_value(PyObject *module, PyObject *args)
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    PyObject *type_obj;
+    PyObject *name;
+    if (!PyArg_ParseTuple(args, "O!U:plan_own_value", &PyType_Type, &type_obj, &name)) {
+        return nullptr;
+    }
+    if (paal_rt_find_instance_dict_getter() < 0) {
+        return nullptr;
+    }
+    PyTypeObject *type = reinterpret_cast<PyTypeObject *>(type_obj);
+    if (!PyUnicode_CheckExact(name) || paal_instance_dict_getter == nullptr ||
+            type->tp_getattro != PyObject_GenericGetAttr ||
+            !(type->tp_flags & Py_TPFLAGS_HEAPTYPE) ||
+            !(type->tp_flags & Py_TPFLAGS_INLINE_VALUES) ||
+            !(type->tp_flags & Py_TPFLAGS_MANAGED_DICT) ||
+            !PyUnstable_Type_AssignVersionTag(type)) {
+        Py_RETURN_NONE;
+    }
+    unsigned int version = FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag);
+    PyObject *descr = _PyType_LookupRef(type, &_Py_ID(__dict__));
+    if (descr == nullptr && PyErr_Occurred()) {
+        return nullptr;
+    }
+    bool own_dict = descr != nullptr && Py_TYPE(descr) == &PyGetSetDescr_Type &&
+        reinterpret_cast<PyGetSetDescrObject *>(descr)->d_getset->get == paal_instance_dict_getter;
+    Py_XDECREF(descr);
+    PyDictKeysObject *keys = reinterpret_cast<PyHeapTypeObject *>(type)->ht_cached_keys;
+    if (!own_dict || keys == nullptr || keys->dk_kind != DICT_KEYS_SPLIT) {
+        Py_RETURN_NONE;
+    }
+    Py_ssize_t index = -1;
+    PyMutex_Lock(&keys->dk_mutex);
+    PyDictUnicodeEntry *entries = DK_UNICODE_ENTRIES(keys);
+    for (Py_ssize_t i = 0; i < keys->dk_nentries; i++) {
+        if (entries[i].me_key == name) {  // (attribute names are interned; a miss just means no plan)
+            index = i;
+            break;
+        }
+    }
+    PyMutex_Unlock(&keys->dk_mutex);
+    if (index < 0 || version == 0 || FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag) != version) {
+        Py_RETURN_NONE;
+    }
+    Py_ssize_t values_base = type->tp_basicsize;
+    return Py_BuildValue(
+        "(Inn)", version,
+        values_base + static_cast<Py_ssize_t>(offsetof(PyDictValues, values)) +
+            index * static_cast<Py_ssize_t>(sizeof(PyObject *)),
+        values_base + static_cast<Py_ssize_t>(offsetof(PyDictValues, valid)));
 }
 
 
@@ -4383,6 +4480,12 @@ static PyMethodDef paal_rt_methods[] = {
         paal_rt_plan_field_store,
         METH_VARARGS,
         PyDoc_STR("Plan a dataclass field's store into a fresh instance: (kind, version, offset) or None."),
+    },
+    {
+        "plan_own_value",
+        paal_rt_plan_own_value,
+        METH_VARARGS,
+        PyDoc_STR("Plan `obj.__dict__[name]` for instances of a type: (version, value_offset, valid_offset) or None."),
     },
     {
         "noted_type",

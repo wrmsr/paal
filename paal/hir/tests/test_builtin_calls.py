@@ -7,6 +7,7 @@ own function otherwise: called with the frame in order, since an `__instancechec
 error.
 """
 import abc
+import types
 import typing as ta
 from unittest import mock
 
@@ -99,6 +100,64 @@ def count_bases(xs):
         if isinstance(x, Base):
             n += 1
     return n
+
+
+class Mixin:
+    pass
+
+
+class Moved(Mixin):
+    pass
+
+
+class Lying:
+    @property
+    def __class__(self):
+        return Base
+
+
+class Registered(abc.ABC):
+    pass
+
+
+def is_registered(x):
+    return isinstance(x, Registered)
+
+
+KINDS = (Base, int)
+
+
+def is_kind(x):
+    return isinstance(x, KINDS)
+
+
+def apply(f, x):
+    return f(x)
+
+
+def one_more(x):
+    return x + 1
+
+
+def chosen(c, a, b):
+    return isinstance(a if c else b, Base), type(a or b), one_more(a if c else b)
+
+
+def after_a_loop(v, spec):
+    # (a checker's own line: the callable lies on the stack through a loop - the generator `all` is run over)
+    return isinstance(v, spec if type(spec) is type or all(type(x) is type for x in spec) else tuple(spec))
+
+
+def make_of():
+    type_ = type
+
+    def of(*args):
+        return type_(args[0])
+
+    return of
+
+
+of = make_of()
 """
 
 
@@ -120,6 +179,7 @@ def test_type_and_isinstance_are_the_interpreters_on_every_way_out() -> None:
         (ns['is_asked'], [('yes',)], [('no',), (ns['Asked'](),)]),
         (ns['is_what'], [(base(), base)], [(3, 3), (3, (int, 'x')), (sub(), base), (other(), abc.ABC)]),
         (ns['count_bases'], [([base(), other(), sub(), 3],)], [([],), ([spec, base()],)]),
+        (ns['is_kind'], [(base(),), (3,), ('s',)], [(sub(),), (True,), (spec,), (None,)]),
     ]
     for fn, typical, others in cases:
         check(fn, typical, others)
@@ -140,3 +200,95 @@ def test_the_call_is_an_instruction_of_the_graph(name, args, op) -> None:
         graph = graph_of(fn)
         fn(*args)
     assert op in graph and 'Generic CALL' not in graph, graph
+
+
+def test_a_sites_answer_is_kept_for_the_type_as_it_is_and_no_longer() -> None:
+    # (docs/87: a class asked about by a constant, its metaclass `type` - the site keeps the answer by the version
+    # of the object's type; a type that changes is a type at another version, and is asked about again)
+    ns = _ns()
+    is_base, base, sub, other, moved, mixin = (ns[n] for n in ('is_base', 'Base', 'Sub', 'Other', 'Moved', 'Mixin'))
+    with hir_session():
+        drive(is_base, [(base(),), (sub(),), (other(),)])
+        assert 'IsInstance cached' in graph_of(is_base)
+        for _ in range(50):
+            assert is_base(sub()) == 1 and is_base(other()) == 0 and is_base(moved()) == 0 and is_base(3) == 0
+        moved.__bases__ = (base,)
+        for _ in range(50):
+            assert is_base(moved()) == 1 and is_base(other()) == 0
+        moved.__bases__ = (mixin,)
+        for _ in range(50):
+            assert is_base(moved()) == 0 and is_base(sub()) == 1
+        # an object that says it is something else when asked for its class: never an answer kept for its type
+        lying = ns['Lying']()
+        for _ in range(50):
+            assert is_base(lying) == 1 and is_base(other()) == 0
+
+
+def test_a_tuple_of_classes_is_kept_the_same_way_and_an_abc_is_not_kept_at_all() -> None:
+    ns = _ns()
+    is_either, is_registered, base, sub, other = (
+        ns[n] for n in ('is_either', 'is_registered', 'Base', 'Sub', 'Other'))
+    with hir_session():
+        drive(is_either, [(base(),), (3,), ('s',)])
+        assert 'IsInstance cached' in graph_of(is_either)
+        for _ in range(50):
+            assert is_either(sub()) is True and is_either(True) is True and is_either(2.5) is False
+            assert is_either(other()) is False
+        # (the tuple, made of two names at every call as the bytecode has it, is one constant: nothing is built)
+        assert 'BUILD_TUPLE' not in graph_of(is_either)
+        # a global that holds such a tuple: held to it by a guard, and answered the same way
+        is_kind = ns['is_kind']
+        drive(is_kind, [(base(),), (3,), ('s',)])
+        assert 'IsInstance cached' in graph_of(is_kind) and 'GuardIs' in graph_of(is_kind)
+        for _ in range(50):
+            assert is_kind(sub()) is True and is_kind(2.5) is False and is_kind(False) is True
+        ns['KINDS'] = (str,)
+        for _ in range(50):
+            assert is_kind('s') is True and is_kind(3) is False and is_kind(sub()) is False
+        drive(is_registered, [(other(),), (3,)])
+        assert 'IsInstance cached' not in graph_of(is_registered) and 'IsInstance' in graph_of(is_registered)
+        for _ in range(50):
+            assert is_registered(other()) is False
+        ns['Registered'].register(other)  # (what the class's own caches say now is another answer)
+        for _ in range(50):
+            assert is_registered(other()) is True and is_registered(3) is False
+
+
+def test_type_come_by_another_way_than_its_name_is_still_the_load() -> None:
+    ns = _ns()
+    apply, of, base = ns['apply'], ns['of'], ns['Base']
+    check(apply, [(type, 3), (type, 's')], [(str, 3), (len, 'ab'), (base, ), (type, None), (type, base())])
+    check(of, [(3,), ('s',)], [(None,), (base(),), (3, 4)])
+    for fn, argsets in ((ns['apply'], [(type, 3), (type, 's')]), (ns['of'], [(3,), ('s',)])):
+        fresh = types.FunctionType(fn.__code__.replace(), fn.__globals__, fn.__name__, None, fn.__closure__)
+        with hir_session():
+            drive(fresh, argsets)
+            graph = graph_of(fresh)
+        assert 'TypeOf' in graph and 'GuardIs' in graph and ' CALL ' not in graph, graph
+
+
+def test_a_call_whose_argument_a_branch_chooses_still_knows_what_it_calls() -> None:
+    # `f(a if c else b)`: the callable lies on the stack across the branch. Where the two ways meet it is the one
+    # constant it was either way - not a value "chosen" between itself and itself, which no call can know (docs/87)
+    ns = _ns()
+    chosen, base, sub = ns['chosen'], ns['Base'], ns['Sub']
+    check(chosen, [(1, 2, 3), (0, 2, 3), (1, 0, 5)], [
+        (1, base(), 3), (0, 2, sub()), (1, 2.5, 3), (0, 2, 's'), (1, None, None), (0, 1, None)])
+    fresh = types.FunctionType(chosen.__code__.replace(), chosen.__globals__, chosen.__name__)
+    with hir_session():
+        for _ in range(300):
+            ns['one_more'](1)
+        drive(fresh, [(1, 2, 3), (0, 2, 3), (1, 0, 5)])
+        graph = graph_of(fresh)
+    assert 'IsInstance' in graph and 'TypeOf' in graph, graph
+    assert ' CALL ' not in graph and 'CallC' not in graph and 'CallBuiltin' not in graph, graph
+    # ... and the same through a loop: once every way into the loop's first block is lifted - the way back too -
+    # what is chosen there between the constant and itself is the constant
+    after = ns['after_a_loop']
+    check(after, [(3, int), (base(), (base, int)), ('s', (int, float))], [
+        (3, [int, str]), (3, ()), (None, base), (sub(), [base]), (3, 'int'), (3, (int, 'x'))])
+    fresh = types.FunctionType(after.__code__.replace(), after.__globals__, after.__name__)
+    with hir_session():
+        drive(fresh, [(3, int), (base(), (base, int)), ('s', (int, float))])
+        graph = graph_of(fresh)
+    assert 'IsInstance' in graph, graph

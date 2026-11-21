@@ -229,6 +229,10 @@ class RecordCtor(ta.NamedTuple):
     kind: str = 'tuple'
     stores_addr: int = 0
     cell_addr: int = 0
+    # the class's metaclass where that is not `type` (docs/87) - one that calls the class as `type` does while it
+    # is at `meta_version` - else 0: for the code that makes the instance to hold to as well
+    meta_addr: int = 0
+    meta_version: int = 0
 
 
 def record_ctor_key(offset: int) -> tuple[int, int]:

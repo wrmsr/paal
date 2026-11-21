@@ -407,6 +407,37 @@ class GuardIs(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True)
+class GuardNoDict(Op):
+    """
+    args[0], of a type whose instances are given a dict on first use, has none yet: the word at `offset` in it is
+    nothing. Else leave through `state`. (No dict, no attribute of its own to hide one of the type's.)
+    """
+
+    offset: int = 0
+
+    ARG_REPS = (Rep.REF,)
+    LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class GuardCell(Op):
+    """
+    The cell `cell` holds the very object `obj` (both kept alive by the graph); else leave through `state`. A free
+    variable of a closure whose body is spliced in, where what it holds is a definition - a function, a class, a
+    module: read as the constant it has been (docs/87), as a global that is one is. Nothing is counted: the cell's
+    word is compared, not followed.
+    """
+
+    cell: ta.Any = None
+    obj: ta.Any = None
+
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return f'holds {describe(self.obj)}'
+
+
+@dc.dataclass(eq=False, kw_only=True)
 class GuardGlobal(Op):
     """
     The name `global_name`, looked up in `globals` and then `builtins`, is still the very object `obj` it was when
@@ -570,6 +601,43 @@ class StrEqual(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True)
+class Truth(Op):
+    """
+    Whether args[0] - exactly a `kind`, by a guard before it - is true, read where its type keeps the answer: a
+    list's, a tuple's, a str's, a dict's size; an int's sign (CPython's TO_BOOL_LIST, _STR, _INT, and the two it
+    has no form of). Nothing is called, and the operand stays where it is.
+    """
+
+    kind: type = object
+    rep: Rep | None = Rep.BOOL
+
+    ARG_REPS = (Rep.REF,)
+
+    def attrs(self) -> str:
+        return self.kind.__name__
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Item(Op):
+    """
+    `args[0][args[1]]`: args[0] exactly a `kind` - a tuple, a list, a str - by a guard before it, args[1] a machine
+    int, counted from the end where negative (CPython's BINARY_OP_SUBSCR_TUPLE_INT, _LIST_INT, _STR_INT). A new
+    reference to the item. Where there is none to be had this way - the index out of range, a list another thread
+    is changing - the code leaves through `state`, and the interpreter answers: the item, or the type's IndexError.
+    Nothing runs.
+    """
+
+    kind: type = object
+    rep: Rep | None = Rep.REF
+
+    ARG_REPS = (Rep.REF, Rep.INT)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return self.kind.__name__
+
+
+@dc.dataclass(eq=False, kw_only=True)
 class FloatCompare(Op):
     cond: str
     rep: Rep | None = Rep.BOOL
@@ -633,13 +701,21 @@ class IsInstance(Op):
     asked about; otherwise by the interpreter's own function - which may run Python (an `__instancecheck__`, a
     `__class__` that is a property) and may raise, so with the frame in order: `instr` is the CALL it is, and an
     error goes where that instruction's errors go.
+
+    `cached`: args[1] is a constant - a class whose metaclass is `type`, or a tuple of such. What the answer is then
+    hangs on the object's type as it is and on nothing else, and the site keeps the last one: a word of its own,
+    the type's version and the answer, read in line (docs/87).
     """
 
     instr: DecodedInstr
+    cached: bool = False
     rep: Rep | None = Rep.BOOL
 
     ARG_REPS = (Rep.REF, Rep.REF)
     MEETS = True
+
+    def attrs(self) -> str:
+        return 'cached' if self.cached else ''
 
 
 # calls
@@ -779,11 +855,12 @@ class CallBuiltin(Call):
 @dc.dataclass(eq=False, kw_only=True)
 class CallRecord(Call):
     """
-    CALL of a NamedTuple class with exactly its fields (paal.sites.records, docs/86): the instance made in place -
-    allocated as the class allocates, each field a new reference - where the callable is that very class at the
-    planned version and its generated `__new__` is still what it was (the runtime's paal_new_tuple_record checks
-    the rest, through the site's `cell`). Anything else is the callable's vectorcall. The window as for `CallC`:
-    lent, and the caller's to give up.
+    CALL of a record's class with exactly its fields (paal.sites.records): the instance made in place - allocated
+    as the class allocates, each field a new reference - where the callable is that very class at the planned
+    version and what makes its instances is still what it was. A NamedTuple (docs/86): its generated `__new__`,
+    which the runtime's paal_new_tuple_record checks through the site's `cell`. A dataclass, or any class whose
+    `__init__` only stores its fields (docs/87; `ctor.kind`): each store as planned, by paal_new_dataclass.
+    Anything else is the callable's vectorcall. The window as for `CallC`: lent, and the caller's to give up.
     """
 
     ctor: RecordCtor
@@ -792,7 +869,7 @@ class CallRecord(Call):
     MEETS = True
 
     def attrs(self) -> str:
-        return f'record {super().attrs()}'
+        return f'{"record" if self.ctor.kind == "tuple" else self.ctor.kind} {super().attrs()}'
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -832,13 +909,18 @@ class IsInstanceKnown(Op):
     the very class; or the runtime knows it (paal_isinstance_remembered - a base of the type's, a plain class the
     type is no kind of, an ABC's remembered answer). Where it does not, the instruction leaves through `state`,
     and the call is whoever takes over's to make. For the body of a call spliced in, where nothing may run.
+    `cached`: as IsInstance's.
     """
 
+    cached: bool = False
     rep: Rep | None = Rep.BOOL
 
     ARG_REPS = (Rep.REF, Rep.REF)
     LEAVES = True
     MEETS = True
+
+    def attrs(self) -> str:
+        return 'cached' if self.cached else ''
 
 
 @dc.dataclass(eq=False, kw_only=True)

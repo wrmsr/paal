@@ -14,6 +14,7 @@ from ..ir.ops import Op
 from ..ir.states import FrameState
 from ..ir.values import Value
 from ..profiling.profile import Profile
+from .tracking import Entry
 from .tracking import Inline
 from .tracking import State
 
@@ -84,6 +85,30 @@ class Lifting(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
+    def taken_for(self, entry: Entry, profiled: type | None) -> type | None:
+        """What to take an operand for: what it is known to be here, else what the profile has seen it be."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def as_object(self, entry: Entry) -> Entry:
+        """
+        `entry` as an object: itself where it is one; a machine number's own new object, a flag's True or False.
+        Making one runs nothing.
+        """
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def int_of(self, entry: Entry, state: FrameState) -> Value:
+        """
+        An operand taken for an int, as a machine int: the number it is, a constant's, or the object's own value -
+        asked once, and leaving through `state` where the object is no int in the compact range.
+        """
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
     def release(
             self,
             instr: DecodedInstr,
@@ -136,6 +161,28 @@ class Lifting(Abstract):
     @abc.abstractmethod
     def pin(self, obj: object) -> None:
         """Keep `obj` alive for as long as the code made from the graph: it is named there by address."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def settle(self, depth: int) -> Value:
+        """
+        The value of the stack entry `depth` from the top (1: the top) - as the one constant it is, where it is a
+        value chosen where ways met and every way brought that same constant: `f(a if c else b)`, a call made
+        after a loop its callable lay on the stack through. The entry is then that constant from here on.
+        """
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def take(self, instr: DecodedInstr) -> None:
+        """`instr`, which comes later, is lifted with the instruction being lifted now: nothing more is made of it."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def next_in_block(self, instr: DecodedInstr) -> DecodedInstr | None:
+        """The instruction right after `instr`, where the two are one block's: nothing comes in between them."""
 
         raise NotImplementedError
 

@@ -314,12 +314,17 @@ def _bump_instrumentation() -> None:
     mon.free_tool_id(4)
 
 
+# (whether `_BumpOnExit` bumps: not on the call that queues the compile - see the test)
+_BUMPING = [True]
+
+
 class _BumpOnExit:
     def __enter__(self):  # noqa: ANN204
         return self
 
     def __exit__(self, *exc):  # noqa: ANN002, ANN204
-        _bump_instrumentation()  # a debugger arriving in __exit__
+        if _BUMPING[0]:
+            _bump_instrumentation()  # a debugger arriving in __exit__
         return False
 
 
@@ -342,9 +347,16 @@ def test_deopt_inside_a_handler_reraises_in_the_interpreter() -> None:
     expected = deopt_inside_handler(0)
     install(threshold=1)
     try:
-        deopt_inside_handler(0)
-        state = wait_compiled(deopt_inside_handler)
-        failure = get_compile_failure(deopt_inside_handler)  # (an open flake, docs/42: capture why, if it recurs)
+        # The call that queues the compile does not bump: for the moment a bump has a tool's events set, the code
+        # is instrumented, and a compile that looks just then refuses it - for good. (The "open flake" of docs/42,
+        # caught at last in docs/87: 'instrumented', twice in about twenty loaded runs of the tree.)
+        _BUMPING[0] = False
+        try:
+            deopt_inside_handler(0)
+            state = wait_compiled(deopt_inside_handler)
+        finally:
+            _BUMPING[0] = True
+        failure = get_compile_failure(deopt_inside_handler)
         assert state == 'READY', (state, failure and failure.reason, failure and failure.detail)
         for _ in range(10):
             assert deopt_inside_handler(0) == expected

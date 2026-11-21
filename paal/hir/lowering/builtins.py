@@ -1,10 +1,17 @@
-"""Instructions on objects of the builtin types: strs compared, a dict known to be empty."""
+"""
+Instructions on objects of the builtin types: strs compared, a dict known to be empty, a truth read off the object,
+an item of a sequence by a machine int, a cell that holds what it held.
+"""
+from ... import _rt
 from ...cpy.layout import object_layout
 from ...mir.nodes import Ty
 from ...mir.nodes import Value as MirValue
 from ...utils import check
+from ..ir.ops import GuardCell
 from ..ir.ops import GuardEmptyDict
+from ..ir.ops import Item
 from ..ir.ops import StrEqual
+from ..ir.ops import Truth
 from .rules import Emitter
 from .rules import lowers
 
@@ -13,6 +20,7 @@ from .rules import lowers
 
 
 _OBJ = object_layout()
+_LONG = _rt.get_long_layout()
 
 
 @lowers(StrEqual)
@@ -25,6 +33,14 @@ def _str_equal(e: Emitter, op: StrEqual) -> MirValue | None:
     return b.cmp('ceqw' if op.negate else 'cnew', equal, 0, ty=Ty.W)
 
 
+@lowers(GuardCell)
+def _guard_cell(e: Emitter, op: GuardCell) -> MirValue | None:
+    b = e.b
+    held = b.load(b.copy(id(op.cell) + _OBJ.cell_ref_offset), ty=Ty.L)
+    e.must(b.cmp('ceql', held, id(op.obj), ty=Ty.W), check.not_none(op.state))
+    return None
+
+
 @lowers(GuardEmptyDict)
 def _guard_empty_dict(e: Emitter, op: GuardEmptyDict) -> MirValue | None:
     # exactly a dict (a subclass may say anything of its keys), holding nothing - read as the interpreter's own
@@ -35,3 +51,38 @@ def _guard_empty_dict(e: Emitter, op: GuardEmptyDict) -> MirValue | None:
     e.must(b.cmp('ceql', b.load(b.add(obj, _OBJ.ob_type_offset), ty=Ty.L), _OBJ.dict_type_addr, ty=Ty.W), state)
     e.must(b.cmp('ceql', b.load(b.add(obj, _OBJ.dict_used_offset), ty=Ty.L), 0, ty=Ty.W), state)
     return None
+
+
+# where each type keeps what its truth is: a size that is nothing or something
+_SIZES: dict[type, int] = {
+    list: _OBJ.var_size_offset,
+    tuple: _OBJ.var_size_offset,
+    bytes: _OBJ.var_size_offset,
+    str: _OBJ.unicode_length_offset,
+    dict: _OBJ.dict_used_offset,
+}
+
+
+@lowers(Truth)
+def _truth(e: Emitter, op: Truth) -> MirValue | None:
+    b = e.b
+    obj = e.obj(op.args[0])
+    if op.kind is int:
+        # (!_PyLong_IsZero: the tag's sign bits)
+        sign = b.and_(b.load(b.add(obj, _LONG['tag_offset']), ty=Ty.L), _OBJ.long_sign_mask)
+        return b.cmp('cnel', sign, _OBJ.long_sign_zero, ty=Ty.W)
+    return b.cmp('cnel', b.load(b.add(obj, _SIZES[op.kind]), ty=Ty.L), 0, ty=Ty.W)
+
+
+_ITEMS: dict[type, str] = {tuple: 'paal_tuple_item', list: 'paal_list_item', str: 'paal_str_item'}
+
+
+@lowers(Item)
+def _item(e: Emitter, op: Item) -> MirValue | None:
+    # The runtime's (helpers.cc): the bounds, the index from the end, and - a list's - the read another thread may
+    # be racing, in one place for every site; a counted reference, or nothing where the interpreter is to answer.
+    b = e.b
+    item = check.not_none(b.call(
+        e.helper(_ITEMS[op.kind]), [(Ty.L, e.obj(op.args[0])), (Ty.L, e.val(op.args[1]))], ty=Ty.L))
+    e.must(b.cmp('cnel', item, 0, ty=Ty.W), check.not_none(op.state))
+    return b.sr_steal(item)

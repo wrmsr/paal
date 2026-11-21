@@ -146,7 +146,14 @@ def _unset():
 
 def _with_dict():
     x = Plain(3, 'p')
-    x.__dict__['zzz'] = 1  # (its values are no longer inline)
+    # (a key that is no str: the dict is its own from here, and its values are no longer inline)
+    x.__dict__[0] = 1  # type: ignore[index]
+    return x
+
+
+def _with_dict_object():
+    x = Plain(3, 'p')
+    x.__dict__  # noqa: B018  (a dict object made for it, its values still the inline ones)
     return x
 
 
@@ -175,7 +182,8 @@ def _prewarm() -> None:
     (call_me, [(_ITEMS[3],)], [(Item(2.5, 2),), (Other(3, 4),)]),
     (call_first, [(_ITEMS[3],)], [(Item(2.5, 2),), (Item(None, 2),), (Item([1, 2], 2),)]),
     (call_sum, [(Slotted(1, 2),)], [(Slotted(1.5, 2),), (Slotted('a', 'b'),), (_unset(),)]),
-    (call_label, [(Plain(1, 'n'),)], [(Plain(1, None),), (Plain(1, ['x']),), (_with_dict(),), (Other(1, 2),)]),
+    (call_label, [(Plain(1, 'n'),)], [(Plain(1, None),), (Plain(1, ['x']),), (_with_dict(),), (_with_dict_object(),),
+                                      (Other(1, 2),)]),
     (sum_totals, [(_ITEMS,)], [([],), ([Item(1, 2), Item(2.5, 2)],), ([Item(1, 2), Other(1, 2)],), ([Item(1, 2), 3],)]),
     (sum_floats, [(_ITEMS,)], [([],), ([Item(1.5, 2)],), ([Item(1, 2), Other(1, 2)],), ([Item(1, 'x')],)]),
 ], ids=lambda v: getattr(v, '__name__', None))
