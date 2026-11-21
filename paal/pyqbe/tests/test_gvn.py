@@ -52,7 +52,6 @@ def test_defwidthle_does_not_poison_failed_phi_visits():
     A failed `_dwl(phi, w1)` on one branch of `or`/`and` must not leave `phi.visit = w1` behind to make a sibling
     branch asking `_dwl(phi, w2)` with `w2 >= w1` falsely return True, and shifts by `>= bits` do not shrink width.
     """
-
     import io
 
     from .. import copy as qcopy
