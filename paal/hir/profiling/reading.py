@@ -144,4 +144,3 @@ class SiteReadout:
     def readout(self, resolve_code: ResolveCode | None = None) -> dict[int, SiteFeedback]:
         # (the profile resolved what it recorded with the session's own resolver already)
         return self._sites
-

@@ -140,7 +140,8 @@ class Readout(ta.Protocol):
     def readout(
             self,
             resolve_code: ta.Callable[[int], types.CodeType | None] | None = None,
-    ) -> dict[int, SiteFeedback]: ...
+    ) -> dict[int, SiteFeedback]:
+        ...
 
 
 class FeedbackBuffer:

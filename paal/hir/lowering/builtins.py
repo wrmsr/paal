@@ -1,6 +1,4 @@
-"""
-Instructions on objects of the builtin types: strs compared, a dict known to be empty.
-"""
+"""Instructions on objects of the builtin types: strs compared, a dict known to be empty."""
 from ...cpy.layout import object_layout
 from ...mir.nodes import Ty
 from ...mir.nodes import Value as MirValue

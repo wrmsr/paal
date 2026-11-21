@@ -982,7 +982,7 @@ rule it left. If a plan of yours resembles the left-hand side of one of these, s
 ./python x/hirgraph.py http_ping <qualname>                # one real function's graph
 ./python x/hirbench.py real                                # time, four programs, four engines (quiet machine only)
 ./python -m paal.tools.soak --engine hir [--full]          # CPython's tests under the JIT
-./python -m mypy paal ; ./python -m ruff check paal        # gate every commit on both
+make check                                                 # flake8, ruff, mypy: gate every commit on all three
 ```
 
 *Maintaining this document*: it is a compaction as of docs/78. Do not edit history into it piecemeal. When the

@@ -284,7 +284,7 @@ class HirEngine:
         if tier.speculates:
             profile = RecordedProfile(store, resolve_code=runtime.resolve_code)
 
-            def profiles(callee: types.CodeType) -> Profile | None:
+            def spliced_profile(callee: types.CodeType) -> Profile | None:
                 # the profile of a function whose body the compile splices in (kept with it: what it was made from)
                 md = runtime.get_compiled_metadata(callee)
                 theirs = md.get('profile') if md is not None else None
@@ -292,6 +292,8 @@ class HirEngine:
                     return None
                 callees[callee] = theirs
                 return RecordedProfile(theirs, resolve_code=runtime.resolve_code)
+
+            profiles = spliced_profile
         else:
             dicts = None
             if tier.hints and plan.hinted and not plan.settled:

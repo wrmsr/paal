@@ -210,7 +210,7 @@ def test_what_a_call_called_is_recorded_by_what_stays_the_same() -> None:
         instance = record(call, [(obj, 1), (Callable(), 2)])
         assert instance.read(Callees, at) == Callee('instance', cls=Callable)
         assert instance.called_instance(at) is Callable
-        assert record(call, [(target, ) ]).read(Callees, at) == Callee('never')  # (a call that raised before it ran)
+        assert record(call, [(target,)]).read(Callees, at) == Callee('never')  # (a call that raised before it ran)
         several = record(call, [(helper, 1), (len, 'ab')])
         assert several.read(Callees, at) == Callee('several') and several.called_instance(at) is None
 

@@ -52,6 +52,7 @@ def test_defwidthle_does_not_poison_failed_phi_visits():
     A failed `_dwl(phi, w1)` on one branch of `or`/`and` must not leave `phi.visit = w1` behind to make a sibling
     branch asking `_dwl(phi, w2)` with `w2 >= w1` falsely return True, and shifts by `>= bits` do not shrink width.
     """
+
     import io
 
     from .. import copy as qcopy
@@ -63,25 +64,25 @@ def test_defwidthle_does_not_poison_failed_phi_visits():
     il = """
 export function l $f(l %cond, l %a, l %b) {
 @start
-	jnz %cond, @t, @e
+    jnz %cond, @t, @e
 @t
-	jmp @j
+    jmp @j
 @e
-	jmp @j
+    jmp @j
 @j
-	%p =l phi @t %a, @e %b
-	%s1 =w shr %p, 24
-	%e1 =l extuw %s1
-	%e2 =l extsb %e1
-	%m1 =w and %e2, 255
-	%s2 =l shr %p, 24
-	%m2 =w and %s2, 4294967040
-	%comb =w or %m1, %m2
-	%w =l extuw %comb
-	%sh32 =w shr %a, 32
-	%sh32l =l extuw %sh32
-	%r =l add %w, %sh32l
-	ret %r
+    %p =l phi @t %a, @e %b
+    %s1 =w shr %p, 24
+    %e1 =l extuw %s1
+    %e2 =l extsb %e1
+    %m1 =w and %e2, 255
+    %s2 =l shr %p, 24
+    %m2 =w and %s2, 4294967040
+    %comb =w or %m1, %m2
+    %w =l extuw %comb
+    %sh32 =w shr %a, 32
+    %sh32l =l extuw %sh32
+    %r =l add %w, %sh32l
+    ret %r
 }
 """
     ctx = util.Context()

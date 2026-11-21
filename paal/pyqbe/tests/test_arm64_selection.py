@@ -783,102 +783,102 @@ def test_load_store_pairing(tmp_path: ta.Any) -> None:
     il = """
 export function $st_adj(l %p, l %a, l %b) {
 @start
-	%p8 =l add %p, 8
-	storel %a, %p
-	storel %b, %p8
-	ret
+    %p8 =l add %p, 8
+    storel %a, %p
+    storel %b, %p8
+    ret
 }
 export function $st_rev(l %p, l %a, l %b) {
 @start
-	%p8 =l add %p, 8
-	storel %b, %p8
-	storel %a, %p
-	ret
+    %p8 =l add %p, 8
+    storel %b, %p8
+    storel %a, %p
+    ret
 }
 export function $st_zero(l %p) {
 @start
-	%p8 =l add %p, 8
-	storel 0, %p
-	storel 0, %p8
-	ret
+    %p8 =l add %p, 8
+    storel 0, %p
+    storel 0, %p8
+    ret
 }
 export function l $ld_adj(l %p) {
 @start
-	%p8 =l add %p, 8
-	%a =l loadl %p
-	%b =l loadl %p8
-	%s =l add %a, %b
-	ret %s
+    %p8 =l add %p, 8
+    %a =l loadl %p
+    %b =l loadl %p8
+    %s =l add %a, %b
+    ret %s
 }
 export function d $fp_pair(l %p, l %q) {
 @start
-	%p8 =l add %p, 8
-	%q8 =l add %q, 8
-	%a =d loadd %p
-	%b =d loadd %p8
-	stored %a, %q
-	stored %b, %q8
-	%s =d add %a, %b
-	ret %s
+    %p8 =l add %p, 8
+    %q8 =l add %q, 8
+    %a =d loadd %p
+    %b =d loadd %p8
+    stored %a, %q
+    stored %b, %q8
+    %s =d add %a, %b
+    ret %s
 }
 export function l $st_win(l %p, l %a, l %b, l %d) {
 @start
-	%p8 =l add %p, 8
-	storel %a, %p
-	%c =l add %d, 7
-	storel %b, %p8
-	%r =l add %c, %a
-	ret %r
+    %p8 =l add %p, 8
+    storel %a, %p
+    %c =l add %d, 7
+    storel %b, %p8
+    %r =l add %c, %a
+    ret %r
 }
 export function l $ld_win(l %p, l %x) {
 @start
-	%p8 =l add %p, 8
-	%a =l loadl %p
-	%t =l add %x, 7
-	%b =l loadl %p8
-	%s =l add %a, %b
-	%r =l add %s, %t
-	ret %r
+    %p8 =l add %p, 8
+    %a =l loadl %p
+    %t =l add %x, 7
+    %b =l loadl %p8
+    %s =l add %a, %b
+    %r =l add %s, %t
+    ret %r
 }
 export function l $ld_chase(l %p) {
 @start
-	%q =l loadl %p
-	%q8 =l add %q, 8
-	%v =l loadl %q8
-	ret %v
+    %q =l loadl %p
+    %q8 =l add %q, 8
+    %v =l loadl %q8
+    ret %v
 }
 export function l $st_alias(l %p, l %q, l %a, l %b) {
 @start
-	%p8 =l add %p, 8
-	storel %a, %p
-	%v =l loadl %q
-	storel %b, %p8
-	ret %v
+    %p8 =l add %p, 8
+    storel %a, %p
+    %v =l loadl %q
+    storel %b, %p8
+    ret %v
 }
 export function l $ld_alias(l %p, l %q, l %v) {
 @start
-	%p8 =l add %p, 8
-	%a =l loadl %p
-	storel %v, %q
-	%b =l loadl %p8
-	%s =l add %a, %b
-	ret %s
+    %p8 =l add %p, 8
+    %a =l loadl %p
+    storel %v, %q
+    %b =l loadl %p8
+    %s =l add %a, %b
+    ret %s
 }
 export function $st_unaligned(l %p, l %a, l %b) {
 @start
-	%p4 =l add %p, 4
-	%p12 =l add %p, 12
-	storel %a, %p4
-	storel %b, %p12
-	ret
+    %p4 =l add %p, 4
+    %p12 =l add %p, 12
+    storel %a, %p4
+    storel %b, %p12
+    ret
 }
 export function $st_oor(l %p, l %a, l %b) {
 @start
-	%p1 =l add %p, 512
-	%p2 =l add %p, 520
-	storel %a, %p1
-	storel %b, %p2
-	ret
+    %p1 =l add %p, 512
+    %p2 =l add %p, 520
+    storel %a, %p1
+    storel %b, %p2
+    ret
 }
 """
     text = _text(il)
@@ -959,103 +959,103 @@ def test_conditional_select(tmp_path: ta.Any) -> None:
     il = """
 export function l $max_l(l %a, l %b) {
 @start
-	%c =w csgtl %a, %b
-	jnz %c, @t, @f
+    %c =w csgtl %a, %b
+    jnz %c, @t, @f
 @t
-	jmp @j
+    jmp @j
 @f
-	jmp @j
+    jmp @j
 @j
-	%r =l phi @t %a, @f %b
-	ret %r
+    %r =l phi @t %a, @f %b
+    ret %r
 }
 export function l $sel_zero_else(l %a, l %b) {
 @start
-	%c =w csltl %a, %b
-	jnz %c, @t, @f
+    %c =w csltl %a, %b
+    jnz %c, @t, @f
 @t
-	%v =l add %a, 5
-	jmp @j
+    %v =l add %a, 5
+    jmp @j
 @f
-	jmp @j
+    jmp @j
 @j
-	%r =l phi @t %v, @f 0
-	ret %r
+    %r =l phi @t %v, @f 0
+    ret %r
 }
 export function l $sel_zero_then(l %x, l %y) {
 @start
-	%c =w ceql %x, 10
-	jnz %c, @t, @f
+    %c =w ceql %x, 10
+    jnz %c, @t, @f
 @t
-	jmp @j
+    jmp @j
 @f
-	jmp @j
+    jmp @j
 @j
-	%r =l phi @t 0, @f %y
-	ret %r
+    %r =l phi @t 0, @f %y
+    ret %r
 }
 export function l $sel_const_first(l %x, l %a, l %b) {
 @start
-	%c =w csltl 10, %x
-	jnz %c, @t, @f
+    %c =w csltl 10, %x
+    jnz %c, @t, @f
 @t
-	jmp @j
+    jmp @j
 @f
-	jmp @j
+    jmp @j
 @j
-	%r =l phi @t %a, @f %b
-	ret %r
+    %r =l phi @t %a, @f %b
+    ret %r
 }
 export function l $sel_and_mask(l %x, l %a, l %b) {
 @start
-	%m =l and %x, 15
-	%c =w cnel %m, 0
-	jnz %c, @t, @f
+    %m =l and %x, 15
+    %c =w cnel %m, 0
+    jnz %c, @t, @f
 @t
-	jmp @j
+    jmp @j
 @f
-	jmp @j
+    jmp @j
 @j
-	%r =l phi @t %a, @f %b
-	ret %r
+    %r =l phi @t %a, @f %b
+    ret %r
 }
 export function l $sel_two_phis(l %a, l %b) {
 @start
-	%c =w csltl %a, %b
-	jnz %c, @t, @f
+    %c =w csltl %a, %b
+    jnz %c, @t, @f
 @t
-	jmp @j
+    jmp @j
 @f
-	jmp @j
+    jmp @j
 @j
-	%lo =l phi @t %a, @f %b
-	%hi =l phi @t %b, @f %a
-	%d =l sub %hi, %lo
-	ret %d
+    %lo =l phi @t %a, @f %b
+    %hi =l phi @t %b, @f %a
+    %d =l sub %hi, %lo
+    ret %d
 }
 export function l $sel_fp_lt(d %x, d %y, l %a, l %b) {
 @start
-	%c =w cltd %x, %y
-	jnz %c, @t, @f
+    %c =w cltd %x, %y
+    jnz %c, @t, @f
 @t
-	jmp @j
+    jmp @j
 @f
-	jmp @j
+    jmp @j
 @j
-	%r =l phi @t %a, @f %b
-	ret %r
+    %r =l phi @t %a, @f %b
+    ret %r
 }
 export function l $sel_fp_eq(d %x, d %y, l %a, l %b) {
 @start
-	%c =w ceqd %x, %y
-	jnz %c, @t, @f
+    %c =w ceqd %x, %y
+    jnz %c, @t, @f
 @t
-	jmp @j
+    jmp @j
 @f
-	jmp @j
+    jmp @j
 @j
-	%r =l phi @t %a, @f %b
-	ret %r
+    %r =l phi @t %a, @f %b
+    ret %r
 }
 """
     text = _text(il)

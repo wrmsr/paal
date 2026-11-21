@@ -74,19 +74,18 @@ A CPython version bump is: the `ref/cpython` submodule, `paal/pyops`'s extracted
 | ... with direct entries (docs/80; a switch, and off: slower in time) | add `--direct-entries` to either of the two above | |
 | reference counts held on every checked path | `... paal/hir/tests --hir-refs 8` | |
 | without the back ends' suites | `... --skip-backends` (`--skip-pyqbe`, `--skip-pyasm`) | |
-| lint, types | `./python -m ruff check paal` ; `./python -m mypy paal` (`make check` adds flake8) | seconds |
+| lint, types | `make check` (flake8, ruff, mypy - all three: flake8 has its own findings, 320 of them by docs/86 for want of running it) | seconds |
 | mechanical fixes | `./python -m ruff check paal --select I001,F401 --fix` (`make fix`) | |
 | the runtime, after any change to `paal/_rt/*.cc` | `./python setup.py build_ext --inplace` | |
 
 Do **not** run `paal/hir/tests` with `--engine hir` in one pytest run with the hookless tests: one process cannot
 have both installs, and the 57 failures say "paal is installed with no eval-frame hook".
 
-**Gate a commit on what the checks print, not on a pipeline's exit status** (`cmd | tail; git commit` has committed
-type errors more than once):
+**Gate a commit on the checks' own exit status, not on a pipeline's** (`cmd | tail; git commit` has committed type
+errors more than once):
 
 ```
-git add -A paal && ./python -m mypy paal 2>&1 | tail -1 | grep -q Success \
-    && ./python -m ruff check paal 2>&1 | grep -q "All checks passed" && git commit -q -m "..."
+git add -A paal && make check > /tmp/check.txt 2>&1 && git commit -q -m "..."
 ```
 
 mypy is not optional: a `NameError` inside the lifter is an *engine error*, which leaves the function in hir's first

@@ -167,59 +167,59 @@ def test_amd64_isel_and_peepholes(tmp_path):
     il = """
 export function l $shl_addr(l %p, l %i) {
 @start
-	%off =l shl %i, 3
-	%a =l add %p, %off
-	%v =l loadl %a
-	ret %v
+    %off =l shl %i, 3
+    %a =l add %p, %off
+    %v =l loadl %a
+    ret %v
 }
 export function l $sub_addr(l %p) {
 @start
-	%a =l sub %p, 16
-	%v =l loadl %a
-	ret %v
+    %a =l sub %p, 16
+    %v =l loadl %a
+    ret %v
 }
 export function d $fp_pzero() {
 @start
-	ret d_0.0
+    ret d_0.0
 }
 export function d $fp_nzero() {
 @start
-	ret d_-0.0
+    ret d_-0.0
 }
 export function d $fp_add_pzero(d %x) {
 @start
-	%r =d add %x, d_0.0
-	ret %r
+    %r =d add %x, d_0.0
+    ret %r
 }
 export function l $and_narrow(l %x) {
 @start
-	%m =l and %x, 7
-	ret %m
+    %m =l and %x, 7
+    ret %m
 }
 export function l $and_neg(l %x) {
 @start
-	%m =l and %x, -2
-	ret %m
+    %m =l and %x, -2
+    ret %m
 }
 export function l $shl_lea(l %x) {
 @start
-	%y =l shl %x, 1
-	%z =l shl %x, 3
-	%r =l add %y, %z
-	ret %r
+    %y =l shl %x, 1
+    %z =l shl %x, 3
+    %r =l add %y, %z
+    ret %r
 }
 export function l $sel_and_test(l %x, l %a, l %b) {
 @start
-	%m =l and %x, 15
-	%c =w cnel %m, 0
-	jnz %c, @t, @f
+    %m =l and %x, 15
+    %c =w cnel %m, 0
+    jnz %c, @t, @f
 @t
-	jmp @j
+    jmp @j
 @f
-	jmp @j
+    jmp @j
 @j
-	%r =l phi @t %a, @f %b
-	ret %r
+    %r =l phi @t %a, @f %b
+    ret %r
 }
 """
     ctx = _ctx('amd64_sysv')
