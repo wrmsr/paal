@@ -38,13 +38,4 @@ st.setup(
         ),
     ],
 
-    packages=st.find_packages(
-        include=['paal', 'paal.*'],
-    ),
-
-    package_data={
-        'paal': [
-            '*.pyi',
-        ],
-    },
 )

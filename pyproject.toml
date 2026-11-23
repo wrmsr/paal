@@ -24,6 +24,23 @@ classifiers = [
 ]
 description = 'paal'
 
+[tool.setuptools]
+
+[tool.setuptools.packages.find]
+include = [
+    'paal',
+    'paal.*',
+]
+exclude = [
+    '*.tests',
+    '*.tests.*',
+]
+
+[tool.setuptools.package-data]
+'paal' = [
+    '*.pyi',
+]
+
 
 ##
 # mypy

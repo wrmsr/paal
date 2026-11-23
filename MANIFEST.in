@@ -1,2 +1,3 @@
 include paal/_rt/*.cc
 include paal/_rt/*.hh
+global-exclude **/conftest.py
