@@ -1,6 +1,7 @@
 import os.path
-import setuptools as st
 import sys
+
+import setuptools as st
 
 
 ##
