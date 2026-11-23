@@ -67,7 +67,7 @@ class Lifting(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def frame_state(self, instr: DecodedInstr) -> FrameState:
+    def frame_state(self, instr: DecodedInstr, *, next_instr: DecodedInstr | None = None) -> FrameState:
         """The frame as the interpreter would have it on arriving at `instr`, from the state as it is now."""
 
         raise NotImplementedError
@@ -120,6 +120,12 @@ class Lifting(Abstract):
         Give up the references `instr` has taken out of the frame, which is now as the instruction leaves it. `then`:
         the instruction the interpreter goes on with if giving one up ran Python - the next, unless said.
         """
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def can_call_out(self, instr: DecodedInstr) -> bool:
+        """Whether `instr` may emit an un-inlined call-out here (false for cold sites in spliced bodies)."""
 
         raise NotImplementedError
 

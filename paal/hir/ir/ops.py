@@ -638,6 +638,54 @@ class Item(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True)
+class Length(Op):
+    """
+    `len(args[0])` as an unboxed machine int for built-in sized containers (`kind` known -> one load; None -> fast
+    type check in C). Leaves through `state` if not a built-in sized type or length >= 2**30. Runs no Python.
+    """
+
+    kind: type | None = None
+    rep: Rep | None = Rep.INT
+
+    ARG_REPS = (Rep.REF,)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return self.kind.__name__ if self.kind is not None else 'any'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class DictItem(Op):
+    """
+    `args[0][args[1]]` where `args[0]` is guarded to be an exact `dict` and `args[1]` a pure built-in key type.
+    Pure C lookup (no Python `__hash__`/`__eq__`): leaves through `state` on KeyError or uncertain hash collision.
+    """
+
+    rep: Rep | None = Rep.REF
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+    LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Contains(Op):
+    """
+    `args[0] in args[1]` (`negate`: `not in`) for pure C cases (`str in str`, pure key in exact `dict` or constant
+    pure `frozenset`). Runs no Python; leaves through `state` if a general dict hits an uncertain hash collision.
+    """
+
+    kind: type = object
+    negate: bool = False
+    rep: Rep | None = Rep.BOOL
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return f'{"not " if self.negate else ""}{self.kind.__name__}'
+
+
+@dc.dataclass(eq=False, kw_only=True)
 class FloatCompare(Op):
     cond: str
     rep: Rep | None = Rep.BOOL
@@ -969,6 +1017,29 @@ class Resumed(Op):
     rep: Rep | None = Rep.REF
 
 
+@dc.dataclass(eq=False, kw_only=True)
+class GetIter(Op):
+    """
+    Pure C `PyObject_GetIter` of `args[0]`, guarded to be an exact built-in iterable (`list`, `tuple`, `range`,
+    `dict`, `str`, `bytes`, `bytearray`, `set`, `frozenset`, `collections.deque`): never runs Python.
+    """
+
+    kind: type
+    rep: Rep | None = Rep.REF
+    ARG_REPS = (Rep.REF,)
+
+    def attrs(self) -> str:
+        return class_name(self.kind)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class IterItem(Op):
+    """Next item produced by an in-body ForIter, loaded from the lowering's iter-item slot: an owned reference."""
+
+    rep: Rep | None = Rep.REF
+    ARG_REPS = ()
+
+
 # a bytecode instruction that is one call
 
 
@@ -990,6 +1061,43 @@ class Leaf(Op):
     pops: int
     gives_up: tuple[tuple[int, int], ...] = ()
     observed: bool = False  # what it leaves is left in the frame as well (the lifter's)
+
+    def attrs(self) -> str:
+        return f'{self.instr.opinfo.name} {self.instr.oparg} @{self.instr.offset}'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Compare(Op):
+    """
+    COMPARE_OP on two general objects (`args[0]`, `args[1]`): PyObject_RichCompare, and where `as_bool` is set
+    (oparg & 16) its result made a bool (PyObject_IsTrue). Works both at top level and inside spliced bodies.
+    """
+
+    instr: DecodedInstr
+    op: int
+    as_bool: bool = False
+    gives_up: tuple[bool, bool] = (False, False)
+    observed: bool = False
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+    MEETS = True
+
+    def attrs(self) -> str:
+        return f'{self.op}' + (' bool' if self.as_bool else '') + f' @{self.instr.offset}'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class MakeContainer(Op):
+    """
+    BUILD_TUPLE / BUILD_LIST / BUILD_SET / BUILD_MAP / BUILD_STRING / BUILD_SLICE: builds a container from the top
+    `len(args)` entries on the frame's stack via `shim`. Works both at top level and inside spliced bodies.
+    """
+
+    instr: DecodedInstr
+    shim: str
+    gives_up: tuple[bool, ...] = ()
+    observed: bool = False
+    rep: Rep | None = Rep.REF
 
     def attrs(self) -> str:
         return f'{self.instr.opinfo.name} {self.instr.oparg} @{self.instr.offset}'

@@ -23,6 +23,8 @@ import weakref
 
 
 def total(xs):
+    # Cellvar keeps total un-spliced so tests of CallKnown exercise an out-of-line call.
+    _ = lambda: xs  # noqa: E731
     n = 0
     for x in xs:
         n += x
@@ -30,6 +32,7 @@ def total(xs):
 
 
 def scaled(xs, k=2, extra=0):
+    _ = lambda: xs  # noqa: E731
     n = extra
     for x in xs:
         n += x * k
@@ -37,6 +40,7 @@ def scaled(xs, k=2, extra=0):
 
 
 def picky(xs):
+    _ = lambda: xs  # noqa: E731
     for x in xs:
         if x < 0:
             raise ValueError(x)

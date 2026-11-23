@@ -209,7 +209,7 @@ def test_none_is_false_by_a_guard_and_a_number_by_a_compare() -> None:
     with hir_session():
         drive(fresh, [(None, None)])
         graph = graph_of(fresh)
-    assert 'GuardIs' in graph and 'ConstBool False' in graph and 'TO_BOOL' not in graph, graph
+    assert 'GuardIs' in graph and 'branch' not in graph and 'TO_BOOL' not in graph, graph
     fresh = _fresh(counted)
     with hir_session():
         drive(fresh, [(5,), (0,), (40,)])

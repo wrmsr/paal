@@ -36,8 +36,11 @@ def _state(state: FrameState | None) -> str:
     drops = ' '.join(_value(v) for v in state.drops)
     callee = ''
     if (c := state.callee) is not None:
-        inner = ' '.join(('' if e.owned else '&') + _value(e.value) for e in c.stack)
-        callee = f' in {c.func.__name__}@{c.instr.offset}[{inner}]'
+        parts = []
+        for frame in c.chain():
+            inner = ' '.join(('' if e.owned else '&') + _value(e.value) for e in frame.stack)
+            parts.append(f' in {frame.func.__name__}@{frame.instr.offset}[{inner}]')
+        callee = ''.join(parts)
     return f'  @{state.instr.offset}[{stack}]' + (f' pending{pending}' if pending else '') + (
         f' live{live}' if live else '') + (f' drops {drops}' if drops else '') + callee
 

@@ -4,6 +4,7 @@ import types
 import typing as ta
 
 from ... import _rt
+from ...bytecode.decoding import DecodedCode
 from ...bytecode.decoding import UnsupportedError
 from ...bytecode.decoding import decode
 from ...bytecode.naming import bytecode_notes
@@ -95,26 +96,13 @@ class Generated:
     site_words: SiteWords
 
 
-def plan_sites(
+def plan_calls(
         code: types.CodeType,
         profile: Profile,
-        *,
-        global_dicts: tuple[int, int] | None = None,
-        despecialize: ta.AbstractSet[int] = frozenset(),
-) -> SitePlans | None:
-    """
-    What is planned of `code`'s instructions before it is lifted, from its profile - this engine's own planning
-    (docs/82): the planners every engine shares (paal.sites) asked directly, for what the lifter has
-    instructions for. Its calls - the site's one known function, a builtin whose work is one step, an instance
-    called through its type's `__call__`, a C callable - and the pair of globals and builtins dicts the code is
-    compiled for (`global_dicts`: the one pair the runtime found it running with, by address). None
-    where the code cannot be decoded.
-    """
+        decoded: DecodedCode,
+) -> tuple[CallPlans, tuple[object, ...]]:
+    """Call plans for `code` from `profile`: used both for top-level functions and for spliced bodies."""
 
-    try:
-        decoded = decode(code, refuse_instrumented=True)
-    except UnsupportedError:
-        return None
     keep: list[object] = []
     feedback = SiteReadout(profile, decoded)  # (the profile, in the planners' terms)
     known, kept = plan_known_calls(decoded, plan_call_callees(feedback, feedback.resolved), set())
@@ -150,6 +138,30 @@ def plan_sites(
     records.update((offset, (ctor, 0)) for offset, ctor in ctors.items() if ctor.kind == 'dataclass')
     if records:
         keep += kept
+    return CallPlans(known=known, c=c, builtin=builtin, dunder=dunder, records=records), tuple(keep)
+
+
+def plan_sites(
+        code: types.CodeType,
+        profile: Profile,
+        *,
+        global_dicts: tuple[int, int] | None = None,
+        despecialize: ta.AbstractSet[int] = frozenset(),
+) -> SitePlans | None:
+    """
+    What is planned of `code`'s instructions before it is lifted, from its profile - this engine's own planning
+    (docs/82): the planners every engine shares (paal.sites) asked directly, for what the lifter has
+    instructions for. Its calls - the site's one known function, a builtin whose work is one step, an instance
+    called through its type's `__call__`, a C callable - and the pair of globals and builtins dicts the code is
+    compiled for (`global_dicts`: the one pair the runtime found it running with, by address). None
+    where the code cannot be decoded.
+    """
+
+    try:
+        decoded = decode(code, refuse_instrumented=True)
+    except UnsupportedError:
+        return None
+    calls, keep = plan_calls(code, profile, decoded)
 
     # The dicts the code runs with, where the runtime found exactly one pair and can watch them (docs/55) - for
     # code that reads a global at all, and not once the entry's check of them has itself kept failing (its offset
@@ -160,9 +172,9 @@ def plan_sites(
         decoded.instrs[0].offset not in despecialize
     ) else None
     return SitePlans(
-        calls=CallPlans(known=known, c=c, builtin=builtin, dunder=dunder, records=records),
+        calls=calls,
         watch_dicts=watch_dicts,
-        keepalive=tuple(keep),
+        keepalive=keep,
     )
 
 
@@ -277,6 +289,7 @@ def build_graph(code: types.CodeType, made: Inputs, *, passes: ta.Sequence[Pass]
         recording=made.recording,
         speculates=made.tier.speculates,
         calls=site_plans.calls if site_plans is not None else NO_CALL_PLANS,
+        plan_callee=plan_calls if made.tier.speculates else None,
         # (what the rule for an instruction left as it is can run - lowering.generic - and after which of them a
         # debugger is asked after)
         runnable=generic.supported,

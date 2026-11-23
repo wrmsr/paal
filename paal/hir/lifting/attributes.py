@@ -87,17 +87,25 @@ class AttributeRules:
 
         # the owner is a class, itself: known to be (a constant), or seen to be and asked
         if isinstance(v, Const) and isinstance(v.obj, type):
-            return self._off_class(instr, owner, name, v.obj, known=True)
+            if self._off_class(instr, owner, name, v.obj, known=True):
+                if lf.inline is not None and lf.profile.receiver(instr.offset) is None:
+                    lf.inline.monomorphized = True
+                return True
+            return False
         itself = lf.profile.receiver(instr.offset)
         if itself is not None:
             return self._off_class(instr, owner, name, itself, known=False)
 
-        fact = st.types.get(v)
+        known = lf.known_type(v)
         seen = lf.profile.operand_types(instr.offset)
-        cls = fact.cls if fact is not None else seen[0] if seen else None
+        cls = known if known is not None else seen[0] if seen else None
         if cls is None:
             return False
-        return self._off_instance(instr, owner, name, cls)
+        if not self._off_instance(instr, owner, name, cls):
+            return False
+        if lf.inline is not None and known is not None and (not seen or seen[0] is None):
+            lf.inline.monomorphized = True
+        return True
 
     # a module
 
@@ -121,11 +129,9 @@ class AttributeRules:
             lf.emit(GuardGlobal(global_name=name, obj=found, globals=names, builtins=names, state=state))
             lf.pin(found)
             value = Entry(lf.emit(Const(obj=found, type=fixed_type(found))))
-        elif lf.inline is None:
+        else:
             read = lf.emit(ReadGlobal(global_name=name, globals=names, builtins=names, own=False, state=state))
             value = Entry(read, owned=True)
-        else:
-            return False
         lf.pin(module)
         st.stack[-1] = value  # (the module was a constant: nothing of it to give up)
         if instr.oparg & 1:
@@ -263,10 +269,12 @@ class AttributeRules:
                     lf.skip(null)
                 return True
 
-        prop = plan_property(cls, name) if lf.inline is None else None
+        prop = plan_property(cls, name)
         if prop is not None:
             # a property: the getter's body, in place of the read (docs/79) - a call of the getter with the
             # owner, which the read's one stack entry is
+            if not lf.can_call_out(instr):
+                return False
             lf.guard_type(owner.value, cls, prop.version, state)
             if lf.splice(instr, prop.getter, 1, 1):
                 lf.pin(cls)
@@ -284,14 +292,19 @@ class AttributeRules:
                 return False
             lf.call_out()
             st = lf.state
+            owner_entry = st.stack[-1]
+            then = lf.after(instr)
             result = lf.emit(CallGetter(
-                args=[st.stack[-1].value], instr=instr, func_addr=id(prop.getter), state_addr=entered,
-                state=lf.frame_state(instr), observed=lf.observed))
+                args=[owner_entry.value], instr=instr, func_addr=id(prop.getter), state_addr=entered,
+                state=lf.frame_state(instr, next_instr=then), observed=lf.observed))
             st.stack[-1] = Entry(result, owned=True)
             for kept in (cls, prop.getter, code):
                 lf.pin(kept)
-            then = lf.after(instr)
-            lf.emit(CheckBreaker(instr=instr, state=lf.frame_state(then)))
+            if lf.inline is not None:
+                if owner_entry.owned and owner_entry.value.rep is Rep.REF:
+                    lf.release(instr, [owner_entry.value])
+            else:
+                lf.emit(CheckBreaker(instr=instr, state=lf.frame_state(then)))
             lf.ran_python(then)
             return True
 
@@ -485,9 +498,12 @@ class AttributeRules:
         ))
         lf.pin(cls)
         del st.stack[-2:]
-        body.deferred.append(was)
         body.done = True
-        lf.release(instr, [e.value for e in (value, owner) if e.owned])
+        if body.in_loop:
+            lf.release(instr, [was, *(e.value for e in (value, owner) if e.owned)])
+        else:
+            body.deferred.append(was)
+            lf.release(instr, [e.value for e in (value, owner) if e.owned])
         return True
 
     def delete(self, instr: DecodedInstr) -> bool:
@@ -495,7 +511,7 @@ class AttributeRules:
 
         lf = self._l
         st = lf.state
-        if lf.inline is not None:
+        if not lf.can_call_out(instr):
             return False
         owner = st.stack[-1]
         if owner.value.rep is not Rep.REF or owner.local is not None:
@@ -511,7 +527,8 @@ class AttributeRules:
             return False
         lf.call_out()  # (the value is given up inside the delete)
         owner = st.stack[-1]
-        state = lf.frame_state(instr)
+        then = lf.after(instr)
+        state = lf.frame_state(instr, next_instr=then)
         lf.guard_type(owner.value, cls, plan.version, state)
         # under `except AttributeError: pass` - a cache cleared whether or not it was filled - the absent value is
         # the handler's body, with no exception made
@@ -527,5 +544,5 @@ class AttributeRules:
         st.stack.pop()
         if owner.owned:
             lf.release(instr, [owner.value])
-        lf.ran_python(lf.after(instr))
+        lf.ran_python(then)
         return True

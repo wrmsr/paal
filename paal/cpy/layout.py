@@ -58,6 +58,7 @@ class ObjectLayout:
     bytes_type_addr: int
     bytearray_type_addr: int
     dict_used_offset: int  # PyDictObject.ma_used: len(d)
+    set_used_offset: int  # PySetObject.used: len(s)
     gc_bits_shared: int
 
     # PyFunction_Type's address and PyFunctionObject.func_code (CALL-site callee feedback, the inlined-call guard), and

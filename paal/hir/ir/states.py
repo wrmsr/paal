@@ -49,8 +49,28 @@ class CalleeFrame:
     # the way out is not counted (docs/81): the engine has counted this site's ways out against its executions once,
     # in code made for that, and kept the splice
     quiet: bool = False
+    # an enclosing spliced body's frame (depth > 1), whose operand stack is truncated below this call's window
+    parent: CalleeFrame | None = None
+    # byte offset of the instruction following `instr` in this callee's code (for resuming in the interpreter after
+    # an in-body call-out or nested splice returns); -1 where none is needed
+    next_offset: int = -1
+    # whether an extra NULL is pushed after the call's result on resuming this frame (method-form LOAD_ATTR property)
+    push_null: bool = False
+
+    def chain(self) -> list[CalleeFrame]:
+        """The spliced frames from outermost (depth 1) to this innermost one."""
+
+        out: list[CalleeFrame] = []
+        cur: CalleeFrame | None = self
+        while cur is not None:
+            out.append(cur)
+            cur = cur.parent
+        out.reverse()
+        return out
 
     def values(self) -> ta.Iterator[Value]:
+        if self.parent is not None:
+            yield from self.parent.values()
         for v in self.locals:
             if v is not None:
                 yield v
@@ -66,6 +86,10 @@ class CalleeFrame:
             self.resumed,
             self.done,
             self.window,
+            self.quiet,
+            self.parent.replaced(repl) if self.parent is not None else None,
+            self.next_offset,
+            self.push_null,
         )
 
 
@@ -93,6 +117,11 @@ class FrameState:
     # this frame's code goes on, past the call. `drops` are given up all the same: the callee's frame is given
     # references of its own.
     callee: CalleeFrame | None = None
+
+    def active_depth(self) -> int:
+        """The operand-stack depth of the frame currently executing (the innermost spliced callee, or this frame)."""
+
+        return len(self.callee.stack) if self.callee is not None else len(self.stack)
 
     def values(self) -> ta.Iterator[Value]:
         for e in self.stack:

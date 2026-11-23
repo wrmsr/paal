@@ -25,7 +25,9 @@ from ...opinfo.intrinsics import Steal
 from ...opinfo.intrinsics import Tstate
 from ...opinfo.intrinsics import XClose
 from ...utils import check
+from ..ir.ops import Compare
 from ..ir.ops import Leaf
+from ..ir.ops import MakeContainer
 from ..ir.reps import Rep
 from .rules import Emitter
 from .rules import lowers
@@ -109,17 +111,108 @@ def _leaf(e: Emitter, op: Leaf) -> MirValue | None:
             raise TypeError(intr)
 
     # What the stack owned of what it took is given up, CPython's way (docs/42): the slot emptied, then the
-    # reference closed - the frame is in order, and stays so for whatever a finalizer does.
-    for at, depth in op.gives_up:
-        b.store(b.sr_null(), e.stack_slot(depth), ty=Ty.L)
-        b.sr_close(e.val(op.args[at]))
-    # what it took is no longer the frame's; what the recipe passes through stays where it is
-    e.consumed(state, op.pops, popped=not op.observed)
-    if op.rep is None:
+    # reference closed - the frame is in order, and stays so for whatever a finalizer does. Inside a spliced body
+    # the callee frame holds its own duped copies of the inputs, which its teardown closes.
+    if state.callee is None:
+        for at, depth in op.gives_up:
+            b.store(b.sr_null(), e.stack_slot(depth), ty=Ty.L)
+            b.sr_close(e.val(op.args[at]))
+        # what it took is no longer the frame's; what the recipe passes through stays where it is
+        e.consumed(state, op.pops, popped=not op.observed)
+        if op.rep is None:
+            if op.observed:
+                e.set_sp(len(state.stack) - op.pops)
+            return None
+        result = check.not_none(result)
         if op.observed:
-            e.set_sp(len(state.stack) - op.pops)
+            e.left(len(state.stack) - op.pops, op, result)
+        return result
+    e.consumed(state, op.pops, popped=True)
+    if op.rep is None:
         return None
-    result = check.not_none(result)
-    if op.observed:
-        e.left(len(state.stack) - op.pops, op, result)
-    return result
+    return check.not_none(result)
+
+
+@lowers(Compare)
+def _compare(e: Emitter, op: Compare) -> MirValue | None:
+    b = e.b
+    instr = op.instr
+    state = check.not_none(op.state)
+    left, right = e.obj(op.args[0]), e.obj(op.args[1])
+    e.call_out(instr, state)
+    base = state.active_depth() - 2
+    res_o = check.not_none(b.call(
+        e.helper('PyObject_RichCompare'),
+        [(Ty.L, left), (Ty.L, right), (Ty.W, MirConst(op.op))],
+        ty=Ty.L,
+    ))
+    ok = e.cont()
+    b.jnz_nonnull(res_o, ok, e.raised(instr, state))
+    b.block(ok)
+    if op.as_bool:
+        if state.callee is None:
+            for k in (0, 1):
+                if op.gives_up[k]:
+                    b.store(b.sr_null(), e.stack_slot(base + k), ty=Ty.L)
+                    b.sr_close(e.val(op.args[k]))
+            e.set_sp(base)
+        else:
+            b.call(
+                e.helper('paal_close_slots'),
+                [(Ty.L, e.stack_slot(base)), (Ty.L, MirConst(2))],
+                ty=None,
+            )
+            e.set_sp(base)
+        truth = check.not_none(b.call(e.helper('PyObject_IsTrue'), [(Ty.L, res_o)], ty=Ty.W))
+        b.call(e.helper('Py_DecRef'), [(Ty.L, res_o)], ty=None)
+        good = e.cont()
+        b.jnz(b.cmp('csltw', truth, 0, ty=Ty.W), e.raised(instr, state, taken=2), good)
+        b.block(good)
+        flag = b.cmp('cnew', truth, 0, ty=Ty.W)
+        out = flag if op.rep is Rep.BOOL else e.bool_ref(flag)
+        e.consumed(state, 2, popped=False)
+        if state.callee is None and op.observed:
+            e.left(base, op, out)
+        return out
+    ref = b.sr_steal(res_o)
+    if state.callee is None:
+        for k in (0, 1):
+            if op.gives_up[k]:
+                b.store(b.sr_null(), e.stack_slot(base + k), ty=Ty.L)
+                b.sr_close(e.val(op.args[k]))
+        e.consumed(state, 2, popped=not op.observed)
+        if op.observed:
+            e.left(base, op, ref)
+    else:
+        e.consumed(state, 2, popped=True)
+    return ref
+
+
+@lowers(MakeContainer)
+def _make_container(e: Emitter, op: MakeContainer) -> MirValue | None:
+    b = e.b
+    instr = op.instr
+    state = check.not_none(op.state)
+    n_in = len(op.args)
+    e.call_out(instr, state)
+    base = state.active_depth() - n_in
+    made = check.not_none(b.call(
+        e.helper(op.shim),
+        [(Ty.L, e.stack_slot(base)), (Ty.W, MirConst(instr.oparg))],
+        ty=Ty.L,
+    ))
+    ok = e.cont()
+    b.jnz_nonnull(made, ok, e.raised(instr, state))
+    b.block(ok)
+    ref = b.sr_steal(made)
+    if state.callee is None:
+        for k, owned in enumerate(op.gives_up):
+            if owned:
+                b.store(b.sr_null(), e.stack_slot(base + k), ty=Ty.L)
+                b.sr_close(e.val(op.args[k]))
+        e.consumed(state, n_in, popped=not op.observed)
+        if op.observed:
+            e.left(base, op, ref)
+    else:
+        e.consumed(state, n_in, popped=True)
+    return ref

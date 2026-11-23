@@ -20,6 +20,7 @@ nothing that can collect or run Python (allocating an int or a float is neither)
 one of those that bring the frame up to date first.
 """
 import ctypes
+import dataclasses as dc
 import sys
 import types
 import typing as ta
@@ -57,6 +58,8 @@ from ..ir.ops import BoolOf
 from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
+from ..ir.ops import Call
+from ..ir.ops import CallGetter
 from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import ConstBool
@@ -66,6 +69,7 @@ from ..ir.ops import Dup
 from ..ir.ops import FloatBinary
 from ..ir.ops import FloatCompare
 from ..ir.ops import Generic
+from ..ir.ops import GetIter
 from ..ir.ops import GuardFunction
 from ..ir.ops import GuardGlobal
 from ..ir.ops import GuardIs
@@ -78,6 +82,7 @@ from ..ir.ops import IntToFloat
 from ..ir.ops import IsNone
 from ..ir.ops import IsSame
 from ..ir.ops import IsTrue
+from ..ir.ops import IterItem
 from ..ir.ops import Landing
 from ..ir.ops import LoadField
 from ..ir.ops import LoadLocal
@@ -93,6 +98,7 @@ from ..ir.ops import SwapLocal
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
 from ..ir.reps import Rep
+from ..ir.states import CalleeFrame
 from ..ir.states import FrameState
 from ..ir.states import StackEntry
 from ..ir.values import Phi
@@ -108,6 +114,7 @@ from .ends import raise_varargs
 from .ends import reraise
 from .ends import send
 from .ends import yield_value
+from .entries import FOR_ITER_STUB
 from .entries import layout as entry_layout
 from .loops import Step
 from .loops import for_iter
@@ -118,6 +125,9 @@ from .sitewords import SiteWords
 
 # paal_hir_finish_callee's `shape`: the bit that says the way out is not counted (CalleeFrame.quiet)
 _QUIET = 1 << 62
+# paal_hir_finish_pushed's `result` sentinel (push nothing) and `next_offsets` bit (push extra NULL after result)
+_NO_RESULT = 1
+_PUSH_NULL = 1 << 30
 
 _OBJ = object_layout()
 _LONG = _rt.get_long_layout()
@@ -184,6 +194,20 @@ class _Leaving(ta.NamedTuple):
     refill: _Refill | None = None
 
 
+@dc.dataclass()
+class _ActiveCallee:
+    """A lazily materialized spliced callee frame chain active across a single call-out instruction."""
+
+    state: FrameState
+    chain: list[CalleeFrame]  # outermost (depth 1) to innermost
+    ck_frame: MirValue
+    ck_lp: MirValue
+    ck_nlp: int
+    made: list[MirValue]      # boxed machine numbers placed in caller's stack below base
+    pops: int = 0             # lent inputs left on ck_frame to close & pop on cold finish
+    raised_label: str | None = None
+
+
 class Lowerer(Emitter):
     def __init__(
             self,
@@ -246,10 +270,12 @@ class Lowerer(Emitter):
         self._scratch: Temp | None = None  # words for the instructions that ask (Op.SCRATCH)
         self._callee_home: Temp | None = None
         self._resumed_home: Temp | None = None
+        self._iter_home: Temp | None = None
         self._pads: dict[tuple[int, int, int, int, bool, bool], str] = {}
         self._pad_specs: list[_Pad] = []
         self._homes: dict[Phi, Temp] = {}
         self._held: _Held = {}
+        self._active_callee: _ActiveCallee | None = None
         self._leaving: list[_Leaving] = []
         self._leave_labels: dict[tuple[int, tuple[tuple[int, int, bool], ...], _Refill | None], str] = {}
 
@@ -325,6 +351,13 @@ class Lowerer(Emitter):
         return self._h[name]
 
     def set_sp(self, depth: int) -> None:
+        if (ac := self._active_callee) is not None:
+            self._b.store(
+                self._b.add(ac.ck_lp, (ac.ck_nlp + depth) * 8),
+                self._b.add(ac.ck_frame, _OBJ.frame_stackpointer_offset),
+                ty=Ty.L,
+            )
+            return
         self._set_sp(depth)
 
     def const(self, obj: object) -> MirValue:
@@ -339,7 +372,7 @@ class Lowerer(Emitter):
 
     @property
     def frame(self) -> MirValue:
-        return self._frame
+        return self._active_callee.ck_frame if self._active_callee is not None else self._frame
 
     @property
     def entry_breaker(self) -> MirValue:
@@ -358,13 +391,19 @@ class Lowerer(Emitter):
         return self._direct_entries
 
     def stack_slot(self, depth: int) -> Temp:
+        if (ac := self._active_callee) is not None:
+            return self._b.add(ac.ck_lp, (ac.ck_nlp + depth) * 8)
         return self._slot(self._nlp + depth)
 
     def local_slot(self, index: int) -> Temp:
+        if (ac := self._active_callee) is not None:
+            return self._b.add(ac.ck_lp, index * 8)
         return self._slot(index)
 
     @property
     def names(self) -> tuple[str, ...]:
+        if (ac := self._active_callee) is not None:
+            return ac.chain[-1].func.__code__.co_names
         return self._names
 
     @property
@@ -375,9 +414,12 @@ class Lowerer(Emitter):
     def scratch(self) -> Temp:
         return check.not_none(self._scratch)
 
-    def call_out(self, instr: DecodedInstr, state: FrameState) -> None:
-        self._sync(state)
-        self._b.set_instr_ptr(instr.offset)
+    def call_out(self, instr: DecodedInstr, state: FrameState, *, take: int = 0) -> None:
+        if state.callee is None:
+            self._sync(state)
+            self._b.set_instr_ptr(instr.offset)
+            return
+        self._begin_callee_call_out(state, take=take)
 
     def call_out_aside(self, instr: DecodedInstr, state: FrameState) -> list[MirValue]:
         made = self._order_frame(state)
@@ -389,6 +431,10 @@ class Lowerer(Emitter):
         return check.not_none(self._default_home)
 
     def consumed(self, state: FrameState, inputs: int, *, popped: bool = False) -> None:
+        if (ac := self._active_callee) is not None:
+            if popped:
+                ac.pops = inputs
+            return
         depth = len(state.stack) - inputs
         self._forget_from(depth)
         if popped:
@@ -408,6 +454,10 @@ class Lowerer(Emitter):
             traceback: bool = True,
             restored: bool = False,
     ) -> str:
+        if (ac := self._active_callee) is not None:
+            if ac.raised_label is None:
+                ac.raised_label = self._cont(cold=True)
+            return ac.raised_label
         # No handler around the instruction: the frame's exit (NULL returned; the runtime unwinds). Else a landing
         # pad that unwinds to the handler and goes into it - one for each handler, depth and faulting instruction,
         # emitted after every block (`lower`). The instruction matters only to a handler that is given it (`lasti`),
@@ -426,6 +476,76 @@ class Lowerer(Emitter):
 
     def land(self, landing: Landing, state: FrameState) -> None:
         self._land(landing, state)
+
+    def callee_periodic(self, instr: DecodedInstr, state: FrameState, cont: str) -> None:
+        b = self._b
+        self._begin_callee_call_out(state, aside=True)
+        ac = check.not_none(self._active_callee)
+        self._active_callee = None
+        outermost = ac.chain[0]
+        went = check.not_none(b.call(
+            self.helper('paal_check_periodic'), [(Ty.L, self._tstate), (Ty.L, ac.ck_frame)], ty=Ty.L))
+        checked, raised_lbl, hand_over, go_on = (
+            self._cont(cold=True), self._cont(cold=True), self._cont(cold=True), self._cont(cold=True))
+        b.jnz_nonnull(went, checked, raised_lbl)
+        b.block(raised_lbl, cold=True)
+        offsets_r = self._write_next_offsets(ac.chain)
+        self._prepare_pushed_finish(state, ac.ck_frame)
+        res_exc = check.not_none(b.call(
+            self.helper('paal_hir_finish_pushed'),
+            [
+                (Ty.L, self._tstate),
+                (Ty.L, self._frame),
+                (Ty.L, ac.ck_frame),
+                (Ty.L, MirConst(0)),
+                (Ty.W, MirConst(0)),
+                (Ty.L, offsets_r),
+                (Ty.W, MirConst(0)),
+            ],
+            ty=Ty.L,
+        ))
+        self._emit_resumed_exit(state, outermost, res_exc, ac.made, dropped=True)
+        b.block(checked, cold=True)
+        b.jnz(b.cmp('ceql', went, 2, ty=Ty.W), hand_over, go_on)
+        b.block(go_on, cold=True)
+        back_lbl = self._cont(cold=True)
+        if self.sides == self._force_side:
+            b.jmp(hand_over)
+        else:
+            left = check.not_none(b.call(
+                self.helper('paal_hir_leave_callee'),
+                [
+                    (Ty.L, self._tstate),
+                    (Ty.L, self._frame),
+                    (Ty.L, ac.ck_frame),
+                    (Ty.L, self.entry_breaker),
+                    (Ty.W, MirConst(0 if self._graph.observed else 2)),
+                ],
+                ty=Ty.W,
+            ))
+            b.jnz(left, hand_over, back_lbl)
+        self.sides += 1
+        b.block(back_lbl, cold=True)
+        for form in ac.made:
+            b.sr_close(form)
+        b.jmp(cont)
+        b.block(hand_over, cold=True)
+        offsets = self._write_next_offsets(ac.chain, leaf_offset=instr.resume_offset)
+        self._prepare_pushed_finish(state, ac.ck_frame)
+        res_cold = check.not_none(b.call(
+            self.helper('paal_hir_finish_pushed'),
+            [
+                (Ty.L, self._tstate),
+                (Ty.L, self._frame),
+                (Ty.L, ac.ck_frame),
+                (Ty.L, MirConst(_NO_RESULT)),
+                (Ty.W, MirConst(0)),
+                (Ty.L, offsets),
+                (Ty.W, MirConst(0)),
+            ],
+            ty=Ty.L,
+        ))
+        self._emit_resumed_exit(state, outermost, res_cold, ac.made, dropped=True)
 
     def _emit_pad(self, pad: _Pad) -> None:
         # A landing pad: what the interpreter's unwinder does for an instruction that raised under a handler. The
@@ -706,6 +826,250 @@ class Lowerer(Emitter):
             return self._b.sr_null()
         return self._b.sr_new(self._obj(v))
 
+    def _push_form(self, v: Value) -> tuple[MirValue, MirValue | None]:
+        """A stackref to pass in `values[]` to `paal_hir_push_callee`, plus a temporary boxed ref to close after."""
+
+        if v.rep is Rep.INT or v.rep is Rep.FLOAT:
+            ref = self._b.sr_steal(self._box(self._val(v), v.rep))
+            return ref, ref
+        if v.rep is Rep.BOOL:
+            return self._bool_ref(self._val(v)), None
+        if isinstance(v, Null):
+            return self._b.sr_null(), None
+        return self._val(v), None
+
+    def _push_callee_frame(self, prev: MirValue, cf: CalleeFrame, offset: int, *, take: int = 0) -> MirValue:
+        b = self._b
+        home = check.not_none(self._callee_home)
+        temps: list[MirValue] = []
+        at = 0
+        for v in cf.locals:
+            if v is None:
+                b.store(b.sr_null(), b.add(home, 8 * at), ty=Ty.L)
+            else:
+                ref, tmp = self._push_form(v)
+                b.store(ref, b.add(home, 8 * at), ty=Ty.L)
+                if tmp is not None:
+                    temps.append(tmp)
+            at += 1
+        for entry in cf.stack:
+            ref, tmp = self._push_form(entry.value)
+            b.store(ref, b.add(home, 8 * at), ty=Ty.L)
+            if tmp is not None:
+                temps.append(tmp)
+            at += 1
+        shape = len(cf.locals) | (len(cf.stack) << 16) | (offset << 32) | (take << 56)
+        pushed = check.not_none(b.call(
+            self.helper('paal_hir_push_callee'),
+            [
+                (Ty.L, self._tstate),
+                (Ty.L, prev),
+                (Ty.L, b.copy(id(cf.func))),
+                (Ty.L, home),
+                (Ty.L, MirConst(shape)),
+            ],
+            ty=Ty.L,
+        ))
+        for tmp in temps:
+            b.sr_close(tmp)
+        return pushed
+
+    def _write_next_offsets(
+            self,
+            chain: ta.Sequence[CalleeFrame],
+            *,
+            leaf_start: bool = False,
+            leaf_offset: int | None = None,
+    ) -> MirValue:
+        b = self._b
+        home = check.not_none(self._callee_home)
+        for level, cf in enumerate(reversed(chain)):
+            if level == 0 and leaf_start:
+                raw = -1
+            elif level == 0 and leaf_offset is not None:
+                raw = leaf_offset
+            elif cf.next_offset >= 0:
+                raw = cf.next_offset | (_PUSH_NULL if cf.push_null else 0)
+            else:
+                raw = -1
+            b.store(MirConst(raw), b.add(home, 8 * level), ty=Ty.L)
+        return home
+
+    def _prepare_pushed_finish(self, state: FrameState, ck_frame: MirValue) -> None:
+        b = self._b
+        b.call(self.helper('paal_hir_own_pushed'), [(Ty.L, self._frame), (Ty.L, ck_frame)], ty=None)
+        for v in state.drops:
+            b.sr_xclose(self._val(v))
+
+    def _emit_resumed_exit(
+            self,
+            state: FrameState,
+            outermost: CalleeFrame,
+            result: MirValue,
+            made: ta.Sequence[MirValue],
+            *,
+            dropped: bool = False,
+    ) -> None:
+        b = self._b
+        call = state.instr
+        window = outermost.window
+        base = len(state.stack) - window
+        if not dropped:
+            for v in state.drops:
+                b.sr_xclose(self._val(v))
+        returned, raised = self._cont(cold=True), self._cont(cold=True)
+        b.jnz_nonnull(result, returned, raised)
+        b.block(raised, cold=True)
+        for entry in state.stack[base:]:
+            v = entry.value
+            if entry.owned and v.rep is Rep.REF and not isinstance(v, (Const, Null, BoxBool)):
+                b.sr_xclose(self._val(v))
+        b.jmp(self.raised(call, state, taken=window))
+        b.block(returned, cold=True)
+        for form in made:
+            b.sr_close(form)  # (the stack's machine numbers stay machine numbers, where the code goes on)
+        b.store(result, check.not_none(self._resumed_home), ty=Ty.L)
+        b.jmp(self._label(outermost.resumed))
+
+    def _begin_callee_call_out(self, state: FrameState, *, take: int = 0, aside: bool = False) -> None:
+        b = self._b
+        chain = check.not_none(state.callee).chain()
+        outermost = chain[0]
+        base = len(state.stack) - outermost.window
+        objects = self._flush(state)
+        made: list[MirValue] = []
+        for depth, entry in enumerate(state.stack[:base]):
+            if self._held.get(self._nlp + depth) != entry:
+                form = self._frame_form(entry, objects)
+                b.store(form, self._slot(self._nlp + depth), ty=Ty.L)
+                if entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT):
+                    made.append(form)
+        if not aside:
+            self._forget_from(base)
+        self._set_sp(base)
+        b.set_instr_ptr(state.instr.offset)
+        prev: MirValue = self._frame
+        for idx, cf in enumerate(chain):
+            cf_take = take if idx == len(chain) - 1 else 0
+            pushed = self._push_callee_frame(prev, cf, cf.instr.offset, take=cf_take)
+            ok, fail = self._cont(), self._cont(cold=True)
+            b.jnz_nonnull(pushed, ok, fail)
+            b.block(fail, cold=True)
+            if idx == 0:
+                self._emit_resumed_exit(state, outermost, MirConst(0), made)
+            else:
+                offsets = self._write_next_offsets(chain[:idx])
+                self._prepare_pushed_finish(state, prev)
+                unwound = check.not_none(b.call(
+                    self.helper('paal_hir_finish_pushed'),
+                    [
+                        (Ty.L, self._tstate),
+                        (Ty.L, self._frame),
+                        (Ty.L, prev),
+                        (Ty.L, MirConst(0)),
+                        (Ty.W, MirConst(0)),
+                        (Ty.L, offsets),
+                        (Ty.W, MirConst(0)),
+                    ],
+                    ty=Ty.L,
+                ))
+                self._emit_resumed_exit(state, outermost, unwound, made, dropped=True)
+            b.block(ok)
+            prev = pushed
+        ck_lp = b.add(prev, _OBJ.frame_localsplus_offset)
+        ck_nlp = ta.cast(int, _rt.get_code_info(chain[-1].func.__code__)['nlocalsplus'])
+        self._active_callee = _ActiveCallee(
+            state=state,
+            chain=chain,
+            ck_frame=prev,
+            ck_lp=ck_lp,
+            ck_nlp=ck_nlp,
+            made=made,
+        )
+
+    def _end_callee_call_out(self, op: Op, out: MirValue | None) -> None:
+        ac = check.not_none(self._active_callee)
+        self._active_callee = None
+        b = self._b
+        state = ac.state
+        chain = ac.chain
+        outermost = chain[0]
+        check_breaker = 1 if isinstance(op, (Call, CallGetter)) else 0
+        flags = check_breaker | (0 if self._graph.observed else 2)
+        cont = self._cont()
+        cold = self._cont(cold=True)
+        if self.sides == self._force_side:
+            b.jmp(cold)
+        else:
+            left = check.not_none(b.call(
+                self.helper('paal_hir_leave_callee'),
+                [
+                    (Ty.L, self._tstate),
+                    (Ty.L, self._frame),
+                    (Ty.L, ac.ck_frame),
+                    (Ty.L, self.entry_breaker),
+                    (Ty.W, MirConst(flags)),
+                ],
+                ty=Ty.W,
+            ))
+            b.jnz(left, cold, cont)
+        self.sides += 1
+
+        finished = self._cont(cold=True)
+        b.block(cold, cold=True)
+        offsets = self._write_next_offsets(chain)
+        res_arg: MirValue
+        if op.rep is None:
+            res_arg = MirConst(_NO_RESULT)
+        elif op.rep is Rep.BOOL:
+            res_arg = b.sr_as_obj_steal(self._bool_ref(check.not_none(out)))
+        else:
+            res_arg = b.sr_as_obj_steal(check.not_none(out))
+        self._prepare_pushed_finish(state, ac.ck_frame)
+        res_cold = check.not_none(b.call(
+            self.helper('paal_hir_finish_pushed'),
+            [
+                (Ty.L, self._tstate),
+                (Ty.L, self._frame),
+                (Ty.L, ac.ck_frame),
+                (Ty.L, res_arg),
+                (Ty.W, MirConst(ac.pops)),
+                (Ty.L, offsets),
+                (Ty.W, MirConst(check_breaker)),
+            ],
+            ty=Ty.L,
+        ))
+        b.store(res_cold, check.not_none(self._resumed_home), ty=Ty.L)
+        b.jmp(finished)
+
+        if ac.raised_label is not None:
+            b.block(ac.raised_label, cold=True)
+            offsets_r = self._write_next_offsets(chain)
+            self._prepare_pushed_finish(state, ac.ck_frame)
+            res_exc = check.not_none(b.call(
+                self.helper('paal_hir_finish_pushed'),
+                [
+                    (Ty.L, self._tstate),
+                    (Ty.L, self._frame),
+                    (Ty.L, ac.ck_frame),
+                    (Ty.L, MirConst(0)),
+                    (Ty.W, MirConst(0)),
+                    (Ty.L, offsets_r),
+                    (Ty.W, MirConst(0)),
+                ],
+                ty=Ty.L,
+            ))
+            b.store(res_exc, check.not_none(self._resumed_home), ty=Ty.L)
+            b.jmp(finished)
+
+        b.block(finished, cold=True)
+        final_res = b.load(check.not_none(self._resumed_home), ty=Ty.L)
+        self._emit_resumed_exit(state, outermost, final_res, ac.made, dropped=True)
+
+        b.block(cont)
+        for form in ac.made:
+            b.sr_close(form)
+
     def _emit_resuming(self, leaving: _Leaving) -> None:
         """
         A way out of the body of a call spliced in, which says where the body has got to (states.CalleeFrame,
@@ -721,8 +1085,10 @@ class Lowerer(Emitter):
         b = self._b
         state = leaving.state
         callee = check.not_none(state.callee)
+        chain = callee.chain()
+        outermost = chain[0]
         call = state.instr
-        window = callee.window
+        window = outermost.window
         base = len(state.stack) - window
         b.heading('hir (way out)', here=False)
         b.block(leaving.label, cold=True)
@@ -735,6 +1101,13 @@ class Lowerer(Emitter):
                 if entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT):
                     made.append(form)
         b.set_instr_ptr(call.offset)
+        if (refill := leaving.refill) is not None:
+            self._set_sp(base)
+            b.call(
+                b.copy(self._h['paal_global_watch_refill_in']),
+                [(Ty.L, b.copy(refill.globals_addr)), (Ty.L, b.copy(refill.builtins_addr)),
+                 (Ty.L, MirConst(refill.name_addr)), (Ty.L, MirConst(refill.cell))],
+                ty=None)
         tstate, frame = self._tstate, self._frame
         if not callee.done:
             # Nothing the body did can be seen: the call is made after all, by the runtime's own call - the callee's
@@ -744,7 +1117,7 @@ class Lowerer(Emitter):
             for at, ref in enumerate(made_window):
                 b.store(ref, self._slot(self._nlp + base + at), ty=Ty.L)
             self._set_sp(len(state.stack))
-            if not callee.quiet:
+            if not outermost.quiet:
                 # (counted as a leave of this code is, at the call - until the engine has held the count against
                 # the site's executions and kept the splice: docs/81)
                 b.call(self.helper('paal_hir_note_resume'), [(Ty.L, tstate), (Ty.L, frame)], ty=None)
@@ -762,12 +1135,12 @@ class Lowerer(Emitter):
                 # the read's. Where that code has no state to be entered through, the interpreter's own attribute
                 # read of the owner, lent to it: the reference made for it given up after, its slot emptied first.
                 check.state(call.opinfo.name == 'LOAD_ATTR' and window == 1)
-                entered_through = _rt.code_state_addr(callee.func.__code__)
+                entered_through = _rt.code_state_addr(outermost.func.__code__)
                 if entered_through:
                     result = check.not_none(b.call(
                         self.helper('paal_call_getter'),
                         [(Ty.L, tstate), (Ty.L, frame), (Ty.L, self._slot(self._nlp + base)),
-                         (Ty.L, b.copy(id(callee.func))), (Ty.L, b.copy(entered_through))],
+                         (Ty.L, b.copy(id(outermost.func))), (Ty.L, b.copy(entered_through))],
                         ty=Ty.L,
                     ))
                 else:
@@ -780,44 +1153,54 @@ class Lowerer(Emitter):
                     b.store(b.sr_null(), self._slot(self._nlp + base), ty=Ty.L)
                     self._set_sp(base)
                     b.sr_close(made_window[0])
+            self._emit_resumed_exit(state, outermost, result, made)
         else:
             self._set_sp(base)
-            home = check.not_none(self._callee_home)
-            refs = [
-                *(self._own(v) if v is not None else b.sr_null() for v in callee.locals),
-                *(self._own(e.value) for e in callee.stack),
-            ]
-            for at, ref in enumerate(refs):
-                b.store(ref, b.add(home, 8 * at), ty=Ty.L)
-            shape = len(callee.locals) | (len(callee.stack) << 16) | (callee.instr.resume_offset << 32)
-            if callee.quiet:
-                shape |= _QUIET  # (not counted: as above)
+            if not outermost.quiet:
+                b.call(self.helper('paal_hir_note_resume'), [(Ty.L, tstate), (Ty.L, frame)], ty=None)
+            prev: MirValue = frame
+            for idx, cf in enumerate(chain):
+                off = cf.instr.resume_offset if idx == len(chain) - 1 else cf.instr.offset
+                pushed = self._push_callee_frame(prev, cf, off)
+                ok, fail = self._cont(cold=True), self._cont(cold=True)
+                b.jnz_nonnull(pushed, ok, fail)
+                b.block(fail, cold=True)
+                if idx == 0:
+                    self._emit_resumed_exit(state, outermost, MirConst(0), made)
+                else:
+                    offsets = self._write_next_offsets(chain[:idx])
+                    unwound = check.not_none(b.call(
+                        self.helper('paal_hir_finish_pushed'),
+                        [
+                            (Ty.L, tstate),
+                            (Ty.L, frame),
+                            (Ty.L, prev),
+                            (Ty.L, MirConst(0)),
+                            (Ty.W, MirConst(0)),
+                            (Ty.L, offsets),
+                            (Ty.W, MirConst(0)),
+                        ],
+                        ty=Ty.L,
+                    ))
+                    self._emit_resumed_exit(state, outermost, unwound, made)
+                b.block(ok, cold=True)
+                prev = pushed
+            offsets = self._write_next_offsets(chain, leaf_start=True)
+            self._prepare_pushed_finish(state, prev)
             result = check.not_none(b.call(
-                self.helper('paal_hir_finish_callee'),
+                self.helper('paal_hir_finish_pushed'),
                 [
                     (Ty.L, tstate),
                     (Ty.L, frame),
-                    (Ty.L, b.copy(id(callee.func))),
-                    (Ty.L, home),
-                    (Ty.L, MirConst(shape)),
+                    (Ty.L, prev),
+                    (Ty.L, MirConst(_NO_RESULT)),
+                    (Ty.W, MirConst(0)),
+                    (Ty.L, offsets),
+                    (Ty.W, MirConst(0)),
                 ],
                 ty=Ty.L,
             ))
-        for v in state.drops:
-            b.sr_xclose(self._val(v))
-        returned, raised = self._cont(cold=True), self._cont(cold=True)
-        b.jnz_nonnull(result, returned, raised)
-        b.block(raised, cold=True)
-        for entry in state.stack[base:]:
-            v = entry.value
-            if entry.owned and v.rep is Rep.REF and not isinstance(v, (Const, Null, BoxBool)):
-                b.sr_xclose(self._val(v))
-        b.jmp(self.raised(call, state, taken=window))
-        b.block(returned, cold=True)
-        for form in made:
-            b.sr_close(form)  # (the stack's machine numbers stay machine numbers, where the code goes on)
-        b.store(result, check.not_none(self._resumed_home), ty=Ty.L)
-        b.jmp(self._label(callee.resumed))
+            self._emit_resumed_exit(state, outermost, result, made, dropped=True)
 
     def _emit_leaving(self, leaving: _Leaving) -> None:
         state = leaving.state
@@ -1088,6 +1471,14 @@ class Lowerer(Emitter):
             out = b.sr_steal(b.load(check.not_none(self._resumed_home), ty=Ty.L))
             if op.observed:
                 self.left(op.depth, op, out)
+        elif isinstance(op, GetIter):
+            it = check.not_none(b.call(self.helper('PyObject_GetIter'), [(Ty.L, self._obj(op.args[0]))], ty=Ty.L))
+            ok = self._cont()
+            b.jnz_nonnull(it, ok, self._out_of_memory())
+            b.block(ok)
+            out = b.sr_steal(it)
+        elif isinstance(op, IterItem):
+            out = b.load(check.not_none(self._iter_home), ty=Ty.L)
         elif isinstance(op, GuardNoFrameObject):
             frame_obj = b.load(b.add(b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
             none = self._cont()
@@ -1099,6 +1490,8 @@ class Lowerer(Emitter):
             out = rule(self, op)
         else:
             raise TypeError(op)
+        if self._active_callee is not None:
+            self._end_callee_call_out(op, out)
         if op.rep is not None:
             self._t[op] = check.not_none(out)
 
@@ -1135,27 +1528,29 @@ class Lowerer(Emitter):
         b = self._b
         cell = self._body_cell[op]
         home = check.not_none(self._default_home)
+        state = check.not_none(op.state)
         miss = self._leave(
-            check.not_none(op.state), _Refill(id(op.globals), id(op.builtins), id(op.global_name), cell))
+            state, _Refill(id(op.globals), id(op.builtins), id(op.global_name), cell))
         read, filled, deferred, other, still, immortal, counted, taken, done = (self._cont() for _ in range(9))
-        empty = self._cont(cold=True)
+        empty = self._cont(cold=True) if state.callee is None else miss
         b.jmp(read)
         b.block(read)
         word = b.load(b.copy(cell + _WATCHED_WORD), ty=Ty.L)
         b.jnz(b.cmp('cnel', word, 0, ty=Ty.W), filled, empty)
-        # The word empty: the name was rebound since it filled (a global the program keeps assigning empties it each
-        # time). Filled again here - a call that runs no Python, but may wait for a dict's lock: the frame's stack
-        # in its slots first - and read again; a name the watcher will not take stays empty, and that is a leave.
-        b.block(empty, cold=True)
-        made = self._order_frame(check.not_none(op.state))
-        b.call(
-            self.helper('paal_global_watch_refill_in'),
-            [(Ty.L, b.copy(id(op.globals))), (Ty.L, b.copy(id(op.builtins))),
-             (Ty.L, MirConst(id(op.global_name))), (Ty.L, MirConst(cell))],
-            ty=None)
-        for form in made:
-            b.sr_close(form)  # (the stack's machine numbers stay machine numbers)
-        b.jnz(b.cmp('cnel', b.load(b.copy(cell + _WATCHED_WORD), ty=Ty.L), 0, ty=Ty.W), read, miss)
+        if state.callee is None:
+            # The word empty: the name was rebound since it filled (a global the program keeps assigning empties it each
+            # time). Filled again here - a call that runs no Python, but may wait for a dict's lock: the frame's stack
+            # in its slots first - and read again; a name the watcher will not take stays empty, and that is a leave.
+            b.block(empty, cold=True)
+            made = self._order_frame(state)
+            b.call(
+                self.helper('paal_global_watch_refill_in'),
+                [(Ty.L, b.copy(id(op.globals))), (Ty.L, b.copy(id(op.builtins))),
+                 (Ty.L, MirConst(id(op.global_name))), (Ty.L, MirConst(cell))],
+                ty=None)
+            for form in made:
+                b.sr_close(form)  # (the stack's machine numbers stay machine numbers)
+            b.jnz(b.cmp('cnel', b.load(b.copy(cell + _WATCHED_WORD), ty=Ty.L), 0, ty=Ty.W), read, miss)
         b.block(filled)
         kind = b.and_(word, 3)
         b.jnz(b.cmp('cnel', kind, 3, ty=Ty.W), other, deferred)
@@ -1192,6 +1587,9 @@ class Lowerer(Emitter):
         # `leave`: for tests - the path that may run Python is always taken, and always ends in the interpreter
         b = self._b
         state = check.not_none(op.state)
+        if state.callee is not None:
+            self._release_in_body(op, leave=leave)
+            return
         ref = self._val(op.args[0])
         if op.observed:
             # the frame in order first, whatever the reference is to; then it is given up, and the code goes on
@@ -1248,6 +1646,201 @@ class Lowerer(Emitter):
             b.sr_close(form)  # (the stack's machine numbers stay machine numbers)
         b.jmp(cont)
         b.block(cont)
+
+    def _release_in_body(self, op: Release, *, leave: bool) -> None:
+        b = self._b
+        state = check.not_none(op.state)
+        ref = self._val(op.args[0])
+        slow = self._cont(cold=True)
+        cont = self._cont()
+        if leave or self.sides == self._force_side:
+            b.jmp(slow)
+        else:
+            b.jnz(b.sr_close_fast(ref), slow, cont)
+        self.sides += 1
+
+        b.block(slow, cold=True)
+        self._begin_callee_call_out(state, aside=True)
+        ac = check.not_none(self._active_callee)
+        self._active_callee = None
+        outermost = ac.chain[0]
+        b.sr_xclose(ref)
+        left_lbl, back_lbl = self._cont(cold=True), self._cont(cold=True)
+        if leave:
+            b.jmp(left_lbl)
+        else:
+            went = check.not_none(b.call(
+                self.helper('paal_hir_leave_callee'),
+                [
+                    (Ty.L, self._tstate),
+                    (Ty.L, self._frame),
+                    (Ty.L, ac.ck_frame),
+                    (Ty.L, self.entry_breaker),
+                    (Ty.W, MirConst(0 if self._graph.observed else 2)),
+                ],
+                ty=Ty.W,
+            ))
+            b.jnz(went, left_lbl, back_lbl)
+        b.block(left_lbl, cold=True)
+        for other in op.args[1:]:
+            b.sr_xclose(self._val(other))
+        offsets = self._write_next_offsets(ac.chain)
+        self._prepare_pushed_finish(state, ac.ck_frame)
+        res_cold = check.not_none(b.call(
+            self.helper('paal_hir_finish_pushed'),
+            [
+                (Ty.L, self._tstate),
+                (Ty.L, self._frame),
+                (Ty.L, ac.ck_frame),
+                (Ty.L, MirConst(_NO_RESULT)),
+                (Ty.W, MirConst(0)),
+                (Ty.L, offsets),
+                (Ty.W, MirConst(0)),
+            ],
+            ty=Ty.L,
+        ))
+        self._emit_resumed_exit(state, outermost, res_cold, ac.made, dropped=True)
+        b.block(back_lbl, cold=True)
+        for form in ac.made:
+            b.sr_close(form)
+        b.jmp(cont)
+        b.block(cont)
+
+    def _for_iter_callee(self, term: ForIter) -> None:
+        b = self._b
+        state = term.state
+        callee = check.not_none(state.callee)
+        iter_val = self._val(callee.stack[-1].value)
+        iter_home = check.not_none(self._iter_home)
+        exhausted, body = self._label(term.exhausted), self._label(term.body)
+
+        def callee_generic(iter_ref: MirValue) -> None:
+            self._begin_callee_call_out(state, aside=True)
+            ac = check.not_none(self._active_callee)
+            self._active_callee = None
+            outermost = ac.chain[0]
+            helper = FOR_ITER_STUB if term.kind == 'generator' and self.has_helper(FOR_ITER_STUB) else 'paal_for_iter'
+            next_o = check.not_none(b.call(self.helper(helper), [(Ty.L, self._tstate), (Ty.L, iter_ref)], ty=Ty.L))
+            got, no_next = self._cont(), self._cont()
+            b.jnz_nonnull(next_o, got, no_next)
+
+            b.block(got)
+            b.store(b.sr_steal(next_o), iter_home, ty=Ty.L)
+            got_cold, got_back = self._cont(cold=True), self._cont()
+            if self.sides == self._force_side:
+                b.jmp(got_cold)
+            else:
+                went = check.not_none(b.call(
+                    self.helper('paal_hir_leave_callee'),
+                    [
+                        (Ty.L, self._tstate),
+                        (Ty.L, self._frame),
+                        (Ty.L, ac.ck_frame),
+                        (Ty.L, self.entry_breaker),
+                        (Ty.W, MirConst(0 if self._graph.observed else 2)),
+                    ],
+                    ty=Ty.W,
+                ))
+                b.jnz(went, got_cold, got_back)
+            self.sides += 1
+            b.block(got_cold, cold=True)
+            offsets_b = self._write_next_offsets(ac.chain, leaf_offset=term.body_at.resume_offset)
+            self._prepare_pushed_finish(state, ac.ck_frame)
+            res_b = check.not_none(b.call(
+                self.helper('paal_hir_finish_pushed'),
+                [
+                    (Ty.L, self._tstate),
+                    (Ty.L, self._frame),
+                    (Ty.L, ac.ck_frame),
+                    (Ty.L, next_o),
+                    (Ty.W, MirConst(0)),
+                    (Ty.L, offsets_b),
+                    (Ty.W, MirConst(0)),
+                ],
+                ty=Ty.L,
+            ))
+            self._emit_resumed_exit(state, outermost, res_b, ac.made, dropped=True)
+            b.block(got_back)
+            for form in ac.made:
+                b.sr_close(form)
+            b.jmp(body)
+
+            b.block(no_next)
+            err = check.not_none(b.call(self.helper('paal_err_occurred'), [(Ty.L, self._tstate)], ty=Ty.L))
+            raised_lbl, gone = self._cont(cold=True), self._cont()
+            b.jnz_nonnull(err, raised_lbl, gone)
+            b.block(raised_lbl, cold=True)
+            offsets_r = self._write_next_offsets(ac.chain)
+            self._prepare_pushed_finish(state, ac.ck_frame)
+            res_exc = check.not_none(b.call(
+                self.helper('paal_hir_finish_pushed'),
+                [
+                    (Ty.L, self._tstate),
+                    (Ty.L, self._frame),
+                    (Ty.L, ac.ck_frame),
+                    (Ty.L, MirConst(0)),
+                    (Ty.W, MirConst(0)),
+                    (Ty.L, offsets_r),
+                    (Ty.W, MirConst(0)),
+                ],
+                ty=Ty.L,
+            ))
+            self._emit_resumed_exit(state, outermost, res_exc, ac.made, dropped=True)
+
+            b.block(gone)
+            gone_cold, gone_back = self._cont(cold=True), self._cont()
+            if self.sides == self._force_side:
+                b.jmp(gone_cold)
+            else:
+                went2 = check.not_none(b.call(
+                    self.helper('paal_hir_leave_callee'),
+                    [
+                        (Ty.L, self._tstate),
+                        (Ty.L, self._frame),
+                        (Ty.L, ac.ck_frame),
+                        (Ty.L, self.entry_breaker),
+                        (Ty.W, MirConst(0 if self._graph.observed else 2)),
+                    ],
+                    ty=Ty.W,
+                ))
+                b.jnz(went2, gone_cold, gone_back)
+            self.sides += 1
+            b.block(gone_cold, cold=True)
+            offsets_e = self._write_next_offsets(ac.chain, leaf_offset=term.exhausted_at.resume_offset)
+            self._prepare_pushed_finish(state, ac.ck_frame)
+            res_e = check.not_none(b.call(
+                self.helper('paal_hir_finish_pushed'),
+                [
+                    (Ty.L, self._tstate),
+                    (Ty.L, self._frame),
+                    (Ty.L, ac.ck_frame),
+                    (Ty.L, MirConst(_NO_RESULT)),
+                    (Ty.W, MirConst(0)),
+                    (Ty.L, offsets_e),
+                    (Ty.W, MirConst(0)),
+                ],
+                ty=Ty.L,
+            ))
+            self._emit_resumed_exit(state, outermost, res_e, ac.made, dropped=True)
+            b.block(gone_back)
+            for form in ac.made:
+                b.sr_close(form)
+            b.jmp(exhausted)
+
+        for_iter(self, Step(
+            instr=term.instr,
+            depth=term.instr.stack_depth,
+            exhausted=exhausted,
+            body=body,
+            exhausted_at=term.exhausted_at,
+            body_at=term.body_at,
+            kind=term.kind,
+            raised=self._out_of_memory(),
+            flush=None,
+            iter_ref=iter_val,
+            next_slot=iter_home,
+            callee_generic=callee_generic,
+        ))
 
     def _generic(self, op: Generic) -> MirValue | None:
         instr = op.instr
@@ -1326,27 +1919,30 @@ class Lowerer(Emitter):
             self._note(term.instr)
             send(self, term.instr, term.state, self._label(term.finished), self._label(term.yielded))
         elif isinstance(term, ForIter):
-            self._sync(term.state)
-            self._note(term.instr)
-            exhausted, body = self._label(term.exhausted), self._label(term.body)
-            state = term.state
+            if term.state.callee is not None:
+                self._for_iter_callee(term)
+            else:
+                self._sync(term.state)
+                self._note(term.instr)
+                exhausted, body = self._label(term.exhausted), self._label(term.body)
+                state = term.state
 
-            def flush() -> None:
-                self._flush(state)
+                def flush() -> None:
+                    self._flush(state)
 
-            for_iter(self, Step(
-                instr=term.instr,
-                depth=term.instr.stack_depth,
-                exhausted=exhausted,
-                body=body,
-                exhausted_at=term.exhausted_at,
-                body_at=term.body_at,
-                kind=term.kind,
-                raised=self.raised(term.instr, state),
-                # (locals pending are written back on the path that may run Python, and the frame asked after
-                # when it returns; an observed graph has none pending and reads the frame again each way out)
-                flush=None if self._graph.observed else flush,
-            ))
+                for_iter(self, Step(
+                    instr=term.instr,
+                    depth=term.instr.stack_depth,
+                    exhausted=exhausted,
+                    body=body,
+                    exhausted_at=term.exhausted_at,
+                    body_at=term.body_at,
+                    kind=term.kind,
+                    raised=self.raised(term.instr, state),
+                    # (locals pending are written back on the path that may run Python, and the frame asked after
+                    # when it returns; an observed graph has none pending and reads the frame again each way out)
+                    flush=None if self._graph.observed else flush,
+                ))
         else:
             raise TypeError(term)
 
@@ -1403,11 +1999,21 @@ class Lowerer(Emitter):
         callees = [
             state.callee
             for block in order
-            for state in (*(op.state for op in block.ops), block.term.state if isinstance(block.term, Leave) else None)
+            for state in (
+                *(op.state for op in block.ops),
+                block.term.state if isinstance(block.term, (Leave, ForIter)) else None,
+            )
             if state is not None and state.callee is not None
         ]
+        if any(isinstance(block.term, ForIter) and block.term.state.callee is not None for block in order):
+            self._iter_home = b.alloc8(8)
         if callees:
-            self._callee_home = b.alloc8(8 * max(len(c.locals) + len(c.stack) for c in callees))
+            chains = [c.chain() for c in callees]
+            max_slots = max(
+                *(len(cf.locals) + len(cf.stack) for chain in chains for cf in chain),
+                *(len(chain) for chain in chains),
+            )
+            self._callee_home = b.alloc8(8 * max_slots)
             self._resumed_home = b.alloc8(8)
         if (watched := self._watch_dicts) is not None:
             # The watched globals' premise (docs/55, as the optimizing tier's prologue has it): this frame runs with

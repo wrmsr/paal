@@ -7,11 +7,17 @@ interpreter. What is then read is where the type keeps it: nothing is called tha
 stand in a body spliced into its caller as well as anywhere else (where an instruction left to the interpreter's own
 helper stops the splice).
 """
+import collections
+import types
+
 from ... import _rt
 from ...bytecode.decoding import DecodedInstr
 from ..ir.ops import Const
 from ..ir.ops import ConstBool
 from ..ir.ops import ConstInt
+from ..ir.ops import Contains
+from ..ir.ops import DictItem
+from ..ir.ops import GetIter
 from ..ir.ops import GuardIs
 from ..ir.ops import IntCompare
 from ..ir.ops import Item
@@ -28,8 +34,27 @@ from .tracking import Entry
 
 
 # the types whose truth is a word of the object's (ops.Truth), and those an int subscripts (ops.Item)
-TRUTHS: frozenset[type] = frozenset({list, tuple, str, bytes, dict, int})
+TRUTHS: frozenset[type] = frozenset({list, tuple, str, bytes, bytearray, dict, set, frozenset, collections.deque, int})
 ITEMS: frozenset[type] = frozenset({tuple, list, str})
+# key types whose hash and equality are pure C and never invoke user Python
+_PURE_KEYS: frozenset[type] = frozenset({str, int, type, bool, type(None)})
+# built-in iterable types whose tp_iter is pure C and never runs Python
+_PURE_ITERS: frozenset[type] = frozenset({
+    list, tuple, range, dict, str, bytes, bytearray, set, frozenset, collections.deque, types.GeneratorType,
+})
+_ITER_TYPES: dict[type, type] = {
+    list: type(iter([])),
+    tuple: type(iter(())),
+    range: type(iter(range(0))),
+    dict: type(iter({})),
+    str: type(iter('')),
+    bytes: type(iter(b'')),
+    bytearray: type(iter(bytearray())),
+    set: type(iter(set())),
+    frozenset: type(iter(frozenset())),
+    collections.deque: type(iter(collections.deque())),
+    types.GeneratorType: types.GeneratorType,
+}
 
 # BINARY_OP's oparg for `x[i]` (NB_SUBSCR)
 SUBSCR = 26
@@ -82,8 +107,37 @@ class BuiltinRules:
             lf.release(instr, [v])
         return True
 
+    def get_iter(self, instr: DecodedInstr) -> bool:
+        """GET_ITER of an exact built-in iterable whose tp_iter is pure C and never runs Python."""
+
+        lf = self._l
+        st = lf.state
+        top = st.stack[-1]
+        v = top.value
+        if v.rep is not Rep.REF or top.local is not None:
+            return False
+        seen = lf.profile.operand_types(instr.offset)
+        cls = lf.taken_for(top, seen[0] if seen else None)
+        if cls not in _PURE_ITERS:
+            return False
+        state = lf.frame_state(instr)
+        if not self._exactly(v, cls, state):
+            return False
+        it = lf.emit(GetIter(kind=cls, args=[v], type=_ITER_TYPES[cls]))
+        st.stack[-1] = Entry(it, owned=True)
+        if top.owned:
+            lf.release(instr, [v])
+        return True
+
+    def _guard_pure_key(self, v: Value, cls: type, state: FrameState) -> bool:
+        if cls is type(None):
+            if not (isinstance(v, Const) and v.obj is None):
+                self._l.emit(GuardIs(args=[v], obj=None, state=state))
+            return True
+        return self._exactly(v, cls, state)
+
     def subscript(self, instr: DecodedInstr) -> bool:
-        """BINARY_OP `[]` of a tuple, a list or a str by an int."""
+        """BINARY_OP `[]` of a tuple, a list or a str by an int, or a dict by a pure built-in key."""
 
         lf = self._l
         st = lf.state
@@ -92,6 +146,22 @@ class BuiltinRules:
             return False
         seen = lf.profile.operand_types(instr.offset) or (None, None)
         kind = lf.taken_for(container, seen[0])
+        if kind is dict:
+            if lf.inline is None:
+                return False
+            if index.value.rep is not Rep.REF or index.local is not None:
+                return False
+            key_cls = lf.taken_for(index, seen[1])
+            if key_cls not in _PURE_KEYS:
+                return False
+            state = lf.frame_state(instr)
+            if not self._exactly(container.value, dict, state) or not self._guard_pure_key(index.value, key_cls, state):
+                return False
+            item = lf.emit(DictItem(args=[container.value, index.value], state=state))
+            del st.stack[-2:]
+            st.stack.append(Entry(item, owned=True))
+            lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
+            return True
         if kind not in ITEMS or lf.taken_for(index, seen[1]) is not int:
             return False
         state = lf.frame_state(instr)
@@ -106,6 +176,40 @@ class BuiltinRules:
         del st.stack[-2:]
         st.stack.append(Entry(item, owned=True))
         lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
+        return True
+
+    def contains(self, instr: DecodedInstr) -> bool:
+        """CONTAINS_OP for pure built-in cases (`str in str`, pure key in exact `dict` or constant `frozenset`)."""
+
+        lf = self._l
+        st = lf.state
+        needle, haystack = st.stack[-2], st.stack[-1]
+        if needle.value.rep is not Rep.REF or needle.local is not None or \
+                haystack.value.rep is not Rep.REF or haystack.local is not None:
+            return False
+        seen = lf.profile.operand_types(instr.offset) or (None, None)
+        nt, ht = lf.taken_for(needle, seen[0]), lf.taken_for(haystack, seen[1])
+        state = lf.frame_state(instr)
+        kind: type | None = None
+        if ht is str and nt is str:
+            if self._exactly(haystack.value, str, state) and self._exactly(needle.value, str, state):
+                kind = str
+        elif ht is dict and nt in _PURE_KEYS and lf.inline is not None:
+            if self._exactly(haystack.value, dict, state) and self._guard_pure_key(needle.value, nt, state):
+                kind = dict
+        elif (
+                isinstance(haystack.value, Const) and type(haystack.value.obj) is frozenset and
+                nt in _PURE_KEYS and all(type(elem) in _PURE_KEYS for elem in haystack.value.obj)
+        ):
+            if self._guard_pure_key(needle.value, nt, state):
+                kind = frozenset
+        if kind is None:
+            return False
+        flag = lf.emit(Contains(
+            kind=kind, negate=bool(instr.oparg & 1), args=[needle.value, haystack.value], state=state))
+        del st.stack[-2:]
+        st.stack.append(Entry(flag))
+        lf.release(instr, [e.value for e in (needle, haystack) if e.owned and e.value.rep is Rep.REF])
         return True
 
     def classes_asked_about(self, instr: DecodedInstr) -> bool:

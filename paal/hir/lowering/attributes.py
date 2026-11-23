@@ -113,5 +113,5 @@ def _delete_field(e: Emitter, op: DeleteField) -> MirValue | None:
     done = e.cont()
     b.jnz(failed, e.raised(op.instr, state), done)
     b.block(done)
-    e.consumed(state, 1)
+    e.consumed(state, 1, popped=state.callee is not None)
     return None

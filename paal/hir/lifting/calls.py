@@ -10,6 +10,7 @@ one known function entered through its code's runtime state, a C function called
 one step - or, with no plan, the runtime's general call. What the graph knows of the callable is used: a constant
 callable is not asked what it is.
 """
+import collections
 import ctypes
 import types
 import typing as ta
@@ -33,6 +34,7 @@ from ..ir.ops import Dup
 from ..ir.ops import GuardIs
 from ..ir.ops import IsInstance
 from ..ir.ops import IsInstanceKnown
+from ..ir.ops import Length
 from ..ir.ops import LoadField
 from ..ir.ops import LoadLocal
 from ..ir.ops import LoadTupleItem
@@ -44,6 +46,7 @@ from ..ir.ops import WeakrefGet
 from ..ir.reps import Rep
 from ..ir.states import FrameState
 from ..ir.values import Value
+from ..profiling.kinds.callees import Callees
 from .plans import CallPlans
 from .rules import Lifting
 from .tracking import Entry
@@ -78,6 +81,12 @@ def _plain_classes(asked: object) -> bool:
     return type(asked) is type
 
 
+# built-in container types whose length is one load (or a pure C call for deque)
+_LENGTHS: frozenset[type] = frozenset({
+    list, tuple, str, bytes, bytearray, dict, set, frozenset, collections.deque,
+})
+
+
 class CallRules:
     def __init__(self, lifting: Lifting, plans: CallPlans) -> None:
         super().__init__()
@@ -86,13 +95,20 @@ class CallRules:
         self._plans = plans
 
     def builtin(self, instr: DecodedInstr) -> bool:
-        """CALL of `type` with one argument, of `isinstance` with two."""
+        """CALL of `type`, `isinstance`, `len`, `weakref()`, or `object.__init__`."""
 
         st = self._l.state
         nargs = instr.oparg
         if len(st.stack) < nargs + 2:
             return False
         callee, nothing = self._l.settle(nargs + 2), self._l.settle(nargs + 1)
+        if nargs == 0 and isinstance(callee, Const) and callee.obj is object.__init__ and not isinstance(nothing, Null):
+            self_entry = st.stack[-1]
+            del st.stack[-2:]
+            st.stack.append(Entry(self._l.emit(Const(obj=None, type=type(None)))))
+            if self_entry.owned and self_entry.value.rep is Rep.REF:
+                self._l.release(instr, [self_entry.value])
+            return True
         if not isinstance(nothing, Null):
             return False
         if nargs == 0 and self._l.profile.called_instance(instr.offset) is weakref.ref:
@@ -112,7 +128,24 @@ class CallRules:
             return self._type_of(instr)
         if callee.obj is isinstance and nargs == 2:
             return self._is_instance(instr)
+        if callee.obj is len and nargs == 1:
+            return self._len_of(instr)
         return False
+
+    def _len_of(self, instr: DecodedInstr) -> bool:
+        lf = self._l
+        st = lf.state
+        x = st.stack[-1]
+        cls = lf.known_type(x.value)
+        kind = cls if cls in _LENGTHS else None
+        if kind is None and lf.inline is None:
+            return False  # (at top level, let CallBuiltin len keep its profiled plan when type is unknown)
+        length = lf.emit(Length(kind=kind, args=[x.value], state=lf.frame_state(instr)))
+        del st.stack[-3:]
+        st.stack.append(Entry(length))
+        if x.owned:
+            lf.release(instr, [x.value])
+        return True
 
     def _type_of(self, instr: DecodedInstr, callee: Entry | None = None) -> bool:
         lf = self._l
@@ -199,16 +232,20 @@ class CallRules:
         lf = self._l
         st = lf.state
         n_in = instr.oparg + 3
-        if lf.inline is not None or len(st.stack) < n_in:
+        if not lf.can_call_out(instr) or len(st.stack) < n_in:
             return False
         lf.call_out()
         window = st.stack[len(st.stack) - n_in:]
+        then = lf.after(instr)
         result = lf.emit(Call(
-            args=[e.value for e in window], instr=instr, state=lf.frame_state(instr), observed=lf.observed, kw=True))
+            args=[e.value for e in window], instr=instr, state=lf.frame_state(instr, next_instr=then),
+            observed=lf.observed, kw=True))
         del st.stack[len(st.stack) - n_in:]
         st.stack.append(Entry(result, owned=True))
-        then = lf.after(instr)
-        lf.emit(CheckBreaker(instr=instr, state=lf.frame_state(then)))
+        if lf.inline is not None:
+            lf.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
+        else:
+            lf.emit(CheckBreaker(instr=instr, state=lf.frame_state(then)))
         lf.ran_python(then)
         return True
 
@@ -220,8 +257,8 @@ class CallRules:
 
         lf = self._l
         plans = self._plans
-        if lf.inline is not None:
-            return False  # (in a body with no frame: nothing may run Python there)
+        if not lf.can_call_out(instr):
+            return False
         builtin = plans.builtin.get(instr.offset)
         if builtin is not None and builtin.kind not in BUILTIN_KINDS:
             builtin = None  # (a kind with no instruction of the graph's: a call like any other)
@@ -254,9 +291,11 @@ class CallRules:
         window = st.stack[len(st.stack) - n_in:]
         callee, receiver = window[0].value, window[1].value
         has_self = self._has_self(receiver)
+        then = lf.after(instr)
         # (what every kind of call instruction is made with)
         common: dict[str, ta.Any] = dict(
-            args=[e.value for e in window], instr=instr, state=lf.frame_state(instr), observed=lf.observed)
+            args=[e.value for e in window], instr=instr, state=lf.frame_state(instr, next_instr=then),
+            observed=lf.observed)
         known = plans.known.get(instr.offset)
         if known is None and speculate:
             # (no plan from what the site was seen to call - and the graph knows what is called all the same: a
@@ -281,14 +320,18 @@ class CallRules:
             op = CallC(method=c.kind == 'method', **common)
         if op is None:
             op = Call(**common)
+        elif lf.inline is not None and isinstance(callee, Const):
+            seen_callee = lf.profile.read(Callees, instr.offset)
+            if seen_callee is None or seen_callee.kind == 'several':
+                lf.inline.monomorphized = True
         result = lf.emit(op)
         del st.stack[len(st.stack) - n_in:]
         st.stack.append(Entry(result, owned=True))
-        then = lf.after(instr)
-        if isinstance(op, (CallC, CallBuiltin, CallRecord)):
-            # (the window was lent: what of it the stack owned is given up now, the result in its place)
+        if lf.inline is not None or isinstance(op, (CallC, CallBuiltin, CallRecord)):
+            # (the window was lent, or duplicated into a lazily materialized callee frame: release the stack's own)
             lf.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
-        lf.emit(CheckBreaker(instr=instr, state=lf.frame_state(then)))
+        if lf.inline is None:
+            lf.emit(CheckBreaker(instr=instr, state=lf.frame_state(then)))
         lf.ran_python(then)
         return True
 

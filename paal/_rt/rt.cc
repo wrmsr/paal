@@ -1623,6 +1623,281 @@ paal_hir_finish_callee(
 }
 
 
+// Lazily materialize a spliced callee's physical frame on the thread's data stack before an un-inlined call-out
+// (or before finishing a nested spliced chain). `values` holds `nlocals` stackrefs followed by `nstack` stackrefs;
+// each non-null entry is duplicated via PyStackRef_FromPyObjectNew so the pushed frame owns its own references.
+// Links `frame->previous = prev`, makes `frame` current, and takes one Python recursion-depth slot. Returns nullptr
+// with an exception set (RecursionError / MemoryError) on failure, leaving `tstate->current_frame` unchanged.
+_PyInterpreterFrame *
+paal_hir_push_callee(
+    PyThreadState *tstate,
+    _PyInterpreterFrame *prev,
+    PyObject *func,
+    _PyStackRef *values,
+    uint64_t shape)
+{
+    int nlocals = static_cast<int>(shape & 0xFFFF);
+    int nstack = static_cast<int>((shape >> 16) & 0xFFFF);
+    int offset = static_cast<int>((shape >> 32) & 0xFFFFFF);
+    int take = static_cast<int>((shape >> 56) & 0xFF);
+    PyCodeObject *code = reinterpret_cast<PyCodeObject *>(reinterpret_cast<PyFunctionObject *>(func)->func_code);
+    _PyInterpreterFrame *frame = nullptr;
+    bool borrowed = false;
+
+    if (!_Py_MakeRecCheck(tstate) && tstate->py_recursion_remaining > 0 &&
+            _PyThreadState_HasStackSpace(tstate, code->co_framesize)) {
+        borrowed = true;
+        tstate->py_recursion_remaining--;
+        frame = reinterpret_cast<_PyInterpreterFrame *>(tstate->datastack_top);
+        tstate->datastack_top += code->co_framesize;
+        frame->previous = prev;
+        frame->f_funcobj = PyStackRef_FromPyObjectBorrow(func);
+        frame->f_executable = PyStackRef_FromPyObjectBorrow(reinterpret_cast<PyObject *>(code));
+        PyFunctionObject *func_obj = reinterpret_cast<PyFunctionObject *>(func);
+        frame->f_builtins = func_obj->func_builtins;
+        frame->f_globals = func_obj->func_globals;
+        frame->f_locals = nullptr;
+        frame->frame_obj = nullptr;
+        if (reinterpret_cast<_PyThreadStateImpl *>(tstate)->tlbc_index == 0) {
+            frame->instr_ptr = _PyCode_CODE(code);
+            frame->tlbc_index = 0;
+        }
+        else {
+            _PyFrame_InitializeTLBC(tstate, frame, code);
+        }
+        frame->return_offset = 0;
+        frame->owner = FRAME_OWNED_BY_THREAD;
+        frame->visited = 0;
+        for (int i = 0; i < nlocals; i++) {
+            _PyStackRef v = values[i];
+            frame->localsplus[i] = PyStackRef_IsNull(v)
+                ? PyStackRef_NULL
+                : PyStackRef_FromPyObjectBorrow(PyStackRef_AsPyObjectBorrow(v));
+        }
+        for (int i = nlocals; i < code->co_nlocalsplus; i++) {
+            frame->localsplus[i] = PyStackRef_NULL;
+        }
+    }
+    else {
+        if (_Py_EnterRecursiveCallTstate(tstate, "")) {
+            return nullptr;
+        }
+        if (paal_rt_enter_recursive_py(tstate)) {
+            paal_rt_leave_recursive_py(tstate);
+            return nullptr;
+        }
+        int argcount = code->co_argcount;
+        _PyStackRef small_args[16];
+        _PyStackRef *argbuf = small_args;
+        if (argcount > 16) {
+            argbuf = static_cast<_PyStackRef *>(PyMem_Malloc(sizeof(_PyStackRef) * static_cast<size_t>(argcount)));
+            if (argbuf == nullptr) {
+                paal_rt_leave_recursive_py(tstate);
+                PyErr_NoMemory();
+                return nullptr;
+            }
+        }
+        for (int i = 0; i < argcount; i++) {
+            _PyStackRef v = i < nlocals ? values[i] : PyStackRef_NULL;
+            argbuf[i] = PyStackRef_IsNull(v)
+                ? PyStackRef_None
+                : PyStackRef_FromPyObjectNew(PyStackRef_AsPyObjectBorrow(v));
+        }
+        frame = _PyEvalFramePushAndInit(
+            tstate, PyStackRef_FromPyObjectNew(func), nullptr, argbuf,
+            static_cast<size_t>(argcount), nullptr, prev);
+        if (argbuf != small_args) {
+            PyMem_Free(argbuf);
+        }
+        if (frame == nullptr) {
+            paal_rt_leave_recursive_py(tstate);
+            return nullptr;
+        }
+        for (int i = 0; i < argcount; i++) {
+            if (i >= nlocals || PyStackRef_IsNull(values[i])) {
+                PyStackRef_CLEAR(frame->localsplus[i]);
+            }
+        }
+        for (int i = argcount; i < nlocals; i++) {
+            _PyStackRef v = values[i];
+            frame->localsplus[i] = PyStackRef_IsNull(v)
+                ? PyStackRef_NULL
+                : PyStackRef_FromPyObjectNew(PyStackRef_AsPyObjectBorrow(v));
+        }
+    }
+
+    _PyStackRef *stack = frame->localsplus + code->co_nlocalsplus;
+    int borrow_end = borrowed ? (nstack - take) : 0;
+    for (int i = 0; i < borrow_end; i++) {
+        _PyStackRef v = values[nlocals + i];
+        stack[i] = PyStackRef_IsNull(v)
+            ? PyStackRef_NULL
+            : PyStackRef_FromPyObjectBorrow(PyStackRef_AsPyObjectBorrow(v));
+    }
+    for (int i = borrow_end; i < nstack; i++) {
+        _PyStackRef v = values[nlocals + i];
+        stack[i] = PyStackRef_IsNull(v)
+            ? PyStackRef_NULL
+            : PyStackRef_FromPyObjectNew(PyStackRef_AsPyObjectBorrow(v));
+    }
+    frame->stackpointer = stack + nstack;
+    frame->instr_ptr = paal_frame_bytecode(frame, code) + offset / static_cast<int>(sizeof(_Py_CODEUNIT));
+    if (code->co_nfreevars > 0 && frame->instr_ptr->op.code != COPY_FREE_VARS) {
+        PyObject *closure = reinterpret_cast<PyFunctionObject *>(func)->func_closure;
+        int first = code->co_nlocalsplus - code->co_nfreevars;
+        for (int i = 0; i < code->co_nfreevars; i++) {
+            PyObject *cell = PyTuple_GET_ITEM(closure, i);
+            frame->localsplus[first + i] = borrowed
+                ? PyStackRef_FromPyObjectBorrow(cell)
+                : PyStackRef_FromPyObjectNew(cell);
+        }
+    }
+    frame->previous = prev;
+    tstate->current_frame = frame;
+    return frame;
+}
+
+
+// Fast-path teardown of a lazily materialized callee frame chain (`callee` down to `caller`, exclusive) after an
+// un-inlined call-out succeeded. `flags`: bit 0 = check eval_breaker against `entry_breaker`; bit 1 = check
+// `caller->frame_obj`. Returns 0 if every check passed and every callee frame was popped; returns 1 (leaving the
+// chain pushed and current) if any frame object was created or the eval breaker moved.
+int
+paal_hir_leave_callee(
+    PyThreadState *tstate,
+    _PyInterpreterFrame *caller,
+    _PyInterpreterFrame *callee,
+    uintptr_t entry_breaker,
+    int flags)
+{
+    if ((flags & 2) && caller->frame_obj != nullptr) {
+        return 1;
+    }
+    for (_PyInterpreterFrame *f = callee; f != caller; f = f->previous) {
+        if (f->frame_obj != nullptr) {
+            return 1;
+        }
+    }
+    if ((flags & 1) && _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) != entry_breaker) {
+        return 1;
+    }
+    _PyInterpreterFrame *f = callee;
+    while (f != caller) {
+        _PyInterpreterFrame *prev = f->previous;
+        paal_rt_leave_recursive_py(tstate);
+        tstate->current_frame = prev;
+        if (reinterpret_cast<PyObject **>(f) > tstate->datastack_chunk->data) {
+            tstate->datastack_top = reinterpret_cast<PyObject **>(f);
+        }
+        else {
+            paal_rt_clear_and_pop_frame(tstate, f);
+        }
+        f = prev;
+    }
+    return 0;
+}
+
+
+// Cold-path completion of a lazily materialized callee frame chain (`callee` down to `caller`, exclusive) in the
+// interpreter: after a call-out raised (`result == nullptr`), after a frame object / eval-breaker event (`result !=
+// nullptr`; `PAAL_HIR_NO_RESULT` when the instruction pushes nothing), or when finishing a nested guard miss.
+// `pops`: top operand-stack slots of `callee` still holding lent inputs to close & pop before pushing `result`.
+// `next_offsets[level]`: byte offset into that level's code to resume at (< 0 leaves instr_ptr unchanged; bit 30
+// pushes an extra NULL after `result` for method-form LOAD_ATTR properties). `flags`: bit 0 = service pending
+// eval-breaker work while `callee` is still at the CALL offset.
+static PyObject *const PAAL_HIR_NO_RESULT = reinterpret_cast<PyObject *>(1);
+static constexpr int64_t PAAL_HIR_PUSH_NULL = static_cast<int64_t>(1) << 30;
+
+void
+paal_hir_own_pushed(
+    _PyInterpreterFrame *caller,
+    _PyInterpreterFrame *callee)
+{
+    // Upgrade any borrowed fast-push slots to owned heap-safe stackrefs so JIT drops can be released before running.
+    for (_PyInterpreterFrame *f = callee; f != caller; f = f->previous) {
+        f->f_funcobj = PyStackRef_MakeHeapSafe(f->f_funcobj);
+        f->f_executable = PyStackRef_MakeHeapSafe(f->f_executable);
+        PyCodeObject *fcode = _PyFrame_GetCode(f);
+        for (int i = 0; i < fcode->co_nlocalsplus; i++) {
+            if (!PyStackRef_IsNull(f->localsplus[i])) {
+                f->localsplus[i] = PyStackRef_MakeHeapSafe(f->localsplus[i]);
+            }
+        }
+        _PyStackRef *stk = f->localsplus + fcode->co_nlocalsplus;
+        for (_PyStackRef *p = stk; p < f->stackpointer; p++) {
+            if (!PyStackRef_IsNull(*p)) {
+                *p = PyStackRef_MakeHeapSafe(*p);
+            }
+        }
+    }
+}
+
+
+PyObject *
+paal_hir_finish_pushed(
+    PyThreadState *tstate,
+    _PyInterpreterFrame *caller,
+    _PyInterpreterFrame *callee,
+    PyObject *result,
+    int pops,
+    const int64_t *next_offsets,
+    int flags)
+{
+    paal_hir_own_pushed(caller, callee);
+    if (result != nullptr) {
+        if (pops > 0) {
+            _PyStackRef *base = callee->stackpointer - pops;
+            for (int i = pops - 1; i >= 0; i--) {
+                _PyStackRef tmp = base[i];
+                base[i] = PyStackRef_NULL;
+                PyStackRef_XCLOSE(tmp);
+            }
+            callee->stackpointer = base;
+        }
+        if (result != PAAL_HIR_NO_RESULT) {
+            *callee->stackpointer++ = PyStackRef_FromPyObjectSteal(result);
+        }
+        if ((flags & 1) &&
+                (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK)) {
+            if (_Py_HandlePending(tstate) != 0) {
+                result = nullptr;
+            }
+        }
+        if (result != nullptr && next_offsets[0] >= 0) {
+            int64_t raw = next_offsets[0];
+            if (raw & PAAL_HIR_PUSH_NULL) {
+                *callee->stackpointer++ = PyStackRef_NULL;
+            }
+            int off = static_cast<int>(raw & (PAAL_HIR_PUSH_NULL - 1));
+            PyCodeObject *code = _PyFrame_GetCode(callee);
+            callee->instr_ptr = paal_frame_bytecode(callee, code) + off / static_cast<int>(sizeof(_Py_CODEUNIT));
+        }
+    }
+    int level = 0;
+    _PyInterpreterFrame *f = callee;
+    while (f != caller) {
+        _PyInterpreterFrame *prev = f->previous;
+        if (level > 0 && result != nullptr) {
+            *f->stackpointer++ = PyStackRef_FromPyObjectSteal(result);
+            int64_t raw = next_offsets[level];
+            if (raw & PAAL_HIR_PUSH_NULL) {
+                *f->stackpointer++ = PyStackRef_NULL;
+            }
+            int off = static_cast<int>(raw & (PAAL_HIR_PUSH_NULL - 1));
+            PyCodeObject *code = _PyFrame_GetCode(f);
+            f->instr_ptr = paal_frame_bytecode(f, code) + off / static_cast<int>(sizeof(_Py_CODEUNIT));
+        }
+        (void)paal_rt_frame_on_thread_bytecode(tstate, f);
+        paal_rt_leave_recursive_py(tstate);
+        tstate->current_frame = prev;
+        result = _PyEval_EvalFrameDefault(tstate, f, result == nullptr ? 1 : 0);
+        f = prev;
+        level++;
+    }
+    return result;
+}
+
+
 // hir's direct entries (docs/80): what one leaves to the runtime. Its frame's native code returned the deopt sentinel:
 // the interpreter takes the frame from where it stands and owns it from there - counted as any leave is. Or the
 // code returned (a result, or NULL with the exception set): the frame, already unlinked, is cleared and popped.
@@ -1905,6 +2180,7 @@ paal_rt_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("bytes_type_addr", reinterpret_cast<uintptr_t>(&PyBytes_Type));
     PAAL_LAYOUT("bytearray_type_addr", reinterpret_cast<uintptr_t>(&PyByteArray_Type));
     PAAL_LAYOUT("dict_used_offset", offsetof(PyDictObject, ma_used));
+    PAAL_LAYOUT("set_used_offset", offsetof(PySetObject, used));
     PAAL_LAYOUT("gc_bits_shared", _PyGC_BITS_SHARED);
     // a plain function's code (CALL-site callee feedback and the inlined-call guard, docs/43)
     PAAL_LAYOUT("function_type_addr", reinterpret_cast<uintptr_t>(&PyFunction_Type));

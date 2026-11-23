@@ -55,13 +55,22 @@ class Step(ta.NamedTuple):
     kind: str | None           # 'list', 'tuple', 'range', 'generator'; None: not known
     raised: str                # where to go when the step has raised (the frame as it is here)
     flush: ta.Callable[[], None] | None  # writes pending locals back; None: there are none (an observed graph)
+    # in-body FOR_ITER: iterator directly from SSA, next item written to alloca, generic path lazily pushes callee chain
+    iter_ref: MirValue | None = None
+    next_slot: MirValue | None = None
+    callee_generic: ta.Callable[[MirValue], None] | None = None
 
 
 def for_iter(e: Emitter, step: Step) -> None:
     b = e.b
-    iter_slot = e.stack_slot(step.depth - 1)
-    next_slot = e.stack_slot(step.depth)
-    iter_ref = b.load(iter_slot, ty=Ty.L)
+    in_body = step.callee_generic is not None
+    if in_body:
+        iter_ref = check.not_none(step.iter_ref)
+        next_slot = check.not_none(step.next_slot)
+    else:
+        iter_slot = e.stack_slot(step.depth - 1)
+        next_slot = e.stack_slot(step.depth)
+        iter_ref = b.load(iter_slot, ty=Ty.L)
     has_next, exhausted, generic = e.cont(), e.cont(), e.cont(cold=step.kind in ('list', 'tuple', 'range'))
 
     if step.kind != 'generator':
@@ -81,32 +90,37 @@ def for_iter(e: Emitter, step: Step) -> None:
 
     # the runtime's step (or, for a generator, the stub in its place): a side path - it may run Python
     b.block(generic, cold=step.kind in ('list', 'tuple', 'range'))
-    e.set_sp(step.depth)
-    if step.flush is not None:
-        step.flush()
-    b.set_instr_ptr(step.instr.offset)
-    helper = FOR_ITER_STUB if step.kind == 'generator' and e.has_helper(FOR_ITER_STUB) else 'paal_for_iter'
-    next_o = check.not_none(b.call(e.helper(helper), [(Ty.L, e.tstate), (Ty.L, iter_ref)], ty=Ty.L))
-    got, no_next = e.cont(), e.cont()
-    b.jnz_nonnull(next_o, got, no_next)
-    b.block(got)
-    b.store(b.sr_steal(next_o), next_slot, ty=Ty.L)
-    _unless_observed(e, step, step.depth + 1, step.body_at)
-    b.jmp(has_next)
-    b.block(no_next)
-    # (NULL: the iterator is exhausted - or it raised, told apart by whether an exception is set)
-    err = check.not_none(b.call(e.helper('paal_err_occurred'), [(Ty.L, e.tstate)], ty=Ty.L))
-    gone = e.cont()
-    b.jnz_nonnull(err, step.raised, gone)
-    b.block(gone)
-    _unless_observed(e, step, step.depth, step.exhausted_at)
-    b.jmp(exhausted)
+    if step.callee_generic is not None:
+        step.callee_generic(iter_ref)
+    else:
+        e.set_sp(step.depth)
+        if step.flush is not None:
+            step.flush()
+        b.set_instr_ptr(step.instr.offset)
+        helper = FOR_ITER_STUB if step.kind == 'generator' and e.has_helper(FOR_ITER_STUB) else 'paal_for_iter'
+        next_o = check.not_none(b.call(e.helper(helper), [(Ty.L, e.tstate), (Ty.L, iter_ref)], ty=Ty.L))
+        got, no_next = e.cont(), e.cont()
+        b.jnz_nonnull(next_o, got, no_next)
+        b.block(got)
+        b.store(b.sr_steal(next_o), next_slot, ty=Ty.L)
+        _unless_observed(e, step, step.depth + 1, step.body_at)
+        b.jmp(has_next)
+        b.block(no_next)
+        # (NULL: the iterator is exhausted - or it raised, told apart by whether an exception is set)
+        err = check.not_none(b.call(e.helper('paal_err_occurred'), [(Ty.L, e.tstate)], ty=Ty.L))
+        gone = e.cont()
+        b.jnz_nonnull(err, step.raised, gone)
+        b.block(gone)
+        _unless_observed(e, step, step.depth, step.exhausted_at)
+        b.jmp(exhausted)
 
     b.block(has_next)
-    e.set_sp(step.depth + 1)  # [iter, next]
+    if not in_body:
+        e.set_sp(step.depth + 1)  # [iter, next]
     b.jmp(step.body)
     b.block(exhausted)
-    e.set_sp(step.depth)  # [iter] stays for the loop's exit (POP_ITER) to close
+    if not in_body:
+        e.set_sp(step.depth)  # [iter] stays for the loop's exit (POP_ITER) to close
     b.jmp(step.exhausted)
 
 
@@ -226,8 +240,9 @@ def _range(e: Emitter, step: Step, it: MirValue, slot: MirValue, has_next: str, 
         slot, ty=Ty.L)
     b.jmp(has_next)
     b.block(boxed)
-    e.set_sp(step.depth)
-    b.set_instr_ptr(step.instr.offset)
+    if step.callee_generic is None:
+        e.set_sp(step.depth)
+        b.set_instr_ptr(step.instr.offset)
     long_o = check.not_none(b.call(e.helper('PyLong_FromLong'), [(Ty.L, value)], ty=Ty.L))
     made = e.cont()
     b.jnz_nonnull(long_o, made, step.raised)
@@ -263,6 +278,10 @@ def _back_edge(e: Emitter, op: BackEdge) -> MirValue | None:
 
     b.block(slow, cold=True)
     b.store(PERIODIC_EVERY, e.trips, ty=Ty.L)
+    if state.callee is not None:
+        e.callee_periodic(instr, state, cont)
+        b.block(cont)
+        return None
     # a side path: what is pending - a signal's handler, handed this very frame - is Python, which may read the
     # frame's locals or, through a frame object, write them. Pending locals are given their objects before it.
     made = e.call_out_aside(instr, state)

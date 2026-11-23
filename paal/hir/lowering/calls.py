@@ -137,12 +137,13 @@ def _weakref_get(e: Emitter, op: WeakrefGet) -> MirValue | None:
 # the calls that are calls
 
 
-def _window(e: Emitter, op: Call) -> tuple[FrameState, int, Temp]:
-    """The call's frame state, how many entries its window is, and where in the frame the window starts."""
+def _window(e: Emitter, op: Call, *, taking: bool = False) -> tuple[FrameState, int, Temp]:
+    """Bring the active frame in order for `op` and return its state, window size, and window slot address."""
 
     state = check.not_none(op.state)
     n_in = op.window
-    return state, n_in, e.stack_slot(len(state.stack) - n_in)
+    e.call_out(op.instr, state, take=n_in if taking else 0)
+    return state, n_in, e.stack_slot(state.active_depth() - n_in)
 
 
 def _type(e: Emitter, obj: MirValue) -> MirValue:
@@ -174,7 +175,7 @@ def _result(e: Emitter, op: Call, state: FrameState, n_in: int, ref: MirValue, *
     # looks at what the caller is about to give up
     e.consumed(state, n_in, popped=lent and not op.observed)
     if op.observed:
-        e.left(len(state.stack) - n_in, op, ref)
+        e.left(state.active_depth() - n_in, op, ref)
     return ref
 
 
@@ -184,10 +185,10 @@ def _call_getter(e: Emitter, op: CallGetter) -> MirValue | None:
     # it, on an error too)
     b = e.b
     state = check.not_none(op.state)
-    e.call_out(op.instr, state)
+    e.call_out(op.instr, state, take=1)
     res = check.not_none(b.call(
         e.helper('paal_call_getter'),
-        [(Ty.L, e.tstate), (Ty.L, e.frame), (Ty.L, e.stack_slot(len(state.stack) - 1)),
+        [(Ty.L, e.tstate), (Ty.L, e.frame), (Ty.L, e.stack_slot(state.active_depth() - 1)),
          (Ty.L, b.copy(op.func_addr)), (Ty.L, b.copy(op.state_addr))],
         ty=Ty.L))
     ok = e.cont()
@@ -196,15 +197,14 @@ def _call_getter(e: Emitter, op: CallGetter) -> MirValue | None:
     ref = b.sr_steal(res)
     e.consumed(state, 1)
     if op.observed:
-        e.left(len(state.stack) - 1, op, ref)
+        e.left(state.active_depth() - 1, op, ref)
     return ref
 
 
 @lowers(Call)
 def _call(e: Emitter, op: Call) -> MirValue | None:
     b = e.b
-    state, n_in, window = _window(e, op)
-    e.call_out(op.instr, state)
+    state, n_in, window = _window(e, op, taking=True)
     if not op.kw and e.has_helper(CALL_FOUND):
         # (what is called is not known here: where it turns out to be a function whose code can be entered directly,
         # the entry does - lowering.entries - and is the runtime's call for anything else. The site is as it was:
@@ -225,9 +225,8 @@ def _call_known(e: Emitter, op: CallKnown) -> MirValue | None:
     # (paal_call_known); the code right but arguments short of the parameters, or the self slot the other way - the
     # runtime binds (paal_call_known_defaults); anything else is the general call. All three take the window.
     b = e.b
-    state, n_in, window = _window(e, op)
     callee = e.obj(op.args[0])
-    e.call_out(op.instr, state)
+    state, n_in, window = _window(e, op, taking=True)
     general = e.cont(cold=True)
     done = e.cont()
     if not op.is_function:
@@ -322,7 +321,6 @@ def _call_c(e: Emitter, op: CallC) -> MirValue | None:
     b = e.b
     state, n_in, window = _window(e, op)
     nargs = op.instr.oparg
-    e.call_out(op.instr, state)
     args = [e.obj(a) for a in op.args[2:]]
     vectorcall = e.cont(cold=True)
     done = e.cont()
@@ -415,7 +413,6 @@ def _call_builtin(e: Emitter, op: CallBuiltin) -> MirValue | None:
     # one place, the vectorcall's too, which is what a miss is.
     b = e.b
     state, n_in, window = _window(e, op)
-    e.call_out(op.instr, state)
     callee = e.obj(op.args[0])
     miss = e.cont(cold=True)
     done = e.cont()
@@ -508,8 +505,7 @@ def _call_record(e: Emitter, op: CallRecord) -> MirValue | None:
     # error leaves it the frame's.
     b = e.b
     ctor = op.ctor
-    state, n_in, window = _window(e, op)
-    e.call_out(op.instr, state)  # (the allocation may collect: the window is the frame's meanwhile)
+    state, n_in, window = _window(e, op)  # (the allocation may collect: the window is the frame's meanwhile)
     callee = e.obj(op.args[0])
     miss = e.cont(cold=True)
     done = e.cont()

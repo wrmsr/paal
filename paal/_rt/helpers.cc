@@ -2784,6 +2784,169 @@ paal_str_item(PyObject *str, Py_ssize_t index)
 }
 
 
+// Pure C length of a built-in sized container (or -1 if not one of them): runs no Python and cannot raise.
+static Py_ssize_t
+paal_fast_len(PyObject *obj)
+{
+    PyTypeObject *tp = Py_TYPE(obj);
+    if (tp == &PyList_Type || tp == &PyTuple_Type || tp == &PyBytes_Type || tp == &PyByteArray_Type) {
+        return Py_SIZE(obj);
+    }
+    if (tp == &PyUnicode_Type) {
+        return PyUnicode_GET_LENGTH(obj);
+    }
+    if (tp == &PyDict_Type) {
+        return PyDict_GET_SIZE(obj);
+    }
+    if (tp == &PySet_Type || tp == &PyFrozenSet_Type) {
+        return PySet_GET_SIZE(obj);
+    }
+    return -1;
+}
+
+
+// Pure C length of an exact collections.deque (its tp_as_sequence->sq_length runs no Python and cannot raise).
+static Py_ssize_t
+paal_deque_len(PyObject *dq)
+{
+    return Py_TYPE(dq)->tp_as_sequence->sq_length(dq);
+}
+
+
+// Pure C dict lookup / containment for exact str keys (on unicode dicts) or pointer-identical keys (on general dicts,
+// e.g. type-keyed registries). Never calls Python __hash__ or __eq__: returns nullptr / -1 on any uncertain collision
+// so the caller leaves to the interpreter.
+static inline Py_ssize_t
+paal_dictkeys_get_index_raw(const PyDictKeysObject *keys, size_t i)
+{
+    int log2size = keys->dk_log2_size;
+    if (log2size < 8) {
+        return reinterpret_cast<const int8_t *>(keys->dk_indices)[i];
+    }
+    if (log2size < 16) {
+        return reinterpret_cast<const int16_t *>(keys->dk_indices)[i];
+    }
+    if (log2size < 32) {
+        return reinterpret_cast<const int32_t *>(keys->dk_indices)[i];
+    }
+    return reinterpret_cast<const int64_t *>(keys->dk_indices)[i];
+}
+
+// Lookup `key` in exact `dict` without running Python. `out_val != nullptr`: stores new ref on hit.
+// Returns 1 on hit, 0 on definite miss, -1 if uncertain (general dict collision or unsupported key type).
+static int
+paal_dict_probe_pure(PyObject *dict, PyObject *key, PyObject **out_val)
+{
+    Py_hash_t hash;
+    bool is_str = PyUnicode_CheckExact(key);
+    if (is_str) {
+        hash = PyObject_Hash(key);
+    }
+    else if (PyLong_CheckExact(key) || Py_TYPE(key) == &PyType_Type || key == Py_None || PyBool_Check(key)) {
+        hash = PyObject_Hash(key);
+    }
+    else {
+        return -1;
+    }
+
+    int status = -1;
+    PyObject *found = nullptr;
+    PyDictObject *mp = reinterpret_cast<PyDictObject *>(dict);
+    if (!PyMutex_LockFast(&dict->ob_mutex)) {
+        return -1;
+    }
+    if (mp->ma_used == 0) {
+        status = 0;
+    }
+    else {
+        PyDictKeysObject *keys = mp->ma_keys;
+        if (is_str && DK_IS_UNICODE(keys)) {
+            int rc = _PyDict_GetItemRef_KnownHash_LockHeld(mp, key, hash, &found);
+            if (rc == 1) {
+                status = 1;
+            }
+            else if (rc == 0) {
+                status = 0;
+            }
+        }
+        else if (keys->dk_kind == DICT_KEYS_GENERAL) {
+            size_t mask = (static_cast<size_t>(1) << keys->dk_log2_size) - 1;
+            size_t perturb = static_cast<size_t>(hash);
+            size_t i = perturb & mask;
+            PyDictKeyEntry *entries = DK_ENTRIES(keys);
+            for (;;) {
+                Py_ssize_t ix = paal_dictkeys_get_index_raw(keys, i);
+                if (ix >= 0) {
+                    PyDictKeyEntry *ep = &entries[ix];
+                    if (ep->me_key == key) {
+                        if (ep->me_value != nullptr) {
+                            if (out_val != nullptr) {
+                                found = Py_NewRef(ep->me_value);
+                            }
+                            status = 1;
+                        }
+                        else {
+                            status = 0;
+                        }
+                        break;
+                    }
+                    if (ep->me_hash == hash) {
+                        // Hash collision with a different key object: let the interpreter run __eq__.
+                        status = -1;
+                        break;
+                    }
+                }
+                else if (ix == DKIX_EMPTY) {
+                    status = 0;
+                    break;
+                }
+                perturb >>= 5;
+                i = mask & (i * 5 + perturb + 1);
+            }
+        }
+    }
+    PyMutex_Unlock(&dict->ob_mutex);
+    if (status == 1) {
+        if (out_val != nullptr) {
+            *out_val = found;
+        }
+        else if (found != nullptr) {
+            Py_DECREF(found);
+        }
+    }
+    return status;
+}
+
+static PyObject *
+paal_dict_get_exact(PyObject *dict, PyObject *key)
+{
+    PyObject *val = nullptr;
+    if (paal_dict_probe_pure(dict, key, &val) == 1) {
+        return val;
+    }
+    return nullptr;
+}
+
+static int
+paal_contains_dict_exact(PyObject *dict, PyObject *key)
+{
+    return paal_dict_probe_pure(dict, key, nullptr);
+}
+
+static int
+paal_contains_str(PyObject *haystack, PyObject *needle)
+{
+    return PyUnicode_Contains(haystack, needle);
+}
+
+static int
+paal_contains_frozenset_pure(PyObject *fset, PyObject *key)
+{
+    // Caller verified fset is a constant frozenset of built-in pure-eq objects and key is a built-in pure-eq type.
+    return PySet_Contains(fset, key);
+}
+
+
 // STORE_SUBSCR_LIST_INT (bytecodes.c, free-threaded; docs/45): list[index] = value under the list's own lock, taken
 // without blocking, the old item released after unlocking. 0 - the lock contended, or the index past the end, or
 // negative (the generated code hands over a raw machine int, docs/58: one unsigned compare refuses both) - leaves
@@ -4019,6 +4182,14 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(
             dict, "paal_hir_finish_callee", reinterpret_cast<uintptr_t>(paal_hir_finish_callee)) < 0 ||
         paal_rt_set_helper_addr(
+            dict, "paal_hir_push_callee", reinterpret_cast<uintptr_t>(paal_hir_push_callee)) < 0 ||
+        paal_rt_set_helper_addr(
+            dict, "paal_hir_leave_callee", reinterpret_cast<uintptr_t>(paal_hir_leave_callee)) < 0 ||
+        paal_rt_set_helper_addr(
+            dict, "paal_hir_own_pushed", reinterpret_cast<uintptr_t>(paal_hir_own_pushed)) < 0 ||
+        paal_rt_set_helper_addr(
+            dict, "paal_hir_finish_pushed", reinterpret_cast<uintptr_t>(paal_hir_finish_pushed)) < 0 ||
+        paal_rt_set_helper_addr(
             dict, "paal_hir_note_resume", reinterpret_cast<uintptr_t>(paal_hir_note_resume)) < 0 ||
         paal_rt_set_helper_addr(
             dict, "paal_hir_direct_deopt", reinterpret_cast<uintptr_t>(paal_hir_direct_deopt)) < 0 ||
@@ -4058,6 +4229,12 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_tuple_item", reinterpret_cast<uintptr_t>(paal_tuple_item)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_list_item", reinterpret_cast<uintptr_t>(paal_list_item)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_str_item", reinterpret_cast<uintptr_t>(paal_str_item)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_fast_len", reinterpret_cast<uintptr_t>(paal_fast_len)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_deque_len", reinterpret_cast<uintptr_t>(paal_deque_len)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_dict_get_exact", reinterpret_cast<uintptr_t>(paal_dict_get_exact)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_contains_dict_exact", reinterpret_cast<uintptr_t>(paal_contains_dict_exact)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_contains_str", reinterpret_cast<uintptr_t>(paal_contains_str)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_contains_frozenset_pure", reinterpret_cast<uintptr_t>(paal_contains_frozenset_pure)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_isinstance", reinterpret_cast<uintptr_t>(paal_isinstance)) < 0 ||
         paal_rt_set_helper_addr(
             dict, "paal_isinstance_remembered", reinterpret_cast<uintptr_t>(paal_isinstance_remembered)) < 0 ||

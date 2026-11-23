@@ -42,7 +42,6 @@ _READ = (AsObjectBorrow, LeafCall, LeafCallInt, LeafCallTable, Steal, New, Close
 _NOT_LEAVES = frozenset({
     'LOAD_CONST', 'LOAD_SMALL_INT', 'POP_TOP', 'END_FOR', 'POP_ITER', 'NOP', 'RESUME',
     'LOAD_GLOBAL', 'LOAD_ATTR', 'LOAD_DEREF', 'LOAD_NAME',
-    'FORMAT_SIMPLE',
 })
 
 _UNUSED = 'unused'
@@ -135,8 +134,8 @@ class LeafRules:
 
     def leaf(self, instr: DecodedInstr) -> bool:
         lf = self._l
-        if lf.inline is not None:
-            return False  # (in a body with no frame: nothing may run Python there)
+        if not lf.can_call_out(instr):
+            return False
         shape = shape_of(instr)
         st = lf.state
         if shape is None or len(st.stack) < shape.pops:
@@ -151,18 +150,20 @@ class LeafRules:
         rep = shape.rep
         if rep is Rep.BOOL and lf.observed:
             rep = Rep.REF  # (the frame is read again after it: what it leaves there is True or False itself)
+        then = lf.after(instr)
+        in_body = lf.inline is not None
         result = lf.emit(Leaf(
             args=[taken[shape.inputs[name]].value for name in names],
             instr=instr,
             names=tuple(names),
             pops=shape.pops - shape.kept,
-            gives_up=tuple(
+            gives_up=() if in_body else tuple(
                 (at, base + shape.inputs[name])
                 for at, name in enumerate(names)
                 if shape.inputs[name] >= shape.kept and
                 taken[shape.inputs[name]].owned and taken[shape.inputs[name]].value.rep is Rep.REF
             ),
-            state=lf.frame_state(instr),
+            state=lf.frame_state(instr, next_instr=then),
             observed=lf.observed,
             rep=rep,
         ))
@@ -170,6 +171,13 @@ class LeafRules:
         if shape.result is not None:
             # (a flag is nobody's to give up; nor is the True or False an observed compile makes of it)
             st.stack.append(Entry(result, owned=shape.rep is Rep.REF))
+        if in_body:
+            lf.release(instr, [
+                taken[shape.inputs[name]].value
+                for name in names
+                if shape.inputs[name] >= shape.kept and
+                taken[shape.inputs[name]].owned and taken[shape.inputs[name]].value.rep is Rep.REF
+            ])
         if not quiet:
-            lf.ran_python(lf.after(instr))
+            lf.ran_python(then)
         return True

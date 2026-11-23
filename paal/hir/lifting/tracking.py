@@ -9,6 +9,7 @@ import typing as ta
 
 from ...utils.dataclasses import replace
 from ..ir.reps import Rep
+from ..ir.states import CalleeFrame
 from ..ir.states import FrameState
 from ..ir.values import Value
 
@@ -115,7 +116,9 @@ class Inline:
     depth: int
     func: types.FunctionType  # the function whose body it is: its globals are what the body's names are read in
     owned_locals: set[int] = dc.field(default_factory=set)  # the body's locals holding a reference of their own
+    maybe_unbound: set[int] = dc.field(default_factory=set)  # owned_locals whose SSA value may be Null() at runtime
     deferred: list[Value] = dc.field(default_factory=list)  # references the body has done with: given up after it
+    in_loop: bool = False  # inside a loop: release overwritten/popped refs in place instead of deferring
     # Where the body can say how far it has got (docs/79): the block of the caller's the code goes on at once the
     # call's result has been had another way. A frame
     # state made inside the body then carries the callee's own frame (states.CalleeFrame), and whatever of the body
@@ -123,11 +126,22 @@ class Inline:
     # callee*: what the body did before is not done again, so it may do what can be seen. Without (a body inside
     # a body): the way out is the call made again, and the body must be one that can be: it reads, computes, returns.
     resumed: ta.Any = None  # (graphs.Block)
-    # the body has done something that can be seen - a store - on the way it is being lifted along: from here the
-    # call cannot be made again, and a way out is the interpreter's, from the callee's frame (CalleeFrame.done)
+    # the body has done something that can be seen - a store or a call-out - on the way it is being lifted along:
+    # from here the call cannot be made again, and a way out is the interpreter's, from the callee's frame
     done: bool = False
+    # Python may have run inside the body (an un-inlined call-out): the caller must clear its type facts
+    ran_python: bool = False
+    # Number of frame-pushing un-inlined call-outs emitted along this path through the body
+    callouts: int = 0
+    # Number of call-outs emitted inside a loop of this body
+    loop_callouts: int = 0
+    # Caller-known type/const facts monomorphized a polymorphic attribute or call site inside this body
+    monomorphized: bool = False
     window: int = 0  # the entries of the caller's stack the spliced instruction takes (CalleeFrame.window)
     quiet: bool = False  # its ways out are not counted (CalleeFrame.quiet)
+    # enclosing spliced body's CalleeFrame snapshot at this nested call site (depth > 1), with its operand stack
+    # truncated below this call's window
+    parent_frame: CalleeFrame | None = None
 
 
 # the types an object of which is of that type for good: `__class__` cannot be assigned

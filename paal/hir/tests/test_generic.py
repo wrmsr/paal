@@ -38,7 +38,8 @@ class Box:
         self.items = items
 
     @property
-    def total(self):  # (a loop: a body the lifter does not splice)
+    def total(self):  # (a cellvar: a body the lifter does not splice, exercising CallGetter)
+        _ = lambda: self  # noqa: E731
         n = 0
         for x in self.items:
             n += x

@@ -121,11 +121,12 @@ def test_a_body_whose_ways_meet_again_is_spliced() -> None:
             assert md['callee_profiles'], md
 
 
-def test_a_body_with_a_loop_is_still_a_call_and_a_parameter_stored_to_is_the_interpreters_from_there() -> None:
+def test_a_body_with_a_loop_is_spliced_and_a_parameter_stored_to_is_the_interpreters_from_there() -> None:
     with hir_session():
         md = drive(use_loop, [(_S, 3)])
         assert md['kind'] == 'hir', md
-        assert 'CallKnown' in graph_of(use_loop)
+        g_loop = graph_of(use_loop)
+        assert 'GuardFunction' in g_loop and 'BackEdge' in g_loop and ' in loop@' in g_loop, g_loop
         # `clamp` assigns to its parameter on two of its three ways - a body's arguments are the caller's values,
         # not locals of its own. The way that does not is spliced; the others go on in the interpreter, in
         # `clamp`, from the store (docs/79).

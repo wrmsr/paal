@@ -168,7 +168,7 @@ PyObject *paal_hir_gen_ended(
 
 
 // hir: a spliced call's body that cannot go on - counted, and finished by the interpreter from the frame it never
-// had (rt.cc)
+// had; and lazy frame push/pop/finish around un-inlined call-outs inside spliced bodies (rt.cc)
 void
 paal_hir_note_resume(PyThreadState *tstate, _PyInterpreterFrame *caller);
 PyObject *
@@ -178,6 +178,33 @@ paal_hir_finish_callee(
     PyObject *func,
     _PyStackRef *values,
     uint64_t shape);
+_PyInterpreterFrame *
+paal_hir_push_callee(
+    PyThreadState *tstate,
+    _PyInterpreterFrame *prev,
+    PyObject *func,
+    _PyStackRef *values,
+    uint64_t shape);
+int
+paal_hir_leave_callee(
+    PyThreadState *tstate,
+    _PyInterpreterFrame *caller,
+    _PyInterpreterFrame *callee,
+    uintptr_t entry_breaker,
+    int flags);
+void
+paal_hir_own_pushed(
+    _PyInterpreterFrame *caller,
+    _PyInterpreterFrame *callee);
+PyObject *
+paal_hir_finish_pushed(
+    PyThreadState *tstate,
+    _PyInterpreterFrame *caller,
+    _PyInterpreterFrame *callee,
+    PyObject *result,
+    int pops,
+    const int64_t *next_offsets,
+    int flags);
 
 // The same for a frame whose code state the caller's plan pinned (docs/54): no code-state lookup, no dispatch - the
 // generation, status, monitoring and entry checks the hook would make, then the native code (counting toward the

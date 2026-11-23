@@ -21,6 +21,7 @@ from .ops import BoxBool
 from .ops import BoxFloat
 from .ops import BoxInt
 from .ops import Close
+from .ops import Compare
 from .ops import Dup
 from .ops import FloatBinary
 from .ops import FloatCompare
@@ -38,6 +39,7 @@ from .ops import IsNone
 from .ops import IsSame
 from .ops import IsTrue
 from .ops import LoadField
+from .ops import MakeContainer
 from .ops import MaterializeLocal
 from .ops import Op
 from .ops import Release
@@ -165,6 +167,10 @@ def verify(graph: Graph) -> None:
                 raise VerifyError(f'{what} takes references')
             if isinstance(op, Release) and op.observed:
                 _check_exact(op.state, what)
+            if isinstance(op, MakeContainer) and any(a.rep is not Rep.REF for a in op.args):
+                raise VerifyError(f'{what} takes references')
+            if isinstance(op, (Compare, MakeContainer)) and op.state is None:
+                raise VerifyError(f'{what} has no frame state')
             if isinstance(op, Generic):
                 _check_exact(op.state, what, pending=op.instr.opinfo.name == 'JUMP_BACKWARD')
 
@@ -177,7 +183,10 @@ def verify(graph: Graph) -> None:
         if isinstance(term, Return) and term.value.rep is None:
             raise VerifyError(f'{b.name} returns nothing')
         if isinstance(term, ForIter):
-            _check_exact(term.state, f'{b.name}\'s FOR_ITER', pending=True)
+            if term.state.callee is None:
+                _check_exact(term.state, f'{b.name}\'s FOR_ITER', pending=True)
+            elif not term.state.callee.stack or term.state.callee.stack[-1].value.rep is not Rep.REF:
+                raise VerifyError(f'{b.name}\'s in-body FOR_ITER has no REF iterator')
         if isinstance(term, (Yield, Send, Raise)):
             _check_exact(term.state, f'{b.name}\'s {term.instr.opinfo.name}')
         if isinstance(term, (ForIter, Leave)) and term.state is None:

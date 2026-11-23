@@ -42,6 +42,7 @@ from ...bytecode.decoding import DecodedInstr
 from ...bytecode.decoding import UnsupportedError
 from ...bytecode.decoding import decode
 from ...cpy.layout import object_layout
+from ...opinfo.intrinsics import BuildContainer
 from ...sites.handlers import handler_cannot_see
 from ...utils import check
 from ...utils.dataclasses import replace
@@ -66,6 +67,7 @@ from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
 from ..ir.ops import CheckBreaker
 from ..ir.ops import Close
+from ..ir.ops import Compare
 from ..ir.ops import Const
 from ..ir.ops import ConstBool
 from ..ir.ops import ConstFloat
@@ -87,10 +89,12 @@ from ..ir.ops import IntToFloat
 from ..ir.ops import IsNone
 from ..ir.ops import IsSame
 from ..ir.ops import IsTrue
+from ..ir.ops import IterItem
 from ..ir.ops import Landing
 from ..ir.ops import LoadField
 from ..ir.ops import LoadLocal
 from ..ir.ops import LoadStack
+from ..ir.ops import MakeContainer
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import Op
@@ -108,6 +112,9 @@ from ..ir.states import FrameState
 from ..ir.states import StackEntry
 from ..ir.values import Phi
 from ..ir.values import Value
+from ..profiling.kinds.callees import Callees
+from ..profiling.kinds.operand_types import OperandTypes
+from ..profiling.kinds.receivers import Receivers
 from ..profiling.profile import EmptyProfile
 from ..profiling.profile import Profile
 from ..profiling.recording import Recorder
@@ -145,6 +152,12 @@ from .tracking import is_pending
 
 # what a loop is made over -> the step the lowering has for it (lowering.loops)
 _LOOP_KINDS: ta.Mapping[type, str] = {list: 'list', tuple: 'tuple', range: 'range', types.GeneratorType: 'generator'}
+_ITER_LOOP_KINDS: ta.Mapping[type, str] = {
+    type(iter([])): 'list',
+    type(iter(())): 'tuple',
+    type(iter(range(0))): 'range',
+    types.GeneratorType: 'generator',
+}
 
 
 _CODEUNIT = object_layout().codeunit_size
@@ -205,6 +218,7 @@ _SPECULATED = frozenset({
     'CALL',
     'BINARY_OP',
     'COMPARE_OP',
+    'CONTAINS_OP',
     'BUILD_MAP',
     'TO_BOOL',
 })
@@ -225,6 +239,16 @@ _MAX_NUMBER_LOCALS = 16
 
 _MAX_INLINE_DEPTH = 3
 _MAX_INLINE_INSTRS = 48
+
+# Profitability limits for splicing bodies that still contain frame-pushing un-inlined call-outs (tunable for hirvary):
+# - MAX_UNCONDITIONAL_CALLOUTS: max call-outs allowed when EVERY returning path executes at least one call-out.
+# - MAX_MONO_CALLOUTS: max call-outs allowed when caller type/const info monomorphized a polymorphic site in the body.
+# - MAX_CONDITIONAL_CALLOUTS: max call-outs allowed on a slow branch when at least one returning path has 0 call-outs.
+# - MAX_LOOP_CALLOUTS: max frame-pushing call-outs allowed inside a loop of a spliced body.
+MAX_UNCONDITIONAL_CALLOUTS: int = 0
+MAX_MONO_CALLOUTS: int = 1
+MAX_CONDITIONAL_CALLOUTS: int = 2
+MAX_LOOP_CALLOUTS: int = 0
 
 _CO_NOT_PLAIN = 0x04 | 0x08 | 0x20 | 0x80 | 0x100 | 0x200  # *args, **kwargs, generators, coroutines of each kind
 
@@ -255,6 +279,23 @@ class _Join:
     opened: bool = False
 
 
+@dc.dataclass()
+class _BodyArrival:
+    block: Block
+    state: State
+    ctx: Inline
+
+
+@dc.dataclass()
+class _BodyJoin:
+    arrivals: list[_BodyArrival] = dc.field(default_factory=list)
+    stack_phis: list[Phi | None] = dc.field(default_factory=list)
+    local_phis: dict[int, Phi] = dc.field(default_factory=dict)
+    deferred_phis: list[Phi | None] = dc.field(default_factory=list)
+    entry_locals: list[Local] = dc.field(default_factory=list)
+    opened: bool = False
+
+
 class Lifter(Lifting):
     def __init__(
             self,
@@ -269,6 +310,9 @@ class Lifter(Lifting):
             watched: bool = False,
             despecialize: ta.AbstractSet[int] = frozenset(),
             calls: CallPlans = NO_CALL_PLANS,
+            plan_callee: ta.Callable[
+                [types.CodeType, Profile, DecodedCode], tuple[CallPlans, tuple[object, ...]],
+            ] | None = None,
             spliced: SplicedSites = NO_SPLICED_SITES,
             recording: Recording | None = None,
             speculates: bool = True,
@@ -363,6 +407,8 @@ class Lifter(Lifting):
         self._sites: dict[int, tuple[DecodedBlock, int]] = {}
         self._attributes = AttributeRules(self)
         self._calls = CallRules(self, calls)
+        self._plan_callee = plan_callee
+        self._callee_plans: dict[types.CodeType, tuple[CallPlans, tuple[object, ...]]] = {}
         self._leaves = LeafRules(self)
         self._builtins = BuiltinRules(self)
         # what this compile's code records (profiling.recording): a `Record` before each instruction a probe watches
@@ -393,8 +439,8 @@ class Lifter(Lifting):
     def emit(self, op: Op) -> Op:
         return self._emit(op)
 
-    def frame_state(self, instr: DecodedInstr) -> FrameState:
-        return self._frame_state(instr)
+    def frame_state(self, instr: DecodedInstr, *, next_instr: DecodedInstr | None = None) -> FrameState:
+        return self._frame_state(instr, next_instr=next_instr)
 
     def guard_type(self, v: Value, cls: type, version: int, state: FrameState) -> None:
         self._guard_type(v, cls, version, state)
@@ -424,9 +470,32 @@ class Lifter(Lifting):
     def pin(self, obj: object) -> None:
         self._graph.pins.append(obj)
 
+    def can_call_out(self, instr: DecodedInstr) -> bool:
+        ctx = self._inline
+        if ctx is None:
+            return True
+        if ctx.resumed is None or self._observed:
+            return False
+        callee = self._profile.read(Callees, instr.offset)
+        if callee is not None:
+            return callee.kind != 'never'
+        seen = self._profile.read(OperandTypes, instr.offset)
+        if seen is not None:
+            return all(s.types > 0 for s in seen)
+        recv = self._profile.read(Receivers, instr.offset)
+        if recv is not None:
+            return recv.things > 0
+        return True
+
     def call_out(self, *, quiet: bool = False) -> None:
         if not quiet:
             self._state.types.clear()
+        if self._inline is not None:
+            self._inline.callouts += 1
+            if self._inline.in_loop:
+                self._inline.loop_callouts += 1
+            self._materialize_stack()
+            return
         self._materialize_locals()
         self._materialize_stack()
 
@@ -435,6 +504,10 @@ class Lifter(Lifting):
 
     def ran_python(self, then: DecodedInstr) -> None:
         self._state.types.clear()
+        if self._inline is not None:
+            self._inline.done = True
+            self._inline.ran_python = True
+            return
         self._ran_python(then)
 
     def after(self, instr: DecodedInstr) -> DecodedInstr:
@@ -655,7 +728,7 @@ class Lifter(Lifting):
                     elif name in _LOCAL_WRITERS:
                         for index in range(self._nlocalsplus):
                             note(index, None)
-            if any(
+            if self._observed or any(
                     self._by_label[label].instrs[-1].opinfo.control == 'yield' or
                     label in self._handlers or label in self._landing_entries or
                     label in self._landings.values()
@@ -678,7 +751,13 @@ class Lifter(Lifting):
         (block if block is not None else self._cur).ops.append(op)
         return op
 
-    def _frame_state(self, instr: DecodedInstr, state: State | None = None) -> FrameState:
+    def _frame_state(
+            self,
+            instr: DecodedInstr,
+            state: State | None = None,
+            *,
+            next_instr: DecodedInstr | None = None,
+    ) -> FrameState:
         st = state if state is not None else self._state
         ctx = self._inline
         if ctx is not None:
@@ -696,9 +775,11 @@ class Lifter(Lifting):
                 tuple(v if isinstance(v, Value) else None for v in st.locals),
                 tuple(StackEntry(e.value, e.owned, e.local) for e in st.stack),
                 ctx.resumed,
-                ctx.done,
+                ctx.done or (ctx.parent_frame is not None and ctx.parent_frame.done),
                 ctx.window,
                 ctx.quiet,
+                ctx.parent_frame,
+                next_instr.resume_offset if next_instr is not None else -1,
             )
             return replace(ctx.call_state, drops=(*ctx.call_state.drops, *own), callee=callee)
         return FrameState(
@@ -966,6 +1047,18 @@ class Lifter(Lifting):
 
     def _load_fast(self, index: int, *, borrow: bool) -> None:
         st = self._state
+        ctx = self._inline
+        if ctx is not None:
+            if index in ctx.maybe_unbound:
+                raise NotInlinedError('maybe unbound local')
+            cur = st.locals[index]
+            if not isinstance(cur, Value):
+                raise NotInlinedError('unbound local')
+            if cur.rep is not Rep.REF or borrow:
+                st.stack.append(Entry(cur, owned=False))
+            else:
+                st.stack.append(Entry(self._owned(Entry(cur, owned=False)), owned=True))
+            return
         cur = st.locals[index]
         if is_pending(cur) and index in st.live:
             self._materialize_local(index)  # (its number may not be its value: read from the frame)
@@ -976,8 +1069,6 @@ class Lifter(Lifting):
                 return
             cur = self._materialize_local(index)  # (a reference of its own to it: there is one object, the local's)
         elif not isinstance(cur, Value):
-            if self._inline is not None:
-                raise NotInlinedError('unbound local')
             cur = st.locals[index] = self._emit(LoadLocal(index=index))
         if borrow:
             st.stack.append(Entry(cur, owned=False))
@@ -996,17 +1087,21 @@ class Lifter(Lifting):
             self._materialize_local(index)  # (a borrow of the local still on the stack: of its object as it is now)
         ctx = self._inline
         if ctx is not None:
-            if index < ctx.nparams:
-                raise NotInlinedError('a parameter stored to')  # (its reference is the caller's stack's)
+            ctx.maybe_unbound.discard(index)
+            old_owned: Value | None = None
             if index in ctx.owned_locals:
                 ctx.owned_locals.discard(index)
-                ctx.deferred.append(ta.cast(Value, st.locals[index]))
-            if entry.value.rep in NUMBERS and entry.local is None:
+                old_val = ta.cast(Value, st.locals[index])
+                if ctx.in_loop:
+                    old_owned = old_val
+                else:
+                    ctx.deferred.append(old_val)
+            if entry.value.rep in (Rep.INT, Rep.FLOAT, Rep.BOOL) and entry.local is None:
                 st.locals[index] = entry.value
             else:
                 st.locals[index] = self._owned(entry)
                 ctx.owned_locals.add(index)
-            return None
+            return old_owned
         old = st.locals[index]
         old_safe = st.droppable(old)
         st.live.pop(index, None)  # (stored to: whatever it becomes, it is that)
@@ -1044,7 +1139,16 @@ class Lifter(Lifting):
         if not refs:
             return
         if self._inline is not None:
-            self._inline.deferred.extend(refs)  # (given up when the body is done: nothing runs inside it)
+            if not self._inline.in_loop:
+                self._inline.deferred.extend(refs)  # (given up when the body is done: nothing runs inside it)
+                return
+            next_i = then if then is not None else self._after(instr)
+            state = self._frame_state(instr, next_instr=next_i)
+            for at in range(len(refs)):
+                self._emit(Release(args=refs[at:], state=state, at=instr, observed=False))
+            self._inline.done = True
+            self._inline.ran_python = True
+            st.types.clear()
             return
         if self._observed:
             self._materialize_locals()
@@ -1109,6 +1213,24 @@ class Lifter(Lifting):
             # two strs, equal or not (docs/86): a flag, the operands where they are - and giving a str up runs
             # nothing
             result = self._emit(StrEqual(negate=cond == 'ne', args=[left.value, right.value]))
+        elif self._inline is not None and self.can_call_out(instr):
+            self.call_out()
+            left, right = st.stack[-2], st.stack[-1]
+            as_bool = bool(instr.oparg & 16)
+            then = self._after(instr)
+            result = self._emit(Compare(
+                args=[left.value, right.value],
+                instr=instr,
+                op=instr.oparg >> 5,
+                as_bool=as_bool,
+                state=self._frame_state(instr, next_instr=then),
+                rep=Rep.BOOL if as_bool else Rep.REF,
+            ))
+            del st.stack[-2:]
+            st.stack.append(Entry(result, owned=not as_bool))
+            self._release(instr, [e.value for e in (left, right) if e.owned and e.value.rep is Rep.REF])
+            self.ran_python(then)
+            return
         else:
             self._as_itself(instr)
             return
@@ -1208,6 +1330,9 @@ class Lifter(Lifting):
             pass  # (a body's free variables are read from its function's cells where they are: `_load_free`)
         elif name == 'BUILD_TUPLE' and self._builtins.classes_asked_about(instr):
             pass
+        elif name in ('BUILD_TUPLE', 'BUILD_LIST', 'BUILD_SET', 'BUILD_MAP', 'BUILD_STRING', 'BUILD_SLICE') and \
+                self._build_container(instr):
+            pass
         elif name in ('POP_TOP', 'POP_ITER', 'END_FOR'):
             self._pop_top(instr)
         elif name == 'COPY':
@@ -1246,6 +1371,10 @@ class Lifter(Lifting):
             self._binary_op(instr)
         elif name == 'COMPARE_OP':
             self._compare_op(instr)
+        elif name == 'CONTAINS_OP' and self._builtins.contains(instr):
+            pass
+        elif name == 'GET_ITER' and self._builtins.get_iter(instr):
+            pass
         elif name == 'TO_BOOL' and (self._to_bool(instr) or self._builtins.truth(instr)):
             pass
         elif name == 'IS_OP' and self._is_op(instr):
@@ -1255,11 +1384,43 @@ class Lifter(Lifting):
         else:
             self._as_itself(instr)
 
+    def _build_container(self, instr: DecodedInstr) -> bool:
+        st = self._state
+        if instr.opinfo.name == 'BUILD_TUPLE' and instr.oparg == 0:
+            st.stack.append(Entry(self._emit(Const(obj=(), type=tuple))))
+            return True
+        if self._inline is None or not self.can_call_out(instr):
+            return False
+        shape = next((i for i in instr.opinfo.recipe if isinstance(i, BuildContainer)), None)
+        if shape is None:
+            return False
+        n_in = instr.opinfo.pops(instr.oparg)
+        if len(st.stack) < n_in:
+            return False
+        self.call_out()
+        taken = st.stack[len(st.stack) - n_in:]
+        then = self._after(instr)
+        made = self._emit(MakeContainer(
+            args=[e.value for e in taken],
+            instr=instr,
+            shim=shape.shim,
+            state=self._frame_state(instr, next_instr=then),
+        ))
+        del st.stack[len(st.stack) - n_in:]
+        st.stack.append(Entry(made, owned=True))
+        self._release(instr, [e.value for e in taken if e.owned and e.value.rep is Rep.REF])
+        self.ran_python(then)
+        return True
+
     def _is_op(self, instr: DecodedInstr) -> bool:
         """IS_OP of two references: which objects they are, compared; then each given up as the instruction does."""
 
         st = self._state
         left, right = st.stack[-2], st.stack[-1]
+        if left.value.rep is Rep.BOOL:
+            left = self._boxed(left)
+        if right.value.rep is Rep.BOOL:
+            right = self._boxed(right)
         if left.value.rep is not Rep.REF or right.value.rep is not Rep.REF:
             return False  # (a machine number has no object to be the same as another: the instruction makes one)
         del st.stack[-2:]
@@ -1446,6 +1607,8 @@ class Lifter(Lifting):
     def _call(self, instr: DecodedInstr) -> bool:
         """CALL of a known plain function with positional arguments: its body, where that is one to splice in."""
 
+        if not self.can_call_out(instr):
+            return False
         st = self._state
         nargs = instr.oparg
         if len(st.stack) < nargs + 2:
@@ -1460,6 +1623,19 @@ class Lifter(Lifting):
 
     def splice(self, instr: DecodedInstr, func: types.FunctionType, nparams: int, window: int) -> bool:
         return self._splice_function(instr, func, nparams, window)
+
+    def _get_callee_plans(
+            self,
+            code: types.CodeType,
+            profile: Profile,
+            decoded: DecodedCode,
+    ) -> tuple[CallPlans, tuple[object, ...]]:
+        if self._plan_callee is None:
+            return NO_CALL_PLANS, ()
+        cached = self._callee_plans.get(code)
+        if cached is None:
+            cached = self._callee_plans[code] = self._plan_callee(code, profile, decoded)
+        return cached
 
     def _splice_function(self, instr: DecodedInstr, func: types.FunctionType, nparams: int, window: int) -> bool:
         """
@@ -1485,23 +1661,29 @@ class Lifter(Lifting):
             decoded = decode(code, refuse_instrumented=True)
         except UnsupportedError:
             return False
-        body = self._body_of(decoded, handlers=depth == 1)
-        if body is None:
+        order = self._body_of(decoded, handlers=True)
+        if order is None:
             return False
 
         # everything below is undone if the body turns out not to be one to splice
-        outer = (self._state, self._code, self._profile, self._inline, self._at, self._ordered, self._decoded)
+        outer = (
+            self._state, self._code, self._profile, self._inline, self._at, self._ordered, self._decoded, self._calls,
+        )
+        outer_inline = self._inline
         start = self._cur
         mark, pins = len(start.ops), len(self._graph.pins)
         caller = st.copy()
         self._state = caller
         exits: list[_Exit] = []
+        callee_kept: tuple[object, ...] = ()
+        cfg_loop_callouts = 0
+        cfg_mono = False
         try:
-            # the arguments, as the body's first locals: a borrow of a pending local, or a flag, as its object
+            # the arguments, as the body's first locals: a borrow of a pending local as its object
             params: list[Local] = []
             for at in range(len(caller.stack) - nparams, len(caller.stack)):
                 entry = caller.stack[at]
-                if entry.local is not None or entry.value.rep is Rep.BOOL:
+                if entry.local is not None:
                     caller.stack[at] = entry = self._boxed(entry)
                 params.append(entry.value)
             call_state = self._frame_state(instr)
@@ -1514,8 +1696,8 @@ class Lifter(Lifting):
             for default in defaults[len(defaults) - missing:] if missing else ():
                 params.append(self._emit(Const(obj=default, type=fixed_type(default))))
                 self._graph.pins.append(default)
-            ctx = Inline(call_state, code.co_argcount, depth, func, window=window)
-            if depth == 1:
+            if outer_inline is None:
+                ctx = Inline(call_state, code.co_argcount, depth, func, window=window)
                 # (the engine's say of this site - docs/81: its ways out are not counted any more)
                 ctx.quiet = instr.offset in self._spliced.quiet
                 # (the block the caller goes on at when the interpreter has finished the callee: reached, as the
@@ -1529,6 +1711,26 @@ class Lifter(Lifting):
                 start.term = Branch(cond=self._emit(ConstBool(value=True)), then=first, orelse=resumed)
                 self._cur = first
                 ctx.resumed = resumed
+            else:
+                parent_cal = check.not_none(call_state.callee)
+                parent_frame = replace(
+                    parent_cal,
+                    stack=parent_cal.stack[:len(parent_cal.stack) - window],
+                    next_offset=self._after(instr).resume_offset,
+                    push_null=instr.opinfo.name == 'LOAD_ATTR' and bool(instr.oparg & 1),
+                )
+                ctx = Inline(
+                    replace(call_state, callee=None),
+                    code.co_argcount,
+                    depth,
+                    func,
+                    in_loop=outer_inline.in_loop,
+                    resumed=outer_inline.resumed,
+                    done=parent_frame.done,
+                    window=window,
+                    quiet=outer_inline.quiet,
+                    parent_frame=parent_frame,
+                )
             inner = State(
                 [],
                 params + [UNBOUND] * (len(code.co_varnames) - code.co_argcount),
@@ -1539,28 +1741,49 @@ class Lifter(Lifting):
             profile = self._profiles(code) if self._profiles is not None else None
             if profile is None:
                 self._graph.held_back += 1  # (the callee has not run compiled yet: a later compile may splice it)
+                callee_calls = NO_CALL_PLANS
+            else:
+                callee_calls, callee_kept = self._get_callee_plans(code, profile, decoded)
             self._state, self._code, self._inline = inner, code, ctx
             self._profile = profile if profile is not None else EmptyProfile()
+            self._calls = CallRules(self, callee_calls)
             self._ordered = sorted(decoded.instrs, key=lambda i: i.offset)
             self._at = {i.offset: n for n, i in enumerate(self._ordered)}
             self._decoded = decoded
-            self._splice(body, body[decoded.entry_label], exits)
+            cfg_loop_callouts, cfg_mono = self._splice_cfg(order, exits, outer_in_loop=ctx.in_loop)
             if not exits:
                 raise NotInlinedError('no way through it returns')
-            if len(exits) > 1 and outer[3] is not None:
-                # (several ways out of a body inside a body: what each holds would have to meet - not yet)
-                raise NotInlinedError('branches, nested')
+            if outer_inline is None:
+                if self._observed and any(w.held.ran_python for w in exits):
+                    raise NotInlinedError('observed')
+                if cfg_loop_callouts > MAX_LOOP_CALLOUTS:
+                    raise NotInlinedError('loop call-outs')
+                max_co = max(w.held.callouts for w in exits)
+                if max_co > 0:
+                    any_mono = cfg_mono or any(w.held.monomorphized for w in exits)
+                    if all(w.held.callouts > 0 for w in exits):
+                        limit = max(
+                            MAX_UNCONDITIONAL_CALLOUTS,
+                            MAX_MONO_CALLOUTS if any_mono else 0,
+                        )
+                        if max_co > limit:
+                            raise NotInlinedError('unconditional call-outs')
+                    elif max_co > MAX_CONDITIONAL_CALLOUTS:
+                        raise NotInlinedError('too many call-outs')
         except (NotInlinedError, HirUnsupportedError):
             self._cur = start
             self._null_done = None
             start.term = None
             del start.ops[mark:]
             del self._graph.pins[pins:]
-            self._state, self._code, self._profile, self._inline, self._at, self._ordered, self._decoded = outer
+            (
+                self._state, self._code, self._profile, self._inline,
+                self._at, self._ordered, self._decoded, self._calls,
+            ) = outer
             return False
-        _, self._code, self._profile, self._inline, self._at, self._ordered, self._decoded = outer
-        self._graph.pins += [func, code]
-        resumed_at: Block | None = ctx.resumed
+        _, self._code, self._profile, self._inline, self._at, self._ordered, self._decoded, self._calls = outer
+        self._graph.pins += [func, code, *callee_kept]
+        resumed_at: Block | None = ctx.resumed if outer_inline is None else None
         if resumed_at is not None and not self._resumes_at(resumed_at):
             # (nothing of the body can fail to go on: the block is not one, and the body simply follows)
             start.term = Jump(target=check.not_none(start.term).successors()[0])
@@ -1570,12 +1793,16 @@ class Lifter(Lifting):
 
         # each way out of the body, back in the caller: the call's operands gone, its result in their place
         ends: list[tuple[Block, State]] = []
+        added_deferred: list[list[Value]] = []
         for way in exits:
             after = caller.copy()
-            # (what the body learned of the caller's values holds after it: nothing ran)
+            # (what the body learned of the caller's values holds after it; if Python ran, drop caller's type facts)
             after.ints.update(way.state.ints)
             after.floats.update(way.state.floats)
-            after.types.update(way.state.types)
+            if way.held.ran_python:
+                after.types = dict(way.state.types)
+            else:
+                after.types.update(way.state.types)
             self._cur, self._state = way.block, after
             operands = after.stack[len(after.stack) - window:]
             del after.stack[len(after.stack) - window:]
@@ -1584,7 +1811,13 @@ class Lifter(Lifting):
                 *way.held.deferred,
                 *(ta.cast(Value, way.state.locals[i]) for i in sorted(way.held.owned_locals)),
             ]
-            self._release(instr, [*(e.value for e in operands if e.owned and e.value.rep is Rep.REF), *leftovers])
+            if outer_inline is not None:
+                mark_def = len(outer_inline.deferred)
+                self._release(instr, [*(e.value for e in operands if e.owned and e.value.rep is Rep.REF), *leftovers])
+                added_deferred.append(outer_inline.deferred[mark_def:])
+                del outer_inline.deferred[mark_def:]
+            else:
+                self._release(instr, [*(e.value for e in operands if e.owned and e.value.rep is Rep.REF), *leftovers])
             ends.append((self._cur, self._state))
         if resumed_at is not None:
             # ... and the way the interpreter finished the callee: its result, where the call's would be - Python
@@ -1622,9 +1855,39 @@ class Lifter(Lifting):
             ends.append((self._cur, self._state))
         if len(ends) == 1:
             self._cur, self._state = ends[0]
+            if outer_inline is not None:
+                outer_inline.deferred.extend(added_deferred[0])
+                outer_inline.done = outer_inline.done or exits[0].held.done
+                outer_inline.ran_python = outer_inline.ran_python or exits[0].held.ran_python
+                outer_inline.callouts += exits[0].held.callouts
+                outer_inline.loop_callouts += max(
+                    cfg_loop_callouts, exits[0].held.callouts if outer_inline.in_loop else 0)
+                outer_inline.monomorphized = outer_inline.monomorphized or cfg_mono or exits[0].held.monomorphized
         else:
             self._cur = self._graph.new_block('after call')
             self._cur.loop = start.loop
+            if outer_inline is not None:
+                max_def = max((len(a) for a in added_deferred), default=0)
+                for j in range(max_def):
+                    incoming = [
+                        added[j] if j < len(added) else self._emit(Null(), block=end_blk)
+                        for (end_blk, _), added in zip(ends, added_deferred)
+                    ]
+                    if all(v is incoming[0] for v in incoming):
+                        outer_inline.deferred.append(incoming[0])
+                    else:
+                        phi = ta.cast(Phi, self._graph.add(Phi(rep=Rep.REF)))
+                        phi.incoming.extend(incoming)
+                        self._cur.phis.append(phi)
+                        outer_inline.deferred.append(phi)
+                outer_inline.done = outer_inline.done or any(w.held.done for w in exits)
+                outer_inline.ran_python = outer_inline.ran_python or any(w.held.ran_python for w in exits)
+                max_exit_co = max(w.held.callouts for w in exits)
+                outer_inline.callouts += max_exit_co
+                outer_inline.loop_callouts += max(
+                    cfg_loop_callouts, max_exit_co if outer_inline.in_loop else 0)
+                outer_inline.monomorphized = (
+                    outer_inline.monomorphized or cfg_mono or any(w.held.monomorphized for w in exits))
             self._state = self._meet(self._cur, ends)
         return True
 
@@ -1635,7 +1898,7 @@ class Lifter(Lifting):
             return state is not None and state.callee is not None and state.callee.resumed is block
 
         for b in self._graph.blocks[block.number:]:
-            if any(there(op.state) for op in b.ops) or (isinstance(b.term, Leave) and there(b.term.state)):
+            if any(there(op.state) for op in b.ops) or (isinstance(b.term, (Leave, ForIter)) and there(b.term.state)):
                 return True
         return False
 
@@ -1650,12 +1913,18 @@ class Lifter(Lifting):
         if ctx is None:
             self._instr(instr)
             return True
-        # (a body inside a body cannot say where it has got to, and need not: it has done nothing that can be seen
-        # - such a body reads, computes, returns - so its way out is its call made again, by the interpreter, from
-        # the frame of the body it is in: what `_frame_state` makes of a state inside it)
         cur, mark = self._cur, len(self._cur.ops)
         before = self._state.copy()
-        held = set(ctx.owned_locals), list(ctx.deferred), ctx.done
+        held = (
+            set(ctx.owned_locals),
+            set(ctx.maybe_unbound),
+            list(ctx.deferred),
+            ctx.done,
+            ctx.ran_python,
+            ctx.callouts,
+            ctx.loop_callouts,
+            ctx.monomorphized,
+        )
         try:
             self._instr(instr)
         except NotInlinedError:
@@ -1663,133 +1932,549 @@ class Lifter(Lifting):
                 raise  # (not undone from here)
             del cur.ops[mark:]
             self._state = before
-            ctx.owned_locals, ctx.deferred, ctx.done = held
+            (
+                ctx.owned_locals,
+                ctx.maybe_unbound,
+                ctx.deferred,
+                ctx.done,
+                ctx.ran_python,
+                ctx.callouts,
+                ctx.loop_callouts,
+                ctx.monomorphized,
+            ) = held
             cur.term = Leave(state=self._frame_state(instr))
             return False
         return True
 
     @staticmethod
-    def _body_of(decoded: DecodedCode, *, handlers: bool = False) -> dict[str, DecodedBlock] | None:
+    def _body_of(decoded: DecodedCode, *, handlers: bool = False) -> list[DecodedBlock] | None:
         """
-        The blocks of a body that may be spliced, by label: no loop, nothing protected by a handler, nothing a
-        generator's, and short. Two ways through it may meet again (docs/76): the body is lifted one way at a time
-        (`_splice`), so a block both ways reach is lifted once for each - and counted once for each here, which is
-        what keeps a body with many such meetings from being spliced into something many times its size.
+        The reachable blocks of a body that may be spliced, in reverse postorder: supports diamonds without
+        duplicating shared tails and supports `while` and `for` loops. Rejects generators/coroutines and bodies
+        whose static instruction count exceeds `_MAX_INLINE_INSTRS`.
         """
 
         by_label = {b.label: b for b in decoded.blocks}
-        reached: set[str] = set()
+        entry = by_label[decoded.entry_label]
+        seen = {entry.label}
+        post: list[DecodedBlock] = []
+        stack: list[tuple[DecodedBlock, int]] = [(entry, 0)]
+        while stack:
+            block, i = stack.pop()
+            if i < len(block.successors):
+                stack.append((block, i + 1))
+                nxt = by_label[block.successors[i]]
+                if nxt.label not in seen:
+                    seen.add(nxt.label)
+                    stack.append((nxt, 0))
+            else:
+                post.append(block)
+        post.reverse()
         count = 0
-        # (depth first, each block with the blocks on the way to it: one of those again is a loop)
-        work: list[tuple[str, frozenset[str]]] = [(decoded.entry_label, frozenset({decoded.entry_label}))]
-        while work:
-            label, path = work.pop()
-            block = by_label[label]
-            reached.add(label)
+        for block in post:
             count += len(block.instrs)
             if count > _MAX_INLINE_INSTRS:
                 return None
-            # (`handlers`: for a body that can say where it has got to. Nothing of a spliced body raises in this
-            # code - an instruction that would leaves - so one under a handler is as good as any: where it leaves,
-            # the interpreter raises in the callee's frame, and the handler is the interpreter's)
-            if block.instrs[-1].opinfo.control in ('yield', 'send', 'for_iter') or \
-                    (not handlers and any(i.handler is not None for i in block.instrs)):
+            control = block.instrs[-1].opinfo.control
+            if control not in ('next', 'jump', 'branch', 'return', 'for_iter', 'raise', 'reraise'):
                 return None
-            for succ in block.successors:
-                if succ in path:
-                    return None
-                work.append((succ, path | {succ}))
-        return {label: by_label[label] for label in reached}
+            if not handlers and any(i.handler is not None for i in block.instrs):
+                return None
+        return post
 
-    def _only_raises(self, body: ta.Mapping[str, DecodedBlock], block: DecodedBlock) -> bool:
+    def _only_raises(
+            self,
+            body: ta.Mapping[str, DecodedBlock],
+            block: DecodedBlock,
+            seen: frozenset[str] = frozenset(),
+    ) -> bool:
+        if block.label in seen:
+            return False
         control = block.instrs[-1].opinfo.control
         if control in ('raise', 'reraise'):
             return True
-        return bool(block.successors) and all(self._only_raises(body, body[s]) for s in block.successors)
+        if control not in ('next', 'jump', 'branch') or not block.successors:
+            return False
+        next_seen = seen | {block.label}
+        return all(self._only_raises(body, body[s], next_seen) for s in block.successors)
 
-    def _splice(self, body: ta.Mapping[str, DecodedBlock], block: DecodedBlock, exits: list[_Exit]) -> None:
+    def _body_number_of(self, index: int, rep: Rep, arrival: _BodyArrival, first: DecodedInstr) -> Value:
+        st, blk, ctx = arrival.state, arrival.block, arrival.ctx
+        cur = st.locals[index]
+        if isinstance(cur, Value) and cur.rep is rep:
+            return cur
+        if not isinstance(cur, Value):
+            raise NotInlinedError('unbound numeric local in body')
+        if cur.rep is not Rep.REF:
+            raise NotInlinedError('mismatched numeric local rep in body')
+        twins = st.ints if rep is Rep.INT else st.floats
+        twin = twins.get(cur)
+        if twin is None:
+            if rep is Rep.INT and isinstance(cur, Const) and type(cur.obj) is int and \
+                    -_COMPACT_LIMIT < cur.obj < _COMPACT_LIMIT:
+                twin = self._emit(ConstInt(value=cur.obj), block=blk)
+            elif rep is Rep.FLOAT and isinstance(cur, Const) and type(cur.obj) is float:
+                twin = self._emit(ConstFloat(obj=cur.obj), block=blk)
+            else:
+                unbox = UnboxInt if rep is Rep.INT else UnboxFloat
+                twin = self._emit(unbox(args=[cur], state=self._frame_state(first, st)), block=blk)
+            twins[cur] = twin
+        if index in ctx.owned_locals:
+            if any(e.value is cur and not e.owned for e in st.stack):
+                raise NotInlinedError('borrowed numeric local on stack')
+            self._emit(Close(args=[cur]), block=blk)
+            ctx.owned_locals.discard(index)
+        return twin
+
+    def _scan_body_loops(
+            self,
+            order: list[DecodedBlock],
+            by_label: ta.Mapping[str, DecodedBlock],
+    ) -> tuple[dict[str, set[str]], set[str], dict[str, dict[int, Rep | None]]]:
+        pos = {b.label: i for i, b in enumerate(order)}
+        preds: dict[str, list[str]] = {}
+        for b in order:
+            for s in b.successors:
+                preds.setdefault(s, []).append(b.label)
+        members: dict[str, set[str]] = {}
+        for b in order:
+            for s in b.successors:
+                if pos[s] > pos[b.label]:
+                    continue
+                loop_body = members.setdefault(s, {s})
+                work = [b.label]
+                while work:
+                    lbl = work.pop()
+                    if lbl in loop_body:
+                        continue
+                    loop_body.add(lbl)
+                    work.extend(preds.get(lbl, ()))
+        in_loop = {lbl for m in members.values() for lbl in m}
+        stores: dict[str, dict[int, Rep | None]] = {}
+        for header, loop_body in members.items():
+            found: dict[int, Rep | None] = {}
+
+            def note(index: int, rep: Rep | None) -> None:
+                found[index] = rep if found.get(index, rep) is rep else None  # noqa: B023
+
+            for lbl in loop_body:
+                for instr in by_label[lbl].instrs:
+                    name = instr.opinfo.name
+                    if name in _STORES:
+                        note(_STORES[name](instr.oparg), self._number_fed(instr))
+                        if name == 'STORE_FAST_STORE_FAST':
+                            note(instr.oparg & 15, None)
+                    elif name in _SLOT_WRITERS:
+                        note(instr.oparg, None)
+                    elif name in _LOCAL_WRITERS:
+                        for index in range(len(self._code.co_varnames)):
+                            note(index, None)
+            stores[header] = found
+        return members, in_loop, stores
+
+    def _splice_cfg(
+            self,
+            order: list[DecodedBlock],
+            exits: list[_Exit],
+            *,
+            outer_in_loop: bool,
+    ) -> tuple[int, bool]:
         """
-        Lift a spliced body from `block` on, into the current block and what branches from it; each way through it
-        that returns is added to `exits`. A way that can only raise is the interpreter's: it makes the call itself
-        (nothing the body did so far can be seen), and raises as the call does.
+        Lift a spliced body's CFG in reverse postorder into the caller's graph. Shared tails meet at SSA joins
+        instead of duplicating paths, and `while`/`for` loops keep their loop headers with local/stack phis,
+        in-place `Release`, `BackEdge`, and `ForIter`.
         """
 
-        while True:
-            st = self._state
-            if self._only_raises(body, block):
+        by_label = {b.label: b for b in order}
+        loop_members, in_loop_blocks, loop_stores = self._scan_body_loops(order, by_label)
+        entry_label = order[0].label
+        start = self._cur
+        preds: dict[str, int] = {}
+        for b in order:
+            for s in b.successors:
+                preds[s] = preds.get(s, 0) + 1
+        entry_looped = entry_label in loop_members or preds.get(entry_label, 0) > 0
+        if entry_looped:
+            preds[entry_label] = preds.get(entry_label, 0) + 1
+
+        body_blocks: dict[str, Block] = {}
+        for b in order:
+            if b.label == entry_label and not entry_looped:
+                hb = start
+                hb.loop = start.loop or (b.label in in_loop_blocks)
+            else:
+                hb = self._graph.new_block(f'spliced {b.label}')
+                hb.loop = start.loop or (b.label in in_loop_blocks)
+            body_blocks[b.label] = hb
+
+        entry_states: dict[str, tuple[State, Inline]] = {}
+        joins: dict[str, _BodyJoin] = {}
+        max_loop_co = 0
+        any_mono = False
+
+        def copy_ctx(c: Inline) -> Inline:
+            return replace(
+                c,
+                owned_locals=set(c.owned_locals),
+                maybe_unbound=set(c.maybe_unbound),
+                deferred=list(c.deferred),
+            )
+
+        def body_feed(label: str, join: _BodyJoin, arrival: _BodyArrival) -> None:
+            nonlocal max_loop_co, any_mono
+            if arrival.ctx.loop_callouts > max_loop_co:
+                max_loop_co = arrival.ctx.loop_callouts
+            if arrival.ctx.monomorphized:
+                any_mono = True
+            saved = (self._cur, self._state, self._inline)
+            self._cur, self._state, self._inline = arrival.block, arrival.state, arrival.ctx
+            try:
+                target = body_blocks[label]
+                first_instr = by_label[label].instrs[0]
+                target.preds.append(arrival.block)
+                for at, phi in enumerate(join.stack_phis):
+                    if phi is not None:
+                        if phi.rep is Rep.REF:
+                            owned_v = self._owned(arrival.state.stack[at], block=arrival.block, state=arrival.state)
+                            arrival.state.stack[at] = Entry(owned_v, owned=True)
+                        phi.incoming.append(arrival.state.stack[at].value)
+                for j, dphi in enumerate(join.deferred_phis):
+                    if dphi is not None:
+                        val = (
+                            arrival.ctx.deferred[j]
+                            if j < len(arrival.ctx.deferred)
+                            else self._emit(Null(), block=arrival.block)
+                        )
+                        dphi.incoming.append(val)
+                for index, local_phi in join.local_phis.items():
+                    cur = arrival.state.locals[index]
+                    if local_phi.rep is not Rep.REF:
+                        rep = check.not_none(local_phi.rep)
+                        local_phi.incoming.append(self._body_number_of(index, rep, arrival, first_instr))
+                    elif cur is UNBOUND:
+                        local_phi.incoming.append(self._emit(Null(), block=arrival.block))
+                    elif index in arrival.ctx.owned_locals:
+                        local_phi.incoming.append(ta.cast(Value, cur))
+                    else:
+                        owned_l = self._owned(
+                            Entry(ta.cast(Value, cur), owned=False), block=arrival.block, state=arrival.state)
+                        local_phi.incoming.append(owned_l)
+                for index, want in enumerate(join.entry_locals):
+                    if index not in join.local_phis:
+                        cur = arrival.state.locals[index]
+                        if cur is not want:
+                            raise NotInlinedError(f'body join invariant local {index}')
+            finally:
+                self._cur, self._state, self._inline = saved
+
+        def body_edge(source: Block, label: str, state: State, ctx: Inline, *, two_way: bool) -> Block:
+            target = body_blocks[label]
+            needs_join = preds.get(label, 0) > 1 or label in loop_members
+            if not needs_join:
+                if label in entry_states:
+                    raise NotInlinedError('irreducible body cfg')
+                entry_states[label] = (state.copy(), copy_ctx(ctx))
+                target.preds = [source]
+                return target
+            join = joins.setdefault(label, _BodyJoin())
+            if two_way:
+                edge = self._graph.new_block('edge')
+                edge.preds = [source]
+                edge.loop = source.loop
+                edge.term = Jump(target=target)
+            else:
+                edge = source
+            arrival = _BodyArrival(edge, state.copy(), copy_ctx(ctx))
+            join.arrivals.append(arrival)
+            if join.opened:
+                body_feed(label, join, arrival)
+            return edge if two_way else target
+
+        def body_open(block: DecodedBlock) -> tuple[State, Inline]:
+            join = joins[block.label]
+            target = body_blocks[block.label]
+            looping = block.label in loop_members
+            stores = loop_stores.get(block.label, {}) if looping else {}
+            if not looping and len(join.arrivals) == 1:
+                a = join.arrivals[0]
+                target.preds = [a.block]
+                join.opened = True
+                return a.state.copy(), copy_ctx(a.ctx)
+
+            first_a = join.arrivals[0]
+            st = State(
+                [],
+                [],
+                {k: v for k, v in first_a.state.ints.items() if all(a.state.ints.get(k) is v for a in join.arrivals)},
+                {
+                    k: v for k, v in first_a.state.floats.items()
+                    if all(a.state.floats.get(k) is v for a in join.arrivals)
+                },
+                {} if looping else {
+                    k: v for k, v in first_a.state.types.items()
+                    if all(a.state.types.get(k) == v for a in join.arrivals)
+                },
+            )
+            ctx = copy_ctx(first_a.ctx)
+            ctx.owned_locals = set()
+            ctx.maybe_unbound = set()
+            ctx.deferred = []
+            ctx.done = looping or any(a.ctx.done for a in join.arrivals)
+            ctx.ran_python = looping or any(a.ctx.ran_python for a in join.arrivals)
+            ctx.callouts = max(a.ctx.callouts for a in join.arrivals)
+            ctx.loop_callouts = max(a.ctx.loop_callouts for a in join.arrivals)
+            ctx.monomorphized = any(a.ctx.monomorphized for a in join.arrivals)
+
+            def phi_of(rep: Rep) -> Phi:
+                phi = ta.cast(Phi, self._graph.add(Phi(rep=rep)))
+                target.phis.append(phi)
+                return phi
+
+            for depth in range(len(first_a.state.stack)):
+                entries = [a.state.stack[depth] for a in join.arrivals]
+                head = entries[0]
+                if not looping and all(
+                        e.value is head.value and e.owned == head.owned and e.local == head.local for e in entries):
+                    join.stack_phis.append(None)
+                    st.stack.append(replace(head))
+                    continue
+                reps = {e.value.rep for e in entries}
+                plain = (
+                    not looping and len(reps) == 1 and head.value.rep is not Rep.REF and
+                    all(e.local is None for e in entries)
+                )
+                phi = phi_of(check.not_none(head.value.rep) if plain else Rep.REF)
+                join.stack_phis.append(phi)
+                st.stack.append(Entry(phi, owned=phi.rep is Rep.REF))
+
+            max_def = max((len(a.ctx.deferred) for a in join.arrivals), default=0)
+            for j in range(max_def):
+                vals_d = [a.ctx.deferred[j] if j < len(a.ctx.deferred) else None for a in join.arrivals]
+                if vals_d[0] is not None and all(v is vals_d[0] for v in vals_d):
+                    join.deferred_phis.append(None)
+                    ctx.deferred.append(vals_d[0])
+                else:
+                    dphi = phi_of(Rep.REF)
+                    join.deferred_phis.append(dphi)
+                    ctx.deferred.append(dphi)
+
+            for index in range(len(first_a.state.locals)):
+                vals = [a.state.locals[index] for a in join.arrivals]
+                owned_flags = [index in a.ctx.owned_locals for a in join.arrivals]
+                unbound_flags = [
+                    a.state.locals[index] is UNBOUND or index in a.ctx.maybe_unbound for a in join.arrivals]
+                stored = index in stores
+                if (
+                        not stored and
+                        all(v is vals[0] for v in vals) and
+                        all(o == owned_flags[0] for o in owned_flags) and
+                        all(u == unbound_flags[0] for u in unbound_flags)
+                ):
+                    st.locals.append(vals[0])
+                    if owned_flags[0]:
+                        ctx.owned_locals.add(index)
+                    if unbound_flags[0]:
+                        ctx.maybe_unbound.add(index)
+                    continue
+                all_bound = not any(unbound_flags)
+                reps = {v.rep for v in vals if isinstance(v, Value)}
+                predicted = stores.get(index) if looping else None
+                if predicted is not None and any(
+                        a.state.number(a.state.locals[index]) not in (None, predicted) for a in join.arrivals):
+                    predicted = None
+                if predicted is not None and any(
+                        isinstance(a.state.locals[index], Value) and
+                        index in a.ctx.owned_locals and
+                        any(e.value is a.state.locals[index] and not e.owned for e in a.state.stack)
+                        for a in join.arrivals
+                ):
+                    predicted = None
+                if not looping and all_bound and len(reps) == 1 and next(iter(reps)) is not Rep.REF and \
+                        not any(owned_flags):
+                    phi = join.local_phis[index] = phi_of(check.not_none(next(iter(reps))))
+                    st.locals.append(phi)
+                elif predicted is not None and all_bound:
+                    phi = join.local_phis[index] = phi_of(predicted)
+                    st.locals.append(phi)
+                else:
+                    phi = join.local_phis[index] = phi_of(Rep.REF)
+                    st.locals.append(phi)
+                    ctx.owned_locals.add(index)
+                    if any(unbound_flags):
+                        ctx.maybe_unbound.add(index)
+
+            join.entry_locals = list(st.locals)
+            join.opened = True
+            for arrival in join.arrivals:
+                body_feed(block.label, join, arrival)
+            if not looping:
+                for phi in target.phis:
+                    types_ = {v.type for v in phi.incoming}
+                    if len(types_) == 1:
+                        phi.type = next(iter(types_))
+            return st, ctx
+
+        init_ctx = check.not_none(self._inline)
+        if entry_looped:
+            start.term = Jump(target=body_edge(start, entry_label, self._state, init_ctx, two_way=False))
+        else:
+            entry_states[entry_label] = (self._state, init_ctx)
+
+        for block in order:
+            if block.label in joins:
+                st, ctx = body_open(block)
+            elif block.label in entry_states:
+                st, ctx = entry_states.pop(block.label)
+            else:
+                continue  # (unreachable: every predecessor left via Leave or _only_raises)
+            self._cur = body_blocks[block.label]
+            self._state = st
+            self._inline = ctx
+            ctx.in_loop = outer_in_loop or (block.label in in_loop_blocks)
+            if len(st.stack) != block.entry_depth:
+                raise NotInlinedError('body stack depth mismatch')
+
+            if self._only_raises(by_label, block):
                 self._cur.term = Leave(state=self._frame_state(block.instrs[0]))
-                return
+                continue
+
+            left_early = False
             for instr in block.instrs[:-1]:
                 if not self._body_instr(instr):
-                    return
-            st = self._state  # (a call spliced into the body leaves a state of its own behind it)
+                    left_early = True
+                    break
+            if left_early:
+                continue
+
+            st = self._state
+            ctx = check.not_none(self._inline)
+            if ctx.loop_callouts > max_loop_co:
+                max_loop_co = ctx.loop_callouts
+            if ctx.monomorphized:
+                any_mono = True
             last = block.instrs[-1]
             control = last.opinfo.control
-            resumable = self._inline is not None and self._inline.resumed is not None
+            resumable = ctx.resumed is not None
+
             if control == 'return':
                 if len(st.stack) != 1:
                     raise NotInlinedError('stack')
                 entry = st.stack.pop()
                 if entry.value.rep is not Rep.REF or entry.local is not None:
-                    result = Entry(entry.value)  # (a machine number: whatever object it becomes is the caller's)
+                    result = Entry(entry.value)
                 elif entry.owned:
                     result = entry
                 else:
                     result = Entry(self._owned(entry), owned=True)
-                exits.append(_Exit(self._cur, st, check.not_none(self._inline), result))
-                return
-            if control == 'next':
+                exits.append(_Exit(self._cur, st, ctx, result))
+            elif control == 'next':
                 if not self._body_instr(last):
-                    return
-                block = body[block.successors[0]]
-                continue
-            if control == 'jump' and last.opinfo.name != 'JUMP_BACKWARD':
-                block = body[block.successors[0]]
-                continue
-            if control != 'branch':
+                    continue
+                ctx = check.not_none(self._inline)
+                if ctx.loop_callouts > max_loop_co:
+                    max_loop_co = ctx.loop_callouts
+                if ctx.monomorphized:
+                    any_mono = True
+                self._cur.term = Jump(
+                    target=body_edge(self._cur, block.successors[0], self._state, ctx, two_way=False))
+            elif control == 'jump':
+                if last.opinfo.name == 'JUMP_BACKWARD':
+                    self._emit(BackEdge(instr=last, state=self._frame_state(last, next_instr=last)))
+                    ctx.done = True
+                    ctx.ran_python = True
+                self._cur.term = Jump(target=body_edge(self._cur, block.successors[0], st, ctx, two_way=False))
+            elif control == 'for_iter':
+                if not resumable:
+                    raise NotInlinedError('FOR_ITER')
+                st.types.clear()
+                ctx.done = True
+                ctx.ran_python = True
+                source = self._cur
+                state = self._frame_state(last)
+                kind = self._loop_kind(last)
+                if kind is None:
+                    it_v = st.stack[-1].value
+                    if it_v.type is not None and it_v.type in _ITER_LOOP_KINDS:
+                        kind = _ITER_LOOP_KINDS[it_v.type]
+                    elif isinstance(it_v, Phi) and it_v.incoming and (in_t := it_v.incoming[0].type) is not None:
+                        kind = _ITER_LOOP_KINDS.get(in_t)
+                exhausted_label, body_label = block.successors
+                body_state = st.copy()
+                body_edge_blk = self._graph.new_block('for body')
+                body_edge_blk.preds = [source]
+                body_edge_blk.loop = source.loop
+                body_state.stack.append(Entry(self._emit(IterItem(), block=body_edge_blk), owned=True))
+                body_edge_blk.term = Jump(
+                    target=body_edge(body_edge_blk, body_label, body_state, ctx, two_way=False))
+                exh_edge_blk = self._graph.new_block('for exhausted')
+                exh_edge_blk.preds = [source]
+                exh_edge_blk.loop = start.loop or (exhausted_label in in_loop_blocks)
+                exh_edge_blk.term = Jump(
+                    target=body_edge(exh_edge_blk, exhausted_label, st.copy(), ctx, two_way=False))
+                source.term = ForIter(
+                    instr=last,
+                    state=state,
+                    exhausted=exh_edge_blk,
+                    body=body_edge_blk,
+                    exhausted_at=by_label[exhausted_label].instrs[0],
+                    body_at=by_label[body_label].instrs[0],
+                    kind=kind,
+                )
+            elif control == 'branch':
+                taken, fall = block.successors
+                name = last.opinfo.name
+                top = st.stack[-1]
+                cond: Value
+                ways = (taken, fall)
+                given_up: Value | None = None
+                if name in ('POP_JUMP_IF_TRUE', 'POP_JUMP_IF_FALSE') and top.value.rep in (Rep.BOOL, Rep.REF):
+                    st.stack.pop()
+                    cond = top.value if top.value.rep is Rep.BOOL else self._emit(IsTrue(args=[top.value]))
+                    if name == 'POP_JUMP_IF_FALSE':
+                        ways = (fall, taken)
+                elif name in ('POP_JUMP_IF_NONE', 'POP_JUMP_IF_NOT_NONE') and top.value.rep is Rep.REF and \
+                        top.local is None:
+                    st.stack.pop()
+                    cond = self._emit(IsNone(args=[top.value]))
+                    if top.owned:
+                        if self._type_of(top) in NO_FINALIZER:
+                            self._emit(Close(args=[top.value]))
+                        else:
+                            given_up = top.value
+                    if name == 'POP_JUMP_IF_NOT_NONE':
+                        ways = (fall, taken)
+                elif resumable:
+                    self._cur.term = Leave(state=self._frame_state(last))
+                    continue
+                else:
+                    raise NotInlinedError(name)
+                source = self._cur
+                targets: list[Block] = []
+                for way_i, label in enumerate(ways):
+                    if given_up is not None and way_i == 1:
+                        edge = self._graph.new_block('edge')
+                        edge.preds = [source]
+                        edge.loop = source.loop
+                        edge_st = st.copy()
+                        edge_ctx = copy_ctx(ctx)
+                        saved = (self._cur, self._state, self._inline)
+                        self._cur, self._state, self._inline = edge, edge_st, edge_ctx
+                        try:
+                            self._release(last, [given_up], then=by_label[label].instrs[0])
+                            self._cur.term = Jump(
+                                target=body_edge(self._cur, label, self._state, edge_ctx, two_way=False))
+                        finally:
+                            self._cur, self._state, self._inline = saved
+                        targets.append(edge)
+                    else:
+                        targets.append(body_edge(source, label, st, ctx, two_way=True))
+                source.term = Branch(cond=cond, then=targets[0], orelse=targets[1])
+            else:
                 if not resumable:
                     raise NotInlinedError(last.opinfo.name)
-                self._cur.term = Leave(state=self._frame_state(last))  # (the interpreter's, from here)
-                return
+                self._cur.term = Leave(state=self._frame_state(last))
 
-            taken, fall = block.successors
-            name = last.opinfo.name
-            top = st.stack[-1]
-            cond: Value
-            ways = (taken, fall)
-            if name in ('POP_JUMP_IF_TRUE', 'POP_JUMP_IF_FALSE') and top.value.rep in (Rep.BOOL, Rep.REF):
-                # (what these two pop is True or False itself, whatever is known of it: `_branch`)
-                st.stack.pop()
-                cond = top.value if top.value.rep is Rep.BOOL else self._emit(IsTrue(args=[top.value]))
-                if name == 'POP_JUMP_IF_FALSE':
-                    ways = (fall, taken)
-            elif name in ('POP_JUMP_IF_NONE', 'POP_JUMP_IF_NOT_NONE') and top.value.rep is Rep.REF and \
-                    top.local is None:
-                st.stack.pop()
-                cond = self._emit(IsNone(args=[top.value]))
-                if top.owned:
-                    self._release(last, [top.value])  # (in a body: given up when the body is done)
-                if name == 'POP_JUMP_IF_NOT_NONE':
-                    ways = (fall, taken)
-            elif resumable:
-                self._cur.term = Leave(state=self._frame_state(last))  # (a branch on something else)
-                return
-            else:
-                raise NotInlinedError(name)
-            source = self._cur
-            held = check.not_none(self._inline)
-            targets = [self._graph.new_block('spliced') for _ in ways]
-            for target in targets:
-                target.preds = [source]
-                target.loop = source.loop
-            source.term = Branch(cond=cond, then=targets[0], orelse=targets[1])
-            for target, label in zip(targets, ways):
-                self._cur = target
-                self._state = st.copy()
-                # (what is held is held per way through the body)
-                self._inline = replace(held, owned_locals=set(held.owned_locals), deferred=list(held.deferred))
-                self._splice(body, body[label], exits)
-            return
+        return max_loop_co, any_mono
 
     def _meet(self, block: Block, ends: ta.Sequence[tuple[Block, State]]) -> State:
         """
@@ -2409,6 +3094,9 @@ def lift(
         watched: bool = False,
         despecialize: ta.AbstractSet[int] = frozenset(),
         calls: CallPlans = NO_CALL_PLANS,
+        plan_callee: ta.Callable[
+            [types.CodeType, Profile, DecodedCode], tuple[CallPlans, tuple[object, ...]],
+        ] | None = None,
         spliced: SplicedSites = NO_SPLICED_SITES,
         recording: Recording | None = None,
         speculates: bool = True,
@@ -2418,7 +3106,7 @@ def lift(
     return Lifter(
         code, decoded,
         nlocalsplus=nlocalsplus, profile=profile, profiles=profiles, observed=observed, dicts=dicts,
-        watched=watched, despecialize=despecialize, calls=calls, spliced=spliced, recording=recording,
-        speculates=speculates,
+        watched=watched, despecialize=despecialize, calls=calls, plan_callee=plan_callee, spliced=spliced,
+        recording=recording, speculates=speculates,
         runnable=runnable, calls_python=calls_python,
     ).lift()

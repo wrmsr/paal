@@ -186,7 +186,7 @@ class Emitter(Abstract):
     # for an instruction that calls something which may run Python, or raise
 
     @abc.abstractmethod
-    def call_out(self, instr: DecodedInstr, state: FrameState) -> None:
+    def call_out(self, instr: DecodedInstr, state: FrameState, *, take: int = 0) -> None:
         """
         Before a call that may run Python: the frame put in order as `state` has it - the operand stack in its
         slots, the stack pointer, and `instr` as the instruction being run. (Pending locals are given their objects
@@ -257,6 +257,12 @@ class Emitter(Abstract):
     @abc.abstractmethod
     def land(self, landing: Landing, state: FrameState) -> None:
         """Go on past a handler's match, with no exception made (ops.Landing). Ends the block being emitted."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def callee_periodic(self, instr: DecodedInstr, state: FrameState, cont: str) -> None:
+        """Slow path of an in-body BackEdge: lazily materialize callee chain, run periodic check, pop or resume."""
 
         raise NotImplementedError
 

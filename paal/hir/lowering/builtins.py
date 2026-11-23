@@ -2,14 +2,19 @@
 Instructions on objects of the builtin types: strs compared, a dict known to be empty, a truth read off the object,
 an item of a sequence by a machine int, a cell that holds what it held.
 """
+import collections
+
 from ... import _rt
 from ...cpy.layout import object_layout
 from ...mir.nodes import Ty
 from ...mir.nodes import Value as MirValue
 from ...utils import check
+from ..ir.ops import Contains
+from ..ir.ops import DictItem
 from ..ir.ops import GuardCell
 from ..ir.ops import GuardEmptyDict
 from ..ir.ops import Item
+from ..ir.ops import Length
 from ..ir.ops import StrEqual
 from ..ir.ops import Truth
 from .rules import Emitter
@@ -58,8 +63,11 @@ _SIZES: dict[type, int] = {
     list: _OBJ.var_size_offset,
     tuple: _OBJ.var_size_offset,
     bytes: _OBJ.var_size_offset,
+    bytearray: _OBJ.var_size_offset,
     str: _OBJ.unicode_length_offset,
     dict: _OBJ.dict_used_offset,
+    set: _OBJ.set_used_offset,
+    frozenset: _OBJ.set_used_offset,
 }
 
 
@@ -71,7 +79,50 @@ def _truth(e: Emitter, op: Truth) -> MirValue | None:
         # (!_PyLong_IsZero: the tag's sign bits)
         sign = b.and_(b.load(b.add(obj, _LONG['tag_offset']), ty=Ty.L), _OBJ.long_sign_mask)
         return b.cmp('cnel', sign, _OBJ.long_sign_zero, ty=Ty.W)
+    if op.kind is collections.deque:
+        size = check.not_none(b.call(e.helper('paal_deque_len'), [(Ty.L, obj)], ty=Ty.L))
+        return b.cmp('cnel', size, 0, ty=Ty.W)
     return b.cmp('cnel', b.load(b.add(obj, _SIZES[op.kind]), ty=Ty.L), 0, ty=Ty.W)
+
+
+@lowers(Length)
+def _length(e: Emitter, op: Length) -> MirValue | None:
+    b = e.b
+    obj = e.obj(op.args[0])
+    if op.kind is collections.deque:
+        size = check.not_none(b.call(e.helper('paal_deque_len'), [(Ty.L, obj)], ty=Ty.L))
+    elif op.kind is not None:
+        size = b.load(b.add(obj, _SIZES[op.kind]), ty=Ty.L)
+    else:
+        size = check.not_none(b.call(e.helper('paal_fast_len'), [(Ty.L, obj)], ty=Ty.L))
+    # Unsigned < compact_value_limit rejects both -1 (not a built-in sized container) and huge >= 2**30 lengths.
+    e.must(b.cmp('cultl', size, _LONG['compact_value_limit'], ty=Ty.W), check.not_none(op.state))
+    return size
+
+
+@lowers(DictItem)
+def _dict_item(e: Emitter, op: DictItem) -> MirValue | None:
+    b = e.b
+    item = check.not_none(b.call(
+        e.helper('paal_dict_get_exact'), [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))], ty=Ty.L))
+    e.must(b.cmp('cnel', item, 0, ty=Ty.W), check.not_none(op.state))
+    return b.sr_steal(item)
+
+
+@lowers(Contains)
+def _contains(e: Emitter, op: Contains) -> MirValue | None:
+    b = e.b
+    needle, haystack = e.obj(op.args[0]), e.obj(op.args[1])
+    if op.kind is str:
+        rc = check.not_none(b.call(e.helper('paal_contains_str'), [(Ty.L, haystack), (Ty.L, needle)], ty=Ty.W))
+    elif op.kind is frozenset:
+        rc = check.not_none(b.call(
+            e.helper('paal_contains_frozenset_pure'), [(Ty.L, haystack), (Ty.L, needle)], ty=Ty.W))
+    else:
+        check.state(op.kind is dict)
+        rc = check.not_none(b.call(e.helper('paal_contains_dict_exact'), [(Ty.L, haystack), (Ty.L, needle)], ty=Ty.W))
+        e.must(b.cmp('csgew', rc, 0, ty=Ty.W), check.not_none(op.state))
+    return b.cmp('ceqw' if op.negate else 'cnew', rc, 0, ty=Ty.W)
 
 
 _ITEMS: dict[type, str] = {tuple: 'paal_tuple_item', list: 'paal_list_item', str: 'paal_str_item'}

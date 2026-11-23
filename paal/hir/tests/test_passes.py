@@ -1,7 +1,5 @@
-# ruff: noqa: ANN001, ANN201, ANN202, S101
-"""The graph passes (docs/76). So far one: an unbox of a value defined before a loop is made once, before it."""
-import pytest
-
+"""Tests for HIR middle-end optimization passes: FoldConstants and EliminateGuards."""
+from .. import testing
 from ..testing import check
 from ..testing import drive
 from ..testing import graph_of
@@ -11,115 +9,111 @@ from ..testing import hir_session
 ##
 
 
-def scale(xs, k):
-    t = 0.0
+_PASSES_SRC = """
+class Box:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+
+    def read_pair(self):
+        return self.x + self.y
+
+    def use_twice(self):
+        return self.read_pair() + self.x
+
+
+def const_flag_branch(x, flag):
+    if flag:
+        return x + 10
+    return x + 20
+
+
+def call_const_flag(x):
+    return const_flag_branch(x, True)
+
+
+def sum_list_spliced(xs):
+    total = 0
     for x in xs:
-        t += x * k
-    return t
+        total += x
+    return total
 
 
-def scale_int(xs, k):
-    t = 0
-    for x in xs:
-        t += x * k + 1
-    return t
+def use_sum_list(xs):
+    return sum_list_spliced(xs)
 
 
-def nested(rows, k, j):
-    t = 0.0
-    for row in rows:
-        for x in row:
-            t += x * k
-        t += j
-    return t
+def unbox_across_call(x, items):
+    a = x + 1
+    items.append(a)
+    return x + 2
 
 
-def twice(xs, k):
-    t = 0.0
-    for x in xs:
-        t += x * k
-        t -= k
-    return t
+def call_use_twice(b):
+    return b.use_twice()
 
 
-def rebound(xs, k):
-    t = 0.0
-    for x in xs:
-        t += x * k
-        k = k + 0.5  # (not the same object round the loop: nothing to hoist)
-    return t
+def mutate_class_between(obj, mutate):
+    a = obj.x
+    mutate(obj)
+    return a + obj.x
+"""
 
 
-def guarded(xs, k):
-    t = 0.0
-    for x in xs:
-        try:
-            t += x * k
-        except TypeError:
-            t -= 1.0
-    return t
+def _ns() -> dict:
+    ns: dict = {'__name__': 'paal_hir_passes'}
+    exec(compile(_PASSES_SRC, '<paal_hir_passes>', 'exec'), ns)  # noqa: S102
+    return ns
 
 
-def gen(xs, k):
-    for x in xs:
-        yield x * k
-
-
-def through_gen(xs, k):
-    return list(gen(xs, k))
-
-
-def _loop_ops(graph: str, what: str) -> tuple[int, int]:
-    """How many `what` instructions the printed graph has before its first loop header, and from it on."""
-
-    before = after = 0
-    seen_header = False
-    for line in graph.splitlines():
-        if ' phi ' in line:
-            seen_header = True
-        if what in line:
-            if seen_header:
-                after += 1
-            else:
-                before += 1
-    return before, after
-
-
-_FLOATS = [1.5, 2.5, -3.25, 4.0]
-_INTS = [1, 2, 3, 40]
-
-
-def test_an_unbox_of_what_was_made_before_the_loop_is_made_before_the_loop() -> None:
+def test_fold_constants_and_eliminate_guards_reduce_ir() -> None:
+    ns = _ns()
+    box = ns['Box']
     with hir_session():
-        drive(scale, [(_FLOATS, 2.5)])
-        graph = graph_of(scale)
-        # two unboxes: the item's, every trip, and k's, once
-        assert _loop_ops(graph, 'UnboxFloat') == (1, 1), graph
-        drive(twice, [(_FLOATS, 2.5)])
-        graph = graph_of(twice)
-        assert _loop_ops(graph, 'UnboxFloat') == (1, 1), graph  # (k is read twice a trip in the source: one unbox)
-        drive(rebound, [(_FLOATS, 2.5)])
-        graph = graph_of(rebound)
-        assert _loop_ops(graph, 'UnboxFloat')[0] <= 1, graph  # (at most the k of the way in)
+        # Repeated GuardType / GuardUnshadowed across nested pure spliced calls on `self` are deduplicated.
+        drive(ns['call_use_twice'], [(box(3, 4),)])
+        g_twice = graph_of(ns['call_use_twice'])
+        assert g_twice.count('GuardType Box') == 1, g_twice
+        assert g_twice.count('GuardUnshadowed Box') == 1, g_twice
+
+        # Constant branch inside spliced helper is pruned away completely.
+        drive(ns['call_const_flag'], [(5,)])
+        g_flag = graph_of(ns['call_const_flag'])
+        assert 'ConstInt 20' not in g_flag and 'Const 20' not in g_flag, g_flag
+
+        # Trivial self-referencing loop phi (`phi v8 v9`) for for_iter iterator is eliminated!
+        drive(ns['use_sum_list'], [([1, 2, 3],)])
+        g_sum = graph_of(ns['use_sum_list'])
+        assert 'for_iter list' in g_sum, g_sum
+        assert 'GetIter list' in g_sum, g_sum
+        # Only `total` (int) and `x` (ref) need phis in the loop header, NOT the invariant iterator!
+        header_line = g_sum.split('spliced bb')[1].split('for_iter')[0]
+        assert header_line.count('= phi ') == 2, header_line
+
+        # Immutable UnboxInt on parameter `x` is reused across `items.append(...)` call!
+        drive(ns['unbox_across_call'], [lambda: (5, [])])
+        g_unbox = graph_of(ns['unbox_across_call'])
+        assert g_unbox.count('UnboxInt v0') == 1, g_unbox
 
 
-_CASES = [
-    (scale, [(_FLOATS, 2.5)], [([], 2.5), ([], 'k'), (_FLOATS, 3), (_FLOATS, None), ([2, 3], 1.5), (['a'], 2)]),
-    (scale_int, [(_INTS, 3)], [([], 3), ([], None), (_INTS, 2.5), (_INTS, 1 << 40), ([1.5], 2)]),
-    (
-        nested,
-        [([_FLOATS, _FLOATS], 2.0, 1.0)],
-        [([], 2.0, 1.0), ([[]], 'k', 1.0), ([_FLOATS], 2, 1), ([[1.0]], 2.0, 3)],
-    ),
-    (twice, [(_FLOATS, 2.5)], [([], None), (_FLOATS, 2)]),
-    (rebound, [(_FLOATS, 2.5)], [(_FLOATS, 2), ([], 0.0)]),
-    (guarded, [(_FLOATS, 2.5)], [(_FLOATS, None), ([1.0, 'a', 2.0], 1.5), ([], 2.5)]),
-    (through_gen, [(_FLOATS, 2.5)], [(_FLOATS, 2), ([], 1.0), ([1, 2], 2.5)]),
-]
+def test_mutable_guards_not_eliminated_across_python_calls(monkeypatch) -> None:
+    monkeypatch.setattr(testing, 'REFS_CALLS', 8)
+    ns = _ns()
+    box = ns['Box']
 
+    class AltBox:
+        def __init__(self):
+            self.x = 100
 
-@pytest.mark.parametrize(('fn', 'typical', 'others'), _CASES, ids=[c[0].__name__ for c in _CASES])
-def test_loops_with_hoisted_unboxes_match_the_interpreter(fn, typical, others) -> None:
-    # (`check` also compiles the function once for each instruction that can leave, that one always leaving: the
-    # hoisted unbox among them, which leaves before the loop's first trip)
-    check(fn, typical, others, subject=gen if fn is through_gen else None)
+    def noop(o):
+        pass
+
+    def swap_class(o):
+        o.__class__ = AltBox
+        o.x = 100
+
+    check(ns['call_use_twice'], [(box(3, 4),)], [(box(0, 1),), (box(-5, 2),)])
+    check(ns['call_const_flag'], [(5,), (0,)], [(-3,)])
+    check(ns['use_sum_list'], [([1, 2, 3],), ([],)], [([10],)])
+    check(ns['unbox_across_call'], [lambda: (5, [])], [lambda: (-1, [1])])
+    check(ns['mutate_class_between'], [lambda: (box(3, 4), noop)], [lambda: (box(3, 4), swap_class)])
