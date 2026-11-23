@@ -165,6 +165,8 @@ void
 paal_hir_direct_leave(PyThreadState *tstate, _PyInterpreterFrame *frame);
 PyObject *paal_hir_gen_ended(
     PyThreadState *tstate, PyGenObject *gen, PaalCodeState *code_state, PyObject *result);
+int paal_hir_send_ended(
+    PyThreadState *tstate, PyGenObject *gen, PaalCodeState *code_state, PyObject *result, PyObject **out);
 
 
 // hir: a spliced call's body that cannot go on - counted, and finished by the interpreter from the frame it never

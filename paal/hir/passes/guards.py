@@ -21,17 +21,24 @@ from ..ir.graphs import Jump
 from ..ir.graphs import Leave
 from ..ir.graphs import Return
 from ..ir.graphs import dominators
+from ..ir.ops import AllocInstance
 from ..ir.ops import BoolNot
 from ..ir.ops import BoolOf
 from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
+from ..ir.ops import BuildEmptyDict
+from ..ir.ops import BuildList
+from ..ir.ops import BuildTuple
+from ..ir.ops import CallC
+from ..ir.ops import CallRecord
 from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import ConstBool
 from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
 from ..ir.ops import Contains
+from ..ir.ops import CopyFreeVars
 from ..ir.ops import DictItem
 from ..ir.ops import Dup
 from ..ir.ops import FloatBinary
@@ -45,6 +52,7 @@ from ..ir.ops import GuardGlobal
 from ..ir.ops import GuardIs
 from ..ir.ops import GuardNoDict
 from ..ir.ops import GuardNoFrameObject
+from ..ir.ops import GuardTupleLen
 from ..ir.ops import GuardType
 from ..ir.ops import GuardUnshadowed
 from ..ir.ops import IntBinary
@@ -54,9 +62,11 @@ from ..ir.ops import IsInstanceKnown
 from ..ir.ops import IsNone
 from ..ir.ops import IsSame
 from ..ir.ops import IsTrue
+from ..ir.ops import IsTypeVersion
 from ..ir.ops import Item
 from ..ir.ops import IterItem
 from ..ir.ops import Length
+from ..ir.ops import ListAppend
 from ..ir.ops import LoadField
 from ..ir.ops import LoadLocal
 from ..ir.ops import LoadStack
@@ -69,11 +79,17 @@ from ..ir.ops import StoreLocal
 from ..ir.ops import StrEqual
 from ..ir.ops import SwapLocal
 from ..ir.ops import Truth
+from ..ir.ops import TupleItem
 from ..ir.ops import TypeOf
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
+from ..ir.ops import UnpackItem
+from ..ir.ops import UnpackList
+from ..ir.ops import VirtualEmptyDict
+from ..ir.ops import VirtualTuple
 from ..ir.ops import WeakrefGet
 from ..ir.values import Value
+from ..lifting.tracking import IMMUTABLE_TYPES
 from ..profiling.recording import Record
 from .base import Pass
 
@@ -108,6 +124,7 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     IsTrue,
     IsNone,
     IsSame,
+    IsTypeVersion,
     BoolOf,
     BoolNot,
     StrEqual,
@@ -120,6 +137,18 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     Contains,
     GetIter,
     IterItem,
+    BuildTuple,
+    BuildList,
+    BuildEmptyDict,
+    AllocInstance,
+    VirtualTuple,
+    VirtualEmptyDict,
+    ListAppend,
+    GuardTupleLen,
+    TupleItem,
+    UnpackList,
+    UnpackItem,
+    CopyFreeVars,
     IsInstanceKnown,
     LoadField,
     LoadTupleItem,
@@ -156,7 +185,9 @@ def _mutable_guard_key(op: Op) -> _GuardKey | None:
     if isinstance(op, GuardFunction):
         return (
             'func', id(op.func), op.version, id(op.code),
-            id(op.defaults) if op.defaults is not None else 0, op.own,
+            id(op.defaults) if op.defaults is not None else 0,
+            id(op.kwdefaults) if op.kwdefaults is not None else 0,
+            op.own,
         )
     if isinstance(op, GuardCell):
         return ('cell', id(op.cell), id(op.obj))
@@ -187,6 +218,7 @@ class EliminateGuards(Pass):
                 children[parent].append(b)
 
         seen_is: set[tuple[Value, int]] = set()
+        seen_imm_type: set[tuple[Value, int, int]] = set()
         seen_unbox: dict[tuple[type, Value], Op] = {}
         repl: dict[Value, Value] = {}
         changed = False
@@ -194,6 +226,7 @@ class EliminateGuards(Pass):
         def walk(b: Block) -> None:
             nonlocal changed
             added_is: list[tuple[Value, int]] = []
+            added_imm: list[tuple[Value, int, int]] = []
             added_unbox: list[tuple[type, Value]] = []
             kept: list[Op] = []
             for op in b.ops:
@@ -204,6 +237,16 @@ class EliminateGuards(Pass):
                         continue
                     seen_is.add(k)
                     added_is.append(k)
+                elif isinstance(op, GuardType) and op.cls in IMMUTABLE_TYPES:
+                    if op.args[0].type is op.cls:
+                        changed = True
+                        continue
+                    tk = (op.args[0], id(op.cls), op.version)
+                    if tk in seen_imm_type:
+                        changed = True
+                        continue
+                    seen_imm_type.add(tk)
+                    added_imm.append(tk)
                 elif isinstance(op, (UnboxInt, UnboxFloat)) and not op.maybe_null:
                     uk = (type(op), op.args[0])
                     prev = seen_unbox.get(uk)
@@ -219,6 +262,8 @@ class EliminateGuards(Pass):
                 walk(child)
             for k in added_is:
                 seen_is.discard(k)
+            for tk in added_imm:
+                seen_imm_type.discard(tk)
             for uk in added_unbox:
                 seen_unbox.pop(uk, None)
 
@@ -254,7 +299,7 @@ class EliminateGuards(Pass):
                     facts.add(key)
                     kept.append(op)
                 else:
-                    if type(op) not in _NON_CLOBBERING:
+                    if type(op) not in _NON_CLOBBERING and not (isinstance(op, (CallC, CallRecord)) and op.pure):
                         facts.clear()
                     kept.append(op)
             b.ops = kept

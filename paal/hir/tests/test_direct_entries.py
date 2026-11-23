@@ -385,6 +385,18 @@ class C(A):
         return self.n
 
 
+class D(A):
+    def step(self, x):
+        self.n += x + 3
+        return self.n
+
+
+class E(A):
+    def step(self, x):
+        self.n += x + 4
+        return self.n
+
+
 def calls(objs, n):
     t = 0
     for i in range(n):
@@ -403,6 +415,17 @@ def loops(n):
     for x in gen(n):
         t += x
     return t
+
+
+def deleg(n):
+    yield from gen(n)
+
+
+def sends(n):
+    t = 0
+    for x in deleg(n):
+        t += x
+    return t
 '''
 
 def prepare(name, mode):
@@ -411,15 +434,21 @@ def prepare(name, mode):
         from paal.testing import wait_jit_idle
         ns = {}
         exec(SRC, ns)
-        objs = [ns['A'](), ns['B'](), ns['C']()]
-        work = (lambda n: ns['calls'](objs, n)) if name == 'calls' else ns['loops']
+        objs = [ns['A'](), ns['B'](), ns['C'](), ns['D'](), ns['E']()]
+        work = (
+            (lambda n: ns['calls'](objs, n)) if name == 'calls' else
+            ns['sends'] if name == 'sends' else ns['loops']
+        )
         want = work(40)
         paal.install(threshold=2, engine='hir', direct_entries=mode != 'plain', hookless=mode == 'hookless')
         for _ in range(40):
             for _ in range(10):
                 work(40)
             wait_jit_idle(timeout=60.0)
-        kinds = {f: (paal.get_compiled_metadata(ns[f]) or {}).get('kind') for f in ('calls', 'loops', 'gen')}
+        kinds = {
+            f: (paal.get_compiled_metadata(ns[f]) or {}).get('kind')
+            for f in ('calls', 'loops', 'gen', 'deleg', 'sends')
+        }
         kinds['step'] = (paal.get_compiled_metadata(ns['A'].step) or {}).get('kind')
         print(json.dumps({'kinds': [name, mode, kinds]}), flush=True)
         return lambda: work(400)
@@ -427,7 +456,7 @@ def prepare(name, mode):
 
 out = {}
 try:
-    for name in ('calls', 'loops'):
+    for name in ('calls', 'loops', 'sends'):
         for mode in ('plain', 'direct', 'hookless'):
             fp = footprint.measure(prepare(name, mode))
             out[f'{name} {mode}'] = {
@@ -454,19 +483,26 @@ def test_unknown_callees_and_generators_are_entered_directly_where_the_runtime_w
     def ran(case: str, function: str) -> int:
         return out[case]['c'].get(function, 0)
 
-    # a method of three classes, called 1200 times: the runtime's general call each time - or none of it
-    assert ran('calls plain', 'paal_rt_call_py') > 1200 * 50, out['calls plain']
+    # a method of five classes (megamorphic, past 4-way PICs), called 2000 times: the runtime's general call each time
+    # - or none of it
+    assert ran('calls plain', 'paal_rt_call_py') > 2000 * 50, out['calls plain']
     # (the call of the work itself, once)
-    assert ran('calls direct', 'paal_rt_call_py') < 1200 * 2, out['calls direct']
-    assert ran('calls direct', 'paal_rt_eval_pushed_frame') < 1200 * 2, out['calls direct']
+    assert ran('calls direct', 'paal_rt_call_py') < 2000 * 2, out['calls direct']
+    assert ran('calls direct', 'paal_rt_eval_pushed_frame') < 2000 * 2, out['calls direct']
     # ... in a session with no hook as well (where every code has a monitoring table: paal's own counting)
-    assert ran('calls hookless', 'paal_rt_call_py') < 1200 * 2, out['calls hookless']
+    assert ran('calls hookless', 'paal_rt_call_py') < 2000 * 2, out['calls hookless']
     assert ran('loops hookless', 'paal_rt_gen_resume') < 400 * 5, out['loops hookless']
     # a generator resumed 400 times: the runtime's resume each time - or its ending alone, once
     assert ran('loops plain', 'paal_rt_gen_resume') > 400 * 50, out['loops plain']
     # (the first step or two of the work stepped: before its loop's code is entered)
     assert ran('loops direct', 'paal_rt_gen_resume') < 400 * 5, out['loops direct']
     assert ran('loops direct', 'paal_hir_gen_ended') > 0, out['loops direct']
+    # yield-from SEND resumed 400 times: paal_rt_gen_resume + paal_send bypassed completely by _send_stub!
+    assert ran('sends plain', 'paal_rt_gen_resume') > 400 * 80, out['sends plain']
+    assert ran('sends direct', 'paal_rt_gen_resume') < 400 * 5, out['sends direct']
+    assert ran('sends direct', 'paal_send') < 400 * 5, out['sends direct']
+    assert ran('sends direct', 'paal_hir_send_ended') > 0, out['sends direct']
+    assert ran('sends hookless', 'paal_rt_gen_resume') < 400 * 5, out['sends hookless']
     # (which functions ran, not how many instructions in all: what each compile makes of the loop varies more
     # between runs than a step's worth - x/callcost.py is where a call's and a step's cost are measured)
 
@@ -564,6 +600,66 @@ def chained(xs):
     return 'done'
 
 
+def sub_echo(n):
+    total = 0
+    for i in range(n):
+        got = yield i + total
+        if got is not None:
+            total += got
+    return total
+
+
+def outer_echo(n):
+    res = yield from sub_echo(n)
+    return ('ret', res)
+
+
+def drive_send_values(n, sent):
+    g = outer_echo(n)
+    out = []
+    try:
+        v = next(g)
+        out.append(v)
+        for s in sent:
+            v = g.send(s)
+            out.append(v)
+        while True:
+            out.append(next(g))
+    except StopIteration as e:
+        return out, e.value
+
+
+def sub_raise(xs):
+    for x in xs:
+        if x < 0:
+            raise ValueError(x)
+        yield x * 2
+    return 'ok'
+
+
+def outer_raise(xs):
+    res = yield from sub_raise(xs)
+    return res
+
+
+def drive_yield_from_raise(xs):
+    out = []
+    try:
+        for x in outer_raise(xs):
+            out.append(x)
+        return out, None
+    except ValueError as e:
+        return out, e.args
+
+
+def outer_non_gen(xs):
+    yield from xs
+
+
+def drain_non_gen(xs):
+    return drain(outer_non_gen(xs))
+
+
 def drain(it):
     out = []
     for x in it:
@@ -636,6 +732,9 @@ def test_unknown_callees_and_generator_loops_are_the_interpreters_on_every_way_o
         ('drain_evens', [([1, 2, 3, 4],)], [([],), ([1.5, 2.0],), (None,), ([2, 'a'],)]),
         ('drain_failing', [([1, 2],)], [([1, -2, 3],), ([],), (None,)]),
         ('drain_chained', [([1, 2, 3, 4],)], [([],), ([2, 'a'],)]),
+        ('drive_send_values', [(4, [10, 20, 30])], [(1, []), (3, [None, 5]), (4, [1, 'bad'])]),
+        ('drive_yield_from_raise', [([1, 2, 3],)], [([1, -2, 3],), ([],), ([1, 'a'],)]),
+        ('drain_non_gen', [([1, 2, 3],)], [((),), (range(4),), lambda: (ns['evens']([1, 2, 4]),)]),
         ('drain_broken', [([2, 4, 6, 8],)], [([],), ([1, 3],), ([6],)]),
         ('drain_twice', [([1, 2, 4],)], [([],)]),
     ]

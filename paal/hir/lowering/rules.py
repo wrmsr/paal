@@ -266,6 +266,18 @@ class Emitter(Abstract):
 
         raise NotImplementedError
 
+    @abc.abstractmethod
+    def oom(self) -> str:
+        """Cold block calling Py_FatalError on unrecoverable allocation failure (as BoxInt/GetIter use)."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def emit_pure_callee_raised(self, instr: DecodedInstr, state: FrameState) -> None:
+        """Cold error path of a pure C/record call inside a spliced body: push callee frame chain and unwind."""
+
+        raise NotImplementedError
+
 
 Rule: ta.TypeAlias = ta.Callable[[Emitter, ta.Any], MirValue | None]
 

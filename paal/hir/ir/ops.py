@@ -258,6 +258,23 @@ class GuardType(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True)
+class IsTypeVersion(Op):
+    """
+    Whether args[0] is an instance of exactly `cls` at `version`, as a flag (non-leaving): for polymorphic dispatch
+    where a mismatch branches to another planned type instead of leaving to the interpreter.
+    """
+
+    cls: type
+    version: int
+    rep: Rep | None = Rep.BOOL
+
+    ARG_REPS = (Rep.REF,)
+
+    def attrs(self) -> str:
+        return f'{class_name(self.cls)}@{self.version}'
+
+
+@dc.dataclass(eq=False, kw_only=True)
 class GuardUnshadowed(Op):
     """
     args[0], an instance of `cls` (guarded), has no attribute of its own of the name a method plan is for: its values
@@ -498,6 +515,7 @@ class GuardFunction(Op):
     version: int
     code: ta.Any
     defaults: tuple | None
+    kwdefaults: dict | None = None
     own: bool = False
 
     def attrs(self) -> str:
@@ -854,6 +872,7 @@ class CTarget(ta.NamedTuple):
     meth: int
     flags: int
     self_addr: int | None  # None: the receiver below the callable (a method descriptor's)
+    cls_addr: int = 0      # non-zero for METH_METHOD | METH_FASTCALL | METH_KEYWORDS (defining class)
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -872,12 +891,17 @@ class CallC(Call):
 
     method: bool
     target: CTarget | None = None
+    pure: bool = False
 
     MEETS = True
     SCRATCH = 10  # the argument vector (8), then the function's PyMethodDef and its self where they are read
 
     def attrs(self) -> str:
-        return f'{super().attrs()} {"method" if self.method else "builtin"}' + (' known' if self.target else '')
+        return (
+            f'{super().attrs()} {"method" if self.method else "builtin"}' +
+            (' known' if self.target else '') +
+            (' pure' if self.pure else '')
+        )
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -913,11 +937,16 @@ class CallRecord(Call):
 
     ctor: RecordCtor
     cell: int
+    pure: bool = False
 
     MEETS = True
+    SCRATCH = 8
 
     def attrs(self) -> str:
-        return f'{"record" if self.ctor.kind == "tuple" else self.ctor.kind} {super().attrs()}'
+        return (
+            f'{"record" if self.ctor.kind == "tuple" else self.ctor.kind} {super().attrs()}' +
+            (' pure' if self.pure else '')
+        )
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -1037,6 +1066,177 @@ class IterItem(Op):
     """Next item produced by an in-body ForIter, loaded from the lowering's iter-item slot: an owned reference."""
 
     rep: Rep | None = Rep.REF
+    ARG_REPS = ()
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class BuildTuple(Op):
+    """
+    Pure BUILD_TUPLE of up to 8 REF operands: steals owned operands and borrows non-owned ones via scratch without
+    touching the frame or running Python. Works both at top level and inside spliced bodies.
+    """
+
+    owned: tuple[bool, ...] = ()
+    rep: Rep | None = Rep.REF
+    type: type | None = tuple
+
+    SCRATCH = 8
+
+    def attrs(self) -> str:
+        return str(len(self.args))
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class BuildList(Op):
+    """
+    Pure BUILD_LIST of up to 8 REF operands: steals owned operands and borrows non-owned ones via scratch without
+    touching the frame or running Python. Works both at top level and inside spliced bodies.
+    """
+
+    owned: tuple[bool, ...] = ()
+    rep: Rep | None = Rep.REF
+    type: type | None = list
+
+    SCRATCH = 8
+
+    def attrs(self) -> str:
+        return str(len(self.args))
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class ListAppend(Op):
+    """Pure LIST_APPEND into an exact list (args[0]), stealing args[1] when `owned` is True; runs no Python."""
+
+    owned: bool = False
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class GuardTupleLen(Op):
+    """args[0] (guarded to be an exact tuple) has exactly `size` items; else leave through `state`."""
+
+    size: int
+
+    ARG_REPS = (Rep.REF,)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return str(self.size)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class TupleItem(Op):
+    """A new reference to item `index` of args[0], an exact tuple whose length has been guarded. Never leaves."""
+
+    index: int
+    rep: Rep | None = Rep.REF
+
+    ARG_REPS = (Rep.REF,)
+
+    def attrs(self) -> str:
+        return f'[{self.index}]'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class UnpackList(Op):
+    """
+    Unpack exact list args[0] of length `size` (<= 8) under its object lock into the lowering's scratch buffer
+    (reverse order: scratch[0] is item[size - 1], scratch[size - 1] is item[0]). Leaves through `state` on size
+    mismatch or lock contention; runs no Python.
+    """
+
+    size: int
+
+    ARG_REPS = (Rep.REF,)
+    LEAVES = True
+    SCRATCH = 8
+
+    def attrs(self) -> str:
+        return str(self.size)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class UnpackItem(Op):
+    """Owned stackref loaded from the lowering's scratch slot `index` immediately after `UnpackList`."""
+
+    index: int
+    rep: Rep | None = Rep.REF
+
+    ARG_REPS = ()
+
+    def attrs(self) -> str:
+        return f'[{self.index}]'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class CopyFreeVars(Op):
+    """COPY_FREE_VARS in line: copy `count` closure cells from `frame->f_funcobj` into `localsplus[base:]`."""
+
+    count: int
+    base: int
+
+    ARG_REPS = ()
+
+    def attrs(self) -> str:
+        return f'{self.count} @{self.base}'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class BuildEmptyDict(Op):
+    """Allocate a fresh empty `dict` via `PyDict_New()`. Runs no Python."""
+
+    rep: Rep | None = Rep.REF
+    type: type | None = dict
+
+    ARG_REPS = ()
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class AllocInstance(Op):
+    """
+    Allocate a fresh uninitialized instance of heap class `cls` (`tp->tp_alloc(tp, 0)` via `paal_alloc_instance`).
+    Returns an owned reference; on OOM (NULL), unwinds with MemoryError at `instr`. Runs no Python.
+    """
+
+    cls: type
+    instr: DecodedInstr
+    rep: Rep | None = Rep.REF
+
+    ARG_REPS = ()
+
+    def attrs(self) -> str:
+        return self.cls.__name__
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class VirtualTuple(Op):
+    """
+    Compile-time virtual `*args` tuple inside a spliced body: emits zero hot-path instructions; folded by `Truth`,
+    `Length`, `Item`, `UnpackSequence`, and `CALL_FUNCTION_EX`, and materialized on demand only on cold leave/push
+    paths (or if the tuple escapes).
+    """
+
+    rep: Rep | None = Rep.REF
+    type: type | None = tuple
+
+    SCRATCH = 8
+
+    def attrs(self) -> str:
+        return str(len(self.args))
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class VirtualEmptyDict(Op):
+    """
+    Compile-time virtual empty `**kwargs` dict inside a spliced body: emits zero hot-path instructions; folded by
+    `Truth`, `Length`, and `GuardEmptyDict`, and materialized via `PyDict_New()` only on cold leave/push paths (or
+    if the dict escapes).
+    """
+
+    rep: Rep | None = Rep.REF
+    type: type | None = dict
+
     ARG_REPS = ()
 
 

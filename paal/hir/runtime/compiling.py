@@ -47,6 +47,7 @@ from ..lowering import generic
 from ..lowering.entries import CALL_FOUND
 from ..lowering.entries import CALL_KNOWN
 from ..lowering.entries import FOR_ITER_STUB
+from ..lowering.entries import SEND_STUB
 from ..lowering.entries import stubs
 from ..lowering.mirlowering import Lowerer
 from ..lowering.sitewords import SiteWords
@@ -328,6 +329,7 @@ def generate(
         helpers[CALL_KNOWN] = entries.known
         helpers[CALL_FOUND] = entries.found
         helpers[FOR_ITER_STUB] = entries.for_iter
+        helpers[SEND_STUB] = entries.send
     lowerer = Lowerer(
         graph,
         code,

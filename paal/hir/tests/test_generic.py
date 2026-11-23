@@ -193,6 +193,6 @@ def test_what_is_left_as_it_is_is_run_by_this_engines_rule() -> None:
         for fn, typical, _ in _CASES:
             drive(fn, typical)
         graphs = {fn.__name__: graph_of(fn) for fn, _, _ in _CASES}
-    assert 'Generic BUILD_LIST' in graphs['built'], graphs['built']
-    assert 'Generic UNPACK_SEQUENCE' in graphs['unpacked'], graphs['unpacked']
+    assert 'Generic BUILD_SET' in graphs['built'], graphs['built']
+    assert 'Generic LIST_EXTEND' in graphs['merged'], graphs['merged']
     assert 'Generic CALL_FUNCTION_EX' in graphs['spread'], graphs['spread']

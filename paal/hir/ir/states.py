@@ -56,6 +56,9 @@ class CalleeFrame:
     next_offset: int = -1
     # whether an extra NULL is pushed after the call's result on resuming this frame (method-form LOAD_ATTR property)
     push_null: bool = False
+    # newly allocated instance for a constructor splice (outermost frame only): returned on normal interpreter finish
+    # of `__init__` (which returns None) and closed on exception
+    ctor_inst: Value | None = None
 
     def chain(self) -> list[CalleeFrame]:
         """The spliced frames from outermost (depth 1) to this innermost one."""
@@ -71,6 +74,8 @@ class CalleeFrame:
     def values(self) -> ta.Iterator[Value]:
         if self.parent is not None:
             yield from self.parent.values()
+        if self.ctor_inst is not None:
+            yield self.ctor_inst
         for v in self.locals:
             if v is not None:
                 yield v
@@ -90,6 +95,7 @@ class CalleeFrame:
             self.parent.replaced(repl) if self.parent is not None else None,
             self.next_offset,
             self.push_null,
+            repl.get(self.ctor_inst, self.ctor_inst) if self.ctor_inst is not None else None,
         )
 
 

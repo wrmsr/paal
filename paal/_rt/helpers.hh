@@ -58,14 +58,15 @@ paal_feedback_note_type(PyObject *tagged);
 
 // The words a probe keeps (paal.hir.profiling, docs/84), where they change: generated code tests in line that a
 // word already holds what it sees now, and comes here when it does not. One word - nothing seen (0) takes `value`,
-// anything else becomes "several" (1) - and two: the first thing seen, and the second or "several". `a_type`: the
-// value is a type's address (marks in its low three bits or not), noted as it is first kept. No Python is run, no
-// object allocated, and the thread state is not let go of: the frame need not be in order.
+// anything else becomes "several" (1) - and four: up to four distinct things seen, or "several" (1) in the fourth
+// word once a fifth is seen. `a_type`: the value is a type's address (marks in its low three bits or not), noted as
+// it is first kept. No Python is run, no object allocated, and the thread state is not let go of: the frame need not
+// be in order.
 void
 paal_profile_seen(uint64_t *word, uintptr_t value, long a_type);
 
 void
-paal_profile_seen_two(uint64_t *words, uintptr_t value);
+paal_profile_seen_four(uint64_t *words, uintptr_t value);
 
 // What a call called (paal.hir.profiling.kinds.callees, which says what each form is and reads them back): the
 // callable put in the form its word keeps - a function's code object; a bound method's function's code object,
@@ -76,8 +77,8 @@ void
 paal_profile_callee(uint64_t *word, PyObject *callable);
 
 // What an attribute was read from (paal.hir.profiling.kinds.receivers): the owner's type - or, an owner that is
-// itself a class, the class, marked 2 - kept in two words as paal_profile_seen_two keeps them. Generated code comes
-// here unless the owner is an instance of the type the first word already holds.
+// itself a class, the class, marked 2 - kept in four words as paal_profile_seen_four keeps them. Generated code
+// comes here unless the owner is an instance of the type the first word already holds.
 void
 paal_profile_owner(uint64_t *words, PyObject *owner);
 

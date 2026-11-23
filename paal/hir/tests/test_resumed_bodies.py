@@ -425,8 +425,8 @@ def tagged(s, x):
     with hir_session():
         drive(use, [(scale(3), 2)])
         graph = graph_of(use)
-        # (the two positional calls are their bodies, a default a constant; the keyword call is a call)
-        assert graph.count('GuardFunction') == 2 and 'Const 1  <int>' in graph, graph
+        # (all three calls - including the keyword call - are spliced, with defaults as constants)
+        assert graph.count('GuardFunction') == 3 and 'Const 1  <int>' in graph, graph
         assert use(scale(3), 2) == 7 + 16 + 8
         # the defaults assigned: the function is not the one the bodies were made from
         scale.by.__defaults__ = (100, None)

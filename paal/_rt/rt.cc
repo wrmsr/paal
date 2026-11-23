@@ -1939,6 +1939,32 @@ paal_hir_gen_ended(PyThreadState *tstate, PyGenObject *gen, PaalCodeState *code_
 }
 
 
+// hir's SEND stub (lowering.entries) resumed a generator's compiled code and it returned, raised, or deopted:
+// finish as paal_rt_gen_resume does (0: yielded *out, 1: returned *out, -1: raised).
+int
+paal_hir_send_ended(
+    PyThreadState *tstate,
+    PyGenObject *gen,
+    PaalCodeState *code_state,
+    PyObject *result,
+    PyObject **out)
+{
+    _PyInterpreterFrame *frame = &gen->gi_iframe;
+    if (result == PAAL_DEOPT_SENTINEL) {
+        result = paal_rt_resume_in_interpreter(tstate, frame, code_state);
+    }
+    else {
+        tstate->current_frame = frame->previous;
+        _PyEval_FrameClearAndPop(tstate, frame);
+    }
+    *out = result;
+    if (result == nullptr) {
+        return -1;
+    }
+    return FRAME_STATE_SUSPENDED(gen->gi_frame_state) ? 0 : 1;
+}
+
+
 PyObject *
 paal_rt_eval_pushed_frame_known(PyThreadState *tstate, _PyInterpreterFrame *frame, PaalCodeState *code_state)
 {
@@ -2162,6 +2188,7 @@ paal_rt_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("frame_localsplus_offset", offsetof(_PyInterpreterFrame, localsplus));
     PAAL_LAYOUT("frame_stackpointer_offset", offsetof(_PyInterpreterFrame, stackpointer));
     PAAL_LAYOUT("frame_instr_ptr_offset", offsetof(_PyInterpreterFrame, instr_ptr));
+    PAAL_LAYOUT("frame_funcobj_offset", offsetof(_PyInterpreterFrame, f_funcobj));
     PAAL_LAYOUT("cell_ref_offset", offsetof(PyCellObject, ob_ref));
     PAAL_LAYOUT("frame_frame_obj_offset", offsetof(_PyInterpreterFrame, frame_obj));
     PAAL_LAYOUT("codeunit_size", sizeof(_Py_CODEUNIT));
@@ -2193,6 +2220,8 @@ paal_rt_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     // (PyCFunctionObject), a method descriptor (PyMethodDescrObject), their PyMethodDef's function and flags, and the
     // C-stack soft limit the METH_O / METH_NOARGS shapes check as CPython's CALL_BUILTIN_O does
     PAAL_LAYOUT("method_descr_type_addr", reinterpret_cast<uintptr_t>(&PyMethodDescr_Type));
+    PAAL_LAYOUT("cmethod_type_addr", reinterpret_cast<uintptr_t>(&PyCMethod_Type));
+    PAAL_LAYOUT("cmethod_class_offset", offsetof(PyCMethodObject, mm_class));
     PAAL_LAYOUT("cfunction_ml_offset", offsetof(PyCFunctionObject, m_ml));
     PAAL_LAYOUT("cfunction_self_offset", offsetof(PyCFunctionObject, m_self));
     PAAL_LAYOUT("method_descr_method_offset", offsetof(PyMethodDescrObject, d_method));
@@ -2204,9 +2233,12 @@ paal_rt_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("meth_noargs", METH_NOARGS);
     PAAL_LAYOUT("meth_fastcall", METH_FASTCALL);
     PAAL_LAYOUT("meth_keywords", METH_KEYWORDS);
+    PAAL_LAYOUT("meth_method", METH_METHOD);
     PAAL_LAYOUT("function_code_offset", offsetof(PyFunctionObject, func_code));
     PAAL_LAYOUT("function_globals_offset", offsetof(PyFunctionObject, func_globals));
     PAAL_LAYOUT("function_defaults_offset", offsetof(PyFunctionObject, func_defaults));
+    PAAL_LAYOUT("function_kwdefaults_offset", offsetof(PyFunctionObject, func_kwdefaults));
+    PAAL_LAYOUT("function_closure_offset", offsetof(PyFunctionObject, func_closure));
     PAAL_LAYOUT("function_builtins_offset", offsetof(PyFunctionObject, func_builtins));
     PAAL_LAYOUT("function_version_offset", offsetof(PyFunctionObject, func_version));
     // a code object's own monitoring - sys.monitoring.set_local_events - which a body spliced into a caller must
@@ -3851,7 +3883,8 @@ paal_rt_plan_ctor_alloc(PyObject *module, PyObject *arg)
         Py_RETURN_FALSE;
     }
     PyTypeObject *tp = reinterpret_cast<PyTypeObject *>(arg);
-    if (Py_TYPE(tp) != &PyType_Type || tp->tp_new != PyBaseObject_Type.tp_new || tp->tp_alloc != PyType_GenericAlloc ||
+    if ((Py_TYPE(tp) != &PyType_Type && Py_TYPE(tp)->tp_call != PyType_Type.tp_call) ||
+            tp->tp_new != PyBaseObject_Type.tp_new || tp->tp_alloc != PyType_GenericAlloc ||
             (tp->tp_flags & (Py_TPFLAGS_HEAPTYPE | Py_TPFLAGS_IS_ABSTRACT)) != Py_TPFLAGS_HEAPTYPE ||
             tp->tp_finalize != nullptr || tp->tp_del != nullptr) {
         Py_RETURN_FALSE;

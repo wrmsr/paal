@@ -221,3 +221,19 @@ class Lifting(Abstract):
         """`instr`'s work has been done by the instruction before it: it is lifted as nothing."""
 
         raise NotImplementedError
+
+    @abc.abstractmethod
+    def split_polymorphic(
+            self,
+            arms: ta.Sequence[tuple[ta.Callable[[], Value] | None, ta.Callable[[], bool], str]],
+            *,
+            join_note: str = 'poly join',
+    ) -> bool:
+        """
+        Split the current block across 2 or more arms: each arm except the last provides `make_cond` (evaluated in
+        the dispatch chain; true enters that arm, false proceeds to the next check); the last arm's `make_cond` is
+        None (the else branch). Merges all arm end states into a join block; rolls back completely and returns False
+        if any arm fails.
+        """
+
+        raise NotImplementedError

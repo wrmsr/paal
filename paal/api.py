@@ -64,9 +64,8 @@ def set_default_hookless(hookless: bool) -> None:
     _default_hookless = hookless
 
 
-# ... and whether such installs give compiled functions direct entries (docs/80), for the same harness
-# (--direct-entries) - while that is a switch at all.
-_default_direct_entries: bool = False
+# ... and whether such installs give compiled functions direct entries (docs/80): None defaults to True for hir.
+_default_direct_entries: bool | None = None
 
 
 def set_default_direct_entries(direct_entries: bool) -> None:
@@ -119,7 +118,10 @@ def install(
     # caller calls with the call's window - the callee makes its frame, where the runtime made it and asked its eight
     # questions first. A switch while it soaks: then on, and gone. Not with call_stats, which counts every call.
     if direct_entries is None:
-        direct_entries = _default_direct_entries and hasattr(eng, 'direct_entries')
+        direct_entries = (
+            (_default_direct_entries if _default_direct_entries is not None else True) and
+            hasattr(eng, 'direct_entries')
+        )
     if direct_entries and not hasattr(eng, 'direct_entries'):
         raise ValueError('direct_entries=True is for the hir engine (engine="hir")')
     if hasattr(eng, 'direct_entries'):

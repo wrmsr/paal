@@ -30,10 +30,14 @@ from ..ir.ops import IntToFloat
 from ..ir.ops import IsNone
 from ..ir.ops import IsSame
 from ..ir.ops import IsTrue
+from ..ir.ops import IsTypeVersion
 from ..ir.ops import Null
 from ..ir.ops import Op
+from ..ir.ops import Truth
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
+from ..ir.ops import VirtualEmptyDict
+from ..ir.ops import VirtualTuple
 from ..ir.values import Value
 from .base import Pass
 
@@ -62,10 +66,13 @@ _DEAD_PURE = (
     IsSame,
     IsNone,
     IsTrue,
+    IsTypeVersion,
     BoolNot,
     IntCompare,
     FloatCompare,
     IntToFloat,
+    VirtualTuple,
+    VirtualEmptyDict,
 )
 
 
@@ -206,6 +213,11 @@ class FoldConstants(Pass):
                     a = op.args[0]
                     if isinstance(a, Const) and a.obj is op.obj:
                         drop_only = True
+                elif isinstance(op, Truth):
+                    a = op.args[0]
+                    if isinstance(a, Const) and type(a.obj) in (int, bool, str, bytes, tuple, frozenset, type(None)):
+                        folded = graph.add(ConstBool(value=bool(a.obj)))
+                        new_ops.append(ta.cast(Op, folded))
 
                 if folded is not None:
                     repl[op] = folded

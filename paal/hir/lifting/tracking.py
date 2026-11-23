@@ -4,8 +4,10 @@ of those values, and - inside a body spliced in - what the body holds. The lifte
 and write these.
 """
 import dataclasses as dc
+import re
 import types
 import typing as ta
+import weakref
 
 from ...utils.dataclasses import replace
 from ..ir.reps import Rep
@@ -59,11 +61,17 @@ class State:
     ints: dict[Value, Value]    # an object -> its value as a machine int, where that is known here
     floats: dict[Value, Value]  # ... as a double
     # an object -> the type a guard has found it to be an instance of, and the version it found the type at: good
-    # until Python runs (which may change the type)
+    # until Python runs (which may change the type) - except for IMMUTABLE_TYPES, which never change
     types: dict[Value, TypeFact] = dc.field(default_factory=dict)
     # a pending local -> the flag that says whether its number is its value now (FrameState.live), where that is not
     # simply so
     live: dict[int, Value] = dc.field(default_factory=dict)
+    # a polymorphic Phi(Const(fn1), ...) -> ((fn1, owner, TypeFact1), ...): cleared whenever Python runs so
+    # polymorphic CALL dispatch can restore the exact receiver TypeFact inside each specialized arm
+    poly_types: dict[Value, tuple[tuple[object, Value, TypeFact], ...]] = dc.field(default_factory=dict)
+    # Python has run while cached non-pending locals remain in `locals`: emit GuardNoFrameObject lazily before the
+    # next read of a cached local, droppable store, or multi-predecessor join (eliminates back-to-back frame guards)
+    needs_frame_guard: bool = False
 
     def copy(self) -> State:
         return State(
@@ -73,7 +81,13 @@ class State:
             dict(self.floats),
             dict(self.types),
             dict(self.live),
+            dict(self.poly_types),
+            self.needs_frame_guard,
         )
+
+    def clear_types(self) -> None:
+        self.types = {k: v for k, v in self.types.items() if v.cls in IMMUTABLE_TYPES}
+        self.poly_types.clear()
 
     def number(self, v: Local) -> Rep | None:
         """The kind of machine number a local being this is known to be, if it is known to be one."""
@@ -142,13 +156,23 @@ class Inline:
     # enclosing spliced body's CalleeFrame snapshot at this nested call site (depth > 1), with its operand stack
     # truncated below this call's window
     parent_frame: CalleeFrame | None = None
+    # newly allocated instance for a constructor splice (returned instead of `__init__`'s None)
+    ctor_inst: Value | None = None
 
+
+_CMETHOD_TYPE: type = type(re.compile('').match)
+
+# static C builtin types that are immutable (Py_TPFLAGS_IMMUTABLETYPE) and non-heap: neither `__class__` on any
+# instance nor the class's own dict/version tag can ever change during the process's life.
+IMMUTABLE_TYPES = frozenset({
+    int, float, bool, str, bytes, bytearray, complex, type(None),
+    list, tuple, dict, set, frozenset, range, slice,
+    weakref.ref, types.FunctionType, types.MethodType, types.BuiltinFunctionType,
+    types.MethodDescriptorType, _CMETHOD_TYPE,
+})
 
 # the types an object of which is of that type for good: `__class__` cannot be assigned
-_FIXED_TYPES = frozenset({
-    int, float, bool, str, bytes, complex, type(None), tuple, frozenset,
-    types.FunctionType, types.BuiltinFunctionType,
-})
+_FIXED_TYPES = IMMUTABLE_TYPES
 
 
 def fixed_type(obj: object) -> type | None:
@@ -165,14 +189,16 @@ def fixed_type(obj: object) -> type | None:
 def is_definition(obj: object) -> bool:
     """
     What a global is taken to stay, and so is read as a constant behind a guard (`_load_global`): a function, a
-    builtin, a module, a class. Asked of the object's exact type - `isinstance` would ask the object for its
-    `__class__`, which a program's object may answer with code of its own (and a mock with a lie).
+    bound Python method, a builtin, a module, a class. Asked of the object's exact type - `isinstance` would ask the
+    object for its `__class__`, which a program's object may answer with code of its own (and a mock with a lie).
     """
 
     tp = type(obj)
     return (
         tp is types.FunctionType or
+        (tp is types.MethodType and type(ta.cast(types.MethodType, obj).__func__) is types.FunctionType) or
         tp is types.BuiltinFunctionType or
+        tp is _CMETHOD_TYPE or
         tp is types.ModuleType or
         issubclass(tp, type)
     )

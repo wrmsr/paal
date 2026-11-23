@@ -292,10 +292,21 @@ def _c_convention(
         cself: MirValue,
         args: list[MirValue],
         otherwise: str,
+        *,
+        cls_addr: int = 0,
 ) -> MirValue:
-    """The call of a C function whose PyMethodDef has exactly `flags`, one of the four conventions."""
+    """The call of a C function whose PyMethodDef has exactly `flags`, one of the five conventions."""
 
     b = e.b
+    if cls_addr and flags == (_OBJ.meth_method | _OBJ.meth_fastcall | _OBJ.meth_keywords):
+        for k, a in enumerate(args):
+            b.store(a, b.add(e.scratch, 8 * k), ty=Ty.L)
+        return check.not_none(b.call(
+            meth,
+            [(Ty.L, cself), (Ty.L, MirConst(cls_addr)), (Ty.L, e.scratch),
+             (Ty.L, MirConst(len(args))), (Ty.L, MirConst(0))],
+            ty=Ty.L,
+        ))
     if flags in (_OBJ.meth_fastcall, _OBJ.meth_fastcall | _OBJ.meth_keywords):
         for k, a in enumerate(args):
             b.store(a, b.add(e.scratch, 8 * k), ty=Ty.L)
@@ -319,6 +330,26 @@ def _call_c(e: Emitter, op: CallC) -> MirValue | None:
     # below it - then its PyMethodDef's flags, which pick the convention. What the guards refuse is the callable's
     # vectorcall. The arguments are lent either way, and the result or NULL meets in one place.
     b = e.b
+    if op.pure:
+        pure_target = check.not_none(op.target)
+        state = check.not_none(op.state)
+        args = [e.obj(a) for a in op.args[2:]]
+        cself = e.obj(op.args[1]) if pure_target.self_addr is None else MirConst(pure_target.self_addr)
+        res = _c_convention(
+            e, pure_target.flags, e.fn(pure_target.meth), cself, args, e.leave(state), cls_addr=pure_target.cls_addr)
+        ok = e.cont()
+        err = e.cont(cold=True)
+        b.jnz_nonnull(res, ok, err)
+        b.block(err, cold=True)
+        if state.callee is not None:
+            e.emit_pure_callee_raised(op.instr, state)
+        else:
+            exc = check.not_none(b.call(e.helper('PyErr_GetRaisedException'), [], ty=Ty.L))
+            e.call_out_aside(op.instr, state)
+            b.call(e.helper('PyErr_SetRaisedException'), [(Ty.L, exc)], ty=None)
+            b.jmp(e.raised(op.instr, state))
+        b.block(ok)
+        return b.sr_steal(res)
     state, n_in, window = _window(e, op)
     nargs = op.instr.oparg
     args = [e.obj(a) for a in op.args[2:]]
@@ -327,7 +358,7 @@ def _call_c(e: Emitter, op: CallC) -> MirValue | None:
     target = op.target
     if target is not None:
         cself = e.obj(op.args[1]) if target.self_addr is None else MirConst(target.self_addr)
-        res = _c_convention(e, target.flags, e.fn(target.meth), cself, args, vectorcall)
+        res = _c_convention(e, target.flags, e.fn(target.meth), cself, args, vectorcall, cls_addr=target.cls_addr)
         b.store(res, e.meet, ty=Ty.L)
         b.jmp(done)
     else:
@@ -505,6 +536,50 @@ def _call_record(e: Emitter, op: CallRecord) -> MirValue | None:
     # error leaves it the frame's.
     b = e.b
     ctor = op.ctor
+    if op.pure:
+        state = check.not_none(op.state)
+        callee = e.obj(op.args[0])
+        miss = e.leave(state)
+        current, handled, made = e.cont(), e.cont(), e.cont()
+        err = e.cont(cold=True)
+        version = b.load_u32(b.add(callee, _TYPE['version_offset']))
+        b.jnz(b.cmp('ceqw', version, ctor.version, ty=Ty.W), current, miss)
+        b.block(current)
+        if ctor.meta_addr:
+            its, as_it_was = e.cont(), e.cont()
+            b.jnz(b.cmp('ceql', _type(e, callee), ctor.meta_addr, ty=Ty.W), its, miss)
+            b.block(its)
+            meta_version = b.load_u32(b.copy(ctor.meta_addr + _TYPE['version_offset']))
+            b.jnz(b.cmp('ceqw', meta_version, ctor.meta_version, ty=Ty.W), as_it_was, miss)
+            b.block(as_it_was)
+        for k, arg in enumerate(op.args[2:]):
+            b.store(e.val(arg), b.add(e.scratch, 8 * k), ty=Ty.L)
+        if ctor.kind == 'dataclass':
+            res = check.not_none(b.call(
+                e.helper('paal_new_dataclass'),
+                [(Ty.L, callee), (Ty.L, e.scratch), (Ty.L, MirConst(ctor.nfields)),
+                 (Ty.L, MirConst(ctor.stores_addr)), (Ty.L, MirConst(ctor.new_fn_addr)),
+                 (Ty.L, MirConst(ctor.new_code_addr)), (Ty.L, MirConst(ctor.cell_addr))],
+                ty=Ty.L))
+        else:
+            res = check.not_none(b.call(
+                e.helper('paal_new_tuple_record'),
+                [(Ty.L, callee), (Ty.L, e.scratch), (Ty.L, MirConst(ctor.nfields)),
+                 (Ty.L, MirConst(ctor.new_fn_addr)), (Ty.L, MirConst(ctor.new_code_addr)), (Ty.L, MirConst(op.cell))],
+                ty=Ty.L))
+        b.jnz(b.cmp('ceql', res, 1, ty=Ty.W), miss, handled)
+        b.block(handled)
+        b.jnz_nonnull(res, made, err)
+        b.block(err, cold=True)
+        if state.callee is not None:
+            e.emit_pure_callee_raised(op.instr, state)
+        else:
+            exc = check.not_none(b.call(e.helper('PyErr_GetRaisedException'), [], ty=Ty.L))
+            e.call_out_aside(op.instr, state)
+            b.call(e.helper('PyErr_SetRaisedException'), [(Ty.L, exc)], ty=None)
+            b.jmp(e.raised(op.instr, state))
+        b.block(made)
+        return b.sr_steal(res)
     state, n_in, window = _window(e, op)  # (the allocation may collect: the window is the frame's meanwhile)
     callee = e.obj(op.args[0])
     miss = e.cont(cold=True)

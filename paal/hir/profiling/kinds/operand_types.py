@@ -51,6 +51,7 @@ WATCHED: frozenset[str] = frozenset({
     'LOAD_SUPER_ATTR',  # (the global `super`, the class, self)
     'STORE_SUBSCR',  # (value, container, key)
     'GET_ITER',  # (iterable)
+    'UNPACK_SEQUENCE',  # (sequence)
 })
 
 

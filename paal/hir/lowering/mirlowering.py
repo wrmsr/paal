@@ -97,6 +97,8 @@ from ..ir.ops import StoreLocal
 from ..ir.ops import SwapLocal
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
+from ..ir.ops import VirtualEmptyDict
+from ..ir.ops import VirtualTuple
 from ..ir.reps import Rep
 from ..ir.states import CalleeFrame
 from ..ir.states import FrameState
@@ -477,6 +479,34 @@ class Lowerer(Emitter):
     def land(self, landing: Landing, state: FrameState) -> None:
         self._land(landing, state)
 
+    def oom(self) -> str:
+        return self._out_of_memory()
+
+    def emit_pure_callee_raised(self, instr: DecodedInstr, state: FrameState) -> None:
+        b = self._b
+        exc = check.not_none(b.call(self.helper('PyErr_GetRaisedException'), [], ty=Ty.L))
+        self._begin_callee_call_out(state, aside=True, saved_exc=exc)
+        ac = check.not_none(self._active_callee)
+        self._active_callee = None
+        outermost = ac.chain[0]
+        b.call(self.helper('PyErr_SetRaisedException'), [(Ty.L, exc)], ty=None)
+        offsets = self._write_next_offsets(ac.chain)
+        self._prepare_pushed_finish(state, ac.ck_frame)
+        res_exc = check.not_none(b.call(
+            self.helper('paal_hir_finish_pushed'),
+            [
+                (Ty.L, self._tstate),
+                (Ty.L, self._frame),
+                (Ty.L, ac.ck_frame),
+                (Ty.L, MirConst(0)),
+                (Ty.W, MirConst(0)),
+                (Ty.L, offsets),
+                (Ty.W, MirConst(0)),
+            ],
+            ty=Ty.L,
+        ))
+        self._emit_resumed_exit(state, outermost, res_exc, ac.made, dropped=True)
+
     def callee_periodic(self, instr: DecodedInstr, state: FrameState, cont: str) -> None:
         b = self._b
         self._begin_callee_call_out(state, aside=True)
@@ -701,6 +731,36 @@ class Lowerer(Emitter):
         addr = b.add(_PY_FALSE_ADDR, b.mul(norm, _PY_TRUE_ADDR - _PY_FALSE_ADDR))
         return b.or_(addr, _OBJ.stackref_tag_deferred)
 
+    def _materialize_virtual(self, v: VirtualTuple | VirtualEmptyDict) -> MirValue:
+        b = self._b
+        if isinstance(v, VirtualEmptyDict):
+            made = check.not_none(b.call(self.helper('PyDict_New'), [], ty=Ty.L))
+            ok = self._cont()
+            b.jnz_nonnull(made, ok, self._out_of_memory())
+            b.block(ok)
+            return b.sr_steal(made)
+        n = len(v.args)
+        if n == 0:
+            return self._pinned(())
+        scratch = self.scratch
+        for i, a in enumerate(v.args):
+            sr: MirValue
+            if a.rep in (Rep.INT, Rep.FLOAT):
+                sr = b.sr_steal(self._box(self._val(a), a.rep))
+            elif a.rep is Rep.BOOL:
+                sr = self._bool_ref(self._val(a))
+            elif isinstance(a, (Const, Null, BoxBool)):
+                sr = self._val(a)
+            else:
+                sr = b.sr_borrow(self._val(a))
+            b.store(sr, b.add(scratch, 8 * i), ty=Ty.L)
+        made = check.not_none(b.call(
+            self.helper('paal_make_tuple_steal'), [(Ty.L, scratch), (Ty.L, MirConst(n))], ty=Ty.L))
+        ok = self._cont()
+        b.jnz_nonnull(made, ok, self._out_of_memory())
+        b.block(ok)
+        return b.sr_steal(made)
+
     def _frame_form(self, entry: StackEntry, objects: ta.Mapping[int, MirValue] | None = None) -> MirValue:
         """
         A stack entry as its frame slot holds it: an owned reference as it is, a borrowed one tagged. `objects`: the
@@ -710,6 +770,8 @@ class Lowerer(Emitter):
         v = entry.value
         if entry.local is not None:
             return self._b.sr_borrow(check.not_none(objects)[entry.local])
+        if isinstance(v, (VirtualTuple, VirtualEmptyDict)):
+            return self._materialize_virtual(v)
         if v.rep is Rep.INT or v.rep is Rep.FLOAT:
             return self._b.sr_steal(self._box(self._val(v), v.rep))
         if v.rep is Rep.BOOL:
@@ -818,6 +880,8 @@ class Lowerer(Emitter):
     def _own(self, v: Value) -> MirValue:
         """A reference to what `v` is, for a frame to own: a new one to an object, a machine number's own object."""
 
+        if isinstance(v, (VirtualTuple, VirtualEmptyDict)):
+            return self._materialize_virtual(v)
         if v.rep is Rep.INT or v.rep is Rep.FLOAT:
             return self._b.sr_steal(self._box(self._val(v), v.rep))
         if v.rep is Rep.BOOL:
@@ -829,6 +893,9 @@ class Lowerer(Emitter):
     def _push_form(self, v: Value) -> tuple[MirValue, MirValue | None]:
         """A stackref to pass in `values[]` to `paal_hir_push_callee`, plus a temporary boxed ref to close after."""
 
+        if isinstance(v, (VirtualTuple, VirtualEmptyDict)):
+            ref = self._materialize_virtual(v)
+            return ref, ref
         if v.rep is Rep.INT or v.rep is Rep.FLOAT:
             ref = self._b.sr_steal(self._box(self._val(v), v.rep))
             return ref, ref
@@ -897,9 +964,12 @@ class Lowerer(Emitter):
 
     def _prepare_pushed_finish(self, state: FrameState, ck_frame: MirValue) -> None:
         b = self._b
+        outermost = check.not_none(state.callee).chain()[0]
+        ctor_inst = outermost.ctor_inst
         b.call(self.helper('paal_hir_own_pushed'), [(Ty.L, self._frame), (Ty.L, ck_frame)], ty=None)
         for v in state.drops:
-            b.sr_xclose(self._val(v))
+            if v is not ctor_inst:
+                b.sr_xclose(self._val(v))
 
     def _emit_resumed_exit(
             self,
@@ -914,24 +984,39 @@ class Lowerer(Emitter):
         call = state.instr
         window = outermost.window
         base = len(state.stack) - window
+        ctor_inst = outermost.ctor_inst
         if not dropped:
             for v in state.drops:
                 b.sr_xclose(self._val(v))
         returned, raised = self._cont(cold=True), self._cont(cold=True)
         b.jnz_nonnull(result, returned, raised)
         b.block(raised, cold=True)
+        if dropped and ctor_inst is not None:
+            b.sr_xclose(self._val(ctor_inst))
         for entry in state.stack[base:]:
             v = entry.value
-            if entry.owned and v.rep is Rep.REF and not isinstance(v, (Const, Null, BoxBool)):
+            if entry.owned and v.rep is Rep.REF and not isinstance(
+                    v, (Const, Null, BoxBool, VirtualTuple, VirtualEmptyDict)):
                 b.sr_xclose(self._val(v))
         b.jmp(self.raised(call, state, taken=window))
         b.block(returned, cold=True)
         for form in made:
             b.sr_close(form)  # (the stack's machine numbers stay machine numbers, where the code goes on)
+        if dropped and ctor_inst is not None:
+            # `__init__` finished in the interpreter and returned None: drop None and hand back the allocated instance.
+            b.sr_close(b.sr_steal(result))
+            result = b.sr_as_obj_steal(self._val(ctor_inst))
         b.store(result, check.not_none(self._resumed_home), ty=Ty.L)
         b.jmp(self._label(outermost.resumed))
 
-    def _begin_callee_call_out(self, state: FrameState, *, take: int = 0, aside: bool = False) -> None:
+    def _begin_callee_call_out(
+            self,
+            state: FrameState,
+            *,
+            take: int = 0,
+            aside: bool = False,
+            saved_exc: MirValue | None = None,
+    ) -> None:
         b = self._b
         chain = check.not_none(state.callee).chain()
         outermost = chain[0]
@@ -942,7 +1027,10 @@ class Lowerer(Emitter):
             if self._held.get(self._nlp + depth) != entry:
                 form = self._frame_form(entry, objects)
                 b.store(form, self._slot(self._nlp + depth), ty=Ty.L)
-                if entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT):
+                if entry.local is None and (
+                        entry.value.rep in (Rep.INT, Rep.FLOAT) or
+                        isinstance(entry.value, (VirtualTuple, VirtualEmptyDict))
+                ):
                     made.append(form)
         if not aside:
             self._forget_from(base)
@@ -955,6 +1043,8 @@ class Lowerer(Emitter):
             ok, fail = self._cont(), self._cont(cold=True)
             b.jnz_nonnull(pushed, ok, fail)
             b.block(fail, cold=True)
+            if saved_exc is not None:
+                b.sr_xclose(b.sr_steal(saved_exc))
             if idx == 0:
                 self._emit_resumed_exit(state, outermost, MirConst(0), made)
             else:
@@ -1098,7 +1188,10 @@ class Lowerer(Emitter):
             if leaving.held.get(self._nlp + depth) != entry:
                 form = self._frame_form(entry, objects)
                 b.store(form, self._slot(self._nlp + depth), ty=Ty.L)
-                if entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT):
+                if entry.local is None and (
+                        entry.value.rep in (Rep.INT, Rep.FLOAT) or
+                        isinstance(entry.value, (VirtualTuple, VirtualEmptyDict))
+                ):
                     made.append(form)
         b.set_instr_ptr(call.offset)
         if (refill := leaving.refill) is not None:
@@ -1128,6 +1221,25 @@ class Lowerer(Emitter):
                      (Ty.W, MirConst(call.oparg))],
                     ty=Ty.L,
                 ))
+            elif call.opinfo.name == 'CALL_KW':
+                result = check.not_none(b.call(
+                    self.helper('paal_call_kw_py'),
+                    [(Ty.L, tstate), (Ty.L, frame), (Ty.L, self._slot(self._nlp + base)),
+                     (Ty.W, MirConst(call.oparg))],
+                    ty=Ty.L,
+                ))
+            elif call.opinfo.name == 'CALL_FUNCTION_EX':
+                result = check.not_none(b.call(
+                    self.helper('paal_call_function_ex'),
+                    [(Ty.L, tstate), (Ty.L, frame), (Ty.L, self._slot(self._nlp + base))],
+                    ty=Ty.L,
+                ))
+                b.call(
+                    self.helper('paal_close_slots'),
+                    [(Ty.L, self._slot(self._nlp + base)), (Ty.L, MirConst(window))],
+                    ty=None,
+                )
+                self._set_sp(base)
             else:
                 # ... or, the body being a property's getter, the getter called after all: its frame pushed with
                 # the owner moved in, through its code's runtime state (CPython's LOAD_ATTR_PROPERTY, as the
@@ -1447,6 +1559,9 @@ class Lowerer(Emitter):
                 self._must(b.cmp(
                     'ceql', b.load(b.copy(func_at + _OBJ.function_defaults_offset), ty=Ty.L),
                     id(op.defaults) if op.defaults is not None else 0, ty=Ty.W), state)
+                self._must(b.cmp(
+                    'ceql', b.load(b.copy(func_at + _OBJ.function_kwdefaults_offset), ty=Ty.L),
+                    id(op.kwdefaults) if op.kwdefaults is not None else 0, ty=Ty.W), state)
                 vectorcall = b.load(b.copy(func_at + lay.function_vectorcall_offset), ty=Ty.L)
                 ours, made_with = self._cont(), self._cont()
                 b.jnz(b.cmp('ceql', vectorcall, lay.function_paal_vectorcall_addr, ty=Ty.W), ours, made_with)
@@ -1484,6 +1599,8 @@ class Lowerer(Emitter):
             none = self._cont()
             b.jnz_nonnull(frame_obj, self._leave(check.not_none(op.state)), none)
             b.block(none)
+        elif isinstance(op, (VirtualTuple, VirtualEmptyDict)):
+            return
         elif isinstance(op, Generic):
             out = self._generic(op)
         elif (rule := RULES.get(type(op))) is not None:

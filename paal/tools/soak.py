@@ -158,7 +158,7 @@ class Settings(ta.NamedTuple):
     compile_workers: int = 0
     engine: str | None = None  # another engine (paal.engines) than the built-in one
     hookless: bool = False  # ... installed with no eval-frame hook (paal.hookless)
-    direct_entries: bool = False  # ... compiled functions entered directly (docs/80)
+    direct_entries: bool | None = None  # ... compiled functions entered directly (None: engine default)
 
 
 QUICK = Settings()

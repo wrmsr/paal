@@ -15,11 +15,15 @@ from .graphs import Send
 from .graphs import Yield
 from .graphs import dominates
 from .graphs import dominators
+from .ops import AllocInstance
 from .ops import BoolNot
 from .ops import BoolOf
 from .ops import BoxBool
 from .ops import BoxFloat
 from .ops import BoxInt
+from .ops import BuildEmptyDict
+from .ops import BuildList
+from .ops import BuildTuple
 from .ops import Close
 from .ops import Compare
 from .ops import Dup
@@ -47,6 +51,8 @@ from .ops import StoreLocal
 from .ops import SwapLocal
 from .ops import UnboxFloat
 from .ops import UnboxInt
+from .ops import VirtualEmptyDict
+from .ops import VirtualTuple
 from .reps import Rep
 from .values import Phi
 from .values import Value
@@ -90,7 +96,7 @@ _ARG_REPS: ta.Mapping[type, tuple[Rep, ...]] = {
 _NUMBER_REPS = (Rep.INT, Rep.FLOAT)
 
 _NEEDS_STATE = (
-    UnboxInt, UnboxFloat, IntBinary, Generic, GuardNoFrameObject, Release,
+    AllocInstance, UnboxInt, UnboxFloat, IntBinary, Generic, GuardNoFrameObject, Release,
     GuardType, GuardUnshadowed, LoadField, GuardFunction, BoolOf, GuardIs, GuardGlobal,
 )
 
@@ -143,6 +149,8 @@ def verify(graph: Graph) -> None:
                 if p not in in_graph:
                     continue
                 defined_at(v, p, len(p.ops) + 1, f'{phi.name} (from {p.name})')
+                if isinstance(v, (VirtualTuple, VirtualEmptyDict)):
+                    raise VerifyError(f'{phi.name} takes virtual value {v.name}')
                 if v.rep is not phi.rep:
                     raise VerifyError(f'{phi.name} is {phi.rep} and takes {v.name}, a {v.rep}')
 
@@ -150,6 +158,13 @@ def verify(graph: Graph) -> None:
             what = f'{op.name} ({op.mnemonic})'
             for v in op.operands():
                 defined_at(v, b, i, what)
+            for a in op.args:
+                if isinstance(a, (VirtualTuple, VirtualEmptyDict)):
+                    raise VerifyError(f'{what} takes virtual value {a.name}')
+            if isinstance(op, VirtualTuple) and any(a.rep is None for a in op.args):
+                raise VerifyError(f'{what} takes a void argument')
+            if isinstance(op, BuildEmptyDict) and op.args:
+                raise VerifyError(f'{what} takes no arguments')
             reps = _ARG_REPS.get(type(op), type(op).ARG_REPS)
             if reps is not None:
                 if len(op.args) != len(reps):
@@ -169,6 +184,9 @@ def verify(graph: Graph) -> None:
                 _check_exact(op.state, what)
             if isinstance(op, MakeContainer) and any(a.rep is not Rep.REF for a in op.args):
                 raise VerifyError(f'{what} takes references')
+            if isinstance(op, (BuildTuple, BuildList)) and (
+                    any(a.rep is not Rep.REF for a in op.args) or len(op.owned) != len(op.args)):
+                raise VerifyError(f'{what} takes references matching owned flags')
             if isinstance(op, (Compare, MakeContainer)) and op.state is None:
                 raise VerifyError(f'{what} has no frame state')
             if isinstance(op, Generic):
@@ -182,6 +200,8 @@ def verify(graph: Graph) -> None:
             raise VerifyError(f'{b.name} branches on {term.cond.name}, a {term.cond.rep}')
         if isinstance(term, Return) and term.value.rep is None:
             raise VerifyError(f'{b.name} returns nothing')
+        if isinstance(term, Return) and isinstance(term.value, (VirtualTuple, VirtualEmptyDict)):
+            raise VerifyError(f'{b.name} returns virtual value {term.value.name}')
         if isinstance(term, ForIter):
             if term.state.callee is None:
                 _check_exact(term.state, f'{b.name}\'s FOR_ITER', pending=True)

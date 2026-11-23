@@ -1,10 +1,11 @@
 """
-What an attribute was read from (LOAD_ATTR): up to two types - a method read off one of two classes can still be
-planned - and, where the owner was itself a class (`Color.RED`, `Config.make()`), that class.
+What an attribute was read from (LOAD_ATTR): up to four types - a field or method read off up to four classes can
+still be planned as a polymorphic inline cache - and, where the owner was itself a class (`Color.RED`,
+`Config.make()`), that class.
 
-Two words: the first thing seen, and the second - or SEVERAL once there was a third. A thing seen is the owner's
-type; or, for an owner that is a class, the class itself, marked, so that a class is told from an instance of its
-metaclass and two classes are two things.
+Four words: up to four distinct things seen, or SEVERAL in the fourth word once there was a fifth. A thing seen is
+the owner's type; or, for an owner that is a class, the class itself, marked, so that a class is told from an
+instance of its metaclass and two classes are two things.
 """
 import dataclasses as dc
 import typing as ta
@@ -33,10 +34,11 @@ _ITSELF = 2
 class Receiver:
     """What the owner of an attribute read has been."""
 
-    things: int  # how many: 0 (never run), 1, 2, or 3 for more
+    things: int  # how many: 0 (never run), 1..4, or 5 for more / mixed classes
     cls: type | None = None  # the first type (for a class that was the owner: its metaclass)
-    second: type | None = None  # the second, where there were two types
+    second: type | None = None  # the second, where there were at least two instance types
     itself: type | None = None  # the one class the owner itself always was
+    types: tuple[type, ...] = ()  # the 2..4 resolved instance types when polymorphic
 
     @property
     def one(self) -> type | None:
@@ -51,10 +53,10 @@ class Receivers(Probe[Receiver]):
         return (0,) if instr.opinfo.name == 'LOAD_ATTR' else None
 
     def words(self, instr: DecodedInstr) -> int:
-        return 2
+        return 4
 
     def record(self, e: Emitter, seen: ta.Sequence[Value], words: int) -> None:
-        # In line: the owner is an instance of the type the first word holds already. Everything else - a second
+        # In line: the owner is an instance of the type the first word holds already. Everything else - another
         # type, a class that is itself the owner, a word that changes - is the runtime's (paal_profile_owner, which
         # makes the mark above: the one place besides this module that knows it).
         b = e.b
@@ -67,19 +69,30 @@ class Receivers(Probe[Receiver]):
         if known_type(owner) is None:
             b.call(e.helper('paal_profile_owner'), [(Ty.L, w), (Ty.L, e.obj(owner))], ty=None)
         else:
-            b.call(e.helper('paal_profile_seen_two'), [(Ty.L, w), (Ty.L, plain)], ty=None)  # (a machine number)
+            b.call(e.helper('paal_profile_seen_four'), [(Ty.L, w), (Ty.L, plain)], ty=None)  # (a machine number)
         b.jmp(done)
         b.block(done)
 
     def read(self, words: ta.Sequence[int], look: Lookup) -> Receiver:
-        first, second = words
-        if first == 0:
+        raw: list[int] = []
+        for w in words:
+            if w == 0:
+                break
+            if w == SEVERAL:
+                return Receiver(5)
+            if w not in raw:
+                raw.append(w)
+        if not raw:
             return Receiver(0)
-        if second == 0:
+        if len(raw) == 1:
+            first = raw[0]
             if first & _ITSELF:
                 cls = look.type(first & ~_ITSELF)
                 return Receiver(1, type(cls) if cls is not None else None, itself=cls)
             return Receiver(1, look.type(first))
-        if second == SEVERAL or (first | second) & _ITSELF:
-            return Receiver(3)  # (three things, two classes, or a class and an instance: nothing to plan on)
-        return Receiver(2, look.type(first), look.type(second))
+        if any(w & _ITSELF for w in raw):
+            return Receiver(5)  # (multiple classes, or a class and an instance: nothing to plan on)
+        resolved = tuple(look.type(w) for w in raw)
+        if any(t is None for t in resolved):
+            return Receiver(len(raw), resolved[0], resolved[1])
+        return Receiver(len(raw), resolved[0], resolved[1], types=ta.cast('tuple[type, ...]', resolved))

@@ -17,6 +17,7 @@ from ...mir.nodes import Value as MirValue
 from ...utils import check
 from ..ir.states import FrameState
 from ..lifting.errors import HirUnsupportedError
+from .entries import SEND_STUB
 from .rules import Emitter
 
 
@@ -113,8 +114,9 @@ def send(e: Emitter, instr: DecodedInstr, state: FrameState, finished: str, yiel
     e.set_sp(depth)  # (the receiver's code is any Python: both operands are the frame's meanwhile)
     b.set_instr_ptr(instr.offset)
     out = e.send_home
+    helper = SEND_STUB if e.has_helper(SEND_STUB) else 'paal_send'
     how = check.not_none(b.call(
-        e.helper('paal_send'), [(Ty.L, e.tstate), (Ty.L, receiver), (Ty.L, v), (Ty.L, out)], ty=Ty.W))
+        e.helper(helper), [(Ty.L, e.tstate), (Ty.L, receiver), (Ty.L, v), (Ty.L, out)], ty=Ty.W))
     # (the slot emptied, then what it held given up: docs/42)
     sent = b.load(top, ty=Ty.L)
     b.store(b.sr_null(), top, ty=Ty.L)

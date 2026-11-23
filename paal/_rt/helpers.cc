@@ -1272,6 +1272,49 @@ paal_build_tuple(_PyStackRef *values, int oparg)
 }
 
 
+// Pure HIR container builders that steal owned stackrefs directly (and incref borrowed/deferred ones) with zero
+// refcount round-trips on owned items. Never run Python (GC in 3.14t is deferred to eval_breaker).
+static PyObject *
+paal_make_tuple_steal(_PyStackRef *values, Py_ssize_t n)
+{
+    PyObject *tup = PyTuple_New(n);
+    if (tup == nullptr) {
+        return nullptr;
+    }
+    bool track = false;
+    for (Py_ssize_t i = 0; i < n; i++) {
+        PyObject *item = PyStackRef_AsPyObjectSteal(values[i]);
+        track = track || PyType_IS_GC(Py_TYPE(item));
+        PyTuple_SET_ITEM(tup, i, item);
+    }
+    if (!track && n != 0) {
+        PyObject_GC_UnTrack(tup);
+    }
+    return tup;
+}
+
+
+static PyObject *
+paal_make_list_steal(_PyStackRef *values, Py_ssize_t n)
+{
+    PyObject *list = PyList_New(n);
+    if (list == nullptr) {
+        return nullptr;
+    }
+    for (Py_ssize_t i = 0; i < n; i++) {
+        PyList_SET_ITEM(list, i, PyStackRef_AsPyObjectSteal(values[i]));
+    }
+    return list;
+}
+
+
+static int
+paal_list_append_steal(PyObject *list, _PyStackRef item)
+{
+    return _PyList_AppendTakeRef(reinterpret_cast<PyListObject *>(list), PyStackRef_AsPyObjectSteal(item));
+}
+
+
 static PyObject *
 paal_build_set(_PyStackRef *values, int oparg)
 {
@@ -2378,25 +2421,24 @@ paal_profile_seen(uint64_t *word, uintptr_t value, long a_type)
 
 
 void
-paal_profile_seen_two(uint64_t *words, uintptr_t value)
+paal_profile_seen_four(uint64_t *words, uintptr_t value)
 {
     uint64_t seen = static_cast<uint64_t>(value);
-    uint64_t first = _Py_atomic_load_uint64_relaxed(&words[0]);
-    if (first == 0) {
-        paal_feedback_note_type(reinterpret_cast<PyObject *>(value));
-        _Py_atomic_store_uint64_relaxed(&words[0], seen);
-        return;
+    for (int i = 0; i < 4; i++) {
+        uint64_t cur = _Py_atomic_load_uint64_relaxed(&words[i]);
+        if (cur == seen) {
+            return;
+        }
+        if (cur == 0) {
+            paal_feedback_note_type(reinterpret_cast<PyObject *>(value));
+            _Py_atomic_store_uint64_relaxed(&words[i], seen);
+            return;
+        }
+        if (cur == 1) {
+            return;
+        }
     }
-    if (first == seen) {
-        return;
-    }
-    uint64_t second = _Py_atomic_load_uint64_relaxed(&words[1]);
-    if (second == 0) {
-        paal_feedback_note_type(reinterpret_cast<PyObject *>(value));
-        _Py_atomic_store_uint64_relaxed(&words[1], seen);
-    } else if (second != seen && second != 1) {
-        _Py_atomic_store_uint64_relaxed(&words[1], 1);
-    }
+    _Py_atomic_store_uint64_relaxed(&words[3], 1);
 }
 
 
@@ -2437,11 +2479,7 @@ paal_profile_owner(uint64_t *words, PyObject *owner)
     uintptr_t seen = PyType_HasFeature(tp, Py_TPFLAGS_TYPE_SUBCLASS)
         ? (reinterpret_cast<uintptr_t>(owner) | 2)
         : reinterpret_cast<uintptr_t>(tp);
-    uint64_t first = _Py_atomic_load_uint64_relaxed(&words[0]);
-    uint64_t second = _Py_atomic_load_uint64_relaxed(&words[1]);
-    if (first != static_cast<uint64_t>(seen) && second != static_cast<uint64_t>(seen) && second != 1) {
-        paal_profile_seen_two(words, seen);
-    }
+    paal_profile_seen_four(words, seen);
 }
 
 
@@ -3391,6 +3429,40 @@ paal_call_function_direct(
     PyObject *kwnames = kwnames_slot != nullptr ? PyStackRef_AsPyObjectBorrow(*kwnames_slot) : nullptr;
     int nkw = kwnames != nullptr ? static_cast<int>(PyTuple_GET_SIZE(kwnames)) : 0;
     if ((code->co_flags & (CO_VARARGS | CO_VARKEYWORDS)) != 0) {
+        int argcount = code->co_argcount;
+        int has_varargs = (code->co_flags & CO_VARARGS) != 0 ? 1 : 0;
+        int has_varkw = (code->co_flags & CO_VARKEYWORDS) != 0 ? 1 : 0;
+        if (nkw == 0 && code->co_kwonlyargcount == 0 && total_args >= argcount &&
+                (has_varargs || total_args == argcount) &&
+                _PyThreadState_HasStackSpace(tstate, code->co_framesize)) {
+            PyObject *kwdict = has_varkw ? PyDict_New() : nullptr;
+            if (!has_varkw || kwdict != nullptr) {
+                Py_ssize_t n_varargs = total_args - argcount;
+                PyObject *vartuple = has_varargs ? PyTuple_New(n_varargs) : nullptr;
+                if (!has_varargs || vartuple != nullptr) {
+                    int nfilled = argcount + has_varargs + has_varkw;
+                    _PyInterpreterFrame *callee = paal_frame_push(
+                        tstate, window[0], code, code->co_framesize, code->co_nlocalsplus, nfilled, caller);
+                    for (int i = 0; i < argcount; i++) {
+                        callee->localsplus[i] = args[i];
+                    }
+                    int slot = argcount;
+                    if (has_varargs) {
+                        for (Py_ssize_t i = 0; i < n_varargs; i++) {
+                            PyTuple_SET_ITEM(vartuple, i, PyStackRef_AsPyObjectSteal(args[argcount + i]));
+                        }
+                        callee->localsplus[slot++] = PyStackRef_FromPyObjectSteal(vartuple);
+                    }
+                    if (has_varkw) {
+                        callee->localsplus[slot] = PyStackRef_FromPyObjectSteal(kwdict);
+                    }
+                    caller->stackpointer = window;
+                    return paal_rt_eval_pushed_frame(tstate, callee);
+                }
+                Py_XDECREF(kwdict);
+            }
+            PyErr_Clear();
+        }
         // A callee that takes *args or **kwargs (docs/72): ceval's _PY_FRAME_GENERAL and _PY_FRAME_KW, with the
         // interpreter's own binding - _PyEvalFramePushAndInit, which pushes the frame and runs initialize_locals:
         // the tuple and the dict made, each TypeError the interpreter's. It takes the callable's reference and
@@ -3871,6 +3943,16 @@ paal_call_function_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PySta
                 for (Py_ssize_t i = 0; i < nargs; i++) {
                     args[n++] = PyStackRef_FromPyObjectNew(PyTuple_GET_ITEM(callargs, i));
                 }
+                if ((code->co_flags & (CO_VARARGS | CO_VARKEYWORDS)) == 0 && code->co_kwonlyargcount == 0 &&
+                        code->co_argcount == n && _PyThreadState_HasStackSpace(tstate, code->co_framesize)) {
+                    _PyInterpreterFrame *callee = paal_frame_push(
+                        tstate, PyStackRef_FromPyObjectNew(target), code, code->co_framesize, code->co_nlocalsplus,
+                        static_cast<int>(n), caller);
+                    for (Py_ssize_t i = 0; i < n; i++) {
+                        callee->localsplus[i] = args[i];
+                    }
+                    return paal_rt_eval_pushed_frame(tstate, callee);
+                }
                 _PyInterpreterFrame *callee = _PyEvalFramePushAndInit(
                     tstate, PyStackRef_FromPyObjectNew(target), nullptr, args, static_cast<size_t>(n), nullptr,
                     caller);
@@ -4197,6 +4279,8 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
             dict, "paal_hir_direct_leave", reinterpret_cast<uintptr_t>(paal_hir_direct_leave)) < 0 ||
         paal_rt_set_helper_addr(
             dict, "paal_hir_gen_ended", reinterpret_cast<uintptr_t>(paal_hir_gen_ended)) < 0 ||
+        paal_rt_set_helper_addr(
+            dict, "paal_hir_send_ended", reinterpret_cast<uintptr_t>(paal_hir_send_ended)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call_known", reinterpret_cast<uintptr_t>(paal_call_known)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call_known_defaults", reinterpret_cast<uintptr_t>(paal_call_known_defaults)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_call_getter", reinterpret_cast<uintptr_t>(paal_call_getter)) < 0 ||
@@ -4209,7 +4293,7 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
             dict, "paal_feedback_note_type", reinterpret_cast<uintptr_t>(paal_feedback_note_type)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_profile_seen", reinterpret_cast<uintptr_t>(paal_profile_seen)) < 0 ||
         paal_rt_set_helper_addr(
-            dict, "paal_profile_seen_two", reinterpret_cast<uintptr_t>(paal_profile_seen_two)) < 0 ||
+            dict, "paal_profile_seen_four", reinterpret_cast<uintptr_t>(paal_profile_seen_four)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_profile_callee", reinterpret_cast<uintptr_t>(paal_profile_callee)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_profile_owner", reinterpret_cast<uintptr_t>(paal_profile_owner)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_alloc_instance", reinterpret_cast<uintptr_t>(paal_alloc_instance)) < 0 ||
@@ -4267,6 +4351,11 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_import_from", reinterpret_cast<uintptr_t>(paal_import_from)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_build_list", reinterpret_cast<uintptr_t>(paal_build_list)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_build_tuple", reinterpret_cast<uintptr_t>(paal_build_tuple)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_make_tuple_steal", reinterpret_cast<uintptr_t>(paal_make_tuple_steal)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_make_list_steal", reinterpret_cast<uintptr_t>(paal_make_list_steal)) < 0 ||
+        paal_rt_set_helper_addr(dict, "paal_list_append_steal", reinterpret_cast<uintptr_t>(paal_list_append_steal)) < 0 ||
+        paal_rt_set_helper_addr(dict, "PyList_New", reinterpret_cast<uintptr_t>(PyList_New)) < 0 ||
+        paal_rt_set_helper_addr(dict, "PyDict_New", reinterpret_cast<uintptr_t>(PyDict_New)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_build_set", reinterpret_cast<uintptr_t>(paal_build_set)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_build_map", reinterpret_cast<uintptr_t>(paal_build_map)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_build_slice_obj", reinterpret_cast<uintptr_t>(paal_build_slice_obj)) < 0 ||

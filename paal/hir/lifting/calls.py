@@ -10,8 +10,11 @@ one known function entered through its code's runtime state, a C function called
 one step - or, with no plan, the runtime's general call. What the graph knows of the callable is used: a constant
 callable is not asked what it is.
 """
+import abc
 import collections
 import ctypes
+import io
+import re
 import types
 import typing as ta
 import weakref
@@ -29,12 +32,14 @@ from ..ir.ops import CallRecord
 from ..ir.ops import CheckBreaker
 from ..ir.ops import Close
 from ..ir.ops import Const
+from ..ir.ops import ConstInt
 from ..ir.ops import CTarget
 from ..ir.ops import Dup
 from ..ir.ops import GuardIs
 from ..ir.ops import IsInstance
 from ..ir.ops import IsInstanceKnown
 from ..ir.ops import Length
+from ..ir.ops import ListAppend
 from ..ir.ops import LoadField
 from ..ir.ops import LoadLocal
 from ..ir.ops import LoadTupleItem
@@ -42,6 +47,8 @@ from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import ReadGlobal
 from ..ir.ops import TypeOf
+from ..ir.ops import VirtualEmptyDict
+from ..ir.ops import VirtualTuple
 from ..ir.ops import WeakrefGet
 from ..ir.reps import Rep
 from ..ir.states import FrameState
@@ -86,6 +93,103 @@ _LENGTHS: frozenset[type] = frozenset({
     list, tuple, str, bytes, bytearray, dict, set, frozenset, collections.deque,
 })
 
+_cjson: ta.Any
+try:
+    import _json as _cjson
+except ImportError:
+    _cjson = None
+
+_JSON_ENCODE_STR: frozenset[object] = frozenset(
+    fn for fn in (
+        getattr(_cjson, 'encode_basestring_ascii', None),
+        getattr(_cjson, 'encode_basestring', None),
+    ) if fn is not None
+)
+_STR_ZERO_ARG: frozenset[object] = frozenset({
+    str.lower, str.upper, str.isalpha, str.isdigit, str.isalnum,
+    str.isspace, str.islower, str.isupper, str.isascii,
+})
+_STR_STRIP: frozenset[object] = frozenset({str.strip, str.lstrip, str.rstrip})
+_STR_SEARCH: frozenset[object] = frozenset({
+    str.startswith, str.endswith, str.find, str.rfind, str.index, str.rindex, str.count,
+})
+_STR_SPLIT: frozenset[object] = frozenset({str.split, str.rsplit})
+_STR_ONE_STR: frozenset[object] = frozenset({str.removeprefix, str.removesuffix, str.partition, str.rpartition})
+_BYTES_ZERO_ARG: frozenset[object] = frozenset({bytes.lower, bytes.upper})
+_BYTES_STRIP: frozenset[object] = frozenset({bytes.strip, bytes.lstrip, bytes.rstrip})
+_BYTES_SEARCH: frozenset[object] = frozenset({bytes.startswith, bytes.endswith, bytes.find, bytes.rfind})
+_DICT_ZERO_ARG: frozenset[object] = frozenset({dict.keys, dict.values, dict.items, dict.copy})
+_RE_PATTERN_MATCH: frozenset[object] = frozenset({re.Pattern.match, re.Pattern.search})
+_RE_MATCH_POS: frozenset[object] = frozenset({re.Match.end, re.Match.start, re.Match.span})
+_NONE_TYPE = type(None)
+
+
+def _pure_c_info(obj: object, arg_types: tuple[type | None, ...]) -> bool | None:
+    """
+    If calling `obj` (a `CTarget`) with arguments of exact types `arg_types` is strictly proven to execute pure C
+    with zero Python callbacks, zero frame inspection, and zero `__del__` execution, return `mutates: bool` (True
+    if the call mutates visible state such as `list.pop` or `StringIO.write`, False if read-only). Otherwise None.
+    """
+
+    n = len(arg_types)
+    if obj is abc.get_cache_token:
+        return False if n == 0 else None
+    if obj in _JSON_ENCODE_STR:
+        return False if n == 1 else None
+    if obj is io.StringIO.write:
+        return True if n == 1 else None
+    if obj is io.StringIO.getvalue or obj is io.BytesIO.getvalue:
+        return False if n == 0 else None
+    if obj is io.BytesIO.write:
+        return True if n == 1 and arg_types[0] in (bytes, bytearray) else None
+    if obj is list.pop:
+        return True if n == 0 or (n == 1 and arg_types[0] is int) else None
+    if obj is collections.deque.pop or obj is collections.deque.popleft:
+        return True if n == 0 else None
+    if obj in _DICT_ZERO_ARG or obj in _STR_ZERO_ARG or obj in _BYTES_ZERO_ARG:
+        return False if n == 0 else None
+    if obj in _STR_STRIP:
+        return False if n <= 1 else None
+    if obj in _STR_SEARCH:
+        if n == 1:
+            return False
+        if n in (2, 3) and all(t in (int, _NONE_TYPE) for t in arg_types[1:]):
+            return False
+        return None
+    if obj in _STR_SPLIT:
+        if n <= 1:
+            return False
+        if n == 2 and arg_types[1] is int:
+            return False
+        return None
+    if obj is str.replace:
+        if n == 2 or (n == 3 and arg_types[2] is int):
+            return False
+        return None
+    if obj in _STR_ONE_STR:
+        return False if n == 1 else None
+    if obj in _BYTES_STRIP:
+        return False if n == 0 or (n == 1 and arg_types[0] in (bytes, _NONE_TYPE)) else None
+    if obj in _BYTES_SEARCH:
+        if n == 1 and arg_types[0] is bytes:
+            return False
+        if n in (2, 3) and arg_types[0] is bytes and all(t in (int, _NONE_TYPE) for t in arg_types[1:]):
+            return False
+        return None
+    if obj in _RE_PATTERN_MATCH or (
+            (type(obj) is types.BuiltinFunctionType or id(type(obj)) == _OBJ.cmethod_type_addr) and
+            type(getattr(obj, '__self__', None)) is re.Pattern and
+            getattr(obj, '__name__', None) in ('match', 'search')
+    ):
+        if 1 <= n <= 3 and arg_types[0] is str and all(t is int for t in arg_types[1:]):
+            return False
+        return None
+    if obj in _RE_MATCH_POS:
+        return False if n == 0 or (n == 1 and arg_types[0] is int) else None
+    if obj is re.Match.group:
+        return False if all(t is int for t in arg_types) else None
+    return None
+
 
 class CallRules:
     def __init__(self, lifting: Lifting, plans: CallPlans) -> None:
@@ -93,6 +197,9 @@ class CallRules:
 
         self._l = lifting
         self._plans = plans
+
+    def has_record(self, offset: int) -> bool:
+        return offset in self._plans.records
 
     def builtin(self, instr: DecodedInstr) -> bool:
         """CALL of `type`, `isinstance`, `len`, `weakref()`, or `object.__init__`."""
@@ -108,6 +215,22 @@ class CallRules:
             st.stack.append(Entry(self._l.emit(Const(obj=None, type=type(None)))))
             if self_entry.owned and self_entry.value.rep is Rep.REF:
                 self._l.release(instr, [self_entry.value])
+            return True
+        if (
+                nargs == 1 and isinstance(callee, Const) and callee.obj is list.append and
+                not isinstance(nothing, Null) and not self._l.observed and
+                st.stack[-2].value.rep is Rep.REF and st.stack[-2].local is None and
+                self._l.known_type(st.stack[-2].value) is list
+        ):
+            recv = st.stack[-2]
+            arg_entry = self._l.as_object(st.stack[-1])
+            self._l.emit(ListAppend(args=[recv.value, arg_entry.value], owned=arg_entry.owned))
+            del st.stack[-3:]
+            st.stack.append(Entry(self._l.emit(Const(obj=None, type=type(None)))))
+            if self._l.inline is not None:
+                self._l.inline.done = True
+            if recv.owned:
+                self._l.release(instr, [recv.value])
             return True
         if not isinstance(nothing, Null):
             return False
@@ -130,12 +253,36 @@ class CallRules:
             return self._is_instance(instr)
         if callee.obj is len and nargs == 1:
             return self._len_of(instr)
+        if callee.obj is bool and nargs == 1:
+            return self._bool_of(instr)
+        return False
+
+    def _bool_of(self, instr: DecodedInstr) -> bool:
+        lf = self._l
+        st = lf.state
+        x = st.stack[-1]
+        if isinstance(x.value, VirtualTuple):
+            del st.stack[-3:]
+            st.stack.append(Entry(lf.emit(Const(obj=bool(x.value.args), type=bool))))
+            return True
+        if isinstance(x.value, VirtualEmptyDict):
+            del st.stack[-3:]
+            st.stack.append(Entry(lf.emit(Const(obj=False, type=bool))))
+            return True
         return False
 
     def _len_of(self, instr: DecodedInstr) -> bool:
         lf = self._l
         st = lf.state
         x = st.stack[-1]
+        if isinstance(x.value, VirtualTuple):
+            del st.stack[-3:]
+            st.stack.append(Entry(lf.emit(ConstInt(value=len(x.value.args)))))
+            return True
+        if isinstance(x.value, VirtualEmptyDict):
+            del st.stack[-3:]
+            st.stack.append(Entry(lf.emit(ConstInt(value=0))))
+            return True
         cls = lf.known_type(x.value)
         kind = cls if cls in _LENGTHS else None
         if kind is None and lf.inline is None:
@@ -151,6 +298,18 @@ class CallRules:
         lf = self._l
         st = lf.state
         x = st.stack[-1]
+        if isinstance(x.value, VirtualTuple):
+            del st.stack[-3:]
+            st.stack.append(Entry(lf.emit(Const(obj=tuple, type=type))))
+            if callee is not None and callee.owned:
+                lf.emit(Close(args=[callee.value]))
+            return True
+        if isinstance(x.value, VirtualEmptyDict):
+            del st.stack[-3:]
+            st.stack.append(Entry(lf.emit(Const(obj=dict, type=type))))
+            if callee is not None and callee.owned:
+                lf.emit(Close(args=[callee.value]))
+            return True
         found = lf.emit(TypeOf(args=[x.value]))
         del st.stack[-3:]
         st.stack.append(Entry(found, owned=True))
@@ -198,6 +357,10 @@ class CallRules:
     def _is_instance(self, instr: DecodedInstr) -> bool:
         lf = self._l
         st = lf.state
+        if isinstance(st.stack[-2].value, (VirtualTuple, VirtualEmptyDict)):
+            st.stack[-2] = lf.as_object(st.stack[-2])
+        if isinstance(st.stack[-1].value, (VirtualTuple, VirtualEmptyDict)):
+            st.stack[-1] = lf.as_object(st.stack[-1])
         if lf.inline is not None:
             # In a body with no frame nothing may run: the answer where it is to be had without (the type itself,
             # what the runtime remembers), and the body's way out where it is not.
@@ -257,11 +420,6 @@ class CallRules:
 
         lf = self._l
         plans = self._plans
-        if not lf.can_call_out(instr):
-            return False
-        builtin = plans.builtin.get(instr.offset)
-        if builtin is not None and builtin.kind not in BUILTIN_KINDS:
-            builtin = None  # (a kind with no instruction of the graph's: a call like any other)
         st = lf.state
         nargs = instr.oparg
         n_in = nargs + 2
@@ -270,6 +428,85 @@ class CallRules:
             return False
         # (asked before the frame is put in order for the call: what is known of the receiver's type holds up to it)
         callee, receiver = lf.settle(n_in), lf.settle(n_in - 1)
+        target = None if many else self._c_target(callee, receiver, nargs)
+
+        # Pure non-callback C calls (e.g. list.pop, StringIO.write, str.startswith, encode_basestring_ascii,
+        # Pattern.match, Match.end, abc.get_cache_token): zero frame sync, zero callee-frame push on hot path,
+        # zero callout budget consumed; cold error path still pushes the exact callee frame for tracebacks/handlers.
+        if (
+                target is not None and not lf.observed and isinstance(callee, Const) and
+                (lf.inline is None or lf.inline.resumed is not None)
+        ):
+            arg_entries = st.stack[len(st.stack) - nargs:] if nargs else []
+            arg_types = tuple(lf.taken_for(e, None) for e in arg_entries)
+            mutates = _pure_c_info(callee.obj, arg_types)
+            if mutates is not None:
+                base_idx = len(st.stack) - n_in
+                for idx in range(base_idx, len(st.stack)):
+                    st.stack[idx] = lf.as_object(st.stack[idx])
+                window = st.stack[base_idx:]
+                then = lf.after(instr)
+                result = lf.emit(CallC(
+                    method=target.self_addr is None,
+                    target=target,
+                    pure=True,
+                    args=[e.value for e in window],
+                    instr=instr,
+                    state=lf.frame_state(instr, next_instr=then),
+                    observed=False,
+                ))
+                del st.stack[base_idx:]
+                st.stack.append(Entry(result, owned=True))
+                if mutates and lf.inline is not None:
+                    lf.inline.done = True
+                lf.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
+                return True
+
+        # Pure record constructor inside a spliced body: runs no Python on its fast path (leaves on miss, pushes
+        # callee frame only on cold OOM), unlocking splicing of thin builders like JsonStreamParser._on_after_key.
+        record = plans.records.get(instr.offset) if speculate and not many else None
+        if (
+                record is not None and lf.inline is not None and lf.inline.resumed is not None and
+                not lf.observed and isinstance(callee, Const) and
+                id(callee.obj) == record[0].type_addr and isinstance(receiver, Null)
+        ):
+            base_idx = len(st.stack) - n_in
+            for idx in range(base_idx, len(st.stack)):
+                st.stack[idx] = lf.as_object(st.stack[idx])
+            window = st.stack[base_idx:]
+            then = lf.after(instr)
+            result = lf.emit(CallRecord(
+                ctor=record[0],
+                cell=record[1],
+                pure=True,
+                args=[e.value for e in window],
+                instr=instr,
+                state=lf.frame_state(instr, next_instr=then),
+                observed=False,
+            ))
+            del st.stack[base_idx:]
+            st.stack.append(Entry(result, owned=True))
+            lf.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
+            return True
+
+        if not lf.can_call_out(instr):
+            return False
+        if (
+                isinstance(callee, Const) and type(callee.obj) is types.MethodType and
+                type(callee.obj.__func__) is types.FunctionType and isinstance(receiver, Null)
+        ):
+            # Constant bound Python method (e.g. a module global or closure cell): unwrap directly into (func, self)
+            # so CallKnown can push the function's frame without going through PyMethodObject vectorcall.
+            m_func = callee.obj.__func__
+            m_self = callee.obj.__self__
+            lf.pin(m_func)
+            lf.pin(m_self)
+            st.stack[-n_in] = Entry(lf.emit(Const(obj=m_func, type=fixed_type(m_func))))
+            st.stack[-n_in + 1] = Entry(lf.emit(Const(obj=m_self, type=fixed_type(m_self))))
+            callee, receiver = st.stack[-n_in].value, st.stack[-n_in + 1].value
+        builtin = plans.builtin.get(instr.offset)
+        if builtin is not None and builtin.kind not in BUILTIN_KINDS:
+            builtin = None  # (a kind with no instruction of the graph's: a call like any other)
         dunder = plans.dunder.get(instr.offset) if speculate else None
         if dunder is not None and isinstance(receiver, Null):
             # An instance called (docs/71, docs/82): its type's `__call__` is a plain function, and the call is that
@@ -285,7 +522,7 @@ class CallRules:
             callee, receiver = st.stack[-n_in].value, st.stack[-n_in + 1].value
             if lf.splice(instr, func, nargs + 1, n_in):
                 return True  # (the function is a constant now, as any method found on a type is: its body)
-        target = None if many else self._c_target(callee, receiver, nargs)
+            target = None if many else self._c_target(callee, receiver, nargs)
 
         lf.call_out()
         window = st.stack[len(st.stack) - n_in:]
@@ -304,7 +541,6 @@ class CallRules:
         c = plans.c.get(instr.offset)
         if many:
             builtin = known = c = None  # (a plain call: the window is the frame's, however long)
-        record = plans.records.get(instr.offset) if speculate and not many else None
         op: Call | None = None
         if record is not None and has_self is not True and (
                 not isinstance(callee, Const) or id(callee.obj) == record[0].type_addr):
@@ -316,7 +552,10 @@ class CallRules:
             op = CallC(method=target.self_addr is None, target=target, **common)
         elif known is not None:
             op = self._known(known, callee, has_self, common)
-        elif c is not None and not isinstance(callee, Const):
+        elif c is not None and (
+                not isinstance(callee, Const) or
+                type(callee.obj) in (types.MethodDescriptorType, types.BuiltinFunctionType)
+        ):
             op = CallC(method=c.kind == 'method', **common)
         if op is None:
             op = Call(**common)
@@ -422,18 +661,27 @@ class CallRules:
         obj = callee.obj
         tp = type(obj)
         self_addr: int | None
-        if tp is types.BuiltinFunctionType and isinstance(receiver, Null):
+        cls_addr = 0
+        if (tp is types.BuiltinFunctionType or id(tp) == _OBJ.cmethod_type_addr) and isinstance(receiver, Null):
             ml = _word(id(obj) + _OBJ.cfunction_ml_offset)
             self_addr = _word(id(obj) + _OBJ.cfunction_self_offset)
+            if id(tp) == _OBJ.cmethod_type_addr:
+                cls_addr = _word(id(obj) + _OBJ.cmethod_class_offset)
         elif tp is types.MethodDescriptorType and self._l.known_type(receiver) is obj.__objclass__:
             ml = _word(id(obj) + _OBJ.method_descr_method_offset)
             self_addr = None
+            cls_addr = id(obj.__objclass__)
         else:
             return None
         flags = ctypes.c_int.from_address(ml + _OBJ.methoddef_flags_offset).value
         meth = _word(ml + _OBJ.methoddef_meth_offset)
         fast = flags in (_OBJ.meth_fastcall, _OBJ.meth_fastcall | _OBJ.meth_keywords)
-        if not (fast or (flags == _OBJ.meth_o and nargs == 1) or (flags == _OBJ.meth_noargs and nargs == 0)):
+        meth_fast = cls_addr != 0 and flags == (_OBJ.meth_method | _OBJ.meth_fastcall | _OBJ.meth_keywords)
+        if not (
+                fast or meth_fast or
+                (flags == _OBJ.meth_o and nargs == 1) or
+                (flags == _OBJ.meth_noargs and nargs == 0)
+        ):
             return None
         self._l.pin(obj)
-        return CTarget(meth, flags, self_addr)
+        return CTarget(meth, flags, self_addr, cls_addr if meth_fast else 0)

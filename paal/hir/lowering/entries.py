@@ -39,6 +39,7 @@ import typing as ta
 
 from ... import _rt
 from ...cpy.layout import object_layout
+from ...cpy.ops import SrNew
 from ...cpy.ops import SrXClose
 from ...cpy.pipeline import legalize
 from ...mir.backend import assemble
@@ -401,10 +402,11 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, found: bool)
 # over a generator (the lifter's ForIter.generator).
 
 
-# the names the entries and the stub go by among a compile's helpers, where it has them
+# the names the entries and the stubs go by among a compile's helpers, where it has them
 CALL_KNOWN = 'paal_hir_call_known'
 CALL_FOUND = 'paal_hir_call_found'
 FOR_ITER_STUB = 'paal_hir_for_iter_stub'
+SEND_STUB = 'paal_hir_send_stub'
 
 
 class Stubs(ta.NamedTuple):
@@ -412,6 +414,7 @@ class Stubs(ta.NamedTuple):
     known: int     # the direct entry in paal_call_known's place (_direct_entry)
     found: int     # ... in paal_call_py's place: what is called found to be a function, its code's state found
     for_iter: int  # paal_for_iter's place: a generator resumed
+    send: int      # paal_send's place: a generator resumed by SEND / yield from
 
 
 _STUBS: list[Stubs] = []
@@ -419,7 +422,7 @@ _STUBS_LOCK = threading.Lock()
 
 
 def stubs(helpers: ta.Mapping[str, int], target: Target) -> Stubs:
-    """The process's entry and stub, made at the first call. `helpers`: the runtime's own functions, by name."""
+    """The process's entries and stubs, made at the first call. `helpers`: the runtime's own functions, by name."""
 
     with _STUBS_LOCK:
         if not _STUBS:
@@ -427,6 +430,7 @@ def stubs(helpers: ta.Mapping[str, int], target: Target) -> Stubs:
                 _direct_entry(helpers, target, found=False),
                 _direct_entry(helpers, target, found=True),
                 _for_iter_stub(helpers, target),
+                _send_stub(helpers, target),
             ]
             starts = []
             size = 0
@@ -445,8 +449,9 @@ def stubs(helpers: ta.Mapping[str, int], target: Target) -> Stubs:
 class _Stub:
     """A stub being built: its checks, each going on or to `general` - the runtime's function."""
 
-    def __init__(self, name: str, params: ta.Sequence[str]) -> None:
-        self.b = FunctionBuilder(name, ret=Ty.L, params=[(Ty.L, p) for p in params])
+    def __init__(self, name: str, params: ta.Sequence[str], *, ret: Ty = Ty.L) -> None:
+        self.ret = ret
+        self.b = FunctionBuilder(name, ret=ret, params=[(Ty.L, p) for p in params])
         self.params = [self.b.param(p) for p in params]
         self._count = 0
         self.b.block('start')
@@ -480,31 +485,23 @@ class _Stub:
     def finish(self, helpers: ta.Mapping[str, int], target: Target, general: str) -> bytes:
         b = self.b
         b.block('general', cold=True)
-        b.ret(check.not_none(b.call(b.copy(helpers[general]), [(Ty.L, p) for p in self.params], ty=Ty.L)))
+        b.ret(check.not_none(b.call(b.copy(helpers[general]), [(Ty.L, p) for p in self.params], ty=self.ret)))
         return assemble(legalize(b.fn, helpers, inline_refcounts='hot'), target.arch)
 
 
-def _for_iter_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
+def _gen_resume_checks(
+        stub: _Stub,
+        tstate: ta.Any,
+        gen: ta.Any,
+        here: ta.Any,
+        bytecode_home: ta.Any,
+) -> tuple[ta.Any, ta.Any, ta.Any, ta.Any, ta.Any, ta.Any]:
     """
-    paal_for_iter(tstate, iter), for a generator whose code is compiled: resumed here (ceval's FOR_ITER_GEN; the
-    runtime's paal_rt_gen_resume, its conditions and its order) - the next value, or NULL: with the generator's
-    exception set, or with none where it has ended.
-
-    No quiescent state is reported, where the runtime's resume reports one each time: the loop this is a step of
-    reports them as every loop of generated code does, and reporting less often only delays what waits on it.
+    Shared native-resume precondition checks for a generator `gen` whose `gi_frame_state` has already been verified.
+    Returns `(frame, state, body, depth_at, depth, bytecode)`.
     """
 
-    lay, obj = layout(), object_layout()
-    stub = _Stub('paal_hir_for_iter_stub', ['tstate', 'iter'])
-    b = stub.b
-    tstate, iterator = stub.params
-    here = b.alloc8(8)
-    bytecode_home = b.alloc8(8)
-    gen = b.and_(iterator, ~lay.stackref_tag_bits)
-    stub.must(b.cmp('ceql', b.load(b.add(gen, obj.ob_type_offset)), lay.gen_type_addr, ty=Ty.W))
-    # suspended, or made and not yet started: the three highest values of the byte (a plain step sends nothing)
-    state_at = b.add(gen, lay.gen_frame_state_offset)
-    stub.must(b.cmp('cugew', b.load(state_at, ty=Ty.W, op='loadub'), lay.frame_created, ty=Ty.W))
+    b, lay, obj = stub.b, layout(), object_layout()
     frame = b.add(gen, lay.gen_iframe_offset)
     code = b.and_(b.load(b.add(frame, lay.frame_executable_offset)), ~lay.stackref_tag_bits)
     state = stub.state_of(code)
@@ -547,12 +544,29 @@ def _for_iter_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
     b.jmp('have_bytecode')
     b.block('have_bytecode')
     bytecode = b.load(bytecode_home)
+    return frame, state, body, depth_at, depth, bytecode
 
-    # gen_send_ex2: None pushed, the generator's exception state linked in above the thread's, the generator running
-    sp_at = b.add(frame, lay.frame_stackpointer_offset)
-    sp = b.load(sp_at)
-    b.store(lay.stackref_none, sp)
-    b.store(b.add(sp, 8), sp_at)
+
+def _gen_resume_call_and_yield(
+        b: FunctionBuilder,
+        tstate: ta.Any,
+        gen: ta.Any,
+        frame: ta.Any,
+        state: ta.Any,
+        body: ta.Any,
+        tid: ta.Any,
+        depth_at: ta.Any,
+        depth: ta.Any,
+        state_at: ta.Any,
+        bytecode: ta.Any,
+) -> tuple[ta.Any, ta.Any]:
+    """
+    Link `gen` into `tstate`, run native `body`, handle the `YIELD_VALUE` suspension fast path in block `'yielded'`
+    (falling into `'suspended'` with the untagged yielded `PyObject *`), or branch to `'ended'` on return/raise/deopt.
+    Returns `(result, yielded_value)` with builder positioned at the end of `'suspended'`.
+    """
+
+    lay = layout()
     exc_state = b.add(gen, lay.gen_exc_state_offset)
     previous_item = b.add(exc_state, lay.exc_previous_item_offset)
     exc_info = b.add(tstate, lay.tstate_exc_info_offset)
@@ -565,7 +579,6 @@ def _for_iter_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
     previous = b.add(frame, lay.frame_previous_offset)
     b.store(b.load(current), previous)
     b.store(frame, current)
-    tid = b.load(b.add(tstate, lay.tstate_tid_offset))
     result = check.not_none(b.call(
         body, [(Ty.L, tstate), (Ty.L, frame), (Ty.L, state), (Ty.L, tid), (Ty.L, bytecode)], ty=Ty.L))
     b.store(b.add(b.load(depth_at, ty=Ty.W), 1, ty=Ty.W), depth_at, ty=Ty.W)
@@ -588,10 +601,98 @@ def _for_iter_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
     b.store(b.load(previous_item), exc_info)
     b.store(0, previous_item)
     b.store(0, previous)
-    b.ret(b.and_(result, ~(lay.yield_tag | lay.yield_from_tag)))
+    return result, b.and_(result, ~(lay.yield_tag | lay.yield_from_tag))
+
+
+def _for_iter_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
+    """
+    paal_for_iter(tstate, iter), for a generator whose code is compiled: resumed here (ceval's FOR_ITER_GEN; the
+    runtime's paal_rt_gen_resume, its conditions and its order) - the next value, or NULL: with the generator's
+    exception set, or with none where it has ended.
+
+    No quiescent state is reported, where the runtime's resume reports one each time: the loop this is a step of
+    reports them as every loop of generated code does, and reporting less often only delays what waits on it.
+    """
+
+    lay, obj = layout(), object_layout()
+    stub = _Stub(FOR_ITER_STUB, ['tstate', 'iter'])
+    b = stub.b
+    tstate, iterator = stub.params
+    here = b.alloc8(8)
+    bytecode_home = b.alloc8(8)
+    gen = b.and_(iterator, ~lay.stackref_tag_bits)
+    stub.must(b.cmp('ceql', b.load(b.add(gen, obj.ob_type_offset)), lay.gen_type_addr, ty=Ty.W))
+    # suspended, or made and not yet started: the three highest values of the byte (a plain step sends nothing)
+    state_at = b.add(gen, lay.gen_frame_state_offset)
+    stub.must(b.cmp('cugew', b.load(state_at, ty=Ty.W, op='loadub'), lay.frame_created, ty=Ty.W))
+    frame, state, body, depth_at, depth, bytecode = _gen_resume_checks(stub, tstate, gen, here, bytecode_home)
+
+    # gen_send_ex2: None pushed onto the generator's stack
+    sp_at = b.add(frame, lay.frame_stackpointer_offset)
+    sp = b.load(sp_at)
+    b.store(lay.stackref_none, sp)
+    b.store(b.add(sp, 8), sp_at)
+    tid = b.load(b.add(tstate, lay.tstate_tid_offset))
+    result, yielded = _gen_resume_call_and_yield(
+        b, tstate, gen, frame, state, body, tid, depth_at, depth, state_at, bytecode)
+    b.ret(yielded)
 
     b.block('ended', cold=True)
     b.ret(check.not_none(b.call(
         b.copy(helpers['paal_hir_gen_ended']), [(Ty.L, tstate), (Ty.L, gen), (Ty.L, state), (Ty.L, result)],
         ty=Ty.L)))
     return stub.finish(helpers, target, 'paal_for_iter')
+
+
+def _send_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
+    """
+    paal_send(tstate, receiver, v, out) -> int, for a generator whose code is compiled (`yield from` / SEND):
+    resumed in line with a zero-refcount fast path when `v` is `None`; returns 0 on yield (`*out` set), or calls
+    `paal_hir_send_ended` on return/raise/deopt, or falls through to `paal_send` on any precondition miss.
+    """
+
+    lay, obj = layout(), object_layout()
+    stub = _Stub(SEND_STUB, ['tstate', 'receiver', 'v', 'out'], ret=Ty.W)
+    b = stub.b
+    tstate, gen, v, out = stub.params
+    here = b.alloc8(8)
+    bytecode_home = b.alloc8(8)
+    stub.must(b.cmp('ceql', b.load(b.add(gen, obj.ob_type_offset)), lay.gen_type_addr, ty=Ty.W))
+    state_at = b.add(gen, lay.gen_frame_state_offset)
+    fstate = b.load(state_at, ty=Ty.W, op='loadub')
+    stub.must(b.cmp('cugew', fstate, lay.frame_created, ty=Ty.W))
+    none_addr = lay.stackref_none & ~lay.stackref_tag_bits
+    b.jnz(b.cmp('ceqw', fstate, lay.frame_created, ty=Ty.W), 'check_created_none', 'state_ok')
+    b.block('check_created_none')
+    stub.must(b.cmp('ceql', v, none_addr, ty=Ty.W))
+    b.jmp('state_ok')
+    b.block('state_ok')
+    frame, state, body, depth_at, depth, bytecode = _gen_resume_checks(stub, tstate, gen, here, bytecode_home)
+
+    # gen_send_ex2: push `v` onto the generator's stack (None is immortal -> zero refcount work)
+    tid = b.load(b.add(tstate, lay.tstate_tid_offset))
+    sp_at = b.add(frame, lay.frame_stackpointer_offset)
+    sp = b.load(sp_at)
+    b.jnz(b.cmp('ceql', v, none_addr, ty=Ty.W), 'push_none', 'push_val')
+    b.block('push_none')
+    b.store(lay.stackref_none, sp)
+    b.jmp('pushed')
+    b.block('push_val', cold=True)
+    sent_sr = b.tmp()
+    b.emit(SrNew(sent_sr, (v, tid)))
+    b.store(sent_sr, sp)
+    b.jmp('pushed')
+    b.block('pushed')
+    b.store(b.add(sp, 8), sp_at)
+
+    result, yielded = _gen_resume_call_and_yield(
+        b, tstate, gen, frame, state, body, tid, depth_at, depth, state_at, bytecode)
+    b.store(yielded, out)
+    b.ret(0)
+
+    b.block('ended', cold=True)
+    b.ret(check.not_none(b.call(
+        b.copy(helpers['paal_hir_send_ended']),
+        [(Ty.L, tstate), (Ty.L, gen), (Ty.L, state), (Ty.L, result), (Ty.L, out)],
+        ty=Ty.W)))
+    return stub.finish(helpers, target, 'paal_send')

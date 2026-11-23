@@ -37,6 +37,7 @@ class ObjectLayout:
     frame_localsplus_offset: int
     frame_stackpointer_offset: int
     frame_instr_ptr_offset: int
+    frame_funcobj_offset: int
     cell_ref_offset: int  # PyCellObject.ob_ref
     frame_frame_obj_offset: int  # the frame's PyFrameObject, once anything asked for one
     codeunit_size: int
@@ -67,6 +68,8 @@ class ObjectLayout:
     weakref_type_addr: int  # weakref.ref exactly: its call is a pure C call (docs/53)
     builtin_function_type_addr: int  # builtin_function_or_method: len, isinstance, ... (docs/50)
     function_defaults_offset: int  # PyFunctionObject.func_defaults: the positional defaults tuple, or NULL (docs/50)
+    function_kwdefaults_offset: int  # PyFunctionObject.func_kwdefaults: the keyword-only defaults dict, or NULL
+    function_closure_offset: int  # PyFunctionObject.func_closure: the closure cell tuple, or NULL
     method_type_addr: int  # a bound method, and its function and self (docs/50)
     method_func_offset: int
     method_self_offset: int
@@ -75,6 +78,8 @@ class ObjectLayout:
     # PyMethodDescrObject (an unbound method of a C type), their PyMethodDef's function and flags, the METH_* values,
     # and the thread's C-stack soft limit (the recursion check CPython's METH_O / METH_NOARGS calls make)
     method_descr_type_addr: int
+    cmethod_type_addr: int
+    cmethod_class_offset: int
     cfunction_ml_offset: int
     cfunction_self_offset: int
     method_descr_method_offset: int
@@ -86,6 +91,7 @@ class ObjectLayout:
     meth_noargs: int
     meth_fastcall: int
     meth_keywords: int
+    meth_method: int
     function_code_offset: int
     function_globals_offset: int
     function_builtins_offset: int

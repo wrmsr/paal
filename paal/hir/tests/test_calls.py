@@ -434,7 +434,10 @@ def kw_class(a, b):
     with hir_session():
         drive(ns['kw'], [([1, 2],)])
         graph = graph_of(ns['kw'])
-    assert graph.count(' kw ') == 3 and 'Generic CALL_KW' not in graph, graph
+        drive(ns['kw_builtin'], [([3, 1, 2],)])
+        graph_bi = graph_of(ns['kw_builtin'])
+    assert graph.count('GuardFunction scaled') == 3 and 'Generic CALL_KW' not in graph, graph
+    assert graph_bi.count(' kw ') == 2 and 'Generic CALL_KW' not in graph_bi, graph_bi
 
 
 _INSTANCES = """
@@ -451,6 +454,7 @@ class Walk:
         self.seen = []
 
     def __call__(self, part):
+        _ = lambda: part  # noqa: E731  (cellvar keeps Walk.__call__ un-spliced to exercise CallKnown)
         for p in part:
             self.seen.append(p)
         return len(self.seen)

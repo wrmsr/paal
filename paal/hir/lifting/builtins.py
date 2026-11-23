@@ -12,6 +12,7 @@ import types
 
 from ... import _rt
 from ...bytecode.decoding import DecodedInstr
+from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import ConstBool
 from ..ir.ops import ConstInt
@@ -19,12 +20,20 @@ from ..ir.ops import Contains
 from ..ir.ops import DictItem
 from ..ir.ops import GetIter
 from ..ir.ops import GuardIs
+from ..ir.ops import GuardTupleLen
 from ..ir.ops import IntCompare
 from ..ir.ops import Item
+from ..ir.ops import ListAppend
 from ..ir.ops import Null
 from ..ir.ops import Truth
+from ..ir.ops import TupleItem
+from ..ir.ops import UnpackItem
+from ..ir.ops import UnpackList
+from ..ir.ops import VirtualEmptyDict
+from ..ir.ops import VirtualTuple
 from ..ir.reps import Rep
 from ..ir.states import FrameState
+from ..ir.values import Phi
 from ..ir.values import Value
 from .rules import Lifting
 from .tracking import Entry
@@ -90,6 +99,15 @@ class BuiltinRules:
             return True
         if v.rep is not Rep.REF or top.local is not None:
             return False
+        if isinstance(v, VirtualTuple):
+            st.stack[-1] = Entry(lf.emit(ConstBool(value=bool(v.args))))
+            return True
+        if isinstance(v, VirtualEmptyDict):
+            st.stack[-1] = Entry(lf.emit(ConstBool(value=False)))
+            return True
+        if isinstance(v, Const) and type(v.obj) in (int, bool, str, bytes, tuple, frozenset, type(None)):
+            st.stack[-1] = Entry(lf.emit(ConstBool(value=bool(v.obj))))
+            return True
         seen = lf.profile.operand_types(instr.offset)
         cls = lf.taken_for(top, seen[0] if seen else None)
         state = lf.frame_state(instr)
@@ -116,6 +134,9 @@ class BuiltinRules:
         v = top.value
         if v.rep is not Rep.REF or top.local is not None:
             return False
+        if isinstance(v, (VirtualTuple, VirtualEmptyDict)):
+            top = st.stack[-1] = lf.as_object(top)
+            v = top.value
         seen = lf.profile.operand_types(instr.offset)
         cls = lf.taken_for(top, seen[0] if seen else None)
         if cls not in _PURE_ITERS:
@@ -144,10 +165,29 @@ class BuiltinRules:
         container, index = st.stack[-2], st.stack[-1]
         if container.value.rep is not Rep.REF or container.local is not None:
             return False
+        if isinstance(container.value, VirtualTuple):
+            iv = index.value
+            k: int | None = None
+            if isinstance(iv, ConstInt):
+                k = iv.value
+            elif isinstance(iv, Const) and type(iv.obj) is int:
+                k = iv.obj
+            if k is not None and -len(container.value.args) <= k < len(container.value.args):
+                elem = container.value.args[k]
+                del st.stack[-2:]
+                st.stack.append(Entry(elem, owned=False))
+                return True
+            container = st.stack[-2] = lf.as_object(container)
+        elif isinstance(container.value, VirtualEmptyDict):
+            container = st.stack[-2] = lf.as_object(container)
+        if isinstance(index.value, (VirtualTuple, VirtualEmptyDict)):
+            index = st.stack[-1] = lf.as_object(index)
         seen = lf.profile.operand_types(instr.offset) or (None, None)
         kind = lf.taken_for(container, seen[0])
         if kind is dict:
-            if lf.inline is None:
+            if lf.inline is None and instr.handler is not None:
+                # Inside `try: d[k] except KeyError:`, missing keys are expected control flow; leaving to the
+                # interpreter on every KeyError would cause deopt storms.
                 return False
             if index.value.rep is not Rep.REF or index.local is not None:
                 return False
@@ -187,6 +227,10 @@ class BuiltinRules:
         if needle.value.rep is not Rep.REF or needle.local is not None or \
                 haystack.value.rep is not Rep.REF or haystack.local is not None:
             return False
+        if isinstance(needle.value, (VirtualTuple, VirtualEmptyDict)):
+            needle = st.stack[-2] = lf.as_object(needle)
+        if isinstance(haystack.value, (VirtualTuple, VirtualEmptyDict)):
+            haystack = st.stack[-1] = lf.as_object(haystack)
         seen = lf.profile.operand_types(instr.offset) or (None, None)
         nt, ht = lf.taken_for(needle, seen[0]), lf.taken_for(haystack, seen[1])
         state = lf.frame_state(instr)
@@ -194,7 +238,7 @@ class BuiltinRules:
         if ht is str and nt is str:
             if self._exactly(haystack.value, str, state) and self._exactly(needle.value, str, state):
                 kind = str
-        elif ht is dict and nt in _PURE_KEYS and lf.inline is not None:
+        elif ht is dict and nt in _PURE_KEYS:
             if self._exactly(haystack.value, dict, state) and self._guard_pure_key(needle.value, nt, state):
                 kind = dict
         elif (
@@ -236,4 +280,72 @@ class BuiltinRules:
         lf.pin(asked)
         del st.stack[len(st.stack) - n:]
         st.stack.append(Entry(lf.emit(Const(obj=asked, type=tuple))))
+        return True
+
+    def unpack_sequence(self, instr: DecodedInstr) -> bool:
+        """
+        UNPACK_SEQUENCE of an exact tuple or list of length `oparg <= 8` (works both at top level and inside spliced
+        bodies with zero frame sync and zero Python calls).
+        """
+
+        lf = self._l
+        st = lf.state
+        n = instr.oparg
+        if n > 8 or not st.stack:
+            return False
+        seq = st.stack[-1]
+        v = seq.value
+        if v.rep is not Rep.REF or seq.local is not None:
+            return False
+        if isinstance(v, VirtualTuple):
+            if len(v.args) == n:
+                st.stack.pop()
+                st.stack.extend(Entry(a, owned=False) for a in reversed(v.args))
+                return True
+            return False
+        if isinstance(v, VirtualEmptyDict):
+            return False
+        seen = lf.profile.operand_types(instr.offset)
+        cls = lf.taken_for(seq, seen[0] if seen else None)
+        if cls not in (tuple, list):
+            return False
+        state = lf.frame_state(instr)
+        if not self._exactly(v, cls, state):
+            return False
+        if cls is tuple:
+            lf.emit(GuardTupleLen(args=[v], size=n, state=state))
+            items = [Entry(lf.emit(TupleItem(args=[v], index=i)), owned=True) for i in range(n - 1, -1, -1)]
+            st.stack.pop()
+            st.stack.extend(items)
+            if seq.owned:
+                # Every item now holds a fresh ref from TupleItem above, and `tuple` itself has no __del__.
+                lf.emit(Close(args=[v]))
+            return True
+        lf.emit(UnpackList(args=[v], size=n, state=state))
+        items = [Entry(lf.emit(UnpackItem(index=i)), owned=True) for i in range(n)]
+        st.stack.pop()
+        st.stack.extend(items)
+        if seq.owned:
+            lf.release(instr, [v])
+        return True
+
+    def list_append(self, instr: DecodedInstr) -> bool:
+        """Pure LIST_APPEND into a known exact list (e.g. from BuildList 0 in an inline list comprehension)."""
+
+        lf = self._l
+        st = lf.state
+        depth = instr.oparg
+        if len(st.stack) < depth + 1:
+            return False
+        lst_entry = st.stack[-(depth + 1)]
+        if lst_entry.value.rep is not Rep.REF or lst_entry.local is not None:
+            return False
+        v = lst_entry.value
+        if lf.known_type(v) is not list:
+            if not (isinstance(v, Phi) and v.incoming and lf.known_type(v.incoming[0]) is list):
+                return False
+            if not self._exactly(v, list, lf.frame_state(instr)):
+                return False
+        item = lf.as_object(st.stack.pop())
+        lf.emit(ListAppend(args=[v, item.value], owned=item.owned))
         return True

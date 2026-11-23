@@ -8,6 +8,7 @@ classes since the plan was made, it sees what the interpreter shows.
 """
 import sys
 import types
+import typing as ta
 
 from ... import _rt
 from ...bytecode.decoding import DecodedInstr
@@ -21,13 +22,17 @@ from ..ir.ops import GuardIs
 from ..ir.ops import GuardNoDict
 from ..ir.ops import GuardType
 from ..ir.ops import GuardUnshadowed
+from ..ir.ops import IsTypeVersion
 from ..ir.ops import LoadField
 from ..ir.ops import LoadTupleItem
 from ..ir.ops import Null
 from ..ir.ops import ReadGlobal
 from ..ir.ops import StoreField
+from ..ir.ops import VirtualEmptyDict
+from ..ir.ops import VirtualTuple
 from ..ir.reps import Rep
 from ..ir.states import FrameState
+from ..ir.values import Phi
 from ..ir.values import Value
 from .plans import FieldPlan
 from .plans import StorePlan
@@ -45,6 +50,7 @@ from .plans import plan_super
 from .rules import Lifting
 from .tracking import Entry
 from .tracking import Inline
+from .tracking import TypeFact
 from .tracking import fixed_type
 from .tracking import is_definition
 
@@ -54,6 +60,19 @@ from .tracking import is_definition
 
 # BINARY_OP's oparg for `x[i]` (NB_SUBSCR)
 _SUBSCR = 26
+_OBJECT_CLASS_DESCR = object.__dict__['__class__']
+
+
+def _uses_object_class(cls: type) -> bool:
+    """Whether `obj.__class__` on an exact instance of `cls` resolves directly to `object.__class__` (i.e. `cls`)."""
+
+    for k in cls.__mro__:
+        d = k.__dict__
+        if k is not object and ('__getattribute__' in d or '__getattr__' in d):
+            return False
+        if '__class__' in d:
+            return d['__class__'] is _OBJECT_CLASS_DESCR
+    return False
 
 
 def _one_parameter(code: types.CodeType) -> bool:
@@ -79,6 +98,8 @@ class AttributeRules:
         owner = st.stack[-1]
         if owner.value.rep is not Rep.REF or owner.local is not None:
             return False
+        if isinstance(owner.value, (VirtualTuple, VirtualEmptyDict)):
+            owner = st.stack[-1] = lf.as_object(owner)
         name = lf.code.co_names[instr.oparg >> 1]
 
         v = owner.value
@@ -100,11 +121,68 @@ class AttributeRules:
         seen = lf.profile.operand_types(instr.offset)
         cls = known if known is not None else seen[0] if seen else None
         if cls is None:
+            poly = lf.profile.receiver_types(instr.offset)
+            if poly is not None:
+                return self._polymorphic(instr, owner, name, poly)
             return False
         if not self._off_instance(instr, owner, name, cls):
             return False
         if lf.inline is not None and known is not None and (not seen or seen[0] is None):
             lf.inline.monomorphized = True
+        return True
+
+    def _polymorphic(self, instr: DecodedInstr, owner: Entry, name: str, classes: tuple[type, ...]) -> bool:
+        """Polymorphic inline cache (2 to 4 types) for LOAD_ATTR when Receivers recorded distinct instance types."""
+
+        if len(classes) < 2 or len(set(classes)) != len(classes):
+            return False
+        versions = tuple(_rt.type_version(c) for c in classes)
+        if not all(versions):
+            return False
+        lf = self._l
+        method_form = bool(instr.oparg & 1)
+        null = None if method_form else lf.paired_null(instr)
+        use_paired_null = (
+            null is not None and
+            all(
+                plan_method(c, name) is not None or plan_method_behind_dict(c, name) is not None
+                for c in classes
+            )
+        )
+        owner_v = owner.value
+
+        arms: list[tuple[ta.Callable[[], Value] | None, ta.Callable[[], bool], str]] = []
+        last_i = len(classes) - 1
+        for i, (cls, ver) in enumerate(zip(classes, versions)):
+            def make_cond(c: type = cls, v: int = ver) -> Value:
+                lf.pin(c)
+                return lf.emit(IsTypeVersion(args=[owner_v], cls=c, version=v))
+
+            def run_arm(c: type = cls, v: int = ver, checked: bool = i < last_i) -> bool:
+                if checked:
+                    lf.state.types[owner_v] = TypeFact(c, v)
+                return self._off_instance(
+                    instr, lf.state.stack[-1], name, c,
+                    allow_paired_null=use_paired_null, skip_paired_null=False,
+                )
+
+            arms.append((make_cond if i < last_i else None, run_arm, f'attr {cls.__name__}'))
+
+        if not lf.split_polymorphic(arms, join_note='attr join'):
+            return False
+        if use_paired_null and null is not None:
+            lf.skip(null)
+        if method_form or use_paired_null:
+            fn_val = lf.state.stack[-2].value
+            if (
+                    isinstance(fn_val, Phi) and len(fn_val.incoming) == len(classes) and
+                    all(isinstance(c, Const) for c in fn_val.incoming)
+            ):
+                lf.state.poly_types[fn_val] = tuple(
+                    (c.obj, owner_v, TypeFact(cls, ver))
+                    for c, cls, ver in zip(fn_val.incoming, classes, versions)
+                    if isinstance(c, Const)
+                )
         return True
 
     # a module
@@ -230,12 +308,31 @@ class AttributeRules:
             state=state,
         ))
 
-    def _off_instance(self, instr: DecodedInstr, owner: Entry, name: str, cls: type) -> bool:
+    def _off_instance(
+            self,
+            instr: DecodedInstr,
+            owner: Entry,
+            name: str,
+            cls: type,
+            *,
+            allow_paired_null: bool = True,
+            skip_paired_null: bool = True,
+    ) -> bool:
         lf = self._l
         st = lf.state
         method_form = bool(instr.oparg & 1)
-        null = None if method_form else lf.paired_null(instr)
+        null = None if (method_form or not allow_paired_null) else lf.paired_null(instr)
         state = lf.frame_state(instr)
+
+        if name == '__class__' and not method_form and null is None and _uses_object_class(cls):
+            ver = _rt.type_version(cls)
+            if ver:
+                lf.guard_type(owner.value, cls, ver, state)
+                lf.pin(cls)
+                st.stack[-1] = Entry(lf.emit(Const(obj=cls, type=fixed_type(cls))))
+                if owner.owned:
+                    lf.release(instr, [owner.value])
+                return True
 
         if method_form or null is not None:
             # for a call: (what the type has, the owner) - the callable and its first argument, no bound method made
@@ -253,7 +350,7 @@ class AttributeRules:
                 lf.pin(method.member)
                 st.stack[-1] = Entry(lf.emit(Const(obj=method.member, type=fixed_type(method.member))))
                 st.stack.append(owner)
-                if null is not None:
+                if null is not None and skip_paired_null:
                     lf.skip(null)
                 return True
             lazy = plan_method_behind_dict(cls, name)
@@ -265,7 +362,7 @@ class AttributeRules:
                 lf.pin(lazy.member)
                 st.stack[-1] = Entry(lf.emit(Const(obj=lazy.member, type=fixed_type(lazy.member))))
                 st.stack.append(owner)
-                if null is not None:
+                if null is not None and skip_paired_null:
                     lf.skip(null)
                 return True
 
@@ -481,8 +578,8 @@ class AttributeRules:
         value, owner = st.stack[-2], st.stack[-1]
         if value.local is not None:
             return False
-        if value.value.rep is not Rep.REF:
-            # (a machine number - `self.n = self.n + 1` - is given its object here: made by a call that runs
+        if value.value.rep is not Rep.REF or isinstance(value.value, (VirtualTuple, VirtualEmptyDict)):
+            # (a machine number or virtual *args/**kwargs is given its object here: made by a call that runs
             # nothing, and the body's own to give up once it is stored)
             st.stack[-2] = value = lf.as_object(value)
         state = lf.frame_state(instr)  # (before the store: where a guard of it misses, nothing is stored)

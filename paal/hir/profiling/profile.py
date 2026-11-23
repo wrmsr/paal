@@ -52,6 +52,27 @@ class Profile(Abstract):
         owner = self.read(Receivers, offset)
         return owner.itself if owner is not None and owner.things == 1 else None
 
+    def receiver_types(self, offset: int) -> tuple[type, ...] | None:
+        """
+        For the attribute read at `offset`: the 2 to 4 instance types its owner has been when polymorphic;
+        None otherwise.
+        """
+
+        owner = self.read(Receivers, offset)
+        if owner is not None and 2 <= owner.things <= 4 and len(owner.types) == owner.things:
+            return owner.types
+        return None
+
+    def receiver_pair(self, offset: int) -> tuple[type, type] | None:
+        """
+        For the attribute read at `offset`: the two instance types its owner has been when bimorphic; None otherwise.
+        """
+
+        types_ = self.receiver_types(offset)
+        if types_ is not None and len(types_) == 2:
+            return (types_[0], types_[1])
+        return None
+
     def called_instance(self, offset: int) -> type | None:
         """
         For the CALL at `offset`: the one type whose instances - not the type itself, not a function - have been

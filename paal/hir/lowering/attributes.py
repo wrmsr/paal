@@ -10,6 +10,7 @@ from ...utils import check
 from ..ir.ops import DeleteField
 from ..ir.ops import GuardClassVersion
 from ..ir.ops import GuardNoDict
+from ..ir.ops import IsTypeVersion
 from ..ir.ops import LoadTupleItem
 from ..ir.ops import StoreField
 from .rules import Emitter
@@ -21,6 +22,14 @@ from .rules import lowers
 
 _OBJ = object_layout()
 _TYPE = _rt.get_type_layout()
+
+
+@lowers(IsTypeVersion)
+def _is_type_version(e: Emitter, op: IsTypeVersion) -> MirValue | None:
+    b = e.b
+    tp = b.load(b.add(e.obj(op.args[0]), _TYPE['ob_type_offset']), ty=Ty.L)
+    version = b.load_u32(b.add(tp, _TYPE['version_offset']))
+    return b.cmp('ceqw', version, op.version, ty=Ty.W)
 
 
 @lowers(GuardClassVersion)

@@ -113,8 +113,8 @@ class HirEngine:
         super().__init__()
 
         # Compiled functions get direct entries, and calls of known functions use them (docs/80): said at install,
-        # for the session (paal.install(direct_entries=True)) - a switch while it soaks.
-        self.direct_entries = False
+        # Direct entries and generator resume stubs (docs/80, lowering.entries): on by default for hir.
+        self.direct_entries = True
         self.compiled = 0  # compiles made from a profile (observability: tests, benches)
         self.by_tier: dict[str, int] = {}  # tier's name -> compiles
         # compiles made from the interpreter's hints ('taken'); those made again from nothing because the code of
