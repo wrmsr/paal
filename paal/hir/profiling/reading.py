@@ -48,16 +48,24 @@ class RecordedProfile(Profile):
         # from here on, and an address resolves to the type noted at it while that type lives. One answer an
         # address, for the picture's sake.
         _rt.settle_noted_types()
-        types_at: dict[int, type | None] = {}
+        noted_at: dict[int, ta.Any] = {}
+
+        def _noted(addr: int) -> ta.Any:
+            try:
+                return noted_at[addr]
+            except KeyError:
+                obj = noted_at[addr] = _rt.noted_type(addr)
+                return obj
 
         def live(addr: int) -> type | None:
-            try:
-                return types_at[addr]
-            except KeyError:
-                tp = types_at[addr] = _rt.noted_type(addr)
-                return tp
+            obj = _noted(addr)
+            return obj if isinstance(obj, type) else None
 
-        self._look = Lookup(live, resolve_code if resolve_code is not None else _no_code)
+        def live_func(addr: int) -> types.FunctionType | None:
+            obj = _noted(addr)
+            return obj if type(obj) is types.FunctionType else None
+
+        self._look = Lookup(live, resolve_code if resolve_code is not None else _no_code, live_func)
         self._answers: dict[tuple[str, int], ta.Any] = {}
 
     @property

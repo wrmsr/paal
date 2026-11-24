@@ -70,6 +70,8 @@ from ..ir.ops import BoxInt
 from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
+from ..ir.ops import CallBound
+from ..ir.ops import CallEx
 from ..ir.ops import CheckBreaker
 from ..ir.ops import Close
 from ..ir.ops import Compare
@@ -113,6 +115,7 @@ from ..ir.ops import StrEqual
 from ..ir.ops import SwapLocal
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
+from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualTuple
 from ..ir.reps import Rep
@@ -172,11 +175,16 @@ _ITER_LOOP_KINDS: ta.Mapping[type, str] = {
 
 _CODEUNIT = object_layout().codeunit_size
 _CELL_REF = object_layout().cell_ref_offset
+_METHOD_FUNC = object_layout().method_func_offset
+_METHOD_SELF = object_layout().method_self_offset
 _CMETHOD_TYPE_ADDR = object_layout().cmethod_type_addr
 _NO_BOUND_SELF = object()
 
+_CO_OPTIMIZED = 0x01
 _CO_VARARGS = 0x04
 _CO_VARKEYWORDS = 0x08
+_CO_GENERATOR_FLAGS = 0x2A0  # CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR
+_MAX_BOUND_PARAMS = 16
 
 # BINARY_OP's oparg (the NB_ codes, in place or not) -> the operation
 _ARITH: ta.Mapping[int, str] = {0: 'add', 13: 'add', 10: 'sub', 23: 'sub', 5: 'mul', 18: 'mul', 11: 'div', 24: 'div'}
@@ -223,11 +231,13 @@ _INTERPRETED = frozenset({'CLEANUP_THROW'})
 # name, and that are then lifted as themselves
 _SPECULATED = frozenset({
     'LOAD_ATTR',
+    'LOAD_SPECIAL',
     'LOAD_SUPER_ATTR',
     'STORE_ATTR',
     'DELETE_ATTR',
     'LOAD_GLOBAL',
     'CALL',
+    'CALL_KW',
     'BINARY_OP',
     'COMPARE_OP',
     'CONTAINS_OP',
@@ -250,9 +260,9 @@ _STORES: ta.Mapping[str, ta.Callable[[int], int]] = {
 # the count are objects in their slots, as any other local is.
 _MAX_NUMBER_LOCALS = 16
 
-_MAX_INLINE_DEPTH = 3
-_MAX_INLINE_INSTRS = 76
-_MAX_INLINE_INSTRS_WRAPPER = 76
+_MAX_INLINE_DEPTH = 4
+_MAX_INLINE_INSTRS = 84
+_MAX_INLINE_INSTRS_WRAPPER = 130
 _MAX_INLINE_SOFT_INSTRS = 48
 _MAX_INLINE_LIFTED_OPS = 85
 _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
@@ -262,10 +272,12 @@ _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda 
 # - MAX_MONO_CALLOUTS: max call-outs allowed when caller type/const info monomorphized a polymorphic site in the body.
 # - MAX_CONDITIONAL_CALLOUTS: max call-outs allowed on a slow branch when at least one returning path has 0 call-outs.
 # - MAX_LOOP_CALLOUTS: max frame-pushing call-outs allowed inside a loop of a spliced body.
+# - MAX_VARARGS_WRAPPER_OPS: max lifted ops for splicing a `*args`/`**kwargs` wrapper with 1 unconditional call-out.
 MAX_UNCONDITIONAL_CALLOUTS: int = 0
 MAX_MONO_CALLOUTS: int = 1
 MAX_CONDITIONAL_CALLOUTS: int = 2
 MAX_LOOP_CALLOUTS: int = 0
+MAX_VARARGS_WRAPPER_OPS: int = 55
 
 _CO_NOT_PLAIN = 0x20 | 0x80 | 0x100 | 0x200  # generators, coroutines of each kind
 
@@ -420,9 +432,9 @@ class Lifter(Lifting):
         self._dispatch: Dispatch | None = None  # the ways in, where there are several, and the block it ends
         self._dispatch_at: Block | None = None
         self._handlers: set[str] = set()  # the blocks that are exception handlers' first
-        # The handlers a raise can be elided into (paal.sites.handlers; ops.Landing), by the handler's offset: the
-        # block gone on with instead - past the handler's match - which so has one more way in, from the frame.
-        self._landings: dict[int, str] = {}
+        # The handlers a raise can be elided into (paal.sites.handlers; ops.Landing), by the handler's offset:
+        # (landing block label, exception builtin name) - the block gone on with instead, past the handler's match.
+        self._landings: dict[int, tuple[str, str]] = {}
         self._landing_entries: dict[str, Block] = {}
 
         self._by_label = {b.label: b for b in decoded.blocks}
@@ -527,17 +539,17 @@ class Lifter(Lifting):
             return recv.things > 0
         return True
 
-    def call_out(self, *, quiet: bool = False) -> None:
+    def call_out(self, *, quiet: bool = False, skip_top: int = 0) -> None:
         if not quiet:
             self._state.clear_types()
         if self._inline is not None:
             self._inline.callouts += 1
             if self._inline.in_loop:
                 self._inline.loop_callouts += 1
-            self._materialize_stack()
+            self._materialize_stack(skip_top=skip_top)
             return
         self._materialize_locals()
-        self._materialize_stack()
+        self._materialize_stack(skip_top=skip_top)
 
     def runs_no_python(self, instr: DecodedInstr) -> bool:
         return self._runs_no_python(instr)
@@ -553,15 +565,24 @@ class Lifter(Lifting):
     def after(self, instr: DecodedInstr) -> DecodedInstr:
         return self._after(instr)
 
+    _ELIDABLE_EXCS: ta.ClassVar[tuple[tuple[str, type[BaseException]], ...]] = (
+        ('AttributeError', AttributeError),
+        ('KeyError', KeyError),
+    )
+
     def _find_landings(self, order: ta.Sequence[DecodedBlock]) -> None:
-        # Only in code compiled for its dicts: the handler's `AttributeError` is then a name of those dicts, which a
+        # Only in code compiled for its dicts: the handler's exception name is then a name of those dicts, which a
         # guard at each read holds to the builtin (see `landing`).
         if not self._watched or self._dicts is None or not _rt.global_watch_available():
             return
         globals_, builtins_ = self._dicts
         if type(globals_) is not dict or type(builtins_) is not dict:
             return
-        if globals_.get('AttributeError', builtins_.get('AttributeError')) is not AttributeError:
+        avail = [
+            exc_name for exc_name, exc_cls in self._ELIDABLE_EXCS
+            if globals_.get(exc_name, builtins_.get(exc_name)) is exc_cls
+        ]
+        if not avail:
             return
         seen: set[int] = set()
         for block in order:
@@ -573,21 +594,26 @@ class Lifter(Lifting):
                 entry = self._by_label.get(f'bb{h.target}')
                 if entry is None or len(entry.successors) != 2:
                     continue
-                if not handler_cannot_see(self._decoded, h, self._code.co_names):
-                    continue
-                # (the handler's match is its first block's branch: taken to the re-raise, else on into the body)
-                self._landings[h.target] = entry.successors[1]
+                for exc_name in avail:
+                    if handler_cannot_see(self._decoded, h, self._code.co_names, exc_name):
+                        # (handler match's first block branches to re-raise when taken, else into body)
+                        self._landings[h.target] = (entry.successors[1], exc_name)
+                        break
 
-    def landing(self, instr: DecodedInstr, state: FrameState) -> Landing | None:
+    def landing(self, instr: DecodedInstr, state: FrameState, exc_name: str = 'AttributeError') -> Landing | None:
         h = instr.handler
-        if self._inline is not None or h is None or h.target not in self._landings:
+        if self._inline is not None or h is None:
             return None
+        found = self._landings.get(h.target)
+        if found is None or found[1] != exc_name:
+            return None
+        exc_cls = AttributeError if exc_name == 'AttributeError' else KeyError
         globals_, builtins_ = check.not_none(self._dicts)
         self._emit(GuardGlobal(
-            global_name='AttributeError', obj=AttributeError, globals=globals_, builtins=builtins_, own=True,
+            global_name=exc_name, obj=exc_cls, globals=globals_, builtins=builtins_, own=True,
             state=state))
         return Landing(
-            entry=self._landing_entries[self._landings[h.target]],
+            entry=self._landing_entries[found[0]],
             level=h.level,
             lasti=instr.offset if h.lasti else None,
         )
@@ -771,7 +797,7 @@ class Lifter(Lifting):
             if self._observed or any(
                     self._by_label[label].instrs[-1].opinfo.control == 'yield' or
                     label in self._handlers or label in self._landing_entries or
-                    label in self._landings.values()
+                    any(lbl == label for lbl, _ in self._landings.values())
                     for label in body
             ):
                 # The loop is left and come back into - a generator's, at a yield; any, at a handler. Its first
@@ -791,6 +817,16 @@ class Lifter(Lifting):
         (block if block is not None else self._cur).ops.append(op)
         return op
 
+    @staticmethod
+    def _virtual_drops(stack: ta.Sequence[Entry]) -> list[Value]:
+        out: list[Value] = []
+        for e in stack:
+            if isinstance(e.value, VirtualBoundMethod):
+                out.append(e.value.args[0])
+                if e.value.obj_owned:
+                    out.append(e.value.args[1])
+        return out
+
     def _frame_state(
             self,
             instr: DecodedInstr,
@@ -804,6 +840,7 @@ class Lifter(Lifting):
             # in a body spliced in: the frame at the call, and the references the body holds
             own = [*ctx.deferred, *(ta.cast(Value, st.locals[i]) for i in sorted(ctx.owned_locals))]
             own += [e.value for e in st.stack if e.owned and e.value.rep is Rep.REF]
+            own += self._virtual_drops(st.stack)
             if ctx.resumed is None:
                 return replace(ctx.call_state, drops=(*ctx.call_state.drops, *own))
             # ... and, where the body can say so, where it has got to: the callee's own frame at `instr`
@@ -829,6 +866,7 @@ class Lifter(Lifting):
             tuple(StackEntry(e.value, e.owned, e.local) for e in st.stack),
             tuple((i, ta.cast(Value, v)) for i, v in enumerate(st.locals) if is_pending(v)),
             tuple((i, flag) for i, flag in sorted(st.live.items()) if is_pending(st.locals[i])),
+            tuple(self._virtual_drops(st.stack)),
         )
 
     # values
@@ -897,9 +935,10 @@ class Lifter(Lifting):
             return Entry(self._box_number(v, block=block, state=st), owned=True)
         return Entry(self._emit(BoxBool(args=[v]), block=block), owned=False)
 
-    def _materialize_stack(self) -> None:
+    def _materialize_stack(self, *, skip_top: int = 0) -> None:
         st = self._state
-        for at in range(len(st.stack)):
+        limit = len(st.stack) - skip_top if skip_top else len(st.stack)
+        for at in range(limit):
             st.stack[at] = self._boxed(st.stack[at])
 
     def _owned(self, entry: Entry, *, block: Block | None = None, state: State | None = None) -> Value:
@@ -1319,6 +1358,26 @@ class Lifter(Lifting):
             # two strs, equal or not (docs/86): a flag, the operands where they are - and giving a str up runs
             # nothing
             result = self._emit(StrEqual(negate=cond == 'ne', args=[left.value, right.value]))
+        elif (
+                cond in ('eq', 'ne') and lt is not None and lt is rt and lt not in (int, float, str) and
+                getattr(lt, '__eq__', None) is object.__eq__ and getattr(lt, '__ne__', None) is object.__ne__ and
+                left.value.rep is Rep.REF and left.local is None and
+                right.value.rep is Rep.REF and right.local is None and
+                not isinstance(left.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
+                not isinstance(right.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
+                (ver := _rt.type_version(lt))
+        ):
+            # Two instances of a single type whose __eq__/__ne__ is object's identity comparison (e.g. enum.Enum).
+            if self._type_of(left) is not lt:
+                self._guard_type(left.value, lt, ver, state)
+            if self._type_of(right) is not lt:
+                self._guard_type(right.value, lt, ver, state)
+            same = self._emit(IsSame(args=[left.value, right.value]))
+            result = self._emit(BoolNot(args=[same])) if cond == 'ne' else same
+            del st.stack[-2:]
+            st.stack.append(Entry(result))
+            self._release(instr, [e.value for e in (left, right) if e.owned])
+            return
         elif self._inline is not None and self.can_call_out(instr):
             self.call_out()
             left, right = st.stack[-2], st.stack[-1]
@@ -1365,6 +1424,16 @@ class Lifter(Lifting):
             return False
         st = self._state
         state = self._frame_state(instr)  # (the interpreter's, should it take over: about to make the dict)
+        if self._inline is not None:
+            cur = st.locals[load.oparg]
+            if not isinstance(cur, VirtualEmptyDict):
+                return False
+        else:
+            if not (self._code.co_flags & _CO_VARKEYWORDS):
+                return False
+            varkw_idx = self._code.co_argcount + self._code.co_kwonlyargcount + bool(self._code.co_flags & _CO_VARARGS)
+            if load.oparg != varkw_idx:
+                return False
         self._load_fast(load.oparg, borrow=True, instr=instr)
         entry = st.stack.pop()
         if entry.value.rep is not Rep.REF or entry.local is not None or isinstance(entry.value, VirtualTuple):
@@ -1403,8 +1472,11 @@ class Lifter(Lifting):
             self._recorder.before(instr)
         if self._inline is None and instr.offset in self._despecialized and name in _SPECULATED:
             # (a call so named is a call - no body spliced in, no builtin's answer found here - by its plan)
-            if name != 'CALL' or not self._calls.call(instr, speculate=False):
-                self._as_itself(instr)
+            if name == 'CALL' and self._calls.call(instr, speculate=False):
+                return
+            if name == 'CALL_KW' and self._calls.call_kw(instr):
+                return
+            self._as_itself(instr)
         elif name == 'LOAD_FAST_BORROW':
             self._load_fast(arg, borrow=True, instr=instr)
         elif name == 'LOAD_FAST':
@@ -1468,6 +1540,8 @@ class Lifter(Lifting):
             st.stack[-1], st.stack[-arg] = st.stack[-arg], st.stack[-1]
         elif name == 'LOAD_SUPER_ATTR' and self._attributes.load_super(instr):
             pass
+        elif name == 'LOAD_SPECIAL' and self._attributes.load_special(instr):
+            pass
         elif name == 'LOAD_ATTR' and (self._attributes.own_value(instr) or self._attributes.load(instr)):
             pass
         elif name == 'STORE_ATTR' and self._attributes.store(instr):
@@ -1521,6 +1595,9 @@ class Lifter(Lifting):
         n = instr.oparg
         if opname == 'BUILD_TUPLE' and n == 0:
             st.stack.append(Entry(self._emit(Const(obj=(), type=tuple))))
+            return True
+        if opname == 'BUILD_MAP' and n == 0:
+            st.stack.append(Entry(self._emit(BuildEmptyDict()), owned=True))
             return True
         if opname in ('BUILD_TUPLE', 'BUILD_LIST') and n <= 8 and len(st.stack) >= n:
             if n == 0:
@@ -1757,8 +1834,68 @@ class Lifter(Lifting):
         # known as an object wherever a body is spliced. One that makes cells of its own is not.)
         return not (code.co_flags & _CO_NOT_PLAIN or code.co_cellvars)
 
+    def _splice_profiled_call(
+            self,
+            instr: DecodedInstr,
+            callee: Value,
+            recv: Value,
+            nargs: int,
+            window: int,
+            *,
+            kwnames: tuple[object, ...] = (),
+    ) -> bool:
+        """
+        Speculatively splice a dynamic callable (e.g. a callback or cached bound method loaded via `LoadField`)
+        when `Callees` recorded a single `PyFunctionObject` (directly or as `im_func` of a `PyMethodObject`).
+        Rolls back every emitted guard cleanly if the callee is not profitable to splice.
+        """
+
+        if isinstance(callee, (Const, Null, VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) or \
+                callee.rep is not Rep.REF:
+            return False
+        cal = self._profile.read(Callees, instr.offset)
+        if cal is None or cal.func is None:
+            return False
+        fn = ta.cast(types.FunctionType, cal.func)
+        if not self._plain(fn.__code__):
+            return False
+        st = self._state
+        start = self._cur
+        ops_mark = len(start.ops)
+        pins_mark = len(self._graph.pins)
+        blocks_mark = len(self._graph.blocks)
+        saved_types = dict(st.types)
+        if cal.kind == 'function':
+            nparams = nargs if isinstance(recv, Null) else nargs + 1
+            self._emit(GuardIs(args=[callee], obj=fn, state=self._frame_state(instr)))
+            self.pin(fn)
+            if self._splice_function(instr, fn, nparams, window, kwnames=kwnames):
+                return True
+        elif cal.kind == 'bound' and isinstance(recv, Null):
+            m_ver = _rt.type_version(types.MethodType)
+            if m_ver:
+                gstate = self._frame_state(instr)
+                self._guard_type(callee, types.MethodType, m_ver, gstate)
+                im_func = self._emit(LoadField(args=[callee], offset=_METHOD_FUNC, valid_offset=0, state=gstate))
+                self._emit(GuardIs(
+                    args=[im_func], obj=fn, state=replace(gstate, drops=(*gstate.drops, im_func)),
+                ))
+                self.pin(fn)
+                self._emit(Close(args=[im_func]))
+                im_self = self._emit(LoadField(args=[callee], offset=_METHOD_SELF, valid_offset=0, state=gstate))
+                if self._splice_function(
+                        instr, fn, nargs + 1, window, kwnames=kwnames,
+                        bound_self_val=im_self, extra_drop=im_self,
+                ):
+                    return True
+        del start.ops[ops_mark:]
+        del self._graph.pins[pins_mark:]
+        del self._graph.blocks[blocks_mark:]
+        st.types = saved_types
+        return False
+
     def _call(self, instr: DecodedInstr) -> bool:
-        """CALL of a known function, bound method, or heap class with positional arguments: splice its body."""
+        """CALL of a known function, bound method, or heap class with positional arguments: splice or bind."""
 
         if not self.can_call_out(instr):
             return False
@@ -1768,21 +1905,37 @@ class Lifter(Lifting):
             return False
         recv = self.settle(nargs + 1)
         callee = self.settle(nargs + 2)
+        if isinstance(callee, VirtualBoundMethod) and isinstance(recv, Null):
+            n_in = nargs + 2
+            st.stack[-n_in] = Entry(callee.args[0], owned=True)
+            st.stack[-n_in + 1] = Entry(callee.args[1], owned=callee.obj_owned)
+            return False  # (falls through to CallRules.call -> CALL_FOUND with [func, self, args...])
         if not isinstance(callee, Const):
-            return False
+            return self._splice_profiled_call(instr, callee, recv, nargs, nargs + 2)
         obj = callee.obj
         if type(obj) is types.FunctionType:
             # (callable, self or nothing, the arguments: with a self - a method read off its receiver - it is the first)
             nparams = nargs if isinstance(recv, Null) else nargs + 1
-            return self._splice_function(instr, obj, nparams, nargs + 2)
+            if self._splice_function(instr, obj, nparams, nargs + 2):
+                return True
+            code = obj.__code__
+            if nparams < code.co_argcount or code.co_kwonlyargcount > 0:
+                return self._call_bound(instr, obj, nparams, nargs + 2)
+            return False
         if type(obj) is types.MethodType and type(obj.__func__) is types.FunctionType and isinstance(recv, Null):
-            return self._splice_function(instr, obj.__func__, nargs + 1, nargs + 2, bound_self=obj.__self__)
+            fn = obj.__func__
+            if self._splice_function(instr, fn, nargs + 1, nargs + 2, bound_self=obj.__self__):
+                return True
+            code = fn.__code__
+            if nargs + 1 < code.co_argcount or code.co_kwonlyargcount > 0:
+                return self._call_bound(instr, fn, nargs + 1, nargs + 2, bound_self=obj.__self__)
+            return False
         if isinstance(obj, type) and isinstance(recv, Null) and not self._calls.has_record(instr.offset):
             return self._call_ctor(instr, callee, obj, nargs, nargs + 2)
         return False
 
     def _call_kw(self, instr: DecodedInstr) -> bool:
-        """CALL_KW of a known function, bound method, or heap class with constant keyword names: splice directly."""
+        """CALL_KW of a known function, bound method, or heap class with constant keyword names: splice or bind."""
 
         if not self.can_call_out(instr):
             return False
@@ -1796,21 +1949,33 @@ class Lifter(Lifting):
         recv = self.settle(nargs + 2)
         callee = self.settle(nargs + 3)
         if not isinstance(callee, Const):
-            return False
+            return self._splice_profiled_call(instr, callee, recv, nargs, nargs + 3, kwnames=kwnames_v.obj)
         obj = callee.obj
         if type(obj) is types.FunctionType:
             nparams = nargs if isinstance(recv, Null) else nargs + 1
-            return self._splice_function(instr, obj, nparams, nargs + 3, kwnames=kwnames_v.obj)
+            return (
+                self._splice_function(instr, obj, nparams, nargs + 3, kwnames=kwnames_v.obj) or
+                self._call_bound(instr, obj, nparams, nargs + 3, kwnames=kwnames_v.obj)
+            )
         if type(obj) is types.MethodType and type(obj.__func__) is types.FunctionType and isinstance(recv, Null):
-            return self._splice_function(
-                instr, obj.__func__, nargs + 1, nargs + 3, kwnames=kwnames_v.obj, bound_self=obj.__self__,
+            fn = obj.__func__
+            return (
+                self._splice_function(
+                    instr, fn, nargs + 1, nargs + 3, kwnames=kwnames_v.obj, bound_self=obj.__self__,
+                ) or
+                self._call_bound(instr, fn, nargs + 1, nargs + 3, kwnames=kwnames_v.obj, bound_self=obj.__self__)
             )
         if isinstance(obj, type) and isinstance(recv, Null):
             return self._call_ctor(instr, callee, obj, nargs, nargs + 3, kwnames=kwnames_v.obj)
         return False
 
     def _call_ex(self, instr: DecodedInstr) -> bool:
-        """CALL_FUNCTION_EX with a virtual `*args` tuple and empty `**kwargs` (Null): splice known target directly."""
+        """
+        CALL_FUNCTION_EX:
+        - With VirtualTuple `*args` and empty `**kwargs` (Null or VirtualEmptyDict): splice, compile-time bind,
+          or unpack directly into `CallEx(virtual=True)` (zero tuple/dict allocation via `paal_rt_call_vec`).
+        - Otherwise: lower to `CallEx(virtual=False)` (`paal_rt_call_ex` fast direct-entry path).
+        """
 
         if not self.can_call_out(instr):
             return False
@@ -1821,21 +1986,283 @@ class Lifter(Lifting):
         args_v = self.settle(2)
         recv_v = self.settle(3)
         func_v = self.settle(4)
-        if not isinstance(kw_v, Null) or not isinstance(args_v, VirtualTuple) or not isinstance(recv_v, Null):
+        if (
+                isinstance(kw_v, (Null, VirtualEmptyDict)) and
+                isinstance(args_v, VirtualTuple) and
+                isinstance(recv_v, Null)
+        ):
+            explicit = tuple(args_v.args)
+            if isinstance(func_v, Const):
+                obj = func_v.obj
+                if type(obj) is types.FunctionType:
+                    if self._splice_function(instr, obj, len(explicit), 4, explicit_args=explicit):
+                        return True
+                    if all(a.rep not in NUMBERS for a in explicit) and self._call_bound(
+                            instr, obj, len(explicit), 4, explicit_args=explicit):
+                        return True
+                elif type(obj) is types.MethodType and type(obj.__func__) is types.FunctionType:
+                    fn = obj.__func__
+                    if self._splice_function(
+                            instr, fn, len(explicit) + 1, 4, explicit_args=explicit, bound_self=obj.__self__):
+                        return True
+                    if all(a.rep not in NUMBERS for a in explicit) and self._call_bound(
+                            instr, fn, len(explicit) + 1, 4, explicit_args=explicit, bound_self=obj.__self__):
+                        return True
+                elif isinstance(obj, type):
+                    if self._call_ctor(instr, func_v, obj, len(explicit), 4, explicit_args=explicit):
+                        return True
+            if (
+                    isinstance(func_v, VirtualBoundMethod) and
+                    len(explicit) <= 8 and
+                    all(a.rep not in NUMBERS for a in explicit)
+            ):
+                self.call_out(skip_top=4)
+                arg_refs = [
+                    self._emit(BoxBool(args=[a])) if a.rep is Rep.BOOL else a
+                    for a in explicit
+                ]
+                window = st.stack[len(st.stack) - 4:]
+                then = self._after(instr)
+                result = self._emit(CallEx(
+                    args=[func_v.args[0], func_v.args[1], *arg_refs],
+                    instr=instr,
+                    state=self._frame_state(instr, next_instr=then),
+                    observed=self._observed,
+                    virtual=True,
+                ))
+                del st.stack[len(st.stack) - 4:]
+                st.stack.append(Entry(result, owned=True))
+                to_release: list[Value] = [func_v.args[0]]
+                if func_v.obj_owned:
+                    to_release.append(func_v.args[1])
+                to_release.extend(
+                    e.value for e in window[1:]
+                    if e.owned and e.value.rep is Rep.REF and not isinstance(
+                        e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+                )
+                self._release(instr, to_release)
+                if self._inline is None:
+                    self._emit(CheckBreaker(instr=instr, state=self._frame_state(then)))
+                self.ran_python(then)
+                return True
+            if (
+                    len(explicit) <= 8 and
+                    all(a.rep not in NUMBERS for a in explicit) and
+                    not isinstance(func_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
+                    func_v.rep is Rep.REF and st.stack[-4].local is None
+            ):
+                self.call_out(skip_top=4)
+                arg_refs = [
+                    self._emit(BoxBool(args=[a])) if a.rep is Rep.BOOL else a
+                    for a in explicit
+                ]
+                window = st.stack[len(st.stack) - 4:]
+                then = self._after(instr)
+                result = self._emit(CallEx(
+                    args=[window[0].value, *arg_refs],
+                    instr=instr,
+                    state=self._frame_state(instr, next_instr=then),
+                    observed=self._observed,
+                    virtual=True,
+                ))
+                del st.stack[len(st.stack) - 4:]
+                st.stack.append(Entry(result, owned=True))
+                self._release(instr, [
+                    e.value for e in window
+                    if e.owned and e.value.rep is Rep.REF and not isinstance(
+                        e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+                ])
+                if self._inline is None:
+                    self._emit(CheckBreaker(instr=instr, state=self._frame_state(then)))
+                self.ran_python(then)
+                return True
+        if self._observed:
             return False
-        if not isinstance(func_v, Const):
+        self.call_out()
+        window = st.stack[len(st.stack) - 4:]
+        then = self._after(instr)
+        result = self._emit(CallEx(
+            args=[e.value for e in window],
+            instr=instr,
+            state=self._frame_state(instr, next_instr=then),
+            observed=False,
+            virtual=False,
+        ))
+        del st.stack[len(st.stack) - 4:]
+        st.stack.append(Entry(result, owned=True))
+        self._release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
+        if self._inline is None:
+            self._emit(CheckBreaker(instr=instr, state=self._frame_state(then)))
+        self.ran_python(then)
+        return True
+
+    def _call_bound(
+            self,
+            instr: DecodedInstr,
+            func: types.FunctionType,
+            nparams: int,
+            window: int,
+            *,
+            kwnames: tuple[object, ...] = (),
+            explicit_args: tuple[Value, ...] | None = None,
+            bound_self: object = _NO_BOUND_SELF,
+            ctor_cls: type | None = None,
+            ctor_ver: int = 0,
+            ctor_meta_ver: int = 0,
+            ctor_callee: Value | None = None,
+    ) -> bool:
+        """
+        Compile-time argument binding for an un-spliced plain function (or heap-class `__init__`): guard function
+        version/defaults/kwdefaults (and class version if `ctor_cls`), allocate instance if constructor, then emit
+        `CallBound` to enter `CALL_BOUND` direct entry with zero runtime keyword/default binding.
+        """
+
+        if not self.can_call_out(instr):
             return False
-        obj = func_v.obj
-        if type(obj) is types.FunctionType:
-            return self._splice_function(instr, obj, len(args_v.args), 4, explicit_args=tuple(args_v.args))
-        if type(obj) is types.MethodType and type(obj.__func__) is types.FunctionType:
-            return self._splice_function(
-                instr, obj.__func__, len(args_v.args) + 1, 4,
-                explicit_args=tuple(args_v.args), bound_self=obj.__self__,
-            )
-        if isinstance(obj, type):
-            return self._call_ctor(instr, func_v, obj, len(args_v.args), 4, explicit_args=tuple(args_v.args))
-        return False
+        if ctor_cls is not None and self._observed:
+            return False
+        code = func.__code__
+        if (code.co_flags & (_CO_VARARGS | _CO_VARKEYWORDS | _CO_OPTIMIZED)) != _CO_OPTIMIZED:
+            return False
+        if code.co_flags & _CO_GENERATOR_FLAGS:
+            return False
+        argcount = code.co_argcount
+        posonly = code.co_posonlyargcount
+        kwonly = code.co_kwonlyargcount
+        total_params = argcount + kwonly
+        if total_params > _MAX_BOUND_PARAMS:
+            return False
+        version = _rt.code_version(code)
+        state_addr = _rt.code_state_addr(code)
+        if not version or not state_addr:
+            return False
+        nkw = len(kwnames)
+        if nkw > nparams or any(type(k) is not str for k in kwnames) or len(set(kwnames)) != nkw:
+            return False
+        npos = nparams - nkw
+        if npos > argcount:
+            return False
+
+        func_defaults = func.__defaults__
+        defaults = func_defaults or ()
+        func_kwdefaults = func.__kwdefaults__
+        kw_slots: list[int] = []
+        param_names = code.co_varnames
+        filled = [False] * total_params
+        for i in range(npos):
+            filled[i] = True
+        for k_obj in kwnames:
+            k_name = ta.cast(str, k_obj)
+            idx = -1
+            for cand in range(posonly, total_params):
+                if param_names[cand] == k_name:
+                    idx = cand
+                    break
+            if idx < 0 or filled[idx]:
+                return False
+            filled[idx] = True
+            kw_slots.append(idx)
+
+        first_default = argcount - len(defaults)
+        pos_defaults: list[tuple[int, object]] = []
+        for i in range(argcount):
+            if not filled[i]:
+                if i < first_default:
+                    return False
+                pos_defaults.append((i, defaults[i - first_default]))
+        kw_defaults: list[tuple[int, str, object]] = []
+        for i in range(argcount, total_params):
+            if not filled[i]:
+                pname = param_names[i]
+                if (
+                        type(func_kwdefaults) is not dict or pname not in func_kwdefaults or
+                        not _rt.global_watch_available() or not _is_immortal(pname)
+                ):
+                    return False
+                kw_defaults.append((i, pname, func_kwdefaults[pname]))
+
+        # Emit all guards BEFORE call_out or AllocInstance so any miss leaves cleanly at `instr`.
+        st = self._state
+        guard_state = self._frame_state(instr)
+        if ctor_cls is not None:
+            callee_v = check.not_none(ctor_callee)
+            self._emit(GuardClassVersion(args=[callee_v], version=ctor_ver, state=guard_state))
+            if ctor_meta_ver:
+                self._guard_type(callee_v, type(ctor_cls), ctor_meta_ver, guard_state)
+            self.pin(ctor_cls)
+        self._emit(GuardFunction(
+            func=func, version=version, code=code, defaults=func_defaults, kwdefaults=func_kwdefaults,
+            state=guard_state, own=_rt.entry_mode() == 'vectorcall',
+        ))
+        self.pin(func)
+        self.pin(code)
+        if func_defaults is not None:
+            self.pin(func_defaults)
+        if func_kwdefaults is not None:
+            self.pin(func_kwdefaults)
+        if kw_defaults:
+            kw_dict = check.not_none(func_kwdefaults)
+            for _, pname, kw_val in kw_defaults:
+                self._emit(GuardGlobal(
+                    global_name=pname, obj=kw_val, globals=kw_dict, builtins=kw_dict,
+                    own=False, state=guard_state,
+                ))
+
+        self.call_out(skip_top=window if explicit_args is not None else 0)
+        inst: Value | None = None
+        if ctor_cls is not None:
+            inst = self._emit(AllocInstance(cls=ctor_cls, instr=instr, state=self._frame_state(instr)))
+
+        arg_vals: list[Value] = []
+        has_prefix = inst is not None or bound_self is not _NO_BOUND_SELF
+        if inst is not None:
+            arg_vals.append(inst)
+        elif bound_self is not _NO_BOUND_SELF:
+            self.pin(bound_self)
+            arg_vals.append(self._emit(Const(obj=bound_self, type=fixed_type(bound_self))))
+        if explicit_args is not None:
+            for a in explicit_args:
+                arg_vals.append(self._emit(BoxBool(args=[a])) if a.rep is Rep.BOOL else a)
+        else:
+            args_end = len(st.stack) - (1 if kwnames else 0)
+            n_stack_args = nparams - (1 if has_prefix else 0)
+            for at in range(args_end - n_stack_args, args_end):
+                arg_vals.append(st.stack[at].value)
+
+        bound_vals: list[Value | None] = [None] * total_params
+        for i in range(npos):
+            bound_vals[i] = arg_vals[i]
+        for j, slot in enumerate(kw_slots):
+            bound_vals[slot] = arg_vals[npos + j]
+        for i, default in pos_defaults:
+            self.pin(default)
+            bound_vals[i] = self._emit(Const(obj=default, type=fixed_type(default)))
+        for i, _, kw_val in kw_defaults:
+            self.pin(kw_val)
+            bound_vals[i] = self._emit(Const(obj=kw_val, type=fixed_type(kw_val)))
+
+        func_const = self._emit(Const(obj=func, type=fixed_type(func)))
+        then = self._after(instr)
+        win_entries = st.stack[len(st.stack) - window:]
+        result = self._emit(CallBound(
+            args=[func_const, *(check.not_none(v) for v in bound_vals)],
+            instr=instr,
+            state=self._frame_state(instr, next_instr=then),
+            observed=self._observed,
+            window_size=window,
+            state_addr=state_addr,
+            ctor=ctor_cls is not None,
+        ))
+        del st.stack[len(st.stack) - window:]
+        st.stack.append(Entry(result, owned=True))
+        self._release(instr, [
+            e.value for e in win_entries
+            if e.owned and e.value.rep is Rep.REF and not isinstance(e.value, (VirtualTuple, VirtualEmptyDict))
+        ])
+        if self._inline is None:
+            self._emit(CheckBreaker(instr=instr, state=self._frame_state(then)))
+        self.ran_python(then)
+        return True
 
     def _call_ctor(
             self,
@@ -1849,9 +2276,9 @@ class Lifter(Lifting):
             explicit_args: tuple[Value, ...] | None = None,
     ) -> bool:
         """
-        Heap-class constructor splicing: guard class (+ metaclass) version, allocate with `AllocInstance`, and either
-        return directly (0-arg `object.__init__`) or splice `cls.__init__` (returning the instance on normal exits
-        and on post-`done` interpreter finishes).
+        Heap-class constructor splicing (or direct `CallBound` fallback when `__init__` is too large to splice):
+        guard class (+ metaclass) version, allocate with `AllocInstance`, and either return directly (0-arg
+        `object.__init__`), splice `cls.__init__`, or call `cls.__init__` through `CALL_BOUND`.
         """
 
         if self._observed or not _rt.plan_ctor_alloc(cls):
@@ -1878,37 +2305,42 @@ class Lifter(Lifting):
             if meta_ver:
                 self._guard_type(callee, type(cls), meta_ver, state)
             self.pin(cls)
-            inst = self._emit(AllocInstance(cls=cls, instr=instr, state=state))
+            inst = self._emit(AllocInstance(cls=cls, version=ver, instr=instr, state=state))
             del st.stack[len(st.stack) - window:]
             st.stack.append(Entry(inst, owned=True))
             st.types[inst] = TypeFact(cls, ver)
             return True
-        if self._inline is not None or type(init) is not types.FunctionType:
+        if (self._inline is not None and self._inline.resumed is None) or type(init) is not types.FunctionType:
             return False
-        if not self._plain(init.__code__):
+        if self._plain(init.__code__):
+            start = self._cur
+            ops_mark = len(start.ops)
+            pins_mark = len(self._graph.pins)
+            blocks_mark = len(self._graph.blocks)
+            saved_types = dict(st.types)
+            state = self._frame_state(instr)
+            self._emit(GuardClassVersion(args=[callee], version=ver, state=state))
+            if meta_ver:
+                self._guard_type(callee, type(cls), meta_ver, state)
+            self.pin(cls)
+            inst = self._emit(AllocInstance(cls=cls, version=ver, instr=instr, state=state))
+            st.types[inst] = TypeFact(cls, ver)
+            if self._splice_function(
+                    instr, init, nargs + 1, window,
+                    kwnames=kwnames, explicit_args=explicit_args, bound_self_val=inst, ctor_inst=inst,
+            ):
+                return True
+            del start.ops[ops_mark:]
+            del self._graph.pins[pins_mark:]
+            del self._graph.blocks[blocks_mark:]
+            st.types = saved_types
+        if explicit_args is not None and any(a.rep in NUMBERS for a in explicit_args):
             return False
-        start = self._cur
-        ops_mark = len(start.ops)
-        pins_mark = len(self._graph.pins)
-        blocks_mark = len(self._graph.blocks)
-        saved_types = dict(st.types)
-        state = self._frame_state(instr)
-        self._emit(GuardClassVersion(args=[callee], version=ver, state=state))
-        if meta_ver:
-            self._guard_type(callee, type(cls), meta_ver, state)
-        self.pin(cls)
-        inst = self._emit(AllocInstance(cls=cls, instr=instr, state=state))
-        st.types[inst] = TypeFact(cls, ver)
-        if self._splice_function(
-                instr, init, nargs + 1, window,
-                kwnames=kwnames, explicit_args=explicit_args, bound_self_val=inst, ctor_inst=inst,
-        ):
-            return True
-        del start.ops[ops_mark:]
-        del self._graph.pins[pins_mark:]
-        del self._graph.blocks[blocks_mark:]
-        st.types = saved_types
-        return False
+        return self._call_bound(
+            instr, init, nargs + 1, window,
+            kwnames=kwnames, explicit_args=explicit_args,
+            ctor_cls=cls, ctor_ver=ver, ctor_meta_ver=meta_ver, ctor_callee=callee,
+        )
 
     @staticmethod
     def _is_dispatchable_callable(fn: object, *, kw: bool = False) -> bool:
@@ -2179,8 +2611,21 @@ class Lifter(Lifting):
             block.preds.append(blk)
         return st, ctx
 
-    def splice(self, instr: DecodedInstr, func: types.FunctionType, nparams: int, window: int) -> bool:
-        return self._splice_function(instr, func, nparams, window)
+    def splice(
+            self,
+            instr: DecodedInstr,
+            func: types.FunctionType,
+            nparams: int,
+            window: int,
+            *,
+            swap_pair: bool = False,
+            discard_result: bool = False,
+            guard_self: tuple[Value, type, int] | None = None,
+            guard_prop: tuple[object, int, int, int, object] | None = None,
+    ) -> bool:
+        return self._splice_function(
+            instr, func, nparams, window, swap_pair=swap_pair, discard_result=discard_result,
+            guard_self=guard_self, guard_prop=guard_prop)
 
     def _get_callee_plans(
             self,
@@ -2207,6 +2652,11 @@ class Lifter(Lifting):
             bound_self: object = _NO_BOUND_SELF,
             bound_self_val: Value | None = None,
             ctor_inst: Value | None = None,
+            extra_drop: Value | None = None,
+            swap_pair: bool = False,
+            discard_result: bool = False,
+            guard_self: tuple[Value, type, int] | None = None,
+            guard_prop: tuple[object, int, int, int, object] | None = None,
     ) -> bool:
         """
         The body of `func` in place of `instr`, which takes the top `window` entries of the stack - the last
@@ -2293,6 +2743,7 @@ class Lifter(Lifting):
         outer_inline = self._inline
         start = self._cur
         mark, pins, blocks_mark = len(start.ops), len(self._graph.pins), len(self._graph.blocks)
+        taken_mark = set(self._taken)
         caller = st.copy()
         self._state = caller
         exits: list[_Exit] = []
@@ -2318,9 +2769,25 @@ class Lifter(Lifting):
                     if entry.local is not None:
                         caller.stack[at] = entry = self._boxed(entry)
                     arg_vals.append(entry.value)
+                if swap_pair and len(arg_vals) == 2:
+                    arg_vals[0], arg_vals[1] = arg_vals[1], arg_vals[0]
             call_state = self._frame_state(instr)
             if ctor_inst is not None:
                 call_state = replace(call_state, drops=(*call_state.drops, ctor_inst))
+            if extra_drop is not None:
+                call_state = replace(call_state, drops=(*call_state.drops, extra_drop))
+            if guard_self is not None:
+                self._guard_type(guard_self[0], guard_self[1], guard_self[2], call_state)
+            if guard_prop is not None:
+                p_obj, p_ver, fget_off, fget_valid, p_getter = guard_prop
+                held = self._emit(Const(obj=p_obj))
+                self._guard_type(held, type(p_obj), p_ver, call_state)
+                fget_val = self._emit(LoadField(
+                    args=[held], offset=fget_off, valid_offset=fget_valid, state=call_state))
+                self._emit(GuardIs(
+                    args=[fget_val], obj=p_getter, state=replace(call_state, drops=(*call_state.drops, fget_val))))
+                self._emit(Close(args=[fget_val]))
+                self._graph.pins.append(p_obj)
             self._emit(GuardFunction(
                 func=func, version=version, code=code, defaults=func_defaults, kwdefaults=func_kwdefaults,
                 state=call_state,
@@ -2381,6 +2848,7 @@ class Lifter(Lifting):
                     stack=parent_cal.stack[:len(parent_cal.stack) - window],
                     next_offset=self._after(instr).resume_offset,
                     push_null=instr.opinfo.name == 'LOAD_ATTR' and bool(instr.oparg & 1),
+                    discard_result=discard_result,
                 )
                 ctx = Inline(
                     replace(call_state, callee=None),
@@ -2393,6 +2861,7 @@ class Lifter(Lifting):
                     window=window,
                     quiet=outer_inline.quiet,
                     parent_frame=parent_frame,
+                    ctor_inst=ctor_inst,
                 )
             inner = State(
                 [],
@@ -2416,10 +2885,20 @@ class Lifter(Lifting):
             cfg_loop_callouts, cfg_mono = self._splice_cfg(order, exits, outer_in_loop=ctx.in_loop)
             if not exits:
                 raise NotInlinedError('no way through it returns')
-            if raw_instrs > _MAX_INLINE_SOFT_INSTRS:
-                lifted_ops = sum(len(b.ops) for b in self._graph.blocks[blocks_mark:])
-                if lifted_ops > _MAX_INLINE_LIFTED_OPS:
-                    raise NotInlinedError('body too large after folding')
+            if profile is None and self._profiles is not None and any(
+                    isinstance(b.term, Leave) and
+                    b.term.state is not None and
+                    b.term.state.callee is not None and
+                    b.term.state.callee.instr.opinfo.name in _SPECULATED
+                    for b in self._graph.blocks[blocks_mark:]
+            ):
+                # Callee has not profiled yet (`held_back` was incremented so caller will re-tier once callee
+                # profiles): do not splice a body containing speculative Leave traps that would storm and
+                # permanently despecialize the call site before re-tiering.
+                raise NotInlinedError('unprofiled callee has unlifted leave')
+            lifted_ops = sum(len(b.ops) for b in self._graph.blocks[blocks_mark:])
+            if raw_instrs > _MAX_INLINE_SOFT_INSTRS and lifted_ops > _MAX_INLINE_LIFTED_OPS:
+                raise NotInlinedError('body too large after folding')
             if outer_inline is None:
                 if self._observed and any(w.held.ran_python for w in exits):
                     raise NotInlinedError('observed')
@@ -2428,10 +2907,12 @@ class Lifter(Lifting):
                 max_co = max(w.held.callouts for w in exits)
                 if max_co > 0:
                     any_mono = cfg_mono or any(w.held.monomorphized for w in exits)
+                    varargs_wrapper = (has_varargs or has_varkw) and lifted_ops <= MAX_VARARGS_WRAPPER_OPS
                     if all(w.held.callouts > 0 for w in exits):
                         limit = max(
                             MAX_UNCONDITIONAL_CALLOUTS,
                             MAX_MONO_CALLOUTS if any_mono else 0,
+                            1 if varargs_wrapper else 0,
                         )
                         if max_co > limit:
                             raise NotInlinedError('unconditional call-outs')
@@ -2443,6 +2924,8 @@ class Lifter(Lifting):
             start.term = None
             del start.ops[mark:]
             del self._graph.pins[pins:]
+            del self._graph.blocks[blocks_mark:]
+            self._taken = taken_mark
             (
                 self._state, self._code, self._profile, self._inline,
                 self._at, self._ordered, self._decoded, self._calls,
@@ -2475,7 +2958,9 @@ class Lifter(Lifting):
             self._cur, self._state = way.block, after
             operands = after.stack[len(after.stack) - window:]
             del after.stack[len(after.stack) - window:]
-            if ctor_inst is not None:
+            if discard_result:
+                extra_ret = [way.result.value] if way.result.owned and way.result.value.rep is Rep.REF else []
+            elif ctor_inst is not None:
                 after.stack.append(Entry(ctor_inst, owned=True))
                 extra_ret = [way.result.value] if way.result.owned and way.result.value.rep is Rep.REF else []
             else:
@@ -2485,6 +2970,7 @@ class Lifter(Lifting):
                 *way.held.deferred,
                 *(ta.cast(Value, way.state.locals[i]) for i in sorted(way.held.owned_locals)),
                 *extra_ret,
+                *([extra_drop] if extra_drop is not None else []),
             ]
             if outer_inline is not None:
                 mark_def = len(outer_inline.deferred)
@@ -2502,9 +2988,11 @@ class Lifter(Lifting):
             operands = after.stack[len(after.stack) - window:]
             del after.stack[len(after.stack) - window:]
             after.clear_types()
-            result = self._emit(Resumed(depth=len(after.stack), observed=self._observed))
-            after.stack.append(Entry(result, owned=True))
-            self._release(instr, [e.value for e in operands if e.owned and e.value.rep is Rep.REF])
+            result = self._emit(Resumed(depth=len(after.stack), observed=self._observed and not discard_result))
+            if not discard_result:
+                after.stack.append(Entry(result, owned=True))
+            res_drops = [result] if discard_result else []
+            self._release(instr, [*res_drops, *(e.value for e in operands if e.owned and e.value.rep is Rep.REF)])
             then = self._after(instr)
             if instr.opinfo.name in ('CALL', 'CALL_KW', 'CALL_FUNCTION_EX'):
                 self._emit(CheckBreaker(instr=instr, state=self._frame_state(then)))
@@ -2512,21 +3000,22 @@ class Lifter(Lifting):
             # Where every other way out of the body leaves a machine number, this one's object is taken for one too
             # - a guard, with the interpreter going on past the call where it is not - so that the ways meet as
             # numbers: the body's own result is not made an object for the sake of the way seldom taken.
-            reps = {Rep.REF} if ctor_inst is not None else {way.result.value.rep for way in exits}
-            rep = next(iter(reps)) if len(reps) == 1 else Rep.REF
-            if rep is not Rep.REF:
-                st = self._state
-                top = st.stack[-1]
-                state = self._frame_state(then)
-                number: Value
-                if rep is Rep.INT:
-                    number = self._int_of(top, state)
-                elif rep is Rep.FLOAT:
-                    number = self._float_of(top, float, state)
-                else:
-                    number = self._emit(BoolOf(args=[top.value], state=state))
-                st.stack[-1] = Entry(number)
-                self._release_number(top)
+            if not discard_result:
+                reps = {Rep.REF} if ctor_inst is not None else {way.result.value.rep for way in exits}
+                rep = next(iter(reps)) if len(reps) == 1 else Rep.REF
+                if rep is not Rep.REF:
+                    st = self._state
+                    top = st.stack[-1]
+                    state = self._frame_state(then)
+                    number: Value
+                    if rep is Rep.INT:
+                        number = self._int_of(top, state)
+                    elif rep is Rep.FLOAT:
+                        number = self._float_of(top, float, state)
+                    else:
+                        number = self._emit(BoolOf(args=[top.value], state=state))
+                    st.stack[-1] = Entry(number)
+                    self._release_number(top)
             ends.append((self._cur, self._state))
         if len(ends) == 1:
             self._cur, self._state = ends[0]
@@ -3743,7 +4232,8 @@ class Lifter(Lifting):
         for label in self._handlers:
             self._preds[label] = self._preds.get(label, 0) + 1  # (the way in from a landing pad)
         self._find_landings(order)
-        for label in set(self._landings.values()):
+        landing_labels = {lbl for lbl, _ in self._landings.values()}
+        for label in landing_labels:
             self._preds[label] = self._preds.get(label, 0) + 1  # (the way in from a read that found nothing)
 
         entry_label = self._decoded.entry_label
@@ -3778,7 +4268,7 @@ class Lifter(Lifting):
         for label in sorted(self._handlers):
             self._dispatch.handlers.append(  # type: ignore[union-attr]
                 ResumePoint(self._by_label[label].offset, self._enter_from_frame(label, 'handler')))
-        for label in sorted(set(self._landings.values())):
+        for label in sorted(landing_labels):
             entry = self._landing_entries[label] = self._enter_from_frame(label, 'landing')
             self._dispatch.landings.append(  # type: ignore[union-attr]
                 ResumePoint(self._by_label[label].offset, entry))

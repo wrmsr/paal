@@ -212,7 +212,8 @@ def test_ctor_splicing_and_top_level_dict_shapes() -> None:
         g_wd = graph_of(ns['make_with_del'])
         assert 'AllocInstance' not in g_wd, g_wd
 
-        # 7. Top-level dict membership & lookup use pure Contains(dict) and DictItem; try/except stays Leaf!
+        # 7. Top-level dict membership & lookup use pure Contains(dict) and DictItem; elidable `except KeyError:`
+        # uses DictItem with a Landing instead of raising KeyError.
         drive(ns['top_dict_ops'], [({'a': 1, 'b': 2}, 'a'), ({'a': 1}, 'z')])
         g_d = graph_of(ns['top_dict_ops'])
         assert 'Contains dict' in g_d and 'DictItem' in g_d, g_d
@@ -220,7 +221,7 @@ def test_ctor_splicing_and_top_level_dict_shapes() -> None:
 
         drive(ns['try_dict_get'], [({'a': 1}, 'a'), ({'a': 1}, 'z')])
         g_td = graph_of(ns['try_dict_get'])
-        assert 'DictItem' not in g_td, g_td
+        assert 'DictItem or land in ' in g_td, g_td
 
         # 8. Storing a VirtualTuple (`*args`) to an attribute inside a spliced __init__ materializes cleanly!
         drive(ns['make_varargs_box'], [(1, 2)])

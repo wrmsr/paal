@@ -12,8 +12,10 @@ import typing as ta
 
 from ... import _rt
 from ...bytecode.decoding import DecodedInstr
+from ...utils.dataclasses import replace
 from ..ir.ops import CallGetter
 from ..ir.ops import CheckBreaker
+from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import DeleteField
 from ..ir.ops import GuardClassVersion
@@ -24,6 +26,7 @@ from ..ir.ops import GuardType
 from ..ir.ops import GuardUnshadowed
 from ..ir.ops import IsTypeVersion
 from ..ir.ops import LoadField
+from ..ir.ops import LoadGetSet
 from ..ir.ops import LoadTupleItem
 from ..ir.ops import Null
 from ..ir.ops import ReadGlobal
@@ -41,10 +44,13 @@ from .plans import plan_class_member
 from .plans import plan_class_value
 from .plans import plan_delete
 from .plans import plan_field
+from .plans import plan_getset
 from .plans import plan_method
 from .plans import plan_method_behind_dict
 from .plans import plan_own_value
 from .plans import plan_property
+from .plans import plan_property_setter
+from .plans import plan_special_method
 from .plans import plan_store
 from .plans import plan_super
 from .rules import Lifting
@@ -61,6 +67,7 @@ from .tracking import is_definition
 # BINARY_OP's oparg for `x[i]` (NB_SUBSCR)
 _SUBSCR = 26
 _OBJECT_CLASS_DESCR = object.__dict__['__class__']
+_SPECIAL_NAMES: tuple[str, ...] = ('__enter__', '__exit__', '__aenter__', '__aexit__')
 
 
 def _uses_object_class(cls: type) -> bool:
@@ -349,7 +356,13 @@ class AttributeRules:
                     ))
                 lf.pin(method.member)
                 st.stack[-1] = Entry(lf.emit(Const(obj=method.member, type=fixed_type(method.member))))
-                st.stack.append(owner)
+                if method.bound_cls is not None:
+                    lf.pin(method.bound_cls)
+                    st.stack.append(Entry(lf.emit(Const(obj=method.bound_cls, type=fixed_type(method.bound_cls)))))
+                    if owner.owned:
+                        lf.release(instr, [owner.value], then=lf.after(null) if null is not None else None)
+                else:
+                    st.stack.append(owner)
                 if null is not None and skip_paired_null:
                     lf.skip(null)
                 return True
@@ -372,12 +385,19 @@ class AttributeRules:
             # owner, which the read's one stack entry is
             if not lf.can_call_out(instr):
                 return False
-            lf.guard_type(owner.value, cls, prop.version, state)
-            if lf.splice(instr, prop.getter, 1, 1):
+            guard_prop = (
+                (prop.prop_obj, prop.prop_version, prop.fget_offset, prop.fget_valid_offset, prop.getter)
+                if prop.prop_obj is not None else None
+            )
+            if lf.splice(
+                    instr, prop.getter, 1, 1,
+                    guard_self=(owner.value, cls, prop.version), guard_prop=guard_prop):
                 lf.pin(cls)
                 if method_form:
                     lf.state.stack.append(Entry(lf.emit(Null())))
                 return True
+            if prop.prop_obj is not None:
+                return False
             # ... or, a body that is not spliced, the getter called - with the owner, which its stack entry is, and
             # no detour through the descriptor (docs/82: CPython's LOAD_ATTR_PROPERTY). A getter of one parameter
             # and nothing to bind, whose code has a state to be entered through.
@@ -387,6 +407,7 @@ class AttributeRules:
             entered = _rt.code_state_addr(code) if _one_parameter(code) and not method_form else 0
             if not entered:
                 return False
+            lf.guard_type(owner.value, cls, prop.version, state)
             lf.call_out()
             st = lf.state
             owner_entry = st.stack[-1]
@@ -410,18 +431,51 @@ class AttributeRules:
             # the instance's own value - in the method form, a callable kept in an attribute: called with nothing
             # for its self
             value = self._field(instr, owner.value, cls, field, state)
+            if (
+                    lf.inline is not None and isinstance(owner.value, Const) and
+                    type(owner.value.obj) is cls and not field.has_default
+            ):
+                try:
+                    cur = object.__getattribute__(owner.value.obj, name)
+                except AttributeError:
+                    cur = None
+                if cur is not None and (
+                        is_definition(cur) or
+                        (not method_form and (nxt := lf.next_in_block(instr)) is not None and
+                         nxt.opinfo.name == 'LOAD_ATTR')
+                ):
+                    lf.emit(GuardIs(
+                        args=[value], obj=cur, state=replace(state, drops=(*state.drops, value)),
+                    ))
+                    lf.pin(cur)
+                    lf.emit(Close(args=[value]))
+                    lf.inline.monomorphized = True
+                    st.stack[-1] = Entry(lf.emit(Const(obj=cur, type=fixed_type(cur))))
+                    if method_form:
+                        st.stack.append(Entry(lf.emit(Null())))
+                    return True
             st.stack[-1] = Entry(value, owned=True)
             if method_form:
                 st.stack.append(Entry(lf.emit(Null())))
             if owner.owned:
                 lf.release(instr, [owner.value])
             return True
-        if method_form:
-            return False
-
+        getset = plan_getset(cls, name)
+        if getset is not None and not method_form:
+            lf.guard_type(owner.value, cls, getset.version, state)
+            got = lf.emit(LoadGetSet(
+                args=[owner.value],
+                attr=name,
+                getter_addr=getset.getter_addr,
+                closure_addr=getset.closure_addr,
+            ))
+            st.stack[-1] = Entry(got, owned=True)
+            if owner.owned:
+                lf.release(instr, [owner.value])
+            return True
         shared = plan_class_value(cls, name)
         if shared is not None:
-            # a plain value the class has, which no instance has one of its own over: `self.LIMIT`
+            # a plain value the class has, which no instance has one of its own over: `self.LIMIT`, `self.Nested(...)`
             lf.guard_type(owner.value, cls, shared.version, state)
             if shared.keys_version:
                 lf.emit(GuardUnshadowed(
@@ -432,7 +486,13 @@ class AttributeRules:
                     state=state,
                 ))
             lf.pin(shared.value)
+            if shared.value_version:
+                held = lf.emit(Const(obj=shared.value))
+                lf.emit(GuardType(args=[held], cls=type(shared.value), version=shared.value_version, state=state))
+                lf.pin(type(shared.value))
             st.stack[-1] = Entry(lf.emit(Const(obj=shared.value, type=fixed_type(shared.value))))
+            if method_form:
+                st.stack.append(Entry(lf.emit(Null())))
             if owner.owned:
                 lf.release(instr, [owner.value])
             return True
@@ -480,6 +540,99 @@ class AttributeRules:
         lf.take(subscr)
         if owner.owned:
             lf.release(instr, [owner.value], then=lf.after(subscr))
+        return True
+
+    # `with` / `async with` special methods (`LOAD_SPECIAL`)
+
+    def load_special(self, instr: DecodedInstr) -> bool:
+        """
+        LOAD_SPECIAL (`__enter__`, `__exit__`, `__aenter__`, `__aexit__`): looked up on `Py_TYPE(self)` alone
+        (never the instance dict). Pushes `(method, self_or_null)` behind `GuardType`, unlocking splicing of
+        context manager `__enter__`/`__exit__`.
+        """
+
+        if not (0 <= instr.oparg < len(_SPECIAL_NAMES)):
+            return False
+        lf = self._l
+        st = lf.state
+        owner = st.stack[-1]
+        if owner.value.rep is not Rep.REF or owner.local is not None:
+            return False
+        if isinstance(owner.value, (VirtualTuple, VirtualEmptyDict)):
+            owner = st.stack[-1] = lf.as_object(owner)
+        name = _SPECIAL_NAMES[instr.oparg]
+        v = owner.value
+        known = lf.known_type(v)
+        seen = lf.profile.operand_types(instr.offset)
+        cls = known if known is not None else seen[0] if seen else None
+        if cls is None:
+            poly = lf.profile.receiver_types(instr.offset)
+            if poly is not None:
+                return self._polymorphic_special(instr, owner, name, poly)
+            return False
+        if not self._load_special_for(instr, owner, name, cls):
+            return False
+        if lf.inline is not None and known is not None and (not seen or seen[0] is None):
+            lf.inline.monomorphized = True
+        return True
+
+    def _load_special_for(self, instr: DecodedInstr, owner: Entry, name: str, cls: type) -> bool:
+        plan = plan_special_method(cls, name)
+        if plan is None:
+            return False
+        lf = self._l
+        st = lf.state
+        state = lf.frame_state(instr)
+        lf.guard_type(owner.value, cls, plan.version, state)
+        lf.pin(plan.member)
+        st.stack[-1] = Entry(lf.emit(Const(obj=plan.member, type=fixed_type(plan.member))))
+        if plan.receiver == 'self':
+            st.stack.append(owner)
+        elif plan.receiver == 'class':
+            lf.pin(cls)
+            st.stack.append(Entry(lf.emit(Const(obj=cls, type=fixed_type(cls)))))
+            if owner.owned:
+                lf.release(instr, [owner.value])
+        else:
+            st.stack.append(Entry(lf.emit(Null())))
+            if owner.owned:
+                lf.release(instr, [owner.value])
+        return True
+
+    def _polymorphic_special(self, instr: DecodedInstr, owner: Entry, name: str, classes: tuple[type, ...]) -> bool:
+        if len(classes) < 2 or len(set(classes)) != len(classes):
+            return False
+        versions = tuple(_rt.type_version(c) for c in classes)
+        if not all(versions):
+            return False
+        lf = self._l
+        owner_v = owner.value
+        arms: list[tuple[ta.Callable[[], Value] | None, ta.Callable[[], bool], str]] = []
+        last_i = len(classes) - 1
+        for i, (cls, ver) in enumerate(zip(classes, versions)):
+            def make_cond(c: type = cls, v: int = ver) -> Value:
+                lf.pin(c)
+                return lf.emit(IsTypeVersion(args=[owner_v], cls=c, version=v))
+
+            def run_arm(c: type = cls, v: int = ver, checked: bool = i < last_i) -> bool:
+                if checked:
+                    lf.state.types[owner_v] = TypeFact(c, v)
+                return self._load_special_for(instr, lf.state.stack[-1], name, c)
+
+            arms.append((make_cond if i < last_i else None, run_arm, f'special {cls.__name__}'))
+
+        if not lf.split_polymorphic(arms, join_note='special join'):
+            return False
+        fn_val = lf.state.stack[-2].value
+        if (
+                isinstance(fn_val, Phi) and len(fn_val.incoming) == len(classes) and
+                all(isinstance(c, Const) for c in fn_val.incoming)
+        ):
+            lf.state.poly_types[fn_val] = tuple(
+                (c.obj, owner_v, TypeFact(cls, ver))
+                for c, cls, ver in zip(fn_val.incoming, classes, versions)
+                if isinstance(c, Const)
+            )
         return True
 
     # `super()`
@@ -544,11 +697,38 @@ class AttributeRules:
         cls = fact.cls if fact is not None else seen[1] if seen and len(seen) == 2 else None
         if cls is None:
             return False
-        plan = plan_store(cls, lf.code.co_names[instr.oparg])
+        name = lf.code.co_names[instr.oparg]
+        plan = plan_store(cls, name)
         if plan is None:
+            setter = plan_property_setter(cls, name)
+            if setter is not None and lf.can_call_out(instr):
+                if lf.splice(
+                        instr, setter.setter, 2, 2, swap_pair=True, discard_result=True,
+                        guard_self=(owner.value, cls, setter.version)):
+                    lf.pin(cls)
+                    return True
             return False
         if body is not None:
             return self._store_in_body(instr, body, cls, plan)
+        if not lf.observed:
+            value, owner = st.stack[-2], st.stack[-1]
+            if value.local is not None or value.value.rep is not Rep.REF or isinstance(
+                    value.value, (VirtualTuple, VirtualEmptyDict)):
+                st.stack[-2] = value = lf.as_object(value)
+            was = lf.emit(StoreField(
+                args=[owner.value, value.value],
+                instr=instr,
+                version=plan.version,
+                offset=plan.offset,
+                slot=plan.slot,
+                keeps=True,
+                rep=Rep.REF,
+                state=lf.frame_state(instr),
+            ))
+            lf.pin(cls)
+            del st.stack[-2:]
+            lf.release(instr, [was, *(e.value for e in (value, owner) if e.owned)])
+            return True
         lf.call_out()  # (what the store replaces is given up inside it: a finalizer may run)
         value, owner = st.stack[-2], st.stack[-1]
         lf.emit(StoreField(

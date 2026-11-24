@@ -59,6 +59,8 @@ class CalleeFrame:
     # newly allocated instance for a constructor splice (outermost frame only): returned on normal interpreter finish
     # of `__init__` (which returns None) and closed on exception
     ctor_inst: Value | None = None
+    # whether the callee's return value is discarded on resuming this parent frame (STORE_ATTR property setter)
+    discard_result: bool = False
 
     def chain(self) -> list[CalleeFrame]:
         """The spliced frames from outermost (depth 1) to this innermost one."""
@@ -96,6 +98,7 @@ class CalleeFrame:
             self.next_offset,
             self.push_null,
             repl.get(self.ctor_inst, self.ctor_inst) if self.ctor_inst is not None else None,
+            self.discard_result,
         )
 
 

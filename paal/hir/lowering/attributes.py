@@ -7,12 +7,15 @@ from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Ty
 from ...mir.nodes import Value as MirValue
 from ...utils import check
+from ..ir.ops import Const
 from ..ir.ops import DeleteField
 from ..ir.ops import GuardClassVersion
 from ..ir.ops import GuardNoDict
 from ..ir.ops import IsTypeVersion
+from ..ir.ops import LoadGetSet
 from ..ir.ops import LoadTupleItem
 from ..ir.ops import StoreField
+from ..ir.reps import Rep
 from .rules import Emitter
 from .rules import lowers
 
@@ -42,7 +45,9 @@ def _guard_class_version(e: Emitter, op: GuardClassVersion) -> MirValue | None:
 @lowers(GuardNoDict)
 def _guard_no_dict(e: Emitter, op: GuardNoDict) -> MirValue | None:
     b = e.b
-    held = b.load(b.add(e.obj(op.args[0]), op.offset), ty=Ty.L)
+    obj = e.obj(op.args[0])
+    addr = b.sub(obj, -op.offset) if op.offset < 0 else b.add(obj, op.offset)
+    held = b.load(addr, ty=Ty.L)
     e.must(b.cmp('ceql', held, 0, ty=Ty.W), check.not_none(op.state))
     return None
 
@@ -63,6 +68,17 @@ def _load_tuple_item(e: Emitter, op: LoadTupleItem) -> MirValue | None:
     return out
 
 
+@lowers(LoadGetSet)
+def _load_getset(e: Emitter, op: LoadGetSet) -> MirValue | None:
+    b = e.b
+    res = check.not_none(b.call(
+        b.copy(op.getter_addr), [(Ty.L, e.obj(op.args[0])), (Ty.L, b.copy(op.closure_addr))], ty=Ty.L))
+    ok = e.cont()
+    b.jnz_nonnull(res, ok, e.oom())
+    b.block(ok)
+    return b.sr_steal(res)
+
+
 @lowers(StoreField)
 def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
     # CPython's STORE_ATTR_INSTANCE_VALUE / STORE_ATTR_SLOT, in a helper: they lock the object and publish with a
@@ -71,6 +87,18 @@ def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
     b = e.b
     state = check.not_none(op.state)
     owner, value = op.args
+    if op.fresh:
+        if isinstance(value, Const):
+            stolen: MirValue = b.sr_as_obj_steal(e.val(value))
+        else:
+            stolen = e.obj(value)
+            b.incref(stolen)
+        b.call(
+            e.helper('paal_store_attr_values_fresh'),
+            [(Ty.L, e.obj(owner)), (Ty.L, stolen), (Ty.L, MirConst(op.offset))],
+            ty=None,
+        )
+        return None
     if op.keeps:
         # (in a spliced body: nothing runs - what was there comes back, a reference to give up after the body)
         kept = check.not_none(b.call(
@@ -117,10 +145,17 @@ def _delete_field(e: Emitter, op: DeleteField) -> MirValue | None:
     # the interpreter's own delete (the type has the generic one, and nothing of the name: the plan's terms): it
     # gives the value up - a finalizer may run - or raises, where another thread took the value first
     e.call_out(op.instr, state)
-    failed = check.not_none(b.call(
-        e.helper('PyObject_DelAttr'), [(Ty.L, obj), (Ty.L, MirConst(id(op.attr)))], ty=Ty.W))
+    if op.via_object_delattr:
+        failed = check.not_none(b.call(
+            e.helper('PyObject_GenericSetAttr'),
+            [(Ty.L, obj), (Ty.L, MirConst(id(op.attr))), (Ty.L, MirConst(0))],
+            ty=Ty.W,
+        ))
+    else:
+        failed = check.not_none(b.call(
+            e.helper('PyObject_DelAttr'), [(Ty.L, obj), (Ty.L, MirConst(id(op.attr)))], ty=Ty.W))
     done = e.cont()
     b.jnz(failed, e.raised(op.instr, state), done)
     b.block(done)
-    e.consumed(state, 1, popped=state.callee is not None)
-    return None
+    e.consumed(state, op.consumed, popped=state.callee is not None)
+    return b.sr_pinned(id(None), immortal=True) if op.rep is Rep.REF else None

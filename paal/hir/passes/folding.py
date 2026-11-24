@@ -36,6 +36,7 @@ from ..ir.ops import Op
 from ..ir.ops import Truth
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
+from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualTuple
 from ..ir.values import Value
@@ -73,6 +74,7 @@ _DEAD_PURE = (
     IntToFloat,
     VirtualTuple,
     VirtualEmptyDict,
+    VirtualBoundMethod,
 )
 
 

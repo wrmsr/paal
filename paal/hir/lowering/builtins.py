@@ -15,6 +15,7 @@ from ..ir.ops import BoxBool
 from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
+from ..ir.ops import BytesItem
 from ..ir.ops import Const
 from ..ir.ops import Contains
 from ..ir.ops import CopyFreeVars
@@ -118,9 +119,20 @@ def _length(e: Emitter, op: Length) -> MirValue | None:
 @lowers(DictItem)
 def _dict_item(e: Emitter, op: DictItem) -> MirValue | None:
     b = e.b
+    state = check.not_none(op.state)
+    if op.landing is not None:
+        item = check.not_none(b.call(
+            e.helper('paal_dict_get_status'), [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))], ty=Ty.L))
+        e.must(b.cmp('cnel', item, 1, ty=Ty.W), state)
+        there, absent = e.cont(), e.cont(cold=True)
+        b.jnz_nonnull(item, there, absent)
+        b.block(absent, cold=True)
+        e.land(op.landing, state)
+        b.block(there)
+        return b.sr_steal(item)
     item = check.not_none(b.call(
         e.helper('paal_dict_get_exact'), [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))], ty=Ty.L))
-    e.must(b.cmp('cnel', item, 0, ty=Ty.W), check.not_none(op.state))
+    e.must(b.cmp('cnel', item, 0, ty=Ty.W), state)
     return b.sr_steal(item)
 
 
@@ -145,9 +157,12 @@ def _contains(e: Emitter, op: Contains) -> MirValue | None:
     elif op.kind is frozenset:
         rc = check.not_none(b.call(
             e.helper('paal_contains_frozenset_pure'), [(Ty.L, haystack), (Ty.L, needle)], ty=Ty.W))
-    else:
-        check.state(op.kind is dict)
+    elif op.kind is dict:
         rc = check.not_none(b.call(e.helper('paal_contains_dict_exact'), [(Ty.L, haystack), (Ty.L, needle)], ty=Ty.W))
+        e.must(b.cmp('csgew', rc, 0, ty=Ty.W), check.not_none(op.state))
+    else:
+        check.state(op.kind is None)
+        rc = check.not_none(b.call(e.helper('paal_contains_pure'), [(Ty.L, haystack), (Ty.L, needle)], ty=Ty.W))
         e.must(b.cmp('csgew', rc, 0, ty=Ty.W), check.not_none(op.state))
     return b.cmp('ceqw' if op.negate else 'cnew', rc, 0, ty=Ty.W)
 
@@ -164,6 +179,15 @@ def _item(e: Emitter, op: Item) -> MirValue | None:
         e.helper(_ITEMS[op.kind]), [(Ty.L, e.obj(op.args[0])), (Ty.L, e.val(op.args[1]))], ty=Ty.L))
     e.must(b.cmp('cnel', item, 0, ty=Ty.W), check.not_none(op.state))
     return b.sr_steal(item)
+
+
+@lowers(BytesItem)
+def _bytes_item(e: Emitter, op: BytesItem) -> MirValue | None:
+    b = e.b
+    val = check.not_none(b.call(
+        e.helper('paal_bytes_item'), [(Ty.L, e.obj(op.args[0])), (Ty.L, e.val(op.args[1]))], ty=Ty.L))
+    e.must(b.cmp('csgel', val, 0, ty=Ty.W), check.not_none(op.state))
+    return val
 
 
 def _steal_ref(e: Emitter, arg: object, owned: bool) -> MirValue:

@@ -567,7 +567,7 @@ def use_len(xs):
 
         drive(ns['use_str_has'], [('hello', '\n')])
         g_sh = graph_of(ns['use_str_has'])
-        assert ' in str_has@' in g_sh and 'Contains not str' in g_sh, g_sh
+        assert ' in str_has@' in g_sh and 'Contains not ' in g_sh, g_sh
 
         drive(ns['use_fset_has'], [('a',)])
         g_fs = graph_of(ns['use_fset_has'])

@@ -64,6 +64,9 @@ typedef struct {
     // the code's co_argcount when a call of exactly that many positional arguments needs nothing bound - no *args,
     // **kwargs or keyword-only parameters (CPython's CALL_PY_EXACT_ARGS shape) - else -1: fixed for its life (docs/69)
     int32_t exact_args;
+    // total positional + kwonly parameters when (CO_VARARGS|CO_VARKEYWORDS|CO_OPTIMIZED) == CO_OPTIMIZED, else -1:
+    // checked by CALL_BOUND after compile-time argument binding (CALL_FOUND continues checking exact_args)
+    int32_t direct_args;
     PyObject *failure_reason;
     void *entry;
     // The code's direct entry (docs/80), or nullptr: generated code of this code's own that a compiled caller calls
@@ -155,6 +158,17 @@ paal_rt_gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObj
 // which this is, with its commonest case (a plain function's exact call into native code) made in one piece (docs/69).
 PyObject *
 paal_rt_call_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window, int oparg);
+
+// CALL_FUNCTION_EX with unpacked virtual *args in a C-stack buffer [callable, NULL, arg0..arg{n-1}], consumed.
+PyObject *
+paal_rt_call_vec(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *vec, int nargs);
+
+// CALL_FUNCTION_EX on frame window [func, null, callargs, kwargs_or_null] (lent), fast-pathing direct native entry.
+PyObject *
+paal_rt_call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window);
+
+PyObject *
+paal_helpers_call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window);
 
 
 // hir's direct entries (docs/80), the two things one leaves to the runtime: a frame whose code returned the deopt

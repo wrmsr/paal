@@ -186,7 +186,7 @@ class Emitter(Abstract):
     # for an instruction that calls something which may run Python, or raise
 
     @abc.abstractmethod
-    def call_out(self, instr: DecodedInstr, state: FrameState, *, take: int = 0) -> None:
+    def call_out(self, instr: DecodedInstr, state: FrameState, *, take: int = 0, pop: int = 0) -> None:
         """
         Before a call that may run Python: the frame put in order as `state` has it - the operand stack in its
         slots, the stack pointer, and `instr` as the instruction being run. (Pending locals are given their objects

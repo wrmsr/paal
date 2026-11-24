@@ -155,7 +155,18 @@ class Lifting(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def splice(self, instr: DecodedInstr, func: types.FunctionType, nparams: int, window: int) -> bool:
+    def splice(
+            self,
+            instr: DecodedInstr,
+            func: types.FunctionType,
+            nparams: int,
+            window: int,
+            *,
+            swap_pair: bool = False,
+            discard_result: bool = False,
+            guard_self: tuple[Value, type, int] | None = None,
+            guard_prop: tuple[object, int, int, int, object] | None = None,
+    ) -> bool:
         """
         The body of `func` in place of `instr`, where it is one to splice in: `instr` takes the top `window`
         entries of the stack, the last `nparams` of them the function's arguments, and leaves its result. False,
@@ -203,11 +214,11 @@ class Lifting(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def landing(self, instr: DecodedInstr, state: FrameState) -> Landing | None:
+    def landing(self, instr: DecodedInstr, state: FrameState, exc_name: str = 'AttributeError') -> Landing | None:
         """
-        Where the attribute read `instr` goes on if it finds the attribute absent, where that is in this code: the
-        read stands under `except AttributeError:` of the shape a raise is elided into (ops.Landing). Asking emits
-        the guard that the handler's `AttributeError` is still the builtin, leaving through `state`.
+        Where the read `instr` goes on if it finds its attribute or key absent, where that is in this code: the
+        read stands under `except <exc_name>:` of the shape a raise is elided into (ops.Landing). Asking emits
+        the guard that the handler's exception name is still the builtin, leaving through `state`.
         """
 
         raise NotImplementedError

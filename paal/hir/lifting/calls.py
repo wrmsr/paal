@@ -11,6 +11,7 @@ one step - or, with no plan, the runtime's general call. What the graph knows of
 callable is not asked what it is.
 """
 import abc
+import builtins
 import collections
 import ctypes
 import io
@@ -25,6 +26,7 @@ from ...bytecode.decoding import DecodedInstr
 from ...cpy.layout import object_layout
 from ...sites.caches import BuiltinCall
 from ...sites.caches import KnownCall
+from ...sites.calls import _abc_shortcut
 from ..ir.ops import BoxBool
 from ..ir.ops import Call
 from ..ir.ops import CallBuiltin
@@ -36,12 +38,15 @@ from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import ConstInt
 from ..ir.ops import CTarget
+from ..ir.ops import DeleteField
 from ..ir.ops import DictGet
 from ..ir.ops import Dup
 from ..ir.ops import GuardIs
 from ..ir.ops import IntCompare
 from ..ir.ops import IsInstance
 from ..ir.ops import IsInstanceKnown
+from ..ir.ops import IsSubclass
+from ..ir.ops import IsSubclassKnown
 from ..ir.ops import Length
 from ..ir.ops import ListAppend
 from ..ir.ops import LoadField
@@ -50,18 +55,23 @@ from ..ir.ops import LoadTupleItem
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import ReadGlobal
+from ..ir.ops import ResolveMethod
 from ..ir.ops import StoreField
 from ..ir.ops import Truth
 from ..ir.ops import TypeOf
+from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualTuple
 from ..ir.ops import WeakrefGet
+from ..ir.ops import WeakrefNew
 from ..ir.reps import Rep
 from ..ir.states import FrameState
 from ..ir.values import Value
 from ..profiling.kinds.callees import Callees
 from .builtins import TRUTHS
+from .builtins import is_pure_key_cls
 from .plans import CallPlans
+from .plans import plan_delete_via_object
 from .rules import Lifting
 from .tracking import Entry
 from .tracking import TypeFact
@@ -130,7 +140,14 @@ _DICT_ZERO_ARG: frozenset[object] = frozenset({dict.keys, dict.values, dict.item
 _RE_PATTERN_MATCH: frozenset[object] = frozenset({re.Pattern.match, re.Pattern.search})
 _RE_MATCH_POS: frozenset[object] = frozenset({re.Match.end, re.Match.start, re.Match.span})
 _NONE_TYPE = type(None)
-_PURE_KEYS: frozenset[type] = frozenset({str, int, type, bool, _NONE_TYPE})
+_abc_inited = False
+
+
+def _ensure_abc_setup() -> None:
+    global _abc_inited
+    if not _abc_inited:
+        _abc_shortcut()
+        _abc_inited = True
 
 
 def _pure_c_info(obj: object, arg_types: tuple[type | None, ...]) -> bool | None:
@@ -141,6 +158,8 @@ def _pure_c_info(obj: object, arg_types: tuple[type | None, ...]) -> bool | None
     """
 
     n = len(arg_types)
+    if obj is builtins.id:
+        return False if n == 1 else None
     if obj is abc.get_cache_token:
         return False if n == 0 else None
     if obj in _JSON_ENCODE_STR:
@@ -229,7 +248,7 @@ class CallRules:
                 nargs == 1 and isinstance(callee, Const) and callee.obj is list.append and
                 not isinstance(nothing, Null) and not self._l.observed and
                 st.stack[-2].value.rep is Rep.REF and st.stack[-2].local is None and
-                self._l.known_type(st.stack[-2].value) is list
+                (recv_cls := self._l.known_type(st.stack[-2].value)) is not None and issubclass(recv_cls, list)
         ):
             recv = st.stack[-2]
             arg_entry = self._l.as_object(st.stack[-1])
@@ -252,6 +271,9 @@ class CallRules:
         if nargs == 3 and isinstance(callee, Const) and callee.obj is object.__setattr__ and not self._l.observed:
             if self._object_setattr(instr):
                 return True
+        if nargs == 2 and isinstance(callee, Const) and callee.obj is object.__delattr__ and not self._l.observed:
+            if self._object_delattr(instr):
+                return True
         if nargs == 1 and isinstance(callee, Const) and callee.obj is bool:
             return self._bool_of(instr)
         if nargs == 0 and self._l.profile.called_instance(instr.offset) is weakref.ref:
@@ -271,9 +293,112 @@ class CallRules:
             return self._type_of(instr)
         if callee.obj is isinstance and nargs == 2:
             return self._is_instance(instr)
+        if callee.obj is issubclass and nargs == 2:
+            return self._is_subclass(instr)
         if callee.obj is len and nargs == 1:
             return self._len_of(instr)
+        if callee.obj is weakref.ref and nargs == 1 and not self._l.observed and \
+                (self._l.inline is None or self._l.inline.resumed is not None):
+            return self._weakref_new(instr)
+        if callee.obj is builtins.getattr and nargs == 2 and not self._l.observed:
+            return self._getattr_method(instr)
         return False
+
+    def _weakref_new(self, instr: DecodedInstr) -> bool:
+        lf = self._l
+        st = lf.state
+        arg = st.stack[-1]
+        if isinstance(arg.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
+            arg = st.stack[-1] = lf.as_object(arg)
+        ref = lf.emit(WeakrefNew(
+            args=[arg.value],
+            instr=instr,
+            type=weakref.ReferenceType,
+            state=lf.frame_state(instr),
+        ))
+        del st.stack[-3:]
+        st.stack.append(Entry(ref, owned=True))
+        if arg.owned:
+            lf.release(instr, [arg.value])
+        return True
+
+    def _getattr_method(self, instr: DecodedInstr) -> bool:
+        """
+        Fused `getattr(obj, name)(*args, **kwargs)` or `getattr(obj, name)(a, b)`: when followed in the same block by
+        pure argument setup and `CALL` or virtual `CALL_FUNCTION_EX`, resolve the method directly in pure C without
+        allocating a `PyMethodObject`.
+        """
+
+        lf = self._l
+        st = lf.state
+        obj_e, name_e = st.stack[-2], st.stack[-1]
+        if (
+                obj_e.value.rep is not Rep.REF or obj_e.local is not None or
+                isinstance(obj_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) or
+                name_e.value.rep is not Rep.REF or name_e.local is not None or
+                isinstance(name_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+        ):
+            return False
+        name_cls = lf.known_type(name_e.value)
+        if name_cls is not None and name_cls is not str:
+            return False
+        cur = lf.next_in_block(instr)
+        if cur is None or cur.opinfo.name != 'PUSH_NULL':
+            return False
+        rel = 1
+        # Track whether the top of the simulated call-prep stack is virtual (for CALL_FUNCTION_EX validation).
+        saw_virtual_args = False
+        saw_virtual_kw = False
+        matched = False
+        for _ in range(12):
+            cur = lf.next_in_block(cur)
+            if cur is None:
+                break
+            opname = cur.opinfo.name
+            if opname in ('LOAD_FAST', 'LOAD_FAST_BORROW'):
+                lv = st.locals[cur.oparg]
+                if not isinstance(lv, Value):
+                    break
+                if rel == 1 and isinstance(lv, VirtualTuple):
+                    saw_virtual_args = True
+                elif rel >= 2 and isinstance(lv, VirtualEmptyDict):
+                    saw_virtual_kw = True
+                elif lv.rep is not Rep.REF:
+                    break
+                rel += 1
+            elif opname in ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW'):
+                lv1, lv2 = st.locals[cur.oparg >> 4], st.locals[cur.oparg & 15]
+                if not (
+                        isinstance(lv1, Value) and lv1.rep is Rep.REF and
+                        isinstance(lv2, Value) and lv2.rep is Rep.REF
+                ):
+                    break
+                rel += 2
+            elif opname in ('LOAD_CONST', 'LOAD_SMALL_INT', 'PUSH_NULL'):
+                if opname == 'PUSH_NULL' and rel == 2:
+                    saw_virtual_kw = True
+                rel += 1
+            elif opname == 'BUILD_MAP' and cur.oparg == 0:
+                rel += 1
+            elif opname == 'DICT_MERGE' and rel >= 3 and saw_virtual_kw:
+                rel -= 1
+            elif opname == 'CALL_FUNCTION_EX':
+                matched = rel == 3 and saw_virtual_args and saw_virtual_kw
+                break
+            elif opname == 'CALL':
+                matched = rel == cur.oparg + 1
+                break
+            else:
+                break
+        if not matched:
+            return False
+        fn = lf.emit(ResolveMethod(args=[obj_e.value, name_e.value], state=lf.frame_state(instr)))
+        vbm = lf.emit(VirtualBoundMethod(args=[fn, obj_e.value], obj_owned=obj_e.owned))
+        del st.stack[-4:]
+        st.stack.append(Entry(vbm, owned=False))
+        if name_e.owned:
+            lf.release(instr, [name_e.value])
+        return True
 
     def _dict_get(self, instr: DecodedInstr) -> bool:
         lf = self._l
@@ -285,13 +410,10 @@ class CallRules:
         if recv.value.rep is not Rep.REF or recv.local is not None or lf.known_type(recv.value) is not dict:
             return False
         if key_e.value.rep is not Rep.REF or key_e.local is not None or \
-                isinstance(key_e.value, (VirtualTuple, VirtualEmptyDict)):
+                isinstance(key_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
             return False
         key_cls = lf.known_type(key_e.value)
-        if lf.inline is None:
-            if key_cls not in _PURE_KEYS:
-                return False
-        elif key_cls is not None and key_cls not in _PURE_KEYS:
+        if key_cls is not None and not is_pure_key_cls(key_cls):
             return False
         if nargs == 1:
             def_e = Entry(lf.emit(Const(obj=None, type=_NONE_TYPE)))
@@ -315,6 +437,9 @@ class CallRules:
         if owner.value.rep is not Rep.REF or owner.local is not None or val_e.local is not None:
             return False
         cls = lf.known_type(owner.value)
+        if cls is None and body is None:
+            cal = lf.profile.read(Callees, instr.offset)
+            cls = cal.arg0_cls if cal is not None else None
         if cls is None:
             return False
         planned = _rt.plan_field_store(cls, sys.intern(name_e.value.obj), True)
@@ -345,22 +470,67 @@ class CallRules:
                 body.deferred.append(was)
                 lf.release(instr, [e.value for e in (owner, val_e) if e.owned])
             return True
-        lf.call_out()
-        owner, val_e = st.stack[-3], st.stack[-1]
-        lf.emit(StoreField(
+        if val_e.value.rep is not Rep.REF or isinstance(val_e.value, (VirtualTuple, VirtualEmptyDict)):
+            st.stack[-1] = val_e = lf.as_object(val_e)
+        was = lf.emit(StoreField(
             args=[owner.value, val_e.value],
             instr=instr,
             version=version,
             offset=offset,
             slot=slot,
-            consumed=5,
+            keeps=True,
+            rep=Rep.REF,
             state=lf.frame_state(instr),
         ))
         lf.pin(cls)
         del st.stack[-5:]
         st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
-        lf.release(instr, [e.value for e in (owner, val_e) if e.owned])
-        lf.ran_python(lf.after(instr))
+        lf.release(instr, [was, *(e.value for e in (owner, val_e) if e.owned)])
+        return True
+
+    def _object_delattr(self, instr: DecodedInstr) -> bool:
+        lf = self._l
+        st = lf.state
+        if not lf.can_call_out(instr):
+            return False
+        owner, name_e = st.stack[-2], st.stack[-1]
+        if not (isinstance(name_e.value, Const) and type(name_e.value.obj) is str):
+            return False
+        if owner.value.rep is not Rep.REF or owner.local is not None:
+            return False
+        cls = lf.known_type(owner.value)
+        if cls is None and lf.inline is None:
+            cal = lf.profile.read(Callees, instr.offset)
+            cls = cal.arg0_cls if cal is not None else None
+        if cls is None:
+            return False
+        attr = sys.intern(name_e.value.obj)
+        plan = plan_delete_via_object(cls, attr)
+        if plan is None:
+            return False
+        lf.call_out()
+        owner = st.stack[-2]
+        then = lf.after(instr)
+        state = lf.frame_state(instr, next_instr=then)
+        lf.guard_type(owner.value, cls, plan.version, state)
+        lf.pin(attr)
+        res = lf.emit(DeleteField(
+            args=[owner.value],
+            instr=instr,
+            attr=attr,
+            offset=plan.offset,
+            valid_offset=plan.valid_offset,
+            consumed=4,
+            via_object_delattr=True,
+            rep=Rep.REF,
+            type=_NONE_TYPE,
+            state=state,
+        ))
+        del st.stack[-4:]
+        st.stack.append(Entry(res, owned=False))
+        if owner.owned:
+            lf.release(instr, [owner.value])
+        lf.ran_python(then)
         return True
 
     def _bool_of(self, instr: DecodedInstr) -> bool:
@@ -503,6 +673,7 @@ class CallRules:
         return False
 
     def _is_instance(self, instr: DecodedInstr) -> bool:
+        _ensure_abc_setup()
         lf = self._l
         st = lf.state
         if isinstance(st.stack[-2].value, (VirtualTuple, VirtualEmptyDict)):
@@ -532,6 +703,34 @@ class CallRules:
         del st.stack[-4:]
         st.stack.append(Entry(answer))
         lf.release(instr, [e.value for e in (obj, cls) if e.owned])
+        lf.ran_python(lf.after(instr))
+        return True
+
+    def _is_subclass(self, instr: DecodedInstr) -> bool:
+        _ensure_abc_setup()
+        lf = self._l
+        st = lf.state
+        if isinstance(st.stack[-2].value, (VirtualTuple, VirtualEmptyDict)):
+            st.stack[-2] = lf.as_object(st.stack[-2])
+        if isinstance(st.stack[-1].value, (VirtualTuple, VirtualEmptyDict)):
+            st.stack[-1] = lf.as_object(st.stack[-1])
+        if lf.inline is not None:
+            derived, cls = st.stack[-2], st.stack[-1]
+            state = lf.frame_state(instr)
+            answer = lf.emit(IsSubclassKnown(args=[derived.value, cls.value], state=state))
+            del st.stack[-4:]
+            st.stack.append(Entry(answer))
+            lf.release(instr, [e.value for e in (derived, cls) if e.owned])
+            return True
+        if lf.observed:
+            return False
+        lf.call_out()
+        derived, cls = st.stack[-2], st.stack[-1]
+        state = lf.frame_state(instr)
+        answer = lf.emit(IsSubclass(args=[derived.value, cls.value], instr=instr, state=state))
+        del st.stack[-4:]
+        st.stack.append(Entry(answer))
+        lf.release(instr, [e.value for e in (derived, cls) if e.owned])
         lf.ran_python(lf.after(instr))
         return True
 
@@ -684,9 +883,10 @@ class CallRules:
             args=[e.value for e in window], instr=instr, state=lf.frame_state(instr, next_instr=then),
             observed=lf.observed)
         known = plans.known.get(instr.offset)
-        if known is None and speculate:
+        if known is None and (speculate or isinstance(callee, Const)):
             # (no plan from what the site was seen to call - and the graph knows what is called all the same: a
-            # function found on a type by an instance called or by `super()`, one a closure holds)
+            # function found on a type by an instance called or by `super()`, one a closure holds; for a Const
+            # function CallKnown has no deopt guard so it stays safe even at despecialized sites)
             known = self._known_function(callee, nargs)
         c = plans.c.get(instr.offset)
         if many:
@@ -817,7 +1017,11 @@ class CallRules:
             self_addr = _word(id(obj) + _OBJ.cfunction_self_offset)
             if id(tp) == _OBJ.cmethod_type_addr:
                 cls_addr = _word(id(obj) + _OBJ.cmethod_class_offset)
-        elif tp is types.MethodDescriptorType and self._l.known_type(receiver) is obj.__objclass__:
+        elif (
+                tp is types.MethodDescriptorType and
+                (recv_cls := self._l.known_type(receiver)) is not None and
+                issubclass(recv_cls, obj.__objclass__)
+        ):
             ml = _word(id(obj) + _OBJ.method_descr_method_offset)
             self_addr = None
             cls_addr = id(obj.__objclass__)

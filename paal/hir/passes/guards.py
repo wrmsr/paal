@@ -30,6 +30,7 @@ from ..ir.ops import BoxInt
 from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
+from ..ir.ops import BytesItem
 from ..ir.ops import CallC
 from ..ir.ops import CallRecord
 from ..ir.ops import Close
@@ -62,6 +63,7 @@ from ..ir.ops import IntToFloat
 from ..ir.ops import IsInstanceKnown
 from ..ir.ops import IsNone
 from ..ir.ops import IsSame
+from ..ir.ops import IsSubclassKnown
 from ..ir.ops import IsTrue
 from ..ir.ops import IsTypeVersion
 from ..ir.ops import Item
@@ -69,6 +71,7 @@ from ..ir.ops import IterItem
 from ..ir.ops import Length
 from ..ir.ops import ListAppend
 from ..ir.ops import LoadField
+from ..ir.ops import LoadGetSet
 from ..ir.ops import LoadLocal
 from ..ir.ops import LoadStack
 from ..ir.ops import LoadTupleItem
@@ -76,6 +79,9 @@ from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import Op
 from ..ir.ops import ReadGlobal
+from ..ir.ops import Release
+from ..ir.ops import ResolveMethod
+from ..ir.ops import StoreField
 from ..ir.ops import StoreLocal
 from ..ir.ops import StrEqual
 from ..ir.ops import SwapLocal
@@ -86,9 +92,11 @@ from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
 from ..ir.ops import UnpackItem
 from ..ir.ops import UnpackList
+from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualTuple
 from ..ir.ops import WeakrefGet
+from ..ir.ops import WeakrefNew
 from ..ir.values import Value
 from ..lifting.tracking import IMMUTABLE_TYPES
 from ..profiling.recording import Record
@@ -131,9 +139,11 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     StrEqual,
     TypeOf,
     WeakrefGet,
+    WeakrefNew,
     Truth,
     Length,
     Item,
+    BytesItem,
     DictItem,
     DictGet,
     Contains,
@@ -145,6 +155,8 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     AllocInstance,
     VirtualTuple,
     VirtualEmptyDict,
+    VirtualBoundMethod,
+    ResolveMethod,
     ListAppend,
     GuardTupleLen,
     TupleItem,
@@ -152,7 +164,9 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     UnpackItem,
     CopyFreeVars,
     IsInstanceKnown,
+    IsSubclassKnown,
     LoadField,
+    LoadGetSet,
     LoadTupleItem,
     ReadGlobal,
     GuardType,
@@ -198,6 +212,28 @@ def _mutable_guard_key(op: Op) -> _GuardKey | None:
     return None
 
 
+_NON_ESCAPING_USES = (
+    GuardType,
+    GuardUnshadowed,
+    GuardNoDict,
+    GuardIs,
+    IsTypeVersion,
+    IsSame,
+    IsNone,
+    TypeOf,
+    LoadField,
+    Close,
+)
+
+
+def _is_non_clobbering(op: Op) -> bool:
+    if type(op) in _NON_CLOBBERING:
+        return True
+    if isinstance(op, (CallC, CallRecord)) and op.pure:
+        return True
+    return isinstance(op, StoreField) and op.keeps
+
+
 class EliminateGuards(Pass):
     @property
     def name(self) -> str:
@@ -207,6 +243,8 @@ class EliminateGuards(Pass):
         order = graph.reachable()
         changed = self._eliminate_immutable(graph, order)
         if self._eliminate_mutable(order):
+            changed = True
+        if self._mark_fresh_stores(graph, order):
             changed = True
         return changed
 
@@ -301,10 +339,93 @@ class EliminateGuards(Pass):
                     facts.add(key)
                     kept.append(op)
                 else:
-                    if type(op) not in _NON_CLOBBERING and not (isinstance(op, (CallC, CallRecord)) and op.pure):
+                    if not _is_non_clobbering(op):
                         facts.clear()
                     kept.append(op)
             b.ops = kept
             out_facts[b] = facts if isinstance(b.term, _NON_CLOBBERING_TERMS) else set()
 
         return changed
+
+    @staticmethod
+    def _mark_fresh_stores(graph: Graph, order: list[Block]) -> bool:
+        """
+        Promote inline-values `StoreField(keeps=True)` on a freshly allocated, unescaped `AllocInstance` whose slot
+        has not been written yet to `fresh=True` (lock-free store, no old value, dead `Release(Null)` pruned).
+        """
+
+        in_graph = set(order)
+        out_fresh: dict[Block, dict[AllocInstance, set[int]]] = {}
+        fresh_ops: list[tuple[Block, StoreField]] = []
+
+        for b in order:
+            preds = [p for p in b.preds if p in in_graph]
+            if not preds or any(p not in out_fresh for p in preds):
+                cur: dict[AllocInstance, set[int]] = {}
+            else:
+                first = out_fresh[preds[0]]
+                cur = {}
+                for inst, offs in first.items():
+                    if all(inst in out_fresh[p] for p in preds[1:]):
+                        merged = set(offs)
+                        for p in preds[1:]:
+                            merged.update(out_fresh[p][inst])
+                        cur[inst] = merged
+
+            for op in b.ops:
+                if isinstance(op, AllocInstance) and op.version:
+                    cur[op] = set()
+                elif isinstance(op, StoreField) and op.keeps and not op.slot and not op.fresh:
+                    owner, val = op.args[0], op.args[1]
+                    if isinstance(val, AllocInstance) and val in cur:
+                        cur.pop(val, None)
+                    if (
+                            isinstance(owner, AllocInstance) and owner in cur and
+                            op.version == owner.version and op.offset not in cur[owner]
+                    ):
+                        cur[owner].add(op.offset)
+                        fresh_ops.append((b, op))
+                else:
+                    if not _is_non_clobbering(op):
+                        cur.clear()
+                    elif cur:
+                        for a in op.args:
+                            if isinstance(a, AllocInstance) and a in cur and not isinstance(op, _NON_ESCAPING_USES):
+                                cur.pop(a, None)
+
+            out_fresh[b] = cur if isinstance(b.term, _NON_CLOBBERING_TERMS) else {}
+
+        if not fresh_ops:
+            return False
+
+        repl: dict[Value, Value] = {}
+        by_block: dict[Block, set[StoreField]] = {}
+        for b, sf in fresh_ops:
+            sf.fresh = True
+            sf.rep = None
+            by_block.setdefault(b, set()).add(sf)
+        for b, sfs in by_block.items():
+            new_ops: list[Op] = []
+            for op in b.ops:
+                new_ops.append(op)
+                if isinstance(op, StoreField) and op in sfs:
+                    null_v = ta.cast(Op, graph.add(Null()))
+                    new_ops.append(null_v)
+                    repl[op] = null_v
+            b.ops = new_ops
+
+        graph.replace(repl)
+
+        for b in order:
+            pruned: list[Op] = []
+            for op in b.ops:
+                if isinstance(op, Release):
+                    if isinstance(op.args[0], Null):
+                        continue
+                    if any(isinstance(a, Null) for a in op.args[1:]):
+                        op.args = [op.args[0], *(a for a in op.args[1:] if not isinstance(a, Null))]
+                elif isinstance(op, Close) and isinstance(op.args[0], Null):
+                    continue
+                pruned.append(op)
+            b.ops = pruned
+        return True

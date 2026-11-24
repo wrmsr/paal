@@ -381,6 +381,7 @@ class StoreField(Op):
     offset: int
     slot: bool = False
     keeps: bool = False
+    fresh: bool = False
     consumed: int = 2
 
     ARG_REPS = (Rep.REF, Rep.REF)
@@ -388,7 +389,22 @@ class StoreField(Op):
     MEETS = True  # (the word what was there comes back in)
 
     def attrs(self) -> str:
-        return f'+{self.offset} @{self.version}'
+        return f'+{self.offset} @{self.version}' + (' fresh' if self.fresh else '')
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class LoadGetSet(Op):
+    """Pure, infallible C getset_descriptor read (`getter(args[0], closure)`) behind a type guard."""
+
+    attr: str
+    getter_addr: int
+    closure_addr: int
+    rep: Rep | None = Rep.REF
+
+    ARG_REPS = (Rep.REF,)
+
+    def attrs(self) -> str:
+        return f'.{self.attr}'
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -405,6 +421,8 @@ class DeleteField(Op):
     offset: int
     valid_offset: int
     landing: Landing | None = None
+    consumed: int = 1
+    via_object_delattr: bool = False
 
     ARG_REPS = (Rep.REF,)
     LEAVES = True
@@ -657,6 +675,19 @@ class Item(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True)
+class BytesItem(Op):
+    """
+    `args[0][args[1]]` for exact `bytes` and a machine int: returns the byte `0..255` as an unboxed machine int
+    (zero boxing), or leaves through `state` on out-of-bounds.
+    """
+
+    rep: Rep | None = Rep.INT
+
+    ARG_REPS = (Rep.REF, Rep.INT)
+    LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True)
 class Length(Op):
     """
     `len(args[0])` as an unboxed machine int for built-in sized containers (`kind` known -> one load; None -> fast
@@ -677,13 +708,18 @@ class Length(Op):
 class DictItem(Op):
     """
     `args[0][args[1]]` where `args[0]` is guarded to be an exact `dict` and `args[1]` a pure built-in key type.
-    Pure C lookup (no Python `__hash__`/`__eq__`): leaves through `state` on KeyError or uncertain hash collision.
+    Pure C lookup (no Python `__hash__`/`__eq__`): leaves through `state` on uncertain hash collision or on KeyError
+    unless `landing` elides `except KeyError:`.
     """
 
+    landing: Landing | None = None
     rep: Rep | None = Rep.REF
 
     ARG_REPS = (Rep.REF, Rep.REF)
     LEAVES = True
+
+    def attrs(self) -> str:
+        return f'or land in {self.landing.entry.name}' if self.landing is not None else ''
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -702,11 +738,11 @@ class DictGet(Op):
 @dc.dataclass(eq=False, kw_only=True)
 class Contains(Op):
     """
-    `args[0] in args[1]` (`negate`: `not in`) for pure C cases (`str in str`, pure key in exact `dict` or constant
-    pure `frozenset`). Runs no Python; leaves through `state` if a general dict hits an uncertain hash collision.
+    `args[0] in args[1]` (`negate`: `not in`) for pure C cases (`str in str`, pure key in exact `dict`, `set`, or
+    `frozenset`, or polymorphic pure `kind=None`). Runs no Python; leaves through `state` if unsupported or uncertain.
     """
 
-    kind: type = object
+    kind: type | None = None
     negate: bool = False
     rep: Rep | None = Rep.BOOL
 
@@ -714,7 +750,8 @@ class Contains(Op):
     LEAVES = True
 
     def attrs(self) -> str:
-        return f'{"not " if self.negate else ""}{self.kind.__name__}'
+        kind = self.kind.__name__ if self.kind is not None else 'any'
+        return f'{"not " if self.negate else ""}{kind}'
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -798,6 +835,20 @@ class IsInstance(Op):
         return 'cached' if self.cached else ''
 
 
+@dc.dataclass(eq=False, kw_only=True)
+class IsSubclass(Op):
+    """
+    `issubclass(args[0], args[1])`: fast pure-C subtype / ABC-cache check, falling back to `PyObject_IsSubclass`
+    on a cold side path when Python `__subclasscheck__` may run or an exception may be raised.
+    """
+
+    instr: DecodedInstr
+    rep: Rep | None = Rep.BOOL
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+    MEETS = True
+
+
 # calls
 #
 # A call is made with the frame in order - the callee may be Python - and the *window* in the frame's slots, as the
@@ -878,6 +929,65 @@ class CallKnown(Call):
 
     def attrs(self) -> str:
         return f'{super().attrs()} {"exact" if self.exact else "defaults"}'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class CallBound(Call):
+    """
+    Compile-time bound call of a known plain function (from CALL with defaults/kwonly, CALL_KW, CALL_FUNCTION_EX
+    with VirtualTuple, or an un-spliced heap-class constructor): `args` is `[func_const, arg_0, ..., arg_{n-1}]`
+    already ordered to `localsplus[0..n-1]`, dispatched directly through `CALL_BOUND` (or `paal_call_bound`).
+    When `ctor` is True, `args[1]` is the fresh `AllocInstance` returned once `__init__` returns `None`.
+    """
+
+    window_size: int
+    state_addr: int
+    ctor: bool = False
+
+    SCRATCH = 18
+
+    @property
+    def window(self) -> int:
+        return self.window_size
+
+    def attrs(self) -> str:
+        return f'{len(self.args) - 1} @{self.instr.offset}' + (' ctor' if self.ctor else '')
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class CallEx(Call):
+    """
+    CALL_FUNCTION_EX: `func(*args)` or `func(*args, **kwargs)`.
+    When `virtual` is True, `args` is `[func, arg_0, ..., arg_{n-1}]` unpacked from a VirtualTuple with no keywords
+    (zero tuple/dict allocation), calling `paal_rt_call_vec`. Otherwise `args` is the 4-slot window calling
+    `paal_rt_call_ex`.
+    """
+
+    virtual: bool = False
+
+    SCRATCH = 11
+
+    @property
+    def window(self) -> int:
+        return 4
+
+    def attrs(self) -> str:
+        return f'@{self.instr.offset}' + (f' virtual {len(self.args) - 1}' if self.virtual else '')
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class ResolveMethod(Op):
+    """
+    Pure C dynamic method lookup for fused `getattr(args[0], args[1])(...)`: resolves an exact `str` attribute name
+    on `Py_TYPE(args[0])` without shadowing or descriptors, returning an owned `PyFunctionObject` (zero `PyMethodObject`
+    allocation) or leaving through `state` on any miss.
+    """
+
+    rep: Rep | None = Rep.REF
+    type: type | None = types.FunctionType
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+    LEAVES = True
 
 
 class CTarget(ta.NamedTuple):
@@ -1015,6 +1125,20 @@ class IsInstanceKnown(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True)
+class IsSubclassKnown(Op):
+    """
+    `issubclass(args[0], args[1])` where the answer is available in pure C without running Python (plain `type`
+    subtype check or remembered ABC answer), leaving through `state` otherwise. For spliced bodies.
+    """
+
+    rep: Rep | None = Rep.BOOL
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+    LEAVES = True
+    MEETS = True
+
+
+@dc.dataclass(eq=False, kw_only=True)
 class WeakrefGet(Op):
     """
     A weak reference called - args[0], known to be exactly a `weakref.ref` - for what it refers to: a new reference
@@ -1022,6 +1146,20 @@ class WeakrefGet(Op):
     """
 
     rep: Rep | None = Rep.REF
+
+    ARG_REPS = (Rep.REF,)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class WeakrefNew(Op):
+    """
+    `weakref.ref(args[0])` (1-arg, no callback): pure C `PyWeakref_NewRef(args[0], NULL)` running no Python on
+    the fast path; raises `TypeError` on the cold error path if `args[0]` does not support weak references.
+    """
+
+    instr: DecodedInstr
+    rep: Rep | None = Rep.REF
+    type: type | None = None
 
     ARG_REPS = (Rep.REF,)
 
@@ -1215,6 +1353,7 @@ class AllocInstance(Op):
 
     cls: type
     instr: DecodedInstr
+    version: int = 0
     rep: Rep | None = Rep.REF
 
     ARG_REPS = ()
@@ -1252,6 +1391,21 @@ class VirtualEmptyDict(Op):
     type: type | None = dict
 
     ARG_REPS = ()
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class VirtualBoundMethod(Op):
+    """
+    Compile-time virtual bound method from fused `getattr(obj, name)` (`args = [func, obj]`): emits zero hot-path
+    instructions; consumed directly by `Call` or `CallEx(virtual=True)` without allocating a `PyMethodObject`, and
+    materialized via `PyMethod_New(func, obj)` only on cold leave/push paths.
+    """
+
+    obj_owned: bool = False
+    rep: Rep | None = Rep.REF
+    type: type | None = types.MethodType
+
+    ARG_REPS = (Rep.REF, Rep.REF)
 
 
 # a bytecode instruction that is one call

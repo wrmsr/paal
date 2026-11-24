@@ -193,7 +193,11 @@ def graph_of(fn: ta.Callable[..., ta.Any]) -> str:
     assert md is not None and md.get('kind') in BY_KIND, md
     _rt.set_thread_disabled(True)
     try:
-        made = made_from(md, dicts=(fn.__globals__, fn.__builtins__))  # type: ignore[attr-defined]
+        made = made_from(
+            md,
+            dicts=(fn.__globals__, fn.__builtins__),  # type: ignore[attr-defined]
+            resolve_code=_RUNTIME.resolve_code,
+        )
         return format_graph(build_graph(fn.__code__, made))
     finally:
         _rt.set_thread_disabled(False)
@@ -241,7 +245,7 @@ def check(
             # first tier goes on recording whenever it runs - which a forced way out makes it do).
             # (counted on a compile made now: the profile may have moved since the one the session attached - a
             # code object shared with another test's session)
-            made = made_from(md, dicts=dicts)
+            made = made_from(md, dicts=dicts, resolve_code=_RUNTIME.resolve_code)
             kept = {'profile': md['profile'], 'callee_profiles': md.get('callee_profiles', {})}
             # (calls of known functions as the session made them: through direct entries or not - docs/80)
             direct = bool(getattr(get_engine('hir'), 'direct_entries', False))

@@ -62,11 +62,16 @@ _UNSEEING = frozenset({
 })
 
 
-def handler_cannot_see(decoded: DecodedCode, handler: HandlerInfo, co_names: tuple[str, ...]) -> bool:
+def handler_cannot_see(
+        decoded: DecodedCode,
+        handler: HandlerInfo,
+        co_names: tuple[str, ...],
+        exc_name: str = 'AttributeError',
+) -> bool:
     """
-    The handler is `except AttributeError:` with no name bound - PUSH_EXC_INFO; LOAD_GLOBAL AttributeError;
+    The handler is `except <exc_name>:` with no name bound - PUSH_EXC_INFO; LOAD_GLOBAL <exc_name>;
     CHECK_EXC_MATCH; POP_JUMP_IF_FALSE (to the re-raise); POP_TOP - and nothing it runs from there to its POP_EXCEPT
-    could see the exception: an AttributeError raised into it and one never made are the same to the program. (The
+    could see the exception: an exception raised into it and one never made are the same to the program. (The
     caller holds the name to the builtin.) What an engine does with that is its own: enter past the match with the
     stack the match would have left.
     """
@@ -80,7 +85,7 @@ def handler_cannot_see(decoded: DecodedCode, handler: HandlerInfo, co_names: tup
     if (push.opinfo.name, load.opinfo.name, match.opinfo.name, branch.opinfo.name) != (
             'PUSH_EXC_INFO', 'LOAD_GLOBAL', 'CHECK_EXC_MATCH', 'POP_JUMP_IF_FALSE'):
         return False
-    if (load.oparg & 1) or co_names[load.oparg >> 1] != 'AttributeError':
+    if (load.oparg & 1) or co_names[load.oparg >> 1] != exc_name:
         return False
     off = nxt.get(branch.offset)
     while off is not None and by_offset[off].opinfo.name == 'NOT_TAKEN':

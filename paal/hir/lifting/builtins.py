@@ -12,6 +12,7 @@ import types
 
 from ... import _rt
 from ...bytecode.decoding import DecodedInstr
+from ..ir.ops import BytesItem
 from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import ConstBool
@@ -35,6 +36,7 @@ from ..ir.reps import Rep
 from ..ir.states import FrameState
 from ..ir.values import Phi
 from ..ir.values import Value
+from .plans import plan_dunder_method
 from .rules import Lifting
 from .tracking import Entry
 
@@ -47,9 +49,31 @@ TRUTHS: frozenset[type] = frozenset({list, tuple, str, bytes, bytearray, dict, s
 ITEMS: frozenset[type] = frozenset({tuple, list, str})
 # key types whose hash and equality are pure C and never invoke user Python
 _PURE_KEYS: frozenset[type] = frozenset({str, int, type, bool, type(None)})
+
+
+def is_pure_key_cls(cls: type | None) -> bool:
+    if cls is None:
+        return False
+    if cls in _PURE_KEYS or issubclass(cls, type):
+        return True
+    return cls.__hash__ is object.__hash__ and cls.__eq__ is object.__eq__
+
+
+def is_pure_eq_cls(cls: type | None) -> bool:
+    if is_pure_key_cls(cls):
+        return True
+    return cls is not None and getattr(cls, '__eq__', None) is object.__eq__ and \
+        getattr(cls, '__ne__', None) is object.__ne__
+
+
+_DICT_ITEMS_TYPE: type = type({}.items())
+_DICT_KEYS_TYPE: type = type({}.keys())
+_DICT_VALUES_TYPE: type = type({}.values())
+
 # built-in iterable types whose tp_iter is pure C and never runs Python
 _PURE_ITERS: frozenset[type] = frozenset({
     list, tuple, range, dict, str, bytes, bytearray, set, frozenset, collections.deque, types.GeneratorType,
+    _DICT_ITEMS_TYPE, _DICT_KEYS_TYPE, _DICT_VALUES_TYPE,
 })
 _ITER_TYPES: dict[type, type] = {
     list: type(iter([])),
@@ -63,6 +87,9 @@ _ITER_TYPES: dict[type, type] = {
     frozenset: type(iter(frozenset())),
     collections.deque: type(iter(collections.deque())),
     types.GeneratorType: types.GeneratorType,
+    _DICT_ITEMS_TYPE: type(iter({}.items())),
+    _DICT_KEYS_TYPE: type(iter({}.keys())),
+    _DICT_VALUES_TYPE: type(iter({}.values())),
 }
 
 # BINARY_OP's oparg for `x[i]` (NB_SUBSCR)
@@ -185,23 +212,43 @@ class BuiltinRules:
         seen = lf.profile.operand_types(instr.offset) or (None, None)
         kind = lf.taken_for(container, seen[0])
         if kind is dict:
-            if lf.inline is None and instr.handler is not None:
-                # Inside `try: d[k] except KeyError:`, missing keys are expected control flow; leaving to the
-                # interpreter on every KeyError would cause deopt storms.
-                return False
             if index.value.rep is not Rep.REF or index.local is not None:
                 return False
             key_cls = lf.taken_for(index, seen[1])
-            if key_cls not in _PURE_KEYS:
+            if key_cls is not None and not is_pure_key_cls(key_cls):
                 return False
             state = lf.frame_state(instr)
-            if not self._exactly(container.value, dict, state) or not self._guard_pure_key(index.value, key_cls, state):
+            landing = None
+            if lf.inline is None and instr.handler is not None:
+                # Inside `try: d[k] except KeyError:`, elide the exception into a Landing where the handler cannot
+                # observe the exception; otherwise stay generic so missing keys do not cause deopt storms.
+                landing = lf.landing(instr, state, 'KeyError')
+                if landing is None:
+                    return False
+            if not self._exactly(container.value, dict, state):
                 return False
-            item = lf.emit(DictItem(args=[container.value, index.value], state=state))
+            if key_cls is not None and not self._guard_pure_key(index.value, key_cls, state):
+                return False
+            item = lf.emit(DictItem(args=[container.value, index.value], landing=landing, state=state))
             del st.stack[-2:]
             st.stack.append(Entry(item, owned=True))
             lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
             return True
+        if kind is bytes and lf.taken_for(index, seen[1]) is int:
+            state = lf.frame_state(instr)
+            if not self._exactly(container.value, bytes, state):
+                return False
+            byte_val = lf.emit(BytesItem(args=[container.value, lf.int_of(index, state)], state=state))
+            del st.stack[-2:]
+            st.stack.append(Entry(byte_val))
+            lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
+            return True
+        if kind is not None and kind not in (dict, bytes) and kind not in ITEMS and lf.can_call_out(instr):
+            dunder = plan_dunder_method(kind, '__getitem__')
+            if dunder is not None and lf.splice(
+                    instr, dunder.func, 2, 2, guard_self=(container.value, kind, dunder.version)):
+                lf.pin(kind)
+                return True
         if kind not in ITEMS or lf.taken_for(index, seen[1]) is not int:
             return False
         state = lf.frame_state(instr)
@@ -219,7 +266,7 @@ class BuiltinRules:
         return True
 
     def contains(self, instr: DecodedInstr) -> bool:
-        """CONTAINS_OP for pure built-in cases (`str in str`, pure key in exact `dict` or constant `frozenset`)."""
+        """CONTAINS_OP for pure built-in cases (`str in str`, pure key in exact `dict`/`set`/`frozenset`, or poly)."""
 
         lf = self._l
         st = lf.state
@@ -232,22 +279,52 @@ class BuiltinRules:
         if isinstance(haystack.value, (VirtualTuple, VirtualEmptyDict)):
             haystack = st.stack[-1] = lf.as_object(haystack)
         seen = lf.profile.operand_types(instr.offset) or (None, None)
+        known_n = lf.known_type(needle.value)
+        known_h = lf.known_type(haystack.value)
         nt, ht = lf.taken_for(needle, seen[0]), lf.taken_for(haystack, seen[1])
         state = lf.frame_state(instr)
         kind: type | None = None
-        if ht is str and nt is str:
+        matched = False
+        if known_h is str and nt is str:
+            if self._exactly(needle.value, str, state):
+                kind, matched = str, True
+        elif lf.inline is None and ht is str and nt is str:
             if self._exactly(haystack.value, str, state) and self._exactly(needle.value, str, state):
-                kind = str
-        elif ht is dict and nt in _PURE_KEYS:
-            if self._exactly(haystack.value, dict, state) and self._guard_pure_key(needle.value, nt, state):
-                kind = dict
+                kind, matched = str, True
+        elif known_h is dict and is_pure_key_cls(nt):
+            if nt is None or self._guard_pure_key(needle.value, nt, state):
+                kind, matched = dict, True
+        elif lf.inline is None and ht is dict and is_pure_key_cls(nt):
+            if self._exactly(haystack.value, dict, state) and \
+                    self._guard_pure_key(needle.value, nt, state):  # type: ignore[arg-type]
+                kind, matched = dict, True
         elif (
                 isinstance(haystack.value, Const) and type(haystack.value.obj) is frozenset and
-                nt in _PURE_KEYS and all(type(elem) in _PURE_KEYS for elem in haystack.value.obj)
+                is_pure_key_cls(nt) and all(type(elem) in _PURE_KEYS for elem in haystack.value.obj)
         ):
-            if self._guard_pure_key(needle.value, nt, state):
-                kind = frozenset
-        if kind is None:
+            if self._guard_pure_key(needle.value, nt, state):  # type: ignore[arg-type]
+                kind, matched = frozenset, True
+        elif ht in (set, frozenset) and is_pure_key_cls(nt):
+            if lf.inline is not None:
+                # Inside a spliced body (e.g. Checks.not_in), prefer polymorphic pure C containment with no
+                # receiver guard so a shared callee profile never forces false deopts across callers.
+                kind, matched = None, True
+            elif self._exactly(haystack.value, ht, state) and \
+                    self._guard_pure_key(needle.value, nt, state):  # type: ignore[arg-type]
+                kind, matched = None, True
+        elif ht is tuple and is_pure_eq_cls(nt):
+            if isinstance(haystack.value, Const) and type(haystack.value.obj) is tuple and \
+                    all(is_pure_eq_cls(type(elem)) for elem in haystack.value.obj):
+                if self._guard_pure_key(needle.value, nt, state):  # type: ignore[arg-type]
+                    kind, matched = None, True
+            elif lf.inline is None and self._exactly(haystack.value, tuple, state) and \
+                    self._guard_pure_key(needle.value, nt, state):  # type: ignore[arg-type]
+                kind, matched = None, True
+        elif lf.inline is not None and (known_n is None or is_pure_eq_cls(known_n)) and \
+                (known_h is None or known_h in (str, dict, set, frozenset, tuple)):
+            # Polymorphic pure C containment inside spliced bodies (handles str/dict/set/frozenset/tuple).
+            kind, matched = None, True
+        if not matched:
             return False
         flag = lf.emit(Contains(
             kind=kind, negate=bool(instr.oparg & 1), args=[needle.value, haystack.value], state=state))
@@ -271,7 +348,7 @@ class BuiltinRules:
         if not n or call is None or call.opinfo.name != 'CALL' or call.oparg != 2 or len(st.stack) < n + 3:
             return False
         callee, nothing = st.stack[-(n + 3)].value, st.stack[-(n + 2)].value
-        if not (isinstance(callee, Const) and callee.obj is isinstance and isinstance(nothing, Null)):
+        if not (isinstance(callee, Const) and callee.obj in (isinstance, issubclass) and isinstance(nothing, Null)):
             return False
         items = st.stack[len(st.stack) - n:]
         if not all(isinstance(e.value, Const) for e in items):

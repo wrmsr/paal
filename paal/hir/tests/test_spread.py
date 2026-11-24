@@ -90,7 +90,7 @@ def test_no_dict_is_made_of_keywords_there_are_none_of() -> None:
         graph = graph_of(fresh)
     assert 'GuardEmptyDict' in graph, graph
     assert 'BUILD_MAP' not in graph and 'DICT_MERGE' not in graph, graph
-    assert 'CALL_FUNCTION_EX' in graph, graph
+    assert 'CallEx' in graph, graph
 
 
 def test_keywords_that_are_always_given_stop_being_wagered_on() -> None:

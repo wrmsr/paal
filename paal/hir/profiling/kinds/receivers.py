@@ -50,7 +50,7 @@ class Receivers(Probe[Receiver]):
     name = 'receivers'
 
     def watches(self, instr: DecodedInstr) -> ta.Sequence[int] | None:
-        return (0,) if instr.opinfo.name == 'LOAD_ATTR' else None
+        return (0,) if instr.opinfo.name in ('LOAD_ATTR', 'LOAD_SPECIAL') else None
 
     def words(self, instr: DecodedInstr) -> int:
         return 4

@@ -3,6 +3,8 @@ Where an attribute of a type is to be found, as a compile asks: the runtime's pl
 engine shares (paal.sites), which read the type as it is now and give the version it is that at - the guard a typed
 read stands behind.
 """
+import enum
+import re
 import types
 import typing as ta
 
@@ -39,7 +41,7 @@ class FieldPlan(ta.NamedTuple):
 
 
 class MethodPlan(ta.NamedTuple):
-    """What a type has of a name, which no instance shadows: a function, a C method."""
+    """What a type has of a name, which no instance shadows: a function, a C method, or a classmethod."""
 
     member: object
     version: int
@@ -47,6 +49,7 @@ class MethodPlan(ta.NamedTuple):
     # this version and the instance's values are inline (`valid_offset`). 0 for a type whose instances have no dict.
     keys_version: int
     valid_offset: int
+    bound_cls: type | None = None  # non-None for @classmethod called on an instance: receiver is `bound_cls`
 
 
 class ClassMemberPlan(ta.NamedTuple):
@@ -78,6 +81,28 @@ class ClassValuePlan(ta.NamedTuple):
     version: int
     keys_version: int  # as a MethodPlan's: no instance has gained the name
     valid_offset: int
+    value_version: int = 0  # non-zero when value's type is mutable (guard it does not gain __get__/__set__)
+
+
+class GetSetPlan(ta.NamedTuple):
+    """A pure, infallible C `getset_descriptor` read (`getter(owner, closure)`) behind the type's version."""
+
+    version: int
+    getter_addr: int
+    closure_addr: int
+
+
+_PURE_GETSETS: frozenset[tuple[type, str]] = frozenset({
+    (re.Match, 'lastindex'),
+    (re.Match, 'lastgroup'),
+})
+
+
+def plan_getset(cls: type, name: str) -> GetSetPlan | None:
+    if (cls, name) not in _PURE_GETSETS:
+        return None
+    planned = _rt.plan_getset_attr(cls, name)
+    return GetSetPlan(*planned) if planned is not None else None
 
 
 def plan_field(cls: type, name: str) -> FieldPlan | None:
@@ -108,10 +133,14 @@ def plan_own_value(cls: type, name: str) -> FieldPlan | None:
 
 def plan_method(cls: type, name: str) -> MethodPlan | None:
     planned = instance_method(cls, name)
-    if planned is None:
-        return None
-    entry, member = planned
-    return MethodPlan(member, entry.version, entry.keys_version, entry.valid_offset)
+    if planned is not None:
+        entry, member = planned
+        return MethodPlan(member, entry.version, entry.keys_version, entry.valid_offset)
+    cm = _rt.plan_instance_method(cls, name, True)
+    if cm is not None and len(cm) == 5 and cm[4]:
+        member, version, keys_version, valid_offset, _ = cm
+        return MethodPlan(member, version, keys_version, valid_offset, bound_cls=cls)
+    return None
 
 
 class LazyDictMethodPlan(ta.NamedTuple):
@@ -126,12 +155,21 @@ class LazyDictMethodPlan(ta.NamedTuple):
     dict_offset: int
 
 
-_MANAGED_DICT = _rt.get_type_layout()['managed_dict_flag']
+_TYPE_LAYOUT = _rt.get_type_layout()
+_MANAGED_DICT = _TYPE_LAYOUT['managed_dict_flag']
+_INLINE_VALUES = _TYPE_LAYOUT['inline_values_flag']
+_MANAGED_DICT_OFFSET = _TYPE_LAYOUT['managed_dict_offset']
 
 
 def plan_method_behind_dict(cls: type, name: str) -> LazyDictMethodPlan | None:
-    offset = getattr(cls, '__dictoffset__', 0)
-    if offset <= 0 or (cls.__flags__ & _MANAGED_DICT) or not _rt.has_generic_getattr(cls):
+    flags = cls.__flags__
+    if (flags & _MANAGED_DICT) and not (flags & _INLINE_VALUES):
+        offset = _MANAGED_DICT_OFFSET
+    else:
+        offset = getattr(cls, '__dictoffset__', 0)
+        if offset <= 0 or (flags & _MANAGED_DICT):
+            return None
+    if not _rt.has_generic_getattr(cls):
         return None
     member = next((k.__dict__[name] for k in cls.__mro__ if name in k.__dict__), None)
     if type(member) not in (types.FunctionType, types.MethodDescriptorType):
@@ -159,22 +197,107 @@ def plan_class_attr(cls: type, name: str) -> ClassAttrPlan | None:
 
 
 def plan_class_value(cls: type, name: str) -> ClassValuePlan | None:
-    planned = _rt.plan_class_value(cls, name)
+    planned = _rt.plan_class_value(cls, name, True)
     if planned is None:
         return None
-    version, keys_version, valid_offset, value = planned
-    return ClassValuePlan(value, version, keys_version, valid_offset)
+    version, keys_version, valid_offset, value, value_version = planned
+    return ClassValuePlan(value, version, keys_version, valid_offset, value_version)
+
+
+class PropertySetterPlan(ta.NamedTuple):
+    """A property setter a type has under a name, written on an instance: `prop.fset(owner, value)`."""
+
+    setter: ta.Any
+    version: int
+
+
+def plan_property_setter(cls: type, name: str) -> PropertySetterPlan | None:
+    found: object = None
+    for k in cls.__mro__:
+        d = k.__dict__
+        if k is not object and '__setattr__' in d:
+            return None
+        if found is None and name in d:
+            found = d[name]
+    if type(found) is not property:
+        return None
+    setter = found.fset
+    if type(setter) is not types.FunctionType:
+        return None
+    version = _rt.type_version(cls)
+    if not version:
+        return None
+    return PropertySetterPlan(setter, version)
+
+
+_ENUM_PROP_GET = enum.property.__get__
+_HEAPTYPE = 1 << 9
+
+
+class SpecialMethodPlan(ta.NamedTuple):
+    """What a type has of a special method (`LOAD_SPECIAL`: `__enter__`/`__exit__`/`__aenter__`/`__aexit__`)."""
+
+    member: object
+    version: int
+    receiver: str  # 'self' (method descriptor), 'class' (classmethod), or 'null' (staticmethod)
+
+
+def plan_special_method(cls: type, name: str) -> SpecialMethodPlan | None:
+    found = next((k.__dict__[name] for k in cls.__mro__ if name in k.__dict__), None)
+    if found is None:
+        return None
+    ft = type(found)
+    if ft in (types.FunctionType, types.MethodDescriptorType, types.WrapperDescriptorType):
+        member: object = found
+        receiver = 'self'
+    elif ft is classmethod and type(found.__func__) in (
+            types.FunctionType, types.MethodDescriptorType, types.BuiltinFunctionType):
+        member = found.__func__
+        receiver = 'class'
+    elif ft is staticmethod:
+        member = found.__func__
+        receiver = 'null'
+    else:
+        return None
+    version = _rt.type_version(cls)
+    if not version:
+        return None
+    return SpecialMethodPlan(member, version, receiver)
+
+
+class DunderMethodPlan(ta.NamedTuple):
+    """A Python dunder method (e.g. `__getitem__`) on a heap class: `func(self, ...)` behind the type's version."""
+
+    func: ta.Any
+    version: int
+
+
+def plan_dunder_method(cls: type, name: str) -> DunderMethodPlan | None:
+    if not (cls.__flags__ & _HEAPTYPE):
+        return None
+    found = next((k.__dict__[name] for k in cls.__mro__ if name in k.__dict__), None)
+    if type(found) is not types.FunctionType:
+        return None
+    version = _rt.type_version(cls)
+    if not version:
+        return None
+    return DunderMethodPlan(found, version)
 
 
 class PropertyPlan(ta.NamedTuple):
     """
     A property a type has under a name, read off an instance: its getter - a plain function - called with the
     instance (CPython's LOAD_ATTR_PROPERTY). The type's version pins it: a property is a data descriptor, which
-    no instance shadows, and its getter cannot be assigned.
+    no instance shadows, and its getter cannot be assigned. Also supports `enum.property` (guarded by `enum.property`
+    version and `fget` identity).
     """
 
     getter: ta.Any  # (the function: typed so, a checker reads the field as a method of the record)
     version: int
+    prop_obj: object = None
+    prop_version: int = 0
+    fget_offset: int = 0
+    fget_valid_offset: int = 0
 
 
 def plan_property(cls: type, name: str) -> PropertyPlan | None:
@@ -186,15 +309,27 @@ def plan_property(cls: type, name: str) -> PropertyPlan | None:
             return None
         if found is None and name in d:
             found = d[name]
-    if type(found) is not property:
-        return None
-    getter = found.fget
-    if type(getter) is not types.FunctionType:
-        return None
-    version = _rt.type_version(cls)
-    if not version:
-        return None
-    return PropertyPlan(getter, version)
+    if type(found) is property:
+        getter = found.fget
+        if type(getter) is not types.FunctionType:
+            return None
+        version = _rt.type_version(cls)
+        if not version:
+            return None
+        return PropertyPlan(getter, version)
+    if type(found) is enum.property and enum.property.__get__ is _ENUM_PROP_GET:
+        getter = getattr(found, 'fget', None)
+        if type(getter) is not types.FunctionType:
+            return None
+        fget_plan = _rt.plan_instance_attr(enum.property, 'fget')
+        if fget_plan is None or len(fget_plan) != 3:
+            return None
+        version = _rt.type_version(cls)
+        if not version:
+            return None
+        prop_ver, fget_off, fget_valid = fget_plan
+        return PropertyPlan(getter, version, found, prop_ver, fget_off, fget_valid)
+    return None
 
 
 class SuperPlan(ta.NamedTuple):
@@ -264,6 +399,16 @@ def plan_delete(cls: type, name: str) -> DeletePlan | None:
     # the store's agree on where)
     read = _rt.plan_instance_attr(cls, name)
     store = _rt.plan_store_attr(cls, name)
+    if read is None or len(read) != 3 or store is None or store[0] != 'values' or (store[1], store[2]) != read[:2]:
+        return None
+    return DeletePlan(*read)
+
+
+def plan_delete_via_object(cls: type, name: str) -> DeletePlan | None:
+    """`object.__delattr__(obj, name)` for an inline-values instance (including frozen classes)."""
+
+    read = _rt.plan_instance_attr(cls, name)
+    store = _rt.plan_field_store(cls, name, True)
     if read is None or len(read) != 3 or store is None or store[0] != 'values' or (store[1], store[2]) != read[:2]:
         return None
     return DeletePlan(*read)

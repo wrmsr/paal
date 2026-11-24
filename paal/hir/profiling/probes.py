@@ -35,6 +35,7 @@ class Lookup(ta.NamedTuple):
 
     type: ta.Callable[[int], type | None]  # the live type running code noted at an address
     code: ta.Callable[[int], types.CodeType | None]  # a code object the session vouches is alive
+    func: ta.Callable[[int], types.FunctionType | None] = lambda _addr: None  # the live function noted at an address
 
 
 class Probe(Abstract, ta.Generic[T]):

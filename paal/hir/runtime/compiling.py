@@ -44,8 +44,10 @@ from ..lifting.plans import SitePlans
 from ..lifting.tracking import NO_SPLICED_SITES
 from ..lifting.tracking import SplicedSites
 from ..lowering import generic
+from ..lowering.entries import CALL_BOUND
 from ..lowering.entries import CALL_FOUND
 from ..lowering.entries import CALL_KNOWN
+from ..lowering.entries import CALL_VEC
 from ..lowering.entries import FOR_ITER_STUB
 from ..lowering.entries import SEND_STUB
 from ..lowering.entries import stubs
@@ -328,6 +330,8 @@ def generate(
         entries = stubs(SymbolTable(_rt.get_helper_addrs()), tgt)
         helpers[CALL_KNOWN] = entries.known
         helpers[CALL_FOUND] = entries.found
+        helpers[CALL_BOUND] = entries.bound
+        helpers[CALL_VEC] = entries.vec
         helpers[FOR_ITER_STUB] = entries.for_iter
         helpers[SEND_STUB] = entries.send
     lowerer = Lowerer(
