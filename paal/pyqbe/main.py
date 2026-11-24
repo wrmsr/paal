@@ -34,7 +34,7 @@ def _targets() -> list[Target]:
     ]
 
 
-def _deftgt() -> Target:
+def default_target() -> Target:
     m = platform.machine()
     s = platform.system()
     if s == 'Darwin':
@@ -46,6 +46,9 @@ def _deftgt() -> Target:
     if m == 'riscv64':
         return rv64_targ.t_rv64()
     return amd64_targ.t_amd64_sysv()
+
+
+_deftgt = default_target
 
 
 def main(argv: ta.Sequence[str] | None = None) -> int:

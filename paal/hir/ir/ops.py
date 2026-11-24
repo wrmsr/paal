@@ -381,6 +381,7 @@ class StoreField(Op):
     offset: int
     slot: bool = False
     keeps: bool = False
+    consumed: int = 2
 
     ARG_REPS = (Rep.REF, Rep.REF)
     LEAVES = True
@@ -682,6 +683,19 @@ class DictItem(Op):
     rep: Rep | None = Rep.REF
 
     ARG_REPS = (Rep.REF, Rep.REF)
+    LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class DictGet(Op):
+    """
+    `args[0].get(args[1], args[2])` where `args[0]` is an exact `dict`: pure C lookup returning a new ref to the
+    found value or `args[2]` on definite miss, leaving through `state` only on unsupported key type or hash collision.
+    """
+
+    rep: Rep | None = Rep.REF
+
+    ARG_REPS = (Rep.REF, Rep.REF, Rep.REF)
     LEAVES = True
 
 

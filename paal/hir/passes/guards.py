@@ -39,6 +39,7 @@ from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
 from ..ir.ops import Contains
 from ..ir.ops import CopyFreeVars
+from ..ir.ops import DictGet
 from ..ir.ops import DictItem
 from ..ir.ops import Dup
 from ..ir.ops import FloatBinary
@@ -134,6 +135,7 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     Length,
     Item,
     DictItem,
+    DictGet,
     Contains,
     GetIter,
     IterItem,

@@ -18,6 +18,7 @@ from ..amd64.types import RBP
 from ..amd64.types import RSP
 from ..amd64.types import XMM0
 from ..bits import bit
+from ..main import default_target
 from ..types import Dat
 from ..types import Fn
 from ..types import Target
@@ -119,6 +120,13 @@ def target_skipped(text: str, target: str) -> bool:
 
     first = text.splitlines()[0] if text else ''
     return re.search(rf'skip.* {target}( .*)?$', first) is not None
+
+
+@functools.cache
+def native_target() -> str:
+    """The pyqbe target name for the host running the tests (from pyqbe.main.default_target)."""
+
+    return default_target().name
 
 
 @functools.cache

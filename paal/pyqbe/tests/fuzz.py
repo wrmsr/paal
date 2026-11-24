@@ -542,7 +542,8 @@ def compile_text(il: str, target: str) -> str:
 def runner(target: str) -> tuple[list[str], list[str]] | None:
     """(compiler argv, argv prefix to run what it links) for a target, or None where there is none."""
 
-    if target == 'amd64':
+    native = harness.native_target()
+    if (target == 'amd64' and native == 'amd64_sysv') or (target == 'arm64' and native == 'arm64'):
         return ['cc'], []
     return harness.find_cross(target)
 

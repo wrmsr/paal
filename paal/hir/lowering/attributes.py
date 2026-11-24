@@ -98,7 +98,7 @@ def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
         ty=Ty.W,
     ))
     e.must(stored, state)
-    e.consumed(state, 2)
+    e.consumed(state, op.consumed)
     return None
 
 

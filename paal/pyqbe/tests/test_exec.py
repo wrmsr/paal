@@ -1,25 +1,28 @@
 """
 The tools/test.sh equivalent: compile each corpus .ssa with pyqbe, link the emitted assembly with the test's
 embedded C driver, run the executable (argv `a b c`), and compare stdout with the embedded expected output (or
-check for exit status 0). Native amd64_sysv here; cross targets run under qemu in test_targets when toolchains
-exist.
+check for exit status 0). Native host target here (`pyqbe`'s default target); cross targets run under qemu in
+test_targets when toolchains exist.
 """
 import os.path
 import subprocess
 import sys
 
+import pytest
+
 from . import harness
 
 
 def test_exec_native(ssa_file, tmp_path):
+    target = harness.native_target()
     with open(ssa_file) as f:
         text = f.read()
-    if harness.target_skipped(text, 'amd64_sysv'):
-        return
+    if harness.target_skipped(text, target):
+        pytest.skip(f'skip-marked for {target}')
 
     asm = os.path.join(tmp_path, 'out.s')
     p = subprocess.run(
-        [sys.executable, '-m', __package__.rpartition('.')[0], '-t', 'amd64_sysv', '-o', asm, ssa_file],
+        [sys.executable, '-m', __package__.rpartition('.')[0], '-t', target, '-o', asm, ssa_file],
         check=False,
         capture_output=True,
         text=True,

@@ -168,7 +168,7 @@ IMMUTABLE_TYPES = frozenset({
     int, float, bool, str, bytes, bytearray, complex, type(None),
     list, tuple, dict, set, frozenset, range, slice,
     weakref.ref, types.FunctionType, types.MethodType, types.BuiltinFunctionType,
-    types.MethodDescriptorType, _CMETHOD_TYPE,
+    types.MethodDescriptorType, types.WrapperDescriptorType, _CMETHOD_TYPE,
 })
 
 # the types an object of which is of that type for good: `__class__` cannot be assigned
@@ -198,6 +198,7 @@ def is_definition(obj: object) -> bool:
         tp is types.FunctionType or
         (tp is types.MethodType and type(ta.cast(types.MethodType, obj).__func__) is types.FunctionType) or
         tp is types.BuiltinFunctionType or
+        tp is types.WrapperDescriptorType or
         tp is _CMETHOD_TYPE or
         tp is types.ModuleType or
         issubclass(tp, type)

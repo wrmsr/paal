@@ -1,7 +1,6 @@
 import os.path
-import sys
-
 import setuptools as st
+import sys
 
 
 ##
@@ -39,4 +38,13 @@ st.setup(
         ),
     ],
 
+    packages=st.find_packages(
+        include=['paal', 'paal.*'],
+    ),
+
+    package_data={
+        'paal': [
+            '*.pyi',
+        ],
+    },
 )

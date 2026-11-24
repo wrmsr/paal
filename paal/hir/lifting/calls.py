@@ -15,6 +15,7 @@ import collections
 import ctypes
 import io
 import re
+import sys
 import types
 import typing as ta
 import weakref
@@ -24,6 +25,7 @@ from ...bytecode.decoding import DecodedInstr
 from ...cpy.layout import object_layout
 from ...sites.caches import BuiltinCall
 from ...sites.caches import KnownCall
+from ..ir.ops import BoxBool
 from ..ir.ops import Call
 from ..ir.ops import CallBuiltin
 from ..ir.ops import CallC
@@ -34,8 +36,10 @@ from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import ConstInt
 from ..ir.ops import CTarget
+from ..ir.ops import DictGet
 from ..ir.ops import Dup
 from ..ir.ops import GuardIs
+from ..ir.ops import IntCompare
 from ..ir.ops import IsInstance
 from ..ir.ops import IsInstanceKnown
 from ..ir.ops import Length
@@ -46,6 +50,8 @@ from ..ir.ops import LoadTupleItem
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import ReadGlobal
+from ..ir.ops import StoreField
+from ..ir.ops import Truth
 from ..ir.ops import TypeOf
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualTuple
@@ -54,9 +60,11 @@ from ..ir.reps import Rep
 from ..ir.states import FrameState
 from ..ir.values import Value
 from ..profiling.kinds.callees import Callees
+from .builtins import TRUTHS
 from .plans import CallPlans
 from .rules import Lifting
 from .tracking import Entry
+from .tracking import TypeFact
 from .tracking import fixed_type
 
 
@@ -122,6 +130,7 @@ _DICT_ZERO_ARG: frozenset[object] = frozenset({dict.keys, dict.values, dict.item
 _RE_PATTERN_MATCH: frozenset[object] = frozenset({re.Pattern.match, re.Pattern.search})
 _RE_MATCH_POS: frozenset[object] = frozenset({re.Match.end, re.Match.start, re.Match.span})
 _NONE_TYPE = type(None)
+_PURE_KEYS: frozenset[type] = frozenset({str, int, type, bool, _NONE_TYPE})
 
 
 def _pure_c_info(obj: object, arg_types: tuple[type | None, ...]) -> bool | None:
@@ -232,8 +241,19 @@ class CallRules:
             if recv.owned:
                 self._l.release(instr, [recv.value])
             return True
+        if (
+                nargs in (1, 2) and isinstance(callee, Const) and callee.obj is dict.get and
+                not isinstance(nothing, Null) and not self._l.observed
+        ):
+            if self._dict_get(instr):
+                return True
         if not isinstance(nothing, Null):
             return False
+        if nargs == 3 and isinstance(callee, Const) and callee.obj is object.__setattr__ and not self._l.observed:
+            if self._object_setattr(instr):
+                return True
+        if nargs == 1 and isinstance(callee, Const) and callee.obj is bool:
+            return self._bool_of(instr)
         if nargs == 0 and self._l.profile.called_instance(instr.offset) is weakref.ref:
             return self._weakref_get(instr)
         if any(e.value.rep is not Rep.REF or e.local is not None for e in st.stack[len(st.stack) - nargs:]):
@@ -253,9 +273,95 @@ class CallRules:
             return self._is_instance(instr)
         if callee.obj is len and nargs == 1:
             return self._len_of(instr)
-        if callee.obj is bool and nargs == 1:
-            return self._bool_of(instr)
         return False
+
+    def _dict_get(self, instr: DecodedInstr) -> bool:
+        lf = self._l
+        st = lf.state
+        nargs = instr.oparg
+        n_in = nargs + 2
+        recv = st.stack[-n_in + 1]
+        key_e = st.stack[-n_in + 2]
+        if recv.value.rep is not Rep.REF or recv.local is not None or lf.known_type(recv.value) is not dict:
+            return False
+        if key_e.value.rep is not Rep.REF or key_e.local is not None or \
+                isinstance(key_e.value, (VirtualTuple, VirtualEmptyDict)):
+            return False
+        key_cls = lf.known_type(key_e.value)
+        if lf.inline is None:
+            if key_cls not in _PURE_KEYS:
+                return False
+        elif key_cls is not None and key_cls not in _PURE_KEYS:
+            return False
+        if nargs == 1:
+            def_e = Entry(lf.emit(Const(obj=None, type=_NONE_TYPE)))
+        else:
+            def_e = st.stack[-1] = lf.as_object(st.stack[-1])
+        val = lf.emit(DictGet(args=[recv.value, key_e.value, def_e.value], state=lf.frame_state(instr)))
+        del st.stack[-n_in:]
+        st.stack.append(Entry(val, owned=True))
+        lf.release(instr, [e.value for e in (recv, key_e, def_e) if e.owned and e.value.rep is Rep.REF])
+        return True
+
+    def _object_setattr(self, instr: DecodedInstr) -> bool:
+        lf = self._l
+        st = lf.state
+        body = lf.inline
+        if body is not None and body.resumed is None:
+            return False
+        owner, name_e, val_e = st.stack[-3], st.stack[-2], st.stack[-1]
+        if not (isinstance(name_e.value, Const) and type(name_e.value.obj) is str):
+            return False
+        if owner.value.rep is not Rep.REF or owner.local is not None or val_e.local is not None:
+            return False
+        cls = lf.known_type(owner.value)
+        if cls is None:
+            return False
+        planned = _rt.plan_field_store(cls, sys.intern(name_e.value.obj), True)
+        if planned is None:
+            return False
+        kind, version, offset = planned
+        slot = kind == 'slot'
+        if body is not None:
+            if val_e.value.rep is not Rep.REF or isinstance(val_e.value, (VirtualTuple, VirtualEmptyDict)):
+                st.stack[-1] = val_e = lf.as_object(val_e)
+            was = lf.emit(StoreField(
+                args=[owner.value, val_e.value],
+                instr=instr,
+                version=version,
+                offset=offset,
+                slot=slot,
+                keeps=True,
+                rep=Rep.REF,
+                state=lf.frame_state(instr),
+            ))
+            lf.pin(cls)
+            del st.stack[-5:]
+            st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
+            body.done = True
+            if body.in_loop:
+                lf.release(instr, [was, *(e.value for e in (owner, val_e) if e.owned)])
+            else:
+                body.deferred.append(was)
+                lf.release(instr, [e.value for e in (owner, val_e) if e.owned])
+            return True
+        lf.call_out()
+        owner, val_e = st.stack[-3], st.stack[-1]
+        lf.emit(StoreField(
+            args=[owner.value, val_e.value],
+            instr=instr,
+            version=version,
+            offset=offset,
+            slot=slot,
+            consumed=5,
+            state=lf.frame_state(instr),
+        ))
+        lf.pin(cls)
+        del st.stack[-5:]
+        st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
+        lf.release(instr, [e.value for e in (owner, val_e) if e.owned])
+        lf.ran_python(lf.after(instr))
+        return True
 
     def _bool_of(self, instr: DecodedInstr) -> bool:
         lf = self._l
@@ -268,6 +374,35 @@ class CallRules:
         if isinstance(x.value, VirtualEmptyDict):
             del st.stack[-3:]
             st.stack.append(Entry(lf.emit(Const(obj=False, type=bool))))
+            return True
+        if x.value.rep is Rep.INT:
+            flag = lf.emit(IntCompare(cond='ne', args=[x.value, lf.emit(ConstInt(value=0))]))
+            del st.stack[-3:]
+            st.stack.append(Entry(lf.emit(BoxBool(args=[flag]))))
+            return True
+        if x.value.rep is Rep.BOOL:
+            del st.stack[-3:]
+            st.stack.append(Entry(lf.emit(BoxBool(args=[x.value]))))
+            return True
+        if x.value.rep is not Rep.REF or x.local is not None:
+            return False
+        cls = lf.known_type(x.value)
+        if cls is bool:
+            del st.stack[-3:]
+            st.stack.append(x)
+            return True
+        if cls is _NONE_TYPE:
+            del st.stack[-3:]
+            st.stack.append(Entry(lf.emit(Const(obj=False, type=bool))))
+            if x.owned:
+                lf.release(instr, [x.value])
+            return True
+        if cls in TRUTHS:
+            flag = lf.emit(Truth(kind=cls, args=[x.value]))
+            del st.stack[-3:]
+            st.stack.append(Entry(lf.emit(BoxBool(args=[flag]))))
+            if x.owned:
+                lf.release(instr, [x.value])
             return True
         return False
 
@@ -309,6 +444,19 @@ class CallRules:
             st.stack.append(Entry(lf.emit(Const(obj=dict, type=type))))
             if callee is not None and callee.owned:
                 lf.emit(Close(args=[callee.value]))
+            return True
+        known = lf.known_type(x.value)
+        if known is None and isinstance(x.value, Const) and type(x.value.obj) is type:
+            # A class whose metaclass is `type` cannot have its `__class__` reassigned in CPython.
+            known = type
+        if known is not None:
+            lf.pin(known)
+            del st.stack[-3:]
+            st.stack.append(Entry(lf.emit(Const(obj=known, type=type))))
+            if callee is not None and callee.owned:
+                lf.emit(Close(args=[callee.value]))
+            if x.owned:
+                lf.release(instr, [x.value])
             return True
         found = lf.emit(TypeOf(args=[x.value]))
         del st.stack[-3:]
@@ -462,11 +610,12 @@ class CallRules:
                 lf.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
                 return True
 
-        # Pure record constructor inside a spliced body: runs no Python on its fast path (leaves on miss, pushes
-        # callee frame only on cold OOM), unlocking splicing of thin builders like JsonStreamParser._on_after_key.
+        # Pure record constructor (both top-level and inside spliced bodies): runs no Python on its fast path (leaves
+        # on miss, pushes callee frame only on cold OOM), skips call_out/CheckBreaker/ran_python and preserves type
+        # facts while recording the fresh instance's exact TypeFact.
         record = plans.records.get(instr.offset) if speculate and not many else None
         if (
-                record is not None and lf.inline is not None and lf.inline.resumed is not None and
+                record is not None and (lf.inline is None or lf.inline.resumed is not None) and
                 not lf.observed and isinstance(callee, Const) and
                 id(callee.obj) == record[0].type_addr and isinstance(receiver, Null)
         ):
@@ -486,6 +635,7 @@ class CallRules:
             ))
             del st.stack[base_idx:]
             st.stack.append(Entry(result, owned=True))
+            st.types[result] = TypeFact(callee.obj, record[0].version)
             lf.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
             return True
 

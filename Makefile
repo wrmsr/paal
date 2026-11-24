@@ -133,6 +133,7 @@ test-par: venv
 .PHONY: package
 package: venv
 	${PYTHON} -m build
+	${PYTHON} -m build --wheel
 
 
 ### Docker Wheel

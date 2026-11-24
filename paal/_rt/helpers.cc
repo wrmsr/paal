@@ -2965,6 +2965,20 @@ paal_dict_get_exact(PyObject *dict, PyObject *key)
     return nullptr;
 }
 
+static PyObject *
+paal_dict_get_default_exact(PyObject *dict, PyObject *key, PyObject *def)
+{
+    PyObject *val = nullptr;
+    int rc = paal_dict_probe_pure(dict, key, &val);
+    if (rc == 1) {
+        return val;
+    }
+    if (rc == 0) {
+        return Py_NewRef(def);
+    }
+    return nullptr;
+}
+
 static int
 paal_contains_dict_exact(PyObject *dict, PyObject *key)
 {
@@ -4161,7 +4175,14 @@ paal_new_tuple_record(
     if (guard == 0 || (guard >> 32) != version || (entry >> 32) != version || (guard & 0xffffffff) != 0 ||
             !_PyObject_GC_IS_SHARED(ns)) {
         paal_global_cell_fill(ns, ns, paal_str_tuple_new, cell);  // (no Python: str-keyed tables only)
-        return PAAL_NOT_HANDLED;
+        keys = static_cast<PyDictKeysObject *>(_Py_atomic_load_ptr_acquire(&ns->ma_keys));
+        version = _Py_atomic_load_uint32_relaxed(&keys->dk_version);
+        guard = _Py_atomic_load_uint64_relaxed(&cell->guard);
+        entry = _Py_atomic_load_uint64_relaxed(&cell->entry);
+        if (guard == 0 || (guard >> 32) != version || (entry >> 32) != version || (guard & 0xffffffff) != 0 ||
+                !_PyObject_GC_IS_SHARED(ns)) {
+            return PAAL_NOT_HANDLED;
+        }
     }
     PyObject *value = static_cast<PyObject *>(_Py_atomic_load_ptr_relaxed(
         reinterpret_cast<PyObject **>(reinterpret_cast<char *>(keys) + (entry & 0xffffffff))));
@@ -4202,11 +4223,16 @@ paal_new_dataclass(
     PyObject *init_code,
     PyObject *cell)
 {
+    uintptr_t cell_bits = reinterpret_cast<uintptr_t>(cell);
+    PyObject *cell_obj = reinterpret_cast<PyObject *>(cell_bits & ~uintptr_t{1});
+    PyObject *want_cell = (cell_bits & 1)
+        ? static_cast<PyObject *>(_Py_atomic_load_ptr_relaxed(&paal_object_setattr))
+        : reinterpret_cast<PyObject *>(&PyBaseObject_Type);
     if (init_fn->func_code != init_code || !paal_function_is_plain(reinterpret_cast<PyObject *>(init_fn)) ||
             paal_rt_code_monitored(PyInterpreterState_Get(), reinterpret_cast<PyCodeObject *>(init_code)) ||
-            (cell != nullptr &&  // (a pointer compare: the content is not dereferenced)
-             _Py_atomic_load_ptr_relaxed(&reinterpret_cast<PyCellObject *>(cell)->ob_ref) !=
-                 reinterpret_cast<PyObject *>(&PyBaseObject_Type))) {
+            (cell_obj != nullptr &&  // (a pointer compare: the content is not dereferenced)
+             (want_cell == nullptr ||
+              _Py_atomic_load_ptr_relaxed(&reinterpret_cast<PyCellObject *>(cell_obj)->ob_ref) != want_cell))) {
         return PAAL_NOT_HANDLED;
     }
     PyObject *obj = tp->tp_alloc(tp, 0);
@@ -4316,6 +4342,8 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         paal_rt_set_helper_addr(dict, "paal_fast_len", reinterpret_cast<uintptr_t>(paal_fast_len)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_deque_len", reinterpret_cast<uintptr_t>(paal_deque_len)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_dict_get_exact", reinterpret_cast<uintptr_t>(paal_dict_get_exact)) < 0 ||
+        paal_rt_set_helper_addr(
+            dict, "paal_dict_get_default_exact", reinterpret_cast<uintptr_t>(paal_dict_get_default_exact)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_contains_dict_exact", reinterpret_cast<uintptr_t>(paal_contains_dict_exact)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_contains_str", reinterpret_cast<uintptr_t>(paal_contains_str)) < 0 ||
         paal_rt_set_helper_addr(dict, "paal_contains_frozenset_pure", reinterpret_cast<uintptr_t>(paal_contains_frozenset_pure)) < 0 ||

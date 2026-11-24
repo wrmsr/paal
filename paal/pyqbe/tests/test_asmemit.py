@@ -272,7 +272,9 @@ export function l $sel_and_test(l %x, l %a, l %b) {
     got, _ = _link(by_pyasm, Arch.AMD64, [])
     assert got.data == want.data
 
-    # Native runtime execution check
+    # Native runtime execution check (only when the host toolchain matches amd64_sysv)
+    if harness.native_target() != 'amd64_sysv':
+        return
     asm_p = os.path.join(tmp_path, 't.s')
     drv_p = os.path.join(tmp_path, 'd.c')
     exe_p = os.path.join(tmp_path, 't.exe')

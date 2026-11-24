@@ -124,12 +124,13 @@ def _dict_store_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore]] 
     return fn, stores
 
 
-def _dataclass_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore], ta.Any] | None:
+def _dataclass_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore], ta.Any, bool] | None:
     # cls's __init__ when it only stores fields (docs/45), recognized by structure - the dataclass-generated shape, or a
     # hand-written one alike: `__dataclass_builtins_object__.__setattr__(self, 'f', a)` from a closure cell holding
-    # object (frozen), or `self.f = a` / `self.f = CONST` - and nothing else. No __post_init__ (raising, its traceback
-    # would lose __init__'s frame), object's own __new__, not abstract. Returns (the function, its stores in order, the
-    # frozen form's cell).
+    # object (stdlib frozen), `<cell>(self, 'f', a)` from a closure cell holding object.__setattr__ (omcore frozen),
+    # or `self.f = a` / `self.f = CONST` - and nothing else. No __post_init__ (raising, its traceback would lose
+    # __init__'s frame), object's own __new__, not abstract. Returns (the function, its stores in order, the frozen
+    # form's cell, whether that cell holds object.__setattr__ directly).
     if getattr(cls, '__new__') is not object.__new__:
         return None
     if getattr(cls, '__abstractmethods__', None) or hasattr(cls, '__post_init__'):
@@ -153,46 +154,79 @@ def _dataclass_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore], t
     pairs = ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW')
     self_name, args = params[0], params[1:]
     stores: list[_FieldStore] = []
-    frozen = None
+    frozen: str | None = None
+    setattr_cell_name: str | None = None
     k = 0
     while k < len(body):
         b = body[k:k + 7]
         if b[0].opname == 'LOAD_DEREF' and b[0].argval == '__dataclass_builtins_object__':
-            if (frozen is False or len(b) < 7 or b[1].opname != 'LOAD_ATTR' or b[1].argval != '__setattr__' or
-                    b[2].opname not in loads or b[2].argval != self_name or b[3].opname != 'LOAD_CONST' or
-                    not isinstance(b[3].argval, str) or b[4].opname not in loads or b[4].argval not in args or
+            if (frozen not in (None, 'object') or len(b) < 7 or b[1].opname != 'LOAD_ATTR' or
+                    b[1].argval != '__setattr__' or b[2].opname not in loads or b[2].argval != self_name or
+                    b[3].opname != 'LOAD_CONST' or not isinstance(b[3].argval, str) or
                     b[5].opname != 'CALL' or b[5].arg != 3 or b[6].opname != 'POP_TOP'):
                 return None
-            frozen = True
-            stores.append(_FieldStore(b[3].argval, args.index(b[4].argval)))
+            if b[4].opname in loads and b[4].argval in args:
+                stores.append(_FieldStore(sys.intern(b[3].argval), args.index(b[4].argval)))
+            elif b[4].opname in ('LOAD_CONST', 'LOAD_SMALL_INT'):
+                stores.append(_FieldStore(sys.intern(b[3].argval), -1, b[4].argval))
+            else:
+                return None
+            frozen = 'object'
             k += 7
-        elif frozen is True:
+        elif b[0].opname == 'LOAD_DEREF' and len(b) >= 7 and b[1].opname == 'PUSH_NULL':
+            if (frozen not in (None, 'setattr') or
+                    (setattr_cell_name is not None and b[0].argval != setattr_cell_name) or
+                    b[2].opname not in loads or b[2].argval != self_name or
+                    b[3].opname != 'LOAD_CONST' or not isinstance(b[3].argval, str) or
+                    b[5].opname != 'CALL' or b[5].arg != 3 or b[6].opname != 'POP_TOP'):
+                return None
+            if b[4].opname in loads and b[4].argval in args:
+                stores.append(_FieldStore(sys.intern(b[3].argval), args.index(b[4].argval)))
+            elif b[4].opname in ('LOAD_CONST', 'LOAD_SMALL_INT'):
+                stores.append(_FieldStore(sys.intern(b[3].argval), -1, b[4].argval))
+            else:
+                return None
+            frozen = 'setattr'
+            setattr_cell_name = b[0].argval
+            k += 7
+        elif frozen in ('object', 'setattr'):
             return None
         elif b[0].opname in pairs and len(b) >= 2 and b[1].opname == 'STORE_ATTR':
             if b[0].argval[1] != self_name or b[0].argval[0] not in args:
                 return None
-            frozen = False
-            stores.append(_FieldStore(b[1].argval, args.index(b[0].argval[0])))
+            frozen = 'plain'
+            stores.append(_FieldStore(sys.intern(b[1].argval), args.index(b[0].argval[0])))
             k += 2
         elif (b[0].opname in ('LOAD_CONST', 'LOAD_SMALL_INT') and len(b) >= 3 and b[1].opname in loads and
                 b[1].argval == self_name and b[2].opname == 'STORE_ATTR'):
-            frozen = False
+            frozen = 'plain'
             # (LOAD_CONST's value is the code's own constant; LOAD_SMALL_INT's a small int - an immortal singleton)
-            stores.append(_FieldStore(b[2].argval, -1, b[0].argval))
+            stores.append(_FieldStore(sys.intern(b[2].argval), -1, b[0].argval))
             k += 3
         else:
             return None
     if not stores or len({st.field for st in stores}) != len(stores):
         return None
     cell = None
-    if frozen:
+    is_setattr = False
+    if frozen == 'object':
         cells = dict(zip(code.co_freevars, fn.__closure__ or ()))
         cell = cells.get('__dataclass_builtins_object__')
         if cell is None or cell.cell_contents is not object:
             return None
+    elif frozen == 'setattr':
+        cells = dict(zip(code.co_freevars, fn.__closure__ or ()))
+        cell = cells.get(setattr_cell_name or '')
+        try:
+            held = cell.cell_contents if cell is not None else None
+        except ValueError:
+            return None
+        if held is not object.__setattr__:
+            return None
+        is_setattr = True
     elif code.co_freevars:
         return None
-    return fn, stores, cell
+    return fn, stores, cell, is_setattr
 
 
 def plan_record_ctors(
@@ -254,7 +288,7 @@ def plan_record_ctors(
         elif (dc_init := _dataclass_init(cls)) is not None and dc_init[0].__code__.co_argcount == instr.oparg + 1:
             # a dataclass, or an __init__ of its shape (docs/45): each field's store planned into a fresh instance, all
             # at one type version - two words each (see paal_new_dataclass)
-            init, field_stores, cell = dc_init
+            init, field_stores, cell, is_setattr = dc_init
             planned = [_rt.plan_field_store(cls, st.field, cell is not None) for st in field_stores]
             if any(p is None for p in planned) or len({p[1] for p in planned if p is not None}) != 1:
                 continue
@@ -263,9 +297,10 @@ def plan_record_ctors(
                 kind_bits = (p[0] == 'slot') | (2 if st.arg < 0 else 0)
                 words += [(p[2] << 2) | kind_bits, st.arg if st.arg >= 0 else id(st.const)]
             stores = (ctypes.c_int64 * len(words))(*words)
+            cell_addr = (id(cell) | (1 if is_setattr else 0)) if cell is not None else 0
             out[instr.offset] = RecordCtor(
                 id(cls), ta.cast('tuple', planned[0])[1], len(field_stores), id(init), id(init.__code__),
-                kind='dataclass', stores_addr=ctypes.addressof(stores), cell_addr=id(cell) if cell is not None else 0,
+                kind='dataclass', stores_addr=ctypes.addressof(stores), cell_addr=cell_addr,
                 meta_addr=meta_addr, meta_version=meta_version)
             keep += [cls, init, init.__code__, stores, cell, *(st.const for st in field_stores if st.arg < 0)]
     return out, keep

@@ -18,6 +18,7 @@ from ..ir.ops import BuildTuple
 from ..ir.ops import Const
 from ..ir.ops import Contains
 from ..ir.ops import CopyFreeVars
+from ..ir.ops import DictGet
 from ..ir.ops import DictItem
 from ..ir.ops import GuardCell
 from ..ir.ops import GuardEmptyDict
@@ -119,6 +120,18 @@ def _dict_item(e: Emitter, op: DictItem) -> MirValue | None:
     b = e.b
     item = check.not_none(b.call(
         e.helper('paal_dict_get_exact'), [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))], ty=Ty.L))
+    e.must(b.cmp('cnel', item, 0, ty=Ty.W), check.not_none(op.state))
+    return b.sr_steal(item)
+
+
+@lowers(DictGet)
+def _dict_get(e: Emitter, op: DictGet) -> MirValue | None:
+    b = e.b
+    item = check.not_none(b.call(
+        e.helper('paal_dict_get_default_exact'),
+        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1])), (Ty.L, e.obj(op.args[2]))],
+        ty=Ty.L,
+    ))
     e.must(b.cmp('cnel', item, 0, ty=Ty.W), check.not_none(op.state))
     return b.sr_steal(item)
 

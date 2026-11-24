@@ -251,9 +251,10 @@ _STORES: ta.Mapping[str, ta.Callable[[int], int]] = {
 _MAX_NUMBER_LOCALS = 16
 
 _MAX_INLINE_DEPTH = 3
-_MAX_INLINE_INSTRS = 48
-_MAX_INLINE_INSTRS_WRAPPER = 72
-_MAX_INLINE_LIFTED_OPS = 80
+_MAX_INLINE_INSTRS = 76
+_MAX_INLINE_INSTRS_WRAPPER = 76
+_MAX_INLINE_SOFT_INSTRS = 48
+_MAX_INLINE_LIFTED_OPS = 85
 _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
 
 # Profitability limits for splicing bodies that still contain frame-pushing un-inlined call-outs (tunable for hirvary):
@@ -2283,6 +2284,7 @@ class Lifter(Lifting):
         order = self._body_of(decoded, handlers=True, max_instrs=max_instrs)
         if order is None:
             return False
+        raw_instrs = sum(len(b.instrs) for b in order)
 
         # everything below is undone if the body turns out not to be one to splice
         outer = (
@@ -2414,10 +2416,10 @@ class Lifter(Lifting):
             cfg_loop_callouts, cfg_mono = self._splice_cfg(order, exits, outer_in_loop=ctx.in_loop)
             if not exits:
                 raise NotInlinedError('no way through it returns')
-            if max_instrs > _MAX_INLINE_INSTRS:
+            if raw_instrs > _MAX_INLINE_SOFT_INSTRS:
                 lifted_ops = sum(len(b.ops) for b in self._graph.blocks[blocks_mark:])
                 if lifted_ops > _MAX_INLINE_LIFTED_OPS:
-                    raise NotInlinedError('wrapper too large after folding')
+                    raise NotInlinedError('body too large after folding')
             if outer_inline is None:
                 if self._observed and any(w.held.ran_python for w in exits):
                     raise NotInlinedError('observed')
@@ -2619,8 +2621,8 @@ class Lifter(Lifting):
             return False
         return True
 
-    @staticmethod
     def _body_of(
+            self,
             decoded: DecodedCode,
             *,
             handlers: bool = False,
@@ -2629,7 +2631,7 @@ class Lifter(Lifting):
         """
         The reachable blocks of a body that may be spliced, in reverse postorder: supports diamonds without
         duplicating shared tails and supports `while` and `for` loops. Rejects generators/coroutines and bodies
-        whose static instruction count exceeds `max_instrs`.
+        whose non-raise instruction count exceeds `max_instrs`.
         """
 
         by_label = {b.label: b for b in decoded.blocks}
@@ -2648,11 +2650,17 @@ class Lifter(Lifting):
             else:
                 post.append(block)
         post.reverse()
-        count = 0
+        live_count = 0
+        total_count = 0
         for block in post:
-            count += len(block.instrs)
-            if count > max_instrs:
+            n = len(block.instrs)
+            total_count += n
+            if total_count > max_instrs * 3:
                 return None
+            if not self._only_raises(by_label, block):
+                live_count += n
+                if live_count > max_instrs:
+                    return None
             control = block.instrs[-1].opinfo.control
             if control not in ('next', 'jump', 'branch', 'return', 'for_iter', 'raise', 'reraise'):
                 return None

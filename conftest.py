@@ -27,7 +27,7 @@ import pathlib
 import pytest
 
 
-_ROOT = pathlib.Path(__file__).parent
+_ROOT = pathlib.Path(__file__).resolve().parent
 
 _SUITES = {
     'pyqbe': _ROOT / 'paal' / 'pyqbe',
@@ -113,7 +113,8 @@ def _skipped(config: pytest.Config) -> list[pathlib.Path]:
 
 
 def pytest_ignore_collect(collection_path: pathlib.Path, config: pytest.Config) -> bool | None:
+    resolved = collection_path.resolve()
     for root in _skipped(config):
-        if collection_path == root or root in collection_path.parents:
+        if resolved == root or root in resolved.parents:
             return True
     return None
