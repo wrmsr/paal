@@ -4,6 +4,7 @@ that owns the family (attributes, calls, ...). The lowering looks an instruction
 may use of the lowering is `Emitter`.
 """
 import abc
+import types
 import typing as ta
 
 from ...bytecode.decoding import DecodedInstr
@@ -29,6 +30,11 @@ class Emitter(Abstract):
     @property
     @abc.abstractmethod
     def b(self) -> FrameFunctionBuilder:
+        raise NotImplementedError
+
+    @property
+    @abc.abstractmethod
+    def code(self) -> types.CodeType:
         raise NotImplementedError
 
     @abc.abstractmethod

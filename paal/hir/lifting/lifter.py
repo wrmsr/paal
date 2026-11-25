@@ -1857,7 +1857,7 @@ class Lifter(Lifting):
         if cal is None or cal.func is None:
             return False
         fn = ta.cast(types.FunctionType, cal.func)
-        if not self._plain(fn.__code__):
+        if any(c is fn.__code__ for c in self._code.co_consts) or not self._plain(fn.__code__):
             return False
         st = self._state
         start = self._cur

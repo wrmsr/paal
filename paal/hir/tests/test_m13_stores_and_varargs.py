@@ -8,7 +8,9 @@ M13 tests:
   and non-empty *args, exceptions)
 - Pure LoadGetSet for re.Match.lastindex / re.Match.lastgroup (top-level and inside spliced bodies)
 """
+import abc
 import dataclasses as dc
+import gc
 import re
 import typing as ta
 
@@ -259,3 +261,54 @@ def test_fast_varargs_direct_entry_and_match_getset() -> None:
         drive(_match_info_helper, [('abc',), ('123',)])
         g_mi = graph_of(_match_info_helper)
         assert g_mi.count('LoadGetSet') == 2 and 'Generic LOAD_ATTR' not in g_mi, g_mi
+
+
+def test_abc_subclasshook_self_and_closure_callee_no_leak() -> None:
+    class _HookABC(metaclass=abc.ABCMeta):
+        @abc.abstractmethod
+        def dummy(self) -> None:
+            raise NotImplementedError
+
+        @classmethod
+        def __subclasshook__(cls, sub: type) -> ta.Any:
+            if cls is _HookABC:
+                return 'marker' in sub.__dict__
+            return NotImplemented
+
+    class _WithMarker:
+        marker = 1
+
+    def check_sub(a: type, b: object) -> bool:
+        return issubclass(a, b)  # type: ignore[arg-type]
+
+    def check_sub_spliced(a: type, b: object) -> bool:
+        return check_sub(a, b)
+
+    check(check_sub, [(_HookABC, _HookABC), (_WithMarker, _HookABC), (_HookABC, (_HookABC,))])
+    check(check_sub_spliced, [(_HookABC, _HookABC), (_WithMarker, _HookABC), (_HookABC, (_HookABC,))])
+
+    # Regression for test_scope.testLeaks: calling a fresh closure in a loop must not hold it alive via
+    # Callees profiling (paal_noted_types) or _splice_profiled_call pinning.
+    class _Box:
+        alive: ta.ClassVar[int] = 0
+
+        def __init__(self) -> None:
+            _Box.alive += 1
+
+        def __del__(self) -> None:
+            _Box.alive -= 1
+
+    def make_and_call_closure() -> object:
+        x = _Box()
+
+        def inner() -> object:
+            return x
+
+        return inner()
+
+    with hir_session(direct_entries=True):
+        drive(make_and_call_closure, [()])
+        for _ in range(40):
+            make_and_call_closure()
+        gc.collect()
+        assert _Box.alive == 0

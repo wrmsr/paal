@@ -2816,9 +2816,6 @@ paal_issubclass_remembered(PyObject *derived, PyObject *cls)
             }
         }
         else if (paal_abc_is(item) && paal_abc_counter != nullptr) {
-            if (derived == item) {
-                return 1;
-            }
             int known = paal_abc_lookup(sub, item, paal_abc_counter);
             if (known != 0) {
                 return known;

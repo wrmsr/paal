@@ -244,6 +244,7 @@ class Lowerer(Emitter):
         self.sides = 0   # ... those with such a path
 
         self._graph = graph
+        self._code = code
         self._h = helpers
         self._names: tuple[str, ...] = code.co_names
         # the function being made, and the frame it runs as: the two things its code is called with
@@ -329,6 +330,10 @@ class Lowerer(Emitter):
     @property
     def b(self) -> FrameFunctionBuilder:
         return self._b
+
+    @property
+    def code(self) -> types.CodeType:
+        return self._code
 
     def val(self, v: Value) -> MirValue:
         return self._val(v)

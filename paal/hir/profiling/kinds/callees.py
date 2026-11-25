@@ -16,6 +16,7 @@ import typing as ta
 
 from ....bytecode.decoding import DecodedInstr
 from ....cpy.layout import object_layout
+from ....mir.nodes import Const as MirConst
 from ....mir.nodes import Ty
 from ...ir.values import Value
 from ...lowering.rules import Emitter
@@ -82,6 +83,17 @@ class Callees(Probe[Callee]):
         b.jnz(b.cmp('cnel', type_of(e, seen[0]), _OBJ.function_type_addr, ty=Ty.W), slow, function)
         b.block(function)
         code = b.load(b.add(callee, _OBJ.function_code_offset), ty=Ty.L)
+        # Functions lexically nested inside `e.code` are allocated afresh on each invocation by MAKE_FUNCTION:
+        # mark word 1 as SEVERAL before slow/check so paal_profile_callee never notes an ephemeral nested closure
+        # in paal_noted_types (which would retain captured locals until settle, e.g. test_scope.testLeaks).
+        for nc in e.code.co_consts:
+            if isinstance(nc, types.CodeType):
+                mark_nested, next_nc = e.cont(cold=True), e.cont()
+                b.jnz(b.cmp('ceql', code, id(nc), ty=Ty.W), mark_nested, next_nc)
+                b.block(mark_nested)
+                b.store(MirConst(SEVERAL), b.add(w, 8), ty=Ty.L)
+                b.jmp(next_nc)
+                b.block(next_nc)
         b.jnz(b.cmp('cnel', b.load(w, ty=Ty.L), code, ty=Ty.W), slow, same_code)
         b.block(same_code)
         w1 = b.load(b.add(w, 8), ty=Ty.L)
