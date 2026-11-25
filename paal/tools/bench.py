@@ -1,8 +1,7 @@
 # ruff: noqa: ISC004
 """
-A benchmark harness: time hot workloads three ways - the interpreter (ceval), the baseline JIT (dumb 1:1), and the
-optimizing JIT (specialized) - to see where we actually stand. It measures the *steady-state* speed of the generated
-code, not compile time.
+A benchmark harness: time hot workloads under the interpreter (ceval) and JIT tiers (hir, rote) to see where we
+actually stand. It measures the *steady-state* speed of the generated code, not compile time.
 
     python -m paal.tools.bench [glue|glue2|game|numeric|all] [workload ...]     (default: glue)
 
@@ -16,9 +15,9 @@ loop (min = least noise). The table prints ns/call and the speedup vs ceval.
 
 `real` runs each column in a process of its own (docs/59). Its programs import a library, and the library's code objects
 outlive a session: what one session compiled the next reuses as it is (rt.cc: a READY result is session-independent), so
-in one process the baseline column's code was what the optimizing column then timed - the two columns printed the same
-number, and neither was the optimizing tier. A real program is also some hundreds of functions compiled on one thread:
-minutes, not seconds, before it is the code the last column is about. The table says how long.
+in one process an earlier column's code was what a later column then timed. A real program is also some hundreds of
+functions compiled across workers: minutes, not seconds, before it is the code the last column is about. The table says
+how long.
 """
 import dataclasses as dc
 import json

@@ -194,9 +194,6 @@ def _patch_runtime() -> None:
     if mod is None or 'paal.runtime' in _done:
         return
     _done.add('paal.runtime')
-    builtin = sys.modules.get('paal.baseline.engine')  # (the built-in engine's limit, where it is loaded)
-    if builtin is not None:
-        builtin._RETIER_MAX_COMPILE_S *= FACTOR  # noqa: SLF001
     if mod.__dict__.get('threading') is _threading:
         # its compile threads' join(timeout=30.0), in shutdown - and only that: its Events' waits are its polling
         mod.threading = _Proxy(_threading, {'Thread': _Thread})

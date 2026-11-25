@@ -37,7 +37,7 @@ def one(code, dicts=None):
 
 _RUNTIME._compile_one = one
 t0 = time.monotonic()
-install(threshold=20, specialize=True, compile_workers=4)
+install(threshold=20, compile_workers=4)
 curve = []
 late = None
 quiet = 0

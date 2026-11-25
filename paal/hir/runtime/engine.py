@@ -13,10 +13,12 @@ interpreter's. A function the next tier refuses keeps its first-tier code; one w
 leaving, past what a recompile can answer, goes back to the first tier for good.
 """
 import dataclasses as dc
+import threading
 import time
 import traceback
 import types
 import typing as ta
+import weakref
 
 from ... import _rt
 from ...compiler import CompileFailure
@@ -122,6 +124,11 @@ class HirEngine:
         self.hints: dict[str, int] = {}
         self.refused: dict[str, int] = {}  # reason -> how many compiles
         self.errors: list[HirError] = []  # the last compiles that failed as none should
+        # callees whose missing profile held back a caller's splice -> callers to wake when that callee optimizes
+        self._waiting_lock = threading.Lock()
+        self._waiting: weakref.WeakKeyDictionary[types.CodeType, weakref.WeakSet[types.CodeType]] = (
+            weakref.WeakKeyDictionary()
+        )
 
     @property
     def name(self) -> str:
@@ -281,6 +288,7 @@ class HirEngine:
         hinted = False  # the compile is made from the interpreter's hints
         profiles: ta.Callable[[types.CodeType], Profile | None] | None = None
         callees: dict[types.CodeType, ProfileStore] = {}
+        waited_for: set[types.CodeType] = set()
         if tier.speculates:
             profile = RecordedProfile(store, resolve_code=runtime.resolve_code)
 
@@ -289,6 +297,8 @@ class HirEngine:
                 md = runtime.get_compiled_metadata(callee)
                 theirs = md.get('profile') if md is not None else None
                 if not isinstance(theirs, ProfileStore):
+                    if callee is not code:
+                        waited_for.add(callee)
                     return None
                 callees[callee] = theirs
                 return RecordedProfile(theirs, resolve_code=runtime.resolve_code)
@@ -385,6 +395,26 @@ class HirEngine:
         _rt.attach_code(code, compiled.mem, 0, md, again, watched)
         if self.direct_entries and tier.speculates and not again and not watched and has_direct_entry(code):
             _rt.set_direct_entry(code, stubs(SymbolTable(_rt.get_helper_addrs()), get_native_target()).known)
+        if tier.speculates:
+            wake_self = False
+            with self._waiting_lock:
+                if md.get('held_back') and plan.retiers < MAX_RETIERS and waited_for:
+                    for callee in waited_for:
+                        callee_md = runtime.get_compiled_metadata(callee)
+                        if callee_md is not None and callee_md.get('kind') == tier.kind:
+                            wake_self = True
+                            break
+                        waiters = self._waiting.get(callee)
+                        if waiters is None:
+                            waiters = weakref.WeakSet()
+                            self._waiting[callee] = waiters
+                        waiters.add(code)
+                to_wake = list(self._waiting.pop(code, ()))
+            if wake_self:
+                _rt.request_tier_up(code)
+            for caller in to_wake:
+                if caller is not code:
+                    _rt.request_tier_up(caller)
 
     def _cannot(
             self,

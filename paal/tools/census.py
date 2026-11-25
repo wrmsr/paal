@@ -1,13 +1,13 @@
 """
-Baseline coverage census.
+Bytecode decoder coverage census.
 
 Over a corpus of .py files, compile each and walk every (nested) code object - functions, methods, comprehensions,
-lambdas, the PEP-649 `__annotate__` scopes - asking whether the baseline front-end can decode it. Reports the fraction
+lambdas, the PEP-649 `__annotate__` scopes - asking whether the bytecode front-end can decode it. Reports the fraction
 compilable and ranks the unsupported opcodes by how many code objects they block (`usage`) and by how many they *solely*
 block (`sole` - the marginal unlock of adding just that one op). This is how the coverage push is prioritized, and a
 standing regression signal: point it at our own tree and watch the number climb as op support grows.
 
-    python -m paal.tools.census paal asm qbe pyops        # our own code (the self-hosting corpus)
+    python -m paal.tools.census paal
     python -m paal.tools.census $(python -c 'import os,sysconfig;print(sysconfig.get_path("stdlib"))')
 """
 import collections
@@ -38,7 +38,7 @@ def _walk(code: types.CodeType) -> ta.Iterator[types.CodeType]:
 @dc.dataclass(frozen=True)
 class Census:
     total: int        # code objects (excluding module bodies)
-    compilable: int   # of which the baseline front-end decodes
+    compilable: int   # of which the bytecode front-end decodes
     usage: collections.Counter  # unsupported op -> # code objects using it
     sole: collections.Counter   # unsupported op -> # code objects blocked ONLY by it
     reasons: collections.Counter  # decode failure reason -> count
@@ -89,7 +89,7 @@ def main(roots: list[str]) -> None:
     total, ok, usage, sole, reasons = c.total, c.compilable, c.usage, c.sole, c.reasons
     pct = (100 * ok / total) if total else 0.0
     print(f'corpus: {len(pyfiles)} files, {total} code objects')
-    print(f'compilable by the baseline: {ok}/{total} = {pct:.1f}%')
+    print(f'decodable: {ok}/{total} = {pct:.1f}%')
     print(f'\nfailure reasons: {dict(reasons.most_common())}')
     print('\ntop blocking opcodes (usage = # code objs using it; sole = # blocked only by it):')
     print(f'  {"opcode":<28} {"usage":>6} {"sole":>6}')

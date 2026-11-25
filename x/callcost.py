@@ -3,12 +3,12 @@ callcost.py --where VARIANT ... : where one iteration's instructions are, by fun
 
 Each variant is a loop over a list whose body makes one call of a tiny callee, handing it an object that exists
 already and dropping what comes back - no arithmetic, nothing allocated but what the call itself needs. It is run
-settled under the interpreter, the built-in optimizing tier, hir, and hir with direct entries (docs/80),
+settled under the interpreter, hir without direct entries, and hir with direct entries (docs/80),
 single-stepped at two loop lengths, and the difference divided out: instructions an iteration, exact, with
 everything that does not scale with the loop cancelled. `empty` is the loop alone; the table prints each variant's
 cost over it.
 
-    spliced       a method that returns its argument: pure, so the optimizing tier splices it (no frame)
+    spliced       a method that returns its argument: pure, so hir splices it (no frame)
     method        a method that stores an attribute first: not spliced, called directly
     function      a module-level function that stores into a global list
     poly          the storing method, of four classes in turn: no one callee at the site (its attribute load too)
@@ -264,12 +264,11 @@ SHORT, LONG = 1000, 3000
 
 # the engines a variant is run under, by column: how each is installed (the interpreter: not at all)
 INSTALLS = {
-    'builtin': dict(specialize=True),
-    'hir': dict(engine='hir'),
+    'hir': dict(engine='hir', direct_entries=False),
     'direct': dict(engine='hir', direct_entries=True),  # hir, compiled functions entered directly (docs/80)
 }
-ENGINES = ('ceval', 'builtin', 'hir', 'direct')
-TITLES = {'ceval': 'the interpreter', 'builtin': 'the optimizing tier', 'hir': 'hir', 'direct': 'hir, direct entries'}
+ENGINES = ('ceval', 'hir', 'direct')
+TITLES = {'ceval': 'the interpreter', 'hir': 'hir (no direct entries)', 'direct': 'hir, direct entries'}
 
 
 def measure(variant, engine, n, whole=False):

@@ -1,6 +1,6 @@
-"""calltrace.py VARIANT [--asm] [--engine ceval|builtin] : one settled iteration of a callcost.py loop, in order.
+"""calltrace.py VARIANT [--asm] [--engine ceval|hir|direct] : one settled iteration of a callcost.py loop, in order.
 
-The loop is single-stepped under the optimizing tier (or the interpreter); one iteration from the middle of the
+The loop is single-stepped under hir (or the interpreter); one iteration from the middle of the
 run is printed as the runs of instructions it executes, function by function, in the order they execute - so a
 call's cost can be read off as what it is made of: the caller's code before the call, each C function on the way
 in, the callee's prologue, body and epilogue, each C function on the way out. With --asm every instruction is
@@ -128,14 +128,14 @@ def one_iteration(got, sym, variant):
 
 def main(argv):
     asm = '--asm' in argv
-    engine = 'builtin'
+    engine = 'direct'
     if '--engine' in argv:
         engine = argv[argv.index('--engine') + 1]
-    variant = next(a for a in argv if not a.startswith('--') and a not in ('ceval', 'builtin'))
+    variant = next(a for a in argv if not a.startswith('--') and a not in callcost.TITLES)
     got = capture(variant, engine)
     sym = Symbols(got)
     it = one_iteration(got, sym, variant)
-    print(f'{variant} under {"the interpreter" if engine == "ceval" else "the optimizing tier"}: '
+    print(f'{variant} under {callcost.TITLES.get(engine, engine)}: '
           f'one iteration, {len(it)} instructions')
     run_name, run = None, []
     totals = collections.Counter()

@@ -88,7 +88,7 @@ class Region:
 @dc.dataclass(frozen=True)
 class FunctionCode:
     qualname: str
-    kind: str          # 'optimized' / 'baseline'
+    kind: str          # 'hir' / 'hir_first' / 'rote'
     size: int          # its machine code
     instructions: int  # executed (dynamic)
     executed: int      # bytes of it that ran at least once

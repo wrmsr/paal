@@ -1,8 +1,8 @@
 """
-What a first-tier compile costs: the built-in first tier's, against hir's own first tier (docs/84: every
-instruction as itself, everything recorded) over the same functions - those a real-program workload gets
-compiled. One thread, the compiler itself interpreted; two rounds, the second the one to read. Also: whether
-hir's first tier refuses any of them, and how much code it makes.
+What a first-tier compile costs: hir's first tier (docs/84: every instruction as itself, everything recorded),
+with and without probes, over the functions a real-program workload gets compiled. One thread, the compiler itself
+interpreted; two rounds, the second the one to read. Also: whether hir's first tier refuses any of them, and how
+much code it makes.
 
     ./python x/hirtier1cost.py sql_render
 """
@@ -13,7 +13,6 @@ import types
 
 import paal
 from paal import _rt
-from paal.baseline.tier import BaselineCompiler
 from paal.hir.lifting.errors import HirUnsupportedError
 from paal.hir.profiling.recording import Recording
 from paal.hir.profiling.store import ProfileStore
@@ -41,10 +40,9 @@ for o in gc.get_objects():
             codes.append(o.__code__)
 paal.shutdown()
 _rt.set_thread_disabled(True)
-first = BaselineCompiler(feedback=True)
 for round_ in (1, 2):  # (the second round is the one to read: the first pays for imports and the back end's warm-up)
-    t_first = t_hir = t_bare = 0.0
-    b_first = b_hir = b_bare = 0
+    t_hir = t_bare = 0.0
+    b_hir = b_bare = 0
     refused: dict[str, int] = {}
     ok = 0
     for code in codes:
@@ -62,11 +60,6 @@ for round_ in (1, 2):  # (the second round is the one to read: the first pays fo
         except HirUnsupportedError:
             pass
         t_bare += time.perf_counter() - t
-        t = time.perf_counter()
-        made = first.compile(code)
-        t_first += time.perf_counter() - t
-        b_first += int(getattr(made, 'metadata', {}).get('code_bytes') or 0)
     print(f'{name} round {round_}: {len(codes)} functions')
-    print(f'  built-in first tier        {t_first * 1e3:6.0f} ms  {b_first // 1024:5d} KB')
     print(f'  hir first tier             {t_hir * 1e3:6.0f} ms  {b_hir // 1024:5d} KB  ({ok} compiled; refused {refused})')
     print(f'  ... with nothing recorded  {t_bare * 1e3:6.0f} ms  {b_bare // 1024:5d} KB')

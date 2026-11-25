@@ -136,6 +136,13 @@ paal_sr_new(PyObject *obj)
 }
 
 
+static _PyStackRef
+paal_sr_xnew(PyObject *obj)
+{
+    return obj != nullptr ? PyStackRef_FromPyObjectNew(obj) : PyStackRef_NULL;
+}
+
+
 static void
 paal_sr_close(_PyStackRef ref)
 {
@@ -3291,6 +3298,32 @@ paal_store_subscr_list_int(PyObject *list, Py_ssize_t index, PyObject *value)
 }
 
 
+// HIR's STORE_SUBSCR_LIST_INT: like paal_store_subscr_list_int, but accepts negative indices, steals an owned
+// stackref (or refs a borrowed one) via PyStackRef_AsPyObjectSteal, and returns the replaced element (always
+// non-NULL on success) so the caller releases it outside the lock (zero frame sync on fast path, safe in spliced
+// bodies). Returns nullptr on contended lock or out-of-range index without consuming value_bits.
+static PyObject *
+paal_store_subscr_list_int_keep(PyObject *list, Py_ssize_t index, uintptr_t value_bits)
+{
+    if (!PyMutex_LockFast(&list->ob_mutex)) {
+        return nullptr;
+    }
+    Py_ssize_t size = PyList_GET_SIZE(list);
+    if (index < 0) {
+        index += size;
+    }
+    if (static_cast<size_t>(index) >= static_cast<size_t>(size)) {
+        PyMutex_Unlock(&list->ob_mutex);
+        return nullptr;
+    }
+    PyObject *old_value = PyList_GET_ITEM(list, index);
+    FT_ATOMIC_STORE_PTR_RELEASE(
+        _PyList_ITEMS(list)[index], PyStackRef_AsPyObjectSteal(_PyStackRef{.bits = value_bits}));
+    PyMutex_Unlock(&list->ob_mutex);
+    return old_value;
+}
+
+
 static int
 paal_store_attr_slot(PyObject *owner, uintptr_t value_bits, uint32_t version, Py_ssize_t offset)
 {
@@ -4701,6 +4734,7 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         // Stackrefs, refcounts & weakrefs
         H("paal_sr_dup", paal_sr_dup),
         H("paal_sr_new", paal_sr_new),
+        H("paal_sr_xnew", paal_sr_xnew),
         H("paal_sr_close", paal_sr_close),
         H("paal_sr_xclose", paal_sr_xclose),
         H("paal_sr_as_object_steal", paal_sr_as_object_steal),
@@ -4798,6 +4832,7 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         H("paal_str_item", paal_str_item),
         H("paal_bytes_item", paal_bytes_item),
         H("paal_store_subscr_list_int", paal_store_subscr_list_int),
+        H("paal_store_subscr_list_int_keep", paal_store_subscr_list_int_keep),
         H("paal_binary_slice", paal_binary_slice),
         H("paal_store_slice", paal_store_slice),
         H("paal_fast_len", paal_fast_len),

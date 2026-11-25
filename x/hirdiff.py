@@ -1,10 +1,9 @@
 """
-Where the hir engine's request costs more than the built-in optimizing tier's: one request of a real-program
-workload single-stepped under each (as x/hirfoot.py), and the differences by function - in generated code, and in
-the C the generated code calls.
+Where two JIT configurations differ on a request: one request of a real-program workload single-stepped under each
+(as x/hirfoot.py), and the differences by function - in generated code, and in the C the generated code calls.
 
     ./python x/hirdiff.py marshal [top]
-    ./python x/hirdiff.py marshal 25 hir direct     # two other sides: builtin, hir, direct (hir + direct entries)
+    ./python x/hirdiff.py marshal 25 hir direct     # two sides: hir, direct, hookless, rote
 
 A C function that only one of the two calls much is a plan the other is missing; a generated function that is
 longer under one is that function's code.
@@ -18,11 +17,17 @@ from collections import Counter
 
 # how each side of a comparison is installed
 INSTALLS: dict[str, dict] = {
-    'builtin': dict(specialize=True),
-    'hir': dict(engine='hir'),
+    'hir': dict(engine='hir', direct_entries=False),
     'direct': dict(engine='hir', direct_entries=True),  # hir, compiled functions entered directly (docs/80)
+    'hookless': dict(engine='hir', hookless=True),
+    'rote': dict(engine='rote'),
 }
-TITLES = {'builtin': 'built-in tier', 'hir': 'hir', 'direct': 'hir with direct entries'}
+TITLES = {
+    'hir': 'hir (no direct entries)',
+    'direct': 'hir with direct entries',
+    'hookless': 'hir hookless',
+    'rote': 'rote',
+}
 
 
 def one(name: str, engine: str) -> None:
@@ -74,7 +79,7 @@ def main() -> None:
         return
     name = sys.argv[1]
     top = int(sys.argv[2]) if len(sys.argv) > 2 else 25
-    base, against = (sys.argv[3], sys.argv[4]) if len(sys.argv) > 4 else ('builtin', 'hir')
+    base, against = (sys.argv[3], sys.argv[4]) if len(sys.argv) > 4 else ('hir', 'direct')
     b, h = measure(name, base), measure(name, against)
     print(f'== {name}: one request, {TITLES[base]} {b["instructions"]}, {TITLES[against]} {h["instructions"]} '
           f'({h["instructions"] / b["instructions"]:.3f}x)')

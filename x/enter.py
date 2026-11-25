@@ -1,4 +1,4 @@
-"""enter.py WORKLOAD [--top N] : how the frames the optimizing tier still enters are reached, and why (docs/71).
+"""enter.py WORKLOAD [--top N] : how the frames hir still enters are reached, and why (docs/71).
 
 Two passes over a `bench real` workload. Under the settled JIT: native entries of every code object, per call of
 the workload (what `bench_real calls` counts). Then in the interpreter, under sys.monitoring: every Python frame
@@ -109,7 +109,7 @@ def profile(fn, a):
 
 
 def entries(fn, a, rounds=20):
-    """{code: native entries a call of the workload} under the settled optimizing tier."""
+    """{code: native entries a call of the workload} under settled hir."""
     import gc
 
     from paal import get_code_state
@@ -121,7 +121,7 @@ def entries(fn, a, rounds=20):
     def codes():
         return [o for o in gc.get_objects() if isinstance(o, types.CodeType)]
 
-    with jit_session(threshold=1, specialize=True, call_stats=True, compile_workers=4):
+    with jit_session(threshold=1, engine='hir', call_stats=True, compile_workers=4):
         quiet = 0
         t0 = time.monotonic()
         while quiet < 4 and time.monotonic() - t0 < 900:
@@ -180,7 +180,7 @@ def main(argv):
     all_frames = sum(frames.values())
     all_still = sum(still.values()) + unseen
     print(f'{name}: {all_frames:,} frames started or resumed a call of the workload interpreted; '
-          f'{all_still:,.0f} native entries under the settled optimizing tier ({settle_s} s)')
+          f'{all_still:,.0f} native entries under settled hir ({settle_s} s)')
     print(f'{"how the frame is reached":58} {"interpreted":>12} {"still entered":>14} {"of entries":>11}')
     for k, n in sorted(still.items(), key=lambda kv: -kv[1]):
         if frames[k] < all_frames * 0.002 and n < all_still * 0.002:
@@ -212,7 +212,7 @@ def main(argv):
             md = mds.get(caller)
             if md is None:
                 r = 'the caller is not compiled'
-            elif md['kind'] != 'optimized':
+            elif md['kind'] != 'hir':
                 r = f"the caller is at the {md['kind']} tier"
             elif offset in (md['inlined'] or ()):
                 r = 'spliced there, and entered all the same'

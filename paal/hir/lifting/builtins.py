@@ -26,6 +26,7 @@ from ..ir.ops import IntCompare
 from ..ir.ops import Item
 from ..ir.ops import ListAppend
 from ..ir.ops import Null
+from ..ir.ops import StoreListInt
 from ..ir.ops import Truth
 from ..ir.ops import TupleItem
 from ..ir.ops import UnpackItem
@@ -425,4 +426,40 @@ class BuiltinRules:
                 return False
         item = lf.as_object(st.stack.pop())
         lf.emit(ListAppend(args=[v, item.value], owned=item.owned))
+        return True
+
+    def store_subscript(self, instr: DecodedInstr) -> bool:
+        """STORE_SUBSCR into an exact `list` by an `int` index (negative indices supported; releases old outside)."""
+
+        lf = self._l
+        st = lf.state
+        if len(st.stack) < 3:
+            return False
+        value, container, index = st.stack[-3], st.stack[-2], st.stack[-1]
+        if container.value.rep is not Rep.REF or container.local is not None:
+            return False
+        if isinstance(container.value, (VirtualTuple, VirtualEmptyDict)):
+            return False
+        if lf.inline is not None and value.local is not None:
+            return False
+        seen = lf.profile.operand_types(instr.offset) or (None, None, None)
+        if lf.taken_for(container, seen[1]) is not list or lf.taken_for(index, seen[2]) is not int:
+            return False
+        if value.local is not None or value.value.rep is not Rep.REF or isinstance(
+                value.value, (VirtualTuple, VirtualEmptyDict)):
+            st.stack[-3] = value = lf.as_object(value)
+        state = lf.frame_state(instr)
+        if not self._exactly(container.value, list, state):
+            return False
+        idx = lf.int_of(index, state)
+        steal = value.owned and value.value is not container.value and value.value is not index.value
+        was = lf.emit(StoreListInt(args=[container.value, idx, value.value], owned=steal, state=state))
+        del st.stack[-3:]
+        if lf.inline is not None:
+            lf.inline.done = True
+        to_release: list[Value | None] = [was]
+        if value.owned and not steal:
+            to_release.append(value.value)
+        to_release.extend(e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF)
+        lf.release(instr, to_release)
         return True

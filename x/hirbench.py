@@ -1,6 +1,6 @@
 """
-The bench suites (paal.tools.bench), five ways: the interpreter, the built-in optimizing tier, the hir engine behind
-the hook, the same with direct entries (docs/80), and the hir engine with no hook (paal.hookless).
+The bench suites (paal.tools.bench), four ways: the interpreter, the hir engine behind the hook (without direct
+entries), the same with direct entries (docs/80), and the hir engine with no hook (paal.hookless).
 
     ./python x/hirbench.py [glue|glue2|game|numeric|real] [workload ...]      (glue unless said)
     ./python x/hirbench.py real --columns 'ceval,hir,hir direct'              (some of the columns: ceval and others)
@@ -76,7 +76,7 @@ def column(name: str, workloads: dict, *, own_process: bool) -> dict[str, float]
                 bench._EXPECTED[wname] = first
     kw = dict(wait_s=bench._OWN_PROCESS_WAIT_S, progress=True) if own_process else {}
     if name == 'hir':
-        return bench._bench_jit(workloads, kind='hir', engine='hir', **kw)
+        return bench._bench_jit(workloads, kind='hir', engine='hir', direct_entries=False, **kw)
     if name == 'hir direct':  # (compiled functions entered directly: docs/80)
         return bench._bench_jit(workloads, kind='hir', engine='hir', direct_entries=True, **kw)
     return bench._bench_jit(workloads, kind='hir', engine='hir', hookless=True, **kw)

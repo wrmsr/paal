@@ -1,4 +1,4 @@
-"""score.py [WORKLOAD ...] [--engines ceval,rote,builtin] [--seconds N] [--json PATH]
+"""score.py [WORKLOAD ...] [--engines ceval,rote,hir] [--seconds N] [--json PATH]
 
 The real-code scoreboard (docs/70 section 1) in one command, for a machine with no `perf`: each `bench real` workload
 settled under each engine - one process per cell, one after another - then timed, and on macOS counted: the process's
@@ -22,7 +22,7 @@ sys.path.insert(0, os.getcwd())
 
 WORKERS = 4
 THRESHOLD = 20
-ENGINES = ('ceval', 'rote', 'builtin')
+ENGINES = ('ceval', 'rote', 'hir')
 
 # struct rusage_info_v4 (xnu, bsd/sys/resource.h): a 16-byte uuid, then 64-bit fields; ri_instructions is the 30th
 # of them and ri_cycles the 31st. Read as 64-bit words that is words 31 and 32. The buffer is larger than any
@@ -73,8 +73,10 @@ def _install(engine):
     from paal import install
     if engine == 'rote':
         install(threshold=THRESHOLD, engine='rote', compile_workers=WORKERS)
-    elif engine == 'builtin':
-        install(threshold=THRESHOLD, specialize=True, compile_workers=WORKERS)
+    elif engine == 'hir':
+        install(threshold=THRESHOLD, engine='hir', compile_workers=WORKERS)
+    elif engine == 'hookless':
+        install(threshold=THRESHOLD, engine='hir', hookless=True, compile_workers=WORKERS)
     elif engine != 'ceval':
         sys.exit(f'score: no engine {engine!r}')
 

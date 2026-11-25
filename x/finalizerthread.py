@@ -14,7 +14,7 @@ compile thread"), and the soak found the test failing so (docs/87). This runs th
     ./python x/finalizerthread.py plain          no second thread: never fails
     ./python x/finalizerthread.py thread         a second thread that only allocates - no JIT: fails the same way
     ./python x/finalizerthread.py hir            under the hir engine, a thread making new functions to compile
-    ./python x/finalizerthread.py builtin        ... under the built-in engine
+    ./python x/finalizerthread.py rote           ... under the rote engine
 
     (a third argument `py`: queue's pure-Python SimpleQueue rather than the C one)
 
@@ -101,13 +101,10 @@ def main() -> None:
     threads = []
     if mode == 'thread':
         threads.append(threading.Thread(target=allocate, name='allocator'))
-    elif mode in ('hir', 'builtin'):
+    elif mode in ('hir', 'rote'):
         import paal  # noqa: PLC0415
 
-        if mode == 'hir':
-            paal.install(threshold=1, engine='hir')
-        else:
-            paal.install(threshold=1, specialize=True)
+        paal.install(threshold=1, engine=mode)
         threads.append(threading.Thread(target=churn, name='churn'))
     elif mode != 'plain':
         raise SystemExit(__doc__)

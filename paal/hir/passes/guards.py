@@ -82,6 +82,7 @@ from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
 from ..ir.ops import ResolveMethod
 from ..ir.ops import StoreField
+from ..ir.ops import StoreListInt
 from ..ir.ops import StoreLocal
 from ..ir.ops import StrEqual
 from ..ir.ops import SwapLocal
@@ -158,6 +159,7 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     VirtualBoundMethod,
     ResolveMethod,
     ListAppend,
+    StoreListInt,
     GuardTupleLen,
     TupleItem,
     UnpackList,

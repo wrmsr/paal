@@ -1265,6 +1265,22 @@ class ListAppend(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True)
+class StoreListInt(Op):
+    """
+    `args[0][args[1]] = args[2]` for an exact `list` (guarded before it), a machine int `args[1]` (negative counts
+    from the end), and an object `args[2]` (stolen when `owned` is True). Returns the overwritten element as a new
+    owned reference so the caller releases it outside the lock without syncing the frame on the fast path; leaves
+    through `state` without modifying the list on contended lock or out-of-bounds index. Runs no Python.
+    """
+
+    owned: bool = False
+    rep: Rep | None = Rep.REF
+
+    ARG_REPS = (Rep.REF, Rep.INT, Rep.REF)
+    LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True)
 class GuardTupleLen(Op):
     """args[0] (guarded to be an exact tuple) has exactly `size` items; else leave through `state`."""
 

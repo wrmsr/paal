@@ -3,7 +3,7 @@ import os
 
 
 W = ['http_ping', 'marshal', 'json_stream', 'sql_render']
-E = ['ceval', 'rote', 'builtin', 'baseline']
+E = ['ceval', 'rote', 'hir', 'hookless']
 def load(p):
     return json.load(open(p)) if os.path.exists(p) else None
 print(f'{"workload":12} {"engine":9} {"us/unit":>9} {"x ceval":>8} {"settle s":>8} | {"instr/unit":>11} {"x ceval":>8} {"generated":>10} {"paal _rt":>9} {"python":>10} | {"gen lines":>9} {"all lines":>9} {"instr/us":>8}')

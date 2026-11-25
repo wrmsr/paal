@@ -879,7 +879,8 @@ class Lowerer(Emitter):
             return self._bool_ref(self._val(v))
         if isinstance(v, Null):
             return self._b.sr_null()
-        return self._b.sr_new(self._obj(v))
+        # A call window's self/kwargs slot can hold runtime PyStackRef_NULL through a Phi or generic LOAD_ATTR.
+        return check.not_none(self._b.call(self.helper('paal_sr_xnew'), [(Ty.L, self._obj(v))], ty=Ty.L))
 
     def _push_form(self, v: Value) -> tuple[MirValue, MirValue | None]:
         """A stackref to pass in `values[]` to `paal_hir_push_callee`, plus a temporary boxed ref to close after."""

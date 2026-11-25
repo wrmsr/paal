@@ -1,6 +1,6 @@
 """
 What warming up costs: the time a real-program workload's first calls take, from a cold process - under the
-interpreter, the built-in engine and hir - as the cumulative seconds after 1, 3, 10, 30, 100 and 300 calls.
+interpreter and hir - as the cumulative seconds after 1, 3, 10, 30, 100 and 300 calls.
 
     ./python x/hirwarm.py marshal
     ./python x/hirwarm.py marshal --repeat 5 "before=@/tmp/w;"   # ... and hir from another checkout
@@ -44,7 +44,7 @@ def one(program: str, how: str, settings: str) -> None:
     if how != 'ceval':
         import paal
 
-        paal.install(**({'engine': 'hir'} if how == 'hir' else {'specialize': True}))
+        paal.install(engine='hir')
     at: dict[int, float] = {}
     began = time.perf_counter()
     for n in range(1, CHECKPOINTS[-1] + 1):
@@ -70,7 +70,7 @@ def main() -> None:
         repeat = int(args[i + 1])
         del args[i:i + 2]
     # (label, how, the checkout it runs from, the settings)
-    variants: list[tuple[str, str, str | None, str]] = [('ceval', 'ceval', None, ''), ('builtin', 'builtin', None, '')]
+    variants: list[tuple[str, str, str | None, str]] = [('ceval', 'ceval', None, '')]
     for arg in args:
         label, _, spec = arg.partition('=')
         tree = None

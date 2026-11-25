@@ -1,4 +1,4 @@
-"""real.py MODE WORKLOAD ENGINE [OUT [UNITS]]   MODE: time | step | perf     ENGINE: ceval | rote | builtin | baseline"""
+"""real.py MODE WORKLOAD ENGINE [OUT [UNITS]]   MODE: time | step | perf     ENGINE: ceval | rote | hir | hookless"""
 import gc
 import json
 import sys
@@ -19,10 +19,10 @@ THRESHOLD = 20
 def _install(engine):
     if engine == 'rote':
         install(threshold=THRESHOLD, engine='rote', compile_workers=WORKERS)
-    elif engine == 'builtin':
-        install(threshold=THRESHOLD, specialize=True, compile_workers=WORKERS)
-    elif engine == 'baseline':
-        install(threshold=THRESHOLD, specialize=False, compile_workers=WORKERS)
+    elif engine == 'hir':
+        install(threshold=THRESHOLD, engine='hir', compile_workers=WORKERS)
+    elif engine == 'hookless':
+        install(threshold=THRESHOLD, engine='hir', hookless=True, compile_workers=WORKERS)
 
 
 def _unit_time(fn, a, rounds=7, reps=None):

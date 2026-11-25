@@ -28,6 +28,7 @@ from ..ir.ops import Item
 from ..ir.ops import Length
 from ..ir.ops import ListAppend
 from ..ir.ops import Null
+from ..ir.ops import StoreListInt
 from ..ir.ops import StrEqual
 from ..ir.ops import Truth
 from ..ir.ops import TupleItem
@@ -243,6 +244,19 @@ def _list_append(e: Emitter, op: ListAppend) -> MirValue | None:
     b.jnz(b.cmp('csltw', rc, 0, ty=Ty.W), e.oom(), ok)
     b.block(ok)
     return None
+
+
+@lowers(StoreListInt)
+def _store_list_int(e: Emitter, op: StoreListInt) -> MirValue | None:
+    b = e.b
+    lst, idx, val = op.args
+    old = check.not_none(b.call(
+        e.helper('paal_store_subscr_list_int_keep'),
+        [(Ty.L, e.obj(lst)), (Ty.L, e.val(idx)), (Ty.L, _steal_ref(e, val, op.owned))],
+        ty=Ty.L,
+    ))
+    e.must(b.cmp('cnel', old, 0, ty=Ty.W), check.not_none(op.state))
+    return b.sr_steal(old)
 
 
 @lowers(GuardTupleLen)

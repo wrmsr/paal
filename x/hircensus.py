@@ -1,8 +1,7 @@
 """
-What the hir engine takes of the bench workloads, and what it hands to the built-in tiers and why.
+What the hir engine compiles of the bench workloads, and what stays generic or is refused and why.
 
     ./python x/hircensus.py [suite ...]        (glue glue2 game numeric unless said)
-    ./python x/hircensus.py --builtin          the built-in optimizing tier's compiles of the same: what they cost
     ./python x/hircensus.py --generic          ... and which bytecode instructions stay themselves in hir's code
 """
 import sys
@@ -19,7 +18,6 @@ from paal.tools import bench
 
 def main() -> None:
     args = sys.argv[1:]
-    builtin = '--builtin' in args  # the built-in optimizing tier's compiles of the same, for their cost
     generic = '--generic' in args  # which bytecode instructions stay themselves in hir's code, by how many
     suites = [a for a in args if not a.startswith('--')] or ['glue', 'glue2', 'game', 'numeric']
     workloads = {
@@ -27,10 +25,7 @@ def main() -> None:
         for suite in suites
         for name, (src, arg) in bench.SUITES[suite].items()
     }
-    if builtin:
-        paal.install(threshold=20, specialize=True)
-    else:
-        paal.install(threshold=20, engine='hir')
+    paal.install(threshold=20, engine='hir')
     engine = get_engine('hir')
     for _ in range(8):
         for fn, arg in workloads.values():
@@ -53,9 +48,6 @@ def main() -> None:
                 seen.add(code)
                 md = paal.get_compiled_metadata(member)
                 kinds[md.get('kind') if md else 'not compiled'] += 1
-                if md and md.get('kind') == 'optimized':
-                    ops['optimized seconds x1000'] += int(md.get('compile_seconds', 0.0) * 1000)
-                    ops['optimized bytes'] += md['code_bytes']
                 if md and md.get('kind') == 'hir':
                     ops['typed'] += md['typed']
                     ops['generic'] += md['generic']

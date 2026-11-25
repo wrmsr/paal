@@ -1,6 +1,6 @@
 """
 Which of the hir engine's compiles keep leaving for the interpreter, and from where: for a real-program workload,
-each function the engine recompiles (or gives to the built-in tier) because its code left 64 times - the bytecode
+each function the engine recompiles (or sends back to its first tier) because its code left 64 times - the bytecode
 instruction it left at most, and the typed instructions of the graph that leave there.
 
     ./python x/hirstorms.py http_ping
@@ -76,7 +76,7 @@ def main() -> None:
             for k in leaving.get(offset, {}):
                 reasons[k.split(' ')[0]] += 1
         print(f'  {code.co_qualname:44} {"observed" if observed else "first":8} {"; ".join(said)}'[:230])
-    print(f'  the built-in tier\'s plans under the stormed sites: {dict(plan_kinds)}')
+    print(f'  site call plans under the stormed sites: {dict(plan_kinds)}')
     print('  the instructions that can leave at the stormed sites, by kind:')
     for kind, n in reasons.most_common(12):
         print(f'    {n:4d}  {kind}')

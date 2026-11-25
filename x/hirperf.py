@@ -1,7 +1,7 @@
 """hirperf.py PROGRAM [MODE ...] [--calls N] [--perf PATH] : where the cycles go - hardware counters around the timed calls.
 
 For a machine with `perf` (Linux; the container this was written in has no counters at all - docs/81). For each MODE
-- ceval, builtin, hir, direct (hir with direct entries); ceval, builtin and hir unless said - a process of its own
+- ceval, hir, direct (hir with direct entries), hookless; ceval, hir and direct unless said - a process of its own
 warms the real program up until nothing compiles, stops the compile threads, and then makes N calls of the workload
 (30 unless said) with `perf stat` attached to its thread for exactly those calls. What is printed is per call:
 
@@ -30,9 +30,9 @@ EVENTS = (
     'cache-misses', 'stalled-cycles-frontend', 'stalled-cycles-backend',
 )
 INSTALLS: dict[str, dict] = {
-    'builtin': dict(specialize=True),
-    'hir': dict(engine='hir'),
+    'hir': dict(engine='hir', direct_entries=False),
     'direct': dict(engine='hir', direct_entries=True),
+    'hookless': dict(engine='hir', hookless=True),
 }
 
 
@@ -52,7 +52,7 @@ def driver(program: str, mode: str, calls: int) -> None:
         # settled as x/hirbench.py settles a column (paal.tools.bench's helpers): the workload's function at its
         # kind, then until a whole pass compiles nothing
         paal.install(threshold=1, **INSTALLS[mode])
-        bench._wait(fn, kind='optimized' if mode == 'builtin' else 'hir', arg=a, deadline_s=1800.0)
+        bench._wait(fn, kind='hir', arg=a, deadline_s=1800.0)
         bench._settle(fn, a)
         wait_jit_idle()
         for _ in range(20):
@@ -136,7 +136,7 @@ def main() -> None:
     if not perf or not os.path.exists(perf):
         raise SystemExit('no `perf` here (Linux, linux-tools): this needs the hardware counters it reads')
     program = args[0]
-    modes = args[1:] or ['ceval', 'builtin', 'hir']
+    modes = args[1:] or ['ceval', 'hir', 'direct']
     rows = {mode: measure(program, mode, calls, perf) for mode in modes}
     print(f'{program}: one call of the workload, {calls} of them counted')
     print(f'{"":28}' + ''.join(f'{m:>16}' for m in modes))

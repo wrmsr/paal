@@ -1,9 +1,9 @@
 """
-Machine instructions per trip round a loop, single-stepped (paal.tools.footprint): the hir engine's code against the
-built-in optimizing tier's, for the functions of x/hirshow.py.
+Machine instructions per trip round a loop, single-stepped (paal.tools.footprint): under hir (or rote), for the
+functions of x/hirshow.py.
 
-    ./python x/hirsteps.py sum_totals            # both engines
-    ./python x/hirsteps.py count hir
+    ./python x/hirsteps.py sum_totals            # hir
+    ./python x/hirsteps.py count hir rote
 
 Each engine is measured in a process of its own, at two trip counts: the difference, per trip, is what one trip costs
 - everything outside the loop cancels.
@@ -32,14 +32,12 @@ def measure(case: str, engine: str, n: int) -> None:
     fn, args = hirshow.CASES[case]
     seq = args[0]
     short = (n,) if isinstance(seq, int) else (seq[:n], *args[1:])
-    want = 'hir' if engine == 'hir' else 'optimized'
+    want = 'hir' if engine == 'hir' else 'rote'
 
     def prepare():
-        paal.install(threshold=5, specialize=True, engine=engine if engine == 'hir' else None)
+        paal.install(threshold=5, engine=engine)
         for _ in range(60):
             hirshow.ITEMS[0].total()
-        if engine != 'hir':
-            testing.drive_to_optimized(hirshow.Item.total, hirshow.ITEMS[0])
         md = None
         for _ in range(60):
             for _ in range(100):
@@ -81,7 +79,7 @@ def main() -> None:
         measure(sys.argv[2], sys.argv[3], int(sys.argv[4]))
         return
     case = sys.argv[1]
-    engines = sys.argv[2:] or ['builtin', 'hir']
+    engines = sys.argv[2:] or ['hir']
     for engine in engines:
         rows = []
         for n in (LOW, HIGH):

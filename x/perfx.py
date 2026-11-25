@@ -1,4 +1,4 @@
-"""perfx.py WORKLOAD [ENGINE ...] [--seconds N] [--json PATH]      ENGINE: ceval | rote | builtin (default: all three)
+"""perfx.py WORKLOAD [ENGINE ...] [--seconds N] [--json PATH]      ENGINE: ceval | rote | hir (default: all three)
 
 Hardware counters for a settled `bench real` workload, per unit of work, the engines side by side (docs/70 section 3).
 
@@ -20,7 +20,7 @@ sys.path.insert(0, os.getcwd())
 
 WORKERS = 4
 THRESHOLD = 20
-ENGINES = ('ceval', 'rote', 'builtin')
+ENGINES = ('ceval', 'rote', 'hir')
 
 # (group, [(row label, [event names, the first this perf accepts is used])])
 GROUPS = [
@@ -113,8 +113,10 @@ def _install(engine):
     from paal import install
     if engine == 'rote':
         install(threshold=THRESHOLD, engine='rote', compile_workers=WORKERS)
-    elif engine == 'builtin':
-        install(threshold=THRESHOLD, specialize=True, compile_workers=WORKERS)
+    elif engine == 'hir':
+        install(threshold=THRESHOLD, engine='hir', compile_workers=WORKERS)
+    elif engine == 'hookless':
+        install(threshold=THRESHOLD, engine='hir', hookless=True, compile_workers=WORKERS)
     elif engine != 'ceval':
         sys.exit(f'perfx: no engine {engine!r}')
 

@@ -21,7 +21,7 @@ def bucket(lib, fn):
             return cat
     return 'everything else in C (str, bytes, int, sockets, ...)'
 rows = {}
-engines = [e for e in ('ceval', 'rote', 'builtin') if os.path.exists(f'out/s_{name}_{e}.json')]
+engines = [e for e in ('ceval', 'rote', 'hir', 'hookless') if os.path.exists(f'out/s_{name}_{e}.json')]
 tot = {}
 for e in engines:
     d = json.load(open(f'out/s_{name}_{e}.json'))

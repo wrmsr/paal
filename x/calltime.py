@@ -9,7 +9,7 @@ call - under each mode in a process of its own:
     found    the same 64 functions called through one site (what is called is not known there: found at the call)
     methods  a storing method of 8 classes in turn through one site
 
-`--modes`: any of ceval, builtin, hir, direct (hir with direct entries); hir and direct unless said.
+`--modes`: any of ceval, hir, direct (hir with direct entries); hir and direct unless said.
 """
 import subprocess
 import sys
@@ -49,8 +49,7 @@ def _source() -> str:
 
 VARIANTS = ('one', 'shapes', 'found', 'methods')
 INSTALLS = {
-    'builtin': dict(specialize=True),
-    'hir': dict(engine='hir'),
+    'hir': dict(engine='hir', direct_entries=False),
     'direct': dict(engine='hir', direct_entries=True),
 }
 

@@ -4,7 +4,7 @@ One soak module's run under the JIT, many times at once, each under gdb: for a c
     ./python x/soakrerun.py test.test_dynamic                    28 at once, the hir engine, the full soak's settings
     ./python x/soakrerun.py test.test_dynamic -n 56 --batches 4  ... four batches of 56
     ./python x/soakrerun.py test.test_dynamic --hookless
-    ./python x/soakrerun.py test.test_dynamic --engine builtin   the built-in engine
+    ./python x/soakrerun.py test.test_dynamic --engine rote      the rote engine
     ./python x/soakrerun.py test.test_dynamic --quick            the quick soak's settings (threshold 2)
 
 A run that dies is left with gdb's account of it - the backtrace, the registers, the instructions around the program
@@ -106,7 +106,7 @@ def _main() -> None:
     parser.add_argument('module')
     parser.add_argument('-n', type=int, default=28, help='runs at once')
     parser.add_argument('--batches', type=int, default=1)
-    parser.add_argument('--engine', default='hir', help="'hir' (default), 'rote', 'builtin'")
+    parser.add_argument('--engine', default='hir', help="'hir' (default), 'rote'")
     parser.add_argument('--hookless', action='store_true')
     parser.add_argument('--quick', action='store_true', help="the quick soak's settings, not the full one's")
     parser.add_argument('--timeout', type=float, default=1800.0)
@@ -115,7 +115,7 @@ def _main() -> None:
     if shutil.which('gdb') is None:
         raise SystemExit('gdb is not on the path')
     settings = json.dumps((QUICK if args.quick else FULL)._replace(
-        engine=None if args.engine == 'builtin' else args.engine,
+        engine=args.engine,
         hookless=args.hookless,
     ))
     keep = tempfile.mkdtemp(prefix='paal-soakrerun-')

@@ -235,6 +235,7 @@ _SPECULATED = frozenset({
     'LOAD_SUPER_ATTR',
     'STORE_ATTR',
     'DELETE_ATTR',
+    'STORE_SUBSCR',
     'LOAD_GLOBAL',
     'CALL',
     'CALL_KW',
@@ -1547,6 +1548,8 @@ class Lifter(Lifting):
         elif name == 'STORE_ATTR' and self._attributes.store(instr):
             pass
         elif name == 'DELETE_ATTR' and self._attributes.delete(instr):
+            pass
+        elif name == 'STORE_SUBSCR' and self._builtins.store_subscript(instr):
             pass
         elif name == 'LOAD_DEREF' and self._load_deref(instr):
             pass

@@ -183,8 +183,6 @@ def main() -> None:
             continue
         md = paal.get_compiled_metadata(code)
         state = (md or {}).get('kind') or 'interpreted'
-        if md is not None and md.get('kind') == 'optimized' and 'feedback' in md:
-            state = 'optimized (after hir: refused, or its code kept leaving)'
         elsewhere[(state, code.co_qualname)] += n
     print(f'  hir refused, by reason: {refused}')
     for error in errors[:3]:
