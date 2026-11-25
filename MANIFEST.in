@@ -1,2 +1,7 @@
 include paal/_rt/*.cc
 include paal/_rt/*.hh
+
+prune paal/tests
+prune paal/**/tests
+
+global-exclude conftest.py

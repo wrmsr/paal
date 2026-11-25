@@ -24,6 +24,41 @@ classifiers = [
 ]
 description = 'paal'
 
+[tool.setuptools]
+include-package-data = false
+
+[tool.setuptools.packages.find]
+include = [
+    'paal',
+    'paal.*',
+]
+exclude = [
+    '*.tests',
+    '*.tests.*',
+]
+namespaces = false
+
+[tool.setuptools.package-data]
+'*' = [
+    '*.json',
+]
+
+'paal' = [
+    '*.pyi',
+
+    '_rt/*.cc',
+    '_rt/*.hh',
+]
+
+[tool.setuptools.exclude-package-data]
+'*' = [
+    '**/tests/**',
+    'tests/**',
+
+    '**/conftest.py',
+    'conftest.py',
+]
+
 
 ##
 # mypy
