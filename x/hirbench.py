@@ -19,7 +19,7 @@ from paal.tools import bench
 from paal.tools.interpreter import interpreter_build
 
 
-COLUMNS: tuple[str, ...] = ('ceval', 'opto', 'hir', 'hir direct', 'hir no hook')
+COLUMNS: tuple[str, ...] = ('ceval', 'hir', 'hir direct', 'hir no hook')
 
 
 def _facts() -> dict:
@@ -75,8 +75,6 @@ def column(name: str, workloads: dict, *, own_process: bool) -> dict[str, float]
             if first == second:
                 bench._EXPECTED[wname] = first
     kw = dict(wait_s=bench._OWN_PROCESS_WAIT_S, progress=True) if own_process else {}
-    if name == 'opto':
-        return bench._bench_jit(workloads, kind='optimized', specialize=True, **kw)
     if name == 'hir':
         return bench._bench_jit(workloads, kind='hir', engine='hir', **kw)
     if name == 'hir direct':  # (compiled functions entered directly: docs/80)
