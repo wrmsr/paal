@@ -15,7 +15,7 @@ tests run, a process that died.
                           most of it never run again
     --wait S              the longest a round waits for the compile queue to empty before the next (45; --full: 120)
     --rounds N            (3)
-    --engine NAME         another engine than the built-in one (paal.engines): 'rote', 'hir'
+    --engine NAME         which engine to install (paal.engines): 'hir' (default), 'rote'
     --hookless            ... installed with no eval-frame hook (paal.hookless): with --engine hir
     --direct-entries      ... its compiled functions entered directly by compiled callers (docs/80): with --engine hir
     --compile-workers N   compile threads with a worker process each (docs/54): the queue empties that many times

@@ -195,9 +195,13 @@ def test_references_are_balanced() -> None:
                 _outcome(ns['sum_check'], [1, 2, None])
                 ns['sum_check'](list(range(5)))
 
-        for _ in range(2):
+        from ..runtime import _RUNTIME  # noqa: PLC0415
+        for _ in range(12):
+            c0 = _RUNTIME.compiles
             run()
             wait_jit_idle()
+            if _RUNTIME.compiles == c0:
+                break
         gc.collect()
         checks = check.not_none.__self__  # type: ignore[attr-defined]
         before = [sys.getrefcount(o) for o in objs] + [sys.getrefcount(checks)]
