@@ -42,7 +42,7 @@ def prepare(jit):
         if jit:
             from paal import install
             from paal.testing import drive_to_optimized, wait_jit_idle
-            install(threshold=1, specialize=True)
+            install(threshold=1)
             drive_to_optimized(ns['work'], 30)
             wait_jit_idle()
         for _ in range(30):
@@ -89,7 +89,7 @@ def test_a_loop_stepped_under_the_interpreter_and_the_jit() -> None:
     assert gen['instructions'] > 1000 and 0 < gen['lines'] <= gen['instructions'] and gen['pages'] >= 1
     assert jit['instructions'] < interp['instructions']  # (what the JIT is for)
     work = next(f for f in jit['functions'] if f['qualname'] == 'work')
-    assert work['kind'] == 'optimized'
+    assert work['kind'] == 'hir'
     assert 0 < work['executed'] < work['size']             # its cold paths did not run
     assert work['instructions'] > work['executed'] / 15    # a loop: its bytes ran many times over
     for r in jit['regions']:

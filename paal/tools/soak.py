@@ -229,16 +229,13 @@ def _run_rounds(module: str, jit: bool, settings: Settings = Settings()) -> dict
         from ..runtime import _RUNTIME  # noqa: PLC0415
         from ..testing import wait_jit_idle  # noqa: PLC0415
 
-        if settings.engine is not None:
-            install(
-                threshold=settings.threshold,
-                engine=settings.engine,
-                compile_workers=settings.compile_workers,
-                hookless=settings.hookless,
-                direct_entries=settings.direct_entries,
-            )
-        else:
-            install(threshold=settings.threshold, specialize=True, compile_workers=settings.compile_workers)
+        install(
+            threshold=settings.threshold,
+            engine=settings.engine,
+            compile_workers=settings.compile_workers,
+            hookless=settings.hookless,
+            direct_entries=settings.direct_entries,
+        )
         if settings.hookless:
             # With no hook the interpreter's frames are counted by sys.monitoring, and CPython instruments a code
             # object - which allocates - the first time it starts after that was switched on. The function that ends

@@ -1,0 +1,69 @@
+"""
+Relocations are asm's lingua franca: an instruction (or data) field whose final value depends on where something else
+ends up. The same records drive the object-file writers (which serialize them for the system linker) and the in-memory
+resolver (the JIT path).
+
+A relocation kind is a per-arch *concept* ('26-bit call branch', 'page-relative high 21 bits', ...); the per-format
+writers map concepts onto concrete ELF/Mach-O relocation types. Targets are either symbol names (resolved by a linker or
+an address map) or - transiently, inside a not-yet-placed Fragment - fragment-local Labels, which are rewritten to
+symbol-plus-addend form when the fragment is placed into a Module.
+"""
+import dataclasses as dc
+import enum
+import typing as ta
+
+from ..utils.dataclasses import replace
+from ..utils.enum import Enum
+from .labels import Label
+
+
+RelocationTarget: ta.TypeAlias = str | Label
+
+
+##
+
+
+class RelocationKind(Enum):
+    """Empty shared base; each arch defines its own member-bearing subclass."""
+
+
+##
+
+
+class SymbolRefModifier(Enum):
+    """
+    How an instruction operand refers to a symbol - the arch-textual `@page` / `:lo12:` / `@plt` style operators.
+    Which modifiers are legal where is the per-arch encoders' business; they map (modifier, instruction context) to
+    a concrete RelocationKind, and reject anything else.
+    """
+
+    PLAIN = enum.auto()        # direct reference (calls, jumps, data)
+    PAGE = enum.auto()         # arm64 adrp page-high bits
+    PAGEOFF = enum.auto()      # arm64 :lo12: / @pageoff low 12 bits
+    GOT_PAGE = enum.auto()     # arm64 GOT entry page
+    GOT_PAGEOFF = enum.auto()  # arm64 GOT entry page offset
+    GOTPCREL = enum.auto()     # amd64 pc-relative GOT entry load
+    PLT = enum.auto()          # amd64 @plt call
+
+
+@dc.dataclass(frozen=True)
+class SymbolRef:
+    """An operand-level reference to a symbol by name (verbatim - no platform decoration is ever applied)."""
+
+    name: str
+    addend: int = 0
+    modifier: SymbolRefModifier = SymbolRefModifier.PLAIN
+
+
+@dc.dataclass(frozen=True)
+class Relocation:
+    offset: int
+    kind: RelocationKind
+    target: RelocationTarget
+    addend: int = 0
+
+    def shifted(self, delta: int) -> Relocation:
+        return replace(self, offset=self.offset + delta)
+
+    def retargeted(self, target: RelocationTarget, *, addend_delta: int = 0) -> Relocation:
+        return replace(self, target=target, addend=self.addend + addend_delta)

@@ -21,7 +21,7 @@ def test_the_hottest_queued_code_compiles_first() -> None:
     ns = _make(30)
     colds = [ns[f'cold{i}'] for i in range(30)]
     hot = ns['hot']
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for f in colds:
             f(1)  # each queued, in this order, ahead of hot
         for _ in range(1000):

@@ -6,11 +6,10 @@ An *engine* is a way to turn a code object into native code behind the session's
 engine each compile request it takes off the queue; what a request means - a first compile, a recompile the
 runtime's counters asked for - and what to do about it is the engine's business.
 
-    paal.install(engine='hir')
+    paal.install()                 # the default engine: 'hir'
+    paal.install(engine='rote')    # another engine
 
-The built-in engine - the baseline compiler and the optimizing compiler that recompiles what the baseline profiled
-(paal.baseline) - is the one a session gets when it names none, and an engine like the others (docs/84): named
-here, and imported when first asked for, so that one nobody installs costs nothing and is not even loaded.
+Engines are imported lazily when first asked for, so an engine nobody installs costs nothing and is not even loaded.
 """
 import importlib
 import types
@@ -22,6 +21,9 @@ if ta.TYPE_CHECKING:
 
 
 ##
+
+
+DEFAULT_ENGINE = 'hir'
 
 
 class Engine(ta.Protocol):
@@ -48,9 +50,8 @@ class Engine(ta.Protocol):
 
 # name -> 'module:attribute' of a zero-argument callable that makes the engine
 _ENGINES: dict[str, str] = {
-    'builtin': 'paal.baseline.engine:BuiltinEngine',
-    'rote': 'paal.rote.engine:RoteEngine',
     'hir': 'paal.hir.runtime.engine:HirEngine',
+    'rote': 'paal.rote.engine:RoteEngine',
 }
 
 _MADE: dict[str, Engine] = {}

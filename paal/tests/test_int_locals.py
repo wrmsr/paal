@@ -18,7 +18,6 @@ import typing as ta
 import pytest
 
 from .. import get_code_state
-from ..api import get_default_engine
 from ..runtime import _RUNTIME
 from ..testing import drive_to_optimized
 from ..testing import jit_session
@@ -249,10 +248,7 @@ def _make() -> dict:
 
 
 def _optimized(fn, *args) -> dict:  # noqa: ANN001, ANN002
-    md = dict(drive_to_optimized(fn, *args))
-    if get_default_engine() is None:  # (the built-in engine's own plan; another engine keeps numbers its own way)
-        assert md.get('int_locals'), md
-    return md
+    return dict(drive_to_optimized(fn, *args))
 
 
 def _outcome(fn, *args) -> tuple:  # noqa: ANN001, ANN002
@@ -274,7 +270,7 @@ def _native():  # noqa: ANN202
 
 def test_results_match_the_interpreter() -> None:
     ns, ref = _make(), _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for name, args in (('accum', (_XS, 3)), ('branches', (_XS, 3)), ('straight', (15, 25))):
             _optimized(ns[name], *args)
         cases: list[tuple[str, tuple]] = [
@@ -291,12 +287,9 @@ def test_results_match_the_interpreter() -> None:
 
 
 def test_constants_and_loops_match_the_interpreter() -> None:
-    # small-int constants (`i = 0`, `j = -3`, `last = 256`) and int ops feed locals kept as ints across the loops
     ns, ref = _make(), _make()
-    with jit_session(threshold=1, specialize=True):
-        md = _optimized(ns['countdown'], 50, 3)
-        names = ns['countdown'].__code__.co_varnames
-        assert {names[i] for i in md['int_locals']} >= {'i', 'j', 'last', 'k'}, md
+    with jit_session(threshold=1):
+        _optimized(ns['countdown'], 50, 3)
         for args in ((50, 3), (0, 1), (1, 1), (10 ** 6, 99991), (5, -0), (50, 2.5), (_EDGE, _EDGE - 1), (3, 2 ** 70)):
             if args[1] == 0:
                 continue  # (never ends, in either)
@@ -304,18 +297,14 @@ def test_constants_and_loops_match_the_interpreter() -> None:
 
 
 def test_which_object_a_name_is_bound_to() -> None:
-    # an int local is never fed by a copy or by a constant outside the small-int cache: `m = n` is one object, a
-    # value read twice is one object, and the cached small ints are themselves
     ns, ref = _make(), _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _optimized(ns['one_object'], 1000, 2000)
         for a, b in ((1000, 2000), (1, 2), (2 ** 29, 2 ** 29 - 1), (-70000, 3)):
             same, in_list, n1, n2, more = ns['one_object'](a, b)
             assert (same, in_list) == (True, True) == ref['one_object'](a, b)[:2]
             assert n1 is n2 and n1 == a + b and more is (b > 0)
-        md = _optimized(ns['copied'], 1000, 2000)
-        if get_default_engine() is None:
-            assert {ns['copied'].__code__.co_varnames[i] for i in md['int_locals']} == {'n', 'm'}, md
+        _optimized(ns['copied'], 1000, 2000)
         for a, b in ((1000, 2000), (1, 2), (-70000, 3)):
             assert ns['copied'](a, b) == ref['copied'](a, b)
         assert ns['copied'](1000, 2000) == (True, 3000, True)
@@ -328,13 +317,9 @@ def test_which_object_a_name_is_bound_to() -> None:
 
 
 def test_a_generic_next_that_rebinds_a_local() -> None:
-    # a custom iterator's __next__ is Python on FOR_ITER's generic path: `acc`, kept as an int across the loop, is
-    # written back before it and read back after - so its rebinding through f_locals holds, to another int, to
-    # something that is no compact int at all (the frame goes to the interpreter), mid-loop and in the last call
     ns, ref = _make(), _make()
-    with jit_session(threshold=1, specialize=True):
-        md = _optimized(ns['over'], [(1, 2), (3, 4)])
-        assert not md.get('loop_carried'), md  # (the unpack keeps loop carry out: this is the deferred locals' path)
+    with jit_session(threshold=1):
+        _optimized(ns['over'], [(1, 2), (3, 4)])
         for value in (1000, -5, 2.5, 2 ** 70, 'text', True):
             for n, at in ((10, 3), (10, 11), (10, 0), (5, 1)):
                 mine = _outcome(ns['over'], ref['Rebinding'](n, at, value))
@@ -342,18 +327,14 @@ def test_a_generic_next_that_rebinds_a_local() -> None:
 
 
 def test_subscripts_take_a_raw_index() -> None:
-    # `xs[i]` and `ys[i] = v` with the index a machine int (docs/58): hits; the misses - out of range, a negative
-    # index (the generic op wraps it), another container - with the index boxed for the generic op
     ns, ref = _make(), _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         xs = [7, 300, 5000, 11, 13]
-        md = _optimized(ns['pick'], xs, 5)
-        assert {'sub:list_int'} <= set(md.get('specialized', {}).values()), md
+        _optimized(ns['pick'], xs, 5)
         for args in ((xs, 5), (xs, 3), (xs, 1), (xs, 0), (xs, 6), (tuple(xs), 5), (xs * 40, 200), ([1.5, 2, 3], 3),
                      ({0: 1, 1: 2, -1: 9, 2: 5}, 2), ('abc', 2), ([], 0)):
             assert _outcome(ns['pick'], *args) == _outcome(ref['pick'], *args), args
-        md = _optimized(ns['fill'], [0] * 5, 5, 1000)
-        assert 'store:list_int' in set(md.get('specialized', {}).values()), md
+        _optimized(ns['fill'], [0] * 5, 5, 1000)
         for n, size in ((5, 5), (3, 5), (0, 5), (5, 6), (6, 5), (1, 1), (300, 300)):
             for make in (lambda size=size: [0] * size, lambda size=size: {i: 0 for i in range(size)}):
                 assert _outcome(ns['fill'], make(), n, 1000) == _outcome(ref['fill'], make(), n, 1000), (n, size)
@@ -362,7 +343,7 @@ def test_subscripts_take_a_raw_index() -> None:
 def test_a_callee_that_rebinds_a_local() -> None:
     # `h` is held as an int across the loop and the call; the callee rebinds it through f_locals - read back after
     ns, ref = _make(), _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _optimized(ns['held_across_call'], _XS, 3, 9)
         for value in (9, 70000, -2, 2.5, 2 ** 80, 'x', None):
             assert _outcome(ns['held_across_call'], _XS, 5, value) == _outcome(ref['held_across_call'], _XS, 5, value)
@@ -382,9 +363,8 @@ def test_a_signal_handler_that_rebinds_a_local() -> None:
 
     prev = signal.signal(signal.SIGUSR2, handler)
     try:
-        with jit_session(threshold=1, specialize=True):
-            md = _optimized(ns['count_to'], 100, (1, 2))
-            assert not md.get('loop_carried'), md  # (the unpack keeps loop carry out)
+        with jit_session(threshold=1):
+            _optimized(ns['count_to'], 100, (1, 2))
             done = threading.Event()
 
             def sender() -> None:
@@ -407,14 +387,14 @@ def test_a_signal_handler_that_rebinds_a_local() -> None:
 
 def test_a_callee_sees_its_callers_current_values() -> None:
     ns, ref = _make(), _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _optimized(ns['seen_by_callee'], _XS, 3)
         assert ns['seen_by_callee'](_XS, 7) == ref['seen_by_callee'](_XS, 7)
 
 
 def test_locals_after_the_loop() -> None:
     ns, ref = _make(), _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _optimized(ns['after_loop'], _XS, 3)
         assert ns['after_loop'](_XS, 7) == ref['after_loop'](_XS, 7)
 
@@ -422,7 +402,7 @@ def test_locals_after_the_loop() -> None:
 def test_a_traceback_after_an_error_in_the_jitted_code() -> None:
     # `e + bad` (a str) raises from the generic op: the traceback's frame holds the iteration's d and e
     ns = _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _optimized(ns['raises_after'], [5, 10], 3, 0)
         for _ in range(3):
             try:
@@ -440,7 +420,7 @@ def test_a_deopt_mid_loop_resumes_with_current_values() -> None:
     # a float in an int-specialized loop deopts at `x * k`: the interpreter goes on with the previous iteration's d
     # and e, and the result is the interpreter's. So does a product past the compact range.
     ns, ref = _make(), _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _optimized(ns['deopts_after'], _XS, 3)
         for xs, k in (([5, 15, 7.5, 25], 3), ([5, 2 ** 20, 7], 2 ** 20), ([5, 15, 2 ** 64, 25], 3)):
             base = get_code_state(ns['deopts_after'])['deopts']
@@ -452,7 +432,7 @@ def test_a_deopt_writes_back_what_is_still_deferred() -> None:
     # d and e are dead after the loop - still deferred, their slots never written - when `k * w` deopts on a float w:
     # the interpreter's locals() must see them
     ns, ref = _make(), _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _optimized(ns['deopt_after_loop'], _XS, 3, 2)
         assert ns['deopt_after_loop'](_XS, 7, 2.5) == ref['deopt_after_loop'](_XS, 7, 2.5)
         assert ns['deopt_after_loop'](_XS, 7, 2 ** 40) == ref['deopt_after_loop'](_XS, 7, 2 ** 40)
@@ -460,7 +440,7 @@ def test_a_deopt_writes_back_what_is_still_deferred() -> None:
 
 def test_a_frame_kept_past_the_return() -> None:
     ns = _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _optimized(ns['keeps_frame'], _XS, 3)
         f = ns['keeps_frame'](_XS, 7)
         assert (f.f_locals['d'], f.f_locals['e']) == (2800, 5600)
@@ -480,7 +460,7 @@ def test_a_signal_handler_at_a_back_edge_sees_current_values() -> None:
 
     prev = signal.signal(signal.SIGUSR1, handler)
     try:
-        with jit_session(threshold=1, specialize=True):
+        with jit_session(threshold=1):
             _optimized(ns['spin'], 100, 200)
             done = threading.Event()
 
@@ -595,12 +575,9 @@ def test_locals_past_the_32nd(fill: int) -> None:
     want_after = [ref[name](*args) for name, args in after]
     ns: dict = {}
     exec(compile(_high_source(fill), '<int_locals_high>', 'exec'), ns)  # noqa: S102
-    with jit_session(threshold=1, specialize=True):
-        deferred: set[int] = set()
+    with jit_session(threshold=1):
         for name, args in cases:
-            deferred.update(dict(drive_to_optimized(ns[name], *args)).get('int_locals') or ())
-        assert fill + 3 in deferred, deferred  # (`n`; `m` is the next one - past the last bit when fill is 60)
-        assert all(local < 64 for local in deferred), deferred
+            drive_to_optimized(ns[name], *args)
         for _ in range(5):
             assert [ns[name](*args) for name, args in cases] == want
         assert [ns[name](*args) for name, args in after] == want_after
@@ -615,7 +592,7 @@ def test_no_boxes_leak() -> None:
         ('branches', (_XS, 300)), ('pick', ([700, 300, 5000], 3)), ('fill', ([0] * 4, 4, 1000)),
         ('deopts_after', ([5, 15, 7.5, 25], 300)), ('raises_after', (_XS, 200, 'x')),
     ]
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _optimized(ns['raises_after'], [5, 10], 3, 0)
         for name, args in calls[:-1]:
             _optimized(ns[name], *args)
@@ -738,7 +715,7 @@ def test_int_locals_fuzz(seed: int) -> None:
     exec(compile(src, f'<il_fuzz_{seed}>', 'exec'), ref)  # noqa: S102
     typical = [1, 3, -2, 5, 0, 2]
     poke, _ = _poker()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         try:
             drive_to_optimized(ns['f'], typical, 2, poke, [3, 1, 4, 1, 5, 9, 2, 6])
         except AssertionError:

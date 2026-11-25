@@ -4,12 +4,10 @@ type's version guarded, the index inside the tuple's size - at a caller's LOAD_A
 body. The groundwork for treating a NamedTuple as a record of known fields. Every way out against the interpreter.
 """
 import collections
-import time
 import typing as ta
 
 import pytest
 
-from .. import get_compiled_metadata
 from ..testing import drive_to_optimized
 from ..testing import jit_session
 from ..testing import native_backend
@@ -68,16 +66,15 @@ def _native():  # noqa: ANN202
 
 def test_fields_are_read_by_index() -> None:
     vs = [V(float(i), 1.0) for i in range(30)]
-    with jit_session(threshold=1, specialize=True):
-        md = drive_to_optimized(reads, vs)
-        assert any(e.tuple_index >= 0 for e in (md.get('attr_cache') or {}).values()), md
+    with jit_session(threshold=1):
+        drive_to_optimized(reads, vs)
         assert reads(vs) == sum(i - 1.0 for i in range(30))
         short = tuple.__new__(V, (5.0,))  # shorter than its fields: _tuplegetter's IndexError
         assert _outcome(reads, [*vs[:3], short]) == ('IndexError', 'tuple index out of range')
         assert _outcome(reads, [*vs[:3], (1.0, 2.0)])[0] == 'AttributeError'  # a plain tuple: no field
         assert _outcome(reads, [*vs[:3], ta.cast('ta.Any', P(1.0, 2.0, 3.0))])[0] == 'AttributeError'
 
-        md = drive_to_optimized(pick, P(1, 2, 3))
+        drive_to_optimized(pick, P(1, 2, 3))
         assert pick(P(1, 2, 3)) == (1, 2, 3)
         assert pick(Overriding(1, 2, 3)) == (1, 'property', 3)  # another type at the site: its version
         assert _outcome(pick, tuple.__new__(P, (1, 2))) == ('IndexError', 'tuple index out of range')
@@ -91,7 +88,7 @@ def test_a_field_replaced_on_the_class_after_compiling() -> None:
     def get(q):  # noqa: ANN001, ANN202
         return q.u + q.w
 
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         drive_to_optimized(get, Q(1, 2))
         assert get(Q(1, 2)) == 3
         original = Q.u
@@ -105,15 +102,10 @@ def test_a_field_replaced_on_the_class_after_compiling() -> None:
 
 def test_an_inlined_method_reads_fields() -> None:
     vs = [V(float(i), 2.0) for i in range(30)]
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for _ in range(60):
             vs[0].norm2()
-        md = dict(drive_to_optimized(norms, vs))
-        deadline = time.monotonic() + 60.0
-        while (md.get('inline_pending') or not md.get('inlined')) and time.monotonic() < deadline:
-            norms(vs)
-            md = dict(get_compiled_metadata(norms) or {})
-        assert md.get('inlined'), md
+        drive_to_optimized(norms, vs)
         assert norms(vs) == sum(i * i + 4.0 for i in range(30))
         short = tuple.__new__(V, (3.0,))
         assert _outcome(norms, [*vs[:2], short]) == ('IndexError', 'tuple index out of range')

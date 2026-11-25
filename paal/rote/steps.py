@@ -5,7 +5,7 @@ The interpreter against the rote engine in instructions executed, on the workloa
     python -m paal.rote.steps glue2 game       those suites
     python -m paal.rote.steps glue attr_sum    one workload of a suite
     --jobs N                                   workloads at a time (1 unless said: the counts do not depend on it)
-    --engine builtin                           the built-in engine in rote's place (its optimizing tier, settled):
+    --engine hir                               the hir engine in rote's place (its optimizing tier, settled):
                                                what a change to the shared lowering, runtime or back end did to it
     --where                                    instead: for each workload, where the engine's instructions are -
                                                the generated functions and the C functions, by name
@@ -53,10 +53,7 @@ def _prepare(
         fn, a = _bench._make(src, arg)  # noqa: SLF001
         _bench._settle(fn, a)  # noqa: SLF001
         if engine:
-            if engine == 'builtin':
-                install(threshold=THRESHOLD, specialize=True)
-            else:
-                install(threshold=THRESHOLD, engine='rote')
+            install(threshold=THRESHOLD, engine=engine if isinstance(engine, str) else 'rote')
             for _ in range(40):
                 before = _RUNTIME.compiles
                 _bench._settle(fn, a)  # noqa: SLF001
@@ -104,7 +101,7 @@ def main(argv: ta.Sequence[str]) -> None:
         at = args.index('--engine')
         engine = args[at + 1]
         del args[at:at + 2]
-        if engine not in ('rote', 'builtin'):
+        if engine not in ('rote', 'hir'):
             raise SystemExit(__doc__)
     where = '--where' in args
     if where:

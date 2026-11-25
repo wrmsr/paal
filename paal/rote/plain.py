@@ -1,14 +1,14 @@
 """
-The instructions outside the adaptive families that rote lowers itself, where the baseline's generic lowering of one
-calls into C for what ceval does inline. Everything not here is the baseline's.
+The instructions outside the adaptive families that rote lowers itself, where the generic lowering calls into C for
+what ceval does inline. Everything not here falls through to paal.rote.lowering.
 """
 import typing as ta
 
-from ..baseline.lowering import Env
 from ..bytecode.decoding import DecodedInstr
 from ..mir.nodes import Ty
 from .host import Host
 from .layout import L
+from .lowering import Env
 
 
 ##

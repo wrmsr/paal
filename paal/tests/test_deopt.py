@@ -10,15 +10,20 @@ prefix plus the ceval-resumed remainder produce exactly the interpreter's result
 and exceptions.
 """
 import dis
-import time
 
 import pytest
 
 from .. import _rt
-from .. import get_compiled_metadata
 from .. import install
 from .. import shutdown
-from ..baseline.codegen import codegen
+from ..bytecode.decoding import decode
+from ..codeinfo import CodeInfo
+from ..cpy.pipeline import legalize
+from ..mir.backend import assemble
+from ..rote.lowering import lower
+from ..symbols import SymbolTable
+from ..targets import get_native_target
+from ..testing import drive_to_optimized
 from ..testing import recursion_limit
 from ..testing import wait_compiled
 
@@ -41,12 +46,25 @@ class _Attached:
         self._deopt_at = frozenset(deopt_at)
 
     def __enter__(self):  # noqa: ANN204
-        cg = codegen(self._fn.__code__, deopt_at=self._deopt_at)
-        mem = _rt.CodeMemory(len(cg.code))
-        mem.write(0, cg.code)
+        code = self._fn.__code__
+        ci = CodeInfo.from_raw(_rt.get_code_info(code))
+        helpers = SymbolTable(_rt.get_helper_addrs())
+        decoded = decode(code, refuse_instrumented=False)
+        ir = lower(
+            decoded,
+            nlocalsplus=ci.nlocalsplus,
+            helpers=helpers,
+            consts=code.co_consts,
+            names=code.co_names,
+            deopt_at=self._deopt_at,
+        )
+        mir = legalize(ir, helpers, inline_refcounts=False)
+        machine = assemble(mir, get_native_target().arch)
+        mem = _rt.CodeMemory(len(machine))
+        mem.write(0, machine)
         mem.make_executable()
         _rt.install(threshold=10 ** 9)
-        _rt.attach_code(self._fn.__code__, mem, 0, {})
+        _rt.attach_code(code, mem, 0, {})
         return self._fn
 
     def __exit__(self, *exc) -> None:  # noqa: ANN002
@@ -153,17 +171,9 @@ def test_callee_deopt_keeps_caller_frame_chain() -> None:
         v = callee(o, o)   # a float o deopts the int-specialized callee to ceval mid-call
         return v / 0       # then the caller raises: its hook NULL path materializes the (must-be-live) frame chain
 
-    install(threshold=1, specialize=True)
+    install(threshold=1)
     try:
-        deadline = time.monotonic() + 60.0
-        while time.monotonic() < deadline:  # drive callee to the optimizing tier (int-specialized)
-            for _ in range(30):
-                callee(1, 2)
-            md = get_compiled_metadata(callee)
-            if md is not None and md.get('kind') == 'optimized':
-                break
-            time.sleep(0.01)
-        assert (get_compiled_metadata(callee) or {}).get('kind') == 'optimized'
+        drive_to_optimized(callee, 1, 2)
         for _ in range(5):
             with pytest.raises(ZeroDivisionError):
                 caller(1)

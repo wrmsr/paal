@@ -55,7 +55,7 @@ def test_a_tuple_literal_is_tracked_as_the_interpreter_tracks_it() -> None:
             assert _tracked(fresh()) == want_fresh
 
     build, fresh = _functions()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         drive_to_optimized(build, *args)
         drive_to_optimized(fresh)
         for _ in range(5):

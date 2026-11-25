@@ -29,9 +29,8 @@ class Diagnostics:
     dump_asm: bool = False      # ... and its asm
     comments: bool = False      # annotate the IL and asm (docs/47)
     attr_misses: bool = False   # count LOAD_ATTR sites that take the generic path, per (code, offset) (docs/50)
-    generic_ops: bool = False   # compile a count into every generic lowering: which sites run generic (docs/54)
-    il_text: bool = False       # hand pyqbe the IL as text, through its parser, not as records: the same code (docs/56)
-    asm_text: bool = False      # hand pyasm the asm as text, through its text frontend: the same code (docs/57)
+    il_text: bool = False       # hand qbe the IL as text, through its parser, not as records: the same code (docs/56)
+    asm_text: bool = False      # hand asm the asm as text, through its text frontend: the same code (docs/57)
 
     @property
     def any(self) -> bool:
@@ -153,34 +152,6 @@ def attr_misses(*, reset: bool = False) -> list[AttrMiss]:
         line = next((pos[0] for off, _end, pos in _positions(code) if off == offset), None) or code.co_firstlineno
         out.append(AttrMiss(code.co_qualname, code.co_filename, line, offset, name, count, cached))
     out.sort(key=lambda m: -m.misses)
-    return out
-
-
-class GenericOp(ta.NamedTuple):
-    """One site of optimized code whose generic lowering ran (docs/54): where, which opcode, how often."""
-
-    qualname: str
-    filename: str
-    line: int
-    offset: int
-    opname: str
-    runs: int  # (not `count`: a NamedTuple's tuple.count)
-
-
-def generic_ops(*, reset: bool = False) -> list[GenericOp]:
-    """The generic-op census so far (code compiled under `generic_ops`), most frequent first."""
-
-    import dis  # noqa: PLC0415
-
-    from . import _rt  # noqa: PLC0415
-
-    counts: dict[tuple[types.CodeType, int], int] = _rt.get_generic_ops(reset)
-    out: list[GenericOp] = []
-    for (code, offset), count in counts.items():
-        opname = next((i.opname for i in dis.get_instructions(code) if i.offset == offset), '?')
-        line = next((pos[0] for off, _end, pos in _positions(code) if off == offset), None) or code.co_firstlineno
-        out.append(GenericOp(code.co_qualname, code.co_filename, line, offset, opname, count))
-    out.sort(key=lambda g: -g.runs)
     return out
 
 

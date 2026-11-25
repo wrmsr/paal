@@ -12,7 +12,6 @@ import traceback
 import pytest
 
 from .. import get_compiled_metadata
-from ..api import get_default_engine
 from ..testing import drive_to_optimized
 from ..testing import jit_session
 from ..testing import native_backend
@@ -98,11 +97,9 @@ def _hot(fn, *args) -> dict:  # noqa: ANN001, ANN002
 def test_an_instance_call_is_made_as_its_types_method() -> None:
     ns = _ns()
     a = ns['Adder'](5)
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         assert ns['call1'](a, 1) == 16
-        md = _hot(ns['call1'], a, 1)
-        if get_default_engine() is None:
-            assert md.get('dunder_calls'), md.get('kind')
+        _hot(ns['call1'], a, 1)
         before = a.calls
         assert ns['call1'](a, 2) == 17
         assert ns['call2'](a, 2, 3) == 10
@@ -112,7 +109,7 @@ def test_an_instance_call_is_made_as_its_types_method() -> None:
 def test_another_type_at_the_site_is_still_called_right() -> None:
     ns = _ns()
     a = ns['Adder'](5)
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _hot(ns['call1'], a, 1)
         assert ns['call1'](ns['Other'](), 7) == ('other', 7, 10)
         assert ns['call1'](ns['Static'](), 7) == ('static', 7)
@@ -125,7 +122,7 @@ def test_another_type_at_the_site_is_still_called_right() -> None:
 def test_a_call_reassigned_on_the_class_is_seen() -> None:
     ns = _ns()
     a = ns['Adder'](5)
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _hot(ns['call1'], a, 1)
         assert ns['call1'](a, 1) == 16
         ns['Adder'].__call__ = lambda self, x, y=0: ('new', x, y)
@@ -138,7 +135,7 @@ def test_a_call_reassigned_on_the_class_is_seen() -> None:
 def test_a_call_set_on_the_instance_is_not() -> None:
     ns = _ns()
     a = ns['Adder'](5)
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _hot(ns['call1'], a, 1)
         a.__call__ = lambda x: 'instance'   # (a special method is looked up on the type)
         assert ns['call1'](a, 1) == 16
@@ -151,7 +148,7 @@ def test_the_wrong_number_of_arguments_is_the_interpreters_error() -> None:
         a(1, 2, 3)
     except TypeError as e:
         expect = str(e)
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _hot(ns['call2'], a, 1, 2)
 
         def three(f):  # noqa: ANN001, ANN202
@@ -170,7 +167,7 @@ def test_the_wrong_number_of_arguments_is_the_interpreters_error() -> None:
 def test_an_exception_out_of_it_has_its_frame() -> None:
     ns = _ns()
     r = ns['Raiser']()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _hot(ns['call1'], ns['Adder'](1), 1)
         for _ in range(300):
             with pytest.raises(KeyError):
@@ -186,7 +183,7 @@ def test_a_keyword_call_and_a_generator_call() -> None:
     ns = _ns()
     a = ns['Adder'](5)
     g = ns['Gen']()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _hot(ns['call_kw'], a, 1)
         assert ns['call_kw'](a, 2) == 8
         _hot(ns['call_gen'], g, 4)

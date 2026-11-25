@@ -45,7 +45,6 @@ import ctypes
 import typing as ta
 
 from .. import _rt
-from ..baseline.lowering import Env
 from ..bytecode.decoding import DecodedInstr
 from ..mir.nodes import Temp
 from ..mir.nodes import Ty
@@ -53,6 +52,7 @@ from ..mir.nodes import Value
 from ..utils import check
 from . import dsl
 from .host import Host
+from .lowering import Env
 from .stubs import ASKS
 from .stubs import BACKOFF_BITS
 from .stubs import EXIT_BUDGET

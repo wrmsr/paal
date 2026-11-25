@@ -39,7 +39,7 @@ def test_a_function_longer_than_the_recursion_limit_is_deep_compiles() -> None:
     want = f(7, [1])
     assert want == sum((1 + i) * lines for i in range(7))
     # (the limit CPython starts with, whatever a test before this one left: a compile thread has the program's)
-    with recursion_limit(1000), jit_session(threshold=1, specialize=True):
+    with recursion_limit(1000), jit_session(threshold=1):
         for _ in range(3):
             assert f(7, [1]) == want
         assert wait_compiled(f, timeout=300) == 'READY', get_code_state(f)

@@ -127,10 +127,10 @@ def test_constants_returned_and_stored_match_the_interpreter() -> None:
     if not native_backend():
         pytest.skip('no native backend for this arch')
     ns, ref = _make(), _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for fn, args in (('consts', (0,)), ('make', ()), ('nested', ()), ('default', ({}, 'k'))):
             md = drive_to_optimized(ns[fn], *args)
-            assert md.get('kind') == 'optimized', fn
+            assert md.get('kind') == 'hir', fn
         drive_to_optimized(ns['C'].__init__, ns['C']())
         for x in range(6):
             assert ns['consts'](x) == ref['consts'](x)

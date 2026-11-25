@@ -35,22 +35,6 @@ class ResolvedCallee(ta.NamedTuple):
     bound: bool
 
 
-def unresolved_callee_sites(
-        fb: Readout,
-        resolve_code: ta.Callable[[int], types.CodeType | None] | None,
-) -> tuple[int, ...]:
-    # the recorded addresses of CALL sites whose feedback settled on one callee that is neither a compiled code, a
-    # live class nor a known builtin: a function not compiled yet (or, rarely, a callee since freed). The runtime
-    # recompiles this code when a code object at such an address compiles (docs/50); it never dereferences them.
-    return tuple(sorted({
-        o.addr
-        for site in fb.readout(resolve_code=resolve_code).values()
-        if site.op in CALLEE_OPS and site.is_monomorphic
-        for o in site.operands
-        if o.code is None and o.type is None and o.builtin is None and o.addr
-    }))
-
-
 def plan_call_callees(
         fb: Readout,
         resolve_code: ta.Callable[[int], types.CodeType | None] | None,

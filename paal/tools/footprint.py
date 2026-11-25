@@ -232,8 +232,8 @@ def _compiled_functions() -> list[tuple[int, int, str, str]]:
 
 
 def _instruction_starts(code: bytes) -> list[int]:
-    from ..pyasm.arches import Arch  # noqa: PLC0415
-    from ..pyasm.disasm.sweeps import disassemble  # noqa: PLC0415
+    from ..asm.arches import Arch  # noqa: PLC0415
+    from ..asm.disasm.sweeps import disassemble  # noqa: PLC0415
 
     arch = Arch.AMD64 if _machine() == 'amd64' else Arch.ARM64
     return [d.address for d in disassemble(arch, code, forensic=True)]
@@ -443,7 +443,7 @@ def _prepare_workload(name: str, requests: int, warm_s: float, jit: bool) -> ta.
         src, arg = REAL_WORKLOADS[name]
         fn, a = bench._make(src, arg)  # noqa: SLF001
         if jit:
-            install(threshold=20, specialize=True, compile_workers=4)
+            install(threshold=20, compile_workers=4)
             end = time.monotonic() + warm_s
             while time.monotonic() < end:
                 fn(a)

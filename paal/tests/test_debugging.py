@@ -103,7 +103,7 @@ def _compile(fn, *args) -> None:  # noqa: ANN001, ANN002
 
 def test_a_jitted_function_called_under_settrace_is_traced() -> None:
     expected = _lines_traced(_work, 1)
-    install(threshold=1, specialize=True)
+    install(threshold=1)
     try:
         _compile(_work, 1)
         assert get_code_state(_work)['state'] == 'READY'
@@ -115,7 +115,7 @@ def test_a_jitted_function_called_under_settrace_is_traced() -> None:
 
 def test_tracing_turned_on_inside_a_running_jitted_frame() -> None:
     expected = _trace_from_inside(1)
-    install(threshold=1, specialize=True)
+    install(threshold=1)
     try:
         _compile(_trace_from_inside, 1)
         assert _trace_from_inside(1) == expected
@@ -126,7 +126,7 @@ def test_tracing_turned_on_inside_a_running_jitted_frame() -> None:
 def test_pdb_steps_through_a_jitted_function() -> None:
     expected = _run_pdb(4)
     assert expected[0] == 82 and any('40' in ln for ln in expected[1]), expected  # pdb printed y in the interpreter
-    install(threshold=1, specialize=True)
+    install(threshold=1)
     try:
         for _ in range(3):
             _run_pdb(4)
@@ -139,7 +139,7 @@ def test_pdb_steps_through_a_jitted_function() -> None:
 def test_sys_monitoring_local_events_reach_a_jitted_code_object() -> None:
     mon = sys.monitoring
     tool = mon.PROFILER_ID
-    install(threshold=1, specialize=True)
+    install(threshold=1)
     try:
         _compile(_work, 2)
         events: list = []
@@ -174,7 +174,7 @@ def test_monitoring_attached_from_another_thread_reaches_a_running_loop() -> Non
 
     mon = sys.monitoring
     tool = 3
-    install(threshold=1, specialize=True)
+    install(threshold=1)
     try:
         _spin([0])
         assert wait_compiled(_spin) == 'READY'
@@ -223,7 +223,7 @@ def test_a_back_edge_deopt_resumes_at_the_jumps_extended_arg() -> None:
     mon = sys.monitoring
     tool = 3
     for _ in range(3):
-        install(threshold=1, specialize=True)
+        install(threshold=1)
         try:
             long_loop(5, [1])
             assert wait_compiled(long_loop) == 'READY'

@@ -1,9 +1,9 @@
 """
-Self-hosting: point the JIT at paal's own dependencies. The code paal is *made of* - pyasm/pyqbe doing bit-twiddling
+Self-hosting: point the JIT at paal's own dependencies. The code paal is *made of* - asm/qbe doing bit-twiddling
 through boxed integers - is exactly the long-running-hot-loop genre it targets, so it should be able to compile and
 correctly run its own internals. This is a deliberately early flag; broader self-coverage grows as op support does.
 
-Targets are real functions from pyasm (the ARM64 immediate encoders - pure integer bit manipulation). Reference results
+Targets are real functions from asm (the ARM64 immediate encoders - pure integer bit manipulation). Reference results
 are computed on the interpreter *before* install, then compared against the jitted results. If a target ever stops
 compiling (a dependency starts using an opcode the baseline doesn't cover yet), that is a genuine coverage-regression
 signal worth surfacing.
@@ -22,11 +22,11 @@ _BITS = [
 ]
 
 
-def test_jits_its_own_pyasm_bit_twiddlers() -> None:
+def test_jits_its_own_asm_bit_twiddlers() -> None:
     if not _native():
         pytest.skip('no native backend for this arch')
 
-    from ..pyasm.arm64.immediates import encode_logical_immediate  # noqa: PLC0415
+    from ..asm.arm64.immediates import encode_logical_immediate  # noqa: PLC0415
 
     # reference on the interpreter, before the JIT is installed
     reference = {}

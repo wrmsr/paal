@@ -22,7 +22,8 @@ again when the bytecode it finds is no longer the bytecode it compiled.
     stubs       the two cold paths every site shares, compiled once: rationing the exits, asking for a look
     uops/       the emitters, one per micro-op, by family
     pins        the definition each emitter was written against (_pins), and the check that it still is
-    host        everything this engine uses of the baseline lowering, in one place
+    host        everything the emitters use of the generic lowering, in one place
+    lowering    eager-localsplus lowering for every non-family instruction and unspecialized fallback
     plain       the few instructions outside the families that it lowers itself
     layout      the offsets and addresses the emitters read (the runtime's, merged)
 
@@ -33,7 +34,7 @@ again when the bytecode it finds is no longer the bytecode it compiled.
     census      which forms a workload's sites have, and what the code weighs
                                                                    python -m paal.rote.census
 
-Everything it shares with the built-in engine - the eval-frame hook and compile queue (_rt), the decoding of a code
-object into blocks and each generic instruction's lowering (paal.baseline), the CPython-specific IR and its expansion
-(paal.cpy), MIR and the pyqbe/pyasm back end - it uses as it finds it.
+Everything it shares with hir - the eval-frame hook and compile queue (_rt), bytecode decoding (paal.bytecode),
+the CPython-specific IR and its expansion (paal.cpy), MIR and the backend - lives in shared packages; rote never
+imports hir.
 """

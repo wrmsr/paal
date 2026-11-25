@@ -70,7 +70,7 @@ def test_binding_shapes_match_the_interpreter() -> None:
     if not native_backend():
         pytest.skip('no native backend for this arch')
     expected = shapes(3)
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         shapes(3)
         assert wait_compiled(shapes) == 'READY'
         drive_to_optimized(shapes, 3)
@@ -88,7 +88,7 @@ def test_defaults_changed_after_tier_up_are_seen() -> None:
     def call(x):  # noqa: ANN001, ANN202
         return f(x), f(x, k=9)
 
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         call(0)
         assert wait_compiled(call) == 'READY'
         drive_to_optimized(call, 0)
@@ -115,7 +115,7 @@ def test_more_parameters_than_the_binder_plans_for() -> None:
     )
     call = ns['call']
     expected = call(5)
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         call(5)
         assert wait_compiled(call) == 'READY'
         drive_to_optimized(call, 5)

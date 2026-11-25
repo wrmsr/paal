@@ -304,7 +304,7 @@ def test_glue_fuzz_matches_the_interpreter(seed: int) -> None:
             drive_to_optimized(fn, _typical(ns, random.Random(data_seeds[1])))
         return {n: [_outcome(ns[n], xs) for xs in inputs(ns)] for n in names}
 
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         if seed % 2:
             # odd seeds run the jitted side on a worker thread: a non-main thread has its own copy of the bytecode,
             # which native frames and their deopts must use (docs/43)
@@ -331,7 +331,7 @@ def test_glue_fuzz_under_threads(seed: int) -> None:
     names = [f'f{k}' for k in range(4)]
     src = _PRELUDE + ''.join(_program(rng, n) for n in names)
     ns: dict = _namespace()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         exec(compile(src, f'<glue-fuzz-threads-{seed}>', 'exec'), ns)  # noqa: S102
         shared = [_typical(ns, random.Random(seed)), _atypical(ns, random.Random(seed + 1))]
         for n in names:
@@ -378,7 +378,7 @@ def test_glue_fuzz_under_chaos(seed: int) -> None:
     ns: dict = _namespace()
     mon = sys.monitoring
     tool = 4
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         exec(compile(src, f'<glue-fuzz-chaos-{seed}>', 'exec'), ns)  # noqa: S102
         shared = [_typical(ns, random.Random(seed)), _atypical(ns, random.Random(seed + 1))]
         for n in names:
@@ -529,7 +529,7 @@ def test_carried_loop_fuzz_matches_the_interpreter(seed: int) -> None:
     ref = fresh()
     expected = {n: [_outcome(ref[n], xs) for xs in inputs] for n in names}
     ns = fresh()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for fn in (ns['leaf'], ns['mid']):
             for _ in range(50):
                 fn(3)

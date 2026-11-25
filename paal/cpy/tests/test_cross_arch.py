@@ -1,18 +1,25 @@
 """
 The runtime ops expand to plain QBE IL, so every target backend must accept what they expand to. Only the native arch
-can run the code here, but both arm64 (linux and darwin, which share pyqbe's arm64 backend) and amd64 must compile and
+can run the code here, but both arm64 (linux and darwin, which share qbe's arm64 backend) and amd64 must compile and
 assemble it: this pushes a corpus of real functions through lowering, the cpy passes and expansion (both refcount
-levels), pyqbe and pyasm for each arch.
+levels), qbe and asm for each arch.
 """
 import collections
 import threading
 import types
+import typing as ta
 
 import pytest
 
-from ...baseline.codegen import codegen
+from ... import _rt
 from ...bytecode.decoding import UnsupportedError
+from ...bytecode.decoding import decode
+from ...codeinfo import CodeInfo
+from ...mir.backend import assemble
+from ...rote.lowering import lower
+from ...symbols import SymbolTable
 from ...targets import Target
+from ..pipeline import legalize
 
 
 def _glue(xs, d, k):  # noqa: ANN001, ANN202
@@ -61,13 +68,22 @@ def _test_corpora() -> list:
     ]
 
 
+def _compile(fn: ta.Any, arch: str, inline_refcounts: bool) -> bytes:
+    code = fn.__code__
+    ci = CodeInfo.from_raw(_rt.get_code_info(code))
+    helpers = SymbolTable(_rt.get_helper_addrs())
+    decoded = decode(code, refuse_instrumented=False)
+    ir = lower(decoded, nlocalsplus=ci.nlocalsplus, helpers=helpers, consts=code.co_consts, names=code.co_names)
+    mir = legalize(ir, helpers, inline_refcounts=inline_refcounts)
+    return assemble(mir, Target(arch, 'linux').arch)
+
+
 @pytest.mark.parametrize('arch', ['arm64', 'amd64'])
 @pytest.mark.parametrize('inline_refcounts', [False, True])
 def test_exception_and_debugger_corpora_compile_for_every_arch(arch: str, inline_refcounts: bool) -> None:
     fns = _test_corpora()
     for fn in fns:
-        cg = codegen(fn.__code__, target=Target(arch, 'linux'), inline_refcounts=inline_refcounts)
-        assert len(cg.code) > 0, fn.__name__
+        assert len(_compile(fn, arch, inline_refcounts)) > 0, fn.__name__
     assert len(fns) >= 30
 
 
@@ -77,9 +93,9 @@ def test_corpus_compiles_for_every_arch(arch: str, inline_refcounts: bool) -> No
     compiled = 0
     for fn in _CORPUS:
         try:
-            cg = codegen(fn.__code__, target=Target(arch, 'linux'), inline_refcounts=inline_refcounts)
+            code = _compile(fn, arch, inline_refcounts)
         except UnsupportedError:
             continue
-        assert len(cg.code) > 0
+        assert len(code) > 0
         compiled += 1
     assert compiled >= 4

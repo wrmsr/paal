@@ -81,11 +81,10 @@ def test_truth_matches_the_interpreter(kind: str) -> None:
         f'<truth-{kind}>', 'exec'), ns)  # noqa: S102
     f = ns['f']
     training = _TRAINING[kind]
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         f(training)
         assert wait_compiled(f) == 'READY'
-        md = drive_to_optimized(f, training)
-        assert any(v == f'tobool:{kind}' for v in (md.get('specialized') or {}).values()), md.get('specialized')
+        drive_to_optimized(f, training)
         assert f(training) == [1 if v else 0 for v in training]
         assert f(_OTHERS) == [1 if v else 0 for v in _OTHERS]
         with pytest.raises(ValueError, match='no truth'):
@@ -95,7 +94,7 @@ def test_truth_matches_the_interpreter(kind: str) -> None:
 def test_a_list_released_by_the_truth_test() -> None:
     if not native_backend():
         pytest.skip('no native backend for this arch')
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         fresh_list_truth(1)
         assert wait_compiled(fresh_list_truth) == 'READY'
         drive_to_optimized(fresh_list_truth, 1)
@@ -124,7 +123,7 @@ def readiness(ready, read_fd, write_fd):
 def test_a_specialized_truth_widened_under_register_pressure() -> None:
     # The poll loop that hung the real program (docs/51): TO_BOOL_INT's 0/1 flag is widened to a long for the bool
     # object's address arithmetic, and in a function with this much live state the flag is spilled - as a word, in
-    # qbe's copy pass's eye, that a long then read back with its neighbour's bits above (pyqbe/patches). `writable`
+    # qbe's copy pass's eye, that a long then read back with its neighbour's bits above (qbe/patches). `writable`
     # was never True; the caller polled forever.
     if not native_backend():
         pytest.skip('no native backend for this arch')
@@ -139,9 +138,8 @@ def test_a_specialized_truth_widened_under_register_pressure() -> None:
         ([(3, rw), (4, select.POLLIN)], 4, 3), ([(3, select.POLLHUP)], 3, 3), ([], 3, 3),
     ]
     expected = [fn(*c) for c in cases]
-    with jit_session(threshold=1, specialize=True):
-        md = drive_to_optimized(fn, *cases[0])
-        assert 'tobool:int' in (md.get('specialized') or {}).values(), md.get('specialized')
+    with jit_session(threshold=1):
+        drive_to_optimized(fn, *cases[0])
         assert [fn(*c) for c in cases] == expected
         with pytest.raises(ValueError, match='not open'):
             fn([(3, select.POLLNVAL)], 3, 3)

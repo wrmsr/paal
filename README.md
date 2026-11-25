@@ -4,12 +4,12 @@ but at regular, appy bread-and-butter code like hotspot. It's zero-dep - everyth
 It's currently comprised of the following root packages:
 - paal - The jit itself - which will eventually absorb the other dirs. It contains the minimal c++ _rt runtime
   extension, as well as all of the currently running machinery and tests.
-- pyqbe - A direct pure-python translation of the c-language qbe compiler backend - this is our chosen mir /
+- qbe - A direct pure-python translation of the c-language qbe compiler backend - this is our chosen mir /
   optimization layer. It was chosen for its extremely small size (relative to other options). Later, as part of its
   integration into paal proper, it will be heavily refactored into 'proper' python - it current inherits a huge amount
   of design decisions that make great sense in c but make no sense in py (even *after* hypothetical jitting) - like bit
   packing fields into ints and such. Ignore this for now!
-- pyasm - A greenfield little pure python assembly toolbox. It's intentionally *not* just a unidirectional
+- asm - A greenfield little pure python assembly toolbox. It's intentionally *not* just a unidirectional
   asm-dsl-for-jits - it's a toolbox, containing instr emission, disassembly, asm parsing/rendering, and partial
   elf/macho writing. Even after being absorbed into paal this will remain a capable in-house toolbox for things like
   debugging and persisted-to-disk caching and such.
@@ -32,13 +32,13 @@ Additionally there are a few git submodules under the ref/ dir for reference:
   greenfield and are different enough from it that almost nothing in there will probably apply, and will probably
   mislead from a better solution to any given problem.
 
-Also, very notably and related to pyqbe's extreme c-ism: there's currently like an iron curtain between
-paal/pyqbe/pyasm: paal whips up *text* that's *parsed* by pyqbe, which then generates *text* that's *parsed* by pyasm,
+Also, very notably and related to qbe's extreme c-ism: there's currently like an iron curtain between
+paal/qbe/asm: paal whips up *text* that's *parsed* by qbe, which then generates *text* that's *parsed* by asm,
 which *then* emits instruction bytes - all within the same cpy process, despite having direct access to each other's
 code. This is hilariously inefficient, and *that is FINE for now*. This firewall is fending off scope creep: while paal
-proper is under its early development and changing a lot, pyqbe (really, qbe itself) is mature and tested, and pyasm is
+proper is under its early development and changing a lot, qbe (really, qbe itself) is mature and tested, and asm is
 even further back in the stack. Eventually these will all be unified and talk directly to each other, but for now paal
-will continue to produce text for pyqbe via its little mir/nodes.py and rendering.py directly mirroring what pyqbe
+will continue to produce text for qbe via its little mir/nodes.py and rendering.py directly mirroring what qbe
 wants. We're only working on paal/ for the foreseeable future!
 
 This is usually developed in sandboxes without great git integration, so most of the dev history is kept in running docs

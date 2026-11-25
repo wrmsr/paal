@@ -117,7 +117,7 @@ def test_exec_shifts() -> None:
 
 
 def test_a_failed_compile_does_not_poison_the_next() -> None:
-    # pyqbe raises where qbe exits: the failed function's blocks must not leak into the next parse
+    # qbe raises where qbe exits: the failed function's blocks must not leak into the next parse
     from ..backend import qbe_to_asm  # noqa: PLC0415
 
     good = render_function(_shift_fn().fn)
@@ -132,7 +132,7 @@ def test_a_failed_compile_does_not_poison_the_next() -> None:
 
 
 def test_concurrent_compiles_are_serialized() -> None:
-    # pyqbe's state is module-global: compiles from several threads at once must each get their own correct output
+    # qbe's state is module-global: compiles from several threads at once must each get their own correct output
     import threading  # noqa: PLC0415
 
     from ..backend import qbe_to_asm  # noqa: PLC0415

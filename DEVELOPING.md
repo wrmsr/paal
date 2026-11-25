@@ -73,7 +73,7 @@ A CPython version bump is: the `ref/cpython` submodule, `paal/pyops`'s extracted
 | the built-in suite under another engine | `./python -m pytest paal/tests --engine hir [--hookless] -q -n 44` | 3 min |
 | ... with direct entries (docs/80; a switch, and off: slower in time) | add `--direct-entries` to either of the two above | |
 | reference counts held on every checked path | `... paal/hir/tests --hir-refs 8` | |
-| without the back ends' suites | `... --skip-backends` (`--skip-pyqbe`, `--skip-pyasm`) | |
+| without the back ends' suites | `... --skip-backends` (`--skip-qbe`, `--skip-asm`) | |
 | lint, types | `make check` (flake8, ruff, mypy - all three: flake8 has its own findings, 320 of them by docs/86 for want of running it) | seconds |
 | mechanical fixes | `./python -m ruff check paal --select I001,F401 --fix` (`make fix`) | |
 | the runtime, after any change to `paal/_rt/*.cc` | `./python setup.py build_ext --inplace` | |
@@ -319,7 +319,7 @@ import, its stderr is discarded, and the whole run dies (docs/84). `"after=@$S/w
 | `./python -m paal.tools.bench [glue\|glue2\|game\|numeric\|real]` | the suites under the built-in tier |
 | `./python x/asyncbench.py` | the asyncio workload (340 warm-up runs: it is 2x slower before it settles). Noise 2-4%. |
 | `./python -m paal.tools.bench_real warmup <program> [--ballast-objects N]` | warm-up, and the pauses another thread sees |
-| `./python -m paal.tools.bench_pyqbe` | the compiler's own speed |
+| `./python -m paal.tools.bench_qbe` | the compiler's own speed |
 
 Say warm-up in the same breath as steady state. And say what was not measured: everything here is one amd64
 container; the owner's Zen 2 has a small front end (taken branches and code bytes cost) and the M4 a huge one
@@ -344,7 +344,7 @@ by a test), `get_compiled_metadata(fn)`, `get_code_state(fn)` (`deopts`, `deopt_
 - A run started in the background of a script (`(nohup validate.sh &)`) has SIGINT and SIGQUIT *ignored*, and so
   has everything it starts; a Python child then installs no SIGINT handler. Tests that interrupt themselves must
   set `signal.default_int_handler` (the two "loop is interruptible" tests do, since docs/81). And a whole-tree
-  run is one session: pyqbe's conftest raises the recursion limit to 100,000 for every worker - a test about
+  run is one session: qbe's conftest raises the recursion limit to 100,000 for every worker - a test about
   recursion depth pins its own with `paal.testing.recursion_limit`. **A test that fails in the whole tree and
   passes alone is not thereby "load"**: look at what the session and the launcher gave it first.
 - Two snapshots must not share an output directory. Give each run absolute output paths of its own.

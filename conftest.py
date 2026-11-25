@@ -1,13 +1,13 @@
 """
 Test-suite switches (repo root, outside the published package - nothing here affects the JIT itself).
 
-The pyqbe and pyasm suites are large, slow, and rarely affected by work on paal proper. Skip them with:
+The qbe and asm suites are large, slow, and rarely affected by work on paal proper. Skip them with:
 
     pytest paal --skip-backends                  # both
-    pytest paal --skip-pyqbe / --skip-pyasm      # one
+    pytest paal --skip-qbe / --skip-asm      # one
 
-or the environment equivalents, for wrappers that can't pass flags: PAAL_TEST_SKIP_BACKENDS=1, PAAL_TEST_SKIP_PYQBE=1,
-PAAL_TEST_SKIP_PYASM=1. Add `-n auto` (pytest-xdist) to run in parallel.
+or the environment equivalents, for wrappers that can't pass flags: PAAL_TEST_SKIP_BACKENDS=1, PAAL_TEST_SKIP_QBE=1,
+PAAL_TEST_SKIP_ASM=1. Add `-n auto` (pytest-xdist) to run in parallel.
 
 The JIT's own tests run under another engine (paal.engines) with:
 
@@ -30,8 +30,8 @@ import pytest
 _ROOT = pathlib.Path(__file__).resolve().parent
 
 _SUITES = {
-    'pyqbe': _ROOT / 'paal' / 'pyqbe',
-    'pyasm': _ROOT / 'paal' / 'pyasm',
+    'qbe': _ROOT / 'paal' / 'qbe',
+    'asm': _ROOT / 'paal' / 'asm',
 }
 
 
@@ -41,9 +41,9 @@ def _env(name: str) -> bool:
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     group = parser.getgroup('paal')
-    group.addoption('--skip-backends', action='store_true', help='skip the pyqbe and pyasm test suites')
-    group.addoption('--skip-pyqbe', action='store_true', help='skip the pyqbe test suite')
-    group.addoption('--skip-pyasm', action='store_true', help='skip the pyasm test suite')
+    group.addoption('--skip-backends', action='store_true', help='skip the qbe and asm test suites')
+    group.addoption('--skip-qbe', action='store_true', help='skip the qbe test suite')
+    group.addoption('--skip-asm', action='store_true', help='skip the asm test suite')
     group.addoption('--engine', default=None, help='run the JIT tests under this engine (paal.engines)')
     group.addoption(
         '--hookless', action='store_true',
@@ -93,10 +93,14 @@ def _engine_skips(engine: str, *, hookless: bool = False) -> set[str]:
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     engine = config.getoption('--engine')
-    if engine is None:
+    hookless = bool(config.getoption('--hookless'))
+    if engine is None and not hookless:
         return
-    skips = _engine_skips(engine, hookless=bool(config.getoption('--hookless')))
-    marker = pytest.mark.skip(reason=f'about the built-in engine, not {engine}')
+    effective = engine or 'hir'
+    skips = _engine_skips(effective, hookless=hookless)
+    if not skips:
+        return
+    marker = pytest.mark.skip(reason=f'not applicable to {effective}' + (' --hookless' if hookless else ''))
     for item in items:
         file = item.nodeid.split('::', 1)[0]
         if item.nodeid in skips or file in skips or item.nodeid.split('[', 1)[0] in skips:

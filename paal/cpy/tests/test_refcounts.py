@@ -111,12 +111,11 @@ def test_optimized_code_keeps_refcounts_balanced() -> None:
     ]
     expected = [fn(*args) for fn, args in calls]
 
-    install(threshold=1, specialize=True)
+    install(threshold=1)
     try:
         def settled(fn: ta.Any) -> bool:
-            # optimized, or a baseline compile with nothing to specialize on (no feedback sites -> never tiers up)
             md = get_compiled_metadata(fn) or {}
-            return md.get('kind') == 'optimized' or (md.get('kind') == 'baseline' and 'feedback' not in md)
+            return md.get('kind') == 'hir'
 
         deadline = time.monotonic() + 120
         while not all(settled(fn) for fn, _ in calls):
@@ -274,7 +273,6 @@ def test_todays_paths_keep_refcounts_balanced() -> None:
     # attribute stores, uncached method loads, inline iteration - the objects each touches must not drift
     if not native_backend():
         pytest.skip('no native backend for this arch')
-    from ...baseline.engine import _RETIER_THRESHOLD  # noqa: PLC0415
     from ...runtime import _RUNTIME  # noqa: PLC0415
     from ...testing import drive_to_optimized  # noqa: PLC0415
     from ...testing import jit_session  # noqa: PLC0415
@@ -301,19 +299,15 @@ def test_todays_paths_keep_refcounts_balanced() -> None:
     ]
     expected = [fn(*args) for fn, args in calls]
 
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for _ in range(60):
             ns['leaf'](1)
             ns['wrap'](1)
         for fn, args in calls:
             drive_to_optimized(fn, *args)
-        # let the bounded re-tiers land before the window (docs/33: an optimized caller whose inlined callee had not
-        # recorded yet recompiles once, after _RETIER_THRESHOLD more calls). A recompile inside the window would show
-        # as drift: the new compile's metadata keeps its classes alive, and the replaced one is retained with the code
-        # object (docs/49) - by design, not a leak of these paths.
-        for _ in range(40):  # until a whole pass compiles nothing (the re-tiers back off, docs/50)
+        for _ in range(40):
             before_compiles = _RUNTIME.compiles
-            for _ in range(_RETIER_THRESHOLD + 16):
+            for _ in range(80):
                 for fn, args in calls:
                     fn(*args)
             wait_jit_idle()

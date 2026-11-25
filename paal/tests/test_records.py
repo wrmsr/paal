@@ -1,18 +1,25 @@
 """
-The ways a function goes from paal through pyqbe to pyasm say the same thing: IL text through pyqbe's parser or IL
-records straight to its Builder (docs/56), and asm text through pyasm's text frontend or pyqbe's asm emitters driving
-pyasm's assemblers (docs/57). For real compiles of every bench program, baseline and optimized, for both arches, with
-comments and without: the records are exactly what pyqbe's parser reads from the text, they render to text the parser
-reads back to the same records, the asm (comments and all) is identical either way, and so is the machine code by
-every route.
+The ways a function goes from paal through qbe to asm say the same thing: IL text through qbe's parser or IL
+records straight to its Builder (docs/56), and asm text through asm's text frontend or qbe's asm emitters driving
+asm's assemblers (docs/57). For real compiles of every bench program, for both arches, with comments and without:
+the records are exactly what qbe's parser reads from the text, they render to text the parser reads back to the same
+records, the asm (comments and all) is identical either way, and so is the machine code by every route.
 """
 import io
 
 import pytest
 
+from .. import _rt
 from .. import get_compiled_metadata
-from ..baseline.codegen import codegen
-from ..feedback import feedback_of
+from ..bytecode.naming import bytecode_notes
+from ..bytecode.naming import sym_name
+from ..cpy.pipeline import legalize
+from ..hir.lowering.mirlowering import Lowerer
+from ..hir.runtime.compiling import INLINE_REFCOUNTS
+from ..hir.runtime.compiling import Inputs
+from ..hir.runtime.compiling import build_graph
+from ..hir.runtime.compiling import made_from
+from ..hir.runtime.tiers import ENTRY
 from ..mir.backend import assemble
 from ..mir.backend import qbe_to_asm
 from ..mir.backend import qbe_to_code
@@ -21,10 +28,10 @@ from ..mir.backend import records_to_code
 from ..mir.render import render_function
 from ..mir.render import render_records
 from ..mir.textstage import assemble_asm
-from ..pyqbe import il
-from ..pyqbe.parse import parse_records
+from ..qbe import il
+from ..qbe.parse import parse_records
 from ..runtime import _RUNTIME
-from ..targets import Target
+from ..symbols import SymbolTable
 from ..testing import jit_session
 from ..testing import native_backend
 from ..tools import bench
@@ -33,64 +40,99 @@ from ..tools import bench
 ##
 
 
-def _callee_feedback(code):
-    return feedback_of(get_compiled_metadata(code))
-
-
-def _mir(fn, arch, monkeypatch, *, comments, optimized):
+def _mir(fn, arch, monkeypatch, *, comments, optimized):  # noqa: ANN001, ANN202
     if comments:
         monkeypatch.setenv('PAAL_COMMENTS', '1')
     else:
         monkeypatch.delenv('PAAL_COMMENTS', raising=False)
-    if not optimized:
-        return codegen(fn.__code__, target=Target(arch, 'linux'), refuse_instrumented=False).mir
-    return codegen(
-        fn.__code__, target=Target(arch, 'linux'), registers=True, specialize=feedback_of(get_compiled_metadata(fn)),
-        callee_feedback=_callee_feedback, resolve_code=_RUNTIME._resolve_code,  # noqa: SLF001
-    ).mir
+    code = fn.__code__
+    if optimized:
+        md = get_compiled_metadata(fn)
+        assert md is not None
+        made = made_from(md, resolve_code=_RUNTIME.resolve_code)
+    else:
+        made = Inputs(tier=ENTRY)
+    graph = build_graph(code, made)
+    helpers = SymbolTable(_rt.get_helper_addrs())
+    lowerer = Lowerer(
+        graph,
+        code,
+        helpers=helpers,
+        name=sym_name(code, made.tier.kind),
+        notes=bytecode_notes(code) if comments else None,
+        header=(
+            f'paal {made.tier.kind} {code.co_qualname}  {code.co_filename}:{code.co_firstlineno}  ({arch})'
+        ) if comments else None,
+        site_plans=made.site_plans,
+    )
+    mir = legalize(lowerer.lower(), helpers, inline_refcounts=INLINE_REFCOUNTS if optimized else False)
+    if comments:
+        mir.meta['symbols'] = {addr: name for name, addr in helpers.items()}
+    return mir
 
 
-def _check_records(mir, label):
+def _check_records(mir, label):  # noqa: ANN001, ANN202
     recs = render_records(mir)
     assert parse_records(io.StringIO(render_function(mir))) == recs, label
     assert parse_records(io.StringIO(il.render(recs))) == recs, label
     return recs
 
 
-def _check_asm(mir, recs, arch, label):
+def _check_asm(mir, recs, arch, label):  # noqa: ANN001, ANN202
     comments = bool(mir.meta.get('comments'))
     asm = records_to_asm(recs, arch, comments=comments)
     assert asm == qbe_to_asm(render_function(mir), arch, comments=comments), label
-    # the code: through the asm text and pyasm's text frontend, and through pyqbe's asm emitters from records and text
     code = assemble_asm(asm, arch, want_asm=False).data
     assert records_to_code(recs, arch) == code, label
     assert qbe_to_code(render_function(mir), arch) == code, label
 
 
 @pytest.mark.parametrize('name', sorted(bench.SUITES['all']))
-def test_records_and_text_compile_the_same(name, monkeypatch):
+def test_records_and_text_compile_the_same(name, monkeypatch):  # noqa: ANN001
     if not native_backend():
-        pytest.skip('no native backend for this arch (the feedback is recorded natively)')
+        pytest.skip('no native backend for this arch')
     src, arg = bench.SUITES['all'][name]
     fn, a = bench._make(src, arg)  # noqa: SLF001
-    with jit_session(threshold=1, specialize=True):
-        bench._wait(fn, kind='optimized', arg=a)  # noqa: SLF001
+    with jit_session(threshold=1):
+        bench._wait(fn, kind='hir', arg=a)  # noqa: SLF001
         for arch in ('amd64', 'arm64'):
             for optimized in (False, True):
-                label = (name, arch, 'optimized' if optimized else 'baseline')
-                # without comments the records are checked against the text; with them, the asm too - the comments'
-                # placement reaches the asm, and the code is the same as without them (test_comments)
+                label = (name, arch, 'hir' if optimized else 'hir_first')
                 _check_records(_mir(fn, arch, monkeypatch, comments=False, optimized=optimized), label)
                 noted = _mir(fn, arch, monkeypatch, comments=True, optimized=optimized)
                 _check_asm(noted, _check_records(noted, label), arch, label)
         assert assemble(noted, 'arm64') == assemble(noted, 'arm64', via_text=True), name
 
 
-def test_a_dump_of_the_records_is_il_pyqbe_compiles_the_same():
-    # the IL dump in the records path is il.render(records): fed back as text, the same code
+def test_a_dump_of_the_records_is_il_qbe_compiles_the_same():  # noqa: ANN201
     ns: dict = {}
     exec('def f(xs):\n    s = 0\n    for x in xs:\n        s += x * 2\n    return s\n', ns)  # noqa: S102
-    mir = codegen(ns['f'].__code__, target=Target('arm64', 'linux'), refuse_instrumented=False).mir
+    code = ns['f'].__code__
+    graph = build_graph(code, Inputs(tier=ENTRY))
+    helpers = SymbolTable(_rt.get_helper_addrs())
+    mir = legalize(Lowerer(graph, code, helpers=helpers, name='f').lower(), helpers, inline_refcounts=False)
     recs = render_records(mir)
+    assert render_function(mir) == il.render(recs)
     for arch in ('amd64', 'arm64'):
         assert qbe_to_asm(il.render(recs), arch) == records_to_asm(recs, arch)
+
+
+def test_normal_hir_jit_compile_never_imports_text_parsers():  # noqa: ANN201
+    import subprocess
+    import sys
+
+    script = """
+import sys
+from paal.hir.runtime.compiling import Inputs, compile_code
+from paal.hir.runtime.tiers import ENTRY
+
+def f(x):
+    return x + 1
+
+cc = compile_code(f.__code__, Inputs(tier=ENTRY))
+assert cc.mem.size > 0
+assert 'paal.qbe.parse' not in sys.modules
+assert 'paal.asm.text.parsing' not in sys.modules
+"""
+    p = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, check=False)
+    assert p.returncode == 0, p.stderr

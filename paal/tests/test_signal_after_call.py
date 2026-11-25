@@ -148,7 +148,7 @@ def _run(ns: dict, name: str, *args: ta.Any) -> tuple[ta.Any, list]:
 def test_the_handler_runs_at_the_call(ns: dict, name: str) -> None:
     want = _run(ns, name)
     assert want[0] not in ('missed', 'returned') and len(want[1]) == 1
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for _ in range(300):
             assert _run(ns, name) == want
         wait_jit_idle()
@@ -159,7 +159,7 @@ def test_the_handler_runs_at_the_call(ns: dict, name: str) -> None:
 def test_in_a_generator(ns: dict) -> None:
     want = _run(ns, 'gen', 3)
     assert [w[0] for w in want[0]] == ['caught'] * 3
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for _ in range(200):
             assert _run(ns, 'gen', 3) == want
         wait_jit_idle()
@@ -171,7 +171,7 @@ def test_in_straight_line_code_the_handler_has_run_by_the_next_statement(ns: dic
     ns['MODE'][0] = 'quiet'
     want = _run(ns, 'straight')
     assert want[0] == (0, 1)
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for _ in range(300):
             assert _run(ns, 'straight') == want
         wait_jit_idle()
@@ -184,7 +184,7 @@ def test_a_handler_that_returns_sees_the_frame_and_may_rebind_a_local(ns: dict, 
     ns['MODE'][0] = mode
     want = _run(ns, 'quiet')
     assert want[0] == ((2.5, 5.0) if mode == 'rebind' else (1.5, 3.0))
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for _ in range(300):
             assert _run(ns, 'quiet') == want
         wait_jit_idle()

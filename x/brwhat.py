@@ -12,8 +12,8 @@ import sys
 
 
 sys.path.insert(0, '.')
-from paal.pyasm.arches import Arch
-from paal.pyasm.disasm.sweeps import disassemble
+from paal.asm.arches import Arch
+from paal.asm.disasm.sweeps import disassemble
 
 
 prefix = sys.argv[1]

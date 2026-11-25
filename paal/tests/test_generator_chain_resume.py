@@ -14,7 +14,7 @@ bottom of the stack that is a crash.
 It takes a recursion limit raised well past the default (the test's own 5,000; here it is out of the way
 altogether): at 1,000 levels the chain fits either way on an 8 MB stack.
 
-It stopped dying when pyqbe began to share stack slots between spilled values (docs/67, "QBE code quality"): the
+It stopped dying when qbe began to share stack slots between spilled values (docs/67, "QBE code quality"): the
 encoder's native frames are a fraction of what they were, and a chain of any depth the interpreter can build on an
 8 MB stack - some 10,000 levels - now fits when resumed natively too. Nothing was fixed: a function whose native
 frame is large still costs more stack to resume than it did to build, and a chain of it would die the same way.

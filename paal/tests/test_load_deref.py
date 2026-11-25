@@ -70,7 +70,7 @@ def _native():  # noqa: ANN202
 def test_every_kind_of_value_and_its_references() -> None:
     ns = _make()
     obj = ns['Obj']()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         read, read_twice, rebind = ns['make'](obj)
         drive_to_optimized(read)
         drive_to_optimized(read_twice)
@@ -95,7 +95,7 @@ def test_every_kind_of_value_and_its_references() -> None:
 
 def test_an_empty_cell_raises_the_interpreters_error() -> None:
     ns, ref = _make(), _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         full = ns['make_empty'](True)
         drive_to_optimized(full)
         assert full() == 1
@@ -123,7 +123,7 @@ def test_threads_rebinding_under_readers() -> None:
     allowed = {id(o) for o in objs}
     stop = threading.Event()
     errors: list = []
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         fns = list(ns['make'](objs[0]))  # [read, read_twice, rebind]
         drive_to_optimized(fns[0])
         drive_to_optimized(fns[1])

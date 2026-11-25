@@ -12,8 +12,10 @@ from .. import _rt
 from .. import get_code_state
 from .. import install
 from .. import shutdown
-from ..baseline.tier import BaselineCompiler
-from ..compiler import CompileFailure
+from ..compiler import CompiledCode
+from ..hir.runtime.compiling import Inputs
+from ..hir.runtime.compiling import compile_code
+from ..hir.runtime.tiers import ENTRY
 
 
 ##
@@ -43,8 +45,8 @@ def _make_class():  # noqa: ANN202
 
 def test_class_body_compiles() -> None:
     body = _class_body_code(_make_class)
-    result = BaselineCompiler().compile(body)
-    assert not isinstance(result, CompileFailure), getattr(result, 'reason', None)
+    result = compile_code(body, Inputs(tier=ENTRY))
+    assert isinstance(result, CompiledCode)
 
 
 def test_class_body_runs_correctly() -> None:

@@ -1,22 +1,9 @@
 """
-paal.hir imports nothing from paal.baseline - and nothing that does.
+paal.hir and paal.rote are independent engines: neither imports the other, directly or transitively.
 
-hir is to replace the baseline package, not stand on it. What both use lives in packages of its own (paal.bytecode,
-paal.sites, paal.opinfo, paal.feedback, paal.cpy, paal.mir). hir was built with two shortcuts - the built-in tier's
-planner called for its plans, and its lowering embedded for every instruction hir had not typed - and this file
-held the list of names that came through them, which could only get shorter: ten, then five (docs/80), then one
-(docs/82), then none (docs/83). What it holds now is that it stays none:
-
-- no module of paal.hir - its tests and their helper included - imports paal.baseline;
-- and no module the engine imports does, however far in: the packages the two engines share are shared, not a
-  way round. (The engine and its test helper; its tests also use the session's tools, paal.tools, which time and
-  soak every engine.)
-
-Nothing is left out of the second (docs/84). Until then one module was: the session's runtime, which imported the
-built-in tiers whichever engine a session ran - they were the first tier under this engine, and where its refusals
-went. This engine has its own first tier now and hands nothing to another; the built-in engine is one engine
-among others, named in the registry (paal.engines) and imported when a session asks for it. A session of this
-engine loads no module of paal.baseline at all, which the last test here checks in a process of its own.
+What both use lives in shared packages (paal.bytecode, paal.opinfo, paal.cpy, paal.mir, paal.runtime, paal.engines).
+Neither engine's source tree reaches the other's package, and a session running either engine loads no module of the
+other.
 """
 import ast
 import os.path
@@ -24,6 +11,7 @@ import subprocess
 import sys
 
 from ... import hir
+from ... import rote
 
 
 ##
@@ -70,59 +58,81 @@ def _imports(path: str) -> set[str]:
     return {m for m in out if m == 'paal' or m.startswith('paal.')}
 
 
-def _is_baseline(module: str) -> bool:
-    return module == 'paal.baseline' or module.startswith('paal.baseline.')
+def _in_pkg(module: str, pkg: str) -> bool:
+    return module == pkg or module.startswith(pkg + '.')
 
 
-def _hir_sources(*, tests: bool) -> list[str]:
-    root = os.path.dirname(os.path.abspath(hir.__file__))
+def _pkg_sources(root_file: str, *, tests: bool) -> list[str]:
+    root = os.path.dirname(os.path.abspath(root_file))
     return [
         os.path.join(where, name)
-        for where, dirs, files in os.walk(root)
+        for where, _dirs, files in os.walk(root)
         if '__pycache__' not in where and (tests or os.path.basename(where) != 'tests')
         for name in files
         if name.endswith('.py')
     ]
 
 
-def test_no_module_of_hir_imports_baseline() -> None:
-    found = {
-        os.path.relpath(path, _PAAL): sorted(m for m in _imports(path) if _is_baseline(m))
-        for path in _hir_sources(tests=True)
-    }
-    assert {rel: names for rel, names in found.items() if names} == {}
-
-
-def test_nothing_hir_imports_reaches_baseline() -> None:
-    # Every module reached from the engine's own - its test helper too, its tests not: they drive it with the
-    # session's tools (paal.tools), which run every engine - and how each was first reached.
+def _transitive_reach(root_file: str) -> dict[str, str | None]:
     reached: dict[str, str | None] = {}
-    work: list[tuple[str, str | None]] = [(_module(path), None) for path in _hir_sources(tests=False)]
+    work: list[tuple[str, str | None]] = [(_module(path), None) for path in _pkg_sources(root_file, tests=False)]
     while work:
         module, via = work.pop()
         if module in reached:
             continue
         path = _path(module)
         if path is None:
-            continue  # (a name imported from a module, not a module)
+            continue
         reached[module] = via
         work.extend((m, module) for m in _imports(path) if m not in reached)
+    return reached
 
-    def chain(module: str) -> str:
-        links = [module]
-        while (via := reached[links[-1]]) is not None:
-            links.append(via)
-        return ' <- '.join(links)
 
-    assert [chain(m) for m in sorted(reached) if _is_baseline(m)] == []
-    # (and the walk went somewhere: the packages hir shares are among what it found, and the session's runtime)
+def _chain(reached: dict[str, str | None], module: str) -> str:
+    links = [module]
+    while (via := reached[links[-1]]) is not None:
+        links.append(via)
+    return ' <- '.join(links)
+
+
+def test_no_module_of_hir_imports_rote_or_baseline() -> None:
+    this_file = os.path.abspath(__file__)
+    found = {
+        os.path.relpath(path, _PAAL): sorted(
+            m for m in _imports(path) if _in_pkg(m, 'paal.rote') or _in_pkg(m, 'paal.baseline'))
+        for path in _pkg_sources(hir.__file__, tests=True)
+        if os.path.abspath(path) != this_file
+    }
+    assert {rel: names for rel, names in found.items() if names} == {}
+
+
+def test_no_module_of_rote_imports_hir_or_baseline() -> None:
+    found = {
+        os.path.relpath(path, _PAAL): sorted(
+            m for m in _imports(path) if _in_pkg(m, 'paal.hir') or _in_pkg(m, 'paal.baseline'))
+        for path in _pkg_sources(rote.__file__, tests=True)
+    }
+    assert {rel: names for rel, names in found.items() if names} == {}
+
+
+def test_nothing_hir_imports_reaches_rote() -> None:
+    reached = _transitive_reach(hir.__file__)
+    assert [_chain(reached, m) for m in sorted(reached) if _in_pkg(m, 'paal.rote')] == []
     assert {
         'paal.sites.calls', 'paal.cpy.builder', 'paal.opinfo.intrinsics', 'paal.mir.nodes', 'paal.runtime',
         'paal.engines', 'paal.codedicts',
     } <= set(reached)
 
 
-_SESSION = """
+def test_nothing_rote_imports_reaches_hir() -> None:
+    reached = _transitive_reach(rote.__file__)
+    assert [_chain(reached, m) for m in sorted(reached) if _in_pkg(m, 'paal.hir')] == []
+    assert {
+        'paal.cpy.builder', 'paal.opinfo.intrinsics', 'paal.mir.nodes', 'paal.runtime', 'paal.engines',
+    } <= set(reached)
+
+
+_HIR_SESSION = """
 import sys
 import paal
 from paal.testing import wait_jit_idle
@@ -136,24 +146,55 @@ def total(xs, k):
 def use(xs):
     return total(xs, 2) + len(xs)
 
-paal.install(threshold=2, engine='hir')
+paal.install(threshold=2)
 for _ in range(40):
     for _ in range(10):
         assert use([1, 2, 3]) == 15
     wait_jit_idle(timeout=30.0)
     if (paal.get_compiled_metadata(use) or {}).get('kind') == 'hir':
         break
-print(sorted(m for m in sys.modules if m == 'paal.baseline' or m.startswith('paal.baseline.')))
+print(sorted(m for m in sys.modules if m == 'paal.rote' or m.startswith('paal.rote.')))
 print((paal.get_compiled_metadata(use) or {}).get('kind'), (paal.get_compiled_metadata(total) or {}).get('kind'))
 """
 
+_ROTE_SESSION = """
+import sys
+import paal
+from paal.testing import wait_jit_idle
 
-def test_a_session_of_this_engine_loads_no_module_of_baseline() -> None:
-    # (a process of its own: this one has loaded the built-in engine for other tests long since)
+def total(xs, k):
+    t = 0
+    for x in xs:
+        t += x * k
+    return t
+
+paal.install(threshold=2, engine='rote')
+for _ in range(40):
+    for _ in range(10):
+        assert total([1, 2, 3], 2) == 12
+    wait_jit_idle(timeout=30.0)
+    if (paal.get_compiled_metadata(total) or {}).get('kind') == 'rote':
+        break
+print(sorted(m for m in sys.modules if m == 'paal.hir' or m.startswith('paal.hir.')))
+print((paal.get_compiled_metadata(total) or {}).get('kind'))
+"""
+
+
+def test_a_hir_session_loads_no_module_of_rote() -> None:
     out = subprocess.run(  # noqa: S603
-        [sys.executable, '-c', _SESSION], capture_output=True, text=True, timeout=300, check=False,
+        [sys.executable, '-c', _HIR_SESSION], capture_output=True, text=True, timeout=300, check=False,
         cwd=os.path.dirname(_PAAL))
     assert out.returncode == 0, out.stderr[-2000:]
     loaded, kinds = out.stdout.strip().splitlines()[-2:]
     assert loaded == '[]', loaded
-    assert kinds == 'hir hir', kinds  # (and the session did its work: both functions made from their profiles)
+    assert kinds == 'hir hir', kinds
+
+
+def test_a_rote_session_loads_no_module_of_hir() -> None:
+    out = subprocess.run(  # noqa: S603
+        [sys.executable, '-c', _ROTE_SESSION], capture_output=True, text=True, timeout=300, check=False,
+        cwd=os.path.dirname(_PAAL))
+    assert out.returncode == 0, out.stderr[-2000:]
+    loaded, kind = out.stdout.strip().splitlines()[-2:]
+    assert loaded == '[]', loaded
+    assert kind == 'rote', kind

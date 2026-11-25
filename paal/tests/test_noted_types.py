@@ -8,13 +8,10 @@ noted at it while that type lives.
 import gc
 import threading
 import time
-import typing as ta
 import weakref
 
 from .. import _rt
-from .. import get_type_feedback
 from ..testing import jit_session
-from ..testing import wait_compiled
 from ..testing import wait_jit_idle
 
 
@@ -25,12 +22,6 @@ def _dies(ref: weakref.ref, *, settle: bool = True, timeout: float = 10.0) -> bo
             _rt.settle_noted_types()
         gc.collect()
     return ref() is None
-
-
-def _feedback(fn: ta.Any) -> ta.Mapping[int, ta.Any]:
-    fb = get_type_feedback(fn)
-    assert fb is not None
-    return fb
 
 
 ##
@@ -185,66 +176,6 @@ def call(o):
 """
 
 
-def test_the_generated_code_notes_what_it_records() -> None:
-    ns: dict = {'__builtins__': __builtins__}
-    exec(compile(_SRC, '<noted-types>', 'exec'), ns)  # noqa: S102
-
-    class Point:
-        def __init__(self) -> None:
-            self.x = 1
-
-    class Callable_:  # noqa: N801
-        def __call__(self) -> int:
-            return 7
-
-    read, make, call = ns['read'], ns['make'], ns['call']
-    point, callable_ = Point(), Callable_()
-    with jit_session(threshold=1, feedback=True):
-        for fn, arg in ((read, point), (make, Point), (call, callable_)):
-            fn(arg)
-            wait_compiled(fn)
-            for _ in range(5):
-                fn(arg)
-        assert wait_jit_idle()
-        # an operand's type, a class called, a callable instance's type: each recorded by address, each resolved
-        assert _rt.noted_type(id(Point)) is Point
-        assert _rt.noted_type(id(Callable_)) is Callable_
-        types = {o.type for site in _feedback(read).values() for o in site.operands}
-        assert Point in types, types
-        callee, = (o for site in _feedback(make).values() if site.op == 'CALL' for o in site.operands)
-        assert callee.type is Point, callee
-        callee, = (o for site in _feedback(call).values() if site.op == 'CALL' for o in site.operands)
-        assert callee.type is Callable_ and callee.instance, callee
-
-
-def test_a_recorded_type_is_not_kept() -> None:
-    ns: dict = {'__builtins__': __builtins__}
-    exec(compile(_SRC, '<noted-types>', 'exec'), ns)  # noqa: S102
-    read = ns['read']
-
-    class Point:
-        def __init__(self) -> None:
-            self.x = 1
-
-    ref = weakref.ref(Point)
-    # (recorded only: an optimizing compile that plans on a class pins it, docs/43 - this is the baseline, recording)
-    with jit_session(threshold=1, feedback=True):
-        point = Point()
-        assert read(point) == 2
-        wait_compiled(read)
-        for _ in range(200):
-            assert read(point) == 2
-        assert wait_jit_idle()
-        assert Point in {o.type for site in _feedback(read).values() for o in site.operands}
-        del point, Point
-        # the word in `read`'s feedback buffer still holds the address; nothing holds the class - the compile
-        # thread, polling, has traded the registry's reference for a weak one
-        assert _dies(ref, settle=False)
-        assert read(type('Other', (), {'x': 4})()) == 5
-        types = {o.type for site in _feedback(read).values() for o in site.operands}
-        assert all(tp is None or tp.__name__ != 'Point' for tp in types), types
-
-
 def test_classes_made_and_recorded_on_many_threads() -> None:
     ns: dict = {'__builtins__': __builtins__}
     exec(compile(_SRC, '<noted-types>', 'exec'), ns)  # noqa: S102
@@ -271,7 +202,7 @@ def test_classes_made_and_recorded_on_many_threads() -> None:
         except BaseException as e:  # noqa: BLE001
             errors.append(e)
 
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         threads = [threading.Thread(target=work) for _ in range(6)]
         for t in threads:
             t.start()

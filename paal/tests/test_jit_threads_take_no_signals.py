@@ -110,7 +110,7 @@ def handler(signum, frame):
 
 signal.signal(signal.SIGVTALRM, handler)
 # (the engine the suite is run for, as the test's own process would have installed it)
-paal.install(threshold=1, specialize=True, compile_workers=0, **json.loads(sys.argv[1]))
+paal.install(threshold=1, compile_workers=0, **json.loads(sys.argv[1]))
 try:
     for round_ in range(20):
         count[0] = 0

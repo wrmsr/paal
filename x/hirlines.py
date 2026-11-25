@@ -159,8 +159,8 @@ def main() -> None:
     name = sys.argv[1]
     top = int(sys.argv[2]) if len(sys.argv) > 2 else 30
 
-    from paal.pyasm.arches import Arch
-    from paal.pyasm.disasm.sweeps import disassemble
+    from paal.asm.arches import Arch
+    from paal.asm.disasm.sweeps import disassemble
     from paal.targets import get_native_target
 
     arch = Arch(get_native_target().arch)

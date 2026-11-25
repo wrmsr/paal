@@ -13,7 +13,7 @@ from ..mir.render import render_function
 from ..testing import drive_to_optimized
 from ..testing import jit_session
 from ..testing import native_backend
-from .test_comments import _compile
+from .test_comments import _compile_mir
 
 
 ##
@@ -62,7 +62,7 @@ def _native():  # noqa: ANN202
 
 def test_unpacking_matches_the_interpreter() -> None:
     ns, ref = _make(), _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         drive_to_optimized(ns['two'], [1, 2])
         drive_to_optimized(ns['three'], [1, 2, 3])
 
@@ -79,16 +79,16 @@ def test_unpacking_matches_the_interpreter() -> None:
 
 def test_a_list_unpack_takes_the_fast_path(monkeypatch: pytest.MonkeyPatch) -> None:
     ns = _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         drive_to_optimized(ns['three'], [1, 2, 3])
         for arch in ('amd64', 'arm64'):
-            il = render_function(_compile(ns['three'], arch, monkeypatch, comments=True).mir)
+            il = render_function(_compile_mir(ns['three'], arch, monkeypatch, comments=True))
             assert 'paal_unpack_list' in il, arch
 
 
 def test_items_are_new_references() -> None:
     ns = _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         drive_to_optimized(ns['three'], [1, 2, 3])
         a, b, c = object(), object(), object()
         before = [sys.getrefcount(o) for o in (a, b, c)]
@@ -103,7 +103,7 @@ def test_items_are_new_references() -> None:
 
 def test_in_a_carried_loop() -> None:
     ns, ref = _make(), _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         pts = [[float(i), 2.0, 1.0] for i in range(40)]
         drive_to_optimized(ns['rows'], pts)
         assert ns['rows'](pts) == ref['rows'](pts)
@@ -114,7 +114,7 @@ def test_in_a_carried_loop() -> None:
 def test_a_list_resized_by_another_thread() -> None:
     # sized 3 or not: the unpack sees three whole values or raises the interpreter's ValueError - never a freed item
     ns = _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         drive_to_optimized(ns['three'], [1, 2, 3])
         shared = [object(), object(), object()]
         stop = threading.Event()

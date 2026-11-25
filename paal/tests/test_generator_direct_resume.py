@@ -217,7 +217,7 @@ def _hot(fn: ta.Callable[..., ta.Any], *args: ta.Any, n: int = 300) -> None:
 
 def _same(ns: dict, calls: list[tuple[str, tuple[ta.Any, ...]]]) -> None:
     expect = [_outcome(ns[name], *args) for name, args in calls]
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for name, args in calls:
             _hot(ns[name], *args)
         for (name, args), want in zip(calls, expect):
@@ -248,7 +248,7 @@ def test_an_error_inside_the_generator_comes_out_of_the_loop() -> None:
 
     want = [_outcome(drain_raises, 5, 2), _outcome(drain_raises, 5, 9), _outcome(drain_stops, 3)]
     assert [w[0] for w in want] == ['KeyError', 'ok', 'RuntimeError']
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _hot(drain_raises, 5, 9)
         _hot(drain_raises, 5, 2)
         _hot(drain_stops, 3)
@@ -295,7 +295,7 @@ def test_a_finished_a_running_and_an_unstarted_generator() -> None:
     assert want[0] == ('ok', ([0, 1], [], []))
     assert want[1] == ('ok', [('reentered', 'generator already executing')])
     assert want[2][0] == 'TypeError'
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for f in (finished, running, unstarted, closed, thrown):
             _hot(f)
         assert [_outcome(f) for f in (finished, running, unstarted, closed, thrown)] == want
@@ -304,7 +304,7 @@ def test_a_finished_a_running_and_an_unstarted_generator() -> None:
 def test_coroutines_awaited_through_send() -> None:
     ns = _ns()
     want = ns['drive'](ns['top'](6))
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for _ in range(200):
             assert ns['drive'](ns['top'](6)) == want
         wait_jit_idle()
@@ -319,7 +319,7 @@ def test_coroutines_awaited_through_send() -> None:
 
 def test_recursion_through_generators_is_a_recursion_error() -> None:
     ns = _ns()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _hot(ns['deepest'], 20)
         assert ns['deepest'](30) == [30]
         with pytest.raises(RecursionError):
@@ -343,7 +343,7 @@ def test_a_generator_and_what_it_holds_are_freed() -> None:
         next(g)   # (left suspended: freed with what its frame holds)
         return n
 
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         m = Mark()
         _hot(use, m)
         before = sys.getrefcount(m)

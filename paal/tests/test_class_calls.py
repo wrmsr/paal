@@ -72,10 +72,6 @@ def _outcome(fn, *args):  # noqa: ANN001, ANN002, ANN202
         return type(e).__name__, str(e)
 
 
-def _kinds(md) -> set[str]:  # noqa: ANN001
-    return set((md.get('builtin_calls') or {}).values())
-
-
 @pytest.fixture(autouse=True)
 def _native():  # noqa: ANN202
     if not native_backend():
@@ -85,9 +81,8 @@ def _native():  # noqa: ANN202
 def test_type_of_matches_the_interpreter() -> None:
     ns, ref = _make(), _make()
     values = [1, 'a', None, 2.5, [], (), {}, ns['A'](), ns['A'], type, object()]
-    with jit_session(threshold=1, specialize=True):
-        md = drive_to_optimized(ns['type_of'], 1)
-        assert 'type1' in _kinds(md)
+    with jit_session(threshold=1):
+        drive_to_optimized(ns['type_of'], 1)
         for v in values:
             for _ in range(3):
                 assert ns['type_of'](v) is type(v)
@@ -100,9 +95,8 @@ def test_type_of_matches_the_interpreter() -> None:
 
 def test_bool_matches_the_interpreter() -> None:
     ns, ref = _make(), _make()
-    with jit_session(threshold=1, specialize=True):
-        md = drive_to_optimized(ns['truth'], 1)
-        assert 'bool1' in _kinds(md)
+    with jit_session(threshold=1):
+        drive_to_optimized(ns['truth'], 1)
         for v in (0, 1, '', 'a', None, [], [0], 0.0, ns['A'](), ns['Falsy']()):
             assert ns['truth'](v) is ref['truth'](v)
         assert _outcome(ns['truth'], ns['BadBool']()) == _outcome(ref['truth'], ref['BadBool']()) == (
@@ -112,13 +106,11 @@ def test_bool_matches_the_interpreter() -> None:
 
 def test_a_weakref_made_and_called() -> None:
     ns, ref = _make(), _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         a = ns['A']()
-        md_new = drive_to_optimized(ns['make_ref'], a)
+        drive_to_optimized(ns['make_ref'], a)
         r = ns['make_ref'](a)
-        md_call = drive_to_optimized(ns['deref'], r)
-        assert 'weakref_new' in _kinds(md_new)
-        assert 'weakref_call' in _kinds(md_call)
+        drive_to_optimized(ns['deref'], r)
         assert type(r) is weakref.ref
         assert r is ns['make_ref'](a)  # (the object's one basic weakref, as weakref.ref returns it)
         for _ in range(50):
@@ -141,7 +133,7 @@ def test_a_weakref_made_and_called() -> None:
 
 def test_references_are_balanced() -> None:
     ns = _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         a = ns['A']()
         r = weakref.ref(a)
         for name, arg in (('type_of', a), ('truth', a), ('make_ref', a), ('deref', r)):
@@ -164,10 +156,9 @@ def test_references_are_balanced() -> None:
 
 def test_super_init_reaching_object_is_no_call() -> None:
     ns = _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         b = ns['B']()
-        md = drive_to_optimized(ns['B'].__init__, b)
-        assert 'object_init' in _kinds(md), md.get('builtin_calls')
+        drive_to_optimized(ns['B'].__init__, b)
         for _ in range(50):
             assert ns['make_b']().x == 1
         # a base gaining an __init__ changes what super() finds: the lookup's guard misses and the call is made

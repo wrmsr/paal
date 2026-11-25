@@ -17,7 +17,7 @@ from .. import is_compiled
 from .. import is_installed
 from .. import shutdown
 from .. import take_compile_request
-from ..pyasm.arm64.assembler import Arm64Assembler
+from ..asm.arm64.assembler import Arm64Assembler
 from ..testing import wait_compiled
 
 
@@ -330,9 +330,8 @@ def test_jit_thread_compiles_add() -> None:
         assert is_compiled(f)
         meta = get_compiled_metadata(f)
         assert meta is not None
-        assert meta['kind'] == 'baseline'
+        assert meta['kind'] in ('hir_first', 'hir', 'rote')
         assert meta['qualname'] == f.__qualname__
-        assert meta['opcodes'][-2:] == ('BINARY_OP', 'RETURN_VALUE')
 
         before = state['native_calls']
         assert f(1, 2) == 3
@@ -365,9 +364,8 @@ def test_jit_thread_compiled_add_exception() -> None:
         assert is_compiled(f)
         meta = get_compiled_metadata(f)
         assert meta is not None
-        assert meta['kind'] == 'baseline'
+        assert meta['kind'] in ('hir_first', 'hir', 'rote')
         assert meta['qualname'] == f.__qualname__
-        assert meta['opcodes'][-2:] == ('BINARY_OP', 'RETURN_VALUE')
 
         try:
             f(Bad(), Bad())
@@ -398,12 +396,9 @@ def test_jit_thread_compiles_const_return() -> None:
         assert state['entry'] != 0
         assert is_compiled(g)
         md = dict(get_compiled_metadata(g) or {})
-        assert md.pop('code_bytes') > 0  # (the machine code's size: arch-dependent, docs/54)
-        assert md == {
-            'kind': 'baseline',
-            'qualname': g.__qualname__,
-            'opcodes': ('LOAD_CONST', 'RETURN_VALUE'),
-        }
+        assert md['code_bytes'] > 0  # (the machine code's size: arch-dependent, docs/54)
+        assert md['kind'] in ('hir_first', 'hir', 'rote')
+        assert md['qualname'] == g.__qualname__
 
         before = state['native_calls']
         assert g() == 'native'

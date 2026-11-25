@@ -1,11 +1,11 @@
 """
-MIR -> machine code: pyqbe compiles the function and pyasm assembles it, in-process, yielding one self-contained .text
+MIR -> machine code: qbe compiles the function and asm assembles it, in-process, yielding one self-contained .text
 with no relocations (the baseline calls everything through compile-time-constant absolute addresses, so there are no
 symbol references to resolve).
 
-Between paal and pyqbe, and between pyqbe and pyasm, there is a text way and a direct way, each pair giving the same
-code. pyqbe takes the IL as records straight to its Builder (docs/56) or as text through its parser; it hands pyasm the
-code through its asm emitters, which drive pyasm's assemblers directly (docs/57), or as asm text through pyasm's text
+Between paal and qbe, and between qbe and asm, there is a text way and a direct way, each pair giving the same
+code. qbe takes the IL as records straight to its Builder (docs/56) or as text through its parser; it hands asm the
+code through its asm emitters, which drive asm's assemblers directly (docs/57), or as asm text through asm's text
 frontend. The normal in-process path is records and the asm emitters - no text at all (`records_to_code`). A worker is
 sent IL text (`qbe_to_code`); the asm text is written when it is wanted - a dump - or asked for (`via_text`, or the
 `il_text` / `asm_text` diagnostics), through `records_to_asm` and `qbe_to_asm`. Arch is a parameter (arm64 today, amd64
@@ -16,14 +16,14 @@ import sys
 import typing as ta
 
 from .. import diag
-from ..pyasm.arches import Arch
-from ..pyasm.modules import Module
-from ..pyqbe import driver as _qbe_driver
-from ..pyqbe import il as _qbe_il
-from ..pyqbe import util as _qbe_util
-from ..pyqbe.amd64 import targ as _amd64_targ
-from ..pyqbe.arm64 import targ as _arm64_targ
-from ..pyqbe.asmemit import AsmOut
+from ..asm.arches import Arch
+from ..asm.modules import Module
+from ..qbe import driver as _qbe_driver
+from ..qbe import il as _qbe_il
+from ..qbe import util as _qbe_util
+from ..qbe.amd64 import targ as _amd64_targ
+from ..qbe.arm64 import targ as _arm64_targ
+from ..qbe.asmemit import AsmOut
 from ..utils import check
 from .nodes import Function
 from .render import render_function
@@ -38,12 +38,12 @@ from .textstage import run_text_stage_in_process
 ##
 
 
-_PYQBE_TARGETS = {
+_QBE_TARGETS = {
     'arm64': _arm64_targ.t_arm64,
     'amd64': _amd64_targ.t_amd64_sysv,
 }
 
-_PYASM_ARCHES = {
+_ASM_ARCHES = {
     'arm64': Arch.ARM64,
     'amd64': Arch.AMD64,
 }
@@ -56,21 +56,21 @@ _Feed: ta.TypeAlias = ta.Callable[[_qbe_driver.Driver], None]
 
 def qbe_to_asm(il: str, arch: str, *, comments: bool = False) -> str:
     """
-    Drive pyqbe (text in, asm text out) in-process, with compiler state owned by its Context. `comments` carries the
-    IL's comments into the asm beside their blocks' labels (pyqbe's opt-in extension; the code is unchanged).
+    Drive qbe (text in, asm text out) in-process, with compiler state owned by its Context. `comments` carries the
+    IL's comments into the asm beside their blocks' labels (qbe's opt-in extension; the code is unchanged).
     """
 
     return _qbe_to_asm(arch, comments, lambda drv: drv.parse(io.StringIO(il), _PATH))
 
 
 def records_to_asm(records: ta.Iterable[_qbe_il.Record], arch: str, *, comments: bool = False) -> str:
-    """`qbe_to_asm` without the IL text: pyqbe IL records (`render_records`) straight to pyqbe's Builder (docs/56)."""
+    """`qbe_to_asm` without the IL text: qbe IL records (`render_records`) straight to qbe's Builder (docs/56)."""
 
     return _qbe_to_asm(arch, comments, lambda drv: drv.build(records, _PATH))
 
 
 def qbe_to_code(il: str, arch: str) -> bytes:
-    """IL text in, machine code out, with no asm text: pyqbe assembles with pyasm itself (its asm emitters, docs/57)."""
+    """IL text in, machine code out, with no asm text: qbe assembles with asm itself (its asm emitters, docs/57)."""
 
     return module_code(_qbe_to_module(arch, lambda drv: drv.parse(io.StringIO(il), _PATH)))
 
@@ -83,8 +83,8 @@ def records_to_code(records: ta.Iterable[_qbe_il.Record], arch: str) -> bytes:
 
 def _context(arch: str, comments: bool) -> _qbe_util.Context:
     ctx = _qbe_util.Context()
-    _qbe_util.set_target(ctx, _PYQBE_TARGETS[arch]())
-    # paal's IL is SSA by construction (FunctionBuilder never reuses a temp), so let pyqbe skip phi insertion for it.
+    _qbe_util.set_target(ctx, _QBE_TARGETS[arch]())
+    # paal's IL is SSA by construction (FunctionBuilder never reuses a temp), so let qbe skip phi insertion for it.
     ctx.options['ssa_input'] = True
     ctx.options['comments'] = comments
     ctx.options['textonly'] = True  # the jitted code is text only: no float constant in a data section
@@ -101,7 +101,7 @@ def _qbe_to_asm(arch: str, comments: bool, feed: _Feed) -> str:
 
 def _qbe_to_module(arch: str, feed: _Feed) -> Module:
     ctx = _context(arch, False)  # (comments are text only)
-    out = AsmOut(_PYASM_ARCHES[arch])
+    out = AsmOut(_ASM_ARCHES[arch])
     feed(_qbe_driver.Driver(ctx, None, asm=out))
     return out.finish(ctx)
 
@@ -114,7 +114,7 @@ def comments_enabled() -> bool:
     """
     The comments diagnostic (docs/47, `paal.diag`): annotate the emitted IL and asm - a function header, each bytecode
     instruction's offset, name and source line, the names of the addresses called. A diagnostics switch only: comments
-    never change the code (they never enter pyqbe's IR; test_comments checks the machine code is byte-identical either
+    never change the code (they never enter qbe's IR; test_comments checks the machine code is byte-identical either
     way).
     """
 
@@ -129,9 +129,9 @@ def assemble(
         via_text: bool = False,
 ) -> bytes:
     """
-    A MIR Function to self-contained machine code bytes (one .text, no relocations) for `arch`. In-process, pyqbe is
-    handed the function as IL records and assembles it with pyasm itself; `via_text` sends it through both texts instead
-    - the IL text and pyqbe's parser, the asm text and pyasm's text frontend - as the `il_text` and `asm_text`
+    A MIR Function to self-contained machine code bytes (one .text, no relocations) for `arch`. In-process, qbe is
+    handed the function as IL records and assembles it with asm itself; `via_text` sends it through both texts instead
+    - the IL text and qbe's parser, the asm text and asm's text frontend - as the `il_text` and `asm_text`
     diagnostics do one each. A worker is always sent the IL text, and a dump of the asm goes through the asm text. The
     code is the same every way (docs/56, docs/57).
     """
@@ -147,7 +147,7 @@ def assemble(
     if stage is None and not (via_text or d.il_text):
         records = render_records(fn)
         if dump_level & PAAL_DUMP_IL:
-            # (what pyqbe was given: the parser reads this text back to the same records)
+            # (what qbe was given: the parser reads this text back to the same records)
             print(_qbe_il.render(records), file=sys.stderr)
         if asm_text:
             res = assemble_asm(records_to_asm(records, arch, comments=comments), arch, want_asm=True)

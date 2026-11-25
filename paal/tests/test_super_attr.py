@@ -4,13 +4,11 @@ super().method / super().__init__ resolved (docs/54): CPython's LOAD_SUPER_ATTR_
 pushed with self: no super object, no bound method. A changed base, another class or a shadowed `super` is the
 generic lookup; results never differ.
 """
-import dis
 import sys
 
 import pytest
 
 from .. import get_code_state
-from .. import get_compiled_metadata
 from ..runtime import _RUNTIME
 from ..testing import drive_to_optimized
 from ..testing import jit_session
@@ -44,20 +42,8 @@ class Plain:
 """
 
 
-def _super_offsets(fn) -> list[int]:  # noqa: ANN001
-    return [i.offset for i in dis.get_instructions(fn) if i.opname == 'LOAD_SUPER_ATTR']
-
-
-def _optimized(fn, *args) -> dict:  # noqa: ANN001
-    md = dict(drive_to_optimized(fn, *args))
-    for _ in range(8):
-        if md.get('super_attrs'):
-            break
-        for _ in range(60):
-            fn(*args)
-        wait_jit_idle()
-        md = dict(get_compiled_metadata(fn) or {})
-    return md
+def _optimized(fn, *args) -> None:  # noqa: ANN001
+    drive_to_optimized(fn, *args)
 
 
 @pytest.fixture
@@ -72,19 +58,15 @@ def test_super_methods_resolve_to_the_pinned_method(ns: dict) -> None:
         pytest.skip('no native backend for this arch')
     leaf_cls, plain_cls = ns['Leaf'], ns['Plain']
     leaf = leaf_cls(3)
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         step = ns['Leaf'].step
-        md = _optimized(step, leaf, 4)
-        assert md.get('super_attrs') == tuple(_super_offsets(step)), md.get('super_attrs')
+        _optimized(step, leaf, 4)
         mid_step = ns['Mid'].step
-        md = _optimized(mid_step, leaf, 4)
-        assert md.get('super_attrs') == tuple(_super_offsets(mid_step))
+        _optimized(mid_step, leaf, 4)
         init = leaf_cls.__init__
-        md = _optimized(init, leaf, 5)
-        assert md.get('super_attrs') == tuple(_super_offsets(init))
+        _optimized(init, leaf, 5)
         pinit = plain_cls.__init__
-        md = _optimized(pinit, plain_cls())
-        assert md.get('super_attrs') == tuple(_super_offsets(pinit))  # object.__init__, a slot wrapper
+        _optimized(pinit, plain_cls())
         base = {f.__name__: get_code_state(f)['deopts'] for f in (step, mid_step, init, pinit)}
         for i in range(300):
             assert leaf_cls(i).step(1) == ((i + 1) * 2) + 1
@@ -97,9 +79,9 @@ def test_super_misses_take_the_generic_lookup(ns: dict) -> None:
     if not native_backend():
         pytest.skip('no native backend for this arch')
     leaf_cls, mid_cls, base_cls = ns['Leaf'], ns['Mid'], ns['Base']
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         step = leaf_cls.step
-        assert _optimized(step, leaf_cls(3), 4).get('super_attrs')
+        _optimized(step, leaf_cls(3), 4)
         assert leaf_cls(3).step(4) == 15  # ((3 + 4) * 2) + 1
         # a base's method rebound: self's type version moves, the generic lookup finds the new method
         mid_cls.step = lambda self, n: 1000 + n
@@ -128,9 +110,9 @@ def test_super_keeps_refcounts(ns: dict) -> None:
         pytest.skip('no native backend for this arch')
     leaf_cls = ns['Leaf']
     leaf = leaf_cls(3)
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         step = leaf_cls.step
-        assert _optimized(step, leaf, 4).get('super_attrs')
+        _optimized(step, leaf, 4)
 
         def batch() -> None:
             for _ in range(200):
@@ -233,7 +215,7 @@ def test_super_with_many_selfs_matches_the_interpreter() -> None:
     ref: dict = {}
     exec(compile(_SRC_SHAPES, '<super-shapes>', 'exec'), ref)  # noqa: S102
     kinds = ('Mid', 'LeafA', 'LeafB')
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for _ in range(60):
             for k in kinds:
                 assert ns['drive'](ns[k]()) == ref['drive'](ref[k]())

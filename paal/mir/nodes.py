@@ -1,6 +1,6 @@
 """
 The MIR node hierarchy: a type-based (Java-style) mirror of the slice of QBE IL the baseline tier emits. These are plain
-data nodes - the renderer turns a Function into QBE IL for pyqbe, as records its Builder takes or as the equivalent
+data nodes - the renderer turns a Function into QBE IL for qbe, as records its Builder takes or as the equivalent
 text (render.py, docs/56). The hierarchy, not a `kind` enum, is the discriminator: render/lowering code branches on
 `isinstance`.
 
@@ -61,7 +61,7 @@ class Inst:
 class Comment(Inst):
     """
     A diagnostic note, rendered ``# text`` (the comments switch, docs/47). It defines and uses nothing: every pass lets
-    it through, and pyqbe either drops it or carries it to the asm beside its block's label - the code is the same.
+    it through, and qbe either drops it or carries it to the asm beside its block's label - the code is the same.
 
     `heading`: it says what the code after it is part of (an instruction of hir's graph), and is said again at the top
     of every block opened under it - by the builder, by an expansion - since a block is laid out where the backend

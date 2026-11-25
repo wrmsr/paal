@@ -422,7 +422,7 @@ def test_direct_calls_match_the_interpreter(fn, args) -> None:  # noqa: ANN001
     if not native_backend():
         pytest.skip('no native backend for this arch')
     expected = _outcome(fn, *args)
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for _ in range(3):
             _outcome(fn, *args)
         assert wait_compiled(fn) == 'READY'
@@ -436,7 +436,7 @@ def test_recursion_across_data_stack_chunks_and_the_limit() -> None:
     # past the recursion limit: RecursionError, as in the interpreter, and the stack fully unwound afterwards
     if not native_backend():
         pytest.skip('no native backend for this arch')
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for _ in range(3):
             _depth(50)
         assert wait_compiled(_depth) == 'READY'
@@ -467,7 +467,7 @@ def test_moved_arguments_keep_refcounts_balanced() -> None:
             t += take(payload, payload)
         return t
 
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for _ in range(3):
             run(5)
         assert wait_compiled(run) == 'READY'
@@ -499,7 +499,7 @@ def test_bound_method_objects_are_unwrapped() -> None:
         return [m(n) for m in bound]
 
     expected = run(5)
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for _ in range(3):
             run(5)
         assert wait_compiled(run) == 'READY'
@@ -519,7 +519,7 @@ def test_instantiation_binds_keywords_and_defaults(fn) -> None:  # noqa: ANN001
     if not native_backend():
         pytest.skip('no native backend for this arch')
     expected = fn(4)
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         fn(4)
         assert wait_compiled(fn) == 'READY'
         drive_to_optimized(fn, 4)
@@ -542,7 +542,7 @@ def test_concurrent_appends_all_land() -> None:
         pytest.skip('no native backend for this arch')
     import threading  # noqa: PLC0415
 
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         drive_to_optimized(_append_many, [], 10)
         shared: list = []
         threads = [threading.Thread(target=_append_many, args=(shared, 20000)) for _ in range(4)]

@@ -1,25 +1,22 @@
 """
-Where the optimizing tier inlines refcount fast paths (docs/56, 67): throughout small functions, and in a larger one
-only in its non-cold loop blocks by default; codegen.INLINE_REFCOUNTS_SMALL=None selects everywhere. The policy at
-the MIR level (a close in a straight block, in a
-loop block, in a loop's cold arm), the lowering's marking of loop blocks, the three policies' code sizes for one
-function, and the tier under the default and under a size.
+Where inline refcount fast paths are expanded (docs/56, 67): the policy at the MIR level (a close in a straight
+block, in a loop block, in a loop's cold arm), the lowering's marking of loop blocks, and the three policies'
+code sizes for one function.
 """
-import dis
-import sys
-
 import pytest
 
-from ...baseline import codegen as codegen_mod
-from ...baseline.codegen import codegen
+from ... import _rt
+from ...bytecode.decoding import decode
+from ...codeinfo import CodeInfo
+from ...mir.backend import assemble
 from ...mir.nodes import Call
 from ...mir.nodes import Const
 from ...mir.nodes import Load
 from ...mir.nodes import Ty
-from ...testing import drive_to_optimized
-from ...testing import jit_session
+from ...rote.lowering import lower
+from ...symbols import SymbolTable
+from ...targets import get_native_target
 from ...testing import native_backend
-from ...testing import wait_jit_idle
 from ..builder import FrameFunctionBuilder
 from ..pipeline import legalize
 
@@ -94,76 +91,17 @@ def _work(items, flag):  # noqa: ANN001, ANN202
 def test_the_lowering_marks_loop_blocks() -> None:
     if not native_backend():
         pytest.skip('no native backend for this arch')
-    sizes = {}
+    code = _work.__code__
+    ci = CodeInfo.from_raw(_rt.get_code_info(code))
+    helpers = SymbolTable(_rt.get_helper_addrs())
+    decoded = decode(code, refuse_instrumented=False)
+    arch = get_native_target().arch
+    sizes: dict[object, int] = {}
     for policy in (False, 'loops', True):
-        cg = codegen(_work.__code__, refuse_instrumented=False, inline_refcounts=policy)
-        sizes[policy] = len(cg.code)
-        flags = {blk.loop for blk in cg.mir.blocks}
+        ir = lower(decoded, nlocalsplus=ci.nlocalsplus, helpers=helpers, consts=code.co_consts, names=code.co_names)
+        mir = legalize(ir, helpers, inline_refcounts=policy)
+        sizes[policy] = len(assemble(mir, arch))
+        flags = {blk.loop for blk in mir.blocks}
         assert flags == {True, False}            # the for loop's body, and the code around it
-        assert not cg.mir.blocks[0].loop         # the entry
+        assert not mir.blocks[0].loop            # the entry
     assert sizes[False] < sizes['loops'] < sizes[True]
-
-
-_SRC = """
-class Item:
-    def __init__(self, name, qty):
-        self.name = name
-        self.qty = qty
-
-def small(item):
-    return (item.name, item.qty)
-
-def large(items, flag):
-    first = items[0]
-    a = first.name
-    b = first.qty
-    c = (a, b)
-    d = [a, b, c]
-    e = {'a': a, 'b': b}
-    f = str(b) if flag else repr(b)
-    g = (a, f, d[0], e['a'])
-    h = len(d) + len(e) + len(g)
-    k = [first, first, items[-1]]
-    m = (k[0].name, k[1].qty, k[2].name)
-    n = a if flag else m[0]
-    out = []
-    for it in items:
-        out.append((it.name, it.qty, n))
-    p = out[0]
-    q = (p[0], p[1], h, m, n, g)
-    return q, out
-"""
-
-
-@pytest.mark.parametrize('small', [None, 64])
-def test_the_tier_by_default_and_by_size(small: int | None, monkeypatch: pytest.MonkeyPatch) -> None:
-    if not native_backend():
-        pytest.skip('no native backend for this arch')
-    assert codegen_mod.INLINE_REFCOUNTS_SMALL == 64  # the space policy; None still selects inline throughout
-    monkeypatch.setattr(codegen_mod, 'INLINE_REFCOUNTS_SMALL', small)
-    ns: dict = {}
-    ref: dict = {}
-    exec(compile(_SRC, '<refcount_policy>', 'exec'), ns)  # noqa: S102
-    exec(compile(_SRC, '<refcount_policy>', 'exec'), ref)  # noqa: S102
-    assert len(list(dis.get_instructions(ns['small']))) <= 64 < len(list(dis.get_instructions(ns['large'])))
-    items = [ns['Item'](f'n{i}', 1000 + i) for i in range(5)]
-    ritems = [ref['Item'](f'n{i}', 1000 + i) for i in range(5)]
-    with jit_session(threshold=1, specialize=True):
-        assert drive_to_optimized(ns['small'], items[0]).get('inline_refcounts') is True
-        want = True if small is None else 'loops'
-        assert drive_to_optimized(ns['large'], items, True).get('inline_refcounts') == want
-        for flag in (True, False):
-            assert ns['large'](items, flag) == ref['large'](ritems, flag)
-        assert ns['small'](items[0]) == ('n0', 1000)
-
-        # the counts of everything the two touch stay put under either policy
-        for _ in range(200):
-            ns['large'](items, True)
-            ns['small'](items[0])
-        wait_jit_idle()
-        tracked = [*items, *(it.name for it in items), *(it.qty for it in items)]
-        before = [sys.getrefcount(o) for o in tracked]
-        for i in range(2000):
-            ns['large'](items, bool(i & 1))
-            ns['small'](items[i % 5])
-        assert [sys.getrefcount(o) for o in tracked] == before

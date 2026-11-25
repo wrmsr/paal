@@ -76,7 +76,7 @@ def _compiled() -> None:
 
 
 def test_a_signal_pending_at_send_is_raised_inside_a_yield_from() -> None:
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _compiled()
         for _ in range(20):
             gen = _outer()
@@ -92,7 +92,7 @@ def test_a_signal_pending_at_send_is_raised_inside_a_yield_from() -> None:
 
 
 def test_a_signal_pending_at_send_is_raised_at_the_yield() -> None:
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _compiled()
         for _ in range(20):
             gen = _plain()

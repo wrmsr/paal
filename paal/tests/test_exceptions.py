@@ -254,19 +254,18 @@ _CASES = [
 ]
 
 
-@pytest.mark.parametrize('specialize', [False, True], ids=['baseline', 'optimized'])
-def test_exceptions_match_the_interpreter(specialize: bool) -> None:
+def test_exceptions_match_the_interpreter() -> None:
     if not native_backend():
         pytest.skip('no native backend for this arch')
 
     expected = {fn.__name__: _run(fn, *args) for fn, args in _CASES}
-    install(threshold=1, specialize=specialize)
+    install(threshold=1)
     try:
         for fn, args in _CASES:
             for _ in range(3):
                 _run(fn, *args)
             assert wait_compiled(fn) == 'READY', fn.__name__
-            for _ in range(30 if specialize else 3):  # (a feedback compile tiers up after 8 native calls)
+            for _ in range(30):
                 _run(fn, *args)
             for helper in (_leaf, _mid):
                 assert wait_compiled(helper) == 'READY'

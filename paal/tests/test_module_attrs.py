@@ -60,10 +60,8 @@ def test_module_attributes_match_the_interpreter() -> None:
     ns = _make()
     use = ns['use']
     m = _module()
-    with jit_session(threshold=1, specialize=True):
-        md = drive_to_optimized(use, m, 1)
-        cells = md.get('global_cache')
-        assert cells is not None and any(isinstance(k, tuple) and k[0] == -1 for k in cells.offsets), md
+    with jit_session(threshold=1):
+        drive_to_optimized(use, m, 1)
         assert use(m, 3) == 16
         m.K = 20  # type: ignore[attr-defined]  # rebound in place: the entry stays, the value is read fresh
         assert use(m, 3) == 26
@@ -94,7 +92,7 @@ def test_a_name_the_module_type_defines_is_never_cached() -> None:
     ns = _make()
     klass = ns['klass']
     m = _module()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         drive_to_optimized(klass, m)
         m.__dict__['__class__'] = 'planted'
         for _ in range(5):
@@ -105,7 +103,7 @@ def test_a_module_rebound_by_another_thread() -> None:
     ns = _make()
     use = ns['use']
     m = _module()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         drive_to_optimized(use, m, 1)
         stop = threading.Event()
         bad: list = []

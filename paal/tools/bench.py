@@ -585,7 +585,7 @@ def _bench_jit(
     return out
 
 
-_COLUMNS = ('ceval', 'baseline', 'opto')
+_COLUMNS = ('ceval', 'hir')
 
 
 @dc.dataclass(frozen=True)
@@ -606,10 +606,7 @@ def _run_column(column: str, workloads: ta.Mapping[str, tuple[str, ta.Any]], *, 
             if first == second:
                 _EXPECTED[name] = first
     kw: dict[str, ta.Any] = dict(wait_s=_OWN_PROCESS_WAIT_S, progress=True) if own_process else {}
-    if column == 'baseline':
-        ns = _bench_jit(workloads, kind='baseline', **kw)
-    else:
-        ns = _bench_jit(workloads, kind='optimized', specialize=True, **kw)
+    ns = _bench_jit(workloads, kind='hir', **kw)
     return _Column(ns, dict(_SETTLED_S), sorted(_STILL_COMPILING))
 
 
@@ -653,15 +650,14 @@ def main(argv: ta.Sequence[str] | None = None) -> None:
         ran = {c: _column_in_own_process(suite, c, args[1:]) for c in _COLUMNS}
     else:
         ran = {c: _run_column(c, workloads, own_process=False) for c in _COLUMNS}
-    ceval, baseline, opto = (ran[c].ns for c in _COLUMNS)
+    ceval, hir_ns = (ran[c].ns for c in _COLUMNS)
 
     print(interpreter_build())
-    print(f'{"workload":14} {"ceval ns":>12} {"baseline ns":>14} {"opto ns":>12} '
-          f'{"base/ceval":>12} {"opto/ceval":>12}')
-    print('-' * 82)
+    print(f'{"workload":14} {"ceval ns":>12} {"hir ns":>12} {"hir/ceval":>12}')
+    print('-' * 54)
     for name in workloads:
-        c, b, o = ceval[name], baseline[name], opto[name]
-        print(f'{name:14} {c:12.0f} {b:14.0f} {o:12.0f} {b / c:11.2f}x {o / c:11.2f}x')
+        c, o = ceval[name], hir_ns[name]
+        print(f'{name:14} {c:12.0f} {o:12.0f} {o / c:11.2f}x')
     print('\n(ratios < 1.00x mean faster than the interpreter)')
     if own_process:
         # the steady state is not where a real program starts: how long each JIT column ran before its measurement

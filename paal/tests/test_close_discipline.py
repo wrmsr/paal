@@ -121,25 +121,21 @@ def store_releases_an_old_value_that_stores_again(n):  # noqa: ANN001, ANN202
     return n
 
 
-@pytest.mark.parametrize('specialize', [False, True], ids=['baseline', 'optimized'])
 @pytest.mark.parametrize('fn', [
     call_closes_its_args,
     binop_closes_its_inputs,
     method_call_closes_its_args,
     store_releases_an_old_value_that_stores_again,
 ])
-def test_no_closed_value_stays_visible(fn, specialize: bool) -> None:  # noqa: ANN001
+def test_no_closed_value_stays_visible(fn) -> None:  # noqa: ANN001
     if not native_backend():
         pytest.skip('no native backend for this arch')
-    # A code object of this test's own. Compiled code outlives a session: with the case's one function, the tier
-    # that ran here would be whichever the first of its two tests left - the optimizing tier never looked at.
     fn = types.FunctionType(fn.__code__.replace(), fn.__globals__, fn.__name__)
-    with jit_session(threshold=1, specialize=specialize):
+    with jit_session(threshold=1):
         for _ in range(3):
             fn(1)
         assert wait_compiled(fn) == 'READY'
-        if specialize:
-            drive_to_optimized(fn, 1)
+        drive_to_optimized(fn, 1)
         _Scanner.dead.clear()
         _Scanner.violations.clear()
         _LOOKS.clear()

@@ -7,9 +7,8 @@ from . import diag
 from . import hookless as hookless_session
 from .codeinfo import CodeInfo
 from .compiler import CompileFailure
+from .engines import DEFAULT_ENGINE
 from .engines import get_engine
-from .feedback import SiteFeedback
-from .feedback import feedback_of
 from .runtime import configure_runtime
 from .runtime import get_runtime_compile_failure
 from .runtime import get_runtime_compiled_metadata
@@ -39,7 +38,7 @@ def get_build_info() -> dict[str, ta.Any]:
 
 
 # The engine an install() that names none gets, when a test harness set one (the test suite's --engine switch runs
-# the built-in engine's own black-box tests under another): None, always, outside such a run.
+# the suite under another engine): None outside such a run (falling back to DEFAULT_ENGINE).
 _default_engine: str | None = None
 
 
@@ -73,50 +72,37 @@ def set_default_direct_entries(direct_entries: bool) -> None:
     _default_direct_entries = direct_entries
 
 
-# the engine of the session last installed in this process (None: the built-in one), once there has been one
-_session_engine: list[str | None] = []
+# the engine of the session last installed in this process, once there has been one
+_session_engine: list[str] = []
 
 
 def install(
         *,
         threshold: int = 10,
-        feedback: bool = False,
-        registers: bool = False,
-        specialize: bool = False,
         call_stats: bool = False,
         compile_workers: int = 0,
         engine: str | None = None,
         hookless: bool | None = None,
         direct_entries: bool | None = None,
 ) -> None:
-    # feedback=True turns on type-feedback instrumentation (a profiling mode feeding the optimizing tier)
-    #
-    # registers=True turns on register-decoupling mode
-    #
-    # specialize=True closes the loop - a feedback-compiled hot function tiers up to a recompile with guarded int fast
-    # paths at its monomorphic BINARY_OP sites (implies feedback). All default off - the baseline is a dumb 1:1
-    # executor. Set before compilation starts, so configure before it drains.
-    #
     # call_stats=True counts every native call in get_code_state()['native_calls'] (tests use it to prove code ran
     # native). Off by default: a per-call store to shared state costs scaling under free threading.
     #
-    # engine='name' installs another engine (paal.engines) behind the same hook, queue and compile threads: every
-    # compile request is its to serve, and feedback / registers / specialize - the built-in engine's modes - mean
-    # nothing to it. None, the default, is the built-in engine exactly as it was.
+    # engine='name' installs an engine (paal.engines) behind the same hook, queue and compile threads. None uses the
+    # harness override if set, else DEFAULT_ENGINE ('hir').
     #
     # hookless=True installs no eval-frame hook (paal.hookless, docs/74): compiled code is reached through each
     # function's own vectorcall, and the interpreter's frames are counted by sys.monitoring. Said at install, for the
     # session; for an engine whose code can be entered that way (it says so: `hookless` - paal.hir).
-    if engine is None:
-        engine = _default_engine
-    eng = get_engine(engine) if engine is not None else None
+    engine_name = engine if engine is not None else (_default_engine or DEFAULT_ENGINE)
+    eng = get_engine(engine_name)
     if hookless is None:
         hookless = _default_hookless and bool(getattr(eng, 'hookless', False))
     if hookless and not getattr(eng, 'hookless', False):
         raise ValueError('hookless=True is for an engine whose code can be entered with no hook (engine="hir")')
     # direct_entries=True (docs/80; engine='hir'): a compiled function gets an entry of its own that a compiled
     # caller calls with the call's window - the callee makes its frame, where the runtime made it and asked its eight
-    # questions first. A switch while it soaks: then on, and gone. Not with call_stats, which counts every call.
+    # questions first. Not with call_stats, which counts every call.
     if direct_entries is None:
         direct_entries = (
             (_default_direct_entries if _default_direct_entries is not None else True) and
@@ -125,24 +111,19 @@ def install(
     if direct_entries and not hasattr(eng, 'direct_entries'):
         raise ValueError('direct_entries=True is for the hir engine (engine="hir")')
     if hasattr(eng, 'direct_entries'):
-        eng.direct_entries = bool(direct_entries) and not call_stats  # type: ignore[union-attr]
-    configure_runtime(
-        feedback=feedback,
-        registers=registers,
-        specialize=specialize,
-        engine=eng,
-    )
+        setattr(eng, 'direct_entries', bool(direct_entries) and not call_stats)
+    configure_runtime(engine=eng)
     _rt.set_diagnostics(attr_misses=diag.get().attr_misses)  # (counting in a C fallback: no effect on the code)
     #
     # compile_workers=N runs N compile threads, each with a text-stage worker subprocess (docs/54): N compiles at
-    # once through pyqbe and pyasm, so a program reaches its steady state sooner. Default 0: one thread, in-process.
+    # once through qbe and asm, so a program reaches its steady state sooner. Default 0: one thread, in-process.
     #
     # What a session compiled, the next reuses as it is - unless the next is another engine's: then the code is not
     # what this engine would have made, and the runtime counts each function, and has it compiled, again (`fresh`).
     fresh = False
     if not _rt.is_installed():
-        fresh = bool(_session_engine) and _session_engine[0] != engine
-        _session_engine[:] = [engine]
+        fresh = bool(_session_engine) and _session_engine[0] != engine_name
+        _session_engine[:] = [engine_name]
     if hookless:
         _rt.install(
             threshold=threshold,
@@ -189,15 +170,6 @@ def get_compile_failure(obj: ta.Any) -> CompileFailure | None:
 
 def get_compiled_metadata(obj: ta.Any) -> ta.Mapping[str, ta.Any] | None:
     return get_runtime_compiled_metadata(_as_code(obj))
-
-
-def get_type_feedback(obj: ta.Any) -> dict[int, SiteFeedback] | None:
-    # The type feedback recorded by a code object compiled under install(feedback=True): one SiteFeedback per
-    # instrumented site, keyed by bytecode offset, with a per-operand TypeFeedback (a BINARY_OP site has .left/.right)
-    # saying whether that operand has stayed monomorphic (and on which type). None if the code is not compiled, or was
-    # compiled without feedback.
-    fb = feedback_of(get_runtime_compiled_metadata(_as_code(obj)))
-    return fb.readout() if fb is not None else None
 
 
 def is_compiled(obj: ta.Any) -> bool:

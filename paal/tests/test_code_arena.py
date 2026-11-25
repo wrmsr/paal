@@ -208,9 +208,9 @@ assert _rt.call_u64_func(mems[6].addr) == 42 and _rt.call_u64_func(mems[7].addr)
 if native_backend():
     ns = {}
     exec('def f(a, b):\n    t = 0\n    for i in range(a):\n        t += i * b\n    return t\n', ns)
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         md = drive_to_optimized(ns['f'], 10, 3)
-        assert md.get('kind') == 'optimized', md.get('kind')
+        assert md.get('kind') == 'hir', md.get('kind')
         assert [ns['f'](n, 2) for n in (0, 1, 5, 100)] == [0, 0, 20, 9900]
     assert _rt.code_arena_stats()['forced'] is False
 print('ok')

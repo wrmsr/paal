@@ -1,14 +1,14 @@
 """
-Render a MIR Function for pyqbe, two ways that say the same thing (docs/56): as QBE IL text (``render_function``), which
-pyqbe parses - the form a worker process is sent, and the one to read - and as pyqbe IL records (``render_records``),
-which pyqbe's Builder takes directly, with no text in the middle. The records are exactly what pyqbe's parser reads from
-the text, so either way pyqbe builds the same function and emits the same code.
+Render a MIR Function for qbe: as qbe IL records (``render_records``), which ``qbe.build.Builder`` takes directly with
+no text in the middle, and as QBE IL text (``render_function``), which renders those exact records via ``qbe.il.render``
+— the form a worker process is sent, and the one to read. Because ``render_function`` formats ``render_records``, there
+is one renderer and the text always parses back to the exact same records.
 """
 import typing as ta
 
-from ..pyqbe import il
-from ..pyqbe.bits import wrap64
-from ..pyqbe.ops import O
+from ..qbe import il
+from ..qbe.bits import wrap64
+from ..qbe.ops import O
 from ..utils import check
 from .nodes import Alloc
 from .nodes import Bin
@@ -37,100 +37,15 @@ from .nodes import Value
 ##
 
 
-def render_value(v: Value) -> str:
-    if isinstance(v, Temp):
-        return f'%{v.name}'
-
-    if isinstance(v, Const):
-        return str(v.value)
-
-    raise TypeError(v)
-
-
 def comment_text(text: str) -> str:
-    # one line, and nothing either text format reads as more than a comment (pyasm strips /* ... */ blocks first)
+    # one line, and nothing either text format reads as more than a comment (asm strips /* ... */ blocks first)
     return ' '.join(text.replace('/*', '/ *').replace('*/', '* /').splitlines())
 
 
-def _note(line: str, value: Value, symbols: ta.Mapping[int, str] | None) -> str:
-    # a known address (a helper, a CPython function) annotated with its name when comments are on
-    if symbols and isinstance(value, Const) and (name := symbols.get(value.value)) is not None:
-        return f'{line}  # {name}'
-    return line
-
-
-def render_inst(inst: Inst, symbols: ta.Mapping[int, str] | None = None, cold: ta.Container[str] = ()) -> str:
-    if isinstance(inst, Comment):
-        return f'# {comment_text(inst.text)}'
-
-    if isinstance(inst, Macro):
-        raise TypeError(f'unexpanded macro {type(inst).__name__} reached the renderer (run the expansion pass first)')
-
-    if isinstance(inst, Copy):
-        return _note(f'%{inst.dst.name} ={inst.ty.value} copy {render_value(inst.src)}', inst.src, symbols)
-
-    if isinstance(inst, Phi):
-        args = ', '.join(f'@{block_name(lbl, cold)} {render_value(v)}' for lbl, v in inst.incoming)
-        return f'%{inst.dst.name} ={inst.ty.value} phi {args}'
-
-    if isinstance(inst, (Bin, Cmp)):
-        return f'%{inst.dst.name} ={inst.ty.value} {inst.op} {render_value(inst.lhs)}, {render_value(inst.rhs)}'
-
-    if isinstance(inst, Load):
-        op = inst.op if inst.op is not None else f'load{inst.ty.value}'
-        return f'%{inst.dst.name} ={inst.ty.value} {op} {render_value(inst.addr)}'
-
-    if isinstance(inst, Store):
-        op = inst.op if inst.op is not None else f'store{inst.ty.value}'
-        return f'{op} {render_value(inst.val)}, {render_value(inst.addr)}'
-
-    if isinstance(inst, Alloc):
-        return f'%{inst.dst.name} =l alloc8 {inst.size}'
-
-    if isinstance(inst, Conv):
-        return f'%{inst.dst.name} ={inst.ty.value} {inst.op} {render_value(inst.src)}'
-
-    if isinstance(inst, Call):
-        args = ', '.join(f'{a.ty.value} {render_value(a.val)}' for a in inst.args)
-        callexpr = f'call {render_value(inst.fn)}({args})'
-        if inst.dst is None:
-            return _note(callexpr, inst.fn, symbols)
-        ty = check.not_none(inst.ty)
-        return _note(f'%{inst.dst.name} ={ty.value} {callexpr}', inst.fn, symbols)
-
-    raise TypeError(inst)
-
-
 def block_name(label: str, cold: ta.Container[str] = ()) -> str:
-    # a cold block's label carries the `.cold` suffix in the IL (docs/54): the layout hint pyqbe honours - such blocks
+    # a cold block's label carries the `.cold` suffix in the IL (docs/54): the layout hint qbe honours - such blocks
     # are laid out after every other block of the function - and the text wall carries it as plain label spelling
     return f'{label}.cold' if label in cold else label
-
-
-def render_term(term: Term, cold: ta.Container[str] = ()) -> str:
-    if isinstance(term, Jmp):
-        return f'jmp @{block_name(term.target, cold)}'
-
-    if isinstance(term, Jnz):
-        return (f'jnz {render_value(term.cond)}, @{block_name(term.if_true, cold)}, '
-                f'@{block_name(term.if_false, cold)}')
-
-    if isinstance(term, Ret):
-        return 'ret' if term.value is None else f'ret {render_value(term.value)}'
-
-    raise TypeError(term)
-
-
-def render_block(
-        block: Block,
-        symbols: ta.Mapping[int, str] | None = None,
-        cold: ta.Container[str] = (),
-) -> list[str]:
-    term = check.not_none(block.term, lambda: f'block @{block.label} has no terminator')
-    lines = [f'@{block_name(block.label, cold)}']
-    lines.extend('\t' + render_inst(i, symbols, cold) for i in block.insts)
-    lines.append('\t' + render_term(term, cold))
-    return lines
 
 
 def layout(fn: Function) -> list[Block]:
@@ -143,24 +58,7 @@ def layout(fn: Function) -> list[Block]:
     return [b for b in fn.blocks if not b.cold] + [b for b in fn.blocks if b.cold]
 
 
-def render_function(fn: Function) -> str:
-    # fn.meta['symbols'] ({address: name}), set when comments are on, annotates the addresses the code calls (docs/47)
-    symbols = fn.meta.get('symbols')
-    params = ', '.join(f'{p.ty.value} %{p.temp.name}' for p in fn.params)
-    sig = f'{fn.ret.value} ' if fn.ret is not None else ''
-    lines = [f'function {sig}${fn.name}({params}) {{']
-    cold = {b.label for b in fn.blocks if b.cold}
-    for block in layout(fn):
-        lines.extend(render_block(block, symbols, cold))
-    lines.append('}')
-    return '\n'.join(lines) + '\n'
-
-
 ##
-# The same function as pyqbe IL records (pyqbe/il.py), for pyqbe's Builder: the text above without the text (docs/56).
-# The walk mirrors the renderer statement for statement - the same layout, the same `.cold` label spellings, the same
-# comments in the same places, constants read as the lexer reads them - so the records are exactly what pyqbe's parser
-# reads from render_function's text (test_records holds the two equal).
 
 
 _CLS: ta.Mapping[Ty, il.Cls] = {
@@ -205,7 +103,7 @@ class _Records:
         return block_name(label, self._cold)
 
     def _note(self, value: Value) -> None:
-        # _note's trailing `# name`: a comment after its statement
+        # a known address (a helper, a CPython function) annotated with its name when comments are on (docs/47)
         if self._symbols and isinstance(value, Const) and (name := self._symbols.get(value.value)) is not None:
             self._out.append(il.Comment(name.strip()))
 
@@ -292,6 +190,12 @@ class _Records:
 
 
 def render_records(fn: Function) -> list[il.Record]:
-    """A MIR Function as pyqbe IL records: what pyqbe's parser reads from ``render_function(fn)``, without the text."""
+    """A MIR Function as qbe IL records, for ``qbe.build.Builder`` without text in the middle."""
 
     return _Records(fn).function(fn)
+
+
+def render_function(fn: Function) -> str:
+    """A MIR Function as QBE IL text: ``render_records(fn)`` formatted by ``qbe.il.render``."""
+
+    return il.render(render_records(fn))

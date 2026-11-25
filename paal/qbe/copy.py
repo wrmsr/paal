@@ -1,0 +1,415 @@
+"""
+Copy/extension detection helpers — the translation of qbe's ``copy.c``.
+
+Not a standalone pass in this qbe version: exports ``copyref``/``phicopyref`` (consumed by GVN) and ``narrowpars``
+(inserts early zero-extensions for narrowly-used parameters, helping extension hoisting out of loops). Built on two
+bit-width analyses: ``usewidthle`` (forward, over uses) and ``defwidthle`` (backward, over defs).
+"""
+import dataclasses as dc
+import typing as ta
+
+from .bits import bit
+from .bits import bitwidth
+from .cfg import iter_blks
+from .check import check
+from .check import nn
+from .ops import NOP
+from .ops import J
+from .ops import O
+from .ops import is_ext
+from .ops import is_par
+from .ops import optab
+from .types import CON_Z
+from .types import KL
+from .types import KW
+from .types import RTMP
+from .types import UINS
+from .types import UPHI
+from .types import WSB
+from .types import WSH
+from .types import WSW
+from .types import WUB
+from .types import WUH
+from .types import WUW
+from .types import Blk
+from .types import Fn
+from .types import Ins
+from .types import Phi
+from .types import R
+from .types import Ref
+from .types import kbase
+from .types import kwide
+from .types import req
+from .types import rtype
+from .util import ISCMP
+from .util import Context
+from .util import is_con_bits
+from .util import new_tmp
+from .util import phiarg
+
+
+##
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _Ext:
+    zext: bool
+    nopw: int  # is a no-op if arg width is <= nopw
+    usew: int  # uses only the low usew bits of arg
+
+
+_EXT_TBL: ta.Sequence[_Ext] = (
+    _Ext(False, 7, 8),    # extsb
+    _Ext(True, 8, 8),     # extub
+    _Ext(False, 15, 16),  # extsh
+    _Ext(True, 16, 16),   # extuh
+    _Ext(False, 31, 32),  # extsw
+    _Ext(True, 32, 32),   # extuw
+)
+
+
+# the extension an op is, per op (None: it is not one)
+_EXT_OF: ta.Sequence[_Ext | None] = tuple(_EXT_TBL[op - O.extsb] if is_ext(op) else None for op in range(NOP))
+
+
+def _visit(fn: Fn, r: Ref, w: int, f: ta.Callable[[Fn, Ref, int, list[Phi]], bool]) -> bool:
+    # (the walk marks the phis it visits, and they are unmarked for the next one: every phi starts unmarked - gvn sees
+    # to it before the first walk)
+    seen: list[Phi] = []
+    ret = f(fn, r, w, seen)
+    for p in seen:
+        p.visit = 0
+    return ret
+
+
+def _uwl(fn: Fn, r: Ref, w: int, seen: list[Phi]) -> bool:
+    check(rtype(r) == RTMP)
+    t = fn.tmp[r.val]
+    for un in range(t.nuse):
+        u = nn(t.use)[un]
+        if u.type == UPHI:
+            p = nn(u.u_phi)
+            # during gvn, phi nodes may be replaced by other temps; in this case, the replaced phi uses are added to the
+            # replacement temp uses and Phi.to is set to R
+            if p.visit or req(p.to, R):
+                continue
+            p.visit = 1
+            seen.append(p)
+            if _uwl(fn, p.to, w, seen):
+                continue
+        elif u.type == UINS:
+            i = nn(u.u_ins)
+            if i.op == O.copy and _uwl(fn, i.to, w, seen):
+                continue
+            if (e := _EXT_OF[i.op]) is not None:
+                if e.usew <= w:
+                    continue
+                if _uwl(fn, i.to, w, seen):
+                    continue
+            if i.op == O.and_:
+                if req(r, i.arg[0]):
+                    rc = i.arg[1]
+                else:
+                    check(req(r, i.arg[1]))
+                    rc = i.arg[0]
+                if (v := is_con_bits(fn, rc)) is not None and bitwidth(v) <= w:
+                    continue
+            if i.op in (O.storeb, O.storeh, O.storew) and req(r, i.arg[0]) and not req(r, i.arg[1]):
+                sw = 8 if i.op == O.storeb else 16 if i.op == O.storeh else 32
+                if sw <= w:
+                    continue
+        return False
+    return True
+
+
+def usewidthle(fn: Fn, r: Ref, w: int) -> bool:
+    """No more than w bits are used."""
+
+    return _visit(fn, r, w, _uwl)
+
+
+def _dwl(fn: Fn, r: Ref, w: int, seen: list[Phi]) -> bool:
+    if (v := is_con_bits(fn, r)) is not None and bitwidth(v) <= w:
+        return True
+    if w <= 0:
+        return False
+    if rtype(r) != RTMP:
+        return False
+    t = fn.tmp[r.val]
+    if t.cls not in (KW, KL):
+        return False
+    bits = 64 if t.cls == KL else 32
+
+    if t.def_ is None:
+        # phi def
+        p = fn.rpo[t.bid].phi
+        while p is not None:
+            if req(p.to, r):
+                break
+            p = p.link
+        check(p is not None)
+        p = nn(p)
+        if p.visit and p.visit <= w:
+            return True
+        prev = p.visit
+        p.visit = w
+        ok = all(_dwl(fn, p.arg[n], w, seen) for n in range(p.narg))
+        p.visit = prev
+        return ok
+
+    i = t.def_
+    if i.op == O.copy:
+        return _dwl(fn, i.arg[0], w, seen)
+    if i.op in (O.shr, O.sar):
+        if (v := is_con_bits(fn, i.arg[1])) is not None and 0 < v < bits:
+            if i.op == O.shr and w + v >= bits:
+                return True
+            if w < bits:
+                if i.op == O.sar:
+                    w = min(bits - 1, w + v)
+                else:
+                    w = min(bits, w + v)
+        return _dwl(fn, i.arg[0], w, seen)
+    if ISCMP[i.op][0]:
+        return w >= 1
+    if i.op == O.loadub:
+        return w >= 8
+    if i.op == O.loaduh:
+        return w >= 16
+    if i.op == O.loaduw:
+        return w >= 32
+    if i.op == O.and_:
+        return _dwl(fn, i.arg[0], w, seen) or _dwl(fn, i.arg[1], w, seen)
+    if i.op in (O.or_, O.xor):
+        return _dwl(fn, i.arg[0], w, seen) and _dwl(fn, i.arg[1], w, seen)
+    if (e := _EXT_OF[i.op]) is not None:
+        if e.zext and e.usew <= w:
+            return True
+        w = min(w, e.nopw)
+        return _dwl(fn, i.arg[0], w, seen)
+
+    return False
+
+
+def defwidthle(fn: Fn, r: Ref, w: int) -> bool:
+    """Is the ref narrower than w bits."""
+
+    return _visit(fn, r, w, _dwl)
+
+
+def _isw1(fn: Fn, r: Ref) -> bool:
+    return defwidthle(fn, r, 1)
+
+
+def narrowpars(ctx: Context, fn: Fn) -> None:
+    """
+    Insert early extub/extuh instructions for pars used only narrowly; this helps factoring extensions out of loops.
+    Needs use; breaks use.
+    """
+
+    # only useful for functions with loops
+    loop = False
+    for b in iter_blks(fn):
+        if b.loop > 1:
+            loop = True
+            break
+    if not loop:
+        return
+
+    b = nn(fn.start)
+
+    npar = 0
+    for i in b.ins:
+        if not is_par(i.op):
+            break
+        npar += 1
+    if npar == 0:
+        return
+
+    ins = (
+        [b.ins[j].copy() for j in range(npar)]
+        + [Ins() for _ in range(npar)]
+        + [b.ins[j].copy() for j in range(npar, b.nins)]
+    )
+    b.ins = ins
+
+    for j in range(npar):
+        i = b.ins[j]
+        if not is_par(i.op):
+            break
+        exti = Ins(O.nop, 0, R, [R, R])
+        if i.cls == KW and usewidthle(fn, i.to, 16):
+            op = O.extuh
+            if usewidthle(fn, i.to, 8):
+                op = O.extub
+            r = new_tmp(ctx, 'vw', i.cls, fn)
+            exti = Ins(op, i.cls, i.to, [r, R])
+            i.to = r
+        b.ins[j + npar] = exti
+
+
+# which extensions are copies for a given argument width
+_EXTCPY: ta.Sequence[int] = (
+    0,                                  # WFull
+    bit(WSB) | bit(WSH) | bit(WSW),     # Wsb
+    bit(WUB) | bit(WUH) | bit(WUW),     # Wub
+    bit(WSH) | bit(WSW),                # Wsh
+    bit(WUH) | bit(WUW),                # Wuh
+    bit(WSW),                           # Wsw
+    bit(WUW),                           # Wuw
+)
+
+
+def _narrower(fn: Fn, r: Ref, cls: int) -> bool:
+    # a temp of a narrower class than `cls`. A copy may not name one as the result (the typing parse's usecheck enforces
+    # on the input: a word is no long): `%l =l cnew %w, 0` naming the word flag %w as the long gives the long's uses a
+    # word temp - whose spill slot is four bytes, read as eight by a long instruction that takes the slot as its memory
+    # operand. (Upstream qbe's copy.c has this; the reference build is patched alike - qbe/patches.)
+    return rtype(r) == RTMP and bool(kwide(cls)) and not kwide(fn.tmp[r.val].cls)
+
+
+# the ops copyref has a rule for (but copy, which it takes first): every other op's result is no copy of anything
+_COPYREF: ta.Sequence[bool] = tuple(
+    (o := optab[op]).hasid or o.idemp or o.cmpeqwl or o.cmplgtewl or op == O.and_ or is_ext(op) for op in range(NOP)
+)
+
+_OCOPY = int(O.copy)
+
+
+def copyref(
+        fn: Fn,
+        b: Blk,
+        i: Ins,
+        con01: list[Ref],
+        zeroval: ta.Callable[[Fn, Blk, Ref, int], tuple[bool, int]],
+) -> Ref:
+    """
+    qbe copyref(): the ref i's result is a copy of, or R. `zeroval` is gvn's inference of a value's being zero or not
+    from the jumps that dominate a block.
+    """
+
+    op = i.op
+    if op == _OCOPY:
+        return i.arg[0]
+    if not _COPYREF[op]:
+        return R
+    o = optab[op]
+    a0, a1 = i.arg
+    same = a0.val == a1.val and a0.type == a1.type
+
+    # op identity value
+    if (
+            o.hasid
+            and kbase(i.cls) == 0  # integer only - fp NaN!
+            and req(a1, con01[o.idval])
+            and (not o.cmpeqwl or _isw1(fn, a0))
+            and not _narrower(fn, a0, i.cls)
+    ):
+        return a0
+
+    # idempotent op with identical args
+    if o.idemp and same:
+        return a0
+
+    # integer self-cancelling ops (x - x == 0, x ^ x == 0) and absorbing zero (x * 0 == 0, x & 0 == 0)
+    if kbase(i.cls) == 0:
+        if same and op in (O.sub, O.xor):
+            return CON_Z
+        if op in (O.mul, O.and_) and req(a1, CON_Z):
+            return CON_Z
+
+    # integer cmp with identical args
+    if (o.cmpeqwl or o.cmplgtewl) and same:
+        return con01[o.eqval]
+
+    # cmpeq/ne 0 with 0/non-0 inference
+    if o.cmpeqwl and req(a1, CON_Z):
+        ok, z = zeroval(fn, b, a0, o.argcls[0][i.cls])
+        if ok:
+            return con01[o.eqval ^ z ^ 1]
+
+    # redundant and mask
+    if op == O.and_ and (v := is_con_bits(fn, a1)) is not None and not _narrower(fn, a0, i.cls):
+        all_ones = -1 if i.cls == KL else 0xFFFFFFFF
+        if v == all_ones or (v > 0 and ((v + 1) & v) == 0 and defwidthle(fn, a0, bitwidth(v))):
+            return a0
+
+    if i.cls == KW and op in (O.extsw, O.extuw):
+        return a0
+
+    if (e := _EXT_OF[op]) is not None and rtype(a0) == RTMP:
+        t = fn.tmp[i.arg[0].val]
+        check(kbase(t.cls) == 0)
+
+        # do not break typing by returning a narrower temp
+        if kwide(i.cls) > kwide(t.cls):
+            return R
+
+        w = WSB + (i.op - O.extsb)
+        if bit(w) & _EXTCPY[t.width]:
+            return i.arg[0]
+
+        # avoid eliding extensions of params inserted in the start block; their point is to make further extensions
+        # redundant
+        if (t.def_ is None or not is_par(t.def_.op)) and usewidthle(fn, i.to, e.usew):
+            return i.arg[0]
+
+        if defwidthle(fn, i.arg[0], e.nopw):
+            return i.arg[0]
+
+    return R
+
+
+def _phieq(pa: Phi, pb: Phi) -> bool:
+    check(pa.narg == pb.narg)
+    for n in range(pa.narg):
+        r = phiarg(pb, pa.blk[n])
+        if not req(pa.arg[n], r):
+            return False
+    return True
+
+
+def phicopyref(fn: Fn, b: Blk, p: Phi, con01: list[Ref]) -> Ref:
+    # identical args
+    r = R
+    broke = False
+    for n in range(p.narg):
+        if not req(p.arg[n], p.to):
+            if req(r, R):
+                r = p.arg[n]
+            elif not req(p.arg[n], r):
+                broke = True
+                break
+    if not broke:
+        return r
+
+    # same as a previous phi
+    p1 = b.phi
+    while p1 is not p:
+        check(p1 is not None)
+        p1 = nn(p1)
+        if _phieq(p1, p):
+            return p1.to
+        p1 = p1.link
+
+    # can be replaced by a dominating jnz arg
+    d = nn(b.idom)
+    if p.narg != 2 or d.jmp.type != J.jnz or not _isw1(fn, d.jmp.arg):
+        return R
+
+    s: list[Blk | None] = [None, None]
+    for n in range(2):
+        for c in range(2):
+            if req(p.arg[n], con01[c]):
+                s[c] = p.blk[n]
+
+    # if s1 ends with a jnz on either b or s2; the inference below is wrong without the jump type checks
+    if (
+            d.s1 is s[1]
+            and d.s2 is s[0]
+            and nn(d.s1).jmp.type == J.jmp
+            and nn(d.s2).jmp.type == J.jmp
+    ):
+        return d.jmp.arg
+
+    return R

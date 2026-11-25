@@ -243,9 +243,9 @@ def _drain(make: ta.Callable[[], ta.Any]) -> tuple:
         return (*out, (type(e).__name__, str(e)))
 
 
-def _warm(ns: dict, *names: str, drive: ta.Callable[[], ta.Any], want: str = 'optimized') -> None:
+def _warm(ns: dict, *names: str, drive: ta.Callable[[], ta.Any], want: str = 'hir') -> None:
     # drive until each named generator function's code is compiled at `want`
-    if want == 'optimized' and (engine := get_default_engine()) is not None:
+    if want == 'hir' and (engine := get_default_engine()) is not None:
         want = engine  # (the suite run under another engine, conftest --engine: its code is what to wait for)
     for _ in range(40):
         for _ in range(30):
@@ -287,7 +287,7 @@ def test_generators_match_the_interpreter(ns: dict) -> None:
         ('use_managed', lambda m: _drain(lambda: iter([m['use_managed']([], True)]))),
     ]
     want = [fn(ref) for _, fn in cases]
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for _ in range(6):
             for _ in range(40):
                 got = [fn(ns) for _, fn in cases]
@@ -296,7 +296,7 @@ def test_generators_match_the_interpreter(ns: dict) -> None:
         compiled = {n: (get_compiled_metadata(ns[n]) or {}).get('kind') for n in (
             'count', 'fib', 'raising', 'returning', 'nested', 'leaves', 'floats', 'mixed', 'managed', 'early_return')}
         # (the suite run under another engine, conftest --engine: its code is what they are compiled to)
-        assert set(compiled.values()) == {get_default_engine() or 'optimized'}, compiled
+        assert set(compiled.values()) == {get_default_engine() or 'hir'}, compiled
         # ... and the generator expressions: code objects of their own, in their functions' constants
         for name in ('squares', 'pairs', 'joined'):
             for const in ns[name].__code__.co_consts:
@@ -362,7 +362,7 @@ def test_send_throw_and_close(ns: dict) -> None:
         return out
 
     want = script(ref)
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _warm(ns, 'echo', 'catching', 'guarded', 'with_ctx', 'count', drive=lambda: script(ns))
         for _ in range(50):
             assert script(ns) == want
@@ -384,7 +384,7 @@ def test_the_generators_own_view_of_itself(ns: dict) -> None:
         return out
 
     want = script(_ref())
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _warm(ns, 'fib', drive=lambda: script(ns))
         for _ in range(30):
             assert script(ns) == want
@@ -410,7 +410,7 @@ def selfish(box):
     exec(src, ref)  # noqa: S102
     exec(src, ns)  # noqa: S102
     want = run(ref)
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _warm(ns, 'selfish', drive=lambda: run(ns))
         assert run(ns) == want == [1, 'generator already executing']
 
@@ -424,7 +424,7 @@ def test_a_traceback_through_a_generator(ns: dict) -> None:
         return []
 
     want = lines(_ref())
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _warm(ns, 'raising', drive=lambda: lines(ns))
         assert lines(ns) == want and want and want[-1][0] == 'raising'
 
@@ -433,7 +433,7 @@ def test_a_deopt_inside_a_generator(ns: dict) -> None:
     # the int addition specialized in `mixed` meets a float and a big int: the frame goes to the interpreter
     # mid-body, which yields from it - and the next resumption is the native code's again, at that yield
     ref = _ref()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _warm(ns, 'mixed', drive=lambda: list(ns['mixed']([1, 2, 3, 4])))
         before = get_code_state(ns['mixed'])['deopts']
         for xs in ([1, 2.5, 3, 4], [1, 2 ** 62, 3], [1, 'x'], [2, 3, 4, 5]):
@@ -445,7 +445,7 @@ def test_a_generator_resumed_on_another_thread(ns: dict) -> None:
     # (a frame's instr_ptr is into its thread's copy of the bytecode: rebased at each entry)
     ref = _ref()
     want = list(ref['fib'](40))
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _warm(ns, 'fib', drive=lambda: list(ns['fib'](40)))
         g = ns['fib'](40)
         got = [next(g), next(g)]
@@ -479,7 +479,7 @@ def test_a_suspended_generator_dropped(ns: dict) -> None:
         def __del__(self) -> None:
             Held.live -= 1
 
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _warm(ns, 'guarded', drive=lambda: list(ns['guarded']([1, 2], [])))
         log: list = []
         for _ in range(200):
@@ -492,7 +492,7 @@ def test_a_suspended_generator_dropped(ns: dict) -> None:
 
 
 def test_references_are_balanced(ns: dict) -> None:
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         def drive() -> None:
             list(ns['count'](20))
             list(ns['fib'](20))
@@ -545,7 +545,7 @@ def test_yield_from(ns: dict) -> None:
         return out
 
     want = script(ref)
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _warm(ns, 'outer', 'inner', 'chain', 'deep', 'walk', drive=lambda: script(ns))
         for _ in range(40):
             assert script(ns) == want
@@ -587,7 +587,7 @@ def test_throw_and_close_into_a_yield_from(ns: dict) -> None:
         return out
 
     want = script(ref)
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _warm(ns, 'outer', 'inner', 'chain', drive=lambda: script(ns))
         for _ in range(40):
             assert script(ns) == want
@@ -715,7 +715,7 @@ def test_coroutines_and_async_generators() -> None:
     ns: dict = {}
     exec(compile(_ASYNC_SRC, '<coroutines>', 'exec'), ns)  # noqa: S102
     want = asyncio.run(ref['main'](5))
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         def drive() -> None:
             assert asyncio.run(ns['main'](5)) == want
             assert ns['by_hand'](3) == 14
@@ -772,7 +772,7 @@ def script():
     want = ref['script']()
     assert want[-1] and want[-1][0][0] == 'origin'
     del asyncio
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _warm(ns, 'gen', 'held', 'from_c', 'origin', drive=ns['script'])
         for _ in range(30):
             assert ns['script']() == want

@@ -1,6 +1,6 @@
 # ruff: noqa: S101
 """
-What this engine emits, compiled for the other architecture too: everything must go through pyqbe and pyasm for arm64
+What this engine emits, compiled for the other architecture too: everything must go through qbe and asm for arm64
 (linux and darwin share the backend) as well as amd64. Only the native one can be run here, so the bench workloads
 are warmed natively - which records their profiles and says which functions this engine takes - and each of those is
 then compiled again for every architecture, in both tiers: from the same profile, and as the first tier makes it.

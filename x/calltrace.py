@@ -4,7 +4,7 @@ The loop is single-stepped under the optimizing tier (or the interpreter); one i
 run is printed as the runs of instructions it executes, function by function, in the order they execute - so a
 call's cost can be read off as what it is made of: the caller's code before the call, each C function on the way
 in, the callee's prologue, body and epilogue, each C function on the way out. With --asm every instruction is
-printed (generated code disassembled by pyasm, C by objdump).
+printed (generated code disassembled by asm, C by objdump).
 """
 import bisect
 import collections
@@ -80,8 +80,8 @@ class Symbols:
         name, start, path = self.where(pc)
         if path == '':
             if start not in self._asm:
-                from paal.pyasm.arches import Arch
-                from paal.pyasm.disasm.sweeps import disassemble
+                from paal.asm.arches import Arch
+                from paal.asm.disasm.sweeps import disassemble
                 arch = Arch.AMD64 if self._fp._machine() == 'amd64' else Arch.ARM64
                 data = self.code.get(start, b'')
                 self._asm[start] = {

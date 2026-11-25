@@ -4,7 +4,7 @@ What one Python construct costs, in machine instructions: the interpreter agains
     python -m paal.rote.micro                  every construct
     python -m paal.rote.micro attr call        those whose names contain one of these
     --jobs N                                   processes at a time (8 unless said: the counts do not depend on it)
-    --engine builtin                           the built-in engine in rote's place
+    --engine hir                               the hir engine in rote's place
 
 Each construct is the body of a loop, `for i in range(n): <body>`, in a function of its own. The function is
 single-stepped (paal.tools.footprint) at two values of n, and what an iteration costs is the difference, divided:
@@ -148,10 +148,7 @@ def _prepare(name: str, n: int, engine: str | None) -> ta.Callable[[], ta.Callab
         for _ in range(400):  # (the interpreter's own warm-up: every site specialized)
             work(40)
         if engine is not None:
-            if engine == 'builtin':
-                install(threshold=THRESHOLD, specialize=True)
-            else:
-                install(threshold=THRESHOLD, engine=engine)
+            install(threshold=THRESHOLD, engine=engine)
             for _ in range(40):
                 before = _RUNTIME.compiles
                 for _ in range(200):
@@ -203,7 +200,7 @@ def main(argv: ta.Sequence[str]) -> None:
             else:
                 engine = args[at + 1]
             del args[at:at + 2]
-    if engine not in ('rote', 'builtin') or any(a.startswith('-') for a in args):
+    if engine not in ('rote', 'hir') or any(a.startswith('-') for a in args):
         raise SystemExit(__doc__)
     names = [n for n in CONSTRUCTS if not args or n == 'pass' or any(a in n for a in args)]
     print(interpreter_build())

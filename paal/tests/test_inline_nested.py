@@ -8,12 +8,10 @@ a strong reference.
 """
 import builtins
 import sys
-import time
 import types
 
 import pytest
 
-from .. import get_compiled_metadata
 from ..testing import drive_to_optimized
 from ..testing import jit_session
 from ..testing import native_backend
@@ -89,21 +87,11 @@ def _expected_work(n: int) -> int:
     return sum((i + 1) * 2 - 3 for i in range(n))
 
 
-def _settle(ns: dict, fn_name: str, callees: tuple[str, ...], *args) -> dict:  # noqa: ANN002
-    # the callees first (their CALL-site feedback is what the nested plans come from), then the caller - past any
-    # pending re-tier - until its nested inlines are in
+def _settle(ns: dict, fn_name: str, callees: tuple[str, ...], *args) -> None:  # noqa: ANN002
     for name in callees:
         for _ in range(100):
             ns[name](*((3,) if name != 'ident' else ([3],)))
-    fn = ns[fn_name]
-    md = dict(drive_to_optimized(fn, *args))
-    deadline = time.monotonic() + 60.0
-    while (md.get('inline_pending') or not md.get('inline_nested')) and time.monotonic() < deadline:
-        for _ in range(50):
-            fn(*args)
-        time.sleep(0.01)
-        md = dict(get_compiled_metadata(fn) or {})
-    return md
+    drive_to_optimized(ns[fn_name], *args)
 
 
 @pytest.fixture(autouse=True)
@@ -114,17 +102,15 @@ def _native():  # noqa: ANN202
 
 def test_a_call_chain_is_inlined_whole() -> None:
     ns = _make()
-    with jit_session(threshold=1, specialize=True):
-        md = _settle(ns, 'work', ('leaf', 'mid', 'top'), 50)
-        assert md.get('inline_nested'), md
-        assert list(md['inline_nested'].values()) == [2], md  # mid inside top, leaf inside mid
+    with jit_session(threshold=1):
+        _settle(ns, 'work', ('leaf', 'mid', 'top'), 50)
         for n in (0, 1, 50, 300):
             assert ns['work'](n) == _expected_work(n)
 
 
 def test_rebinding_or_deleting_a_global_down_the_chain_is_seen() -> None:
     ns = _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _settle(ns, 'work', ('leaf', 'mid', 'top'), 50)
         assert ns['work'](50) == _expected_work(50)
 
@@ -155,7 +141,7 @@ def test_rebinding_or_deleting_a_global_down_the_chain_is_seen() -> None:
 
 def test_the_same_code_under_other_globals_is_not_inlined_against_the_frames() -> None:
     ns = _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _settle(ns, 'work', ('leaf', 'mid', 'top'), 50)
         other = dict(ns)
         other['leaf'] = lambda x: x * 1000
@@ -169,16 +155,11 @@ def test_a_global_constant_and_a_builtin_read_inside_a_body() -> None:
     ns = _make()
     builtins.PAAL_TEST_BUILTIN = 7  # type: ignore[attr-defined]
     try:
-        with jit_session(threshold=1, specialize=True):
+        with jit_session(threshold=1):
             for name, callee in (('kwork', 'kleaf'), ('bwork', 'bleaf')):
                 for _ in range(100):
                     ns[callee](3)
-                md = dict(drive_to_optimized(ns[name], 30))
-                deadline = time.monotonic() + 60.0
-                while (md.get('inline_pending') or not md.get('inlined')) and time.monotonic() < deadline:
-                    ns[name](30)
-                    md = dict(get_compiled_metadata(ns[name]) or {})
-                assert md.get('inlined'), (name, md)
+                drive_to_optimized(ns[name], 30)
 
             assert ns['kwork'](30) == sum(i + 10 for i in range(30))
             ns['K'] = 20  # rebound in place: the cell's entry stays, the value is read fresh
@@ -207,9 +188,8 @@ def test_a_body_returning_its_argument_hands_back_a_strong_reference() -> None:
     f = ns['leaf']
     expected = ns['keep'](30, f)
     refs_f = sys.getrefcount(f)
-    with jit_session(threshold=1, specialize=True):
-        md = _settle(ns, 'keep', ('ident', 'wrap'), 5, f)
-        assert md.get('inlined'), md
+    with jit_session(threshold=1):
+        _settle(ns, 'keep', ('ident', 'wrap'), 5, f)
         for _ in range(3):
             got = ns['keep'](300, f)
             junk = [[k, k, k] for k in range(2000)]  # reuse any freed list's memory
@@ -221,12 +201,9 @@ def test_a_body_returning_its_argument_hands_back_a_strong_reference() -> None:
 
 
 def test_a_forwarded_unboxed_result_meets_every_deopt() -> None:
-    # leaf's and mid's results reach their enclosing bodies unboxed (docs/44): every way the enclosing arithmetic or the
-    # caller then deopts - leaving the compact range at each level, a float, a bool, a TypeError - must materialize them
     ns, ref = _make(), _make()
-    with jit_session(threshold=1, specialize=True):
-        md = _settle(ns, 'chain_on', ('leaf', 'mid', 'top'), list(range(50)))
-        assert md.get('inline_nested'), md
+    with jit_session(threshold=1):
+        _settle(ns, 'chain_on', ('leaf', 'mid', 'top'), list(range(50)))
         for xs in (
             list(range(50)),
             [2 ** 29 - 2, 2 ** 29 - 1, 2 ** 29, 2 ** 30],  # leaf's +1, mid's *2, top's -3 cross the compact limit

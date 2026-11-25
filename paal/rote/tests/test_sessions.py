@@ -35,7 +35,7 @@ def test_a_session_does_not_inherit_another_engines_code() -> None:
     if not native_backend():
         return
     if get_default_engine() is not None:
-        pytest.skip('needs a session of the built-in engine: install() names no way to ask for it past --engine')
+        pytest.skip('needs a session of the default engine: install() names no way to ask for it past --engine')
     f = _f()
     for _ in range(20):
         assert f(3, 4) == 7
@@ -43,16 +43,16 @@ def test_a_session_does_not_inherit_another_engines_code() -> None:
     with jit_session(threshold=1, engine='rote'):
         assert compiled(f, (3, 4))['kind'] == 'rote'
 
-    # the built-in engine's session: not this engine's code any more - its own, both tiers
-    with jit_session(threshold=1, specialize=True):
-        assert drive_to_optimized(f, 3, 4)['kind'] == 'optimized'
+    # the default (hir) engine's session: not rote's code any more - its own, both tiers
+    with jit_session(threshold=1):
+        assert drive_to_optimized(f, 3, 4)['kind'] == 'hir'
         assert f(3, 4) == 7
         assert f('a', 'b') == 'ab'
 
     # ... a second one of the same engine: what the first compiled, as it is
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         assert get_code_state(f)['state'] == 'READY'
-        assert _kind(f) == 'optimized'
+        assert _kind(f) == 'hir'
         assert f(3, 4) == 7
 
     # and back
@@ -69,7 +69,7 @@ def test_a_failure_to_compile_is_an_engines_own() -> None:
     if not native_backend():
         return
     if get_default_engine() is not None:
-        pytest.skip('needs a session of the built-in engine')
+        pytest.skip('needs a session of the default engine')
     f = _f()
     from ... import _rt  # noqa: PLC0415
 
@@ -81,4 +81,4 @@ def test_a_failure_to_compile_is_an_engines_own() -> None:
         for _ in range(5):
             assert f(3, 4) == 7
         assert wait_compiled(f) == 'READY'
-        assert _kind(f) in ('baseline', 'optimized')
+        assert _kind(f) in ('hir_first', 'hir')

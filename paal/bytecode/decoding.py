@@ -230,7 +230,7 @@ _CO_SUSPENDING = 0x20 | 0x80 | 0x200  # CO_GENERATOR | CO_COROUTINE | CO_ASYNC_G
 # milliseconds an instruction, through every pass - and it has a compile thread to itself for all of it: nothing
 # stops a compile in flight, every other function waits behind it, and shutdown() waits thirty seconds for it and
 # then raises. CPython's test_fstring evaluates an f-string of 65,280 expressions, 650 KB of bytecode, run once: its
-# compile was twenty minutes. (Until pyqbe's walks over the CFG stopped recursing - docs/66 - such a function failed
+# compile was twenty minutes. (Until qbe's walks over the CFG stopped recursing - docs/66 - such a function failed
 # in its first minute, of the recursion limit.) The largest function met in real code is re's _parse, 8 KB.
 MAX_CODE_BYTES = 32 * 1024
 

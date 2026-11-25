@@ -176,7 +176,7 @@ def test_a_local_rebound_through_f_locals_is_seen_by_jitted_code() -> None:
         return x
 
     assert f() == 'rebound'
-    install(threshold=1, specialize=True)
+    install(threshold=1)
     try:
         f()
         assert wait_compiled(f) == 'READY'
@@ -204,7 +204,7 @@ def test_a_local_rebound_by_a_finalizer_is_seen_by_jitted_code() -> None:
         return x
 
     assert f() == 'rebound-by-del'
-    install(threshold=1, specialize=True)
+    install(threshold=1)
     try:
         f()
         assert wait_compiled(f) == 'READY'

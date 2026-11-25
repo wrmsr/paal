@@ -209,7 +209,7 @@ def picture(name: str = 'http_ping', *, rounds: int = 20, warm_s: float = 60.0, 
     for tt, nc, file, line, func in rows:
         print(f'{tt / total * 100:5.1f}% {nc / rounds / a:10.1f}  {file}:{line} {func}')
 
-    with jit_session(threshold=20, specialize=True):
+    with jit_session(threshold=20):
         end = time.monotonic() + warm_s
         while time.monotonic() < end:
             fn(a)
@@ -315,7 +315,7 @@ def warmup(
     disable_code(collected)
     print(f'{"after":>8} {"ms a call":>10} {"/ceval":>7} {"compiles":>9} {"jit":>5} {"calls behind":>13} '
           f'{"pauses":>7} {"paused ms":>10} {"worst ms":>9}')
-    install(threshold=threshold, specialize=True, compile_workers=workers)
+    install(threshold=threshold, compile_workers=workers)
     prober = threading.Thread(target=probe, daemon=True)
     try:
         gc.callbacks.append(collected)
@@ -374,14 +374,13 @@ def calls(name: str = 'http_ping', *, warm_s: float = 150.0, top: int = 30) -> N
     import types  # noqa: PLC0415
 
     from ..api import get_code_state  # noqa: PLC0415
-    from ..baseline.inline import why_not_inlinable  # noqa: PLC0415
     from ..testing import jit_session  # noqa: PLC0415
     from ..testing import wait_jit_idle  # noqa: PLC0415
     from .bench import _make  # noqa: PLC0415
 
     src, arg = REAL_WORKLOADS[name]
     fn, a = _make(src, arg)
-    with jit_session(threshold=1, specialize=True, call_stats=True):
+    with jit_session(threshold=1, call_stats=True):
         end = time.monotonic() + warm_s
         while time.monotonic() < end:
             fn(a)
@@ -403,18 +402,11 @@ def calls(name: str = 'http_ping', *, warm_s: float = 150.0, top: int = 30) -> N
         (((after[id(c)] - before[id(c)]) / rounds, c) for c in codes if after[id(c)] - before[id(c)] > 0),
         key=lambda row: -row[0])
     total = sum(n for n, _ in rows)
-    by_why: dict[str, float] = {}
-    for n, c in rows:
-        why = why_not_inlinable(c) or '(its body could be: the sites decide)'
-        why = why.split(':')[0] if why.startswith('not compiled') else why
-        by_why[why] = by_why.get(why, 0.0) + n
-    print(f'{name}: {total:.0f} native entries a call of the workload, {len(rows)} functions; by why not inlined:')
-    for why, n in sorted(by_why.items(), key=lambda kv: -kv[1]):
-        print(f'{n:9.1f} {n / total:6.1%}  {why}')
+    print(f'{name}: {total:.0f} native entries a call of the workload, {len(rows)} functions')
     print(f'\nthe {top} entered most:')
     for n, c in rows[:top]:
         where = f'{c.co_filename.rsplit("/", 1)[-1]}:{c.co_firstlineno}'
-        print(f'{n:9.1f}  {c.co_qualname} ({where}): {why_not_inlinable(c) or "could be"}')
+        print(f'{n:9.1f}  {c.co_qualname} ({where})')
 
 
 def sites(name: str, callee: str, *, warm_s: float = 150.0, top: int = 30) -> None:
@@ -461,7 +453,7 @@ def sites(name: str, callee: str, *, warm_s: float = 150.0, top: int = 30) -> No
         print(f'{name}: nothing calls {callee}')
         return
 
-    with jit_session(threshold=1, specialize=True, call_stats=True):
+    with jit_session(threshold=1, call_stats=True):
         end = time.monotonic() + warm_s
         while time.monotonic() < end:
             fn(a)

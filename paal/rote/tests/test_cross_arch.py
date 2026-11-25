@@ -1,5 +1,5 @@
 """
-Everything the engine emits assembles for arm64 as well as amd64 (linux and darwin share pyqbe's arm64 backend): the
+Everything the engine emits assembles for arm64 as well as amd64 (linux and darwin share qbe's arm64 backend): the
 bench workloads, warmed in the interpreter so that their bytecode is specialized, generated for both. Only the native
 one can run here; the other must at least be code.
 """

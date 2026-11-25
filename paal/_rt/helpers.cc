@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include "helpers.hh"
+#include "plans.hh"
 #include "python.hh"
 #include "rt.hh"
 
@@ -118,13 +119,7 @@ paal_helper_code_state_matches_frame(PyThreadState *tstate, _PyInterpreterFrame 
 }
 
 
-//
-// Baseline-tier primitives. The JIT owns the operand stack (loads/stores against frame->localsplus in its own IR) and
-// the control flow; these are the small, fixed set of leaves it calls: the _PyStackRef refcount/tag ops (too hairy to
-// inline as IR under free-threaded biased refcounting), localsplus/stackpointer access, and a couple of value leaves.
-// _PyStackRef is a one-word struct, so it is passed/returned in a register - ABI-compatible with the JIT treating it
-// as a 64-bit value.
-//
+// === Stackref & weakref helpers ===
 
 
 static _PyStackRef
@@ -135,23 +130,9 @@ paal_sr_dup(_PyStackRef ref)
 
 
 static _PyStackRef
-paal_sr_borrow(_PyStackRef ref)
-{
-    return PyStackRef_Borrow(ref);
-}
-
-
-static _PyStackRef
 paal_sr_new(PyObject *obj)
 {
     return PyStackRef_FromPyObjectNew(obj);
-}
-
-
-static _PyStackRef
-paal_sr_steal(PyObject *obj)
-{
-    return PyStackRef_FromPyObjectSteal(obj);
 }
 
 
@@ -162,10 +143,23 @@ paal_sr_close(_PyStackRef ref)
 }
 
 
+static void
+paal_sr_xclose(_PyStackRef ref)
+{
+    PyStackRef_XCLOSE(ref);
+}
+
+
+static PyObject *
+paal_sr_as_object_steal(_PyStackRef ref)
+{
+    return PyStackRef_AsPyObjectSteal(ref);
+}
+
+
 // A reference to another thread's object given up only where that runs nothing here (docs/74): _Py_DecRefShared's
-// decrement, made when it is neither the one that deallocates the object (the count merged, and now zero) nor the one
-// that queues it for its owner to merge - which, the owner gone, merges here and may deallocate too. 0: done. 1:
-// nothing has been done, and the reference is still the caller's to give up - the ordinary way, its frame in order.
+// decrement, made when it is neither the one that deallocates the object nor the one that queues it for its owner.
+// 0: done. 1: nothing done, caller gives up the reference the ordinary way with its frame in order.
 static intptr_t
 paal_close_shared_quiet(PyObject *o)
 {
@@ -185,47 +179,7 @@ paal_close_shared_quiet(PyObject *o)
 }
 
 
-static _PyStackRef
-paal_sr_null()
-{
-    return PyStackRef_NULL;
-}
-
-
-static void
-paal_sr_xclose(_PyStackRef ref)
-{
-    PyStackRef_XCLOSE(ref);
-}
-
-
-static PyObject *
-paal_weakref_new(PyObject *obj)
-{
-    return PyWeakref_NewRef(obj, nullptr);
-}
-
-
-// A weakref's call (docs/53): weakref.ref.__call__ with no arguments is PyWeakref_GetRef - the referent, a new
-// reference, or None when it is gone. No Python runs (no callback fires on a read), so an inlined body may make this
-// call and stay pure; the generated code guards the callable's type (weakref.ref exactly: a subclass could define
-// __call__) and the argument count. Returns an owned reference, never NULL.
-static PyObject *
-paal_weakref_call(PyObject *wr)
-{
-    PyObject *obj = nullptr;
-    if (PyWeakref_GetRef(wr, &obj) < 0 || obj == nullptr) {
-        PyErr_Clear();  // (GetRef fails only for a non-weakref, which the guard excludes)
-        return Py_NewRef(Py_None);
-    }
-    return obj;
-}
-
-
-// Close `n` consecutive stack slots (docs/53): each slot NULLed before its value is closed (the close discipline,
-// docs/42 - a close may run a __del__ that collects, and the slot may still be GC-visible), as the generated code's
-// per-slot form does. One call on the cold paths - an exception landing pad's unwind, an inlined body's deopt - where
-// the per-slot inline refcount form was three blocks a slot of code that almost never runs.
+// Close `n` consecutive stack slots (docs/53): each slot NULLed before its value is closed (close discipline, docs/42).
 static void
 paal_close_slots(_PyStackRef *slots, Py_ssize_t n)
 {
@@ -238,78 +192,26 @@ paal_close_slots(_PyStackRef *slots, Py_ssize_t n)
 
 
 static PyObject *
-paal_sr_as_object_borrow(_PyStackRef ref)
+paal_weakref_new(PyObject *obj)
 {
-    return PyStackRef_AsPyObjectBorrow(ref);
+    return PyWeakref_NewRef(obj, nullptr);
 }
 
 
+// A weakref's call (docs/53): PyWeakref_GetRef - referent (new ref) or None. Runs no Python.
 static PyObject *
-paal_sr_as_object_steal(_PyStackRef ref)
+paal_weakref_call(PyObject *wr)
 {
-    return PyStackRef_AsPyObjectSteal(ref);
+    PyObject *obj = nullptr;
+    if (PyWeakref_GetRef(wr, &obj) < 0 || obj == nullptr) {
+        PyErr_Clear();
+        return Py_NewRef(Py_None);
+    }
+    return obj;
 }
 
 
-// The observed object's type, borrowed. Used only by feedback instrumentation to record a type identity into the
-// per-code feedback buffer: it touches no refcount and runs no Python (a plain field read), so it needs no safepoint.
-// The stored pointer is borrowed - valid while the observed object is alive; builtin types are immortal.
-static PyObject *
-paal_type(PyObject *o)
-{
-    return reinterpret_cast<PyObject *>(Py_TYPE(o));
-}
-
-
-static int
-paal_sr_is_null(_PyStackRef ref)
-{
-    return PyStackRef_IsNull(ref);
-}
-
-
-static int
-paal_sr_is_false(_PyStackRef ref)
-{
-    return PyStackRef_IsFalse(ref);
-}
-
-
-static int
-paal_sr_is_true(_PyStackRef ref)
-{
-    return PyStackRef_IsTrue(ref);
-}
-
-
-static _PyStackRef *
-paal_localsplus(_PyInterpreterFrame *frame)
-{
-    return _PyFrame_GetLocalsArray(frame);
-}
-
-
-static void
-paal_set_stacktop(_PyInterpreterFrame *frame, int64_t n)
-{
-    _PyFrame_SetStackPointer(frame, _PyFrame_GetLocalsArray(frame) + n);
-}
-
-
-// Point frame->instr_ptr at the bytecode instruction at `offset` (a byte offset). f_lineno/f_lasti and traceback line
-// numbers all derive from instr_ptr - bytecode_base, so the JIT calls this at every may-error point to keep the frame
-// honest about where it is when a helper raises (or when a callee introspects it). _PyFrame_GetBytecode resolves the
-// frame's own (thread-local, under free-threading) bytecode copy.
-static void
-paal_set_instr_ptr(_PyInterpreterFrame *frame, uint32_t offset)
-{
-    frame->instr_ptr = _PyFrame_GetBytecode(frame) + offset / sizeof(_Py_CODEUNIT);
-}
-
-
-// LOAD_FAST_CHECK / DELETE_FAST hit an unbound local: raise UnboundLocalError naming localsplus[oparg], exactly as the
-// interpreter does. The name lives in the code object (co_localsplusnames) and the formatting is interpreter-internal,
-// so this is a shim; the message string matches CPython's UNBOUNDLOCAL_ERROR_MSG (not exported).
+// LOAD_FAST_CHECK / DELETE_FAST hit an unbound local: raise UnboundLocalError naming localsplus[oparg].
 static void
 paal_unbound_local(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t oparg)
 {
@@ -361,21 +263,6 @@ paal_build_string(_PyStackRef *pieces, int oparg)
         PyMem_Free(items);
     }
     return res;
-}
-
-
-// POP_JUMP_IF_NONE / POP_JUMP_IF_NOT_NONE: is the value the None singleton? 0/1 words for the branch flag.
-static int
-paal_sr_is_none(_PyStackRef ref)
-{
-    return PyStackRef_IsNone(ref);
-}
-
-
-static int
-paal_sr_is_not_none(_PyStackRef ref)
-{
-    return !PyStackRef_IsNone(ref);
 }
 
 
@@ -626,45 +513,28 @@ paal_unicode_entry_offset(PyDictKeysObject *keys, Py_ssize_t ix)
 }
 
 
-// Plan the cell from the live dicts, as specialize.c's specialize_load_global_lock_held does: under both dicts'
-// critical sections, find the name in globals (the module form) or, absent there, in builtins (the builtin form), and
-// take each keys version - with the name absent from globals for the builtin form, so adding it there (which resets
-// globals' version) makes the cell miss. Only combined unicode tables: a split or general table is never planned.
+// Plan a single-dict cell (used by paal_new_tuple_record for a NamedTuple __new__'s private namespace mapping
+// `_tuple_new` -> `tuple.__new__`). Runs no Python: combined unicode tables only.
 static void
-paal_global_cell_fill(
-    PyDictObject *globals,
-    PyDictObject *builtins,
-    PyObject *name,
-    PaalGlobalCell *cell)
+paal_global_cell_fill(PyDictObject *dict, PyObject *name, PaalGlobalCell *cell)
 {
     PyInterpreterState *interp = PyInterpreterState_Get();
     uint64_t guard = 0;
     uint64_t entry = 0;
-    Py_BEGIN_CRITICAL_SECTION2(reinterpret_cast<PyObject *>(globals), reinterpret_cast<PyObject *>(builtins));
-    PyDictKeysObject *gk = globals->ma_keys;
+    Py_BEGIN_CRITICAL_SECTION(reinterpret_cast<PyObject *>(dict));
+    PyDictKeysObject *gk = dict->ma_keys;
     if (gk->dk_kind == DICT_KEYS_UNICODE) {
         Py_ssize_t ix = paal_unicode_keys_index(gk, name);
         if (ix >= 0) {
-            uint64_t gv = paal_rt_dict_keys_version(interp, globals);
+            uint64_t gv = paal_rt_dict_keys_version(interp, dict);
             if (gv != 0) {
                 guard = gv << 32;
                 entry = (gv << 32) | paal_unicode_entry_offset(gk, ix);
             }
-        } else if (globals != builtins && builtins->ma_keys->dk_kind == DICT_KEYS_UNICODE) {
-            PyDictKeysObject *bk = builtins->ma_keys;
-            Py_ssize_t bix = paal_unicode_keys_index(bk, name);
-            if (bix >= 0) {
-                uint64_t gv = paal_rt_dict_keys_version(interp, globals);
-                uint64_t bv = paal_rt_dict_keys_version(interp, builtins);
-                if (gv != 0 && bv != 0) {
-                    guard = (gv << 32) | bv;
-                    entry = (bv << 32) | paal_unicode_entry_offset(bk, bix);
-                }
-            }
         }
     }
-    Py_END_CRITICAL_SECTION2();
-    PyErr_Clear();  // the scan's hash/compare of two str cannot fail, but never leak an error from it
+    Py_END_CRITICAL_SECTION();
+    PyErr_Clear();
     if (guard != 0) {
         _Py_atomic_store_uint64_relaxed(&cell->entry, entry);
         _Py_atomic_store_uint64_relaxed(&cell->guard, guard);
@@ -883,12 +753,6 @@ paal_global_watch_refill_in(PyObject *globals, PyObject *builtins, PyObject *nam
     _Py_atomic_store_uint64_relaxed(&cell->watch_throttle, ((((uint64_t)1 << exp) - 1) << 8) | exp);
 }
 
-static void
-paal_global_watch_refill(_PyInterpreterFrame *frame, PyObject *name, PaalGlobalCell *cell)
-{
-    paal_global_watch_refill_in(frame->f_globals, frame->f_builtins, name, cell);
-}
-
 
 // A block of cells for the generated code of one compile (docs/55): zeroed, owned by the compiled metadata, and
 // released through paal_global_cells_release - which first takes its words out of the watch registry, so the watcher
@@ -942,138 +806,6 @@ paal_global_watch_available(void)
     }
     PyMutex_Unlock(&once);
     return paal_global_watch != nullptr && paal_global_watcher_id >= 0;
-}
-
-
-// (Re)fill a LOAD_GLOBAL cell for `name` in the frame's globals / builtins - throttled with exponential backoff, so a
-// site whose dicts keep changing under it (two globals dicts alternating, a module adding names in a loop) costs at
-// most an occasional scan. Runs no Python: the fill scans str-keyed tables only. It is the whole miss path of a
-// global read inside an inlined body (docs/44), which then deopts - nothing it does is observable.
-// The same for explicit dicts (docs/54): an inlined body's own globals and builtins - those of the function the plan
-// pinned - which need not be the running frame's when the body came from another module.
-static void
-paal_global_cell_refill_in(PyObject *globals, PyObject *builtins, PyObject *name, PaalGlobalCell *cell)
-{
-    if (PyDict_CheckExact(globals) && PyDict_CheckExact(builtins) && PyUnicode_CheckExact(name)) {
-        uint64_t t = _Py_atomic_load_uint64_relaxed(&cell->throttle);
-        if ((t >> 8) == 0) {
-            paal_global_cell_fill(reinterpret_cast<PyDictObject *>(globals),
-                                  reinterpret_cast<PyDictObject *>(builtins), name, cell);
-            uint64_t exp = t & 0xff;
-            if (exp < 12) {
-                exp++;
-            }
-            _Py_atomic_store_uint64_relaxed(&cell->throttle, ((((uint64_t)1 << exp) - 1) << 8) | exp);
-        } else {
-            _Py_atomic_store_uint64_relaxed(&cell->throttle, t - 256);
-        }
-    }
-}
-
-static void
-paal_global_cell_refill(_PyInterpreterFrame *frame, PyObject *name, PaalGlobalCell *cell)
-{
-    if (PyDict_CheckExact(frame->f_globals) && PyDict_CheckExact(frame->f_builtins) && PyUnicode_CheckExact(name)) {
-        uint64_t t = _Py_atomic_load_uint64_relaxed(&cell->throttle);
-        if ((t >> 8) == 0) {
-            paal_global_cell_fill(reinterpret_cast<PyDictObject *>(frame->f_globals),
-                                  reinterpret_cast<PyDictObject *>(frame->f_builtins), name, cell);
-            uint64_t exp = t & 0xff;
-            if (exp < 12) {
-                exp++;
-            }
-            _Py_atomic_store_uint64_relaxed(&cell->throttle, ((((uint64_t)1 << exp) - 1) << 8) | exp);
-        } else {
-            _Py_atomic_store_uint64_relaxed(&cell->throttle, t - 256);
-        }
-    }
-}
-
-
-// LOAD_ATTR_MODULE's cache miss (docs/45): refill the site's cell for `name` in the module's dict - the module form
-// only (the dict passed as both globals and builtins) - when the owner is exactly a module and the module type itself
-// has no attribute of that name (a descriptor there would win over the dict: __dict__, __class__). Runs no Python.
-static void
-paal_module_attr_refill(PyObject *owner, PyObject *name, PaalGlobalCell *cell)
-{
-    if (!Py_IS_TYPE(owner, &PyModule_Type) || !PyUnicode_CheckExact(name)) {
-        return;
-    }
-    PyObject *dict = reinterpret_cast<PyModuleObject *>(owner)->md_dict;
-    if (dict == nullptr || !PyDict_CheckExact(dict) || _PyType_Lookup(&PyModule_Type, name) != nullptr) {
-        return;
-    }
-    uint64_t t = _Py_atomic_load_uint64_relaxed(&cell->throttle);
-    if ((t >> 8) == 0) {
-        paal_global_cell_fill(reinterpret_cast<PyDictObject *>(dict), reinterpret_cast<PyDictObject *>(dict), name, cell);
-        uint64_t exp = t & 0xff;
-        if (exp < 12) {
-            exp++;
-        }
-        _Py_atomic_store_uint64_relaxed(&cell->throttle, ((((uint64_t)1 << exp) - 1) << 8) | exp);
-    } else {
-        _Py_atomic_store_uint64_relaxed(&cell->throttle, t - 256);
-    }
-}
-
-
-// The versioned words read here as the generated code reads them (docs/42; _lower_global_cache): the frame's
-// globals - and, for the builtin form, its builtins - exact, shared dicts whose keys are at the versions the cell
-// recorded, the entry taken in those very keys, its value referenced by _Py_TryIncrefCompareStackRef. Since docs/55
-// this is where a site that reads by its watched word comes when that word has nothing (a name that left the watch:
-// one that keeps changing): the same guards, behind a call instead of inline at every site. Runs no Python.
-static bool
-paal_global_cell_read(_PyInterpreterFrame *frame, PaalGlobalCell *cell, _PyStackRef *out)
-{
-    uint64_t guard = _Py_atomic_load_uint64_relaxed(&cell->guard);
-    if (guard == 0) {
-        return false;
-    }
-    PyObject *globals = frame->f_globals;
-    if (!PyDict_CheckExact(globals) || !_PyObject_GC_IS_SHARED(globals)) {
-        return false;
-    }
-    PyDictKeysObject *keys = static_cast<PyDictKeysObject *>(
-        _Py_atomic_load_ptr_acquire(&reinterpret_cast<PyDictObject *>(globals)->ma_keys));
-    uint32_t version = _Py_atomic_load_uint32_relaxed(&keys->dk_version);
-    if (version != (guard >> 32)) {
-        return false;
-    }
-    uint64_t entry = _Py_atomic_load_uint64_relaxed(&cell->entry);
-    uint32_t builtins_version = static_cast<uint32_t>(guard & 0xffffffff);
-    if (builtins_version != 0) {
-        // absent from globals at that version; in builtins at this one
-        PyObject *builtins = frame->f_builtins;
-        if (!PyDict_CheckExact(builtins) || !_PyObject_GC_IS_SHARED(builtins)) {
-            return false;
-        }
-        keys = static_cast<PyDictKeysObject *>(
-            _Py_atomic_load_ptr_acquire(&reinterpret_cast<PyDictObject *>(builtins)->ma_keys));
-        version = _Py_atomic_load_uint32_relaxed(&keys->dk_version);
-        if (version != builtins_version) {
-            return false;
-        }
-    }
-    if ((entry >> 32) != version) {
-        return false;
-    }
-    PyObject **slot = reinterpret_cast<PyObject **>(reinterpret_cast<char *>(keys) + (entry & 0xffffffff));
-    PyObject *value = static_cast<PyObject *>(_Py_atomic_load_ptr_relaxed(slot));
-    return value != nullptr && _Py_TryIncrefCompareStackRef(slot, value, out);
-}
-
-
-// LOAD_GLOBAL's cache miss: the versioned cell if it still answers (above), else refill it and make the ordinary
-// load, exactly paal_load_global's. Returns the value's stackref bits, or 0 with NameError set.
-static uintptr_t
-paal_load_global_cached(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t oparg, PaalGlobalCell *cell)
-{
-    _PyStackRef ref;
-    if (paal_global_cell_read(frame, cell, &ref)) {
-        return ref.bits;
-    }
-    paal_global_cell_refill(frame, PyTuple_GET_ITEM(_PyFrame_GetCode(frame)->co_names, oparg >> 1), cell);
-    return paal_load_global(tstate, frame, oparg);
 }
 
 
@@ -1224,16 +956,6 @@ paal_getattr(PyThreadState *tstate, _PyInterpreterFrame *frame, PyObject *owner,
         paal_rt_count_attr_miss(code, units * static_cast<Py_ssize_t>(sizeof(_Py_CODEUNIT)));
     }
     return res;
-}
-
-
-// Like paal_getattr but taking the attribute name object directly (baked from the *callee's* co_names) rather than
-// looking it up in the running frame's code - used when a method body is inlined into a caller of a different code
-// object, where the frame's co_names is the caller's, not the inlined callee's.
-static PyObject *
-paal_getattr_name(PyObject *owner, PyObject *name)
-{
-    return PyObject_GetAttr(owner, name);
 }
 
 
@@ -1914,50 +1636,6 @@ paal_float_pow(double iv, double iw)
 }
 
 
-// The deferred locals still pending - one bit per local - written back to their frame slots (docs/48): each home's
-// value boxed - a double, or for the locals in `ints` a compact machine int (docs/58) - stored, the stale box it
-// replaces closed after the store. The mask is cleared first, so a finalizer run by a close finds nothing pending. A
-// pending exception - the frame exit's - is kept across it, and an allocation failure keeps that local's stale box:
-// the frame stays valid either way. (The thread state is handed in: this runs before every op that may run Python
-// while anything is pending, and looking the thread state up twice a call - to save and restore an exception that
-// is almost never there - was a tenth of fannkuch's instructions, docs/58.)
-static void
-paal_spill_locals(
-    PyThreadState *tstate,
-    _PyStackRef *localsplus,
-    const uint64_t *homes,
-    uint64_t *pending,
-    uint64_t ints)
-{
-    uint64_t bits = *pending;
-    *pending = 0;
-    PyObject *exc = tstate->current_exception != nullptr ? _PyErr_GetRaisedException(tstate) : nullptr;
-    while (bits != 0) {
-        int i = __builtin_ctzll(bits);
-        bits &= bits - 1;
-        PyObject *boxed;
-        if ((ints >> i) & 1) {
-            boxed = PyLong_FromSsize_t(static_cast<Py_ssize_t>(static_cast<int64_t>(homes[i])));
-        }
-        else {
-            double d;
-            memcpy(&d, &homes[i], sizeof d);
-            boxed = PyFloat_FromDouble(d);
-        }
-        if (boxed == nullptr) {
-            _PyErr_Clear(tstate);
-            continue;
-        }
-        _PyStackRef old = localsplus[i];
-        localsplus[i] = PyStackRef_FromPyObjectSteal(boxed);
-        PyStackRef_XCLOSE(old);
-    }
-    if (exc != nullptr) {
-        _PyErr_SetRaisedException(tstate, exc);
-    }
-}
-
-
 // isinstance's negative answer, inline (docs/50). PyObject_IsInstance says no to a plain class only after looking up
 // inst.__class__ - an attribute lookup that a type may override. For a type whose __class__ is object's own (and
 // whose attribute lookup is the generic one) the answer is the mro walk's, which the generated code has already done.
@@ -1984,8 +1662,7 @@ paal_plain_class_index(PyTypeObject *tp)
         (reinterpret_cast<uintptr_t>(tp) * UINT64_C(0x9E3779B97F4A7C15)) >> (64 - PAAL_PLAIN_CLASS_BITS));
 }
 
-// (for tests and diagnostics: is `tp`, at its current version, in the table?)
-bool
+static bool
 paal_plain_class_cached(PyTypeObject *tp)
 {
     PaalPlainClassEntry *e = &paal_plain_class_cache[paal_plain_class_index(tp)];
@@ -2264,41 +1941,6 @@ paal_abc_setup(
     return remembering;
 }
 
-// (see helpers.hh)
-int
-paal_abc_remembered(PyTypeObject *tp, PyObject *cls)
-{
-    return paal_abc_counter != nullptr && paal_abc_is(cls) ? paal_abc_lookup(tp, cls, paal_abc_counter) : -1;
-}
-
-// isinstance against an ABC (docs/54): `ABCMeta.__instancecheck__` is a Python method that returns
-// `_abc._abc_instancecheck(cls, instance)`, so PyObject_IsInstance costs a Python frame per call. When cls's type is
-// exactly ABCMeta at the version the plan pinned (so the method is still the standard library's), call the C function
-// it would call - the same answer, no frame - or give the answer it gave before (above). Anything else is
-// paal_isinstance. `check` is _abc._abc_instancecheck, pinned by the plan.
-static int
-paal_isinstance_abc(
-    PyObject *inst,
-    PyObject *cls,
-    PyTypeObject *abcmeta,
-    unsigned int version,
-    PyObject *check)
-{
-    if (Py_TYPE(cls) == abcmeta && _Py_atomic_load_uint_relaxed(&abcmeta->tp_version_tag) == version) {
-        if (paal_abc_is(cls) && version == paal_abc_meta_version && check == paal_abc_check) {
-            return paal_abc_instance(inst, cls);
-        }
-        PyObject *res = PyObject_CallFunctionObjArgs(check, cls, inst, nullptr);
-        if (res == nullptr) {
-            return -1;
-        }
-        int r = PyObject_IsTrue(res);
-        Py_DECREF(res);
-        return r;
-    }
-    return paal_isinstance(inst, cls);
-}
-
 // The version at which `tp`'s __class__ is object's own - its attribute lookup the generic one, or the type exactly
 // `type` (docs/55: a class's __class__ is looked up on the metatype first, where object's descriptor is a data
 // descriptor and wins), and the name resolving on it to that very descriptor - or 0.
@@ -2520,7 +2162,7 @@ paal_feedback_note_type(PyObject *tagged)
 // A probe's word where it changes (helpers.hh). Racing threads may each see it empty and each write: the last one
 // stays, and the next execution that sees another value marks the word - a record lost for one execution, never a
 // wrong one.
-void
+static void
 paal_profile_seen(uint64_t *word, uintptr_t value, long a_type)
 {
     uint64_t cur = _Py_atomic_load_uint64_relaxed(word);
@@ -2535,7 +2177,7 @@ paal_profile_seen(uint64_t *word, uintptr_t value, long a_type)
 }
 
 
-void
+static void
 paal_profile_seen_four(uint64_t *words, uintptr_t value)
 {
     uint64_t seen = static_cast<uint64_t>(value);
@@ -2557,7 +2199,7 @@ paal_profile_seen_four(uint64_t *words, uintptr_t value)
 }
 
 
-void
+static void
 paal_profile_callee(uint64_t *words, PyObject *callable)
 {
     uintptr_t value;
@@ -2596,7 +2238,7 @@ paal_profile_callee(uint64_t *words, PyObject *callable)
 }
 
 
-void
+static void
 paal_profile_owner(uint64_t *words, PyObject *owner)
 {
     PyTypeObject *tp = Py_TYPE(owner);
@@ -4182,63 +3824,6 @@ paal_call_function_direct(
 static PyObject *paal_call_kw(PyThreadState *tstate, _PyStackRef *slots, int oparg);  // (defined below)
 static PyObject *paal_call_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window, int oparg);
 
-// The generic-op census (docs/54): compiled under PAAL_DIAG=generic_ops, each generic lowering calls this with its
-// frame and bytecode offset before it runs - which sites of the optimized code still take a generic path, and how
-// often. A diagnostics switch: the counting call is in the code only when asked for. The dict is shared by all
-// threads under its critical section; allocation here can run a collection, so the caller has synced its frame.
-static PyObject *paal_generic_op_counts = nullptr;
-
-static void
-paal_count_generic_op(_PyInterpreterFrame *frame, Py_ssize_t offset)
-{
-    PyObject *exc = PyErr_GetRaisedException();
-    PyObject *counts = static_cast<PyObject *>(_Py_atomic_load_ptr(&paal_generic_op_counts));
-    if (counts == nullptr) {
-        PyObject *made = PyDict_New();
-        if (made != nullptr) {
-            PyObject *expected = nullptr;
-            if (_Py_atomic_compare_exchange_ptr(&paal_generic_op_counts, &expected, made)) {
-                counts = made;
-            }
-            else {
-                Py_DECREF(made);
-                counts = expected;
-            }
-        }
-    }
-    if (counts != nullptr) {
-        PyObject *key = Py_BuildValue("(On)", _PyFrame_GetCode(frame), offset);
-        if (key != nullptr) {
-            Py_BEGIN_CRITICAL_SECTION(counts);
-            PyObject *cur = PyDict_GetItemWithError(counts, key);  // borrowed
-            long long n = cur != nullptr ? PyLong_AsLongLong(cur) : 0;
-            PyObject *val = PyLong_FromLongLong(n + 1);
-            if (val != nullptr) {
-                (void)PyDict_SetItem(counts, key, val);
-                Py_DECREF(val);
-            }
-            Py_END_CRITICAL_SECTION();
-            Py_DECREF(key);
-        }
-    }
-    PyErr_Clear();
-    PyErr_SetRaisedException(exc);
-}
-
-PyObject *
-paal_helpers_generic_ops(int reset)
-{
-    PyObject *counts = static_cast<PyObject *>(_Py_atomic_load_ptr(&paal_generic_op_counts));
-    if (counts == nullptr) {
-        return PyDict_New();
-    }
-    PyObject *copy = PyDict_Copy(counts);
-    if (copy != nullptr && reset) {
-        PyDict_Clear(counts);
-    }
-    return copy;
-}
-
 // A constructor splice's allocation (docs/54): the class's own tp_alloc (PyType_GenericAlloc for the classes the plan
 // admits - it tracks the object for the GC), the instance fresh, nothing of __init__ run yet: the spliced body runs it.
 static PyObject *
@@ -5003,7 +4588,7 @@ paal_new_tuple_record(
     uint64_t entry = _Py_atomic_load_uint64_relaxed(&cell->entry);
     if (guard == 0 || (guard >> 32) != version || (entry >> 32) != version || (guard & 0xffffffff) != 0 ||
             !_PyObject_GC_IS_SHARED(ns)) {
-        paal_global_cell_fill(ns, ns, paal_str_tuple_new, cell);  // (no Python: str-keyed tables only)
+        paal_global_cell_fill(ns, paal_str_tuple_new, cell);  // (no Python: str-keyed tables only)
         keys = static_cast<PyDictKeysObject *>(_Py_atomic_load_ptr_acquire(&ns->ma_keys));
         version = _Py_atomic_load_uint32_relaxed(&keys->dk_version);
         guard = _Py_atomic_load_uint64_relaxed(&cell->guard);
@@ -5098,206 +4683,176 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         return nullptr;
     }
 
-    if (
-        paal_rt_set_helper_addr(dict, "return_42", reinterpret_cast<uintptr_t>(paal_helper_return_42)) < 0 ||
-        paal_rt_set_helper_addr(dict, "incref", reinterpret_cast<uintptr_t>(paal_helper_incref)) < 0 ||
-        paal_rt_set_helper_addr(dict, "decref", reinterpret_cast<uintptr_t>(paal_helper_decref)) < 0 ||
-        paal_rt_set_helper_addr(dict, "binary_add", reinterpret_cast<uintptr_t>(paal_helper_binary_add)) < 0 ||
-        paal_rt_set_helper_addr(dict, "load_fast_newref", reinterpret_cast<uintptr_t>(paal_helper_load_fast_newref)) < 0 ||
-        paal_rt_set_helper_addr(dict, "load_const_newref", reinterpret_cast<uintptr_t>(paal_helper_load_const_newref)) < 0 ||
-        paal_rt_set_helper_addr(dict, "code_state_matches_frame", reinterpret_cast<uintptr_t>(paal_helper_code_state_matches_frame)) < 0 ||
+    struct HelperEntry {
+        const char *name;
+        uintptr_t addr;
+    };
+#define H(name, sym) {name, reinterpret_cast<uintptr_t>(sym)}
+    static const HelperEntry entries[] = {
+        // Low-level unit-test helpers
+        H("return_42", paal_helper_return_42),
+        H("incref", paal_helper_incref),
+        H("decref", paal_helper_decref),
+        H("binary_add", paal_helper_binary_add),
+        H("load_fast_newref", paal_helper_load_fast_newref),
+        H("load_const_newref", paal_helper_load_const_newref),
+        H("code_state_matches_frame", paal_helper_code_state_matches_frame),
 
-        paal_rt_set_helper_addr(dict, "paal_sr_dup", reinterpret_cast<uintptr_t>(paal_sr_dup)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_sr_borrow", reinterpret_cast<uintptr_t>(paal_sr_borrow)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_sr_new", reinterpret_cast<uintptr_t>(paal_sr_new)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_sr_steal", reinterpret_cast<uintptr_t>(paal_sr_steal)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_sr_close", reinterpret_cast<uintptr_t>(paal_sr_close)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_sr_null", reinterpret_cast<uintptr_t>(paal_sr_null)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_close_shared_quiet", reinterpret_cast<uintptr_t>(paal_close_shared_quiet)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_load_global", reinterpret_cast<uintptr_t>(paal_load_global)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_call_py", reinterpret_cast<uintptr_t>(paal_rt_call_py)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict, "paal_hir_finish_callee", reinterpret_cast<uintptr_t>(paal_hir_finish_callee)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict, "paal_hir_push_callee", reinterpret_cast<uintptr_t>(paal_hir_push_callee)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict, "paal_hir_leave_callee", reinterpret_cast<uintptr_t>(paal_hir_leave_callee)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict, "paal_hir_own_pushed", reinterpret_cast<uintptr_t>(paal_hir_own_pushed)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict, "paal_hir_finish_pushed", reinterpret_cast<uintptr_t>(paal_hir_finish_pushed)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict, "paal_hir_note_resume", reinterpret_cast<uintptr_t>(paal_hir_note_resume)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict, "paal_hir_direct_deopt", reinterpret_cast<uintptr_t>(paal_hir_direct_deopt)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict, "paal_hir_direct_leave", reinterpret_cast<uintptr_t>(paal_hir_direct_leave)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict, "paal_hir_gen_ended", reinterpret_cast<uintptr_t>(paal_hir_gen_ended)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict, "paal_hir_send_ended", reinterpret_cast<uintptr_t>(paal_hir_send_ended)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_call_known", reinterpret_cast<uintptr_t>(paal_call_known)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_call_bound", reinterpret_cast<uintptr_t>(paal_call_bound)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_resolve_method", reinterpret_cast<uintptr_t>(paal_resolve_method)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_init_non_none_error", reinterpret_cast<uintptr_t>(paal_init_non_none_error)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_rt_call_vec", reinterpret_cast<uintptr_t>(paal_rt_call_vec)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_rt_call_ex", reinterpret_cast<uintptr_t>(paal_rt_call_ex)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_call_known_defaults", reinterpret_cast<uintptr_t>(paal_call_known_defaults)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_call_getter", reinterpret_cast<uintptr_t>(paal_call_getter)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_global_cell_refill_in", reinterpret_cast<uintptr_t>(paal_global_cell_refill_in)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_global_watch_refill_in", reinterpret_cast<uintptr_t>(paal_global_watch_refill_in)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_global_watch_refill", reinterpret_cast<uintptr_t>(paal_global_watch_refill)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_isinstance_abc", reinterpret_cast<uintptr_t>(paal_isinstance_abc)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_count_generic_op", reinterpret_cast<uintptr_t>(paal_count_generic_op)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict, "paal_feedback_note_type", reinterpret_cast<uintptr_t>(paal_feedback_note_type)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_profile_seen", reinterpret_cast<uintptr_t>(paal_profile_seen)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict, "paal_profile_seen_four", reinterpret_cast<uintptr_t>(paal_profile_seen_four)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_profile_callee", reinterpret_cast<uintptr_t>(paal_profile_callee)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_profile_owner", reinterpret_cast<uintptr_t>(paal_profile_owner)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_alloc_instance", reinterpret_cast<uintptr_t>(paal_alloc_instance)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_call_kw_py", reinterpret_cast<uintptr_t>(paal_call_kw_py)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict, "paal_store_attr_values", reinterpret_cast<uintptr_t>(paal_store_attr_values)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_store_attr_slot", reinterpret_cast<uintptr_t>(paal_store_attr_slot)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict, "paal_store_attr_values_keep", reinterpret_cast<uintptr_t>(paal_store_attr_values_keep)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict, "paal_store_attr_values_fresh", reinterpret_cast<uintptr_t>(paal_store_attr_values_fresh)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict, "paal_store_attr_slot_keep", reinterpret_cast<uintptr_t>(paal_store_attr_slot_keep)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict, "paal_store_subscr_list_int", reinterpret_cast<uintptr_t>(paal_store_subscr_list_int)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_unpack_list", reinterpret_cast<uintptr_t>(paal_unpack_list)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_local_int", reinterpret_cast<uintptr_t>(paal_local_int)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_local_float", reinterpret_cast<uintptr_t>(paal_local_float)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_tuple_item", reinterpret_cast<uintptr_t>(paal_tuple_item)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_list_item", reinterpret_cast<uintptr_t>(paal_list_item)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_str_item", reinterpret_cast<uintptr_t>(paal_str_item)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_bytes_item", reinterpret_cast<uintptr_t>(paal_bytes_item)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_fast_len", reinterpret_cast<uintptr_t>(paal_fast_len)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_deque_len", reinterpret_cast<uintptr_t>(paal_deque_len)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_dict_get_exact", reinterpret_cast<uintptr_t>(paal_dict_get_exact)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_dict_get_status", reinterpret_cast<uintptr_t>(paal_dict_get_status)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict, "paal_dict_get_default_exact", reinterpret_cast<uintptr_t>(paal_dict_get_default_exact)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_contains_dict_exact", reinterpret_cast<uintptr_t>(paal_contains_dict_exact)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_contains_str", reinterpret_cast<uintptr_t>(paal_contains_str)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_contains_frozenset_pure", reinterpret_cast<uintptr_t>(paal_contains_frozenset_pure)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_contains_pure", reinterpret_cast<uintptr_t>(paal_contains_pure)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_isinstance", reinterpret_cast<uintptr_t>(paal_isinstance)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict, "paal_isinstance_remembered", reinterpret_cast<uintptr_t>(paal_isinstance_remembered)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_isinstance_site", reinterpret_cast<uintptr_t>(paal_isinstance_site)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_issubclass", reinterpret_cast<uintptr_t>(paal_issubclass)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict, "paal_issubclass_remembered", reinterpret_cast<uintptr_t>(paal_issubclass_remembered)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict, "paal_plain_class_cache", reinterpret_cast<uintptr_t>(paal_plain_class_cache)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_float_pow", reinterpret_cast<uintptr_t>(paal_float_pow)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_spill_locals", reinterpret_cast<uintptr_t>(paal_spill_locals)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict, "paal_load_global_cached", reinterpret_cast<uintptr_t>(paal_load_global_cached)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict, "paal_global_cell_refill", reinterpret_cast<uintptr_t>(paal_global_cell_refill)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict, "paal_module_attr_refill", reinterpret_cast<uintptr_t>(paal_module_attr_refill)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_new_tuple_record", reinterpret_cast<uintptr_t>(paal_new_tuple_record)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_new_dataclass", reinterpret_cast<uintptr_t>(paal_new_dataclass)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_load_name", reinterpret_cast<uintptr_t>(paal_load_name)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_store_name", reinterpret_cast<uintptr_t>(paal_store_name)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_delete_name", reinterpret_cast<uintptr_t>(paal_delete_name)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_load_locals", reinterpret_cast<uintptr_t>(paal_load_locals)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_load_from_dict_or_globals", reinterpret_cast<uintptr_t>(paal_load_from_dict_or_globals)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_load_from_dict_or_deref", reinterpret_cast<uintptr_t>(paal_load_from_dict_or_deref)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_getattr", reinterpret_cast<uintptr_t>(paal_getattr)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_getattr_name", reinterpret_cast<uintptr_t>(paal_getattr_name)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_call", reinterpret_cast<uintptr_t>(paal_call)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_call_kw", reinterpret_cast<uintptr_t>(paal_call_kw)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_call_function_ex", reinterpret_cast<uintptr_t>(paal_call_function_ex)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_load_super_attr", reinterpret_cast<uintptr_t>(paal_load_super_attr)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_import_name", reinterpret_cast<uintptr_t>(paal_import_name)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_import_from", reinterpret_cast<uintptr_t>(paal_import_from)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_build_list", reinterpret_cast<uintptr_t>(paal_build_list)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_build_tuple", reinterpret_cast<uintptr_t>(paal_build_tuple)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_make_tuple_steal", reinterpret_cast<uintptr_t>(paal_make_tuple_steal)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_make_list_steal", reinterpret_cast<uintptr_t>(paal_make_list_steal)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_list_append_steal", reinterpret_cast<uintptr_t>(paal_list_append_steal)) < 0 ||
-        paal_rt_set_helper_addr(dict, "PyList_New", reinterpret_cast<uintptr_t>(PyList_New)) < 0 ||
-        paal_rt_set_helper_addr(dict, "PyDict_New", reinterpret_cast<uintptr_t>(PyDict_New)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_build_set", reinterpret_cast<uintptr_t>(paal_build_set)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_build_map", reinterpret_cast<uintptr_t>(paal_build_map)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_build_slice_obj", reinterpret_cast<uintptr_t>(paal_build_slice_obj)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_setitem", reinterpret_cast<uintptr_t>(paal_setitem)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_list_extend", reinterpret_cast<uintptr_t>(paal_list_extend)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_set_add", reinterpret_cast<uintptr_t>(paal_set_add)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_set_update", reinterpret_cast<uintptr_t>(paal_set_update)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_dict_update", reinterpret_cast<uintptr_t>(paal_dict_update)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_dict_merge", reinterpret_cast<uintptr_t>(paal_dict_merge)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_unary_not", reinterpret_cast<uintptr_t>(paal_unary_not)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_for_iter", reinterpret_cast<uintptr_t>(paal_for_iter)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict, "paal_get_yield_from_iter", reinterpret_cast<uintptr_t>(paal_get_yield_from_iter)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_send", reinterpret_cast<uintptr_t>(paal_send)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_get_awaitable", reinterpret_cast<uintptr_t>(paal_get_awaitable)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_get_aiter", reinterpret_cast<uintptr_t>(paal_get_aiter)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_get_anext", reinterpret_cast<uintptr_t>(paal_get_anext)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_end_async_for", reinterpret_cast<uintptr_t>(paal_end_async_for)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_try_incref_compare", reinterpret_cast<uintptr_t>(paal_try_incref_compare)) < 0 ||
-        paal_rt_set_helper_addr(
-            dict, "paal_try_incref_compare_strong", reinterpret_cast<uintptr_t>(paal_try_incref_compare_strong)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_load_special", reinterpret_cast<uintptr_t>(paal_load_special)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_with_except_start", reinterpret_cast<uintptr_t>(paal_with_except_start)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_traceback_here", reinterpret_cast<uintptr_t>(paal_traceback_here)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_err_occurred", reinterpret_cast<uintptr_t>(paal_err_occurred)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_raise", reinterpret_cast<uintptr_t>(paal_raise)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_push_exc_info", reinterpret_cast<uintptr_t>(paal_push_exc_info)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_exc_info_value", reinterpret_cast<uintptr_t>(paal_exc_info_value)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_check_exc_match", reinterpret_cast<uintptr_t>(paal_check_exc_match)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_pop_except", reinterpret_cast<uintptr_t>(paal_pop_except)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_sr_xclose", reinterpret_cast<uintptr_t>(paal_sr_xclose)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_close_slots", reinterpret_cast<uintptr_t>(paal_close_slots)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_weakref_call", reinterpret_cast<uintptr_t>(paal_weakref_call)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_weakref_new", reinterpret_cast<uintptr_t>(paal_weakref_new)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_sr_is_false", reinterpret_cast<uintptr_t>(paal_sr_is_false)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_sr_is_true", reinterpret_cast<uintptr_t>(paal_sr_is_true)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_sr_as_object_borrow", reinterpret_cast<uintptr_t>(paal_sr_as_object_borrow)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_sr_as_object_steal", reinterpret_cast<uintptr_t>(paal_sr_as_object_steal)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_type", reinterpret_cast<uintptr_t>(paal_type)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_sr_is_null", reinterpret_cast<uintptr_t>(paal_sr_is_null)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_localsplus", reinterpret_cast<uintptr_t>(paal_localsplus)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_set_stacktop", reinterpret_cast<uintptr_t>(paal_set_stacktop)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_set_instr_ptr", reinterpret_cast<uintptr_t>(paal_set_instr_ptr)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_unbound_local", reinterpret_cast<uintptr_t>(paal_unbound_local)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_frame_const", reinterpret_cast<uintptr_t>(paal_frame_const)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_frame_name", reinterpret_cast<uintptr_t>(paal_frame_name)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_make_cell", reinterpret_cast<uintptr_t>(paal_make_cell)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_copy_free_vars", reinterpret_cast<uintptr_t>(paal_copy_free_vars)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_load_deref", reinterpret_cast<uintptr_t>(paal_load_deref)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_store_deref", reinterpret_cast<uintptr_t>(paal_store_deref)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_make_function", reinterpret_cast<uintptr_t>(paal_make_function)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_set_function_attribute", reinterpret_cast<uintptr_t>(paal_set_function_attribute)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_build_string", reinterpret_cast<uintptr_t>(paal_build_string)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_unpack_sequence", reinterpret_cast<uintptr_t>(paal_unpack_sequence)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_sr_is_none", reinterpret_cast<uintptr_t>(paal_sr_is_none)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_sr_is_not_none", reinterpret_cast<uintptr_t>(paal_sr_is_not_none)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_format_simple", reinterpret_cast<uintptr_t>(paal_format_simple)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_convert_value", reinterpret_cast<uintptr_t>(paal_convert_value)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_common_constant", reinterpret_cast<uintptr_t>(paal_common_constant)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_store_global", reinterpret_cast<uintptr_t>(paal_store_global)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_binary_slice", reinterpret_cast<uintptr_t>(paal_binary_slice)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_store_slice", reinterpret_cast<uintptr_t>(paal_store_slice)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_call_intrinsic_1", reinterpret_cast<uintptr_t>(paal_call_intrinsic_1)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_small_int", reinterpret_cast<uintptr_t>(paal_small_int)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_check_periodic", reinterpret_cast<uintptr_t>(paal_check_periodic)) < 0 ||
-        paal_rt_set_helper_addr(dict, "paal_check_pending", reinterpret_cast<uintptr_t>(paal_check_pending)) < 0
-        // NB: raw exported CPython symbols the generated code calls directly (PyObject_Format, PyNumber_Negative,
-        // PyObject_GetIter, the _PyEval_BinaryOps dispatch table, ...) are NOT registered here - paal.symbols resolves
-        // them via ctypes.pythonapi at compile time. The helper table holds only our own `paal_*` runtime shims.
-    ) {
-        Py_DECREF(dict);
-        return nullptr;
+        // Stackrefs, refcounts & weakrefs
+        H("paal_sr_dup", paal_sr_dup),
+        H("paal_sr_new", paal_sr_new),
+        H("paal_sr_close", paal_sr_close),
+        H("paal_sr_xclose", paal_sr_xclose),
+        H("paal_sr_as_object_steal", paal_sr_as_object_steal),
+        H("paal_close_shared_quiet", paal_close_shared_quiet),
+        H("paal_close_slots", paal_close_slots),
+        H("paal_try_incref_compare", paal_try_incref_compare),
+        H("paal_try_incref_compare_strong", paal_try_incref_compare_strong),
+        H("paal_weakref_call", paal_weakref_call),
+        H("paal_weakref_new", paal_weakref_new),
+
+        // HIR direct entries, spliced-callee frames & profiling probes
+        H("paal_hir_push_callee", paal_hir_push_callee),
+        H("paal_hir_leave_callee", paal_hir_leave_callee),
+        H("paal_hir_own_pushed", paal_hir_own_pushed),
+        H("paal_hir_finish_pushed", paal_hir_finish_pushed),
+        H("paal_hir_note_resume", paal_hir_note_resume),
+        H("paal_hir_direct_deopt", paal_hir_direct_deopt),
+        H("paal_hir_direct_leave", paal_hir_direct_leave),
+        H("paal_hir_gen_ended", paal_hir_gen_ended),
+        H("paal_hir_send_ended", paal_hir_send_ended),
+        H("paal_profile_seen", paal_profile_seen),
+        H("paal_profile_seen_four", paal_profile_seen_four),
+        H("paal_profile_callee", paal_profile_callee),
+        H("paal_profile_owner", paal_profile_owner),
+
+        // Calls & record constructors
+        H("paal_call", paal_call),
+        H("paal_call_py", paal_rt_call_py),
+        H("paal_call_kw_py", paal_call_kw_py),
+        H("paal_call_function_ex", paal_call_function_ex),
+        H("paal_rt_call_vec", paal_rt_call_vec),
+        H("paal_rt_call_ex", paal_rt_call_ex),
+        H("paal_call_known", paal_call_known),
+        H("paal_call_known_defaults", paal_call_known_defaults),
+        H("paal_call_bound", paal_call_bound),
+        H("paal_call_getter", paal_call_getter),
+        H("paal_resolve_method", paal_resolve_method),
+        H("paal_init_non_none_error", paal_init_non_none_error),
+        H("paal_alloc_instance", paal_alloc_instance),
+        H("paal_new_tuple_record", paal_new_tuple_record),
+        H("paal_new_dataclass", paal_new_dataclass),
+
+        // Attributes, globals, scopes & imports
+        H("paal_getattr", paal_getattr),
+        H("paal_load_super_attr", paal_load_super_attr),
+        H("paal_load_special", paal_load_special),
+        H("paal_store_attr_values", paal_store_attr_values),
+        H("paal_store_attr_values_keep", paal_store_attr_values_keep),
+        H("paal_store_attr_values_fresh", paal_store_attr_values_fresh),
+        H("paal_store_attr_slot", paal_store_attr_slot),
+        H("paal_store_attr_slot_keep", paal_store_attr_slot_keep),
+        H("paal_load_global", paal_load_global),
+        H("paal_store_global", paal_store_global),
+        H("paal_global_watch_refill_in", paal_global_watch_refill_in),
+        H("paal_load_name", paal_load_name),
+        H("paal_store_name", paal_store_name),
+        H("paal_delete_name", paal_delete_name),
+        H("paal_load_locals", paal_load_locals),
+        H("paal_load_from_dict_or_globals", paal_load_from_dict_or_globals),
+        H("paal_load_from_dict_or_deref", paal_load_from_dict_or_deref),
+        H("paal_unbound_local", paal_unbound_local),
+        H("paal_frame_const", paal_frame_const),
+        H("paal_frame_name", paal_frame_name),
+        H("paal_make_cell", paal_make_cell),
+        H("paal_copy_free_vars", paal_copy_free_vars),
+        H("paal_load_deref", paal_load_deref),
+        H("paal_store_deref", paal_store_deref),
+        H("paal_make_function", paal_make_function),
+        H("paal_set_function_attribute", paal_set_function_attribute),
+        H("paal_import_name", paal_import_name),
+        H("paal_import_from", paal_import_from),
+
+        // Containers, indexing, dicts, membership, strings & numbers
+        H("PyList_New", PyList_New),
+        H("PyDict_New", PyDict_New),
+        H("paal_build_list", paal_build_list),
+        H("paal_build_tuple", paal_build_tuple),
+        H("paal_build_set", paal_build_set),
+        H("paal_build_map", paal_build_map),
+        H("paal_build_slice_obj", paal_build_slice_obj),
+        H("paal_build_string", paal_build_string),
+        H("paal_make_tuple_steal", paal_make_tuple_steal),
+        H("paal_make_list_steal", paal_make_list_steal),
+        H("paal_list_append_steal", paal_list_append_steal),
+        H("paal_setitem", paal_setitem),
+        H("paal_list_extend", paal_list_extend),
+        H("paal_set_add", paal_set_add),
+        H("paal_set_update", paal_set_update),
+        H("paal_dict_update", paal_dict_update),
+        H("paal_dict_merge", paal_dict_merge),
+        H("paal_unpack_sequence", paal_unpack_sequence),
+        H("paal_unpack_list", paal_unpack_list),
+        H("paal_tuple_item", paal_tuple_item),
+        H("paal_list_item", paal_list_item),
+        H("paal_str_item", paal_str_item),
+        H("paal_bytes_item", paal_bytes_item),
+        H("paal_store_subscr_list_int", paal_store_subscr_list_int),
+        H("paal_binary_slice", paal_binary_slice),
+        H("paal_store_slice", paal_store_slice),
+        H("paal_fast_len", paal_fast_len),
+        H("paal_deque_len", paal_deque_len),
+        H("paal_dict_get_exact", paal_dict_get_exact),
+        H("paal_dict_get_status", paal_dict_get_status),
+        H("paal_dict_get_default_exact", paal_dict_get_default_exact),
+        H("paal_contains_dict_exact", paal_contains_dict_exact),
+        H("paal_contains_str", paal_contains_str),
+        H("paal_contains_frozenset_pure", paal_contains_frozenset_pure),
+        H("paal_contains_pure", paal_contains_pure),
+        H("paal_isinstance", paal_isinstance),
+        H("paal_isinstance_remembered", paal_isinstance_remembered),
+        H("paal_isinstance_site", paal_isinstance_site),
+        H("paal_issubclass", paal_issubclass),
+        H("paal_issubclass_remembered", paal_issubclass_remembered),
+        H("paal_local_int", paal_local_int),
+        H("paal_local_float", paal_local_float),
+        H("paal_float_pow", paal_float_pow),
+        H("paal_small_int", paal_small_int),
+        H("paal_unary_not", paal_unary_not),
+        H("paal_format_simple", paal_format_simple),
+        H("paal_convert_value", paal_convert_value),
+        H("paal_common_constant", paal_common_constant),
+        H("paal_call_intrinsic_1", paal_call_intrinsic_1),
+
+        // Iteration, generators, exceptions & periodic checks
+        H("paal_for_iter", paal_for_iter),
+        H("paal_get_yield_from_iter", paal_get_yield_from_iter),
+        H("paal_send", paal_send),
+        H("paal_get_awaitable", paal_get_awaitable),
+        H("paal_get_aiter", paal_get_aiter),
+        H("paal_get_anext", paal_get_anext),
+        H("paal_end_async_for", paal_end_async_for),
+        H("paal_with_except_start", paal_with_except_start),
+        H("paal_traceback_here", paal_traceback_here),
+        H("paal_err_occurred", paal_err_occurred),
+        H("paal_raise", paal_raise),
+        H("paal_push_exc_info", paal_push_exc_info),
+        H("paal_exc_info_value", paal_exc_info_value),
+        H("paal_check_exc_match", paal_check_exc_match),
+        H("paal_pop_except", paal_pop_except),
+        H("paal_check_periodic", paal_check_periodic),
+        H("paal_check_pending", paal_check_pending),
+    };
+#undef H
+
+    // NB: raw exported CPython symbols the generated code calls directly (PyObject_Format, PyNumber_Negative,
+    // PyObject_GetIter, the _PyEval_BinaryOps dispatch table, ...) are NOT registered here - paal.symbols resolves
+    // them via ctypes.pythonapi at compile time. The helper table holds only our own `paal_*` runtime shims.
+    for (const HelperEntry &e : entries) {
+        if (paal_rt_set_helper_addr(dict, e.name, e.addr) < 0) {
+            Py_DECREF(dict);
+            return nullptr;
+        }
     }
 
     return dict;

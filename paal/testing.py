@@ -39,7 +39,7 @@ def instrumented() -> bool:
 def wait_compiled(fn: ta.Any, *, timeout: float = 60.0) -> str:
     """
     Poll `fn`'s compile state until READY or FAILED, returning it. The default timeout is generous because the very
-    first compile in a process pays a one-time cold start (lazily importing the pyqbe/pyasm backend), and under
+    first compile in a process pays a one-time cold start (lazily importing the qbe/asm backend), and under
     pytest-xdist every worker's JIT thread competes for the CPU - it returns as soon as the state settles, so a long
     timeout costs nothing. Under instrumentation the timeout is disabled, so single-stepping the compiler in a debugger
     never gives up early.
@@ -109,7 +109,7 @@ def settle_jit(
 def recursion_limit(limit: int) -> ta.Iterator[None]:
     """
     Pin sys.getrecursionlimit() for a block, restoring the previous limit after. Tests that compare recursion depths
-    need a known Python limit: other suites raise it session-wide (pyqbe's conftest sets 100000), and past a few
+    need a known Python limit: other suites raise it session-wide (qbe's conftest sets 100000), and past a few
     thousand levels the machine-stack guard - not the Python-depth count - is what stops a recursion.
     """
 
@@ -141,31 +141,14 @@ def jit_session(**install_kwargs: ta.Any) -> ta.Iterator[None]:
 
 def drive_to_optimized(fn: ta.Callable[..., ta.Any], *args: ta.Any, timeout: float = 60.0) -> ta.Mapping[str, ta.Any]:
     """
-    Call fn(*args) until the optimizing tier's compile is attached (metadata kind 'optimized'); return its metadata.
+    Call fn(*args) until the active engine's optimized compile is attached; return its metadata.
     Exceptions from fn are swallowed (a case may raise by design). Raises AssertionError on timeout.
     """
 
-    from . import get_compiled_metadata  # noqa: PLC0415
     from .api import get_default_engine  # noqa: PLC0415
+    from .engines import DEFAULT_ENGINE  # noqa: PLC0415
 
-    if (engine := get_default_engine()) is not None:
-        # the suite is being run under another engine (--engine): "optimized" is that engine's code, given the calls
-        # and the quiet it needs to have compiled what it is going to
-        return _drive_engine(fn, args, engine, timeout)
-
-    deadline = time.monotonic() + timeout
-    while True:
-        md = get_compiled_metadata(fn)
-        if md is not None and md.get('kind') == 'optimized':
-            return md
-        if time.monotonic() > deadline:
-            raise AssertionError(f'{getattr(fn, "__name__", fn)} never reached the optimizing tier: {md}')
-        for _ in range(20):
-            try:
-                fn(*args)
-            except Exception:  # noqa: BLE001, S110
-                pass
-        time.sleep(0.005)
+    return _drive_engine(fn, args, get_default_engine() or DEFAULT_ENGINE, timeout)
 
 
 def _drive_engine(

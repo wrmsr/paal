@@ -7,12 +7,14 @@ Both went to CPython's general call - PyObject_Call or the vectorcall, `_PyEval_
 interpreter's own binding (`_PyEvalFramePushAndInit`), so every result and every TypeError here is compared with
 what the interpreter gave for the same call before the JIT was on.
 """
+import gc
 import sys
 import traceback
 import typing as ta
 
 import pytest
 
+from ..runtime import _RUNTIME
 from ..testing import jit_session
 from ..testing import native_backend
 from ..testing import wait_jit_idle
@@ -172,7 +174,7 @@ def test_every_shape_gives_what_the_interpreter_gives() -> None:
     expect = [_outcome(fn, *args) for fn, args in cases]
     assert sum(1 for kind, _ in expect if kind == 'ok') > 100
     assert sum(1 for kind, _ in expect if kind == 'TypeError') > 100
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for round_ in range(6):
             for (fn, args), want in zip(cases, expect):
                 got = _outcome(fn, *args)
@@ -186,7 +188,7 @@ def test_every_shape_gives_what_the_interpreter_gives() -> None:
 def test_an_iterator_of_arguments_is_used_once() -> None:
     ns = _ns()
     want = ns['call_ex'](ns['va'], iter((1, 2)))
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for _ in range(300):
             assert ns['call_ex'](ns['va'], iter((1, 2))) == want
         wait_jit_idle()
@@ -215,16 +217,23 @@ def test_no_reference_is_kept_or_dropped() -> None:
             with pytest.raises(TypeError):
                 ns['call_ex'](ns['kwonly'], (marks[0],))
 
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for _ in range(300):
             run()
         wait_jit_idle()
-        for _ in range(50):
-            run()
-        wait_jit_idle()
+        for _ in range(10):
+            compiles = _RUNTIME.compiles
+            for _ in range(100):
+                run()
+            wait_jit_idle()
+            if _RUNTIME.compiles == compiles:
+                break
+        gc.collect()
         before = [sys.getrefcount(x) for x in (*marks, args, kw, o, ns['va'], ns['O'].one)]
         for _ in range(500):
             run()
+        wait_jit_idle()
+        gc.collect()
         after = [sys.getrefcount(x) for x in (*marks, args, kw, o, ns['va'], ns['O'].one)]
     assert after == before
 
@@ -232,7 +241,7 @@ def test_no_reference_is_kept_or_dropped() -> None:
 def test_an_exception_out_of_the_callee_has_both_frames() -> None:
     ns = _ns()
     o = ns['O']()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for _ in range(300):
             with pytest.raises(KeyError):
                 ns['call_ex'](o.boom, ('k',))
@@ -250,7 +259,7 @@ def test_an_exception_out_of_the_callee_has_both_frames() -> None:
 def test_a_generator_function_called_with_star_args() -> None:
     ns = _ns()
     o = ns['O']()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for _ in range(300):
             assert ns['call_gen_ex'](o.gen, (4,)) == [0, 1, 2, 3]
         wait_jit_idle()
@@ -259,7 +268,7 @@ def test_a_generator_function_called_with_star_args() -> None:
 
 def test_recursion_through_star_args_is_a_recursion_error() -> None:
     ns = _ns()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for _ in range(300):
             assert ns['depth'](20, None) == 20
         wait_jit_idle()

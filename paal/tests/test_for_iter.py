@@ -129,7 +129,7 @@ def test_for_iter_matches_the_interpreter(fn, args) -> None:  # noqa: ANN001
     if not native_backend():
         pytest.skip('no native backend for this arch')
     expected = fn(*args)
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         fn(*args)
         assert wait_compiled(fn) == 'READY'
         drive_to_optimized(fn, *args)
@@ -151,7 +151,7 @@ def test_list_iteration_while_other_threads_mutate() -> None:
         return n
 
     shared = [[[i] for i in range(50)] for _ in range(4)]
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         scan([[0]])
         assert wait_compiled(scan) == 'READY'
         drive_to_optimized(scan, [[0], [1]])

@@ -1,15 +1,14 @@
 # ruff: noqa: SLF001
 """
-What rote uses of the baseline's lowering (paal.baseline.lowering._Lowering), in one place.
+What rote's site and uop emitters use of the generic eager-localsplus lowering (paal.rote.lowering._Lowering), in one
+place.
 
-rote lowers an instruction inside the baseline's walk of the function - through that lowering's `site_hook` - and so
-works with its builder, its frame conventions and its exits. `Host` is that surface and nothing else: everything this
-engine borrows from the lowering it rides on is a method here, by a public name.
+rote lowers an instruction inside the lowering's walk of the function - through its `site_hook` - and so works with its
+builder, its frame conventions and its exits. `Host` is that surface and nothing else: everything the emitters borrow
+from the lowering they ride on is a method here, by a public name.
 """
 import typing as ta
 
-from ..baseline.lowering import Env
-from ..baseline.lowering import _Lowering
 from ..bytecode.decoding import DecodedInstr
 from ..cpy.builder import FrameFunctionBuilder
 from ..mir.nodes import Alloc
@@ -17,6 +16,8 @@ from ..mir.nodes import Temp
 from ..mir.nodes import Ty
 from ..mir.nodes import Value
 from ..utils import check
+from .lowering import Env
+from .lowering import _Lowering
 
 
 ##

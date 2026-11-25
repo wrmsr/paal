@@ -1,18 +1,18 @@
 """
 The text stage of a compile - IL text in, machine code out - as a pluggable step (docs/54).
 
-paal can emit QBE IL as text, pyqbe turn it into assembly text, and pyasm that into bytes: this module is where those
-walls are kept. pyqbe is a transliteration of qbe with qbe's module-global state, so one process runs one compile at a
+paal can emit QBE IL as text, qbe turn it into assembly text, and asm that into bytes: this module is where those
+walls are kept. qbe is a transliteration of qbe with qbe's module-global state, so one process runs one compile at a
 time through it; to run several compiles at once the runtime gives each of its compile threads a *worker*: a subprocess
-running the same text stage (`paal.mir.worker`), fed the IL over a pipe and answering with the bytes. Nothing in pyqbe
-or pyasm changes; the text they exchange is exactly what the in-process stage exchanges, and `test_compile_workers`
+running the same text stage (`paal.mir.worker`), fed the IL over a pipe and answering with the bytes. Nothing in qbe
+or asm changes; the text they exchange is exactly what the in-process stage exchanges, and `test_compile_workers`
 holds the two byte-identical.
 
-Neither text is needed to compile, and the normal path writes neither. An in-process compile hands pyqbe the IL as
-records (docs/56), which pyqbe would have read from the text; a worker is always sent the IL text - the cheaper thing to
-put through a pipe. Either way pyqbe then assembles the code itself with pyasm (its asm emitters, docs/57) unless the
+Neither text is needed to compile, and the normal path writes neither. An in-process compile hands qbe the IL as
+records (docs/56), which qbe would have read from the text; a worker is always sent the IL text - the cheaper thing to
+put through a pipe. Either way qbe then assembles the code itself with asm (its asm emitters, docs/57) unless the
 asm text is wanted - for a dump, or when asked for (`via_text`, the `asm_text` diagnostic) - when the compile goes
-through the asm text and pyasm's text frontend instead. Every route gives the same code.
+through the asm text and asm's text frontend instead. Every route gives the same code.
 
 The stage in use is per thread (`set_text_stage`): the default is in-process, which every test runs; a compile thread
 with a worker sets it for itself. A worker that dies answers with its exception once, is closed, and the next request
@@ -28,9 +28,8 @@ import sys
 import threading
 import typing as ta
 
-from ..pyasm.modules import Module
-from ..pyasm.sections import SectionKind
-from ..pyasm.text.parsing import assemble_text
+from ..asm.modules import Module
+from ..asm.sections import SectionKind
 
 
 ##
@@ -51,18 +50,20 @@ def module_code(module: Module) -> bytes:
 
 
 def assemble_asm(asm: str, arch: str, *, want_asm: bool) -> TextStageResult:
-    """pyqbe's asm text through pyasm's text frontend: shared with the in-process records path (docs/56)."""
+    """qbe's asm text through asm's text frontend: shared with the in-process records path (docs/56)."""
 
-    # (imported here: the worker process imports this module too, and backend imports textstage)
-    from .backend import _PYASM_ARCHES  # noqa: PLC0415
+    # (imported here: the worker process imports this module too, backend imports textstage, and the normal direct JIT
+    # path does not need asm's text parser)
+    from ..asm.text.parsing import assemble_text  # noqa: PLC0415
+    from .backend import _ASM_ARCHES  # noqa: PLC0415
 
-    return TextStageResult(module_code(assemble_text(asm, _PYASM_ARCHES[arch])), asm if want_asm else None)
+    return TextStageResult(module_code(assemble_text(asm, _ASM_ARCHES[arch])), asm if want_asm else None)
 
 
 def run_text_stage_in_process(il: str, arch: str, *, comments: bool, want_asm: bool) -> TextStageResult:
     """
     IL text in, machine code out. With `want_asm` the compile goes through the asm text, which comes back with the code;
-    without it, pyqbe assembles the code itself with pyasm (its asm emitters, docs/57) and there is no asm text.
+    without it, qbe assembles the code itself with asm (its asm emitters, docs/57) and there is no asm text.
     """
 
     from .backend import qbe_to_asm  # noqa: PLC0415
@@ -128,7 +129,7 @@ class WorkerTextStage:
             [sys.executable, '-m', 'paal.mir.worker'],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=None,  # the worker's stderr is ours: pyqbe's own diagnostics, if any, land where they always did
+            stderr=None,  # the worker's stderr is ours: qbe's own diagnostics, if any, land where they always did
             env=env,
         )
 

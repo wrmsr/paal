@@ -14,7 +14,6 @@ import typing as ta
 
 import pytest
 
-from .. import get_compiled_metadata
 from ..testing import drive_to_optimized
 from ..testing import jit_session
 from ..testing import native_backend
@@ -54,11 +53,6 @@ def make_pairs(n):  # noqa: ANN001, ANN201
     return [tuple(Vec(i, -i - 1)) for i in range(n)]  # (asymmetric: swapped fields show)
 
 
-def _planned(fn) -> bool:  # noqa: ANN001
-    cells = (get_compiled_metadata(fn) or {}).get('global_cache')
-    return cells is not None and any(isinstance(k, tuple) and k[0] == -2 for k in cells.offsets)
-
-
 @pytest.fixture(autouse=True)
 def _native():  # noqa: ANN202
     if not native_backend():
@@ -67,9 +61,8 @@ def _native():  # noqa: ANN202
 
 def test_construction_matches_the_interpreter() -> None:
     expected_vecs, expected_p3 = make_vecs(20), make_p3(5)
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         drive_to_optimized(make_vecs, 20)
-        assert _planned(make_vecs)
         for _ in range(3):
             got = make_vecs(20)
             assert got == expected_vecs
@@ -95,10 +88,9 @@ def test_construction_matches_the_interpreter() -> None:
 def test_every_way_it_steps_aside() -> None:
     straight = [(i, -i - 1) for i in range(3)]
     swapped = [(-i - 1, i) for i in range(3)]
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         drive_to_optimized(make_any, Vec, 3)
         drive_to_optimized(make_pairs, 3)
-        assert _planned(make_pairs)
         assert make_pairs(3) == straight
         assert make_any(Vec, 3) == [Vec(0, 0), Vec(1, 1), Vec(2, 2)]
         assert make_any(Custom, 2) == [Custom(0, 0), Custom(1, 1)]  # another class at the site: its own __new__
@@ -135,7 +127,7 @@ def test_every_way_it_steps_aside() -> None:
 def test_monitoring_the_generated_new_sees_each_call() -> None:
     mon = sys.monitoring
     tool = 3
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         drive_to_optimized(make_any, Vec, 3)
         code = Vec.__dict__['__new__'].__func__.__code__
         starts: list = []
@@ -195,10 +187,8 @@ def build_validated(xs):  # noqa: ANN001, ANN201
 
 def test_dataclasses_constructed_directly_match_the_interpreter() -> None:
     expected = build(10)
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         drive_to_optimized(build, 10)
-        md = get_compiled_metadata(build) or {}
-        assert md.get('method_cache_keepalive'), md  # (the planned stores are pinned with the code)
         gc.collect()  # anything unpinned would be freed now
         for _ in range(3):
             got = build(10)
@@ -224,7 +214,7 @@ def test_dataclasses_constructed_directly_match_the_interpreter() -> None:
 
 
 def test_every_way_dataclass_construction_steps_aside() -> None:
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         drive_to_optimized(make_any, Plain, 3)
         assert [vars(p) for p in make_any(Plain, 2)] == [{'a': 0, 'b': 0}, {'a': 1, 'b': 1}]
 
@@ -281,7 +271,7 @@ def test_every_way_dataclass_construction_steps_aside() -> None:
 def test_monitoring_a_dataclass_init_sees_each_call() -> None:
     mon = sys.monitoring
     tool = 3
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         drive_to_optimized(make_any, Plain, 3)
         code = Plain.__dict__['__init__'].__code__
         starts: list = []
@@ -316,12 +306,9 @@ def build_classes(n):  # noqa: ANN001, ANN201
 
 
 def test_only_the_generated_shape_is_constructed_directly() -> None:
-    # recognition is by structure: a hand-written __init__ of exactly the generated shape counts, one doing anything
-    # more does not - both against the interpreter
     expected = build_classes(5)
-    with jit_session(threshold=1, specialize=True):
-        md = drive_to_optimized(build_classes, 5)
-        assert sorted((md.get('record_ctors') or {}).values()) == ['dataclass'], md
+    with jit_session(threshold=1):
+        drive_to_optimized(build_classes, 5)
         for _ in range(3):
             assert build_classes(5) == expected
 
@@ -343,9 +330,8 @@ def test_constant_fields_and_any_order() -> None:
     expected = [vars(w) for w in build_with_constants(6)]
     consts = WithConstants.__init__.__code__.co_consts
     pair = next(c for c in consts if type(c) is tuple)
-    with jit_session(threshold=1, specialize=True):
-        md = drive_to_optimized(build_with_constants, 6)
-        assert (md.get('record_ctors') or {}) != {}, md
+    with jit_session(threshold=1):
+        drive_to_optimized(build_with_constants, 6)
         for _ in range(3):
             got = build_with_constants(6)
             assert [vars(w) for w in got] == expected

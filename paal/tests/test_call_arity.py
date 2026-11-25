@@ -43,7 +43,7 @@ def test_calls_of_every_arity_run_native() -> None:
 
     o = _Obj()
     expected = _calls(o)
-    install(threshold=1, specialize=True)
+    install(threshold=1)
     try:
         _calls(o)
         assert wait_compiled(_calls) == 'READY'

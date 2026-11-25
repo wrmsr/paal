@@ -91,13 +91,12 @@ _CASES = [
 ]
 
 
-@pytest.mark.parametrize('specialize', [False, True], ids=['baseline', 'optimized'])
-def test_introspection_matches_the_interpreter(specialize: bool) -> None:
+def test_introspection_matches_the_interpreter() -> None:
     if not native_backend():
         pytest.skip('no native backend for this arch')
 
     expected = {fn.__name__: fn(*args) for fn, args in _CASES}
-    install(threshold=1, specialize=specialize)
+    install(threshold=1)
     try:
         for fn, args in _CASES:
             for _ in range(3):

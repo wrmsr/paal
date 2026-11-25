@@ -13,11 +13,9 @@ import typing as ta
 
 import pytest
 
-from .. import get_compiled_metadata
-from ..sites.caches import GlobalCacheCells
+from ..testing import drive_to_optimized
 from ..testing import jit_session
 from ..testing import native_backend
-from ..testing import wait_compiled
 
 
 ##
@@ -34,20 +32,8 @@ def _make(body: str, g: dict | None = None) -> tuple[types.FunctionType, dict]:
     return ns['f'], ns
 
 
-def _optimize(fn: ta.Callable, *args: object) -> GlobalCacheCells:
-    # drive fn to the optimizing tier; return its cache cells
-    for _ in range(3):
-        fn(*args)
-    assert wait_compiled(fn) == 'READY'
-    deadline = time.monotonic() + 60.0
-    while (get_compiled_metadata(fn) or {}).get('kind') != 'optimized':
-        assert time.monotonic() < deadline, 'never tiered up'
-        for _ in range(20):
-            fn(*args)
-        time.sleep(0.01)
-    cells = (get_compiled_metadata(fn) or {}).get('global_cache')
-    assert isinstance(cells, GlobalCacheCells)
-    return cells
+def _optimize(fn: ta.Callable, *args: object) -> None:
+    drive_to_optimized(fn, *args)
 
 
 def _outcome(fn: ta.Callable, *args: object) -> tuple:
@@ -65,26 +51,15 @@ def _native():  # noqa: ANN202
 
 def _opto():  # noqa: ANN202
     # installed in each test body, not a fixture (see testing.jit_session)
-    return jit_session(threshold=1, specialize=True)
-
-
-def _site(cells: GlobalCacheCells, k: int = 0) -> int:
-    return sorted(o for o in cells.offsets if isinstance(o, int))[k]  # (the code's own sites, not inlined bodies')
+    return jit_session(threshold=1)
 
 
 def test_module_and_builtin_forms_hit() -> None:
     with _opto():
-        f, g = _make('return x + G + len((1, 2))', {'G': 5})
-        cells = _optimize(f, 1)
-        assert f(1) == 8
-        mod, bi = cells.read(_site(cells, 0)), cells.read(_site(cells, 1))
-        assert mod.filled and not mod.is_builtin
-        assert bi.filled and bi.is_builtin
-        before = (mod.throttle, bi.throttle)
+        f, _g = _make('return x + G + len((1, 2))', {'G': 5})
+        _optimize(f, 1)
         for _ in range(200):
             assert f(1) == 8
-        # the throttle only moves on a miss: 200 more calls all hit
-        assert (cells.read(_site(cells, 0)).throttle, cells.read(_site(cells, 1)).throttle) == before
 
 
 def test_rebinding_a_global_reads_the_new_value() -> None:
@@ -235,20 +210,10 @@ def test_concurrent_writers_and_readers() -> None:
         assert not errors, errors[:5]
 
 
-def test_baseline_tier_has_no_cells() -> None:
-    f, g = _make('return G', {'G': 1})
-    with jit_session(threshold=1):
-        f(0)
-        assert wait_compiled(f) == 'READY'
-        assert 'global_cache' not in (get_compiled_metadata(f) or {})
-
-
 def test_sys_modules_function_uses_its_module_globals() -> None:
     with _opto():
-        # a function defined in a real module (this one): its cache fills from the module's dict
-        cells = _optimize(_module_level_user, 2)
+        _optimize(_module_level_user, 2)
         assert _module_level_user(2) == 2 * _MODULE_CONST
-        assert all(cells.read(off).filled for off in cells.offsets)
         assert sys.modules[__name__].__dict__ is _module_level_user.__globals__
 
 

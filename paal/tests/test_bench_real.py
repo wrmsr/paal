@@ -31,7 +31,7 @@ def test_real_program_matches_the_interpreter(name: str) -> None:
     fn, a = bench._make(src, arg)  # noqa: SLF001  (built before the JIT is on: see bench._bench_jit)
     # a threshold that compiles the program's hot code - not every library function it touches once - for as long
     # as the budget allows: the compiler is pure Python, and the whole path is some hundreds of functions
-    with jit_session(threshold=20, specialize=True):
+    with jit_session(threshold=20):
         deadline = time.monotonic() + 40.0
         while time.monotonic() < deadline:
             assert fn(a) == expected
@@ -50,26 +50,16 @@ def _triple(n):  # noqa: ANN001, ANN202
 
 
 def test_what_one_session_compiled_the_next_reuses_as_it_is() -> None:
-    # The reason `bench real` runs each column in a process of its own (docs/59). A compiled result is
-    # session-independent (rt.cc, paal_rt_get_or_create_code_state): code a baseline session compiled is still that
-    # baseline code under a later optimizing session, and never tiers up. A benchmark's workloads are fresh code
-    # objects per column; a library a real program imports is not - in one process the "optimizing" column of a real
-    # program timed the baseline column's code, and printed the baseline's number.
     if not native_backend():
         pytest.skip('no native backend for this arch')
     with jit_session(threshold=1):
         deadline = time.monotonic() + 30.0
-        while (get_compiled_metadata(_triple) or {}).get('kind') != 'baseline' and time.monotonic() < deadline:
+        while (get_compiled_metadata(_triple) or {}).get('kind') != 'hir' and time.monotonic() < deadline:
             _triple(50)
-        assert (get_compiled_metadata(_triple) or {}).get('kind') == 'baseline'
-    with jit_session(threshold=1, specialize=True):
-        for _ in range(400):
-            _triple(50)
-        wait_jit_idle(timeout=30.0)
-        for _ in range(400):
-            _triple(50)
-        wait_jit_idle(timeout=30.0)
-        assert (get_compiled_metadata(_triple) or {}).get('kind') == 'baseline'
+        assert (get_compiled_metadata(_triple) or {}).get('kind') == 'hir'
+        first = get_compiled_metadata(_triple)
+    with jit_session(threshold=1):
+        assert get_compiled_metadata(_triple) is first
 
 
 def test_each_column_of_a_real_program_runs_in_its_own_process(monkeypatch, capsys) -> None:  # noqa: ANN001
@@ -81,8 +71,8 @@ def test_each_column_of_a_real_program_runs_in_its_own_process(monkeypatch, caps
 
     def column(suite: str, name: str, names):  # noqa: ANN001, ANN202
         asked.append((suite, name, tuple(names)))
-        ns = {'ceval': 1000.0, 'baseline': 1600.0, 'opto': 700.0}[name]
-        busy = ['http_ping'] if name == 'baseline' else []
+        ns = {'ceval': 1000.0, 'hir': 700.0}[name]
+        busy = ['http_ping'] if name == 'hir' else []
         return bench._Column(dict.fromkeys(REAL_WORKLOADS, ns), {'http_ping': 12.0}, busy)  # noqa: SLF001
 
     def in_process(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
@@ -92,8 +82,7 @@ def test_each_column_of_a_real_program_runs_in_its_own_process(monkeypatch, caps
     monkeypatch.setattr(bench, '_bench_jit', in_process)
     monkeypatch.setattr(bench, '_bench_ceval', in_process)
     bench.main(['real'])
-    assert asked == [('real', 'ceval', ()), ('real', 'baseline', ()), ('real', 'opto', ())]
+    assert asked == [('real', 'ceval', ()), ('real', 'hir', ())]
     out = capsys.readouterr().out
-    assert '1.60x' in out and '0.70x' in out
-    assert 'opto measured 12 s after install' in out
-    assert 'baseline measured 12 s after install - STILL COMPILING' in out
+    assert '0.70x' in out
+    assert 'hir measured 12 s after install - STILL COMPILING' in out

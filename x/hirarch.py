@@ -28,8 +28,8 @@ def main() -> None:
     from paal.hir.runtime.compiling import generate
     from paal.hir.runtime.compiling import made_from
     from paal.hir.runtime.compiling import plan_sites
-    from paal.pyasm.arches import Arch
-    from paal.pyasm.disasm.sweeps import disassemble
+    from paal.asm.arches import Arch
+    from paal.asm.disasm.sweeps import disassemble
     from paal.targets import Target
     from paal.testing import wait_jit_idle
     from paal.tools import bench

@@ -7,7 +7,7 @@ compilable and ranks the unsupported opcodes by how many code objects they block
 block (`sole` - the marginal unlock of adding just that one op). This is how the coverage push is prioritized, and a
 standing regression signal: point it at our own tree and watch the number climb as op support grows.
 
-    python -m paal.tools.census paal pyasm pyqbe pyops        # our own code (the self-hosting corpus)
+    python -m paal.tools.census paal asm qbe pyops        # our own code (the self-hosting corpus)
     python -m paal.tools.census $(python -c 'import os,sysconfig;print(sysconfig.get_path("stdlib"))')
 """
 import collections

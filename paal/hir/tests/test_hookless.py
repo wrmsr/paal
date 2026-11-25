@@ -253,7 +253,7 @@ def test_one_session_with_the_hook_and_the_next_without() -> None:
 
 def test_the_switch_is_made_at_install() -> None:
     with pytest.raises(ValueError, match='hookless'):
-        install(hookless=True)  # (the built-in engine: its sessions have the hook)
+        install(engine='rote', hookless=True)  # (rote: its sessions have the hook)
     with jit_session(threshold=2, engine='hir'):
         with pytest.raises(RuntimeError, match='shut it down'):
             install(threshold=2, engine='hir', hookless=True)

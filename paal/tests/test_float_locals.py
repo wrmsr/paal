@@ -16,7 +16,6 @@ import typing as ta
 import pytest
 
 from .. import get_code_state
-from ..api import get_default_engine
 from ..runtime import _RUNTIME
 from ..testing import drive_to_optimized
 from ..testing import jit_session
@@ -186,10 +185,7 @@ def _make() -> dict:
 
 
 def _optimized(fn, *args) -> dict:  # noqa: ANN001, ANN002
-    md = dict(drive_to_optimized(fn, *args))
-    if get_default_engine() is None:  # (the built-in engine's own plan; another engine keeps numbers its own way)
-        assert md.get('float_locals'), md
-    return md
+    return dict(drive_to_optimized(fn, *args))
 
 
 _XS = [0.5, 1.0, 2.0, 3.0, 4.0]
@@ -203,7 +199,7 @@ def _native():  # noqa: ANN202
 
 def test_results_match_the_interpreter() -> None:
     ns, ref = _make(), _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for name, args in (('accum', (_XS, 1.5)), ('branches', (_XS, 1.5)), ('straight', (1.5, 2.5))):
             _optimized(ns[name], *args)
         cases: list[tuple[str, tuple]] = [
@@ -227,35 +223,25 @@ def test_results_match_the_interpreter() -> None:
 def test_constants_copies_and_loops_match_the_interpreter() -> None:
     # float constants and copies (`zr = tr`) feed locals kept as doubles across the loop's blocks
     ns, ref = _make(), _make()
-    with jit_session(threshold=1, specialize=True):
-        md = _optimized(ns['escape'], -0.5, 0.25, 50)
-        names = ns['escape'].__code__.co_varnames
-        assert {names[i] for i in md['float_locals']} >= {'zr', 'zi', 'tr'}, md
+    with jit_session(threshold=1):
+        _optimized(ns['escape'], -0.5, 0.25, 50)
         for args in ((-0.5, 0.25, 50), (0.3, 0.6, 50), (2.0, 2.0, 50), (-0.75, 0.1, 1000), (0, 0, 10), (0.25, 0.0, 50)):
             assert ns['escape'](*args) == ref['escape'](*args), args
 
 
 def test_a_generic_next_that_rebinds_a_local() -> None:
-    # a custom iterator's __next__ is Python on FOR_ITER's generic path: `acc`, kept as a double across the loop, is
-    # written back before it and read back after - so its rebinding through f_locals holds, mid-loop and in the last
-    # (StopIteration) call
     ns, ref = _make(), _make()
-    with jit_session(threshold=1, specialize=True):
-        md = _optimized(ns['over'], [(1.0, 2.0), (3.0, 4.0)])
-        assert not md.get('loop_carried'), md  # (the unpack keeps loop carry out: this is the float locals' path)
+    with jit_session(threshold=1):
+        _optimized(ns['over'], [(1.0, 2.0), (3.0, 4.0)])
         for n, at in ((10, 3), (10, 11), (10, 0), (5, 1)):
             assert ns['over'](ref['Rebinding'](n, at)) == ref['over'](ref['Rebinding'](n, at)), (n, at)
 
 
 def test_a_subscript_miss_while_a_local_is_held() -> None:
-    # docs/48's open miscompile: `s` held as a double across the call, the specialized u[j] misses (a short list, a
-    # tuple, a float index) - the miss path must hand the frame to the interpreter, not fall through with u and j
-    # still on the stack (the interpreter then multiplied by the list)
     ns, ref = _make(), _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         u = [0.5, 1.5, 2.5, 3.5]
-        md = _optimized(ns['dot_rows'], u, 4)
-        assert 'sub:list_int' in md.get('specialized', {}).values(), md
+        _optimized(ns['dot_rows'], u, 4)
         for args in ((u, 4), (u, 6), (tuple(u), 4), ([0.5, 1.5, 'x'], 3), ([0.5, 1.5, 2.5, 3.5] * 20, 80)):
             try:
                 mine = ('ok', ns['dot_rows'](*args))
@@ -271,7 +257,7 @@ def test_a_subscript_miss_while_a_local_is_held() -> None:
 def test_a_callee_that_rebinds_a_local() -> None:
     # `h` is held as a double across the loop and the call; the callee rebinds it through f_locals - read back after
     ns, ref = _make(), _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _optimized(ns['held_across_call'], _XS, 1.5)
         assert ns['held_across_call'](_XS, 2.5) == ref['held_across_call'](_XS, 2.5)
 
@@ -290,9 +276,8 @@ def test_a_signal_handler_that_rebinds_a_local() -> None:
 
     prev = signal.signal(signal.SIGUSR2, handler)
     try:
-        with jit_session(threshold=1, specialize=True):
-            md = _optimized(ns['count_to'], 100.0, (1.0, 2.0))
-            assert not md.get('loop_carried'), md  # (the unpack keeps loop carry out: this is the float locals' path)
+        with jit_session(threshold=1):
+            _optimized(ns['count_to'], 100.0, (1.0, 2.0))
             done = threading.Event()
 
             def sender() -> None:
@@ -315,14 +300,14 @@ def test_a_signal_handler_that_rebinds_a_local() -> None:
 
 def test_a_callee_sees_its_callers_current_values() -> None:
     ns, ref = _make(), _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _optimized(ns['seen_by_callee'], _XS, 1.5)
         assert ns['seen_by_callee'](_XS, 2.5) == ref['seen_by_callee'](_XS, 2.5)
 
 
 def test_locals_after_the_loop() -> None:
     ns, ref = _make(), _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _optimized(ns['after_loop'], _XS, 1.5)
         assert ns['after_loop'](_XS, 2.5) == ref['after_loop'](_XS, 2.5)
 
@@ -330,7 +315,7 @@ def test_locals_after_the_loop() -> None:
 def test_a_traceback_after_an_error_in_the_jitted_code() -> None:
     # `e + bad` (a str) raises from the generic op: the traceback's frame holds the iteration's d and e
     ns = _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _optimized(ns['raises_after'], [0.5, 1.0], 1.5, 0.0)
         for _ in range(3):
             try:
@@ -348,7 +333,7 @@ def test_a_deopt_mid_loop_resumes_with_current_values() -> None:
     # an int in a float-specialized loop deopts at `x * k`: the interpreter goes on with the previous iteration's d
     # and e, and the result is the interpreter's
     ns, ref = _make(), _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _optimized(ns['deopts_after'], _XS, 1.5)
         base = get_code_state(ns['deopts_after'])['deopts']
         xs = [0.5, 1.5, 7, 2.5]
@@ -360,14 +345,14 @@ def test_a_deopt_writes_back_what_is_still_deferred() -> None:
     # d and e are dead after the loop - still deferred, their slots never written - when `k * w` deopts on an int w:
     # the interpreter's locals() must see them
     ns, ref = _make(), _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _optimized(ns['deopt_after_loop'], _XS, 1.5, 2.0)
         assert ns['deopt_after_loop'](_XS, 2.5, 3) == ref['deopt_after_loop'](_XS, 2.5, 3)
 
 
 def test_a_frame_kept_past_the_return() -> None:
     ns = _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _optimized(ns['keeps_frame'], _XS, 1.5)
         f = ns['keeps_frame'](_XS, 2.5)
         assert (f.f_locals['d'], f.f_locals['e']) == (10.0, 20.0)
@@ -387,7 +372,7 @@ def test_a_signal_handler_at_a_back_edge_sees_current_values() -> None:
 
     prev = signal.signal(signal.SIGUSR1, handler)
     try:
-        with jit_session(threshold=1, specialize=True):
+        with jit_session(threshold=1):
             _optimized(ns['spin'], 100, 2.0)
             done = threading.Event()
 
@@ -503,12 +488,9 @@ def test_locals_past_the_32nd(fill: int) -> None:
     want_after = [ref[name](*args) for name, args in after]
     ns: dict = {}
     exec(compile(_high_source(fill), '<float_locals_high>', 'exec'), ns)  # noqa: S102
-    with jit_session(threshold=1, specialize=True):
-        deferred: set[int] = set()
+    with jit_session(threshold=1):
         for name, args in cases:
-            deferred.update(dict(drive_to_optimized(ns[name], *args)).get('float_locals') or ())
-        assert fill + 3 in deferred, deferred  # (`n`; `m` is the next one - past the last bit when fill is 60)
-        assert all(local < 64 for local in deferred), deferred
+            drive_to_optimized(ns[name], *args)
         for _ in range(5):
             assert [ns[name](*args) for name, args in cases] == want
         assert [ns[name](*args) for name, args in after] == want_after
@@ -522,7 +504,7 @@ def test_no_boxes_leak() -> None:
         ('accum', (_XS, 1.5)), ('seen_by_callee', (_XS, 1.5)), ('keeps_frame', (_XS, 1.5)), ('straight', (1.5, 2.5)),
         ('deopts_after', ([0.5, 1.5, 7, 2.5], 1.5)), ('raises_after', (_XS, 2.0, 'x')),
     ]
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         _optimized(ns['raises_after'], [0.5, 1.0], 1.5, 0.0)
         for name, args in calls[:-1]:
             _optimized(ns[name], *args)
@@ -531,7 +513,7 @@ def test_no_boxes_leak() -> None:
         def window() -> int | None:
             # None when a compile landed inside the window: the JIT thread's allocations for it (its IL, its
             # metadata) are what the block count then measures, not the calls' (docs/54: tracemalloc put every
-            # growing allocation of a failing window in pyqbe's parser)
+            # growing allocation of a failing window in qbe's parser)
             wait_jit_idle()  # (a compile begun before the window would allocate through it; the counter counts starts)
             gc.collect()  # (keeps_frame's frame holds its own frame object: a cycle)
             compiles = _RUNTIME.compiles
@@ -638,7 +620,7 @@ def test_float_locals_fuzz(seed: int) -> None:
     exec(compile(src, f'<fl_fuzz_{seed}>', 'exec'), ref)  # noqa: S102
     typical = [0.5, 1.25, -0.75, 2.0, 0.1, -1.5]
     poke, _ = _poker()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         drive_to_optimized(ns['f'], typical, 1.5, poke)
         for xs, k in (
                 (typical, 1.5), (typical, -0.25), ([], 1.0), ([*typical[:3], 2, *typical[3:]], 1.5),

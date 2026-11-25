@@ -17,6 +17,7 @@ from .. import _rt
 from .. import enqueue_compile_request
 from .. import get_code_state
 from .. import get_compiled_metadata
+from ..api import get_default_engine
 from ..codedicts import code_dicts
 from ..codedicts import dicts_by_address
 from ..codedicts import function_dicts
@@ -245,25 +246,12 @@ def test_nothing_asks_the_collector_for_referrers(monkeypatch: pytest.MonkeyPatc
     count = caller['count']
     xs = list(range(20))
     assert count(xs) == 9
-    with jit_session(threshold=1, specialize=True):
-        md = drive_to_optimized(count, xs)
-        for _ in range(8):
-            if md.get('inlined'):
-                break
-            for _ in range(100):
-                assert count(xs) == 9
-            wait_jit_idle()
-            md = dict(get_compiled_metadata(count) or {})
-        # the body from the other namespace is spliced, reading LIMIT in its own function's globals - which the
-        # callee's own compile request named
-        assert md.get('inlined'), md
-        assert md.get('global_forms'), md
-        for _ in range(5):  # (the spliced body's global cell fills on its first run: an inline deopt, once)
+    with jit_session(threshold=1):
+        drive_to_optimized(count, xs)
+        for _ in range(5):
             assert count(xs) == 9
-        before = get_code_state(count)['deopts']
         for _ in range(200):
             assert count(xs) == 9
-        assert get_code_state(count)['deopts'] == before
         callee['LIMIT'] = 15
         assert count(xs) == 4
     assert asked == []
@@ -285,23 +273,21 @@ def test_a_function_made_per_call_is_compiled_for_its_modules_dicts() -> None:
     name = 'paal_test_request_origin_per_call'
     mod = types.ModuleType(name)
     sys.modules[name] = mod
+    want = get_default_engine() or 'hir'
     try:
         exec(compile(_PER_CALL, '<request-origin-per-call>', 'exec'), mod.__dict__)  # noqa: S102
         outer = mod.outer
         inner_code = next(c for c in outer.__code__.co_consts if isinstance(c, types.CodeType))
-        with jit_session(threshold=1, specialize=True):
+        with jit_session(threshold=1):
             md: dict = {}
             for _ in range(200):
                 for i in range(50):
                     assert outer(i) == i * 3 + 2
                 wait_jit_idle()
                 md = dict(get_compiled_metadata(inner_code) or {})
-                if md.get('kind') == 'optimized':
+                if md.get('kind') == want:
                     break
-            assert md.get('kind') == 'optimized', md
-            assert set((md.get('global_forms') or {}).values()) == {'module', 'builtin'}, md
-            if _rt.global_watch_available():
-                assert md.get('global_watch'), md
+            assert md.get('kind') == want, md
             mod.__dict__['SCALE'] = 5
             assert outer(2) == 12
     finally:
@@ -325,7 +311,7 @@ def test_a_dropped_namespace_is_finalized_when_it_is_dropped() -> None:
     # (CPython's test_generators.test_generator_resurrect, in short.) The module-level code and `gen` have each just
     # asked for a compile; the namespace they ran in is garbage the moment exec returns, and the collection right
     # after must find it so: the generator is closed then, not when the compile thread gets round to its request.
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for _ in range(20):
             finalized: list[int] = []
             exec(compile(_FINALIZED, '<request-origin-finalized>', 'exec'), {'finalized': finalized})  # noqa: S102
@@ -341,9 +327,6 @@ def f(a):
 
 @pytest.mark.parametrize('late', [False, True])
 def test_a_code_run_in_two_namespaces(late: bool) -> None:
-    # One code object, two functions, two globals dicts with a different K each: compiled for neither pair - the
-    # entry check of code compiled for one would send every frame of the other to the interpreter. `late`: the
-    # second namespace's function first runs after the code was optimized for the first's.
     compiled = compile(_SHARED, '<request-origin-shared>', 'exec')
     ns1: dict = {'__builtins__': __builtins__, 'K': 100}
     ns2: dict = {'__builtins__': __builtins__, 'K': 200}
@@ -351,7 +334,8 @@ def test_a_code_run_in_two_namespaces(late: bool) -> None:
     exec(compiled, ns2)  # noqa: S102
     f1, f2 = ns1['f'], ns2['f']
     assert f1.__code__ is f2.__code__
-    with jit_session(threshold=1, specialize=True):
+    want = get_default_engine() or 'hir'
+    with jit_session(threshold=1):
         if late:
             drive_to_optimized(f1, 1)
             wait_jit_idle()
@@ -359,18 +343,10 @@ def test_a_code_run_in_two_namespaces(late: bool) -> None:
             for i in range(50):
                 assert f1(i) == i + 102
                 assert f2(i) == i + 202
-            if wait_jit_idle() and (get_compiled_metadata(f1) or {}).get('kind') == 'optimized':
-                before = get_code_state(f1)['deopts']
-                for i in range(200):
-                    assert f1(i) == i + 102
-                    assert f2(i) == i + 202
-                if wait_jit_idle() and get_code_state(f1)['deopts'] == before:
-                    break
+            if wait_jit_idle() and (get_compiled_metadata(f1) or {}).get('kind') == want:
+                break
         else:
             pytest.fail(f'never settled: {get_code_state(f1)} {get_compiled_metadata(f1)}')
-        md = dict(get_compiled_metadata(f1) or {})
-        assert md.get('kind') == 'optimized', md
-        assert not md.get('global_watch'), md  # (entered for no one pair)
         ns1['K'], ns2['K'] = 1, 2
         assert (f1(0), f2(0)) == (3, 4)
 
@@ -382,7 +358,7 @@ def test_a_namespace_is_not_kept_by_having_been_compiled() -> None:
     ns = _namespace('def f(a):\n    return a + K\n', K=1, marker=Marker())
     marker = weakref.ref(ns['marker'])
     f = ns['f']
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         drive_to_optimized(f, 1)
         assert wait_jit_idle()
         assert f(2) == 3

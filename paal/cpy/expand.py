@@ -14,7 +14,7 @@ eval-frame hook computes once per call (_Py_ThreadId(): QBE cannot read the thre
 Where a stackref's tag bit is known statically (see passes.Tag), the tag test folds away: closing a known-borrowed
 stackref emits nothing, closing a known-owned one is a bare Py_DECREF.
 
-Inline refcounting is a tier policy (`inline_refcounts`). Each inline Py_DECREF is several blocks, and pyqbe's cost is
+Inline refcounting is a tier policy (`inline_refcounts`). Each inline Py_DECREF is several blocks, and qbe's cost is
 per block, so the baseline - whose job is to compile fast - keeps every refcount op as one call into C (the _rt shim
 when the tag is unknown, CPython's Py_IncRef/Py_DecRef when it is known untagged). The optimizing tier inlines the
 fast paths - everywhere, or under the policy 'loops' only in the blocks of a loop's body (Block.loop) that are not
@@ -383,7 +383,7 @@ class Expander:
         counts in such code is the taken branches on the path, not the instructions. A close pays one compare more
         than the fused range test did.
 
-        pyqbe lays a jnz's false target directly after it (reverse postorder), which is why each test is phrased as
+        qbe lays a jnz's false target directly after it (reverse postorder), which is why each test is phrased as
         the uncommon outcome.
         """
 

@@ -139,8 +139,7 @@ class Thing:
 """
 
 
-@pytest.mark.parametrize('specialize', [False, True])
-def test_a_call_with_both_spreads_keeps_its_references(specialize: bool) -> None:
+def test_a_call_with_both_spreads_keeps_its_references() -> None:
     if not _native():
         pytest.skip('no native backend for this arch')
     ns: dict = {}
@@ -163,7 +162,7 @@ def test_a_call_with_both_spreads_keeps_its_references(specialize: bool) -> None
             for call, want in calls:
                 assert call() == want
 
-    install(threshold=1, specialize=specialize)
+    install(threshold=1)
     try:
         deadline = time.monotonic() + 60.0
         while time.monotonic() < deadline:

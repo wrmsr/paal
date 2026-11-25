@@ -1,6 +1,5 @@
-# The built-in engine's tests that an engine installed with no eval-frame hook does not pass (conftest.py,
-# --engine hir --hookless), besides those of builtin_suite_skips.txt. Each is here for what the mode is, not for
-# something it gets wrong (paal.hookless, docs/74):
+# Suite tests that an engine installed with no eval-frame hook does not pass (conftest.py, --hookless).
+# Each is here for what the mode is, not for something it gets wrong (paal.hookless, docs/74):
 #
 # - a generator's or coroutine's body is the interpreter's: nothing but the hook sees its resumption. Tests that
 #   wait for a generator's code to be compiled and run, or count what it does compiled, wait for ever.
@@ -14,25 +13,24 @@
 paal/tests/test_marks.py::test_marked_compiles_under_global_instrumentation  # (takes tool id 5 for itself)
 
 # a generator's body is the interpreter's: these wait for its code to be the engine's, or count what it does compiled
+paal/tests/test_generators.py::test_generators_match_the_interpreter
 paal/tests/test_generators.py::test_a_deopt_inside_a_generator
+paal/tests/test_generators.py::test_a_generator_resumed_on_another_thread
+paal/tests/test_generators.py::test_a_generator_resuming_itself_is_refused
+paal/tests/test_generators.py::test_a_suspended_generator_dropped
+paal/tests/test_generators.py::test_a_traceback_through_a_generator
 paal/tests/test_generators.py::test_coroutines_and_async_generators
+paal/tests/test_generators.py::test_making_the_generator
+paal/tests/test_generators.py::test_references_are_balanced
 paal/tests/test_generators.py::test_send_throw_and_close
+paal/tests/test_generators.py::test_the_generators_own_view_of_itself
 paal/tests/test_generators.py::test_throw_and_close_into_a_yield_from
-
-# what the first tier recorded, read after a fixed few calls: under the hook each of them ran its code
-paal/tests/test_feedback.py::test_a_weakref_made_and_called_is_recorded_as_what_it_is
-paal/tests/test_feedback.py::test_binary_op_records_both_operands
-paal/tests/test_feedback.py::test_feedback_offsets_match_bytecode
-paal/tests/test_feedback.py::test_operands_tracked_independently
-paal/tests/test_feedback.py::test_polymorphic_operand_poisons_only_itself
-paal/tests/test_feedback.py::test_unary_op_single_operand
-paal/tests/test_inline_functions.py::test_a_recorded_type_that_died_reads_back_as_none
-paal/tests/test_inline_functions.py::test_call_site_feedback_records_the_callee_code
-paal/tests/test_noted_types.py::test_the_generated_code_notes_what_it_records
+paal/tests/test_generators.py::test_yield_from
 
 # native calls and deopts counted from the first call
 paal/tests/test_direct_entry.py::test_the_deopt_counter_counts_runs_handed_to_the_interpreter
 paal/tests/test_import.py::test_jit_thread_compiles_add
+paal/tests/test_import.py::test_jit_thread_compiles_const_return
 paal/tests/test_float_locals.py::test_a_deopt_mid_loop_resumes_with_current_values
 paal/tests/test_int_locals.py::test_a_deopt_mid_loop_resumes_with_current_values
 paal/tests/test_recursion.py::test_jitted_recursion_reaches_interpreter_depth

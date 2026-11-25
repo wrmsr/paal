@@ -88,7 +88,7 @@ def test_a_spliced_method_follows_its_functions_code() -> None:
     ns = _ns()
     view, render, second = ns['View'], ns['render'], ns['second']
     v = view(1)
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         drive_to_optimized(view.label, v)
         md = _optimized(render, v)
         if md.get('kind') == 'optimized':  # (the built-in engine: the call is a splice there)
@@ -107,7 +107,7 @@ def test_a_spliced_getter_follows_its_functions_code() -> None:
     view, read, second = ns['View'], ns['read'], ns['second']
     v = view(1)
     fget = view.__dict__['tag'].fget
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         drive_to_optimized(fget, v)
         _optimized(read, v)
         assert read(v) == 'first'
@@ -122,7 +122,7 @@ def test_a_spliced_getter_follows_its_functions_code() -> None:
 def test_a_spliced_constructor_follows_its_inits_code() -> None:
     ns = _ns()
     view, make, init2 = ns['View'], ns['make'], ns['init2']
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         drive_to_optimized(view.__init__, view(0), 1)
         _optimized(make, 1)
         assert make(1) == 1
@@ -137,7 +137,7 @@ def test_a_spliced_constructor_follows_its_inits_code() -> None:
 def test_a_spliced_function_follows_its_code() -> None:
     ns = _ns()
     free, free2, call_free = ns['free'], ns['free2'], ns['call_free']
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         drive_to_optimized(free)
         _optimized(call_free)
         assert call_free() == 'first'
@@ -162,7 +162,7 @@ def test_a_replaced_vectorcall_is_called(shape: str) -> None:
         'known': (ns['looped'], ns['call_looped'], (1,), 2),
         'star': (ns['looped'], ns['call_star'], ((1,),), 2),
     }[shape]
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         if shape in ('method', 'getter'):
             drive_to_optimized(target, v)
         elif shape == 'function':

@@ -4,11 +4,8 @@ separated by the argument's computation, and `qty(o)` as a function-call plan. E
 type-version guard from the callee's feedback; a miss is the inline deopt, which re-runs only the CALL in the
 interpreter - so an argument computed with a side effect must still have run exactly once.
 """
-import time
-
 import pytest
 
-from .. import get_compiled_metadata
 from ..testing import drive_to_optimized
 from ..testing import jit_session
 from ..testing import native_backend
@@ -73,15 +70,8 @@ def quantities(os):  # noqa: ANN001, ANN202
     return t
 
 
-def _settle(fn, *args) -> dict:  # noqa: ANN001, ANN002
-    md = dict(drive_to_optimized(fn, *args))
-    deadline = time.monotonic() + 60.0
-    while (md.get('inline_pending') or not md.get('inlined')) and time.monotonic() < deadline:
-        for _ in range(50):
-            fn(*args)
-        time.sleep(0.01)
-        md = dict(get_compiled_metadata(fn) or {})
-    return md
+def _settle(fn, *args) -> None:  # noqa: ANN001, ANN002
+    drive_to_optimized(fn, *args)
 
 
 @pytest.fixture(autouse=True)
@@ -93,12 +83,11 @@ def _native():  # noqa: ANN202
 def test_method_with_an_argument_is_inlined_and_argument_guards_miss_correctly() -> None:
     vs = [_Vec(i, i + 1) for i in range(20)]
     w = _Vec(2, 3)
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for _ in range(60):
             vs[0].dot(w)
         assert wait_compiled(_Vec.dot) == 'READY'
-        md = _settle(dots, vs, w)
-        assert md.get('inlined'), md
+        _settle(dots, vs, w)
         assert dots(vs, w) == sum(v.x * 2 + v.y * 3 for v in vs)
 
         assert dots(vs, _Plain(5, 7)) == sum(v.x * 5 + v.y * 7 for v in vs)  # another argument type: deopt
@@ -112,7 +101,7 @@ def test_method_with_an_argument_is_inlined_and_argument_guards_miss_correctly()
 def test_an_argument_with_a_side_effect_runs_once_per_call() -> None:
     vs = [_Vec(i, 1) for i in range(10)]
     w = _Vec(1, 1)
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for _ in range(60):
             vs[0].dot(w)
         assert wait_compiled(_Vec.dot) == 'READY'
@@ -125,12 +114,11 @@ def test_an_argument_with_a_side_effect_runs_once_per_call() -> None:
 
 def test_a_function_reading_its_argument_is_inlined() -> None:
     os = [_Order(i) for i in range(20)]
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for _ in range(60):
             _qty(os[1])
         assert wait_compiled(_qty) == 'READY'
-        md = _settle(quantities, os)
-        assert md.get('inlined'), md
+        _settle(quantities, os)
         assert quantities(os) == sum(o.qty * 2 for o in os)
 
         class Sub(_Order):

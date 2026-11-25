@@ -2,16 +2,13 @@
 A code object to native code, the rote way: the function's bytecode unrolled - every instruction lowered where it
 stands, in order. An instruction of an adaptive family is a site (paal.rote.site): the forms the interpreter has
 specialized it to, guards and fast paths, then the instruction unspecialized. Every other instruction, and the
-unspecialized form of those, is the baseline's lowering of it (paal.baseline.lowering) - this engine is first in line at
+unspecialized form of those, is lowered in eager-localsplus form (paal.rote.lowering) - this engine is first in line at
 each instruction through that lowering's `site_hook`.
 """
 import types
 import typing as ta
 
 from .. import _rt
-from ..baseline.lowering import Env
-from ..baseline.lowering import _Lowering
-from ..baseline.lowering import lower
 from ..bytecode.decoding import DecodedInstr
 from ..bytecode.decoding import UnsupportedError
 from ..bytecode.decoding import decode
@@ -32,6 +29,9 @@ from . import dsl
 from . import stubs as _stubs
 from . import uops  # noqa: F401  (the emitters register themselves)
 from .host import Host
+from .lowering import Env
+from .lowering import _Lowering
+from .lowering import lower
 from .plain import PLAIN
 from .site import Cells
 from .site import SiteStats
@@ -46,7 +46,7 @@ KIND = 'rote'
 
 
 class _Hook:
-    """This engine's lowering of an instruction, ahead of the baseline's (its `site_hook`), for one compile."""
+    """This engine's lowering of an instruction, ahead of the generic lowering (its `site_hook`), for one compile."""
 
     def __init__(self, snapshot: Snapshot, cells: Cells, stubs: _stubs.Stubs) -> None:
         super().__init__()
@@ -109,7 +109,6 @@ def generate(
         ) if comments else None,
         consts=code.co_consts,
         names=code.co_names,
-        direct_calls=True,
         site_hook=hook,
     )
     # reference counts inline on the fast paths, calls behind them: a site's unspecialized form is the larger half of

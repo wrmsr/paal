@@ -10,6 +10,7 @@ import pytest
 
 from .. import get_code_state
 from .. import get_compiled_metadata
+from ..api import get_default_engine
 from ..testing import drive_to_optimized
 from ..testing import jit_session
 from ..testing import native_backend
@@ -47,15 +48,16 @@ def _native():  # noqa: ANN202
 
 def test_a_callee_called_only_from_jitted_code_tiers_up() -> None:
     ns = _make()
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         ns['caller'](2)  # the caller is queued first; the callee's first calls come from its native code from then on
         assert wait_compiled(ns['caller']) == 'READY'
         drive_to_optimized(ns['caller'], 50)
+        want = get_default_engine() or 'hir'
         deadline = time.monotonic() + 60.0
-        while (get_compiled_metadata(ns['callee']) or {}).get('kind') != 'optimized' and time.monotonic() < deadline:
+        while (get_compiled_metadata(ns['callee']) or {}).get('kind') != want and time.monotonic() < deadline:
             ns['caller'](50)
             time.sleep(0.005)
-        assert (get_compiled_metadata(ns['callee']) or {}).get('kind') == 'optimized', get_code_state(ns['callee'])
+        assert (get_compiled_metadata(ns['callee']) or {}).get('kind') == want, get_code_state(ns['callee'])
         assert ns['caller'](50) == sum(i - 1 if i > 3 else i + 1 for i in range(50))
 
 
@@ -63,7 +65,7 @@ def test_a_monitored_callee_runs_in_the_interpreter() -> None:
     ns = _make()
     mon = sys.monitoring
     tool = 3
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         for _ in range(50):
             ns['callee'](1)
         drive_to_optimized(ns['callee'], 1)
@@ -92,7 +94,7 @@ def test_the_deopt_counter_counts_runs_handed_to_the_interpreter() -> None:
     # get_code_state()['deopts'] (docs/45): bumped once per native run that hands its frame to the interpreter - here a
     # float in an int-specialized loop - and never on the fast path
     ints = list(range(20))
-    with jit_session(threshold=1, specialize=True):
+    with jit_session(threshold=1):
         drive_to_optimized(_adds, ints)
         base = get_code_state(_adds)['deopts']
         for _ in range(10):

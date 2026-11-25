@@ -1,5 +1,5 @@
 """
-Compile workers (docs/54): the text stage - IL text to bytes through pyqbe and pyasm - in a worker subprocess per
+Compile workers (docs/54): the text stage - IL text to bytes through qbe and asm - in a worker subprocess per
 compile thread, byte-identical to the in-process stage; a session with several; a worker that dies is replaced and
 the compile still lands; shutdown leaves no worker behind.
 """
@@ -50,7 +50,7 @@ def _worker_count() -> int:
 
 
 def _labels_normalized(asm: str | None) -> str:
-    # pyqbe numbers its block labels from a counter that lives as long as the process: a fresh worker's labels start
+    # qbe numbers its block labels from a counter that lives as long as the process: a fresh worker's labels start
     # low, a long-lived test process's high. The bytes know no labels; the text is compared modulo their numbers.
     return re.sub(r'\.Lbb\d+', '.Lbb#', asm or '')
 
@@ -109,7 +109,7 @@ def test_a_session_with_workers_compiles_in_parallel_and_shuts_down_clean() -> N
     fns = [ns[f'f{i}'] for i in range(16)]
     expected = [f(40) for f in fns]
     before = _worker_count()
-    install(threshold=1, specialize=True, compile_workers=3)
+    install(threshold=1, compile_workers=3)
     try:
         for _ in range(4):  # (enough calls to arm and fire each tier-up, in rounds, so the threads share the queue)
             for f in fns:
@@ -119,9 +119,9 @@ def test_a_session_with_workers_compiles_in_parallel_and_shuts_down_clean() -> N
         names = sorted(t.name for t in threading.enumerate() if t.name.startswith('paal-jit'))
         assert names == ['paal-jit-0', 'paal-jit-1', 'paal-jit-2'], names
         assert _worker_count() >= before + 3
-        assert all((get_compiled_metadata(f) or {}).get('kind') == 'optimized' for f in fns)
+        assert all((get_compiled_metadata(f) or {}).get('kind') == 'hir' for f in fns)
         assert [f(40) for f in fns] == expected
-        assert _RUNTIME.compiles >= 32  # (16 baseline compiles, 16 tier-ups, at least)
+        assert _RUNTIME.compiles >= 32  # (16 first-tier compiles, 16 tier-ups, at least)
     finally:
         shutdown()
     deadline = time.monotonic() + 10
