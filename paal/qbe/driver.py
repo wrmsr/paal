@@ -96,6 +96,7 @@ class Driver:
         if ctx.debug['P']:
             sys.stderr.write('\n> After parsing:\n')
             dump.print_fn(ctx, fn, sys.stderr)
+        trusted = bool(ctx.options.get('trusted_ir'))
         nn(t_.abi0)(ctx, fn)
         cfg.fill_cfg(fn)
         ssa.fill_use(fn)
@@ -103,23 +104,26 @@ class Driver:
             ssa.fill_use(fn)
         if ssa.ssa(ctx, fn):
             ssa.fill_use(fn)
-        ssa.ssacheck(ctx, fn)
+        if not trusted:
+            ssa.ssacheck(ctx, fn)
         alias.fill_alias(fn)
-        load.load_opt(ctx, fn)
-        ssa.fill_use(fn)
+        if load.load_opt(ctx, fn):
+            ssa.fill_use(fn)
         alias.fill_alias(fn)
         if mem.coalesce(ctx, fn):
             ssa.fill_use(fn)
         cfg.fill_dom(fn)
-        ssa.ssacheck(ctx, fn)
+        if not trusted:
+            ssa.ssacheck(ctx, fn)
         gvn.gvn(ctx, fn)
         cfg.fill_cfg(fn)
         cfg.simpl_cfg(ctx, fn)
         ssa.fill_use(fn)
         cfg.fill_dom(fn)
-        gcm.gcm(ctx, fn)
-        ssa.fill_use(fn)
-        ssa.ssacheck(ctx, fn)
+        if gcm.gcm(ctx, fn):
+            ssa.fill_use(fn)
+        if not trusted:
+            ssa.ssacheck(ctx, fn)
         if t_.cansel:
             changed = ifopt.ifconvert(ctx, fn)
             old_rpo = fn.rpo
@@ -128,7 +132,8 @@ class Driver:
             if changed or len(old_rpo) != fn.nblk or any(b.id != n for n, b in enumerate(old_rpo)):
                 ssa.fill_use(fn)
                 cfg.fill_dom(fn)
-            ssa.ssacheck(ctx, fn)
+            if not trusted:
+                ssa.ssacheck(ctx, fn)
         cfg.free_dead(fn)
         parameters = {i.to.val for i in nn(fn.start).ins if i.op == O.par and i.cls == KL}
         nn(t_.abi1)(ctx, fn)

@@ -25,7 +25,9 @@ from ..ir.ops import GuardTupleLen
 from ..ir.ops import IntCompare
 from ..ir.ops import Item
 from ..ir.ops import ListAppend
+from ..ir.ops import ListExtend
 from ..ir.ops import Null
+from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreListInt
 from ..ir.ops import Truth
 from ..ir.ops import TupleItem
@@ -226,6 +228,8 @@ class BuiltinRules:
                 landing = lf.landing(instr, state, 'KeyError')
                 if landing is None:
                     return False
+            elif lf.inline is not None and lf.inline.parent_frame is None and instr.handler is None:
+                landing = lf.landing(instr, state, 'KeyError')
             if not self._exactly(container.value, dict, state):
                 return False
             if key_cls is not None and not self._guard_pure_key(index.value, key_cls, state):
@@ -428,8 +432,51 @@ class BuiltinRules:
         lf.emit(ListAppend(args=[v, item.value], owned=item.owned))
         return True
 
+    def list_extend(self, instr: DecodedInstr) -> bool:
+        """Pure LIST_EXTEND of a known exact list with an exact list or tuple (leaves if other iterable)."""
+
+        lf = self._l
+        st = lf.state
+        if lf.observed or (lf.inline is not None and lf.inline.resumed is None):
+            return False
+        depth = instr.oparg
+        if len(st.stack) < depth + 1:
+            return False
+        lst_entry = st.stack[-(depth + 1)]
+        seq_entry = st.stack[-1]
+        if (
+                lst_entry.value.rep is not Rep.REF or lst_entry.local is not None or
+                seq_entry.value.rep is not Rep.REF or seq_entry.local is not None or
+                isinstance(seq_entry.value, VirtualEmptyDict)
+        ):
+            return False
+        v = lst_entry.value
+        state = lf.frame_state(instr)
+        if lf.known_type(v) is not list:
+            if not (isinstance(v, Phi) and v.incoming and lf.known_type(v.incoming[0]) is list):
+                return False
+            if not self._exactly(v, list, state):
+                return False
+        if isinstance(seq_entry.value, VirtualTuple):
+            for elem in seq_entry.value.args:
+                obj = lf.as_object(Entry(elem, owned=False))
+                lf.emit(ListAppend(args=[v, obj.value], owned=obj.owned))
+            st.stack.pop()
+            if lf.inline is not None:
+                lf.inline.done = True
+            return True
+        lf.emit(ListExtend(args=[v, seq_entry.value], state=state))
+        st.stack.pop()
+        if lf.inline is not None:
+            lf.inline.done = True
+        if seq_entry.owned:
+            lf.release(instr, [seq_entry.value])
+        return True
+
     def store_subscript(self, instr: DecodedInstr) -> bool:
-        """STORE_SUBSCR into an exact `list` by an `int` index (negative indices supported; releases old outside)."""
+        """
+        STORE_SUBSCR into an exact `list` by an `int` index or an exact `dict` by a pure key (releases old outside).
+        """
 
         lf = self._l
         st = lf.state
@@ -443,7 +490,36 @@ class BuiltinRules:
         if lf.inline is not None and value.local is not None:
             return False
         seen = lf.profile.operand_types(instr.offset) or (None, None, None)
-        if lf.taken_for(container, seen[1]) is not list or lf.taken_for(index, seen[2]) is not int:
+        kind = lf.taken_for(container, seen[1])
+        if kind is dict:
+            if lf.inline is not None and index.local is not None:
+                return False
+            key_cls = lf.taken_for(index, seen[2])
+            if key_cls is not None and not is_pure_key_cls(key_cls):
+                return False
+            if value.local is not None or value.value.rep is not Rep.REF or isinstance(
+                    value.value, (VirtualTuple, VirtualEmptyDict)):
+                st.stack[-3] = value = lf.as_object(value)
+            if index.local is not None or index.value.rep is not Rep.REF or isinstance(
+                    index.value, (VirtualTuple, VirtualEmptyDict)):
+                st.stack[-1] = index = lf.as_object(index)
+            state = lf.frame_state(instr)
+            if not self._exactly(container.value, dict, state):
+                return False
+            if key_cls is not None and not self._guard_pure_key(index.value, key_cls, state):
+                return False
+            steal = value.owned and value.value is not container.value and value.value is not index.value
+            was = lf.emit(StoreDictItem(args=[container.value, index.value, value.value], owned=steal, state=state))
+            del st.stack[-3:]
+            if lf.inline is not None:
+                lf.inline.done = True
+            to_release: list[Value | None] = [was]
+            if value.owned and not steal:
+                to_release.append(value.value)
+            to_release.extend(e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF)
+            lf.release(instr, to_release)
+            return True
+        if kind is not list or lf.taken_for(index, seen[2]) is not int:
             return False
         if value.local is not None or value.value.rep is not Rep.REF or isinstance(
                 value.value, (VirtualTuple, VirtualEmptyDict)):
@@ -457,7 +533,7 @@ class BuiltinRules:
         del st.stack[-3:]
         if lf.inline is not None:
             lf.inline.done = True
-        to_release: list[Value | None] = [was]
+        to_release = [was]
         if value.owned and not steal:
             to_release.append(value.value)
         to_release.extend(e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF)

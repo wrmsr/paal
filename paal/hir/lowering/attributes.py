@@ -12,10 +12,13 @@ from ..ir.ops import DeleteField
 from ..ir.ops import GuardClassVersion
 from ..ir.ops import GuardNoDict
 from ..ir.ops import IsTypeVersion
+from ..ir.ops import LoadClass
 from ..ir.ops import LoadGetSet
 from ..ir.ops import LoadTupleItem
+from ..ir.ops import MakeBoundMethod
 from ..ir.ops import StoreField
 from ..ir.reps import Rep
+from ..lifting.tracking import IMMUTABLE_TYPES
 from .rules import Emitter
 from .rules import lowers
 
@@ -31,6 +34,8 @@ _TYPE = _rt.get_type_layout()
 def _is_type_version(e: Emitter, op: IsTypeVersion) -> MirValue | None:
     b = e.b
     tp = b.load(b.add(e.obj(op.args[0]), _TYPE['ob_type_offset']), ty=Ty.L)
+    if op.cls in IMMUTABLE_TYPES:
+        return b.cmp('ceql', tp, id(op.cls), ty=Ty.W)
     version = b.load_u32(b.add(tp, _TYPE['version_offset']))
     return b.cmp('ceqw', version, op.version, ty=Ty.W)
 
@@ -79,6 +84,28 @@ def _load_getset(e: Emitter, op: LoadGetSet) -> MirValue | None:
     return b.sr_steal(res)
 
 
+@lowers(LoadClass)
+def _load_class(e: Emitter, op: LoadClass) -> MirValue | None:
+    b = e.b
+    cls = check.not_none(b.call(e.helper('paal_load_class'), [(Ty.L, e.obj(op.args[0]))], ty=Ty.L))
+    e.must(b.cmp('cnel', cls, 0, ty=Ty.W), check.not_none(op.state))
+    return b.sr_steal(cls)
+
+
+@lowers(MakeBoundMethod)
+def _make_bound_method(e: Emitter, op: MakeBoundMethod) -> MirValue | None:
+    b = e.b
+    made = check.not_none(b.call(
+        e.helper('PyMethod_New'),
+        [(Ty.L, b.copy(id(op.func))), (Ty.L, e.obj(op.args[0]))],
+        ty=Ty.L,
+    ))
+    ok = e.cont()
+    b.jnz_nonnull(made, ok, e.oom())
+    b.block(ok)
+    return b.sr_steal(made)
+
+
 @lowers(StoreField)
 def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
     # CPython's STORE_ATTR_INSTANCE_VALUE / STORE_ATTR_SLOT, in a helper: they lock the object and publish with a
@@ -93,11 +120,14 @@ def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
         else:
             stolen = e.obj(value)
             b.incref(stolen)
-        b.call(
-            e.helper('paal_store_attr_values_fresh'),
-            [(Ty.L, e.obj(owner)), (Ty.L, stolen), (Ty.L, MirConst(op.offset))],
-            ty=None,
-        )
+        if op.slot:
+            b.store(stolen, b.add(e.obj(owner), op.offset), ty=Ty.L)
+        else:
+            b.call(
+                e.helper('paal_store_attr_values_fresh'),
+                [(Ty.L, e.obj(owner)), (Ty.L, stolen), (Ty.L, MirConst(op.offset))],
+                ty=None,
+            )
         return None
     if op.keeps:
         # (in a spliced body: nothing runs - what was there comes back, a reference to give up after the body)

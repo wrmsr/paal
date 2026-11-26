@@ -234,6 +234,12 @@ class Lifting(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
+    def can_elide_empty_kwargs(self, instr: DecodedInstr) -> bool:
+        """Whether `instr` (`BUILD_MAP 0; LOAD_FAST kw; DICT_MERGE 1; CALL_FUNCTION_EX`) will lift without Generic."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
     def split_polymorphic(
             self,
             arms: ta.Sequence[tuple[ta.Callable[[], Value] | None, ta.Callable[[], bool], str]],

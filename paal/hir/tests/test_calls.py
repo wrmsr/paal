@@ -295,11 +295,11 @@ def test_calls_are_the_interpreters_on_every_way_out() -> None:
     ('known', [([1, 2, 3],)], 'CallKnown'),
     ('known_defaults', [([1, 2],)], 'CallKnown'),
     ('known_caught_with_stack', [([1, 2], 10)], 'CallKnown'),
-    ('c_len', [([1, 2],)], 'CallBuiltin len'),
+    ('c_len', [([1, 2],), ('abc',)], 'CallBuiltin len'),
     ('c_join', [(['a', 'b'],)], 'CallC'),
     ('c_builtins', [([3, 1, 2],)], 'CallC'),
     ('c_bound', [lambda: ([1], 2)], 'CallC'),
-    ('one_bool', [([1],)], 'CallBuiltin bool1'),
+    ('one_bool', [([1],), (0,)], 'CallBuiltin bool1'),
     ('general_passed', [(len, [1]), (str, 2)], 'Call '),
 ])
 def test_the_call_is_an_instruction_of_the_graph(name, typical, op) -> None:
@@ -308,6 +308,18 @@ def test_the_call_is_an_instruction_of_the_graph(name, typical, op) -> None:
         drive(fn, typical)
         graph = graph_of(fn)
     assert op in graph and 'Generic CALL ' not in graph and 'CheckBreaker' in graph, graph
+
+
+@pytest.mark.parametrize(('name', 'typical', 'op'), [
+    ('c_len', [([1, 2],)], 'Length list'),
+    ('one_bool', [([1],)], 'Truth list'),
+])
+def test_monomorphic_len_and_bool_lower_inline(name, typical, op) -> None:
+    fn = _ns()[name]
+    with hir_session():
+        drive(fn, typical)
+        graph = graph_of(fn)
+    assert op in graph and 'CallBuiltin' not in graph and 'CheckBreaker' not in graph, graph
 
 
 def test_a_constant_callable_is_not_asked_what_it_is() -> None:
@@ -498,3 +510,76 @@ def test_an_instance_called_is_its_types_function_known_to_the_call() -> None:
         drive(walked, [(w, [1, 2])])
         graph = graph_of(walked)
         assert 'CallKnown' in graph and 'Call ' not in graph, graph  # (a loop: a call, of what it knows)
+
+
+def test_direct_entry_varargs_varkwargs_kwonly_and_list_ex() -> None:
+    src = """
+def vkw(a, b=10, *args, **kwargs):
+    _ = lambda: a  # noqa: E731  (cellvar prevents splicing so direct-entry call path runs)
+    s = a + b
+    for x in args:
+        s += x
+    for k in kwargs:
+        s += kwargs[k]
+    return s
+
+
+def kwonly(a, b=2, *, k=10, m=1):
+    _ = lambda: a  # noqa: E731
+    return a * 100 + b * 10 + k + m
+
+
+def kwonly_req(a, *, k):
+    _ = lambda: a  # noqa: E731
+    return a + k
+
+
+def fixed(a, b, c):
+    _ = lambda: a  # noqa: E731
+    return a * 100 + b * 10 + c
+
+
+def call_vkw(fn, x, y):
+    return fn(x) + fn(x, y, 1, 2) + fn(x, z=3, w=4)
+
+
+def call_kwonly(fn1, fn2, x):
+    return fn1(x) + fn1(x, 3, k=20) + fn1(a=x, m=5) + fn2(x, k=7)
+
+
+def call_ex_list(fn_fixed, fn_vkw, a, rest, kw):
+    return fn_fixed(a, *rest) + fn_vkw(a, *rest, **kw) + fn_vkw(*rest, **kw)
+"""
+    ns: dict = {'__name__': 'paal_hir_direct_vkw'}
+    exec(compile(src, '<hir-direct-vkw>', 'exec'), ns)  # noqa: S102
+    vkw, kwonly, kwonly_req, fixed = ns['vkw'], ns['kwonly'], ns['kwonly_req'], ns['fixed']
+    check(ns['call_vkw'], [(vkw, 1, 2)], [(vkw, 0, 0)])
+    check(ns['call_kwonly'], [(kwonly, kwonly_req, 1)], [(kwonly, kwonly_req, 0)])
+    check(
+        ns['call_ex_list'],
+        [(fixed, vkw, 1, [2, 3], {'z': 4}), (fixed, vkw, 2, (3, 4), {})],
+        [(fixed, vkw, 5, [1, 0], {'x': 2, 'y': 3})],
+    )
+
+    # Also exercise compiled callees entered directly via paal_rt_call_{py,kw_py,ex} inside one hir_session
+    with hir_session():
+        drive(vkw, [(1,), (1, 2, 3, 4)])
+        drive(kwonly, [(1,)])
+        for _ in range(300):
+            kwonly_req(1, k=7)
+        drive(fixed, [(1, 2, 3)])
+        drive(ns['call_vkw'], [(vkw, 1, 2)])
+        drive(ns['call_kwonly'], [(kwonly, kwonly_req, 1)])
+        drive(ns['call_ex_list'], [(fixed, vkw, 1, [2, 3], {'z': 4}), (fixed, vkw, 2, [3, 4], {})])
+        assert ns['call_vkw'](vkw, 2, 3) == (2 + 10) + (2 + 3 + 1 + 2) + (2 + 10 + 3 + 4)
+        assert ns['call_kwonly'](kwonly, kwonly_req, 2) == 231 + 251 + 235 + 9
+        assert ns['call_ex_list'](fixed, vkw, 1, [2, 3], {'z': 4}) == 123 + (1 + 2 + 3 + 4) + (2 + 3 + 4)
+        assert ns['call_ex_list'](fixed, vkw, 2, [3, 4], {}) == 234 + (2 + 3 + 4) + (3 + 4)
+        for bad in (
+            lambda: kwonly_req(1),
+            lambda: kwonly(1, nope=1),
+            lambda: kwonly(1, a=2),
+            lambda: vkw(1, a=2),
+        ):
+            with pytest.raises(TypeError):
+                bad()

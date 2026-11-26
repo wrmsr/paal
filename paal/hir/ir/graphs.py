@@ -256,6 +256,7 @@ class Graph:
     decoded: DecodedCode
     nlocalsplus: int
     entry: Block
+    argcount: int = 0
     blocks: list[Block] = dc.field(default_factory=list)
     next_value: int = 0
     # objects the lowered code refers to by address and the code object does not keep alive itself: the compiled

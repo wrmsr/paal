@@ -70,21 +70,26 @@ from ..ir.ops import Item
 from ..ir.ops import IterItem
 from ..ir.ops import Length
 from ..ir.ops import ListAppend
+from ..ir.ops import ListExtend
+from ..ir.ops import LoadClass
 from ..ir.ops import LoadField
 from ..ir.ops import LoadGetSet
 from ..ir.ops import LoadLocal
 from ..ir.ops import LoadStack
 from ..ir.ops import LoadTupleItem
+from ..ir.ops import MakeBoundMethod
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import Op
 from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
 from ..ir.ops import ResolveMethod
+from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreField
 from ..ir.ops import StoreListInt
 from ..ir.ops import StoreLocal
 from ..ir.ops import StrEqual
+from ..ir.ops import StrSlice
 from ..ir.ops import SwapLocal
 from ..ir.ops import Truth
 from ..ir.ops import TupleItem
@@ -138,6 +143,7 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     BoolOf,
     BoolNot,
     StrEqual,
+    StrSlice,
     TypeOf,
     WeakrefGet,
     WeakrefNew,
@@ -159,7 +165,9 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     VirtualBoundMethod,
     ResolveMethod,
     ListAppend,
+    ListExtend,
     StoreListInt,
+    StoreDictItem,
     GuardTupleLen,
     TupleItem,
     UnpackList,
@@ -167,9 +175,11 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     CopyFreeVars,
     IsInstanceKnown,
     IsSubclassKnown,
+    LoadClass,
     LoadField,
     LoadGetSet,
     LoadTupleItem,
+    MakeBoundMethod,
     ReadGlobal,
     GuardType,
     GuardUnshadowed,
@@ -185,6 +195,7 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
 })
 
 _NON_CLOBBERING_TERMS = (Jump, Branch, Return, Leave)
+NON_CLOBBERING_TERMS = _NON_CLOBBERING_TERMS
 
 _GuardKey: ta.TypeAlias = tuple[ta.Any, ...]
 
@@ -228,12 +239,15 @@ _NON_ESCAPING_USES = (
 )
 
 
-def _is_non_clobbering(op: Op) -> bool:
+def is_non_clobbering(op: Op) -> bool:
     if type(op) in _NON_CLOBBERING:
         return True
     if isinstance(op, (CallC, CallRecord)) and op.pure:
         return True
     return isinstance(op, StoreField) and op.keeps
+
+
+_is_non_clobbering = is_non_clobbering
 
 
 class EliminateGuards(Pass):
@@ -244,7 +258,7 @@ class EliminateGuards(Pass):
     def run(self, graph: Graph) -> bool:
         order = graph.reachable()
         changed = self._eliminate_immutable(graph, order)
-        if self._eliminate_mutable(order):
+        if self._eliminate_mutable(graph, order):
             changed = True
         if self._mark_fresh_stores(graph, order):
             changed = True
@@ -260,7 +274,7 @@ class EliminateGuards(Pass):
                 children[parent].append(b)
 
         seen_is: set[tuple[Value, int]] = set()
-        seen_imm_type: set[tuple[Value, int, int]] = set()
+        seen_imm_type: dict[Value, int] = {}
         seen_unbox: dict[tuple[type, Value], Op] = {}
         repl: dict[Value, Value] = {}
         changed = False
@@ -268,7 +282,7 @@ class EliminateGuards(Pass):
         def walk(b: Block) -> None:
             nonlocal changed
             added_is: list[tuple[Value, int]] = []
-            added_imm: list[tuple[Value, int, int]] = []
+            added_imm: list[Value] = []
             added_unbox: list[tuple[type, Value]] = []
             kept: list[Op] = []
             for op in b.ops:
@@ -280,15 +294,23 @@ class EliminateGuards(Pass):
                     seen_is.add(k)
                     added_is.append(k)
                 elif isinstance(op, GuardType) and op.cls in IMMUTABLE_TYPES:
-                    if op.args[0].type is op.cls:
+                    arg = op.args[0]
+                    cid = id(op.cls)
+                    if arg.type is op.cls or seen_imm_type.get(arg) == cid:
                         changed = True
                         continue
-                    tk = (op.args[0], id(op.cls), op.version)
-                    if tk in seen_imm_type:
+                    if arg not in seen_imm_type:
+                        seen_imm_type[arg] = cid
+                        added_imm.append(arg)
+                elif isinstance(op, IsTypeVersion):
+                    arg = op.args[0]
+                    known_cid = id(arg.type) if arg.type in IMMUTABLE_TYPES else seen_imm_type.get(arg)
+                    if known_cid is not None:
+                        folded = ta.cast(Op, graph.add(ConstBool(value=(known_cid == id(op.cls)))))
+                        kept.append(folded)
+                        repl[op] = folded
                         changed = True
                         continue
-                    seen_imm_type.add(tk)
-                    added_imm.append(tk)
                 elif isinstance(op, (UnboxInt, UnboxFloat)) and not op.maybe_null:
                     uk = (type(op), op.args[0])
                     prev = seen_unbox.get(uk)
@@ -304,8 +326,8 @@ class EliminateGuards(Pass):
                 walk(child)
             for k in added_is:
                 seen_is.discard(k)
-            for tk in added_imm:
-                seen_imm_type.discard(tk)
+            for arg in added_imm:
+                seen_imm_type.pop(arg, None)
             for uk in added_unbox:
                 seen_unbox.pop(uk, None)
 
@@ -315,9 +337,10 @@ class EliminateGuards(Pass):
         return changed
 
     @staticmethod
-    def _eliminate_mutable(order: list[Block]) -> bool:
+    def _eliminate_mutable(graph: Graph, order: list[Block]) -> bool:
         in_graph = set(order)
         out_facts: dict[Block, set[_GuardKey]] = {}
+        repl: dict[Value, Value] = {}
         changed = False
 
         for b in order:
@@ -331,6 +354,11 @@ class EliminateGuards(Pass):
                 for p in preds[1:]:
                     facts.intersection_update(out_facts[p])
 
+            known_types: dict[Value, tuple[int, int]] = {}
+            for fk in facts:
+                if fk[0] == 'type':
+                    known_types[fk[1]] = (fk[2], fk[3])
+
             kept: list[Op] = []
             for op in b.ops:
                 key = _mutable_guard_key(op)
@@ -339,14 +367,36 @@ class EliminateGuards(Pass):
                         changed = True
                         continue
                     facts.add(key)
+                    if key[0] == 'type':
+                        known_types[key[1]] = (key[2], key[3])
+                    kept.append(op)
+                elif isinstance(op, IsTypeVersion):
+                    kt = known_types.get(op.args[0])
+                    if kt is not None and (kt[0] != id(op.cls) or kt[1] == op.version):
+                        folded = ta.cast(Op, graph.add(ConstBool(value=(kt[0] == id(op.cls)))))
+                        kept.append(folded)
+                        repl[op] = folded
+                        changed = True
+                        continue
                     kept.append(op)
                 else:
-                    if not _is_non_clobbering(op):
+                    if not is_non_clobbering(op):
                         facts.clear()
+                        known_types.clear()
+                    if isinstance(op, AllocInstance) and op.version:
+                        tk: _GuardKey = ('type', op, id(op.cls), op.version)
+                        facts.add(tk)
+                        known_types[op] = (id(op.cls), op.version)
+                    elif isinstance(op, CallRecord) and op.pure and op.ctor.version:
+                        tk = ('type', op, op.ctor.type_addr, op.ctor.version)
+                        facts.add(tk)
+                        known_types[op] = (op.ctor.type_addr, op.ctor.version)
                     kept.append(op)
             b.ops = kept
             out_facts[b] = facts if isinstance(b.term, _NON_CLOBBERING_TERMS) else set()
 
+        if repl:
+            graph.replace(repl)
         return changed
 
     @staticmethod
@@ -377,7 +427,7 @@ class EliminateGuards(Pass):
             for op in b.ops:
                 if isinstance(op, AllocInstance) and op.version:
                     cur[op] = set()
-                elif isinstance(op, StoreField) and op.keeps and not op.slot and not op.fresh:
+                elif isinstance(op, StoreField) and op.keeps and not op.fresh:
                     owner, val = op.args[0], op.args[1]
                     if isinstance(val, AllocInstance) and val in cur:
                         cur.pop(val, None)

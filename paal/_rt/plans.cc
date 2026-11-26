@@ -797,3 +797,65 @@ paal_rt_plan_ctor_alloc(PyObject *module, PyObject *arg)
     }
     Py_RETURN_TRUE;
 }
+
+
+// Populate a single-word per-site lock-free cache entry for Generic LOAD_ATTR (inline value or __slots__ member).
+// Encodes only (tp_version_tag, byte offsets, kind) — zero PyObject* pointers, single atomic word, zero tearing.
+uint64_t
+paal_plan_attr_site(PyTypeObject *tp, PyObject *name)
+{
+    if (!PyUnicode_CheckExact(name) || tp->tp_getattro != PyObject_GenericGetAttr) {
+        return 0;
+    }
+    unsigned int ver = paal_assign_type_version(tp);
+    if (ver == 0) {
+        return 0;
+    }
+    PyObject *descr = _PyType_LookupRef(tp, name);
+    if (PyErr_Occurred()) {
+        PyErr_Clear();
+        Py_XDECREF(descr);
+        return 0;
+    }
+    if (descr != nullptr) {
+        Py_ssize_t slot_off = paal_member_slot_offset(
+            tp, descr, /*writable_only=*/false, /*allow_t_object=*/false, /*disallow_audit=*/true);
+        if (slot_off > 0 && slot_off <= 0xffff && paal_type_version_matches(tp, ver)) {
+            Py_DECREF(descr);
+            return (static_cast<uint64_t>(ver) << 32) | (static_cast<uint64_t>(slot_off) << 16) | PAAL_ATTR_SLOT;
+        }
+    }
+    if (paal_is_inline_managed_heap(tp) && (descr == nullptr || Py_TYPE(descr)->tp_descr_set == nullptr)) {
+        Py_ssize_t index = paal_find_split_key_index(tp, name);
+        if (index >= 0) {
+            Py_ssize_t val_off = paal_inline_value_offset(tp, index);
+            Py_ssize_t valid_off = paal_inline_valid_offset(tp);
+            if (val_off >= 0 && val_off <= 0xffff && valid_off >= 0 && valid_off <= 0xfff &&
+                    paal_type_version_matches(tp, ver)) {
+                Py_XDECREF(descr);
+                return (static_cast<uint64_t>(ver) << 32) |
+                    (static_cast<uint64_t>(val_off) << 16) |
+                    (static_cast<uint64_t>(valid_off) << 4) |
+                    PAAL_ATTR_INLINE;
+            }
+        }
+    }
+    Py_XDECREF(descr);
+    return 0;
+}
+
+
+PyObject *
+paal_rt_immutable_vectorcall(PyObject *module, PyObject *arg)
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    if (Py_TYPE(arg) == &PyType_Type) {
+        PyTypeObject *tp = reinterpret_cast<PyTypeObject *>(arg);
+        if ((tp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) != 0 && tp->tp_vectorcall != nullptr) {
+            return PyLong_FromUnsignedLongLong(reinterpret_cast<uintptr_t>(tp->tp_vectorcall));
+        }
+    }
+    return PyLong_FromUnsignedLongLong(0);
+}

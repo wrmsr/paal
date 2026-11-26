@@ -90,24 +90,70 @@ def fill_cost(ctx: Context, fn: Fn) -> None:
         t.cost = 0xFFFFFFFF if tn < TMP0 else 0
         t.nuse = 0
         t.ndef = 0
+    tmp = fn.tmp
+    mem = fn.mem
     for b in iter_blks(fn):
         p = b.phi
         while p is not None:
-            t = fn.tmp[p.to.val]
+            t = tmp[p.to.val]
             _tmpuse(p.to, 0, 0, fn)
             for a in range(p.narg):
                 pb = p.blk[a]
                 n = 1 if pb.name.endswith('.cold') else min(pb.loop * 16, 0x10000000)
                 c = t.cost + n
                 t.cost = 0x7FFFFFFF if c > 0x7FFFFFFF else c
-                _tmpuse(p.arg[a], 1, n, fn)
+                pa = p.arg[a]
+                if pa.type == RTMP and pa.val >= TMP0:
+                    tu = tmp[pa.val]
+                    tu.nuse += 1
+                    tc = tu.cost + n
+                    tu.cost = 0x7FFFFFFF if tc > 0x7FFFFFFF else tc
+                elif pa.type == RMEM:
+                    _tmpuse(pa, 1, n, fn)
             p = p.link
         n = 1 if b.name.endswith('.cold') else min(b.loop * 16, 0x10000000)
         for i in b.ins:
-            _tmpuse(i.to, 0, n, fn)
-            _tmpuse(i.arg[0], 1, n, fn)
-            _tmpuse(i.arg[1], 1, n, fn)
-        _tmpuse(b.jmp.arg, 1, n, fn)
+            to = i.to
+            if to.type == RTMP and to.val >= TMP0:
+                tu = tmp[to.val]
+                tu.ndef += 1
+                tc = tu.cost + n
+                tu.cost = 0x7FFFFFFF if tc > 0x7FFFFFFF else tc
+            elif to.type == RMEM:
+                _tmpuse(to, 0, n, fn)
+            for r in i.arg:
+                rt = r.type
+                if rt == RTMP:
+                    if r.val >= TMP0:
+                        tu = tmp[r.val]
+                        tu.nuse += 1
+                        tc = tu.cost + n
+                        tu.cost = 0x7FFFFFFF if tc > 0x7FFFFFFF else tc
+                elif rt == RMEM:
+                    m = mem[r.val]
+                    mb, mi = m.base, m.index
+                    if mb.type == RTMP and mb.val >= TMP0:
+                        tu = tmp[mb.val]
+                        tu.nuse += 1
+                        tc = tu.cost + n
+                        tu.cost = 0x7FFFFFFF if tc > 0x7FFFFFFF else tc
+                    elif mb.type == RMEM:
+                        _tmpuse(mb, 1, n, fn)
+                    if mi.type == RTMP and mi.val >= TMP0:
+                        tu = tmp[mi.val]
+                        tu.nuse += 1
+                        tc = tu.cost + n
+                        tu.cost = 0x7FFFFFFF if tc > 0x7FFFFFFF else tc
+                    elif mi.type == RMEM:
+                        _tmpuse(mi, 1, n, fn)
+        ja = b.jmp.arg
+        if ja.type == RTMP and ja.val >= TMP0:
+            tu = tmp[ja.val]
+            tu.nuse += 1
+            tc = tu.cost + n
+            tu.cost = 0x7FFFFFFF if tc > 0x7FFFFFFF else tc
+        elif ja.type == RMEM:
+            _tmpuse(ja, 1, n, fn)
     if ctx.debug['S']:
         sys.stderr.write('\n> Spill costs:\n')
         for n in range(TMP0, fn.ntmp):

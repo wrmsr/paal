@@ -204,8 +204,11 @@ def lower_generic(e: Emitter, op: Generic) -> MirValue | None:
     if shape is not None:
         _SHAPE_RULES[type(shape)](at, shape)
         return None
-    if oi.name == 'LOAD_ATTR' and instr.oparg & 1:
-        _load_method(at)
+    if oi.name == 'LOAD_ATTR':
+        if instr.oparg & 1:
+            _load_method(at)
+        else:
+            _load_attr(at)
         return None
     env = _walk(at)
     if oi.control == 'branch':
@@ -334,6 +337,32 @@ def _step(at: _At, step: Intrinsic, env: dict[str, MirValue]) -> None:
 
 
 # the instructions with shapes of their own
+
+
+def _load_attr(at: _At) -> None:
+    # Plain LOAD_ATTR with an 8-way single-word lock-free per-site cache (inline values & __slots__) plus a refill cap.
+    e, instr = at.e, at.instr
+    b = e.b
+    base = at.depth - 1
+    owner = at.load(base)
+    owner_obj = b.sr_as_obj_borrow(owner)
+    at.may_fail()
+    words = e.site_words(9)
+    res = check.not_none(b.call(
+        e.helper('paal_getattr_site'),
+        [
+            (Ty.L, e.tstate),
+            (Ty.L, e.frame),
+            (Ty.L, owner_obj),
+            (Ty.W, MirConst(instr.oparg)),
+            (Ty.L, b.copy(words)),
+        ],
+        ty=Ty.L,
+    ))
+    at.must(res)
+    at.store(b.sr_steal(res), base)
+    b.sr_close(owner)
+    e.set_sp(at.depth)
 
 
 def _load_method(at: _At) -> None:

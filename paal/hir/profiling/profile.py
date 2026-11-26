@@ -54,12 +54,12 @@ class Profile(Abstract):
 
     def receiver_types(self, offset: int) -> tuple[type, ...] | None:
         """
-        For the attribute read at `offset`: the 2 to 4 instance types its owner has been when polymorphic;
+        For the attribute read at `offset`: the 2 to 6 instance types its owner has been when polymorphic;
         None otherwise.
         """
 
         owner = self.read(Receivers, offset)
-        if owner is not None and 2 <= owner.things <= 4 and len(owner.types) == owner.things:
+        if owner is not None and 2 <= owner.things <= 6 and len(owner.types) == owner.things:
             return owner.types
         return None
 

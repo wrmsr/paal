@@ -491,3 +491,72 @@ def test_m10_refcounts_and_all_tiers() -> None:
     ])
     check(ns['call_big_caught'], [(1, False), (2, False), (3, True)])
     check(ns['make_big_init'], [(1, 0), (2, 0), (3, 1), (4, 2)])
+
+
+def test_top_level_closure_getattr_call_ex_bound() -> None:
+    """
+    Top-level `getattr_(self, name)(*args, **kwargs)` with closure-captured `getattr_` fuses into
+    `GuardIs` + `ResolveMethod` + `GuardEmptyDict` + `CallEx(bound=True)`, avoiding `PyMethod_New` on the fast path
+    while handling `>8` args, non-empty `**kwargs`, exceptions, shadowing, properties, and cell mutation cleanly.
+    """
+
+    class Target:
+        def __init__(self, base: int) -> None:
+            self.base = base
+
+        def add(self, x: int, y: int = 0) -> int:
+            if x < 0:
+                raise ValueError(f'neg:{x}')
+            return self.base + x + y
+
+        def sum_many(self, *xs: int, bonus: int = 0) -> int:
+            return self.base + sum(xs) + bonus
+
+        @property
+        def prop_fn(self):
+            return lambda x: self.base * 10 + x
+
+    def make_dispatcher():
+        getattr_ = getattr
+        table = {int: 'add', tuple: 'sum_many'}
+
+        def dispatch(self, *args, **kwargs):
+            name = table.get(type(args[0]))
+            if name is not None:
+                return getattr_(self, name)(*args, **kwargs)
+            return getattr_(self, args[0])(*args[1:], **kwargs)
+
+        return dispatch
+
+    disp = make_dispatcher()
+    t1, t2 = Target(10), Target(20)
+
+    check(
+        lambda t, x, y: disp(t, x, y),
+        [(t1, 1, 2), (t2, 3, 4)],
+        [(t1, -1, 0)],
+    )
+    with hir_session(direct_entries=True):
+        drive(Target.add, [(t1, 1, 2), (t2, 3, 4)])
+        drive(Target.sum_many, [(t1, 1, 2), (t2, 3, 4)])
+        drive(disp, [(t1, 1, 2), (t2, 3, 4), (t1, 5)])
+        g = graph_of(disp)
+        assert 'ResolveMethod' in g, g
+        assert 'CallEx' in g and 'bound' in g, g
+        assert disp(t1, 5, 6) == 21
+        assert disp(t2, 7) == 27
+        # Non-empty kwargs -> GuardEmptyDict deopt (no leaked VirtualBoundMethod)
+        assert disp(t1, 5, y=9) == 24
+        # >8 positional args -> paal_rt_call_ex bound_self fallback via PyMethod_New + paal_helpers_call_ex
+        assert disp(t1, 'sum_many', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10) == 65
+        assert disp(t1, 'sum_many', 1, 2, bonus=100) == 113
+        # Exception inside resolved method -> exact unwind & traceback
+        with pytest.raises(ValueError, match='neg:-3'):
+            disp(t1, -3, 1)
+        # Property fallback, instance dict shadowing (invalidates absent-key cache), missing attr
+        assert disp(t1, 'prop_fn', 4) == 104
+        t_shadow = Target(5)
+        t_shadow.__dict__['add'] = lambda x, y=0: x * 100 + y
+        assert disp(t_shadow, 2, 3) == 203
+        with pytest.raises(AttributeError):
+            disp(t1, 'no_such', 1)

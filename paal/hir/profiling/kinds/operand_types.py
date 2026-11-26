@@ -39,6 +39,7 @@ class Seen:
 
 WATCHED: frozenset[str] = frozenset({
     'BINARY_OP',
+    'BINARY_SLICE',
     'COMPARE_OP',
     'UNARY_NEGATIVE',
     'UNARY_INVERT',

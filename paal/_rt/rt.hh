@@ -113,9 +113,12 @@ paal_rt_eval_pushed_frame(PyThreadState *tstate, _PyInterpreterFrame *frame);
 PyObject *
 paal_rt_eval_pushed_frame_known(PyThreadState *tstate, _PyInterpreterFrame *frame, PaalCodeState *code_state);
 
-// Direct-entry CALL / unpacked *args vector / CALL_FUNCTION_EX from native code (docs/69).
+// Direct-entry CALL / CALL_KW / unpacked *args vector / CALL_FUNCTION_EX from native code (docs/69).
 PyObject *
 paal_rt_call_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window, int oparg);
+
+PyObject *
+paal_rt_call_kw_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window, int oparg);
 
 PyObject *
 paal_rt_call_vec(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *vec, int nargs);

@@ -95,3 +95,44 @@ def test_operands_that_have_been_other_things_stay_the_instruction() -> None:
         drive(fresh, [('ab', 'ab'), ('ab', 5), (None, 'ab')])
         graph = graph_of(fresh)
     assert 'StrEqual' not in graph and 'Generic COMPARE_OP' in graph, graph
+
+
+def test_str_slice() -> None:
+    class TextSub(str):
+        __slots__ = ()
+
+        def __getitem__(self, item):
+            return 'sub:' + super().__getitem__(item)
+
+    def cut(s, a, b):
+        return s[a:b]
+
+    def tail(s, a):
+        return s[a:]
+
+    def head(s, b):
+        return s[:b]
+
+    check(
+        cut,
+        [('abcdef', 1, 4), ('abcdef', -4, -1), ('abcdef', 4, 2), ('abcdef', -100, 100), ('é中x', 0, 2)],
+        [('abcdef', True, 4), ('abcdef', 0, 10**18), (TextSub('abcdef'), 1, 4), ([1, 2, 3, 4], 1, 3)],
+    )
+    check(tail, [('abcdef', 2), ('abcdef', -2), ('abcdef', 99)], [(TextSub('abcdef'), 1)])
+    check(head, [('abcdef', 3), ('abcdef', -2), ('abcdef', 0)], [(TextSub('abcdef'), 2)])
+
+    with hir_session():
+        drive(cut, [('abcdef', 1, 4), ('abcdef', -3, -1)])
+        assert 'StrSlice' in graph_of(cut)
+        assert cut('hello world', 0, 5) == 'hello'
+        assert cut('hello', 3, 1) == ''
+        assert cut('hello', -10, 10) == 'hello'
+        assert cut(TextSub('hello'), 1, 4) == 'sub:ell'
+
+        drive(tail, [('abcdef', 2), ('abcdef', 0)])
+        assert 'StrSlice' in graph_of(tail)
+        assert tail('abcdef', 2) == 'cdef'
+
+        drive(head, [('abcdef', 3), ('abcdef', 1)])
+        assert 'StrSlice' in graph_of(head)
+        assert head('abcdef', 3) == 'abc'

@@ -58,10 +58,25 @@ size_t
 paal_noted_types_count(void);
 
 
-// === General call fallbacks (called by rt.cc's direct-entry call paths) ===
+// === General call fallbacks & argument binding (shared with rt.cc's direct-entry call paths) ===
+
+static constexpr int PAAL_MAX_BOUND = 32;
+
+bool
+paal_bind_args(
+    PyFunctionObject *func,
+    PyCodeObject *code,
+    _PyStackRef *args,
+    int npos,
+    PyObject *kwnames,
+    _PyStackRef *bound,
+    bool *from_default_out);
 
 PyObject *
 paal_helpers_call_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window, int oparg);
+
+PyObject *
+paal_helpers_call_kw_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window, int oparg);
 
 PyObject *
 paal_helpers_call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window);

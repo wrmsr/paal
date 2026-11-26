@@ -363,10 +363,10 @@ def test_bimodal_attr_and_call_shapes() -> None:
         assert 'IsTypeVersion' in g_tr and 'Generic LOAD_ATTR' not in g_tr, g_tr
         assert 'GuardFunction AddOne._transform' in g_tr and 'GuardFunction TimesTwo._transform' in g_tr, g_tr
 
-        # 7. Bimodal `obj.__class__` -> IsTypeVersion + Const(cls), no Generic LOAD_ATTR.
+        # 7. Polymorphic `obj.__class__` -> direct `LoadClass`, no Generic LOAD_ATTR.
         drive(ns['get_cls'], [(cls_a(1),), (cls_b(2),)])
         g_cls = graph_of(ns['get_cls'])
-        assert 'IsTypeVersion' in g_cls and 'Generic LOAD_ATTR' not in g_cls, g_cls
+        assert 'LoadClass' in g_cls and 'Generic LOAD_ATTR' not in g_cls, g_cls
 
         # 8. `xs.append(make_box(i))` lowers to pure `ListAppend` (immutable list type survives across call)!
         drive(ns['append_after_call'], [lambda: ([], 4)])
@@ -494,10 +494,10 @@ def test_four_way_polymorphic_and_bound_methods(monkeypatch) -> None:
         assert g_kw3.count('IsTypeVersion') == 2 and 'Generic LOAD_ATTR' not in g_kw3, g_kw3
         assert 'Call kw' not in g_kw3, g_kw3
 
-        # 4-way obj.__class__ -> IsTypeVersion chain, no Generic LOAD_ATTR.
+        # 4-way obj.__class__ -> direct `LoadClass`, no Generic LOAD_ATTR.
         drive(ns['get_cls_4'], [(cls_a(1),), (cls_b(2),), (cls_c(3),), (cls_d(4),)])
         g_cl4 = graph_of(ns['get_cls_4'])
-        assert g_cl4.count('IsTypeVersion') == 3 and 'Generic LOAD_ATTR' not in g_cl4, g_cl4
+        assert 'LoadClass' in g_cl4 and 'Generic LOAD_ATTR' not in g_cl4, g_cl4
 
         # Constant bound Python methods (module global, module attr, closure cell, CALL_KW, CALL_FUNCTION_EX, None self)
         drive(ns['call_bound_global'], [('\n', 'abc')])

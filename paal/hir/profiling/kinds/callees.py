@@ -55,7 +55,7 @@ class Callee:
     addr: int = 0  # 'builtin': its method definition's address; 'gone': the address recorded
     # 'function', 'bound': the single PyFunctionObject seen (or None if several closures / gone)
     func: ta.Any = dc.field(default=None, compare=False)
-    # for CALL with oparg == 3 (e.g. object.__setattr__(self, name, val)): single observed type of arg 0
+    # for CALL with oparg in (1, 2, 3) (e.g. len(x), bool(x), object.__setattr__): single observed type of arg 0
     arg0_cls: type | None = dc.field(default=None, compare=False)
 
 
@@ -64,12 +64,12 @@ class Callees(Probe[Callee]):
     name = 'callees'
 
     def watches(self, instr: DecodedInstr) -> ta.Sequence[int] | None:
-        if instr.opinfo.name == 'CALL' and instr.oparg in (2, 3):
+        if instr.opinfo.name == 'CALL' and instr.oparg in (1, 2, 3):
             return (0, 2)  # (callable and first positional argument)
         return (0,) if instr.opinfo.name in ('CALL', 'CALL_KW') else None  # (the callable is the window's first)
 
     def words(self, instr: DecodedInstr) -> int:
-        return 3 if instr.opinfo.name == 'CALL' and instr.oparg in (2, 3) else 2
+        return 3 if instr.opinfo.name == 'CALL' and instr.oparg in (1, 2, 3) else 2
 
     def record(self, e: Emitter, seen: ta.Sequence[Value], words: int) -> None:
         # In line: the callable is a plain function, word 0 holds its code already, and word 1 holds either this

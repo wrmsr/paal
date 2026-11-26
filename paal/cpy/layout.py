@@ -130,7 +130,15 @@ class ObjectLayout:
     none_type_addr: int
     unicode_type_addr: int
     list_type_addr: int
+    tp_richcompare_offset: int
+    object_richcompare_addr: int
     unicode_length_offset: int
+    unicode_state_offset: int
+    unicode_compact_ascii_mask: int
+    unicode_compact_ascii_value: int
+    ascii_object_size: int
+    ascii_strings_addr: int
+    ascii_strings_stride: int
     long_sign_mask: int
     long_sign_zero: int
 

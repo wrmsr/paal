@@ -25,9 +25,11 @@ from ..ir.ops import GuardNoDict
 from ..ir.ops import GuardType
 from ..ir.ops import GuardUnshadowed
 from ..ir.ops import IsTypeVersion
+from ..ir.ops import LoadClass
 from ..ir.ops import LoadField
 from ..ir.ops import LoadGetSet
 from ..ir.ops import LoadTupleItem
+from ..ir.ops import MakeBoundMethod
 from ..ir.ops import Null
 from ..ir.ops import ReadGlobal
 from ..ir.ops import StoreField
@@ -128,6 +130,12 @@ class AttributeRules:
         seen = lf.profile.operand_types(instr.offset)
         cls = known if known is not None else seen[0] if seen else None
         if cls is None:
+            if name == '__class__' and not (instr.oparg & 1) and lf.paired_null(instr) is None:
+                res = lf.emit(LoadClass(args=[v], state=lf.frame_state(instr)))
+                st.stack[-1] = Entry(res, owned=True)
+                if owner.owned:
+                    lf.release(instr, [v])
+                return True
             poly = lf.profile.receiver_types(instr.offset)
             if poly is not None:
                 return self._polymorphic(instr, owner, name, poly)
@@ -496,6 +504,29 @@ class AttributeRules:
             if owner.owned:
                 lf.release(instr, [owner.value])
             return True
+        if not method_form and null is None:
+            method = plan_method(cls, name)
+            if method is not None and type(method.member) is types.FunctionType:
+                lf.guard_type(owner.value, cls, method.version, state)
+                if method.keys_version:
+                    lf.emit(GuardUnshadowed(
+                        args=[owner.value],
+                        cls=cls,
+                        keys_version=method.keys_version,
+                        valid_offset=method.valid_offset,
+                        state=state,
+                    ))
+                lf.pin(method.member)
+                if method.bound_cls is not None:
+                    lf.pin(method.bound_cls)
+                    recv: Value = lf.emit(Const(obj=method.bound_cls, type=fixed_type(method.bound_cls)))
+                else:
+                    recv = owner.value
+                bm = lf.emit(MakeBoundMethod(args=[recv], func=method.member))
+                st.stack[-1] = Entry(bm, owned=True)
+                if owner.owned:
+                    lf.release(instr, [owner.value])
+                return True
         return False
 
     # an instance's own value, read through its dict

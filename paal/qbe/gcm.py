@@ -271,14 +271,16 @@ class _Gcm:
         check(req(b.jmp.arg, r))
         return b.id
 
-    def _lateblk(self, fn: Fn, bid: int) -> None:
+    def _lateblk(self, fn: Fn, bid: int) -> bool:
         b = fn.rpo[bid]
+        pruned = False
         prev: Phi | None = None
         p = b.phi
         while p is not None:
             if self._schedlate(fn, p.to) == NOBID:
                 p.arg.clear()  # mark unused (narg = 0)
                 p.blk.clear()
+                pruned = True
                 if prev is None:  # remove phi
                     b.phi = p.link
                 else:
@@ -292,6 +294,7 @@ class _Gcm:
             pin = PIN[i.op]
             if pin == 1 or (pin == 2 and i.cls >> 1 == 0):
                 late(fn, i.to)
+        return pruned
 
     def _addgcmins(self, fn: Fn, vins: list[Ins]) -> None:
         """Append each instruction - itself: the caller gives it up - to the end of its target block."""
@@ -303,10 +306,11 @@ class _Gcm:
             if i.op != _ONOP:
                 b.ins.append(i)
 
-    def _gcmmove(self, fn: Fn) -> None:
+    def _gcmmove(self, fn: Fn) -> bool:
         """Move live instructions to the end of their target block; use-before-def errors are fixed by _schedblk."""
 
         vins: list[Ins] = []
+        changed = False
 
         for t in fn.tmp:
             if t.def_ is None:
@@ -321,7 +325,10 @@ class _Gcm:
             if t.gcmbid != NOBID:
                 add_ins(vins, i)
             nopify(i)
-        self._addgcmins(fn, vins)
+            changed = True
+        if vins:
+            self._addgcmins(fn, vins)
+        return changed
 
     def _schedins(self, tmp: list[Tmp], b: Blk, done: bytearray, n: int, vins: list[Ins]) -> int:
         """
@@ -387,6 +394,8 @@ class _Gcm:
             n = 0
             while n < nins:
                 n = self._schedins(tmp, b, done, n, vins)
+            for idx, i in enumerate(vins):
+                i.iid = idx
             b.ins = vins
 
     def _cheap(self, i: Ins) -> bool:
@@ -415,7 +424,7 @@ class _Gcm:
         sunk[r0.val] = r
         return r
 
-    def _sink(self, fn: Fn) -> None:
+    def _sink(self, fn: Fn) -> bool:
         """Redistribute trivial ops to point of use to reduce register pressure; requires rpo, use; breaks use."""
 
         sinkref = self._sinkref
@@ -426,11 +435,15 @@ class _Gcm:
                 if m >= 0:
                     i.arg[m] = sinkref(fn, b, i.arg[m], sunk, True)
             b.jmp.arg = sinkref(fn, b, b.jmp.arg, sunk, False)
+        if self._ctx.curi == 0:
+            return False
         self._addgcmins(fn, self._ctx.get_ins())
+        return True
 
-    def _dce_after_sink(self, fn: Fn) -> None:
+    def _dce_after_sink(self, fn: Fn) -> bool:
         """Remove unpinned instructions left unused after sinking so they never enter spilling."""
 
+        changed = False
         nuse = [t.nuse for t in fn.tmp]
         for b in reversed(fn.rpo[:fn.nblk]):
             for i in reversed(b.ins):
@@ -442,8 +455,10 @@ class _Gcm:
                         if a.type == RTMP and a.val != 0:
                             nuse[a.val] -= 1
                     nopify(i)
+                    changed = True
+        return changed
 
-    def gcm(self, fn: Fn) -> None:
+    def gcm(self, fn: Fn) -> bool:
         """Requires use dom; maintains rpo pred dom; breaks use."""
 
         fill_depth(fn)
@@ -454,21 +469,38 @@ class _Gcm:
             t.gcmbid = NOBID
         for bid in range(fn.nblk):
             self._earlyblk(fn, bid)
+        pruned = False
         for bid in range(fn.nblk):
-            self._lateblk(fn, bid)
+            if self._lateblk(fn, bid):
+                pruned = True
 
-        self._gcmmove(fn)
-        fill_use(fn)
+        moved = self._gcmmove(fn)
+        if moved or pruned:
+            fill_use(fn)
         self._ctx.curi = 0
-        self._sink(fn)
-        fill_use(fn)
-        self._dce_after_sink(fn)
-        self._schedblk(fn)
+        sunk = self._sink(fn)
+        dced = False
+        if sunk:
+            fill_use(fn)
+            dced = self._dce_after_sink(fn)
+        changed = moved or pruned or sunk or dced
+        if changed:
+            self._schedblk(fn)
+        else:
+            # No instructions moved or were inserted: SSA order is already valid; only strip any leftover nops.
+            for b in iter_blks(fn):
+                ins = b.ins
+                if any(i.op == _ONOP for i in ins):
+                    ins = [i for i in ins if i.op != _ONOP]
+                    for idx, i in enumerate(ins):
+                        i.iid = idx
+                    b.ins = ins
 
         if self._ctx.debug['G']:
             sys.stderr.write('\n> After GCM:\n')
             dump.print_fn(self._ctx, fn, sys.stderr)
+        return changed
 
 
-def gcm(ctx: Context, fn: Fn) -> None:
-    _Gcm(ctx).gcm(fn)
+def gcm(ctx: Context, fn: Fn) -> bool:
+    return _Gcm(ctx).gcm(fn)

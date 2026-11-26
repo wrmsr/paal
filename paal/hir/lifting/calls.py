@@ -49,6 +49,7 @@ from ..ir.ops import IsSubclass
 from ..ir.ops import IsSubclassKnown
 from ..ir.ops import Length
 from ..ir.ops import ListAppend
+from ..ir.ops import ListExtend
 from ..ir.ops import LoadField
 from ..ir.ops import LoadLocal
 from ..ir.ops import LoadTupleItem
@@ -73,6 +74,8 @@ from .builtins import is_pure_key_cls
 from .plans import CallPlans
 from .plans import plan_delete_via_object
 from .rules import Lifting
+from .tracking import NUMBERS
+from .tracking import SAFE
 from .tracking import Entry
 from .tracking import TypeFact
 from .tracking import fixed_type
@@ -82,6 +85,7 @@ from .tracking import fixed_type
 
 
 _OBJ = object_layout()
+_GETATTR_ML = ctypes.c_void_p.from_address(id(builtins.getattr) + _OBJ.cfunction_ml_offset).value or 0
 
 # the builtin plans this engine makes an instruction of (`isinstance` and `type(x)` have typed forms above; where
 # those do not apply the call stays as it is)
@@ -261,6 +265,32 @@ class CallRules:
                 self._l.release(instr, [recv.value])
             return True
         if (
+                nargs == 1 and isinstance(callee, Const) and callee.obj is list.extend and
+                not isinstance(nothing, Null) and not self._l.observed and
+                (self._l.inline is None or self._l.inline.resumed is not None) and
+                st.stack[-2].value.rep is Rep.REF and st.stack[-2].local is None and
+                st.stack[-1].value.rep is Rep.REF and st.stack[-1].local is None and
+                (recv_cls := self._l.known_type(st.stack[-2].value)) is not None and issubclass(recv_cls, list) and
+                (
+                    isinstance(st.stack[-1].value, VirtualTuple) or
+                    self._l.known_type(st.stack[-1].value) in (list, tuple)
+                )
+        ):
+            recv, arg_entry = st.stack[-2], st.stack[-1]
+            state = self._l.frame_state(instr)
+            if isinstance(arg_entry.value, VirtualTuple):
+                for elem in arg_entry.value.args:
+                    obj = self._l.as_object(Entry(elem, owned=False))
+                    self._l.emit(ListAppend(args=[recv.value, obj.value], owned=obj.owned))
+            else:
+                self._l.emit(ListExtend(args=[recv.value, arg_entry.value], state=state))
+            del st.stack[-3:]
+            st.stack.append(Entry(self._l.emit(Const(obj=None, type=type(None)))))
+            if self._l.inline is not None:
+                self._l.inline.done = True
+            self._l.release(instr, [e.value for e in (recv, arg_entry) if e.owned and e.value.rep is Rep.REF])
+            return True
+        if (
                 nargs in (1, 2) and isinstance(callee, Const) and callee.obj is dict.get and
                 not isinstance(nothing, Null) and not self._l.observed
         ):
@@ -281,14 +311,19 @@ class CallRules:
         if any(e.value.rep is not Rep.REF or e.local is not None for e in st.stack[len(st.stack) - nargs:]):
             return False  # (a machine number has no object to ask: the call makes one)
         if not isinstance(callee, Const):
-            # `type` come by some other way than its name - a closure's `type_ = type`, an attribute - and seen
-            # to be what is called here: held to it by a guard
+            # `type` or `getattr` come by some other way than its name - a closure's `type_ = type` /
+            # `getattr_ = getattr`, an attribute - and seen to be what is called here: held to it by a guard
             held = st.stack[-(nargs + 2)]
-            if nargs != 1 or self._l.profile.called_class(instr.offset) is not type or \
-                    callee.rep is not Rep.REF or held.local is not None:
+            if callee.rep is not Rep.REF or held.local is not None:
                 return False
-            self._l.emit(GuardIs(args=[callee], obj=type, state=self._l.frame_state(instr)))
-            return self._type_of(instr, held)
+            if nargs == 1 and self._l.profile.called_class(instr.offset) is type:
+                self._l.emit(GuardIs(args=[callee], obj=type, state=self._l.frame_state(instr)))
+                return self._type_of(instr, held)
+            if nargs == 2 and not self._l.observed:
+                seen_callee = self._l.profile.read(Callees, instr.offset)
+                if seen_callee is not None and seen_callee.kind == 'builtin' and seen_callee.addr == _GETATTR_ML:
+                    return self._getattr_method(instr, guard_callee=(held, builtins.getattr))
+            return False
         if callee.obj is type and nargs == 1:
             return self._type_of(instr)
         if callee.obj is isinstance and nargs == 2:
@@ -322,11 +357,16 @@ class CallRules:
             lf.release(instr, [arg.value])
         return True
 
-    def _getattr_method(self, instr: DecodedInstr) -> bool:
+    def _getattr_method(
+            self,
+            instr: DecodedInstr,
+            *,
+            guard_callee: tuple[Entry, object] | None = None,
+    ) -> bool:
         """
         Fused `getattr(obj, name)(*args, **kwargs)` or `getattr(obj, name)(a, b)`: when followed in the same block by
-        pure argument setup and `CALL` or virtual `CALL_FUNCTION_EX`, resolve the method directly in pure C without
-        allocating a `PyMethodObject`.
+        pure argument setup and `CALL` or `CALL_FUNCTION_EX` (with virtual or elidable empty kwargs), resolve the
+        method directly in pure C without allocating a `PyMethodObject`.
         """
 
         lf = self._l
@@ -346,9 +386,9 @@ class CallRules:
         if cur is None or cur.opinfo.name != 'PUSH_NULL':
             return False
         rel = 1
-        # Track whether the top of the simulated call-prep stack is virtual (for CALL_FUNCTION_EX validation).
-        saw_virtual_args = False
-        saw_virtual_kw = False
+        # Track whether the CALL_FUNCTION_EX arguments and kwargs can be consumed without syncing `VirtualBoundMethod`.
+        saw_ex_args = False
+        saw_ex_kw = False
         matched = False
         for _ in range(12):
             cur = lf.next_in_block(cur)
@@ -357,33 +397,37 @@ class CallRules:
             opname = cur.opinfo.name
             if opname in ('LOAD_FAST', 'LOAD_FAST_BORROW'):
                 lv = st.locals[cur.oparg]
-                if not isinstance(lv, Value):
+                if lv is None or lv is SAFE:
+                    if rel == 1:
+                        saw_ex_args = True
+                elif not isinstance(lv, Value):
                     break
-                if rel == 1 and isinstance(lv, VirtualTuple):
-                    saw_virtual_args = True
-                elif rel >= 2 and isinstance(lv, VirtualEmptyDict):
-                    saw_virtual_kw = True
-                elif lv.rep is not Rep.REF:
+                elif rel == 1 and isinstance(lv, VirtualTuple):
+                    if len(lv.args) <= 8 and all(a.rep not in NUMBERS for a in lv.args):
+                        saw_ex_args = True
+                elif rel == 1 and lv.rep is Rep.REF and not isinstance(lv, (VirtualEmptyDict, VirtualBoundMethod)):
+                    saw_ex_args = True
+                elif lv.rep is not Rep.REF or isinstance(lv, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
                     break
                 rel += 1
             elif opname in ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW'):
                 lv1, lv2 = st.locals[cur.oparg >> 4], st.locals[cur.oparg & 15]
                 if not (
-                        isinstance(lv1, Value) and lv1.rep is Rep.REF and
-                        isinstance(lv2, Value) and lv2.rep is Rep.REF
+                        (lv1 is None or lv1 is SAFE or (isinstance(lv1, Value) and lv1.rep is Rep.REF)) and
+                        (lv2 is None or lv2 is SAFE or (isinstance(lv2, Value) and lv2.rep is Rep.REF))
                 ):
                     break
                 rel += 2
             elif opname in ('LOAD_CONST', 'LOAD_SMALL_INT', 'PUSH_NULL'):
                 if opname == 'PUSH_NULL' and rel == 2:
-                    saw_virtual_kw = True
+                    saw_ex_kw = True
                 rel += 1
             elif opname == 'BUILD_MAP' and cur.oparg == 0:
-                rel += 1
-            elif opname == 'DICT_MERGE' and rel >= 3 and saw_virtual_kw:
-                rel -= 1
+                if rel == 2 and saw_ex_args and lf.can_elide_empty_kwargs(cur):
+                    matched = True
+                break
             elif opname == 'CALL_FUNCTION_EX':
-                matched = rel == 3 and saw_virtual_args and saw_virtual_kw
+                matched = rel == 3 and saw_ex_args and saw_ex_kw
                 break
             elif opname == 'CALL':
                 matched = rel == cur.oparg + 1
@@ -392,10 +436,16 @@ class CallRules:
                 break
         if not matched:
             return False
-        fn = lf.emit(ResolveMethod(args=[obj_e.value, name_e.value], state=lf.frame_state(instr)))
+        state = lf.frame_state(instr)
+        if guard_callee is not None:
+            held_e, expected = guard_callee
+            lf.emit(GuardIs(args=[held_e.value], obj=expected, state=state))
+        fn = lf.emit(ResolveMethod(args=[obj_e.value, name_e.value], state=state))
         vbm = lf.emit(VirtualBoundMethod(args=[fn, obj_e.value], obj_owned=obj_e.owned))
         del st.stack[-4:]
         st.stack.append(Entry(vbm, owned=False))
+        if guard_callee is not None and guard_callee[0].owned:
+            lf.emit(Close(args=[guard_callee[0].value]))
         if name_e.owned:
             lf.release(instr, [name_e.value])
         return True
@@ -557,6 +607,17 @@ class CallRules:
         if x.value.rep is not Rep.REF or x.local is not None:
             return False
         cls = lf.known_type(x.value)
+        if cls is None and lf.inline is None and not lf.observed:
+            cal = lf.profile.read(Callees, instr.offset)
+            arg_cls = cal.arg0_cls if cal is not None else None
+            if arg_cls is _NONE_TYPE:
+                lf.emit(GuardIs(args=[x.value], obj=None, state=lf.frame_state(instr)))
+                cls = _NONE_TYPE
+            elif arg_cls is bool or (arg_cls is not None and arg_cls in TRUTHS):
+                ver = _rt.type_version(arg_cls)
+                if ver:
+                    lf.guard_type(x.value, arg_cls, ver, lf.frame_state(instr))
+                    cls = arg_cls
         if cls is bool:
             del st.stack[-3:]
             st.stack.append(x)
@@ -590,6 +651,14 @@ class CallRules:
             return True
         cls = lf.known_type(x.value)
         kind = cls if cls in _LENGTHS else None
+        if kind is None and lf.inline is None and not lf.observed:
+            cal = lf.profile.read(Callees, instr.offset)
+            arg_cls = cal.arg0_cls if cal is not None else None
+            if arg_cls is not None and arg_cls in _LENGTHS:
+                ver = _rt.type_version(arg_cls)
+                if ver:
+                    lf.guard_type(x.value, arg_cls, ver, lf.frame_state(instr))
+                    kind = arg_cls
         if kind is None and lf.inline is None:
             return False  # (at top level, let CallBuiltin len keep its profiled plan when type is unknown)
         length = lf.emit(Length(kind=kind, args=[x.value], state=lf.frame_state(instr)))
@@ -908,7 +977,11 @@ class CallRules:
         ):
             op = CallC(method=c.kind == 'method', **common)
         if op is None:
-            op = Call(**common)
+            vc = (
+                _rt.immutable_vectorcall(callee.obj)
+                if not lf.observed and isinstance(callee, Const) and has_self is False else 0
+            )
+            op = Call(vectorcall=vc, **common)
         elif lf.inline is not None and isinstance(callee, Const):
             seen_callee = lf.profile.read(Callees, instr.offset)
             if seen_callee is None or seen_callee.kind == 'several':

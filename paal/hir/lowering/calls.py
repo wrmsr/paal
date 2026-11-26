@@ -276,7 +276,9 @@ def _call_getter(e: Emitter, op: CallGetter) -> MirValue | None:
 def _call(e: Emitter, op: Call) -> MirValue | None:
     b = e.b
     state, n_in, window = _window(e, op, taking=True)
-    if not op.kw and e.has_helper(CALL_FOUND):
+    if op.vectorcall:
+        res = _taking(e, op, 'paal_call_vectorcall', window, (Ty.L, b.copy(op.vectorcall)))
+    elif not op.kw and e.has_helper(CALL_FOUND):
         # (what is called is not known here: where it turns out to be a function whose code can be entered directly,
         # the entry does - lowering.entries - and is the runtime's call for anything else. The site is as it was:
         # one call, one argument more)
@@ -443,6 +445,24 @@ def _call_ex(e: Emitter, op: CallEx) -> MirValue | None:
                 [(Ty.L, e.tstate), (Ty.L, e.frame), (Ty.L, e.scratch), (Ty.W, MirConst(len(op.args) - 1))],
                 ty=Ty.L,
             ))
+        ok = e.cont()
+        err = e.cont(cold=True)
+        b.jnz_nonnull(res, ok, err)
+        b.block(err, cold=True)
+        if state.callee is None:
+            _close_popped_inputs(e, state, base)
+        b.jmp(e.raised(op.instr, state, taken=n_in))
+        b.block(ok)
+        return _result(e, op, state, n_in, b.sr_steal(res), lent=False)
+    if op.bound:
+        e.call_out(op.instr, state, pop=n_in)
+        for k, a in enumerate(op.args):
+            b.store(e.val(a), b.add(e.scratch, 8 * k), ty=Ty.L)
+        res = check.not_none(b.call(
+            e.helper('paal_rt_call_ex'),
+            [(Ty.L, e.tstate), (Ty.L, e.frame), (Ty.L, e.scratch)],
+            ty=Ty.L,
+        ))
         ok = e.cont()
         err = e.cont(cold=True)
         b.jnz_nonnull(res, ok, err)

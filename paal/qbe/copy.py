@@ -201,10 +201,10 @@ def _isw1(fn: Fn, r: Ref) -> bool:
     return defwidthle(fn, r, 1)
 
 
-def narrowpars(ctx: Context, fn: Fn) -> None:
+def narrowpars(ctx: Context, fn: Fn) -> bool:
     """
     Insert early extub/extuh instructions for pars used only narrowly; this helps factoring extensions out of loops.
-    Needs use; breaks use.
+    Needs use; breaks use. Returns True iff any parameter was narrowed.
     """
 
     # only useful for functions with loops
@@ -214,38 +214,35 @@ def narrowpars(ctx: Context, fn: Fn) -> None:
             loop = True
             break
     if not loop:
-        return
+        return False
 
     b = nn(fn.start)
 
     npar = 0
+    narrow: list[tuple[int, O]] = []
     for i in b.ins:
         if not is_par(i.op):
             break
+        if i.cls == KW and usewidthle(fn, i.to, 16):
+            op = O.extub if usewidthle(fn, i.to, 8) else O.extuh
+            narrow.append((npar, op))
         npar += 1
-    if npar == 0:
-        return
+    if not narrow and not ctx.debug['N']:
+        return False
 
     ins = (
         [b.ins[j].copy() for j in range(npar)]
-        + [Ins() for _ in range(npar)]
+        + [Ins(O.nop, 0, R, [R, R]) for _ in range(npar)]
         + [b.ins[j].copy() for j in range(npar, b.nins)]
     )
     b.ins = ins
 
-    for j in range(npar):
+    for j, op in narrow:
         i = b.ins[j]
-        if not is_par(i.op):
-            break
-        exti = Ins(O.nop, 0, R, [R, R])
-        if i.cls == KW and usewidthle(fn, i.to, 16):
-            op = O.extuh
-            if usewidthle(fn, i.to, 8):
-                op = O.extub
-            r = new_tmp(ctx, 'vw', i.cls, fn)
-            exti = Ins(op, i.cls, i.to, [r, R])
-            i.to = r
-        b.ins[j + npar] = exti
+        r = new_tmp(ctx, 'vw', i.cls, fn)
+        b.ins[j + npar] = Ins(op, i.cls, i.to, [r, R])
+        i.to = r
+    return True
 
 
 # which extensions are copies for a given argument width

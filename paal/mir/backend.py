@@ -60,47 +60,48 @@ def qbe_to_asm(il: str, arch: str, *, comments: bool = False) -> str:
     IL's comments into the asm beside their blocks' labels (qbe's opt-in extension; the code is unchanged).
     """
 
-    return _qbe_to_asm(arch, comments, lambda drv: drv.parse(io.StringIO(il), _PATH))
+    return _qbe_to_asm(arch, comments, lambda drv: drv.parse(io.StringIO(il), _PATH), trusted_ir=False)
 
 
 def records_to_asm(records: ta.Iterable[_qbe_il.Record], arch: str, *, comments: bool = False) -> str:
     """`qbe_to_asm` without the IL text: qbe IL records (`render_records`) straight to qbe's Builder (docs/56)."""
 
-    return _qbe_to_asm(arch, comments, lambda drv: drv.build(records, _PATH))
+    return _qbe_to_asm(arch, comments, lambda drv: drv.build(records, _PATH), trusted_ir=True)
 
 
 def qbe_to_code(il: str, arch: str) -> bytes:
     """IL text in, machine code out, with no asm text: qbe assembles with asm itself (its asm emitters, docs/57)."""
 
-    return module_code(_qbe_to_module(arch, lambda drv: drv.parse(io.StringIO(il), _PATH)))
+    return module_code(_qbe_to_module(arch, lambda drv: drv.parse(io.StringIO(il), _PATH), trusted_ir=False))
 
 
 def records_to_code(records: ta.Iterable[_qbe_il.Record], arch: str) -> bytes:
     """IL records in, machine code out: no text anywhere (docs/56, docs/57) - the normal path."""
 
-    return module_code(_qbe_to_module(arch, lambda drv: drv.build(records, _PATH)))
+    return module_code(_qbe_to_module(arch, lambda drv: drv.build(records, _PATH), trusted_ir=True))
 
 
-def _context(arch: str, comments: bool) -> _qbe_util.Context:
+def _context(arch: str, comments: bool, *, trusted_ir: bool = False) -> _qbe_util.Context:
     ctx = _qbe_util.Context()
     _qbe_util.set_target(ctx, _QBE_TARGETS[arch]())
     # paal's IL is SSA by construction (FunctionBuilder never reuses a temp), so let qbe skip phi insertion for it.
     ctx.options['ssa_input'] = True
     ctx.options['comments'] = comments
     ctx.options['textonly'] = True  # the jitted code is text only: no float constant in a data section
+    ctx.options['trusted_ir'] = trusted_ir
     return ctx
 
 
-def _qbe_to_asm(arch: str, comments: bool, feed: _Feed) -> str:
-    ctx = _context(arch, comments)
+def _qbe_to_asm(arch: str, comments: bool, feed: _Feed, *, trusted_ir: bool = False) -> str:
+    ctx = _context(arch, comments, trusted_ir=trusted_ir)
     out = io.StringIO()
     feed(_qbe_driver.Driver(ctx, out))
     check.not_none(ctx.T.emitfin)(ctx, out)
     return out.getvalue()
 
 
-def _qbe_to_module(arch: str, feed: _Feed) -> Module:
-    ctx = _context(arch, False)  # (comments are text only)
+def _qbe_to_module(arch: str, feed: _Feed, *, trusted_ir: bool = False) -> Module:
+    ctx = _context(arch, False, trusted_ir=trusted_ir)  # (comments are text only)
     out = AsmOut(_ASM_ARCHES[arch])
     feed(_qbe_driver.Driver(ctx, None, asm=out))
     return out.finish(ctx)

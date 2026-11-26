@@ -145,6 +145,9 @@ class Context:
             # into its subtrahend's register goes through the reserved xmm15, as division does, instead of negating -
             # which reads a sign mask from a data-section constant.
             'textonly': False,
+            # caller promises records/IR are already well-formed and well-typed (paal's MIR -> records path):
+            # skips builder regex/typecheck validation and intermediate ssacheck passes; output is byte-identical.
+            'trusted_ir': False,
         }
 
         # String interning table (qbe's itbl); ids are dense indices here, opaque handles either way.

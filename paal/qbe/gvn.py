@@ -474,9 +474,12 @@ class _Gvn:
                 p = p.link
 
         fill_loop(fn)
-        copy.narrowpars(self._ctx, fn)
-        fill_use(fn)
-        ssacheck(self._ctx, fn)
+        if copy.narrowpars(self._ctx, fn):
+            fill_use(fn)
+            if not self._ctx.options.get('trusted_ir'):
+                ssacheck(self._ctx, fn)
+        elif not self._ctx.options.get('trusted_ir'):
+            ssacheck(self._ctx, fn)
 
         for b in iter_blks(fn):
             b.visit = 0

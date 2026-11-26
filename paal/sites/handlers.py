@@ -25,6 +25,54 @@ _UNSEEING = frozenset({
 })
 
 
+def handler_unseen_globals(
+        decoded: DecodedCode,
+        handler: HandlerInfo,
+        co_names: tuple[str, ...],
+        exc_name: str = 'AttributeError',
+) -> tuple[str, ...] | None:
+    """
+    Like `handler_cannot_see`, returning the tuple of non-null `LOAD_GLOBAL` names read between `POP_TOP` and
+    `POP_EXCEPT` (empty if none), or `None` if the handler does not match the unseen shape. The caller must guard
+    that every returned global name is bound in its watched `globals`/`builtins` dicts before taking the landing so
+    `LOAD_GLOBAL` cannot raise `NameError` (which would capture the elided exception in `__context__`).
+    """
+
+    by_offset = {i.offset: i for b in decoded.blocks for i in b.instrs}
+    nxt = dict(itertools.pairwise(sorted(by_offset)))
+    entry = next((b for b in decoded.blocks if b.offset == handler.target), None)
+    if entry is None or len(entry.instrs) != 4:
+        return None
+    push, load, match, branch = entry.instrs
+    if (push.opinfo.name, load.opinfo.name, match.opinfo.name, branch.opinfo.name) != (
+            'PUSH_EXC_INFO', 'LOAD_GLOBAL', 'CHECK_EXC_MATCH', 'POP_JUMP_IF_FALSE'):
+        return None
+    if (load.oparg & 1) or co_names[load.oparg >> 1] != exc_name:
+        return None
+    off = nxt.get(branch.offset)
+    while off is not None and by_offset[off].opinfo.name == 'NOT_TAKEN':
+        off = nxt.get(off)
+    if off is None or by_offset[off].opinfo.name != 'POP_TOP':
+        return None
+    off = nxt.get(off)
+    globals_read: list[str] = []
+    while off is not None:
+        ins = by_offset[off]
+        opname = ins.opinfo.name
+        if opname in _UNSEEING:
+            off = nxt.get(off)
+        elif opname == 'LOAD_GLOBAL' and not (ins.oparg & 1):
+            gname = co_names[ins.oparg >> 1]
+            if gname not in globals_read:
+                globals_read.append(gname)
+            off = nxt.get(off)
+        else:
+            break
+    if off is None or by_offset[off].opinfo.name != 'POP_EXCEPT':
+        return None
+    return tuple(globals_read)
+
+
 def handler_cannot_see(
         decoded: DecodedCode,
         handler: HandlerInfo,
@@ -39,23 +87,4 @@ def handler_cannot_see(
     stack the match would have left.
     """
 
-    by_offset = {i.offset: i for b in decoded.blocks for i in b.instrs}
-    nxt = dict(itertools.pairwise(sorted(by_offset)))
-    entry = next((b for b in decoded.blocks if b.offset == handler.target), None)
-    if entry is None or len(entry.instrs) != 4:
-        return False
-    push, load, match, branch = entry.instrs
-    if (push.opinfo.name, load.opinfo.name, match.opinfo.name, branch.opinfo.name) != (
-            'PUSH_EXC_INFO', 'LOAD_GLOBAL', 'CHECK_EXC_MATCH', 'POP_JUMP_IF_FALSE'):
-        return False
-    if (load.oparg & 1) or co_names[load.oparg >> 1] != exc_name:
-        return False
-    off = nxt.get(branch.offset)
-    while off is not None and by_offset[off].opinfo.name == 'NOT_TAKEN':
-        off = nxt.get(off)
-    if off is None or by_offset[off].opinfo.name != 'POP_TOP':
-        return False
-    off = nxt.get(off)
-    while off is not None and by_offset[off].opinfo.name in _UNSEEING:
-        off = nxt.get(off)
-    return off is not None and by_offset[off].opinfo.name == 'POP_EXCEPT'
+    return handler_unseen_globals(decoded, handler, co_names, exc_name) == ()

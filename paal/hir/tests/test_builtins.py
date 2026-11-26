@@ -236,9 +236,8 @@ def test_a_character_read_is_a_str_to_what_compares_it() -> None:
         drive(fresh, [('a,b,,c',), (',',)])
         graph = graph_of(fresh)
     assert 'Item str' in graph and 'StrEqual' in graph, graph
-    # (the item is known to be a str: the comparison asks nothing of it - the only guards are the subscripts' own,
-    # of what they index)
-    assert graph.count('GuardType str') == graph.count('Item str') and 'BINARY_OP' not in graph, graph
+    # (the item is known to be a str: the comparison asks nothing of it, and s is guarded once for the whole function)
+    assert graph.count('GuardType str') == 1 and 'BINARY_OP' not in graph, graph
 
 
 def test_operands_that_have_been_other_things_stay_the_instruction() -> None:
@@ -332,3 +331,28 @@ def test_a_body_that_asks_a_truth_and_reads_an_item_is_spliced() -> None:
         graph = spliced(kinds, [(full, texts)])
         assert 'Truth str' in graph and 'Item str' in graph and 'CallKnown' not in graph, graph
         assert kinds(full, texts) == 2 and kinds(full, ['{', ('{',), [], None]) == 2
+
+
+def test_inline_ascii_str_ops() -> None:
+    def scan_str(s, c, k):
+        ch = s[0]
+        a = (ch == '"') + (ch != ',') + (s == '') + (s == 'hello') + (s == k)
+        b = (c in ' \t\r\n') + (c in 'abcdef') + (c in ' \t0123456789abcdef?') + (c not in 'xyz') + (c in 'é中')
+        return ch, a, b
+
+    check(
+        scan_str,
+        [('hello', ' ', 'hello'), ('"abc"', 'a', 'other'), (',xyz', '9', ',xyz')],
+        [
+            ('é中\U0001F600', 'é', 'é中\U0001F600'),
+            ('abc', '', 'abc'),
+            ('abc', 'ab', 'abc'),
+            ('abc', 'x', 'abc'),
+            ('abc', '?', 'abc'),
+            ('abc', '\x7f', 'abc'),
+            ('abc', '\x80', 'abc'),
+            ('abc', '中', 'abc'),
+            ('', 'a', ''),
+            ('"', '"', '"'),
+        ],
+    )

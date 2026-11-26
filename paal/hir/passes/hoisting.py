@@ -1,33 +1,113 @@
 """
-Unboxes that are the same every trip round a loop, made once before it (docs/76).
+Loop-invariant immutable checks and unboxes hoisted to loop preheaders (docs/76).
 
 `for x in xs: t += x * k` reads `k`'s float out of its object every trip - a type check and a load - though `k` is
 one object for the whole loop: a value defined before it. An exact int or float cannot change its value or its
-type, whatever runs, so the number read out of one is the same wherever it is read: the unbox moves to the block
-the loop is entered from.
+type, whatever runs; neither can object identity (`GuardIs`), an immutable builtin type (`GuardType` for
+`IMMUTABLE_TYPES`), or `IntToFloat` of a loop-invariant machine int. Each moves to the loop's preheader.
 
-It can leave to the interpreter (the object is not the type the profile had): from where it now stands, that is
-the frame as it is on arriving at the loop's first instruction, before any trip - the state the header's own first
-instruction has, with each value that goes round the loop replaced by what it is on the way in. A loop that would
-never have reached the unbox may then leave where before it would not have: slower, never different.
-
-Only for a loop with one way in, through a block that goes nowhere else, and whose header is passed on every way
-to every one of its blocks: a loop that is resumed into (a generator's), or has a handler's entry in it, is left
-alone - what was read on the way in would not be there on the other way.
+A hoisted guard or unbox can leave to the interpreter from the preheader using the header's entry frame state (with
+header phis substituted by their entry-edge incoming values). A loop that would never have reached the check may then
+leave where before it would not have: slower, never different. `GuardType` dereferences its operand's `ob_type`, so it
+is hoisted only when the operand is proven non-null on entry.
 """
+import typing as ta
+
 from ..ir.graphs import Block
+from ..ir.graphs import Dispatch
 from ..ir.graphs import Graph
 from ..ir.graphs import Jump
 from ..ir.graphs import dominators
+from ..ir.ops import AllocInstance
+from ..ir.ops import BoxBool
+from ..ir.ops import BoxFloat
+from ..ir.ops import BoxInt
+from ..ir.ops import BuildEmptyDict
+from ..ir.ops import BuildList
+from ..ir.ops import BuildTuple
+from ..ir.ops import Call
+from ..ir.ops import Const
+from ..ir.ops import DictGet
+from ..ir.ops import DictItem
+from ..ir.ops import Dup
+from ..ir.ops import Generic
+from ..ir.ops import GetIter
+from ..ir.ops import GuardIs
+from ..ir.ops import GuardType
+from ..ir.ops import IntToFloat
+from ..ir.ops import Item
+from ..ir.ops import IterItem
+from ..ir.ops import Length
+from ..ir.ops import LoadField
+from ..ir.ops import LoadGetSet
+from ..ir.ops import LoadLocal
+from ..ir.ops import LoadStack
+from ..ir.ops import LoadTupleItem
+from ..ir.ops import MakeBoundMethod
 from ..ir.ops import Op
+from ..ir.ops import ReadGlobal
+from ..ir.ops import Resumed
+from ..ir.ops import StoreLocal
+from ..ir.ops import StrSlice
+from ..ir.ops import SwapLocal
+from ..ir.ops import TupleItem
+from ..ir.ops import TypeOf
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
+from ..ir.ops import UnpackItem
+from ..ir.ops import WeakrefGet
+from ..ir.ops import WeakrefNew
 from ..ir.states import FrameState
 from ..ir.values import Value
+from ..lifting.tracking import IMMUTABLE_TYPES
 from .base import Pass
 
 
 ##
+
+
+_NON_NULL_DEFS = (
+    AllocInstance,
+    BoxBool,
+    BoxFloat,
+    BoxInt,
+    BuildEmptyDict,
+    BuildList,
+    BuildTuple,
+    Call,
+    Const,
+    DictGet,
+    DictItem,
+    GetIter,
+    Item,
+    IterItem,
+    LoadField,
+    LoadGetSet,
+    LoadStack,
+    LoadTupleItem,
+    MakeBoundMethod,
+    ReadGlobal,
+    Resumed,
+    StrSlice,
+    TupleItem,
+    TypeOf,
+    UnpackItem,
+    WeakrefGet,
+    WeakrefNew,
+)
+
+# Ops whose execution already dereferences args[0] (proving args[0] non-null on dominated paths).
+_PROVES_NON_NULL_ARG0 = (
+    GuardType,
+    LoadField,
+    LoadTupleItem,
+    TupleItem,
+    TypeOf,
+    Item,
+    DictItem,
+    DictGet,
+    GetIter,
+)
 
 
 def _dominates(idom: dict[Block, Block | None], a: Block, b: Block) -> bool:
@@ -39,14 +119,29 @@ def _dominates(idom: dict[Block, Block | None], a: Block, b: Block) -> bool:
     return False
 
 
+# Pure, non-raising, non-mutating bytecodes that may precede the first state-bearing op in a loop header
+# (e.g. `while i < len(s):` begins with `LOAD_FAST_BORROW i` before `LOAD_GLOBAL len`).
+_PURE_HEADER_PREFIX = frozenset({
+    'CACHE',
+    'LOAD_CONST',
+    'LOAD_FAST',
+    'LOAD_FAST_BORROW',
+    'LOAD_FAST_BORROW_LOAD_FAST_BORROW',
+    'LOAD_FAST_LOAD_FAST',
+    'LOAD_SMALL_INT',
+    'NOP',
+    'NOT_TAKEN',
+    'PUSH_NULL',
+})
+
+
 def _entry_state(graph: Graph, header: Block) -> FrameState | None:
-    """The frame on arriving at the header's first instruction: what its first instruction's own state says."""
+    """The frame on arriving at the header's first state-bearing instruction (preceded only by pure loads)."""
 
     label = header.note
     block = next((b for b in graph.decoded.blocks if b.label == label), None)
     if block is None or not block.instrs:
         return None
-    first = block.instrs[0].offset
     state: FrameState | None = None
     for op in header.ops:
         if op.state is not None:
@@ -54,15 +149,73 @@ def _entry_state(graph: Graph, header: Block) -> FrameState | None:
             break
     if state is None:
         state = getattr(header.term, 'state', None)
-    if state is None or state.instr.offset != first or state.drops:
+    if state is None or state.drops or state.callee is not None:
         return None
-    return state
+    target = state.instr.offset
+    for instr in block.instrs:
+        if instr.offset == target:
+            return state
+        if instr.opinfo.name not in _PURE_HEADER_PREFIX:
+            return None
+    return None
 
 
-class HoistUnboxes(Pass):
+_IMMUTABLE_LEN_KINDS = frozenset({tuple, str, bytes, frozenset})
+
+
+def _entry_facts(graph: Graph, idom: dict[Block, Block | None], block: Block) -> tuple[set[Value], dict[Value, type]]:
+    """Values guaranteed non-null and exact immutable types proven at the end of `block`."""
+
+    chain: list[Block] = []
+    cur: Block | None = block
+    while cur is not None:
+        chain.append(cur)
+        cur = idom.get(cur)
+    total_args = graph.argcount
+    start = graph.entry.term.start if isinstance(graph.entry.term, Dispatch) else graph.entry
+    non_null: set[Value] = set()
+    imm_types: dict[Value, type] = {}
+    for b in reversed(chain):
+        for phi in b.phis:
+            if phi.type is not None and phi.type in IMMUTABLE_TYPES:
+                imm_types[phi] = phi.type
+        clobbered: set[int] = set()
+        generic_seen = False
+        for op in b.ops:
+            if op.type is not None and op.type in IMMUTABLE_TYPES:
+                imm_types[op] = op.type
+            if isinstance(op, _NON_NULL_DEFS):
+                non_null.add(op)
+            elif (
+                b is start
+                and not generic_seen
+                and isinstance(op, LoadLocal)
+                and op.index < total_args
+                and op.index not in clobbered
+            ):
+                non_null.add(op)
+            elif isinstance(op, (StoreLocal, SwapLocal)):
+                clobbered.add(op.index)
+            elif isinstance(op, Generic):
+                generic_seen = True
+            elif isinstance(op, Dup) and op.args[0] in non_null:
+                non_null.add(op)
+            elif isinstance(op, GuardType):
+                non_null.add(op.args[0])
+                if op.cls in IMMUTABLE_TYPES:
+                    imm_types[op.args[0]] = op.cls
+            elif isinstance(op, _PROVES_NON_NULL_ARG0):
+                non_null.add(op.args[0])
+            elif isinstance(op, (UnboxInt, UnboxFloat)) and not op.maybe_null:
+                non_null.add(op.args[0])
+                imm_types[op.args[0]] = int if isinstance(op, UnboxInt) else float
+    return non_null, imm_types
+
+
+class HoistInvariants(Pass):
     @property
     def name(self) -> str:
-        return 'hoist-unboxes'
+        return 'hoist-invariants'
 
     def run(self, graph: Graph) -> bool:
         order = graph.reachable()
@@ -91,7 +244,7 @@ class HoistUnboxes(Pass):
                 where[op] = b
 
         changed = False
-        # (outermost first: an unbox goes as far out as it can in one step)
+        # (outermost first: an invariant goes as far out as it can in one step)
         for header, body in sorted(loops.items(), key=lambda kv: -len(kv[1])):
             outside = [p for p in header.preds if p in index and p not in body]
             if len(outside) != 1:
@@ -107,29 +260,57 @@ class HoistUnboxes(Pass):
             if any(where.get(v) in body or v not in where for v in entry.values()):
                 continue
 
-            made: dict[tuple[type, Value], Op] = {}
+            non_null, imm_types = _entry_facts(graph, idom, pre)
+            made: dict[tuple[ta.Any, ...], Op] = {}
             repl: dict[Value, Value] = {}
             for b in sorted(body, key=lambda b: index[b]):
                 kept: list[Op] = []
                 for op in b.ops:
-                    if (
-                            not isinstance(op, (UnboxInt, UnboxFloat)) or
-                            op.maybe_null or
-                            where.get(op.args[0]) in body or
-                            op.args[0] not in where
-                    ):
+                    key: tuple[ta.Any, ...] | None = None
+                    needs_state = True
+                    if isinstance(op, (UnboxInt, UnboxFloat)) and not op.maybe_null:
+                        arg = op.args[0]
+                        if arg in where and where[arg] not in body:
+                            key = (type(op), arg)
+                    elif isinstance(op, GuardIs):
+                        arg = op.args[0]
+                        if arg in where and where[arg] not in body:
+                            key = (GuardIs, arg, id(op.obj))
+                    elif isinstance(op, GuardType) and op.cls in IMMUTABLE_TYPES:
+                        arg = op.args[0]
+                        if arg in where and where[arg] not in body and arg in non_null:
+                            key = (GuardType, arg, id(op.cls), op.version)
+                    elif isinstance(op, Length) and op.kind in _IMMUTABLE_LEN_KINDS:
+                        arg = op.args[0]
+                        if arg in where and where[arg] not in body and imm_types.get(arg) is op.kind:
+                            key = (Length, arg, op.kind)
+                    elif isinstance(op, IntToFloat):
+                        arg = op.args[0]
+                        if arg in where and where[arg] not in body:
+                            key = (IntToFloat, arg)
+                            needs_state = False
+
+                    if key is None:
                         kept.append(op)
                         continue
-                    key = (type(op), op.args[0])
+
                     first = made.get(key)
                     if first is None:
                         made[key] = op
-                        op.state = entry
+                        if needs_state:
+                            op.state = entry
                         pre.ops.append(op)
                         where[op] = pre
-                    else:
+                        if isinstance(op, GuardType) and op.cls in IMMUTABLE_TYPES:
+                            imm_types[op.args[0]] = op.cls
+                        elif isinstance(op, (UnboxInt, UnboxFloat)):
+                            imm_types[op.args[0]] = int if isinstance(op, UnboxInt) else float
+                    elif op.rep is not None:
                         repl[op] = first
                     changed = True
                 b.ops = kept
             graph.replace(repl)
         return changed
+
+
+HoistUnboxes = HoistInvariants

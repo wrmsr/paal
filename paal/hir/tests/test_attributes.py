@@ -457,3 +457,141 @@ def test_a_modules_names_are_typed_and_a_rebinding_is_seen() -> None:
             read_value(4)
         helper.SCALE = 2
         assert [read_value(4) for _ in range(20)] == [8] * 20
+
+
+def test_load_class_and_cached_megamorphic_getattr() -> None:
+    class A:
+        def __init__(self, v):
+            self.val = v
+
+    class B:
+        __slots__ = ('val',)
+
+        def __init__(self, v):
+            self.val = v
+
+    class C:
+        def __init__(self, v):
+            self.pad = 0
+            self.val = v
+
+    class D:
+        __slots__ = ('pad', 'val')
+
+        def __init__(self, v):
+            self.pad = 0
+            self.val = v
+
+    class E:
+        def __init__(self, v):
+            self.a = 1
+            self.b = 2
+            self.val = v
+
+    class F:
+        def __init__(self, v):
+            self.val = v
+
+    class G:
+        def __init__(self, v):
+            self.val = v
+
+    class Prop:
+        @property
+        def val(self):
+            return 99
+
+    class CustomClass:
+        @property  # type: ignore[misc]
+        def __class__(self):
+            return int
+
+    def get_cls(x):
+        return x.__class__
+
+    def get_val(x):
+        return x.val
+
+    objs = [A(1), B(2), C(3), D(4), E(5), F(6), G(7)]
+    check(get_cls, [(o,) for o in objs], [(CustomClass(),), (123,)])
+    check(get_val, [(o,) for o in objs], [(Prop(),), (object(),)])
+    with hir_session():
+        drive(get_cls, [(o,) for o in objs])
+        gc_graph = graph_of(get_cls)
+        assert 'LoadClass' in gc_graph, gc_graph
+        assert get_cls(CustomClass()) is int
+        drive(get_val, [(o,) for o in objs])
+        assert [get_val(o) for o in objs] == [1, 2, 3, 4, 5, 6, 7]
+        assert get_val(Prop()) == 99
+
+
+def test_make_bound_method_and_fresh_slot_stores() -> None:
+    """
+    Plain-form `LOAD_ATTR` of a Python method emits `MakeBoundMethod` (monomorphic and polymorphic, including
+    `@classmethod`) and respects instance shadowing & class mutation; fresh `AllocInstance` stores into `__slots__`
+    are promoted to lock-free `fresh=True` direct stores.
+    """
+
+    class A:
+        def __init__(self, k: int) -> None:
+            self.k = k
+
+        def op(self, x: int) -> int:
+            return self.k + x
+
+        @classmethod
+        def tag(cls, x: int) -> str:
+            return f'{cls.__name__}:{x}'
+
+    class B:
+        def __init__(self, k: int) -> None:
+            self.k = k
+
+        def op(self, x: int) -> int:
+            return self.k * x
+
+    def get_op(o):
+        return o.op
+
+    def get_cm(o):
+        return o.tag
+
+    ns: dict[str, object] = {}
+    exec(
+        'class Slotted:\n'
+        '    __slots__ = ("x", "y")\n'
+        '    def __init__(self, x, y):\n'
+        '        self.x = x + 1\n'
+        '        self.y = y\n'
+        'def make_slotted(x, y):\n'
+        '    return Slotted(x, y)\n',
+        ns,
+    )
+    make_slotted: ta.Any = ns['make_slotted']
+
+    a, b = A(10), B(3)
+    a_shadow = A(10)
+    a_shadow.__dict__['op'] = lambda x: x - 100
+
+    check(get_op, [(a,), (b,)], [(a_shadow,)])
+    check(get_cm, [(a,)], [(a,)])
+    check(lambda x, y: (s := make_slotted(x, y), (s.x, s.y))[1], [(1, 'a'), (2, 'b')])
+
+    with hir_session():
+        drive(get_op, [(a,), (b,)])
+        go_graph = graph_of(get_op)
+        assert 'MakeBoundMethod' in go_graph, go_graph
+        assert get_op(a)(5) == 15
+        assert get_op(b)(5) == 15
+        assert get_op(a_shadow)(5) == -95
+
+        drive(get_cm, [(a,)])
+        cm_graph = graph_of(get_cm)
+        assert 'MakeBoundMethod' in cm_graph, cm_graph
+        assert get_cm(a)(7) == 'A:7'
+
+        drive(make_slotted, [(1, 'a'), (2, 'b')])
+        ms_graph = graph_of(make_slotted)
+        assert 'AllocInstance Slotted' in ms_graph and 'fresh' in ms_graph, ms_graph
+        s = make_slotted(42, 'ok')
+        assert (s.x, s.y) == (43, 'ok')

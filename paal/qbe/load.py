@@ -433,7 +433,7 @@ class _LoadOpt:
             r = self._maskref(cls, r, msk, il)
         return r
 
-    def load_opt(self, fn: Fn) -> None:
+    def load_opt(self, fn: Fn) -> bool:
         """Require rpo ssa alias."""
 
         self._curf = fn
@@ -455,6 +455,7 @@ class _LoadOpt:
                 if r.type != RTMP or r.val != 0:
                     found.append(i)
 
+        changed = bool(found or ilog)
         for i in found:
             ext = O.extsb + (i.op - O.loadsb)
             if i.op in (O.loadsb, O.loadub, O.loadsh, O.loaduh):
@@ -501,7 +502,8 @@ class _LoadOpt:
         if self._ctx.debug['M']:
             sys.stderr.write('\n> After load elimination:\n')
             dump.print_fn(self._ctx, fn, sys.stderr)
+        return changed
 
 
-def load_opt(ctx: Context, fn: Fn) -> None:
-    _LoadOpt(ctx).load_opt(fn)
+def load_opt(ctx: Context, fn: Fn) -> bool:
+    return _LoadOpt(ctx).load_opt(fn)

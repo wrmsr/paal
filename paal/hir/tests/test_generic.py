@@ -194,5 +194,5 @@ def test_what_is_left_as_it_is_is_run_by_this_engines_rule() -> None:
             drive(fn, typical)
         graphs = {fn.__name__: graph_of(fn) for fn, _, _ in _CASES}
     assert 'Generic BUILD_SET' in graphs['built'], graphs['built']
-    assert 'Generic LIST_EXTEND' in graphs['merged'], graphs['merged']
+    assert 'Generic DICT_UPDATE' in graphs['merged'] and 'ListExtend' in graphs['merged'], graphs['merged']
     assert 'Generic DICT_MERGE' in graphs['spread'] and 'CallEx' in graphs['spread'], graphs['spread']

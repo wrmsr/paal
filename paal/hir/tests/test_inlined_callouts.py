@@ -373,6 +373,7 @@ def containers_body2(a, b):
 def leaf_body(d, k, v):
     hit = k in d
     d[k] = v
+    del d[k]
     return hit
 
 

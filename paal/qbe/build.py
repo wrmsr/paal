@@ -165,6 +165,7 @@ class Builder:
         super().__init__()
 
         self._ctx = ctx
+        self._trusted = bool(ctx.options.get('trusted_ir'))
         self._dbgfile = dbgfile
         self._data = data
         self._func = func
@@ -239,7 +240,7 @@ class Builder:
         r = self._tmph.get(name)
         if r is not None:
             return r
-        if not il.is_ident(name):
+        if not self._trusted and not il.is_ident(name):
             self.err(f'invalid temporary name {name!r}')
         tmps = self._curf.tmp
         # (new_tmp with no prefix, and the name: name, def_, use, ndef, nuse, bid, cost, slot, cls)
@@ -290,7 +291,7 @@ class Builder:
     def _findblk(self, name: str) -> Blk:
         b = self._blkh.get(name)
         if b is None:
-            if not il.is_ident(name):
+            if not self._trusted and not il.is_ident(name):
                 self.err(f'invalid label name {name!r}')
             b = cfg.new_blk(self._curf)
             b.id = self._nblk
@@ -619,9 +620,33 @@ class Builder:
         curf.rpo = []
         self._blkh.clear()
         self._tmph.clear()
-        self.typecheck(curf)
+        if self._trusted:
+            self._fill_tmp_cls(curf)
+        else:
+            self.typecheck(curf)
         self._ps = PXXX
         self._func(curf)
+
+    @staticmethod
+    def _fill_tmp_cls(fn: Fn) -> None:
+        tmp = fn.tmp
+        b = fn.start
+        while b is not None:
+            p = b.phi
+            while p is not None:
+                tmp[p.to.val].cls = p.cls
+                p = p.link
+            for i in b.ins:
+                to = i.to
+                if to.type == RTMP and to.val != 0:
+                    t = tmp[to.val]
+                    k1 = t.cls
+                    k = i.cls
+                    if k1 == KX:
+                        t.cls = k
+                    elif k1 != k and ((k1 == KW and k == KL) or (k1 == KL and k == KW)):
+                        t.cls = KW
+            b = b.link
 
     def usecheck(self, r: Ref, k: int, fn: Fn) -> bool:
         return rtype(r) != RTMP or fn.tmp[r.val].cls == k or (fn.tmp[r.val].cls == KL and k == KW)

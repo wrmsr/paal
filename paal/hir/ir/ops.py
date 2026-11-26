@@ -572,6 +572,8 @@ class BoxInt(Op):
     rep: Rep | None = Rep.REF
     type: type | None = int
 
+    MEETS = True
+
 
 @dc.dataclass(eq=False, kw_only=True)
 class BoxFloat(Op):
@@ -632,9 +634,23 @@ class StrEqual(Op):
     rep: Rep | None = Rep.BOOL
 
     ARG_REPS = (Rep.REF, Rep.REF)
+    MEETS = True
 
     def attrs(self) -> str:
         return 'ne' if self.negate else 'eq'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class StrSlice(Op):
+    """
+    `args[0][args[1]:args[2]]`: exact `str` sliced by two machine ints (step 1). Allocates no `PySliceObject` and
+    runs no Python; leaves nothing except OOM.
+    """
+
+    rep: Rep | None = Rep.REF
+    type: type | None = str
+
+    ARG_REPS = (Rep.REF, Rep.INT, Rep.INT)
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -669,6 +685,7 @@ class Item(Op):
 
     ARG_REPS = (Rep.REF, Rep.INT)
     LEAVES = True
+    MEETS = True
 
     def attrs(self) -> str:
         return self.kind.__name__
@@ -748,6 +765,7 @@ class Contains(Op):
 
     ARG_REPS = (Rep.REF, Rep.REF)
     LEAVES = True
+    MEETS = True
 
     def attrs(self) -> str:
         kind = self.kind.__name__ if self.kind is not None else 'any'
@@ -812,6 +830,37 @@ class TypeOf(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True)
+class LoadClass(Op):
+    """
+    Megamorphic `args[0].__class__`: returns `Py_NewRef(Py_TYPE(args[0]))` when `Py_TYPE(args[0])` has plain
+    `object.__class__` and generic attribute lookup, else leaves through `state`. Runs no Python.
+    """
+
+    rep: Rep | None = Rep.REF
+    type: type | None = type
+
+    ARG_REPS = (Rep.REF,)
+    LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class MakeBoundMethod(Op):
+    """
+    Plain-form `LOAD_ATTR` of a Python function method on a guarded instance (or `@classmethod` on its class):
+    returns `PyMethod_New(func, args[0])` directly without dict/MRO lookup. Runs no Python.
+    """
+
+    func: types.FunctionType
+    rep: Rep | None = Rep.REF
+    type: type | None = types.MethodType
+
+    ARG_REPS = (Rep.REF,)
+
+    def attrs(self) -> str:
+        return self.func.__qualname__
+
+
+@dc.dataclass(eq=False, kw_only=True)
 class IsInstance(Op):
     """
     `isinstance(args[0], args[1])`, as the builtin answers it: at once where the object's type is the very class
@@ -870,6 +919,8 @@ class Call(Op):
     observed: bool = False  # the result is left in the frame as well, where what follows reads it from (the lifter's)
     # CALL_KW: the window's last entry is the tuple of the keyword arguments' names (paal_call_kw_py binds them)
     kw: bool = False
+    # Fixed tp_vectorcall address of an immutable C type (e.g. int/float/dict/list/map/enumerate/partial) when self=NULL
+    vectorcall: int = 0
     rep: Rep | None = Rep.REF
 
     @property
@@ -879,7 +930,11 @@ class Call(Op):
         return 2 + self.instr.oparg + (1 if self.kw else 0)
 
     def attrs(self) -> str:
-        return f'{self.instr.oparg} @{self.instr.offset}' + (' kw' if self.kw else '')
+        return (
+            f'{self.instr.oparg} @{self.instr.offset}' +
+            (' kw' if self.kw else '') +
+            (' vc' if self.vectorcall else '')
+        )
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -959,11 +1014,14 @@ class CallEx(Call):
     """
     CALL_FUNCTION_EX: `func(*args)` or `func(*args, **kwargs)`.
     When `virtual` is True, `args` is `[func, arg_0, ..., arg_{n-1}]` unpacked from a VirtualTuple with no keywords
-    (zero tuple/dict allocation), calling `paal_rt_call_vec`. Otherwise `args` is the 4-slot window calling
+    (zero tuple/dict allocation), calling `paal_rt_call_vec`. When `bound` is True, `args` is
+    `[func, self, callargs, kwargs_or_null]` from a `VirtualBoundMethod`, passed in borrowed scratch to
+    `paal_rt_call_ex` without allocating a `PyMethodObject`. Otherwise `args` is the 4-slot window calling
     `paal_rt_call_ex`.
     """
 
     virtual: bool = False
+    bound: bool = False
 
     SCRATCH = 11
 
@@ -972,7 +1030,9 @@ class CallEx(Call):
         return 4
 
     def attrs(self) -> str:
-        return f'@{self.instr.offset}' + (f' virtual {len(self.args) - 1}' if self.virtual else '')
+        if self.virtual:
+            return f'@{self.instr.offset} virtual {len(self.args) - 1}'
+        return f'@{self.instr.offset}' + (' bound' if self.bound else '')
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -1265,6 +1325,17 @@ class ListAppend(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True)
+class ListExtend(Op):
+    """
+    Pure LIST_EXTEND / `list.extend` of an exact list (args[0]) with an exact list or tuple (args[1]). Runs no
+    Python; leaves through `state` without modifying the list if args[1] is neither an exact list nor an exact tuple.
+    """
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+    LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True)
 class StoreListInt(Op):
     """
     `args[0][args[1]] = args[2]` for an exact `list` (guarded before it), a machine int `args[1]` (negative counts
@@ -1278,6 +1349,23 @@ class StoreListInt(Op):
 
     ARG_REPS = (Rep.REF, Rep.INT, Rep.REF)
     LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class StoreDictItem(Op):
+    """
+    `args[0][args[1]] = args[2]` for an exact `dict` (guarded before it), a pure built-in key `args[1]`, and an
+    object `args[2]` (stolen when `owned` is True). Writes lock-free on thread-owned unwatched combined dicts and
+    returns the overwritten value (or `NULL` on insert) for out-of-lock release; leaves through `state` without
+    modifying the dict on watched/split/non-pure/uncertain/contended/OOM cases. Runs no Python.
+    """
+
+    owned: bool = False
+    rep: Rep | None = Rep.REF
+
+    ARG_REPS = (Rep.REF, Rep.REF, Rep.REF)
+    LEAVES = True
+    MEETS = True
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -1462,12 +1550,17 @@ class Compare(Op):
     as_bool: bool = False
     gives_up: tuple[bool, bool] = (False, False)
     observed: bool = False
+    # 0 or 1 when that operand is an immutable identity-eq Const (type/None/function/module/object): inline fast path.
+    identity_side: int = -1
 
     ARG_REPS = (Rep.REF, Rep.REF)
     MEETS = True
 
     def attrs(self) -> str:
-        return f'{self.op}' + (' bool' if self.as_bool else '') + f' @{self.instr.offset}'
+        return (
+            f'{self.op}' + (' bool' if self.as_bool else '') +
+            (' id' if self.identity_side >= 0 else '') + f' @{self.instr.offset}'
+        )
 
 
 @dc.dataclass(eq=False, kw_only=True)

@@ -397,6 +397,18 @@ class E(A):
         return self.n
 
 
+class F(A):
+    def step(self, x):
+        self.n += x + 5
+        return self.n
+
+
+class G(A):
+    def step(self, x):
+        self.n += x + 6
+        return self.n
+
+
 def calls(objs, n):
     t = 0
     for i in range(n):
@@ -434,7 +446,7 @@ def prepare(name, mode):
         from paal.testing import wait_jit_idle
         ns = {}
         exec(SRC, ns)
-        objs = [ns['A'](), ns['B'](), ns['C'](), ns['D'](), ns['E']()]
+        objs = [ns['A'](), ns['B'](), ns['C'](), ns['D'](), ns['E'](), ns['F'](), ns['G']()]
         work = (
             (lambda n: ns['calls'](objs, n)) if name == 'calls' else
             ns['sends'] if name == 'sends' else ns['loops']
@@ -483,7 +495,7 @@ def test_unknown_callees_and_generators_are_entered_directly_where_the_runtime_w
     def ran(case: str, function: str) -> int:
         return out[case]['c'].get(function, 0)
 
-    # a method of five classes (megamorphic, past 4-way PICs), called 2000 times: the runtime's general call each time
+    # a method of seven classes (megamorphic, past 6-way PICs), called 2800 times: the runtime's general call each time
     # - or none of it
     assert ran('calls plain', 'paal_rt_call_py') > 2000 * 50, out['calls plain']
     # (the call of the work itself, once)

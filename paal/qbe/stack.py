@@ -97,10 +97,22 @@ def reuse_slots(fn: Fn, first_slot: int, *, prefer_high: bool = False) -> bool:
         u = k = 0
         ops_list = blk_ins_ops[bid]
         for i in b.ins:
+            to = i.to
+            a0, a1 = i.arg
+            to_t, a0_t, a1_t = to.type, a0.type, a1.type
+            if (
+                    to_t != RSLOT and to_t != RMEM and
+                    a0_t != RSLOT and a0_t != RMEM and
+                    a1_t != RSLOT and a1_t != RMEM
+            ):
+                continue
             width = 2 if i.op in (O.storel, O.stored) else 1 if is_store(i.op) else 1 + kwide(i.cls)
-            reads, kills, all_wr = access(i.to, width, True)
-            for arg, r in enumerate(i.arg):
-                if i.op == O.addr and r.type == RSLOT and rsval(r) >= first_slot:
+            reads, kills, all_wr = access(to, width, True) if to_t in (RSLOT, RMEM) else (0, 0, 0)
+            for arg, r in enumerate((a0, a1)):
+                rt = r.type
+                if rt != RSLOT and rt != RMEM:
+                    continue
+                if i.op == O.addr and rt == RSLOT and rsval(r) >= first_slot:
                     return False
                 is_wr = (is_store(i.op) and arg == 1) or i.op == O.swap
                 rd, kl, wr = access(r, width, is_wr)
@@ -119,7 +131,8 @@ def reuse_slots(fn: Fn, first_slot: int, *, prefer_high: bool = False) -> bool:
                     m ^= bit
             u |= reads & ~k
             k |= kills
-        jreads, _, _ = access(b.jmp.arg, 1)
+        ja = b.jmp.arg
+        jreads = access(ja, 1)[0] if (ja.type == RSLOT or ja.type == RMEM) else 0
         if jreads:
             blk_jmp_reads[bid] = jreads
             w_arr[jreads.bit_length() - 1] += w_blk

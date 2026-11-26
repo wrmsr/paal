@@ -174,14 +174,28 @@ def test_receivers_are_up_to_four_types_or_one_class_itself() -> None:
         assert four.read(Receivers, at) == Receiver(4, Point, Other, types=(Point, Other, Third, Fourth))
         assert four.receiver_types(at) == (Point, Other, Third, Fourth)
         five = record(read_x, [(Point(1),), (Other(),), (Third(),), (Fourth(),), (Fifth(),)])
-        assert five.read(Receivers, at) == Receiver(5) and five.receiver_types(at) is None
+        assert five.read(Receivers, at) == Receiver(5, Point, Other, types=(Point, Other, Third, Fourth, Fifth))
+        assert five.receiver_types(at) == (Point, Other, Third, Fourth, Fifth)
+
+        class Sixth:
+            x = 6
+
+        class Seventh:
+            x = 7
+
+        six = record(read_x, [(Point(1),), (Other(),), (Third(),), (Fourth(),), (Fifth(),), (Sixth(),)])
+        assert six.read(Receivers, at) == Receiver(6, Point, Other, types=(Point, Other, Third, Fourth, Fifth, Sixth))
+        assert six.receiver_types(at) == (Point, Other, Third, Fourth, Fifth, Sixth)
+        seven = record(
+            read_x, [(Point(1),), (Other(),), (Third(),), (Fourth(),), (Fifth(),), (Sixth(),), (Seventh(),)])
+        assert seven.read(Receivers, at) == Receiver(7) and seven.receiver_types(at) is None
         itself = record(read_red, [(Color,), (Color,)])
         assert itself.read(Receivers, red) == Receiver(1, type, itself=Color)
         assert itself.receiver(red) is Color and itself.operand_types(red) == (type,)
         classes = record(read_red, [(Color,), (Shade,)])
-        assert classes.read(Receivers, red) == Receiver(5) and classes.receiver(red) is None
+        assert classes.read(Receivers, red) == Receiver(7) and classes.receiver(red) is None
         mixed = record(read_red, [(Color,), (Color(),)])
-        assert mixed.read(Receivers, red) == Receiver(5)
+        assert mixed.read(Receivers, red) == Receiver(7)
         never = record(read_red, [])
         assert never.read(Receivers, red) == Receiver(0)
 

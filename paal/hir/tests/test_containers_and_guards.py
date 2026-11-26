@@ -368,3 +368,256 @@ def test_copy_free_vars_with_cellvar_param() -> None:
         drive(make, [([1, 2, 3],)])
         g = graph_of(Sub.__init__)
         assert 'CopyFreeVars' in g and 'Generic COPY_FREE_VARS' not in g, g
+
+
+def test_list_extend_pure_and_fallback() -> None:
+    def unpack_lists(a, b, c):
+        return [0, *a, *b, *c, 9]
+
+    def extend_method(xs, ys):
+        out = [1]
+        if len(xs) >= 0:
+            out.extend(xs)
+        out.extend(ys)
+        return out
+
+    def extend_tuple_literal(a, b):
+        out = [a]
+        out.extend((b, a + b))
+        return out
+
+    def _spliced_varargs(*args):
+        return [0, *args]
+
+    def call_spliced_varargs(a, b):
+        return _spliced_varargs(a, b)
+
+    check(
+        unpack_lists,
+        [([1, 2], (3, 4), [])],
+        [([], (), [5]), lambda: ((x for x in range(3)), [7], ()), ([1], 'ab', ())],
+    )
+    check(
+        extend_method,
+        [([2, 3], (4, 5))],
+        [([], ()), lambda: ([7], (x * 2 for x in range(3))), ('xy', ())],
+    )
+    check(extend_tuple_literal, [(3, 4)], [(0, 1), (-2, 5)])
+    check(call_spliced_varargs, [(3, 4)], [(0, 1), ('x', 'y')])
+
+    with hir_session():
+        drive(unpack_lists, [([1, 2], (3, 4), [])])
+        g1 = graph_of(unpack_lists)
+        assert 'ListExtend' in g1 and 'Generic LIST_EXTEND' not in g1, g1
+        drive(extend_method, [([2, 3], (4, 5))])
+        g2 = graph_of(extend_method)
+        assert 'ListExtend' in g2, g2
+        drive(extend_tuple_literal, [(3, 4)])
+        g3 = graph_of(extend_tuple_literal)
+        assert 'ListExtend' in g3, g3
+        drive(call_spliced_varargs, [(3, 4)])
+        g4 = graph_of(call_spliced_varargs)
+        assert 'ListAppend' in g4 and 'ListExtend' not in g4, g4
+
+
+def test_store_dict_item_pure_and_fallback() -> None:
+    class BadKey:
+        def __init__(self, v):
+            self.v = v
+
+        def __hash__(self):
+            return hash(self.v)
+
+        def __eq__(self, other):
+            return isinstance(other, BadKey) and self.v == other.v
+
+    def fill_str_dict(n):
+        d = {}
+        for i in range(n):
+            k = f'k{i}'
+            d[k] = i
+        d['k0'] = 999
+        del d['k1']
+        d['k_reused'] = 777
+        return d
+
+    def put_any(d, k, v):
+        d[k] = v
+        return d[k]
+
+    check(fill_str_dict, [(12,), (3,)], [(2,), (25,)])
+    check(
+        put_any,
+        [lambda: ({}, 'a', 1), lambda: ({'a': 0}, 'a', 2), lambda: ({'a': 0}, 5, 10)],
+        [lambda: ({}, BadKey(1), 99), lambda: ({BadKey(1): 1}, BadKey(1), 42)],
+    )
+
+    with hir_session():
+        drive(fill_str_dict, [(12,)])
+        g = graph_of(fill_str_dict)
+        assert 'StoreDictItem' in g, g
+        assert fill_str_dict(20)['k0'] == 999
+        assert fill_str_dict(20)['k_reused'] == 777
+
+    # Also test KeyError landing returning a watched global (handler_unseen_globals), plus rebind & delete.
+    src = """
+FALLBACK = 'default_val'
+
+
+def lookup(d, k):
+    try:
+        return d[k]
+    except KeyError:
+        return FALLBACK
+"""
+    ns: dict = {'__name__': 'paal_hir_keyerror_global'}
+    exec(compile(src, '<hir-keyerror-global>', 'exec'), ns)  # noqa: S102
+    lookup = ns['lookup']
+    check(lookup, [({'a': 1}, 'a'), ({'a': 1}, 'missing')], [({}, 'x')])
+    with hir_session():
+        drive(lookup, [({'a': 1}, 'a'), ({'a': 1}, 'missing')])
+        gl = graph_of(lookup)
+        assert 'DictItem or land in' in gl, gl
+        assert lookup({'a': 1}, 'missing') == 'default_val'
+        ns['FALLBACK'] = 'updated'
+        assert lookup({'a': 1}, 'missing') == 'updated'
+        del ns['FALLBACK']
+        with pytest.raises(NameError) as ei:
+            lookup({'a': 1}, 'missing')
+        assert isinstance(ei.value.__context__, KeyError)
+
+
+def test_compare_identity_const_and_in_callee_keyerror_landing() -> None:
+    """
+    1. `Compare(identity_side=...)`: comparing a polymorphic value with an immutable identity-eq constant (e.g. a
+       sentinel class like `EndArray`, or `None`) runs an inline fast path without `PyObject_RichCompare`, while
+       falling back cleanly to custom `__eq__` / `__ne__` (including raising ones).
+    2. In-callee `KeyError` `Landing`: a `DictItem` inside a single-level spliced callee under the caller's
+       `except KeyError:` elides the exception and closes callee drops cleanly.
+    """
+
+    c_src = """
+class MarkerMeta(type):
+    pass
+
+
+class Sentinel(metaclass=MarkerMeta):
+    pass
+
+
+class OtherSentinel(metaclass=MarkerMeta):
+    pass
+
+
+def is_not_sentinel(x):
+    return 1 if x != Sentinel else 0
+
+
+def is_sentinel_left(x):
+    return 1 if Sentinel == x else 0
+"""
+    c_ns: dict = {'__name__': 'paal_hir_compare_id'}
+    exec(compile(c_src, '<hir-compare-id>', 'exec'), c_ns)  # noqa: S102
+    sentinel = c_ns['Sentinel']
+    other_sentinel = c_ns['OtherSentinel']
+    is_not_sentinel = c_ns['is_not_sentinel']
+    is_sentinel_left = c_ns['is_sentinel_left']
+
+    class CustomEq:
+        __hash__ = None  # type: ignore[assignment]
+
+        def __init__(self, match: bool, boom: bool = False) -> None:
+            self.match = match
+            self.boom = boom
+
+        def __eq__(self, other: object) -> bool:
+            if self.boom:
+                raise RuntimeError('eq boom')
+            return self.match
+
+        def __ne__(self, other: object) -> bool:
+            if self.boom:
+                raise RuntimeError('ne boom')
+            return not self.match
+
+    check(
+        is_not_sentinel,
+        [(sentinel,), (other_sentinel,), ('abc',), (42,), (3.5,), (True,), (None,), (CustomEq(False),)],
+        [(CustomEq(True),), (CustomEq(False, boom=True),)],
+    )
+    check(
+        is_sentinel_left,
+        [(sentinel,), (other_sentinel,), ('abc',), (42,), (CustomEq(False),)],
+        [(CustomEq(True),), (CustomEq(False, boom=True),)],
+    )
+
+    with hir_session():
+        drive(is_not_sentinel, [(sentinel,), ('abc',), (42,), (other_sentinel,)])
+        g_ne = graph_of(is_not_sentinel)
+        assert 'Compare 3 bool id' in g_ne, g_ne
+        assert is_not_sentinel(sentinel) == 0
+        assert is_not_sentinel('abc') == 1
+        assert is_not_sentinel(other_sentinel) == 1
+        assert is_not_sentinel(CustomEq(True)) == 0
+        assert is_not_sentinel(CustomEq(False)) == 1
+        with pytest.raises(RuntimeError, match='ne boom'):
+            is_not_sentinel(CustomEq(False, boom=True))
+
+        drive(is_sentinel_left, [(sentinel,), ('abc',), (42,)])
+        g_eq = graph_of(is_sentinel_left)
+        assert 'Compare 2 bool id' in g_eq, g_eq
+        assert is_sentinel_left(sentinel) == 1
+        assert is_sentinel_left('abc') == 0
+        assert is_sentinel_left(CustomEq(True)) == 1
+        with pytest.raises(RuntimeError, match='eq boom'):
+            is_sentinel_left(CustomEq(False, boom=True))
+
+    # 2. In-callee KeyError Landing inside a spliced helper with owned callee temporaries.
+    class Holder:
+        def __init__(self, d: dict) -> None:
+            self._dct = d
+
+        def _get_raw(self, k):
+            tmp = (k, 1)
+            return self._dct[tmp[0]]
+
+        def get(self, k, default=None):
+            try:
+                return self._get_raw(k)
+            except KeyError:
+                return default
+
+    h = Holder({'a': 10, 'b': 20})
+    check(h.get, [('a', -1), ('missing', -1), ('b', -1)], [(123, -1)])
+    with hir_session():
+        drive(h._get_raw, [('a',), ('b',)])  # noqa: SLF001
+        drive(h.get, [('a', -1), ('missing', -1), ('b', -1)])
+        g_get = graph_of(h.get)
+        assert ' in _get_raw@' in g_get and 'DictItem or land in' in g_get, g_get
+        assert h.get('a', -1) == 10
+        assert h.get('missing', -1) == -1
+        assert h.get('b', -1) == 20
+
+
+def test_immutable_type_vectorcall_direct() -> None:
+    """Calls to immutable built-in C types (`int`, `float`, `dict`, `list`, `enumerate`) dispatch directly via vc."""
+
+    def parse_and_build(s, pairs):
+        n = int(s)
+        f = float(s)
+        d = dict(pairs)
+        items = list(enumerate(d))
+        return n, f, d, items
+
+    check(
+        parse_and_build,
+        [('42', [('a', 1), ('b', 2)]), ('0', [('x', 9)])],
+        [('not_an_int', [('a', 1)]), ('3', 123)],
+    )
+    with hir_session(direct_entries=True):
+        drive(parse_and_build, [('42', [('a', 1), ('b', 2)]), ('7', [('x', 9)])])
+        g = graph_of(parse_and_build)
+        assert ' vc' in g, g
+        assert parse_and_build('15', [('k', 3)]) == (15, 15.0, {'k': 3}, [(0, 'k')])
+        with pytest.raises(ValueError, match='invalid literal'):
+            parse_and_build('bad', [])

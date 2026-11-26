@@ -27,9 +27,12 @@ from ..ir.ops import GuardTupleLen
 from ..ir.ops import Item
 from ..ir.ops import Length
 from ..ir.ops import ListAppend
+from ..ir.ops import ListExtend
 from ..ir.ops import Null
+from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreListInt
 from ..ir.ops import StrEqual
+from ..ir.ops import StrSlice
 from ..ir.ops import Truth
 from ..ir.ops import TupleItem
 from ..ir.ops import UnpackItem
@@ -45,14 +48,93 @@ _OBJ = object_layout()
 _LONG = _rt.get_long_layout()
 
 
+def _i64(u: int) -> int:
+    return u - (1 << 64) if u >= (1 << 63) else u
+
+
+def _is_compact_ascii(e: Emitter, obj: MirValue) -> MirValue:
+    b = e.b
+    state = b.load_u32(b.add(obj, _OBJ.unicode_state_offset))
+    return b.cmp(
+        'ceql',
+        b.and_(state, _OBJ.unicode_compact_ascii_mask),
+        _OBJ.unicode_compact_ascii_value,
+        ty=Ty.W,
+    )
+
+
+@lowers(StrSlice)
+def _str_slice(e: Emitter, op: StrSlice) -> MirValue | None:
+    b = e.b
+    res = check.not_none(b.call(
+        e.helper('paal_str_slice'),
+        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.val(op.args[1])), (Ty.L, e.val(op.args[2]))],
+        ty=Ty.L,
+    ))
+    ok = e.cont()
+    b.jnz_nonnull(res, ok, e.oom())
+    b.block(ok)
+    return b.sr_steal(res)
+
+
 @lowers(StrEqual)
 def _str_equal(e: Emitter, op: StrEqual) -> MirValue | None:
-    # _PyUnicode_Equal: 1 where the two are the same str or hold the same text - the object first, so the one-
-    # character strs the interpreter keeps one of are settled there - else 0.
     b = e.b
-    equal = check.not_none(b.call(
-        e.helper('_PyUnicode_Equal'), [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))], ty=Ty.W))
-    return b.cmp('ceqw' if op.negate else 'cnew', equal, 0, ty=Ty.W)
+    a0, a1 = op.args[0], op.args[1]
+    if isinstance(a0, Const) and not isinstance(a1, Const):
+        a0, a1 = a1, a0
+    lhs, rhs = e.obj(a0), e.obj(a1)
+    if isinstance(a1, Const) and type(a1.obj) is str:
+        s = a1.obj
+        if not s:
+            length = b.load(b.add(lhs, _OBJ.unicode_length_offset), ty=Ty.L)
+            return b.cmp('cnel' if op.negate else 'ceql', length, 0, ty=Ty.W)
+        if len(s) == 1 and ord(s) < 128:
+            # 1-char ASCII constant: canonical PEP 393 guarantees length == 1 && compact ASCII && byte0 == ord(s)
+            # holds iff lhs == s (even for non-singleton 1-char strings), with zero C calls.
+            home = e.meet
+            check_ascii, check_byte, done = e.cont(), e.cont(), e.cont()
+            b.store(MirConst(1 if op.negate else 0), home, ty=Ty.W)
+            length = b.load(b.add(lhs, _OBJ.unicode_length_offset), ty=Ty.L)
+            b.jnz(b.cmp('ceql', length, 1, ty=Ty.W), check_ascii, done)
+            b.block(check_ascii)
+            b.jnz(_is_compact_ascii(e, lhs), check_byte, done)
+            b.block(check_byte)
+            ch = b.load(b.add(lhs, _OBJ.ascii_object_size), ty=Ty.W, op='loadub')
+            b.store(b.cmp('cnew' if op.negate else 'ceqw', ch, ord(s), ty=Ty.W), home, ty=Ty.W)
+            b.jmp(done)
+            b.block(done)
+            return b.load(home, ty=Ty.W)
+        # Multi-char constant str: pointer identity hit (interned strings), length mismatch fast reject, else C call.
+        home = e.meet
+        not_same, slow, done = e.cont(), e.cont(cold=True), e.cont()
+        b.store(MirConst(0 if op.negate else 1), home, ty=Ty.W)
+        b.jnz(b.cmp('ceql', lhs, rhs, ty=Ty.W), done, not_same)
+        b.block(not_same)
+        b.store(MirConst(1 if op.negate else 0), home, ty=Ty.W)
+        length = b.load(b.add(lhs, _OBJ.unicode_length_offset), ty=Ty.L)
+        b.jnz(b.cmp('ceql', length, len(s), ty=Ty.W), slow, done)
+        b.block(slow, cold=True)
+        equal = check.not_none(b.call(e.helper('_PyUnicode_Equal'), [(Ty.L, lhs), (Ty.L, rhs)], ty=Ty.W))
+        b.store(b.cmp('ceqw' if op.negate else 'cnew', equal, 0, ty=Ty.W), home, ty=Ty.W)
+        b.jmp(done)
+        b.block(done)
+        return b.load(home, ty=Ty.W)
+    home = e.meet
+    not_same, slow, done = e.cont(), e.cont(cold=True), e.cont()
+    b.store(MirConst(0 if op.negate else 1), home, ty=Ty.W)
+    b.jnz(b.cmp('ceql', lhs, rhs, ty=Ty.W), done, not_same)
+    b.block(not_same)
+    b.store(MirConst(1 if op.negate else 0), home, ty=Ty.W)
+    l0 = b.load(b.add(lhs, _OBJ.unicode_length_offset), ty=Ty.L)
+    l1 = b.load(b.add(rhs, _OBJ.unicode_length_offset), ty=Ty.L)
+    b.jnz(b.cmp('ceql', l0, l1, ty=Ty.W), slow, done)
+    b.block(slow, cold=True)
+    equal = check.not_none(b.call(e.helper('_PyUnicode_Equal'), [(Ty.L, lhs), (Ty.L, rhs)], ty=Ty.W))
+    b.store(b.cmp('ceqw' if op.negate else 'cnew', equal, 0, ty=Ty.W), home, ty=Ty.W)
+    b.jmp(done)
+    b.block(done)
+    return b.load(home, ty=Ty.W)
 
 
 @lowers(GuardCell)
@@ -152,8 +234,65 @@ def _dict_get(e: Emitter, op: DictGet) -> MirValue | None:
 @lowers(Contains)
 def _contains(e: Emitter, op: Contains) -> MirValue | None:
     b = e.b
-    needle, haystack = e.obj(op.args[0]), e.obj(op.args[1])
+    needle_v, haystack_v = op.args[0], op.args[1]
+    needle, haystack = e.obj(needle_v), e.obj(haystack_v)
     if op.kind is str:
+        if isinstance(haystack_v, Const) and type(haystack_v.obj) is str:
+            hs = haystack_v.obj
+            lo_mask = 0
+            hi_mask = 0
+            for c in hs:
+                oc = ord(c)
+                if oc < 64:
+                    lo_mask |= 1 << oc
+                elif oc < 128:
+                    hi_mask |= 1 << (oc - 64)
+            # Fast path for 1-char compact-ASCII needle via 128-bit compile-time ASCII bitmask (zero C call!).
+            home = e.meet
+            check_ascii, fast, slow, done = e.cont(), e.cont(), e.cont(cold=True), e.cont()
+            nlen = b.load(b.add(needle, _OBJ.unicode_length_offset), ty=Ty.L)
+            b.jnz(b.cmp('ceql', nlen, 1, ty=Ty.W), check_ascii, slow)
+            b.block(check_ascii)
+            b.jnz(_is_compact_ascii(e, needle), fast, slow)
+            b.block(fast)
+            if lo_mask == 0 and hi_mask == 0:
+                b.store(MirConst(1 if op.negate else 0), home, ty=Ty.W)
+                b.jmp(done)
+            else:
+                ch = b.load(b.add(needle, _OBJ.ascii_object_size), ty=Ty.W, op='loadub')
+                if hi_mask == 0:
+                    in_lo = e.cont()
+                    b.store(MirConst(1 if op.negate else 0), home, ty=Ty.W)
+                    b.jnz(b.cmp('cultw', ch, 64, ty=Ty.W), in_lo, done)
+                    b.block(in_lo)
+                    bit = b.and_(b.shr(b.copy(_i64(lo_mask)), ch), 1)
+                    b.store(b.cmp('ceql' if op.negate else 'cnel', bit, 0, ty=Ty.W), home, ty=Ty.W)
+                    b.jmp(done)
+                elif lo_mask == 0:
+                    in_hi = e.cont()
+                    b.store(MirConst(1 if op.negate else 0), home, ty=Ty.W)
+                    b.jnz(b.cmp('cugew', ch, 64, ty=Ty.W), in_hi, done)
+                    b.block(in_hi)
+                    bit = b.and_(b.shr(b.copy(_i64(hi_mask)), b.sub(ch, 64, ty=Ty.W)), 1)
+                    b.store(b.cmp('ceql' if op.negate else 'cnel', bit, 0, ty=Ty.W), home, ty=Ty.W)
+                    b.jmp(done)
+                else:
+                    in_lo, in_hi = e.cont(), e.cont()
+                    b.jnz(b.cmp('cultw', ch, 64, ty=Ty.W), in_lo, in_hi)
+                    b.block(in_lo)
+                    bit_lo = b.and_(b.shr(b.copy(_i64(lo_mask)), ch), 1)
+                    b.store(b.cmp('ceql' if op.negate else 'cnel', bit_lo, 0, ty=Ty.W), home, ty=Ty.W)
+                    b.jmp(done)
+                    b.block(in_hi)
+                    bit_hi = b.and_(b.shr(b.copy(_i64(hi_mask)), b.sub(ch, 64, ty=Ty.W)), 1)
+                    b.store(b.cmp('ceql' if op.negate else 'cnel', bit_hi, 0, ty=Ty.W), home, ty=Ty.W)
+                    b.jmp(done)
+            b.block(slow, cold=True)
+            rc = check.not_none(b.call(e.helper('paal_contains_str'), [(Ty.L, haystack), (Ty.L, needle)], ty=Ty.W))
+            b.store(b.cmp('ceqw' if op.negate else 'cnew', rc, 0, ty=Ty.W), home, ty=Ty.W)
+            b.jmp(done)
+            b.block(done)
+            return b.load(home, ty=Ty.W)
         rc = check.not_none(b.call(e.helper('paal_contains_str'), [(Ty.L, haystack), (Ty.L, needle)], ty=Ty.W))
     elif op.kind is frozenset:
         rc = check.not_none(b.call(
@@ -176,8 +315,28 @@ def _item(e: Emitter, op: Item) -> MirValue | None:
     # The runtime's (helpers.cc): the bounds, the index from the end, and - a list's - the read another thread may
     # be racing, in one place for every site; a counted reference, or nothing where the interpreter is to answer.
     b = e.b
-    item = check.not_none(b.call(
-        e.helper(_ITEMS[op.kind]), [(Ty.L, e.obj(op.args[0])), (Ty.L, e.val(op.args[1]))], ty=Ty.L))
+    obj, idx = e.obj(op.args[0]), e.val(op.args[1])
+    if op.kind is str:
+        # Inline compact-ASCII fast path: 0 <= idx < length and compact ASCII -> immortal ASCII singleton.
+        home = e.meet
+        check_ascii, fast, slow, done = e.cont(), e.cont(), e.cont(cold=True), e.cont()
+        length = b.load(b.add(obj, _OBJ.unicode_length_offset), ty=Ty.L)
+        b.jnz(b.cmp('cultl', idx, length, ty=Ty.W), check_ascii, slow)
+        b.block(check_ascii)
+        b.jnz(_is_compact_ascii(e, obj), fast, slow)
+        b.block(fast)
+        ch = b.load(b.add(b.add(obj, _OBJ.ascii_object_size), idx), ty=Ty.L, op='loadub')
+        singleton = b.add(_OBJ.ascii_strings_addr, b.mul(ch, _OBJ.ascii_strings_stride))
+        b.store(b.or_(singleton, _OBJ.stackref_tag_deferred), home, ty=Ty.L)
+        b.jmp(done)
+        b.block(slow, cold=True)
+        item = check.not_none(b.call(e.helper('paal_str_item'), [(Ty.L, obj), (Ty.L, idx)], ty=Ty.L))
+        e.must(b.cmp('cnel', item, 0, ty=Ty.W), check.not_none(op.state))
+        b.store(b.sr_steal(item), home, ty=Ty.L)
+        b.jmp(done)
+        b.block(done)
+        return b.load(home, ty=Ty.L)
+    item = check.not_none(b.call(e.helper(_ITEMS[op.kind]), [(Ty.L, obj), (Ty.L, idx)], ty=Ty.L))
     e.must(b.cmp('cnel', item, 0, ty=Ty.W), check.not_none(op.state))
     return b.sr_steal(item)
 
@@ -246,6 +405,22 @@ def _list_append(e: Emitter, op: ListAppend) -> MirValue | None:
     return None
 
 
+@lowers(ListExtend)
+def _list_extend(e: Emitter, op: ListExtend) -> MirValue | None:
+    b = e.b
+    lst, seq = op.args
+    rc = check.not_none(b.call(
+        e.helper('paal_list_extend_seq'),
+        [(Ty.L, e.obj(lst)), (Ty.L, e.obj(seq))],
+        ty=Ty.W,
+    ))
+    not_oom = e.cont()
+    b.jnz(b.cmp('csltw', rc, 0, ty=Ty.W), e.oom(), not_oom)
+    b.block(not_oom)
+    e.must(b.cmp('ceqw', rc, 0, ty=Ty.W), check.not_none(op.state))
+    return None
+
+
 @lowers(StoreListInt)
 def _store_list_int(e: Emitter, op: StoreListInt) -> MirValue | None:
     b = e.b
@@ -257,6 +432,19 @@ def _store_list_int(e: Emitter, op: StoreListInt) -> MirValue | None:
     ))
     e.must(b.cmp('cnel', old, 0, ty=Ty.W), check.not_none(op.state))
     return b.sr_steal(old)
+
+
+@lowers(StoreDictItem)
+def _store_dict_item(e: Emitter, op: StoreDictItem) -> MirValue | None:
+    b = e.b
+    dct, key, val = op.args
+    ok = check.not_none(b.call(
+        e.helper('paal_store_subscr_dict_pure_keep'),
+        [(Ty.L, e.obj(dct)), (Ty.L, e.obj(key)), (Ty.L, _steal_ref(e, val, op.owned)), (Ty.L, e.meet)],
+        ty=Ty.W,
+    ))
+    e.must(ok, check.not_none(op.state))
+    return b.load(e.meet, ty=Ty.L)
 
 
 @lowers(GuardTupleLen)
