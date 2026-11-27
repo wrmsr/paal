@@ -587,6 +587,17 @@ class UnboxFloat(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True)
+class UnboxNumber(Op):
+    """args[0]'s value as a double when it is an exact float or compact int; else leave through `state`."""
+
+    rep: Rep | None = Rep.FLOAT
+
+    ARG_REPS = (Rep.REF,)
+    LEAVES = True
+    MEETS = True
+
+
+@dc.dataclass(eq=False, kw_only=True)
 class IntToFloat(Op):
     rep: Rep | None = Rep.FLOAT
 
@@ -617,10 +628,28 @@ class BoxBool(Op):
 
 @dc.dataclass(eq=False, kw_only=True)
 class IntBinary(Op):
-    """`op` ('add', 'sub', 'mul') of two machine ints; a result out of the compact range leaves through `state`."""
+    """`op` ('add', 'sub', 'mul', ...) of two machine ints; out-of-range results leave through `state`."""
 
     op: str
     rep: Rep | None = Rep.INT
+
+    def attrs(self) -> str:
+        return self.op
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class IntBitop(Op):
+    """
+    Pure C 64-bit signed integer bitwise/shift op (`and`, `or`, `xor`, `lshift`, `rshift`) on exact `int` REFs,
+    handling 32-bit / 2-digit values (>= 2**30) without deopting; leaves through `state` on non-int or >63-bit overflow.
+    """
+
+    op: str
+    rep: Rep | None = Rep.REF
+    type: type | None = int
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+    LEAVES = True
 
     def attrs(self) -> str:
         return self.op
@@ -690,6 +719,80 @@ class StrConcat(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True)
+class BytesConcat(Op):
+    """`args[0] + args[1]` of two exact `bytes` objects via `paal_bytes_concat`. Pure C; runs no Python."""
+
+    rep: Rep | None = Rep.REF
+    type: type | None = bytes
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class BytesEqual(Op):
+    """Whether two exact `bytes` objects are equal (`negate`: not equal). Pure C; runs no Python."""
+
+    negate: bool = False
+    rep: Rep | None = Rep.BOOL
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+
+    def attrs(self) -> str:
+        return 'ne' if self.negate else 'eq'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class TupleEqual(Op):
+    """
+    Whether two exact `tuple` objects are equal (`negate`: not equal) when elements support pure C equality;
+    leaves through `state` on any uncertain element comparison. Runs no Python.
+    """
+
+    negate: bool = False
+    rep: Rep | None = Rep.BOOL
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return 'ne' if self.negate else 'eq'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Tuple2Eq(Op):
+    """
+    Whether virtual 2-tuple `(args[0], args[1])` equals exact `tuple` `args[2]` (`negate`: not equal),
+    eliminating `BuildTuple 2` allocation. Leaves through `state` on uncertain element comparison.
+    """
+
+    negate: bool = False
+    rep: Rep | None = Rep.BOOL
+
+    ARG_REPS = (Rep.REF, Rep.REF, Rep.REF)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return 'ne' if self.negate else 'eq'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class ListSlice(Op):
+    """
+    `args[0][args[1]:args[2]]` for an exact `list` and machine ints (`none_mask`: bit 0 = start None, bit 1 = stop
+    None). Pure C; runs no Python.
+    """
+
+    none_mask: int = 0
+    rep: Rep | None = Rep.REF
+    type: type | None = list
+
+    ARG_REPS = (Rep.REF, Rep.INT, Rep.INT)
+
+    def attrs(self) -> str:
+        return f'mask={self.none_mask}' if self.none_mask else ''
+
+
+@dc.dataclass(eq=False, kw_only=True)
 class Truth(Op):
     """
     Whether args[0] - exactly a `kind`, by a guard before it - is true, read where its type keeps the answer: a
@@ -737,6 +840,56 @@ class BytesItem(Op):
     rep: Rep | None = Rep.INT
 
     ARG_REPS = (Rep.REF, Rep.INT)
+    LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class ArrayDoubleItem(Op):
+    """
+    `args[0][args[1]]` for `array.array('d')` and a machine int: returns the element as an unboxed `Rep.FLOAT` via the
+    buffer protocol, or leaves through `state` on non-'d' format or out-of-bounds. Runs no Python.
+    """
+
+    rep: Rep | None = Rep.FLOAT
+
+    ARG_REPS = (Rep.REF, Rep.INT)
+    LEAVES = True
+    MEETS = True
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class StoreArrayDouble(Op):
+    """
+    `args[0][args[1]] = args[2]` for `array.array('d')`, a machine int, and an unboxed `Rep.FLOAT`: writes directly
+    through the buffer protocol, or leaves through `state` on non-'d' format, read-only buffer, or out-of-bounds.
+    """
+
+    ARG_REPS = (Rep.REF, Rep.INT, Rep.FLOAT)
+    LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class ArrayIntItem(Op):
+    """
+    `args[0][args[1]]` for integer `array.array` and a machine int: returns the element as an unboxed compact
+    `Rep.INT` via the buffer protocol, or leaves through `state` on non-integer format, overflow, or out-of-bounds.
+    """
+
+    rep: Rep | None = Rep.INT
+
+    ARG_REPS = (Rep.REF, Rep.INT)
+    LEAVES = True
+    MEETS = True
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class StoreArrayInt(Op):
+    """
+    `args[0][args[1]] = args[2]` for integer (or `'d'`) `array.array`, a machine int, and a machine int: writes
+    directly through the buffer protocol, or leaves through `state` on incompatible format, range, or out-of-bounds.
+    """
+
+    ARG_REPS = (Rep.REF, Rep.INT, Rep.INT)
     LEAVES = True
 
 
@@ -1384,6 +1537,40 @@ class BuildList(Op):
 
     def attrs(self) -> str:
         return str(len(self.args))
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class MakeGen1(Op):
+    """
+    Direct in-place creation of a 1-arg (`self`) generator for a guarded `__iter__` generator function (e.g.
+    `GET_YIELD_FROM_ITER` / `GET_ITER` on a class whose `__iter__` is a plain generator). Pure C; leaves through
+    `state` if the generator code is not ready or monitored.
+    """
+
+    func: ta.Any = None
+    state_addr: int = 0
+    rep: Rep | None = Rep.REF
+    type: type | None = types.GeneratorType
+
+    ARG_REPS = (Rep.REF,)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        name = getattr(self.func, '__qualname__', '?')
+        return f'{name}'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class SetFuncAttr(Op):
+    """SET_FUNCTION_ATTRIBUTE (args=[func, attr]): installs `attr` into `func` by `oparg`, stealing `attr` if owned."""
+
+    oparg: int = 0
+    owned: bool = False
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+
+    def attrs(self) -> str:
+        return str(self.oparg)
 
 
 @dc.dataclass(eq=False, kw_only=True)

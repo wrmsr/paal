@@ -30,6 +30,7 @@ What the walk keeps true:
   arithmetic (the profile's word) is taken to be a machine number all the way round; an edge that brings it as
   anything else unboxes it there, behind a guard that leaves to the interpreter at the loop's first instruction.
 """
+import array as _array
 import dataclasses as dc
 import sys
 import types
@@ -67,6 +68,8 @@ from ..ir.ops import BoxInt
 from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
+from ..ir.ops import BytesConcat
+from ..ir.ops import BytesEqual
 from ..ir.ops import CheckBreaker
 from ..ir.ops import Close
 from ..ir.ops import Compare
@@ -86,13 +89,16 @@ from ..ir.ops import GuardIs
 from ..ir.ops import GuardNoFrameObject
 from ..ir.ops import GuardType
 from ..ir.ops import IntBinary
+from ..ir.ops import IntBitop
 from ..ir.ops import IntCompare
 from ..ir.ops import IntToFloat
 from ..ir.ops import IsNone
 from ..ir.ops import IsSame
 from ..ir.ops import IsTrue
+from ..ir.ops import IsTypeVersion
 from ..ir.ops import Landing
 from ..ir.ops import Length
+from ..ir.ops import ListSlice
 from ..ir.ops import LoadField
 from ..ir.ops import LoadLocal
 from ..ir.ops import LoadStack
@@ -102,13 +108,16 @@ from ..ir.ops import Null
 from ..ir.ops import Op
 from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
+from ..ir.ops import SetFuncAttr
 from ..ir.ops import StoreLocal
 from ..ir.ops import StrConcat
 from ..ir.ops import StrEqual
 from ..ir.ops import StrSlice
 from ..ir.ops import SwapLocal
+from ..ir.ops import TupleEqual
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
+from ..ir.ops import UnboxNumber
 from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualTuple
@@ -176,7 +185,17 @@ _CO_VARKEYWORDS = 0x08
 
 # BINARY_OP's oparg (the NB_ codes, in place or not) -> the operation
 _ARITH: ta.Mapping[int, str] = {0: 'add', 13: 'add', 10: 'sub', 23: 'sub', 5: 'mul', 18: 'mul', 11: 'div', 24: 'div'}
+_INT_ONLY_OPS: ta.Mapping[int, str] = {
+    1: 'and', 14: 'and',
+    7: 'or', 20: 'or',
+    12: 'xor', 25: 'xor',
+    3: 'lshift', 16: 'lshift',
+    9: 'rshift', 22: 'rshift',
+    2: 'floordiv', 15: 'floordiv',
+    6: 'mod', 19: 'mod',
+}
 _INT_ARITH = frozenset({'add', 'sub', 'mul'})
+_INT_BINARY_OPS = _INT_ARITH | frozenset(_INT_ONLY_OPS.values())
 _COMPARE: ta.Mapping[int, str] = {0: 'lt', 1: 'le', 2: 'eq', 3: 'ne', 4: 'gt', 5: 'ge'}
 _IDENTITY_EQ_TYPES: tuple[type, ...] = (type, type(None), types.FunctionType, types.ModuleType, object)
 
@@ -235,6 +254,7 @@ _SPECULATED = frozenset({
     'BUILD_MAP',
     'LIST_EXTEND',
     'TO_BOOL',
+    'GET_YIELD_FROM_ITER',
     'UNPACK_SEQUENCE',
 })
 
@@ -593,6 +613,7 @@ class Lifter(Lifting):
             ctor_inst: Value | None = None,
             extra_drop: Value | None = None,
             swap_pair: bool = False,
+            rotate_setitem: bool = False,
             discard_result: bool = False,
             guard_self: tuple[Value, type, int] | None = None,
             guard_prop: tuple[object, int, int, int, object] | None = None,
@@ -602,7 +623,7 @@ class Lifter(Lifting):
             kwnames=kwnames, explicit_args=explicit_args,
             bound_self=bound_self, bound_self_val=bound_self_val,
             ctor_inst=ctor_inst, extra_drop=extra_drop,
-            swap_pair=swap_pair, discard_result=discard_result,
+            swap_pair=swap_pair, rotate_setitem=rotate_setitem, discard_result=discard_result,
             guard_self=guard_self, guard_prop=guard_prop,
         )
 
@@ -634,6 +655,55 @@ class Lifter(Lifting):
 
     def int_of(self, entry: Entry, state: FrameState) -> Value:
         return self._int_of(entry, state)
+
+    def number_val(self, entry: Entry, known: type | None, state: FrameState) -> Value:
+        return self._number_val(entry, known, state)
+
+    def array_elem_kind(self, instr: DecodedInstr) -> type:
+        return self._array_elem_kind(instr)
+
+    def _array_elem_kind(self, instr: DecodedInstr) -> type:
+        """Infer whether `array.array[i]` at `instr` produces `int` or `float` from its downstream consumer."""
+
+        site = self._site(instr)
+        if site is None:
+            return float
+        block, idx = site
+        depth = 0
+        for nxt in block.instrs[idx + 1:]:
+            oi = nxt.opinfo
+            pops = oi.pops(nxt.oparg)
+            if depth < pops:
+                pos = pops - 1 - depth
+                name = oi.name
+                if name == 'BINARY_OP':
+                    if nxt.oparg == SUBSCR and pos == 1:
+                        return int
+                    op = _ARITH.get(nxt.oparg)
+                    if op == 'div':
+                        return float
+                    prof = self._profile.operand_types(nxt.offset)
+                    if prof is not None and len(prof) == 2:
+                        if float in prof:
+                            return float
+                        if prof[pos] is int:
+                            return int
+                elif name == 'STORE_SUBSCR' and pos == 2:
+                    return int
+                elif name == 'COMPARE_OP':
+                    prof = self._profile.operand_types(nxt.offset)
+                    if prof is not None and len(prof) == 2:
+                        if float in prof:
+                            return float
+                        if prof[pos] is int:
+                            return int
+                elif name == 'CALL':
+                    cal = self._profile.read(Callees, nxt.offset)
+                    if cal is not None and cal.kind == 'class' and cal.cls is range:
+                        return int
+                return float
+            depth = depth - pops + oi.pushes(nxt.oparg)
+        return float
 
     def release(
             self,
@@ -888,14 +958,33 @@ class Lifter(Lifting):
         if at == 0:
             return None
         prev = self._ordered[at - 1]
-        if prev.opinfo.name != 'BINARY_OP' or (op := _ARITH.get(prev.oparg)) is None:
+        if prev.opinfo.name != 'BINARY_OP':
+            return None
+        if prev.oparg == SUBSCR:
+            seen = self._profile.operand_types(prev.offset)
+            if seen is not None and len(seen) == 2 and seen[0] is _array.array and seen[1] is int:
+                return Rep.INT if self._array_elem_kind(prev) is int else Rep.FLOAT
+            return None
+        op = _ARITH.get(prev.oparg)
+        if op is None:
+            if _INT_ONLY_OPS.get(prev.oparg) in ('floordiv', 'mod'):
+                seen = self._profile.operand_types(prev.offset)
+                if seen is not None and len(seen) == 2 and seen[0] is int and seen[1] is int:
+                    return Rep.INT
             return None
         seen = self._profile.operand_types(prev.offset)
-        if seen is None or len(seen) != 2 or not set(seen) <= {int, float}:
+        if seen is None or len(seen) != 2:
             return None
-        if float in seen:
-            return Rep.FLOAT
-        return Rep.INT if op in _INT_ARITH else None
+        if set(seen) <= {int, float}:
+            if float in seen or op == 'div':
+                return Rep.FLOAT
+            return Rep.INT if op in _INT_ARITH else None
+        nums = self._profile.operand_numbers(prev.offset)
+        if nums is not None and len(nums) == 2 and (seen[0] in (int, float) or nums[0]) and \
+                (seen[1] in (int, float) or nums[1]):
+            if op == 'div' or float in seen:
+                return Rep.FLOAT
+        return None
 
     def _scan_loops(self, order: list[DecodedBlock]) -> None:
         """
@@ -1151,6 +1240,14 @@ class Lifter(Lifting):
         if twin is not None:
             return twin
         if taken_for is int:  # (a mixed operation's int operand: exactly a double, in the compact range)
+            if isinstance(v, Const) and type(v.obj) is int:
+                try:
+                    fobj = float(v.obj)
+                except OverflowError:
+                    pass
+                else:
+                    self._graph.pins.append(fobj)
+                    return self._emit(ConstFloat(obj=fobj))
             return self._int_to_float(self._int_of(entry, state))
         if isinstance(v, Const) and type(v.obj) is float:
             twin = self._emit(ConstFloat(obj=v.obj))
@@ -1158,6 +1255,37 @@ class Lifter(Lifting):
             twin = self._emit(UnboxFloat(args=[v], state=state))
         self._state.floats[v] = twin
         return twin
+
+    def _number_val(self, entry: Entry, known: type | None, state: FrameState) -> Value:
+        """Unbox an operand that may be either exact `float` or compact `int` into a `Rep.FLOAT`."""
+
+        v = entry.value
+        if v.rep is Rep.FLOAT:
+            return v
+        if v.rep is Rep.INT:
+            return self._int_to_float(v)
+        if v in self._state.floats:
+            return self._state.floats[v]
+        if v in self._state.ints:
+            return self._int_to_float(self._state.ints[v])
+        if known is int:
+            return self._float_of(entry, int, state)
+        if known is float:
+            return self._float_of(entry, float, state)
+        if isinstance(v, Const):
+            if type(v.obj) is float:
+                twin: Value = self._emit(ConstFloat(obj=v.obj))
+                self._state.floats[v] = twin
+                return twin
+            if type(v.obj) is int:
+                try:
+                    fobj = float(v.obj)
+                except OverflowError:
+                    pass
+                else:
+                    self._graph.pins.append(fobj)
+                    return self._emit(ConstFloat(obj=fobj))
+        return self._emit(UnboxNumber(args=[v], state=state))
 
     def _release_number(self, entry: Entry) -> None:
         if entry.owned and entry.value.rep is Rep.REF:
@@ -1463,10 +1591,88 @@ class Lifter(Lifting):
         else:
             self._release(instr, [entry.value])
 
+    def _polymorphic_number_binary(
+            self,
+            instr: DecodedInstr,
+            op: str,
+            left: Entry,
+            right: Entry,
+            lt: type | None,
+            rt: type | None,
+    ) -> bool:
+        """Polymorphic `int | float` `+`, `-`, `*` preserving exact Python result type (`int` iff both `int`)."""
+
+        fver = _rt.type_version(float)
+        if not fver:
+            return False
+        if any(
+                e.value.rep is not Rep.REF or e.local is not None or
+                isinstance(e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+                for e, t in ((left, lt), (right, rt))
+                if t is None
+        ):
+            return False
+        arms: list[tuple[ta.Callable[[], Value] | None, ta.Callable[[], bool], str]] = []
+        if lt is None:
+            def cond_left() -> Value:
+                self.pin(float)
+                return self._emit(IsTypeVersion(args=[left.value], cls=float, version=fver))
+
+            def arm_left_float() -> bool:
+                st_arm = self._state
+                st_arm.types[left.value] = TypeFact(float, fver)
+                s = self._frame_state(instr)
+                al, ar = st_arm.stack[-2], st_arm.stack[-1]
+                lv = self._float_of(al, float, s)
+                rv = self._number_val(ar, rt, s)
+                res = self._emit(FloatBinary(op=op, args=[lv, rv], state=s))
+                del st_arm.stack[-2:]
+                self._release_number(al)
+                self._release_number(ar)
+                st_arm.stack.append(Entry(res))
+                return True
+
+            arms.append((cond_left, arm_left_float, f'num {op} lf'))
+        if rt is None:
+            def cond_right() -> Value:
+                self.pin(float)
+                return self._emit(IsTypeVersion(args=[right.value], cls=float, version=fver))
+
+            def arm_right_float() -> bool:
+                st_arm = self._state
+                st_arm.types[right.value] = TypeFact(float, fver)
+                s = self._frame_state(instr)
+                al, ar = st_arm.stack[-2], st_arm.stack[-1]
+                lv = self._int_to_float(self._int_of(al, s))
+                rv = self._float_of(ar, float, s)
+                res = self._emit(FloatBinary(op=op, args=[lv, rv], state=s))
+                del st_arm.stack[-2:]
+                self._release_number(al)
+                self._release_number(ar)
+                st_arm.stack.append(Entry(res))
+                return True
+
+            arms.append((cond_right, arm_right_float, f'num {op} rf'))
+
+        def arm_both_int() -> bool:
+            st_arm = self._state
+            s = self._frame_state(instr)
+            al, ar = st_arm.stack[-2], st_arm.stack[-1]
+            res = self._emit(IntBinary(op=op, args=[self._int_of(al, s), self._int_of(ar, s)], state=s))
+            del st_arm.stack[-2:]
+            self._release_number(al)
+            self._release_number(ar)
+            st_arm.stack.append(Entry(res))
+            return True
+
+        arms.append((None, arm_both_int, f'num {op} ii'))
+        return self.split_polymorphic(arms, join_note=f'num {op} join')
+
     def _binary_op(self, instr: DecodedInstr) -> None:
         st = self._state
         op = _ARITH.get(instr.oparg)
-        if op is None:
+        int_only = _INT_ONLY_OPS.get(instr.oparg) if op is None else None
+        if op is None and int_only is None:
             if instr.oparg != SUBSCR or not self._builtins.subscript(instr):
                 self._as_itself(instr)
             return
@@ -1475,10 +1681,60 @@ class Lifter(Lifting):
         lt, rt = self._guess(left, profiled[0]), self._guess(right, profiled[1])
         state = self._frame_state(instr)
         result: Value
+        if int_only is not None:
+            if lt is int and rt is int:
+                if int_only in ('floordiv', 'mod'):
+                    result = self._emit(IntBinary(
+                        op=int_only, args=[self._int_of(left, state), self._int_of(right, state)], state=state))
+                    del st.stack[-2:]
+                    self._release_number(left)
+                    self._release_number(right)
+                    st.stack.append(Entry(result))
+                    return
+                # Bitwise/shift ops frequently carry 32-bit unsigned ints (>= 2**30, e.g. AES/hashing).
+                # Use inline compact IntBinary only when inputs are already proven compact ints (and lshift <= 16);
+                # otherwise emit pure-C 64-bit IntBitop which handles 1- and 2-digit PyLongs with zero deopts.
+                l_compact = (
+                    left.value.rep is Rep.INT or left.value in st.ints or
+                    (isinstance(left.value, Const) and type(left.value.obj) is int and
+                     -_COMPACT_LIMIT < left.value.obj < _COMPACT_LIMIT)
+                )
+                r_compact = (
+                    right.value.rep is Rep.INT or right.value in st.ints or
+                    (isinstance(right.value, Const) and type(right.value.obj) is int and
+                     -_COMPACT_LIMIT < right.value.obj < _COMPACT_LIMIT)
+                )
+                safe_lshift = (
+                    int_only != 'lshift' or (
+                        isinstance(right.value, Const) and type(right.value.obj) is int and
+                        0 <= right.value.obj <= 16
+                    ) or (
+                        isinstance(right.value, ConstInt) and 0 <= right.value.value <= 16
+                    )
+                )
+                if l_compact and (r_compact or int_only == 'rshift') and safe_lshift:
+                    result = self._emit(IntBinary(
+                        op=int_only, args=[self._int_of(left, state), self._int_of(right, state)], state=state))
+                    del st.stack[-2:]
+                    self._release_number(left)
+                    self._release_number(right)
+                    st.stack.append(Entry(result))
+                    return
+                lb = self._boxed(left)
+                rb = self._boxed(right)
+                res_b = self._emit(IntBitop(op=int_only, args=[lb.value, rb.value], state=state))
+                del st.stack[-2:]
+                self._release_number(lb)
+                self._release_number(rb)
+                st.stack.append(Entry(res_b, owned=True))
+                return
+            self._as_itself(instr)
+            return
+        op = check.not_none(op)
         if lt is int and rt is int and op in _INT_ARITH:
             result = self._emit(IntBinary(
                 op=op, args=[self._int_of(left, state), self._int_of(right, state)], state=state))
-        elif {lt, rt} <= {int, float} and float in (lt, rt):
+        elif {lt, rt} <= {int, float} and (float in (lt, rt) or op == 'div'):
             result = self._emit(FloatBinary(
                 op=op, args=[self._float_of(left, lt, state), self._float_of(right, rt, state)], state=state))
         elif op == 'add' and lt is str and rt is str and not self._observed and self._strs(left, right, state):
@@ -1488,6 +1744,37 @@ class Lifter(Lifting):
             self._release_number(right)
             st.stack.append(Entry(res, owned=True))
             return
+        elif op == 'add' and lt is bytes and rt is bytes and not self._observed and \
+                self._exact_pair(left, right, bytes, state):
+            res = self._emit(BytesConcat(args=[left.value, right.value]))
+            del st.stack[-2:]
+            self._release_number(left)
+            self._release_number(right)
+            st.stack.append(Entry(res, owned=True))
+            return
+        elif (
+                (nums := self._profile.operand_numbers(instr.offset)) is not None and
+                len(nums) == 2 and
+                (lt in (int, float) or nums[0]) and (rt in (int, float) or nums[1]) and
+                all(
+                    e.value.rep in (Rep.INT, Rep.FLOAT) or (
+                        e.value.rep is Rep.REF and e.local is None and
+                        not isinstance(e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+                    )
+                    for e in (left, right)
+                )
+        ):
+            if op == 'div' or lt is float or rt is float:
+                result = self._emit(FloatBinary(
+                    op=op,
+                    args=[self._number_val(left, lt, state), self._number_val(right, rt, state)],
+                    state=state,
+                ))
+            elif self._polymorphic_number_binary(instr, op, left, right, lt, rt):
+                return
+            else:
+                self._as_itself(instr)
+                return
         else:
             self._as_itself(instr)
             return
@@ -1507,7 +1794,8 @@ class Lifter(Lifting):
         ):
             return False
         profiled = self._profile.operand_types(instr.offset) or (None, None, None)
-        if self._guess(container, profiled[0]) is not str:
+        cls = self._guess(container, profiled[0])
+        if cls not in (str, list):
             return False
         start_none = isinstance(start.value, Const) and start.value.obj is None
         stop_none = isinstance(stop.value, Const) and stop.value.obj is None
@@ -1515,18 +1803,23 @@ class Lifter(Lifting):
         sp_t = None if stop_none else self._guess(stop, profiled[2])
         if (not start_none and st_t is not int) or (not stop_none and sp_t is not int):
             return False
-        ver = _rt.type_version(str)
+        ver = _rt.type_version(cls)
         if not ver:
             return False
         state = self._frame_state(instr)
-        if self._type_of(container) is not str:
-            self._guard_type(container.value, str, ver, state)
+        if self._type_of(container) is not cls:
+            self._guard_type(container.value, cls, ver, state)
         start_v = self._emit(ConstInt(value=0)) if start_none else self._int_of(start, state)
-        stop_v = (
-            self._emit(Length(kind=str, args=[container.value], state=state))
-            if stop_none else self._int_of(stop, state)
-        )
-        res = self._emit(StrSlice(args=[container.value, start_v, stop_v]))
+        if cls is str:
+            stop_v = (
+                self._emit(Length(kind=str, args=[container.value], state=state))
+                if stop_none else self._int_of(stop, state)
+            )
+            res: Value = self._emit(StrSlice(args=[container.value, start_v, stop_v]))
+        else:
+            stop_v = self._emit(ConstInt(value=0)) if stop_none else self._int_of(stop, state)
+            none_mask = (1 if start_none else 0) | (2 if stop_none else 0)
+            res = self._emit(ListSlice(args=[container.value, start_v, stop_v], none_mask=none_mask))
         del st.stack[-3:]
         st.stack.append(Entry(res, owned=True))
         if container.owned:
@@ -1563,10 +1856,35 @@ class Lifter(Lifting):
         elif cond is not None and {lt, rt} <= {int, float} and float in (lt, rt):
             result = self._emit(FloatCompare(
                 cond=cond, args=[self._float_of(left, lt, state), self._float_of(right, rt, state)]))
+        elif (
+                cond is not None and
+                (nums := self._profile.operand_numbers(instr.offset)) is not None and
+                len(nums) == 2 and
+                (lt in (int, float) or nums[0]) and (rt in (int, float) or nums[1]) and
+                all(
+                    e.value.rep in (Rep.INT, Rep.FLOAT) or (
+                        e.value.rep is Rep.REF and e.local is None and
+                        not isinstance(e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+                    )
+                    for e in (left, right)
+                )
+        ):
+            result = self._emit(FloatCompare(
+                cond=cond,
+                args=[self._number_val(left, lt, state), self._number_val(right, rt, state)],
+            ))
         elif cond in ('eq', 'ne') and lt is str and rt is str and self._strs(left, right, state):
             # two strs, equal or not (docs/86): a flag, the operands where they are - and giving a str up runs
             # nothing
             result = self._emit(StrEqual(negate=cond == 'ne', args=[left.value, right.value]))
+        elif cond in ('eq', 'ne') and lt is bytes and rt is bytes and self._exact_pair(left, right, bytes, state):
+            result = self._emit(BytesEqual(negate=cond == 'ne', args=[left.value, right.value]))
+        elif cond in ('eq', 'ne') and lt is tuple and rt is tuple and self._exact_pair(left, right, tuple, state):
+            res_t = self._emit(TupleEqual(negate=cond == 'ne', args=[left.value, right.value], state=state))
+            del st.stack[-2:]
+            st.stack.append(Entry(res_t))
+            self._release(instr, [e.value for e in (left, right) if e.owned])
+            return
         elif (
                 cond in ('eq', 'ne') and lt is not None and lt is rt and lt not in (int, float, str) and
                 getattr(lt, '__eq__', None) is object.__eq__ and getattr(lt, '__ne__', None) is object.__ne__ and
@@ -1711,12 +2029,21 @@ class Lifter(Lifting):
     def _strs(self, left: Entry, right: Entry, state: FrameState) -> bool:
         """Hold two operands to being exactly strs - a guard for each not known to be one. False: not here."""
 
-        version = _rt.type_version(str)
-        if not version or any(e.value.rep is not Rep.REF or e.local is not None for e in (left, right)):
+        return self._exact_pair(left, right, str, state)
+
+    def _exact_pair(self, left: Entry, right: Entry, cls: type, state: FrameState) -> bool:
+        """Hold two REF operands to being exact instances of `cls`. False if unguardable."""
+
+        version = _rt.type_version(cls)
+        if not version or any(
+                e.value.rep is not Rep.REF or e.local is not None or
+                isinstance(e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+                for e in (left, right)
+        ):
             return False
         for entry in (left, right):
-            if self._type_of(entry) is not str:
-                self._guard_type(entry.value, str, version, state)
+            if self._type_of(entry) is not cls:
+                self._guard_type(entry.value, cls, version, state)
         return True
 
     def _instr(self, instr: DecodedInstr) -> None:
@@ -1795,7 +2122,11 @@ class Lifter(Lifting):
             self._pop_top(instr)
         elif name == 'COPY':
             entry = st.stack[-arg]
-            if entry.value.rep is Rep.BOOL:
+            nxt = self.next_in_block(instr)
+            value_only = (
+                nxt is not None and nxt.opinfo.name == 'COMPARE_OP' and (nxt.oparg >> 5) in _COMPARE
+            )
+            if entry.value.rep is Rep.BOOL or (entry.value.rep in NUMBERS and entry.local is None and value_only):
                 st.stack.append(Entry(entry.value))
             else:
                 # a second reference to one object: a number is made its object first
@@ -1845,6 +2176,12 @@ class Lifter(Lifting):
             pass
         elif name == 'GET_ITER' and self._builtins.get_iter(instr):
             pass
+        elif name == 'GET_YIELD_FROM_ITER' and self._builtins.get_yield_from_iter(instr):
+            pass
+        elif name == 'END_SEND' and self._end_send(instr):
+            pass
+        elif name == 'SET_FUNCTION_ATTRIBUTE' and self._set_func_attr(instr):
+            pass
         elif name == 'TO_BOOL' and (self._to_bool(instr) or self._builtins.truth(instr)):
             pass
         elif name == 'IS_OP' and self._is_op(instr):
@@ -1861,6 +2198,37 @@ class Lifter(Lifting):
             pass
         else:
             self._as_itself(instr)
+
+    def _end_send(self, instr: DecodedInstr) -> bool:
+        """END_SEND (receiver, value -- value): close the finished sub-iterator and keep value on top."""
+
+        st = self._state
+        if len(st.stack) < 2:
+            return False
+        recv = st.stack[-2]
+        if recv.value.rep is not Rep.REF or recv.local is not None:
+            return False
+        val = st.stack.pop()
+        st.stack.pop()
+        st.stack.append(val)
+        if recv.owned:
+            self._release(instr, [recv.value])
+        return True
+
+    def _set_func_attr(self, instr: DecodedInstr) -> bool:
+        """SET_FUNCTION_ATTRIBUTE (attr, func -- func): pure C install of closure/defaults/kwdefaults/annotations."""
+
+        st = self._state
+        if len(st.stack) < 2:
+            return False
+        func = st.stack[-1]
+        if func.value.rep is not Rep.REF or func.local is not None:
+            return False
+        attr = self._boxed(st.stack[-2])
+        self._emit(SetFuncAttr(args=[func.value, attr.value], oparg=instr.oparg, owned=attr.owned))
+        del st.stack[-2:]
+        st.stack.append(func)
+        return True
 
     def _format_str_noop(self, instr: DecodedInstr) -> bool:
         """FORMAT_SIMPLE / CONVERT_VALUE 1 (`!s`) on an exact `str` is a pure identity no-op."""
@@ -1901,6 +2269,25 @@ class Lifter(Lifting):
         if opname == 'BUILD_MAP' and n == 0:
             st.stack.append(Entry(self._emit(BuildEmptyDict()), owned=True))
             return True
+        if (
+                opname == 'BUILD_TUPLE' and 1 <= n <= 8 and len(st.stack) >= n and
+                not self._observed and self._recorder is None
+        ):
+            nxt = self.next_in_block(instr)
+            if nxt is not None and (
+                    (nxt.opinfo.name == 'BINARY_OP' and nxt.oparg == SUBSCR) or
+                    nxt.opinfo.name == 'STORE_SUBSCR' or
+                    (nxt.opinfo.name == 'UNPACK_SEQUENCE' and nxt.oparg == n)
+            ):
+                elems = st.stack[len(st.stack) - n:]
+                if all(
+                        not e.owned and
+                        not isinstance(e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+                        for e in elems
+                ):
+                    del st.stack[len(st.stack) - n:]
+                    st.stack.append(Entry(self._emit(VirtualTuple(args=[e.value for e in elems]))))
+                    return True
         if opname in ('BUILD_TUPLE', 'BUILD_LIST') and n <= 8 and len(st.stack) >= n:
             if n == 0:
                 made = self._emit(BuildList(args=[], owned=()))
@@ -2158,13 +2545,14 @@ class Lifter(Lifting):
             window: int,
             *,
             swap_pair: bool = False,
+            rotate_setitem: bool = False,
             discard_result: bool = False,
             guard_self: tuple[Value, type, int] | None = None,
             guard_prop: tuple[object, int, int, int, object] | None = None,
     ) -> bool:
         return self._inliner.splice(
             instr, func, nparams, window,
-            swap_pair=swap_pair, discard_result=discard_result,
+            swap_pair=swap_pair, rotate_setitem=rotate_setitem, discard_result=discard_result,
             guard_self=guard_self, guard_prop=guard_prop,
         )
 
@@ -2182,6 +2570,7 @@ class Lifter(Lifting):
             ctor_inst: Value | None = None,
             extra_drop: Value | None = None,
             swap_pair: bool = False,
+            rotate_setitem: bool = False,
             discard_result: bool = False,
             guard_self: tuple[Value, type, int] | None = None,
             guard_prop: tuple[object, int, int, int, object] | None = None,
@@ -2191,7 +2580,7 @@ class Lifter(Lifting):
             kwnames=kwnames, explicit_args=explicit_args,
             bound_self=bound_self, bound_self_val=bound_self_val,
             ctor_inst=ctor_inst, extra_drop=extra_drop,
-            swap_pair=swap_pair, discard_result=discard_result,
+            swap_pair=swap_pair, rotate_setitem=rotate_setitem, discard_result=discard_result,
             guard_self=guard_self, guard_prop=guard_prop,
         )
 
@@ -2477,7 +2866,7 @@ class Lifter(Lifting):
                 local = join.local_phis.setdefault(index, phi_of(rep))
                 if flagged:
                     st.live[index] = join.live_phis.setdefault(index, phi_of(Rep.BOOL))
-            elif bound:
+            elif bound and not flagged:
                 local = join.local_phis.setdefault(index, phi_of(Rep.REF))
             elif droppable and not looping:
                 local = SAFE
@@ -2833,6 +3222,21 @@ class Lifter(Lifting):
             self._block(block)
         return graph
 
+    def dispose(self) -> None:
+        """Break lifter <-> rule helper cycles so temporary lifting state is reclaimed immediately by refcounting."""
+
+        self._attributes = None  # type: ignore[assignment]
+        self._calls = None  # type: ignore[assignment]
+        self._leaves = None  # type: ignore[assignment]
+        self._builtins = None  # type: ignore[assignment]
+        self._inliner = None  # type: ignore[assignment]
+        self._recorder = None
+        self._joins.clear()
+        self._entry_states.clear()
+        self._blocks.clear()
+        self._phi_home.clear()
+        self._sites.clear()
+
 
 def lift(
         code: types.CodeType,
@@ -2855,10 +3259,14 @@ def lift(
         runnable: ta.Callable[[DecodedInstr], bool] | None = None,
         calls_python: ta.Callable[[DecodedInstr], bool] | None = None,
 ) -> Graph:
-    return Lifter(
+    lifter = Lifter(
         code, decoded,
         nlocalsplus=nlocalsplus, profile=profile, profiles=profiles, observed=observed, dicts=dicts,
         watched=watched, despecialize=despecialize, calls=calls, plan_callee=plan_callee, spliced=spliced,
         recording=recording, speculates=speculates,
         runnable=runnable, calls_python=calls_python,
-    ).lift()
+    )
+    try:
+        return lifter.lift()
+    finally:
+        lifter.dispose()

@@ -278,3 +278,43 @@ def spin(n):
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, old)
+
+
+def test_flagged_pending_local_join_with_materialized_arm():
+    """
+    A loop-carried local that is conditionally assigned an int inside a loop (carrying a live flag) can meet an arm
+    where that same local was materialized by a call before the loop back-edge (as in docutils StringList.get_indented).
+    The join must not form a non-null Rep.REF phi from a flagged pending local and then emit an unchecked UnboxInt.
+    """
+
+    def work(lines, block_indent):
+        indent = block_indent
+        end = 0
+        last = len(lines)
+        while end < last:
+            line = lines[end]
+            stripped = line.lstrip()
+            if not stripped:
+                pass
+            elif block_indent is None:
+                line_indent = len(line) - len(stripped)
+                if indent is None:
+                    indent = line_indent
+                else:
+                    indent = min(indent, line_indent)
+            end += 1
+        return indent, end
+
+    cases = [
+        (['  a', '    b', '  c'], None),
+        (['', '  a', ''], None),
+        (['  a', '  b'], 2),
+        (['', ''], 2),
+        (['', '  a', '    b'], None),
+    ]
+    expected = [work(*c) for c in cases]
+    with hir_session():
+        # Warm with block_indent=None first so line_indent is profiled as int and min() forces materialization.
+        drive(work, [(['  a', '    b', '  c'], None)])
+        for case, exp in zip(cases, expected):
+            assert work(*case) == exp

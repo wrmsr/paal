@@ -46,10 +46,12 @@ from ..ir.ops import LoadLocal
 from ..ir.ops import LoadStack
 from ..ir.ops import LoadTupleItem
 from ..ir.ops import MakeBoundMethod
+from ..ir.ops import MakeGen1
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Op
 from ..ir.ops import ReadGlobal
 from ..ir.ops import Resumed
+from ..ir.ops import SetFuncAttr
 from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreField
 from ..ir.ops import StoreListInt
@@ -98,6 +100,7 @@ _FRESH_OWNED_OPS = (
     LoadStack,
     LoadTupleItem,
     MakeBoundMethod,
+    MakeGen1,
     ReadGlobal,
     Resumed,
     StrConcat,
@@ -183,8 +186,13 @@ class ForwardLoads(Pass):
         repl: dict[Value, Value] = {}
         changed = False
 
-        def walk(b: Block) -> None:
-            nonlocal changed
+        stack: list[tuple[Block, list[Value] | None]] = [(order[0], None)]
+        while stack:
+            b, undo = stack.pop()
+            if undo is not None:
+                for obj in undo:
+                    seen.pop(obj, None)
+                continue
             added: list[Value] = []
             kept: list[Op] = []
             for op in b.ops:
@@ -199,12 +207,11 @@ class ForwardLoads(Pass):
                     added.append(obj)
                 kept.append(op)
             b.ops = kept
-            for child in children[b]:
-                walk(child)
-            for obj in added:
-                seen.pop(obj, None)
+            if added:
+                stack.append((b, added))
+            for child in reversed(children[b]):
+                stack.append((child, None))
 
-        walk(order[0])
         if repl:
             graph.replace(repl)
         return changed
@@ -394,6 +401,9 @@ class ForwardLoads(Pass):
                     if op.owned:
                         _kill_val(alive, op.args[1])
                     mlens.clear()
+                elif isinstance(op, SetFuncAttr):
+                    if op.owned:
+                        _kill_val(alive, op.args[1])
                 elif isinstance(op, ListExtend):
                     mlens.clear()
                 elif isinstance(op, StoreListInt):

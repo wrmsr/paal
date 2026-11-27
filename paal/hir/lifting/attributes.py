@@ -756,9 +756,19 @@ class AttributeRules:
             return False
         fact = st.types.get(owner.value)
         seen = lf.profile.operand_types(instr.offset)
-        cls = fact.cls if fact is not None else seen[1] if seen and len(seen) == 2 else None
+        cls = fact.cls if fact is not None else seen[-1] if seen else None
         if cls is None:
+            poly = lf.profile.receiver_types(instr.offset)
+            if poly is not None:
+                return self._polymorphic_store(instr, owner, poly)
             return False
+        return self._store_for(instr, cls)
+
+    def _store_for(self, instr: DecodedInstr, cls: type) -> bool:
+        lf = self._l
+        st = lf.state
+        body = lf.inline
+        owner = st.stack[-1]
         name = lf.code.co_names[instr.oparg]
         plan = plan_store(cls, name)
         if plan is None:
@@ -806,6 +816,43 @@ class AttributeRules:
         lf.release(instr, [e.value for e in (value, owner) if e.owned])
         lf.ran_python(lf.after(instr))
         return True
+
+    def _polymorphic_store(self, instr: DecodedInstr, owner: Entry, classes: tuple[type, ...]) -> bool:
+        """Polymorphic inline cache (2 to 6 types) for STORE_ATTR when Receivers recorded distinct owner types."""
+
+        if len(classes) < 2 or len(set(classes)) != len(classes):
+            return False
+        versions = tuple(_rt.type_version(c) for c in classes)
+        if not all(versions):
+            return False
+        lf = self._l
+        st = lf.state
+        name = lf.code.co_names[instr.oparg]
+        if not all(plan_store(c, name) is not None for c in classes):
+            return False
+        if lf.inline is None and not lf.observed:
+            value = st.stack[-2]
+            if value.local is not None or value.value.rep is not Rep.REF or isinstance(
+                    value.value, (VirtualTuple, VirtualEmptyDict)):
+                st.stack[-2] = lf.as_object(value)
+        elif lf.inline is None and lf.observed:
+            lf.call_out()
+            owner = st.stack[-1]
+        owner_v = owner.value
+        arms: list[tuple[ta.Callable[[], Value] | None, ta.Callable[[], bool], str]] = []
+        last_i = len(classes) - 1
+        for i, (cls, ver) in enumerate(zip(classes, versions)):
+            def make_cond(c: type = cls, v: int = ver) -> Value:
+                lf.pin(c)
+                return lf.emit(IsTypeVersion(args=[owner_v], cls=c, version=v))
+
+            def run_arm(c: type = cls, v: int = ver, checked: bool = i < last_i) -> bool:
+                if checked:
+                    lf.state.types[owner_v] = TypeFact(c, v)
+                return self._store_for(instr, c)
+
+            arms.append((make_cond if i < last_i else None, run_arm, f'store {cls.__name__}'))
+        return lf.split_polymorphic(arms, join_note='store join')
 
     def _store_in_body(self, instr: DecodedInstr, body: Inline, cls: type, plan: StorePlan) -> bool:
         """

@@ -207,13 +207,13 @@ CON_Z = Ref(RCON, 1)  # the constant 0
 # A Ref is immutable. Fixed tables share the common operands without a process-wide cache that grows with the
 # inputs or needs shared mutations between compiling threads. Larger operands get fresh, equal Refs, freed with
 # their function.
-_NTMP_REFS = 1 << 14
-_NCON_REFS = 1 << 13
-_NSLOT_REFS = 1 << 12
-_NTYPE_REFS = 1 << 6
-_NCALL_REFS = 1 << 9
-_NMEM_REFS = 1 << 10
-_NINT_REFS = 1 << 8
+_NTMP_REFS = 1 << 11
+_NCON_REFS = 1 << 9
+_NSLOT_REFS = 1 << 8
+_NTYPE_REFS = 1 << 5
+_NCALL_REFS = 1 << 7
+_NMEM_REFS = 1 << 8
+_NINT_REFS = 1 << 7
 
 _TMP_REFS = tuple(Ref(RTMP, i) for i in range(_NTMP_REFS))
 _CON_REFS = tuple(Ref(RCON, i) for i in range(_NCON_REFS))

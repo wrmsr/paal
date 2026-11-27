@@ -58,6 +58,8 @@ from ..passes.base import Pass
 from ..passes.pipelines import default_passes
 from ..profiling.hints import InterpreterHints
 from ..profiling.kinds.executions import Executions
+from ..profiling.kinds.operand_types import OperandTypes
+from ..profiling.kinds.receivers import Receivers
 from ..profiling.probes import the
 from ..profiling.profile import EmptyProfile
 from ..profiling.profile import Profile
@@ -250,12 +252,24 @@ def made_from(
             pictures[callee] = RecordedProfile(callees[callee], resolve_code=resolve_code)
         return pictures[callee]
 
-    probes = tier.probes()
+    probes = () if md.get('settled') else tier.probes()
     only: dict[str, frozenset[int]] = {}
     if (counted := md.get('counted_sites')):
         # (code made to count some of its sites' executions - docs/81)
         probes = (*probes, the(Executions))
         only[Executions.name] = frozenset(counted)
+    if (reprofile := md.get('reprofile_sites')):
+        by_probe: dict[str, set[int]] = {}
+        for off, pname in reprofile:
+            by_probe.setdefault(pname, set()).add(off)
+        if Receivers.name in by_probe:
+            if the(Receivers) not in probes:
+                probes = (*probes, the(Receivers))
+            only[Receivers.name] = frozenset(by_probe[Receivers.name])
+        if OperandTypes.name in by_probe:
+            if the(OperandTypes) not in probes:
+                probes = (*probes, the(OperandTypes))
+            only[OperandTypes.name] = frozenset(by_probe[OperandTypes.name])
     return Inputs(
         tier=tier,
         profile=(
@@ -316,6 +330,7 @@ def generate(
         passes: ta.Sequence[Pass] | None = None,
         force: Forcing | None = None,
         direct_entries: bool = False,
+        with_text: bool = True,
 ) -> Generated:
     """
     The machine code for `code` on `target` (the native one unless said - the code only runs there). Raises
@@ -357,6 +372,8 @@ def generate(
         ir = lowerer.lower()
     except UnsupportedError as e:
         raise HirUnsupportedError(e.reason, e.detail) from None
+    finally:
+        lowerer.dispose()
     # reference counts inline on the paths that are not cold, calls behind them (docs/66)
     mir = legalize(ir, helpers, inline_refcounts=INLINE_REFCOUNTS)
     if comments:
@@ -364,8 +381,22 @@ def generate(
     ops = [op for b in graph.reachable() for op in b.ops if op.rep is not None or isinstance(op, Generic)]
     generic = sum(1 for op in ops if isinstance(op, Generic))
     return Generated(
-        assemble(mir, tgt.arch), graph, format_graph(graph), len(ops) - generic, generic, lowerer.leaves,
-        lowerer.sides, lowerer.body_cells, lowerer.words, lowerer.deps if lowerer.deps.has_deps else None)
+        assemble(mir, tgt.arch), graph, format_graph(graph) if with_text else '', len(ops) - generic, generic,
+        lowerer.leaves, lowerer.sides, lowerer.body_cells, lowerer.words,
+        lowerer.deps if lowerer.deps.has_deps else None)
+
+
+def _dispose_graph(graph: Graph) -> None:
+    # Break Block <-> Terminator / Phi cycles so compiled IR is reclaimed immediately by refcounting rather than
+    # lingering as cyclic garbage for stop-the-world GC passes.
+    for block in graph.blocks:
+        block.preds.clear()
+        for phi in block.phis:
+            phi.incoming.clear()
+        block.phis.clear()
+        block.ops.clear()
+        block.term = None
+    graph.blocks.clear()
 
 
 def compile_code(
@@ -379,7 +410,7 @@ def compile_code(
     """`generate` for the native target, as executable memory and the metadata the runtime keeps with it."""
 
     tier, spliced, site_plans = made.tier, made.spliced, made.site_plans
-    gen = generate(code, made, force=force, direct_entries=direct_entries)
+    gen = generate(code, made, force=force, direct_entries=direct_entries, with_text=False)
     # Where the code can leave for the interpreter, by the instruction the interpreter then goes on from - which is
     # how the runtime counts a leave. Two kinds, told apart because what a storm at each asks for differs: a guard
     # that nothing took a frame object while Python ran (the answer is the lifter's `observed`), and everything
@@ -399,6 +430,30 @@ def compile_code(
     mem = _rt.CodeMemory(len(gen.machine))
     mem.write(0, gen.machine)
     mem.make_executable()
+    held_back = gen.graph.held_back
+    has_loop = any(b.loop for b in gen.graph.blocks)
+    observed = gen.graph.observed
+    despecialized = tuple(sorted(gen.graph.despecialized))
+    spliced_sites = tuple(sorted(gen.graph.spliced))
+    recv_probe = the(Receivers)
+    op_probe = the(OperandTypes)
+    arith_ops = frozenset({0, 13, 10, 23, 5, 18, 11, 24})
+    reprof: list[tuple[int, str]] = []
+    for instr in gen.graph.decoded.instrs:
+        if instr.offset in gen.graph.despecialized or instr.offset in gen.graph.spliced:
+            continue
+        if recv_probe.watches(instr) is not None:
+            reprof.append((instr.offset, Receivers.name))
+        elif (
+                (instr.opinfo.name == 'COMPARE_OP' or
+                 (instr.opinfo.name == 'BINARY_OP' and instr.oparg in arith_ops) or
+                 instr.opinfo.name == 'STORE_SUBSCR') and
+                op_probe.watches(instr) is not None
+        ):
+            reprof.append((instr.offset, OperandTypes.name))
+    reprofilable_sites = tuple(sorted(reprof))
+    pins = tuple(gen.graph.pins)
+    _dispose_graph(gen.graph)
     return CompiledCode(mem, {
         'kind': tier.kind,
         'tier': tier.name,
@@ -410,22 +465,24 @@ def compile_code(
         'generic': gen.generic,
         'leaves': gen.leaves,
         'sides': gen.sides,
-        'held_back': gen.graph.held_back,
-        'observed': gen.graph.observed,
-        'despecialized': tuple(sorted(gen.graph.despecialized)),
+        'has_loop': has_loop,
+        'held_back': held_back,
+        'observed': observed,
+        'despecialized': despecialized,
         # the sites spliced with ways out of their own; those whose ways out are no longer counted; and, in code
         # made to count their executions, which it counts (docs/81)
-        'spliced_sites': tuple(sorted(gen.graph.spliced)),
+        'spliced_sites': spliced_sites,
         'quiet_sites': tuple(sorted(spliced.quiet)),
         'counted_sites': tuple(sorted(
             made.recording.only.get(Executions.name, ()) if made.recording is not None else ())),
         'frame_guards': tuple(sorted(frame_guards)),
         'site_leaves': tuple(sorted(site_leaves)),
+        'reprofilable_sites': reprofilable_sites,
         'body_cells': gen.body_cells,
         'site_words': gen.site_words,
         'deps': gen.deps,
         # (kept with the code: the plans, for a compile of the same made again; and what they bake by address)
         'site_plans': site_plans,
-        'pins': tuple(gen.graph.pins),
+        'pins': pins,
         **(metadata or {}),
     })

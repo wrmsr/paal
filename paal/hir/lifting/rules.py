@@ -109,6 +109,24 @@ class Lifting(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
+    def float_of(self, entry: Entry, taken_for: type | None, state: FrameState) -> Value:
+        """An operand taken for a float (or int widened to float), as a machine double."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def number_val(self, entry: Entry, known: type | None, state: FrameState) -> Value:
+        """An operand that may be either an exact float or a compact int, as a machine double (`UnboxNumber`)."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def array_elem_kind(self, instr: DecodedInstr) -> type:
+        """Infer whether `array.array[i]` at `instr` produces `int` or `float` from its downstream consumer."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
     def release(
             self,
             instr: DecodedInstr,
@@ -163,6 +181,7 @@ class Lifting(Abstract):
             window: int,
             *,
             swap_pair: bool = False,
+            rotate_setitem: bool = False,
             discard_result: bool = False,
             guard_self: tuple[Value, type, int] | None = None,
             guard_prop: tuple[object, int, int, int, object] | None = None,

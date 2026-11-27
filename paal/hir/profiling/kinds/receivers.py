@@ -51,7 +51,12 @@ class Receivers(Probe[Receiver]):
     name = 'receivers'
 
     def watches(self, instr: DecodedInstr) -> ta.Sequence[int] | None:
-        return (0,) if instr.opinfo.name in ('LOAD_ATTR', 'LOAD_SPECIAL') else None
+        name = instr.opinfo.name
+        if name in ('LOAD_ATTR', 'LOAD_SPECIAL', 'TO_BOOL', 'GET_YIELD_FROM_ITER'):
+            return (0,)
+        if name == 'STORE_ATTR':
+            return (1,)
+        return None
 
     def words(self, instr: DecodedInstr) -> int:
         return MAX_RECEIVERS

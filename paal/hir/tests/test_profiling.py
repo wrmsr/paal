@@ -82,6 +82,14 @@ def test_operand_types_are_one_type_or_several_an_operand() -> None:
         profile = record(added, [(1, 2), (1, 2.5), (1, 'x')])
         assert profile.read(OperandTypes, at) == (Seen(1, int), Seen(2))
         assert profile.operand_types(at) == (int, None)
+        assert profile.operand_numbers(at) == (False, False)
+        profile = record(added, [(1, 2), (1.5, 2.5)])
+        assert profile.read(OperandTypes, at) == (Seen(2, number=True), Seen(2, number=True))
+        assert profile.operand_types(at) == (None, None)
+        assert profile.operand_numbers(at) == (True, True)
+        profile = record(added, [(1, 2), (1.5, 2)])
+        assert profile.read(OperandTypes, at) == (Seen(2, number=True), Seen(1, int))
+        assert profile.operand_numbers(at) == (True, False)
 
 
 def test_an_instruction_that_never_ran_says_so_and_one_not_watched_says_nothing() -> None:

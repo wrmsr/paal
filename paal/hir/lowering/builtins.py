@@ -12,10 +12,14 @@ from ...mir.nodes import Value as MirValue
 from ...utils import check
 from ..ir.ops import AbcToken
 from ..ir.ops import AllocInstance
+from ..ir.ops import ArrayDoubleItem
+from ..ir.ops import ArrayIntItem
 from ..ir.ops import BoxBool
 from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
+from ..ir.ops import BytesConcat
+from ..ir.ops import BytesEqual
 from ..ir.ops import BytesItem
 from ..ir.ops import Const
 from ..ir.ops import Contains
@@ -27,17 +31,25 @@ from ..ir.ops import GuardEmptyDict
 from ..ir.ops import GuardFieldIs
 from ..ir.ops import GuardListOrTuple
 from ..ir.ops import GuardTupleLen
+from ..ir.ops import IntBitop
 from ..ir.ops import Item
 from ..ir.ops import Length
 from ..ir.ops import ListAppend
 from ..ir.ops import ListExtend
+from ..ir.ops import ListSlice
+from ..ir.ops import MakeGen1
 from ..ir.ops import Null
+from ..ir.ops import SetFuncAttr
+from ..ir.ops import StoreArrayDouble
+from ..ir.ops import StoreArrayInt
 from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreListInt
 from ..ir.ops import StrConcat
 from ..ir.ops import StrEqual
 from ..ir.ops import StrSlice
 from ..ir.ops import Truth
+from ..ir.ops import Tuple2Eq
+from ..ir.ops import TupleEqual
 from ..ir.ops import TupleItem
 from ..ir.ops import UnpackItem
 from ..ir.ops import UnpackList
@@ -87,6 +99,74 @@ def _str_concat(e: Emitter, op: StrConcat) -> MirValue | None:
     res = check.not_none(b.call(
         e.helper('PyUnicode_Concat'),
         [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
+        ty=Ty.L,
+    ))
+    ok = e.cont()
+    b.jnz_nonnull(res, ok, e.oom())
+    b.block(ok)
+    return b.sr_steal(res)
+
+
+@lowers(BytesConcat)
+def _bytes_concat(e: Emitter, op: BytesConcat) -> MirValue | None:
+    b = e.b
+    res = check.not_none(b.call(
+        e.helper('paal_bytes_concat'),
+        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
+        ty=Ty.L,
+    ))
+    ok = e.cont()
+    b.jnz_nonnull(res, ok, e.oom())
+    b.block(ok)
+    return b.sr_steal(res)
+
+
+@lowers(BytesEqual)
+def _bytes_equal(e: Emitter, op: BytesEqual) -> MirValue | None:
+    b = e.b
+    eq = check.not_none(b.call(
+        e.helper('paal_bytes_eq'),
+        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
+        ty=Ty.W,
+    ))
+    return b.cmp('ceqw' if op.negate else 'cnew', eq, 0, ty=Ty.W)
+
+
+@lowers(TupleEqual)
+def _tuple_equal(e: Emitter, op: TupleEqual) -> MirValue | None:
+    b = e.b
+    eq = check.not_none(b.call(
+        e.helper('paal_tuple_eq'),
+        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
+        ty=Ty.W,
+    ))
+    e.must(b.cmp('csgew', eq, 0, ty=Ty.W), check.not_none(op.state))
+    return b.cmp('ceqw' if op.negate else 'cnew', eq, 0, ty=Ty.W)
+
+
+@lowers(Tuple2Eq)
+def _tuple2_eq(e: Emitter, op: Tuple2Eq) -> MirValue | None:
+    b = e.b
+    eq = check.not_none(b.call(
+        e.helper('paal_tuple2_eq'),
+        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1])), (Ty.L, e.obj(op.args[2]))],
+        ty=Ty.W,
+    ))
+    e.must(b.cmp('csgew', eq, 0, ty=Ty.W), check.not_none(op.state))
+    return b.cmp('ceqw' if op.negate else 'cnew', eq, 0, ty=Ty.W)
+
+
+@lowers(ListSlice)
+def _list_slice(e: Emitter, op: ListSlice) -> MirValue | None:
+    b = e.b
+    res = check.not_none(b.call(
+        e.helper('paal_list_slice'),
+        [
+            (Ty.L, e.obj(op.args[0])),
+            (Ty.L, e.val(op.args[1])),
+            (Ty.L, e.val(op.args[2])),
+            (Ty.W, MirConst(op.none_mask)),
+        ],
         ty=Ty.L,
     ))
     ok = e.cont()
@@ -401,6 +481,69 @@ def _bytes_item(e: Emitter, op: BytesItem) -> MirValue | None:
     return val
 
 
+@lowers(ArrayDoubleItem)
+def _array_double_item(e: Emitter, op: ArrayDoubleItem) -> MirValue | None:
+    b = e.b
+    ok = check.not_none(b.call(
+        e.helper('paal_array_get_double'),
+        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.val(op.args[1])), (Ty.L, e.meet)],
+        ty=Ty.W,
+    ))
+    e.must(ok, check.not_none(op.state))
+    return b.load(e.meet, ty=Ty.D)
+
+
+@lowers(StoreArrayDouble)
+def _store_array_double(e: Emitter, op: StoreArrayDouble) -> MirValue | None:
+    b = e.b
+    ok = check.not_none(b.call(
+        e.helper('paal_array_set_double'),
+        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.val(op.args[1])), (Ty.D, e.val(op.args[2]))],
+        ty=Ty.W,
+    ))
+    e.must(ok, check.not_none(op.state))
+    return None
+
+
+@lowers(ArrayIntItem)
+def _array_int_item(e: Emitter, op: ArrayIntItem) -> MirValue | None:
+    b = e.b
+    ok = check.not_none(b.call(
+        e.helper('paal_array_get_int'),
+        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.val(op.args[1])), (Ty.L, e.meet)],
+        ty=Ty.W,
+    ))
+    e.must(ok, check.not_none(op.state))
+    return b.load(e.meet, ty=Ty.L)
+
+
+@lowers(StoreArrayInt)
+def _store_array_int(e: Emitter, op: StoreArrayInt) -> MirValue | None:
+    b = e.b
+    ok = check.not_none(b.call(
+        e.helper('paal_array_set_int'),
+        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.val(op.args[1])), (Ty.L, e.val(op.args[2]))],
+        ty=Ty.W,
+    ))
+    e.must(ok, check.not_none(op.state))
+    return None
+
+
+_INT_BITOP_KINDS: dict[str, int] = {'and': 0, 'or': 1, 'xor': 2, 'lshift': 3, 'rshift': 4}
+
+
+@lowers(IntBitop)
+def _int_bitop(e: Emitter, op: IntBitop) -> MirValue | None:
+    b = e.b
+    res = check.not_none(b.call(
+        e.helper('paal_int_bitop'),
+        [(Ty.W, MirConst(_INT_BITOP_KINDS[op.op])), (Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
+        ty=Ty.L,
+    ))
+    e.must(b.cmp('cnel', res, 0, ty=Ty.W), check.not_none(op.state))
+    return b.sr_steal(res)
+
+
 def _steal_ref(e: Emitter, arg: object, owned: bool) -> MirValue:
     # Owned stackrefs (or already deferred Const/Null/BoxBool) pass straight through; borrowed locals/refs are tagged
     # borrowed so PyStackRef_AsPyObjectSteal takes a fresh ref without touching the caller's borrow.
@@ -464,6 +607,31 @@ def _build_list(e: Emitter, op: BuildList) -> MirValue | None:
     b.jnz_nonnull(made, ok, e.oom())
     b.block(ok)
     return b.sr_steal(made)
+
+
+@lowers(MakeGen1)
+def _make_gen1(e: Emitter, op: MakeGen1) -> MirValue | None:
+    b = e.b
+    gen = check.not_none(b.call(
+        e.helper('paal_make_gen1'),
+        [(Ty.L, e.tstate), (Ty.L, b.copy(id(op.func))), (Ty.L, e.obj(op.args[0])), (Ty.L, b.copy(op.state_addr))],
+        ty=Ty.L,
+    ))
+    e.must(b.cmp('cnel', gen, 0, ty=Ty.W), check.not_none(op.state))
+    return b.sr_steal(gen)
+
+
+@lowers(SetFuncAttr)
+def _set_func_attr(e: Emitter, op: SetFuncAttr) -> MirValue | None:
+    b = e.b
+    func, attr = op.args
+    stolen = b.sr_as_obj_steal(_steal_ref(e, attr, op.owned))
+    b.call(
+        e.helper('paal_set_function_attribute'),
+        [(Ty.L, e.obj(func)), (Ty.W, MirConst(op.oparg)), (Ty.L, stolen)],
+        ty=None,
+    )
+    return None
 
 
 @lowers(ListAppend)

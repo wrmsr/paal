@@ -120,7 +120,8 @@ def test_a_hint_is_taken_until_it_is_wrong_and_no_tier_is_made_from_what_it_left
         assert again['profile'] is store and not again['settled']
         assert [work(*floats) for _ in range(5)] == [want_floats] * 5
         assert [work(*ints) for _ in range(2)] == [want_ints] * 2
-        assert RecordedProfile(store).read(OperandTypes, compare) == (Seen(2), Seen(2))
+        assert RecordedProfile(store).read(OperandTypes, compare) == (
+            Seen(2, number=True), Seen(2, number=True))
 
         # ... and then the next tier, from all of it
         engine.compile_one(_RUNTIME, work.__code__, None)

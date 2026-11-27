@@ -227,3 +227,47 @@ def test_a_cache_cleared_whether_or_not_it_was_filled_makes_no_exception() -> No
         assert get_code_state(fresh)['deopts'] == before
         md = get_compiled_metadata(fresh) or {}
         assert md.get('kind') == 'hir' and not md.get('observed'), md
+
+
+def test_polymorphic_store_attr_across_classes_and_slots() -> None:
+    class Base:
+        __slots__ = ('x', 'y')
+
+        def __init__(self, x: int, y: int) -> None:
+            self.x = x
+            self.y = y
+
+    class Sub(Base):
+        __slots__ = ('z',)
+
+        def __init__(self, x: int, y: int, z: int) -> None:
+            super().__init__(x, y)
+            self.z = z
+
+    class Inline:
+        def __init__(self, x: int, y: int) -> None:
+            self.x = x
+            self.y = y
+
+    def update(obj, a, b):
+        obj.x = a
+        obj.y = b
+        return obj.x + obj.y
+
+    with hir_session():
+        drive(update, [(Base(1, 2), 3, 4), (Sub(1, 2, 5), 6, 7), (Inline(1, 2), 8, 9)])
+        graph = graph_of(update)
+        assert 'STORE_ATTR' not in graph and 'StoreField' in graph, graph
+        before = get_code_state(update)['deopts']
+        for i in range(50):
+            assert update(Base(0, 0), i, i + 1) == 2 * i + 1
+            assert update(Sub(0, 0, 9), i + 2, i + 3) == 2 * i + 5
+            assert update(Inline(0, 0), i + 4, i + 5) == 2 * i + 9
+        assert get_code_state(update)['deopts'] == before
+        # Unseen 4th class cleanly leaves to interpreter and works
+
+        class Extra:
+            x: int
+            y: int
+        e = Extra()
+        assert update(e, 10, 20) == 30 and (e.x, e.y) == (10, 20)

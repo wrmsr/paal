@@ -107,12 +107,24 @@ class Div(Bin):
     op = 'div'  # signed for integers; IEEE division for d/s
 
 
+class Rem(Bin):
+    op = 'rem'  # signed integer remainder
+
+
 class And(Bin):
     op = 'and'
 
 
 class Or(Bin):
     op = 'or'
+
+
+class Xor(Bin):
+    op = 'xor'
+
+
+class Shl(Bin):
+    op = 'shl'
 
 
 class Sar(Bin):

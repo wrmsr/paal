@@ -49,6 +49,7 @@ from ..ir.ops import MakeBoundMethod
 from ..ir.ops import Null
 from ..ir.ops import Op
 from ..ir.ops import Release
+from ..ir.ops import SetFuncAttr
 from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreListInt
 from ..ir.ops import StoreLocal
@@ -58,6 +59,7 @@ from ..ir.ops import SwapLocal
 from ..ir.ops import Truth
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
+from ..ir.ops import UnboxNumber
 from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualEnumIter
@@ -97,6 +99,13 @@ _INT_ARITH: ta.Mapping[str, ta.Callable[[int, int], int]] = {
     'add': lambda a, b: a + b,
     'sub': lambda a, b: a - b,
     'mul': lambda a, b: a * b,
+    'and': lambda a, b: a & b,
+    'or': lambda a, b: a | b,
+    'xor': lambda a, b: a ^ b,
+    'lshift': lambda a, b: a << b,
+    'rshift': lambda a, b: a >> b,
+    'floordiv': lambda a, b: a // b,
+    'mod': lambda a, b: a % b,
 }
 
 _NEVER_NONE_OPS = (
@@ -119,7 +128,7 @@ _NEVER_NONE_OPS = (
 
 # Ops that can release, steal, or overwrite a local slot in a block (invalidates local-span Box(Unbox(x)) reuse).
 _BOX_UNBOX_BARRIER = (
-    Close, Release, StoreLocal, SwapLocal, BuildTuple, BuildList, ListAppend, StoreListInt, StoreDictItem,
+    Close, Release, StoreLocal, SwapLocal, BuildTuple, BuildList, ListAppend, SetFuncAttr, StoreListInt, StoreDictItem,
     VirtualSeqIter, VirtualEnumIter,
 )
 
@@ -220,25 +229,29 @@ class FoldConstants(Pass):
         repl: dict[Value, Value] = {}
         changed = False
 
-        def const_key(op: Op) -> tuple[ta.Any, ...] | None:
-            if isinstance(op, Const):
-                return (Const, id(op.obj), op.type)
-            if isinstance(op, ConstInt):
-                return (ConstInt, op.value)
-            if isinstance(op, ConstBool):
-                return (ConstBool, op.value)
-            if isinstance(op, ConstFloat):
-                return (ConstFloat, id(op.obj))
-            if isinstance(op, Null):
-                return (Null,)
-            return None
-
-        def walk(b: Block) -> None:
-            nonlocal changed
+        stack: list[tuple[Block, list[tuple[ta.Any, ...]] | None]] = [(order[0], None)]
+        while stack:
+            b, undo = stack.pop()
+            if undo is not None:
+                for uk in undo:
+                    del seen[uk]
+                continue
             added: list[tuple[ta.Any, ...]] = []
             kept: list[Op] = []
             for op in b.ops:
-                k = const_key(op)
+                k: tuple[ta.Any, ...] | None
+                if isinstance(op, Const):
+                    k = (Const, id(op.obj), op.type)
+                elif isinstance(op, ConstInt):
+                    k = (ConstInt, op.value)
+                elif isinstance(op, ConstBool):
+                    k = (ConstBool, op.value)
+                elif isinstance(op, ConstFloat):
+                    k = (ConstFloat, id(op.obj))
+                elif isinstance(op, Null):
+                    k = (Null,)
+                else:
+                    k = None
                 if k is not None:
                     prev = seen.get(k)
                     if prev is not None:
@@ -249,12 +262,11 @@ class FoldConstants(Pass):
                     added.append(k)
                 kept.append(op)
             b.ops = kept
-            for child in children[b]:
-                walk(child)
-            for k in added:
-                del seen[k]
+            if added:
+                stack.append((b, added))
+            for child in reversed(children[b]):
+                stack.append((child, None))
 
-        walk(order[0])
         if repl:
             graph.replace(repl)
         return changed
@@ -274,6 +286,7 @@ class FoldConstants(Pass):
                 others = {v for v in phi.incoming if v is not phi}
                 if len(others) == 1:
                     repl[phi] = next(iter(others))
+                    phi.incoming.clear()
                     changed = True
                 else:
                     kept_phis.append(phi)
@@ -349,10 +362,16 @@ class FoldConstants(Pass):
                 elif isinstance(op, IntBinary):
                     a, c = op.args
                     if isinstance(a, ConstInt) and isinstance(c, ConstInt):
-                        res = _INT_ARITH[op.op](a.value, c.value)
-                        if -_COMPACT_LIMIT < res < _COMPACT_LIMIT:
-                            folded = graph.add(ConstInt(value=res))
-                            new_ops.append(ta.cast(Op, folded))
+                        can_fold = (
+                            (op.op != 'lshift' or 0 <= c.value < 31) and
+                            (op.op != 'rshift' or 0 <= c.value < 63) and
+                            (op.op not in ('floordiv', 'mod') or (a.value >= 0 and c.value > 0))
+                        )
+                        if can_fold:
+                            res = _INT_ARITH[op.op](a.value, c.value)
+                            if -_COMPACT_LIMIT < res < _COMPACT_LIMIT:
+                                folded = graph.add(ConstInt(value=res))
+                                new_ops.append(ta.cast(Op, folded))
                     elif op.op == 'add':
                         if isinstance(c, ConstInt) and c.value == 0:
                             folded = a
@@ -404,12 +423,41 @@ class FoldConstants(Pass):
                         new_ops.append(ta.cast(Op, folded))
                     else:
                         live_unboxes[op] = a
+                elif isinstance(op, IntToFloat):
+                    a = op.args[0]
+                    if isinstance(a, ConstInt):
+                        # Never let QBE see `sltof <immediate>` (amd64 emits a `.Lfp0` PC32 relocation).
+                        fobj = float(a.value)
+                        graph.pins.append(fobj)
+                        folded = graph.add(ConstFloat(obj=fobj))
+                        new_ops.append(ta.cast(Op, folded))
                 elif isinstance(op, UnboxFloat) and not op.maybe_null:
                     a = op.args[0]
                     if isinstance(a, BoxFloat):
                         folded = a.args[0]
                     else:
                         live_unboxes[op] = a
+                elif isinstance(op, UnboxNumber):
+                    a = op.args[0]
+                    if isinstance(a, BoxFloat):
+                        folded = a.args[0]
+                    elif isinstance(a, BoxInt):
+                        iv = a.args[0]
+                        if isinstance(iv, ConstInt):
+                            fobj = float(iv.value)
+                            graph.pins.append(fobj)
+                            folded = graph.add(ConstFloat(obj=fobj))
+                        else:
+                            folded = graph.add(IntToFloat(args=[iv]))
+                        new_ops.append(ta.cast(Op, folded))
+                    elif isinstance(a, Const) and type(a.obj) is float:
+                        folded = graph.add(ConstFloat(obj=a.obj))
+                        new_ops.append(ta.cast(Op, folded))
+                    elif isinstance(a, Const) and type(a.obj) is int and -_COMPACT_LIMIT < a.obj < _COMPACT_LIMIT:
+                        fobj = float(a.obj)
+                        graph.pins.append(fobj)
+                        folded = graph.add(ConstFloat(obj=fobj))
+                        new_ops.append(ta.cast(Op, folded))
                 elif isinstance(op, BoxInt):
                     a = op.args[0]
                     if isinstance(a, UnboxInt) and a in live_unboxes:

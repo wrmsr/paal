@@ -318,13 +318,19 @@ def test_todays_paths_keep_refcounts_balanced() -> None:
             ns['wrap'], ns['Sq'].area, ns['Rect'].area,
         ]
         results = [fn(*args) for fn, args in calls]
-        _quiesce()
-        before = [sys.getrefcount(o) for o in tracked]
-        blocks_before = sys.getallocatedblocks()
-        for _ in range(1000):
-            results = [fn(*args) for fn, args in calls]
-        blocks_after = sys.getallocatedblocks()
-        after = [sys.getrefcount(o) for o in tracked]
+        for _ in range(6):
+            wait_jit_idle(timeout=60)
+            _quiesce()
+            compiles = _RUNTIME.compiles
+            before = [sys.getrefcount(o) for o in tracked]
+            blocks_before = sys.getallocatedblocks()
+            for _ in range(1000):
+                results = [fn(*args) for fn, args in calls]
+            wait_jit_idle(timeout=60)
+            blocks_after = sys.getallocatedblocks()
+            after = [sys.getrefcount(o) for o in tracked]
+            if _RUNTIME.compiles == compiles:
+                break
         assert results == expected
 
     drift = [(repr(o)[:40], b, a) for o, b, a in zip(tracked, before, after) if a != b]

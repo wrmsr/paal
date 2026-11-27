@@ -408,3 +408,260 @@ def test_always_true_to_bool_pure_iters_and_pure_callc_types() -> None:
         gw = graph_of(write_buf)
         assert 'CallC' in gw and 'pure' in gw, gw
         assert write_buf('world') == 'world!'
+
+
+def test_polymorphic_truth_identity_ctors_make_gen1_and_end_send() -> None:
+    class Tree:
+        def __init__(self, val: int, left: Tree | None = None, right: Tree | None = None) -> None:
+            self.val = val
+            self.left = left
+            self.right = right
+
+        def __iter__(self):
+            if self.left:
+                yield from self.left
+            yield self.val
+            if self.right:
+                yield from self.right
+
+    def walk_sum(root: Tree) -> int:
+        total = 0
+        for x in root:
+            total += x
+        return total
+
+    def ident_ctors(s, n, f):
+        return (str(s), int(n), float(f), float(n))
+
+    def make_adder(k: int):
+        def add(x: int = 5, *, bias: int = 1) -> int:
+            return x + k + bias
+
+        return add() + add(3, bias=2)
+
+    t = Tree(2, Tree(1), Tree(3, None, Tree(4)))
+    check(walk_sum, [(t,)], [(Tree(9),)])
+    check(ident_ctors, [('hi', 3, 1.5)], [(123, '4', 2)])
+    check(make_adder, [(10,)], [(-3,)])
+
+    with hir_session():
+        drive(walk_sum, [(t,)], until=Tree.__iter__)
+        gt = graph_of(Tree.__iter__)
+        assert 'Generic END_SEND' not in gt, gt
+        assert 'Leaf TO_BOOL' not in gt, gt
+        assert 'MakeGen1' in gt, gt
+        assert walk_sum(t) == 10
+
+        drive(ident_ctors, [('abc', 7, 2.5)])
+        gi = graph_of(ident_ctors)
+        assert 'Call ' not in gi and 'IntToFloat' in gi, gi
+        assert ident_ctors('xy', 4, 0.5) == ('xy', 4, 0.5, 4.0)
+        assert ident_ctors(99, '5', 2) == ('99', 5, 2.0, 5.0)
+
+        drive(make_adder, [(10,)])
+        gm = graph_of(make_adder)
+        assert 'SetFuncAttr' in gm and 'Generic SET_FUNCTION_ATTRIBUTE' not in gm, gm
+        assert make_adder(7) == 25
+
+
+def test_polymorphic_number_arith_compare_array_double_and_setitem_splicing() -> None:
+    import array as _array  # noqa: PLC0415
+
+    def mix_ops(a, b):
+        s = a + b
+        d = a - b
+        p = a * b
+        q = a / b
+        lt = a < b
+        eq = a == b
+        return (s, type(s) is int, d, p, q, lt, eq)
+
+    class Array2D:
+        def __init__(self, w: int, h: int) -> None:
+            self.w = w
+            self.h = h
+            self.data = _array.array('d', [0.0]) * (w * h)
+
+        def _idx(self, idx):
+            i, j = idx
+            return i * self.w + j
+
+        def __getitem__(self, idx):
+            return self.data[self._idx(idx)]
+
+        def __setitem__(self, idx, val):
+            self.data[self._idx(idx)] = val
+
+    def sor_step(g: Array2D, omega: float) -> float:
+        om4 = omega * 0.25
+        om1 = 1.0 - omega
+        for i in range(1, g.h - 1):
+            for j in range(1, g.w - 1):
+                g[i, j] = om4 * (g[i - 1, j] + g[i + 1, j] + g[i, j - 1] + g[i, j + 1]) + om1 * g[i, j]
+        return g[1, 1]
+
+    def make_grid() -> tuple[Array2D, float]:
+        g = Array2D(4, 4)
+        for i in range(4):
+            for j in range(4):
+                g[i, j] = float(i * 4 + j)
+        return (g, 1.25)
+
+    def raw_array(arr, idx: int, val) -> float:
+        arr[idx] = val
+        return arr[idx]
+
+    check(
+        mix_ops,
+        [(2, 3), (2.5, 4), (3, 1.5), (1.25, 2.5)],
+        [(float('nan'), 1.0), (1 << 40, 2), (True, 1), (3, 3.0)],
+    )
+    check(sor_step, [make_grid], [make_grid])
+    check(
+        raw_array,
+        [lambda: (_array.array('d', [1.0, 2.0, 3.0]), 1, 4.5), lambda: (_array.array('d', [1.0, 2.0, 3.0]), -1, 7)],
+        [lambda: (_array.array('i', [1, 2, 3]), 1, 9), lambda: (_array.array('d', [1.0]), 5, 1.0)],
+    )
+
+    with hir_session():
+        drive(mix_ops, [(2, 3), (2.5, 4), (3, 1.5), (1.25, 2.5)])
+        gm = graph_of(mix_ops)
+        assert 'UnboxNumber' in gm and 'FloatCompare' in gm, gm
+        assert 'Generic BINARY_OP' not in gm and 'Generic COMPARE_OP' not in gm, gm
+        assert mix_ops(2, 3)[:2] == (5, True)
+        assert mix_ops(2, 3.0)[:2] == (5.0, False)
+        assert mix_ops(2.0, 3)[:2] == (5.0, False)
+
+        g0 = make_grid()[0]
+        drive(Array2D._idx, [(g0, (1, 1))])
+        drive(Array2D.__getitem__, [(g0, (1, 1))])
+        drive(Array2D.__setitem__, [(g0, (1, 1), 2.5)])
+        drive(sor_step, [make_grid])
+        gs = graph_of(sor_step)
+        assert 'ArrayDoubleItem' in gs and 'StoreArrayDouble' in gs, gs
+        assert 'Generic STORE_SUBSCR' not in gs and 'Generic BINARY_OP' not in gs, gs
+        assert 'BuildTuple' not in gs, gs
+
+
+def test_array_int_bytes_pure_keys_concat_eq_list_slice_tuple2_eq_and_unboxed_copy() -> None:
+    import array as _array  # noqa: PLC0415
+
+    def sparse_step(row, col, val, x, y, m: int) -> float:
+        for r in range(m):
+            sa = 0.0
+            for i in range(row[r], row[r + 1]):
+                sa += x[col[i]] * val[i]
+            y[r] = sa
+        return y[0] + y[m - 1]
+
+    def bpe_merge_and_lookup(word: list[bytes], pair: tuple[bytes, bytes], ranks: dict[bytes, int]) -> list[int]:
+        merged: list[bytes] = []
+        i = 0
+        while i < len(word) - 1:
+            if (word[i], word[i + 1]) == pair:
+                merged.append(word[i] + word[i + 1])
+                i += 2
+            else:
+                merged.append(word[i])
+                i += 1
+        if i == len(word) - 1:
+            merged.append(word[i])
+        head = merged[:-1]
+        tail = merged[1:]
+        copy_all = merged[:]
+        out = [ranks[b] for b in copy_all]
+        if merged and merged[0] == pair[0] + pair[1]:
+            out.append(len(head) + len(tail))
+        return out
+
+    def chained_bounds(x: int, w: int) -> bool:
+        return 0 <= x < w
+
+    def make_sparse():
+        row = _array.array('i', [0, 2, 4])
+        col = _array.array('i', [0, 1, 1, 0])
+        val = _array.array('d', [1.5, 2.5, 3.0, 4.0])
+        x = _array.array('d', [2.0, 5.0])
+        y = _array.array('d', [0.0, 0.0])
+        return (row, col, val, x, y, 2)
+
+    ranks = {b'a': 1, b'b': 2, b'c': 3, b'ab': 4, b'bc': 5}
+    check(sparse_step, [make_sparse], [make_sparse])
+    check(
+        bpe_merge_and_lookup,
+        [([b'a', b'b', b'c', b'a', b'b'], (b'a', b'b'), ranks), ([b'b', b'c'], (b'a', b'b'), ranks)],
+        [([b'a'], (b'a', b'b'), ranks), ([b'a', b'b'], (b'a', b'b', b'c'), ranks)],
+    )
+    check(chained_bounds, [(3, 10), (-1, 10), (10, 10)], [(0, 1)])
+
+    with hir_session():
+        drive(sparse_step, [make_sparse])
+        gsp = graph_of(sparse_step)
+        assert 'ArrayIntItem' in gsp and 'ArrayDoubleItem' in gsp and 'StoreArrayDouble' in gsp, gsp
+        assert 'Leaf BINARY_OP' not in gsp, gsp
+
+        drive(bpe_merge_and_lookup, [([b'a', b'b', b'c', b'a', b'b'], (b'a', b'b'), ranks)])
+        gb = graph_of(bpe_merge_and_lookup)
+        assert 'Tuple2Eq' in gb and 'BytesConcat' in gb and 'BytesEqual' in gb and 'ListSlice' in gb, gb
+        assert 'BuildTuple 2' not in gb, gb
+        assert 'Generic COMPARE_OP' not in gb, gb
+
+        drive(chained_bounds, [(3, 10), (-1, 10)])
+        gc = graph_of(chained_bounds)
+        assert 'BoxInt' not in gc and 'Dup' not in gc, gc
+
+
+def test_int_bitwise_shift_divmod_const_slice_and_large_int_const_float() -> None:
+    class BigHolder:
+        m1 = (1 << 31) - 1  # > compact 2**30 limit, exact in float
+
+        def __init__(self, x: float) -> None:
+            self.x = x
+
+    def bit_ops(a: int, b: int, s: int) -> tuple[int, int, int, int, int, int, int]:
+        a1 = a + 0
+        b1 = b + 0
+        return (a1 & b1, a1 | b1, a1 ^ b1, a1 << 2, a1 >> s, a1 // b1, a1 % b1)
+
+    def bit32_aes(s0: int, s1: int, k: int) -> int:
+        return ((s0 >> 24) << 24) ^ ((s1 >> 16) & 0xff) ^ k
+
+    def const_slices(xs: list[int], txt: str) -> tuple[list[int], list[int], str]:
+        return (xs[1:], xs[:], txt[1:])
+
+    def big_int_add(h: BigHolder, x: float) -> float:
+        return x + h.m1 + 2147483647
+
+    h0 = BigHolder(1.0)
+    with hir_session():
+        drive(bit_ops, [(100, 7, 2), (255, 13, 3)])
+        gb = graph_of(bit_ops)
+        assert 'Generic BINARY_OP' not in gb and 'Leaf BINARY_OP' not in gb, gb
+        assert 'IntBinary and' in gb and 'IntBinary xor' in gb and 'IntBinary lshift' in gb, gb
+        assert 'IntBinary rshift' in gb and 'IntBinary floordiv' in gb and 'IntBinary mod' in gb, gb
+
+        drive(bit32_aes, [(0xDEADBEEF, 0xCAFEBABE, 0x87654321)])
+        gaes = graph_of(bit32_aes)
+        assert 'IntBitop' in gaes and 'Generic BINARY_OP' not in gaes and 'Leaf BINARY_OP' not in gaes, gaes
+        assert bit32_aes(0xDEADBEEF, 0xCAFEBABE, 0x87654321) == ((0xDE << 24) ^ 0xFE ^ 0x87654321)
+
+        drive(const_slices, [([1, 2, 3, 4], 'hello')])
+        gs = graph_of(const_slices)
+        assert gs.count('ListSlice') == 2 and 'StrSlice' in gs and 'Leaf BINARY_OP' not in gs, gs
+
+        drive(big_int_add, [(h0, 1.5), (h0, -10.0)])
+        gbig = graph_of(big_int_add)
+        assert 'UnboxInt' not in gbig and 'ConstFloat' in gbig, gbig
+
+    check(
+        bit_ops,
+        [(100, 7, 2), (255, 13, 3), (1000, 16, 4)],
+        [(-5, 3, 2), (5, -2, 2), (10, 0, 1), (10, 3, -1), (1 << 29, 3, 2), (-(1 << 30) + 1, -2, 0)],
+    )
+    check(
+        bit32_aes,
+        [(0xDEADBEEF, 0xCAFEBABE, 0x87654321), (0x12345678, 0x9ABCDEF0, 0xFFFFFFFF)],
+        [(1 << 70, 0x1234, 5)],
+    )
+    check(const_slices, [([1, 2, 3, 4], 'hello'), ([], '')], [([9], 'a')])
+    check(big_int_add, [(h0, 1.5), (h0, -10.0)], [(h0, 0.0)])

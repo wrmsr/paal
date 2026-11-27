@@ -7,13 +7,19 @@ interpreter. What is then read is where the type keeps it: nothing is called tha
 stand in a body spliced into its caller as well as anywhere else (where an instruction left to the interpreter's own
 helper stops the splice).
 """
+import array as _array
 import collections
 import io
+import opcode
 import re
 import types
+import typing as ta
 
 from ... import _rt
 from ...bytecode.decoding import DecodedInstr
+from ..ir.ops import ArrayDoubleItem
+from ..ir.ops import ArrayIntItem
+from ..ir.ops import BoolOf
 from ..ir.ops import BytesItem
 from ..ir.ops import Close
 from ..ir.ops import Const
@@ -23,15 +29,24 @@ from ..ir.ops import Contains
 from ..ir.ops import DictItem
 from ..ir.ops import Dup
 from ..ir.ops import GetIter
+from ..ir.ops import GuardFunction
 from ..ir.ops import GuardIs
 from ..ir.ops import GuardTupleLen
 from ..ir.ops import IntCompare
+from ..ir.ops import IsNone
+from ..ir.ops import IsTypeVersion
 from ..ir.ops import Item
+from ..ir.ops import Length
 from ..ir.ops import ListAppend
 from ..ir.ops import ListExtend
+from ..ir.ops import ListSlice
+from ..ir.ops import MakeGen1
 from ..ir.ops import Null
+from ..ir.ops import StoreArrayDouble
+from ..ir.ops import StoreArrayInt
 from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreListInt
+from ..ir.ops import StrSlice
 from ..ir.ops import Truth
 from ..ir.ops import TupleItem
 from ..ir.ops import UnpackItem
@@ -42,8 +57,10 @@ from ..ir.reps import Rep
 from ..ir.states import FrameState
 from ..ir.values import Value
 from .plans import plan_dunder_method
+from .plans import plan_special_method
 from .rules import Lifting
 from .tracking import Entry
+from .tracking import TypeFact
 
 
 ##
@@ -52,8 +69,9 @@ from .tracking import Entry
 # the types whose truth is a word of the object's (ops.Truth), and those an int subscripts (ops.Item)
 TRUTHS: frozenset[type] = frozenset({list, tuple, str, bytes, bytearray, dict, set, frozenset, collections.deque, int})
 ITEMS: frozenset[type] = frozenset({tuple, list, str})
+_ARRAY_TYPE: type = _array.array
 # key types whose hash and equality are pure C and never invoke user Python
-_PURE_KEYS: frozenset[type] = frozenset({str, int, type, bool, type(None)})
+_PURE_KEYS: frozenset[type] = frozenset({str, int, bytes, type, bool, type(None)})
 
 
 def is_pure_key_cls(cls: type | None) -> bool:
@@ -154,6 +172,23 @@ _ITER_TYPES: dict[type, type] = {
 }
 _SELF_ITERS: frozenset[type] = frozenset(cls for cls, it_cls in _ITER_TYPES.items() if cls is it_cls)
 
+_RETURN_GENERATOR = opcode.opmap['RETURN_GENERATOR']
+_CO_COROUTINE_MASK = 0x80 | 0x100  # CO_COROUTINE | CO_ITERABLE_COROUTINE
+_PLAIN_GEN_MASK = 0x2AD  # CO_OPTIMIZED | CO_VARARGS | CO_VARKEYWORDS | CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR
+_PLAIN_GEN_WANT = 0x21   # CO_OPTIMIZED | CO_GENERATOR
+
+
+def _is_plain_gen1(fn: types.FunctionType) -> bool:
+    code = fn.__code__
+    return (
+        (code.co_flags & _PLAIN_GEN_MASK) == _PLAIN_GEN_WANT and
+        code.co_argcount == 1 and code.co_kwonlyargcount == 0 and
+        not code.co_freevars and not code.co_cellvars and
+        fn.__defaults__ is None and fn.__kwdefaults__ is None and
+        bool(code.co_code) and code.co_code[0] == _RETURN_GENERATOR
+    )
+
+
 # BINARY_OP's oparg for `x[i]` (NB_SUBSCR)
 SUBSCR = 26
 
@@ -209,6 +244,8 @@ class BuiltinRules:
             flag = lf.emit(Truth(kind=cls, args=[v]))
         elif cls is not None and _is_always_true(cls) and self._exactly(v, cls, state):
             flag = lf.emit(ConstBool(value=True))
+        elif cls is None and (poly := lf.profile.receiver_types(instr.offset)) is not None:
+            return self._polymorphic_truth(instr, top, poly)
         else:
             return False
         st.stack[-1] = Entry(flag)
@@ -216,8 +253,93 @@ class BuiltinRules:
             lf.release(instr, [v])
         return True
 
+    def _polymorphic_truth(self, instr: DecodedInstr, top: Entry, classes: tuple[type, ...]) -> bool:
+        """Polymorphic inline cache (2..6 types) for TO_BOOL (e.g. `Tree | None`, `list | None`, `str | None`)."""
+
+        if len(classes) < 2 or len(set(classes)) != len(classes):
+            return False
+        if not all(c is type(None) or c is bool or c in TRUTHS or _is_always_true(c) for c in classes):
+            return False
+        versions = tuple(_rt.type_version(c) for c in classes)
+        if not all(versions):
+            return False
+        lf = self._l
+        val = top.value
+        # Check NoneType first when present so `if x:` on nullable objects starts with a single pointer compare.
+        order = sorted(range(len(classes)), key=lambda idx: 0 if classes[idx] is type(None) else 1)
+        ordered_classes = tuple(classes[idx] for idx in order)
+        ordered_versions = tuple(versions[idx] for idx in order)
+        arms: list[tuple[ta.Callable[[], Value] | None, ta.Callable[[], bool], str]] = []
+        last_i = len(ordered_classes) - 1
+        for i, (cls, ver) in enumerate(zip(ordered_classes, ordered_versions)):
+            def make_cond(c: type = cls, v: int = ver) -> Value:
+                if c is type(None):
+                    return lf.emit(IsNone(args=[val]))
+                lf.pin(c)
+                return lf.emit(IsTypeVersion(args=[val], cls=c, version=v))
+
+            def run_arm(c: type = cls, v: int = ver, checked: bool = i < last_i) -> bool:
+                if checked:
+                    lf.state.types[val] = TypeFact(c, v)
+                st_now = lf.frame_state(instr)
+                if c is type(None):
+                    if not checked:
+                        lf.emit(GuardIs(args=[val], obj=None, state=st_now))
+                    flag: Value = lf.emit(ConstBool(value=False))
+                elif c is bool:
+                    flag = lf.emit(BoolOf(args=[val], state=st_now))
+                elif c in TRUTHS:
+                    if not checked:
+                        lf.guard_type(val, c, v, st_now)
+                    flag = lf.emit(Truth(kind=c, args=[val]))
+                else:
+                    if not checked:
+                        lf.guard_type(val, c, v, st_now)
+                    flag = lf.emit(ConstBool(value=True))
+                lf.state.stack[-1] = Entry(flag)
+                if top.owned:
+                    lf.release(instr, [val])
+                return True
+
+            arms.append((make_cond if i < last_i else None, run_arm, f'truth {cls.__name__}'))
+        return lf.split_polymorphic(arms, join_note='truth join')
+
+    def _make_gen_iter(self, instr: DecodedInstr, top: Entry, cls: type) -> bool:
+        """Emit direct in-place generator creation for a class whose `__iter__` is a plain 1-arg generator."""
+
+        spec = plan_special_method(cls, '__iter__')
+        if spec is None or spec.receiver != 'self' or type(spec.member) is not types.FunctionType:
+            return False
+        fn = spec.member
+        if not _is_plain_gen1(fn):
+            return False
+        code = fn.__code__
+        state_addr = _rt.code_state_addr(code)
+        if not state_addr:
+            return False
+        own = _rt.entry_mode() == 'vectorcall'
+        fver = _rt.code_version(code)
+        if not own and not fver:
+            return False
+        lf = self._l
+        st = lf.state
+        v = top.value
+        state = lf.frame_state(instr)
+        lf.guard_type(v, cls, spec.version, state)
+        lf.emit(GuardFunction(
+            func=fn, version=fver, code=code, defaults=None, kwdefaults=None, own=own, state=state,
+        ))
+        gen = lf.emit(MakeGen1(args=[v], func=fn, state_addr=state_addr, state=state))
+        lf.pin(cls)
+        lf.pin(fn)
+        lf.pin(code)
+        st.stack[-1] = Entry(gen, owned=True)
+        if top.owned:
+            lf.release(instr, [v])
+        return True
+
     def get_iter(self, instr: DecodedInstr) -> bool:
-        """GET_ITER of an exact built-in iterable whose tp_iter is pure C and never runs Python."""
+        """GET_ITER of a pure C built-in iterable, or a class with a plain 1-arg generator `__iter__`."""
 
         lf = self._l
         st = lf.state
@@ -230,8 +352,10 @@ class BuiltinRules:
             v = top.value
         seen = lf.profile.operand_types(instr.offset)
         cls = lf.taken_for(top, seen[0] if seen else None)
-        if cls not in _PURE_ITERS:
+        if cls is None:
             return False
+        if cls not in _PURE_ITERS:
+            return self._make_gen_iter(instr, top, cls)
         state = lf.frame_state(instr)
         if not self._exactly(v, cls, state):
             return False
@@ -244,6 +368,32 @@ class BuiltinRules:
         if top.owned:
             lf.release(instr, [v])
         return True
+
+    def get_yield_from_iter(self, instr: DecodedInstr) -> bool:
+        """GET_YIELD_FROM_ITER: pass through generators/coroutines, or direct-create a 1-arg generator `__iter__`."""
+
+        lf = self._l
+        st = lf.state
+        top = st.stack[-1]
+        v = top.value
+        if v.rep is not Rep.REF or top.local is not None:
+            return False
+        if isinstance(v, (VirtualTuple, VirtualEmptyDict)):
+            return False
+        seen = lf.profile.operand_types(instr.offset)
+        cls = lf.taken_for(top, seen[0] if seen else None)
+        if cls is None:
+            return False
+        if cls is types.GeneratorType or (
+                cls is types.CoroutineType and bool(lf.code.co_flags & _CO_COROUTINE_MASK)
+        ):
+            state = lf.frame_state(instr)
+            if not self._exactly(v, cls, state):
+                return False
+            if not top.owned:
+                st.stack[-1] = Entry(lf.emit(Dup(args=[v], type=cls)), owned=True)
+            return True
+        return self._make_gen_iter(instr, top, cls)
 
     def _guard_pure_key(self, v: Value, cls: type, state: FrameState) -> bool:
         if cls is type(None):
@@ -275,11 +425,11 @@ class BuiltinRules:
             container = st.stack[-2] = lf.as_object(container)
         elif isinstance(container.value, VirtualEmptyDict):
             container = st.stack[-2] = lf.as_object(container)
-        if isinstance(index.value, (VirtualTuple, VirtualEmptyDict)):
-            index = st.stack[-1] = lf.as_object(index)
         seen = lf.profile.operand_types(instr.offset) or (None, None)
         kind = lf.taken_for(container, seen[0])
         if kind is dict:
+            if isinstance(index.value, (VirtualTuple, VirtualEmptyDict)):
+                index = st.stack[-1] = lf.as_object(index)
             if index.value.rep is not Rep.REF or index.local is not None:
                 return False
             key_cls = lf.taken_for(index, seen[1])
@@ -313,11 +463,55 @@ class BuiltinRules:
             st.stack.append(Entry(byte_val))
             lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
             return True
-        if kind is not None and kind not in (dict, bytes) and kind not in ITEMS and lf.can_call_out(instr):
+        if kind is _ARRAY_TYPE and lf.taken_for(index, seen[1]) is int:
+            state = lf.frame_state(instr)
+            if not self._exactly(container.value, _ARRAY_TYPE, state):
+                return False
+            idx_v = lf.int_of(index, state)
+            elem_cls = lf.array_elem_kind(instr)
+            item_v: Value = (
+                lf.emit(ArrayIntItem(args=[container.value, idx_v], state=state))
+                if elem_cls is int else
+                lf.emit(ArrayDoubleItem(args=[container.value, idx_v], state=state))
+            )
+            del st.stack[-2:]
+            st.stack.append(Entry(item_v))
+            lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
+            return True
+        if kind is not None and kind not in (dict, bytes, _ARRAY_TYPE) and kind not in ITEMS and lf.can_call_out(instr):
             dunder = plan_dunder_method(kind, '__getitem__')
             if dunder is not None and lf.splice(
                     instr, dunder.func, 2, 2, guard_self=(container.value, kind, dunder.version)):
                 lf.pin(kind)
+                return True
+        if (
+                kind in (list, str) and not lf.observed and
+                isinstance(index.value, Const) and type(index.value.obj) is slice and
+                index.value.obj.step is None
+        ):
+            sl = index.value.obj
+            s_lo, s_hi = sl.start, sl.stop
+            if (
+                    (s_lo is None or (type(s_lo) is int and -(1 << 30) < s_lo < (1 << 30))) and
+                    (s_hi is None or (type(s_hi) is int and -(1 << 30) < s_hi < (1 << 30)))
+            ):
+                state = lf.frame_state(instr)
+                if not self._exactly(container.value, kind, state):
+                    return False
+                start_v = lf.emit(ConstInt(value=0 if s_lo is None else s_lo))
+                if kind is str:
+                    stop_v = (
+                        lf.emit(Length(kind=str, args=[container.value], state=state))
+                        if s_hi is None else lf.emit(ConstInt(value=s_hi))
+                    )
+                    res_s: Value = lf.emit(StrSlice(args=[container.value, start_v, stop_v]))
+                else:
+                    stop_v = lf.emit(ConstInt(value=0 if s_hi is None else s_hi))
+                    none_mask = (1 if s_lo is None else 0) | (2 if s_hi is None else 0)
+                    res_s = lf.emit(ListSlice(args=[container.value, start_v, stop_v], none_mask=none_mask))
+                del st.stack[-2:]
+                st.stack.append(Entry(res_s, owned=True))
+                lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
                 return True
         if kind not in ITEMS or lf.taken_for(index, seen[1]) is not int:
             return False
@@ -580,6 +774,39 @@ class BuiltinRules:
             to_release.extend(e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF)
             lf.release(instr, to_release)
             return True
+        if kind is _ARRAY_TYPE and lf.taken_for(index, seen[2]) is int:
+            val_t = lf.taken_for(value, seen[0])
+            nums = lf.profile.operand_numbers(instr.offset)
+            val_num = bool(nums and len(nums) >= 1 and nums[0])
+            if (
+                    val_t in (float, int) or
+                    (val_num and value.local is None and not isinstance(value.value, (VirtualTuple, VirtualEmptyDict)))
+            ):
+                state = lf.frame_state(instr)
+                if not self._exactly(container.value, _ARRAY_TYPE, state):
+                    return False
+                idx = lf.int_of(index, state)
+                if val_t is int and not val_num:
+                    ival = lf.int_of(value, state)
+                    lf.emit(StoreArrayInt(args=[container.value, idx, ival], state=state))
+                else:
+                    fval = (
+                        lf.float_of(value, val_t, state) if val_t in (float, int) else
+                        lf.number_val(value, val_t, state)
+                    )
+                    lf.emit(StoreArrayDouble(args=[container.value, idx, fval], state=state))
+                del st.stack[-3:]
+                if lf.inline is not None:
+                    lf.inline.done = True
+                lf.release(instr, [e.value for e in (value, container, index) if e.owned and e.value.rep is Rep.REF])
+                return True
+        if kind is not None and kind not in (dict, list, _ARRAY_TYPE) and lf.can_call_out(instr):
+            dunder = plan_dunder_method(kind, '__setitem__')
+            if dunder is not None and lf.splice(
+                    instr, dunder.func, 3, 3, rotate_setitem=True, discard_result=True,
+                    guard_self=(container.value, kind, dunder.version)):
+                lf.pin(kind)
+                return True
         if kind is not list or lf.taken_for(index, seen[2]) is not int:
             return False
         if value.local is not None or value.value.rep is not Rep.REF or isinstance(

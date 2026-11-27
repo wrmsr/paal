@@ -2873,6 +2873,8 @@ paal_feedback_note_type(PyObject *tagged)
 // A probe's word where it changes (helpers.hh). Racing threads may each see it empty and each write: the last one
 // stays, and the next execution that sees another value marks the word - a record lost for one execution, never a
 // wrong one.
+#define PAAL_SEEN_NUMBER 3
+
 static void
 paal_profile_seen(uint64_t *word, uintptr_t value, long a_type)
 {
@@ -2883,6 +2885,17 @@ paal_profile_seen(uint64_t *word, uintptr_t value, long a_type)
         }
         _Py_atomic_store_uint64_relaxed(word, static_cast<uint64_t>(value));
     } else if (cur != static_cast<uint64_t>(value) && cur != 1) {
+        if (a_type) {
+            uintptr_t long_t = reinterpret_cast<uintptr_t>(&PyLong_Type);
+            uintptr_t float_t = reinterpret_cast<uintptr_t>(&PyFloat_Type);
+            if ((cur == long_t || cur == float_t || cur == PAAL_SEEN_NUMBER) &&
+                    (value == long_t || value == float_t)) {
+                if (cur != PAAL_SEEN_NUMBER) {
+                    _Py_atomic_store_uint64_relaxed(word, PAAL_SEEN_NUMBER);
+                }
+                return;
+            }
+        }
         _Py_atomic_store_uint64_relaxed(word, 1);
     }
 }
@@ -3503,6 +3516,218 @@ paal_str_item(PyObject *str, Py_ssize_t index)
 }
 
 
+// Pure C double read of exact `array.array('d')[index]` via public buffer protocol: returns 1 on success, 0 to leave.
+static int
+paal_array_get_double(PyObject *arr, Py_ssize_t index, double *out)
+{
+    Py_buffer view;
+    if (PyObject_GetBuffer(arr, &view, PyBUF_FORMAT) < 0) {
+        PyErr_Clear();
+        return 0;
+    }
+    int ok = 0;
+    if (view.format != nullptr && view.format[0] == 'd' && view.format[1] == '\0' &&
+        view.itemsize == static_cast<Py_ssize_t>(sizeof(double)))
+    {
+        Py_ssize_t n = view.len / static_cast<Py_ssize_t>(sizeof(double));
+        if (index < 0) {
+            index += n;
+        }
+        if (static_cast<size_t>(index) < static_cast<size_t>(n)) {
+            *out = static_cast<const double *>(view.buf)[index];
+            ok = 1;
+        }
+    }
+    PyBuffer_Release(&view);
+    return ok;
+}
+
+
+// Pure C double write of exact `array.array('d')[index] = val` via public buffer protocol: returns 1 on success, 0 to leave.
+static int
+paal_array_set_double(PyObject *arr, Py_ssize_t index, double val)
+{
+    Py_buffer view;
+    if (PyObject_GetBuffer(arr, &view, PyBUF_FORMAT | PyBUF_WRITABLE) < 0) {
+        PyErr_Clear();
+        return 0;
+    }
+    int ok = 0;
+    if (!view.readonly && view.format != nullptr && view.format[0] == 'd' && view.format[1] == '\0' &&
+        view.itemsize == static_cast<Py_ssize_t>(sizeof(double)))
+    {
+        Py_ssize_t n = view.len / static_cast<Py_ssize_t>(sizeof(double));
+        if (index < 0) {
+            index += n;
+        }
+        if (static_cast<size_t>(index) < static_cast<size_t>(n)) {
+            static_cast<double *>(view.buf)[index] = val;
+            ok = 1;
+        }
+    }
+    PyBuffer_Release(&view);
+    return ok;
+}
+
+
+// Pure C integer read of exact `array.array[index]` (for integer typecodes) via public buffer protocol.
+// Returns 1 and writes compact int to *out on success, 0 to leave.
+static int
+paal_array_get_int(PyObject *arr, Py_ssize_t index, int64_t *out)
+{
+    Py_buffer view;
+    if (PyObject_GetBuffer(arr, &view, PyBUF_FORMAT) < 0) {
+        PyErr_Clear();
+        return 0;
+    }
+    int ok = 0;
+    if (view.format != nullptr && view.format[1] == '\0' && view.itemsize > 0) {
+        Py_ssize_t n = view.len / view.itemsize;
+        if (index < 0) {
+            index += n;
+        }
+        if (static_cast<size_t>(index) < static_cast<size_t>(n)) {
+            int64_t v = 0;
+            bool matched = true;
+            char fmt = view.format[0];
+            if (fmt == 'i' && view.itemsize == static_cast<Py_ssize_t>(sizeof(int))) {
+                v = static_cast<const int *>(view.buf)[index];
+            }
+            else if (fmt == 'l' && view.itemsize == static_cast<Py_ssize_t>(sizeof(long))) {
+                v = static_cast<const long *>(view.buf)[index];
+            }
+            else if (fmt == 'q' && view.itemsize == static_cast<Py_ssize_t>(sizeof(long long))) {
+                v = static_cast<const long long *>(view.buf)[index];
+            }
+            else if (fmt == 'h' && view.itemsize == static_cast<Py_ssize_t>(sizeof(short))) {
+                v = static_cast<const short *>(view.buf)[index];
+            }
+            else if (fmt == 'b' && view.itemsize == 1) {
+                v = static_cast<const signed char *>(view.buf)[index];
+            }
+            else if (fmt == 'B' && view.itemsize == 1) {
+                v = static_cast<const unsigned char *>(view.buf)[index];
+            }
+            else if (fmt == 'H' && view.itemsize == static_cast<Py_ssize_t>(sizeof(unsigned short))) {
+                v = static_cast<const unsigned short *>(view.buf)[index];
+            }
+            else if (fmt == 'I' && view.itemsize == static_cast<Py_ssize_t>(sizeof(unsigned int))) {
+                v = static_cast<int64_t>(static_cast<const unsigned int *>(view.buf)[index]);
+            }
+            else {
+                matched = false;
+            }
+            constexpr int64_t limit = int64_t{1} << 30;
+            if (matched && v > -limit && v < limit) {
+                *out = v;
+                ok = 1;
+            }
+        }
+    }
+    PyBuffer_Release(&view);
+    return ok;
+}
+
+
+// Pure C integer write of exact `array.array[index] = val` (for integer or 'd' typecodes) via public buffer protocol.
+static int
+paal_array_set_int(PyObject *arr, Py_ssize_t index, int64_t val)
+{
+    Py_buffer view;
+    if (PyObject_GetBuffer(arr, &view, PyBUF_FORMAT | PyBUF_WRITABLE) < 0) {
+        PyErr_Clear();
+        return 0;
+    }
+    int ok = 0;
+    if (!view.readonly && view.format != nullptr && view.format[1] == '\0' && view.itemsize > 0) {
+        Py_ssize_t n = view.len / view.itemsize;
+        if (index < 0) {
+            index += n;
+        }
+        if (static_cast<size_t>(index) < static_cast<size_t>(n)) {
+            char fmt = view.format[0];
+            if (fmt == 'i' && view.itemsize == static_cast<Py_ssize_t>(sizeof(int)) &&
+                val >= INT_MIN && val <= INT_MAX)
+            {
+                static_cast<int *>(view.buf)[index] = static_cast<int>(val);
+                ok = 1;
+            }
+            else if (fmt == 'l' && view.itemsize == static_cast<Py_ssize_t>(sizeof(long)) &&
+                     val >= LONG_MIN && val <= LONG_MAX)
+            {
+                static_cast<long *>(view.buf)[index] = static_cast<long>(val);
+                ok = 1;
+            }
+            else if (fmt == 'q' && view.itemsize == static_cast<Py_ssize_t>(sizeof(long long))) {
+                static_cast<long long *>(view.buf)[index] = static_cast<long long>(val);
+                ok = 1;
+            }
+            else if (fmt == 'd' && view.itemsize == static_cast<Py_ssize_t>(sizeof(double))) {
+                static_cast<double *>(view.buf)[index] = static_cast<double>(val);
+                ok = 1;
+            }
+        }
+    }
+    PyBuffer_Release(&view);
+    return ok;
+}
+
+
+// Pure C 64-bit integer bitwise/shift op (`kind`: 0=and, 1=or, 2=xor, 3=lshift, 4=rshift) on exact ints.
+// Handles 1- and 2-digit PyLongs (including 32-bit unsigned values >= 2**30) with zero deopts; returns nullptr to leave.
+static PyObject *
+paal_int_bitop(int kind, PyObject *a, PyObject *b)
+{
+    if (!PyLong_CheckExact(a) || !PyLong_CheckExact(b)) {
+        return nullptr;
+    }
+    int ov_a = 0, ov_b = 0;
+    long long va = PyLong_AsLongLongAndOverflow(a, &ov_a);
+    long long vb = PyLong_AsLongLongAndOverflow(b, &ov_b);
+    if (ov_a != 0 || ov_b != 0) {
+        return nullptr;
+    }
+    long long res = 0;
+    switch (kind) {
+        case 0:  // and
+            res = va & vb;
+            break;
+        case 1:  // or
+            res = va | vb;
+            break;
+        case 2:  // xor
+            res = va ^ vb;
+            break;
+        case 3: {  // lshift
+            if (vb < 0 || vb >= 63) {
+                return nullptr;
+            }
+            if (va != 0 && vb > 0) {
+                long long lim = LLONG_MAX >> vb;
+                if (va > lim || va < -lim) {
+                    return nullptr;
+                }
+            }
+            res = static_cast<long long>(static_cast<unsigned long long>(va) << vb);
+            break;
+        }
+        case 4:  // rshift
+            if (vb < 0 || vb >= 63) {
+                return nullptr;
+            }
+            res = va >> vb;
+            break;
+        default:
+            return nullptr;
+    }
+    PyObject *out = PyLong_FromLongLong(res);
+    if (out == nullptr) {
+        PyErr_Clear();
+    }
+    return out;
+}
+
+
 // Pure C byte read of exact `bytes[index]`: returns 0..255 or -1 on out-of-bounds.
 static Py_ssize_t
 paal_bytes_item(PyObject *b, Py_ssize_t index)
@@ -3641,7 +3866,9 @@ paal_pure_key_hash(PyObject *key, Py_hash_t *out, bool *is_str_out)
         return true;
     }
     *is_str_out = false;
-    if (PyLong_CheckExact(key) || PyBool_Check(key) || key == Py_None || paal_is_identity_key(key)) {
+    if (PyLong_CheckExact(key) || PyBytes_CheckExact(key) || PyBool_Check(key) ||
+        key == Py_None || paal_is_identity_key(key))
+    {
         *out = PyObject_Hash(key);
         return true;
     }
@@ -3661,6 +3888,13 @@ paal_pure_key_equal(PyObject *a, PyObject *b)
     if (a_str && b_str) {
         return _PyUnicode_Equal(a, b);
     }
+    bool a_bytes = PyBytes_CheckExact(a);
+    bool b_bytes = PyBytes_CheckExact(b);
+    if (a_bytes && b_bytes) {
+        Py_ssize_t n = PyBytes_GET_SIZE(a);
+        return (n == PyBytes_GET_SIZE(b) &&
+                (n == 0 || memcmp(PyBytes_AS_STRING(a), PyBytes_AS_STRING(b), static_cast<size_t>(n)) == 0)) ? 1 : 0;
+    }
     bool a_int = PyLong_CheckExact(a) || PyBool_Check(a);
     bool b_int = PyLong_CheckExact(b) || PyBool_Check(b);
     if (a_int && b_int) {
@@ -3669,8 +3903,8 @@ paal_pure_key_equal(PyObject *a, PyObject *b)
         Py_XDECREF(r);
         return eq;
     }
-    bool a_pure = a_str || a_int || a == Py_None || paal_is_identity_eq(a);
-    bool b_pure = b_str || b_int || b == Py_None || paal_is_identity_eq(b);
+    bool a_pure = a_str || a_bytes || a_int || a == Py_None || paal_is_identity_eq(a);
+    bool b_pure = b_str || b_bytes || b_int || b == Py_None || paal_is_identity_eq(b);
     if (a_pure && b_pure) {
         return 0;
     }
@@ -5221,11 +5455,135 @@ paal_str_slice(PyObject *s, int64_t start, int64_t stop)
 }
 
 
+// Pure C `list[start:stop]` for exact `list` (`none_mask`: bit 0 = start is None, bit 1 = stop is None).
+static PyObject *
+paal_list_slice(PyObject *lst, int64_t start, int64_t stop, int none_mask)
+{
+    PyObject *res = nullptr;
+    Py_BEGIN_CRITICAL_SECTION(lst);
+    Py_ssize_t len = PyList_GET_SIZE(lst);
+    Py_ssize_t lo = (none_mask & 1) ? 0 : static_cast<Py_ssize_t>(start);
+    Py_ssize_t hi = (none_mask & 2) ? len : static_cast<Py_ssize_t>(stop);
+    if (lo < 0) {
+        lo += len;
+        if (lo < 0) {
+            lo = 0;
+        }
+    }
+    else if (lo > len) {
+        lo = len;
+    }
+    if (hi < 0) {
+        hi += len;
+        if (hi < 0) {
+            hi = 0;
+        }
+    }
+    else if (hi > len) {
+        hi = len;
+    }
+    if (hi < lo) {
+        hi = lo;
+    }
+    Py_ssize_t n = hi - lo;
+    res = PyList_New(n);
+    if (res != nullptr) {
+        for (Py_ssize_t i = 0; i < n; i++) {
+            PyList_SET_ITEM(res, i, Py_NewRef(PyList_GET_ITEM(lst, lo + i)));
+        }
+    }
+    Py_END_CRITICAL_SECTION();
+    return res;
+}
+
+
+// Pure C `a + b` for two exact `bytes` objects.
+static PyObject *
+paal_bytes_concat(PyObject *a, PyObject *b)
+{
+    Py_ssize_t na = PyBytes_GET_SIZE(a);
+    Py_ssize_t nb = PyBytes_GET_SIZE(b);
+    if (na == 0) {
+        return Py_NewRef(b);
+    }
+    if (nb == 0) {
+        return Py_NewRef(a);
+    }
+    if (na > PY_SSIZE_T_MAX - nb) {
+        return nullptr;
+    }
+    PyObject *out = PyBytes_FromStringAndSize(nullptr, na + nb);
+    if (out == nullptr) {
+        return nullptr;
+    }
+    char *dst = PyBytes_AS_STRING(out);
+    memcpy(dst, PyBytes_AS_STRING(a), static_cast<size_t>(na));
+    memcpy(dst + na, PyBytes_AS_STRING(b), static_cast<size_t>(nb));
+    return out;
+}
+
+
+// Pure C `a == b` for two exact `bytes` objects.
+static int
+paal_bytes_eq(PyObject *a, PyObject *b)
+{
+    if (a == b) {
+        return 1;
+    }
+    Py_ssize_t n = PyBytes_GET_SIZE(a);
+    return (n == PyBytes_GET_SIZE(b) &&
+            (n == 0 || memcmp(PyBytes_AS_STRING(a), PyBytes_AS_STRING(b), static_cast<size_t>(n)) == 0)) ? 1 : 0;
+}
+
+
+// Pure C `a == b` for two exact `tuple` objects (returns 1 equal, 0 unequal, -1 uncertain -> leave).
+static int
+paal_tuple_eq(PyObject *a, PyObject *b)
+{
+    if (a == b) {
+        return 1;
+    }
+    Py_ssize_t n = PyTuple_GET_SIZE(a);
+    if (n != PyTuple_GET_SIZE(b)) {
+        return 0;
+    }
+    for (Py_ssize_t i = 0; i < n; i++) {
+        int eq = paal_pure_key_equal(PyTuple_GET_ITEM(a, i), PyTuple_GET_ITEM(b, i));
+        if (eq <= 0) {
+            return eq;
+        }
+    }
+    return 1;
+}
+
+
+// Pure C `(a0, a1) == rhs` for a virtual 2-tuple and an exact `tuple` (returns 1, 0, or -1 uncertain -> leave).
+static int
+paal_tuple2_eq(PyObject *a0, PyObject *a1, PyObject *rhs)
+{
+    if (PyTuple_GET_SIZE(rhs) != 2) {
+        return 0;
+    }
+    int eq0 = paal_pure_key_equal(a0, PyTuple_GET_ITEM(rhs, 0));
+    if (eq0 <= 0) {
+        return eq0;
+    }
+    return paal_pure_key_equal(a1, PyTuple_GET_ITEM(rhs, 1));
+}
+
+
 static void
 paal_init_non_none_error(PyObject *res)
 {
     PyErr_Format(PyExc_TypeError, "__init__() should return None, not '%.200s'", Py_TYPE(res)->tp_name);
     Py_DECREF(res);
+}
+
+
+static PyObject *
+paal_make_gen1(PyThreadState *tstate, PyObject *func, PyObject *self, PaalCodeState *code_state)
+{
+    return paal_rt_make_gen_direct_borrowed(tstate, func, self, nullptr, 0, nullptr, 0, code_state);
 }
 
 
@@ -6037,6 +6395,7 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         H("paal_call_known_defaults", paal_call_known_defaults),
         H("paal_call_bound", paal_call_bound),
         H("paal_call_getter", paal_call_getter),
+        H("paal_make_gen1", paal_make_gen1),
         H("paal_resolve_method", paal_resolve_method),
         H("paal_str_slice", paal_str_slice),
         H("paal_init_non_none_error", paal_init_non_none_error),
@@ -6107,6 +6466,17 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         H("paal_list_item", paal_list_item),
         H("paal_str_item", paal_str_item),
         H("paal_bytes_item", paal_bytes_item),
+        H("paal_array_get_double", paal_array_get_double),
+        H("paal_array_set_double", paal_array_set_double),
+        H("paal_array_get_int", paal_array_get_int),
+        H("paal_array_set_int", paal_array_set_int),
+        H("paal_int_bitop", paal_int_bitop),
+        H("paal_list_slice", paal_list_slice),
+        H("paal_bytes_concat", paal_bytes_concat),
+        H("paal_bytes_eq", paal_bytes_eq),
+        H("paal_tuple_eq", paal_tuple_eq),
+        H("paal_tuple2_eq", paal_tuple2_eq),
+        H("PyObject_SetItem", PyObject_SetItem),
         H("paal_store_subscr_list_int", paal_store_subscr_list_int),
         H("paal_store_subscr_list_int_keep", paal_store_subscr_list_int_keep),
         H("paal_store_subscr_dict_pure_keep", paal_store_subscr_dict_pure_keep),

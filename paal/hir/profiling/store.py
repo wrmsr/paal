@@ -17,6 +17,8 @@ import typing as ta
 
 _WORD = 8
 _CHUNK_WORDS = 64
+_CHUNK_ARRAY = ctypes.c_char * (_CHUNK_WORDS * _WORD)
+_UINT64_ARRAYS: dict[int, ta.Any] = {n: ctypes.c_uint64 * n for n in range(1, 17)}
 
 
 class Words(ta.NamedTuple):
@@ -49,7 +51,8 @@ class ProfileStore:
             if count > self._free:
                 size = max(count, _CHUNK_WORDS)
                 block = bytearray(size * _WORD)
-                view = (ctypes.c_char * len(block)).from_buffer(block)  # (pins the bytearray: it cannot be resized)
+                arr_ty = _CHUNK_ARRAY if size == _CHUNK_WORDS else (ctypes.c_char * len(block))
+                view = arr_ty.from_buffer(block)  # (pins the bytearray: it cannot be resized)
                 self._chunks.append(view)
                 self._next = ctypes.addressof(view)
                 self._free = size
@@ -66,7 +69,10 @@ class ProfileStore:
             have = self._index.get((probe, offset))
         if have is None:
             return None
-        return tuple((ctypes.c_uint64 * have.n).from_address(have.addr))
+        arr_ty = _UINT64_ARRAYS.get(have.n)
+        if arr_ty is None:
+            arr_ty = ctypes.c_uint64 * have.n
+        return tuple(arr_ty.from_address(have.addr))
 
     def offsets(self, probe: str) -> list[int]:
         """The instructions `probe` has words for."""

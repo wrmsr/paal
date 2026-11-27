@@ -10,3 +10,6 @@
 [submodule "ref/cinderx"]
 	path = ref/cinderx
 	url = https://github.com/facebookincubator/cinderx
+[submodule "ref/pyperformance"]
+	path = ref/pyperformance
+	url = https://github.com/python/pyperformance

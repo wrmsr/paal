@@ -58,6 +58,7 @@ from ..ir.ops import TupleItem
 from ..ir.ops import TypeOf
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
+from ..ir.ops import UnboxNumber
 from ..ir.ops import UnpackItem
 from ..ir.ops import VirtualEnumIter
 from ..ir.ops import VirtualSeqIter
@@ -220,7 +221,7 @@ def _entry_facts(graph: Graph, idom: dict[Block, Block | None], block: Block) ->
                     imm_types[op.args[0]] = op.cls
             elif isinstance(op, _PROVES_NON_NULL_ARG0):
                 non_null.add(op.args[0])
-            elif isinstance(op, (UnboxInt, UnboxFloat)) and not op.maybe_null:
+            elif isinstance(op, (UnboxInt, UnboxFloat, UnboxNumber)) and not getattr(op, 'maybe_null', False):
                 non_null.add(op.args[0])
                 imm_types[op.args[0]] = int if isinstance(op, UnboxInt) else float
     return non_null, imm_types
@@ -282,7 +283,7 @@ class HoistInvariants(Pass):
                 for op in b.ops:
                     key: tuple[ta.Any, ...] | None = None
                     needs_state = True
-                    if isinstance(op, (UnboxInt, UnboxFloat)) and not op.maybe_null:
+                    if isinstance(op, (UnboxInt, UnboxFloat, UnboxNumber)) and not getattr(op, 'maybe_null', False):
                         arg = op.args[0]
                         if arg in where and where[arg] not in body:
                             key = (type(op), arg)
@@ -317,7 +318,7 @@ class HoistInvariants(Pass):
                         where[op] = pre
                         if isinstance(op, GuardType) and op.cls in IMMUTABLE_TYPES:
                             imm_types[op.args[0]] = op.cls
-                        elif isinstance(op, (UnboxInt, UnboxFloat)):
+                        elif isinstance(op, (UnboxInt, UnboxFloat, UnboxNumber)):
                             imm_types[op.args[0]] = int if isinstance(op, UnboxInt) else float
                     elif op.rep is not None:
                         repl[op] = first

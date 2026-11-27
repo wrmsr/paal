@@ -46,6 +46,7 @@ from ..ir.ops import GuardClassVersion
 from ..ir.ops import GuardFieldIs
 from ..ir.ops import GuardIs
 from ..ir.ops import IntCompare
+from ..ir.ops import IntToFloat
 from ..ir.ops import IsInstance
 from ..ir.ops import IsInstanceKnown
 from ..ir.ops import IsSubclass
@@ -63,6 +64,7 @@ from ..ir.ops import ResolveMethod
 from ..ir.ops import StoreField
 from ..ir.ops import Truth
 from ..ir.ops import TypeOf
+from ..ir.ops import UnboxInt
 from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualTuple
@@ -168,6 +170,7 @@ _DICT_ZERO_ARG: frozenset[object] = frozenset({dict.keys, dict.values, dict.item
 _RE_PATTERN_MATCH: frozenset[object] = frozenset({re.Pattern.match, re.Pattern.search})
 _RE_MATCH_POS: frozenset[object] = frozenset({re.Match.end, re.Match.start, re.Match.span})
 _NONE_TYPE = type(None)
+_IDENTITY_CTORS: frozenset[type] = frozenset({str, int, float, bytes, tuple})
 _abc_inited = False
 
 
@@ -350,6 +353,9 @@ class CallRules:
                 return True
         if nargs == 1 and isinstance(callee, Const) and callee.obj is bool:
             return self._bool_of(instr)
+        if nargs == 1 and isinstance(callee, Const) and callee.obj in _IDENTITY_CTORS:
+            if self._identity_ctor(instr, callee.obj):
+                return True
         if nargs == 0 and self._l.profile.called_instance(instr.offset) is weakref.ref:
             return self._weakref_get(instr)
         if any(e.value.rep is not Rep.REF or e.local is not None for e in st.stack[len(st.stack) - nargs:]):
@@ -404,6 +410,62 @@ class CallRules:
                 del st.stack[-2:]
                 st.stack.append(Entry(tok))
                 return True
+        return False
+
+    def _identity_ctor(self, instr: DecodedInstr, cls: type) -> bool:
+        """Pure identity fast-path for `str(s)`, `int(i)`, `float(f)`, `bytes(b)`, `tuple(t)`, and `float(int)`."""
+
+        lf = self._l
+        st = lf.state
+        arg = st.stack[-1]
+        v = arg.value
+        if arg.local is not None:
+            return False
+        if v.rep is Rep.INT:
+            if cls is int:
+                del st.stack[-3:]
+                st.stack.append(arg)
+                return True
+            if cls is float:
+                f = lf.emit(IntToFloat(args=[v]))
+                del st.stack[-3:]
+                st.stack.append(Entry(f))
+                return True
+            return False
+        if v.rep is Rep.FLOAT:
+            if cls is float:
+                del st.stack[-3:]
+                st.stack.append(arg)
+                return True
+            return False
+        if v.rep is not Rep.REF or isinstance(v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
+            return False
+        known = lf.known_type(v)
+        if known is None:
+            cal = lf.profile.read(Callees, instr.offset)
+            seen_cls = cal.arg0_cls if cal is not None else None
+        else:
+            seen_cls = known
+        if seen_cls is cls:
+            if known is not cls:
+                ver = _rt.type_version(cls)
+                if not ver:
+                    return False
+                lf.guard_type(v, cls, ver, lf.frame_state(instr))
+            del st.stack[-3:]
+            if arg.owned:
+                st.stack.append(arg)
+            else:
+                st.stack.append(Entry(lf.emit(Dup(args=[v], type=cls)), owned=True))
+            return True
+        if cls is float and seen_cls is int:
+            u = lf.emit(UnboxInt(args=[v], state=lf.frame_state(instr)))
+            f = lf.emit(IntToFloat(args=[u]))
+            del st.stack[-3:]
+            st.stack.append(Entry(f))
+            if arg.owned:
+                lf.release(instr, [v])
+            return True
         return False
 
     def _weakref_new(self, instr: DecodedInstr) -> bool:
@@ -1161,6 +1223,8 @@ class CallRules:
 
         if isinstance(receiver, Null):
             return False
+        if isinstance(receiver, MaterializeLocal) and len(receiver.args) > 1:
+            return None
         if isinstance(receiver, _NEVER_NULL):
             return True
         return None

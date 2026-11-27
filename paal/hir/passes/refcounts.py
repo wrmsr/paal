@@ -21,6 +21,8 @@ from ..ir.graphs import Graph
 from ..ir.graphs import Leave
 from ..ir.graphs import dominators
 from ..ir.ops import AllocInstance
+from ..ir.ops import ArrayDoubleItem
+from ..ir.ops import ArrayIntItem
 from ..ir.ops import BoolOf
 from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
@@ -28,6 +30,8 @@ from ..ir.ops import BoxInt
 from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
+from ..ir.ops import BytesConcat
+from ..ir.ops import BytesEqual
 from ..ir.ops import BytesItem
 from ..ir.ops import Call
 from ..ir.ops import CallBuiltin
@@ -55,6 +59,7 @@ from ..ir.ops import GuardNoDict
 from ..ir.ops import GuardTupleLen
 from ..ir.ops import GuardType
 from ..ir.ops import GuardUnshadowed
+from ..ir.ops import IntBitop
 from ..ir.ops import IsInstanceKnown
 from ..ir.ops import IsNone
 from ..ir.ops import IsSame
@@ -66,6 +71,7 @@ from ..ir.ops import IterItem
 from ..ir.ops import Length
 from ..ir.ops import ListAppend
 from ..ir.ops import ListExtend
+from ..ir.ops import ListSlice
 from ..ir.ops import LoadClass
 from ..ir.ops import LoadField
 from ..ir.ops import LoadGetSet
@@ -73,6 +79,7 @@ from ..ir.ops import LoadLocal
 from ..ir.ops import LoadStack
 from ..ir.ops import LoadTupleItem
 from ..ir.ops import MakeBoundMethod
+from ..ir.ops import MakeGen1
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import Op
@@ -80,6 +87,9 @@ from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
 from ..ir.ops import ResolveMethod
 from ..ir.ops import Resumed
+from ..ir.ops import SetFuncAttr
+from ..ir.ops import StoreArrayDouble
+from ..ir.ops import StoreArrayInt
 from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreField
 from ..ir.ops import StoreListInt
@@ -89,10 +99,13 @@ from ..ir.ops import StrEqual
 from ..ir.ops import StrSlice
 from ..ir.ops import SwapLocal
 from ..ir.ops import Truth
+from ..ir.ops import Tuple2Eq
+from ..ir.ops import TupleEqual
 from ..ir.ops import TupleItem
 from ..ir.ops import TypeOf
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
+from ..ir.ops import UnboxNumber
 from ..ir.ops import UnpackItem
 from ..ir.ops import UnpackList
 from ..ir.ops import VirtualEnumIter
@@ -131,6 +144,7 @@ _BORROWING_OPS = (
     IsTypeVersion,
     UnboxInt,
     UnboxFloat,
+    UnboxNumber,
     BoolOf,
     IsTrue,
     IsNone,
@@ -139,9 +153,19 @@ _BORROWING_OPS = (
     StrConcat,
     StrEqual,
     StrSlice,
+    BytesConcat,
+    BytesEqual,
+    TupleEqual,
+    Tuple2Eq,
+    ListSlice,
     Length,
     Item,
     BytesItem,
+    ArrayDoubleItem,
+    StoreArrayDouble,
+    ArrayIntItem,
+    StoreArrayInt,
+    IntBitop,
     DictItem,
     DictGet,
     Contains,
@@ -157,6 +181,7 @@ _BORROWING_OPS = (
     UnpackList,
     ResolveMethod,
     MakeBoundMethod,
+    MakeGen1,
     IsInstanceKnown,
     IsSubclassKnown,
     ListExtend,
@@ -171,6 +196,7 @@ _FRESH_OWNED_OPS = (
     BuildEmptyDict,
     BuildList,
     BuildTuple,
+    BytesConcat,
     Call,
     CallBuiltin,
     CallC,
@@ -181,14 +207,17 @@ _FRESH_OWNED_OPS = (
     DictItem,
     Dup,
     GetIter,
+    IntBitop,
     Item,
     IterItem,
+    ListSlice,
     LoadClass,
     LoadField,
     LoadGetSet,
     LoadStack,
     LoadTupleItem,
     MakeBoundMethod,
+    MakeGen1,
     ReadGlobal,
     Resumed,
     StrConcat,
@@ -215,7 +244,7 @@ def _op_borrows_arg(op: Op, v: Value) -> bool:
         return True
     if isinstance(op, CallRecord) and op.pure:
         return True
-    if isinstance(op, ListAppend):
+    if isinstance(op, (ListAppend, SetFuncAttr)):
         return not (op.owned and op.args[1] is v)
     if isinstance(op, (StoreListInt, StoreDictItem)):
         return not (op.owned and op.args[2] is v)
@@ -274,7 +303,7 @@ def _op_kills_src(op: Op, src: Value, src_kind: str | tuple[str, int]) -> bool:
         return False
     if isinstance(op, (BuildTuple, BuildList)):
         return any(owned and a is src for a, owned in zip(op.args, op.owned))
-    if isinstance(op, ListAppend):
+    if isinstance(op, (ListAppend, SetFuncAttr)):
         return op.owned and op.args[1] is src
     if isinstance(op, (StoreListInt, StoreDictItem)):
         return op.owned and op.args[2] is src
@@ -553,8 +582,13 @@ class OptimizeRefcounts(Pass):
         # NO_FINALIZER (e.g. `Null` on one arm and `UnboxInt`-ed `int` on the other) become `pure_dtor`.
         exit_pure: dict[Block, set[Value]] = {}
         cur_pure: set[Value] = set()
-
-        def collect_exit(b: Block) -> None:
+        exit_stack: list[tuple[Block, list[Value] | None]] = [(order[0], None)]
+        while exit_stack:
+            b, undo_pure = exit_stack.pop()
+            if undo_pure is not None:
+                for v in undo_pure:
+                    cur_pure.discard(v)
+                continue
             added: list[Value] = []
             for op in b.ops:
                 if isinstance(op, GuardIs) and type(op.obj) in NO_FINALIZER:
@@ -567,7 +601,7 @@ class OptimizeRefcounts(Pass):
                         if arg not in cur_pure:
                             cur_pure.add(arg)
                             added.append(arg)
-                elif isinstance(op, (UnboxInt, UnboxFloat)) and not op.maybe_null:
+                elif isinstance(op, (UnboxInt, UnboxFloat, UnboxNumber)) and not getattr(op, 'maybe_null', False):
                     for arg in (op.args[0], _strip_dup(op.args[0])):
                         if arg not in cur_pure:
                             cur_pure.add(arg)
@@ -578,12 +612,10 @@ class OptimizeRefcounts(Pass):
                             cur_pure.add(arg)
                             added.append(arg)
             exit_pure[b] = set(cur_pure)
-            for child in children[b]:
-                collect_exit(child)
-            for v in added:
-                cur_pure.discard(v)
-
-        collect_exit(order[0])
+            if added:
+                exit_stack.append((b, added))
+            for child in reversed(children[b]):
+                exit_stack.append((child, None))
 
         while True:
             grew = False
@@ -624,8 +656,16 @@ class OptimizeRefcounts(Pass):
         repl: dict[Value, Value] = {}
         changed = False
 
-        def walk(b: Block) -> None:
-            nonlocal changed
+        walk_stack: list[tuple[Block, tuple[list[Value], list[Value]] | None]] = [(order[0], None)]
+        while walk_stack:
+            b, undo = walk_stack.pop()
+            if undo is not None:
+                u_imm, u_pure = undo
+                for v in u_imm:
+                    dom_immortal.discard(v)
+                for v in u_pure:
+                    dom_pure.discard(v)
+                continue
             added_imm: list[Value] = []
             added_pure: list[Value] = []
             kept: list[Op] = []
@@ -650,7 +690,7 @@ class OptimizeRefcounts(Pass):
                         added_pure.append(arg)
                     kept.append(op)
                     continue
-                if isinstance(op, (UnboxInt, UnboxFloat)) and not op.maybe_null:
+                if isinstance(op, (UnboxInt, UnboxFloat, UnboxNumber)) and not getattr(op, 'maybe_null', False):
                     for arg in (op.args[0], _strip_dup(op.args[0])):
                         if arg not in pure_dtor and arg not in dom_pure:
                             dom_pure.add(arg)
@@ -697,14 +737,11 @@ class OptimizeRefcounts(Pass):
                     continue
                 kept.append(op)
             b.ops = kept
-            for child in children[b]:
-                walk(child)
-            for v in added_imm:
-                dom_immortal.discard(v)
-            for v in added_pure:
-                dom_pure.discard(v)
+            if added_imm or added_pure:
+                walk_stack.append((b, (added_imm, added_pure)))
+            for child in reversed(children[b]):
+                walk_stack.append((child, None))
 
-        walk(order[0])
         if repl:
             graph.replace(repl)
         return changed

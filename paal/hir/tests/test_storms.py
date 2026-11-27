@@ -63,22 +63,31 @@ def _settle(fn, args, want, *, until) -> dict:
 
 def test_a_read_whose_guard_keeps_failing_is_lifted_as_itself_and_nothing_else_is_given_up() -> None:
     m = _fresh()
-    a, b = m.A(3), m.B(3)
+    a = m.A(3)
+    # Same class A, with a replaced __dict__ so inline-values LoadField misses even after re-profiling confirms the
+    # receiver is still A: both reads permanently despecialize while `+` stays typed.
+    combined = m.A(0)
+    combined.__dict__ = {'v': 0, 'w': 0}
     with hir_session():
         drive(m.read, [(a, 1)])
         assert 'LOAD_ATTR' not in graph_of(m.read)
-        # another class's instances from now on: both reads' guards fail, every call
-        md = _settle(m.read, (b, 1), 1, until=lambda md: md.get('despecialized'))
+        md = _settle(
+            m.read, (combined, 1), 1,
+            until=lambda md: md.get('despecialized') and not md.get('reprofile_sites'),
+        )
         assert md.get('kind') == 'hir' and md.get('despecialized'), md
         assert not md.get('observed'), md  # (no guard on the frame was what left)
-        md = _settle(m.read, (b, 1), 1, until=lambda md: len(md.get('despecialized', ())) >= 2)
+        md = _settle(
+            m.read, (combined, 1), 1,
+            until=lambda md: len(md.get('despecialized', ())) >= 2 and not md.get('reprofile_sites'),
+        )
         assert md.get('kind') == 'hir' and len(md['despecialized']) == 2, md
         graph = graph_of(m.read)
         assert graph.count('Generic LOAD_ATTR') == 2, graph
         assert 'IntBinary' in graph, graph  # (the additions are what they were)
         before = get_code_state(m.read)['deopts']
         for _ in range(200):
-            assert m.read(b, 1) == 1
+            assert m.read(combined, 1) == 1
             assert m.read(a, 1) == 10
         assert get_code_state(m.read)['deopts'] == before  # (nothing leaves any more)
         assert (get_compiled_metadata(m.read) or {}).get('kind') == 'hir'

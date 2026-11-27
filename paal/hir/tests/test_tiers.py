@@ -210,3 +210,44 @@ def test_a_tier_records_the_kinds_its_policy_names() -> None:
     assert [p.name for p in only.probes()] == ['callees']
     with pytest.raises(KeyError):
         dc.replace(FIRST, records=frozenset({'no_such_kind'})).probes()
+
+
+def test_late_arriving_type_reprofiles_into_polymorphic_pic() -> None:
+    class Base:
+        __slots__ = ('a', 'b')
+
+        def __init__(self, a: int, b: int) -> None:
+            self.a = a
+            self.b = b
+
+    class Sub(Base):
+        __slots__ = ('c',)
+
+        def __init__(self, a: int, b: int, c: int) -> None:
+            super().__init__(a, b)
+            self.c = c
+
+    def touch(obj, v):
+        obj.a = v
+        obj.b = v + 1
+        return obj.a + obj.b
+
+    with hir_session():
+        # Warm up and promote with only Base (monomorphic)
+        assert _kinds_seen(touch, (Base(0, 0), 1), 'hir')[-1] == 'hir'
+        # Now feed Sub -> storms monomorphic Base guard -> re-profiles -> compiles 2-way PIC with 0 steady deopts
+        for _ in range(200):
+            assert touch(Sub(0, 0, 9), 5) == 11
+            assert touch(Base(0, 0), 3) == 7
+        assert wait_jit_idle()
+        for _ in range(80):
+            assert touch(Sub(0, 0, 9), 5) == 11
+        assert wait_jit_idle()
+        md = get_compiled_metadata(touch)
+        assert md is not None and md['kind'] == 'hir' and md.get('reprofiles', 0) >= 1, md
+        assert not md.get('despecialized'), md
+        before = get_code_state(touch)['deopts']
+        for i in range(100):
+            assert touch(Base(0, 0), i) == 2 * i + 1
+            assert touch(Sub(0, 0, 1), i) == 2 * i + 1
+        assert get_code_state(touch)['deopts'] == before

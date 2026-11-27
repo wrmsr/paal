@@ -136,25 +136,23 @@ def rematerialize(ctx: Context, fn: Fn, parameters: set[int]) -> bool:
         b.ins = out
 
     remaining: set[int] = set()
-
-    def visit(r: Ref) -> None:
+    work: list[Ref] = []
+    for b in iter_blks(fn):
+        for i in b.ins:
+            work.extend(i.arg)
+        work.append(b.jmp.arg)
+        pphi = b.phi
+        while pphi is not None:
+            work.extend(pphi.arg)
+            pphi = pphi.link
+    while work:
+        r = work.pop()
         if r.type == RTMP:
             remaining.add(r.val)
         elif r.type == RMEM:
             m = fn.mem[r.val]
-            visit(m.base)
-            visit(m.index)
-
-    for b in iter_blks(fn):
-        for i in b.ins:
-            for r in i.arg:
-                visit(r)
-        visit(b.jmp.arg)
-        pphi = b.phi
-        while pphi is not None:
-            for r in pphi.arg:
-                visit(r)
-            pphi = pphi.link
+            work.append(m.base)
+            work.append(m.index)
     for b in iter_blks(fn):
         b.ins = [i for i in b.ins if i.to.val not in candidates or i.to.val in remaining]
     return True

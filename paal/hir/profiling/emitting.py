@@ -29,6 +29,8 @@ _OBJ = object_layout()
 
 # a word's value for "more than one thing was seen": no address (bit 0), never 0
 SEVERAL = 1
+# a word's value for "only exact int and exact float were seen": no address (bit 0), never 0 or SEVERAL
+NUMBER = 3
 
 # what a value that is not held as an object is, by how it is held
 _REP_TYPES: ta.Mapping[Rep, type] = {Rep.INT: int, Rep.FLOAT: float, Rep.BOOL: bool}
@@ -55,11 +57,16 @@ def record_now(word: int, tp: type) -> None:
     """
 
     at = ctypes.c_uint64.from_address(word)
-    if at.value == 0:
+    cur = at.value
+    val = id(tp)
+    if cur == 0:
         _rt.note_type(tp)
-        at.value = id(tp)
-    elif at.value != id(tp):
-        at.value = SEVERAL
+        at.value = val
+    elif cur != val:
+        if tp in (int, float) and cur in (id(int), id(float), NUMBER):
+            at.value = NUMBER
+        else:
+            at.value = SEVERAL
 
 
 def check_rep(v: Value) -> Rep:

@@ -1041,13 +1041,14 @@ class Inliner:
             window: int,
             *,
             swap_pair: bool = False,
+            rotate_setitem: bool = False,
             discard_result: bool = False,
             guard_self: tuple[Value, type, int] | None = None,
             guard_prop: tuple[object, int, int, int, object] | None = None,
     ) -> bool:
         return self._lf.call_splice_function(
-            instr, func, nparams, window, swap_pair=swap_pair, discard_result=discard_result,
-            guard_self=guard_self, guard_prop=guard_prop)
+            instr, func, nparams, window, swap_pair=swap_pair, rotate_setitem=rotate_setitem,
+            discard_result=discard_result, guard_self=guard_self, guard_prop=guard_prop)
 
     def _get_callee_plans(
             self,
@@ -1076,6 +1077,7 @@ class Inliner:
             ctor_inst: Value | None = None,
             extra_drop: Value | None = None,
             swap_pair: bool = False,
+            rotate_setitem: bool = False,
             discard_result: bool = False,
             guard_self: tuple[Value, type, int] | None = None,
             guard_prop: tuple[object, int, int, int, object] | None = None,
@@ -1194,6 +1196,8 @@ class Inliner:
                     arg_vals.append(entry.value)
                 if swap_pair and len(arg_vals) == 2:
                     arg_vals[0], arg_vals[1] = arg_vals[1], arg_vals[0]
+                elif rotate_setitem and len(arg_vals) == 3:
+                    arg_vals[0], arg_vals[1], arg_vals[2] = arg_vals[1], arg_vals[2], arg_vals[0]
             call_state = self._lf.frame_state(instr)
             if ctor_inst is not None:
                 call_state = replace(call_state, drops=(*call_state.drops, ctor_inst))

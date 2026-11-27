@@ -23,6 +23,8 @@ from ..ir.graphs import Return
 from ..ir.graphs import dominators
 from ..ir.ops import AbcToken
 from ..ir.ops import AllocInstance
+from ..ir.ops import ArrayDoubleItem
+from ..ir.ops import ArrayIntItem
 from ..ir.ops import BoolNot
 from ..ir.ops import BoolOf
 from ..ir.ops import BoxBool
@@ -31,6 +33,8 @@ from ..ir.ops import BoxInt
 from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
+from ..ir.ops import BytesConcat
+from ..ir.ops import BytesEqual
 from ..ir.ops import BytesItem
 from ..ir.ops import CallC
 from ..ir.ops import CallRecord
@@ -62,6 +66,7 @@ from ..ir.ops import GuardTupleLen
 from ..ir.ops import GuardType
 from ..ir.ops import GuardUnshadowed
 from ..ir.ops import IntBinary
+from ..ir.ops import IntBitop
 from ..ir.ops import IntCompare
 from ..ir.ops import IntToFloat
 from ..ir.ops import IsInstanceKnown
@@ -75,6 +80,7 @@ from ..ir.ops import IterItem
 from ..ir.ops import Length
 from ..ir.ops import ListAppend
 from ..ir.ops import ListExtend
+from ..ir.ops import ListSlice
 from ..ir.ops import LoadClass
 from ..ir.ops import LoadField
 from ..ir.ops import LoadGetSet
@@ -82,12 +88,16 @@ from ..ir.ops import LoadLocal
 from ..ir.ops import LoadStack
 from ..ir.ops import LoadTupleItem
 from ..ir.ops import MakeBoundMethod
+from ..ir.ops import MakeGen1
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import Op
 from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
 from ..ir.ops import ResolveMethod
+from ..ir.ops import SetFuncAttr
+from ..ir.ops import StoreArrayDouble
+from ..ir.ops import StoreArrayInt
 from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreField
 from ..ir.ops import StoreListInt
@@ -97,10 +107,13 @@ from ..ir.ops import StrEqual
 from ..ir.ops import StrSlice
 from ..ir.ops import SwapLocal
 from ..ir.ops import Truth
+from ..ir.ops import Tuple2Eq
+from ..ir.ops import TupleEqual
 from ..ir.ops import TupleItem
 from ..ir.ops import TypeOf
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
+from ..ir.ops import UnboxNumber
 from ..ir.ops import UnpackItem
 from ..ir.ops import UnpackList
 from ..ir.ops import VirtualBoundMethod
@@ -135,11 +148,13 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     MaterializeLocal,
     UnboxInt,
     UnboxFloat,
+    UnboxNumber,
     IntToFloat,
     BoxInt,
     BoxFloat,
     BoxBool,
     IntBinary,
+    IntBitop,
     FloatBinary,
     IntCompare,
     FloatCompare,
@@ -152,6 +167,11 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     StrConcat,
     StrEqual,
     StrSlice,
+    BytesConcat,
+    BytesEqual,
+    TupleEqual,
+    Tuple2Eq,
+    ListSlice,
     TypeOf,
     WeakrefGet,
     WeakrefNew,
@@ -159,6 +179,10 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     Length,
     Item,
     BytesItem,
+    ArrayDoubleItem,
+    StoreArrayDouble,
+    ArrayIntItem,
+    StoreArrayInt,
     DictItem,
     DictGet,
     Contains,
@@ -193,6 +217,8 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     LoadGetSet,
     LoadTupleItem,
     MakeBoundMethod,
+    MakeGen1,
+    SetFuncAttr,
     ReadGlobal,
     GuardType,
     GuardUnshadowed,
@@ -304,8 +330,20 @@ class EliminateGuards(Pass):
         repl: dict[Value, Value] = {}
         changed = False
 
-        def walk(b: Block) -> None:
-            nonlocal changed
+        stack: list[
+            tuple[Block, tuple[list[tuple[Value, int]], list[Value], list[tuple[type, Value]]] | None]
+        ] = [(order[0], None)]
+        while stack:
+            b, undo = stack.pop()
+            if undo is not None:
+                u_is, u_imm, u_unbox = undo
+                for k in u_is:
+                    seen_is.discard(k)
+                for arg in u_imm:
+                    seen_imm_type.pop(arg, None)
+                for uk in u_unbox:
+                    seen_unbox.pop(uk, None)
+                continue
             added_is: list[tuple[Value, int]] = []
             added_imm: list[Value] = []
             added_unbox: list[tuple[type, Value]] = []
@@ -336,7 +374,7 @@ class EliminateGuards(Pass):
                         repl[op] = folded
                         changed = True
                         continue
-                elif isinstance(op, (UnboxInt, UnboxFloat)) and not op.maybe_null:
+                elif isinstance(op, (UnboxInt, UnboxFloat, UnboxNumber)) and not getattr(op, 'maybe_null', False):
                     uk = (type(op), _strip_dup(op.args[0]))
                     prev = seen_unbox.get(uk)
                     if prev is not None:
@@ -347,16 +385,11 @@ class EliminateGuards(Pass):
                     added_unbox.append(uk)
                 kept.append(op)
             b.ops = kept
-            for child in children[b]:
-                walk(child)
-            for k in added_is:
-                seen_is.discard(k)
-            for arg in added_imm:
-                seen_imm_type.pop(arg, None)
-            for uk in added_unbox:
-                seen_unbox.pop(uk, None)
+            if added_is or added_imm or added_unbox:
+                stack.append((b, (added_is, added_imm, added_unbox)))
+            for child in reversed(children[b]):
+                stack.append((child, None))
 
-        walk(order[0])
         if repl:
             graph.replace(repl)
         return changed

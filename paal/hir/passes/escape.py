@@ -60,6 +60,8 @@ from ..ir.ops import Null
 from ..ir.ops import Op
 from ..ir.ops import Release
 from ..ir.ops import Truth
+from ..ir.ops import Tuple2Eq
+from ..ir.ops import TupleEqual
 from ..ir.ops import TupleItem
 from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualEmptyDict
@@ -261,6 +263,12 @@ class EscapeAnalysis(Pass):
                     continue
                 if isinstance(mid, (Length, Truth, IsNone)) and mid.args[0] is bt:
                     pass
+                elif (
+                        isinstance(mid, TupleEqual) and n == 2 and
+                        ((mid.args[0] is bt and mid.args[1] is not bt) or
+                         (mid.args[1] is bt and mid.args[0] is not bt))
+                ):
+                    pass
                 elif (k := _extract_index(mid, bt)) is not None:
                     extracts.setdefault(k, []).append(j)
                 else:
@@ -323,6 +331,20 @@ class EscapeAnalysis(Pass):
                 cb = ta.cast(Op, graph.add(ConstBool(value=False)))
                 new_span.append(cb)
                 repl[mid] = cb
+                continue
+            if isinstance(mid, TupleEqual) and n == 2 and (mid.args[0] is bt or mid.args[1] is bt):
+                other = mid.args[1] if mid.args[0] is bt else mid.args[0]
+                tstate = (
+                    _replace_virtual_tuple_state(mid.state, bt, vt, stolen)
+                    if mid.state is not None else None
+                )
+                t2 = ta.cast(Op, graph.add(Tuple2Eq(
+                    args=[bt.args[0], bt.args[1], other],
+                    negate=mid.negate,
+                    state=tstate,
+                )))
+                new_span.append(t2)
+                repl[mid] = t2
                 continue
             if (k := _extract_index(mid, bt)) is not None:
                 if k in movable:

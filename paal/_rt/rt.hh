@@ -9,7 +9,7 @@
 
 // === Code state, compile queues & runtime state ===
 
-#define PAAL_DEOPT_SITES 8
+#define PAAL_DEOPT_SITES 32
 
 typedef enum {
     PAAL_CODE_COUNTING = 0,
@@ -68,6 +68,7 @@ typedef struct {
     uint64_t tier_up_at;
     int tier_up_queued;
     int run_under_monitoring;
+    uint32_t hookless_queued;
     PyObject *retired_code_mem;
     PyObject *retired_metadata;
     uint32_t deopt_site_off[PAAL_DEOPT_SITES];

@@ -74,31 +74,41 @@ def tag_states(fn: Function) -> dict[Temp, Tag]:
     defs = definitions(fn)
     memo: dict[Temp, Tag] = {}
 
-    def of(v: Value, depth: int = 0) -> Tag:
-        if isinstance(v, Const):
-            return Tag.TAGGED if v.value & 1 else Tag.UNTAGGED
-        if not isinstance(v, Temp) or depth > 64:
-            return Tag.UNKNOWN
-        if v in memo:
-            return memo[v]
-        inst = defs.get(v)
-        if isinstance(inst, SrBorrow):
-            t = Tag.TAGGED
-        elif isinstance(inst, (SrSteal, SrTryNewCompareStrong)):
-            t = Tag.UNTAGGED  # the object pointer itself, never tagged (0 on a strong try's miss - never closed)
-        elif isinstance(inst, SrDup):
-            t = of(inst.args[0], depth + 1)  # PyStackRef_DUP returns the same bits
-        elif isinstance(inst, Copy):
-            t = of(inst.src, depth + 1)
-        elif isinstance(inst, Or) and isinstance(inst.rhs, Const) and inst.rhs.value & 1:
-            t = Tag.TAGGED
-        else:
-            t = Tag.UNKNOWN
-        memo[v] = t
-        return t
-
     for d in defs:
-        of(d)
+        if d in memo:
+            continue
+        chain: list[Temp] = []
+        v: Value = d
+        while True:
+            if isinstance(v, Const):
+                t = Tag.TAGGED if v.value & 1 else Tag.UNTAGGED
+                break
+            if not isinstance(v, Temp) or len(chain) > 64:
+                t = Tag.UNKNOWN
+                break
+            if v in memo:
+                t = memo[v]
+                break
+            chain.append(v)
+            inst = defs.get(v)
+            if isinstance(inst, SrBorrow):
+                t = Tag.TAGGED
+                break
+            if isinstance(inst, (SrSteal, SrTryNewCompareStrong)):
+                t = Tag.UNTAGGED  # the object pointer itself, never tagged (0 on a strong try's miss - never closed)
+                break
+            if isinstance(inst, SrDup):
+                v = inst.args[0]  # PyStackRef_DUP returns the same bits
+            elif isinstance(inst, Copy):
+                v = inst.src
+            elif isinstance(inst, Or) and isinstance(inst.rhs, Const) and inst.rhs.value & 1:
+                t = Tag.TAGGED
+                break
+            else:
+                t = Tag.UNKNOWN
+                break
+        for node in chain:
+            memo[node] = t
     return {t: s for t, s in memo.items() if s is not Tag.UNKNOWN}
 
 

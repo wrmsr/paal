@@ -24,14 +24,17 @@ from .nodes import Load
 from .nodes import Mul
 from .nodes import Or
 from .nodes import Param
+from .nodes import Rem
 from .nodes import Ret
 from .nodes import Sar
+from .nodes import Shl
 from .nodes import Shr
 from .nodes import Store
 from .nodes import Sub
 from .nodes import Temp
 from .nodes import Ty
 from .nodes import Value
+from .nodes import Xor
 
 
 ##
@@ -142,6 +145,11 @@ class FunctionBuilder:
         self._emit(Div(d, ty, as_value(lhs), as_value(rhs)))
         return d
 
+    def rem(self, lhs: Value | int, rhs: Value | int, *, ty: Ty = Ty.L) -> Temp:
+        d = self.tmp()
+        self._emit(Rem(d, ty, as_value(lhs), as_value(rhs)))
+        return d
+
     def and_(self, lhs: Value | int, rhs: Value | int, *, ty: Ty = Ty.L) -> Temp:
         d = self.tmp()
         self._emit(And(d, ty, as_value(lhs), as_value(rhs)))
@@ -150,6 +158,16 @@ class FunctionBuilder:
     def or_(self, lhs: Value | int, rhs: Value | int, *, ty: Ty = Ty.L) -> Temp:
         d = self.tmp()
         self._emit(Or(d, ty, as_value(lhs), as_value(rhs)))
+        return d
+
+    def xor(self, lhs: Value | int, rhs: Value | int, *, ty: Ty = Ty.L) -> Temp:
+        d = self.tmp()
+        self._emit(Xor(d, ty, as_value(lhs), as_value(rhs)))
+        return d
+
+    def shl(self, lhs: Value | int, rhs: Value | int, *, ty: Ty = Ty.L) -> Temp:
+        d = self.tmp()
+        self._emit(Shl(d, ty, as_value(lhs), as_value(rhs)))
         return d
 
     def sar(self, lhs: Value | int, rhs: Value | int, *, ty: Ty = Ty.L) -> Temp:

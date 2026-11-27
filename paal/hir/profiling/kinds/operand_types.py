@@ -11,6 +11,7 @@ import typing as ta
 from ....bytecode.decoding import DecodedInstr
 from ...ir.values import Value
 from ...lowering.rules import Emitter
+from ..emitting import NUMBER
 from ..emitting import SEVERAL
 from ..emitting import one_or_several
 from ..emitting import record_now
@@ -31,6 +32,7 @@ class Seen:
 
     types: int  # how many: 0 (never run), 1, or 2 for more than one
     cls: type | None = None  # the one type, where there was one and it still lives
+    number: bool = False  # True when types == 2 and only exact int and exact float were seen
 
     @property
     def one(self) -> type | None:
@@ -44,10 +46,8 @@ WATCHED: frozenset[str] = frozenset({
     'UNARY_NEGATIVE',
     'UNARY_INVERT',
     'UNARY_NOT',
-    'TO_BOOL',
     'IS_OP',
     'CONTAINS_OP',
-    'STORE_ATTR',  # (value, owner)
     'DELETE_ATTR',  # (owner)
     'LOAD_SUPER_ATTR',  # (the global `super`, the class, self)
     'STORE_SUBSCR',  # (value, container, key)
@@ -78,6 +78,9 @@ class OperandTypes(Probe[tuple[Seen, ...]]):
 
     def read(self, words: ta.Sequence[int], look: Lookup) -> tuple[Seen, ...]:
         return tuple(
-            Seen(0) if w == 0 else Seen(2) if w == SEVERAL else Seen(1, look.type(w))
+            Seen(0) if w == 0 else
+            Seen(2) if w == SEVERAL else
+            Seen(2, number=True) if w == NUMBER else
+            Seen(1, look.type(w))
             for w in words
         )

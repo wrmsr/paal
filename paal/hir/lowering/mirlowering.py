@@ -99,6 +99,7 @@ from ..ir.ops import StoreLocal
 from ..ir.ops import SwapLocal
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
+from ..ir.ops import UnboxNumber
 from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualEnumIter
@@ -1212,8 +1213,34 @@ class Lowerer(Emitter):
     def _int_binary(self, op: IntBinary) -> MirValue:
         miss = self._leave(check.not_none(op.state))
         left, right = self._val(op.args[0]), self._val(op.args[1])
-        make = {'add': self._b.add, 'sub': self._b.sub, 'mul': self._b.mul}[op.op]
-        result = make(left, right, ty=Ty.L)
+        kind = op.op
+        if kind == 'rshift':
+            ok = self._cont()
+            self._b.jnz(self._b.cmp('cultl', right, 63, ty=Ty.W), ok, miss)
+            self._b.block(ok)
+            return self._b.sar(left, right, ty=Ty.L)
+        if kind in ('floordiv', 'mod'):
+            ok_l, ok_r = self._cont(), self._cont()
+            self._b.jnz(self._b.cmp('csgel', left, 0, ty=Ty.W), ok_l, miss)
+            self._b.block(ok_l)
+            self._b.jnz(self._b.cmp('csgtl', right, 0, ty=Ty.W), ok_r, miss)
+            self._b.block(ok_r)
+            return self._b.div(left, right, ty=Ty.L) if kind == 'floordiv' else self._b.rem(left, right, ty=Ty.L)
+        if kind == 'lshift':
+            ok = self._cont()
+            self._b.jnz(self._b.cmp('cultl', right, 31, ty=Ty.W), ok, miss)
+            self._b.block(ok)
+            result = self._b.shl(left, right, ty=Ty.L)
+        else:
+            make = {
+                'add': self._b.add,
+                'sub': self._b.sub,
+                'mul': self._b.mul,
+                'and': self._b.and_,
+                'or': self._b.or_,
+                'xor': self._b.xor,
+            }[kind]
+            result = make(left, right, ty=Ty.L)
         # both operands are under 2**30 in magnitude, so nothing has overflowed the machine word; a result out of
         # the compact range (-limit < result < limit) is tested in a single unsigned compare
         limit = _LONG['compact_value_limit']
@@ -1278,8 +1305,36 @@ class Lowerer(Emitter):
             obj = self._obj(op.args[0])
             self._guard_type(obj, _FLOAT['float_type_addr'], miss)
             out = b.load(b.add(obj, _FLOAT['fval_offset']), ty=Ty.D)
+        elif isinstance(op, UnboxNumber):
+            miss = self._leave(check.not_none(op.state))
+            obj = self._obj(op.args[0])
+            tp = b.load(b.add(obj, _TYPE['ob_type_offset']), ty=Ty.L)
+            is_float, check_int, compact, done = self._cont(), self._cont(), self._cont(), self._cont()
+            b.jnz(b.cmp('ceql', tp, _FLOAT['float_type_addr'], ty=Ty.W), is_float, check_int)
+            b.block(is_float)
+            b.store(b.load(b.add(obj, _FLOAT['fval_offset']), ty=Ty.D), self.meet, ty=Ty.D)
+            b.jmp(done)
+            b.block(check_int)
+            b.jnz(b.cmp('cnel', tp, _LONG['int_type_addr'], ty=Ty.W), miss, compact)
+            b.block(compact)
+            tag = b.load(b.add(obj, _LONG['tag_offset']), ty=Ty.L)
+            small = self._cont()
+            b.jnz(b.cmp('cultl', tag, _LONG['both_compact_limit'], ty=Ty.W), small, miss)
+            b.block(small)
+            digit = b.load_u32(b.add(obj, _LONG['digit_offset']))
+            sign = b.sub(1, b.and_(tag, _LONG['sign_mask']))
+            b.store(b.sltof(b.mul(sign, digit)), self.meet, ty=Ty.D)
+            b.jmp(done)
+            b.block(done)
+            out = b.load(self.meet, ty=Ty.D)
         elif isinstance(op, IntToFloat):
-            out = b.sltof(self._val(op.args[0]))
+            arg = op.args[0]
+            if isinstance(arg, ConstInt):
+                fobj = float(arg.value)
+                self._graph.pins.append(fobj)
+                out = b.load(id(fobj) + _FLOAT['fval_offset'], ty=Ty.D)
+            else:
+                out = b.sltof(self._val(arg))
         elif isinstance(op, BoxInt):
             out = self._box_int_sr(self._val(op.args[0]))
         elif isinstance(op, BoxFloat):
@@ -1985,3 +2040,16 @@ class Lowerer(Emitter):
         b.block(ERROR_RAW_LABEL, cold=True)
         b.ret(0)
         return b.fn
+
+    def dispose(self) -> None:
+        """Break Lowerer <-> CalleeResumer cycle so temporary MIR/lowering objects free immediately by refcounting."""
+
+        self._resuming = None  # type: ignore[assignment]
+        self._b = None  # type: ignore[assignment]
+        self._t.clear()
+        self._leaving.clear()
+        self._leave_labels.clear()
+        self._pad_specs.clear()
+        self._pads.clear()
+        self._homes.clear()
+        self._viter_idx.clear()

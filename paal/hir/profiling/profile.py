@@ -43,6 +43,17 @@ class Profile(Abstract):
             return (owner.one,)
         return None
 
+    def operand_numbers(self, offset: int) -> tuple[bool, ...] | None:
+        """
+        For the instruction at `offset`: whether each operand has seen both exact `int` and exact `float` and nothing
+        else (stack order), or None when OperandTypes has nothing for the site.
+        """
+
+        seen = self.read(OperandTypes, offset)
+        if seen is not None:
+            return tuple(s.number for s in seen)
+        return None
+
     def receiver(self, offset: int) -> type | None:
         """
         For the attribute read at `offset`: the one class its owner has itself been - `Color.RED`, `Config.make()` -

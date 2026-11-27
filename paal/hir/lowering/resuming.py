@@ -560,6 +560,24 @@ class CalleeResumer:
                 )
                 lo.set_sp(base)
                 result = b.mul(b.cmp('ceqw', rc, 0, ty=Ty.L), b.copy(id(None)))
+            elif call.opinfo.name == 'STORE_SUBSCR':
+                check.state(window == 3)
+                rc = check.not_none(b.call(
+                    lo.helper('PyObject_SetItem'),
+                    [
+                        (Ty.L, b.sr_as_obj_borrow(made_window[1])),
+                        (Ty.L, b.sr_as_obj_borrow(made_window[2])),
+                        (Ty.L, b.sr_as_obj_borrow(made_window[0])),
+                    ],
+                    ty=Ty.W,
+                ))
+                b.call(
+                    lo.helper('paal_close_slots'),
+                    [(Ty.L, lo.slot(lo.nlp + base)), (Ty.L, MirConst(window))],
+                    ty=None,
+                )
+                lo.set_sp(base)
+                result = b.mul(b.cmp('ceqw', rc, 0, ty=Ty.L), b.copy(id(None)))
             elif call.opinfo.name == 'BINARY_OP' and call.oparg == 26:
                 check.state(window == 2)
                 result = check.not_none(b.call(

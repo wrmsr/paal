@@ -198,6 +198,7 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
                     &code_state->tier_up_at, _Py_atomic_load_uint64_relaxed(&code_state->native_calls) + 1);
             }
             paal_cs_refresh_fast(code_state);
+            _Py_atomic_store_uint32_relaxed(&code_state->hookless_queued, 0);
             _Py_atomic_store_uint64_relaxed(&code_state->generation, want_gen);
         }
         return code_state;
@@ -237,6 +238,7 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
     code_state->tier_up_at = 0;
     code_state->tier_up_queued = 0;
     code_state->run_under_monitoring = 0;
+    code_state->hookless_queued = 0;
     code_state->retired_code_mem = nullptr;
     code_state->retired_metadata = nullptr;
     for (int i = 0; i < PAAL_DEOPT_SITES; i++) {
@@ -925,11 +927,12 @@ uint64_t paal_rt_own_monitors = 0;
 static_assert(PY_MONITORING_EVENT_PY_START == 0, "PY_START is the first monitoring event");
 #define PAAL_OWN_MONITORS (static_cast<uint64_t>(1) << PY_MONITORING_OPTIMIZER_ID)
 
-// Cached clean `instrumentation_version` (high bits of `tstate->eval_breaker`, low _PY_EVAL_EVENTS_BITS zero) for the
-// active session's interpreter when no global monitoring tool other than `paal_rt_own_monitors` is active. Any global
-// monitoring change stops the world and advances `instrumentation_version` across all threads; `UINTPTR_MAX` is an
-// impossible clean value (all low event bits set) used when uninitialized or switching `paal_rt_own_monitors`.
+// Cached clean/monitored `instrumentation_version` (high bits of `tstate->eval_breaker`, low _PY_EVAL_EVENTS_BITS zero)
+// for the active session's interpreter. Any global monitoring change stops the world and advances
+// `instrumentation_version` across all threads; `UINTPTR_MAX` is an impossible clean value (all low event bits set)
+// used when uninitialized or switching `paal_rt_own_monitors`.
 static uintptr_t paal_rt_clean_ivers = UINTPTR_MAX;
+static uintptr_t paal_rt_monitored_ivers = UINTPTR_MAX;
 
 
 __attribute__((noinline)) static bool
@@ -957,6 +960,30 @@ paal_rt_monitoring_active(PyInterpreterState *interp, PyCodeObject *code)
     return m != nullptr && paal_rt_local_monitors_active(m);
 }
 
+__attribute__((noinline)) static bool
+paal_rt_global_monitors_clean_slow(PyThreadState *tstate)
+{
+    static_assert(sizeof(tstate->interp->monitors) == 16, "_Py_GlobalMonitors layout changed");
+    uintptr_t eb1 = _Py_atomic_load_uintptr_acquire(&tstate->eval_breaker);
+    uint64_t g[2];
+    memcpy(g, &tstate->interp->monitors, sizeof g);
+    g[0] &= ~_Py_atomic_load_uint64_relaxed(&paal_rt_own_monitors);
+    bool clean = (g[0] | g[1]) == 0;
+    uintptr_t eb2 = _Py_atomic_load_uintptr_acquire(&tstate->eval_breaker);
+    uintptr_t iv1 = eb1 & ~static_cast<uintptr_t>(_PY_EVAL_EVENTS_MASK);
+    uintptr_t iv2 = eb2 & ~static_cast<uintptr_t>(_PY_EVAL_EVENTS_MASK);
+    PaalRtState *hot = static_cast<PaalRtState *>(_Py_atomic_load_ptr_acquire(&paal_rt_hot_state));
+    if (iv1 == iv2 && hot != nullptr && _Py_atomic_load_ptr_relaxed(&hot->interp) == tstate->interp) {
+        if (clean) {
+            _Py_atomic_store_uintptr_release(&paal_rt_clean_ivers, iv1);
+        }
+        else {
+            _Py_atomic_store_uintptr_release(&paal_rt_monitored_ivers, iv1);
+        }
+    }
+    return clean;
+}
+
 static inline bool
 paal_rt_global_monitors_clean(PyThreadState *tstate)
 {
@@ -964,22 +991,11 @@ paal_rt_global_monitors_clean(PyThreadState *tstate)
     if (__builtin_expect(eb == _Py_atomic_load_uintptr_relaxed(&paal_rt_clean_ivers), 1)) {
         return true;
     }
-    static_assert(sizeof(tstate->interp->monitors) == 16, "_Py_GlobalMonitors layout changed");
-    uintptr_t eb1 = _Py_atomic_load_uintptr_acquire(&tstate->eval_breaker);
-    uint64_t g[2];
-    memcpy(g, &tstate->interp->monitors, sizeof g);
-    g[0] &= ~_Py_atomic_load_uint64_relaxed(&paal_rt_own_monitors);
-    if ((g[0] | g[1]) != 0) {
+    uintptr_t iv = eb & ~static_cast<uintptr_t>(_PY_EVAL_EVENTS_MASK);
+    if (iv == _Py_atomic_load_uintptr_relaxed(&paal_rt_monitored_ivers)) {
         return false;
     }
-    uintptr_t eb2 = _Py_atomic_load_uintptr_acquire(&tstate->eval_breaker);
-    uintptr_t iv1 = eb1 & ~static_cast<uintptr_t>(_PY_EVAL_EVENTS_MASK);
-    uintptr_t iv2 = eb2 & ~static_cast<uintptr_t>(_PY_EVAL_EVENTS_MASK);
-    PaalRtState *hot = static_cast<PaalRtState *>(_Py_atomic_load_ptr_acquire(&paal_rt_hot_state));
-    if (iv1 == iv2 && hot != nullptr && _Py_atomic_load_ptr_relaxed(&hot->interp) == tstate->interp) {
-        _Py_atomic_store_uintptr_release(&paal_rt_clean_ivers, iv1);
-    }
-    return true;
+    return paal_rt_global_monitors_clean_slow(tstate);
 }
 
 static inline bool
@@ -1155,21 +1171,25 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
         return paal_eval_frame_locked(tstate, frame, throwflag);
     }
 
+    bool monitored = false;
     if (__builtin_expect(throwflag == 0, 1)) {
-        PaalJitEntry fast = reinterpret_cast<PaalJitEntry>(_Py_atomic_load_ptr_acquire(&code_state->fast_gen_entry));
-        if (__builtin_expect(fast != nullptr && !state->call_stats &&
-                _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at) == 0 &&
-                !paal_rt_monitoring_active_tstate(tstate, code), 1)) {
-            return paal_rt_run_native(tstate, frame, fast, code_state);
+        monitored = paal_rt_monitoring_active_tstate(tstate, code);
+        if (__builtin_expect(!monitored, 1)) {
+            PaalJitEntry fast = reinterpret_cast<PaalJitEntry>(_Py_atomic_load_ptr_acquire(&code_state->fast_gen_entry));
+            if (__builtin_expect(fast != nullptr && !state->call_stats &&
+                    _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at) == 0, 1)) {
+                return paal_rt_run_native(tstate, frame, fast, code_state);
+            }
         }
     }
 
     int status = paal_cs_status(code_state);
-    if (status == PAAL_CODE_READY && throwflag == 0 &&
-            (code_state->run_under_monitoring || !paal_rt_monitoring_active_tstate(tstate, code))) {
-        PaalJitEntry entry = reinterpret_cast<PaalJitEntry>(_Py_atomic_load_ptr_acquire(&code_state->entry));
-        if (entry != nullptr) {
-            return paal_rt_enter_ready(tstate, frame, state, code, code_state, entry);
+    if (status == PAAL_CODE_READY) {
+        if (throwflag == 0 && (code_state->run_under_monitoring || !monitored)) {
+            PaalJitEntry entry = reinterpret_cast<PaalJitEntry>(_Py_atomic_load_ptr_acquire(&code_state->entry));
+            if (entry != nullptr) {
+                return paal_rt_enter_ready(tstate, frame, state, code, code_state, entry);
+            }
         }
     }
     else if (status == PAAL_CODE_COUNTING) {
@@ -1194,8 +1214,19 @@ PyObject *
 paal_vectorcall_entry(PyObject *func, PyObject *const *args, size_t nargsf, PyObject *kwnames)
 {
     PyFunctionObject *f = reinterpret_cast<PyFunctionObject *>(func);
-    size_t nargs = static_cast<size_t>(PyVectorcall_NARGS(nargsf));
     PyThreadState *tstate = _PyThreadState_GET();
+    if (__builtin_expect(paal_rt_tls_disabled, 0)) {
+        return paal_default_function_vectorcall(func, args, nargsf, kwnames);
+    }
+    if (__builtin_expect(!paal_rt_global_monitors_clean(tstate), 0)) {
+        PaalRtState *state = nullptr;
+        PaalCodeState *cs = paal_rt_hot_code_state(
+            tstate, reinterpret_cast<PyCodeObject *>(f->func_code), &state);
+        if (cs == nullptr || !cs->run_under_monitoring) {
+            return paal_default_function_vectorcall(func, args, nargsf, kwnames);
+        }
+    }
+    size_t nargs = static_cast<size_t>(PyVectorcall_NARGS(nargsf));
     PyObject *locals =
         (reinterpret_cast<PyCodeObject *>(f->func_code)->co_flags & CO_OPTIMIZED) ? nullptr : f->func_globals;
     size_t total_args = nargs + (kwnames != nullptr ? static_cast<size_t>(PyTuple_GET_SIZE(kwnames)) : 0);
@@ -1271,11 +1302,26 @@ paal_rt_hookless_start(PyObject *module, PyObject *const *args, Py_ssize_t nargs
         paal_cs_bump(&code_state->counter);
     }
     else if (status == PAAL_CODE_READY) {
-        // (a generator's body is resumed by the interpreter whatever its function's entry is: nothing to gain)
+        // Generators/coroutines/async generators are resumed by gen_send_ex2 (or compiled FOR_ITER/SEND stubs),
+        // never through function->vectorcall, and module/class bodies have no function object at all: disable PY_START
+        // so the interpreter stops firing callbacks on every call.
         PyObject *func = PyStackRef_AsPyObjectBorrow(frame->f_funcobj);
-        if (func != nullptr && PyFunction_Check(func) &&
-                reinterpret_cast<PyFunctionObject *>(func)->vectorcall == paal_default_function_vectorcall &&
-                (code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) == 0) {
+        if ((code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0 ||
+                func == nullptr || !PyFunction_Check(func)) {
+            if (state->monitoring_disable != nullptr) {
+                return Py_NewRef(state->monitoring_disable);
+            }
+            Py_RETURN_NONE;
+        }
+        if (reinterpret_cast<PyFunctionObject *>(func)->vectorcall == paal_default_function_vectorcall) {
+            // Ephemeral closure factories allocate a fresh PyFunctionObject per call; stop queueing weakrefs and
+            // triggering stop-the-world swaps once a single code object has already queued 64 distinct functions.
+            if (_Py_atomic_load_uint32_relaxed(&code_state->hookless_queued) >= 64) {
+                if (state->monitoring_disable != nullptr) {
+                    return Py_NewRef(state->monitoring_disable);
+                }
+                Py_RETURN_NONE;
+            }
             // (put down weakly: a function waiting for the entry is not kept alive by the wait - nor are the
             // objects its closure holds, which the program may expect gone as soon as it drops them)
             PyObject *ref = PyWeakref_NewRef(func, nullptr);
@@ -1283,12 +1329,22 @@ paal_rt_hookless_start(PyObject *module, PyObject *const *args, Py_ssize_t nargs
                 PyErr_Clear();
             }
             else {
+                bool added = false;
                 PyMutex_Lock(&state->swap_mutex);
-                if (state->swap_pending != nullptr && PySet_Add(state->swap_pending, ref) < 0) {
-                    PyErr_Clear();
+                if (state->swap_pending != nullptr) {
+                    Py_ssize_t before = PySet_GET_SIZE(state->swap_pending);
+                    if (PySet_Add(state->swap_pending, ref) < 0) {
+                        PyErr_Clear();
+                    }
+                    else {
+                        added = PySet_GET_SIZE(state->swap_pending) > before;
+                    }
                 }
                 PyMutex_Unlock(&state->swap_mutex);
                 Py_DECREF(ref);
+                if (added) {
+                    _Py_atomic_add_uint32(&code_state->hookless_queued, 1);
+                }
             }
         }
     }
@@ -4433,6 +4489,7 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
     Py_XSETREF(state->swap_pending, pending);
     PyMutex_Unlock(&state->swap_mutex);
     _Py_atomic_store_uintptr_release(&paal_rt_clean_ivers, UINTPTR_MAX);
+    _Py_atomic_store_uintptr_release(&paal_rt_monitored_ivers, UINTPTR_MAX);
     _Py_atomic_store_uint64_relaxed(&paal_rt_own_monitors, hookless ? PAAL_OWN_MONITORS : 0);
     state->generation = ++paal_rt_generation_counter;  // a fresh session: prior states are stale and re-count
     if (fresh) {
@@ -4482,6 +4539,7 @@ paal_rt_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
     if (_Py_atomic_load_ptr_acquire(&paal_rt_hot_state) == state) {
         _Py_atomic_store_uint64_release(&paal_rt_live_generation, 0);
         _Py_atomic_store_uintptr_release(&paal_rt_clean_ivers, UINTPTR_MAX);
+        _Py_atomic_store_uintptr_release(&paal_rt_monitored_ivers, UINTPTR_MAX);
         _Py_atomic_store_ptr_release(&paal_rt_hot_state, nullptr);
     }
 
