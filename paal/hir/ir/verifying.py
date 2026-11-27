@@ -53,6 +53,8 @@ from .ops import UnboxFloat
 from .ops import UnboxInt
 from .ops import VirtualBoundMethod
 from .ops import VirtualEmptyDict
+from .ops import VirtualEnumIter
+from .ops import VirtualSeqIter
 from .ops import VirtualTuple
 from .ops import WeakrefNew
 from .reps import Rep
@@ -151,7 +153,7 @@ def verify(graph: Graph) -> None:
                 if p not in in_graph:
                     continue
                 defined_at(v, p, len(p.ops) + 1, f'{phi.name} (from {p.name})')
-                if isinstance(v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
+                if isinstance(v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualSeqIter, VirtualEnumIter)):
                     raise VerifyError(f'{phi.name} takes virtual value {v.name}')
                 if v.rep is not phi.rep:
                     raise VerifyError(f'{phi.name} is {phi.rep} and takes {v.name}, a {v.rep}')
@@ -161,7 +163,7 @@ def verify(graph: Graph) -> None:
             for v in op.operands():
                 defined_at(v, b, i, what)
             for a in op.args:
-                if isinstance(a, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
+                if isinstance(a, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualSeqIter, VirtualEnumIter)):
                     raise VerifyError(f'{what} takes virtual value {a.name}')
             if isinstance(op, VirtualTuple) and any(a.rep is None for a in op.args):
                 raise VerifyError(f'{what} takes a void argument')
@@ -202,7 +204,8 @@ def verify(graph: Graph) -> None:
             raise VerifyError(f'{b.name} branches on {term.cond.name}, a {term.cond.rep}')
         if isinstance(term, Return) and term.value.rep is None:
             raise VerifyError(f'{b.name} returns nothing')
-        if isinstance(term, Return) and isinstance(term.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
+        if isinstance(term, Return) and isinstance(
+                term.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualSeqIter, VirtualEnumIter)):
             raise VerifyError(f'{b.name} returns virtual value {term.value.name}')
         if isinstance(term, ForIter):
             if term.state.callee is None:

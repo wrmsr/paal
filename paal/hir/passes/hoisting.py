@@ -26,13 +26,16 @@ from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
 from ..ir.ops import Call
+from ..ir.ops import CallMapCtor
 from ..ir.ops import Const
 from ..ir.ops import DictGet
 from ..ir.ops import DictItem
 from ..ir.ops import Dup
 from ..ir.ops import Generic
 from ..ir.ops import GetIter
+from ..ir.ops import GuardFieldIs
 from ..ir.ops import GuardIs
+from ..ir.ops import GuardListOrTuple
 from ..ir.ops import GuardType
 from ..ir.ops import IntToFloat
 from ..ir.ops import Item
@@ -48,6 +51,7 @@ from ..ir.ops import Op
 from ..ir.ops import ReadGlobal
 from ..ir.ops import Resumed
 from ..ir.ops import StoreLocal
+from ..ir.ops import StrConcat
 from ..ir.ops import StrSlice
 from ..ir.ops import SwapLocal
 from ..ir.ops import TupleItem
@@ -55,6 +59,8 @@ from ..ir.ops import TypeOf
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
 from ..ir.ops import UnpackItem
+from ..ir.ops import VirtualEnumIter
+from ..ir.ops import VirtualSeqIter
 from ..ir.ops import WeakrefGet
 from ..ir.ops import WeakrefNew
 from ..ir.states import FrameState
@@ -75,6 +81,7 @@ _NON_NULL_DEFS = (
     BuildList,
     BuildTuple,
     Call,
+    CallMapCtor,
     Const,
     DictGet,
     DictItem,
@@ -88,10 +95,13 @@ _NON_NULL_DEFS = (
     MakeBoundMethod,
     ReadGlobal,
     Resumed,
+    StrConcat,
     StrSlice,
     TupleItem,
     TypeOf,
     UnpackItem,
+    VirtualEnumIter,
+    VirtualSeqIter,
     WeakrefGet,
     WeakrefNew,
 )
@@ -99,6 +109,8 @@ _NON_NULL_DEFS = (
 # Ops whose execution already dereferences args[0] (proving args[0] non-null on dominated paths).
 _PROVES_NON_NULL_ARG0 = (
     GuardType,
+    GuardFieldIs,
+    GuardListOrTuple,
     LoadField,
     LoadTupleItem,
     TupleItem,
@@ -107,6 +119,8 @@ _PROVES_NON_NULL_ARG0 = (
     DictItem,
     DictGet,
     GetIter,
+    VirtualSeqIter,
+    VirtualEnumIter,
 )
 
 

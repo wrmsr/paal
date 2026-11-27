@@ -27,6 +27,7 @@ from ...cpy.layout import object_layout
 from ...sites.caches import BuiltinCall
 from ...sites.caches import KnownCall
 from ...sites.calls import _abc_shortcut
+from ..ir.ops import AbcToken
 from ..ir.ops import BoxBool
 from ..ir.ops import Call
 from ..ir.ops import CallBuiltin
@@ -41,6 +42,8 @@ from ..ir.ops import CTarget
 from ..ir.ops import DeleteField
 from ..ir.ops import DictGet
 from ..ir.ops import Dup
+from ..ir.ops import GuardClassVersion
+from ..ir.ops import GuardFieldIs
 from ..ir.ops import GuardIs
 from ..ir.ops import IntCompare
 from ..ir.ops import IsInstance
@@ -110,6 +113,27 @@ def _plain_classes(asked: object) -> bool:
     return type(asked) is type
 
 
+def _exact_plain_types(asked: object) -> tuple[type, ...]:
+    if type(asked) is type:
+        return (asked,)
+    if type(asked) is tuple and 1 <= len(asked) <= 6 and all(type(item) is type for item in asked):
+        return asked
+    return ()
+
+
+def _abc_or_sga_kind(asked: object) -> tuple[str, type] | None:
+    if not _rt.abc_counter_addr():
+        return None
+    if type(asked) is abc.ABCMeta:
+        return ('abc', ta.cast(type, asked))
+    sga = getattr(ta, '_SpecialGenericAlias', None)
+    if sga is not None and type(asked) is sga:
+        origin = getattr(asked, '__origin__', None)
+        if type(origin) is abc.ABCMeta:
+            return ('sga_abc', ta.cast(type, origin))
+    return None
+
+
 # built-in container types whose length is one load (or a pure C call for deque)
 _LENGTHS: frozenset[type] = frozenset({
     list, tuple, str, bytes, bytearray, dict, set, frozenset, collections.deque,
@@ -154,59 +178,78 @@ def _ensure_abc_setup() -> None:
         _abc_inited = True
 
 
-def _pure_c_info(obj: object, arg_types: tuple[type | None, ...]) -> bool | None:
+_STR_BOOL_ZERO: frozenset[object] = frozenset({
+    str.isalpha, str.isdigit, str.isalnum, str.isspace, str.islower, str.isupper, str.isascii,
+})
+_STR_STR_ZERO: frozenset[object] = frozenset({str.lower, str.upper})
+_STR_BOOL_SEARCH: frozenset[object] = frozenset({str.startswith, str.endswith})
+_STR_INT_SEARCH: frozenset[object] = frozenset({str.find, str.rfind, str.index, str.rindex, str.count})
+_BYTES_BOOL_SEARCH: frozenset[object] = frozenset({bytes.startswith, bytes.endswith})
+_BYTES_INT_SEARCH: frozenset[object] = frozenset({bytes.find, bytes.rfind})
+
+
+def _pure_c_info(obj: object, arg_types: tuple[type | None, ...]) -> tuple[bool, type | None] | None:
     """
     If calling `obj` (a `CTarget`) with arguments of exact types `arg_types` is strictly proven to execute pure C
-    with zero Python callbacks, zero frame inspection, and zero `__del__` execution, return `mutates: bool` (True
-    if the call mutates visible state such as `list.pop` or `StringIO.write`, False if read-only). Otherwise None.
+    with zero Python callbacks, zero frame inspection, and zero `__del__` execution, return `(mutates, ret_type)`
+    where `mutates` is True if visible state changes (e.g. `list.pop`, `StringIO.write`) and `ret_type` is the exact
+    guaranteed return type (or None if polymorphic). Otherwise None.
     """
 
     n = len(arg_types)
     if obj is builtins.id:
-        return False if n == 1 else None
+        return (False, int) if n == 1 else None
     if obj is abc.get_cache_token:
-        return False if n == 0 else None
+        return (False, int) if n == 0 else None
     if obj in _JSON_ENCODE_STR:
-        return False if n == 1 else None
+        return (False, str) if n == 1 else None
     if obj is io.StringIO.write:
-        return True if n == 1 else None
-    if obj is io.StringIO.getvalue or obj is io.BytesIO.getvalue:
-        return False if n == 0 else None
+        return (True, int) if n == 1 else None
+    if obj is io.StringIO.getvalue:
+        return (False, str) if n == 0 else None
+    if obj is io.BytesIO.getvalue:
+        return (False, bytes) if n == 0 else None
     if obj is io.BytesIO.write:
-        return True if n == 1 and arg_types[0] in (bytes, bytearray) else None
+        return (True, int) if n == 1 and arg_types[0] in (bytes, bytearray) else None
     if obj is list.pop:
-        return True if n == 0 or (n == 1 and arg_types[0] is int) else None
+        return (True, None) if n == 0 or (n == 1 and arg_types[0] is int) else None
     if obj is collections.deque.pop or obj is collections.deque.popleft:
-        return True if n == 0 else None
-    if obj in _DICT_ZERO_ARG or obj in _STR_ZERO_ARG or obj in _BYTES_ZERO_ARG:
-        return False if n == 0 else None
+        return (True, None) if n == 0 else None
+    if obj in _DICT_ZERO_ARG:
+        return (False, dict if obj is dict.copy else None) if n == 0 else None
+    if obj in _STR_ZERO_ARG:
+        return (False, bool if obj in _STR_BOOL_ZERO else str) if n == 0 else None
+    if obj in _BYTES_ZERO_ARG:
+        return (False, bytes) if n == 0 else None
     if obj in _STR_STRIP:
-        return False if n <= 1 else None
+        return (False, str) if n <= 1 else None
     if obj in _STR_SEARCH:
+        rt = bool if obj in _STR_BOOL_SEARCH else int
         if n == 1:
-            return False
+            return (False, rt)
         if n in (2, 3) and all(t in (int, _NONE_TYPE) for t in arg_types[1:]):
-            return False
+            return (False, rt)
         return None
     if obj in _STR_SPLIT:
         if n <= 1:
-            return False
+            return (False, list)
         if n == 2 and arg_types[1] is int:
-            return False
+            return (False, list)
         return None
     if obj is str.replace:
         if n == 2 or (n == 3 and arg_types[2] is int):
-            return False
+            return (False, str)
         return None
     if obj in _STR_ONE_STR:
-        return False if n == 1 else None
+        return (False, tuple if obj in (str.partition, str.rpartition) else str) if n == 1 else None
     if obj in _BYTES_STRIP:
-        return False if n == 0 or (n == 1 and arg_types[0] in (bytes, _NONE_TYPE)) else None
+        return (False, bytes) if n == 0 or (n == 1 and arg_types[0] in (bytes, _NONE_TYPE)) else None
     if obj in _BYTES_SEARCH:
+        rt = bool if obj in _BYTES_BOOL_SEARCH else int
         if n == 1 and arg_types[0] is bytes:
-            return False
+            return (False, rt)
         if n in (2, 3) and arg_types[0] is bytes and all(t in (int, _NONE_TYPE) for t in arg_types[1:]):
-            return False
+            return (False, rt)
         return None
     if obj in _RE_PATTERN_MATCH or (
             (type(obj) is types.BuiltinFunctionType or id(type(obj)) == _OBJ.cmethod_type_addr) and
@@ -214,12 +257,13 @@ def _pure_c_info(obj: object, arg_types: tuple[type | None, ...]) -> bool | None
             getattr(obj, '__name__', None) in ('match', 'search')
     ):
         if 1 <= n <= 3 and arg_types[0] is str and all(t is int for t in arg_types[1:]):
-            return False
+            return (False, None)
         return None
     if obj in _RE_MATCH_POS:
-        return False if n == 0 or (n == 1 and arg_types[0] is int) else None
+        ret_t: type = tuple if obj is re.Match.span else int
+        return (False, ret_t) if n == 0 or (n == 1 and arg_types[0] is int) else None
     if obj is re.Match.group:
-        return False if all(t is int for t in arg_types) else None
+        return (False, None) if all(t is int for t in arg_types) else None
     return None
 
 
@@ -311,18 +355,33 @@ class CallRules:
         if any(e.value.rep is not Rep.REF or e.local is not None for e in st.stack[len(st.stack) - nargs:]):
             return False  # (a machine number has no object to ask: the call makes one)
         if not isinstance(callee, Const):
-            # `type` or `getattr` come by some other way than its name - a closure's `type_ = type` /
-            # `getattr_ = getattr`, an attribute - and seen to be what is called here: held to it by a guard
+            # `type`, `getattr`, `object.__setattr__`, or `object.__delattr__` come by some other way than their name -
+            # a closure cell (`__dataclass__object_setattr`, `type_ = type`, `getattr_ = getattr`), an attribute - and
+            # seen to be what is called here: held to it by a guard.
             held = st.stack[-(nargs + 2)]
             if callee.rep is not Rep.REF or held.local is not None:
                 return False
-            if nargs == 1 and self._l.profile.called_class(instr.offset) is type:
-                self._l.emit(GuardIs(args=[callee], obj=type, state=self._l.frame_state(instr)))
-                return self._type_of(instr, held)
+            if nargs == 3 and not self._l.observed:
+                seen_callee = self._l.profile.read(Callees, instr.offset)
+                if (
+                        seen_callee is not None and seen_callee.kind == 'instance' and
+                        seen_callee.cls is types.WrapperDescriptorType and
+                        seen_callee.addr == id(object.__setattr__)
+                ):
+                    return self._object_setattr(instr, guard_callee=(held, object.__setattr__))
             if nargs == 2 and not self._l.observed:
                 seen_callee = self._l.profile.read(Callees, instr.offset)
                 if seen_callee is not None and seen_callee.kind == 'builtin' and seen_callee.addr == _GETATTR_ML:
                     return self._getattr_method(instr, guard_callee=(held, builtins.getattr))
+                if (
+                        seen_callee is not None and seen_callee.kind == 'instance' and
+                        seen_callee.cls is types.WrapperDescriptorType and
+                        seen_callee.addr == id(object.__delattr__)
+                ):
+                    return self._object_delattr(instr, guard_callee=(held, object.__delattr__))
+            if nargs == 1 and self._l.profile.called_class(instr.offset) is type:
+                self._l.emit(GuardIs(args=[callee], obj=type, state=self._l.frame_state(instr)))
+                return self._type_of(instr, held)
             return False
         if callee.obj is type and nargs == 1:
             return self._type_of(instr)
@@ -337,6 +396,14 @@ class CallRules:
             return self._weakref_new(instr)
         if callee.obj is builtins.getattr and nargs == 2 and not self._l.observed:
             return self._getattr_method(instr)
+        if callee.obj is abc.get_cache_token and nargs == 0 and not self._l.observed:
+            _ensure_abc_setup()
+            counter_addr = _rt.abc_counter_addr()
+            if counter_addr:
+                tok = self._l.emit(AbcToken(addr=counter_addr, state=self._l.frame_state(instr)))
+                del st.stack[-2:]
+                st.stack.append(Entry(tok))
+                return True
         return False
 
     def _weakref_new(self, instr: DecodedInstr) -> bool:
@@ -475,7 +542,12 @@ class CallRules:
         lf.release(instr, [e.value for e in (recv, key_e, def_e) if e.owned and e.value.rep is Rep.REF])
         return True
 
-    def _object_setattr(self, instr: DecodedInstr) -> bool:
+    def _object_setattr(
+            self,
+            instr: DecodedInstr,
+            *,
+            guard_callee: tuple[Entry, object] | None = None,
+    ) -> bool:
         lf = self._l
         st = lf.state
         body = lf.inline
@@ -497,9 +569,19 @@ class CallRules:
             return False
         kind, version, offset = planned
         slot = kind == 'slot'
+        if guard_callee is not None:
+            gc_e, gc_obj = guard_callee
+            lf.emit(GuardIs(args=[gc_e.value], obj=gc_obj, state=lf.frame_state(instr)))
+            lf.pin(gc_obj)
+        rel_inputs = [e.value for e in (owner, val_e) if e.owned]
+        if guard_callee is not None and guard_callee[0].owned:
+            rel_inputs.append(guard_callee[0].value)
         if body is not None:
             if val_e.value.rep is not Rep.REF or isinstance(val_e.value, (VirtualTuple, VirtualEmptyDict)):
                 st.stack[-1] = val_e = lf.as_object(val_e)
+                rel_inputs = [e.value for e in (owner, val_e) if e.owned]
+                if guard_callee is not None and guard_callee[0].owned:
+                    rel_inputs.append(guard_callee[0].value)
             was = lf.emit(StoreField(
                 args=[owner.value, val_e.value],
                 instr=instr,
@@ -515,13 +597,16 @@ class CallRules:
             st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
             body.done = True
             if body.in_loop:
-                lf.release(instr, [was, *(e.value for e in (owner, val_e) if e.owned)])
+                lf.release(instr, [was, *rel_inputs])
             else:
                 body.deferred.append(was)
-                lf.release(instr, [e.value for e in (owner, val_e) if e.owned])
+                lf.release(instr, rel_inputs)
             return True
         if val_e.value.rep is not Rep.REF or isinstance(val_e.value, (VirtualTuple, VirtualEmptyDict)):
             st.stack[-1] = val_e = lf.as_object(val_e)
+            rel_inputs = [e.value for e in (owner, val_e) if e.owned]
+            if guard_callee is not None and guard_callee[0].owned:
+                rel_inputs.append(guard_callee[0].value)
         was = lf.emit(StoreField(
             args=[owner.value, val_e.value],
             instr=instr,
@@ -535,10 +620,15 @@ class CallRules:
         lf.pin(cls)
         del st.stack[-5:]
         st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
-        lf.release(instr, [was, *(e.value for e in (owner, val_e) if e.owned)])
+        lf.release(instr, [was, *rel_inputs])
         return True
 
-    def _object_delattr(self, instr: DecodedInstr) -> bool:
+    def _object_delattr(
+            self,
+            instr: DecodedInstr,
+            *,
+            guard_callee: tuple[Entry, object] | None = None,
+    ) -> bool:
         lf = self._l
         st = lf.state
         if not lf.can_call_out(instr):
@@ -558,6 +648,10 @@ class CallRules:
         plan = plan_delete_via_object(cls, attr)
         if plan is None:
             return False
+        if guard_callee is not None:
+            gc_e, gc_obj = guard_callee
+            lf.emit(GuardIs(args=[gc_e.value], obj=gc_obj, state=lf.frame_state(instr)))
+            lf.pin(gc_obj)
         lf.call_out()
         owner = st.stack[-2]
         then = lf.after(instr)
@@ -578,8 +672,11 @@ class CallRules:
         ))
         del st.stack[-4:]
         st.stack.append(Entry(res, owned=False))
-        if owner.owned:
-            lf.release(instr, [owner.value])
+        rel = [owner.value] if owner.owned else []
+        if guard_callee is not None and guard_callee[0].owned:
+            rel.append(guard_callee[0].value)
+        if rel:
+            lf.release(instr, rel)
         lf.ran_python(then)
         return True
 
@@ -723,23 +820,69 @@ class CallRules:
             lf.release(instr, [ref.value])
         return True
 
-    def _kept(self, asked: Value, state: FrameState) -> bool:
+    def _guard_abc_types(self, origin: type, state: FrameState) -> bool:
+        lf = self._l
+        meta_ver = _rt.type_version(abc.ABCMeta)
+        abc_ver = _rt.type_version(origin)
+        if not meta_ver or not abc_ver:
+            return False
+        lf.emit(GuardClassVersion(args=[lf.emit(Const(obj=abc.ABCMeta))], version=meta_ver, state=state))
+        lf.emit(GuardClassVersion(args=[lf.emit(Const(obj=origin))], version=abc_ver, state=state))
+        lf.pin(abc.ABCMeta)
+        lf.pin(origin)
+        return True
+
+    def _kept(self, asked: Value, state: FrameState) -> tuple[bool, bool, tuple[type, ...]]:
         """
         Whether what `isinstance` is asked about is one thing at this site, and of the kind a site keeps its
-        answers for (ops.IsInstance.cached): a constant; or a global that is such a thing now -
-        `SCALAR_TYPES = (str, int, float)` - held to being that very object by a guard.
+        answers for (ops.IsInstance.cached / abc_cached): a constant; or a global that is such a thing now -
+        `SCALAR_TYPES = (str, int, float)`, `ta.Mapping`, `ta.Sequence` - held to being that very object by a guard.
+        Returns `(cached, abc_cached, exact_types)`.
         """
 
         lf = self._l
         if isinstance(asked, Const):
-            return _plain_classes(asked.obj)
+            if _plain_classes(asked.obj):
+                return True, False, _exact_plain_types(asked.obj)
+            if (ak := _abc_or_sga_kind(asked.obj)) is not None:
+                if ak[0] == 'abc' and self._guard_abc_types(ak[1], state):
+                    return False, True, ()
+                if ak[0] == 'sga_abc' and (lay := _rt.sga_origin_layout()) is not None:
+                    if self._guard_abc_types(ak[1], state):
+                        sga_ver, val_off, valid_off = lay
+                        lf.guard_type(asked, type(asked.obj), sga_ver, state)
+                        lf.emit(GuardFieldIs(
+                            args=[asked], offset=val_off, valid_offset=valid_off, obj=ak[1], state=state,
+                        ))
+                        return False, True, ()
+            return False, False, ()
         if isinstance(asked, ReadGlobal):
             now = asked.globals.get(asked.global_name, asked.builtins.get(asked.global_name))
             if _plain_classes(now):
                 lf.emit(GuardIs(args=[asked], obj=now, state=state))
                 lf.pin(now)
-                return True
-        return False
+                return True, False, _exact_plain_types(now)
+            if (ak := _abc_or_sga_kind(now)) is not None:
+                if ak[0] == 'abc' and _rt.type_version(abc.ABCMeta) and _rt.type_version(ak[1]):
+                    lf.emit(GuardIs(args=[asked], obj=now, state=state))
+                    lf.pin(now)
+                    self._guard_abc_types(ak[1], state)
+                    return False, True, ()
+                if (
+                        ak[0] == 'sga_abc' and
+                        (lay := _rt.sga_origin_layout()) is not None and
+                        _rt.type_version(abc.ABCMeta) and _rt.type_version(ak[1])
+                ):
+                    sga_ver, val_off, valid_off = lay
+                    lf.emit(GuardIs(args=[asked], obj=now, state=state))
+                    lf.pin(now)
+                    self._guard_abc_types(ak[1], state)
+                    lf.guard_type(asked, type(now), sga_ver, state)
+                    lf.emit(GuardFieldIs(
+                        args=[asked], offset=val_off, valid_offset=valid_off, obj=ak[1], state=state,
+                    ))
+                    return False, True, ()
+        return False, False, ()
 
     def _is_instance(self, instr: DecodedInstr) -> bool:
         _ensure_abc_setup()
@@ -754,8 +897,14 @@ class CallRules:
             # what the runtime remembers), and the body's way out where it is not.
             obj, cls = st.stack[-2], st.stack[-1]
             state = lf.frame_state(instr)
+            cached, abc_cached, exact_types = self._kept(cls.value, state)
             answer = lf.emit(IsInstanceKnown(
-                args=[obj.value, cls.value], cached=self._kept(cls.value, state), state=state))
+                args=[obj.value, cls.value],
+                cached=cached,
+                abc_cached=abc_cached,
+                exact_types=exact_types,
+                state=state,
+            ))
             del st.stack[-4:]
             st.stack.append(Entry(answer))
             lf.release(instr, [e.value for e in (obj, cls) if e.owned])
@@ -767,8 +916,15 @@ class CallRules:
         lf.call_out()
         obj, cls = st.stack[-2], st.stack[-1]
         state = lf.frame_state(instr)
+        cached, abc_cached, exact_types = self._kept(cls.value, state)
         answer = lf.emit(IsInstance(
-            args=[obj.value, cls.value], instr=instr, cached=self._kept(cls.value, state), state=state))
+            args=[obj.value, cls.value],
+            instr=instr,
+            cached=cached,
+            abc_cached=abc_cached,
+            exact_types=exact_types,
+            state=state,
+        ))
         del st.stack[-4:]
         st.stack.append(Entry(answer))
         lf.release(instr, [e.value for e in (obj, cls) if e.owned])
@@ -855,8 +1011,9 @@ class CallRules:
         ):
             arg_entries = st.stack[len(st.stack) - nargs:] if nargs else []
             arg_types = tuple(lf.taken_for(e, None) for e in arg_entries)
-            mutates = _pure_c_info(callee.obj, arg_types)
-            if mutates is not None:
+            info = _pure_c_info(callee.obj, arg_types)
+            if info is not None:
+                mutates, ret_type = info
                 base_idx = len(st.stack) - n_in
                 for idx in range(base_idx, len(st.stack)):
                     st.stack[idx] = lf.as_object(st.stack[idx])
@@ -870,6 +1027,7 @@ class CallRules:
                     instr=instr,
                     state=lf.frame_state(instr, next_instr=then),
                     observed=False,
+                    type=ret_type,
                 ))
                 del st.stack[base_idx:]
                 st.stack.append(Entry(result, owned=True))
@@ -1027,7 +1185,7 @@ class CallRules:
         if not addr:
             return None
         self._l.pin(code)
-        return KnownCall(id(code), addr, expected_self)
+        return KnownCall(id(code), addr, expected_self, bool(code.co_flags & 0x2A0))
 
     @staticmethod
     def _known(plan: KnownCall, callee: Value, has_self: bool | None, common: dict[str, ta.Any]) -> Call | None:
@@ -1050,6 +1208,7 @@ class CallRules:
             has_self=expects_self,
             is_function=is_function,
             self_known=self_known,
+            is_generator=plan.is_generator,
             **common,
         )
 

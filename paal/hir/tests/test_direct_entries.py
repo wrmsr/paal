@@ -810,3 +810,166 @@ def test_threads_step_generators_through_the_stub_each_on_its_own_bytecode() -> 
         for t in threads:
             t.join()
         assert not wrong, wrong[:5]
+
+
+def test_wave4a_coro_send_stub_clean_ivers_and_direct_gen_create() -> None:
+    src = """
+import sys
+
+
+async def leaf_coro(x, scale=2):
+    return x * scale + 1
+
+
+async def mid_coro(n, scale=2):
+    total = 0
+    for i in range(n):
+        total += await leaf_coro(i, scale)
+    return total
+
+
+def drive_coro(n, scale=2):
+    c = mid_coro(n, scale)
+    try:
+        while True:
+            c.send(None)
+    except StopIteration as stop:
+        return stop.value
+
+
+def gen_with_defaults(n, step=2):
+    i = 0
+    while i < n:
+        yield i
+        i += step
+
+
+def sum_gen_defaults(n):
+    s = 0
+    for x in gen_with_defaults(n):
+        s += x
+    return s
+
+
+def origin_coro(x):
+    async def inner():
+        return x + 1
+    c = inner()
+    origin = c.cr_origin
+    c.close()
+    return origin
+
+
+def callee_fn(x):
+    return x * 3 + 1
+
+
+def caller_fn(n):
+    t = 0
+    for i in range(n):
+        t += callee_fn(i)
+    return t
+"""
+    ns: dict = {'__name__': 'paal_hir_wave4a'}
+    exec(compile(src, '<hir-wave4a>', 'exec'), ns)  # noqa: S102
+    drive_coro = ns['drive_coro']
+    sum_gen_defaults = ns['sum_gen_defaults']
+    origin_coro = ns['origin_coro']
+    caller_fn = ns['caller_fn']
+    callee_fn = ns['callee_fn']
+    gen_with_defaults = ns['gen_with_defaults']
+
+    want_coro = drive_coro(10, 3)
+    want_gen = sum_gen_defaults(12)
+    want_call = caller_fn(10)
+
+    with _session():
+        drive(drive_coro, [(10, 3)])
+        drive(sum_gen_defaults, [(12,)])
+        drive(caller_fn, [(10,)])
+        for _ in range(50):
+            assert drive_coro(10, 3) == want_coro
+            assert sum_gen_defaults(12) == want_gen
+            assert caller_fn(10) == want_call
+        assert wait_jit_idle()
+        assert paal.get_code_state(callee_fn)['direct']
+        assert paal.get_code_state(gen_with_defaults)['state'] == 'READY'
+
+        # 1. Global sys.monitoring enable & disable invalidates paal_rt_clean_ivers cleanly.
+        mon = sys.monitoring
+        tool = mon.PROFILER_ID
+        seen_starts: list[str] = []
+        mon.use_tool_id(tool, 'paal-wave4a-global-mon')
+        try:
+            mon.register_callback(tool, mon.events.PY_START, lambda code, off: seen_starts.append(code.co_name))
+            mon.set_events(tool, mon.events.PY_START)
+            assert caller_fn(4) == sum(i * 3 + 1 for i in range(4))
+            assert 'callee_fn' in seen_starts, seen_starts
+            seen_starts.clear()
+            assert drive_coro(3, 2) == sum(i * 2 + 1 for i in range(3))
+            assert 'leaf_coro' in seen_starts, seen_starts
+            mon.set_events(tool, 0)
+            seen_starts.clear()
+            assert caller_fn(10) == want_call
+            assert drive_coro(10, 3) == want_coro
+            assert not seen_starts, seen_starts
+        finally:
+            mon.set_events(tool, 0)
+            mon.register_callback(tool, mon.events.PY_START, None)
+            mon.free_tool_id(tool)
+
+        # 2. sys.settrace / sys.setprofile see directly entered callees & coroutines.
+        traced: list[str] = []
+
+        def tracer(frame, event, arg):
+            if event == 'call':
+                traced.append(frame.f_code.co_name)
+
+        sys.setprofile(tracer)
+        try:
+            assert caller_fn(3) == sum(i * 3 + 1 for i in range(3))
+            assert drive_coro(3, 2) == sum(i * 2 + 1 for i in range(3))
+        finally:
+            sys.setprofile(None)
+        assert 'callee_fn' in traced and 'leaf_coro' in traced, traced
+
+        # 3. Coroutine origin tracking depth falls back to frame-linked _Py_MakeCoro.
+        old_depth = sys.get_coroutine_origin_tracking_depth()
+        try:
+            sys.set_coroutine_origin_tracking_depth(0)
+            for _ in range(30):
+                assert origin_coro(5) is None
+            assert wait_jit_idle()
+            assert origin_coro(5) is None
+            sys.set_coroutine_origin_tracking_depth(2)
+            orig = origin_coro(5)
+            assert orig is not None and orig[0][2] == 'origin_coro', orig
+        finally:
+            sys.set_coroutine_origin_tracking_depth(old_depth)
+
+        # 4. Direct-created generators handle throw(), close(), and worker threads cleanly.
+        g = gen_with_defaults(10, 3)
+        assert next(g) == 0
+        assert next(g) == 3
+        with pytest.raises(RuntimeError, match='boom'):
+            g.throw(RuntimeError('boom'))
+        g2 = gen_with_defaults(10)
+        assert next(g2) == 0
+        g2.close()
+        assert list(g2) == []
+
+        wrong: list = []
+
+        def worker(k: int) -> None:
+            for _ in range(500):
+                if drive_coro(6, k) != sum(i * k + 1 for i in range(6)):
+                    wrong.append(('coro', k))
+                if sum_gen_defaults(10) != sum(range(0, 10, 2)):
+                    wrong.append(('gen', k))
+
+        threads = [threading.Thread(target=worker, args=(k,)) for k in range(1, 5)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert not wrong, wrong[:5]

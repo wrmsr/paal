@@ -595,3 +595,101 @@ def test_make_bound_method_and_fresh_slot_stores() -> None:
         assert 'AllocInstance Slotted' in ms_graph and 'fresh' in ms_graph, ms_graph
         s = make_slotted(42, 'ok')
         assert (s.x, s.y) == (43, 'ok')
+
+
+def test_non_data_descriptor_cold_miss_no_storm() -> None:
+    """
+    Non-data descriptors (e.g. `@cached_property`, instance-caching method dispatchers) whose inline slot is NULL on
+    first access per fresh instance run `PyObject_GetAttr` on a cold side path without deopting or storming.
+    """
+    import functools  # noqa: PLC0415
+
+    calls: list[int] = []
+    seen_frames: list[int] = []
+    scale = 10
+
+    class Cached:
+        def __init__(self, x: int, *, fail: bool = False, inspect_caller: bool = False) -> None:
+            self.x = x
+            self.fail = fail
+            self.inspect_caller = inspect_caller
+
+        @functools.cached_property
+        def value(self) -> int:
+            calls.append(self.x)
+            if self.inspect_caller:
+                seen_frames.append(sys._getframe(2).f_locals['bonus'])
+            if self.fail:
+                raise RuntimeError('boom')
+            return self.x * 2
+
+    class CachedMethodDescr:
+        def __get__(self, obj, objtype=None):
+            if obj is None:
+                return self
+            fn = lambda y: obj.x * scale + y  # noqa: E731
+            obj.__dict__['compute'] = fn
+            return fn
+
+    class WithCachedMethod:
+        compute = CachedMethodDescr()
+
+        def __init__(self, x: int) -> None:
+            self.x = x
+
+    def read_cached(c: Cached, bonus: int) -> int:
+        return c.value + bonus
+
+    def call_cached(w: WithCachedMethod, y: int) -> int:
+        return w.compute(y) + scale
+
+    check(
+        read_cached,
+        [(Cached(1), 5), (Cached(2), 5)],
+        [(Cached(3), 7), (Cached(4, inspect_caller=True), 9), (Cached(5, fail=True), 1)],
+    )
+    check(call_cached, [(WithCachedMethod(2), 3), (WithCachedMethod(4), 1)], [(WithCachedMethod(5), 6)])
+
+    with hir_session():
+        # Fresh code objects so forced-leave counts from `check(...)` above don't pollute deopt counters.
+        read_fresh = types.FunctionType(read_cached.__code__.replace(), read_cached.__globals__, 'read_cached')
+        call_fresh = types.FunctionType(
+            call_cached.__code__.replace(), call_cached.__globals__, 'call_cached', None, call_cached.__closure__)
+
+        # Warm on an already-cached instance so the site plans inline LoadField with cold_attr.
+        warm_c = Cached(10)
+        _ = warm_c.value
+        md_r = drive(read_fresh, [(warm_c, 1)])
+        assert md_r['kind'] == 'hir', md_r
+        assert 'or getattr .value' in graph_of(read_fresh), graph_of(read_fresh)
+
+        # 250 fresh uncached instances must NOT trigger a deopt storm or despecialize the site.
+        calls.clear()
+        total = 0
+        for i in range(250):
+            c = Cached(i)
+            total += read_fresh(c, 1) + read_fresh(c, 2)
+        assert len(calls) == 250
+        assert total == sum(i * 4 + 3 for i in range(250))
+        st_r = get_code_state(read_fresh)
+        assert st_r['deopts'] == 0, st_r
+
+        # Frame inspection & exception inside cold __get__.
+        seen_frames.clear()
+        assert read_fresh(Cached(7, inspect_caller=True), 11) == 25
+        assert seen_frames == [11]
+        with pytest.raises(RuntimeError, match='boom'):
+            read_fresh(Cached(8, fail=True), 1)
+
+        # Method-form call of a non-data descriptor + mid-__get__ global mutation.
+        warm_w1, warm_w2 = WithCachedMethod(3), WithCachedMethod(4)
+        _ = warm_w1.compute(0)
+        _ = warm_w2.compute(0)
+        md_c = drive(call_fresh, [(warm_w1, 1), (warm_w2, 2)])
+        assert md_c['kind'] == 'hir', md_c
+        assert 'or getattr .compute' in graph_of(call_fresh), graph_of(call_fresh)
+        for i in range(200):
+            w = WithCachedMethod(i)
+            assert call_fresh(w, 5) == i * 10 + 5 + 10
+            assert call_fresh(w, 6) == i * 10 + 6 + 10
+        assert get_code_state(call_fresh)['deopts'] == 0

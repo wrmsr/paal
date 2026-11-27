@@ -136,7 +136,7 @@ class Callees(Probe[Callee]):
         if what == _INSTANCE:
             tp = look.type(addr)
             return (
-                Callee('instance', cls=tp, arg0_cls=arg0_cls)
+                Callee('instance', cls=tp, addr=func_word if func_word > 1 else 0, arg0_cls=arg0_cls)
                 if tp is not None else Callee('gone', addr=addr, arg0_cls=arg0_cls)
             )
         code = look.code(addr)

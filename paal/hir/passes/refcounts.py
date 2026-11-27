@@ -1,0 +1,993 @@
+"""
+Refcount optimization pass:
+1. Dominator-aware immortality and pure-destructor propagation (`NO_FINALIZER` types):
+   - Deletes `Close`/`Release` on known-immortal values and folds `Dup(immortal) -> immortal`.
+   - Demotes non-observed `Release(v)` to non-clobbering `Close(v)` when `v` has no Python finalizer or weakrefs,
+     eliminating the cold frame-flush/deopt block and exposing longer non-clobbering spans to `EliminateGuards`,
+     `ForwardLoads`, `HoistInvariants`, and watcher `DepSet` planning.
+2. Borrowed `Dup` elimination (skipped for `graph.observed`):
+   - Eliminates `d = Dup(src)` + matching `Close(d)`/`Release(d)` pairs (both intra-block and across simple
+     `Branch(IsNone(d))` / two-arm diamonds) whenever `d` only has pure read-only borrowing uses and `src` stays
+     strictly alive across `d`'s entire lifetime. Cold leaving `FrameState` entries holding `d` with `owned=True`
+     are rewritten to `StackEntry(src, owned=True, dup=True)` so the refcount is materialized lazily only on cold
+     deopt paths, while `d` is dropped from `FrameState.drops`.
+"""
+import sys
+import typing as ta
+
+from ..ir.graphs import Block
+from ..ir.graphs import Branch
+from ..ir.graphs import Graph
+from ..ir.graphs import Leave
+from ..ir.graphs import dominators
+from ..ir.ops import AllocInstance
+from ..ir.ops import BoolOf
+from ..ir.ops import BoxBool
+from ..ir.ops import BoxFloat
+from ..ir.ops import BoxInt
+from ..ir.ops import BuildEmptyDict
+from ..ir.ops import BuildList
+from ..ir.ops import BuildTuple
+from ..ir.ops import BytesItem
+from ..ir.ops import Call
+from ..ir.ops import CallBuiltin
+from ..ir.ops import CallC
+from ..ir.ops import CallGetter
+from ..ir.ops import CallMapCtor
+from ..ir.ops import CallRecord
+from ..ir.ops import Close
+from ..ir.ops import Const
+from ..ir.ops import ConstBool
+from ..ir.ops import ConstFloat
+from ..ir.ops import ConstInt
+from ..ir.ops import Contains
+from ..ir.ops import CopyFreeVars
+from ..ir.ops import DictGet
+from ..ir.ops import DictItem
+from ..ir.ops import Dup
+from ..ir.ops import GetIter
+from ..ir.ops import GuardClassVersion
+from ..ir.ops import GuardEmptyDict
+from ..ir.ops import GuardFieldIs
+from ..ir.ops import GuardIs
+from ..ir.ops import GuardListOrTuple
+from ..ir.ops import GuardNoDict
+from ..ir.ops import GuardTupleLen
+from ..ir.ops import GuardType
+from ..ir.ops import GuardUnshadowed
+from ..ir.ops import IsInstanceKnown
+from ..ir.ops import IsNone
+from ..ir.ops import IsSame
+from ..ir.ops import IsSubclassKnown
+from ..ir.ops import IsTrue
+from ..ir.ops import IsTypeVersion
+from ..ir.ops import Item
+from ..ir.ops import IterItem
+from ..ir.ops import Length
+from ..ir.ops import ListAppend
+from ..ir.ops import ListExtend
+from ..ir.ops import LoadClass
+from ..ir.ops import LoadField
+from ..ir.ops import LoadGetSet
+from ..ir.ops import LoadLocal
+from ..ir.ops import LoadStack
+from ..ir.ops import LoadTupleItem
+from ..ir.ops import MakeBoundMethod
+from ..ir.ops import MaterializeLocal
+from ..ir.ops import Null
+from ..ir.ops import Op
+from ..ir.ops import ReadGlobal
+from ..ir.ops import Release
+from ..ir.ops import ResolveMethod
+from ..ir.ops import Resumed
+from ..ir.ops import StoreDictItem
+from ..ir.ops import StoreField
+from ..ir.ops import StoreListInt
+from ..ir.ops import StoreLocal
+from ..ir.ops import StrConcat
+from ..ir.ops import StrEqual
+from ..ir.ops import StrSlice
+from ..ir.ops import SwapLocal
+from ..ir.ops import Truth
+from ..ir.ops import TupleItem
+from ..ir.ops import TypeOf
+from ..ir.ops import UnboxFloat
+from ..ir.ops import UnboxInt
+from ..ir.ops import UnpackItem
+from ..ir.ops import UnpackList
+from ..ir.ops import VirtualEnumIter
+from ..ir.ops import VirtualSeqIter
+from ..ir.ops import WeakrefGet
+from ..ir.ops import WeakrefNew
+from ..ir.reps import Rep
+from ..ir.states import CalleeFrame
+from ..ir.values import Phi
+from ..ir.values import Value
+from ..lifting.tracking import NO_FINALIZER
+from ..lifting.tracking import fixed_type
+from .base import Pass
+from .guards import is_non_clobbering
+
+
+##
+
+
+_is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
+
+# Exact types whose every instance is immortal in CPython 3.14.
+_IMMORTAL_TYPES = (bool, type(None))
+
+# Ops that ALWAYS borrow their REF args (never steal, close, or run Python on them).
+_BORROWING_OPS = (
+    GuardType,
+    GuardUnshadowed,
+    GuardClassVersion,
+    GuardNoDict,
+    GuardIs,
+    GuardFieldIs,
+    GuardListOrTuple,
+    GuardEmptyDict,
+    GuardTupleLen,
+    IsTypeVersion,
+    UnboxInt,
+    UnboxFloat,
+    BoolOf,
+    IsTrue,
+    IsNone,
+    IsSame,
+    Truth,
+    StrConcat,
+    StrEqual,
+    StrSlice,
+    Length,
+    Item,
+    BytesItem,
+    DictItem,
+    DictGet,
+    Contains,
+    LoadField,
+    LoadGetSet,
+    LoadTupleItem,
+    TupleItem,
+    LoadClass,
+    TypeOf,
+    WeakrefGet,
+    WeakrefNew,
+    GetIter,
+    UnpackList,
+    ResolveMethod,
+    MakeBoundMethod,
+    IsInstanceKnown,
+    IsSubclassKnown,
+    ListExtend,
+    Dup,
+)
+
+# Non-clobbering ops that return a freshly owned SSA REF.
+_FRESH_OWNED_OPS = (
+    AllocInstance,
+    BoxFloat,
+    BoxInt,
+    BuildEmptyDict,
+    BuildList,
+    BuildTuple,
+    Call,
+    CallBuiltin,
+    CallC,
+    CallGetter,
+    CallMapCtor,
+    CallRecord,
+    DictGet,
+    DictItem,
+    Dup,
+    GetIter,
+    Item,
+    IterItem,
+    LoadClass,
+    LoadField,
+    LoadGetSet,
+    LoadStack,
+    LoadTupleItem,
+    MakeBoundMethod,
+    ReadGlobal,
+    Resumed,
+    StrConcat,
+    StrSlice,
+    SwapLocal,
+    TupleItem,
+    TypeOf,
+    UnpackItem,
+    VirtualEnumIter,
+    VirtualSeqIter,
+    WeakrefGet,
+    WeakrefNew,
+)
+
+
+def _op_borrows_arg(op: Op, v: Value) -> bool:
+    """Whether every occurrence of `v` in `op.args` is strictly read-only / borrowed (never stolen or closed)."""
+
+    if isinstance(op, _BORROWING_OPS):
+        return True
+    if isinstance(op, StoreField) and op.keeps:
+        return True
+    if isinstance(op, CallC) and op.pure:
+        return True
+    if isinstance(op, CallRecord) and op.pure:
+        return True
+    if isinstance(op, ListAppend):
+        return not (op.owned and op.args[1] is v)
+    if isinstance(op, (StoreListInt, StoreDictItem)):
+        return not (op.owned and op.args[2] is v)
+    if isinstance(op, (BuildTuple, BuildList)):
+        return all(not (owned and a is v) for a, owned in zip(op.args, op.owned))
+    return False
+
+
+def _state_has_ctor_inst(op: Op, v: Value) -> bool:
+    if op.state is None or op.state.callee is None:
+        return False
+    cf: CalleeFrame | None = op.state.callee
+    while cf is not None:
+        if cf.ctor_inst is v:
+            return True
+        cf = cf.parent
+    return False
+
+
+def _strip_dup(v: Value) -> Value:
+    while isinstance(v, Dup):
+        v = v.args[0]
+    return v
+
+
+def _state_has_live_stack_use(op: Op, v: Value) -> bool:
+    return op.state is not None and any(e.value is v for e in op.state.stack)
+
+
+def _op_kills_src(op: Op, src: Value, src_kind: str | tuple[str, int]) -> bool:
+    """Whether `op` could drop/steal/overwrite what keeps `src` alive."""
+
+    if isinstance(op, Close):
+        return op.args[0] is src
+    if isinstance(op, Release):
+        return any(a is src for a in op.args)
+    if isinstance(op, (StoreLocal, SwapLocal)):
+        if op.args[0] is src and src_kind == 'ssa':
+            return True
+        if isinstance(src_kind, tuple) and op.index == src_kind[1]:
+            return True
+        if src_kind == 'any_local':
+            return True
+        return False
+    if isinstance(op, MaterializeLocal):
+        if isinstance(src_kind, tuple) and op.index == src_kind[1]:
+            return True
+        if src_kind == 'any_local':
+            return True
+        return False
+    if isinstance(op, CopyFreeVars):
+        if isinstance(src_kind, tuple) and op.base <= src_kind[1] < op.base + op.count:
+            return True
+        if src_kind == 'any_local':
+            return True
+        return False
+    if isinstance(op, (BuildTuple, BuildList)):
+        return any(owned and a is src for a, owned in zip(op.args, op.owned))
+    if isinstance(op, ListAppend):
+        return op.owned and op.args[1] is src
+    if isinstance(op, (StoreListInt, StoreDictItem)):
+        return op.owned and op.args[2] is src
+    if isinstance(op, (VirtualSeqIter, VirtualEnumIter)):
+        return op.args[0] is src
+    if not is_non_clobbering(op):
+        # Strictly SSA-owned values stay alive across clobbering ops as long as the op does not take them from
+        # the caller's live frame stack or args.
+        if src_kind == 'ssa':
+            return any(a is src for a in op.args) or _state_has_live_stack_use(op, src)
+        return True
+    return False
+
+
+def _classify_src(b: Block, i_def: int, src: Value) -> str | tuple[str, int]:
+    """Determine what keeps `src` alive at `b.ops[i_def]`."""
+
+    if isinstance(src, (Const, Null, BoxBool)):
+        return 'const'
+    if isinstance(src, (LoadLocal, MaterializeLocal)):
+        return ('local', src.index)
+    # Check if `src` is a fresh owned SSA op defined earlier in the same block and track any move to a local slot.
+    if isinstance(src, _FRESH_OWNED_OPS) or (isinstance(src, StoreField) and op_has_ref(src)):
+        for j in range(i_def):
+            if b.ops[j] is src:
+                kind: str | tuple[str, int] = 'ssa'
+                for k in range(j + 1, i_def):
+                    mid = b.ops[k]
+                    if not is_non_clobbering(mid):
+                        if kind != 'ssa':
+                            return 'any_local'
+                        continue
+                    if isinstance(mid, (StoreLocal, SwapLocal)) and mid.args[0] is src:
+                        kind = ('local', mid.index)
+                    elif _op_kills_src(mid, src, kind):
+                        return 'any_local'
+                return kind
+    return 'any_local'
+
+
+classify_src = _classify_src
+op_kills_src = _op_kills_src
+
+
+def op_has_ref(op: StoreField) -> bool:
+    return op.keeps and not op.fresh and op.rep is Rep.REF
+
+
+def _is_kill_op(op: Op, d: Value) -> bool:
+    """Whether `op` solely consumes `d` via `Close(d)` or non-observed `Release(d, ...)`."""
+
+    if isinstance(op, Close):
+        return op.args[0] is d
+    if isinstance(op, Release) and not op.observed:
+        if op.args[0] is not d:
+            return False
+        if any(a is d for a in op.args[1:]):
+            return False
+        return op.state is None or not any(v is d for v in op.state.values())
+    return False
+
+
+def _rewrite_op_dup(op: Op, d: Value, src: Value) -> None:
+    if any(a is d for a in op.args):
+        op.args = [src if a is d else a for a in op.args]
+    if op.state is not None:
+        op.state = op.state.replace_borrowed_dup(d, src)
+
+
+_PURE_NO_LEAVE = (
+    Const,
+    ConstInt,
+    ConstFloat,
+    ConstBool,
+    Null,
+    LoadLocal,
+)
+
+
+class OptimizeRefcounts(Pass):
+    @property
+    def name(self) -> str:
+        return 'optimize-refcounts'
+
+    def run(self, graph: Graph) -> bool:
+        order = graph.reachable()
+        changed = False
+        if not graph.observed:
+            if self._fuse_guard_field_is(graph, order):
+                changed = True
+        if self._demote_and_elide_immortal(graph, order):
+            changed = True
+        if not graph.observed:
+            if self._eliminate_borrowed_dups(order):
+                changed = True
+        return changed
+
+    @staticmethod
+    def _fuse_guard_field_is(graph: Graph, order: list[Block]) -> bool:
+        """
+        Fuse `lf = LoadField(obj, off, voff)` + `GuardIs(lf, target)` + `Close(lf)`/`Release(lf)` into a single
+        zero-refcount `GuardFieldIs(obj, off, voff, target)`.
+        """
+
+        use_blocks: dict[Value, set[Block]] = {}
+        phi_or_term_uses: set[Value] = set()
+        for b in order:
+            for phi in b.phis:
+                for v in phi.incoming:
+                    use_blocks.setdefault(v, set()).add(b)
+                    phi_or_term_uses.add(v)
+            for op in b.ops:
+                for v in op.operands():
+                    use_blocks.setdefault(v, set()).add(b)
+            if b.term is not None:
+                for v in b.term.operands():
+                    use_blocks.setdefault(v, set()).add(b)
+                    phi_or_term_uses.add(v)
+
+        changed = False
+        for b in order:
+            i = 0
+            while i < len(b.ops):
+                lf = b.ops[i]
+                if not (
+                        isinstance(lf, LoadField) and
+                        not lf.has_default and
+                        lf.landing is None and
+                        not lf.cold_attr and
+                        lf.state is not None
+                ):
+                    i += 1
+                    continue
+                if lf in phi_or_term_uses or use_blocks.get(lf) != {b}:
+                    i += 1
+                    continue
+                # Scan across pure non-leaving, non-`lf`-using ops to find `GuardIs(lf, target)`.
+                j = i + 1
+                while j < len(b.ops) and isinstance(b.ops[j], _PURE_NO_LEAVE) and \
+                        not any(v is lf for v in b.ops[j].operands()):
+                    j += 1
+                if j >= len(b.ops) or not (isinstance(b.ops[j], GuardIs) and b.ops[j].args[0] is lf):
+                    i += 1
+                    continue
+                gi = ta.cast(GuardIs, b.ops[j])
+                target = gi.obj
+                imm = _is_immortal(target)
+
+                # Verify all uses of `lf` after `gi` are only FrameState / Release.args[1:] up to a single kill op.
+                kill_idx = -1
+                safe = True
+                need_const = False
+                for m in range(j + 1, len(b.ops)):
+                    mop = b.ops[m]
+                    if not any(v is lf for v in mop.operands()):
+                        continue
+                    if kill_idx >= 0:
+                        safe = False
+                        break
+                    if _is_kill_op(mop, lf):
+                        kill_idx = m
+                        continue
+                    if _state_has_ctor_inst(mop, lf):
+                        safe = False
+                        break
+                    if isinstance(mop, Release):
+                        if mop.args[0] is lf:
+                            safe = False
+                            break
+                    elif any(a is lf for a in mop.args):
+                        safe = False
+                        break
+                    if mop.state is not None and (
+                            any(e.value is lf for e in mop.state.stack) or
+                            (mop.state.callee is not None and any(v is lf for v in mop.state.callee.values()))
+                    ):
+                        need_const = True
+                if not safe or (kill_idx < 0 and not imm):
+                    i += 1
+                    continue
+
+                gfi = ta.cast(Op, graph.add(GuardFieldIs(
+                    args=[lf.args[0]],
+                    offset=lf.offset,
+                    valid_offset=lf.valid_offset,
+                    obj=target,
+                    state=lf.state,
+                )))
+                graph.pins.append(target)
+                const_val: Value = lf
+                if need_const:
+                    const_val = graph.add(Const(obj=target, type=fixed_type(target)))
+                end_scan = kill_idx if kill_idx >= 0 else len(b.ops)
+                for m in range(j + 1, end_scan):
+                    mop = b.ops[m]
+                    if isinstance(mop, Release) and any(a is lf for a in mop.args[1:]):
+                        mop.args = [mop.args[0], *(a for a in mop.args[1:] if a is not lf)]
+                    if mop.state is not None:
+                        mop.state = mop.state.replace_borrowed_dup(lf, const_val)
+                if kill_idx >= 0:
+                    del b.ops[kill_idx]
+                del b.ops[j]
+                b.ops[i] = gfi
+                if need_const:
+                    b.ops.insert(i + 1, ta.cast(Op, const_val))
+                    i += 2
+                else:
+                    i += 1
+                use_blocks.pop(lf, None)
+                changed = True
+        return changed
+
+    @staticmethod
+    def _demote_and_elide_immortal(graph: Graph, order: list[Block]) -> bool:
+        """
+        Propagate exact immortality and `NO_FINALIZER` facts across definitions, Phis, and dominator trees:
+        - `Dup(immortal)` -> `immortal`
+        - `Close(immortal)` / non-observed `Release(immortal)` -> deleted
+        - non-observed `Release(pure_dtor)` -> `Close(pure_dtor)`
+        """
+
+        immortal: set[Value] = set()
+        pure_dtor: set[Value] = set()
+
+        def is_base_immortal(v: Value) -> bool:
+            if isinstance(v, (Null, BoxBool)):
+                return True
+            if isinstance(v, Const) and _is_immortal(v.obj):
+                return True
+            if isinstance(v, BoxInt) and isinstance(v.args[0], ConstInt) and -5 <= v.args[0].value < 256:
+                return True
+            return v.type in _IMMORTAL_TYPES
+
+        def is_base_pure(v: Value) -> bool:
+            if is_base_immortal(v):
+                return True
+            if v.type in NO_FINALIZER:
+                return True
+            if isinstance(v, Const) and type(v.obj) in NO_FINALIZER:
+                return True
+            if isinstance(v, (BoxInt, BoxFloat, StrConcat, StrSlice)):
+                return True
+            return isinstance(v, Item) and v.kind is str
+
+        # 1. Fixed-point over SSA definitions, Phis, and per-predecessor dominator guard facts.
+        idom = dominators(order)
+        children: dict[Block, list[Block]] = {b: [] for b in order}
+        for b in order[1:]:
+            parent = idom.get(b)
+            if parent is not None:
+                children[parent].append(b)
+
+        all_phis: list[tuple[Block, Phi]] = []
+        all_dups: list[Dup] = []
+        for b in order:
+            for phi in b.phis:
+                if phi.rep is Rep.REF:
+                    all_phis.append((b, phi))
+                    if phi.type in _IMMORTAL_TYPES:
+                        immortal.add(phi)
+                        pure_dtor.add(phi)
+                    elif phi.type in NO_FINALIZER:
+                        pure_dtor.add(phi)
+            for op in b.ops:
+                if op.rep is not Rep.REF:
+                    continue
+                if isinstance(op, Dup):
+                    all_dups.append(op)
+                if is_base_immortal(op):
+                    immortal.add(op)
+                    pure_dtor.add(op)
+                elif is_base_pure(op):
+                    pure_dtor.add(op)
+
+        # Compute per-block exit pure_dtor facts (dominator-inherited) so Phis whose incoming edges each prove
+        # NO_FINALIZER (e.g. `Null` on one arm and `UnboxInt`-ed `int` on the other) become `pure_dtor`.
+        exit_pure: dict[Block, set[Value]] = {}
+        cur_pure: set[Value] = set()
+
+        def collect_exit(b: Block) -> None:
+            added: list[Value] = []
+            for op in b.ops:
+                if isinstance(op, GuardIs) and type(op.obj) in NO_FINALIZER:
+                    for arg in (op.args[0], _strip_dup(op.args[0])):
+                        if arg not in cur_pure:
+                            cur_pure.add(arg)
+                            added.append(arg)
+                elif isinstance(op, GuardType) and op.cls in NO_FINALIZER:
+                    for arg in (op.args[0], _strip_dup(op.args[0])):
+                        if arg not in cur_pure:
+                            cur_pure.add(arg)
+                            added.append(arg)
+                elif isinstance(op, (UnboxInt, UnboxFloat)) and not op.maybe_null:
+                    for arg in (op.args[0], _strip_dup(op.args[0])):
+                        if arg not in cur_pure:
+                            cur_pure.add(arg)
+                            added.append(arg)
+                elif isinstance(op, ResolveMethod):
+                    for arg in (op.args[1], _strip_dup(op.args[1])):
+                        if arg not in cur_pure:
+                            cur_pure.add(arg)
+                            added.append(arg)
+            exit_pure[b] = set(cur_pure)
+            for child in children[b]:
+                collect_exit(child)
+            for v in added:
+                cur_pure.discard(v)
+
+        collect_exit(order[0])
+
+        while True:
+            grew = False
+            for dup in all_dups:
+                src = dup.args[0]
+                if src in immortal and dup not in immortal:
+                    immortal.add(dup)
+                    pure_dtor.add(dup)
+                    grew = True
+                elif src in pure_dtor and dup not in pure_dtor:
+                    pure_dtor.add(dup)
+                    grew = True
+            for pb, phi in all_phis:
+                inc = [v for v in phi.incoming if v is not phi]
+                if not inc:
+                    continue
+                if phi not in immortal and all(v in immortal for v in inc):
+                    immortal.add(phi)
+                    pure_dtor.add(phi)
+                    grew = True
+                elif phi not in pure_dtor:
+                    if all(v in pure_dtor for v in inc) or (
+                            len(pb.preds) == len(phi.incoming) and
+                            all(
+                                v is phi or v in pure_dtor or v in exit_pure.get(pred, ())
+                                for pred, v in zip(pb.preds, phi.incoming)
+                            )
+                    ):
+                        pure_dtor.add(phi)
+                        grew = True
+            if not grew:
+                break
+
+        # 2. Dominator-tree walk incorporating immutable guard facts (GuardIs, GuardType, UnboxInt/Float).
+
+        dom_immortal: set[Value] = set()
+        dom_pure: set[Value] = set()
+        repl: dict[Value, Value] = {}
+        changed = False
+
+        def walk(b: Block) -> None:
+            nonlocal changed
+            added_imm: list[Value] = []
+            added_pure: list[Value] = []
+            kept: list[Op] = []
+            for op in b.ops:
+                if isinstance(op, GuardIs):
+                    arg = op.args[0]
+                    if _is_immortal(op.obj) and arg not in immortal and arg not in dom_immortal:
+                        dom_immortal.add(arg)
+                        added_imm.append(arg)
+                    if type(op.obj) in NO_FINALIZER and arg not in pure_dtor and arg not in dom_pure:
+                        dom_pure.add(arg)
+                        added_pure.append(arg)
+                    kept.append(op)
+                    continue
+                if isinstance(op, GuardType):
+                    arg = op.args[0]
+                    if op.cls in _IMMORTAL_TYPES and arg not in immortal and arg not in dom_immortal:
+                        dom_immortal.add(arg)
+                        added_imm.append(arg)
+                    if op.cls in NO_FINALIZER and arg not in pure_dtor and arg not in dom_pure:
+                        dom_pure.add(arg)
+                        added_pure.append(arg)
+                    kept.append(op)
+                    continue
+                if isinstance(op, (UnboxInt, UnboxFloat)) and not op.maybe_null:
+                    for arg in (op.args[0], _strip_dup(op.args[0])):
+                        if arg not in pure_dtor and arg not in dom_pure:
+                            dom_pure.add(arg)
+                            added_pure.append(arg)
+                    kept.append(op)
+                    continue
+                if isinstance(op, ResolveMethod):
+                    # ResolveMethod verifies PyUnicode_CheckExact(args[1]) before succeeding.
+                    for arg in (op.args[1], _strip_dup(op.args[1])):
+                        if arg not in pure_dtor and arg not in dom_pure:
+                            dom_pure.add(arg)
+                            added_pure.append(arg)
+                    kept.append(op)
+                    continue
+                if isinstance(op, Dup):
+                    src = op.args[0]
+                    if src in immortal or src in dom_immortal:
+                        repl[op] = src
+                        changed = True
+                        continue
+                    kept.append(op)
+                    continue
+                if isinstance(op, Close):
+                    arg = op.args[0]
+                    if arg in immortal or arg in dom_immortal:
+                        changed = True
+                        continue
+                    kept.append(op)
+                    continue
+                if isinstance(op, Release) and not op.observed:
+                    arg0 = op.args[0]
+                    if arg0 in immortal or arg0 in dom_immortal:
+                        changed = True
+                        continue
+                    if arg0 in pure_dtor or arg0 in dom_pure:
+                        close_op = ta.cast(Op, graph.add(Close(args=[arg0])))
+                        kept.append(close_op)
+                        changed = True
+                        continue
+                    if len(op.args) > 1 and any(a in immortal or a in dom_immortal for a in op.args[1:]):
+                        op.args = [arg0, *(a for a in op.args[1:] if a not in immortal and a not in dom_immortal)]
+                        changed = True
+                    kept.append(op)
+                    continue
+                kept.append(op)
+            b.ops = kept
+            for child in children[b]:
+                walk(child)
+            for v in added_imm:
+                dom_immortal.discard(v)
+            for v in added_pure:
+                dom_pure.discard(v)
+
+        walk(order[0])
+        if repl:
+            graph.replace(repl)
+        return changed
+
+    @staticmethod
+    def _eliminate_borrowed_dups(order: list[Block]) -> bool:
+        """
+        Eliminate `d = Dup(src)` + matching `Close(d)`/`Release(d)` pairs when `d` only has read-only borrowing uses
+        and `src` remains strictly alive across `d`'s lifetime.
+        """
+
+        # Map every Value to the set of blocks where it is used (in phis, ops, or terminators).
+        use_blocks: dict[Value, set[Block]] = {}
+        for b in order:
+            for phi in b.phis:
+                for v in phi.incoming:
+                    use_blocks.setdefault(v, set()).add(b)
+            for op in b.ops:
+                for v in op.operands():
+                    use_blocks.setdefault(v, set()).add(b)
+            if b.term is not None:
+                for v in b.term.operands():
+                    use_blocks.setdefault(v, set()).add(b)
+
+        changed = False
+        for b in order:
+            if not b.ops:
+                continue
+            i = 0
+            while i < len(b.ops):
+                op = b.ops[i]
+                if not isinstance(op, Dup):
+                    i += 1
+                    continue
+                d = op
+                src = d.args[0]
+                if src is d or src.rep is not Rep.REF:
+                    i += 1
+                    continue
+                ub = use_blocks.get(d)
+                if not ub:
+                    i += 1
+                    continue
+                if ub == {b}:
+                    if OptimizeRefcounts._try_elim_intra_block(b, i, d, src, use_blocks):
+                        changed = True
+                        # Re-check index `i` since `b.ops[i]` was removed.
+                        continue
+                elif len(ub) <= 3 and b in ub and isinstance(b.term, Branch):
+                    if OptimizeRefcounts._try_elim_branch_dup(b, i, d, src, ub, use_blocks):
+                        changed = True
+                        continue
+                i += 1
+        return changed
+
+    @staticmethod
+    def _try_elim_intra_block(
+            b: Block,
+            i_def: int,
+            d: Dup,
+            src: Value,
+            use_blocks: dict[Value, set[Block]],
+    ) -> bool:
+        if any(v is d for phi in b.phis for v in phi.incoming):
+            return False
+        if b.term is not None and any(v is d for v in b.term.operands()):
+            return False
+
+        # Find the last op in `b` using `d`.
+        i_kill = -1
+        for j in range(i_def + 1, len(b.ops)):
+            if any(v is d for v in b.ops[j].operands()):
+                i_kill = j
+        if i_kill < 0 or not _is_kill_op(b.ops[i_kill], d):
+            return False
+
+        src_kind = _classify_src(b, i_def, src)
+        for j in range(i_def + 1, i_kill):
+            mid = b.ops[j]
+            if _op_kills_src(mid, src, src_kind):
+                return False
+            if not is_non_clobbering(mid):
+                # Across a clobbering op (only allowed for strictly SSA-owned `src`), `d` may only appear in
+                # `state.drops` or `state.callee` (and `Release.args[1:]` — dropped cleanly when `d` is deleted).
+                if src_kind != 'ssa':
+                    return False
+                if isinstance(mid, Release):
+                    if mid.args[0] is d or _state_has_live_stack_use(mid, d):
+                        return False
+                else:
+                    if any(a is d for a in mid.args) or _state_has_live_stack_use(mid, d):
+                        return False
+                if _state_has_ctor_inst(mid, d):
+                    return False
+                continue
+            if any(a is d for a in mid.args) and not _op_borrows_arg(mid, d):
+                return False
+            if _state_has_ctor_inst(mid, d):
+                return False
+
+        # Rewrite all intermediate uses of `d` to borrow `src` (marking cold leaving stack entries `dup=True`),
+        # and delete both `d = Dup(src)` and its closing `Close(d)`/`Release(d)`.
+        for j in range(i_def + 1, i_kill):
+            mid = b.ops[j]
+            if isinstance(mid, Release) and any(a is d for a in mid.args[1:]):
+                mid.args = [mid.args[0], *(a for a in mid.args[1:] if a is not d)]
+                if mid.state is not None:
+                    mid.state = mid.state.replace_borrowed_dup(d, src)
+            else:
+                _rewrite_op_dup(mid, d, src)
+        del b.ops[i_kill]
+        del b.ops[i_def]
+        use_blocks.pop(d, None)
+        use_blocks.setdefault(src, set()).add(b)
+        return True
+
+    @staticmethod
+    def _try_elim_branch_dup(
+            b: Block,
+            i_def: int,
+            d: Dup,
+            src: Value,
+            ub: set[Block],
+            use_blocks: dict[Value, set[Block]],
+    ) -> bool:
+        """
+        Handle the `POP_JUMP_IF_NONE` / 2-arm diamond pattern: `d = Dup(src)` in `b` ending in `Branch(cond, t, f)`
+        where `t` and `f` have `preds == [b]`, `d` is never used outside `{b, t, f}`, and each arm either closes `d`
+        within a non-clobbering prefix or proves `d is None` (immortal) via `cond = IsNone(d)`.
+        """
+
+        term = b.term
+        if not isinstance(term, Branch):
+            return False
+        t_blk, f_blk = term.then, term.orelse
+        if t_blk is b or f_blk is b or t_blk is f_blk:
+            return False
+        if not (ub <= {b, t_blk, f_blk}):
+            return False
+        if any(v is d for phi in b.phis for v in phi.incoming):
+            return False
+        if term.cond is d:
+            return False
+
+        # Check `b` from `i_def + 1` to end of `b.ops`: no clobbers, `src` stays alive, `d` only borrowed.
+        src_kind = _classify_src(b, i_def, src)
+        for j in range(i_def + 1, len(b.ops)):
+            mid = b.ops[j]
+            if not is_non_clobbering(mid):
+                return False
+            if _op_kills_src(mid, src, src_kind):
+                return False
+            if any(a is d for a in mid.args) and not _op_borrows_arg(mid, d):
+                return False
+            if _state_has_ctor_inst(mid, d):
+                return False
+
+        is_none_on_then = (
+            isinstance(term.cond, IsNone) and (term.cond.args[0] is d or term.cond.args[0] is src)
+        )
+
+        def check_mid(mid: Op) -> bool:
+            if _op_kills_src(mid, src, src_kind):
+                return False
+            if not is_non_clobbering(mid):
+                if src_kind != 'ssa':
+                    return False
+                if isinstance(mid, Release):
+                    if mid.args[0] is d or _state_has_live_stack_use(mid, d):
+                        return False
+                else:
+                    if any(a is d for a in mid.args) or _state_has_live_stack_use(mid, d):
+                        return False
+                return not _state_has_ctor_inst(mid, d)
+            if any(a is d for a in mid.args) and not _op_borrows_arg(mid, d):
+                return False
+            return not _state_has_ctor_inst(mid, d)
+
+        def check_arm(arm: Block, allow_none_skip: bool) -> tuple[int, int] | None:
+            """Return `(kill_idx, early_src_close_idx)` (`-1` when absent/Leave-exiting), or `None` if unsafe."""
+
+            if arm.preds != [b]:
+                return None
+            if any(v is d for phi in arm.phis for v in phi.incoming):
+                return None
+            if isinstance(arm.term, Leave):
+                for mid in arm.ops:
+                    if not check_mid(mid):
+                        return None
+                if any(v is d for v in arm.term.state.values()):
+                    if arm.term.state.callee is not None:
+                        cf: CalleeFrame | None = arm.term.state.callee
+                        while cf is not None:
+                            if cf.ctor_inst is d:
+                                return None
+                            cf = cf.parent
+                return (-1, -1)
+            if arm.term is not None and any(v is d for v in arm.term.operands()):
+                return None
+            last_use = -1
+            for j, aop in enumerate(arm.ops):
+                if any(v is d for v in aop.operands()):
+                    last_use = j
+            if last_use < 0:
+                return (-1, -1) if allow_none_skip else None
+            if not _is_kill_op(arm.ops[last_use], d):
+                return None
+            early_src_close = -1
+            for j in range(last_use):
+                mid = arm.ops[j]
+                if (
+                        src_kind == 'ssa' and
+                        early_src_close < 0 and
+                        isinstance(mid, Close) and
+                        mid.args[0] is src
+                ):
+                    # Allow sinking pure `Close(src)` down to `Close(d)`/`Release(d)` if every op in between only
+                    # mentions `d` as an extra drop on non-observed `Release` (where `d -> src` preserves cold closes)
+                    # and neither kills `src` nor leaves elsewhere.
+                    can_sink = True
+                    for k in range(j + 1, last_use):
+                        between = arm.ops[k]
+                        if _op_kills_src(between, src, src_kind):
+                            can_sink = False
+                            break
+                        if isinstance(between, Release):
+                            if between.observed or between.args[0] is d or not any(a is d for a in between.args[1:]):
+                                can_sink = False
+                                break
+                            if _state_has_live_stack_use(between, d) or _state_has_ctor_inst(between, d):
+                                can_sink = False
+                                break
+                        elif between.state is not None or not is_non_clobbering(between) or \
+                                any(a is d for a in between.args):
+                            can_sink = False
+                            break
+                    if can_sink:
+                        early_src_close = j
+                        continue
+                if early_src_close >= 0:
+                    continue
+                if not check_mid(mid):
+                    return None
+            return (last_use, early_src_close)
+
+        def rewrite_arm(arm: Block, kill_idx: int, early_src_close: int) -> None:
+            end = kill_idx if kill_idx >= 0 else len(arm.ops)
+            for j in range(end):
+                if j == early_src_close:
+                    continue
+                mid = arm.ops[j]
+                if isinstance(mid, Release) and any(a is d for a in mid.args[1:]):
+                    if early_src_close >= 0 and j > early_src_close:
+                        # `Close(src)` moved past this `Release`: keep `src` in `args[1:]` in `d`'s place.
+                        mid.args = [mid.args[0], *(src if a is d else a for a in mid.args[1:])]
+                    else:
+                        mid.args = [mid.args[0], *(a for a in mid.args[1:] if a is not d)]
+                    if mid.state is not None:
+                        mid.state = mid.state.replace_borrowed_dup(d, src)
+                else:
+                    _rewrite_op_dup(mid, d, src)
+            if early_src_close >= 0:
+                arm.ops[kill_idx] = arm.ops[early_src_close]
+                del arm.ops[early_src_close]
+            elif kill_idx >= 0:
+                del arm.ops[kill_idx]
+            elif isinstance(arm.term, Leave):
+                arm.term.state = arm.term.state.replace_borrowed_dup(d, src)
+            use_blocks.setdefault(src, set()).add(arm)
+
+        t_res = check_arm(t_blk, allow_none_skip=is_none_on_then)
+        if t_res is None:
+            return False
+        f_res = check_arm(f_blk, allow_none_skip=False)
+        if f_res is None:
+            return False
+
+        # Rewrite `b`, `t_blk`, `f_blk` and delete `d = Dup(src)` plus arm kills.
+        for j in range(i_def + 1, len(b.ops)):
+            _rewrite_op_dup(b.ops[j], d, src)
+        rewrite_arm(t_blk, t_res[0], t_res[1])
+        rewrite_arm(f_blk, f_res[0], f_res[1])
+        del b.ops[i_def]
+        use_blocks.pop(d, None)
+        use_blocks.setdefault(src, set()).add(b)
+        return True

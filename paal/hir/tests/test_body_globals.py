@@ -96,7 +96,7 @@ def test_a_body_that_reads_a_global_is_spliced_and_sees_the_global_change() -> N
     m = ns['Meter'](7)
     with hir_session():
         md = drive(use_scaled, [(m,)])
-        assert md['kind'] == 'hir' and md['body_cells'] is not None, md
+        assert md['kind'] == 'hir' and (md['body_cells'] is not None or md['deps'] is not None), md
         graph = graph_of(use_scaled)
         assert 'GuardGlobal SCALE' in graph and 'CALL' not in graph, graph
         assert [use_scaled(m) for _ in range(50)] == [22] * 50

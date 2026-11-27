@@ -34,8 +34,8 @@ Local: ta.TypeAlias = Value | Unbound | Safe | None  # None: not known - the fra
 
 NUMBERS = (Rep.INT, Rep.FLOAT)
 
-# whose values are released without running anything
-NO_FINALIZER = (int, float, bool, str, bytes, type(None))
+# whose values are released without running anything (no weakref support, no arbitrary-object fields)
+NO_FINALIZER = (int, float, bool, str, bytes, bytearray, complex, type(None), range)
 
 
 def is_pending(v: Local) -> bool:
@@ -109,7 +109,10 @@ class State:
             return True
         if not isinstance(v, Value):
             return False
-        return v.rep in NUMBERS or v.type in NO_FINALIZER or v in self.ints or v in self.floats
+        if v.rep in NUMBERS or v.type in NO_FINALIZER or v in self.ints or v in self.floats:
+            return True
+        tf = self.types.get(v)
+        return tf is not None and tf.cls in NO_FINALIZER
 
 
 class NotInlinedError(Exception):

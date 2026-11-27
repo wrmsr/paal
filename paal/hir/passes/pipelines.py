@@ -2,10 +2,12 @@ import typing as ta
 
 from .base import Pass
 from .cfg import SimplifyCfg
+from .escape import EscapeAnalysis
 from .folding import FoldConstants
 from .guards import EliminateGuards
 from .hoisting import HoistInvariants
 from .loads import ForwardLoads
+from .refcounts import OptimizeRefcounts
 
 
 ##
@@ -16,8 +18,12 @@ def default_passes() -> ta.Sequence[Pass]:
 
     return (
         FoldConstants(),
+        SimplifyCfg(),
         EliminateGuards(),
+        OptimizeRefcounts(),
         ForwardLoads(),
+        EscapeAnalysis(),
+        OptimizeRefcounts(),
         HoistInvariants(),
         FoldConstants(),
         SimplifyCfg(),

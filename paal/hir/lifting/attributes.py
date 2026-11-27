@@ -70,6 +70,7 @@ from .tracking import is_definition
 _SUBSCR = 26
 _OBJECT_CLASS_DESCR = object.__dict__['__class__']
 _SPECIAL_NAMES: tuple[str, ...] = ('__enter__', '__exit__', '__aenter__', '__aexit__')
+_METHOD_DESCRIPTOR_FLAG = 1 << 17  # Py_TPFLAGS_METHOD_DESCRIPTOR
 
 
 def _uses_object_class(cls: type) -> bool:
@@ -296,7 +297,18 @@ class AttributeRules:
 
     # an instance
 
-    def _field(self, instr: DecodedInstr, owner: Value, cls: type, field: FieldPlan, state: FrameState) -> Value:
+    def _field(
+            self,
+            instr: DecodedInstr,
+            owner: Value,
+            cls: type,
+            field: FieldPlan,
+            state: FrameState,
+            *,
+            cold_attr: str = '',
+            cold_method_form: bool = False,
+            cold_next_offset: int = -1,
+    ) -> Value:
         lf = self._l
         lf.guard_type(owner, cls, field.version, state)
         if field.default_version:
@@ -310,6 +322,8 @@ class AttributeRules:
             return lf.emit(LoadTupleItem(args=[owner], index=field.tuple_index, state=state))
         if field.fallback:
             lf.pin(field.default)
+        if cold_attr:
+            lf.pin(cold_attr)
         # an instance value with nothing of the name on the class, read under `except AttributeError: pass` - a
         # value made on first use and kept: its absence is the handler's body, entered with no exception made
         landing = lf.landing(instr, state) if not field.has_default and field.valid_offset else None
@@ -320,6 +334,10 @@ class AttributeRules:
             has_default=field.fallback,
             default=field.default if field.fallback else None,
             landing=landing,
+            cold_attr=cold_attr,
+            cold_instr=instr if cold_attr else None,
+            cold_method_form=cold_method_form,
+            cold_next_offset=cold_next_offset,
             state=state,
         ))
 
@@ -436,9 +454,20 @@ class AttributeRules:
 
         field = plan_field(cls, name)
         if field is not None:
-            # the instance's own value - in the method form, a callable kept in an attribute: called with nothing
-            # for its self
-            value = self._field(instr, owner.value, cls, field, state)
+            # Non-data descriptor on the class (e.g. `@cached_property`, `@dispatch.method(instance_cache=True)`):
+            # on first access per instance the inline slot is NULL; call `PyObject_GetAttr` on a cold side path so
+            # fresh instances populate the cache without triggering deopt storms.
+            use_cold = (
+                field.has_default and not field.fallback and field.valid_offset > 0 and field.tuple_index < 0 and
+                not lf.observed and lf.inline is None and
+                not (type(field.default).__flags__ & _METHOD_DESCRIPTOR_FLAG)
+            )
+            value = self._field(
+                instr, owner.value, cls, field, state,
+                cold_attr=name if use_cold else '',
+                cold_method_form=method_form if use_cold else False,
+                cold_next_offset=lf.after(instr).resume_offset if use_cold else -1,
+            )
             if (
                     lf.inline is not None and isinstance(owner.value, Const) and
                     type(owner.value.obj) is cls and not field.has_default
@@ -462,6 +491,8 @@ class AttributeRules:
                     if method_form:
                         st.stack.append(Entry(lf.emit(Null())))
                     return True
+            if use_cold:
+                st.clear_types()
             st.stack[-1] = Entry(value, owned=True)
             if method_form:
                 st.stack.append(Entry(lf.emit(Null())))

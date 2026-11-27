@@ -136,3 +136,49 @@ def test_str_slice() -> None:
         drive(head, [('abcdef', 3), ('abcdef', 1)])
         assert 'StrSlice' in graph_of(head)
         assert head('abcdef', 3) == 'abc'
+
+
+def test_str_concat() -> None:
+    class TextAdd(str):
+        __slots__ = ()
+
+        def __add__(self, other):
+            return 'sub:' + super().__add__(other)
+
+    def join2(a, b):
+        return a + b
+
+    def accum(xs):
+        out = ''
+        for x in xs:
+            out += x
+        return out
+
+    def const_join():
+        a = 'foo'
+        b = 'bar'
+        return a + b
+
+    check(
+        join2,
+        [('ab', 'cd'), ('', 'x'), ('é', '中')],
+        [(TextAdd('a'), 'b'), ('a', TextAdd('b')), (1, 2), ([1], [2]), ('a', 1)],
+    )
+    check(accum, [(['a', 'b', 'c'],), (['', 'é', '中'],)], [([TextAdd('a'), 'b'],)])
+
+    with hir_session():
+        drive(join2, [('ab', 'cd'), ('x', 'y')])
+        g = graph_of(join2)
+        assert 'StrConcat' in g and 'BINARY_OP' not in g, g
+        assert join2('hello ', 'world') == 'hello world'
+        assert join2(TextAdd('a'), 'b') == 'sub:ab'
+
+        drive(accum, [(['a', 'b', 'c'],)])
+        ga = graph_of(accum)
+        assert 'StrConcat' in ga and 'BINARY_OP' not in ga, ga
+        assert accum(['x', 'y', 'z']) == 'xyz'
+
+        drive(const_join, [()])
+        gc_g = graph_of(const_join)
+        assert 'StrConcat' not in gc_g and "'foobar'" in gc_g, gc_g
+        assert const_join() == 'foobar'

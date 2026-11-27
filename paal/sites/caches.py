@@ -42,6 +42,7 @@ class KnownCall(ta.NamedTuple):
     code_addr: int
     state_addr: int
     expected_self: int
+    is_generator: bool = False
 
 
 class GlobalCell(ta.NamedTuple):

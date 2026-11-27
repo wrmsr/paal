@@ -233,10 +233,11 @@ def test_enum_property_splicing_and_invalidation(direct: bool) -> None:
         assert 'LoadField' in g_name, g_name
         assert 'Generic LOAD_ATTR' not in g_name, g_name
 
-        # Dynamic fget mutation on an enum.property must be caught by GuardIs and fall back cleanly.
+        # Dynamic fget mutation on an enum.property must be caught by GuardFieldIs / GuardIs and fall back cleanly.
         drive(read_doubled, [(_LocalEnum.X,)])
         assert read_doubled(_LocalEnum.X) == 20
-        assert 'GuardIs' in graph_of(read_doubled)
+        rd_g = graph_of(read_doubled)
+        assert 'GuardFieldIs' in rd_g or 'GuardIs' in rd_g, rd_g
         _LocalEnum.__dict__['doubled'].fget = lambda self: self._value_ * 3
         assert read_doubled(_LocalEnum.X) == 30
 

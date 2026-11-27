@@ -21,6 +21,7 @@ from ..ir.graphs import Jump
 from ..ir.graphs import Leave
 from ..ir.graphs import Return
 from ..ir.graphs import dominators
+from ..ir.ops import AbcToken
 from ..ir.ops import AllocInstance
 from ..ir.ops import BoolNot
 from ..ir.ops import BoolOf
@@ -43,15 +44,18 @@ from ..ir.ops import CopyFreeVars
 from ..ir.ops import DictGet
 from ..ir.ops import DictItem
 from ..ir.ops import Dup
+from ..ir.ops import EnumIdx
 from ..ir.ops import FloatBinary
 from ..ir.ops import FloatCompare
 from ..ir.ops import GetIter
 from ..ir.ops import GuardCell
 from ..ir.ops import GuardClassVersion
 from ..ir.ops import GuardEmptyDict
+from ..ir.ops import GuardFieldIs
 from ..ir.ops import GuardFunction
 from ..ir.ops import GuardGlobal
 from ..ir.ops import GuardIs
+from ..ir.ops import GuardListOrTuple
 from ..ir.ops import GuardNoDict
 from ..ir.ops import GuardNoFrameObject
 from ..ir.ops import GuardTupleLen
@@ -88,6 +92,7 @@ from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreField
 from ..ir.ops import StoreListInt
 from ..ir.ops import StoreLocal
+from ..ir.ops import StrConcat
 from ..ir.ops import StrEqual
 from ..ir.ops import StrSlice
 from ..ir.ops import SwapLocal
@@ -100,6 +105,8 @@ from ..ir.ops import UnpackItem
 from ..ir.ops import UnpackList
 from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualEmptyDict
+from ..ir.ops import VirtualEnumIter
+from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualTuple
 from ..ir.ops import WeakrefGet
 from ..ir.ops import WeakrefNew
@@ -142,6 +149,7 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     IsTypeVersion,
     BoolOf,
     BoolNot,
+    StrConcat,
     StrEqual,
     StrSlice,
     TypeOf,
@@ -163,6 +171,11 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     VirtualTuple,
     VirtualEmptyDict,
     VirtualBoundMethod,
+    VirtualSeqIter,
+    VirtualEnumIter,
+    EnumIdx,
+    GuardListOrTuple,
+    AbcToken,
     ResolveMethod,
     ListAppend,
     ListExtend,
@@ -189,6 +202,7 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     GuardGlobal,
     GuardFunction,
     GuardCell,
+    GuardFieldIs,
     GuardEmptyDict,
     GuardNoFrameObject,
     Record,
@@ -200,15 +214,21 @@ NON_CLOBBERING_TERMS = _NON_CLOBBERING_TERMS
 _GuardKey: ta.TypeAlias = tuple[ta.Any, ...]
 
 
+def _strip_dup(v: Value) -> Value:
+    while isinstance(v, Dup):
+        v = v.args[0]
+    return v
+
+
 def _mutable_guard_key(op: Op) -> _GuardKey | None:
     if isinstance(op, GuardType):
-        return ('type', op.args[0], id(op.cls), op.version)
+        return ('type', _strip_dup(op.args[0]), id(op.cls), op.version)
     if isinstance(op, GuardUnshadowed):
-        return ('unshadowed', op.args[0], id(op.cls), op.keys_version, op.valid_offset)
+        return ('unshadowed', _strip_dup(op.args[0]), id(op.cls), op.keys_version, op.valid_offset)
     if isinstance(op, GuardClassVersion):
-        return ('clsver', op.args[0], op.version)
+        return ('clsver', _strip_dup(op.args[0]), op.version)
     if isinstance(op, GuardNoDict):
-        return ('nodict', op.args[0], op.offset)
+        return ('nodict', _strip_dup(op.args[0]), op.offset)
     if isinstance(op, GuardGlobal):
         return ('global', id(op.globals), id(op.builtins), op.global_name, id(op.obj))
     if isinstance(op, GuardFunction):
@@ -220,8 +240,10 @@ def _mutable_guard_key(op: Op) -> _GuardKey | None:
         )
     if isinstance(op, GuardCell):
         return ('cell', id(op.cell), id(op.obj))
+    if isinstance(op, GuardFieldIs):
+        return ('fieldis', _strip_dup(op.args[0]), op.offset, op.valid_offset, id(op.obj))
     if isinstance(op, GuardEmptyDict):
-        return ('emptydict', op.args[0])
+        return ('emptydict', _strip_dup(op.args[0]))
     return None
 
 
@@ -230,6 +252,7 @@ _NON_ESCAPING_USES = (
     GuardUnshadowed,
     GuardNoDict,
     GuardIs,
+    GuardFieldIs,
     IsTypeVersion,
     IsSame,
     IsNone,
@@ -240,6 +263,8 @@ _NON_ESCAPING_USES = (
 
 
 def is_non_clobbering(op: Op) -> bool:
+    if isinstance(op, LoadField) and op.cold_attr:
+        return False
     if type(op) in _NON_CLOBBERING:
         return True
     if isinstance(op, (CallC, CallRecord)) and op.pure:
@@ -287,23 +312,23 @@ class EliminateGuards(Pass):
             kept: list[Op] = []
             for op in b.ops:
                 if isinstance(op, GuardIs):
-                    k = (op.args[0], id(op.obj))
+                    k = (_strip_dup(op.args[0]), id(op.obj))
                     if k in seen_is:
                         changed = True
                         continue
                     seen_is.add(k)
                     added_is.append(k)
                 elif isinstance(op, GuardType) and op.cls in IMMUTABLE_TYPES:
-                    arg = op.args[0]
+                    arg = _strip_dup(op.args[0])
                     cid = id(op.cls)
-                    if arg.type is op.cls or seen_imm_type.get(arg) == cid:
+                    if arg.type is op.cls or op.args[0].type is op.cls or seen_imm_type.get(arg) == cid:
                         changed = True
                         continue
                     if arg not in seen_imm_type:
                         seen_imm_type[arg] = cid
                         added_imm.append(arg)
                 elif isinstance(op, IsTypeVersion):
-                    arg = op.args[0]
+                    arg = _strip_dup(op.args[0])
                     known_cid = id(arg.type) if arg.type in IMMUTABLE_TYPES else seen_imm_type.get(arg)
                     if known_cid is not None:
                         folded = ta.cast(Op, graph.add(ConstBool(value=(known_cid == id(op.cls)))))
@@ -312,7 +337,7 @@ class EliminateGuards(Pass):
                         changed = True
                         continue
                 elif isinstance(op, (UnboxInt, UnboxFloat)) and not op.maybe_null:
-                    uk = (type(op), op.args[0])
+                    uk = (type(op), _strip_dup(op.args[0]))
                     prev = seen_unbox.get(uk)
                     if prev is not None:
                         repl[op] = prev
@@ -371,7 +396,7 @@ class EliminateGuards(Pass):
                         known_types[key[1]] = (key[2], key[3])
                     kept.append(op)
                 elif isinstance(op, IsTypeVersion):
-                    kt = known_types.get(op.args[0])
+                    kt = known_types.get(_strip_dup(op.args[0]))
                     if kt is not None and (kt[0] != id(op.cls) or kt[1] == op.version):
                         folded = ta.cast(Op, graph.add(ConstBool(value=(kt[0] == id(op.cls)))))
                         kept.append(folded)
@@ -383,6 +408,12 @@ class EliminateGuards(Pass):
                     if not is_non_clobbering(op):
                         facts.clear()
                         known_types.clear()
+                    elif isinstance(op, StoreField):
+                        # A field store at `op.offset` may overwrite a guarded field value at the same offset.
+                        off = op.offset
+                        stale = [fk for fk in facts if fk[0] == 'fieldis' and fk[2] == off]
+                        for fk in stale:
+                            facts.discard(fk)
                     if isinstance(op, AllocInstance) and op.version:
                         tk: _GuardKey = ('type', op, id(op.cls), op.version)
                         facts.add(tk)

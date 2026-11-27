@@ -54,11 +54,14 @@ from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreField
 from ..ir.ops import StoreListInt
 from ..ir.ops import StoreLocal
+from ..ir.ops import StrConcat
 from ..ir.ops import StrSlice
 from ..ir.ops import SwapLocal
 from ..ir.ops import TupleItem
 from ..ir.ops import TypeOf
 from ..ir.ops import UnpackItem
+from ..ir.ops import VirtualEnumIter
+from ..ir.ops import VirtualSeqIter
 from ..ir.ops import WeakrefGet
 from ..ir.ops import WeakrefNew
 from ..ir.reps import Rep
@@ -97,11 +100,14 @@ _FRESH_OWNED_OPS = (
     MakeBoundMethod,
     ReadGlobal,
     Resumed,
+    StrConcat,
     StrSlice,
     SwapLocal,
     TupleItem,
     TypeOf,
     UnpackItem,
+    VirtualEnumIter,
+    VirtualSeqIter,
     WeakrefGet,
     WeakrefNew,
 )
@@ -116,6 +122,12 @@ _TupleItemMap: ta.TypeAlias = dict[tuple[Value, int], Value]
 _TypeOfMap: ta.TypeAlias = dict[Value, Value]
 _MutLenMap: ta.TypeAlias = dict[Value, Value]
 _BlockState: ta.TypeAlias = tuple[_AliveMap, _FieldMap, _GlobalMap, _TupleItemMap, _TypeOfMap, _MutLenMap]
+
+
+def _strip_dup(v: Value) -> Value:
+    while isinstance(v, Dup):
+        v = v.args[0]
+    return v
 
 
 def _is_always_alive(v: Value) -> bool:
@@ -177,7 +189,7 @@ class ForwardLoads(Pass):
             kept: list[Op] = []
             for op in b.ops:
                 if isinstance(op, Length) and op.kind in _IMMUTABLE_LEN_KINDS:
-                    obj = op.args[0]
+                    obj = _strip_dup(op.args[0])
                     prev = seen.get(obj)
                     if prev is not None:
                         repl[op] = prev
@@ -225,8 +237,8 @@ class ForwardLoads(Pass):
             kept: list[Op] = []
             for op in b.ops:
                 # 1. Try forwarding reads
-                if isinstance(op, LoadField) and op.landing is None:
-                    fkey = (op.args[0], op.offset, op.valid_offset == 0)
+                if isinstance(op, LoadField) and op.landing is None and not op.cold_attr:
+                    fkey = (_strip_dup(op.args[0]), op.offset, op.valid_offset == 0)
                     fent = fields.get(fkey)
                     if fent is not None:
                         src, non_null, def_id = fent
@@ -258,7 +270,7 @@ class ForwardLoads(Pass):
                     continue
 
                 if isinstance(op, (LoadTupleItem, TupleItem)):
-                    tkey = (op.args[0], op.index)
+                    tkey = (_strip_dup(op.args[0]), op.index)
                     tsrc = titems.get(tkey)
                     if tsrc is not None and _is_alive(tsrc, alive):
                         dup = ta.cast(Op, graph.add(Dup(args=[tsrc], type=op.type or tsrc.type)))
@@ -273,7 +285,7 @@ class ForwardLoads(Pass):
                     continue
 
                 if isinstance(op, TypeOf):
-                    obj = op.args[0]
+                    obj = _strip_dup(op.args[0])
                     tsrc = typeofs.get(obj)
                     if tsrc is not None and _is_alive(tsrc, alive):
                         dup = ta.cast(Op, graph.add(Dup(args=[tsrc], type=type)))
@@ -288,7 +300,7 @@ class ForwardLoads(Pass):
                     continue
 
                 if isinstance(op, Length) and op.kind not in _IMMUTABLE_LEN_KINDS:
-                    obj = op.args[0]
+                    obj = _strip_dup(op.args[0])
                     lsrc = mlens.get(obj)
                     if lsrc is not None:
                         repl[op] = lsrc
@@ -318,10 +330,12 @@ class ForwardLoads(Pass):
                         del fields[k]
                     val = op.args[1]
                     if _is_alive(val, alive):
-                        fields[(op.args[0], off, op.slot)] = (val, True, 0)
+                        fields[(_strip_dup(op.args[0]), off, op.slot)] = (val, True, 0)
                     if op.rep is Rep.REF:
                         alive[op] = -1
                 elif isinstance(op, Close):
+                    _kill_val(alive, op.args[0])
+                elif isinstance(op, (VirtualSeqIter, VirtualEnumIter)):
                     _kill_val(alive, op.args[0])
                 elif isinstance(op, StoreLocal):
                     _kill_local(alive, op.index)

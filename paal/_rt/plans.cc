@@ -799,6 +799,25 @@ paal_rt_plan_ctor_alloc(PyObject *module, PyObject *arg)
 }
 
 
+PyObject *
+paal_rt_plan_list_subclass_alloc(PyObject *module, PyObject *arg)
+{
+    if (!PyType_Check(arg)) {
+        Py_RETURN_FALSE;
+    }
+    PyTypeObject *tp = reinterpret_cast<PyTypeObject *>(arg);
+    if ((Py_TYPE(tp) != &PyType_Type && Py_TYPE(tp)->tp_call != PyType_Type.tp_call) ||
+            tp == &PyList_Type || !PyType_IsSubtype(tp, &PyList_Type) ||
+            tp->tp_new != PyList_Type.tp_new || tp->tp_init != PyList_Type.tp_init ||
+            tp->tp_alloc != PyType_GenericAlloc || tp->tp_itemsize != 0 ||
+            (tp->tp_flags & (Py_TPFLAGS_HEAPTYPE | Py_TPFLAGS_IS_ABSTRACT)) != Py_TPFLAGS_HEAPTYPE ||
+            tp->tp_finalize != nullptr || tp->tp_del != nullptr) {
+        Py_RETURN_FALSE;
+    }
+    Py_RETURN_TRUE;
+}
+
+
 // Populate a single-word per-site lock-free cache entry for Generic LOAD_ATTR (inline value or __slots__ member).
 // Encodes only (tp_version_tag, byte offsets, kind) — zero PyObject* pointers, single atomic word, zero tearing.
 uint64_t

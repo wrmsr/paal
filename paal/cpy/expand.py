@@ -440,8 +440,29 @@ class Expander:
             self._heading = None
             self.open(blk.label, cold=blk.cold, loop=blk.loop)
             term = blk.term
+            n = len(blk.insts)
+            skip_last = False
+            if (
+                    n >= 2 and
+                    type(blk.insts[-2]) is SrTryNewCompareStrong and
+                    type(blk.insts[-1]) is Cmp and
+                    isinstance(term, Jnz) and
+                    blk.insts[-1].op == 'cnel' and
+                    blk.insts[-1].lhs == blk.insts[-2].dst and
+                    isinstance(blk.insts[-1].rhs, Const) and
+                    blk.insts[-1].rhs.value == 0 and
+                    term.cond == blk.insts[-1].dst
+            ):
+                skip_last = True
             last = blk.insts[-1] if blk.insts else None
-            for inst in blk.insts:
+            for idx, inst in enumerate(blk.insts):
+                if skip_last and idx == n - 2:
+                    _sr_try_new_compare_strong_branch(
+                        self, check.isinstance(inst, Macro),
+                        check.isinstance(term, Jnz).if_true, check.isinstance(term, Jnz).if_false,
+                    )
+                    term = None
+                    break
                 if self._keep_frame_stores and isinstance(inst, (SetStackTop, SetInstrPtr)):
                     self.emit(inst)
                 elif isinstance(inst, Macro):
@@ -559,28 +580,60 @@ def _sr_try_new_compare(e: Expander, m: Macro) -> None:
 
 
 def _sr_try_new_compare_strong(e: Expander, m: Macro) -> None:
-    # _Py_TryIncrefCompare (pycore_object.h): _Py_TryIncrefFast inline - immortal (local + 1 wraps to 0): nothing to do;
-    # owned by this thread: local + 1 - else the shared increment and the re-check of `src` in C. A deferred object
-    # takes the same paths (its count is real, merely biased), so the result is always an owned, untagged reference.
+    # _Py_TryIncrefCompare (pycore_object.h), laid out like count_inline (docs/70, docs/81):
+    #   local == immortal? -> cont (obj)      (1 short branch for immortals)
+    #   ob_tid != tid?     -> cold (C helper) (out-of-line cold block)
+    #   local += 1; fall through into cont    (ZERO taken branches on mortal hit)
     src, obj, tid = m.args
     lay = e.lay
+    hot = e.cur.cold
+    mortal, fast, cold, cont = e.label(), e.label(), e.label(), e.label()
     local_addr = e.addr(obj, lay.ob_ref_local_offset)
     local = e.load(local_addr, Ty.W, 'loaduw')
+    e.cur.term = Jnz(e.cmp('ceqw', local, _imm32(lay.immortal_refcnt_local)), cont, mortal)
+    imm_lbl = e.cur.label
+    e.open(mortal, cold=hot)
+    owner = e.load(e.addr(obj, lay.ob_tid_offset))
+    e.cur.term = Jnz(e.cmp('cnel', owner, tid), cold, fast)
+    e.open(fast, cold=hot)
+    e.store(e.bin(Add, local, 1, Ty.W), local_addr, Ty.W)
+    fast_lbl = e.cur.label
+    e.cur.term = Jmp(cont)
+    e.open(cold, cold=True)
+    d = e.tmp()
+    e.call('paal_try_incref_compare_strong', [src, obj], d)
+    cold_lbl = e.cur.label
+    e.cur.term = Jmp(cont)
+    e.open(cont, cold=hot)
+    e.emit(Phi(_dst(m), Ty.L, ((imm_lbl, obj), (fast_lbl, obj), (cold_lbl, d))))
 
-    def owned() -> Value:
-        e.store(e.bin(Add, local, 1, Ty.W), local_addr, Ty.W)
-        return obj
 
-    def cold() -> Value:  # another thread's: the shared add and re-check
-        d = e.tmp()
-        e.call('paal_try_incref_compare_strong', [src, obj], d)
-        return d
+def _sr_try_new_compare_strong_branch(e: Expander, m: Macro, ok: str, miss: str) -> None:
+    """
+    Fused `dst = SrTryNewCompareStrong(src, obj, tid); jnz (dst != 0), ok, miss`:
+    `paal_try_incref_compare_strong` returns either `obj` or 0, and `obj` is already known non-null, so the hot
+    immortal and mortal-owned paths jump/fall directly into `ok` with ZERO `dst != 0` test and ZERO phi; only the cold
+    cross-thread helper checks its return value against 0.
+    """
 
-    def not_owned() -> Value:  # (an immortal needs no count, docs/55)
-        return e.select(
-            e.cmp('cnew', local, _imm32(lay.immortal_refcnt_local)), cold, lambda: obj, cold_then=True)
-
-    e.copy(_dst(m), check.not_none(e.owned_hot(obj, tid, local, closing=False, then=owned, orelse=not_owned)))
+    src, obj, tid = m.args
+    lay = e.lay
+    hot = e.cur.cold
+    e.copy(_dst(m), obj)
+    mortal, fast, cold = e.label(), e.label(), e.label()
+    local_addr = e.addr(obj, lay.ob_ref_local_offset)
+    local = e.load(local_addr, Ty.W, 'loaduw')
+    e.cur.term = Jnz(e.cmp('ceqw', local, _imm32(lay.immortal_refcnt_local)), ok, mortal)
+    e.open(mortal, cold=hot)
+    owner = e.load(e.addr(obj, lay.ob_tid_offset))
+    e.cur.term = Jnz(e.cmp('cnel', owner, tid), cold, fast)
+    e.open(fast, cold=hot)
+    e.store(e.bin(Add, local, 1, Ty.W), local_addr, Ty.W)
+    e.cur.term = Jmp(ok)
+    e.open(cold, cold=True)
+    d = e.tmp()
+    e.call('paal_try_incref_compare_strong', [src, obj], d)
+    e.cur.term = Jnz(e.cmp('cnel', d, 0), ok, miss)
 
 
 def _sr_as_obj_borrow(e: Expander, m: Macro) -> None:

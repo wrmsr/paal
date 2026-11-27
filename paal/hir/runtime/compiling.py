@@ -44,6 +44,7 @@ from ..lifting.plans import SitePlans
 from ..lifting.tracking import NO_SPLICED_SITES
 from ..lifting.tracking import SplicedSites
 from ..lowering import generic
+from ..lowering.deps import DepSet
 from ..lowering.entries import CALL_BOUND
 from ..lowering.entries import CALL_FOUND
 from ..lowering.entries import CALL_KNOWN
@@ -97,6 +98,8 @@ class Generated:
     body_cells: GlobalCacheCells | None
     # ... and the words its sites' caches are (lowering.sitewords)
     site_words: SiteWords
+    # ... and the watcher-driven dependency block (lowering.deps), when any guard was watcher-backed
+    deps: DepSet | None = None
 
 
 def plan_calls(
@@ -215,6 +218,7 @@ class Inputs:
     observed: bool = False
     despecialize: ta.AbstractSet[int] = frozenset()
     spliced: SplicedSites = NO_SPLICED_SITES
+    use_deps: bool = True
 
 
 def made_from(
@@ -347,6 +351,7 @@ def generate(
         force_leave=force.leave if force is not None else None,
         force_side=force.side if force is not None else None,
         direct_entries=direct_entries,
+        use_deps=target is None and force is None and made.use_deps,
     )
     try:
         ir = lowerer.lower()
@@ -360,7 +365,7 @@ def generate(
     generic = sum(1 for op in ops if isinstance(op, Generic))
     return Generated(
         assemble(mir, tgt.arch), graph, format_graph(graph), len(ops) - generic, generic, lowerer.leaves,
-        lowerer.sides, lowerer.body_cells, lowerer.words)
+        lowerer.sides, lowerer.body_cells, lowerer.words, lowerer.deps if lowerer.deps.has_deps else None)
 
 
 def compile_code(
@@ -418,6 +423,7 @@ def compile_code(
         'site_leaves': tuple(sorted(site_leaves)),
         'body_cells': gen.body_cells,
         'site_words': gen.site_words,
+        'deps': gen.deps,
         # (kept with the code: the plans, for a compile of the same made again; and what they bake by address)
         'site_plans': site_plans,
         'pins': tuple(gen.graph.pins),

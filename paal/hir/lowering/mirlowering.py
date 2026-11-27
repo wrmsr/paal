@@ -57,16 +57,21 @@ from ..ir.ops import BoolOf
 from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
+from ..ir.ops import CallKnown
 from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import ConstBool
 from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
+from ..ir.ops import DeleteField
+from ..ir.ops import DictItem
 from ..ir.ops import Dup
+from ..ir.ops import EnumIdx
 from ..ir.ops import FloatBinary
 from ..ir.ops import FloatCompare
 from ..ir.ops import Generic
 from ..ir.ops import GetIter
+from ..ir.ops import GuardClassVersion
 from ..ir.ops import GuardFunction
 from ..ir.ops import GuardGlobal
 from ..ir.ops import GuardIs
@@ -96,6 +101,8 @@ from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
 from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualEmptyDict
+from ..ir.ops import VirtualEnumIter
+from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualTuple
 from ..ir.reps import Rep
 from ..ir.states import FrameState
@@ -105,11 +112,13 @@ from ..ir.values import Value
 from ..lifting.errors import HirUnsupportedError
 from ..lifting.plans import SitePlans
 from ..lifting.tracking import IMMUTABLE_TYPES
+from ..passes.guards import is_non_clobbering
 from . import attributes as _attributes  # noqa: F401  (its rules)
 from . import builtins as _builtins  # noqa: F401  (its rules)
 from . import calls as _calls  # noqa: F401  (its rules)
 from . import generic
 from . import leaves as _leaves  # noqa: F401  (its rules)
+from .deps import DepSet
 from .ends import raise_varargs
 from .ends import reraise
 from .ends import send
@@ -117,6 +126,7 @@ from .ends import yield_value
 from .entries import layout as entry_layout
 from .loops import Step
 from .loops import for_iter
+from .loops import for_iter_virtual
 from .resuming import ActiveCallee
 from .resuming import CalleeResumer
 from .rules import RULES
@@ -141,6 +151,8 @@ _FLOAT_COMPARES: ta.Mapping[str, str] = {
 _OOM_MESSAGE = ctypes.create_string_buffer(b'paal: out of memory in compiled code')
 
 _Held: ta.TypeAlias = dict[int, StackEntry]  # frame slot -> the stack entry it is known to hold
+
+_IMMUTABLETYPE = 1 << 8
 
 # the two bools, by address: a flag is made the one or the other by arithmetic
 _PY_TRUE_ADDR = id(True)
@@ -210,6 +222,7 @@ class Lowerer(Emitter):
             force_leave: int | None = None,
             force_side: int | None = None,
             direct_entries: bool = False,
+            use_deps: bool = True,
     ) -> None:
         super().__init__()
 
@@ -263,30 +276,44 @@ class Lowerer(Emitter):
         self._pads: dict[tuple[int, int, int, int, bool, bool], str] = {}
         self._pad_specs: list[_Pad] = []
         self._homes: dict[Phi, Temp] = {}
+        self._viter_idx: dict[VirtualSeqIter | VirtualEnumIter, Temp] = {}
+        self._enum_idx_home: Temp | None = None
         self._held: _Held = {}
         self.active_callee: ActiveCallee | None = None
         self._resuming = CalleeResumer(self)
         self._leaving: list[_Leaving] = []
-        self._leave_labels: dict[tuple[int, tuple[tuple[int, int, bool], ...], _Refill | None], str] = {}
+        self._leave_labels: dict[tuple[int, tuple[tuple[int, int, bool, bool], ...], _Refill | None], str] = {}
 
         # the cells the bodies spliced in read their globals through (GuardGlobal): one each, the runtime's own
         # memory - its dict watcher writes them - held with the compiled code; each filled now, so that the first
         # time through finds what the compile found
+        order = graph.reachable()
         guards = [
-            op for block in graph.reachable() for op in block.ops if isinstance(op, (GuardGlobal, ReadGlobal))]
+            op for block in order for op in block.ops if isinstance(op, (GuardGlobal, ReadGlobal))]
         self._body_cell: dict[GuardGlobal | ReadGlobal, int] = {}
         self.body_cells: GlobalCacheCells | None = None
         # the words its sites' caches are (Emitter.site_words): the compile's, kept with its code
         self.words = SiteWords()
+        # watcher-driven compile dependencies (dict keys, types, functions) sharing one validity word
+        self.deps = DepSet()
+        self._watched_ops: set[Op] = set()
+        self._check_deps_before: set[Op] = set()
+        self._cold_deps_ops: set[Op] = set()
+        self._cold_deps_for_iter: set[Block] = set()
+        self._skip_mon_ops: set[Op] = set()
+        self._cur_cold_deps: bool = False
         checked = self._watch_dicts
         if any(guard.own and (id(guard.globals), id(guard.builtins)) != checked for guard in guards):
             # (the lifter and this must agree on which dicts the entry checks: never code without that check)
             raise HirUnsupportedError('global', "a guard on the function's own globals, and no check of them at entry")
-        if guards:
+        if use_deps and force_leave is None and force_side is None:
+            self._plan_deps(order)
+        cell_guards = [g for g in guards if g not in self._watched_ops]
+        if cell_guards:
             self.body_cells = GlobalCacheCells(
-                range(len(guards)), alloc=_rt.global_cells_alloc, release=_rt.global_cells_release)
+                range(len(cell_guards)), alloc=_rt.global_cells_alloc, release=_rt.global_cells_release)
             refill = _WATCH_REFILL(helpers['paal_global_watch_refill_in'])
-            for index, guard in enumerate(guards):
+            for index, guard in enumerate(cell_guards):
                 cell = self._body_cell[guard] = self.body_cells.addr(index)
                 refill(id(guard.globals), id(guard.builtins), id(guard.global_name), cell)
                 # A word that did not fill - dicts the watcher does not take, a name it cannot key on - or that
@@ -306,6 +333,192 @@ class Lowerer(Emitter):
                         ))
         self._k = 0
         self._oom: str | None = None
+
+    def _plan_deps(self, order: list[Block]) -> None:
+        """
+        Register watchable GuardGlobal / GuardFunction / GuardClassVersion assumptions with CPython's dict, type, and
+        function watchers, and place minimal `CheckDeps` barriers after clobbering paths ONLY where watched ops follow.
+        """
+
+        # 1. Collect candidate 100%-elidable invariant guards (GuardType keeps its compact 32-bit tp_version_tag check
+        # so it never triggers post-callout CheckDeps barriers).
+        cands: set[Op] = set()
+        n_global = n_func = n_class = n_call_known = 0
+        for b in order:
+            for op in b.ops:
+                if isinstance(op, GuardGlobal):
+                    cands.add(op)
+                    n_global += 1
+                elif isinstance(op, GuardFunction):
+                    cands.add(op)
+                    n_func += 1
+                elif isinstance(op, GuardClassVersion):
+                    arg0 = op.args[0]
+                    if isinstance(arg0, Const) and isinstance(arg0.obj, type):
+                        cands.add(op)
+                        n_class += 1
+                elif isinstance(op, CallKnown) and op.is_function and isinstance(op.args[0], Const):
+                    fn_obj = op.args[0].obj
+                    if type(fn_obj) is types.FunctionType and id(fn_obj.__code__) == op.code_addr:
+                        cands.add(op)
+                        n_call_known += 1
+        if not cands:
+            return
+
+        # 2. Backward reachability: which blocks have a watched op reachable at or after them? Only blocks where a
+        # watched op can still execute need cold-path dep checks in Release/BackEdge/ForIter.
+        in_graph = set(order)
+        has_cand_in_block = {b: any(op in cands for op in b.ops) for b in order}
+        reach_after: dict[Block, bool] = {b: False for b in order}
+        reach_in: dict[Block, bool] = {b: has_cand_in_block[b] for b in order}
+        for _ in range(len(order) + 2):
+            changed = False
+            for b in reversed(order):
+                succs = [s for s in b.successors() if s in in_graph]
+                after = any(reach_in[s] for s in succs)
+                enter = has_cand_in_block[b] or after
+                if after != reach_after[b] or enter != reach_in[b]:
+                    reach_after[b] = after
+                    reach_in[b] = enter
+                    changed = True
+            if not changed:
+                break
+
+        # 3. Forward validity fixed-point to count exact CheckDeps barriers before registering watchers.
+        handler_blocks: set[Block] = set(self._handler_entries.values())
+        for b in order:
+            for op in b.ops:
+                if isinstance(op, (LoadField, DeleteField, DictItem)) and op.landing is not None:
+                    handler_blocks.add(op.landing.entry)
+
+        def clobbers_deps(op: Op) -> bool:
+            if isinstance(op, Release):
+                return op.observed
+            if isinstance(op, BackEdge):
+                return False
+            return not is_non_clobbering(op)
+
+        def term_clobbers(b: Block) -> bool:
+            t = b.term
+            if isinstance(t, (Yield, Send)):
+                return True
+            if isinstance(t, ForIter):
+                if t.state.stack and isinstance(t.state.stack[-1].value, (VirtualSeqIter, VirtualEnumIter)):
+                    return False
+                if t.kind not in ('list', 'tuple', 'range'):
+                    return True
+            return False
+
+        out_valid: dict[Block, bool] = {b: True for b in order}
+        check_before: set[Op] = set()
+        for _ in range(len(order) + 2):
+            changed = False
+            new_check: set[Op] = set()
+            for b in order:
+                if b is self._graph.entry:
+                    valid = True
+                elif b in handler_blocks:
+                    valid = False
+                else:
+                    preds = [p for p in b.preds if p in in_graph]
+                    valid = bool(preds) and all(out_valid[p] for p in preds)
+                for op in b.ops:
+                    if op in cands and not valid and op.state is not None:
+                        new_check.add(op)
+                        valid = True
+                    if clobbers_deps(op):
+                        valid = False
+                if term_clobbers(b):
+                    valid = False
+                if out_valid[b] != valid:
+                    out_valid[b] = valid
+                    changed = True
+            check_before = new_check
+            if not changed:
+                break
+
+        # 4. Exact profitability gate: only activate watchers when elided guard bytes beat entry + CheckDeps cost.
+        # GuardFunction still emits a compact deduplicated co_monitoring check (~18B on first sight per non-clobbering
+        # span), saving ~34B on the first sight and ~52B on every repeat sight; watched CallKnown elides the code check
+        # and cold general fallback (~95B).
+        bytes_saved = 41 * n_global + 34 * n_func + 24 * n_class + 95 * n_call_known
+        bytes_added = 18 * (1 + len(check_before))
+        if bytes_saved <= bytes_added:
+            return
+
+        # 5. Register live watchers; any op that fails registration falls back cleanly to its inline guard.
+        watched: set[Op] = set()
+        for b in order:
+            for op in b.ops:
+                if op not in cands:
+                    continue
+                if isinstance(op, GuardGlobal):
+                    if self.deps.watch_global(op.globals, op.builtins, op.global_name, op.obj):
+                        watched.add(op)
+                elif isinstance(op, GuardFunction):
+                    if self.deps.watch_func(
+                            op.func, op.code, op.defaults, op.kwdefaults, 0 if op.own else op.version):
+                        watched.add(op)
+                elif isinstance(op, GuardClassVersion):
+                    arg0 = op.args[0]
+                    if isinstance(arg0, Const) and isinstance(arg0.obj, type) and \
+                            self.deps.watch_type(arg0.obj, op.version):
+                        watched.add(op)
+                elif isinstance(op, CallKnown) and isinstance(op.args[0], Const):
+                    fn_obj = op.args[0].obj
+                    if type(fn_obj) is types.FunctionType and self.deps.watch_func(
+                            fn_obj, fn_obj.__code__, fn_obj.__defaults__, fn_obj.__kwdefaults__, 0):
+                        watched.add(op)
+        if not watched:
+            self.deps.release()
+            return
+
+        # Compute exact per-op/terminator need for cold-path checks (only if a watched op can still run after).
+        cold_need: set[Op] = set()
+        cold_for_iter: set[Block] = set()
+        for b in order:
+            after = reach_after[b]
+            if after and isinstance(b.term, ForIter) and not (
+                    b.term.state.stack and isinstance(b.term.state.stack[-1].value, (VirtualSeqIter, VirtualEnumIter))):
+                cold_for_iter.add(b)
+            seen_after = after
+            for op in reversed(b.ops):
+                if seen_after and (isinstance(op, (Release, BackEdge)) or (isinstance(op, LoadField) and op.cold_attr)):
+                    cold_need.add(op)
+                if op in watched:
+                    seen_after = True
+
+        self._watched_ops = watched
+        self._check_deps_before = check_before & watched
+        self._cold_deps_ops = cold_need
+        self._cold_deps_for_iter = cold_for_iter
+        # Deduplicate GuardFunction vectorcall + co_monitoring checks per distinct function across non-clobbering spans.
+        self._skip_mon_ops = set()
+        if any(isinstance(op, GuardFunction) for op in watched):
+            out_mon: dict[Block, set[int]] = {}
+            for b in order:
+                if b is self._graph.entry or b in handler_blocks:
+                    mon_ok: set[int] = set()
+                else:
+                    preds = [p for p in b.preds if p in in_graph]
+                    if not preds or any(p not in out_mon for p in preds):
+                        mon_ok = set()
+                    else:
+                        mon_ok = set(out_mon[preds[0]])
+                        for p in preds[1:]:
+                            mon_ok.intersection_update(out_mon[p])
+                for op in b.ops:
+                    if isinstance(op, GuardFunction) and op in watched:
+                        fid = id(op.func)
+                        if fid in mon_ok:
+                            self._skip_mon_ops.add(op)
+                        else:
+                            mon_ok.add(fid)
+                    if not is_non_clobbering(op):
+                        mon_ok.clear()
+                if term_clobbers(b):
+                    mon_ok.clear()
+                out_mon[b] = mon_ok
 
     # what a rule emits through (Emitter)
 
@@ -543,6 +756,45 @@ class Lowerer(Emitter):
     def callee_periodic(self, instr: DecodedInstr, state: FrameState, cont: str) -> None:
         self._resuming.callee_periodic(instr, state, cont)
 
+    @property
+    def has_deps(self) -> bool:
+        return self._cur_cold_deps
+
+    def is_watched(self, op: Op) -> bool:
+        return op in self._watched_ops
+
+    def _deps_ok(self) -> MirValue:
+        b = self._b
+        return b.cmp('cnel', b.load(b.copy(self.deps.addr), ty=Ty.L), 0, ty=Ty.W)
+
+    def emit_deps_cold_check(self, hand_over: str) -> None:
+        if not self._cur_cold_deps:
+            return
+        b = self._b
+        still_ok = self._cont(cold=True)
+        b.jnz(self._deps_ok(), still_ok, hand_over)
+        b.block(still_ok, cold=True)
+
+    def materialize_viter_slots(self, state: FrameState) -> None:
+        b = self._b
+        for depth, entry in enumerate(state.stack):
+            if isinstance(entry.value, (VirtualSeqIter, VirtualEnumIter)):
+                vsi = entry.value
+                idx = b.load(self._viter_idx[vsi], ty=Ty.L)
+                helper_name = (
+                    'paal_make_enum_iter_steal' if isinstance(vsi, VirtualEnumIter)
+                    else 'paal_make_seq_iter_steal'
+                )
+                it = check.not_none(b.call(
+                    self.helper(helper_name),
+                    [(Ty.L, self._val(vsi.args[0])), (Ty.L, idx)],
+                    ty=Ty.L,
+                ))
+                ok = self._cont(cold=True)
+                b.jnz_nonnull(it, ok, self._out_of_memory())
+                b.block(ok, cold=True)
+                b.store(b.sr_steal(it), self._slot(self._nlp + depth), ty=Ty.L)
+
     def _emit_pad(self, pad: _Pad) -> None:
         # A landing pad: what the interpreter's unwinder does for an instruction that raised under a handler. The
         # frame enters the traceback (ceval's `error:` - not for an exception raised again as it came); the
@@ -773,10 +1025,14 @@ class Lowerer(Emitter):
             return self._b.sr_borrow(check.not_none(objects)[entry.local])
         if isinstance(v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
             return self._materialize_virtual(v)
+        if isinstance(v, (VirtualSeqIter, VirtualEnumIter)):
+            return self._val(v.args[0])
         if v.rep is Rep.INT or v.rep is Rep.FLOAT:
             return self._b.sr_steal(self._box(self._val(v), v.rep))
         if v.rep is Rep.BOOL:
             return self._bool_ref(self._val(v))
+        if entry.dup:
+            return self._b.sr_dup(self._val(v))
         if entry.owned or isinstance(v, (Const, Null, BoxBool)):
             return self._val(v)
         return self._b.sr_borrow(self._val(v))
@@ -805,7 +1061,7 @@ class Lowerer(Emitter):
             slot: entry for slot, entry in self._held.items()
             if slot - self._nlp < len(state.stack) and state.stack[slot - self._nlp] == entry
         }
-        key = (id(state), tuple(sorted((slot, e.value.number, e.owned) for slot, e in held.items())), refill)
+        key = (id(state), tuple(sorted((slot, e.value.number, e.owned, e.dup) for slot, e in held.items())), refill)
         label = self._leave_labels.get(key)
         if label is None:
             label = self._leave_labels[key] = self._cont(cold=True)
@@ -912,6 +1168,7 @@ class Lowerer(Emitter):
                 [(Ty.L, self._b.copy(refill.globals_addr)), (Ty.L, self._b.copy(refill.builtins_addr)),
                  (Ty.L, MirConst(refill.name_addr)), (Ty.L, MirConst(refill.cell))],
                 ty=None)
+        self.materialize_viter_slots(state)
         for v in state.drops:
             # what a body spliced in still held: given up with the frame in order (it may run a finalizer)
             self._b.sr_xclose(self._val(v))
@@ -970,6 +1227,9 @@ class Lowerer(Emitter):
         b = self._b
         out: MirValue | None = None
         forced = False
+        if op in self._check_deps_before:
+            b.heading('hir CheckDeps')
+            self._must(self._deps_ok(), check.not_none(op.state))
         # (diagnostics: nothing unless comments are on - docs/47. What x/hirlines.py reads the asm by.)
         b.heading(f'hir Generic {op.instr.opinfo.name}' if isinstance(op, Generic) else f'hir {op.mnemonic}')
         can_leave = isinstance(op, _CAN_LEAVE) or op.LEAVES
@@ -1049,9 +1309,16 @@ class Lowerer(Emitter):
         elif isinstance(op, BoolNot):
             out = b.cmp('ceqw', self._val(op.args[0]), 0, ty=Ty.W)
         elif isinstance(op, GuardType):
+            if (
+                    isinstance(op.args[0], Const) and
+                    type(op.args[0].obj) is op.cls and
+                    (op.cls.__flags__ & _IMMUTABLETYPE)
+            ):
+                return
             tp = b.load(b.add(self._obj(op.args[0]), _TYPE['ob_type_offset']), ty=Ty.L)
-            if op.cls in IMMUTABLE_TYPES:
-                # Immutable static builtin type: its attributes and version never change, so pointer identity suffices.
+            if op.cls in IMMUTABLE_TYPES or (op.cls.__flags__ & _IMMUTABLETYPE) or op in self._watched_ops:
+                # Immutable or watcher-guarded type: its attributes and version cannot change silently, so pointer
+                # identity suffices (1 load instead of 2).
                 self._must(b.cmp('ceql', tp, id(op.cls), ty=Ty.W), check.not_none(op.state))
             else:
                 # the type's version tag: unique to the type as it is, so it says which type too (docs/39)
@@ -1098,6 +1365,56 @@ class Lowerer(Emitter):
                 b.jmp(done)
                 b.block(done)
                 out = b.load(home, ty=Ty.L)
+            elif op.cold_attr:
+                # Non-data descriptor caching into this inline slot (e.g. @cached_property, @dispatch.method):
+                # fast path hits populated slot; cold empty-slot miss runs PyObject_GetAttr without deopting/storming.
+                home = check.not_none(self._default_home)
+                cold_instr = check.not_none(op.cold_instr)
+                there, empty, done = self._cont(), self._cont(cold=True), self._cont()
+                b.jnz(b.cmp('cnel', value, 0, ty=Ty.W), there, empty)
+                b.block(empty, cold=True)
+                made = self._order_frame(state)
+                b.set_instr_ptr(cold_instr.offset)
+                got = check.not_none(b.call(
+                    self.helper('PyObject_GetAttr'),
+                    [(Ty.L, obj), (Ty.L, b.copy(id(op.cold_attr)))],
+                    ty=Ty.L,
+                ))
+                got_ok = self._cont(cold=True)
+                b.jnz_nonnull(got, got_ok, self.raised(cold_instr, state))
+                b.block(got_ok, cold=True)
+                left, chk_brk, back = self._cont(cold=True), self._cont(cold=True), self._cont(cold=True)
+                frame_obj = b.load(b.add(b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
+                b.jnz_nonnull(frame_obj, left, chk_brk)
+                b.block(chk_brk, cold=True)
+                breaker = b.load(b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L)
+                b.jnz(b.cmp('cnel', breaker, check.not_none(self._entry_ivers), ty=Ty.W), left, back)
+                b.block(left, cold=True)
+                self.materialize_viter_slots(state)
+                top_depth = len(state.stack) - 1
+                top_slot = self._slot(self._nlp + top_depth)
+                b.sr_xclose(b.load(top_slot, ty=Ty.L))
+                b.store(b.sr_steal(got), top_slot, ty=Ty.L)
+                if op.cold_method_form:
+                    b.store(b.sr_null(), self._slot(self._nlp + top_depth + 1), ty=Ty.L)
+                    self._set_sp(top_depth + 2)
+                else:
+                    self._set_sp(top_depth + 1)
+                b.set_instr_ptr(op.cold_next_offset)
+                b.ret(DEOPT_SENTINEL)
+                b.block(back, cold=True)
+                self.emit_deps_cold_check(left)
+                for form in made:
+                    b.sr_close(form)
+                b.store(b.sr_steal(got), home, ty=Ty.L)
+                b.jmp(done)
+                b.block(there)
+                found = b.sr_try_new_compare(slot, value, strong=True)
+                self._must(b.cmp('cnel', found, 0, ty=Ty.W), state)
+                b.store(found, home, ty=Ty.L)
+                b.jmp(done)
+                b.block(done)
+                out = b.load(home, ty=Ty.L)
             else:
                 self._must(b.cmp('cnel', value, 0, ty=Ty.W), state)
                 # (a counted reference always: the value is held where no collector looks)
@@ -1107,6 +1424,8 @@ class Lowerer(Emitter):
             self._must(
                 b.cmp('ceql', self._obj(op.args[0]), id(op.obj), ty=Ty.W), check.not_none(op.state))
         elif isinstance(op, GuardGlobal):
+            if op in self._watched_ops:
+                return
             # the cell's watched word is the name's value with its kind in the two low bits (docs/55), or nothing
             cell = self._body_cell[op]
             word = b.load(b.copy(cell + _WATCHED_WORD), ty=Ty.L)
@@ -1119,6 +1438,34 @@ class Lowerer(Emitter):
             out = self._read_global(op)
         elif isinstance(op, GuardFunction):
             state = check.not_none(op.state)
+            if op in self._watched_ops:
+                if op in self._skip_mon_ops:
+                    return
+                # Watched by PyFunction_AddWatcher (code/defaults/kwdefaults invariant); check vectorcall
+                # (PyFunction_SetVectorcall does not fire PyFunction_AddWatcher) and local monitoring on op.code
+                # (both deduplicated per distinct function across non-clobbering spans).
+                lay = entry_layout()
+                vectorcall = b.load(b.copy(id(op.func) + lay.function_vectorcall_offset), ty=Ty.L)
+                if op.own:
+                    vc_ok, vc_ours = self._cont(), self._cont(cold=True)
+                    b.jnz(b.cmp('ceql', vectorcall, lay.function_default_vectorcall_addr, ty=Ty.W), vc_ok, vc_ours)
+                    b.block(vc_ours, cold=True)
+                    self._must(b.cmp('ceql', vectorcall, lay.function_paal_vectorcall_addr, ty=Ty.W), state)
+                    b.jmp(vc_ok)
+                    b.block(vc_ok)
+                else:
+                    self._must(b.cmp('ceql', vectorcall, lay.function_default_vectorcall_addr, ty=Ty.W), state)
+                monitoring = b.load(b.copy(id(op.code) + _OBJ.code_monitoring_offset), ty=Ty.L)
+                watched_lbl = self._cont(cold=True)
+                quiet = self._cont()
+                b.jnz_nonnull(monitoring, watched_lbl, quiet)
+                b.block(watched_lbl, cold=True)
+                tools = b.add(monitoring, _OBJ.monitoring_local_tools_offset)
+                any_tool = b.or_(b.load(tools, ty=Ty.L), b.load(b.add(tools, 3), ty=Ty.L))
+                self._must(b.cmp('ceql', any_tool, 0, ty=Ty.W), state)
+                b.jmp(quiet)
+                b.block(quiet)
+                return
             func_at = id(op.func)
             if not op.own:
                 # its version, as it was (ops.GuardFunction)
@@ -1176,6 +1523,11 @@ class Lowerer(Emitter):
             b.block(none)
         elif isinstance(op, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
             return
+        elif isinstance(op, (VirtualSeqIter, VirtualEnumIter)):
+            b.store(MirConst(0), self._viter_idx[op], ty=Ty.L)
+            out = self._val(op.args[0])
+        elif isinstance(op, EnumIdx):
+            out = b.load(check.not_none(self._enum_idx_home), ty=Ty.L)
         elif isinstance(op, Generic):
             out = self._generic(op)
         elif (rule := RULES.get(type(op))) is not None:
@@ -1205,7 +1557,11 @@ class Lowerer(Emitter):
                 continue
             form = self._frame_form(entry, objects)
             b.store(form, self._slot(slot), ty=Ty.L)
-            if entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT):
+            if (
+                    entry.dup or
+                    isinstance(entry.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) or
+                    (entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT))
+            ):
                 made.append(form)
         self._set_sp(len(state.stack))
         return made
@@ -1315,7 +1671,11 @@ class Lowerer(Emitter):
                 continue
             form = self._frame_form(entry, objects)
             b.store(form, self._slot(slot), ty=Ty.L)
-            if entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT):
+            if (
+                    entry.dup or
+                    isinstance(entry.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) or
+                    (entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT))
+            ):
                 made.append(form)
         self._set_sp(len(state.stack))
         b.set_instr_ptr(op.at.offset)
@@ -1329,11 +1689,13 @@ class Lowerer(Emitter):
             frame_obj = b.load(b.add(b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
             b.jnz_nonnull(frame_obj, left, back)
         b.block(left, cold=True)
+        self.materialize_viter_slots(state)
         for other in op.args[1:]:
             b.sr_xclose(self._val(other))
         b.set_instr_ptr(state.instr.resume_offset)
         b.ret(DEOPT_SENTINEL)
         b.block(back, cold=True)
+        self.emit_deps_cold_check(left)
         for form in made:
             b.sr_close(form)  # (the stack's machine numbers stay machine numbers)
         b.jmp(cont)
@@ -1387,7 +1749,9 @@ class Lowerer(Emitter):
         for phi in block.phis:
             self._t[phi] = b.load(self._homes[phi], ty=_TY[check.not_none(phi.rep)])
         for op in block.ops:
+            self._cur_cold_deps = op in self._cold_deps_ops
             self._op(op)
+        self._cur_cold_deps = block in self._cold_deps_for_iter
         term = block.term
         b.heading(f'hir {type(term).__name__}')
         if isinstance(term, Jump):
@@ -1429,6 +1793,19 @@ class Lowerer(Emitter):
         elif isinstance(term, ForIter):
             if term.state.callee is not None:
                 self._resuming.for_iter_callee(term)
+            elif term.state.stack and isinstance(term.state.stack[-1].value, (VirtualSeqIter, VirtualEnumIter)):
+                vsi = term.state.stack[-1].value
+                self._note(term.instr)
+                for_iter_virtual(
+                    self,
+                    vsi.kind,
+                    self._obj(vsi.args[0]),
+                    self._viter_idx[vsi],
+                    self.stack_slot(term.instr.stack_depth),
+                    self._label(term.body),
+                    self._label(term.exhausted),
+                    enum_idx_home=self._enum_idx_home if isinstance(vsi, VirtualEnumIter) else None,
+                )
             else:
                 self._sync(term.state)
                 self._note(term.instr)
@@ -1450,6 +1827,7 @@ class Lowerer(Emitter):
                     # (locals pending are written back on the path that may run Python, and the frame asked after
                     # when it returns; an observed graph has none pending and reads the frame again each way out)
                     flush=None if self._graph.observed else flush,
+                    state=state,
                 ))
         else:
             raise TypeError(term)
@@ -1494,8 +1872,14 @@ class Lowerer(Emitter):
         for block in order:
             for phi in block.phis:
                 self._homes[phi] = b.alloc8(8)
+            for op in block.ops:
+                if isinstance(op, (VirtualSeqIter, VirtualEnumIter)):
+                    self._viter_idx[op] = b.alloc8(8)
+                    if isinstance(op, VirtualEnumIter) and self._enum_idx_home is None:
+                        self._enum_idx_home = b.alloc8(8)
         if any(
-                (isinstance(op, LoadField) and op.has_default) or isinstance(op, ReadGlobal) or op.MEETS
+                (isinstance(op, LoadField) and (op.has_default or bool(op.cold_attr))) or
+                isinstance(op, ReadGlobal) or op.MEETS
                 for block in order for op in block.ops
         ):
             self._default_home = b.alloc8(8)
@@ -1517,8 +1901,19 @@ class Lowerer(Emitter):
             self._iter_home = b.alloc8(8)
         if callees:
             chains = [c.chain() for c in callees]
+
+            def _virt_extra(vs: ta.Iterable[Value | None]) -> int:
+                return sum(
+                    len(v.args) for v in vs
+                    if isinstance(v, VirtualTuple) and 1 <= len(v.args) <= 2
+                )
+
             max_slots = max(
-                *(len(cf.locals) + len(cf.stack) for chain in chains for cf in chain),
+                *(
+                    len(cf.locals) + len(cf.stack) +
+                    _virt_extra(cf.locals) + _virt_extra(e.value for e in cf.stack)
+                    for chain in chains for cf in chain
+                ),
                 *(2 * len(chain) for chain in chains),
             )
             self._callee_home = b.alloc8(8 * max_slots)
@@ -1545,6 +1940,16 @@ class Lowerer(Emitter):
             else:
                 self._hand_over(self._graph.decoded.instrs[0])
             b.block(same_builtins)
+        if self.deps.has_deps:
+            deps_ok, deps_bad = self._cont(), self._cont(cold=True)
+            b.jnz(self._deps_ok(), deps_ok, deps_bad)
+            b.block(deps_bad, cold=True)
+            root = self._graph.entry.term
+            if isinstance(root, Dispatch) and root.resumes:
+                b.ret(DEOPT_SENTINEL)
+            else:
+                self._hand_over(self._graph.decoded.instrs[0])
+            b.block(deps_ok)
         b.jmp(self._label(self._graph.entry))
 
         for block in order:

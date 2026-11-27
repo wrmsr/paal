@@ -105,6 +105,9 @@ class Plan:
     # the spliced sites whose executions this compile counts, and those whose ways out are no longer counted
     counted: tuple[int, ...] = ()
     quiet: frozenset[int] = frozenset()
+    # watcher-driven dependency elision (disabled for functions whose globals/types/functions keep mutating)
+    use_deps: bool = True
+    dep_invalidations: int = 0
 
 
 class HirEngine:
@@ -210,6 +213,12 @@ class HirEngine:
                 elif ran >= COUNTED_ENOUGH:
                     quiet |= {site}
         if state['deopts'] - prev.get('deopts_at_compile', 0) >= STORM:
+            deps = prev.get('deps')
+            if deps is not None and not deps.is_valid():
+                inv = prev.get('dep_invalidations', 0) + 1
+                return Plan(
+                    tier, observed=observed, despecialize=despecialize, storms=storms, retiers=retiers,
+                    counted=counted, quiet=quiet, use_deps=inv <= 2, dep_invalidations=inv)
             # Its code keeps leaving: from where?
             stormed = frozenset(
                 off for off, n in state['deopt_sites'].items() if n - before.get(off, 0) >= STORM // 4)
@@ -242,7 +251,8 @@ class HirEngine:
             retiers += 1  # (compiled again: its callees may have profiles by now)
         return Plan(
             tier, observed=observed, despecialize=despecialize, storms=storms, retiers=retiers,
-            counted=counted, quiet=quiet)
+            counted=counted, quiet=quiet, use_deps=bool(prev.get('use_deps', True)),
+            dep_invalidations=int(prev.get('dep_invalidations', 0)))
 
     @staticmethod
     def _counts(prev: ta.Mapping[str, ta.Any]) -> dict[int, int] | None:
@@ -322,6 +332,7 @@ class HirEngine:
             observed=plan.observed,
             despecialize=plan.despecialize,
             spliced=SplicedSites(plan.quiet),
+            use_deps=plan.use_deps,
         )
         began = time.perf_counter()
         try:
@@ -341,6 +352,7 @@ class HirEngine:
                         metadata={
                             'profile': store, 'callee_profiles': callees, 'retiers': plan.retiers,
                             'storms': plan.storms, 'settled': plan.settled,
+                            'use_deps': plan.use_deps, 'dep_invalidations': plan.dep_invalidations,
                             'hints': profile.snapshot if isinstance(profile, InterpreterHints) else None},
                         direct_entries=self.direct_entries and tier.speculates,
                     )

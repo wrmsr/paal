@@ -8,6 +8,8 @@ stand in a body spliced into its caller as well as anywhere else (where an instr
 helper stops the splice).
 """
 import collections
+import io
+import re
 import types
 
 from ... import _rt
@@ -19,6 +21,7 @@ from ..ir.ops import ConstBool
 from ..ir.ops import ConstInt
 from ..ir.ops import Contains
 from ..ir.ops import DictItem
+from ..ir.ops import Dup
 from ..ir.ops import GetIter
 from ..ir.ops import GuardIs
 from ..ir.ops import GuardTupleLen
@@ -37,7 +40,6 @@ from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualTuple
 from ..ir.reps import Rep
 from ..ir.states import FrameState
-from ..ir.values import Phi
 from ..ir.values import Value
 from .plans import plan_dunder_method
 from .rules import Lifting
@@ -72,28 +74,85 @@ def is_pure_eq_cls(cls: type | None) -> bool:
 _DICT_ITEMS_TYPE: type = type({}.items())
 _DICT_KEYS_TYPE: type = type({}.keys())
 _DICT_VALUES_TYPE: type = type({}.values())
+_LIST_ITER_TYPE: type = type(iter([]))
+_TUPLE_ITER_TYPE: type = type(iter(()))
+_RANGE_ITER_TYPE: type = type(iter(range(0)))
+_DICT_KEYITER_TYPE: type = type(iter({}))
+_STR_ITER_TYPE: type = type(iter(''))
+_BYTES_ITER_TYPE: type = type(iter(b''))
+_LIST_REV_ITER_TYPE: type = type(reversed([]))
+_DICT_REV_KEYITER_TYPE: type = type(reversed({}))
+_DICT_REV_VALITER_TYPE: type = type(reversed({}.values()))
+_DICT_REV_ITEMITER_TYPE: type = type(reversed({}.items()))
+
+_HEAPTYPE = 1 << 9
+
+# Static C types whose instances are unconditionally truthy (no nb_bool, sq_length, or mp_length).
+_ALWAYS_TRUE_STATIC: frozenset[type] = frozenset({
+    object, re.Match, types.FunctionType, types.MethodType, types.BuiltinFunctionType,
+    types.MethodDescriptorType, types.WrapperDescriptorType, types.ModuleType,
+    io.StringIO, io.BytesIO,
+})
+
+
+def _is_always_true(cls: type) -> bool:
+    """Whether every exact instance of `cls` is guaranteed truthy (`bool(x) is True`, runs no Python)."""
+
+    if cls in _ALWAYS_TRUE_STATIC:
+        return True
+    if not (cls.__flags__ & _HEAPTYPE):
+        return False
+    for k in cls.__mro__:
+        if k is object:
+            return True
+        if not (k.__flags__ & _HEAPTYPE):
+            return False
+        d = k.__dict__
+        if '__bool__' in d or '__len__' in d:
+            return False
+    return False
+
 
 # built-in iterable types whose tp_iter is pure C and never runs Python
 _PURE_ITERS: frozenset[type] = frozenset({
     list, tuple, range, dict, str, bytes, bytearray, set, frozenset, collections.deque, types.GeneratorType,
+    enumerate, zip, reversed, map, filter,
     _DICT_ITEMS_TYPE, _DICT_KEYS_TYPE, _DICT_VALUES_TYPE,
+    _LIST_ITER_TYPE, _TUPLE_ITER_TYPE, _RANGE_ITER_TYPE, _DICT_KEYITER_TYPE, _STR_ITER_TYPE, _BYTES_ITER_TYPE,
+    _LIST_REV_ITER_TYPE, _DICT_REV_KEYITER_TYPE, _DICT_REV_VALITER_TYPE, _DICT_REV_ITEMITER_TYPE,
 })
 _ITER_TYPES: dict[type, type] = {
-    list: type(iter([])),
-    tuple: type(iter(())),
-    range: type(iter(range(0))),
-    dict: type(iter({})),
-    str: type(iter('')),
-    bytes: type(iter(b'')),
+    list: _LIST_ITER_TYPE,
+    tuple: _TUPLE_ITER_TYPE,
+    range: _RANGE_ITER_TYPE,
+    dict: _DICT_KEYITER_TYPE,
+    str: _STR_ITER_TYPE,
+    bytes: _BYTES_ITER_TYPE,
     bytearray: type(iter(bytearray())),
     set: type(iter(set())),
     frozenset: type(iter(frozenset())),
     collections.deque: type(iter(collections.deque())),
     types.GeneratorType: types.GeneratorType,
+    enumerate: enumerate,
+    zip: zip,
+    reversed: reversed,
+    map: map,
+    filter: filter,
     _DICT_ITEMS_TYPE: type(iter({}.items())),
     _DICT_KEYS_TYPE: type(iter({}.keys())),
     _DICT_VALUES_TYPE: type(iter({}.values())),
+    _LIST_ITER_TYPE: _LIST_ITER_TYPE,
+    _TUPLE_ITER_TYPE: _TUPLE_ITER_TYPE,
+    _RANGE_ITER_TYPE: _RANGE_ITER_TYPE,
+    _DICT_KEYITER_TYPE: _DICT_KEYITER_TYPE,
+    _STR_ITER_TYPE: _STR_ITER_TYPE,
+    _BYTES_ITER_TYPE: _BYTES_ITER_TYPE,
+    _LIST_REV_ITER_TYPE: _LIST_REV_ITER_TYPE,
+    _DICT_REV_KEYITER_TYPE: _DICT_REV_KEYITER_TYPE,
+    _DICT_REV_VALITER_TYPE: _DICT_REV_VALITER_TYPE,
+    _DICT_REV_ITEMITER_TYPE: _DICT_REV_ITEMITER_TYPE,
 }
+_SELF_ITERS: frozenset[type] = frozenset(cls for cls, it_cls in _ITER_TYPES.items() if cls is it_cls)
 
 # BINARY_OP's oparg for `x[i]` (NB_SUBSCR)
 SUBSCR = 26
@@ -148,6 +207,8 @@ class BuiltinRules:
             flag = lf.emit(ConstBool(value=False))
         elif cls in TRUTHS and self._exactly(v, cls, state):
             flag = lf.emit(Truth(kind=cls, args=[v]))
+        elif cls is not None and _is_always_true(cls) and self._exactly(v, cls, state):
+            flag = lf.emit(ConstBool(value=True))
         else:
             return False
         st.stack[-1] = Entry(flag)
@@ -174,6 +235,10 @@ class BuiltinRules:
         state = lf.frame_state(instr)
         if not self._exactly(v, cls, state):
             return False
+        if cls in _SELF_ITERS:
+            if not top.owned:
+                st.stack[-1] = Entry(lf.emit(Dup(args=[v], type=cls)), owned=True)
+            return True
         it = lf.emit(GetIter(kind=cls, args=[v], type=_ITER_TYPES[cls]))
         st.stack[-1] = Entry(it, owned=True)
         if top.owned:
@@ -424,8 +489,6 @@ class BuiltinRules:
             return False
         v = lst_entry.value
         if lf.known_type(v) is not list:
-            if not (isinstance(v, Phi) and v.incoming and lf.known_type(v.incoming[0]) is list):
-                return False
             if not self._exactly(v, list, lf.frame_state(instr)):
                 return False
         item = lf.as_object(st.stack.pop())
@@ -453,8 +516,6 @@ class BuiltinRules:
         v = lst_entry.value
         state = lf.frame_state(instr)
         if lf.known_type(v) is not list:
-            if not (isinstance(v, Phi) and v.incoming and lf.known_type(v.incoming[0]) is list):
-                return False
             if not self._exactly(v, list, state):
                 return False
         if isinstance(seq_entry.value, VirtualTuple):

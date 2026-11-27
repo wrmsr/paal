@@ -53,6 +53,8 @@ WATCHED: frozenset[str] = frozenset({
     'STORE_SUBSCR',  # (value, container, key)
     'GET_ITER',  # (iterable)
     'UNPACK_SEQUENCE',  # (sequence)
+    'FORMAT_SIMPLE',  # (value)
+    'CONVERT_VALUE',  # (value)
 })
 
 

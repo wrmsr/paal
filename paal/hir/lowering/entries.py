@@ -86,6 +86,8 @@ class Layout(ta.NamedTuple):
     code_state_tier_up_at_offset: int
     code_state_direct_offset: int
     code_state_entry_offset: int
+    code_state_fast_direct_offset: int
+    code_state_fast_gen_offset: int
     code_state_generation_offset: int
     code_state_exact_args_offset: int
     code_state_direct_args_offset: int
@@ -103,7 +105,9 @@ class Layout(ta.NamedTuple):
     tstate_tid_offset: int
     interp_monitors_offset: int
     own_monitors_addr: int
+    clean_ivers_addr: int
     gen_type_addr: int
+    coro_type_addr: int
     gen_frame_state_offset: int
     gen_iframe_offset: int
     gen_exc_state_offset: int
@@ -257,15 +261,9 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
         must(b.cmp('cnel', state, 0, ty=Ty.W))
     else:
         state = params['state']
-    # the code is one that can be entered this way, and hir's code is attached to it (the engine's word)
-    must(b.cmp('cnel', b.load(b.add(state, lay.code_state_direct_offset)), 0, ty=Ty.W))
-    # the code is still READY - and what is attached to it, read once: the compiled code this runs
-    must(b.cmp(
-        'ceqw', b.load(b.add(state, lay.code_state_status_offset), ty=Ty.W), lay.code_state_ready, ty=Ty.W))
-    body = b.load(b.add(state, lay.code_state_entry_offset))
+    # Combined READY && direct != 0 && entry != 0 && tier_up_at == 0 check in a single load:
+    body = b.load(b.add(state, lay.code_state_fast_direct_offset))
     must(b.cmp('cnel', body, 0, ty=Ty.W))
-    # no recompile is being counted for it (a counted call is the runtime's)
-    must(b.cmp('ceql', b.load(b.add(state, lay.code_state_tier_up_at_offset)), 0, ty=Ty.W))
     # the code's state is this session's (one a session before left is adopted by the runtime, at a call of its own)
     must(b.cmp(
         'ceql', b.load(b.add(state, lay.code_state_generation_offset)), b.load(lay.live_generation_addr), ty=Ty.W))
@@ -273,7 +271,7 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
     # one this runtime gives it in a session with no hook (PyFunction_SetVectorcall is honoured)
     vectorcall = b.load(b.add(function, lay.function_vectorcall_offset))
     b.jnz(b.cmp('ceql', vectorcall, lay.function_default_vectorcall_addr, ty=Ty.W), 'plain', 'given')
-    b.block('given')
+    b.block('given', cold=True)
     must(b.cmp('ceql', vectorcall, lay.function_paal_vectorcall_addr, ty=Ty.W))
     b.jmp('plain')
     b.block('plain')
@@ -294,7 +292,7 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
         b.store(b.mul(given, 8), given_bytes_home)
         b.store(0, defaults_home)
         b.jnz(b.cmp('ceql', given, exact, ty=Ty.W), 'args_checked', 'need_defaults')
-        b.block('need_defaults')
+        b.block('need_defaults', cold=True)
         missing = b.sub(exact, given)
         defaults = b.load(b.add(function, obj.function_defaults_offset))
         must(b.cmp('cnel', defaults, 0, ty=Ty.W))
@@ -319,17 +317,14 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
     # words (paal_rt_local_monitors_active).
     monitoring = b.load(b.add(code, obj.code_monitoring_offset))
     b.jnz(b.cmp('ceql', monitoring, 0, ty=Ty.W), 'no_table', 'has_table')
-    b.block('has_table')
+    b.block('has_table', cold=True)
     tools = b.add(monitoring, obj.monitoring_local_tools_offset)
     must(b.cmp('ceql', b.or_(b.load(tools), b.load(b.add(tools, 3))), 0, ty=Ty.W))
     b.jmp('no_table')
     b.block('no_table')
-    # ... and no tool but paal's own has events set for the interpreter as a whole (paal_rt_monitoring_active: no
-    # caller's frame is at hand here to ask whether the instrumentation version moved since it was entered)
-    monitors = b.add(b.load(b.add(tstate, lay.tstate_interp_offset)), lay.interp_monitors_offset)
-    own = b.load(lay.own_monitors_addr)
-    must(b.cmp('ceql', b.or_(b.load(monitors), own), own, ty=Ty.W))
-    must(b.cmp('ceql', b.load(b.add(monitors, 8)), 0, ty=Ty.W))
+    # Global monitoring clean and no pending eval-breaker events in one compare against `paal_rt_clean_ivers`.
+    must(b.cmp(
+        'ceql', b.load(b.add(tstate, lay.tstate_eval_breaker_offset)), b.load(lay.clean_ivers_addr), ty=Ty.W))
 
     # This thread's copy of the bytecode. The main thread's is the code's own; another thread's is in the code's
     # table, if it has been made (the runtime's call makes it). The table is read as the interpreter reads it but
@@ -339,7 +334,7 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
     b.block('main_thread')
     b.store(b.add(code, lay.code_bytecode_offset), bytecode_home)
     b.jmp('have_bytecode')
-    b.block('other_thread')
+    b.block('other_thread', cold=True)
     table = b.load(b.add(code, lay.code_tlbc_offset))
     must(b.cmp('csltl', index, b.load(b.add(table, lay.tlbc_size_offset)), ty=Ty.W))
     copy = b.load(b.add(b.add(table, lay.tlbc_entries_offset), b.mul(index, 8)))
@@ -430,14 +425,14 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
     if found or vec:
         defs_ptr = b.load(defaults_home)
         b.jnz(b.cmp('cnel', defs_ptr, 0, ty=Ty.W), 'fill_defaults', 'others')
-        b.block('fill_defaults')
+        b.block('fill_defaults', cold=True)
         def_items = b.add(defs_ptr, obj.tuple_items_offset)
         def_start = b.mul(b.load(first_def_home), 8)
         b.jmp('default_loop')
-        b.block('default_loop')
+        b.block('default_loop', cold=True)
         at = b.load(cursor)
         b.jnz(b.cmp('csltl', at, args_bytes, ty=Ty.W), 'default_one', 'others')
-        b.block('default_one')
+        b.block('default_one', cold=True)
         def_obj = b.load(b.add(def_items, b.add(def_start, b.sub(at, move_bytes))))
         def_sr = b.tmp()
         b.emit(SrNew(def_sr, (def_obj, tid)))
@@ -624,15 +619,6 @@ class _Stub:
         self.must(b.cmp('cnel', state, 0, ty=Ty.W))
         return state
 
-    def unwatched(self, tstate: ta.Any) -> None:
-        """No tool but paal's own has events set for the interpreter (paal_rt_monitoring_active's first half)."""
-
-        b, lay = self.b, layout()
-        monitors = b.add(b.load(b.add(tstate, lay.tstate_interp_offset)), lay.interp_monitors_offset)
-        own = b.load(lay.own_monitors_addr)
-        self.must(b.cmp('ceql', b.or_(b.load(monitors), own), own, ty=Ty.W))
-        self.must(b.cmp('ceql', b.load(b.add(monitors, 8)), 0, ty=Ty.W))
-
     def finish(self, helpers: ta.Mapping[str, int], target: Target, general: str) -> bytes:
         b = self.b
         b.block('general', cold=True)
@@ -656,26 +642,21 @@ def _gen_resume_checks(
     frame = b.add(gen, lay.gen_iframe_offset)
     code = b.and_(b.load(b.add(frame, lay.frame_executable_offset)), ~lay.stackref_tag_bits)
     state = stub.state_of(code)
-    # native code as the runtime decides it: READY with code attached, nothing to count, the live session's,
-    # nothing watching - the code's own events, the interpreter's - and nothing pending (with a signal waiting the
-    # resume is the interpreter's: paal_rt_run_native says why)
-    stub.must(b.cmp(
-        'ceqw', b.load(b.add(state, lay.code_state_status_offset), ty=Ty.W), lay.code_state_ready, ty=Ty.W))
-    body = b.load(b.add(state, lay.code_state_entry_offset))
+    # Combined READY && entry != 0 && tier_up_at == 0 check in a single load:
+    body = b.load(b.add(state, lay.code_state_fast_gen_offset))
     stub.must(b.cmp('cnel', body, 0, ty=Ty.W))
-    stub.must(b.cmp('ceql', b.load(b.add(state, lay.code_state_tier_up_at_offset)), 0, ty=Ty.W))
     stub.must(b.cmp(
         'ceql', b.load(b.add(state, lay.code_state_generation_offset)), b.load(lay.live_generation_addr), ty=Ty.W))
     monitoring = b.load(b.add(code, obj.code_monitoring_offset))
     b.jnz(b.cmp('ceql', monitoring, 0, ty=Ty.W), 'no_table', 'has_table')
-    b.block('has_table')
+    b.block('has_table', cold=True)
     tools = b.add(monitoring, obj.monitoring_local_tools_offset)
     stub.must(b.cmp('ceql', b.or_(b.load(tools), b.load(b.add(tools, 3))), 0, ty=Ty.W))
     b.jmp('no_table')
     b.block('no_table')
-    stub.unwatched(tstate)
-    breaker = b.load(b.add(tstate, lay.tstate_eval_breaker_offset))
-    stub.must(b.cmp('ceql', b.and_(breaker, obj.eval_events_mask), 0, ty=Ty.W))
+    # Global monitoring clean AND zero pending eval-breaker events in a single compare against `paal_rt_clean_ivers`.
+    stub.must(b.cmp(
+        'ceql', b.load(b.add(tstate, lay.tstate_eval_breaker_offset)), b.load(lay.clean_ivers_addr), ty=Ty.W))
     # room on the machine stack and in the Python depth; the frame on this thread's copy of the bytecode
     stub.must(b.cmp('cugel', here, b.load(b.add(tstate, lay.tstate_c_stack_soft_limit_offset)), ty=Ty.W))
     depth_at = b.add(tstate, lay.tstate_py_recursion_remaining_offset)
@@ -688,7 +669,7 @@ def _gen_resume_checks(
     b.block('main_thread')
     b.store(b.add(code, lay.code_bytecode_offset), bytecode_home)
     b.jmp('have_bytecode')
-    b.block('other_thread')
+    b.block('other_thread', cold=True)
     # (the frame is on this thread's copy: the copy is there)
     table = b.load(b.add(code, lay.code_tlbc_offset))
     b.store(b.load(b.add(b.add(table, lay.tlbc_entries_offset), b.mul(index, 8))), bytecode_home)
@@ -713,8 +694,8 @@ def _gen_resume_call_and_yield(
 ) -> tuple[ta.Any, ta.Any]:
     """
     Link `gen` into `tstate`, run native `body`, handle the `YIELD_VALUE` suspension fast path in block `'yielded'`
-    (falling into `'suspended'` with the untagged yielded `PyObject *`), or branch to `'ended'` on return/raise/deopt.
-    Returns `(result, yielded_value)` with builder positioned at the end of `'suspended'`.
+    with the untagged yielded `PyObject *`, or branch to `'ended'` on return/raise/deopt.
+    Returns `(result, yielded_value)` with builder positioned at the end of `'yielded'`.
     """
 
     lay = layout()
@@ -741,14 +722,9 @@ def _gen_resume_call_and_yield(
     # the rest of ceval's YIELD_VALUE, in its order (paal_rt_finish_yield_of): the frame off the thread, the
     # generator suspended, its exception state taken back out of the chain
     b.store(b.load(previous), current)
-    b.jnz(b.and_(result, lay.yield_from_tag), 'yielded_from', 'yielded_plain')
-    b.block('yielded_plain')
-    b.store(lay.frame_suspended, state_at, ty=Ty.W, op='storeb')
-    b.jmp('suspended')
-    b.block('yielded_from')
-    b.store(lay.frame_suspended_yield_from, state_at, ty=Ty.W, op='storeb')
-    b.jmp('suspended')
-    b.block('suspended')
+    check.state(lay.frame_suspended_yield_from == lay.frame_suspended + 1)
+    is_yf = b.cmp('cnel', b.and_(result, lay.yield_from_tag), 0, ty=Ty.W)
+    b.store(b.add(lay.frame_suspended, is_yf, ty=Ty.W), state_at, ty=Ty.W, op='storeb')
     b.store(b.load(previous_item), exc_info)
     b.store(0, previous_item)
     b.store(0, previous)
@@ -797,9 +773,10 @@ def _for_iter_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
 
 def _send_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
     """
-    paal_send(tstate, receiver, v, out) -> int, for a generator whose code is compiled (`yield from` / SEND):
-    resumed in line with a zero-refcount fast path when `v` is `None`; returns 0 on yield (`*out` set), or calls
-    `paal_hir_send_ended` on return/raise/deopt, or falls through to `paal_send` on any precondition miss.
+    paal_send(tstate, receiver, v, out) -> int, for a generator or coroutine whose code is compiled (`yield from` /
+    `await` / SEND): resumed in line with a zero-refcount fast path when `v` is `None`; returns 0 on yield (`*out`
+    set), or calls `paal_hir_send_ended` on return/raise/deopt, or falls through to `paal_send` on any precondition
+    miss.
     """
 
     lay, obj = layout(), object_layout()
@@ -808,23 +785,26 @@ def _send_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
     tstate, gen, v, out = stub.params
     here = b.alloc8(8)
     bytecode_home = b.alloc8(8)
-    stub.must(b.cmp('ceql', b.load(b.add(gen, obj.ob_type_offset)), lay.gen_type_addr, ty=Ty.W))
+    tp = b.load(b.add(gen, obj.ob_type_offset))
+    b.jnz(b.cmp('ceql', tp, lay.coro_type_addr, ty=Ty.W), 'is_gen_or_coro', 'maybe_gen')
+    b.block('maybe_gen')
+    stub.must(b.cmp('ceql', tp, lay.gen_type_addr, ty=Ty.W))
+    b.jmp('is_gen_or_coro')
+    b.block('is_gen_or_coro')
     state_at = b.add(gen, lay.gen_frame_state_offset)
     fstate = b.load(state_at, ty=Ty.W, op='loadub')
     stub.must(b.cmp('cugew', fstate, lay.frame_created, ty=Ty.W))
     none_addr = lay.stackref_none & ~lay.stackref_tag_bits
-    b.jnz(b.cmp('ceqw', fstate, lay.frame_created, ty=Ty.W), 'check_created_none', 'state_ok')
-    b.block('check_created_none')
-    stub.must(b.cmp('ceql', v, none_addr, ty=Ty.W))
-    b.jmp('state_ok')
-    b.block('state_ok')
+    is_not_none = b.cmp('cnel', v, none_addr, ty=Ty.W)
+    is_created = b.cmp('ceqw', fstate, lay.frame_created, ty=Ty.W)
+    stub.must(b.cmp('ceqw', b.and_(is_created, is_not_none, ty=Ty.W), 0, ty=Ty.W))
     frame, state, body, depth_at, depth, bytecode = _gen_resume_checks(stub, tstate, gen, here, bytecode_home)
 
     # gen_send_ex2: push `v` onto the generator's stack (None is immortal -> zero refcount work)
     tid = b.load(b.add(tstate, lay.tstate_tid_offset))
     sp_at = b.add(frame, lay.frame_stackpointer_offset)
     sp = b.load(sp_at)
-    b.jnz(b.cmp('ceql', v, none_addr, ty=Ty.W), 'push_none', 'push_val')
+    b.jnz(is_not_none, 'push_val', 'push_none')
     b.block('push_none')
     b.store(lay.stackref_none, sp)
     b.jmp('pushed')

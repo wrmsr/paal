@@ -226,7 +226,7 @@ def test_graph_shapes() -> None:
         drive(ns['caller_spliced_tuple_unpack'], [(4,)])
         g_sp = graph_of(ns['caller_spliced_tuple_unpack'])
         assert 'GuardFunction _pair' in g_sp and 'Call ' not in g_sp and 'CallKnown' not in g_sp, g_sp
-        assert 'BuildTuple' in g_sp and 'TupleItem' in g_sp and 'Generic UNPACK_SEQUENCE' not in g_sp, g_sp
+        assert 'BuildTuple' not in g_sp and 'TupleItem' in g_sp and 'Generic UNPACK_SEQUENCE' not in g_sp, g_sp
 
         # 3. Pure ListAppend top-level and spliced inline list comprehension (_drop_empties).
         drive(ns['list_comp_top'], [([-1, 2, 0, 5],)])

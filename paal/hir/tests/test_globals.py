@@ -42,7 +42,7 @@ def test_a_global_rebound_and_a_builtin_shadowed_are_seen() -> None:
     want = use(50)
     with hir_session():
         md = drive(use, [(50,)])
-        assert md['kind'] == 'hir' and md['body_cells'] is not None, md
+        assert md['kind'] == 'hir' and (md['body_cells'] is not None or md['deps'] is not None), md
         for _ in range(100):
             assert use(50) == want
         ns['K'] = 4
@@ -299,7 +299,7 @@ def test_a_definition_read_as_a_global_is_a_guard_and_a_constant() -> None:
     want = make(20)
     with hir_session():
         md = drive(make, [(20,)])
-        assert md['kind'] == 'hir' and md['body_cells'] is not None, md
+        assert md['kind'] == 'hir' and (md['body_cells'] is not None or md['deps'] is not None), md
         text = graph_of(make)
         for name in ('range', 'Shape', 'helper', 'len', 'isinstance', 'math'):
             assert f'GuardGlobal {name} ' in text, (name, text)

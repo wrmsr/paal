@@ -31,6 +31,18 @@ paal_abc_setup(
     uint64_t token
 );
 
+uintptr_t
+paal_abc_counter_addr(void);
+
+bool
+paal_sga_setup(PyTypeObject *sga_type, unsigned int version);
+
+bool
+paal_sga_origin_layout(unsigned int *version_out, Py_ssize_t *value_off_out, Py_ssize_t *valid_off_out);
+
+PyObject *
+paal_list_viter_next(PyObject *list, int64_t idx);
+
 // Watched global cells (docs/55): a zeroed block of cell words owned by one compile's metadata, released (out of the
 // watch registry, then freed) by its owner; and whether this interpreter can watch globals at all.
 uintptr_t
@@ -41,6 +53,32 @@ paal_global_cells_release(uintptr_t addr, size_t nbytes);
 
 bool
 paal_global_watch_available(void);
+
+// Watcher-driven compile dependencies (dict keys, types, functions) sharing one per-compile validity word (`valid`,
+// initialized to 1 and atomically zeroed to 0 by any watcher on invalidation).
+uintptr_t
+paal_deps_alloc(void);
+
+void
+paal_deps_release(uintptr_t addr);
+
+int
+paal_deps_watch_global(uintptr_t addr, PyObject *globals, PyObject *builtins, PyObject *name, PyObject *expected);
+
+int
+paal_deps_watch_type(uintptr_t addr, PyObject *cls_obj, uint32_t expected_version);
+
+int
+paal_deps_watch_func(
+    uintptr_t addr,
+    PyObject *func_obj,
+    PyObject *expected_code,
+    PyObject *expected_defaults,
+    PyObject *expected_kwdefaults,
+    uint32_t expected_version);
+
+int
+paal_deps_is_valid(uintptr_t addr);
 
 
 // === Noted-types registry (docs/63) ===

@@ -99,6 +99,9 @@ class ObjectLayout:
     # PyCodeObject._co_monitoring, and in that data the tools by local event (11 bytes): a spliced body's guard
     code_monitoring_offset: int
     monitoring_local_tools_offset: int
+    tstate_interp_offset: int
+    interp_monitoring_tool_names_offset: int
+    own_monitors_addr: int
 
     # PyType_Type's address: a CALL site's callee feedback records a class called (docs/45)
     type_type_addr: int

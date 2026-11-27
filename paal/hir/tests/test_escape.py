@@ -1,0 +1,852 @@
+import abc
+import collections.abc
+import concurrent.futures
+import functools
+import sys
+import typing as ta
+
+import pytest
+
+from .. import testing
+from ..testing import check
+from ..testing import drive
+from ..testing import graph_of
+from ..testing import hir_session
+
+
+##
+
+
+class _DtorObj:
+    log: ta.ClassVar[list[int]] = []
+
+    def __init__(self, tag: int) -> None:
+        super().__init__()
+        self.tag = tag
+
+    def __del__(self) -> None:
+        _DtorObj.log.append(self.tag)
+
+
+class _CallableExact:
+    def __init__(self, base: int) -> None:
+        super().__init__()
+        self.base = base
+
+    def __call__(self, x: int, y: int = 10) -> int:
+        return self.base + x * 3 + y
+
+
+class _CallableKwOnly:
+    def __init__(self, scale: int) -> None:
+        super().__init__()
+        self.scale = scale
+
+    def __call__(self, x: int, *, bias: int = 5) -> int:
+        return x * self.scale + bias
+
+
+class _CallableVarArgs:
+    def __init__(self, prefix: int) -> None:
+        super().__init__()
+        self.prefix = prefix
+
+    def __call__(self, first: int, *rest: int) -> int:
+        total = self.prefix + first
+        for v in rest:
+            total += v
+        return total
+
+
+class _CallableGen:
+    def __init__(self, start: int) -> None:
+        super().__init__()
+        self.start = start
+
+    def __call__(self, n: int):
+        for i in range(n):
+            yield self.start + i
+
+
+class _CallableRaises:
+    def __call__(self, x: int) -> int:
+        if x < 0:
+            raise ValueError(f'neg:{x}')
+        return x + 1
+
+
+class _CallableCachedAttr:
+    def __init__(self, v: int) -> None:
+        super().__init__()
+        self.v = v
+
+    @functools.cached_property
+    def computed(self) -> int:
+        return self.v * 7
+
+
+def test_virtual_seq_iter_tuple_and_list(monkeypatch) -> None:
+    monkeypatch.setattr(testing, 'REFS_CALLS', 4)
+
+    def sum_tuple(xs: tuple[int, ...]) -> int:
+        total = 0
+        for x in xs:
+            total += x
+        return total
+
+    def sum_list(xs: list[int]) -> int:
+        total = 0
+        for x in xs:
+            total += x
+        return total
+
+    def nested_virtual_and_gen(xs: list[int], ys: tuple[int, ...]) -> int:
+        def gen(n: int):
+            yield n
+            yield n + 1
+
+        total = 0
+        for x in xs:
+            for y in ys:
+                total += x * y
+            for g in gen(x):
+                total += g
+        return total
+
+    def early_break_and_return(xs: list[int], stop: int) -> int:
+        total = 0
+        for x in xs:
+            if x == stop:
+                break
+            if x < 0:
+                return -total
+            total += x
+        return total
+
+    def mutate_list_during_iter(xs: list[int]) -> int:
+        total = 0
+        for x in xs:
+            total += x
+            if x == 2:
+                xs.append(99)
+            elif x == 10:
+                xs.clear()
+        return total
+
+    def try_outside_and_inside(xs: list[int], boom: int) -> int:
+        total = 0
+        try:
+            for x in xs:
+                if x == boom:
+                    raise ValueError('boom')
+                total += x
+        except ValueError:
+            total += 1000
+        for x in xs:
+            try:
+                if x == boom:
+                    raise KeyError('inner')
+                total += x
+            except KeyError:
+                total += 100
+        return total
+
+    def deopt_mid_loop(xs: tuple[object, ...]) -> int:
+        total = 0
+        for x in xs:
+            # First elements are ints, later a float triggers UnboxInt deopt mid-loop with VirtualSeqIter live!
+            total = total + x  # type: ignore[operator]
+        return total
+
+    def cold_attr_and_frame_deopt(xs: tuple[_CallableCachedAttr, ...]) -> int:
+        total = 0
+        for item in xs:
+            total += item.computed
+        return total
+
+    def const_tuple_iter(n: int) -> int:
+        total = 0
+        for x in (1, 2, 3, 4):
+            total += x + n
+        return total
+
+    check(sum_tuple, [((1, 2, 3),), ((),), ((42,),)], [((10, 20),)])
+    check(sum_list, [([1, 2, 3],), ([],), ([7],)], [([10, 20, 30],)])
+    check(nested_virtual_and_gen, [([1, 2], (3, 4)), ([], (1,))], [([5], ())])
+    check(early_break_and_return, [([1, 2, 3, 4], 3), ([1, -1, 5], 9)], [([2, 4], 99)])
+    check(
+        mutate_list_during_iter,
+        [lambda: ([1, 2, 3],), lambda: ([1, 10, 5],)],
+        [lambda: ([],)],
+    )
+    check(try_outside_and_inside, [([1, 2, 3], 9), ([1, 2, 3], 2)], [([], 0)])
+    check(deopt_mid_loop, [((1, 2, 3, 4),)], [((1, 2, 3.5, 4),)])
+    check(
+        cold_attr_and_frame_deopt,
+        [lambda: ((_CallableCachedAttr(2), _CallableCachedAttr(5)),)],
+        [lambda: ((_CallableCachedAttr(3),),)],
+    )
+    check(const_tuple_iter, [(0,), (5,)], [(-2,)])
+
+    with hir_session():
+        drive(sum_tuple, [((1, 2, 3),)])
+        gt = graph_of(sum_tuple)
+        assert 'VirtualSeqIter tuple' in gt, gt
+        assert 'GetIter tuple' not in gt, gt
+
+        drive(sum_list, [([1, 2, 3],)])
+        gl = graph_of(sum_list)
+        assert 'VirtualSeqIter list' in gl, gl
+        assert 'GetIter list' not in gl, gl
+
+        drive(const_tuple_iter, [(1,)])
+        gc = graph_of(const_tuple_iter)
+        assert 'VirtualSeqIter tuple' in gc, gc
+        assert 'GetIter' not in gc, gc
+        # Loop exit block (`b3` / `bb52`) has ZERO Release/Close for the immortal constant tuple iterator!
+        exit_blk = gc.split('return &')[0].rsplit('\n', 3)[-2]
+        assert 'Release' not in exit_blk and 'Close' not in exit_blk, gc
+
+        # Deopt mid-loop via sys._getframe inside a __del__ finalizer triggered by Release inside a virtual loop!
+        class _PeekFrameOnDel:
+            def __init__(self, tag: int) -> None:
+                super().__init__()
+                self.tag = tag
+
+            def __del__(self) -> None:
+                _ = sys._getframe(1)
+
+        def iter_with_dtor_deopt(xs: list[int]) -> int:
+            total = 0
+            for x in xs:
+                obj = _PeekFrameOnDel(x)
+                total += obj.tag
+            return total
+
+        drive(iter_with_dtor_deopt, [([1, 2, 3, 4],)])
+        assert iter_with_dtor_deopt([10, 20, 30, 40]) == 100
+
+
+def test_virtual_seq_iter_multithreaded_list() -> None:
+    def sum_shared(xs: list[int]) -> int:
+        total = 0
+        for x in xs:
+            total += x
+        return total
+
+    shared = list(range(1, 201))
+    expected = sum(shared)
+    with hir_session():
+        drive(sum_shared, [([1, 2, 3],)])
+        g = graph_of(sum_shared)
+        assert 'VirtualSeqIter list' in g, g
+        # Worker threads iterate a list owned by the main thread (forces paal_list_viter_next cold locked path).
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            futs = [pool.submit(sum_shared, shared) for _ in range(32)]
+            results = [f.result() for f in futs]
+        assert results == [expected] * 32
+
+
+def _top_make_pair(a: int, b: int) -> tuple[int, int]:
+    return (a + 1, b + 2)
+
+
+def test_escape_analysis_build_tuple(monkeypatch) -> None:
+    monkeypatch.setattr(testing, 'REFS_CALLS', 4)
+
+    def make_pair(a: int, b: int) -> tuple[int, int]:
+        return (a + 1, b + 2)
+
+    def unpack_inlined(a: int, b: int) -> int:
+        x, y = make_pair(a, b)
+        return x * 10 + y
+
+    def unpack_top_inlined(a: int, b: int) -> int:
+        x, y = _top_make_pair(a, b)
+        return x * 10 + y
+
+    def tuple_inspect_non_escaping(a: int, b: int) -> int:
+        x = (a + 1, b + 2, a + b)[0]
+        y = (a + 1, b + 2, a + b)[-1]
+        n = len((a + 1, b + 2))
+        ok = 1 if (a + 1, b + 2) else 0  # noqa: F634
+        not_none = 0 if (a + 1, b + 2) is None else 1
+        return x + y + n + ok + not_none
+
+    def tuple_with_dtor_partial_extract(tag: int) -> int:
+        # Both items are freshly allocated owned objects; only item 0 is extracted -> item 1 must still finalize!
+        return (_DtorObj(tag), _DtorObj(tag + 100))[0].tag
+
+    def escaping_tuples(a: int, b: int, c: int, d: int):
+        return ((), (a,), (a, b), (a, b, c), (a, b, c, d))
+
+    check(unpack_inlined, [(3, 4), (0, -1)], [(10, 20), (1.5, 2)])
+    check(unpack_top_inlined, [(3, 4), (0, -1)], [(10, 20), (1.5, 2)])
+    check(tuple_inspect_non_escaping, [(3, 4), (0, 0)], [(-5, 7)])
+    check(escaping_tuples, [(1, 2, 3, 4), ('a', 'b', 'c', 'd')])
+
+    _DtorObj.log.clear()
+    with hir_session():
+        drive(unpack_inlined, [(3, 4)])
+        gu = graph_of(unpack_inlined)
+        assert 'BuildTuple' not in gu, gu
+        assert unpack_inlined(7, 8) == 90
+
+        drive(unpack_top_inlined, [(3, 4)])
+        gt = graph_of(unpack_top_inlined)
+        assert 'BuildTuple' not in gt and 'VirtualTuple' not in gt, gt
+        assert unpack_top_inlined(7, 8) == 90
+
+        drive(tuple_inspect_non_escaping, [(3, 4)])
+        gi = graph_of(tuple_inspect_non_escaping)
+        assert 'BuildTuple' not in gi, gi
+        assert tuple_inspect_non_escaping(5, 6) == 21
+
+        _DtorObj.log.clear()
+        drive(tuple_with_dtor_partial_extract, [(1,)])
+        gd = graph_of(tuple_with_dtor_partial_extract)
+        assert 'BuildTuple' not in gd, gd
+        _DtorObj.log.clear()
+        assert tuple_with_dtor_partial_extract(7) == 7
+        assert sorted(_DtorObj.log) == [7, 107]
+
+
+def test_callable_instance_direct_dispatch(monkeypatch) -> None:
+    monkeypatch.setattr(testing, 'REFS_CALLS', 4)
+
+    def call_exact(fn: object, a: int) -> int:
+        return fn(a) + fn(a, 2)  # type: ignore[operator]
+
+    def call_kw(fn: object, a: int, b: int) -> int:
+        return fn(a) + fn(a, bias=b)  # type: ignore[operator]
+
+    def call_ex_and_vec(fn: object, a: int, b: int, rest: tuple[int, ...]) -> int:
+        def fwd(f: object, *args: int) -> int:
+            return f(*args)  # type: ignore[operator]
+
+        return fwd(fn, a, b) + fn(*rest)  # type: ignore[operator]
+
+    def call_gen_inst(fn: object, n: int) -> int:
+        total = 0
+        for x in fn(n):  # type: ignore[operator]
+            total += x
+        return total
+
+    def call_raises_inst(fn: object, x: int) -> int:
+        try:
+            return fn(x)  # type: ignore[operator]
+        except ValueError as e:
+            return len(str(e))
+
+    ce = _CallableExact(100)
+    ck = _CallableKwOnly(4)
+    cv = _CallableVarArgs(10)
+    cg = _CallableGen(5)
+    cr = _CallableRaises()
+
+    check(call_exact, [(ce, 3), (ce, 0)], [(ce, -2)])
+    check(call_kw, [(ck, 3, 7), (ck, 5, 0)], [(ck, -1, 2)])
+    check(call_ex_and_vec, [(cv, 1, 2, (3, 4, 5)), (cv, 5, 6, (7,))], [(ce, 2, 3, (4,))])
+    check(call_gen_inst, [(cg, 4), (cg, 0)], [(cg, 3)])
+    check(call_raises_inst, [(cr, 5), (cr, -3)], [(cr, 0), (cr, -10)])
+
+    # Dynamic mutation of Cls.__call__ must immediately take effect (never stale).
+    class _MutCallable:
+        def __call__(self, x: int) -> int:
+            return x + 1
+
+    def run_mut(fn: object, x: int) -> int:
+        return fn(x)  # type: ignore[operator]
+
+    with hir_session(direct_entries=True):
+        inst = _MutCallable()
+        drive(run_mut, [(inst, 5)])
+        assert run_mut(inst, 5) == 6
+        _MutCallable.__call__ = lambda self, x: x * 10  # type: ignore[method-assign]
+        assert run_mut(inst, 5) == 50
+        _MutCallable.__call__ = abs  # type: ignore[assignment,method-assign]
+        assert run_mut(inst, -7) == 7
+
+    # StoreDictItem alongside MEETS ops (StrEqual / BoxInt) after switching StoreDictItem to SCRATCH.
+    def store_dict_with_meets(d: dict[str, int], k: str, v: int) -> int:
+        d[k] = v + 1
+        if k == 'hello':
+            return d[k] + 10
+        return d[k]
+
+    check(
+        store_dict_with_meets,
+        [lambda: ({}, 'hello', 5), lambda: ({'a': 1}, 'a', 9)],
+        [lambda: ({}, 'world', 3)],
+    )
+
+
+def test_virtual_enum_iter(monkeypatch) -> None:
+    monkeypatch.setattr(testing, 'REFS_CALLS', 4)
+
+    def join_poly(seq: ta.Sequence[str]) -> list[str]:
+        out: list[str] = []
+        for i, c in enumerate(seq):
+            if i:
+                out.append(',')
+            out.append(c)
+        return out
+
+    def sum_enum_list(xs: list[int]) -> int:
+        total = 0
+        for i, x in enumerate(xs):
+            total += i * 10 + x
+        return total
+
+    def sum_enum_tuple(xs: tuple[int, ...]) -> int:
+        total = 0
+        for i, x in enumerate(xs):
+            total += i * 10 + x
+        return total
+
+    def nested_enum(xs: list[int], ys: tuple[int, ...]) -> int:
+        total = 0
+        for i, x in enumerate(xs):
+            for j, y in enumerate(ys):
+                total += (i + 1) * x + (j + 1) * y
+        return total
+
+    def enum_break_and_return(xs: list[int], stop: int) -> int:
+        total = 0
+        for i, x in enumerate(xs):
+            if x == stop:
+                break
+            if x < 0:
+                return -(total + i)
+            total += i + x
+        return total
+
+    def enum_mutate_list(xs: list[int]) -> list[tuple[int, int]]:
+        out: list[tuple[int, int]] = []
+        for i, x in enumerate(xs):
+            out.append((i, x))
+            if i == 1:
+                xs.append(99)
+            elif x == 10:
+                xs.clear()
+        return out
+
+    def enum_deopt_mid_loop(xs: tuple[object, ...]) -> float:
+        total: float = 0
+        for i, x in enumerate(xs):
+            total = total + i + x  # type: ignore[operator]
+        return total
+
+    def enum_owned_arg(xs: tuple[int, ...]) -> int:
+        total = 0
+        for i, x in enumerate(list(xs)):
+            total += i + x
+        return total
+
+    def enum_fallback_gen(xs: ta.Iterable[int]) -> int:
+        total = 0
+        for i, x in enumerate(xs):
+            total += i + x
+        return total
+
+    class _Box:
+        v: int = 0
+
+    def enum_store_attr(xs: list[int]) -> int:
+        box = _Box()
+        total = 0
+        for i, box.v in enumerate(xs):
+            total += i * box.v
+        return total + box.v
+
+    def _spliced_step(i: int, x: int) -> int:
+        if x < 0:
+            raise ValueError('neg')
+        return i * 3 + x
+
+    def enum_with_spliced_callee(xs: list[int]) -> int:
+        total = 0
+        for i, x in enumerate(xs):
+            total += _spliced_step(i, x)
+        return total
+
+    def seq_with_spliced_callee(xs: tuple[int, ...]) -> int:
+        total = 0
+        for x in xs:
+            total += _spliced_step(1, x)
+        return total
+
+    check(join_poly, [(['a', 'b', 'c'],), (('x', 'y'),), ([],), ((),)], [(['z'],), (('p', 'q', 'r'),)])
+    check(sum_enum_list, [([3, 4, 5],), ([],)], [([7, 8],)])
+    check(sum_enum_tuple, [((3, 4, 5),), ((),)], [((7, 8),)])
+    check(nested_enum, [([1, 2], (3, 4)), ([], (1,))], [([5], ())])
+    check(enum_break_and_return, [([1, 2, 3, 4], 3), ([1, -2, 5], 9)], [([2, 4], 99)])
+    check(enum_mutate_list, [lambda: ([1, 2, 3],), lambda: ([1, 10, 5],)], [lambda: ([],)])
+    check(enum_deopt_mid_loop, [((1, 2, 3, 4),)], [((1, 2, 3.5, 4),)])
+    check(enum_owned_arg, [((2, 4, 6),), ((),)], [((9,),)])
+    check(enum_fallback_gen, [([1, 2, 3],)], [(range(4),), lambda: ((x * 2 for x in range(4)),)])
+    check(enum_store_attr, [([2, 3, 5],), ([],)], [([7, 11],)])
+    check(enum_with_spliced_callee, [([2, 3, 5],), ([],)], [([2, -1, 5],), ([2, 3.5],)])
+    check(seq_with_spliced_callee, [((2, 3, 5),), ((),)], [((2, -1, 5),), ((2, 3.5),)])
+
+    with hir_session():
+        drive(join_poly, [(['a', 'b'],), (('c', 'd'),)])
+        gp = graph_of(join_poly)
+        assert 'VirtualEnumIter list|tuple' in gp, gp
+        assert 'GuardListOrTuple' in gp, gp
+        assert 'EnumIdx' in gp, gp
+        assert 'Call 1' not in gp, gp
+        assert 'Truth int' not in gp, gp
+        assert 'IntCompare ne' in gp, gp
+        assert join_poly(['a', 'b', 'c']) == ['a', ',', 'b', ',', 'c']
+        assert join_poly(('x', 'y')) == ['x', ',', 'y']
+        assert join_poly('abc') == ['a', ',', 'b', ',', 'c']  # non-list/tuple str falls back cleanly!
+
+        drive(sum_enum_list, [([1, 2, 3],)])
+        gl = graph_of(sum_enum_list)
+        assert 'VirtualEnumIter' in gl and 'EnumIdx' in gl, gl
+        assert 'Call 1' not in gl, gl
+
+        drive(enum_with_spliced_callee, [([1, 2, 3],)])
+        gs = graph_of(enum_with_spliced_callee)
+        assert 'VirtualEnumIter' in gs and 'Call 1' not in gs, gs
+
+        drive(seq_with_spliced_callee, [((1, 2, 3),)])
+        gq = graph_of(seq_with_spliced_callee)
+        assert 'VirtualSeqIter tuple' in gq and 'GetIter' not in gq, gq
+
+
+def test_special_generic_alias_isinstance_and_issubclass(monkeypatch) -> None:
+    monkeypatch.setattr(testing, 'REFS_CALLS', 4)
+
+    class _CustomMapping(collections.abc.Mapping):
+        def __init__(self, d: dict[str, int]) -> None:
+            super().__init__()
+            self._d = d
+
+        def __getitem__(self, k: str) -> int:
+            return self._d[k]
+
+        def __iter__(self):
+            return iter(self._d)
+
+        def __len__(self) -> int:
+            return len(self._d)
+
+    class _FakeClass:
+        @property  # type: ignore[misc]
+        def __class__(self) -> type:
+            return dict
+
+    def classify(x: object) -> int:
+        if isinstance(x, ta.Mapping):
+            return 1
+        if isinstance(x, ta.Sequence):
+            return 2
+        if isinstance(x, ta.Set):  # noqa: UP006
+            return 3
+        return 0
+
+    def classify_tuple(x: object) -> bool:
+        return isinstance(x, (ta.Mapping, ta.Sequence))
+
+    def classify_list_alias(x: object) -> bool:
+        return isinstance(x, ta.List)  # noqa: UP006
+
+    def check_sub(cls: object) -> tuple[bool, bool, bool]:
+        return (
+            issubclass(cls, ta.Mapping),  # type: ignore[arg-type]
+            issubclass(cls, ta.Sequence),  # type: ignore[arg-type]
+            issubclass(cls, ta.List),  # type: ignore[arg-type]  # noqa: UP006
+        )
+
+    def inlined_helper(x: object) -> bool:
+        return isinstance(x, ta.Mapping)
+
+    def call_inlined(x: object) -> int:
+        return 10 if inlined_helper(x) else 20
+
+    cm = _CustomMapping({'a': 1})
+    fc = _FakeClass()
+    samples = [({'a': 1},), ([1, 2],), ((1,),), ('hi',), ({1},), (42,), (cm,), (fc,)]
+    check(classify, samples, [(frozenset([1]),), (None,)])
+    check(classify_tuple, samples, [(42,), (None,)])
+    check(classify_list_alias, [([1],), ((1,),), ({},), (fc,)])
+    check(check_sub, [(dict,), (list,), (tuple,), (str,), (int,), (_CustomMapping,)])
+    check(call_inlined, [({'a': 1},), ([1],), (cm,), (fc,)])
+
+    # Parameterized typing.List[int] must still raise TypeError on isinstance/issubclass.
+    def bad_isinstance(x: object) -> bool:
+        return isinstance(x, ta.List[int])  # type: ignore[misc]  # noqa: UP006
+
+    with hir_session():
+        drive(classify, [({'a': 1},), ([1, 2],), (42,)])
+        from ... import _rt
+        sga = getattr(ta, '_SpecialGenericAlias')
+        assert _rt.sga_setup(sga, _rt.type_version(sga)) is True
+        assert classify({'k': 1}) == 1
+        assert classify([1, 2]) == 2
+        assert classify(fc) == 0  # _SpecialGenericAlias checks type(obj), NOT obj.__class__!
+
+        class _VirtualSeq:
+            pass
+
+        assert classify(_VirtualSeq()) == 0
+        collections.abc.Sequence.register(_VirtualSeq)
+        assert classify(_VirtualSeq()) == 2
+
+        with pytest.raises(TypeError):
+            bad_isinstance([1, 2])
+
+
+def test_abc_token_and_empty_list_extend(monkeypatch) -> None:
+    monkeypatch.setattr(testing, 'REFS_CALLS', 4)
+
+    def read_token() -> object:
+        return abc.get_cache_token()
+
+    def build_with_empty_extend(xs: list[int], cond: bool) -> list[int]:
+        out = [*xs, *([] if cond else [99])]
+        return out
+
+    def direct_empty_extend(xs: list[int]) -> list[int]:
+        out = list(xs)
+        out.extend([])
+        return out
+
+    check(read_token, [(), ()])
+    check(build_with_empty_extend, [([1, 2], True), ([1, 2], False)], [([], True)])
+    check(direct_empty_extend, [([1, 2],), ([],)])
+
+    with hir_session():
+        drive(read_token, [()])
+        gt = graph_of(read_token)
+        assert 'AbcToken' in gt, gt
+        assert 'Call' not in gt, gt
+        t0 = read_token()
+        assert t0 == abc.get_cache_token()
+
+        class _MyAbc(abc.ABC):
+            @abc.abstractmethod
+            def f(self) -> None:
+                raise NotImplementedError
+
+        class _MyReg:
+            pass
+
+        _MyAbc.register(_MyReg)
+        t1 = read_token()
+        assert isinstance(t0, int) and isinstance(t1, int) and t1 == abc.get_cache_token() and t1 > t0
+
+        drive(build_with_empty_extend, [([1, 2], True)])
+        ge = graph_of(build_with_empty_extend)
+        assert 'Generic LIST_EXTEND' not in ge, ge
+        assert build_with_empty_extend([3, 4], True) == [3, 4]
+        assert build_with_empty_extend([3, 4], False) == [3, 4, 99]
+
+
+def test_call_map_ctor_and_isinstance_caches(monkeypatch) -> None:
+    monkeypatch.setattr(testing, 'REFS_CALLS', 4)
+
+    class _Mapper:
+        def __init__(self, scale: int) -> None:
+            super().__init__()
+            self.scale = scale
+
+        def apply(self, bias: int, x: int) -> int:
+            if x < 0:
+                raise ValueError(f'neg:{x}')
+            return x * self.scale + bias
+
+        def __call__(self, x: int) -> int:
+            return x * self.scale + 1
+
+    def plain_double(x: int) -> int:
+        return x * 2
+
+    def map_list_partial(m: _Mapper, bias: int, xs: ta.Sequence[int], ctor: ta.Callable) -> ta.Any:
+        return ctor(map(functools.partial(m.apply, bias), xs))
+
+    def map_plain(xs: ta.Sequence[int]) -> list[int]:
+        return list(map(plain_double, xs))
+
+    def map_callable_inst(m: _Mapper, xs: ta.Sequence[int]) -> tuple[int, ...]:
+        return tuple(map(m, xs))
+
+    def map_mutating_list(xs: list[int]) -> list[int]:
+        def step(x: int) -> int:
+            if x == 2:
+                xs.append(99)
+            elif x == 10:
+                xs.clear()
+            return x + 1
+
+        return list(map(step, xs))
+
+    m = _Mapper(3)
+    check(
+        map_list_partial,
+        [(m, 5, [1, 2, 3], list), (m, 5, (4, 5), tuple), (m, 5, [], list), (m, 5, (), tuple)],
+        [(m, 5, [1, -2, 3], list), (m, 5, [1, 2, 3], set), (m, 5, range(3), list)],
+    )
+    check(map_plain, [([1, 2, 3],), ((4, 5),), ([],)], [(range(4),)])
+    check(map_callable_inst, [(m, [1, 2, 3]), (m, (4, 5)), (m, [])], [(m, range(3))])
+    check(map_mutating_list, [lambda: ([1, 2, 3],), lambda: ([1, 10, 5],)], [lambda: ([],)])
+
+    # Multi-type exact tuple & ABC/SGA inline site caches (and dynamic invalidation!).
+    scalars = (str, int, float, bool, type(None))
+
+    def scalar_or_container(x: object) -> int:
+        if isinstance(x, scalars):
+            return 1
+        if isinstance(x, ta.Mapping):
+            return 2
+        if isinstance(x, ta.Sequence):
+            return 3
+        return 0
+
+    class _SubInt(int):
+        pass
+
+    check(
+        scalar_or_container,
+        [('a',), (1,), (1.5,), (True,), (None,), ({'k': 1},), ([1],), ((1,),), ({1},)],
+        [(_SubInt(7),), (object(),)],
+    )
+
+    with hir_session(direct_entries=True):
+        drive(plain_double, [(1,), (2,)])
+        drive(map_plain, [([1, 2, 3],)])
+        gm = graph_of(map_plain)
+        assert 'CallMapCtor' in gm, gm
+        assert map_plain([10, 20, 30]) == [20, 40, 60]
+        assert map_plain((7, 8)) == [14, 16]
+
+        drive(m.apply, [(1, 2), (2, 3)])
+        drive(map_list_partial, [(m, 5, [1, 2], list), (m, 5, (3, 4), tuple)])
+        gp = graph_of(map_list_partial)
+        assert 'CallMapCtor' in gp, gp
+        assert map_list_partial(m, 5, [1, 2, 3], list) == [8, 11, 14]
+        assert map_list_partial(m, 5, (4, 5), tuple) == (17, 20)
+        assert map_list_partial(m, 5, [1, 2], set) == {8, 11}
+        assert map_list_partial(m, 5, range(3), list) == [5, 8, 11]
+
+        # Mid-loop mutation of callee __code__ must immediately fall back and run the new code.
+        def mut_target(x: int) -> int:
+            return x + 1
+
+        def alt_target(x: int) -> int:
+            return x * 100
+
+        def map_mut_code(xs: list[int]) -> list[int]:
+            def wrapper(x: int) -> int:
+                if x == 2:
+                    mut_target.__code__ = alt_target.__code__
+                return mut_target(x)
+
+            return list(map(wrapper, xs))
+
+        drive(mut_target, [(1,), (2,)])
+        drive(map_mut_code, [([1, 3],)])
+        assert map_mut_code([1, 2, 3, 4]) == [2, 200, 300, 400]
+
+        drive(scalar_or_container, [('a',), (1,), ({'k': 1},), ([1],), ({1},)])
+        gs = graph_of(scalar_or_container)
+        assert 'IsInstance abc-cached' in gs, gs
+        assert scalar_or_container('hi') == 1
+        assert scalar_or_container(42) == 1
+        assert scalar_or_container(_SubInt(3)) == 1
+        assert scalar_or_container({'a': 1}) == 2
+        assert scalar_or_container([1, 2]) == 3
+
+        class _LateSeq:
+            pass
+
+        assert scalar_or_container(_LateSeq()) == 0
+        collections.abc.Sequence.register(_LateSeq)
+        assert scalar_or_container(_LateSeq()) == 3
+
+
+class _TestListSubclass(list):
+    pass
+
+
+def test_varargs_pool_list_subclass_and_tuple_rebuild() -> None:
+    import re
+
+    def make_my_list(x: int) -> _TestListSubclass:
+        lst = _TestListSubclass()
+        lst.append(x)
+        return lst
+
+    def unpack_and_rebuild(fn: ta.Callable[[int, int], tuple[int, int]], x: int) -> tuple[int, int]:
+        a, b = fn(x, 3)
+        return a, b
+
+    def kwonly_varkw(s: int, *, a: int = 10, b: int = 20, **kw: int) -> int:
+        if kw:
+            return -1
+        return s + a + b
+
+    def kwonly_varargs_varkw(s: int, *args: int, a: int = 5, **kw: int) -> tuple[int, int]:
+        return s + a + sum(args), len(kw)
+
+    def varargs_escape(x: int, *args: int, **kw: int) -> tuple[tuple[int, ...], dict[str, int]]:
+        return args, kw
+
+    def call_var_targets(
+            f1: ta.Callable[..., int],
+            f2: ta.Callable[..., tuple[int, int]],
+            f3: ta.Callable[..., tuple[tuple[int, ...], dict[str, int]]],
+            x: int,
+    ) -> tuple[int, tuple[int, int], tuple[tuple[int, ...], dict[str, int]]]:
+        return f1(x), f2(x, x + 1), f3(x, x + 2)
+
+    pat_match = re.compile(r'[a-z]+').match
+
+    def call_c_vec(m: ta.Callable[[str, int], ta.Any], s: str, pos: int) -> int:
+        hit = m(s, pos)
+        return hit.end() if hit is not None else -1
+
+    check(make_my_list, [(1,), (2,)], [(3,)])
+    check(unpack_and_rebuild, [(divmod, 14), (divmod, 29)], [(divmod, 47)])
+    check(
+        call_var_targets,
+        [(kwonly_varkw, kwonly_varargs_varkw, varargs_escape, 3)],
+        [(kwonly_varkw, kwonly_varargs_varkw, varargs_escape, 7)],
+    )
+    check(call_c_vec, [(pat_match, 'abc123', 0), (pat_match, '123abc', 3)], [(pat_match, 'xyz', 0)])
+
+    with hir_session(direct_entries=True):
+        drive(make_my_list, [(1,), (2,)])
+        gl = graph_of(make_my_list)
+        assert 'AllocInstance _TestListSubclass' in gl, gl
+        res_l = make_my_list(42)
+        assert type(res_l) is _TestListSubclass and res_l == [42]
+
+        drive(unpack_and_rebuild, [(divmod, 10), (divmod, 20)])
+        gu = graph_of(unpack_and_rebuild)
+        assert 'BuildTuple' not in gu, gu
+        assert unpack_and_rebuild(divmod, 17) == (5, 2)
+
+        drive(kwonly_varkw, [(1,), (2,)])
+        drive(kwonly_varargs_varkw, [(1, 2), (3, 4)])
+        drive(varargs_escape, [(1, 2), (3, 4)])
+        drive(call_var_targets, [(kwonly_varkw, kwonly_varargs_varkw, varargs_escape, 5)])
+        r1, r2, (ea, ek) = call_var_targets(kwonly_varkw, kwonly_varargs_varkw, varargs_escape, 5)
+        assert r1 == 35 and r2 == (16, 0) and ea == (7,) and ek == {}
+        # Mutating an escaped kwdict must not corrupt subsequent pooled empty dicts!
+        ek['poison'] = 99
+        r1b, r2b, (eab, ekb) = call_var_targets(kwonly_varkw, kwonly_varargs_varkw, varargs_escape, 6)
+        assert r1b == 36 and r2b == (18, 0) and eab == (8,) and ekb == {} and ek == {'poison': 99}
+
+        # Mutating _TestListSubclass.__init__ must invalidate AllocInstance immediately.
+        def custom_init(self: _TestListSubclass) -> None:
+            list.__init__(self, [999])
+
+        _TestListSubclass.__init__ = custom_init  # type: ignore[assignment]
+        try:
+            res_l2 = make_my_list(7)
+            assert type(res_l2) is _TestListSubclass and res_l2 == [999, 7]
+        finally:
+            del _TestListSubclass.__init__

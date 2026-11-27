@@ -356,3 +356,55 @@ def test_inline_ascii_str_ops() -> None:
             ('"', '"', '"'),
         ],
     )
+
+
+def test_always_true_to_bool_pure_iters_and_pure_callc_types() -> None:
+    import io  # noqa: PLC0415
+
+    class PlainObj:
+        def __init__(self, x: int) -> None:
+            self.x = x
+
+    def check_truth(o: PlainObj) -> int:
+        return o.x if o else -1
+
+    def iter_helpers(xs: list[int], ys: list[int]) -> int:
+        total = 0
+        for i, v in enumerate(xs):
+            total += i + v
+        for a, b in zip(xs, ys):
+            total += a * b
+        for v in reversed(xs):
+            total += v
+        return total
+
+    def write_buf(s: str) -> str:
+        buf = io.StringIO()
+        buf.write(s)
+        buf.write('!')
+        return buf.getvalue()
+
+    check(check_truth, [(PlainObj(3),), (PlainObj(0),)], [(None,), (0,), ([],)])
+    check(iter_helpers, [([1, 2, 3], [4, 5, 6]), ([], [])], [((1, 2), (3, 4))])
+    check(write_buf, [('abc',), ('',)])
+
+    with hir_session():
+        drive(check_truth, [(PlainObj(5),), (PlainObj(0),)])
+        gt = graph_of(check_truth)
+        assert 'TO_BOOL' not in gt and 'Truth' not in gt, gt
+        assert check_truth(PlainObj(7)) == 7
+
+        # Dynamically adding __bool__ bumps PlainObj's type version, invalidating the GuardType!
+        setattr(PlainObj, '__bool__', lambda self: self.x > 0)
+        assert check_truth(PlainObj(0)) == -1
+        assert check_truth(PlainObj(4)) == 4
+
+        drive(iter_helpers, [([1, 2, 3], [4, 5, 6])])
+        gi = graph_of(iter_helpers)
+        assert 'GetIter' not in gi and 'GET_ITER' not in gi, gi
+        assert iter_helpers([1, 2, 3], [4, 5, 6]) == 47
+
+        drive(write_buf, [('hello',)])
+        gw = graph_of(write_buf)
+        assert 'CallC' in gw and 'pure' in gw, gw
+        assert write_buf('world') == 'world!'

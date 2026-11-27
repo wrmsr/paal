@@ -26,9 +26,11 @@ from ...cpy.conventions import DEOPT_SENTINEL
 from ...cpy.conventions import PERIODIC_EVERY
 from ...cpy.layout import object_layout
 from ...mir import Ty
+from ...mir.nodes import Temp
 from ...mir.nodes import Value as MirValue
 from ...utils import check
 from ..ir.ops import BackEdge
+from ..ir.states import FrameState
 from .entries import FOR_ITER_STUB
 from .rules import Emitter
 from .rules import lowers
@@ -59,6 +61,7 @@ class Step(ta.NamedTuple):
     iter_ref: MirValue | None = None
     next_slot: MirValue | None = None
     callee_generic: ta.Callable[[MirValue], None] | None = None
+    state: FrameState | None = None
 
 
 def for_iter(e: Emitter, step: Step) -> None:
@@ -125,19 +128,150 @@ def for_iter(e: Emitter, step: Step) -> None:
 
 
 def _unless_observed(e: Emitter, step: Step, depth: int, first: DecodedInstr) -> None:
-    """After Python may have run with locals pending: if it took a frame object, the frame is the interpreter's."""
+    """After Python may have run: hand over if a frame object was taken (with pending locals) or deps invalidated."""
 
-    if step.flush is None:
+    need_frame = step.flush is not None
+    need_deps = e.has_deps
+    if not need_frame and not need_deps:
         return
     b = e.b
-    frame_obj = b.load(b.add(e.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
     taken, none = e.cont(cold=True), e.cont()
-    b.jnz_nonnull(frame_obj, taken, none)
+    if need_frame:
+        frame_obj = b.load(b.add(e.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
+        check_deps = e.cont() if need_deps else none
+        b.jnz_nonnull(frame_obj, taken, check_deps)
+        if need_deps:
+            b.block(check_deps)
+            e.emit_deps_cold_check(taken)
+            b.jmp(none)
+    else:
+        e.emit_deps_cold_check(taken)
+        b.jmp(none)
     b.block(taken, cold=True)
+    if step.state is not None:
+        e.materialize_viter_slots(step.state)
     e.set_sp(depth)
     b.set_instr_ptr(first.resume_offset)  # (past nothing: an EXTENDED_ARG prefix is re-read - docs/43)
     b.ret(DEOPT_SENTINEL)
     b.block(none)
+
+
+def _viter_tuple_step(
+        e: Emitter,
+        seq_obj: MirValue,
+        idx: MirValue,
+        idx_home: Temp,
+        next_slot: MirValue,
+        body: str,
+        exhausted: str,
+        enum_idx_home: Temp | None,
+) -> None:
+    b = e.b
+    size = b.load(b.add(seq_obj, _OBJ.var_size_offset), ty=Ty.L)
+    inside = e.cont()
+    b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), inside, exhausted)
+    b.block(inside)
+    item = b.load(b.add(b.add(seq_obj, _OBJ.tuple_items_offset), b.mul(idx, 8)), ty=Ty.L)
+    if enum_idx_home is not None:
+        b.store(idx, enum_idx_home, ty=Ty.L)
+    b.store(b.add(idx, 1), idx_home, ty=Ty.L)
+    b.store(b.sr_new(item), next_slot, ty=Ty.L)
+    b.jmp(body)
+
+
+def _viter_list_step(
+        e: Emitter,
+        seq_obj: MirValue,
+        idx: MirValue,
+        idx_home: Temp,
+        next_slot: MirValue,
+        body: str,
+        exhausted: str,
+        enum_idx_home: Temp | None,
+) -> None:
+    b = e.b
+    owned = b.cmp('ceql', b.load(b.add(seq_obj, _OBJ.ob_tid_offset), ty=Ty.L), b.tid, ty=Ty.W)
+    shared_bit = b.and_(
+        b.load(b.add(seq_obj, _OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub'), _OBJ.gc_bits_shared, ty=Ty.W)
+    readable, slow = e.cont(), e.cont(cold=True)
+    b.jnz(b.or_(owned, shared_bit, ty=Ty.W), readable, slow)
+    b.block(readable)
+    done, in_size = e.cont(), e.cont()
+    size = b.load(b.add(seq_obj, _OBJ.var_size_offset), ty=Ty.L)
+    b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), in_size, done)
+    b.block(in_size)
+    items = b.load(b.add(seq_obj, _OBJ.list_items_offset), ty=Ty.L)
+    has_items = e.cont()
+    b.jnz_nonnull(items, has_items, done)
+    b.block(has_items)
+    in_cap = e.cont()
+    cap = b.load(b.sub(items, 8), ty=Ty.L)
+    b.jnz(b.cmp('cultl', idx, cap, ty=Ty.W), in_cap, done)
+    b.block(in_cap)
+    item_addr = b.add(items, b.mul(idx, 8))
+    obj = b.load(item_addr, ty=Ty.L)
+    has_obj = e.cont()
+    b.jnz_nonnull(obj, has_obj, slow)
+    b.block(has_obj)
+    ref = b.sr_try_new_compare(item_addr, obj)
+    took = e.cont()
+    b.jnz_nonnull(ref, took, slow)
+    b.block(took)
+    if enum_idx_home is not None:
+        b.store(idx, enum_idx_home, ty=Ty.L)
+    b.store(b.add(idx, 1), idx_home, ty=Ty.L)
+    b.store(ref, next_slot, ty=Ty.L)
+    b.jmp(body)
+    b.block(slow, cold=True)
+    slow_item = check.not_none(b.call(
+        e.helper('paal_list_viter_next'), [(Ty.L, seq_obj), (Ty.L, idx)], ty=Ty.L))
+    slow_got = e.cont(cold=True)
+    b.jnz_nonnull(slow_item, slow_got, done)
+    b.block(slow_got, cold=True)
+    if enum_idx_home is not None:
+        b.store(idx, enum_idx_home, ty=Ty.L)
+    b.store(b.add(idx, 1), idx_home, ty=Ty.L)
+    b.store(b.sr_steal(slow_item), next_slot, ty=Ty.L)
+    b.jmp(body)
+    b.block(done)
+    b.store(-1, idx_home, ty=Ty.L)
+    b.jmp(exhausted)
+
+
+def for_iter_virtual(
+        e: Emitter,
+        kind: type | None,
+        seq_obj: MirValue,
+        idx_home: Temp,
+        next_slot: MirValue,
+        body: str,
+        exhausted: str,
+        *,
+        enum_idx_home: Temp | None = None,
+) -> None:
+    """
+    Zero-allocation FOR_ITER for an escape-analyzed `VirtualSeqIter` / `VirtualEnumIter` (`tuple`, `list`, or
+    polymorphic `None` for `list | tuple`): reads/advances `idx_home` (promotable to a register by QBE — never
+    address-taken!) and writes the next item directly to `next_slot` without syncing the frame or checking iterator
+    uniqueness.
+    """
+
+    b = e.b
+    idx = b.load(idx_home, ty=Ty.L)
+    if kind is tuple:
+        _viter_tuple_step(e, seq_obj, idx, idx_home, next_slot, body, exhausted, enum_idx_home)
+        return
+    if kind is list:
+        _viter_list_step(e, seq_obj, idx, idx_home, next_slot, body, exhausted, enum_idx_home)
+        return
+    check.state(kind is None, kind)
+    tp = b.load(b.add(seq_obj, _OBJ.ob_type_offset), ty=Ty.L)
+    is_list, is_tuple = e.cont(), e.cont()
+    b.jnz(b.cmp('ceql', tp, _OBJ.list_type_addr, ty=Ty.W), is_list, is_tuple)
+    b.block(is_list)
+    _viter_list_step(e, seq_obj, idx, idx_home, next_slot, body, exhausted, enum_idx_home)
+    b.block(is_tuple)
+    _viter_tuple_step(e, seq_obj, idx, idx_home, next_slot, body, exhausted, enum_idx_home)
 
 
 def _unique(e: Emitter, it: MirValue, miss: str) -> None:
@@ -299,12 +433,14 @@ def _back_edge(e: Emitter, op: BackEdge) -> MirValue | None:
         untouched = e.cont(cold=True)
         b.jnz_nonnull(frame_obj, hand_over, untouched)
         b.block(untouched, cold=True)
+    e.emit_deps_cold_check(hand_over)
     for form in made:
         b.sr_close(form)
     b.jmp(cont)
     b.block(hand_over, cold=True)
     # the frame is in order as it stands - the interpreter's, at this instruction (what was made for the stack's
     # numbers goes with it)
+    e.materialize_viter_slots(state)
     b.set_instr_ptr(instr.resume_offset)
     b.ret(DEOPT_SENTINEL)
     b.block(cont)

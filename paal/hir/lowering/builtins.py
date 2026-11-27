@@ -10,6 +10,7 @@ from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Ty
 from ...mir.nodes import Value as MirValue
 from ...utils import check
+from ..ir.ops import AbcToken
 from ..ir.ops import AllocInstance
 from ..ir.ops import BoxBool
 from ..ir.ops import BuildEmptyDict
@@ -23,6 +24,8 @@ from ..ir.ops import DictGet
 from ..ir.ops import DictItem
 from ..ir.ops import GuardCell
 from ..ir.ops import GuardEmptyDict
+from ..ir.ops import GuardFieldIs
+from ..ir.ops import GuardListOrTuple
 from ..ir.ops import GuardTupleLen
 from ..ir.ops import Item
 from ..ir.ops import Length
@@ -31,6 +34,7 @@ from ..ir.ops import ListExtend
 from ..ir.ops import Null
 from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreListInt
+from ..ir.ops import StrConcat
 from ..ir.ops import StrEqual
 from ..ir.ops import StrSlice
 from ..ir.ops import Truth
@@ -69,6 +73,20 @@ def _str_slice(e: Emitter, op: StrSlice) -> MirValue | None:
     res = check.not_none(b.call(
         e.helper('paal_str_slice'),
         [(Ty.L, e.obj(op.args[0])), (Ty.L, e.val(op.args[1])), (Ty.L, e.val(op.args[2]))],
+        ty=Ty.L,
+    ))
+    ok = e.cont()
+    b.jnz_nonnull(res, ok, e.oom())
+    b.block(ok)
+    return b.sr_steal(res)
+
+
+@lowers(StrConcat)
+def _str_concat(e: Emitter, op: StrConcat) -> MirValue | None:
+    b = e.b
+    res = check.not_none(b.call(
+        e.helper('PyUnicode_Concat'),
+        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
         ty=Ty.L,
     ))
     ok = e.cont()
@@ -145,6 +163,18 @@ def _guard_cell(e: Emitter, op: GuardCell) -> MirValue | None:
     return None
 
 
+@lowers(GuardFieldIs)
+def _guard_field_is(e: Emitter, op: GuardFieldIs) -> MirValue | None:
+    b = e.b
+    state = check.not_none(op.state)
+    obj = e.obj(op.args[0])
+    if op.valid_offset:
+        e.must(b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub'), state)
+    held = b.load(b.add(obj, op.offset), ty=Ty.L)
+    e.must(b.cmp('ceql', held, id(op.obj), ty=Ty.W), state)
+    return None
+
+
 @lowers(GuardEmptyDict)
 def _guard_empty_dict(e: Emitter, op: GuardEmptyDict) -> MirValue | None:
     # exactly a dict (a subclass may say anything of its keys), holding nothing - read as the interpreter's own
@@ -155,6 +185,27 @@ def _guard_empty_dict(e: Emitter, op: GuardEmptyDict) -> MirValue | None:
     e.must(b.cmp('ceql', b.load(b.add(obj, _OBJ.ob_type_offset), ty=Ty.L), _OBJ.dict_type_addr, ty=Ty.W), state)
     e.must(b.cmp('ceql', b.load(b.add(obj, _OBJ.dict_used_offset), ty=Ty.L), 0, ty=Ty.W), state)
     return None
+
+
+@lowers(GuardListOrTuple)
+def _guard_list_or_tuple(e: Emitter, op: GuardListOrTuple) -> MirValue | None:
+    b = e.b
+    tp = b.load(b.add(e.obj(op.args[0]), _OBJ.ob_type_offset), ty=Ty.L)
+    ok = b.or_(
+        b.cmp('ceql', tp, _OBJ.list_type_addr, ty=Ty.W),
+        b.cmp('ceql', tp, _OBJ.tuple_type_addr, ty=Ty.W),
+        ty=Ty.W,
+    )
+    e.must(ok, check.not_none(op.state))
+    return None
+
+
+@lowers(AbcToken)
+def _abc_token(e: Emitter, op: AbcToken) -> MirValue | None:
+    b = e.b
+    val = b.load(b.copy(op.addr), ty=Ty.L)
+    e.must(b.cmp('cultl', val, _LONG['compact_value_limit'], ty=Ty.W), check.not_none(op.state))
+    return val
 
 
 # where each type keeps what its truth is: a size that is nothing or something
@@ -363,10 +414,35 @@ def _steal_ref(e: Emitter, arg: object, owned: bool) -> MirValue:
 def _build_tuple(e: Emitter, op: BuildTuple) -> MirValue | None:
     b = e.b
     n = len(op.args)
-    for i, (arg, owned) in enumerate(zip(op.args, op.owned, strict=True)):
-        b.store(_steal_ref(e, arg, owned), b.add(e.scratch, 8 * i), ty=Ty.L)
-    made = check.not_none(b.call(
-        e.helper('paal_make_tuple_steal'), [(Ty.L, e.scratch), (Ty.L, MirConst(n))], ty=Ty.L))
+    if n == 0:
+        return e.const(())
+    if n == 1:
+        made = check.not_none(b.call(
+            e.helper('paal_make_tuple1_steal'),
+            [(Ty.L, _steal_ref(e, op.args[0], op.owned[0]))],
+            ty=Ty.L,
+        ))
+    elif n == 2:
+        made = check.not_none(b.call(
+            e.helper('paal_make_tuple2_steal'),
+            [(Ty.L, _steal_ref(e, op.args[0], op.owned[0])), (Ty.L, _steal_ref(e, op.args[1], op.owned[1]))],
+            ty=Ty.L,
+        ))
+    elif n == 3:
+        made = check.not_none(b.call(
+            e.helper('paal_make_tuple3_steal'),
+            [
+                (Ty.L, _steal_ref(e, op.args[0], op.owned[0])),
+                (Ty.L, _steal_ref(e, op.args[1], op.owned[1])),
+                (Ty.L, _steal_ref(e, op.args[2], op.owned[2])),
+            ],
+            ty=Ty.L,
+        ))
+    else:
+        for i, (arg, owned) in enumerate(zip(op.args, op.owned, strict=True)):
+            b.store(_steal_ref(e, arg, owned), b.add(e.scratch, 8 * i), ty=Ty.L)
+        made = check.not_none(b.call(
+            e.helper('paal_make_tuple_steal'), [(Ty.L, e.scratch), (Ty.L, MirConst(n))], ty=Ty.L))
     ok = e.cont()
     b.jnz_nonnull(made, ok, e.oom())
     b.block(ok)
@@ -440,11 +516,11 @@ def _store_dict_item(e: Emitter, op: StoreDictItem) -> MirValue | None:
     dct, key, val = op.args
     ok = check.not_none(b.call(
         e.helper('paal_store_subscr_dict_pure_keep'),
-        [(Ty.L, e.obj(dct)), (Ty.L, e.obj(key)), (Ty.L, _steal_ref(e, val, op.owned)), (Ty.L, e.meet)],
+        [(Ty.L, e.obj(dct)), (Ty.L, e.obj(key)), (Ty.L, _steal_ref(e, val, op.owned)), (Ty.L, e.scratch)],
         ty=Ty.W,
     ))
     e.must(ok, check.not_none(op.state))
-    return b.load(e.meet, ty=Ty.L)
+    return b.load(e.scratch, ty=Ty.L)
 
 
 @lowers(GuardTupleLen)
@@ -508,12 +584,20 @@ def _alloc_instance(e: Emitter, op: AllocInstance) -> MirValue | None:
     return b.sr_steal(obj)
 
 
+# CO_GENERATOR | CO_COROUTINE | CO_ITERABLE_COROUTINE | CO_ASYNC_GENERATOR: heap frames need owned cell refs.
+_CO_HEAP_FRAME = 0x20 | 0x80 | 0x100 | 0x200
+
+
 @lowers(CopyFreeVars)
 def _copy_free_vars(e: Emitter, op: CopyFreeVars) -> MirValue | None:
     b = e.b
     func = b.sr_as_obj_borrow(b.load(b.add(e.frame, _OBJ.frame_funcobj_offset), ty=Ty.L))
     closure = b.load(b.add(func, _OBJ.function_closure_offset), ty=Ty.L)
+    # Non-generator/coroutine thread-stack frames keep `f_funcobj` (and its immutable `func_closure` tuple of cells)
+    # alive until after `localsplus` is cleared, and `_PyFrame_Copy` runs `PyStackRef_MakeHeapSafe` if a frame ever
+    # escapes to the heap: storing borrowed stackrefs skips all entry INCREFs and all teardown DECREFs.
+    borrow = not (e.code.co_flags & _CO_HEAP_FRAME)
     for i in range(op.count):
         cell = b.load(b.add(closure, _OBJ.tuple_items_offset + 8 * i), ty=Ty.L)
-        b.store(b.sr_new(cell), e.local_slot(op.base + i), ty=Ty.L)
+        b.store(b.sr_borrow(cell) if borrow else b.sr_new(cell), e.local_slot(op.base + i), ty=Ty.L)
     return None

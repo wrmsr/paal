@@ -33,6 +33,7 @@ PyObject *paal_rt_plan_own_value(PyObject *module, PyObject *args);
 PyObject *paal_rt_plan_store_attr(PyObject *module, PyObject *args);
 PyObject *paal_rt_plan_field_store(PyObject *module, PyObject *args);
 PyObject *paal_rt_plan_ctor_alloc(PyObject *module, PyObject *arg);
+PyObject *paal_rt_plan_list_subclass_alloc(PyObject *module, PyObject *arg);
 PyObject *paal_rt_immutable_vectorcall(PyObject *module, PyObject *arg);
 
 #pragma GCC visibility pop

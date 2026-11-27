@@ -687,8 +687,12 @@ class Inliner:
         `object.__init__`), splice `cls.__init__`, or call `cls.__init__` through `CALL_BOUND`.
         """
 
-        if self._lf.observed or not _rt.plan_ctor_alloc(cls):
+        if self._lf.observed:
             return False
+        list_sub = not _rt.plan_ctor_alloc(cls)
+        if list_sub:
+            if kwnames or nargs != 0 or not _rt.plan_list_subclass_alloc(cls):
+                return False
         ver = _rt.type_version(cls)
         if not ver:
             return False
@@ -699,12 +703,23 @@ class Inliner:
             meta_ver = _rt.type_version(type(cls))
             if not meta_ver:
                 return False
+        st = self._lf.state
+        if list_sub:
+            state = self._lf.frame_state(instr)
+            self._lf.emit_at(GuardClassVersion(args=[callee], version=ver, state=state))
+            if meta_ver:
+                self._lf.guard_type(callee, type(cls), meta_ver, state)
+            self._lf.pin(cls)
+            inst = self._lf.emit_at(AllocInstance(cls=cls, version=ver, instr=instr, state=state))
+            del st.stack[len(st.stack) - window:]
+            st.stack.append(Entry(inst, owned=True))
+            st.types[inst] = TypeFact(cls, ver)
+            return True
         init: object = None
         for k in cls.__mro__:
             if '__init__' in k.__dict__:
                 init = k.__dict__['__init__']
                 break
-        st = self._lf.state
         if init is object.__init__ and not kwnames and nargs == 0:
             state = self._lf.frame_state(instr)
             self._lf.emit_at(GuardClassVersion(args=[callee], version=ver, state=state))

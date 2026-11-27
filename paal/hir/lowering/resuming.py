@@ -49,6 +49,12 @@ _DISCARD_RESULT = 1 << 29
 _PUSH_NULL = 1 << 30
 _HAS_CTORS = 2
 
+# Tagged sentinels passed to `paal_hir_push_callee` so VirtualEmptyDict / VirtualTuple(1..2) are served from the
+# per-thread C scratch pool with zero inline allocation or `sr_close` at call-out sites.
+_VIRT_EMPTY_DICT = 4
+_VIRT_TUPLE1 = 8
+_VIRT_TUPLE2 = 12
+
 _OBJ = object_layout()
 
 
@@ -63,6 +69,7 @@ class ActiveCallee:
     ck_nlp: int
     made: list[MirValue]      # boxed machine numbers placed in caller's stack below base
     callee_temps: list[MirValue] = dc.field(default_factory=list)  # temps kept alive for borrowed callee frame slots
+    has_virt: bool = False    # any frame in chain materialized a pooled VirtualEmptyDict / VirtualTuple
     pops: int = 0             # lent inputs left on ck_frame to close & pop on cold finish
     raised_label: str | None = None
 
@@ -90,11 +97,23 @@ class CalleeResumer:
         # A call window's self/kwargs slot can hold runtime PyStackRef_NULL through a Phi or generic LOAD_ATTR.
         return check.not_none(lo.b.call(lo.helper('paal_sr_xnew'), [(Ty.L, lo.obj(v))], ty=Ty.L))
 
-    def _push_form(self, v: Value) -> tuple[MirValue, MirValue | None]:
+    def _push_form(self, v: Value, extras: list[MirValue]) -> tuple[MirValue, MirValue | None]:
         """A stackref to pass in `values[]` to `paal_hir_push_callee`, plus a temporary boxed ref to close after."""
 
         lo = self._lo
-        if isinstance(v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
+        if isinstance(v, VirtualEmptyDict):
+            return MirConst(_VIRT_EMPTY_DICT), None
+        if isinstance(v, VirtualTuple):
+            if 1 <= len(v.args) <= 2 and all(
+                    a.rep is Rep.REF and not isinstance(a, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+                    for a in v.args
+            ):
+                for a in v.args:
+                    extras.append(lo.val(a))
+                return MirConst(_VIRT_TUPLE1 if len(v.args) == 1 else _VIRT_TUPLE2), None
+            ref = lo.materialize_virtual(v)
+            return ref, ref
+        if isinstance(v, VirtualBoundMethod):
             ref = lo.materialize_virtual(v)
             return ref, ref
         if v.rep is Rep.INT or v.rep is Rep.FLOAT:
@@ -115,29 +134,41 @@ class CalleeResumer:
             take: int = 0,
             pop: int = 0,
             temps_out: list[MirValue],
-    ) -> MirValue:
+    ) -> tuple[MirValue, bool]:
         lo = self._lo
         b = lo.b
         home = check.not_none(lo.callee_home)
+        extras: list[MirValue] = []
+        has_virt = False
         at = 0
         for v in cf.locals:
             if v is None:
                 b.store(b.sr_null(), b.add(home, 8 * at), ty=Ty.L)
             else:
-                ref, tmp = self._push_form(v)
+                ref, tmp = self._push_form(v, extras)
+                if isinstance(ref, MirConst) and ref.value in (_VIRT_EMPTY_DICT, _VIRT_TUPLE1, _VIRT_TUPLE2):
+                    has_virt = True
                 b.store(ref, b.add(home, 8 * at), ty=Ty.L)
                 if tmp is not None:
                     temps_out.append(tmp)
             at += 1
         pushed_stack = cf.stack[:len(cf.stack) - pop] if pop else cf.stack
         for entry in pushed_stack:
-            ref, tmp = self._push_form(entry.value)
+            ref, tmp = self._push_form(entry.value, extras)
+            if isinstance(ref, MirConst) and ref.value in (_VIRT_EMPTY_DICT, _VIRT_TUPLE1, _VIRT_TUPLE2):
+                has_virt = True
             b.store(ref, b.add(home, 8 * at), ty=Ty.L)
             if tmp is not None:
                 temps_out.append(tmp)
             at += 1
-        shape = len(cf.locals) | (len(pushed_stack) << 16) | (offset << 32) | (take << 56)
-        return check.not_none(b.call(
+        for ex in extras:
+            b.store(ex, b.add(home, 8 * at), ty=Ty.L)
+            at += 1
+        shape = (
+            len(cf.locals) | (len(pushed_stack) << 16) | (offset << 32) | (take << 56) |
+            ((1 << 62) if has_virt else 0)
+        )
+        frame = check.not_none(b.call(
             lo.helper('paal_hir_push_callee'),
             [
                 (Ty.L, lo.tstate),
@@ -148,6 +179,7 @@ class CalleeResumer:
             ],
             ty=Ty.L,
         ))
+        return frame, has_virt
 
     def _finish_pushed(
             self,
@@ -232,7 +264,7 @@ class CalleeResumer:
         b.block(raised, cold=True)
         for entry in state.stack[base:]:
             v = entry.value
-            if entry.owned and v.rep is Rep.REF and not isinstance(
+            if entry.owned and not entry.dup and v.rep is Rep.REF and not isinstance(
                     v, (Const, Null, BoxBool, VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
                 b.sr_xclose(lo.val(v))
         b.jmp(lo.raised(call, state, taken=window))
@@ -262,10 +294,10 @@ class CalleeResumer:
             if lo.held.get(lo.nlp + depth) != entry:
                 form = lo.frame_form(entry, objects)
                 b.store(form, lo.slot(lo.nlp + depth), ty=Ty.L)
-                if entry.local is None and (
+                if entry.dup or (entry.local is None and (
                         entry.value.rep in (Rep.INT, Rep.FLOAT) or
                         isinstance(entry.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
-                ):
+                )):
                     made.append(form)
         if not aside:
             lo.forget_from(base)
@@ -273,11 +305,14 @@ class CalleeResumer:
         b.set_instr_ptr(state.instr.offset)
         prev: MirValue = lo.caller_frame
         callee_temps: list[MirValue] = []
+        chain_has_virt = False
         for idx, cf in enumerate(chain):
             cf_take = take if idx == len(chain) - 1 else 0
             cf_pop = pop if idx == len(chain) - 1 else 0
-            pushed = self._push_callee_frame(
+            pushed, frame_has_virt = self._push_callee_frame(
                 prev, cf, cf.instr.offset, take=cf_take, pop=cf_pop, temps_out=callee_temps)
+            if frame_has_virt:
+                chain_has_virt = True
             ok, fail = lo.cont(), lo.cont(cold=True)
             b.jnz_nonnull(pushed, ok, fail)
             b.block(fail, cold=True)
@@ -300,6 +335,7 @@ class CalleeResumer:
             ck_nlp=ck_nlp,
             made=made,
             callee_temps=callee_temps,
+            has_virt=chain_has_virt,
         )
 
     def end_call_out(self, op: Op, out: MirValue | None) -> None:
@@ -311,7 +347,7 @@ class CalleeResumer:
         chain = ac.chain
         outermost = chain[0]
         check_breaker = 1 if isinstance(op, (Call, CallGetter)) else 0
-        flags = check_breaker | (0 if lo.graph.observed else 2)
+        flags = check_breaker | (0 if lo.graph.observed else 2) | (4 if ac.has_virt else 0)
         cont = lo.cont()
         cold = lo.cont(cold=True)
         if lo.sides == lo.force_side:
@@ -401,13 +437,14 @@ class CalleeResumer:
                     (Ty.L, lo.caller_frame),
                     (Ty.L, ac.ck_frame),
                     (Ty.L, lo.entry_breaker),
-                    (Ty.W, MirConst(0 if lo.graph.observed else 2)),
+                    (Ty.W, MirConst((0 if lo.graph.observed else 2) | (4 if ac.has_virt else 0))),
                 ],
                 ty=Ty.W,
             ))
             b.jnz(left, hand_over, back_lbl)
         lo.sides += 1
         b.block(back_lbl, cold=True)
+        lo.emit_deps_cold_check(hand_over)
         for form in ac.made:
             b.sr_close(form)
         for tmp in ac.callee_temps:
@@ -452,10 +489,10 @@ class CalleeResumer:
             if held.get(lo.nlp + depth) != entry:
                 form = lo.frame_form(entry, objects)
                 b.store(form, lo.slot(lo.nlp + depth), ty=Ty.L)
-                if entry.local is None and (
+                if entry.dup or (entry.local is None and (
                         entry.value.rep in (Rep.INT, Rep.FLOAT) or
                         isinstance(entry.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
-                ):
+                )):
                     made.append(form)
         b.set_instr_ptr(call.offset)
         if refill is not None:
@@ -573,7 +610,7 @@ class CalleeResumer:
             callee_temps: list[MirValue] = []
             for idx, cf in enumerate(chain):
                 off = cf.instr.resume_offset if idx == len(chain) - 1 else cf.instr.offset
-                pushed = self._push_callee_frame(prev, cf, off, temps_out=callee_temps)
+                pushed, _ = self._push_callee_frame(prev, cf, off, temps_out=callee_temps)
                 ok, fail = lo.cont(cold=True), lo.cont(cold=True)
                 b.jnz_nonnull(pushed, ok, fail)
                 b.block(fail, cold=True)
@@ -617,7 +654,7 @@ class CalleeResumer:
                     (Ty.L, lo.caller_frame),
                     (Ty.L, ac.ck_frame),
                     (Ty.L, lo.entry_breaker),
-                    (Ty.W, MirConst(0 if lo.graph.observed else 2)),
+                    (Ty.W, MirConst((0 if lo.graph.observed else 2) | (4 if ac.has_virt else 0))),
                 ],
                 ty=Ty.W,
             ))
@@ -628,6 +665,7 @@ class CalleeResumer:
         res_cold = self._finish_pushed(state, ac.ck_frame, ac.chain, MirConst(_NO_RESULT))
         self._emit_resumed_exit(state, outermost, res_cold, ac.made, dropped=True)
         b.block(back_lbl, cold=True)
+        lo.emit_deps_cold_check(left_lbl)
         for form in ac.made:
             b.sr_close(form)
         b.jmp(cont)
@@ -665,7 +703,7 @@ class CalleeResumer:
                         (Ty.L, lo.caller_frame),
                         (Ty.L, ac.ck_frame),
                         (Ty.L, lo.entry_breaker),
-                        (Ty.W, MirConst(0 if lo.graph.observed else 2)),
+                        (Ty.W, MirConst((0 if lo.graph.observed else 2) | (4 if ac.has_virt else 0))),
                     ],
                     ty=Ty.W,
                 ))
@@ -676,6 +714,7 @@ class CalleeResumer:
                 state, ac.ck_frame, ac.chain, next_o, leaf_offset=term.body_at.resume_offset)
             self._emit_resumed_exit(state, outermost, res_b, ac.made, dropped=True)
             b.block(got_back)
+            lo.emit_deps_cold_check(got_cold)
             for form in ac.made:
                 b.sr_close(form)
             b.jmp(body)
@@ -700,7 +739,7 @@ class CalleeResumer:
                         (Ty.L, lo.caller_frame),
                         (Ty.L, ac.ck_frame),
                         (Ty.L, lo.entry_breaker),
-                        (Ty.W, MirConst(0 if lo.graph.observed else 2)),
+                        (Ty.W, MirConst((0 if lo.graph.observed else 2) | (4 if ac.has_virt else 0))),
                     ],
                     ty=Ty.W,
                 ))
@@ -711,6 +750,7 @@ class CalleeResumer:
                 state, ac.ck_frame, ac.chain, MirConst(_NO_RESULT), leaf_offset=term.exhausted_at.resume_offset)
             self._emit_resumed_exit(state, outermost, res_e, ac.made, dropped=True)
             b.block(gone_back)
+            lo.emit_deps_cold_check(gone_cold)
             for form in ac.made:
                 b.sr_close(form)
             b.jmp(exhausted)

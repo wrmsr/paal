@@ -103,6 +103,7 @@ from ..ir.ops import Op
 from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
 from ..ir.ops import StoreLocal
+from ..ir.ops import StrConcat
 from ..ir.ops import StrEqual
 from ..ir.ops import StrSlice
 from ..ir.ops import SwapLocal
@@ -1307,8 +1308,8 @@ class Lifter(Lifting):
         st = self._state
         ctx = self._inline
         if ctx is not None:
-            if index in ctx.maybe_unbound:
-                raise NotInlinedError('maybe unbound local')
+            if index >= len(st.locals) or index in ctx.maybe_unbound:
+                raise NotInlinedError('maybe unbound or freevar local')
             cur = st.locals[index]
             if not isinstance(cur, Value):
                 raise NotInlinedError('unbound local')
@@ -1421,7 +1422,10 @@ class Lifter(Lifting):
         for v in held:
             if v is None or isinstance(v, (Const, Null, BoxBool)):
                 continue
-            if self.known_type(v) in NO_FINALIZER or v in st.ints or v in st.floats:
+            kt = self.known_type(v)
+            if kt in (bool, type(None)):
+                continue  # immortal singletons (True, False, None)
+            if kt in NO_FINALIZER or v in st.ints or v in st.floats:
                 self._emit(Close(args=[v]))  # (runs nothing)
             else:
                 refs.append(v)
@@ -1477,6 +1481,13 @@ class Lifter(Lifting):
         elif {lt, rt} <= {int, float} and float in (lt, rt):
             result = self._emit(FloatBinary(
                 op=op, args=[self._float_of(left, lt, state), self._float_of(right, rt, state)], state=state))
+        elif op == 'add' and lt is str and rt is str and not self._observed and self._strs(left, right, state):
+            res = self._emit(StrConcat(args=[left.value, right.value]))
+            del st.stack[-2:]
+            self._release_number(left)
+            self._release_number(right)
+            st.stack.append(Entry(res, owned=True))
+            return
         else:
             self._as_itself(instr)
             return
@@ -1844,13 +1855,46 @@ class Lifter(Lifting):
                 st.stack[-1] = Entry(self._emit(ConstBool(value=not top_v.value)))
             else:
                 st.stack[-1] = Entry(self._emit(BoolNot(args=[top_v])))
+        elif name == 'FORMAT_SIMPLE' and self._format_str_noop(instr):
+            pass
+        elif name == 'CONVERT_VALUE' and arg == 1 and self._format_str_noop(instr):
+            pass
         else:
             self._as_itself(instr)
+
+    def _format_str_noop(self, instr: DecodedInstr) -> bool:
+        """FORMAT_SIMPLE / CONVERT_VALUE 1 (`!s`) on an exact `str` is a pure identity no-op."""
+
+        st = self._state
+        top = st.stack[-1]
+        v = top.value
+        if v.rep is not Rep.REF or top.local is not None or isinstance(
+                v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
+            return False
+        if self.known_type(v) is str:
+            return True
+        seen = self._profile.operand_types(instr.offset)
+        if seen and seen[0] is str and (version := _rt.type_version(str)):
+            self._guard_type(v, str, version, self._frame_state(instr))
+            return True
+        return False
 
     def _build_container(self, instr: DecodedInstr) -> bool:
         st = self._state
         opname = instr.opinfo.name
         n = instr.oparg
+        if opname == 'BUILD_STRING' and n == 2 and len(st.stack) >= 2:
+            left, right = st.stack[-2], st.stack[-1]
+            if (
+                    left.value.rep is Rep.REF and left.local is None and
+                    right.value.rep is Rep.REF and right.local is None and
+                    self.known_type(left.value) is str and self.known_type(right.value) is str
+            ):
+                del st.stack[-2:]
+                res = self._emit(StrConcat(args=[left.value, right.value], type=str))
+                st.stack.append(Entry(res, owned=True))
+                self._release(instr, [e.value for e in (left, right) if e.owned])
+                return True
         if opname == 'BUILD_TUPLE' and n == 0:
             st.stack.append(Entry(self._emit(Const(obj=(), type=tuple))))
             return True

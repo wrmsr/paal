@@ -284,6 +284,31 @@ class Emitter(Abstract):
 
         raise NotImplementedError
 
+    @property
+    @abc.abstractmethod
+    def has_deps(self) -> bool:
+        """Whether this compile uses watcher-driven dependencies."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def is_watched(self, op: Op) -> bool:
+        """Whether `op` is backed by this compile's watcher-driven dependency block."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def emit_deps_cold_check(self, hand_over: str) -> None:
+        """Inside a cold path where Python may have run: jump to `hand_over` if any watched dep was invalidated."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def materialize_viter_slots(self, state: FrameState) -> None:
+        """Before returning `DEOPT_SENTINEL`: replace any `VirtualSeqIter` frame slots with real iterators."""
+
+        raise NotImplementedError
+
 
 Rule: ta.TypeAlias = ta.Callable[[Emitter, ta.Any], MirValue | None]
 

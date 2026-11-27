@@ -58,6 +58,8 @@ typedef struct {
     PyObject *failure_reason;
     void *entry;
     void *direct;               // code's direct entry (docs/80), or nullptr
+    void *fast_direct_entry;    // == entry iff READY && direct != nullptr && tier_up_at == 0, else nullptr
+    void *fast_gen_entry;       // == entry iff READY && tier_up_at == 0, else nullptr
     PyObject *code_mem;
     PyObject *metadata;
     uint64_t native_calls;
@@ -99,6 +101,7 @@ paal_rt_get_state(PyObject *module);
 
 // LOAD_ATTR sites taking the generic path, counted per (code, byte offset) while diagnostics ask for it (docs/50).
 extern int paal_rt_diag_attr_misses;
+extern uint64_t paal_rt_own_monitors;
 void paal_rt_count_attr_miss(PyCodeObject *code, Py_ssize_t offset);
 
 
@@ -125,6 +128,36 @@ paal_rt_call_vec(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef
 
 PyObject *
 paal_rt_call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window);
+
+PyObject *
+paal_rt_call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *args_buf);
+
+bool
+paal_partial_setup(PyTypeObject *partial_type);
+
+// Direct in-place generator/coroutine creation for a READY, unmonitored generator whose first opcode is
+// RETURN_GENERATOR (skips temporary thread-frame push/copy/pop). Returns nullptr (no error, args untouched) on miss.
+PyObject *
+paal_rt_make_gen_direct_window(
+    PyThreadState *tstate,
+    _PyInterpreterFrame *caller,
+    _PyStackRef *window,
+    _PyStackRef *args,
+    int total_args,
+    PyObject *defaults,
+    Py_ssize_t missing,
+    PaalCodeState *code_state);
+
+PyObject *
+paal_rt_make_gen_direct_borrowed(
+    PyThreadState *tstate,
+    PyObject *func,
+    PyObject *self,
+    PyObject *const *items,
+    int nargs,
+    PyObject *defaults,
+    Py_ssize_t missing,
+    PaalCodeState *code_state);
 
 // A suspended generator/coroutine whose code is compiled, resumed directly (docs/72).
 #define PAAL_GEN_NOT_TAKEN (-2)

@@ -15,6 +15,7 @@ from ..ir.graphs import ForIter
 from ..ir.graphs import Graph
 from ..ir.graphs import Jump
 from ..ir.graphs import Leave
+from ..ir.graphs import dominators
 from ..ir.ops import AllocInstance
 from ..ir.ops import BoolNot
 from ..ir.ops import BoolOf
@@ -30,8 +31,11 @@ from ..ir.ops import ConstBool
 from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
 from ..ir.ops import Dup
+from ..ir.ops import EnumIdx
 from ..ir.ops import FloatCompare
 from ..ir.ops import GuardIs
+from ..ir.ops import GuardListOrTuple
+from ..ir.ops import GuardType
 from ..ir.ops import IntBinary
 from ..ir.ops import IntCompare
 from ..ir.ops import IntToFloat
@@ -48,6 +52,7 @@ from ..ir.ops import Release
 from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreListInt
 from ..ir.ops import StoreLocal
+from ..ir.ops import StrConcat
 from ..ir.ops import StrSlice
 from ..ir.ops import SwapLocal
 from ..ir.ops import Truth
@@ -55,6 +60,8 @@ from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
 from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualEmptyDict
+from ..ir.ops import VirtualEnumIter
+from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualTuple
 from ..ir.values import Value
 from ..lifting.tracking import IMMUTABLE_TYPES
@@ -101,15 +108,19 @@ _NEVER_NONE_OPS = (
     BuildEmptyDict,
     AllocInstance,
     MakeBoundMethod,
+    StrConcat,
     StrSlice,
     VirtualTuple,
     VirtualEmptyDict,
     VirtualBoundMethod,
+    VirtualSeqIter,
+    VirtualEnumIter,
 )
 
 # Ops that can release, steal, or overwrite a local slot in a block (invalidates local-span Box(Unbox(x)) reuse).
 _BOX_UNBOX_BARRIER = (
     Close, Release, StoreLocal, SwapLocal, BuildTuple, BuildList, ListAppend, StoreListInt, StoreDictItem,
+    VirtualSeqIter, VirtualEnumIter,
 )
 
 # Pure, side-effect-free, non-owning ops that can be removed when they have zero uses.
@@ -130,6 +141,7 @@ _DEAD_PURE = (
     VirtualTuple,
     VirtualEmptyDict,
     VirtualBoundMethod,
+    EnumIdx,
 )
 
 
@@ -168,6 +180,12 @@ def _prune_dead_preds(graph: Graph) -> bool:
     return changed
 
 
+def _strip_dup(v: Value) -> Value:
+    while isinstance(v, Dup):
+        v = v.args[0]
+    return v
+
+
 class FoldConstants(Pass):
     @property
     def name(self) -> str:
@@ -180,8 +198,65 @@ class FoldConstants(Pass):
             if not step:
                 break
             changed = True
+        if self._dedup_consts(graph):
+            changed = True
         if self._dce(graph):
             changed = True
+        return changed
+
+    @staticmethod
+    def _dedup_consts(graph: Graph) -> bool:
+        """Deduplicate identical `Const`, `ConstInt`, `ConstBool`, `ConstFloat`, `Null` in dominator preorder."""
+
+        order = graph.reachable()
+        idom = dominators(order)
+        children: dict[Block, list[Block]] = {b: [] for b in order}
+        for b in order[1:]:
+            parent = idom.get(b)
+            if parent is not None:
+                children[parent].append(b)
+
+        seen: dict[tuple[ta.Any, ...], Op] = {}
+        repl: dict[Value, Value] = {}
+        changed = False
+
+        def const_key(op: Op) -> tuple[ta.Any, ...] | None:
+            if isinstance(op, Const):
+                return (Const, id(op.obj), op.type)
+            if isinstance(op, ConstInt):
+                return (ConstInt, op.value)
+            if isinstance(op, ConstBool):
+                return (ConstBool, op.value)
+            if isinstance(op, ConstFloat):
+                return (ConstFloat, id(op.obj))
+            if isinstance(op, Null):
+                return (Null,)
+            return None
+
+        def walk(b: Block) -> None:
+            nonlocal changed
+            added: list[tuple[ta.Any, ...]] = []
+            kept: list[Op] = []
+            for op in b.ops:
+                k = const_key(op)
+                if k is not None:
+                    prev = seen.get(k)
+                    if prev is not None:
+                        repl[op] = prev
+                        changed = True
+                        continue
+                    seen[k] = op
+                    added.append(k)
+                kept.append(op)
+            b.ops = kept
+            for child in children[b]:
+                walk(child)
+            for k in added:
+                del seen[k]
+
+        walk(order[0])
+        if repl:
+            graph.replace(repl)
         return changed
 
     def _step(self, graph: Graph) -> bool:
@@ -216,7 +291,7 @@ class FoldConstants(Pass):
                 folded: Value | None = None
                 drop_only = False
                 if isinstance(op, IsSame):
-                    a, c = op.args
+                    a, c = _strip_dup(op.args[0]), _strip_dup(op.args[1])
                     if a is c:
                         folded = graph.add(ConstBool(value=True))
                         new_ops.append(ta.cast(Op, folded))
@@ -224,7 +299,7 @@ class FoldConstants(Pass):
                         folded = graph.add(ConstBool(value=a.obj is c.obj))
                         new_ops.append(ta.cast(Op, folded))
                 elif isinstance(op, IsNone):
-                    a = op.args[0]
+                    a = _strip_dup(op.args[0])
                     if isinstance(a, Const):
                         folded = graph.add(ConstBool(value=a.obj is None))
                         new_ops.append(ta.cast(Op, folded))
@@ -233,6 +308,14 @@ class FoldConstants(Pass):
                         new_ops.append(ta.cast(Op, folded))
                     elif a.type is type(None):
                         folded = graph.add(ConstBool(value=True))
+                        new_ops.append(ta.cast(Op, folded))
+                elif isinstance(op, StrConcat):
+                    a, c = _strip_dup(op.args[0]), _strip_dup(op.args[1])
+                    if isinstance(a, Const) and isinstance(c, Const) and \
+                            type(a.obj) is str and type(c.obj) is str and len(a.obj) + len(c.obj) <= 64:
+                        joined = a.obj + c.obj
+                        graph.pins.append(joined)
+                        folded = graph.add(Const(obj=joined, type=str))
                         new_ops.append(ta.cast(Op, folded))
                 elif isinstance(op, IsTrue):
                     a = op.args[0]
@@ -345,9 +428,25 @@ class FoldConstants(Pass):
                     a = op.args[0]
                     if isinstance(a, Const) and a.obj is op.obj:
                         drop_only = True
+                elif isinstance(op, GuardType):
+                    a = _strip_dup(op.args[0])
+                    if (a.type is op.cls or op.args[0].type is op.cls) and op.cls in IMMUTABLE_TYPES:
+                        drop_only = True
+                elif isinstance(op, GuardListOrTuple):
+                    a = _strip_dup(op.args[0])
+                    if a.type in (list, tuple) or op.args[0].type in (list, tuple):
+                        drop_only = True
                 elif isinstance(op, Truth):
-                    a = op.args[0]
-                    if isinstance(a, Const) and type(a.obj) in (int, bool, str, bytes, tuple, frozenset, type(None)):
+                    a = _strip_dup(op.args[0])
+                    if isinstance(a, BuildTuple):
+                        folded = graph.add(ConstBool(value=bool(a.args)))
+                        new_ops.append(ta.cast(Op, folded))
+                    elif isinstance(a, BoxInt):
+                        ci0 = ta.cast(Op, graph.add(ConstInt(value=0)))
+                        new_ops.append(ci0)
+                        folded = graph.add(IntCompare(cond='ne', args=[a.args[0], ci0]))
+                        new_ops.append(ta.cast(Op, folded))
+                    elif isinstance(a, Const) and type(a.obj) in (int, bool, str, bytes, tuple, frozenset, type(None)):
                         folded = graph.add(ConstBool(value=bool(a.obj)))
                         new_ops.append(ta.cast(Op, folded))
 

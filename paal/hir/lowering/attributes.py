@@ -34,7 +34,7 @@ _TYPE = _rt.get_type_layout()
 def _is_type_version(e: Emitter, op: IsTypeVersion) -> MirValue | None:
     b = e.b
     tp = b.load(b.add(e.obj(op.args[0]), _TYPE['ob_type_offset']), ty=Ty.L)
-    if op.cls in IMMUTABLE_TYPES:
+    if op.cls in IMMUTABLE_TYPES or e.is_watched(op):
         return b.cmp('ceql', tp, id(op.cls), ty=Ty.W)
     version = b.load_u32(b.add(tp, _TYPE['version_offset']))
     return b.cmp('ceqw', version, op.version, ty=Ty.W)
@@ -42,6 +42,8 @@ def _is_type_version(e: Emitter, op: IsTypeVersion) -> MirValue | None:
 
 @lowers(GuardClassVersion)
 def _guard_class_version(e: Emitter, op: GuardClassVersion) -> MirValue | None:
+    if e.is_watched(op):
+        return None
     version = e.b.load_u32(e.b.add(e.obj(op.args[0]), _TYPE['version_offset']))
     e.must(e.b.cmp('ceqw', version, op.version, ty=Ty.W), check.not_none(op.state))
     return None

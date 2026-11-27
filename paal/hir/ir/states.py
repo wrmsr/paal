@@ -13,7 +13,8 @@ from .values import Value
 class StackEntry:
     """
     One operand-stack entry. `owned`: the entry holds a reference of its own, which whoever consumes the entry gives
-    up; an entry that is not owned is a borrow of something that outlives it - a local, a constant.
+    up; an entry that is not owned is a borrow of something that outlives it - a local, a constant. `dup`: lazy cold
+    `Dup` eliminated from the hot path; cold leaving/side paths materialize a fresh owned reference via `sr_dup`.
     """
 
     value: Value
@@ -21,6 +22,7 @@ class StackEntry:
     # a borrow of this pending local (see FrameState): where the frame is put in order the entry is a borrow of the
     # object the local gets there - the same one - and `value` is the local's machine number
     local: int | None = None
+    dup: bool = False
 
 
 @dc.dataclass(frozen=True)
@@ -89,7 +91,7 @@ class CalleeFrame:
             self.func,
             self.instr,
             tuple(repl.get(v, v) if v is not None else None for v in self.locals),
-            tuple(StackEntry(repl.get(e.value, e.value), e.owned, e.local) for e in self.stack),
+            tuple(StackEntry(repl.get(e.value, e.value), e.owned, e.local, e.dup) for e in self.stack),
             self.resumed,
             self.done,
             self.window,
@@ -98,6 +100,26 @@ class CalleeFrame:
             self.next_offset,
             self.push_null,
             repl.get(self.ctor_inst, self.ctor_inst) if self.ctor_inst is not None else None,
+            self.discard_result,
+        )
+
+    def replace_borrowed_dup(self, dup_val: Value, src_val: Value) -> CalleeFrame:
+        return CalleeFrame(
+            self.func,
+            self.instr,
+            tuple(src_val if v is dup_val else v for v in self.locals),
+            tuple(
+                StackEntry(src_val, e.owned, e.local, e.dup) if e.value is dup_val else e
+                for e in self.stack
+            ),
+            self.resumed,
+            self.done,
+            self.window,
+            self.quiet,
+            self.parent.replace_borrowed_dup(dup_val, src_val) if self.parent is not None else None,
+            self.next_offset,
+            self.push_null,
+            self.ctor_inst,
             self.discard_result,
         )
 
@@ -148,9 +170,31 @@ class FrameState:
             return self
         return FrameState(
             self.instr,
-            tuple(StackEntry(repl.get(e.value, e.value), e.owned, e.local) for e in self.stack),
+            tuple(StackEntry(repl.get(e.value, e.value), e.owned, e.local, e.dup) for e in self.stack),
             tuple((i, repl.get(v, v)) for i, v in self.pending),
             tuple((i, repl.get(v, v)) for i, v in self.live),
             tuple(repl.get(v, v) for v in self.drops),
             self.callee.replaced(repl) if self.callee is not None else None,
+        )
+
+    def replace_borrowed_dup(self, dup_val: Value, src_val: Value) -> FrameState:
+        """
+        Rewrite a hot-path-eliminated `dup_val = Dup(src_val)`:
+        - `stack`: if `owned=True`, mark `dup=True` so cold leave paths take a fresh ref via `sr_dup(src_val)`.
+        - `drops`: drop `dup_val` (no ref was taken on the hot path, so nothing to close on deopt).
+        - `callee`: replace with `src_val` (callee push owns all slots via `paal_hir_own_pushed`).
+        """
+
+        if not any(v is dup_val for v in self.values()):
+            return self
+        return FrameState(
+            self.instr,
+            tuple(
+                StackEntry(src_val, e.owned, e.local, e.dup or e.owned) if e.value is dup_val else e
+                for e in self.stack
+            ),
+            self.pending,
+            self.live,
+            tuple(v for v in self.drops if v is not dup_val),
+            self.callee.replace_borrowed_dup(dup_val, src_val) if self.callee is not None else None,
         )

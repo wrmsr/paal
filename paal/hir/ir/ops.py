@@ -319,12 +319,19 @@ class LoadField(Op):
     default: ta.Any = None
     # ... or the read's absence is expected, and goes on in this code (see Landing) instead of leaving
     landing: Landing | None = None
+    # Non-data descriptor on the class (e.g. `@cached_property`, `@dispatch.method(instance_cache=True)`):
+    # on an empty inline slot, run `PyObject_GetAttr` on a cold side path instead of deopting/storming.
+    cold_attr: str = ''
+    cold_instr: DecodedInstr | None = None
+    cold_method_form: bool = False
+    cold_next_offset: int = -1
     rep: Rep | None = Rep.REF
 
     def attrs(self) -> str:
         return (
             f'+{self.offset}' +
             (f' or {describe(self.default)}' if self.has_default else '') +
+            (f' or getattr .{self.cold_attr}' if self.cold_attr else '') +
             (f' or land in {self.landing.entry.name}' if self.landing is not None else '')
         )
 
@@ -453,6 +460,25 @@ class GuardNoDict(Op):
 
     ARG_REPS = (Rep.REF,)
     LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class GuardFieldIs(Op):
+    """
+    Raw borrowed field pointer comparison: verifies `args[0]`'s inline values are valid (if `valid_offset`), loads
+    the word at `+offset`, and leaves through `state` unless it equals `id(obj)`. Zero refcount traffic (`obj` is
+    pinned by the graph and the loaded word is compared without dereferencing).
+    """
+
+    offset: int
+    valid_offset: int
+    obj: ta.Any = None
+
+    ARG_REPS = (Rep.REF,)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return f'+{self.offset} is {describe(self.obj)}'
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -651,6 +677,16 @@ class StrSlice(Op):
     type: type | None = str
 
     ARG_REPS = (Rep.REF, Rep.INT, Rep.INT)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class StrConcat(Op):
+    """`args[0] + args[1]` of two exact `str`s via `PyUnicode_Concat`. Pure C; runs no Python."""
+
+    rep: Rep | None = Rep.REF
+    type: type | None = str
+
+    ARG_REPS = (Rep.REF, Rep.REF)
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -869,18 +905,23 @@ class IsInstance(Op):
     error goes where that instruction's errors go.
 
     `cached`: args[1] is a constant - a class whose metaclass is `type`, or a tuple of such. What the answer is then
-    hangs on the object's type as it is and on nothing else, and the site keeps the last one: a word of its own,
-    the type's version and the answer, read in line (docs/87).
+    hangs on the object's type as it is and on nothing else, and the site keeps its cached versions inline (docs/87).
+    `abc_cached`: args[1] is a constant ABCMeta or guarded typing._SpecialGenericAlias with ABC origin; the site
+    caches packed `(abc_counter << 32) | tp_version_tag` words inline.
     """
 
     instr: DecodedInstr
     cached: bool = False
+    abc_cached: bool = False
+    exact_types: tuple[type, ...] = ()
     rep: Rep | None = Rep.BOOL
 
     ARG_REPS = (Rep.REF, Rep.REF)
     MEETS = True
 
     def attrs(self) -> str:
+        if self.abc_cached:
+            return 'abc-cached'
         return 'cached' if self.cached else ''
 
 
@@ -979,6 +1020,7 @@ class CallKnown(Call):
     has_self: bool = False
     is_function: bool = False
     self_known: bool = False
+    is_generator: bool = False
 
     MEETS = True
 
@@ -1033,6 +1075,31 @@ class CallEx(Call):
         if self.virtual:
             return f'@{self.instr.offset} virtual {len(self.args) - 1}'
         return f'@{self.instr.offset}' + (' bound' if self.bound else '')
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class CallMapCtor(Op):
+    """
+    Fused `ctor(map(fn, seq))`: `args` is `[ctor, fn, seq]`, `owned` records which of those 3 stack entries were
+    owned by the consumed 6-slot window (`[ctor, Null, map, Null, fn, seq]`). Dispatches directly to
+    `paal_rt_call_map_ctor`, bypassing `map` / iterator allocation and `partial_vectorcall` / `paal_eval_frame`.
+    """
+
+    instr: DecodedInstr
+    owned: tuple[bool, bool, bool]
+    window_size: int = 6
+    observed: bool = False
+    rep: Rep | None = Rep.REF
+
+    ARG_REPS = (Rep.REF, Rep.REF, Rep.REF)
+    SCRATCH = 3
+
+    @property
+    def window(self) -> int:
+        return self.window_size
+
+    def attrs(self) -> str:
+        return f'@{self.instr.offset}'
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -1174,6 +1241,8 @@ class IsInstanceKnown(Op):
     """
 
     cached: bool = False
+    abc_cached: bool = False
+    exact_types: tuple[type, ...] = ()
     rep: Rep | None = Rep.BOOL
 
     ARG_REPS = (Rep.REF, Rep.REF)
@@ -1181,6 +1250,8 @@ class IsInstanceKnown(Op):
     MEETS = True
 
     def attrs(self) -> str:
+        if self.abc_cached:
+            return 'abc-cached'
         return 'cached' if self.cached else ''
 
 
@@ -1365,7 +1436,7 @@ class StoreDictItem(Op):
 
     ARG_REPS = (Rep.REF, Rep.REF, Rep.REF)
     LEAVES = True
-    MEETS = True
+    SCRATCH = 1
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -1510,6 +1581,68 @@ class VirtualBoundMethod(Op):
     type: type | None = types.MethodType
 
     ARG_REPS = (Rep.REF, Rep.REF)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class VirtualSeqIter(Op):
+    """
+    Escape-analyzed non-escaping top-level sequence iterator (`tuple` or `list`): steals an owned reference to
+    `args[0]` (`seq`) and keeps its index in a promotable local alloca (zero iterator object allocation). Frame slots
+    hold `seq` for GC visibility/unwinding and materialize a real iterator only on cold deopt (`DEOPT_SENTINEL`) paths.
+    """
+
+    kind: type
+    rep: Rep | None = Rep.REF
+
+    ARG_REPS = (Rep.REF,)
+
+    def attrs(self) -> str:
+        return class_name(self.kind)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class GuardListOrTuple(Op):
+    """args[0] is an exact `list` or exact `tuple`; else leave through `state`. Runs no Python."""
+
+    ARG_REPS = (Rep.REF,)
+    LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class VirtualEnumIter(Op):
+    """
+    Escape-analyzed non-escaping top-level `enumerate(seq)` over an exact `list` or `tuple` (`kind`: `list`, `tuple`,
+    or `None` for polymorphic `list | tuple`): steals an owned reference to `args[0]` (`seq`), keeps its index in a
+    promotable register alloca, and exposes the 0-based index via `EnumIdx` without allocating `enumerate`, a sequence
+    iterator, or per-iteration `(i, elem)` 2-tuples. Materializes `enumerate(seq_iter, idx)` only on cold deopt.
+    """
+
+    kind: type | None = None
+    rep: Rep | None = Rep.REF
+
+    ARG_REPS = (Rep.REF,)
+
+    def attrs(self) -> str:
+        return class_name(self.kind) if self.kind is not None else 'list|tuple'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class EnumIdx(Op):
+    """Unboxed 0-based index produced by a `VirtualEnumIter` `ForIter`, loaded from the enum-idx slot."""
+
+    rep: Rep | None = Rep.INT
+    ARG_REPS = ()
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class AbcToken(Op):
+    """Inline load of `_abcmodule_state.abc_invalidation_counter` as an unboxed `Rep.INT` (leaves if >= 2**30)."""
+
+    addr: int
+    rep: Rep | None = Rep.INT
+
+    ARG_REPS = ()
+    LEAVES = True
 
 
 # a bytecode instruction that is one call

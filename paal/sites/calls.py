@@ -82,7 +82,7 @@ def plan_known_calls(
         addr = _rt.code_state_addr(code)
         if not addr:
             continue
-        out[instr.offset] = KnownCall(id(code), addr, expected_self)
+        out[instr.offset] = KnownCall(id(code), addr, expected_self, bool(code.co_flags & 0x2A0))
         keep.append(code)
     return out, keep
 
@@ -164,6 +164,16 @@ def _abc_shortcut() -> tuple[type, int, object] | None:
         token = abc.get_cache_token()
         if isinstance(token, int):
             _rt.abc_setup(abc.ABCMeta, version, check_fn, _abc, data_type, token)
+    sga = getattr(ta, '_SpecialGenericAlias', None)
+    if isinstance(sga, type):
+        sga_ic = getattr(sga, '__instancecheck__', None)
+        sga_sc = getattr(sga, '__subclasscheck__', None)
+        if (
+                type(sga_ic) is types.FunctionType and sga_ic.__module__ == 'typing' and
+                type(sga_sc) is types.FunctionType and sga_sc.__module__ == 'typing' and
+                (sga_ver := _rt.type_version(sga)) != 0
+        ):
+            _rt.sga_setup(sga, sga_ver)
     return abc.ABCMeta, version, check_fn
 
 
