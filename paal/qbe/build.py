@@ -439,7 +439,7 @@ class Builder:
         op = rec.op
         dst = rec.dst
         if dst is None:
-            if not (_OSTOREB <= op <= _OSTORED or op == _OVASTART or op == _OSTLRL):
+            if not (_OSTOREB <= op <= _OSTORED or op in (_OVASTART, _OSTLRL)):
                 self.err('label, instruction or jump expected')
             r = R
             k = KW

@@ -961,18 +961,18 @@ class _Compiler:
                 raise TypeError('casb expected and desired must be compile-time integer constants')
             return Val(self.b.casb(addr, int(exp.cval), int(des.cval)), _BOOL)
         if name == 'mutex_trylock':
-            obj = self._cast(self._eval(node.args[0]), _PTR).v
+            mobj = self._cast(self._eval(node.args[0]), _PTR).v
             moff = _rt.get_ll_layout()['ob_mutex_offset']
-            maddr = self.b.add(obj, moff) if moff else obj
+            maddr = self.b.add(mobj, moff) if moff else mobj
             return Val(self.b.casb(maddr, 0, 1), _BOOL)
         if name == 'mutex_unlock':
-            obj = self._cast(self._eval(node.args[0]), _PTR).v
+            mobj = self._cast(self._eval(node.args[0]), _PTR).v
             moff = _rt.get_ll_layout()['ob_mutex_offset']
-            maddr = self.b.add(obj, moff) if moff else obj
-            ok = self.b.casb(maddr, 1, 0)
+            maddr = self.b.add(mobj, moff) if moff else mobj
+            unlocked = self.b.casb(maddr, 1, 0)
             slow_lbl = self.new_label('munlock_slow')
             done_lbl = self.new_label('munlock_done')
-            self.b.jnz(ok, done_lbl, slow_lbl)
+            self.b.jnz(unlocked, done_lbl, slow_lbl)
             self._cold_depth += 1
             self.open(slow_lbl)
             self.b.call(Const(_resolve_c_symbol('PyMutex_Unlock', self.syms)), [(Ty.L, maddr)], ty=None)
