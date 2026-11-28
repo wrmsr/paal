@@ -41,6 +41,10 @@ class SymbolTable(dict[str, int]):
     """
 
     def __missing__(self, name: str) -> int:
-        addr = cpython_symbol_addr(name)
+        from .ll.stubs import resolve_stub  # noqa: PLC0415
+
+        addr = resolve_stub(name, self)
+        if addr is None:
+            addr = cpython_symbol_addr(name)
         self[name] = addr
         return addr

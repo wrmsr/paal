@@ -107,8 +107,16 @@ class Div(Bin):
     op = 'div'  # signed for integers; IEEE division for d/s
 
 
+class Udiv(Bin):
+    op = 'udiv'  # unsigned integer division
+
+
 class Rem(Bin):
     op = 'rem'  # signed integer remainder
+
+
+class Urem(Bin):
+    op = 'urem'  # unsigned integer remainder
 
 
 class And(Bin):

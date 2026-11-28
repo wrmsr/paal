@@ -830,8 +830,8 @@ class Lowerer(Emitter):
                 for i, a in enumerate(vti.args):
                     b.store(self._val(a), b.add(scratch, 8 * i), ty=Ty.L)
                 tup = check.not_none(b.call(
-                    self.helper('paal_make_tuple_steal'),
-                    [(Ty.L, scratch), (Ty.L, MirConst(len(vti.args)))],
+                    self.helper('ll_make_tuple_steal'),
+                    [(Ty.L, scratch), (Ty.L, MirConst(len(vti.args))), (Ty.L, b.tid)],
                     ty=Ty.L,
                 ))
                 tup_ok = self._cont(cold=True)
@@ -1079,7 +1079,7 @@ class Lowerer(Emitter):
                 sr = b.sr_borrow(self._val(a))
             b.store(sr, b.add(scratch, 8 * i), ty=Ty.L)
         made = check.not_none(b.call(
-            self.helper('paal_make_tuple_steal'), [(Ty.L, scratch), (Ty.L, MirConst(n))], ty=Ty.L))
+            self.helper('ll_make_tuple_steal'), [(Ty.L, scratch), (Ty.L, MirConst(n)), (Ty.L, b.tid)], ty=Ty.L))
         ok = self._cont()
         b.jnz_nonnull(made, ok, self._out_of_memory())
         b.block(ok)
@@ -1198,9 +1198,9 @@ class Lowerer(Emitter):
             b.jnz(live, is_live, done)
             b.block(is_live)
         if rep is Rep.INT:
-            b.call(self.helper('paal_local_int'), [(Ty.L, addr), (Ty.L, raw)], ty=None)
+            b.call(self.helper('ll_local_int'), [(Ty.L, addr), (Ty.L, raw), (Ty.L, b.tid)], ty=None)
         else:
-            b.call(self.helper('paal_local_float'), [(Ty.L, addr), (Ty.D, raw)], ty=None)
+            b.call(self.helper('ll_local_float'), [(Ty.L, addr), (Ty.D, raw), (Ty.L, b.tid)], ty=None)
         b.jmp(done)
         b.block(done)
         return b.load(addr, ty=Ty.L)
@@ -1485,8 +1485,8 @@ class Lowerer(Emitter):
                 b.jnz(valid, inline_ok, slow_dict)
                 b.block(slow_dict, cold=True)
                 lacks = check.not_none(b.call(
-                    self.helper('paal_managed_dict_lacks'),
-                    [(Ty.L, obj), (Ty.L, b.copy(id(op.attr)))],
+                    self.helper('ll_managed_dict_lacks'),
+                    [(Ty.L, obj), (Ty.L, b.copy(id(op.attr))), (Ty.L, b.tid)],
                     ty=Ty.W,
                 ))
                 self._must(lacks, state)
@@ -1521,8 +1521,8 @@ class Lowerer(Emitter):
                 b.block(slow_dict, cold=True)
                 fb_arg: MirValue = b.copy(id(op.default)) if op.has_default else MirConst(0)
                 dres = check.not_none(b.call(
-                    self.helper('paal_load_managed_dict'),
-                    [(Ty.L, obj), (Ty.L, b.copy(id(op.attr))), (Ty.L, fb_arg)],
+                    self.helper('ll_load_managed_dict'),
+                    [(Ty.L, obj), (Ty.L, b.copy(id(op.attr))), (Ty.L, fb_arg), (Ty.L, b.tid)],
                     ty=Ty.L,
                 ))
                 miss_lbl = self._leave(state)
@@ -1967,7 +1967,7 @@ class Lowerer(Emitter):
         back = self._cont(cold=True)
         if op.quiet:
             ran_other = check.not_none(b.call(
-                self.helper('paal_close_sr_check_nofin'), [(Ty.L, ref)], ty=Ty.W))
+                self.helper('ll_close_sr_check_nofin'), [(Ty.L, ref), (Ty.L, b.tid)], ty=Ty.W))
             if leave:
                 b.jmp(left)
             else:

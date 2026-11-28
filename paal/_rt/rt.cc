@@ -30,6 +30,11 @@
 #include "internal/pycore_list.h"                   // _PyListIterObject (get_object_layout)
 #include "internal/pycore_function.h"               // FUNC_VERSION_CLEARED (swap_vectorcalls)
 #include "internal/pycore_pystate.h"                // _PyEval_StopTheWorld (swap_vectorcalls)
+#include "internal/pycore_critical_section.h"       // PyCriticalSection (get_ll_layout)
+#include "internal/pycore_interp_structs.h"         // PyInterpreterState::common_consts (get_ll_layout)
+#include "internal/pycore_intrinsics.h"             // _PyIntrinsics_UnaryFunctions (get_ll_layout)
+#include "internal/pycore_opcode_utils.h"           // MAKE_FUNCTION_ANNOTATE (get_ll_layout)
+#include "internal/pycore_setobject.h"              // _PySet_Dummy (get_ll_layout)
 
 static void paal_cs_note_deopt_site(PaalCodeState *code_state, uint32_t off);  // (defined with the frame entry)
 
@@ -2939,7 +2944,12 @@ paal_rt_call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PySta
                     if (out_list != nullptr) {
                         bool ok = true;
                         for (Py_ssize_t i = 0; ; i++) {
-                            PyObject *item = paal_list_viter_next(seq_obj, i);
+                            PyObject *item = nullptr;
+                            Py_BEGIN_CRITICAL_SECTION(seq_obj);
+                            if (i < PyList_GET_SIZE(seq_obj)) {
+                                item = Py_NewRef(PyList_GET_ITEM(seq_obj, i));
+                            }
+                            Py_END_CRITICAL_SECTION();
                             if (item == nullptr) {
                                 break;
                             }
@@ -4106,6 +4116,226 @@ paal_rt_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("small_int_neg_count", _PY_NSMALLNEGINTS);
     PAAL_LAYOUT("small_int_pos_count", _PY_NSMALLPOSINTS);
 #undef PAAL_LAYOUT
+    return d;
+}
+
+
+// Static CPython struct offsets, sizes, flags, and slot-table addresses for pure-Python MIR intrinsics (paal/ll):
+// computed strictly via offsetof/sizeof against the real 3.14 headers so nothing is hard-coded.
+static PyObject *
+paal_rt_get_ll_layout(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    PyObject *d = PyDict_New();
+    if (d == nullptr) {
+        return nullptr;
+    }
+#define PAAL_LL(name, value) \
+    do { \
+        PyObject *v_ = PyLong_FromUnsignedLongLong(static_cast<unsigned long long>(value)); \
+        if (v_ == nullptr || PyDict_SetItemString(d, name, v_) < 0) { \
+            Py_XDECREF(v_); \
+            Py_DECREF(d); \
+            return nullptr; \
+        } \
+        Py_DECREF(v_); \
+    } while (0)
+#define PAAL_LL_S(name, value) \
+    do { \
+        PyObject *v_ = PyLong_FromLongLong(static_cast<long long>(value)); \
+        if (v_ == nullptr || PyDict_SetItemString(d, name, v_) < 0) { \
+            Py_XDECREF(v_); \
+            Py_DECREF(d); \
+            return nullptr; \
+        } \
+        Py_DECREF(v_); \
+    } while (0)
+    // PyObject / mutex / critical sections
+    PAAL_LL("ob_mutex_offset", offsetof(PyObject, ob_mutex));
+    PAAL_LL("critical_section_size", sizeof(PyCriticalSection));
+    PAAL_LL("none_addr", reinterpret_cast<uintptr_t>(Py_None));
+    PAAL_LL("true_addr", reinterpret_cast<uintptr_t>(Py_True));
+    PAAL_LL("false_addr", reinterpret_cast<uintptr_t>(Py_False));
+    PAAL_LL("not_implemented_addr", reinterpret_cast<uintptr_t>(Py_NotImplemented));
+    // Builtin types
+    PAAL_LL("set_type_addr", reinterpret_cast<uintptr_t>(&PySet_Type));
+    PAAL_LL("frozenset_type_addr", reinterpret_cast<uintptr_t>(&PyFrozenSet_Type));
+    PAAL_LL("complex_type_addr", reinterpret_cast<uintptr_t>(&PyComplex_Type));
+    PAAL_LL("range_type_addr", reinterpret_cast<uintptr_t>(&PyRange_Type));
+    PAAL_LL("enum_type_addr", reinterpret_cast<uintptr_t>(&PyEnum_Type));
+    PAAL_LL("reversed_type_addr", reinterpret_cast<uintptr_t>(&PyReversed_Type));
+    PAAL_LL("memoryview_type_addr", reinterpret_cast<uintptr_t>(&PyMemoryView_Type));
+    // PyTypeObject / slot tables
+    PAAL_LL("type_flags_offset", offsetof(PyTypeObject, tp_flags));
+    PAAL_LL("type_as_number_offset", offsetof(PyTypeObject, tp_as_number));
+    PAAL_LL("type_as_sequence_offset", offsetof(PyTypeObject, tp_as_sequence));
+    PAAL_LL("type_alloc_offset", offsetof(PyTypeObject, tp_alloc));
+    PAAL_LL("type_basicsize_offset", offsetof(PyTypeObject, tp_basicsize));
+    PAAL_LL("type_hash_offset", offsetof(PyTypeObject, tp_hash));
+    PAAL_LL("type_richcompare_offset", offsetof(PyTypeObject, tp_richcompare));
+    PAAL_LL("type_name_offset", offsetof(PyTypeObject, tp_name));
+    PAAL_LL("tpflags_long_subclass", Py_TPFLAGS_LONG_SUBCLASS);
+    PAAL_LL("tpflags_type_subclass", Py_TPFLAGS_TYPE_SUBCLASS);
+    PAAL_LL("tpflags_have_gc", Py_TPFLAGS_HAVE_GC);
+    PAAL_LL("nb_add_offset", offsetof(PyNumberMethods, nb_add));
+    PAAL_LL("nb_subtract_offset", offsetof(PyNumberMethods, nb_subtract));
+    PAAL_LL("nb_multiply_offset", offsetof(PyNumberMethods, nb_multiply));
+    PAAL_LL("nb_floor_divide_offset", offsetof(PyNumberMethods, nb_floor_divide));
+    PAAL_LL("nb_remainder_offset", offsetof(PyNumberMethods, nb_remainder));
+    PAAL_LL("nb_and_offset", offsetof(PyNumberMethods, nb_and));
+    PAAL_LL("nb_or_offset", offsetof(PyNumberMethods, nb_or));
+    PAAL_LL("nb_xor_offset", offsetof(PyNumberMethods, nb_xor));
+    PAAL_LL("nb_lshift_offset", offsetof(PyNumberMethods, nb_lshift));
+    PAAL_LL("nb_rshift_offset", offsetof(PyNumberMethods, nb_rshift));
+    PAAL_LL("nb_negative_offset", offsetof(PyNumberMethods, nb_negative));
+    PAAL_LL("nb_invert_offset", offsetof(PyNumberMethods, nb_invert));
+    PAAL_LL("nb_index_offset", offsetof(PyNumberMethods, nb_index));
+    PAAL_LL("nb_inplace_xor_offset", offsetof(PyNumberMethods, nb_inplace_xor));
+    PAAL_LL("sq_length_offset", offsetof(PySequenceMethods, sq_length));
+    PAAL_LL("sq_repeat_offset", offsetof(PySequenceMethods, sq_repeat));
+    PAAL_LL("long_tp_as_number_addr", reinterpret_cast<uintptr_t>(PyLong_Type.tp_as_number));
+    PAAL_LL("long_tp_richcompare_addr", reinterpret_cast<uintptr_t>(PyLong_Type.tp_richcompare));
+    PAAL_LL("long_tp_hash_addr", reinterpret_cast<uintptr_t>(PyLong_Type.tp_hash));
+    PAAL_LL("long_nb_index_addr", reinterpret_cast<uintptr_t>(PyLong_Type.tp_as_number->nb_index));
+    PAAL_LL("baseobject_tp_hash_addr", reinterpret_cast<uintptr_t>(PyBaseObject_Type.tp_hash));
+    PAAL_LL("baseobject_tp_richcompare_addr", reinterpret_cast<uintptr_t>(PyBaseObject_Type.tp_richcompare));
+    PAAL_LL("type_tp_hash_addr", reinterpret_cast<uintptr_t>(PyType_Type.tp_hash));
+    PAAL_LL("type_tp_richcompare_addr", reinterpret_cast<uintptr_t>(PyType_Type.tp_richcompare));
+    PAAL_LL("tuple_tp_hash_addr", reinterpret_cast<uintptr_t>(PyTuple_Type.tp_hash));
+    PAAL_LL("list_sq_repeat_addr", reinterpret_cast<uintptr_t>(PyList_Type.tp_as_sequence->sq_repeat));
+    PAAL_LL("set_nb_xor_addr", reinterpret_cast<uintptr_t>(PySet_Type.tp_as_number->nb_xor));
+    PAAL_LL("set_nb_inplace_xor_addr", reinterpret_cast<uintptr_t>(PySet_Type.tp_as_number->nb_inplace_xor));
+    // PyLongObject
+    PAAL_LL("long_shift", PyLong_SHIFT);
+    PAAL_LL("long_non_size_bits", _PyLong_NON_SIZE_BITS);
+    // PyBytesObject & PyUnicodeObject
+    PAAL_LL("bytes_sval_offset", offsetof(PyBytesObject, ob_sval));
+    PAAL_LL("unicode_hash_offset", offsetof(PyASCIIObject, hash));
+    PAAL_LL("unicode_compact_size", sizeof(PyCompactUnicodeObject));
+    PAAL_LL("unicode_data_offset", offsetof(PyUnicodeObject, data.any));
+    {
+        PyASCIIObject kind_mask_o{};
+        kind_mask_o.state.kind = 7;
+        PyASCIIObject kind_1_o{};
+        kind_1_o.state.kind = PyUnicode_1BYTE_KIND;
+        PyASCIIObject kind_2_o{};
+        kind_2_o.state.kind = PyUnicode_2BYTE_KIND;
+        PyASCIIObject kind_4_o{};
+        kind_4_o.state.kind = PyUnicode_4BYTE_KIND;
+        PyASCIIObject compact_o{};
+        compact_o.state.compact = 1;
+        PyASCIIObject ascii_o{};
+        ascii_o.state.ascii = 1;
+        uint32_t km = 0, k1 = 0, k2 = 0, k4 = 0, cb = 0, ab = 0;
+        memcpy(&km, &kind_mask_o.state, sizeof km);
+        memcpy(&k1, &kind_1_o.state, sizeof k1);
+        memcpy(&k2, &kind_2_o.state, sizeof k2);
+        memcpy(&k4, &kind_4_o.state, sizeof k4);
+        memcpy(&cb, &compact_o.state, sizeof cb);
+        memcpy(&ab, &ascii_o.state, sizeof ab);
+        PAAL_LL("unicode_kind_mask", km);
+        PAAL_LL("unicode_kind_1byte", k1);
+        PAAL_LL("unicode_kind_2byte", k2);
+        PAAL_LL("unicode_kind_4byte", k4);
+        PAAL_LL("unicode_compact_bit", cb);
+        PAAL_LL("unicode_ascii_bit", ab);
+    }
+    // PyDictObject / PyDictKeysObject / PyDictValues / entries
+    PAAL_LL("dict_values_offset", offsetof(PyDictObject, ma_values));
+    PAAL_LL("dict_watcher_tag_offset", offsetof(PyDictObject, _ma_watcher_tag));
+    PAAL_LL("dict_watcher_mask", DICT_WATCHER_MASK);
+    PAAL_LL("dictkeys_refcnt_offset", offsetof(PyDictKeysObject, dk_refcnt));
+    PAAL_LL("dictkeys_log2_size_offset", offsetof(PyDictKeysObject, dk_log2_size));
+    PAAL_LL("dictkeys_log2_index_bytes_offset", offsetof(PyDictKeysObject, dk_log2_index_bytes));
+    PAAL_LL("dictkeys_kind_offset", offsetof(PyDictKeysObject, dk_kind));
+    PAAL_LL("dictkeys_usable_offset", offsetof(PyDictKeysObject, dk_usable));
+    PAAL_LL("dictkeys_nentries_offset", offsetof(PyDictKeysObject, dk_nentries));
+    PAAL_LL("dictkeys_indices_offset", offsetof(PyDictKeysObject, dk_indices));
+    PAAL_LL("dict_keys_general", DICT_KEYS_GENERAL);
+    PAAL_LL("dict_keys_unicode", DICT_KEYS_UNICODE);
+    PAAL_LL("dict_keys_split", DICT_KEYS_SPLIT);
+    PAAL_LL_S("dkix_empty", DKIX_EMPTY);
+    PAAL_LL_S("dkix_dummy", DKIX_DUMMY);
+    PAAL_LL("dict_key_entry_size", sizeof(PyDictKeyEntry));
+    PAAL_LL("dict_key_entry_hash_offset", offsetof(PyDictKeyEntry, me_hash));
+    PAAL_LL("dict_key_entry_key_offset", offsetof(PyDictKeyEntry, me_key));
+    PAAL_LL("dict_key_entry_value_offset", offsetof(PyDictKeyEntry, me_value));
+    PAAL_LL("dict_unicode_entry_size", sizeof(PyDictUnicodeEntry));
+    PAAL_LL("dict_unicode_entry_key_offset", offsetof(PyDictUnicodeEntry, me_key));
+    PAAL_LL("dict_unicode_entry_value_offset", offsetof(PyDictUnicodeEntry, me_value));
+    PAAL_LL("dictvalues_capacity_offset", offsetof(PyDictValues, capacity));
+    PAAL_LL("dictvalues_size_offset", offsetof(PyDictValues, size));
+    PAAL_LL("dictvalues_valid_offset", offsetof(PyDictValues, valid));
+    PAAL_LL("dictvalues_values_offset", offsetof(PyDictValues, values));
+    PAAL_LL_S("managed_dict_offset", MANAGED_DICT_OFFSET);
+    // PySetObject / setentry
+    PAAL_LL("set_fill_offset", offsetof(PySetObject, fill));
+    PAAL_LL("set_mask_offset", offsetof(PySetObject, mask));
+    PAAL_LL("set_table_offset", offsetof(PySetObject, table));
+    PAAL_LL("setentry_size", sizeof(setentry));
+    PAAL_LL("setentry_key_offset", offsetof(setentry, key));
+    PAAL_LL("setentry_hash_offset", offsetof(setentry, hash));
+    PAAL_LL("set_dummy_addr", reinterpret_cast<uintptr_t>(_PySet_Dummy));
+    // Py_buffer & PyMemoryViewObject
+    PAAL_LL("pybuffer_size", sizeof(Py_buffer));
+    PAAL_LL("pybuffer_buf_offset", offsetof(Py_buffer, buf));
+    PAAL_LL("pybuffer_len_offset", offsetof(Py_buffer, len));
+    PAAL_LL("pybuffer_itemsize_offset", offsetof(Py_buffer, itemsize));
+    PAAL_LL("pybuffer_readonly_offset", offsetof(Py_buffer, readonly));
+    PAAL_LL("pybuffer_format_offset", offsetof(Py_buffer, format));
+    PAAL_LL("pybuf_format", PyBUF_FORMAT);
+    PAAL_LL("pybuf_writable", PyBUF_WRITABLE);
+    PAAL_LL("memoryview_flags_offset", offsetof(PyMemoryViewObject, flags));
+    PAAL_LL("memoryview_released_flag", _Py_MEMORYVIEW_RELEASED);
+    PAAL_LL("memoryview_ndim_offset", offsetof(PyMemoryViewObject, view.ndim));
+    PAAL_LL("memoryview_shape_offset", offsetof(PyMemoryViewObject, view.shape));
+    PAAL_LL("list_allocated_offset", offsetof(PyListObject, allocated));
+    // Frames, codes, functions, thread/exception state, descriptors & runtime tables (Wave 5A)
+    PAAL_LL("frame_executable_offset", offsetof(_PyInterpreterFrame, f_executable));
+    PAAL_LL("frame_locals_offset", offsetof(_PyInterpreterFrame, f_locals));
+    PAAL_LL("code_consts_offset", offsetof(PyCodeObject, co_consts));
+    PAAL_LL("code_names_offset", offsetof(PyCodeObject, co_names));
+    PAAL_LL("code_localsplusnames_offset", offsetof(PyCodeObject, co_localsplusnames));
+    PAAL_LL("code_nlocalsplus_offset", offsetof(PyCodeObject, co_nlocalsplus));
+    PAAL_LL("code_flags_offset", offsetof(PyCodeObject, co_flags));
+    PAAL_LL("code_version_offset", offsetof(PyCodeObject, co_version));
+    PAAL_LL("function_qualname_offset", offsetof(PyFunctionObject, func_qualname));
+    PAAL_LL("tstate_exc_info_offset", offsetof(PyThreadState, exc_info));
+    PAAL_LL("exc_item_value_offset", offsetof(_PyErr_StackItem, exc_value));
+    PAAL_LL("exc_item_prev_offset", offsetof(_PyErr_StackItem, previous_item));
+    PAAL_LL("interp_common_consts_offset", offsetof(PyInterpreterState, common_consts));
+    PAAL_LL("type_iter_offset", offsetof(PyTypeObject, tp_iter));
+    PAAL_LL("type_as_async_offset", offsetof(PyTypeObject, tp_as_async));
+    PAAL_LL("type_call_offset", offsetof(PyTypeObject, tp_call));
+    PAAL_LL("async_aiter_offset", offsetof(PyAsyncMethods, am_aiter));
+    PAAL_LL("async_anext_offset", offsetof(PyAsyncMethods, am_anext));
+    PAAL_LL("wrapper_descr_type_addr", reinterpret_cast<uintptr_t>(&PyWrapperDescr_Type));
+    PAAL_LL("wrapper_descr_owner_offset", offsetof(PyWrapperDescrObject, d_common.d_type));
+    PAAL_LL("baseobject_type_addr", reinterpret_cast<uintptr_t>(&PyBaseObject_Type));
+    PAAL_LL("gen_type_addr", reinterpret_cast<uintptr_t>(&PyGen_Type));
+    PAAL_LL("coro_type_addr", reinterpret_cast<uintptr_t>(&PyCoro_Type));
+    PAAL_LL("float_type_addr", reinterpret_cast<uintptr_t>(&PyFloat_Type));
+    PAAL_LL("type_tp_call_addr", reinterpret_cast<uintptr_t>(PyType_Type.tp_call));
+    PAAL_LL("tpflags_base_exc_subclass", Py_TPFLAGS_BASE_EXC_SUBCLASS);
+    PAAL_LL("make_function_annotate", MAKE_FUNCTION_ANNOTATE);
+    PAAL_LL("co_coro_mask", CO_COROUTINE | CO_ITERABLE_COROUTINE);
+    PAAL_LL("intrinsic_func1_info_size", sizeof(intrinsic_func1_info));
+    PAAL_LL("intrinsic_func1_func_offset", offsetof(intrinsic_func1_info, func));
+    PAAL_LL("conversion_funcs_addr", reinterpret_cast<uintptr_t>(_PyEval_ConversionFuncs));
+    PAAL_LL("intrinsics_unary_addr", reinterpret_cast<uintptr_t>(_PyIntrinsics_UnaryFunctions));
+    PAAL_LL("func_attr_offsets_addr", reinterpret_cast<uintptr_t>(_Py_FunctionAttributeOffsets));
+    PAAL_LL("sizeof_int", sizeof(int));
+    PAAL_LL("sizeof_long", sizeof(long));
+    PAAL_LL("sizeof_longlong", sizeof(long long));
+    PAAL_LL("sizeof_short", sizeof(short));
+    PAAL_LL_S("int_min", INT_MIN);
+    PAAL_LL_S("int_max", INT_MAX);
+    PAAL_LL_S("long_min", LONG_MIN);
+    PAAL_LL_S("long_max", LONG_MAX);
+#undef PAAL_LL_S
+#undef PAAL_LL
     return d;
 }
 
@@ -5786,6 +6016,8 @@ static PyMethodDef paal_rt_methods[] = {
      PyDoc_STR("Return the PyTypeObject layout (tp_version_tag offset, managed-dict flag) for the method cache.")},
     {"get_object_layout", paal_rt_get_object_layout, METH_NOARGS,
      PyDoc_STR("Return the PyObject refcount / _PyStackRef / frame layout the inlined CPython internals use.")},
+    {"get_ll_layout", paal_rt_get_ll_layout, METH_NOARGS,
+     PyDoc_STR("Return CPython struct offsets, sizes, and slot addresses for pure-Python MIR intrinsics (paal/ll).")},
     {"get_entry_layout", paal_rt_get_entry_layout, METH_NOARGS,
      PyDoc_STR("The offsets and constants a direct entry reads, from this build's headers (docs/80).")},
     {"get_rote_layout", paal_rt_get_rote_layout, METH_NOARGS,

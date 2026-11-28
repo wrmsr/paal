@@ -254,7 +254,8 @@ def _weakref_get(e: Emitter, op: WeakrefGet) -> MirValue | None:
 def _weakref_new(e: Emitter, op: WeakrefNew) -> MirValue | None:
     b = e.b
     state = check.not_none(op.state)
-    ref = check.not_none(b.call(e.helper('paal_weakref_new'), [(Ty.L, e.obj(op.args[0]))], ty=Ty.L))
+    ref = check.not_none(b.call(
+        e.helper('PyWeakref_NewRef'), [(Ty.L, e.obj(op.args[0])), (Ty.L, MirConst(0))], ty=Ty.L))
     ok, err = e.cont(), e.cont(cold=True)
     b.jnz_nonnull(ref, ok, err)
     b.block(err, cold=True)

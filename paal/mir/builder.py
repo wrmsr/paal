@@ -33,6 +33,8 @@ from .nodes import Store
 from .nodes import Sub
 from .nodes import Temp
 from .nodes import Ty
+from .nodes import Udiv
+from .nodes import Urem
 from .nodes import Value
 from .nodes import Xor
 
@@ -62,6 +64,10 @@ class FunctionBuilder:
     @property
     def fn(self) -> Function:
         return self._fn
+
+    @property
+    def cur_block(self) -> Block | None:
+        return self._cur
 
     def param(self, name: str) -> Temp:
         return self._params[name]
@@ -145,9 +151,19 @@ class FunctionBuilder:
         self._emit(Div(d, ty, as_value(lhs), as_value(rhs)))
         return d
 
+    def udiv(self, lhs: Value | int, rhs: Value | int, *, ty: Ty = Ty.L) -> Temp:
+        d = self.tmp()
+        self._emit(Udiv(d, ty, as_value(lhs), as_value(rhs)))
+        return d
+
     def rem(self, lhs: Value | int, rhs: Value | int, *, ty: Ty = Ty.L) -> Temp:
         d = self.tmp()
         self._emit(Rem(d, ty, as_value(lhs), as_value(rhs)))
+        return d
+
+    def urem(self, lhs: Value | int, rhs: Value | int, *, ty: Ty = Ty.L) -> Temp:
+        d = self.tmp()
+        self._emit(Urem(d, ty, as_value(lhs), as_value(rhs)))
         return d
 
     def and_(self, lhs: Value | int, rhs: Value | int, *, ty: Ty = Ty.L) -> Temp:

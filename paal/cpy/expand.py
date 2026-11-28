@@ -436,7 +436,11 @@ class Expander:
 
     def run(self) -> Function:
         out = Function(self._fn.name, self._fn.ret, list(self._fn.params), meta=dict(self._fn.meta))
+        # Track which expanded sub-blocks belong to each original block so incoming Phi predecessor labels stay exact
+        # whenever a Macro expansion splits a predecessor block.
+        orig_spans: list[tuple[str, int, int]] = []
         for blk in self._fn.blocks:
+            span_start = len(self._blocks)
             self._heading = None
             self.open(blk.label, cold=blk.cold, loop=blk.loop)
             term = blk.term
@@ -481,6 +485,49 @@ class Expander:
                     self.emit(inst)
             if term is not None:
                 self.cur.term = term
+            orig_spans.append((blk.label, span_start, len(self._blocks)))
+
+        # Rewrite any pre-existing Phi incoming labels whose predecessor block was split during expansion.
+        orig_phi_ids = {id(inst) for blk in self._fn.blocks for inst in blk.insts if isinstance(inst, Phi)}
+        orig_labels = {blk.label for blk in self._fn.blocks}
+        split_edges: dict[tuple[str, str], list[str]] = {}
+        for orig_lbl, s, e in orig_spans:
+            if e - s <= 1:
+                continue
+            for sb in self._blocks[s:e]:
+                t = sb.term
+                if isinstance(t, Jmp):
+                    if t.target in orig_labels:
+                        split_edges.setdefault((orig_lbl, t.target), []).append(sb.label)
+                elif isinstance(t, Jnz):
+                    if t.if_true in orig_labels:
+                        split_edges.setdefault((orig_lbl, t.if_true), []).append(sb.label)
+                    if t.if_false != t.if_true and t.if_false in orig_labels:
+                        split_edges.setdefault((orig_lbl, t.if_false), []).append(sb.label)
+        if split_edges and orig_phi_ids:
+            for sb in self._blocks:
+                if sb.label not in orig_labels:
+                    continue
+                for i, inst in enumerate(sb.insts):
+                    if isinstance(inst, Comment):
+                        continue
+                    if not isinstance(inst, Phi):
+                        break
+                    if id(inst) not in orig_phi_ids:
+                        continue
+                    changed = False
+                    new_inc: list[tuple[str, Value]] = []
+                    for pred_lbl, val in inst.incoming:
+                        repl = split_edges.get((pred_lbl, sb.label))
+                        if repl is not None:
+                            changed = True
+                            for rl in repl:
+                                new_inc.append((rl, val))
+                        else:
+                            new_inc.append((pred_lbl, val))
+                    if changed:
+                        sb.insts[i] = Phi(inst.dst, inst.ty, tuple(new_inc))
+
         out.blocks = self._blocks
         return out
 

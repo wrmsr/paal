@@ -1,0 +1,640 @@
+"""
+Pure-Python MIR intrinsics for sequences (`tuple`, `list`, `str`, `bytes`, `array.array`, `len`).
+
+Replaces `paal_tuple_item`, `paal_list_item`, `paal_str_item`, `paal_bytes_item`, `paal_str_slice`, `paal_bytes_eq`,
+`paal_bytes_concat`, `paal_list_slice`, `paal_list_repeat`, `paal_list_extend_seq`, `paal_list_viter_next`,
+`paal_list_append_steal`, `paal_fast_len`, `paal_array_get_double`, `paal_array_set_double`, `paal_array_get_int`,
+`paal_array_set_int`, `paal_store_subscr_list_int`, `paal_store_subscr_list_int_keep`, and `paal_unpack_list` from
+`helpers.cc`.
+"""
+from .compiler import StubRegistry
+from .layouts import LL
+from .layouts import OBJ
+from .layouts import PyBuffer
+from .layouts import PyBytes
+from .layouts import PyDict
+from .layouts import PyList
+from .layouts import PyMemoryView
+from .layouts import PyObj
+from .layouts import PySet
+from .layouts import PyTuple
+from .layouts import PyUnicode
+from .layouts import PyVarObj
+from .types import NULL
+from .types import atomic_load_ptr_acquire
+from .types import atomic_store_ptr_release
+from .types import bool_
+from .types import call_ptr
+from .types import cpy
+from .types import decref
+from .types import f64
+from .types import i32
+from .types import i64
+from .types import incref
+from .types import load_f64
+from .types import load_i8
+from .types import load_i16
+from .types import load_i32
+from .types import load_i64
+from .types import load_ptr
+from .types import load_u8
+from .types import load_u16
+from .types import load_u32
+from .types import mir_fn
+from .types import mir_inline
+from .types import ptr
+from .types import rt
+from .types import sr
+from .types import sr_as_obj_steal
+from .types import sr_try_new_compare_strong
+from .types import stack_alloc
+from .types import store_f64
+from .types import store_i32
+from .types import store_i64
+from .types import store_ptr
+from .types import store_sr
+from .types import u8
+from .types import u32
+from .types import u64
+from .types import unlikely
+
+
+##
+# Layout & type constants
+
+
+LIST_TYPE_ADDR: int = OBJ.list_type_addr
+TUPLE_TYPE_ADDR: int = OBJ.tuple_type_addr
+BYTES_TYPE_ADDR: int = OBJ.bytes_type_addr
+BYTEARRAY_TYPE_ADDR: int = OBJ.bytearray_type_addr
+UNICODE_TYPE_ADDR: int = OBJ.unicode_type_addr
+DICT_TYPE_ADDR: int = OBJ.dict_type_addr
+SET_TYPE_ADDR: int = LL['set_type_addr']
+FROZENSET_TYPE_ADDR: int = LL['frozenset_type_addr']
+MEMORYVIEW_TYPE_ADDR: int = LL['memoryview_type_addr']
+
+OB_MUTEX_OFF: int = LL['ob_mutex_offset']
+CS_SIZE: int = LL['critical_section_size']
+GC_BITS_SHARED: int = OBJ.gc_bits_shared
+IMMORTAL_LOCAL: int = OBJ.immortal_refcnt_local
+LIST_SQ_REPEAT: int = LL['list_sq_repeat_addr']
+
+ASCII_OBJECT_SIZE: int = OBJ.ascii_object_size
+ASCII_STRINGS_ADDR: int = OBJ.ascii_strings_addr
+ASCII_STRINGS_STRIDE: int = OBJ.ascii_strings_stride
+UNICODE_COMPACT_SIZE: int = LL['unicode_compact_size']
+UNICODE_COMPACT_BIT: int = LL['unicode_compact_bit']
+UNICODE_ASCII_BIT: int = LL['unicode_ascii_bit']
+UNICODE_KIND_MASK: int = LL['unicode_kind_mask']
+UNICODE_KIND_1BYTE: int = LL['unicode_kind_1byte']
+UNICODE_KIND_2BYTE: int = LL['unicode_kind_2byte']
+EMPTY_STR_ADDR: int = id('')
+
+BYTES_SVAL_OFF: int = LL['bytes_sval_offset']
+PY_SSIZE_T_MAX: int = (1 << 63) - 1
+
+PYBUFFER_SIZE: int = LL['pybuffer_size']
+PYBUF_FORMAT: int = LL['pybuf_format']
+PYBUF_WRITABLE: int = LL['pybuf_writable']
+MEMORYVIEW_RELEASED_FLAG: int = LL['memoryview_released_flag']
+
+SIZEOF_INT: int = LL['sizeof_int']
+SIZEOF_LONG: int = LL['sizeof_long']
+SIZEOF_LONGLONG: int = LL['sizeof_longlong']
+SIZEOF_SHORT: int = LL['sizeof_short']
+INT_MIN: int = LL['int_min']
+INT_MAX: int = LL['int_max']
+LONG_MIN: int = LL['long_min']
+LONG_MAX: int = LL['long_max']
+COMPACT_INT_LIMIT: int = 1 << 30
+
+CH_d: int = ord('d')
+CH_i: int = ord('i')
+CH_l: int = ord('l')
+CH_q: int = ord('q')
+CH_h: int = ord('h')
+CH_b: int = ord('b')
+CH_B: int = ord('B')
+CH_H: int = ord('H')
+CH_I: int = ord('I')
+
+
+##
+# Inline hot-path indexing helpers (emitted straight into caller MIR with zero C calls)
+
+
+@mir_inline
+def tuple_item_inline(tup: ptr, idx: i64) -> ptr:
+    t = PyTuple(tup)
+    sz: i64 = t.ob_size
+    if idx < 0:
+        idx += sz
+    if unlikely(u64(idx) >= u64(sz)):
+        return NULL
+    return t.ob_item[idx]
+
+
+@mir_inline
+def bytes_item_inline(b_obj: ptr, idx: i64) -> i64:
+    b = PyBytes(b_obj)
+    sz: i64 = b.ob_size
+    if idx < 0:
+        idx += sz
+    if unlikely(u64(idx) >= u64(sz)):
+        return -1
+    return i64(b.ob_sval[idx])
+
+
+##
+# Compiled immortal stubs: indexing, slicing, bytes, list ops
+
+
+@mir_fn
+def ll_list_item(lst: ptr, idx: i64, tid: u64) -> ptr:
+    l_obj = PyList(lst)
+    if unlikely(l_obj.ob_tid != tid and (l_obj.ob_gc_bits & GC_BITS_SHARED) == 0):
+        return NULL
+    sz: i64 = l_obj.ob_size
+    if idx < 0:
+        idx += sz
+    if unlikely(u64(idx) >= u64(sz)):
+        return NULL
+    items: ptr = atomic_load_ptr_acquire(lst + OBJ.list_items_offset)
+    if unlikely(items == NULL):
+        return NULL
+    cap: i64 = load_i64(items, -8)
+    if unlikely(u64(idx) >= u64(cap)):
+        return NULL
+    slot: ptr = items + idx * 8
+    obj: ptr = atomic_load_ptr_acquire(slot)
+    if unlikely(obj == NULL):
+        return NULL
+    return sr_try_new_compare_strong(slot, obj, tid)
+
+
+@mir_fn
+def paal_str_item(s: ptr, idx: i64) -> ptr:
+    u = PyUnicode(s)
+    sz: i64 = u.length
+    if idx < 0:
+        idx += sz
+    if unlikely(u64(idx) >= u64(sz)):
+        return NULL
+    st: u32 = u.state
+    data: ptr = NULL
+    if (st & UNICODE_COMPACT_BIT) != 0:
+        if (st & UNICODE_ASCII_BIT) != 0:
+            data = s + ASCII_OBJECT_SIZE
+        else:
+            data = s + UNICODE_COMPACT_SIZE
+    else:
+        data = u.data_any
+    kind: u32 = st & UNICODE_KIND_MASK
+    ch: u32 = 0
+    if kind == UNICODE_KIND_1BYTE:
+        ch = u32(load_u8(data, idx))
+    elif kind == UNICODE_KIND_2BYTE:
+        ch = u32(load_u16(data, idx * 2))
+    else:
+        ch = load_u32(data, idx * 4)
+    if ch < 128:
+        return ASCII_STRINGS_ADDR + i64(ch) * ASCII_STRINGS_STRIDE
+    made: ptr = cpy.PyUnicode_FromOrdinal(i32(ch))
+    if unlikely(made == NULL):
+        cpy.PyErr_Clear()
+    return made
+
+
+@mir_fn
+def paal_str_slice(s: ptr, start: i64, stop: i64) -> ptr:
+    n: i64 = PyUnicode(s).length
+    if start < 0:
+        start += n
+        if start < 0:
+            start = 0
+    elif start > n:
+        start = n
+    if stop < 0:
+        stop += n
+        if stop < 0:
+            stop = 0
+    elif stop > n:
+        stop = n
+    if stop <= start:
+        return EMPTY_STR_ADDR
+    return cpy.PyUnicode_Substring(s, start, stop)
+
+
+@mir_fn
+def paal_bytes_eq(a: ptr, b: ptr) -> i32:
+    if a == b:
+        return 1
+    n: i64 = PyBytes(a).ob_size
+    if n != PyBytes(b).ob_size:
+        return 0
+    if n == 0:
+        return 1
+    return 1 if cpy.memcmp(a + BYTES_SVAL_OFF, b + BYTES_SVAL_OFF, u64(n)) == 0 else 0
+
+
+@mir_fn
+def paal_bytes_concat(a: ptr, b: ptr) -> ptr:
+    na: i64 = PyBytes(a).ob_size
+    nb: i64 = PyBytes(b).ob_size
+    if na == 0:
+        cpy.Py_IncRef(b)
+        return b
+    if nb == 0:
+        cpy.Py_IncRef(a)
+        return a
+    if unlikely(na > PY_SSIZE_T_MAX - nb):
+        return NULL
+    out: ptr = cpy.PyBytes_FromStringAndSize(NULL, na + nb)
+    if unlikely(out == NULL):
+        return NULL
+    dst: ptr = out + BYTES_SVAL_OFF
+    cpy.memcpy(dst, a + BYTES_SVAL_OFF, u64(na))
+    cpy.memcpy(dst + na, b + BYTES_SVAL_OFF, u64(nb))
+    return out
+
+
+@mir_fn
+def paal_list_slice(lst: ptr, start: i64, stop: i64, none_mask: i32) -> ptr:
+    cs: ptr = stack_alloc(CS_SIZE)
+    cpy.PyCriticalSection_Begin(cs, lst)
+    l_obj = PyList(lst)
+    n: i64 = l_obj.ob_size
+    lo: i64 = 0 if (none_mask & 1) != 0 else start
+    hi: i64 = n if (none_mask & 2) != 0 else stop
+    if lo < 0:
+        lo += n
+        if lo < 0:
+            lo = 0
+    elif lo > n:
+        lo = n
+    if hi < 0:
+        hi += n
+        if hi < 0:
+            hi = 0
+    elif hi > n:
+        hi = n
+    if hi < lo:
+        hi = lo
+    cnt: i64 = hi - lo
+    res: ptr = cpy.PyList_New(cnt)
+    if res != NULL and cnt > 0:
+        src: ptr = l_obj.ob_item
+        dst: ptr = PyList(res).ob_item
+        i: i64 = 0
+        while i < cnt:
+            elem: ptr = load_ptr(src, (lo + i) * 8)
+            cpy.Py_IncRef(elem)
+            store_ptr(dst, i * 8, elem)
+            i += 1
+    cpy.PyCriticalSection_End(cs)
+    return res
+
+
+@mir_fn
+def ll_list_repeat(lst: ptr, n: i64, tid: u64) -> ptr:
+    l_obj = PyList(lst)
+    if unlikely(l_obj.ob_type != LIST_TYPE_ADDR):
+        return NULL
+    if n <= 0:
+        out0: ptr = cpy.PyList_New(0)
+        if unlikely(out0 == NULL):
+            cpy.PyErr_Clear()
+        return out0
+    owned: bool_ = l_obj.ob_tid == tid and (l_obj.ob_gc_bits & GC_BITS_SHARED) == 0
+    if not owned:
+        if unlikely(rt.paal_mutex_trylock(lst) == 0):
+            return NULL
+    sz: i64 = l_obj.ob_size
+    if sz == 1:
+        elem: ptr = load_ptr(l_obj.ob_item)
+        incref(elem, tid)
+        if not owned:
+            cpy.PyMutex_Unlock(lst + OB_MUTEX_OFF)
+        out: ptr = cpy.PyList_New(n)
+        if unlikely(out == NULL):
+            decref(elem, tid)
+            cpy.PyErr_Clear()
+            return NULL
+        items: ptr = PyList(out).ob_item
+        if PyObj(elem).ob_ref_local == IMMORTAL_LOCAL:
+            i: i64 = 0
+            while i < n:
+                store_ptr(items, i * 8, elem)
+                i += 1
+        else:
+            store_ptr(items, 0, elem)
+            j: i64 = 1
+            while j < n:
+                incref(elem, tid)
+                store_ptr(items, j * 8, elem)
+                j += 1
+        return out
+    if not owned:
+        cpy.PyMutex_Unlock(lst + OB_MUTEX_OFF)
+    slow: ptr = call_ptr(LIST_SQ_REPEAT, ptr, (ptr, lst), (i64, n))
+    if unlikely(slow == NULL):
+        cpy.PyErr_Clear()
+    return slow
+
+
+@mir_fn
+def paal_list_extend_seq(lst: ptr, seq: ptr) -> i32:
+    tp: ptr = PyObj(seq).ob_type
+    if tp in (TUPLE_TYPE_ADDR, LIST_TYPE_ADDR):
+        if PyVarObj(seq).ob_size == 0:
+            return 0
+        return cpy.PyList_Extend(lst, seq)
+    return 1
+
+
+@mir_fn
+def paal_list_viter_next(lst: ptr, idx: i64) -> ptr:
+    if unlikely(idx < 0):
+        return NULL
+    cs: ptr = stack_alloc(CS_SIZE)
+    cpy.PyCriticalSection_Begin(cs, lst)
+    l_obj = PyList(lst)
+    item: ptr = NULL
+    if idx < l_obj.ob_size:
+        item = load_ptr(l_obj.ob_item, idx * 8)
+        cpy.Py_IncRef(item)
+    cpy.PyCriticalSection_End(cs)
+    return item
+
+
+@mir_fn
+def ll_list_append_steal(lst: ptr, item: sr, tid: u64) -> i32:
+    obj: ptr = sr_as_obj_steal(item, tid)
+    l_obj = PyList(lst)
+    if (
+            l_obj.ob_tid == tid
+            and l_obj.ob_ref_local == u32(1)
+            and l_obj.ob_ref_shared == 0
+            and load_u8(lst, OB_MUTEX_OFF) == u8(0)
+    ):
+        # Uniquely owned by the current thread and unlocked: sole reference in the process, so no lock is needed.
+        sz0: i64 = l_obj.ob_size
+        if sz0 < l_obj.allocated:
+            store_ptr(l_obj.ob_item, sz0 * 8, obj)
+            l_obj.ob_size = sz0 + 1
+            return 0
+        return cpy.PyList_AppendTakeRefListResize(lst, obj)
+    if rt.paal_mutex_trylock(lst) != 0:
+        sz: i64 = l_obj.ob_size
+        if sz < l_obj.allocated:
+            atomic_store_ptr_release(l_obj.ob_item + sz * 8, obj)
+            l_obj.ob_size = sz + 1
+            cpy.PyMutex_Unlock(lst + OB_MUTEX_OFF)
+            return 0
+        rc_r: i32 = cpy.PyList_AppendTakeRefListResize(lst, obj)
+        cpy.PyMutex_Unlock(lst + OB_MUTEX_OFF)
+        return rc_r
+    rc: i32 = cpy.PyList_Append(lst, obj)
+    decref(obj, tid)
+    return rc
+
+
+@mir_fn
+def paal_store_subscr_list_int(lst: ptr, idx: i64, val: ptr) -> i32:
+    if unlikely(rt.paal_mutex_trylock(lst) == 0):
+        return 0
+    l_obj = PyList(lst)
+    if unlikely(u64(idx) >= u64(l_obj.ob_size)):
+        cpy.PyMutex_Unlock(lst + OB_MUTEX_OFF)
+        return 0
+    slot: ptr = l_obj.ob_item + idx * 8
+    old: ptr = load_ptr(slot)
+    cpy.Py_IncRef(val)
+    atomic_store_ptr_release(slot, val)
+    cpy.PyMutex_Unlock(lst + OB_MUTEX_OFF)
+    cpy.Py_DecRef(old)
+    return 1
+
+
+@mir_fn
+def ll_store_subscr_list_int_keep(lst: ptr, idx: i64, val: sr, tid: u64) -> ptr:
+    l_obj = PyList(lst)
+    if (
+            l_obj.ob_tid == tid
+            and l_obj.ob_ref_local == u32(1)
+            and l_obj.ob_ref_shared == 0
+            and load_u8(lst, OB_MUTEX_OFF) == u8(0)
+    ):
+        sz0: i64 = l_obj.ob_size
+        if idx < 0:
+            idx += sz0
+        if unlikely(u64(idx) >= u64(sz0)):
+            return NULL
+        slot0: ptr = l_obj.ob_item + idx * 8
+        old0: ptr = load_ptr(slot0)
+        store_ptr(slot0, sr_as_obj_steal(val, tid))
+        return old0
+    if unlikely(rt.paal_mutex_trylock(lst) == 0):
+        return NULL
+    sz: i64 = l_obj.ob_size
+    if idx < 0:
+        idx += sz
+    if unlikely(u64(idx) >= u64(sz)):
+        cpy.PyMutex_Unlock(lst + OB_MUTEX_OFF)
+        return NULL
+    slot: ptr = l_obj.ob_item + idx * 8
+    old: ptr = load_ptr(slot)
+    new_obj: ptr = sr_as_obj_steal(val, tid)
+    atomic_store_ptr_release(slot, new_obj)
+    cpy.PyMutex_Unlock(lst + OB_MUTEX_OFF)
+    return old
+
+
+@mir_fn
+def paal_unpack_list(lst: ptr, n: i64, out: ptr) -> i32:
+    if unlikely(rt.paal_mutex_trylock(lst) == 0):
+        return 0
+    l_obj = PyList(lst)
+    if unlikely(l_obj.ob_size != n):
+        cpy.PyMutex_Unlock(lst + OB_MUTEX_OFF)
+        return 0
+    items: ptr = l_obj.ob_item
+    i: i64 = n
+    o: i64 = 0
+    while i > 0:
+        i -= 1
+        elem: ptr = load_ptr(items, i * 8)
+        store_sr(out, o * 8, rt.paal_sr_new(elem))
+        o += 1
+    cpy.PyMutex_Unlock(lst + OB_MUTEX_OFF)
+    return 1
+
+
+@mir_fn
+def paal_fast_len(obj: ptr) -> i64:
+    tp: ptr = PyObj(obj).ob_type
+    if tp in (LIST_TYPE_ADDR, TUPLE_TYPE_ADDR, BYTES_TYPE_ADDR, BYTEARRAY_TYPE_ADDR):
+        return PyVarObj(obj).ob_size
+    if tp == UNICODE_TYPE_ADDR:
+        return PyUnicode(obj).length
+    if tp == DICT_TYPE_ADDR:
+        return PyDict(obj).ma_used
+    if tp in (SET_TYPE_ADDR, FROZENSET_TYPE_ADDR):
+        return PySet(obj).used
+    if tp == MEMORYVIEW_TYPE_ADDR:
+        mv = PyMemoryView(obj)
+        if (mv.flags & MEMORYVIEW_RELEASED_FLAG) == 0 and mv.ndim > 0:
+            return load_i64(mv.shape)
+    return -1
+
+
+##
+# Compiled immortal stubs: `array.array` buffer-protocol fast paths
+
+
+@mir_fn
+def paal_array_get_double(arr: ptr, idx: i64, out: ptr) -> i32:
+    view_p: ptr = stack_alloc(PYBUFFER_SIZE)
+    if unlikely(cpy.PyObject_GetBuffer(arr, view_p, PYBUF_FORMAT) < 0):
+        cpy.PyErr_Clear()
+        return 0
+    view = PyBuffer(view_p)
+    ok: i32 = 0
+    fmt: ptr = view.format
+    if fmt != NULL and load_u8(fmt, 0) == CH_d and load_u8(fmt, 1) == 0 and view.itemsize == 8:
+        n: i64 = view.len >> 3
+        if idx < 0:
+            idx += n
+        if u64(idx) < u64(n):
+            store_f64(out, load_f64(view.buf, idx * 8))
+            ok = 1
+    cpy.PyBuffer_Release(view_p)
+    return ok
+
+
+@mir_fn
+def paal_array_set_double(arr: ptr, idx: i64, val: f64) -> i32:
+    view_p: ptr = stack_alloc(PYBUFFER_SIZE)
+    if unlikely(cpy.PyObject_GetBuffer(arr, view_p, PYBUF_FORMAT | PYBUF_WRITABLE) < 0):
+        cpy.PyErr_Clear()
+        return 0
+    view = PyBuffer(view_p)
+    ok: i32 = 0
+    fmt: ptr = view.format
+    if view.readonly == 0 and fmt != NULL and load_u8(fmt, 0) == CH_d and load_u8(fmt, 1) == 0 and view.itemsize == 8:
+        n: i64 = view.len >> 3
+        if idx < 0:
+            idx += n
+        if u64(idx) < u64(n):
+            store_f64(view.buf, idx * 8, val)
+            ok = 1
+    cpy.PyBuffer_Release(view_p)
+    return ok
+
+
+@mir_fn
+def paal_array_get_int(arr: ptr, idx: i64, out: ptr) -> i32:
+    view_p: ptr = stack_alloc(PYBUFFER_SIZE)
+    if unlikely(cpy.PyObject_GetBuffer(arr, view_p, PYBUF_FORMAT) < 0):
+        cpy.PyErr_Clear()
+        return 0
+    view = PyBuffer(view_p)
+    ok: i32 = 0
+    fmt: ptr = view.format
+    isz: i64 = view.itemsize
+    if fmt != NULL and load_u8(fmt, 1) == 0 and isz > 0:
+        n: i64 = view.len // isz
+        if idx < 0:
+            idx += n
+        if u64(idx) < u64(n):
+            buf: ptr = view.buf
+            ch: u8 = load_u8(fmt, 0)
+            v: i64 = 0
+            matched: bool_ = True
+            if ch == CH_i and isz == SIZEOF_INT:
+                v = i64(load_i32(buf, idx * SIZEOF_INT))
+            elif ch == CH_l and isz == SIZEOF_LONG:
+                if SIZEOF_LONG == 8:
+                    v = load_i64(buf, idx * 8)
+                else:
+                    v = i64(load_i32(buf, idx * 4))
+            elif ch == CH_q and isz == SIZEOF_LONGLONG:
+                v = load_i64(buf, idx * 8)
+            elif ch == CH_h and isz == SIZEOF_SHORT:
+                v = i64(load_i16(buf, idx * SIZEOF_SHORT))
+            elif ch == CH_b and isz == 1:
+                v = i64(load_i8(buf, idx))
+            elif ch == CH_B and isz == 1:
+                v = i64(load_u8(buf, idx))
+            elif ch == CH_H and isz == SIZEOF_SHORT:
+                v = i64(load_u16(buf, idx * SIZEOF_SHORT))
+            elif ch == CH_I and isz == SIZEOF_INT:
+                v = i64(load_u32(buf, idx * SIZEOF_INT))
+            else:
+                matched = False
+            if matched and v > -COMPACT_INT_LIMIT and v < COMPACT_INT_LIMIT:
+                store_i64(out, v)
+                ok = 1
+    cpy.PyBuffer_Release(view_p)
+    return ok
+
+
+@mir_fn
+def paal_array_set_int(arr: ptr, idx: i64, val: i64) -> i32:
+    view_p: ptr = stack_alloc(PYBUFFER_SIZE)
+    if unlikely(cpy.PyObject_GetBuffer(arr, view_p, PYBUF_FORMAT | PYBUF_WRITABLE) < 0):
+        cpy.PyErr_Clear()
+        return 0
+    view = PyBuffer(view_p)
+    ok: i32 = 0
+    fmt: ptr = view.format
+    isz: i64 = view.itemsize
+    if view.readonly == 0 and fmt != NULL and load_u8(fmt, 1) == 0 and isz > 0:
+        n: i64 = view.len // isz
+        if idx < 0:
+            idx += n
+        if u64(idx) < u64(n):
+            buf: ptr = view.buf
+            ch: u8 = load_u8(fmt, 0)
+            if ch == CH_i and isz == SIZEOF_INT and val >= INT_MIN and val <= INT_MAX:
+                store_i32(buf, idx * SIZEOF_INT, i32(val))
+                ok = 1
+            elif ch == CH_l and isz == SIZEOF_LONG and val >= LONG_MIN and val <= LONG_MAX:
+                if SIZEOF_LONG == 8:
+                    store_i64(buf, idx * 8, val)
+                else:
+                    store_i32(buf, idx * 4, i32(val))
+                ok = 1
+            elif ch == CH_q and isz == SIZEOF_LONGLONG:
+                store_i64(buf, idx * 8, val)
+                ok = 1
+            elif ch == CH_d and isz == 8:
+                store_f64(buf, idx * 8, f64(val))
+                ok = 1
+    cpy.PyBuffer_Release(view_p)
+    return ok
+
+
+##
+# Registration
+
+
+def register(reg: StubRegistry) -> None:
+    reg.register('ll_list_item', ll_list_item)
+    reg.register('paal_str_item', paal_str_item)
+    reg.register('paal_str_slice', paal_str_slice)
+    reg.register('paal_bytes_eq', paal_bytes_eq)
+    reg.register('paal_bytes_concat', paal_bytes_concat)
+    reg.register('paal_list_slice', paal_list_slice)
+    reg.register('ll_list_repeat', ll_list_repeat)
+    reg.register('paal_list_extend_seq', paal_list_extend_seq)
+    reg.register('paal_list_viter_next', paal_list_viter_next)
+    reg.register('ll_list_append_steal', ll_list_append_steal)
+    reg.register('paal_store_subscr_list_int', paal_store_subscr_list_int)
+    reg.register('ll_store_subscr_list_int_keep', ll_store_subscr_list_int_keep)
+    reg.register('paal_unpack_list', paal_unpack_list)
+    reg.register('paal_fast_len', paal_fast_len)
+    reg.register('paal_array_get_double', paal_array_get_double)
+    reg.register('paal_array_set_double', paal_array_set_double)
+    reg.register('paal_array_get_int', paal_array_get_int)
+    reg.register('paal_array_set_int', paal_array_set_int)

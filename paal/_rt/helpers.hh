@@ -40,9 +40,6 @@ paal_sga_setup(PyTypeObject *sga_type, unsigned int version);
 bool
 paal_sga_origin_layout(unsigned int *version_out, Py_ssize_t *value_off_out, Py_ssize_t *valid_off_out);
 
-PyObject *
-paal_list_viter_next(PyObject *list, int64_t idx);
-
 // Watched global cells (docs/55): a zeroed block of cell words owned by one compile's metadata, released (out of the
 // watch registry, then freed) by its owner; and whether this interpreter can watch globals at all.
 uintptr_t

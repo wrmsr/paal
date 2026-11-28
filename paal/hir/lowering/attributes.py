@@ -135,19 +135,20 @@ def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
         # (in a spliced body: nothing runs - what was there comes back, a reference to give up after the body)
         if op.slot:
             kept = check.not_none(b.call(
-                e.helper('paal_store_attr_slot_keep'),
+                e.helper('ll_store_attr_slot_keep'),
                 [
                     (Ty.L, e.obj(owner)),
                     (Ty.L, b.sr_borrow(e.val(value))),
                     (Ty.W, MirConst(op.version)),
                     (Ty.L, MirConst(op.offset)),
                     (Ty.L, e.meet),
+                    (Ty.L, e.tid),
                 ],
                 ty=Ty.W,
             ))
         else:
             kept = check.not_none(b.call(
-                e.helper('paal_store_attr_values_keep_named'),
+                e.helper('ll_store_attr_values_keep_named'),
                 [
                     (Ty.L, e.obj(owner)),
                     (Ty.L, b.sr_borrow(e.val(value))),
@@ -155,6 +156,7 @@ def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
                     (Ty.L, MirConst(op.offset)),
                     (Ty.L, MirConst(id(op.attr) if op.attr else 0)),
                     (Ty.L, e.meet),
+                    (Ty.L, e.tid),
                 ],
                 ty=Ty.W,
             ))
@@ -174,13 +176,14 @@ def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
         ))
     else:
         stored = check.not_none(b.call(
-            e.helper('paal_store_attr_values_named'),
+            e.helper('ll_store_attr_values_named'),
             [
                 (Ty.L, e.obj(owner)),
                 (Ty.L, b.sr_borrow(e.val(value))),
                 (Ty.W, MirConst(op.version)),
                 (Ty.L, MirConst(op.offset)),
                 (Ty.L, MirConst(id(op.attr) if op.attr else 0)),
+                (Ty.L, e.tid),
             ],
             ty=Ty.W,
         ))

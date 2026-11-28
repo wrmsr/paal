@@ -1,0 +1,532 @@
+"""
+Pure-Python MIR intrinsics for exact `int` arithmetic, bitwise ops, comparisons, bit_length/bit_count, and index checks.
+
+Replaces `paal_int_bitop`, `paal_int_arith`, `paal_int_unary`, `paal_int_cmp`, `paal_int_bit_length`,
+`paal_int_bit_count`, `paal_i64_bit_length`, `paal_i64_bit_count`, and `paal_is_plain_int_index` from `helpers.cc`.
+"""
+from ..utils import check
+from .compiler import StubRegistry
+from .layouts import LL
+from .layouts import LONG
+from .layouts import OBJ
+from .layouts import PyLong
+from .layouts import PyObj
+from .layouts import PyType
+from .types import NULL
+from .types import bool_
+from .types import call_ptr
+from .types import cpy
+from .types import i32
+from .types import i64
+from .types import load_i64
+from .types import load_ptr
+from .types import load_u64
+from .types import mir_fn
+from .types import mir_inline
+from .types import ptr
+from .types import stack_alloc
+from .types import store_i64
+from .types import store_u64
+from .types import u32
+from .types import u64
+from .types import unlikely
+
+
+##
+# Layout & type constants
+
+
+LONG_SHIFT: int = LL['long_shift']
+check.state(LONG_SHIFT == 30, 'paal.ll.ints expects 30-bit PyLong digits')
+
+LONG_NON_SIZE_BITS: int = LL['long_non_size_bits']
+LONG_SIGN_MASK: int = LONG['sign_mask']
+INT_TYPE_ADDR: int = LONG['int_type_addr']
+BOOL_TYPE_ADDR: int = OBJ.bool_type_addr
+TRUE_ADDR: int = LL['true_addr']
+NOT_IMPLEMENTED_ADDR: int = LL['not_implemented_addr']
+
+TPFLAGS_LONG_SUBCLASS: int = LL['tpflags_long_subclass']
+LONG_TP_AS_NUMBER: int = LL['long_tp_as_number_addr']
+LONG_TP_RICHCOMPARE: int = LL['long_tp_richcompare_addr']
+LONG_NB_INDEX: int = LL['long_nb_index_addr']
+
+NB_ADD_OFF: int = LL['nb_add_offset']
+NB_SUB_OFF: int = LL['nb_subtract_offset']
+NB_MUL_OFF: int = LL['nb_multiply_offset']
+NB_FLOORDIV_OFF: int = LL['nb_floor_divide_offset']
+NB_MOD_OFF: int = LL['nb_remainder_offset']
+NB_AND_OFF: int = LL['nb_and_offset']
+NB_OR_OFF: int = LL['nb_or_offset']
+NB_XOR_OFF: int = LL['nb_xor_offset']
+NB_LSHIFT_OFF: int = LL['nb_lshift_offset']
+NB_RSHIFT_OFF: int = LL['nb_rshift_offset']
+NB_NEG_OFF: int = LL['nb_negative_offset']
+NB_INVERT_OFF: int = LL['nb_invert_offset']
+NB_INDEX_OFF: int = LL['nb_index_offset']
+
+INT64_MIN: int = -(1 << 63)
+INT64_MAX: int = (1 << 63) - 1
+UINT64_MAX: int = (1 << 64) - 1
+COMPACT_BIT_LIMIT: int = 1 << 30
+
+
+##
+# Inline bit-manipulation & PyLong decoding primitives
+
+
+@mir_inline
+def u32_bit_length(x: u32) -> i64:
+    if x == 0:
+        return 0
+    n: i64 = 1
+    if x >= 0x10000:
+        x >>= 16
+        n += 16
+    if x >= 0x100:
+        x >>= 8
+        n += 8
+    if x >= 0x10:
+        x >>= 4
+        n += 4
+    if x >= 4:
+        x >>= 2
+        n += 2
+    if x >= 2:
+        n += 1
+    return n
+
+
+@mir_inline
+def u64_bit_length(u: u64) -> i64:
+    if u == 0:
+        return 0
+    n: i64 = 1
+    if u >= 0x100000000:
+        u >>= 32
+        n += 32
+    if u >= 0x10000:
+        u >>= 16
+        n += 16
+    if u >= 0x100:
+        u >>= 8
+        n += 8
+    if u >= 0x10:
+        u >>= 4
+        n += 4
+    if u >= 4:
+        u >>= 2
+        n += 2
+    if u >= 2:
+        n += 1
+    return n
+
+
+@mir_inline
+def u32_popcount(x: u32) -> i64:
+    x = x - ((x >> 1) & 0x55555555)
+    x = (x & 0x33333333) + ((x >> 2) & 0x33333333)
+    x = (x + (x >> 4)) & 0x0F0F0F0F
+    return i64((x * 0x01010101) >> 24)
+
+
+@mir_inline
+def u64_popcount(u: u64) -> i64:
+    u = u - ((u >> 1) & 0x5555555555555555)
+    u = (u & 0x3333333333333333) + ((u >> 2) & 0x3333333333333333)
+    u = (u + (u >> 4)) & 0x0F0F0F0F0F0F0F0F
+    return i64((u * 0x0101010101010101) >> 56)
+
+
+@mir_inline
+def i64_bit_length(v: i64) -> i64:
+    u: u64 = u64(-v) if v < 0 else u64(v)
+    return u64_bit_length(u)
+
+
+@mir_inline
+def i64_bit_count(v: i64) -> i64:
+    u: u64 = u64(-v) if v < 0 else u64(v)
+    return u64_popcount(u)
+
+
+@mir_inline
+def try_int64(obj: ptr, out: ptr) -> bool_:
+    v = PyLong(obj)
+    tag: u64 = v.lv_tag
+    nd: u64 = tag >> LONG_NON_SIZE_BITS
+    sign_bits: u64 = tag & LONG_SIGN_MASK
+    if nd == 0:
+        store_i64(out, 0)
+        return True
+    if nd == 1:
+        m: i64 = i64(v.ob_digit[0])
+        store_i64(out, -m if sign_bits == 2 else m)
+        return True
+    if nd == 2:
+        m2: i64 = (i64(v.ob_digit[1]) << 30) | i64(v.ob_digit[0])
+        store_i64(out, -m2 if sign_bits == 2 else m2)
+        return True
+    if nd == 3:
+        d2: u32 = v.ob_digit[2]
+        if d2 < 8:
+            m3: i64 = (i64(d2) << 60) | (i64(v.ob_digit[1]) << 30) | i64(v.ob_digit[0])
+            store_i64(out, -m3 if sign_bits == 2 else m3)
+            return True
+        if sign_bits == 2 and d2 == 8 and v.ob_digit[1] == 0 and v.ob_digit[0] == 0:
+            store_i64(out, INT64_MIN)
+            return True
+    return False
+
+
+@mir_inline
+def try_uint64(obj: ptr, out: ptr) -> bool_:
+    v = PyLong(obj)
+    tag: u64 = v.lv_tag
+    if (tag & LONG_SIGN_MASK) == 2:
+        return False
+    nd: u64 = tag >> LONG_NON_SIZE_BITS
+    if nd == 0:
+        store_u64(out, 0)
+        return True
+    if nd == 1:
+        store_u64(out, u64(v.ob_digit[0]))
+        return True
+    if nd == 2:
+        store_u64(out, (u64(v.ob_digit[1]) << 30) | u64(v.ob_digit[0]))
+        return True
+    if nd == 3:
+        d2: u32 = v.ob_digit[2]
+        if d2 < 16:
+            store_u64(out, (u64(d2) << 60) | (u64(v.ob_digit[1]) << 30) | u64(v.ob_digit[0]))
+            return True
+    return False
+
+
+@mir_inline
+def is_plain_int_cmp_obj(x: ptr) -> bool_:
+    tp: ptr = PyObj(x).ob_type
+    if tp == INT_TYPE_ADDR:
+        return True
+    t = PyType(tp)
+    return (t.tp_flags & TPFLAGS_LONG_SUBCLASS) != 0 and t.tp_richcompare == LONG_TP_RICHCOMPARE
+
+
+##
+# Compiled immortal stubs
+
+
+@mir_fn
+def paal_is_plain_int_index(tp: ptr) -> i32:
+    if tp == INT_TYPE_ADDR:
+        return 1
+    t = PyType(tp)
+    if (t.tp_flags & TPFLAGS_LONG_SUBCLASS) != 0:
+        nb: ptr = t.tp_as_number
+        if nb != NULL and load_ptr(nb, NB_INDEX_OFF) == LONG_NB_INDEX:
+            return 1
+    return 0
+
+
+@mir_fn
+def paal_int_bit_length(a: ptr) -> i64:
+    tp: ptr = PyObj(a).ob_type
+    if unlikely(tp != INT_TYPE_ADDR and tp != BOOL_TYPE_ADDR):
+        return -1
+    v = PyLong(a)
+    nd: u64 = v.lv_tag >> LONG_NON_SIZE_BITS
+    if nd == 0:
+        return 0
+    top: u32 = v.ob_digit[i64(nd) - 1]
+    bits: i64 = (i64(nd) - 1) * 30 + u32_bit_length(top)
+    if unlikely(bits >= COMPACT_BIT_LIMIT):
+        return -1
+    return bits
+
+
+@mir_fn
+def paal_int_bit_count(a: ptr) -> i64:
+    tp: ptr = PyObj(a).ob_type
+    if unlikely(tp != INT_TYPE_ADDR and tp != BOOL_TYPE_ADDR):
+        return -1
+    v = PyLong(a)
+    nd: i64 = i64(v.lv_tag >> LONG_NON_SIZE_BITS)
+    cnt: i64 = 0
+    i: i64 = 0
+    while i < nd:
+        cnt += u32_popcount(v.ob_digit[i])
+        i += 1
+    if unlikely(cnt >= COMPACT_BIT_LIMIT):
+        return -1
+    return cnt
+
+
+@mir_fn
+def paal_int_unary(kind: i32, a: ptr) -> ptr:
+    if unlikely(PyObj(a).ob_type != INT_TYPE_ADDR):
+        return NULL
+    buf: ptr = stack_alloc(8)
+    if try_int64(a, buf):
+        va: i64 = load_i64(buf)
+        if kind == 0:
+            if va != INT64_MIN:
+                out: ptr = cpy.PyLong_FromLongLong(-va)
+                if unlikely(out == NULL):
+                    cpy.PyErr_Clear()
+                return out
+        elif kind == 1:
+            out2: ptr = cpy.PyLong_FromLongLong(~va)
+            if unlikely(out2 == NULL):
+                cpy.PyErr_Clear()
+            return out2
+        else:
+            return NULL
+    fn: ptr = NULL
+    if kind == 0:
+        fn = load_ptr(LONG_TP_AS_NUMBER, NB_NEG_OFF)
+    elif kind == 1:
+        fn = load_ptr(LONG_TP_AS_NUMBER, NB_INVERT_OFF)
+    else:
+        return NULL
+    if unlikely(fn == NULL):
+        return NULL
+    res: ptr = call_ptr(fn, ptr, (ptr, a))
+    if unlikely(res == NULL):
+        cpy.PyErr_Clear()
+    return res
+
+
+@mir_fn
+def paal_int_cmp(op: i32, a: ptr, b: ptr) -> i32:
+    if unlikely(not is_plain_int_cmp_obj(a) or not is_plain_int_cmp_obj(b)):
+        return -1
+    buf_a: ptr = stack_alloc(8)
+    buf_b: ptr = stack_alloc(8)
+    if try_int64(a, buf_a) and try_int64(b, buf_b):
+        va: i64 = load_i64(buf_a)
+        vb: i64 = load_i64(buf_b)
+        if op == 0:
+            return 1 if va < vb else 0
+        if op == 1:
+            return 1 if va <= vb else 0
+        if op == 2:
+            return 1 if va == vb else 0
+        if op == 3:
+            return 1 if va != vb else 0
+        if op == 4:
+            return 1 if va > vb else 0
+        if op == 5:
+            return 1 if va >= vb else 0
+        return -1
+    if try_uint64(a, buf_a) and try_uint64(b, buf_b):
+        ua: u64 = load_u64(buf_a)
+        ub: u64 = load_u64(buf_b)
+        if op == 0:
+            return 1 if ua < ub else 0
+        if op == 1:
+            return 1 if ua <= ub else 0
+        if op == 2:
+            return 1 if ua == ub else 0
+        if op == 3:
+            return 1 if ua != ub else 0
+        if op == 4:
+            return 1 if ua > ub else 0
+        if op == 5:
+            return 1 if ua >= ub else 0
+        return -1
+    res: ptr = call_ptr(LONG_TP_RICHCOMPARE, ptr, (ptr, a), (ptr, b), (i32, op))
+    if unlikely(res == NULL):
+        cpy.PyErr_Clear()
+        return -1
+    if unlikely(res == NOT_IMPLEMENTED_ADDR):
+        cpy.Py_DecRef(res)
+        return -1
+    ans: i32 = 1 if res == TRUE_ADDR else 0
+    cpy.Py_DecRef(res)
+    return ans
+
+
+@mir_fn
+def paal_int_arith(kind: i32, a: ptr, b: ptr) -> ptr:
+    if unlikely(PyObj(a).ob_type != INT_TYPE_ADDR or PyObj(b).ob_type != INT_TYPE_ADDR):
+        return NULL
+    buf_a: ptr = stack_alloc(8)
+    buf_b: ptr = stack_alloc(8)
+    if try_int64(a, buf_a) and try_int64(b, buf_b):
+        va: i64 = load_i64(buf_a)
+        vb: i64 = load_i64(buf_b)
+        res: i64 = 0
+        ok: bool_ = False
+        if kind == 0:
+            res = va + vb
+            ok = ((va ^ res) & (vb ^ res)) >= 0
+        elif kind == 1:
+            res = va - vb
+            ok = ((va ^ vb) & (va ^ res)) >= 0
+        elif kind == 2:
+            if va == 0 or vb == 0:
+                res = 0
+                ok = True
+            else:
+                mag: u64 = u64((va ^ (va >> 63)) | (vb ^ (vb >> 63)))
+                if mag < 0x80000000:
+                    res = va * vb
+                    ok = True
+                elif not (va == INT64_MIN and vb == -1):
+                    res = va * vb
+                    ok = (res // vb) == va
+        elif kind == 3:
+            if unlikely(vb == 0):
+                return NULL
+            if not (va == INT64_MIN and vb == -1):
+                q: i64 = va // vb
+                r: i64 = va % vb
+                if r != 0 and (va ^ vb) < 0:
+                    q -= 1
+                res = q
+                ok = True
+        elif kind == 4:
+            if unlikely(vb == 0):
+                return NULL
+            if not (va == INT64_MIN and vb == -1):
+                rm: i64 = va % vb
+                if rm != 0 and (va ^ vb) < 0:
+                    rm += vb
+                res = rm
+                ok = True
+        else:
+            return NULL
+        if ok:
+            out: ptr = cpy.PyLong_FromLongLong(res)
+            if unlikely(out == NULL):
+                cpy.PyErr_Clear()
+            return out
+
+    fn: ptr = NULL
+    if kind == 0:
+        fn = load_ptr(LONG_TP_AS_NUMBER, NB_ADD_OFF)
+    elif kind == 1:
+        fn = load_ptr(LONG_TP_AS_NUMBER, NB_SUB_OFF)
+    elif kind == 2:
+        fn = load_ptr(LONG_TP_AS_NUMBER, NB_MUL_OFF)
+    elif kind == 3:
+        fn = load_ptr(LONG_TP_AS_NUMBER, NB_FLOORDIV_OFF)
+    elif kind == 4:
+        fn = load_ptr(LONG_TP_AS_NUMBER, NB_MOD_OFF)
+    else:
+        return NULL
+    slow: ptr = call_ptr(fn, ptr, (ptr, a), (ptr, b))
+    if unlikely(slow == NULL):
+        cpy.PyErr_Clear()
+    return slow
+
+
+@mir_fn
+def paal_int_bitop(kind: i32, a: ptr, b: ptr) -> ptr:
+    if unlikely(PyObj(a).ob_type != INT_TYPE_ADDR or PyObj(b).ob_type != INT_TYPE_ADDR):
+        return NULL
+    buf_a: ptr = stack_alloc(8)
+    buf_b: ptr = stack_alloc(8)
+    if try_int64(a, buf_a) and try_int64(b, buf_b):
+        va: i64 = load_i64(buf_a)
+        vb: i64 = load_i64(buf_b)
+        res: i64 = 0
+        ok: bool_ = True
+        if kind == 0:
+            res = va & vb
+        elif kind == 1:
+            res = va | vb
+        elif kind == 2:
+            res = va ^ vb
+        elif kind == 3:
+            if unlikely(vb < 0):
+                return NULL
+            if vb >= 63:
+                ok = False
+            elif va != 0 and vb > 0:
+                lim: i64 = INT64_MAX >> vb
+                if va > lim or va < -lim:
+                    ok = False
+            if ok:
+                res = i64(u64(va) << u64(vb))
+        elif kind == 4:
+            if unlikely(vb < 0):
+                return NULL
+            if vb >= 63:
+                res = -1 if va < 0 else 0
+            else:
+                res = va >> vb
+        else:
+            return NULL
+        if ok:
+            out: ptr = cpy.PyLong_FromLongLong(res)
+            if unlikely(out == NULL):
+                cpy.PyErr_Clear()
+            return out
+
+    if try_uint64(a, buf_a) and try_uint64(b, buf_b):
+        ua: u64 = load_u64(buf_a)
+        ub: u64 = load_u64(buf_b)
+        ures: u64 = 0
+        uok: bool_ = True
+        if kind == 0:
+            ures = ua & ub
+        elif kind == 1:
+            ures = ua | ub
+        elif kind == 2:
+            ures = ua ^ ub
+        elif kind == 3:
+            if ub < 64 and (ua == 0 or ua <= (UINT64_MAX >> ub)):
+                ures = ua << ub
+            else:
+                uok = False
+        elif kind == 4:
+            ures = 0 if ub >= 64 else (ua >> ub)
+        else:
+            return NULL
+        if uok:
+            uout: ptr = cpy.PyLong_FromUnsignedLongLong(ures)
+            if unlikely(uout == NULL):
+                cpy.PyErr_Clear()
+            return uout
+
+    fn: ptr = NULL
+    if kind == 0:
+        fn = load_ptr(LONG_TP_AS_NUMBER, NB_AND_OFF)
+    elif kind == 1:
+        fn = load_ptr(LONG_TP_AS_NUMBER, NB_OR_OFF)
+    elif kind == 2:
+        fn = load_ptr(LONG_TP_AS_NUMBER, NB_XOR_OFF)
+    elif kind == 3:
+        fn = load_ptr(LONG_TP_AS_NUMBER, NB_LSHIFT_OFF)
+    elif kind == 4:
+        fn = load_ptr(LONG_TP_AS_NUMBER, NB_RSHIFT_OFF)
+    else:
+        return NULL
+    slow: ptr = call_ptr(fn, ptr, (ptr, a), (ptr, b))
+    if unlikely(slow == NULL):
+        cpy.PyErr_Clear()
+    return slow
+
+
+##
+# Registration
+
+
+def register(reg: StubRegistry) -> None:
+    reg.register('paal_is_plain_int_index', paal_is_plain_int_index)
+    reg.register('paal_int_bit_length', paal_int_bit_length)
+    reg.register('paal_int_bit_count', paal_int_bit_count)
+    reg.register('paal_int_unary', paal_int_unary)
+    reg.register('paal_int_cmp', paal_int_cmp)
+    reg.register('paal_int_arith', paal_int_arith)
+    reg.register('paal_int_bitop', paal_int_bitop)
+
+    for op_name, kind in (('neg', 0), ('invert', 1)):
+        reg.register(f'll_int_unary_{op_name}', paal_int_unary, spec={'kind': kind})
+    for cmp_name, op in (('lt', 0), ('le', 1), ('eq', 2), ('ne', 3), ('gt', 4), ('ge', 5)):
+        reg.register(f'll_int_cmp_{cmp_name}', paal_int_cmp, spec={'op': op})
+    for arith_name, kind in (('add', 0), ('sub', 1), ('mul', 2), ('floordiv', 3), ('mod', 4)):
+        reg.register(f'll_int_arith_{arith_name}', paal_int_arith, spec={'kind': kind})
+    for bit_name, kind in (('and', 0), ('or', 1), ('xor', 2), ('lshift', 3), ('rshift', 4)):
+        reg.register(f'll_int_bitop_{bit_name}', paal_int_bitop, spec={'kind': kind})

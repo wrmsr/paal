@@ -1,0 +1,369 @@
+"""Tests for `paal.ll` AST -> MIR compiler, `cpy.expand` Phi predecessor rewriting, and all registered `STUBS`."""
+import array
+import ctypes
+import math
+import weakref
+
+import pytest
+
+from ... import _rt
+from ...mir.backend import assemble
+from ...symbols import SymbolTable
+from ...utils import check
+from ..compiler import compile_ast
+from ..compiler import compile_stub
+from ..ints import i64_bit_count
+from ..ints import i64_bit_length
+from ..layouts import LL
+from ..layouts import OBJ
+from ..layouts import PyTuple
+from ..stubs import ensure_loaded
+from ..types import i64
+from ..types import incref
+from ..types import mir_fn
+from ..types import ptr
+from ..types import u64
+from ..types import unlikely
+
+
+_NULL: int = 0
+
+
+@mir_fn
+def _tuple_item_with_biased_rc(tup_obj: ptr, idx: i64, tid: u64) -> ptr:
+    tup: PyTuple = PyTuple(tup_obj)
+    size: i64 = tup.ob_size
+    if idx < 0:
+        idx += size
+    if unlikely(u64(idx) >= u64(size)):
+        return ptr(_NULL)
+    item: ptr = tup.ob_item[idx]
+    incref(item, tid)
+    return item
+
+
+@mir_fn
+def _phi_after_split_branch(cond: i64, a: ptr, b: ptr, tid: u64) -> ptr:
+    if cond != 0:
+        incref(a, tid)
+        out: ptr = a
+    else:
+        incref(b, tid)
+        out = b
+    return out
+
+
+@mir_fn
+def _wrap_i64_bit_length(v: i64) -> i64:
+    return i64_bit_length(v)
+
+
+@mir_fn
+def _wrap_i64_bit_count(v: i64) -> i64:
+    return i64_bit_count(v)
+
+
+def test_ll_layout_and_biased_refcount_phi_rewrite() -> None:
+    assert LL['bytes_sval_offset'] > 0
+    assert LL['critical_section_size'] > 0
+    assert OBJ.ob_type_offset > 0
+
+    syms = SymbolTable(_rt.get_helper_addrs())
+    for arch in ('amd64', 'arm64'):
+        for fn in (_tuple_item_with_biased_rc, _phi_after_split_branch):
+            m = compile_ast(fn, syms, arch=arch)
+            c1 = assemble(m, arch=arch, via_text=False)
+            c2 = assemble(m, arch=arch, via_text=True)
+            assert c1 == c2 and len(c1) > 0
+
+    stub = compile_stub(_phi_after_split_branch, syms)
+    fn_call = ctypes.PYFUNCTYPE(ctypes.py_object, ctypes.c_int64, ctypes.py_object, ctypes.py_object, ctypes.c_uint64)(
+        stub.addr,
+    )
+    a, b = ['alpha'], ['beta']
+    assert fn_call(1, a, b, 0) is a
+    assert fn_call(0, a, b, 0) is b
+
+
+def test_all_registered_stubs_assemble_cross_arch_via_text() -> None:
+    reg = ensure_loaded()
+    syms = SymbolTable(_rt.get_helper_addrs())
+    names = reg.names()
+    assert len(names) >= 90
+    for arch in ('amd64', 'arm64'):
+        for name in names:
+            fn, spec = reg.get_def(name)
+            m = compile_ast(fn, syms, name=name, spec=spec, arch=arch, stub_resolver=lambda _fn: 0x1000)
+            c1 = assemble(m, arch=arch, via_text=False)
+            c2 = assemble(m, arch=arch, via_text=True)
+            assert c1 == c2 and len(c1) > 0, (name, arch)
+
+
+def test_int_stubs_boundary_cases() -> None:
+    reg = ensure_loaded()
+    syms = SymbolTable(_rt.get_helper_addrs())
+
+    bl_stub = compile_stub(_wrap_i64_bit_length, syms)
+    bc_stub = compile_stub(_wrap_i64_bit_count, syms)
+    bl_fn = ctypes.CFUNCTYPE(ctypes.c_int64, ctypes.c_int64)(bl_stub.addr)
+    bc_fn = ctypes.CFUNCTYPE(ctypes.c_int64, ctypes.c_int64)(bc_stub.addr)
+
+    for v in (0, 1, -1, 2, -2, 255, -256, (1 << 30) - 1, -(1 << 30), (1 << 62), (1 << 63) - 1, -(1 << 63)):
+        assert bl_fn(v) == v.bit_length(), v
+        assert bc_fn(v) == v.bit_count(), v
+
+    arith = {
+        op: ctypes.PYFUNCTYPE(ctypes.c_void_p, ctypes.py_object, ctypes.py_object)(
+            check.not_none(reg.resolve_addr(f'll_int_arith_{op}', syms)),
+        )
+        for op in ('add', 'sub', 'mul', 'floordiv', 'mod')
+    }
+    bitop = {
+        op: ctypes.PYFUNCTYPE(ctypes.c_void_p, ctypes.py_object, ctypes.py_object)(
+            check.not_none(reg.resolve_addr(f'll_int_bitop_{op}', syms)),
+        )
+        for op in ('and', 'or', 'xor', 'lshift', 'rshift')
+    }
+    cmp_fn = {
+        op: ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object)(
+            check.not_none(reg.resolve_addr(f'll_int_cmp_{op}', syms)),
+        )
+        for op in ('lt', 'le', 'eq', 'ne', 'gt', 'ge')
+    }
+
+    def _take(addr: int) -> object:
+        assert addr != 0
+        obj = ctypes.cast(addr, ctypes.py_object).value
+        ctypes.pythonapi.Py_DecRef(ctypes.py_object(obj))
+        return obj
+
+    edge_ints = [
+        0, 1, -1, 7, -7, (1 << 30) - 1, 1 << 30, -(1 << 30), (1 << 31) - 1, 1 << 31, -(1 << 31),
+        (1 << 62), -(1 << 62), (1 << 63) - 1, -(1 << 63), (1 << 63), (1 << 64) - 1, 1 << 100, -(1 << 100),
+    ]
+    for a in edge_ints:
+        for b in edge_ints:
+            assert _take(arith['add'](a, b)) == a + b
+            assert _take(arith['sub'](a, b)) == a - b
+            assert _take(arith['mul'](a, b)) == a * b
+            if b != 0:
+                assert _take(arith['floordiv'](a, b)) == a // b
+                assert _take(arith['mod'](a, b)) == a % b
+            else:
+                assert arith['floordiv'](a, b) is None
+                assert arith['mod'](a, b) is None
+            assert _take(bitop['and'](a, b)) == (a & b)
+            assert _take(bitop['or'](a, b)) == (a | b)
+            assert _take(bitop['xor'](a, b)) == (a ^ b)
+            assert cmp_fn['lt'](a, b) == int(a < b)
+            assert cmp_fn['le'](a, b) == int(a <= b)
+            assert cmp_fn['eq'](a, b) == int(a == b)
+            assert cmp_fn['ne'](a, b) == int(a != b)
+            assert cmp_fn['gt'](a, b) == int(a > b)
+            assert cmp_fn['ge'](a, b) == int(a >= b)
+        for sh in (0, 1, 31, 62, 63, 64, 100):
+            assert _take(bitop['lshift'](a, sh)) == (a << sh)
+            assert _take(bitop['rshift'](a, sh)) == (a >> sh)
+        assert bitop['lshift'](a, -1) is None
+        assert bitop['rshift'](a, -1) is None
+
+
+def test_seq_and_container_stubs_edge_cases() -> None:
+    reg = ensure_loaded()
+    syms = SymbolTable(_rt.get_helper_addrs())
+
+    def _addr(name: str) -> int:
+        return check.not_none(reg.resolve_addr(name, syms))
+
+    str_item = ctypes.PYFUNCTYPE(ctypes.c_void_p, ctypes.py_object, ctypes.c_int64)(_addr('paal_str_item'))
+    for s in ('abc', 'éü', 'αβγ', '🚀✨'):
+        for i in range(-len(s), len(s)):
+            p = str_item(s, i)
+            assert p != 0
+            got = ctypes.cast(p, ctypes.py_object).value
+            ctypes.pythonapi.Py_DecRef(ctypes.py_object(got))
+            assert got == s[i]
+        assert str_item(s, len(s)) is None
+        assert str_item(s, -len(s) - 1) is None
+
+    fast_len = ctypes.PYFUNCTYPE(ctypes.c_int64, ctypes.py_object)(_addr('paal_fast_len'))
+    mv = memoryview(b'hello')
+    assert fast_len(mv) == 5
+    mv.release()
+    assert fast_len(mv) == -1
+    assert fast_len(42) == -1
+
+    fpow = ctypes.CFUNCTYPE(ctypes.c_double, ctypes.c_double, ctypes.c_double)(_addr('paal_float_pow'))
+    assert fpow(2.0, 10.0) == 1024.0
+    assert math.isnan(fpow(2.0, 1024.0))
+    assert math.isnan(fpow(-2.0, 3.0))
+    assert math.isnan(fpow(1.0, 5.0))
+    assert math.isnan(fpow(2.0, 0.0))
+
+    arr_d = array.array('d', [1.5, -2.25, 3.0])
+    get_d = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.c_int64, ctypes.POINTER(ctypes.c_double))(
+        _addr('paal_array_get_double'),
+    )
+    set_d = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.c_int64, ctypes.c_double)(
+        _addr('paal_array_set_double'),
+    )
+    out_d = ctypes.c_double()
+    assert get_d(arr_d, -1, ctypes.byref(out_d)) == 1 and out_d.value == 3.0
+    assert set_d(arr_d, 1, 9.5) == 1 and arr_d[1] == 9.5
+    assert get_d(arr_d, 9, ctypes.byref(out_d)) == 0
+
+    class Box:
+        pass
+
+    box = Box()
+    wr = weakref.ref(box)
+    wr_call = ctypes.PYFUNCTYPE(ctypes.py_object, ctypes.py_object)(_addr('paal_weakref_call'))
+    assert wr_call(wr) is box
+    del box
+    assert wr_call(wr) is None
+
+    set_add = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object)(_addr('paal_set_add'))
+    s_obj: set[int] = set()
+    assert set_add(s_obj, 7) == 0 and s_obj == {7}
+    with pytest.raises(TypeError, match="'int' object is not a set"):
+        set_add(123, 7)
+
+
+def test_mapping_and_set_stubs_edge_cases() -> None:
+    reg = ensure_loaded()
+    syms = SymbolTable(_rt.get_helper_addrs())
+
+    def _addr(name: str) -> int:
+        return check.not_none(reg.resolve_addr(name, syms))
+
+    contains_dict = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object, ctypes.c_uint64)(
+        _addr('ll_contains_dict_exact'),
+    )
+    contains_dict_str = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object, ctypes.c_uint64)(
+        _addr('ll_contains_dict_exact_str'),
+    )
+    contains_dict_int = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object, ctypes.c_uint64)(
+        _addr('ll_contains_dict_exact_int'),
+    )
+    d_str = {'alpha': 1, 'beta': 2}
+    d_mix: dict[object, object] = {0: 'z', 1: 'one', -1: 'neg', 10**25: 'big', ('k', 2): 'tup', b'hi': 'b'}
+    assert contains_dict_str(d_str, 'alpha', 0) == 1
+    assert contains_dict_str(d_str, 'gamma', 0) == 0
+    assert contains_dict(d_mix, True, 0) == 1
+    assert contains_dict(d_mix, False, 0) == 1
+    assert contains_dict_int(d_mix, -1, 0) == 1
+    assert contains_dict_int(d_mix, 10**25, 0) == 1
+    assert contains_dict_int(d_mix, 999, 0) == 0
+    assert contains_dict(d_mix, ('k', 2), 0) == 1
+    assert contains_dict(d_mix, ('k', 3), 0) == 0
+    assert contains_dict(d_mix, b'hi', 0) == 1
+
+    tuple_eq = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object)(_addr('paal_tuple_eq'))
+    assert tuple_eq((1, 'a', (True, 0)), (True, 'a', (1, False))) == 1
+    assert tuple_eq((1, 'a'), (1, 'b')) == 0
+    assert tuple_eq((1, 2), (1, 2, 3)) == 0
+
+    contains_str = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object)(_addr('paal_contains_str'))
+    assert contains_str('hello world', 'w') == 1
+    assert contains_str('hello world', 'z') == 0
+    assert contains_str('hello world', 'wor') == 1
+    assert contains_str('αβγ', 'β') == 1
+
+
+def test_runtime_stubs_edge_cases() -> None:
+    reg = ensure_loaded()
+    syms = SymbolTable(_rt.get_helper_addrs())
+
+    def _addr(name: str) -> int:
+        return check.not_none(reg.resolve_addr(name, syms))
+
+    # ll_list_append_steal owned fast path + resize
+    lst_append = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.c_uint64, ctypes.c_uint64)(
+        _addr('ll_list_append_steal'),
+    )
+    xs: list[int] = []
+    for i in range(40):
+        # Pass borrowed stackref bits (`id(i) | stackref_tag_deferred`) so stub takes its own ref.
+        assert lst_append(xs, id(i) | OBJ.stackref_tag_deferred, 0) == 0
+    assert xs == list(range(40))
+
+    # paal_list_extend & paal_dict_update error messages (non-variadic)
+    list_ext = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, ctypes.py_object, ctypes.py_object)(
+        _addr('paal_list_extend'),
+    )
+    out_l = [1]
+    assert list_ext(0, out_l, (2, 3)) == 0 and out_l == [1, 2, 3]
+    with pytest.raises(TypeError, match='Value after \\* must be an iterable, not int'):
+        list_ext(0, out_l, 42)
+
+    dict_upd = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, ctypes.py_object, ctypes.py_object)(
+        _addr('paal_dict_update'),
+    )
+    out_d = {'a': 1}
+    assert dict_upd(0, out_d, {'b': 2}) == 0 and out_d == {'a': 1, 'b': 2}
+    with pytest.raises(TypeError, match="'int' object is not a mapping"):
+        dict_upd(0, out_d, 42)
+
+    get_aiter = ctypes.PYFUNCTYPE(ctypes.py_object, ctypes.py_object)(_addr('paal_get_aiter'))
+    with pytest.raises(TypeError, match="'async for' requires an object with __aiter__ method, got int"):
+        get_aiter(42)
+
+    # Profiling probes
+    prof_seen = ctypes.PYFUNCTYPE(None, ctypes.c_void_p, ctypes.c_uint64, ctypes.c_int64)(_addr('paal_profile_seen'))
+    word = ctypes.c_uint64(0)
+    prof_seen(ctypes.addressof(word), id(int), 1)
+    assert word.value == id(int)
+    prof_seen(ctypes.addressof(word), id(float), 1)
+    assert word.value == 3  # PAAL_SEEN_NUMBER
+    prof_seen(ctypes.addressof(word), id(str), 1)
+    assert word.value == 1  # megamorphic
+
+
+def test_migrated_helpers_removed_from_rt() -> None:
+    helpers = _rt.get_helper_addrs()
+    for gone in (
+            'PyList_New', 'PyDict_New', 'PyObject_SetItem',
+            'paal_store_attr_values_keep', 'paal_isinstance_site',
+            'paal_sr_xnew', 'paal_sr_xclose', 'paal_contains_frozenset_pure',
+            'paal_weakref_new', 'paal_alloc_instance', 'paal_deque_len', 'paal_set_update',
+            # Wave 3 migrated to paal/ll (ints, seqs, containers):
+            'paal_int_arith', 'paal_int_bitop', 'paal_int_unary', 'paal_int_cmp',
+            'paal_int_bit_length', 'paal_int_bit_count', 'paal_i64_bit_length', 'paal_i64_bit_count',
+            'paal_is_plain_int_index', 'paal_tuple_item', 'paal_list_item', 'paal_str_item',
+            'paal_bytes_item', 'paal_str_slice', 'paal_list_slice', 'paal_bytes_eq',
+            'paal_bytes_concat', 'paal_list_repeat', 'paal_list_extend_seq', 'paal_list_viter_next',
+            'paal_list_append_steal', 'paal_fast_len', 'paal_array_get_double', 'paal_array_set_double',
+            'paal_array_get_int', 'paal_array_set_int', 'paal_store_subscr_list_int',
+            'paal_store_subscr_list_int_keep', 'paal_unpack_list', 'paal_build_list',
+            'paal_build_tuple', 'paal_build_set', 'paal_build_map', 'paal_build_slice_obj',
+            'paal_build_string', 'paal_make_tuple_steal', 'paal_make_tuple1_steal',
+            'paal_make_tuple2_steal', 'paal_make_tuple3_steal', 'paal_make_list_steal',
+            'paal_make_seq_iter_steal', 'paal_make_enum_iter_steal', 'paal_make_range_iter',
+            'paal_make_rev_iter_steal', 'paal_local_int', 'paal_local_float', 'paal_close_slots',
+            'paal_close_sr_check_nofin', 'paal_float_pow', 'paal_binary_slice', 'paal_store_slice',
+            'paal_format_simple', 'paal_weakref_call', 'paal_unary_not', 'paal_small_int',
+            'paal_setitem', 'paal_set_add', 'paal_init_non_none_error',
+            # Wave 4 migrated to paal/ll/mappings.py (dicts, sets, membership, tuple eq, managed dicts, store_attr):
+            'paal_dict_get_exact', 'paal_dict_get_status', 'paal_dict_get_default_exact',
+            'paal_dict_pop_pure', 'paal_contains_dict_exact', 'paal_contains_str', 'paal_contains_pure',
+            'paal_set_add_pure', 'paal_set_discard_pure', 'paal_set_binop_pure', 'paal_set_isdisjoint_pure',
+            'paal_store_subscr_dict_pure_keep', 'paal_tuple_eq', 'paal_tuple2_eq',
+            'paal_load_managed_dict', 'paal_managed_dict_lacks',
+            'paal_store_attr_values', 'paal_store_attr_values_fresh',
+            'paal_store_attr_values_named', 'paal_store_attr_values_keep_named',
+            'paal_store_attr_slot', 'paal_store_attr_slot_keep',
+            # Wave 5A migrated to paal/ll/runtime.py (frames, scopes, closures, spreads, async, exceptions, profiling):
+            'paal_frame_const', 'paal_frame_name', 'paal_common_constant', 'paal_unbound_local',
+            'paal_unpack_sequence', 'paal_convert_value', 'paal_call_intrinsic_1',
+            'paal_make_cell', 'paal_copy_free_vars', 'paal_load_deref', 'paal_store_deref',
+            'paal_make_function', 'paal_set_function_attribute', 'paal_store_global', 'paal_load_global',
+            'paal_load_name', 'paal_store_name', 'paal_delete_name', 'paal_load_locals',
+            'paal_load_from_dict_or_globals', 'paal_load_from_dict_or_deref', 'paal_load_super_attr',
+            'paal_import_name', 'paal_import_from',
+            'paal_list_extend', 'paal_dict_update', 'paal_dict_merge',
+            'paal_get_yield_from_iter', 'paal_get_awaitable', 'paal_get_anext', 'paal_get_aiter',
+            'paal_end_async_for', 'paal_err_occurred', 'paal_push_exc_info', 'paal_exc_info_value',
+            'paal_check_exc_match', 'paal_pop_except', 'paal_with_except_start', 'paal_traceback_here',
+            'paal_raise', 'paal_profile_seen', 'paal_profile_seen_six', 'paal_profile_callee', 'paal_profile_owner',
+    ):
+        assert gone not in helpers, gone

@@ -1639,7 +1639,7 @@ OP_INFOS = [
                 out='iterable_o',
             ),
             LeafCallInt(
-                sym='paal_set_update',
+                sym='_PySet_Update',
                 args=(
                     Ref(
                         name='set_o',
