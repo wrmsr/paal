@@ -358,9 +358,10 @@ def big_int_promote(a, b):
         g_bi = graph_of(ns['add_bool_to_int'])
         assert 'BoolToInt' in g_bi and 'Generic ' not in g_bi, g_bi
 
-        # Trigger IntBinary overflow storm on (int, int) -> direct big_ints promotion (IntArithObj) without reprofiling!
+        # 2-digit ints (1 << 40) stay unboxed in IntBinary; >59-bit ints (1 << 70) trigger direct big_ints promotion!
         drive(ns['big_int_promote'], [(1, 2)])
-        big = 1 << 40
+        assert ns['big_int_promote'](1 << 40, 7) == (1 << 40)
+        big = 1 << 70
         for _ in range(120):
             assert ns['big_int_promote'](big, 7) == big
         assert wait_jit_idle()

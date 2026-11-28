@@ -8,6 +8,7 @@ caller's `FunctionBuilder` / `FrameFunctionBuilder`.
 import ast
 import ctypes
 import dataclasses as dc
+import functools
 import inspect
 import struct
 import textwrap
@@ -97,6 +98,13 @@ def _parse_fn(fn: types.FunctionType) -> ast.FunctionDef:
     return mod.body[0]
 
 
+@functools.lru_cache(maxsize=32)
+def _parse_inline_fn(fn: types.FunctionType) -> ast.FunctionDef:
+    """Cached AST for the small set of `@mir_inline` helpers emitted repeatedly into caller MIR."""
+
+    return _parse_fn(fn)
+
+
 def _assigned_names(stmts: list[ast.stmt]) -> list[str]:
     seen: list[str] = []
     seen_set: set[str] = set()
@@ -178,6 +186,10 @@ _C_SYMBOL_ALIASES: dict[str, str] = {
     'PyFunction_SetVersion': '_PyFunction_SetVersion',
     'PySuper_Lookup': '_PySuper_Lookup',
     'PyErr_SetRaisedExceptionInternal': '_PyErr_SetRaisedException',
+    'PyType_LookupRef': '_PyType_LookupRef',
+    'PyObjectArray_FromStackRefArray': '_PyObjectArray_FromStackRefArray',
+    'PyObjectArray_Free': '_PyObjectArray_Free',
+    'Py_CheckFunctionResult': '_Py_CheckFunctionResult',
 }
 
 
@@ -953,6 +965,14 @@ class _Compiler:
             pv = self._cast(self._eval(node.args[1]), _PTR).v
             self.b.store(pv, addr, ty=Ty.L, op='stlrl')
             return Val(Const(0), _VOID)
+        if name == 'atomic_load_u64_acquire':
+            addr = self._cast(self._eval(node.args[0]), _PTR).v
+            return Val(self.b.load(addr, ty=Ty.L, op='ldarl'), _U64)
+        if name == 'atomic_store_u64_release':
+            addr = self._cast(self._eval(node.args[0]), _PTR).v
+            uv = self._cast(self._eval(node.args[1]), _U64).v
+            self.b.store(uv, addr, ty=Ty.L, op='stlrl')
+            return Val(Const(0), _VOID)
         if name == 'casb':
             addr = self._cast(self._eval(node.args[0]), _PTR).v
             exp = self._eval(node.args[1])
@@ -1200,22 +1220,151 @@ class _Compiler:
                     return
         raise TypeError(f'unsupported assignment target: {ast.dump(tgt)}')
 
+    def _lower_branch(
+            self,
+            node: ast.expr,
+            true_lbl: str,
+            false_lbl: str,
+            true_preds: list[str],
+            false_preds: list[str],
+    ) -> None:
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            cname = node.func.id
+            if cname in ('likely', 'unlikely') and len(node.args) == 1:
+                self._lower_branch(node.args[0], true_lbl, false_lbl, true_preds, false_preds)
+                return
+            target = self._fns[-1].ns.get(cname)
+            if isinstance(target, types.FunctionType) and getattr(target, '_ll_kind', None) == 'inline':
+                fdef = self._fdef(target)
+                if (
+                        fdef.body
+                        and isinstance(fdef.body[-1], ast.Return)
+                        and fdef.body[-1].value is not None
+                        and all(isinstance(st, (ast.Assign, ast.AnnAssign)) for st in fdef.body[:-1])
+                ):
+                    ns = target.__globals__
+                    ret_mt = self._resolve_mtype(fdef.returns, ns)
+                    if ret_mt is _BOOL and len(node.args) == len(fdef.args.args):
+                        arg_vals = [self._eval(a) for a in node.args]
+                        saved_env = self._env
+                        saved_loops = self._loops
+                        new_env: dict[str, Val] = {}
+                        for p, av in zip(fdef.args.args, arg_vals):
+                            pmt = self._resolve_mtype(p.annotation, ns)
+                            new_env[p.arg] = self._cast(av, pmt)
+                        self._env = new_env
+                        self._loops = []
+                        declared = _scan_declared_types(fdef.body, lambda a: self._resolve_mtype(a, ns))
+                        ctx = _FnCtx(ret_mt=ret_mt, inline_exit=None, inline_returns=[], ns=ns, declared=declared)
+                        self._fns.append(ctx)
+                        self._lower_stmts(fdef.body[:-1])
+                        self._lower_branch(fdef.body[-1].value, true_lbl, false_lbl, true_preds, false_preds)
+                        self._fns.pop()
+                        self._env = saved_env
+                        self._loops = saved_loops
+                        return
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            self._lower_branch(node.operand, false_lbl, true_lbl, false_preds, true_preds)
+            return
+        if (
+                isinstance(node, ast.Compare)
+                and len(node.ops) == 1
+                and isinstance(node.ops[0], (ast.In, ast.NotIn))
+                and isinstance(node.comparators[0], ast.Tuple)
+                and node.comparators[0].elts
+        ):
+            lhs = self._eval(node.left)
+            neg = isinstance(node.ops[0], ast.NotIn)
+            hit_lbl, miss_lbl = (false_lbl, true_lbl) if neg else (true_lbl, false_lbl)
+            hit_preds, miss_preds = (false_preds, true_preds) if neg else (true_preds, false_preds)
+            elts = node.comparators[0].elts
+            n_elts = len(elts)
+            for i, elt in enumerate(elts):
+                is_last = i == n_elts - 1
+                nxt_lbl = miss_lbl if is_last else self.new_label('in_next')
+                step = self._cmp_pair(ast.Eq(), lhs, self._eval(elt))
+                if step.cval is True:
+                    self.b.jmp(hit_lbl)
+                    hit_preds.append(self.cur.label)
+                    return
+                if step.cval is False:
+                    if is_last:
+                        self.b.jmp(miss_lbl)
+                        miss_preds.append(self.cur.label)
+                    continue
+                self.b.jnz(step.v, hit_lbl, nxt_lbl)
+                hit_preds.append(self.cur.label)
+                if is_last:
+                    miss_preds.append(self.cur.label)
+                else:
+                    self.open(nxt_lbl)
+            return
+        if isinstance(node, ast.BoolOp):
+            is_and = isinstance(node.op, ast.And)
+            n = len(node.values)
+            for i, sub in enumerate(node.values):
+                is_last = i == n - 1
+                if is_and:
+                    next_lbl = true_lbl if is_last else self.new_label('and')
+                    tp_sub: list[str] = []
+                    self._lower_branch(sub, next_lbl, false_lbl, tp_sub, false_preds)
+                    if not tp_sub:
+                        return
+                    if is_last:
+                        true_preds.extend(tp_sub)
+                    else:
+                        self.open(next_lbl)
+                else:
+                    next_lbl = false_lbl if is_last else self.new_label('or')
+                    fp_sub: list[str] = []
+                    self._lower_branch(sub, true_lbl, next_lbl, true_preds, fp_sub)
+                    if not fp_sub:
+                        return
+                    if is_last:
+                        false_preds.extend(fp_sub)
+                    else:
+                        self.open(next_lbl)
+            return
+        cond = self._to_cond(self._eval(node))
+        if cond.cval is True:
+            self.b.jmp(true_lbl)
+            true_preds.append(self.cur.label)
+        elif cond.cval is False:
+            self.b.jmp(false_lbl)
+            false_preds.append(self.cur.label)
+        else:
+            self.b.jnz(cond.v, true_lbl, false_lbl)
+            true_preds.append(self.cur.label)
+            false_preds.append(self.cur.label)
+
     def _lower_if(self, s: ast.If) -> None:
         cold_then = isinstance(s.test, ast.Call) and isinstance(s.test.func, ast.Name) and s.test.func.id == 'unlikely'
         cold_else = isinstance(s.test, ast.Call) and isinstance(s.test.func, ast.Name) and s.test.func.id == 'likely'
-        cond = self._to_cond(self._eval(s.test))
-
-        if isinstance(cond.cval, bool):
-            self._lower_stmts(s.body if cond.cval else s.orelse)
-            return
 
         base_env = dict(self._env)
         then_lbl = self.new_label('then')
         else_lbl = self.new_label('else') if s.orelse else None
         merge_lbl = self.new_label('endif')
+        false_target = else_lbl if else_lbl is not None else merge_lbl
 
-        self.b.jnz(cond.v, then_lbl, else_lbl if else_lbl is not None else merge_lbl)
-        from_entry = self.cur.label
+        true_preds: list[str] = []
+        false_preds: list[str] = []
+        self._lower_branch(s.test, then_lbl, false_target, true_preds, false_preds)
+
+        if not true_preds:
+            if else_lbl is not None:
+                self.open(else_lbl)
+                self._env = dict(base_env)
+                self._lower_stmts(s.orelse)
+            else:
+                self.open(merge_lbl)
+                self._env = dict(base_env)
+            return
+        if not false_preds:
+            self.open(then_lbl)
+            self._env = dict(base_env)
+            self._lower_stmts(s.body)
+            return
 
         self._env = dict(base_env)
         if cold_then:
@@ -1237,7 +1386,7 @@ class _Compiler:
             self.open(else_lbl)
             self._lower_stmts(s.orelse)
             else_live = not self.terminated
-            else_end_lbl = self.cur.label
+            else_preds = [self.cur.label]
             else_env = dict(self._env)
             if else_live:
                 self.b.jmp(merge_lbl)
@@ -1245,7 +1394,7 @@ class _Compiler:
                 self._cold_depth -= 1
         else:
             else_live = True
-            else_end_lbl = from_entry
+            else_preds = false_preds
             else_env = base_env
 
         if not then_live and not else_live:
@@ -1269,7 +1418,8 @@ class _Compiler:
                 if v1.mt != v2.mt:
                     raise TypeError(f'type mismatch merging {name!r}: {v1.mt.name} vs {v2.mt.name}')
                 d = self.b.tmp()
-                self.b.emit(Phi(d, _ty(v1.mt), ((then_end_lbl, v1.v), (else_end_lbl, v2.v))))
+                incoming = ((then_end_lbl, v1.v), *((ep, v2.v) for ep in else_preds))
+                self.b.emit(Phi(d, _ty(v1.mt), incoming))
                 merged[name] = Val(d, v1.mt)
         self._env = merged
 
@@ -1477,7 +1627,7 @@ def emit_inline(
     """Emit a `@mir_inline` / `@mir_fn` function inline directly into an active `FunctionBuilder`."""
 
     fn_obj = check.isinstance(fn, types.FunctionType)
-    fdef = _parse_fn(fn_obj)
+    fdef = _parse_inline_fn(fn_obj)
     ns = dict(fn_obj.__globals__)
     if spec:
         ns.update(spec)

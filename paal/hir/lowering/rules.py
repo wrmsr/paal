@@ -134,6 +134,20 @@ class Emitter(Abstract):
 
         raise NotImplementedError
 
+    @property
+    @abc.abstractmethod
+    def arch(self) -> str:
+        """Target architecture name ('amd64' or 'arm64') for architecture-specific inline MIR."""
+
+        raise NotImplementedError
+
+    @property
+    @abc.abstractmethod
+    def inline_fast(self) -> bool:
+        """Whether heavy container fast paths should be inlined at this block (in a loop or small function)."""
+
+        raise NotImplementedError
+
     @abc.abstractmethod
     def has_helper(self, name: str) -> bool:
         """Whether this compile was given a helper of that name (generated code of this engine's: lowering.entries)."""
@@ -216,7 +230,14 @@ class Emitter(Abstract):
     @property
     @abc.abstractmethod
     def meet(self) -> Temp:
-        """One word of the function's own, for an instruction (MEETS) whose ways meet with a value each."""
+        """One 64-bit word of the function's own, for an instruction (MEETS) whose ways meet with a `Ty.L` value."""
+
+        raise NotImplementedError
+
+    @property
+    @abc.abstractmethod
+    def meet_w(self) -> Temp:
+        """One 32-bit word of the function's own, for an instruction (MEETS_W) whose ways meet with a `Ty.W` value."""
 
         raise NotImplementedError
 

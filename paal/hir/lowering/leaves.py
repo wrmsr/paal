@@ -158,7 +158,7 @@ def _compare(e: Emitter, op: Compare) -> MirValue | None:
         )
         b.jnz(b.cmp('ceql', other, const_obj, ty=Ty.W), same_lbl, check_tp)
         b.block(same_lbl)
-        b.store(MirConst(eq_val), e.meet, ty=Ty.W)
+        b.store(MirConst(eq_val), e.meet_w, ty=Ty.W)
         b.jmp(done)
         b.block(check_tp)
         tp = b.load(b.add(other, _TYPE['ob_type_offset']), ty=Ty.L)
@@ -172,7 +172,7 @@ def _compare(e: Emitter, op: Compare) -> MirValue | None:
             if nxt is not slow:
                 b.block(nxt)
         b.block(diff_lbl)
-        b.store(MirConst(ne_val), e.meet, ty=Ty.W)
+        b.store(MirConst(ne_val), e.meet_w, ty=Ty.W)
         b.jmp(done)
         b.block(slow, cold=True)
         made = e.call_out_aside(instr, state)
@@ -190,11 +190,11 @@ def _compare(e: Emitter, op: Compare) -> MirValue | None:
         good_s = e.cont(cold=True)
         b.jnz(b.cmp('csltw', truth, 0, ty=Ty.W), e.raised(instr, state), good_s)
         b.block(good_s, cold=True)
-        b.store(b.cmp('cnew', truth, 0, ty=Ty.W), e.meet, ty=Ty.W)
+        b.store(b.cmp('cnew', truth, 0, ty=Ty.W), e.meet_w, ty=Ty.W)
         b.jmp(done)
         b.block(done)
         e.consumed(state, 2)
-        return b.cmp('cnew', b.load(e.meet, ty=Ty.W), 0, ty=Ty.W)
+        return b.cmp('cnew', b.load(e.meet_w, ty=Ty.W), 0, ty=Ty.W)
     e.call_out(instr, state)
     base = state.active_depth() - 2
     res_o = check.not_none(b.call(

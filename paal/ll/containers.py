@@ -20,6 +20,8 @@ from .layouts import PyTuple
 from .layouts import PyTupleIter
 from .layouts import PyType
 from .layouts import PyVarObj
+from .runtime import paal_sr_as_object_steal
+from .runtime import paal_sr_close
 from .types import NULL
 from .types import bool_
 from .types import cpy
@@ -32,16 +34,15 @@ from .types import load_ptr
 from .types import load_sr
 from .types import mir_fn
 from .types import ptr
-from .types import rt
 from .types import sr
 from .types import sr_as_obj_borrow
 from .types import sr_as_obj_steal
-from .types import sr_close
 from .types import sr_steal
 from .types import sr_xclose
 from .types import stack_alloc
 from .types import store_ptr
 from .types import store_sr
+from .types import stub_call
 from .types import u32
 from .types import u64
 from .types import unlikely
@@ -92,6 +93,7 @@ STACKREF_TAG_BITS: int = OBJ.stackref_tag_bits
 STACKREF_TAG_DEFERRED: int = OBJ.stackref_tag_deferred
 
 LONG_BOTH_COMPACT_LIMIT: int = LONG['both_compact_limit']
+LONG_THREE_DIGIT_LIMIT: int = 3 * (LONG_BOTH_COMPACT_LIMIT // 2)
 LONG_SIGN_MASK: int = LONG['sign_mask']
 
 SMALL_INT_ZERO_ADDR: int = OBJ.small_int_zero_addr
@@ -292,7 +294,7 @@ def paal_build_string(pieces: ptr, oparg: i32) -> ptr:
 
 @mir_fn
 def paal_make_seq_iter_steal(seq_ref: sr, idx: i64) -> ptr:
-    seq: ptr = rt.paal_sr_as_object_steal(seq_ref)
+    seq: ptr = stub_call(paal_sr_as_object_steal, seq_ref)
     it: ptr = cpy.PyObject_GetIter(seq)
     cpy.Py_DecRef(seq)
     if unlikely(it == NULL):
@@ -345,7 +347,7 @@ def paal_make_range_iter(cur: i64, rem: i64, step: i64) -> ptr:
 
 @mir_fn
 def paal_make_rev_iter_steal(seq_ref: sr, idx: i64) -> ptr:
-    seq: ptr = rt.paal_sr_as_object_steal(seq_ref)
+    seq: ptr = stub_call(paal_sr_as_object_steal, seq_ref)
     stp: ptr = PyObj(seq).ob_type
     sz: i64 = PyVarObj(seq).ob_size if stp in (LIST_TYPE_ADDR, TUPLE_TYPE_ADDR) else -1
     it: ptr = cpy.PyObject_CallOneArg(REVERSED_TYPE_ADDR, seq)
@@ -386,6 +388,11 @@ def ll_local_int(slot: ptr, value: i64, tid: u64) -> None:
                 sign: i64 = 1 - i64(tag & LONG_SIGN_MASK)
                 if sign * digit == value:
                     return
+            elif tag < LONG_THREE_DIGIT_LIMIT:
+                mag: i64 = (i64(v.ob_digit[1]) << 30) | i64(v.ob_digit[0])
+                sign2: i64 = 1 - i64(tag & LONG_SIGN_MASK)
+                if sign2 * mag == value:
+                    return
     boxed: ptr = NULL
     if u64(value + SMALL_INT_NEG) < u64(SMALL_INT_SPAN):
         boxed = SMALL_INT_ZERO_ADDR + value * SMALL_INT_STRIDE
@@ -419,21 +426,18 @@ def paal_close_slots(slots: ptr, n: i64) -> None:
         ref: sr = load_sr(slots, i * 8)
         store_sr(slots, i * 8, STACKREF_NULL)
         if ref != STACKREF_NULL and (u64(ref) & STACKREF_TAG_BITS) == 0:
-            rt.paal_sr_close(ref)
+            stub_call(paal_sr_close, ref)
         i += 1
 
 
 @mir_fn
-def ll_close_sr_check_nofin(ref: sr, tid: u64) -> i32:
+def ll_close_sr_if_nofin(ref: sr, tid: u64) -> i32:
     if ref == STACKREF_NULL or (u64(ref) & STACKREF_TAG_BITS) != 0:
         return 0
     obj: ptr = sr_as_obj_borrow(ref)
     o = PyObj(obj)
     tp: ptr = o.ob_type
-    pure: bool_ = (
-        o.ob_ref_local == IMMORTAL_LOCAL
-        or (o.ob_tid == tid and o.ob_ref_local > 1)
-        or tp in (
+    if tp in (
             INT_TYPE_ADDR,
             FLOAT_TYPE_ADDR,
             UNICODE_TYPE_ADDR,
@@ -444,10 +448,15 @@ def ll_close_sr_check_nofin(ref: sr, tid: u64) -> i32:
             COMPLEX_TYPE_ADDR,
             RANGE_TYPE_ADDR,
             RANGEITER_TYPE_ADDR,
-        )
-    )
-    sr_close(ref, tid)
-    return 0 if pure else 1
+    ):
+        cpy.Py_DecRef(obj)
+        return 0
+    if o.ob_ref_local == IMMORTAL_LOCAL:
+        return 0
+    if o.ob_tid == tid and o.ob_ref_local > u32(1):
+        o.ob_ref_local = o.ob_ref_local - u32(1)
+        return 0
+    return 1
 
 
 @mir_fn
@@ -580,7 +589,7 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_local_int', ll_local_int)
     reg.register('ll_local_float', ll_local_float)
     reg.register('paal_close_slots', paal_close_slots)
-    reg.register('ll_close_sr_check_nofin', ll_close_sr_check_nofin)
+    reg.register('ll_close_sr_if_nofin', ll_close_sr_if_nofin)
     reg.register('paal_float_pow', paal_float_pow)
     reg.register('paal_binary_slice', paal_binary_slice)
     reg.register('paal_store_slice', paal_store_slice)

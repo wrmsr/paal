@@ -83,7 +83,7 @@ def test_a_list_unpack_takes_the_fast_path(monkeypatch: pytest.MonkeyPatch) -> N
         drive_to_optimized(ns['three'], [1, 2, 3])
         for arch in ('amd64', 'arm64'):
             il = render_function(_compile_mir(ns['three'], arch, monkeypatch, comments=True))
-            assert 'paal_unpack_list' in il, arch
+            assert 'll_unpack_list' in il, arch
 
 
 def test_items_are_new_references() -> None:

@@ -316,7 +316,7 @@ class HirEngine:
                 direct_big: set[int] = set()
                 rp_check = RecordedProfile(store)
                 for off in sites & int_binary_sites:
-                    if off not in big_ints and rp_check.operand_types(off) == (int, int):
+                    if off not in big_ints and rp_check.operand_types(off) in ((int, int), (int,)):
                         direct_big.add(off)
                 if direct_big:
                     big_ints |= direct_big

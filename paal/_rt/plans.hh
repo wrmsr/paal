@@ -5,10 +5,6 @@
 #pragma GCC visibility push(hidden)
 
 
-// Dict keys version assignment (transcribed from Objects/dictobject.c for the pinned build).
-uint32_t
-paal_rt_dict_keys_version(PyInterpreterState *interp, PyDictObject *dict);
-
 // Per-site polymorphic LOAD_ATTR cache kinds (packed into a single 64-bit word with tp_version_tag; zero PyObject*).
 static constexpr unsigned PAAL_ATTR_INLINE = 1;
 static constexpr unsigned PAAL_ATTR_SLOT = 2;

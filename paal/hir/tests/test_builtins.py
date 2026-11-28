@@ -642,7 +642,8 @@ def test_int_bitwise_shift_divmod_const_slice_and_large_int_const_float() -> Non
 
         drive(bit32_aes, [(0xDEADBEEF, 0xCAFEBABE, 0x87654321)])
         gaes = graph_of(bit32_aes)
-        assert 'IntBitop' in gaes and 'Generic BINARY_OP' not in gaes and 'Leaf BINARY_OP' not in gaes, gaes
+        assert 'IntBinary rshift' in gaes and 'IntBinary lshift' in gaes and 'IntBinary xor' in gaes, gaes
+        assert 'IntBitop' not in gaes and 'Generic BINARY_OP' not in gaes and 'Leaf BINARY_OP' not in gaes, gaes
         assert bit32_aes(0xDEADBEEF, 0xCAFEBABE, 0x87654321) == ((0xDE << 24) ^ 0xFE ^ 0x87654321)
 
         drive(const_slices, [([1, 2, 3, 4], 'hello')])
@@ -984,7 +985,8 @@ def test_wave3b_dict_pop_set_isdisjoint_and_big_const_cmp() -> None:
 
         drive(saturate_and_big_loop, [(4, 100), (5, 50)])
         gsb = graph_of(saturate_and_big_loop)
-        assert 'IntArithObj sub' in gsb, gsb
+        # 59-bit 2-digit Rep.INT handles 2**31 - 2 completely unboxed with zero deopts!
+        assert 'IntBinary sub' in gsb and 'IntArithObj' not in gsb, gsb
         # Zero deopts on the saturated > 0x7FFFFFFF comparison and big loop counter!
         from paal import _rt  # noqa: PLC0415
         d0 = _rt.get_code_state(saturate_and_big_loop.__code__)['deopts']
@@ -1028,4 +1030,109 @@ def test_wave3b_dict_pop_set_isdisjoint_and_big_const_cmp() -> None:
         saturate_and_big_loop,
         [(4, 100), (5, 0x10000000)],
         [(10, 0x40000000), (0, 1)],
+    )
+
+
+def test_wave5d1_s59_int_and_inline_list_ops() -> None:
+    """
+    Wave 5D-1:
+    - 59-bit (<= 2-digit PyLong) `Rep.INT` unboxing, arithmetic (`add`, `sub`, `mul`, `lshift`, `rshift`,
+      `and`, `or`, `xor`, `floordiv`, `mod`), `UnboxNumber`, and overflow deopt past `[-2**59, 2**59 - 1]`.
+    - Loop entry guard when a loop-local enters as an `IntEnum` and is reassigned a plain `int` inside the loop.
+    - Inline `paal/ll` fast paths for `Item(list)`, `StoreListInt` (unique + shared/multi-ref), and `ListAppend`.
+    """
+    import enum  # noqa: PLC0415
+
+    class _Op(enum.IntEnum):
+        A = 10
+        B = 20
+
+    def s59_ops(a: int, b: int, sh: int) -> tuple[int, int, int, int, int, int, float]:
+        s = a + b
+        d = a - b
+        m = a * b
+        ls = (a & 0xFF) << sh
+        rs = a >> 3
+        xo = (a ^ b) | (a & b)
+        fl = a + 1.5
+        return (s, d, m, ls, rs, xo, fl)
+
+    def enum_loop(n: int, flag: bool) -> int:
+        al: int = _Op.A
+        tot = 0
+        for i in range(n):
+            tot += al
+            if flag:
+                al = i + 5
+        return tot
+
+    def list_ops_loop(shared: list[int], n: int) -> tuple[int, list[int]]:
+        local_l = [0] * n
+        out: list[int] = []
+        tot = 0
+        for i in range(n):
+            v = shared[i]
+            local_l[i] = v + 1
+            shared[i] = v + 2
+            out.append(local_l[i])
+            tot += local_l[i]
+        return (tot, out)
+
+    with hir_session():
+        from paal import _rt  # noqa: PLC0415
+
+        drive(s59_ops, [(100, 7, 4), (1 << 40, 3, 20)])
+        d0 = _rt.get_code_state(s59_ops.__code__)['deopts']
+        assert s59_ops(1 << 48, 9, 40) == (
+            (1 << 48) + 9,
+            (1 << 48) - 9,
+            (1 << 48) * 9,
+            0,
+            1 << 45,
+            ((1 << 48) ^ 9) | ((1 << 48) & 9),
+            float(1 << 48) + 1.5,
+        )
+        assert s59_ops(-(1 << 50), 1 << 8, 50) == (
+            -(1 << 50) + (1 << 8),
+            -(1 << 50) - (1 << 8),
+            -(1 << 58),
+            0,
+            -(1 << 47),
+            ((-(1 << 50)) ^ (1 << 8)) | ((-(1 << 50)) & (1 << 8)),
+            float(-(1 << 50)) + 1.5,
+        )
+        assert _rt.get_code_state(s59_ops.__code__)['deopts'] == d0
+
+        drive(enum_loop, [(4, True), (4, False)])
+        d_e = _rt.get_code_state(enum_loop.__code__)['deopts']
+        assert enum_loop(6, True) == 10 + 5 + 6 + 7 + 8 + 9
+        assert _rt.get_code_state(enum_loop.__code__)['deopts'] == d_e
+
+        sh_box = [1, 2, 3, 4]
+        drive(list_ops_loop, [lambda: (sh_box[:], 4), lambda: ([10, 20, 30, 40], 4)])
+        d_l = _rt.get_code_state(list_ops_loop.__code__)['deopts']
+        holder = [sh_box]  # keeps ob_ref_local > 1 to exercise mutex_trylock path
+        res_tot, res_out = list_ops_loop(holder[0], 4)
+        assert res_tot == 14 and res_out == [2, 3, 4, 5] and sh_box == [3, 4, 5, 6]
+        assert _rt.get_code_state(list_ops_loop.__code__)['deopts'] == d_l
+
+    check(
+        s59_ops,
+        [(10, 3, 2), (1 << 35, 1 << 20, 30)],
+        [
+            ((1 << 59) - 1, 0, 0),
+            (-(1 << 59), 0, 0),
+            ((1 << 59) - 1, 1, 0),    # add overflow > 59 bits -> deopt fallback
+            (-(1 << 59), 1, 0),       # sub overflow < -2**59 -> deopt fallback
+            (1 << 35, 1 << 30, 0),    # mul overflow > 59 bits -> deopt fallback
+            (1, 2, 58),               # lshift edge
+            (1, 2, 59),               # lshift overflow -> deopt fallback
+            (1 << 70, 5, 2),          # 3-digit int -> deopt fallback
+        ],
+    )
+    check(enum_loop, [(5, True), (5, False)], [(0, True), (10, True)])
+    check(
+        list_ops_loop,
+        [lambda: ([1, 2, 3], 3), lambda: ([5, 6, 7, 8], 4)],
+        [lambda: ([1], 1), lambda: ([1, 2], 5)],  # OOB -> IndexError
     )

@@ -337,6 +337,56 @@ def test_runtime_stubs_edge_cases() -> None:
     prof_seen(ctypes.addressof(word), id(str), 1)
     assert word.value == 1  # megamorphic
 
+    # Wave 5C-2: paal_sr_*, paal_isinstance_site4, ll_resolve_method
+    sr_new = ctypes.PYFUNCTYPE(ctypes.c_uint64, ctypes.py_object)(_addr('paal_sr_new'))
+    sr_dup = ctypes.PYFUNCTYPE(ctypes.c_uint64, ctypes.c_uint64)(_addr('paal_sr_dup'))
+    sr_close = ctypes.PYFUNCTYPE(None, ctypes.c_uint64)(_addr('paal_sr_close'))
+    sr_steal = ctypes.PYFUNCTYPE(ctypes.c_void_p, ctypes.c_uint64)(_addr('paal_sr_as_object_steal'))
+    box_l = [1, 2, 3]
+    r0 = sr_new(box_l)
+    r1 = sr_dup(r0)
+    p_steal = sr_steal(r1)
+    assert p_steal == id(box_l)
+    ctypes.pythonapi.Py_DecRef(ctypes.py_object(box_l))
+    sr_close(r0)
+    # Immortal / deferred stackref tagged path
+    r_none = sr_new(None)
+    assert (r_none & OBJ.stackref_tag_bits) != 0
+    sr_close(r_none)
+
+    site4 = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object, ctypes.c_void_p)(
+        _addr('paal_isinstance_site4'),
+    )
+    words4 = (ctypes.c_uint64 * 4)(0, 0, 0, 0)
+    assert site4(42, (int, str), ctypes.addressof(words4)) == 1
+    assert site4(3.14, (int, str), ctypes.addressof(words4)) == 0
+    assert words4[2] != 0 and words4[0] != 0
+
+    resolve_m = ctypes.PYFUNCTYPE(ctypes.c_void_p, ctypes.py_object, ctypes.py_object, ctypes.c_uint64)(
+        _addr('ll_resolve_method'),
+    )
+
+    class _Greeter:
+        def __init__(self, x: int) -> None:
+            self.x = x
+
+        def hi(self) -> int:
+            return self.x
+
+    g = _Greeter(7)
+    _rt.type_version(_Greeter)
+    # First call populates seqlock cache; second call hits cache
+    for _ in range(2):
+        fn_p = resolve_m(g, 'hi', 0)
+        assert fn_p == id(_Greeter.hi)
+        ctypes.pythonapi.Py_DecRef(ctypes.py_object(_Greeter.hi))
+    # Shadowed attribute returns NULL
+    setattr(g, 'hi', 123)
+    assert resolve_m(g, 'hi', 0) is None
+    # Non-str or missing returns NULL
+    assert resolve_m(g, 999, 0) is None
+    assert resolve_m(g, 'nope', 0) is None
+
 
 def test_inline_atomics_and_mutex_ops() -> None:
     syms = SymbolTable(_rt.get_helper_addrs())
@@ -375,6 +425,62 @@ def test_inline_atomics_and_mutex_ops() -> None:
         got = ctypes.cast(p, ctypes.py_object).value
         ctypes.pythonapi.Py_DecRef(ctypes.py_object(got))
         assert got == exp
+
+
+def test_wave5d1_s59_and_nullable_sr_stubs() -> None:
+    reg = ensure_loaded()
+    syms = SymbolTable(_rt.get_helper_addrs())
+
+    def _addr(name: str) -> int:
+        return check.not_none(reg.resolve_addr(name, syms))
+
+    int64_min = -(1 << 63)
+    unbox_w = ctypes.PYFUNCTYPE(ctypes.c_int64, ctypes.py_object)(_addr('ll_unbox_int_wide'))
+    for v in (1 << 30, -(1 << 30), (1 << 48) + 7, -((1 << 48) + 7), (1 << 59) - 1, -(1 << 59)):
+        assert unbox_w(v) == v, v
+    for bad in (1 << 59, -(1 << 59) - 1, 1 << 60, -(1 << 60), 1 << 70, -(1 << 70)):
+        assert unbox_w(bad) == int64_min, bad
+
+    unbox_nw = ctypes.PYFUNCTYPE(ctypes.c_double, ctypes.py_object)(_addr('ll_unbox_number_wide'))
+    for v in (1 << 30, -(1 << 30), 1 << 40, -(1 << 40), (1 << 59) - 1, -(1 << 59)):
+        assert unbox_nw(v) == float(v), v
+    for bad in (1 << 60, -(1 << 60), 1 << 70, -(1 << 70)):
+        assert math.isnan(unbox_nw(bad)), bad
+
+    mul_s59 = ctypes.CFUNCTYPE(ctypes.c_int64, ctypes.c_int64, ctypes.c_int64)(_addr('ll_mul_s59_checked'))
+    assert mul_s59(0, (1 << 58)) == 0
+    assert mul_s59(1 << 29, 1 << 29) == 1 << 58
+    assert mul_s59(-(1 << 29), 1 << 29) == -(1 << 58)
+    assert mul_s59((1 << 59) - 1, 1) == (1 << 59) - 1
+    assert mul_s59(-(1 << 59), 1) == -(1 << 59)
+    assert mul_s59(-(1 << 59), -1) == int64_min
+    assert mul_s59(1 << 30, 1 << 30) == int64_min
+    assert mul_s59(1 << 40, 1 << 30) == int64_min
+
+    # 2-digit identity check in ll_local_int
+    local_int = ctypes.PYFUNCTYPE(None, ctypes.c_void_p, ctypes.c_int64, ctypes.c_uint64)(_addr('ll_local_int'))
+    big_val = (1 << 40) + 123
+    ctypes.pythonapi.Py_IncRef(ctypes.py_object(big_val))
+    slot = ctypes.c_uint64(id(big_val))
+    local_int(ctypes.addressof(slot), big_val, 0)
+    assert slot.value == id(big_val)
+    other_val = -((1 << 50) + 7)
+    local_int(ctypes.addressof(slot), other_val, 0)
+    got_obj = ctypes.cast(slot.value & OBJ.stackref_obj_mask, ctypes.py_object).value
+    assert got_obj == other_val
+    if (slot.value & OBJ.stackref_tag_bits) == 0:
+        ctypes.pythonapi.Py_DecRef(ctypes.py_object(got_obj))
+
+    # ll_sr_new_nullable
+    sr_null = ctypes.PYFUNCTYPE(ctypes.c_uint64, ctypes.c_void_p)(_addr('ll_sr_new_nullable'))
+    sr_close = ctypes.PYFUNCTYPE(None, ctypes.c_uint64)(_addr('paal_sr_close'))
+    assert sr_null(0) == OBJ.stackref_null
+    r_imm = sr_null(id(42))
+    assert (r_imm & OBJ.stackref_obj_mask) == id(42)
+    box = [1, 2, 3]
+    r_box = sr_null(id(box))
+    assert (r_box & OBJ.stackref_obj_mask) == id(box)
+    sr_close(r_box)
 
 
 def test_migrated_helpers_removed_from_rt() -> None:
@@ -425,5 +531,9 @@ def test_migrated_helpers_removed_from_rt() -> None:
             'paal_raise', 'paal_profile_seen', 'paal_profile_seen_six', 'paal_profile_callee', 'paal_profile_owner',
             # Wave 5B replaced by inline MIR/QBE atomic instructions (`ldarl`, `stlrl`, `casb`):
             'paal_mutex_trylock', 'paal_atomic_load_ptr_acquire', 'paal_atomic_store_ptr_release',
+            # Wave 5C-2 migrated to paal/ll/runtime.py & paal/ll/mappings.py:
+            'paal_sr_dup', 'paal_sr_new', 'paal_sr_close', 'paal_sr_as_object_steal',
+            'paal_call_vectorcall', 'paal_isinstance_site4', 'paal_isinstance_abc_site',
+            'paal_new_tuple_record', 'paal_new_dataclass', 'paal_resolve_method',
     ):
         assert gone not in helpers, gone

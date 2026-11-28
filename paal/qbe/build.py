@@ -18,9 +18,9 @@ from . import il
 from .bits import wrap64
 from .check import err
 from .check import nn
+from .ops import NPUBOP
 from .ops import J
 from .ops import O
-from .ops import is_pub_op
 from .ops import is_ret
 from .ops import optab
 from .types import CADDR
@@ -137,6 +137,9 @@ _OSTOREB = int(O.storeb)
 _OSTORED = int(O.stored)
 _OVASTART = int(O.vastart)
 _OSTLRL = int(O.stlrl)
+_OLDARL = int(O.ldarl)
+_OCASB = int(O.casb)
+_NPUBOP = int(NPUBOP)
 
 
 ##
@@ -450,7 +453,7 @@ class Builder:
                 k, _ = self._cls(dst.cls)
             else:
                 k = kk
-        if not is_pub_op(op):
+        if not (0 < op < _NPUBOP or _OLDARL <= op <= _OCASB):
             self.err('invalid instruction')
         if op == _OVASTART and not self._curf.vararg:
             self.err('cannot use vastart in non-variadic function')

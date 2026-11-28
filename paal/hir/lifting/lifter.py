@@ -215,7 +215,7 @@ _INT_BINARY_OPS = _INT_ARITH | frozenset(_INT_ONLY_OPS.values())
 _COMPARE: ta.Mapping[int, str] = {0: 'lt', 1: 'le', 2: 'eq', 3: 'ne', 4: 'gt', 5: 'ge'}
 _IDENTITY_EQ_TYPES: tuple[type, ...] = (type, type(None), types.FunctionType, types.ModuleType, object)
 
-_COMPACT_LIMIT = 1 << 30
+_COMPACT_LIMIT = 1 << 59
 
 # generic instructions that change what a local's slot holds, by the index in their oparg
 _SLOT_WRITERS = frozenset({
@@ -1807,32 +1807,17 @@ class Lifter(Lifting):
                     self._release_number(right)
                     st.stack.append(Entry(result))
                     return
-                # Bitwise/shift ops frequently carry 32-bit unsigned ints (>= 2**30, e.g. AES/hashing).
-                # Use inline compact IntBinary only when inputs are already proven compact ints (and lshift <= 16);
-                # otherwise emit pure-C arbitrary-precision IntBitop with zero deopts.
-                l_compact = (
-                    not force_big and (
-                        left.value.rep is Rep.INT or left.value in st.ints or
-                        (isinstance(left.value, Const) and type(left.value.obj) is int and
-                         -_COMPACT_LIMIT < left.value.obj < _COMPACT_LIMIT)
-                    )
-                )
-                r_compact = (
-                    not force_big and (
-                        right.value.rep is Rep.INT or right.value in st.ints or
-                        (isinstance(right.value, Const) and type(right.value.obj) is int and
-                         -_COMPACT_LIMIT < right.value.obj < _COMPACT_LIMIT)
-                    )
-                )
-                safe_lshift = (
-                    int_only != 'lshift' or (
-                        isinstance(right.value, Const) and type(right.value.obj) is int and
-                        0 <= right.value.obj <= 16
-                    ) or (
-                        isinstance(right.value, ConstInt) and 0 <= right.value.value <= 16
-                    )
-                )
-                if l_compact and (r_compact or int_only == 'rshift') and safe_lshift:
+                # 59-bit Rep.INT covers all 32-bit unsigned ints (AES/hashing) and register masks with zero boxing;
+                # sites that see >59-bit ints (e.g. MASK64, 64-bit arm64 register masks, multi-word bignums) or
+                # constant shifts outside 0..58 (e.g. `x64 >> 63`, `1 << 63`) are either caught statically or promoted
+                # directly via `big_ints` -> `IntBitop`.
+                bad_const_shift = False
+                if int_only in ('lshift', 'rshift'):
+                    if isinstance(right.value, Const) and type(right.value.obj) is int:
+                        bad_const_shift = not (0 <= right.value.obj < 59)
+                    elif isinstance(right.value, ConstInt):
+                        bad_const_shift = not (0 <= right.value.value < 59)
+                if not is_big_input and not bad_const_shift:
                     result = self._emit(IntBinary(
                         op=int_only, args=[self._int_of(left, state), self._int_of(right, state)], state=state))
                     del st.stack[-2:]
@@ -2554,18 +2539,19 @@ class Lifter(Lifting):
         if lt is not int:
             return False
         state = self._frame_state(instr)
-        if self._is_compact_entry(top, st):
+        force_big = self._inline is None and instr.offset in self._big_ints
+        if not force_big and not self._is_big_int_val(top.value):
             neg1 = self._emit(ConstInt(value=-1))
             res = self._emit(IntBinary(op='xor', args=[self._int_of(top, state), neg1], state=state))
             st.stack.pop()
             self._release_number(top)
             st.stack.append(Entry(res))
             return True
-        if top.value.rep is Rep.REF and top.local is None and not isinstance(
-                top.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
-            res_u = self._emit(IntUnary(op='invert', args=[top.value], state=state))
+        if not isinstance(top.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
+            tb = self._boxed(top)
+            res_u = self._emit(IntUnary(op='invert', args=[tb.value], state=state))
             st.stack.pop()
-            self._release_number(top)
+            self._release_number(tb)
             st.stack.append(Entry(res_u, owned=True))
             return True
         return False
@@ -3216,9 +3202,18 @@ class Lifter(Lifting):
                 predicted = None
             if predicted is Rep.INT and any(
                     isinstance(v, (IntBitop, IntUnary, IntArithObj)) or (
-                        isinstance(v, Const) and type(v.obj) is int and
-                        not (-_COMPACT_LIMIT < v.obj < _COMPACT_LIMIT)
+                        isinstance(v, Const) and (
+                            type(v.obj) is not int or not (-_COMPACT_LIMIT < v.obj < _COMPACT_LIMIT)
+                        )
+                    ) or (
+                        isinstance(v, Value) and v.type is not None and v.type is not int
                     )
+                    for v in vals
+            ):
+                predicted = None
+            if predicted is Rep.FLOAT and any(
+                    (isinstance(v, Const) and type(v.obj) is not float) or
+                    (isinstance(v, Value) and v.type is not None and v.type is not float)
                     for v in vals
             ):
                 predicted = None

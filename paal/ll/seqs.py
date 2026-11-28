@@ -20,6 +20,7 @@ from .layouts import PySet
 from .layouts import PyTuple
 from .layouts import PyUnicode
 from .layouts import PyVarObj
+from .runtime import paal_sr_new
 from .types import NULL
 from .types import atomic_load_ptr_acquire
 from .types import atomic_store_ptr_release
@@ -45,7 +46,6 @@ from .types import mir_inline
 from .types import mutex_trylock
 from .types import mutex_unlock
 from .types import ptr
-from .types import rt
 from .types import sr
 from .types import sr_as_obj_steal
 from .types import sr_new
@@ -56,6 +56,7 @@ from .types import store_i32
 from .types import store_i64
 from .types import store_ptr
 from .types import store_sr
+from .types import stub_call
 from .types import u8
 from .types import u32
 from .types import u64
@@ -109,7 +110,7 @@ INT_MIN: int = LL['int_min']
 INT_MAX: int = LL['int_max']
 LONG_MIN: int = LL['long_min']
 LONG_MAX: int = LL['long_max']
-COMPACT_INT_LIMIT: int = 1 << 30
+COMPACT_INT_LIMIT: int = 1 << 59
 
 CH_d: int = ord('d')
 CH_i: int = ord('i')
@@ -148,6 +149,71 @@ def bytes_item_inline(b_obj: ptr, idx: i64) -> i64:
     return i64(b.ob_sval[idx])
 
 
+@mir_inline
+def list_item_fast_inline(lst: ptr, idx: i64, tid: u64) -> ptr:
+    l_obj = PyList(lst)
+    if unlikely(l_obj.ob_tid != tid):
+        return NULL
+    if unlikely(u64(idx) >= u64(l_obj.ob_size)):
+        return NULL
+    items: ptr = atomic_load_ptr_acquire(lst + OBJ.list_items_offset)
+    if unlikely(items == NULL):
+        return NULL
+    cap: i64 = load_i64(items, -8)
+    if unlikely(u64(idx) >= u64(cap)):
+        return NULL
+    slot: ptr = items + idx * 8
+    obj: ptr = atomic_load_ptr_acquire(slot)
+    if unlikely(obj == NULL):
+        return NULL
+    return sr_try_new_compare_strong(slot, obj, tid)
+
+
+@mir_inline
+def list_store_unique_inline(lst: ptr, idx: i64, val: sr, tid: u64) -> ptr:
+    l_obj = PyList(lst)
+    if (
+            l_obj.ob_ref_local == u32(1)
+            and l_obj.ob_tid == tid
+            and l_obj.ob_ref_shared == 0
+            and load_u8(lst, OB_MUTEX_OFF) == u8(0)
+    ):
+        if unlikely(u64(idx) >= u64(l_obj.ob_size)):
+            return NULL
+        slot0: ptr = l_obj.ob_item + idx * 8
+        old0: ptr = load_ptr(slot0)
+        store_ptr(slot0, sr_as_obj_steal(val, tid))
+        return old0
+    if unlikely(not mutex_trylock(lst)):
+        return NULL
+    if unlikely(u64(idx) >= u64(l_obj.ob_size)):
+        mutex_unlock(lst)
+        return NULL
+    slot: ptr = l_obj.ob_item + idx * 8
+    old: ptr = load_ptr(slot)
+    atomic_store_ptr_release(slot, sr_as_obj_steal(val, tid))
+    mutex_unlock(lst)
+    return old
+
+
+@mir_inline
+def list_append_unique_inline(lst: ptr, item: sr, tid: u64) -> i32:
+    l_obj = PyList(lst)
+    if unlikely(
+            l_obj.ob_ref_local != u32(1)
+            or l_obj.ob_tid != tid
+            or l_obj.ob_ref_shared != 0
+            or load_u8(lst, OB_MUTEX_OFF) != u8(0),
+    ):
+        return 0
+    sz: i64 = l_obj.ob_size
+    if unlikely(sz >= l_obj.allocated):
+        return 0
+    store_ptr(l_obj.ob_item, sz * 8, sr_as_obj_steal(item, tid))
+    l_obj.ob_size = sz + 1
+    return 1
+
+
 ##
 # Compiled immortal stubs: indexing, slicing, bytes, list ops
 
@@ -155,15 +221,6 @@ def bytes_item_inline(b_obj: ptr, idx: i64) -> i64:
 @mir_fn
 def ll_list_item(lst: ptr, idx: i64, tid: u64) -> ptr:
     l_obj = PyList(lst)
-    if l_obj.ob_tid == tid and l_obj.ob_ref_local == u32(1) and l_obj.ob_ref_shared == 0:
-        sz0: i64 = l_obj.ob_size
-        if idx < 0:
-            idx += sz0
-        if unlikely(u64(idx) >= u64(sz0)):
-            return NULL
-        obj0: ptr = load_ptr(l_obj.ob_item, idx * 8)
-        incref(obj0, tid)
-        return obj0
     if unlikely(l_obj.ob_tid != tid and (l_obj.ob_gc_bits & GC_BITS_SHARED) == 0):
         return NULL
     sz: i64 = l_obj.ob_size
@@ -384,8 +441,8 @@ def ll_list_append_steal(lst: ptr, item: sr, tid: u64) -> i32:
     obj: ptr = sr_as_obj_steal(item, tid)
     l_obj = PyList(lst)
     if (
-            l_obj.ob_tid == tid
-            and l_obj.ob_ref_local == u32(1)
+            l_obj.ob_ref_local == u32(1)
+            and l_obj.ob_tid == tid
             and l_obj.ob_ref_shared == 0
             and load_u8(lst, OB_MUTEX_OFF) == u8(0)
     ):
@@ -432,8 +489,8 @@ def paal_store_subscr_list_int(lst: ptr, idx: i64, val: ptr) -> i32:
 def ll_store_subscr_list_int_keep(lst: ptr, idx: i64, val: sr, tid: u64) -> ptr:
     l_obj = PyList(lst)
     if (
-            l_obj.ob_tid == tid
-            and l_obj.ob_ref_local == u32(1)
+            l_obj.ob_ref_local == u32(1)
+            and l_obj.ob_tid == tid
             and l_obj.ob_ref_shared == 0
             and load_u8(lst, OB_MUTEX_OFF) == u8(0)
     ):
@@ -476,7 +533,7 @@ def paal_unpack_list(lst: ptr, n: i64, out: ptr) -> i32:
     while i > 0:
         i -= 1
         elem: ptr = load_ptr(items, i * 8)
-        store_sr(out, o * 8, rt.paal_sr_new(elem))
+        store_sr(out, o * 8, stub_call(paal_sr_new, elem))
         o += 1
     mutex_unlock(lst)
     return 1
@@ -485,18 +542,26 @@ def paal_unpack_list(lst: ptr, n: i64, out: ptr) -> i32:
 @mir_fn
 def ll_unpack_list(lst: ptr, n: i64, out: ptr, tid: u64) -> i32:
     l_obj = PyList(lst)
-    unique: bool_ = (
-        l_obj.ob_tid == tid
-        and l_obj.ob_ref_local == u32(1)
-        and l_obj.ob_ref_shared == 0
-        and load_u8(lst, OB_MUTEX_OFF) == u8(0)
-    )
-    if not unique:
-        if unlikely(not mutex_trylock(lst)):
+    if (
+            l_obj.ob_ref_local == u32(1)
+            and l_obj.ob_tid == tid
+            and l_obj.ob_ref_shared == 0
+            and load_u8(lst, OB_MUTEX_OFF) == u8(0)
+    ):
+        if unlikely(l_obj.ob_size != n):
             return 0
+        items0: ptr = l_obj.ob_item
+        i0: i64 = n
+        o0: i64 = 0
+        while i0 > 0:
+            i0 -= 1
+            store_sr(out, o0 * 8, sr_new(load_ptr(items0, i0 * 8), tid))
+            o0 += 1
+        return 1
+    if unlikely(not mutex_trylock(lst)):
+        return 0
     if unlikely(l_obj.ob_size != n):
-        if not unique:
-            mutex_unlock(lst)
+        mutex_unlock(lst)
         return 0
     items: ptr = l_obj.ob_item
     i: i64 = n
@@ -506,8 +571,7 @@ def ll_unpack_list(lst: ptr, n: i64, out: ptr, tid: u64) -> i32:
         elem: ptr = load_ptr(items, i * 8)
         store_sr(out, o * 8, sr_new(elem, tid))
         o += 1
-    if not unique:
-        mutex_unlock(lst)
+    mutex_unlock(lst)
     return 1
 
 

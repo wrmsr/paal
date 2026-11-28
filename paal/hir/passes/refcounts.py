@@ -150,6 +150,10 @@ _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda 
 # Exact types whose every instance is immortal in CPython 3.14.
 _IMMORTAL_TYPES = (bool, type(None))
 
+# Non-None built-in scalar types with no finalizer: storing one into a field/list/dict slot almost always overwrites
+# another scalar (or None/immortal), making its Release safe to mark `quiet=True` (cold path checks NO_FINALIZER).
+_SCALAR_NO_FIN = frozenset((int, float, str, bytes, bytearray, bool, complex, range))
+
 # Ops that ALWAYS borrow their REF args (never steal, close, or run Python on them).
 _BORROWING_OPS = (
     GuardType,
@@ -279,7 +283,7 @@ def _op_borrows_arg(op: Op, v: Value) -> bool:
     if isinstance(op, _BORROWING_OPS):
         return True
     if isinstance(op, StoreField) and op.keeps:
-        return True
+        return not (op.owned and op.args[1] is v)
     if isinstance(op, CallC) and op.pure:
         return True
     if isinstance(op, CallRecord) and op.pure:
@@ -343,7 +347,7 @@ def _op_kills_src(op: Op, src: Value, src_kind: str | tuple[str, int]) -> bool:
         return False
     if isinstance(op, (BuildTuple, BuildList)):
         return any(owned and a is src for a, owned in zip(op.args, op.owned))
-    if isinstance(op, (ListAppend, SetFuncAttr)):
+    if isinstance(op, (ListAppend, SetFuncAttr, StoreField)):
         return op.owned and op.args[1] is src
     if isinstance(op, (StoreListInt, StoreDictItem)):
         return op.owned and op.args[2] is src
@@ -436,10 +440,11 @@ class OptimizeRefcounts(Pass):
         if not graph.observed:
             if self._fuse_guard_field_is(graph, order):
                 changed = True
-        if self._demote_and_elide_immortal(graph, order):
+        scalar_no_fin: set[Value] = set()
+        if self._demote_and_elide_immortal(graph, order, scalar_no_fin):
             changed = True
         if not graph.observed:
-            if self._mark_quiet_releases(order):
+            if self._mark_quiet_releases(order, scalar_no_fin):
                 changed = True
             if self._eliminate_borrowed_dups(order):
                 changed = True
@@ -561,7 +566,7 @@ class OptimizeRefcounts(Pass):
         return changed
 
     @staticmethod
-    def _demote_and_elide_immortal(graph: Graph, order: list[Block]) -> bool:
+    def _demote_and_elide_immortal(graph: Graph, order: list[Block], scalar_no_fin: set[Value]) -> bool:
         """
         Propagate exact immortality and `NO_FINALIZER` facts across definitions, Phis, and dominator trees:
         - `Dup(immortal)` -> `immortal`
@@ -581,16 +586,27 @@ class OptimizeRefcounts(Pass):
                 return True
             return v.type in _IMMORTAL_TYPES
 
+        def is_base_scalar(v: Value) -> bool:
+            if isinstance(v, BoxBool):
+                return True
+            if v.type in _SCALAR_NO_FIN:
+                return True
+            if isinstance(v, Const) and type(v.obj) in _SCALAR_NO_FIN:
+                return True
+            if isinstance(v, (BoxInt, BoxFloat, StrConcat, StrSlice, BytesConcat, IntBitop, IntArithObj, IntUnary)):
+                return True
+            return isinstance(v, Item) and v.kind in (str, bytes)
+
         def is_base_pure(v: Value) -> bool:
-            if is_base_immortal(v):
+            if is_base_immortal(v) or is_base_scalar(v):
                 return True
             if v.type in NO_FINALIZER:
                 return True
             if isinstance(v, Const) and type(v.obj) in NO_FINALIZER:
                 return True
-            if isinstance(v, (BoxInt, BoxFloat, StrConcat, StrSlice, BytesConcat, IntBitop, IntArithObj, IntUnary)):
+            if isinstance(v, SetDiscard) and v.key_type in (str, int):
                 return True
-            return isinstance(v, Item) and v.kind in (str, bytes)
+            return False
 
         # 1. Fixed-point over SSA definitions, Phis, non-parameter pure local slots, and dominator guard facts.
         idom = dominators(order)
@@ -628,6 +644,8 @@ class OptimizeRefcounts(Pass):
             for phi in b.phis:
                 if phi.rep is Rep.REF:
                     all_phis.append((b, phi))
+                    if phi.type in _SCALAR_NO_FIN:
+                        scalar_no_fin.add(phi)
                     if phi.type in _IMMORTAL_TYPES:
                         immortal.add(phi)
                         pure_dtor.add(phi)
@@ -661,6 +679,8 @@ class OptimizeRefcounts(Pass):
                     continue
                 if isinstance(op, Dup):
                     all_dups.append(op)
+                if is_base_scalar(op):
+                    scalar_no_fin.add(op)
                 if is_base_immortal(op):
                     immortal.add(op)
                     pure_dtor.add(op)
@@ -734,6 +754,9 @@ class OptimizeRefcounts(Pass):
             grew = False
             for dup in all_dups:
                 src = dup.args[0]
+                if src in scalar_no_fin and dup not in scalar_no_fin:
+                    scalar_no_fin.add(dup)
+                    grew = True
                 if src in immortal and dup not in immortal:
                     immortal.add(dup)
                     pure_dtor.add(dup)
@@ -745,6 +768,9 @@ class OptimizeRefcounts(Pass):
                 inc = [v for v in phi.incoming if v is not phi]
                 if not inc:
                     continue
+                if phi not in scalar_no_fin and all(v in scalar_no_fin for v in inc):
+                    scalar_no_fin.add(phi)
+                    grew = True
                 if phi not in immortal and all(v in immortal for v in inc):
                     immortal.add(phi)
                     pure_dtor.add(phi)
@@ -805,6 +831,8 @@ class OptimizeRefcounts(Pass):
                     continue
                 if isinstance(op, GuardType):
                     arg = op.args[0]
+                    if op.cls in _SCALAR_NO_FIN:
+                        scalar_no_fin.add(arg)
                     if op.cls in _IMMORTAL_TYPES and arg not in immortal and arg not in dom_immortal:
                         dom_immortal.add(arg)
                         added_imm.append(arg)
@@ -815,6 +843,7 @@ class OptimizeRefcounts(Pass):
                     continue
                 if isinstance(op, (UnboxInt, UnboxFloat, UnboxNumber)) and not getattr(op, 'maybe_null', False):
                     for arg in (op.args[0], _strip_dup(op.args[0])):
+                        scalar_no_fin.add(arg)
                         if arg not in pure_dtor and arg not in dom_pure:
                             dom_pure.add(arg)
                             added_pure.append(arg)
@@ -896,7 +925,7 @@ class OptimizeRefcounts(Pass):
         return changed
 
     @staticmethod
-    def _mark_quiet_releases(order: list[Block]) -> bool:
+    def _mark_quiet_releases(order: list[Block], scalar_no_fin: set[Value]) -> bool:
         """
         Mark non-observed top-level `Release(v)` ops as `quiet=True` (non-clobbering on the hot path; hands over to
         the interpreter if a non-scalar actually deallocates on the cold path) whenever `v` is proven backed by a
@@ -939,6 +968,9 @@ class OptimizeRefcounts(Pass):
                 first = out_backed[preds[0]]
                 rest = [out_backed[p] for p in preds[1:]]
                 backed = {k: v for k, v in first.items() if all(m.get(k) == v for m in rest)}
+
+            def is_scalar(v: Value) -> bool:
+                return v in scalar_no_fin or _strip_dup(v) in scalar_no_fin
 
             if preds and all(p in out_backed for p in preds):
                 for phi in b.phis:
@@ -1005,6 +1037,10 @@ class OptimizeRefcounts(Pass):
                     stale = [k for k, (tag, _) in backed.items() if tag in (('field', off), 'any_mut')]
                     for k in stale:
                         del backed[k]
+                    if op.owned:
+                        kill_owner(backed, op.args[1])
+                    if op.keeps and not op.fresh and op.rep is Rep.REF and is_scalar(op.args[1]):
+                        backed[op] = ('overwritten_scalar', None)
                 elif isinstance(op, DeleteField):
                     stale = [
                         k for k, (tag, _) in backed.items()
@@ -1018,12 +1054,19 @@ class OptimizeRefcounts(Pass):
                         del backed[k]
                     if op.owned:
                         kill_owner(backed, op.args[2])
+                    if is_scalar(op.args[2]):
+                        backed[op] = ('overwritten_scalar', None)
                 elif isinstance(op, StoreDictItem):
                     stale = [k for k, (tag, _) in backed.items() if tag in ('dict', 'any_mut')]
                     for k in stale:
                         del backed[k]
                     if op.owned:
                         kill_owner(backed, op.args[2])
+                    if is_scalar(op.args[2]):
+                        backed[op] = ('overwritten_scalar', None)
+                elif isinstance(op, SetDiscard):
+                    if is_scalar(op.args[1]):
+                        backed[op] = ('overwritten_scalar', None)
                 elif isinstance(op, DictPop):
                     stale = [k for k, (tag, _) in backed.items() if tag in ('dict', 'any_mut')]
                     for k in stale:

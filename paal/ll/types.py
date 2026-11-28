@@ -154,7 +154,9 @@ C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     # Refcounting & GC
     'Py_IncRef': (void, (ptr,)),
     'Py_DecRef': (void, (ptr,)),
+    'PyObject_GC_Track': (void, (ptr,)),
     'PyObject_GC_UnTrack': (void, (ptr,)),
+    'PyObject_GC_IsTracked': (i32, (ptr,)),
     # Critical sections & mutexes
     'PyCriticalSection_Begin': (void, (ptr, ptr)),
     'PyCriticalSection_End': (void, (ptr,)),
@@ -244,6 +246,10 @@ C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     'PyWeakref_NewRef': (ptr, (ptr, ptr)),
     'PyWeakref_GetRef': (i32, (ptr, ptr)),
     'PyType_IsSubtype': (i32, (ptr, ptr)),
+    'PyType_LookupRef': (ptr, (ptr, ptr)),
+    'PyObjectArray_FromStackRefArray': (ptr, (ptr, i64, ptr)),
+    'PyObjectArray_Free': (void, (ptr, ptr)),
+    'Py_CheckFunctionResult': (ptr, (ptr, ptr, ptr, ptr)),
     'PyMem_Malloc': (ptr, (u64,)),
     'PyMem_Free': (void, (ptr,)),
     'PyErr_Clear': (void, ()),
@@ -268,11 +274,8 @@ C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
 RT_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     'paal_try_incref_compare': (sr, (ptr, ptr)),
     'paal_try_incref_compare_strong': (ptr, (ptr, ptr)),
-    'paal_sr_close': (void, (sr,)),
-    'paal_sr_as_object_steal': (ptr, (sr,)),
-    'paal_sr_new': (sr, (ptr,)),
-    'paal_sr_dup': (sr, (sr,)),
     'paal_feedback_note_type': (void, (ptr,)),
+    'paal_isinstance_remembered': (i32, (ptr, ptr)),
 }
 
 
@@ -484,6 +487,14 @@ def atomic_load_ptr_acquire(addr: ta.Any) -> ta.Any:  # pragma: no cover
 
 
 def atomic_store_ptr_release(addr: ta.Any, val: ta.Any) -> None:  # pragma: no cover
+    pass
+
+
+def atomic_load_u64_acquire(addr: ta.Any) -> ta.Any:  # pragma: no cover
+    return 0
+
+
+def atomic_store_u64_release(addr: ta.Any, val: ta.Any) -> None:  # pragma: no cover
     pass
 
 

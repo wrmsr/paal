@@ -1,16 +1,24 @@
 """
-Pure-Python MIR intrinsics for CPython runtime shims: frames, scopes, closures, functions, imports, super,
-container spreads, async/generator helpers, exceptions, tracebacks, context managers, and profiling probes.
+Pure-Python MIR intrinsics for CPython runtime shims: stackref helpers, frames, scopes, closures, functions, imports,
+super, container spreads, async/generator helpers, exceptions, tracebacks, context managers, vectorcall, record
+constructors (`NamedTuple`, `dataclass`), isinstance site caches, and profiling probes.
 
-Replaces 44 C++ helpers in `paal/_rt/helpers.cc` with zero-variadic, cross-arch (`amd64` + `arm64`, Linux + Darwin)
+Replaces 53 C++ helpers in `paal/_rt/helpers.cc` with zero-variadic, cross-arch (`amd64` + `arm64`, Linux + Darwin)
 compiled native stubs.
 """
+import sys
+
 from .compiler import StubRegistry
+from .layouts import ENTRY
 from .layouts import LL
 from .layouts import LONG
 from .layouts import OBJ
+from .layouts import ROTE
 from .layouts import PyAsyncMethods
 from .layouts import PyCode
+from .layouts import PyDict
+from .layouts import PyDictKeys
+from .layouts import PyDictValues
 from .layouts import PyErrStackItem
 from .layouts import PyFrame
 from .layouts import PyFunction
@@ -20,12 +28,19 @@ from .layouts import PyTuple
 from .layouts import PyType
 from .types import NULL
 from .types import atomic_load_ptr_acquire
+from .types import atomic_load_u64_acquire
+from .types import atomic_store_ptr_release
 from .types import bool_
 from .types import call_ptr
 from .types import cpy
 from .types import cstr
+from .types import decref
 from .types import i32
 from .types import i64
+from .types import incref
+from .types import load_i8
+from .types import load_i16
+from .types import load_i32
 from .types import load_i64
 from .types import load_ptr
 from .types import load_sr
@@ -37,10 +52,14 @@ from .types import rt
 from .types import sr
 from .types import sr_as_obj_borrow
 from .types import sr_steal
+from .types import sr_xclose
 from .types import stack_alloc
 from .types import store_ptr
 from .types import store_sr
+from .types import store_u8
 from .types import store_u64
+from .types import stub_call
+from .types import u8
 from .types import u32
 from .types import u64
 from .types import unlikely
@@ -87,6 +106,7 @@ ERR_RAISE_CALL_PRE_ADDR: int = id(_ERR_RAISE_CALL_PRE)
 ERR_RAISE_CALL_SUF_ADDR: int = id(_ERR_RAISE_CALL_SUF)
 
 DICT_TYPE_ADDR: int = OBJ.dict_type_addr
+TUPLE_TYPE_ADDR: int = OBJ.tuple_type_addr
 FUNCTION_TYPE_ADDR: int = OBJ.function_type_addr
 METHOD_TYPE_ADDR: int = OBJ.method_type_addr
 CFUNCTION_TYPE_ADDR: int = OBJ.builtin_function_type_addr
@@ -99,6 +119,12 @@ WRAPPER_DESCR_TYPE_ADDR: int = LL['wrapper_descr_type_addr']
 GEN_TYPE_ADDR: int = LL['gen_type_addr']
 CORO_TYPE_ADDR: int = LL['coro_type_addr']
 
+_STR_TUPLE_NEW = sys.intern('_tuple_new')
+STR_TUPLE_NEW_ADDR: int = id(_STR_TUPLE_NEW)
+STR_TUPLE_NEW_HASH: int = hash(_STR_TUPLE_NEW)
+TUPLE_NEW_ADDR: int = id(tuple.__new__)
+OBJECT_SETATTR_ADDR: int = id(object.__setattr__)
+
 FRAME_LOCALSPLUS_OFF: int = OBJ.frame_localsplus_offset
 CELL_REF_OFF: int = OBJ.cell_ref_offset
 CFUNCTION_ML_OFF: int = OBJ.cfunction_ml_offset
@@ -107,13 +133,37 @@ WRAPPER_DESCR_OWNER_OFF: int = LL['wrapper_descr_owner_offset']
 INTERP_COMMON_CONSTS_OFF: int = LL['interp_common_consts_offset']
 TYPE_TP_CALL_ADDR: int = LL['type_tp_call_addr']
 
+TSTATE_TID_OFF: int = ENTRY['tstate_tid_offset']
+DEFAULT_FUNC_VC_ADDR: int = ENTRY['function_default_vectorcall_addr']
+PAAL_FUNC_VC_ADDR: int = ENTRY['function_paal_vectorcall_addr']
+INTERP_MONITORS_OFF: int = ENTRY['interp_monitors_offset']
+OWN_MONITORS_ADDR: int = ENTRY['own_monitors_addr']
+CODE_MONITORING_OFF: int = OBJ.code_monitoring_offset
+MONITORING_LOCAL_TOOLS_OFF: int = OBJ.monitoring_local_tools_offset
+
 STACKREF_NULL: int = OBJ.stackref_null
 STACKREF_OBJ_MASK: int = OBJ.stackref_obj_mask
+STACKREF_TAG_BITS: int = OBJ.stackref_tag_bits
+STACKREF_TAG_DEFERRED: int = OBJ.stackref_tag_deferred
+GC_BITS_DEFERRED: int = OBJ.gc_bits_deferred
+GC_BITS_SHARED: int = OBJ.gc_bits_shared
+IMMORTAL_LOCAL: int = OBJ.immortal_refcnt_local
 
 TPFLAGS_TYPE_SUBCLASS: int = LL['tpflags_type_subclass']
 TPFLAGS_BASE_EXC_SUBCLASS: int = LL['tpflags_base_exc_subclass']
+TPFLAGS_INLINE_VALUES: int = ROTE['tpflags_inline_values']
 MAKE_FUNCTION_ANNOTATE: int = LL['make_function_annotate']
 CO_CORO_MASK: int = LL['co_coro_mask']
+
+DICT_KEYS_OFF: int = OBJ.dict_keys_offset
+DICTKEYS_INDICES_OFF: int = LL['dictkeys_indices_offset']
+DICT_KEYS_UNICODE: int = LL['dict_keys_unicode']
+DKIX_EMPTY: int = LL['dkix_empty']
+DICT_UNICODE_ENTRY_SIZE: int = LL['dict_unicode_entry_size']
+DICT_UNICODE_ENTRY_KEY_OFF: int = LL['dict_unicode_entry_key_offset']
+DICT_UNICODE_ENTRY_VAL_OFF: int = LL['dict_unicode_entry_value_offset']
+DICTVALUES_VALUES_OFF: int = LL['dictvalues_values_offset']
+CS_SIZE: int = LL['critical_section_size']
 
 INTRINSIC_FUNC1_SIZE: int = LL['intrinsic_func1_info_size']
 INTRINSIC_FUNC1_FUNC_OFF: int = LL['intrinsic_func1_func_offset']
@@ -234,6 +284,54 @@ def profile_seen_inline(word: ptr, value: u64, a_type: i64) -> None:
 
 
 ##
+# Stackref primitives (`paal_sr_*`)
+
+
+@mir_fn
+def paal_sr_dup(ref: sr) -> sr:
+    if (u64(ref) & u64(STACKREF_TAG_BITS)) == u64(0):
+        if PyObj(ptr(ref)).ob_ref_local != u32(IMMORTAL_LOCAL):
+            cpy.Py_IncRef(ptr(ref))
+    return ref
+
+
+@mir_fn
+def paal_sr_new(obj: ptr) -> sr:
+    o = PyObj(obj)
+    if (o.ob_gc_bits & u8(GC_BITS_DEFERRED)) != u8(0) or o.ob_ref_local == u32(IMMORTAL_LOCAL):
+        return sr(u64(obj) | u64(STACKREF_TAG_DEFERRED))
+    cpy.Py_IncRef(obj)
+    return sr(obj)
+
+
+@mir_fn
+def ll_sr_new_nullable(obj: ptr) -> sr:
+    if obj == NULL:
+        return STACKREF_NULL
+    o = PyObj(obj)
+    if (o.ob_gc_bits & u8(GC_BITS_DEFERRED)) != u8(0) or o.ob_ref_local == u32(IMMORTAL_LOCAL):
+        return sr(u64(obj) | u64(STACKREF_TAG_DEFERRED))
+    cpy.Py_IncRef(obj)
+    return sr(obj)
+
+
+@mir_fn
+def paal_sr_close(ref: sr) -> None:
+    if (u64(ref) & u64(STACKREF_TAG_BITS)) == u64(0):
+        if PyObj(ptr(ref)).ob_ref_local != u32(IMMORTAL_LOCAL):
+            cpy.Py_DecRef(ptr(ref))
+
+
+@mir_fn
+def paal_sr_as_object_steal(ref: sr) -> ptr:
+    obj: ptr = ptr(u64(ref) & u64(STACKREF_OBJ_MASK))
+    if (u64(ref) & u64(STACKREF_TAG_BITS)) != u64(0):
+        if PyObj(obj).ob_ref_local != u32(IMMORTAL_LOCAL):
+            cpy.Py_IncRef(obj)
+    return obj
+
+
+##
 # Frames, constants, names, globals, scopes & closures
 
 
@@ -292,7 +390,7 @@ def paal_make_cell(frame: ptr, oparg: u32) -> i32:
         return -1
     store_sr(slot, sr_steal(cell))
     if tmp != STACKREF_NULL:
-        rt.paal_sr_close(tmp)
+        stub_call(paal_sr_close, tmp)
     return 0
 
 
@@ -306,7 +404,7 @@ def paal_copy_free_vars(frame: ptr, oparg: u32) -> None:
     off: i64 = i64(co.co_nlocalsplus) - n
     i: i64 = 0
     while i < n:
-        store_sr(lp, (off + i) * 8, rt.paal_sr_new(closure.ob_item[i]))
+        store_sr(lp, (off + i) * 8, stub_call(paal_sr_new, closure.ob_item[i]))
         i += 1
 
 
@@ -432,7 +530,7 @@ def paal_load_from_dict_or_globals(tstate: ptr, frame: ptr, oparg: u32, mapping:
         ref: sr = load_sr(ref_buf)
         if ref == STACKREF_NULL:
             return NULL
-        return rt.paal_sr_as_object_steal(ref)
+        return stub_call(paal_sr_as_object_steal, ref)
     if cpy.PyMapping_GetOptionalItem(globs, name, v_buf) < 0:
         return NULL
     v = load_ptr(v_buf)
@@ -818,11 +916,300 @@ def paal_profile_owner(words: ptr, owner: ptr) -> None:
 
 
 ##
+# Direct vectorcall, isinstance site caches & record constructors
+
+
+@mir_inline
+def _rt_dictkeys_get_index(keys: ptr, i: u64) -> i64:
+    log2size: u8 = PyDictKeys(keys).dk_log2_size
+    base: ptr = keys + DICTKEYS_INDICES_OFF
+    if log2size < 8:
+        return i64(load_i8(base, i64(i)))
+    if log2size < 16:
+        return i64(load_i16(base, i64(i) * 2))
+    if log2size < 32:
+        return i64(load_i32(base, i64(i) * 4))
+    return load_i64(base, i64(i) * 8)
+
+
+@mir_inline
+def _rt_dictkeys_entries(keys: ptr) -> ptr:
+    return (keys + DICTKEYS_INDICES_OFF) + i64(u64(1) << u64(PyDictKeys(keys).dk_log2_index_bytes))
+
+
+@mir_inline
+def _is_plain_function(func: ptr) -> bool_:
+    vc: ptr = PyFunction(func).vectorcall
+    return vc in (DEFAULT_FUNC_VC_ADDR, PAAL_FUNC_VC_ADDR)
+
+
+@mir_inline
+def _code_monitored(tstate: ptr, code: ptr) -> bool_:
+    interp: ptr = PyThreadState(tstate).interp
+    g0: u64 = load_u64(interp, INTERP_MONITORS_OFF) & ~load_u64(OWN_MONITORS_ADDR)
+    g1: u64 = load_u64(interp, INTERP_MONITORS_OFF + 8)
+    if unlikely((g0 | g1) != u64(0)):
+        return True
+    mon: ptr = load_ptr(code, CODE_MONITORING_OFF)
+    if unlikely(mon != NULL):
+        tools: ptr = mon + MONITORING_LOCAL_TOOLS_OFF
+        if (load_u64(tools, 0) | load_u64(tools, 3)) != u64(0):
+            return True
+    return False
+
+
+@mir_fn
+def paal_call_vectorcall(tstate: ptr, caller: ptr, window: ptr, oparg: i32, vc: ptr) -> ptr:
+    callable_obj: ptr = sr_as_obj_borrow(load_sr(window, 0))
+    n: i64 = i64(oparg)
+    temp: ptr = stack_alloc(88)
+    args_o: ptr = NULL
+    if n <= 10:
+        args_o = temp + 8
+        j: i64 = 0
+        while j < n:
+            store_ptr(args_o, j * 8, sr_as_obj_borrow(load_sr(window, (2 + j) * 8)))
+            j += 1
+    else:
+        args_o = cpy.PyObjectArray_FromStackRefArray(window + 16, n, temp + 8)
+    res: ptr = NULL
+    if args_o != NULL:
+        res = call_ptr(
+            vc,
+            ptr,
+            (ptr, callable_obj),
+            (ptr, args_o),
+            (u64, u64(n) | u64(PY_VECTORCALL_ARGUMENTS_OFFSET)),
+            (ptr, NULL),
+        )
+        res = cpy.Py_CheckFunctionResult(tstate, callable_obj, res, NULL)
+        if unlikely(n > 10):
+            cpy.PyObjectArray_Free(args_o - 8, temp)
+    tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
+    i: i64 = n + 1
+    while i >= 0:
+        tmp: sr = load_sr(window, i * 8)
+        store_sr(window, i * 8, STACKREF_NULL)
+        sr_xclose(tmp, tid)
+        i -= 1
+    PyFrame(caller).stackpointer = window
+    return res
+
+
+@mir_fn
+def paal_isinstance_site4(inst: ptr, cls: ptr, words: ptr) -> i32:
+    tp: ptr = PyObj(inst).ob_type
+    version: u32 = PyType(tp).tp_version_tag
+    known: i32 = rt.paal_isinstance_remembered(inst, cls)
+    if known < 0 or version == u32(0):
+        return known
+    if PyObj(cls).ob_type == TUPLE_TYPE_ADDR:
+        t = PyTuple(cls)
+        n: i64 = t.ob_size
+        i: i64 = 0
+        while i < n:
+            if PyObj(t.ob_item[i]).ob_type != TYPE_TYPE_ADDR:
+                return known
+            i += 1
+    elif PyObj(cls).ob_type != TYPE_TYPE_ADDR:
+        return known
+    if PyType(tp).tp_version_tag == version:
+        base: i64 = 16 if known != 0 else 0
+        ver64: u64 = u64(version)
+        prev: u64 = load_u64(words, base)
+        if prev != ver64:
+            store_u64(words, base + 8, prev)
+            store_u64(words, base, ver64)
+    return known
+
+
+@mir_fn
+def ll_isinstance_abc_site(inst: ptr, cls: ptr, words: ptr, counter: ptr) -> i32:
+    tok0: u64 = atomic_load_u64_acquire(counter) if counter != NULL else u64(0)
+    tp: ptr = PyObj(inst).ob_type
+    version: u32 = PyType(tp).tp_version_tag
+    known: i32 = rt.paal_isinstance_remembered(inst, cls)
+    if (
+            known < 0
+            or version == u32(0)
+            or counter == NULL
+            or tok0 == u64(0)
+            or tok0 >= (u64(1) << u64(31))
+    ):
+        return known
+    if PyType(tp).tp_version_tag == version and atomic_load_u64_acquire(counter) == tok0:
+        packed: u64 = (tok0 << u64(32)) | u64(version)
+        if known != 0:
+            store_u64(words, 0, packed)
+        else:
+            prev: u64 = load_u64(words, 8)
+            if prev != packed:
+                store_u64(words, 16, prev)
+                store_u64(words, 8, packed)
+    return known
+
+
+@mir_fn
+def paal_new_tuple_record(
+        tstate: ptr,
+        tp: ptr,
+        args: ptr,
+        n: i64,
+        new_fn: ptr,
+        new_code: ptr,
+        cell: ptr,
+) -> ptr:
+    fn = PyFunction(new_fn)
+    ns: ptr = fn.func_globals
+    if unlikely(
+            fn.func_code != new_code
+            or PyObj(ns).ob_type != DICT_TYPE_ADDR
+            or not _is_plain_function(new_fn)
+            or _code_monitored(tstate, new_code),
+    ):
+        return ptr(1)
+    tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
+    d = PyDict(ns)
+    ok_ns: bool_ = False
+    if d.ob_tid == tid and (d.ob_gc_bits & u8(GC_BITS_SHARED)) == u8(0):
+        keys0: ptr = d.ma_keys
+        if PyDictKeys(keys0).dk_kind == u8(DICT_KEYS_UNICODE):
+            mask: u64 = (u64(1) << u64(PyDictKeys(keys0).dk_log2_size)) - u64(1)
+            perturb: u64 = u64(STR_TUPLE_NEW_HASH)
+            idx: u64 = perturb & mask
+            entries: ptr = _rt_dictkeys_entries(keys0)
+            while True:
+                ix: i64 = _rt_dictkeys_get_index(keys0, idx)
+                if ix >= 0:
+                    ep: ptr = entries + ix * DICT_UNICODE_ENTRY_SIZE
+                    ek: ptr = load_ptr(ep, DICT_UNICODE_ENTRY_KEY_OFF)
+                    if ek == STR_TUPLE_NEW_ADDR or (ek != NULL and cpy.PyUnicode_Equal(ek, STR_TUPLE_NEW_ADDR) != 0):
+                        ok_ns = load_ptr(ep, DICT_UNICODE_ENTRY_VAL_OFF) == TUPLE_NEW_ADDR
+                        break
+                elif ix == DKIX_EMPTY:
+                    break
+                perturb >>= 5
+                idx = mask & (idx * 5 + perturb + 1)
+    else:
+        keys_s: ptr = atomic_load_ptr_acquire(ns + DICT_KEYS_OFF)
+        ver: u64 = u64(PyDictKeys(keys_s).dk_version)
+        guard: u64 = load_u64(cell, 0)
+        entry: u64 = load_u64(cell, 8)
+        if (
+                guard != u64(0)
+                and (guard >> u64(32)) == ver
+                and (entry >> u64(32)) == ver
+                and (guard & u64(0xFFFFFFFF)) == u64(0)
+                and (d.ob_gc_bits & u8(GC_BITS_SHARED)) != u8(0)
+        ):
+            ok_ns = load_ptr(keys_s, i64(entry & u64(0xFFFFFFFF))) == TUPLE_NEW_ADDR
+        else:
+            cs: ptr = stack_alloc(CS_SIZE)
+            vbuf: ptr = stack_alloc(8)
+            store_ptr(vbuf, NULL)
+            cpy.PyCriticalSection_Begin(cs, ns)
+            rc: i32 = 0
+            keys_l: ptr = d.ma_keys
+            if PyDictKeys(keys_l).dk_kind == u8(DICT_KEYS_UNICODE):
+                rc = cpy.PyDict_GetItemRef_KnownHash_LockHeld(ns, STR_TUPLE_NEW_ADDR, STR_TUPLE_NEW_HASH, vbuf)
+                ver_l: u64 = u64(PyDictKeys(keys_l).dk_version)
+                if rc == 1 and ver_l != u64(0) and (d.ob_gc_bits & u8(GC_BITS_SHARED)) != u8(0):
+                    nents: i64 = PyDictKeys(keys_l).dk_nentries
+                    ents_l: ptr = _rt_dictkeys_entries(keys_l)
+                    k: i64 = 0
+                    while k < nents:
+                        ep_l: ptr = ents_l + k * DICT_UNICODE_ENTRY_SIZE
+                        ek_l: ptr = load_ptr(ep_l, DICT_UNICODE_ENTRY_KEY_OFF)
+                        if ek_l == STR_TUPLE_NEW_ADDR or (
+                                ek_l != NULL and cpy.PyUnicode_Equal(ek_l, STR_TUPLE_NEW_ADDR) != 0
+                        ):
+                            voff: u64 = u64((ep_l + DICT_UNICODE_ENTRY_VAL_OFF) - keys_l)
+                            store_u64(cell, 8, (ver_l << u64(32)) | voff)
+                            store_u64(cell, 0, ver_l << u64(32))
+                            break
+                        k += 1
+            cpy.PyCriticalSection_End(cs)
+            if rc < 0:
+                cpy.PyErr_Clear()
+            elif rc == 1:
+                got_v: ptr = load_ptr(vbuf)
+                ok_ns = got_v == TUPLE_NEW_ADDR
+                decref(got_v, tid)
+    if unlikely(not ok_ns):
+        return ptr(1)
+    obj: ptr = call_ptr(PyType(tp).tp_alloc, ptr, (ptr, tp), (i64, n))
+    if unlikely(obj == NULL):
+        return NULL
+    tup = PyTuple(obj)
+    i: i64 = 0
+    while i < n:
+        item: ptr = sr_as_obj_borrow(load_sr(args, i * 8))
+        incref(item, tid)
+        tup.ob_item[i] = item
+        i += 1
+    tup.ob_hash = -1
+    if cpy.PyObject_GC_IsTracked(obj) == 0:
+        cpy.PyObject_GC_Track(obj)
+    return obj
+
+
+@mir_fn
+def paal_new_dataclass(
+        tstate: ptr,
+        tp: ptr,
+        args: ptr,
+        n: i64,
+        stores: ptr,
+        init_fn: ptr,
+        init_code: ptr,
+        cell: ptr,
+) -> ptr:
+    cell_bits: u64 = u64(cell)
+    cell_obj: ptr = ptr(cell_bits & ~u64(1))
+    want_cell: ptr = ptr(OBJECT_SETATTR_ADDR) if (cell_bits & u64(1)) != u64(0) else ptr(BASEOBJECT_TYPE_ADDR)
+    if unlikely(
+            PyFunction(init_fn).func_code != init_code
+            or not _is_plain_function(init_fn)
+            or _code_monitored(tstate, init_code)
+            or (cell_obj != NULL and load_ptr(cell_obj, CELL_REF_OFF) != want_cell),
+    ):
+        return ptr(1)
+    t = PyType(tp)
+    obj: ptr = call_ptr(t.tp_alloc, ptr, (ptr, tp), (i64, 0))
+    if unlikely(obj == NULL):
+        return NULL
+    tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
+    values: ptr = (obj + t.tp_basicsize) if (t.tp_flags & u64(TPFLAGS_INLINE_VALUES)) != u64(0) else NULL
+    i: i64 = 0
+    while i < n:
+        e: i64 = load_i64(stores, i * 16)
+        source: i64 = load_i64(stores, i * 16 + 8)
+        slot: ptr = obj + (e >> 2)
+        val: ptr = ptr(source) if (e & 2) != 0 else sr_as_obj_borrow(load_sr(args, source * 8))
+        incref(val, tid)
+        atomic_store_ptr_release(slot, val)
+        if (e & 1) == 0:
+            dv = PyDictValues(values)
+            cap: i64 = i64(dv.capacity)
+            sz: i64 = i64(dv.size)
+            ix: i64 = (slot - (values + DICTVALUES_VALUES_OFF)) >> 3
+            store_u8(values + DICTVALUES_VALUES_OFF + cap * 8 + sz, u8(ix))
+            dv.size = u8(sz + 1)
+        i += 1
+    return obj
+
+
+##
 # Registration
 
 
 def register(reg: StubRegistry) -> None:
     for fn in (
+            paal_sr_dup,
+            paal_sr_new,
+            ll_sr_new_nullable,
+            paal_sr_close,
+            paal_sr_as_object_steal,
             paal_frame_const,
             paal_frame_name,
             paal_common_constant,
@@ -867,5 +1254,10 @@ def register(reg: StubRegistry) -> None:
             paal_profile_seen_six,
             paal_profile_callee,
             paal_profile_owner,
+            paal_call_vectorcall,
+            paal_isinstance_site4,
+            ll_isinstance_abc_site,
+            paal_new_tuple_record,
+            paal_new_dataclass,
     ):
         reg.register(fn.__name__, fn)

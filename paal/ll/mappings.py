@@ -6,12 +6,16 @@ Replaces ~1,900 lines (24 C++ helpers) from `paal/_rt/helpers.cc` with type-chec
 also specialize by key type (`str`, `int`, general), pass `tid` in a register for inline biased refcounting, and
 bypass `PyObject_Hash` for cached `str` hashes and compact `int` keys.
 """
+import ctypes
+
+from ..symbols import cpython_symbol_addr
 from .compiler import StubRegistry
 from .ints import try_int64
 from .ints import try_uint64
 from .layouts import LL
 from .layouts import LONG
 from .layouts import OBJ
+from .layouts import ROTE
 from .layouts import PyBytes
 from .layouts import PyDict
 from .layouts import PyDictKeys
@@ -22,11 +26,15 @@ from .layouts import PySet
 from .layouts import PyTuple
 from .layouts import PyType
 from .layouts import PyUnicode
+from .runtime import paal_sr_as_object_steal
 from .types import NULL
 from .types import atomic_load_ptr_acquire
+from .types import atomic_load_u64_acquire
 from .types import atomic_store_ptr_release
+from .types import atomic_store_u64_release
 from .types import bool_
 from .types import call_ptr
+from .types import casb
 from .types import cpy
 from .types import decref
 from .types import i8
@@ -47,7 +55,6 @@ from .types import mir_inline
 from .types import mutex_trylock
 from .types import mutex_unlock
 from .types import ptr
-from .types import rt
 from .types import sr
 from .types import sr_as_obj_borrow
 from .types import sr_as_obj_steal
@@ -62,6 +69,7 @@ from .types import store_i64
 from .types import store_ptr
 from .types import store_sr
 from .types import store_u8
+from .types import store_u64
 from .types import stub_call
 from .types import u8
 from .types import u32
@@ -91,11 +99,24 @@ FLOAT_TYPE_ADDR: int = id(float)
 TUPLE_TYPE_ADDR: int = OBJ.tuple_type_addr
 LIST_TYPE_ADDR: int = OBJ.list_type_addr
 DICT_TYPE_ADDR: int = OBJ.dict_type_addr
+FUNCTION_TYPE_ADDR: int = OBJ.function_type_addr
 SET_TYPE_ADDR: int = LL['set_type_addr']
 FROZENSET_TYPE_ADDR: int = LL['frozenset_type_addr']
 
 TPFLAGS_LONG_SUBCLASS: int = LL['tpflags_long_subclass']
 TPFLAGS_TYPE_SUBCLASS: int = LL['tpflags_type_subclass']
+TPFLAGS_MANAGED_DICT: int = ROTE['tpflags_managed_dict']
+TPFLAGS_INLINE_VALUES: int = ROTE['tpflags_inline_values']
+TPFLAGS_HEAPTYPE: int = ROTE['tpflags_heaptype']
+HEAPTYPE_CACHED_KEYS_OFF: int = ROTE['heaptype_cached_keys_offset']
+GENERIC_GETATTR_ADDR: int = cpython_symbol_addr('PyObject_GenericGetAttr')
+GC_BITS_DEFERRED: int = OBJ.gc_bits_deferred
+
+# 1024-entry cache-line-aligned (64-byte) seqlock cache for `ll_resolve_method`:
+# layout per entry (8 x u64): [seq, wlock_u8, keys, name, (keys_ver<<32)|tp_ver, tp, fn, pad]
+_ABSENT_KEY_CACHE = (ctypes.c_uint64 * (1024 * 8))()
+ABSENT_KEY_CACHE_ADDR: int = ctypes.addressof(_ABSENT_KEY_CACHE)
+ABSENT_KEY_HASH_MULT: int = 0x9E3779B97F4A7C15
 BASEOBJECT_TP_HASH: int = LL['baseobject_tp_hash_addr']
 BASEOBJECT_TP_RICHCOMPARE: int = LL['baseobject_tp_richcompare_addr']
 TYPE_TP_HASH: int = LL['type_tp_hash_addr']
@@ -1900,8 +1921,8 @@ def store_attr_values_fresh_inline(owner: ptr, stolen_value: ptr, offset: i64) -
 def is_unique_unlocked(obj: ptr, tid: u64) -> bool_:
     o = PyObj(obj)
     return (
-        o.ob_tid == tid
-        and o.ob_ref_local == u32(1)
+        o.ob_ref_local == u32(1)
+        and o.ob_tid == tid
         and o.ob_ref_shared == 0
         and load_u8(obj, OB_MUTEX_OFF) == u8(0)
     )
@@ -1974,7 +1995,7 @@ def paal_store_attr_values(owner: ptr, value_bits: sr, version: u32, offset: i64
         return 0
     slot: ptr = owner + offset
     old_val: ptr = load_ptr(slot)
-    new_val: ptr = rt.paal_sr_as_object_steal(value_bits)
+    new_val: ptr = stub_call(paal_sr_as_object_steal, value_bits)
     atomic_store_ptr_release(slot, new_val)
     if old_val == NULL:
         values: ptr = get_inline_values(owner)
@@ -1997,7 +2018,7 @@ def paal_store_attr_slot(owner: ptr, value_bits: sr, version: u32, offset: i64) 
         return 0
     slot: ptr = owner + offset
     old_val: ptr = load_ptr(slot)
-    atomic_store_ptr_release(slot, rt.paal_sr_as_object_steal(value_bits))
+    atomic_store_ptr_release(slot, stub_call(paal_sr_as_object_steal, value_bits))
     mutex_unlock(owner)
     if old_val != NULL:
         cpy.Py_DecRef(old_val)
@@ -2026,23 +2047,58 @@ def ll_store_attr_slot(owner: ptr, value_bits: sr, version: u32, offset: i64, ti
     return 1
 
 
-@mir_fn
-def ll_store_attr_slot_keep(owner: ptr, value_bits: sr, version: u32, offset: i64, old_out: ptr, tid: u64) -> i32:
+@mir_inline
+def store_attr_slot_keep_inline(owner: ptr, value_bits: sr, version: u32, offset: i64, tid: u64) -> sr:
     if unlikely(PyType(PyObj(owner).ob_type).tp_version_tag != version):
-        return 0
+        return sr(0)
     if is_unique_unlocked(owner, tid):
         slot0: ptr = owner + offset
         old0: ptr = load_ptr(slot0)
         store_ptr(slot0, sr_as_obj_steal(value_bits, tid))
-        store_sr(old_out, sr_steal(old0) if old0 != NULL else STACKREF_NULL)
-        return 1
+        return sr_steal(old0) if old0 != NULL else sr(STACKREF_NULL)
     if unlikely(not mutex_trylock(owner)):
-        return 0
+        return sr(0)
     slot: ptr = owner + offset
     old_val: ptr = load_ptr(slot)
     atomic_store_ptr_release(slot, sr_as_obj_steal(value_bits, tid))
     mutex_unlock(owner)
-    store_sr(old_out, sr_steal(old_val) if old_val != NULL else STACKREF_NULL)
+    return sr_steal(old_val) if old_val != NULL else sr(STACKREF_NULL)
+
+
+@mir_inline
+def store_attr_values_keep_fast_inline(owner: ptr, value_bits: sr, version: u32, offset: i64, tid: u64) -> sr:
+    if unlikely(PyType(PyObj(owner).ob_type).tp_version_tag != version):
+        return sr(0)
+    if is_unique_unlocked(owner, tid):
+        if unlikely(load_ptr(owner, MANAGED_DICT_OFF) != NULL or PyDictValues(get_inline_values(owner)).valid == 0):
+            return sr(0)
+        slot0: ptr = owner + offset
+        old0: ptr = load_ptr(slot0)
+        if unlikely(old0 == NULL):
+            return sr(0)
+        store_ptr(slot0, sr_as_obj_steal(value_bits, tid))
+        return sr_steal(old0)
+    if unlikely(not mutex_trylock(owner)):
+        return sr(0)
+    if unlikely(get_managed_dict(owner) != NULL or PyDictValues(get_inline_values(owner)).valid == 0):
+        mutex_unlock(owner)
+        return sr(0)
+    slot: ptr = owner + offset
+    old_val: ptr = load_ptr(slot)
+    if unlikely(old_val == NULL):
+        mutex_unlock(owner)
+        return sr(0)
+    atomic_store_ptr_release(slot, sr_as_obj_steal(value_bits, tid))
+    mutex_unlock(owner)
+    return sr_steal(old_val)
+
+
+@mir_fn
+def ll_store_attr_slot_keep(owner: ptr, value_bits: sr, version: u32, offset: i64, old_out: ptr, tid: u64) -> i32:
+    res: sr = store_attr_slot_keep_inline(owner, value_bits, version, offset, tid)
+    if unlikely(u64(res) == u64(0)):
+        return 0
+    store_sr(old_out, res)
     return 1
 
 
@@ -2164,6 +2220,141 @@ def ll_store_attr_values_keep_named(
 
 
 ##
+# Dynamic method resolution for fused `getattr(obj, name)(*args)` (seqlock absent-key + deferred-RC method cache)
+
+
+@mir_fn
+def ll_resolve_method(obj: ptr, name: ptr, tid: u64) -> ptr:
+    if unlikely(PyObj(name).ob_type != UNICODE_TYPE_ADDR):
+        return NULL
+    tp: ptr = PyObj(obj).ob_type
+    t = PyType(tp)
+    if unlikely(t.tp_getattro != GENERIC_GETATTR_ADDR):
+        return NULL
+    ae: ptr = NULL
+    split_keys: ptr = NULL
+    keys_ver: u32 = u32(0)
+    tp_ver: u32 = t.tp_version_tag
+    can_cache: bool_ = False
+    flags: u64 = t.tp_flags
+    if (flags & u64(TPFLAGS_MANAGED_DICT)) != u64(0):
+        inline_heap: u64 = u64(TPFLAGS_INLINE_VALUES | TPFLAGS_HEAPTYPE)
+        if (flags & inline_heap) == inline_heap:
+            values: ptr = obj + t.tp_basicsize
+            if unlikely(PyDictValues(values).valid == u8(0)):
+                return NULL
+            keys: ptr = load_ptr(tp, HEAPTYPE_CACHED_KEYS_OFF)
+            if unlikely(keys == NULL or PyDictKeys(keys).dk_kind != u8(DICT_KEYS_SPLIT)):
+                return NULL
+            split_keys = keys
+            keys_ver = PyDictKeys(keys).dk_version
+            absent: bool_ = False
+            if keys_ver != u32(0) and PyObj(name).ob_ref_local == u32(IMMORTAL_LOCAL):
+                slot_idx: u64 = ((u64(keys) ^ u64(name)) * u64(ABSENT_KEY_HASH_MULT)) >> u64(54)
+                ae = ptr(ABSENT_KEY_CACHE_ADDR) + i64(slot_idx) * 64
+                s1: u64 = atomic_load_u64_acquire(ae)
+                if (s1 & u64(1)) == u64(0) and s1 != u64(0):
+                    ck: ptr = atomic_load_ptr_acquire(ae + 16)
+                    cn: ptr = atomic_load_ptr_acquire(ae + 24)
+                    cvers: u64 = atomic_load_u64_acquire(ae + 32)
+                    ctp: ptr = atomic_load_ptr_acquire(ae + 40)
+                    cfn: ptr = atomic_load_ptr_acquire(ae + 48)
+                    s2: u64 = atomic_load_u64_acquire(ae)
+                    if s1 == s2 and ck == keys and cn == name and (cvers >> u64(32)) == u64(keys_ver):
+                        if unlikely(PyDictValues(values).valid == u8(0) or PyDictKeys(keys).dk_version != keys_ver):
+                            return NULL
+                        if (
+                                cfn != NULL
+                                and tp_ver != u32(0)
+                                and ctp == tp
+                                and (cvers & u64(0xFFFFFFFF)) == u64(tp_ver)
+                                and t.tp_version_tag == tp_ver
+                        ):
+                            incref(cfn, tid)
+                            return cfn
+                        absent = True
+                        can_cache = True
+            if not absent:
+                h: i64 = str_hash_fast(name)
+                mask: u64 = (u64(1) << u64(PyDictKeys(keys).dk_log2_size)) - u64(1)
+                perturb: u64 = u64(h)
+                pi: u64 = perturb & mask
+                entries: ptr = dictkeys_entries(keys)
+                found_ix: i64 = -1
+                while True:
+                    ix: i64 = dictkeys_get_index(keys, pi)
+                    if ix >= 0:
+                        ep: ptr = entries + ix * DICT_UNICODE_ENTRY_SIZE
+                        kslot: ptr = ep + DICT_UNICODE_ENTRY_KEY_OFF
+                        ek: ptr = atomic_load_ptr_acquire(kslot)
+                        if ek == name:
+                            found_ix = ix
+                            break
+                        if ek != NULL:
+                            if PyObj(ek).ob_ref_local == u32(IMMORTAL_LOCAL):
+                                if PyUnicode(ek).hash == h and cpy.PyUnicode_Equal(ek, name) != 0:
+                                    found_ix = ix
+                                    break
+                            else:
+                                taken_k: ptr = sr_try_new_compare_strong(kslot, ek, tid)
+                                if unlikely(taken_k == NULL):
+                                    return NULL
+                                eq: bool_ = PyUnicode(taken_k).hash == h and cpy.PyUnicode_Equal(taken_k, name) != 0
+                                decref(taken_k, tid)
+                                if eq:
+                                    found_ix = ix
+                                    break
+                    elif ix == DKIX_EMPTY:
+                        found_ix = -1
+                        break
+                    perturb >>= 5
+                    pi = mask & (pi * 5 + perturb + 1)
+                if unlikely(PyDictValues(values).valid == u8(0)):
+                    return NULL
+                if found_ix >= 0:
+                    if atomic_load_ptr_acquire(values + DICTVALUES_VALUES_OFF + found_ix * 8) != NULL:
+                        return NULL
+                elif ae != NULL and PyDictKeys(keys).dk_version == keys_ver:
+                    can_cache = True
+        else:
+            if get_managed_dict(obj) != NULL:
+                return NULL
+    elif t.tp_dictoffset != 0:
+        return NULL
+
+    member: ptr = cpy.PyType_LookupRef(tp, name)
+    if member == NULL:
+        if cpy.PyErr_Occurred() != NULL:
+            cpy.PyErr_Clear()
+        return NULL
+    if PyObj(member).ob_type != FUNCTION_TYPE_ADDR:
+        decref(member, tid)
+        return NULL
+    if can_cache and ae != NULL and split_keys != NULL:
+        tv_now: u32 = t.tp_version_tag
+        if (
+                tv_now != u32(0)
+                and tv_now == tp_ver
+                and PyDictKeys(split_keys).dk_version == keys_ver
+                and (PyObj(member).ob_gc_bits & u8(GC_BITS_DEFERRED)) != u8(0)
+        ):
+            if casb(ae + 8, 0, 1):
+                s: u64 = load_u64(ae, 0)
+                atomic_store_u64_release(ae, s + u64(1))
+                # STLR -> LDAR pair orders subsequent payload writes strictly after the odd-seq publication on arm64.
+                atomic_load_u64_acquire(ae)
+                store_ptr(ae, 16, split_keys)
+                store_ptr(ae, 24, name)
+                store_u64(ae, 32, (u64(keys_ver) << u64(32)) | u64(tv_now))
+                store_ptr(ae, 40, tp)
+                store_ptr(ae, 48, member)
+                next_s: u64 = u64(2) if s + u64(2) == u64(0) else s + u64(2)
+                atomic_store_u64_release(ae, next_s)
+                casb(ae + 8, 1, 0)
+    return member
+
+
+##
 # Registration
 
 
@@ -2228,3 +2419,4 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_store_attr_slot_keep', ll_store_attr_slot_keep)
     reg.register('ll_store_attr_values_named', ll_store_attr_values_named)
     reg.register('ll_store_attr_values_keep_named', ll_store_attr_values_keep_named)
+    reg.register('ll_resolve_method', ll_resolve_method)

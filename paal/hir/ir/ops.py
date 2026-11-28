@@ -63,6 +63,7 @@ class Op(Value):
     LEAVES: ta.ClassVar[bool] = False
     # ... and whether its lowering has ways that meet again with a value each (the lowering keeps one word for it)
     MEETS: ta.ClassVar[bool] = False
+    MEETS_W: ta.ClassVar[bool] = False
     # ... and how many words of the function's own it works in (the lowering keeps the most any instruction asks)
     SCRATCH: ta.ClassVar[int] = 0
 
@@ -406,11 +407,12 @@ class StoreField(Op):
     slot: bool = False
     keeps: bool = False
     fresh: bool = False
+    owned: bool = False
     consumed: int = 2
 
     ARG_REPS = (Rep.REF, Rep.REF)
     LEAVES = True
-    MEETS = True  # (the word what was there comes back in)
+    SCRATCH = 1  # (the word what was there comes back in)
 
     def attrs(self) -> str:
         return f'+{self.offset} @{self.version}' + (' fresh' if self.fresh else '')
@@ -611,7 +613,6 @@ class UnboxNumber(Op):
 
     ARG_REPS = (Rep.REF,)
     LEAVES = True
-    MEETS = True
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -625,8 +626,6 @@ class BoxInt(Op):
 
     rep: Rep | None = Rep.REF
     type: type | None = int
-
-    MEETS = True
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -740,7 +739,7 @@ class IntCompareObj(Op):
 
     ARG_REPS = (Rep.REF, Rep.REF)
     LEAVES = True
-    MEETS = True
+    MEETS_W = True
 
     def attrs(self) -> str:
         return self.cond
@@ -909,7 +908,7 @@ class StrEqual(Op):
     rep: Rep | None = Rep.BOOL
 
     ARG_REPS = (Rep.REF, Rep.REF)
-    MEETS = True
+    MEETS_W = True
 
     def attrs(self) -> str:
         return 'ne' if self.negate else 'eq'
@@ -1074,7 +1073,7 @@ class ArrayDoubleItem(Op):
 
     ARG_REPS = (Rep.REF, Rep.INT)
     LEAVES = True
-    MEETS = True
+    SCRATCH = 1
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -1099,7 +1098,7 @@ class ArrayIntItem(Op):
 
     ARG_REPS = (Rep.REF, Rep.INT)
     LEAVES = True
-    MEETS = True
+    SCRATCH = 1
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -1195,7 +1194,7 @@ class Contains(Op):
 
     ARG_REPS = (Rep.REF, Rep.REF)
     LEAVES = True
-    MEETS = True
+    MEETS_W = True
 
     def attrs(self) -> str:
         kind = self.kind.__name__ if self.kind is not None else 'any'
@@ -1311,7 +1310,7 @@ class IsInstance(Op):
     rep: Rep | None = Rep.BOOL
 
     ARG_REPS = (Rep.REF, Rep.REF)
-    MEETS = True
+    MEETS_W = True
 
     def attrs(self) -> str:
         if self.abc_cached:
@@ -1330,7 +1329,7 @@ class IsSubclass(Op):
     rep: Rep | None = Rep.BOOL
 
     ARG_REPS = (Rep.REF, Rep.REF)
-    MEETS = True
+    MEETS_W = True
 
 
 # calls
@@ -1641,7 +1640,7 @@ class IsInstanceKnown(Op):
 
     ARG_REPS = (Rep.REF, Rep.REF)
     LEAVES = True
-    MEETS = True
+    MEETS_W = True
 
     def attrs(self) -> str:
         if self.abc_cached:
@@ -2155,7 +2154,7 @@ class Compare(Op):
     identity_side: int = -1
 
     ARG_REPS = (Rep.REF, Rep.REF)
-    MEETS = True
+    MEETS_W = True
 
     def attrs(self) -> str:
         return (

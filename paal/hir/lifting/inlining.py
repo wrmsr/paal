@@ -91,7 +91,7 @@ _ITER_LOOP_KINDS: ta.Mapping[type, str] = {
     types.GeneratorType: 'generator',
 }
 
-_COMPACT_LIMIT = 1 << 30
+_COMPACT_LIMIT = 1 << 59
 _METHOD_FUNC = object_layout().method_func_offset
 _METHOD_SELF = object_layout().method_self_offset
 _CMETHOD_TYPE_ADDR = object_layout().cmethod_type_addr

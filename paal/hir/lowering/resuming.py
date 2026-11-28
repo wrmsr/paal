@@ -12,7 +12,6 @@ from ...bytecode.decoding import DecodedInstr
 from ...cpy.layout import object_layout
 from ...mir import Ty
 from ...mir.nodes import Const as MirConst
-from ...mir.nodes import Phi as MirPhi
 from ...mir.nodes import Value as MirValue
 from ...utils import check
 from ..ir.graphs import ForIter
@@ -96,19 +95,9 @@ class CalleeResumer:
         if isinstance(v, Null):
             return lo.b.sr_null()
         # A call window's self/kwargs slot can hold runtime PyStackRef_NULL through a Phi or generic LOAD_ATTR.
+        # `_own` runs exclusively in cold resuming/deopt stubs: one helper call avoids expanding hot refcount blocks.
         b = lo.b
-        obj = lo.obj(v)
-        nonnull, is_null, done = lo.cont(), lo.cont(), lo.cont()
-        b.jnz_nonnull(obj, nonnull, is_null)
-        b.block(nonnull)
-        owned = b.sr_new(obj)
-        b.jmp(done)
-        b.block(is_null)
-        b.jmp(done)
-        b.block(done)
-        out = b.tmp()
-        b.emit(MirPhi(out, Ty.L, ((nonnull, owned), (is_null, b.sr_null()))))
-        return out
+        return check.not_none(b.call(lo.helper('ll_sr_new_nullable'), [(Ty.L, lo.obj(v))], ty=Ty.L))
 
     def _push_form(self, v: Value, extras: list[MirValue]) -> tuple[MirValue, MirValue | None]:
         """A stackref to pass in `values[]` to `paal_hir_push_callee`, plus a temporary boxed ref to close after."""
@@ -319,6 +308,7 @@ class CalleeResumer:
         prev: MirValue = lo.caller_frame
         callee_temps: list[MirValue] = []
         chain_has_virt = False
+        in_cold = aside or bool(b.cur_block and b.cur_block.cold)
         for idx, cf in enumerate(chain):
             cf_take = take if idx == len(chain) - 1 else 0
             cf_pop = pop if idx == len(chain) - 1 else 0
@@ -326,7 +316,7 @@ class CalleeResumer:
                 prev, cf, cf.instr.offset, take=cf_take, pop=cf_pop, temps_out=callee_temps)
             if frame_has_virt:
                 chain_has_virt = True
-            ok, fail = lo.cont(), lo.cont(cold=True)
+            ok, fail = lo.cont(cold=in_cold), lo.cont(cold=True)
             b.jnz_nonnull(pushed, ok, fail)
             b.block(fail, cold=True)
             if saved_exc is not None:
@@ -336,7 +326,7 @@ class CalleeResumer:
             else:
                 unwound = self._finish_pushed(state, prev, chain[:idx], MirConst(0))
                 self._emit_resumed_exit(state, outermost, unwound, made, callee_temps, dropped=True)
-            b.block(ok)
+            b.block(ok, cold=in_cold)
             prev = pushed
         ck_lp = b.add(prev, _OBJ.frame_localsplus_offset)
         ck_nlp = ta.cast(int, _rt.get_code_info(chain[-1].func.__code__)['nlocalsplus'])

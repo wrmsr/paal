@@ -75,26 +75,6 @@ paal_next_dict_keys_version(PyInterpreterState *interp)
 }
 
 
-uint32_t
-paal_rt_dict_keys_version(PyInterpreterState *interp, PyDictObject *dict)
-{
-    // _PyDict_GetKeysVersionForCurrentState (dictobject.c, not exported), transcribed: the caller holds the dict's
-    // critical section, so no insertion or deletion (each resets dk_version) can slip in between its lookup and this.
-    PyDictKeysObject *keys = dict->ma_keys;
-    uint32_t v = _Py_atomic_load_uint32_relaxed(&keys->dk_version);
-    if (v == 0) {
-        v = paal_next_dict_keys_version(interp);
-        _Py_atomic_store_uint32_relaxed(&keys->dk_version, v);
-    }
-    // ensure_shared_on_keys_version_assignment: a shared dict frees replaced keys through QSBR, which is what makes a
-    // lock-free reader holding them safe against a concurrent resize.
-    if (!_PyObject_GC_IS_SHARED(dict)) {
-        _PyObject_GC_SET_SHARED(dict);
-    }
-    return v;
-}
-
-
 // Index of interned `name` in `type`'s split shared keys, or -1 if absent / keys are not split.
 static Py_ssize_t
 paal_find_split_key_index(PyTypeObject *type, PyObject *name)

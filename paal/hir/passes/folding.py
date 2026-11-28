@@ -83,7 +83,7 @@ from .guards import is_non_clobbering
 ##
 
 
-_COMPACT_LIMIT = 1 << 30
+_COMPACT_LIMIT = 1 << 59
 _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
 
 _INT_OPS: ta.Mapping[str, ta.Callable[[int, int], bool]] = {
@@ -382,7 +382,7 @@ class FoldConstants(Pass):
                     a, c = op.args
                     if isinstance(a, ConstInt) and isinstance(c, ConstInt):
                         can_fold = (
-                            (op.op != 'lshift' or 0 <= c.value < 31) and
+                            (op.op != 'lshift' or 0 <= c.value < 59) and
                             (op.op != 'rshift' or 0 <= c.value < 63) and
                             (op.op not in ('floordiv', 'mod') or c.value > 0)
                         )

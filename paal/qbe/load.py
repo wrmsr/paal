@@ -132,11 +132,15 @@ _MXXX = 0  # nothing: it neither reads nor writes memory
 _MLOAD = 1
 _MSTORE = 2
 _MBLIT1 = 3
+_MBARRIER = 4
 _MEMKIND: ta.Sequence[int] = tuple(
-    _MLOAD if is_load(op) else _MSTORE if is_store(op) else _MBLIT1 if op == O.blit1 else _MXXX for op in range(NOP)
+    _MLOAD if is_load(op) else
+    _MSTORE if is_store(op) else
+    _MBLIT1 if op == O.blit1 else
+    _MBARRIER if op in (O.call, O.ldarl, O.stlrl, O.casb) else
+    _MXXX
+    for op in range(NOP)
 )
-
-_BARRIER_OPS: ta.AbstractSet[int] = frozenset((int(O.call), int(O.ldarl), int(O.stlrl), int(O.casb)))
 
 _NOT_YET = -2
 
@@ -284,13 +288,14 @@ class _LoadOpt:
             to = ins.to
             if to.val == kb and to.type == RTMP:
                 return self._bail(sl, msk, il, oldl, oldt)
-            if op in _BARRIER_OPS:
+            kind = _MEMKIND[op]
+            if kind == _MXXX:
+                continue
+            if kind == _MBARRIER:
                 if esc is None:
                     esc = escapes(sl.ref, curf)
                 if esc:
                     return self._bail(sl, msk, il, oldl, oldt)
-            kind = _MEMKIND[op]
-            if kind == _MXXX:
                 continue
             ld = kind == _MLOAD
             r = R

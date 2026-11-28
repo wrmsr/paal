@@ -24,6 +24,8 @@ LONG = _rt.get_long_layout()
 FLOAT = _rt.get_float_layout()
 TYPE = _rt.get_type_layout()
 LL = _rt.get_ll_layout()
+ENTRY = _rt.get_entry_layout()
+ROTE = _rt.get_rote_layout()
 
 
 class PyObj(CStruct):
@@ -54,6 +56,8 @@ class PyType(CStruct):
     tp_alloc = Field(LL['type_alloc_offset'], ptr)
     tp_hash = Field(LL['type_hash_offset'], ptr)
     tp_richcompare = Field(LL['type_richcompare_offset'], ptr)
+    tp_getattro = Field(ROTE['type_getattro_offset'], ptr)
+    tp_dictoffset = Field(ROTE['type_dictoffset_offset'], i64)
     tp_name = Field(LL['type_name_offset'], ptr)
     tp_version_tag = Field(TYPE['version_offset'], u32)
 
@@ -91,6 +95,7 @@ class PyUnicode(CStruct):
 class PyTuple(CStruct):
     ob_type = Field(OBJ.ob_type_offset, ptr)
     ob_size = Field(OBJ.var_size_offset, i64)
+    ob_hash = Field(LL['tuple_hash_offset'], i64)
     ob_item = ArrayField(OBJ.tuple_items_offset, ptr, 8)
 
 
@@ -183,6 +188,7 @@ class PyFrame(CStruct):
     f_globals = Field(OBJ.frame_globals_offset, ptr)
     f_builtins = Field(OBJ.frame_builtins_offset, ptr)
     f_locals = Field(LL['frame_locals_offset'], ptr)
+    stackpointer = Field(OBJ.frame_stackpointer_offset, ptr)
 
 
 class PyCode(CStruct):
@@ -196,8 +202,10 @@ class PyCode(CStruct):
 
 class PyFunction(CStruct):
     func_code = Field(OBJ.function_code_offset, ptr)
+    func_globals = Field(OBJ.function_globals_offset, ptr)
     func_closure = Field(OBJ.function_closure_offset, ptr)
     func_qualname = Field(LL['function_qualname_offset'], ptr)
+    vectorcall = Field(ENTRY['function_vectorcall_offset'], ptr)
 
 
 class PyThreadState(CStruct):

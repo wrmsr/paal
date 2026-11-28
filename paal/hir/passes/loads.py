@@ -358,6 +358,8 @@ class ForwardLoads(Pass):
                     for k in dead_keys:
                         del fields[k]
                     val = op.args[1]
+                    if op.owned:
+                        _kill_val(alive, val)
                     if _is_alive(val, alive):
                         fields[(_strip_dup(op.args[0]), off, op.slot)] = (val, True, 0)
                     if op.rep is Rep.REF:

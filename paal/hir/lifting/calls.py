@@ -754,15 +754,15 @@ class CallRules:
             gc_e, gc_obj = guard_callee
             lf.emit(GuardIs(args=[gc_e.value], obj=gc_obj, state=lf.frame_state(instr)))
             lf.pin(gc_obj)
-        rel_inputs = [e.value for e in (owner, val_e) if e.owned]
+        rel_inputs = [owner.value] if owner.owned else []
         if guard_callee is not None and guard_callee[0].owned:
             rel_inputs.append(guard_callee[0].value)
         if body is not None:
             if val_e.value.rep is not Rep.REF or isinstance(val_e.value, (VirtualTuple, VirtualEmptyDict)):
                 st.stack[-1] = val_e = lf.as_object(val_e)
-                rel_inputs = [e.value for e in (owner, val_e) if e.owned]
-                if guard_callee is not None and guard_callee[0].owned:
-                    rel_inputs.append(guard_callee[0].value)
+            steal = val_e.owned and val_e.value is not owner.value
+            if val_e.owned and not steal:
+                rel_inputs.append(val_e.value)
             was = lf.emit(StoreField(
                 args=[owner.value, val_e.value],
                 instr=instr,
@@ -770,6 +770,7 @@ class CallRules:
                 offset=offset,
                 slot=slot,
                 keeps=True,
+                owned=steal,
                 rep=Rep.REF,
                 state=lf.frame_state(instr),
             ))
@@ -785,9 +786,9 @@ class CallRules:
             return True
         if val_e.value.rep is not Rep.REF or isinstance(val_e.value, (VirtualTuple, VirtualEmptyDict)):
             st.stack[-1] = val_e = lf.as_object(val_e)
-            rel_inputs = [e.value for e in (owner, val_e) if e.owned]
-            if guard_callee is not None and guard_callee[0].owned:
-                rel_inputs.append(guard_callee[0].value)
+        steal = val_e.owned and val_e.value is not owner.value
+        if val_e.owned and not steal:
+            rel_inputs.append(val_e.value)
         was = lf.emit(StoreField(
             args=[owner.value, val_e.value],
             instr=instr,
@@ -795,6 +796,7 @@ class CallRules:
             offset=offset,
             slot=slot,
             keeps=True,
+            owned=steal,
             rep=Rep.REF,
             state=lf.frame_state(instr),
         ))

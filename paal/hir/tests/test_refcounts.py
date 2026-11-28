@@ -335,10 +335,11 @@ def test_per_slot_local_inference_quiet_backed_releases_and_compact_compare() ->
         assert 'Close ' in g, g
         assert scan_boxes(bxs, 4) == sum(b.v * b.tag for b in bxs if b.tag in (1, 2)) + 3 + 3
 
-        # Big-int comparison promotes directly via `big_ints` -> `IntCompareObj`.
+        # 2-digit ints (1 << 40) stay in straight-line UnboxInt + IntCompare; >59-bit ints promote via `big_ints`.
         drive(big_cmp_promote, [(1, 2), (5, 3)])
         assert 'IntCompare gt' in graph_of(big_cmp_promote) and 'IntCompareObj' not in graph_of(big_cmp_promote)
-        big_a, big_b = 1 << 40, 1 << 39
+        assert big_cmp_promote(1 << 40, 1 << 39) is True
+        big_a, big_b = 1 << 70, 1 << 69
         for _ in range(120):
             assert big_cmp_promote(big_a, big_b) is True
             assert big_cmp_promote(big_b, big_a) is False

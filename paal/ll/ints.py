@@ -16,6 +16,7 @@ from .types import NULL
 from .types import bool_
 from .types import call_ptr
 from .types import cpy
+from .types import f64
 from .types import i32
 from .types import i64
 from .types import load_i64
@@ -41,6 +42,8 @@ check.state(LONG_SHIFT == 30, 'paal.ll.ints expects 30-bit PyLong digits')
 
 LONG_NON_SIZE_BITS: int = LL['long_non_size_bits']
 LONG_SIGN_MASK: int = LONG['sign_mask']
+LONG_THREE_DIGIT_LIMIT: int = 3 * (LONG['both_compact_limit'] // 2)
+NAN_F64: float = float('nan')
 INT_TYPE_ADDR: int = LONG['int_type_addr']
 BOOL_TYPE_ADDR: int = OBJ.bool_type_addr
 TRUE_ADDR: int = LL['true_addr']
@@ -520,11 +523,54 @@ def paal_int_bitop(kind: i32, a: ptr, b: ptr) -> ptr:
     return slow
 
 
+@mir_fn
+def ll_unbox_int_wide(obj: ptr) -> i64:
+    """Cold 2-digit PyLong unbox for `UnboxInt`; returns `INT64_MIN` if outside `[-2**59, 2**59 - 1]`."""
+    v = PyLong(obj)
+    tag: u64 = v.lv_tag
+    if tag >= u64(LONG_THREE_DIGIT_LIMIT):
+        return INT64_MIN
+    mag: i64 = (i64(v.ob_digit[1]) << 30) | i64(v.ob_digit[0])
+    sign: i64 = 1 - i64(tag & LONG_SIGN_MASK)
+    val: i64 = sign * mag
+    if ((val << 4) >> 4) != val:
+        return INT64_MIN
+    return val
+
+
+@mir_fn
+def ll_unbox_number_wide(obj: ptr) -> f64:
+    """Cold 2-digit PyLong -> f64 unbox for `UnboxNumber`; returns `NaN` if > 2 digits."""
+    v = PyLong(obj)
+    tag: u64 = v.lv_tag
+    if tag >= u64(LONG_THREE_DIGIT_LIMIT):
+        return NAN_F64
+    mag: i64 = (i64(v.ob_digit[1]) << 30) | i64(v.ob_digit[0])
+    sign: i64 = 1 - i64(tag & LONG_SIGN_MASK)
+    return f64(sign * mag)
+
+
+@mir_fn
+def ll_mul_s59_checked(a: i64, b: i64) -> i64:
+    """Cold checked `a * b` for 59-bit `IntBinary(mul)`; returns `INT64_MIN` on overflow."""
+    if b == 0:
+        return 0
+    res: i64 = a * b
+    if res // b != a:
+        return INT64_MIN
+    if ((res << 4) >> 4) != res:
+        return INT64_MIN
+    return res
+
+
 ##
 # Registration
 
 
 def register(reg: StubRegistry) -> None:
+    reg.register('ll_unbox_int_wide', ll_unbox_int_wide)
+    reg.register('ll_unbox_number_wide', ll_unbox_number_wide)
+    reg.register('ll_mul_s59_checked', ll_mul_s59_checked)
     reg.register('paal_is_plain_int_index', paal_is_plain_int_index)
     reg.register('paal_int_bit_length', paal_int_bit_length)
     reg.register('paal_int_bit_count', paal_int_bit_count)

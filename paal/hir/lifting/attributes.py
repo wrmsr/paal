@@ -830,6 +830,7 @@ class AttributeRules:
                 st.stack[-2] = value = lf.as_object(value)
             if not plan.slot:
                 lf.pin(name)
+            steal = value.owned and value.value is not owner.value
             was = lf.emit(StoreField(
                 args=[owner.value, value.value],
                 instr=instr,
@@ -838,12 +839,18 @@ class AttributeRules:
                 attr='' if plan.slot else name,
                 slot=plan.slot,
                 keeps=True,
+                owned=steal,
                 rep=Rep.REF,
                 state=lf.frame_state(instr),
             ))
             lf.pin(cls)
             del st.stack[-2:]
-            lf.release(instr, [was, *(e.value for e in (value, owner) if e.owned)])
+            to_rel: list[Value | None] = [was]
+            if value.owned and not steal:
+                to_rel.append(value.value)
+            if owner.owned:
+                to_rel.append(owner.value)
+            lf.release(instr, to_rel)
             return True
         lf.call_out()  # (what the store replaces is given up inside it: a finalizer may run)
         value, owner = st.stack[-2], st.stack[-1]
@@ -922,6 +929,7 @@ class AttributeRules:
         name = lf.code.co_names[instr.oparg]
         if not plan.slot:
             lf.pin(name)
+        steal = value.owned and value.value is not owner.value
         was = lf.emit(StoreField(
             args=[owner.value, value.value],
             instr=instr,
@@ -930,17 +938,21 @@ class AttributeRules:
             attr='' if plan.slot else name,
             slot=plan.slot,
             keeps=True,
+            owned=steal,
             rep=Rep.REF,
             state=state,
         ))
         lf.pin(cls)
         del st.stack[-2:]
         body.done = True
+        rel_in: list[Value | None] = [owner.value] if owner.owned else []
+        if value.owned and not steal:
+            rel_in.append(value.value)
         if body.in_loop:
-            lf.release(instr, [was, *(e.value for e in (value, owner) if e.owned)])
+            lf.release(instr, [was, *rel_in])
         else:
             body.deferred.append(was)
-            lf.release(instr, [e.value for e in (value, owner) if e.owned])
+            lf.release(instr, rel_in)
         return True
 
     def delete(self, instr: DecodedInstr) -> bool:

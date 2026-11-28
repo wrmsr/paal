@@ -90,7 +90,7 @@ from .refcounts import op_kills_src
 
 _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
 _LIST_REV_ITER_TYPE: type = type(reversed([]))
-_COMPACT_INT_LIMIT = 1 << 30
+_COMPACT_INT_LIMIT = 1 << 59
 
 _DEEP_STACK_GENERICS = frozenset({'LIST_APPEND', 'LIST_EXTEND', 'SET_ADD', 'MAP_ADD', 'COPY', 'SWAP'})
 

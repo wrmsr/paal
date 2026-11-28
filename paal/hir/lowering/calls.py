@@ -110,14 +110,17 @@ def _remembered(
         b.block(chk_no1)
         b.jnz(b.cmp('ceql', b.load(b.add(at, 16), ty=Ty.L), key, ty=Ty.W), no, asked)
         b.block(no)
-        b.store(0, e.meet, ty=Ty.W)
+        b.store(0, e.meet_w, ty=Ty.W)
         b.jmp(done)
         b.block(yes)
-        b.store(1, e.meet, ty=Ty.W)
+        b.store(1, e.meet_w, ty=Ty.W)
         b.jmp(done)
         b.block(asked)
         return check.not_none(b.call(
-            e.helper('paal_isinstance_abc_site'), [(Ty.L, obj), (Ty.L, cls), (Ty.L, at)], ty=Ty.W))
+            e.helper('ll_isinstance_abc_site'),
+            [(Ty.L, obj), (Ty.L, cls), (Ty.L, at), (Ty.L, b.copy(counter_addr))],
+            ty=Ty.W,
+        ))
     if cached:
         if exact_types:
             for c in exact_types:
@@ -146,17 +149,17 @@ def _remembered(
             b.block(chk_no1)
             b.jnz(b.cmp('ceql', b.load(b.add(at, 8), ty=Ty.L), version, ty=Ty.W), no, asked)
         b.block(no)
-        b.store(0, e.meet, ty=Ty.W)
+        b.store(0, e.meet_w, ty=Ty.W)
         b.jmp(done)
         b.block(yes)
-        b.store(1, e.meet, ty=Ty.W)
+        b.store(1, e.meet_w, ty=Ty.W)
         b.jmp(done)
         b.block(asked)
         return check.not_none(b.call(
             e.helper('paal_isinstance_site4'), [(Ty.L, obj), (Ty.L, cls), (Ty.L, at)], ty=Ty.W))
     b.jnz(b.cmp('ceql', tp, cls, ty=Ty.W), yes, asked)
     b.block(yes)
-    b.store(1, e.meet, ty=Ty.W)
+    b.store(1, e.meet_w, ty=Ty.W)
     b.jmp(done)
     b.block(asked)
     return check.not_none(b.call(e.helper('paal_isinstance_remembered'), [(Ty.L, obj), (Ty.L, cls)], ty=Ty.W))
@@ -177,7 +180,7 @@ def _is_instance(e: Emitter, op: IsInstance) -> MirValue | None:
     remembered = _remembered(e, obj, cls, op.cached, op.abc_cached, op.exact_types, done)
     b.jnz(b.cmp('csltw', remembered, 0, ty=Ty.W), full, known)
     b.block(known)
-    b.store(remembered, e.meet, ty=Ty.W)
+    b.store(remembered, e.meet_w, ty=Ty.W)
     b.jmp(done)
     b.block(full, cold=True)
     made = e.call_out_aside(op.instr, state)
@@ -186,11 +189,11 @@ def _is_instance(e: Emitter, op: IsInstance) -> MirValue | None:
     answered = e.cont(cold=True)
     b.jnz(b.cmp('csltw', answer, 0, ty=Ty.W), e.raised(op.instr, state), answered)
     b.block(answered, cold=True)
-    b.store(b.cmp('cnew', answer, 0, ty=Ty.W), e.meet, ty=Ty.W)
+    b.store(b.cmp('cnew', answer, 0, ty=Ty.W), e.meet_w, ty=Ty.W)
     b.jmp(done)
     b.block(done)
     e.consumed(state, 4)
-    return b.cmp('cnew', b.load(e.meet, ty=Ty.W), 0, ty=Ty.W)
+    return b.cmp('cnew', b.load(e.meet_w, ty=Ty.W), 0, ty=Ty.W)
 
 
 @lowers(IsInstanceKnown)
@@ -201,10 +204,10 @@ def _is_instance_known(e: Emitter, op: IsInstanceKnown) -> MirValue | None:
     done = e.cont()
     remembered = _remembered(e, obj, cls, op.cached, op.abc_cached, op.exact_types, done)
     e.must(b.cmp('csgew', remembered, 0, ty=Ty.W), state)  # (not known: the interpreter's to find out)
-    b.store(remembered, e.meet, ty=Ty.W)
+    b.store(remembered, e.meet_w, ty=Ty.W)
     b.jmp(done)
     b.block(done)
-    return b.cmp('cnew', b.load(e.meet, ty=Ty.W), 0, ty=Ty.W)
+    return b.cmp('cnew', b.load(e.meet_w, ty=Ty.W), 0, ty=Ty.W)
 
 
 @lowers(IsSubclass)
@@ -217,7 +220,7 @@ def _is_subclass(e: Emitter, op: IsSubclass) -> MirValue | None:
         e.helper('paal_issubclass_remembered'), [(Ty.L, derived), (Ty.L, cls)], ty=Ty.W))
     b.jnz(b.cmp('csltw', remembered, 0, ty=Ty.W), full, known)
     b.block(known)
-    b.store(remembered, e.meet, ty=Ty.W)
+    b.store(remembered, e.meet_w, ty=Ty.W)
     b.jmp(done)
     b.block(full, cold=True)
     made = e.call_out_aside(op.instr, state)
@@ -226,11 +229,11 @@ def _is_subclass(e: Emitter, op: IsSubclass) -> MirValue | None:
     answered = e.cont(cold=True)
     b.jnz(b.cmp('csltw', answer, 0, ty=Ty.W), e.raised(op.instr, state), answered)
     b.block(answered, cold=True)
-    b.store(b.cmp('cnew', answer, 0, ty=Ty.W), e.meet, ty=Ty.W)
+    b.store(b.cmp('cnew', answer, 0, ty=Ty.W), e.meet_w, ty=Ty.W)
     b.jmp(done)
     b.block(done)
     e.consumed(state, 4)
-    return b.cmp('cnew', b.load(e.meet, ty=Ty.W), 0, ty=Ty.W)
+    return b.cmp('cnew', b.load(e.meet_w, ty=Ty.W), 0, ty=Ty.W)
 
 
 @lowers(IsSubclassKnown)
@@ -481,8 +484,8 @@ def _resolve_method(e: Emitter, op: ResolveMethod) -> MirValue | None:
     b = e.b
     state = check.not_none(op.state)
     res = check.not_none(b.call(
-        e.helper('paal_resolve_method'),
-        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
+        e.helper('ll_resolve_method'),
+        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1])), (Ty.L, e.tid)],
         ty=Ty.L,
     ))
     e.must(b.cmp('cnel', res, 0, ty=Ty.W), state)

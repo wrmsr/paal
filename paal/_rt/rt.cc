@@ -4292,6 +4292,7 @@ paal_rt_get_ll_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LL("memoryview_ndim_offset", offsetof(PyMemoryViewObject, view.ndim));
     PAAL_LL("memoryview_shape_offset", offsetof(PyMemoryViewObject, view.shape));
     PAAL_LL("list_allocated_offset", offsetof(PyListObject, allocated));
+    PAAL_LL("tuple_hash_offset", offsetof(PyTupleObject, ob_hash));
     // Frames, codes, functions, thread/exception state, descriptors & runtime tables (Wave 5A)
     PAAL_LL("frame_executable_offset", offsetof(_PyInterpreterFrame, f_executable));
     PAAL_LL("frame_locals_offset", offsetof(_PyInterpreterFrame, f_locals));

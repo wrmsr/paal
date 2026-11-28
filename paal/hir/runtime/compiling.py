@@ -377,6 +377,7 @@ def generate(
         force_side=force.side if force is not None else None,
         direct_entries=direct_entries,
         use_deps=target is None and force is None and made.use_deps,
+        arch=tgt.arch,
     )
     try:
         ir = lowerer.lower()
@@ -463,7 +464,7 @@ def compile_code(
         elif (
                 (instr.opinfo.name == 'COMPARE_OP' or
                  (instr.opinfo.name == 'BINARY_OP' and instr.oparg in arith_ops) or
-                 instr.opinfo.name == 'STORE_SUBSCR') and
+                 instr.opinfo.name in ('STORE_SUBSCR', 'UNARY_INVERT')) and
                 op_probe.watches(instr) is not None
         ):
             reprof.append((instr.offset, OperandTypes.name))
