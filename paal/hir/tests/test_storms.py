@@ -64,10 +64,14 @@ def _settle(fn, args, want, *, until) -> dict:
 def test_a_read_whose_guard_keeps_failing_is_lifted_as_itself_and_nothing_else_is_given_up() -> None:
     m = _fresh()
     a = m.A(3)
-    # Same class A, with a replaced __dict__ so inline-values LoadField misses even after re-profiling confirms the
-    # receiver is still A: both reads permanently despecialize while `+` stays typed.
+    # Same class A, with a dict-subclass __dict__ so inline-values + exact-dict LoadField misses even after
+    # re-profiling confirms the receiver is still A: both reads permanently despecialize while `+` stays typed.
+
+    class _SubDict(dict):
+        pass
+
     combined = m.A(0)
-    combined.__dict__ = {'v': 0, 'w': 0}
+    combined.__dict__ = _SubDict({'v': 0, 'w': 0})
     with hir_session():
         drive(m.read, [(a, 1)])
         assert 'LOAD_ATTR' not in graph_of(m.read)

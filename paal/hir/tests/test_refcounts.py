@@ -9,6 +9,7 @@ import weakref
 
 import pytest
 
+from ..testing import check
 from ..testing import drive
 from ..testing import graph_of
 from ..testing import hir_session
@@ -283,3 +284,63 @@ def test_guard_field_is_frozen_dataclass_and_virt_pool_and_fstrings() -> None:
         assert 'CONVERT_VALUE' not in gs and 'FORMAT_SIMPLE' not in gs, gs
         assert fmt_str_conv('k', 'v') == 'k:v'
         assert fmt_str_conv(1, 2) == '1:2'
+
+
+def test_per_slot_local_inference_quiet_backed_releases_and_compact_compare() -> None:
+    """
+    Wave 4B:
+    - List comprehensions (`LOAD_FAST_AND_CLEAR`) taint only their comprehension local slot, not the whole function,
+      so `NO_FINALIZER` local inference and `local_backed` quiet-Release inference still fire on all other locals.
+    - Container-backed `SwapLocal` / `StoreListInt` / `ForIter` items mark `Release(quiet=True)` across loops.
+    - `(int, int)` `COMPARE_OP` emits straight-line `UnboxInt + IntCompare` by default and promotes via `big_ints`
+      to `IntCompareObj` when a site sees `>= 2**30` ints.
+    """
+    from ...testing import wait_jit_idle  # noqa: PLC0415
+
+    class Box:
+        def __init__(self, v: int, tag: int) -> None:
+            self.v = v
+            self.tag = tag
+
+    def scan_boxes(boxes: list[Box], n: int) -> int:
+        # List comprehension uses LOAD_FAST_AND_CLEAR on its hidden slot; `total`, `b`, `v`, `tag` must still infer!
+        buckets: list[list[int]] = [[] for _ in range(n)]
+        counts = [0] * n
+        total = 0
+        for b in boxes:
+            v = b.v
+            tag = b.tag
+            if tag == 1:
+                total += v
+            elif tag == 2:
+                total += v * 2
+            idx = v % n
+            counts[idx] = counts[idx] + 1
+            buckets[idx].append(v)
+        return total + counts[0] + len(buckets[0])
+
+    def big_cmp_promote(a: int, b: int) -> bool:
+        return a > b
+
+    bxs = [Box(i, (i % 3) + 1) for i in range(12)]
+    check(scan_boxes, [(bxs, 4), (bxs[:3], 2)], [([], 3)])
+    check(big_cmp_promote, [(1, 2), (5, 3)], [(1 << 40, 1 << 39), (-(1 << 50), 1 << 40)])
+
+    with hir_session():
+        drive(scan_boxes, [(bxs, 4), (bxs[:4], 2)])
+        g = graph_of(scan_boxes)
+        # Compact `(int, int)` comparisons use straight-line IntCompare (not IntCompareObj call diamonds!).
+        assert 'IntCompare eq' in g and 'IntCompareObj' not in g, g
+        # `NO_FINALIZER` local inference still demotes int locals (`v`, `tag`, `idx`) despite LOAD_FAST_AND_CLEAR!
+        assert 'Close ' in g, g
+        assert scan_boxes(bxs, 4) == sum(b.v * b.tag for b in bxs if b.tag in (1, 2)) + 3 + 3
+
+        # Big-int comparison promotes directly via `big_ints` -> `IntCompareObj`.
+        drive(big_cmp_promote, [(1, 2), (5, 3)])
+        assert 'IntCompare gt' in graph_of(big_cmp_promote) and 'IntCompareObj' not in graph_of(big_cmp_promote)
+        big_a, big_b = 1 << 40, 1 << 39
+        for _ in range(120):
+            assert big_cmp_promote(big_a, big_b) is True
+            assert big_cmp_promote(big_b, big_a) is False
+        assert wait_jit_idle()
+        assert 'IntCompareObj gt' in graph_of(big_cmp_promote), graph_of(big_cmp_promote)

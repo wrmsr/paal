@@ -213,6 +213,18 @@ class FunctionBuilder:
         self._emit(Conv(d, Ty.L, 'cast', src))
         return d
 
+    def from_bits(self, src: Value) -> Temp:
+        # a 64-bit integer bit pattern as an IEEE double (QBE cast) - e.g. sign-bit flip for relocation-free negation
+        d = self.tmp()
+        self._emit(Conv(d, Ty.D, 'cast', src))
+        return d
+
+    def extuw(self, src: Value | int) -> Temp:
+        # zero-extend a 32-bit word (`Ty.W`, e.g. Rep.BOOL 0/1) to a 64-bit integer (`Ty.L`, QBE extuw)
+        d = self.tmp()
+        self._emit(Conv(d, Ty.L, 'extuw', as_value(src)))
+        return d
+
     def alloc8(self, size: int = 8) -> Temp:
         # stack-allocate `size` bytes (8-aligned); returns a pointer temp. Emit only into the start block (QBE rule).
         d = self.tmp()

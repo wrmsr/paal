@@ -85,7 +85,8 @@ def test_a_fused_method_read_is_one_instruction_and_no_bound_method() -> None:
         assert 'LOAD_ATTR' not in graph, graph
         assert 'GuardType' in graph and 'Box@' in graph, graph
         assert graph.count(' Null') <= 1, graph
-        assert graph.count('= Call') == 1, graph  # (`range(n)`: the one call left a call)
+        assert graph.count('= Call') == 0, graph  # (`range(n)` is also virtualized to `VirtualRangeIter`)
+        assert 'VirtualRangeIter' in graph, graph
         for _ in range(50):
             assert total(50) == want
         # the method rebound on the class: seen

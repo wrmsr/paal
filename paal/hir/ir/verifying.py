@@ -26,6 +26,8 @@ from .ops import BuildList
 from .ops import BuildTuple
 from .ops import Close
 from .ops import Compare
+from .ops import ConstInt
+from .ops import DictPop
 from .ops import Dup
 from .ops import FloatBinary
 from .ops import FloatCompare
@@ -54,8 +56,10 @@ from .ops import UnboxInt
 from .ops import VirtualBoundMethod
 from .ops import VirtualEmptyDict
 from .ops import VirtualEnumIter
+from .ops import VirtualRangeIter
 from .ops import VirtualSeqIter
 from .ops import VirtualTuple
+from .ops import VirtualTupleIter
 from .ops import WeakrefNew
 from .reps import Rep
 from .values import Phi
@@ -153,7 +157,11 @@ def verify(graph: Graph) -> None:
                 if p not in in_graph:
                     continue
                 defined_at(v, p, len(p.ops) + 1, f'{phi.name} (from {p.name})')
-                if isinstance(v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualSeqIter, VirtualEnumIter)):
+                if isinstance(
+                        v,
+                        (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualSeqIter, VirtualTupleIter,
+                         VirtualEnumIter, VirtualRangeIter),
+                ):
                     raise VerifyError(f'{phi.name} takes virtual value {v.name}')
                 if v.rep is not phi.rep:
                     raise VerifyError(f'{phi.name} is {phi.rep} and takes {v.name}, a {v.rep}')
@@ -163,7 +171,11 @@ def verify(graph: Graph) -> None:
             for v in op.operands():
                 defined_at(v, b, i, what)
             for a in op.args:
-                if isinstance(a, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualSeqIter, VirtualEnumIter)):
+                if isinstance(
+                        a,
+                        (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualSeqIter, VirtualTupleIter,
+                         VirtualEnumIter, VirtualRangeIter),
+                ):
                     raise VerifyError(f'{what} takes virtual value {a.name}')
             if isinstance(op, VirtualTuple) and any(a.rep is None for a in op.args):
                 raise VerifyError(f'{what} takes a void argument')
@@ -182,6 +194,16 @@ def verify(graph: Graph) -> None:
                 raise VerifyError(f'{what} takes a machine number, and a flag at most')
             if (isinstance(op, _NEEDS_STATE) or op.LEAVES) and op.state is None:
                 raise VerifyError(f'{what} can leave and has no frame state')
+            if isinstance(op, VirtualTupleIter) and (
+                    not (1 <= len(op.args) <= 4) or any(a.rep is not Rep.REF for a in op.args)):
+                raise VerifyError(f'{what} takes 1..4 REF arguments')
+            if isinstance(op, VirtualRangeIter) and op.state is None and not (
+                    isinstance(op.args[2], ConstInt) and op.args[2].value != 0):
+                raise VerifyError(f'{what} has dynamic step and no frame state')
+            if isinstance(op, DictPop):
+                want_n = 3 if op.has_default else 2
+                if len(op.args) != want_n or any(a.rep is not Rep.REF for a in op.args):
+                    raise VerifyError(f'{what} takes {want_n} REF arguments')
             if isinstance(op, Release) and (not op.args or any(a.rep is not Rep.REF for a in op.args)):
                 raise VerifyError(f'{what} takes references')
             if isinstance(op, Release) and op.observed:
@@ -205,7 +227,10 @@ def verify(graph: Graph) -> None:
         if isinstance(term, Return) and term.value.rep is None:
             raise VerifyError(f'{b.name} returns nothing')
         if isinstance(term, Return) and isinstance(
-                term.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualSeqIter, VirtualEnumIter)):
+                term.value,
+                (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualSeqIter, VirtualTupleIter,
+                 VirtualEnumIter, VirtualRangeIter),
+        ):
             raise VerifyError(f'{b.name} returns virtual value {term.value.name}')
         if isinstance(term, ForIter):
             if term.state.callee is None:

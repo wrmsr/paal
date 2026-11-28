@@ -458,22 +458,35 @@ paal_rt_queue_traverse(PaalCodeQueue *q, visitproc visit, void *arg)
 
 
 // A tier-up is requested from several places (the call count, a callee landing, a deopt storm; docs/50): while one
-// request waits in the queue, the recompile it will get serves every other, so nothing more is queued. The flag is
-// read and written under the runtime lock only; the compile thread clears it as it takes the request.
+// request waits in the queue or is actively compiling on a worker thread, duplicate storm enqueues are dropped so
+// multiple compile workers never race to compile stale copies of the same code object. Explicit wakeups
+// (`request_tier_up`) and newly-armed `tier_up_at` thresholds arriving while in-flight transition to REQUEUE so they
+// are re-enqueued atomically once the active compile finishes. The flag is read and written under the runtime lock.
 // `origin` (see paal_rt_queue_push): moved into the queue when the request is queued, the caller's still when not.
+enum {
+    PAAL_TIER_UP_IDLE = 0,
+    PAAL_TIER_UP_QUEUED = 1,
+    PAAL_TIER_UP_IN_FLIGHT = 2,
+    PAAL_TIER_UP_REQUEUE = 3,
+};
+
 static int
 paal_rt_enqueue_code_locked(
-    PaalRtState *state, PaalCodeState *code_state, PyCodeObject *code, bool tier_up, PaalRequestOrigin *origin)
+    PaalRtState *state, PaalCodeState *code_state, PyCodeObject *code, bool tier_up, PaalRequestOrigin *origin,
+    bool requeue_if_in_flight = false)
 {
     if (!tier_up) {
         return paal_rt_queue_push(&state->compile_queue, code, origin);
     }
-    if (code_state->tier_up_queued) {
+    if (code_state->tier_up_queued != PAAL_TIER_UP_IDLE) {
+        if (requeue_if_in_flight && code_state->tier_up_queued == PAAL_TIER_UP_IN_FLIGHT) {
+            code_state->tier_up_queued = PAAL_TIER_UP_REQUEUE;
+        }
         return 0;
     }
     int rc = paal_rt_queue_push(&state->tier_up_queue, code, origin);
     if (rc == 0) {
-        code_state->tier_up_queued = 1;
+        code_state->tier_up_queued = PAAL_TIER_UP_QUEUED;
     }
     return rc;
 }
@@ -484,7 +497,7 @@ paal_rt_enqueue_code_locked(
 #define PAAL_TIER_UP_STREAK 3
 
 static PaalCompileRequest
-paal_rt_take_compile_request_locked(PaalRtState *state)
+paal_rt_take_compile_request_locked(PaalRtState *state, bool mark_in_flight = false, bool *was_tier_up = nullptr)
 {
     if (state->tier_up_queue.len != 0 &&
             (state->compile_queue.len == 0 || state->tier_up_streak < PAAL_TIER_UP_STREAK)) {
@@ -493,12 +506,18 @@ paal_rt_take_compile_request_locked(PaalRtState *state)
         PaalCompileRequest request = paal_rt_queue_take(&state->tier_up_queue);
         PaalCodeState *code_state = request.code != nullptr ? paal_rt_find_code_state(state, request.code) : nullptr;
         if (code_state != nullptr) {
-            code_state->tier_up_queued = 0;
+            code_state->tier_up_queued = mark_in_flight ? PAAL_TIER_UP_IN_FLIGHT : PAAL_TIER_UP_IDLE;
+        }
+        if (was_tier_up != nullptr) {
+            *was_tier_up = true;
         }
         return request;
     }
     state->tier_up_streak = 0;
     paal_rt_queue_hottest_to_head(&state->compile_queue, state, false);
+    if (was_tier_up != nullptr) {
+        *was_tier_up = false;
+    }
     return paal_rt_queue_take(&state->compile_queue);
 }
 
@@ -620,14 +639,14 @@ paal_cs_bump(uint64_t *field)
 static void
 paal_rt_enqueue_claimed(
     PaalRtState *state, PaalCodeState *code_state, PyCodeObject *code, int revert_status, bool tier_up,
-    _PyInterpreterFrame *frame)
+    _PyInterpreterFrame *frame, bool requeue_if_in_flight = false)
 {
     PaalRequestOrigin origin = paal_rt_origin_of_frame(frame);  // (addresses only, while an exception is set)
     PyObject *resumed_with = PyErr_GetRaisedException();
     int rc = 0;
     paal_rt_lock_runtime();
     if (state->installed) {
-        rc = paal_rt_enqueue_code_locked(state, code_state, code, tier_up, &origin);
+        rc = paal_rt_enqueue_code_locked(state, code_state, code, tier_up, &origin, requeue_if_in_flight);
     }
     if ((rc < 0 || !state->installed) && revert_status >= 0) {
         paal_cs_set_status(code_state, revert_status);
@@ -1092,7 +1111,7 @@ paal_eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int th
     // The requests go in once the lock is dropped, as the lock-free path's do: each takes where it came from with it
     // (docs/63). (The transition was claimed above, so no one else queues this code meanwhile.)
     if (enqueue_tier_up) {
-        paal_rt_enqueue_claimed(state, entry_code_state, code, -1, true, frame);
+        paal_rt_enqueue_claimed(state, entry_code_state, code, -1, true, frame, true);
     }
     if (enqueue_first) {
         paal_rt_enqueue_claimed(state, entry_code_state, code, PAAL_CODE_COUNTING, false, frame);
@@ -1126,7 +1145,7 @@ paal_rt_enter_ready(
     if (at != 0 || state->call_stats) {
         uint64_t calls = paal_cs_bump(&code_state->native_calls);
         if (at != 0 && calls >= at && _Py_atomic_compare_exchange_uint64(&code_state->tier_up_at, &at, 0)) {
-            paal_rt_enqueue_claimed(state, code_state, code, -1, true, frame);
+            paal_rt_enqueue_claimed(state, code_state, code, -1, true, frame, true);
         }
     }
     return paal_rt_run_native(tstate, frame, entry, code_state);
@@ -5385,7 +5404,7 @@ paal_rt_request_tier_up(PyObject *module, PyObject *arg)
     }
     _Py_atomic_store_uint64_relaxed(&code_state->tier_up_at, 0);
     paal_cs_refresh_fast(code_state);
-    if (paal_rt_enqueue_code_locked(state, code_state, code, true, nullptr) < 0) {
+    if (paal_rt_enqueue_code_locked(state, code_state, code, true, nullptr, true) < 0) {
         paal_rt_unlock_runtime();
         return nullptr;
     }
@@ -5501,6 +5520,84 @@ paal_rt_take_compile_request_with_origin(PyObject *module, PyObject *Py_UNUSED(a
         PyTuple_SET_ITEM(result, i, items[i] != nullptr ? items[i] : Py_NewRef(Py_None));  // (the references move)
     }
     return result;
+}
+
+
+static PyObject *
+paal_rt_take_compile_request_for_worker(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    PaalRtState *state = paal_rt_get_state(module);
+    if (state == nullptr) {
+        return nullptr;
+    }
+
+    PyObject *result = PyTuple_New(5);
+    if (result == nullptr) {
+        return nullptr;
+    }
+
+    bool was_tier_up = false;
+    paal_rt_lock_runtime();
+    PaalCompileRequest request = paal_rt_take_compile_request_locked(state, true, &was_tier_up);
+    paal_rt_unlock_runtime();
+
+    if (request.code == nullptr) {
+        Py_DECREF(result);
+        Py_RETURN_NONE;
+    }
+
+    PyObject *globals_addr = PyLong_FromVoidPtr(reinterpret_cast<void *>(request.origin.globals_addr));
+    PyObject *builtins_addr = PyLong_FromVoidPtr(reinterpret_cast<void *>(request.origin.builtins_addr));
+    if (globals_addr == nullptr || builtins_addr == nullptr) {
+        PyErr_Clear();
+        Py_CLEAR(globals_addr);
+        Py_CLEAR(builtins_addr);
+        paal_rt_origin_clear(&request.origin);
+    }
+    PyObject *items[5] = {
+        reinterpret_cast<PyObject *>(request.code),
+        request.origin.function_ref,
+        globals_addr != nullptr ? globals_addr : PyLong_FromLong(0),
+        builtins_addr != nullptr ? builtins_addr : PyLong_FromLong(0),
+        Py_NewRef(was_tier_up ? Py_True : Py_False),
+    };
+    for (Py_ssize_t i = 0; i < 5; i++) {
+        PyTuple_SET_ITEM(result, i, items[i] != nullptr ? items[i] : Py_NewRef(Py_None));
+    }
+    return result;
+}
+
+
+// Release the in-flight tier-up lock for a code object once a worker finishes serving it; if an explicit tier-up
+// request arrived while it was compiling (PAAL_TIER_UP_REQUEUE), re-enqueue it atomically.
+static PyObject *
+paal_rt_finish_compile_request(PyObject *module, PyObject *arg)
+{
+    PaalRtState *state = paal_rt_get_state(module);
+    if (state == nullptr) {
+        return nullptr;
+    }
+    if (!PyCode_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "expected a code object");
+        return nullptr;
+    }
+    PyCodeObject *code = reinterpret_cast<PyCodeObject *>(arg);
+    paal_rt_lock_runtime();
+    PaalCodeState *code_state = paal_rt_find_code_state(state, code);
+    if (code_state != nullptr) {
+        if (code_state->tier_up_queued == PAAL_TIER_UP_REQUEUE &&
+                state->installed && paal_cs_status(code_state) == PAAL_CODE_READY) {
+            code_state->tier_up_queued = PAAL_TIER_UP_IDLE;
+            if (paal_rt_enqueue_code_locked(state, code_state, code, true, nullptr, false) < 0) {
+                PyErr_Clear();
+            }
+        }
+        else if (code_state->tier_up_queued >= PAAL_TIER_UP_IN_FLIGHT) {
+            code_state->tier_up_queued = PAAL_TIER_UP_IDLE;
+        }
+    }
+    paal_rt_unlock_runtime();
+    Py_RETURN_NONE;
 }
 
 
@@ -5743,6 +5840,8 @@ static PyMethodDef paal_rt_methods[] = {
     {"take_compile_request", _PyCFunction_CAST(paal_rt_take_compile_request), METH_VARARGS | METH_KEYWORDS,
      PyDoc_STR("Take one queued code object for compilation, or None.")},
     {"take_compile_request_with_origin", paal_rt_take_compile_request_with_origin, METH_NOARGS, nullptr},
+    {"take_compile_request_for_worker", paal_rt_take_compile_request_for_worker, METH_NOARGS, nullptr},
+    {"finish_compile_request", paal_rt_finish_compile_request, METH_O, nullptr},
     {"mark_failed", paal_rt_mark_failed, METH_VARARGS,
      PyDoc_STR("Mark a code object as failed.")},
     {"attach_code", paal_rt_attach_code, METH_VARARGS,
@@ -5796,6 +5895,8 @@ static PyMethodDef paal_rt_methods[] = {
      PyDoc_STR("Whether a type's tp_getattro is the generic PyObject_GenericGetAttr.")},
     {"type_version", paal_rt_type_version, METH_O,
      PyDoc_STR("A type's version tag, assigned if it had none; 0 when none can be.")},
+    {"type_keys_overflowed", paal_rt_type_keys_overflowed, METH_O,
+     PyDoc_STR("Whether a heap type's inline split keys have hit SHARED_KEYS_MAX_SIZE.")},
     {"code_version", paal_rt_code_version, METH_O,
      PyDoc_STR("The function version MAKE_FUNCTION gives functions of this code object, or 0.")},
     {"plan_instance_attr", paal_rt_plan_instance_attr, METH_VARARGS,

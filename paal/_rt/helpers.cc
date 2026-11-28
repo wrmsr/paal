@@ -27,6 +27,7 @@
 #include "internal/pycore_opcode_utils.h"    // MAKE_FUNCTION_ANNOTATE (SET_FUNCTION_ATTRIBUTE)
 #include "internal/pycore_pymath.h"          // _Py_ADJUST_ERANGE1 (float ** float)
 #include "internal/pycore_pyerrors.h"        // _PyErr_ExceptionMatches / _PyErr_Format / _PyErr_Clear (spread error rewrites)
+#include "internal/pycore_range.h"           // _PyRangeIterObject (VirtualRangeIter deopt materialization)
 #include "internal/pycore_setobject.h"       // _PySet_Update (SET_UPDATE)
 #include "internal/pycore_qsbr.h"            // _Py_qsbr_quiescent_state
 #include "internal/pycore_stackref.h"        // _PyStackRef and its ops
@@ -184,6 +185,32 @@ paal_close_shared_quiet(PyObject *o)
             return 0;
         }
     }
+}
+
+
+// Cold-path close for non-clobbering `Release(quiet=True)`: closes `ref` and returns 0 when closing it was
+// guaranteed to run zero Python code (NULL, deferred/tagged/immortal, owned local refcount > 1, or a scalar
+// built-in without finalizers/weakrefs/children), or 1 otherwise so the caller hands over to the interpreter
+// instead of resuming past non-clobbering guard/load assumptions.
+static int
+paal_close_sr_check_nofin(_PyStackRef ref)
+{
+    if (PyStackRef_IsNull(ref) || (ref.bits & Py_TAG_BITS) != 0) {
+        PyStackRef_XCLOSE(ref);
+        return 0;
+    }
+    PyObject *obj = PyStackRef_AsPyObjectBorrow(ref);
+    PyTypeObject *tp = Py_TYPE(obj);
+    bool pure = (
+        _Py_IsImmortal(obj) ||
+        (_Py_IsOwnedByCurrentThread(obj) && obj->ob_ref_local > 1) ||
+        tp == &PyLong_Type || tp == &PyFloat_Type || tp == &PyUnicode_Type ||
+        tp == &PyBytes_Type || tp == &PyByteArray_Type || tp == &PyBool_Type ||
+        tp == Py_TYPE(Py_None) || tp == &PyComplex_Type ||
+        tp == &PyRange_Type || tp == &PyRangeIter_Type
+    );
+    PyStackRef_CLOSE(ref);
+    return pure ? 0 : 1;
 }
 
 
@@ -1545,6 +1572,54 @@ paal_make_enum_iter_steal(_PyStackRef seq_ref, int64_t idx)
     Py_DECREF(start);
     Py_DECREF(seq_iter);
     return en;
+}
+
+
+// Cold materialization of a VirtualRangeIter on deopt: constructs a real `range_iterator` positioned at
+// (start=cur, len=max(0, rem), step=step). Runs no Python.
+static PyObject *
+paal_make_range_iter(int64_t cur, int64_t rem, int64_t step)
+{
+    PyObject *r = PyObject_CallFunction(
+        reinterpret_cast<PyObject *>(&PyRange_Type), "lll", 0L, 0L, 1L);
+    if (r == nullptr) {
+        return nullptr;
+    }
+    PyObject *it = PyObject_GetIter(r);
+    Py_DECREF(r);
+    if (it == nullptr) {
+        return nullptr;
+    }
+    if (Py_TYPE(it) == &PyRangeIter_Type) {
+        _PyRangeIterObject *rit = reinterpret_cast<_PyRangeIterObject *>(it);
+        rit->start = static_cast<long>(cur);
+        rit->step = static_cast<long>(step);
+        rit->len = static_cast<long>(rem < 0 ? 0 : rem);
+    }
+    return it;
+}
+
+
+// Cold materialization of a reverse VirtualSeqIter (`reversed(list|tuple)`) on deopt: steals `seq_ref` and
+// positions the real reverse iterator at `idx` (or exhausted if `idx < 0` or `idx >= len(seq)`). Runs no Python.
+static PyObject *
+paal_make_rev_iter_steal(_PyStackRef seq_ref, int64_t idx)
+{
+    PyObject *seq = PyStackRef_AsPyObjectSteal(seq_ref);
+    Py_ssize_t sz = (PyList_CheckExact(seq) || PyTuple_CheckExact(seq)) ? Py_SIZE(seq) : -1;
+    PyObject *it = PyObject_CallOneArg(reinterpret_cast<PyObject *>(&PyReversed_Type), seq);
+    Py_DECREF(seq);
+    if (it == nullptr) {
+        return nullptr;
+    }
+    Py_ssize_t pos = (idx < 0 || (sz >= 0 && idx >= sz)) ? -1 : static_cast<Py_ssize_t>(idx);
+    PyObject *res = PyObject_CallMethod(it, "__setstate__", "n", pos);
+    if (res == nullptr) {
+        Py_DECREF(it);
+        return nullptr;
+    }
+    Py_DECREF(res);
+    return it;
 }
 
 
@@ -3673,58 +3748,445 @@ paal_array_set_int(PyObject *arr, Py_ssize_t index, int64_t val)
 }
 
 
-// Pure C 64-bit integer bitwise/shift op (`kind`: 0=and, 1=or, 2=xor, 3=lshift, 4=rshift) on exact ints.
-// Handles 1- and 2-digit PyLongs (including 32-bit unsigned values >= 2**30) with zero deopts; returns nullptr to leave.
+// Pure C integer bitwise/shift op (`kind`: 0=and, 1=or, 2=xor, 3=lshift, 4=rshift) on exact ints.
+// Fast paths for signed int64 and unsigned uint64 (including MASK64 and 1<<63), with pure-C arbitrary-precision
+// PyLong_Type fallback so wide bitsets never deopt. Returns nullptr to leave on non-int or error (e.g. neg shift).
+// Fast inline decoding of 1-, 2-, and 3-digit PyLongObject into signed int64_t / unsigned uint64_t.
+// Avoids PyLong_AsUnsignedLongLong's OverflowError allocation on >64-bit ints (e.g. 200-bit bitmasks).
+static inline bool
+paal_try_int64(PyObject *x, int64_t *out)
+{
+#if PyLong_SHIFT == 30
+    const PyLongObject *v = reinterpret_cast<const PyLongObject *>(x);
+    uintptr_t tag = v->long_value.lv_tag;
+    size_t nd = tag >> _PyLong_NON_SIZE_BITS;
+    uintptr_t sign_bits = tag & _PyLong_SIGN_MASK;
+    const digit *d = v->long_value.ob_digit;
+    if (nd == 0) {
+        *out = 0;
+        return true;
+    }
+    if (nd == 1) {
+        int64_t m = static_cast<int64_t>(d[0]);
+        *out = (sign_bits == 2) ? -m : m;
+        return true;
+    }
+    if (nd == 2) {
+        int64_t m = (static_cast<int64_t>(d[1]) << 30) | static_cast<int64_t>(d[0]);
+        *out = (sign_bits == 2) ? -m : m;
+        return true;
+    }
+    if (nd == 3) {
+        if (d[2] < 8U) {
+            int64_t m = (static_cast<int64_t>(d[2]) << 60) |
+                (static_cast<int64_t>(d[1]) << 30) | static_cast<int64_t>(d[0]);
+            *out = (sign_bits == 2) ? -m : m;
+            return true;
+        }
+        if (sign_bits == 2 && d[2] == 8U && d[1] == 0U && d[0] == 0U) {
+            *out = INT64_MIN;
+            return true;
+        }
+    }
+    return false;
+#else
+    int ov = 0;
+    long long val = PyLong_AsLongLongAndOverflow(x, &ov);
+    if (ov != 0) {
+        return false;
+    }
+    *out = static_cast<int64_t>(val);
+    return true;
+#endif
+}
+
+static inline bool
+paal_try_uint64(PyObject *x, uint64_t *out)
+{
+#if PyLong_SHIFT == 30
+    const PyLongObject *v = reinterpret_cast<const PyLongObject *>(x);
+    uintptr_t tag = v->long_value.lv_tag;
+    uintptr_t sign_bits = tag & _PyLong_SIGN_MASK;
+    if (sign_bits == 2) {
+        return false;
+    }
+    size_t nd = tag >> _PyLong_NON_SIZE_BITS;
+    const digit *d = v->long_value.ob_digit;
+    if (nd == 0) {
+        *out = 0;
+        return true;
+    }
+    if (nd == 1) {
+        *out = static_cast<uint64_t>(d[0]);
+        return true;
+    }
+    if (nd == 2) {
+        *out = (static_cast<uint64_t>(d[1]) << 30) | static_cast<uint64_t>(d[0]);
+        return true;
+    }
+    if (nd == 3 && d[2] < 16U) {
+        *out = (static_cast<uint64_t>(d[2]) << 60) |
+            (static_cast<uint64_t>(d[1]) << 30) | static_cast<uint64_t>(d[0]);
+        return true;
+    }
+    return false;
+#else
+    int64_t sv = 0;
+    if (paal_try_int64(x, &sv) && sv >= 0) {
+        *out = static_cast<uint64_t>(sv);
+        return true;
+    }
+    return false;
+#endif
+}
+
+
+// Pure C integer bitwise/shift op (`kind`: 0=and, 1=or, 2=xor, 3=lshift, 4=rshift) on exact ints.
+// Fast-paths signed 64-bit and unsigned 64-bit (MASK64, 1<<63), falling back cleanly to PyLong_Type's pure-C
+// arbitrary-precision methods for >64-bit ints (e.g. bitmasks in stack.reuse_slots) with zero OverflowError allocs.
 static PyObject *
 paal_int_bitop(int kind, PyObject *a, PyObject *b)
 {
     if (!PyLong_CheckExact(a) || !PyLong_CheckExact(b)) {
         return nullptr;
     }
-    int ov_a = 0, ov_b = 0;
-    long long va = PyLong_AsLongLongAndOverflow(a, &ov_a);
-    long long vb = PyLong_AsLongLongAndOverflow(b, &ov_b);
-    if (ov_a != 0 || ov_b != 0) {
-        return nullptr;
-    }
-    long long res = 0;
-    switch (kind) {
-        case 0:  // and
-            res = va & vb;
-            break;
-        case 1:  // or
-            res = va | vb;
-            break;
-        case 2:  // xor
-            res = va ^ vb;
-            break;
-        case 3: {  // lshift
-            if (vb < 0 || vb >= 63) {
-                return nullptr;
-            }
-            if (va != 0 && vb > 0) {
-                long long lim = LLONG_MAX >> vb;
-                if (va > lim || va < -lim) {
+    int64_t va = 0, vb = 0;
+    if (paal_try_int64(a, &va) && paal_try_int64(b, &vb)) {
+        int64_t res = 0;
+        bool ok = true;
+        switch (kind) {
+            case 0:  // and
+                res = va & vb;
+                break;
+            case 1:  // or
+                res = va | vb;
+                break;
+            case 2:  // xor
+                res = va ^ vb;
+                break;
+            case 3: {  // lshift
+                if (vb < 0) {
                     return nullptr;
                 }
+                if (vb >= 63) {
+                    ok = false;
+                }
+                else if (va != 0 && vb > 0) {
+                    int64_t lim = INT64_MAX >> vb;
+                    if (va > lim || va < -lim) {
+                        ok = false;
+                    }
+                }
+                if (ok) {
+                    res = static_cast<int64_t>(static_cast<uint64_t>(va) << vb);
+                }
+                break;
             }
-            res = static_cast<long long>(static_cast<unsigned long long>(va) << vb);
-            break;
-        }
-        case 4:  // rshift
-            if (vb < 0 || vb >= 63) {
+            case 4:  // rshift
+                if (vb < 0) {
+                    return nullptr;
+                }
+                res = (vb >= 63) ? (va < 0 ? -1LL : 0LL) : (va >> vb);
+                break;
+            default:
                 return nullptr;
+        }
+        if (ok) {
+            PyObject *out = PyLong_FromLongLong(res);
+            if (out == nullptr) {
+                PyErr_Clear();
             }
-            res = va >> vb;
-            break;
-        default:
-            return nullptr;
+            return out;
+        }
     }
-    PyObject *out = PyLong_FromLongLong(res);
+    uint64_t ua = 0, ub = 0;
+    if (paal_try_uint64(a, &ua) && paal_try_uint64(b, &ub)) {
+        uint64_t ures = 0;
+        bool uok = true;
+        switch (kind) {
+            case 0:
+                ures = ua & ub;
+                break;
+            case 1:
+                ures = ua | ub;
+                break;
+            case 2:
+                ures = ua ^ ub;
+                break;
+            case 3:
+                if (ub < 64 && (ua == 0 || ua <= (UINT64_MAX >> ub))) {
+                    ures = ua << ub;
+                }
+                else {
+                    uok = false;
+                }
+                break;
+            case 4:
+                ures = ub >= 64 ? 0ULL : (ua >> ub);
+                break;
+            default:
+                return nullptr;
+        }
+        if (uok) {
+            PyObject *out = PyLong_FromUnsignedLongLong(ures);
+            if (out == nullptr) {
+                PyErr_Clear();
+            }
+            return out;
+        }
+    }
+
+    PyNumberMethods *nb = PyLong_Type.tp_as_number;
+    binaryfunc fn = nullptr;
+    switch (kind) {
+        case 0: fn = nb->nb_and; break;
+        case 1: fn = nb->nb_or; break;
+        case 2: fn = nb->nb_xor; break;
+        case 3: fn = nb->nb_lshift; break;
+        case 4: fn = nb->nb_rshift; break;
+        default: return nullptr;
+    }
+    PyObject *out = fn(a, b);
     if (out == nullptr) {
         PyErr_Clear();
     }
     return out;
+}
+
+
+// Pure C integer arithmetic (`kind`: 0=add, 1=sub, 2=mul, 3=floordiv, 4=mod) on exact ints,
+// handling 64-bit and arbitrary-precision ints with zero deopts; returns nullptr on non-int/ZeroDivisionError/OOM.
+static PyObject *
+paal_int_arith(int kind, PyObject *a, PyObject *b)
+{
+    if (!PyLong_CheckExact(a) || !PyLong_CheckExact(b)) {
+        return nullptr;
+    }
+    int64_t va = 0, vb = 0;
+    if (paal_try_int64(a, &va) && paal_try_int64(b, &vb)) {
+        int64_t res = 0;
+        bool ok = false;
+        switch (kind) {
+            case 0:
+                ok = !__builtin_add_overflow(va, vb, &res);
+                break;
+            case 1:
+                ok = !__builtin_sub_overflow(va, vb, &res);
+                break;
+            case 2:
+                ok = !__builtin_mul_overflow(va, vb, &res);
+                break;
+            case 3:  // floordiv
+                if (vb == 0) {
+                    return nullptr;
+                }
+                if (!(va == INT64_MIN && vb == -1)) {
+                    int64_t q = va / vb;
+                    int64_t r = va % vb;
+                    if (r != 0 && ((va ^ vb) < 0)) {
+                        q--;
+                    }
+                    res = q;
+                    ok = true;
+                }
+                break;
+            case 4:  // mod
+                if (vb == 0) {
+                    return nullptr;
+                }
+                if (!(va == INT64_MIN && vb == -1)) {
+                    int64_t r = va % vb;
+                    if (r != 0 && ((va ^ vb) < 0)) {
+                        r += vb;
+                    }
+                    res = r;
+                    ok = true;
+                }
+                break;
+            default:
+                return nullptr;
+        }
+        if (ok) {
+            PyObject *out = PyLong_FromLongLong(res);
+            if (out == nullptr) {
+                PyErr_Clear();
+            }
+            return out;
+        }
+    }
+    PyNumberMethods *nb = PyLong_Type.tp_as_number;
+    binaryfunc fn = nullptr;
+    switch (kind) {
+        case 0: fn = nb->nb_add; break;
+        case 1: fn = nb->nb_subtract; break;
+        case 2: fn = nb->nb_multiply; break;
+        case 3: fn = nb->nb_floor_divide; break;
+        case 4: fn = nb->nb_remainder; break;
+        default: return nullptr;
+    }
+    PyObject *out = fn(a, b);
+    if (out == nullptr) {
+        PyErr_Clear();
+    }
+    return out;
+}
+
+
+// Pure C unary integer op (`kind`: 0=neg, 1=invert) on exact ints, including 64-bit and arbitrary precision.
+static PyObject *
+paal_int_unary(int kind, PyObject *a)
+{
+    if (!PyLong_CheckExact(a)) {
+        return nullptr;
+    }
+    int64_t va = 0;
+    if (paal_try_int64(a, &va)) {
+        if (kind == 0 && va != INT64_MIN) {
+            PyObject *out = PyLong_FromLongLong(-va);
+            if (out == nullptr) {
+                PyErr_Clear();
+            }
+            return out;
+        }
+        if (kind == 1) {
+            PyObject *out = PyLong_FromLongLong(~va);
+            if (out == nullptr) {
+                PyErr_Clear();
+            }
+            return out;
+        }
+    }
+    PyNumberMethods *nb = PyLong_Type.tp_as_number;
+    unaryfunc fn = kind == 0 ? nb->nb_negative : (kind == 1 ? nb->nb_invert : nullptr);
+    if (fn == nullptr) {
+        return nullptr;
+    }
+    PyObject *out = fn(a);
+    if (out == nullptr) {
+        PyErr_Clear();
+    }
+    return out;
+}
+
+
+static inline bool
+paal_is_plain_int_cmp_obj(PyObject *x)
+{
+    PyTypeObject *tp = Py_TYPE(x);
+    return tp == &PyLong_Type ||
+        (PyType_FastSubclass(tp, Py_TPFLAGS_LONG_SUBCLASS) &&
+         tp->tp_richcompare == PyLong_Type.tp_richcompare);
+}
+
+
+// Pure C integer comparison (`op`: Py_LT..Py_GE) for exact ints and unmodified int subclasses (IntEnum, bool),
+// handling 64-bit, unsigned uint64, and arbitrary-precision ints with zero deopts. Returns 0, 1, or -1 (leave).
+static int
+paal_int_cmp(int op, PyObject *a, PyObject *b)
+{
+    if (!paal_is_plain_int_cmp_obj(a) || !paal_is_plain_int_cmp_obj(b)) {
+        return -1;
+    }
+    int64_t va = 0, vb = 0;
+    if (paal_try_int64(a, &va) && paal_try_int64(b, &vb)) {
+        switch (op) {
+            case Py_LT: return va < vb;
+            case Py_LE: return va <= vb;
+            case Py_EQ: return va == vb;
+            case Py_NE: return va != vb;
+            case Py_GT: return va > vb;
+            case Py_GE: return va >= vb;
+            default: return -1;
+        }
+    }
+    uint64_t ua = 0, ub = 0;
+    if (paal_try_uint64(a, &ua) && paal_try_uint64(b, &ub)) {
+        switch (op) {
+            case Py_LT: return ua < ub;
+            case Py_LE: return ua <= ub;
+            case Py_EQ: return ua == ub;
+            case Py_NE: return ua != ub;
+            case Py_GT: return ua > ub;
+            case Py_GE: return ua >= ub;
+            default: return -1;
+        }
+    }
+    PyObject *res = PyLong_Type.tp_richcompare(a, b, op);
+    if (res == nullptr) {
+        PyErr_Clear();
+        return -1;
+    }
+    if (res == Py_NotImplemented) {
+        Py_DECREF(res);
+        return -1;
+    }
+    int ans = (res == Py_True) ? 1 : 0;
+    Py_DECREF(res);
+    return ans;
+}
+
+
+// Pure C int.bit_length() / int.bit_count() returning compact int64_t (>= 0) or -1 to leave.
+static int64_t
+paal_int_bit_length(PyObject *a)
+{
+    if (!PyLong_CheckExact(a) && !PyBool_Check(a)) {
+        return -1;
+    }
+    const PyLongObject *v = reinterpret_cast<const PyLongObject *>(a);
+    size_t nd = v->long_value.lv_tag >> _PyLong_NON_SIZE_BITS;
+    if (nd == 0) {
+        return 0;
+    }
+    uint32_t top = static_cast<uint32_t>(v->long_value.ob_digit[nd - 1]);
+    int64_t bits = static_cast<int64_t>(nd - 1) * PyLong_SHIFT + (32 - __builtin_clz(top));
+    if (bits >= (1LL << 30)) {
+        return -1;
+    }
+    return bits;
+}
+
+static int64_t
+paal_int_bit_count(PyObject *a)
+{
+    if (!PyLong_CheckExact(a) && !PyBool_Check(a)) {
+        return -1;
+    }
+    const PyLongObject *v = reinterpret_cast<const PyLongObject *>(a);
+    size_t nd = v->long_value.lv_tag >> _PyLong_NON_SIZE_BITS;
+    int64_t cnt = 0;
+    for (size_t i = 0; i < nd; i++) {
+        cnt += __builtin_popcount(static_cast<uint32_t>(v->long_value.ob_digit[i]));
+    }
+    if (cnt >= (1LL << 30)) {
+        return -1;
+    }
+    return cnt;
+}
+
+static int64_t
+paal_i64_bit_length(int64_t v)
+{
+    uint64_t u = v < 0 ? static_cast<uint64_t>(-v) : static_cast<uint64_t>(v);
+    return u == 0 ? 0 : static_cast<int64_t>(64 - __builtin_clzll(u));
+}
+
+static int64_t
+paal_i64_bit_count(int64_t v)
+{
+    uint64_t u = v < 0 ? static_cast<uint64_t>(-v) : static_cast<uint64_t>(v);
+    return static_cast<int64_t>(__builtin_popcountll(u));
+}
+
+
+// Whether `tp` is `int` or an `int` subclass using `int.__index__` directly (e.g. enum.IntEnum, bool).
+static int
+paal_is_plain_int_index(PyTypeObject *tp)
+{
+    return (tp == &PyLong_Type ||
+        (PyType_FastSubclass(tp, Py_TPFLAGS_LONG_SUBCLASS) &&
+         tp->tp_as_number != nullptr &&
+         tp->tp_as_number->nb_index == PyLong_Type.tp_as_number->nb_index)) ? 1 : 0;
 }
 
 
@@ -3858,6 +4320,37 @@ paal_is_identity_key(PyObject *obj)
 }
 
 static inline bool
+paal_is_plain_int_key(PyObject *obj)
+{
+    PyTypeObject *tp = Py_TYPE(obj);
+    return tp == &PyLong_Type || tp == &PyBool_Type ||
+        (PyType_FastSubclass(tp, Py_TPFLAGS_LONG_SUBCLASS) &&
+         tp->tp_hash == PyLong_Type.tp_hash &&
+         tp->tp_richcompare == PyLong_Type.tp_richcompare);
+}
+
+static inline bool
+paal_is_pure_key_elem(PyObject *key, int depth)
+{
+    if (PyUnicode_CheckExact(key) || PyBytes_CheckExact(key) ||
+            paal_is_plain_int_key(key) || key == Py_None || paal_is_identity_key(key)) {
+        return true;
+    }
+    if (PyTuple_CheckExact(key) && depth < 3) {
+        Py_ssize_t n = PyTuple_GET_SIZE(key);
+        if (n <= 8) {
+            for (Py_ssize_t i = 0; i < n; i++) {
+                if (!paal_is_pure_key_elem(PyTuple_GET_ITEM(key, i), depth + 1)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+static inline bool
 paal_pure_key_hash(PyObject *key, Py_hash_t *out, bool *is_str_out)
 {
     if (PyUnicode_CheckExact(key)) {
@@ -3866,22 +4359,47 @@ paal_pure_key_hash(PyObject *key, Py_hash_t *out, bool *is_str_out)
         return true;
     }
     *is_str_out = false;
-    if (PyLong_CheckExact(key) || PyBytes_CheckExact(key) || PyBool_Check(key) ||
+    if (paal_is_plain_int_key(key) || PyBytes_CheckExact(key) ||
         key == Py_None || paal_is_identity_key(key))
     {
         *out = PyObject_Hash(key);
         return true;
     }
+    if (PyTuple_CheckExact(key) && paal_is_pure_key_elem(key, 0)) {
+        Py_hash_t h = PyTuple_Type.tp_hash(key);
+        if (h == -1) {
+            PyErr_Clear();
+            return false;
+        }
+        *out = h;
+        return true;
+    }
     return false;
+}
+
+static inline bool
+paal_is_builtin_non_none_eq(PyObject *x)
+{
+    return PyTuple_CheckExact(x) || PyList_CheckExact(x) || PyDict_CheckExact(x) ||
+        PySet_CheckExact(x) || PyFrozenSet_CheckExact(x) || PyFloat_CheckExact(x) || PyByteArray_CheckExact(x);
 }
 
 // Pure C equality for two objects with matching hashes (no Python __eq__ ever invoked).
 // Returns 1 if definitely equal, 0 if definitely not equal, -1 if uncertain (e.g. float/user type -> leave).
-static inline int
-paal_pure_key_equal(PyObject *a, PyObject *b)
+static int
+paal_pure_key_equal(PyObject *a, PyObject *b, int depth = 0)
 {
     if (a == b) {
         return 1;
+    }
+    if (a == Py_None || b == Py_None) {
+        PyObject *other = (a == Py_None) ? b : a;
+        if (PyUnicode_CheckExact(other) || PyBytes_CheckExact(other) ||
+                paal_is_plain_int_key(other) || paal_is_identity_eq(other) ||
+                paal_is_builtin_non_none_eq(other)) {
+            return 0;
+        }
+        return -1;
     }
     bool a_str = PyUnicode_CheckExact(a);
     bool b_str = PyUnicode_CheckExact(b);
@@ -3895,16 +4413,42 @@ paal_pure_key_equal(PyObject *a, PyObject *b)
         return (n == PyBytes_GET_SIZE(b) &&
                 (n == 0 || memcmp(PyBytes_AS_STRING(a), PyBytes_AS_STRING(b), static_cast<size_t>(n)) == 0)) ? 1 : 0;
     }
-    bool a_int = PyLong_CheckExact(a) || PyBool_Check(a);
-    bool b_int = PyLong_CheckExact(b) || PyBool_Check(b);
+    bool a_int = paal_is_plain_int_key(a);
+    bool b_int = paal_is_plain_int_key(b);
     if (a_int && b_int) {
+        int64_t va = 0, vb = 0;
+        if (paal_try_int64(a, &va) && paal_try_int64(b, &vb)) {
+            return va == vb ? 1 : 0;
+        }
+        uint64_t ua = 0, ub = 0;
+        if (paal_try_uint64(a, &ua) && paal_try_uint64(b, &ub)) {
+            return ua == ub ? 1 : 0;
+        }
         PyObject *r = PyLong_Type.tp_richcompare(a, b, Py_EQ);
         int eq = (r == Py_True) ? 1 : 0;
         Py_XDECREF(r);
         return eq;
     }
-    bool a_pure = a_str || a_bytes || a_int || a == Py_None || paal_is_identity_eq(a);
-    bool b_pure = b_str || b_bytes || b_int || b == Py_None || paal_is_identity_eq(b);
+    bool a_tup = PyTuple_CheckExact(a);
+    bool b_tup = PyTuple_CheckExact(b);
+    if (a_tup && b_tup) {
+        if (depth >= 3) {
+            return -1;
+        }
+        Py_ssize_t n = PyTuple_GET_SIZE(a);
+        if (n != PyTuple_GET_SIZE(b)) {
+            return 0;
+        }
+        for (Py_ssize_t i = 0; i < n; i++) {
+            int eq = paal_pure_key_equal(PyTuple_GET_ITEM(a, i), PyTuple_GET_ITEM(b, i), depth + 1);
+            if (eq != 1) {
+                return eq;
+            }
+        }
+        return 1;
+    }
+    bool a_pure = a_str || a_bytes || a_int || a_tup || paal_is_identity_eq(a);
+    bool b_pure = b_str || b_bytes || b_int || b_tup || paal_is_identity_eq(b);
     if (a_pure && b_pure) {
         return 0;
     }
@@ -4243,6 +4787,115 @@ paal_dict_get_default_exact(PyObject *dict, PyObject *key, PyObject *def)
     return nullptr;
 }
 
+
+// Pure C dict.pop(key[, default]) on a thread-owned unwatched combined exact dict with a pure key.
+// `def == nullptr` means no default (miss returns nullptr -> caller leaves to raise KeyError).
+// Runs zero Python callbacks and never triggers __del__ (refuses to mutate if removed key could finalize).
+static PyObject *
+paal_dict_pop_pure(PyObject *dict, PyObject *key, PyObject *def)
+{
+    if (!PyDict_CheckExact(dict) || !_Py_IsOwnedByCurrentThread(dict) || _PyObject_GC_IS_SHARED(dict)) {
+        return nullptr;
+    }
+    Py_hash_t hash;
+    bool is_str = false;
+    if (!paal_pure_key_hash(key, &hash, &is_str)) {
+        return nullptr;
+    }
+    PyDictObject *mp = reinterpret_cast<PyDictObject *>(dict);
+    if ((FT_ATOMIC_LOAD_UINT64_ACQUIRE(mp->_ma_watcher_tag) & DICT_WATCHER_MASK) != 0 ||
+            mp->ma_values != nullptr) {
+        return nullptr;
+    }
+    if (mp->ma_used == 0) {
+        return def != nullptr ? Py_NewRef(def) : nullptr;
+    }
+    PyDictKeysObject *keys = mp->ma_keys;
+    if (keys->dk_refcnt != 1) {
+        return nullptr;
+    }
+    DictKeysKind kind = static_cast<DictKeysKind>(keys->dk_kind);
+    if (kind == DICT_KEYS_UNICODE) {
+        if (!is_str) {
+            return def != nullptr ? Py_NewRef(def) : nullptr;
+        }
+        size_t mask = (static_cast<size_t>(1) << keys->dk_log2_size) - 1;
+        size_t perturb = static_cast<size_t>(hash);
+        size_t i = perturb & mask;
+        PyDictUnicodeEntry *entries = DK_UNICODE_ENTRIES(keys);
+        for (;;) {
+            Py_ssize_t ix = paal_dictkeys_get_index_raw(keys, i);
+            if (ix >= 0) {
+                PyObject *ek = entries[ix].me_key;
+                if (ek == key || (ek != nullptr &&
+                        reinterpret_cast<PyASCIIObject *>(ek)->hash == hash && _PyUnicode_Equal(ek, key))) {
+                    PyObject *old_v = entries[ix].me_value;
+                    if (old_v == nullptr) {
+                        return def != nullptr ? Py_NewRef(def) : nullptr;
+                    }
+                    paal_dictkeys_set_index_raw(keys, i, DKIX_DUMMY);
+                    entries[ix].me_key = nullptr;
+                    entries[ix].me_value = nullptr;
+                    mp->ma_used--;
+                    keys->dk_version = 0;
+                    Py_DECREF(ek);  // exact str: NO_FINALIZER
+                    return old_v;
+                }
+            }
+            else if (ix == DKIX_EMPTY) {
+                return def != nullptr ? Py_NewRef(def) : nullptr;
+            }
+            perturb >>= 5;
+            i = mask & (i * 5 + perturb + 1);
+        }
+    }
+    if (kind == DICT_KEYS_GENERAL) {
+        size_t mask = (static_cast<size_t>(1) << keys->dk_log2_size) - 1;
+        size_t perturb = static_cast<size_t>(hash);
+        size_t i = perturb & mask;
+        PyDictKeyEntry *entries = DK_ENTRIES(keys);
+        for (;;) {
+            Py_ssize_t ix = paal_dictkeys_get_index_raw(keys, i);
+            if (ix >= 0) {
+                PyDictKeyEntry *ep = &entries[ix];
+                bool match = (ep->me_key == key);
+                if (!match && ep->me_hash == hash && ep->me_key != nullptr) {
+                    int eq = paal_pure_key_equal(ep->me_key, key);
+                    if (eq < 0) {
+                        return nullptr;
+                    }
+                    match = (eq == 1);
+                }
+                if (match) {
+                    PyObject *old_v = ep->me_value;
+                    if (old_v == nullptr) {
+                        return def != nullptr ? Py_NewRef(def) : nullptr;
+                    }
+                    PyObject *old_k = ep->me_key;
+                    if (old_k != key &&
+                            !(PyLong_CheckExact(old_k) || PyUnicode_CheckExact(old_k) ||
+                              PyBytes_CheckExact(old_k) || PyBool_Check(old_k) || old_k == Py_None)) {
+                        return nullptr;  // leave before mutating so key __del__ cannot run here
+                    }
+                    paal_dictkeys_set_index_raw(keys, i, DKIX_DUMMY);
+                    ep->me_key = nullptr;
+                    ep->me_value = nullptr;
+                    mp->ma_used--;
+                    keys->dk_version = 0;
+                    Py_DECREF(old_k);
+                    return old_v;
+                }
+            }
+            else if (ix == DKIX_EMPTY) {
+                return def != nullptr ? Py_NewRef(def) : nullptr;
+            }
+            perturb >>= 5;
+            i = mask & (i * 5 + perturb + 1);
+        }
+    }
+    return nullptr;
+}
+
 static int
 paal_contains_dict_exact(PyObject *dict, PyObject *key)
 {
@@ -4333,6 +4986,663 @@ paal_set_probe_pure(PyObject *anyset, PyObject *key)
         PyMutex_Unlock(&anyset->ob_mutex);
     }
     return status;
+}
+
+
+// Pure C set.add(key) on an exact set for a pure key. Returns 1 on success, 0 to leave.
+// Never invokes Python __hash__, __eq__, or __del__.
+static int
+paal_set_add_pure(PyObject *set, PyObject *key)
+{
+    if (!PySet_CheckExact(set)) {
+        return 0;
+    }
+    Py_hash_t hash;
+    bool is_str = false;
+    if (!paal_pure_key_hash(key, &hash, &is_str)) {
+        return 0;
+    }
+    bool owned = _Py_IsOwnedByCurrentThread(set) && !_PyObject_GC_IS_SHARED(set);
+    if (!owned && !PyMutex_LockFast(&set->ob_mutex)) {
+        return 0;
+    }
+    PySetObject *so = reinterpret_cast<PySetObject *>(set);
+    size_t mask = static_cast<size_t>(so->mask);
+    size_t perturb = static_cast<size_t>(hash);
+    size_t i = static_cast<size_t>(hash) & mask;
+    setentry *freeslot = nullptr;
+    int status = 0;  // 1=done, 2=needs_resize, 0=leave
+    for (;;) {
+        setentry *entry = &so->table[i];
+        int probes = (i + 9 <= mask) ? 9 : 0;
+        bool done = false;
+        do {
+            if (entry->hash == 0 && entry->key == nullptr) {
+                if (freeslot != nullptr) {
+                    freeslot->key = Py_NewRef(key);
+                    freeslot->hash = hash;
+                    so->used++;
+                    status = 1;
+                }
+                else if (static_cast<size_t>(so->fill) * 5 < mask * 3) {
+                    entry->key = Py_NewRef(key);
+                    entry->hash = hash;
+                    so->fill++;
+                    so->used++;
+                    status = 1;
+                }
+                else {
+                    status = 2;
+                }
+                done = true;
+                break;
+            }
+            if (entry->key == _PySet_Dummy) {
+                if (freeslot == nullptr) {
+                    freeslot = entry;
+                }
+            }
+            else if (entry->hash == hash) {
+                int eq = paal_pure_key_equal(entry->key, key);
+                if (eq == 1) {
+                    status = 1;
+                    done = true;
+                    break;
+                }
+                if (eq < 0) {
+                    status = 0;
+                    done = true;
+                    break;
+                }
+            }
+            entry++;
+        } while (probes--);
+        if (done) {
+            break;
+        }
+        perturb >>= 5;
+        i = (i * 5 + 1 + perturb) & mask;
+    }
+    if (!owned) {
+        PyMutex_Unlock(&set->ob_mutex);
+        return status == 1 ? 1 : 0;
+    }
+    if (status == 2) {
+        // Thread-owned and probe verified zero non-pure collisions: PySet_Add performs pure-C resize + insert.
+        if (PySet_Add(set, key) < 0) {
+            PyErr_Clear();
+            return 0;
+        }
+        return 1;
+    }
+    return status == 1 ? 1 : 0;
+}
+
+
+// Pure C set.discard(key) on an exact set for a pure key. Returns 1 on success (writing removed owned key or
+// PyStackRef_NULL to *old_out so the caller releases it outside the lock), or 0 to leave.
+static int
+paal_set_discard_pure(PyObject *set, PyObject *key, _PyStackRef *old_out)
+{
+    if (!PySet_CheckExact(set)) {
+        return 0;
+    }
+    Py_hash_t hash;
+    bool is_str = false;
+    if (!paal_pure_key_hash(key, &hash, &is_str)) {
+        return 0;
+    }
+    bool owned = _Py_IsOwnedByCurrentThread(set) && !_PyObject_GC_IS_SHARED(set);
+    if (!owned && !PyMutex_LockFast(&set->ob_mutex)) {
+        return 0;
+    }
+    PySetObject *so = reinterpret_cast<PySetObject *>(set);
+    int status = 1;
+    *old_out = PyStackRef_NULL;
+    if (so->used > 0) {
+        size_t mask = static_cast<size_t>(so->mask);
+        size_t perturb = static_cast<size_t>(hash);
+        size_t i = static_cast<size_t>(hash) & mask;
+        for (;;) {
+            setentry *entry = &so->table[i];
+            int probes = (i + 9 <= mask) ? 9 : 0;
+            bool done = false;
+            do {
+                if (entry->hash == 0 && entry->key == nullptr) {
+                    done = true;
+                    break;
+                }
+                if (entry->hash == hash && entry->key != _PySet_Dummy) {
+                    int eq = paal_pure_key_equal(entry->key, key);
+                    if (eq == 1) {
+                        PyObject *old_key = entry->key;
+                        entry->key = _PySet_Dummy;
+                        entry->hash = -1;
+                        so->used--;
+                        *old_out = PyStackRef_FromPyObjectSteal(old_key);
+                        done = true;
+                        break;
+                    }
+                    if (eq < 0) {
+                        status = 0;
+                        done = true;
+                        break;
+                    }
+                }
+                entry++;
+            } while (probes--);
+            if (done) {
+                break;
+            }
+            perturb >>= 5;
+            i = (i * 5 + 1 + perturb) & mask;
+        }
+    }
+    if (!owned) {
+        PyMutex_Unlock(&set->ob_mutex);
+    }
+    return status;
+}
+
+
+static inline bool
+paal_is_nofin_pure(PyObject *k)
+{
+    return PyLong_CheckExact(k) || PyUnicode_CheckExact(k) || PyBytes_CheckExact(k) ||
+        PyBool_Check(k) || k == Py_None;
+}
+
+static inline bool
+paal_set_all_nofin_pure(PySetObject *so)
+{
+    Py_ssize_t n = so->mask + 1;
+    setentry *tbl = so->table;
+    for (Py_ssize_t i = 0; i < n; i++) {
+        PyObject *k = tbl[i].key;
+        if (k == nullptr || k == _PySet_Dummy) {
+            continue;
+        }
+        if (!paal_is_nofin_pure(k)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Probe a thread-owned exact PySetObject with a known hash; returns matched setentry* in *hit_out (if non-null),
+// returning 1=found, 0=not found, -1=uncertain non-pure collision.
+static inline int
+paal_set_probe_owned_kh(PySetObject *so, PyObject *key, Py_hash_t hash, setentry **hit_out = nullptr)
+{
+    if (so->used == 0) {
+        return 0;
+    }
+    size_t mask = static_cast<size_t>(so->mask);
+    size_t perturb = static_cast<size_t>(hash);
+    size_t i = static_cast<size_t>(hash) & mask;
+    for (;;) {
+        setentry *entry = &so->table[i];
+        int probes = (i + 9 <= mask) ? 9 : 0;
+        do {
+            if (entry->hash == 0 && entry->key == nullptr) {
+                return 0;
+            }
+            if (entry->hash == hash && entry->key != _PySet_Dummy) {
+                int eq = paal_pure_key_equal(entry->key, key);
+                if (eq == 1) {
+                    if (hit_out != nullptr) {
+                        *hit_out = entry;
+                    }
+                    return 1;
+                }
+                if (eq < 0) {
+                    return -1;
+                }
+            }
+            entry++;
+        } while (probes--);
+        perturb >>= 5;
+        i = (i * 5 + 1 + perturb) & mask;
+    }
+}
+
+// Insert a pure key with known hash into a thread-owned exact PySetObject; returns 1 on success, 0 on uncertain/OOM.
+static inline int
+paal_set_add_owned_kh(PySetObject *so, PyObject *key, Py_hash_t hash)
+{
+    size_t mask = static_cast<size_t>(so->mask);
+    size_t perturb = static_cast<size_t>(hash);
+    size_t i = static_cast<size_t>(hash) & mask;
+    setentry *freeslot = nullptr;
+    for (;;) {
+        setentry *entry = &so->table[i];
+        int probes = (i + 9 <= mask) ? 9 : 0;
+        do {
+            if (entry->hash == 0 && entry->key == nullptr) {
+                if (freeslot != nullptr) {
+                    freeslot->key = Py_NewRef(key);
+                    freeslot->hash = hash;
+                    so->used++;
+                    return 1;
+                }
+                if (static_cast<size_t>(so->fill) * 5 < mask * 3) {
+                    entry->key = Py_NewRef(key);
+                    entry->hash = hash;
+                    so->fill++;
+                    so->used++;
+                    return 1;
+                }
+                if (PySet_Add(reinterpret_cast<PyObject *>(so), key) < 0) {
+                    PyErr_Clear();
+                    return 0;
+                }
+                return 1;
+            }
+            if (entry->key == _PySet_Dummy) {
+                if (freeslot == nullptr) {
+                    freeslot = entry;
+                }
+            }
+            else if (entry->hash == hash) {
+                int eq = paal_pure_key_equal(entry->key, key);
+                if (eq == 1) {
+                    return 1;
+                }
+                if (eq < 0) {
+                    return 0;
+                }
+            }
+            entry++;
+        } while (probes--);
+        perturb >>= 5;
+        i = (i * 5 + 1 + perturb) & mask;
+    }
+}
+
+
+// Pure C set binary ops (`kind`: 0=or, 1=and, 2=sub, 3=xor, 4=ior, 5=iand, 6=isub, 7=ixor) on thread-owned exact
+// sets using O(min(|a|, |b|)) / O(|rhs|) probing with cached hashes (never scans the larger set). Zero Python
+// callbacks or __del__ execution. Returns new owned set ref or nullptr to leave.
+static PyObject *
+paal_set_binop_pure(int kind, PyObject *a, PyObject *b)
+{
+    if (!PySet_CheckExact(a) || !PySet_CheckExact(b)) {
+        return nullptr;
+    }
+    if (!(_Py_IsOwnedByCurrentThread(a) && !_PyObject_GC_IS_SHARED(a) &&
+          _Py_IsOwnedByCurrentThread(b) && !_PyObject_GC_IS_SHARED(b))) {
+        return nullptr;
+    }
+    PySetObject *sa = reinterpret_cast<PySetObject *>(a);
+    PySetObject *sb = reinterpret_cast<PySetObject *>(b);
+
+    switch (kind) {
+        case 0: {  // a | b: copy larger, insert smaller
+            if (sa->used == 0) {
+                PyObject *out = PySet_New(b);
+                if (out == nullptr) PyErr_Clear();
+                return out;
+            }
+            if (sb->used == 0 || a == b) {
+                PyObject *out = PySet_New(a);
+                if (out == nullptr) PyErr_Clear();
+                return out;
+            }
+            PySetObject *small_s = sa->mask <= sb->mask ? sa : sb;
+            PyObject *big_o = small_s == sa ? b : a;
+            Py_ssize_t n = small_s->mask + 1;
+            setentry *tbl = small_s->table;
+            for (Py_ssize_t i = 0; i < n; i++) {
+                PyObject *k = tbl[i].key;
+                if (k != nullptr && k != _PySet_Dummy && !paal_is_pure_key_elem(k, 0)) {
+                    return nullptr;
+                }
+            }
+            PyObject *out = PySet_New(big_o);
+            if (out == nullptr) {
+                PyErr_Clear();
+                return nullptr;
+            }
+            PySetObject *sout = reinterpret_cast<PySetObject *>(out);
+            for (Py_ssize_t i = 0; i < n; i++) {
+                PyObject *k = tbl[i].key;
+                if (k == nullptr || k == _PySet_Dummy) {
+                    continue;
+                }
+                if (!paal_set_add_owned_kh(sout, k, tbl[i].hash)) {
+                    Py_DECREF(out);
+                    return nullptr;
+                }
+            }
+            return out;
+        }
+        case 1: {  // a & b: iterate smaller, probe larger
+            PySetObject *small_s = sa->mask <= sb->mask ? sa : sb;
+            PySetObject *big_s = small_s == sa ? sb : sa;
+            PyObject *out = PySet_New(nullptr);
+            if (out == nullptr) {
+                PyErr_Clear();
+                return nullptr;
+            }
+            if (small_s->used == 0 || big_s->used == 0) {
+                return out;
+            }
+            PySetObject *sout = reinterpret_cast<PySetObject *>(out);
+            Py_ssize_t n = small_s->mask + 1;
+            setentry *tbl = small_s->table;
+            for (Py_ssize_t i = 0; i < n; i++) {
+                PyObject *k = tbl[i].key;
+                if (k == nullptr || k == _PySet_Dummy) {
+                    continue;
+                }
+                if (!paal_is_pure_key_elem(k, 0)) {
+                    Py_DECREF(out);
+                    return nullptr;
+                }
+                int found = paal_set_probe_owned_kh(big_s, k, tbl[i].hash);
+                if (found < 0) {
+                    Py_DECREF(out);
+                    return nullptr;
+                }
+                if (found == 1 && !paal_set_add_owned_kh(sout, k, tbl[i].hash)) {
+                    Py_DECREF(out);
+                    return nullptr;
+                }
+            }
+            return out;
+        }
+        case 2: {  // a - b: O(min(|a|, |b|))
+            if (sb->used == 0) {
+                PyObject *out = PySet_New(a);
+                if (out == nullptr) PyErr_Clear();
+                return out;
+            }
+            if (sa->used == 0 || a == b) {
+                PyObject *out = PySet_New(nullptr);
+                if (out == nullptr) PyErr_Clear();
+                return out;
+            }
+            if (sa->used > sb->used * 4) {
+                // Copy a (pure C memcpy), then discard b's elements from out: `a` keeps every element alive so
+                // Py_DECREF on elements removed from `out` can never reach refcount 0 or run __del__.
+                Py_ssize_t nb = sb->mask + 1;
+                setentry *btbl = sb->table;
+                for (Py_ssize_t i = 0; i < nb; i++) {
+                    PyObject *k = btbl[i].key;
+                    if (k != nullptr && k != _PySet_Dummy && !paal_is_pure_key_elem(k, 0)) {
+                        return nullptr;
+                    }
+                }
+                PyObject *out = PySet_New(a);
+                if (out == nullptr) {
+                    PyErr_Clear();
+                    return nullptr;
+                }
+                PySetObject *sout = reinterpret_cast<PySetObject *>(out);
+                for (Py_ssize_t i = 0; i < nb; i++) {
+                    PyObject *k = btbl[i].key;
+                    if (k == nullptr || k == _PySet_Dummy) {
+                        continue;
+                    }
+                    setentry *hit = nullptr;
+                    int found = paal_set_probe_owned_kh(sout, k, btbl[i].hash, &hit);
+                    if (found < 0) {
+                        Py_DECREF(out);
+                        return nullptr;
+                    }
+                    if (found == 1) {
+                        PyObject *old_k = hit->key;
+                        hit->key = _PySet_Dummy;
+                        hit->hash = -1;
+                        sout->used--;
+                        Py_DECREF(old_k);
+                    }
+                }
+                return out;
+            }
+            PyObject *out = PySet_New(nullptr);
+            if (out == nullptr) {
+                PyErr_Clear();
+                return nullptr;
+            }
+            PySetObject *sout = reinterpret_cast<PySetObject *>(out);
+            Py_ssize_t n = sa->mask + 1;
+            setentry *tbl = sa->table;
+            for (Py_ssize_t i = 0; i < n; i++) {
+                PyObject *k = tbl[i].key;
+                if (k == nullptr || k == _PySet_Dummy) {
+                    continue;
+                }
+                if (!paal_is_pure_key_elem(k, 0)) {
+                    Py_DECREF(out);
+                    return nullptr;
+                }
+                int found = paal_set_probe_owned_kh(sb, k, tbl[i].hash);
+                if (found < 0) {
+                    Py_DECREF(out);
+                    return nullptr;
+                }
+                if (found == 0 && !paal_set_add_owned_kh(sout, k, tbl[i].hash)) {
+                    Py_DECREF(out);
+                    return nullptr;
+                }
+            }
+            return out;
+        }
+        case 4: {  // a |= b: iterate b only, insert into a (O(|b|))
+            if (sb->used == 0 || a == b) {
+                return Py_NewRef(a);
+            }
+            Py_ssize_t n = sb->mask + 1;
+            setentry *tbl = sb->table;
+            for (Py_ssize_t i = 0; i < n; i++) {
+                PyObject *k = tbl[i].key;
+                if (k != nullptr && k != _PySet_Dummy && !paal_is_pure_key_elem(k, 0)) {
+                    return nullptr;
+                }
+            }
+            for (Py_ssize_t i = 0; i < n; i++) {
+                PyObject *k = tbl[i].key;
+                if (k == nullptr || k == _PySet_Dummy) {
+                    continue;
+                }
+                if (!paal_set_add_owned_kh(sa, k, tbl[i].hash)) {
+                    return nullptr;
+                }
+            }
+            return Py_NewRef(a);
+        }
+        case 5: {  // a &= b: iterate a only, probe b (O(|a|))
+            if (sa->used == 0 || a == b) {
+                return Py_NewRef(a);
+            }
+            Py_ssize_t n = sa->mask + 1;
+            setentry *tbl = sa->table;
+            for (Py_ssize_t i = 0; i < n; i++) {
+                PyObject *k = tbl[i].key;
+                if (k == nullptr || k == _PySet_Dummy) {
+                    continue;
+                }
+                if (!paal_is_nofin_pure(k) || paal_set_probe_owned_kh(sb, k, tbl[i].hash) < 0) {
+                    return nullptr;
+                }
+            }
+            for (Py_ssize_t i = 0; i < n; i++) {
+                PyObject *k = tbl[i].key;
+                if (k == nullptr || k == _PySet_Dummy) {
+                    continue;
+                }
+                if (paal_set_probe_owned_kh(sb, k, tbl[i].hash) == 0) {
+                    tbl[i].key = _PySet_Dummy;
+                    tbl[i].hash = -1;
+                    sa->used--;
+                    Py_DECREF(k);
+                }
+            }
+            return Py_NewRef(a);
+        }
+        case 6: {  // a -= b: iterate b only, probe a (O(|b|))
+            if (sa->used == 0 || sb->used == 0) {
+                return Py_NewRef(a);
+            }
+            if (a == b) {
+                if (!paal_set_all_nofin_pure(sa)) {
+                    return nullptr;
+                }
+                PySet_Clear(a);
+                return Py_NewRef(a);
+            }
+            Py_ssize_t n = sb->mask + 1;
+            setentry *tbl = sb->table;
+            for (Py_ssize_t i = 0; i < n; i++) {
+                PyObject *k = tbl[i].key;
+                if (k == nullptr || k == _PySet_Dummy) {
+                    continue;
+                }
+                if (!paal_is_pure_key_elem(k, 0)) {
+                    return nullptr;
+                }
+                setentry *hit = nullptr;
+                int found = paal_set_probe_owned_kh(sa, k, tbl[i].hash, &hit);
+                if (found < 0 || (found == 1 && !paal_is_nofin_pure(hit->key))) {
+                    return nullptr;
+                }
+            }
+            for (Py_ssize_t i = 0; i < n; i++) {
+                PyObject *k = tbl[i].key;
+                if (k == nullptr || k == _PySet_Dummy) {
+                    continue;
+                }
+                setentry *hit = nullptr;
+                if (paal_set_probe_owned_kh(sa, k, tbl[i].hash, &hit) == 1) {
+                    PyObject *old_k = hit->key;
+                    hit->key = _PySet_Dummy;
+                    hit->hash = -1;
+                    sa->used--;
+                    Py_DECREF(old_k);
+                }
+            }
+            return Py_NewRef(a);
+        }
+        case 3:
+        case 7: {  // xor / ixor
+            if (!paal_set_all_nofin_pure(sa) || !paal_set_all_nofin_pure(sb)) {
+                return nullptr;
+            }
+            PyNumberMethods *nb = PySet_Type.tp_as_number;
+            PyObject *out = (kind == 3 ? nb->nb_xor : nb->nb_inplace_xor)(a, b);
+            if (out == nullptr) {
+                PyErr_Clear();
+            }
+            return out;
+        }
+        default:
+            return nullptr;
+    }
+}
+
+
+// Pure C set/frozenset.isdisjoint(other) on exact sets/frozensets in O(min(|a|, |b|)) using cached hashes.
+// Returns 1 if disjoint, 0 if overlapping, -1 if non-set/shared/uncertain (caller leaves to interpreter).
+static int
+paal_set_isdisjoint_pure(PyObject *a, PyObject *b)
+{
+    bool a_set = PySet_CheckExact(a);
+    bool b_set = PySet_CheckExact(b);
+    if ((!a_set && !PyFrozenSet_CheckExact(a)) || (!b_set && !PyFrozenSet_CheckExact(b))) {
+        return -1;
+    }
+    if (a_set && !(_Py_IsOwnedByCurrentThread(a) && !_PyObject_GC_IS_SHARED(a))) {
+        return -1;
+    }
+    if (b_set && !(_Py_IsOwnedByCurrentThread(b) && !_PyObject_GC_IS_SHARED(b))) {
+        return -1;
+    }
+    PySetObject *sa = reinterpret_cast<PySetObject *>(a);
+    PySetObject *sb = reinterpret_cast<PySetObject *>(b);
+    if (sa->used == 0 || sb->used == 0) {
+        return 1;
+    }
+    if (a == b) {
+        return 0;
+    }
+    PySetObject *small_s = sa->mask <= sb->mask ? sa : sb;
+    PySetObject *big_s = small_s == sa ? sb : sa;
+    Py_ssize_t n = small_s->mask + 1;
+    setentry *tbl = small_s->table;
+    for (Py_ssize_t i = 0; i < n; i++) {
+        PyObject *k = tbl[i].key;
+        if (k == nullptr || k == _PySet_Dummy) {
+            continue;
+        }
+        if (!paal_is_pure_key_elem(k, 0)) {
+            return -1;
+        }
+        int found = paal_set_probe_owned_kh(big_s, k, tbl[i].hash);
+        if (found < 0) {
+            return -1;
+        }
+        if (found == 1) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+
+// Pure C list * n (exact list, signed int64_t n). Fast-paths 1-element lists (e.g. [0] * n, [None] * n) with
+// zero refcount traffic for immortal elements. Returns owned list or nullptr on OOM/contention to leave.
+static PyObject *
+paal_list_repeat(PyObject *lst, Py_ssize_t n)
+{
+    if (!PyList_CheckExact(lst)) {
+        return nullptr;
+    }
+    if (n <= 0) {
+        PyObject *out = PyList_New(0);
+        if (out == nullptr) {
+            PyErr_Clear();
+        }
+        return out;
+    }
+    bool owned = _Py_IsOwnedByCurrentThread(lst) && !_PyObject_GC_IS_SHARED(lst);
+    if (!owned && !PyMutex_LockFast(&lst->ob_mutex)) {
+        return nullptr;
+    }
+    Py_ssize_t sz = PyList_GET_SIZE(lst);
+    if (sz == 1) {
+        PyObject *elem = Py_NewRef(PyList_GET_ITEM(lst, 0));
+        if (!owned) {
+            PyMutex_Unlock(&lst->ob_mutex);
+        }
+        PyObject *out = PyList_New(n);
+        if (out == nullptr) {
+            Py_DECREF(elem);
+            PyErr_Clear();
+            return nullptr;
+        }
+        PyObject **items = _PyList_ITEMS(out);
+        if (_Py_IsImmortal(elem)) {
+            for (Py_ssize_t i = 0; i < n; i++) {
+                items[i] = elem;
+            }
+        }
+        else {
+            items[0] = elem;
+            for (Py_ssize_t i = 1; i < n; i++) {
+                items[i] = Py_NewRef(elem);
+            }
+        }
+        return out;
+    }
+    if (!owned) {
+        PyMutex_Unlock(&lst->ob_mutex);
+    }
+    PyObject *out = PyList_Type.tp_as_sequence->sq_repeat(lst, n);
+    if (out == nullptr) {
+        PyErr_Clear();
+    }
+    return out;
 }
 
 // Polymorphic pure C containment for exact str, dict, set, frozenset (no Python callbacks, no type guard needed).
@@ -4622,6 +5932,160 @@ paal_store_subscr_dict_pure_keep(PyObject *dict, PyObject *key, uintptr_t value_
         return 1;
     }
     PyMutex_Unlock(&dict->ob_mutex);
+    return 0;
+}
+
+
+// Cold fallback for LoadField when an inline-managed heap instance has materialized its `__dict__` (`valid == 0`).
+// Runs zero Python (caller already guarded exact type, `tp_getattro == PyObject_GenericGetAttr`, and no data
+// descriptor). Returns:
+//   - owned `PyObject *` (> 1) on hit (or `Py_NewRef(fallback)` on definite miss when `fallback != nullptr`),
+//   - `reinterpret_cast<PyObject *>(1)` on definite miss when `fallback == nullptr` (landing / cold_attr / deopt),
+//   - `nullptr` on uncertain / contended / missing-dict case (caller leaves to interpreter).
+static PyObject *
+paal_load_managed_dict(PyObject *owner, PyObject *name, PyObject *fallback)
+{
+    PyObject *dict_obj = nullptr;
+    bool owned = _Py_IsOwnedByCurrentThread(owner);
+    if (owned) {
+        dict_obj = reinterpret_cast<PyObject *>(_PyObject_GetManagedDict(owner));
+    }
+    else {
+        if (!PyMutex_LockFast(&owner->ob_mutex)) {
+            return nullptr;
+        }
+        dict_obj = Py_XNewRef(reinterpret_cast<PyObject *>(_PyObject_GetManagedDict(owner)));
+        PyMutex_Unlock(&owner->ob_mutex);
+    }
+    if (dict_obj == nullptr || !PyDict_CheckExact(dict_obj)) {
+        if (!owned) {
+            Py_XDECREF(dict_obj);
+        }
+        return nullptr;
+    }
+    PyObject *val = nullptr;
+    int rc = paal_dict_probe_pure(dict_obj, name, &val);
+    if (!owned) {
+        Py_DECREF(dict_obj);
+    }
+    if (rc == 1) {
+        return val;
+    }
+    if (rc == 0) {
+        return fallback != nullptr ? Py_NewRef(fallback) : reinterpret_cast<PyObject *>(1);
+    }
+    return nullptr;
+}
+
+
+// Cold fallback for GuardUnshadowed when an inline-managed heap instance has materialized its `__dict__`
+// (`valid == 0`): returns 1 iff `name` is definitely absent from the instance's managed dict, else 0 (deopt).
+static int
+paal_managed_dict_lacks(PyObject *owner, PyObject *name)
+{
+    PyObject *dict_obj = nullptr;
+    bool owned = _Py_IsOwnedByCurrentThread(owner);
+    if (owned) {
+        dict_obj = reinterpret_cast<PyObject *>(_PyObject_GetManagedDict(owner));
+    }
+    else {
+        if (!PyMutex_LockFast(&owner->ob_mutex)) {
+            return 0;
+        }
+        dict_obj = Py_XNewRef(reinterpret_cast<PyObject *>(_PyObject_GetManagedDict(owner)));
+        PyMutex_Unlock(&owner->ob_mutex);
+    }
+    if (dict_obj == nullptr || !PyDict_CheckExact(dict_obj)) {
+        if (!owned) {
+            Py_XDECREF(dict_obj);
+        }
+        return 0;
+    }
+    int rc = paal_dict_probe_pure(dict_obj, name, nullptr);
+    if (!owned) {
+        Py_DECREF(dict_obj);
+    }
+    return rc == 0 ? 1 : 0;
+}
+
+
+// HIR STORE_ATTR into an inline-managed heap instance, with a pure-C combined-dict fallback when `valid == 0`
+// (objects with >32 attributes whose inline values overflowed to a materialized `__dict__`).
+static int
+paal_store_attr_values_named(
+    PyObject *owner, uintptr_t value_bits, uint32_t version, Py_ssize_t offset, PyObject *name)
+{
+    if (!PyMutex_LockFast(&owner->ob_mutex)) {
+        return 0;
+    }
+    if (FT_ATOMIC_LOAD_UINT_RELAXED(Py_TYPE(owner)->tp_version_tag) != version) {
+        PyMutex_Unlock(&owner->ob_mutex);
+        return 0;
+    }
+    PyDictObject *mdict = _PyObject_GetManagedDict(owner);
+    if (mdict == nullptr && FT_ATOMIC_LOAD_UINT8(_PyObject_InlineValues(owner)->valid)) {
+        PyObject **value_ptr = reinterpret_cast<PyObject **>(reinterpret_cast<char *>(owner) + offset);
+        PyObject *old_value = *value_ptr;
+        FT_ATOMIC_STORE_PTR_RELEASE(*value_ptr, PyStackRef_AsPyObjectSteal(_PyStackRef{.bits = value_bits}));
+        if (old_value == nullptr) {
+            PyDictValues *values = _PyObject_InlineValues(owner);
+            _PyDictValues_AddToInsertionOrder(values, value_ptr - values->values);
+        }
+        PyMutex_Unlock(&owner->ob_mutex);
+        Py_XDECREF(old_value);
+        return 1;
+    }
+    if (name != nullptr && mdict != nullptr && PyDict_CheckExact(reinterpret_cast<PyObject *>(mdict)) &&
+            _Py_IsOwnedByCurrentThread(owner) && !FT_ATOMIC_LOAD_UINT8(_PyObject_InlineValues(owner)->valid)) {
+        PyObject *dict_obj = Py_NewRef(reinterpret_cast<PyObject *>(mdict));
+        PyMutex_Unlock(&owner->ob_mutex);
+        _PyStackRef old_sr = PyStackRef_NULL;
+        int rc = paal_store_subscr_dict_pure_keep(dict_obj, name, value_bits, &old_sr);
+        Py_DECREF(dict_obj);
+        if (rc) {
+            PyStackRef_XCLOSE(old_sr);
+            return 1;
+        }
+        return 0;
+    }
+    PyMutex_Unlock(&owner->ob_mutex);
+    return 0;
+}
+
+
+static int
+paal_store_attr_values_keep_named(
+    PyObject *owner, uintptr_t value_bits, uint32_t version, Py_ssize_t offset, PyObject *name, _PyStackRef *old)
+{
+    if (!PyMutex_LockFast(&owner->ob_mutex)) {
+        return 0;
+    }
+    if (FT_ATOMIC_LOAD_UINT_RELAXED(Py_TYPE(owner)->tp_version_tag) != version) {
+        PyMutex_Unlock(&owner->ob_mutex);
+        return 0;
+    }
+    PyDictObject *mdict = _PyObject_GetManagedDict(owner);
+    if (mdict == nullptr && FT_ATOMIC_LOAD_UINT8(_PyObject_InlineValues(owner)->valid)) {
+        PyObject **value_ptr = reinterpret_cast<PyObject **>(reinterpret_cast<char *>(owner) + offset);
+        PyObject *old_value = *value_ptr;
+        FT_ATOMIC_STORE_PTR_RELEASE(*value_ptr, PyStackRef_AsPyObjectSteal(_PyStackRef{.bits = value_bits}));
+        if (old_value == nullptr) {
+            PyDictValues *values = _PyObject_InlineValues(owner);
+            _PyDictValues_AddToInsertionOrder(values, value_ptr - values->values);
+        }
+        PyMutex_Unlock(&owner->ob_mutex);
+        *old = old_value != nullptr ? PyStackRef_FromPyObjectSteal(old_value) : PyStackRef_NULL;
+        return 1;
+    }
+    if (name != nullptr && mdict != nullptr && PyDict_CheckExact(reinterpret_cast<PyObject *>(mdict)) &&
+            _Py_IsOwnedByCurrentThread(owner) && !FT_ATOMIC_LOAD_UINT8(_PyObject_InlineValues(owner)->valid)) {
+        PyObject *dict_obj = Py_NewRef(reinterpret_cast<PyObject *>(mdict));
+        PyMutex_Unlock(&owner->ob_mutex);
+        int rc = paal_store_subscr_dict_pure_keep(dict_obj, name, value_bits, old);
+        Py_DECREF(dict_obj);
+        return rc;
+    }
+    PyMutex_Unlock(&owner->ob_mutex);
     return 0;
 }
 
@@ -6361,6 +7825,7 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         H("paal_sr_xclose", paal_sr_xclose),
         H("paal_sr_as_object_steal", paal_sr_as_object_steal),
         H("paal_close_shared_quiet", paal_close_shared_quiet),
+        H("paal_close_sr_check_nofin", paal_close_sr_check_nofin),
         H("paal_close_slots", paal_close_slots),
         H("paal_try_incref_compare", paal_try_incref_compare),
         H("paal_try_incref_compare_strong", paal_try_incref_compare_strong),
@@ -6409,8 +7874,12 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         H("paal_load_class", paal_load_class),
         H("paal_load_super_attr", paal_load_super_attr),
         H("paal_load_special", paal_load_special),
+        H("paal_load_managed_dict", paal_load_managed_dict),
+        H("paal_managed_dict_lacks", paal_managed_dict_lacks),
         H("paal_store_attr_values", paal_store_attr_values),
         H("paal_store_attr_values_keep", paal_store_attr_values_keep),
+        H("paal_store_attr_values_named", paal_store_attr_values_named),
+        H("paal_store_attr_values_keep_named", paal_store_attr_values_keep_named),
         H("paal_store_attr_values_fresh", paal_store_attr_values_fresh),
         H("paal_store_attr_slot", paal_store_attr_slot),
         H("paal_store_attr_slot_keep", paal_store_attr_slot_keep),
@@ -6450,6 +7919,8 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         H("paal_make_tuple3_steal", paal_make_tuple3_steal),
         H("paal_make_seq_iter_steal", paal_make_seq_iter_steal),
         H("paal_make_enum_iter_steal", paal_make_enum_iter_steal),
+        H("paal_make_range_iter", paal_make_range_iter),
+        H("paal_make_rev_iter_steal", paal_make_rev_iter_steal),
         H("paal_list_viter_next", paal_list_viter_next),
         H("paal_make_list_steal", paal_make_list_steal),
         H("paal_list_append_steal", paal_list_append_steal),
@@ -6471,7 +7942,20 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         H("paal_array_get_int", paal_array_get_int),
         H("paal_array_set_int", paal_array_set_int),
         H("paal_int_bitop", paal_int_bitop),
+        H("paal_int_arith", paal_int_arith),
+        H("paal_int_unary", paal_int_unary),
+        H("paal_int_cmp", paal_int_cmp),
+        H("paal_int_bit_length", paal_int_bit_length),
+        H("paal_int_bit_count", paal_int_bit_count),
+        H("paal_i64_bit_length", paal_i64_bit_length),
+        H("paal_i64_bit_count", paal_i64_bit_count),
+        H("paal_is_plain_int_index", paal_is_plain_int_index),
         H("paal_list_slice", paal_list_slice),
+        H("paal_list_repeat", paal_list_repeat),
+        H("paal_set_add_pure", paal_set_add_pure),
+        H("paal_set_discard_pure", paal_set_discard_pure),
+        H("paal_set_binop_pure", paal_set_binop_pure),
+        H("paal_set_isdisjoint_pure", paal_set_isdisjoint_pure),
         H("paal_bytes_concat", paal_bytes_concat),
         H("paal_bytes_eq", paal_bytes_eq),
         H("paal_tuple_eq", paal_tuple_eq),
@@ -6487,6 +7971,7 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         H("paal_dict_get_exact", paal_dict_get_exact),
         H("paal_dict_get_status", paal_dict_get_status),
         H("paal_dict_get_default_exact", paal_dict_get_default_exact),
+        H("paal_dict_pop_pure", paal_dict_pop_pure),
         H("paal_contains_dict_exact", paal_contains_dict_exact),
         H("paal_contains_str", paal_contains_str),
         H("paal_contains_frozenset_pure", paal_contains_frozenset_pure),

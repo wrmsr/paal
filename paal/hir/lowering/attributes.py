@@ -133,30 +133,57 @@ def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
         return None
     if op.keeps:
         # (in a spliced body: nothing runs - what was there comes back, a reference to give up after the body)
-        kept = check.not_none(b.call(
-            e.helper('paal_store_attr_slot_keep' if op.slot else 'paal_store_attr_values_keep'),
+        if op.slot:
+            kept = check.not_none(b.call(
+                e.helper('paal_store_attr_slot_keep'),
+                [
+                    (Ty.L, e.obj(owner)),
+                    (Ty.L, b.sr_borrow(e.val(value))),
+                    (Ty.W, MirConst(op.version)),
+                    (Ty.L, MirConst(op.offset)),
+                    (Ty.L, e.meet),
+                ],
+                ty=Ty.W,
+            ))
+        else:
+            kept = check.not_none(b.call(
+                e.helper('paal_store_attr_values_keep_named'),
+                [
+                    (Ty.L, e.obj(owner)),
+                    (Ty.L, b.sr_borrow(e.val(value))),
+                    (Ty.W, MirConst(op.version)),
+                    (Ty.L, MirConst(op.offset)),
+                    (Ty.L, MirConst(id(op.attr) if op.attr else 0)),
+                    (Ty.L, e.meet),
+                ],
+                ty=Ty.W,
+            ))
+        e.must(kept, state)
+        return b.load(e.meet, ty=Ty.L)
+    e.call_out(op.instr, state)
+    if op.slot:
+        stored = check.not_none(b.call(
+            e.helper('paal_store_attr_slot'),
             [
                 (Ty.L, e.obj(owner)),
                 (Ty.L, b.sr_borrow(e.val(value))),
                 (Ty.W, MirConst(op.version)),
                 (Ty.L, MirConst(op.offset)),
-                (Ty.L, e.meet),
             ],
             ty=Ty.W,
         ))
-        e.must(kept, state)
-        return b.load(e.meet, ty=Ty.L)
-    e.call_out(op.instr, state)
-    stored = check.not_none(b.call(
-        e.helper('paal_store_attr_slot' if op.slot else 'paal_store_attr_values'),
-        [
-            (Ty.L, e.obj(owner)),
-            (Ty.L, b.sr_borrow(e.val(value))),
-            (Ty.W, MirConst(op.version)),
-            (Ty.L, MirConst(op.offset)),
-        ],
-        ty=Ty.W,
-    ))
+    else:
+        stored = check.not_none(b.call(
+            e.helper('paal_store_attr_values_named'),
+            [
+                (Ty.L, e.obj(owner)),
+                (Ty.L, b.sr_borrow(e.val(value))),
+                (Ty.W, MirConst(op.version)),
+                (Ty.L, MirConst(op.offset)),
+                (Ty.L, MirConst(id(op.attr) if op.attr else 0)),
+            ],
+            ty=Ty.W,
+        ))
     e.must(stored, state)
     e.consumed(state, op.consumed)
     return None

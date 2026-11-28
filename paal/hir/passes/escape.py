@@ -47,10 +47,12 @@ from ..ir.ops import EnumIdx
 from ..ir.ops import Generic
 from ..ir.ops import GetIter
 from ..ir.ops import GuardListOrTuple
+from ..ir.ops import GuardNoFrameObject
 from ..ir.ops import GuardTupleLen
 from ..ir.ops import GuardType
 from ..ir.ops import IsNone
 from ..ir.ops import Item
+from ..ir.ops import Leaf
 from ..ir.ops import Length
 from ..ir.ops import ListExtend
 from ..ir.ops import LoadField
@@ -58,16 +60,20 @@ from ..ir.ops import LoadStack
 from ..ir.ops import LoadTupleItem
 from ..ir.ops import Null
 from ..ir.ops import Op
+from ..ir.ops import RangeIdx
 from ..ir.ops import Release
 from ..ir.ops import Truth
 from ..ir.ops import Tuple2Eq
 from ..ir.ops import TupleEqual
 from ..ir.ops import TupleItem
+from ..ir.ops import UnboxInt
 from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualEnumIter
+from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualTuple
+from ..ir.ops import VirtualTupleIter
 from ..ir.reps import Rep
 from ..ir.states import CalleeFrame
 from ..ir.states import FrameState
@@ -83,6 +89,8 @@ from .refcounts import op_kills_src
 
 
 _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
+_LIST_REV_ITER_TYPE: type = type(reversed([]))
+_COMPACT_INT_LIMIT = 1 << 30
 
 _DEEP_STACK_GENERICS = frozenset({'LIST_APPEND', 'LIST_EXTEND', 'SET_ADD', 'MAP_ADD', 'COPY', 'SWAP'})
 
@@ -191,6 +199,12 @@ class EscapeAnalysis(Pass):
         if self._virtualize_seq_iters(graph, order):
             changed = True
         if self._virtualize_enum_iters(graph, order):
+            changed = True
+        if self._virtualize_range_iters(graph, order):
+            changed = True
+        if self._virtualize_reversed_iters(graph, order):
+            changed = True
+        if self._virtualize_tuple_iters(graph, order):
             changed = True
         if self._elide_empty_list_extend(order):
             changed = True
@@ -794,10 +808,13 @@ class EscapeAnalysis(Pass):
         if seq.rep is not Rep.REF:
             return False
 
-        # Skip optional immediately-following CheckBreaker and GuardType(enumerate, call_op) emitted by CALL+GET_ITER.
+        # Skip optional immediately-following CheckBreaker, GuardNoFrameObject, and GuardType(enumerate, call_op).
         skip_ops: set[Op] = set()
         k = i_def + 1
         if k < len(def_block.ops) and isinstance(def_block.ops[k], CheckBreaker):
+            skip_ops.add(def_block.ops[k])
+            k += 1
+        if k < len(def_block.ops) and isinstance(def_block.ops[k], GuardNoFrameObject):
             skip_ops.add(def_block.ops[k])
             k += 1
         if k < len(def_block.ops):
@@ -998,6 +1015,615 @@ class EscapeAnalysis(Pass):
             repl_items[ti0] = ebox
             repl_items[ti1] = pair_op
         graph.replace(repl_items)
+        return True
+
+    @staticmethod
+    def _virtualize_range_iters(graph: Graph, order: list[Block]) -> bool:
+        """
+        Scalar-replace non-escaping top-level `for i in range(a[, b[, c]]):` with `VirtualRangeIter` + `RangeIdx`,
+        eliminating `PyRangeObject`, `PyRangeIterObject`, `CheckBreaker`, `GuardType(range)`, `GetIter`, and
+        per-iteration `_unique` / unboxing overhead.
+        """
+
+        cands: list[tuple[Block, Call]] = [
+            (b, op)
+            for b in order
+            for op in b.ops
+            if (
+                type(op) is Call and not op.kw and op.instr.oparg in (1, 2, 3) and
+                len(op.args) == op.instr.oparg + 2 and
+                isinstance(op.args[0], Const) and op.args[0].obj is range and
+                isinstance(op.args[1], Null) and op.state is not None and op.state.callee is None
+            )
+        ]
+        if not cands:
+            return False
+
+        changed = False
+        for def_block, call_op in cands:
+            if EscapeAnalysis._try_virtualize_range_iter(graph, order, def_block, call_op):
+                changed = True
+        return changed
+
+    @staticmethod
+    def _try_virtualize_range_iter(graph: Graph, order: list[Block], def_block: Block, call_op: Call) -> bool:
+        try:
+            i_def = def_block.ops.index(call_op)
+        except ValueError:
+            return False
+
+        nargs = call_op.instr.oparg
+        st_call = call_op.state
+        if st_call is None or len(st_call.stack) < nargs + 2:
+            return False
+        fn_ent = st_call.stack[-(nargs + 2)]
+        null_ent = st_call.stack[-(nargs + 1)]
+        arg_ents = st_call.stack[-nargs:]
+        if fn_ent.owned or null_ent.owned:
+            return False
+        for ent, arg_v in zip(arg_ents, call_op.args[2:]):
+            if (
+                    ent.value is not arg_v or ent.local is not None or ent.dup or
+                    arg_v.rep is not Rep.REF or
+                    isinstance(arg_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+            ):
+                return False
+
+        # Match `Call(range, ...) -> [CheckBreaker] -> [GuardNoFrameObject] -> [GuardType(range)] -> GetIter(range)
+        # -> Close/Release(call_op)` consecutively inside `def_block`.
+        k = i_def + 1
+        if k < len(def_block.ops) and isinstance(def_block.ops[k], CheckBreaker):
+            k += 1
+        if k < len(def_block.ops) and isinstance(def_block.ops[k], GuardNoFrameObject):
+            k += 1
+        if k < len(def_block.ops):
+            maybe_gt = def_block.ops[k]
+            if isinstance(maybe_gt, GuardType) and maybe_gt.cls is range and maybe_gt.args[0] is call_op:
+                k += 1
+        if k >= len(def_block.ops):
+            return False
+        gi = def_block.ops[k]
+        if not (isinstance(gi, GetIter) and gi.kind is range and gi.args[0] is call_op):
+            return False
+        k += 1
+        if k >= len(def_block.ops) or not _is_single_kill(def_block.ops[k], call_op):
+            return False
+        end_del = k + 1
+        replaced_ops = set(def_block.ops[i_def:end_del])
+
+        # Verify `call_op` (the range object) has ZERO uses outside `replaced_ops`, and validate every use of `gi`.
+        for_iters: list[ForIter] = []
+        kill_locs: list[tuple[Block, Op]] = []
+        state_holders: list[Op | ForIter | Leave | Raise] = []
+
+        for b in order:
+            for phi in b.phis:
+                if any(v is call_op or v is gi for v in phi.incoming):
+                    return False
+
+            for op in b.ops:
+                if op in replaced_ops:
+                    continue
+                if any(v is call_op for v in op.operands()):
+                    return False
+                if any(a is gi for a in op.args):
+                    if _is_single_kill(op, gi):
+                        kill_locs.append((b, op))
+                        continue
+                    return False
+
+                st = op.state
+                if st is not None and any(v is gi for v in st.values()):
+                    if any(v is gi for v in st.drops):
+                        return False
+                    if any(v is gi for _, v in st.pending) or any(v is gi for _, v in st.live):
+                        return False
+                    if st.callee is not None and any(v is gi for v in st.callee.values()):
+                        return False
+                    depths = [d for d, e in enumerate(st.stack) if e.value is gi]
+                    if len(depths) != 1:
+                        return False
+                    d = depths[0]
+                    ent = st.stack[d]
+                    if not ent.owned or ent.local is not None or ent.dup:
+                        return False
+                    if st.callee is not None:
+                        base = len(st.stack) - st.callee.chain()[0].window
+                        if d >= base or _has_deeper_handler(d, [st.instr]):
+                            return False
+                    else:
+                        if isinstance(op, Generic):
+                            pops = op.instr.opinfo.pops(op.instr.oparg)
+                            if d >= len(st.stack) - pops:
+                                return False
+                            if (
+                                    op.instr.opinfo.name in _DEEP_STACK_GENERICS and
+                                    d >= len(st.stack) - op.instr.oparg - 2
+                            ):
+                                return False
+                        if isinstance(op, (LoadField, DeleteField, DictItem)) and op.landing is not None:
+                            if op.landing.level > d:
+                                return False
+                        if _has_deeper_handler(d, _op_instrs(op)):
+                            return False
+                    state_holders.append(op)
+
+            term = b.term
+            if term is None:
+                continue
+            if any(v is call_op for v in term.operands()):
+                return False
+            if not any(v is gi for v in term.operands()):
+                continue
+            if isinstance(term, (Return, Yield, Send)):
+                return False
+            if isinstance(term, (ForIter, Leave, Raise)):
+                st = term.state
+                if any(v is gi for v in st.drops):
+                    return False
+                if any(v is gi for _, v in st.pending) or any(v is gi for _, v in st.live):
+                    return False
+                if st.callee is not None and any(v is gi for v in st.callee.values()):
+                    return False
+                depths = [d for d, e in enumerate(st.stack) if e.value is gi]
+                if len(depths) != 1:
+                    return False
+                d = depths[0]
+                ent = st.stack[d]
+                if not ent.owned or ent.local is not None or ent.dup:
+                    return False
+                if st.callee is not None:
+                    base = len(st.stack) - st.callee.chain()[0].window
+                    if d >= base or _has_deeper_handler(d, [st.instr]):
+                        return False
+                else:
+                    instrs = [st.instr]
+                    if isinstance(term, (ForIter, Raise)):
+                        instrs.append(term.instr)
+                    if _has_deeper_handler(d, instrs):
+                        return False
+                    if isinstance(term, ForIter) and d == len(st.stack) - 1:
+                        for_iters.append(term)
+                state_holders.append(term)
+            else:
+                return False
+
+        if not for_iters:
+            return False
+
+        # Validate every `ForIter` body begins with `LoadStack(depth)` for the yielded int.
+        body_loads: list[tuple[Block, LoadStack]] = []
+        for fi in for_iters:
+            body = fi.body
+            if len(body.preds) != 1 or body.phis or not body.ops:
+                return False
+            item_op = body.ops[0]
+            if not isinstance(item_op, LoadStack) or item_op.depth != len(fi.state.stack):
+                return False
+            body_loads.append((body, item_op))
+
+        # Commit rewrite: unbox range args, emit `VirtualRangeIter(start, stop, step)`, close owned args.
+        insert_ops: list[Op] = []
+
+        def _unbox_arg(v: Value) -> Value:
+            if isinstance(v, Const) and type(v.obj) is int and -_COMPACT_INT_LIMIT < v.obj < _COMPACT_INT_LIMIT:
+                ci = ta.cast(Op, graph.add(ConstInt(value=v.obj)))
+                insert_ops.append(ci)
+                return ci
+            u = ta.cast(Op, graph.add(UnboxInt(args=[v], state=st_call)))
+            insert_ops.append(u)
+            return u
+
+        raw_args = call_op.args[2:]
+        start_v: Value
+        stop_v: Value
+        step_v: Value
+        if nargs == 1:
+            c0 = ta.cast(Op, graph.add(ConstInt(value=0)))
+            insert_ops.append(c0)
+            start_v = c0
+            stop_v = _unbox_arg(raw_args[0])
+            c1 = ta.cast(Op, graph.add(ConstInt(value=1)))
+            insert_ops.append(c1)
+            step_v = c1
+        elif nargs == 2:
+            start_v = _unbox_arg(raw_args[0])
+            stop_v = _unbox_arg(raw_args[1])
+            c1 = ta.cast(Op, graph.add(ConstInt(value=1)))
+            insert_ops.append(c1)
+            step_v = c1
+        else:
+            start_v = _unbox_arg(raw_args[0])
+            stop_v = _unbox_arg(raw_args[1])
+            step_v = _unbox_arg(raw_args[2])
+
+        const_nonzero_step = isinstance(step_v, ConstInt) and step_v.value != 0
+        vri = ta.cast(Op, graph.add(VirtualRangeIter(
+            args=[start_v, stop_v, step_v],
+            state=None if const_nonzero_step else st_call,
+        )))
+        insert_ops.append(vri)
+        for ent in arg_ents:
+            if ent.owned and not (isinstance(ent.value, Const) and _is_immortal(ent.value.obj)):
+                insert_ops.append(ta.cast(Op, graph.add(Close(args=[ent.value]))))
+
+        def_block.ops[i_def:end_del] = insert_ops
+
+        # Delete loop-exit `Close(gi)` / `Release(gi)` (VirtualRangeIter owns no heap object).
+        kills_by_block: dict[Block, set[Op]] = {}
+        for kb, kop in kill_locs:
+            kills_by_block.setdefault(kb, set()).add(kop)
+        for kb, kset in kills_by_block.items():
+            kb.ops = [op for op in kb.ops if op not in kset]
+
+        repl_state: dict[Value, Value] = {gi: vri}
+        for holder in state_holders:
+            if holder.state is not None:
+                holder.state = holder.state.replaced(repl_state)
+
+        repl_items: dict[Value, Value] = {}
+        for body, item_op in body_loads:
+            ridx = ta.cast(Op, graph.add(RangeIdx()))
+            rbox = ta.cast(Op, graph.add(BoxInt(args=[ridx])))
+            body.ops[0:1] = [ridx, rbox]
+            repl_items[item_op] = rbox
+        graph.replace(repl_items)
+        return True
+
+    @staticmethod
+    def _virtualize_reversed_iters(graph: Graph, order: list[Block]) -> bool:
+        """
+        Scalar-replace non-escaping top-level `for x in reversed(seq):` (exact `list` or `tuple`, including
+        polymorphic `list | tuple` via `GuardListOrTuple`) with `VirtualSeqIter(reverse=True)`.
+        """
+
+        cands: list[tuple[Block, Call]] = [
+            (b, op)
+            for b in order
+            for op in b.ops
+            if (
+                type(op) is Call and not op.kw and op.instr.oparg == 1 and len(op.args) == 3 and
+                isinstance(op.args[0], Const) and op.args[0].obj is reversed and
+                isinstance(op.args[1], Null) and op.state is not None and op.state.callee is None
+            )
+        ]
+        if not cands:
+            return False
+
+        changed = False
+        for def_block, call_op in cands:
+            if EscapeAnalysis._try_virtualize_reversed_iter(graph, order, def_block, call_op):
+                changed = True
+        return changed
+
+    @staticmethod
+    def _try_virtualize_reversed_iter(graph: Graph, order: list[Block], def_block: Block, call_op: Call) -> bool:
+        try:
+            i_def = def_block.ops.index(call_op)
+        except ValueError:
+            return False
+
+        st_call = call_op.state
+        if st_call is None or len(st_call.stack) < 3:
+            return False
+        fn_ent, null_ent, seq_ent = st_call.stack[-3], st_call.stack[-2], st_call.stack[-1]
+        seq = call_op.args[2]
+        if (
+                fn_ent.owned or null_ent.owned or seq_ent.value is not seq or
+                seq_ent.local is not None or seq_ent.dup or
+                seq.rep is not Rep.REF or
+                isinstance(seq, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+        ):
+            return False
+        if seq.type is not None and seq.type not in (list, tuple):
+            return False
+
+        skip_ops: set[Op] = set()
+        k = i_def + 1
+        if k < len(def_block.ops) and isinstance(def_block.ops[k], CheckBreaker):
+            skip_ops.add(def_block.ops[k])
+            k += 1
+        if k < len(def_block.ops) and isinstance(def_block.ops[k], GuardNoFrameObject):
+            skip_ops.add(def_block.ops[k])
+            k += 1
+        iter_val: Value = call_op
+        if k < len(def_block.ops):
+            nxt = def_block.ops[k]
+            if (
+                    isinstance(nxt, GuardType) and
+                    nxt.cls in (_LIST_REV_ITER_TYPE, reversed) and
+                    nxt.args[0] is call_op
+            ):
+                skip_ops.add(nxt)
+            elif (
+                    isinstance(nxt, Leaf) and nxt.instr.opinfo.name == 'GET_ITER' and
+                    len(nxt.args) == 1 and nxt.args[0] is call_op
+            ):
+                skip_ops.add(nxt)
+                iter_val = nxt
+        replaced_ops = skip_ops | {call_op}
+
+        seq_immortal = isinstance(seq, Const) and _is_immortal(seq.obj)
+        has_for_iter = False
+        arg_kill_ops: list[Op] = []
+        state_holders: list[Op | ForIter | Leave | Raise] = []
+
+        for b in order:
+            for phi in b.phis:
+                if any(v is call_op or v is iter_val for v in phi.incoming):
+                    return False
+
+            for op in b.ops:
+                if op in replaced_ops:
+                    continue
+                if iter_val is not call_op and any(v is call_op for v in op.operands()):
+                    return False
+                if any(a is iter_val for a in op.args):
+                    if isinstance(op, Release) and not op.observed:
+                        if op.state is not None and any(v is iter_val for v in op.state.values()):
+                            return False
+                        arg_kill_ops.append(op)
+                    elif isinstance(op, Close) and seq_immortal:
+                        arg_kill_ops.append(op)
+                    else:
+                        return False
+
+                st = op.state
+                if st is not None and any(v is iter_val for v in st.values()):
+                    if any(v is iter_val for v in st.drops):
+                        return False
+                    if any(v is iter_val for _, v in st.pending) or any(v is iter_val for _, v in st.live):
+                        return False
+                    if st.callee is not None and any(v is iter_val for v in st.callee.values()):
+                        return False
+                    depths = [d for d, e in enumerate(st.stack) if e.value is iter_val]
+                    if len(depths) != 1:
+                        return False
+                    d = depths[0]
+                    ent = st.stack[d]
+                    if not ent.owned or ent.local is not None or ent.dup:
+                        return False
+                    if st.callee is not None:
+                        base = len(st.stack) - st.callee.chain()[0].window
+                        if d >= base or _has_deeper_handler(d, [st.instr]):
+                            return False
+                    else:
+                        if isinstance(op, Generic):
+                            pops = op.instr.opinfo.pops(op.instr.oparg)
+                            if d >= len(st.stack) - pops:
+                                return False
+                            if (
+                                    op.instr.opinfo.name in _DEEP_STACK_GENERICS and
+                                    d >= len(st.stack) - op.instr.oparg - 2
+                            ):
+                                return False
+                        if isinstance(op, (LoadField, DeleteField, DictItem)) and op.landing is not None:
+                            if op.landing.level > d:
+                                return False
+                        if _has_deeper_handler(d, _op_instrs(op)):
+                            return False
+                    state_holders.append(op)
+
+            term = b.term
+            if term is None:
+                continue
+            if iter_val is not call_op and any(v is call_op for v in term.operands()):
+                return False
+            if not any(v is iter_val for v in term.operands()):
+                continue
+            if isinstance(term, (Return, Yield, Send)):
+                return False
+            if isinstance(term, (ForIter, Leave, Raise)):
+                st = term.state
+                if any(v is iter_val for v in st.drops):
+                    return False
+                if any(v is iter_val for _, v in st.pending) or any(v is iter_val for _, v in st.live):
+                    return False
+                if st.callee is not None and any(v is iter_val for v in st.callee.values()):
+                    return False
+                depths = [d for d, e in enumerate(st.stack) if e.value is iter_val]
+                if len(depths) != 1:
+                    return False
+                d = depths[0]
+                ent = st.stack[d]
+                if not ent.owned or ent.local is not None or ent.dup:
+                    return False
+                if st.callee is not None:
+                    base = len(st.stack) - st.callee.chain()[0].window
+                    if d >= base or _has_deeper_handler(d, [st.instr]):
+                        return False
+                else:
+                    instrs = [st.instr]
+                    if isinstance(term, (ForIter, Raise)):
+                        instrs.append(term.instr)
+                    if _has_deeper_handler(d, instrs):
+                        return False
+                    if isinstance(term, ForIter) and d == len(st.stack) - 1:
+                        has_for_iter = True
+                state_holders.append(term)
+            else:
+                return False
+
+        if not has_for_iter:
+            return False
+
+        cls = seq.type if seq.type in (list, tuple) else None
+        insert_ops: list[Op] = []
+        if cls is None:
+            insert_ops.append(ta.cast(Op, graph.add(GuardListOrTuple(args=[seq], state=st_call))))
+        if seq_ent.owned:
+            seq_own: Value = seq
+        else:
+            dup_op = ta.cast(Op, graph.add(Dup(args=[seq], type=cls)))
+            seq_own = dup_op
+            insert_ops.append(dup_op)
+        vsi = ta.cast(Op, graph.add(VirtualSeqIter(kind=cls, reverse=True, args=[seq_own])))
+        insert_ops.append(vsi)
+
+        end_del = i_def + 1 + len(skip_ops)
+        def_block.ops[i_def:end_del] = insert_ops
+
+        for kop in arg_kill_ops:
+            kop.args = [seq_own if a is iter_val else a for a in kop.args]
+
+        repl_state: dict[Value, Value] = {iter_val: vsi}
+        for holder in state_holders:
+            if holder.state is not None:
+                holder.state = holder.state.replaced(repl_state)
+        return True
+
+    @staticmethod
+    def _virtualize_tuple_iters(graph: Graph, order: list[Block]) -> bool:
+        """
+        Scalar-replace `VirtualSeqIter(tuple, BuildTuple(a0..a_{k-1}))` (`1 <= k <= 4`, forward or reversed, e.g.
+        `for r in (a0, a1):`) with `VirtualTupleIter(e0..e_{k-1})`, eliminating the temporary `PyTupleObject`
+        allocation/deallocation while keeping elements in SSA registers.
+        """
+
+        cands: list[tuple[Block, VirtualSeqIter]] = [
+            (b, op)
+            for b in order
+            for op in b.ops
+            if (
+                isinstance(op, VirtualSeqIter) and op.kind is tuple and
+                isinstance(op.args[0], BuildTuple) and 1 <= len(op.args[0].args) <= 4
+            )
+        ]
+        if not cands:
+            return False
+
+        changed = False
+        for def_block, vsi in cands:
+            if EscapeAnalysis._try_virtualize_tuple_iter(graph, order, def_block, vsi):
+                changed = True
+        return changed
+
+    @staticmethod
+    def _try_virtualize_tuple_iter(
+            graph: Graph,
+            order: list[Block],
+            def_block: Block,
+            vsi: VirtualSeqIter,
+    ) -> bool:
+        try:
+            i_vsi = def_block.ops.index(vsi)
+        except ValueError:
+            return False
+        bt = vsi.args[0]
+        if not isinstance(bt, BuildTuple):
+            return False
+        try:
+            i_bt = def_block.ops.index(bt)
+        except ValueError:
+            return False
+        if i_bt >= i_vsi:
+            return False
+
+        # Validate ops between `bt` and `vsi`: non-clobbering, non-leaving, not touching `bt` or killing borrowed args.
+        arg_kinds = [
+            'ssa' if own else classify_src(def_block, i_bt, a)
+            for a, own in zip(bt.args, bt.owned)
+        ]
+        for mid in def_block.ops[i_bt + 1:i_vsi]:
+            if mid.LEAVES or mid.state is not None or not is_non_clobbering(mid):
+                return False
+            if any(v is bt for v in mid.operands()):
+                return False
+            for a, kind in zip(bt.args, arg_kinds):
+                if op_kills_src(mid, a, kind):
+                    return False
+
+        # Verify `bt` has NO uses anywhere outside `vsi` and non-observed `Close`/`Release` kill ops,
+        # and collect every `FrameState` holder referencing `vsi`.
+        bt_kills: list[tuple[Block, Op]] = []
+        vsi_holders: list[Op | ForIter | Leave | Raise] = []
+        for b in order:
+            for phi in b.phis:
+                if any(v is bt or v is vsi for v in phi.incoming):
+                    return False
+            for op in b.ops:
+                if op is bt or op is vsi:
+                    continue
+                if any(a is vsi for a in op.args):
+                    return False
+                if op.state is not None and any(v is bt for v in op.state.values()):
+                    return False
+                if any(a is bt for a in op.args):
+                    if isinstance(op, Close) and op.args[0] is bt:
+                        bt_kills.append((b, op))
+                    elif isinstance(op, Release) and not op.observed:
+                        bt_kills.append((b, op))
+                    else:
+                        return False
+                if op.state is not None and any(v is vsi for v in op.state.values()):
+                    vsi_holders.append(op)
+            term = b.term
+            if term is None:
+                continue
+            if any(v is bt for v in term.operands()):
+                return False
+            if any(v is vsi for v in term.operands()):
+                if isinstance(term, (ForIter, Leave, Raise)):
+                    vsi_holders.append(term)
+                else:
+                    return False
+
+        # Commit rewrite: take owned refs for every tuple element (stealing owned, Duping borrowed).
+        dups: list[Op] = []
+        elems: list[Value] = []
+        for a, own in zip(bt.args, bt.owned):
+            if own:
+                elems.append(a)
+            else:
+                dup = ta.cast(Op, graph.add(Dup(args=[a], type=a.type)))
+                dups.append(dup)
+                elems.append(dup)
+
+        vti = ta.cast(Op, graph.add(VirtualTupleIter(reverse=vsi.reverse, args=elems)))
+        # Replace `vsi` with `[...dups, vti]` and remove `bt` (i_vsi > i_bt).
+        def_block.ops[i_vsi:i_vsi + 1] = [*dups, vti]
+        del def_block.ops[i_bt]
+
+        # Rewrite all `Close(bt)` / `Release(..., bt, ...)` to close every owned element.
+        kills_by_block: dict[Block, set[Op]] = {}
+        for kb, kop in bt_kills:
+            kills_by_block.setdefault(kb, set()).add(kop)
+        for kb, kset in kills_by_block.items():
+            new_ops: list[Op] = []
+            for op in kb.ops:
+                if op not in kset:
+                    new_ops.append(op)
+                    continue
+                if isinstance(op, Close):
+                    for e in elems:
+                        new_ops.append(ta.cast(Op, graph.add(Close(args=[e]))))
+                elif isinstance(op, Release):
+                    if op.args[0] is bt:
+                        tail: list[Value] = []
+                        for a in op.args[1:]:
+                            if a is bt:
+                                tail.extend(elems)
+                            else:
+                                tail.append(a)
+                        for m in range(len(elems)):
+                            new_ops.append(ta.cast(Op, graph.add(
+                                Release(args=[*elems[m:], *tail], at=op.at, state=op.state),
+                            )))
+                    else:
+                        new_args: list[Value] = []
+                        for a in op.args:
+                            if a is bt:
+                                new_args.extend(elems)
+                            else:
+                                new_args.append(a)
+                        op.args = new_args
+                        new_ops.append(op)
+            kb.ops = new_ops
+
+        repl_state: dict[Value, Value] = {vsi: vti}
+        for holder in vsi_holders:
+            if holder.state is not None:
+                holder.state = holder.state.replaced(repl_state)
         return True
 
     @staticmethod

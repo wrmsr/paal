@@ -19,11 +19,12 @@ def default_passes() -> ta.Sequence[Pass]:
     return (
         FoldConstants(),
         SimplifyCfg(),
-        EliminateGuards(),
         OptimizeRefcounts(),
+        EliminateGuards(),
         ForwardLoads(),
         EscapeAnalysis(),
         OptimizeRefcounts(),
+        EliminateGuards(),
         HoistInvariants(),
         FoldConstants(),
         SimplifyCfg(),

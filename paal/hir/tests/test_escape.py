@@ -850,3 +850,248 @@ def test_varargs_pool_list_subclass_and_tuple_rebuild() -> None:
             assert type(res_l2) is _TestListSubclass and res_l2 == [999, 7]
         finally:
             del _TestListSubclass.__init__
+
+
+def test_virtual_range_and_reversed_iters(monkeypatch) -> None:
+    monkeypatch.setattr(testing, 'REFS_CALLS', 4)
+
+    def range_1_2_3(a: int, b: int, step: int) -> tuple[int, int, int, int]:
+        s1 = 0
+        for i in range(b):
+            s1 += i
+        s2 = 0
+        for i in range(a, b):
+            s2 += i * 2
+        s3 = 0
+        for i in range(b - 1, -1, -1):
+            s3 = s3 * 3 + i
+        sdyn = 0
+        for i in range(a, b, step):
+            sdyn += i
+        return (s1, s2, s3, sdyn)
+
+    def nested_range_and_unused(n: int, m: int) -> int:
+        total = 0
+        for i in range(n):
+            for j in range(m - 1, -1, -2):
+                total += i + j
+        cnt = 0
+        for _ in range(n):
+            cnt += 1
+        return total + cnt
+
+    def range_deopt_and_break(xs: list[object]) -> int:
+        total = 0
+        for i in range(len(xs) - 1, -1, -1):
+            v = xs[i]
+            if v == -99:
+                break
+            total = total + v  # type: ignore[operator]
+        return total
+
+    def reversed_list_and_tuple(xs: ta.Sequence[int]) -> list[int]:
+        out: list[int] = []
+        for x in reversed(xs):
+            out.append(x * 2)
+        return out
+
+    def reversed_shrink_list(xs: list[int]) -> list[int]:
+        out: list[int] = []
+        for x in reversed(xs):
+            out.append(x)
+            if x == 40:
+                xs.pop()
+                xs.pop()
+        return out
+
+    def reversed_deopt_mid_loop(xs: list[object]) -> int:
+        total = 0
+        for x in reversed(xs):
+            total = total + x  # type: ignore[operator]
+        return total
+
+    check(
+        range_1_2_3,
+        [(1, 6, 2), (0, 5, 1), (3, 1, 1), (5, 0, -2)],
+        [(0, 4, -1), (0, 4, 0), (1, 10, 3)],
+    )
+    check(nested_range_and_unused, [(4, 5), (0, 3), (3, 0)], [(5, 6), (2, 1)])
+    check(
+        range_deopt_and_break,
+        [([1, 2, 3, 4],), ([10, -99, 3, 4],), ([],)],
+        [([1, 2.5, 3, 4],)],
+    )
+    check(
+        reversed_list_and_tuple,
+        [([1, 2, 3],), ((10, 20, 30),), ([],), ((),)],
+        [([7],), ((9,),)],
+    )
+    check(
+        reversed_shrink_list,
+        [lambda: ([10, 20, 30, 40],), lambda: ([1, 2, 3],)],
+        [lambda: ([],)],
+    )
+    check(
+        reversed_deopt_mid_loop,
+        [([1, 2, 3, 4],)],
+        [([1, 2.5, 3, 4],)],
+    )
+
+    with hir_session():
+        drive(range_1_2_3, [(1, 6, 2), (0, 5, 1)])
+        gr = graph_of(range_1_2_3)
+        assert gr.count('VirtualRangeIter') == 4 and 'RangeIdx' in gr, gr
+        assert 'GetIter range' not in gr, gr
+
+        drive(nested_range_and_unused, [(4, 5), (3, 4)])
+        gn = graph_of(nested_range_and_unused)
+        assert gn.count('VirtualRangeIter') == 3 and 'GetIter range' not in gn, gn
+
+        drive(reversed_list_and_tuple, [([1, 2, 3],), ((4, 5),)])
+        grv = graph_of(reversed_list_and_tuple)
+        assert 'VirtualSeqIter rev' in grv and 'Call ' not in grv, grv
+
+        class _PeekFrameOnDelRange:
+            def __init__(self, tag: int) -> None:
+                super().__init__()
+                self.tag = tag
+
+            def __del__(self) -> None:
+                _ = sys._getframe(1)
+
+        def range_dtor_deopt(n: int) -> int:
+            total = 0
+            for i in range(n - 1, -1, -2):
+                obj = _PeekFrameOnDelRange(i)
+                total += obj.tag
+            return total
+
+        drive(range_dtor_deopt, [(6,), (5,)])
+        assert range_dtor_deopt(7) == 6 + 4 + 2 + 0
+
+        def rev_dtor_deopt(xs: list[int]) -> int:
+            total = 0
+            for x in reversed(xs):
+                obj = _PeekFrameOnDelRange(x)
+                total += obj.tag
+            return total
+
+        drive(rev_dtor_deopt, [([1, 2, 3],), ([4, 5],)])
+        assert rev_dtor_deopt([10, 20, 30]) == 60
+
+
+def test_virtual_tuple_iter_forward_reversed_nested_deopt_and_unwind() -> None:
+    """
+    Escape-analyzed `VirtualTupleIter` (`for r in (a0, a1):`, `for x in (a, b, c, d):`, `reversed((a, b))`, nested
+    pairs): eliminates `BuildTuple` + `PyTupleIterObject` allocation while staying exact across mid-loop deopts,
+    early return/break, caught/uncaught exceptions, and `except AttributeError:` landings.
+    """
+
+    class Pair:
+        def __init__(self, x: int, y: int) -> None:
+            self.x = x
+            self.y = y
+
+    class Holder:
+        def __init__(self, a: Pair, b: Pair) -> None:
+            self.a = a
+            self.b = b
+
+    def sum_pairs(h: Holder) -> int:
+        total = 0
+        for p in (h.a, h.b):
+            for v in (p.x, p.y):
+                total += v
+        return total
+
+    def rev_and_arity(a: int, b: int, c: int, d: int) -> int:
+        acc = 0
+        for x in (a,):
+            acc += x
+        for x in reversed((b, c)):
+            acc = acc * 10 + x
+        for x in (a, b, c, d):
+            acc += x
+        return acc
+
+    def deopt_and_return(a: object, b: object, c: object, stop_on: object) -> int:
+        total = 0
+        for x in (a, b, c):
+            if x == stop_on:
+                return total + 100
+            total = total + x  # type: ignore[operator]
+        return total
+
+    def raise_in_tuple_iter(a: list[int], b: list[int], boom: bool) -> int:
+        total = 0
+        for xs in (a, b):
+            if boom and xs is b:
+                raise RuntimeError('tuple-iter-boom')
+            total += len(xs)
+        return total
+
+    def caught_and_landing_in_tuple_iter(a: object, b: object) -> int:
+        total = 0
+        try:
+            for obj in (a, b):
+                try:
+                    total += obj.x  # type: ignore[attr-defined]
+                except AttributeError:
+                    total += 7
+                if total > 50:
+                    raise ValueError('too-big')
+        except ValueError:
+            return -total
+        return total
+
+    h1 = Holder(Pair(1, 2), Pair(3, 4))
+    h2 = Holder(Pair(10, 20), Pair(30, 40))
+
+    check(sum_pairs, [(h1,), (h2,)], [(Holder(Pair(-5, 6), Pair(7, -8)),)])
+    check(rev_and_arity, [(1, 2, 3, 4), (5, 6, 7, 8)], [(0, 9, 1, 2)])
+    check(
+        deopt_and_return,
+        [(1, 2, 3, 99), (4, 5, 6, 5)],
+        [(1, 2.5, 3, 99), (1, 2, 3.5, 99)],
+    )
+    check(
+        raise_in_tuple_iter,
+        [([1, 2], [3, 4, 5], False)],
+        [([1], [2, 3], True)],
+    )
+    check(
+        caught_and_landing_in_tuple_iter,
+        [(Pair(1, 2), Pair(3, 4))],
+        [(Pair(1, 2), object()), (Pair(30, 1), Pair(30, 1))],
+    )
+
+    with hir_session():
+        drive(sum_pairs, [(h1,), (h2,)])
+        gs = graph_of(sum_pairs)
+        assert gs.count('VirtualTupleIter 2') == 2, gs
+        assert 'BuildTuple' not in gs and 'GetIter' not in gs, gs
+        assert sum_pairs(h2) == 100
+
+        drive(rev_and_arity, [(1, 2, 3, 4), (5, 6, 7, 8)])
+        gr = graph_of(rev_and_arity)
+        assert 'VirtualTupleIter 1' in gr and 'VirtualTupleIter rev 2' in gr and 'VirtualTupleIter 4' in gr, gr
+        assert 'BuildTuple' not in gr, gr
+        assert rev_and_arity(1, 2, 3, 4) == (((1 * 10 + 3) * 10 + 2) + 10)
+
+        # Mid-loop deopt via `__del__` frame inspection materializes a real tuple iterator cleanly.
+        class _PeekDel:
+            def __init__(self, tag: int) -> None:
+                self.tag = tag
+
+            def __del__(self) -> None:
+                _ = sys._getframe(1)
+
+        def dtor_deopt(a: int, b: int, c: int) -> int:
+            total = 0
+            for x in (a, b, c):
+                obj = _PeekDel(x)
+                total += obj.tag
+            return total
+
+        drive(dtor_deopt, [(1, 2, 3), (4, 5, 6)])
+        assert dtor_deopt(10, 20, 30) == 60

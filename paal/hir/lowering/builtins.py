@@ -14,6 +14,8 @@ from ..ir.ops import AbcToken
 from ..ir.ops import AllocInstance
 from ..ir.ops import ArrayDoubleItem
 from ..ir.ops import ArrayIntItem
+from ..ir.ops import BoolBitop
+from ..ir.ops import BoolToInt
 from ..ir.ops import BoxBool
 from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildList
@@ -26,20 +28,33 @@ from ..ir.ops import Contains
 from ..ir.ops import CopyFreeVars
 from ..ir.ops import DictGet
 from ..ir.ops import DictItem
+from ..ir.ops import DictPop
+from ..ir.ops import FloatNeg
 from ..ir.ops import GuardCell
 from ..ir.ops import GuardEmptyDict
 from ..ir.ops import GuardFieldIs
 from ..ir.ops import GuardListOrTuple
+from ..ir.ops import GuardNonNull
 from ..ir.ops import GuardTupleLen
+from ..ir.ops import IntArithObj
+from ..ir.ops import IntBitCount
+from ..ir.ops import IntBitLength
 from ..ir.ops import IntBitop
+from ..ir.ops import IntCompareObj
+from ..ir.ops import IntUnary
 from ..ir.ops import Item
 from ..ir.ops import Length
 from ..ir.ops import ListAppend
 from ..ir.ops import ListExtend
+from ..ir.ops import ListRepeat
 from ..ir.ops import ListSlice
 from ..ir.ops import MakeGen1
 from ..ir.ops import Null
+from ..ir.ops import SetAdd
+from ..ir.ops import SetBinop
+from ..ir.ops import SetDiscard
 from ..ir.ops import SetFuncAttr
+from ..ir.ops import SetIsDisjoint
 from ..ir.ops import StoreArrayDouble
 from ..ir.ops import StoreArrayInt
 from ..ir.ops import StoreDictItem
@@ -51,6 +66,7 @@ from ..ir.ops import Truth
 from ..ir.ops import Tuple2Eq
 from ..ir.ops import TupleEqual
 from ..ir.ops import TupleItem
+from ..ir.ops import UnboxIntIndex
 from ..ir.ops import UnpackItem
 from ..ir.ops import UnpackList
 from .rules import Emitter
@@ -362,6 +378,19 @@ def _dict_get(e: Emitter, op: DictGet) -> MirValue | None:
     return b.sr_steal(item)
 
 
+@lowers(DictPop)
+def _dict_pop(e: Emitter, op: DictPop) -> MirValue | None:
+    b = e.b
+    def_arg: MirValue = e.obj(op.args[2]) if op.has_default else MirConst(0)
+    val = check.not_none(b.call(
+        e.helper('paal_dict_pop_pure'),
+        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1])), (Ty.L, def_arg)],
+        ty=Ty.L,
+    ))
+    e.must(b.cmp('cnel', val, 0, ty=Ty.W), check.not_none(op.state))
+    return b.sr_steal(val)
+
+
 @lowers(Contains)
 def _contains(e: Emitter, op: Contains) -> MirValue | None:
     b = e.b
@@ -530,6 +559,47 @@ def _store_array_int(e: Emitter, op: StoreArrayInt) -> MirValue | None:
 
 
 _INT_BITOP_KINDS: dict[str, int] = {'and': 0, 'or': 1, 'xor': 2, 'lshift': 3, 'rshift': 4}
+_INT_ARITH_KINDS: dict[str, int] = {'add': 0, 'sub': 1, 'mul': 2, 'floordiv': 3, 'mod': 4}
+_INT_UNARY_KINDS: dict[str, int] = {'neg': 0, 'invert': 1}
+_SET_BINOP_KINDS: dict[str, int] = {
+    'or': 0, 'and': 1, 'sub': 2, 'xor': 3, 'ior': 4, 'iand': 5, 'isub': 6, 'ixor': 7,
+}
+_PY_CMP_OPS: dict[str, int] = {'lt': 0, 'le': 1, 'eq': 2, 'ne': 3, 'gt': 4, 'ge': 5}
+_MIR_INT_CMPS: dict[str, str] = {
+    'lt': 'csltl', 'le': 'cslel', 'eq': 'ceql', 'ne': 'cnel', 'gt': 'csgtl', 'ge': 'csgel',
+}
+_COMPACT_INT_LIMIT = _LONG['compact_value_limit']
+
+
+@lowers(GuardNonNull)
+def _guard_non_null(e: Emitter, op: GuardNonNull) -> MirValue | None:
+    b = e.b
+    e.must(b.cmp('cnel', e.val(op.args[0]), _OBJ.stackref_null, ty=Ty.W), check.not_none(op.state))
+    return None
+
+
+@lowers(UnboxIntIndex)
+def _unbox_int_index(e: Emitter, op: UnboxIntIndex) -> MirValue | None:
+    b = e.b
+    state = check.not_none(op.state)
+    obj = e.obj(op.args[0])
+    if op.cls is None:
+        tp = b.load(b.add(obj, _OBJ.ob_type_offset), ty=Ty.L)
+        unbox, check_sub = e.cont(), e.cont(cold=True)
+        b.jnz(b.cmp('ceql', tp, _LONG['int_type_addr'], ty=Ty.W), unbox, check_sub)
+        b.block(check_sub, cold=True)
+        ok = check.not_none(b.call(e.helper('paal_is_plain_int_index'), [(Ty.L, tp)], ty=Ty.W))
+        e.must(ok, state)
+        b.jmp(unbox)
+        b.block(unbox)
+    else:
+        tp = b.load(b.add(obj, _OBJ.ob_type_offset), ty=Ty.L)
+        e.must(b.cmp('ceql', tp, id(op.cls), ty=Ty.W), state)
+    tag = b.load(b.add(obj, _LONG['tag_offset']), ty=Ty.L)
+    e.must(b.cmp('cultl', tag, _LONG['both_compact_limit'], ty=Ty.W), state)
+    digit = b.load_u32(b.add(obj, _LONG['digit_offset']))
+    sign = b.sub(1, b.and_(tag, _LONG['sign_mask']))
+    return b.mul(sign, digit)
 
 
 @lowers(IntBitop)
@@ -542,6 +612,184 @@ def _int_bitop(e: Emitter, op: IntBitop) -> MirValue | None:
     ))
     e.must(b.cmp('cnel', res, 0, ty=Ty.W), check.not_none(op.state))
     return b.sr_steal(res)
+
+
+@lowers(IntArithObj)
+def _int_arith_obj(e: Emitter, op: IntArithObj) -> MirValue | None:
+    b = e.b
+    res = check.not_none(b.call(
+        e.helper('paal_int_arith'),
+        [(Ty.W, MirConst(_INT_ARITH_KINDS[op.op])), (Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
+        ty=Ty.L,
+    ))
+    e.must(b.cmp('cnel', res, 0, ty=Ty.W), check.not_none(op.state))
+    return b.sr_steal(res)
+
+
+@lowers(IntBitLength)
+def _int_bit_length(e: Emitter, op: IntBitLength) -> MirValue | None:
+    b = e.b
+    if op.unboxed:
+        return check.not_none(b.call(e.helper('paal_i64_bit_length'), [(Ty.L, e.val(op.args[0]))], ty=Ty.L))
+    res = check.not_none(b.call(e.helper('paal_int_bit_length'), [(Ty.L, e.obj(op.args[0]))], ty=Ty.L))
+    e.must(b.cmp('csgel', res, 0, ty=Ty.W), check.not_none(op.state))
+    return res
+
+
+@lowers(IntBitCount)
+def _int_bit_count(e: Emitter, op: IntBitCount) -> MirValue | None:
+    b = e.b
+    if op.unboxed:
+        return check.not_none(b.call(e.helper('paal_i64_bit_count'), [(Ty.L, e.val(op.args[0]))], ty=Ty.L))
+    res = check.not_none(b.call(e.helper('paal_int_bit_count'), [(Ty.L, e.obj(op.args[0]))], ty=Ty.L))
+    e.must(b.cmp('csgel', res, 0, ty=Ty.W), check.not_none(op.state))
+    return res
+
+
+@lowers(SetAdd)
+def _set_add(e: Emitter, op: SetAdd) -> MirValue | None:
+    b = e.b
+    ok = check.not_none(b.call(
+        e.helper('paal_set_add_pure'), [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))], ty=Ty.W))
+    e.must(ok, check.not_none(op.state))
+    return None
+
+
+@lowers(SetDiscard)
+def _set_discard(e: Emitter, op: SetDiscard) -> MirValue | None:
+    b = e.b
+    ok = check.not_none(b.call(
+        e.helper('paal_set_discard_pure'),
+        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1])), (Ty.L, e.scratch)],
+        ty=Ty.W,
+    ))
+    e.must(ok, check.not_none(op.state))
+    return b.load(e.scratch, ty=Ty.L)
+
+
+@lowers(SetBinop)
+def _set_binop(e: Emitter, op: SetBinop) -> MirValue | None:
+    b = e.b
+    res = check.not_none(b.call(
+        e.helper('paal_set_binop_pure'),
+        [(Ty.W, MirConst(_SET_BINOP_KINDS[op.op])), (Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
+        ty=Ty.L,
+    ))
+    e.must(b.cmp('cnel', res, 0, ty=Ty.W), check.not_none(op.state))
+    return b.sr_steal(res)
+
+
+@lowers(SetIsDisjoint)
+def _set_isdisjoint(e: Emitter, op: SetIsDisjoint) -> MirValue | None:
+    b = e.b
+    rc = check.not_none(b.call(
+        e.helper('paal_set_isdisjoint_pure'),
+        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
+        ty=Ty.W,
+    ))
+    e.must(b.cmp('csgew', rc, 0, ty=Ty.W), check.not_none(op.state))
+    return rc
+
+
+@lowers(ListRepeat)
+def _list_repeat(e: Emitter, op: ListRepeat) -> MirValue | None:
+    b = e.b
+    res = check.not_none(b.call(
+        e.helper('paal_list_repeat'),
+        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.val(op.args[1]))],
+        ty=Ty.L,
+    ))
+    e.must(b.cmp('cnel', res, 0, ty=Ty.W), check.not_none(op.state))
+    return b.sr_steal(res)
+
+
+@lowers(IntUnary)
+def _int_unary(e: Emitter, op: IntUnary) -> MirValue | None:
+    b = e.b
+    res = check.not_none(b.call(
+        e.helper('paal_int_unary'),
+        [(Ty.W, MirConst(_INT_UNARY_KINDS[op.op])), (Ty.L, e.obj(op.args[0]))],
+        ty=Ty.L,
+    ))
+    e.must(b.cmp('cnel', res, 0, ty=Ty.W), check.not_none(op.state))
+    return b.sr_steal(res)
+
+
+@lowers(FloatNeg)
+def _float_neg(e: Emitter, op: FloatNeg) -> MirValue | None:
+    b = e.b
+    return b.from_bits(b.xor(b.bits(e.val(op.args[0])), -(1 << 63)))
+
+
+@lowers(BoolBitop)
+def _bool_bitop(e: Emitter, op: BoolBitop) -> MirValue | None:
+    b = e.b
+    lv, rv = e.val(op.args[0]), e.val(op.args[1])
+    if op.op == 'and':
+        return b.and_(lv, rv, ty=Ty.W)
+    if op.op == 'or':
+        return b.or_(lv, rv, ty=Ty.W)
+    return b.xor(lv, rv, ty=Ty.W)
+
+
+@lowers(BoolToInt)
+def _bool_to_int(e: Emitter, op: BoolToInt) -> MirValue | None:
+    return e.b.extuw(e.val(op.args[0]))
+
+
+@lowers(IntCompareObj)
+def _int_compare_obj(e: Emitter, op: IntCompareObj) -> MirValue | None:
+    b = e.b
+    state = check.not_none(op.state)
+    home = e.meet
+    slow, done = e.cont(cold=True), e.cont()
+
+    def _inline_unbox(arg: object, hint_cls: type | None) -> MirValue:
+        if (
+                isinstance(arg, Const) and isinstance(arg.obj, int) and
+                -_COMPACT_INT_LIMIT < int(arg.obj) < _COMPACT_INT_LIMIT
+        ):
+            return MirConst(int(arg.obj))
+        obj = e.obj(arg)  # type: ignore[arg-type]
+        tp = b.load(b.add(obj, _OBJ.ob_type_offset), ty=Ty.L)
+        check_tag = e.cont()
+        if hint_cls is None or hint_cls is int:
+            b.jnz(b.cmp('ceql', tp, _LONG['int_type_addr'], ty=Ty.W), check_tag, slow)
+        else:
+            ok_tp = b.or_(
+                b.cmp('ceql', tp, id(hint_cls), ty=Ty.W),
+                b.cmp('ceql', tp, _LONG['int_type_addr'], ty=Ty.W),
+                ty=Ty.W,
+            )
+            b.jnz(ok_tp, check_tag, slow)
+        b.block(check_tag)
+        tag = b.load(b.add(obj, _LONG['tag_offset']), ty=Ty.L)
+        extract = e.cont()
+        b.jnz(b.cmp('cultl', tag, _LONG['both_compact_limit'], ty=Ty.W), extract, slow)
+        b.block(extract)
+        digit = b.load_u32(b.add(obj, _LONG['digit_offset']))
+        sign = b.sub(1, b.and_(tag, _LONG['sign_mask']))
+        return b.mul(sign, digit)
+
+    va = _inline_unbox(op.args[0], op.cls_l)
+    vb = _inline_unbox(op.args[1], op.cls_r)
+    if isinstance(va, MirConst) and isinstance(vb, MirConst):
+        va = b.copy(va)
+    b.store(b.cmp(_MIR_INT_CMPS[op.cond], va, vb, ty=Ty.W), home, ty=Ty.W)
+    b.jmp(done)
+
+    b.block(slow, cold=True)
+    rc = check.not_none(b.call(
+        e.helper('paal_int_cmp'),
+        [(Ty.W, MirConst(_PY_CMP_OPS[op.cond])), (Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
+        ty=Ty.W,
+    ))
+    e.must(b.cmp('csgew', rc, 0, ty=Ty.W), state)
+    b.store(rc, home, ty=Ty.W)
+    b.jmp(done)
+
+    b.block(done)
+    return b.load(home, ty=Ty.W)
 
 
 def _steal_ref(e: Emitter, arg: object, owned: bool) -> MirValue:

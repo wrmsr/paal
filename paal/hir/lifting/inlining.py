@@ -74,6 +74,7 @@ from .tracking import NotInlinedError
 from .tracking import State
 from .tracking import TypeFact
 from .tracking import fixed_type
+from .tracking import may_be_null
 
 
 if ta.TYPE_CHECKING:
@@ -142,6 +143,8 @@ _SPECULATED = frozenset({
     'BUILD_MAP',
     'LIST_EXTEND',
     'TO_BOOL',
+    'UNARY_INVERT',
+    'UNARY_NEGATIVE',
     'UNPACK_SEQUENCE',
 })
 
@@ -243,6 +246,8 @@ class Inliner:
         blocks_mark = len(self._lf.graph.blocks)
         saved_types = dict(st.types)
         if cal.kind == 'function':
+            if not isinstance(recv, Null) and may_be_null(recv, st):
+                return False
             nparams = nargs if isinstance(recv, Null) else nargs + 1
             self._lf.emit_at(GuardIs(args=[callee], obj=fn, state=self._lf.frame_state(instr)))
             self._lf.pin(fn)
@@ -292,6 +297,8 @@ class Inliner:
         obj = callee.obj
         if type(obj) is types.FunctionType:
             # (callable, self or nothing, the arguments: with a self - a method read off its receiver - it is the first)
+            if not isinstance(recv, Null) and may_be_null(recv, st):
+                return False
             nparams = nargs if isinstance(recv, Null) else nargs + 1
             if self._lf.call_splice_function(instr, obj, nparams, nargs + 2):
                 return True
@@ -329,6 +336,8 @@ class Inliner:
             return self._splice_profiled_call(instr, callee, recv, nargs, nargs + 3, kwnames=kwnames_v.obj)
         obj = callee.obj
         if type(obj) is types.FunctionType:
+            if not isinstance(recv, Null) and may_be_null(recv, st):
+                return False
             nparams = nargs if isinstance(recv, Null) else nargs + 1
             return (
                 self._lf.call_splice_function(instr, obj, nparams, nargs + 3, kwnames=kwnames_v.obj) or

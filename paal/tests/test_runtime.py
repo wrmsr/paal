@@ -205,3 +205,54 @@ def test_a_tier_up_dropped_with_its_sessions_queue_is_made_again() -> None:
         md = drive_to_optimized(f, 1, timeout=30.0)
         assert md.get('kind') == 'hir'
         assert f(1) == 2
+
+
+def test_in_flight_tier_up_deduplicates_and_preserves_explicit_requeue() -> None:
+    if not _native():
+        pytest.skip('no native backend for this arch')
+
+    from ..runtime import _RUNTIME  # noqa: PLC0415
+    from ..runtime import configure_runtime  # noqa: PLC0415
+
+    def g(a):  # noqa: ANN001, ANN202
+        return a + 1
+
+    configure_runtime(engine=None)
+    _rt.install(threshold=1)
+    try:
+        assert g(1) == 2
+        _rt.set_thread_disabled(True)
+        try:
+            while (taken := _rt.take_compile_request_for_worker()) is not None:
+                if taken[0] is g.__code__:
+                    assert taken[4] is False  # first compile, not tier-up
+                    _RUNTIME._compile_one(taken[0])  # noqa: SLF001
+            assert get_code_state(g)['state'] == 'READY'
+
+            # Enqueue one tier-up and take it as a worker (marks PAAL_TIER_UP_IN_FLIGHT).
+            assert _rt.request_tier_up(g.__code__) is True
+            taken = None
+            while (req := _rt.take_compile_request_for_worker()) is not None:
+                if req[0] is g.__code__:
+                    taken = req
+                    break
+            assert taken is not None and taken[4] is True
+            assert _rt.get_compile_queue_length() == 0
+
+            # Explicit request_tier_up while in-flight marks REQUEUE rather than pushing immediately.
+            assert _rt.request_tier_up(g.__code__) is True
+            assert _rt.get_compile_queue_length() == 0
+
+            # Finishing the in-flight request atomically re-enqueues the pending explicit request.
+            _rt.finish_compile_request(g.__code__)
+            req2 = _rt.take_compile_request_for_worker()
+            assert req2 is not None and req2[0] is g.__code__ and req2[4] is True
+            assert _rt.get_compile_queue_length() == 0
+
+            # Finishing without a pending explicit request leaves the queue empty.
+            _rt.finish_compile_request(g.__code__)
+            assert _rt.get_compile_queue_length() == 0
+        finally:
+            _rt.set_thread_disabled(False)
+    finally:
+        _rt.uninstall()

@@ -194,6 +194,7 @@ def current_text_stage() -> TextStage | None:
 def worker_main(inp: ta.BinaryIO, out: ta.BinaryIO) -> None:
     """The worker's loop: requests in, replies out, until the pipe closes."""
 
+    sys.setrecursionlimit(max(100_000, sys.getrecursionlimit()))
     while True:
         try:
             req = read_message(inp)

@@ -17,6 +17,8 @@ import typing as ta
 
 from ..ir.graphs import Block
 from ..ir.graphs import Branch
+from ..ir.graphs import Dispatch
+from ..ir.graphs import ForIter
 from ..ir.graphs import Graph
 from ..ir.graphs import Leave
 from ..ir.graphs import dominators
@@ -46,9 +48,12 @@ from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
 from ..ir.ops import Contains
 from ..ir.ops import CopyFreeVars
+from ..ir.ops import DeleteField
 from ..ir.ops import DictGet
 from ..ir.ops import DictItem
+from ..ir.ops import DictPop
 from ..ir.ops import Dup
+from ..ir.ops import Generic
 from ..ir.ops import GetIter
 from ..ir.ops import GuardClassVersion
 from ..ir.ops import GuardEmptyDict
@@ -56,10 +61,16 @@ from ..ir.ops import GuardFieldIs
 from ..ir.ops import GuardIs
 from ..ir.ops import GuardListOrTuple
 from ..ir.ops import GuardNoDict
+from ..ir.ops import GuardNonNull
 from ..ir.ops import GuardTupleLen
 from ..ir.ops import GuardType
 from ..ir.ops import GuardUnshadowed
+from ..ir.ops import IntArithObj
+from ..ir.ops import IntBitCount
+from ..ir.ops import IntBitLength
 from ..ir.ops import IntBitop
+from ..ir.ops import IntCompareObj
+from ..ir.ops import IntUnary
 from ..ir.ops import IsInstanceKnown
 from ..ir.ops import IsNone
 from ..ir.ops import IsSame
@@ -71,6 +82,7 @@ from ..ir.ops import IterItem
 from ..ir.ops import Length
 from ..ir.ops import ListAppend
 from ..ir.ops import ListExtend
+from ..ir.ops import ListRepeat
 from ..ir.ops import ListSlice
 from ..ir.ops import LoadClass
 from ..ir.ops import LoadField
@@ -87,7 +99,11 @@ from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
 from ..ir.ops import ResolveMethod
 from ..ir.ops import Resumed
+from ..ir.ops import SetAdd
+from ..ir.ops import SetBinop
+from ..ir.ops import SetDiscard
 from ..ir.ops import SetFuncAttr
+from ..ir.ops import SetIsDisjoint
 from ..ir.ops import StoreArrayDouble
 from ..ir.ops import StoreArrayInt
 from ..ir.ops import StoreDictItem
@@ -105,11 +121,14 @@ from ..ir.ops import TupleItem
 from ..ir.ops import TypeOf
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
+from ..ir.ops import UnboxIntIndex
 from ..ir.ops import UnboxNumber
 from ..ir.ops import UnpackItem
 from ..ir.ops import UnpackList
 from ..ir.ops import VirtualEnumIter
+from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualSeqIter
+from ..ir.ops import VirtualTupleIter
 from ..ir.ops import WeakrefGet
 from ..ir.ops import WeakrefNew
 from ..ir.reps import Rep
@@ -119,6 +138,7 @@ from ..ir.values import Value
 from ..lifting.tracking import NO_FINALIZER
 from ..lifting.tracking import fixed_type
 from .base import Pass
+from .guards import NON_CLOBBERING_TERMS
 from .guards import is_non_clobbering
 
 
@@ -136,6 +156,7 @@ _BORROWING_OPS = (
     GuardUnshadowed,
     GuardClassVersion,
     GuardNoDict,
+    GuardNonNull,
     GuardIs,
     GuardFieldIs,
     GuardListOrTuple,
@@ -143,6 +164,7 @@ _BORROWING_OPS = (
     GuardTupleLen,
     IsTypeVersion,
     UnboxInt,
+    UnboxIntIndex,
     UnboxFloat,
     UnboxNumber,
     BoolOf,
@@ -166,8 +188,19 @@ _BORROWING_OPS = (
     ArrayIntItem,
     StoreArrayInt,
     IntBitop,
+    IntArithObj,
+    IntBitLength,
+    IntBitCount,
+    IntCompareObj,
+    IntUnary,
+    SetAdd,
+    SetDiscard,
+    SetBinop,
+    SetIsDisjoint,
+    ListRepeat,
     DictItem,
     DictGet,
+    DictPop,
     Contains,
     LoadField,
     LoadGetSet,
@@ -205,11 +238,15 @@ _FRESH_OWNED_OPS = (
     CallRecord,
     DictGet,
     DictItem,
+    DictPop,
     Dup,
     GetIter,
+    IntArithObj,
     IntBitop,
+    IntUnary,
     Item,
     IterItem,
+    ListRepeat,
     ListSlice,
     LoadClass,
     LoadField,
@@ -220,6 +257,7 @@ _FRESH_OWNED_OPS = (
     MakeGen1,
     ReadGlobal,
     Resumed,
+    SetBinop,
     StrConcat,
     StrSlice,
     SwapLocal,
@@ -227,7 +265,9 @@ _FRESH_OWNED_OPS = (
     TypeOf,
     UnpackItem,
     VirtualEnumIter,
+    VirtualRangeIter,
     VirtualSeqIter,
+    VirtualTupleIter,
     WeakrefGet,
     WeakrefNew,
 )
@@ -309,6 +349,8 @@ def _op_kills_src(op: Op, src: Value, src_kind: str | tuple[str, int]) -> bool:
         return op.owned and op.args[2] is src
     if isinstance(op, (VirtualSeqIter, VirtualEnumIter)):
         return op.args[0] is src
+    if isinstance(op, VirtualTupleIter):
+        return any(a is src for a in op.args)
     if not is_non_clobbering(op):
         # Strictly SSA-owned values stay alive across clobbering ops as long as the op does not take them from
         # the caller's live frame stack or args.
@@ -397,6 +439,8 @@ class OptimizeRefcounts(Pass):
         if self._demote_and_elide_immortal(graph, order):
             changed = True
         if not graph.observed:
+            if self._mark_quiet_releases(order):
+                changed = True
             if self._eliminate_borrowed_dups(order):
                 changed = True
         return changed
@@ -544,11 +588,11 @@ class OptimizeRefcounts(Pass):
                 return True
             if isinstance(v, Const) and type(v.obj) in NO_FINALIZER:
                 return True
-            if isinstance(v, (BoxInt, BoxFloat, StrConcat, StrSlice)):
+            if isinstance(v, (BoxInt, BoxFloat, StrConcat, StrSlice, BytesConcat, IntBitop, IntArithObj, IntUnary)):
                 return True
-            return isinstance(v, Item) and v.kind is str
+            return isinstance(v, Item) and v.kind in (str, bytes)
 
-        # 1. Fixed-point over SSA definitions, Phis, and per-predecessor dominator guard facts.
+        # 1. Fixed-point over SSA definitions, Phis, non-parameter pure local slots, and dominator guard facts.
         idom = dominators(order)
         children: dict[Block, list[Block]] = {b: [] for b in order}
         for b in order[1:]:
@@ -558,7 +602,29 @@ class OptimizeRefcounts(Pass):
 
         all_phis: list[tuple[Block, Phi]] = []
         all_dups: list[Dup] = []
+        # Non-parameter local slots start NULL and can be proven NO_FINALIZER if every stored value is NO_FINALIZER.
+        local_writes: dict[int, list[tuple[Op, Value]]] = {}
+        local_reads_swaps: dict[int, list[Value]] = {}
+        unsafe_locals: set[int] = set()
+        can_infer_locals = not graph.observed and not (
+            isinstance(graph.entry.term, Dispatch) and bool(graph.entry.term.resumes)
+        )
+        local_mutating_generics = frozenset({
+            'STORE_FAST', 'STORE_FAST_LOAD_FAST', 'STORE_FAST_STORE_FAST',
+            'DELETE_FAST', 'LOAD_FAST_AND_CLEAR', 'MAKE_CELL', 'COPY_FREE_VARS',
+        })
         for b in order:
+            if (
+                    len(b.preds) == 1 and b.ops and isinstance(b.ops[0], LoadStack) and
+                    isinstance(b.preds[0].term, ForIter) and b.preds[0].term.body is b
+            ):
+                fi = b.preds[0].term
+                if fi.state.stack and b.ops[0].depth == len(fi.state.stack):
+                    it_v = fi.state.stack[-1].value
+                    if (isinstance(it_v, GetIter) and it_v.kind in (range, str, bytes)) or (
+                            it_v.type is type(iter(range(0)))
+                    ):
+                        pure_dtor.add(b.ops[0])
             for phi in b.phis:
                 if phi.rep is Rep.REF:
                     all_phis.append((b, phi))
@@ -568,6 +634,29 @@ class OptimizeRefcounts(Pass):
                     elif phi.type in NO_FINALIZER:
                         pure_dtor.add(phi)
             for op in b.ops:
+                if can_infer_locals:
+                    if isinstance(op, (StoreLocal, SwapLocal)):
+                        idx = op.index
+                        if idx >= graph.argcount:
+                            local_writes.setdefault(idx, []).append((op, op.args[0]))
+                            if isinstance(op, SwapLocal):
+                                local_reads_swaps.setdefault(idx, []).append(op)
+                    elif isinstance(op, LoadLocal) and op.index >= graph.argcount:
+                        local_reads_swaps.setdefault(op.index, []).append(op)
+                    elif isinstance(op, CopyFreeVars):
+                        for ci in range(op.base, op.base + op.count):
+                            unsafe_locals.add(ci)
+                    elif isinstance(op, Generic) and op.instr.opinfo.name in local_mutating_generics:
+                        gname = op.instr.opinfo.name
+                        if gname in ('STORE_FAST', 'DELETE_FAST', 'LOAD_FAST_AND_CLEAR', 'MAKE_CELL'):
+                            unsafe_locals.add(op.instr.oparg)
+                        elif gname == 'STORE_FAST_LOAD_FAST':
+                            unsafe_locals.add(op.instr.oparg >> 4)
+                        elif gname == 'STORE_FAST_STORE_FAST':
+                            unsafe_locals.add(op.instr.oparg >> 4)
+                            unsafe_locals.add(op.instr.oparg & 15)
+                        else:
+                            can_infer_locals = False
                 if op.rep is not Rep.REF:
                     continue
                 if isinstance(op, Dup):
@@ -581,6 +670,7 @@ class OptimizeRefcounts(Pass):
         # Compute per-block exit pure_dtor facts (dominator-inherited) so Phis whose incoming edges each prove
         # NO_FINALIZER (e.g. `Null` on one arm and `UnboxInt`-ed `int` on the other) become `pure_dtor`.
         exit_pure: dict[Block, set[Value]] = {}
+        store_pure_before: set[Op] = set()
         cur_pure: set[Value] = set()
         exit_stack: list[tuple[Block, list[Value] | None]] = [(order[0], None)]
         while exit_stack:
@@ -591,6 +681,8 @@ class OptimizeRefcounts(Pass):
                 continue
             added: list[Value] = []
             for op in b.ops:
+                if isinstance(op, (StoreLocal, SwapLocal)) and op.args[0] in cur_pure:
+                    store_pure_before.add(op)
                 if isinstance(op, GuardIs) and type(op.obj) in NO_FINALIZER:
                     for arg in (op.args[0], _strip_dup(op.args[0])):
                         if arg not in cur_pure:
@@ -606,6 +698,26 @@ class OptimizeRefcounts(Pass):
                         if arg not in cur_pure:
                             cur_pure.add(arg)
                             added.append(arg)
+                elif isinstance(op, (IntBitop, IntArithObj)):
+                    for raw_a in op.args:
+                        for arg in (raw_a, _strip_dup(raw_a)):
+                            if arg not in cur_pure:
+                                cur_pure.add(arg)
+                                added.append(arg)
+                elif isinstance(op, IntCompareObj):
+                    for raw_a, hint_c in ((op.args[0], op.cls_l), (op.args[1], op.cls_r)):
+                        if hint_c in (int, bool):
+                            for arg in (raw_a, _strip_dup(raw_a)):
+                                if arg not in cur_pure:
+                                    cur_pure.add(arg)
+                                    added.append(arg)
+                elif isinstance(op, IntUnary) or (
+                        isinstance(op, (IntBitLength, IntBitCount)) and not op.unboxed
+                ):
+                    for arg in (op.args[0], _strip_dup(op.args[0])):
+                        if arg not in cur_pure:
+                            cur_pure.add(arg)
+                            added.append(arg)
                 elif isinstance(op, ResolveMethod):
                     for arg in (op.args[1], _strip_dup(op.args[1])):
                         if arg not in cur_pure:
@@ -617,6 +729,7 @@ class OptimizeRefcounts(Pass):
             for child in reversed(children[b]):
                 exit_stack.append((child, None))
 
+        pure_locals: set[int] = set()
         while True:
             grew = False
             for dup in all_dups:
@@ -646,6 +759,16 @@ class OptimizeRefcounts(Pass):
                     ):
                         pure_dtor.add(phi)
                         grew = True
+            if can_infer_locals:
+                for idx, writes in local_writes.items():
+                    if idx in pure_locals or idx in unsafe_locals:
+                        continue
+                    if all(v in pure_dtor or wop in store_pure_before for wop, v in writes):
+                        pure_locals.add(idx)
+                        for lv in local_reads_swaps.get(idx, ()):
+                            if lv not in pure_dtor:
+                                pure_dtor.add(lv)
+                                grew = True
             if not grew:
                 break
 
@@ -691,6 +814,32 @@ class OptimizeRefcounts(Pass):
                     kept.append(op)
                     continue
                 if isinstance(op, (UnboxInt, UnboxFloat, UnboxNumber)) and not getattr(op, 'maybe_null', False):
+                    for arg in (op.args[0], _strip_dup(op.args[0])):
+                        if arg not in pure_dtor and arg not in dom_pure:
+                            dom_pure.add(arg)
+                            added_pure.append(arg)
+                    kept.append(op)
+                    continue
+                if isinstance(op, (IntBitop, IntArithObj)):
+                    for raw_a in op.args:
+                        for arg in (raw_a, _strip_dup(raw_a)):
+                            if arg not in pure_dtor and arg not in dom_pure:
+                                dom_pure.add(arg)
+                                added_pure.append(arg)
+                    kept.append(op)
+                    continue
+                if isinstance(op, IntCompareObj):
+                    for raw_a, hint_c in ((op.args[0], op.cls_l), (op.args[1], op.cls_r)):
+                        if hint_c in (int, bool):
+                            for arg in (raw_a, _strip_dup(raw_a)):
+                                if arg not in pure_dtor and arg not in dom_pure:
+                                    dom_pure.add(arg)
+                                    added_pure.append(arg)
+                    kept.append(op)
+                    continue
+                if isinstance(op, IntUnary) or (
+                        isinstance(op, (IntBitLength, IntBitCount)) and not op.unboxed
+                ):
                     for arg in (op.args[0], _strip_dup(op.args[0])):
                         if arg not in pure_dtor and arg not in dom_pure:
                             dom_pure.add(arg)
@@ -744,6 +893,159 @@ class OptimizeRefcounts(Pass):
 
         if repl:
             graph.replace(repl)
+        return changed
+
+    @staticmethod
+    def _mark_quiet_releases(order: list[Block]) -> bool:
+        """
+        Mark non-observed top-level `Release(v)` ops as `quiet=True` (non-clobbering on the hot path; hands over to
+        the interpreter if a non-scalar actually deallocates on the cold path) whenever `v` is proven backed by a
+        still-live container/field/global/source along every path from its read to its release (or is an overwritten
+        `list[int]` slot from `StoreListInt`, whose old element is an `int` closed with zero deopts by
+        `paal_close_sr_check_nofin`).
+        """
+
+        in_graph = set(order)
+        # Value -> (source_tag, backing_owner_or_None)
+        # source_tag: ('field', off) | 'tuple' | 'list' | 'list_int' | 'dict' | 'global' | ('local', idx) | 'any_mut'
+        out_backed: dict[Block, dict[Value, tuple[ta.Any, Value | None]]] = {}
+        changed = False
+
+        def kill_owner(backed: dict[Value, tuple[ta.Any, Value | None]], dead: Value) -> None:
+            dead_base = _strip_dup(dead)
+            backed.pop(dead, None)
+            stale = [
+                k for k, (_, own) in backed.items()
+                if own is not None and (own is dead or _strip_dup(own) is dead_base)
+            ]
+            for k in stale:
+                del backed[k]
+
+        def kill_local_owners(backed: dict[Value, tuple[ta.Any, Value | None]], idx: int) -> None:
+            stale = [
+                k for k, (tag, own) in backed.items()
+                if tag == ('local', idx) or (isinstance(own, (LoadLocal, MaterializeLocal)) and own.index == idx)
+            ]
+            for k in stale:
+                del backed[k]
+
+        for b in order:
+            preds = [p for p in b.preds if p in in_graph]
+            if not preds or any(p not in out_backed for p in preds):
+                backed: dict[Value, tuple[ta.Any, Value | None]] = {}
+            elif len(preds) == 1:
+                backed = dict(out_backed[preds[0]])
+            else:
+                first = out_backed[preds[0]]
+                rest = [out_backed[p] for p in preds[1:]]
+                backed = {k: v for k, v in first.items() if all(m.get(k) == v for m in rest)}
+
+            if preds and all(p in out_backed for p in preds):
+                for phi in b.phis:
+                    if phi.rep is not Rep.REF or len(phi.incoming) != len(b.preds):
+                        continue
+                    inc_ok = True
+                    has_live = False
+                    for pred, v in zip(b.preds, phi.incoming):
+                        if pred not in in_graph or v is phi:
+                            continue
+                        if isinstance(v, (Const, Null, BoxBool)):
+                            continue
+                        if v in out_backed[pred]:
+                            has_live = True
+                        else:
+                            inc_ok = False
+                            break
+                    if inc_ok and has_live:
+                        backed[phi] = ('any_mut', None)
+
+            for op in b.ops:
+                if isinstance(op, Release):
+                    if (
+                            not op.observed and not op.quiet and
+                            op.state is not None and op.state.callee is None and
+                            op.args[0] in backed
+                    ):
+                        op.quiet = True
+                        changed = True
+                    if op.quiet and not op.observed:
+                        kill_owner(backed, op.args[0])
+                    else:
+                        backed.clear()
+                    continue
+
+                if not is_non_clobbering(op):
+                    backed.clear()
+                    continue
+
+                if isinstance(op, LoadField) and op.landing is None and not op.cold_attr:
+                    backed[op] = (('field', op.offset), op.args[0])
+                elif isinstance(op, (TupleItem, LoadTupleItem)):
+                    backed[op] = ('tuple', op.args[0])
+                elif isinstance(op, Item):
+                    backed[op] = ('tuple' if op.kind is tuple else 'list', op.args[0])
+                elif isinstance(op, (DictItem, DictGet)):
+                    backed[op] = ('dict', op.args[0])
+                elif isinstance(op, ReadGlobal):
+                    backed[op] = ('global', None)
+                elif isinstance(op, Dup):
+                    src = op.args[0]
+                    if isinstance(src, (LoadLocal, MaterializeLocal)):
+                        backed[op] = (('local', src.index), src)
+                    elif src in backed:
+                        backed[op] = (backed[src][0], src)
+                elif isinstance(op, Close):
+                    kill_owner(backed, op.args[0])
+                elif isinstance(op, (StoreLocal, SwapLocal, MaterializeLocal)):
+                    kill_local_owners(backed, op.index)
+                    if isinstance(op, (StoreLocal, SwapLocal)):
+                        kill_owner(backed, op.args[0])
+                elif isinstance(op, StoreField):
+                    off = op.offset
+                    stale = [k for k, (tag, _) in backed.items() if tag in (('field', off), 'any_mut')]
+                    for k in stale:
+                        del backed[k]
+                elif isinstance(op, DeleteField):
+                    stale = [
+                        k for k, (tag, _) in backed.items()
+                        if tag == 'any_mut' or (isinstance(tag, tuple) and tag[0] == 'field')
+                    ]
+                    for k in stale:
+                        del backed[k]
+                elif isinstance(op, StoreListInt):
+                    stale = [k for k, (tag, _) in backed.items() if tag in ('list', 'any_mut')]
+                    for k in stale:
+                        del backed[k]
+                    if op.owned:
+                        kill_owner(backed, op.args[2])
+                elif isinstance(op, StoreDictItem):
+                    stale = [k for k, (tag, _) in backed.items() if tag in ('dict', 'any_mut')]
+                    for k in stale:
+                        del backed[k]
+                    if op.owned:
+                        kill_owner(backed, op.args[2])
+                elif isinstance(op, DictPop):
+                    stale = [k for k, (tag, _) in backed.items() if tag in ('dict', 'any_mut')]
+                    for k in stale:
+                        del backed[k]
+                elif isinstance(op, CallC):
+                    stale = [k for k, (tag, _) in backed.items() if tag in ('list', 'dict', 'any_mut')]
+                    for k in stale:
+                        del backed[k]
+                elif isinstance(op, (BuildTuple, BuildList)):
+                    for a, own in zip(op.args, op.owned):
+                        if own:
+                            kill_owner(backed, a)
+                elif isinstance(op, (ListAppend, SetFuncAttr)):
+                    if op.owned:
+                        kill_owner(backed, op.args[1])
+                elif isinstance(op, (VirtualSeqIter, VirtualEnumIter)):
+                    kill_owner(backed, op.args[0])
+                elif isinstance(op, VirtualTupleIter):
+                    for a in op.args:
+                        kill_owner(backed, a)
+
+            out_backed[b] = backed if isinstance(b.term, NON_CLOBBERING_TERMS) else {}
         return changed
 
     @staticmethod

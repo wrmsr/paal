@@ -32,7 +32,11 @@ from ...utils import check
 from ..ir.graphs import Graph
 from ..ir.ops import Generic
 from ..ir.ops import GuardNoFrameObject
+from ..ir.ops import GuardUnshadowed
+from ..ir.ops import IntBinary
+from ..ir.ops import LoadField
 from ..ir.ops import Release
+from ..ir.ops import UnboxInt
 from ..ir.printing import format_graph
 from ..ir.verifying import verify
 from ..lifting.calls import BUILTIN_KINDS
@@ -219,6 +223,8 @@ class Inputs:
     # the sites whose bodies are spliced in
     observed: bool = False
     despecialize: ta.AbstractSet[int] = frozenset()
+    big_ints: ta.AbstractSet[int] = frozenset()
+    managed_dict: ta.AbstractSet[int] = frozenset()
     spliced: SplicedSites = NO_SPLICED_SITES
     use_deps: bool = True
 
@@ -283,6 +289,8 @@ def made_from(
         site_plans=site_plans,
         observed=bool(md.get('observed')),
         despecialize=frozenset(md.get('despecialized', ())),
+        big_ints=frozenset(md.get('big_int_sites', ())),
+        managed_dict=frozenset(md.get('managed_dict_sites', ())),
         spliced=SplicedSites(frozenset(md.get('quiet_sites', ()))),
     )
 
@@ -306,6 +314,8 @@ def build_graph(code: types.CodeType, made: Inputs, *, passes: ta.Sequence[Pass]
             site_plans.watch_dicts == (id(dicts[0]), id(dicts[1]))
         ),
         despecialize=made.despecialize,
+        big_ints=made.big_ints,
+        managed_dict=made.managed_dict,
         spliced=made.spliced,
         recording=made.recording,
         speculates=made.tier.speculates,
@@ -418,6 +428,8 @@ def compile_code(
     # lifted as itself: `despecialize`).
     frame_guards: set[int] = set()
     site_leaves: set[int] = set()
+    int_binary_sites: set[int] = set()
+    inline_attr_sites: set[int] = set()
     for block in gen.graph.reachable():
         for op in block.ops:
             if isinstance(op, (GuardNoFrameObject, Release)):
@@ -427,6 +439,10 @@ def compile_code(
                 site_leaves.add(op.instr.offset)
             elif op.state is not None:
                 site_leaves.add(op.state.instr.offset)
+                if isinstance(op, (IntBinary, UnboxInt)) and op.state.callee is None:
+                    int_binary_sites.add(op.state.instr.offset)
+                elif isinstance(op, (LoadField, GuardUnshadowed)) and op.valid_offset > 0 and not op.managed_dict:
+                    inline_attr_sites.add(op.state.instr.offset)
     mem = _rt.CodeMemory(len(gen.machine))
     mem.write(0, gen.machine)
     mem.make_executable()
@@ -437,7 +453,7 @@ def compile_code(
     spliced_sites = tuple(sorted(gen.graph.spliced))
     recv_probe = the(Receivers)
     op_probe = the(OperandTypes)
-    arith_ops = frozenset({0, 13, 10, 23, 5, 18, 11, 24})
+    arith_ops = frozenset({0, 1, 2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 22, 23, 24, 25})
     reprof: list[tuple[int, str]] = []
     for instr in gen.graph.decoded.instrs:
         if instr.offset in gen.graph.despecialized or instr.offset in gen.graph.spliced:
@@ -469,6 +485,10 @@ def compile_code(
         'held_back': held_back,
         'observed': observed,
         'despecialized': despecialized,
+        'big_int_sites': tuple(sorted(made.big_ints)),
+        'int_binary_sites': tuple(sorted(int_binary_sites)),
+        'managed_dict_sites': tuple(sorted(made.managed_dict)),
+        'inline_attr_sites': tuple(sorted(inline_attr_sites)),
         # the sites spliced with ways out of their own; those whose ways out are no longer counted; and, in code
         # made to count their executions, which it counts (docs/81)
         'spliced_sites': spliced_sites,

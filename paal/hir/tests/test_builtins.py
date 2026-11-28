@@ -665,3 +665,367 @@ def test_int_bitwise_shift_divmod_const_slice_and_large_int_const_float() -> Non
     )
     check(const_slices, [([1, 2, 3, 4], 'hello'), ([], '')], [([9], 'a')])
     check(big_int_add, [(h0, 1.5), (h0, -10.0)], [(h0, 0.0)])
+
+
+def test_wave2a_load_fast_check_unary_bool_bitop_big_int_and_int_enum() -> None:
+    import enum as _enum  # noqa: PLC0415
+    import math as _math  # noqa: PLC0415
+
+    class OpCode(_enum.IntEnum):
+        NOP = 0
+        ADD = 1
+        CALL = 2
+        RET = 3
+
+    class WeirdCmpInt(int):
+        __hash__ = None  # type: ignore[assignment]
+
+        def __eq__(self, other: object) -> bool:
+            return False
+
+        def __lt__(self, other: object) -> bool:
+            return True
+
+    class WeirdIndexInt(int):
+        def __index__(self) -> int:
+            return 0
+
+    table = ('nop', 'add', 'call', 'ret')
+    mask64 = 0xFFFFFFFFFFFFFFFF
+    big200 = (1 << 190) | (1 << 63) | (1 << 5)
+
+    def load_fast_check_fn(flag: bool, x: int) -> int:
+        if flag:
+            y = x + 1
+        return y
+
+    def big_bit_and_unary(m: int, k: int) -> tuple[int, int, int, int]:
+        low = m & -m
+        inv = ~k
+        masked = (m ^ (1 << 63)) & mask64
+        shifted = (k << 1) | 1
+        return (low, inv, masked, shifted)
+
+    def float_neg_fn(x: float) -> tuple[float, float]:
+        y = -x
+        return (y, _math.copysign(1.0, y))
+
+    def bool_bitop_fn(a: bool, b: bool) -> tuple[bool, bool, bool]:
+        x = a & b
+        y = a | b
+        z = a ^ b
+        return (x, y, z)
+
+    def enum_and_big_cmp(op: int, big: int) -> tuple[bool, bool, bool, str]:
+        is_call = op == OpCode.CALL
+        is_lt = op < OpCode.RET
+        big_nz = big > mask64
+        name = table[op]
+        return (is_call, is_lt, big_nz, name)
+
+    def poly_index(xs: list[str], idx: int) -> str:
+        return xs[idx]
+
+    with hir_session():
+        drive(load_fast_check_fn, [(True, 3), (True, 10)])
+        glfc = graph_of(load_fast_check_fn)
+        assert 'GuardNonNull' in glfc and 'Generic LOAD_FAST_CHECK' not in glfc, glfc
+
+        drive(big_bit_and_unary, [(big200, mask64), (1 << 63, (1 << 130) + 7)])
+        gbb = graph_of(big_bit_and_unary)
+        assert 'IntBitop' in gbb and 'IntUnary' in gbb, gbb
+        assert 'Generic BINARY_OP' not in gbb and 'Generic UNARY_NEGATIVE' not in gbb, gbb
+        assert 'Generic UNARY_INVERT' not in gbb, gbb
+
+        drive(float_neg_fn, [(1.5,), (-2.25,), (0.0,), (-0.0,)])
+        gfn = graph_of(float_neg_fn)
+        assert 'FloatNeg' in gfn and 'Generic UNARY_NEGATIVE' not in gfn, gfn
+
+        drive(bool_bitop_fn, [(True, False), (True, True), (False, False)])
+        gbool = graph_of(bool_bitop_fn)
+        assert 'BoolBitop' in gbool and 'Generic BINARY_OP' not in gbool, gbool
+
+        drive(enum_and_big_cmp, [(OpCode.CALL, big200), (OpCode.ADD, mask64)])
+        ge = graph_of(enum_and_big_cmp)
+        assert 'IntCompareObj' in ge and 'UnboxIntIndex' in ge, ge
+        assert 'Generic COMPARE_OP' not in ge and 'Generic BINARY_SUBSCR' not in ge, ge
+
+        lst = ['a', 'b', 'c', 'd']
+        drive(poly_index, [(lst, 1), (lst, OpCode.CALL)])
+        gpi = graph_of(poly_index)
+        assert 'UnboxIntIndex' in gpi and 'Generic BINARY_SUBSCR' not in gpi, gpi
+
+    check(load_fast_check_fn, [(True, 1), (True, 5)], [(False, 1)])
+    check(
+        big_bit_and_unary,
+        [(big200, mask64), (1 << 63, (1 << 130) + 7), (42, -9)],
+        [(0, 0), (-big200, -mask64), (1, -(1 << 100))],
+    )
+    check(
+        float_neg_fn,
+        [(1.5,), (-2.25,), (0.0,), (-0.0,)],
+        [(float('inf'),), (float('-inf'),)],
+    )
+    check(
+        bool_bitop_fn,
+        [(True, False), (True, True), (False, False), (False, True)],
+        [(3, 5), (True, 2)],
+    )
+    check(
+        enum_and_big_cmp,
+        [(OpCode.CALL, big200), (OpCode.ADD, mask64), (OpCode.NOP, 0)],
+        [
+            (OpCode.RET, -big200),
+            (2, big200),
+            (WeirdCmpInt(2), big200),
+            (WeirdIndexInt(2), mask64),
+            (OpCode.CALL, None),
+        ],
+    )
+    lst = ['a', 'b', 'c', 'd']
+    check(
+        poly_index,
+        [(lst, 1), (lst, OpCode.CALL), (lst, OpCode.NOP)],
+        [(lst, -1), (lst, WeirdIndexInt(2)), (lst, 99), (lst, True)],
+    )
+
+
+def test_wave2b_big_int_arith_bit_methods_set_ops_list_repeat_and_tuple_keys() -> None:
+    import enum as _enum  # noqa: PLC0415
+
+    class Op(_enum.IntEnum):
+        MOV = 1
+        ADD = 2
+        CALL = 3
+
+    class CustomKey:
+        def __init__(self, v: int) -> None:
+            self.v = v
+
+        def __hash__(self) -> int:
+            return hash(self.v)
+
+        def __eq__(self, other: object) -> bool:
+            return isinstance(other, CustomKey) and self.v == other.v
+
+    mask64 = (1 << 64) - 1
+    big200 = (1 << 190) | (1 << 63) | 13
+
+    def mask_and_wrap(w: int, x: int) -> tuple[int, int, int, int]:
+        m = ((1 << (8 * w - 1)) * 2 - 1) & mask64
+        x64 = x & mask64
+        s64 = x64 - (1 << 64) if x64 >> 63 else x64
+        q = (x64 + (1 << 64)) // 7
+        r = (x64 - (1 << 64)) % 7
+        return (m, s64, q, r)
+
+    def bit_methods(m: int, small: int) -> tuple[int, int, int, int]:
+        a = m.bit_length()
+        b = m.bit_count()
+        s1 = small + 1
+        c = s1.bit_length()
+        d = s1.bit_count()
+        return (a, b, c, d)
+
+    def set_ops_fn(xs: list[int], ys: list[int]) -> tuple[int, int, int, int]:
+        s: set[int] = set()
+        for x in xs:
+            s.add(x)
+        t: set[int] = set()
+        for y in ys:
+            t.add(y)
+        u = s | t
+        d = u - t
+        sc = s.copy()
+        sc |= t
+        sc &= u
+        sc -= d
+        s.discard(xs[0] if xs else -1)
+        s.discard(99999)
+        return (len(s), len(u), len(d), len(sc))
+
+    def set_discard_loud() -> int:
+        before = _DROPPED[0]
+        obj = Loud()
+        s = {obj}
+        s.discard(obj)
+        del obj
+        return _DROPPED[0] - before
+
+    def list_repeat_fn(n: int, x: object) -> tuple[list[int], list[object], list[int]]:
+        a = [0] * n
+        b = [x] * n
+        c = n * [1, 2]
+        ac = a.copy()
+        return (ac, b, c)
+
+    def memo_tuple_keys(memo: dict[tuple[ta.Any, ...], bytes], key: tuple[ta.Any, ...], val: bytes) -> bytes | None:
+        if None in key:
+            return None
+        hit = memo.get(key)
+        if hit is not None:
+            return hit
+        memo[key] = val
+        return memo[key]
+
+    with hir_session():
+        drive(mask_and_wrap, [(8, mask64), (4, 1 << 63), (8, big200)])
+        gmw = graph_of(mask_and_wrap)
+        assert 'IntArithObj' in gmw and 'IntBitop' in gmw, gmw
+        assert 'Generic BINARY_OP' not in gmw, gmw
+
+        drive(bit_methods, [(big200, 15), (mask64, 0), (-big200, -9)])
+        gbm = graph_of(bit_methods)
+        assert 'IntBitLength obj' in gbm and 'IntBitCount obj' in gbm, gbm
+        assert 'IntBitLength i64' in gbm and 'IntBitCount i64' in gbm, gbm
+        assert 'CallC' not in gbm, gbm
+
+        drive(set_ops_fn, [([1, 2, 3, 4, 5, 6, 7, 8], [5, 6, 9, 10]), ([1, 2], [2, 3])])
+        gso = graph_of(set_ops_fn)
+        assert 'SetAdd' in gso and 'SetDiscard' in gso and 'SetBinop' in gso, gso
+        assert 'Generic BINARY_OP' not in gso, gso
+
+        drive(list_repeat_fn, [(5, None), (3, 'hi'), (0, 1)])
+        glr = graph_of(list_repeat_fn)
+        assert glr.count('ListRepeat') == 3 and 'Generic BINARY_OP' not in glr, glr
+
+        k1 = (Op.MOV, 1, (2, 1234567890123))
+        k2 = (Op.ADD, 2, None)
+        drive(memo_tuple_keys, [lambda: ({}, k1, b'ab'), lambda: ({k1: b'ab'}, k1, b'ab'), lambda: ({}, k2, b'cd')])
+        gmt = graph_of(memo_tuple_keys)
+        assert 'Contains' in gmt and 'DictGet' in gmt and 'StoreDictItem' in gmt and 'DictItem' in gmt, gmt
+        assert 'Generic STORE_SUBSCR' not in gmt and 'Generic CONTAINS_OP' not in gmt, gmt
+
+    check(
+        mask_and_wrap,
+        [(8, mask64), (4, 1 << 63), (8, big200), (1, 0)],
+        [(8, -1), (2, -big200), (8, 42)],
+    )
+    check(
+        bit_methods,
+        [(big200, 15), (mask64, 0), (-big200, -9)],
+        [(0, -1), (True, 7), (False, 0)],
+    )
+    check(
+        set_ops_fn,
+        [([1, 2, 3, 4, 5, 6, 7, 8], [5, 6, 9, 10]), ([1, 2], [2, 3]), ([], [])],
+        [([CustomKey(1), CustomKey(2)], [CustomKey(2), CustomKey(3)])],
+    )
+    check(set_discard_loud, [(), ()], [()])
+    check(
+        list_repeat_fn,
+        [(5, None), (3, 'hi'), (0, 1)],
+        [(-2, 'neg'), (4, Loud())],
+    )
+    k_custom = (Op.CALL, CustomKey(7))
+    check(
+        memo_tuple_keys,
+        [
+            lambda: ({}, (Op.MOV, 1, (2, 999999999999)), b'xy'),
+            lambda: ({(Op.MOV, 1, (2, 999999999999)): b'hit'}, (Op.MOV, 1, (2, 999999999999)), b'xy'),
+            lambda: ({}, (Op.ADD, None, (2, 1)), b'no'),
+        ],
+        [
+            lambda: ({}, k_custom, b'ck'),
+            lambda: ({k_custom: b'old'}, k_custom, b'ck'),
+            lambda: ({}, (CustomKey(1), None), b'cn'),
+        ],
+    )
+
+
+def test_wave3b_dict_pop_set_isdisjoint_and_big_const_cmp() -> None:
+    class _WeirdKey:
+        def __init__(self, v: int) -> None:
+            self.v = v
+
+        def __hash__(self) -> int:
+            return hash(self.v)
+
+        def __eq__(self, other: object) -> bool:
+            return isinstance(other, _WeirdKey) and self.v == other.v
+
+    def dict_pop_ops(d: dict[ta.Any, int], k: ta.Any, k2: ta.Any) -> tuple[int, int]:
+        a = d.pop(k, -1)
+        b = d.pop(k2)
+        return (a, b)
+
+    def dict_pop_unboxed_int(d: dict[int, int], n: int) -> int:
+        total = 0
+        for i in range(n):
+            total += d.pop(i, -1)
+        return total
+
+    def set_disjoint_fn(a: set[int] | frozenset[int], b: ta.Any) -> bool:
+        return a.isdisjoint(b)
+
+    def saturate_and_big_loop(n: int, step: int) -> tuple[int, int]:
+        cost = 0
+        for _ in range(n):
+            c = cost + step
+            cost = 0x7FFFFFFF if c > 0x7FFFFFFF else c
+        ip = (1 << 31) - 2
+        for _ in range(n):
+            ip -= 1
+        return (cost, ip)
+
+    with hir_session():
+        drive(dict_pop_ops, [lambda: ({1: 10, 2: 20}, 1, 2), lambda: ({'a': 5, 'b': 6}, 'x', 'b')])
+        gdp = graph_of(dict_pop_ops)
+        assert 'DictPop default' in gdp and 'DictPop ' in gdp, gdp
+        assert 'CallC' not in gdp, gdp
+
+        drive(dict_pop_unboxed_int, [lambda: ({0: 10, 2: 30}, 4), lambda: ({1: 5}, 3)])
+        gdpu = graph_of(dict_pop_unboxed_int)
+        assert 'DictPop default' in gdpu and 'VirtualRangeIter' in gdpu, gdpu
+
+        drive(set_disjoint_fn, [({1, 2}, {3, 4}), ({1, 2}, {2, 3})])
+        gsd = graph_of(set_disjoint_fn)
+        assert 'SetIsDisjoint' in gsd and 'CallC' not in gsd, gsd
+
+        drive(saturate_and_big_loop, [(4, 100), (5, 50)])
+        gsb = graph_of(saturate_and_big_loop)
+        assert 'IntArithObj sub' in gsb, gsb
+        # Zero deopts on the saturated > 0x7FFFFFFF comparison and big loop counter!
+        from paal import _rt  # noqa: PLC0415
+        d0 = _rt.get_code_state(saturate_and_big_loop.__code__)['deopts']
+        assert saturate_and_big_loop(5, 100) == (500, (1 << 31) - 7)
+        assert _rt.get_code_state(saturate_and_big_loop.__code__)['deopts'] == d0
+
+    check(
+        dict_pop_ops,
+        [
+            lambda: ({1: 10, 2: 20}, 1, 2),
+            lambda: ({1: 10, 2: 20}, 9, 2),
+            lambda: ({'a': 3, 'b': 4}, 'a', 'b'),
+            lambda: ({'a': 3, 'b': 4}, 'z', 'b'),
+        ],
+        [
+            lambda: ({1: 10}, 1, 99),
+            lambda: ({_WeirdKey(1): 7, _WeirdKey(2): 8}, _WeirdKey(1), _WeirdKey(2)),
+        ],
+    )
+    check(
+        dict_pop_unboxed_int,
+        [lambda: ({0: 10, 2: 30}, 4), lambda: ({}, 3)],
+        [lambda: ({1: 100}, 2)],
+    )
+    check(
+        set_disjoint_fn,
+        [
+            ({1, 2}, {3, 4}),
+            ({1, 2}, {2, 3}),
+            (set(), {1}),
+            ({1, 2}, frozenset({3})),
+            (frozenset({1, 2}), {2, 4}),
+        ],
+        [
+            ({1, 2}, [2, 3]),
+            ({1, 2}, [3, 4]),
+            ({_WeirdKey(1)}, {_WeirdKey(1)}),
+        ],
+    )
+    check(
+        saturate_and_big_loop,
+        [(4, 100), (5, 0x10000000)],
+        [(10, 0x40000000), (0, 1)],
+    )

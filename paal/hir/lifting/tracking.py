@@ -10,9 +10,16 @@ import typing as ta
 import weakref
 
 from ...utils.dataclasses import replace
+from ..ir.ops import Dup
+from ..ir.ops import LoadStack
+from ..ir.ops import Null
+from ..ir.ops import SetDiscard
+from ..ir.ops import StoreField
+from ..ir.ops import SwapLocal
 from ..ir.reps import Rep
 from ..ir.states import CalleeFrame
 from ..ir.states import FrameState
+from ..ir.values import Phi
 from ..ir.values import Value
 
 
@@ -35,11 +42,26 @@ Local: ta.TypeAlias = Value | Unbound | Safe | None  # None: not known - the fra
 NUMBERS = (Rep.INT, Rep.FLOAT)
 
 # whose values are released without running anything (no weakref support, no arbitrary-object fields)
-NO_FINALIZER = (int, float, bool, str, bytes, bytearray, complex, type(None), range)
+NO_FINALIZER = (int, float, bool, str, bytes, bytearray, complex, type(None), range, type(iter(range(0))))
 
 
 def is_pending(v: Local) -> bool:
     return isinstance(v, Value) and v.rep in NUMBERS
+
+
+def may_be_null(v: Value, st: State | None = None) -> bool:
+    """
+    Whether a stack value may hold `PyStackRef_NULL` at runtime (e.g. `Null`, an untyped `LoadStack` reloaded across
+    an `observed` release or generic instruction, or a `Phi` merging `Null` with a receiver).
+    """
+
+    while isinstance(v, Dup):
+        v = v.args[0]
+    if v.rep is not Rep.REF or v.type is not None:
+        return False
+    if st is not None and (v in st.types or v in st.ints or v in st.floats):
+        return False
+    return isinstance(v, (Null, LoadStack, Phi, SwapLocal, SetDiscard, StoreField))
 
 
 @dc.dataclass()

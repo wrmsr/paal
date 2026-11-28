@@ -30,17 +30,21 @@ from ..ir.ops import CallMapCtor
 from ..ir.ops import Const
 from ..ir.ops import DictGet
 from ..ir.ops import DictItem
+from ..ir.ops import DictPop
 from ..ir.ops import Dup
 from ..ir.ops import Generic
 from ..ir.ops import GetIter
 from ..ir.ops import GuardFieldIs
 from ..ir.ops import GuardIs
 from ..ir.ops import GuardListOrTuple
+from ..ir.ops import GuardNonNull
 from ..ir.ops import GuardType
+from ..ir.ops import IntArithObj
 from ..ir.ops import IntToFloat
 from ..ir.ops import Item
 from ..ir.ops import IterItem
 from ..ir.ops import Length
+from ..ir.ops import ListRepeat
 from ..ir.ops import LoadField
 from ..ir.ops import LoadGetSet
 from ..ir.ops import LoadLocal
@@ -50,6 +54,10 @@ from ..ir.ops import MakeBoundMethod
 from ..ir.ops import Op
 from ..ir.ops import ReadGlobal
 from ..ir.ops import Resumed
+from ..ir.ops import SetAdd
+from ..ir.ops import SetBinop
+from ..ir.ops import SetDiscard
+from ..ir.ops import SetIsDisjoint
 from ..ir.ops import StoreLocal
 from ..ir.ops import StrConcat
 from ..ir.ops import StrSlice
@@ -61,7 +69,9 @@ from ..ir.ops import UnboxInt
 from ..ir.ops import UnboxNumber
 from ..ir.ops import UnpackItem
 from ..ir.ops import VirtualEnumIter
+from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualSeqIter
+from ..ir.ops import VirtualTupleIter
 from ..ir.ops import WeakrefGet
 from ..ir.ops import WeakrefNew
 from ..ir.states import FrameState
@@ -86,9 +96,12 @@ _NON_NULL_DEFS = (
     Const,
     DictGet,
     DictItem,
+    DictPop,
     GetIter,
+    IntArithObj,
     Item,
     IterItem,
+    ListRepeat,
     LoadField,
     LoadGetSet,
     LoadStack,
@@ -96,13 +109,16 @@ _NON_NULL_DEFS = (
     MakeBoundMethod,
     ReadGlobal,
     Resumed,
+    SetBinop,
     StrConcat,
     StrSlice,
     TupleItem,
     TypeOf,
     UnpackItem,
     VirtualEnumIter,
+    VirtualRangeIter,
     VirtualSeqIter,
+    VirtualTupleIter,
     WeakrefGet,
     WeakrefNew,
 )
@@ -112,13 +128,21 @@ _PROVES_NON_NULL_ARG0 = (
     GuardType,
     GuardFieldIs,
     GuardListOrTuple,
+    GuardNonNull,
+    IntArithObj,
+    ListRepeat,
     LoadField,
     LoadTupleItem,
+    SetAdd,
+    SetBinop,
+    SetDiscard,
+    SetIsDisjoint,
     TupleItem,
     TypeOf,
     Item,
     DictItem,
     DictGet,
+    DictPop,
     GetIter,
     VirtualSeqIter,
     VirtualEnumIter,

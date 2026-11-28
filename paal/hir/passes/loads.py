@@ -24,6 +24,7 @@ from ..ir.ops import BoxInt
 from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
+from ..ir.ops import BytesConcat
 from ..ir.ops import CallC
 from ..ir.ops import CallRecord
 from ..ir.ops import Close
@@ -31,14 +32,20 @@ from ..ir.ops import Const
 from ..ir.ops import ConstInt
 from ..ir.ops import DictGet
 from ..ir.ops import DictItem
+from ..ir.ops import DictPop
 from ..ir.ops import Dup
 from ..ir.ops import GetIter
 from ..ir.ops import GuardType
+from ..ir.ops import IntArithObj
+from ..ir.ops import IntBitop
+from ..ir.ops import IntUnary
 from ..ir.ops import Item
 from ..ir.ops import IterItem
 from ..ir.ops import Length
 from ..ir.ops import ListAppend
 from ..ir.ops import ListExtend
+from ..ir.ops import ListRepeat
+from ..ir.ops import ListSlice
 from ..ir.ops import LoadClass
 from ..ir.ops import LoadField
 from ..ir.ops import LoadGetSet
@@ -50,7 +57,11 @@ from ..ir.ops import MakeGen1
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Op
 from ..ir.ops import ReadGlobal
+from ..ir.ops import Release
 from ..ir.ops import Resumed
+from ..ir.ops import SetAdd
+from ..ir.ops import SetBinop
+from ..ir.ops import SetDiscard
 from ..ir.ops import SetFuncAttr
 from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreField
@@ -63,7 +74,9 @@ from ..ir.ops import TupleItem
 from ..ir.ops import TypeOf
 from ..ir.ops import UnpackItem
 from ..ir.ops import VirtualEnumIter
+from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualSeqIter
+from ..ir.ops import VirtualTupleIter
 from ..ir.ops import WeakrefGet
 from ..ir.ops import WeakrefNew
 from ..ir.reps import Rep
@@ -86,14 +99,21 @@ _FRESH_OWNED_OPS = (
     BuildEmptyDict,
     BuildList,
     BuildTuple,
+    BytesConcat,
     CallC,
     CallRecord,
     DictGet,
     DictItem,
+    DictPop,
     Dup,
     GetIter,
+    IntArithObj,
+    IntBitop,
+    IntUnary,
     Item,
     IterItem,
+    ListRepeat,
+    ListSlice,
     LoadClass,
     LoadField,
     LoadGetSet,
@@ -110,7 +130,9 @@ _FRESH_OWNED_OPS = (
     TypeOf,
     UnpackItem,
     VirtualEnumIter,
+    VirtualRangeIter,
     VirtualSeqIter,
+    VirtualTupleIter,
     WeakrefGet,
     WeakrefNew,
 )
@@ -342,8 +364,13 @@ class ForwardLoads(Pass):
                         alive[op] = -1
                 elif isinstance(op, Close):
                     _kill_val(alive, op.args[0])
+                elif isinstance(op, Release):
+                    _kill_val(alive, op.args[0])
                 elif isinstance(op, (VirtualSeqIter, VirtualEnumIter)):
                     _kill_val(alive, op.args[0])
+                elif isinstance(op, VirtualTupleIter):
+                    for a in op.args:
+                        _kill_val(alive, a)
                 elif isinstance(op, StoreLocal):
                     _kill_local(alive, op.index)
                     val = op.args[0]
@@ -404,8 +431,12 @@ class ForwardLoads(Pass):
                 elif isinstance(op, SetFuncAttr):
                     if op.owned:
                         _kill_val(alive, op.args[1])
-                elif isinstance(op, ListExtend):
+                elif isinstance(op, (ListExtend, SetAdd, SetDiscard)):
                     mlens.clear()
+                elif isinstance(op, SetBinop):
+                    if op.op.startswith('i'):
+                        mlens.clear()
+                    alive[op] = -1
                 elif isinstance(op, StoreListInt):
                     if op.owned:
                         _kill_val(alive, op.args[2])
@@ -413,6 +444,9 @@ class ForwardLoads(Pass):
                 elif isinstance(op, StoreDictItem):
                     if op.owned:
                         _kill_val(alive, op.args[2])
+                    mlens.clear()
+                    alive[op] = -1
+                elif isinstance(op, DictPop):
                     mlens.clear()
                     alive[op] = -1
                 elif isinstance(op, CallC):

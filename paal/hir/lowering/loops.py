@@ -100,7 +100,7 @@ def for_iter(e: Emitter, step: Step) -> None:
         if step.flush is not None:
             step.flush()
         b.set_instr_ptr(step.instr.offset)
-        helper = FOR_ITER_STUB if step.kind == 'generator' and e.has_helper(FOR_ITER_STUB) else 'paal_for_iter'
+        helper = FOR_ITER_STUB if step.kind in ('generator', None) and e.has_helper(FOR_ITER_STUB) else 'paal_for_iter'
         next_o = check.not_none(b.call(e.helper(helper), [(Ty.L, e.tstate), (Ty.L, iter_ref)], ty=Ty.L))
         got, no_next = e.cont(), e.cont()
         b.jnz_nonnull(next_o, got, no_next)
@@ -165,6 +165,7 @@ def _viter_tuple_step(
         body: str,
         exhausted: str,
         enum_idx_home: Temp | None,
+        reverse: bool = False,
 ) -> None:
     b = e.b
     size = b.load(b.add(seq_obj, _OBJ.var_size_offset), ty=Ty.L)
@@ -174,7 +175,7 @@ def _viter_tuple_step(
     item = b.load(b.add(b.add(seq_obj, _OBJ.tuple_items_offset), b.mul(idx, 8)), ty=Ty.L)
     if enum_idx_home is not None:
         b.store(idx, enum_idx_home, ty=Ty.L)
-    b.store(b.add(idx, 1), idx_home, ty=Ty.L)
+    b.store(b.sub(idx, 1) if reverse else b.add(idx, 1), idx_home, ty=Ty.L)
     b.store(b.sr_new(item), next_slot, ty=Ty.L)
     b.jmp(body)
 
@@ -188,6 +189,7 @@ def _viter_list_step(
         body: str,
         exhausted: str,
         enum_idx_home: Temp | None,
+        reverse: bool = False,
 ) -> None:
     b = e.b
     owned = b.cmp('ceql', b.load(b.add(seq_obj, _OBJ.ob_tid_offset), ty=Ty.L), b.tid, ty=Ty.W)
@@ -219,7 +221,7 @@ def _viter_list_step(
     b.block(took)
     if enum_idx_home is not None:
         b.store(idx, enum_idx_home, ty=Ty.L)
-    b.store(b.add(idx, 1), idx_home, ty=Ty.L)
+    b.store(b.sub(idx, 1) if reverse else b.add(idx, 1), idx_home, ty=Ty.L)
     b.store(ref, next_slot, ty=Ty.L)
     b.jmp(body)
     b.block(slow, cold=True)
@@ -230,7 +232,7 @@ def _viter_list_step(
     b.block(slow_got, cold=True)
     if enum_idx_home is not None:
         b.store(idx, enum_idx_home, ty=Ty.L)
-    b.store(b.add(idx, 1), idx_home, ty=Ty.L)
+    b.store(b.sub(idx, 1) if reverse else b.add(idx, 1), idx_home, ty=Ty.L)
     b.store(b.sr_steal(slow_item), next_slot, ty=Ty.L)
     b.jmp(body)
     b.block(done)
@@ -248,30 +250,88 @@ def for_iter_virtual(
         exhausted: str,
         *,
         enum_idx_home: Temp | None = None,
+        reverse: bool = False,
 ) -> None:
     """
     Zero-allocation FOR_ITER for an escape-analyzed `VirtualSeqIter` / `VirtualEnumIter` (`tuple`, `list`, or
-    polymorphic `None` for `list | tuple`): reads/advances `idx_home` (promotable to a register by QBE — never
-    address-taken!) and writes the next item directly to `next_slot` without syncing the frame or checking iterator
-    uniqueness.
+    polymorphic `None` for `list | tuple`, forward or `reverse=True`): reads/advances `idx_home` (promotable to a
+    register by QBE — never address-taken!) and writes the next item directly to `next_slot` without syncing the
+    frame or checking iterator uniqueness.
     """
 
     b = e.b
     idx = b.load(idx_home, ty=Ty.L)
     if kind is tuple:
-        _viter_tuple_step(e, seq_obj, idx, idx_home, next_slot, body, exhausted, enum_idx_home)
+        _viter_tuple_step(e, seq_obj, idx, idx_home, next_slot, body, exhausted, enum_idx_home, reverse)
         return
     if kind is list:
-        _viter_list_step(e, seq_obj, idx, idx_home, next_slot, body, exhausted, enum_idx_home)
+        _viter_list_step(e, seq_obj, idx, idx_home, next_slot, body, exhausted, enum_idx_home, reverse)
         return
     check.state(kind is None, kind)
     tp = b.load(b.add(seq_obj, _OBJ.ob_type_offset), ty=Ty.L)
     is_list, is_tuple = e.cont(), e.cont()
     b.jnz(b.cmp('ceql', tp, _OBJ.list_type_addr, ty=Ty.W), is_list, is_tuple)
     b.block(is_list)
-    _viter_list_step(e, seq_obj, idx, idx_home, next_slot, body, exhausted, enum_idx_home)
+    _viter_list_step(e, seq_obj, idx, idx_home, next_slot, body, exhausted, enum_idx_home, reverse)
     b.block(is_tuple)
-    _viter_tuple_step(e, seq_obj, idx, idx_home, next_slot, body, exhausted, enum_idx_home)
+    _viter_tuple_step(e, seq_obj, idx, idx_home, next_slot, body, exhausted, enum_idx_home, reverse)
+
+
+def for_iter_virtual_tuple(
+        e: Emitter,
+        elems: list[MirValue],
+        idx_home: Temp,
+        next_slot: MirValue,
+        body: str,
+        exhausted: str,
+        *,
+        reverse: bool = False,
+) -> None:
+    """
+    Zero-allocation FOR_ITER for an escape-analyzed `VirtualTupleIter` (`1 <= k <= 4`, forward or reversed):
+    unrolled index dispatch selecting directly from SSA element stackrefs with zero tuple allocation or heap loads.
+    """
+
+    b = e.b
+    k = len(elems)
+    idx = b.load(idx_home, ty=Ty.L)
+    order = range(k - 1, -1, -1) if reverse else range(k)
+    for pos, i in enumerate(order):
+        take = e.cont()
+        nxt_chk = exhausted if pos == k - 1 else e.cont()
+        b.jnz(b.cmp('ceql', idx, i, ty=Ty.W), take, nxt_chk)
+        b.block(take)
+        b.store(i - 1 if reverse else i + 1, idx_home, ty=Ty.L)
+        b.store(b.sr_dup(elems[i]), next_slot, ty=Ty.L)
+        b.jmp(body)
+        if nxt_chk != exhausted:
+            b.block(nxt_chk)
+
+
+def for_iter_virtual_range(
+        e: Emitter,
+        cur_home: Temp,
+        rem_home: Temp,
+        step_val: MirValue,
+        range_idx_home: Temp,
+        body: str,
+        exhausted: str,
+) -> None:
+    """
+    Zero-allocation FOR_ITER for an escape-analyzed `VirtualRangeIter`: keeps `(cur, rem[, step])` in
+    QBE-promotable register allocas and hands the current unboxed int directly to `RangeIdx`.
+    """
+
+    b = e.b
+    rem = b.load(rem_home, ty=Ty.L)
+    more = e.cont()
+    b.jnz(b.cmp('csgtl', rem, 0, ty=Ty.W), more, exhausted)
+    b.block(more)
+    cur = b.load(cur_home, ty=Ty.L)
+    b.store(cur, range_idx_home, ty=Ty.L)
+    b.store(b.add(cur, step_val), cur_home, ty=Ty.L)
+    b.store(b.sub(rem, 1), rem_home, ty=Ty.L)
+    b.jmp(body)
 
 
 def _unique(e: Emitter, it: MirValue, miss: str) -> None:

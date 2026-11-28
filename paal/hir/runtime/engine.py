@@ -107,6 +107,8 @@ class Plan:
     # a frame that is looked at (the lifter's `observed`), instructions lifted as themselves
     observed: bool = False
     despecialize: frozenset[int] = frozenset()
+    big_ints: frozenset[int] = frozenset()
+    managed_dict: frozenset[int] = frozenset()
     storms: int = 0
     retiers: int = 0
     # the spliced sites whose executions this compile counts, and those whose ways out are no longer counted
@@ -164,27 +166,55 @@ class HirEngine:
             # has been read - is answered there; else the count it was attached with has run out, and it has run
             # long enough for the next tier, which is made knowing what the function's history says of it.
             plan = self._review(code, prev) if tier.speculates else None
-            if plan is None and prev.get('hints') and self._left(code, prev):
-                # Code made from the interpreter's hints has left for the interpreter: a hint was wrong. What an
-                # execution did after it left was not recorded, so what was recorded leans the hint's way - not
-                # something to make the next tier from. The same tier again, from nothing, to run - and record -
-                # for as long again.
-                # (What left may also have been a guard on the frame: whether the frame is one that is looked at
-                # is for a storm to say, not for one leave.)
-                plan = Plan(
-                    tier, hinted=False, observed=bool(prev.get('observed')), storms=prev.get('storms', 0),
-                    despecialize=frozenset(prev.get('despecialized', ())),
-                    quiet=frozenset(prev.get('quiet_sites', ())),
-                    use_deps=bool(prev.get('use_deps', True)),
-                    dep_invalidations=int(prev.get('dep_invalidations', 0)),
-                    reprofiles=int(prev.get('reprofiles', 0)),
-                )
-                self.hints['wrong'] = self.hints.get('wrong', 0) + 1
-            if plan is None and tier.then is not None and not prev.get('settled'):
+            if plan is None and not tier.speculates:
+                obs_now = bool(prev.get('observed'))
+                if not obs_now:
+                    st_now = _rt.get_code_state(code)
+                    if st_now['deopts'] - prev.get('deopts_at_compile', 0) >= STORM:
+                        before_now = prev.get('deopt_sites_at_compile', {})
+                        stormed_now = frozenset(
+                            off for off, n in st_now['deopt_sites'].items()
+                            if n - before_now.get(off, 0) >= STORM // 4
+                        )
+                        if stormed_now & frozenset(prev.get('frame_guards', ())):
+                            obs_now = True
+                if prev.get('hints') and self._left(code, prev):
+                    # Code made from the interpreter's hints has left for the interpreter: a hint was wrong. What an
+                    # execution did after it left was not recorded, so what was recorded leans the hint's way - not
+                    # something to make the next tier from. The same tier again, from nothing, to run - and record -
+                    # for as long again.
+                    # (If a frame-guard storm already happened, carry `observed=True` right away.)
+                    plan = Plan(
+                        tier, hinted=False, observed=obs_now, storms=prev.get('storms', 0),
+                        despecialize=frozenset(prev.get('despecialized', ())),
+                        big_ints=frozenset(prev.get('big_int_sites', ())),
+                        managed_dict=frozenset(prev.get('managed_dict_sites', ())),
+                        quiet=frozenset(prev.get('quiet_sites', ())),
+                        use_deps=bool(prev.get('use_deps', True)),
+                        dep_invalidations=int(prev.get('dep_invalidations', 0)),
+                        reprofiles=int(prev.get('reprofiles', 0)),
+                    )
+                    self.hints['wrong'] = self.hints.get('wrong', 0) + 1
+                elif tier.then is not None and not prev.get('settled'):
+                    plan = Plan(
+                        TIERS[tier.then],
+                        observed=obs_now,
+                        despecialize=frozenset(prev.get('despecialized', ())),
+                        big_ints=frozenset(prev.get('big_int_sites', ())),
+                        managed_dict=frozenset(prev.get('managed_dict_sites', ())),
+                        storms=prev.get('storms', 0),
+                        quiet=frozenset(prev.get('quiet_sites', ())),
+                        use_deps=bool(prev.get('use_deps', True)),
+                        dep_invalidations=int(prev.get('dep_invalidations', 0)),
+                        reprofiles=int(prev.get('reprofiles', 0)),
+                    )
+            elif plan is None and tier.then is not None and not prev.get('settled'):
                 plan = Plan(
                     TIERS[tier.then],
                     observed=bool(prev.get('observed')),
                     despecialize=frozenset(prev.get('despecialized', ())),
+                    big_ints=frozenset(prev.get('big_int_sites', ())),
+                    managed_dict=frozenset(prev.get('managed_dict_sites', ())),
                     storms=prev.get('storms', 0),
                     quiet=frozenset(prev.get('quiet_sites', ())),
                     use_deps=bool(prev.get('use_deps', True)),
@@ -216,6 +246,12 @@ class HirEngine:
         observed = bool(prev.get('observed'))
         reprofiling = frozenset(off for off, _ in prev.get('reprofile_sites', ()))
         despecialize = frozenset(prev.get('despecialized', ())) - reprofiling
+        big_ints = frozenset(prev.get('big_int_sites', ()))
+        int_binary_sites = frozenset(prev.get('reprofile_int_sites', ())) | frozenset(prev.get('int_binary_sites', ()))
+        managed_dict = frozenset(prev.get('managed_dict_sites', ()))
+        inline_attr_sites = (
+            frozenset(prev.get('reprofile_attr_sites', ())) | frozenset(prev.get('inline_attr_sites', ()))
+        )
         storms = prev.get('storms', 0)
         retiers = prev.get('retiers', 0)
         reprofiles = int(prev.get('reprofiles', 0))
@@ -228,7 +264,12 @@ class HirEngine:
         if reprofiling and isinstance(store, ProfileStore):
             for off, pname, old in prev.get('reprofile_snap', ()):
                 if store.read(pname, off) == old:
-                    despecialize |= {off}
+                    if pname == OperandTypes.name and off in int_binary_sites and off not in big_ints:
+                        big_ints |= {off}
+                    elif pname == Receivers.name and off in inline_attr_sites and off not in managed_dict:
+                        managed_dict |= {off}
+                    else:
+                        despecialize |= {off}
         # Code made to count (docs/81): each counted site's ways out, held against how often it ran. More than
         # one in KEEP_ONE_IN, and the splice is given up - the site is a call from now on. Fewer, of enough
         # executions to say, and it is kept for good: its ways out are not counted any more.
@@ -236,18 +277,27 @@ class HirEngine:
         decided: set[int] = set()
         if counts is not None:
             for site, ran in counts.items():
-                decided.add(site)
                 out = state['deopt_sites'].get(site, 0) - before.get(site, 0)
                 if out * KEEP_ONE_IN > ran:
-                    despecialize |= {site}
+                    decided.add(site)
+                    if site in inline_attr_sites and site not in managed_dict:
+                        managed_dict |= {site}
+                    else:
+                        despecialize |= {site}
                 elif ran >= COUNTED_ENOUGH:
+                    decided.add(site)
                     quiet |= {site}
+                elif ran == 0 and out == 0:
+                    counted = (*counted, site)
+                else:
+                    decided.add(site)
         if state['deopts'] - prev.get('deopts_at_compile', 0) >= STORM:
             deps = prev.get('deps')
             if deps is not None and not deps.is_valid():
                 inv = prev.get('dep_invalidations', 0) + 1
                 return Plan(
-                    tier, observed=observed, despecialize=despecialize, storms=storms, retiers=retiers,
+                    tier, observed=observed, despecialize=despecialize, big_ints=big_ints,
+                    managed_dict=managed_dict, storms=storms, retiers=retiers,
                     counted=counted, quiet=quiet, use_deps=inv <= 2, dep_invalidations=inv, reprofiles=reprofiles)
             # Its code keeps leaving: from where?
             stormed = frozenset(
@@ -260,6 +310,32 @@ class HirEngine:
                 # to count those sites, for a while, and the rest is decided when that is read (above).
                 counted = tuple(sorted(sites & frozenset(prev.get('spliced_sites', ()))))
                 sites -= frozenset(counted)
+            # IntBinary compact-range overflow on already-confirmed exact (int, int) operands: promote straight to
+            # `big_ints` (pure-C IntArithObj / IntBitop) without wasting a reprofile round or hitting MAX_REPROFILES.
+            if isinstance(store, ProfileStore) and int_binary_sites and not counted and not reprofiling:
+                direct_big: set[int] = set()
+                rp_check = RecordedProfile(store)
+                for off in sites & int_binary_sites:
+                    if off not in big_ints and rp_check.operand_types(off) == (int, int):
+                        direct_big.add(off)
+                if direct_big:
+                    big_ints |= direct_big
+                    sites -= direct_big
+                    if not sites and not frame:
+                        return Plan(
+                            tier,
+                            observed=observed,
+                            despecialize=despecialize,
+                            big_ints=big_ints,
+                            managed_dict=managed_dict,
+                            storms=storms,
+                            retiers=retiers,
+                            counted=counted,
+                            quiet=quiet,
+                            use_deps=bool(prev.get('use_deps', True)),
+                            dep_invalidations=int(prev.get('dep_invalidations', 0)),
+                            reprofiles=reprofiles,
+                        )
             reprof_map = {
                 off: pname for off, pname in prev.get('reprofilable_sites', ()) if off not in despecialize
             }
@@ -277,6 +353,10 @@ class HirEngine:
                     store.read(reprof_map[off], off) != compile_snaps[(off, reprof_map[off])]
                 )
                 give_up = sites - can_reprofile
+                promote_md = give_up & inline_attr_sites - managed_dict
+                if promote_md:
+                    managed_dict |= promote_md
+                    give_up -= promote_md
                 if give_up or frame:
                     storms += 1
                     if storms > MAX_STORMS:
@@ -291,6 +371,8 @@ class HirEngine:
                         tier,
                         observed=observed,
                         despecialize=despecialize,
+                        big_ints=big_ints,
+                        managed_dict=managed_dict,
                         storms=storms,
                         retiers=retiers,
                         counted=counted,
@@ -299,9 +381,10 @@ class HirEngine:
                         dep_invalidations=int(prev.get('dep_invalidations', 0)),
                         reprofiles=reprofiles + 1,
                     )
-                active_probes = {reprof_map[off] for off in can_reprofile}
+                reprof_receivers = any(reprof_map[off] == Receivers.name for off in can_reprofile)
                 reprofile = tuple(sorted(
-                    (off, pname) for off, pname in reprof_map.items() if pname in active_probes
+                    (off, pname) for off, pname in reprof_map.items()
+                    if off in can_reprofile or (reprof_receivers and pname == Receivers.name)
                 ))
                 reprofile_snap = tuple(
                     (off, reprof_map[off], compile_snaps.get((off, reprof_map[off]), store.read(reprof_map[off], off)))
@@ -311,6 +394,8 @@ class HirEngine:
                     tier,
                     observed=observed,
                     despecialize=despecialize,
+                    big_ints=big_ints,
+                    managed_dict=managed_dict,
                     storms=storms,
                     retiers=retiers,
                     counted=counted,
@@ -321,7 +406,11 @@ class HirEngine:
                     reprofiles=reprofiles + 1,
                     reprofile_snap=reprofile_snap,
                 )
-            if sites or frame or not (counted or decided or reprofiling):
+            promote_md_direct = sites & inline_attr_sites - managed_dict
+            if promote_md_direct:
+                managed_dict |= promote_md_direct
+                sites -= promote_md_direct
+            if sites or frame or not (counted or decided or reprofiling or promote_md_direct):
                 storms += 1
                 if storms > MAX_STORMS or (not sites and observed):
                     # nothing more a compile from a profile can do: the first tier, with nothing asked of the
@@ -332,7 +421,7 @@ class HirEngine:
                 # that nothing looked at the frame meanwhile (the lifter's `observed`). A frame an exception
                 # passes through, or one something walks the stack past, loses it every time.
                 despecialize |= sites
-                if frame or not sites:
+                if frame or not (sites or promote_md_direct):
                     observed = True
         elif counts is not None or reprofiling:
             pass  # (the count's or re-profile's time is up with no storm: read above, and re-optimized)
@@ -341,7 +430,8 @@ class HirEngine:
         else:
             retiers += 1  # (compiled again: its callees may have profiles by now)
         return Plan(
-            tier, observed=observed, despecialize=despecialize, storms=storms, retiers=retiers,
+            tier, observed=observed, despecialize=despecialize, big_ints=big_ints, managed_dict=managed_dict,
+            storms=storms, retiers=retiers,
             counted=counted, quiet=quiet, use_deps=bool(prev.get('use_deps', True)),
             dep_invalidations=int(prev.get('dep_invalidations', 0)), reprofiles=reprofiles)
 
@@ -436,6 +526,8 @@ class HirEngine:
             dicts=dicts,
             observed=plan.observed,
             despecialize=plan.despecialize | frozenset(off for off, _ in plan.reprofile),
+            big_ints=plan.big_ints,
+            managed_dict=plan.managed_dict,
             spliced=SplicedSites(plan.quiet),
             use_deps=plan.use_deps,
         )
@@ -467,6 +559,14 @@ class HirEngine:
                             'use_deps': plan.use_deps, 'dep_invalidations': plan.dep_invalidations,
                             'reprofile_sites': plan.reprofile, 'reprofiles': plan.reprofiles,
                             'reprofile_snap': plan.reprofile_snap,
+                            'reprofile_int_sites': (
+                                tuple(sorted(prev.get('int_binary_sites', ())))
+                                if plan.reprofile and prev is not None else ()
+                            ),
+                            'reprofile_attr_sites': (
+                                tuple(sorted(prev.get('inline_attr_sites', ())))
+                                if plan.reprofile and prev is not None else ()
+                            ),
                             'hints': profile.snapshot if isinstance(profile, InterpreterHints) else None},
                         direct_entries=self.direct_entries and tier.speculates,
                     )

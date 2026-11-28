@@ -20,6 +20,7 @@ paal_plan_attr_site(PyTypeObject *tp, PyObject *name);
 // Type/code introspection and compile-time fast-path planners (exposed on paal._rt).
 PyObject *paal_rt_has_generic_getattr(PyObject *module, PyObject *arg);
 PyObject *paal_rt_type_version(PyObject *module, PyObject *arg);
+PyObject *paal_rt_type_keys_overflowed(PyObject *module, PyObject *arg);
 PyObject *paal_rt_code_version(PyObject *module, PyObject *arg);
 
 PyObject *paal_rt_plan_instance_attr(PyObject *module, PyObject *args);

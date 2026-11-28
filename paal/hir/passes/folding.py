@@ -11,6 +11,7 @@ import typing as ta
 
 from ..ir.graphs import Block
 from ..ir.graphs import Branch
+from ..ir.graphs import Dispatch
 from ..ir.graphs import ForIter
 from ..ir.graphs import Graph
 from ..ir.graphs import Jump
@@ -19,6 +20,7 @@ from ..ir.graphs import dominators
 from ..ir.ops import AllocInstance
 from ..ir.ops import BoolNot
 from ..ir.ops import BoolOf
+from ..ir.ops import BoolToInt
 from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
@@ -30,6 +32,8 @@ from ..ir.ops import Const
 from ..ir.ops import ConstBool
 from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
+from ..ir.ops import DeleteField
+from ..ir.ops import DictItem
 from ..ir.ops import Dup
 from ..ir.ops import EnumIdx
 from ..ir.ops import FloatCompare
@@ -45,9 +49,12 @@ from ..ir.ops import IsTrue
 from ..ir.ops import IsTypeVersion
 from ..ir.ops import Length
 from ..ir.ops import ListAppend
+from ..ir.ops import LoadField
+from ..ir.ops import LoadLocal
 from ..ir.ops import MakeBoundMethod
 from ..ir.ops import Null
 from ..ir.ops import Op
+from ..ir.ops import RangeIdx
 from ..ir.ops import Release
 from ..ir.ops import SetFuncAttr
 from ..ir.ops import StoreDictItem
@@ -63,8 +70,10 @@ from ..ir.ops import UnboxNumber
 from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualEnumIter
+from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualTuple
+from ..ir.ops import VirtualTupleIter
 from ..ir.values import Value
 from ..lifting.tracking import IMMUTABLE_TYPES
 from .base import Pass
@@ -123,13 +132,15 @@ _NEVER_NONE_OPS = (
     VirtualEmptyDict,
     VirtualBoundMethod,
     VirtualSeqIter,
+    VirtualTupleIter,
     VirtualEnumIter,
+    VirtualRangeIter,
 )
 
 # Ops that can release, steal, or overwrite a local slot in a block (invalidates local-span Box(Unbox(x)) reuse).
 _BOX_UNBOX_BARRIER = (
     Close, Release, StoreLocal, SwapLocal, BuildTuple, BuildList, ListAppend, SetFuncAttr, StoreListInt, StoreDictItem,
-    VirtualSeqIter, VirtualEnumIter,
+    VirtualSeqIter, VirtualTupleIter, VirtualEnumIter,
 )
 
 # Pure, side-effect-free, non-owning ops that can be removed when they have zero uses.
@@ -139,11 +150,13 @@ _DEAD_PURE = (
     ConstFloat,
     ConstBool,
     Null,
+    LoadLocal,
     IsSame,
     IsNone,
     IsTrue,
     IsTypeVersion,
     BoolNot,
+    BoolToInt,
     IntCompare,
     FloatCompare,
     IntToFloat,
@@ -151,6 +164,7 @@ _DEAD_PURE = (
     VirtualEmptyDict,
     VirtualBoundMethod,
     EnumIdx,
+    RangeIdx,
 )
 
 
@@ -359,13 +373,18 @@ class FoldConstants(Pass):
                         new_ops.append(ta.cast(Op, folded))
                     elif isinstance(a, BoolNot):
                         folded = a.args[0]
+                elif isinstance(op, BoolToInt):
+                    a = op.args[0]
+                    if isinstance(a, ConstBool):
+                        folded = graph.add(ConstInt(value=1 if a.value else 0))
+                        new_ops.append(ta.cast(Op, folded))
                 elif isinstance(op, IntBinary):
                     a, c = op.args
                     if isinstance(a, ConstInt) and isinstance(c, ConstInt):
                         can_fold = (
                             (op.op != 'lshift' or 0 <= c.value < 31) and
                             (op.op != 'rshift' or 0 <= c.value < 63) and
-                            (op.op not in ('floordiv', 'mod') or (a.value >= 0 and c.value > 0))
+                            (op.op not in ('floordiv', 'mod') or c.value > 0)
                         )
                         if can_fold:
                             res = _INT_ARITH[op.op](a.value, c.value)
@@ -512,7 +531,8 @@ class FoldConstants(Pass):
             graph.replace(repl)
             repl.clear()
 
-        # 3. Prune constant branches (preserving synthetic `resumed` keep-alive edges)
+        # 3. Prune constant branches and jump-thread empty `phi(ConstBool) -> Branch` joins
+        #    (preserving synthetic `resumed` keep-alive edges and Dispatch/Landing entry blocks).
         pruned_cfg = False
         for b in order:
             term = b.term
@@ -528,8 +548,87 @@ class FoldConstants(Pass):
                 changed = True
         if pruned_cfg:
             _prune_dead_preds(graph)
+            order = graph.reachable()
+
+        if self._thread_bool_phis(graph, order, resumed):
+            changed = True
 
         return changed
+
+    @staticmethod
+    def _thread_bool_phis(graph: Graph, order: list[Block], resumed: set[Block]) -> bool:
+        """
+        Thread `Jump -> empty block with single phi(ConstBool, ...) -> Branch(phi)` directly to `then`/`orelse`
+        (e.g. polymorphic `TO_BOOL` joins before `if obj:`), exposing dominated `LoadField` / `GuardType` reuse.
+        """
+
+        protected: set[Block] = set(resumed)
+        protected.add(graph.entry)
+        for b in order:
+            if isinstance(b.term, Dispatch):
+                protected.add(b.term.start)
+                protected.update(r.block for r in b.term.resumes)
+                protected.update(r.block for r in b.term.handlers)
+            for op in b.ops:
+                if isinstance(op, (LoadField, DeleteField, DictItem)) and op.landing is not None:
+                    protected.add(op.landing.entry)
+
+        # Count uses of every phi across the reachable graph.
+        phi_uses: dict[Value, int] = {}
+        for b in order:
+            for p in b.phis:
+                for v in p.incoming:
+                    phi_uses[v] = phi_uses.get(v, 0) + 1
+            for op in b.ops:
+                for v in op.operands():
+                    phi_uses[v] = phi_uses.get(v, 0) + 1
+            if b.term is not None:
+                for v in b.term.operands():
+                    phi_uses[v] = phi_uses.get(v, 0) + 1
+
+        threaded = False
+        for b in order:
+            if b in protected or b.ops or len(b.phis) != 1:
+                continue
+            term = b.term
+            if not isinstance(term, Branch):
+                continue
+            phi = b.phis[0]
+            if term.cond is not phi or phi_uses.get(phi, 0) != 1:
+                continue
+            if term.then is b or term.orelse is b or term.then is term.orelse:
+                continue
+            if term.then in resumed or term.orelse in resumed:
+                continue
+            if len(b.preds) != len(phi.incoming):
+                continue
+            keep_preds: list[Block] = []
+            keep_inc: list[Value] = []
+            moved_any = False
+            for pred, inc in zip(b.preds, phi.incoming):
+                if isinstance(pred.term, Jump) and pred.term.target is b and isinstance(inc, ConstBool):
+                    tgt = term.then if inc.value else term.orelse
+                    if pred not in tgt.preds and b in tgt.preds:
+                        bi = tgt.preds.index(b)
+                        pred.term = Jump(target=tgt)
+                        tgt.preds.append(pred)
+                        for tphi in tgt.phis:
+                            tphi.incoming.append(tphi.incoming[bi])
+                        moved_any = True
+                        continue
+                keep_preds.append(pred)
+                keep_inc.append(inc)
+            if not moved_any:
+                continue
+            b.preds = keep_preds
+            phi.incoming = keep_inc
+            if not b.preds:
+                _remove_pred(term.then, b)
+                _remove_pred(term.orelse, b)
+            threaded = True
+        if threaded:
+            _prune_dead_preds(graph)
+        return threaded
 
     @staticmethod
     def _dce(graph: Graph) -> bool:
@@ -537,16 +636,42 @@ class FoldConstants(Pass):
         while True:
             order = graph.reachable()
             used: set[Value] = set()
+            non_close_used: set[Value] = set()
             for b in order:
                 for phi in b.phis:
-                    used.update(phi.incoming)
+                    for v in phi.incoming:
+                        if v is not phi:
+                            used.add(v)
+                            non_close_used.add(v)
                 for op in b.ops:
                     used.update(op.operands())
+                    if not isinstance(op, Close):
+                        non_close_used.update(op.operands())
                 if b.term is not None:
                     used.update(b.term.operands())
+                    non_close_used.update(b.term.operands())
+            dead_boxes: set[Value] = {
+                op
+                for b in order
+                for op in b.ops
+                if isinstance(op, (BoxInt, BoxFloat)) and op not in non_close_used
+            }
             step = False
             for b in order:
-                kept = [op for op in b.ops if not (isinstance(op, _DEAD_PURE) and op not in used)]
+                if b.phis:
+                    kept_phis = [phi for phi in b.phis if phi in used]
+                    if len(kept_phis) != len(b.phis):
+                        for phi in b.phis:
+                            if phi not in used:
+                                phi.incoming.clear()
+                        b.phis = kept_phis
+                        step = True
+                kept = [
+                    op for op in b.ops
+                    if not (isinstance(op, _DEAD_PURE) and op not in used) and
+                    op not in dead_boxes and
+                    not (isinstance(op, Close) and op.args[0] in dead_boxes)
+                ]
                 if len(kept) != len(b.ops):
                     b.ops = kept
                     step = True

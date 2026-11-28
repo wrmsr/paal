@@ -60,8 +60,10 @@ from ..ir.graphs import Send
 from ..ir.graphs import Term
 from ..ir.graphs import Yield
 from ..ir.ops import BackEdge
+from ..ir.ops import BoolBitop
 from ..ir.ops import BoolNot
 from ..ir.ops import BoolOf
+from ..ir.ops import BoolToInt
 from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
@@ -81,23 +83,30 @@ from ..ir.ops import CopyFreeVars
 from ..ir.ops import Dup
 from ..ir.ops import FloatBinary
 from ..ir.ops import FloatCompare
+from ..ir.ops import FloatNeg
 from ..ir.ops import Generic
 from ..ir.ops import GuardCell
+from ..ir.ops import GuardClassVersion
 from ..ir.ops import GuardEmptyDict
 from ..ir.ops import GuardGlobal
 from ..ir.ops import GuardIs
 from ..ir.ops import GuardNoFrameObject
+from ..ir.ops import GuardNonNull
 from ..ir.ops import GuardType
+from ..ir.ops import IntArithObj
 from ..ir.ops import IntBinary
 from ..ir.ops import IntBitop
 from ..ir.ops import IntCompare
+from ..ir.ops import IntCompareObj
 from ..ir.ops import IntToFloat
+from ..ir.ops import IntUnary
 from ..ir.ops import IsNone
 from ..ir.ops import IsSame
 from ..ir.ops import IsTrue
 from ..ir.ops import IsTypeVersion
 from ..ir.ops import Landing
 from ..ir.ops import Length
+from ..ir.ops import ListRepeat
 from ..ir.ops import ListSlice
 from ..ir.ops import LoadField
 from ..ir.ops import LoadLocal
@@ -108,6 +117,7 @@ from ..ir.ops import Null
 from ..ir.ops import Op
 from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
+from ..ir.ops import SetBinop
 from ..ir.ops import SetFuncAttr
 from ..ir.ops import StoreLocal
 from ..ir.ops import StrConcat
@@ -195,6 +205,12 @@ _INT_ONLY_OPS: ta.Mapping[int, str] = {
     6: 'mod', 19: 'mod',
 }
 _INT_ARITH = frozenset({'add', 'sub', 'mul'})
+_SET_BINOPS: ta.Mapping[int, str] = {
+    7: 'or', 20: 'ior',
+    1: 'and', 14: 'iand',
+    10: 'sub', 23: 'isub',
+    12: 'xor', 25: 'ixor',
+}
 _INT_BINARY_OPS = _INT_ARITH | frozenset(_INT_ONLY_OPS.values())
 _COMPARE: ta.Mapping[int, str] = {0: 'lt', 1: 'le', 2: 'eq', 3: 'ne', 4: 'gt', 5: 'ge'}
 _IDENTITY_EQ_TYPES: tuple[type, ...] = (type, type(None), types.FunctionType, types.ModuleType, object)
@@ -245,6 +261,7 @@ _SPECULATED = frozenset({
     'DELETE_ATTR',
     'STORE_SUBSCR',
     'LOAD_GLOBAL',
+    'LOAD_FAST_CHECK',
     'CALL',
     'CALL_KW',
     'BINARY_OP',
@@ -255,6 +272,8 @@ _SPECULATED = frozenset({
     'LIST_EXTEND',
     'TO_BOOL',
     'GET_YIELD_FROM_ITER',
+    'UNARY_INVERT',
+    'UNARY_NEGATIVE',
     'UNPACK_SEQUENCE',
 })
 
@@ -317,6 +336,8 @@ class Lifter(Lifting):
             dicts: tuple[dict, dict] | None = None,
             watched: bool = False,
             despecialize: ta.AbstractSet[int] = frozenset(),
+            big_ints: ta.AbstractSet[int] = frozenset(),
+            managed_dict: ta.AbstractSet[int] = frozenset(),
             calls: CallPlans = NO_CALL_PLANS,
             plan_callee: ta.Callable[
                 [types.CodeType, Profile, DecodedCode], tuple[CallPlans, tuple[object, ...]],
@@ -342,6 +363,8 @@ class Lifter(Lifting):
         # - no body spliced in; a loop whose first instruction is so named carries no local as a machine number
         # (the guard on the way round is what left).
         self._despecialized = frozenset(despecialize)
+        self._big_ints = frozenset(big_ints)
+        self._managed_dict = frozenset(managed_dict)
 
         # The code is compiled for `dicts` and for no others: its entry asks that the frame runs with that very
         # pair (the lowering's check, docs/76), so what a global is *in those dicts* is what it is for the frame.
@@ -460,6 +483,20 @@ class Lifter(Lifting):
     @property
     def observed(self) -> bool:
         return self._observed
+
+    def use_managed_dict(self, instr: DecodedInstr, cls: type) -> bool:
+        """
+        Whether an inline-values LoadField / GuardUnshadowed on `cls` at `instr` should emit the cold materialized
+        managed-dict fallback (only for classes whose 30-key inline table already overflowed, or sites promoted after
+        a `valid == 0` storm, keeping the 99.9% `valid == 1` fast path completely straight-line and call-free).
+        """
+
+        if self._inline is None:
+            if instr.offset in self._managed_dict:
+                return True
+        elif self._inline.call_state.instr.offset in self._managed_dict:
+            return True
+        return _rt.type_keys_overflowed(cls)
 
     @property
     def cur(self) -> Block:
@@ -959,6 +996,8 @@ class Lifter(Lifting):
             return None
         prev = self._ordered[at - 1]
         if prev.opinfo.name != 'BINARY_OP':
+            return None
+        if prev.offset in self._big_ints:
             return None
         if prev.oparg == SUBSCR:
             seen = self._profile.operand_types(prev.offset)
@@ -1464,6 +1503,52 @@ class Lifter(Lifting):
         else:
             st.stack.append(Entry(self._owned(Entry(cur, owned=False)), owned=True))
 
+    def _load_fast_check(self, index: int, instr: DecodedInstr) -> None:
+        st = self._state
+        ctx = self._inline
+        if ctx is not None:
+            if (
+                    index >= len(st.locals) or index in ctx.maybe_unbound or
+                    not isinstance(st.locals[index], Value) or isinstance(st.locals[index], (Null, Phi))
+            ):
+                raise NotInlinedError('LOAD_FAST_CHECK of maybe_unbound local')
+            self._load_fast(index, borrow=False, instr=instr)
+            return
+        if st.needs_frame_guard and st.locals[index] is not None:
+            self._flush_frame_guard(instr)
+        cur = st.locals[index]
+        if is_pending(cur) and index in st.live:
+            self._materialize_local(index)
+            cur = None
+        if is_pending(cur):
+            self._load_fast(index, borrow=False, instr=instr)
+            return
+        val = cur if isinstance(cur, Value) else self._emit(LoadLocal(index=index))
+        self._emit(GuardNonNull(args=[val], state=self._frame_state(instr)))
+        st.locals[index] = val
+        st.stack.append(Entry(self._owned(Entry(val, owned=False)), owned=True))
+
+    def _delete_fast_in_body(self, index: int, instr: DecodedInstr) -> bool:
+        ctx = self._inline
+        if ctx is None:
+            return False
+        st = self._state
+        if index >= len(st.locals) or index in ctx.maybe_unbound:
+            return False
+        cur = st.locals[index]
+        if not isinstance(cur, Value) or any(e.local == index for e in st.stack):
+            return False
+        if index in ctx.owned_locals:
+            if ctx.in_loop and any(e.value is cur and not e.owned for e in st.stack):
+                return False
+            ctx.owned_locals.discard(index)
+            if ctx.in_loop:
+                self._release(instr, [cur])
+            else:
+                ctx.deferred.append(cur)
+        st.locals[index] = UNBOUND
+        return True
+
     def _load_fast_and_clear_in_body(self, index: int) -> bool:
         ctx = self._inline
         if ctx is None:
@@ -1681,9 +1766,40 @@ class Lifter(Lifting):
         lt, rt = self._guess(left, profiled[0]), self._guess(right, profiled[1])
         state = self._frame_state(instr)
         result: Value
+        set_op = _SET_BINOPS.get(instr.oparg)
+        if set_op is not None and lt is set and rt is set and not self._observed and \
+                self._exact_pair(left, right, set, state):
+            res_set = self._emit(SetBinop(op=set_op, args=[left.value, right.value], state=state))
+            del st.stack[-2:]
+            self._release_number(left)
+            self._release_number(right)
+            st.stack.append(Entry(res_set, owned=True))
+            return
+        force_big = self._inline is None and instr.offset in self._big_ints
         if int_only is not None:
+            if lt is bool and rt is bool and int_only in ('and', 'or', 'xor'):
+                lb_v = left.value if left.value.rep is Rep.BOOL else self._emit(
+                    BoolOf(args=[self._boxed(left).value], state=state))
+                rb_v = right.value if right.value.rep is Rep.BOOL else self._emit(
+                    BoolOf(args=[self._boxed(right).value], state=state))
+                res_bool = self._emit(BoolBitop(op=int_only, args=[lb_v, rb_v]))
+                del st.stack[-2:]
+                self._release_number(left)
+                self._release_number(right)
+                st.stack.append(Entry(res_bool))
+                return
             if lt is int and rt is int:
+                is_big_input = force_big or any(self._is_big_int_val(e.value) for e in (left, right))
                 if int_only in ('floordiv', 'mod'):
+                    if is_big_input and not self._observed:
+                        lb = self._boxed(left)
+                        rb = self._boxed(right)
+                        res_a = self._emit(IntArithObj(op=int_only, args=[lb.value, rb.value], state=state))
+                        del st.stack[-2:]
+                        self._release_number(lb)
+                        self._release_number(rb)
+                        st.stack.append(Entry(res_a, owned=True))
+                        return
                     result = self._emit(IntBinary(
                         op=int_only, args=[self._int_of(left, state), self._int_of(right, state)], state=state))
                     del st.stack[-2:]
@@ -1693,16 +1809,20 @@ class Lifter(Lifting):
                     return
                 # Bitwise/shift ops frequently carry 32-bit unsigned ints (>= 2**30, e.g. AES/hashing).
                 # Use inline compact IntBinary only when inputs are already proven compact ints (and lshift <= 16);
-                # otherwise emit pure-C 64-bit IntBitop which handles 1- and 2-digit PyLongs with zero deopts.
+                # otherwise emit pure-C arbitrary-precision IntBitop with zero deopts.
                 l_compact = (
-                    left.value.rep is Rep.INT or left.value in st.ints or
-                    (isinstance(left.value, Const) and type(left.value.obj) is int and
-                     -_COMPACT_LIMIT < left.value.obj < _COMPACT_LIMIT)
+                    not force_big and (
+                        left.value.rep is Rep.INT or left.value in st.ints or
+                        (isinstance(left.value, Const) and type(left.value.obj) is int and
+                         -_COMPACT_LIMIT < left.value.obj < _COMPACT_LIMIT)
+                    )
                 )
                 r_compact = (
-                    right.value.rep is Rep.INT or right.value in st.ints or
-                    (isinstance(right.value, Const) and type(right.value.obj) is int and
-                     -_COMPACT_LIMIT < right.value.obj < _COMPACT_LIMIT)
+                    not force_big and (
+                        right.value.rep is Rep.INT or right.value in st.ints or
+                        (isinstance(right.value, Const) and type(right.value.obj) is int and
+                         -_COMPACT_LIMIT < right.value.obj < _COMPACT_LIMIT)
+                    )
                 )
                 safe_lshift = (
                     int_only != 'lshift' or (
@@ -1732,8 +1852,50 @@ class Lifter(Lifting):
             return
         op = check.not_none(op)
         if lt is int and rt is int and op in _INT_ARITH:
+            is_big_arith = force_big or any(self._is_big_int_val(e.value) for e in (left, right))
+            if is_big_arith and not self._observed:
+                lb = self._boxed(left)
+                rb = self._boxed(right)
+                res_a = self._emit(IntArithObj(op=op, args=[lb.value, rb.value], state=state))
+                del st.stack[-2:]
+                self._release_number(lb)
+                self._release_number(rb)
+                st.stack.append(Entry(res_a, owned=True))
+                return
             result = self._emit(IntBinary(
                 op=op, args=[self._int_of(left, state), self._int_of(right, state)], state=state))
+        elif {lt, rt} <= {int, bool} and bool in (lt, rt) and op in ('add', 'sub', 'mul'):
+            def _int_or_bool_val(e: Entry, t: type | None) -> Value:
+                if t is bool:
+                    bv = e.value if e.value.rep is Rep.BOOL else self._emit(
+                        BoolOf(args=[self._boxed(e).value], state=state))
+                    return self._emit(BoolToInt(args=[bv]))
+                return self._int_of(e, state)
+
+            result = self._emit(IntBinary(
+                op=op, args=[_int_or_bool_val(left, lt), _int_or_bool_val(right, rt)], state=state))
+        elif (
+                instr.oparg == 5 and not self._observed and
+                ((lt is list and rt is int) or (lt is int and rt is list))
+        ):
+            lst_e, n_e = (left, right) if lt is list else (right, left)
+            if (
+                    lst_e.value.rep is Rep.REF and lst_e.local is None and
+                    not isinstance(lst_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+            ):
+                ver = _rt.type_version(list)
+                if self._type_of(lst_e) is list or ver:
+                    if self._type_of(lst_e) is not list:
+                        self._guard_type(lst_e.value, list, ver, state)
+                    n_val = self._int_of(n_e, state)
+                    res_lr = self._emit(ListRepeat(args=[lst_e.value, n_val], state=state))
+                    del st.stack[-2:]
+                    self._release_number(left)
+                    self._release_number(right)
+                    st.stack.append(Entry(res_lr, owned=True))
+                    return
+            self._as_itself(instr)
+            return
         elif {lt, rt} <= {int, float} and (float in (lt, rt) or op == 'div'):
             result = self._emit(FloatBinary(
                 op=op, args=[self._float_of(left, lt, state), self._float_of(right, rt, state)], state=state))
@@ -1843,6 +2005,45 @@ class Lifter(Lifting):
                 return side, ct, ver
         return None
 
+    @staticmethod
+    def _is_plain_int_cmp(tp: type | None) -> bool:
+        if tp is None:
+            return False
+        if tp is int or tp is bool:
+            return True
+        return (
+            issubclass(tp, int) and
+            getattr(tp, '__eq__', None) is int.__eq__ and
+            getattr(tp, '__ne__', None) is int.__ne__ and
+            getattr(tp, '__lt__', None) is int.__lt__ and
+            getattr(tp, '__le__', None) is int.__le__ and
+            getattr(tp, '__gt__', None) is int.__gt__ and
+            getattr(tp, '__ge__', None) is int.__ge__
+        )
+
+    @staticmethod
+    def _is_big_int_val(v: Value) -> bool:
+        if isinstance(v, (IntBitop, IntUnary, IntArithObj)):
+            return True
+        if isinstance(v, Const) and type(v.obj) is int and not (-_COMPACT_LIMIT < v.obj < _COMPACT_LIMIT):
+            return True
+        if isinstance(v, Phi):
+            return any(
+                isinstance(x, (IntBitop, IntUnary, IntArithObj)) or (
+                    isinstance(x, Const) and type(x.obj) is int and not (-_COMPACT_LIMIT < x.obj < _COMPACT_LIMIT)
+                )
+                for x in v.incoming
+            )
+        return False
+
+    @staticmethod
+    def _is_compact_entry(entry: Entry, st: State) -> bool:
+        return (
+            entry.value.rep is Rep.INT or entry.value in st.ints or
+            (isinstance(entry.value, Const) and type(entry.value.obj) is int and
+             -_COMPACT_LIMIT < entry.value.obj < _COMPACT_LIMIT)
+        )
+
     def _compare_op(self, instr: DecodedInstr) -> None:
         st = self._state
         cond = _COMPARE.get(instr.oparg >> 5)
@@ -1852,7 +2053,113 @@ class Lifter(Lifting):
         state = self._frame_state(instr)
         result: Value
         if cond is not None and lt is int and rt is int:
-            result = self._emit(IntCompare(cond=cond, args=[self._int_of(left, state), self._int_of(right, state)]))
+            is_big_cmp = (
+                (self._inline is None and instr.offset in self._big_ints) or
+                any(self._is_big_int_val(e.value) for e in (left, right))
+            )
+            if is_big_cmp:
+                l_unbox = left.value.rep is Rep.INT or left.value in st.ints
+                r_unbox = right.value.rep is Rep.INT or right.value in st.ints
+                l_i64_const = (
+                    isinstance(left.value, Const) and type(left.value.obj) is int and
+                    -(1 << 63) <= left.value.obj < (1 << 63)
+                )
+                r_i64_const = (
+                    isinstance(right.value, Const) and type(right.value.obj) is int and
+                    -(1 << 63) <= right.value.obj < (1 << 63)
+                )
+                if (l_unbox and r_i64_const) or (r_unbox and l_i64_const):
+                    lv = (
+                        self._int_of(left, state) if l_unbox else
+                        self._emit(ConstInt(value=ta.cast(Const, left.value).obj))
+                    )
+                    rv = (
+                        self._int_of(right, state) if r_unbox else
+                        self._emit(ConstInt(value=ta.cast(Const, right.value).obj))
+                    )
+                    result = self._emit(IntCompare(cond=cond, args=[lv, rv]))
+                else:
+                    lb = self._boxed(left)
+                    rb = self._boxed(right)
+                    result = self._emit(IntCompareObj(
+                        cond=cond, cls_l=int, cls_r=int, args=[lb.value, rb.value], state=state))
+                    del st.stack[-2:]
+                    self._release_number(lb)
+                    self._release_number(rb)
+                    st.stack.append(Entry(result))
+                    return
+            else:
+                # Straight-line `UnboxInt + IntCompare` by default: zero call-clobber diamonds, caches unboxed ints in
+                # `st.ints` across `if/elif` chains, and enables `Release -> Close` demotion. Sites that actually see
+                # big ints (>= 2**30) or >64-bit literals promote directly via `big_ints` -> `IntCompareObj`.
+                has_huge_const = any(
+                    isinstance(e.value, Const) and type(e.value.obj) is int and
+                    not (-(1 << 63) <= e.value.obj < (1 << 63))
+                    for e in (left, right)
+                )
+                if has_huge_const and all(
+                    e.value.rep is Rep.REF and e.local is None and
+                    not isinstance(e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+                    for e in (left, right)
+                ):
+                    result = self._emit(IntCompareObj(
+                        cond=cond, cls_l=int, cls_r=int, args=[left.value, right.value], state=state))
+                    del st.stack[-2:]
+                    self._release_number(left)
+                    self._release_number(right)
+                    st.stack.append(Entry(result))
+                    return
+                l_i64_const = (
+                    isinstance(left.value, Const) and type(left.value.obj) is int and
+                    -(1 << 63) <= left.value.obj < (1 << 63)
+                )
+                r_i64_const = (
+                    isinstance(right.value, Const) and type(right.value.obj) is int and
+                    -(1 << 63) <= right.value.obj < (1 << 63)
+                )
+                lv = (
+                    self._emit(ConstInt(value=ta.cast(Const, left.value).obj))
+                    if l_i64_const else self._int_of(left, state)
+                )
+                rv = (
+                    self._emit(ConstInt(value=ta.cast(Const, right.value).obj))
+                    if r_i64_const else self._int_of(right, state)
+                )
+                result = self._emit(IntCompare(cond=cond, args=[lv, rv]))
+        elif (
+                cond is not None and
+                (
+                    (self._is_plain_int_cmp(lt) and self._is_plain_int_cmp(rt)) or
+                    (lt is not None and lt is not int and self._is_plain_int_cmp(lt) and rt is None) or
+                    (rt is not None and rt is not int and self._is_plain_int_cmp(rt) and lt is None)
+                ) and
+                all(
+                    e.value.rep is Rep.REF and e.local is None and
+                    not isinstance(e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+                    for e in (left, right)
+                )
+        ):
+            for c_hint in (lt, rt):
+                if c_hint is not None and c_hint not in (int, bool):
+                    ver = _rt.type_version(c_hint)
+                    if not ver:
+                        self._as_itself(instr)
+                        return
+                    self._emit(GuardClassVersion(
+                        args=[self._emit(Const(obj=c_hint, type=type))], version=ver, state=state))
+                    self.pin(c_hint)
+            result = self._emit(IntCompareObj(
+                cond=cond,
+                cls_l=lt if lt is not None else rt,
+                cls_r=rt if rt is not None else lt,
+                args=[left.value, right.value],
+                state=state,
+            ))
+            del st.stack[-2:]
+            self._release_number(left)
+            self._release_number(right)
+            st.stack.append(Entry(result))
+            return
         elif cond is not None and {lt, rt} <= {int, float} and float in (lt, rt):
             result = self._emit(FloatCompare(
                 cond=cond, args=[self._float_of(left, lt, state), self._float_of(right, rt, state)]))
@@ -2071,6 +2378,8 @@ class Lifter(Lifting):
             self._load_fast(arg, borrow=True, instr=instr)
         elif name == 'LOAD_FAST':
             self._load_fast(arg, borrow=False, instr=instr)
+        elif name == 'LOAD_FAST_CHECK':
+            self._load_fast_check(arg, instr)
         elif name == 'LOAD_FAST_BORROW_LOAD_FAST_BORROW':
             self._guard_cached_locals(instr, arg >> 4, arg & 15)
             self._load_fast(arg >> 4, borrow=True, instr=instr)
@@ -2081,6 +2390,11 @@ class Lifter(Lifting):
             self._load_fast(arg & 15, borrow=False, instr=instr)
         elif name == 'LOAD_FAST_AND_CLEAR' and self._load_fast_and_clear_in_body(arg):
             pass
+        elif name == 'DELETE_FAST' and self._delete_fast_in_body(arg, instr):
+            pass
+        elif (name == 'DICT_MERGE' and arg == 1 and len(st.stack) >= 2
+                and isinstance(st.stack[-1].value, VirtualEmptyDict)):
+            st.stack.pop()
         elif name == 'STORE_FAST':
             self._release(instr, [self._store_fast(arg, instr=instr)])
         elif name == 'STORE_FAST_STORE_FAST':
@@ -2192,12 +2506,69 @@ class Lifter(Lifting):
                 st.stack[-1] = Entry(self._emit(ConstBool(value=not top_v.value)))
             else:
                 st.stack[-1] = Entry(self._emit(BoolNot(args=[top_v])))
+        elif name == 'UNARY_NEGATIVE' and self._unary_negative(instr):
+            pass
+        elif name == 'UNARY_INVERT' and self._unary_invert(instr):
+            pass
         elif name == 'FORMAT_SIMPLE' and self._format_str_noop(instr):
             pass
         elif name == 'CONVERT_VALUE' and arg == 1 and self._format_str_noop(instr):
             pass
         else:
             self._as_itself(instr)
+
+    def _unary_negative(self, instr: DecodedInstr) -> bool:
+        st = self._state
+        top = st.stack[-1]
+        profiled = self._profile.operand_types(instr.offset) or (None,)
+        lt = self._guess(top, profiled[0])
+        state = self._frame_state(instr)
+        if lt is int:
+            if self._is_compact_entry(top, st):
+                zero = self._emit(ConstInt(value=0))
+                res = self._emit(IntBinary(op='sub', args=[zero, self._int_of(top, state)], state=state))
+                st.stack.pop()
+                self._release_number(top)
+                st.stack.append(Entry(res))
+                return True
+            if top.value.rep is Rep.REF and top.local is None and not isinstance(
+                    top.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
+                res_u = self._emit(IntUnary(op='neg', args=[top.value], state=state))
+                st.stack.pop()
+                self._release_number(top)
+                st.stack.append(Entry(res_u, owned=True))
+                return True
+        if lt is float:
+            res_f = self._emit(FloatNeg(args=[self._float_of(top, lt, state)]))
+            st.stack.pop()
+            self._release_number(top)
+            st.stack.append(Entry(res_f))
+            return True
+        return False
+
+    def _unary_invert(self, instr: DecodedInstr) -> bool:
+        st = self._state
+        top = st.stack[-1]
+        profiled = self._profile.operand_types(instr.offset) or (None,)
+        lt = self._guess(top, profiled[0])
+        if lt is not int:
+            return False
+        state = self._frame_state(instr)
+        if self._is_compact_entry(top, st):
+            neg1 = self._emit(ConstInt(value=-1))
+            res = self._emit(IntBinary(op='xor', args=[self._int_of(top, state), neg1], state=state))
+            st.stack.pop()
+            self._release_number(top)
+            st.stack.append(Entry(res))
+            return True
+        if top.value.rep is Rep.REF and top.local is None and not isinstance(
+                top.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
+            res_u = self._emit(IntUnary(op='invert', args=[top.value], state=state))
+            st.stack.pop()
+            self._release_number(top)
+            st.stack.append(Entry(res_u, owned=True))
+            return True
+        return False
 
     def _end_send(self, instr: DecodedInstr) -> bool:
         """END_SEND (receiver, value -- value): close the finished sub-iterator and keep value on top."""
@@ -2843,6 +3214,14 @@ class Lifter(Lifting):
             if any(a.state.number(a.state.locals[index]) not in (None, predicted) for a in join.arrivals):
                 # (the other kind of number on the way in - `total = 0`, then floats: its guard would never pass)
                 predicted = None
+            if predicted is Rep.INT and any(
+                    isinstance(v, (IntBitop, IntUnary, IntArithObj)) or (
+                        isinstance(v, Const) and type(v.obj) is int and
+                        not (-_COMPACT_LIMIT < v.obj < _COMPACT_LIMIT)
+                    )
+                    for v in vals
+            ):
+                predicted = None
             local: Local
             lives = [a.state.live.get(index) for a in join.arrivals]
             flagged = any(f is not None for f in lives)
@@ -3249,6 +3628,8 @@ def lift(
         dicts: tuple[dict, dict] | None = None,
         watched: bool = False,
         despecialize: ta.AbstractSet[int] = frozenset(),
+        big_ints: ta.AbstractSet[int] = frozenset(),
+        managed_dict: ta.AbstractSet[int] = frozenset(),
         calls: CallPlans = NO_CALL_PLANS,
         plan_callee: ta.Callable[
             [types.CodeType, Profile, DecodedCode], tuple[CallPlans, tuple[object, ...]],
@@ -3262,7 +3643,9 @@ def lift(
     lifter = Lifter(
         code, decoded,
         nlocalsplus=nlocalsplus, profile=profile, profiles=profiles, observed=observed, dicts=dicts,
-        watched=watched, despecialize=despecialize, calls=calls, plan_callee=plan_callee, spliced=spliced,
+        watched=watched, despecialize=despecialize, big_ints=big_ints, managed_dict=managed_dict,
+        calls=calls, plan_callee=plan_callee,
+        spliced=spliced,
         recording=recording, speculates=speculates,
         runnable=runnable, calls_python=calls_python,
     )

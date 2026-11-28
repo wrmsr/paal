@@ -212,6 +212,29 @@ paal_rt_type_version(PyObject *module, PyObject *arg)
 }
 
 
+// Whether a heap type's split inline shared keys have reached CPython's SHARED_KEYS_MAX_SIZE ceiling (instances with
+// more attributes materialize a managed __dict__ with valid == 0).
+PyObject *
+paal_rt_type_keys_overflowed(PyObject *module, PyObject *arg)
+{
+    if (!PyType_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "type_keys_overflowed expects a type");
+        return nullptr;
+    }
+    PyTypeObject *type = reinterpret_cast<PyTypeObject *>(arg);
+    if (!paal_is_inline_managed_heap(type)) {
+        Py_RETURN_FALSE;
+    }
+    PyDictKeysObject *keys = reinterpret_cast<PyHeapTypeObject *>(type)->ht_cached_keys;
+    if (keys == nullptr || keys->dk_kind != DICT_KEYS_SPLIT) {
+        Py_RETURN_FALSE;
+    }
+    Py_ssize_t usable = FT_ATOMIC_LOAD_SSIZE_ACQUIRE(keys->dk_usable);
+    Py_ssize_t nentries = FT_ATOMIC_LOAD_SSIZE_ACQUIRE(keys->dk_nentries);
+    return PyBool_FromLong(usable == 0 && nentries >= 20);
+}
+
+
 // The version a spliced body's guard compares a function's with (docs/74): the one MAKE_FUNCTION gives every function
 // made from this code object, and that any change to the function - its code, its defaults, its closure, its
 // vectorcall - clears for good. 0 when the code has none.

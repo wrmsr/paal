@@ -142,9 +142,17 @@ class Release(Op):
     # put in order as `state` first whatever the reference is to, the reference given up, and the code goes on -
     # reading the frame again, which is the lifter's to arrange.
     observed: bool = False
+    # Proven backed by a live container/source at release time: cold path uses `paal_close_sr_check_nofin` and hands
+    # over to the interpreter if a non-scalar actually deallocates, guaranteeing zero Python ran along the hot path
+    # (`is_non_clobbering(op)` is True).
+    quiet: bool = False
 
     def attrs(self) -> str:
-        return f'@{self.at.offset}' + (' observed' if self.observed else '')
+        return (
+            f'@{self.at.offset}' +
+            (' observed' if self.observed else '') +
+            (' quiet' if self.quiet else '')
+        )
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -284,9 +292,14 @@ class GuardUnshadowed(Op):
     cls: type
     keys_version: int
     valid_offset: int
+    attr: str = ''
+    managed_dict: bool = False
 
     def attrs(self) -> str:
-        return f'{class_name(self.cls)} keys@{self.keys_version}'
+        return (
+            f'{class_name(self.cls)} keys@{self.keys_version}' +
+            (f' .{self.attr}' if self.managed_dict and self.attr else '')
+        )
 
 
 class Landing(ta.NamedTuple):
@@ -313,6 +326,8 @@ class LoadField(Op):
 
     offset: int
     valid_offset: int
+    attr: str = ''
+    managed_dict: bool = False
     # The class has a plain value of the name too, which an instance that never set its own reads (a dataclass
     # field's default): where the slot is empty the result is `default` (kept alive by the graph), not a leave.
     has_default: bool = False
@@ -330,6 +345,7 @@ class LoadField(Op):
     def attrs(self) -> str:
         return (
             f'+{self.offset}' +
+            (' managed' if self.managed_dict else '') +
             (f' or {describe(self.default)}' if self.has_default else '') +
             (f' or getattr .{self.cold_attr}' if self.cold_attr else '') +
             (f' or land in {self.landing.entry.name}' if self.landing is not None else '')
@@ -386,6 +402,7 @@ class StoreField(Op):
     instr: DecodedInstr
     version: int
     offset: int
+    attr: str = ''
     slot: bool = False
     keeps: bool = False
     fresh: bool = False
@@ -638,10 +655,102 @@ class IntBinary(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True)
+class GuardNonNull(Op):
+    """args[0] (a stackref read from a possibly-unbound local slot) is non-null; else leave through `state`."""
+
+    ARG_REPS = (Rep.REF,)
+    LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class UnboxIntIndex(Op):
+    """
+    Unbox a compact integer index from args[0] when it is exact `cls` (if set, e.g. `enum.IntEnum`) or any plain
+    `int` / `int.__index__` subclass (if `cls` is None); else leave through `state`.
+    """
+
+    cls: type | None = None
+    rep: Rep | None = Rep.INT
+
+    ARG_REPS = (Rep.REF,)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return class_name(self.cls) if self.cls is not None else 'any'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class IntUnary(Op):
+    """Pure C unary integer op (`neg`, `invert`) on exact `int` REF, handling 64-bit and arbitrary precision."""
+
+    op: str
+    rep: Rep | None = Rep.REF
+    type: type | None = int
+
+    ARG_REPS = (Rep.REF,)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return self.op
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class FloatNeg(Op):
+    """IEEE 754 bit-exact negation of a machine double (sign-bit flip, no constant pool)."""
+
+    rep: Rep | None = Rep.FLOAT
+
+    ARG_REPS = (Rep.FLOAT,)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class BoolBitop(Op):
+    """Bitwise `and` / `or` / `xor` of two machine bools."""
+
+    op: str
+    rep: Rep | None = Rep.BOOL
+
+    ARG_REPS = (Rep.BOOL, Rep.BOOL)
+
+    def attrs(self) -> str:
+        return self.op
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class BoolToInt(Op):
+    """Zero-extend a machine bool (0 or 1) to an unboxed machine int."""
+
+    rep: Rep | None = Rep.INT
+
+    ARG_REPS = (Rep.BOOL,)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class IntCompareObj(Op):
+    """
+    Compare two integer-like REF operands (`int` or unmodified `int` subclasses like `enum.IntEnum`). Fast-paths
+    compact 30-bit values inline; falls back to pure-C `paal_int_cmp` for 64-bit/arbitrary ints or polymorphic
+    `int | IntEnum` with zero deopts; leaves through `state` on non-integer types.
+    """
+
+    cond: str
+    cls_l: type | None = None
+    cls_r: type | None = None
+    rep: Rep | None = Rep.BOOL
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+    LEAVES = True
+    MEETS = True
+
+    def attrs(self) -> str:
+        return self.cond
+
+
+@dc.dataclass(eq=False, kw_only=True)
 class IntBitop(Op):
     """
-    Pure C 64-bit signed integer bitwise/shift op (`and`, `or`, `xor`, `lshift`, `rshift`) on exact `int` REFs,
-    handling 32-bit / 2-digit values (>= 2**30) without deopting; leaves through `state` on non-int or >63-bit overflow.
+    Pure C integer bitwise/shift op (`and`, `or`, `xor`, `lshift`, `rshift`) on exact `int` REFs, handling 64-bit and
+    arbitrary-precision ints with zero deopts; leaves through `state` on non-int or negative shift.
     """
 
     op: str
@@ -653,6 +762,114 @@ class IntBitop(Op):
 
     def attrs(self) -> str:
         return self.op
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class IntArithObj(Op):
+    """
+    Pure C integer arithmetic (`add`, `sub`, `mul`, `floordiv`, `mod`) on exact `int` REFs, handling 64-bit and
+    arbitrary-precision ints with zero deopts; leaves through `state` on non-int or ZeroDivisionError.
+    """
+
+    op: str
+    rep: Rep | None = Rep.REF
+    type: type | None = int
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return self.op
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class IntBitLength(Op):
+    """Pure C `int.bit_length()` returning an unboxed compact machine int (`unboxed=True` takes `Rep.INT`)."""
+
+    unboxed: bool = False
+    rep: Rep | None = Rep.INT
+
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return 'i64' if self.unboxed else 'obj'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class IntBitCount(Op):
+    """Pure C `int.bit_count()` returning an unboxed compact machine int (`unboxed=True` takes `Rep.INT`)."""
+
+    unboxed: bool = False
+    rep: Rep | None = Rep.INT
+
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return 'i64' if self.unboxed else 'obj'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class SetAdd(Op):
+    """Pure C `set.add(key)` on an exact `set` and pure key; leaves through `state` on non-pure or contention."""
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+    LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class SetDiscard(Op):
+    """
+    Pure C `set.discard(key)` on an exact `set` and pure key; returns removed owned element (or `NULL` stackref on
+    miss) so the caller releases it outside the lock. Leaves through `state` on non-pure or contention.
+    """
+
+    rep: Rep | None = Rep.REF
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+    LEAVES = True
+    SCRATCH = 1
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class SetBinop(Op):
+    """
+    Pure C set algebra (`or`, `and`, `sub`, `xor`, `ior`, `iand`, `isub`, `ixor`) on thread-owned exact `set`s of
+    NO_FINALIZER pure built-in keys (`int`, `str`, `bytes`, `bool`, `None`); leaves through `state` otherwise.
+    """
+
+    op: str
+    rep: Rep | None = Rep.REF
+    type: type | None = set
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return self.op
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class SetIsDisjoint(Op):
+    """
+    Pure C `set`/`frozenset.isdisjoint(other)` in O(min(|a|, |b|)) using cached hashes; leaves through `state`
+    if either operand is not an exact thread-owned `set`/`frozenset` or has a non-pure key.
+    """
+
+    rep: Rep | None = Rep.BOOL
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+    LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class ListRepeat(Op):
+    """Pure C `list * n` on an exact `list` and machine int `n`; leaves through `state` on OOM/contention."""
+
+    rep: Rep | None = Rep.REF
+    type: type | None = list
+
+    ARG_REPS = (Rep.REF, Rep.INT)
+    LEAVES = True
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -939,6 +1156,23 @@ class DictGet(Op):
 
     ARG_REPS = (Rep.REF, Rep.REF, Rep.REF)
     LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class DictPop(Op):
+    """
+    `args[0].pop(args[1][, args[2]])` on a thread-owned unwatched combined exact `dict` with a pure key: pure C
+    probe+delete returning the popped owned value (or a new ref to `args[2]` on definite miss when `has_default`).
+    Leaves through `state` on KeyError (no default), watched/split/shared dict, or non-pure key.
+    """
+
+    has_default: bool = False
+    rep: Rep | None = Rep.REF
+
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return 'default' if self.has_default else ''
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -1773,18 +2007,57 @@ class VirtualBoundMethod(Op):
 @dc.dataclass(eq=False, kw_only=True)
 class VirtualSeqIter(Op):
     """
-    Escape-analyzed non-escaping top-level sequence iterator (`tuple` or `list`): steals an owned reference to
-    `args[0]` (`seq`) and keeps its index in a promotable local alloca (zero iterator object allocation). Frame slots
-    hold `seq` for GC visibility/unwinding and materialize a real iterator only on cold deopt (`DEOPT_SENTINEL`) paths.
+    Escape-analyzed non-escaping top-level sequence iterator (`tuple`, `list`, or polymorphic `list | tuple` when
+    `kind is None`, forward or `reversed()` when `reverse=True`): steals an owned reference to `args[0]` (`seq`) and
+    keeps its index in a promotable local alloca (zero iterator object allocation). Frame slots hold `seq` for GC
+    visibility/unwinding and materialize a real iterator only on cold deopt (`DEOPT_SENTINEL`) paths.
     """
 
-    kind: type
+    kind: type | None = None
+    reverse: bool = False
     rep: Rep | None = Rep.REF
 
     ARG_REPS = (Rep.REF,)
 
     def attrs(self) -> str:
-        return class_name(self.kind)
+        k = class_name(self.kind) if self.kind is not None else 'list|tuple'
+        return f'rev {k}' if self.reverse else k
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class VirtualTupleIter(Op):
+    """
+    Escape-analyzed non-escaping top-level iterator over a non-escaping `BuildTuple(a0..a_{k-1})` (`1 <= k <= 4`,
+    forward or `reverse=True`): owns strong references to each element `args[0..k-1]` directly in SSA and keeps
+    its index in a promotable local alloca (zero `PyTupleObject` and zero `PyTupleIterObject` allocation).
+    """
+
+    reverse: bool = False
+    rep: Rep | None = Rep.REF
+
+    def attrs(self) -> str:
+        return f'rev {len(self.args)}' if self.reverse else str(len(self.args))
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class VirtualRangeIter(Op):
+    """
+    Escape-analyzed non-escaping top-level `range(start, stop, step)` iterator: keeps `(cur, rem[, step])` in
+    promotable register allocas (zero `range` / `range_iterator` allocation, zero per-step refcounting or boxing).
+    Leaves through `state` only when dynamic `step == 0`. Materializes a real `range_iterator` only on cold deopt.
+    """
+
+    rep: Rep | None = Rep.REF
+
+    ARG_REPS = (Rep.INT, Rep.INT, Rep.INT)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class RangeIdx(Op):
+    """Unboxed machine int produced by a `VirtualRangeIter` `ForIter`, loaded from the range-idx slot."""
+
+    rep: Rep | None = Rep.INT
+    ARG_REPS = ()
 
 
 @dc.dataclass(eq=False, kw_only=True)

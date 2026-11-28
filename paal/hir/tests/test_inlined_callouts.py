@@ -635,3 +635,74 @@ def pipeline(d, inc, x):
         assert pipeline(d, inc, 5) == 11
         # Both Base.__call__ AND each subclass's _transform are spliced completely — ZERO Call ops left!
         assert 'Call' not in graph, graph
+
+
+def test_observed_call_and_phi_receiver_never_splice_null_as_self() -> None:
+    # Regression for `_seljmp` SIGSEGV: when `observed=True`, `Release` reloads `[callee, NULL, arg0]` as
+    # `LoadStack 0 / 1 / 2`. `_splice_profiled_call` / `Inliner.call` must not treat a `LoadStack` or `Phi`
+    # receiver as a guaranteed non-null `self` (which passed NULL as arg0 to a 2-arg function with a default!).
+    import sys
+
+    src = """
+class Inner:
+    def __init__(self, tag):
+        self.tag = tag
+
+
+class Outer:
+    def __init__(self, inner):
+        self.inner = inner
+
+
+def check_cond(cond, msg=''):
+    if not cond:
+        raise ValueError(msg or 'bad')
+    return 1
+
+
+def inspect_caller():
+    return sys._getframe(1)
+
+
+def observed_caller(o, do_inspect):
+    if do_inspect:
+        inspect_caller()
+    # LOAD_GLOBAL check_cond + NULL sits across Release(o.inner) when observed=True.
+    return check_cond(o.inner.tag == 7)
+
+
+def sibling_guard_nonnull(flag):
+    if flag:
+        x = 10
+        a = x
+    else:
+        a = 0
+    if not flag:
+        return x  # UnboundLocalError when flag is False!
+    return a
+"""
+    ns = _ns(src, 'paal_hir_observed_null_recv')
+    ns['sys'] = sys
+    check_cond = ns['check_cond']
+    observed_caller = ns['observed_caller']
+    sibling_guard_nonnull = ns['sibling_guard_nonnull']
+    o_ok = ns['Outer'](ns['Inner'](7))
+    o_bad = ns['Outer'](ns['Inner'](8))
+
+    with hir_session():
+        # Give `check_cond`'s TO_BOOL polymorphic (bool, int) receivers so dereferencing NULL would SIGSEGV.
+        drive(check_cond, [(True,), (1,)])
+        # Trigger `observed=True` on `observed_caller` via frame inspection, then run the check_cond path.
+        drive(observed_caller, [(o_ok, False)])
+        for _ in range(80):
+            assert observed_caller(o_ok, True) == 1
+        drive(observed_caller, [(o_ok, False)])
+        assert observed_caller(o_ok, False) == 1
+        with pytest.raises(ValueError, match='bad'):
+            observed_caller(o_bad, False)
+
+        # Sibling GuardNonNull must not leak `seen_nonnull` across dominator subtrees.
+        drive(sibling_guard_nonnull, [(True,)])
+        assert sibling_guard_nonnull(True) == 10
+        with pytest.raises(UnboundLocalError):
+            sibling_guard_nonnull(False)

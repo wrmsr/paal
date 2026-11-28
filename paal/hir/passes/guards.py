@@ -25,8 +25,10 @@ from ..ir.ops import AbcToken
 from ..ir.ops import AllocInstance
 from ..ir.ops import ArrayDoubleItem
 from ..ir.ops import ArrayIntItem
+from ..ir.ops import BoolBitop
 from ..ir.ops import BoolNot
 from ..ir.ops import BoolOf
+from ..ir.ops import BoolToInt
 from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
@@ -47,10 +49,12 @@ from ..ir.ops import Contains
 from ..ir.ops import CopyFreeVars
 from ..ir.ops import DictGet
 from ..ir.ops import DictItem
+from ..ir.ops import DictPop
 from ..ir.ops import Dup
 from ..ir.ops import EnumIdx
 from ..ir.ops import FloatBinary
 from ..ir.ops import FloatCompare
+from ..ir.ops import FloatNeg
 from ..ir.ops import GetIter
 from ..ir.ops import GuardCell
 from ..ir.ops import GuardClassVersion
@@ -62,13 +66,19 @@ from ..ir.ops import GuardIs
 from ..ir.ops import GuardListOrTuple
 from ..ir.ops import GuardNoDict
 from ..ir.ops import GuardNoFrameObject
+from ..ir.ops import GuardNonNull
 from ..ir.ops import GuardTupleLen
 from ..ir.ops import GuardType
 from ..ir.ops import GuardUnshadowed
+from ..ir.ops import IntArithObj
 from ..ir.ops import IntBinary
+from ..ir.ops import IntBitCount
+from ..ir.ops import IntBitLength
 from ..ir.ops import IntBitop
 from ..ir.ops import IntCompare
+from ..ir.ops import IntCompareObj
 from ..ir.ops import IntToFloat
+from ..ir.ops import IntUnary
 from ..ir.ops import IsInstanceKnown
 from ..ir.ops import IsNone
 from ..ir.ops import IsSame
@@ -80,6 +90,7 @@ from ..ir.ops import IterItem
 from ..ir.ops import Length
 from ..ir.ops import ListAppend
 from ..ir.ops import ListExtend
+from ..ir.ops import ListRepeat
 from ..ir.ops import ListSlice
 from ..ir.ops import LoadClass
 from ..ir.ops import LoadField
@@ -92,10 +103,15 @@ from ..ir.ops import MakeGen1
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import Op
+from ..ir.ops import RangeIdx
 from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
 from ..ir.ops import ResolveMethod
+from ..ir.ops import SetAdd
+from ..ir.ops import SetBinop
+from ..ir.ops import SetDiscard
 from ..ir.ops import SetFuncAttr
+from ..ir.ops import SetIsDisjoint
 from ..ir.ops import StoreArrayDouble
 from ..ir.ops import StoreArrayInt
 from ..ir.ops import StoreDictItem
@@ -113,14 +129,17 @@ from ..ir.ops import TupleItem
 from ..ir.ops import TypeOf
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
+from ..ir.ops import UnboxIntIndex
 from ..ir.ops import UnboxNumber
 from ..ir.ops import UnpackItem
 from ..ir.ops import UnpackList
 from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualEnumIter
+from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualTuple
+from ..ir.ops import VirtualTupleIter
 from ..ir.ops import WeakrefGet
 from ..ir.ops import WeakrefNew
 from ..ir.values import Value
@@ -147,6 +166,7 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     SwapLocal,
     MaterializeLocal,
     UnboxInt,
+    UnboxIntIndex,
     UnboxFloat,
     UnboxNumber,
     IntToFloat,
@@ -155,8 +175,16 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     BoxBool,
     IntBinary,
     IntBitop,
+    IntArithObj,
+    IntBitLength,
+    IntBitCount,
+    IntUnary,
     FloatBinary,
+    FloatNeg,
+    BoolBitop,
+    BoolToInt,
     IntCompare,
+    IntCompareObj,
     FloatCompare,
     IsTrue,
     IsNone,
@@ -185,6 +213,7 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     StoreArrayInt,
     DictItem,
     DictGet,
+    DictPop,
     Contains,
     GetIter,
     IterItem,
@@ -196,13 +225,21 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     VirtualEmptyDict,
     VirtualBoundMethod,
     VirtualSeqIter,
+    VirtualTupleIter,
     VirtualEnumIter,
+    VirtualRangeIter,
     EnumIdx,
+    RangeIdx,
     GuardListOrTuple,
     AbcToken,
     ResolveMethod,
     ListAppend,
     ListExtend,
+    ListRepeat,
+    SetAdd,
+    SetDiscard,
+    SetBinop,
+    SetIsDisjoint,
     StoreListInt,
     StoreDictItem,
     GuardTupleLen,
@@ -231,6 +268,7 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     GuardFieldIs,
     GuardEmptyDict,
     GuardNoFrameObject,
+    GuardNonNull,
     Record,
 })
 
@@ -250,7 +288,10 @@ def _mutable_guard_key(op: Op) -> _GuardKey | None:
     if isinstance(op, GuardType):
         return ('type', _strip_dup(op.args[0]), id(op.cls), op.version)
     if isinstance(op, GuardUnshadowed):
-        return ('unshadowed', _strip_dup(op.args[0]), id(op.cls), op.keys_version, op.valid_offset)
+        return (
+            'unshadowed', _strip_dup(op.args[0]), id(op.cls), op.keys_version, op.valid_offset,
+            op.attr if op.managed_dict else '',
+        )
     if isinstance(op, GuardClassVersion):
         return ('clsver', _strip_dup(op.args[0]), op.version)
     if isinstance(op, GuardNoDict):
@@ -273,10 +314,36 @@ def _mutable_guard_key(op: Op) -> _GuardKey | None:
     return None
 
 
+_DEFINITELY_NON_NULL = (
+    Const,
+    BoxInt,
+    BoxFloat,
+    BoxBool,
+    BuildList,
+    BuildTuple,
+    BuildEmptyDict,
+    AllocInstance,
+    Item,
+    LoadField,
+    StrConcat,
+    BytesConcat,
+    ListSlice,
+    ListRepeat,
+    StrSlice,
+    IntBitop,
+    IntArithObj,
+    IntUnary,
+    SetBinop,
+    DictItem,
+    DictGet,
+    GetIter,
+)
+
 _NON_ESCAPING_USES = (
     GuardType,
     GuardUnshadowed,
     GuardNoDict,
+    GuardNonNull,
     GuardIs,
     GuardFieldIs,
     IsTypeVersion,
@@ -289,6 +356,8 @@ _NON_ESCAPING_USES = (
 
 
 def is_non_clobbering(op: Op) -> bool:
+    if isinstance(op, Release):
+        return op.quiet and not op.observed
     if isinstance(op, LoadField) and op.cold_attr:
         return False
     if type(op) in _NON_CLOBBERING:
@@ -327,29 +396,40 @@ class EliminateGuards(Pass):
         seen_is: set[tuple[Value, int]] = set()
         seen_imm_type: dict[Value, int] = {}
         seen_unbox: dict[tuple[type, Value], Op] = {}
+        seen_nonnull: set[Value] = set()
         repl: dict[Value, Value] = {}
         changed = False
 
         stack: list[
-            tuple[Block, tuple[list[tuple[Value, int]], list[Value], list[tuple[type, Value]]] | None]
+            tuple[Block, tuple[list[tuple[Value, int]], list[Value], list[tuple[type, Value]], list[Value]] | None]
         ] = [(order[0], None)]
         while stack:
             b, undo = stack.pop()
             if undo is not None:
-                u_is, u_imm, u_unbox = undo
+                u_is, u_imm, u_unbox, u_nn = undo
                 for k in u_is:
                     seen_is.discard(k)
                 for arg in u_imm:
                     seen_imm_type.pop(arg, None)
                 for uk in u_unbox:
                     seen_unbox.pop(uk, None)
+                for nn_v in u_nn:
+                    seen_nonnull.discard(nn_v)
                 continue
             added_is: list[tuple[Value, int]] = []
             added_imm: list[Value] = []
             added_unbox: list[tuple[type, Value]] = []
+            added_nn: list[Value] = []
             kept: list[Op] = []
             for op in b.ops:
-                if isinstance(op, GuardIs):
+                if isinstance(op, GuardNonNull):
+                    arg = _strip_dup(op.args[0])
+                    if arg in seen_nonnull or isinstance(arg, _DEFINITELY_NON_NULL):
+                        changed = True
+                        continue
+                    seen_nonnull.add(arg)
+                    added_nn.append(arg)
+                elif isinstance(op, GuardIs):
                     k = (_strip_dup(op.args[0]), id(op.obj))
                     if k in seen_is:
                         changed = True
@@ -385,8 +465,8 @@ class EliminateGuards(Pass):
                     added_unbox.append(uk)
                 kept.append(op)
             b.ops = kept
-            if added_is or added_imm or added_unbox:
-                stack.append((b, (added_is, added_imm, added_unbox)))
+            if added_is or added_imm or added_unbox or added_nn:
+                stack.append((b, (added_is, added_imm, added_unbox, added_nn)))
             for child in reversed(children[b]):
                 stack.append((child, None))
 

@@ -106,11 +106,20 @@ class AttributeRules:
         lf = self._l
         st = lf.state
         owner = st.stack[-1]
+        name = lf.code.co_names[instr.oparg >> 1]
+        if (
+                owner.value.rep is Rep.INT and (instr.oparg & 1) and
+                name in ('bit_length', 'bit_count') and not lf.observed
+        ):
+            method = getattr(int, name)
+            lf.pin(method)
+            st.stack[-1] = Entry(lf.emit(Const(obj=method, type=type(method))))
+            st.stack.append(owner)
+            return True
         if owner.value.rep is not Rep.REF or owner.local is not None:
             return False
         if isinstance(owner.value, (VirtualTuple, VirtualEmptyDict)):
             owner = st.stack[-1] = lf.as_object(owner)
-        name = lf.code.co_names[instr.oparg >> 1]
 
         v = owner.value
         if isinstance(v, Const) and type(v.obj) is types.ModuleType:
@@ -302,6 +311,7 @@ class AttributeRules:
             instr: DecodedInstr,
             owner: Value,
             cls: type,
+            name: str,
             field: FieldPlan,
             state: FrameState,
             *,
@@ -324,6 +334,10 @@ class AttributeRules:
             lf.pin(field.default)
         if cold_attr:
             lf.pin(cold_attr)
+        use_md = bool(field.valid_offset) and lf.use_managed_dict(instr, cls)
+        attr = name if use_md else ''
+        if attr:
+            lf.pin(attr)
         # an instance value with nothing of the name on the class, read under `except AttributeError: pass` - a
         # value made on first use and kept: its absence is the handler's body, entered with no exception made
         landing = lf.landing(instr, state) if not field.has_default and field.valid_offset else None
@@ -331,6 +345,8 @@ class AttributeRules:
             args=[owner],
             offset=field.offset,
             valid_offset=field.valid_offset,
+            attr=attr,
+            managed_dict=use_md,
             has_default=field.fallback,
             default=field.default if field.fallback else None,
             landing=landing,
@@ -373,11 +389,16 @@ class AttributeRules:
             if method is not None:
                 lf.guard_type(owner.value, cls, method.version, state)
                 if method.keys_version:
+                    use_md = lf.use_managed_dict(instr, cls)
+                    if use_md:
+                        lf.pin(name)
                     lf.emit(GuardUnshadowed(
                         args=[owner.value],
                         cls=cls,
                         keys_version=method.keys_version,
                         valid_offset=method.valid_offset,
+                        attr=name if use_md else '',
+                        managed_dict=use_md,
                         state=state,
                     ))
                 lf.pin(method.member)
@@ -463,7 +484,7 @@ class AttributeRules:
                 not (type(field.default).__flags__ & _METHOD_DESCRIPTOR_FLAG)
             )
             value = self._field(
-                instr, owner.value, cls, field, state,
+                instr, owner.value, cls, name, field, state,
                 cold_attr=name if use_cold else '',
                 cold_method_form=method_form if use_cold else False,
                 cold_next_offset=lf.after(instr).resume_offset if use_cold else -1,
@@ -517,11 +538,16 @@ class AttributeRules:
             # a plain value the class has, which no instance has one of its own over: `self.LIMIT`, `self.Nested(...)`
             lf.guard_type(owner.value, cls, shared.version, state)
             if shared.keys_version:
+                use_md = lf.use_managed_dict(instr, cls)
+                if use_md:
+                    lf.pin(name)
                 lf.emit(GuardUnshadowed(
                     args=[owner.value],
                     cls=cls,
                     keys_version=shared.keys_version,
                     valid_offset=shared.valid_offset,
+                    attr=name if use_md else '',
+                    managed_dict=use_md,
                     state=state,
                 ))
             lf.pin(shared.value)
@@ -540,11 +566,16 @@ class AttributeRules:
             if method is not None and type(method.member) is types.FunctionType:
                 lf.guard_type(owner.value, cls, method.version, state)
                 if method.keys_version:
+                    use_md = lf.use_managed_dict(instr, cls)
+                    if use_md:
+                        lf.pin(name)
                     lf.emit(GuardUnshadowed(
                         args=[owner.value],
                         cls=cls,
                         keys_version=method.keys_version,
                         valid_offset=method.valid_offset,
+                        attr=name if use_md else '',
+                        managed_dict=use_md,
                         state=state,
                     ))
                 lf.pin(method.member)
@@ -595,8 +626,18 @@ class AttributeRules:
             return False
         state = lf.frame_state(instr)
         lf.guard_type(owner.value, cls, plan.version, state)
+        use_md = bool(plan.valid_offset) and lf.use_managed_dict(instr, cls)
+        iname = sys.intern(name) if use_md else ''
+        if iname:
+            lf.pin(iname)
         value = lf.emit(LoadField(
-            args=[owner.value], offset=plan.offset, valid_offset=plan.valid_offset, state=state))
+            args=[owner.value],
+            offset=plan.offset,
+            valid_offset=plan.valid_offset,
+            attr=iname,
+            managed_dict=use_md,
+            state=state,
+        ))
         st.stack[-1] = Entry(value, owned=True)
         lf.take(const)
         lf.take(subscr)
@@ -787,11 +828,14 @@ class AttributeRules:
             if value.local is not None or value.value.rep is not Rep.REF or isinstance(
                     value.value, (VirtualTuple, VirtualEmptyDict)):
                 st.stack[-2] = value = lf.as_object(value)
+            if not plan.slot:
+                lf.pin(name)
             was = lf.emit(StoreField(
                 args=[owner.value, value.value],
                 instr=instr,
                 version=plan.version,
                 offset=plan.offset,
+                attr='' if plan.slot else name,
                 slot=plan.slot,
                 keeps=True,
                 rep=Rep.REF,
@@ -803,11 +847,14 @@ class AttributeRules:
             return True
         lf.call_out()  # (what the store replaces is given up inside it: a finalizer may run)
         value, owner = st.stack[-2], st.stack[-1]
+        if not plan.slot:
+            lf.pin(name)
         lf.emit(StoreField(
             args=[owner.value, value.value],
             instr=instr,
             version=plan.version,
             offset=plan.offset,
+            attr='' if plan.slot else name,
             slot=plan.slot,
             state=lf.frame_state(instr),
         ))
@@ -872,11 +919,15 @@ class AttributeRules:
             # nothing, and the body's own to give up once it is stored)
             st.stack[-2] = value = lf.as_object(value)
         state = lf.frame_state(instr)  # (before the store: where a guard of it misses, nothing is stored)
+        name = lf.code.co_names[instr.oparg]
+        if not plan.slot:
+            lf.pin(name)
         was = lf.emit(StoreField(
             args=[owner.value, value.value],
             instr=instr,
             version=plan.version,
             offset=plan.offset,
+            attr='' if plan.slot else name,
             slot=plan.slot,
             keeps=True,
             rep=Rep.REF,

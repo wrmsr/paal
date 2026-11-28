@@ -237,6 +237,7 @@ class JitRuntime:
         try:
             while not stop.is_set():
                 request: CompileRequest | None = None
+                is_tier_up = False
                 try:
                     # a session with no hook (docs/74): the functions waiting to be given the entry get it, all of
                     # them inside one stop-the-world - here, on the first compile thread, between compiles
@@ -249,8 +250,9 @@ class JitRuntime:
                 try:
                     # (the types the running code noted since the last look, docs/63: held weakly from here on)
                     _rt.settle_noted_types()
-                    if (taken := _rt.take_compile_request_with_origin()) is not None:
-                        request = CompileRequest(*taken)
+                    if (taken := _rt.take_compile_request_for_worker()) is not None:
+                        request = CompileRequest(*taken[:4])
+                        is_tier_up = taken[4]
                 except MemoryError:
                     pass  # (as below: an allocation failing here is no reason for compiles to stop for good)
                 if request is None:
@@ -271,6 +273,11 @@ class JitRuntime:
                     except Exception:  # noqa: BLE001, S110
                         pass
                 finally:
+                    if is_tier_up:
+                        try:
+                            _rt.finish_compile_request(code)
+                        except Exception:  # noqa: BLE001, S110
+                            pass
                     del request, code  # (an idle compile thread holds no code object)
                     with self._lock:
                         self._busy -= 1

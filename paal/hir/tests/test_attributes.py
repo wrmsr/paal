@@ -15,6 +15,7 @@ import pytest
 
 from ... import get_code_state
 from ... import get_compiled_metadata
+from ...testing import wait_jit_idle
 from ..testing import check
 from ..testing import drive
 from ..testing import graph_of
@@ -693,3 +694,225 @@ def test_non_data_descriptor_cold_miss_no_storm() -> None:
             assert call_fresh(w, 5) == i * 10 + 5 + 10
             assert call_fresh(w, 6) == i * 10 + 6 + 10
         assert get_code_state(call_fresh)['deopts'] == 0
+
+
+def test_managed_dict_overflow_attrs_and_methods_no_deopt() -> None:
+    """
+    Heap objects whose inline `PyDictValues` overflowed (>32 attributes, or replaced `__dict__` with `valid == 0`)
+    stay on the native HIR path for `LoadField` (hit, class default, AttributeError landing, `@cached_property`),
+    `StoreField` (update & insert), and `GuardUnshadowed` (unshadowed method calls stay native, while shadowing a
+    specific method still deopts cleanly without conflating distinct method names).
+    """
+    import functools  # noqa: PLC0415
+
+    class BigObj:
+        cls_default = 77
+        a0: int
+        a1: int
+        a35: int
+        a39: int
+
+        def __init__(self, base: int) -> None:
+            for i in range(40):
+                setattr(self, sys.intern(f'a{i}'), base + i)
+            self.tag = ['v', base]
+
+        @functools.cached_property
+        def computed(self) -> int:
+            return self.a0 + self.a39
+
+        def m1(self, k: int) -> int:
+            return self.a35 + k
+
+        def m2(self, k: int) -> int:
+            return self.m1(k) + self.a1
+
+    class SmallObj:
+        cls_default = 99
+
+        def __init__(self, x: int) -> None:
+            self.x = x
+            self.y = [x]
+            self.cls_default = x + 1
+
+        def inc(self, k: int) -> int:
+            return self.x + k
+
+        def twice(self, k: int) -> int:
+            return self.inc(k) + self.x
+
+    def read_small(o: SmallObj) -> int:
+        return o.x + o.cls_default
+
+    def read_landing(o: SmallObj) -> int:
+        try:
+            return o.x
+        except AttributeError:
+            return -1
+
+    def write_small(o: SmallObj, v: int, items: list[int]) -> int:
+        o.x = v
+        o.y = items
+        return o.x + len(o.y)
+
+    def read_cached(o: BigObj) -> int:
+        return o.computed + o.a0
+
+    def call_nested(o: SmallObj, k: int) -> int:
+        return o.twice(k)
+
+    def make_overflowed_small(x: int, *, del_default: bool = False, del_x: bool = False) -> SmallObj:
+        o = SmallObj(x)
+        for i in range(40):
+            setattr(o, f'extra_{i}', i)
+        if del_default:
+            del o.cls_default
+        if del_x:
+            del o.x
+        return o
+
+    def make_replaced_small(x: int) -> SmallObj:
+        o = SmallObj(x)
+        o.__dict__ = {'x': x * 10, 'y': [x, x], 'cls_default': x + 5}
+        return o
+
+    check(
+        read_small,
+        [(SmallObj(3),), (SmallObj(5),)],
+        [(make_overflowed_small(4),), (make_overflowed_small(4, del_default=True),), (make_replaced_small(2),)],
+    )
+    check(
+        read_landing,
+        [(SmallObj(3),)],
+        [(make_overflowed_small(4),), (make_overflowed_small(4, del_x=True),)],
+    )
+    check(
+        write_small,
+        [lambda: (SmallObj(1), 5, [1, 2])],
+        [lambda: (make_overflowed_small(2), 9, [3, 4, 5]), lambda: (make_replaced_small(2), 11, [7])],
+    )
+    check(
+        read_cached,
+        [lambda: (BigObj(1),), lambda: (BigObj(2),)],
+        [lambda: (BigObj(10),)],
+    )
+    shadowed = make_overflowed_small(3)
+    shadowed.inc = lambda k: 500 + k  # type: ignore[method-assign]
+    check(
+        call_nested,
+        [(SmallObj(3), 2)],
+        [(make_overflowed_small(4), 5), (shadowed, 5)],
+    )
+
+    with hir_session():
+        # Fresh copy so `check()` forced-leave counters don't taint zero-deopt checks.
+        rc = types.FunctionType(read_cached.__code__.replace(), read_cached.__globals__, 'read_cached')
+
+        # Warm `BigObj` (40 attrs -> `type_keys_overflowed == True`): immediate `managed_dict=True`, 0 deopts!
+        warm_big = BigObj(1)
+        _ = warm_big.computed
+        drive(rc, [(warm_big,)])
+        assert 'managed' in graph_of(rc), graph_of(rc)
+        for i in range(100):
+            bo = BigObj(i)
+            assert rc(bo) == (i + i + 39) + i
+            assert rc(bo) == (i + i + 39) + i
+        assert get_code_state(rc)['deopts'] == 0
+
+        # Fresh 3-attr class (`ReplacedObj`, never overflows keys -> `type_keys_overflowed == False`): starts fast
+        # straight-line (`managed_dict=False`), then promotes cleanly to `managed_dict_sites` when hammered with
+        # replaced-`__dict__` (`valid == 0`) instances (never despecializes!) and settles to 0 additional deopts!
+        class ReplacedObj:
+            cls_default = 99
+
+            def __init__(self, x: int) -> None:
+                self.x = x
+                self.y = [x]
+                self.cls_default = x + 1
+
+            def inc(self, k: int) -> int:
+                return self.x + k
+
+            def twice(self, k: int) -> int:
+                return self.inc(k) + self.x
+
+        def make_rep(x: int, *, del_default: bool = False, del_x: bool = False) -> ReplacedObj:
+            o = ReplacedObj(x)
+            d: dict[str, ta.Any] = {'x': x * 10, 'y': [x, x], 'cls_default': x + 5}
+            if del_default:
+                del d['cls_default']
+            if del_x:
+                del d['x']
+            o.__dict__ = d
+            return o
+
+        def r_read(o: ReplacedObj) -> int:
+            return o.x + o.cls_default
+
+        def r_land(o: ReplacedObj) -> int:
+            try:
+                return o.x
+            except AttributeError:
+                return -1
+
+        def r_write(o: ReplacedObj, v: int, items: list[int]) -> int:
+            o.x = v
+            o.y = items
+            return o.x + len(o.y)
+
+        def r_call(o: ReplacedObj, k: int) -> int:
+            return o.twice(k)
+
+        drive(r_read, [(ReplacedObj(3),)])
+        drive(r_land, [(ReplacedObj(3),)])
+        drive(r_write, [lambda: (ReplacedObj(1), 2, [1])])
+        drive(r_call, [(ReplacedObj(3), 1)])
+        assert 'managed' not in graph_of(r_read), graph_of(r_read)
+
+        # Promote ReplacedObj functions to `managed_dict_sites` by exercising `valid == 0` instances.
+        for _ in range(4):
+            for i in range(120):
+                rep = make_rep(i)
+                rep_def = make_rep(i, del_default=True)
+                rep_miss = make_rep(i, del_x=True)
+                assert r_read(rep) == i * 10 + (i + 5)
+                assert r_read(rep_def) == i * 10 + 99
+                assert r_land(rep) == i * 10
+                assert r_land(rep_miss) == -1
+                assert r_write(rep, i + 7, [i, i + 1]) == i + 7 + 2
+                assert r_call(rep, 10) == (i + 7) + 10 + (i + 7)
+            assert wait_jit_idle()
+
+        for fn in (r_read, r_land, r_write, r_call):
+            md = get_compiled_metadata(fn) or {}
+            assert md.get('kind') == 'hir' and not md.get('despecialized'), (fn.__name__, md)
+            assert md.get('managed_dict_sites'), (fn.__name__, md)
+
+        # Steady state after promotion: ZERO additional deopts!
+        d_rs = get_code_state(r_read)['deopts']
+        d_rl = get_code_state(r_land)['deopts']
+        d_ws = get_code_state(r_write)['deopts']
+        d_cn = get_code_state(r_call)['deopts']
+        for i in range(100):
+            rep = make_rep(i)
+            rep_def = make_rep(i, del_default=True)
+            rep_miss = make_rep(i, del_x=True)
+            assert r_read(rep) == i * 10 + (i + 5)
+            assert r_read(rep_def) == i * 10 + 99
+            assert r_land(rep) == i * 10
+            assert r_land(rep_miss) == -1
+            assert r_write(rep, i + 7, [i, i + 1]) == i + 7 + 2
+            assert rep.x == i + 7 and rep.y == [i, i + 1]
+            assert r_call(rep, 10) == (i + 7) + 10 + (i + 7)
+
+        assert get_code_state(r_read)['deopts'] == d_rs
+        assert get_code_state(r_land)['deopts'] == d_rl
+        assert get_code_state(r_write)['deopts'] == d_ws
+        assert get_code_state(r_call)['deopts'] == d_cn
+
+        # Shadowing ONLY inner method `inc` (NOT outer `twice`) on a `valid == 0` instance must still deopt and call
+        # the shadowed attribute — proving `GuardUnshadowed(managed_dict=True)` is keyed per attribute name!
+        sh = make_rep(4)
+        sh.inc = lambda k: 500 + k  # type: ignore[method-assign]
+        assert r_call(sh, 5) == 545
+        assert get_code_state(r_call)['deopts'] > d_cn

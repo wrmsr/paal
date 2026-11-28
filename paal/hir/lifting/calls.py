@@ -41,10 +41,13 @@ from ..ir.ops import ConstInt
 from ..ir.ops import CTarget
 from ..ir.ops import DeleteField
 from ..ir.ops import DictGet
+from ..ir.ops import DictPop
 from ..ir.ops import Dup
 from ..ir.ops import GuardClassVersion
 from ..ir.ops import GuardFieldIs
 from ..ir.ops import GuardIs
+from ..ir.ops import IntBitCount
+from ..ir.ops import IntBitLength
 from ..ir.ops import IntCompare
 from ..ir.ops import IntToFloat
 from ..ir.ops import IsInstance
@@ -61,6 +64,9 @@ from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import ReadGlobal
 from ..ir.ops import ResolveMethod
+from ..ir.ops import SetAdd
+from ..ir.ops import SetDiscard
+from ..ir.ops import SetIsDisjoint
 from ..ir.ops import StoreField
 from ..ir.ops import Truth
 from ..ir.ops import TypeOf
@@ -75,7 +81,7 @@ from ..ir.states import FrameState
 from ..ir.values import Value
 from ..profiling.kinds.callees import Callees
 from .builtins import TRUTHS
-from .builtins import is_pure_key_cls
+from .builtins import is_pure_or_tuple_key_cls
 from .plans import CallPlans
 from .plans import plan_delete_via_object
 from .rules import Lifting
@@ -84,6 +90,7 @@ from .tracking import SAFE
 from .tracking import Entry
 from .tracking import TypeFact
 from .tracking import fixed_type
+from .tracking import may_be_null
 
 
 ##
@@ -216,6 +223,10 @@ def _pure_c_info(obj: object, arg_types: tuple[type | None, ...]) -> tuple[bool,
         return (True, int) if n == 1 and arg_types[0] in (bytes, bytearray) else None
     if obj is list.pop:
         return (True, None) if n == 0 or (n == 1 and arg_types[0] is int) else None
+    if obj is list.copy:
+        return (False, list) if n == 0 else None
+    if obj is set.copy:
+        return (False, set) if n == 0 else None
     if obj is collections.deque.pop or obj is collections.deque.popleft:
         return (True, None) if n == 0 else None
     if obj in _DICT_ZERO_ARG:
@@ -288,7 +299,7 @@ class CallRules:
         if len(st.stack) < nargs + 2:
             return False
         callee, nothing = self._l.settle(nargs + 2), self._l.settle(nargs + 1)
-        if nargs == 0 and isinstance(callee, Const) and callee.obj is object.__init__ and not isinstance(nothing, Null):
+        if nargs == 0 and isinstance(callee, Const) and callee.obj is object.__init__ and not may_be_null(nothing, st):
             self_entry = st.stack[-1]
             del st.stack[-2:]
             st.stack.append(Entry(self._l.emit(Const(obj=None, type=type(None)))))
@@ -297,7 +308,7 @@ class CallRules:
             return True
         if (
                 nargs == 1 and isinstance(callee, Const) and callee.obj is list.append and
-                not isinstance(nothing, Null) and not self._l.observed and
+                not may_be_null(nothing, st) and not self._l.observed and
                 st.stack[-2].value.rep is Rep.REF and st.stack[-2].local is None and
                 (recv_cls := self._l.known_type(st.stack[-2].value)) is not None and issubclass(recv_cls, list)
         ):
@@ -313,7 +324,7 @@ class CallRules:
             return True
         if (
                 nargs == 1 and isinstance(callee, Const) and callee.obj is list.extend and
-                not isinstance(nothing, Null) and not self._l.observed and
+                not may_be_null(nothing, st) and not self._l.observed and
                 (self._l.inline is None or self._l.inline.resumed is not None) and
                 st.stack[-2].value.rep is Rep.REF and st.stack[-2].local is None and
                 st.stack[-1].value.rep is Rep.REF and st.stack[-1].local is None and
@@ -339,9 +350,85 @@ class CallRules:
             return True
         if (
                 nargs in (1, 2) and isinstance(callee, Const) and callee.obj is dict.get and
-                not isinstance(nothing, Null) and not self._l.observed
+                not may_be_null(nothing, st) and not self._l.observed
         ):
             if self._dict_get(instr):
+                return True
+        if (
+                nargs in (1, 2) and isinstance(callee, Const) and callee.obj is dict.pop and
+                not may_be_null(nothing, st) and not self._l.observed
+        ):
+            if self._dict_pop(instr):
+                return True
+        if (
+                nargs == 1 and isinstance(callee, Const) and callee.obj in (set.isdisjoint, frozenset.isdisjoint) and
+                not may_be_null(nothing, st) and not self._l.observed and
+                st.stack[-2].value.rep is Rep.REF and st.stack[-2].local is None and
+                self._l.known_type(st.stack[-2].value) in (set, frozenset) and
+                st.stack[-1].value.rep is Rep.REF and st.stack[-1].local is None and
+                not isinstance(st.stack[-1].value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
+                self._l.known_type(st.stack[-1].value) in (None, set, frozenset)
+        ):
+            recv, arg_e = st.stack[-2], st.stack[-1]
+            res_dj = self._l.emit(SetIsDisjoint(
+                args=[recv.value, arg_e.value], state=self._l.frame_state(instr)))
+            del st.stack[-3:]
+            st.stack.append(Entry(res_dj))
+            self._l.release(instr, [e.value for e in (recv, arg_e) if e.owned and e.value.rep is Rep.REF])
+            return True
+        if (
+                nargs == 0 and isinstance(callee, Const) and callee.obj in (int.bit_length, int.bit_count) and
+                not may_be_null(nothing, st) and not self._l.observed
+        ):
+            recv = st.stack[-1]
+            op_cls: type[IntBitLength | IntBitCount] = (
+                IntBitLength if callee.obj is int.bit_length else IntBitCount
+            )
+            if recv.value.rep is Rep.INT:
+                res_i = self._l.emit(op_cls(args=[recv.value], unboxed=True, state=self._l.frame_state(instr)))
+                del st.stack[-2:]
+                st.stack.append(Entry(res_i))
+                return True
+            if (
+                    recv.value.rep is Rep.REF and recv.local is None and
+                    self._l.known_type(recv.value) in (int, bool)
+            ):
+                res_i = self._l.emit(op_cls(args=[recv.value], unboxed=False, state=self._l.frame_state(instr)))
+                del st.stack[-2:]
+                st.stack.append(Entry(res_i))
+                if recv.owned:
+                    self._l.release(instr, [recv.value])
+                return True
+        if (
+                nargs == 1 and isinstance(callee, Const) and callee.obj in (set.add, set.discard) and
+                not may_be_null(nothing, st) and not self._l.observed and
+                st.stack[-2].value.rep is Rep.REF and st.stack[-2].local is None and
+                self._l.known_type(st.stack[-2].value) is set
+        ):
+            recv = st.stack[-2]
+            key_e = st.stack[-1]
+            key_cls = self._l.known_type(key_e.value)
+            if key_cls is None or is_pure_or_tuple_key_cls(key_cls):
+                if key_e.value.rep is not Rep.REF or key_e.local is not None or isinstance(
+                        key_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
+                    key_e = st.stack[-1] = self._l.as_object(key_e)
+                state = self._l.frame_state(instr)
+                if callee.obj is set.add:
+                    self._l.emit(SetAdd(args=[recv.value, key_e.value], state=state))
+                    del st.stack[-3:]
+                    st.stack.append(Entry(self._l.emit(Const(obj=None, type=_NONE_TYPE))))
+                    if self._l.inline is not None:
+                        self._l.inline.done = True
+                    self._l.release(instr, [e.value for e in (recv, key_e) if e.owned and e.value.rep is Rep.REF])
+                    return True
+                was = self._l.emit(SetDiscard(args=[recv.value, key_e.value], state=state))
+                del st.stack[-3:]
+                st.stack.append(Entry(self._l.emit(Const(obj=None, type=_NONE_TYPE))))
+                if self._l.inline is not None:
+                    self._l.inline.done = True
+                rel_list: list[Value | None] = [was]
+                rel_list.extend(e.value for e in (recv, key_e) if e.owned and e.value.rep is Rep.REF)
+                self._l.release(instr, rel_list)
                 return True
         if not isinstance(nothing, Null):
             return False
@@ -588,12 +675,13 @@ class CallRules:
         key_e = st.stack[-n_in + 2]
         if recv.value.rep is not Rep.REF or recv.local is not None or lf.known_type(recv.value) is not dict:
             return False
-        if key_e.value.rep is not Rep.REF or key_e.local is not None or \
-                isinstance(key_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
+        if isinstance(key_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
             return False
         key_cls = lf.known_type(key_e.value)
-        if key_cls is not None and not is_pure_key_cls(key_cls):
+        if key_cls is not None and not is_pure_or_tuple_key_cls(key_cls):
             return False
+        if key_e.value.rep is not Rep.REF or key_e.local is not None:
+            key_e = st.stack[-n_in + 2] = lf.as_object(key_e)
         if nargs == 1:
             def_e = Entry(lf.emit(Const(obj=None, type=_NONE_TYPE)))
         else:
@@ -602,6 +690,37 @@ class CallRules:
         del st.stack[-n_in:]
         st.stack.append(Entry(val, owned=True))
         lf.release(instr, [e.value for e in (recv, key_e, def_e) if e.owned and e.value.rep is Rep.REF])
+        return True
+
+    def _dict_pop(self, instr: DecodedInstr) -> bool:
+        lf = self._l
+        st = lf.state
+        nargs = instr.oparg
+        n_in = nargs + 2
+        recv = st.stack[-n_in + 1]
+        key_e = st.stack[-n_in + 2]
+        if recv.value.rep is not Rep.REF or recv.local is not None or lf.known_type(recv.value) is not dict:
+            return False
+        if isinstance(key_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
+            return False
+        key_cls = lf.known_type(key_e.value)
+        if key_cls is not None and not is_pure_or_tuple_key_cls(key_cls):
+            return False
+        if key_e.value.rep is not Rep.REF or key_e.local is not None:
+            key_e = st.stack[-n_in + 2] = lf.as_object(key_e)
+        if nargs == 1:
+            args = [recv.value, key_e.value]
+            rel_entries: tuple[Entry, ...] = (recv, key_e)
+        else:
+            def_e = st.stack[-1] = lf.as_object(st.stack[-1])
+            args = [recv.value, key_e.value, def_e.value]
+            rel_entries = (recv, key_e, def_e)
+        val = lf.emit(DictPop(args=args, has_default=nargs == 2, state=lf.frame_state(instr)))
+        del st.stack[-n_in:]
+        st.stack.append(Entry(val, owned=True))
+        if lf.inline is not None:
+            lf.inline.done = True
+        lf.release(instr, [e.value for e in rel_entries if e.owned and e.value.rep is Rep.REF])
         return True
 
     def _object_setattr(

@@ -63,6 +63,12 @@ class Lifting(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
+    def use_managed_dict(self, instr: DecodedInstr, cls: type) -> bool:
+        """Whether inline-values LoadField/GuardUnshadowed on `cls` at `instr` should emit a managed-dict fallback."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
     def emit(self, op: Op) -> Op:
         raise NotImplementedError
 

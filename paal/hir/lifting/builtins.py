@@ -49,6 +49,7 @@ from ..ir.ops import StoreListInt
 from ..ir.ops import StrSlice
 from ..ir.ops import Truth
 from ..ir.ops import TupleItem
+from ..ir.ops import UnboxIntIndex
 from ..ir.ops import UnpackItem
 from ..ir.ops import UnpackList
 from ..ir.ops import VirtualEmptyDict
@@ -56,6 +57,7 @@ from ..ir.ops import VirtualTuple
 from ..ir.reps import Rep
 from ..ir.states import FrameState
 from ..ir.values import Value
+from ..profiling.kinds.operand_types import OperandTypes
 from .plans import plan_dunder_method
 from .plans import plan_special_method
 from .rules import Lifting
@@ -79,7 +81,13 @@ def is_pure_key_cls(cls: type | None) -> bool:
         return False
     if cls in _PURE_KEYS or issubclass(cls, type):
         return True
+    if issubclass(cls, int) and cls.__hash__ is int.__hash__ and cls.__eq__ is int.__eq__:
+        return True
     return cls.__hash__ is object.__hash__ and cls.__eq__ is object.__eq__
+
+
+def is_pure_or_tuple_key_cls(cls: type | None) -> bool:
+    return cls is tuple or is_pure_key_cls(cls)
 
 
 def is_pure_eq_cls(cls: type | None) -> bool:
@@ -433,7 +441,7 @@ class BuiltinRules:
             if index.value.rep is not Rep.REF or index.local is not None:
                 return False
             key_cls = lf.taken_for(index, seen[1])
-            if key_cls is not None and not is_pure_key_cls(key_cls):
+            if key_cls is not None and not is_pure_or_tuple_key_cls(key_cls):
                 return False
             state = lf.frame_state(instr)
             landing = None
@@ -513,14 +521,39 @@ class BuiltinRules:
                 st.stack.append(Entry(res_s, owned=True))
                 lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
                 return True
-        if kind not in ITEMS or lf.taken_for(index, seen[1]) is not int:
+        if kind not in ITEMS:
             return False
+        idx_cls = lf.taken_for(index, seen[1])
+        idx_val: Value
         state = lf.frame_state(instr)
-        if not self._exactly(container.value, kind, state):
+        if idx_cls is int:
+            if not self._exactly(container.value, kind, state):
+                return False
+            idx_val = lf.int_of(index, state)
+        elif (
+                idx_cls is not None and issubclass(idx_cls, int) and
+                getattr(idx_cls, '__index__', None) is int.__index__ and
+                index.value.rep is Rep.REF and index.local is None and
+                not isinstance(index.value, (VirtualTuple, VirtualEmptyDict))
+        ):
+            if not self._exactly(container.value, kind, state) or not self._exactly(index.value, idx_cls, state):
+                return False
+            idx_val = lf.emit(UnboxIntIndex(cls=idx_cls, args=[index.value], state=state))
+        elif (
+                kind in (list, tuple) and idx_cls is None and
+                index.value.rep is Rep.REF and index.local is None and
+                not isinstance(index.value, (VirtualTuple, VirtualEmptyDict)) and
+                (ot_raw := lf.profile.read(OperandTypes, instr.offset)) is not None and
+                len(ot_raw) >= 2 and ot_raw[1].types == 2 and not ot_raw[1].number
+        ):
+            if not self._exactly(container.value, kind, state):
+                return False
+            idx_val = lf.emit(UnboxIntIndex(cls=None, args=[index.value], state=state))
+        else:
             return False
         item = lf.emit(Item(
             kind=kind,
-            args=[container.value, lf.int_of(index, state)],
+            args=[container.value, idx_val],
             type=str if kind is str else None,
             state=state,
         ))
@@ -555,10 +588,10 @@ class BuiltinRules:
         elif lf.inline is None and ht is str and nt is str:
             if self._exactly(haystack.value, str, state) and self._exactly(needle.value, str, state):
                 kind, matched = str, True
-        elif known_h is dict and is_pure_key_cls(nt):
+        elif known_h is dict and is_pure_or_tuple_key_cls(nt):
             if nt is None or self._guard_pure_key(needle.value, nt, state):
                 kind, matched = dict, True
-        elif lf.inline is None and ht is dict and is_pure_key_cls(nt):
+        elif lf.inline is None and ht is dict and is_pure_or_tuple_key_cls(nt):
             if self._exactly(haystack.value, dict, state) and \
                     self._guard_pure_key(needle.value, nt, state):  # type: ignore[arg-type]
                 kind, matched = dict, True
@@ -568,7 +601,7 @@ class BuiltinRules:
         ):
             if self._guard_pure_key(needle.value, nt, state):  # type: ignore[arg-type]
                 kind, matched = frozenset, True
-        elif ht in (set, frozenset) and is_pure_key_cls(nt):
+        elif ht in (set, frozenset) and is_pure_or_tuple_key_cls(nt):
             if lf.inline is not None:
                 # Inside a spliced body (e.g. Checks.not_in), prefer polymorphic pure C containment with no
                 # receiver guard so a shared callee profile never forces false deopts across callers.
@@ -750,7 +783,7 @@ class BuiltinRules:
             if lf.inline is not None and index.local is not None:
                 return False
             key_cls = lf.taken_for(index, seen[2])
-            if key_cls is not None and not is_pure_key_cls(key_cls):
+            if key_cls is not None and not is_pure_or_tuple_key_cls(key_cls):
                 return False
             if value.local is not None or value.value.rep is not Rep.REF or isinstance(
                     value.value, (VirtualTuple, VirtualEmptyDict)):
