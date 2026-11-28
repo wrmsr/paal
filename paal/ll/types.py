@@ -266,9 +266,6 @@ C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
 }
 
 RT_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
-    'paal_mutex_trylock': (i32, (ptr,)),
-    'paal_atomic_load_ptr_acquire': (ptr, (ptr,)),
-    'paal_atomic_store_ptr_release': (void, (ptr, ptr)),
     'paal_try_incref_compare': (sr, (ptr, ptr)),
     'paal_try_incref_compare_strong': (ptr, (ptr, ptr)),
     'paal_sr_close': (void, (sr,)),
@@ -487,4 +484,16 @@ def atomic_load_ptr_acquire(addr: ta.Any) -> ta.Any:  # pragma: no cover
 
 
 def atomic_store_ptr_release(addr: ta.Any, val: ta.Any) -> None:  # pragma: no cover
+    pass
+
+
+def casb(addr: ta.Any, expected: int, desired: int) -> bool:  # pragma: no cover
+    return False
+
+
+def mutex_trylock(obj: ta.Any) -> bool:  # pragma: no cover
+    return False
+
+
+def mutex_unlock(obj: ta.Any) -> None:  # pragma: no cover
     pass

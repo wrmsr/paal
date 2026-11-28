@@ -153,6 +153,9 @@ class TextAssembler:
         # an instruction
         if self._ignoring or self._cur is None:
             raise AsmParseError(f'instruction outside a known section: {line.text!r}')
+        if self._arch is Arch.AMD64 and head == 'lock':
+            head2, rest = split_head(rest)
+            head = 'lock ' + head2
         operands = self._backend.parse_operands(rest)
         self._backend.emit(self._cur.buffer, head, operands, self._same_section_label)
 

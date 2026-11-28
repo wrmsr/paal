@@ -26,8 +26,9 @@ import re
 import typing as ta
 
 from ..utils.enum import Enum
-from .ops import NPUBOP
+from .ops import NOP
 from .ops import O
+from .ops import is_pub_op
 from .ops import optab
 from .types import KD
 from .types import KL
@@ -95,13 +96,13 @@ def _quoted(s: str) -> str:
 def op_name(op: int) -> str:
     """The mnemonic the parser reads as ``op`` - public ops only (the rest have no IL spelling)."""
 
-    if not 0 < op < NPUBOP:
+    if not is_pub_op(op):
         raise RenderError(f'op {op} has no IL spelling')
     return optab[op].name
 
 
 def _build_mnemonics() -> dict[str, O]:
-    ops = {optab[i].name: O(i) for i in range(1, NPUBOP) if optab[i].name}
+    ops = {optab[i].name: O(i) for i in range(1, NOP) if is_pub_op(i) and optab[i].name}
     # the parser's own spellings (parse.c's loads and allocs), read as these ops
     ops.update(
         loadw=O.loadsw,

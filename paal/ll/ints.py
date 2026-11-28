@@ -70,6 +70,32 @@ INT64_MAX: int = (1 << 63) - 1
 UINT64_MAX: int = (1 << 64) - 1
 COMPACT_BIT_LIMIT: int = 1 << 30
 
+SMALL_INT_ZERO_ADDR: int = OBJ.small_int_zero_addr
+SMALL_INT_STRIDE: int = OBJ.small_int_stride
+SMALL_INT_NEG: int = OBJ.small_int_neg_count
+SMALL_INT_POS: int = OBJ.small_int_pos_count
+SMALL_INT_SPAN: int = SMALL_INT_NEG + SMALL_INT_POS
+
+
+@mir_inline
+def box_i64_fast(v: i64) -> ptr:
+    if u64(v + SMALL_INT_NEG) < u64(SMALL_INT_SPAN):
+        return SMALL_INT_ZERO_ADDR + v * SMALL_INT_STRIDE
+    out: ptr = cpy.PyLong_FromLongLong(v)
+    if unlikely(out == NULL):
+        cpy.PyErr_Clear()
+    return out
+
+
+@mir_inline
+def box_u64_fast(u: u64) -> ptr:
+    if u < u64(SMALL_INT_POS):
+        return SMALL_INT_ZERO_ADDR + i64(u) * SMALL_INT_STRIDE
+    out: ptr = cpy.PyLong_FromUnsignedLongLong(u)
+    if unlikely(out == NULL):
+        cpy.PyErr_Clear()
+    return out
+
 
 ##
 # Inline bit-manipulation & PyLong decoding primitives
@@ -270,15 +296,9 @@ def paal_int_unary(kind: i32, a: ptr) -> ptr:
         va: i64 = load_i64(buf)
         if kind == 0:
             if va != INT64_MIN:
-                out: ptr = cpy.PyLong_FromLongLong(-va)
-                if unlikely(out == NULL):
-                    cpy.PyErr_Clear()
-                return out
+                return box_i64_fast(-va)
         elif kind == 1:
-            out2: ptr = cpy.PyLong_FromLongLong(~va)
-            if unlikely(out2 == NULL):
-                cpy.PyErr_Clear()
-            return out2
+            return box_i64_fast(~va)
         else:
             return NULL
     fn: ptr = NULL
@@ -397,10 +417,7 @@ def paal_int_arith(kind: i32, a: ptr, b: ptr) -> ptr:
         else:
             return NULL
         if ok:
-            out: ptr = cpy.PyLong_FromLongLong(res)
-            if unlikely(out == NULL):
-                cpy.PyErr_Clear()
-            return out
+            return box_i64_fast(res)
 
     fn: ptr = NULL
     if kind == 0:
@@ -459,10 +476,7 @@ def paal_int_bitop(kind: i32, a: ptr, b: ptr) -> ptr:
         else:
             return NULL
         if ok:
-            out: ptr = cpy.PyLong_FromLongLong(res)
-            if unlikely(out == NULL):
-                cpy.PyErr_Clear()
-            return out
+            return box_i64_fast(res)
 
     if try_uint64(a, buf_a) and try_uint64(b, buf_b):
         ua: u64 = load_u64(buf_a)
@@ -485,10 +499,7 @@ def paal_int_bitop(kind: i32, a: ptr, b: ptr) -> ptr:
         else:
             return NULL
         if uok:
-            uout: ptr = cpy.PyLong_FromUnsignedLongLong(ures)
-            if unlikely(uout == NULL):
-                cpy.PyErr_Clear()
-            return uout
+            return box_u64_fast(ures)
 
     fn: ptr = NULL
     if kind == 0:

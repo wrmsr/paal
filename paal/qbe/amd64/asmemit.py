@@ -165,6 +165,9 @@ def _compile(s: str) -> tuple[_Line, ...]:
     out = []
     for line in s.split('\n'):
         mnemonic, _, rest = line.strip().partition(' ')
+        if mnemonic == 'lock':
+            mn2, _, rest = rest.lstrip().partition(' ')
+            mnemonic = 'lock ' + mn2
         pre, k, post = mnemonic.partition('%k')
         specs = tuple(_compile_operand(t.strip()) for t in rest.split(',')) if rest else ()
         out.append(_Line((pre, post) if k else mnemonic, specs))
@@ -203,6 +206,10 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         return l
 
     def _emit(self, mnemonic: str, *operands: ta.Any) -> None:
+        lock = False
+        if mnemonic.startswith('lock '):
+            lock = True
+            mnemonic = mnemonic[5:]
         # the spelling asm's text frontend settles a gas mnemonic on (its _normalize_mnemonic), and the sized-mov
         # immediate truncation gas and llvm-mc do
         if mnemonic == 'mov' or mnemonic.startswith('cmov') or mnemonic in ('cvtsi2ss', 'cvtsi2sd'):
@@ -212,7 +219,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
                     break
         if (bits := _TRUNCATING_MOVS.get(mnemonic)) is not None and operands and isinstance(operands[0], int):
             operands = (operands[0] & ((1 << bits) - 1), *operands[1:])
-        enc = encode_amd64(mnemonic, operands)
+        enc = encode_amd64(mnemonic, operands, lock=lock)
         self._put(*enc)
         if (rec := self._rec) is not None:
             rec.append(enc)

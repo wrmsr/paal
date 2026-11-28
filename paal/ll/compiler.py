@@ -946,17 +946,40 @@ class _Compiler:
             self.b.emit(SrTryNewCompareStrong(d, (src.v, obj.v, tid.v)))
             return Val(d, _PTR)
         if name == 'atomic_load_ptr_acquire':
-            if self.arch == 'amd64':
-                addr = self._cast(self._eval(node.args[0]), _PTR).v
-                return Val(self.b.load(addr, ty=Ty.L), _PTR)
-            return self._emit_c_call(Const(self.syms['paal_atomic_load_ptr_acquire']), _PTR, (_PTR,), node.args)
+            addr = self._cast(self._eval(node.args[0]), _PTR).v
+            return Val(self.b.load(addr, ty=Ty.L, op='ldarl'), _PTR)
         if name == 'atomic_store_ptr_release':
-            if self.arch == 'amd64':
-                addr = self._cast(self._eval(node.args[0]), _PTR).v
-                pv = self._cast(self._eval(node.args[1]), _PTR).v
-                self.b.store(pv, addr, ty=Ty.L)
-                return Val(Const(0), _VOID)
-            return self._emit_c_call(Const(self.syms['paal_atomic_store_ptr_release']), _VOID, (_PTR, _PTR), node.args)
+            addr = self._cast(self._eval(node.args[0]), _PTR).v
+            pv = self._cast(self._eval(node.args[1]), _PTR).v
+            self.b.store(pv, addr, ty=Ty.L, op='stlrl')
+            return Val(Const(0), _VOID)
+        if name == 'casb':
+            addr = self._cast(self._eval(node.args[0]), _PTR).v
+            exp = self._eval(node.args[1])
+            des = self._eval(node.args[2])
+            if not (isinstance(exp.cval, int) and isinstance(des.cval, int)):
+                raise TypeError('casb expected and desired must be compile-time integer constants')
+            return Val(self.b.casb(addr, int(exp.cval), int(des.cval)), _BOOL)
+        if name == 'mutex_trylock':
+            obj = self._cast(self._eval(node.args[0]), _PTR).v
+            moff = _rt.get_ll_layout()['ob_mutex_offset']
+            maddr = self.b.add(obj, moff) if moff else obj
+            return Val(self.b.casb(maddr, 0, 1), _BOOL)
+        if name == 'mutex_unlock':
+            obj = self._cast(self._eval(node.args[0]), _PTR).v
+            moff = _rt.get_ll_layout()['ob_mutex_offset']
+            maddr = self.b.add(obj, moff) if moff else obj
+            ok = self.b.casb(maddr, 1, 0)
+            slow_lbl = self.new_label('munlock_slow')
+            done_lbl = self.new_label('munlock_done')
+            self.b.jnz(ok, done_lbl, slow_lbl)
+            self._cold_depth += 1
+            self.open(slow_lbl)
+            self.b.call(Const(_resolve_c_symbol('PyMutex_Unlock', self.syms)), [(Ty.L, maddr)], ty=None)
+            self.b.jmp(done_lbl)
+            self._cold_depth -= 1
+            self.open(done_lbl)
+            return Val(Const(0), _VOID)
 
         ns = self._fns[-1].ns
         target = ns.get(name)

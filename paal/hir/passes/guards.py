@@ -394,7 +394,7 @@ class EliminateGuards(Pass):
                 children[parent].append(b)
 
         seen_is: set[tuple[Value, int]] = set()
-        seen_imm_type: dict[Value, int] = {}
+        seen_imm_cls: dict[Value, type] = {}
         seen_unbox: dict[tuple[type, Value], Op] = {}
         seen_nonnull: set[Value] = set()
         repl: dict[Value, Value] = {}
@@ -410,7 +410,7 @@ class EliminateGuards(Pass):
                 for k in u_is:
                     seen_is.discard(k)
                 for arg in u_imm:
-                    seen_imm_type.pop(arg, None)
+                    seen_imm_cls.pop(arg, None)
                 for uk in u_unbox:
                     seen_unbox.pop(uk, None)
                 for nn_v in u_nn:
@@ -438,31 +438,52 @@ class EliminateGuards(Pass):
                     added_is.append(k)
                 elif isinstance(op, GuardType) and op.cls in IMMUTABLE_TYPES:
                     arg = _strip_dup(op.args[0])
-                    cid = id(op.cls)
-                    if arg.type is op.cls or op.args[0].type is op.cls or seen_imm_type.get(arg) == cid:
+                    if arg.type is op.cls or op.args[0].type is op.cls or seen_imm_cls.get(arg) is op.cls:
                         changed = True
                         continue
-                    if arg not in seen_imm_type:
-                        seen_imm_type[arg] = cid
+                    if arg not in seen_imm_cls:
+                        seen_imm_cls[arg] = op.cls
                         added_imm.append(arg)
                 elif isinstance(op, IsTypeVersion):
                     arg = _strip_dup(op.args[0])
-                    known_cid = id(arg.type) if arg.type in IMMUTABLE_TYPES else seen_imm_type.get(arg)
-                    if known_cid is not None:
-                        folded = ta.cast(Op, graph.add(ConstBool(value=(known_cid == id(op.cls)))))
+                    known_cls = arg.type if arg.type in IMMUTABLE_TYPES else seen_imm_cls.get(arg)
+                    if known_cls is not None:
+                        folded = ta.cast(Op, graph.add(ConstBool(value=(known_cls is op.cls))))
                         kept.append(folded)
                         repl[op] = folded
                         changed = True
                         continue
-                elif isinstance(op, (UnboxInt, UnboxFloat, UnboxNumber)) and not getattr(op, 'maybe_null', False):
-                    uk = (type(op), _strip_dup(op.args[0]))
-                    prev = seen_unbox.get(uk)
-                    if prev is not None:
-                        repl[op] = prev
-                        changed = True
-                        continue
-                    seen_unbox[uk] = op
-                    added_unbox.append(uk)
+                elif isinstance(op, UnboxIntIndex) and op.cls is int:
+                    arg = _strip_dup(op.args[0])
+                    if arg not in seen_imm_cls:
+                        seen_imm_cls[arg] = int
+                        added_imm.append(arg)
+                elif isinstance(op, (UnboxInt, UnboxFloat, UnboxNumber)):
+                    arg = _strip_dup(op.args[0])
+                    if isinstance(op, UnboxInt) and arg not in seen_imm_cls:
+                        seen_imm_cls[arg] = int
+                        added_imm.append(arg)
+                    if not getattr(op, 'maybe_null', False):
+                        uk = (type(op), arg)
+                        prev = seen_unbox.get(uk)
+                        if prev is not None:
+                            repl[op] = prev
+                            changed = True
+                            continue
+                        seen_unbox[uk] = op
+                        added_unbox.append(uk)
+                elif isinstance(op, (DictItem, DictGet, DictPop, StoreDictItem, SetAdd, SetDiscard)):
+                    if op.key_type is None:
+                        karg = _strip_dup(op.args[1])
+                        kt = karg.type if karg.type in (str, int) else seen_imm_cls.get(karg)
+                        if kt in (str, int):
+                            op.key_type = kt
+                elif isinstance(op, Contains) and op.kind is dict:
+                    if op.key_type is None:
+                        karg = _strip_dup(op.args[0])
+                        kt = karg.type if karg.type in (str, int) else seen_imm_cls.get(karg)
+                        if kt in (str, int):
+                            op.key_type = kt
                 kept.append(op)
             b.ops = kept
             if added_is or added_imm or added_unbox or added_nn:

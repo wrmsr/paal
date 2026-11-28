@@ -5,7 +5,7 @@ import functools
 from ..abi import elimsb
 from ..bits import bit
 from ..emit import elf_emitfin
-from ..ops import OPS
+from ..ops import ALL_OPS
 from ..types import Target
 from .types import A0
 from .types import FA0
@@ -36,7 +36,7 @@ class Rv64Op:
 def rv64_op() -> tuple[Rv64Op, ...]:
     """The per-op rv64 column of ops.h (qbe's rv64_op[])."""
 
-    return (Rv64Op(0), *(Rv64Op(v) for _, _, _, _, v in OPS))
+    return (Rv64Op(0), *(Rv64Op(v) for _, _, _, _, v in ALL_OPS))
 
 
 RV64_RSAVE = (

@@ -3,6 +3,9 @@ The attribute instructions' rules: what is read off an object, or off a class, p
 """
 from ... import _rt
 from ...cpy.layout import object_layout
+from ...ll import emit_inline
+from ...ll.mappings import store_attr_values_fresh_inline as _ll_store_attr_values_fresh_inline
+from ...ll.types import MTYPES as _LL_MTYPES
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Ty
 from ...mir.nodes import Value as MirValue
@@ -125,10 +128,16 @@ def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
         if op.slot:
             b.store(stolen, b.add(e.obj(owner), op.offset), ty=Ty.L)
         else:
-            b.call(
-                e.helper('paal_store_attr_values_fresh'),
-                [(Ty.L, e.obj(owner)), (Ty.L, stolen), (Ty.L, MirConst(op.offset))],
-                ty=None,
+            emit_inline(
+                _ll_store_attr_values_fresh_inline,
+                b,
+                {},
+                [
+                    (e.obj(owner), _LL_MTYPES['ptr']),
+                    (stolen, _LL_MTYPES['ptr']),
+                    (MirConst(op.offset), _LL_MTYPES['i64']),
+                ],
+                label_prefix=e.cont(),
             )
         return None
     if op.keeps:
@@ -165,12 +174,13 @@ def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
     e.call_out(op.instr, state)
     if op.slot:
         stored = check.not_none(b.call(
-            e.helper('paal_store_attr_slot'),
+            e.helper('ll_store_attr_slot'),
             [
                 (Ty.L, e.obj(owner)),
                 (Ty.L, b.sr_borrow(e.val(value))),
                 (Ty.W, MirConst(op.version)),
                 (Ty.L, MirConst(op.offset)),
+                (Ty.L, e.tid),
             ],
             ty=Ty.W,
         ))

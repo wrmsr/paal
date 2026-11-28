@@ -136,7 +136,7 @@ _MEMKIND: ta.Sequence[int] = tuple(
     _MLOAD if is_load(op) else _MSTORE if is_store(op) else _MBLIT1 if op == O.blit1 else _MXXX for op in range(NOP)
 )
 
-_OCALL = int(O.call)
+_BARRIER_OPS: ta.AbstractSet[int] = frozenset((int(O.call), int(O.ldarl), int(O.stlrl), int(O.casb)))
 
 _NOT_YET = -2
 
@@ -284,7 +284,7 @@ class _LoadOpt:
             to = ins.to
             if to.val == kb and to.type == RTMP:
                 return self._bail(sl, msk, il, oldl, oldt)
-            if op == _OCALL:
+            if op in _BARRIER_OPS:
                 if esc is None:
                     esc = escapes(sl.ref, curf)
                 if esc:

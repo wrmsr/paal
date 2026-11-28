@@ -387,10 +387,12 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('stlrb', 0x089ffc00, _w(0), MemBaseField()))
     put(_spec('ldaxr', 0xc85ffc00, _x(0), MemBaseField()))
     put(_spec('ldaxr', 0x885ffc00, _w(0), MemBaseField()))
+    put(_spec('ldaxrb', 0x085ffc00, _w(0), MemBaseField()))
     put(_spec('ldxr', 0xc85f7c00, _x(0), MemBaseField()))
     put(_spec('ldxr', 0x885f7c00, _w(0), MemBaseField()))
     put(_spec('stlxr', 0xc800fc00, _w(16), _x(0), MemBaseField()))
     put(_spec('stlxr', 0x8800fc00, _w(16), _w(0), MemBaseField()))
+    put(_spec('stlxrb', 0x0800fc00, _w(16), _w(0), MemBaseField()))
     put(_spec('stxr', 0xc8007c00, _w(16), _x(0), MemBaseField()))
     put(_spec('stxr', 0x88007c00, _w(16), _w(0), MemBaseField()))
 

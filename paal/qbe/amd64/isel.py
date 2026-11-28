@@ -227,6 +227,7 @@ _SUWTOF = 8
 _SULTOF = 9
 _SFTOU = 10
 _SALLOC = 11
+_SCASB = 12
 
 
 def _selkind(op: int) -> int:
@@ -240,11 +241,13 @@ def _selkind(op: int) -> int:
         return _SULTOF
     if op in (O.stoui, O.dtoui):
         return _SFTOU
+    if op == O.casb:
+        return _SCASB
     if op == O.nop:
         return _SNOP
-    if is_store(op):
+    if is_store(op) or op == O.stlrl:
         return _SSTORE
-    if is_load(op):
+    if is_load(op) or op == O.ldarl:
         return _SLOAD
     if op in (
             O.dbgloc,
@@ -560,6 +563,20 @@ class _Amd64Isel:
             self._fixarg_at(cur, 0, k, fn)
             if i.arg[1].type == RCON:
                 emit(ctx, O.copy, k, r0, i.arg[1], R)
+        elif kind == _SCASB:
+            check(i.arg[1].type == RCON and fn.con[i.arg[1].val].type == CBITS)
+            packed = fn.con[i.arg[1].val].bits
+            exp = packed & 0xFF
+            des = (packed >> 8) & 0xFF
+            addr_m = self._seladdr(i.arg[0], tn, fn)
+            r_des = new_tmp(ctx, 'cas', KW, fn)
+            emit(ctx, O.flagieq, KW, i.to, R, R)
+            emit(ctx, O.copy, KW, R, TMP(RAX), R)
+            emit(ctx, O.xcasb, KW, R, addr_m, r_des)
+            cur = ctx.insb[ctx.curi]
+            self._fixarg_at(cur, 0, KL, fn)
+            emit(ctx, O.copy, KW, TMP(RAX), get_con(exp, fn), R)
+            emit(ctx, O.copy, KW, r_des, get_con(des, fn), R)
         elif kind == _SSHIFT:
             r0 = i.arg[1]
             if r0.type == RCON:

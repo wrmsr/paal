@@ -21,8 +21,9 @@ from .build import Builder
 from .check import QbeParseError
 from .check import check
 from .check import nn
-from .ops import NPUBOP
+from .ops import NOP
 from .ops import O
+from .ops import is_pub_op
 from .ops import is_store
 from .ops import optab
 from .types import Dat
@@ -31,66 +32,66 @@ from .util import Context
 
 
 ##
-# Tokens (qbe enum Token); values < NPUBOP are op keywords.
+# Tokens (qbe enum Token); values < NOP with is_pub_op() are op keywords.
 
 
 TXXX = 0
 
-TLOADW = NPUBOP + 0
-TLOADL = NPUBOP + 1
-TLOADS = NPUBOP + 2
-TLOADD = NPUBOP + 3
-TALLOC1 = NPUBOP + 4
-TALLOC2 = NPUBOP + 5
-TBLIT = NPUBOP + 6
-TCALL = NPUBOP + 7
-TENV = NPUBOP + 8
-TPHI = NPUBOP + 9
-TJMP = NPUBOP + 10
-TJNZ = NPUBOP + 11
-TRET = NPUBOP + 12
-THLT = NPUBOP + 13
-TEXPORT = NPUBOP + 14
-TTHREAD = NPUBOP + 15
-TEXTERN = NPUBOP + 16
-TCOMMON = NPUBOP + 17
-TFUNC = NPUBOP + 18
-TTYPE = NPUBOP + 19
-TDATA = NPUBOP + 20
-TSECTION = NPUBOP + 21
-TALIGN = NPUBOP + 22
-TDBGFILE = NPUBOP + 23
-TL = NPUBOP + 24
-TW = NPUBOP + 25
-TSH = NPUBOP + 26
-TUH = NPUBOP + 27
-TH = NPUBOP + 28
-TSB = NPUBOP + 29
-TUB = NPUBOP + 30
-TB = NPUBOP + 31
-TD = NPUBOP + 32
-TS = NPUBOP + 33
-TZ = NPUBOP + 34
+TLOADW = NOP + 0
+TLOADL = NOP + 1
+TLOADS = NOP + 2
+TLOADD = NOP + 3
+TALLOC1 = NOP + 4
+TALLOC2 = NOP + 5
+TBLIT = NOP + 6
+TCALL = NOP + 7
+TENV = NOP + 8
+TPHI = NOP + 9
+TJMP = NOP + 10
+TJNZ = NOP + 11
+TRET = NOP + 12
+THLT = NOP + 13
+TEXPORT = NOP + 14
+TTHREAD = NOP + 15
+TEXTERN = NOP + 16
+TCOMMON = NOP + 17
+TFUNC = NOP + 18
+TTYPE = NOP + 19
+TDATA = NOP + 20
+TSECTION = NOP + 21
+TALIGN = NOP + 22
+TDBGFILE = NOP + 23
+TL = NOP + 24
+TW = NOP + 25
+TSH = NOP + 26
+TUH = NOP + 27
+TH = NOP + 28
+TSB = NOP + 29
+TUB = NOP + 30
+TB = NOP + 31
+TD = NOP + 32
+TS = NOP + 33
+TZ = NOP + 34
 
-TINT = NPUBOP + 35
-TFLTS = NPUBOP + 36
-TFLTD = NPUBOP + 37
-TTMP = NPUBOP + 38
-TLBL = NPUBOP + 39
-TGLO = NPUBOP + 40
-TTYP = NPUBOP + 41
-TSTR = NPUBOP + 42
+TINT = NOP + 35
+TFLTS = NOP + 36
+TFLTD = NOP + 37
+TTMP = NOP + 38
+TLBL = NOP + 39
+TGLO = NOP + 40
+TTYP = NOP + 41
+TSTR = NOP + 42
 
-TPLUS = NPUBOP + 43
-TEQ = NPUBOP + 44
-TCOMMA = NPUBOP + 45
-TLPAREN = NPUBOP + 46
-TRPAREN = NPUBOP + 47
-TLBRACE = NPUBOP + 48
-TRBRACE = NPUBOP + 49
-TNL = NPUBOP + 50
-TDOTS = NPUBOP + 51
-TEOF = NPUBOP + 52
+TPLUS = NOP + 43
+TEQ = NOP + 44
+TCOMMA = NOP + 45
+TLPAREN = NOP + 46
+TRPAREN = NOP + 47
+TLBRACE = NOP + 48
+TRBRACE = NOP + 49
+TNL = NOP + 50
+TDOTS = NOP + 51
+TEOF = NOP + 52
 
 
 def _build_kwmap() -> dict[str, int]:
@@ -132,7 +133,9 @@ def _build_kwmap() -> dict[str, int]:
         'z': TZ,
         '...': TDOTS,
     }
-    for i in range(1, NPUBOP):
+    for i in range(1, NOP):
+        if not is_pub_op(i):
+            continue
         name = optab[i].name
         if name:
             check(name not in kw, f'keyword clash: {name}')
@@ -560,7 +563,7 @@ class Parser:
                 col = self._num
             sink(il.DbgLoc(line, col, loc=loc))
             return False
-        elif is_store(t) or t in (TBLIT, TCALL, O.vastart):
+        elif is_store(t) or t in (TBLIT, TCALL, O.vastart, O.stlrl):
             # operations without result
             op = t
         else:
@@ -603,7 +606,7 @@ class Parser:
             if dst is not None or len(args) != 3:
                 self.err('blit takes three operands and has no result')
             sink(il.Blit(args[0], args[1], args[2], loc=loc))
-        elif op >= NPUBOP:
+        elif not is_pub_op(op):
             self.err('invalid instruction')
         else:
             sink(il.Ins(op, tuple(args), dst, loc=loc))

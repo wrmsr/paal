@@ -185,6 +185,19 @@ class Store(Inst):
 
 
 @dc.dataclass(frozen=True)
+class CasB(Inst):
+    """
+    Atomic byte compare-and-swap: ``dst =w casb addr, packed`` where ``packed = (desired << 8) | expected`` is a
+    compile-time constant (``0 <= expected, desired <= 255``). Returns 1 if ``*(uint8_t*)addr == expected`` and was
+    atomically replaced with ``desired``, else 0.
+    """
+
+    dst: Temp
+    addr: Value
+    packed: Value
+
+
+@dc.dataclass(frozen=True)
 class Conv(Inst):
     """
     A unary conversion (QBE ``%dst =<ty> <op> <src>``). Used for ``sltof`` - a signed 64-bit int to an IEEE double -

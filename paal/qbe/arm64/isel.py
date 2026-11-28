@@ -146,11 +146,13 @@ _SNOP = 1
 _SCMP = 2
 _SALLOC = 3
 _SCALL = 4
+_SCASB = 5
 
 _SELKIND: ta.Sequence[int] = tuple(
     _SALLOC if OALLOC <= op <= OALLOC1 else
     _SCMP if ISCMP[op][0] else
     _SCALL if op == O.call else
+    _SCASB if op == O.casb else
     _SNOP if op == O.nop else
     _SEMIT
     for op in range(NOP)
@@ -355,6 +357,26 @@ class _Arm64Isel:
             else:
                 i0.op = OFLAG + cc
             return
+        if kind == _SCASB:
+            check(i.arg[1].type == RCON and fn.con[i.arg[1].val].type == CBITS)
+            packed = fn.con[i.arg[1].val].bits
+            exp = packed & 0xFF
+            des = (packed >> 8) & 0xFF
+            check(exp == 0 or des == 0, 'arm64 casb expects expected==0 or desired==0')
+            addr = i.arg[0]
+            if des == 0:
+                emit(ctx, O.casb, KW, i.to, addr, get_con(exp, fn))
+                i0 = ctx.insb[ctx.curi]
+                if addr.type != RTMP or fn.tmp[addr.val].slot != -1:
+                    i0.arg[0] = self._fixarg(addr, KL, False, fn)
+            else:
+                r_des = new_tmp(ctx, 'cas', KW, fn)
+                emit(ctx, O.xcasb, KW, i.to, addr, r_des)
+                i0 = ctx.insb[ctx.curi]
+                if addr.type != RTMP or fn.tmp[addr.val].slot != -1:
+                    i0.arg[0] = self._fixarg(addr, KL, False, fn)
+                emit(ctx, O.copy, KW, r_des, get_con(des, fn), R)
+            return
         if kind == _SNOP:
             return
         curi = ctx.curi - 1
@@ -374,7 +396,7 @@ class _Arm64Isel:
         if is_load(i.op) and r.type == RTMP and r.val >= TMP0 and tmp[r.val].slot != -1:
             arg[0] = SLOT(tmp[r.val].slot)
         elif (
-                i.op in (O.storeb, O.storeh, O.storew, O.storel)
+                i.op in (O.storeb, O.storeh, O.storew, O.storel, O.stlrl)
                 and r.type == RCON
                 and fn.con[r.val].type == CBITS
                 and fn.con[r.val].bits == 0
@@ -405,7 +427,7 @@ class _Arm64Isel:
             if ins_j is di:
                 found = True
                 break
-            if ins_j.op == O.call:
+            if ins_j.op in (O.call, O.casb, O.xcasb):
                 return False
         if not found:
             return False
@@ -550,7 +572,7 @@ class _Arm64Isel:
             if ins_j is di:
                 found = True
                 break
-            if ins_j.op == O.call:
+            if ins_j.op in (O.call, O.casb, O.xcasb):
                 return None
         if not found:
             return None
@@ -608,7 +630,7 @@ class _Arm64Isel:
                         ir = ins_j
                         ir_idx = j
                         break
-                    if ins_j.op == O.call:
+                    if ins_j.op in (O.call, O.casb, O.xcasb):
                         break
 
         cc = CINE

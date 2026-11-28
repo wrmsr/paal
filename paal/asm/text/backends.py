@@ -75,6 +75,10 @@ class Amd64TextBackend(TextBackend):
         return parse_amd64_operands(operand_text)
 
     def emit(self, buffer: CodeBuffer, mnemonic: str, operands: list, same_section_label: SameSectionLabel) -> None:
+        lock = False
+        if mnemonic.startswith('lock '):
+            lock = True
+            mnemonic = mnemonic[5:]
         mnemonic = self._normalize_mnemonic(mnemonic, operands)
 
         if mnemonic in _AMD64_BRANCHES and len(operands) == 1 and isinstance(operands[0], SymbolRef):
@@ -99,7 +103,7 @@ class Amd64TextBackend(TextBackend):
             ):
                 addend = op.disp.addend
                 zero_ops = (*ops[:idx], Amd64Memory(RIP, None, 1, 0), *ops[idx + 1:])
-                size = len(encode_amd64(mnemonic, zero_ops)[0])
+                size = len(encode_amd64(mnemonic, zero_ops, lock=lock)[0])
 
                 def _rip_enc(
                         offset: int,
@@ -110,14 +114,15 @@ class Amd64TextBackend(TextBackend):
                         _lbl: Label = lbl,
                         _add: int = addend,
                         _sz: int = size,
+                        _lock: bool = lock,
                 ) -> bytes:
                     delta = resolve(_lbl) + _add - (offset + _sz)
                     patched = (*_ops[:_idx], Amd64Memory(RIP, None, 1, delta), *_ops[_idx + 1:])
-                    return encode_amd64(_m, patched)[0]
+                    return encode_amd64(_m, patched, lock=_lock)[0]
 
                 buffer.put_patch(size, _rip_enc)
                 return
-        buffer.put(*encode_amd64(mnemonic, ops))
+        buffer.put(*encode_amd64(mnemonic, ops, lock=lock))
 
     def _normalize_mnemonic(self, mnemonic: str, operands: list) -> str:
         # gas infers the operand-size suffix from the register operands; qbe emits bare `mov` and bare `cmov<cc>`

@@ -185,6 +185,12 @@ class O(enum.IntEnum):
     xselfo = enum.auto()
     xselfuo = enum.auto()
 
+    # Paal extension ops (not in upstream qbe ops.h): 64-bit acquire/release load/store and atomic byte CAS.
+    ldarl = enum.auto()
+    stlrl = enum.auto()
+    casb = enum.auto()
+    xcasb = enum.auto()  # post-isel lowered form (amd64 lock cmpxchgb / arm64 nonzero-desired LL/SC)
+
 
 NOP = len(O)  # qbe NOp
 
@@ -428,6 +434,15 @@ OPS: tuple[OpRow, ...] = (
     ('xselfuo', 'eesdeesd', '0000000000', (0, 0, 0), 0),
 )
 
+PAAL_OPS: tuple[OpRow, ...] = (
+    ('ldarl', 'emeeexee', '0000000001', (0, 0, 1), 0),
+    ('stlrl', 'leeemeee', '0000000001', (0, 0, 1), 0),
+    ('casb', 'meeeweee', '0000000001', (0, 0, 0), 0),
+    ('xcasb', 'meeeweee', '0000000001', (0, 1, 0), 0),
+)
+
+ALL_OPS: tuple[OpRow, ...] = OPS + PAAL_OPS
+
 
 _ARGCLS_LETTERS: ta.Mapping[str, int] = {
     'w': KW,
@@ -443,7 +458,7 @@ _ARGCLS_LETTERS: ta.Mapping[str, int] = {
 def _build_optab() -> list[Op]:
     # optab[O.xxx] mirrors C's zero-initialized row (argcls all Kw, empty name).
     tab = [Op(name='', argcls=((KW, KW, KW, KW), (KW, KW, KW, KW)))]
-    for i, (name, t, f, _, _) in enumerate(OPS):
+    for i, (name, t, f, _, _) in enumerate(ALL_OPS):
         member = O(i + 1)
         pyname = name + '_' if name in ('and', 'or') else name
         check(member.name == pyname, f'O enum out of sync with OPS at {name!r}')
@@ -515,3 +530,7 @@ def is_retbh(j: int) -> bool:
 
 def is_xsel(o: int) -> bool:
     return OXSEL <= o <= OXSEL1
+
+
+def is_pub_op(o: int) -> bool:
+    return (0 < o < NPUBOP) or (O.ldarl <= o <= O.casb)

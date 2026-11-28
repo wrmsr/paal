@@ -18,9 +18,9 @@ from . import il
 from .bits import wrap64
 from .check import err
 from .check import nn
-from .ops import NPUBOP
 from .ops import J
 from .ops import O
+from .ops import is_pub_op
 from .ops import is_ret
 from .ops import optab
 from .types import CADDR
@@ -136,6 +136,7 @@ _CLS_K: ta.Mapping[il.ClsSpec, int] = {c: int(c) for c in il.Cls}
 _OSTOREB = int(O.storeb)
 _OSTORED = int(O.stored)
 _OVASTART = int(O.vastart)
+_OSTLRL = int(O.stlrl)
 
 
 ##
@@ -438,7 +439,7 @@ class Builder:
         op = rec.op
         dst = rec.dst
         if dst is None:
-            if not (_OSTOREB <= op <= _OSTORED or op == _OVASTART):
+            if not (_OSTOREB <= op <= _OSTORED or op == _OVASTART or op == _OSTLRL):
                 self.err('label, instruction or jump expected')
             r = R
             k = KW
@@ -449,7 +450,7 @@ class Builder:
                 k, _ = self._cls(dst.cls)
             else:
                 k = kk
-        if not 0 < op < NPUBOP:
+        if not is_pub_op(op):
             self.err('invalid instruction')
         if op == _OVASTART and not self._curf.vararg:
             self.err('cannot use vastart in non-variadic function')

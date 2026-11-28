@@ -96,6 +96,8 @@ LONG_SIGN_MASK: int = LONG['sign_mask']
 
 SMALL_INT_ZERO_ADDR: int = OBJ.small_int_zero_addr
 SMALL_INT_STRIDE: int = OBJ.small_int_stride
+SMALL_INT_NEG: int = OBJ.small_int_neg_count
+SMALL_INT_SPAN: int = SMALL_INT_NEG + OBJ.small_int_pos_count
 SMALL_INT_0_ADDR: int = OBJ.small_int_addr(0)
 
 NAN_F64: float = float('nan')
@@ -384,9 +386,13 @@ def ll_local_int(slot: ptr, value: i64, tid: u64) -> None:
                 sign: i64 = 1 - i64(tag & LONG_SIGN_MASK)
                 if sign * digit == value:
                     return
-    boxed: ptr = cpy.PyLong_FromSsize_t(value)
-    if unlikely(boxed == NULL):
-        cpy.Py_FatalError(cstr('paal: out of memory in compiled code'))
+    boxed: ptr = NULL
+    if u64(value + SMALL_INT_NEG) < u64(SMALL_INT_SPAN):
+        boxed = SMALL_INT_ZERO_ADDR + value * SMALL_INT_STRIDE
+    else:
+        boxed = cpy.PyLong_FromSsize_t(value)
+        if unlikely(boxed == NULL):
+            cpy.Py_FatalError(cstr('paal: out of memory in compiled code'))
     store_sr(slot, sr_steal(boxed))
     sr_xclose(cur, tid)
 

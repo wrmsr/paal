@@ -14,6 +14,7 @@ from .nodes import Alloc
 from .nodes import Bin
 from .nodes import Block
 from .nodes import Call
+from .nodes import CasB
 from .nodes import Cmp
 from .nodes import Comment
 from .nodes import Const
@@ -140,6 +141,11 @@ class _Records:
         elif isinstance(inst, Store):
             op = il.MNEMONICS[inst.op] if inst.op is not None else _STORE_OPS[inst.ty]
             out.append(il.Ins(op, (self._value(inst.val), self._value(inst.addr))))
+
+        elif isinstance(inst, CasB):
+            out.append(il.Ins(
+                O.casb, (self._value(inst.addr), self._value(inst.packed)), il.Def(inst.dst.name, il.Cls.W),
+            ))
 
         elif isinstance(inst, Alloc):
             out.append(il.Ins(O.alloc8, (self._int(inst.size),), il.Def(inst.dst.name, il.Cls.L)))

@@ -57,7 +57,7 @@ def place_compares(fn: Fn) -> int:
         if any(a.type != RCON and (a.type != RTMP or a.val < TMP0) for a in i.arg):
             continue
         p = i.iid
-        if any(j.op == O.call for j in b.ins[p + 1:]):
+        if any(j.op in (O.call, O.casb) for j in b.ins[p + 1:]):
             continue
         del b.ins[p]
         b.ins.append(i)

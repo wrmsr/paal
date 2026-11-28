@@ -11,7 +11,7 @@ from ..bits import bit
 from ..emit import elf_emitfin
 from ..emit import macho_emitfin
 from ..emit import pe_emitfin
-from ..ops import OPS
+from ..ops import ALL_OPS
 from ..types import Target
 from .asmemit import amd64_sysv_asmemitfn
 from .emit import amd64_sysv_emitfn
@@ -39,7 +39,7 @@ from .types import Amd64Op
 def amd64_op() -> tuple[Amd64Op, ...]:
     """The per-op amd64 columns of ops.h (qbe's amd64_op[])."""
 
-    return (Amd64Op(0, 0, 0), *(Amd64Op(x[0], x[1], x[2]) for _, _, _, x, _ in OPS))
+    return (Amd64Op(0, 0, 0), *(Amd64Op(x[0], x[1], x[2]) for _, _, _, x, _ in ALL_OPS))
 
 
 def _amd64_memargs(op: int) -> int:

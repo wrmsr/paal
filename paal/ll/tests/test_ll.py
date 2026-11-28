@@ -18,10 +18,18 @@ from ..layouts import LL
 from ..layouts import OBJ
 from ..layouts import PyTuple
 from ..stubs import ensure_loaded
+from ..types import atomic_load_ptr_acquire
+from ..types import atomic_store_ptr_release
+from ..types import bool_
+from ..types import casb
+from ..types import i32
 from ..types import i64
 from ..types import incref
 from ..types import mir_fn
+from ..types import mutex_trylock
+from ..types import mutex_unlock
 from ..types import ptr
+from ..types import u8
 from ..types import u64
 from ..types import unlikely
 
@@ -61,6 +69,17 @@ def _wrap_i64_bit_length(v: i64) -> i64:
 @mir_fn
 def _wrap_i64_bit_count(v: i64) -> i64:
     return i64_bit_count(v)
+
+
+@mir_fn
+def _atomic_and_mutex_exercise(slot: ptr, new_v: ptr, byte_slot: ptr, obj: ptr) -> i64:
+    old: ptr = atomic_load_ptr_acquire(slot)
+    atomic_store_ptr_release(slot, new_v)
+    ok_cas: i32 = casb(byte_slot, u8(0), u8(1))
+    locked: bool_ = mutex_trylock(obj)
+    if locked:
+        mutex_unlock(obj)
+    return i64(old) + i64(ok_cas) + (i64(10) if locked else i64(0))
 
 
 def test_ll_layout_and_biased_refcount_phi_rewrite() -> None:
@@ -319,6 +338,45 @@ def test_runtime_stubs_edge_cases() -> None:
     assert word.value == 1  # megamorphic
 
 
+def test_inline_atomics_and_mutex_ops() -> None:
+    syms = SymbolTable(_rt.get_helper_addrs())
+    for arch in ('amd64', 'arm64'):
+        m = compile_ast(_atomic_and_mutex_exercise, syms, arch=arch)
+        c1 = assemble(m, arch=arch, via_text=False)
+        c2 = assemble(m, arch=arch, via_text=True)
+        assert c1 == c2 and len(c1) > 0, arch
+
+    stub = compile_stub(_atomic_and_mutex_exercise, syms)
+    fn = ctypes.PYFUNCTYPE(ctypes.c_int64, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.py_object)(
+        stub.addr,
+    )
+    slot = ctypes.c_uint64(100)
+    byte_slot = ctypes.c_uint8(0)
+    target = [1, 2, 3]
+    # First call: casb 0->1 succeeds (+1), mutex trylock+unlock succeeds (+10), returns 100 + 1 + 10 = 111.
+    assert fn(ctypes.addressof(slot), 200, ctypes.addressof(byte_slot), target) == 111
+    assert slot.value == 200 and byte_slot.value == 1
+    # Second call: casb 0->1 fails (+0), mutex trylock+unlock succeeds (+10), returns 200 + 0 + 10 = 210.
+    assert fn(ctypes.addressof(slot), 300, ctypes.addressof(byte_slot), target) == 210
+    assert slot.value == 300 and byte_slot.value == 1
+
+    # Known-hash (_kh) dict/set stubs + small-int fast boxing
+    reg = ensure_loaded()
+    get_str_kh = ctypes.PYFUNCTYPE(
+        ctypes.c_void_p, ctypes.py_object, ctypes.py_object, ctypes.c_int64, ctypes.c_uint64,
+    )(check.not_none(reg.resolve_addr('ll_dict_get_exact_str_kh', syms)))
+    get_int_kh = ctypes.PYFUNCTYPE(
+        ctypes.c_void_p, ctypes.py_object, ctypes.py_object, ctypes.c_int64, ctypes.c_uint64,
+    )(check.not_none(reg.resolve_addr('ll_dict_get_exact_int_kh', syms)))
+    d_kh: dict[object, object] = {'neg_or_pos': 42, -1: 'm1', 10**25: 'huge'}
+    for k, exp, fn_kh in (('neg_or_pos', 42, get_str_kh), (-1, 'm1', get_int_kh), (10**25, 'huge', get_int_kh)):
+        p = fn_kh(d_kh, k, hash(k), 0)
+        assert p
+        got = ctypes.cast(p, ctypes.py_object).value
+        ctypes.pythonapi.Py_DecRef(ctypes.py_object(got))
+        assert got == exp
+
+
 def test_migrated_helpers_removed_from_rt() -> None:
     helpers = _rt.get_helper_addrs()
     for gone in (
@@ -365,5 +423,7 @@ def test_migrated_helpers_removed_from_rt() -> None:
             'paal_end_async_for', 'paal_err_occurred', 'paal_push_exc_info', 'paal_exc_info_value',
             'paal_check_exc_match', 'paal_pop_except', 'paal_with_except_start', 'paal_traceback_here',
             'paal_raise', 'paal_profile_seen', 'paal_profile_seen_six', 'paal_profile_callee', 'paal_profile_owner',
+            # Wave 5B replaced by inline MIR/QBE atomic instructions (`ldarl`, `stlrl`, `casb`):
+            'paal_mutex_trylock', 'paal_atomic_load_ptr_acquire', 'paal_atomic_store_ptr_release',
     ):
         assert gone not in helpers, gone

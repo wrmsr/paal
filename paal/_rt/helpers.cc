@@ -135,31 +135,6 @@ paal_sr_close(_PyStackRef ref)
 }
 
 
-// Non-blocking lock of an object's PyMutex (`PyMutex_LockFast`): returns 1 if acquired, 0 if contended.
-// Paired with CPython's exported `PyMutex_Unlock(&obj->ob_mutex)` in pure-Python MIR intrinsics (paal/ll).
-static int
-paal_mutex_trylock(PyObject *obj)
-{
-    return PyMutex_LockFast(&obj->ob_mutex) ? 1 : 0;
-}
-
-
-// Generic acquire/release pointer atomics for non-TSO targets (arm64) in pure-Python MIR intrinsics (paal/ll);
-// amd64 lowers these directly to plain load/store without calling into C++.
-static void *
-paal_atomic_load_ptr_acquire(void **slot)
-{
-    return _Py_atomic_load_ptr_acquire(slot);
-}
-
-
-static void
-paal_atomic_store_ptr_release(void **slot, void *val)
-{
-    _Py_atomic_store_ptr_release(slot, val);
-}
-
-
 static PyObject *
 paal_sr_as_object_steal(_PyStackRef ref)
 {
@@ -3583,13 +3558,10 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         H("load_const_newref", paal_helper_load_const_newref),
         H("code_state_matches_frame", paal_helper_code_state_matches_frame),
 
-        // Stackrefs, refcounts & atomics
+        // Stackrefs & refcounts
         H("paal_sr_dup", paal_sr_dup),
         H("paal_sr_new", paal_sr_new),
         H("paal_sr_close", paal_sr_close),
-        H("paal_mutex_trylock", paal_mutex_trylock),
-        H("paal_atomic_load_ptr_acquire", paal_atomic_load_ptr_acquire),
-        H("paal_atomic_store_ptr_release", paal_atomic_store_ptr_release),
         H("paal_sr_as_object_steal", paal_sr_as_object_steal),
         H("paal_close_shared_quiet", paal_close_shared_quiet),
         H("paal_try_incref_compare", paal_try_incref_compare),

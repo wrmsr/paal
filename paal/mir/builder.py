@@ -10,6 +10,7 @@ from .nodes import And
 from .nodes import Arg
 from .nodes import Block
 from .nodes import Call
+from .nodes import CasB
 from .nodes import Cmp
 from .nodes import Comment
 from .nodes import Const
@@ -215,6 +216,11 @@ class FunctionBuilder:
 
     def store(self, val: Value | int, addr: Value | int, *, ty: Ty = Ty.L, op: str | None = None) -> None:
         self._emit(Store(ty, as_value(val), as_value(addr), op))
+
+    def casb(self, addr: Value | int, expected: int, desired: int) -> Temp:
+        d = self.tmp()
+        self._emit(CasB(d, as_value(addr), Const(((desired & 0xFF) << 8) | (expected & 0xFF))))
+        return d
 
     def sltof(self, src: Value | int) -> Temp:
         # signed 64-bit int -> IEEE double (QBE sltof). For a mixed int-OP-float that coerces its integer operand.

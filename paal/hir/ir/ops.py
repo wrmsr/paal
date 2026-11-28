@@ -812,6 +812,8 @@ class IntBitCount(Op):
 class SetAdd(Op):
     """Pure C `set.add(key)` on an exact `set` and pure key; leaves through `state` on non-pure or contention."""
 
+    key_type: type | None = None
+
     ARG_REPS = (Rep.REF, Rep.REF)
     LEAVES = True
 
@@ -823,6 +825,7 @@ class SetDiscard(Op):
     miss) so the caller releases it outside the lock. Leaves through `state` on non-pure or contention.
     """
 
+    key_type: type | None = None
     rep: Rep | None = Rep.REF
 
     ARG_REPS = (Rep.REF, Rep.REF)
@@ -1136,6 +1139,7 @@ class DictItem(Op):
     """
 
     landing: Landing | None = None
+    key_type: type | None = None
     rep: Rep | None = Rep.REF
 
     ARG_REPS = (Rep.REF, Rep.REF)
@@ -1152,6 +1156,7 @@ class DictGet(Op):
     found value or `args[2]` on definite miss, leaving through `state` only on unsupported key type or hash collision.
     """
 
+    key_type: type | None = None
     rep: Rep | None = Rep.REF
 
     ARG_REPS = (Rep.REF, Rep.REF, Rep.REF)
@@ -1167,6 +1172,7 @@ class DictPop(Op):
     """
 
     has_default: bool = False
+    key_type: type | None = None
     rep: Rep | None = Rep.REF
 
     LEAVES = True
@@ -1184,6 +1190,7 @@ class Contains(Op):
 
     kind: type | None = None
     negate: bool = False
+    key_type: type | None = None
     rep: Rep | None = Rep.BOOL
 
     ARG_REPS = (Rep.REF, Rep.REF)
@@ -1853,6 +1860,7 @@ class StoreDictItem(Op):
     """
 
     owned: bool = False
+    key_type: type | None = None
     rep: Rep | None = Rep.REF
 
     ARG_REPS = (Rep.REF, Rep.REF, Rep.REF)

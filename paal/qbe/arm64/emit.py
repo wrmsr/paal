@@ -192,6 +192,7 @@ def _build_omap() -> tuple[tuple[int, int, str], ...]:
         (O.storeh, KW, 'strh %W0, %M1'),
         (O.storew, KW, 'str %W0, %M1'),
         (O.storel, KW, 'str %L0, %M1'),
+        (O.stlrl, _KA, 'stlr %L0, %M1'),
         (O.stores, KW, 'str %S0, %M1'),
         (O.stored, KW, 'str %D0, %M1'),
         (O.loadsb, _KI, 'ldrsb %=, %M0'),
@@ -202,6 +203,7 @@ def _build_omap() -> tuple[tuple[int, int, str], ...]:
         (O.loadsw, KL, 'ldrsw %=, %M0'),
         (O.loaduw, _KI, 'ldr %W=, %M0'),
         (O.load, _KA, 'ldr %=, %M0'),
+        (O.ldarl, KL, 'ldar %L=, %M0'),
         (O.extsb, _KI, 'sxtb %=, %W0'),
         (O.extub, _KI, 'uxtb %W=, %W0'),
         (O.extsh, _KI, 'sxth %=, %W0'),
@@ -486,6 +488,9 @@ class _Arm64Emitfn:
     class _lit0(ContextKey[int]):  # noqa
         _default = 0
 
+    class _cas0(ContextKey[int]):  # noqa
+        _default = 0
+
     def _can_use_pool(self, fn: Fn) -> bool:
         """
         Enable per-function PC-relative 64-bit literal pools in `.text` for self-contained JIT code (`textonly`),
@@ -614,6 +619,33 @@ class _Arm64Emitfn:
             return
         if i.op == O.dbgloc:
             emitdbgloc(self._ctx, i.arg[0].val, i.arg[1].val, e.f)
+            return
+        if i.op in (O.casb, O.xcasb):
+            check(is_reg(i.to) and is_reg(i.arg[0]))
+            dst = _rname(i.to.val, KW)
+            addr = _rname(i.arg[0].val, KL)
+            cid = self._ctx[self._cas0]
+            self._ctx[self._cas0] = cid + 1
+            loc = self._ctx.T.asloc
+            la = f'{loc}cas{cid}a'
+            lb = f'{loc}cas{cid}b'
+            if i.op == O.casb:
+                exp = e.fn.con[i.arg[1].val].bits
+                des_s = 'wzr'
+            else:
+                exp = 0
+                check(is_reg(i.arg[1]))
+                des_s = _rname(i.arg[1].val, KW)
+            e.f.write(
+                f'{la}:\n'
+                f'\tldaxrb\tw17, [{addr}]\n'
+                f'\tcmp\tw17, #{exp}\n'
+                f'\tb.ne\t{lb}\n'
+                f'\tstlxrb\tw17, {des_s}, [{addr}]\n'
+                f'\tcbnz\tw17, {la}\n'
+                f'{lb}:\n'
+                f'\tcset\t{dst}, eq\n',
+            )
             return
         if is_load(i.op):
             self._fixarg(i, 0, loadsz(i), IP1, e)
