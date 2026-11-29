@@ -1,0 +1,566 @@
+"""
+Materialize a `CachedArtifact` into live executable `_rt.CodeMemory` + `HirEngine` metadata.
+
+On load in Process 2:
+1. Verify epoch, code digest, and target architecture.
+2. Run all `ValidationRecord`s (running required `RuntimeSetupCheck`s first).
+3. Allocate fresh per-compile runtime structures (`SiteWords`, `GlobalCacheCells`, `DepSet`, `RecordCtor` stores)
+   and verify every watched global / type / function / record constructor still matches.
+4. Resolve every `PatchSlot` into its 64-bit Process-2 value and write the `.rodata` `$__pt` table.
+5. On `arm64`, patch `.text` relocations against `CodeMemory.addr` using `Arm64Linker`. (On `amd64`, `.text` is
+   already 100% PIC — zero instruction patching needed!)
+6. Write `[text | pt]` into `_rt.CodeMemory`, mark executable, and return `(CodeMemory, metadata)`.
+
+If ANY step fails, all newly allocated native C resources (`DepSet`, `GlobalCacheCells`) are released immediately
+and `LoadError` is raised (fail-closed -> clean cache miss).
+"""
+import ctypes
+import dataclasses as dc
+import struct
+import sys
+import threading
+import types
+import typing as ta
+
+from paal import _rt
+from paal.asm.arm64.fields import Arm64RelocationKind
+from paal.asm.linking import Arm64Linker
+from paal.asm.relocations import Relocation
+from paal.cpy.conventions import DEOPT_SENTINEL
+from paal.cpy.layout import object_layout
+from paal.hir.lowering import mirlowering as _mirlowering
+from paal.hir.lowering.deps import DepSet
+from paal.hir.lowering.entries import CALL_BOUND
+from paal.hir.lowering.entries import CALL_FOUND
+from paal.hir.lowering.entries import CALL_KNOWN
+from paal.hir.lowering.entries import CALL_VEC
+from paal.hir.lowering.entries import FOR_ITER_STUB
+from paal.hir.lowering.entries import SEND_STUB
+from paal.hir.lowering.entries import layout as entry_layout
+from paal.hir.lowering.entries import stubs as entry_stubs
+from paal.hir.lowering.sitewords import SiteWords
+from paal.hir.profiling.store import ProfileStore
+from paal.sites.caches import GlobalCacheCells
+from paal.sites.caches import RecordCtor
+from paal.symbols import SymbolTable
+from paal.targets import Target
+from paal.targets import get_native_target
+
+from .artifact import BodyCellSlot
+from .artifact import CachedArtifact
+from .artifact import CodeStateSlot
+from .artifact import CTargetSlot
+from .artifact import DepSetSlot
+from .artifact import FloatBitsSlot
+from .artifact import FuncVersionSlot
+from .artifact import GetSetSlot
+from .artifact import HelperSlot
+from .artifact import ImmutableVectorcallSlot
+from .artifact import KeysVersionSlot
+from .artifact import ObjAddrSlot
+from .artifact import PatchSlot
+from .artifact import RecordFieldSlot
+from .artifact import RuntimeAddrSlot
+from .artifact import SiteWordsSlot
+from .artifact import TypeVersionSlot
+from .epoch import current_epoch
+from .keys import code_digest
+from .refs import ResolveContext
+from .refs import ResolveError
+from .refs import resolve_ref
+from .validation import ValidationError
+from .validation import extract_c_target
+from .validation import get_unshadowed_keys_version
+from .validation import replan_single_record_ctor
+from .validation import validate_all
+
+
+##
+
+
+_OBJ = object_layout()
+_TYPE = _rt.get_type_layout()
+_LONG = _rt.get_long_layout()
+_FLOAT = _rt.get_float_layout()
+_WATCHED_WORD = 3 * 8
+_WATCH_REFILL = ctypes.PYFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)
+
+
+class LoadError(Exception):
+    """A cached artifact could not be validated or materialized in the live process."""
+
+
+@dc.dataclass(slots=True)
+class LoadedCode:
+    """Result of successfully materializing a `CachedArtifact` in Process 2."""
+
+    mem: _rt.CodeMemory
+    metadata: dict[str, ta.Any]
+    artifact: CachedArtifact
+
+
+_LIVE_HELPERS_LOCK = threading.Lock()
+_LIVE_HELPERS_CACHE: dict[tuple[str, bool], SymbolTable] = {}
+
+
+def _build_live_helpers(tgt: Target, *, direct_entries: bool) -> SymbolTable:
+    key = (tgt.arch, direct_entries)
+    cached = _LIVE_HELPERS_CACHE.get(key)
+    if cached is not None:
+        return cached
+    with _LIVE_HELPERS_LOCK:
+        cached = _LIVE_HELPERS_CACHE.get(key)
+        if cached is not None:
+            return cached
+        helpers = SymbolTable(_rt.get_helper_addrs())
+        if direct_entries:
+            entries = entry_stubs(SymbolTable(_rt.get_helper_addrs()), tgt)
+            helpers[CALL_KNOWN] = entries.known
+            helpers[CALL_FOUND] = entries.found
+            helpers[CALL_BOUND] = entries.bound
+            helpers[CALL_VEC] = entries.vec
+            helpers[FOR_ITER_STUB] = entries.for_iter
+            helpers[SEND_STUB] = entries.send
+        _LIVE_HELPERS_CACHE[key] = helpers
+        return helpers
+
+
+def _resolve_runtime_addr(slot: RuntimeAddrSlot) -> int:  # noqa: PLR0911
+    k = slot.kind
+    if k == 'deopt_sentinel':
+        return DEOPT_SENTINEL | slot.tag_or
+    if k == 'oom_message':
+        return ctypes.addressof(_mirlowering._OOM_MESSAGE) | slot.tag_or  # noqa: SLF001
+    if k == 'abc_counter':
+        addr = _rt.abc_counter_addr()
+        if not addr:
+            raise LoadError('abc_counter_addr is 0')
+        return addr | slot.tag_or
+    if k == 'small_int':
+        return _OBJ.small_int_addr(slot.arg) | slot.tag_or
+    if k == 'bool_false':
+        return id(False) | slot.tag_or
+    if k == 'bool_true':
+        return id(True) | slot.tag_or
+    if k == 'none':
+        return id(None) | slot.tag_or
+    if k.startswith('obj_layout:'):
+        fname = k.split(':', 1)[1]
+        return int(getattr(object_layout(), fname)) | slot.tag_or
+    if k.startswith('entry_layout:'):
+        fname = k.split(':', 1)[1]
+        return int(getattr(entry_layout(), fname)) | slot.tag_or
+    if k.startswith('long_layout:'):
+        fname = k.split(':', 1)[1]
+        return int(_LONG[fname]) | slot.tag_or
+    if k.startswith('float_layout:'):
+        fname = k.split(':', 1)[1]
+        return int(_FLOAT[fname]) | slot.tag_or
+    raise LoadError(f'unknown RuntimeAddrSlot kind {k!r}')
+
+
+def patch_arm64_raw(
+        text_bytes: bytes,
+        *,
+        base_addr: int,
+        pt_offset: int,
+        arm64_relocs: ta.Sequence[ta.Any],
+) -> bytes:
+    """Apply `Arm64Linker` relocations targeting `'__pt'` at `base_addr + pt_offset`."""
+
+    buf = bytearray(text_bytes)
+    linker = Arm64Linker()
+    pt_sym_addr = base_addr + pt_offset
+    for rspec in arm64_relocs:
+        kind = Arm64RelocationKind(rspec.kind)
+        reloc = Relocation(offset=rspec.offset, kind=kind, target='__pt', addend=rspec.addend)
+        linker.apply(buf, reloc, symbol_addr=pt_sym_addr, field_addr=base_addr + rspec.offset)
+    return bytes(buf)
+
+
+def patch_arm64_text(artifact: CachedArtifact, *, base_addr: int) -> bytes:
+    """
+    Apply `Arm64Linker` relocations for `artifact` at `base_addr`, returning patched `.text` bytes up to `pt_offset`.
+    Works on any host (used both on real arm64 hosts and for cross-arch verification tests on amd64!).
+    """
+
+    return patch_arm64_raw(
+        artifact.text_bytes,
+        base_addr=base_addr,
+        pt_offset=artifact.pt_offset,
+        arm64_relocs=artifact.arm64_relocs,
+    )
+
+
+def materialize_artifact(
+        artifact: CachedArtifact,
+        code: types.CodeType,
+        *,
+        own_globals: dict[str, ta.Any] | None = None,
+        own_builtins: dict[str, ta.Any] | None = None,
+        direct_entries: bool = True,
+        profile_store: ProfileStore | None = None,
+        target: Target | None = None,
+        verify_epoch: bool = True,
+        expected_digest: bytes | None = None,
+) -> LoadedCode:  # noqa: C901, PLR0912, PLR0915
+    """Validate and materialize `artifact` for `code` into executable `_rt.CodeMemory` + metadata."""
+
+    tgt = target if target is not None else get_native_target()
+    if verify_epoch and artifact.epoch != current_epoch():
+        raise LoadError(f'epoch mismatch: {artifact.epoch} != {current_epoch()}')
+    if artifact.variant.arch != tgt.arch:
+        raise LoadError(f'arch mismatch: {artifact.variant.arch} != {tgt.arch}')
+    actual_digest = expected_digest if expected_digest is not None else code_digest(code)
+    if artifact.code_digest != actual_digest:
+        raise LoadError('code digest mismatch')
+    if artifact.variant.direct_entries and not direct_entries:
+        raise LoadError('artifact requires direct_entries=True')
+    live_mode = _rt.entry_mode() or 'eval_frame'
+    if artifact.variant.entry_mode != live_mode:
+        raise LoadError(f'entry_mode mismatch: {artifact.variant.entry_mode} != {live_mode}')
+
+    ctx = ResolveContext(code, own_globals=own_globals, own_builtins=own_builtins)
+
+    # 1. Validate all OpenJ9-style assumptions BEFORE allocating any native resources!
+    try:
+        validate_all(artifact.validations, ctx)
+    except ValidationError as e:
+        raise LoadError(str(e)) from e
+
+    # Track native allocations so any error releases them cleanly.
+    deps: DepSet | None = None
+    body_cells: GlobalCacheCells | None = None
+    record_tuple_cells: list[GlobalCacheCells] = []
+    extra_pins: list[object] = []
+
+    try:
+        helpers = _build_live_helpers(tgt, direct_entries=artifact.variant.direct_entries)
+
+        # 2. Allocate fresh `SiteWords`.
+        site_words = SiteWords()
+        site_word_addrs: list[int] = [
+            site_words.words(sw.count, sw.initial) for sw in artifact.site_words
+        ]
+
+        # 3. Allocate & refill fresh `body_cells` (`GlobalCacheCells`).
+        if artifact.body_cells:
+            body_cells = GlobalCacheCells(
+                range(len(artifact.body_cells)),
+                alloc=_rt.global_cells_alloc,
+                release=_rt.global_cells_release,
+            )
+            refill = _WATCH_REFILL(helpers['paal_global_watch_refill_in'])
+            for idx, bspec in enumerate(artifact.body_cells):
+                gdict = resolve_ref(bspec.globals_ref, ctx)
+                bdict = resolve_ref(bspec.builtins_ref, ctx)
+                if type(gdict) is not dict or type(bdict) is not dict:
+                    raise LoadError(f'body_cell {idx}: non-dict globals/builtins')
+                iname = sys.intern(bspec.name)
+                extra_pins.extend([gdict, bdict, iname])
+                caddr = body_cells.addr(idx)
+                refill(id(gdict), id(bdict), id(iname), caddr)
+                word = ctypes.c_uint64.from_address(caddr + _WATCHED_WORD).value
+                if bspec.is_guard:
+                    if bspec.expected_ref is None:
+                        raise LoadError(f'body_cell {idx}: missing expected_ref')
+                    exp = resolve_ref(bspec.expected_ref, ctx)
+                    extra_pins.append(exp)
+                    if (word & ~3) != id(exp):
+                        raise LoadError(f'body_cell {idx}: watched global {bspec.name!r} mismatch')
+                elif not word:
+                    raise LoadError(f'body_cell {idx}: ReadGlobal {bspec.name!r} could not be watched')
+
+        # 4. Allocate & register fresh `DepSet` watchers.
+        if artifact.dep_globals or artifact.dep_types or artifact.dep_funcs:
+            deps = DepSet()
+            for dg in artifact.dep_globals:
+                gdict = resolve_ref(dg.globals_ref, ctx)
+                bdict = resolve_ref(dg.builtins_ref, ctx)
+                exp = resolve_ref(dg.expected_ref, ctx)
+                if type(gdict) is not dict or type(bdict) is not dict:
+                    raise LoadError(f'dep_global {dg.name!r}: non-dict')
+                if not deps.watch_global(gdict, bdict, sys.intern(dg.name), exp):
+                    raise LoadError(f'dep_global {dg.name!r} watch failed')
+            for dt in artifact.dep_types:
+                cls = resolve_ref(dt.cls_ref, ctx)
+                if not issubclass(type(cls), type):
+                    raise LoadError('dep_type: not a type')
+                tcls = ta.cast(type, cls)
+                ver = _rt.type_version(tcls)
+                if not ver or not deps.watch_type(tcls, ver):
+                    raise LoadError(f'dep_type {tcls} watch failed')
+            for df in artifact.dep_funcs:
+                fn = resolve_ref(df.func_ref, ctx)
+                if type(fn) is not types.FunctionType:
+                    raise LoadError('dep_func: not a function')
+                fver = 0
+                if not df.own:
+                    fver = ctypes.c_uint32.from_address(id(fn) + _OBJ.function_version_offset).value
+                    if not fver:
+                        raise LoadError(f'dep_func {fn.__qualname__}: version is 0')
+                if not deps.watch_func(fn, fn.__code__, fn.__defaults__, fn.__kwdefaults__, fver):
+                    raise LoadError(f'dep_func {fn.__qualname__} watch failed')
+            if not deps.is_valid():
+                raise LoadError('DepSet invalidated during registration')
+
+        # 5. Replan every `RecordSpec` (fresh `stores` arrays and NamedTuple `GlobalCacheCells`).
+        live_records: list[tuple[RecordCtor, GlobalCacheCells | None]] = []
+        for rspec in artifact.records:
+            cls = resolve_ref(rspec.cls_ref, ctx)
+            if not issubclass(type(cls), type):
+                raise LoadError('RecordSpec cls is not a type')
+            planned = replan_single_record_ctor(ta.cast(type, cls), rspec.nfields, rspec.kind)
+            if planned is None:
+                raise LoadError(f'replan_single_record_ctor failed for {cls}')
+            ctor, keep, tcells = planned
+            extra_pins.extend(keep)
+            if tcells is not None:
+                record_tuple_cells.append(tcells)
+            live_records.append((ctor, tcells))
+
+        # 6. Resolve every `PatchSlot` into its 64-bit word!
+        n_slots = len(artifact.patch_slots)
+        pt_buf = bytearray(8 * n_slots)
+        for idx, slot in enumerate(artifact.patch_slots):
+            val = _resolve_patch_slot(
+                slot,
+                ctx=ctx,
+                helpers=helpers,
+                site_word_addrs=site_word_addrs,
+                body_cells=body_cells,
+                deps=deps,
+                live_records=live_records,
+                extra_pins=extra_pins,
+            )
+            struct.pack_into('<Q', pt_buf, 8 * idx, val & 0xFFFF_FFFF_FFFF_FFFF)
+
+        # 7. Resolve explicit pins (ensuring every object referenced by address stays alive with the code!).
+        pins_list: list[object] = []
+        for pref in artifact.pin_refs:
+            pins_list.append(resolve_ref(pref, ctx))
+        pins_list.extend(extra_pins)
+        if record_tuple_cells:
+            pins_list.extend(record_tuple_cells)
+
+        # 8. Allocate executable `CodeMemory`, patch `arm64` relocs if needed, write image, make executable!
+        total_size = artifact.pt_offset + len(pt_buf)
+        mem = _rt.CodeMemory(total_size)
+        if tgt.arch == 'arm64' and artifact.arm64_relocs:
+            text_data = patch_arm64_text(artifact, base_addr=mem.addr)
+        else:
+            text_data = artifact.text_bytes
+        if len(text_data) != artifact.pt_offset:
+            raise LoadError(f'text_data size mismatch: {len(text_data)} != {artifact.pt_offset}')
+        mem.write(0, text_data + bytes(pt_buf))
+        mem.make_executable()
+
+        # Re-check DepSet validity right before publishing so a concurrent mutation during load cannot slip through.
+        if deps is not None and not deps.is_valid():
+            raise LoadError('DepSet invalidated concurrently during load')
+
+        # 9. Assemble `HirEngine`-compatible metadata dictionary!
+        hm = artifact.hir_meta
+        store = profile_store if profile_store is not None else ProfileStore()
+        md: dict[str, ta.Any] = {
+            'kind': hm.kind,
+            'tier': hm.tier,
+            'records_into': None,
+            'qualname': code.co_qualname,
+            'code_bytes': total_size,
+            'typed': hm.typed,
+            'generic': hm.generic,
+            'leaves': hm.leaves,
+            'sides': hm.sides,
+            'has_loop': hm.has_loop,
+            'observed': hm.observed,
+            'held_back': hm.held_back,
+            'settled': hm.settled,
+            'use_deps': hm.use_deps,
+            'dep_invalidations': 0,
+            'retiers': 0,
+            'storms': 0,
+            'reprofile_sites': (),
+            'reprofiles': 0,
+            'reprofile_snap': (),
+            'reprofile_int_sites': (),
+            'reprofile_attr_sites': (),
+            'hints': None,
+            'profile': store,
+            'callee_profiles': {},
+            'site_plans': None,
+            'frame_guards': hm.frame_guards,
+            'site_leaves': hm.site_leaves,
+            'int_binary_sites': hm.int_binary_sites,
+            'inline_attr_sites': hm.inline_attr_sites,
+            'despecialized': hm.despecialized,
+            'spliced_sites': hm.spliced_sites,
+            'quiet_sites': hm.quiet_sites,
+            'big_int_sites': hm.big_int_sites,
+            'managed_dict_sites': hm.managed_dict_sites,
+            'reprofilable_sites': hm.reprofilable_sites,
+            'body_cells': body_cells,
+            'site_words': site_words,
+            'deps': deps,
+            'pins': tuple(pins_list),
+            'from_disk_cache': True,
+        }
+        return LoadedCode(mem=mem, metadata=md, artifact=artifact)
+    except Exception as e:
+        if deps is not None:
+            deps.release()
+        body_cells = None
+        record_tuple_cells.clear()
+        if isinstance(e, LoadError):
+            raise
+        if isinstance(e, (ResolveError, ValidationError)):
+            raise LoadError(str(e)) from e
+        raise LoadError(f'unexpected load failure: {type(e).__name__}: {e}') from e
+
+
+def _resolve_patch_slot(
+        slot: PatchSlot,
+        *,
+        ctx: ResolveContext,
+        helpers: ta.Mapping[str, int],
+        site_word_addrs: ta.Sequence[int],
+        body_cells: GlobalCacheCells | None,
+        deps: DepSet | None,
+        live_records: ta.Sequence[tuple[RecordCtor, GlobalCacheCells | None]],
+        extra_pins: list[object],
+) -> int:  # noqa: C901, PLR0911, PLR0912
+    if isinstance(slot, HelperSlot):
+        try:
+            addr = helpers[slot.name]
+        except KeyError as e:
+            raise LoadError(f'missing helper {slot.name!r}') from e
+        return addr + slot.addend
+
+    if isinstance(slot, RuntimeAddrSlot):
+        return _resolve_runtime_addr(slot)
+
+    if isinstance(slot, ObjAddrSlot):
+        obj = resolve_ref(slot.ref, ctx)
+        extra_pins.append(obj)
+        return (id(obj) + slot.addend) | slot.tag_or
+
+    if isinstance(slot, FloatBitsSlot):
+        fobj = struct.unpack('<d', slot.bits.to_bytes(8, 'little'))[0]
+        extra_pins.append(fobj)
+        return id(fobj) + _FLOAT['fval_offset']
+
+    if isinstance(slot, CodeStateSlot):
+        cobj = resolve_ref(slot.code_ref, ctx)
+        if type(cobj) is not types.CodeType:
+            raise LoadError(f'CodeStateSlot target is not CodeType: {type(cobj)}')
+        extra_pins.append(cobj)
+        addr = _rt.code_state_addr(cobj)
+        if not addr:
+            raise LoadError(f'code_state_addr returned 0 for {cobj.co_qualname}')
+        return addr
+
+    if isinstance(slot, TypeVersionSlot):
+        cls = resolve_ref(slot.cls_ref, ctx)
+        if not issubclass(type(cls), type):
+            raise LoadError(f'TypeVersionSlot target is not type: {type(cls)}')
+        extra_pins.append(cls)
+        ver = _rt.type_version(ta.cast(type, cls))
+        if not ver:
+            raise LoadError(f'type_version is 0 for {cls}')
+        return ver
+
+    if isinstance(slot, KeysVersionSlot):
+        cls = resolve_ref(slot.cls_ref, ctx)
+        if not issubclass(type(cls), type):
+            raise LoadError(f'KeysVersionSlot target is not type: {type(cls)}')
+        extra_pins.append(cls)
+        got = get_unshadowed_keys_version(ta.cast(type, cls), slot.attr)
+        if got is None or not got[0]:
+            raise LoadError(f'KeysVersionSlot failed for {cls}.{slot.attr}')
+        return got[0]
+
+    if isinstance(slot, FuncVersionSlot):
+        fn = resolve_ref(slot.func_ref, ctx)
+        if type(fn) is not types.FunctionType:
+            raise LoadError(f'FuncVersionSlot target is not FunctionType: {type(fn)}')
+        extra_pins.append(fn)
+        fver = ctypes.c_uint32.from_address(id(fn) + _OBJ.function_version_offset).value
+        if not fver:
+            raise LoadError(f'func_version is 0 for {fn.__qualname__}')
+        return fver
+
+    if isinstance(slot, CTargetSlot):
+        obj = resolve_ref(slot.callable_ref, ctx)
+        extra_pins.append(obj)
+        extracted = extract_c_target(obj, is_method=slot.is_method)
+        if extracted is None:
+            raise LoadError(f'CTargetSlot extract failed for {type(obj)}')
+        meth, _, self_addr, cls_addr = extracted
+        if slot.field == 'meth':
+            return meth
+        if slot.field == 'self':
+            if self_addr is None:
+                raise LoadError('CTargetSlot self is None')
+            return self_addr
+        if slot.field == 'cls':
+            if not cls_addr:
+                raise LoadError('CTargetSlot cls is 0')
+            return cls_addr
+        raise LoadError(f'unknown CTargetSlot field {slot.field!r}')
+
+    if isinstance(slot, GetSetSlot):
+        cls = resolve_ref(slot.cls_ref, ctx)
+        if not issubclass(type(cls), type):
+            raise LoadError('GetSetSlot cls is not type')
+        pg = _rt.plan_getset_attr(ta.cast(type, cls), sys.intern(slot.attr))
+        if pg is None:
+            raise LoadError(f'GetSetSlot plan failed for {cls}.{slot.attr}')
+        if slot.field == 'getter':
+            return pg[1]
+        if slot.field == 'closure':
+            return pg[2]
+        raise LoadError(f'unknown GetSetSlot field {slot.field!r}')
+
+    if isinstance(slot, ImmutableVectorcallSlot):
+        obj = resolve_ref(slot.callable_ref, ctx)
+        extra_pins.append(obj)
+        vc = _rt.immutable_vectorcall(obj)
+        if not vc:
+            raise LoadError(f'immutable_vectorcall returned 0 for {type(obj)}')
+        return vc
+
+    if isinstance(slot, SiteWordsSlot):
+        return site_word_addrs[slot.alloc_index] + slot.addend
+
+    if isinstance(slot, BodyCellSlot):
+        if body_cells is None:
+            raise LoadError('BodyCellSlot without body_cells')
+        return body_cells.addr(slot.cell_index) + slot.addend
+
+    if isinstance(slot, DepSetSlot):
+        if deps is None or not deps.has_deps:
+            raise LoadError('DepSetSlot without deps')
+        return deps.addr + slot.addend
+
+    if isinstance(slot, RecordFieldSlot):
+        ctor, tcells = live_records[slot.record_index]
+        f = slot.field
+        if f == 'stores':
+            return ctor.stores_addr
+        if f == 'cell':
+            return ctor.cell_addr
+        if f == 'tuple_cell':
+            if tcells is None:
+                raise LoadError('RecordFieldSlot tuple_cell missing')
+            return tcells.addr(0)
+        if f == 'new_fn':
+            return ctor.new_fn_addr
+        if f == 'new_code':
+            return ctor.new_code_addr
+        if f == 'version':
+            return ctor.version
+        if f == 'meta_version':
+            return ctor.meta_version
+        raise LoadError(f'unknown RecordFieldSlot field {f!r}')
+
+    raise LoadError(f'unsupported PatchSlot: {type(slot).__name__}')

@@ -1,0 +1,352 @@
+"""Unit tests for epoch, keys, symbolic ObjRef resolution, artifact binary codec, disk store, and profiles."""
+import ctypes
+import dataclasses as dc
+import subprocess
+import sys
+import tempfile
+import typing as ta
+
+import pytest
+
+from paal import _rt
+from paal.hir.profiling.emitting import NUMBER
+from paal.hir.profiling.emitting import SEVERAL
+from paal.hir.profiling.kinds.callees import Callees
+from paal.hir.profiling.kinds.executions import Executions
+from paal.hir.profiling.kinds.operand_types import OperandTypes
+from paal.hir.profiling.kinds.receivers import _ITSELF
+from paal.hir.profiling.kinds.receivers import Receivers
+from paal.hir.profiling.store import ProfileStore
+
+from ..artifact import ArtifactFormatError
+from ..artifact import CachedArtifact
+from ..artifact import HelperSlot
+from ..artifact import HirMetadataSpec
+from ..artifact import decode_artifact
+from ..artifact import decode_variants
+from ..artifact import encode_artifact
+from ..artifact import encode_variants
+from ..epoch import compute_epoch
+from ..epoch import current_epoch
+from ..keys import VariantSpec
+from ..keys import code_digest
+from ..keys import code_key_hex
+from ..profiles import deserialize_profile
+from ..profiles import serialize_profile
+from ..refs import RefSymbolizer
+from ..refs import ResolveContext
+from ..refs import SymbolizeError
+from ..refs import resolve_ref
+from ..store import DiskCacheStore
+from . import _fixtures
+
+
+##
+
+
+def test_epoch_deterministic_and_salted() -> None:
+    e1 = current_epoch()
+    e2 = compute_epoch()
+    assert len(e1) == 16
+    assert e1 == e2
+    assert compute_epoch(extra_salt='v2') != e1
+    # Must match across separate subprocesses despite ASLR!
+    sub = subprocess.check_output(
+        [sys.executable, '-c', 'from x.codecache import current_epoch; print(current_epoch())'],
+        text=True,
+    ).strip()
+    assert sub == e1
+
+
+def test_code_key_type_sensitivity() -> None:
+    def f_int():
+        return 1
+
+    def f_bool():
+        return True
+
+    def f_float():
+        return 1.0
+
+    def f_neg_zero():
+        return -0.0
+
+    def f_pos_zero():
+        return 0.0
+
+    keys = {
+        code_key_hex(f.__code__)
+        for f in (f_int, f_bool, f_float, f_neg_zero, f_pos_zero)
+    }
+    assert len(keys) == 5
+
+    # Distinct nested code objects produce distinct outer keys.
+    def outer1():
+        return lambda x: x + 1
+
+    def outer2():
+        return lambda x: x + 2
+
+    assert code_digest(outer1.__code__) != code_digest(outer2.__code__)
+
+
+class _ExplodingMeta(type):
+    def __getattribute__(cls, name: str) -> ta.Any:
+        if name == 'BOOM':
+            raise AssertionError('must never trigger custom metaclass __getattribute__')
+        return super().__getattribute__(name)
+
+
+class _ExplodingObj(metaclass=_ExplodingMeta):
+    def __repr__(self) -> str:
+        raise AssertionError('must never call __repr__')
+
+    def __eq__(self, other: object) -> bool:
+        raise AssertionError('must never call __eq__')
+
+    def __hash__(self) -> int:
+        raise AssertionError('must never call __hash__')
+
+
+def test_refs_roundtrip_and_side_effect_free() -> None:
+    import builtins
+
+    code = _fixtures.fn_attrs_and_slots.__code__
+    gdict = _fixtures.__dict__
+    bdict = builtins.__dict__
+    sym = RefSymbolizer(code, own_globals=gdict, own_builtins=bdict)
+    ctx = ResolveContext(code, own_globals=gdict, own_builtins=bdict)
+
+    targets: list[object] = [
+        None,
+        True,
+        False,
+        (),
+        int,
+        str,
+        list.append,
+        object.__setattr__,
+        object.__init__,
+        slice.start,
+        _fixtures.Point,
+        _fixtures.Point.norm2,
+        classmethod.__dict__['__func__'].__get__(_fixtures.Point.__dict__['origin']),
+        _fixtures.Point.add_pair,
+        property.fget.__get__(_fixtures.Point.__dict__['manhattan']),  # type: ignore[union-attr]
+        _fixtures.Color.GREEN,
+        ta.Mapping,
+        _fixtures.SCALAR_TYPES,
+        _fixtures.RE_WORD,
+        _fixtures.MODULE_CLOSURE,
+        _fixtures.FrozenDC,
+        _fixtures.PairNT,
+        _ExplodingObj,
+        code,
+        gdict,
+        bdict,
+    ]
+    for obj in targets:
+        ref = sym.symbolize(obj)
+        assert resolve_ref(ref, ctx) is obj, f'round-trip failed for {obj!r} ({ref!r})'
+
+    # Local ephemeral class must fail closed!
+    def make_local() -> type:
+        class LocalOnly:
+            pass
+
+        return LocalOnly
+
+    local_cls = make_local()
+    with pytest.raises(SymbolizeError):
+        sym.symbolize(local_cls)
+
+
+def _dummy_artifact(epoch: str = '0123456789abcdef', observed: bool = False) -> CachedArtifact:
+    v = VariantSpec(
+        arch='amd64',
+        kind='hir_opt',
+        entry_mode='eval_frame',
+        direct_entries=True,
+        observed=observed,
+        watched_dicts=True,
+    )
+    hm = HirMetadataSpec(
+        kind='hir_opt',
+        tier='optimizing',
+        qualname='dummy',
+        typed=10,
+        generic=1,
+        leaves=2,
+        sides=0,
+        has_loop=True,
+        observed=observed,
+        held_back=False,
+        settled=True,
+        use_deps=True,
+        direct_entry_eligible=True,
+        frame_guards=(4,),
+        site_leaves=(8, 12),
+        int_binary_sites=(8,),
+        inline_attr_sites=(),
+        despecialized=(),
+        spliced_sites=(),
+        quiet_sites=(),
+        big_int_sites=(),
+        managed_dict_sites=(),
+        reprofilable_sites=((8, 'operand_types'),),
+    )
+    return CachedArtifact(
+        epoch=epoch,
+        code_digest=b'\xaa' * 32,
+        variant=v,
+        text_bytes=b'\x90' * 64,
+        pt_offset=64,
+        patch_slots=(HelperSlot('Py_IncRef'),),
+        arm64_relocs=(),
+        validations=(),
+        site_words=(),
+        body_cells=(),
+        dep_globals=(),
+        dep_types=(),
+        dep_funcs=(),
+        records=(),
+        pin_refs=(),
+        hir_meta=hm,
+        watch_dicts_refs=None,
+    )
+
+
+def test_artifact_codec_and_corruption() -> None:
+    art = _dummy_artifact()
+    for comp in (False, True):
+        blob = encode_artifact(art, compress=comp)
+        assert decode_artifact(blob) == art
+        # Flip one payload byte -> CRC32 mismatch
+        bad = bytearray(blob)
+        bad[-1] ^= 0xFF
+        with pytest.raises(ArtifactFormatError):
+            decode_artifact(bytes(bad))
+        # Truncate -> error
+        with pytest.raises(ArtifactFormatError):
+            decode_artifact(blob[:10])
+
+    # Multi-variant container
+    a2 = _dummy_artifact(observed=True)
+    vblob = encode_variants((art, a2))
+    assert decode_variants(vblob) == (art, a2)
+
+
+def test_disk_store_variants_and_resilience() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        store = DiskCacheStore(d, epoch='epoch_a', max_variants=2)
+        a1 = _dummy_artifact(epoch='epoch_a', observed=False)
+        a2 = _dummy_artifact(epoch='epoch_a', observed=True)
+        store.save_artifact(a1)
+        store.save_artifact(a2)
+        loaded = store.load_variants(a1.code_digest.hex())
+        assert len(loaded) == 2
+        assert {x.variant.observed for x in loaded} == {False, True}
+        assert store.disk_usage()['code_files'] == 1
+
+        # Different epoch sees empty cache.
+        store_b = DiskCacheStore(d, epoch='epoch_b')
+        assert store_b.load_variants(a1.code_digest.hex()) == ()
+
+        # Corrupt file on disk returns empty tuple cleanly.
+        with open(store.code_path(a1.code_digest.hex()), 'wb') as f:
+            f.write(b'corrupt_garbage')
+        assert store.load_variants(a1.code_digest.hex()) == ()
+
+
+def test_disk_store_gc_and_epoch_pruning() -> None:
+    import os
+
+    with tempfile.TemporaryDirectory() as d:
+        s_old = DiskCacheStore(d, epoch='0000000000000001')
+        s_cur = DiskCacheStore(d, epoch='0000000000000002')
+        # Unrelated user directory must NOT be touched by prune_stale_epochs!
+        unrelated = os.path.join(d, 'keep_me')
+        os.makedirs(unrelated, exist_ok=True)
+
+        a_old = _dummy_artifact(epoch='0000000000000001')
+        s_old.save_artifact(a_old)
+
+        keys = []
+        for i in range(5):
+            dig = bytes([i + 1]) * 32
+            art = dc.replace(_dummy_artifact(epoch='0000000000000002'), code_digest=dig)
+            p = s_cur.save_artifact(art)
+            # Assign strictly ascending mtimes so oldest keys are deterministic.
+            os.utime(p, (1000 + i * 10, 1000 + i * 10))
+            keys.append(dig.hex())
+
+        pruned = s_cur.prune_stale_epochs()
+        assert pruned['removed_epochs'] == 1
+        assert pruned['removed_bytes'] > 0
+        assert not os.path.exists(s_old.epoch_dir)
+        assert os.path.isdir(unrelated)
+        assert len(s_cur.list_code_keys()) == 5
+
+        usage_before = s_cur.disk_usage()['total_bytes']
+        ev = s_cur.enforce_max_bytes(usage_before // 2)
+        assert ev['removed_files'] >= 2
+        assert ev['remaining_bytes'] <= usage_before // 2
+        rem = set(s_cur.list_code_keys())
+        # Newest entry must survive; oldest entry must be evicted first!
+        assert keys[-1] in rem
+        assert keys[0] not in rem
+
+
+def test_profile_symbolic_roundtrip() -> None:
+    import builtins
+
+    code = _fixtures.fn_attrs_and_slots.__code__
+    gdict = _fixtures.__dict__
+    bdict = builtins.__dict__
+
+    store = ProfileStore()
+    _rt.note_type(_fixtures.Point)
+    _rt.note_type(_fixtures.SlottedVec)
+    _rt.note_type(int)
+
+    # OperandTypes: int, NUMBER, SEVERAL
+    w_op = store.words(OperandTypes.name, 10, 3)
+    ctypes.c_uint64.from_address(w_op).value = id(int)
+    ctypes.c_uint64.from_address(w_op + 8).value = NUMBER
+    ctypes.c_uint64.from_address(w_op + 16).value = SEVERAL
+
+    # Receivers: polymorphic [Point, SlottedVec] and class-itself [Point | _ITSELF]
+    w_r1 = store.words(Receivers.name, 20, 6)
+    ctypes.c_uint64.from_address(w_r1).value = id(_fixtures.Point)
+    ctypes.c_uint64.from_address(w_r1 + 8).value = id(_fixtures.SlottedVec)
+
+    w_r2 = store.words(Receivers.name, 30, 6)
+    ctypes.c_uint64.from_address(w_r2).value = id(_fixtures.Point) | _ITSELF
+
+    # Callees: plain function code + arg0 type
+    callee_code = _fixtures._helper_kw.__code__
+    w_c1 = store.words(Callees.name, 40, 3)
+    ctypes.c_uint64.from_address(w_c1).value = id(callee_code)
+    ctypes.c_uint64.from_address(w_c1 + 8).value = 0
+    ctypes.c_uint64.from_address(w_c1 + 16).value = id(int)
+
+    # Executions
+    w_ex = store.words(Executions.name, 50, 1)
+    ctypes.c_uint64.from_address(w_ex).value = 42
+
+    code_map = {id(callee_code): callee_code}
+    blob = serialize_profile(
+        store, code, own_globals=gdict, own_builtins=bdict, resolve_code=code_map.get,
+    )
+    assert blob is not None
+    restored = deserialize_profile(blob, code, own_globals=gdict, own_builtins=bdict)
+    assert restored is not None
+    assert restored.read(OperandTypes.name, 10) == (id(int), NUMBER, SEVERAL)
+    r20 = restored.read(Receivers.name, 20)
+    r30 = restored.read(Receivers.name, 30)
+    c40 = restored.read(Callees.name, 40)
+    assert r20 is not None and r20[:2] == (id(_fixtures.Point), id(_fixtures.SlottedVec))
+    assert r30 is not None and r30[0] == (id(_fixtures.Point) | _ITSELF)
+    assert c40 is not None and c40[0] == id(callee_code)
+    assert c40[2] == id(int)
+    assert restored.read(Executions.name, 50) == (42,)

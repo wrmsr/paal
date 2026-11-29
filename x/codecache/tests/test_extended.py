@@ -1,0 +1,609 @@
+"""
+Extended cross-process & cross-arch regression tests for `x.codecache`:
+  1. Process-wide direct-entry & generator stub caching (`stubs_cache.py`) on `amd64` + `arm64`.
+  2. Private/synthetic `__globals__` dicts (`exec()` + `@dataclass` codegen) across processes.
+  3. Standalone arbitrary user script executed as `__main__`.
+  4. Python stdlib multi-subsystem workload (`json`, `re`, `urllib`, `difflib`, `tomllib`, `ast`, `csv`, `html`).
+  5. Free-threaded parallel preload (`workers=4`) + pure-C `@dataclass` `_ht_cached_keys` pre-seeding.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import textwrap
+
+import paal
+from paal.hir.lowering import entries as _entries
+from paal.symbols import SymbolTable
+from paal.targets import Target
+from paal.targets import get_native_target
+
+from ..loader import patch_arm64_raw
+from ..store import DiskCacheStore
+from ..stubs_cache import build_relocatable_stubs
+from ..stubs_cache import decode_stub_bundle
+from ..stubs_cache import encode_stub_bundle
+from ..stubs_cache import ensure_cached_entry_stubs
+
+
+##
+
+
+def test_stubs_cache_amd64_and_arm64() -> None:
+    """Build, persist, reload, and execute through cached direct-entry + generator stubs, plus arm64 cross-arch."""
+
+    with tempfile.TemporaryDirectory() as d:
+        # Run live execution through reloaded stubs in a fresh subprocess so _entries._STUBS starts empty!
+        runner = textwrap.dedent("""
+            import json, sys, time
+            import paal, paal.runtime
+            from paal.hir.lowering import entries as _e
+            from x.codecache import CacheConfig, register_engine, preload_modules
+            from x.codecache.stubs_cache import ensure_cached_entry_stubs
+
+            cache_dir = sys.argv[1]
+            phase = sys.argv[2]
+
+            def callee(x: int) -> int:
+                s = 0
+                for i in range(4):
+                    s += x + i
+                return s
+
+            def gen(n: int):
+                for i in range(n):
+                    yield i * 3 + 1
+
+            def outer(n: int) -> int:
+                acc = 0
+                for i in range(n):
+                    acc += callee(i)
+                for v in gen(n):
+                    acc += v
+                return acc
+
+            cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase == "reload"))
+            eng = register_engine(cfg, name="hir-stubs-test")
+            paal.install(engine="hir-stubs-test", threshold=2, compile_workers=0, direct_entries=True)
+            try:
+                _, stubs_from_c = ensure_cached_entry_stubs(eng.store, read_only=(phase == "reload"), disable_hook=True)
+                res = 0
+                for _ in range(6):
+                    for _ in range(12):
+                        res = outer(15)
+                    deadline = time.perf_counter() + 20.0
+                    while not paal.runtime.is_runtime_idle() and time.perf_counter() < deadline:
+                        time.sleep(0.01)
+                md = paal.get_compiled_metadata(outer.__code__) or {}
+                print("JSON_RESULT:" + json.dumps({
+                    "res": res,
+                    "stubs_from_cache": stubs_from_c,
+                    "outer_from_cache": bool(md.get("from_disk_cache")),
+                    "errors": eng._cache_errors,
+                }))
+            finally:
+                paal.uninstall()
+        """)
+
+        def run_phase(phase: str) -> dict:
+            p = subprocess.run(
+                [sys.executable, '-c', runner, d, phase],
+                capture_output=True, text=True, check=False, timeout=60,
+            )
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run_phase('train')
+        rl = run_phase('reload')
+        assert not tr['errors'] and not rl['errors']
+        assert tr['res'] == rl['res']
+        assert not tr['stubs_from_cache']
+        assert rl['stubs_from_cache']
+        assert rl['outer_from_cache']
+
+    # Cross-arch arm64 stub build, binary round-trip, and multi-base Arm64Linker patching!
+    paal.install(engine='hir', threshold=10**9, compile_workers=0)
+    try:
+        arm_tgt = Target('arm64', 'linux')
+        helpers = SymbolTable(paal._rt.get_helper_addrs())  # noqa: SLF001
+        bundle = build_relocatable_stubs(helpers, arm_tgt)
+        raw = encode_stub_bundle(bundle)
+        dec = decode_stub_bundle(raw)
+        assert len(dec.parts) == 6
+        assert dec.arch == 'arm64'
+        for part in dec.parts:
+            assert len(part.arm64_relocs) > 0
+            p1 = patch_arm64_raw(
+                part.text, base_addr=0x1000_0000, pt_offset=part.pt_offset, arm64_relocs=part.arm64_relocs,
+            )
+            p2 = patch_arm64_raw(
+                part.text, base_addr=0x7FFF_1234_5040, pt_offset=part.pt_offset, arm64_relocs=part.arm64_relocs,
+            )
+            assert len(p1) == len(part.text) == len(p2)
+            assert p1 != p2  # Page-offset ADRP / ADD:lo12 differ across 4KB page offsets!
+    finally:
+        paal.uninstall()
+
+
+def test_standalone_main_script_and_exec_cross_process() -> None:
+    """Arbitrary standalone user script (`__main__`) + dynamically `exec()`'d code with synthetic globals."""
+
+    script_src = textwrap.dedent("""
+        import dataclasses as dc
+        import json
+        import sys
+        import time
+        import paal
+        import paal.runtime
+        from x.codecache import CacheConfig, register_engine, preload_modules
+
+        cache_dir = sys.argv[1]
+        phase = sys.argv[2]
+
+        SCALE = 11
+
+        @dc.dataclass
+        class Item:
+            a: int
+            b: int
+
+            def score(self) -> int:
+                return self.a * SCALE + self.b
+
+        def make_fn(offset: int):
+            def inner(it: Item) -> int:
+                return it.score() + offset
+            return inner
+
+        SCORER = make_fn(5)
+
+        def user_main(n: int) -> int:
+            s = 0
+            for i in range(n):
+                s += SCORER(Item(i, i + 2))
+            return s
+
+        SYNTH_NS = {"K": 3, "B": 7}
+        exec(
+            "def synth_loop(n):\\n    acc = 0\\n    for i in range(n):\\n"
+            "        acc += i * K + B\\n    return acc\\n",
+            SYNTH_NS,
+        )
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase == "reload"))
+        eng = register_engine(cfg, name="hir-user-test")
+        paal.install(engine="hir-user-test", threshold=2, compile_workers=0)
+        try:
+            if phase == "reload":
+                preload_modules(eng, ("__main__",))
+            last = None
+            for _ in range(6 if phase == "train" else 3):
+                for _ in range(12):
+                    last = [user_main(20), SYNTH_NS["synth_loop"](20)]
+                deadline = time.perf_counter() + 20.0
+                while not paal.runtime.is_runtime_idle() and time.perf_counter() < deadline:
+                    time.sleep(0.01)
+            md_u = paal.get_compiled_metadata(user_main.__code__) or {}
+            md_s = paal.get_compiled_metadata(SYNTH_NS["synth_loop"].__code__) or {}
+            print("JSON_RESULT:" + json.dumps({
+                "res": last,
+                "user_cached": bool(md_u.get("from_disk_cache")),
+                "synth_cached": bool(md_s.get("from_disk_cache")),
+                "stats": eng.stats.snapshot(),
+                "errors": eng._cache_errors,
+            }))
+        finally:
+            paal.uninstall()
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        script_path = os.path.join(d, 'standalone_user_app.py')
+        cache_dir = os.path.join(d, 'cache')
+        with open(script_path, 'w', encoding='utf-8') as f:
+            f.write(script_src)
+
+        def run(phase: str) -> dict:
+            env = dict(os.environ)
+            env['PYTHONPATH'] = os.getcwd() + (os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else '')
+            p = subprocess.run(
+                [sys.executable, script_path, cache_dir, phase],
+                capture_output=True, text=True, check=False, timeout=60, env=env,
+            )
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        rl = run('reload')
+        assert not tr['errors'] and not rl['errors']
+        assert tr['res'] == rl['res']
+        assert tr['stats']['saved'] >= 4
+        assert rl['user_cached'] is True
+        assert rl['synth_cached'] is True
+
+
+def test_stdlib_subset_cross_process_reload() -> None:
+    """Exercise 8 stdlib subsystems across two processes with preload and verify 0 load errors & exact outputs."""
+
+    runner = textwrap.dedent("""
+        import ast, csv, difflib, html.parser, io, json, re, sys, time, tomllib, urllib.parse
+        import paal, paal.runtime
+        from x.codecache import CacheConfig, register_engine, preload_modules
+
+        cache_dir = sys.argv[1]
+        phase = sys.argv[2]
+
+        class P(html.parser.HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.n = 0
+            def handle_starttag(self, tag, attrs):
+                self.n += 1 + len(attrs)
+
+        RX = re.compile(r"[a-z]+_[0-9]+")
+
+        def work():
+            d = json.loads(json.dumps({"a": [1, 2, 3], "b": "hello"}))
+            m = len(RX.findall("foo_1 bar_22 baz_333"))
+            u = urllib.parse.urlparse("https://host:9000/p?x=1&y=2")
+            r = round(difflib.SequenceMatcher(None, "abcdef", "abXdef").ratio(), 3)
+            t = tomllib.loads("[s]\\nk = 42\\n")["s"]["k"]
+            c = len(list(csv.DictReader(io.StringIO("a,b\\n1,2\\n3,4\\n"))))
+            hp = P()
+            hp.feed("<p id='1'><b>hi</b></p>")
+            tr = len(list(ast.walk(ast.parse("x = 1 + 2"))))
+            return [len(d["a"]), m, u.port, r, t, c, hp.n, tr]
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase == "reload"))
+        eng = register_engine(cfg, name="hir-stdlib-test")
+        paal.install(engine="hir-stdlib-test", threshold=3, compile_workers=2)
+        try:
+            preload = None
+            if phase == "reload":
+                preload = preload_modules(eng, ("json", "re", "urllib", "difflib", "tomllib", "csv", "html", "ast"))
+            res = None
+            for _ in range(5 if phase == "train" else 2):
+                for _ in range(10):
+                    res = work()
+                deadline = time.perf_counter() + 30.0
+                while not paal.runtime.is_runtime_idle() and time.perf_counter() < deadline:
+                    time.sleep(0.01)
+            print("JSON_RESULT:" + json.dumps({
+                "res": res,
+                "preload": preload,
+                "stats": eng.stats.snapshot(),
+                "errors": eng._cache_errors,
+            }))
+        finally:
+            paal.uninstall()
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        def run(phase: str) -> dict:
+            p = subprocess.run(
+                [sys.executable, '-c', runner, d, phase],
+                capture_output=True, text=True, check=False, timeout=90,
+            )
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        rl = run('reload')
+        assert not tr['errors'] and not rl['errors']
+        assert tr['res'] == rl['res']
+        assert tr['stats']['saved'] >= 25
+        assert rl['preload']['stubs_from_cache'] == 1
+        assert rl['preload']['loaded'] >= 20
+        assert rl['preload']['loaded'] + rl['stats']['hits'] >= 25
+        # Any preload skips on stdlib are uninstantiated classes whose `_ht_cached_keys` is not yet populated;
+        # verify zero lazy-load failures (all load failures came strictly from preload skips).
+        assert rl['stats']['load_failures'] == rl['preload']['skipped']
+
+
+def test_stubs_cache_corrupt_file_recovery() -> None:
+    """Corrupted `stubs_<arch>.pcc` falls back cleanly to rebuilding relocatable stubs."""
+
+    with tempfile.TemporaryDirectory() as d:
+        paal.install(engine='hir', threshold=10**9, compile_workers=0)
+        try:
+            store = DiskCacheStore(d)
+            tgt = get_native_target()
+            os.makedirs(store.epoch_dir, exist_ok=True)
+            bad_path = os.path.join(store.epoch_dir, f'stubs_{tgt.arch}.pcc')
+            with open(bad_path, 'wb') as f:
+                f.write(b'PAALST01CORRUPTED_BYTES')
+            _entries._STUBS.clear()  # noqa: SLF001
+            st, from_c = ensure_cached_entry_stubs(store, target=tgt, read_only=False)
+            assert not from_c
+            assert st.known != 0
+            # Subsequent boot reloads cleanly from the repaired file!
+            _entries._STUBS.clear()  # noqa: SLF001
+            st2, from_c2 = ensure_cached_entry_stubs(store, target=tgt, read_only=True)
+            assert from_c2
+            assert st2.known != 0
+        finally:
+            paal.uninstall()
+
+
+def test_parallel_preload_and_dataclass_preseed() -> None:
+    """Verify free-threaded `workers=4` preload and safe pure-C `@dataclass` `_ht_cached_keys` pre-seeding."""
+
+    runner = textwrap.dedent("""
+        import json, sys, time
+        import paal, paal.runtime
+        from paal import _rt
+        from x.codecache import CacheConfig, register_engine, preload_modules
+        from x.codecache.tests import _fixtures
+
+        cache_dir = sys.argv[1]
+        phase = sys.argv[2]
+        warm_dc = bool(int(sys.argv[3]))
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase == "reload"))
+        eng = register_engine(cfg, name="hir-dc-par")
+        paal.install(engine="hir-dc-par", threshold=2, compile_workers=0, direct_entries=True)
+        try:
+            dc_plan_before = _rt.plan_instance_attr(_fixtures.MutableDC, sys.intern("a")) is not None
+            preload = None
+            if phase == "train":
+                for _ in range(6):
+                    for _ in range(10):
+                        res = _fixtures.run_all_workloads()
+                    deadline = time.perf_counter() + 20.0
+                    while not paal.runtime.is_runtime_idle() and time.perf_counter() < deadline:
+                        time.sleep(0.01)
+                md_rec = paal.get_compiled_metadata(_fixtures.fn_records.__code__) or {}
+            else:
+                preload = preload_modules(
+                    eng, ("x.codecache.tests._fixtures",), workers=4, warm_dataclasses=warm_dc,
+                )
+                # Inspect `fn_records` immediately after preload (BEFORE running any workload!).
+                md_rec = paal.get_compiled_metadata(_fixtures.fn_records.__code__) or {}
+                res = _fixtures.run_all_workloads()
+            dc_plan_after = _rt.plan_instance_attr(_fixtures.MutableDC, sys.intern("a")) is not None
+            print("JSON_RESULT:" + json.dumps({
+                "res": res,
+                "dc_before": dc_plan_before,
+                "dc_after": dc_plan_after,
+                "records_preloaded": bool(md_rec.get("from_disk_cache")),
+                "preload": preload,
+                "stats": eng.stats.snapshot(),
+                "errors": eng._cache_errors,
+            }))
+        finally:
+            paal.uninstall()
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        def run(phase: str, warm_dc: bool = False) -> dict:
+            p = subprocess.run(
+                [sys.executable, '-c', runner, d, phase, '1' if warm_dc else '0'],
+                capture_output=True, text=True, check=False, timeout=90,
+            )
+            assert p.returncode == 0, f'[{phase}/{warm_dc}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train', False)
+        rl_no_dc = run('reload', False)
+        rl_warm = run('reload', True)
+        assert not tr['errors'] and not rl_no_dc['errors'] and not rl_warm['errors']
+        assert tr['res'] == rl_no_dc['res'] == rl_warm['res']
+        # Without `warm_dataclasses`, `MutableDC._ht_cached_keys` is NULL at boot so `fn_records` is skipped.
+        assert rl_no_dc['dc_before'] is False
+        assert rl_no_dc['records_preloaded'] is False
+        # With `warm_dataclasses=True` + `workers=4`, pure-C pre-seeding populates `_ht_cached_keys` safely
+        # and `fn_records` preloads directly from disk before any user code runs!
+        assert rl_warm['dc_before'] is False
+        assert rl_warm['dc_after'] is True
+        assert rl_warm['records_preloaded'] is True
+        assert rl_warm['preload']['loaded'] > rl_no_dc['preload']['loaded']
+        assert rl_warm['preload']['skipped'] < rl_no_dc['preload']['skipped']
+
+
+def test_profile_guided_fast_recompile_after_layout_shift() -> None:
+    """
+    When a class's `__slots__` layout shifts across processes, the cached machine-code artifact MUST fail
+    `FieldPlanCheck` (fail-closed!), AND `CachingHirEngine` reloads the persisted symbolic `ProfileStore`
+    (`profile_hits >= 1`) to jump straight to `optimizing` tier without a Tier-1 recording round!
+    """
+
+    runner = textwrap.dedent("""
+        import json, sys, time
+        import paal, paal.runtime
+        from x.codecache import CacheConfig, register_engine
+
+        cache_dir = sys.argv[1]
+        shifted = int(sys.argv[2])
+
+        if not shifted:
+            class Vec:
+                __slots__ = ("x", "y")
+                def __init__(self, x, y):
+                    self.x = x
+                    self.y = y
+        else:
+            class Vec:
+                __slots__ = ("_pad", "x", "y")
+                def __init__(self, x, y):
+                    self._pad = 999
+                    self.x = x
+                    self.y = y
+
+        def compute_vec(v):
+            return v.x * 13 + v.y * 7
+
+        cfg = CacheConfig(cache_dir=cache_dir, use_profiles=True)
+        eng = register_engine(cfg, name="hir-prof-recomp")
+        paal.install(engine="hir-prof-recomp", threshold=2, compile_workers=0)
+        try:
+            v = Vec(5, 9)
+            expected = 5 * 13 + 9 * 7
+            if not shifted:
+                for _ in range(8):
+                    for _ in range(12):
+                        assert compute_vec(v) == expected
+                    deadline = time.perf_counter() + 15.0
+                    while not paal.runtime.is_runtime_idle() and time.perf_counter() < deadline:
+                        time.sleep(0.01)
+                    md = paal.get_compiled_metadata(compute_vec.__code__)
+                    if md and md.get("tier") == "optimizing" and eng.stats.profile_saved >= 1:
+                        break
+            else:
+                # Just enough calls to trigger ONE compile request (threshold=2):
+                for _ in range(4):
+                    assert compute_vec(v) == expected
+                deadline = time.perf_counter() + 15.0
+                while not paal.runtime.is_runtime_idle() and time.perf_counter() < deadline:
+                    time.sleep(0.01)
+                assert compute_vec(v) == expected
+
+            md = paal.get_compiled_metadata(compute_vec.__code__) or {}
+            print("JSON_RESULT:" + json.dumps({
+                "tier": md.get("tier"),
+                "from_disk_cache": bool(md.get("from_disk_cache")),
+                "by_tier": dict(eng.by_tier),
+                "stats": eng.stats.snapshot(),
+                "errors": eng._cache_errors,
+            }))
+        finally:
+            paal.uninstall()
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        def run(shifted: int) -> dict:
+            p = subprocess.run(
+                [sys.executable, '-c', runner, d, str(shifted)],
+                capture_output=True, text=True, check=False, timeout=60,
+            )
+            assert p.returncode == 0, f'[shifted={shifted}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run(0)
+        re = run(1)
+        assert not tr['errors'] and not re['errors']
+        assert tr['stats']['saved'] >= 1
+        assert tr['stats']['profile_saved'] >= 1
+        # Process 2 MUST reject stale machine code (load_failures >= 1), hydrate the saved symbolic profile
+        # (profile_hits >= 1), and land directly in `optimizing` tier WITHOUT running a Tier-1 `entry` compile!
+        assert re['stats']['load_failures'] >= 1
+        assert re['stats']['profile_hits'] >= 1
+        assert re['tier'] == 'optimizing'
+        assert re['from_disk_cache'] is False
+        assert re['by_tier'].get('entry', 0) == 0
+
+
+def test_reloc_worker_bit_identical_amd64_and_arm64() -> None:
+    """
+    Verify `x.codecache.worker` subprocess matches in-process `_assemble_relocatable` bit-for-bit on both
+    `amd64` and `arm64`, recovers cleanly after worker death, and runs end-to-end inside `CachingHirEngine`.
+    """
+
+    import builtins
+
+    from paal.hir.profiling.profile import EmptyProfile
+    from paal.hir.runtime.compiling import Inputs
+    from paal.hir.runtime.tiers import OPTIMIZING
+
+    from ..reloc import compile_relocatable
+    from ..worker import create_worker_pool
+    from . import _fixtures
+
+    paal.install(engine='hir', threshold=10**9, compile_workers=0)
+    pool = create_worker_pool()
+    try:
+        made = Inputs(tier=OPTIMIZING, profile=EmptyProfile(), dicts=(_fixtures.__dict__, builtins.__dict__))
+        for arch in ('amd64', 'arm64'):
+            tgt = Target(arch, 'linux')
+            for fn in (_fixtures.fn_arith_and_float, _fixtures.fn_virtual_iters, _fixtures.fn_enum_compare):
+                a_in = compile_relocatable(fn.__code__, made, target=tgt, direct_entries=True, use_deps=False)
+                a_wk = compile_relocatable(
+                    fn.__code__, made, target=tgt, direct_entries=True, use_deps=False, reloc_worker=pool,
+                )
+                assert a_wk.text_bytes == a_in.text_bytes
+                assert a_wk.pt_offset == a_in.pt_offset
+                assert a_wk.arm64_relocs == a_in.arm64_relocs
+        cli = pool.get()
+        assert cli.calls == 6
+        assert cli.starts == 1
+        # Simulate worker crash: fallback returns cleanly on first call, restarts worker cleanly on next call!
+        assert cli._proc is not None
+        cli._proc.kill()
+        cli._proc.wait(timeout=5)
+        a_fb = compile_relocatable(
+            _fixtures.fn_arith_and_float.__code__, made, target=Target('amd64', 'linux'),
+            direct_entries=True, use_deps=False, reloc_worker=pool,
+        )
+        assert len(a_fb.text_bytes) > 0
+        assert cli.starts == 2 or cli.fallbacks >= 1
+    finally:
+        pool.close_all()
+        paal.uninstall()
+
+    # Live end-to-end CachingHirEngine with `use_reloc_worker=True` and `compile_workers=2`!
+    runner = textwrap.dedent("""
+        import json, sys, time
+        import paal, paal.runtime
+        from x.codecache import CacheConfig, register_engine
+        from x.codecache.tests import _fixtures
+
+        cache_dir = sys.argv[1]
+        phase = sys.argv[2]
+        cfg = CacheConfig(
+            cache_dir=cache_dir,
+            read_only=(phase == "reload"),
+            use_reloc_worker=True,
+            worker_preload_cache=(phase == "reload"),
+        )
+        eng = register_engine(cfg, name="hir-reloc-wk")
+        paal.install(engine="hir-reloc-wk", threshold=2, compile_workers=2, direct_entries=True)
+        try:
+            res = None
+            for _ in range(5 if phase == "train" else 3):
+                for _ in range(10):
+                    res = _fixtures.run_all_workloads()
+                deadline = time.perf_counter() + 30.0
+                while not paal.runtime.is_runtime_idle() and time.perf_counter() < deadline:
+                    time.sleep(0.01)
+            print("JSON_RESULT:" + json.dumps({
+                "res": res,
+                "stats": eng.stats.snapshot(),
+                "errors": eng._cache_errors,
+            }))
+        finally:
+            eng.close()
+            paal.uninstall()
+    """)
+    with tempfile.TemporaryDirectory() as d:
+        def run(phase: str) -> dict:
+            p = subprocess.run(
+                [sys.executable, '-c', runner, d, phase],
+                capture_output=True, text=True, check=False, timeout=90,
+            )
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        rl = run('reload')
+        assert not tr['errors'] and not rl['errors']
+        assert tr['res'] == rl['res']
+        assert tr['stats']['saved'] >= 15
+        assert rl['stats']['hits'] >= 15
+        assert rl['stats']['load_failures'] == 0

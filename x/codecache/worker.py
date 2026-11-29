@@ -1,0 +1,298 @@
+"""
+Isolated per-thread relocatable QBE+ASM subprocess worker (`python -m x.codecache.worker`).
+
+Mirrors `paal.mir.textstage.WorkerTextStage`, keeping zero edits to `paal/`:
+- Offloads relocatable QBE+ASM compilation (`il_text -> (text_bytes, pt_offset, arm64_relocs)`) to a persistent
+  per-compile-thread subprocess over a binary pipe so cold-miss training parallelizes across CPU cores cleanly with
+  zero free-threaded refcount/allocator contention.
+- Optional self-acceleration: when given `preload_cache_dir`, the worker subprocess preloads cached native code for
+  `paal.qbe` and `paal.asm` from disk at startup (with `threshold=10**9`, zero background compiles), running QBE+ASM
+  at full cached JIT speed inside the isolated worker!
+"""
+import _signal  # type: ignore[import-not-found]
+import atexit
+import io
+import os
+import pickle
+import struct
+import subprocess
+import sys
+import threading
+import typing as ta
+
+from paal.asm.arches import Arch
+from paal.asm.bits import align_up
+from paal.asm.linking import Amd64Linker
+from paal.asm.linking import link_module
+from paal.asm.sections import SectionKind
+from paal.qbe import driver as _qbe_driver
+from paal.qbe import util as _qbe_util
+from paal.qbe.amd64 import targ as _amd64_targ
+from paal.qbe.arm64 import targ as _arm64_targ
+from paal.qbe.asmemit import AsmOut
+
+from .artifact import Arm64RelocSpec
+
+
+##
+
+
+_PT_SYM = '__pt'
+_HDR = struct.Struct('<I')
+
+_QBE_TARGETS = {
+    'arm64': _arm64_targ.t_arm64,
+    'amd64': _amd64_targ.t_amd64_sysv,
+}
+_ASM_ARCHES = {
+    'arm64': Arch.ARM64,
+    'amd64': Arch.AMD64,
+}
+
+
+def _write_msg(f: ta.BinaryIO, obj: object) -> None:
+    payload = pickle.dumps(obj, protocol=pickle.HIGHEST_PROTOCOL)
+    f.write(_HDR.pack(len(payload)))
+    f.write(payload)
+    f.flush()
+
+
+def _read_msg(f: ta.BinaryIO) -> object:
+    hdr = f.read(_HDR.size)
+    if len(hdr) != _HDR.size:
+        raise EOFError('reloc worker pipe closed')
+    (n,) = _HDR.unpack(hdr)
+    payload = f.read(n)
+    if len(payload) != n:
+        raise EOFError('reloc worker pipe closed mid-message')
+    return pickle.loads(payload)  # noqa: S301  (our own subprocess, our own private pipe)
+
+
+def assemble_il_text_relocatable(
+        il_text: str,
+        fn_name: str,
+        n_slots: int,
+        arch: str,
+) -> tuple[bytes, int, tuple[tuple[int, int, int], ...]]:
+    """
+    Parse QBE IL text + `.rodata` `$__pt`, compile through QBE+ASM, and return
+    `(text_bytes, pt_offset, arm64_reloc_tuples)`.
+    """
+
+    ctx = _qbe_util.Context()
+    _qbe_util.set_target(ctx, _QBE_TARGETS[arch]())
+    ctx.options['ssa_input'] = True
+    ctx.options['comments'] = False
+    ctx.options['textonly'] = True
+    ctx.options['trusted_ir'] = True
+    out = AsmOut(_ASM_ARCHES[arch])
+    _qbe_driver.Driver(ctx, None, asm=out).parse(io.StringIO(il_text), '<paal-cache>')
+    mod = out.finish(ctx)
+
+    sections = {s.kind: s for s in mod.sections}
+    text_sec = sections.get(SectionKind.TEXT)
+    if text_sec is None:
+        raise ValueError('empty_text_section')
+    fn_sym = mod.symbols.get(fn_name)
+    if fn_sym is None or fn_sym.defn is None or getattr(fn_sym.defn, 'offset', -1) != 0:
+        raise ValueError(f'nonzero_entry_offset:fn={fn_name}')
+
+    if n_slots == 0:
+        if text_sec.relocations:
+            raise ValueError(f'unexpected_relocations:count={len(text_sec.relocations)}')
+        return bytes(text_sec.data), len(text_sec.data), ()
+
+    if arch == 'amd64':
+        linked = link_module(Amd64Linker(), mod, base=0)
+        pt_off = linked.symbols[_PT_SYM]
+        if linked.symbols[fn_name] != 0:
+            raise ValueError('amd64_nonzero_entry_offset')
+        return linked.data[:pt_off], pt_off, ()
+
+    if arch == 'arm64':
+        pt_off = align_up(len(text_sec.data), 8)
+        relocs: list[tuple[int, int, int]] = []
+        for r in text_sec.relocations:
+            if r.target != _PT_SYM:
+                raise ValueError(f'arm64_unexpected_reloc_target:{r.target!r}')
+            relocs.append((r.offset, r.kind.value, r.addend))
+        pad = bytes(pt_off - len(text_sec.data))
+        return bytes(text_sec.data) + pad, pt_off, tuple(relocs)
+
+    raise ValueError(f'unsupported_arch:{arch}')
+
+
+class RelocWorkerClient:
+    """Persistent subprocess client for one compile thread (mirroring `WorkerTextStage`)."""
+
+    def __init__(self, *, preload_cache_dir: str | None = None) -> None:
+        super().__init__()
+        self._preload_cache_dir = preload_cache_dir
+        self._proc: subprocess.Popen[bytes] | None = None
+        self.starts = 0
+        self.calls = 0
+        self.fallbacks = 0
+
+    def _start(self) -> subprocess.Popen[bytes]:
+        env = dict(os.environ)
+        env['PYTHONPATH'] = os.pathsep.join(p for p in sys.path if p) + (
+            os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else ''
+        )
+        cmd = [sys.executable, '-m', 'x.codecache.worker']
+        if self._preload_cache_dir:
+            cmd.append(self._preload_cache_dir)
+        self.starts += 1
+        return subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=None,
+            env=env,
+        )
+
+    def run(
+            self,
+            il_text: str,
+            fn_name: str,
+            n_slots: int,
+            arch: str,
+    ) -> tuple[bytes, int, tuple[Arm64RelocSpec, ...]] | None:
+        """
+        Send `(il_text, fn_name, n_slots, arch)` to the worker subprocess.
+        Returns `None` if the worker pipe failed (caller should fall back in-process).
+        """
+
+        try:
+            if self._proc is None or self._proc.poll() is not None:
+                self._proc = self._start()
+            proc = self._proc
+            _write_msg(ta.cast(ta.BinaryIO, proc.stdin), (il_text, fn_name, n_slots, arch))
+            reply = _read_msg(ta.cast(ta.BinaryIO, proc.stdout))
+        except (OSError, EOFError, pickle.PickleError):
+            self.fallbacks += 1
+            self.close()
+            return None
+
+        if not isinstance(reply, tuple) or not reply or reply[0] not in ('ok', 'error'):
+            self.fallbacks += 1
+            self.close()
+            return None
+        if reply[0] == 'error':
+            raise RuntimeError(f'reloc worker error: {reply[1]}')
+        self.calls += 1
+        text_bytes, pt_off, reloc_tuples = reply[1], reply[2], reply[3]
+        return text_bytes, pt_off, tuple(Arm64RelocSpec(o, k, a) for o, k, a in reloc_tuples)
+
+    def close(self) -> None:
+        proc, self._proc = self._proc, None
+        if proc is None:
+            return
+        try:
+            if proc.stdin is not None:
+                proc.stdin.close()
+            proc.wait(timeout=5)
+        except Exception:  # noqa: BLE001
+            proc.kill()
+            proc.wait(timeout=5)
+
+
+class RelocWorkerPool:
+    """Thread-local pool of `RelocWorkerClient`s with guaranteed process-exit cleanup."""
+
+    def __init__(self, *, preload_cache_dir: str | None = None) -> None:
+        super().__init__()
+        self._preload_cache_dir = preload_cache_dir
+        self._local = threading.local()
+        self._lock = threading.Lock()
+        self._clients: list[RelocWorkerClient] = []
+
+    def get(self) -> RelocWorkerClient:
+        cli = getattr(self._local, 'client', None)
+        if cli is None:
+            cli = RelocWorkerClient(preload_cache_dir=self._preload_cache_dir)
+            self._local.client = cli
+            with self._lock:
+                self._clients.append(cli)
+        return cli
+
+    def close_all(self) -> None:
+        with self._lock:
+            clients = list(self._clients)
+            self._clients.clear()
+        for cli in clients:
+            cli.close()
+
+
+_ACTIVE_POOLS: list[RelocWorkerPool] = []
+_POOLS_LOCK = threading.Lock()
+
+
+def create_worker_pool(*, preload_cache_dir: str | None = None) -> RelocWorkerPool:
+    pool = RelocWorkerPool(preload_cache_dir=preload_cache_dir)
+    with _POOLS_LOCK:
+        _ACTIVE_POOLS.append(pool)
+    return pool
+
+
+def _cleanup_all_pools() -> None:
+    with _POOLS_LOCK:
+        pools = list(_ACTIVE_POOLS)
+        _ACTIVE_POOLS.clear()
+    for p in pools:
+        p.close_all()
+
+
+atexit.register(_cleanup_all_pools)
+
+
+##
+# Worker subprocess entrypoint (`python -m x.codecache.worker [preload_cache_dir]`)
+
+
+def worker_main(stdin: ta.BinaryIO, stdout: ta.BinaryIO, *, preload_cache_dir: str | None = None) -> None:
+    installed_jit = False
+    if preload_cache_dir and os.path.isdir(preload_cache_dir):
+        try:
+            import paal  # noqa: PLC0415
+            import paal.qbe.parse  # noqa: F401, PLC0415
+
+            from .engine import CacheConfig  # noqa: PLC0415
+            from .engine import preload_modules  # noqa: PLC0415
+            from .engine import register_engine  # noqa: PLC0415
+
+            cfg = CacheConfig(cache_dir=preload_cache_dir, read_only=True)
+            eng = register_engine(cfg, name='hir-reloc-worker')
+            if eng.store.list_code_keys():
+                paal.install(engine='hir-reloc-worker', threshold=10**9, compile_workers=0)
+                installed_jit = True
+                preload_modules(eng, ('paal.qbe', 'paal.asm'), workers=1, warm_dataclasses=True)
+        except Exception:  # noqa: BLE001
+            installed_jit = False
+
+    try:
+        while True:
+            try:
+                req = _read_msg(stdin)
+            except EOFError:
+                break
+            try:
+                il_text, fn_name, n_slots, arch = ta.cast('tuple[str, str, int, str]', req)
+                text_bytes, pt_off, relocs = assemble_il_text_relocatable(il_text, fn_name, n_slots, arch)
+                _write_msg(stdout, ('ok', text_bytes, pt_off, relocs))
+            except Exception as e:  # noqa: BLE001
+                _write_msg(stdout, ('error', f'{type(e).__name__}: {e}'))
+    finally:
+        if installed_jit:
+            import paal  # noqa: PLC0415
+
+            paal.uninstall()
+
+
+if __name__ == '__main__':
+    sys.setrecursionlimit(100000)
+    if hasattr(_signal, 'pthread_sigmask'):
+        _signal.pthread_sigmask(_signal.SIG_SETMASK, ())
+    _out = sys.stdout.buffer
+    sys.stdout = sys.stderr
+    _preload = sys.argv[1] if len(sys.argv) > 1 else None
+    worker_main(sys.stdin.buffer, _out, preload_cache_dir=_preload)

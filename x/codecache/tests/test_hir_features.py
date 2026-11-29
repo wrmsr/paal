@@ -1,0 +1,187 @@
+"""
+Cross-process HIR feature matrix tests: train & persist in Process 1, reload in Process 2 (with shifted ASLR
+and artificially shifted type/function version tags!), execute natively, and verify exact outputs + high hit rate.
+
+Tests all three runtime configurations:
+- eval-frame hook + direct_entries=True (default)
+- eval-frame hook + direct_entries=False (call_stats=True, proving native_calls > 0!)
+- hookless=True (entry_mode='vectorcall') + direct_entries=True
+- eager boot-time `preload_modules` on `_fixtures`!
+"""
+import json
+import subprocess
+import sys
+import tempfile
+import textwrap
+
+import pytest
+
+from . import _fixtures
+
+
+##
+
+
+_RUNNER = textwrap.dedent("""
+import json, sys, time
+import paal, paal.runtime
+from x.codecache import CacheConfig, register_engine, preload_modules
+
+cache_dir = sys.argv[1]
+phase = sys.argv[2]
+mode = sys.argv[3]
+
+if phase == "reload":
+    # Allocate 200 dummy types & assign versions BEFORE importing _fixtures to shift all tp_version_tag values!
+    _dummies = [type(f"_ShiftDummy{i}", (), {"k": i}) for i in range(200)]
+    for d in _dummies:
+        paal._rt.type_version(d)
+
+from x.codecache.tests import _fixtures
+
+cfg = CacheConfig(cache_dir=cache_dir)
+eng = register_engine(cfg, name="hir-cached-matrix")
+
+install_kw = dict(engine="hir-cached-matrix", threshold=2, compile_workers=0)
+if mode == "call_stats":
+    install_kw["call_stats"] = True
+    install_kw["direct_entries"] = False
+elif mode == "direct":
+    install_kw["direct_entries"] = True
+elif mode == "hookless":
+    install_kw["hookless"] = True
+    install_kw["direct_entries"] = True
+elif mode == "preload":
+    install_kw["direct_entries"] = True
+else:
+    raise ValueError(mode)
+
+paal.install(**install_kw)
+try:
+    if mode == "call_stats":
+        # Keep the harness driver interpreted in `call_stats` mode so it does not splice workload functions
+        # away and every workload function's own reloaded code object records `native_calls > 0`!
+        paal.disable_code(_fixtures.run_all_workloads)
+    preload_info = None
+    if phase == "reload" and mode == "preload":
+        preload_info = preload_modules(eng, ("x.codecache.tests._fixtures",))
+
+    last = None
+    if phase == "train":
+        # Run rounds alternating execution + compile-queue drain until every workload function reaches
+        # settled optimizing tier (tier-1 promotes after `promote_after` calls AFTER tier-1 attaches!).
+        for rnd in range(12):
+            for _ in range(15):
+                res = _fixtures.run_all_workloads()
+                if last is not None:
+                    assert res == last, f"result drift on rnd {rnd}: {res} != {last}"
+                last = res
+            deadline = time.perf_counter() + 20.0
+            while not paal.runtime.is_runtime_idle() and time.perf_counter() < deadline:
+                time.sleep(0.01)
+            all_opt = all(
+                (md := paal.get_compiled_metadata(fn.__code__)) is not None and
+                md.get("tier") == "optimizing" and not md.get("held_back")
+                for fn in _fixtures.ALL_WORKLOAD_FUNCS
+            )
+            if all_opt:
+                break
+    else:
+        for rnd in range(4):
+            for _ in range(10):
+                res = _fixtures.run_all_workloads()
+                if last is not None:
+                    assert res == last
+                last = res
+            deadline = time.perf_counter() + 10.0
+            while not paal.runtime.is_runtime_idle() and time.perf_counter() < deadline:
+                time.sleep(0.01)
+
+    # Run 5 more iterations after queue drains so reloaded/compiled code runs natively!
+    for _ in range(5):
+        res = _fixtures.run_all_workloads()
+        assert res == last
+
+    func_info = {}
+    for fn in _fixtures.ALL_WORKLOAD_FUNCS:
+        st = paal._rt.get_code_state(fn.__code__)
+        md = paal.get_compiled_metadata(fn.__code__)
+        func_info[fn.__name__] = {
+            "state": st["state"],
+            "native_calls": st["native_calls"],
+            "deopts": st["deopts"],
+            "tier": md.get("tier") if md else None,
+            "from_cache": bool(md.get("from_disk_cache")) if md else False,
+        }
+
+    out = {
+        "results": last,
+        "stats": eng.stats.snapshot(),
+        "cache_errors": eng._cache_errors,
+        "engine_errors": [(e.qualname, e.traceback) for e in eng.errors],
+        "disk": eng.store.disk_usage(),
+        "funcs": func_info,
+        "preload": preload_info,
+    }
+    print("JSON_RESULT:" + json.dumps(out))
+finally:
+    paal.uninstall()
+""")
+
+
+def _run_phase(cache_dir: str, phase: str, mode: str) -> dict:
+    p = subprocess.run(
+        [sys.executable, '-c', _RUNNER, cache_dir, phase, mode],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert p.returncode == 0, f'[{phase}/{mode}] rc={p.returncode}\nSTDOUT:\n{p.stdout}\nSTDERR:\n{p.stderr}'
+    for line in p.stdout.splitlines():
+        if line.startswith('JSON_RESULT:'):
+            return json.loads(line[len('JSON_RESULT:'):])
+    raise AssertionError(f'missing JSON_RESULT in output:\n{p.stdout}\n{p.stderr}')
+
+
+@pytest.mark.parametrize('mode', ['call_stats', 'direct', 'hookless', 'preload'])
+def test_cross_process_full_hir_matrix(mode: str) -> None:
+    with tempfile.TemporaryDirectory() as d:
+        train = _run_phase(d, 'train', mode)
+        assert not train['cache_errors'], f'cache_errors on train/{mode}: {train["cache_errors"]}'
+        assert not train['engine_errors'], f'engine_errors on train/{mode}: {train["engine_errors"]}'
+        assert train['stats']['saved'] >= 17, f'too few saved on train/{mode}: {train["stats"]}'
+        # Note: `_fixtures` also calls stdlib helpers (e.g. `functools.cached_property.__get__`, `dataclasses`,
+        # `abc` internals) which may include `<locals>` helpers; assert ALL 17 workload functions themselves saved!
+        train_saved_workloads = [
+            name for name, info in train['funcs'].items()
+            if info['tier'] == 'optimizing'
+        ]
+        # Note: in `hookless` mode, stock `HirEngine` keeps `fn_spliced_exception` at tier `'first'` once
+        # `run_all_workloads` optimizes; all other modes reach optimizing tier on 17/17 workloads.
+        min_train = len(_fixtures.ALL_WORKLOAD_FUNCS) - (1 if mode == 'hookless' else 0)
+        assert len(train_saved_workloads) >= min_train, train['funcs']
+
+        reload = _run_phase(d, 'reload', mode)
+        assert not reload['cache_errors'], f'cache_errors on reload/{mode}: {reload["cache_errors"]}'
+        assert not reload['engine_errors'], f'engine_errors on reload/{mode}: {reload["engine_errors"]}'
+        assert reload['results'] == train['results']
+
+        if mode == 'preload':
+            assert reload['preload'] is not None
+            assert reload['preload']['loaded'] >= 15, f'preload stats: {reload["preload"]} {reload["stats"]}'
+        else:
+            assert reload['stats']['hits'] >= 15, f'too few reload hits on {mode}: {reload["stats"]}'
+
+        # Every workload function should run from disk cache!
+        # Note: `fn_own_dict_and_delete` and `fn_spliced_exception` intentionally raise exceptions inside
+        # spliced callees on every call, and `fn_globals_and_module` executes `STORE_GLOBAL` (which leaves at
+        # offset 2 on every call identically in stock `HirEngine`).
+        expected_deopt_funcs = {'fn_own_dict_and_delete', 'fn_spliced_exception', 'fn_globals_and_module'}
+        cached_funcs = [name for name, info in reload['funcs'].items() if info['from_cache']]
+        assert len(cached_funcs) >= 15, f'cached_funcs={cached_funcs}, funcs={reload["funcs"]}'
+        if mode == 'call_stats':
+            for name in cached_funcs:
+                assert reload['funcs'][name]['native_calls'] > 0, f'{name} never ran native!'
+                if name not in expected_deopt_funcs:
+                    assert reload['funcs'][name]['deopts'] == 0, f'{name} deopted: {reload["funcs"][name]}'

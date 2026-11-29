@@ -1,0 +1,816 @@
+"""
+`CachingHirEngine`: drop-in `HirEngine` subclass integrating persistent disk caching with ZERO edits to `paal/`.
+
+Modes & lifecycle:
+1. On `compile_one(runtime, code, dicts)`:
+   - When `code` has no attached compiled code yet (`prev is None`):
+     a. Look up `code_key_hex(code)` in `DiskCacheStore`.
+     b. Try matching variants (same `arch`, `entry_mode`, `direct_entries`, `watched_dicts`); validate + materialize
+        into `_rt.CodeMemory` via `materialize_artifact` and attach immediately via `_rt.attach_code` (+
+        `_rt.set_direct_entry` when eligible)! Skips `ENTRY` tier and `qbe+asm` completely (<1ms reload!).
+     c. On cache miss: if a persisted symbolic profile exists for `code` (and `use_profiles=True`), hydrate it so the
+        function can optimize directly without waiting through tier-1 warm-up!
+     d. Otherwise fall through cleanly to `HirEngine.compile_one` (normal tier-1 -> tier-2).
+   - When `HirEngine._compile` produces a settled optimizing compile (and `read_only=False`):
+     Compile & persist the relocatable `CachedArtifact` (plus optional symbolic profile) to `DiskCacheStore`!
+     Notice we can either (a) compile directly via `compile_relocatable` + `materialize_artifact` (single QBE pass!
+     Zero wasted double-compile!) OR (b) persist alongside stock `HirEngine` compile (`dual_compile=True`).
+     Defaulting to `single_pass=True` means even on a cold cache miss, there is ONLY ONE QBE compilation!
+
+2. Eager boot-time preloading (`preload_modules` / `preload_paal`):
+   Walk already-imported modules (e.g. `paal.hir`, `paal.qbe`, `paal.asm`, `paal.mir`, or user/stdlib modules),
+   collect their live `types.CodeType` objects (functions, methods, properties — zero imports, zero heap scans!),
+   and immediately validate + materialize + attach every cached artifact BEFORE the first compilation request!
+"""
+import concurrent.futures as cf
+import dataclasses as dc
+import functools
+import sys
+import threading
+import time
+import types
+import typing as ta
+
+from paal import _rt
+from paal import engines as _paal_engines
+from paal.hir.lowering.entries import has_direct_entry
+from paal.hir.lowering.entries import stubs as entry_stubs
+from paal.hir.profiling.reading import RecordedProfile
+from paal.hir.profiling.store import ProfileStore
+from paal.hir.runtime.compiling import Inputs
+from paal.hir.runtime.compiling import made_from
+from paal.hir.runtime.compiling import plan_sites
+from paal.hir.runtime.engine import HirEngine
+from paal.hir.runtime.engine import Plan
+from paal.hir.runtime.tiers import BY_KIND
+from paal.hir.runtime.tiers import TIERS
+from paal.runtime import JitRuntime
+from paal.symbols import SymbolTable
+from paal.targets import get_native_target
+
+from .keys import code_digest
+from .keys import code_key_hex
+from .loader import LoadError
+from .loader import materialize_artifact
+from .reloc import UncacheableError
+from .reloc import compile_relocatable
+from .store import DiskCacheStore
+from .stubs_cache import ensure_cached_entry_stubs
+
+
+##
+
+
+@dc.dataclass(frozen=True, slots=True)
+class CacheConfig:
+    """Explicit configuration for `CachingHirEngine` (no environment variables)."""
+
+    cache_dir: str
+    read_only: bool = False
+    write_only: bool = False
+    compress: bool = True
+    # When True (default), optimizing compiles that are cacheable build ONE relocatable artifact and load it
+    # directly into CodeMemory instead of running QBE twice (once stock, once relocatable).
+    single_pass: bool = True
+    # Persist symbolic profiles alongside artifacts (and hydrate on miss).
+    use_profiles: bool = True
+    # If set, only persist functions whose module starts with one of these prefixes (None = cache everything).
+    include_modules: tuple[str, ...] | None = None
+    # Skip persisting functions whose module starts with one of these prefixes.
+    exclude_modules: tuple[str, ...] = ()
+    # Minimum compile_seconds threshold before persisting (0.0 = persist all settled optimizing compiles).
+    min_compile_seconds: float = 0.0
+    # Optional custom epoch override (for tests).
+    epoch: str | None = None
+    # Offload relocatable QBE+ASM compilation to per-thread subprocess workers (`x.codecache.worker`).
+    use_reloc_worker: bool = False
+    # If `use_reloc_worker=True`, preload cached `paal.{qbe,asm}` inside worker subprocesses at worker boot!
+    worker_preload_cache: bool = False
+
+
+@dc.dataclass(slots=True)
+class CacheStats:
+    """Observable counters for cache hits, misses, saves, refusals, and timings."""
+
+    hits: int = 0
+    misses: int = 0
+    load_failures: int = 0
+    saved: int = 0
+    uncacheable: int = 0
+    profile_hits: int = 0
+    profile_saved: int = 0
+    preloaded: int = 0
+    preload_skipped: int = 0
+    load_seconds: float = 0.0
+    save_seconds: float = 0.0
+    uncacheable_reasons: dict[str, int] = dc.field(default_factory=dict)
+    load_failure_reasons: dict[str, int] = dc.field(default_factory=dict)
+
+    def snapshot(self) -> dict[str, ta.Any]:
+        return {
+            'hits': self.hits,
+            'misses': self.misses,
+            'load_failures': self.load_failures,
+            'saved': self.saved,
+            'uncacheable': self.uncacheable,
+            'profile_hits': self.profile_hits,
+            'profile_saved': self.profile_saved,
+            'preloaded': self.preloaded,
+            'preload_skipped': self.preload_skipped,
+            'load_seconds': self.load_seconds,
+            'save_seconds': self.save_seconds,
+            'uncacheable_reasons': dict(self.uncacheable_reasons),
+            'load_failure_reasons': dict(self.load_failure_reasons),
+        }
+
+
+class CachingHirEngine(HirEngine):
+    """`HirEngine` with transparent local disk caching of settled optimizing compiles."""
+
+    def __init__(self, config: CacheConfig) -> None:
+        super().__init__()
+        self.config = config
+        self.store = DiskCacheStore(config.cache_dir, epoch=config.epoch, compress=config.compress)
+        self.stats = CacheStats()
+        self._stats_lock = threading.Lock()
+        self._attempted_keys: set[tuple[int, str]] = set()
+        self._cache_errors: list[tuple[str, str]] = []
+        self._worker_pool: ta.Any = None
+        if config.use_reloc_worker:
+            from .worker import create_worker_pool  # noqa: PLC0415
+
+            self._worker_pool = create_worker_pool(
+                preload_cache_dir=config.cache_dir if config.worker_preload_cache else None,
+            )
+
+    def close(self) -> None:
+        if self._worker_pool is not None:
+            self._worker_pool.close_all()
+
+    @property
+    def name(self) -> str:
+        return 'hir-cached'
+
+    def _module_allowed(self, dicts: tuple[dict, dict] | None) -> bool:
+        inc = self.config.include_modules
+        exc = self.config.exclude_modules
+        if inc is None and not exc:
+            return True
+        mname = ''
+        if dicts is not None and type(dicts[0]) is dict:
+            raw = dicts[0].get('__name__')
+            if type(raw) is str:
+                mname = raw
+        if exc and any(mname == p or mname.startswith(p + '.') for p in exc):
+            return False
+        if inc is not None:
+            return any(mname == p or mname.startswith(p + '.') for p in inc)
+        return True
+
+    def _record_uncacheable(self, reason: str) -> None:
+        with self._stats_lock:
+            self.stats.uncacheable += 1
+            self.stats.uncacheable_reasons[reason] = self.stats.uncacheable_reasons.get(reason, 0) + 1
+
+    def _record_load_failure(self, reason: str) -> None:
+        with self._stats_lock:
+            self.stats.load_failures += 1
+            self.stats.load_failure_reasons[reason] = self.stats.load_failure_reasons.get(reason, 0) + 1
+
+    def try_load_code(
+            self,
+            code: types.CodeType,
+            dicts: tuple[dict, dict] | None,
+            *,
+            runtime: JitRuntime | None = None,
+            is_preload: bool = False,
+            digest: bytes | None = None,
+            key: str | None = None,
+    ) -> bool:
+        """
+        Attempt to load, validate, materialize, and attach a cached artifact for `code`.
+        Returns `True` on cache hit and successful attach, `False` otherwise.
+        """
+
+        if self.config.write_only:
+            return False
+
+        t0 = time.perf_counter()
+        if digest is None:
+            digest = code_digest(code)
+        if key is None:
+            key = digest.hex()
+        variants = self.store.load_variants(key)
+        if not variants:
+            if not is_preload:
+                with self._stats_lock:
+                    self.stats.misses += 1
+            return False
+
+        tgt = get_native_target()
+        live_mode = _rt.entry_mode() or 'eval_frame'
+        own_g = dicts[0] if dicts is not None else None
+        own_b = dicts[1] if dicts is not None else None
+
+        # Prefer variants matching direct_entries & watched_dicts.
+        want_de = self.direct_entries
+        if want_de:
+            st_obj, _ = ensure_cached_entry_stubs(self.store, target=tgt, read_only=self.config.read_only)
+            known_stub = st_obj.known
+        else:
+            known_stub = 0
+        ordered = sorted(
+            variants,
+            key=lambda v: (
+                v.variant.arch != tgt.arch,
+                v.variant.entry_mode != live_mode,
+                v.variant.direct_entries != want_de,
+                v.variant.observed,
+            ),
+        )
+
+        last_err = ''
+        for art in ordered:
+            if art.variant.arch != tgt.arch or art.variant.entry_mode != live_mode:
+                continue
+            if art.variant.direct_entries and not want_de:
+                continue
+            try:
+                loaded = materialize_artifact(
+                    art,
+                    code,
+                    own_globals=own_g,
+                    own_builtins=own_b,
+                    direct_entries=want_de,
+                    target=tgt,
+                    verify_epoch=(self.config.epoch is None),
+                    expected_digest=digest,
+                )
+            except LoadError as e:
+                last_err = str(e)
+                continue
+
+            md = loaded.metadata
+            landed = _rt.get_code_state(code)
+            md['deopts_at_compile'] = landed['deopts']
+            md['deopt_sites_at_compile'] = dict(landed['deopt_sites'])
+            md['counts_at_compile'] = {}
+            md['compile_seconds'] = time.perf_counter() - t0
+
+            watched = runtime.runs_under_monitoring(code) if runtime is not None else False
+            _rt.attach_code(code, loaded.mem, 0, md, 0, watched)
+            if want_de and not watched and has_direct_entry(code):
+                _rt.set_direct_entry(code, known_stub)
+            if runtime is not None:
+                runtime.engine_compiled(code, md, optimizing=True)
+            dt = time.perf_counter() - t0
+            with self._stats_lock:
+                self.compiled += 1
+                self.by_tier[art.hir_meta.tier] = self.by_tier.get(art.hir_meta.tier, 0) + 1
+                if is_preload:
+                    self.stats.preloaded += 1
+                else:
+                    self.stats.hits += 1
+                self.stats.load_seconds += dt
+            return True
+
+        if last_err:
+            self._record_load_failure(last_err.split(':', 1)[0])
+        if not is_preload:
+            with self._stats_lock:
+                self.stats.misses += 1
+        else:
+            with self._stats_lock:
+                self.stats.preload_skipped += 1
+        return False
+
+    def compile_one(
+            self,
+            runtime: JitRuntime,
+            code: types.CodeType,
+            dicts: tuple[dict, dict] | None,
+    ) -> None:
+        prev = runtime.get_compiled_metadata(code)
+        tier = BY_KIND.get(str(prev.get('kind'))) if prev is not None else None
+
+        # Fast path: cold code object -> try loading settled optimized machine code straight from disk!
+        if prev is None or tier is None:
+            if self.try_load_code(code, dicts, runtime=runtime):
+                return
+            # Optional profile warm-start on cache miss: hydrate ProfileStore so we jump straight to optimizing tier!
+            if self.config.use_profiles and not self.config.write_only:
+                if self._try_compile_from_cached_profile(runtime, code, dicts):
+                    return
+
+        super().compile_one(runtime, code, dicts)
+
+    def _try_compile_from_cached_profile(
+            self,
+            runtime: JitRuntime,
+            code: types.CodeType,
+            dicts: tuple[dict, dict] | None,
+    ) -> bool:
+        from .profiles import deserialize_profile  # noqa: PLC0415
+
+        key = code_key_hex(code)
+        raw = self.store.load_profile_bytes(key)
+        if raw is None:
+            return False
+        own_g = dicts[0] if dicts is not None else None
+        own_b = dicts[1] if dicts is not None else None
+        store = deserialize_profile(raw, code, own_globals=own_g, own_builtins=own_b)
+        if store is None:
+            return False
+        # Promote directly to optimizing tier with the hydrated profile!
+        opt_tier = next(t for t in TIERS.values() if t.speculates)
+        with self._stats_lock:
+            self.stats.profile_hits += 1
+        self._compile(runtime, code, dicts, {'profile': store}, Plan(opt_tier))
+        return True
+
+    def _compile(
+            self,
+            runtime: JitRuntime,
+            code: types.CodeType,
+            dicts: tuple[dict, dict] | None,
+            prev: ta.Mapping[str, ta.Any] | None,
+            plan: Plan,
+    ) -> None:
+        # Try single-pass relocatable compilation on settled optimizing tiers when caching is writable!
+        can_cache_plan = (
+            not self.config.read_only and
+            plan.tier.speculates and
+            not plan.counted and
+            not plan.reprofile and
+            self._module_allowed(dicts)
+        )
+
+        if can_cache_plan and self.config.single_pass:
+            if self._compile_and_cache_single_pass(runtime, code, dicts, prev, plan):
+                return
+
+        # Standard HirEngine compilation (tier-1, recording, or fallback when single-pass refused/uncacheable).
+        super()._compile(runtime, code, dicts, prev, plan)
+
+        # Dual-pass persistence mode (when single_pass=False): persist after stock compile succeeded.
+        if can_cache_plan and not self.config.single_pass:
+            md = runtime.get_compiled_metadata(code)
+            if md is not None and md.get('kind') == plan.tier.kind and not md.get('from_disk_cache'):
+                if float(md.get('compile_seconds', 0.0)) >= self.config.min_compile_seconds:
+                    self._persist_from_metadata(runtime, code, dicts, md)
+
+    def _compile_and_cache_single_pass(
+            self,
+            runtime: JitRuntime,
+            code: types.CodeType,
+            dicts: tuple[dict, dict] | None,
+            prev: ta.Mapping[str, ta.Any] | None,
+            plan: Plan,
+    ) -> bool:
+        """
+        Single-pass relocatable compile: runs QBE ONCE, persists the `CachedArtifact` to disk, materializes it
+        directly into `_rt.CodeMemory`, and attaches it to `code`! Falls back cleanly to `super()._compile` on any
+        `UncacheableError` or `LoadError`.
+        """
+
+        tier = plan.tier
+        store = prev.get('profile') if prev is not None else None
+        if not isinstance(store, ProfileStore):
+            store = ProfileStore()
+        profile = RecordedProfile(store, resolve_code=runtime.resolve_code)
+
+        callees: dict[types.CodeType, ProfileStore] = {}
+        waited_for: set[types.CodeType] = set()
+
+        def spliced_profile(callee: types.CodeType) -> ta.Any:
+            md = runtime.get_compiled_metadata(callee)
+            theirs = md.get('profile') if md is not None else None
+            if not isinstance(theirs, ProfileStore):
+                if callee is not code:
+                    waited_for.add(callee)
+                return None
+            callees[callee] = theirs
+            return RecordedProfile(theirs, resolve_code=runtime.resolve_code)
+
+        from paal.hir.lifting.tracking import SplicedSites  # noqa: PLC0415
+
+        site_plans = plan_sites(
+            code,
+            profile,
+            global_dicts=(id(dicts[0]), id(dicts[1])) if dicts is not None else None,
+            despecialize=plan.despecialize,
+        )
+        made = Inputs(
+            tier=tier,
+            profile=profile,
+            profiles=spliced_profile,
+            recording=None,
+            dicts=dicts,
+            site_plans=site_plans,
+            observed=plan.observed,
+            despecialize=plan.despecialize,
+            big_ints=plan.big_ints,
+            managed_dict=plan.managed_dict,
+            spliced=SplicedSites(plan.quiet),
+            use_deps=plan.use_deps,
+        )
+
+        t0 = time.perf_counter()
+        if self.direct_entries:
+            ensure_cached_entry_stubs(self.store, read_only=self.config.read_only)
+        try:
+            artifact = compile_relocatable(
+                code,
+                made,
+                direct_entries=self.direct_entries,
+                settled=plan.settled,
+                use_deps=plan.use_deps,
+                reloc_worker=self._worker_pool,
+            )
+            if self.config.epoch is not None:
+                artifact = dc.replace(artifact, epoch=self.config.epoch)
+            loaded = materialize_artifact(
+                artifact,
+                code,
+                own_globals=dicts[0] if dicts is not None else None,
+                own_builtins=dicts[1] if dicts is not None else None,
+                direct_entries=self.direct_entries,
+                profile_store=store,
+                verify_epoch=(self.config.epoch is None),
+            )
+        except UncacheableError as e:
+            self._record_uncacheable(e.reason)
+            return False
+        except LoadError as e:
+            self._record_load_failure(f'self_load:{str(e).split(":", 1)[0]}')
+            return False
+        except Exception as e:  # noqa: BLE001
+            # Let HirEngine handle HirUnsupportedError / retries / internal errors with its exact policy!
+            from paal.hir.lifting.errors import HirUnsupportedError  # noqa: PLC0415
+
+            if not isinstance(e, HirUnsupportedError):
+                import traceback  # noqa: PLC0415
+
+                self._record_uncacheable(f'internal:{type(e).__name__}')
+                if len(self._cache_errors) < 16:
+                    self._cache_errors.append((code.co_qualname, ''.join(traceback.format_exception(e))))
+            return False
+
+        elapsed = time.perf_counter() - t0
+        # Persist to disk when not held back waiting for callee profiles (or save even if settled).
+        if not artifact.hir_meta.held_back and elapsed >= self.config.min_compile_seconds:
+            ts = time.perf_counter()
+            self.store.save_artifact(artifact)
+            with self._stats_lock:
+                self.stats.saved += 1
+                self.stats.save_seconds += time.perf_counter() - ts
+            if self.config.use_profiles:
+                self._save_profile(code, store, dicts, runtime)
+
+        md = loaded.metadata
+        md['from_disk_cache'] = False
+        md['relocatable_compile'] = True
+        md['compile_seconds'] = elapsed
+        md['callee_profiles'] = callees
+        md['site_plans'] = site_plans
+        md['retiers'] = plan.retiers
+        md['storms'] = plan.storms
+        md['dep_invalidations'] = plan.dep_invalidations
+        landed = _rt.get_code_state(code)
+        md['deopts_at_compile'] = landed['deopts']
+        md['deopt_sites_at_compile'] = dict(landed['deopt_sites'])
+        md['counts_at_compile'] = {}
+
+        self.by_tier[tier.name] = self.by_tier.get(tier.name, 0) + 1
+        self.compiled += 1
+        runtime.engine_compiled(code, md, optimizing=True)
+
+        from paal.hir.runtime.engine import MAX_RETIERS  # noqa: PLC0415
+        from paal.hir.runtime.engine import RETIER_AFTER  # noqa: PLC0415
+
+        again = RETIER_AFTER if (md.get('held_back') and plan.retiers < MAX_RETIERS) else 0
+        watched = runtime.runs_under_monitoring(code)
+        _rt.attach_code(code, loaded.mem, 0, md, again, watched)
+        if self.direct_entries and not again and not watched and has_direct_entry(code):
+            _rt.set_direct_entry(code, entry_stubs(SymbolTable(_rt.get_helper_addrs()), get_native_target()).known)
+
+        # Wake any callers waiting on this callee (exact same logic as HirEngine._compile).
+        wake_self = False
+        with self._waiting_lock:
+            if md.get('held_back') and plan.retiers < MAX_RETIERS and waited_for:
+                import weakref  # noqa: PLC0415
+
+                for callee in waited_for:
+                    callee_md = runtime.get_compiled_metadata(callee)
+                    if callee_md is not None and callee_md.get('kind') == tier.kind:
+                        wake_self = True
+                        break
+                    waiters = self._waiting.get(callee)
+                    if waiters is None:
+                        waiters = weakref.WeakSet()
+                        self._waiting[callee] = waiters
+                    waiters.add(code)
+            to_wake = list(self._waiting.pop(code, ()))
+        if wake_self:
+            _rt.request_tier_up(code)
+        for caller in to_wake:
+            if caller is not code:
+                _rt.request_tier_up(caller)
+        return True
+
+    def _persist_from_metadata(
+            self,
+            runtime: JitRuntime,
+            code: types.CodeType,
+            dicts: tuple[dict, dict] | None,
+            md: ta.Mapping[str, ta.Any],
+    ) -> None:
+        if md.get('held_back') or md.get('counted_sites') or md.get('reprofile_sites'):
+            return
+        t0 = time.perf_counter()
+        try:
+            made = made_from(md, dicts=dicts, resolve_code=runtime.resolve_code)
+            if made.recording is not None:
+                return
+            artifact = compile_relocatable(
+                code,
+                made,
+                direct_entries=self.direct_entries,
+                settled=bool(md.get('settled', True)),
+                use_deps=bool(md.get('use_deps', True)),
+                reloc_worker=self._worker_pool,
+            )
+            if self.config.epoch is not None:
+                artifact = dc.replace(artifact, epoch=self.config.epoch)
+            self.store.save_artifact(artifact)
+            with self._stats_lock:
+                self.stats.saved += 1
+                self.stats.save_seconds += time.perf_counter() - t0
+            if self.config.use_profiles and isinstance(md.get('profile'), ProfileStore):
+                self._save_profile(code, md['profile'], dicts, runtime)
+        except UncacheableError as e:
+            self._record_uncacheable(e.reason)
+        except Exception:  # noqa: BLE001
+            self._record_uncacheable('persist_error')
+
+    def _save_profile(
+            self,
+            code: types.CodeType,
+            store: ProfileStore,
+            dicts: tuple[dict, dict] | None,
+            runtime: JitRuntime,
+    ) -> None:
+        from .profiles import serialize_profile  # noqa: PLC0415
+
+        own_g = dicts[0] if dicts is not None else None
+        own_b = dicts[1] if dicts is not None else None
+        raw = serialize_profile(
+            store,
+            code,
+            own_globals=own_g,
+            own_builtins=own_b,
+            resolve_code=runtime.resolve_code,
+        )
+        if raw is not None:
+            self.store.save_profile_bytes(code_key_hex(code), raw)
+            with self._stats_lock:
+                self.stats.profile_saved += 1
+
+
+##
+# Registration & Eager Boot-Time Preloader (ZERO edits to paal/!)
+
+
+def register_engine(config: CacheConfig, *, name: str = 'hir-cached') -> CachingHirEngine:
+    """
+    Create and register a `CachingHirEngine` inside `paal.engines` so `paal.install(engine=name, ...)` works
+    directly without modifying any file under `paal/`.
+    """
+
+    eng = CachingHirEngine(config)
+    _paal_engines._ENGINES[name] = 'x.codecache.engine:CachingHirEngine'  # noqa: SLF001
+    _paal_engines._MADE[name] = eng  # noqa: SLF001
+    return eng
+
+
+_HEAPTYPE_FLAG = 1 << 9
+
+
+def _try_preseed_dataclass_keys(cls: type) -> bool:
+    """
+    Safely pre-seed CPython 3.14's split-table `_ht_cached_keys` for a pure Python `@dataclass` at boot time
+    WITHOUT executing ANY Python code (`__new__`, `__init__`, `__setattr__`, or `__del__`).
+
+    Python's `@dataclass` attaches its generated `__init__` via `exec()` AFTER `type_new`, so CPython leaves
+    `_ht_cached_keys = NULL` until the first instance is constructed. By allocating one shell instance via pure-C
+    `object.__new__(cls)` and populating declared fields via pure-C `object.__setattr__(inst, name, None)` (strictly
+    for pure heap types inheriting `object` with zero `__del__`, `__slots__`, or data descriptors), boot-time
+    `preload_modules` can immediately validate & attach `@dataclass` methods before the first instance exists!
+    """
+
+    td = type.__dict__['__dict__'].__get__(cls)
+    fields = td.get('__dataclass_fields__')
+    if type(fields) is not dict or not fields:
+        return False
+    mro = type.__dict__['__mro__'].__get__(cls)
+    if mro[-1] is not object:
+        return False
+    for base in mro[:-1]:
+        if not (base.__flags__ & _HEAPTYPE_FLAG):
+            return False
+        btd = type.__dict__['__dict__'].__get__(base)
+        if '__del__' in btd or '__slots__' in btd:
+            return False
+    field_type_marker = getattr(dc, '_FIELD', None)
+    names: list[str] = []
+    for fname, fobj in fields.items():
+        if type(fname) is not str:
+            continue
+        if field_type_marker is not None and getattr(fobj, '_field_type', None) is not field_type_marker:
+            continue
+        is_descr = False
+        for base in mro[:-1]:
+            btd = type.__dict__['__dict__'].__get__(base)
+            if fname in btd and hasattr(type(btd[fname]), '__set__'):
+                is_descr = True
+                break
+        if not is_descr:
+            names.append(fname)
+    if not names:
+        return False
+    # Skip if `_ht_cached_keys` is already populated for this class!
+    if _rt.plan_instance_attr(cls, sys.intern(names[0])) is not None:
+        return False
+    try:
+        inst: object = object.__new__(cls)
+        for fname in names:
+            object.__setattr__(inst, fname, None)
+        del inst
+    except Exception:  # noqa: BLE001
+        return False
+    return True
+
+
+def collect_module_codes(
+        module_prefixes: ta.Sequence[str],
+        *,
+        warm_dataclasses: bool = False,
+) -> list[tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]]]]:
+    """
+    Walk already-imported modules matching `module_prefixes` via raw `__dict__` access ONLY (zero imports,
+    zero `getattr`, zero heap scans!) and return `(code, (globals_dict, builtins_dict))` pairs.
+    """
+
+    import builtins  # noqa: PLC0415
+
+    bdict = builtins.__dict__
+    seen: set[int] = set()
+    out: list[tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]]]] = []
+
+    def visit_func(fn: types.FunctionType) -> None:
+        c = fn.__code__
+        if id(c) in seen:
+            return
+        seen.add(id(c))
+        g = fn.__globals__
+        if type(g) is dict:
+            out.append((c, (g, bdict)))
+
+    def visit_class(cls: type, mod_name: str, depth: int = 0) -> None:
+        if depth > 4:
+            return
+        # Only walk classes defined in this module to avoid revisiting imported stdlib classes repeatedly.
+        if type.__dict__['__module__'].__get__(cls) != mod_name:
+            return
+        if warm_dataclasses:
+            _try_preseed_dataclass_keys(cls)
+        td = type.__dict__['__dict__'].__get__(cls)
+        for val in td.values():
+            vtp = type(val)
+            if vtp is types.FunctionType:
+                visit_func(val)
+            elif vtp is classmethod:
+                inner = classmethod.__dict__['__func__'].__get__(val)
+                if type(inner) is types.FunctionType:
+                    visit_func(inner)
+            elif vtp is staticmethod:
+                inner = staticmethod.__dict__['__func__'].__get__(val)
+                if type(inner) is types.FunctionType:
+                    visit_func(inner)
+            elif vtp is property or issubclass(vtp, property):
+                fget = property.fget.__get__(val)  # type: ignore[union-attr]
+                fset = property.fset.__get__(val)  # type: ignore[union-attr]
+                if type(fget) is types.FunctionType:
+                    visit_func(fget)
+                if type(fset) is types.FunctionType:
+                    visit_func(fset)
+            elif vtp is functools.cached_property or issubclass(vtp, functools.cached_property):
+                od = object.__getattribute__(val, '__dict__')
+                if type(od) is dict and type(od.get('func')) is types.FunctionType:
+                    visit_func(od['func'])
+            elif issubclass(vtp, type):
+                visit_class(val, mod_name, depth + 1)
+
+    for mname, mod in list(sys.modules.items()):
+        if type(mod) is not types.ModuleType:
+            continue
+        if not any(mname == p or mname.startswith(p + '.') for p in module_prefixes):
+            continue
+        md = mod.__dict__
+        if type(md) is not dict:
+            continue
+        for val in list(md.values()):
+            vtp = type(val)
+            if vtp is types.FunctionType:
+                if val.__module__ == mname:
+                    visit_func(val)
+            elif issubclass(vtp, type):
+                visit_class(val, mname)
+    return out
+
+
+def preload_modules(
+        engine: CachingHirEngine,
+        module_prefixes: ta.Sequence[str],
+        *,
+        runtime: JitRuntime | None = None,
+        workers: int = 1,
+        warm_dataclasses: bool = True,
+) -> dict[str, int]:
+    """
+    Eagerly load, validate, materialize, and attach all cached artifacts for already-imported modules matching
+    `module_prefixes`. Ideal for boot-time pre-warming of `paal`'s own compiler (`('paal.qbe', 'paal.asm',
+    'paal.mir', 'paal.hir', 'paal.cpy', 'paal.bytecode', 'paal.sites')`) right after `paal.install()`.
+
+    On free-threaded CPython 3.14t, passing `workers=4` parallelizes SHA-256 hashing, decompression, validation,
+    and `CodeMemory` materialization across threads with no GIL contention!
+    """
+
+    if runtime is None:
+        from paal import runtime as _paal_runtime  # noqa: PLC0415
+
+        runtime = _paal_runtime._RUNTIME  # noqa: SLF001
+    # Disable JIT hook on the calling thread while preloading so x/codecache's own decoder/validator
+    # functions do not flood the compile queue during boot-time preload!
+    _rt.set_thread_disabled(True)
+    try:
+        from .loader import _build_live_helpers  # noqa: PLC0415
+
+        tgt = get_native_target()
+        stubs_from_cache = False
+        if engine.direct_entries:
+            _, stubs_from_cache = ensure_cached_entry_stubs(engine.store, target=tgt, read_only=engine.config.read_only)
+            _build_live_helpers(tgt, direct_entries=True)
+        else:
+            _build_live_helpers(tgt, direct_entries=False)
+
+        pairs = collect_module_codes(module_prefixes, warm_dataclasses=warm_dataclasses)
+        cached_keys = set(engine.store.list_code_keys())
+
+        def load_chunk(
+                chunk: list[tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]]]],
+                *,
+                disable_thread: bool,
+        ) -> tuple[int, int, int]:
+            if disable_thread:
+                _rt.set_thread_disabled(True)
+            try:
+                loc_loaded = loc_skipped = loc_missing = 0
+                for code, dicts in chunk:
+                    digest = code_digest(code)
+                    key = digest.hex()
+                    if key not in cached_keys:
+                        loc_missing += 1
+                        continue
+                    if engine.try_load_code(code, dicts, runtime=runtime, is_preload=True, digest=digest, key=key):
+                        loc_loaded += 1
+                    else:
+                        loc_skipped += 1
+                return loc_loaded, loc_skipped, loc_missing
+            finally:
+                if disable_thread:
+                    _rt.set_thread_disabled(False)
+
+        n_workers = max(1, min(workers, 8))
+        if n_workers <= 1 or len(pairs) < 64:
+            loaded, skipped, missing = load_chunk(pairs, disable_thread=False)
+        else:
+            step = (len(pairs) + n_workers - 1) // n_workers
+            chunks = [pairs[i:i + step] for i in range(0, len(pairs), step)]
+            loaded = skipped = missing = 0
+            with cf.ThreadPoolExecutor(max_workers=len(chunks)) as pool:
+                futs = [pool.submit(load_chunk, ch, disable_thread=True) for ch in chunks]
+                for fut in futs:
+                    ll, ls, lm = fut.result()
+                    loaded += ll
+                    skipped += ls
+                    missing += lm
+        return {
+            'total_codes': len(pairs),
+            'loaded': loaded,
+            'skipped': skipped,
+            'missing': missing,
+            'stubs_from_cache': int(stubs_from_cache),
+        }
+    finally:
+        _rt.set_thread_disabled(False)
