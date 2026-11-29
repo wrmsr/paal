@@ -537,3 +537,36 @@ def test_migrated_helpers_removed_from_rt() -> None:
             'paal_new_tuple_record', 'paal_new_dataclass', 'paal_resolve_method',
     ):
         assert gone not in helpers, gone
+
+
+def test_emit_inline_label_prefix_collision_free() -> None:
+    """Two `emit_inline` calls with prefixes `k8` and `k81` must never produce duplicate block names."""
+    from ...cpy.pipeline import legalize  # noqa: PLC0415
+    from ...mir.backend import assemble  # noqa: PLC0415
+    from ...mir.builder import FunctionBuilder  # noqa: PLC0415
+    from ...mir.nodes import Ty  # noqa: PLC0415
+    from ..compiler import emit_inline  # noqa: PLC0415
+    from ..seqs import list_store_unique_inline  # noqa: PLC0415
+    from ..types import MTYPES  # noqa: PLC0415
+
+    syms = SymbolTable(_rt.get_helper_addrs())
+    b = FunctionBuilder(
+        'test_lbl_prefix', ret=Ty.L, params=[(Ty.L, 'lst'), (Ty.L, 'idx'), (Ty.L, 'val'), (Ty.L, 'tid')],
+    )
+    b.block('entry')
+    # `list_store_unique_inline` emits >10 blocks under `k8` (would collide with `k81` + `1` without `_` separator).
+    args = [
+        (b.param('lst'), MTYPES['ptr']),
+        (b.param('idx'), MTYPES['i64']),
+        (b.param('val'), MTYPES['sr']),
+        (b.param('tid'), MTYPES['u64']),
+    ]
+    r1 = check.not_none(emit_inline(list_store_unique_inline, b, syms, args, label_prefix='k8'))
+    r2 = check.not_none(emit_inline(list_store_unique_inline, b, syms, args, label_prefix='k81'))
+    b.ret(b.add(r1, r2, ty=Ty.L))
+    labels = [blk.label for blk in b.fn.blocks]
+    assert len(labels) == len(set(labels)), labels
+    # Must also legalize and parse cleanly through QBE text stage on both arches
+    leg = legalize(b.fn, syms)
+    assert assemble(leg, arch='amd64', via_text=True) == assemble(leg, arch='amd64', via_text=False)
+    assert assemble(leg, arch='arm64', via_text=True) == assemble(leg, arch='arm64', via_text=False)

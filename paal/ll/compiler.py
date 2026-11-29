@@ -372,7 +372,7 @@ class _Compiler:
 
     def new_label(self, hint: str = '') -> str:
         self._lbl_n += 1
-        return f'{self._lbl_prefix}{self._lbl_n}_{hint}' if hint else f'{self._lbl_prefix}{self._lbl_n}'
+        return f'{self._lbl_prefix}_{self._lbl_n}_{hint}' if hint else f'{self._lbl_prefix}_{self._lbl_n}'
 
     def open(self, label: str, *, cold: bool | None = None) -> Block:
         is_cold = (self._cold_depth > 0) if cold is None else cold

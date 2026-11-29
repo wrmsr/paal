@@ -473,6 +473,14 @@ class Lifter(Lifting):
         self._profile = value
 
     @property
+    def big_ints(self) -> frozenset[int]:
+        return self._big_ints
+
+    @big_ints.setter
+    def big_ints(self, value: frozenset[int]) -> None:
+        self._big_ints = value
+
+    @property
     def inline(self) -> Inline | None:
         return self._inline
 
@@ -1775,7 +1783,7 @@ class Lifter(Lifting):
             self._release_number(right)
             st.stack.append(Entry(res_set, owned=True))
             return
-        force_big = self._inline is None and instr.offset in self._big_ints
+        force_big = instr.offset in self._big_ints
         if int_only is not None:
             if lt is bool and rt is bool and int_only in ('and', 'or', 'xor'):
                 lb_v = left.value if left.value.rep is Rep.BOOL else self._emit(
@@ -1791,7 +1799,7 @@ class Lifter(Lifting):
             if lt is int and rt is int:
                 is_big_input = force_big or any(self._is_big_int_val(e.value) for e in (left, right))
                 if int_only in ('floordiv', 'mod'):
-                    if is_big_input and not self._observed:
+                    if is_big_input:
                         lb = self._boxed(left)
                         rb = self._boxed(right)
                         res_a = self._emit(IntArithObj(op=int_only, args=[lb.value, rb.value], state=state))
@@ -1838,7 +1846,7 @@ class Lifter(Lifting):
         op = check.not_none(op)
         if lt is int and rt is int and op in _INT_ARITH:
             is_big_arith = force_big or any(self._is_big_int_val(e.value) for e in (left, right))
-            if is_big_arith and not self._observed:
+            if is_big_arith:
                 lb = self._boxed(left)
                 rb = self._boxed(right)
                 res_a = self._emit(IntArithObj(op=op, args=[lb.value, rb.value], state=state))
@@ -2039,7 +2047,7 @@ class Lifter(Lifting):
         result: Value
         if cond is not None and lt is int and rt is int:
             is_big_cmp = (
-                (self._inline is None and instr.offset in self._big_ints) or
+                instr.offset in self._big_ints or
                 any(self._is_big_int_val(e.value) for e in (left, right))
             )
             if is_big_cmp:
@@ -2539,7 +2547,7 @@ class Lifter(Lifting):
         if lt is not int:
             return False
         state = self._frame_state(instr)
-        force_big = self._inline is None and instr.offset in self._big_ints
+        force_big = instr.offset in self._big_ints
         if not force_big and not self._is_big_int_val(top.value):
             neg1 = self._emit(ConstInt(value=-1))
             res = self._emit(IntBinary(op='xor', args=[self._int_of(top, state), neg1], state=state))

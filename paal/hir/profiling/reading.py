@@ -40,10 +40,17 @@ def _no_code(addr: int) -> types.CodeType | None:
 class RecordedProfile(Profile):
     """What this engine's own code recorded of a code object (its store), as a profile."""
 
-    def __init__(self, store: ProfileStore, *, resolve_code: ResolveCode | None = None) -> None:
+    def __init__(
+            self,
+            store: ProfileStore,
+            *,
+            resolve_code: ResolveCode | None = None,
+            big_ints: frozenset[int] = frozenset(),
+    ) -> None:
         super().__init__()
 
         self._store = store
+        self._big_ints = big_ints
         # A readout is a point of rest (docs/63): the types running code noted since the last one are held weakly
         # from here on, and an address resolves to the type noted at it while that type lives. One answer an
         # address, for the picture's sake.
@@ -71,6 +78,9 @@ class RecordedProfile(Profile):
     @property
     def store(self) -> ProfileStore:
         return self._store
+
+    def big_int_sites(self) -> frozenset[int]:
+        return self._big_ints
 
     def read(self, probe: type[Probe[T]], offset: int) -> T | None:
         key = (probe.name, offset)

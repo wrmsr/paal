@@ -248,6 +248,7 @@ def made_from(
         # (the pair it was compiled for, found again by address: a module's namespace and the ordinary builtins)
         dicts = dicts_by_address(*site_plans.watch_dicts)
     callees: ta.Mapping[types.CodeType, ProfileStore] = md.get('callee_profiles', {})
+    callee_big_map: ta.Mapping[types.CodeType, ta.Sequence[int]] = md.get('callee_big_ints', {})
     # (one picture a callee, for every compile made from these inputs: its recording may still be going on)
     pictures: dict[types.CodeType, Profile] = {}
 
@@ -255,7 +256,11 @@ def made_from(
         if callee not in callees:
             return None
         if callee not in pictures:
-            pictures[callee] = RecordedProfile(callees[callee], resolve_code=resolve_code)
+            pictures[callee] = RecordedProfile(
+                callees[callee],
+                resolve_code=resolve_code,
+                big_ints=frozenset(callee_big_map.get(callee, ())),
+            )
         return pictures[callee]
 
     probes = () if md.get('settled') else tier.probes()

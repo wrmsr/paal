@@ -1136,3 +1136,86 @@ def test_wave5d1_s59_int_and_inline_list_ops() -> None:
         [lambda: ([1, 2, 3], 3), lambda: ([5, 6, 7, 8], 4)],
         [lambda: ([1], 1), lambda: ([1, 2], 5)],  # OOB -> IndexError
     )
+
+
+def test_wave5d2_unboxed_bitops_big_int_promotion_and_callee_propagation() -> None:
+    """
+    Wave 5D-2:
+    - 59-bit unboxed bitwise/shift ops (`1 << r`, `(m >> r) & 1`, `m |= 1 << r`, `m &= ~(1 << r)`, `~x`)
+      emit pure `IntBinary` with zero boxing and zero deopts across 32-bit/58-bit bitmasks.
+    - Constant shifts outside 0..58 (`x >> 63`, `1 << 63`) emit `IntBitop` immediately without guaranteed deopts.
+    - Runtime >59-bit overflows (`1 << 62`, `~(1 << 70)`) promote cleanly to `big_ints` -> `IntBitop`/`IntUnary`/
+      `IntArithObj` (even when `observed=True`) and propagate into spliced callers with zero steady deopts.
+    """
+
+    def reg_mask_ops(n: int) -> int:
+        m = 0
+        for r in range(n):
+            m |= 1 << r
+        for r in range(0, n, 2):
+            if (m >> r) & 1:
+                m &= ~(1 << r)
+        return m ^ (~m & 0xff)
+
+    def shift_63(x: int) -> tuple[int, int]:
+        return (x >> 63, x << 63)
+
+    def set_bit_helper(mask: int, r: int) -> int:
+        return mask | (1 << r)
+
+    def caller_splicing_big_bit(r: int) -> int:
+        return set_bit_helper(0, r) - 1
+
+    def invert_big(x: int) -> int:
+        return ~x
+
+    with hir_session():
+        from paal import _rt  # noqa: PLC0415
+
+        drive(reg_mask_ops, [(16,), (32,), (58,)])
+        grm = graph_of(reg_mask_ops)
+        assert 'IntBinary lshift' in grm and 'IntBinary rshift' in grm and 'IntBinary xor' in grm, grm
+        assert 'IntBitop' not in grm and 'IntUnary' not in grm, grm
+        d_rm = _rt.get_code_state(reg_mask_ops.__code__)['deopts']
+        assert reg_mask_ops(58) == (
+            sum(1 << r for r in range(1, 58, 2)) ^ (~sum(1 << r for r in range(1, 58, 2)) & 0xff)
+        )
+        assert _rt.get_code_state(reg_mask_ops.__code__)['deopts'] == d_rm
+
+        drive(shift_63, [(1 << 63,), (42,)])
+        gs63 = graph_of(shift_63)
+        assert gs63.count('IntBitop') >= 2, gs63
+
+        # Warm helper with small r, then storm with r=62 (>59-bit) -> promotes helper's big_int_sites,
+        # then drive caller -> splices helper with propagated big_int_sites -> zero steady deopts!
+        drive(set_bit_helper, [(0, 5), (1, 10)])
+        for _ in range(120):
+            assert set_bit_helper(0, 62) == (1 << 62)
+            wait_jit_idle(timeout=5.0)
+        d_h = _rt.get_code_state(set_bit_helper.__code__)['deopts']
+        for _ in range(20):
+            assert set_bit_helper(0, 62) == (1 << 62)
+        assert _rt.get_code_state(set_bit_helper.__code__)['deopts'] == d_h
+
+        drive(caller_splicing_big_bit, [(62,), (63,)])
+        for _ in range(120):
+            assert caller_splicing_big_bit(62) == (1 << 62) - 1
+            wait_jit_idle(timeout=5.0)
+        d_c = _rt.get_code_state(caller_splicing_big_bit.__code__)['deopts']
+        for _ in range(20):
+            assert caller_splicing_big_bit(62) == (1 << 62) - 1
+        assert _rt.get_code_state(caller_splicing_big_bit.__code__)['deopts'] == d_c
+
+        # Promote UNARY_INVERT on >59-bit ints to IntUnary with zero steady deopts
+        drive(invert_big, [(7,), (42,)])
+        for _ in range(120):
+            assert invert_big(1 << 70) == ~(1 << 70)
+            wait_jit_idle(timeout=5.0)
+        d_i = _rt.get_code_state(invert_big.__code__)['deopts']
+        for _ in range(20):
+            assert invert_big(1 << 70) == ~(1 << 70)
+        assert _rt.get_code_state(invert_big.__code__)['deopts'] == d_i
+
+    check(reg_mask_ops, [(8,), (32,)], [(0,), (58,), (63,)])
+    check(shift_63, [(1 << 63,), (0,)], [(-1,), (1 << 70,)])
+    check(invert_big, [(0,), (42,)], [(-(1 << 59),), (1 << 70,)])

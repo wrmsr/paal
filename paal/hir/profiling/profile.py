@@ -74,6 +74,11 @@ class Profile(Abstract):
             return owner.types
         return None
 
+    def big_int_sites(self) -> frozenset[int]:
+        """Offsets in this code object known to see >59-bit ints (propagated into spliced bodies)."""
+
+        return frozenset()
+
     def receiver_pair(self, offset: int) -> tuple[type, type] | None:
         """
         For the attribute read at `offset`: the two instance types its owner has been when bimorphic; None otherwise.

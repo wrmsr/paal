@@ -1174,6 +1174,7 @@ class Inliner:
             self._lf.state, self._lf.code, self._lf.profile, self._lf.inline,
             self._lf.at, self._lf.ordered, self._lf.decoded, self._lf.calls,
         )
+        outer_big_ints = self._lf.big_ints
         outer_inline = self._lf.inline
         start = self._lf.cur
         mark, pins, blocks_mark = len(start.ops), len(self._lf.graph.pins), len(self._lf.graph.blocks)
@@ -1315,6 +1316,7 @@ class Inliner:
                 callee_calls, callee_kept = self._get_callee_plans(code, profile, decoded)
             self._lf.state, self._lf.code, self._lf.inline = inner, code, ctx
             self._lf.profile = profile if profile is not None else EmptyProfile()
+            self._lf.big_ints = profile.big_int_sites() if profile is not None else frozenset()
             self._lf.calls = CallRules(self._lf, callee_calls)
             self._lf.ordered = sorted(decoded.instrs, key=lambda i: i.offset)
             self._lf.at = {i.offset: n for n, i in enumerate(self._lf.ordered)}
@@ -1376,11 +1378,13 @@ class Inliner:
                 self._lf.state, self._lf.code, self._lf.profile, self._lf.inline,
                 self._lf.at, self._lf.ordered, self._lf.decoded, self._lf.calls,
             ) = outer
+            self._lf.big_ints = outer_big_ints
             return False
         (
             _, self._lf.code, self._lf.profile, self._lf.inline,
             self._lf.at, self._lf.ordered, self._lf.decoded, self._lf.calls,
         ) = outer
+        self._lf.big_ints = outer_big_ints
         self._lf.graph.pins += [func, code, *callee_kept]
         resumed_at: Block | None = ctx.resumed if outer_inline is None else None
         if resumed_at is not None and not self._resumes_at(resumed_at):
