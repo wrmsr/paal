@@ -202,6 +202,11 @@ def test_render_html_edge_cases_and_escaping() -> None:
     parsed = _extract_embedded_json(html_text)
     assert parsed['views'][0]['qualname'].endswith('._tricky')
     assert '</script>' in parsed['views'][0]['source']
+    # Syntax highlighters must tokenize raw lines in a single pass so emitted `<span class="tok-...">`
+    # markup can never be re-matched by later regex replacements (e.g. matching `class` as a QBE op).
+    assert 'function highlightTokens(' in html_text
+    assert 'out = out.replace(' not in html_text
+    assert 'rest = rest.replace(' not in html_text
 
 
 def test_cli_demo_target_and_trace(tmp_path: pathlib.Path) -> None:

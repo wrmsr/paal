@@ -30,6 +30,7 @@ def _safe_json_for_script(obj: ta.Any) -> str:
 
 _CSS = """
 :root {
+  color-scheme: dark;
   --bg: #0d1117;
   --bg2: #161b22;
   --bg3: #1c222b;
@@ -196,9 +197,13 @@ html, body {
   font-size: 11px; font-weight: 600; color: var(--muted);
   display: flex; justify-content: space-between; align-items: center; flex-shrink: 0;
 }
+.code-scroll, .tree, .tbl-wrap {
+  scrollbar-color: var(--border) var(--bg);
+  scrollbar-width: thin;
+}
 .code-scroll {
   flex: 1; overflow: auto; font-family: var(--mono); font-size: 12px;
-  line-height: 1.48; padding: 6px 0;
+  line-height: 1.48; padding: 6px 0; tab-size: 4;
 }
 .cl {
   display: flex; padding: 0 10px 0 0; white-space: pre; cursor: default;
@@ -254,9 +259,11 @@ _JS = r"""
   const trace = DATA.trace || null;
   const events = (trace && trace.events) ? trace.events : [];
 
+  const initHash = new URLSearchParams((location.hash || '').replace(/^#/, ''));
+  const initFn = initHash.has('fn') ? Number(initHash.get('fn')) : 0;
   const state = {
-    selected: views.length > 0 ? 0 : -1,
-    tab: views.length > 0 ? 'qbe-asm' : 'trace',
+    selected: views.length > 0 ? Math.max(0, Math.min(views.length - 1, Number.isFinite(initFn) ? initFn : 0)) : -1,
+    tab: initHash.get('tab') || (views.length > 0 ? 'qbe-asm' : 'trace'),
     filter: 'all',
     query: '',
     dimCold: false,
@@ -267,7 +274,28 @@ _JS = r"""
     return String(s)
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function highlightTokens(raw, re, pick) {
+    let out = '';
+    let last = 0;
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(raw)) !== null) {
+      if (m.index > last) out += esc(raw.slice(last, m.index));
+      const rendered = pick(m);
+      out += rendered !== null ? rendered : esc(m[0]);
+      last = re.lastIndex;
+      if (m[0].length === 0) re.lastIndex++;
+    }
+    if (last < raw.length) out += esc(raw.slice(last));
+    return out;
+  }
+
+  function tok(cls, text) {
+    return '<span class="' + cls + '">' + esc(text) + '</span>';
   }
 
   function fmtBytes(n) {
@@ -285,77 +313,117 @@ _JS = r"""
     return tags;
   }
 
+  const QBE_RE = new RegExp(
+    '(#.*$)' +
+    '|(@[A-Za-z0-9_.$]+)' +
+    '|(%[A-Za-z0-9_.$]+)' +
+    '|(\\$[A-Za-z0-9_.$]+)' +
+    '|\\b(function|export|jmp|jnz|ret|hlt|call|phi|load[a-z]*|store[a-z]*|alloc\\d+' +
+    '|add|sub|mul|u?div|u?rem|and|or|xor|shl|shr|sar|copy|ext[a-z]+|trunc[a-z]*' +
+    '|swtof|uwtof|sltof|ultof|stosi|stoui|dtosi|dtoui|cast|c(?:eq|ne|[su]?[lg][te]|o|uo)[a-z])\\b' +
+    '|(-?\\b(?:0x[0-9a-fA-F]+|\\d+)\\b)',
+    'g'
+  );
+
   function colorQbe(line) {
     const trimmed = line.trim();
-    if (trimmed.startsWith('#')) return '<span class="tok-cmt">' + esc(line) + '</span>';
+    if (trimmed.startsWith('#')) return tok('tok-cmt', line);
     if (trimmed.startsWith('@')) {
-      const cls = trimmed.endsWith('.cold') ? 'tok-lbl-cold' : 'tok-lbl';
-      return '<span class="' + cls + '">' + esc(line) + '</span>';
+      return tok(trimmed.endsWith('.cold') ? 'tok-lbl-cold' : 'tok-lbl', line);
     }
-    let out = esc(line);
-    out = out.replace(/(#.*)$/, '<span class="tok-cmt">$1</span>');
-    out = out.replace(/(@[A-Za-z0-9_.$]+)/g, '<span class="tok-lbl">$1</span>');
-    out = out.replace(/(%[A-Za-z0-9_.$]+)/g, '<span class="tok-tmp">$1</span>');
-    out = out.replace(/(\$[A-Za-z0-9_.$]+)/g, '<span class="tok-sym">$1</span>');
-    const qbeOps = new RegExp(
-      '\\b(function|export|jmp|jnz|ret|call|phi|load[a-z]*|store[a-z]*|alloc\\d+' +
-      '|add|sub|mul|div|and|or|xor|shl|shr|sar|copy|c[a-z]{2,4})\\b', 'g'
-    );
-    out = out.replace(qbeOps, '<span class="tok-op">$1</span>');
-    return out;
+    return highlightTokens(line, QBE_RE, m => {
+      if (m[1]) return tok('tok-cmt', m[1]);
+      if (m[2]) return tok(m[2].endsWith('.cold') ? 'tok-lbl-cold' : 'tok-lbl', m[2]);
+      if (m[3]) return tok('tok-tmp', m[3]);
+      if (m[4]) return tok('tok-sym', m[4]);
+      if (m[5]) return tok('tok-op', m[5]);
+      if (m[6]) return tok('tok-num', m[6]);
+      return null;
+    });
   }
+
+  const ASM_REST_RE = new RegExp(
+    '(\\/\\/.*$|#(?:\\s.*|$))' +
+    '|(\\.L[A-Za-z0-9_.$]+)' +
+    '|(%[a-z][a-z0-9]*)' +
+    '|\\b([xwdqvs]\\d{1,2}|sp|lr|fp|xzr|wzr)\\b' +
+    '|([#$]-?(?:0x[0-9a-fA-F]+|\\d+)|-?\\b(?:0x[0-9a-fA-F]+|\\d+)\\b)',
+    'g'
+  );
 
   function colorAsm(line) {
     const trimmed = line.trim();
     if (trimmed.startsWith('#') || trimmed.startsWith('//')) {
-      return '<span class="tok-cmt">' + esc(line) + '</span>';
+      return tok('tok-cmt', line);
     }
     if (/^\.?[A-Za-z0-9_.$]+:$/.test(trimmed)) {
-      return '<span class="tok-lbl">' + esc(line) + '</span>';
+      return tok('tok-lbl', line);
     }
-    const m = line.match(/^(\s*)([a-z][a-z0-9_.]*)(\s+.*)?$/i);
+    const m = line.match(/^(\s*)(\.?[a-z][a-z0-9_.]*)(\s+.*)?$/i);
     if (!m) return esc(line);
-    let rest = esc(m[3] || '');
-    rest = rest.replace(/((?:#|\/\/)\s*.*)$/, '<span class="tok-cmt">$1</span>');
-    rest = rest.replace(/(%[a-z0-9]+)/g, '<span class="tok-reg">$1</span>');
-    rest = rest.replace(/\b([xwdq]\d{1,2}|sp|lr|xzr|wzr)\b/g, '<span class="tok-reg">$1</span>');
-    rest = rest.replace(/(\.L[A-Za-z0-9_.$]+)/g, '<span class="tok-lbl">$1</span>');
-    rest = rest.replace(/(\$-?\d+|#-?0x[0-9a-fA-F]+|#-?\d+)/g, '<span class="tok-num">$1</span>');
-    return esc(m[1]) + '<span class="tok-op">' + esc(m[2]) + '</span>' + rest;
+    const opCls = m[2].startsWith('.') ? 'tok-kw' : 'tok-op';
+    const rest = m[3] ? highlightTokens(m[3], ASM_REST_RE, r => {
+      if (r[1]) return tok('tok-cmt', r[1]);
+      if (r[2]) return tok('tok-lbl', r[2]);
+      if (r[3]) return tok('tok-reg', r[3]);
+      if (r[4]) return tok('tok-reg', r[4]);
+      if (r[5]) return tok('tok-num', r[5]);
+      return null;
+    }) : '';
+    return esc(m[1]) + tok(opCls, m[2]) + rest;
   }
+
+  const HIR_RE = new RegExp(
+    '(;.*$)' +
+    '|(^[ \\t]*[A-Za-z0-9_]+:)' +
+    '|(<[^>\\n]+>)' +
+    '|\\b(Guard[A-Za-z0-9_]*|Check[A-Za-z0-9_]*)\\b' +
+    '|\\b(leave|raise|return|branch|jump|for_iter|yield|send|dispatch)\\b' +
+    '|(@\\d+)' +
+    '|\\b(v\\d+)(:[a-z_]+)?\\b',
+    'g'
+  );
 
   function colorHir(line) {
-    if (/^[A-Za-z0-9_]+:/.test(line.trim())) {
-      let out = esc(line);
-      out = out.replace(/(;.*)$/, '<span class="tok-cmt">$1</span>');
-      return out.replace(/^(\s*[A-Za-z0-9_]+:)/, '<span class="tok-lbl">$1</span>');
-    }
-    let out = esc(line);
-    out = out.replace(/\b(Guard[A-Za-z0-9_]*|CheckVersion)\b/g, '<span class="tok-guard">$1</span>');
-    const hirTerms = /\b(leave|raise|return|branch|jump|for_iter|yield|send|dispatch)\b/g;
-    out = out.replace(hirTerms, '<span class="tok-leave">$1</span>');
-    out = out.replace(/(@\d+)/g, '<span class="tok-num">$1</span>');
-    out = out.replace(/(&lt;[^&]+&gt;)/g, '<span class="tok-ty">$1</span>');
-    out = out.replace(/\b(v\d+)(:[a-z]+)?/g, '<span class="tok-tmp">$1</span><span class="tok-ty">$2</span>');
-    return out;
+    return highlightTokens(line, HIR_RE, m => {
+      if (m[1]) return tok('tok-cmt', m[1]);
+      if (m[2]) return tok('tok-lbl', m[2]);
+      if (m[3]) return tok('tok-ty', m[3]);
+      if (m[4]) return tok('tok-guard', m[4]);
+      if (m[5]) return tok('tok-leave', m[5]);
+      if (m[6]) return tok('tok-num', m[6]);
+      if (m[7]) return tok('tok-tmp', m[7]) + (m[8] ? tok('tok-ty', m[8]) : '');
+      return null;
+    });
   }
+
+  const PY_RE = new RegExp(
+    '(#.*$)' +
+    '|((?:[rRbBuUfF]{0,2})(?:\'(?:\\\\.|[^\'\\\\])*\'|"(?:\\\\.|[^"\\\\])*"))' +
+    '|\\b(def|class|return|if|elif|else|for|while|in|not|and|or|is|None|True|False' +
+    '|try|except|finally|with|as|yield|await|async|raise|pass|break|continue|lambda|import|from)\\b' +
+    '|\\b(0x[0-9a-fA-F]+|\\d+(?:\\.\\d+)?)\\b',
+    'g'
+  );
 
   function colorPy(line) {
-    let out = esc(line);
-    out = out.replace(/(#.*)$/, '<span class="tok-cmt">$1</span>');
-    const pyKw = new RegExp(
-      '\\b(def|class|return|if|elif|else|for|while|in|not|and|or|is|None|True|False' +
-      '|try|except|finally|with|as|yield|await|async|raise|pass|break|continue|lambda|import|from)\\b', 'g'
-    );
-    out = out.replace(pyKw, '<span class="tok-kw">$1</span>');
-    return out;
+    return highlightTokens(line, PY_RE, m => {
+      if (m[1]) return tok('tok-cmt', m[1]);
+      if (m[2]) return tok('tok-str', m[2]);
+      if (m[3]) return tok('tok-kw', m[3]);
+      if (m[4]) return tok('tok-num', m[4]);
+      return null;
+    });
   }
 
+  const BC_RE = /(>>)|\b([A-Z][A-Z0-9_]{2,})\b/g;
+
   function colorBc(line) {
-    let out = esc(line);
-    out = out.replace(/\b([A-Z][A-Z0-9_]{2,})\b/g, '<span class="tok-op">$1</span>');
-    out = out.replace(/(&gt;&gt;)/g, '<span class="tok-guard">$1</span>');
-    return out;
+    return highlightTokens(line, BC_RE, m => {
+      if (m[1]) return tok('tok-guard', m[1]);
+      if (m[2]) return tok('tok-op', m[2]);
+      return null;
+    });
   }
 
   function renderCodeLines(text, mode, startLine) {
