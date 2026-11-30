@@ -23,16 +23,20 @@ def ensure_loaded() -> StubRegistry:
         return STUBS
     with _LOAD_LOCK:
         if not _LOADED:
+            from . import calls  # noqa: PLC0415
             from . import containers  # noqa: PLC0415
             from . import ints  # noqa: PLC0415
             from . import mappings  # noqa: PLC0415
             from . import runtime  # noqa: PLC0415
             from . import seqs  # noqa: PLC0415
+            from . import typechecks  # noqa: PLC0415
             ints.register(STUBS)
             seqs.register(STUBS)
             containers.register(STUBS)
             mappings.register(STUBS)
             runtime.register(STUBS)
+            typechecks.register(STUBS)
+            calls.register(STUBS)
             _LOADED = True
     return STUBS
 

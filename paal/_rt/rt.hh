@@ -47,7 +47,7 @@ typedef struct {
 // Per-code runtime state hung off co_extra (docs/38): `status` and `entry` are accessed with acquire/release atomics;
 // `counter`, `native_calls`, `tier_up_at`, `generation`, `deopts` with relaxed atomics. Multi-field updates hold the
 // runtime lock.
-typedef struct {
+typedef struct PaalCodeState {
     PyCodeObject *code;         // borrowed (freed with the code object via co_extra freefunc)
     int32_t framesize;          // co_framesize / co_nlocalsplus cached for frame push (docs/56)
     int32_t nlocalsplus;
@@ -58,8 +58,13 @@ typedef struct {
     PyObject *failure_reason;
     void *entry;
     void *direct;               // code's direct entry (docs/80), or nullptr
-    void *fast_direct_entry;    // == entry iff READY && direct != nullptr && tier_up_at == 0, else nullptr
-    void *fast_gen_entry;       // == entry iff READY && tier_up_at == 0, else nullptr
+    void *frameless;            // code's frameless register-passing entry, or nullptr
+    void *fast_direct_entry;    // == entry iff READY && direct != nullptr && tier_up_at == 0 && live session, else nullptr
+    void *fast_gen_entry;       // == entry iff READY && tier_up_at == 0 && live session, else nullptr
+    void *fast_frameless_entry; // == frameless iff READY && direct != nullptr && frameless != nullptr && tier_up_at == 0 && live session
+    struct PaalCodeState *fast_prev;
+    struct PaalCodeState *fast_next;
+    int fast_linked;
     PyObject *code_mem;
     PyObject *metadata;
     uint64_t native_calls;
@@ -214,6 +219,20 @@ paal_hir_finish_pushed(
     int pops,
     const int64_t *next_offsets,
     int flags);
+
+void
+paal_hir_frameless_push_deopt(
+    PyThreadState *tstate,
+    PyObject *func,
+    _PyStackRef *vals,
+    uint64_t shape,
+    int64_t next_offset,
+    _PyStackRef pending_drop);
+
+PyObject *
+paal_hir_frameless_finish(
+    PyThreadState *tstate,
+    _PyInterpreterFrame *caller);
 
 
 // === Monitoring, bytecode & inline frame-push helpers ===

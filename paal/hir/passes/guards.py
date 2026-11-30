@@ -46,6 +46,7 @@ from ..ir.ops import ConstBool
 from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
 from ..ir.ops import Contains
+from ..ir.ops import ContainsListInt
 from ..ir.ops import CopyFreeVars
 from ..ir.ops import DictGet
 from ..ir.ops import DictItem
@@ -55,6 +56,7 @@ from ..ir.ops import EnumIdx
 from ..ir.ops import FloatBinary
 from ..ir.ops import FloatCompare
 from ..ir.ops import FloatNeg
+from ..ir.ops import FloatSqrt
 from ..ir.ops import GetIter
 from ..ir.ops import GuardCell
 from ..ir.ops import GuardClassVersion
@@ -91,7 +93,9 @@ from ..ir.ops import Length
 from ..ir.ops import ListAppend
 from ..ir.ops import ListExtend
 from ..ir.ops import ListRepeat
+from ..ir.ops import ListReversePrefix
 from ..ir.ops import ListSlice
+from ..ir.ops import ListSliceStep
 from ..ir.ops import LoadClass
 from ..ir.ops import LoadField
 from ..ir.ops import LoadGetSet
@@ -117,6 +121,7 @@ from ..ir.ops import StoreArrayInt
 from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreField
 from ..ir.ops import StoreListInt
+from ..ir.ops import StoreListSlice
 from ..ir.ops import StoreLocal
 from ..ir.ops import StrConcat
 from ..ir.ops import StrEqual
@@ -137,6 +142,7 @@ from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualEnumIter
 from ..ir.ops import VirtualRangeIter
+from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
@@ -181,6 +187,7 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     IntUnary,
     FloatBinary,
     FloatNeg,
+    FloatSqrt,
     BoolBitop,
     BoolToInt,
     IntCompare,
@@ -200,6 +207,9 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     TupleEqual,
     Tuple2Eq,
     ListSlice,
+    ListSliceStep,
+    ListReversePrefix,
+    StoreListSlice,
     TypeOf,
     WeakrefGet,
     WeakrefNew,
@@ -215,6 +225,7 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     DictGet,
     DictPop,
     Contains,
+    ContainsListInt,
     GetIter,
     IterItem,
     BuildTuple,
@@ -224,6 +235,7 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     VirtualTuple,
     VirtualEmptyDict,
     VirtualBoundMethod,
+    VirtualRecord,
     VirtualSeqIter,
     VirtualTupleIter,
     VirtualEnumIter,

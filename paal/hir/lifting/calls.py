@@ -15,6 +15,7 @@ import builtins
 import collections
 import ctypes
 import io
+import math
 import re
 import sys
 import types
@@ -43,6 +44,7 @@ from ..ir.ops import DeleteField
 from ..ir.ops import DictGet
 from ..ir.ops import DictPop
 from ..ir.ops import Dup
+from ..ir.ops import FloatSqrt
 from ..ir.ops import GuardClassVersion
 from ..ir.ops import GuardFieldIs
 from ..ir.ops import GuardIs
@@ -443,6 +445,9 @@ class CallRules:
         if nargs == 1 and isinstance(callee, Const) and callee.obj in _IDENTITY_CTORS:
             if self._identity_ctor(instr, callee.obj):
                 return True
+        if nargs == 1 and isinstance(callee, Const) and callee.obj is math.sqrt and not self._l.observed:
+            if self._math_sqrt(instr):
+                return True
         if nargs == 0 and self._l.profile.called_instance(instr.offset) is weakref.ref:
             return self._weakref_get(instr)
         if any(e.value.rep is not Rep.REF or e.local is not None for e in st.stack[len(st.stack) - nargs:]):
@@ -498,6 +503,25 @@ class CallRules:
                 st.stack.append(Entry(tok))
                 return True
         return False
+
+    def _math_sqrt(self, instr: DecodedInstr) -> bool:
+        """Pure inline hardware `sqrtsd`/`fsqrt` for `math.sqrt(x)` on float/int inputs."""
+
+        lf = self._l
+        st = lf.state
+        arg = st.stack[-1]
+        seen = lf.profile.operand_types(instr.offset)
+        at = lf.taken_for(arg, seen[0] if seen else None)
+        if arg.value.rep not in (Rep.FLOAT, Rep.INT) and at not in (float, int):
+            return False
+        state = lf.frame_state(instr)
+        fval = lf.float_of(arg, at, state)
+        res = lf.emit(FloatSqrt(args=[fval], state=state))
+        del st.stack[-3:]
+        st.stack.append(Entry(res))
+        if arg.owned and arg.value.rep is Rep.REF:
+            lf.release(instr, [arg.value])
+        return True
 
     def _identity_ctor(self, instr: DecodedInstr, cls: type) -> bool:
         """Pure identity fast-path for `str(s)`, `int(i)`, `float(f)`, `bytes(b)`, `tuple(t)`, and `float(int)`."""
@@ -1237,6 +1261,7 @@ class CallRules:
                 ctor=record[0],
                 cell=record[1],
                 pure=True,
+                type=callee.obj,
                 args=[e.value for e in window],
                 instr=instr,
                 state=lf.frame_state(instr, next_instr=then),

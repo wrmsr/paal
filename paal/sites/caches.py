@@ -82,6 +82,9 @@ class RecordCtor(ta.NamedTuple):
     cell_addr: int = 0
     meta_addr: int = 0
     meta_version: int = 0
+    field_map: tuple[tuple[int, int], ...] = ()
+    field_names: frozenset[str] = frozenset()
+    init_fn: ta.Any = None
 
 
 class CCall(ta.NamedTuple):

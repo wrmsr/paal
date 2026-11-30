@@ -9,6 +9,7 @@ Replaces `paal_tuple_item`, `paal_list_item`, `paal_str_item`, `paal_bytes_item`
 """
 from .compiler import StubRegistry
 from .layouts import LL
+from .layouts import LONG
 from .layouts import OBJ
 from .layouts import PyBuffer
 from .layouts import PyBytes
@@ -20,6 +21,10 @@ from .layouts import PySet
 from .layouts import PyTuple
 from .layouts import PyUnicode
 from .layouts import PyVarObj
+from .mappings import INTERP_THREADS_HEAD_ADDR
+from .mappings import INTERP_THREADS_HEAD_OFF
+from .mappings import ST_HEAD_ADDR
+from .mappings import TSTATE_INTERP_OFF
 from .runtime import paal_sr_new
 from .types import NULL
 from .types import atomic_load_ptr_acquire
@@ -29,6 +34,8 @@ from .types import call_ptr
 from .types import cpy
 from .types import decref
 from .types import f64
+from .types import i8
+from .types import i16
 from .types import i32
 from .types import i64
 from .types import incref
@@ -52,12 +59,18 @@ from .types import sr_new
 from .types import sr_try_new_compare_strong
 from .types import stack_alloc
 from .types import store_f64
+from .types import store_i8
+from .types import store_i16
 from .types import store_i32
 from .types import store_i64
 from .types import store_ptr
 from .types import store_sr
+from .types import store_u8
+from .types import store_u16
+from .types import store_u32
 from .types import stub_call
 from .types import u8
+from .types import u16
 from .types import u32
 from .types import u64
 from .types import unlikely
@@ -69,9 +82,14 @@ from .types import unlikely
 
 LIST_TYPE_ADDR: int = OBJ.list_type_addr
 TUPLE_TYPE_ADDR: int = OBJ.tuple_type_addr
+TUPLE_ITEMS_OFF: int = OBJ.tuple_items_offset
 BYTES_TYPE_ADDR: int = OBJ.bytes_type_addr
 BYTEARRAY_TYPE_ADDR: int = OBJ.bytearray_type_addr
 UNICODE_TYPE_ADDR: int = OBJ.unicode_type_addr
+INT_TYPE_ADDR: int = LONG['int_type_addr']
+FLOAT_TYPE_ADDR: int = LL['float_type_addr']
+BOOL_TYPE_ADDR: int = OBJ.bool_type_addr
+NONE_ADDR: int = LL['none_addr']
 DICT_TYPE_ADDR: int = OBJ.dict_type_addr
 SET_TYPE_ADDR: int = LL['set_type_addr']
 FROZENSET_TYPE_ADDR: int = LL['frozenset_type_addr']
@@ -89,9 +107,12 @@ ASCII_STRINGS_STRIDE: int = OBJ.ascii_strings_stride
 UNICODE_COMPACT_SIZE: int = LL['unicode_compact_size']
 UNICODE_COMPACT_BIT: int = LL['unicode_compact_bit']
 UNICODE_ASCII_BIT: int = LL['unicode_ascii_bit']
+UNICODE_COMPACT_ASCII_MASK: int = OBJ.unicode_compact_ascii_mask
+UNICODE_COMPACT_ASCII_VALUE: int = OBJ.unicode_compact_ascii_value
 UNICODE_KIND_MASK: int = LL['unicode_kind_mask']
 UNICODE_KIND_1BYTE: int = LL['unicode_kind_1byte']
 UNICODE_KIND_2BYTE: int = LL['unicode_kind_2byte']
+UNICODE_KIND_4BYTE: int = LL['unicode_kind_4byte']
 EMPTY_STR_ADDR: int = id('')
 
 BYTES_SVAL_OFF: int = LL['bytes_sval_offset']
@@ -128,6 +149,29 @@ CH_I: int = ord('I')
 
 
 @mir_inline
+def str_item_fast_inline(s: ptr, idx: i64) -> ptr:
+    u = PyUnicode(s)
+    if unlikely(u64(idx) >= u64(u.length)):
+        return NULL
+    st: u32 = u.state
+    if (st & UNICODE_COMPACT_ASCII_MASK) == UNICODE_COMPACT_ASCII_VALUE:
+        ch: i64 = i64(load_u8(s + ASCII_OBJECT_SIZE, idx))
+        return ASCII_STRINGS_ADDR + ch * ASCII_STRINGS_STRIDE
+    if (st & UNICODE_COMPACT_BIT) != u32(0):
+        kind: u32 = st & UNICODE_KIND_MASK
+        ch2: u32 = u32(256)
+        if kind == UNICODE_KIND_1BYTE:
+            ch2 = u32(load_u8(s + UNICODE_COMPACT_SIZE, idx))
+        elif kind == UNICODE_KIND_2BYTE:
+            ch2 = u32(load_u16(s + UNICODE_COMPACT_SIZE, idx * 2))
+        elif kind == UNICODE_KIND_4BYTE:
+            ch2 = load_u32(s + UNICODE_COMPACT_SIZE, idx * 4)
+        if ch2 < u32(128):
+            return ASCII_STRINGS_ADDR + i64(ch2) * ASCII_STRINGS_STRIDE
+    return NULL
+
+
+@mir_inline
 def tuple_item_inline(tup: ptr, idx: i64) -> ptr:
     t = PyTuple(tup)
     sz: i64 = t.ob_size
@@ -150,23 +194,53 @@ def bytes_item_inline(b_obj: ptr, idx: i64) -> i64:
 
 
 @mir_inline
-def list_item_fast_inline(lst: ptr, idx: i64, tid: u64) -> ptr:
+def list_item_fast_inline(lst: ptr, idx: i64, tstate: ptr, tid: u64) -> ptr:
     l_obj = PyList(lst)
-    if unlikely(l_obj.ob_tid != tid):
+    if unlikely(load_u8(lst, OB_MUTEX_OFF) != u8(0)):
         return NULL
-    if unlikely(u64(idx) >= u64(l_obj.ob_size)):
+    if unlikely(load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) != load_ptr(ST_HEAD_ADDR)):
         return NULL
-    items: ptr = atomic_load_ptr_acquire(lst + OBJ.list_items_offset)
-    if unlikely(items == NULL):
+    sz: i64 = l_obj.ob_size
+    if idx < 0:
+        idx += sz
+    if unlikely(u64(idx) >= u64(sz)):
         return NULL
-    cap: i64 = load_i64(items, -8)
-    if unlikely(u64(idx) >= u64(cap)):
+    obj: ptr = load_ptr(l_obj.ob_item, idx * 8)
+    incref(obj, tid)
+    return obj
+
+
+@mir_inline
+def list_store_local_inline(lst: ptr, idx: i64, val: sr, tstate: ptr, tid: u64) -> ptr:
+    l_obj = PyList(lst)
+    if unlikely(load_u8(lst, OB_MUTEX_OFF) != u8(0)):
         return NULL
-    slot: ptr = items + idx * 8
-    obj: ptr = atomic_load_ptr_acquire(slot)
-    if unlikely(obj == NULL):
+    if unlikely(load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) != load_ptr(ST_HEAD_ADDR)):
         return NULL
-    return sr_try_new_compare_strong(slot, obj, tid)
+    sz: i64 = l_obj.ob_size
+    if idx < 0:
+        idx += sz
+    if unlikely(u64(idx) >= u64(sz)):
+        return NULL
+    slot0: ptr = l_obj.ob_item + idx * 8
+    old0: ptr = load_ptr(slot0)
+    store_ptr(slot0, sr_as_obj_steal(val, tid))
+    return old0
+
+
+@mir_inline
+def list_append_local_inline(lst: ptr, item: sr, tstate: ptr, tid: u64) -> i32:
+    l_obj = PyList(lst)
+    if unlikely(load_u8(lst, OB_MUTEX_OFF) != u8(0)):
+        return 0
+    if unlikely(load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) != load_ptr(ST_HEAD_ADDR)):
+        return 0
+    sz: i64 = l_obj.ob_size
+    if unlikely(sz >= l_obj.allocated):
+        return 0
+    store_ptr(l_obj.ob_item, sz * 8, sr_as_obj_steal(item, tid))
+    l_obj.ob_size = sz + 1
+    return 1
 
 
 @mir_inline
@@ -365,6 +439,213 @@ def paal_list_slice(lst: ptr, start: i64, stop: i64, none_mask: i32) -> ptr:
 
 
 @mir_fn
+def ll_list_slice(lst: ptr, start: i64, stop: i64, none_mask: i32, tstate: ptr, tid: u64) -> ptr:
+    st_fast: bool_ = (
+        load_u8(lst, OB_MUTEX_OFF) == u8(0)
+        and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
+    )
+    if not st_fast:
+        return stub_call(paal_list_slice, lst, start, stop, none_mask)
+    l_obj = PyList(lst)
+    n: i64 = l_obj.ob_size
+    lo: i64 = 0 if (none_mask & 1) != 0 else start
+    hi: i64 = n if (none_mask & 2) != 0 else stop
+    if lo < 0:
+        lo += n
+        if lo < 0:
+            lo = 0
+    elif lo > n:
+        lo = n
+    if hi < 0:
+        hi += n
+        if hi < 0:
+            hi = 0
+    elif hi > n:
+        hi = n
+    if hi < lo:
+        hi = lo
+    cnt: i64 = hi - lo
+    res: ptr = cpy.PyList_New(cnt)
+    if res != NULL and cnt > 0:
+        src: ptr = l_obj.ob_item
+        dst: ptr = PyList(res).ob_item
+        i: i64 = 0
+        while i < cnt:
+            elem: ptr = load_ptr(src, (lo + i) * 8)
+            incref(elem, tid)
+            store_ptr(dst, i * 8, elem)
+            i += 1
+    return res
+
+
+@mir_fn
+def ll_list_slice_step(lst: ptr, start: i64, stop: i64, step: i64, none_mask: i32, tstate: ptr, tid: u64) -> ptr:
+    if unlikely(step == 0):
+        return NULL
+    st_fast: bool_ = (
+        load_u8(lst, OB_MUTEX_OFF) == u8(0)
+        and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
+    )
+    if not st_fast:
+        if unlikely(not mutex_trylock(lst + OB_MUTEX_OFF)):
+            return NULL
+    l_obj = PyList(lst)
+    n: i64 = l_obj.ob_size
+    lo: i64 = 0
+    hi: i64 = 0
+    if step > 0:
+        lo = 0 if (none_mask & 1) != 0 else start
+        if lo < 0:
+            lo += n
+            if lo < 0:
+                lo = 0
+        elif lo > n:
+            lo = n
+        hi = n if (none_mask & 2) != 0 else stop
+        if hi < 0:
+            hi += n
+            if hi < 0:
+                hi = 0
+        elif hi > n:
+            hi = n
+        cnt: i64 = ((hi - lo - 1) // step + 1) if hi > lo else 0
+    else:
+        lo = (n - 1) if (none_mask & 1) != 0 else start
+        if lo < 0:
+            lo += n
+            if lo < -1:
+                lo = -1
+        elif lo >= n:
+            lo = n - 1
+        hi = -1 if (none_mask & 2) != 0 else stop
+        if hi < 0:
+            if (none_mask & 2) == 0:
+                hi += n
+                if hi < -1:
+                    hi = -1
+        elif hi >= n:
+            hi = n - 1
+        neg_step: i64 = -step
+        cnt = ((lo - hi - 1) // neg_step + 1) if lo > hi else 0
+    res: ptr = cpy.PyList_New(cnt)
+    if res != NULL and cnt > 0:
+        src: ptr = l_obj.ob_item
+        dst: ptr = PyList(res).ob_item
+        cur: i64 = lo
+        i: i64 = 0
+        while i < cnt:
+            elem: ptr = load_ptr(src, cur * 8)
+            incref(elem, tid)
+            store_ptr(dst, i * 8, elem)
+            cur += step
+            i += 1
+    if not st_fast:
+        mutex_unlock(lst + OB_MUTEX_OFF)
+    return res
+
+
+@mir_fn
+def ll_list_store_slice(
+        lst: ptr, start: i64, stop: i64, none_mask: i32, val: ptr, tstate: ptr, tid: u64,
+) -> i32:
+    if unlikely(val == lst):
+        return 0
+    vtp: ptr = PyObj(val).ob_type
+    if unlikely(vtp != LIST_TYPE_ADDR and vtp != TUPLE_TYPE_ADDR):
+        return 0
+    st_fast: bool_ = (
+        load_u8(lst, OB_MUTEX_OFF) == u8(0)
+        and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
+    )
+    if unlikely(not st_fast):
+        return 0
+    if vtp == LIST_TYPE_ADDR and unlikely(load_u8(val, OB_MUTEX_OFF) != u8(0)):
+        return 0
+    l_obj = PyList(lst)
+    n: i64 = l_obj.ob_size
+    lo: i64 = 0 if (none_mask & 1) != 0 else start
+    hi: i64 = n if (none_mask & 2) != 0 else stop
+    if lo < 0:
+        lo += n
+        if lo < 0:
+            lo = 0
+    elif lo > n:
+        lo = n
+    if hi < 0:
+        hi += n
+        if hi < 0:
+            hi = 0
+    elif hi > n:
+        hi = n
+    if hi < lo:
+        hi = lo
+    span: i64 = hi - lo
+    vn: i64 = PyList(val).ob_size if vtp == LIST_TYPE_ADDR else PyTuple(val).ob_size
+    if unlikely(vn != span or span > 32):
+        return 0
+    if span == 0:
+        return 1
+    src: ptr = PyList(val).ob_item if vtp == LIST_TYPE_ADDR else (val + TUPLE_ITEMS_OFF)
+    dst: ptr = l_obj.ob_item
+    i: i64 = 0
+    while i < span:
+        oe_chk: ptr = load_ptr(dst, (lo + i) * 8)
+        otp: ptr = PyObj(oe_chk).ob_type
+        if unlikely(
+                otp != INT_TYPE_ADDR and otp != UNICODE_TYPE_ADDR and otp != FLOAT_TYPE_ADDR
+                and otp != BOOL_TYPE_ADDR and oe_chk != NONE_ADDR,
+        ):
+            return 0
+        i += 1
+    old_buf: ptr = stack_alloc(256)
+    i = 0
+    while i < span:
+        ne: ptr = load_ptr(src, i * 8)
+        incref(ne, tid)
+        oe: ptr = load_ptr(dst, (lo + i) * 8)
+        store_ptr(old_buf, i * 8, oe)
+        store_ptr(dst, (lo + i) * 8, ne)
+        i += 1
+    i = 0
+    while i < span:
+        decref(load_ptr(old_buf, i * 8), tid)
+        i += 1
+    return 1
+
+
+@mir_fn
+def ll_list_reverse_prefix(lst: ptr, k: i64, tstate: ptr) -> i32:
+    if unlikely(k < 0):
+        return 0
+    st_fast: bool_ = (
+        load_u8(lst, OB_MUTEX_OFF) == u8(0)
+        and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
+    )
+    if not st_fast:
+        if unlikely(not mutex_trylock(lst + OB_MUTEX_OFF)):
+            return 0
+    l_obj = PyList(lst)
+    n: i64 = l_obj.ob_size
+    if unlikely(k >= n):
+        if not st_fast:
+            mutex_unlock(lst + OB_MUTEX_OFF)
+        return 0
+    items: ptr = l_obj.ob_item
+    lo: i64 = 0
+    hi: i64 = k
+    while lo < hi:
+        a: ptr = load_ptr(items, lo * 8)
+        b_e: ptr = load_ptr(items, hi * 8)
+        store_ptr(items, lo * 8, b_e)
+        store_ptr(items, hi * 8, a)
+        lo += 1
+        hi -= 1
+    if not st_fast:
+        mutex_unlock(lst + OB_MUTEX_OFF)
+    return 1
+
+
+@mir_fn
 def ll_list_repeat(lst: ptr, n: i64, tid: u64) -> ptr:
     l_obj = PyList(lst)
     if unlikely(l_obj.ob_type != LIST_TYPE_ADDR):
@@ -543,10 +824,11 @@ def paal_unpack_list(lst: ptr, n: i64, out: ptr) -> i32:
 def ll_unpack_list(lst: ptr, n: i64, out: ptr, tid: u64) -> i32:
     l_obj = PyList(lst)
     if (
-            l_obj.ob_ref_local == u32(1)
-            and l_obj.ob_tid == tid
-            and l_obj.ob_ref_shared == 0
-            and load_u8(lst, OB_MUTEX_OFF) == u8(0)
+            load_u8(lst, OB_MUTEX_OFF) == u8(0)
+            and (
+                load_ptr(INTERP_THREADS_HEAD_ADDR) == load_ptr(ST_HEAD_ADDR)
+                or (l_obj.ob_ref_local == u32(1) and l_obj.ob_tid == tid and l_obj.ob_ref_shared == 0)
+            )
     ):
         if unlikely(l_obj.ob_size != n):
             return 0
@@ -713,6 +995,21 @@ def paal_array_set_int(arr: ptr, idx: i64, val: i64) -> i32:
             elif ch == CH_q and isz == SIZEOF_LONGLONG:
                 store_i64(buf, idx * 8, val)
                 ok = 1
+            elif ch == CH_B and isz == 1 and val >= 0 and val <= 255:
+                store_u8(buf, idx, u8(val))
+                ok = 1
+            elif ch == CH_b and isz == 1 and val >= -128 and val <= 127:
+                store_i8(buf, idx, i8(val))
+                ok = 1
+            elif ch == CH_H and isz == SIZEOF_SHORT and val >= 0 and val <= 65535:
+                store_u16(buf, idx * SIZEOF_SHORT, u16(val))
+                ok = 1
+            elif ch == CH_h and isz == SIZEOF_SHORT and val >= -32768 and val <= 32767:
+                store_i16(buf, idx * SIZEOF_SHORT, i16(val))
+                ok = 1
+            elif ch == CH_I and isz == SIZEOF_INT and val >= 0 and val <= 4294967295:
+                store_u32(buf, idx * SIZEOF_INT, u32(val))
+                ok = 1
             elif ch == CH_d and isz == 8:
                 store_f64(buf, idx * 8, f64(val))
                 ok = 1
@@ -731,6 +1028,10 @@ def register(reg: StubRegistry) -> None:
     reg.register('paal_bytes_eq', paal_bytes_eq)
     reg.register('paal_bytes_concat', paal_bytes_concat)
     reg.register('paal_list_slice', paal_list_slice)
+    reg.register('ll_list_slice', ll_list_slice)
+    reg.register('ll_list_slice_step', ll_list_slice_step)
+    reg.register('ll_list_store_slice', ll_list_store_slice)
+    reg.register('ll_list_reverse_prefix', ll_list_reverse_prefix)
     reg.register('ll_list_repeat', ll_list_repeat)
     reg.register('paal_list_extend_seq', paal_list_extend_seq)
     reg.register('paal_list_viter_next', paal_list_viter_next)

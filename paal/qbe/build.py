@@ -138,7 +138,7 @@ _OSTORED = int(O.stored)
 _OVASTART = int(O.vastart)
 _OSTLRL = int(O.stlrl)
 _OLDARL = int(O.ldarl)
-_OCASB = int(O.casb)
+_OSQRTD = int(O.sqrtd)
 _NPUBOP = int(NPUBOP)
 
 
@@ -453,7 +453,7 @@ class Builder:
                 k, _ = self._cls(dst.cls)
             else:
                 k = kk
-        if not (0 < op < _NPUBOP or _OLDARL <= op <= _OCASB):
+        if not (0 < op < _NPUBOP or _OLDARL <= op <= _OSQRTD):
             self.err('invalid instruction')
         if op == _OVASTART and not self._curf.vararg:
             self.err('cannot use vastart in non-variadic function')

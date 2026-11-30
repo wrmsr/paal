@@ -369,6 +369,7 @@ def _add_sse(b: _Builder) -> None:
         ('subss', f3, 0x5c), ('subsd', f2, 0x5c),
         ('mulss', f3, 0x59), ('mulsd', f2, 0x59),
         ('divss', f3, 0x5e), ('divsd', f2, 0x5e),
+        ('sqrtsd', f2, 0x51),
     ):
         b.add(mn, (0x0f, op), (_rm(*x), _reg(*x)), prefixes=pfx)
     b.add('xorps', (0x0f, 0x57), (_rm(*x), _reg(*x)))

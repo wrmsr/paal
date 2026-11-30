@@ -267,6 +267,7 @@ def _selkind(op: int) -> int:
             O.swtof,
             O.sltof,
             O.exts,
+            O.sqrtd,
             O.truncd,
             O.cast,
     ) or is_xsel(op) or is_ext(op):

@@ -472,6 +472,25 @@ def _back_edge(e: Emitter, op: BackEdge) -> MirValue | None:
 
     b.block(slow, cold=True)
     b.store(PERIODIC_EVERY, e.trips, ty=Ty.L)
+    if e.frameless is not None:
+        leave_lbl = e.leave(state)
+        brk_ok, mon_chk, mon_ok = e.cont(cold=True), e.cont(cold=True), e.cont(cold=True)
+        b.jnz(b.cmp('cnel', breaker, e.entry_breaker, ty=Ty.W), leave_lbl, brk_ok)
+        b.block(brk_ok, cold=True)
+        mon = b.load(b.copy(id(e.code) + _OBJ.code_monitoring_offset), ty=Ty.L)
+        b.jnz(b.cmp('ceql', mon, 0, ty=Ty.W), mon_ok, mon_chk)
+        b.block(mon_chk, cold=True)
+        tools = b.add(mon, _OBJ.monitoring_local_tools_offset)
+        b.jnz(
+            b.cmp('ceql', b.or_(b.load(tools, ty=Ty.L), b.load(b.add(tools, 3), ty=Ty.L)), 0, ty=Ty.W),
+            mon_ok,
+            leave_lbl,
+        )
+        b.block(mon_ok, cold=True)
+        e.emit_deps_cold_check(leave_lbl)
+        b.jmp(cont)
+        b.block(cont)
+        return None
     if state.callee is not None:
         e.callee_periodic(instr, state, cont)
         b.block(cont)

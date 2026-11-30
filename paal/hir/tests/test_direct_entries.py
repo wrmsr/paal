@@ -973,3 +973,161 @@ def caller_fn(n):
         for t in threads:
             t.join()
         assert not wrong, wrong[:5]
+
+
+def test_frameless_direct_entries_deopt_raise_finalizer_and_threads() -> None:
+    """
+    Frameless register-passing entries (`fast_frameless_entry`, paal.hir.lowering.frameless): zero
+    `_PyInterpreterFrame` on the hot path, with lazy cold-path frame materialization on guard miss,
+    `Raise`, cold `Raise` blocks, `Release` finalizers, `IsInstance`, `CallRecord`, monitoring, and
+    multithreaded calls.
+    """
+
+    src = """
+import dataclasses
+import sys
+
+
+@dataclasses.dataclass
+class Vec:
+    x: float
+    y: float
+
+
+class Box:
+    def __init__(self, v):
+        self.v = v
+
+
+def fact(n, acc=1):
+    if n <= 1:
+        return acc
+    return fact(n - 1, acc * n)
+
+
+def drive_fact(n, acc=1):
+    return fact(n, acc)
+
+
+def checked_add(a, b):
+    assert isinstance(a, Vec)
+    if b < 0:
+        raise ValueError(b)
+    return Vec(a.x + b, a.y + b)
+
+
+def call_checked(a, b, depth):
+    if depth == 0:
+        return checked_add(a, b)
+    return call_checked(a, b, depth - 1)
+
+
+def overwrite_rec(b, x, n):
+    if n == 0:
+        b.v = x
+        return x
+    return overwrite_rec(b, x, n - 1)
+"""
+    ns: dict = {}
+    exec(compile(src, '<frameless-test>', 'exec'), ns)  # noqa: S102
+    vec_cls = ns['Vec']
+    box_cls = ns['Box']
+    fact = ns['fact']
+    drive_fact = ns['drive_fact']
+    checked_add = ns['checked_add']
+    call_checked = ns['call_checked']
+    overwrite_rec = ns['overwrite_rec']
+
+    seen_frames: list[list[str]] = []
+
+    class Final:
+        def __del__(self):
+            f: object = sys._getframe(1)
+            names: list[str] = []
+            while isinstance(f, type(sys._getframe())) and len(names) < 8:
+                names.append(f.f_code.co_name)
+                f = f.f_back
+            seen_frames.append(names)
+
+    with _session():
+        for fn, args in (
+                (drive_fact, (10,)),
+                (checked_add, (vec_cls(1.0, 2.0), 3.0)),
+                (call_checked, (vec_cls(1.0, 2.0), 3.0, 6)),
+                (overwrite_rec, (box_cls(1), 2, 5)),
+        ):
+            drive(fn, [args])
+            for _ in range(40):
+                fn(*args)
+        assert wait_jit_idle()
+
+        for fn in (fact, checked_add, overwrite_rec):
+            md = paal.get_compiled_metadata(fn.__code__)
+            assert md is not None and md.get('frameless_offset') is not None, (fn.__name__, md)
+
+        # 1. Hot path + default-arg CallBound + recursive guard-miss deopt (float acc).
+        assert drive_fact(10) == 3628800
+        assert drive_fact(6, 1.5) == 1080.0
+
+        # 2. Cold IsInstance + CallRecord + Raise traceback through recursive frameless chain.
+        v = call_checked(vec_cls(1.0, 2.0), 3.5, 6)
+        assert v == vec_cls(4.5, 5.5)
+        with pytest.raises(ValueError, match='-7') as exc_info:
+            call_checked(vec_cls(1.0, 2.0), -7, 6)
+        tb_names: list[str] = []
+        tb = exc_info.value.__traceback__
+        while tb is not None:
+            tb_names.append(tb.tb_frame.f_code.co_name)
+            tb = tb.tb_next
+        assert tb_names[-1] == 'checked_add'
+        assert tb_names.count('call_checked') == 7, tb_names
+
+        with pytest.raises(AssertionError) as assert_info:
+            call_checked(123, 1.0, 6)
+        tb2_names: list[str] = []
+        tb2 = assert_info.value.__traceback__
+        while tb2 is not None:
+            tb2_names.append(tb2.tb_frame.f_code.co_name)
+            tb2 = tb2.tb_next
+        assert tb2_names[-1] == 'checked_add'
+        assert tb2_names.count('call_checked') == 7, tb2_names
+
+        # 3. Release finalizer inside recursive frameless chain sees exact full frame stack.
+        b_fin = box_cls(Final())
+        seen_frames.clear()
+        assert overwrite_rec(b_fin, 99, 5) == 99
+        assert b_fin.v == 99
+        assert seen_frames and seen_frames[0][:6] == ['overwrite_rec'] * 6, seen_frames
+
+        # 4. Global monitoring intercepts frameless callees cleanly.
+        mon = sys.monitoring
+        tool = mon.PROFILER_ID
+        seen_starts: list[str] = []
+        mon.use_tool_id(tool, 'paal-frameless-mon')
+        try:
+            mon.register_callback(tool, mon.events.PY_START, lambda code, off: seen_starts.append(code.co_name))
+            mon.set_events(tool, mon.events.PY_START)
+            assert drive_fact(5) == 120
+            assert 'fact' in seen_starts, seen_starts
+        finally:
+            mon.set_events(tool, 0)
+            mon.register_callback(tool, mon.events.PY_START, None)
+            mon.free_tool_id(tool)
+
+        # 5. Concurrent multithreaded execution through frameless entries.
+        wrong: list = []
+
+        def worker(k: int) -> None:
+            for i in range(400):
+                if drive_fact(8) != 40320:
+                    wrong.append(('fact', k, i))
+                out = call_checked(vec_cls(float(k), float(i)), 1.0, 6)
+                if out != vec_cls(float(k) + 1.0, float(i) + 1.0):
+                    wrong.append(('vec', k, i, out))
+
+        threads = [threading.Thread(target=worker, args=(k,)) for k in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert not wrong, wrong[:5]

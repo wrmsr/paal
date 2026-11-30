@@ -34,6 +34,22 @@ paal_abc_setup(
 uintptr_t
 paal_abc_counter_addr(void);
 
+// Shared ABC / _SpecialGenericAlias setup state read directly by pure-Python MIR stubs (`paal/ll/typechecks.py`).
+struct PaalAbcSgaState {
+    PyTypeObject *abc_meta;          // release-stored once initialized
+    uint32_t abc_meta_version;
+    uint32_t sga_version;
+    PyObject *abc_check;             // _abc._abc_instancecheck
+    PyObject *abc_instcheck_fn;      // ABCMeta.__instancecheck__
+    PyObject *abc_subcheck_fn;       // ABCMeta.__subclasscheck__
+    uint64_t *abc_counter;           // &_abcmodule_state.abc_invalidation_counter
+    PyTypeObject *sga_type;          // release-stored once initialized
+    Py_ssize_t sga_origin_idx;       // -1 if not inline values
+};
+
+uintptr_t
+paal_abc_sga_state_addr(void);
+
 bool
 paal_sga_setup(PyTypeObject *sga_type, unsigned int version);
 

@@ -504,6 +504,12 @@ def paal_int_bitop(kind: i32, a: ptr, b: ptr) -> ptr:
         if uok:
             return box_u64_fast(ures)
 
+    if kind == 0:
+        if try_int64(a, buf_a) and try_uint64(b, buf_b):
+            return box_u64_fast(u64(load_i64(buf_a)) & load_u64(buf_b))
+        if try_uint64(a, buf_a) and try_int64(b, buf_b):
+            return box_u64_fast(load_u64(buf_a) & u64(load_i64(buf_b)))
+
     fn: ptr = NULL
     if kind == 0:
         fn = load_ptr(LONG_TP_AS_NUMBER, NB_AND_OFF)

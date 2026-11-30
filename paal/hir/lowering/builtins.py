@@ -10,9 +10,10 @@ from ...ll import emit_inline
 from ...ll.ints import i64_bit_count as _ll_i64_bit_count
 from ...ll.ints import i64_bit_length as _ll_i64_bit_length
 from ...ll.seqs import bytes_item_inline as _ll_bytes_item_inline
-from ...ll.seqs import list_append_unique_inline as _ll_list_append_unique_inline
+from ...ll.seqs import list_append_local_inline as _ll_list_append_local_inline
 from ...ll.seqs import list_item_fast_inline as _ll_list_item_fast_inline
-from ...ll.seqs import list_store_unique_inline as _ll_list_store_unique_inline
+from ...ll.seqs import list_store_local_inline as _ll_list_store_local_inline
+from ...ll.seqs import str_item_fast_inline as _ll_str_item_fast_inline
 from ...ll.seqs import tuple_item_inline as _ll_tuple_item_inline
 from ...ll.types import MTYPES as _LL_MTYPES
 from ...mir.nodes import Const as MirConst
@@ -35,6 +36,7 @@ from ..ir.ops import BytesEqual
 from ..ir.ops import BytesItem
 from ..ir.ops import Const
 from ..ir.ops import Contains
+from ..ir.ops import ContainsListInt
 from ..ir.ops import CopyFreeVars
 from ..ir.ops import DictGet
 from ..ir.ops import DictItem
@@ -57,7 +59,9 @@ from ..ir.ops import Length
 from ..ir.ops import ListAppend
 from ..ir.ops import ListExtend
 from ..ir.ops import ListRepeat
+from ..ir.ops import ListReversePrefix
 from ..ir.ops import ListSlice
+from ..ir.ops import ListSliceStep
 from ..ir.ops import MakeGen1
 from ..ir.ops import Null
 from ..ir.ops import SetAdd
@@ -69,6 +73,7 @@ from ..ir.ops import StoreArrayDouble
 from ..ir.ops import StoreArrayInt
 from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreListInt
+from ..ir.ops import StoreListSlice
 from ..ir.ops import StrConcat
 from ..ir.ops import StrEqual
 from ..ir.ops import StrSlice
@@ -194,12 +199,14 @@ def _tuple2_eq(e: Emitter, op: Tuple2Eq) -> MirValue | None:
 def _list_slice(e: Emitter, op: ListSlice) -> MirValue | None:
     b = e.b
     res = check.not_none(b.call(
-        e.helper('paal_list_slice'),
+        e.helper('ll_list_slice'),
         [
             (Ty.L, e.obj(op.args[0])),
             (Ty.L, e.val(op.args[1])),
             (Ty.L, e.val(op.args[2])),
             (Ty.W, MirConst(op.none_mask)),
+            (Ty.L, e.tstate),
+            (Ty.L, e.tid),
         ],
         ty=Ty.L,
     ))
@@ -207,6 +214,62 @@ def _list_slice(e: Emitter, op: ListSlice) -> MirValue | None:
     b.jnz_nonnull(res, ok, e.oom())
     b.block(ok)
     return b.sr_steal(res)
+
+
+@lowers(ListSliceStep)
+def _list_slice_step(e: Emitter, op: ListSliceStep) -> MirValue | None:
+    b = e.b
+    res = check.not_none(b.call(
+        e.helper('ll_list_slice_step'),
+        [
+            (Ty.L, e.obj(op.args[0])),
+            (Ty.L, e.val(op.args[1])),
+            (Ty.L, e.val(op.args[2])),
+            (Ty.L, e.val(op.args[3])),
+            (Ty.W, MirConst(op.none_mask)),
+            (Ty.L, e.tstate),
+            (Ty.L, e.tid),
+        ],
+        ty=Ty.L,
+    ))
+    e.must(b.cmp('cnel', res, 0, ty=Ty.W), check.not_none(op.state))
+    return b.sr_steal(res)
+
+
+@lowers(StoreListSlice)
+def _store_list_slice(e: Emitter, op: StoreListSlice) -> MirValue | None:
+    b = e.b
+    ok = check.not_none(b.call(
+        e.helper('ll_list_store_slice'),
+        [
+            (Ty.L, e.obj(op.args[0])),
+            (Ty.L, e.val(op.args[1])),
+            (Ty.L, e.val(op.args[2])),
+            (Ty.W, MirConst(op.none_mask)),
+            (Ty.L, e.obj(op.args[3])),
+            (Ty.L, e.tstate),
+            (Ty.L, e.tid),
+        ],
+        ty=Ty.W,
+    ))
+    e.must(ok, check.not_none(op.state))
+    return None
+
+
+@lowers(ListReversePrefix)
+def _list_reverse_prefix(e: Emitter, op: ListReversePrefix) -> MirValue | None:
+    b = e.b
+    ok = check.not_none(b.call(
+        e.helper('ll_list_reverse_prefix'),
+        [
+            (Ty.L, e.obj(op.args[0])),
+            (Ty.L, e.val(op.args[1])),
+            (Ty.L, e.tstate),
+        ],
+        ty=Ty.W,
+    ))
+    e.must(ok, check.not_none(op.state))
+    return None
 
 
 @lowers(StrEqual)
@@ -543,8 +606,78 @@ def _contains(e: Emitter, op: Contains) -> MirValue | None:
             return b.load(home, ty=Ty.W)
         rc = check.not_none(b.call(e.helper('paal_contains_str'), [(Ty.L, haystack), (Ty.L, needle)], ty=Ty.W))
     elif op.kind is frozenset:
+        if (
+                isinstance(haystack_v, Const) and type(haystack_v.obj) is frozenset and
+                all(type(c) is str and len(c) == 1 and ord(c) < 128 for c in haystack_v.obj)
+        ):
+            lo_mask = 0
+            hi_mask = 0
+            for c in haystack_v.obj:
+                oc = ord(c)
+                if oc < 64:
+                    lo_mask |= 1 << oc
+                else:
+                    hi_mask |= 1 << (oc - 64)
+            # 128-bit compile-time ASCII bitmask for constant frozenset of 1-char ASCII strings:
+            # exact `str` with len != 1 or non-ASCII is guaranteed False (zero C call!).
+            home = e.meet_w
+            check_len, check_ascii, fast, done = e.cont(), e.cont(), e.cont(), e.cont()
+            b.store(MirConst(1 if op.negate else 0), home, ty=Ty.W)
+            if op.key_type is str or needle_v.type is str:
+                b.jmp(check_len)
+            else:
+                slow = e.cont(cold=True)
+                ntp = b.load(b.add(needle, _OBJ.ob_type_offset), ty=Ty.L)
+                b.jnz(b.cmp('ceql', ntp, _OBJ.unicode_type_addr, ty=Ty.W), check_len, slow)
+                b.block(slow, cold=True)
+                rc_s = check.not_none(b.call(
+                    e.helper('PySet_Contains'), [(Ty.L, haystack), (Ty.L, needle)], ty=Ty.W))
+                b.store(b.cmp('ceqw' if op.negate else 'cnew', rc_s, 0, ty=Ty.W), home, ty=Ty.W)
+                b.jmp(done)
+            b.block(check_len)
+            nlen = b.load(b.add(needle, _OBJ.unicode_length_offset), ty=Ty.L)
+            b.jnz(b.cmp('ceql', nlen, 1, ty=Ty.W), check_ascii, done)
+            b.block(check_ascii)
+            b.jnz(_is_compact_ascii(e, needle), fast, done)
+            b.block(fast)
+            if lo_mask != 0 or hi_mask != 0:
+                ch = b.load(b.add(needle, _OBJ.ascii_object_size), ty=Ty.W, op='loadub')
+                if hi_mask == 0:
+                    in_lo = e.cont()
+                    b.jnz(b.cmp('cultw', ch, 64, ty=Ty.W), in_lo, done)
+                    b.block(in_lo)
+                    bit = b.and_(b.shr(b.copy(_i64(lo_mask)), ch), 1)
+                    b.store(b.cmp('ceql' if op.negate else 'cnel', bit, 0, ty=Ty.W), home, ty=Ty.W)
+                    b.jmp(done)
+                elif lo_mask == 0:
+                    in_hi = e.cont()
+                    b.jnz(b.cmp('cugew', ch, 64, ty=Ty.W), in_hi, done)
+                    b.block(in_hi)
+                    bit = b.and_(b.shr(b.copy(_i64(hi_mask)), b.sub(ch, 64, ty=Ty.W)), 1)
+                    b.store(b.cmp('ceql' if op.negate else 'cnel', bit, 0, ty=Ty.W), home, ty=Ty.W)
+                    b.jmp(done)
+                else:
+                    in_lo, in_hi = e.cont(), e.cont()
+                    b.jnz(b.cmp('cultw', ch, 64, ty=Ty.W), in_lo, in_hi)
+                    b.block(in_lo)
+                    bit_lo = b.and_(b.shr(b.copy(_i64(lo_mask)), ch), 1)
+                    b.store(b.cmp('ceql' if op.negate else 'cnel', bit_lo, 0, ty=Ty.W), home, ty=Ty.W)
+                    b.jmp(done)
+                    b.block(in_hi)
+                    bit_hi = b.and_(b.shr(b.copy(_i64(hi_mask)), b.sub(ch, 64, ty=Ty.W)), 1)
+                    b.store(b.cmp('ceql' if op.negate else 'cnel', bit_hi, 0, ty=Ty.W), home, ty=Ty.W)
+                    b.jmp(done)
+            else:
+                b.jmp(done)
+            b.block(done)
+            return b.load(home, ty=Ty.W)
         rc = check.not_none(b.call(
-            e.helper('PySet_Contains'), [(Ty.L, haystack), (Ty.L, needle)], ty=Ty.W))
+            e.helper('ll_contains_pure'), [(Ty.L, haystack), (Ty.L, needle), (Ty.L, e.tid)], ty=Ty.W))
+        e.must(b.cmp('csgew', rc, 0, ty=Ty.W), check.not_none(op.state))
+    elif op.kind is list:
+        rc = check.not_none(b.call(
+            e.helper('ll_contains_list_pure'), [(Ty.L, haystack), (Ty.L, needle), (Ty.L, e.tstate)], ty=Ty.W))
+        e.must(b.cmp('csgew', rc, 0, ty=Ty.W), check.not_none(op.state))
     elif op.kind is dict:
         kh = _const_key_hash(needle_v)
         if kh is not None:
@@ -570,6 +703,18 @@ def _contains(e: Emitter, op: Contains) -> MirValue | None:
     return b.cmp('ceqw' if op.negate else 'cnew', rc, 0, ty=Ty.W)
 
 
+@lowers(ContainsListInt)
+def _contains_list_int(e: Emitter, op: ContainsListInt) -> MirValue | None:
+    b = e.b
+    rc = check.not_none(b.call(
+        e.helper('ll_contains_list_int'),
+        [(Ty.L, e.obj(op.args[1])), (Ty.L, e.val(op.args[0])), (Ty.L, e.tstate)],
+        ty=Ty.W,
+    ))
+    e.must(b.cmp('csgew', rc, 0, ty=Ty.W), check.not_none(op.state))
+    return b.cmp('ceqw' if op.negate else 'cnew', rc, 0, ty=Ty.W)
+
+
 @lowers(Item)
 def _item(e: Emitter, op: Item) -> MirValue | None:
     b = e.b
@@ -586,25 +731,29 @@ def _item(e: Emitter, op: Item) -> MirValue | None:
         e.must(b.cmp('cnel', item, 0, ty=Ty.W), check.not_none(op.state))
         return b.sr_new(item)
     if op.kind is str:
-        # Inline compact-ASCII fast path: 0 <= idx < length and compact ASCII -> immortal ASCII singleton.
-        home = e.meet
-        check_ascii, fast, slow, done = e.cont(), e.cont(), e.cont(cold=True), e.cont()
-        length = b.load(b.add(obj, _OBJ.unicode_length_offset), ty=Ty.L)
-        b.jnz(b.cmp('cultl', idx, length, ty=Ty.W), check_ascii, slow)
-        b.block(check_ascii)
-        b.jnz(_is_compact_ascii(e, obj), fast, slow)
-        b.block(fast)
-        ch = b.load(b.add(b.add(obj, _OBJ.ascii_object_size), idx), ty=Ty.L, op='loadub')
-        singleton = b.add(_OBJ.ascii_strings_addr, b.mul(ch, _OBJ.ascii_strings_stride))
-        b.store(b.or_(singleton, _OBJ.stackref_tag_deferred), home, ty=Ty.L)
-        b.jmp(done)
+        # Inline compact 1/2/4-byte fast path: 0 <= idx < length and ch < 128 -> immortal ASCII singleton.
+        fast_item = check.not_none(emit_inline(
+            _ll_str_item_fast_inline,
+            b,
+            {},
+            [(obj, _LL_MTYPES['ptr']), (idx, _LL_MTYPES['i64'])],
+            arch=e.arch,
+            label_prefix=e.cont(),
+        ))
+        fast_sr = b.or_(fast_item, _OBJ.stackref_tag_deferred)
+        fast_blk = check.not_none(b.cur_block).label
+        done, slow = e.cont(), e.cont(cold=True)
+        b.jnz_nonnull(fast_item, done, slow)
         b.block(slow, cold=True)
         item = check.not_none(b.call(e.helper('paal_str_item'), [(Ty.L, obj), (Ty.L, idx)], ty=Ty.L))
         e.must(b.cmp('cnel', item, 0, ty=Ty.W), check.not_none(op.state))
-        b.store(b.sr_steal(item), home, ty=Ty.L)
+        slow_sr = b.sr_steal(item)
+        slow_blk = check.not_none(b.cur_block).label
         b.jmp(done)
         b.block(done)
-        return b.load(home, ty=Ty.L)
+        out = b.tmp()
+        b.emit(MirPhi(out, Ty.L, ((fast_blk, fast_sr), (slow_blk, slow_sr))))
+        return out
     check.state(op.kind is list)
     if not e.inline_fast:
         item = check.not_none(b.call(
@@ -615,7 +764,12 @@ def _item(e: Emitter, op: Item) -> MirValue | None:
         _ll_list_item_fast_inline,
         b,
         {},
-        [(obj, _LL_MTYPES['ptr']), (idx, _LL_MTYPES['i64']), (e.tid, _LL_MTYPES['u64'])],
+        [
+            (obj, _LL_MTYPES['ptr']),
+            (idx, _LL_MTYPES['i64']),
+            (e.tstate, _LL_MTYPES['ptr']),
+            (e.tid, _LL_MTYPES['u64']),
+        ],
         arch=e.arch,
         label_prefix=e.cont(),
     ))
@@ -1079,10 +1233,15 @@ def _list_append(e: Emitter, op: ListAppend) -> MirValue | None:
         b.block(ok)
         return None
     fast_ok = check.not_none(emit_inline(
-        _ll_list_append_unique_inline,
+        _ll_list_append_local_inline,
         b,
         {},
-        [(lst_o, _LL_MTYPES['ptr']), (item_sr, _LL_MTYPES['sr']), (e.tid, _LL_MTYPES['u64'])],
+        [
+            (lst_o, _LL_MTYPES['ptr']),
+            (item_sr, _LL_MTYPES['sr']),
+            (e.tstate, _LL_MTYPES['ptr']),
+            (e.tid, _LL_MTYPES['u64']),
+        ],
         arch=e.arch,
         label_prefix=e.cont(),
     ))
@@ -1131,13 +1290,14 @@ def _store_list_int(e: Emitter, op: StoreListInt) -> MirValue | None:
         e.must(b.cmp('cnel', old, 0, ty=Ty.W), check.not_none(op.state))
         return b.sr_steal(old)
     fast_old = check.not_none(emit_inline(
-        _ll_list_store_unique_inline,
+        _ll_list_store_local_inline,
         b,
         {},
         [
             (lst_o, _LL_MTYPES['ptr']),
             (idx_v, _LL_MTYPES['i64']),
             (val_sr, _LL_MTYPES['sr']),
+            (e.tstate, _LL_MTYPES['ptr']),
             (e.tid, _LL_MTYPES['u64']),
         ],
         arch=e.arch,
@@ -1216,12 +1376,42 @@ def _tuple_item(e: Emitter, op: TupleItem) -> MirValue | None:
 @lowers(UnpackList)
 def _unpack_list(e: Emitter, op: UnpackList) -> MirValue | None:
     b = e.b
+    lst = e.obj(op.args[0])
+    state = check.not_none(op.state)
+    if not e.inline_fast or op.size > 4:
+        ok = check.not_none(b.call(
+            e.helper('ll_unpack_list'),
+            [(Ty.L, lst), (Ty.L, MirConst(op.size)), (Ty.L, e.scratch), (Ty.L, e.tid)],
+            ty=Ty.W,
+        ))
+        e.must(ok, state)
+        return None
+    miss = e.leave(state)
+    chk_st, fast, slow, done = e.cont(), e.cont(), e.cont(cold=True), e.cont()
+    mtx = b.load(b.add(lst, _LL['ob_mutex_offset']), ty=Ty.W, op='loadub')
+    b.jnz(b.cmp('ceqw', mtx, 0, ty=Ty.W), chk_st, slow)
+    b.block(chk_st)
+    hd = b.load(MirConst(_LL['interp_threads_head_addr']), ty=Ty.L)
+    st = b.load(MirConst(_LL['st_head_addr']), ty=Ty.L)
+    b.jnz(b.cmp('ceql', hd, st, ty=Ty.W), fast, slow)
+    b.block(fast)
+    sz = b.load(b.add(lst, _OBJ.var_size_offset), ty=Ty.L)
+    sz_ok = e.cont()
+    b.jnz(b.cmp('ceql', sz, op.size, ty=Ty.W), sz_ok, miss)
+    b.block(sz_ok)
+    items = b.load(b.add(lst, _OBJ.list_items_offset), ty=Ty.L)
+    for o in range(op.size):
+        elem = b.load(b.add(items, (op.size - 1 - o) * 8), ty=Ty.L)
+        b.store(b.sr_new(elem), b.add(e.scratch, o * 8), ty=Ty.L)
+    b.jmp(done)
+    b.block(slow, cold=True)
     ok = check.not_none(b.call(
         e.helper('ll_unpack_list'),
-        [(Ty.L, e.obj(op.args[0])), (Ty.L, MirConst(op.size)), (Ty.L, e.scratch), (Ty.L, e.tid)],
+        [(Ty.L, lst), (Ty.L, MirConst(op.size)), (Ty.L, e.scratch), (Ty.L, e.tid)],
         ty=Ty.W,
     ))
-    e.must(ok, check.not_none(op.state))
+    b.jnz(ok, done, miss)
+    b.block(done)
     return None
 
 
@@ -1250,7 +1440,9 @@ def _alloc_instance(e: Emitter, op: AllocInstance) -> MirValue | None:
     ok, err = e.cont(), e.cont(cold=True)
     b.jnz_nonnull(obj, ok, err)
     b.block(err, cold=True)
-    if state.callee is not None:
+    if e.frameless is not None:
+        e.emit_frameless_throw(op.instr, state)
+    elif state.callee is not None:
         e.emit_pure_callee_raised(op.instr, state)
     else:
         exc = check.not_none(b.call(e.helper('PyErr_GetRaisedException'), [], ty=Ty.L))

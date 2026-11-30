@@ -7,6 +7,7 @@ Replaces 24 C++ helpers in `paal/_rt/helpers.cc`.
 import sys
 
 from .compiler import StubRegistry
+from .layouts import FLOAT
 from .layouts import LL
 from .layouts import LONG
 from .layouts import OBJ
@@ -23,6 +24,7 @@ from .layouts import PyVarObj
 from .runtime import paal_sr_as_object_steal
 from .runtime import paal_sr_close
 from .types import NULL
+from .types import atomic_load_u64_acquire
 from .types import bool_
 from .types import cpy
 from .types import cstr
@@ -30,18 +32,25 @@ from .types import f64
 from .types import f64_bits
 from .types import i32
 from .types import i64
+from .types import likely
+from .types import load_i64
 from .types import load_ptr
 from .types import load_sr
+from .types import load_u64
 from .types import mir_fn
+from .types import mir_inline
 from .types import ptr
 from .types import sr
 from .types import sr_as_obj_borrow
 from .types import sr_as_obj_steal
 from .types import sr_steal
-from .types import sr_xclose
 from .types import stack_alloc
+from .types import store_f64
+from .types import store_i64
 from .types import store_ptr
 from .types import store_sr
+from .types import store_u32
+from .types import store_u64
 from .types import stub_call
 from .types import u32
 from .types import u64
@@ -95,6 +104,17 @@ STACKREF_TAG_DEFERRED: int = OBJ.stackref_tag_deferred
 LONG_BOTH_COMPACT_LIMIT: int = LONG['both_compact_limit']
 LONG_THREE_DIGIT_LIMIT: int = 3 * (LONG_BOTH_COMPACT_LIMIT // 2)
 LONG_SIGN_MASK: int = LONG['sign_mask']
+LONG_TAG_OFF: int = LONG['tag_offset']
+LONG_DIGIT_OFF: int = LONG['digit_offset']
+FLOAT_FVAL_OFF: int = FLOAT['fval_offset']
+OB_REF_SHARED_OFF: int = OBJ.ob_ref_shared_offset
+
+TSTATE_FREELISTS_FLOATS_OFF: int = LL['tstate_freelists_floats_offset']
+TSTATE_FREELISTS_INTS_OFF: int = LL['tstate_freelists_ints_offset']
+FREELIST_SIZE_OFF: int = LL['freelist_size_offset']
+FLOATS_MAXFREELIST: int = LL['floats_maxfreelist']
+INTS_MAXFREELIST: int = LL['ints_maxfreelist']
+REF_TRACER_FUNC_ADDR: int = LL['ref_tracer_func_addr']
 
 SMALL_INT_ZERO_ADDR: int = OBJ.small_int_zero_addr
 SMALL_INT_STRIDE: int = OBJ.small_int_stride
@@ -376,7 +396,7 @@ def paal_make_rev_iter_steal(seq_ref: sr, idx: i64) -> ptr:
 
 
 @mir_fn
-def ll_local_int(slot: ptr, value: i64, tid: u64) -> None:
+def ll_local_int(slot: ptr, value: i64, tstate: ptr, tid: u64) -> None:
     cur: sr = load_sr(slot)
     if cur != STACKREF_NULL:
         obj: ptr = sr_as_obj_borrow(cur)
@@ -393,30 +413,37 @@ def ll_local_int(slot: ptr, value: i64, tid: u64) -> None:
                 sign2: i64 = 1 - i64(tag & LONG_SIGN_MASK)
                 if sign2 * mag == value:
                     return
-    boxed: ptr = NULL
+    new_sr: sr = STACKREF_NULL
     if u64(value + SMALL_INT_NEG) < u64(SMALL_INT_SPAN):
-        boxed = SMALL_INT_ZERO_ADDR + value * SMALL_INT_STRIDE
+        new_sr = sr(u64(SMALL_INT_ZERO_ADDR + value * SMALL_INT_STRIDE) | u64(STACKREF_TAG_DEFERRED))
     else:
-        boxed = cpy.PyLong_FromSsize_t(value)
+        boxed: ptr = box_int_freelist_inline(value, tstate, tid)
         if unlikely(boxed == NULL):
-            cpy.Py_FatalError(cstr('paal: out of memory in compiled code'))
-    store_sr(slot, sr_steal(boxed))
-    sr_xclose(cur, tid)
+            boxed = cpy.PyLong_FromSsize_t(value)
+            if unlikely(boxed == NULL):
+                cpy.Py_FatalError(cstr('paal: out of memory in compiled code'))
+        new_sr = sr_steal(boxed)
+    store_sr(slot, new_sr)
+    if cur != STACKREF_NULL and (u64(cur) & STACKREF_TAG_BITS) == 0:
+        stub_call(ll_decref_fast, tstate, sr_as_obj_borrow(cur), tid)
 
 
 @mir_fn
-def ll_local_float(slot: ptr, value: f64, tid: u64) -> None:
+def ll_local_float(slot: ptr, value: f64, tstate: ptr, tid: u64) -> None:
     cur: sr = load_sr(slot)
     if cur != STACKREF_NULL:
         obj: ptr = sr_as_obj_borrow(cur)
         if PyObj(obj).ob_type == FLOAT_TYPE_ADDR:
             if f64_bits(PyFloat(obj).ob_fval) == f64_bits(value):
                 return
-    boxed: ptr = cpy.PyFloat_FromDouble(value)
+    boxed: ptr = box_float_freelist_inline(value, tstate, tid)
     if unlikely(boxed == NULL):
-        cpy.Py_FatalError(cstr('paal: out of memory in compiled code'))
+        boxed = cpy.PyFloat_FromDouble(value)
+        if unlikely(boxed == NULL):
+            cpy.Py_FatalError(cstr('paal: out of memory in compiled code'))
     store_sr(slot, sr_steal(boxed))
-    sr_xclose(cur, tid)
+    if cur != STACKREF_NULL and (u64(cur) & STACKREF_TAG_BITS) == 0:
+        stub_call(ll_decref_fast, tstate, sr_as_obj_borrow(cur), tid)
 
 
 @mir_fn
@@ -430,16 +457,116 @@ def paal_close_slots(slots: ptr, n: i64) -> None:
         i += 1
 
 
+@mir_inline
+def box_float_freelist_inline(val: f64, tstate: ptr, tid: u64) -> ptr:
+    fl: ptr = tstate + TSTATE_FREELISTS_FLOATS_OFF
+    obj: ptr = load_ptr(fl)
+    if unlikely(obj == NULL or load_ptr(REF_TRACER_FUNC_ADDR) != NULL):
+        return NULL
+    nxt: ptr = load_ptr(obj)
+    store_ptr(fl, nxt)
+    store_i64(fl, FREELIST_SIZE_OFF, load_i64(fl, FREELIST_SIZE_OFF) - 1)
+    store_u64(obj, 0, tid)
+    store_u64(obj, 8, u64(1) << 32)
+    store_i64(obj, 16, 0)
+    store_f64(obj, FLOAT_FVAL_OFF, val)
+    return obj
+
+
+@mir_inline
+def box_int_freelist_inline(val: i64, tstate: ptr, tid: u64) -> ptr:
+    # Caller already handled CPython small ints [-5, 256] (so val != 0). Fast-path 1-digit ints |val| < 2**30.
+    if unlikely(u64(val + 0x3FFFFFFF) > u64(0x7FFFFFFE)):
+        return NULL
+    fl: ptr = tstate + TSTATE_FREELISTS_INTS_OFF
+    obj: ptr = load_ptr(fl)
+    if unlikely(obj == NULL or load_ptr(REF_TRACER_FUNC_ADDR) != NULL):
+        return NULL
+    nxt: ptr = load_ptr(obj)
+    store_ptr(fl, nxt)
+    store_i64(fl, FREELIST_SIZE_OFF, load_i64(fl, FREELIST_SIZE_OFF) - 1)
+    store_u64(obj, 0, tid)
+    store_u64(obj, 8, u64(1) << 32)
+    store_i64(obj, 16, 0)
+    if val < 0:
+        store_u64(obj, LONG_TAG_OFF, u64(10))
+        store_u32(obj, LONG_DIGIT_OFF, u32(-val))
+    else:
+        store_u64(obj, LONG_TAG_OFF, u64(8))
+        store_u32(obj, LONG_DIGIT_OFF, u32(val))
+    return obj
+
+
+@mir_inline
+def _try_push_freelist_zero(obj: ptr, tp: ptr, tstate: ptr) -> bool_:
+    if unlikely(atomic_load_u64_acquire(obj + OB_REF_SHARED_OFF) != u64(0)):
+        return False
+    if unlikely(load_ptr(REF_TRACER_FUNC_ADDR) != NULL):
+        return False
+    if tp == FLOAT_TYPE_ADDR:
+        fl: ptr = tstate + TSTATE_FREELISTS_FLOATS_OFF
+        sz: i64 = load_i64(fl, FREELIST_SIZE_OFF)
+        if likely(u64(sz) < u64(FLOATS_MAXFREELIST)):
+            store_ptr(obj, load_ptr(fl))
+            store_ptr(fl, obj)
+            store_i64(fl, FREELIST_SIZE_OFF, sz + 1)
+            return True
+    elif tp == INT_TYPE_ADDR:
+        tag: u64 = load_u64(obj, LONG_TAG_OFF)
+        if (tag & u64(4)) == u64(0) and tag <= u64(15):
+            fl_i: ptr = tstate + TSTATE_FREELISTS_INTS_OFF
+            sz_i: i64 = load_i64(fl_i, FREELIST_SIZE_OFF)
+            if likely(u64(sz_i) < u64(INTS_MAXFREELIST)):
+                store_ptr(obj, load_ptr(fl_i))
+                store_ptr(fl_i, obj)
+                store_i64(fl_i, FREELIST_SIZE_OFF, sz_i + 1)
+                return True
+    return False
+
+
 @mir_fn
-def ll_close_sr_if_nofin(ref: sr, tid: u64) -> i32:
+def ll_decref_fast(tstate: ptr, obj: ptr, tid: u64) -> None:
+    o = PyObj(obj)
+    local: u32 = o.ob_ref_local
+    if unlikely(local == u32(IMMORTAL_LOCAL)):
+        return
+    if likely(o.ob_tid == tid):
+        new_local: u32 = local - u32(1)
+        if likely(new_local == u32(0)):
+            if _try_push_freelist_zero(obj, o.ob_type, tstate):
+                return
+            o.ob_ref_local = u32(0)
+            cpy._Py_MergeZeroLocalRefcount(obj)  # noqa: SLF001
+            return
+        o.ob_ref_local = new_local
+        return
+    cpy.Py_DecRef(obj)
+
+
+@mir_fn
+def ll_close_sr_if_nofin(ref: sr, tstate: ptr, tid: u64) -> i32:
     if ref == STACKREF_NULL or (u64(ref) & STACKREF_TAG_BITS) != 0:
         return 0
     obj: ptr = sr_as_obj_borrow(ref)
     o = PyObj(obj)
     tp: ptr = o.ob_type
+    if tp == FLOAT_TYPE_ADDR or tp == INT_TYPE_ADDR:  # noqa: SIM109
+        local: u32 = o.ob_ref_local
+        if unlikely(local == u32(IMMORTAL_LOCAL)):
+            return 0
+        if likely(o.ob_tid == tid):
+            new_local: u32 = local - u32(1)
+            if likely(new_local == u32(0)):
+                if _try_push_freelist_zero(obj, tp, tstate):
+                    return 0
+                o.ob_ref_local = u32(0)
+                cpy._Py_MergeZeroLocalRefcount(obj)  # noqa: SLF001
+                return 0
+            o.ob_ref_local = new_local
+            return 0
+        cpy.Py_DecRef(obj)
+        return 0
     if tp in (
-            INT_TYPE_ADDR,
-            FLOAT_TYPE_ADDR,
             UNICODE_TYPE_ADDR,
             BYTES_TYPE_ADDR,
             BYTEARRAY_TYPE_ADDR,
@@ -589,6 +716,7 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_local_int', ll_local_int)
     reg.register('ll_local_float', ll_local_float)
     reg.register('paal_close_slots', paal_close_slots)
+    reg.register('ll_decref_fast', ll_decref_fast)
     reg.register('ll_close_sr_if_nofin', ll_close_sr_if_nofin)
     reg.register('paal_float_pow', paal_float_pow)
     reg.register('paal_binary_slice', paal_binary_slice)

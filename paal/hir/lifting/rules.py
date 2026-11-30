@@ -190,7 +190,9 @@ class Lifting(Abstract):
             rotate_setitem: bool = False,
             discard_result: bool = False,
             guard_self: tuple[Value, type, int] | None = None,
+            guard_other: tuple[type, int] | None = None,
             guard_prop: tuple[object, int, int, int, object] | None = None,
+            forbid_not_implemented: bool = False,
     ) -> bool:
         """
         The body of `func` in place of `instr`, where it is one to splice in: `instr` takes the top `window`

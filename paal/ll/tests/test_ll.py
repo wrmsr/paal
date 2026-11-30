@@ -458,14 +458,19 @@ def test_wave5d1_s59_and_nullable_sr_stubs() -> None:
     assert mul_s59(1 << 40, 1 << 30) == int64_min
 
     # 2-digit identity check in ll_local_int
-    local_int = ctypes.PYFUNCTYPE(None, ctypes.c_void_p, ctypes.c_int64, ctypes.c_uint64)(_addr('ll_local_int'))
+    local_int = ctypes.PYFUNCTYPE(
+        None, ctypes.c_void_p, ctypes.c_int64, ctypes.c_void_p, ctypes.c_uint64,
+    )(_addr('ll_local_int'))
+    tstate_get = ctypes.pythonapi.PyThreadState_Get
+    tstate_get.restype = ctypes.c_void_p
+    ts = tstate_get()
     big_val = (1 << 40) + 123
     ctypes.pythonapi.Py_IncRef(ctypes.py_object(big_val))
     slot = ctypes.c_uint64(id(big_val))
-    local_int(ctypes.addressof(slot), big_val, 0)
+    local_int(ctypes.addressof(slot), big_val, ts, 0)
     assert slot.value == id(big_val)
     other_val = -((1 << 50) + 7)
-    local_int(ctypes.addressof(slot), other_val, 0)
+    local_int(ctypes.addressof(slot), other_val, ts, 0)
     got_obj = ctypes.cast(slot.value & OBJ.stackref_obj_mask, ctypes.py_object).value
     assert got_obj == other_val
     if (slot.value & OBJ.stackref_tag_bits) == 0:
@@ -535,8 +540,15 @@ def test_migrated_helpers_removed_from_rt() -> None:
             'paal_sr_dup', 'paal_sr_new', 'paal_sr_close', 'paal_sr_as_object_steal',
             'paal_call_vectorcall', 'paal_isinstance_site4', 'paal_isinstance_abc_site',
             'paal_new_tuple_record', 'paal_new_dataclass', 'paal_resolve_method',
+            # Wave 5 (docs/97) migrated to paal/ll/calls.py & paal/ll/typechecks.py:
+            'paal_call', 'paal_call_known', 'paal_call_known_defaults', 'paal_call_bound',
+            'paal_call_getter', 'paal_make_gen1', 'paal_getattr', 'paal_getattr_site',
+            'paal_load_class', 'paal_load_special', 'paal_isinstance', 'paal_isinstance_remembered',
+            'paal_issubclass', 'paal_issubclass_remembered', 'paal_for_iter', 'paal_send',
+            'paal_check_periodic', 'paal_check_pending',
     ):
         assert gone not in helpers, gone
+    assert len(helpers) <= 30, (len(helpers), sorted(helpers))
 
 
 def test_emit_inline_label_prefix_collision_free() -> None:
@@ -570,3 +582,74 @@ def test_emit_inline_label_prefix_collision_free() -> None:
     leg = legalize(b.fn, syms)
     assert assemble(leg, arch='amd64', via_text=True) == assemble(leg, arch='amd64', via_text=False)
     assert assemble(leg, arch='arm64', via_text=True) == assemble(leg, arch='arm64', via_text=False)
+
+
+def test_wave5_typechecks_and_calls_stubs() -> None:
+    """Direct ABI + edge-case tests for Wave 5 `paal/ll/typechecks.py` stubs (plain, ABC, SGA, custom `__class__`)."""
+    import abc  # noqa: PLC0415
+    import collections.abc  # noqa: PLC0415
+    import typing as ta  # noqa: PLC0415
+
+    reg = ensure_loaded()
+    syms = SymbolTable(_rt.get_helper_addrs())
+
+    def _addr(name: str) -> int:
+        return check.not_none(reg.resolve_addr(name, syms))
+
+    load_cls = ctypes.PYFUNCTYPE(ctypes.c_void_p, ctypes.py_object)(_addr('paal_load_class'))
+    isinst = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object)(_addr('paal_isinstance'))
+    isinst_rem = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object)(
+        _addr('paal_isinstance_remembered'),
+    )
+    issub = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object)(_addr('paal_issubclass'))
+    issub_rem = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object)(
+        _addr('paal_issubclass_remembered'),
+    )
+
+    class Plain:
+        pass
+
+    class SubPlain(Plain):
+        pass
+
+    class FakeClass:
+        @property  # type: ignore[misc]
+        def __class__(self) -> type:
+            return Plain
+
+    class MyABC(abc.ABC):
+        @abc.abstractmethod
+        def tag(self) -> int:
+            raise NotImplementedError
+
+    class Impl(MyABC):
+        def tag(self) -> int:
+            return 1
+
+    p = load_cls(Plain())
+    assert p == id(Plain)
+    ctypes.pythonapi.Py_DecRef(ctypes.py_object(Plain))
+    assert load_cls(FakeClass()) is None
+
+    assert isinst(SubPlain(), Plain) == 1
+    assert isinst(SubPlain(), (str, int, Plain)) == 1
+    assert isinst(SubPlain(), (str, int)) == 0
+    assert isinst(FakeClass(), Plain) == 1
+    assert isinst_rem(SubPlain(), (str, int)) == 0
+    assert isinst_rem(FakeClass(), int) == -1
+
+    assert isinst(Impl(), MyABC) == 1
+    assert isinst(Plain(), MyABC) == 0
+    assert isinst({'a': 1}, collections.abc.Mapping) == 1
+    assert isinst([1], collections.abc.Mapping) == 0
+    assert isinst({'a': 1}, ta.Mapping) == 1
+    assert isinst([1], ta.Mapping) == 0
+
+    assert issub(SubPlain, Plain) == 1
+    assert issub(Plain, SubPlain) == 0
+    assert issub(Impl, MyABC) == 1
+    assert issub(dict, ta.Mapping) == 1
+    assert issub(list, ta.Mapping) == 0
+    assert issub_rem(SubPlain, (int, Plain)) == 1
+    assert issub_rem(Plain, (int, str)) == 0
+    assert issub_rem(42, int) == -1  # non-type returns -1

@@ -65,6 +65,7 @@ class PyType(CStruct):
 class PyAsyncMethods(CStruct):
     am_aiter = Field(LL['async_aiter_offset'], ptr)
     am_anext = Field(LL['async_anext_offset'], ptr)
+    am_send = Field(LL['async_send_offset'], ptr)
 
 
 class PyLong(CStruct):
@@ -184,17 +185,24 @@ class PyBuffer(CStruct):
 
 class PyFrame(CStruct):
     f_executable = Field(LL['frame_executable_offset'], u64)
+    previous = Field(LL['frame_previous_offset'], ptr)
     f_funcobj = Field(OBJ.frame_funcobj_offset, u64)
     f_globals = Field(OBJ.frame_globals_offset, ptr)
     f_builtins = Field(OBJ.frame_builtins_offset, ptr)
     f_locals = Field(LL['frame_locals_offset'], ptr)
+    frame_obj = Field(LL['frame_frame_obj_offset'], ptr)
+    instr_ptr = Field(LL['frame_instr_ptr_offset'], ptr)
     stackpointer = Field(OBJ.frame_stackpointer_offset, ptr)
+    tlbc_index = Field(LL['frame_tlbc_index_offset'], i32)
 
 
 class PyCode(CStruct):
     co_consts = Field(LL['code_consts_offset'], ptr)
     co_names = Field(LL['code_names_offset'], ptr)
     co_localsplusnames = Field(LL['code_localsplusnames_offset'], ptr)
+    co_argcount = Field(LL['code_argcount_offset'], i32)
+    co_kwonlyargcount = Field(LL['code_kwonlyargcount_offset'], i32)
+    co_framesize = Field(LL['code_framesize_offset'], i32)
     co_nlocalsplus = Field(LL['code_nlocalsplus_offset'], i32)
     co_flags = Field(LL['code_flags_offset'], i32)
     co_version = Field(LL['code_version_offset'], u32)
@@ -203,9 +211,17 @@ class PyCode(CStruct):
 class PyFunction(CStruct):
     func_code = Field(OBJ.function_code_offset, ptr)
     func_globals = Field(OBJ.function_globals_offset, ptr)
+    func_defaults = Field(OBJ.function_defaults_offset, ptr)
     func_closure = Field(OBJ.function_closure_offset, ptr)
+    func_builtins = Field(OBJ.function_builtins_offset, ptr)
     func_qualname = Field(LL['function_qualname_offset'], ptr)
     vectorcall = Field(ENTRY['function_vectorcall_offset'], ptr)
+
+
+class PaalCodeState(CStruct):
+    code = Field(LL['codestate_code_offset'], ptr)
+    framesize = Field(LL['codestate_framesize_offset'], i32)
+    nlocalsplus = Field(LL['codestate_nlocalsplus_offset'], i32)
 
 
 class PyThreadState(CStruct):

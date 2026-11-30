@@ -71,6 +71,7 @@ from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualEnumIter
 from ..ir.ops import VirtualRangeIter
+from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
@@ -131,6 +132,7 @@ _NEVER_NONE_OPS = (
     VirtualTuple,
     VirtualEmptyDict,
     VirtualBoundMethod,
+    VirtualRecord,
     VirtualSeqIter,
     VirtualTupleIter,
     VirtualEnumIter,
@@ -163,6 +165,7 @@ _DEAD_PURE = (
     VirtualTuple,
     VirtualEmptyDict,
     VirtualBoundMethod,
+    VirtualRecord,
     EnumIdx,
     RangeIdx,
 )

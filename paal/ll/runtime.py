@@ -26,9 +26,9 @@ from .layouts import PyObj
 from .layouts import PyThreadState
 from .layouts import PyTuple
 from .layouts import PyType
+from .layouts import PyUnicode
 from .types import NULL
 from .types import atomic_load_ptr_acquire
-from .types import atomic_load_u64_acquire
 from .types import atomic_store_ptr_release
 from .types import bool_
 from .types import call_ptr
@@ -44,6 +44,7 @@ from .types import load_i32
 from .types import load_i64
 from .types import load_ptr
 from .types import load_sr
+from .types import load_u8
 from .types import load_u64
 from .types import mir_fn
 from .types import mir_inline
@@ -134,6 +135,10 @@ INTERP_COMMON_CONSTS_OFF: int = LL['interp_common_consts_offset']
 TYPE_TP_CALL_ADDR: int = LL['type_tp_call_addr']
 
 TSTATE_TID_OFF: int = ENTRY['tstate_tid_offset']
+TSTATE_INTERP_OFF: int = LL['tstate_interp_offset']
+INTERP_THREADS_HEAD_OFF: int = LL['interp_threads_head_offset']
+ST_HEAD_ADDR: int = LL['st_head_addr']
+OB_MUTEX_OFF: int = LL['ob_mutex_offset']
 DEFAULT_FUNC_VC_ADDR: int = ENTRY['function_default_vectorcall_addr']
 PAAL_FUNC_VC_ADDR: int = ENTRY['function_paal_vectorcall_addr']
 INTERP_MONITORS_OFF: int = ENTRY['interp_monitors_offset']
@@ -463,9 +468,40 @@ def paal_store_global(frame: ptr, oparg: u32, v: ptr) -> i32:
 def paal_load_global(tstate: ptr, frame: ptr, oparg: u32) -> u64:
     f = PyFrame(frame)
     name: ptr = frame_name(frame, oparg >> u32(1))
+    globs: ptr = f.f_globals
+    if (
+            PyObj(globs).ob_type == DICT_TYPE_ADDR
+            and load_u8(globs, OB_MUTEX_OFF) == u8(0)
+            and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
+    ):
+        gd = PyDict(globs)
+        if gd.ma_values == NULL:
+            keys: ptr = gd.ma_keys
+            k = PyDictKeys(keys)
+            if k.dk_kind == u8(DICT_KEYS_UNICODE):
+                h: i64 = PyUnicode(name).hash
+                if h != -1:
+                    mask: u64 = (u64(1) << u64(k.dk_log2_size)) - u64(1)
+                    perturb: u64 = u64(h)
+                    i: u64 = perturb & mask
+                    entries: ptr = _rt_dictkeys_entries(keys)
+                    while True:
+                        ix: i64 = _rt_dictkeys_get_index(keys, i)
+                        if ix == DKIX_EMPTY:
+                            break
+                        if ix >= 0:
+                            ent: ptr = entries + ix * DICT_UNICODE_ENTRY_SIZE
+                            if load_ptr(ent, DICT_UNICODE_ENTRY_KEY_OFF) == name:
+                                val: ptr = load_ptr(ent, DICT_UNICODE_ENTRY_VAL_OFF)
+                                if val != NULL:
+                                    incref(val, load_u64(tstate, TSTATE_TID_OFF))
+                                    return u64(val)
+                                break
+                        perturb >>= u64(5)
+                        i = (i * u64(5) + perturb + u64(1)) & mask
     ref_buf: ptr = stack_alloc(8)
     store_u64(ref_buf, u64(STACKREF_NULL))
-    cpy.PyEval_LoadGlobalStackRef(f.f_globals, f.f_builtins, name, ref_buf)
+    cpy.PyEval_LoadGlobalStackRef(globs, f.f_builtins, name, ref_buf)
     bits: u64 = load_u64(ref_buf)
     return u64(0) if bits == u64(STACKREF_NULL) else bits
 
@@ -997,59 +1033,6 @@ def paal_call_vectorcall(tstate: ptr, caller: ptr, window: ptr, oparg: i32, vc: 
 
 
 @mir_fn
-def paal_isinstance_site4(inst: ptr, cls: ptr, words: ptr) -> i32:
-    tp: ptr = PyObj(inst).ob_type
-    version: u32 = PyType(tp).tp_version_tag
-    known: i32 = rt.paal_isinstance_remembered(inst, cls)
-    if known < 0 or version == u32(0):
-        return known
-    if PyObj(cls).ob_type == TUPLE_TYPE_ADDR:
-        t = PyTuple(cls)
-        n: i64 = t.ob_size
-        i: i64 = 0
-        while i < n:
-            if PyObj(t.ob_item[i]).ob_type != TYPE_TYPE_ADDR:
-                return known
-            i += 1
-    elif PyObj(cls).ob_type != TYPE_TYPE_ADDR:
-        return known
-    if PyType(tp).tp_version_tag == version:
-        base: i64 = 16 if known != 0 else 0
-        ver64: u64 = u64(version)
-        prev: u64 = load_u64(words, base)
-        if prev != ver64:
-            store_u64(words, base + 8, prev)
-            store_u64(words, base, ver64)
-    return known
-
-
-@mir_fn
-def ll_isinstance_abc_site(inst: ptr, cls: ptr, words: ptr, counter: ptr) -> i32:
-    tok0: u64 = atomic_load_u64_acquire(counter) if counter != NULL else u64(0)
-    tp: ptr = PyObj(inst).ob_type
-    version: u32 = PyType(tp).tp_version_tag
-    known: i32 = rt.paal_isinstance_remembered(inst, cls)
-    if (
-            known < 0
-            or version == u32(0)
-            or counter == NULL
-            or tok0 == u64(0)
-            or tok0 >= (u64(1) << u64(31))
-    ):
-        return known
-    if PyType(tp).tp_version_tag == version and atomic_load_u64_acquire(counter) == tok0:
-        packed: u64 = (tok0 << u64(32)) | u64(version)
-        if known != 0:
-            store_u64(words, 0, packed)
-        else:
-            prev: u64 = load_u64(words, 8)
-            if prev != packed:
-                store_u64(words, 16, prev)
-                store_u64(words, 8, packed)
-    return known
-
-
-@mir_fn
 def paal_new_tuple_record(
         tstate: ptr,
         tp: ptr,
@@ -1199,6 +1182,39 @@ def paal_new_dataclass(
     return obj
 
 
+@mir_fn
+def ll_alloc_dataclass_unchecked(
+        tstate: ptr,
+        tp: ptr,
+        args: ptr,
+        n: i64,
+        stores: ptr,
+) -> ptr:
+    t = PyType(tp)
+    obj: ptr = call_ptr(t.tp_alloc, ptr, (ptr, tp), (i64, 0))
+    if unlikely(obj == NULL):
+        return NULL
+    tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
+    values: ptr = (obj + t.tp_basicsize) if (t.tp_flags & u64(TPFLAGS_INLINE_VALUES)) != u64(0) else NULL
+    i: i64 = 0
+    while i < n:
+        e: i64 = load_i64(stores, i * 16)
+        source: i64 = load_i64(stores, i * 16 + 8)
+        slot: ptr = obj + (e >> 2)
+        val: ptr = ptr(source) if (e & 2) != 0 else sr_as_obj_borrow(load_sr(args, source * 8))
+        incref(val, tid)
+        atomic_store_ptr_release(slot, val)
+        if (e & 1) == 0:
+            dv = PyDictValues(values)
+            cap: i64 = i64(dv.capacity)
+            sz: i64 = i64(dv.size)
+            ix: i64 = (slot - (values + DICTVALUES_VALUES_OFF)) >> 3
+            store_u8(values + DICTVALUES_VALUES_OFF + cap * 8 + sz, u8(ix))
+            dv.size = u8(sz + 1)
+        i += 1
+    return obj
+
+
 ##
 # Registration
 
@@ -1255,9 +1271,8 @@ def register(reg: StubRegistry) -> None:
             paal_profile_callee,
             paal_profile_owner,
             paal_call_vectorcall,
-            paal_isinstance_site4,
-            ll_isinstance_abc_site,
             paal_new_tuple_record,
             paal_new_dataclass,
+            ll_alloc_dataclass_unchecked,
     ):
         reg.register(fn.__name__, fn)

@@ -36,7 +36,7 @@ def test_symbol_table_prefers_helper_table_then_ctypes() -> None:
     st = SymbolTable(_rt.get_helper_addrs())
 
     # a real _rt shim comes straight from the helper table
-    assert st['paal_call'] == _rt.get_helper_addrs()['paal_call']
+    assert st['paal_call_py'] == _rt.get_helper_addrs()['paal_call_py']
 
     # a plain CPython export is resolved on demand via ctypes and memoized back into the table
     assert 'PyObject_Format' not in _rt.get_helper_addrs()

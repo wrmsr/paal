@@ -60,7 +60,14 @@ def assemble_asm(asm: str, arch: str, *, want_asm: bool) -> TextStageResult:
     return TextStageResult(module_code(assemble_text(asm, _ASM_ARCHES[arch])), asm if want_asm else None)
 
 
-def run_text_stage_in_process(il: str, arch: str, *, comments: bool, want_asm: bool) -> TextStageResult:
+def run_text_stage_in_process(
+        il: str,
+        arch: str,
+        *,
+        comments: bool,
+        want_asm: bool,
+        fast: bool = False,
+) -> TextStageResult:
     """
     IL text in, machine code out. With `want_asm` the compile goes through the asm text, which comes back with the code;
     without it, qbe assembles the code itself with asm (its asm emitters, docs/57) and there is no asm text.
@@ -70,8 +77,8 @@ def run_text_stage_in_process(il: str, arch: str, *, comments: bool, want_asm: b
     from .backend import qbe_to_code  # noqa: PLC0415
 
     if want_asm:
-        return assemble_asm(qbe_to_asm(il, arch, comments=comments), arch, want_asm=True)
-    return TextStageResult(qbe_to_code(il, arch), None)
+        return assemble_asm(qbe_to_asm(il, arch, comments=comments, fast=fast), arch, want_asm=True)
+    return TextStageResult(qbe_to_code(il, arch, fast=fast), None)
 
 
 class TextStage(ta.Protocol):

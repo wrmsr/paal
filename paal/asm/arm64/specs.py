@@ -423,6 +423,7 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('fdiv', 0x1e601800, _vd(0), _vd(5), _vd(16)))
     put(_spec('fneg', 0x1e214000, _vs(0), _vs(5)))
     put(_spec('fneg', 0x1e614000, _vd(0), _vd(5)))
+    put(_spec('fsqrt', 0x1e61c000, _vd(0), _vd(5)))
 
     put(_spec('fcvt', 0x1e22c000, _vd(0), _vs(5)))
     put(_spec('fcvt', 0x1e624000, _vs(0), _vd(5)))

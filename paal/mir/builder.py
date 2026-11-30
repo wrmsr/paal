@@ -228,6 +228,12 @@ class FunctionBuilder:
         self._emit(Conv(d, Ty.D, 'sltof', as_value(src)))
         return d
 
+    def sqrtd(self, src: Value) -> Temp:
+        # IEEE double square root (amd64 sqrtsd, arm64 fsqrt).
+        d = self.tmp()
+        self._emit(Conv(d, Ty.D, 'sqrtd', as_value(src)))
+        return d
+
     def bits(self, src: Value) -> Temp:
         # an IEEE double's bit pattern as a 64-bit int (QBE cast) - for testing it without a float constant, which
         # would need a data section the jitted code cannot carry

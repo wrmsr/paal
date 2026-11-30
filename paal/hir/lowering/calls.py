@@ -33,6 +33,7 @@ from ..ir.ops import ResolveMethod
 from ..ir.ops import TypeOf
 from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualEmptyDict
+from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualTuple
 from ..ir.ops import WeakrefGet
 from ..ir.ops import WeakrefNew
@@ -42,6 +43,10 @@ from .entries import CALL_BOUND
 from .entries import CALL_FOUND
 from .entries import CALL_KNOWN
 from .entries import CALL_VEC
+from .entries import layout as entry_layout
+from .frameless import FRAMELESS_DEOPT
+from .frameless import FRAMELESS_MAX_ARGS
+from .frameless import FRAMELESS_RESUME
 from .rules import Emitter
 from .rules import lowers
 
@@ -183,14 +188,17 @@ def _is_instance(e: Emitter, op: IsInstance) -> MirValue | None:
     b.store(remembered, e.meet_w, ty=Ty.W)
     b.jmp(done)
     b.block(full, cold=True)
-    made = e.call_out_aside(op.instr, state)
-    check.state(not made)  # (the lifter made every stack entry an object before this instruction)
-    answer = check.not_none(b.call(e.helper('paal_isinstance'), [(Ty.L, obj), (Ty.L, cls)], ty=Ty.W))
-    answered = e.cont(cold=True)
-    b.jnz(b.cmp('csltw', answer, 0, ty=Ty.W), e.raised(op.instr, state), answered)
-    b.block(answered, cold=True)
-    b.store(b.cmp('cnew', answer, 0, ty=Ty.W), e.meet_w, ty=Ty.W)
-    b.jmp(done)
+    if e.frameless is not None:
+        b.jmp(e.leave(state))
+    else:
+        made = e.call_out_aside(op.instr, state)
+        check.state(not made)  # (the lifter made every stack entry an object before this instruction)
+        answer = check.not_none(b.call(e.helper('paal_isinstance'), [(Ty.L, obj), (Ty.L, cls)], ty=Ty.W))
+        answered = e.cont(cold=True)
+        b.jnz(b.cmp('csltw', answer, 0, ty=Ty.W), e.raised(op.instr, state), answered)
+        b.block(answered, cold=True)
+        b.store(b.cmp('cnew', answer, 0, ty=Ty.W), e.meet_w, ty=Ty.W)
+        b.jmp(done)
     b.block(done)
     e.consumed(state, 4)
     return b.cmp('cnew', b.load(e.meet_w, ty=Ty.W), 0, ty=Ty.W)
@@ -262,7 +270,9 @@ def _weakref_new(e: Emitter, op: WeakrefNew) -> MirValue | None:
     ok, err = e.cont(), e.cont(cold=True)
     b.jnz_nonnull(ref, ok, err)
     b.block(err, cold=True)
-    if state.callee is not None:
+    if e.frameless is not None:
+        e.emit_frameless_throw(op.instr, state)
+    elif state.callee is not None:
         e.emit_pure_callee_raised(op.instr, state)
     else:
         exc = check.not_none(b.call(e.helper('PyErr_GetRaisedException'), [], ty=Ty.L))
@@ -359,6 +369,162 @@ def _call(e: Emitter, op: Call) -> MirValue | None:
     return _result(e, op, state, n_in, b.sr_steal(res), lent=False)
 
 
+def _close_active_inputs(e: Emitter, state: FrameState, n_in: int) -> None:
+    b = e.b
+    stk = state.callee.stack if state.callee is not None else state.stack
+    base = len(stk) - n_in
+    for entry in stk[base:]:
+        v = entry.value
+        if isinstance(v, VirtualBoundMethod):
+            b.sr_xclose(e.val(v.args[0]))
+            if v.obj_owned:
+                b.sr_xclose(e.val(v.args[1]))
+        elif isinstance(v, VirtualRecord) and entry.owned and not entry.dup and v.owned_mask:
+            for k, a in enumerate(v.args[1:]):
+                if v.owned_mask & (1 << k):
+                    b.sr_xclose(e.val(a))
+        elif entry.owned and not entry.dup and v.rep is Rep.REF and not isinstance(
+                v, (Const, Null, BoxBool, VirtualTuple, VirtualEmptyDict, VirtualRecord)):
+            b.sr_xclose(e.val(v))
+
+
+def _emit_frameless_prefix(
+        e: Emitter,
+        op: Call,
+        state: FrameState,
+        n_in: int,
+        func_val: MirValue,
+        call_args: list,
+        *,
+        state_addr: int,
+        code_addr: int | None,
+        is_function: bool,
+        steals_inputs: bool,
+        done: str,
+) -> str:
+    """
+    Emit the fast register-passing frameless call path before `e.call_out`.
+    On normal return (`res > FRAMELESS_RESUME`), stores `res` into `e.meet` and jumps to `done` with zero
+    caller stack flush, zero `paal_hir_push_callee`, and zero `_PyInterpreterFrame`.
+    Returns the cold `fallback` label for callers to emit the normal framed call path (or frameless deopt).
+    """
+
+    b = e.b
+    lay = entry_layout()
+    fallback = e.cont(cold=True)
+
+    fast_fn = b.load(b.add(b.copy(state_addr), lay.code_state_fast_frameless_offset), ty=Ty.L)
+    has_fast = e.cont()
+    b.jnz_nonnull(fast_fn, has_fast, fallback)
+    b.block(has_fast)
+
+    brk = b.load(b.add(e.tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L)
+    brk_ok = e.cont()
+    b.jnz(b.cmp('ceql', brk, e.entry_breaker, ty=Ty.W), brk_ok, fallback)
+    b.block(brk_ok)
+
+    if code_addr is not None:
+        if not is_function:
+            is_fn = e.cont()
+            b.jnz(b.cmp('ceql', _type(e, func_val), _OBJ.function_type_addr, ty=Ty.W), is_fn, fallback)
+            b.block(is_fn)
+        code = b.load(b.add(func_val, _OBJ.function_code_offset), ty=Ty.L)
+        code_ok = e.cont()
+        b.jnz(b.cmp('ceql', code, code_addr, ty=Ty.W), code_ok, fallback)
+        b.block(code_ok)
+
+    vc = b.load(b.add(func_val, lay.function_vectorcall_offset), ty=Ty.L)
+    vc_ok, vc_paal = e.cont(), e.cont(cold=True)
+    b.jnz(b.cmp('ceql', vc, lay.function_default_vectorcall_addr, ty=Ty.W), vc_ok, vc_paal)
+    b.block(vc_paal, cold=True)
+    b.jnz(b.cmp('ceql', vc, lay.function_paal_vectorcall_addr, ty=Ty.W), vc_ok, fallback)
+    b.block(vc_ok)
+
+    spliced_depth = len(state.callee.chain()) if state.callee is not None else 0
+    depth_at: MirValue | None = None
+    cur_rem: MirValue | None = None
+    if spliced_depth > 0:
+        depth_at = b.add(e.tstate, lay.tstate_py_recursion_remaining_offset)
+        cur_rem = b.load(depth_at, ty=Ty.W)
+        rem_ok = e.cont()
+        b.jnz(b.cmp('csgtw', cur_rem, spliced_depth, ty=Ty.W), rem_ok, fallback)
+        b.block(rem_ok)
+
+    cargs: list[tuple[Ty, MirValue]] = [(Ty.L, e.tstate), (Ty.L, func_val), (Ty.L, e.tid)]
+    boxed_temps: list[MirValue] = []
+    for a in call_args:
+        if isinstance(a, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
+            sr_tmp = e.materialize_virtual(a)
+            boxed_temps.append(sr_tmp)
+            cargs.append((Ty.L, b.sr_as_obj_borrow(sr_tmp)))
+        elif a.rep is Rep.INT or a.rep is Rep.FLOAT:
+            sr_tmp = b.sr_steal(e.box(e.val(a), a.rep))
+            boxed_temps.append(sr_tmp)
+            cargs.append((Ty.L, b.sr_as_obj_borrow(sr_tmp)))
+        elif a.rep is Rep.BOOL:
+            cargs.append((Ty.L, b.sr_as_obj_borrow(e.bool_ref(e.val(a)))))
+        else:
+            cargs.append((Ty.L, e.obj(a)))
+
+    if spliced_depth > 0:
+        b.store(b.sub(check.not_none(cur_rem), spliced_depth, ty=Ty.W), check.not_none(depth_at), ty=Ty.W)
+
+    res = check.not_none(b.call(fast_fn, cargs, ty=Ty.L))
+    if spliced_depth > 0:
+        depth_at2 = b.add(e.tstate, lay.tstate_py_recursion_remaining_offset)
+        b.store(b.add(b.load(depth_at2, ty=Ty.W), spliced_depth, ty=Ty.W), depth_at2, ty=Ty.W)
+    for t in boxed_temps:
+        b.sr_close(t)
+
+    fl_ok, fl_slow = e.cont(), e.cont(cold=True)
+    b.jnz(b.cmp('cugtl', res, FRAMELESS_RESUME, ty=Ty.W), fl_ok, fl_slow)
+
+    b.block(fl_ok)
+    if steals_inputs:
+        _close_active_inputs(e, state, n_in)
+    b.store(res, e.meet, ty=Ty.L)
+    b.jmp(done)
+
+    b.block(fl_slow, cold=True)
+    fl_resume = e.cont(cold=True)
+    b.jnz(b.cmp('ceql', res, FRAMELESS_DEOPT, ty=Ty.W), fallback, fl_resume)
+    b.block(fl_resume, cold=True)
+    if e.frameless is not None:
+        fl_next = (
+            state.callee.next_offset if state.callee is not None
+            else e.frameless.next_offset_of(op.instr.offset)
+        )
+        e.frameless.emit_resume_exit(
+            state,
+            offset=op.instr.offset,
+            next_offset=fl_next,
+            pop_stack=n_in,
+            is_leaf=False,
+            close_popped=state.callee is None,
+        )
+    else:
+        made = e.call_out_side(op.instr, state, pop=n_in)
+        res2 = check.not_none(b.call(
+            e.helper('paal_hir_frameless_finish'),
+            [(Ty.L, e.tstate), (Ty.L, e.frame)],
+            ty=Ty.L,
+        ))
+        res2_ok, res2_err = e.cont(cold=True), e.cont(cold=True)
+        b.jnz_nonnull(res2, res2_ok, res2_err)
+        b.block(res2_err, cold=True)
+        if state.callee is None:
+            _close_active_inputs(e, state, n_in)
+        b.jmp(e.raised(op.instr, state, taken=n_in))
+        b.block(res2_ok, cold=True)
+        if steals_inputs:
+            _close_active_inputs(e, state, n_in)
+        e.end_call_out_side(op, b.sr_steal(res2), made)
+        b.store(res2, e.meet, ty=Ty.L)
+        b.jmp(done)
+
+    return fallback
+
+
 @lowers(CallKnown)
 def _call_known(e: Emitter, op: CallKnown) -> MirValue | None:
     # As the built-in tier's known call (docs/54, docs/55), less what the graph knows: the callable a function, its
@@ -367,6 +533,83 @@ def _call_known(e: Emitter, op: CallKnown) -> MirValue | None:
     # runtime binds (paal_call_known_defaults); anything else is the general call. All three take the window.
     b = e.b
     callee = e.obj(op.args[0])
+    state = check.not_none(op.state)
+    n_in = op.window
+    total_args = op.instr.oparg + (1 if op.has_self else 0)
+    can_try_fl = (
+        e.direct_entries and
+        op.exact and
+        not op.is_generator and
+        op.self_known and
+        not op.observed and
+        0 <= total_args <= FRAMELESS_MAX_ARGS and
+        (e.frameless is not None or state.callee is not None or not e.has_held_from(len(state.stack) - n_in)) and
+        (op.code_addr == id(e.code) or _rt.state_frameless_status(op.state_addr) == 1)
+    )
+    if can_try_fl:
+        call_args = [op.args[1], *op.args[2:]] if op.has_self else list(op.args[2:])
+        done = e.cont()
+        fallback = _emit_frameless_prefix(
+            e,
+            op,
+            state,
+            n_in,
+            callee,
+            call_args,
+            state_addr=op.state_addr,
+            code_addr=None if e.is_watched(op) else op.code_addr,
+            is_function=op.is_function,
+            steals_inputs=state.callee is None,
+            done=done,
+        )
+        b.block(fallback, cold=True)
+        if e.frameless is not None:
+            e.frameless.emit_resume_exit(state, offset=op.instr.offset, is_leaf=True)
+        else:
+            made = e.call_out_side(op.instr, state, take=n_in)
+            window = e.stack_slot(state.active_depth() - n_in)
+            if e.is_watched(op):
+                helper = CALL_KNOWN if e.has_helper(CALL_KNOWN) else 'paal_call_known'
+                more_w: list[tuple[Ty, MirValue]] = [(Ty.L, b.copy(op.state_addr))]
+                if helper == CALL_KNOWN:
+                    more_w.append((Ty.L, e.tid))
+                res = _taking(e, op, helper, window, *more_w)
+                ok = e.cont(cold=True)
+                b.jnz_nonnull(res, ok, e.raised(op.instr, state, taken=n_in))
+                b.block(ok, cold=True)
+                e.end_call_out_side(op, b.sr_steal(res), made)
+                b.store(res, e.meet, ty=Ty.L)
+                b.jmp(done)
+            else:
+                general = e.cont(cold=True)
+                fb_done = e.cont(cold=True)
+                if not op.is_function:
+                    is_fn = e.cont(cold=True)
+                    b.jnz(b.cmp('ceql', _type(e, callee), _OBJ.function_type_addr, ty=Ty.W), is_fn, general)
+                    b.block(is_fn, cold=True)
+                code = b.load(b.add(callee, _OBJ.function_code_offset), ty=Ty.L)
+                known = e.cont(cold=True)
+                b.jnz(b.cmp('ceql', code, op.code_addr, ty=Ty.W), known, general)
+                for lbl, hname, pinned in (
+                        (known, CALL_KNOWN if e.has_helper(CALL_KNOWN) else 'paal_call_known', True),
+                        (general, 'paal_call_py', False),
+                ):
+                    b.block(lbl, cold=True)
+                    more_f: list[tuple[Ty, MirValue]] = [(Ty.L, b.copy(op.state_addr))] if pinned else []
+                    if hname == CALL_KNOWN:
+                        more_f.append((Ty.L, e.tid))
+                    res = _taking(e, op, hname, window, *more_f)
+                    ok = e.cont(cold=True)
+                    b.jnz_nonnull(res, ok, e.raised(op.instr, state, taken=n_in))
+                    b.block(ok, cold=True)
+                    b.store(res, e.meet, ty=Ty.L)
+                    b.jmp(fb_done)
+                b.block(fb_done, cold=True)
+                e.end_call_out_side(op, b.sr_steal(b.load(e.meet, ty=Ty.L)), made)
+                b.jmp(done)
+        b.block(done)
+        return _result(e, op, state, n_in, b.sr_steal(b.load(e.meet, ty=Ty.L)), lent=False)
+
     state, n_in, window = _window(e, op, taking=True)
     if e.is_watched(op) and (not op.exact or op.self_known):
         # PyFunction_AddWatcher guarantees `func.__code__ == op.code_addr` (checked via DepSet): single direct call,
@@ -448,8 +691,12 @@ def _close_popped_inputs(e: Emitter, state: FrameState, base: int) -> None:
             b.sr_xclose(e.val(v.args[0]))
             if v.obj_owned:
                 b.sr_xclose(e.val(v.args[1]))
+        elif isinstance(v, VirtualRecord) and entry.owned and not entry.dup and v.owned_mask:
+            for k, a in enumerate(v.args[1:]):
+                if v.owned_mask & (1 << k):
+                    b.sr_xclose(e.val(a))
         elif entry.owned and not entry.dup and v.rep is Rep.REF and not isinstance(
-                v, (Const, Null, BoxBool, VirtualTuple, VirtualEmptyDict)):
+                v, (Const, Null, BoxBool, VirtualTuple, VirtualEmptyDict, VirtualRecord)):
             b.sr_xclose(e.val(v))
 
 
@@ -498,11 +745,69 @@ def _call_bound(e: Emitter, op: CallBound) -> MirValue | None:
     state = check.not_none(op.state)
     n_in = op.window
     base = state.active_depth() - n_in
+    nparams = len(op.args) - 1
+    can_try_fl = (
+        e.direct_entries and
+        not op.ctor and
+        not op.observed and
+        0 <= nparams <= FRAMELESS_MAX_ARGS and
+        (e.frameless is not None or state.callee is not None or not e.has_held_from(len(state.stack) - n_in)) and
+        (op.state_addr == _rt.code_state_addr(e.code) or _rt.state_frameless_status(op.state_addr) == 1)
+    )
+    if can_try_fl:
+        done = e.cont()
+        fallback = _emit_frameless_prefix(
+            e,
+            op,
+            state,
+            n_in,
+            e.obj(op.args[0]),
+            list(op.args[1:]),
+            state_addr=op.state_addr,
+            code_addr=None,
+            is_function=True,
+            steals_inputs=False,
+            done=done,
+        )
+        b.block(fallback, cold=True)
+        if e.frameless is not None:
+            e.frameless.emit_resume_exit(state, offset=op.instr.offset, is_leaf=True)
+        else:
+            made = e.call_out_side(op.instr, state, pop=n_in)
+            for k, a in enumerate(op.args):
+                b.store(e.val(a), b.add(e.scratch, 8 * k), ty=Ty.L)
+            if e.has_helper(CALL_BOUND):
+                res = check.not_none(b.call(
+                    e.helper(CALL_BOUND),
+                    [(Ty.L, e.tstate), (Ty.L, e.frame), (Ty.L, e.scratch),
+                     (Ty.W, MirConst(nparams)), (Ty.L, b.copy(op.state_addr)), (Ty.L, e.tid)],
+                    ty=Ty.L,
+                ))
+            else:
+                res = check.not_none(b.call(
+                    e.helper('paal_call_bound'),
+                    [(Ty.L, e.tstate), (Ty.L, e.frame), (Ty.L, e.scratch),
+                     (Ty.W, MirConst(nparams)), (Ty.L, b.copy(op.state_addr))],
+                    ty=Ty.L,
+                ))
+            ok = e.cont(cold=True)
+            err = e.cont(cold=True)
+            b.jnz_nonnull(res, ok, err)
+            b.block(err, cold=True)
+            if state.callee is None:
+                _close_popped_inputs(e, state, base)
+            b.jmp(e.raised(op.instr, state, taken=n_in))
+            b.block(ok, cold=True)
+            e.end_call_out_side(op, b.sr_steal(res), made)
+            b.store(res, e.meet, ty=Ty.L)
+            b.jmp(done)
+        b.block(done)
+        return _result(e, op, state, n_in, b.sr_steal(b.load(e.meet, ty=Ty.L)), lent=False)
+
     e.call_out(op.instr, state, pop=n_in)
     # Borrowed stackrefs on C stack: CALL_BOUND / paal_call_bound owns them in one shared loop (no call-site bloat).
     for k, a in enumerate(op.args):
         b.store(e.val(a), b.add(e.scratch, 8 * k), ty=Ty.L)
-    nparams = len(op.args) - 1
     if e.has_helper(CALL_BOUND):
         res = check.not_none(b.call(
             e.helper(CALL_BOUND),
@@ -671,7 +976,9 @@ def _call_c(e: Emitter, op: CallC) -> MirValue | None:
         err = e.cont(cold=True)
         b.jnz_nonnull(res, ok, err)
         b.block(err, cold=True)
-        if state.callee is not None:
+        if e.frameless is not None:
+            e.emit_frameless_throw(op.instr, state)
+        elif state.callee is not None:
             e.emit_pure_callee_raised(op.instr, state)
         else:
             exc = check.not_none(b.call(e.helper('PyErr_GetRaisedException'), [], ty=Ty.L))
@@ -908,7 +1215,9 @@ def _call_record(e: Emitter, op: CallRecord) -> MirValue | None:
         b.block(handled)
         b.jnz_nonnull(res, made, err)
         b.block(err, cold=True)
-        if state.callee is not None:
+        if e.frameless is not None:
+            e.emit_frameless_throw(op.instr, state)
+        elif state.callee is not None:
             e.emit_pure_callee_raised(op.instr, state)
         else:
             exc = check.not_none(b.call(e.helper('PyErr_GetRaisedException'), [], ty=Ty.L))
@@ -984,9 +1293,13 @@ def _check_breaker(e: Emitter, op: CheckBreaker) -> MirValue | None:
     b = e.b
     state = check.not_none(op.state)
     breaker = b.load(b.add(e.tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L)
-    moved, pending, checked = e.cont(cold=True), e.cont(cold=True), e.cont(cold=True)
     cont = e.cont()
     leave = e.leave(state)
+    if e.frameless is not None:
+        b.jnz(b.cmp('cnel', breaker, e.entry_breaker, ty=Ty.W), leave, cont)
+        b.block(cont)
+        return None
+    moved, pending, checked = e.cont(cold=True), e.cont(cold=True), e.cont(cold=True)
     b.jnz(b.cmp('cnel', breaker, e.entry_breaker, ty=Ty.W), moved, cont)
     b.block(moved, cold=True)
     version = b.and_(breaker, ~_OBJ.eval_events_mask)

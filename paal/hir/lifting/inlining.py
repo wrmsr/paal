@@ -1053,11 +1053,14 @@ class Inliner:
             rotate_setitem: bool = False,
             discard_result: bool = False,
             guard_self: tuple[Value, type, int] | None = None,
+            guard_other: tuple[type, int] | None = None,
             guard_prop: tuple[object, int, int, int, object] | None = None,
+            forbid_not_implemented: bool = False,
     ) -> bool:
         return self._lf.call_splice_function(
             instr, func, nparams, window, swap_pair=swap_pair, rotate_setitem=rotate_setitem,
-            discard_result=discard_result, guard_self=guard_self, guard_prop=guard_prop)
+            discard_result=discard_result, guard_self=guard_self, guard_other=guard_other,
+            guard_prop=guard_prop, forbid_not_implemented=forbid_not_implemented)
 
     def _get_callee_plans(
             self,
@@ -1089,7 +1092,9 @@ class Inliner:
             rotate_setitem: bool = False,
             discard_result: bool = False,
             guard_self: tuple[Value, type, int] | None = None,
+            guard_other: tuple[type, int] | None = None,
             guard_prop: tuple[object, int, int, int, object] | None = None,
+            forbid_not_implemented: bool = False,
     ) -> bool:
         """
         The body of `func` in place of `instr`, which takes the top `window` entries of the stack - the last
@@ -1215,6 +1220,8 @@ class Inliner:
                 call_state = replace(call_state, drops=(*call_state.drops, extra_drop))
             if guard_self is not None:
                 self._lf.guard_type(guard_self[0], guard_self[1], guard_self[2], call_state)
+            if guard_other is not None and len(arg_vals) >= 2 and arg_vals[1].rep is Rep.REF:
+                self._lf.guard_type(arg_vals[1], guard_other[0], guard_other[1], call_state)
             if guard_prop is not None:
                 p_obj, p_ver, fget_off, fget_valid, p_getter = guard_prop
                 held = self._lf.emit_at(Const(obj=p_obj))
@@ -1324,6 +1331,26 @@ class Inliner:
             cfg_loop_callouts, cfg_mono = self._splice_cfg(order, exits, outer_in_loop=ctx.in_loop)
             if not exits:
                 raise NotInlinedError('no way through it returns')
+            if forbid_not_implemented:
+                if any(w.held.ran_python for w in exits) or any(
+                        isinstance(b.term, Leave) and b.term.state is not None and
+                        b.term.state.callee is not None and b.term.state.callee.done
+                        for b in self._lf.graph.blocks[blocks_mark:]
+                ):
+                    raise NotInlinedError('dunder binop ran python / done leave')
+                for way in exits:
+                    val = way.result.value
+                    if val.rep in (Rep.INT, Rep.FLOAT, Rep.BOOL):
+                        continue
+                    if isinstance(val, Const) and val.obj is not NotImplemented:
+                        continue
+                    vtype = val.type
+                    if vtype is None:
+                        tf = way.state.types.get(val)
+                        if tf is not None:
+                            vtype = tf.cls
+                    if vtype is None or vtype is type(NotImplemented):
+                        raise NotInlinedError('dunder binop may return NotImplemented')
             if profile is None and self._lf.profiles is not None and any(
                     isinstance(b.term, Leave) and
                     b.term.state is not None and
@@ -1449,7 +1476,7 @@ class Inliner:
             res_drops = [result] if discard_result else []
             self._lf.release_at(instr, [*res_drops, *(e.value for e in operands if e.owned and e.value.rep is Rep.REF)])
             then = self._lf.after(instr)
-            if instr.opinfo.name in ('CALL', 'CALL_KW', 'CALL_FUNCTION_EX'):
+            if instr.opinfo.name in ('CALL', 'CALL_KW', 'CALL_FUNCTION_EX', 'BINARY_OP'):
                 self._lf.emit_at(CheckBreaker(instr=instr, state=self._lf.frame_state(then)))
             self._lf.ran_python_at(then)
             # Where every other way out of the body leaves a machine number, this one's object is taken for one too

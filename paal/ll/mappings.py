@@ -20,6 +20,7 @@ from .layouts import PyBytes
 from .layouts import PyDict
 from .layouts import PyDictKeys
 from .layouts import PyDictValues
+from .layouts import PyList
 from .layouts import PyLong
 from .layouts import PyObj
 from .layouts import PySet
@@ -1873,7 +1874,93 @@ def ll_contains_pure(haystack: ptr, needle: ptr, tid: u64) -> i32:
                 return eq
             i += 1
         return 0
+    if htp == LIST_TYPE_ADDR:
+        if unlikely(not mutex_trylock(haystack + OB_MUTEX_OFF)):
+            return -1
+        l_obj = PyList(haystack)
+        n_l: i64 = l_obj.ob_size
+        items_l: ptr = l_obj.ob_item
+        i_l: i64 = 0
+        res_l: i32 = 0
+        while i_l < n_l:
+            eq_l: i32 = pure_key_equal(load_ptr(items_l, i_l * 8), needle)
+            if eq_l != 0:
+                res_l = eq_l
+                break
+            i_l += 1
+        mutex_unlock(haystack + OB_MUTEX_OFF)
+        return res_l
     return -1
+
+
+@mir_fn
+def ll_contains_list_int(lst: ptr, needle: i64, tstate: ptr) -> i32:
+    st_fast: bool_ = (
+        load_u8(lst, OB_MUTEX_OFF) == u8(0)
+        and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
+    )
+    if not st_fast:
+        if unlikely(not mutex_trylock(lst + OB_MUTEX_OFF)):
+            return -1
+    l_obj = PyList(lst)
+    n: i64 = l_obj.ob_size
+    items: ptr = l_obj.ob_item
+    i: i64 = 0
+    res: i32 = 0
+    while i < n:
+        item: ptr = load_ptr(items, i * 8)
+        tp: ptr = PyObj(item).ob_type
+        if tp == INT_TYPE_ADDR:
+            lg = PyLong(item)
+            tag: u64 = lg.lv_tag
+            if tag < u64(LONG_BOTH_COMPACT_LIMIT):
+                sign: i64 = 1 - i64(tag & u64(LONG_SIGN_MASK))
+                val: i64 = sign * i64(lg.ob_digit[0])
+                if val == needle:
+                    res = 1
+                    break
+            else:
+                res = -1
+                break
+        elif tp == BOOL_TYPE_ADDR:
+            bval: i64 = 1 if item == TRUE_ADDR else 0
+            if bval == needle:
+                res = 1
+                break
+        elif item == NONE_ADDR or tp == UNICODE_TYPE_ADDR:
+            pass
+        else:
+            res = -1
+            break
+        i += 1
+    if not st_fast:
+        mutex_unlock(lst + OB_MUTEX_OFF)
+    return res
+
+
+@mir_fn
+def ll_contains_list_pure(lst: ptr, needle: ptr, tstate: ptr) -> i32:
+    st_fast: bool_ = (
+        load_u8(lst, OB_MUTEX_OFF) == u8(0)
+        and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
+    )
+    if not st_fast:
+        if unlikely(not mutex_trylock(lst + OB_MUTEX_OFF)):
+            return -1
+    l_obj = PyList(lst)
+    n: i64 = l_obj.ob_size
+    items: ptr = l_obj.ob_item
+    i: i64 = 0
+    res: i32 = 0
+    while i < n:
+        eq: i32 = pure_key_equal(load_ptr(items, i * 8), needle)
+        if eq != 0:
+            res = eq
+            break
+        i += 1
+    if not st_fast:
+        mutex_unlock(lst + OB_MUTEX_OFF)
+    return res
 
 
 @mir_fn
@@ -1917,15 +2004,20 @@ def store_attr_values_fresh_inline(owner: ptr, stolen_value: ptr, offset: i64) -
     dictvalues_add_to_insertion_order(values, ix)
 
 
+TSTATE_INTERP_OFF: int = LL['tstate_interp_offset']
+INTERP_THREADS_HEAD_OFF: int = LL['interp_threads_head_offset']
+INTERP_THREADS_HEAD_ADDR: int = LL['interp_threads_head_addr']
+ST_HEAD_ADDR: int = LL['st_head_addr']
+
+
 @mir_inline
 def is_unique_unlocked(obj: ptr, tid: u64) -> bool_:
+    if unlikely(load_u8(obj, OB_MUTEX_OFF) != u8(0)):
+        return False
+    if load_ptr(INTERP_THREADS_HEAD_ADDR) == load_ptr(ST_HEAD_ADDR):
+        return True
     o = PyObj(obj)
-    return (
-        o.ob_ref_local == u32(1)
-        and o.ob_tid == tid
-        and o.ob_ref_shared == 0
-        and load_u8(obj, OB_MUTEX_OFF) == u8(0)
-    )
+    return o.ob_ref_local == u32(1) and o.ob_tid == tid and o.ob_ref_shared == 0
 
 
 @mir_fn
@@ -2066,31 +2158,49 @@ def store_attr_slot_keep_inline(owner: ptr, value_bits: sr, version: u32, offset
 
 
 @mir_inline
-def store_attr_values_keep_fast_inline(owner: ptr, value_bits: sr, version: u32, offset: i64, tid: u64) -> sr:
+def store_attr_slot_keep_fast_inline(
+        owner: ptr, value_bits: sr, version: u32, offset: i64, tstate: ptr, tid: u64,
+) -> sr:
     if unlikely(PyType(PyObj(owner).ob_type).tp_version_tag != version):
         return sr(0)
-    if is_unique_unlocked(owner, tid):
-        if unlikely(load_ptr(owner, MANAGED_DICT_OFF) != NULL or PyDictValues(get_inline_values(owner)).valid == 0):
-            return sr(0)
-        slot0: ptr = owner + offset
-        old0: ptr = load_ptr(slot0)
-        if unlikely(old0 == NULL):
-            return sr(0)
-        store_ptr(slot0, sr_as_obj_steal(value_bits, tid))
-        return sr_steal(old0)
-    if unlikely(not mutex_trylock(owner)):
+    if unlikely(load_u8(owner, OB_MUTEX_OFF) != u8(0)):
         return sr(0)
-    if unlikely(get_managed_dict(owner) != NULL or PyDictValues(get_inline_values(owner)).valid == 0):
-        mutex_unlock(owner)
+    if unlikely(load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) != load_ptr(ST_HEAD_ADDR)):
+        return sr(0)
+    slot0: ptr = owner + offset
+    old0: ptr = load_ptr(slot0)
+    store_ptr(slot0, sr_as_obj_steal(value_bits, tid))
+    return sr_steal(old0) if old0 != NULL else sr(STACKREF_NULL)
+
+
+@mir_inline
+def store_attr_values_keep_fast_inline(
+        owner: ptr, value_bits: sr, version: u32, offset: i64, tstate: ptr, tid: u64,
+) -> sr:
+    tp: ptr = PyObj(owner).ob_type
+    if unlikely(PyType(tp).tp_version_tag != version):
+        return sr(0)
+    if unlikely(load_u8(owner, OB_MUTEX_OFF) != u8(0)):
+        return sr(0)
+    if unlikely(load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) != load_ptr(ST_HEAD_ADDR)):
+        return sr(0)
+    if unlikely(load_ptr(owner, MANAGED_DICT_OFF) != NULL):
+        return sr(0)
+    vals: ptr = owner + PyType(tp).tp_basicsize
+    if unlikely(PyDictValues(vals).valid == 0):
         return sr(0)
     slot: ptr = owner + offset
-    old_val: ptr = load_ptr(slot)
-    if unlikely(old_val == NULL):
-        mutex_unlock(owner)
-        return sr(0)
-    atomic_store_ptr_release(slot, sr_as_obj_steal(value_bits, tid))
-    mutex_unlock(owner)
-    return sr_steal(old_val)
+    old0: ptr = load_ptr(slot)
+    store_ptr(slot, sr_as_obj_steal(value_bits, tid))
+    if unlikely(old0 == NULL):
+        ix: i64 = (slot - (vals + DICTVALUES_VALUES_OFF)) >> 3
+        dv = PyDictValues(vals)
+        cap: i64 = i64(dv.capacity)
+        sz: i64 = i64(dv.size)
+        store_u8(vals + DICTVALUES_VALUES_OFF + cap * 8 + sz, u8(ix))
+        dv.size = u8(sz + 1)
+        return sr(STACKREF_NULL)
+    return sr_steal(old0)
 
 
 @mir_fn
@@ -2408,6 +2518,8 @@ def register(reg: StubRegistry) -> None:
     # Containment
     reg.register('paal_contains_str', paal_contains_str)
     reg.register('ll_contains_pure', ll_contains_pure)
+    reg.register('ll_contains_list_int', ll_contains_list_int)
+    reg.register('ll_contains_list_pure', ll_contains_list_pure)
 
     # Managed dicts & planned STORE_ATTR
     reg.register('ll_load_managed_dict', ll_load_managed_dict)

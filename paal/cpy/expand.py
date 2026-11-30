@@ -124,6 +124,15 @@ class Expander:
         # the heading the instruction being expanded stands under (Comment.heading): said again in each block its
         # expansion opens
         self._heading: Comment | None = None
+        self._tstate_param: Temp | None = (
+            fn.params[0].temp
+            if (
+                fn.params and fn.params[0].temp.name == 'tstate' and
+                fn.name != 'll_decref_fast' and
+                hasattr(syms, '__missing__')
+            )
+            else None
+        )
 
     # plumbing
 
@@ -424,12 +433,17 @@ class Expander:
             return
         local_addr = self.addr(obj, self.lay.ob_ref_local_offset)
         local = self.load(local_addr, Ty.W, 'loaduw')
+        tstate = self._tstate_param
         self.count_inline(
             obj, tid, local, closing=True,
             fast=lambda: self.store(self.bin(Sub, local, 1, Ty.W), local_addr, Ty.W),
             # another thread's (the shared decrement), or the last local reference (the merge, which may deallocate -
-            # the frame is synced wherever a close happens)
-            slow=lambda: self.call('Py_DecRef', [obj]),
+            # fast-paths float/int freelist recycling via `tstate->freelists` without __tls_get_addr)
+            slow=(
+                (lambda: self.call('ll_decref_fast', [tstate, obj, tid]))
+                if tstate is not None else
+                (lambda: self.call('Py_DecRef', [obj]))
+            ),
         )
 
     # the driver

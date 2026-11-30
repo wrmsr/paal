@@ -280,10 +280,18 @@ def plan_record_ctors(
             for st, place in zip(field_stores, ta.cast('list[tuple[int, int, int]]', places)):
                 placed += [place[1] << 2, st.arg]
             stores = (ctypes.c_int64 * len(placed))(*placed)
+            fmap = (
+                tuple(
+                    (place[1], st.arg)
+                    for st, place in zip(field_stores, ta.cast('list[tuple[int, int, int]]', places))
+                )
+                if all(st.arg >= 0 for st in field_stores) else ()
+            )
+            fnames = frozenset(st.field for st in field_stores)
             out[instr.offset] = RecordCtor(
                 id(cls), ta.cast('tuple', places[0])[0], len(field_stores), id(init), id(init.__code__),
                 kind='dataclass', stores_addr=ctypes.addressof(stores), meta_addr=meta_addr,
-                meta_version=meta_version)
+                meta_version=meta_version, field_map=fmap, field_names=fnames, init_fn=init)
             keep += [cls, init, init.__code__, stores]
         elif (dc_init := _dataclass_init(cls)) is not None and dc_init[0].__code__.co_argcount == instr.oparg + 1:
             # a dataclass, or an __init__ of its shape (docs/45): each field's store planned into a fresh instance, all
@@ -298,9 +306,14 @@ def plan_record_ctors(
                 words += [(p[2] << 2) | kind_bits, st.arg if st.arg >= 0 else id(st.const)]
             stores = (ctypes.c_int64 * len(words))(*words)
             cell_addr = (id(cell) | (1 if is_setattr else 0)) if cell is not None else 0
+            fmap = (
+                tuple((p[2], st.arg) for st, p in zip(field_stores, ta.cast('list[tuple[str, int, int]]', planned)))
+                if all(st.arg >= 0 for st in field_stores) else ()
+            )
+            fnames = frozenset(st.field for st in field_stores)
             out[instr.offset] = RecordCtor(
                 id(cls), ta.cast('tuple', planned[0])[1], len(field_stores), id(init), id(init.__code__),
                 kind='dataclass', stores_addr=ctypes.addressof(stores), cell_addr=cell_addr,
-                meta_addr=meta_addr, meta_version=meta_version)
+                meta_addr=meta_addr, meta_version=meta_version, field_map=fmap, field_names=fnames, init_fn=init)
             keep += [cls, init, init.__code__, stores, cell, *(st.const for st in field_stores if st.arg < 0)]
     return out, keep

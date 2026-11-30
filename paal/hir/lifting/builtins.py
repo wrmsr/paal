@@ -26,6 +26,7 @@ from ..ir.ops import Const
 from ..ir.ops import ConstBool
 from ..ir.ops import ConstInt
 from ..ir.ops import Contains
+from ..ir.ops import ContainsListInt
 from ..ir.ops import DictItem
 from ..ir.ops import Dup
 from ..ir.ops import GetIter
@@ -568,11 +569,8 @@ class BuiltinRules:
         lf = self._l
         st = lf.state
         needle, haystack = st.stack[-2], st.stack[-1]
-        if needle.value.rep is not Rep.REF or needle.local is not None or \
-                haystack.value.rep is not Rep.REF or haystack.local is not None:
+        if haystack.value.rep is not Rep.REF or haystack.local is not None:
             return False
-        if isinstance(needle.value, (VirtualTuple, VirtualEmptyDict)):
-            needle = st.stack[-2] = lf.as_object(needle)
         if isinstance(haystack.value, (VirtualTuple, VirtualEmptyDict)):
             haystack = st.stack[-1] = lf.as_object(haystack)
         seen = lf.profile.operand_types(instr.offset) or (None, None)
@@ -580,6 +578,20 @@ class BuiltinRules:
         known_h = lf.known_type(haystack.value)
         nt, ht = lf.taken_for(needle, seen[0]), lf.taken_for(haystack, seen[1])
         state = lf.frame_state(instr)
+        # Fast unboxed-int containment in exact `list` (e.g. `if v in cell:` with loop var `v: int`).
+        if nt is int and (known_h is list or (lf.inline is None and ht is list)):
+            if known_h is list or self._exactly(haystack.value, list, state):
+                nv = lf.int_of(needle, state)
+                flag = lf.emit(ContainsListInt(
+                    negate=bool(instr.oparg & 1), args=[nv, haystack.value], state=state))
+                del st.stack[-2:]
+                st.stack.append(Entry(flag))
+                lf.release(instr, [e.value for e in (needle, haystack) if e.owned and e.value.rep is Rep.REF])
+                return True
+        if needle.value.rep is not Rep.REF or needle.local is not None:
+            return False
+        if isinstance(needle.value, (VirtualTuple, VirtualEmptyDict)):
+            needle = st.stack[-2] = lf.as_object(needle)
         kind: type | None = None
         matched = False
         if known_h is str and nt is str:
@@ -617,14 +629,26 @@ class BuiltinRules:
             elif lf.inline is None and self._exactly(haystack.value, tuple, state) and \
                     self._guard_pure_key(needle.value, nt, state):  # type: ignore[arg-type]
                 kind, matched = None, True
+        elif ht is list and is_pure_eq_cls(nt):
+            if known_h is list:
+                if self._guard_pure_key(needle.value, nt, state):  # type: ignore[arg-type]
+                    kind, matched = list, True
+            elif lf.inline is None and self._exactly(haystack.value, list, state) and \
+                    self._guard_pure_key(needle.value, nt, state):  # type: ignore[arg-type]
+                kind, matched = list, True
         elif lf.inline is not None and (known_n is None or is_pure_eq_cls(known_n)) and \
-                (known_h is None or known_h in (str, dict, set, frozenset, tuple)):
-            # Polymorphic pure C containment inside spliced bodies (handles str/dict/set/frozenset/tuple).
+                (known_h is None or known_h in (str, dict, set, frozenset, tuple, list)):
+            # Polymorphic pure C containment inside spliced bodies (handles str/dict/set/frozenset/tuple/list).
             kind, matched = None, True
         if not matched:
             return False
         flag = lf.emit(Contains(
-            kind=kind, negate=bool(instr.oparg & 1), args=[needle.value, haystack.value], state=state))
+            kind=kind,
+            negate=bool(instr.oparg & 1),
+            key_type=nt if kind in (dict, frozenset, list) else None,
+            args=[needle.value, haystack.value],
+            state=state,
+        ))
         del st.stack[-2:]
         st.stack.append(Entry(flag))
         lf.release(instr, [e.value for e in (needle, haystack) if e.owned and e.value.rep is Rep.REF])

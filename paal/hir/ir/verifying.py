@@ -57,6 +57,7 @@ from .ops import VirtualBoundMethod
 from .ops import VirtualEmptyDict
 from .ops import VirtualEnumIter
 from .ops import VirtualRangeIter
+from .ops import VirtualRecord
 from .ops import VirtualSeqIter
 from .ops import VirtualTuple
 from .ops import VirtualTupleIter
@@ -159,8 +160,8 @@ def verify(graph: Graph) -> None:
                 defined_at(v, p, len(p.ops) + 1, f'{phi.name} (from {p.name})')
                 if isinstance(
                         v,
-                        (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualSeqIter, VirtualTupleIter,
-                         VirtualEnumIter, VirtualRangeIter),
+                        (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord, VirtualSeqIter,
+                         VirtualTupleIter, VirtualEnumIter, VirtualRangeIter),
                 ):
                     raise VerifyError(f'{phi.name} takes virtual value {v.name}')
                 if v.rep is not phi.rep:
@@ -173,11 +174,11 @@ def verify(graph: Graph) -> None:
             for a in op.args:
                 if isinstance(
                         a,
-                        (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualSeqIter, VirtualTupleIter,
-                         VirtualEnumIter, VirtualRangeIter),
+                        (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord, VirtualSeqIter,
+                         VirtualTupleIter, VirtualEnumIter, VirtualRangeIter),
                 ):
                     raise VerifyError(f'{what} takes virtual value {a.name}')
-            if isinstance(op, VirtualTuple) and any(a.rep is None for a in op.args):
+            if isinstance(op, (VirtualTuple, VirtualRecord)) and any(a.rep is None for a in op.args):
                 raise VerifyError(f'{what} takes a void argument')
             if isinstance(op, BuildEmptyDict) and op.args:
                 raise VerifyError(f'{what} takes no arguments')
@@ -228,7 +229,7 @@ def verify(graph: Graph) -> None:
             raise VerifyError(f'{b.name} returns nothing')
         if isinstance(term, Return) and isinstance(
                 term.value,
-                (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualSeqIter, VirtualTupleIter,
+                (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord, VirtualSeqIter, VirtualTupleIter,
                  VirtualEnumIter, VirtualRangeIter),
         ):
             raise VerifyError(f'{b.name} returns virtual value {term.value.name}')
@@ -255,7 +256,7 @@ def _check_exact(state: ta.Any, what: str, *, pending: bool = False) -> None:
     if state.pending and not pending:
         raise VerifyError(f'{what} runs on a frame with pending locals')
     for _, v in state.pending:
-        if v.rep is Rep.REF or v.rep is Rep.BOOL:
+        if (v.rep is Rep.REF and not isinstance(v, VirtualRecord)) or v.rep is Rep.BOOL:
             raise VerifyError(f'{what}: a pending local is {v.name}, a {v.rep}')
 
 

@@ -49,13 +49,17 @@ ENTRY_PARAMS: tuple[tuple[Ty, str], ...] = (
 
 
 class FrameFunctionBuilder(FunctionBuilder):
-    def __init__(self, name: str) -> None:
-        super().__init__(name, ret=Ty.L, params=list(ENTRY_PARAMS))
+    def __init__(self, name: str, *, params: list[tuple[Ty, str]] | None = None) -> None:
+        super().__init__(name, ret=Ty.L, params=list(ENTRY_PARAMS) if params is None else params)
 
         self.tstate = self.param('tstate')
-        self.frame = self.param('frame')
         self.tid = self.param('tid')
-        self.bytecode = self.param('bytecode')
+        if params is None:
+            self.frame = self.param('frame')
+            self.bytecode = self.param('bytecode')
+        else:
+            self.frame = Temp('__no_frame__')
+            self.bytecode = Temp('__no_bytecode__')
 
         self._lay = object_layout()
 

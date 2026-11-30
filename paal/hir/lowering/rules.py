@@ -293,6 +293,63 @@ class Emitter(Abstract):
 
         raise NotImplementedError
 
+    @property
+    def frameless(self) -> ta.Any:
+        """The active `FramelessHelper` when lowering a frameless register-passing entry, else None."""
+
+        return None
+
+    def emit_frameless_throw(self, instr: DecodedInstr, state: FrameState) -> None:
+        """Cold exception exit in frameless mode (exception already set in tstate)."""
+
+        raise NotImplementedError
+
+    def finish_active_callee(self, op: Op, out: MirValue | None) -> None:
+        """Complete and clear any active spliced-callee frame pushed on a cold path before merging to `done`."""
+
+        raise NotImplementedError
+
+    def call_out_side(
+            self,
+            instr: DecodedInstr,
+            state: FrameState,
+            *,
+            take: int = 0,
+            pop: int = 0,
+    ) -> list[MirValue]:
+        """Prepare the frame on a cold side path (without mutating `held`) and return freshly materialized refs."""
+
+        raise NotImplementedError
+
+    def end_call_out_side(self, op: Op, out: MirValue | None, made: ta.Sequence[MirValue]) -> None:
+        """Tear down a cold side-path call-out (close `made`, restore caller sp, or finish active callee)."""
+
+        raise NotImplementedError
+
+    def has_held_from(self, depth: int) -> bool:
+        """Whether any frame operand-stack slot at or above `depth` is currently held in the physical frame."""
+
+        return False
+
+    @property
+    @abc.abstractmethod
+    def held(self) -> dict[int, ta.Any]:
+        """Currently frame-resident stack entries keyed by frame slot index."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def box(self, raw: MirValue, rep: ta.Any) -> MirValue:
+        """Box a machine int or float into a newly owned PyObject*."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def materialize_virtual(self, v: ta.Any) -> MirValue:
+        """Materialize a virtual tuple/dict/bound-method into an owned stackref."""
+
+        raise NotImplementedError
+
     @abc.abstractmethod
     def oom(self) -> str:
         """Cold block calling Py_FatalError on unrecoverable allocation failure (as BoxInt/GetIter use)."""

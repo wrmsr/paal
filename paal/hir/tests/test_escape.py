@@ -2,6 +2,7 @@ import abc
 import collections.abc
 import concurrent.futures
 import functools
+import math
 import sys
 import typing as ta
 
@@ -1095,3 +1096,275 @@ def test_virtual_tuple_iter_forward_reversed_nested_deopt_and_unwind() -> None:
 
         drive(dtor_deopt, [(1, 2, 3), (4, 5, 6)])
         assert dtor_deopt(10, 20, 30) == 60
+
+
+def test_virtual_record_and_dunder_binop_splicing() -> None:
+    """
+    Dunder BINARY_OP splicing (`__add__`/`__sub__`/`__mul__`/`__truediv__`) and `VirtualRecord` escape analysis:
+    - Splices user-class arithmetic, scalar-replaces non-escaping `CallRecord(kind='dataclass', pure=True)` across
+      `resumed` joins, `StoreLocal`/`SwapLocal`, `Dup` aliases, and stolen owned fields.
+    - Preserves exact `NotImplemented` -> `__radd__` fallback, subclass `__radd__` precedence, and cold-deopt
+      object identity & refcount balance.
+    """
+
+    class Vec:
+        def __init__(self, x: float, y: float, z: float) -> None:
+            self.x = x
+            self.y = y
+            self.z = z
+
+        def must_vec(self) -> ta.Self:
+            return self
+
+        def __sub__(self, other: ta.Any) -> ta.Any:
+            other.must_vec()
+            return Vec(self.x - other.x, self.y - other.y, self.z - other.z)
+
+        def __add__(self, other: ta.Any) -> ta.Any:
+            other.must_vec()
+            return Vec(self.x + other.x, self.y + other.y, self.z + other.z)
+
+        def dot(self, other: ta.Any) -> float:
+            other.must_vec()
+            return self.x * other.x + self.y * other.y + self.z * other.z
+
+        def scale(self, f: float) -> ta.Any:
+            return Vec(f * self.x, f * self.y, f * self.z)
+
+    def dist_and_dot(a: Vec, b: Vec, c: Vec) -> float:
+        d = a - b
+        v = d.dot(c)
+        return math.sqrt(d.dot(d)) + v
+
+    def chain_scale_sub(a: Vec, n: Vec) -> Vec:
+        d = n.scale(a.dot(n))
+        return a - d.scale(2.0)
+
+    def deopt_identity(a: Vec, b: Vec, flag: int) -> bool:
+        d = a - b
+        # Guard fails on non-int `flag`, materializing `d` in local + stack simultaneously.
+        k = flag + 1
+        d2 = d.must_vec()
+        return (d is d2) and (d.x + k > -1e9)
+
+    # NotImplemented + subclass __radd__ precedence checks.
+    class LeftNI:
+        __hash__ = None  # type: ignore[assignment]
+
+        def __init__(self, v: int) -> None:
+            self.v = v
+
+        def __eq__(self, other: object) -> bool:
+            return isinstance(other, LeftNI) and self.v == other.v
+
+        def __add__(self, other: object) -> object:
+            if isinstance(other, LeftNI):
+                return LeftNI(self.v + other.v)
+            return NotImplemented
+
+    class RightFallback:
+        def __init__(self, v: int) -> None:
+            self.v = v
+
+        def __radd__(self, other: ta.Any) -> int:
+            return other.v * 100 + self.v
+
+    class BaseAdd:
+        def __init__(self, v: int) -> None:
+            self.v = v
+
+        def __add__(self, other: ta.Any) -> int:
+            return self.v + other.v
+
+    class SubOverride(BaseAdd):
+        def __radd__(self, other: BaseAdd) -> int:
+            return other.v * 1000 + self.v
+
+    def add_pair(x: object, y: object) -> object:
+        return x + y  # type: ignore[operator]
+
+    v1, v2, v3 = Vec(1.5, 2.5, 3.5), Vec(0.5, 1.0, 2.0), Vec(2.0, -1.0, 0.5)
+    check(
+        dist_and_dot,
+        [(v1, v2, v3), (v2, v3, v1)],
+        [(Vec(1, 2, 3), Vec(0.5, 1, 2.5), Vec(1, 2, 3))],
+    )
+    check(
+        lambda a, n: (r := chain_scale_sub(a, n), (r.x, r.y, r.z))[1],
+        [(v1, v2), (v2, v3)],
+    )
+    check(
+        deopt_identity,
+        [(v1, v2, 1), (v2, v3, 2)],
+        [(v1, v2, 1.5)],
+    )
+    check(
+        add_pair,
+        [(LeftNI(2), LeftNI(3)), (LeftNI(4), LeftNI(5))],
+        [(LeftNI(2), RightFallback(7))],
+    )
+    check(
+        add_pair,
+        [(BaseAdd(2), BaseAdd(3)), (BaseAdd(4), BaseAdd(5))],
+        [(BaseAdd(2), SubOverride(7))],
+    )
+
+    with hir_session():
+        drive(dist_and_dot, [(v1, v2, v3), (v2, v3, v1)])
+        gd = graph_of(dist_and_dot)
+        assert 'VirtualRecord' in gd and 'CallRecord' not in gd, gd
+        assert 'FloatSqrt' in gd, gd
+        assert abs(
+            dist_and_dot(v1, v2, v3) - (math.sqrt(1.0 + 2.25 + 2.25) + (1.0 * 2.0 + 1.5 * -1.0 + 1.5 * 0.5)),
+        ) < 1e-12
+
+        drive(chain_scale_sub, [(v1, v2), (v2, v3)])
+        gc_g = graph_of(chain_scale_sub)
+        assert gc_g.count('VirtualRecord') == 2 and gc_g.count('CallRecord') == 1, gc_g
+
+
+def test_wave4_sqrt_frozenset_str_list_contains_slices_and_bitops() -> None:
+    """
+    Wave 4 fast paths: `FloatSqrt` & `** p` strength reduction, `Const(frozenset)` 128-bit ASCII bitmask,
+    compact 1/2/4-byte `str[i]`, `ContainsListInt` / `list` containment, `array.array` B/b/H/h/I stores,
+    `ListSliceStep` / `StoreListSlice` / fused `ListReversePrefix`, mixed signed/unsigned 64-bit `&`,
+    and lock-free single-threaded mutable `LOAD_GLOBAL`.
+    """
+    import array
+
+    def pow_and_sqrt(x: float) -> tuple[float, float, float, float, float, float, float]:
+        return (
+            math.sqrt(x),
+            x ** 0.5,
+            x ** -0.5,
+            x ** -1.5,
+            x ** 2.0,
+            x ** -1.0,
+            x ** 3.0,
+        )
+
+    check(
+        pow_and_sqrt,
+        [(4.0,), (9.0,), (2.25,)],
+        [(0.0,), (-1.0,), (float('inf'),), (float('nan'),)],
+    )
+
+    ascii_fs = frozenset('abcXYZ09_!~')
+
+    def check_frozenset(s: str) -> tuple[bool, bool]:
+        return (s in ascii_fs, s not in ascii_fs)
+
+    check(
+        check_frozenset,
+        [('a',), ('~',), ('q',)],
+        [('',), ('ab',), ('é',), ('\U0001f680',), (42,)],
+    )
+
+    def str_index(s: str, i: int) -> str:
+        return s[i]
+
+    s1 = 'hello\xe9world'      # compact 1-byte Latin-1
+    s2 = 'hello\u03b1world'    # compact 2-byte UCS2
+    s4 = 'hello\U0001f680end'  # compact 4-byte UCS4
+    check(
+        str_index,
+        [('abcdef', 2), (s1, 0), (s2, 1), (s4, 2)],
+        [(s1, 5), (s2, 5), (s4, 5), (s4, -1), (s4, 99)],
+    )
+
+    class EqSeven:
+        __hash__ = None  # type: ignore[assignment]
+
+        def __eq__(self, other: object) -> bool:
+            return other == 7
+
+    def list_contains_int(lst: list, n: int) -> tuple[bool, bool]:
+        return (n in lst, n not in lst)
+
+    check(
+        list_contains_int,
+        [([0, 1, 2, 5, 7], 5), ([0, 1, 2, 5, 7], 3)],
+        [([True, False], 1), ([1.0, 2.0], 1), ([EqSeven()], 7), ([1 << 80, 3], 3), (['a', None, 9], 9)],
+    )
+
+    def array_stores(val: int) -> tuple[int, int, int, int, int]:
+        arr_ub = array.array('B', [0, 0])
+        arr_sb = array.array('b', [0, 0])
+        arr_uh = array.array('H', [0, 0])
+        arr_sh = array.array('h', [0, 0])
+        arr_ui = array.array('I', [0, 0])
+        arr_ub[1] = val
+        arr_sb[1] = val - 100
+        arr_uh[1] = val * 10
+        arr_sh[1] = -val * 10
+        arr_ui[1] = val * 1000
+        return (arr_ub[1], arr_sb[1], arr_uh[1], arr_sh[1], arr_ui[1])
+
+    check(array_stores, [(10,), (120,)], [(300,), (-1,)])
+
+    def flip_prefix(a: list[int], k: int) -> list[int]:
+        out = a[:]
+        out[:k + 1] = out[k::-1]
+        return out
+
+    def slice_step_and_store(a: list[int], s: int, e: int, step: int) -> list[int]:
+        return a[s:e:step]
+
+    def store_slice_general(a: list[int], b: list[int], k: int) -> list[int]:
+        out = a[:]
+        out[:k] = b
+        return out
+
+    check(
+        flip_prefix,
+        [([0, 1, 2, 3, 4], 3), ([5, 4, 3, 2, 1], 4), ([1, 2, 3], 0)],
+        [([1, 2, 3], -1), ([1, 2, 3], 5)],
+    )
+    check(
+        slice_step_and_store,
+        [([0, 1, 2, 3, 4, 5], 5, 1, -2), ([0, 1, 2, 3, 4, 5], 0, 6, 2)],
+        [([0, 1, 2, 3], 0, 4, 0)],
+    )
+    check(
+        store_slice_general,
+        [([1, 2, 3, 4], [9, 8], 2), ([1, 2, 3, 4], [7, 6, 5], 3)],
+        [([1, 2, 3, 4], [9], 2), ([object(), object()], [1, 2], 2)],
+    )
+
+    with hir_session():
+        drive(flip_prefix, [([0, 1, 2, 3, 4], 3), ([5, 4, 3, 2, 1], 4)])
+        gf = graph_of(flip_prefix)
+        assert 'ListReversePrefix' in gf, gf
+        assert flip_prefix([10, 20, 30, 40], 2) == [30, 20, 10, 40]
+
+        drive(list_contains_int, [([0, 1, 2, 5], 2), ([0, 1, 2, 5], 9)])
+        gc_l = graph_of(list_contains_int)
+        assert 'ContainsListInt' in gc_l, gc_l
+
+    # Mixed signed/unsigned 64-bit bitwise AND (e.g. negative disp & MASK64).
+    mask64 = (1 << 64) - 1
+
+    def mask_signed(x: int) -> int:
+        return x & mask64
+
+    check(mask_signed, [(-8,), (-1,), (0x123456789ABCDEF0,)], [(-(1 << 70),), (1 << 70,)])
+
+    # Mutable global counter (lock-free single-threaded paal_load_global).
+    ns: dict[str, ta.Any] = {'COUNTER': 0}
+    exec(
+        'def bump_global(n):\n'
+        '    s = 0\n'
+        '    for _ in range(n):\n'
+        '        global COUNTER\n'
+        '        COUNTER = COUNTER + 1\n'
+        '        s += COUNTER\n'
+        '    return s\n',
+        ns,
+    )
+    bump_global = ns['bump_global']
+    with hir_session():
+        for _ in range(5):
+            ns['COUNTER'] = 0
+            assert bump_global(20) == 210
+        ns['COUNTER'] = 100
+        assert bump_global(5) == 101 + 102 + 103 + 104 + 105

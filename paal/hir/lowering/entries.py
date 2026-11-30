@@ -88,6 +88,7 @@ class Layout(ta.NamedTuple):
     code_state_entry_offset: int
     code_state_fast_direct_offset: int
     code_state_fast_gen_offset: int
+    code_state_fast_frameless_offset: int
     code_state_generation_offset: int
     code_state_exact_args_offset: int
     code_state_direct_args_offset: int
@@ -261,12 +262,9 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
         must(b.cmp('cnel', state, 0, ty=Ty.W))
     else:
         state = params['state']
-    # Combined READY && direct != 0 && entry != 0 && tier_up_at == 0 check in a single load:
+    # Combined READY && direct != 0 && entry != 0 && tier_up_at == 0 && live session check in a single load:
     body = b.load(b.add(state, lay.code_state_fast_direct_offset))
     must(b.cmp('cnel', body, 0, ty=Ty.W))
-    # the code's state is this session's (one a session before left is adopted by the runtime, at a call of its own)
-    must(b.cmp(
-        'ceql', b.load(b.add(state, lay.code_state_generation_offset)), b.load(lay.live_generation_addr), ty=Ty.W))
     # the function is called by pushing its frame: its vectorcall is the one every function is made with, or the
     # one this runtime gives it in a session with no hook (PyFunction_SetVectorcall is honoured)
     vectorcall = b.load(b.add(function, lay.function_vectorcall_offset))
@@ -642,11 +640,9 @@ def _gen_resume_checks(
     frame = b.add(gen, lay.gen_iframe_offset)
     code = b.and_(b.load(b.add(frame, lay.frame_executable_offset)), ~lay.stackref_tag_bits)
     state = stub.state_of(code)
-    # Combined READY && entry != 0 && tier_up_at == 0 check in a single load:
+    # Combined READY && entry != 0 && tier_up_at == 0 && live session check in a single load:
     body = b.load(b.add(state, lay.code_state_fast_gen_offset))
     stub.must(b.cmp('cnel', body, 0, ty=Ty.W))
-    stub.must(b.cmp(
-        'ceql', b.load(b.add(state, lay.code_state_generation_offset)), b.load(lay.live_generation_addr), ty=Ty.W))
     monitoring = b.load(b.add(code, obj.code_monitoring_offset))
     b.jnz(b.cmp('ceql', monitoring, 0, ty=Ty.W), 'no_table', 'has_table')
     b.block('has_table', cold=True)

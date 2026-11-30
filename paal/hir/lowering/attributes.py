@@ -4,7 +4,7 @@ The attribute instructions' rules: what is read off an object, or off a class, p
 from ... import _rt
 from ...cpy.layout import object_layout
 from ...ll import emit_inline
-from ...ll.mappings import store_attr_slot_keep_inline as _ll_store_attr_slot_keep_inline
+from ...ll.mappings import store_attr_slot_keep_fast_inline as _ll_store_attr_slot_keep_fast_inline
 from ...ll.mappings import store_attr_values_fresh_inline as _ll_store_attr_values_fresh_inline
 from ...ll.mappings import store_attr_values_keep_fast_inline as _ll_store_attr_values_keep_fast_inline
 from ...ll.types import MTYPES as _LL_MTYPES
@@ -152,8 +152,8 @@ def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
         val_sr = e.val(value) if (op.owned or isinstance(value, (Const, Null, BoxBool))) else b.sr_borrow(e.val(value))
         if op.slot:
             if e.inline_fast:
-                old_sr = check.not_none(emit_inline(
-                    _ll_store_attr_slot_keep_inline,
+                fast_old = check.not_none(emit_inline(
+                    _ll_store_attr_slot_keep_fast_inline,
                     b,
                     {},
                     [
@@ -161,13 +161,36 @@ def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
                         (val_sr, _LL_MTYPES['sr']),
                         (MirConst(op.version), _LL_MTYPES['u32']),
                         (MirConst(op.offset), _LL_MTYPES['i64']),
+                        (e.tstate, _LL_MTYPES['ptr']),
                         (e.tid, _LL_MTYPES['u64']),
                     ],
                     arch=e.arch,
                     label_prefix=e.cont(),
                 ))
-                e.must(b.cmp('cnel', old_sr, 0, ty=Ty.W), state)
-                return old_sr
+                fast_blk = check.not_none(b.cur_block).label
+                done, slow = e.cont(), e.cont(cold=True)
+                b.jnz_nonnull(fast_old, done, slow)
+                b.block(slow, cold=True)
+                kept = check.not_none(b.call(
+                    e.helper('ll_store_attr_slot_keep'),
+                    [
+                        (Ty.L, owner_o),
+                        (Ty.L, val_sr),
+                        (Ty.W, MirConst(op.version)),
+                        (Ty.L, MirConst(op.offset)),
+                        (Ty.L, e.scratch),
+                        (Ty.L, e.tid),
+                    ],
+                    ty=Ty.W,
+                ))
+                e.must(kept, state)
+                slow_old = b.load(e.scratch, ty=Ty.L)
+                slow_blk = check.not_none(b.cur_block).label
+                b.jmp(done)
+                b.block(done)
+                out = b.tmp()
+                b.emit(MirPhi(out, Ty.L, ((fast_blk, fast_old), (slow_blk, slow_old))))
+                return out
             kept = check.not_none(b.call(
                 e.helper('ll_store_attr_slot_keep'),
                 [
@@ -192,6 +215,7 @@ def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
                     (val_sr, _LL_MTYPES['sr']),
                     (MirConst(op.version), _LL_MTYPES['u32']),
                     (MirConst(op.offset), _LL_MTYPES['i64']),
+                    (e.tstate, _LL_MTYPES['ptr']),
                     (e.tid, _LL_MTYPES['u64']),
                 ],
                 arch=e.arch,

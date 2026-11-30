@@ -190,6 +190,10 @@ _C_SYMBOL_ALIASES: dict[str, str] = {
     'PyObjectArray_FromStackRefArray': '_PyObjectArray_FromStackRefArray',
     'PyObjectArray_Free': '_PyObjectArray_Free',
     'Py_CheckFunctionResult': '_Py_CheckFunctionResult',
+    'PyGen_FetchStopIterationValue': '_PyGen_FetchStopIterationValue',
+    'PyObject_LookupSpecialMethod': '_PyObject_LookupSpecialMethod',
+    'PyEval_SpecialMethodCanSuggest': '_PyEval_SpecialMethodCanSuggest',
+    'Py_HandlePending': '_Py_HandlePending',
 }
 
 

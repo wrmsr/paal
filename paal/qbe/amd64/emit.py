@@ -163,6 +163,7 @@ def _build_omap() -> tuple[tuple[int, int, str], ...]:
         (O.extsb, _KI, 'movsb%k %B0, %='),
         (O.extub, _KI, 'movzbl %B0, %W='),
         (O.exts, KD, 'cvtss2sd %0, %='),
+        (O.sqrtd, KD, 'sqrtsd %0, %='),
         (O.truncd, KS, 'cvtsd2ss %0, %='),
         (O.stosi, _KI, 'cvttss2si%k %0, %='),
         (O.dtosi, _KI, 'cvttsd2si%k %0, %='),

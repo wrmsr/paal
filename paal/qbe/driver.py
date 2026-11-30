@@ -97,6 +97,7 @@ class Driver:
             sys.stderr.write('\n> After parsing:\n')
             dump.print_fn(ctx, fn, sys.stderr)
         trusted = bool(ctx.options.get('trusted_ir'))
+        fast = bool(ctx.options.get('fast'))
         nn(t_.abi0)(ctx, fn)
         cfg.fill_cfg(fn)
         ssa.fill_use(fn)
@@ -106,9 +107,10 @@ class Driver:
             ssa.fill_use(fn)
         if not trusted:
             ssa.ssacheck(ctx, fn)
-        alias.fill_alias(fn)
-        if load.load_opt(ctx, fn):
-            ssa.fill_use(fn)
+        if not fast:
+            alias.fill_alias(fn)
+            if load.load_opt(ctx, fn):
+                ssa.fill_use(fn)
         alias.fill_alias(fn)
         if mem.coalesce(ctx, fn):
             ssa.fill_use(fn)
@@ -124,7 +126,7 @@ class Driver:
             ssa.fill_use(fn)
         if not trusted:
             ssa.ssacheck(ctx, fn)
-        if t_.cansel:
+        if not fast and t_.cansel:
             changed = ifopt.ifconvert(ctx, fn)
             old_rpo = fn.rpo
             # Even an unchanged graph can get a different RPO: GCM has updated the loop weights the traversal uses.
@@ -139,9 +141,12 @@ class Driver:
         nn(t_.abi1)(ctx, fn)
         simpl.simpl(ctx, fn)
         cfg.fill_cfg(fn)
-        remat.rematerialize(ctx, fn, parameters)
-        ssa.fill_use(fn)
-        ifopt.place_compares(fn)
+        if not fast:
+            remat.rematerialize(ctx, fn, parameters)
+            ssa.fill_use(fn)
+            ifopt.place_compares(fn)
+        else:
+            ssa.fill_use(fn)
         nn(t_.isel)(ctx, fn)
         cfg.fill_cfg(fn)
         cfg.free_dead(fn)
@@ -150,7 +155,7 @@ class Driver:
         spill.fill_cost(ctx, fn)
         first_spill_slot = fn.slot
         spill.spill(ctx, fn)
-        cold_spills = spill.sink_cold_spills(fn, first_spill_slot)
+        cold_spills = None if fast else spill.sink_cold_spills(fn, first_spill_slot)
         rega.rega(ctx, fn, cold_spills=cold_spills)
         cfg.fill_cfg(fn)
         cfg.simpl_jmp(fn)

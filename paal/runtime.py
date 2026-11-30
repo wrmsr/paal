@@ -227,9 +227,17 @@ class JitRuntime:
 
         return (self._swaps, self._swapped)
 
-    def _run(self, stop: threading.Event, worker: bool, first: bool = True) -> None:
+    def _run(
+            self,
+            stop: threading.Event,
+            worker: bool,
+            first: bool = True,
+            ready: threading.Event | None = None,
+    ) -> None:
         _take_no_signals()
         _rt.set_thread_disabled(True)
+        if ready is not None:
+            ready.set()
         stage = WorkerTextStage() if worker else None
         set_text_stage(stage)
         idle = 0
@@ -262,6 +270,8 @@ class JitRuntime:
                 idle = 0
 
                 with self._lock:
+                    if self._busy == 0:
+                        _rt.set_workers_busy(True)
                     self._busy += 1
                     self._compiles += 1
                 code = request.code
@@ -281,6 +291,8 @@ class JitRuntime:
                     del request, code  # (an idle compile thread holds no code object)
                     with self._lock:
                         self._busy -= 1
+                        if self._busy == 0:
+                            _rt.set_workers_busy(False)
         finally:
             set_text_stage(None)
             if stage is not None:
@@ -385,20 +397,29 @@ class JitRuntime:
             self._stop_event = threading.Event()
             self._workers = max(0, compile_workers)
             n = self._workers or 1
-            self._threads = [
-                threading.Thread(
-                    target=self._run,
-                    args=(self._stop_event, self._workers > 0, i == 0),
-                    name=f'paal-jit-{i}' if n > 1 else 'paal-jit',
-                    daemon=True,
-                )
-                for i in range(n)
-            ]
-            self._thread = self._threads[0]
-            for t in self._threads:
-                t.start()
+            _rt.set_thread_disabled(True)
+            try:
+                ready_events = [threading.Event() for _ in range(n)]
+                self._threads = [
+                    threading.Thread(
+                        target=self._run,
+                        args=(self._stop_event, self._workers > 0, i == 0, ready_events[i]),
+                        name=f'paal-jit-{i}' if n > 1 else 'paal-jit',
+                        daemon=True,
+                    )
+                    for i in range(n)
+                ]
+                self._thread = self._threads[0]
+                for t in self._threads:
+                    t.start()
+                for ev in ready_events:
+                    ev.wait(timeout=5.0)
+                _rt.refresh_st_head(n)
+            finally:
+                _rt.set_thread_disabled(False)
 
     def shutdown(self) -> None:
+        _rt.refresh_st_head(0)
         with self._lock:
             threads = self._threads
             self._thread = None

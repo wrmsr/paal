@@ -319,15 +319,17 @@ class HirEngine:
                 # to count those sites, for a while, and the rest is decided when that is read (above).
                 counted = tuple(sorted(sites & frozenset(prev.get('spliced_sites', ()))))
                 sites -= frozenset(counted)
-            # IntBinary compact-range overflow on already-confirmed exact (int, int) operands: promote straight to
-            # `big_ints` (pure-C IntArithObj / IntBitop) without wasting a reprofile round or hitting MAX_REPROFILES.
+            # Compact-range (>59-bit) int overflow on IntBinary/UnboxInt when profile only saw ints: promote directly
+            # to `big_ints` (`IntBitop`/`IntArithObj`) in one compile without spending a reprofiling round. If the
+            # storm was actually an int->float transition, the promoted `IntArithObj` is already in `big_ints`, so
+            # its next storm skips `direct_big` and enters `can_reprofile` below to specialize for floats.
             promoted_big = False
             if isinstance(store, ProfileStore) and int_binary_sites and not reprofiling:
-                direct_big: set[int] = set()
                 rp_check = RecordedProfile(store)
-                for off in sites & int_binary_sites:
-                    if off not in big_ints and rp_check.operand_types(off) in ((int, int), (int,)):
-                        direct_big.add(off)
+                direct_big = frozenset(
+                    off for off in (sites & int_binary_sites)
+                    if off not in big_ints and rp_check.operand_types(off) in ((int, int), (int,))
+                )
                 if direct_big:
                     promoted_big = True
                     big_ints |= direct_big
@@ -663,6 +665,8 @@ class HirEngine:
         _rt.attach_code(code, compiled.mem, 0, md, again, watched)
         if self.direct_entries and tier.speculates and not again and not watched and has_direct_entry(code):
             _rt.set_direct_entry(code, stubs(SymbolTable(_rt.get_helper_addrs()), get_native_target()).known)
+            if (fl_off := md.get('frameless_offset')) is not None:
+                _rt.set_frameless_entry(code, compiled.mem.addr + fl_off)
         if tier.speculates:
             wake_self = False
             with self._waiting_lock:

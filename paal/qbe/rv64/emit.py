@@ -125,6 +125,7 @@ def _build_omap() -> tuple[tuple[int, int, str], ...]:
         (O.extuw, KL, 'zext.w %=, %0'),
         (O.truncd, KS, 'fcvt.s.d %=, %0'),
         (O.exts, KD, 'fcvt.d.s %=, %0'),
+        (O.sqrtd, KD, 'fsqrt.d %=, %0'),
         (O.stosi, KW, 'fcvt.w.s %=, %0, rtz'),
         (O.stosi, KL, 'fcvt.l.s %=, %0, rtz'),
         (O.stoui, KW, 'fcvt.wu.s %=, %0, rtz'),

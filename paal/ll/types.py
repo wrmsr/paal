@@ -154,6 +154,7 @@ C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     # Refcounting & GC
     'Py_IncRef': (void, (ptr,)),
     'Py_DecRef': (void, (ptr,)),
+    '_Py_MergeZeroLocalRefcount': (void, (ptr,)),
     'PyObject_GC_Track': (void, (ptr,)),
     'PyObject_GC_UnTrack': (void, (ptr,)),
     'PyObject_GC_IsTracked': (i32, (ptr,)),
@@ -229,11 +230,20 @@ C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     # Generic Object / Buffer / Error / Alloc
     'PyObject_Hash': (i64, (ptr,)),
     'PyObject_Repr': (ptr, (ptr,)),
+    'PyObject_IsTrue': (i32, (ptr,)),
+    'PyObject_IsInstance': (i32, (ptr, ptr)),
+    'PyObject_IsSubclass': (i32, (ptr, ptr)),
     'PyObject_GetAttr': (ptr, (ptr, ptr)),
     'PyObject_GetItem': (ptr, (ptr, ptr)),
     'PyObject_SetItem': (i32, (ptr, ptr, ptr)),
     'PyObject_DelItem': (i32, (ptr, ptr)),
     'PyObject_GetIter': (ptr, (ptr,)),
+    'PyIter_Check': (i32, (ptr,)),
+    'PyGen_FetchStopIterationValue': (i32, (ptr,)),
+    'PyObject_LookupSpecialMethod': (i32, (ptr, ptr)),
+    'PyEval_SpecialMethodCanSuggest': (i32, (ptr, i32)),
+    'Py_HandlePending': (i32, (ptr,)),
+    'PyUnstable_Type_AssignVersionTag': (i32, (ptr,)),
     'PyObject_Format': (ptr, (ptr, ptr)),
     'PyObject_CallNoArgs': (ptr, (ptr,)),
     'PyObject_CallOneArg': (ptr, (ptr, ptr)),
@@ -275,7 +285,7 @@ RT_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     'paal_try_incref_compare': (sr, (ptr, ptr)),
     'paal_try_incref_compare_strong': (ptr, (ptr, ptr)),
     'paal_feedback_note_type': (void, (ptr,)),
-    'paal_isinstance_remembered': (i32, (ptr, ptr)),
+    'paal_call_py': (ptr, (ptr, ptr, ptr, i32)),
 }
 
 

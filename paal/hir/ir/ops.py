@@ -876,13 +876,23 @@ class ListRepeat(Op):
 
 @dc.dataclass(eq=False, kw_only=True)
 class FloatBinary(Op):
-    """`op` ('add', 'sub', 'mul', 'div') of two doubles; a division by zero leaves through `state`."""
+    """`op` ('add', 'sub', 'mul', 'div', 'pow') of two doubles; div-by-zero or pow edge cases leave through `state`."""
 
     op: str
     rep: Rep | None = Rep.FLOAT
 
     def attrs(self) -> str:
         return self.op
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class FloatSqrt(Op):
+    """Hardware IEEE-754 double square root (`sqrtsd`/`fsqrt`); leaves to `math.sqrt` for `x < 0` or `NaN`."""
+
+    rep: Rep | None = Rep.FLOAT
+
+    ARG_REPS = (Rep.FLOAT,)
+    LEAVES = True
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -1012,6 +1022,54 @@ class ListSlice(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True)
+class ListSliceStep(Op):
+    """
+    `args[0][args[1]:args[2]:args[3]]` for an exact `list` and machine ints (`none_mask`: bit 0 = start None,
+    bit 1 = stop None). Leaves through `state` on `step == 0` or lock contention.
+    """
+
+    none_mask: int = 0
+    rep: Rep | None = Rep.REF
+    type: type | None = list
+
+    ARG_REPS = (Rep.REF, Rep.INT, Rep.INT, Rep.INT)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return f'mask={self.none_mask}' if self.none_mask else ''
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class StoreListSlice(Op):
+    """
+    `args[0][args[1]:args[2]] = args[3]` for an exact `list`, machine ints (`none_mask`: bit 0 = start None,
+    bit 1 = stop None), and a `list`/`tuple` value of matching slice length. Leaves through `state` otherwise.
+    """
+
+    none_mask: int = 0
+    rep: Rep | None = None
+
+    ARG_REPS = (Rep.REF, Rep.INT, Rep.INT, Rep.REF)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return f'mask={self.none_mask}' if self.none_mask else ''
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class ListReversePrefix(Op):
+    """
+    Fused `args[0][:k+1] = args[0][k::-1]`: reverses `args[0][0..k]` in place when `0 <= k < len(args[0])`
+    (zero allocation, zero refcounts). Leaves through `state` otherwise.
+    """
+
+    rep: Rep | None = None
+
+    ARG_REPS = (Rep.REF, Rep.INT)
+    LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True)
 class Truth(Op):
     """
     Whether args[0] - exactly a `kind`, by a guard before it - is true, read where its type keeps the answer: a
@@ -1110,6 +1168,23 @@ class StoreArrayInt(Op):
 
     ARG_REPS = (Rep.REF, Rep.INT, Rep.INT)
     LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class ContainsListInt(Op):
+    """
+    `args[0] in args[1]` (`negate`: `not in`) where `args[0]` is a machine int and `args[1]` is an exact `list`.
+    Runs lock-free when single-threaded; leaves through `state` on non-compact ints, floats, or custom `__eq__`.
+    """
+
+    negate: bool = False
+    rep: Rep | None = Rep.BOOL
+
+    ARG_REPS = (Rep.INT, Rep.REF)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return 'not in' if self.negate else 'in'
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -1435,6 +1510,7 @@ class CallBound(Call):
     ctor: bool = False
 
     SCRATCH = 18
+    MEETS = True
 
     @property
     def window(self) -> int:
@@ -2009,6 +2085,24 @@ class VirtualBoundMethod(Op):
     type: type | None = types.MethodType
 
     ARG_REPS = (Rep.REF, Rep.REF)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class VirtualRecord(Op):
+    """
+    Escape-analyzed non-escaping `CallRecord(kind='dataclass', pure=True)` (`args = [cls_const, f0, ..., f_{n-1}]`):
+    emits zero hot-path instructions; field loads (`LoadField`) and unboxing fold directly to the scalar/ref field
+    values, and the real instance is materialized via `ll_alloc_dataclass_unchecked` only on cold leave/push paths.
+    """
+
+    ctor: RecordCtor
+    owned_mask: int = 0
+    rep: Rep | None = Rep.REF
+
+    SCRATCH = 8
+
+    def attrs(self) -> str:
+        return class_name(self.type) if self.type is not None else 'record'
 
 
 @dc.dataclass(eq=False, kw_only=True)

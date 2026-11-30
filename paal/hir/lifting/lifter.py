@@ -108,6 +108,7 @@ from ..ir.ops import Landing
 from ..ir.ops import Length
 from ..ir.ops import ListRepeat
 from ..ir.ops import ListSlice
+from ..ir.ops import ListSliceStep
 from ..ir.ops import LoadField
 from ..ir.ops import LoadLocal
 from ..ir.ops import LoadStack
@@ -119,6 +120,7 @@ from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
 from ..ir.ops import SetBinop
 from ..ir.ops import SetFuncAttr
+from ..ir.ops import StoreListSlice
 from ..ir.ops import StoreLocal
 from ..ir.ops import StrConcat
 from ..ir.ops import StrEqual
@@ -153,6 +155,7 @@ from .inlining import Inliner
 from .leaves import LeafRules
 from .plans import NO_CALL_PLANS
 from .plans import CallPlans
+from .plans import plan_dunder_method
 from .rules import Lifting
 from .tracking import IMMUTABLE_TYPES
 from .tracking import NO_FINALIZER
@@ -194,7 +197,13 @@ _CO_VARARGS = 0x04
 _CO_VARKEYWORDS = 0x08
 
 # BINARY_OP's oparg (the NB_ codes, in place or not) -> the operation
-_ARITH: ta.Mapping[int, str] = {0: 'add', 13: 'add', 10: 'sub', 23: 'sub', 5: 'mul', 18: 'mul', 11: 'div', 24: 'div'}
+_ARITH: ta.Mapping[int, str] = {
+    0: 'add', 13: 'add',
+    10: 'sub', 23: 'sub',
+    5: 'mul', 18: 'mul',
+    11: 'div', 24: 'div',
+    8: 'pow', 21: 'pow',
+}
 _INT_ONLY_OPS: ta.Mapping[int, str] = {
     1: 'and', 14: 'and',
     7: 'or', 20: 'or',
@@ -210,6 +219,12 @@ _SET_BINOPS: ta.Mapping[int, str] = {
     1: 'and', 14: 'iand',
     10: 'sub', 23: 'isub',
     12: 'xor', 25: 'ixor',
+}
+_DUNDER_BINOPS: ta.Mapping[int, str] = {
+    0: '__add__',
+    5: '__mul__',
+    10: '__sub__',
+    11: '__truediv__',
 }
 _INT_BINARY_OPS = _INT_ARITH | frozenset(_INT_ONLY_OPS.values())
 _COMPARE: ta.Mapping[int, str] = {0: 'lt', 1: 'le', 2: 'eq', 3: 'ne', 4: 'gt', 5: 'ge'}
@@ -661,7 +676,9 @@ class Lifter(Lifting):
             rotate_setitem: bool = False,
             discard_result: bool = False,
             guard_self: tuple[Value, type, int] | None = None,
+            guard_other: tuple[type, int] | None = None,
             guard_prop: tuple[object, int, int, int, object] | None = None,
+            forbid_not_implemented: bool = False,
     ) -> bool:
         return self._splice_function(
             instr, func, nparams, window,
@@ -669,7 +686,8 @@ class Lifter(Lifting):
             bound_self=bound_self, bound_self_val=bound_self_val,
             ctor_inst=ctor_inst, extra_drop=extra_drop,
             swap_pair=swap_pair, rotate_setitem=rotate_setitem, discard_result=discard_result,
-            guard_self=guard_self, guard_prop=guard_prop,
+            guard_self=guard_self, guard_other=guard_other, guard_prop=guard_prop,
+            forbid_not_implemented=forbid_not_implemented,
         )
 
     @staticmethod
@@ -1931,6 +1949,32 @@ class Lifter(Lifting):
                 self._as_itself(instr)
                 return
         else:
+            if (
+                    not self._observed and instr.oparg in _DUNDER_BINOPS and self.can_call_out(instr) and
+                    lt is not None and rt is not None and (rt is lt or not issubclass(rt, lt)) and
+                    left.value.rep is Rep.REF and left.local is None and
+                    not isinstance(left.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+            ):
+                dunder = plan_dunder_method(lt, _DUNDER_BINOPS[instr.oparg])
+                if dunder is not None:
+                    guard_other: tuple[type, int] | None = None
+                    other_ok = True
+                    if right.value.rep is Rep.REF and right.local is None and self._type_of(right) is not rt:
+                        rt_ver = _rt.type_version(rt)
+                        if rt_ver:
+                            guard_other = (rt, rt_ver)
+                        else:
+                            other_ok = False
+                    if other_ok and self.splice(
+                            instr, dunder.func, 2, 2,
+                            guard_self=(left.value, lt, dunder.version),
+                            guard_other=guard_other,
+                            forbid_not_implemented=True,
+                    ):
+                        self.pin(lt)
+                        if guard_other is not None:
+                            self.pin(rt)
+                        return
             self._as_itself(instr)
             return
         del st.stack[-2:]
@@ -1979,6 +2023,55 @@ class Lifter(Lifting):
         st.stack.append(Entry(res, owned=True))
         if container.owned:
             self._release(instr, [container.value])
+        if not start_none:
+            self._release_number(start)
+        if not stop_none:
+            self._release_number(stop)
+        return True
+
+    def _store_slice(self, instr: DecodedInstr) -> bool:
+        if self._observed or self._inline is not None:
+            return False
+        st = self._state
+        value, container, start, stop = st.stack[-4], st.stack[-3], st.stack[-2], st.stack[-1]
+        if (
+                container.value.rep is not Rep.REF or container.local is not None or
+                isinstance(container.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) or
+                value.value.rep is not Rep.REF or value.local is not None or
+                isinstance(value.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+        ):
+            return False
+        start_none = isinstance(start.value, Const) and start.value.obj is None
+        stop_none = isinstance(stop.value, Const) and stop.value.obj is None
+        st_t = None if start_none else self._guess(start, None)
+        sp_t = None if stop_none else self._guess(stop, None)
+        if (not start_none and st_t not in (None, int)) or (not stop_none and sp_t not in (None, int)):
+            return False
+        cls = self._type_of(container)
+        if cls is not None and cls is not list:
+            return False
+        ver = _rt.type_version(list)
+        if not ver:
+            return False
+        state = self._frame_state(instr)
+        if cls is not list:
+            self._guard_type(container.value, list, ver, state)
+        start_v = self._emit(ConstInt(value=0)) if start_none else self._int_of(start, state)
+        stop_v = self._emit(ConstInt(value=0)) if stop_none else self._int_of(stop, state)
+        none_mask = (1 if start_none else 0) | (2 if stop_none else 0)
+        self._emit(StoreListSlice(
+            args=[container.value, start_v, stop_v, value.value],
+            none_mask=none_mask,
+            state=state,
+        ))
+        del st.stack[-4:]
+        to_rel: list[Value] = []
+        if value.owned:
+            to_rel.append(value.value)
+        if container.owned:
+            to_rel.append(container.value)
+        if to_rel:
+            self._release(instr, to_rel)
         if not start_none:
             self._release_number(start)
         if not stop_none:
@@ -2477,6 +2570,8 @@ class Lifter(Lifting):
             self._binary_op(instr)
         elif name == 'BINARY_SLICE' and self._binary_slice(instr):
             pass
+        elif name == 'STORE_SLICE' and self._store_slice(instr):
+            pass
         elif name == 'COMPARE_OP':
             self._compare_op(instr)
         elif name == 'CONTAINS_OP' and self._builtins.contains(instr):
@@ -2517,18 +2612,19 @@ class Lifter(Lifting):
         lt = self._guess(top, profiled[0])
         state = self._frame_state(instr)
         if lt is int:
-            if self._is_compact_entry(top, st):
+            force_big = instr.offset in self._big_ints
+            if not force_big and not self._is_big_int_val(top.value) and self._is_compact_entry(top, st):
                 zero = self._emit(ConstInt(value=0))
                 res = self._emit(IntBinary(op='sub', args=[zero, self._int_of(top, state)], state=state))
                 st.stack.pop()
                 self._release_number(top)
                 st.stack.append(Entry(res))
                 return True
-            if top.value.rep is Rep.REF and top.local is None and not isinstance(
-                    top.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
-                res_u = self._emit(IntUnary(op='neg', args=[top.value], state=state))
+            if not isinstance(top.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
+                tb = self._boxed(top)
+                res_u = self._emit(IntUnary(op='neg', args=[tb.value], state=state))
                 st.stack.pop()
-                self._release_number(top)
+                self._release_number(tb)
                 st.stack.append(Entry(res_u, owned=True))
                 return True
         if lt is float:
@@ -2653,6 +2749,57 @@ class Lifter(Lifting):
                     del st.stack[len(st.stack) - n:]
                     st.stack.append(Entry(self._emit(VirtualTuple(args=[e.value for e in elems]))))
                     return True
+        if (
+                opname == 'BUILD_SLICE' and n == 3 and len(st.stack) >= 4 and
+                not self._observed and self._inline is None and self._recorder is None and
+                instr.offset not in self._despecialized
+        ):
+            nxt = self.next_in_block(instr)
+            if (
+                    nxt is not None and nxt.opinfo.name == 'BINARY_OP' and nxt.oparg == SUBSCR and
+                    nxt.offset not in self._despecialized
+            ):
+                container, start, stop, step = st.stack[-4], st.stack[-3], st.stack[-2], st.stack[-1]
+                if (
+                        container.value.rep is Rep.REF and container.local is None and
+                        not isinstance(container.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+                ):
+                    prof_sub = self._profile.operand_types(nxt.offset) or (None, None)
+                    c_cls = self._guess(container, prof_sub[0])
+                    start_none = isinstance(start.value, Const) and start.value.obj is None
+                    stop_none = isinstance(stop.value, Const) and stop.value.obj is None
+                    st_t = None if start_none else self._guess(start, None)
+                    sp_t = None if stop_none else self._guess(stop, None)
+                    step_t = self._guess(step, None)
+                    if (
+                            c_cls is list and (start_none or st_t in (None, int)) and
+                            (stop_none or sp_t in (None, int)) and step_t in (None, int)
+                    ):
+                        ver = _rt.type_version(list)
+                        if ver:
+                            state = self._frame_state(instr)
+                            if self._type_of(container) is not list:
+                                self._guard_type(container.value, list, ver, state)
+                            start_v = self._emit(ConstInt(value=0)) if start_none else self._int_of(start, state)
+                            stop_v = self._emit(ConstInt(value=0)) if stop_none else self._int_of(stop, state)
+                            step_v = self._int_of(step, state)
+                            none_mask = (1 if start_none else 0) | (2 if stop_none else 0)
+                            res = self._emit(ListSliceStep(
+                                args=[container.value, start_v, stop_v, step_v],
+                                none_mask=none_mask,
+                                state=state,
+                            ))
+                            del st.stack[-4:]
+                            st.stack.append(Entry(res, owned=True))
+                            if container.owned:
+                                self._release(nxt, [container.value])
+                            if not start_none:
+                                self._release_number(start)
+                            if not stop_none:
+                                self._release_number(stop)
+                            self._release_number(step)
+                            self._taken.add((self._code, nxt.offset))
+                            return True
         if opname in ('BUILD_TUPLE', 'BUILD_LIST') and n <= 8 and len(st.stack) >= n:
             if n == 0:
                 made = self._emit(BuildList(args=[], owned=()))
@@ -2913,12 +3060,15 @@ class Lifter(Lifting):
             rotate_setitem: bool = False,
             discard_result: bool = False,
             guard_self: tuple[Value, type, int] | None = None,
+            guard_other: tuple[type, int] | None = None,
             guard_prop: tuple[object, int, int, int, object] | None = None,
+            forbid_not_implemented: bool = False,
     ) -> bool:
         return self._inliner.splice(
             instr, func, nparams, window,
             swap_pair=swap_pair, rotate_setitem=rotate_setitem, discard_result=discard_result,
-            guard_self=guard_self, guard_prop=guard_prop,
+            guard_self=guard_self, guard_other=guard_other, guard_prop=guard_prop,
+            forbid_not_implemented=forbid_not_implemented,
         )
 
     def _splice_function(
@@ -2938,7 +3088,9 @@ class Lifter(Lifting):
             rotate_setitem: bool = False,
             discard_result: bool = False,
             guard_self: tuple[Value, type, int] | None = None,
+            guard_other: tuple[type, int] | None = None,
             guard_prop: tuple[object, int, int, int, object] | None = None,
+            forbid_not_implemented: bool = False,
     ) -> bool:
         return self._inliner.splice_function(
             instr, func, nparams, window,
@@ -2946,7 +3098,8 @@ class Lifter(Lifting):
             bound_self=bound_self, bound_self_val=bound_self_val,
             ctor_inst=ctor_inst, extra_drop=extra_drop,
             swap_pair=swap_pair, rotate_setitem=rotate_setitem, discard_result=discard_result,
-            guard_self=guard_self, guard_prop=guard_prop,
+            guard_self=guard_self, guard_other=guard_other, guard_prop=guard_prop,
+            forbid_not_implemented=forbid_not_implemented,
         )
 
     def _meet(self, block: Block, ends: ta.Sequence[tuple[Block, State]]) -> State:

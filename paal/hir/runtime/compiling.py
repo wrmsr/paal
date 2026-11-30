@@ -56,6 +56,8 @@ from ..lowering.entries import CALL_VEC
 from ..lowering.entries import FOR_ITER_STUB
 from ..lowering.entries import SEND_STUB
 from ..lowering.entries import stubs
+from ..lowering.frameless import FRAMELESS_MAX_MACHINE_BYTES
+from ..lowering.frameless import can_frameless
 from ..lowering.mirlowering import Lowerer
 from ..lowering.sitewords import SiteWords
 from ..passes.base import Pass
@@ -106,6 +108,9 @@ class Generated:
     site_words: SiteWords
     # ... and the watcher-driven dependency block (lowering.deps), when any guard was watcher-backed
     deps: DepSet | None = None
+    # optional frameless register-passing entry bytes + keepalives (body_cells, site_words, deps)
+    frameless_machine: bytes | None = None
+    frameless_keepalive: tuple[object, ...] = ()
 
 
 def plan_calls(
@@ -390,16 +395,59 @@ def generate(
         raise HirUnsupportedError(e.reason, e.detail) from None
     finally:
         lowerer.dispose()
-    # reference counts inline on the paths that are not cold, calls behind them (docs/66)
-    mir = legalize(ir, helpers, inline_refcounts=INLINE_REFCOUNTS)
+    # reference counts inline on the paths that are not cold, calls behind them (docs/66);
+    # first-tier profiling code only runs a few calls before promoting, so keep its refcounts out of line to avoid
+    # bloating QBE compile time on large cold functions (e.g. sympy).
+    inline_rc = INLINE_REFCOUNTS if tier.speculates else False
+    mir = legalize(ir, helpers, inline_refcounts=inline_rc)
     if comments:
         mir.meta['symbols'] = {addr: name for name, addr in helpers.items()}
     ops = [op for b in graph.reachable() for op in b.ops if op.rep is not None or isinstance(op, Generic)]
     generic = sum(1 for op in ops if isinstance(op, Generic))
+    normal_machine = assemble(mir, tgt.arch, fast=not tier.speculates)
+    fl_machine: bytes | None = None
+    fl_keep: tuple[object, ...] = ()
+    if (
+            direct_entries and
+            tier.speculates and
+            force is None and
+            target is None and
+            len(normal_machine) <= FRAMELESS_MAX_MACHINE_BYTES and
+            (made.recording is None or not made.recording.only) and
+            can_frameless(graph, code)
+    ):
+        fl_lowerer = Lowerer(
+            graph,
+            code,
+            helpers=helpers,
+            name=sym_name(code, tier.kind) + '_fl',
+            notes=bytecode_notes(code) if comments else None,
+            header=None,
+            site_plans=site_plans,
+            direct_entries=direct_entries,
+            use_deps=made.use_deps,
+            arch=tgt.arch,
+            frameless=True,
+        )
+        try:
+            fl_ir = fl_lowerer.lower()
+        except UnsupportedError:
+            fl_ir = None
+        finally:
+            fl_cells = fl_lowerer.body_cells
+            fl_words = fl_lowerer.words
+            fl_deps = fl_lowerer.deps if fl_lowerer.deps.has_deps else None
+            fl_lowerer.dispose()
+        if fl_ir is not None:
+            fl_mir = legalize(fl_ir, helpers, inline_refcounts=inline_rc)
+            fl_machine = assemble(fl_mir, tgt.arch)
+            fl_keep = (fl_cells, fl_words, fl_deps)
     return Generated(
-        assemble(mir, tgt.arch), graph, format_graph(graph) if with_text else '', len(ops) - generic, generic,
+        normal_machine, graph, format_graph(graph) if with_text else '',
+        len(ops) - generic, generic,
         lowerer.leaves, lowerer.sides, lowerer.body_cells, lowerer.words,
-        lowerer.deps if lowerer.deps.has_deps else None)
+        lowerer.deps if lowerer.deps.has_deps else None,
+        fl_machine, fl_keep)
 
 
 def _dispose_graph(graph: Graph) -> None:
@@ -449,8 +497,15 @@ def compile_code(
                     int_binary_sites.add(op.state.instr.offset)
                 elif isinstance(op, (LoadField, GuardUnshadowed)) and op.valid_offset > 0 and not op.managed_dict:
                     inline_attr_sites.add(op.state.instr.offset)
-    mem = _rt.CodeMemory(len(gen.machine))
-    mem.write(0, gen.machine)
+    fl_off: int | None = None
+    if gen.frameless_machine is not None:
+        fl_off = -(-len(gen.machine) // 16) * 16
+        mem = _rt.CodeMemory(fl_off + len(gen.frameless_machine))
+        mem.write(0, gen.machine)
+        mem.write(fl_off, gen.frameless_machine)
+    else:
+        mem = _rt.CodeMemory(len(gen.machine))
+        mem.write(0, gen.machine)
     mem.make_executable()
     held_back = gen.graph.held_back
     has_loop = any(b.loop for b in gen.graph.blocks)
@@ -459,7 +514,7 @@ def compile_code(
     spliced_sites = tuple(sorted(gen.graph.spliced))
     recv_probe = the(Receivers)
     op_probe = the(OperandTypes)
-    arith_ops = frozenset({0, 1, 2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 22, 23, 24, 25})
+    arith_ops = frozenset({0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25})
     reprof: list[tuple[int, str]] = []
     for instr in gen.graph.decoded.instrs:
         if instr.offset in gen.graph.despecialized or instr.offset in gen.graph.spliced:
@@ -469,7 +524,7 @@ def compile_code(
         elif (
                 (instr.opinfo.name == 'COMPARE_OP' or
                  (instr.opinfo.name == 'BINARY_OP' and instr.oparg in arith_ops) or
-                 instr.opinfo.name in ('STORE_SUBSCR', 'UNARY_INVERT')) and
+                 instr.opinfo.name in ('STORE_SUBSCR', 'UNARY_INVERT', 'UNARY_NEGATIVE')) and
                 op_probe.watches(instr) is not None
         ):
             reprof.append((instr.offset, OperandTypes.name))
@@ -510,5 +565,7 @@ def compile_code(
         # (kept with the code: the plans, for a compile of the same made again; and what they bake by address)
         'site_plans': site_plans,
         'pins': pins,
+        'frameless_offset': fl_off,
+        'frameless_keepalive': gen.frameless_keepalive,
         **(metadata or {}),
     })

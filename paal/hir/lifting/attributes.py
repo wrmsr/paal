@@ -397,7 +397,7 @@ class AttributeRules:
                         cls=cls,
                         keys_version=method.keys_version,
                         valid_offset=method.valid_offset,
-                        attr=name if use_md else '',
+                        attr=name,
                         managed_dict=use_md,
                         state=state,
                     ))
@@ -546,7 +546,7 @@ class AttributeRules:
                     cls=cls,
                     keys_version=shared.keys_version,
                     valid_offset=shared.valid_offset,
-                    attr=name if use_md else '',
+                    attr=name,
                     managed_dict=use_md,
                     state=state,
                 ))
@@ -574,7 +574,7 @@ class AttributeRules:
                         cls=cls,
                         keys_version=method.keys_version,
                         valid_offset=method.valid_offset,
-                        attr=name if use_md else '',
+                        attr=name,
                         managed_dict=use_md,
                         state=state,
                     ))
