@@ -44,8 +44,6 @@ from .reloc import _KNOWN_SAFE_IMMS
 from .reloc import UncacheableError
 from .reloc import _assemble_relocatable
 from .reloc import _build_runtime_addr_map
-from .reloc import _in_mapped_memory
-from .reloc import _read_proc_maps
 from .reloc import _rewrite_mir_with_patch_table
 from .store import DiskCacheStore
 
@@ -436,8 +434,6 @@ def _build_ll_stub_part(
 ) -> CachedStubPart:
     mir_fn = compile_ast(fn, helpers, name=name, spec=spec, arch=arch, stub_resolver=stub_resolver)
     addr_map = _build_runtime_addr_map(dict(helpers.items()))
-    maps = _read_proc_maps()
-    extra_imms: set[int] = set()
     ll_comp = sys.modules.get('paal.ll.compiler')
     if ll_comp is not None:
         for cname, caddr in list(getattr(ll_comp, '_RESOLVED_C_SYMS', {}).items()):
@@ -447,10 +443,13 @@ def _build_ll_stub_part(
         for text, cbuf in list(getattr(ll_comp, '_PINNED_CSTRS', {}).items()):
             addr_map.setdefault(ctypes.addressof(cbuf), CStrSlot(text))
 
+    # Relocate EVERY large non-bitmask int or `*_HASH` global in `fn.__globals__` without consulting `/proc/self/maps`
+    # (which does not exist on Darwin/BSD): any process-specific pointer (`*_ADDR`, heap tables, interned strings,
+    # exception classes) is always routed through `$__pt` and NEVER whitelisted as a literal immediate.
     mod_name = fn.__module__
     for gname, gval in fn.__globals__.items():
         if type(gval) is int:
-            if (gval > 0x10000 and _in_mapped_memory(gval, maps)) or gname.endswith('_HASH'):
+            if gname.endswith('_HASH') or (abs(gval) > 0x10000 and gval not in _KNOWN_SAFE_IMMS):
                 addr_map.setdefault(gval, RuntimeAddrSlot(f'mod_const:{mod_name}:{gname}', tag_or=0))
                 if gval < 0:
                     addr_map.setdefault(
@@ -459,9 +458,6 @@ def _build_ll_stub_part(
                     )
                 elif not gname.endswith('_HASH'):
                     addr_map.setdefault(gval | 1, RuntimeAddrSlot(f'mod_const:{mod_name}:{gname}', tag_or=1))
-            elif abs(gval) > 0x10000 and gval not in _KNOWN_SAFE_IMMS:
-                extra_imms.add(gval)
-                extra_imms.add(gval & 0xFFFF_FFFF_FFFF_FFFF)
 
     # Surgically register known constant-folded struct field addresses on `long_tp_as_number_addr` and
     # `abc_sga_state_addr` (never spray arbitrary `base + off` guesses that could alias adjacent symbols!).
@@ -473,7 +469,7 @@ def _build_ll_stub_part(
                 if k.startswith(pref) and k.endswith('_offset') and isinstance(off, int) and off > 0:
                     addr_map.setdefault(base_addr + off, RuntimeAddrSlot(f'll_layout:{base_key}', arg=off))
 
-    rw_fn, slots = _rewrite_mir_with_patch_table(mir_fn, addr_map, extra_imms)
+    rw_fn, slots = _rewrite_mir_with_patch_table(mir_fn, addr_map, frozenset())
     text, pt_off, relocs = _assemble_relocatable(rw_fn, len(slots), arch)
     return CachedStubPart(name=name, text=text, pt_offset=pt_off, patch_slots=slots, arm64_relocs=relocs)
 

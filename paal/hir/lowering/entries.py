@@ -46,6 +46,7 @@ from ...mir.backend import assemble
 from ...mir.builder import FunctionBuilder
 from ...mir.nodes import Ty
 from ...targets import Target
+from ...targets import get_native_target
 from ...utils import check
 
 
@@ -567,8 +568,9 @@ _STUBS_LOCK = threading.Lock()
 def stubs(helpers: ta.Mapping[str, int], target: Target) -> Stubs:
     """The process's entries and stubs, made at the first call. `helpers`: the runtime's own functions, by name."""
 
+    native = target.arch == get_native_target().arch
     with _STUBS_LOCK:
-        if _STUBS:
+        if native and _STUBS:
             return _STUBS[0]
         lay = layout()
         parts = [
@@ -590,9 +592,9 @@ def stubs(helpers: ta.Mapping[str, int], target: Target) -> Stubs:
             mem.write(start, part)
         mem.make_executable()
         built = Stubs(mem, *(mem.addr + start for start in starts))
-        # Do not cache stubs built before `paal.install()` reserves a co_extra index: otherwise every future install
-        # session would inherit stubs with `code_extra_index == -1` baked into their machine code.
-        if lay.code_extra_index < (1 << 63):
+        # Do not cache stubs built before `paal.install()` reserves a co_extra index, or for a non-native arch:
+        # otherwise future sessions would inherit stubs with `code_extra_index == -1` or foreign machine code.
+        if native and lay.code_extra_index < (1 << 63):
             _STUBS.append(built)
         return built
 

@@ -387,6 +387,7 @@ def _known_process_independent_imms() -> frozenset[int]:
         0x3333_3333_3333_3333,
         0x0F0F_0F0F_0F0F_0F0F,
         0x0101_0101_0101_0101,
+        0x9E37_79B9_7F4A_7C15,  # golden-ratio 64-bit hash multiplier (paal/ll/{mappings,typechecks}.py)
         0xFFFF_FFFF,
         0xFFFF_FFFF_FFFF_FFFF,
         1 << 29,

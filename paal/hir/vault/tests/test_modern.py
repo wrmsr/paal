@@ -309,3 +309,62 @@ def test_ll_stubs_disk_cached_zero_qbe_reload() -> None:
         rl = run('reload')
         assert rl['all_nonzero'] is True
         assert rl['qbe_calls'] == 0, f'expected 0 QBE calls on ll stub reload, got {rl}'
+
+
+def test_ll_stubs_relocate_all_pointers_os_independently() -> None:
+    """
+    Regression test for Darwin (which has no `/proc/self/maps`): `_build_ll_stub_part` must relocate every `paal/ll`
+    module pointer constant (e.g. `EMPTY_STR_ADDR`, `ABC_GEN_ADDR`, `ABSENT_KEY_CACHE_ADDR`) into `$__pt` without
+    relying on `/proc/self/maps`, and pass the fail-closed constant auditor on both `amd64` and `arm64`.
+    """
+
+    import paal
+    from paal import _rt
+    from paal.hir.lowering import entries as _entries
+    from paal.ll.stubs import ensure_loaded
+    from paal.symbols import SymbolTable
+    from paal.targets import Target
+    from paal.targets import get_native_target
+
+    from ..artifact import RuntimeAddrSlot
+    from ..stubs_cache import _build_ll_stub_part
+
+    reg = ensure_loaded()
+    paal.install(engine='hir', threshold=10**9, compile_workers=0)
+    try:
+        helpers = SymbolTable(_rt.get_helper_addrs())
+
+        def _stub_res(sub_fn: object) -> int:
+            for k, (f, _) in reg._defs.items():  # noqa: SLF001
+                if f is sub_fn:
+                    return helpers[k]
+            sub_name = getattr(sub_fn, '__name__', None)
+            if isinstance(sub_name, str) and callable(sub_fn):
+                reg.register(sub_name, sub_fn)
+                return helpers[sub_name]
+            raise KeyError(sub_fn)
+
+        for arch in ('amd64', 'arm64'):
+            for name, must_have in (
+                ('paal_build_string', 'EMPTY_STR_ADDR'),
+                ('paal_isinstance', 'PLAIN_CLASS_CACHE_ADDR'),
+                ('paal_getattr_site', 'STR_CLASS_ADDR'),
+                ('ll_resolve_method', 'ABSENT_KEY_CACHE_ADDR'),
+                ('paal_builtin_list_sort', 'ERR_LIST_MODIFIED_ADDR'),
+            ):
+                fn, spec = reg._defs[name]  # noqa: SLF001
+                part = _build_ll_stub_part(name, fn, spec, helpers, arch, stub_resolver=_stub_res)
+                mod_slots = {
+                    s.kind.rsplit(':', 1)[-1]
+                    for s in part.patch_slots
+                    if isinstance(s, RuntimeAddrSlot) and s.kind.startswith('mod_const:')
+                }
+                assert must_have in mod_slots, (arch, name, mod_slots)
+
+        # Cross-arch `entries.stubs()` must never poison the native `_STUBS` singleton.
+        other_arch = 'arm64' if get_native_target().arch == 'amd64' else 'amd64'
+        before = list(_entries._STUBS)  # noqa: SLF001
+        _entries.stubs(helpers, Target(other_arch, 'linux'))
+        assert list(_entries._STUBS) == before  # noqa: SLF001
+    finally:
+        paal.uninstall()
