@@ -553,15 +553,26 @@ def ll_list_store_slice(
     vtp: ptr = PyObj(val).ob_type
     if unlikely(vtp != LIST_TYPE_ADDR and vtp != TUPLE_TYPE_ADDR):
         return 0
+    l_obj = PyList(lst)
     st_fast: bool_ = (
         load_u8(lst, OB_MUTEX_OFF) == u8(0)
         and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
     )
-    if unlikely(not st_fast):
+    lst_local: bool_ = (
+        l_obj.ob_tid == tid
+        and l_obj.ob_ref_shared == 0
+        and load_u8(lst, OB_MUTEX_OFF) == u8(0)
+    )
+    if unlikely(not st_fast and not lst_local):
         return 0
-    if vtp == LIST_TYPE_ADDR and unlikely(load_u8(val, OB_MUTEX_OFF) != u8(0)):
-        return 0
-    l_obj = PyList(lst)
+    if vtp == LIST_TYPE_ADDR:
+        v_obj = PyList(val)
+        val_ok: bool_ = (
+            (st_fast and load_u8(val, OB_MUTEX_OFF) == u8(0))
+            or (v_obj.ob_tid == tid and v_obj.ob_ref_shared == 0 and load_u8(val, OB_MUTEX_OFF) == u8(0))
+        )
+        if unlikely(not val_ok):
+            return 0
     n: i64 = l_obj.ob_size
     lo: i64 = 0 if (none_mask & 1) != 0 else start
     hi: i64 = n if (none_mask & 2) != 0 else stop

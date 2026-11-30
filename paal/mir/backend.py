@@ -16,14 +16,6 @@ import sys
 import typing as ta
 
 from .. import diag
-from ..asm.arches import Arch
-from ..asm.modules import Module
-from ..qbe import driver as _qbe_driver
-from ..qbe import il as _qbe_il
-from ..qbe import util as _qbe_util
-from ..qbe.amd64 import targ as _amd64_targ
-from ..qbe.arm64 import targ as _arm64_targ
-from ..qbe.asmemit import AsmOut
 from ..utils import check
 from .nodes import Function
 from .render import render_function
@@ -35,23 +27,39 @@ from .textstage import module_code
 from .textstage import run_text_stage_in_process
 
 
+if ta.TYPE_CHECKING:
+    from ..asm.arches import Arch
+    from ..asm.modules import Module
+    from ..qbe import driver as _qbe_driver
+    from ..qbe import il as _qbe_il
+    from ..qbe import util as _qbe_util
+
+
 ##
 
 
-_QBE_TARGETS = {
-    'arm64': _arm64_targ.t_arm64,
-    'amd64': _amd64_targ.t_amd64_sysv,
-}
+def _qbe_target(arch: str) -> ta.Any:
+    if arch == 'amd64':
+        from ..qbe.amd64 import targ as _amd64_targ  # noqa: PLC0415
+        return _amd64_targ.t_amd64_sysv()
+    if arch == 'arm64':
+        from ..qbe.arm64 import targ as _arm64_targ  # noqa: PLC0415
+        return _arm64_targ.t_arm64()
+    raise KeyError(arch)
 
-_ASM_ARCHES = {
-    'arm64': Arch.ARM64,
-    'amd64': Arch.AMD64,
-}
+
+def _asm_arch(arch: str) -> Arch:
+    from ..asm.arches import Arch  # noqa: PLC0415
+    if arch == 'arm64':
+        return Arch.ARM64
+    if arch == 'amd64':
+        return Arch.AMD64
+    raise KeyError(arch)
 
 
 _PATH = '<paal-mir>'
 
-_Feed: ta.TypeAlias = ta.Callable[[_qbe_driver.Driver], None]
+_Feed: ta.TypeAlias = 'ta.Callable[[_qbe_driver.Driver], None]'
 
 
 def qbe_to_asm(il: str, arch: str, *, comments: bool = False, fast: bool = False) -> str:
@@ -88,8 +96,10 @@ def records_to_code(records: ta.Iterable[_qbe_il.Record], arch: str, *, fast: bo
 
 
 def _context(arch: str, comments: bool, *, trusted_ir: bool = False, fast: bool = False) -> _qbe_util.Context:
+    from ..qbe import util as _qbe_util  # noqa: PLC0415
+
     ctx = _qbe_util.Context()
-    _qbe_util.set_target(ctx, _QBE_TARGETS[arch]())
+    _qbe_util.set_target(ctx, _qbe_target(arch))
     # paal's IL is SSA by construction (FunctionBuilder never reuses a temp), so let qbe skip phi insertion for it.
     ctx.options['ssa_input'] = True
     ctx.options['comments'] = comments
@@ -101,6 +111,8 @@ def _context(arch: str, comments: bool, *, trusted_ir: bool = False, fast: bool 
 
 
 def _qbe_to_asm(arch: str, comments: bool, feed: _Feed, *, trusted_ir: bool = False, fast: bool = False) -> str:
+    from ..qbe import driver as _qbe_driver  # noqa: PLC0415
+
     ctx = _context(arch, comments, trusted_ir=trusted_ir, fast=fast)
     out = io.StringIO()
     feed(_qbe_driver.Driver(ctx, out))
@@ -109,8 +121,11 @@ def _qbe_to_asm(arch: str, comments: bool, feed: _Feed, *, trusted_ir: bool = Fa
 
 
 def _qbe_to_module(arch: str, feed: _Feed, *, trusted_ir: bool = False, fast: bool = False) -> Module:
+    from ..qbe import driver as _qbe_driver  # noqa: PLC0415
+    from ..qbe.asmemit import AsmOut  # noqa: PLC0415
+
     ctx = _context(arch, False, trusted_ir=trusted_ir, fast=fast)  # (comments are text only)
-    out = AsmOut(_ASM_ARCHES[arch])
+    out = AsmOut(_asm_arch(arch))
     feed(_qbe_driver.Driver(ctx, None, asm=out))
     return out.finish(ctx)
 
@@ -157,6 +172,7 @@ def assemble(
     if stage is None and not (via_text or d.il_text):
         records = render_records(fn)
         if dump_level & PAAL_DUMP_IL:
+            from ..qbe import il as _qbe_il  # noqa: PLC0415
             # (what qbe was given: the parser reads this text back to the same records)
             print(_qbe_il.render(records), file=sys.stderr)
         if asm_text:
@@ -171,7 +187,7 @@ def assemble(
         if stage is None:
             res = run_text_stage_in_process(il, arch, comments=comments, want_asm=asm_text, fast=fast)
         else:
-            res = stage.run(il, arch, comments=comments, want_asm=asm_text)
+            res = stage.run(il, arch, comments=comments, want_asm=asm_text, fast=fast)
     if want_asm:
         print(res.asm, file=sys.stderr)
     return res.data

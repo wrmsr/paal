@@ -292,3 +292,178 @@ def test_a_call_whose_argument_a_branch_chooses_still_knows_what_it_calls() -> N
         drive(fresh, [(3, int), (base(), (base, int)), ('s', (int, float))])
         graph = graph_of(fresh)
     assert 'IsInstance' in graph, graph
+
+
+def test_wave2_inline_scalar_and_ll_builtins() -> None:
+    """
+    Wave 2A inline scalar builtins (`abs`, 2-arg `min`/`max`, `ord`, `chr`) and Wave 2B pure-Python `paal/ll`
+    builtins (`all`, `any`, `sum`, `list`, `tuple`, `set`, 1-arg/`key=` `min`/`max`, `map`/`filter` stepping).
+    """
+
+    def scalar_ops(a: int, b: int, x: float, y: float, ch: str, code: int):
+        return (
+            abs(a),
+            abs(x),
+            min(a, b),
+            max(a, b),
+            min(x, y),
+            max(x, y),
+            ord(ch),
+            chr(code),
+        )
+
+    def ord_bytes(bs: bytes) -> int:
+        return ord(bs)
+
+    def dbl(n: int) -> int:
+        if n == -999:
+            raise ValueError('bad n')
+        return n * 2
+
+    def is_even(n: ta.Any) -> bool:
+        if n == -999:
+            raise ValueError('bad pred')
+        return (n & 1) == 0
+
+    class Scaler:
+        def __init__(self, k: int) -> None:
+            super().__init__()
+            self.k = k
+
+        def scale(self, x: int) -> int:
+            return x * self.k
+
+    class WeirdBool:
+        def __init__(self, val: bool, boom: bool = False) -> None:
+            super().__init__()
+            self.val = val
+            self.boom = boom
+
+        def __bool__(self) -> bool:
+            if self.boom:
+                raise RuntimeError('bool boom')
+            return self.val
+
+    def gen_ints(n: int):
+        for i in range(n):  # noqa: UP028
+            yield i
+
+    def all_any_ops(xs, n: int):
+        g1 = (i + 1 for i in range(n))
+        g2 = (i == 3 for i in range(n))
+        return (
+            all(xs),
+            any(xs),
+            all(g1),
+            any(g2),
+            all(map(dbl, xs)) if isinstance(xs, list) and all(isinstance(v, int) for v in xs) else False,
+            any(filter(is_even, xs)) if isinstance(xs, list) and all(isinstance(v, int) for v in xs) else False,
+        )
+
+    def sum_ops(xs, start=0):
+        return (
+            sum(xs),
+            sum(xs, start),
+            sum(i * 2 for i in range(6)),
+        )
+
+    def materialize_ops(n: int, xs: list[int], scaler: Scaler):
+        m = map(dbl, xs)
+        f1 = filter(None, xs)
+        f2 = filter(is_even, xs)
+        m_bound = map(scaler.scale, xs)
+        loop_m = []
+        for v in map(dbl, xs):
+            loop_m.append(v)  # noqa: PERF402
+        loop_f = []
+        for v in filter(is_even, xs):
+            loop_f.append(v)  # noqa: PERF402
+        return (
+            tuple(gen_ints(n)),
+            set(i * 3 for i in range(n)),  # noqa: C401
+            list(gen_ints(n)),
+            list(m),
+            tuple(f1),
+            list(f2),
+            list(m_bound),
+            loop_m,
+            loop_f,
+        )
+
+    def minmax_ops(xs, d: dict[str, int]):
+        return (
+            min(xs),
+            max(xs),
+            max(d, key=lambda k: d[k]),
+            min(d, key=lambda k: d[k]),
+        )
+
+    check(
+        scalar_ops,
+        [(-5, 3, -1.5, 2.5, 'A', 65), (7, -2, 0.0, -0.0, 'z', 122)],
+        [
+            (-(1 << 59), 1, float('nan'), 1.0, 'é', 0x2603),
+            (0, 0, 1.0, float('nan'), '☃', 0),
+            (1, 2, -float('inf'), float('inf'), '😀', 127),
+            (1, 2, 1.0, 2.0, '', 65),
+            (1, 2, 1.0, 2.0, 'ab', 65),
+            (1, 2, 1.0, 2.0, 'a', -1),
+            (1, 2, 1.0, 2.0, 'a', 0x110000),
+        ],
+    )
+    check(ord_bytes, [(b'A',), (b'\xff',)], [(b'',), (b'ab',)])
+    check(
+        all_any_ops,
+        [([1, 2, 3], 5), ([0, 1, 2], 2), ((1, 0), 4)],
+        [
+            ([], 0),
+            ([WeirdBool(True), WeirdBool(False)], 3),
+            ([WeirdBool(True), WeirdBool(False, boom=True)], 3),
+            ([1, -999], 2),
+        ],
+    )
+    check(
+        sum_ops,
+        [([1, 2, 3], 10), ((4, 5, 6), 0)],
+        [
+            ([1e100, 1.0, -1e100], 0),
+            lambda: ((x for x in [1e100, 1.0, -1e100]), 0),
+            ([1 << 58, 1 << 58], 0),
+            (['a', 'b'], ''),
+            ([-0.0], -0.0),
+        ],
+    )
+    sc = Scaler(3)
+    check(
+        materialize_ops,
+        [(5, [0, 1, 2, 3, 4], sc), (8, [1, 2, 3], sc)],
+        [(20, [0, 2, 4], sc), (0, [], sc), (3, [1, -999, 2], sc)],
+    )
+    check(
+        minmax_ops,
+        [([3, 1, 4, 2], {'a': 10, 'b': 30, 'c': 20})],
+        [
+            ((1.5, -2.5, 3.0), {'x': 1}),
+            ([], {'a': 1}),
+            ([1], {}),
+        ],
+    )
+
+    with hir_session():
+        drive(scalar_ops, [(-5, 3, -1.5, 2.5, 'A', 65)])
+        gs = graph_of(scalar_ops)
+        for tok in ('IntAbs', 'FloatAbs', 'IntBinary min', 'IntBinary max', 'FloatBinary min', 'FloatBinary max',
+                    'Ord', 'Chr'):
+            assert tok in gs, (tok, gs)
+
+        drive(all_any_ops, [([1, 2, 3], 5)])
+        ga = graph_of(all_any_ops)
+        assert 'CallBuiltin all' in ga and 'CallBuiltin any' in ga, ga
+
+        drive(sum_ops, [([1, 2, 3], 10)])
+        gsum = graph_of(sum_ops)
+        assert 'CallBuiltin sum1' in gsum and 'CallBuiltin sum2' in gsum, gsum
+
+        drive(minmax_ops, [([3, 1, 4, 2], {'a': 10, 'b': 30, 'c': 20})])
+        gmm = graph_of(minmax_ops)
+        assert 'CallBuiltin min1' in gmm and 'CallBuiltin max_key' in gmm, gmm

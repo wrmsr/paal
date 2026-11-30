@@ -1677,6 +1677,7 @@ class StubRegistry:
         self._defs: dict[str, tuple[types.FunctionType, dict[str, int | bool | float] | None]] = {}
         self._fn_names: dict[types.FunctionType, str] = {}
         self._compiled: dict[tuple[str, str], CompiledStub] = {}
+        self._in_flight: dict[tuple[str, str], tuple[int, threading.Event]] = {}
 
     def register(
             self,
@@ -1708,19 +1709,37 @@ class StubRegistry:
         hit = self._compiled.get(key)
         if hit is not None:
             return hit.addr
-        with self._lock:
-            hit = self._compiled.get(key)
-            if hit is not None:
-                return hit.addr
+        tid = threading.get_ident()
+        while True:
+            with self._lock:
+                hit = self._compiled.get(key)
+                if hit is not None:
+                    return hit.addr
+                inflight = self._in_flight.get(key)
+                if inflight is None:
+                    ev = threading.Event()
+                    self._in_flight[key] = (tid, ev)
+                    break
+                owner_tid, ev = inflight
+                if owner_tid == tid:
+                    raise RuntimeError(f'cyclic paal.ll stub dependency on {name!r}')
+            ev.wait()
+        try:
             fn, spec = entry
 
             def _resolve_sub(sub_fn: types.FunctionType) -> int:
-                sub_name = self._fn_names.get(sub_fn)
-                if sub_name is None:
-                    sub_name = f'_ll_{sub_fn.__name__}'
-                    self.register(sub_name, sub_fn)
+                with self._lock:
+                    sub_name = self._fn_names.get(sub_fn)
+                    if sub_name is None:
+                        sub_name = f'_ll_{sub_fn.__name__}'
+                        self.register(sub_name, sub_fn)
                 return check.not_none(self.resolve_addr(sub_name, syms, arch=a))
 
             stub = compile_stub(fn, syms, name=name, spec=spec, arch=a, stub_resolver=_resolve_sub)
-            self._compiled[key] = stub
+            with self._lock:
+                self._compiled[key] = stub
             return stub.addr
+        finally:
+            with self._lock:
+                self._in_flight.pop(key, None)
+                ev.set()

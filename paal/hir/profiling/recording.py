@@ -6,13 +6,18 @@ A `Record` stands before the bytecode instruction it is about and holds what the
 operands, as values of the graph: on the operand stack, wherever they are held. It leaves nothing, never leaves
 to the interpreter and runs no Python; its code is the probe's (`Probe.record`).
 """
+import builtins
 import dataclasses as dc
+import math
 import typing as ta
 
 from ...bytecode.decoding import DecodedInstr
 from ...mir.nodes import Value as MirValue
+from ..ir.ops import Const
+from ..ir.ops import Generic
 from ..ir.ops import Null
 from ..ir.ops import Op
+from ..ir.ops import ReadGlobal
 from ..lifting.rules import Lifting
 from ..lowering.rules import Emitter
 from ..lowering.rules import lowers
@@ -52,6 +57,26 @@ class Recording(ta.NamedTuple):
     only: ta.Mapping[str, ta.AbstractSet[int]] = {}
 
 
+_TYPED_CALL_NAMES: frozenset[str] = frozenset({
+    'abs', 'min', 'max', 'sqrt', 'ord', 'chr',
+})
+_TYPED_CALL_OBJS: tuple[object, ...] = (
+    builtins.abs, builtins.min, builtins.max, math.sqrt, builtins.ord, builtins.chr,
+)
+
+
+def _is_typed_call(lf: Lifting, callee: object) -> bool:
+    if isinstance(callee, Const):
+        return callee.obj in _TYPED_CALL_OBJS
+    if isinstance(callee, ReadGlobal):
+        return callee.name in _TYPED_CALL_NAMES
+    if isinstance(callee, Generic) and callee.instr.opinfo.name in ('LOAD_GLOBAL', 'LOAD_ATTR'):
+        idx = callee.instr.oparg >> 1
+        names = lf.code.co_names
+        return 0 <= idx < len(names) and names[idx] in _TYPED_CALL_NAMES
+    return False
+
+
 class Recorder:
     """A compile's recording, woven in: the lifter calls `before` at every instruction."""
 
@@ -62,18 +87,38 @@ class Recorder:
         self._probes = recording.probes
         self._store = recording.store
         self._only = recording.only
+        self._call_depth_names: dict[tuple[int, int], str] = {}
 
     def before(self, instr: DecodedInstr) -> None:
         lf = self._l
         if lf.inline is not None:
             return  # (a body spliced in: its instructions are its own code object's, whose store is another)
         stack = lf.state.stack
+        opname = instr.opinfo.name
         base = len(stack) - instr.opinfo.pops(instr.oparg)
+        blk = id(lf.state)
+        is_typed = False
+        if opname in ('LOAD_GLOBAL', 'LOAD_ATTR'):
+            idx = instr.oparg >> 1
+            names = lf.code.co_names
+            if 0 <= idx < len(names) and names[idx] in _TYPED_CALL_NAMES:
+                self._call_depth_names[(blk, base)] = names[idx]
+            else:
+                self._call_depth_names.pop((blk, base), None)
+        elif opname == 'CALL' and instr.oparg in (1, 2):
+            is_typed = (
+                self._call_depth_names.pop((blk, base), None) is not None or
+                (base >= 0 and _is_typed_call(lf, stack[base].value))
+            )
+        elif base >= 0:
+            self._call_depth_names.pop((blk, base), None)
         for probe in self._probes:
             if (only := self._only.get(probe.name)) is not None and instr.offset not in only:
                 continue
             places = probe.watches(instr)
             if places is None or (places and base < 0):
+                continue
+            if probe.name == 'operand_types' and opname == 'CALL' and not is_typed:
                 continue
             seen = [stack[base + place].value for place in places]
             if any(isinstance(v, Null) for v in seen):

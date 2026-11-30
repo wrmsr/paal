@@ -7,6 +7,7 @@ the entry on.
 """
 import sys
 import threading
+import typing as ta
 
 import pytest
 
@@ -1131,3 +1132,61 @@ def overwrite_rec(b, x, n):
         for t in threads:
             t.join()
         assert not wrong, wrong[:5]
+
+
+def test_frameless_raise_bail_and_error_trampoline() -> None:
+    """
+    Frameless lowering handles `Raise` blocks containing disallowed ops/calls (`docutils`/`sphinx` shape) and
+    `IsInstance` error exits (`IoPipeline._terminal_inbound` shape) without missing `@error` or `%__no_bytecode__`.
+    """
+
+    class BadMeta(type):
+        def __instancecheck__(cls, inst: object) -> bool:
+            if inst == 'boom':
+                raise ValueError('bad check')
+            return False
+
+    class Marker(metaclass=BadMeta):
+        pass
+
+    class Cfg:
+        mode = 'drop'
+
+    class Pipe:
+        _cfg = Cfg()
+
+    ns: dict[str, ta.Any] = {'Marker': Marker}
+    src = (
+        'def handle(self, ctx, msg):\n'
+        '    if (m := self._cfg.mode) == "drop":\n'
+        '        return None\n'
+        '    elif m == "raise":\n'
+        '        if not isinstance(msg, Marker):\n'
+        '            raise RuntimeError(f"bad {msg}")\n'
+        '        return None\n'
+        '    else:\n'
+        '        raise KeyError(m)\n'
+        'def call_handle(p, msg):\n'
+        '    return handle(p, None, msg)\n'
+    )
+    exec(compile(src, '<frameless-raise-test>', 'exec'), ns)  # noqa: S102
+    handle = ns['handle']
+    call_handle = ns['call_handle']
+
+    with hir_session():
+        p = Pipe()
+        drive(handle, [(p, None, 'ok')])
+        drive(call_handle, [(p, 'ok')])
+        assert wait_jit_idle()
+        md = paal.get_compiled_metadata(handle.__code__)
+        assert md is not None and md.get('frameless_offset') is not None, md
+        assert call_handle(p, 'ok') is None
+
+        Cfg.mode = 'raise'
+        try:
+            with pytest.raises(RuntimeError, match='bad nope'):
+                call_handle(p, 'nope')
+            with pytest.raises(ValueError, match='bad check'):
+                call_handle(p, 'boom')
+        finally:
+            Cfg.mode = 'drop'

@@ -36,6 +36,7 @@ from ..ir.ops import CallC
 from ..ir.ops import CallKnown
 from ..ir.ops import CallRecord
 from ..ir.ops import CheckBreaker
+from ..ir.ops import Chr
 from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import ConstInt
@@ -44,10 +45,14 @@ from ..ir.ops import DeleteField
 from ..ir.ops import DictGet
 from ..ir.ops import DictPop
 from ..ir.ops import Dup
+from ..ir.ops import FloatAbs
+from ..ir.ops import FloatBinary
 from ..ir.ops import FloatSqrt
 from ..ir.ops import GuardClassVersion
 from ..ir.ops import GuardFieldIs
 from ..ir.ops import GuardIs
+from ..ir.ops import IntAbs
+from ..ir.ops import IntBinary
 from ..ir.ops import IntBitCount
 from ..ir.ops import IntBitLength
 from ..ir.ops import IntCompare
@@ -64,6 +69,7 @@ from ..ir.ops import LoadLocal
 from ..ir.ops import LoadTupleItem
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
+from ..ir.ops import Ord
 from ..ir.ops import ReadGlobal
 from ..ir.ops import ResolveMethod
 from ..ir.ops import SetAdd
@@ -198,6 +204,79 @@ _STR_BOOL_SEARCH: frozenset[object] = frozenset({str.startswith, str.endswith})
 _STR_INT_SEARCH: frozenset[object] = frozenset({str.find, str.rfind, str.index, str.rindex, str.count})
 _BYTES_BOOL_SEARCH: frozenset[object] = frozenset({bytes.startswith, bytes.endswith})
 _BYTES_INT_SEARCH: frozenset[object] = frozenset({bytes.find, bytes.rfind})
+
+
+_LL_BUILTIN_TYPES: dict[str, type | None] = {
+    'all': bool,
+    'any': bool,
+    'list1': list,
+    'tuple1': tuple,
+    'set1': set,
+    'sorted1': list,
+    'sorted_key': list,
+    'sorted_rev': list,
+    'sorted_kr': list,
+    'sorted_rk': list,
+    'list_sort': type(None),
+    'list_sort_key': type(None),
+    'list_sort_rev': type(None),
+    'list_sort_kr': type(None),
+    'list_sort_rk': type(None),
+}
+
+
+def _ll_builtin_kind(obj: object, nargs: int, arg0: Value | None) -> str | None:
+    if nargs == 1:
+        if obj is builtins.all:
+            return 'all'
+        if obj is builtins.any:
+            return 'any'
+        if obj is builtins.sum:
+            return 'sum1'
+        if obj is builtins.min:
+            return 'min1'
+        if obj is builtins.max:
+            return 'max1'
+        if obj is builtins.sorted:
+            return 'sorted1'
+        if obj is builtins.list or obj is builtins.tuple:
+            # Keep `list(map(f, xs))` / `tuple(map(f, xs))` as plain Call for `EscapeAnalysis._fuse_map_ctor`.
+            if (
+                    type(arg0) is Call and not arg0.kw and arg0.instr.oparg == 2 and
+                    isinstance(arg0.args[0], Const) and arg0.args[0].obj is map
+            ):
+                return None
+            return 'list1' if obj is builtins.list else 'tuple1'
+        if obj is builtins.set:
+            return 'set1'
+    elif nargs == 2 and obj is builtins.sum:
+        return 'sum2'
+    return None
+
+
+def _ll_kw_builtin_kind(obj: object, has_self: bool, nargs: int, kwnames: object) -> str | None:
+    if not has_self:
+        if nargs == 2 and obj in (builtins.min, builtins.max) and kwnames == ('key',):
+            return 'max_key' if obj is builtins.max else 'min_key'
+        if obj is builtins.sorted:
+            if nargs == 2 and kwnames == ('key',):
+                return 'sorted_key'
+            if nargs == 2 and kwnames == ('reverse',):
+                return 'sorted_rev'
+            if nargs == 3 and kwnames == ('key', 'reverse'):
+                return 'sorted_kr'
+            if nargs == 3 and kwnames == ('reverse', 'key'):
+                return 'sorted_rk'
+    elif obj is list.sort:
+        if nargs == 1 and kwnames == ('key',):
+            return 'list_sort_key'
+        if nargs == 1 and kwnames == ('reverse',):
+            return 'list_sort_rev'
+        if nargs == 2 and kwnames == ('key', 'reverse'):
+            return 'list_sort_kr'
+        if nargs == 2 and kwnames == ('reverse', 'key'):
+            return 'list_sort_rk'
+    return None
 
 
 def _pure_c_info(obj: object, arg_types: tuple[type | None, ...]) -> tuple[bool, type | None] | None:
@@ -448,6 +527,18 @@ class CallRules:
         if nargs == 1 and isinstance(callee, Const) and callee.obj is math.sqrt and not self._l.observed:
             if self._math_sqrt(instr):
                 return True
+        if nargs == 1 and isinstance(callee, Const) and callee.obj is builtins.abs and not self._l.observed:
+            if self._abs_of(instr):
+                return True
+        if (
+                nargs == 2 and isinstance(callee, Const) and
+                callee.obj in (builtins.min, builtins.max) and not self._l.observed
+        ):
+            if self._minmax2_of(instr, 'min' if callee.obj is builtins.min else 'max'):
+                return True
+        if nargs == 1 and isinstance(callee, Const) and callee.obj is builtins.chr and not self._l.observed:
+            if self._chr_of(instr):
+                return True
         if nargs == 0 and self._l.profile.called_instance(instr.offset) is weakref.ref:
             return self._weakref_get(instr)
         if any(e.value.rep is not Rep.REF or e.local is not None for e in st.stack[len(st.stack) - nargs:]):
@@ -489,6 +580,9 @@ class CallRules:
             return self._is_subclass(instr)
         if callee.obj is len and nargs == 1:
             return self._len_of(instr)
+        if callee.obj is builtins.ord and nargs == 1 and not self._l.observed:
+            if self._ord_of(instr):
+                return True
         if callee.obj is weakref.ref and nargs == 1 and not self._l.observed and \
                 (self._l.inline is None or self._l.inline.resumed is not None):
             return self._weakref_new(instr)
@@ -519,6 +613,99 @@ class CallRules:
         res = lf.emit(FloatSqrt(args=[fval], state=state))
         del st.stack[-3:]
         st.stack.append(Entry(res))
+        if arg.owned and arg.value.rep is Rep.REF:
+            lf.release(instr, [arg.value])
+        return True
+
+    def _abs_of(self, instr: DecodedInstr) -> bool:
+        """Inline unboxed `abs(x)` for exact `int` (s59) or `float` (sign-bit clear)."""
+
+        lf = self._l
+        st = lf.state
+        arg = st.stack[-1]
+        seen = lf.profile.operand_types(instr.offset)
+        at = lf.taken_for(arg, seen[0] if seen else None)
+        if arg.value.rep is Rep.INT or (arg.value.rep is Rep.REF and at is int):
+            state = lf.frame_state(instr)
+            iv = lf.int_of(arg, state)
+            res = lf.emit(IntAbs(args=[iv], state=state))
+        elif arg.value.rep is Rep.FLOAT or (arg.value.rep is Rep.REF and at is float):
+            state = lf.frame_state(instr)
+            fv = lf.float_of(arg, at, state)
+            res = lf.emit(FloatAbs(args=[fv]))
+        else:
+            return False
+        del st.stack[-3:]
+        st.stack.append(Entry(res))
+        if arg.owned and arg.value.rep is Rep.REF:
+            lf.release(instr, [arg.value])
+        return True
+
+    def _minmax2_of(self, instr: DecodedInstr, kind: str) -> bool:
+        """Inline unboxed 2-arg `min(a, b)` / `max(a, b)` when both operands are exact `int` or both `float`."""
+
+        lf = self._l
+        st = lf.state
+        left, right = st.stack[-2], st.stack[-1]
+        seen = lf.profile.operand_types(instr.offset)
+        lt = lf.taken_for(left, seen[0] if seen and len(seen) >= 2 else None)
+        rt = lf.taken_for(right, seen[1] if seen and len(seen) >= 2 else None)
+        is_int_l = left.value.rep is Rep.INT or (left.value.rep is Rep.REF and lt is int)
+        is_int_r = right.value.rep is Rep.INT or (right.value.rep is Rep.REF and rt is int)
+        is_flt_l = left.value.rep is Rep.FLOAT or (left.value.rep is Rep.REF and lt is float)
+        is_flt_r = right.value.rep is Rep.FLOAT or (right.value.rep is Rep.REF and rt is float)
+        if is_int_l and is_int_r:
+            state = lf.frame_state(instr)
+            lv = lf.int_of(left, state)
+            rv = lf.int_of(right, state)
+            res = lf.emit(IntBinary(op=kind, args=[lv, rv], state=state))
+        elif is_flt_l and is_flt_r:
+            state = lf.frame_state(instr)
+            lv = lf.float_of(left, lt, state)
+            rv = lf.float_of(right, rt, state)
+            res = lf.emit(FloatBinary(op=kind, args=[lv, rv], state=state))
+        else:
+            return False
+        del st.stack[-4:]
+        st.stack.append(Entry(res))
+        rels = [e.value for e in (left, right) if e.owned and e.value.rep is Rep.REF]
+        if rels:
+            lf.release(instr, rels)
+        return True
+
+    def _ord_of(self, instr: DecodedInstr) -> bool:
+        """Inline `ord(c)` for 1-char compact `str` or 1-byte `bytes` returning unboxed `Rep.INT`."""
+
+        lf = self._l
+        st = lf.state
+        arg = st.stack[-1]
+        seen = lf.profile.operand_types(instr.offset)
+        at = lf.taken_for(arg, seen[0] if seen else None)
+        if at is not None and at not in (str, bytes):
+            return False
+        state = lf.frame_state(instr)
+        res = lf.emit(Ord(args=[arg.value], state=state))
+        del st.stack[-3:]
+        st.stack.append(Entry(res))
+        if arg.owned:
+            lf.release(instr, [arg.value])
+        return True
+
+    def _chr_of(self, instr: DecodedInstr) -> bool:
+        """Inline `chr(i)` returning immortal ASCII singleton for `0 <= i < 128`."""
+
+        lf = self._l
+        st = lf.state
+        arg = st.stack[-1]
+        seen = lf.profile.operand_types(instr.offset)
+        at = lf.taken_for(arg, seen[0] if seen else None)
+        if arg.value.rep is not Rep.INT and at is not int:
+            return False
+        state = lf.frame_state(instr)
+        iv = lf.int_of(arg, state)
+        res = lf.emit(Chr(args=[iv], state=state))
+        del st.stack[-3:]
+        st.stack.append(Entry(res, owned=True))
         if arg.owned and arg.value.rep is Rep.REF:
             lf.release(instr, [arg.value])
         return True
@@ -1179,14 +1366,35 @@ class CallRules:
         lf.call_out()
         window = st.stack[len(st.stack) - n_in:]
         then = lf.after(instr)
-        result = lf.emit(Call(
-            args=[e.value for e in window], instr=instr, state=lf.frame_state(instr, next_instr=then),
-            observed=lf.observed, kw=True))
+        callee_kw, recv_kw, kw_names = window[0].value, window[1].value, window[-1].value
+        has_self_kw = self._has_self(recv_kw)
+        op_kw: Call
+        if (
+                not lf.observed and isinstance(callee_kw, Const) and has_self_kw is not None and
+                isinstance(kw_names, Const) and
+                (kw_kind := _ll_kw_builtin_kind(callee_kw.obj, has_self_kw, instr.oparg, kw_names.obj)) is not None
+        ):
+            op_kw = CallBuiltin(
+                kind=kw_kind,
+                func_addr=id(callee_kw.obj),
+                sure=True,
+                kw=True,
+                type=_LL_BUILTIN_TYPES.get(kw_kind),
+                args=[e.value for e in window],
+                instr=instr,
+                state=lf.frame_state(instr, next_instr=then),
+                observed=False,
+            )
+        else:
+            op_kw = Call(
+                args=[e.value for e in window], instr=instr, state=lf.frame_state(instr, next_instr=then),
+                observed=lf.observed, kw=True)
+        result = lf.emit(op_kw)
         del st.stack[len(st.stack) - n_in:]
         st.stack.append(Entry(result, owned=True))
-        if lf.inline is not None:
+        if lf.inline is not None or isinstance(op_kw, CallBuiltin):
             lf.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
-        else:
+        if lf.inline is None:
             lf.emit(CheckBreaker(instr=instr, state=lf.frame_state(then)))
         lf.ran_python(then)
         return True
@@ -1333,6 +1541,28 @@ class CallRules:
             op = CallRecord(ctor=record[0], cell=record[1], **common)
         elif builtin is not None:
             op = self._builtin(builtin, callee, has_self, common)
+        elif (
+                not many and isinstance(callee, Const) and not lf.observed and
+                has_self is True and nargs == 0 and callee.obj is list.sort
+        ):
+            op = CallBuiltin(
+                kind='list_sort',
+                func_addr=id(list.sort),
+                sure=True,
+                type=type(None),
+                **common,
+            )
+        elif (
+                not many and isinstance(callee, Const) and has_self is False and not lf.observed and
+                (ll_kind := _ll_builtin_kind(callee.obj, nargs, window[2].value if nargs >= 1 else None)) is not None
+        ):
+            op = CallBuiltin(
+                kind=ll_kind,
+                func_addr=id(callee.obj),
+                sure=True,
+                type=_LL_BUILTIN_TYPES.get(ll_kind),
+                **common,
+            )
         elif target is not None:
             op = CallC(method=target.self_addr is None, target=target, **common)
         elif known is not None:

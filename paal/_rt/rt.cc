@@ -5563,6 +5563,7 @@ paal_rt_get_entry_layout(PyObject *module, PyObject *Py_UNUSED(args))
     // at the first install: -1 before it, as a great unsigned number here, which no table is long enough for)
     PAAL_LAYOUT("code_extra_offset", offsetof(PyCodeObject, co_extra));
     PAAL_LAYOUT("code_extra_index", static_cast<uint64_t>(paal_rt_extra_index));
+    PAAL_LAYOUT("code_extra_index_addr", reinterpret_cast<uintptr_t>(&paal_rt_extra_index));
     PAAL_LAYOUT("code_extra_size_offset", offsetof(PaalCodeObjectExtra, ce_size));
     PAAL_LAYOUT("code_extra_entries_offset", offsetof(PaalCodeObjectExtra, ce_extras));
     PAAL_LAYOUT("code_bytecode_offset", offsetof(PyCodeObject, co_code_adaptive));

@@ -27,6 +27,7 @@ from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
 from ..ir.ops import Call
 from ..ir.ops import CallMapCtor
+from ..ir.ops import Chr
 from ..ir.ops import Const
 from ..ir.ops import DictGet
 from ..ir.ops import DictItem
@@ -93,6 +94,7 @@ _NON_NULL_DEFS = (
     BuildTuple,
     Call,
     CallMapCtor,
+    Chr,
     Const,
     DictGet,
     DictItem,

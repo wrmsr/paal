@@ -99,7 +99,7 @@ FRAMELESS_DEOPT: int = 2
 FRAMELESS_RESUME: int = 4
 FRAMELESS_THROW_LEAF: int = -2
 
-FRAMELESS_MAX_ARGS: int = 4
+FRAMELESS_MAX_ARGS: int = 5
 FRAMELESS_MAX_BLOCKS: int = 48
 FRAMELESS_MAX_MACHINE_BYTES: int = 24576
 
@@ -124,7 +124,6 @@ _DISALLOWED_OPS: tuple[type[Op], ...] = (
     Compare,
     MakeContainer,
     MakeGen1,
-    CopyFreeVars,
     VirtualTupleIter,
     WeakrefNew,
 )
@@ -171,7 +170,7 @@ def can_frameless(graph: Graph, code: types.CodeType) -> bool:
         return False
     if (flags & (_CO_OPTIMIZED | _CO_NEWLOCALS)) != (_CO_OPTIMIZED | _CO_NEWLOCALS):
         return False
-    if code.co_kwonlyargcount != 0 or code.co_cellvars or code.co_freevars:
+    if code.co_kwonlyargcount != 0 or code.co_cellvars:
         return False
     if not (0 <= code.co_argcount <= FRAMELESS_MAX_ARGS):
         return False
@@ -238,6 +237,8 @@ class FramelessHelper:
         b = lowerer.b
         code = lowerer.code
         self.argcount: int = code.co_argcount
+        self.self_code_addr: int = id(code)
+        self.self_state_addr: int = _rt.code_state_addr(code)
         self.func: Temp = b.param('func')
         self.arg_params: tuple[Temp, ...] = tuple(b.param(f'a{i}') for i in range(self.argcount))
         self.written_locals: tuple[int, ...] = ()
@@ -263,18 +264,23 @@ class FramelessHelper:
         for blk in order:
             bailed_raise = False
             for op in blk.ops:
-                if not is_frameless_op_allowed(op):
-                    if (st := op.state) is not None:
-                        for idx, _ in st.pending:
-                            written.add(idx)
-                        max_slots = max(max_slots, lo.nlp + len(st.stack))
-                        if st.callee is not None:
-                            for cf in st.callee.chain():
-                                max_slots = max(max_slots, len(cf.locals) + len(cf.stack))
-                    bailed_raise = True
-                    break
+                if not is_frameless_op_allowed(
+                        op, self_code_addr=self.self_code_addr, self_state_addr=self.self_state_addr):
+                    if isinstance(blk.term, Raise):
+                        if (st := op.state) is not None:
+                            for idx, _ in st.pending:
+                                written.add(idx)
+                            max_slots = max(max_slots, lo.nlp + len(st.stack))
+                            if st.callee is not None:
+                                for cf in st.callee.chain():
+                                    max_slots = max(max_slots, len(cf.locals) + len(cf.stack))
+                        bailed_raise = True
+                        break
                 if isinstance(op, (StoreLocal, SwapLocal, MaterializeLocal)):
                     written.add(op.index)
+                elif isinstance(op, CopyFreeVars):
+                    for idx in range(op.base, op.base + op.count):
+                        written.add(idx)
                 if (st := op.state) is not None:
                     for idx, _ in st.pending:
                         written.add(idx)

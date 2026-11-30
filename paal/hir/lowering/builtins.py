@@ -7,6 +7,7 @@ import collections
 from ... import _rt
 from ...cpy.layout import object_layout
 from ...ll import emit_inline
+from ...ll.builtins import ord_fast_inline as _ll_ord_fast_inline
 from ...ll.ints import i64_bit_count as _ll_i64_bit_count
 from ...ll.ints import i64_bit_length as _ll_i64_bit_length
 from ...ll.seqs import bytes_item_inline as _ll_bytes_item_inline
@@ -34,6 +35,7 @@ from ..ir.ops import BuildTuple
 from ..ir.ops import BytesConcat
 from ..ir.ops import BytesEqual
 from ..ir.ops import BytesItem
+from ..ir.ops import Chr
 from ..ir.ops import Const
 from ..ir.ops import Contains
 from ..ir.ops import ContainsListInt
@@ -41,6 +43,7 @@ from ..ir.ops import CopyFreeVars
 from ..ir.ops import DictGet
 from ..ir.ops import DictItem
 from ..ir.ops import DictPop
+from ..ir.ops import FloatAbs
 from ..ir.ops import FloatNeg
 from ..ir.ops import GuardCell
 from ..ir.ops import GuardEmptyDict
@@ -48,6 +51,7 @@ from ..ir.ops import GuardFieldIs
 from ..ir.ops import GuardListOrTuple
 from ..ir.ops import GuardNonNull
 from ..ir.ops import GuardTupleLen
+from ..ir.ops import IntAbs
 from ..ir.ops import IntArithObj
 from ..ir.ops import IntBitCount
 from ..ir.ops import IntBitLength
@@ -64,6 +68,7 @@ from ..ir.ops import ListSlice
 from ..ir.ops import ListSliceStep
 from ..ir.ops import MakeGen1
 from ..ir.ops import Null
+from ..ir.ops import Ord
 from ..ir.ops import SetAdd
 from ..ir.ops import SetBinop
 from ..ir.ops import SetDiscard
@@ -1050,6 +1055,67 @@ def _float_neg(e: Emitter, op: FloatNeg) -> MirValue | None:
     return b.from_bits(b.xor(b.bits(e.val(op.args[0])), -(1 << 63)))
 
 
+@lowers(FloatAbs)
+def _float_abs(e: Emitter, op: FloatAbs) -> MirValue | None:
+    b = e.b
+    return b.from_bits(b.and_(b.bits(e.val(op.args[0])), 0x7FFF_FFFF_FFFF_FFFF))
+
+
+@lowers(IntAbs)
+def _int_abs(e: Emitter, op: IntAbs) -> MirValue | None:
+    b = e.b
+    x = e.val(op.args[0])
+    mask = b.sar(x, 63, ty=Ty.L)
+    res = b.sub(b.xor(x, mask, ty=Ty.L), mask, ty=Ty.L)
+    chk = b.sar(b.shl(res, 4, ty=Ty.L), 4, ty=Ty.L)
+    e.must(b.cmp('ceql', chk, res, ty=Ty.W), check.not_none(op.state))
+    return res
+
+
+@lowers(Ord)
+def _ord(e: Emitter, op: Ord) -> MirValue | None:
+    b = e.b
+    ch = check.not_none(emit_inline(
+        _ll_ord_fast_inline,
+        b,
+        {},
+        [(e.obj(op.args[0]), _LL_MTYPES['ptr'])],
+        arch=e.arch,
+        label_prefix=e.cont(),
+    ))
+    e.must(b.cmp('csgel', ch, 0, ty=Ty.W), check.not_none(op.state))
+    return ch
+
+
+@lowers(Chr)
+def _chr(e: Emitter, op: Chr) -> MirValue | None:
+    b = e.b
+    state = check.not_none(op.state)
+    v = e.val(op.args[0])
+    fast, slow, done = e.cont(), e.cont(cold=True), e.cont()
+    b.jnz(b.cmp('cultl', v, 128, ty=Ty.W), fast, slow)
+    b.block(fast)
+    fast_obj = b.add(_OBJ.ascii_strings_addr, b.mul(v, _OBJ.ascii_strings_stride, ty=Ty.L))
+    fast_sr = b.or_(fast_obj, _OBJ.stackref_tag_deferred)
+    fast_blk = check.not_none(b.cur_block).label
+    b.jmp(done)
+    b.block(slow, cold=True)
+    if e.frameless is not None:
+        b.jmp(e.leave(state))
+        b.block(done)
+        return fast_sr
+    e.must(b.cmp('cultl', v, 0x110000, ty=Ty.W), state)
+    slow_obj = check.not_none(b.call(e.helper('PyUnicode_FromOrdinal'), [(Ty.W, b.copy(v, ty=Ty.W))], ty=Ty.L))
+    e.must(b.cmp('cnel', slow_obj, 0, ty=Ty.W), state)
+    slow_sr = b.sr_steal(slow_obj)
+    slow_blk = check.not_none(b.cur_block).label
+    b.jmp(done)
+    b.block(done)
+    out = b.tmp()
+    b.emit(MirPhi(out, Ty.L, ((fast_blk, fast_sr), (slow_blk, slow_sr))))
+    return out
+
+
 @lowers(BoolBitop)
 def _bool_bitop(e: Emitter, op: BoolBitop) -> MirValue | None:
     b = e.b
@@ -1460,7 +1526,11 @@ _CO_HEAP_FRAME = 0x20 | 0x80 | 0x100 | 0x200
 @lowers(CopyFreeVars)
 def _copy_free_vars(e: Emitter, op: CopyFreeVars) -> MirValue | None:
     b = e.b
-    func = b.sr_as_obj_borrow(b.load(b.add(e.frame, _OBJ.frame_funcobj_offset), ty=Ty.L))
+    func = (
+        e.frameless.func
+        if e.frameless is not None
+        else b.sr_as_obj_borrow(b.load(b.add(e.frame, _OBJ.frame_funcobj_offset), ty=Ty.L))
+    )
     closure = b.load(b.add(func, _OBJ.function_closure_offset), ty=Ty.L)
     # Non-generator/coroutine thread-stack frames keep `f_funcobj` (and its immutable `func_closure` tuple of cells)
     # alive until after `localsplus` is cleared, and `_PyFrame_Copy` runs `PyStackRef_MakeHeapSafe` if a frame ever

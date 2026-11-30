@@ -170,18 +170,39 @@ class HirEngine:
             plan = self._review(code, prev) if tier.speculates else None
             if plan is None and not tier.speculates:
                 obs_now = bool(prev.get('observed'))
-                if not obs_now:
-                    st_now = _rt.get_code_state(code)
-                    if st_now['deopts'] - prev.get('deopts_at_compile', 0) >= STORM:
-                        before_now = prev.get('deopt_sites_at_compile', {})
-                        stormed_now = frozenset(
-                            off for off, n in st_now['deopt_sites'].items()
-                            if n - before_now.get(off, 0) >= STORM // 4
+                big_ints_now = frozenset(prev.get('big_int_sites', ()))
+                st_now = _rt.get_code_state(code)
+                if st_now['deopts'] - prev.get('deopts_at_compile', 0) >= STORM:
+                    before_now = prev.get('deopt_sites_at_compile', {})
+                    stormed_now = frozenset(
+                        off for off, n in st_now['deopt_sites'].items()
+                        if n - before_now.get(off, 0) >= STORM // 4
+                    )
+                    if not obs_now and stormed_now & (
+                            frozenset(prev.get('frame_guards', ())) - frozenset(prev.get('site_leaves', ()))
+                    ):
+                        obs_now = True
+                    store_now = prev.get('profile')
+                    int_bin_now = frozenset(prev.get('int_binary_sites', ()))
+                    if isinstance(store_now, ProfileStore) and int_bin_now:
+                        rp_now = RecordedProfile(store_now)
+                        ovf = frozenset(
+                            off for off in (stormed_now & int_bin_now)
+                            if off not in big_ints_now and rp_now.operand_types(off) in ((int, int), (int,))
                         )
-                        if stormed_now & (
-                                frozenset(prev.get('frame_guards', ())) - frozenset(prev.get('site_leaves', ()))
-                        ):
-                            obs_now = True
+                        if ovf:
+                            big_ints_now |= ovf
+                            # A 59-bit overflow in `hir_first` signals wide-int bitset/64-bit math in this function:
+                            # pre-seed bitwise/shift bytecode offsets so the first OPTIMIZING compile doesn't storm.
+                            from ...bytecode.decoding import decode as _decode_bc  # noqa: PLC0415
+                            _bit_opargs = frozenset((1, 3, 7, 9, 12, 14, 16, 20, 22, 25))
+                            bit_offs = frozenset(
+                                ins.offset for ins in _decode_bc(code).instrs
+                                if ins.opinfo.name == 'UNARY_INVERT' or
+                                (ins.opinfo.name == 'BINARY_OP' and ins.oparg in _bit_opargs)
+                            )
+                            if bit_offs and (ovf & bit_offs or len(bit_offs) <= 32):
+                                big_ints_now |= bit_offs
                 if prev.get('hints') and self._left(code, prev):
                     # Code made from the interpreter's hints has left for the interpreter: a hint was wrong. What an
                     # execution did after it left was not recorded, so what was recorded leans the hint's way - not
@@ -191,7 +212,7 @@ class HirEngine:
                     plan = Plan(
                         tier, hinted=False, observed=obs_now, storms=prev.get('storms', 0),
                         despecialize=frozenset(prev.get('despecialized', ())),
-                        big_ints=frozenset(prev.get('big_int_sites', ())),
+                        big_ints=big_ints_now,
                         managed_dict=frozenset(prev.get('managed_dict_sites', ())),
                         quiet=frozenset(prev.get('quiet_sites', ())),
                         use_deps=bool(prev.get('use_deps', True)),
@@ -204,7 +225,7 @@ class HirEngine:
                         TIERS[tier.then],
                         observed=obs_now,
                         despecialize=frozenset(prev.get('despecialized', ())),
-                        big_ints=frozenset(prev.get('big_int_sites', ())),
+                        big_ints=big_ints_now,
                         managed_dict=frozenset(prev.get('managed_dict_sites', ())),
                         storms=prev.get('storms', 0),
                         quiet=frozenset(prev.get('quiet_sites', ())),
@@ -332,6 +353,16 @@ class HirEngine:
                 )
                 if direct_big:
                     promoted_big = True
+                    # A >59-bit overflow at any bitop/shift site (or alongside bitop sites in the same function)
+                    # signals wide-integer bitset/64-bit arithmetic: promote all bitop sites in the function together
+                    # in one compile instead of cascading 1 site per storm round (e.g. _rotate_right, reuse_slots).
+                    bitop_sites = frozenset(prev.get('bitop_int_sites', ()))
+                    if bitop_sites and (direct_big & bitop_sites or len(bitop_sites) <= 32):
+                        extra_big = frozenset(
+                            off for off in bitop_sites
+                            if off not in big_ints and rp_check.operand_types(off) in ((int, int), (int,))
+                        )
+                        direct_big |= extra_big
                     big_ints |= direct_big
                     sites -= direct_big
                     if not sites and not frame and not counted:

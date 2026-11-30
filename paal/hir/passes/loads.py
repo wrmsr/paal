@@ -27,6 +27,7 @@ from ..ir.ops import BuildTuple
 from ..ir.ops import BytesConcat
 from ..ir.ops import CallC
 from ..ir.ops import CallRecord
+from ..ir.ops import Chr
 from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import ConstInt
@@ -102,6 +103,7 @@ _FRESH_OWNED_OPS = (
     BytesConcat,
     CallC,
     CallRecord,
+    Chr,
     DictGet,
     DictItem,
     DictPop,

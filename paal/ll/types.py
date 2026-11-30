@@ -186,6 +186,7 @@ C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     # Tuples, Lists, Dicts, Sets, Slices
     'PyTuple_New': (ptr, (i64,)),
     'PyList_New': (ptr, (i64,)),
+    'PyList_GetItemRef': (ptr, (ptr, i64)),
     'PyList_AsTuple': (ptr, (ptr,)),
     'PyList_Extend': (i32, (ptr, ptr)),
     'PyList_ExtendInternal': (ptr, (ptr, ptr)),
@@ -250,6 +251,10 @@ C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     'PyObject_Vectorcall': (ptr, (ptr, ptr, u64, ptr)),
     'PyObject_VectorcallMethod': (ptr, (ptr, ptr, u64, ptr)),
     'PySequence_Check': (i32, (ptr,)),
+    'PySequence_List': (ptr, (ptr,)),
+    'PySequence_Tuple': (ptr, (ptr,)),
+    'PyNumber_Add': (ptr, (ptr, ptr)),
+    'PyObject_RichCompareBool': (i32, (ptr, ptr, i32)),
     'PyMapping_GetOptionalItem': (i32, (ptr, ptr, ptr)),
     'PyObject_GetBuffer': (i32, (ptr, ptr, i32)),
     'PyBuffer_Release': (void, (ptr,)),
@@ -286,6 +291,7 @@ RT_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     'paal_try_incref_compare_strong': (ptr, (ptr, ptr)),
     'paal_feedback_note_type': (void, (ptr,)),
     'paal_call_py': (ptr, (ptr, ptr, ptr, i32)),
+    'paal_hir_frameless_finish': (ptr, (ptr, ptr)),
 }
 
 

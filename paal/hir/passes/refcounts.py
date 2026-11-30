@@ -41,6 +41,7 @@ from ..ir.ops import CallC
 from ..ir.ops import CallGetter
 from ..ir.ops import CallMapCtor
 from ..ir.ops import CallRecord
+from ..ir.ops import Chr
 from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import ConstBool
@@ -95,6 +96,7 @@ from ..ir.ops import MakeGen1
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import Op
+from ..ir.ops import Ord
 from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
 from ..ir.ops import ResolveMethod
@@ -179,6 +181,7 @@ _BORROWING_OPS = (
     StrConcat,
     StrEqual,
     StrSlice,
+    Ord,
     BytesConcat,
     BytesEqual,
     TupleEqual,
@@ -240,6 +243,7 @@ _FRESH_OWNED_OPS = (
     CallGetter,
     CallMapCtor,
     CallRecord,
+    Chr,
     DictGet,
     DictItem,
     DictPop,

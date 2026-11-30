@@ -28,8 +28,9 @@ import sys
 import threading
 import typing as ta
 
-from ..asm.modules import Module
-from ..asm.sections import SectionKind
+
+if ta.TYPE_CHECKING:
+    from ..asm.modules import Module
 
 
 ##
@@ -43,6 +44,8 @@ class TextStageResult(ta.NamedTuple):
 def module_code(module: Module) -> bytes:
     """A compile's machine code: its module's one .text, which must be self-contained (no relocations)."""
 
+    from ..asm.sections import SectionKind  # noqa: PLC0415
+
     text = module.section(SectionKind.TEXT)
     if text.relocations:
         raise RuntimeError(f'jitted code unexpectedly has relocations: {list(text.relocations)!r}')
@@ -55,9 +58,9 @@ def assemble_asm(asm: str, arch: str, *, want_asm: bool) -> TextStageResult:
     # (imported here: the worker process imports this module too, backend imports textstage, and the normal direct JIT
     # path does not need asm's text parser)
     from ..asm.text.parsing import assemble_text  # noqa: PLC0415
-    from .backend import _ASM_ARCHES  # noqa: PLC0415
+    from .backend import _asm_arch  # noqa: PLC0415
 
-    return TextStageResult(module_code(assemble_text(asm, _ASM_ARCHES[arch])), asm if want_asm else None)
+    return TextStageResult(module_code(assemble_text(asm, _asm_arch(arch))), asm if want_asm else None)
 
 
 def run_text_stage_in_process(
@@ -82,14 +85,18 @@ def run_text_stage_in_process(
 
 
 class TextStage(ta.Protocol):
-    def run(self, il: str, arch: str, *, comments: bool, want_asm: bool) -> TextStageResult: ...
+    def run(
+        self, il: str, arch: str, *, comments: bool, want_asm: bool, fast: bool = False,
+    ) -> TextStageResult: ...
 
     def close(self) -> None: ...
 
 
 class InProcessTextStage:
-    def run(self, il: str, arch: str, *, comments: bool, want_asm: bool) -> TextStageResult:
-        return run_text_stage_in_process(il, arch, comments=comments, want_asm=want_asm)
+    def run(
+        self, il: str, arch: str, *, comments: bool, want_asm: bool, fast: bool = False,
+    ) -> TextStageResult:
+        return run_text_stage_in_process(il, arch, comments=comments, want_asm=want_asm, fast=fast)
 
     def close(self) -> None:
         pass
@@ -140,22 +147,24 @@ class WorkerTextStage:
             env=env,
         )
 
-    def run(self, il: str, arch: str, *, comments: bool, want_asm: bool) -> TextStageResult:
+    def run(
+        self, il: str, arch: str, *, comments: bool, want_asm: bool, fast: bool = False,
+    ) -> TextStageResult:
         try:
             if self._proc is None or self._proc.poll() is not None:
                 self._proc = self._start()
             proc = self._proc
-            write_message(ta.cast(ta.BinaryIO, proc.stdin), (il, arch, comments, want_asm))
+            write_message(ta.cast(ta.BinaryIO, proc.stdin), (il, arch, comments, want_asm, fast))
             reply = read_message(ta.cast(ta.BinaryIO, proc.stdout))
         except (OSError, EOFError, pickle.PickleError):
             # the worker is gone or the pipe is broken: this compile in-process, a fresh worker for the next
             self.fallbacks += 1
             self.close()
-            return run_text_stage_in_process(il, arch, comments=comments, want_asm=want_asm)
+            return run_text_stage_in_process(il, arch, comments=comments, want_asm=want_asm, fast=fast)
         if not isinstance(reply, tuple) or not reply or reply[0] not in ('ok', 'error'):
             self.fallbacks += 1
             self.close()
-            return run_text_stage_in_process(il, arch, comments=comments, want_asm=want_asm)
+            return run_text_stage_in_process(il, arch, comments=comments, want_asm=want_asm, fast=fast)
         if reply[0] == 'error':
             # the stage itself refused this IL (the same error the in-process stage would raise): raise it here, in the
             # compile thread, as the in-process stage would - the worker lives on
@@ -207,9 +216,14 @@ def worker_main(inp: ta.BinaryIO, out: ta.BinaryIO) -> None:
             req = read_message(inp)
         except EOFError:
             return
-        il, arch, comments, want_asm = ta.cast('tuple[str, str, bool, bool]', req)
+        req_t = ta.cast('tuple', req)
+        if len(req_t) == 5:
+            il, arch, comments, want_asm, fast = req_t
+        else:
+            il, arch, comments, want_asm = req_t
+            fast = False
         try:
-            res = run_text_stage_in_process(il, arch, comments=comments, want_asm=want_asm)
+            res = run_text_stage_in_process(il, arch, comments=comments, want_asm=want_asm, fast=fast)
             reply: tuple = ('ok', res.data, res.asm)
         except Exception as e:  # noqa: BLE001
             buf = io.StringIO()

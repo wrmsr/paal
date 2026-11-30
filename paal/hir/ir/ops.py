@@ -644,13 +644,23 @@ class BoxBool(Op):
 
 @dc.dataclass(eq=False, kw_only=True)
 class IntBinary(Op):
-    """`op` ('add', 'sub', 'mul', ...) of two machine ints; out-of-range results leave through `state`."""
+    """`op` ('add', 'sub', 'mul', ..., 'min', 'max') of two machine ints; out-of-range results leave through `state`."""
 
     op: str
     rep: Rep | None = Rep.INT
 
     def attrs(self) -> str:
         return self.op
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class IntAbs(Op):
+    """Absolute value of a machine s59 int; leaves on `-2**59` overflow."""
+
+    rep: Rep | None = Rep.INT
+
+    ARG_REPS = (Rep.INT,)
+    LEAVES = True
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -700,6 +710,36 @@ class FloatNeg(Op):
     rep: Rep | None = Rep.FLOAT
 
     ARG_REPS = (Rep.FLOAT,)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class FloatAbs(Op):
+    """IEEE 754 bit-exact absolute value of a machine double (sign-bit clear, no constant pool)."""
+
+    rep: Rep | None = Rep.FLOAT
+
+    ARG_REPS = (Rep.FLOAT,)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Ord(Op):
+    """Inline `ord(c)` for 1-char compact `str` or 1-byte `bytes` returning a machine int; leaves on miss."""
+
+    rep: Rep | None = Rep.INT
+
+    ARG_REPS = (Rep.REF,)
+    LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class Chr(Op):
+    """Inline `chr(i)` returning an immortal ASCII singleton for `0 <= i < 128` (else `PyUnicode_FromOrdinal`/leave)."""
+
+    rep: Rep | None = Rep.REF
+    type: type | None = str
+
+    ARG_REPS = (Rep.INT,)
+    LEAVES = True
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -876,7 +916,7 @@ class ListRepeat(Op):
 
 @dc.dataclass(eq=False, kw_only=True)
 class FloatBinary(Op):
-    """`op` ('add', 'sub', 'mul', 'div', 'pow') of two doubles; div-by-zero or pow edge cases leave through `state`."""
+    """`op` ('add', 'sub', 'mul', 'div', 'pow', 'min', 'max') of two doubles; div-by-zero/pow leave through `state`."""
 
     op: str
     rep: Rep | None = Rep.FLOAT

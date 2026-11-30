@@ -802,36 +802,108 @@ class EscapeAnalysis(Pass):
                 if pb.term is not None and not isinstance(pb.term, (Jump, Branch, Return, Leave)):
                     return False
 
-        # For borrowed (non-stolen) non-Const REF fields, conservatively require an intra-block non-killed span.
+        # For borrowed (non-stolen) non-Const REF fields, ensure every field source remains live and unclobbered
+        # across every path from `cr` to its uses/kills (intra-block fast path, plus acyclic non-clobbering spans).
         if has_borrowed_ref_fields:
-            if store_local is not None or state_leave_blocks or join_info is not None or dup_aliases:
+            if join_info is not None:
                 return False
             all_use_blks = (
-                {b for b, _ in real_kills} | {b for b, _ in delete_ops} | {b for b, _ in guard_types} |
-                {b for b, _ in const_bools} | {b for b, _, _, _ in field_loads} | {b for b, _ in state_ops} |
-                {b for b, _ in release_strip}
+                {b for b, _ in real_kills} | {b for b, _ in alias_kills} | {b for b, _ in delete_ops} |
+                {b for b, _ in guard_types} | {b for b, _ in const_bools} |
+                {b for b, _, _, _ in field_loads} | {b for b, _ in state_ops} |
+                {b for b, _ in release_strip} | state_leave_blocks
             )
-            if not all_use_blks or all_use_blks != {b_def}:
-                return False
-            use_idxs = (
-                {j for _, j in real_kills} | {j for _, j in delete_ops} | {j for _, j in guard_types} |
-                {j for _, j in const_bools} | {j for _, j, _, _ in field_loads} | {j for _, j in state_ops} |
-                {j for _, j in release_strip}
-            )
-            i_kill = max(use_idxs)
-            if (b_def, i_kill) not in real_kills:
-                return False
+            if store_local is not None:
+                all_use_blks.add(store_local[0])
             ref_fields = [
                 fv for fv in field_vals
                 if fv.rep is Rep.REF and not isinstance(fv, Const) and fv not in stolen_set
             ]
             ref_kinds = [classify_src(b_def, i_def, fv) for fv in ref_fields]
-            for m in range(i_def + 1, i_kill):
-                mid = b_def.ops[m]
-                for fv, kind in zip(ref_fields, ref_kinds):
-                    if op_kills_src(mid, fv, kind):
+            if store_local is None and not state_leave_blocks and not dup_aliases and all_use_blks == {b_def}:
+                use_idxs = (
+                    {j for _, j in real_kills} | {j for _, j in delete_ops} | {j for _, j in guard_types} |
+                    {j for _, j in const_bools} | {j for _, j, _, _ in field_loads} | {j for _, j in state_ops} |
+                    {j for _, j in release_strip}
+                )
+                i_kill = max(use_idxs)
+                if (b_def, i_kill) not in real_kills:
+                    return False
+                for m in range(i_def + 1, i_kill):
+                    mid = b_def.ops[m]
+                    for fv, kind in zip(ref_fields, ref_kinds):
+                        if op_kills_src(mid, fv, kind):
+                            return False
+                        if kind != 'ssa' and not is_non_clobbering(mid):
+                            return False
+            else:
+                if not all_use_blks:
+                    return False
+                # Collect acyclic blocks reachable from `b_def` (excluding `skip_cold`/`extra_skip_cold` and
+                # kill-only dead `Resumed` blocks, which can never be entered when no hot op clobbers).
+                non_kill_use_blks = (
+                    {b for b, _ in delete_ops} | {b for b, _ in guard_types} | {b for b, _ in const_bools} |
+                    {b for b, _, _, _ in field_loads} | {b for b, _ in state_ops} |
+                    {b for b, _ in release_strip} | state_leave_blocks
+                )
+                if store_local is not None:
+                    non_kill_use_blks.add(store_local[0])
+                span_blks: set[Block] = set()
+                dead_resumed_blks: set[Block] = set()
+                bw = list(b_def.term.successors()) if b_def.term is not None else []
+                while bw:
+                    nb = bw.pop()
+                    if nb is b_def:
                         return False
-                    if kind != 'ssa' and not is_non_clobbering(mid):
+                    if nb in span_blks or nb in dead_resumed_blks or nb is skip_cold or nb in extra_skip_cold:
+                        continue
+                    if nb.ops and isinstance(nb.ops[0], Resumed) and nb not in non_kill_use_blks:
+                        dead_resumed_blks.add(nb)
+                        continue
+                    span_blks.add(nb)
+                    if nb.term is not None:
+                        bw.extend(nb.term.successors())
+                if not (all_use_blks <= (span_blks | dead_resumed_blks | {b_def})):
+                    return False
+                # Every checked block in `b_def` + `span_blks` must keep all borrowed REF fields live & unclobbered.
+                # Require every op in `b_def` after `i_def` and in `span_blks` (up to a terminal kill if no later
+                # block uses `cr`) to be non-clobbering whenever `dead_resumed_blks` is non-empty or `kind != 'ssa'`.
+                need_pure = bool(dead_resumed_blks) or any(k != 'ssa' for k in ref_kinds)
+
+                def _check_borrowed_op(mid: Op) -> bool:
+                    for fv, kind in zip(ref_fields, ref_kinds):
+                        if op_kills_src(mid, fv, kind):
+                            return False
+                    if need_pure and not is_non_clobbering(mid):
+                        return False
+                    return True
+
+                for m in range(i_def + 1, len(b_def.ops)):
+                    if not _check_borrowed_op(b_def.ops[m]):
+                        return False
+                if b_def.term is not None and not isinstance(b_def.term, (Jump, Branch, Return, Leave)):
+                    return False
+                for sb in span_blks:
+                    sb_kills = [j for kb, j in real_kills if kb is sb]
+                    sb_has_succ_use = False
+                    if sb_kills and store_local is None and sb.term is not None:
+                        sw = list(sb.term.successors())
+                        seen_s: set[Block] = set()
+                        while sw:
+                            sn = sw.pop()
+                            if sn in seen_s:
+                                continue
+                            seen_s.add(sn)
+                            if sn in all_use_blks:
+                                sb_has_succ_use = True
+                                break
+                            if sn.term is not None:
+                                sw.extend(sn.term.successors())
+                    limit = max(sb_kills) if (sb_kills and store_local is None and not sb_has_succ_use) else len(sb.ops)
+                    for m in range(limit):
+                        if not _check_borrowed_op(sb.ops[m]):
+                            return False
+                    if sb.term is not None and not isinstance(sb.term, (Jump, Branch, Return, Leave)):
                         return False
 
         # Identify dead BoxFloat/BoxInt/BoxBool inputs that only existed to feed `cr` (plus their single Close).

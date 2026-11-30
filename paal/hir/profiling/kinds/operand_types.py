@@ -63,6 +63,8 @@ class OperandTypes(Probe[tuple[Seen, ...]]):
     name = 'operand_types'
 
     def watches(self, instr: DecodedInstr) -> ta.Sequence[int] | None:
+        if instr.opinfo.name == 'CALL' and instr.oparg in (1, 2):
+            return (2,) if instr.oparg == 1 else (2, 3)
         if instr.opinfo.name not in WATCHED:
             return None
         return single_operands(instr) or None

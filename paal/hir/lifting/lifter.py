@@ -120,6 +120,7 @@ from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
 from ..ir.ops import SetBinop
 from ..ir.ops import SetFuncAttr
+from ..ir.ops import StoreField
 from ..ir.ops import StoreListSlice
 from ..ir.ops import StoreLocal
 from ..ir.ops import StrConcat
@@ -275,6 +276,7 @@ _SPECULATED = frozenset({
     'STORE_ATTR',
     'DELETE_ATTR',
     'STORE_SUBSCR',
+    'STORE_SLICE',
     'LOAD_GLOBAL',
     'LOAD_FAST_CHECK',
     'CALL',
@@ -2548,6 +2550,8 @@ class Lifter(Lifting):
             pass
         elif name == 'LOAD_DEREF' and self._load_deref(instr):
             pass
+        elif name == 'STORE_DEREF' and self._store_deref(instr):
+            pass
         elif name == 'LOAD_GLOBAL' and self._load_global(instr):
             pass
         elif name == 'LOAD_GLOBAL' and self._body_global(instr):
@@ -2898,6 +2902,37 @@ class Lifter(Lifting):
         value = self._emit(LoadField(
             args=[cell], offset=_CELL_REF, valid_offset=0, state=self._frame_state(instr)))
         self._state.stack.append(Entry(value, owned=True))
+        return True
+
+    def _store_deref(self, instr: DecodedInstr) -> bool:
+        """STORE_DEREF: atomically swap the cell's `ob_ref` slot and release the overwritten value."""
+
+        if self._inline is not None or self._observed:
+            return False
+        ver = _rt.type_version(types.CellType)
+        if not ver:
+            return False
+        st = self._state
+        val = st.stack[-1]
+        if val.local is not None or val.value.rep is not Rep.REF or isinstance(
+                val.value, (VirtualTuple, VirtualEmptyDict)):
+            st.stack[-1] = val = self.as_object(val)
+        state = self._frame_state(instr)
+        cell = self._emit(LoadLocal(index=instr.oparg))
+        was = self._emit(StoreField(
+            args=[cell, val.value],
+            instr=instr,
+            version=ver,
+            offset=_CELL_REF,
+            attr='',
+            slot=True,
+            keeps=True,
+            owned=val.owned,
+            rep=Rep.REF,
+            state=state,
+        ))
+        st.stack.pop()
+        self._release(instr, [was])
         return True
 
     def _load_free(self, instr: DecodedInstr, body: Inline) -> bool:

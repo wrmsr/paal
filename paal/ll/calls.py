@@ -7,6 +7,7 @@ lookup, generator/coroutine stepping (`FOR_ITER` / `SEND`), and periodic eval-br
 """
 import sys
 
+from .builtins import paal_for_iter_map_filter
 from .compiler import StubRegistry
 from .layouts import ENTRY
 from .layouts import LL
@@ -83,6 +84,8 @@ ERR_NOT_ITER_ADDR: int = id(_ERR_NOT_ITER)
 TUPLE_TYPE_ADDR: int = OBJ.tuple_type_addr
 GEN_TYPE_ADDR: int = LL['gen_type_addr']
 CORO_TYPE_ADDR: int = LL['coro_type_addr']
+MAP_TYPE_ADDR: int = id(map)
+FILTER_TYPE_ADDR: int = id(filter)
 
 STACKREF_NULL: int = OBJ.stackref_null
 STACKREF_OBJ_MASK: int = OBJ.stackref_obj_mask
@@ -614,6 +617,8 @@ def paal_for_iter(tstate: ptr, iter_sr: sr) -> ptr:
                 tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
                 decref(load_ptr(out_slot, 0), tid)
             return NULL
+    elif tp in (MAP_TYPE_ADDR, FILTER_TYPE_ADDR):
+        return paal_for_iter_map_filter(tstate, iter_o, load_u64(tstate, TSTATE_TID_OFF))
     func: ptr = load_ptr(tp, TYPE_ITERNEXT_OFF)
     if unlikely(func == NULL):
         _set_type_err_wrap_cstr(ptr(ERR_QUOTE_ADDR), PyType(tp).tp_name, ptr(ERR_NOT_ITER_ADDR))

@@ -297,7 +297,7 @@ def test_calls_are_the_interpreters_on_every_way_out() -> None:
     ('known_caught_with_stack', [([1, 2], 10)], 'CallKnown'),
     ('c_len', [([1, 2],), ('abc',)], 'CallBuiltin len'),
     ('c_join', [(['a', 'b'],)], 'CallC'),
-    ('c_builtins', [([3, 1, 2],)], 'CallC'),
+    ('c_builtins', [([3, 1, 2],)], 'CallBuiltin sorted1'),
     ('c_bound', [lambda: ([1], 2)], 'CallC'),
     ('one_bool', [([1],), (0,)], 'CallBuiltin bool1'),
     ('general_passed', [(len, [1]), (str, 2)], 'Call '),
@@ -332,7 +332,7 @@ def test_a_constant_callable_is_not_asked_what_it_is() -> None:
         drive(ns['c_builtins'], [([3, 1, 2],)])
         builtins = graph_of(ns['c_builtins'])
     assert 'exact' in known, known
-    assert builtins.count('known') >= 4, builtins
+    assert builtins.count('known') + builtins.count('CallBuiltin ') + builtins.count('IntAbs') >= 5, builtins
 
 
 def test_a_function_given_other_code_is_called_with_it() -> None:

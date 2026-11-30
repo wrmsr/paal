@@ -34,6 +34,7 @@ from ..ir.ops import Generic
 from ..ir.ops import GuardNoFrameObject
 from ..ir.ops import GuardUnshadowed
 from ..ir.ops import IntBinary
+from ..ir.ops import IntUnary
 from ..ir.ops import LoadField
 from ..ir.ops import Release
 from ..ir.ops import UnboxInt
@@ -483,7 +484,9 @@ def compile_code(
     frame_guards: set[int] = set()
     site_leaves: set[int] = set()
     int_binary_sites: set[int] = set()
+    bitop_int_sites: set[int] = set()
     inline_attr_sites: set[int] = set()
+    _bitop_ops = frozenset(('lshift', 'rshift', 'and', 'or', 'xor'))
     for block in gen.graph.reachable():
         for op in block.ops:
             if isinstance(op, (GuardNoFrameObject, Release)):
@@ -493,8 +496,13 @@ def compile_code(
                 site_leaves.add(op.instr.offset)
             elif op.state is not None:
                 site_leaves.add(op.state.instr.offset)
-                if isinstance(op, (IntBinary, UnboxInt)) and op.state.callee is None:
+                if isinstance(op, (IntBinary, IntUnary, UnboxInt)) and op.state.callee is None:
                     int_binary_sites.add(op.state.instr.offset)
+                    if (
+                            (isinstance(op, IntUnary) and op.op == 'invert') or
+                            (isinstance(op, IntBinary) and op.op in _bitop_ops)
+                    ):
+                        bitop_int_sites.add(op.state.instr.offset)
                 elif isinstance(op, (LoadField, GuardUnshadowed)) and op.valid_offset > 0 and not op.managed_dict:
                     inline_attr_sites.add(op.state.instr.offset)
     fl_off: int | None = None
@@ -548,6 +556,7 @@ def compile_code(
         'despecialized': despecialized,
         'big_int_sites': tuple(sorted(made.big_ints)),
         'int_binary_sites': tuple(sorted(int_binary_sites)),
+        'bitop_int_sites': tuple(sorted(bitop_int_sites)),
         'managed_dict_sites': tuple(sorted(made.managed_dict)),
         'inline_attr_sites': tuple(sorted(inline_attr_sites)),
         # the sites spliced with ways out of their own; those whose ways out are no longer counted; and, in code

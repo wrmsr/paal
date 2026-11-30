@@ -23,6 +23,7 @@ def ensure_loaded() -> StubRegistry:
         return STUBS
     with _LOAD_LOCK:
         if not _LOADED:
+            from . import builtins as ll_builtins  # noqa: PLC0415
             from . import calls  # noqa: PLC0415
             from . import containers  # noqa: PLC0415
             from . import ints  # noqa: PLC0415
@@ -37,6 +38,7 @@ def ensure_loaded() -> StubRegistry:
             runtime.register(STUBS)
             typechecks.register(STUBS)
             calls.register(STUBS)
+            ll_builtins.register(STUBS)
             _LOADED = True
     return STUBS
 

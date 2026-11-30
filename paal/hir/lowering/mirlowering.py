@@ -303,6 +303,7 @@ class Lowerer(Emitter):
         self._pads: dict[tuple[int, int, int, int, bool, bool], str] = {}
         self._pad_specs: list[_Pad] = []
         self._vti_err_tramps: list[tuple[str, tuple[VirtualTupleIter, ...], str]] = []
+        self._fl_err_tramps: list[tuple[str, DecodedInstr, FrameState]] = []
         self._homes: dict[Phi, Temp] = {}
         self._viter_idx: dict[VirtualSeqIter | VirtualTupleIter | VirtualEnumIter, Temp] = {}
         self._vrange_cur: dict[VirtualRangeIter, Temp] = {}
@@ -855,6 +856,10 @@ class Lowerer(Emitter):
             traceback: bool = True,
             restored: bool = False,
     ) -> str:
+        if self._fl is not None:
+            tramp = self._cont(cold=True)
+            self._fl_err_tramps.append((tramp, instr, state))
+            return tramp
         if (ac := self.active_callee) is not None:
             if ac.raised_label is None:
                 ac.raised_label = self._cont(cold=True)
@@ -1094,6 +1099,17 @@ class Lowerer(Emitter):
         b = self._b
         if op in ('add', 'sub', 'mul'):
             return {'add': b.add, 'sub': b.sub, 'mul': b.mul}[op](left, right, ty=Ty.D)
+        if op in ('min', 'max'):
+            take_r, take_l, done = self._cont(), self._cont(), self._cont()
+            b.jnz(b.cmp('cltd' if op == 'min' else 'cgtd', right, left, ty=Ty.W), take_r, take_l)
+            b.block(take_r)
+            b.jmp(done)
+            b.block(take_l)
+            b.jmp(done)
+            b.block(done)
+            out_fmm = b.tmp()
+            b.emit(MirPhi(out_fmm, Ty.D, ((take_r, right), (take_l, left))))
+            return out_fmm
         ok = self._cont()
         if op == 'div':
             # nonzero: any bit but the sign set (a 0.0 constant would be a relocation into a data section)
@@ -1724,9 +1740,20 @@ class Lowerer(Emitter):
         return out
 
     def _int_binary(self, op: IntBinary) -> MirValue:
-        miss = self._leave(check.not_none(op.state))
         left, right = self._val(op.args[0]), self._val(op.args[1])
         kind = op.op
+        if kind in ('min', 'max'):
+            take_r, take_l, done = self._cont(), self._cont(), self._cont()
+            self._b.jnz(self._b.cmp('csltl' if kind == 'min' else 'csgtl', right, left, ty=Ty.W), take_r, take_l)
+            self._b.block(take_r)
+            self._b.jmp(done)
+            self._b.block(take_l)
+            self._b.jmp(done)
+            self._b.block(done)
+            out_mm = self._b.tmp()
+            self._b.emit(MirPhi(out_mm, Ty.L, ((take_r, right), (take_l, left))))
+            return out_mm
+        miss = self._leave(check.not_none(op.state))
         if kind in ('and', 'or', 'xor'):
             # Both operands are in [-2**59, 2**59 - 1] (bits 63..59 all equal sign bit), so bitwise ops stay in range.
             make = {'and': self._b.and_, 'or': self._b.or_, 'xor': self._b.xor}[kind]
@@ -1844,7 +1871,11 @@ class Lowerer(Emitter):
         # (diagnostics: nothing unless comments are on - docs/47. What x/hirlines.py reads the asm by.)
         b.heading(f'hir Generic {op.instr.opinfo.name}' if isinstance(op, Generic) else f'hir {op.mnemonic}')
         can_leave = isinstance(op, _CAN_LEAVE) or op.LEAVES or isinstance(op, VirtualRangeIter)
-        if op.state is not None and can_leave and not (isinstance(op, FloatBinary) and op.op not in ('div', 'pow')):
+        if (
+                op.state is not None and can_leave and
+                not (isinstance(op, FloatBinary) and op.op not in ('div', 'pow')) and
+                not (isinstance(op, IntBinary) and op.op in ('min', 'max'))
+        ):
             forced = self.leaves == self._force_leave
             if forced and not isinstance(op, Release):
                 b.jmp(self._leave(op.state))
@@ -2621,7 +2652,12 @@ class Lowerer(Emitter):
         for phi in block.phis:
             self._t[phi] = b.load(self._homes[phi], ty=_TY[check.not_none(phi.rep)])
         for op in block.ops:
-            if self._fl is not None and isinstance(block.term, Raise) and not is_frameless_op_allowed(op):
+            if (
+                    self._fl is not None and
+                    isinstance(block.term, Raise) and
+                    not is_frameless_op_allowed(
+                        op, self_code_addr=self._fl.self_code_addr, self_state_addr=self._fl.self_state_addr)
+            ):
                 self._fl.emit_resume_exit(check.not_none(op.state))
                 return
             self._cur_cold_deps = op in self._cold_deps_ops
@@ -2924,6 +2960,9 @@ class Lowerer(Emitter):
                 for a in vti.args:
                     b.sr_xclose(self._val(a))
             b.jmp(base_lbl)
+        for tramp, fl_instr, fl_state in self._fl_err_tramps:
+            b.block(tramp, cold=True)
+            self.emit_frameless_throw(fl_instr, fl_state)
 
         if self._oom is not None:
             b.block(self._oom, cold=True)
@@ -2955,6 +2994,7 @@ class Lowerer(Emitter):
         self._pad_specs.clear()
         self._pads.clear()
         self._vti_err_tramps.clear()
+        self._fl_err_tramps.clear()
         self._homes.clear()
         self._viter_idx.clear()
         self._vrange_cur.clear()

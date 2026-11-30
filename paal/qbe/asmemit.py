@@ -14,11 +14,7 @@ not support, raises.
 """
 import typing as ta
 
-from ..asm.amd64.assembler import Amd64Assembler
-from ..asm.amd64.relocationkinds import Amd64RelocationKind
 from ..asm.arches import Arch
-from ..asm.arm64.assembler import Arm64Assembler
-from ..asm.arm64.fields import Arm64RelocationKind
 from ..asm.assembling import AssemblerBase
 from ..asm.errors import UnsupportedFeatureError
 from ..asm.labels import Label
@@ -96,11 +92,13 @@ _DAT_SIZES: ta.Mapping[int, int] = {
 
 def _abs_kind(arch: Arch, size: int) -> RelocationKind:
     if arch is Arch.AMD64:
+        from ..asm.amd64.relocationkinds import Amd64RelocationKind  # noqa: PLC0415
         if size == 8:
             return Amd64RelocationKind.ABS64
         if size == 4:
             return Amd64RelocationKind.ABS32
     elif arch is Arch.ARM64:
+        from ..asm.arm64.fields import Arm64RelocationKind  # noqa: PLC0415
         if size == 8:
             return Arm64RelocationKind.ABS64
     raise UnsupportedFeatureError(f'no absolute relocation for a {size}-byte data item on {arch.value}')
@@ -181,10 +179,14 @@ def remember(memo: InsMemo, key: tuple[ta.Any, ...], encoded: ta.Sequence[Encode
 ##
 
 
-_ASSEMBLERS: ta.Mapping[Arch, ta.Callable[[], AssemblerBase]] = {
-    Arch.AMD64: Amd64Assembler,
-    Arch.ARM64: Arm64Assembler,
-}
+def _make_assembler(arch: Arch) -> AssemblerBase:
+    if arch is Arch.AMD64:
+        from ..asm.amd64.assembler import Amd64Assembler  # noqa: PLC0415
+        return Amd64Assembler()
+    if arch is Arch.ARM64:
+        from ..asm.arm64.assembler import Arm64Assembler  # noqa: PLC0415
+        return Arm64Assembler()
+    raise UnsupportedFeatureError(f'unsupported arch: {arch!r}')
 
 
 class _Function(ta.NamedTuple):
@@ -202,7 +204,7 @@ class AsmOut:
 
         self._arch = arch
         self._module = Module()
-        self._asm = _ASSEMBLERS[arch]()
+        self._asm = _make_assembler(arch)
         self._text_alignment = 1
         self._functions: list[_Function] = []
         self._finished = False

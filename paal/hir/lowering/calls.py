@@ -544,7 +544,7 @@ def _call_known(e: Emitter, op: CallKnown) -> MirValue | None:
         not op.observed and
         0 <= total_args <= FRAMELESS_MAX_ARGS and
         (e.frameless is not None or state.callee is not None or not e.has_held_from(len(state.stack) - n_in)) and
-        (op.code_addr == id(e.code) or _rt.state_frameless_status(op.state_addr) == 1)
+        (e.frameless is not None or op.code_addr == id(e.code) or _rt.state_frameless_status(op.state_addr) == 1)
     )
     if can_try_fl:
         call_args = [op.args[1], *op.args[2:]] if op.has_self else list(op.args[2:])
@@ -752,7 +752,11 @@ def _call_bound(e: Emitter, op: CallBound) -> MirValue | None:
         not op.observed and
         0 <= nparams <= FRAMELESS_MAX_ARGS and
         (e.frameless is not None or state.callee is not None or not e.has_held_from(len(state.stack) - n_in)) and
-        (op.state_addr == _rt.code_state_addr(e.code) or _rt.state_frameless_status(op.state_addr) == 1)
+        (
+            e.frameless is not None or
+            op.state_addr == _rt.code_state_addr(e.code) or
+            _rt.state_frameless_status(op.state_addr) == 1
+        )
     )
     if can_try_fl:
         done = e.cont()
@@ -1150,6 +1154,94 @@ def _call_builtin(e: Emitter, op: CallBuiltin) -> MirValue | None:
     elif op.kind == 'weakref_call':
         # r(): the referent or None (PyWeakref_GetRef: C, nothing runs)
         ref = b.sr_steal(check.not_none(b.call(e.helper('paal_weakref_call'), [(Ty.L, callee)], ty=Ty.L)))
+    elif op.kind in ('all', 'any'):
+        truth_aa = check.not_none(b.call(
+            e.helper('paal_builtin_all' if op.kind == 'all' else 'paal_builtin_any'),
+            [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[2]))],
+            ty=Ty.W,
+        ))
+        decided_aa = e.cont()
+        b.jnz(b.cmp('csltw', truth_aa, 0, ty=Ty.W), error, decided_aa)
+        b.block(decided_aa)
+        ref = e.bool_ref(truth_aa)
+    elif op.kind in ('sum1', 'sum2'):
+        start_v: MirValue = e.obj(op.args[3]) if op.kind == 'sum2' else MirConst(0)
+        summed = check.not_none(b.call(
+            e.helper('paal_builtin_sum'),
+            [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[2])), (Ty.L, start_v)],
+            ty=Ty.L,
+        ))
+        got_s = e.cont()
+        b.jnz_nonnull(summed, got_s, error)
+        b.block(got_s)
+        ref = b.sr_steal(summed)
+    elif op.kind in ('list1', 'tuple1', 'set1'):
+        h_name = {'list1': 'paal_builtin_list', 'tuple1': 'paal_builtin_tuple', 'set1': 'paal_builtin_set'}[op.kind]
+        built = check.not_none(b.call(
+            e.helper(h_name),
+            [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[2]))],
+            ty=Ty.L,
+        ))
+        got_c = e.cont()
+        b.jnz_nonnull(built, got_c, error)
+        b.block(got_c)
+        ref = b.sr_steal(built)
+    elif op.kind in ('min1', 'max1', 'min_key', 'max_key'):
+        h_mm = 'paal_builtin_max' if op.kind.startswith('max') else 'paal_builtin_min'
+        key_v: MirValue = e.obj(op.args[3]) if op.kind.endswith('_key') else MirConst(0)
+        best = check.not_none(b.call(
+            e.helper(h_mm),
+            [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[2])), (Ty.L, key_v)],
+            ty=Ty.L,
+        ))
+        got_mm = e.cont()
+        b.jnz_nonnull(best, got_mm, error)
+        b.block(got_mm)
+        ref = b.sr_steal(best)
+    elif op.kind in ('list_sort', 'list_sort_key', 'list_sort_rev', 'list_sort_kr', 'list_sort_rk'):
+        ls_key: MirValue = MirConst(0)
+        ls_rev: MirValue = MirConst(0)
+        if op.kind == 'list_sort_key':
+            ls_key = e.obj(op.args[2])
+        elif op.kind == 'list_sort_rev':
+            ls_rev = e.obj(op.args[2])
+        elif op.kind == 'list_sort_kr':
+            ls_key = e.obj(op.args[2])
+            ls_rev = e.obj(op.args[3])
+        elif op.kind == 'list_sort_rk':
+            ls_rev = e.obj(op.args[2])
+            ls_key = e.obj(op.args[3])
+        rc_sort = check.not_none(b.call(
+            e.helper('paal_builtin_list_sort'),
+            [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[1])), (Ty.L, ls_key), (Ty.L, ls_rev)],
+            ty=Ty.W,
+        ))
+        sorted_ok = e.cont()
+        b.jnz(b.cmp('csltw', rc_sort, 0, ty=Ty.W), error, sorted_ok)
+        b.block(sorted_ok)
+        ref = e.const(None)
+    elif op.kind in ('sorted1', 'sorted_key', 'sorted_rev', 'sorted_kr', 'sorted_rk'):
+        sd_key: MirValue = MirConst(0)
+        sd_rev: MirValue = MirConst(0)
+        if op.kind == 'sorted_key':
+            sd_key = e.obj(op.args[3])
+        elif op.kind == 'sorted_rev':
+            sd_rev = e.obj(op.args[3])
+        elif op.kind == 'sorted_kr':
+            sd_key = e.obj(op.args[3])
+            sd_rev = e.obj(op.args[4])
+        elif op.kind == 'sorted_rk':
+            sd_rev = e.obj(op.args[3])
+            sd_key = e.obj(op.args[4])
+        sd_res = check.not_none(b.call(
+            e.helper('paal_builtin_sorted'),
+            [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[2])), (Ty.L, sd_key), (Ty.L, sd_rev)],
+            ty=Ty.L,
+        ))
+        got_sd = e.cont()
+        b.jnz_nonnull(sd_res, got_sd, error)
+        b.block(got_sd)
+        ref = b.sr_steal(sd_res)
     else:
         # object.__init__(self) with no arguments: it accepts and does nothing
         check.state(op.kind == 'object_init')

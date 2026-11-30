@@ -40,6 +40,7 @@ from ..ir.ops import BytesEqual
 from ..ir.ops import BytesItem
 from ..ir.ops import CallC
 from ..ir.ops import CallRecord
+from ..ir.ops import Chr
 from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import ConstBool
@@ -53,6 +54,7 @@ from ..ir.ops import DictItem
 from ..ir.ops import DictPop
 from ..ir.ops import Dup
 from ..ir.ops import EnumIdx
+from ..ir.ops import FloatAbs
 from ..ir.ops import FloatBinary
 from ..ir.ops import FloatCompare
 from ..ir.ops import FloatNeg
@@ -72,6 +74,7 @@ from ..ir.ops import GuardNonNull
 from ..ir.ops import GuardTupleLen
 from ..ir.ops import GuardType
 from ..ir.ops import GuardUnshadowed
+from ..ir.ops import IntAbs
 from ..ir.ops import IntArithObj
 from ..ir.ops import IntBinary
 from ..ir.ops import IntBitCount
@@ -107,6 +110,7 @@ from ..ir.ops import MakeGen1
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import Op
+from ..ir.ops import Ord
 from ..ir.ops import RangeIdx
 from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
@@ -179,15 +183,19 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     BoxInt,
     BoxFloat,
     BoxBool,
+    IntAbs,
     IntBinary,
     IntBitop,
     IntArithObj,
     IntBitLength,
     IntBitCount,
     IntUnary,
+    FloatAbs,
     FloatBinary,
     FloatNeg,
     FloatSqrt,
+    Ord,
+    Chr,
     BoolBitop,
     BoolToInt,
     IntCompare,
@@ -331,6 +339,7 @@ _DEFINITELY_NON_NULL = (
     BoxInt,
     BoxFloat,
     BoxBool,
+    Chr,
     BuildList,
     BuildTuple,
     BuildEmptyDict,
@@ -526,12 +535,24 @@ class EliminateGuards(Pass):
                     facts.intersection_update(out_facts[p])
 
             known_types: dict[Value, tuple[int, int]] = {}
+            fresh_unshadowed: dict[Value, tuple[int, frozenset[str]]] = {}
             for fk in facts:
                 if fk[0] == 'type':
                     known_types[fk[1]] = (fk[2], fk[3])
+                elif fk[0] == 'fresh_unshadowed':
+                    fresh_unshadowed[fk[1]] = (fk[2], fk[3])
 
             kept: list[Op] = []
             for op in b.ops:
+                if isinstance(op, GuardUnshadowed):
+                    fu = fresh_unshadowed.get(_strip_dup(op.args[0]))
+                    if fu is not None and fu[0] == id(op.cls) and op.attr and op.attr not in fu[1]:
+                        changed = True
+                        continue
+                elif isinstance(op, GuardNoDict):
+                    if _strip_dup(op.args[0]) in fresh_unshadowed:
+                        changed = True
+                        continue
                 key = _mutable_guard_key(op)
                 if key is not None:
                     if key in facts:
@@ -554,20 +575,40 @@ class EliminateGuards(Pass):
                     if not is_non_clobbering(op):
                         facts.clear()
                         known_types.clear()
+                        fresh_unshadowed.clear()
                     elif isinstance(op, StoreField):
-                        # A field store at `op.offset` may overwrite a guarded field value at the same offset.
+                        # A field store at `op.offset` may overwrite a guarded field value (or cell) at that offset.
                         off = op.offset
-                        stale = [fk for fk in facts if fk[0] == 'fieldis' and fk[2] == off]
+                        stale = [
+                            fk for fk in facts
+                            if (fk[0] == 'fieldis' and fk[2] == off) or (op.slot and fk[0] == 'cell')
+                        ]
                         for fk in stale:
                             facts.discard(fk)
+                        owner_v = _strip_dup(op.args[0])
+                        if owner_v in fresh_unshadowed:
+                            old_fu = fresh_unshadowed.pop(owner_v)
+                            facts.discard(('fresh_unshadowed', owner_v, old_fu[0], old_fu[1]))
+                            if op.attr:
+                                new_fields = old_fu[1] | {op.attr}
+                                fresh_unshadowed[owner_v] = (old_fu[0], new_fields)
+                                facts.add(('fresh_unshadowed', owner_v, old_fu[0], new_fields))
                     if isinstance(op, AllocInstance) and op.version:
                         tk: _GuardKey = ('type', op, id(op.cls), op.version)
                         facts.add(tk)
                         known_types[op] = (id(op.cls), op.version)
+                        fuk: _GuardKey = ('fresh_unshadowed', op, id(op.cls), frozenset())
+                        facts.add(fuk)
+                        fresh_unshadowed[op] = (id(op.cls), frozenset())
                     elif isinstance(op, CallRecord) and op.pure and op.ctor.version:
                         tk = ('type', op, op.ctor.type_addr, op.ctor.version)
                         facts.add(tk)
                         known_types[op] = (op.ctor.type_addr, op.ctor.version)
+                        if op.ctor.kind == 'dataclass':
+                            fset = frozenset(op.ctor.field_names)
+                            fuk = ('fresh_unshadowed', op, op.ctor.type_addr, fset)
+                            facts.add(fuk)
+                            fresh_unshadowed[op] = (op.ctor.type_addr, fset)
                     kept.append(op)
             b.ops = kept
             out_facts[b] = facts if isinstance(b.term, _NON_CLOBBERING_TERMS) else set()

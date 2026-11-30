@@ -97,6 +97,7 @@ class Layout(ta.NamedTuple):
     code_state_nlocalsplus_offset: int
     code_extra_offset: int
     code_extra_index: int
+    code_extra_index_addr: int
     code_extra_size_offset: int
     code_extra_entries_offset: int
     code_bytecode_offset: int

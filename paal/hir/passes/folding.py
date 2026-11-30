@@ -27,6 +27,7 @@ from ..ir.ops import BoxInt
 from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
+from ..ir.ops import Chr
 from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import ConstBool
@@ -36,10 +37,12 @@ from ..ir.ops import DeleteField
 from ..ir.ops import DictItem
 from ..ir.ops import Dup
 from ..ir.ops import EnumIdx
+from ..ir.ops import FloatAbs
 from ..ir.ops import FloatCompare
 from ..ir.ops import GuardIs
 from ..ir.ops import GuardListOrTuple
 from ..ir.ops import GuardType
+from ..ir.ops import IntAbs
 from ..ir.ops import IntBinary
 from ..ir.ops import IntCompare
 from ..ir.ops import IntToFloat
@@ -54,6 +57,7 @@ from ..ir.ops import LoadLocal
 from ..ir.ops import MakeBoundMethod
 from ..ir.ops import Null
 from ..ir.ops import Op
+from ..ir.ops import Ord
 from ..ir.ops import RangeIdx
 from ..ir.ops import Release
 from ..ir.ops import SetFuncAttr
@@ -116,12 +120,15 @@ _INT_ARITH: ta.Mapping[str, ta.Callable[[int, int], int]] = {
     'rshift': lambda a, b: a >> b,
     'floordiv': lambda a, b: a // b,
     'mod': lambda a, b: a % b,
+    'min': min,
+    'max': max,
 }
 
 _NEVER_NONE_OPS = (
     BoxInt,
     BoxFloat,
     BoxBool,
+    Chr,
     BuildTuple,
     BuildList,
     BuildEmptyDict,
@@ -413,6 +420,23 @@ class FoldConstants(Pass):
                         elif (isinstance(c, ConstInt) and c.value == 0) or (isinstance(a, ConstInt) and a.value == 0):
                             folded = graph.add(ConstInt(value=0))
                             new_ops.append(ta.cast(Op, folded))
+                    elif op.op in ('min', 'max') and a is c:
+                        folded = a
+                elif isinstance(op, IntAbs):
+                    a = op.args[0]
+                    if isinstance(a, ConstInt) and -_COMPACT_LIMIT < abs(a.value) < _COMPACT_LIMIT:
+                        folded = graph.add(ConstInt(value=abs(a.value)))
+                        new_ops.append(ta.cast(Op, folded))
+                elif isinstance(op, FloatAbs):
+                    a = op.args[0]
+                    if isinstance(a, ConstFloat):
+                        folded = graph.add(ConstFloat(obj=abs(a.obj)))
+                        new_ops.append(ta.cast(Op, folded))
+                elif isinstance(op, Ord):
+                    a = op.args[0]
+                    if isinstance(a, Const) and type(a.obj) in (str, bytes) and len(a.obj) == 1:
+                        folded = graph.add(ConstInt(value=ord(a.obj)))
+                        new_ops.append(ta.cast(Op, folded))
                 elif isinstance(op, IntCompare):
                     a, c = op.args
                     if isinstance(a, ConstInt) and isinstance(c, ConstInt):

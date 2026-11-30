@@ -1368,3 +1368,43 @@ def test_wave4_sqrt_frozenset_str_list_contains_slices_and_bitops() -> None:
             assert bump_global(20) == 210
         ns['COUNTER'] = 100
         assert bump_global(5) == 101 + 102 + 103 + 104 + 105
+
+
+def test_borrowed_ref_virtual_record_and_fresh_unshadowed_elision() -> None:
+    """
+    `C(x).m(y)` virtualizes `C(x)` even when `x` is a borrowed REF parameter crossing into the spliced body,
+    and fresh `CallRecord`/`AllocInstance` unconditionally elide `GuardUnshadowed` even when the instance escapes.
+    """
+
+    class Box:
+        def __init__(self, x: ta.Any) -> None:
+            self.x = x
+
+        def add(self, y: int) -> int:
+            return self.x + y
+
+    ns: dict[str, ta.Any] = {'Box': Box}
+    exec(
+        'def use_temp(x, y):\n'
+        '    return Box(x).add(y)\n'
+        'def use_escape(x, y):\n'
+        '    b = Box(x)\n'
+        '    return b, b.add(y)\n',
+        ns,
+    )
+    use_temp = ns['use_temp']
+    use_escape = ns['use_escape']
+
+    check(use_temp, [(10, 5), (3, 7)], [(10.5, 2), ('a', 'b')])
+    with hir_session():
+        drive(use_temp, [(10, 5), (3, 7)])
+        g_temp = graph_of(use_temp)
+        assert 'VirtualRecord' in g_temp and 'CallRecord' not in g_temp, g_temp
+        assert 'GuardUnshadowed' not in g_temp, g_temp
+        assert use_temp(10, 5) == 15
+
+        drive(use_escape, [(10, 5), (3, 7)])
+        g_esc = graph_of(use_escape)
+        assert 'GuardUnshadowed' not in g_esc, g_esc
+        b, res = use_escape(10, 5)
+        assert isinstance(b, Box) and b.x == 10 and res == 15

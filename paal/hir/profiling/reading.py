@@ -146,12 +146,12 @@ class SiteReadout:
         sites: dict[int, SiteFeedback] = {}
         for instr in decoded.instrs:
             operands: tuple[TypeFeedback, ...] | None = None
-            if (seen := profile.read(OperandTypes, instr.offset)) is not None:
+            if (callee := profile.read(Callees, instr.offset)) is not None:
+                operands = (_callee(callee),)
+            elif (seen := profile.read(OperandTypes, instr.offset)) is not None:
                 operands = tuple(_operand(s) for s in seen)
             elif (owner := profile.read(Receivers, instr.offset)) is not None:
                 operands = (_owner(owner),)
-            elif (callee := profile.read(Callees, instr.offset)) is not None:
-                operands = (_callee(callee),)
             if operands is not None:
                 sites[instr.offset] = SiteFeedback(instr.offset, instr.opinfo.name, operands)
         self._sites = sites
