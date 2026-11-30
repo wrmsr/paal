@@ -26,16 +26,23 @@ from . import _fixtures
 
 _WARM_SNIPPET = """
 def _warm_all():
-    for _rnd in range(12):
+    for _rnd in range(20):
+        _c_before = paal.runtime._RUNTIME.compiles
+        _d_before = [paal._rt.get_code_state(fn.__code__)["deopts"] for fn in _fixtures.ALL_WORKLOAD_FUNCS]
         for _ in range(15):
             _fixtures.run_all_workloads()
         _dl = time.perf_counter() + 20.0
         while not paal.runtime.is_runtime_idle() and time.perf_counter() < _dl:
             time.sleep(0.01)
-        if all(
-            (md := paal.get_compiled_metadata(fn.__code__)) is not None and
-            md.get("tier") == "optimizing" and not md.get("held_back")
-            for fn in _fixtures.ALL_WORKLOAD_FUNCS
+        _d_after = [paal._rt.get_code_state(fn.__code__)["deopts"] for fn in _fixtures.ALL_WORKLOAD_FUNCS]
+        if (
+            paal.runtime._RUNTIME.compiles == _c_before
+            and _d_after == _d_before
+            and all(
+                (md := paal.get_compiled_metadata(fn.__code__)) is not None and
+                md.get("tier") == "optimizing" and not md.get("held_back")
+                for fn in _fixtures.ALL_WORKLOAD_FUNCS
+            )
         ):
             break
 """
