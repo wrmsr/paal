@@ -192,6 +192,7 @@ C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     'PyList_ExtendInternal': (ptr, (ptr, ptr)),
     'PyList_Append': (i32, (ptr, ptr)),
     'PyList_AppendTakeRefListResize': (i32, (ptr, ptr)),
+    'PyList_Clear': (i32, (ptr,)),
     'PyDict_New': (ptr, ()),
     'PyDict_SetItem': (i32, (ptr, ptr, ptr)),
     'PyDict_GetItemRef': (i32, (ptr, ptr, ptr)),

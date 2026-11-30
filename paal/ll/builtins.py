@@ -403,11 +403,12 @@ def _ll_iter_next_leaf(tstate: ptr, it: ptr, tid: u64) -> ptr:
         if likely(PyList(seq).ob_tid == tid):
             idx: i64 = li.it_index
             l_seq = PyList(seq)
-            if likely(idx < l_seq.ob_size):
+            if likely(u64(idx) < u64(l_seq.ob_size)):
                 li.it_index = idx + 1
                 item: ptr = load_ptr(l_seq.ob_item, idx * 8)
                 incref(item, tid)
                 return item
+            li.it_index = -1
             li.it_seq = NULL
             decref(seq, tid)
             return NULL
@@ -418,7 +419,7 @@ def _ll_iter_next_leaf(tstate: ptr, it: ptr, tid: u64) -> ptr:
             return NULL
         tidx: i64 = ti.it_index
         t_obj = PyTuple(tseq)
-        if likely(tidx < t_obj.ob_size):
+        if likely(u64(tidx) < u64(t_obj.ob_size)):
             ti.it_index = tidx + 1
             titem: ptr = t_obj.ob_item[tidx]
             incref(titem, tid)
@@ -1487,13 +1488,9 @@ def paal_builtin_list_sort(tstate: ptr, lst: ptr, key: ptr, reverse: ptr) -> i32
         cpy.PyMem_Free(heap_buf)
 
     if unlikely(l_obj.ob_item != NULL):
-        mut_items: ptr = l_obj.ob_item
-        mut_sz: i64 = l_obj.ob_size
-        mi: i64 = 0
-        while mi < mut_sz:
-            decref(load_ptr(mut_items, mi * 8), tid)
-            mi += 1
-        cpy.PyMem_Free(mut_items)
+        # Free-threaded CPython 3.14t allocates `ob_item` inside a `_PyListArray` header (+8 bytes) and frees it via
+        # QSBR; let `PyList_Clear` decref elements and release the mutated array safely.
+        cpy.PyList_Clear(lst)
         l_obj.ob_item = saved_items
         l_obj.ob_size = n
         l_obj.allocated = saved_alloc

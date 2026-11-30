@@ -234,11 +234,11 @@ def check(
         for _ in range(repeat):
             got = [outcome(fn, a) for a in argsets]
             assert same(got, want), f'{fn.__name__}: compiled\n  got  {got}\n  want {want}'
-        _hold_refs(fn, argsets, want_refs, 'compiled')
         assert wait_jit_idle()
         md = get_compiled_metadata(target) or md
+        shutdown_runtime()  # (nothing recompiles the function behind _hold_refs or forced leaves)
+        _hold_refs(fn, argsets, want_refs, 'compiled')
         if leaves and md.get('kind') == KIND:
-            shutdown_runtime()  # (nothing recompiles the function behind this)
             code = target.__code__
             dicts = (target.__globals__, target.__builtins__)  # type: ignore[attr-defined]
             # What the session's compile was made from, read once: one picture for every compile below (a callee's

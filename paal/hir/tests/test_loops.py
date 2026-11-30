@@ -318,3 +318,56 @@ def test_flagged_pending_local_join_with_materialized_arm():
         drive(work, [(['  a', '    b', '  c'], None)])
         for case, exp in zip(cases, expected):
             assert work(*case) == exp
+
+
+def test_exhausted_list_iter_wrapped_in_map_and_filter():
+    """
+    CPython 3.14t FOR_ITER_LIST marks a list_iterator exhausted by setting it_index = -1 without clearing it_seq.
+    paal/ll iterator fast paths (used by map/filter/list/all/any/sum) must compare it_index unsigned against ob_size
+    so re-stepping an exhausted iterator never reads ob_item[-1].
+    """
+
+    def drain(xs):
+        total = 0
+        for x in xs:
+            total += x
+        return total
+
+    def drain_map(it):
+        total = 0
+        for x in map(abs, it):
+            total += x
+        return total
+
+    def drain_filter(it):
+        out = 0
+        for x in filter(bool, it):
+            out += x
+        return out
+
+    with hir_session():
+        drive(drain, [([-1, 2, -3],)])
+        drive(drain_map, [(iter([-1, 2]),)])
+        drive(drain_filter, [(iter([0, 3, -1]),)])
+
+        # Exhaust list_iterator via compiled FOR_ITER_LIST (leaves it_index == -1, it_seq != NULL),
+        # then feed the exhausted iterator into map/filter/ll builtins.
+        li = iter([-1, 2, -3])
+        assert drain(li) == -2
+        assert drain_map(li) == 0
+        assert drain_filter(li) == 0
+        assert list(map(abs, li)) == []
+        assert all(map(bool, li)) is True
+        assert any(map(bool, li)) is False
+
+        # Re-stepping the same map/filter object after exhaustion must stay empty and never crash.
+        m = map(abs, [-1, 2])
+        assert drain(m) == 3
+        for _ in range(8):
+            assert drain(m) == 0
+            assert list(m) == []
+        f = filter(bool, [0, 3, 0, -4])
+        assert drain(f) == -1
+        for _ in range(8):
+            assert drain(f) == 0
+            assert list(f) == []

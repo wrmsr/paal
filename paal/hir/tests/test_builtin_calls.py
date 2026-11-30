@@ -564,6 +564,12 @@ def test_wave3_list_sort_and_sorted() -> None:
         with pytest.raises(ValueError, match='modified during sort'):
             sort_in_place(target, mut_key)
         assert sorted(target) == [1, 2, 3]
+        # Repeated mutation-during-sort must free the mutated `_PyListArray` safely under free-threaded CPython 3.14t.
+        for _ in range(64):
+            t_mut = [3, 1, 2]
+            with pytest.raises(ValueError, match='modified during sort'):
+                sort_in_place(t_mut, lambda x, lst=t_mut: (lst.append(99), x)[1])
+            assert sorted(t_mut) == [1, 2, 3]
 
         # Exception raised in key must restore original list cleanly.
         orig = [5, 2, 8, 1]
