@@ -367,4 +367,4 @@ def test_ll_stubs_relocate_all_pointers_os_independently() -> None:
         _entries.stubs(helpers, Target(other_arch, 'linux'))
         assert list(_entries._STUBS) == before  # noqa: SLF001
     finally:
-        paal.uninstall()
+        paal.shutdown()

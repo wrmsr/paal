@@ -14,17 +14,13 @@ import tempfile
 import textwrap
 
 import paal
-from paal.hir.lowering import entries as _entries
 from paal.symbols import SymbolTable
 from paal.targets import Target
-from paal.targets import get_native_target
 
 from ..loader import patch_arm64_raw
-from ..store import DiskCacheStore
 from ..stubs_cache import build_relocatable_stubs
 from ..stubs_cache import decode_stub_bundle
 from ..stubs_cache import encode_stub_bundle
-from ..stubs_cache import ensure_cached_entry_stubs
 
 
 ##
@@ -126,7 +122,7 @@ def test_stubs_cache_amd64_and_arm64() -> None:
             assert len(p1) == len(part.text) == len(p2)
             assert p1 != p2  # Page-offset ADRP / ADD:lo12 differ across 4KB page offsets!
     finally:
-        paal.uninstall()
+        paal.shutdown()
 
 
 def test_standalone_main_script_and_exec_cross_process() -> None:
@@ -310,28 +306,52 @@ def test_stdlib_subset_cross_process_reload() -> None:
 
 
 def test_stubs_cache_corrupt_file_recovery() -> None:
-    """Corrupted `stubs_<arch>.pcc` falls back cleanly to rebuilding relocatable stubs."""
+    """Corrupted `stubs_<arch>.pcc` falls back cleanly to rebuilding relocatable stubs across fresh processes."""
 
-    with tempfile.TemporaryDirectory() as d:
+    runner = textwrap.dedent("""
+        import json, os, sys
+        import paal
+        from paal.hir.vault.store import DiskCacheStore
+        from paal.hir.vault.stubs_cache import ensure_cached_entry_stubs
+        from paal.targets import get_native_target
+
+        cache_dir, phase = sys.argv[1], sys.argv[2]
         paal.install(engine='hir', threshold=10**9, compile_workers=0)
         try:
-            store = DiskCacheStore(d)
+            store = DiskCacheStore(cache_dir)
             tgt = get_native_target()
-            os.makedirs(store.epoch_dir, exist_ok=True)
-            bad_path = os.path.join(store.epoch_dir, f'stubs_{tgt.arch}.pcc')
-            with open(bad_path, 'wb') as f:
-                f.write(b'PAALST01CORRUPTED_BYTES')
-            _entries._STUBS.clear()  # noqa: SLF001
-            st, from_c = ensure_cached_entry_stubs(store, target=tgt, read_only=False)
-            assert not from_c
-            assert st.known != 0
-            # Subsequent boot reloads cleanly from the repaired file!
-            _entries._STUBS.clear()  # noqa: SLF001
-            st2, from_c2 = ensure_cached_entry_stubs(store, target=tgt, read_only=True)
-            assert from_c2
-            assert st2.known != 0
+            if phase == 'corrupt':
+                os.makedirs(store.epoch_dir, exist_ok=True)
+                bad_path = os.path.join(store.epoch_dir, f'stubs_{tgt.arch}.pcc')
+                with open(bad_path, 'wb') as f:
+                    f.write(b'PAALST01CORRUPTED_BYTES')
+            st, from_c = ensure_cached_entry_stubs(
+                store, target=tgt, read_only=(phase == 'reload'), disable_hook=True,
+            )
+            print('JSON_RESULT:' + json.dumps({'from_c': from_c, 'known': st.known}))
         finally:
-            paal.uninstall()
+            paal.shutdown()
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        def run(phase: str) -> dict:
+            p = subprocess.run(
+                [sys.executable, '-c', runner, d, phase],
+                capture_output=True, text=True, check=False, timeout=60,
+            )
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        r1 = run('corrupt')
+        assert r1['from_c'] is False
+        assert r1['known'] != 0
+        # Subsequent boot reloads cleanly from the repaired file in a fresh process (never clearing live `_STUBS`!).
+        r2 = run('reload')
+        assert r2['from_c'] is True
+        assert r2['known'] != 0
 
 
 def test_parallel_preload_and_dataclass_preseed() -> None:
@@ -558,7 +578,7 @@ def test_reloc_worker_bit_identical_amd64_and_arm64() -> None:
         assert cli.starts == 2 or cli.fallbacks >= 1
     finally:
         pool.close_all()
-        paal.uninstall()
+        paal.shutdown()
 
     # Live end-to-end CachingHirEngine with `use_reloc_worker=True` and `compile_workers=2`!
     runner = textwrap.dedent("""
