@@ -537,25 +537,41 @@ class AttributeRules:
         if shared is not None:
             # a plain value the class has, which no instance has one of its own over: `self.LIMIT`, `self.Nested(...)`
             lf.guard_type(owner.value, cls, shared.version, state)
-            if shared.keys_version:
-                use_md = lf.use_managed_dict(instr, cls)
-                if use_md:
-                    lf.pin(name)
-                lf.emit(GuardUnshadowed(
-                    args=[owner.value],
-                    cls=cls,
-                    keys_version=shared.keys_version,
-                    valid_offset=shared.valid_offset,
-                    attr=name,
-                    managed_dict=use_md,
-                    state=state,
-                ))
             lf.pin(shared.value)
             if shared.value_version:
                 held = lf.emit(Const(obj=shared.value))
                 lf.emit(GuardType(args=[held], cls=type(shared.value), version=shared.value_version, state=state))
                 lf.pin(type(shared.value))
-            st.stack[-1] = Entry(lf.emit(Const(obj=shared.value, type=fixed_type(shared.value))))
+            if shared.keys_version and lf.use_managed_dict(instr, cls):
+                # Materialized `__dict__` (`valid == 0`) may hold an instance value shadowing the class default:
+                # probe the managed dict via `ll_load_managed_dict` with `shared.value` as fallback (0 deopts!).
+                lf.pin(name)
+                lf.pin(cls)
+                got = lf.emit(LoadField(
+                    args=[owner.value],
+                    offset=0,
+                    valid_offset=shared.valid_offset,
+                    attr=name,
+                    managed_dict=True,
+                    has_default=True,
+                    default=shared.value,
+                    keys_version=shared.keys_version,
+                    cls=cls,
+                    state=state,
+                ))
+                st.stack[-1] = Entry(got, owned=True)
+            else:
+                if shared.keys_version:
+                    lf.emit(GuardUnshadowed(
+                        args=[owner.value],
+                        cls=cls,
+                        keys_version=shared.keys_version,
+                        valid_offset=shared.valid_offset,
+                        attr=name,
+                        managed_dict=False,
+                        state=state,
+                    ))
+                st.stack[-1] = Entry(lf.emit(Const(obj=shared.value, type=fixed_type(shared.value))))
             if method_form:
                 st.stack.append(Entry(lf.emit(Null())))
             if owner.owned:

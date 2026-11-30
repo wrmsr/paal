@@ -44,6 +44,7 @@ from paal.asm.bits import align_up
 from paal.asm.linking import Amd64Linker
 from paal.asm.linking import link_module
 from paal.asm.sections import SectionKind
+from paal.bytecode.decoding import UnsupportedError
 from paal.cpy.conventions import DEOPT_SENTINEL
 from paal.cpy.layout import object_layout
 from paal.cpy.pipeline import legalize
@@ -80,6 +81,7 @@ from paal.hir.ir.ops import GuardUnshadowed
 from paal.hir.ir.ops import IntBinary
 from paal.hir.ir.ops import IntCompareObj
 from paal.hir.ir.ops import IntToFloat
+from paal.hir.ir.ops import IntUnary
 from paal.hir.ir.ops import IsInstance
 from paal.hir.ir.ops import IsInstanceKnown
 from paal.hir.ir.ops import IsSame
@@ -96,6 +98,7 @@ from paal.hir.ir.ops import Release
 from paal.hir.ir.ops import StoreField
 from paal.hir.ir.ops import UnboxInt
 from paal.hir.ir.ops import UnboxIntIndex
+from paal.hir.ir.ops import VirtualRecord
 from paal.hir.ir.values import Phi as HirPhi
 from paal.hir.lifting.plans import plan_delete
 from paal.hir.lifting.plans import plan_delete_via_object
@@ -112,6 +115,8 @@ from paal.hir.lowering.entries import SEND_STUB
 from paal.hir.lowering.entries import has_direct_entry
 from paal.hir.lowering.entries import layout as entry_layout
 from paal.hir.lowering.entries import stubs as entry_stubs
+from paal.hir.lowering.frameless import FRAMELESS_MAX_MACHINE_BYTES
+from paal.hir.lowering.frameless import can_frameless
 from paal.hir.lowering.mirlowering import Lowerer
 from paal.hir.profiling.kinds.operand_types import OperandTypes
 from paal.hir.profiling.kinds.receivers import Receivers
@@ -126,6 +131,7 @@ from paal.mir.nodes import Arg
 from paal.mir.nodes import Bin
 from paal.mir.nodes import Block as MirBlock
 from paal.mir.nodes import Call as MirCall
+from paal.mir.nodes import CasB
 from paal.mir.nodes import Cmp
 from paal.mir.nodes import Comment
 from paal.mir.nodes import Const as MirConst
@@ -153,8 +159,6 @@ from paal.opinfo.intrinsics import OpargLo
 from paal.qbe import driver as _qbe_driver
 from paal.qbe import il as _qbe_il
 from paal.qbe import util as _qbe_util
-from paal.qbe.amd64 import targ as _amd64_targ
-from paal.qbe.arm64 import targ as _arm64_targ
 from paal.qbe.asmemit import AsmOut
 from paal.qbe.bits import wrap64
 from paal.qbe.ops import O
@@ -168,12 +172,14 @@ from .artifact import BodyCellSlot
 from .artifact import BodyCellSpec
 from .artifact import CachedArtifact
 from .artifact import CodeStateSlot
+from .artifact import CStrSlot
 from .artifact import CTargetSlot
 from .artifact import DepFuncSpec
 from .artifact import DepGlobalSpec
 from .artifact import DepSetSlot
 from .artifact import DepTypeSpec
 from .artifact import FloatBitsSlot
+from .artifact import FramelessPart
 from .artifact import FuncVersionSlot
 from .artifact import GetSetSlot
 from .artifact import HelperSlot
@@ -223,6 +229,7 @@ _OBJ = object_layout()
 _TYPE = _rt.get_type_layout()
 _LONG = _rt.get_long_layout()
 _FLOAT = _rt.get_float_layout()
+_LL = _rt.get_ll_layout()
 _IMMUTABLETYPE = 1 << 8
 _WATCHED_WORD = 3 * 8
 _METHOD_FUNC = _OBJ.method_func_offset
@@ -244,7 +251,7 @@ class UncacheableError(Exception):
 
 
 ##
-# MIR helper nodes (confined strictly to x/codecache)
+# MIR helper nodes (confined strictly to paal/hir/vault)
 
 
 @dc.dataclass(frozen=True)
@@ -279,6 +286,11 @@ def _build_runtime_addr_map(helpers: ta.Mapping[str, int]) -> dict[int, PatchSlo
 
     m[DEOPT_SENTINEL] = RuntimeAddrSlot('deopt_sentinel')
     m[ctypes.addressof(_mirlowering._OOM_MESSAGE)] = RuntimeAddrSlot('oom_message')  # noqa: SLF001
+    for fl_name in ('_ZERO_FLOAT', '_ONE_FLOAT'):
+        fobj = getattr(_mirlowering, fl_name, None)
+        if type(fobj) is float:
+            bits = int.from_bytes(struct.pack('<d', fobj), 'little')
+            m.setdefault(id(fobj) + _FLOAT['fval_offset'], FloatBitsSlot(bits))
     abc_addr = _rt.abc_counter_addr()
     if abc_addr:
         m[abc_addr] = RuntimeAddrSlot('abc_counter')
@@ -303,13 +315,23 @@ def _build_runtime_addr_map(helpers: ta.Mapping[str, int]) -> dict[int, PatchSlo
             if isinstance(val, int) and val:
                 m.setdefault(val, RuntimeAddrSlot(f'entry_layout:{fname}'))
 
-    # long / float layout type addresses
-    for tag, d in (('long_layout', _LONG), ('float_layout', _FLOAT)):
+    # long / float / ll layout addresses
+    for tag, d in (('long_layout', _LONG), ('float_layout', _FLOAT), ('ll_layout', _LL)):
         for k, v in d.items():
             if k.endswith('_addr') and isinstance(v, int) and v:
                 m.setdefault(v, RuntimeAddrSlot(f'{tag}:{k}'))
                 m.setdefault(v | _OBJ.stackref_tag_deferred,
                              RuntimeAddrSlot(f'{tag}:{k}', tag_or=_OBJ.stackref_tag_deferred))
+
+    # Pinned floats and C strings created by `@mir_inline` helpers in `paal.ll.compiler` (if loaded)
+    ll_comp = sys.modules.get('paal.ll.compiler')
+    if ll_comp is not None:
+        for cname, caddr in list(getattr(ll_comp, '_RESOLVED_C_SYMS', {}).items()):
+            m.setdefault(caddr, HelperSlot(cname))
+        for bits, fobj in list(getattr(ll_comp, '_PINNED_FLOATS', {}).items()):
+            m.setdefault(id(fobj) + _FLOAT['fval_offset'], FloatBitsSlot(bits))
+        for text, cbuf in list(getattr(ll_comp, '_PINNED_CSTRS', {}).items()):
+            m.setdefault(ctypes.addressof(cbuf), CStrSlot(text))
 
     # Static small ints [-neg_count, pos_count) (both raw PyObject* and tagged stackref)
     for ki in range(-_OBJ.small_int_neg_count, _OBJ.small_int_pos_count):
@@ -356,18 +378,38 @@ def _known_process_independent_imms() -> frozenset[int]:
 
     limit = _LONG.get('compact_value_limit', 1 << 30)
     vals: set[int] = {
+        0x110000,
+        0x10FFFF,
         0x7FFF_FFFF_FFFF_FFFF,
+        0x7FEF_FFFF_FFFF_FFFF,
         0x7FF0_0000_0000_0000,
+        0x5555_5555_5555_5555,
+        0x3333_3333_3333_3333,
+        0x0F0F_0F0F_0F0F_0F0F,
+        0x0101_0101_0101_0101,
         0xFFFF_FFFF,
         0xFFFF_FFFF_FFFF_FFFF,
+        1 << 29,
+        -(1 << 29),
+        1 << 30,
+        -(1 << 30),
         1 << 31,
+        (1 << 31) - 1,
+        (1 << 31) - 2,
         1 << 32,
         1 << 40,
+        1 << 59,
+        -(1 << 59),
+        (1 << 59) - 1,
+        1 << 60,
+        (1 << 60) - 1,
         1 << 63,
+        *(1 << 63 | k for k in range(1, 16)),
         -(1 << 63),
         limit,
         limit - 1,
         2 * limit - 1,
+        2 * limit - 2,
         -limit,
         _OBJ.eval_events_mask,
         ~_OBJ.eval_events_mask,
@@ -377,6 +419,7 @@ def _known_process_independent_imms() -> frozenset[int]:
         _OBJ.stackref_obj_mask,
         _LONG.get('both_compact_limit', 0),
         _LONG.get('sign_mask', 0),
+        entry_layout().interp_monitors_offset + 8,
     }
     # Include all non-address structural offsets/flags/masks from layout tables (e.g. interp_monitors_offset 0x37ea8,
     # type_subclass_flag 0x80000000, etc.).
@@ -393,20 +436,22 @@ def _known_process_independent_imms() -> frozenset[int]:
             if isinstance(v, int):
                 vals.add(v)
                 vals.add(~v)
-    for d in (_TYPE, _LONG, _FLOAT):
+    for d in (_TYPE, _LONG, _FLOAT, _LL):
         for k, v in d.items():
             if not k.endswith('_addr') and isinstance(v, int):
                 vals.add(v)
                 vals.add(~v)
-    # Virtual-form sentinel tags from `paal.hir.lowering.resuming` (pure bit constants, not addresses).
-    for rname in ('_VIRT_EMPTY_DICT', '_VIRT_TUPLE1', '_VIRT_TUPLE2'):
+    # Virtual-form & resuming sentinel tags from `paal.hir.lowering.resuming` (pure bit constants, not addresses).
+    for rname in ('_DISCARD_RESULT', '_PUSH_NULL', '_VIRT_EMPTY_DICT', '_VIRT_TUPLE1', '_VIRT_TUPLE2', '_VIRT_RECORD'):
         rv = getattr(_resuming, rname, None)
         if isinstance(rv, int):
             vals.add(rv)
-    # Add signed-32 and unsigned-64 wrapped equivalents so QBE wrap64 forms pass cleanly.
+    # Add signed-32, unsigned-32, and unsigned-64 wrapped equivalents so QBE wrap64 & paal.ll u64 forms pass cleanly.
     extra: set[int] = set()
     for v in vals:
         extra.add(wrap64(v))
+        if v < 0:
+            extra.add(v & 0xFFFF_FFFF_FFFF_FFFF)
         u32 = v & 0xFFFF_FFFF
         extra.add(u32)
         if u32 & 0x8000_0000:
@@ -658,7 +703,9 @@ def _analyze_graph(
                                         break
                     break
 
-    # Register all `co_names` strings so `generic.py` and `resuming.py` attr-name loads resolve cleanly.
+    # Register `code` itself (+ `code_monitoring_offset` for frameless BackEdge) and `co_names` strings so
+    # `generic.py`, `resuming.py`, and `frameless.py` resolve cleanly.
+    register_obj(code, extra_offsets=(_OBJ.code_monitoring_offset,))
     for nm in code.co_names:
         register_obj(nm)
 
@@ -815,9 +862,19 @@ def _analyze_graph(
                 if op.has_default:
                     def_ref = register_obj(op.default, allow_value=True)
                     add_pin(def_ref)
-                _record_load_field_validation(
-                    op, code, guarded_types, pins_types, graph_candidate_names, register_obj, add_pin, add_val, def_ref,
-                )
+                if op.keys_version and op.cls is not None:
+                    cls_ref = register_obj(op.cls, extra_offsets=(_OBJ.heaptype_cached_keys_offset,))
+                    add_pin(cls_ref)
+                    got_kv = get_unshadowed_keys_version(op.cls, op.attr)
+                    if got_kv is None or got_kv[0] != op.keys_version or got_kv[1] != op.valid_offset:
+                        raise UncacheableError('load_field_keys_mismatch', f'{op.cls}.{op.attr!r}')
+                    add_val(UnshadowedCheck(cls_ref, op.attr, op.valid_offset))
+                    op_version_slots.setdefault(id(op), {})[op.keys_version] = KeysVersionSlot(cls_ref, op.attr)
+                else:
+                    _record_load_field_validation(
+                        op, code, guarded_types, pins_types, graph_candidate_names,
+                        register_obj, add_pin, add_val, def_ref,
+                    )
 
             elif isinstance(op, LoadTupleItem):
                 owner_cls = _find_owner_cls(op, op.args[0] if op.args else None, guarded_types, pins_types)
@@ -855,10 +912,18 @@ def _analyze_graph(
                 sci = _state_code_and_instr(code, op)
                 if not op.fresh:
                     sf_cls = type_by_version.get(op.version)
+                    if sf_cls is None and op.slot and op.offset == _OBJ.cell_ref_offset:
+                        if _rt.type_version(_CELL_TYPE) == op.version:
+                            sf_cls = _CELL_TYPE
                     if sf_cls is None:
                         raise UncacheableError('store_field_unknown_cls', f'ver={op.version}')
                     cls_ref = register_obj(sf_cls)
                     add_pin(cls_ref)
+                    if sf_cls is _CELL_TYPE and op.slot and op.offset == _OBJ.cell_ref_offset:
+                        # STORE_DEREF writes directly to PyCellObject.ob_ref (cell_ref_offset is in epoch).
+                        add_val(TypeCheck(cls_ref))
+                        op_version_slots.setdefault(id(op), {})[op.version] = TypeVersionSlot(cls_ref)
+                        continue
                     attr_name = op.attr
                     via_setattr = False
                     if not attr_name and sci is not None:
@@ -1030,7 +1095,7 @@ def _analyze_graph(
                 add_pin(fref)
 
             elif isinstance(op, AllocInstance):
-                cls_ref = register_obj(op.cls)
+                cls_ref = register_obj(op.cls, extra_offsets=(_LL['type_alloc_offset'],))
                 add_pin(cls_ref)
                 add_val(TypeCheck(cls_ref))
 
@@ -1100,10 +1165,10 @@ def _analyze_graph(
             elif isinstance(op, CallBuiltin):
                 bobj = pins_by_id.get(op.func_addr)
                 if bobj is None:
-                    # Try well-known builtins directly
+                    # Try all standard builtins + known builtin methods (`list.sort`, `object.__init__`, `weakref.ref`).
                     import builtins as _bi  # noqa: PLC0415
                     import weakref as _wr  # noqa: PLC0415
-                    for bcand in (_bi.len, _bi.bool, _wr.ref, object.__init__):
+                    for bcand in (*_bi.__dict__.values(), _wr.ref, object.__init__, list.sort):
                         if id(bcand) == op.func_addr:
                             bobj = bcand
                             break
@@ -1129,7 +1194,7 @@ def _analyze_graph(
                     if op.target.cls_addr:
                         addr_map.setdefault(op.target.cls_addr, CTargetSlot(cal_ref, is_method, 'cls'))
 
-            elif isinstance(op, CallRecord):
+            elif isinstance(op, (CallRecord, VirtualRecord)):
                 ctor = op.ctor
                 rcls = pins_by_id.get(ctor.type_addr)
                 if rcls is None or not issubclass(type(rcls), type):
@@ -1159,7 +1224,7 @@ def _analyze_graph(
                     addr_map[ctor.stores_addr] = RecordFieldSlot(rec_idx, 'stores')
                 if ctor.cell_addr:
                     addr_map[ctor.cell_addr] = RecordFieldSlot(rec_idx, 'cell')
-                if op.cell:
+                if isinstance(op, CallRecord) and op.cell:
                     addr_map[op.cell] = RecordFieldSlot(rec_idx, 'tuple_cell')
                 addr_map.setdefault(ctor.new_fn_addr, RecordFieldSlot(rec_idx, 'new_fn'))
                 addr_map.setdefault(ctor.new_code_addr, RecordFieldSlot(rec_idx, 'new_code'))
@@ -1233,7 +1298,7 @@ def _step_flow_type(
             _record_val_type(cur, op.args[0], sf_cls)
     elif isinstance(op, AllocInstance):
         cur[id(op)] = op.cls
-    elif isinstance(op, CallRecord):
+    elif isinstance(op, (CallRecord, VirtualRecord)):
         rcls = pins_by_id.get(op.ctor.type_addr)
         if rcls is not None and issubclass(type(rcls), type):
             cur[id(op)] = ta.cast(type, rcls)
@@ -1901,6 +1966,13 @@ def _rewrite_mir_with_patch_table(
                 out_insts.append(
                     dc.replace(inst, val=val, addr=addr) if (val is not inst.val or addr is not inst.addr) else inst,
                 )
+            elif isinstance(inst, CasB):
+                addr = materialize(inst.addr)
+                packed = materialize(inst.packed)
+                out_insts.append(
+                    dc.replace(inst, addr=addr, packed=packed)
+                    if (addr is not inst.addr or packed is not inst.packed) else inst,
+                )
             elif isinstance(inst, Conv):
                 src = materialize(inst.src)
                 out_insts.append(dc.replace(inst, src=src) if src is not inst.src else inst)
@@ -1960,15 +2032,20 @@ def _audit_surviving_constants(
     maps = _read_proc_maps()
     safe = _KNOWN_SAFE_IMMS | extra_safe_imms
 
-    # Track temps loaded from `HelperSlot('paal_hir_push_callee')` so we can surgically recognize its packed
-    # 64-bit `shape` bitfield argument (`len(locals) | (len(stack) << 16) | (offset << 32) | (take << 56) | ...`)
-    # while STILL forbidding any value inside `/proc/self/maps`!
+    # Track temps loaded from `HelperSlot('paal_hir_push_callee')` and `HelperSlot('paal_hir_frameless_push_deopt')`
+    # so we can surgically recognize their packed 64-bit `shape` bitfield arguments while STILL forbidding any value
+    # inside `/proc/self/maps`!
     push_callee_slots = {
         idx for idx, s in enumerate(slots)
         if isinstance(s, HelperSlot) and s.name == 'paal_hir_push_callee'
     }
+    fl_push_slots = {
+        idx for idx, s in enumerate(slots)
+        if isinstance(s, HelperSlot) and s.name == 'paal_hir_frameless_push_deopt'
+    }
     push_callee_temps: set[str] = set()
-    if push_callee_slots:
+    fl_push_temps: set[str] = set()
+    if push_callee_slots or fl_push_slots:
         for blk in fn.blocks:
             addr_slot: dict[str, int] = {}
             for inst in blk.insts:
@@ -1980,8 +2057,13 @@ def _audit_surviving_constants(
                     )
                     if sidx in push_callee_slots:
                         push_callee_temps.add(inst.dst.name)
-                elif isinstance(inst, Copy) and isinstance(inst.src, Temp) and inst.src.name in push_callee_temps:
-                    push_callee_temps.add(inst.dst.name)
+                    if sidx in fl_push_slots:
+                        fl_push_temps.add(inst.dst.name)
+                elif isinstance(inst, Copy) and isinstance(inst.src, Temp):
+                    if inst.src.name in push_callee_temps:
+                        push_callee_temps.add(inst.dst.name)
+                    if inst.src.name in fl_push_temps:
+                        fl_push_temps.add(inst.dst.name)
 
     def check_val(v: MirValue, where: str, *, allow_packed_shape: bool = False) -> None:
         if isinstance(v, RelocConst):
@@ -2013,13 +2095,21 @@ def _audit_surviving_constants(
             elif isinstance(inst, Store):
                 check_val(inst.val, f'{blk.label}:Store.val')
                 check_val(inst.addr, f'{blk.label}:Store.addr')
+            elif isinstance(inst, CasB):
+                check_val(inst.addr, f'{blk.label}:CasB.addr')
+                check_val(inst.packed, f'{blk.label}:CasB.packed')
             elif isinstance(inst, Conv):
                 check_val(inst.src, f'{blk.label}:Conv')
             elif isinstance(inst, MirCall):
                 check_val(inst.fn, f'{blk.label}:Call.fn')
                 is_push_callee = isinstance(inst.fn, Temp) and inst.fn.name in push_callee_temps
+                is_fl_push = isinstance(inst.fn, Temp) and inst.fn.name in fl_push_temps
                 for aidx, a in enumerate(inst.args):
-                    check_val(a.val, f'{blk.label}:Call.arg', allow_packed_shape=(is_push_callee and aidx == 4))
+                    check_val(
+                        a.val,
+                        f'{blk.label}:Call.arg',
+                        allow_packed_shape=((is_push_callee and aidx == 4) or (is_fl_push and aidx == 3)),
+                    )
             elif isinstance(inst, MirPhi):
                 for _, pv in inst.incoming:
                     check_val(pv, f'{blk.label}:Phi')
@@ -2042,14 +2132,22 @@ _CLS: ta.Mapping[Ty, _qbe_il.Cls] = {
 _LOAD_OPS: ta.Mapping[Ty, O] = {ty: _qbe_il.MNEMONICS[f'load{ty.value}'] for ty in Ty}
 _STORE_OPS: ta.Mapping[Ty, O] = {ty: _qbe_il.MNEMONICS[f'store{ty.value}'] for ty in Ty}
 
-_QBE_TARGETS = {
-    'arm64': _arm64_targ.t_arm64,
-    'amd64': _amd64_targ.t_amd64_sysv,
-}
 _ASM_ARCHES = {
     'arm64': Arch.ARM64,
     'amd64': Arch.AMD64,
 }
+
+
+def _make_qbe_target(arch: str) -> ta.Any:
+    if arch == 'amd64':
+        from paal.qbe.amd64 import targ as amd64_targ  # noqa: PLC0415
+
+        return amd64_targ.t_amd64_sysv()
+    if arch == 'arm64':
+        from paal.qbe.arm64 import targ as arm64_targ  # noqa: PLC0415
+
+        return arm64_targ.t_arm64()
+    raise UncacheableError('unsupported_arch', arch)
 
 
 def _render_reloc_records(fn: MirFunction, n_slots: int) -> list[_qbe_il.Record]:
@@ -2111,6 +2209,12 @@ def _render_reloc_records(fn: MirFunction, n_slots: int) -> list[_qbe_il.Record]
             elif isinstance(inst, Store):
                 op = _qbe_il.MNEMONICS[inst.op] if inst.op is not None else _STORE_OPS[inst.ty]
                 out.append(_qbe_il.Ins(op, (get_val(inst.val), get_val(inst.addr))))
+            elif isinstance(inst, CasB):
+                out.append(_qbe_il.Ins(
+                    O.casb,
+                    (get_val(inst.addr), get_val(inst.packed)),
+                    _qbe_il.Def(inst.dst.name, _qbe_il.Cls.W),
+                ))
             elif isinstance(inst, Alloc):
                 out.append(_qbe_il.Ins(O.alloc8, (get_int(inst.size),), _qbe_il.Def(inst.dst.name, _qbe_il.Cls.L)))
             elif isinstance(inst, Conv):
@@ -2169,7 +2273,7 @@ def _assemble_relocatable(
         if wres is not None:
             return wres
     ctx = _qbe_util.Context()
-    _qbe_util.set_target(ctx, _QBE_TARGETS[arch]())
+    _qbe_util.set_target(ctx, _make_qbe_target(arch))
     ctx.options['ssa_input'] = True
     ctx.options['comments'] = False
     ctx.options['textonly'] = True
@@ -2226,6 +2330,8 @@ def compile_relocatable(
         use_deps: bool = True,
         entry_mode: str | None = None,
         reloc_worker: ta.Any = None,
+        cache_store: ta.Any = None,
+        read_only: bool = False,
 ) -> CachedArtifact:
     """
     Build a complete, self-validating, relocatable `CachedArtifact` for `code` and `made` (`Inputs`).
@@ -2241,10 +2347,16 @@ def compile_relocatable(
 
     graph = build_graph(code, made)
     try:
-        helpers = SymbolTable(_rt.get_helper_addrs())
+        helpers: SymbolTable
+        if cache_store is not None and (target is None or target.arch == get_native_target().arch):
+            from .stubs_cache import CachingSymbolTable  # noqa: PLC0415
+
+            helpers = CachingSymbolTable(_rt.get_helper_addrs(), store=cache_store, target=tgt, read_only=read_only)
+        else:
+            helpers = SymbolTable(_rt.get_helper_addrs())
         if direct_entries:
             if target is None or target.arch == get_native_target().arch:
-                entries = entry_stubs(SymbolTable(_rt.get_helper_addrs()), tgt)
+                entries = entry_stubs(helpers, tgt)
                 helpers[CALL_KNOWN] = entries.known
                 helpers[CALL_FOUND] = entries.found
                 helpers[CALL_BOUND] = entries.bound
@@ -2272,6 +2384,10 @@ def compile_relocatable(
             site_keep=made.site_plans.keepalive if made.site_plans is not None else (),
         )
 
+        # Snapshot the pure pre-lowering addr_map so an optional secondary frameless lowerer starts with a clean
+        # address map (independent `SiteWordsSlot`, `BodyCellSlot`, and `DepSetSlot` allocations).
+        base_addr_map = dict(analysis.addr_map)
+
         # Cross-arch compiles cannot attach native DepSet watchers for another arch; match `compiling.py` rule.
         lowerer = RelocatingLowerer(
             graph,
@@ -2285,6 +2401,7 @@ def compile_relocatable(
             force_side=None,
             direct_entries=direct_entries,
             use_deps=use_deps and made.use_deps and target is None,
+            arch=arch,
             analysis=analysis,
         )
         try:
@@ -2327,11 +2444,19 @@ def compile_relocatable(
             lowerer.dispose()
 
         mir = legalize(ir, helpers, inline_refcounts=INLINE_REFCOUNTS)
-        # `SymbolTable` lazily resolves CPython symbols (e.g. `Py_IncRef`, `_Py_DecRefShared`) during `lower` &
-        # `legalize`; register every resolved symbol now before rewriting MIR.
+        # `SymbolTable` lazily resolves CPython symbols and `paal/ll` stubs during `lower` & `legalize`;
+        # also pick up any newly pinned floats/cstrs from `paal.ll.compiler`.
         for hname, haddr in helpers.items():
             if haddr:
                 analysis.addr_map.setdefault(haddr, HelperSlot(hname))
+        ll_comp = sys.modules.get('paal.ll.compiler')
+        if ll_comp is not None:
+            for cname, caddr in list(getattr(ll_comp, '_RESOLVED_C_SYMS', {}).items()):
+                analysis.addr_map.setdefault(caddr, HelperSlot(cname))
+            for bits, fobj in list(getattr(ll_comp, '_PINNED_FLOATS', {}).items()):
+                analysis.addr_map.setdefault(id(fobj) + _FLOAT['fval_offset'], FloatBitsSlot(bits))
+            for text, cbuf in list(getattr(ll_comp, '_PINNED_CSTRS', {}).items()):
+                analysis.addr_map.setdefault(ctypes.addressof(cbuf), CStrSlot(text))
         rewritten_mir, patch_slots = _rewrite_mir_with_patch_table(
             mir, analysis.addr_map, analysis.op_extra_imms,
         )
@@ -2339,11 +2464,119 @@ def compile_relocatable(
             rewritten_mir, len(patch_slots), arch, worker=reloc_worker,
         )
 
+        # Optional secondary frameless register-passing entry (mirrors `paal/hir/runtime/compiling.py`).
+        frameless_part: FramelessPart | None = None
+        if (
+                direct_entries and made.tier.speculates and has_direct_entry(code) and
+                len(text_bytes) <= FRAMELESS_MAX_MACHINE_BYTES and can_frameless(graph, code)
+        ):
+            fl_analysis = _Analysis(
+                sym=analysis.sym,
+                addr_map=dict(base_addr_map),
+                validations=analysis.validations,
+                records=analysis.records,
+                record_by_op=analysis.record_by_op,
+                op_version_slots=analysis.op_version_slots,
+                op_extra_imms=analysis.op_extra_imms,
+                pin_refs=analysis.pin_refs,
+                watch_dicts_refs=analysis.watch_dicts_refs,
+                obj_by_id=analysis.obj_by_id,
+            )
+            fl_lowerer = RelocatingLowerer(
+                graph,
+                code,
+                helpers=helpers,
+                name=sym_name(code, made.tier.kind) + '_fl',
+                notes=None,
+                header=None,
+                site_plans=made.site_plans,
+                force_leave=None,
+                force_side=None,
+                direct_entries=direct_entries,
+                use_deps=use_deps and made.use_deps and target is None,
+                arch=arch,
+                frameless=True,
+                analysis=fl_analysis,
+            )
+            try:
+                fl_ir: MirFunction | None = fl_lowerer.lower()
+                fl_sw = tuple(fl_lowerer.site_word_specs)
+                fl_bc = tuple(fl_lowerer._body_cell_specs)  # noqa: SLF001
+                fl_dg = tuple(fl_lowerer._watched_globals_specs)  # noqa: SLF001
+                fl_dt = tuple(fl_lowerer._watched_types_specs)  # noqa: SLF001
+                fl_df = tuple(fl_lowerer._watched_funcs_specs)  # noqa: SLF001
+                if fl_lowerer.deps.has_deps:
+                    fl_lowerer.deps.release()
+                fl_lowerer.body_cells = None
+            except (UnsupportedError, UncacheableError):
+                fl_ir = None
+                fl_sw = ()
+                fl_bc = ()
+                fl_dg = ()
+                fl_dt = ()
+                fl_df = ()
+            finally:
+                fl_lowerer.dispose()
+            if fl_ir is not None:
+                try:
+                    fl_imm = fl_ir.meta.get('immortal')
+                    if fl_imm:
+                        drop_fl_imm: set[int] = set()
+                        for imm_addr in list(fl_imm):
+                            imm_obj = analysis.obj_by_id.get(imm_addr)
+                            if imm_obj is None:
+                                continue
+                            imm_ref = analysis.sym.symbolize(imm_obj, allow_value=True)
+                            if (
+                                    isinstance(imm_ref, PrimitiveRef) and
+                                    not (imm_ref.kind == 'int' and -5 <= imm_ref.data <= 256)
+                            ):
+                                drop_fl_imm.add(imm_addr)
+                                continue
+                            chk = ImmortalCheck(imm_ref)
+                            if chk not in analysis.validations:
+                                analysis.validations.append(chk)
+                        if drop_fl_imm:
+                            fl_ir.meta['immortal'] = set(fl_imm) - drop_fl_imm
+                    fl_mir = legalize(fl_ir, helpers, inline_refcounts=INLINE_REFCOUNTS)
+                    for hname, haddr in helpers.items():
+                        if haddr:
+                            fl_analysis.addr_map.setdefault(haddr, HelperSlot(hname))
+                    ll_comp2 = sys.modules.get('paal.ll.compiler')
+                    if ll_comp2 is not None:
+                        for cname, caddr in list(getattr(ll_comp2, '_RESOLVED_C_SYMS', {}).items()):
+                            fl_analysis.addr_map.setdefault(caddr, HelperSlot(cname))
+                        for bits, fobj in list(getattr(ll_comp2, '_PINNED_FLOATS', {}).items()):
+                            fl_analysis.addr_map.setdefault(id(fobj) + _FLOAT['fval_offset'], FloatBitsSlot(bits))
+                        for text, cbuf in list(getattr(ll_comp2, '_PINNED_CSTRS', {}).items()):
+                            fl_analysis.addr_map.setdefault(ctypes.addressof(cbuf), CStrSlot(text))
+                    fl_rw, fl_slots = _rewrite_mir_with_patch_table(
+                        fl_mir, fl_analysis.addr_map, fl_analysis.op_extra_imms,
+                    )
+                    fl_text, fl_pt_off, fl_relocs = _assemble_relocatable(
+                        fl_rw, len(fl_slots), arch, worker=reloc_worker,
+                    )
+                    frameless_part = FramelessPart(
+                        text_bytes=fl_text,
+                        pt_offset=fl_pt_off,
+                        patch_slots=fl_slots,
+                        arm64_relocs=fl_relocs,
+                        site_words=fl_sw,
+                        body_cells=fl_bc,
+                        dep_globals=fl_dg,
+                        dep_types=fl_dt,
+                        dep_funcs=fl_df,
+                    )
+                except UncacheableError:
+                    frameless_part = None
+
         # Compute exact HirEngine metadata fields (mirrors `paal/hir/runtime/compiling.py:compile_code`).
         frame_guards: set[int] = set()
         site_leaves: set[int] = set()
         int_binary_sites: set[int] = set()
+        bitop_int_sites: set[int] = set()
         inline_attr_sites: set[int] = set()
+        _bitop_ops = frozenset(('lshift', 'rshift', 'and', 'or', 'xor'))
         ops_list = [op for b in graph.reachable() for op in b.ops if op.rep is not None or isinstance(op, Generic)]
         n_generic = sum(1 for op in ops_list if isinstance(op, Generic))
         for block in graph.reachable():
@@ -2354,14 +2587,24 @@ def compile_relocatable(
                     site_leaves.add(op.instr.offset)
                 elif op.state is not None:
                     site_leaves.add(op.state.instr.offset)
-                    if isinstance(op, (IntBinary, UnboxInt)) and op.state.callee is None:
+                    if isinstance(op, (IntBinary, IntUnary, UnboxInt)) and op.state.callee is None:
                         int_binary_sites.add(op.state.instr.offset)
-                    elif isinstance(op, (LoadField, GuardUnshadowed)) and op.valid_offset > 0 and not op.managed_dict:
+                        if (
+                                (isinstance(op, IntUnary) and op.op == 'invert') or
+                                (isinstance(op, IntBinary) and op.op in _bitop_ops)
+                        ):
+                            bitop_int_sites.add(op.state.instr.offset)
+                    elif (
+                            isinstance(op, (LoadField, GuardUnshadowed)) and
+                            op.state.callee is None and
+                            op.valid_offset > 0 and
+                            not op.managed_dict
+                    ):
                         inline_attr_sites.add(op.state.instr.offset)
 
         recv_probe = the(Receivers)
         op_probe = the(OperandTypes)
-        arith_ops = frozenset({0, 1, 2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 22, 23, 24, 25})
+        arith_ops = frozenset({0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25})
         reprof: list[tuple[int, str]] = []
         for instr in graph.decoded.instrs:
             if instr.offset in graph.despecialized or instr.offset in graph.spliced:
@@ -2371,7 +2614,7 @@ def compile_relocatable(
             elif (
                     (instr.opinfo.name == 'COMPARE_OP' or
                      (instr.opinfo.name == 'BINARY_OP' and instr.oparg in arith_ops) or
-                     instr.opinfo.name == 'STORE_SUBSCR') and
+                     instr.opinfo.name in ('STORE_SUBSCR', 'UNARY_INVERT', 'UNARY_NEGATIVE')) and
                     op_probe.watches(instr) is not None
             ):
                 reprof.append((instr.offset, OperandTypes.name))
@@ -2400,6 +2643,7 @@ def compile_relocatable(
             big_int_sites=tuple(sorted(made.big_ints)),
             managed_dict_sites=tuple(sorted(made.managed_dict)),
             reprofilable_sites=tuple(sorted(reprof)),
+            bitop_int_sites=tuple(sorted(bitop_int_sites)),
         )
 
         variant = VariantSpec(
@@ -2429,6 +2673,7 @@ def compile_relocatable(
             pin_refs=tuple(analysis.pin_refs),
             hir_meta=hir_meta,
             watch_dicts_refs=analysis.watch_dicts_refs,
+            frameless=frameless_part,
         )
     finally:
         # Break Graph cycles cleanly so memory is reclaimed immediately.

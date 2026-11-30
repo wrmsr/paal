@@ -1,5 +1,5 @@
 """
-Self-compilation experiments & benchmarks for `x.codecache` on `paal`'s own compiler packages.
+Self-compilation experiments & benchmarks for `paal.hir.vault` on `paal`'s own compiler packages.
 
 Modes:
   1. `offline` — Exhaustive census of every live code object across `paal`'s compiler packages:
@@ -86,12 +86,12 @@ def _offline_worker(mod_names: list[str]) -> list[dict[str, ta.Any]]:
     from paal.hir.runtime.compiling import Inputs  # noqa: PLC0415
     from paal.hir.runtime.compiling import compile_code  # noqa: PLC0415
     from paal.hir.runtime.tiers import OPTIMIZING  # noqa: PLC0415
-    from x.codecache.artifact import encode_artifact  # noqa: PLC0415
-    from x.codecache.engine import collect_module_codes  # noqa: PLC0415
-    from x.codecache.loader import LoadError  # noqa: PLC0415
-    from x.codecache.loader import materialize_artifact  # noqa: PLC0415
-    from x.codecache.reloc import UncacheableError  # noqa: PLC0415
-    from x.codecache.reloc import compile_relocatable  # noqa: PLC0415
+    from paal.hir.vault.artifact import encode_artifact  # noqa: PLC0415
+    from paal.hir.vault.engine import collect_module_codes  # noqa: PLC0415
+    from paal.hir.vault.loader import LoadError  # noqa: PLC0415
+    from paal.hir.vault.loader import materialize_artifact  # noqa: PLC0415
+    from paal.hir.vault.reloc import UncacheableError  # noqa: PLC0415
+    from paal.hir.vault.reloc import compile_relocatable  # noqa: PLC0415
 
     for m in mod_names:
         try:
@@ -339,7 +339,7 @@ t_preload = 0.0
 
 if mode != "cpython":
     import paal, paal.runtime
-    from x.codecache import CacheConfig, register_engine, preload_modules
+    from paal.hir.vault import CacheConfig, register_engine, preload_modules
     from x.codecache.bench.bench_selfcompile import PAAL_COMPILER_PKGS
     if mode == "stock-hir":
         t0 = time.perf_counter()

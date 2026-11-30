@@ -353,6 +353,12 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
 // compiles at most once for it; a storm from anything else costs nothing further.
 #define PAAL_DEOPT_STORM 64
 
+static inline bool
+paal_rt_is_deopt_storm(uint64_t deopts)
+{
+    return (deopts % PAAL_DEOPT_STORM == 0) || (deopts % 24 == 0 && deopts <= PAAL_DEOPT_STORM * 2);
+}
+
 // The compile queues: FIFOs of requests awaiting a compile (ring buffers of strong references). Two of them
 // (docs/49): tier-ups - functions already compiled at baseline that have run hot - are served before first compiles,
 // so a hot function's optimizing compile does not wait behind every function the program touched once. (A caller
@@ -895,7 +901,7 @@ paal_rt_resume_in_interpreter(PyThreadState *tstate, _PyInterpreterFrame *frame,
         entry_code_state,
         static_cast<uint32_t>(
             (frame->instr_ptr - paal_frame_bytecode(frame, _PyFrame_GetCode(frame))) * sizeof(_Py_CODEUNIT)));
-    if (deopts % PAAL_DEOPT_STORM == 0) {
+    if (paal_rt_is_deopt_storm(deopts)) {
         PaalRtState *storm_state = paal_rt_find_active_state(tstate->interp);
         if (storm_state != nullptr) {
             paal_rt_enqueue_claimed(
@@ -3219,7 +3225,7 @@ paal_hir_note_resume(PyThreadState *tstate, _PyInterpreterFrame *caller)
         caller_state,
         static_cast<uint32_t>(
             (caller->instr_ptr - paal_frame_bytecode(caller, caller_code)) * sizeof(_Py_CODEUNIT)));
-    if (deopts % PAAL_DEOPT_STORM == 0) {
+    if (paal_rt_is_deopt_storm(deopts)) {
         paal_rt_enqueue_claimed(state, caller_state, caller_code, -1, true, caller);
     }
 }
@@ -3925,7 +3931,7 @@ paal_hir_frameless_finish(
                     leaf_cs,
                     static_cast<uint32_t>(
                         (prev->instr_ptr - paal_frame_bytecode(prev, leaf_code)) * sizeof(_Py_CODEUNIT)));
-                if (deopts % PAAL_DEOPT_STORM == 0) {
+                if (paal_rt_is_deopt_storm(deopts)) {
                     paal_rt_enqueue_claimed(hot_state, leaf_cs, leaf_code, -1, true, prev);
                 }
             }

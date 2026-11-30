@@ -233,6 +233,7 @@ class Inputs:
     managed_dict: ta.AbstractSet[int] = frozenset()
     spliced: SplicedSites = NO_SPLICED_SITES
     use_deps: bool = True
+    miss_store: ProfileStore | None = None
 
 
 def made_from(
@@ -389,6 +390,8 @@ def generate(
         direct_entries=direct_entries,
         use_deps=target is None and force is None and made.use_deps,
         arch=tgt.arch,
+        fast=not tier.speculates,
+        miss_store=made.miss_store if (target is None and force is None and tier.speculates) else None,
     )
     try:
         ir = lowerer.lower()
@@ -429,6 +432,7 @@ def generate(
             use_deps=made.use_deps,
             arch=tgt.arch,
             frameless=True,
+            miss_store=made.miss_store,
         )
         try:
             fl_ir = fl_lowerer.lower()
@@ -503,7 +507,11 @@ def compile_code(
                             (isinstance(op, IntBinary) and op.op in _bitop_ops)
                     ):
                         bitop_int_sites.add(op.state.instr.offset)
-                elif isinstance(op, (LoadField, GuardUnshadowed)) and op.valid_offset > 0 and not op.managed_dict:
+                elif (
+                        isinstance(op, (LoadField, GuardUnshadowed)) and
+                        op.valid_offset > 0 and
+                        not op.managed_dict
+                ):
                     inline_attr_sites.add(op.state.instr.offset)
     fl_off: int | None = None
     if gen.frameless_machine is not None:
@@ -522,7 +530,7 @@ def compile_code(
     spliced_sites = tuple(sorted(gen.graph.spliced))
     recv_probe = the(Receivers)
     op_probe = the(OperandTypes)
-    arith_ops = frozenset({0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25})
+    arith_ops = frozenset({0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26})
     reprof: list[tuple[int, str]] = []
     for instr in gen.graph.decoded.instrs:
         if instr.offset in gen.graph.despecialized or instr.offset in gen.graph.spliced:
@@ -532,7 +540,7 @@ def compile_code(
         elif (
                 (instr.opinfo.name == 'COMPARE_OP' or
                  (instr.opinfo.name == 'BINARY_OP' and instr.oparg in arith_ops) or
-                 instr.opinfo.name in ('STORE_SUBSCR', 'UNARY_INVERT', 'UNARY_NEGATIVE')) and
+                 instr.opinfo.name in ('STORE_SUBSCR', 'UNARY_INVERT', 'UNARY_NEGATIVE', 'GET_ITER')) and
                 op_probe.watches(instr) is not None
         ):
             reprof.append((instr.offset, OperandTypes.name))

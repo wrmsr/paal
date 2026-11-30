@@ -149,7 +149,7 @@ STDLIB_PKGS = (
 
 if mode != "cpython":
     import paal, paal.runtime
-    from x.codecache import CacheConfig, register_engine, preload_modules
+    from paal.hir.vault import CacheConfig, register_engine, preload_modules
     if mode == "stock-hir":
         paal.install(engine="hir", threshold=5, compile_workers=workers)
     else:
@@ -229,7 +229,7 @@ import sys
 import time
 import paal
 import paal.runtime
-from x.codecache import CacheConfig, register_engine, preload_modules
+from paal.hir.vault import CacheConfig, register_engine, preload_modules
 
 cache_dir = sys.argv[1]
 phase = sys.argv[2]

@@ -1190,3 +1190,44 @@ def test_frameless_raise_bail_and_error_trampoline() -> None:
                 call_handle(p, 'boom')
         finally:
             Cfg.mode = 'drop'
+
+
+def test_frameless_closure_and_store_deref() -> None:
+    """Wave 3A: closures (`co_freevars`), `STORE_DEREF`, and 5-arg functions qualify for `fast_frameless_entry`."""
+
+    def make_pair(base: int):
+        acc = base
+
+        def bump_and_score(a, b, c, d, e):
+            nonlocal acc
+            acc = acc + a + b + c + d + e
+            return acc
+
+        def key_fn(x):
+            return (x % 7, acc - x)
+
+        return bump_and_score, key_fn
+
+    def call_both(f, kf, xs):
+        s = f(1, 2, 3, 4, 5)
+        ys = list(xs)
+        ys.sort(key=kf)
+        return s, ys[0], ys[-1]
+
+    f_ref, kf_ref = make_pair(10)
+    f_jit, kf_jit = make_pair(10)
+    xs = list(range(40, 0, -1))
+    want = [call_both(f_ref, kf_ref, xs) for _ in range(30)]
+
+    with hir_session():
+        got: list = []
+        for _ in range(30):
+            got.append(call_both(f_jit, kf_jit, xs))
+            assert wait_jit_idle()
+        assert got == want
+        md_f = paal.get_compiled_metadata(f_jit.__code__)
+        md_k = paal.get_compiled_metadata(kf_jit.__code__)
+        assert md_f is not None and md_f.get('frameless_offset') is not None, md_f
+        assert md_k is not None and md_k.get('frameless_offset') is not None, md_k
+        # Deopt inside frameless closure (non-int triggers guard miss & resumes cleanly)
+        assert f_jit(0.5, 0, 0, 0, 0) == f_ref(0.5, 0, 0, 0, 0)

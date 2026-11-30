@@ -26,6 +26,7 @@ import zlib
 
 from paal import _rt
 from paal.cpy.layout import object_layout
+from paal.hir.profiling.emitting import BIG_INT
 from paal.hir.profiling.emitting import NUMBER
 from paal.hir.profiling.emitting import SEVERAL
 from paal.hir.profiling.kinds.callees import _BOUND
@@ -99,8 +100,8 @@ def _encode_word(
         return ('raw', 0)
     if word == SEVERAL:
         return ('raw', SEVERAL)
-    if probe == OperandTypes.name and word == NUMBER:
-        return ('raw', NUMBER)
+    if probe == OperandTypes.name and word in (NUMBER, BIG_INT):
+        return ('raw', word)
 
     def try_sym(obj: object | None) -> ObjRef | None:
         if obj is None:

@@ -2,7 +2,7 @@
 Global cache-busting epoch fingerprint for the HIR persistent code cache.
 
 Any change to the CPython build, `_rt.so` native extension, struct layout offsets/flags, target architecture,
-or `paal` / `x/codecache` compiler sources produces a distinct epoch digest so stale machine code is never
+or `paal` / `paal/hir/vault` compiler sources produces a distinct epoch digest so stale machine code is never
 loaded across compiler or runtime updates.
 """
 import dataclasses as dc
@@ -21,17 +21,18 @@ from paal.hir.lowering.entries import layout as entry_layout
 ##
 
 
-CACHE_FORMAT_VERSION = 1
+CACHE_FORMAT_VERSION = 2
 
-# Source trees whose edits alter HIR lifting, lowering, legalization, QBE/ASM emission, or cache reload semantics.
+# Source trees whose edits alter HIR lifting, lowering, legalization, QBE/ASM emission, ll stubs, or vault reload.
 _PAAL_SUBDIRS: tuple[str, ...] = (
+    'asm',
     'bytecode',
     'cpy',
     'hir',
+    'll',
     'mir',
     'opinfo',
     'qbe',
-    'asm',
     'sites',
 )
 
@@ -122,9 +123,9 @@ def compute_epoch(*, extra_salt: str = '') -> str:
     _hash_mapping_structural(h, 'type_layout', _rt.get_type_layout())
     _hash_mapping_structural(h, 'long_layout', _rt.get_long_layout())
     _hash_mapping_structural(h, 'float_layout', _rt.get_float_layout())
+    _hash_mapping_structural(h, 'll_layout', _rt.get_ll_layout())
 
-    # Hash all relevant `paal/` and `x/codecache/` source files.
-    here = os.path.dirname(os.path.abspath(__file__))
+    # Hash all relevant `paal/` source files (including `paal/hir/vault/` and `paal/ll/`).
     paal_root = os.path.dirname(os.path.abspath(_rt.__file__ or ''))
     files: list[tuple[str, str]] = []
     if os.path.isdir(paal_root):
@@ -133,7 +134,6 @@ def compute_epoch(*, extra_salt: str = '') -> str:
                 files.append((f'paal/{fn}', os.path.join(paal_root, fn)))
         for sub in _PAAL_SUBDIRS:
             files.extend(_iter_py_files(os.path.join(paal_root, sub), f'paal/{sub}'))
-    files.extend(_iter_py_files(here, 'x/codecache'))
     files.sort()
     for rel, full in files:
         _hash_file(h, rel, full)

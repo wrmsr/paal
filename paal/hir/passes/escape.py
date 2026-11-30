@@ -717,7 +717,7 @@ class EscapeAnalysis(Pass):
                         continue
                     if (
                             isinstance(op, LoadField) and op.args[0] in targets and
-                            op.landing is None and op.offset in offset_to_arg
+                            op.landing is None and not op.keys_version and op.offset in offset_to_arg
                     ):
                         field_loads.append((b, j, op, offset_to_arg[op.offset]))
                         continue

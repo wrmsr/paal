@@ -58,6 +58,7 @@ from ..ir.ops import VirtualTuple
 from ..ir.reps import Rep
 from ..ir.states import FrameState
 from ..ir.values import Value
+from ..profiling.hints import InterpreterHints
 from ..profiling.kinds.operand_types import OperandTypes
 from .plans import plan_dunder_method
 from .plans import plan_special_method
@@ -249,6 +250,15 @@ class BuiltinRules:
             if not (isinstance(v, Const) and v.obj is None):
                 lf.emit(GuardIs(args=[v], obj=None, state=state))
             flag = lf.emit(ConstBool(value=False))
+        elif (
+                cls is not None and
+                cls not in (bool, int) and
+                not isinstance(lf.profile, InterpreterHints) and
+                lf.known_type(v) is None and
+                (cls in TRUTHS or _is_always_true(cls)) and
+                self._polymorphic_truth(instr, top, (type(None), cls))
+        ):
+            return True
         elif cls in TRUTHS and self._exactly(v, cls, state):
             flag = lf.emit(Truth(kind=cls, args=[v]))
         elif cls is not None and _is_always_true(cls) and self._exactly(v, cls, state):
@@ -360,6 +370,11 @@ class BuiltinRules:
             top = st.stack[-1] = lf.as_object(top)
             v = top.value
         seen = lf.profile.operand_types(instr.offset)
+        # FOR_ITER_LIST / FOR_ITER_TUPLE hints only know the *iterator* type (`list_iterator` / `tuple_iterator`),
+        # not `GET_ITER`'s operand: any custom class whose `__iter__` returns `iter(self._items)` (e.g. AST/DOM nodes)
+        # would otherwise get a 100%-miss `GuardType list` in `hir_first`. Keep the hint for `ForIter.kind` only.
+        if isinstance(lf.profile, InterpreterHints) and seen and seen[0] in (list, tuple):
+            return False
         cls = lf.taken_for(top, seen[0] if seen else None)
         if cls is None:
             return False

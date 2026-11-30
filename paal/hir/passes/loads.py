@@ -268,7 +268,7 @@ class ForwardLoads(Pass):
             kept: list[Op] = []
             for op in b.ops:
                 # 1. Try forwarding reads
-                if isinstance(op, LoadField) and op.landing is None and not op.cold_attr:
+                if isinstance(op, LoadField) and op.landing is None and not op.cold_attr and not op.keys_version:
                     fkey = (_strip_dup(op.args[0]), op.offset, op.valid_offset == 0)
                     fent = fields.get(fkey)
                     if fent is not None:

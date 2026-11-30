@@ -62,22 +62,14 @@ class Receivers(Probe[Receiver]):
         return MAX_RECEIVERS
 
     def record(self, e: Emitter, seen: ta.Sequence[Value], words: int) -> None:
-        # In line: the owner is an instance of the type the first word holds already. Everything else - another
-        # type, a class that is itself the owner, a word that changes - is the runtime's (paal_profile_owner, which
-        # makes the mark above: the one place besides this module that knows it).
+        # Delegate directly to `paal_profile_owner` / `paal_profile_seen_six` (0 extra CFG blocks in `hir_first`).
         b = e.b
         owner = seen[0]
-        plain = type_of(e, owner)
         w = b.copy(words)
-        slow, done = e.cont(cold=True), e.cont()
-        b.jnz(b.cmp('cnel', b.load(w, ty=Ty.L), plain, ty=Ty.W), slow, done)
-        b.block(slow)
         if known_type(owner) is None:
             b.call(e.helper('paal_profile_owner'), [(Ty.L, w), (Ty.L, e.obj(owner))], ty=None)
         else:
-            b.call(e.helper('paal_profile_seen_six'), [(Ty.L, w), (Ty.L, plain)], ty=None)  # (a machine number)
-        b.jmp(done)
-        b.block(done)
+            b.call(e.helper('paal_profile_seen_six'), [(Ty.L, w), (Ty.L, type_of(e, owner))], ty=None)
 
     def read(self, words: ta.Sequence[int], look: Lookup) -> Receiver:
         raw: list[int] = []

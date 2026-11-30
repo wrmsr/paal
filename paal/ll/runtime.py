@@ -22,6 +22,7 @@ from .layouts import PyDictValues
 from .layouts import PyErrStackItem
 from .layouts import PyFrame
 from .layouts import PyFunction
+from .layouts import PyLong
 from .layouts import PyObj
 from .layouts import PyThreadState
 from .layouts import PyTuple
@@ -178,6 +179,8 @@ FUNC_ATTR_OFFSETS_ADDR: int = LL['func_attr_offsets_addr']
 
 PY_VECTORCALL_ARGUMENTS_OFFSET: int = 1 << 63
 PAAL_SEEN_NUMBER: int = 3
+PAAL_SEEN_BIG_INT: int = 5
+LONG_THREE_DIGIT_LIMIT: int = 3 * (LONG['both_compact_limit'] // 2)
 
 
 ##
@@ -274,13 +277,19 @@ def profile_seen_inline(word: ptr, value: u64, a_type: i64) -> None:
     cur: u64 = load_u64(word)
     if cur == u64(0):
         if a_type != 0:
-            rt.paal_feedback_note_type(ptr(value))
+            note_val: u64 = u64(INT_TYPE_ADDR) if value == u64(PAAL_SEEN_BIG_INT) else value
+            rt.paal_feedback_note_type(ptr(note_val))
         store_u64(word, value)
     elif cur != value and cur != u64(1):
         if a_type != 0:
+            if cur == u64(INT_TYPE_ADDR) and value == u64(PAAL_SEEN_BIG_INT):
+                store_u64(word, u64(PAAL_SEEN_BIG_INT))
+                return
+            if cur == u64(PAAL_SEEN_BIG_INT) and value == u64(INT_TYPE_ADDR):
+                return
             if (
-                    cur in (u64(INT_TYPE_ADDR), u64(FLOAT_TYPE_ADDR), u64(PAAL_SEEN_NUMBER))
-                    and value in (u64(INT_TYPE_ADDR), u64(FLOAT_TYPE_ADDR))
+                    cur in (u64(INT_TYPE_ADDR), u64(FLOAT_TYPE_ADDR), u64(PAAL_SEEN_NUMBER), u64(PAAL_SEEN_BIG_INT))
+                    and value in (u64(INT_TYPE_ADDR), u64(FLOAT_TYPE_ADDR), u64(PAAL_SEEN_BIG_INT))
             ):
                 if cur != u64(PAAL_SEEN_NUMBER):
                     store_u64(word, u64(PAAL_SEEN_NUMBER))
@@ -877,6 +886,17 @@ def paal_profile_seen(word: ptr, value: u64, a_type: i64) -> None:
 
 
 @mir_fn
+def paal_profile_seen_operand(word: ptr, obj: ptr) -> None:
+    tp: u64 = u64(PyObj(obj).ob_type)
+    if tp == u64(INT_TYPE_ADDR) and PyLong(obj).lv_tag >= u64(LONG_THREE_DIGIT_LIMIT):
+        tp = u64(PAAL_SEEN_BIG_INT)
+    cur: u64 = load_u64(word)
+    if cur == tp or cur == u64(1):
+        return
+    profile_seen_inline(word, tp, 1)
+
+
+@mir_fn
 def paal_profile_seen_six(words: ptr, value: u64) -> None:
     i: i64 = 0
     while i < 6:
@@ -893,15 +913,25 @@ def paal_profile_seen_six(words: ptr, value: u64) -> None:
     store_u64(words, 40, u64(1))
 
 
-@mir_fn
-def paal_profile_callee(words: ptr, callable_obj: ptr) -> None:
+@mir_inline
+def _profile_callee_inline(words: ptr, callable_obj: ptr, caller_code: ptr) -> None:
     value: u64 = u64(0)
     func_val: u64 = u64(0)
     a_type: i64 = 0
     tp: ptr = PyObj(callable_obj).ob_type
     if tp == FUNCTION_TYPE_ADDR:
-        value = u64(PyFunction(callable_obj).func_code)
+        fn_code: ptr = PyFunction(callable_obj).func_code
+        value = u64(fn_code)
         func_val = u64(callable_obj)
+        if caller_code != NULL and load_u64(words, 8) == u64(0):
+            consts: ptr = PyCode(caller_code).co_consts
+            nc: i64 = PyTuple(consts).ob_size
+            ci: i64 = 0
+            while ci < nc:
+                if PyTuple(consts).ob_item[ci] == fn_code:
+                    store_u64(words, 8, u64(1))
+                    break
+                ci += 1
     elif tp == TYPE_TYPE_ADDR or (
             (PyType(tp).tp_flags & TPFLAGS_TYPE_SUBCLASS) != 0 and PyType(tp).tp_call == TYPE_TP_CALL_ADDR
     ):
@@ -926,6 +956,25 @@ def paal_profile_callee(words: ptr, callable_obj: ptr) -> None:
         cur_fn: u64 = load_u64(words, 8)
         if cur_fn != func_val and cur_fn != u64(1):
             profile_seen_inline(words + 8, func_val, 0 if tp == WRAPPER_DESCR_TYPE_ADDR else 1)
+
+
+@mir_fn
+def paal_profile_callee(words: ptr, callable_obj: ptr) -> None:
+    _profile_callee_inline(words, callable_obj, NULL)
+
+
+@mir_fn
+def paal_profile_callee_ex(words: ptr, callable_obj: ptr, caller_code: ptr) -> None:
+    _profile_callee_inline(words, callable_obj, caller_code)
+
+
+@mir_fn
+def paal_profile_callee_arg0(words: ptr, callable_obj: ptr, arg0: ptr, caller_code: ptr) -> None:
+    _profile_callee_inline(words, callable_obj, caller_code)
+    tp0: u64 = u64(PyObj(arg0).ob_type)
+    cur0: u64 = load_u64(words, 16)
+    if cur0 != tp0 and cur0 != u64(1):
+        profile_seen_inline(words + 16, tp0, 1)
 
 
 @mir_fn
@@ -1229,18 +1278,34 @@ def register(reg: StubRegistry) -> None:
             paal_frame_const,
             paal_frame_name,
             paal_common_constant,
-            paal_unbound_local,
-            paal_unpack_sequence,
-            paal_convert_value,
-            paal_call_intrinsic_1,
             paal_make_cell,
             paal_copy_free_vars,
             paal_load_deref,
             paal_store_deref,
-            paal_make_function,
-            paal_set_function_attribute,
             paal_store_global,
             paal_load_global,
+            paal_list_extend,
+            paal_err_occurred,
+            paal_profile_seen,
+            paal_profile_seen_operand,
+            paal_profile_seen_six,
+            paal_profile_callee,
+            paal_profile_callee_ex,
+            paal_profile_callee_arg0,
+            paal_profile_owner,
+            paal_call_vectorcall,
+            paal_new_tuple_record,
+            paal_new_dataclass,
+            ll_alloc_dataclass_unchecked,
+    ):
+        reg.register(fn.__name__, fn)
+    for cold_fn in (
+            paal_unbound_local,
+            paal_unpack_sequence,
+            paal_convert_value,
+            paal_call_intrinsic_1,
+            paal_make_function,
+            paal_set_function_attribute,
             paal_load_name,
             paal_store_name,
             paal_delete_name,
@@ -1250,7 +1315,6 @@ def register(reg: StubRegistry) -> None:
             paal_load_super_attr,
             paal_import_name,
             paal_import_from,
-            paal_list_extend,
             paal_dict_update,
             paal_dict_merge,
             paal_get_yield_from_iter,
@@ -1258,7 +1322,6 @@ def register(reg: StubRegistry) -> None:
             paal_get_anext,
             paal_get_aiter,
             paal_end_async_for,
-            paal_err_occurred,
             paal_push_exc_info,
             paal_exc_info_value,
             paal_check_exc_match,
@@ -1266,13 +1329,5 @@ def register(reg: StubRegistry) -> None:
             paal_with_except_start,
             paal_traceback_here,
             paal_raise,
-            paal_profile_seen,
-            paal_profile_seen_six,
-            paal_profile_callee,
-            paal_profile_owner,
-            paal_call_vectorcall,
-            paal_new_tuple_record,
-            paal_new_dataclass,
-            ll_alloc_dataclass_unchecked,
     ):
-        reg.register(fn.__name__, fn)
+        reg.register(cold_fn.__name__, cold_fn, fast=True)

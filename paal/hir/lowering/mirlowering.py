@@ -192,6 +192,24 @@ _SMALL_INT_STRIDE = _OBJ.small_int_stride
 _WATCH_REFILL = ctypes.PYFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)
 _WATCHED_WORD = 3 * 8  # where in a global cell the watched word is (PaalGlobalCell.ref)
 
+if ta.TYPE_CHECKING:
+    from ..profiling.store import ProfileStore
+
+
+_RECEIVER_MISS_OPS = frozenset(('LOAD_ATTR', 'STORE_ATTR', 'LOAD_SPECIAL', 'TO_BOOL', 'GET_YIELD_FROM_ITER'))
+_OPERAND_MISS_ARITY: ta.Mapping[str, int] = {
+    'BINARY_OP': 2,
+    'COMPARE_OP': 2,
+    'CONTAINS_OP': 2,
+    'UNARY_NEGATIVE': 1,
+    'UNARY_INVERT': 1,
+    'GET_ITER': 1,
+    'UNPACK_SEQUENCE': 1,
+    'DELETE_ATTR': 1,
+    'STORE_SUBSCR': 3,
+}
+
+
 # the typed instructions that can leave to the interpreter through their frame state
 _CAN_LEAVE = (
     UnboxInt, UnboxFloat, IntBinary, FloatBinary, GuardNoFrameObject, Release,
@@ -245,9 +263,13 @@ class Lowerer(Emitter):
             use_deps: bool = True,
             arch: str | None = None,
             frameless: bool = False,
+            fast: bool = False,
+            miss_store: ProfileStore | None = None,
     ) -> None:
         super().__init__()
         self._arch = arch if arch is not None else get_native_target().arch
+        self._fast = fast
+        self._miss_store = miss_store
         self._is_small = False
         self._is_compact = False
 
@@ -304,6 +326,7 @@ class Lowerer(Emitter):
         self._pad_specs: list[_Pad] = []
         self._vti_err_tramps: list[tuple[str, tuple[VirtualTupleIter, ...], str]] = []
         self._fl_err_tramps: list[tuple[str, DecodedInstr, FrameState]] = []
+        self._miss_tramps: list[tuple[str, tuple[tuple[str, int], ...], MirValue, str]] = []
         self._homes: dict[Phi, Temp] = {}
         self._viter_idx: dict[VirtualSeqIter | VirtualTupleIter | VirtualEnumIter, Temp] = {}
         self._vrange_cur: dict[VirtualRangeIter, Temp] = {}
@@ -1694,6 +1717,45 @@ class Lowerer(Emitter):
         self._b.jnz(flag, ok, self._leave(state))
         self._b.block(ok)
 
+    def _miss_targets(self, state: FrameState, arg: Value) -> tuple[tuple[str, int], ...]:
+        store = self._miss_store
+        if store is None or state.callee is not None or self._force_leave is not None:
+            return ()
+        opname = state.instr.opinfo.name
+        stack = state.stack
+        if opname in _RECEIVER_MISS_OPS:
+            if stack and stack[-1].value is arg:
+                addr = store.words('receivers', state.instr.offset, 6)
+                return (('paal_profile_owner', addr),)
+            return ()
+        arity = _OPERAND_MISS_ARITY.get(opname)
+        if arity is not None and len(stack) >= arity:
+            base = len(stack) - arity
+            slots = [slot for slot in range(arity) if stack[base + slot].value is arg]
+            if slots:
+                addr = store.words('operand_types', state.instr.offset, arity)
+                return tuple(('paal_profile_seen_operand', addr + slot * 8) for slot in slots)
+        return ()
+
+    def _miss_leave(self, state: FrameState, arg: Value, obj: MirValue, miss: str) -> str:
+        """
+        Return `miss`, or a `.cold` trampoline that records the miss-causing object into the live `ProfileStore`
+        before jumping to `miss` (zero hot-path instructions added).
+        """
+
+        targets = self._miss_targets(state, arg)
+        if not targets:
+            return miss
+        label = self._cont(cold=True)
+        self._miss_tramps.append((label, targets, obj, miss))
+        return label
+
+    def _must_recording(self, flag: MirValue, arg: Value, obj: MirValue, state: FrameState) -> None:
+        ok = self._cont()
+        miss = self._miss_leave(state, arg, obj, self._leave(state))
+        self._b.jnz(flag, ok, miss)
+        self._b.block(ok)
+
     def _guard_type(self, obj: MirValue, type_addr: int, miss: str) -> None:
         ok = self._cont()
         tp = self._b.load(self._b.add(obj, _TYPE['ob_type_offset']), ty=Ty.L)
@@ -1715,10 +1777,12 @@ class Lowerer(Emitter):
         self._b.block(within)
 
     def _unbox_int(self, op: UnboxInt) -> MirValue:
-        miss = self._leave(check.not_none(op.state))
+        state = check.not_none(op.state)
+        miss = self._leave(state)
         self._present(op, miss)
         obj = self._obj(op.args[0])
-        self._guard_type(obj, _LONG['int_type_addr'], miss)
+        rec_miss = self._miss_leave(state, op.args[0], obj, miss)
+        self._guard_type(obj, _LONG['int_type_addr'], rec_miss)
         tag = self._b.load(self._b.add(obj, _LONG['tag_offset']), ty=Ty.L)
         compact, wide, done = self._cont(), self._cont(cold=True), self._cont()
         self._b.jnz(self._b.cmp('cultl', tag, _LONG['both_compact_limit'], ty=Ty.W), compact, wide)
@@ -1732,7 +1796,7 @@ class Lowerer(Emitter):
         val2 = check.not_none(self._b.call(self.helper('ll_unbox_int_wide'), [(Ty.L, obj)], ty=Ty.L))
         self._b.jnz(
             self._b.cmp('ceql', self._b.sar(self._b.shl(val2, 4, ty=Ty.L), 4, ty=Ty.L), val2, ty=Ty.W),
-            done, miss,
+            done, rec_miss,
         )
         self._b.block(done)
         out = self._b.tmp()
@@ -1915,10 +1979,12 @@ class Lowerer(Emitter):
                 op.index, self._val(op.args[0]), check.not_none(op.args[0].rep),
                 self._val(op.args[1]) if len(op.args) > 1 else None)
         elif isinstance(op, UnboxFloat):
-            miss = self._leave(check.not_none(op.state))
+            state = check.not_none(op.state)
+            miss = self._leave(state)
             self._present(op, miss)
             obj = self._obj(op.args[0])
-            self._guard_type(obj, _FLOAT['float_type_addr'], miss)
+            rec_miss = self._miss_leave(state, op.args[0], obj, miss)
+            self._guard_type(obj, _FLOAT['float_type_addr'], rec_miss)
             out = b.load(b.add(obj, _FLOAT['fval_offset']), ty=Ty.D)
         elif isinstance(op, UnboxNumber):
             miss = self._leave(check.not_none(op.state))
@@ -1999,15 +2065,17 @@ class Lowerer(Emitter):
                     (op.cls.__flags__ & _IMMUTABLETYPE)
             ):
                 return
-            tp = b.load(b.add(self._obj(op.args[0]), _TYPE['ob_type_offset']), ty=Ty.L)
+            obj = self._obj(op.args[0])
+            tp = b.load(b.add(obj, _TYPE['ob_type_offset']), ty=Ty.L)
+            state = check.not_none(op.state)
             if op.cls in IMMUTABLE_TYPES or (op.cls.__flags__ & _IMMUTABLETYPE) or op in self._watched_ops:
                 # Immutable or watcher-guarded type: its attributes and version cannot change silently, so pointer
                 # identity suffices (1 load instead of 2).
-                self._must(b.cmp('ceql', tp, id(op.cls), ty=Ty.W), check.not_none(op.state))
+                self._must_recording(b.cmp('ceql', tp, id(op.cls), ty=Ty.W), op.args[0], obj, state)
             else:
                 # the type's version tag: unique to the type as it is, so it says which type too (docs/39)
                 version = b.load_u32(b.add(tp, _TYPE['version_offset']))
-                self._must(b.cmp('ceqw', version, op.version, ty=Ty.W), check.not_none(op.state))
+                self._must_recording(b.cmp('ceqw', version, op.version, ty=Ty.W), op.args[0], obj, state)
         elif isinstance(op, GuardUnshadowed):
             # CPython's LOAD_ATTR_METHOD_WITH_VALUES: the instance's values inline still, the class's shared keys
             # at the version they were planned at; when inline values overflowed (`valid == 0`), fall back cold to
@@ -2075,6 +2143,14 @@ class Lowerer(Emitter):
                     b.store(b.sr_steal(dres), home, ty=Ty.L)
                     b.jmp(done)
                 b.block(inline_ok)
+                if op.keys_version and op.cls is not None:
+                    keys = b.load(b.copy(id(op.cls) + _OBJ.heaptype_cached_keys_offset), ty=Ty.L)
+                    keys_version = b.load_u32(b.add(keys, _OBJ.dictkeys_version_offset))
+                    self._must(b.cmp('ceqw', keys_version, op.keys_version, ty=Ty.W), state)
+                    b.store(b.sr_new(b.copy(id(op.default))), home, ty=Ty.L)
+                    b.jmp(done)
+                    b.block(done)
+                    out = b.load(home, ty=Ty.L)
             elif op.valid_offset:
                 self._must(b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub'), state)
                 absent_lbl = self._cont(cold=True) if op.landing is not None else ''
@@ -2082,101 +2158,105 @@ class Lowerer(Emitter):
             else:
                 absent_lbl = self._cont(cold=True) if op.landing is not None else ''
                 empty_lbl = self._cont(cold=True) if op.cold_attr else ''
-            slot = b.add(obj, op.offset)
-            value = b.load(slot, ty=Ty.L)
-            if op.landing is not None:
-                # the slot empty, under a handler whose body is all an absent attribute comes to: gone on with there
-                there = self._cont()
-                b.jnz(b.cmp('cnel', value, 0, ty=Ty.W), there, absent_lbl)
-                b.block(absent_lbl, cold=True)
-                self._land(op.landing, state)
-                b.block(there)
-            if op.has_default:
-                # the slot empty: this instance never set the attribute, and the class's plain value of the name -
-                # its place on the type held by the type's guard - is the read's answer (docs/52)
-                home = check.not_none(self._default_home)
-                if not use_managed_fb:
-                    done = self._cont()
-                there, empty = self._cont(), self._cont(cold=True)
-                b.jnz(b.cmp('cnel', value, 0, ty=Ty.W), there, empty)
-                b.block(empty, cold=True)
-                b.store(b.sr_new(b.copy(id(op.default))), home, ty=Ty.L)
-                b.jmp(done)
-                b.block(there)
-                found = b.sr_try_new_compare(slot, value, strong=True)
-                self._must(b.cmp('cnel', found, 0, ty=Ty.W), state)
-                b.store(found, home, ty=Ty.L)
-                b.jmp(done)
-                b.block(done)
-                out = b.load(home, ty=Ty.L)
-            elif op.cold_attr and self._fl is None:
-                # Non-data descriptor caching into this inline slot (e.g. @cached_property, @dispatch.method):
-                # fast path hits populated slot; cold empty-slot miss runs PyObject_GetAttr without deopting/storming.
-                home = check.not_none(self._default_home)
-                cold_instr = check.not_none(op.cold_instr)
-                if not use_managed_fb:
-                    done = self._cont()
-                there = self._cont()
-                b.jnz(b.cmp('cnel', value, 0, ty=Ty.W), there, empty_lbl)
-                b.block(empty_lbl, cold=True)
-                made = self._order_frame(state)
-                b.set_instr_ptr(cold_instr.offset)
-                got = check.not_none(b.call(
-                    self.helper('PyObject_GetAttr'),
-                    [(Ty.L, obj), (Ty.L, b.copy(id(op.cold_attr)))],
-                    ty=Ty.L,
-                ))
-                got_ok = self._cont(cold=True)
-                b.jnz_nonnull(got, got_ok, self.raised(cold_instr, state))
-                b.block(got_ok, cold=True)
-                left, chk_brk, back = self._cont(cold=True), self._cont(cold=True), self._cont(cold=True)
-                frame_obj = b.load(b.add(b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
-                b.jnz_nonnull(frame_obj, left, chk_brk)
-                b.block(chk_brk, cold=True)
-                breaker = b.load(b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L)
-                b.jnz(b.cmp('cnel', breaker, check.not_none(self._entry_ivers), ty=Ty.W), left, back)
-                b.block(left, cold=True)
-                self.materialize_viter_slots(state)
-                top_depth = len(state.stack) - 1
-                top_slot = self._slot(self._nlp + top_depth)
-                b.sr_xclose(b.load(top_slot, ty=Ty.L))
-                b.store(b.sr_steal(got), top_slot, ty=Ty.L)
-                if op.cold_method_form:
-                    b.store(b.sr_null(), self._slot(self._nlp + top_depth + 1), ty=Ty.L)
-                    self._set_sp(top_depth + 2)
-                else:
-                    self._set_sp(top_depth + 1)
-                b.set_instr_ptr(op.cold_next_offset)
-                b.ret(DEOPT_SENTINEL)
-                b.block(back, cold=True)
-                self.emit_deps_cold_check(left)
-                for form in made:
-                    b.sr_close(form)
-                b.store(b.sr_steal(got), home, ty=Ty.L)
-                b.jmp(done)
-                b.block(there)
-                found = b.sr_try_new_compare(slot, value, strong=True)
-                self._must(b.cmp('cnel', found, 0, ty=Ty.W), state)
-                b.store(found, home, ty=Ty.L)
-                b.jmp(done)
-                b.block(done)
-                out = b.load(home, ty=Ty.L)
+            if op.keys_version and op.cls is not None:
+                pass
             else:
-                if op.landing is None:
-                    self._must(b.cmp('cnel', value, 0, ty=Ty.W), state)
-                # (a counted reference always: the value is held where no collector looks)
-                found = b.sr_try_new_compare(slot, value, strong=True)
-                self._must(b.cmp('cnel', found, 0, ty=Ty.W), state)
-                if use_managed_fb:
+                slot = b.add(obj, op.offset)
+                value = b.load(slot, ty=Ty.L)
+                if op.landing is not None:
+                    # the slot empty, under a handler whose body is all an absent attribute comes to: gone on with there
+                    there = self._cont()
+                    b.jnz(b.cmp('cnel', value, 0, ty=Ty.W), there, absent_lbl)
+                    b.block(absent_lbl, cold=True)
+                    self._land(op.landing, state)
+                    b.block(there)
+                if op.has_default:
+                    # the slot empty: this instance never set the attribute, and the class's plain value of the name -
+                    # its place on the type held by the type's guard - is the read's answer (docs/52)
+                    home = check.not_none(self._default_home)
+                    if not use_managed_fb:
+                        done = self._cont()
+                    there, empty = self._cont(), self._cont(cold=True)
+                    b.jnz(b.cmp('cnel', value, 0, ty=Ty.W), there, empty)
+                    b.block(empty, cold=True)
+                    b.store(b.sr_new(b.copy(id(op.default))), home, ty=Ty.L)
+                    b.jmp(done)
+                    b.block(there)
+                    found = b.sr_try_new_compare(slot, value, strong=True)
+                    self._must(b.cmp('cnel', found, 0, ty=Ty.W), state)
+                    b.store(found, home, ty=Ty.L)
+                    b.jmp(done)
+                    b.block(done)
+                    out = b.load(home, ty=Ty.L)
+                elif op.cold_attr and self._fl is None:
+                    # Non-data descriptor caching into this inline slot (e.g. @cached_property, @dispatch.method):
+                    # fast path hits populated slot; cold empty-slot miss runs PyObject_GetAttr without deopting.
+                    home = check.not_none(self._default_home)
+                    cold_instr = check.not_none(op.cold_instr)
+                    if not use_managed_fb:
+                        done = self._cont()
+                    there = self._cont()
+                    b.jnz(b.cmp('cnel', value, 0, ty=Ty.W), there, empty_lbl)
+                    b.block(empty_lbl, cold=True)
+                    made = self._order_frame(state)
+                    b.set_instr_ptr(cold_instr.offset)
+                    got = check.not_none(b.call(
+                        self.helper('PyObject_GetAttr'),
+                        [(Ty.L, obj), (Ty.L, b.copy(id(op.cold_attr)))],
+                        ty=Ty.L,
+                    ))
+                    got_ok = self._cont(cold=True)
+                    b.jnz_nonnull(got, got_ok, self.raised(cold_instr, state))
+                    b.block(got_ok, cold=True)
+                    left, chk_brk, back = self._cont(cold=True), self._cont(cold=True), self._cont(cold=True)
+                    frame_obj = b.load(b.add(b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
+                    b.jnz_nonnull(frame_obj, left, chk_brk)
+                    b.block(chk_brk, cold=True)
+                    breaker = b.load(b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L)
+                    b.jnz(b.cmp('cnel', breaker, check.not_none(self._entry_ivers), ty=Ty.W), left, back)
+                    b.block(left, cold=True)
+                    self.materialize_viter_slots(state)
+                    top_depth = len(state.stack) - 1
+                    top_slot = self._slot(self._nlp + top_depth)
+                    b.sr_xclose(b.load(top_slot, ty=Ty.L))
+                    b.store(b.sr_steal(got), top_slot, ty=Ty.L)
+                    if op.cold_method_form:
+                        b.store(b.sr_null(), self._slot(self._nlp + top_depth + 1), ty=Ty.L)
+                        self._set_sp(top_depth + 2)
+                    else:
+                        self._set_sp(top_depth + 1)
+                    b.set_instr_ptr(op.cold_next_offset)
+                    b.ret(DEOPT_SENTINEL)
+                    b.block(back, cold=True)
+                    self.emit_deps_cold_check(left)
+                    for form in made:
+                        b.sr_close(form)
+                    b.store(b.sr_steal(got), home, ty=Ty.L)
+                    b.jmp(done)
+                    b.block(there)
+                    found = b.sr_try_new_compare(slot, value, strong=True)
+                    self._must(b.cmp('cnel', found, 0, ty=Ty.W), state)
                     b.store(found, home, ty=Ty.L)
                     b.jmp(done)
                     b.block(done)
                     out = b.load(home, ty=Ty.L)
                 else:
-                    out = found
+                    if op.landing is None:
+                        self._must(b.cmp('cnel', value, 0, ty=Ty.W), state)
+                    # (a counted reference always: the value is held where no collector looks)
+                    found = b.sr_try_new_compare(slot, value, strong=True)
+                    self._must(b.cmp('cnel', found, 0, ty=Ty.W), state)
+                    if use_managed_fb:
+                        b.store(found, home, ty=Ty.L)
+                        b.jmp(done)
+                        b.block(done)
+                        out = b.load(home, ty=Ty.L)
+                    else:
+                        out = found
         elif isinstance(op, GuardIs):
-            self._must(
-                b.cmp('ceql', self._obj(op.args[0]), id(op.obj), ty=Ty.W), check.not_none(op.state))
+            obj = self._obj(op.args[0])
+            self._must_recording(
+                b.cmp('ceql', obj, id(op.obj), ty=Ty.W), op.args[0], obj, check.not_none(op.state))
         elif isinstance(op, GuardGlobal):
             if op in self._watched_ops:
                 return
@@ -2504,6 +2584,42 @@ class Lowerer(Emitter):
                 b.set_instr_ptr(state.instr.resume_offset)
                 b.ret(DEOPT_SENTINEL)
                 b.block(self._cont())
+            return
+        if (
+                self._fast and not leave and self._force_side is None and not self.deps.has_deps and
+                not state.pending and not any(
+                    e.dup or
+                    isinstance(e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)) or
+                    (e.local is None and e.value.rep in (Rep.INT, Rep.FLOAT))
+                    for e in state.stack
+                )
+        ):
+            # First-tier compact release (3 MIR blocks instead of 7): sync frame, delegate no-finalizer
+            # decrefs (immortals, refcount > 1, ints/floats/strings/etc.) to `ll_close_sr_if_nofin`, and
+            # only close + check `frame->frame_obj` when a destructor might actually run Python (avoiding
+            # false deopts when `frame->frame_obj` was already materialized earlier, e.g. StopAsyncIteration).
+            self._sync(state)
+            b.set_instr_ptr(op.at.offset)
+            need = check.not_none(b.call(
+                self.helper('ll_close_sr_if_nofin'),
+                [(Ty.L, ref), (Ty.L, self._tstate), (Ty.L, b.tid)],
+                ty=Ty.W,
+            ))
+            slow = self._cont(cold=True)
+            left = self._cont(cold=True)
+            cont = self._cont()
+            b.jnz(need, slow, cont)
+            b.block(slow, cold=True)
+            b.sr_xclose(ref)
+            frame_obj = b.load(b.add(b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
+            b.jnz_nonnull(frame_obj, left, cont)
+            b.block(left, cold=True)
+            self.materialize_viter_slots(state)
+            for other in op.args[1:]:
+                b.sr_xclose(self._val(other))
+            b.set_instr_ptr(state.instr.resume_offset)
+            b.ret(DEOPT_SENTINEL)
+            b.block(cont)
             return
         slow = self._cont(cold=True)
         cont = self._cont()
@@ -2963,6 +3079,11 @@ class Lowerer(Emitter):
         for tramp, fl_instr, fl_state in self._fl_err_tramps:
             b.block(tramp, cold=True)
             self.emit_frameless_throw(fl_instr, fl_state)
+        for tramp, targets_list, obj_val, base_miss in self._miss_tramps:
+            b.block(tramp, cold=True)
+            for helper_name, word_addr in targets_list:
+                b.call(self.helper(helper_name), [(Ty.L, b.copy(word_addr)), (Ty.L, obj_val)], ty=None)
+            b.jmp(base_miss)
 
         if self._oom is not None:
             b.block(self._oom, cold=True)
@@ -2995,6 +3116,7 @@ class Lowerer(Emitter):
         self._pads.clear()
         self._vti_err_tramps.clear()
         self._fl_err_tramps.clear()
+        self._miss_tramps.clear()
         self._homes.clear()
         self._viter_idx.clear()
         self._vrange_cur.clear()

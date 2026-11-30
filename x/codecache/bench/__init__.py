@@ -1,1 +1,1 @@
-"""Reproducible benchmarks and real-world experiments for `x.codecache`."""
+"""Reproducible benchmarks and real-world experiments for `paal.hir.vault`."""

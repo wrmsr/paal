@@ -1,5 +1,5 @@
 """
-Isolated per-thread relocatable QBE+ASM subprocess worker (`python -m x.codecache.worker`).
+Isolated per-thread relocatable QBE+ASM subprocess worker (`python -m paal.hir.vault.worker`).
 
 Mirrors `paal.mir.textstage.WorkerTextStage`, keeping zero edits to `paal/`:
 - Offloads relocatable QBE+ASM compilation (`il_text -> (text_bytes, pt_offset, arm64_relocs)`) to a persistent
@@ -27,8 +27,6 @@ from paal.asm.linking import link_module
 from paal.asm.sections import SectionKind
 from paal.qbe import driver as _qbe_driver
 from paal.qbe import util as _qbe_util
-from paal.qbe.amd64 import targ as _amd64_targ
-from paal.qbe.arm64 import targ as _arm64_targ
 from paal.qbe.asmemit import AsmOut
 
 from .artifact import Arm64RelocSpec
@@ -40,14 +38,22 @@ from .artifact import Arm64RelocSpec
 _PT_SYM = '__pt'
 _HDR = struct.Struct('<I')
 
-_QBE_TARGETS = {
-    'arm64': _arm64_targ.t_arm64,
-    'amd64': _amd64_targ.t_amd64_sysv,
-}
 _ASM_ARCHES = {
     'arm64': Arch.ARM64,
     'amd64': Arch.AMD64,
 }
+
+
+def _make_qbe_target(arch: str) -> ta.Any:
+    if arch == 'amd64':
+        from paal.qbe.amd64 import targ as amd64_targ  # noqa: PLC0415
+
+        return amd64_targ.t_amd64_sysv()
+    if arch == 'arm64':
+        from paal.qbe.arm64 import targ as arm64_targ  # noqa: PLC0415
+
+        return arm64_targ.t_arm64()
+    raise ValueError(f'unsupported_arch:{arch}')
 
 
 def _write_msg(f: ta.BinaryIO, obj: object) -> None:
@@ -80,7 +86,7 @@ def assemble_il_text_relocatable(
     """
 
     ctx = _qbe_util.Context()
-    _qbe_util.set_target(ctx, _QBE_TARGETS[arch]())
+    _qbe_util.set_target(ctx, _make_qbe_target(arch))
     ctx.options['ssa_input'] = True
     ctx.options['comments'] = False
     ctx.options['textonly'] = True
@@ -138,7 +144,7 @@ class RelocWorkerClient:
         env['PYTHONPATH'] = os.pathsep.join(p for p in sys.path if p) + (
             os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else ''
         )
-        cmd = [sys.executable, '-m', 'x.codecache.worker']
+        cmd = [sys.executable, '-m', 'paal.hir.vault.worker']
         if self._preload_cache_dir:
             cmd.append(self._preload_cache_dir)
         self.starts += 1
@@ -246,7 +252,7 @@ atexit.register(_cleanup_all_pools)
 
 
 ##
-# Worker subprocess entrypoint (`python -m x.codecache.worker [preload_cache_dir]`)
+# Worker subprocess entrypoint (`python -m paal.hir.vault.worker [preload_cache_dir]`)
 
 
 def worker_main(stdin: ta.BinaryIO, stdout: ta.BinaryIO, *, preload_cache_dir: str | None = None) -> None:

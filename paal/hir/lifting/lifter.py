@@ -1803,7 +1803,7 @@ class Lifter(Lifting):
             self._release_number(right)
             st.stack.append(Entry(res_set, owned=True))
             return
-        force_big = instr.offset in self._big_ints
+        force_big = instr.offset in self._big_ints or self._profile.operand_big_int(instr.offset)
         if int_only is not None:
             if lt is bool and rt is bool and int_only in ('and', 'or', 'xor'):
                 lb_v = left.value if left.value.rep is Rep.BOOL else self._emit(
@@ -2115,6 +2115,10 @@ class Lifter(Lifting):
             return True
         if isinstance(v, Const) and type(v.obj) is int and not (-_COMPACT_LIMIT < v.obj < _COMPACT_LIMIT):
             return True
+        if isinstance(v, ReadGlobal) and type(v.globals) is dict:
+            gval = dict.get(v.globals, v.global_name)
+            if type(gval) is int and not (-_COMPACT_LIMIT < gval < _COMPACT_LIMIT):
+                return True
         if isinstance(v, Phi):
             return any(
                 isinstance(x, (IntBitop, IntUnary, IntArithObj)) or (
@@ -2143,6 +2147,7 @@ class Lifter(Lifting):
         if cond is not None and lt is int and rt is int:
             is_big_cmp = (
                 instr.offset in self._big_ints or
+                self._profile.operand_big_int(instr.offset) or
                 any(self._is_big_int_val(e.value) for e in (left, right))
             )
             if is_big_cmp:
@@ -2616,7 +2621,7 @@ class Lifter(Lifting):
         lt = self._guess(top, profiled[0])
         state = self._frame_state(instr)
         if lt is int:
-            force_big = instr.offset in self._big_ints
+            force_big = instr.offset in self._big_ints or self._profile.operand_big_int(instr.offset)
             if not force_big and not self._is_big_int_val(top.value) and self._is_compact_entry(top, st):
                 zero = self._emit(ConstInt(value=0))
                 res = self._emit(IntBinary(op='sub', args=[zero, self._int_of(top, state)], state=state))
@@ -2647,7 +2652,7 @@ class Lifter(Lifting):
         if lt is not int:
             return False
         state = self._frame_state(instr)
-        force_big = instr.offset in self._big_ints
+        force_big = instr.offset in self._big_ints or self._profile.operand_big_int(instr.offset)
         if not force_big and not self._is_big_int_val(top.value):
             neg1 = self._emit(ConstInt(value=-1))
             res = self._emit(IntBinary(op='xor', args=[self._int_of(top, state), neg1], state=state))

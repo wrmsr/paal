@@ -54,7 +54,7 @@ from paal.hir.runtime.compiling import INLINE_REFCOUNTS
 from paal.mir.backend import records_to_code
 from paal.mir.render import render_records
 from paal.bytecode.naming import sym_name
-from x.codecache.engine import collect_module_codes
+from paal.hir.vault.engine import collect_module_codes
 
 # Pre-import compiler modules (standard boot state).
 import paal.qbe.driver, paal.qbe.amd64.targ, paal.qbe.asmemit, paal.asm.linking
@@ -111,7 +111,7 @@ preload_info = None
 eng = None
 
 if mode != "cpython":
-    from x.codecache import CacheConfig, register_engine, preload_modules
+    from paal.hir.vault import CacheConfig, register_engine, preload_modules
     if mode == "stock-hir":
         t0 = time.perf_counter()
         paal.install(engine="hir", threshold=threshold, compile_workers=workers)

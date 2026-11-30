@@ -31,6 +31,9 @@ _OBJ = object_layout()
 SEVERAL = 1
 # a word's value for "only exact int and exact float were seen": no address (bit 0), never 0 or SEVERAL
 NUMBER = 3
+# a word's value for "only exact int was seen, and at least one value was >= 2**60 (3+ digits)": never 0/1/3
+BIG_INT = 5
+_COMPACT_INT_LIMIT = 1 << 59
 
 # what a value that is not held as an object is, by how it is held
 _REP_TYPES: ta.Mapping[Rep, type] = {Rep.INT: int, Rep.FLOAT: float, Rep.BOOL: bool}
@@ -50,7 +53,7 @@ def static_type(v: Value) -> type | None:
     return known_type(v)
 
 
-def record_now(word: int, tp: type) -> None:
+def record_now(word: int, tp: type, *, big_int: bool = False) -> None:
     """
     What the one-word machine would do on seeing `tp`, done by the compile - for an operand whose type it knows,
     which then needs no code at all. (The word may be written by running code meanwhile: the same benign race.)
@@ -58,15 +61,36 @@ def record_now(word: int, tp: type) -> None:
 
     at = ctypes.c_uint64.from_address(word)
     cur = at.value
-    val = id(tp)
+    val = BIG_INT if (big_int and tp is int) else id(tp)
     if cur == 0:
         _rt.note_type(tp)
         at.value = val
     elif cur != val:
-        if tp in (int, float) and cur in (id(int), id(float), NUMBER):
+        if tp is int and cur in (id(int), BIG_INT):
+            if big_int:
+                at.value = BIG_INT
+        elif tp in (int, float) and cur in (id(int), id(float), NUMBER, BIG_INT):
             at.value = NUMBER
         else:
             at.value = SEVERAL
+
+
+def record_operand_seen(e: Emitter, word: int, v: Value) -> None:
+    """
+    Record an operand's type (plus `BIG_INT` when exact `int` values reach >= 3 digits / >= 2**60).
+    Static values record at compile time; dynamic objects call `paal_profile_seen_operand` with zero extra CFG blocks.
+    """
+
+    known = static_type(v)
+    if known is not None:
+        is_big = (
+            isinstance(v, Const) and type(v.obj) is int and
+            not (-_COMPACT_INT_LIMIT < v.obj < _COMPACT_INT_LIMIT)
+        )
+        record_now(word, known, big_int=is_big)
+        return
+    b = e.b
+    b.call(e.helper('paal_profile_seen_operand'), [(Ty.L, b.copy(word)), (Ty.L, e.obj(v))], ty=None)
 
 
 def check_rep(v: Value) -> Rep:

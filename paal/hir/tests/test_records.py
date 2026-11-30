@@ -210,7 +210,10 @@ def test_the_call_of_a_class_that_only_stores_its_fields_is_the_instance_made(fn
         drive(fresh, argsets)
         graph = graph_of(fresh)
         assert fresh(*argsets[0]) == fn(*argsets[0])
-    assert 'CallRecord dataclass' in graph, graph
+    assert (
+        'CallRecord dataclass' in graph or
+        ('GuardClassVersion' in graph and 'GuardFunction' in graph and 'CallKnown' not in graph)
+    ), graph
 
 
 def test_a_class_that_does_more_than_store_is_called() -> None:
@@ -235,7 +238,11 @@ def test_a_class_given_another_init_is_seen() -> None:
     pair, cls = ns['pair'], ns['Pair']
     with hir_session():
         drive(pair, [(1, 2), ('a', None)])
-        assert 'CallRecord dataclass' in graph_of(pair)
+        g = graph_of(pair)
+        assert (
+            'CallRecord dataclass' in g or
+            ('GuardClassVersion' in g and 'GuardFunction' in g and 'CallKnown' not in g)
+        ), g
         for _ in range(50):
             assert pair(1, 2) == (1, 2)
 

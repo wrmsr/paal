@@ -15,16 +15,13 @@ import types
 import typing as ta
 
 from ....bytecode.decoding import DecodedInstr
-from ....cpy.layout import object_layout
 from ....mir.nodes import Const as MirConst
 from ....mir.nodes import Ty
 from ...ir.values import Value
 from ...lowering.rules import Emitter
 from ..emitting import SEVERAL
-from ..emitting import one_or_several
 from ..emitting import record_now
 from ..emitting import static_type
-from ..emitting import type_of
 from ..probes import Lookup
 from ..probes import Probe
 from ..probes import kind
@@ -32,8 +29,6 @@ from ..probes import kind
 
 ##
 
-
-_OBJ = object_layout()
 
 # What a word holds besides an address, in bits 1 and 2 (bit 0 is SEVERAL's; eight-byte alignment is all a static
 # type or method definition is sure of): a code, not flags.
@@ -72,46 +67,26 @@ class Callees(Probe[Callee]):
         return 3 if instr.opinfo.name == 'CALL' and instr.oparg in (1, 2, 3) else 2
 
     def record(self, e: Emitter, seen: ta.Sequence[Value], words: int) -> None:
-        # In line: the callable is a plain function, word 0 holds its code already, and word 1 holds either this
-        # function or SEVERAL. Everything else - another kind of callable, a word that changes - is the runtime's
-        # (paal_profile_callee, which puts the callable in the forms above).
+        # Delegate to shared `paal/ll` profiling stubs (0 extra CFG blocks in `hir_first`, avoiding 20-block-per-call
+        # CFG bloat in functions with nested code objects like `sympy.Mul.flatten`).
         b = e.b
         callee = e.obj(seen[0])
         w = b.copy(words)
-        function, same_code, check_sev, same, slow, done = (
-            e.cont(), e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont())
-        b.jnz(b.cmp('cnel', type_of(e, seen[0]), _OBJ.function_type_addr, ty=Ty.W), slow, function)
-        b.block(function)
-        code = b.load(b.add(callee, _OBJ.function_code_offset), ty=Ty.L)
-        # Functions lexically nested inside `e.code` are allocated afresh on each invocation by MAKE_FUNCTION:
-        # mark word 1 as SEVERAL before slow/check so paal_profile_callee never notes an ephemeral nested closure
-        # in paal_noted_types (which would retain captured locals until settle, e.g. test_scope.testLeaks).
-        for nc in e.code.co_consts:
-            if isinstance(nc, types.CodeType):
-                mark_nested, next_nc = e.cont(cold=True), e.cont()
-                b.jnz(b.cmp('ceql', code, id(nc), ty=Ty.W), mark_nested, next_nc)
-                b.block(mark_nested)
-                b.store(MirConst(SEVERAL), b.add(w, 8), ty=Ty.L)
-                b.jmp(next_nc)
-                b.block(next_nc)
-        b.jnz(b.cmp('cnel', b.load(w, ty=Ty.L), code, ty=Ty.W), slow, same_code)
-        b.block(same_code)
-        w1 = b.load(b.add(w, 8), ty=Ty.L)
-        b.jnz(b.cmp('ceql', w1, callee, ty=Ty.W), same, check_sev)
-        b.block(check_sev)
-        b.jnz(b.cmp('ceql', w1, SEVERAL, ty=Ty.W), same, slow)
-        b.block(same)
-        b.jmp(done)
-        b.block(slow)
-        b.call(e.helper('paal_profile_callee'), [(Ty.L, w), (Ty.L, callee)], ty=None)
-        b.jmp(done)
-        b.block(done)
+        has_nested = any(isinstance(nc, types.CodeType) for nc in e.code.co_consts)
+        caller_code = MirConst(id(e.code) if has_nested else 0)
         if len(seen) > 1:
             known = static_type(seen[1])
             if known is not None:
                 record_now(words + 16, known)
+                b.call(e.helper('paal_profile_callee_ex'), [(Ty.L, w), (Ty.L, callee), (Ty.L, caller_code)], ty=None)
             else:
-                one_or_several(e, words + 16, type_of(e, seen[1]), a_type=True)
+                b.call(
+                    e.helper('paal_profile_callee_arg0'),
+                    [(Ty.L, w), (Ty.L, callee), (Ty.L, e.obj(seen[1])), (Ty.L, caller_code)],
+                    ty=None,
+                )
+        else:
+            b.call(e.helper('paal_profile_callee_ex'), [(Ty.L, w), (Ty.L, callee), (Ty.L, caller_code)], ty=None)
 
     def read(self, words: ta.Sequence[int], look: Lookup) -> Callee:
         word = words[0]

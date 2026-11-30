@@ -67,7 +67,6 @@ _OPERANDS: ta.Mapping[str, tuple[type | None, ...]] = {
     'TO_BOOL_BOOL': (bool,),
     'TO_BOOL_INT': (int,),
     'TO_BOOL_LIST': (list,),
-    'TO_BOOL_NONE': (_NONE,),
     'TO_BOOL_STR': (str,),
     'CONTAINS_OP_DICT': (None, dict),
     'STORE_SUBSCR_LIST_INT': (None, list, int),

@@ -16,6 +16,7 @@ import typing as ta
 
 import pytest
 
+from ...testing import wait_jit_idle
 from ..testing import check
 from ..testing import drive
 from ..testing import graph_of
@@ -312,3 +313,63 @@ def test_abc_subclasshook_self_and_closure_callee_no_leak() -> None:
             make_and_call_closure()
         gc.collect()
         assert _Box.alive == 0
+
+
+def test_wave4_asyncio_getset_and_async_gen_release() -> None:
+    import asyncio  # noqa: PLC0415
+
+    # 1. _asyncio.Future/_asyncio.Task pure getset_descriptor reads lift to LoadGetSet (not Generic LOAD_ATTR),
+    # eliminating the unconditional splice leave inside asyncio.BaseEventLoop.create_task -> task._source_traceback.
+    def read_future_attrs(fut: ta.Any) -> tuple[object, str, bool]:
+        return (fut._source_traceback, fut._state, fut._log_traceback)  # noqa: SLF001
+
+    with hir_session(direct_entries=True):
+        loop = asyncio.new_event_loop()
+        try:
+            futs = [loop.create_future() for _ in range(4)]
+            drive(read_future_attrs, [(futs[0],), (futs[1],)])
+            g_fut = graph_of(read_future_attrs)
+            assert g_fut.count('LoadGetSet') == 3 and 'Generic LOAD_ATTR' not in g_fut, g_fut
+            assert read_future_attrs(futs[2]) == (None, 'PENDING', False)
+        finally:
+            loop.close()
+
+    # 2. Recursive async generator whose StopAsyncIteration materializes frame->frame_obj must produce exact
+    # results and not false-deopt in FIRST compact Release or demote permanently out of optimizing.
+    class _Node:
+        def __init__(self, left: ta.Any, val: int, right: ta.Any) -> None:
+            self.left = left
+            self.val = val
+            self.right = right
+
+        async def __aiter__(self) -> ta.AsyncIterator[int]:
+            if self.left:
+                async for x in self.left:
+                    yield x
+            yield self.val
+            if self.right:
+                async for x in self.right:
+                    yield x
+
+    def _mk(lo: int, hi: int) -> _Node | None:
+        if lo >= hi:
+            return None
+        mid = (lo + hi) // 2
+        return _Node(_mk(lo, mid), mid, _mk(mid + 1, hi))
+
+    async def _sum_tree(n: int) -> tuple[int, int]:
+        cnt = 0
+        tot = 0
+        t = _mk(0, n)
+        assert t is not None
+        async for v in t:
+            cnt += 1
+            tot += v
+        return cnt, tot
+
+    expected = (64, 64 * 63 // 2)
+    with hir_session(direct_entries=True):
+        for _ in range(4):
+            assert asyncio.run(_sum_tree(64)) == expected
+            assert wait_jit_idle()
+        assert asyncio.run(_sum_tree(64)) == expected

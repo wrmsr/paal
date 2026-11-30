@@ -1014,7 +1014,7 @@ class OptimizeRefcounts(Pass):
                     backed.clear()
                     continue
 
-                if isinstance(op, LoadField) and op.landing is None and not op.cold_attr:
+                if isinstance(op, LoadField) and op.landing is None and not op.cold_attr and not op.keys_version:
                     backed[op] = (('field', op.offset), op.args[0])
                 elif isinstance(op, (TupleItem, LoadTupleItem)):
                     backed[op] = ('tuple', op.args[0])

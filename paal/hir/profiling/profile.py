@@ -54,6 +54,12 @@ class Profile(Abstract):
             return tuple(s.number for s in seen)
         return None
 
+    def operand_big_int(self, offset: int) -> bool:
+        """Whether any operand at `offset` has been profiled as an exact `int` with >= 3 digits (>= 2**60)."""
+
+        seen = self.read(OperandTypes, offset)
+        return seen is not None and any(s.big_int for s in seen)
+
     def receiver(self, offset: int) -> type | None:
         """
         For the attribute read at `offset`: the one class its owner has itself been - `Color.RED`, `Config.make()` -

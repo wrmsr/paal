@@ -5,6 +5,7 @@ read stands behind.
 """
 import enum
 import re
+import sys
 import types
 import typing as ta
 
@@ -97,9 +98,35 @@ _PURE_GETSETS: frozenset[tuple[type, str]] = frozenset({
     (re.Match, 'lastgroup'),
 })
 
+# Pure, infallible C `getset_descriptor` attributes on lazily imported stdlib C extension types (matched via
+# `sys.modules` without eagerly importing the module).
+_ASYNCIO_FUTURE_GETSETS: frozenset[str] = frozenset({
+    '_source_traceback',
+    '_state',
+    '_loop',
+    '_log_traceback',
+    '_asyncio_future_blocking',
+})
+_ASYNCIO_TASK_GETSETS: frozenset[str] = _ASYNCIO_FUTURE_GETSETS | frozenset({
+    '_must_cancel',
+    '_log_destroy_pending',
+})
+
+
+def _is_pure_getset(cls: type, name: str) -> bool:
+    if (cls, name) in _PURE_GETSETS:
+        return True
+    mod = sys.modules.get('_asyncio')
+    if mod is not None:
+        if cls is getattr(mod, 'Future', None):
+            return name in _ASYNCIO_FUTURE_GETSETS
+        if cls is getattr(mod, 'Task', None):
+            return name in _ASYNCIO_TASK_GETSETS
+    return False
+
 
 def plan_getset(cls: type, name: str) -> GetSetPlan | None:
-    if (cls, name) not in _PURE_GETSETS:
+    if not _is_pure_getset(cls, name):
         return None
     planned = _rt.plan_getset_attr(cls, name)
     return GetSetPlan(*planned) if planned is not None else None

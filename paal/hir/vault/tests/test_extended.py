@@ -1,5 +1,5 @@
 """
-Extended cross-process & cross-arch regression tests for `x.codecache`:
+Extended cross-process & cross-arch regression tests for `paal.hir.vault`:
   1. Process-wide direct-entry & generator stub caching (`stubs_cache.py`) on `amd64` + `arm64`.
   2. Private/synthetic `__globals__` dicts (`exec()` + `@dataclass` codegen) across processes.
   3. Standalone arbitrary user script executed as `__main__`.
@@ -39,8 +39,8 @@ def test_stubs_cache_amd64_and_arm64() -> None:
             import json, sys, time
             import paal, paal.runtime
             from paal.hir.lowering import entries as _e
-            from x.codecache import CacheConfig, register_engine, preload_modules
-            from x.codecache.stubs_cache import ensure_cached_entry_stubs
+            from paal.hir.vault import CacheConfig, code_key_hex, register_engine, preload_modules
+            from paal.hir.vault.stubs_cache import ensure_cached_entry_stubs
 
             cache_dir = sys.argv[1]
             phase = sys.argv[2]
@@ -139,7 +139,7 @@ def test_standalone_main_script_and_exec_cross_process() -> None:
         import time
         import paal
         import paal.runtime
-        from x.codecache import CacheConfig, register_engine, preload_modules
+        from paal.hir.vault import CacheConfig, code_key_hex, register_engine, preload_modules
 
         cache_dir = sys.argv[1]
         phase = sys.argv[2]
@@ -234,7 +234,7 @@ def test_stdlib_subset_cross_process_reload() -> None:
     runner = textwrap.dedent("""
         import ast, csv, difflib, html.parser, io, json, re, sys, time, tomllib, urllib.parse
         import paal, paal.runtime
-        from x.codecache import CacheConfig, register_engine, preload_modules
+        from paal.hir.vault import CacheConfig, code_key_hex, register_engine, preload_modules
 
         cache_dir = sys.argv[1]
         phase = sys.argv[2]
@@ -341,8 +341,8 @@ def test_parallel_preload_and_dataclass_preseed() -> None:
         import json, sys, time
         import paal, paal.runtime
         from paal import _rt
-        from x.codecache import CacheConfig, register_engine, preload_modules
-        from x.codecache.tests import _fixtures
+        from paal.hir.vault import CacheConfig, code_key_hex, register_engine, preload_modules
+        from paal.hir.vault.tests import _fixtures
 
         cache_dir = sys.argv[1]
         phase = sys.argv[2]
@@ -364,7 +364,7 @@ def test_parallel_preload_and_dataclass_preseed() -> None:
                 md_rec = paal.get_compiled_metadata(_fixtures.fn_records.__code__) or {}
             else:
                 preload = preload_modules(
-                    eng, ("x.codecache.tests._fixtures",), workers=4, warm_dataclasses=warm_dc,
+                    eng, ("paal.hir.vault.tests._fixtures",), workers=4, warm_dataclasses=warm_dc,
                 )
                 # Inspect `fn_records` immediately after preload (BEFORE running any workload!).
                 md_rec = paal.get_compiled_metadata(_fixtures.fn_records.__code__) or {}
@@ -422,7 +422,8 @@ def test_profile_guided_fast_recompile_after_layout_shift() -> None:
     runner = textwrap.dedent("""
         import json, sys, time
         import paal, paal.runtime
-        from x.codecache import CacheConfig, register_engine
+        from paal.hir.vault import CacheConfig, code_key_hex, register_engine
+        from paal.testing import wait_jit_idle
 
         cache_dir = sys.argv[1]
         shifted = int(sys.argv[2])
@@ -454,18 +455,23 @@ def test_profile_guided_fast_recompile_after_layout_shift() -> None:
                 for _ in range(8):
                     for _ in range(12):
                         assert compute_vec(v) == expected
-                    deadline = time.perf_counter() + 15.0
-                    while not paal.runtime.is_runtime_idle() and time.perf_counter() < deadline:
-                        time.sleep(0.01)
+                    assert wait_jit_idle(timeout=15.0)
                     md = paal.get_compiled_metadata(compute_vec.__code__)
-                    if md and md.get("tier") == "optimizing" and eng.stats.profile_saved >= 1:
+                    if (
+                        md and md.get("tier") == "optimizing" and not md.get("held_back")
+                        and eng.store.load_variants(code_key_hex(compute_vec.__code__))
+                        and eng.stats.profile_saved >= 1
+                    ):
                         break
             else:
                 # Just enough calls to trigger ONE compile request (threshold=2):
                 for _ in range(4):
                     assert compute_vec(v) == expected
                 deadline = time.perf_counter() + 15.0
-                while not paal.runtime.is_runtime_idle() and time.perf_counter() < deadline:
+                while time.perf_counter() < deadline:
+                    wait_jit_idle(timeout=15.0)
+                    if paal.get_compiled_metadata(compute_vec.__code__) is not None:
+                        break
                     time.sleep(0.01)
                 assert compute_vec(v) == expected
 
@@ -509,7 +515,7 @@ def test_profile_guided_fast_recompile_after_layout_shift() -> None:
 
 def test_reloc_worker_bit_identical_amd64_and_arm64() -> None:
     """
-    Verify `x.codecache.worker` subprocess matches in-process `_assemble_relocatable` bit-for-bit on both
+    Verify `paal.hir.vault.worker` subprocess matches in-process `_assemble_relocatable` bit-for-bit on both
     `amd64` and `arm64`, recovers cleanly after worker death, and runs end-to-end inside `CachingHirEngine`.
     """
 
@@ -558,8 +564,8 @@ def test_reloc_worker_bit_identical_amd64_and_arm64() -> None:
     runner = textwrap.dedent("""
         import json, sys, time
         import paal, paal.runtime
-        from x.codecache import CacheConfig, register_engine
-        from x.codecache.tests import _fixtures
+        from paal.hir.vault import CacheConfig, code_key_hex, register_engine
+        from paal.hir.vault.tests import _fixtures
 
         cache_dir = sys.argv[1]
         phase = sys.argv[2]

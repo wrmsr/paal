@@ -52,7 +52,7 @@ def test_epoch_deterministic_and_salted() -> None:
     assert compute_epoch(extra_salt='v2') != e1
     # Must match across separate subprocesses despite ASLR!
     sub = subprocess.check_output(
-        [sys.executable, '-c', 'from x.codecache import current_epoch; print(current_epoch())'],
+        [sys.executable, '-c', 'from paal.hir.vault import current_epoch; print(current_epoch())'],
         text=True,
     ).strip()
     assert sub == e1

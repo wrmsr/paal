@@ -197,19 +197,27 @@ _C_SYMBOL_ALIASES: dict[str, str] = {
 }
 
 
+_RESOLVED_C_SYMS: dict[str, int] = {}
+
+
 def _resolve_c_symbol(name: str, syms: ta.Mapping[str, int]) -> int:
     name = _C_SYMBOL_ALIASES.get(name, name)
     if name in syms:
         return syms[name]
+    cached = _RESOLVED_C_SYMS.get(name)
+    if cached is not None:
+        return cached
     from ..symbols import cpython_symbol_addr  # noqa: PLC0415
     try:
-        return cpython_symbol_addr(name)
+        addr = cpython_symbol_addr(name)
     except AttributeError:
         sym = getattr(ctypes.CDLL(None), name)
-        addr = ctypes.cast(sym, ctypes.c_void_p).value
-        if addr is None:
+        val = ctypes.cast(sym, ctypes.c_void_p).value
+        if val is None:
             raise AttributeError(f'symbol {name!r} resolved to NULL') from None
-        return addr
+        addr = val
+    _RESOLVED_C_SYMS[name] = addr
+    return addr
 
 
 ##
@@ -1656,13 +1664,14 @@ def compile_stub(
         spec: ta.Mapping[str, int | bool | float] | None = None,
         arch: str | None = None,
         via_text: bool = False,
+        fast: bool = False,
         stub_resolver: ta.Callable[[types.FunctionType], int] | None = None,
 ) -> CompiledStub:
     """Compile a `@mir_fn` function into executable `CodeMemory` (retaining zero AST/MIR objects)."""
 
     a = arch or get_native_target().arch
     mir_fn = compile_ast(fn, syms, name=name, spec=spec, arch=a, stub_resolver=stub_resolver)
-    code = assemble(mir_fn, arch=a, via_text=via_text)
+    code = assemble(mir_fn, arch=a, via_text=via_text, fast=fast)
     mem = _rt.CodeMemory(len(code))
     mem.write(0, code)
     mem.make_executable()
@@ -1675,6 +1684,7 @@ class StubRegistry:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._defs: dict[str, tuple[types.FunctionType, dict[str, int | bool | float] | None]] = {}
+        self._fast: set[str] = set()
         self._fn_names: dict[types.FunctionType, str] = {}
         self._compiled: dict[tuple[str, str], CompiledStub] = {}
         self._in_flight: dict[tuple[str, str], tuple[int, threading.Event]] = {}
@@ -1685,9 +1695,14 @@ class StubRegistry:
             fn: ta.Callable[..., ta.Any],
             *,
             spec: dict[str, int | bool | float] | None = None,
+            fast: bool = False,
     ) -> None:
         fn_obj = check.isinstance(fn, types.FunctionType)
         self._defs[name] = (fn_obj, spec)
+        if fast:
+            self._fast.add(name)
+        else:
+            self._fast.discard(name)
         if spec is None and fn_obj not in self._fn_names:
             self._fn_names[fn_obj] = name
 
@@ -1735,10 +1750,12 @@ class StubRegistry:
                         self.register(sub_name, sub_fn)
                 return check.not_none(self.resolve_addr(sub_name, syms, arch=a))
 
-            stub = compile_stub(fn, syms, name=name, spec=spec, arch=a, stub_resolver=_resolve_sub)
+            stub = compile_stub(
+                fn, syms, name=name, spec=spec, arch=a, fast=name in self._fast, stub_resolver=_resolve_sub,
+            )
             with self._lock:
-                self._compiled[key] = stub
-            return stub.addr
+                existing = self._compiled.setdefault(key, stub)
+            return existing.addr
         finally:
             with self._lock:
                 self._in_flight.pop(key, None)

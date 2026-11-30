@@ -47,10 +47,15 @@ from paal.targets import Target
 from paal.targets import get_native_target
 
 from .artifact import BodyCellSlot
+from .artifact import BodyCellSpec
 from .artifact import CachedArtifact
 from .artifact import CodeStateSlot
+from .artifact import CStrSlot
 from .artifact import CTargetSlot
+from .artifact import DepFuncSpec
+from .artifact import DepGlobalSpec
 from .artifact import DepSetSlot
+from .artifact import DepTypeSpec
 from .artifact import FloatBitsSlot
 from .artifact import FuncVersionSlot
 from .artifact import GetSetSlot
@@ -62,6 +67,7 @@ from .artifact import PatchSlot
 from .artifact import RecordFieldSlot
 from .artifact import RuntimeAddrSlot
 from .artifact import SiteWordsSlot
+from .artifact import SiteWordsSpec
 from .artifact import TypeVersionSlot
 from .epoch import current_epoch
 from .keys import code_digest
@@ -82,6 +88,7 @@ _OBJ = object_layout()
 _TYPE = _rt.get_type_layout()
 _LONG = _rt.get_long_layout()
 _FLOAT = _rt.get_float_layout()
+_LL = _rt.get_ll_layout()
 _WATCHED_WORD = 3 * 8
 _WATCH_REFILL = ctypes.PYFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)
 
@@ -100,11 +107,18 @@ class LoadedCode:
 
 
 _LIVE_HELPERS_LOCK = threading.Lock()
-_LIVE_HELPERS_CACHE: dict[tuple[str, bool], SymbolTable] = {}
+_LIVE_HELPERS_CACHE: dict[tuple[str, bool, str, bool], SymbolTable] = {}
 
 
-def _build_live_helpers(tgt: Target, *, direct_entries: bool) -> SymbolTable:
-    key = (tgt.arch, direct_entries)
+def _build_live_helpers(
+        tgt: Target,
+        *,
+        direct_entries: bool,
+        store: ta.Any = None,
+        read_only: bool = False,
+) -> SymbolTable:
+    store_key = getattr(store, 'epoch_dir', '') if store is not None else ''
+    key = (tgt.arch, direct_entries, store_key, bool(read_only))
     cached = _LIVE_HELPERS_CACHE.get(key)
     if cached is not None:
         return cached
@@ -112,9 +126,15 @@ def _build_live_helpers(tgt: Target, *, direct_entries: bool) -> SymbolTable:
         cached = _LIVE_HELPERS_CACHE.get(key)
         if cached is not None:
             return cached
-        helpers = SymbolTable(_rt.get_helper_addrs())
+        helpers: SymbolTable
+        if store is not None:
+            from .stubs_cache import CachingSymbolTable  # noqa: PLC0415
+
+            helpers = CachingSymbolTable(_rt.get_helper_addrs(), store=store, target=tgt, read_only=read_only)
+        else:
+            helpers = SymbolTable(_rt.get_helper_addrs())
         if direct_entries:
-            entries = entry_stubs(SymbolTable(_rt.get_helper_addrs()), tgt)
+            entries = entry_stubs(helpers, tgt)
             helpers[CALL_KNOWN] = entries.known
             helpers[CALL_FOUND] = entries.found
             helpers[CALL_BOUND] = entries.bound
@@ -156,6 +176,20 @@ def _resolve_runtime_addr(slot: RuntimeAddrSlot) -> int:  # noqa: PLR0911
     if k.startswith('float_layout:'):
         fname = k.split(':', 1)[1]
         return int(_FLOAT[fname]) | slot.tag_or
+    if k.startswith('ll_layout:'):
+        fname = k.split(':', 1)[1]
+        return (int(_LL[fname]) + slot.arg) | slot.tag_or
+    if k.startswith('mod_const:'):
+        _, mod_name, attr_name = k.split(':', 2)
+        mod = sys.modules.get(mod_name)
+        if mod is None:
+            import importlib  # noqa: PLC0415
+
+            mod = importlib.import_module(mod_name)
+        val = getattr(mod, attr_name, None)
+        if type(val) is not int:
+            raise LoadError(f'mod_const {mod_name}.{attr_name} is not int')
+        return (val + slot.arg) | slot.tag_or
     raise LoadError(f'unknown RuntimeAddrSlot kind {k!r}')
 
 
@@ -192,6 +226,88 @@ def patch_arm64_text(artifact: CachedArtifact, *, base_addr: int) -> bytes:
     )
 
 
+def _alloc_runtime_parts(
+        *,
+        site_word_specs: ta.Sequence[SiteWordsSpec],
+        body_cell_specs: ta.Sequence[BodyCellSpec],
+        dep_globals: ta.Sequence[DepGlobalSpec],
+        dep_types: ta.Sequence[DepTypeSpec],
+        dep_funcs: ta.Sequence[DepFuncSpec],
+        ctx: ResolveContext,
+        helpers: SymbolTable,
+        extra_pins: list[object],
+) -> tuple[SiteWords, list[int], GlobalCacheCells | None, DepSet | None]:
+    site_words = SiteWords()
+    site_word_addrs: list[int] = [site_words.words(sw.count, sw.initial) for sw in site_word_specs]
+
+    body_cells: GlobalCacheCells | None = None
+    if body_cell_specs:
+        body_cells = GlobalCacheCells(
+            range(len(body_cell_specs)),
+            alloc=_rt.global_cells_alloc,
+            release=_rt.global_cells_release,
+        )
+        refill = _WATCH_REFILL(helpers['paal_global_watch_refill_in'])
+        for idx, bspec in enumerate(body_cell_specs):
+            gdict = resolve_ref(bspec.globals_ref, ctx)
+            bdict = resolve_ref(bspec.builtins_ref, ctx)
+            if type(gdict) is not dict or type(bdict) is not dict:
+                raise LoadError(f'body_cell {idx}: non-dict globals/builtins')
+            iname = sys.intern(bspec.name)
+            extra_pins.extend([gdict, bdict, iname])
+            caddr = body_cells.addr(idx)
+            refill(id(gdict), id(bdict), id(iname), caddr)
+            word = ctypes.c_uint64.from_address(caddr + _WATCHED_WORD).value
+            if bspec.is_guard:
+                if bspec.expected_ref is None:
+                    raise LoadError(f'body_cell {idx}: missing expected_ref')
+                exp = resolve_ref(bspec.expected_ref, ctx)
+                extra_pins.append(exp)
+                if (word & ~3) != id(exp):
+                    raise LoadError(f'body_cell {idx}: watched global {bspec.name!r} mismatch')
+            elif not word:
+                raise LoadError(f'body_cell {idx}: ReadGlobal {bspec.name!r} could not be watched')
+
+    deps: DepSet | None = None
+    if dep_globals or dep_types or dep_funcs:
+        deps = DepSet()
+        try:
+            for dg in dep_globals:
+                gdict = resolve_ref(dg.globals_ref, ctx)
+                bdict = resolve_ref(dg.builtins_ref, ctx)
+                exp = resolve_ref(dg.expected_ref, ctx)
+                if type(gdict) is not dict or type(bdict) is not dict:
+                    raise LoadError(f'dep_global {dg.name!r}: non-dict')
+                if not deps.watch_global(gdict, bdict, sys.intern(dg.name), exp):
+                    raise LoadError(f'dep_global {dg.name!r} watch failed')
+            for dt in dep_types:
+                cls = resolve_ref(dt.cls_ref, ctx)
+                if not issubclass(type(cls), type):
+                    raise LoadError('dep_type: not a type')
+                tcls = ta.cast(type, cls)
+                ver = _rt.type_version(tcls)
+                if not ver or not deps.watch_type(tcls, ver):
+                    raise LoadError(f'dep_type {tcls} watch failed')
+            for df in dep_funcs:
+                fn = resolve_ref(df.func_ref, ctx)
+                if type(fn) is not types.FunctionType:
+                    raise LoadError('dep_func: not a function')
+                fver = 0
+                if not df.own:
+                    fver = ctypes.c_uint32.from_address(id(fn) + _OBJ.function_version_offset).value
+                    if not fver:
+                        raise LoadError(f'dep_func {fn.__qualname__}: version is 0')
+                if not deps.watch_func(fn, fn.__code__, fn.__defaults__, fn.__kwdefaults__, fver):
+                    raise LoadError(f'dep_func {fn.__qualname__} watch failed')
+            if not deps.is_valid():
+                raise LoadError('DepSet invalidated during registration')
+        except Exception:
+            deps.release()
+            raise
+
+    return site_words, site_word_addrs, body_cells, deps
+
+
 def materialize_artifact(
         artifact: CachedArtifact,
         code: types.CodeType,
@@ -203,6 +319,8 @@ def materialize_artifact(
         target: Target | None = None,
         verify_epoch: bool = True,
         expected_digest: bytes | None = None,
+        cache_store: ta.Any = None,
+        read_only: bool = False,
 ) -> LoadedCode:  # noqa: C901, PLR0912, PLR0915
     """Validate and materialize `artifact` for `code` into executable `_rt.CodeMemory` + metadata."""
 
@@ -231,78 +349,28 @@ def materialize_artifact(
     # Track native allocations so any error releases them cleanly.
     deps: DepSet | None = None
     body_cells: GlobalCacheCells | None = None
+    fl_deps: DepSet | None = None
+    fl_body_cells: GlobalCacheCells | None = None
+    fl_site_words: SiteWords | None = None
     record_tuple_cells: list[GlobalCacheCells] = []
     extra_pins: list[object] = []
 
     try:
-        helpers = _build_live_helpers(tgt, direct_entries=artifact.variant.direct_entries)
+        helpers = _build_live_helpers(
+            tgt, direct_entries=artifact.variant.direct_entries, store=cache_store, read_only=read_only,
+        )
 
-        # 2. Allocate fresh `SiteWords`.
-        site_words = SiteWords()
-        site_word_addrs: list[int] = [
-            site_words.words(sw.count, sw.initial) for sw in artifact.site_words
-        ]
-
-        # 3. Allocate & refill fresh `body_cells` (`GlobalCacheCells`).
-        if artifact.body_cells:
-            body_cells = GlobalCacheCells(
-                range(len(artifact.body_cells)),
-                alloc=_rt.global_cells_alloc,
-                release=_rt.global_cells_release,
-            )
-            refill = _WATCH_REFILL(helpers['paal_global_watch_refill_in'])
-            for idx, bspec in enumerate(artifact.body_cells):
-                gdict = resolve_ref(bspec.globals_ref, ctx)
-                bdict = resolve_ref(bspec.builtins_ref, ctx)
-                if type(gdict) is not dict or type(bdict) is not dict:
-                    raise LoadError(f'body_cell {idx}: non-dict globals/builtins')
-                iname = sys.intern(bspec.name)
-                extra_pins.extend([gdict, bdict, iname])
-                caddr = body_cells.addr(idx)
-                refill(id(gdict), id(bdict), id(iname), caddr)
-                word = ctypes.c_uint64.from_address(caddr + _WATCHED_WORD).value
-                if bspec.is_guard:
-                    if bspec.expected_ref is None:
-                        raise LoadError(f'body_cell {idx}: missing expected_ref')
-                    exp = resolve_ref(bspec.expected_ref, ctx)
-                    extra_pins.append(exp)
-                    if (word & ~3) != id(exp):
-                        raise LoadError(f'body_cell {idx}: watched global {bspec.name!r} mismatch')
-                elif not word:
-                    raise LoadError(f'body_cell {idx}: ReadGlobal {bspec.name!r} could not be watched')
-
-        # 4. Allocate & register fresh `DepSet` watchers.
-        if artifact.dep_globals or artifact.dep_types or artifact.dep_funcs:
-            deps = DepSet()
-            for dg in artifact.dep_globals:
-                gdict = resolve_ref(dg.globals_ref, ctx)
-                bdict = resolve_ref(dg.builtins_ref, ctx)
-                exp = resolve_ref(dg.expected_ref, ctx)
-                if type(gdict) is not dict or type(bdict) is not dict:
-                    raise LoadError(f'dep_global {dg.name!r}: non-dict')
-                if not deps.watch_global(gdict, bdict, sys.intern(dg.name), exp):
-                    raise LoadError(f'dep_global {dg.name!r} watch failed')
-            for dt in artifact.dep_types:
-                cls = resolve_ref(dt.cls_ref, ctx)
-                if not issubclass(type(cls), type):
-                    raise LoadError('dep_type: not a type')
-                tcls = ta.cast(type, cls)
-                ver = _rt.type_version(tcls)
-                if not ver or not deps.watch_type(tcls, ver):
-                    raise LoadError(f'dep_type {tcls} watch failed')
-            for df in artifact.dep_funcs:
-                fn = resolve_ref(df.func_ref, ctx)
-                if type(fn) is not types.FunctionType:
-                    raise LoadError('dep_func: not a function')
-                fver = 0
-                if not df.own:
-                    fver = ctypes.c_uint32.from_address(id(fn) + _OBJ.function_version_offset).value
-                    if not fver:
-                        raise LoadError(f'dep_func {fn.__qualname__}: version is 0')
-                if not deps.watch_func(fn, fn.__code__, fn.__defaults__, fn.__kwdefaults__, fver):
-                    raise LoadError(f'dep_func {fn.__qualname__} watch failed')
-            if not deps.is_valid():
-                raise LoadError('DepSet invalidated during registration')
+        # 2-4. Allocate fresh `SiteWords`, `body_cells`, and `DepSet` watchers for the normal body.
+        site_words, site_word_addrs, body_cells, deps = _alloc_runtime_parts(
+            site_word_specs=artifact.site_words,
+            body_cell_specs=artifact.body_cells,
+            dep_globals=artifact.dep_globals,
+            dep_types=artifact.dep_types,
+            dep_funcs=artifact.dep_funcs,
+            ctx=ctx,
+            helpers=helpers,
+            extra_pins=extra_pins,
+        )
 
         # 5. Replan every `RecordSpec` (fresh `stores` arrays and NamedTuple `GlobalCacheCells`).
         live_records: list[tuple[RecordCtor, GlobalCacheCells | None]] = []
@@ -335,6 +403,43 @@ def materialize_artifact(
             )
             struct.pack_into('<Q', pt_buf, 8 * idx, val & 0xFFFF_FFFF_FFFF_FFFF)
 
+        # 6b. Optional secondary frameless entry (`fast_frameless_entry`).
+        fl_part = artifact.frameless
+        fl_pt_buf: bytearray | None = None
+        fl_off: int | None = None
+        fl_keep: tuple[object, ...] = ()
+        normal_total = artifact.pt_offset + len(pt_buf)
+        if fl_part is not None:
+            fl_site_words, fl_sw_addrs, fl_body_cells, fl_deps = _alloc_runtime_parts(
+                site_word_specs=fl_part.site_words,
+                body_cell_specs=fl_part.body_cells,
+                dep_globals=fl_part.dep_globals,
+                dep_types=fl_part.dep_types,
+                dep_funcs=fl_part.dep_funcs,
+                ctx=ctx,
+                helpers=helpers,
+                extra_pins=extra_pins,
+            )
+            fl_pt_buf = bytearray(8 * len(fl_part.patch_slots))
+            for idx, slot in enumerate(fl_part.patch_slots):
+                val = _resolve_patch_slot(
+                    slot,
+                    ctx=ctx,
+                    helpers=helpers,
+                    site_word_addrs=fl_sw_addrs,
+                    body_cells=fl_body_cells,
+                    deps=fl_deps,
+                    live_records=live_records,
+                    extra_pins=extra_pins,
+                )
+                struct.pack_into('<Q', fl_pt_buf, 8 * idx, val & 0xFFFF_FFFF_FFFF_FFFF)
+            fl_off = -(-normal_total // 16) * 16
+            fl_total = fl_part.pt_offset + len(fl_pt_buf)
+            total_size = fl_off + fl_total
+            fl_keep = (fl_body_cells, fl_site_words, fl_deps)
+        else:
+            total_size = normal_total
+
         # 7. Resolve explicit pins (ensuring every object referenced by address stays alive with the code!).
         pins_list: list[object] = []
         for pref in artifact.pin_refs:
@@ -344,7 +449,6 @@ def materialize_artifact(
             pins_list.extend(record_tuple_cells)
 
         # 8. Allocate executable `CodeMemory`, patch `arm64` relocs if needed, write image, make executable!
-        total_size = artifact.pt_offset + len(pt_buf)
         mem = _rt.CodeMemory(total_size)
         if tgt.arch == 'arm64' and artifact.arm64_relocs:
             text_data = patch_arm64_text(artifact, base_addr=mem.addr)
@@ -353,11 +457,26 @@ def materialize_artifact(
         if len(text_data) != artifact.pt_offset:
             raise LoadError(f'text_data size mismatch: {len(text_data)} != {artifact.pt_offset}')
         mem.write(0, text_data + bytes(pt_buf))
+        if fl_part is not None and fl_off is not None and fl_pt_buf is not None:
+            if tgt.arch == 'arm64' and fl_part.arm64_relocs:
+                fl_text = patch_arm64_raw(
+                    fl_part.text_bytes,
+                    base_addr=mem.addr + fl_off,
+                    pt_offset=fl_part.pt_offset,
+                    arm64_relocs=fl_part.arm64_relocs,
+                )
+            else:
+                fl_text = fl_part.text_bytes
+            if len(fl_text) != fl_part.pt_offset:
+                raise LoadError(f'frameless text_data size mismatch: {len(fl_text)} != {fl_part.pt_offset}')
+            mem.write(fl_off, fl_text + bytes(fl_pt_buf))
         mem.make_executable()
 
         # Re-check DepSet validity right before publishing so a concurrent mutation during load cannot slip through.
         if deps is not None and not deps.is_valid():
             raise LoadError('DepSet invalidated concurrently during load')
+        if fl_deps is not None and not fl_deps.is_valid():
+            raise LoadError('frameless DepSet invalidated concurrently during load')
 
         # 9. Assemble `HirEngine`-compatible metadata dictionary!
         hm = artifact.hir_meta
@@ -367,7 +486,7 @@ def materialize_artifact(
             'tier': hm.tier,
             'records_into': None,
             'qualname': code.co_qualname,
-            'code_bytes': total_size,
+            'code_bytes': normal_total,
             'typed': hm.typed,
             'generic': hm.generic,
             'leaves': hm.leaves,
@@ -388,10 +507,12 @@ def materialize_artifact(
             'hints': None,
             'profile': store,
             'callee_profiles': {},
+            'callee_big_ints': {},
             'site_plans': None,
             'frame_guards': hm.frame_guards,
             'site_leaves': hm.site_leaves,
             'int_binary_sites': hm.int_binary_sites,
+            'bitop_int_sites': hm.bitop_int_sites,
             'inline_attr_sites': hm.inline_attr_sites,
             'despecialized': hm.despecialized,
             'spliced_sites': hm.spliced_sites,
@@ -403,13 +524,18 @@ def materialize_artifact(
             'site_words': site_words,
             'deps': deps,
             'pins': tuple(pins_list),
+            'frameless_offset': fl_off,
+            'frameless_keepalive': fl_keep,
             'from_disk_cache': True,
         }
         return LoadedCode(mem=mem, metadata=md, artifact=artifact)
     except Exception as e:
         if deps is not None:
             deps.release()
+        if fl_deps is not None:
+            fl_deps.release()
         body_cells = None
+        fl_body_cells = None
         record_tuple_cells.clear()
         if isinstance(e, LoadError):
             raise
@@ -448,6 +574,11 @@ def _resolve_patch_slot(
         fobj = struct.unpack('<d', slot.bits.to_bytes(8, 'little'))[0]
         extra_pins.append(fobj)
         return id(fobj) + _FLOAT['fval_offset']
+
+    if isinstance(slot, CStrSlot):
+        from paal.ll.compiler import _pin_cstr  # noqa: PLC0415
+
+        return _pin_cstr(slot.text)
 
     if isinstance(slot, CodeStateSlot):
         cobj = resolve_ref(slot.code_ref, ctx)

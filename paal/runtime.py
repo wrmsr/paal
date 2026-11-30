@@ -24,6 +24,9 @@ from .mir.textstage import set_text_stage
 
 V = ta.TypeVar('V')
 
+# Observer callback for compile lifecycle events: (kind, code, payload) where kind is 'compiled' or 'failed'.
+TraceListener: ta.TypeAlias = ta.Callable[[str, types.CodeType, ta.Any], None]
+
 
 ##
 
@@ -206,6 +209,7 @@ class JitRuntime:
         self._optimized = 0  # the optimizing compiles among them that landed (what a soak's rounds got to run)
         self._threads: list[threading.Thread] = []
         self._workers: int = 0  # compile threads with a text-stage worker subprocess each (install(compile_workers=))
+        self._trace_listeners: tuple[TraceListener, ...] = ()
 
     @property
     def compiles(self) -> int:
@@ -303,6 +307,28 @@ class JitRuntime:
         with self._lock:
             self._engine = engine
 
+    def add_trace_listener(self, listener: TraceListener) -> None:
+        with self._lock:
+            if listener not in self._trace_listeners:
+                self._trace_listeners = (*self._trace_listeners, listener)
+
+    def remove_trace_listener(self, listener: TraceListener) -> None:
+        with self._lock:
+            self._trace_listeners = tuple(fn for fn in self._trace_listeners if fn != listener)
+
+    def _notify_trace(self, kind: str, code: types.CodeType, payload: ta.Any) -> None:
+        listeners = self._trace_listeners
+        if not listeners:
+            return
+        for fn in listeners:
+            try:
+                fn(kind, code, payload)
+            except Exception:  # noqa: BLE001, S110
+                pass
+
+    def compiled_codes(self) -> list[types.CodeType]:
+        return self._compiled_metadata.codes()
+
     ##
     # what an installed engine uses of the runtime
 
@@ -323,6 +349,8 @@ class JitRuntime:
             self._compiled_metadata[code] = metadata
             if optimizing:
                 self._optimized += 1
+        if self._trace_listeners:
+            self._notify_trace('compiled', code, metadata)
 
     def engine_failed(self, code: types.CodeType, failure: CompileFailure, *, keep_code: bool = False) -> None:
         """
@@ -336,6 +364,8 @@ class JitRuntime:
                 self._compiled_metadata.pop(code)
         if not keep_code:
             _rt.mark_failed(code, failure.reason)
+        if self._trace_listeners:
+            self._notify_trace('failed', code, failure)
 
     def runs_under_monitoring(self, code: types.CodeType) -> bool:
         return _runs_under_monitoring(code)
@@ -380,6 +410,8 @@ class JitRuntime:
 
         if not ready:
             _rt.mark_failed(code, failure.reason)
+        if self._trace_listeners:
+            self._notify_trace('failed', code, failure)
 
     def get_compile_failure(self, code: types.CodeType) -> CompileFailure | None:
         with self._lock:
@@ -461,3 +493,15 @@ def get_runtime_compiled_metadata(code: types.CodeType) -> ta.Mapping[str, ta.An
 
 def configure_runtime(*, engine: Engine | None = None) -> None:
     _RUNTIME.configure(engine=engine)
+
+
+def add_runtime_trace_listener(listener: TraceListener) -> None:
+    _RUNTIME.add_trace_listener(listener)
+
+
+def remove_runtime_trace_listener(listener: TraceListener) -> None:
+    _RUNTIME.remove_trace_listener(listener)
+
+
+def get_runtime_compiled_codes() -> list[types.CodeType]:
+    return _RUNTIME.compiled_codes()

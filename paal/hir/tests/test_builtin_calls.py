@@ -467,3 +467,112 @@ def test_wave2_inline_scalar_and_ll_builtins() -> None:
         drive(minmax_ops, [([3, 1, 4, 2], {'a': 10, 'b': 30, 'c': 20})])
         gmm = graph_of(minmax_ops)
         assert 'CallBuiltin min1' in gmm and 'CallBuiltin max_key' in gmm, gmm
+
+
+def test_wave3_list_sort_and_sorted() -> None:
+    """Wave 3B: pure-Python `paal_builtin_list_sort` & `paal_builtin_sorted` (stability, keys, mutation, >32 merge)."""
+
+    def sort_plain(xs):
+        ys = list(xs)
+        ys.sort()
+        return ys
+
+    def sort_rev(xs):
+        ys = list(xs)
+        ys.sort(reverse=True)
+        return ys
+
+    def sort_key_rev(xs, fn, rev):
+        ys = list(xs)
+        ys.sort(key=fn, reverse=rev)
+        return ys
+
+    def sorted_all(it, fn, rev):
+        a = sorted(it)
+        b = sorted(it, reverse=rev)
+        c = sorted(it, key=fn)
+        d = sorted(it, key=fn, reverse=rev)
+        return (a, b, c, d)
+
+    items_small = [(i % 5, i) for i in range(18)]
+    items_big = [(i % 13, i) for i in range(95)]
+    nums_big = [(i * 37) % 97 - 40 for i in range(80)]
+    floats_big = [float((i * 19) % 53) * 0.5 for i in range(60)]
+    strs_big = [f'k{(i * 23) % 41:02d}' for i in range(55)]
+
+    def key_first(pair):
+        return pair[0]
+
+    def key_tuple(pair):
+        return (pair[0], -pair[1])
+
+    def key_tuple3(pair):
+        return (pair[0] % 3, pair[0], -pair[1])
+
+    check(
+        sort_plain,
+        [(nums_big,), (floats_big,), (strs_big,), ([],), ([42],), (list(range(70)),), (list(range(70, 0, -1)),)],
+        [([3, 1, 2],), ([1.5, -0.5, 2.0, 1.5],)],
+    )
+    check(
+        sort_rev,
+        [(nums_big,), (floats_big,), (list(range(64)),), ([],)],
+        [([1, 3, 2],)],
+    )
+    check(
+        sort_key_rev,
+        [
+            (items_small, key_first, False),
+            (items_small, key_first, True),
+            (items_big, key_first, False),
+            (items_big, key_first, True),
+            (items_big, key_tuple, False),
+            (items_big, key_tuple, True),
+            (items_big, key_tuple3, False),
+            (items_big, key_tuple3, True),
+        ],
+        [
+            ([(1, 'a'), (1, 'b'), (0, 'c'), (1, 'd')], key_first, False),
+            ([(1, 'a'), (1, 'b'), (0, 'c'), (1, 'd')], key_first, True),
+        ],
+    )
+    check(
+        sorted_all,
+        [(items_small, key_first, True), (items_big, key_tuple, True)],
+        [(tuple(items_small), key_first, False), lambda: ((x for x in items_small), key_first, True)],
+    )
+
+    with hir_session():
+        drive(sort_plain, [(nums_big,)])
+        assert 'CallBuiltin list_sort ' in graph_of(sort_plain), graph_of(sort_plain)
+        drive(sort_key_rev, [(items_big, key_tuple, False)])
+        assert 'CallBuiltin list_sort_kr' in graph_of(sort_key_rev), graph_of(sort_key_rev)
+        drive(sorted_all, [(items_small, key_first, True)])
+        assert 'CallBuiltin sorted1' in graph_of(sorted_all), graph_of(sorted_all)
+
+        # Mutation during sort must raise ValueError and restore items cleanly.
+        target: list[int] = [3, 1, 2]
+
+        def mut_key(x: int) -> int:
+            target.append(99)
+            return x
+
+        def sort_in_place(xs, fn):
+            xs.sort(key=fn)
+
+        drive(sort_in_place, [([3, 1, 2], lambda x: x)])
+        with pytest.raises(ValueError, match='modified during sort'):
+            sort_in_place(target, mut_key)
+        assert sorted(target) == [1, 2, 3]
+
+        # Exception raised in key must restore original list cleanly.
+        orig = [5, 2, 8, 1]
+
+        def boom_key(x: int) -> int:
+            if x == 8:
+                raise RuntimeError('key boom')
+            return x
+
+        with pytest.raises(RuntimeError, match='key boom'):
+            sort_in_place(orig, boom_key)
+        assert orig == [5, 2, 8, 1]

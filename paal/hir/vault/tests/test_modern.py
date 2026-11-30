@@ -1,0 +1,311 @@
+# ruff: noqa: ANN001, ANN201, ANN202, S101
+"""
+Tests verifying `paal/hir/vault` against modern `paal` features:
+- `fast_frameless_entry` (`FramelessPart`) disk caching & cross-process reload (including closures + `STORE_DEREF`)
+- Pure-Python `paal/ll` builtins (`all`, `any`, `sum`, `min`, `max`, `list.sort`, `sorted`, `map`, `filter`)
+  and inline HIR ops (`IntAbs`, `FloatAbs`, `Ord`, `Chr`, `FloatSqrt`, `VirtualRecord`)
+- Strict off-by-default isolation (`import paal` + `paal.install()` never imports `paal.hir.vault`)
+"""
+import json
+import subprocess
+import sys
+import tempfile
+import textwrap
+
+
+##
+
+
+def test_codecache_off_by_default_and_no_eager_import() -> None:
+    script = textwrap.dedent("""
+        import sys, paal
+        assert 'paal.hir.vault' not in sys.modules
+        paal.install()
+        try:
+            def f(x):
+                return x + 1
+            for i in range(40):
+                assert f(i) == i + 1
+            assert 'paal.hir.vault' not in sys.modules
+        finally:
+            paal.uninstall()
+    """)
+    p = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, check=False, timeout=30)
+    assert p.returncode == 0, f'rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+
+
+def test_frameless_entry_and_store_deref_cached_cross_process() -> None:
+    mod_src = textwrap.dedent("""
+        def leaf_arith(a, b):
+            return (a * 3 + b) ^ (a - b)
+
+        def make_counter(start):
+            acc = start
+            def bump(delta):
+                nonlocal acc
+                acc = acc + delta
+                return acc
+            return bump
+
+        def drive_frameless(n):
+            bump = make_counter(10)
+            s = 0
+            for i in range(n):
+                s += leaf_arith(i, i + 1)
+                s += bump(i)
+            return s
+    """)
+
+    runner = textwrap.dedent("""
+        import json, sys, time
+        import paal
+        from paal import _rt
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.testing import wait_jit_idle
+
+        mod_dir, cache_dir, phase = sys.argv[1], sys.argv[2], sys.argv[3]
+        sys.path.insert(0, mod_dir)
+        import fl_mod
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase == 'reload'))
+        eng = register_engine(cfg, name='hir-fl-cc')
+        paal.install(engine='hir-fl-cc', threshold=4, direct_entries=True)
+        try:
+            rounds = 14 if phase == 'train' else 6
+            res = None
+            direct_bump = fl_mod.make_counter(0)
+            for _ in range(rounds):
+                # Warm leaf_arith and bump directly too so they compile to optimizing with frameless entries
+                # even when drive_frameless splices them.
+                for j in range(12):
+                    fl_mod.leaf_arith(j, j + 1)
+                    direct_bump(j)
+                res = fl_mod.drive_frameless(25)
+                assert wait_jit_idle(timeout=20.0)
+            fresh_bump = fl_mod.make_counter(0)
+            res = fl_mod.drive_frameless(25) + fl_mod.leaf_arith(7, 3) + fresh_bump(5) + fresh_bump(9)
+
+            # Inspect leaf_arith, bump (inner code of make_counter), and drive_frameless
+            bump_code = next(c for c in fl_mod.make_counter.__code__.co_consts if hasattr(c, 'co_code'))
+            info = {}
+            for name, code in (
+                ('leaf_arith', fl_mod.leaf_arith.__code__),
+                ('bump', bump_code),
+                ('drive_frameless', fl_mod.drive_frameless.__code__),
+            ):
+                md = paal.get_compiled_metadata(code) or {}
+                st = _rt.get_code_state(code)
+                info[name] = {
+                    'tier': md.get('tier'),
+                    'from_cache': bool(md.get('from_disk_cache')),
+                    'has_frameless': md.get('frameless_offset') is not None,
+                    'deopts': st.get('deopts', 0),
+                }
+            print('JSON_RESULT:' + json.dumps({
+                'res': res,
+                'info': info,
+                'stats': eng.stats.snapshot(),
+                'errors': eng._cache_errors,
+            }))
+        finally:
+            paal.uninstall()
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        mod_dir = f'{d}/mod'
+        cache_dir = f'{d}/cache'
+        import os  # noqa: PLC0415
+
+        os.makedirs(mod_dir)
+        with open(f'{mod_dir}/fl_mod.py', 'w', encoding='utf-8') as f:
+            f.write(mod_src)
+
+        def run(phase: str) -> dict:
+            p = subprocess.run(
+                [sys.executable, '-c', runner, mod_dir, cache_dir, phase],
+                capture_output=True, text=True, check=False, timeout=60,
+            )
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        assert not tr['errors']
+        assert tr['info']['leaf_arith']['has_frameless'] is True
+        assert tr['info']['bump']['has_frameless'] is True
+        assert tr['stats']['saved'] >= 3
+
+        rl = run('reload')
+        assert not rl['errors']
+        assert rl['res'] == tr['res']
+        assert rl['info']['leaf_arith']['from_cache'] is True
+        assert rl['info']['leaf_arith']['has_frameless'] is True
+        assert rl['info']['leaf_arith']['deopts'] == 0
+        assert rl['info']['bump']['from_cache'] is True
+        assert rl['info']['bump']['has_frameless'] is True
+        assert rl['info']['bump']['deopts'] == 0
+        assert rl['info']['drive_frameless']['from_cache'] is True
+        assert rl['info']['drive_frameless']['deopts'] == 0
+
+
+def test_ll_builtins_and_virtual_record_cached_cross_process() -> None:
+    mod_src = textwrap.dedent("""
+        import dataclasses as dc
+        import math
+
+        @dc.dataclass
+        class Pair:
+            a: int
+            b: float
+
+        def use_ll_builtins(xs, s):
+            ok_all = all(xs)
+            ok_any = any(xs)
+            tot = sum(xs, 10)
+            lo = min(xs)
+            hi = max(xs)
+            ys = list(xs)
+            ys.sort(key=lambda v: -v)
+            zs = sorted(xs, reverse=True)
+            mapped = list(map(lambda v: abs(v - 3), xs))
+            kept = list(filter(lambda v: v > 1, xs))
+            c = ord(s[0]) + len(chr(65 + (tot % 26)))
+            p = Pair(tot, math.sqrt(float(abs(tot))))
+            return (int(ok_all), int(ok_any), tot, lo, hi, ys[0], zs[0], sum(mapped), len(kept), c, int(p.a + p.b))
+    """)
+
+    runner = textwrap.dedent("""
+        import json, sys
+        import paal
+        from paal import _rt
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.testing import wait_jit_idle
+
+        mod_dir, cache_dir, phase = sys.argv[1], sys.argv[2], sys.argv[3]
+        sys.path.insert(0, mod_dir)
+        import ll_mod
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase == 'reload'))
+        eng = register_engine(cfg, name='hir-ll-cc')
+        paal.install(engine='hir-ll-cc', threshold=4, direct_entries=True, call_stats=True)
+        try:
+            xs = [4, 1, 5, 2, 3]
+            rounds = 16 if phase == 'train' else 6
+            res = None
+            for _ in range(rounds):
+                res = ll_mod.use_ll_builtins(xs, 'Hello')
+                assert wait_jit_idle(timeout=20.0)
+            res = ll_mod.use_ll_builtins(xs, 'Hello')
+            md = paal.get_compiled_metadata(ll_mod.use_ll_builtins.__code__) or {}
+            st = _rt.get_code_state(ll_mod.use_ll_builtins.__code__)
+            print('JSON_RESULT:' + json.dumps({
+                'res': list(res),
+                'tier': md.get('tier'),
+                'from_cache': bool(md.get('from_disk_cache')),
+                'deopts': st.get('deopts', 0),
+                'stats': eng.stats.snapshot(),
+                'errors': eng._cache_errors,
+            }))
+        finally:
+            paal.uninstall()
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        mod_dir = f'{d}/mod'
+        cache_dir = f'{d}/cache'
+        import os  # noqa: PLC0415
+
+        os.makedirs(mod_dir)
+        with open(f'{mod_dir}/ll_mod.py', 'w', encoding='utf-8') as f:
+            f.write(mod_src)
+
+        def run(phase: str) -> dict:
+            p = subprocess.run(
+                [sys.executable, '-c', runner, mod_dir, cache_dir, phase],
+                capture_output=True, text=True, check=False, timeout=60,
+            )
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        assert not tr['errors']
+        assert tr['tier'] == 'optimizing'
+        assert tr['stats']['saved'] >= 1
+
+        rl = run('reload')
+        assert not rl['errors']
+        assert rl['res'] == tr['res']
+        assert rl['from_cache'] is True
+        assert rl['deopts'] == 0
+
+
+def test_ll_stubs_disk_cached_zero_qbe_reload() -> None:
+    """Verify `paal/ll` stubs persist to `<epoch>/ll_<arch>/*.pcc` and cold-reload in Process 2 with 0 QBE calls."""
+
+    script = textwrap.dedent("""
+        import json, os, sys
+        from paal import _rt
+        from paal.hir.vault import CachingSymbolTable, DiskCacheStore
+        from paal.ll.stubs import ensure_loaded
+        from paal.qbe import driver as _qd
+        from paal.targets import get_native_target
+
+        cache_dir, phase = sys.argv[1], sys.argv[2]
+        qbe_calls = [0]
+        orig_build = _qd.Driver.build
+        def count_build(self, *a, **kw):
+            qbe_calls[0] += 1
+            return orig_build(self, *a, **kw)
+        _qd.Driver.build = count_build
+
+        reg = ensure_loaded()
+        sample = [
+            'paal_int_arith',
+            'paal_int_bitop',
+            'paal_isinstance',
+            'paal_getattr_site',
+            'll_close_sr_if_nofin',
+            'll_decref_fast',
+            'paal_builtin_all',
+            'paal_builtin_list_sort',
+            'paal_new_dataclass',
+            'paal_send',
+        ]
+        store = DiskCacheStore(cache_dir)
+        tgt = get_native_target()
+        h = CachingSymbolTable(_rt.get_helper_addrs(), store=store, target=tgt, read_only=(phase == 'reload'))
+        addrs = {n: h[n] for n in sample}
+        ll_dir = os.path.join(store.epoch_dir, f'll_{tgt.arch}')
+        n_files = len(os.listdir(ll_dir)) if os.path.isdir(ll_dir) else 0
+        print('JSON_RESULT:' + json.dumps({
+            'all_nonzero': all(v > 0 for v in addrs.values()),
+            'qbe_calls': qbe_calls[0],
+            'n_files': n_files,
+        }))
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        def run(phase: str) -> dict:
+            p = subprocess.run(
+                [sys.executable, '-c', script, d, phase],
+                capture_output=True, text=True, check=False, timeout=60,
+            )
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        assert tr['all_nonzero'] is True
+        assert tr['n_files'] >= 10
+        assert tr['qbe_calls'] >= 10
+
+        rl = run('reload')
+        assert rl['all_nonzero'] is True
+        assert rl['qbe_calls'] == 0, f'expected 0 QBE calls on ll stub reload, got {rl}'

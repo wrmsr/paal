@@ -43,7 +43,7 @@ def _warm_all():
 _DET_SCRIPT = _WARM_SNIPPET + textwrap.dedent("""
 import hashlib, json, sys, time
 import paal, paal.runtime
-from x.codecache import CacheConfig, register_engine, code_key_hex
+from paal.hir.vault import CacheConfig, register_engine, code_key_hex
 
 cache_dir = sys.argv[1]
 shift = int(sys.argv[2])
@@ -52,7 +52,7 @@ if shift:
     for d in _dummies:
         paal._rt.type_version(d)
 
-from x.codecache.tests import _fixtures
+from paal.hir.vault.tests import _fixtures
 
 cfg = CacheConfig(cache_dir=cache_dir)
 eng = register_engine(cfg, name="hir-det")
@@ -97,8 +97,8 @@ def test_two_process_bit_identical_text() -> None:
 _MUTATION_SCRIPT = _WARM_SNIPPET + textwrap.dedent("""
 import sys, time
 import paal, paal.runtime
-from x.codecache import CacheConfig, register_engine, preload_modules
-from x.codecache.tests import _fixtures
+from paal.hir.vault import CacheConfig, register_engine, preload_modules
+from paal.hir.vault.tests import _fixtures
 
 cache_dir = sys.argv[1]
 phase = sys.argv[2]
@@ -111,7 +111,7 @@ try:
         _warm_all()
         assert eng.stats.saved >= 15, eng.stats.snapshot()
     else:
-        preload_modules(eng, ("x.codecache.tests._fixtures",))
+        preload_modules(eng, ("paal.hir.vault.tests._fixtures",))
         md = paal.get_compiled_metadata(_fixtures.fn_mutate_dep_target.__code__)
         assert md is not None and md.get("from_disk_cache") is True
 
@@ -172,7 +172,7 @@ def test_post_reload_mutations_deopt_cleanly() -> None:
 _SWAP_LAYOUT_SCRIPT = textwrap.dedent("""
 import json, sys, time
 import paal, paal.runtime
-from x.codecache import CacheConfig, register_engine
+from paal.hir.vault import CacheConfig, register_engine
 
 cache_dir = sys.argv[1]
 shifted = int(sys.argv[2])
@@ -273,8 +273,8 @@ def test_shifted_field_layout_rejected_safely() -> None:
 _LEAK_SCRIPT = _WARM_SNIPPET + textwrap.dedent("""
 import gc, sys, time
 import paal, paal.runtime
-from x.codecache import CacheConfig, register_engine, preload_modules
-from x.codecache.tests import _fixtures
+from paal.hir.vault import CacheConfig, register_engine, preload_modules
+from paal.hir.vault.tests import _fixtures
 
 cache_dir = sys.argv[1]
 phase = sys.argv[2]
@@ -286,7 +286,7 @@ try:
     if phase == "train":
         _warm_all()
     else:
-        preload_modules(eng, ("x.codecache.tests._fixtures",))
+        preload_modules(eng, ("paal.hir.vault.tests._fixtures",))
         assert eng.stats.preloaded >= 15, eng.stats.snapshot()
         # Warm up and drain any lazy background compiles before measuring steady-state block delta!
         for _ in range(4):
@@ -390,8 +390,8 @@ def test_arm64_relocatable_compile_and_patch() -> None:
 _STRESS_WORKER = textwrap.dedent("""
 import sys, time
 import paal, paal.runtime
-from x.codecache import CacheConfig, register_engine
-from x.codecache.tests import _fixtures
+from paal.hir.vault import CacheConfig, register_engine
+from paal.hir.vault.tests import _fixtures
 
 cache_dir = sys.argv[1]
 wid = int(sys.argv[2])

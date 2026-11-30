@@ -105,6 +105,13 @@ class FloatBitsSlot(PatchSlot):
 
 
 @dc.dataclass(frozen=True, slots=True)
+class CStrSlot(PatchSlot):
+    """Address of a pinned NUL-terminated UTF-8 C string buffer constructed via `paal.ll.compiler._pin_cstr`."""
+
+    text: str
+
+
+@dc.dataclass(frozen=True, slots=True)
 class CodeStateSlot(PatchSlot):
     """`_rt.code_state_addr(resolve(code_ref))`."""
 
@@ -271,6 +278,22 @@ class HirMetadataSpec:
     big_int_sites: tuple[int, ...]
     managed_dict_sites: tuple[int, ...]
     reprofilable_sites: tuple[tuple[int, str], ...]
+    bitop_int_sites: tuple[int, ...] = ()
+
+
+@dc.dataclass(frozen=True, slots=True)
+class FramelessPart:
+    """Relocatable secondary register-passing `fast_frameless_entry` body bundled inside a `CachedArtifact`."""
+
+    text_bytes: bytes
+    pt_offset: int
+    patch_slots: tuple[PatchSlot, ...]
+    arm64_relocs: tuple[Arm64RelocSpec, ...]
+    site_words: tuple[SiteWordsSpec, ...]
+    body_cells: tuple[BodyCellSpec, ...]
+    dep_globals: tuple[DepGlobalSpec, ...]
+    dep_types: tuple[DepTypeSpec, ...]
+    dep_funcs: tuple[DepFuncSpec, ...]
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -294,6 +317,7 @@ class CachedArtifact:
     pin_refs: tuple[ObjRef, ...]
     hir_meta: HirMetadataSpec
     watch_dicts_refs: tuple[ObjRef, ObjRef] | None = None
+    frameless: FramelessPart | None = None
 
 
 ##
@@ -320,6 +344,7 @@ _DC_CLASSES: tuple[type, ...] = (
     RecordSpec,
     Arm64RelocSpec,
     HirMetadataSpec,
+    FramelessPart,
     CachedArtifact,
     # ObjRef subclasses
     CodeSelfRef,
@@ -349,6 +374,7 @@ _DC_CLASSES: tuple[type, ...] = (
     RuntimeAddrSlot,
     ObjAddrSlot,
     FloatBitsSlot,
+    CStrSlot,
     CodeStateSlot,
     TypeVersionSlot,
     KeysVersionSlot,

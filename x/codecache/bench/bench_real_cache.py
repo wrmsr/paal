@@ -63,7 +63,7 @@ PRELOAD_PKGS = (
 
 if mode != "cpython":
     import paal, paal.runtime
-    from x.codecache import CacheConfig, register_engine, preload_modules
+    from paal.hir.vault import CacheConfig, register_engine, preload_modules
     if mode == "stock-hir":
         t0 = time.perf_counter()
         paal.install(engine="hir", threshold=threshold, compile_workers=workers)

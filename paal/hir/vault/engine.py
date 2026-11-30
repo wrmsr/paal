@@ -82,7 +82,7 @@ class CacheConfig:
     min_compile_seconds: float = 0.0
     # Optional custom epoch override (for tests).
     epoch: str | None = None
-    # Offload relocatable QBE+ASM compilation to per-thread subprocess workers (`x.codecache.worker`).
+    # Offload relocatable QBE+ASM compilation to per-thread subprocess workers (`paal.hir.vault.worker`).
     use_reloc_worker: bool = False
     # If `use_reloc_worker=True`, preload cached `paal.{qbe,asm}` inside worker subprocesses at worker boot!
     worker_preload_cache: bool = False
@@ -245,22 +245,27 @@ class CachingHirEngine(HirEngine):
                     target=tgt,
                     verify_epoch=(self.config.epoch is None),
                     expected_digest=digest,
+                    cache_store=self.store,
+                    read_only=self.config.read_only,
                 )
             except LoadError as e:
                 last_err = str(e)
                 continue
 
             md = loaded.metadata
-            landed = _rt.get_code_state(code)
-            md['deopts_at_compile'] = landed['deopts']
-            md['deopt_sites_at_compile'] = dict(landed['deopt_sites'])
             md['counts_at_compile'] = {}
             md['compile_seconds'] = time.perf_counter() - t0
 
             watched = runtime.runs_under_monitoring(code) if runtime is not None else False
             _rt.attach_code(code, loaded.mem, 0, md, 0, watched)
+            landed = _rt.get_code_state(code)
+            md['deopts_at_compile'] = landed['deopts']
+            md['deopt_sites_at_compile'] = dict(landed['deopt_sites'])
+            md['native_calls_at_compile'] = landed['native_calls']
             if want_de and not watched and has_direct_entry(code):
                 _rt.set_direct_entry(code, known_stub)
+                if (fl_off := md.get('frameless_offset')) is not None:
+                    _rt.set_frameless_entry(code, loaded.mem.addr + fl_off)
             if runtime is not None:
                 runtime.engine_compiled(code, md, optimizing=True)
             dt = time.perf_counter() - t0
@@ -380,6 +385,7 @@ class CachingHirEngine(HirEngine):
         profile = RecordedProfile(store, resolve_code=runtime.resolve_code)
 
         callees: dict[types.CodeType, ProfileStore] = {}
+        callee_big_ints: dict[types.CodeType, tuple[int, ...]] = {}
         waited_for: set[types.CodeType] = set()
 
         def spliced_profile(callee: types.CodeType) -> ta.Any:
@@ -390,7 +396,10 @@ class CachingHirEngine(HirEngine):
                     waited_for.add(callee)
                 return None
             callees[callee] = theirs
-            return RecordedProfile(theirs, resolve_code=runtime.resolve_code)
+            c_big = frozenset(md.get('big_int_sites', ())) if md is not None else frozenset()
+            if c_big:
+                callee_big_ints[callee] = tuple(sorted(c_big))
+            return RecordedProfile(theirs, resolve_code=runtime.resolve_code, big_ints=c_big)
 
         from paal.hir.lifting.tracking import SplicedSites  # noqa: PLC0415
 
@@ -426,6 +435,8 @@ class CachingHirEngine(HirEngine):
                 settled=plan.settled,
                 use_deps=plan.use_deps,
                 reloc_worker=self._worker_pool,
+                cache_store=self.store,
+                read_only=self.config.read_only,
             )
             if self.config.epoch is not None:
                 artifact = dc.replace(artifact, epoch=self.config.epoch)
@@ -437,6 +448,8 @@ class CachingHirEngine(HirEngine):
                 direct_entries=self.direct_entries,
                 profile_store=store,
                 verify_epoch=(self.config.epoch is None),
+                cache_store=self.store,
+                read_only=self.config.read_only,
             )
         except UncacheableError as e:
             self._record_uncacheable(e.reason)
@@ -472,13 +485,11 @@ class CachingHirEngine(HirEngine):
         md['relocatable_compile'] = True
         md['compile_seconds'] = elapsed
         md['callee_profiles'] = callees
+        md['callee_big_ints'] = callee_big_ints
         md['site_plans'] = site_plans
         md['retiers'] = plan.retiers
         md['storms'] = plan.storms
         md['dep_invalidations'] = plan.dep_invalidations
-        landed = _rt.get_code_state(code)
-        md['deopts_at_compile'] = landed['deopts']
-        md['deopt_sites_at_compile'] = dict(landed['deopt_sites'])
         md['counts_at_compile'] = {}
 
         self.by_tier[tier.name] = self.by_tier.get(tier.name, 0) + 1
@@ -488,11 +499,17 @@ class CachingHirEngine(HirEngine):
         from paal.hir.runtime.engine import MAX_RETIERS  # noqa: PLC0415
         from paal.hir.runtime.engine import RETIER_AFTER  # noqa: PLC0415
 
-        again = RETIER_AFTER if (md.get('held_back') and plan.retiers < MAX_RETIERS) else 0
+        again = RETIER_AFTER if (md.get('held_back') and plan.retiers < MAX_RETIERS and not waited_for) else 0
         watched = runtime.runs_under_monitoring(code)
         _rt.attach_code(code, loaded.mem, 0, md, again, watched)
+        landed = _rt.get_code_state(code)
+        md['deopts_at_compile'] = landed['deopts']
+        md['deopt_sites_at_compile'] = dict(landed['deopt_sites'])
+        md['native_calls_at_compile'] = landed['native_calls']
         if self.direct_entries and not again and not watched and has_direct_entry(code):
             _rt.set_direct_entry(code, entry_stubs(SymbolTable(_rt.get_helper_addrs()), get_native_target()).known)
+            if (fl_off := md.get('frameless_offset')) is not None:
+                _rt.set_frameless_entry(code, loaded.mem.addr + fl_off)
 
         # Wake any callers waiting on this callee (exact same logic as HirEngine._compile).
         wake_self = False
@@ -539,6 +556,8 @@ class CachingHirEngine(HirEngine):
                 settled=bool(md.get('settled', True)),
                 use_deps=bool(md.get('use_deps', True)),
                 reloc_worker=self._worker_pool,
+                cache_store=self.store,
+                read_only=self.config.read_only,
             )
             if self.config.epoch is not None:
                 artifact = dc.replace(artifact, epoch=self.config.epoch)
@@ -588,7 +607,7 @@ def register_engine(config: CacheConfig, *, name: str = 'hir-cached') -> Caching
     """
 
     eng = CachingHirEngine(config)
-    _paal_engines._ENGINES[name] = 'x.codecache.engine:CachingHirEngine'  # noqa: SLF001
+    _paal_engines._ENGINES[name] = 'paal.hir.vault.engine:CachingHirEngine'  # noqa: SLF001
     _paal_engines._MADE[name] = eng  # noqa: SLF001
     return eng
 
@@ -750,7 +769,7 @@ def preload_modules(
         from paal import runtime as _paal_runtime  # noqa: PLC0415
 
         runtime = _paal_runtime._RUNTIME  # noqa: SLF001
-    # Disable JIT hook on the calling thread while preloading so x/codecache's own decoder/validator
+    # Disable JIT hook on the calling thread while preloading so paal/hir/vault's own decoder/validator
     # functions do not flood the compile queue during boot-time preload!
     _rt.set_thread_disabled(True)
     try:
@@ -760,9 +779,9 @@ def preload_modules(
         stubs_from_cache = False
         if engine.direct_entries:
             _, stubs_from_cache = ensure_cached_entry_stubs(engine.store, target=tgt, read_only=engine.config.read_only)
-            _build_live_helpers(tgt, direct_entries=True)
+            _build_live_helpers(tgt, direct_entries=True, store=engine.store, read_only=engine.config.read_only)
         else:
-            _build_live_helpers(tgt, direct_entries=False)
+            _build_live_helpers(tgt, direct_entries=False, store=engine.store, read_only=engine.config.read_only)
 
         pairs = collect_module_codes(module_prefixes, warm_dataclasses=warm_dataclasses)
         cached_keys = set(engine.store.list_code_keys())

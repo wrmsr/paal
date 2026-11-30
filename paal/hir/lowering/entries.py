@@ -237,7 +237,7 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
         function = b.and_(function_ref, ~lay.stackref_tag_bits)
         extra = b.load(b.add(b.load(b.add(function, obj.function_code_offset)), lay.code_extra_offset))
         must(b.cmp('cnel', extra, 0, ty=Ty.W))
-        must(b.cmp('csgtl', b.load(b.add(extra, lay.code_extra_size_offset)), lay.code_extra_index, ty=Ty.W))
+        must(b.cmp('cugtl', b.load(b.add(extra, lay.code_extra_size_offset)), lay.code_extra_index, ty=Ty.W))
         state = b.load(b.add(extra, lay.code_extra_entries_offset + lay.code_extra_index * 8))
         must(b.cmp('cnel', state, 0, ty=Ty.W))
     elif vec:
@@ -258,7 +258,7 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
         function = b.load(func_home)
         extra = b.load(b.add(b.load(b.add(function, obj.function_code_offset)), lay.code_extra_offset))
         must(b.cmp('cnel', extra, 0, ty=Ty.W))
-        must(b.cmp('csgtl', b.load(b.add(extra, lay.code_extra_size_offset)), lay.code_extra_index, ty=Ty.W))
+        must(b.cmp('cugtl', b.load(b.add(extra, lay.code_extra_size_offset)), lay.code_extra_index, ty=Ty.W))
         state = b.load(b.add(extra, lay.code_extra_entries_offset + lay.code_extra_index * 8))
         must(b.cmp('cnel', state, 0, ty=Ty.W))
     else:
@@ -568,27 +568,33 @@ def stubs(helpers: ta.Mapping[str, int], target: Target) -> Stubs:
     """The process's entries and stubs, made at the first call. `helpers`: the runtime's own functions, by name."""
 
     with _STUBS_LOCK:
-        if not _STUBS:
-            parts = [
-                _direct_entry(helpers, target, mode='known'),
-                _direct_entry(helpers, target, mode='found'),
-                _direct_entry(helpers, target, mode='bound'),
-                _direct_entry(helpers, target, mode='vec'),
-                _for_iter_stub(helpers, target),
-                _send_stub(helpers, target),
-            ]
-            starts = []
-            size = 0
-            for part in parts:
-                size = -(-size // 64) * 64  # (each on a cache line of its own)
-                starts.append(size)
-                size += len(part)
-            mem = _rt.CodeMemory(size)
-            for start, part in zip(starts, parts):
-                mem.write(start, part)
-            mem.make_executable()
-            _STUBS.append(Stubs(mem, *(mem.addr + start for start in starts)))
-        return _STUBS[0]
+        if _STUBS:
+            return _STUBS[0]
+        lay = layout()
+        parts = [
+            _direct_entry(helpers, target, mode='known'),
+            _direct_entry(helpers, target, mode='found'),
+            _direct_entry(helpers, target, mode='bound'),
+            _direct_entry(helpers, target, mode='vec'),
+            _for_iter_stub(helpers, target),
+            _send_stub(helpers, target),
+        ]
+        starts = []
+        size = 0
+        for part in parts:
+            size = -(-size // 64) * 64  # (each on a cache line of its own)
+            starts.append(size)
+            size += len(part)
+        mem = _rt.CodeMemory(size)
+        for start, part in zip(starts, parts):
+            mem.write(start, part)
+        mem.make_executable()
+        built = Stubs(mem, *(mem.addr + start for start in starts))
+        # Do not cache stubs built before `paal.install()` reserves a co_extra index: otherwise every future install
+        # session would inherit stubs with `code_extra_index == -1` baked into their machine code.
+        if lay.code_extra_index < (1 << 63):
+            _STUBS.append(built)
+        return built
 
 
 class _Stub:
@@ -613,7 +619,7 @@ class _Stub:
         b, lay = self.b, layout()
         extra = b.load(b.add(code, lay.code_extra_offset))
         self.must(b.cmp('cnel', extra, 0, ty=Ty.W))
-        self.must(b.cmp('csgtl', b.load(b.add(extra, lay.code_extra_size_offset)), lay.code_extra_index, ty=Ty.W))
+        self.must(b.cmp('cugtl', b.load(b.add(extra, lay.code_extra_size_offset)), lay.code_extra_index, ty=Ty.W))
         state = b.load(b.add(extra, lay.code_extra_entries_offset + lay.code_extra_index * 8))
         self.must(b.cmp('cnel', state, 0, ty=Ty.W))
         return state

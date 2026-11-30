@@ -74,6 +74,82 @@ class ProfileStore:
             arr_ty = ctypes.c_uint64 * have.n
         return tuple(arr_ty.from_address(have.addr))
 
+    def address_and_count(self, probe: str, offset: int) -> tuple[int, int]:
+        """The native address and word count of `(probe, offset)` if already allocated, else `(0, 0)`."""
+
+        with self._lock:
+            have = self._index.get((probe, offset))
+        return (have.addr, have.n) if have is not None else (0, 0)
+
+    def merge_miss(self, miss_store: ProfileStore, probe: str, offset: int) -> bool:
+        """
+        Merge cold-path guard-miss observations for `(probe, offset)` from `miss_store` into this store.
+        Returns `True` iff this store's words actually changed.
+        """
+
+        missed = miss_store.read(probe, offset)
+        if not missed or not any(missed):
+            return False
+        n = len(missed)
+        dst_addr = self.words(probe, offset, n)
+        arr_ty = _UINT64_ARRAYS.get(n)
+        if arr_ty is None:
+            arr_ty = ctypes.c_uint64 * n
+        dst = arr_ty.from_address(dst_addr)
+        before = tuple(dst)
+        if probe == 'receivers' and n == 6:
+            cur = list(before)
+            for w in missed:
+                if w == 0:
+                    continue
+                if w == 1:  # SEVERAL
+                    cur[5] = 1
+                    break
+                if w in cur:
+                    continue
+                for i in range(6):
+                    if cur[i] == 0:
+                        cur[i] = w
+                        break
+                    if cur[i] == 1:
+                        break
+                else:
+                    cur[5] = 1
+            after = tuple(cur)
+        elif probe == 'operand_types':
+            int_addr = id(int)
+            float_addr = id(float)
+            cur = list(before)
+            for i in range(n):
+                m = missed[i]
+                c = cur[i]
+                if m == 0 or m == c or c == 1:
+                    continue
+                if c == 0:
+                    cur[i] = m
+                elif m == 1:
+                    cur[i] = 1
+                elif c == 5:  # BIG_INT
+                    cur[i] = 5 if m in (int_addr, 5) else 1
+                elif m == 5:  # BIG_INT
+                    cur[i] = 5 if c in (int_addr, 5) else 1
+                elif c == 3:  # NUMBER (int | float)
+                    cur[i] = 3 if m in (int_addr, float_addr, 3) else 1
+                elif m == 3:
+                    cur[i] = 3 if c in (int_addr, float_addr, 3) else 1
+                elif {c, m} == {int_addr, float_addr}:
+                    cur[i] = 3
+                else:
+                    cur[i] = 1
+            after = tuple(cur)
+        else:
+            return False
+        if after == before:
+            return False
+        for i, v in enumerate(after):
+            dst[i] = v
+        return True
+
     def offsets(self, probe: str) -> list[int]:
         """The instructions `probe` has words for."""
 

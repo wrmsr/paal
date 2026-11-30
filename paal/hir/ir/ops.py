@@ -341,11 +341,15 @@ class LoadField(Op):
     cold_instr: DecodedInstr | None = None
     cold_method_form: bool = False
     cold_next_offset: int = -1
+    # Class-default read with managed-dict fallback (`offset == 0`): when inline values are valid and shared keys
+    # still match `keys_version`, returns `default`; when materialized (`valid == 0`), probes `__dict__` with `default`.
+    keys_version: int = 0
+    cls: type | None = None
     rep: Rep | None = Rep.REF
 
     def attrs(self) -> str:
         return (
-            f'+{self.offset}' +
+            (f'keys@{self.keys_version} .{self.attr}' if self.keys_version else f'+{self.offset}') +
             (' managed' if self.managed_dict else '') +
             (f' or {describe(self.default)}' if self.has_default else '') +
             (f' or getattr .{self.cold_attr}' if self.cold_attr else '') +

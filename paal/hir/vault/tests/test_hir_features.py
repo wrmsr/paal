@@ -25,7 +25,7 @@ from . import _fixtures
 _RUNNER = textwrap.dedent("""
 import json, sys, time
 import paal, paal.runtime
-from x.codecache import CacheConfig, register_engine, preload_modules
+from paal.hir.vault import CacheConfig, register_engine, preload_modules
 
 cache_dir = sys.argv[1]
 phase = sys.argv[2]
@@ -37,7 +37,7 @@ if phase == "reload":
     for d in _dummies:
         paal._rt.type_version(d)
 
-from x.codecache.tests import _fixtures
+from paal.hir.vault.tests import _fixtures
 
 cfg = CacheConfig(cache_dir=cache_dir)
 eng = register_engine(cfg, name="hir-cached-matrix")
@@ -64,7 +64,7 @@ try:
         paal.disable_code(_fixtures.run_all_workloads)
     preload_info = None
     if phase == "reload" and mode == "preload":
-        preload_info = preload_modules(eng, ("x.codecache.tests._fixtures",))
+        preload_info = preload_modules(eng, ("paal.hir.vault.tests._fixtures",))
 
     last = None
     if phase == "train":
@@ -179,7 +179,15 @@ def test_cross_process_full_hir_matrix(mode: str) -> None:
         # offset 2 on every call identically in stock `HirEngine`).
         expected_deopt_funcs = {'fn_own_dict_and_delete', 'fn_spliced_exception', 'fn_globals_and_module'}
         cached_funcs = [name for name, info in reload['funcs'].items() if info['from_cache']]
-        assert len(cached_funcs) >= 15, f'cached_funcs={cached_funcs}, funcs={reload["funcs"]}'
+        # In `call_stats` mode, `early_storm` (24 deopts at >=75% rate) triggers in-process recompile on the
+        # 3 intentional-deopt fixtures during the 35-call reload loop after they hit the disk cache (`hits >= 15`).
+        non_deopt_workloads = {f.__name__ for f in _fixtures.ALL_WORKLOAD_FUNCS} - expected_deopt_funcs
+        assert non_deopt_workloads.issubset(set(cached_funcs)), (
+            f'missing={non_deopt_workloads - set(cached_funcs)}, funcs={reload["funcs"]}'
+        )
+        assert len(cached_funcs) >= (14 if mode == 'call_stats' else 15), (
+            f'cached_funcs={cached_funcs}, funcs={reload["funcs"]}'
+        )
         if mode == 'call_stats':
             for name in cached_funcs:
                 assert reload['funcs'][name]['native_calls'] > 0, f'{name} never ran native!'

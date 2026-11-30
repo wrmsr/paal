@@ -351,3 +351,29 @@ def test_a_new_kind_of_profiling_is_one_class(monkeypatch) -> None:
         # ... and alone
         alone = record(looped, [(4,)], probes=[probes.the(Trips)], calls=1)
         assert alone.read(Trips, back) == 4 and alone.store.offsets('operand_types') == []
+
+
+def test_big_int_operand_profiling() -> None:
+    """`OperandTypes` tags >= 2**60 (3+ digit) ints as `BIG_INT` while keeping 32-bit ints compact."""
+
+    def mask_and(a, b):
+        return a & b
+
+    at, = _offsets(mask_and, 'BINARY_OP')
+    with hir_session():
+        # 32-bit unsigned ints (2 digits, < 2**59) stay compact (big_int=False)
+        p_small = record(mask_and, [(0xFFFF_FFFF, 0x1234_5678), (42, 7)])
+        assert p_small.operand_types(at) == (int, int)
+        assert not p_small.operand_big_int(at)
+        # 64-bit masks (3 digits, >= 2**60) immediately upgrade to big_int=True
+        p_big = record(mask_and, [(42, 7), ((1 << 64) - 1, 0xFF)])
+        assert p_big.operand_types(at) == (int, int)
+        assert p_big.operand_big_int(at)
+        # Transitioning big_int -> float still merges into NUMBER (not SEVERAL)
+
+        def add_num(a, b):
+            return a + b
+
+        at_add, = _offsets(add_num, 'BINARY_OP')
+        p_num = record(add_num, [((1 << 64) - 1, 1), (1.5, 2)])
+        assert p_num.operand_numbers(at_add) == (True, False)
