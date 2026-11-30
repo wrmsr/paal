@@ -199,10 +199,28 @@ def _ops(fn) -> str:
 
 
 def test_a_method_call_is_its_body() -> None:
+    # Fresh class and functions of their own: `test_matches_the_interpreter` feeds float `Item(2.5, 2)` into the
+    # module-level `Item.total`, and if `Item.total` records that under load its profile becomes polymorphic
+    # `int | float` (legitimately emitting `BoxInt`/`BoxFloat` at the join).
+    @dc.dataclass(frozen=True)
+    class _Item:
+        qty: ta.Any
+        price: ta.Any
+
+        def total(self):
+            return self.qty * self.price
+
+    def _sum_totals(xs):
+        s = 0
+        for x in xs:
+            s += x.total()
+        return s
+
+    items = [_Item(i % 7 + 1, i % 5 + 2) for i in range(40)]
     with hir_session():
-        _prewarm()
-        drive(sum_totals, [(_ITEMS,)])
-        text = _ops(sum_totals)
+        drive(_Item.total, [(items[0],)])
+        drive(_sum_totals, [(items,)])
+        text = _ops(_sum_totals)
         # the read of the method, the call and the callee's two reads: guards and loads, and nothing made
         assert 'LOAD_ATTR' not in text and ' CALL ' not in text, text
         assert text.count('LoadField') == 2 and 'GuardFunction' in text, text
