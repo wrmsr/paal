@@ -27,8 +27,9 @@ def lookups(table, keys):
     for k in keys:
         try:
             found = found + table[k]
-        except KeyError:
-            missed = missed + 1
+        except KeyError as err:
+            if err is not None:
+                missed = missed + 1
     return found, missed
 
 

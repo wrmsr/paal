@@ -35,6 +35,7 @@ from ..ir.graphs import Graph
 from ..ir.graphs import Jump
 from ..ir.graphs import Leave
 from ..ir.graphs import Return
+from ..ir.graphs import Send
 from ..ir.graphs import dominators
 from ..ir.ops import AllocInstance
 from ..ir.ops import BackEdge
@@ -895,6 +896,7 @@ def _cache_loop_scalar_fields(graph: Graph) -> bool:
                             dom_unbox_by_field[(b, _strip_dup(op.args[0]), op.offset, type(uop))] = uop
                             break
 
+        split_orig: dict[Block, Block] = {}
         for (base_obj, off), load_list in loads_by_key.items():
             st_list = stores_by_off.get(off)
             if not st_list:
@@ -962,7 +964,44 @@ def _cache_loop_scalar_fields(graph: Graph) -> bool:
             where[u0] = pre
             where[cl0] = pre
 
+            def _split_critical_preds(blk: Block) -> None:
+                for pi, p in enumerate(list(blk.preds)):
+                    if len(p.successors()) <= 1:
+                        continue
+                    t = p.term
+                    edge = graph.new_block('edge')
+                    edge.loop = blk.loop
+                    edge.preds = [p]
+                    edge.term = Jump(target=blk)
+                    if isinstance(t, Branch):
+                        if t.then is blk:
+                            t.then = edge
+                        elif t.orelse is blk:
+                            t.orelse = edge
+                        else:
+                            continue
+                    elif isinstance(t, ForIter):
+                        if t.body is blk:
+                            t.body = edge
+                        elif t.exhausted is blk:
+                            t.exhausted = edge
+                        else:
+                            continue
+                    elif isinstance(t, Send):
+                        if t.finished is blk:
+                            t.finished = edge
+                        elif t.yielded is blk:
+                            t.yielded = edge
+                        else:
+                            continue
+                    else:
+                        continue
+                    blk.preds[pi] = edge
+                    split_orig[edge] = split_orig.get(p, p)
+
             # Thread SSA value through `body_rpo`!
+            out_val: dict[Block, Value] = {}
+            _split_critical_preds(header)
             hdr_phi = ta.cast(Phi, graph.add(Phi(incoming=[], rep=want_rep)))
             header.phis.append(hdr_phi)
             where[hdr_phi] = header
@@ -972,16 +1011,17 @@ def _cache_loop_scalar_fields(graph: Graph) -> bool:
             }
             del_ops: set[Op] = set()
             repl: dict[Value, Value] = {}
-            out_val: dict[Block, Value] = {}
 
             for b in body_rpo:
                 if b is header:
                     cur_v: Value = hdr_phi
                 else:
-                    inc_vs = [out_val[p] for p in b.preds]
+                    inc_vs = [out_val[split_orig.get(p, p)] for p in b.preds]
                     if all(v is inc_vs[0] for v in inc_vs):
                         cur_v = inc_vs[0]
                     else:
+                        _split_critical_preds(b)
+                        inc_vs = [out_val[split_orig.get(p, p)] for p in b.preds]
                         m_phi = ta.cast(Phi, graph.add(Phi(incoming=inc_vs, rep=want_rep)))
                         b.phis.append(m_phi)
                         where[m_phi] = b
@@ -1012,7 +1052,7 @@ def _cache_loop_scalar_fields(graph: Graph) -> bool:
                 b.ops = new_ops
                 out_val[b] = cur_v
 
-            hdr_phi.incoming = [u0 if p is pre else out_val[p] for p in header.preds]
+            hdr_phi.incoming = [u0 if p is pre else out_val[split_orig.get(p, p)] for p in header.preds]
             for be in back_edges:
                 be.deopt_on_pending = True
             graph.replace(repl)

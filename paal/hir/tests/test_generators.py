@@ -575,6 +575,16 @@ def _gx_all_pos(xs):
     return all(x > 0 for x in xs)
 
 
+class _GxItem:
+    def __init__(self, kind, val):
+        self.kind = kind
+        self.val = val
+
+
+def _gx_any_short_circuit_diamond(xs):
+    return any(a.kind != 1 and (a.kind != 2 or a.val < 3) for a in xs)
+
+
 def test_local_closure_splicing_and_genexpr_fusion() -> None:
     check(
         _local_closure_sum,
@@ -621,6 +631,11 @@ def test_local_closure_splicing_and_genexpr_fusion() -> None:
         [([1, 2, 3, 4],), ([1, 0, 3],)],
         [([],), ((1, 2, 3),), ((1, -1),), ([1, 'a'],)],
     )
+    check(
+        _gx_any_short_circuit_diamond,
+        [([_GxItem(1, 5), _GxItem(2, 5), _GxItem(3, 1)],), ([_GxItem(1, 5), _GxItem(2, 5)],)],
+        [([],), ([_GxItem(2, 1)],), ([_GxItem(1, 0)],), ([_GxItem(3, 9)],)],
+    )
     with hir_session(direct_entries=True):
         drive(_local_closure_sum, [(50, 3)])
         assert 'Call ' not in graph_of(_local_closure_sum)
@@ -634,3 +649,5 @@ def test_local_closure_splicing_and_genexpr_fusion() -> None:
         assert 'FOR_ITER' not in graph_of(_gx_any_gt)
         drive(_gx_all_pos, [([1, 2, 3, 4],)])
         assert 'FOR_ITER' not in graph_of(_gx_all_pos)
+        drive(_gx_any_short_circuit_diamond, [([_GxItem(1, 5), _GxItem(2, 5), _GxItem(3, 1)],)])
+        assert 'FOR_ITER' not in graph_of(_gx_any_short_circuit_diamond)

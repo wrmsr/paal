@@ -202,7 +202,7 @@ def test_property_setter_bytes_enum_classval_classmethod_and_setattr() -> None:
 
         drive(dict_items_sum, [({'a': 1, 'b': 2},)])
         g_di = graph_of(dict_items_sum)
-        assert 'GetIter' in g_di, g_di
+        assert 'VirtualDictIter' in g_di and 'DictIterVal' in g_di, g_di
 
         drive(make_frozen_standalone, [(1, 2), (3, 4)], until=_FrozenBox.__init__)
         g_init = graph_of(_FrozenBox.__init__)

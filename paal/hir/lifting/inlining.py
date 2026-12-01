@@ -260,7 +260,7 @@ class Inliner:
         cal = self._lf.profile.read(Callees, instr.offset)
         if cal is None:
             return False
-        if cal.kind == 'poly' and self._lf.inline is None and not kwnames:
+        if cal.kind == 'poly' and self._lf.inline is None and not kwnames and not isinstance(callee, Phi):
             return self._call_poly_profiled(instr, callee, recv, nargs, window, cal.funcs)
         if cal.func is None:
             return False
@@ -1291,7 +1291,14 @@ class Inliner:
                         return self._lf.emit_at(Truth(kind=kt_y, args=[v]))
                     raise NotInlinedError('genexpr non-trivial truth')
 
-                def _send_edge(src_b: Block, dst_lbl: str, st_e: State, ctx_e: Inline) -> Block:
+                def _send_edge(
+                    src_b: Block,
+                    dst_lbl: str,
+                    st_e: State,
+                    ctx_e: Inline,
+                    *,
+                    from_branch: bool = False,
+                ) -> Block:
                     if dst_lbl == for_lbl:
                         # Filter skip: release owned locals and jump to latch with unchanged accumulator
                         skip_b = self._lf.graph.new_block('gx_skip')
@@ -1306,6 +1313,15 @@ class Inliner:
                         b_states[dst_lbl] = st_e
                         b_ctxs[dst_lbl] = ctx_e
                         return dst_h
+                    if from_branch:
+                        edge_b = self._lf.graph.new_block('gx_edge')
+                        edge_b.loop = True
+                        edge_b.preds = [src_b]
+                        edge_b.term = Jump(target=dst_h)
+                        jn = b_joins.setdefault(dst_lbl, _BodyJoin())
+                        jn.arrivals.append(_BodyArrival(edge_b, st_e, ctx_e))
+                        dst_h.preds.append(edge_b)
+                        return edge_b
                     jn = b_joins.setdefault(dst_lbl, _BodyJoin())
                     jn.arrivals.append(_BodyArrival(src_b, st_e, ctx_e))
                     dst_h.preds.append(src_b)
@@ -1399,8 +1415,8 @@ class Inliner:
                             call0_state, 0, 1, func=None, local_cells=cells, in_loop=True, resumed=None, window=4,
                             owned_locals=set(ctx_cur.owned_locals), deferred=list(ctx_cur.deferred),
                         )
-                        t_blk = _send_edge(hb_now, t_lbl, self._lf.state.copy(), ctx_cur)
-                        f_blk = _send_edge(hb_now, f_lbl, self._lf.state.copy(), ctx_f)
+                        t_blk = _send_edge(hb_now, t_lbl, self._lf.state.copy(), ctx_cur, from_branch=True)
+                        f_blk = _send_edge(hb_now, f_lbl, self._lf.state.copy(), ctx_f, from_branch=True)
                         hb_now.term = Branch(cond=cond_b, then=t_blk, orelse=f_blk)
                     elif ctrl_b == 'yield':
                         if ctx_cur.ran_python or ctx_cur.done or ctx_cur.callouts > 0:

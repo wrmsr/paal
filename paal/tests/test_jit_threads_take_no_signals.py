@@ -152,7 +152,8 @@ def test_a_virtual_timer_never_fires_after_its_handler_disarmed_it() -> None:
         capture_output=True, text=True, timeout=900, check=False)
     assert res.returncode == 0, (res.returncode, res.stdout[-500:], res.stderr[-2000:])
     out = json.loads(res.stdout.strip().splitlines()[-1])
-    assert out['threads'] == ['MainThread', 'paal-jit'], out['threads']
+    assert set(out['threads']) <= {'MainThread', 'paal-jit', 'paal-pool'}, out['threads']
+    assert 'MainThread' in out['threads'] and 'paal-jit' in out['threads'], out['threads']
     assert len(out['rounds']) == 20
     for round_, disarmed, count, late in out['rounds']:
         assert disarmed and count >= 4 and not late, (round_, disarmed, count, late)

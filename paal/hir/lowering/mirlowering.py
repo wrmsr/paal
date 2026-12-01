@@ -94,6 +94,7 @@ from ..ir.ops import IsSame
 from ..ir.ops import IsTrue
 from ..ir.ops import IterItem
 from ..ir.ops import Landing
+from ..ir.ops import Leaf
 from ..ir.ops import LoadField
 from ..ir.ops import LoadLocal
 from ..ir.ops import LoadStack
@@ -3149,6 +3150,7 @@ class Lowerer(Emitter):
                 (isinstance(op, LoadField) and (
                     op.has_default or bool(op.cold_attr) or (op.managed_dict and op.valid_offset > 0 and bool(op.attr))
                 )) or
+                (isinstance(op, Leaf) and op.instr.opinfo.name == 'GET_AWAITABLE') or
                 isinstance(op, ReadGlobal) or op.MEETS
                 for block in order for op in block.ops
         ):

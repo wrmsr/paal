@@ -3516,7 +3516,7 @@ class Lifter(Lifting):
                 live_phi = join.live_phis.get(index)
                 if live_phi is None:
                     incoming[index] = self._number_of(index, rep, arrival, first)
-                elif isinstance(cur, (Unbound, Safe)):
+                elif cur is None or isinstance(cur, (Unbound, Safe)):
                     # no value this way in, or one the slot has: the number means nothing, and the flag says so
                     incoming[index] = self._emit(
                         ConstInt(value=0) if rep is Rep.INT else ConstFloat(obj=_ZERO), block=blk)

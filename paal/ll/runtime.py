@@ -921,7 +921,7 @@ def paal_profile_seen_six(words: ptr, value: u64) -> None:
 
 
 @mir_inline
-def _profile_callee_poly_record(words: ptr, entry: u64) -> None:
+def _profile_callee_poly_record(words: ptr, entry: u64, note: bool_) -> None:
     if load_u64(words, 48) == u64(1):
         return
     if entry <= u64(1):
@@ -933,7 +933,8 @@ def _profile_callee_poly_record(words: ptr, entry: u64) -> None:
         if cur_p == entry:
             return
         if cur_p == u64(0):
-            rt.paal_feedback_note_type(ptr(entry & ~u64(2)))
+            if note:
+                rt.paal_feedback_note_type(ptr(entry & ~u64(2)))
             store_u64(words, 24 + i * 8, entry)
             return
         if cur_p == u64(1):
@@ -993,17 +994,19 @@ def _profile_callee_inline(words: ptr, callable_obj: ptr, caller_code: ptr) -> N
                 profile_seen_inline(words + 8, func_val, 0 if tp == WRAPPER_DESCR_TYPE_ADDR else 1)
         return
     if cur == u64(1):
-        _profile_callee_poly_record(words, poly_entry)
+        _profile_callee_poly_record(words, poly_entry, True)
         return
     if cur != u64(0):
         prev_fn: u64 = load_u64(words, 8)
         prev_kind: u64 = cur & u64(6)
         if prev_fn > u64(1) and (prev_kind == u64(0) or prev_kind == u64(2)):
-            _profile_callee_poly_record(words, prev_fn | prev_kind)
+            # `prev_fn` was already passed to `paal_feedback_note_type` when stored in `words[8]` and may since have
+            # been freed; never dereference or re-register it here.
+            _profile_callee_poly_record(words, prev_fn | prev_kind, False)
         else:
             store_u64(words, 48, u64(1))
         profile_seen_inline(words, value, a_type)
-        _profile_callee_poly_record(words, poly_entry)
+        _profile_callee_poly_record(words, poly_entry, True)
         return
     profile_seen_inline(words, value, a_type)
     if func_val != u64(0):
