@@ -384,6 +384,7 @@ def test_wave4a_floordiv_mod_bool_phi_threading_and_spliced_dict_merge_delete() 
     - Spliced callees with `BUILD_MAP; LOAD_FAST empty_kwargs; DICT_MERGE 1; CALL_FUNCTION_EX` and `DELETE_FAST`
       (the `asyncio.BaseEventLoop.create_task` pattern) stay native with zero deopts.
     """
+
     src = """
 def pow2_divmod(x):
     return (x // 4, x % 4, x // 1, x % 1, x // 8, x % 8)

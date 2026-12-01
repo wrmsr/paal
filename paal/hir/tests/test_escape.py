@@ -1230,6 +1230,7 @@ def test_wave4_sqrt_frozenset_str_list_contains_slices_and_bitops() -> None:
     `ListSliceStep` / `StoreListSlice` / fused `ListReversePrefix`, mixed signed/unsigned 64-bit `&`,
     and lock-free single-threaded mutable `LOAD_GLOBAL`.
     """
+
     import array
 
     def pow_and_sqrt(x: float) -> tuple[float, float, float, float, float, float, float]:

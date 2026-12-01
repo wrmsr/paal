@@ -109,8 +109,34 @@ class _Class:
 
 # sized like C's gpreg[12]/fpreg[12]: the tail zeros are junk registers read (and discarded) when classification
 # runs out of real ones
-_GPREG = (R0, R0 + 1, R0 + 2, R0 + 3, R0 + 4, R0 + 5, R0 + 6, R0 + 7, 0, 0, 0, 0)
-_FPREG = (V0, V0 + 1, V0 + 2, V0 + 3, V0 + 4, V0 + 5, V0 + 6, V0 + 7, 0, 0, 0, 0)
+_GPREG = (
+    R0,
+    R0 + 1,
+    R0 + 2,
+    R0 + 3,
+    R0 + 4,
+    R0 + 5,
+    R0 + 6,
+    R0 + 7,
+    0,
+    0,
+    0,
+    0,
+)
+_FPREG = (
+    V0,
+    V0 + 1,
+    V0 + 2,
+    V0 + 3,
+    V0 + 4,
+    V0 + 5,
+    V0 + 6,
+    V0 + 7,
+    0,
+    0,
+    0,
+    0,
+)
 
 _STORE = {
     KW: O.storew,
@@ -121,7 +147,11 @@ _STORE = {
 
 
 class _Params:
-    __slots__ = ('ngp', 'nfp', 'stk')
+    __slots__ = (
+        'ngp',
+        'nfp',
+        'stk',
+    )
 
     def __init__(self, ngp: int = 0, nfp: int = 0, stk: int = 0) -> None:
         super().__init__()

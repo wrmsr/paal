@@ -603,6 +603,7 @@ def test_non_data_descriptor_cold_miss_no_storm() -> None:
     Non-data descriptors (e.g. `@cached_property`, instance-caching method dispatchers) whose inline slot is NULL on
     first access per fresh instance run `PyObject_GetAttr` on a cold side path without deopting or storming.
     """
+
     import functools  # noqa: PLC0415
 
     calls: list[int] = []
@@ -703,6 +704,7 @@ def test_managed_dict_overflow_attrs_and_methods_no_deopt() -> None:
     `StoreField` (update & insert), and `GuardUnshadowed` (unshadowed method calls stay native, while shadowing a
     specific method still deopts cleanly without conflating distinct method names).
     """
+
     import functools  # noqa: PLC0415
 
     class BigObj:

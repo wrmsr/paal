@@ -158,7 +158,10 @@ class _Maybe(Maybe[T], Abstract):
 
 @ta.final
 class _JustMaybe(_Maybe[T]):
-    __slots__ = ('_v', '_hash')
+    __slots__ = (
+        '_v',
+        '_hash',
+    )
 
     def __init__(self, v: T) -> None:
         self._v = v

@@ -27,7 +27,14 @@ from .registers import Arm64Registers
 
 # the branch/pc-relative mnemonics whose final operand is a (label) target
 _BRANCH_TARGET_LAST: ta.AbstractSet[str] = frozenset([
-    'b', 'bl', 'cbz', 'cbnz', 'tbz', 'tbnz', 'ldr', *(f'b.{c.name.lower()}' for c in Arm64Condition),
+    'b',
+    'bl',
+    'cbz',
+    'cbnz',
+    'tbz',
+    'tbnz',
+    'ldr',
+    *(f'b.{c.name.lower()}' for c in Arm64Condition),
 ])
 
 

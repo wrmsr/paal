@@ -29,7 +29,14 @@ from .registers import find_register
 class EncodeFields:
     """Mutable accumulator the roles fill during encoding."""
 
-    __slots__ = ('imm', 'imm_symbol', 'opcode_reg', 'reg_num', 'rel', 'rm')
+    __slots__ = (
+        'imm',
+        'imm_symbol',
+        'opcode_reg',
+        'reg_num',
+        'rel',
+        'rm',
+    )
 
     def __init__(self) -> None:
         super().__init__()

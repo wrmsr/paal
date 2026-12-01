@@ -29,7 +29,15 @@ T = ta.TypeVar('T')
 
 EMPTY_DICT: ta.Mapping[ta.Any, ta.Any] = types.MappingProxyType({})
 
-_OWN_SIGNALS: tuple[str, ...] = ('SIGSEGV', 'SIGBUS', 'SIGILL', 'SIGFPE', 'SIGABRT', 'SIGTRAP', 'SIGSYS')
+_OWN_SIGNALS: tuple[str, ...] = (
+    'SIGSEGV',
+    'SIGBUS',
+    'SIGILL',
+    'SIGFPE',
+    'SIGABRT',
+    'SIGTRAP',
+    'SIGSYS',
+)
 _ASYNC_SIGNALS: frozenset[int] | None = None
 
 
@@ -112,7 +120,12 @@ def _refill_low_pools(trigger: CleanPool[ta.Any]) -> None:
 class CleanPool(ta.Generic[T]):
     """Thread-safe pool of pre-allocated objects packed densely on clean mimalloc segments."""
 
-    __slots__ = ('_factory', '_batch', '_lock', '_items')
+    __slots__ = (
+        '_factory',
+        '_batch',
+        '_lock',
+        '_items',
+    )
 
     def __init__(self, factory: ta.Callable[[], T], batch: int = 256) -> None:
         super().__init__()

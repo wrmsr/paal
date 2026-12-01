@@ -93,7 +93,11 @@ class _Class:
 
 
 class _Params:
-    __slots__ = ('ngp', 'nfp', 'stk')
+    __slots__ = (
+        'ngp',
+        'nfp',
+        'stk',
+    )
 
     def __init__(self, ngp: int = 0, nfp: int = 0, stk: int = 0) -> None:
         super().__init__()
@@ -105,8 +109,30 @@ class _Params:
 
 # sized like C's gpreg[10]/fpreg[10]: the tail zeros are junk registers read (and discarded) when classification
 # runs out of real ones
-_GPREG = (A0, A0 + 1, A0 + 2, A0 + 3, A0 + 4, A0 + 5, A0 + 6, A0 + 7, 0, 0)
-_FPREG = (FA0, FA0 + 1, FA0 + 2, FA0 + 3, FA0 + 4, FA0 + 5, FA0 + 6, FA0 + 7, 0, 0)
+_GPREG = (
+    A0,
+    A0 + 1,
+    A0 + 2,
+    A0 + 3,
+    A0 + 4,
+    A0 + 5,
+    A0 + 6,
+    A0 + 7,
+    0,
+    0,
+)
+_FPREG = (
+    FA0,
+    FA0 + 1,
+    FA0 + 2,
+    FA0 + 3,
+    FA0 + 4,
+    FA0 + 5,
+    FA0 + 6,
+    FA0 + 7,
+    0,
+    0,
+)
 
 
 # layout of call's second argument (RCall)

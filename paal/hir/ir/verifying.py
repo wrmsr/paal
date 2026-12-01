@@ -129,7 +129,6 @@ _NEEDS_STATE = (
 )
 
 
-
 def verify(graph: Graph) -> None:
     order = graph.reachable()
     in_graph = set(order)

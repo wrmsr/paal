@@ -101,7 +101,12 @@ _REGISTERS: ta.Mapping[str, Amd64Register] = {
 }
 
 _GPR = Amd64RegisterClass.GPR
-_WIDTH_SUFFIXES: ta.Mapping[int, str] = {8: 'b', 16: 'w', 32: 'l', 64: 'q'}
+_WIDTH_SUFFIXES: ta.Mapping[int, str] = {
+    8: 'b',
+    16: 'w',
+    32: 'l',
+    64: 'q',
+}
 
 # gas and llvm-mc take a sized mov's immediate modulo its operand size (asm's text frontend does too)
 _TRUNCATING_MOVS: ta.Mapping[str, int] = {
@@ -110,7 +115,12 @@ _TRUNCATING_MOVS: ta.Mapping[str, int] = {
     'movl': 32,
 }
 
-_CLSTOA = ('l', 'q', 'ss', 'sd')
+_CLSTOA = (
+    'l',
+    'q',
+    'ss',
+    'sd',
+)
 
 _JCC: ta.Mapping[int, tuple[str, str]] = {c: (f'j{s}', f'j{n}') for c, (s, n) in _CTOA.items()}
 

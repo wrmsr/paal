@@ -160,8 +160,14 @@ _SELKIND: ta.Sequence[int] = tuple(
 
 # The jump an integer's (in)equality with zero is, by the compare's class and its condition: jnz and its kin (ops.J).
 _JZERO: ta.Mapping[int, ta.Mapping[int, int]] = {
-    KW: {CIEQ: J.jz, CINE: J.jnz},
-    KL: {CIEQ: J.jzl, CINE: J.jnzl},
+    KW: {
+        CIEQ: J.jz,
+        CINE: J.jnz,
+    },
+    KL: {
+        CIEQ: J.jzl,
+        CINE: J.jnzl,
+    },
 }
 
 # The integer instructions that take a constant second argument as an immediate - not in qbe, which moves every

@@ -198,7 +198,10 @@ def amd64_sysv_argregs(r: Ref, p: list[int] | None) -> int:
 ##
 
 
-_RETREG = ((RAX, RDX), (XMM0, XMM0 + 1))
+_RETREG = (
+    (RAX, RDX),
+    (XMM0, XMM0 + 1),
+)
 
 
 class _Amd64SysvAbi:

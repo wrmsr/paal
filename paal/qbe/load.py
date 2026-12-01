@@ -98,7 +98,13 @@ class _Insert:
 
 # the bytes a load reads, per op (0: not a load); -1 for `load`, whose class says
 _LOAD_SIZES: ta.Mapping[int, int] = {
-    O.loadsb: 1, O.loadub: 1, O.loadsh: 2, O.loaduh: 2, O.loadsw: 4, O.loaduw: 4, O.load: -1,
+    O.loadsb: 1,
+    O.loadub: 1,
+    O.loadsh: 2,
+    O.loaduh: 2,
+    O.loadsw: 4,
+    O.loaduw: 4,
+    O.load: -1,
 }
 _LOADSZ: ta.Sequence[int] = tuple(_LOAD_SIZES.get(op, 0) for op in range(NOP))
 

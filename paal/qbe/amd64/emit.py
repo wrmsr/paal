@@ -84,7 +84,13 @@ from .types import XMM15
 
 
 class _E:
-    __slots__ = ('f', 'fn', 'fp', 'fsz', 'nclob')
+    __slots__ = (
+        'f',
+        'fn',
+        'fp',
+        'fsz',
+        'nclob',
+    )
 
     def __init__(self, f: ta.TextIO, fn: Fn) -> None:
         super().__init__()

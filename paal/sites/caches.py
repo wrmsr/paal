@@ -112,7 +112,13 @@ class GlobalCacheCells:
     unregistered from the dict watcher on release.
     """
 
-    __slots__ = ('_index', '_nbytes', '_release', '_addr', '_buf')
+    __slots__ = (
+        '_index',
+        '_nbytes',
+        '_release',
+        '_addr',
+        '_buf',
+    )
 
     _WORDS = 5
     _WORD = 8

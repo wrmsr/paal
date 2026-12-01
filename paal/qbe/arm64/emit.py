@@ -98,7 +98,15 @@ from .types import V30
 
 
 class _E:
-    __slots__ = ('f', 'fn', 'frame', 'padding', 'use_pool', 'pool', 'pool_order')
+    __slots__ = (
+        'f',
+        'fn',
+        'frame',
+        'padding',
+        'use_pool',
+        'pool',
+        'pool_order',
+    )
 
     def __init__(self, f: ta.TextIO, fn: Fn) -> None:
         super().__init__()

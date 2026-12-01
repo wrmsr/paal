@@ -1,6 +1,4 @@
-"""
-Soundness, invalidation, determinism, refcount-leak, arm64 relocation, and multi-process concurrency tests.
-"""
+"""Soundness, invalidation, determinism, refcount-leak, arm64 relocation, and multi-process concurrency tests."""
 import concurrent.futures
 import json
 import os
@@ -253,9 +251,11 @@ finally:
 
 
 def test_shifted_field_layout_rejected_safely() -> None:
-    """Process 1 and Process 2 have IDENTICAL bytecode for `read_slot` and `read_dict`, but Process 2 shifts
+    """
+    Process 1 and Process 2 have IDENTICAL bytecode for `read_slot` and `read_dict`, but Process 2 shifts
     both `__slots__` (+32/+40 -> +40/+48) AND inline-values (+40/+48 -> +48/+56) offsets!
-    Load-time `FieldPlanCheck` MUST reject BOTH stale artifacts and recompile cleanly without misreading fields!"""
+    Load-time `FieldPlanCheck` MUST reject BOTH stale artifacts and recompile cleanly without misreading fields!
+    """
 
     with tempfile.TemporaryDirectory() as d:
         p1 = subprocess.run(

@@ -58,7 +58,12 @@ _COMMUTES: ta.Sequence[bool] = tuple(bool(optab[op].commutes) for op in range(NO
 
 
 class _RMap:
-    __slots__ = ('tr', 'rt', 'w', 'rmask')
+    __slots__ = (
+        'tr',
+        'rt',
+        'w',
+        'rmask',
+    )
 
     def __init__(self) -> None:
         super().__init__()
@@ -88,7 +93,10 @@ _MOVED = 2
 class _RefSlot:
     """A C `Ref *` — a mutable slot holding a ref (instruction arg or addressing-mode field)."""
 
-    __slots__ = ('obj', 'key')
+    __slots__ = (
+        'obj',
+        'key',
+    )
 
     def __init__(self, obj: ta.Any, key: ta.Any) -> None:
         super().__init__()

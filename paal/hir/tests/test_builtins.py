@@ -1041,6 +1041,7 @@ def test_wave5d1_s59_int_and_inline_list_ops() -> None:
     - Loop entry guard when a loop-local enters as an `IntEnum` and is reassigned a plain `int` inside the loop.
     - Inline `paal/ll` fast paths for `Item(list)`, `StoreListInt` (unique + shared/multi-ref), and `ListAppend`.
     """
+
     import enum  # noqa: PLC0415
 
     class _Op(enum.IntEnum):

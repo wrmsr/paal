@@ -98,9 +98,7 @@ def _iter_py_files(root: str, prefix: str) -> list[tuple[str, str]]:
 
 
 def compute_epoch(*, extra_salt: str = '') -> str:
-    """
-    Compute the 16-hex-character epoch fingerprint for this exact runtime and compiler tree.
-    """
+    """Compute the 16-hex-character epoch fingerprint for this exact runtime and compiler tree."""
 
     h = hashlib.sha256()
     h.update(f'paal-hir-codecache-v{CACHE_FORMAT_VERSION}\0'.encode())

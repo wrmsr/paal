@@ -369,7 +369,11 @@ class _Words:
 
 
 class BSet:
-    __slots__ = ('cap', 'r', 's')
+    __slots__ = (
+        'cap',
+        'r',
+        's',
+    )
 
     def __init__(self, n: int = 0) -> None:
         super().__init__()
