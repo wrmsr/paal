@@ -377,6 +377,7 @@ class CalleeResumer:
             if not aside:
                 lo.forget_from(base)
             lo.set_sp(base)
+            lo.materialize_viter_slots(state, limit=base, sliced_only=True)
             b.set_instr_ptr(state.instr.offset)
             prev: MirValue = lo.caller_frame
             callee_temps: list[MirValue] = []
@@ -486,15 +487,23 @@ class CalleeResumer:
         res_exc = self._finish_pushed(state, ac.ck_frame, ac.chain, MirConst(0))
         self._emit_resumed_exit(state, outermost, res_exc, ac.made, ac.callee_temps, dropped=True)
 
-    def callee_periodic(self, instr: DecodedInstr, state: FrameState, cont: str) -> None:
+    def callee_periodic(
+            self,
+            instr: DecodedInstr,
+            state: FrameState,
+            cont: str,
+            *,
+            deopt_on_pending: bool = False,
+    ) -> None:
         lo = self._lo
         b = lo.b
         self.begin_call_out(state, aside=True)
         ac = check.not_none(lo.active_callee)
         lo.active_callee = None
         outermost = ac.chain[0]
+        periodic_sym = 'paal_check_periodic_no_python' if deopt_on_pending else 'paal_check_periodic'
         went = check.not_none(b.call(
-            lo.helper('paal_check_periodic'), [(Ty.L, lo.tstate), (Ty.L, ac.ck_frame)], ty=Ty.L))
+            lo.helper(periodic_sym), [(Ty.L, lo.tstate), (Ty.L, ac.ck_frame)], ty=Ty.L))
         checked, raised_lbl, hand_over, go_on = (
             lo.cont(cold=True), lo.cont(cold=True), lo.cont(cold=True), lo.cont(cold=True))
         b.jnz_nonnull(went, checked, raised_lbl)
@@ -575,6 +584,7 @@ class CalleeResumer:
                     )):
                         made.append(form)
             b.set_instr_ptr(call.offset)
+            lo.materialize_viter_slots(state, limit=base, sliced_only=True)
             if refill is not None:
                 globals_addr, builtins_addr, name_addr, cell = refill
                 lo.set_sp(base)

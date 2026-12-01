@@ -174,3 +174,60 @@ def test_a_change_to_the_classes_is_seen() -> None:
         for _ in range(50):
             with pytest.raises(AttributeError):
                 say(obj)
+
+
+_POLY_SUPER_SRC = """
+class Base:
+    def __init__(self, x):
+        self.x = x
+
+    def score(self, d):
+        return self.x + d
+
+
+class Mid(Base):
+    def __init__(self, x):
+        super(Mid, self).__init__(x)
+
+    def score(self, d):
+        return super(Mid, self).score(d) * 2
+
+
+class SubA(Mid):
+    pass
+
+
+class SubB(Mid):
+    pass
+
+
+class SubC(Mid):
+    pass
+
+
+def run_all(objs, d):
+    t = 0
+    for o in objs:
+        t += o.score(d)
+    return t
+"""
+
+
+def test_explicit_two_arg_and_polymorphic_super_method() -> None:
+    """Wave 4: explicit `super(Cls, self).m()` and 2..6-way polymorphic receiver `LOAD_SUPER_ATTR` PICs."""
+
+    ns: dict = {'__name__': 'paal_hir_super_poly'}
+    exec(compile(_POLY_SUPER_SRC, '<hir-super-poly>', 'exec'), ns)  # noqa: S102
+    base, mid = ns['Base'], ns['Mid']
+    sub_a, sub_b, sub_c = ns['SubA'], ns['SubB'], ns['SubC']
+    run_all = ns['run_all']
+
+    objs = [sub_a(1), sub_b(2), sub_c(3)] * 4
+    want = run_all(objs, 5)
+    with hir_session(direct_entries=True):
+        drive(run_all, [(objs, 5)], until=mid.score)
+        g = graph_of(mid.score)
+        assert 'LOAD_SUPER_ATTR' not in g, g
+        assert run_all(objs, 5) == want
+        base.score = lambda self, d: self.x - d
+        assert run_all(objs, 5) == sum((o.x - 5) * 2 for o in objs)

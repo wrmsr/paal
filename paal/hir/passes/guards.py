@@ -51,6 +51,7 @@ from ..ir.ops import ContainsListInt
 from ..ir.ops import CopyFreeVars
 from ..ir.ops import DictGet
 from ..ir.ops import DictItem
+from ..ir.ops import DictIterVal
 from ..ir.ops import DictPop
 from ..ir.ops import Dup
 from ..ir.ops import EnumIdx
@@ -83,6 +84,7 @@ from ..ir.ops import IntBitop
 from ..ir.ops import IntCompare
 from ..ir.ops import IntCompareObj
 from ..ir.ops import IntToFloat
+from ..ir.ops import IntToStr
 from ..ir.ops import IntUnary
 from ..ir.ops import IsInstanceKnown
 from ..ir.ops import IsNone
@@ -143,6 +145,7 @@ from ..ir.ops import UnboxNumber
 from ..ir.ops import UnpackItem
 from ..ir.ops import UnpackList
 from ..ir.ops import VirtualBoundMethod
+from ..ir.ops import VirtualDictIter
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualEnumIter
 from ..ir.ops import VirtualRangeIter
@@ -207,6 +210,7 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     IsTypeVersion,
     BoolOf,
     BoolNot,
+    IntToStr,
     StrConcat,
     StrEqual,
     StrSlice,
@@ -247,8 +251,10 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     VirtualSeqIter,
     VirtualTupleIter,
     VirtualEnumIter,
+    VirtualDictIter,
     VirtualRangeIter,
     EnumIdx,
+    DictIterVal,
     RangeIdx,
     GuardListOrTuple,
     AbcToken,
@@ -346,6 +352,7 @@ _DEFINITELY_NON_NULL = (
     AllocInstance,
     Item,
     LoadField,
+    IntToStr,
     StrConcat,
     BytesConcat,
     ListSlice,

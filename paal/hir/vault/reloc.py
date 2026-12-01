@@ -117,6 +117,7 @@ from paal.hir.lowering.entries import layout as entry_layout
 from paal.hir.lowering.entries import stubs as entry_stubs
 from paal.hir.lowering.frameless import FRAMELESS_MAX_MACHINE_BYTES
 from paal.hir.lowering.frameless import can_frameless
+from paal.hir.lowering.frameless import can_frameless_coro
 from paal.hir.lowering.mirlowering import Lowerer
 from paal.hir.profiling.kinds.operand_types import OperandTypes
 from paal.hir.profiling.kinds.receivers import Receivers
@@ -2346,7 +2347,7 @@ def compile_relocatable(
     arch = tgt.arch
     emode = entry_mode if entry_mode is not None else (_rt.entry_mode() or 'eval_frame')
 
-    graph = build_graph(code, made)
+    graph = build_graph(code, made, direct_entries=direct_entries)
     try:
         helpers: SymbolTable
         if cache_store is not None and (target is None or target.arch == get_native_target().arch):
@@ -2467,9 +2468,14 @@ def compile_relocatable(
 
         # Optional secondary frameless register-passing entry (mirrors `paal/hir/runtime/compiling.py`).
         frameless_part: FramelessPart | None = None
+        fl_coro_start = None
         if (
-                direct_entries and made.tier.speculates and has_direct_entry(code) and
-                len(text_bytes) <= FRAMELESS_MAX_MACHINE_BYTES and can_frameless(graph, code)
+                direct_entries and made.tier.speculates and
+                len(text_bytes) <= FRAMELESS_MAX_MACHINE_BYTES and
+                (
+                    (has_direct_entry(code) and can_frameless(graph, code)) or
+                    (fl_coro_start := can_frameless_coro(graph, code)) is not None
+                )
         ):
             fl_analysis = _Analysis(
                 sym=analysis.sym,
@@ -2497,6 +2503,7 @@ def compile_relocatable(
                 use_deps=use_deps and made.use_deps and target is None,
                 arch=arch,
                 frameless=True,
+                coro_start=fl_coro_start,
                 analysis=fl_analysis,
             )
             try:

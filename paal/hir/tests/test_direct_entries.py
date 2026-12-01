@@ -1231,3 +1231,138 @@ def test_frameless_closure_and_store_deref() -> None:
         assert md_k is not None and md_k.get('frameless_offset') is not None, md_k
         # Deopt inside frameless closure (non-int triggers guard miss & resumes cleanly)
         assert f_jit(0.5, 0, 0, 0, 0) == f_ref(0.5, 0, 0, 0, 0)
+
+
+class _Wave4Base:
+    pass
+
+
+class _Wave4Sub(_Wave4Base):
+    pass
+
+
+class _Wave4Other:
+    pass
+
+
+class _Wave4Sentinel:
+    pass
+
+
+_WAVE4_SENTINEL = _Wave4Sentinel
+
+
+def test_frameless_viter_loadstack_seven_args_and_zero_refcount_leak() -> None:
+    """Wave 4: virtual-loop LoadStack, VirtualTupleIter, 7-arg frameless ABI, IsSubclass/Compare/len, zero leak."""
+
+    import gc  # noqa: PLC0415
+
+    def _sum_list(xs, k):
+        t = 0
+        for x in xs:
+            if x == _WAVE4_SENTINEL:
+                continue
+            t += x + k
+        return t
+
+    def _sum_vtuple(a, b, c):
+        t = 0
+        for x in (a, b, c):
+            t += x
+        return t
+
+    def _seven(a, b, c, d, e, f, g):
+        return a + b + c + d + e + f + g
+
+    def _check_sub_and_len(obj, seq):
+        return (1 if isinstance(obj, _Wave4Base) else 0) + len(seq)
+
+    def _owned_stack_deopt(xs, n):
+        t = 0
+        for i in range(n):
+            t += i
+        return xs[0] + xs[1] + t
+
+    def _drive_all(xs, a, b, c, obj):
+        return (
+            _sum_list(xs, 3),
+            _sum_vtuple(a, b, c),
+            _seven(a, b, c, 1, 2, 3, 4),
+            _check_sub_and_len(obj, xs),
+            _owned_stack_deopt(xs, 5),
+        )
+
+    sub_inst = _Wave4Sub()
+    other_inst = _Wave4Other()
+    want_sub = _drive_all([1, 2, 3], 10, 20, 30, sub_inst)
+    want_oth = _drive_all([1, 2, 3], 10, 20, 30, other_inst)
+
+    with _session():
+        for fn in (_sum_list, _sum_vtuple, _seven, _check_sub_and_len, _owned_stack_deopt):
+            drive(_drive_all, [([1, 2, 3], 10, 20, 30, sub_inst)], until=fn)
+        drive(_drive_all, [([1, 2, 3], 10, 20, 30, sub_inst)], until=_drive_all)
+        assert wait_jit_idle()
+        for fn in (_sum_list, _sum_vtuple, _seven, _check_sub_and_len, _owned_stack_deopt):
+            md = paal.get_compiled_metadata(fn.__code__)
+            assert md is not None and (md.get('frameless_offset') or 0) > 0, (fn.__name__, md)
+
+        assert _drive_all([1, 2, 3], 10, 20, 30, sub_inst) == want_sub
+        assert _drive_all([1, 2, 3], 10, 20, 30, other_inst) == want_oth
+        assert _sum_list([1, _WAVE4_SENTINEL, 2], 5) == 13
+
+        # Zero refcount drift on frameless deopt with live owned stack items, VirtualSeqIter, and VirtualTupleIter.
+        o1, o2 = object(), object()
+        bad_xs = [o1, o2]
+        gc.collect()
+        r_xs, r1, r2 = sys.getrefcount(bad_xs), sys.getrefcount(o1), sys.getrefcount(o2)
+        for _ in range(10):
+            with pytest.raises(TypeError):
+                _drive_all(bad_xs, 1, 2, 3, sub_inst)
+            with pytest.raises(TypeError):
+                _sum_vtuple(1, o1, 3)
+        gc.collect()
+        assert sys.getrefcount(bad_xs) == r_xs
+        assert sys.getrefcount(o1) == r1
+        assert sys.getrefcount(o2) == r2
+
+
+def test_dynamic_callee_polymorphic_pic_and_fallback() -> None:
+    """Wave 4: 2..4-way dynamic `Callees` PIC splices/CallKnowns per arm and falls back cleanly on a 5th callable."""
+
+    def _f1(x):
+        return x + 1
+
+    def _f2(x):
+        return x * 2
+
+    def _f3(x):
+        t = 0
+        for i in range(4):
+            t += x - i
+        return t
+
+    def _f4(x):
+        return x + 100
+
+    def _dispatch(fns, xs):
+        acc = 0
+        for fn in fns:
+            for x in xs:
+                acc += fn(x)
+        return acc
+
+    xs = list(range(25))
+    want3 = _dispatch([_f1, _f2, _f3], xs)
+    want4 = _dispatch([_f1, _f2, _f3, _f4], xs)
+
+    from ..testing import graph_of  # noqa: PLC0415
+
+    with _session():
+        drive(_dispatch, [([_f1, _f2, _f3], xs)], until=_dispatch)
+        assert wait_jit_idle()
+        g = graph_of(_dispatch)
+        assert 'callee pic 1' in g and 'callee pic 2' in g and 'callee pic 3' in g, g
+        assert _dispatch([_f1, _f2, _f3], xs) == want3
+        d0 = paal.get_code_state(_dispatch.__code__)['deopts']
+        assert _dispatch([_f1, _f2, _f3, _f4], xs) == want4
+        assert paal.get_code_state(_dispatch.__code__)['deopts'] == d0

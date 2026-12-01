@@ -52,6 +52,7 @@ from ..ir.ops import CopyFreeVars
 from ..ir.ops import DeleteField
 from ..ir.ops import DictGet
 from ..ir.ops import DictItem
+from ..ir.ops import DictIterVal
 from ..ir.ops import DictPop
 from ..ir.ops import Dup
 from ..ir.ops import Generic
@@ -71,6 +72,7 @@ from ..ir.ops import IntBitCount
 from ..ir.ops import IntBitLength
 from ..ir.ops import IntBitop
 from ..ir.ops import IntCompareObj
+from ..ir.ops import IntToStr
 from ..ir.ops import IntUnary
 from ..ir.ops import IsInstanceKnown
 from ..ir.ops import IsNone
@@ -84,6 +86,7 @@ from ..ir.ops import Length
 from ..ir.ops import ListAppend
 from ..ir.ops import ListExtend
 from ..ir.ops import ListRepeat
+from ..ir.ops import ListReversePrefix
 from ..ir.ops import ListSlice
 from ..ir.ops import LoadClass
 from ..ir.ops import LoadField
@@ -111,6 +114,7 @@ from ..ir.ops import StoreArrayInt
 from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreField
 from ..ir.ops import StoreListInt
+from ..ir.ops import StoreListSlice
 from ..ir.ops import StoreLocal
 from ..ir.ops import StrConcat
 from ..ir.ops import StrEqual
@@ -127,6 +131,7 @@ from ..ir.ops import UnboxIntIndex
 from ..ir.ops import UnboxNumber
 from ..ir.ops import UnpackItem
 from ..ir.ops import UnpackList
+from ..ir.ops import VirtualDictIter
 from ..ir.ops import VirtualEnumIter
 from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualSeqIter
@@ -178,6 +183,7 @@ _BORROWING_OPS = (
     IsNone,
     IsSame,
     Truth,
+    IntToStr,
     StrConcat,
     StrEqual,
     StrSlice,
@@ -246,11 +252,13 @@ _FRESH_OWNED_OPS = (
     Chr,
     DictGet,
     DictItem,
+    DictIterVal,
     DictPop,
     Dup,
     GetIter,
     IntArithObj,
     IntBitop,
+    IntToStr,
     IntUnary,
     Item,
     IterItem,
@@ -272,6 +280,7 @@ _FRESH_OWNED_OPS = (
     TupleItem,
     TypeOf,
     UnpackItem,
+    VirtualDictIter,
     VirtualEnumIter,
     VirtualRangeIter,
     VirtualSeqIter,
@@ -355,7 +364,7 @@ def _op_kills_src(op: Op, src: Value, src_kind: str | tuple[str, int]) -> bool:
         return op.owned and op.args[1] is src
     if isinstance(op, (StoreListInt, StoreDictItem)):
         return op.owned and op.args[2] is src
-    if isinstance(op, (VirtualSeqIter, VirtualEnumIter)):
+    if isinstance(op, (VirtualSeqIter, VirtualEnumIter, VirtualDictIter)):
         return op.args[0] is src
     if isinstance(op, VirtualTupleIter):
         return any(a is src for a in op.args)
@@ -597,7 +606,10 @@ class OptimizeRefcounts(Pass):
                 return True
             if isinstance(v, Const) and type(v.obj) in _SCALAR_NO_FIN:
                 return True
-            if isinstance(v, (BoxInt, BoxFloat, StrConcat, StrSlice, BytesConcat, IntBitop, IntArithObj, IntUnary)):
+            if isinstance(
+                    v,
+                    (BoxInt, BoxFloat, IntToStr, StrConcat, StrSlice, BytesConcat, IntBitop, IntArithObj, IntUnary),
+            ):
                 return True
             return isinstance(v, Item) and v.kind in (str, bytes)
 
@@ -942,7 +954,61 @@ class OptimizeRefcounts(Pass):
         # Value -> (source_tag, backing_owner_or_None)
         # source_tag: ('field', off) | 'tuple' | 'list' | 'list_int' | 'dict' | 'global' | ('local', idx) | 'any_mut'
         out_backed: dict[Block, dict[Value, tuple[ta.Any, Value | None]]] = {}
+        out_sfields: dict[Block, set[tuple[Value, int]]] = {}
         changed = False
+
+        # Locals whose every write is a no-finalizer scalar or a container-backed element (e.g. loop target of
+        # `for p in xs:` or an accumulator `next = next.maximize(p)` returning `self`), so overwriting them
+        # via `SwapLocal` releases NULL or a refcount>=2 / no-finalizer object -> quiet Release without false deopts.
+        for_iter_seq_loads: set[Value] = set()
+        for b in order:
+            if (
+                    len(b.preds) == 1 and b.ops and isinstance(b.ops[0], LoadStack) and
+                    isinstance(b.preds[0].term, ForIter) and b.preds[0].term.body is b and
+                    b.preds[0].term.state.callee is None and b.preds[0].term.state.stack
+            ):
+                it_v = b.preds[0].term.state.stack[-1].value
+                if isinstance(it_v, VirtualSeqIter) and it_v.kind in (list, tuple):
+                    for_iter_seq_loads.add(b.ops[0])
+        has_generic_or_list_mut = any(
+            isinstance(op, (Generic, ListAppend, ListExtend, StoreListInt, StoreListSlice, ListReversePrefix, CallC))
+            for b in order for op in b.ops
+        )
+        backed_locals: set[int] = set()
+        if not has_generic_or_list_mut:
+            writes_by_local: dict[int, list[Value]] = {}
+            bad_locals: set[int] = set()
+            for b in order:
+                for op in b.ops:
+                    if isinstance(op, (StoreLocal, SwapLocal)):
+                        writes_by_local.setdefault(op.index, []).append(op.args[0])
+                    elif isinstance(op, MaterializeLocal):
+                        bad_locals.add(op.index)
+            for idx, vals in writes_by_local.items():
+                if idx in bad_locals:
+                    continue
+                ok_loc = True
+                for v in vals:
+                    stack_v: list[Value] = [v]
+                    seen_v: set[Value] = set()
+                    while stack_v and ok_loc:
+                        cur = stack_v.pop()
+                        if cur in seen_v:
+                            continue
+                        seen_v.add(cur)
+                        cur = _strip_dup(cur)
+                        if (
+                                cur in scalar_no_fin or
+                                cur in for_iter_seq_loads or
+                                isinstance(cur, (Item, TupleItem, LoadTupleItem, Const, Null, BoxBool))
+                        ):
+                            continue
+                        if isinstance(cur, Phi):
+                            stack_v.extend(cur.incoming)
+                            continue
+                        ok_loc = False
+                if ok_loc:
+                    backed_locals.add(idx)
 
         def kill_owner(backed: dict[Value, tuple[ta.Any, Value | None]], dead: Value) -> None:
             dead_base = _strip_dup(dead)
@@ -966,12 +1032,15 @@ class OptimizeRefcounts(Pass):
             preds = [p for p in b.preds if p in in_graph]
             if not preds or any(p not in out_backed for p in preds):
                 backed: dict[Value, tuple[ta.Any, Value | None]] = {}
+                sfields: set[tuple[Value, int]] = set()
             elif len(preds) == 1:
                 backed = dict(out_backed[preds[0]])
+                sfields = set(out_sfields[preds[0]])
             else:
                 first = out_backed[preds[0]]
                 rest = [out_backed[p] for p in preds[1:]]
                 backed = {k: v for k, v in first.items() if all(m.get(k) == v for m in rest)}
+                sfields = set.intersection(*(out_sfields[p] for p in preds))
 
             def is_scalar(v: Value) -> bool:
                 return v in scalar_no_fin or _strip_dup(v) in scalar_no_fin
@@ -1008,14 +1077,28 @@ class OptimizeRefcounts(Pass):
                         kill_owner(backed, op.args[0])
                     else:
                         backed.clear()
+                        sfields.clear()
                     continue
 
                 if not is_non_clobbering(op):
                     backed.clear()
+                    sfields.clear()
                     continue
 
                 if isinstance(op, LoadField) and op.landing is None and not op.cold_attr and not op.keys_version:
                     backed[op] = (('field', op.offset), op.args[0])
+                    if is_scalar(op):
+                        sfields.add((_strip_dup(op.args[0]), op.offset))
+                elif isinstance(op, (UnboxInt, UnboxFloat, UnboxNumber)):
+                    src_u = _strip_dup(op.args[0])
+                    if isinstance(src_u, LoadField) and src_u.landing is None and not src_u.cold_attr and \
+                            not src_u.keys_version:
+                        sfields.add((_strip_dup(src_u.args[0]), src_u.offset))
+                elif isinstance(op, GuardType) and op.cls in NO_FINALIZER:
+                    src_g = _strip_dup(op.args[0])
+                    if isinstance(src_g, LoadField) and src_g.landing is None and not src_g.cold_attr and \
+                            not src_g.keys_version:
+                        sfields.add((_strip_dup(src_g.args[0]), src_g.offset))
                 elif isinstance(op, (TupleItem, LoadTupleItem)):
                     backed[op] = ('tuple', op.args[0])
                 elif isinstance(op, Item):
@@ -1036,6 +1119,8 @@ class OptimizeRefcounts(Pass):
                     kill_local_owners(backed, op.index)
                     if isinstance(op, (StoreLocal, SwapLocal)):
                         kill_owner(backed, op.args[0])
+                    if isinstance(op, SwapLocal) and op.index in backed_locals:
+                        backed[op] = ('overwritten_backed_local', None)
                 elif isinstance(op, StoreField):
                     off = op.offset
                     stale = [k for k, (tag, _) in backed.items() if tag in (('field', off), 'any_mut')]
@@ -1043,8 +1128,12 @@ class OptimizeRefcounts(Pass):
                         del backed[k]
                     if op.owned:
                         kill_owner(backed, op.args[1])
-                    if op.keeps and not op.fresh and op.rep is Rep.REF and is_scalar(op.args[1]):
+                    fkey = (_strip_dup(op.args[0]), off)
+                    if op.keeps and not op.fresh and op.rep is Rep.REF and (is_scalar(op.args[1]) or fkey in sfields):
                         backed[op] = ('overwritten_scalar', None)
+                    sfields = {k for k in sfields if k[1] != off}
+                    if is_scalar(op.args[1]):
+                        sfields.add(fkey)
                 elif isinstance(op, DeleteField):
                     stale = [
                         k for k, (tag, _) in backed.items()
@@ -1052,6 +1141,7 @@ class OptimizeRefcounts(Pass):
                     ]
                     for k in stale:
                         del backed[k]
+                    sfields.clear()
                 elif isinstance(op, StoreListInt):
                     stale = [k for k, (tag, _) in backed.items() if tag in ('list', 'any_mut')]
                     for k in stale:
@@ -1086,13 +1176,14 @@ class OptimizeRefcounts(Pass):
                 elif isinstance(op, (ListAppend, SetFuncAttr)):
                     if op.owned:
                         kill_owner(backed, op.args[1])
-                elif isinstance(op, (VirtualSeqIter, VirtualEnumIter)):
+                elif isinstance(op, (VirtualSeqIter, VirtualEnumIter, VirtualDictIter)):
                     kill_owner(backed, op.args[0])
                 elif isinstance(op, VirtualTupleIter):
                     for a in op.args:
                         kill_owner(backed, a)
 
             out_backed[b] = backed if isinstance(b.term, NON_CLOBBERING_TERMS) else {}
+            out_sfields[b] = sfields if isinstance(b.term, NON_CLOBBERING_TERMS) else set()
         return changed
 
     @staticmethod

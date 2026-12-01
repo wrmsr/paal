@@ -621,3 +621,87 @@ def test_immutable_type_vectorcall_direct() -> None:
         assert parse_and_build('15', [('k', 3)]) == (15, 15.0, {'k': 3}, [(0, 'k')])
         with pytest.raises(ValueError, match='invalid literal'):
             parse_and_build('bad', [])
+
+
+def test_wave5_keyerror_landing_int_update_and_scalar_store_soundness() -> None:
+    """
+    Wave 5: `handler_unseen_info` allows pure int local updates (`except KeyError: n -= 1`) and single-write
+    finalizer-free local stores (`except KeyError: x = default`) to elide `KeyError` via `Landing` while preserving
+    outer `sys.exc_info()`, big-int overflow semantics, and `__context__` when operands are not `int`.
+    """
+
+    src = """
+import sys
+
+SPARSE = {i: i for i in range(0, 40, 2)}
+
+
+def sum_sparse(ks, init=0):
+    n = init
+    for k in ks:
+        try:
+            n += SPARSE[k]
+        except KeyError:
+            n -= 1
+    return n
+
+
+def lookup_or_default(d, k):
+    x = None
+    try:
+        x = d[k]
+    except KeyError:
+        x = -1
+    return x
+
+
+def nested_outer_exc(d, ks):
+    try:
+        raise ValueError('outer')
+    except ValueError:
+        n = 0
+        for k in ks:
+            try:
+                n += d[k]
+            except KeyError:
+                n -= 1
+        return n, sys.exc_info()[0]
+"""
+    ns: dict = {'__name__': 'paal_hir_wave5_keyerror_landing'}
+    exec(compile(src, '<hir-wave5-keyerror-landing>', 'exec'), ns)  # noqa: S102
+    sum_sparse = ns['sum_sparse']
+    lookup_or_default = ns['lookup_or_default']
+    nested_outer_exc = ns['nested_outer_exc']
+
+    keys = list(range(40))
+    check(sum_sparse, [(keys,), (keys, 10)], [(keys, -(1 << 60)), ([1], 'not_an_int')])
+    check(lookup_or_default, [({'a': 1}, 'a'), ({'a': 1}, 'b')], [({}, 'z')])
+    check(nested_outer_exc, [({0: 5, 2: 7}, [0, 1, 2, 3])], [({}, [9])])
+
+    with hir_session(direct_entries=True):
+        drive(sum_sparse, [(keys,), (keys, 5)])
+        gs = graph_of(sum_sparse)
+        assert 'DictItem or land in' in gs, gs
+        assert sum_sparse(keys) == sum(i if i % 2 == 0 else -1 for i in keys)
+        # Big-int overflow inside elided handler must produce exact result.
+        big = -(1 << 60)
+        assert sum_sparse([1, 3, 5], big) == big - 3
+        # Non-int `init`: must NOT unsafely elide; TypeError must preserve KeyError as __context__.
+        with pytest.raises(TypeError) as ei:
+            sum_sparse([1], 'bad')
+        assert isinstance(ei.value.__context__, KeyError)
+
+        drive(lookup_or_default, [({'a': 1}, 'a'), ({'a': 1}, 'b')])
+        gl = graph_of(lookup_or_default)
+        assert 'DictItem or land in' in gl, gl
+        assert lookup_or_default({'a': 1}, 'b') == -1
+
+        drive(nested_outer_exc, [({0: 5, 2: 7}, [0, 1, 2, 3])])
+        assert nested_outer_exc({0: 5, 2: 7}, [0, 1, 2, 3]) == (10, ValueError)
+        # Also run elided `sum_sparse` inside an active `except ValueError:` to prove outer `sys.exc_info()` survives.
+        try:
+            raise ValueError('outer')
+        except ValueError:
+            got = sum_sparse([0, 1, 2, 3])
+            assert got == 0
+            assert sys.exc_info()[0] is ValueError

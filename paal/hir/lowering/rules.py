@@ -288,7 +288,14 @@ class Emitter(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def callee_periodic(self, instr: DecodedInstr, state: FrameState, cont: str) -> None:
+    def callee_periodic(
+            self,
+            instr: DecodedInstr,
+            state: FrameState,
+            cont: str,
+            *,
+            deopt_on_pending: bool = False,
+    ) -> None:
         """Slow path of an in-body BackEdge: lazily materialize callee chain, run periodic check, pop or resume."""
 
         raise NotImplementedError
@@ -382,7 +389,13 @@ class Emitter(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def materialize_viter_slots(self, state: FrameState) -> None:
+    def materialize_viter_slots(
+            self,
+            state: FrameState,
+            *,
+            limit: int | None = None,
+            sliced_only: bool = False,
+    ) -> None:
         """Before returning `DEOPT_SENTINEL`: replace any `VirtualSeqIter` frame slots with real iterators."""
 
         raise NotImplementedError

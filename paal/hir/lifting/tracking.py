@@ -153,7 +153,8 @@ class Inline:
     call_state: FrameState  # the frame at the call (with what the callers of a nested splice hold)
     nparams: int
     depth: int
-    func: types.FunctionType  # the function whose body it is: its globals are what the body's names are read in
+    func: types.FunctionType | None  # the function whose body it is (None for unescaped local MAKE_FUNCTION splice)
+    local_cells: tuple[Value, ...] | None = None  # enclosing frame's cell Values for a local closure splice
     owned_locals: set[int] = dc.field(default_factory=set)  # the body's locals holding a reference of their own
     maybe_unbound: set[int] = dc.field(default_factory=set)  # owned_locals whose SSA value may be Null() at runtime
     deferred: list[Value] = dc.field(default_factory=list)  # references the body has done with: given up after it

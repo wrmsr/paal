@@ -752,11 +752,36 @@ def _for_iter_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
     tstate, iterator = stub.params
     here = b.alloc8(8)
     bytecode_home = b.alloc8(8)
+    yf_out = b.alloc8(8)
     gen = b.and_(iterator, ~lay.stackref_tag_bits)
     stub.must(b.cmp('ceql', b.load(b.add(gen, obj.ob_type_offset)), lay.gen_type_addr, ty=Ty.W))
     # suspended, or made and not yet started: the three highest values of the byte (a plain step sends nothing)
     state_at = b.add(gen, lay.gen_frame_state_offset)
-    stub.must(b.cmp('cugew', b.load(state_at, ty=Ty.W, op='loadub'), lay.frame_created, ty=Ty.W))
+    fstate = b.load(state_at, ty=Ty.W, op='loadub')
+    stub.must(b.cmp('cugew', fstate, lay.frame_created, ty=Ty.W))
+    try:
+        yf_step_addr: int | None = helpers['paal_yf_step']
+    except (KeyError, AttributeError):
+        yf_step_addr = None
+    if yf_step_addr:
+        b.jnz(b.cmp('ceqw', fstate, lay.frame_suspended_yield_from, ty=Ty.W), 'yf_fast', 'not_yf')
+        b.block('yf_fast')
+        yf_rc = check.not_none(b.call(
+            b.copy(yf_step_addr), [(Ty.L, tstate), (Ty.L, gen), (Ty.L, yf_out)], ty=Ty.W))
+        b.jnz(b.cmp('ceqw', yf_rc, 0, ty=Ty.W), 'yf_yielded', 'yf_not_yielded')
+        b.block('yf_yielded')
+        b.ret(b.load(yf_out))
+        b.block('yf_not_yielded', cold=True)
+        b.jnz(b.cmp('ceqw', yf_rc, 2, ty=Ty.W), 'not_yf', 'yf_ended')
+        b.block('yf_ended', cold=True)
+        b.jnz(b.cmp('ceqw', yf_rc, 1, ty=Ty.W), 'yf_returned', 'yf_raised')
+        b.block('yf_returned', cold=True)
+        yf_tid = b.load(b.add(tstate, lay.tstate_tid_offset))
+        b.emit(SrXClose(None, (b.load(yf_out), yf_tid)))
+        b.ret(0)
+        b.block('yf_raised', cold=True)
+        b.ret(0)
+        b.block('not_yf')
     frame, state, body, depth_at, depth, bytecode = _gen_resume_checks(stub, tstate, gen, here, bytecode_home)
 
     # gen_send_ex2: None pushed onto the generator's stack
@@ -803,6 +828,24 @@ def _send_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
     is_not_none = b.cmp('cnel', v, none_addr, ty=Ty.W)
     is_created = b.cmp('ceqw', fstate, lay.frame_created, ty=Ty.W)
     stub.must(b.cmp('ceqw', b.and_(is_created, is_not_none, ty=Ty.W), 0, ty=Ty.W))
+    try:
+        yf_step_addr: int | None = helpers['paal_yf_step']
+    except (KeyError, AttributeError):
+        yf_step_addr = None
+    if yf_step_addr:
+        is_yf_none = b.and_(
+            b.cmp('ceqw', fstate, lay.frame_suspended_yield_from, ty=Ty.W),
+            b.cmp('ceqw', is_not_none, 0, ty=Ty.W),
+            ty=Ty.W,
+        )
+        b.jnz(is_yf_none, 'yf_fast', 'not_yf')
+        b.block('yf_fast')
+        yf_rc = check.not_none(b.call(
+            b.copy(yf_step_addr), [(Ty.L, tstate), (Ty.L, gen), (Ty.L, out)], ty=Ty.W))
+        b.jnz(b.cmp('ceqw', yf_rc, 2, ty=Ty.W), 'not_yf', 'yf_done')
+        b.block('yf_done')
+        b.ret(yf_rc)
+        b.block('not_yf')
     frame, state, body, depth_at, depth, bytecode = _gen_resume_checks(stub, tstate, gen, here, bytecode_home)
 
     # gen_send_ex2: push `v` onto the generator's stack (None is immortal -> zero refcount work)

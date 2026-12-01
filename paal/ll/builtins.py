@@ -53,6 +53,7 @@ from .types import ptr
 from .types import rt
 from .types import stack_alloc
 from .types import store_ptr
+from .types import store_u8
 from .types import u8
 from .types import u32
 from .types import u64
@@ -115,6 +116,14 @@ RUNTIME_ERROR_ADDR: int = id(RuntimeError)
 STOP_ITER_ADDR: int = id(StopIteration)
 BUILTIN_SUM_ADDR: int = id(builtins.sum)
 LIST_SORT_ADDR: int = id(list.sort)
+EMPTY_STR_ADDR: int = id('')
+STR_STRIP_ADDR: int = id(str.strip)
+STR_LSTRIP_ADDR: int = id(str.lstrip)
+STR_RSTRIP_ADDR: int = id(str.rstrip)
+STR_LOWER_ADDR: int = id(str.lower)
+STR_UPPER_ADDR: int = id(str.upper)
+STR_STARTSWITH_ADDR: int = id(str.startswith)
+STR_ENDSWITH_ADDR: int = id(str.endswith)
 _KW_KEY: tuple[str, ...] = ('key',)
 _KW_REV: tuple[str, ...] = ('reverse',)
 _KW_KEY_REV: tuple[str, ...] = ('key', 'reverse')
@@ -180,6 +189,7 @@ CODE_EXTRA_OFF: int = ENTRY['code_extra_offset']
 CODE_EXTRA_INDEX_ADDR: int = ENTRY['code_extra_index_addr']
 CODE_EXTRA_SIZE_OFF: int = ENTRY['code_extra_size_offset']
 CODE_EXTRA_ENTRIES_OFF: int = ENTRY['code_extra_entries_offset']
+CODE_STATE_FAST_DIRECT_OFF: int = ENTRY['code_state_fast_direct_offset']
 CODE_STATE_FAST_FRAMELESS_OFF: int = ENTRY['code_state_fast_frameless_offset']
 
 METHOD_FUNC_OFF: int = OBJ.method_func_offset
@@ -323,7 +333,7 @@ def _ll_call1_fast(tstate: ptr, func: ptr, tid: u64, arg: ptr) -> ptr:
                         cs: ptr = load_ptr(extra, CODE_EXTRA_ENTRIES_OFF + idx * 8)
                         if likely(cs != NULL):
                             fl: ptr = load_ptr(cs, CODE_STATE_FAST_FRAMELESS_OFF)
-                            if likely(fl != NULL):
+                            if likely(fl != NULL and load_ptr(cs, CODE_STATE_FAST_DIRECT_OFF) != NULL):
                                 res: ptr = call_ptr(fl, ptr, (ptr, tstate), (ptr, func), (u64, tid), (ptr, arg))
                                 if likely(u64(res) > u64(FRAMELESS_RESUME)):
                                     return res
@@ -345,7 +355,7 @@ def _ll_call1_fast(tstate: ptr, func: ptr, tid: u64, arg: ptr) -> ptr:
                             mcs: ptr = load_ptr(mextra, CODE_EXTRA_ENTRIES_OFF + midx * 8)
                             if likely(mcs != NULL):
                                 mfl: ptr = load_ptr(mcs, CODE_STATE_FAST_FRAMELESS_OFF)
-                                if likely(mfl != NULL):
+                                if likely(mfl != NULL and load_ptr(mcs, CODE_STATE_FAST_DIRECT_OFF) != NULL):
                                     m_self: ptr = load_ptr(func, METHOD_SELF_OFF)
                                     mres: ptr = call_ptr(
                                         mfl,
@@ -1517,6 +1527,124 @@ def paal_builtin_sorted(tstate: ptr, iterable: ptr, key: ptr, reverse: ptr) -> p
     return res
 
 
+@mir_inline
+def _copy_ascii_bytes(dst: ptr, src: ptr, n: i64) -> None:
+    if likely(n <= 16):
+        j: i64 = 0
+        while j < n:
+            store_u8(dst, j, load_u8(src, j))
+            j += 1
+    else:
+        cpy.memcpy(dst, src, u64(n))
+
+
+@mir_inline
+def _is_ascii_space(c: u8) -> bool_:
+    if c == u8(32):
+        return True
+    if likely(c > u8(32)):
+        return False
+    return (c >= u8(9) and c <= u8(13)) or c >= u8(28)
+
+
+@mir_fn
+def _ll_str_strip0(s: ptr, do_left: bool_, do_right: bool_) -> ptr:
+    u = PyUnicode(s)
+    if likely((u.state & u32(UNICODE_COMPACT_ASCII_MASK)) == u32(UNICODE_COMPACT_ASCII_VALUE)):
+        n: i64 = u.length
+        data: ptr = s + ASCII_OBJECT_SIZE
+        lo: i64 = 0
+        hi: i64 = n
+        if do_left:
+            while lo < hi and _is_ascii_space(load_u8(data, lo)):
+                lo += 1
+        if do_right:
+            while hi > lo and _is_ascii_space(load_u8(data, hi - 1)):
+                hi -= 1
+        if lo == 0 and hi == n:
+            cpy.Py_IncRef(s)
+            return s
+        if lo >= hi:
+            cpy.Py_IncRef(ptr(EMPTY_STR_ADDR))
+            return ptr(EMPTY_STR_ADDR)
+        nlen: i64 = hi - lo
+        out: ptr = cpy.PyUnicode_New(nlen, i32(127))
+        if unlikely(out == NULL):
+            return NULL
+        _copy_ascii_bytes(out + ASCII_OBJECT_SIZE, data + lo, nlen)
+        return out
+    return cpy.PyObject_CallOneArg(
+        ptr(STR_STRIP_ADDR if (do_left and do_right) else (STR_LSTRIP_ADDR if do_left else STR_RSTRIP_ADDR)),
+        s,
+    )
+
+
+@mir_fn
+def _ll_str_case(s: ptr, to_upper: bool_) -> ptr:
+    u = PyUnicode(s)
+    if likely((u.state & u32(UNICODE_COMPACT_ASCII_MASK)) == u32(UNICODE_COMPACT_ASCII_VALUE)):
+        n: i64 = u.length
+        data: ptr = s + ASCII_OBJECT_SIZE
+        lo_ch: u8 = u8(97 if to_upper else 65)
+        hi_ch: u8 = u8(122 if to_upper else 90)
+        first: i64 = 0
+        while first < n:
+            ch: u8 = load_u8(data, first)
+            if ch >= lo_ch and ch <= hi_ch:
+                break
+            first += 1
+        if first == n:
+            cpy.Py_IncRef(s)
+            return s
+        out: ptr = cpy.PyUnicode_New(n, i32(127))
+        if unlikely(out == NULL):
+            return NULL
+        dst: ptr = out + ASCII_OBJECT_SIZE
+        if first > 0:
+            _copy_ascii_bytes(dst, data, first)
+        i: i64 = first
+        while i < n:
+            c: u8 = load_u8(data, i)
+            if c >= lo_ch and c <= hi_ch:
+                c = c ^ u8(32)
+            store_u8(dst, i, c)
+            i += 1
+        return out
+    return cpy.PyObject_CallOneArg(ptr(STR_UPPER_ADDR if to_upper else STR_LOWER_ADDR), s)
+
+
+@mir_fn
+def _ll_str_affix1(s: ptr, sub: ptr, is_end: bool_) -> ptr:
+    if likely(PyObj(sub).ob_type == UNICODE_TYPE_ADDR):
+        us = PyUnicode(s)
+        up = PyUnicode(sub)
+        if likely(
+                (us.state & u32(UNICODE_COMPACT_ASCII_MASK)) == u32(UNICODE_COMPACT_ASCII_VALUE) and
+                (up.state & u32(UNICODE_COMPACT_ASCII_MASK)) == u32(UNICODE_COMPACT_ASCII_VALUE),
+        ):
+            slen: i64 = us.length
+            plen: i64 = up.length
+            if plen > slen:
+                return ptr(FALSE_ADDR)
+            src: ptr = (s + ASCII_OBJECT_SIZE + (slen - plen)) if is_end else (s + ASCII_OBJECT_SIZE)
+            pat: ptr = sub + ASCII_OBJECT_SIZE
+            i: i64 = 0
+            while i < plen:
+                if load_u8(src, i) != load_u8(pat, i):
+                    return ptr(FALSE_ADDR)
+                i += 1
+            return ptr(TRUE_ADDR)
+    args: ptr = stack_alloc(16)
+    store_ptr(args, 0, s)
+    store_ptr(args, 8, sub)
+    return cpy.PyObject_Vectorcall(
+        ptr(STR_ENDSWITH_ADDR if is_end else STR_STARTSWITH_ADDR),
+        args,
+        u64(2),
+        NULL,
+    )
+
+
 ##
 
 
@@ -1540,3 +1668,10 @@ def register(reg: StubRegistry) -> None:
     reg.register('_ll_sort_merge_runs', _ll_sort_merge_runs)
     reg.register('paal_builtin_list_sort', paal_builtin_list_sort)
     reg.register('paal_builtin_sorted', paal_builtin_sorted)
+    reg.register('paal_str_strip0', _ll_str_strip0, spec={'do_left': True, 'do_right': True})
+    reg.register('paal_str_lstrip0', _ll_str_strip0, spec={'do_left': True, 'do_right': False})
+    reg.register('paal_str_rstrip0', _ll_str_strip0, spec={'do_left': False, 'do_right': True})
+    reg.register('paal_str_lower', _ll_str_case, spec={'to_upper': False})
+    reg.register('paal_str_upper', _ll_str_case, spec={'to_upper': True})
+    reg.register('paal_str_startswith1', _ll_str_affix1, spec={'is_end': False})
+    reg.register('paal_str_endswith1', _ll_str_affix1, spec={'is_end': True})

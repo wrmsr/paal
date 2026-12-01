@@ -23,6 +23,9 @@ import weakref
 from ... import _rt
 from ...compiler import CompileFailure
 from ...compiler import format_instructions
+from ...pool import EMPTY_DICT
+from ...pool import new_dict_from
+from ...pool import new_list_from
 from ...runtime import JitRuntime
 from ...symbols import SymbolTable
 from ...targets import get_native_target
@@ -41,6 +44,7 @@ from ..profiling.profile import Profile
 from ..profiling.reading import RecordedProfile
 from ..profiling.recording import Recording
 from ..profiling.store import ProfileStore
+from ..profiling.store import new_profile_store
 from .compiling import Inputs
 from .compiling import compile_code
 from .compiling import plan_sites
@@ -432,15 +436,21 @@ class HirEngine:
                         )
             if not regular_storm:
                 return None
-            reprof_map = {
-                off: pname for off, pname in prev.get('reprofilable_sites', ()) if off not in despecialize
-            }
+            reprof_map: dict[int, str] = {}
+            for entry in prev.get('reprofilable_sites', ()):
+                if isinstance(entry, int):
+                    off = entry >> 1
+                    pname = OperandTypes.name if (entry & 1) else Receivers.name
+                else:
+                    off, pname = entry
+                if off not in despecialize:
+                    reprof_map[off] = pname
             reprof_candidates = (
                 sites & frozenset(reprof_map)
                 if counts is None and not counted and not reprofiling and isinstance(store, ProfileStore)
                 else frozenset()
             )
-            compile_snaps: ta.Mapping[tuple[int, str], tuple[int, ...] | None] = prev.get('compile_snaps', {})
+            compile_snaps: ta.Mapping[int, bytes] = prev.get('compile_snaps', {})
             miss_store = prev.get('miss_store')
             if (
                     reprof_candidates and
@@ -486,8 +496,8 @@ class HirEngine:
             already_updated = (
                 frozenset(
                     off for off in reprof_candidates
-                    if (off, reprof_map[off]) in compile_snaps and
-                    store.read(reprof_map[off], off) != compile_snaps[(off, reprof_map[off])]
+                    if (skey := (off << 1) | (1 if reprof_map[off] == OperandTypes.name else 0)) in compile_snaps and
+                    store.read_bytes(reprof_map[off], off) != compile_snaps[skey]
                 )
                 if reprof_candidates and isinstance(store, ProfileStore) and instant_reprofiles < MAX_INSTANT_REPROFILES
                 else frozenset()
@@ -545,7 +555,7 @@ class HirEngine:
                     or (reprof_ops and pname == OperandTypes.name)
                 ))
                 reprofile_snap = tuple(
-                    (off, reprof_map[off], compile_snaps.get((off, reprof_map[off]), store.read(reprof_map[off], off)))
+                    (off, reprof_map[off], store.read(reprof_map[off], off))
                     for off in sorted(can_reprofile)
                 )
                 return Plan(
@@ -636,7 +646,7 @@ class HirEngine:
         # the code object's profile: made with its first compile, kept with every one after
         store = prev.get('profile') if prev is not None else None
         if not isinstance(store, ProfileStore):
-            store = ProfileStore()
+            store = new_profile_store()
         probes = () if plan.settled else tier.probes()
         only: dict[str, frozenset[int]] = {}
         if plan.counted:
@@ -693,7 +703,7 @@ class HirEngine:
                     hinted = True
                     self.hints['taken'] = self.hints.get('taken', 0) + 1
 
-        miss_store = ProfileStore() if (tier.speculates and not plan.settled and not plan.reprofile) else None
+        miss_store = new_profile_store() if (tier.speculates and not plan.settled and not plan.reprofile) else None
         made = Inputs(
             tier=tier,
             profile=profile,
@@ -709,13 +719,14 @@ class HirEngine:
             miss_store=miss_store,
         )
         began = time.perf_counter()
-        pre_snaps: dict[tuple[int, str], tuple[int, ...] | None] | None = None
+        pre_snaps: dict[int, bytes] | None = None
         if tier.speculates and not plan.reprofile:
-            pre_snaps = {
-                (off, pname): store.read(pname, off)
-                for pname in (Receivers.name, OperandTypes.name)
-                for off in store.offsets(pname)
-            }
+            pre_snaps = {}
+            for kind_bit, pname in ((0, Receivers.name), (1, OperandTypes.name)):
+                for off in store.offsets(pname):
+                    raw = store.read_bytes(pname, off)
+                    if raw is not None:
+                        pre_snaps[(off << 1) | kind_bit] = raw
         try:
             while True:
                 if tier.speculates:
@@ -732,7 +743,8 @@ class HirEngine:
                         made,
                         metadata={
                             'profile': store, 'miss_store': miss_store,
-                            'callee_profiles': callees, 'callee_big_ints': callee_big_ints,
+                            'callee_profiles': EMPTY_DICT,
+                            'callee_big_ints': EMPTY_DICT,
                             'retiers': plan.retiers,
                             'storms': plan.storms, 'settled': plan.settled,
                             'use_deps': plan.use_deps, 'dep_invalidations': plan.dep_invalidations,
@@ -740,14 +752,17 @@ class HirEngine:
                             'instant_reprofiles': plan.instant_reprofiles,
                             'reprofile_snap': plan.reprofile_snap,
                             'reprofile_int_sites': (
-                                tuple(sorted(prev.get('int_binary_sites', ())))
+                                new_list_from(sorted(prev.get('int_binary_sites', ())))
                                 if plan.reprofile and prev is not None else ()
                             ),
                             'reprofile_attr_sites': (
-                                tuple(sorted(prev.get('inline_attr_sites', ())))
+                                new_list_from(sorted(prev.get('inline_attr_sites', ())))
                                 if plan.reprofile and prev is not None else ()
                             ),
-                            'hints': profile.snapshot if isinstance(profile, InterpreterHints) else None},
+                            'hints': (
+                                new_dict_from(profile.snapshot)
+                                if isinstance(profile, InterpreterHints) and profile.snapshot else None
+                            )},
                         direct_entries=self.direct_entries and tier.speculates,
                     )
                     break
@@ -773,24 +788,40 @@ class HirEngine:
             self._cannot(runtime, code, dicts, prev, plan, hinted, 'internal_error', self.errors[-1].traceback)
             return
         md = ta.cast('dict[str, ta.Any]', compiled.metadata)
+        if callees:
+            md['callee_profiles'] = new_dict_from(callees)
+        if callee_big_ints:
+            md['callee_big_ints'] = new_dict_from(callee_big_ints)
+        if miss_store is not None and not miss_store.has_entries:
+            md['miss_store'] = None
         md['compile_seconds'] = time.perf_counter() - began
         if pre_snaps is not None:
-            md['compile_snaps'] = {
-                key: pre_snaps[key] for key in md.get('reprofilable_sites', ()) if key in pre_snaps
-            }
+            snaps_out: dict[int, bytes] = {}
+            for entry in md.get('reprofilable_sites', ()):
+                skey = (
+                    entry if isinstance(entry, int)
+                    else (entry[0] << 1) | (1 if entry[1] == OperandTypes.name else 0)
+                )
+                if skey in pre_snaps:
+                    snaps_out[skey] = pre_snaps[skey]
+            if snaps_out:
+                md['compile_snaps'] = new_dict_from(snaps_out)
         landed = _rt.get_code_state(code)
         if plan.keep_deopt_base and prev is not None and 'deopts_at_compile' in prev:
             md['deopts_at_compile'] = prev['deopts_at_compile']
-            md['deopt_sites_at_compile'] = dict(prev.get('deopt_sites_at_compile', ()))
+            md['deopt_sites_at_compile'] = new_dict_from(prev.get('deopt_sites_at_compile', EMPTY_DICT))
             md['native_calls_at_compile'] = prev.get('native_calls_at_compile', landed['native_calls'])
         else:
             md['deopts_at_compile'] = landed['deopts']
-            md['deopt_sites_at_compile'] = dict(landed['deopt_sites'])
+            md['deopt_sites_at_compile'] = new_dict_from(landed['deopt_sites'])
             md['native_calls_at_compile'] = landed['native_calls']
         # (a count is the code object's, and goes on from one compile to the next: this code's runs are what
         # the count gains from here)
-        md['counts_at_compile'] = {
-            site: (store.read(Executions.name, site) or (0,))[0] for site in md.get('counted_sites', ())}
+        counted_sites = md.get('counted_sites', ())
+        md['counts_at_compile'] = (
+            new_dict_from({site: (store.read(Executions.name, site) or (0,))[0] for site in counted_sites})
+            if counted_sites else EMPTY_DICT
+        )
         self.by_tier[tier.name] = self.by_tier.get(tier.name, 0) + 1
         if tier.speculates:
             self.compiled += 1
@@ -823,10 +854,11 @@ class HirEngine:
             # against the freshly attached code.
             attached = _rt.get_code_state(code)
             md['deopts_at_compile'] = attached['deopts']
-            md['deopt_sites_at_compile'] = dict(attached['deopt_sites'])
+            md['deopt_sites_at_compile'] = new_dict_from(attached['deopt_sites'])
             md['native_calls_at_compile'] = attached['native_calls']
-        if self.direct_entries and tier.speculates and not again and not watched and has_direct_entry(code):
-            _rt.set_direct_entry(code, stubs(SymbolTable(_rt.get_helper_addrs()), get_native_target()).known)
+        if self.direct_entries and tier.speculates and not again and not watched:
+            if has_direct_entry(code):
+                _rt.set_direct_entry(code, stubs(SymbolTable(_rt.get_helper_addrs()), get_native_target()).known)
             if (fl_off := md.get('frameless_offset')) is not None:
                 _rt.set_frameless_entry(code, compiled.mem.addr + fl_off)
         if tier.speculates:

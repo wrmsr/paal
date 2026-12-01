@@ -46,6 +46,7 @@ from ..ir.ops import IntAbs
 from ..ir.ops import IntBinary
 from ..ir.ops import IntCompare
 from ..ir.ops import IntToFloat
+from ..ir.ops import IntToStr
 from ..ir.ops import IsNone
 from ..ir.ops import IsSame
 from ..ir.ops import IsTrue
@@ -72,6 +73,7 @@ from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
 from ..ir.ops import UnboxNumber
 from ..ir.ops import VirtualBoundMethod
+from ..ir.ops import VirtualDictIter
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualEnumIter
 from ..ir.ops import VirtualRangeIter
@@ -134,6 +136,7 @@ _NEVER_NONE_OPS = (
     BuildEmptyDict,
     AllocInstance,
     MakeBoundMethod,
+    IntToStr,
     StrConcat,
     StrSlice,
     VirtualTuple,
@@ -143,13 +146,14 @@ _NEVER_NONE_OPS = (
     VirtualSeqIter,
     VirtualTupleIter,
     VirtualEnumIter,
+    VirtualDictIter,
     VirtualRangeIter,
 )
 
 # Ops that can release, steal, or overwrite a local slot in a block (invalidates local-span Box(Unbox(x)) reuse).
 _BOX_UNBOX_BARRIER = (
     Close, Release, StoreLocal, SwapLocal, BuildTuple, BuildList, ListAppend, SetFuncAttr, StoreListInt, StoreDictItem,
-    VirtualSeqIter, VirtualTupleIter, VirtualEnumIter,
+    VirtualSeqIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter,
 )
 
 # Pure, side-effect-free, non-owning ops that can be removed when they have zero uses.
@@ -347,12 +351,25 @@ class FoldConstants(Pass):
                         folded = graph.add(ConstBool(value=True))
                         new_ops.append(ta.cast(Op, folded))
                 elif isinstance(op, StrConcat):
-                    a, c = _strip_dup(op.args[0]), _strip_dup(op.args[1])
-                    if isinstance(a, Const) and isinstance(c, Const) and \
-                            type(a.obj) is str and type(c.obj) is str and len(a.obj) + len(c.obj) <= 64:
-                        joined = a.obj + c.obj
-                        graph.pins.append(joined)
-                        folded = graph.add(Const(obj=joined, type=str))
+                    stripped = [_strip_dup(a) for a in op.args]
+                    if all(isinstance(a, Const) and type(a.obj) is str for a in stripped):
+                        parts = [ta.cast(str, ta.cast(Const, a).obj) for a in stripped]
+                        if sum(len(p) for p in parts) <= 64:
+                            joined = ''.join(parts)
+                            graph.pins.append(joined)
+                            folded = graph.add(Const(obj=joined, type=str))
+                            new_ops.append(ta.cast(Op, folded))
+                elif isinstance(op, IntToStr):
+                    a = _strip_dup(op.args[0])
+                    if isinstance(a, ConstInt):
+                        s = str(a.value)
+                        graph.pins.append(s)
+                        folded = graph.add(Const(obj=s, type=str))
+                        new_ops.append(ta.cast(Op, folded))
+                    elif isinstance(a, Const) and type(a.obj) is int and abs(a.obj) < (1 << 64):
+                        s = str(a.obj)
+                        graph.pins.append(s)
+                        folded = graph.add(Const(obj=s, type=str))
                         new_ops.append(ta.cast(Op, folded))
                 elif isinstance(op, IsTrue):
                     a = op.args[0]

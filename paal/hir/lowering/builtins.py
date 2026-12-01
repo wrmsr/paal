@@ -57,6 +57,7 @@ from ..ir.ops import IntBitCount
 from ..ir.ops import IntBitLength
 from ..ir.ops import IntBitop
 from ..ir.ops import IntCompareObj
+from ..ir.ops import IntToStr
 from ..ir.ops import IntUnary
 from ..ir.ops import Item
 from ..ir.ops import Length
@@ -89,6 +90,7 @@ from ..ir.ops import TupleItem
 from ..ir.ops import UnboxIntIndex
 from ..ir.ops import UnpackItem
 from ..ir.ops import UnpackList
+from ..ir.reps import Rep
 from .rules import Emitter
 from .rules import lowers
 
@@ -140,11 +142,42 @@ def _str_slice(e: Emitter, op: StrSlice) -> MirValue | None:
 @lowers(StrConcat)
 def _str_concat(e: Emitter, op: StrConcat) -> MirValue | None:
     b = e.b
-    res = check.not_none(b.call(
-        e.helper('PyUnicode_Concat'),
-        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
-        ty=Ty.L,
-    ))
+    n = len(op.args)
+    if n == 2:
+        res = check.not_none(b.call(
+            e.helper('paal_str_concat2'),
+            [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
+            ty=Ty.L,
+        ))
+    elif n == 3:
+        res = check.not_none(b.call(
+            e.helper('paal_str_concat3'),
+            [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1])), (Ty.L, e.obj(op.args[2]))],
+            ty=Ty.L,
+        ))
+    else:
+        scratch = e.scratch
+        for k, a in enumerate(op.args):
+            b.store(e.obj(a), b.add(scratch, 8 * k), ty=Ty.L)
+        res = check.not_none(b.call(
+            e.helper('paal_str_join_arr'),
+            [(Ty.L, scratch), (Ty.L, MirConst(n))],
+            ty=Ty.L,
+        ))
+    ok = e.cont()
+    b.jnz_nonnull(res, ok, e.oom())
+    b.block(ok)
+    return b.sr_steal(res)
+
+
+@lowers(IntToStr)
+def _int_to_str(e: Emitter, op: IntToStr) -> MirValue | None:
+    b = e.b
+    a = op.args[0]
+    if a.rep is Rep.INT:
+        res = check.not_none(b.call(e.helper('paal_i64_to_str'), [(Ty.L, e.val(a))], ty=Ty.L))
+    else:
+        res = check.not_none(b.call(e.helper('paal_int_to_str'), [(Ty.L, e.obj(a))], ty=Ty.L))
     ok = e.cont()
     b.jnz_nonnull(res, ok, e.oom())
     b.block(ok)

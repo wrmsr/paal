@@ -6,6 +6,9 @@ The memory never moves: a word's address is good from the moment it is given unt
 object goes, which is when the compiled code's metadata does.
 """
 import ctypes
+import typing as ta
+
+from ...pool import new_list_from
 
 
 ##
@@ -16,10 +19,12 @@ _BLOCK_WORDS = 64
 
 
 class SiteWords:
+    __slots__ = ('_blocks', '_free', '_next', '_count')
+
     def __init__(self) -> None:
         super().__init__()
 
-        self._blocks: list[ctypes.Array] = []
+        self._blocks: list[bytearray] = []
         self._free = 0
         self._next = 0
         self._count = 0
@@ -29,17 +34,32 @@ class SiteWords:
 
         if count > self._free:
             size = max(count, _BLOCK_WORDS)
-            block = (ctypes.c_uint64 * size)()
+            # Private non-resized bytearray: fixed C buffer address, zero GC-tracked objects.
+            block = bytearray(size * _WORD)
             self._blocks.append(block)
-            self._next = ctypes.addressof(block)
+            self._next = ctypes.addressof(ctypes.c_char.from_buffer(block))
             self._free = size
         addr = self._next
         self._next += count * _WORD
         self._free -= count
         self._count += count
-        for at in range(count):
-            ctypes.c_uint64.from_address(addr + at * _WORD).value = initial
+        if initial:
+            for at in range(count):
+                ctypes.c_uint64.from_address(addr + at * _WORD).value = initial
         return addr
+
+    def detach(self) -> bytearray | list[bytearray] | None:
+        """
+        Release the backing buffer(s) as a minimal GC-free keepalive: `None` if unused, the bare `bytearray`
+        (non-GC-tracked) for the common single-block case, or a clean-heap list of `bytearray`s.
+        """
+
+        n = len(self._blocks)
+        if n == 0:
+            return None
+        if n == 1:
+            return self._blocks[0]
+        return ta.cast('list[bytearray]', new_list_from(self._blocks))
 
     def __len__(self) -> int:
         return self._count

@@ -33,12 +33,14 @@ from ..ir.ops import Const
 from ..ir.ops import ConstInt
 from ..ir.ops import DictGet
 from ..ir.ops import DictItem
+from ..ir.ops import DictIterVal
 from ..ir.ops import DictPop
 from ..ir.ops import Dup
 from ..ir.ops import GetIter
 from ..ir.ops import GuardType
 from ..ir.ops import IntArithObj
 from ..ir.ops import IntBitop
+from ..ir.ops import IntToStr
 from ..ir.ops import IntUnary
 from ..ir.ops import Item
 from ..ir.ops import IterItem
@@ -74,6 +76,7 @@ from ..ir.ops import SwapLocal
 from ..ir.ops import TupleItem
 from ..ir.ops import TypeOf
 from ..ir.ops import UnpackItem
+from ..ir.ops import VirtualDictIter
 from ..ir.ops import VirtualEnumIter
 from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualSeqIter
@@ -106,11 +109,13 @@ _FRESH_OWNED_OPS = (
     Chr,
     DictGet,
     DictItem,
+    DictIterVal,
     DictPop,
     Dup,
     GetIter,
     IntArithObj,
     IntBitop,
+    IntToStr,
     IntUnary,
     Item,
     IterItem,
@@ -131,6 +136,7 @@ _FRESH_OWNED_OPS = (
     TupleItem,
     TypeOf,
     UnpackItem,
+    VirtualDictIter,
     VirtualEnumIter,
     VirtualRangeIter,
     VirtualSeqIter,
@@ -370,7 +376,7 @@ class ForwardLoads(Pass):
                     _kill_val(alive, op.args[0])
                 elif isinstance(op, Release):
                     _kill_val(alive, op.args[0])
-                elif isinstance(op, (VirtualSeqIter, VirtualEnumIter)):
+                elif isinstance(op, (VirtualSeqIter, VirtualEnumIter, VirtualDictIter)):
                     _kill_val(alive, op.args[0])
                 elif isinstance(op, VirtualTupleIter):
                     for a in op.args:

@@ -5,6 +5,7 @@ lookup, generator/coroutine stepping (`FOR_ITER` / `SEND`), and periodic eval-br
 `paal_for_iter`, `paal_send`, `paal_check_periodic`, `paal_check_pending`, `paal_getattr`, `paal_getattr_site`,
 `paal_load_special`.
 """
+import opcode
 import sys
 
 from .builtins import paal_for_iter_map_filter
@@ -49,8 +50,10 @@ from .types import sr
 from .types import sr_as_obj_borrow
 from .types import sr_close
 from .types import sr_new
+from .types import sr_steal
 from .types import sr_try_new_compare_strong
 from .types import stack_alloc
+from .types import store_i32
 from .types import store_ptr
 from .types import store_sr
 from .types import store_u8
@@ -117,6 +120,45 @@ CODE_TLBC_OFF: int = LL['code_tlbc_offset']
 CODEARRAY_SIZE_OFF: int = LL['codearray_size_offset']
 CODEARRAY_ENTRIES_OFF: int = LL['codearray_entries_offset']
 CO_GEN_CORO_MASK: int = LL['co_gen_coro_mask']
+
+CODE_EXTRA_OFF: int = ENTRY['code_extra_offset']
+CODE_EXTRA_INDEX_ADDR: int = ENTRY['code_extra_index_addr']
+CODE_EXTRA_SIZE_OFF: int = ENTRY['code_extra_size_offset']
+CODE_EXTRA_ENTRIES_OFF: int = ENTRY['code_extra_entries_offset']
+CODE_BYTECODE_OFF: int = ENTRY['code_bytecode_offset']
+CODE_STATE_FAST_GEN_OFF: int = ENTRY['code_state_fast_gen_offset']
+CODE_MONITORING_OFF: int = OBJ.code_monitoring_offset
+MONITORING_LOCAL_TOOLS_OFF: int = OBJ.monitoring_local_tools_offset
+CLEAN_IVERS_ADDR: int = ENTRY['clean_ivers_addr']
+TSTATE_C_STACK_SOFT_LIMIT_OFF: int = ENTRY['tstate_c_stack_soft_limit_offset']
+TSTATE_PY_RECURSION_REMAINING_OFF: int = ENTRY['tstate_py_recursion_remaining_offset']
+TSTATE_EXC_INFO_OFF: int = ENTRY['tstate_exc_info_offset']
+GEN_FRAME_STATE_OFF: int = ENTRY['gen_frame_state_offset']
+GEN_IFRAME_OFF: int = ENTRY['gen_iframe_offset']
+GEN_EXC_STATE_OFF: int = ENTRY['gen_exc_state_offset']
+EXC_PREVIOUS_ITEM_OFF: int = ENTRY['exc_previous_item_offset']
+FRAME_EXECUTABLE_OFF: int = ENTRY['frame_executable_offset']
+FRAME_PREVIOUS_OFF: int = ENTRY['frame_previous_offset']
+FRAME_INSTR_PTR_OFF: int = ENTRY['frame_instr_ptr_offset']
+FRAME_STACKPOINTER_OFF: int = ENTRY['frame_stackpointer_offset']
+FRAME_TLBC_INDEX_OFF: int = ENTRY['frame_tlbc_index_offset']
+STACKREF_NONE: int = ENTRY['stackref_none']
+YIELD_TAG: int = ENTRY['yield_tag']
+YIELD_FROM_TAG: int = ENTRY['yield_from_tag']
+YIELD_BOTH_MASK: int = ~(YIELD_TAG | YIELD_FROM_TAG)
+FRAME_CREATED: int = ENTRY['frame_created']
+FRAME_SUSPENDED: int = ENTRY['frame_suspended']
+FRAME_SUSPENDED_YIELD_FROM: int = ENTRY['frame_suspended_yield_from']
+FRAME_EXECUTING: int = ENTRY['frame_executing']
+DEOPT_SENTINEL: int = ENTRY['deopt_sentinel']
+OP_RESUME: int = opcode.opmap['RESUME']
+OP_RESUME_CHECK: int = opcode._specialized_opmap['RESUME_CHECK']  # type: ignore[attr-defined]  # noqa: SLF001
+OP_JUMP_BACKWARD_NO_INTERRUPT: int = opcode.opmap['JUMP_BACKWARD_NO_INTERRUPT']
+OP_END_SEND: int = opcode.opmap['END_SEND']
+OP_SEND: int = opcode.opmap['SEND']
+OP_SEND_GEN: int = opcode._specialized_opmap['SEND_GEN']  # type: ignore[attr-defined]  # noqa: SLF001
+YF_MAX_DEPTH: int = 64
+YF_ARRAY_BYTES: int = YF_MAX_DEPTH * 8
 
 PYGEN_NEXT: int = LL['pygen_next']
 PYGEN_RETURN: int = LL['pygen_return']
@@ -670,6 +712,294 @@ def paal_send(tstate: ptr, receiver: ptr, v: ptr, out: ptr) -> i32:
     return 1 if cpy.PyGen_FetchStopIterationValue(out) == 0 else -1
 
 
+@mir_inline
+def _gen_resolve_native(
+        gen: ptr,
+        extra_idx: i64,
+        index: i64,
+        cs_out: ptr,
+        body_out: ptr,
+        bc_out: ptr,
+) -> bool_:
+    frame: ptr = gen + GEN_IFRAME_OFF
+    if unlikely(i64(load_i32(frame, FRAME_TLBC_INDEX_OFF)) != index):
+        return False
+    code: ptr = ptr(load_u64(frame, FRAME_EXECUTABLE_OFF) & u64(STACKREF_OBJ_MASK))
+    mon: ptr = load_ptr(code, CODE_MONITORING_OFF)
+    if unlikely(mon != NULL):
+        tools: ptr = mon + MONITORING_LOCAL_TOOLS_OFF
+        if (load_u64(tools, 0) | load_u64(tools, 3)) != u64(0):
+            return False
+    extra: ptr = load_ptr(code, CODE_EXTRA_OFF)
+    if unlikely(extra == NULL or load_i64(extra, CODE_EXTRA_SIZE_OFF) <= extra_idx):
+        return False
+    cs: ptr = load_ptr(extra, CODE_EXTRA_ENTRIES_OFF + extra_idx * 8)
+    if unlikely(cs == NULL):
+        return False
+    body: ptr = load_ptr(cs, CODE_STATE_FAST_GEN_OFF)
+    if unlikely(body == NULL):
+        return False
+    bc: ptr = code + CODE_BYTECODE_OFF
+    if unlikely(index != 0):
+        tlbc: ptr = load_ptr(code, CODE_TLBC_OFF)
+        bc = load_ptr(tlbc, CODEARRAY_ENTRIES_OFF + index * 8)
+    store_ptr(cs_out, 0, cs)
+    store_ptr(body_out, 0, body)
+    store_ptr(bc_out, 0, bc)
+    return True
+
+
+@mir_inline
+def _yf_unwind_yielded(
+        tstate: ptr,
+        gens: ptr,
+        ips: ptr,
+        k: i64,
+        orig_frame: ptr,
+        orig_exc: ptr,
+) -> None:
+    i: i64 = k - 1
+    while i >= 0:
+        gi: ptr = load_ptr(gens, i * 8)
+        gf: ptr = gi + GEN_IFRAME_OFF
+        store_ptr(gf, FRAME_INSTR_PTR_OFF, load_ptr(ips, i * 8))
+        store_u8(gi, GEN_FRAME_STATE_OFF, u8(FRAME_SUSPENDED_YIELD_FROM))
+        store_ptr(gf, FRAME_PREVIOUS_OFF, NULL)
+        store_ptr(gi + GEN_EXC_STATE_OFF, EXC_PREVIOUS_ITEM_OFF, NULL)
+        i -= 1
+    store_ptr(tstate, TSTATE_CURRENT_FRAME_OFF, orig_frame)
+    store_ptr(tstate, TSTATE_EXC_INFO_OFF, orig_exc)
+    d: i32 = load_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF)
+    store_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF, d + i32(k))
+
+
+@mir_fn
+def paal_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
+    """
+    Iterative `yield from` chain-walker for `FOR_ITER_STUB` / `SEND_STUB` (`v is None`) when `gen0` is in
+    `FRAME_SUSPENDED_YIELD_FROM`: walks straight to the leaf generator without recursive C calls, resumes the leaf
+    natively, and unwinds intermediate frames in a tight loop on yield (returning 0), resumes parent at `END_SEND` on
+    normal sub-generator completion (returning 1 if `gen0` itself returns), or unwinds through CPython on exception
+    (returning -1). Returns 2 (touching nothing) if preconditions miss.
+    """
+
+    extra_idx: i64 = load_i64(ptr(CODE_EXTRA_INDEX_ADDR), 0)
+    if unlikely(extra_idx < 0):
+        return 2
+    if unlikely(load_u64(tstate, TSTATE_EVAL_BREAKER_OFF) != load_u64(ptr(CLEAN_IVERS_ADDR), 0)):
+        return 2
+    here: ptr = stack_alloc(8)
+    if unlikely(u64(here) < load_u64(tstate, TSTATE_C_STACK_SOFT_LIMIT_OFF)):
+        return 2
+    depth: i32 = load_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF)
+    if unlikely(depth <= 1):
+        return 2
+    index: i64 = i64(load_i32(tstate, TSTATE_TLBC_INDEX_OFF))
+    tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
+
+    tmp_cs: ptr = stack_alloc(8)
+    tmp_body: ptr = stack_alloc(8)
+    tmp_bc: ptr = stack_alloc(8)
+    if unlikely(not _gen_resolve_native(gen0, extra_idx, index, tmp_cs, tmp_body, tmp_bc)):
+        return 2
+    cur: ptr = gen0
+    cur_cs: ptr = load_ptr(tmp_cs, 0)
+    cur_body: ptr = load_ptr(tmp_body, 0)
+    cur_bc: ptr = load_ptr(tmp_bc, 0)
+    cur_code: ptr = ptr(load_u64(gen0 + GEN_IFRAME_OFF, FRAME_EXECUTABLE_OFF) & u64(STACKREF_OBJ_MASK))
+
+    gens: ptr = stack_alloc(YF_ARRAY_BYTES)
+    ips: ptr = stack_alloc(YF_ARRAY_BYTES)
+    states: ptr = stack_alloc(YF_ARRAY_BYTES)
+    bodies: ptr = stack_alloc(YF_ARRAY_BYTES)
+    bcs: ptr = stack_alloc(YF_ARRAY_BYTES)
+
+    orig_frame: ptr = load_ptr(tstate, TSTATE_CURRENT_FRAME_OFF)
+    orig_exc: ptr = load_ptr(tstate, TSTATE_EXC_INFO_OFF)
+    cur_frame: ptr = orig_frame
+    cur_exc: ptr = orig_exc
+    k: i64 = 0
+
+    walking: bool_ = True
+    while walking and k < i64(YF_MAX_DEPTH) and depth > 1:
+        if load_u8(cur, GEN_FRAME_STATE_OFF) != u8(FRAME_SUSPENDED_YIELD_FROM):
+            walking = False
+        else:
+            frame: ptr = cur + GEN_IFRAME_OFF
+            resume_ip: ptr = load_ptr(frame, FRAME_INSTR_PTR_OFF)
+            op0: u8 = load_u8(resume_ip, 0)
+            op1: u8 = load_u8(resume_ip, 2)
+            op2: u8 = load_u8(resume_ip, 4)
+            if unlikely(
+                    (op0 != u8(OP_RESUME) and op0 != u8(OP_RESUME_CHECK))
+                    or op1 != u8(OP_JUMP_BACKWARD_NO_INTERRUPT)
+                    or op2 != u8(OP_END_SEND),
+            ):
+                walking = False
+            else:
+                jump_arg: i64 = i64(load_u8(resume_ip, 3))
+                send_ip: ptr = resume_ip + 4 - jump_arg * 2
+                send_op: u8 = load_u8(send_ip, 0)
+                if unlikely(send_op != u8(OP_SEND) and send_op != u8(OP_SEND_GEN)):
+                    walking = False
+                else:
+                    sp: ptr = load_ptr(frame, FRAME_STACKPOINTER_OFF)
+                    sub: ptr = sr_as_obj_borrow(load_sr(sp - 8, 0))
+                    if unlikely(sub == NULL):
+                        walking = False
+                    else:
+                        sub_tp: ptr = PyObj(sub).ob_type
+                        if unlikely(
+                                (sub_tp != ptr(GEN_TYPE_ADDR) and sub_tp != ptr(CORO_TYPE_ADDR))
+                                or load_u8(sub, GEN_FRAME_STATE_OFF) < u8(FRAME_CREATED),
+                        ):
+                            walking = False
+                        else:
+                            sub_frame: ptr = sub + GEN_IFRAME_OFF
+                            sub_code: ptr = ptr(load_u64(sub_frame, FRAME_EXECUTABLE_OFF) & u64(STACKREF_OBJ_MASK))
+                            same_code: bool_ = (
+                                sub_code == cur_code
+                                and i64(load_i32(sub_frame, FRAME_TLBC_INDEX_OFF)) == index
+                            )
+                            if likely(same_code):
+                                next_cs: ptr = cur_cs
+                                next_body: ptr = cur_body
+                                next_bc: ptr = cur_bc
+                                resolved: bool_ = True
+                            else:
+                                resolved = _gen_resolve_native(sub, extra_idx, index, tmp_cs, tmp_body, tmp_bc)
+                                next_cs = load_ptr(tmp_cs, 0)
+                                next_body = load_ptr(tmp_body, 0)
+                                next_bc = load_ptr(tmp_bc, 0)
+                            if unlikely(not resolved):
+                                walking = False
+                            else:
+                                store_ptr(gens, k * 8, cur)
+                                store_ptr(ips, k * 8, resume_ip)
+                                store_ptr(states, k * 8, cur_cs)
+                                store_ptr(bodies, k * 8, cur_body)
+                                store_ptr(bcs, k * 8, cur_bc)
+                                store_ptr(frame, FRAME_INSTR_PTR_OFF, send_ip)
+                                store_u8(cur, GEN_FRAME_STATE_OFF, u8(FRAME_EXECUTING))
+                                store_ptr(frame, FRAME_PREVIOUS_OFF, cur_frame)
+                                cur_frame = frame
+                                exc_st: ptr = cur + GEN_EXC_STATE_OFF
+                                store_ptr(exc_st, EXC_PREVIOUS_ITEM_OFF, cur_exc)
+                                cur_exc = exc_st
+                                depth -= 1
+                                k += 1
+                                cur = sub
+                                cur_code = sub_code
+                                cur_cs = next_cs
+                                cur_body = next_body
+                                cur_bc = next_bc
+
+    if unlikely(k == 0):
+        return 2
+
+    # Push None onto leaf `cur` and link it into `tstate`.
+    lframe: ptr = cur + GEN_IFRAME_OFF
+    lsp: ptr = load_ptr(lframe, FRAME_STACKPOINTER_OFF)
+    store_sr(lsp, 0, u64(STACKREF_NONE))
+    store_ptr(lframe, FRAME_STACKPOINTER_OFF, lsp + 8)
+    store_u8(cur, GEN_FRAME_STATE_OFF, u8(FRAME_EXECUTING))
+    store_ptr(lframe, FRAME_PREVIOUS_OFF, cur_frame)
+    lexc: ptr = cur + GEN_EXC_STATE_OFF
+    store_ptr(lexc, EXC_PREVIOUS_ITEM_OFF, cur_exc)
+    store_ptr(tstate, TSTATE_CURRENT_FRAME_OFF, lframe)
+    store_ptr(tstate, TSTATE_EXC_INFO_OFF, lexc)
+    store_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF, depth - 1)
+
+    while True:
+        # Refresh `fast_gen_entry` & eval breaker before resuming a popped parent (leaf was just validated).
+        live_body: ptr = load_ptr(cur_cs, CODE_STATE_FAST_GEN_OFF)
+        if likely(
+                live_body != NULL
+                and load_u64(tstate, TSTATE_EVAL_BREAKER_OFF) == load_u64(ptr(CLEAN_IVERS_ADDR), 0),
+        ):
+            result: ptr = call_ptr(
+                live_body,
+                ptr,
+                (ptr, tstate),
+                (ptr, lframe),
+                (ptr, cur_cs),
+                (u64, tid),
+                (ptr, cur_bc),
+            )
+            d_after: i32 = load_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF) + 1
+            store_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF, d_after)
+            if likely(result != ptr(DEOPT_SENTINEL) and (u64(result) & u64(YIELD_TAG)) != u64(0)):
+                is_yf: u32 = u32(1) if (u64(result) & u64(YIELD_FROM_TAG)) != u64(0) else u32(0)
+                store_u8(cur, GEN_FRAME_STATE_OFF, u8(u32(FRAME_SUSPENDED) + is_yf))
+                store_ptr(lframe, FRAME_PREVIOUS_OFF, NULL)
+                store_ptr(cur + GEN_EXC_STATE_OFF, EXC_PREVIOUS_ITEM_OFF, NULL)
+                _yf_unwind_yielded(tstate, gens, ips, k, orig_frame, orig_exc)
+                store_ptr(out, 0, ptr(i64(result) & i64(YIELD_BOTH_MASK)))
+                return 0
+            how: i32 = rt.paal_hir_send_ended(tstate, cur, cur_cs, result, out)
+        else:
+            d_ev: i32 = load_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF) + 1
+            store_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF, d_ev)
+            store_ptr(tstate, TSTATE_CURRENT_FRAME_OFF, load_ptr(lframe, FRAME_PREVIOUS_OFF))
+            ev_res: ptr = cpy.PyEval_EvalFrameDefault(tstate, lframe, 0)
+            store_ptr(out, 0, ev_res)
+            if ev_res == NULL:
+                how = -1
+            elif load_u8(cur, GEN_FRAME_STATE_OFF) >= u8(FRAME_CREATED):
+                how = 0
+            else:
+                how = 1
+        if how == 0:
+            _yf_unwind_yielded(tstate, gens, ips, k, orig_frame, orig_exc)
+            return 0
+        if how == 1:
+            if k == 0:
+                return 1
+            k -= 1
+            cur = load_ptr(gens, k * 8)
+            cur_cs = load_ptr(states, k * 8)
+            cur_body = load_ptr(bodies, k * 8)
+            cur_bc = load_ptr(bcs, k * 8)
+            lframe = cur + GEN_IFRAME_OFF
+            store_ptr(lframe, FRAME_INSTR_PTR_OFF, load_ptr(ips, k * 8) + 4)
+            psp: ptr = load_ptr(lframe, FRAME_STACKPOINTER_OFF)
+            store_sr(psp, 0, sr_steal(load_ptr(out, 0)))
+            store_ptr(lframe, FRAME_STACKPOINTER_OFF, psp + 8)
+        else:
+            # Exception propagation up `gens[k-1 .. 0]` via CPython's exact unwinder.
+            unwinding: bool_ = True
+            while unwinding and k > 0:
+                k -= 1
+                parent: ptr = load_ptr(gens, k * 8)
+                pf: ptr = parent + GEN_IFRAME_OFF
+                store_ptr(tstate, TSTATE_CURRENT_FRAME_OFF, load_ptr(pf, FRAME_PREVIOUS_OFF))
+                d_u: i32 = load_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF)
+                store_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF, d_u + 1)
+                eres: ptr = cpy.PyEval_EvalFrameDefault(tstate, pf, 1)
+                if eres != NULL:
+                    if load_u8(parent, GEN_FRAME_STATE_OFF) >= u8(FRAME_CREATED):
+                        _yf_unwind_yielded(tstate, gens, ips, k, orig_frame, orig_exc)
+                        store_ptr(out, 0, eres)
+                        return 0
+                    store_ptr(out, 0, eres)
+                    if k == 0:
+                        return 1
+                    k -= 1
+                    cur = load_ptr(gens, k * 8)
+                    cur_cs = load_ptr(states, k * 8)
+                    cur_body = load_ptr(bodies, k * 8)
+                    cur_bc = load_ptr(bcs, k * 8)
+                    lframe = cur + GEN_IFRAME_OFF
+                    store_ptr(lframe, FRAME_INSTR_PTR_OFF, load_ptr(ips, k * 8) + 4)
+                    psp2: ptr = load_ptr(lframe, FRAME_STACKPOINTER_OFF)
+                    store_sr(psp2, 0, sr_steal(eres))
+                    store_ptr(lframe, FRAME_STACKPOINTER_OFF, psp2 + 8)
+                    unwinding = False
+            if unwinding:
+                store_ptr(out, 0, NULL)
+                return -1
+
+
 @mir_fn
 def paal_check_periodic(tstate: ptr, frame: ptr) -> i64:
     qsbr: ptr = load_ptr(tstate, TSTATE_QSBR_OFF)
@@ -679,6 +1009,20 @@ def paal_check_periodic(tstate: ptr, frame: ptr) -> i64:
     if (load_u64(tstate, TSTATE_EVAL_BREAKER_OFF) & u64(EVAL_EVENTS_MASK)) != u64(0):
         if cpy.Py_HandlePending(tstate) != 0:
             return 0
+    wants: i32 = call_ptr(ptr(RT_FRAME_WANTS_INTERP_ADDR), i32, (ptr, tstate), (ptr, frame))
+    return 2 if wants != 0 else 1
+
+
+@mir_fn
+def paal_check_periodic_no_python(tstate: ptr, frame: ptr) -> i64:
+    """Advance QSBR and hand over (`2`) if any pending event or local monitoring is set, never running Python."""
+
+    qsbr: ptr = load_ptr(tstate, TSTATE_QSBR_OFF)
+    shared: ptr = load_ptr(qsbr, QSBR_SHARED_OFF)
+    seq: u64 = atomic_load_u64_acquire(shared + QSBR_SHARED_WR_SEQ_OFF)
+    atomic_store_u64_release(qsbr + QSBR_SEQ_OFF, seq)
+    if (load_u64(tstate, TSTATE_EVAL_BREAKER_OFF) & u64(EVAL_EVENTS_MASK)) != u64(0):
+        return 2
     wants: i32 = call_ptr(ptr(RT_FRAME_WANTS_INTERP_ADDR), i32, (ptr, tstate), (ptr, frame))
     return 2 if wants != 0 else 1
 
@@ -706,7 +1050,9 @@ def register(reg: StubRegistry) -> None:
             paal_load_special,
             paal_for_iter,
             paal_send,
+            paal_yf_step,
             paal_check_periodic,
+            paal_check_periodic_no_python,
             paal_check_pending,
     ):
         reg.register(fn.__name__, fn)

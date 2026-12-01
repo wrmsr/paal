@@ -262,8 +262,9 @@ class CachingHirEngine(HirEngine):
             md['deopts_at_compile'] = landed['deopts']
             md['deopt_sites_at_compile'] = dict(landed['deopt_sites'])
             md['native_calls_at_compile'] = landed['native_calls']
-            if want_de and not watched and has_direct_entry(code):
-                _rt.set_direct_entry(code, known_stub)
+            if want_de and not watched:
+                if has_direct_entry(code):
+                    _rt.set_direct_entry(code, known_stub)
                 if (fl_off := md.get('frameless_offset')) is not None:
                     _rt.set_frameless_entry(code, loaded.mem.addr + fl_off)
             if runtime is not None:
@@ -506,8 +507,9 @@ class CachingHirEngine(HirEngine):
         md['deopts_at_compile'] = landed['deopts']
         md['deopt_sites_at_compile'] = dict(landed['deopt_sites'])
         md['native_calls_at_compile'] = landed['native_calls']
-        if self.direct_entries and not again and not watched and has_direct_entry(code):
-            _rt.set_direct_entry(code, entry_stubs(SymbolTable(_rt.get_helper_addrs()), get_native_target()).known)
+        if self.direct_entries and not again and not watched:
+            if has_direct_entry(code):
+                _rt.set_direct_entry(code, entry_stubs(SymbolTable(_rt.get_helper_addrs()), get_native_target()).known)
             if (fl_off := md.get('frameless_offset')) is not None:
                 _rt.set_frameless_entry(code, loaded.mem.addr + fl_off)
 

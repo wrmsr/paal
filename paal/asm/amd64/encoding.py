@@ -207,26 +207,27 @@ _Index: ta.TypeAlias = ta.Mapping[tuple[int | str | None, ...], tuple[_Candidate
 _INDEXES: dict[str, _Index] = {}
 
 
-def _index(mnemonic: str) -> _Index:
-    by_count = _FORMS.get(mnemonic)
-    if by_count is None:
-        raise EncodingError(f'unknown amd64 mnemonic: {mnemonic!r}')
-
+def _build_index(by_count: ta.Sequence[ta.Sequence[_Form]]) -> _Index:
     index: dict[tuple[int | str | None, ...], list[_Candidate]] = {}
     for form in itertools.chain.from_iterable(by_count):
         kinds = [_role_kinds(role) for role in form.enc.roles]
         if any(k is None or None in k for k in kinds):
             # a role (or a register class) not known here: no index, the forms are tried as the table has them
-            index.clear()
-            break
+            return {}
         for combo in itertools.product(*[ta.cast('ta.Mapping[int | str | None, bool]', k).items() for k in kinds]):
             candidate = (
                 tuple((i, form.matchers[i]) for i, (_, always) in enumerate(combo) if not always),
                 form,
             )
             index.setdefault(tuple(kind for kind, _ in combo), []).append(candidate)
+    return {kinds: tuple(candidates) for kinds, candidates in index.items()}
 
-    return _INDEXES.setdefault(mnemonic, {kinds: tuple(candidates) for kinds, candidates in index.items()})
+
+def _index(mnemonic: str) -> _Index:
+    by_count = _FORMS.get(mnemonic)
+    if by_count is None:
+        raise EncodingError(f'unknown amd64 mnemonic: {mnemonic!r}')
+    return _INDEXES.setdefault(mnemonic, _build_index(by_count))
 
 
 ##

@@ -108,32 +108,27 @@ def _parse_inline_fn(fn: types.FunctionType) -> ast.FunctionDef:
 def _assigned_names(stmts: list[ast.stmt]) -> list[str]:
     seen: list[str] = []
     seen_set: set[str] = set()
-
-    def add(name: str) -> None:
-        if name not in seen_set:
-            seen_set.add(name)
-            seen.append(name)
-
-    def walk(nodes: list[ast.stmt]) -> None:
-        for s in nodes:
+    stack: list[list[ast.stmt]] = [stmts]
+    while stack:
+        for s in stack.pop():
             if isinstance(s, ast.Assign):
                 for t in s.targets:
-                    if isinstance(t, ast.Name):
-                        add(t.id)
+                    if isinstance(t, ast.Name) and t.id not in seen_set:
+                        seen_set.add(t.id)
+                        seen.append(t.id)
             elif isinstance(s, ast.AnnAssign):
-                if isinstance(s.target, ast.Name) and s.value is not None:
-                    add(s.target.id)
+                if isinstance(s.target, ast.Name) and s.value is not None and s.target.id not in seen_set:
+                    seen_set.add(s.target.id)
+                    seen.append(s.target.id)
             elif isinstance(s, ast.AugAssign):
-                if isinstance(s.target, ast.Name):
-                    add(s.target.id)
-            elif isinstance(s, ast.If):
-                walk(s.body)
-                walk(s.orelse)
-            elif isinstance(s, ast.While):
-                walk(s.body)
-                walk(s.orelse)
-
-    walk(stmts)
+                if isinstance(s.target, ast.Name) and s.target.id not in seen_set:
+                    seen_set.add(s.target.id)
+                    seen.append(s.target.id)
+            elif isinstance(s, (ast.If, ast.While)):
+                if s.orelse:
+                    stack.append(s.orelse)
+                if s.body:
+                    stack.append(s.body)
     return seen
 
 
@@ -142,9 +137,9 @@ def _scan_declared_types(
         resolve: ta.Callable[[ast.expr | None], MType],
 ) -> dict[str, MType]:
     out: dict[str, MType] = {}
-
-    def walk(nodes: list[ast.stmt]) -> None:
-        for s in nodes:
+    stack: list[list[ast.stmt]] = [stmts]
+    while stack:
+        for s in stack.pop():
             if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name):
                 mt = resolve(s.annotation)
                 if s.target.id in out and out[s.target.id] != mt:
@@ -152,14 +147,11 @@ def _scan_declared_types(
                         f'conflicting annotations for {s.target.id!r}: {out[s.target.id].name} vs {mt.name}',
                     )
                 out[s.target.id] = mt
-            elif isinstance(s, ast.If):
-                walk(s.body)
-                walk(s.orelse)
-            elif isinstance(s, ast.While):
-                walk(s.body)
-                walk(s.orelse)
-
-    walk(stmts)
+            elif isinstance(s, (ast.If, ast.While)):
+                if s.orelse:
+                    stack.append(s.orelse)
+                if s.body:
+                    stack.append(s.body)
     return out
 
 
@@ -183,6 +175,7 @@ _C_SYMBOL_ALIASES: dict[str, str] = {
     'PyEval_FormatExcUnbound': '_PyEval_FormatExcUnbound',
     'PyEval_FormatKwargsError': '_PyEval_FormatKwargsError',
     'PyEval_CheckExceptTypeValid': '_PyEval_CheckExceptTypeValid',
+    'PyEval_EvalFrameDefault': '_PyEval_EvalFrameDefault',
     'PyFunction_SetVersion': '_PyFunction_SetVersion',
     'PySuper_Lookup': '_PySuper_Lookup',
     'PyErr_SetRaisedExceptionInternal': '_PyErr_SetRaisedException',
@@ -1648,7 +1641,7 @@ def emit_inline(
     return cc.lower_inline_entry(fn_obj, fdef, ns, args, set(spec) if spec else set())
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class CompiledStub:
     name: str
     addr: int

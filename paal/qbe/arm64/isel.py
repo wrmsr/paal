@@ -226,6 +226,12 @@ class _Arm64Isel:
             elif c.bits == 0:
                 # +0.0 (all zero bits; not -0.0) loads directly from wzr/xzr via fmov, avoiding .rodata + adrp/ldr.
                 emit(self._ctx, O.cast, k, r1, CON_Z, R)
+            elif self._ctx.options['textonly']:
+                # Text-only JIT code cannot reference .rodata (.LfpN): materialize float bits via GPR -> fmov.
+                ik = KL if kwide(k) else KW
+                r2 = new_tmp(self._ctx, 'isel', ik, fn)
+                emit(self._ctx, O.cast, k, r1, r2, R)
+                emit(self._ctx, O.copy, ik, r2, new_con(Con(type=CBITS, bits=c.bits), fn), R)
             else:
                 from ..emit import stashbits
 

@@ -62,6 +62,31 @@ class Lifting(Abstract):
 
         raise NotImplementedError
 
+    @property
+    @abc.abstractmethod
+    def speculates(self) -> bool:
+        raise NotImplementedError
+
+    @property
+    @abc.abstractmethod
+    def direct_entries(self) -> bool:
+        raise NotImplementedError
+
+    @property
+    @abc.abstractmethod
+    def await_end(self) -> DecodedInstr | None:
+        raise NotImplementedError
+
+    @property
+    @abc.abstractmethod
+    def await_done(self) -> bool:
+        raise NotImplementedError
+
+    @await_done.setter
+    @abc.abstractmethod
+    def await_done(self, value: bool) -> None:
+        raise NotImplementedError
+
     @abc.abstractmethod
     def use_managed_dict(self, instr: DecodedInstr, cls: type) -> bool:
         """Whether inline-values LoadField/GuardUnshadowed on `cls` at `instr` should emit a managed-dict fallback."""

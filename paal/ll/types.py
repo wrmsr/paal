@@ -186,6 +186,7 @@ C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     # Tuples, Lists, Dicts, Sets, Slices
     'PyTuple_New': (ptr, (i64,)),
     'PyList_New': (ptr, (i64,)),
+    'PyList_GetSlice': (ptr, (ptr, i64, i64)),
     'PyList_GetItemRef': (ptr, (ptr, i64)),
     'PyList_AsTuple': (ptr, (ptr,)),
     'PyList_Extend': (i32, (ptr, ptr)),
@@ -225,6 +226,7 @@ C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     'PyEval_FormatExcUnbound': (void, (ptr, ptr, i32)),
     'PyEval_FormatKwargsError': (void, (ptr, ptr, ptr)),
     'PyEval_CheckExceptTypeValid': (i32, (ptr, ptr)),
+    'PyEval_EvalFrameDefault': (ptr, (ptr, ptr, i32)),
     'PyThreadState_GetFrame': (ptr, (ptr,)),
     'PyTraceBack_Here': (i32, (ptr,)),
     'PyException_GetTraceback': (ptr, (ptr,)),
@@ -232,6 +234,7 @@ C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     # Generic Object / Buffer / Error / Alloc
     'PyObject_Hash': (i64, (ptr,)),
     'PyObject_Repr': (ptr, (ptr,)),
+    'PyObject_Str': (ptr, (ptr,)),
     'PyObject_IsTrue': (i32, (ptr,)),
     'PyObject_IsInstance': (i32, (ptr, ptr)),
     'PyObject_IsSubclass': (i32, (ptr, ptr)),
@@ -293,6 +296,7 @@ RT_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     'paal_feedback_note_type': (void, (ptr,)),
     'paal_call_py': (ptr, (ptr, ptr, ptr, i32)),
     'paal_hir_frameless_finish': (ptr, (ptr, ptr)),
+    'paal_hir_send_ended': (i32, (ptr, ptr, ptr, ptr, ptr)),
 }
 
 

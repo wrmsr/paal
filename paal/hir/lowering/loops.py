@@ -21,6 +21,7 @@ instruction of the way the step went.
 """
 import typing as ta
 
+from ... import _rt
 from ...bytecode.decoding import DecodedInstr
 from ...cpy.conventions import DEOPT_SENTINEL
 from ...cpy.conventions import PERIODIC_EVERY
@@ -40,6 +41,7 @@ from .rules import lowers
 
 
 _OBJ = object_layout()
+_LL = _rt.get_ll_layout()
 
 # what a loop was seen made over (the lifter's reading of the profile) -> the paths in line for it
 KINDS: ta.Mapping[type, str] = {list: 'list', tuple: 'tuple', range: 'range'}
@@ -190,15 +192,22 @@ def _viter_list_step(
         exhausted: str,
         enum_idx_home: Temp | None,
         reverse: bool = False,
+        end_home: Temp | None = None,
 ) -> None:
     b = e.b
+    done = e.cont()
+    if end_home is not None:
+        in_end = e.cont()
+        end = b.load(end_home, ty=Ty.L)
+        b.jnz(b.cmp('cultl', idx, end, ty=Ty.W), in_end, done)
+        b.block(in_end)
     owned = b.cmp('ceql', b.load(b.add(seq_obj, _OBJ.ob_tid_offset), ty=Ty.L), b.tid, ty=Ty.W)
     shared_bit = b.and_(
         b.load(b.add(seq_obj, _OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub'), _OBJ.gc_bits_shared, ty=Ty.W)
     readable, slow = e.cont(), e.cont(cold=True)
     b.jnz(b.or_(owned, shared_bit, ty=Ty.W), readable, slow)
     b.block(readable)
-    done, in_size = e.cont(), e.cont()
+    in_size = e.cont()
     size = b.load(b.add(seq_obj, _OBJ.var_size_offset), ty=Ty.L)
     b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), in_size, done)
     b.block(in_size)
@@ -251,6 +260,7 @@ def for_iter_virtual(
         *,
         enum_idx_home: Temp | None = None,
         reverse: bool = False,
+        end_home: Temp | None = None,
 ) -> None:
     """
     Zero-allocation FOR_ITER for an escape-analyzed `VirtualSeqIter` / `VirtualEnumIter` (`tuple`, `list`, or
@@ -265,7 +275,7 @@ def for_iter_virtual(
         _viter_tuple_step(e, seq_obj, idx, idx_home, next_slot, body, exhausted, enum_idx_home, reverse)
         return
     if kind is list:
-        _viter_list_step(e, seq_obj, idx, idx_home, next_slot, body, exhausted, enum_idx_home, reverse)
+        _viter_list_step(e, seq_obj, idx, idx_home, next_slot, body, exhausted, enum_idx_home, reverse, end_home)
         return
     check.state(kind is None, kind)
     tp = b.load(b.add(seq_obj, _OBJ.ob_type_offset), ty=Ty.L)
@@ -332,6 +342,114 @@ def for_iter_virtual_range(
     b.store(b.add(cur, step_val), cur_home, ty=Ty.L)
     b.store(b.sub(rem, 1), rem_home, ty=Ty.L)
     b.jmp(body)
+
+
+def for_iter_virtual_dict(
+        e: Emitter,
+        mode: int,
+        dict_obj: MirValue,
+        pos_home: Temp,
+        used_home: Temp,
+        rem_home: Temp,
+        next_slot: MirValue,
+        val_home: Temp | None,
+        body: str,
+        exhausted: str,
+        deopt_lbl: str,
+) -> None:
+    """
+    Zero-allocation FOR_ITER for an escape-analyzed `VirtualDictIter` (`mode`: 0=keys, 1=values, 2=unpacked items):
+    walks combined (`unicode` or `general`) and split (`unicode`) `PyDictKeys` entries directly for thread-owned dicts,
+    and leaves to the interpreter (materializing an exact `dict_*iterator`) on mutation or cross-thread sharing.
+    """
+
+    b = e.b
+    tid_ok = e.cont()
+    b.jnz(b.cmp('ceql', b.load(b.add(dict_obj, _OBJ.ob_tid_offset), ty=Ty.L), b.tid, ty=Ty.W), tid_ok, deopt_lbl)
+    b.block(tid_ok)
+    used = b.load(b.add(dict_obj, _OBJ.dict_used_offset), ty=Ty.L)
+    start_used = b.load(used_home, ty=Ty.L)
+    used_ok = e.cont()
+    b.jnz(b.cmp('ceql', used, start_used, ty=Ty.W), used_ok, deopt_lbl)
+    b.block(used_ok)
+    keys = b.load(b.add(dict_obj, _OBJ.dict_keys_offset), ty=Ty.L)
+    values = b.load(b.add(dict_obj, _LL['dict_values_offset']), ty=Ty.L)
+    nentries = b.load(b.add(keys, _LL['dictkeys_nentries_offset']), ty=Ty.L)
+    log2_ib = b.load(b.add(keys, _LL['dictkeys_log2_index_bytes_offset']), ty=Ty.W, op='loadub')
+    entries = b.add(b.add(keys, _LL['dictkeys_indices_offset']), b.shl(1, b.extuw(log2_ib)))
+    dk_kind = b.load(b.add(keys, _LL['dictkeys_kind_offset']), ty=Ty.W, op='loadub')
+    rem = b.load(rem_home, ty=Ty.L)
+
+    def _emit_scan(stride: int, key_off: int, val_off: int, *, is_split: bool) -> None:
+        scan = e.cont()
+        in_bounds = e.cont()
+        done_chk = e.cont()
+        ex_ok = e.cont()
+        hit = e.cont()
+        skip = e.cont()
+        rem_ok = e.cont()
+        b.jmp(scan)
+        b.block(scan)
+        pos = b.load(pos_home, ty=Ty.L)
+        b.jnz(b.cmp('cultl', pos, nentries, ty=Ty.W), in_bounds, done_chk)
+        b.block(in_bounds)
+        if is_split:
+            val = b.load(b.add(b.add(values, _LL['dictvalues_values_offset']), b.mul(pos, 8)), ty=Ty.L)
+        else:
+            entry = b.add(entries, b.mul(pos, stride))
+            val = b.load(b.add(entry, val_off) if val_off else entry, ty=Ty.L)
+        b.jnz_nonnull(val, hit, skip)
+        b.block(skip)
+        b.store(b.add(pos, 1), pos_home, ty=Ty.L)
+        b.jmp(scan)
+        b.block(hit)
+        b.jnz(b.cmp('csgtl', rem, 0, ty=Ty.W), rem_ok, deopt_lbl)
+        b.block(rem_ok)
+        b.store(b.add(pos, 1), pos_home, ty=Ty.L)
+        b.store(b.sub(rem, 1), rem_home, ty=Ty.L)
+        if mode == 1:
+            b.store(b.sr_new(val), next_slot, ty=Ty.L)
+        else:
+            k_entry = b.add(entries, b.mul(pos, stride))
+            key = b.load(b.add(k_entry, key_off) if key_off else k_entry, ty=Ty.L)
+            b.store(b.sr_new(key), next_slot, ty=Ty.L)
+            if mode == 2:
+                b.store(b.sr_new(val), check.not_none(val_home), ty=Ty.L)
+        b.jmp(body)
+        b.block(done_chk)
+        b.jnz(b.cmp('ceql', rem, 0, ty=Ty.W), ex_ok, deopt_lbl)
+        b.block(ex_ok)
+        b.store(-1, pos_home, ty=Ty.L)
+        b.store(0, rem_home, ty=Ty.L)
+        b.jmp(exhausted)
+
+    uni_stride = _LL['dict_unicode_entry_size']
+    uni_koff = _LL['dict_unicode_entry_key_offset']
+    uni_voff = _LL['dict_unicode_entry_value_offset']
+    gen_stride = _LL['dict_key_entry_size']
+    gen_koff = _LL['dict_key_entry_key_offset']
+    gen_voff = _LL['dict_key_entry_value_offset']
+
+    combined_blk, split_blk = e.cont(), e.cont()
+    b.jnz_nonnull(values, split_blk, combined_blk)
+    b.block(combined_blk)
+    is_uni, is_gen = e.cont(), e.cont()
+    b.jnz(b.cmp('ceqw', dk_kind, _LL['dict_keys_unicode'], ty=Ty.W), is_uni, is_gen)
+    b.block(is_uni)
+    _emit_scan(uni_stride, uni_koff, uni_voff, is_split=False)
+    b.block(is_gen)
+    gen_ok = e.cont()
+    b.jnz(b.cmp('ceqw', dk_kind, _LL['dict_keys_general'], ty=Ty.W), gen_ok, deopt_lbl)
+    b.block(gen_ok)
+    _emit_scan(gen_stride, gen_koff, gen_voff, is_split=False)
+    b.block(split_blk)
+    sp_uni, sp_cap_ok = e.cont(), e.cont()
+    b.jnz(b.cmp('ceqw', dk_kind, _LL['dict_keys_unicode'], ty=Ty.W), sp_uni, deopt_lbl)
+    b.block(sp_uni)
+    cap = b.extuw(b.load(b.add(values, _LL['dictvalues_capacity_offset']), ty=Ty.W, op='loadub'))
+    b.jnz(b.cmp('culel', nentries, cap, ty=Ty.W), sp_cap_ok, deopt_lbl)
+    b.block(sp_cap_ok)
+    _emit_scan(uni_stride, uni_koff, 0, is_split=True)
 
 
 def _unique(e: Emitter, it: MirValue, miss: str) -> None:
@@ -492,15 +610,16 @@ def _back_edge(e: Emitter, op: BackEdge) -> MirValue | None:
         b.block(cont)
         return None
     if state.callee is not None:
-        e.callee_periodic(instr, state, cont)
+        e.callee_periodic(instr, state, cont, deopt_on_pending=op.deopt_on_pending)
         b.block(cont)
         return None
     # a side path: what is pending - a signal's handler, handed this very frame - is Python, which may read the
     # frame's locals or, through a frame object, write them. Pending locals are given their objects before it.
     made = e.call_out_aside(instr, state)
-    # 0: the pending work raised; 2: monitoring now wants this frame's events - global, or local events on this
-    # code (sys.monitoring.set_local_events moves no global version; the count bounds the delay); 1: go on
-    went = check.not_none(b.call(e.helper('paal_check_periodic'), [(Ty.L, e.tstate), (Ty.L, e.frame)], ty=Ty.L))
+    # 0: the pending work raised; 2: monitoring now wants this frame's events (or deopt_on_pending saw an event)
+    # 1: go on
+    periodic_sym = 'paal_check_periodic_no_python' if op.deopt_on_pending else 'paal_check_periodic'
+    went = check.not_none(b.call(e.helper(periodic_sym), [(Ty.L, e.tstate), (Ty.L, e.frame)], ty=Ty.L))
     checked, hand_over, go_on = e.cont(cold=True), e.cont(cold=True), e.cont(cold=True)
     b.jnz_nonnull(went, checked, e.raised(instr, state))
     b.block(checked, cold=True)

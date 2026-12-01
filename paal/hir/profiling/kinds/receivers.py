@@ -56,6 +56,8 @@ class Receivers(Probe[Receiver]):
             return (0,)
         if name == 'STORE_ATTR':
             return (1,)
+        if name == 'LOAD_SUPER_ATTR':
+            return (2,)
         return None
 
     def words(self, instr: DecodedInstr) -> int:

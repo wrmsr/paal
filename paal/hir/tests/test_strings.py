@@ -182,3 +182,107 @@ def test_str_concat() -> None:
         gc_g = graph_of(const_join)
         assert 'StrConcat' not in gc_g and "'foobar'" in gc_g, gc_g
         assert const_join() == 'foobar'
+
+
+def test_fstring_int_to_str_and_variadic_str_concat() -> None:
+    """
+    Wave 5: `IntToStr` (small-int table, 1/2-digit compact, INT64_MIN, big int fallback) + variadic `StrConcat`
+    (2/3/N-arg compact ASCII + Unicode/long fallback) + `str(int)` -> pure, zero Generic, frameless.
+    """
+
+    import paal
+
+    def fmt3(sku, qty):
+        return f'{sku}:{qty}'
+
+    def fmt5(a, b, c):
+        return f'[{a}]={b + 1}({c})'
+
+    def int_str(x):
+        return str(x)
+
+    with hir_session(direct_entries=True):
+        drive(fmt3, [('s1', 1), ('s2', 2)])
+        g3 = graph_of(fmt3)
+        assert 'IntToStr' in g3 and 'StrConcat' in g3 and 'FORMAT_SIMPLE' not in g3 and 'BUILD_STRING' not in g3, g3
+        assert (paal.get_compiled_metadata(fmt3.__code__) or {}).get('frameless_offset') is not None
+        assert fmt3('abc', 10**15) == f'abc:{10**15}'
+        assert fmt3('hé', 10**30) == f'hé:{10**30}'
+
+        drive(fmt5, [('k', 10, 'ok'), ('m', 20, 'go')])
+        g5 = graph_of(fmt5)
+        assert 'IntToStr' in g5 and 'StrConcat' in g5 and 'BUILD_STRING' not in g5, g5
+        assert (paal.get_compiled_metadata(fmt5.__code__) or {}).get('frameless_offset') is not None
+        assert fmt5('a', 999999, 'b') == '[a]=1000000(b)'
+
+        drive(int_str, [(1,), (2,)])
+        gi = graph_of(int_str)
+        assert 'IntToStr' in gi, gi
+        assert int_str(-10**15) == str(-10**15)
+        assert int_str(10**30) == str(10**30)
+
+    check(
+        fmt3,
+        [('s1', 0), ('s2', 5), ('long_prefix_0123456789', -1234567)],
+        [
+            ('s3', 1024),
+            ('s4', -65),
+            ('s5', 10**15),
+            ('s6', -(10**15)),
+            ('s7', -(1 << 63)),
+            ('s8', 10**30),
+            ('héllo', 42),
+            ('', 0),
+            ('x', 3.5),
+        ],
+    )
+    check(
+        fmt5,
+        [('k', 10, 'ok'), ('longer_key_1234567890', -50, 'longer_suffix_1234567890')],
+        [('é', 10**14, '中'), ('', -1, ''), ('a', 10**25, 'b')],
+    )
+    check(int_str, [(0,), (42,), (-64,), (1023,)], [(1024,), (-65,), (10**15,), (-(1 << 63),), (10**30,), ('hi',)])
+
+
+def test_compact_ascii_str_methods_and_unicode_fallbacks() -> None:
+    """Wave 5: `paal_str_{strip0,lstrip0,rstrip0,lower,upper,startswith1,endswith1}` ASCII fast paths & fallbacks."""
+
+    import paal
+
+    def clean_match(w, pre, suf):
+        s = w.strip().lower()
+        return s.startswith(pre) and s.endswith(suf)
+
+    def lr_upper(w):
+        return w.lstrip().rstrip().upper()
+
+    with hir_session(direct_entries=True):
+        drive(clean_match, [('  Alpha123  ', 'alpha', '123'), ('  Beta  ', 'be', 'ta')])
+        g = graph_of(clean_match)
+        assert 'paal_str_strip0' in g and 'paal_str_lower' in g, g
+        assert 'paal_str_startswith1' in g and 'paal_str_endswith1' in g, g
+        assert (paal.get_compiled_metadata(clean_match.__code__) or {}).get('frameless_offset') is not None
+        assert clean_match('\u00a0Straße\u3000', 'stra', 'ße') is True
+        assert clean_match('  Alpha  ', ('al', 'be'), ('ha', 'zz')) is True
+
+        drive(lr_upper, [('  abc  ',), ('xyz',)])
+        gu = graph_of(lr_upper)
+        assert 'paal_str_lstrip0' in gu and 'paal_str_rstrip0' in gu and 'paal_str_upper' in gu, gu
+        assert lr_upper('\u00a0café\u3000') == 'CAFÉ'
+
+    check(
+        clean_match,
+        [('  Alpha123  ', 'alpha', '123'), ('plain', 'pl', 'in'), ('   ', '', '')],
+        [
+            ('\t\n\x0b\x0c\r\x1c\x1d\x1e\x1f  AbC_0123456789_XYZ  \x1f\r\n', 'abc', 'xyz'),
+            ('\u00a0\u2003Straße\u3000', 'str', 'sse'),
+            ('  ÉCOLE  ', 'éc', 'le'),
+            ('  alpha  ', ('al', 'be'), ('ha', 'ta')),
+            ('hi', 'longer_than_hi', 'x'),
+        ],
+    )
+    check(
+        lr_upper,
+        [('  abc  ',), ('ALREADY_UPPER',), ('\t\nhello_world_0123456789\r\n',)],
+        [('\u00a0café\u3000',), ('ß',), ('   \x1c\x1d\x1e\x1f  ',)],
+    )

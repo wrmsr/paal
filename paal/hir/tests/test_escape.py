@@ -1408,3 +1408,304 @@ def test_borrowed_ref_virtual_record_and_fresh_unshadowed_elision() -> None:
         assert 'GuardUnshadowed' not in g_esc, g_esc
         b, res = use_escape(10, 5)
         assert isinstance(b, Box) and b.x == 10 and res == 15
+
+
+def test_wave2_virtual_list_slice_and_loop_field_caching(monkeypatch) -> None:
+    """
+    Wave 2:
+    - Zero-copy `VirtualSeqIter slice list` over `for x in xs[a:b]:` (including cold deopt materializing the exact
+      pre-mutation slice, negative/empty/clamped bounds, and zero refcount leaks).
+    - Non-clobbering loop guard/field/global/tuple-item hoisting + self-store elimination + write-through
+      loop-carried scalar field register caching (`Point.maximize` pattern).
+    """
+
+    monkeypatch.setattr(testing, 'REFS_CALLS', 4)
+
+    class Pt:
+        def __init__(self, x: float, y: float) -> None:
+            self.x = x
+            self.y = y
+
+        def maximize(self, other: Pt) -> Pt:
+            self.x = self.x if self.x > other.x else other.x
+            self.y = self.y if self.y > other.y else other.y
+            return self
+
+    class _WeirdPt:
+        def __init__(self, xs: list[object]) -> None:
+            self._xs = xs
+
+        @property
+        def x(self) -> float:
+            # Mutate the underlying list during a cold deopt inside the sliced loop!
+            self._xs.clear()
+            return 999.0
+
+        @property
+        def y(self) -> float:
+            return 888.0
+
+    def slice_sum(xs: list[int], lo: int, hi: int) -> int:
+        s = 0
+        for x in xs[lo:hi]:
+            s += x
+        return s
+
+    def slice_from_one(xs: list[int]) -> int:
+        s = 0
+        for x in xs[1:]:
+            s += x
+        return s
+
+    def max_points(pts: list[ta.Any]) -> ta.Any:
+        cur = pts[0]
+        for p in pts[1:]:
+            cur = cur.maximize(p)
+        return cur
+
+    ns: dict[str, ta.Any] = {'K_SCALE': 2.5, 'Pt': Pt}
+    exec(
+        'def hoist_fields_and_global(pt, tup, xs):\n'
+        '    s = 0.0\n'
+        '    for x in xs:\n'
+        '        s += x * pt.x + tup[0] + K_SCALE\n'
+        '    return s\n',
+        ns,
+    )
+    hoist_fields_and_global = ns['hoist_fields_and_global']
+
+    check(
+        slice_sum,
+        [([1, 2, 3, 4, 5], 1, 4), ([10, 20, 30], -2, 10)],
+        [([1, 2, 3], 5, 1), ([1, 2, 3], -100, -50), ([1, 2, 3, 4], 0, -1)],
+    )
+    check(slice_from_one, [([1, 2, 3, 4],), ([5],)], [([],), ([1, 2, 3.5],)])
+    check(
+        hoist_fields_and_global,
+        [(Pt(3.0, 4.0), (1.5, 2.5), [1.0, 2.0, 3.0]), (Pt(2.0, 1.0), (0.5, 0.0), [4.0, 5.0])],
+        [(Pt(1.0, 2.0), (3.0, 4.0), [1.0, 'oops' if False else 2.0])],
+    )
+
+    with hir_session(direct_entries=True):
+        drive(slice_from_one, [([1, 2, 3, 4],), ([5, 6, 7],)])
+        gs = graph_of(slice_from_one)
+        assert 'VirtualSeqIter slice list' in gs and 'ListSlice' not in gs, gs
+        assert slice_from_one([10, 20, 30, 40]) == 90
+
+        drive(hoist_fields_and_global, [(Pt(3.0, 4.0), (1.5, 2.5), [1.0, 2.0, 3.0])])
+        gh = graph_of(hoist_fields_and_global)
+        assert 'BackEdge' in gh, gh
+        assert hoist_fields_and_global(Pt(2.0, 0.0), (1.0, 0.0), [1.0, 2.0, 3.0]) == (
+            (1.0 * 2.0 + 1.0 + 2.5) + (2.0 * 2.0 + 1.0 + 2.5) + (3.0 * 2.0 + 1.0 + 2.5)
+        )
+        # Rebinding global must immediately invalidate / deopt cleanly.
+        ns['K_SCALE'] = 10.0
+        assert hoist_fields_and_global(Pt(2.0, 0.0), (1.0, 0.0), [1.0, 2.0]) == (
+            (1.0 * 2.0 + 1.0 + 10.0) + (2.0 * 2.0 + 1.0 + 10.0)
+        )
+
+        # Warm `max_points` and verify VirtualSeqIter slice + loop-carried field cache + deopt soundness!
+        drive(max_points, [lambda: ([Pt(float(i % 7), float((i * 3) % 5)) for i in range(40)],)])
+        pts_chk = [Pt(float(i % 7), float((i * 3) % 5)) for i in range(40)]
+        r_chk = max_points(pts_chk)
+        assert r_chk.x == 6.0 and r_chk.y == 4.0
+        gm = graph_of(max_points)
+        assert 'VirtualSeqIter slice list' in gm and 'ListSlice' not in gm, gm
+        # Deopt mid-loop with `_WeirdPt` that clears the original list `xs`: must still visit remaining
+        # elements from the pre-mutation slice!
+        xs_mut: list[object] = [Pt(1.0, 2.0), Pt(5.0, 1.0), None, Pt(1000.0, 2000.0)]
+        xs_mut[2] = _WeirdPt(xs_mut)
+        r_mut = max_points(xs_mut)
+        assert xs_mut == []
+        assert r_mut.x == 1000.0 and r_mut.y == 2000.0
+
+
+def test_wave2_nested_loop_local_and_mutable_virtual_records(monkeypatch) -> None:
+    """
+    Wave 2 B3:
+    - Nested `VirtualRecord`s (`Seg(Pt(x1, y1), Pt(x2, y2))`) with recursive cold materialization.
+    - Loop-local `VirtualRecord`s (`for i in range(n): p = Pt(i, i + 1); ...`).
+    - Mutable `StoreField` SSA-snapshot `VirtualRecord`s (`p = Pt(x, y); p.x = ...; ...`) including cold deopt
+      both before and after mutation.
+    """
+
+    monkeypatch.setattr(testing, 'REFS_CALLS', 4)
+
+    class Pt:
+        def __init__(self, x: float, y: float) -> None:
+            self.x = x
+            self.y = y
+
+        def shift(self, dx: float) -> None:
+            self.x = self.x + dx
+
+    class Seg:
+        def __init__(self, a: Pt, b: Pt) -> None:
+            self.a = a
+            self.b = b
+
+    ns: dict[str, ta.Any] = {'Pt': Pt, 'Seg': Seg}
+    exec(
+        'def nested_len(x1, y1, x2, y2, k):\n'
+        '    s = Seg(Pt(x1, y1), Pt(x2, y2))\n'
+        '    return (s.b.x - s.a.x) * k + (s.b.y - s.a.y)\n'
+        'def loop_local_rec(n):\n'
+        '    total = 0.0\n'
+        '    for i in range(n):\n'
+        '        p = Pt(float(i), float(i + 1))\n'
+        '        total += p.x + p.y\n'
+        '    return total\n'
+        'def mutable_rec(x, y, dx, k):\n'
+        '    p = Pt(x, y)\n'
+        '    p.x = p.x + dx\n'
+        '    return p.x * k + p.y\n',
+        ns,
+    )
+    nested_len = ns['nested_len']
+    loop_local_rec = ns['loop_local_rec']
+    mutable_rec = ns['mutable_rec']
+
+    check(
+        nested_len,
+        [(1.0, 2.0, 4.0, 6.0, 2.0), (0.5, 1.5, 2.5, 5.5, 3.0)],
+        [(1.0, 2.0, 4.0, 6.0, 2), (1, 2, 4, 6, 3.0)],
+    )
+    check(loop_local_rec, [(10,), (25,)], [(0,), (1,), (5000,)])
+    check(
+        mutable_rec,
+        [(1.0, 2.0, 3.0, 2.0), (2.5, 4.0, 1.5, 3.0)],
+        [(1.0, 2.0, 3.0, 2), (1, 2, 3, 4)],
+    )
+
+    with hir_session(direct_entries=True):
+        drive(nested_len, [(1.0, 2.0, 4.0, 6.0, 2.0), (0.5, 1.5, 2.5, 5.5, 3.0)])
+        gn = graph_of(nested_len)
+        assert 'VirtualRecord' in gn and 'CallRecord' not in gn, gn
+        assert nested_len(1.0, 2.0, 4.0, 6.0, 2.0) == 10.0
+        # Trigger cold deopt on `k` (int instead of float) while nested VirtualRecords are live!
+        assert nested_len(1.0, 2.0, 4.0, 6.0, 3) == 13.0
+
+        drive(loop_local_rec, [(10,), (20,)])
+        gl = graph_of(loop_local_rec)
+        assert 'VirtualRecord' in gl and 'CallRecord' not in gl, gl
+        assert loop_local_rec(5) == sum(float(i) + float(i + 1) for i in range(5))
+
+        drive(mutable_rec, [(1.0, 2.0, 3.0, 2.0), (2.0, 3.0, 4.0, 5.0)])
+        gm = graph_of(mutable_rec)
+        assert 'VirtualRecord' in gm and 'CallRecord' not in gm, gm
+        assert 'StoreField' not in gm, gm
+        assert mutable_rec(1.0, 2.0, 3.0, 2.0) == 10.0
+        # Trigger cold deopt AFTER `p.x = p.x + dx` (`k` is int instead of float) — must materialize updated `p.x`!
+        assert mutable_rec(1.0, 2.0, 3.0, 3) == 14.0
+
+
+def test_wave5_virtual_dict_iter_keys_values_items_split_and_mutations(monkeypatch) -> None:
+    """
+    Wave 5: `VirtualDictIter` (+ `DictIterVal`) for `for k in d`, `d.keys()`, `d.values()`, `d.items()`:
+    - General (int-key) and unicode (str-key) combined tables, deleted tombstones, empty dicts, and split `__dict__`.
+    - Value overwrite during iteration, size mutation raising `RuntimeError`, owned temporary dicts, and frameless
+      mid-loop cold deopts with zero refcount leaks.
+    """
+
+    import paal
+
+    monkeypatch.setattr(testing, 'REFS_CALLS', 4)
+
+    class Box:
+        def __init__(self, a: int, b: int, c: int) -> None:
+            self.a = a
+            self.b = b
+            self.c = c
+
+    def sum_items(d):
+        t = 0
+        for k, v in d.items():
+            t += k * v
+        return t
+
+    def sum_keys(d):
+        t = 0
+        for k in d:
+            t += k
+        return t
+
+    def sum_keys_view(d):
+        t = 0
+        for k in d.keys():  # noqa: SIM118
+            t += k
+        return t
+
+    def sum_vals(d):
+        t = 0
+        for v in d.values():
+            t += v
+        return t
+
+    def sum_str_items(d):
+        t = 0
+        for k, v in d.items():
+            t += len(k) + v
+        return t
+
+    def mutate_size(d):
+        t = 0
+        for k, v in d.items():
+            t += v
+            if k == 2:
+                d[999] = 1
+        return t
+
+    def overwrite_vals(d):
+        t = 0
+        for k, v in d.items():
+            t += v
+            d[k] = v + 1
+        return t
+
+    d_int = {i: i * 2 for i in range(10)}
+    d_tomb = {i: i * 3 for i in range(12)}
+    del d_tomb[0], d_tomb[5], d_tomb[11]
+    d_str = {'alpha': 1, 'beta': 2, 'gamma': 3}
+    box = Box(10, 20, 30)  # split-table __dict__
+
+    with hir_session(direct_entries=True):
+        for fn, sample in (
+                (sum_items, d_int),
+                (sum_keys, d_int),
+                (sum_keys_view, d_int),
+                (sum_vals, d_int),
+                (sum_str_items, d_str),
+        ):
+            drive(fn, [(sample,)] * 4)
+            g = graph_of(fn)
+            assert 'VirtualDictIter' in g, g
+            if fn in (sum_items, sum_str_items):
+                assert 'DictIterVal' in g, g
+            assert (paal.get_compiled_metadata(fn.__code__) or {}).get('frameless_offset') is not None
+
+        # Combined unicode, tombstones, split-table __dict__, empty dict, and mid-loop frameless deopt (float value).
+        assert sum_items(d_tomb) == sum(k * v for k, v in d_tomb.items())
+        assert sum_items({}) == 0
+        assert sum_items({1: 2, 2: 3.5, 3: 4}) == 2 + 7.0 + 12
+        assert sum_str_items(box.__dict__) == 1 + 10 + 1 + 20 + 1 + 30
+        assert sum_vals(box.__dict__) == 60
+        assert sum_str_items({'x': 1, 'yy': 2.5, 'zzz': 3}) == 1 + 1 + 2 + 2.5 + 3 + 3
+
+        # Value overwrite during iteration works without error.
+        drive(overwrite_vals, [({1: 10, 2: 20},), ({3: 30, 4: 40},)])
+        d_ow = {1: 1, 2: 2, 3: 3}
+        assert overwrite_vals(d_ow) == 6
+        assert d_ow == {1: 2, 2: 3, 3: 4}
+
+        # Size mutation during iteration materializes the real dict_itemiterator and raises RuntimeError.
+        drive(mutate_size, [({0: 1, 1: 2},), ({3: 4, 5: 6},)])
+        assert 'VirtualDictIter' in graph_of(mutate_size)
+        d_mut = {1: 10, 2: 20, 3: 30}
+        with pytest.raises(RuntimeError, match='dictionary changed size during iteration'):
+            mutate_size(d_mut)
+
+    check(sum_items, [(d_int,), (d_tomb,)], [({},), ({1: 2.5, 2: 3},)])
+    check(sum_keys, [(d_int,), (d_tomb,)], [({},), ({1: 10, 2: 20},)])
+    check(sum_keys_view, [(d_int,), (d_tomb,)], [({},)])
+    check(sum_vals, [(d_int,), (d_tomb,)], [({},), (box.__dict__,)])
+    check(sum_str_items, [(d_str,), (box.__dict__,)], [({},), ({'a': 1, 'b': 2.5},)])

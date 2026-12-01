@@ -38,26 +38,32 @@ from ..mir.nodes import Macro
 
 
 class SrBorrow(Macro):
+    __slots__ = ()
     observes_frame = False
 
 
 class SrDup(Macro):
+    __slots__ = ()
     observes_frame = False
 
 
 class SrNew(Macro):
+    __slots__ = ()
     observes_frame = False
 
 
 class SrSteal(Macro):
+    __slots__ = ()
     observes_frame = False
 
 
 class SrAsObjBorrow(Macro):
+    __slots__ = ()
     observes_frame = False
 
 
 class SrAsObjSteal(Macro):
+    __slots__ = ()
     observes_frame = False
 
 
@@ -68,6 +74,7 @@ class SrTryNewCompare(Macro):
     inline; the shared-count case (atomic, then a re-check of `src`) calls into C. (dst; src, obj, tid)
     """
 
+    __slots__ = ()
     observes_frame = True  # the C slow path Py_DECREFs obj when src moved: possibly a dealloc, i.e. arbitrary code
 
 
@@ -79,12 +86,16 @@ class SrTryNewCompareStrong(SrTryNewCompare):
     on any frame. (dst; src, obj, tid) - 0 if src moved.
     """
 
+    __slots__ = ()
+
 
 class SrClose(Macro):
+    __slots__ = ()
     observes_frame = True  # a Py_DECREF to zero deallocates: __del__, weakref callbacks, a GC
 
 
 class SrXClose(Macro):
+    __slots__ = ()
     observes_frame = True
 
 
@@ -98,33 +109,35 @@ class SrCloseFast(Macro):
     else: the expansion makes no result there and sends each arm where the branch would (expand.py).
     """
 
+    __slots__ = ()
     observes_frame = False
 
 
 class SrPredicate(Macro):
     """A 0/1 (w) test of a stackref against a constant; subclasses differ only in the test."""
 
+    __slots__ = ()
     observes_frame = False
 
 
 class SrIsNull(SrPredicate):
-    pass
+    __slots__ = ()
 
 
 class SrIsNone(SrPredicate):
-    pass
+    __slots__ = ()
 
 
 class SrIsNotNone(SrPredicate):
-    pass
+    __slots__ = ()
 
 
 class SrIsTrue(SrPredicate):
-    pass
+    __slots__ = ()
 
 
 class SrIsFalse(SrPredicate):
-    pass
+    __slots__ = ()
 
 
 ##
@@ -132,10 +145,12 @@ class SrIsFalse(SrPredicate):
 
 
 class Incref(Macro):
+    __slots__ = ()
     observes_frame = False  # never runs Python: the slow path is an atomic add
 
 
 class Decref(Macro):
+    __slots__ = ()
     observes_frame = True
 
 
@@ -144,10 +159,12 @@ class Decref(Macro):
 
 
 class SetStackTop(Macro):
+    __slots__ = ()
     observes_frame = False
 
 
 class SetInstrPtr(Macro):
+    __slots__ = ()
     observes_frame = False
 
 

@@ -36,14 +36,16 @@ _KIND = 6
 _BOUND = 2  # a code object's address: called through a bound method
 _BUILTIN = 4  # a method definition's address
 _INSTANCE = 6  # a type's address: an instance of it was what was called
+MAX_POLY_CALLEES = 4
 
 
 @dc.dataclass(frozen=True)
 class Callee:
     """What was called at a site."""
 
-    # 'never' (not run), 'several', or what the one thing was: 'function', 'bound' (a bound method of a function),
-    # 'builtin', 'class', 'instance' - or 'gone': one thing, which no longer resolves
+    # 'never' (not run), 'several', 'poly' (2..4 distinct functions/bound methods), or what the one thing was:
+    # 'function', 'bound' (a bound method of a function), 'builtin', 'class', 'instance' - or 'gone': one thing,
+    # which no longer resolves
     kind: str
     code: types.CodeType | None = None  # 'function', 'bound': the function's code
     cls: type | None = None  # 'class': the class; 'instance': the type of what was called
@@ -52,6 +54,8 @@ class Callee:
     func: ta.Any = dc.field(default=None, compare=False)
     # for CALL with oparg in (1, 2, 3) (e.g. len(x), bool(x), object.__setattr__): single observed type of arg 0
     arg0_cls: type | None = dc.field(default=None, compare=False)
+    # 'poly': 2..4 distinct ('function'|'bound', PyFunctionObject) targets for dynamic callee PICs
+    funcs: tuple[tuple[str, ta.Any], ...] = dc.field(default=(), compare=False)
 
 
 @kind
@@ -64,7 +68,8 @@ class Callees(Probe[Callee]):
         return (0,) if instr.opinfo.name in ('CALL', 'CALL_KW') else None  # (the callable is the window's first)
 
     def words(self, instr: DecodedInstr) -> int:
-        return 3 if instr.opinfo.name == 'CALL' and instr.oparg in (1, 2, 3) else 2
+        # Layout: [0]=mono word, [1]=mono func, [2]=arg0_cls (CALL 1..3), [3..6]=up to 4 poly PyFunctionObject|bound
+        return 3 + MAX_POLY_CALLEES
 
     def record(self, e: Emitter, seen: ta.Sequence[Value], words: int) -> None:
         # Delegate to shared `paal/ll` profiling stubs (0 extra CFG blocks in `hir_first`, avoiding 20-block-per-call
@@ -96,6 +101,24 @@ class Callees(Probe[Callee]):
         if word == 0:
             return Callee('never', arg0_cls=arg0_cls)
         if word == SEVERAL:
+            if len(words) >= 3 + MAX_POLY_CALLEES:
+                poly_entries: list[tuple[str, ta.Any]] = []
+                overflow = False
+                for pw in words[3:3 + MAX_POLY_CALLEES]:
+                    if pw == 0:
+                        break
+                    if pw == SEVERAL:
+                        overflow = True
+                        break
+                    tag = 'bound' if (pw & _BOUND) else 'function'
+                    fn_p = look.func(pw & ~_KIND)
+                    if fn_p is None:
+                        overflow = True
+                        break
+                    if not any(t == tag and f is fn_p for t, f in poly_entries):
+                        poly_entries.append((tag, fn_p))
+                if not overflow and 2 <= len(poly_entries) <= MAX_POLY_CALLEES:
+                    return Callee('poly', funcs=tuple(poly_entries), arg0_cls=arg0_cls)
             return Callee('several', arg0_cls=arg0_cls)
         what, addr = word & _KIND, word & ~_KIND
         if what == _BOUND:

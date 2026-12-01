@@ -12,9 +12,20 @@ The address is looked up once, on the JIT thread, and emitted as an immediate in
 the generated code's call path - it is only how the compiler finds the symbol.
 """
 import ctypes
+import typing as ta
+
+
+try:
+    import _ctypes
+    _DLSYM: ta.Any = getattr(_ctypes, 'dlsym', None)
+except ImportError:  # pragma: no cover
+    _DLSYM = None
 
 
 ##
+
+
+_SYMBOL_CACHE: dict[str, int] = {}
 
 
 def cpython_symbol_addr(name: str) -> int:
@@ -25,10 +36,23 @@ def cpython_symbol_addr(name: str) -> int:
     code cannot reach directly must instead go through a declared `paal_*` shim.
     """
 
-    sym = getattr(ctypes.pythonapi, name)  # dlsym on the running interpreter; AttributeError if absent
-    addr = ctypes.cast(sym, ctypes.c_void_p).value
-    if addr is None:  # pragma: no cover - a resolved symbol always has an address
+    cached = _SYMBOL_CACHE.get(name)
+    if cached is not None:
+        return cached
+    if _DLSYM is not None:
+        try:
+            addr = int(_DLSYM(ctypes.pythonapi._handle, name))  # noqa: SLF001
+        except OSError:
+            raise AttributeError(name) from None
+    else:
+        sym = getattr(ctypes.pythonapi, name)  # dlsym on the running interpreter; AttributeError if absent
+        raw = ctypes.cast(sym, ctypes.c_void_p).value
+        if raw is None:  # pragma: no cover - a resolved symbol always has an address
+            raise ValueError(f'symbol {name!r} resolved to a null address')
+        addr = raw
+    if not addr:  # pragma: no cover - a resolved symbol always has an address
         raise ValueError(f'symbol {name!r} resolved to a null address')
+    _SYMBOL_CACHE[name] = addr
     return addr
 
 

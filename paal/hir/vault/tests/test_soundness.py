@@ -3,6 +3,7 @@ Soundness, invalidation, determinism, refcount-leak, arm64 relocation, and multi
 """
 import concurrent.futures
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,9 @@ from . import _fixtures
 
 
 ##
+
+
+_PATIENCE = float(os.environ.get('A64_PATIENCE', '1.0'))
 # 1. Two-process bit-for-bit .text determinism across ASLR + shifted type/func versions
 
 
@@ -31,7 +35,7 @@ def _warm_all():
         _d_before = [paal._rt.get_code_state(fn.__code__)["deopts"] for fn in _fixtures.ALL_WORKLOAD_FUNCS]
         for _ in range(15):
             _fixtures.run_all_workloads()
-        _dl = time.perf_counter() + 20.0
+        _dl = time.perf_counter() + 20.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0"))
         while not paal.runtime.is_runtime_idle() and time.perf_counter() < _dl:
             time.sleep(0.01)
         _d_after = [paal._rt.get_code_state(fn.__code__)["deopts"] for fn in _fixtures.ALL_WORKLOAD_FUNCS]
@@ -81,11 +85,11 @@ def test_two_process_bit_identical_text() -> None:
     with tempfile.TemporaryDirectory() as d1, tempfile.TemporaryDirectory() as d2:
         p1 = subprocess.run(
             [sys.executable, '-c', _DET_SCRIPT, d1, '0'],
-            capture_output=True, text=True, check=False, timeout=60,
+            capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
         )
         p2 = subprocess.run(
             [sys.executable, '-c', _DET_SCRIPT, d2, '300'],
-            capture_output=True, text=True, check=False, timeout=60,
+            capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
         )
         assert p1.returncode == 0, p1.stderr
         assert p2.returncode == 0, p2.stderr
@@ -161,12 +165,12 @@ def test_post_reload_mutations_deopt_cleanly() -> None:
     with tempfile.TemporaryDirectory() as d:
         p1 = subprocess.run(
             [sys.executable, '-c', _MUTATION_SCRIPT, d, 'train'],
-            capture_output=True, text=True, check=False, timeout=60,
+            capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
         )
         assert p1.returncode == 0, f'{p1.stdout}\n{p1.stderr}'
         p2 = subprocess.run(
             [sys.executable, '-c', _MUTATION_SCRIPT, d, 'reload'],
-            capture_output=True, text=True, check=False, timeout=60,
+            capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
         )
         assert p2.returncode == 0, f'{p2.stdout}\n{p2.stderr}'
         assert 'MUTATIONS_OK' in p2.stdout
@@ -226,7 +230,7 @@ try:
         for _ in range(15):
             assert read_slot(sb) == 37, f"WRONG SLOT FIELD READ: {read_slot(sb)}"
             assert read_dict(db) == 49, f"WRONG DICT FIELD READ: {read_dict(db)}"
-        deadline = time.perf_counter() + 10.0
+        deadline = time.perf_counter() + 10.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0"))
         while not paal.runtime.is_runtime_idle() and time.perf_counter() < deadline:
             time.sleep(0.01)
         mds = paal.get_compiled_metadata(read_slot.__code__)
@@ -256,7 +260,7 @@ def test_shifted_field_layout_rejected_safely() -> None:
     with tempfile.TemporaryDirectory() as d:
         p1 = subprocess.run(
             [sys.executable, '-c', _SWAP_LAYOUT_SCRIPT, d, '0'],
-            capture_output=True, text=True, check=False, timeout=60,
+            capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
         )
         assert p1.returncode == 0, p1.stderr
         i1 = json.loads(next(l[10:] for l in p1.stdout.splitlines() if l.startswith('SWAP_INFO:')))
@@ -264,7 +268,7 @@ def test_shifted_field_layout_rejected_safely() -> None:
 
         p2 = subprocess.run(
             [sys.executable, '-c', _SWAP_LAYOUT_SCRIPT, d, '1'],
-            capture_output=True, text=True, check=False, timeout=60,
+            capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
         )
         assert p2.returncode == 0, f'{p2.stdout}\n{p2.stderr}'
         i2 = json.loads(next(l[10:] for l in p2.stdout.splitlines() if l.startswith('SWAP_INFO:')))
@@ -300,7 +304,7 @@ try:
             c_prev = paal.runtime._RUNTIME.compiles
             for _ in range(20):
                 _fixtures.run_all_workloads()
-            dl = time.perf_counter() + 20.0
+            dl = time.perf_counter() + 20.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0"))
             while not paal.runtime.is_runtime_idle() and time.perf_counter() < dl:
                 time.sleep(0.01)
             if paal.runtime._RUNTIME.compiles == c_prev:
@@ -312,7 +316,7 @@ try:
 
         for _ in range(500):
             _fixtures.run_all_workloads()
-        dl = time.perf_counter() + 20.0
+        dl = time.perf_counter() + 20.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0"))
         while not paal.runtime.is_runtime_idle() and time.perf_counter() < dl:
             time.sleep(0.01)
         gc.collect()
@@ -334,12 +338,12 @@ def test_reloaded_code_zero_refcount_leaks() -> None:
     with tempfile.TemporaryDirectory() as d:
         p1 = subprocess.run(
             [sys.executable, '-c', _LEAK_SCRIPT, d, 'train'],
-            capture_output=True, text=True, check=False, timeout=60,
+            capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
         )
         assert p1.returncode == 0, p1.stderr
         p2 = subprocess.run(
             [sys.executable, '-c', _LEAK_SCRIPT, d, 'reload'],
-            capture_output=True, text=True, check=False, timeout=60,
+            capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
         )
         assert p2.returncode == 0, f'{p2.stdout}\n{p2.stderr}'
         assert 'LEAK_OK' in p2.stdout
@@ -411,7 +415,7 @@ try:
         assert _fixtures.run_all_workloads() == first
         if i < 30:
             time.sleep(0.001)
-    deadline = time.perf_counter() + 10.0
+    deadline = time.perf_counter() + 10.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0"))
     while paal._rt.get_compile_queue_length() > 0 and time.perf_counter() < deadline:
         time.sleep(0.01)
     assert not eng._cache_errors, eng._cache_errors
@@ -429,7 +433,7 @@ def test_concurrent_8_processes_shared_cache() -> None:
                 capture_output=True,
                 text=True,
                 check=False,
-                timeout=60,
+                timeout=int(60 * _PATIENCE),
             )
             return p.returncode, p.stdout, p.stderr
 

@@ -199,9 +199,9 @@ def _count_deps(deps: object) -> int:
     if deps is None:
         return 0
     return (
-        len(getattr(deps, '_globals', ())) +
-        len(getattr(deps, '_types', ())) +
-        len(getattr(deps, '_funcs', ()))
+        len(getattr(deps, '_globals', None) or ()) +
+        len(getattr(deps, '_types', None) or ()) +
+        len(getattr(deps, '_funcs', None) or ())
     )
 
 

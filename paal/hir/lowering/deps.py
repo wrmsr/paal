@@ -3,9 +3,9 @@ Per-compile watcher-driven dependency block: one native validity word shared by 
 guard in a compiled artifact, zeroed atomically by CPython's dict/type/function watchers on mutation.
 """
 import types
-import typing as ta
 
 from ... import _rt
+from ...pool import CleanPool
 
 
 ##
@@ -14,15 +14,26 @@ from ... import _rt
 class DepSet:
     """Owns one native `PaalDepBlock` and pins all watched objects until unregistered in `__del__`."""
 
+    __slots__ = (
+        '_addr',
+        '_release',
+        '_keep',
+        '_globals',
+        '_types',
+        '_funcs',
+        '_has_watched_func',
+        '_has_watched_type',
+    )
+
     def __init__(self) -> None:
         super().__init__()
 
         self._addr: int = 0
         self._release = _rt.deps_release
-        self._keep: list[object] = []
-        self._globals: set[tuple[int, int, str, int]] = set()
-        self._types: set[tuple[int, int]] = set()
-        self._funcs: set[int] = set()
+        self._keep: list[object] | tuple[object, ...] = []
+        self._globals: set[tuple[int, int, str, int]] | None = None
+        self._types: set[tuple[int, int]] | None = None
+        self._funcs: set[int] | None = None
         self._has_watched_func: bool = False
         self._has_watched_type: bool = False
 
@@ -51,6 +62,8 @@ class DepSet:
         return not self._addr or _rt.deps_is_valid(self._addr)
 
     def watch_global(self, globals_: dict, builtins_: dict, name: str, expected: object) -> bool:
+        if self._globals is None:
+            self._globals = set()
         key = (id(globals_), id(builtins_), name, id(expected))
         if key in self._globals:
             return True
@@ -58,12 +71,16 @@ class DepSet:
         if not _rt.deps_watch_global(addr, globals_, builtins_, name, expected):
             return False
         self._globals.add(key)
-        self._keep.append((globals_, builtins_, expected))
+        if not isinstance(self._keep, list):
+            self._keep = list(self._keep)
+        self._keep.extend((globals_, builtins_, expected))
         return True
 
     def watch_type(self, cls: type, version: int) -> bool:
         if not version:
             return False
+        if self._types is None:
+            self._types = set()
         key = (id(cls), version)
         if key in self._types:
             return True
@@ -72,6 +89,8 @@ class DepSet:
             return False
         self._types.add(key)
         self._has_watched_type = True
+        if not isinstance(self._keep, list):
+            self._keep = list(self._keep)
         self._keep.append(cls)
         return True
 
@@ -83,6 +102,8 @@ class DepSet:
             kwdefaults: dict | None,
             version: int,
     ) -> bool:
+        if self._funcs is None:
+            self._funcs = set()
         key = id(func)
         if key in self._funcs:
             return True
@@ -91,15 +112,39 @@ class DepSet:
             return False
         self._funcs.add(key)
         self._has_watched_func = True
-        self._keep.append((func, code, defaults, kwdefaults))
+        if not isinstance(self._keep, list):
+            self._keep = list(self._keep)
+        self._keep.append(func)
+        self._keep.append(code)
+        if defaults is not None:
+            self._keep.append(defaults)
+        if kwdefaults is not None:
+            self._keep.append(kwdefaults)
         return True
+
+    def finalize(self) -> None:
+        """Drop compile-time deduplication sets once lowering is complete to shrink GC footprint."""
+
+        self._globals = None
+        self._types = None
+        self._funcs = None
+        if isinstance(self._keep, list):
+            seen: set[int] = set()
+            uniq: list[object] = []
+            for obj in self._keep:
+                oid = id(obj)
+                if oid not in seen:
+                    seen.add(oid)
+                    uniq.append(obj)
+            # Mutate the clean-heap list in place instead of allocating a new tuple on the compiler thread's heap.
+            self._keep[:] = uniq
 
     def release(self) -> None:
         addr = self._addr
         if addr:
             self._addr = 0
             self._release(addr)
-            self._keep.clear()
+            self._keep = ()
 
     def __del__(self) -> None:
         addr = getattr(self, '_addr', 0)
@@ -108,6 +153,25 @@ class DepSet:
             release = getattr(self, '_release', None)
             if release is not None:
                 release(addr)
-            keep: ta.Any = getattr(self, '_keep', None)
-            if keep is not None:
-                keep.clear()
+            self._keep = ()
+
+
+_DEP_POOL: CleanPool[DepSet] = CleanPool(DepSet, batch=64)
+
+
+def new_depset() -> DepSet:
+    """Return a clean-heap `DepSet` so long-lived watcher blocks never pin temporary compiler segments."""
+
+    return _DEP_POOL.acquire()
+
+
+def recycle_depset(ds: DepSet) -> None:
+    """Return an unused clean-heap `DepSet` to the pool."""
+
+    if not ds.has_deps:
+        ds._globals = None  # noqa: SLF001
+        ds._types = None  # noqa: SLF001
+        ds._funcs = None  # noqa: SLF001
+        if isinstance(ds._keep, list):  # noqa: SLF001
+            ds._keep.clear()  # noqa: SLF001
+            _DEP_POOL.recycle(ds)

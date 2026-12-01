@@ -983,12 +983,18 @@ class StrSlice(Op):
 
 @dc.dataclass(eq=False, kw_only=True)
 class StrConcat(Op):
-    """`args[0] + args[1]` of two exact `str`s via `PyUnicode_Concat`. Pure C; runs no Python."""
+    """Concatenation of 2..16 exact `str`s via `paal_str_concat2`/`3`/`paal_str_join_arr`. Pure C; runs no Python."""
 
     rep: Rep | None = Rep.REF
     type: type | None = str
 
-    ARG_REPS = (Rep.REF, Rep.REF)
+
+@dc.dataclass(eq=False, kw_only=True)
+class IntToStr(Op):
+    """Exact `int` (boxed `Rep.REF` or unboxed `Rep.INT`) -> decimal `str` via `paal_i64_to_str`/`paal_int_to_str`."""
+
+    rep: Rep | None = Rep.REF
+    type: type | None = str
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -1533,11 +1539,13 @@ class CallKnown(Call):
     is_function: bool = False
     self_known: bool = False
     is_generator: bool = False
+    await_coro: bool = False
 
     MEETS = True
 
     def attrs(self) -> str:
-        return f'{super().attrs()} {"exact" if self.exact else "defaults"}'
+        tag = ' await_coro' if self.await_coro else ''
+        return f'{super().attrs()} {"exact" if self.exact else "defaults"}{tag}'
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -1656,6 +1664,7 @@ class CallC(Call):
     method: bool
     target: CTarget | None = None
     pure: bool = False
+    ll_helper: str | None = None
 
     MEETS = True
     SCRATCH = 10  # the argument vector (8), then the function's PyMethodDef and its self where they are read
@@ -1664,7 +1673,8 @@ class CallC(Call):
         return (
             f'{super().attrs()} {"method" if self.method else "builtin"}' +
             (' known' if self.target else '') +
-            (' pure' if self.pure else '')
+            (' pure' if self.pure else '') +
+            (f' {self.ll_helper}' if self.ll_helper else '')
         )
 
 
@@ -1725,6 +1735,7 @@ class BackEdge(Op):
     """
 
     instr: DecodedInstr
+    deopt_on_pending: bool = False
 
     LEAVES = True
 
@@ -2160,12 +2171,14 @@ class VirtualSeqIter(Op):
 
     kind: type | None = None
     reverse: bool = False
+    sliced: bool = False
+    none_mask: int = 0
     rep: Rep | None = Rep.REF
-
-    ARG_REPS = (Rep.REF,)
 
     def attrs(self) -> str:
         k = class_name(self.kind) if self.kind is not None else 'list|tuple'
+        if self.sliced:
+            return f'slice {k}'
         return f'rev {k}' if self.reverse else k
 
 
@@ -2236,6 +2249,32 @@ class EnumIdx(Op):
     """Unboxed 0-based index produced by a `VirtualEnumIter` `ForIter`, loaded from the enum-idx slot."""
 
     rep: Rep | None = Rep.INT
+    ARG_REPS = ()
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class VirtualDictIter(Op):
+    """
+    Escape-analyzed non-escaping top-level `for k in d`, `for k in d.keys()`, `for v in d.values()`, or
+    `for k, v in d.items()` (`mode`: 0=keys, 1=values, 2=unpacked items): steals an owned reference to exact `dict`
+    `args[0]`, walks `PyDictKeys` entries in line without allocating a view, iterator, or `(k, v)` 2-tuple, and
+    materializes a real `dict_*iterator` only on cold deopt (including mutation or cross-thread sharing).
+    """
+
+    mode: int = 0
+    rep: Rep | None = Rep.REF
+
+    ARG_REPS = (Rep.REF,)
+
+    def attrs(self) -> str:
+        return ('keys', 'values', 'items')[self.mode]
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class DictIterVal(Op):
+    """Owned value reference produced by a `VirtualDictIter(mode=2)` `ForIter`, loaded from the dict-val slot."""
+
+    rep: Rep | None = Rep.REF
     ARG_REPS = ()
 
 

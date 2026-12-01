@@ -34,15 +34,17 @@ class Ty(Enum):
 class Value:
     """Base for anything that can appear as an operand."""
 
+    __slots__ = ()
 
-@dc.dataclass(frozen=True)
+
+@dc.dataclass(frozen=True, slots=True)
 class Temp(Value):
     """An SSA temporary, rendered ``%name``."""
 
     name: str
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Const(Value):
     """An integer constant (including full 64-bit addresses baked in at compile time)."""
 
@@ -56,8 +58,10 @@ class Const(Value):
 class Inst:
     """Base for non-terminator instructions."""
 
+    __slots__ = ()
 
-@dc.dataclass(frozen=True)
+
+@dc.dataclass(frozen=True, slots=True)
 class Comment(Inst):
     """
     A diagnostic note, rendered ``# text`` (the comments switch, docs/47). It defines and uses nothing: every pass lets
@@ -72,14 +76,14 @@ class Comment(Inst):
     heading: bool = False
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Copy(Inst):
     dst: Temp
     ty: Ty
     src: Value
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Bin(Inst):
     """Base for two-operand arithmetic; the concrete subclass carries the QBE mnemonic in ``op``."""
 
@@ -92,58 +96,71 @@ class Bin(Inst):
 
 
 class Add(Bin):
+    __slots__ = ()
     op = 'add'
 
 
 class Sub(Bin):
+    __slots__ = ()
     op = 'sub'
 
 
 class Mul(Bin):
+    __slots__ = ()
     op = 'mul'
 
 
 class Div(Bin):
+    __slots__ = ()
     op = 'div'  # signed for integers; IEEE division for d/s
 
 
 class Udiv(Bin):
+    __slots__ = ()
     op = 'udiv'  # unsigned integer division
 
 
 class Rem(Bin):
+    __slots__ = ()
     op = 'rem'  # signed integer remainder
 
 
 class Urem(Bin):
+    __slots__ = ()
     op = 'urem'  # unsigned integer remainder
 
 
 class And(Bin):
+    __slots__ = ()
     op = 'and'
 
 
 class Or(Bin):
+    __slots__ = ()
     op = 'or'
 
 
 class Xor(Bin):
+    __slots__ = ()
     op = 'xor'
 
 
 class Shl(Bin):
+    __slots__ = ()
     op = 'shl'
 
 
 class Sar(Bin):
+    __slots__ = ()
     op = 'sar'  # arithmetic shift right
 
 
 class Shr(Bin):
+    __slots__ = ()
     op = 'shr'  # logical shift right
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Cmp(Inst):
     """
     A QBE comparison: ``dst = op lhs, rhs`` producing a 0/1 in ``ty`` (w or l). ``op`` carries the full type-suffixed
@@ -158,7 +175,7 @@ class Cmp(Inst):
     rhs: Value
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Load(Inst):
     """
     Load from ``addr`` into a ``ty``-sized dst. ``op`` overrides the QBE load mnemonic (default ``load{ty}``); e.g.
@@ -171,7 +188,7 @@ class Load(Inst):
     op: str | None = None
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Store(Inst):
     """
     Store a ``ty``-sized value to ``addr`` (rendered ``storel``/``storew``). ``op`` overrides the QBE store mnemonic,
@@ -184,7 +201,7 @@ class Store(Inst):
     op: str | None = None
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class CasB(Inst):
     """
     Atomic byte compare-and-swap: ``dst =w casb addr, packed`` where ``packed = (desired << 8) | expected`` is a
@@ -197,7 +214,7 @@ class CasB(Inst):
     packed: Value
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Conv(Inst):
     """
     A unary conversion (QBE ``%dst =<ty> <op> <src>``). Used for ``sltof`` - a signed 64-bit int to an IEEE double -
@@ -211,7 +228,7 @@ class Conv(Inst):
     src: Value
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Alloc(Inst):
     """
     Stack-allocate ``size`` bytes (8-aligned) in the function's frame; ``dst`` is a pointer to it. QBE requires these in
@@ -224,7 +241,7 @@ class Alloc(Inst):
     size: int = 8
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Arg:
     """One argument of a call: its type and value."""
 
@@ -232,7 +249,7 @@ class Arg:
     val: Value
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Call(Inst):
     """A call through ``fn`` (a Temp holding an address, or a Const address). ``dst``/``ty`` are None for void calls."""
 
@@ -242,7 +259,7 @@ class Call(Inst):
     args: tuple[Arg, ...]
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Phi(Inst):
     """
     An SSA join: ``dst`` takes the value of the incoming edge control arrived by - ``incoming`` is ((pred label, value),
@@ -255,7 +272,7 @@ class Phi(Inst):
     incoming: tuple[tuple[str, Value], ...]
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Macro(Inst):
     """
     A semantic instruction with no QBE spelling of its own: an operation of the *runtime* (a _PyStackRef close, a
@@ -282,20 +299,22 @@ class Macro(Inst):
 class Term:
     """Base for block terminators."""
 
+    __slots__ = ()
 
-@dc.dataclass(frozen=True)
+
+@dc.dataclass(frozen=True, slots=True)
 class Jmp(Term):
     target: str
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Jnz(Term):
     cond: Value
     if_true: str
     if_false: str
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Ret(Term):
     value: Value | None
 
@@ -304,7 +323,7 @@ class Ret(Term):
 # structure
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class Block:
     label: str
     insts: list[Inst] = dc.field(default_factory=list)
@@ -317,13 +336,13 @@ class Block:
     loop: bool = False
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Param:
     ty: Ty
     temp: Temp
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class Function:
     name: str
     ret: Ty | None

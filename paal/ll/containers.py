@@ -4,6 +4,7 @@ stack-slot cleanup, slicing, weakrefs, float pow, and small leaf helpers.
 
 Replaces 24 C++ helpers in `paal/_rt/helpers.cc`.
 """
+import ctypes
 import sys
 
 from .compiler import StubRegistry
@@ -20,6 +21,7 @@ from .layouts import PyRangeIter
 from .layouts import PyTuple
 from .layouts import PyTupleIter
 from .layouts import PyType
+from .layouts import PyUnicode
 from .layouts import PyVarObj
 from .runtime import paal_sr_as_object_steal
 from .runtime import paal_sr_close
@@ -36,6 +38,7 @@ from .types import likely
 from .types import load_i64
 from .types import load_ptr
 from .types import load_sr
+from .types import load_u8
 from .types import load_u64
 from .types import mir_fn
 from .types import mir_inline
@@ -49,9 +52,11 @@ from .types import store_f64
 from .types import store_i64
 from .types import store_ptr
 from .types import store_sr
+from .types import store_u8
 from .types import store_u32
 from .types import store_u64
 from .types import stub_call
+from .types import u8
 from .types import u32
 from .types import u64
 from .types import unlikely
@@ -119,6 +124,45 @@ REF_TRACER_FUNC_ADDR: int = LL['ref_tracer_func_addr']
 SMALL_INT_ZERO_ADDR: int = OBJ.small_int_zero_addr
 SMALL_INT_STRIDE: int = OBJ.small_int_stride
 SMALL_INT_NEG: int = OBJ.small_int_neg_count
+
+ASCII_OBJECT_SIZE: int = OBJ.ascii_object_size
+UNICODE_COMPACT_ASCII_MASK: int = OBJ.unicode_compact_ascii_mask
+UNICODE_COMPACT_ASCII_VALUE: int = OBJ.unicode_compact_ascii_value
+
+SMALL_INT_STR_MIN: int = -64
+SMALL_INT_STR_MAX: int = 1024
+SMALL_INT_STR_COUNT: int = SMALL_INT_STR_MAX - SMALL_INT_STR_MIN
+_SMALL_INT_STRS: tuple[str, ...] = tuple(str(i) for i in range(SMALL_INT_STR_MIN, SMALL_INT_STR_MAX))
+SMALL_INT_STRS_ITEMS_ADDR: int = id(_SMALL_INT_STRS) + OBJ.tuple_items_offset
+
+DICT_VALUES_ADDR: int = id(dict.values)
+DICT_ITEMS_ADDR: int = id(dict.items)
+
+
+def _probe_dictiter_offsets() -> tuple[int, int, int, int]:
+    d = {1: 10, 2: 20, 3: 30}
+    it = iter(d.items())
+    sz = it.__sizeof__()
+    before = {off: ctypes.c_int64.from_address(id(it) + off).value for off in range(24, sz, 8)}
+    next(it)
+    after = {off: ctypes.c_int64.from_address(id(it) + off).value for off in range(24, sz, 8)}
+    dict_off = used_off = pos_off = len_off = -1
+    for off, bv in before.items():
+        av = after[off]
+        if bv == id(d) and av == id(d):
+            dict_off = off
+        elif bv == 0 and av == 1:
+            pos_off = off
+        elif bv == 3 and av == 3:
+            used_off = off
+        elif bv == 3 and av == 2:
+            len_off = off
+    if min(dict_off, used_off, pos_off, len_off) < 0:
+        raise RuntimeError(f'failed to probe dictiter offsets: {(dict_off, used_off, pos_off, len_off)}')
+    return dict_off, used_off, pos_off, len_off
+
+
+DICTITER_DICT_OFF, DICTITER_USED_OFF, DICTITER_POS_OFF, DICTITER_LEN_OFF = _probe_dictiter_offsets()
 SMALL_INT_SPAN: int = SMALL_INT_NEG + OBJ.small_int_pos_count
 SMALL_INT_0_ADDR: int = OBJ.small_int_addr(0)
 
@@ -289,19 +333,217 @@ def paal_build_slice_obj(args: ptr, oparg: i32) -> ptr:
     return cpy.PySlice_New(start, stop, step)
 
 
+@mir_inline
+def _copy_ascii(dst: ptr, src: ptr, n: i64) -> None:
+    if likely(n <= 16):
+        j: i64 = 0
+        while j < n:
+            store_u8(dst, j, load_u8(src, j))
+            j += 1
+    else:
+        cpy.memcpy(dst, src, u64(n))
+
+
+@mir_fn
+def paal_i64_to_str(v: i64) -> ptr:
+    off: i64 = v - SMALL_INT_STR_MIN
+    if likely(u64(off) < u64(SMALL_INT_STR_COUNT)):
+        s: ptr = load_ptr(ptr(SMALL_INT_STRS_ITEMS_ADDR), off * 8)
+        cpy.Py_IncRef(s)
+        return s
+    buf: ptr = stack_alloc(24)
+    neg: bool_ = v < 0
+    uv: u64 = u64(0) - u64(v) if neg else u64(v)
+    pos: i64 = 24
+    while uv != u64(0):
+        pos -= 1
+        q: u64 = uv // u64(10)
+        rem: u64 = uv - q * u64(10)
+        store_u8(buf, pos, u8(rem + u64(48)))
+        uv = q
+    if neg:
+        pos -= 1
+        store_u8(buf, pos, u8(45))
+    ndigits: i64 = 24 - pos
+    out: ptr = cpy.PyUnicode_New(ndigits, i32(127))
+    if unlikely(out == NULL):
+        return NULL
+    _copy_ascii(out + ASCII_OBJECT_SIZE, buf + pos, ndigits)
+    return out
+
+
+@mir_inline
+def _int_to_str_inline(value: ptr) -> ptr:
+    tag: u64 = PyLong(value).lv_tag
+    if likely(tag < u64(LONG_BOTH_COMPACT_LIMIT)):
+        sign: u64 = tag & u64(LONG_SIGN_MASK)
+        d0: i64 = i64(PyLong(value).ob_digit[0])
+        v: i64 = 0 if sign == u64(1) else (-d0 if sign == u64(2) else d0)
+        off: i64 = v - SMALL_INT_STR_MIN
+        if likely(u64(off) < u64(SMALL_INT_STR_COUNT)):
+            s: ptr = load_ptr(ptr(SMALL_INT_STRS_ITEMS_ADDR), off * 8)
+            cpy.Py_IncRef(s)
+            return s
+        return stub_call(paal_i64_to_str, v)
+    if tag < u64(LONG_THREE_DIGIT_LIMIT):
+        sign2: u64 = tag & u64(LONG_SIGN_MASK)
+        mag: i64 = i64(PyLong(value).ob_digit[0]) | (i64(PyLong(value).ob_digit[1]) << 30)
+        v2: i64 = -mag if sign2 == u64(2) else mag
+        return stub_call(paal_i64_to_str, v2)
+    return cpy.PyObject_Str(value)
+
+
+@mir_fn
+def paal_int_to_str(value: ptr) -> ptr:
+    return _int_to_str_inline(value)
+
+
+@mir_fn
+def paal_str_concat2(a: ptr, b: ptr) -> ptr:
+    ua = PyUnicode(a)
+    ub = PyUnicode(b)
+    if likely(
+            (ua.state & u32(UNICODE_COMPACT_ASCII_MASK)) == u32(UNICODE_COMPACT_ASCII_VALUE) and
+            (ub.state & u32(UNICODE_COMPACT_ASCII_MASK)) == u32(UNICODE_COMPACT_ASCII_VALUE),
+    ):
+        la: i64 = ua.length
+        lb: i64 = ub.length
+        if la == 0:
+            cpy.Py_IncRef(b)
+            return b
+        if lb == 0:
+            cpy.Py_IncRef(a)
+            return a
+        tot: i64 = la + lb
+        if likely(tot >= 0):
+            out: ptr = cpy.PyUnicode_New(tot, i32(127))
+            if unlikely(out == NULL):
+                return NULL
+            dst: ptr = out + ASCII_OBJECT_SIZE
+            _copy_ascii(dst, a + ASCII_OBJECT_SIZE, la)
+            _copy_ascii(dst + la, b + ASCII_OBJECT_SIZE, lb)
+            return out
+    return cpy.PyUnicode_Concat(a, b)
+
+
+@mir_fn
+def paal_str_concat3(a: ptr, b: ptr, c: ptr) -> ptr:
+    ua = PyUnicode(a)
+    ub = PyUnicode(b)
+    uc = PyUnicode(c)
+    if likely(
+            (ua.state & u32(UNICODE_COMPACT_ASCII_MASK)) == u32(UNICODE_COMPACT_ASCII_VALUE) and
+            (ub.state & u32(UNICODE_COMPACT_ASCII_MASK)) == u32(UNICODE_COMPACT_ASCII_VALUE) and
+            (uc.state & u32(UNICODE_COMPACT_ASCII_MASK)) == u32(UNICODE_COMPACT_ASCII_VALUE),
+    ):
+        la: i64 = ua.length
+        lb: i64 = ub.length
+        lc: i64 = uc.length
+        tot: i64 = la + lb + lc
+        if tot == 0:
+            cpy.Py_IncRef(EMPTY_STR_ADDR)
+            return EMPTY_STR_ADDR
+        if likely(tot > 0 and tot >= la and tot >= lb and tot >= lc):
+            out: ptr = cpy.PyUnicode_New(tot, i32(127))
+            if unlikely(out == NULL):
+                return NULL
+            dst: ptr = out + ASCII_OBJECT_SIZE
+            _copy_ascii(dst, a + ASCII_OBJECT_SIZE, la)
+            _copy_ascii(dst + la, b + ASCII_OBJECT_SIZE, lb)
+            _copy_ascii(dst + la + lb, c + ASCII_OBJECT_SIZE, lc)
+            return out
+    items: ptr = stack_alloc(24)
+    store_ptr(items, 0, a)
+    store_ptr(items, 8, b)
+    store_ptr(items, 16, c)
+    return cpy.PyUnicode_JoinArray(EMPTY_STR_ADDR, items, 3)
+
+
+@mir_fn
+def paal_str_join_arr(items: ptr, n: i64) -> ptr:
+    tot: i64 = 0
+    i: i64 = 0
+    all_ascii: bool_ = True
+    while i < n:
+        s: ptr = load_ptr(items, i * 8)
+        us = PyUnicode(s)
+        if unlikely((us.state & u32(UNICODE_COMPACT_ASCII_MASK)) != u32(UNICODE_COMPACT_ASCII_VALUE)):
+            all_ascii = False
+            break
+        slen: i64 = us.length
+        nxt: i64 = tot + slen
+        if unlikely(nxt < tot):
+            all_ascii = False
+            break
+        tot = nxt
+        i += 1
+    if likely(all_ascii):
+        if tot == 0:
+            cpy.Py_IncRef(EMPTY_STR_ADDR)
+            return EMPTY_STR_ADDR
+        out: ptr = cpy.PyUnicode_New(tot, i32(127))
+        if unlikely(out == NULL):
+            return NULL
+        dst: ptr = out + ASCII_OBJECT_SIZE
+        k: i64 = 0
+        while k < n:
+            s2: ptr = load_ptr(items, k * 8)
+            slen2: i64 = PyUnicode(s2).length
+            _copy_ascii(dst, s2 + ASCII_OBJECT_SIZE, slen2)
+            dst = dst + slen2
+            k += 1
+        return out
+    return cpy.PyUnicode_JoinArray(EMPTY_STR_ADDR, items, n)
+
+
 @mir_fn
 def paal_build_string(pieces: ptr, oparg: i32) -> ptr:
     n: i64 = i64(oparg)
+    tot: i64 = 0
+    i: i64 = 0
+    all_ascii: bool_ = True
+    while i < n:
+        s: ptr = sr_as_obj_borrow(load_sr(pieces, i * 8))
+        if unlikely(PyObj(s).ob_type != UNICODE_TYPE_ADDR):
+            all_ascii = False
+            break
+        us = PyUnicode(s)
+        if unlikely((us.state & u32(UNICODE_COMPACT_ASCII_MASK)) != u32(UNICODE_COMPACT_ASCII_VALUE)):
+            all_ascii = False
+            break
+        slen: i64 = us.length
+        nxt: i64 = tot + slen
+        if unlikely(nxt < tot):
+            all_ascii = False
+            break
+        tot = nxt
+        i += 1
+    if likely(all_ascii):
+        if tot == 0:
+            cpy.Py_IncRef(EMPTY_STR_ADDR)
+            return EMPTY_STR_ADDR
+        out: ptr = cpy.PyUnicode_New(tot, i32(127))
+        if unlikely(out == NULL):
+            return NULL
+        dst: ptr = out + ASCII_OBJECT_SIZE
+        k: i64 = 0
+        while k < n:
+            s2: ptr = sr_as_obj_borrow(load_sr(pieces, k * 8))
+            slen2: i64 = PyUnicode(s2).length
+            _copy_ascii(dst, s2 + ASCII_OBJECT_SIZE, slen2)
+            dst = dst + slen2
+            k += 1
+        return out
     stackbuf: ptr = stack_alloc(64)
     items: ptr = stackbuf
     if unlikely(n > 8):
         items = cpy.PyMem_Malloc(u64(n) * 8)
         if unlikely(items == NULL):
             return cpy.PyErr_NoMemory()
-    i: i64 = 0
-    while i < n:
-        store_ptr(items, i * 8, sr_as_obj_borrow(load_sr(pieces, i * 8)))
-        i += 1
+    j: i64 = 0
+    while j < n:
+        store_ptr(items, j * 8, sr_as_obj_borrow(load_sr(pieces, j * 8)))
+        j += 1
     res: ptr = cpy.PyUnicode_JoinArray(EMPTY_STR_ADDR, items, n)
     if unlikely(items != stackbuf):
         cpy.PyMem_Free(items)
@@ -331,6 +573,18 @@ def paal_make_seq_iter_steal(seq_ref: sr, idx: i64) -> ptr:
 
 
 @mir_fn
+def paal_make_list_slice_iter_steal(seq_ref: sr, idx: i64, end: i64) -> ptr:
+    seq: ptr = stub_call(paal_sr_as_object_steal, seq_ref)
+    sliced: ptr = cpy.PyList_GetSlice(seq, idx, end) if (idx >= 0 and idx < end) else cpy.PyList_New(0)
+    cpy.Py_DecRef(seq)
+    if unlikely(sliced == NULL):
+        return NULL
+    it: ptr = cpy.PyObject_GetIter(sliced)
+    cpy.Py_DecRef(sliced)
+    return it
+
+
+@mir_fn
 def paal_make_enum_iter_steal(seq_ref: sr, idx: i64) -> ptr:
     seq_iter: ptr = paal_make_seq_iter_steal(seq_ref, idx)
     if unlikely(seq_iter == NULL):
@@ -346,6 +600,35 @@ def paal_make_enum_iter_steal(seq_ref: sr, idx: i64) -> ptr:
     cpy.Py_DecRef(start)
     cpy.Py_DecRef(seq_iter)
     return en
+
+
+@mir_fn
+def paal_make_dict_iter_steal(dict_ref: sr, mode: i32, pos: i64, start_used: i64, remaining: i64) -> ptr:
+    d: ptr = stub_call(paal_sr_as_object_steal, dict_ref)
+    it: ptr = NULL
+    if mode == i32(0):
+        it = cpy.PyObject_GetIter(d)
+    else:
+        view_fn: ptr = ptr(DICT_VALUES_ADDR) if mode == i32(1) else ptr(DICT_ITEMS_ADDR)
+        view: ptr = cpy.PyObject_CallOneArg(view_fn, d)
+        if likely(view != NULL):
+            it = cpy.PyObject_GetIter(view)
+            cpy.Py_DecRef(view)
+    cpy.Py_DecRef(d)
+    if unlikely(it == NULL):
+        return NULL
+    if pos < 0:
+        old_d: ptr = load_ptr(it, DICTITER_DICT_OFF)
+        store_ptr(it, DICTITER_DICT_OFF, NULL)
+        if old_d != NULL:
+            cpy.Py_DecRef(old_d)
+        store_i64(it, DICTITER_POS_OFF, -1)
+        store_i64(it, DICTITER_LEN_OFF, 0)
+    else:
+        store_i64(it, DICTITER_USED_OFF, start_used)
+        store_i64(it, DICTITER_POS_OFF, pos)
+        store_i64(it, DICTITER_LEN_OFF, remaining)
+    return it
 
 
 @mir_fn
@@ -620,9 +903,12 @@ def paal_store_slice(container: ptr, start: ptr, stop: ptr, v: ptr) -> i32:
 
 @mir_fn
 def paal_format_simple(value: ptr) -> ptr:
-    if PyObj(value).ob_type == UNICODE_TYPE_ADDR:
+    tp: ptr = PyObj(value).ob_type
+    if tp == UNICODE_TYPE_ADDR:
         cpy.Py_IncRef(value)
         return value
+    if tp == INT_TYPE_ADDR:
+        return _int_to_str_inline(value)
     return cpy.PyObject_Format(value, NULL)
 
 
@@ -708,9 +994,16 @@ def register(reg: StubRegistry) -> None:
     reg.register('paal_build_set', paal_build_set)
     reg.register('paal_build_map', paal_build_map)
     reg.register('paal_build_slice_obj', paal_build_slice_obj)
+    reg.register('paal_i64_to_str', paal_i64_to_str)
+    reg.register('paal_int_to_str', paal_int_to_str)
+    reg.register('paal_str_concat2', paal_str_concat2)
+    reg.register('paal_str_concat3', paal_str_concat3)
+    reg.register('paal_str_join_arr', paal_str_join_arr)
     reg.register('paal_build_string', paal_build_string)
     reg.register('paal_make_seq_iter_steal', paal_make_seq_iter_steal)
+    reg.register('paal_make_list_slice_iter_steal', paal_make_list_slice_iter_steal)
     reg.register('paal_make_enum_iter_steal', paal_make_enum_iter_steal)
+    reg.register('paal_make_dict_iter_steal', paal_make_dict_iter_steal)
     reg.register('paal_make_range_iter', paal_make_range_iter)
     reg.register('paal_make_rev_iter_steal', paal_make_rev_iter_steal)
     reg.register('ll_local_int', ll_local_int)

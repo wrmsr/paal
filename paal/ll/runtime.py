@@ -160,6 +160,8 @@ TPFLAGS_BASE_EXC_SUBCLASS: int = LL['tpflags_base_exc_subclass']
 TPFLAGS_INLINE_VALUES: int = ROTE['tpflags_inline_values']
 MAKE_FUNCTION_ANNOTATE: int = LL['make_function_annotate']
 CO_CORO_MASK: int = LL['co_coro_mask']
+GEN_FRAME_STATE_OFF: int = ENTRY['gen_frame_state_offset']
+FRAME_CREATED: int = ENTRY['frame_created']
 
 DICT_KEYS_OFF: int = OBJ.dict_keys_offset
 DICTKEYS_INDICES_OFF: int = LL['dictkeys_indices_offset']
@@ -698,6 +700,11 @@ def paal_get_yield_from_iter(frame: ptr, iterable: ptr) -> ptr:
 
 @mir_fn
 def paal_get_awaitable(iterable: ptr, oparg: i32) -> ptr:
+    if PyObj(iterable).ob_type == ptr(CORO_TYPE_ADDR):
+        # A freshly created coroutine (`FRAME_CREATED`) cannot already be awaited (`_PyGen_yf == NULL`).
+        if load_u8(iterable, GEN_FRAME_STATE_OFF) == u8(FRAME_CREATED):
+            cpy.Py_IncRef(iterable)
+            return iterable
     return cpy.PyEval_GetAwaitable(iterable, oparg)
 
 
@@ -914,24 +921,52 @@ def paal_profile_seen_six(words: ptr, value: u64) -> None:
 
 
 @mir_inline
+def _profile_callee_poly_record(words: ptr, entry: u64) -> None:
+    if load_u64(words, 48) == u64(1):
+        return
+    if entry <= u64(1):
+        store_u64(words, 48, u64(1))
+        return
+    i: i64 = 0
+    while i < 4:
+        cur_p: u64 = load_u64(words, 24 + i * 8)
+        if cur_p == entry:
+            return
+        if cur_p == u64(0):
+            rt.paal_feedback_note_type(ptr(entry & ~u64(2)))
+            store_u64(words, 24 + i * 8, entry)
+            return
+        if cur_p == u64(1):
+            return
+        i += 1
+    store_u64(words, 48, u64(1))
+
+
+@mir_inline
 def _profile_callee_inline(words: ptr, callable_obj: ptr, caller_code: ptr) -> None:
     value: u64 = u64(0)
     func_val: u64 = u64(0)
+    poly_entry: u64 = u64(1)
     a_type: i64 = 0
     tp: ptr = PyObj(callable_obj).ob_type
     if tp == FUNCTION_TYPE_ADDR:
         fn_code: ptr = PyFunction(callable_obj).func_code
         value = u64(fn_code)
         func_val = u64(callable_obj)
-        if caller_code != NULL and load_u64(words, 8) == u64(0):
+        is_local: i64 = 0
+        if caller_code != NULL:
             consts: ptr = PyCode(caller_code).co_consts
             nc: i64 = PyTuple(consts).ob_size
             ci: i64 = 0
             while ci < nc:
                 if PyTuple(consts).ob_item[ci] == fn_code:
-                    store_u64(words, 8, u64(1))
+                    is_local = 1
+                    if load_u64(words, 8) == u64(0):
+                        store_u64(words, 8, u64(1))
                     break
                 ci += 1
+        if is_local == 0:
+            poly_entry = func_val
     elif tp == TYPE_TYPE_ADDR or (
             (PyType(tp).tp_flags & TPFLAGS_TYPE_SUBCLASS) != 0 and PyType(tp).tp_call == TYPE_TP_CALL_ADDR
     ):
@@ -943,6 +978,7 @@ def _profile_callee_inline(words: ptr, callable_obj: ptr, caller_code: ptr) -> N
         fn_o: ptr = load_ptr(callable_obj, METHOD_FUNC_OFF)
         value = u64(PyFunction(fn_o).func_code) | u64(2)
         func_val = u64(fn_o)
+        poly_entry = func_val | u64(2)
     else:
         value = u64(tp) | u64(6)
         a_type = 1
@@ -950,11 +986,29 @@ def _profile_callee_inline(words: ptr, callable_obj: ptr, caller_code: ptr) -> N
             func_val = u64(callable_obj)
 
     cur: u64 = load_u64(words, 0)
-    if cur != value and cur != u64(1):
+    if cur == value:
+        if func_val != u64(0):
+            cur_fn: u64 = load_u64(words, 8)
+            if cur_fn != func_val and cur_fn != u64(1):
+                profile_seen_inline(words + 8, func_val, 0 if tp == WRAPPER_DESCR_TYPE_ADDR else 1)
+        return
+    if cur == u64(1):
+        _profile_callee_poly_record(words, poly_entry)
+        return
+    if cur != u64(0):
+        prev_fn: u64 = load_u64(words, 8)
+        prev_kind: u64 = cur & u64(6)
+        if prev_fn > u64(1) and (prev_kind == u64(0) or prev_kind == u64(2)):
+            _profile_callee_poly_record(words, prev_fn | prev_kind)
+        else:
+            store_u64(words, 48, u64(1))
         profile_seen_inline(words, value, a_type)
+        _profile_callee_poly_record(words, poly_entry)
+        return
+    profile_seen_inline(words, value, a_type)
     if func_val != u64(0):
-        cur_fn: u64 = load_u64(words, 8)
-        if cur_fn != func_val and cur_fn != u64(1):
+        cur_fn2: u64 = load_u64(words, 8)
+        if cur_fn2 != func_val and cur_fn2 != u64(1):
             profile_seen_inline(words + 8, func_val, 0 if tp == WRAPPER_DESCR_TYPE_ADDR else 1)
 
 

@@ -15,6 +15,9 @@ from ...compiler import CompiledCode
 from ...cpy.pipeline import legalize
 from ...mir.backend import assemble
 from ...mir.backend import comments_enabled
+from ...pool import new_dict
+from ...pool import new_dict_from
+from ...pool import new_list_from
 from ...sites.attributes import plan_super_attrs
 from ...sites.caches import GlobalCacheCells
 from ...sites.caches import RecordCtor
@@ -59,6 +62,7 @@ from ..lowering.entries import SEND_STUB
 from ..lowering.entries import stubs
 from ..lowering.frameless import FRAMELESS_MAX_MACHINE_BYTES
 from ..lowering.frameless import can_frameless
+from ..lowering.frameless import can_frameless_coro
 from ..lowering.mirlowering import Lowerer
 from ..lowering.sitewords import SiteWords
 from ..passes.base import Pass
@@ -111,14 +115,14 @@ class Generated:
     deps: DepSet | None = None
     # optional frameless register-passing entry bytes + keepalives (body_cells, site_words, deps)
     frameless_machine: bytes | None = None
-    frameless_keepalive: tuple[object, ...] = ()
+    frameless_keepalive: ta.Any = ()
 
 
 def plan_calls(
         code: types.CodeType,
         profile: Profile,
         decoded: DecodedCode,
-) -> tuple[CallPlans, tuple[object, ...]]:
+) -> tuple[CallPlans, ta.Sequence[object]]:
     """Call plans for `code` from `profile`: used both for top-level functions and for spliced bodies."""
 
     keep: list[object] = []
@@ -150,13 +154,19 @@ def plan_calls(
     ctors = {offset: ctor for offset, ctor in ctors.items() if offset not in taken}
     tuples = [offset for offset, ctor in ctors.items() if ctor.kind == 'tuple']
     if tuples and _rt.global_watch_available():
-        cells = GlobalCacheCells(tuples, alloc=_rt.global_cells_alloc, release=_rt.global_cells_release)
+        cells = GlobalCacheCells.pooled(tuples, alloc=_rt.global_cells_alloc, release=_rt.global_cells_release)
         records.update((offset, (ctors[offset], cells.addr(offset))) for offset in tuples)
         keep.append(cells)
     records.update((offset, (ctor, 0)) for offset, ctor in ctors.items() if ctor.kind == 'dataclass')
     if records:
         keep += kept
-    return CallPlans(known=known, c=c, builtin=builtin, dunder=dunder, records=records), tuple(keep)
+    return CallPlans(
+        known=new_dict_from(known),
+        c=new_dict_from(c),
+        builtin=new_dict_from(builtin),
+        dunder=new_dict_from(dunder),
+        records=new_dict_from(records),
+    ), new_list_from(keep)
 
 
 def plan_sites(
@@ -307,7 +317,13 @@ def made_from(
     )
 
 
-def build_graph(code: types.CodeType, made: Inputs, *, passes: ta.Sequence[Pass] | None = None) -> Graph:
+def build_graph(
+        code: types.CodeType,
+        made: Inputs,
+        *,
+        passes: ta.Sequence[Pass] | None = None,
+        direct_entries: bool = True,
+) -> Graph:
     """The graph of `code` as it is lowered: lifted, then every pass, verified after each."""
 
     ci = CodeInfo.from_raw(_rt.get_code_info(code))
@@ -331,6 +347,7 @@ def build_graph(code: types.CodeType, made: Inputs, *, passes: ta.Sequence[Pass]
         spliced=made.spliced,
         recording=made.recording,
         speculates=made.tier.speculates,
+        direct_entries=direct_entries,
         calls=site_plans.calls if site_plans is not None else NO_CALL_PLANS,
         plan_callee=plan_calls if made.tier.speculates else None,
         # (what the rule for an instruction left as it is can run - lowering.generic - and after which of them a
@@ -362,7 +379,7 @@ def generate(
     tgt = target if target is not None else get_native_target()
     comments = comments_enabled()  # (diagnostics only: annotations, never different code - docs/47)
     tier, site_plans = made.tier, made.site_plans
-    graph = build_graph(code, made, passes=passes)
+    graph = build_graph(code, made, passes=passes, direct_entries=direct_entries)
     helpers = SymbolTable(_rt.get_helper_addrs())
     if direct_entries and target is None:
         # a loop's step over a generator goes through this engine's stub (lowering.entries), which resumes
@@ -396,7 +413,11 @@ def generate(
     try:
         ir = lowerer.lower()
     except UnsupportedError as e:
+        _dispose_graph(graph)
         raise HirUnsupportedError(e.reason, e.detail) from None
+    except BaseException:
+        _dispose_graph(graph)
+        raise
     finally:
         lowerer.dispose()
     # reference counts inline on the paths that are not cold, calls behind them (docs/66);
@@ -410,7 +431,8 @@ def generate(
     generic = sum(1 for op in ops if isinstance(op, Generic))
     normal_machine = assemble(mir, tgt.arch, fast=not tier.speculates)
     fl_machine: bytes | None = None
-    fl_keep: tuple[object, ...] = ()
+    fl_keep: ta.Any = ()
+    coro_start = None
     if (
             direct_entries and
             tier.speculates and
@@ -418,7 +440,7 @@ def generate(
             target is None and
             len(normal_machine) <= FRAMELESS_MAX_MACHINE_BYTES and
             (made.recording is None or not made.recording.only) and
-            can_frameless(graph, code)
+            (can_frameless(graph, code) or (coro_start := can_frameless_coro(graph, code)) is not None)
     ):
         fl_lowerer = Lowerer(
             graph,
@@ -432,6 +454,7 @@ def generate(
             use_deps=made.use_deps,
             arch=tgt.arch,
             frameless=True,
+            coro_start=coro_start,
             miss_store=made.miss_store,
         )
         try:
@@ -440,13 +463,14 @@ def generate(
             fl_ir = None
         finally:
             fl_cells = fl_lowerer.body_cells
-            fl_words = fl_lowerer.words
+            fl_words = fl_lowerer.words.detach()
             fl_deps = fl_lowerer.deps if fl_lowerer.deps.has_deps else None
             fl_lowerer.dispose()
         if fl_ir is not None:
             fl_mir = legalize(fl_ir, helpers, inline_refcounts=inline_rc)
             fl_machine = assemble(fl_mir, tgt.arch)
-            fl_keep = (fl_cells, fl_words, fl_deps)
+            fl_parts = [x for x in (fl_cells, fl_words, fl_deps) if x is not None]
+            fl_keep = new_list_from(fl_parts) if len(fl_parts) > 1 else (fl_parts[0] if fl_parts else ())
     return Generated(
         normal_machine, graph, format_graph(graph) if with_text else '',
         len(ops) - generic, generic,
@@ -523,66 +547,78 @@ def compile_code(
         mem = _rt.CodeMemory(len(gen.machine))
         mem.write(0, gen.machine)
     mem.make_executable()
+    code_bytes = len(gen.machine)
+    typed_n = gen.typed
+    generic_n = gen.generic
+    leaves_n = gen.leaves
+    sides_n = gen.sides
+    body_cells = gen.body_cells
+    site_words = gen.site_words.detach()
+    deps = gen.deps
+    fl_keep = gen.frameless_keepalive
     held_back = gen.graph.held_back
     has_loop = any(b.loop for b in gen.graph.blocks)
     observed = gen.graph.observed
-    despecialized = tuple(sorted(gen.graph.despecialized))
-    spliced_sites = tuple(sorted(gen.graph.spliced))
+    despecialized = new_list_from(sorted(gen.graph.despecialized))
+    spliced_sites = new_list_from(sorted(gen.graph.spliced))
     recv_probe = the(Receivers)
     op_probe = the(OperandTypes)
     arith_ops = frozenset({0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26})
-    reprof: list[tuple[int, str]] = []
+    reprof: list[int] = []
     for instr in gen.graph.decoded.instrs:
         if instr.offset in gen.graph.despecialized or instr.offset in gen.graph.spliced:
             continue
         if recv_probe.watches(instr) is not None:
-            reprof.append((instr.offset, Receivers.name))
+            reprof.append(instr.offset << 1)
         elif (
                 (instr.opinfo.name == 'COMPARE_OP' or
                  (instr.opinfo.name == 'BINARY_OP' and instr.oparg in arith_ops) or
                  instr.opinfo.name in ('STORE_SUBSCR', 'UNARY_INVERT', 'UNARY_NEGATIVE', 'GET_ITER')) and
                 op_probe.watches(instr) is not None
         ):
-            reprof.append((instr.offset, OperandTypes.name))
-    reprofilable_sites = tuple(sorted(reprof))
-    pins = tuple(gen.graph.pins)
+            reprof.append((instr.offset << 1) | 1)
+    pins = new_list_from(gen.graph.pins)
     _dispose_graph(gen.graph)
-    return CompiledCode(mem, {
-        'kind': tier.kind,
-        'tier': tier.name,
-        # (the words its code writes are kept for as long as the code is, whoever made the compile)
-        'records_into': made.recording.store if made.recording is not None else None,
-        'qualname': code.co_qualname,
-        'code_bytes': len(gen.machine),
-        'typed': gen.typed,
-        'generic': gen.generic,
-        'leaves': gen.leaves,
-        'sides': gen.sides,
-        'has_loop': has_loop,
-        'held_back': held_back,
-        'observed': observed,
-        'despecialized': despecialized,
-        'big_int_sites': tuple(sorted(made.big_ints)),
-        'int_binary_sites': tuple(sorted(int_binary_sites)),
-        'bitop_int_sites': tuple(sorted(bitop_int_sites)),
-        'managed_dict_sites': tuple(sorted(made.managed_dict)),
-        'inline_attr_sites': tuple(sorted(inline_attr_sites)),
-        # the sites spliced with ways out of their own; those whose ways out are no longer counted; and, in code
-        # made to count their executions, which it counts (docs/81)
-        'spliced_sites': spliced_sites,
-        'quiet_sites': tuple(sorted(spliced.quiet)),
-        'counted_sites': tuple(sorted(
-            made.recording.only.get(Executions.name, ()) if made.recording is not None else ())),
-        'frame_guards': tuple(sorted(frame_guards)),
-        'site_leaves': tuple(sorted(site_leaves)),
-        'reprofilable_sites': reprofilable_sites,
-        'body_cells': gen.body_cells,
-        'site_words': gen.site_words,
-        'deps': gen.deps,
-        # (kept with the code: the plans, for a compile of the same made again; and what they bake by address)
-        'site_plans': site_plans,
-        'pins': pins,
-        'frameless_offset': fl_off,
-        'frameless_keepalive': gen.frameless_keepalive,
-        **(metadata or {}),
-    })
+    del gen
+    reprof.sort()
+    reprofilable_sites = new_list_from(reprof)
+    md = new_dict()
+    md['kind'] = tier.kind
+    md['tier'] = tier.name
+    # (the words its code writes are kept for as long as the code is, whoever made the compile)
+    md['records_into'] = made.recording.store if made.recording is not None else None
+    md['qualname'] = code.co_qualname
+    md['code_bytes'] = code_bytes
+    md['typed'] = typed_n
+    md['generic'] = generic_n
+    md['leaves'] = leaves_n
+    md['sides'] = sides_n
+    md['has_loop'] = has_loop
+    md['held_back'] = held_back
+    md['observed'] = observed
+    md['despecialized'] = despecialized
+    md['big_int_sites'] = new_list_from(sorted(made.big_ints))
+    md['int_binary_sites'] = new_list_from(sorted(int_binary_sites))
+    md['bitop_int_sites'] = new_list_from(sorted(bitop_int_sites))
+    md['managed_dict_sites'] = new_list_from(sorted(made.managed_dict))
+    md['inline_attr_sites'] = new_list_from(sorted(inline_attr_sites))
+    # the sites spliced with ways out of their own; those whose ways out are no longer counted; and, in code
+    # made to count their executions, which it counts (docs/81)
+    md['spliced_sites'] = spliced_sites
+    md['quiet_sites'] = new_list_from(sorted(spliced.quiet))
+    md['counted_sites'] = new_list_from(sorted(
+        made.recording.only.get(Executions.name, ()) if made.recording is not None else ()))
+    md['frame_guards'] = new_list_from(sorted(frame_guards))
+    md['site_leaves'] = new_list_from(sorted(site_leaves))
+    md['reprofilable_sites'] = reprofilable_sites
+    md['body_cells'] = body_cells
+    md['site_words'] = site_words
+    md['deps'] = deps
+    # (kept with the code: the plans, for a compile of the same made again; and what they bake by address)
+    md['site_plans'] = site_plans
+    md['pins'] = pins
+    md['frameless_offset'] = fl_off
+    md['frameless_keepalive'] = fl_keep
+    if metadata:
+        md.update(metadata)
+    return CompiledCode(mem, md)

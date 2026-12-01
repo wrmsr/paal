@@ -16,6 +16,7 @@ import collections
 import ctypes
 import io
 import math
+import opcode
 import re
 import sys
 import types
@@ -28,6 +29,7 @@ from ...cpy.layout import object_layout
 from ...sites.caches import BuiltinCall
 from ...sites.caches import KnownCall
 from ...sites.calls import _abc_shortcut
+from ...utils.dataclasses import replace
 from ..ir.ops import AbcToken
 from ..ir.ops import BoxBool
 from ..ir.ops import Call
@@ -57,6 +59,7 @@ from ..ir.ops import IntBitCount
 from ..ir.ops import IntBitLength
 from ..ir.ops import IntCompare
 from ..ir.ops import IntToFloat
+from ..ir.ops import IntToStr
 from ..ir.ops import IsInstance
 from ..ir.ops import IsInstanceKnown
 from ..ir.ops import IsSubclass
@@ -206,6 +209,25 @@ _BYTES_BOOL_SEARCH: frozenset[object] = frozenset({bytes.startswith, bytes.endsw
 _BYTES_INT_SEARCH: frozenset[object] = frozenset({bytes.find, bytes.rfind})
 
 
+_CO_CORO_SYNC_MASK = 0x2AF  # CO_OPTIMIZED | CO_NEWLOCALS | CO_VARARGS | CO_VARKEYWORDS | CO_GEN/CORO/ASYNC_GEN
+_CO_CORO_SYNC_WANT = 0x83   # CO_OPTIMIZED | CO_NEWLOCALS | CO_COROUTINE
+_OP_RETURN_GENERATOR = opcode.opmap['RETURN_GENERATOR']
+_OP_POP_TOP = opcode.opmap['POP_TOP']
+
+
+def _is_coro_sync_candidate(code: types.CodeType) -> bool:
+    return (
+        (code.co_flags & _CO_CORO_SYNC_MASK) == _CO_CORO_SYNC_WANT and
+        code.co_kwonlyargcount == 0 and
+        not code.co_cellvars and
+        not code.co_freevars and
+        0 <= code.co_argcount <= 5 and
+        len(code.co_code) >= 4 and
+        code.co_code[0] == _OP_RETURN_GENERATOR and
+        code.co_code[2] == _OP_POP_TOP
+    )
+
+
 _LL_BUILTIN_TYPES: dict[str, type | None] = {
     'all': bool,
     'any': bool,
@@ -222,6 +244,16 @@ _LL_BUILTIN_TYPES: dict[str, type | None] = {
     'list_sort_rev': type(None),
     'list_sort_kr': type(None),
     'list_sort_rk': type(None),
+}
+
+_PURE_C_LL_HELPERS: dict[tuple[object, int], str] = {
+    (str.strip, 0): 'paal_str_strip0',
+    (str.lstrip, 0): 'paal_str_lstrip0',
+    (str.rstrip, 0): 'paal_str_rstrip0',
+    (str.lower, 0): 'paal_str_lower',
+    (str.upper, 0): 'paal_str_upper',
+    (str.startswith, 1): 'paal_str_startswith1',
+    (str.endswith, 1): 'paal_str_endswith1',
 }
 
 
@@ -599,17 +631,19 @@ class CallRules:
         return False
 
     def _math_sqrt(self, instr: DecodedInstr) -> bool:
-        """Pure inline hardware `sqrtsd`/`fsqrt` for `math.sqrt(x)` on float/int inputs."""
+        """Pure inline hardware `sqrtsd`/`fsqrt` for `math.sqrt(x)` on float, int, or polymorphic int|float inputs."""
 
         lf = self._l
         st = lf.state
         arg = st.stack[-1]
         seen = lf.profile.operand_types(instr.offset)
         at = lf.taken_for(arg, seen[0] if seen else None)
-        if arg.value.rep not in (Rep.FLOAT, Rep.INT) and at not in (float, int):
+        nums = lf.profile.operand_numbers(instr.offset)
+        is_num = bool(nums and nums[0])
+        if arg.value.rep not in (Rep.FLOAT, Rep.INT) and at not in (float, int) and not is_num:
             return False
         state = lf.frame_state(instr)
-        fval = lf.float_of(arg, at, state)
+        fval = lf.number_val(arg, at, state) if (is_num and at is None) else lf.float_of(arg, at, state)
         res = lf.emit(FloatSqrt(args=[fval], state=state))
         del st.stack[-3:]
         st.stack.append(Entry(res))
@@ -729,6 +763,11 @@ class CallRules:
                 del st.stack[-3:]
                 st.stack.append(Entry(f))
                 return True
+            if cls is str:
+                s = lf.emit(IntToStr(args=[v]))
+                del st.stack[-3:]
+                st.stack.append(Entry(s, owned=True))
+                return True
             return False
         if v.rep is Rep.FLOAT:
             if cls is float:
@@ -761,6 +800,18 @@ class CallRules:
             f = lf.emit(IntToFloat(args=[u]))
             del st.stack[-3:]
             st.stack.append(Entry(f))
+            if arg.owned:
+                lf.release(instr, [v])
+            return True
+        if cls is str and seen_cls is int:
+            if known is not int:
+                ver = _rt.type_version(int)
+                if not ver:
+                    return False
+                lf.guard_type(v, int, ver, lf.frame_state(instr))
+            s = lf.emit(IntToStr(args=[v]))
+            del st.stack[-3:]
+            st.stack.append(Entry(s, owned=True))
             if arg.owned:
                 lf.release(instr, [v])
             return True
@@ -1399,7 +1450,13 @@ class CallRules:
         lf.ran_python(then)
         return True
 
-    def call(self, instr: DecodedInstr, *, speculate: bool = True) -> bool:
+    def call(
+            self,
+            instr: DecodedInstr,
+            *,
+            speculate: bool = True,
+            known_fn: types.FunctionType | None = None,
+    ) -> bool:
         """
         CALL with positional arguments, as a call instruction of the graph's own. `speculate` False: at a site a
         storm named - nothing that leaves where the callable is not the one it was.
@@ -1434,10 +1491,12 @@ class CallRules:
                     st.stack[idx] = lf.as_object(st.stack[idx])
                 window = st.stack[base_idx:]
                 then = lf.after(instr)
+                ll_helper = _PURE_C_LL_HELPERS.get((callee.obj, nargs)) if target.self_addr is None else None
                 result = lf.emit(CallC(
                     method=target.self_addr is None,
                     target=target,
                     pure=True,
+                    ll_helper=ll_helper,
                     args=[e.value for e in window],
                     instr=instr,
                     state=lf.frame_state(instr, next_instr=then),
@@ -1526,6 +1585,8 @@ class CallRules:
             args=[e.value for e in window], instr=instr, state=lf.frame_state(instr, next_instr=then),
             observed=lf.observed)
         known = plans.known.get(instr.offset)
+        if known is None and known_fn is not None:
+            known = self._known_for_func(known_fn, nargs)
         if known is None and (speculate or isinstance(callee, Const)):
             # (no plan from what the site was seen to call - and the graph knows what is called all the same: a
             # function found on a type by an instance called or by `super()`, one a closure holds; for a Const
@@ -1566,7 +1627,37 @@ class CallRules:
         elif target is not None:
             op = CallC(method=target.self_addr is None, target=target, **common)
         elif known is not None:
-            op = self._known(known, callee, has_self, common)
+            op = self._known(known, callee, has_self, common, force_is_function=known_fn is not None)
+            if (
+                    isinstance(op, CallKnown) and
+                    op.is_generator and
+                    op.exact and
+                    op.self_known and
+                    lf.await_end is not None and
+                    lf.inline is None and
+                    lf.speculates and
+                    lf.direct_entries and
+                    not lf.observed and
+                    0 <= instr.oparg + (1 if op.has_self else 0) <= 7
+            ):
+                target_code: types.CodeType | None = (
+                    lf.code if op.code_addr == id(lf.code) else
+                    callee.obj.__code__ if isinstance(callee, Const) and type(callee.obj) is types.FunctionType
+                    else None
+                )
+                if (
+                        target_code is not None and
+                        _is_coro_sync_candidate(target_code) and
+                        (target_code is lf.code or _rt.state_frameless_status(op.state_addr) == 1)
+                ):
+                    op = replace(op, await_coro=True)
+                    result = lf.emit(op)
+                    del st.stack[len(st.stack) - n_in:]
+                    st.stack.append(Entry(lf.emit(Const(obj=None, type=type(None))), owned=False))
+                    st.stack.append(Entry(result, owned=True))
+                    st.clear_types()
+                    lf.await_done = True
+                    return True
         elif c is not None and (
                 not isinstance(callee, Const) or
                 type(callee.obj) in (types.MethodDescriptorType, types.BuiltinFunctionType)
@@ -1605,15 +1696,8 @@ class CallRules:
             return True
         return None
 
-    def _known_function(self, callee: Value, nargs: int) -> KnownCall | None:
-        """
-        The plan of a call whose callable is a constant here and a plain function - as the planner every engine
-        shares makes one from what a site was seen to call (paal.sites.calls.plan_known_calls: the same terms).
-        """
-
-        if not isinstance(callee, Const) or type(callee.obj) is not types.FunctionType:
-            return None
-        code = callee.obj.__code__
+    def _known_for_func(self, func: types.FunctionType, nargs: int) -> KnownCall | None:
+        code = func.__code__
         if (code.co_flags & 0x0D) != 0x01 or code.co_kwonlyargcount:  # (CO_OPTIMIZED, no *args, no **kwargs)
             return None
         expected_self = code.co_argcount - nargs
@@ -1627,9 +1711,26 @@ class CallRules:
         self._l.pin(code)
         return KnownCall(id(code), addr, expected_self, bool(code.co_flags & 0x2A0))
 
+    def _known_function(self, callee: Value, nargs: int) -> KnownCall | None:
+        """
+        The plan of a call whose callable is a constant here and a plain function - as the planner every engine
+        shares makes one from what a site was seen to call (paal.sites.calls.plan_known_calls: the same terms).
+        """
+
+        if not isinstance(callee, Const) or type(callee.obj) is not types.FunctionType:
+            return None
+        return self._known_for_func(callee.obj, nargs)
+
     @staticmethod
-    def _known(plan: KnownCall, callee: Value, has_self: bool | None, common: dict[str, ta.Any]) -> Call | None:
-        is_function = False
+    def _known(
+            plan: KnownCall,
+            callee: Value,
+            has_self: bool | None,
+            common: dict[str, ta.Any],
+            *,
+            force_is_function: bool = False,
+    ) -> Call | None:
+        is_function = force_is_function
         if isinstance(callee, Const):
             func = callee.obj
             if type(func) is not types.FunctionType or id(func.__code__) != plan.code_addr:

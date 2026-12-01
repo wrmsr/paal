@@ -117,7 +117,7 @@ def _callee(callee: Callee) -> TypeFeedback:
     kind = callee.kind
     if kind == 'never':
         return TypeFeedback('unobserved')
-    if kind == 'several':
+    if kind in ('several', 'poly'):
         return TypeFeedback('polymorphic')
     if kind == 'function':
         return TypeFeedback('monomorphic', None, code=callee.code)

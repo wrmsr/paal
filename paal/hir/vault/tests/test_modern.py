@@ -7,6 +7,7 @@ Tests verifying `paal/hir/vault` against modern `paal` features:
 - Strict off-by-default isolation (`import paal` + `paal.install()` never imports `paal.hir.vault`)
 """
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,9 @@ import textwrap
 
 
 ##
+
+
+_PATIENCE = float(os.environ.get('A64_PATIENCE', '1.0'))
 
 
 def test_codecache_off_by_default_and_no_eager_import() -> None:
@@ -30,7 +34,10 @@ def test_codecache_off_by_default_and_no_eager_import() -> None:
         finally:
             paal.uninstall()
     """)
-    p = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, check=False, timeout=30)
+    p = subprocess.run(
+        [sys.executable, '-c', script],
+        capture_output=True, text=True, check=False, timeout=int(30 * _PATIENCE),
+    )
     assert p.returncode == 0, f'rc={p.returncode}\n{p.stdout}\n{p.stderr}'
 
 
@@ -81,7 +88,7 @@ def test_frameless_entry_and_store_deref_cached_cross_process() -> None:
                     fl_mod.leaf_arith(j, j + 1)
                     direct_bump(j)
                 res = fl_mod.drive_frameless(25)
-                assert wait_jit_idle(timeout=20.0)
+                assert wait_jit_idle(timeout=20.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
             fresh_bump = fl_mod.make_counter(0)
             res = fl_mod.drive_frameless(25) + fl_mod.leaf_arith(7, 3) + fresh_bump(5) + fresh_bump(9)
 
@@ -123,7 +130,7 @@ def test_frameless_entry_and_store_deref_cached_cross_process() -> None:
         def run(phase: str) -> dict:
             p = subprocess.run(
                 [sys.executable, '-c', runner, mod_dir, cache_dir, phase],
-                capture_output=True, text=True, check=False, timeout=60,
+                capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
             )
             assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
             for ln in p.stdout.splitlines():
@@ -196,7 +203,7 @@ def test_ll_builtins_and_virtual_record_cached_cross_process() -> None:
             res = None
             for _ in range(rounds):
                 res = ll_mod.use_ll_builtins(xs, 'Hello')
-                assert wait_jit_idle(timeout=20.0)
+                assert wait_jit_idle(timeout=20.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
             res = ll_mod.use_ll_builtins(xs, 'Hello')
             md = paal.get_compiled_metadata(ll_mod.use_ll_builtins.__code__) or {}
             st = _rt.get_code_state(ll_mod.use_ll_builtins.__code__)
@@ -224,7 +231,7 @@ def test_ll_builtins_and_virtual_record_cached_cross_process() -> None:
         def run(phase: str) -> dict:
             p = subprocess.run(
                 [sys.executable, '-c', runner, mod_dir, cache_dir, phase],
-                capture_output=True, text=True, check=False, timeout=60,
+                capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
             )
             assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
             for ln in p.stdout.splitlines():
@@ -293,7 +300,7 @@ def test_ll_stubs_disk_cached_zero_qbe_reload() -> None:
         def run(phase: str) -> dict:
             p = subprocess.run(
                 [sys.executable, '-c', script, d, phase],
-                capture_output=True, text=True, check=False, timeout=60,
+                capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
             )
             assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
             for ln in p.stdout.splitlines():

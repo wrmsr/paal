@@ -26,6 +26,9 @@ from ..stubs_cache import encode_stub_bundle
 ##
 
 
+_PATIENCE = float(os.environ.get('A64_PATIENCE', '1.0'))
+
+
 def test_stubs_cache_amd64_and_arm64() -> None:
     """Build, persist, reload, and execute through cached direct-entry + generator stubs, plus arm64 cross-arch."""
 
@@ -68,7 +71,7 @@ def test_stubs_cache_amd64_and_arm64() -> None:
                 for _ in range(6):
                     for _ in range(12):
                         res = outer(15)
-                    deadline = time.perf_counter() + 20.0
+                    deadline = time.perf_counter() + 20.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0"))
                     while not paal.runtime.is_runtime_idle() and time.perf_counter() < deadline:
                         time.sleep(0.01)
                 md = paal.get_compiled_metadata(outer.__code__) or {}
@@ -85,7 +88,7 @@ def test_stubs_cache_amd64_and_arm64() -> None:
         def run_phase(phase: str) -> dict:
             p = subprocess.run(
                 [sys.executable, '-c', runner, d, phase],
-                capture_output=True, text=True, check=False, timeout=60,
+                capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
             )
             assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
             for ln in p.stdout.splitlines():
@@ -180,7 +183,7 @@ def test_standalone_main_script_and_exec_cross_process() -> None:
             for _ in range(6 if phase == "train" else 3):
                 for _ in range(12):
                     last = [user_main(20), SYNTH_NS["synth_loop"](20)]
-                deadline = time.perf_counter() + 20.0
+                deadline = time.perf_counter() + 20.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0"))
                 while not paal.runtime.is_runtime_idle() and time.perf_counter() < deadline:
                     time.sleep(0.01)
             md_u = paal.get_compiled_metadata(user_main.__code__) or {}
@@ -207,7 +210,7 @@ def test_standalone_main_script_and_exec_cross_process() -> None:
             env['PYTHONPATH'] = os.getcwd() + (os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else '')
             p = subprocess.run(
                 [sys.executable, script_path, cache_dir, phase],
-                capture_output=True, text=True, check=False, timeout=60, env=env,
+                capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE), env=env,
             )
             assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
             for ln in p.stdout.splitlines():
@@ -267,7 +270,7 @@ def test_stdlib_subset_cross_process_reload() -> None:
             for _ in range(5 if phase == "train" else 2):
                 for _ in range(10):
                     res = work()
-                deadline = time.perf_counter() + 30.0
+                deadline = time.perf_counter() + 30.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0"))
                 while not paal.runtime.is_runtime_idle() and time.perf_counter() < deadline:
                     time.sleep(0.01)
             print("JSON_RESULT:" + json.dumps({
@@ -284,7 +287,7 @@ def test_stdlib_subset_cross_process_reload() -> None:
         def run(phase: str) -> dict:
             p = subprocess.run(
                 [sys.executable, '-c', runner, d, phase],
-                capture_output=True, text=True, check=False, timeout=90,
+                capture_output=True, text=True, check=False, timeout=int(90 * _PATIENCE),
             )
             assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
             for ln in p.stdout.splitlines():
@@ -337,7 +340,7 @@ def test_stubs_cache_corrupt_file_recovery() -> None:
         def run(phase: str) -> dict:
             p = subprocess.run(
                 [sys.executable, '-c', runner, d, phase],
-                capture_output=True, text=True, check=False, timeout=60,
+                capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
             )
             assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
             for ln in p.stdout.splitlines():
@@ -378,7 +381,7 @@ def test_parallel_preload_and_dataclass_preseed() -> None:
                 for _ in range(6):
                     for _ in range(10):
                         res = _fixtures.run_all_workloads()
-                    deadline = time.perf_counter() + 20.0
+                    deadline = time.perf_counter() + 20.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0"))
                     while not paal.runtime.is_runtime_idle() and time.perf_counter() < deadline:
                         time.sleep(0.01)
                 md_rec = paal.get_compiled_metadata(_fixtures.fn_records.__code__) or {}
@@ -407,7 +410,7 @@ def test_parallel_preload_and_dataclass_preseed() -> None:
         def run(phase: str, warm_dc: bool = False) -> dict:
             p = subprocess.run(
                 [sys.executable, '-c', runner, d, phase, '1' if warm_dc else '0'],
-                capture_output=True, text=True, check=False, timeout=90,
+                capture_output=True, text=True, check=False, timeout=int(90 * _PATIENCE),
             )
             assert p.returncode == 0, f'[{phase}/{warm_dc}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
             for ln in p.stdout.splitlines():
@@ -475,7 +478,7 @@ def test_profile_guided_fast_recompile_after_layout_shift() -> None:
                 for _ in range(8):
                     for _ in range(12):
                         assert compute_vec(v) == expected
-                    assert wait_jit_idle(timeout=15.0)
+                    assert wait_jit_idle(timeout=15.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
                     md = paal.get_compiled_metadata(compute_vec.__code__)
                     if (
                         md and md.get("tier") == "optimizing" and not md.get("held_back")
@@ -487,9 +490,9 @@ def test_profile_guided_fast_recompile_after_layout_shift() -> None:
                 # Just enough calls to trigger ONE compile request (threshold=2):
                 for _ in range(4):
                     assert compute_vec(v) == expected
-                deadline = time.perf_counter() + 15.0
+                deadline = time.perf_counter() + 15.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0"))
                 while time.perf_counter() < deadline:
-                    wait_jit_idle(timeout=15.0)
+                    wait_jit_idle(timeout=15.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
                     if paal.get_compiled_metadata(compute_vec.__code__) is not None:
                         break
                     time.sleep(0.01)
@@ -511,7 +514,7 @@ def test_profile_guided_fast_recompile_after_layout_shift() -> None:
         def run(shifted: int) -> dict:
             p = subprocess.run(
                 [sys.executable, '-c', runner, d, str(shifted)],
-                capture_output=True, text=True, check=False, timeout=60,
+                capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
             )
             assert p.returncode == 0, f'[shifted={shifted}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
             for ln in p.stdout.splitlines():
@@ -569,7 +572,7 @@ def test_reloc_worker_bit_identical_amd64_and_arm64() -> None:
         # Simulate worker crash: fallback returns cleanly on first call, restarts worker cleanly on next call!
         assert cli._proc is not None
         cli._proc.kill()
-        cli._proc.wait(timeout=5)
+        cli._proc.wait(timeout=int(5 * _PATIENCE))
         a_fb = compile_relocatable(
             _fixtures.fn_arith_and_float.__code__, made, target=Target('amd64', 'linux'),
             direct_entries=True, use_deps=False, reloc_worker=pool,
@@ -602,7 +605,7 @@ def test_reloc_worker_bit_identical_amd64_and_arm64() -> None:
             for _ in range(5 if phase == "train" else 3):
                 for _ in range(10):
                     res = _fixtures.run_all_workloads()
-                deadline = time.perf_counter() + 30.0
+                deadline = time.perf_counter() + 30.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0"))
                 while not paal.runtime.is_runtime_idle() and time.perf_counter() < deadline:
                     time.sleep(0.01)
             print("JSON_RESULT:" + json.dumps({
@@ -618,7 +621,7 @@ def test_reloc_worker_bit_identical_amd64_and_arm64() -> None:
         def run(phase: str) -> dict:
             p = subprocess.run(
                 [sys.executable, '-c', runner, d, phase],
-                capture_output=True, text=True, check=False, timeout=90,
+                capture_output=True, text=True, check=False, timeout=int(90 * _PATIENCE),
             )
             assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
             for ln in p.stdout.splitlines():

@@ -376,18 +376,32 @@ class SuperPlan(ta.NamedTuple):
 _METHOD_DESCRIPTOR = 1 << 17
 
 
-def plan_super(cls: type, code: types.CodeType, name: str) -> SuperPlan | None:
+def plan_super(
+        cls: type,
+        code: types.CodeType,
+        name: str,
+        *,
+        explicit_owner: type | None = None,
+) -> SuperPlan | None:
     """
-    The method-form `super().name` of the method whose code is `code`, for a self that is exactly a `cls`
+    The method-form `super().name` or `super(Owner, self).name` for a self that is exactly a `cls`
     (CPython's LOAD_SUPER_ATTR_METHOD, with its lookup done now: paal.sites.attributes.plan_super_attrs' terms).
     """
 
-    mro = cls.__mro__
-    owner = next((
-        k for k in mro
-        if any(type(v) is types.FunctionType and v.__code__ is code for v in k.__dict__.values())), None)
-    if owner is None:
+    if issubclass(cls, type) or cls.__getattribute__ is not object.__getattribute__:
         return None
+    mro = cls.__mro__
+    owner: type | None
+    if explicit_owner is not None:
+        if explicit_owner not in mro:
+            return None
+        owner = explicit_owner
+    else:
+        owner = next((
+            k for k in mro
+            if any(type(v) is types.FunctionType and v.__code__ is code for v in k.__dict__.values())), None)
+        if owner is None:
+            return None
     found = next((k.__dict__[name] for k in mro[mro.index(owner) + 1:] if name in k.__dict__), None)
     if found is None or not (type(found).__flags__ & _METHOD_DESCRIPTOR):
         return None
@@ -478,4 +492,4 @@ class SitePlans(ta.NamedTuple):
 
     calls: CallPlans
     watch_dicts: tuple[int, int] | None
-    keepalive: tuple[object, ...]
+    keepalive: ta.Sequence[object]

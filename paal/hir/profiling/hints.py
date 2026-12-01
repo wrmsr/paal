@@ -74,10 +74,10 @@ _OPERANDS: ta.Mapping[str, tuple[type | None, ...]] = {
 }
 
 # a loop's specialized step -> what the loop was made over: said of the GET_ITER before it
-_LOOPS: ta.Mapping[str, type] = {
-    'FOR_ITER_LIST': list,
-    'FOR_ITER_TUPLE': tuple,
-    'FOR_ITER_RANGE': range,
+_LOOPS: ta.Mapping[str, tuple[type, ...]] = {
+    'FOR_ITER_LIST': (list,),
+    'FOR_ITER_TUPLE': (tuple,),
+    'FOR_ITER_RANGE': (range,),
 }
 
 
@@ -144,7 +144,7 @@ def take(code: types.CodeType) -> Snapshot:
         if form in _OPERANDS:
             out[instr.offset] = _OPERANDS[form]
         elif form in _LOOPS and iters and not iter_from_iter_call.get(iters[-1]):
-            out[iters[-1]] = (_LOOPS[form],)  # (the nearest GET_ITER before it: as the lifter pairs them)
+            out[iters[-1]] = _LOOPS[form]  # (the nearest GET_ITER before it: as the lifter pairs them)
     return out
 
 

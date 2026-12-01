@@ -7,6 +7,9 @@ metadata for observability.
 import ctypes
 import typing as ta
 
+from ..pool import CleanPool
+from ..pool import new_dict
+
 
 ##
 
@@ -109,6 +112,8 @@ class GlobalCacheCells:
     unregistered from the dict watcher on release.
     """
 
+    __slots__ = ('_index', '_nbytes', '_release', '_addr', '_buf')
+
     _WORDS = 5
     _WORD = 8
 
@@ -120,17 +125,51 @@ class GlobalCacheCells:
             release: ta.Callable[[int, int], None] | None = None,
     ) -> None:
         super().__init__()
+        self._init_cells(offsets, alloc=alloc, release=release)
 
-        self._index = {off: i for i, off in enumerate(dict.fromkeys(offsets))}
+    def _init_cells(
+            self,
+            offsets: ta.Iterable[int | tuple[int, int]],
+            *,
+            alloc: ta.Callable[[int], int] | None = None,
+            release: ta.Callable[[int, int], None] | None = None,
+    ) -> None:
+        index: dict[int | tuple[int, int], int] = new_dict()
+        for off in offsets:
+            if off not in index:
+                index[off] = len(index)
+        self._index = index
         self._nbytes = max(1, len(self._index)) * self._WORDS * self._WORD
         self._release: ta.Callable[[int, int], None] | None = None
+        self._buf: bytearray | None = None
         if alloc is not None and release is not None:
             self._addr = alloc(self._nbytes)
             self._release = release
         else:
             self._buf = bytearray(self._nbytes)
-            self._view = (ctypes.c_char * self._nbytes).from_buffer(self._buf)
-            self._addr = ctypes.addressof(self._view)
+            self._addr = ctypes.addressof(ctypes.c_char.from_buffer(self._buf))
+
+    @classmethod
+    def _empty_shell(cls) -> GlobalCacheCells:
+        obj = object.__new__(cls)
+        obj._index = {}
+        obj._nbytes = 0
+        obj._release = None
+        obj._addr = 0
+        obj._buf = None
+        return obj
+
+    @classmethod
+    def pooled(
+            cls,
+            offsets: ta.Iterable[int | tuple[int, int]],
+            *,
+            alloc: ta.Callable[[int], int] | None = None,
+            release: ta.Callable[[int, int], None] | None = None,
+    ) -> GlobalCacheCells:
+        obj = _CELLS_POOL.acquire()
+        obj._init_cells(offsets, alloc=alloc, release=release)  # noqa: SLF001
+        return obj
 
     def __del__(self) -> None:
         release, self._release = getattr(self, '_release', None), None
@@ -152,3 +191,6 @@ class GlobalCacheCells:
         raw = ctypes.string_at(self.addr(offset), self._WORDS * self._WORD)
         return GlobalCell(*(
             int.from_bytes(raw[k * self._WORD:(k + 1) * self._WORD], 'little') for k in range(self._WORDS)))
+
+
+_CELLS_POOL: CleanPool[GlobalCacheCells] = CleanPool(GlobalCacheCells._empty_shell, batch=64)  # noqa: SLF001

@@ -9,6 +9,7 @@ Tests all three runtime configurations:
 - eager boot-time `preload_modules` on `_fixtures`!
 """
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,9 @@ from . import _fixtures
 
 
 ##
+
+
+_PATIENCE = float(os.environ.get('A64_PATIENCE', '1.0'))
 
 
 _RUNNER = textwrap.dedent("""
@@ -76,7 +80,7 @@ try:
                 if last is not None:
                     assert res == last, f"result drift on rnd {rnd}: {res} != {last}"
                 last = res
-            deadline = time.perf_counter() + 20.0
+            deadline = time.perf_counter() + 20.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0"))
             while not paal.runtime.is_runtime_idle() and time.perf_counter() < deadline:
                 time.sleep(0.01)
             all_opt = all(
@@ -93,7 +97,7 @@ try:
                 if last is not None:
                     assert res == last
                 last = res
-            deadline = time.perf_counter() + 10.0
+            deadline = time.perf_counter() + 10.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0"))
             while not paal.runtime.is_runtime_idle() and time.perf_counter() < deadline:
                 time.sleep(0.01)
 
@@ -135,7 +139,7 @@ def _run_phase(cache_dir: str, phase: str, mode: str) -> dict:
         capture_output=True,
         text=True,
         check=False,
-        timeout=60,
+        timeout=int(60 * _PATIENCE),
     )
     assert p.returncode == 0, f'[{phase}/{mode}] rc={p.returncode}\nSTDOUT:\n{p.stdout}\nSTDERR:\n{p.stderr}'
     for line in p.stdout.splitlines():

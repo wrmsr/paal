@@ -11,14 +11,29 @@ import ctypes
 import threading
 import typing as ta
 
+from ...pool import CleanPool
+
 
 ##
 
 
 _WORD = 8
 _CHUNK_WORDS = 64
-_CHUNK_ARRAY = ctypes.c_char * (_CHUNK_WORDS * _WORD)
 _UINT64_ARRAYS: dict[int, ta.Any] = {n: ctypes.c_uint64 * n for n in range(1, 17)}
+_PROBE_IDS: dict[str, int] = {
+    'receivers': 0,
+    'operand_types': 1,
+    'callees': 2,
+    'executions': 3,
+}
+
+
+def _probe_id(probe: str) -> int:
+    pid = _PROBE_IDS.get(probe)
+    if pid is None:
+        pid = len(_PROBE_IDS)
+        _PROBE_IDS[probe] = pid
+    return pid
 
 
 class Words(ta.NamedTuple):
@@ -27,59 +42,85 @@ class Words(ta.NamedTuple):
 
 
 class ProfileStore:
+    __slots__ = ('_lock', '_index', '_chunks', '_free', '_next')
+
     def __init__(self) -> None:
         super().__init__()
 
         self._lock = threading.Lock()
-        # (probe's name, instruction's offset) -> its words
-        self._index: dict[tuple[str, int], Words] = {}
-        # the memory: blocks that never move or shrink, each pinned by a view over it
+        # Packed int key `(offset << 4) | probe_id` -> packed int `(addr << 8) | count`
+        # (zero GC-tracked inner tuples per probe site).
+        self._index: dict[int, int] = {}
+        # the memory: private non-resized bytearrays (fixed C buffer addresses, not GC-tracked)
         self._chunks: list[ta.Any] = []
         self._free = 0  # words left in the last block
         self._next = 0  # ... and the address of the first of them
 
+    @property
+    def has_entries(self) -> bool:
+        return bool(self._index)
+
     def words(self, probe: str, offset: int, count: int) -> int:
         """The address of `probe`'s words for the instruction at `offset`: `count` of them, zero when first given."""
 
-        key = (probe, offset)
+        key = (offset << 4) | _probe_id(probe)
         with self._lock:
             have = self._index.get(key)
             if have is not None:
-                if have.n != count:
-                    raise ValueError(f'{probe} at {offset} has {have.n} words, not {count}')
-                return have.addr
+                have_n = have & 0xFF
+                if have_n != count:
+                    raise ValueError(f'{probe} at {offset} has {have_n} words, not {count}')
+                return have >> 8
             if count > self._free:
                 size = max(count, _CHUNK_WORDS)
                 block = bytearray(size * _WORD)
-                arr_ty = _CHUNK_ARRAY if size == _CHUNK_WORDS else (ctypes.c_char * len(block))
-                view = arr_ty.from_buffer(block)  # (pins the bytearray: it cannot be resized)
-                self._chunks.append(view)
-                self._next = ctypes.addressof(view)
+                self._chunks.append(block)
+                self._next = ctypes.addressof(ctypes.c_char.from_buffer(block))
                 self._free = size
             addr = self._next
             self._next += count * _WORD
             self._free -= count
-            self._index[key] = Words(addr, count)
+            self._index[key] = (addr << 8) | count
             return addr
 
     def read(self, probe: str, offset: int) -> tuple[int, ...] | None:
         """The words as they stand - written meanwhile, perhaps; each read whole - or None where none were given."""
 
+        pid = _PROBE_IDS.get(probe)
+        if pid is None:
+            return None
         with self._lock:
-            have = self._index.get((probe, offset))
+            have = self._index.get((offset << 4) | pid)
         if have is None:
             return None
-        arr_ty = _UINT64_ARRAYS.get(have.n)
+        n = have & 0xFF
+        addr = have >> 8
+        arr_ty = _UINT64_ARRAYS.get(n)
         if arr_ty is None:
-            arr_ty = ctypes.c_uint64 * have.n
-        return tuple(arr_ty.from_address(have.addr))
+            arr_ty = ctypes.c_uint64 * n
+        return tuple(arr_ty.from_address(addr))
+
+    def read_bytes(self, probe: str, offset: int) -> bytes | None:
+        """Raw little-endian word bytes for `(probe, offset)` (non-GC-tracked snapshot for fast equality checks)."""
+
+        pid = _PROBE_IDS.get(probe)
+        if pid is None:
+            return None
+        with self._lock:
+            have = self._index.get((offset << 4) | pid)
+        if have is None:
+            return None
+        return ctypes.string_at(have >> 8, (have & 0xFF) * _WORD)
 
     def address_and_count(self, probe: str, offset: int) -> tuple[int, int]:
         """The native address and word count of `(probe, offset)` if already allocated, else `(0, 0)`."""
 
+        pid = _PROBE_IDS.get(probe)
+        if pid is None:
+            return (0, 0)
         with self._lock:
-            have = self._index.get((probe, offset))
-        return (have.addr, have.n) if have is not None else (0, 0)
+            have = self._index.get((offset << 4) | pid)
+        return (have >> 8, have & 0xFF) if have is not None else (0, 0)
 
     def merge_miss(self, miss_store: ProfileStore, probe: str, offset: int) -> bool:
         """
@@ -153,9 +194,21 @@ class ProfileStore:
     def offsets(self, probe: str) -> list[int]:
         """The instructions `probe` has words for."""
 
+        pid = _PROBE_IDS.get(probe)
+        if pid is None:
+            return []
         with self._lock:
-            return sorted(offset for name, offset in self._index if name == probe)
+            return sorted(k >> 4 for k in self._index if (k & 0xF) == pid)
 
     def __len__(self) -> int:
         with self._lock:
-            return sum(w.n for w in self._index.values())
+            return sum(v & 0xFF for v in self._index.values())
+
+
+_STORE_POOL: CleanPool[ProfileStore] = CleanPool(ProfileStore, batch=128)
+
+
+def new_profile_store() -> ProfileStore:
+    """Return a clean-heap `ProfileStore` so long-lived probe metadata never pins temporary compiler segments."""
+
+    return _STORE_POOL.acquire()

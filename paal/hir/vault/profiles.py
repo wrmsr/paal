@@ -126,6 +126,14 @@ def _encode_word(
         return ('type', ref) if ref is not None else ('raw', 0)
 
     if probe == Callees.name:
+        if word_idx >= 3:
+            if word & _BOUND:
+                obj = _rt.noted_type(word & ~_BOUND)
+                ref = try_sym(obj)
+                return ('obj_bound', ref) if ref is not None else ('raw', 0)
+            obj = _rt.noted_type(word)
+            ref = try_sym(obj)
+            return ('obj', ref) if ref is not None else ('raw', 0)
         if word_idx == 2:
             # arg0_cls
             tp = _rt.noted_type(word)
@@ -194,6 +202,10 @@ def _decode_word(
         if issubclass(type(obj), type):
             _rt.note_type(ta.cast(type, obj))
         return id(obj)
+    if tag == 'obj_bound':
+        if issubclass(type(obj), type):
+            _rt.note_type(ta.cast(type, obj))
+        return id(obj) | _BOUND
     if tag == 'code':
         if type(obj) is types.CodeType:
             _rt.code_state_addr(obj)

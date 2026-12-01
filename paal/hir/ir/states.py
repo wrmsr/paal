@@ -9,7 +9,7 @@ from .values import Value
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class StackEntry:
     """
     One operand-stack entry. `owned`: the entry holds a reference of its own, which whoever consumes the entry gives
@@ -25,7 +25,7 @@ class StackEntry:
     dup: bool = False
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class CalleeFrame:
     """
     The frame the body of a call spliced into its caller would have - it has none - on arriving at `instr`, an
@@ -124,7 +124,7 @@ class CalleeFrame:
         )
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class FrameState:
     """
     The frame as the interpreter would have it on arriving at `instr`: what is on the operand stack, bottom first.

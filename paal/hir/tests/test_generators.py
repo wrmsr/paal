@@ -361,3 +361,276 @@ def test_a_generator_of_the_same_code_under_other_globals_is_the_interpreters() 
         # one generator of each, advanced in turn: each resumption is checked on its own
         a, b = areas([1, 2, 3]), twin([1, 2, 3])
         assert [(next(a), next(b)) for _ in range(3)] == list(zip(want, twin_want))
+
+
+##
+# Wave 3: iterative yield-from chain walking, direct sync await, local closure splicing, genexpr fusion
+
+
+def _yf_tree(depth, seed, *, fail_at=None, inspect=False):
+    if depth <= 0:
+        if inspect:
+            import sys  # noqa: PLC0415
+            f: types.FrameType | None = sys._getframe()
+            names: list[str] = []
+            while f is not None:
+                names.append(f.f_code.co_name)
+                if f.f_code.co_name == '_yf_run':
+                    break
+                f = f.f_back
+            yield tuple(names)
+            return seed
+        if fail_at is not None and seed == fail_at:
+            raise ValueError(f'boom:{seed}')
+        yield seed
+        return seed + 1
+    a = yield from _yf_tree(depth - 1, seed * 2, fail_at=fail_at, inspect=inspect)
+    b = yield from _yf_tree(depth - 1, seed * 2 + 1, fail_at=fail_at, inspect=inspect)
+    return a + b
+
+
+def _yf_catch(depth, fail_at):
+    try:
+        r = yield from _yf_tree(depth, 1, fail_at=fail_at)
+        yield ('ok', r)
+    except ValueError as e:
+        yield ('caught', str(e))
+
+
+def _yf_run(depth, seed, fail_at=None, inspect=False):
+    g = _yf_tree(depth, seed, fail_at=fail_at, inspect=inspect)
+    out = []
+    try:
+        while True:
+            out.append(next(g))
+    except StopIteration as stop:
+        return out, stop.value
+
+
+def test_deep_yield_from_chain_walk_returns_exceptions_and_frames() -> None:
+    check(
+        _yf_run,
+        [(4, 1), (5, 1)],
+        [(0, 7), (3, 1, 9), (4, 1, None, True)],
+        subject=_yf_tree,
+    )
+    check(
+        all_of,
+        [(_yf_catch, 4, None), (_yf_catch, 4, 17)],
+        [(_yf_catch, 1, 2), (_yf_catch, 3, 999)],
+        subject=_yf_catch,
+    )
+
+
+async def _coro_leaf(x, k):
+    return x * k + 1
+
+
+async def _coro_stop_iter(flag):
+    if flag:
+        raise StopIteration('inner')
+    return 42
+
+
+async def _coro_caller_leaf(n, k):
+    t = 0
+    for i in range(n):
+        t += await _coro_leaf(i, k)
+    return t
+
+
+async def _coro_caller_stop(flag):
+    return await _coro_stop_iter(flag)
+
+
+class _SyncAsyncCM:
+    def __init__(self, v):
+        self.v = v
+
+    async def __aenter__(self):
+        return self.v + 10
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return False
+
+
+async def _coro_async_with(n):
+    t = 0
+    for i in range(n):
+        async with _SyncAsyncCM(i) as v:
+            t += v
+    return t
+
+
+async def _coro_fib(n):
+    if n <= 1:
+        return n
+    return await _coro_fib(n - 1) + await _coro_fib(n - 2)
+
+
+async def _coro_fib_direct(n):
+    if n <= 1:
+        return n
+    return await _coro_fib_direct(n - 1) + await _coro_fib_direct(n - 2)
+
+
+def _run_coro(fn, *args):
+    return asyncio.run(fn(*args))
+
+
+def test_direct_sync_await_splicing_and_frameless_coro() -> None:
+    check(
+        _run_coro,
+        [(_coro_caller_leaf, 40, 3)],
+        [(_coro_caller_leaf, 0, 3), (_coro_caller_leaf, 5, 1.5), (_coro_caller_leaf, 3, 'a')],
+        subject=_coro_caller_leaf,
+    )
+    check(
+        _run_coro,
+        [(_coro_async_with, 20)],
+        [(_coro_async_with, 0), (_coro_async_with, 5)],
+        subject=_coro_async_with,
+    )
+    with hir_session(direct_entries=True):
+        drive(_run_coro, [(_coro_caller_leaf, 40, 3)], until=_coro_caller_leaf)
+        g = graph_of(_coro_caller_leaf)
+        assert 'GET_AWAITABLE' not in g, g
+        # StopIteration raised inside a spliced zero-yield coroutine must still become RuntimeError (PEP 479).
+        drive(_run_coro, [(_coro_caller_stop, False)], until=_coro_caller_stop)
+        assert 'GET_AWAITABLE' not in graph_of(_coro_caller_stop)
+        with pytest.raises(RuntimeError):
+            _run_coro(_coro_caller_stop, True)
+
+    # Pure recursive sync-await frameless coroutine (fibonacci).
+    orig = globals()['_coro_fib_direct']
+    try:
+        with hir_session(direct_entries=True):
+            drive(_run_coro, [(_coro_fib_direct, 10)], until=_coro_fib_direct)
+            md = get_compiled_metadata(_coro_fib_direct.__code__)
+            assert md is not None and (md.get('frameless_offset') or 0) > 0, md
+            assert _run_coro(_coro_fib_direct, 18) == 2584
+            # Rebinding global invalidates sync-await fast path cleanly.
+
+            async def _fake(n):
+                return 100 + n
+            globals()['_coro_fib_direct'] = _fake
+            assert _run_coro(orig, 3) == 203
+    finally:
+        globals()['_coro_fib_direct'] = orig
+
+    check(
+        _run_coro,
+        [(_coro_fib, 8)],
+        [(_coro_fib, 0), (_coro_fib, 1), (_coro_fib, 10), (_coro_fib, 'bad')],
+        subject=_coro_fib,
+    )
+
+
+def _local_closure_sum(n, k):
+    def add(x):
+        return x + k
+    t = 0
+    for i in range(n):
+        t += add(i)
+    return t
+
+
+def _local_lambda_sum(n, k):
+    f = lambda x: x * k + 1  # noqa: E731
+    t = 0
+    for i in range(n):
+        t += f(i)
+    return t
+
+
+def _escaped_local_closure(x):
+    def f(v):
+        return v + 1
+    # Escapes via attribute mutation -> must NOT be assumed unescaped.
+    f.__code__ = (lambda v: v + 10).__code__
+    return f(x)
+
+
+def _gx_sum_range(n):
+    return sum(i * i for i in range(n))
+
+
+def _gx_sum_filtered(n, m):
+    return sum(i * i for i in range(n) if i % m == 0)
+
+
+def _gx_sum_float(xs):
+    return sum(x * 0.5 for x in xs)
+
+
+def _gx_sum_seq(xs, k):
+    return sum(x + k for x in xs)
+
+
+def _gx_any_gt(xs, limit):
+    return any(x > limit for x in xs)
+
+
+def _gx_all_pos(xs):
+    return all(x > 0 for x in xs)
+
+
+def test_local_closure_splicing_and_genexpr_fusion() -> None:
+    check(
+        _local_closure_sum,
+        [(50, 3)],
+        [(0, 3), (10, 1.5), (5, 10**25), (3, 'x')],
+    )
+    check(
+        _local_lambda_sum,
+        [(50, 3)],
+        [(0, 3), (10, 0.5), (5, 10**25), (3, 'x')],
+    )
+    check(
+        _escaped_local_closure,
+        [(5,)],
+        [(0,), (-3,)],
+    )
+    check(
+        _gx_sum_range,
+        [(100,)],
+        [(0,), (1,), (10**6,), (-5,)],
+    )
+    check(
+        _gx_sum_filtered,
+        [(100, 3)],
+        [(0, 3), (20, 1), (10, 0)],
+    )
+    check(
+        _gx_sum_float,
+        [([1, 2, 3, 4],)],
+        [([],), ([1.5, 2.5],), ([10**30],)],
+    )
+    check(
+        _gx_sum_seq,
+        [([1, 2, 3, 4], 5)],
+        [([], 5), ((1, 2, 3), 5), ([1, 2], 1.5), ([1, 'a'], 5)],
+    )
+    check(
+        _gx_any_gt,
+        [([1, 2, 3, 4], 3), ([1, 2, 3, 4], 10)],
+        [([], 0), ((1, 5, 2), 4), ([1, 'a'], 0)],
+    )
+    check(
+        _gx_all_pos,
+        [([1, 2, 3, 4],), ([1, 0, 3],)],
+        [([],), ((1, 2, 3),), ((1, -1),), ([1, 'a'],)],
+    )
+    with hir_session(direct_entries=True):
+        drive(_local_closure_sum, [(50, 3)])
+        assert 'Call ' not in graph_of(_local_closure_sum)
+        drive(_gx_sum_range, [(100,)])
+        assert 'CallBuiltin sum' not in graph_of(_gx_sum_range)
+        drive(_gx_sum_float, [([1, 2, 3, 4],)])
+        # Empty float genexpr sum MUST preserve exact Python type `int(0)`!
+        z = _gx_sum_float([])
+        assert z == 0 and type(z) is int
+        drive(_gx_any_gt, [([1, 2, 3, 4], 10)])
+        assert 'FOR_ITER' not in graph_of(_gx_any_gt)
+        drive(_gx_all_pos, [([1, 2, 3, 4],)])
+        assert 'FOR_ITER' not in graph_of(_gx_all_pos)

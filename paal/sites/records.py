@@ -6,6 +6,7 @@ at one instruction may assume, and nothing about how an engine lowers it.
 """
 import ctypes
 import dis
+import struct
 import sys
 import types
 import typing as ta
@@ -279,7 +280,7 @@ def plan_record_ctors(
             placed: list[int] = []
             for st, place in zip(field_stores, ta.cast('list[tuple[int, int, int]]', places)):
                 placed += [place[1] << 2, st.arg]
-            stores = (ctypes.c_int64 * len(placed))(*placed)
+            stores = bytearray(struct.pack(f'<{len(placed)}q', *placed))
             fmap = (
                 tuple(
                     (place[1], st.arg)
@@ -290,7 +291,8 @@ def plan_record_ctors(
             fnames = frozenset(st.field for st in field_stores)
             out[instr.offset] = RecordCtor(
                 id(cls), ta.cast('tuple', places[0])[0], len(field_stores), id(init), id(init.__code__),
-                kind='dataclass', stores_addr=ctypes.addressof(stores), meta_addr=meta_addr,
+                kind='dataclass', stores_addr=ctypes.addressof(ctypes.c_char.from_buffer(stores)),
+                meta_addr=meta_addr,
                 meta_version=meta_version, field_map=fmap, field_names=fnames, init_fn=init)
             keep += [cls, init, init.__code__, stores]
         elif (dc_init := _dataclass_init(cls)) is not None and dc_init[0].__code__.co_argcount == instr.oparg + 1:
@@ -304,7 +306,7 @@ def plan_record_ctors(
             for st, p in zip(field_stores, ta.cast('list[tuple[str, int, int]]', planned)):
                 kind_bits = (p[0] == 'slot') | (2 if st.arg < 0 else 0)
                 words += [(p[2] << 2) | kind_bits, st.arg if st.arg >= 0 else id(st.const)]
-            stores = (ctypes.c_int64 * len(words))(*words)
+            stores = bytearray(struct.pack(f'<{len(words)}q', *words))
             cell_addr = (id(cell) | (1 if is_setattr else 0)) if cell is not None else 0
             fmap = (
                 tuple((p[2], st.arg) for st, p in zip(field_stores, ta.cast('list[tuple[str, int, int]]', planned)))
@@ -313,7 +315,8 @@ def plan_record_ctors(
             fnames = frozenset(st.field for st in field_stores)
             out[instr.offset] = RecordCtor(
                 id(cls), ta.cast('tuple', planned[0])[1], len(field_stores), id(init), id(init.__code__),
-                kind='dataclass', stores_addr=ctypes.addressof(stores), cell_addr=cell_addr,
+                kind='dataclass', stores_addr=ctypes.addressof(ctypes.c_char.from_buffer(stores)),
+                cell_addr=cell_addr,
                 meta_addr=meta_addr, meta_version=meta_version, field_map=fmap, field_names=fnames, init_fn=init)
             keep += [cls, init, init.__code__, stores, cell, *(st.const for st in field_stores if st.arg < 0)]
     return out, keep

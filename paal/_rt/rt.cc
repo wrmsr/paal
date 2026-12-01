@@ -176,9 +176,15 @@ paal_rt_free_code_state(void *ptr)
     paal_fast_list_unlink(code_state);
     Py_XDECREF(code_state->failure_reason);
     Py_XDECREF(code_state->code_mem);
-    Py_XDECREF(code_state->retired_code_mem);
+    for (Py_ssize_t i = 0; i < code_state->retired_code_mem_len; i++) {
+        Py_XDECREF(code_state->retired_code_mem[i]);
+    }
+    PyMem_RawFree(code_state->retired_code_mem);
     Py_XDECREF(code_state->metadata);
-    Py_XDECREF(code_state->retired_metadata);
+    for (Py_ssize_t i = 0; i < code_state->retired_metadata_len; i++) {
+        Py_XDECREF(code_state->retired_metadata[i]);
+    }
+    PyMem_RawFree(code_state->retired_metadata);
     PyMem_RawFree(code_state);
 }
 
@@ -237,7 +243,7 @@ paal_cs_refresh_fast(PaalCodeState *cs)
     bool ok = (live != 0 && gen == live && status == PAAL_CODE_READY && entry != nullptr && tier_up_at == 0);
     void *fg = ok ? entry : nullptr;
     void *fd = (ok && direct != nullptr) ? entry : nullptr;
-    void *ff = (fd != nullptr && frameless != nullptr) ? frameless : nullptr;
+    void *ff = (ok && frameless != nullptr) ? frameless : nullptr;
     _Py_atomic_store_ptr_release(&cs->fast_gen_entry, fg);
     _Py_atomic_store_ptr_release(&cs->fast_direct_entry, fd);
     _Py_atomic_store_ptr_release(&cs->fast_frameless_entry, ff);
@@ -334,7 +340,11 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
     code_state->run_under_monitoring = 0;
     code_state->hookless_queued = 0;
     code_state->retired_code_mem = nullptr;
+    code_state->retired_code_mem_len = 0;
+    code_state->retired_code_mem_cap = 0;
     code_state->retired_metadata = nullptr;
+    code_state->retired_metadata_len = 0;
+    code_state->retired_metadata_cap = 0;
     for (int i = 0; i < PAAL_DEOPT_SITES; i++) {
         code_state->deopt_site_off[i] = UINT32_MAX;
         code_state->deopt_site_n[i] = 0;
@@ -5823,8 +5833,7 @@ paal_rt_get_code_state(PyObject *module, PyObject *arg)
         : Py_None;
     Py_INCREF(failure_reason);
     // superseded compiles kept until the code object dies (a frame may still run them; docs/49)
-    Py_ssize_t retired = code_state != nullptr && code_state->retired_metadata != nullptr
-        ? PyList_GET_SIZE(code_state->retired_metadata) : 0;
+    Py_ssize_t retired = code_state != nullptr ? code_state->retired_metadata_len : 0;
     uint32_t site_off[PAAL_DEOPT_SITES];
     uint32_t site_n[PAAL_DEOPT_SITES];
     for (int i = 0; i < PAAL_DEOPT_SITES; i++) {
@@ -6351,24 +6360,35 @@ paal_rt_attach_code(PyObject *module, PyObject *args)
         // A re-attach (tier-up, or the bounded re-tier - docs/33 - so this can happen more than once). Retire the old
         // code + metadata rather than freeing them: a concurrent call on another thread may still be executing the old
         // native code (and writing to the feedback buffer its metadata holds). Every superseded generation is chained
-        // in retirement lists, retained until the code object dies, when no frame can be running any of them.
-        if (code_state->retired_code_mem == nullptr &&
-                (code_state->retired_code_mem = PyList_New(0)) == nullptr) {
-            paal_rt_unlock_runtime();
-            return nullptr;  // old code stays attached and running; nothing was disturbed
+        // in raw C retirement arrays (zero GC-tracked PyList allocations on the JIT thread), retained until the code
+        // object dies, when no frame can be running any of them.
+        if (code_state->retired_code_mem_len == code_state->retired_code_mem_cap) {
+            Py_ssize_t new_cap = code_state->retired_code_mem_cap ? code_state->retired_code_mem_cap * 2 : 4;
+            PyObject **grown = static_cast<PyObject **>(
+                PyMem_RawRealloc(code_state->retired_code_mem, static_cast<size_t>(new_cap) * sizeof(PyObject *)));
+            if (grown == nullptr) {
+                paal_rt_unlock_runtime();
+                return PyErr_NoMemory();
+            }
+            code_state->retired_code_mem = grown;
+            code_state->retired_code_mem_cap = new_cap;
         }
-        if (code_state->retired_metadata == nullptr &&
-                (code_state->retired_metadata = PyList_New(0)) == nullptr) {
-            paal_rt_unlock_runtime();
-            return nullptr;
+        if (code_state->retired_metadata_len == code_state->retired_metadata_cap) {
+            Py_ssize_t new_cap = code_state->retired_metadata_cap ? code_state->retired_metadata_cap * 2 : 4;
+            PyObject **grown = static_cast<PyObject **>(
+                PyMem_RawRealloc(code_state->retired_metadata, static_cast<size_t>(new_cap) * sizeof(PyObject *)));
+            if (grown == nullptr) {
+                paal_rt_unlock_runtime();
+                return PyErr_NoMemory();
+            }
+            code_state->retired_metadata = grown;
+            code_state->retired_metadata_cap = new_cap;
         }
-        if (PyList_Append(code_state->retired_code_mem, code_state->code_mem) < 0 ||
-                PyList_Append(code_state->retired_metadata, code_state->metadata) < 0) {
-            paal_rt_unlock_runtime();
-            return nullptr;
-        }
-        Py_CLEAR(code_state->code_mem);
-        Py_CLEAR(code_state->metadata);
+        // Transfer existing strong references from code_state into the retirement arrays.
+        code_state->retired_code_mem[code_state->retired_code_mem_len++] = code_state->code_mem;
+        code_state->retired_metadata[code_state->retired_metadata_len++] = code_state->metadata;
+        code_state->code_mem = nullptr;
+        code_state->metadata = nullptr;
     }
 
     Py_INCREF(mem_obj);

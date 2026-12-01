@@ -20,6 +20,7 @@ from .engines import get_engine
 from .marks import marks_of
 from .mir.textstage import WorkerTextStage
 from .mir.textstage import set_text_stage
+from .pool import new_list
 
 
 V = ta.TypeVar('V')
@@ -42,6 +43,29 @@ _IDLE_SETTLED_POLL_S = 0.05
 ##
 
 
+class _CodeRef(weakref.ref):
+    __slots__ = ('_key',)
+    _key: int
+
+    def __new__(
+            cls,
+            obj: types.CodeType,
+            callback: ta.Callable[[weakref.ref], None],
+            key: int,
+    ) -> ta.Self:
+        self = super().__new__(cls, obj, callback)
+        self._key = key
+        return self
+
+    def __init__(
+            self,
+            obj: types.CodeType,
+            callback: ta.Callable[[weakref.ref], None],
+            key: int,
+    ) -> None:
+        pass
+
+
 class CodeMap(ta.Generic[V]):
     """
     A weak mapping keyed by code object IDENTITY (docs/42). Code objects compare and hash by value: the same source
@@ -53,16 +77,20 @@ class CodeMap(ta.Generic[V]):
     def __init__(self) -> None:
         super().__init__()
 
-        # (re-entrant: _drop is a weakref callback, and a collection can run one on a thread that is inside one of the
-        # locked regions below - which, with a plain lock, then waits for itself)
+        # (re-entrant: _drop_ref is a weakref callback, and a collection can run one on a thread that is inside one of
+        # the locked regions below - which, with a plain lock, then waits for itself)
         self._lock = threading.RLock()
-        self._entries: dict[int, tuple[weakref.ref, V]] = {}
+        self._entries: dict[int, list[ta.Any]] = {}
+        # Single bound callback shared across all entries (eliminates per-entry closure + cell allocations on GC heap).
+        self._cb: ta.Callable[[weakref.ref], None] = self._drop_ref
 
     # Entries leave the dict under the lock but are released after it: releasing one can free metadata whose keepalives
-    # held the last reference to another code object, whose callback then re-enters _drop.
+    # held the last reference to another code object, whose callback then re-enters _drop_ref.
 
-    def _drop(self, ref: weakref.ref, key: int) -> None:
+    def _drop_ref(self, ref: weakref.ref) -> None:
         # a dead code's callback: remove its entry - unless the address was already reused by a newer code's entry
+        # (avoid module-global lookups like `ta.cast` here: weakref callbacks may run during interpreter shutdown)
+        key = ref._key  # type: ignore[attr-defined]  # noqa: SLF001
         with self._lock:
             entry = self._entries.get(key)
             if entry is not None and entry[0] is ref:
@@ -75,18 +103,22 @@ class CodeMap(ta.Generic[V]):
         entry = self._entries.get(id(code))
         if entry is None or entry[0]() is not code:
             return None
-        return entry[1]
+        return ta.cast('V', entry[1])
 
     def __setitem__(self, code: types.CodeType, value: V) -> None:
         key = id(code)
-
-        def gone(r: weakref.ref) -> None:
-            self._drop(r, key)
-
-        ref = weakref.ref(code, gone)
         with self._lock:
-            old = self._entries.get(key)
-            self._entries[key] = (ref, value)
+            entry = self._entries.get(key)
+            if entry is not None and entry[0]() is code:
+                old: ta.Any = entry[1]
+                entry[1] = value
+            else:
+                old = entry
+                ref = _CodeRef(code, self._cb, key)
+                slot = new_list()
+                slot.append(ref)
+                slot.append(value)
+                self._entries[key] = slot
         del old
 
     def pop(self, code: types.CodeType) -> V | None:
@@ -96,7 +128,7 @@ class CodeMap(ta.Generic[V]):
             if entry is None or entry[0]() is not code:
                 return None
             del self._entries[key]
-            return entry[1]
+            return ta.cast('V', entry[1])
 
     def __len__(self) -> int:
         return len(self._entries)
@@ -111,7 +143,7 @@ class CodeMap(ta.Generic[V]):
         return code if code is not None and id(code) == addr else None
 
     def codes(self) -> list[types.CodeType]:
-        return [c for ref, _ in list(self._entries.values()) if (c := ref()) is not None]
+        return [c for entry in list(self._entries.values()) if (c := entry[0]()) is not None]
 
 
 class CompileRequest(ta.NamedTuple):

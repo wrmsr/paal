@@ -61,7 +61,7 @@ typedef struct PaalCodeState {
     void *frameless;            // code's frameless register-passing entry, or nullptr
     void *fast_direct_entry;    // == entry iff READY && direct != nullptr && tier_up_at == 0 && live session, else nullptr
     void *fast_gen_entry;       // == entry iff READY && tier_up_at == 0 && live session, else nullptr
-    void *fast_frameless_entry; // == frameless iff READY && direct != nullptr && frameless != nullptr && tier_up_at == 0 && live session
+    void *fast_frameless_entry; // == frameless iff READY && frameless != nullptr && tier_up_at == 0 && live session (sync-await for coros)
     struct PaalCodeState *fast_prev;
     struct PaalCodeState *fast_next;
     int fast_linked;
@@ -74,8 +74,12 @@ typedef struct PaalCodeState {
     int tier_up_queued;
     int run_under_monitoring;
     uint32_t hookless_queued;
-    PyObject *retired_code_mem;
-    PyObject *retired_metadata;
+    PyObject **retired_code_mem;
+    Py_ssize_t retired_code_mem_len;
+    Py_ssize_t retired_code_mem_cap;
+    PyObject **retired_metadata;
+    Py_ssize_t retired_metadata_len;
+    Py_ssize_t retired_metadata_cap;
     uint32_t deopt_site_off[PAAL_DEOPT_SITES];
     uint32_t deopt_site_n[PAAL_DEOPT_SITES];
 } PaalCodeState;

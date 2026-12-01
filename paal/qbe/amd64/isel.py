@@ -368,6 +368,14 @@ class _Amd64Isel:
                 r1 = new_tmp(ctx, 'isel', k, fn)
                 emit(ctx, O.copy, k, r1, CON_Z, R)
                 return r1
+            if fc.type == CBITS and ctx.options['textonly']:
+                # Text-only JIT code cannot reference .rodata (.LfpN): materialize float bits via GPR -> XMM cast.
+                ik = KL if kwide(k) else KW
+                r1 = new_tmp(ctx, 'isel', k, fn)
+                r2 = new_tmp(ctx, 'isel', ik, fn)
+                emit(ctx, O.cast, k, r1, r2, R)
+                emit(ctx, O.copy, ik, r2, new_con(Con(type=CBITS, bits=fc.bits), fn), R)
+                return r1
             # load floating points from memory slots, they can't be used as immediates
             r1 = MEM(fn.nmem)
             a = Addr()

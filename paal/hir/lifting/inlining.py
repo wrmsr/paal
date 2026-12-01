@@ -5,6 +5,7 @@ Extracted from `lifter.py` so `Lifter` stays focused on single-function bytecode
 all inlining, polymorphic dispatch, and callee-body CFG splicing live in one cohesive collaborator.
 """
 import dataclasses as dc
+import opcode
 import sys
 import types
 import typing as ta
@@ -36,17 +37,25 @@ from ..ir.ops import Const
 from ..ir.ops import ConstBool
 from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
+from ..ir.ops import FloatBinary
+from ..ir.ops import FloatCompare
+from ..ir.ops import GetIter
 from ..ir.ops import GuardClassVersion
 from ..ir.ops import GuardFunction
 from ..ir.ops import GuardGlobal
 from ..ir.ops import GuardIs
+from ..ir.ops import IntBinary
+from ..ir.ops import IntCompare
 from ..ir.ops import IsNone
 from ..ir.ops import IsSame
 from ..ir.ops import IsTrue
+from ..ir.ops import Item
 from ..ir.ops import IterItem
+from ..ir.ops import Length
 from ..ir.ops import LoadField
 from ..ir.ops import Null
 from ..ir.ops import Resumed
+from ..ir.ops import Truth
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
 from ..ir.ops import VirtualBoundMethod
@@ -102,7 +111,10 @@ _CO_OPTIMIZED = 0x01
 _CO_VARARGS = 0x04
 _CO_VARKEYWORDS = 0x08
 _CO_GENERATOR_FLAGS = 0x2A0  # CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR
+_CO_COROUTINE = 0x80
 _CO_NOT_PLAIN = 0x20 | 0x80 | 0x100 | 0x200  # generators, coroutines of each kind
+_RETURN_GENERATOR = opcode.opmap['RETURN_GENERATOR']
+_POP_TOP = opcode.opmap['POP_TOP']
 _MAX_BOUND_PARAMS = 16
 
 _MAX_INLINE_DEPTH = 4
@@ -214,6 +226,18 @@ class Inliner:
         # known as an object wherever a body is spliced. One that makes cells of its own is not.)
         return not (code.co_flags & _CO_NOT_PLAIN or code.co_cellvars)
 
+    @staticmethod
+    def _is_plain_coro(code: types.CodeType) -> bool:
+        """Whether `code` is a plain `CO_COROUTINE` starting with `RETURN_GENERATOR; POP_TOP` (no cellvars)."""
+
+        return (
+            (code.co_flags & _CO_NOT_PLAIN) == _CO_COROUTINE and
+            not code.co_cellvars and
+            len(code.co_code) >= 4 and
+            code.co_code[0] == _RETURN_GENERATOR and
+            code.co_code[2] == _POP_TOP
+        )
+
     def _splice_profiled_call(
             self,
             instr: DecodedInstr,
@@ -234,10 +258,20 @@ class Inliner:
                 callee.rep is not Rep.REF:
             return False
         cal = self._lf.profile.read(Callees, instr.offset)
-        if cal is None or cal.func is None:
+        if cal is None:
+            return False
+        if cal.kind == 'poly' and self._lf.inline is None and not kwnames:
+            return self._call_poly_profiled(instr, callee, recv, nargs, window, cal.funcs)
+        if cal.func is None:
             return False
         fn = ta.cast(types.FunctionType, cal.func)
-        if any(c is fn.__code__ for c in self._lf.code.co_consts) or not self.plain(fn.__code__):
+        await_ok = (
+            self._lf.inline is None and
+            self._lf.await_end is not None and
+            instr.opinfo.name in ('CALL', 'CALL_KW') and
+            self._is_plain_coro(fn.__code__)
+        )
+        if any(c is fn.__code__ for c in self._lf.code.co_consts) or (not self.plain(fn.__code__) and not await_ok):
             return False
         st = self._lf.state
         start = self._lf.cur
@@ -276,6 +310,62 @@ class Inliner:
         st.types = saved_types
         return False
 
+    def _call_poly_profiled(
+            self,
+            instr: DecodedInstr,
+            callee: Value,
+            recv: Value,
+            nargs: int,
+            window: int,
+            entries: tuple[tuple[str, ta.Any], ...],
+    ) -> bool:
+        """
+        2..4-way polymorphic inline cache for a dynamic `CALL` whose `Callees` profile recorded 2..4 distinct
+        `PyFunctionObject` targets: checks identity (`IsSame(callee, Const(fn_i))`), splices or emits `CallKnown`
+        (unlocking `fast_frameless_entry`) per arm, and keeps a non-deopting generic fallback arm for any other
+        callable.
+        """
+
+        if not self._lf.speculates or instr.offset in self._lf.graph.despecialized:
+            return False
+        if not 2 <= len(entries) <= 4 or not all(tag == 'function' for tag, _ in entries):
+            return False
+        fns = [ta.cast(types.FunctionType, f) for _, f in entries]
+        if any(any(c is fn.__code__ for c in self._lf.code.co_consts) for fn in fns):
+            return False
+        st = self._lf.state
+        if not isinstance(recv, Null) and may_be_null(recv, st):
+            return False
+        if not any(
+                self.plain(fn.__code__) or (
+                    (fn.__code__.co_flags & 0x0D) == 0x01 and fn.__code__.co_kwonlyargcount == 0
+                )
+                for fn in fns
+        ):
+            return False
+        nparams = nargs if isinstance(recv, Null) else nargs + 1
+
+        arms: list[tuple[ta.Callable[[], Value] | None, ta.Callable[[], bool], str]] = []
+        for i, fn in enumerate(fns):
+            def make_cond(target: types.FunctionType = fn) -> Value:
+                self._lf.pin(target)
+                const = self._lf.emit_at(Const(obj=target, type=types.FunctionType))
+                return self._lf.emit_at(IsSame(args=[callee, const]))
+
+            def run_arm(target: types.FunctionType = fn) -> bool:
+                self._lf.pin(target)
+                if self.plain(target.__code__) and self._lf.call_splice_function(instr, target, nparams, window):
+                    return True
+                return self._lf.calls.call(instr, known_fn=target)
+
+            arms.append((make_cond, run_arm, f'callee pic {i + 1}'))
+
+        def run_fallback() -> bool:
+            return self._lf.calls.call(instr)
+
+        arms.append((None, run_fallback, 'callee pic fallback'))
+        return self.split_polymorphic(arms, join_note='callee pic join')
+
     def call(self, instr: DecodedInstr) -> bool:
         """CALL of a known function, bound method, or heap class with positional arguments: splice or bind."""
 
@@ -293,6 +383,12 @@ class Inliner:
             st.stack[-n_in + 1] = Entry(callee.args[1], owned=callee.obj_owned)
             return False  # (falls through to CallRules.call -> CALL_FOUND with [func, self, args...])
         if not isinstance(callee, Const):
+            if (
+                    isinstance(recv, Null) and
+                    (local_info := self._lf.local_func(callee)) is not None and
+                    self._splice_local_code(instr, callee, local_info[0], local_info[1], nargs, nargs + 2)
+            ):
+                return True
             return self._splice_profiled_call(instr, callee, recv, nargs, nargs + 2)
         obj = callee.obj
         if type(obj) is types.FunctionType:
@@ -678,6 +774,813 @@ class Inliner:
             self._lf.emit_at(CheckBreaker(instr=instr, state=self._lf.frame_state(then)))
         self._lf.ran_python(then)
         return True
+
+    def _splice_local_code(
+            self,
+            instr: DecodedInstr,
+            callee: Value,
+            code: types.CodeType,
+            cells: tuple[Value, ...] | None,
+            nparams: int,
+            window: int,
+    ) -> bool:
+        """
+        Splice a pure, unescaped local `lambda` / `def` created by `MAKE_FUNCTION` (+ optional closure tuple)
+        directly inline without a `GuardFunction` (which would miss on every enclosing-function invocation).
+        """
+
+        if not self._lf.is_local_func_unescaped(callee):
+            return False
+        depth = self._lf.inline.depth + 1 if self._lf.inline is not None else 1
+        if depth > _MAX_INLINE_DEPTH or not self.plain(code):
+            return False
+        if (
+                code.co_argcount != nparams or
+                code.co_kwonlyargcount != 0 or
+                (code.co_flags & (_CO_VARARGS | _CO_VARKEYWORDS)) != 0 or
+                len(code.co_freevars) != (len(cells) if cells is not None else 0)
+        ):
+            return False
+        try:
+            decoded = decode(code, refuse_instrumented=True)
+        except UnsupportedError:
+            return False
+        order = self._body_of(decoded, handlers=False, max_instrs=_MAX_INLINE_INSTRS)
+        if order is None:
+            return False
+        raw_instrs = sum(len(b.instrs) for b in order)
+        st = self._lf.state
+        outer = (
+            self._lf.state, self._lf.code, self._lf.profile, self._lf.inline,
+            self._lf.at, self._lf.ordered, self._lf.decoded, self._lf.calls,
+        )
+        outer_big_ints = self._lf.big_ints
+        outer_inline = self._lf.inline
+        start = self._lf.cur
+        mark, pins, blocks_mark = len(start.ops), len(self._lf.graph.pins), len(self._lf.graph.blocks)
+        taken_mark = set(self._lf.taken)
+        caller = st.copy()
+        self._lf.state = caller
+        exits: list[_Exit] = []
+        try:
+            arg_vals: list[Value] = []
+            for at in range(len(caller.stack) - nparams, len(caller.stack)):
+                entry = caller.stack[at]
+                if entry.local is not None:
+                    caller.stack[at] = entry = self._lf.boxed(entry)
+                arg_vals.append(entry.value)
+            call_state = self._lf.frame_state(instr)
+            ctx = Inline(
+                call_state,
+                nparams,
+                depth,
+                func=None,
+                local_cells=cells,
+                in_loop=outer_inline.in_loop if outer_inline is not None else start.loop,
+                resumed=None,
+                window=window,
+            )
+            inner = State(
+                [],
+                [*arg_vals, *([UNBOUND] * (len(code.co_varnames) - nparams))],
+                dict(caller.ints),
+                dict(caller.floats),
+                dict(caller.types),
+            )
+            profile = self._lf.profiles(code) if self._lf.profiles is not None else None
+            self._lf.state, self._lf.code, self._lf.inline = inner, code, ctx
+            self._lf.profile = profile if profile is not None else EmptyProfile()
+            self._lf.big_ints = profile.big_int_sites() if profile is not None else frozenset()
+            self._lf.calls = CallRules(self._lf, NO_CALL_PLANS)
+            self._lf.ordered = sorted(decoded.instrs, key=lambda i: i.offset)
+            self._lf.at = {i.offset: n for n, i in enumerate(self._lf.ordered)}
+            self._lf.decoded = decoded
+            self._splice_cfg(order, exits, outer_in_loop=ctx.in_loop)
+            if not exits or any(w.held.ran_python or w.held.done or w.held.callouts > 0 for w in exits):
+                raise NotInlinedError('local closure body not pure')
+            lifted_ops = sum(len(b.ops) for b in self._lf.graph.blocks[blocks_mark:])
+            if raw_instrs > _MAX_INLINE_SOFT_INSTRS and lifted_ops > _MAX_INLINE_LIFTED_OPS:
+                raise NotInlinedError('local closure body too large')
+        except (NotInlinedError, HirUnsupportedError):
+            self._lf.cur = start
+            self._lf.null_done = None
+            start.term = None
+            del start.ops[mark:]
+            del self._lf.graph.pins[pins:]
+            del self._lf.graph.blocks[blocks_mark:]
+            self._lf.taken = taken_mark
+            (
+                self._lf.state, self._lf.code, self._lf.profile, self._lf.inline,
+                self._lf.at, self._lf.ordered, self._lf.decoded, self._lf.calls,
+            ) = outer
+            self._lf.big_ints = outer_big_ints
+            return False
+        (
+            _, self._lf.code, self._lf.profile, self._lf.inline,
+            self._lf.at, self._lf.ordered, self._lf.decoded, self._lf.calls,
+        ) = outer
+        self._lf.big_ints = outer_big_ints
+        self._lf.graph.pins.append(code)
+        ends: list[tuple[Block, State]] = []
+        added_deferred: list[list[Value]] = []
+        for way in exits:
+            after = caller.copy()
+            after.ints.update(way.state.ints)
+            after.floats.update(way.state.floats)
+            after.types.update(way.state.types)
+            after.poly_types.update(way.state.poly_types)
+            self._lf.cur, self._lf.state = way.block, after
+            operands = after.stack[len(after.stack) - window:]
+            del after.stack[len(after.stack) - window:]
+            after.stack.append(way.result)
+            leftovers = [
+                *way.held.deferred,
+                *(ta.cast(Value, way.state.locals[i]) for i in sorted(way.held.owned_locals)),
+            ]
+            owned_ops = [*(e.value for e in operands if e.owned and e.value.rep is Rep.REF), *leftovers]
+            if outer_inline is not None:
+                mark_def = len(outer_inline.deferred)
+                self._lf.release_at(instr, owned_ops)
+                added_deferred.append(outer_inline.deferred[mark_def:])
+                del outer_inline.deferred[mark_def:]
+            else:
+                self._lf.release_at(instr, owned_ops)
+            ends.append((self._lf.cur, self._lf.state))
+        if len(ends) == 1:
+            self._lf.cur, self._lf.state = ends[0]
+            if outer_inline is not None:
+                outer_inline.deferred.extend(added_deferred[0])
+        else:
+            self._lf.cur = self._lf.graph.new_block('after local call')
+            self._lf.cur.loop = start.loop
+            if outer_inline is not None:
+                max_def = max((len(a) for a in added_deferred), default=0)
+                for j in range(max_def):
+                    incoming = [
+                        added[j] if j < len(added) else self._lf.emit_at(Null(), block=end_blk)
+                        for (end_blk, _), added in zip(ends, added_deferred)
+                    ]
+                    if all(v is incoming[0] for v in incoming):
+                        outer_inline.deferred.append(incoming[0])
+                    else:
+                        phi = ta.cast(Phi, self._lf.graph.add(Phi(rep=Rep.REF)))
+                        phi.incoming.extend(incoming)
+                        self._lf.cur.phis.append(phi)
+                        outer_inline.deferred.append(phi)
+            self._lf.state = self._lf.meet(self._lf.cur, ends)
+        return True
+
+    def try_fuse_any_all_genexpr(
+            self,
+            call0_ins: DecodedInstr,
+            reducer: object,
+            ex_lbl: str,
+            short_lbl: str,
+    ) -> bool:
+        """
+        Fuse CPython 3.14's bytecode-inlined `any(<genexpr>)` / `all(<genexpr>)` (`CALL 0 -> FOR_ITER -> TO_BOOL ->
+        POP_JUMP_IF_{TRUE|FALSE}`) directly into an unboxed loop over `range`/`list`/`tuple`, branching to `short_lbl`
+        on short-circuit or `ex_lbl` on exhaustion (each with dummy `Const(None)` on top for `POP_TOP`/`END_FOR`).
+        """
+
+        st = self._lf.state
+        if len(st.stack) < 2:
+            return False
+        fn_val = self._lf.settle(2)
+        ginfo = self._lf.local_genexpr(fn_val)
+        if ginfo is None or not self._lf.is_local_func_unescaped(fn_val):
+            return False
+        gen_code, cells = ginfo
+        if len(gen_code.co_freevars) != (len(cells) if cells is not None else 0):
+            return False
+        it_val = st.stack[-1].value
+        src_val = self._lf.fresh_iter_source(it_val)
+        if src_val is None or src_val.rep is not Rep.REF:
+            return False
+        fused = self._fuse_genexpr_core(
+            call0_ins, call0_ins, reducer, gen_code, cells, src_val,
+            window=2, branch_targets=(ex_lbl, short_lbl),
+        )
+        return fused
+
+    def try_fuse_genexpr(self, call0_ins: DecodedInstr, call1_ins: DecodedInstr) -> bool:
+        """
+        Fuse `sum(expr for x in iterable)`, `any(...)`, and `all(...)` over a pure, single-loop generator
+        expression (`MAKE_FUNCTION <genexpr> -> GET_ITER -> CALL 0 -> CALL 1`) into a direct unboxed loop with
+        zero `PyGenObject` allocation and zero generator resumptions.
+        """
+
+        if self._lf.inline is not None or self._lf.observed:
+            return False
+        st = self._lf.state
+        if len(st.stack) < 4:
+            return False
+        reducer_v = st.stack[-4].value
+        if not (isinstance(reducer_v, Const) and reducer_v.obj in (sum, any, all)):
+            return False
+        if not isinstance(st.stack[-3].value, Null):
+            return False
+        fn_val = self._lf.settle(2)
+        ginfo = self._lf.local_genexpr(fn_val)
+        if ginfo is None or not self._lf.is_local_func_unescaped(fn_val):
+            return False
+        gen_code, cells = ginfo
+        if len(gen_code.co_freevars) != (len(cells) if cells is not None else 0):
+            return False
+        it_val = st.stack[-1].value
+        src_val = self._lf.fresh_iter_source(it_val)
+        if src_val is None or src_val.rep is not Rep.REF:
+            return False
+        return self._fuse_genexpr_core(
+            call0_ins, call1_ins, reducer_v.obj, gen_code, cells, src_val,
+            window=4, branch_targets=None,
+        )
+
+    def _fuse_genexpr_core(
+            self,
+            call0_ins: DecodedInstr,
+            release_ins: DecodedInstr,
+            reducer: object,
+            gen_code: types.CodeType,
+            cells: tuple[Value, ...] | None,
+            src_val: Value,
+            *,
+            window: int,
+            branch_targets: tuple[str, str] | None,
+    ) -> bool:
+        st = self._lf.state
+        it_val = st.stack[-1].value
+
+        # Identify iterable source kind: range(...) call OR exact list/tuple.
+        is_range = (
+            isinstance(src_val, Call) and
+            len(src_val.args) in (3, 4, 5) and
+            isinstance(src_val.args[0], Const) and
+            src_val.args[0].obj is range and
+            isinstance(src_val.args[1], Null)
+        )
+        seq_cls: type | None = None
+        if not is_range:
+            kt = self._lf.known_type(src_val)
+            if kt in (list, tuple):
+                seq_cls = kt
+            elif isinstance(it_val, GetIter) and it_val.kind in (list, tuple):
+                seq_cls = it_val.kind
+            else:
+                return False
+
+        # Decode and validate single-loop `<genexpr>` shape.
+        try:
+            decoded = decode(gen_code, refuse_instrumented=True)
+        except UnsupportedError:
+            return False
+        by_lbl = {b.label: b for b in decoded.blocks}
+        ent = by_lbl[decoded.entry_label]
+        ent_names = [i.opinfo.name for i in ent.instrs]
+        if ent_names not in (['RETURN_GENERATOR'], ['COPY_FREE_VARS', 'RETURN_GENERATOR']) or len(ent.successors) != 1:
+            return False
+        prep = by_lbl[ent.successors[0]]
+        if (
+                not prep.instrs or
+                prep.instrs[0].opinfo.name != 'POP_TOP' or
+                len(prep.successors) != 1 or
+                prep.instrs[-1].opinfo.name not in ('LOAD_FAST', 'LOAD_FAST_BORROW') or
+                prep.instrs[-1].oparg != 0
+        ):
+            return False
+        # Allow optional COPY_FREE_VARS / RESUME between POP_TOP and LOAD_FAST 0.
+        for mid in prep.instrs[1:-1]:
+            if mid.opinfo.name not in ('COPY_FREE_VARS', 'RESUME'):
+                return False
+        for_lbl = prep.successors[0]
+        for_blk = by_lbl[for_lbl]
+        if (
+                len(for_blk.instrs) != 1 or
+                for_blk.instrs[0].opinfo.name != 'FOR_ITER' or
+                len(for_blk.successors) != 2
+        ):
+            return False
+        ex_lbl, body_lbl = for_blk.successors
+        ex_blk = by_lbl[ex_lbl]
+        if not ex_blk.instrs or ex_blk.instrs[-1].opinfo.name != 'RETURN_VALUE':
+            return False
+
+        # Collect body blocks reachable from `body_lbl` without crossing `for_lbl` or `ex_lbl`.
+        body_order: list[DecodedBlock] = []
+        seen_b: set[str] = {for_lbl, ex_lbl}
+        post_b: list[DecodedBlock] = []
+        dfs_b: list[tuple[DecodedBlock, int]] = [(by_lbl[body_lbl], 0)]
+        seen_b.add(body_lbl)
+        yield_cont_lbls: set[str] = set()
+        while dfs_b:
+            blk_b, si = dfs_b.pop()
+            last_b = blk_b.instrs[-1]
+            ctrl_b = last_b.opinfo.control
+            if ctrl_b == 'yield':
+                if last_b.opinfo.name != 'YIELD_VALUE' or last_b.oparg != 0 or len(blk_b.successors) != 1:
+                    return False
+                cont_lbl = blk_b.successors[0]
+                cont_blk = by_lbl[cont_lbl]
+                # Continuation after YIELD_VALUE 0 must be [RESUME 5,] POP_TOP, JUMP_BACKWARD -> for_lbl.
+                cnames = [i.opinfo.name for i in cont_blk.instrs if i.opinfo.name != 'RESUME']
+                if cnames != ['POP_TOP', 'JUMP_BACKWARD'] or cont_blk.successors != (for_lbl,):
+                    return False
+                yield_cont_lbls.add(cont_lbl)
+                post_b.append(blk_b)
+                continue
+            if ctrl_b not in ('next', 'jump', 'branch'):
+                return False
+            if si < len(blk_b.successors):
+                dfs_b.append((blk_b, si + 1))
+                nxt_lbl = blk_b.successors[si]
+                if nxt_lbl not in seen_b:
+                    seen_b.add(nxt_lbl)
+                    dfs_b.append((by_lbl[nxt_lbl], 0))
+            else:
+                post_b.append(blk_b)
+        post_b.reverse()
+        body_order = post_b
+        if sum(len(b.instrs) for b in body_order) > _MAX_INLINE_INSTRS:
+            return False
+        for b_chk in body_order:
+            for i_chk in b_chk.instrs:
+                if i_chk.handler is not None:
+                    h_blk = by_lbl.get(f'bb{i_chk.handler.target}')
+                    if h_blk is None or not h_blk.instrs or h_blk.instrs[0].opinfo.name != 'CALL_INTRINSIC_1':
+                        return False
+
+        class _RetryFloatError(Exception):
+            pass
+
+        def _try_emit(sum_rep: Rep) -> bool:
+            outer = (
+                self._lf.state, self._lf.code, self._lf.profile, self._lf.inline,
+                self._lf.at, self._lf.ordered, self._lf.decoded, self._lf.calls,
+            )
+            outer_big_ints = self._lf.big_ints
+            start_blk = self._lf.cur
+            mark, pins, blocks_mark = len(start_blk.ops), len(self._lf.graph.pins), len(self._lf.graph.blocks)
+            taken_mark = set(self._lf.taken)
+            caller = st.copy()
+            self._lf.state = caller
+            try:
+                call0_state = self._lf.frame_state(call0_ins)
+                # Preheader bounds
+                if is_range:
+                    r_call = ta.cast(Call, src_val)
+                    rargs = r_call.args[2:]
+                    if len(rargs) == 1:
+                        start_v: Value = self._lf.emit_at(ConstInt(value=0))
+                        stop_v: Value = self._lf.int_of(Entry(rargs[0]), call0_state)
+                        step_const = 1
+                        step_v: Value = self._lf.emit_at(ConstInt(value=1))
+                    elif len(rargs) == 2:
+                        start_v = self._lf.int_of(Entry(rargs[0]), call0_state)
+                        stop_v = self._lf.int_of(Entry(rargs[1]), call0_state)
+                        step_const = 1
+                        step_v = self._lf.emit_at(ConstInt(value=1))
+                    else:
+                        if not (isinstance(rargs[2], Const) and type(rargs[2].obj) is int and rargs[2].obj != 0):
+                            raise NotInlinedError('non-constant range step')
+                        step_const = rargs[2].obj
+                        if not (-_COMPACT_LIMIT < step_const < _COMPACT_LIMIT):
+                            raise NotInlinedError('big range step')
+                        start_v = self._lf.int_of(Entry(rargs[0]), call0_state)
+                        stop_v = self._lf.int_of(Entry(rargs[1]), call0_state)
+                        step_v = self._lf.emit_at(ConstInt(value=step_const))
+                else:
+                    seq_k = check.not_none(seq_cls)
+                    start_v = self._lf.emit_at(ConstInt(value=0))
+                    stop_v = self._lf.emit_at(Length(kind=seq_k, args=[src_val], state=call0_state))
+                    step_const = 1
+                    step_v = self._lf.emit_at(ConstInt(value=1))
+
+                init_acc: Value | None = None
+                if reducer is sum:
+                    init_acc = (
+                        self._lf.emit_at(ConstFloat(obj=0.0))
+                        if sum_rep is Rep.FLOAT
+                        else self._lf.emit_at(ConstInt(value=0))
+                    )
+
+                hdr = self._lf.graph.new_block('genexpr hdr')
+                hdr.loop = True
+                cmp_cond = 'lt' if step_const > 0 else 'gt'
+                if reducer is sum and sum_rep is Rep.FLOAT:
+                    # `sum(float_expr for x in empty)` must return `int(0)`, not `0.0`: bail cleanly on empty.
+                    non_empty = self._lf.emit_at(IntCompare(cond=cmp_cond, args=[start_v, stop_v]))
+                    pre_hdr = self._lf.graph.new_block('genexpr pre')
+                    pre_hdr.loop = start_blk.loop
+                    pre_hdr.preds = [start_blk]
+                    pre_hdr.term = Jump(target=hdr)
+                    empty_bail = self._lf.graph.new_block('genexpr empty float')
+                    empty_bail.loop = start_blk.loop
+                    empty_bail.preds = [start_blk]
+                    empty_bail.term = Leave(state=call0_state)
+                    start_blk.term = Branch(cond=non_empty, then=pre_hdr, orelse=empty_bail)
+                    hdr.preds = [pre_hdr]
+                else:
+                    start_blk.term = Jump(target=hdr)
+                    hdr.preds = [start_blk]
+
+                idx_phi = ta.cast(Phi, self._lf.graph.add(Phi(rep=Rep.INT)))
+                idx_phi.incoming.append(start_v)
+                hdr.phis.append(idx_phi)
+
+                acc_phi: Phi | None = None
+                if reducer is sum:
+                    acc_phi = ta.cast(Phi, self._lf.graph.add(Phi(rep=sum_rep)))
+                    acc_phi.incoming.append(check.not_none(init_acc))
+                    hdr.phis.append(acc_phi)
+
+                body_entry = self._lf.graph.new_block('genexpr body')
+                body_entry.loop = True
+                body_entry.preds = [hdr]
+                exhausted_blk = self._lf.graph.new_block('genexpr done')
+                exhausted_blk.loop = start_blk.loop
+                exhausted_blk.preds = [hdr]
+
+                cond_v = self._lf.emit_at(IntCompare(cond=cmp_cond, args=[idx_phi, stop_v]), block=hdr)
+                hdr.term = Branch(cond=cond_v, then=body_entry, orelse=exhausted_blk)
+
+                # Load current element on `body_entry`
+                self._lf.cur = body_entry
+                if is_range:
+                    elem_entry = Entry(idx_phi)
+                else:
+                    seq_k = check.not_none(seq_cls)
+                    item_v = self._lf.emit_at(Item(kind=seq_k, args=[src_val, idx_phi], state=call0_state))
+                    elem_entry = Entry(item_v, owned=True)
+
+                # Splice `<genexpr>` body CFG
+                ctx = Inline(
+                    call0_state,
+                    0,
+                    1,
+                    func=None,
+                    local_cells=cells,
+                    in_loop=True,
+                    resumed=None,
+                    window=4,
+                )
+                inner_init = State(
+                    [elem_entry],
+                    [UNBOUND] * len(gen_code.co_varnames),
+                    dict(caller.ints),
+                    dict(caller.floats),
+                    dict(caller.types),
+                )
+                profile = self._lf.profiles(gen_code) if self._lf.profiles is not None else None
+                self._lf.state, self._lf.code, self._lf.inline = inner_init, gen_code, ctx
+                self._lf.profile = profile if profile is not None else EmptyProfile()
+                self._lf.big_ints = profile.big_int_sites() if profile is not None else frozenset()
+                self._lf.calls = CallRules(self._lf, NO_CALL_PLANS)
+                self._lf.ordered = sorted(decoded.instrs, key=lambda i: i.offset)
+                self._lf.at = {i.offset: n for n, i in enumerate(self._lf.ordered)}
+                self._lf.decoded = decoded
+
+                # Walk `body_order` (DAG inside one loop iteration)
+                b_preds: dict[str, int] = {}
+                for bb in body_order:
+                    ctrl_bb = bb.instrs[-1].opinfo.control
+                    if ctrl_bb == 'yield':
+                        continue
+                    for s_lbl in bb.successors:
+                        if s_lbl != for_lbl:
+                            b_preds[s_lbl] = b_preds.get(s_lbl, 0) + 1
+                b_states: dict[str, State] = {body_lbl: inner_init}
+                b_ctxs: dict[str, Inline] = {body_lbl: ctx}
+                b_joins: dict[str, _BodyJoin] = {}
+                b_hir: dict[str, Block] = {body_lbl: body_entry}
+                for bb in body_order[1:]:
+                    hb = self._lf.graph.new_block(f'gx_{bb.label}')
+                    hb.loop = True
+                    b_hir[bb.label] = hb
+
+                latch_in: list[tuple[Block, Value | None]] = []
+                short_in: list[tuple[Block, bool]] = []
+
+                def _release_body_locals(blk_r: Block, st_r: State, ctx_r: Inline) -> None:
+                    self._lf.cur, self._lf.state, self._lf.inline = blk_r, st_r, ctx_r
+                    for v_d in ctx_r.deferred:
+                        if not isinstance(v_d, (Const, Null, BoxBool)):
+                            self._lf.emit_at(Close(args=[v_d]))
+                    ctx_r.deferred.clear()
+                    for li in sorted(ctx_r.owned_locals):
+                        lv = st_r.locals[li]
+                        if isinstance(lv, Value) and lv.rep is Rep.REF and not isinstance(lv, (Const, Null, BoxBool)):
+                            self._lf.emit_at(Close(args=[lv]))
+                    ctx_r.owned_locals.clear()
+
+                def _bool_of_entry(en: Entry) -> Value:
+                    v = en.value
+                    if v.rep is Rep.BOOL:
+                        return v
+                    if v.rep is Rep.INT:
+                        z = self._lf.emit_at(ConstInt(value=0))
+                        return self._lf.emit_at(IntCompare(cond='ne', args=[v, z]))
+                    if v.rep is Rep.FLOAT:
+                        z_f = self._lf.emit_at(ConstFloat(obj=0.0))
+                        return self._lf.emit_at(FloatCompare(cond='ne', args=[v, z_f]))
+                    if isinstance(v, Const) and type(v.obj) in (bool, int, float, str, type(None)):
+                        return self._lf.emit_at(ConstBool(value=bool(v.obj)))
+                    kt_y = self._lf.known_type(v)
+                    if kt_y is bool:
+                        return self._lf.emit_at(IsTrue(args=[v]))
+                    if kt_y in (int, float, str, list, tuple, dict, set, bytes):
+                        return self._lf.emit_at(Truth(kind=kt_y, args=[v]))
+                    raise NotInlinedError('genexpr non-trivial truth')
+
+                def _send_edge(src_b: Block, dst_lbl: str, st_e: State, ctx_e: Inline) -> Block:
+                    if dst_lbl == for_lbl:
+                        # Filter skip: release owned locals and jump to latch with unchanged accumulator
+                        skip_b = self._lf.graph.new_block('gx_skip')
+                        skip_b.loop = True
+                        skip_b.preds = [src_b]
+                        _release_body_locals(skip_b, st_e, ctx_e)
+                        latch_in.append((skip_b, acc_phi))
+                        return skip_b
+                    dst_h = b_hir[dst_lbl]
+                    if b_preds.get(dst_lbl, 0) <= 1:
+                        dst_h.preds.append(src_b)
+                        b_states[dst_lbl] = st_e
+                        b_ctxs[dst_lbl] = ctx_e
+                        return dst_h
+                    jn = b_joins.setdefault(dst_lbl, _BodyJoin())
+                    jn.arrivals.append(_BodyArrival(src_b, st_e, ctx_e))
+                    dst_h.preds.append(src_b)
+                    return dst_h
+
+                for bb in body_order:
+                    hb = b_hir[bb.label]
+                    if bb.label in b_joins:
+                        jn = b_joins[bb.label]
+                        if not jn.arrivals:
+                            continue
+                        if len(jn.arrivals) == 1:
+                            a0 = jn.arrivals[0]
+                            st_cur, ctx_cur = a0.state, a0.ctx
+                        else:
+                            # Simple merge for intra-iteration diamonds (e.g. `a if c else b`)
+                            a0 = jn.arrivals[0]
+                            if any(len(a.state.stack) != len(a0.state.stack) for a in jn.arrivals):
+                                raise NotInlinedError('genexpr mismatched stack diamond')
+                            st_cur = a0.state.copy()
+                            ctx_cur = Inline(
+                                call0_state, 0, 1, func=None, local_cells=cells, in_loop=True, resumed=None, window=4)
+                            ctx_cur.owned_locals = set().union(*(a.ctx.owned_locals for a in jn.arrivals))
+                            ctx_cur.deferred = [v for a in jn.arrivals for v in a.ctx.deferred]
+                            if ctx_cur.deferred:
+                                raise NotInlinedError('genexpr deferred across diamond')
+                            for si_k in range(len(st_cur.stack)):
+                                reps_s = {a.state.stack[si_k].value.rep for a in jn.arrivals}
+                                if len(reps_s) != 1 or any(a.state.stack[si_k].owned for a in jn.arrivals):
+                                    raise NotInlinedError('genexpr diamond stack phi')
+                                phi_s = ta.cast(Phi, self._lf.graph.add(Phi(rep=next(iter(reps_s)))))
+                                phi_s.incoming.extend(a.state.stack[si_k].value for a in jn.arrivals)
+                                hb.phis.append(phi_s)
+                                st_cur.stack[si_k] = Entry(phi_s)
+                            for li_k in range(len(st_cur.locals)):
+                                vals_l = [a.state.locals[li_k] for a in jn.arrivals]
+                                if all(v is vals_l[0] for v in vals_l):
+                                    continue
+                                if not all(isinstance(v, Value) for v in vals_l):
+                                    raise NotInlinedError('genexpr diamond local unbound')
+                                v_l = ta.cast(list[Value], vals_l)
+                                reps_l = {v.rep for v in v_l}
+                                if len(reps_l) != 1:
+                                    raise NotInlinedError('genexpr diamond local rep')
+                                phi_l = ta.cast(Phi, self._lf.graph.add(Phi(rep=next(iter(reps_l)))))
+                                phi_l.incoming.extend(v_l)
+                                hb.phis.append(phi_l)
+                                st_cur.locals[li_k] = phi_l
+                    elif bb.label in b_states:
+                        st_cur, ctx_cur = b_states[bb.label], b_ctxs[bb.label]
+                    else:
+                        continue
+
+                    self._lf.cur, self._lf.state, self._lf.inline = hb, st_cur, ctx_cur
+                    for ins_b in bb.instrs[:-1]:
+                        if not self._body_instr(ins_b):
+                            raise NotInlinedError('genexpr body instr left')
+                    last_b = bb.instrs[-1]
+                    ctrl_b = last_b.opinfo.control
+                    if ctrl_b == 'next':
+                        if not self._body_instr(last_b):
+                            raise NotInlinedError('genexpr body last left')
+                        hb_now = self._lf.cur
+                        hb_now.term = Jump(target=_send_edge(hb_now, bb.successors[0], self._lf.state, ctx_cur))
+                    elif ctrl_b == 'jump':
+                        hb_now = self._lf.cur
+                        hb_now.term = Jump(target=_send_edge(hb_now, bb.successors[0], self._lf.state, ctx_cur))
+                    elif ctrl_b == 'branch':
+                        taken_l, fall_l = bb.successors
+                        bname = last_b.opinfo.name
+                        if bname not in (
+                                'POP_JUMP_IF_TRUE', 'POP_JUMP_IF_FALSE', 'POP_JUMP_IF_NONE', 'POP_JUMP_IF_NOT_NONE',
+                        ):
+                            raise NotInlinedError('genexpr unsupported branch')
+                        top_b = self._lf.state.stack.pop()
+                        if bname in ('POP_JUMP_IF_TRUE', 'POP_JUMP_IF_FALSE'):
+                            cond_b = (
+                                top_b.value if top_b.value.rep is Rep.BOOL
+                                else self._lf.emit_at(IsTrue(args=[top_b.value]))
+                            )
+                            t_lbl, f_lbl = (taken_l, fall_l) if bname == 'POP_JUMP_IF_TRUE' else (fall_l, taken_l)
+                        else:
+                            if top_b.value.rep is not Rep.REF:
+                                raise NotInlinedError('genexpr non-ref none branch')
+                            cond_b = self._lf.emit_at(IsNone(args=[top_b.value]))
+                            if top_b.owned:
+                                self._lf.emit_at(Close(args=[top_b.value]))
+                            t_lbl, f_lbl = (taken_l, fall_l) if bname == 'POP_JUMP_IF_NONE' else (fall_l, taken_l)
+                        hb_now = self._lf.cur
+                        ctx_f = Inline(
+                            call0_state, 0, 1, func=None, local_cells=cells, in_loop=True, resumed=None, window=4,
+                            owned_locals=set(ctx_cur.owned_locals), deferred=list(ctx_cur.deferred),
+                        )
+                        t_blk = _send_edge(hb_now, t_lbl, self._lf.state.copy(), ctx_cur)
+                        f_blk = _send_edge(hb_now, f_lbl, self._lf.state.copy(), ctx_f)
+                        hb_now.term = Branch(cond=cond_b, then=t_blk, orelse=f_blk)
+                    elif ctrl_b == 'yield':
+                        if ctx_cur.ran_python or ctx_cur.done or ctx_cur.callouts > 0:
+                            raise NotInlinedError('genexpr body not pure')
+                        y_entry = self._lf.state.stack.pop()
+                        hb_now = self._lf.cur
+                        if reducer is sum:
+                            if sum_rep is Rep.INT:
+                                if y_entry.value.rep is Rep.FLOAT or self._lf.known_type(y_entry.value) is float:
+                                    raise _RetryFloatError
+                                yv = self._lf.int_of(y_entry, call0_state)
+                                self._lf.release_number(y_entry)
+                                acc_next: Value = self._lf.emit_at(
+                                    IntBinary(op='add', args=[check.not_none(acc_phi), yv], state=call0_state))
+                            else:
+                                yv = self._lf.float_of(y_entry, float, call0_state)
+                                self._lf.release_number(y_entry)
+                                acc_next = self._lf.emit_at(
+                                    FloatBinary(op='add', args=[check.not_none(acc_phi), yv]))
+                            _release_body_locals(hb_now, self._lf.state, ctx_cur)
+                            latch_in.append((hb_now, acc_next))
+                        else:
+                            bcond = _bool_of_entry(y_entry)
+                            if (
+                                    y_entry.owned and y_entry.value.rep is Rep.REF and
+                                    not isinstance(y_entry.value, (Const, Null, BoxBool))
+                            ):
+                                self._lf.emit_at(Close(args=[y_entry.value]))
+                            _release_body_locals(hb_now, self._lf.state, ctx_cur)
+                            short_b = self._lf.graph.new_block('gx_short')
+                            short_b.loop = start_blk.loop
+                            short_b.preds = [hb_now]
+                            cont_b = self._lf.graph.new_block('gx_cont')
+                            cont_b.loop = True
+                            cont_b.preds = [hb_now]
+                            if reducer is any:
+                                hb_now.term = Branch(cond=bcond, then=short_b, orelse=cont_b)
+                                short_in.append((short_b, True))
+                            else:
+                                hb_now.term = Branch(cond=bcond, then=cont_b, orelse=short_b)
+                                short_in.append((short_b, False))
+                            latch_in.append((cont_b, None))
+
+                if not latch_in:
+                    raise NotInlinedError('genexpr has no loop back-edge')
+
+                # Build loop latch
+                latch = self._lf.graph.new_block('genexpr latch')
+                latch.loop = True
+                latch.preds = [b_l for b_l, _ in latch_in]
+                for b_l, _ in latch_in:
+                    b_l.term = Jump(target=latch)
+                if reducer is sum:
+                    acc_phi_s = check.not_none(acc_phi)
+                    if len(latch_in) == 1:
+                        acc_latch = check.not_none(latch_in[0][1])
+                    else:
+                        acc_lphi = ta.cast(Phi, self._lf.graph.add(Phi(rep=sum_rep)))
+                        acc_lphi.incoming.extend(check.not_none(v_a) for _, v_a in latch_in)
+                        latch.phis.append(acc_lphi)
+                        acc_latch = acc_lphi
+                    acc_phi_s.incoming.append(acc_latch)
+                self._lf.cur, self._lf.inline = latch, None
+                idx_next = self._lf.emit_at(IntBinary(op='add', args=[idx_phi, step_v], state=call0_state))
+                self._lf.emit_at(BackEdge(instr=call0_ins, state=call0_state, deopt_on_pending=True))
+                idx_phi.incoming.append(idx_next)
+                hdr.preds.append(latch)
+                latch.term = Jump(target=hdr)
+
+                # Build final join block(s)
+                if branch_targets is not None:
+                    done_blk = exhausted_blk
+                    res_val: Value = self._lf.emit_at(ConstBool(value=(reducer is all)), block=done_blk)
+                elif reducer is sum:
+                    done_blk = exhausted_blk
+                    res_val = check.not_none(acc_phi)
+                elif not short_in:
+                    done_blk = exhausted_blk
+                    res_val = self._lf.emit_at(ConstBool(value=(reducer is all)), block=done_blk)
+                else:
+                    done_blk = self._lf.graph.new_block('genexpr join')
+                    done_blk.loop = start_blk.loop
+                    ex_val = self._lf.emit_at(ConstBool(value=(reducer is all)), block=exhausted_blk)
+                    exhausted_blk.term = Jump(target=done_blk)
+                    done_blk.preds = [exhausted_blk]
+                    res_phi = ta.cast(Phi, self._lf.graph.add(Phi(rep=Rep.BOOL)))
+                    res_phi.incoming.append(ex_val)
+                    for sb, sval in short_in:
+                        sv = self._lf.emit_at(ConstBool(value=sval), block=sb)
+                        sb.term = Jump(target=done_blk)
+                        done_blk.preds.append(sb)
+                        res_phi.incoming.append(sv)
+                    done_blk.phis.append(res_phi)
+                    res_val = res_phi
+            except _RetryFloatError:
+                self._lf.cur = start_blk
+                self._lf.null_done = None
+                start_blk.term = None
+                del start_blk.ops[mark:]
+                del self._lf.graph.pins[pins:]
+                del self._lf.graph.blocks[blocks_mark:]
+                self._lf.taken = taken_mark
+                (
+                    self._lf.state, self._lf.code, self._lf.profile, self._lf.inline,
+                    self._lf.at, self._lf.ordered, self._lf.decoded, self._lf.calls,
+                ) = outer
+                self._lf.big_ints = outer_big_ints
+                raise
+            except (NotInlinedError, HirUnsupportedError):
+                self._lf.cur = start_blk
+                self._lf.null_done = None
+                start_blk.term = None
+                del start_blk.ops[mark:]
+                del self._lf.graph.pins[pins:]
+                del self._lf.graph.blocks[blocks_mark:]
+                self._lf.taken = taken_mark
+                (
+                    self._lf.state, self._lf.code, self._lf.profile, self._lf.inline,
+                    self._lf.at, self._lf.ordered, self._lf.decoded, self._lf.calls,
+                ) = outer
+                self._lf.big_ints = outer_big_ints
+                return False
+
+            (
+                _, self._lf.code, self._lf.profile, self._lf.inline,
+                self._lf.at, self._lf.ordered, self._lf.decoded, self._lf.calls,
+            ) = outer
+            self._lf.big_ints = outer_big_ints
+            self._lf.graph.pins.append(gen_code)
+            if branch_targets is not None:
+                ex_lbl_t, short_lbl_t = branch_targets
+                # Exhausted path: pop `[fn, iter]`, push dummy `Const(None)` for `END_FOR`/`POP_ITER`, release, jump.
+                after_ex = caller.copy()
+                ops_ex = after_ex.stack[len(after_ex.stack) - window:]
+                del after_ex.stack[len(after_ex.stack) - window:]
+                self._lf.cur, self._lf.state = exhausted_blk, after_ex
+                after_ex.stack.append(Entry(self._lf.emit_at(Const(obj=None, type=type(None))), owned=False))
+                self._lf.release_at(
+                    release_ins,
+                    [e.value for e in ops_ex if e.owned and e.value.rep is Rep.REF],
+                    then=self._lf._by_label[ex_lbl_t].instrs[0],  # noqa: SLF001
+                )
+                ex_target = self._lf._edge(self._lf.cur, ex_lbl_t, after_ex, two_way=False)  # noqa: SLF001
+                self._lf.cur.term = Jump(target=ex_target)
+                # Short-circuit path(s): pop `[fn, iter]`, push dummy `Const(None)` for `POP_TOP`, release, jump.
+                if short_in:
+                    if len(short_in) == 1:
+                        short_blk = short_in[0][0]
+                    else:
+                        short_blk = self._lf.graph.new_block('genexpr short')
+                        short_blk.loop = start_blk.loop
+                        short_blk.preds = [sb for sb, _ in short_in]
+                        for sb, _ in short_in:
+                            sb.term = Jump(target=short_blk)
+                    after_sh = caller.copy()
+                    ops_sh = after_sh.stack[len(after_sh.stack) - window:]
+                    del after_sh.stack[len(after_sh.stack) - window:]
+                    self._lf.cur, self._lf.state = short_blk, after_sh
+                    after_sh.stack.append(Entry(self._lf.emit_at(Const(obj=None, type=type(None))), owned=False))
+                    self._lf.release_at(
+                        release_ins,
+                        [e.value for e in ops_sh if e.owned and e.value.rep is Rep.REF],
+                        then=self._lf._by_label[short_lbl_t].instrs[0],  # noqa: SLF001
+                    )
+                    sh_target = self._lf._edge(self._lf.cur, short_lbl_t, after_sh, two_way=False)  # noqa: SLF001
+                    self._lf.cur.term = Jump(target=sh_target)
+                return True
+            after = caller.copy()
+            operands = after.stack[len(after.stack) - window:]
+            del after.stack[len(after.stack) - window:]
+            after.stack.append(Entry(res_val))
+            self._lf.cur, self._lf.state = done_blk, after
+            self._lf.release_at(
+                release_ins, [e.value for e in operands if e.owned and e.value.rep is Rep.REF])
+            return True
+
+        try:
+            return _try_emit(Rep.INT)
+        except _RetryFloatError:
+            return _try_emit(Rep.FLOAT)
 
     def _call_ctor(
             self,
@@ -1067,7 +1970,7 @@ class Inliner:
             code: types.CodeType,
             profile: Profile,
             decoded: DecodedCode,
-    ) -> tuple[CallPlans, tuple[object, ...]]:
+    ) -> tuple[CallPlans, ta.Sequence[object]]:
         if self._lf.plan_callee is None:
             return NO_CALL_PLANS, ()
         cached = self._lf.callee_plans.get(code)
@@ -1107,8 +2010,19 @@ class Inliner:
         code = func.__code__
         depth = self._lf.inline.depth + 1 if self._lf.inline is not None else 1
         version = _rt.code_version(code)
-        if depth > _MAX_INLINE_DEPTH or not version or not self.plain(code):
+        await_end: DecodedInstr | None = (
+            self._lf.await_end
+            if self._lf.inline is None and instr.opinfo.name in ('CALL', 'CALL_KW')
+            else None
+        )
+        is_await_coro = False
+        if depth > _MAX_INLINE_DEPTH or not version:
             return False
+        if not self.plain(code):
+            if await_end is not None and self._is_plain_coro(code) and ctor_inst is None and not discard_result:
+                is_await_coro = True
+            else:
+                return False
         argcount = code.co_argcount
         posonly = code.co_posonlyargcount
         kwonly = code.co_kwonlyargcount
@@ -1166,6 +2080,28 @@ class Inliner:
             decoded = decode(code, refuse_instrumented=True)
         except UnsupportedError:
             return False
+        if is_await_coro:
+            if any(i.opinfo.name == 'YIELD_VALUE' for i in decoded.instrs):
+                return False
+            by_lbl_c = {b.label: b for b in decoded.blocks}
+            entry_c = by_lbl_c[decoded.entry_label]
+            if (
+                    len(entry_c.instrs) != 1 or
+                    entry_c.instrs[0].opinfo.name != 'RETURN_GENERATOR' or
+                    len(entry_c.successors) != 1
+            ):
+                return False
+            body_lbl = entry_c.successors[0]
+            body_blk = by_lbl_c[body_lbl]
+            if not body_blk.instrs or body_blk.instrs[0].opinfo.name != 'POP_TOP' or len(body_blk.instrs) < 2:
+                return False
+            # Skip `RETURN_GENERATOR` and the initial `POP_TOP` (which only pops `send(None)`'s None).
+            trimmed = replace(body_blk, instrs=body_blk.instrs[1:], entry_depth=0)
+            decoded = replace(
+                decoded,
+                entry_label=body_lbl,
+                blocks=tuple(trimmed if b.label == body_lbl else b for b in decoded.blocks if b.label != entry_c.label),
+            )
         if ctor_inst is not None and not _returns_only_none(decoded, code):
             return False
         max_instrs = _MAX_INLINE_INSTRS_WRAPPER if (kwonly or has_varargs or has_varkw) else _MAX_INLINE_INSTRS
@@ -1187,7 +2123,7 @@ class Inliner:
         caller = st.copy()
         self._lf.state = caller
         exits: list[_Exit] = []
-        callee_kept: tuple[object, ...] = ()
+        callee_kept: ta.Sequence[object] = ()
         cfg_loop_callouts = 0
         cfg_mono = False
         try:
@@ -1275,17 +2211,24 @@ class Inliner:
                 ctx = Inline(call_state, total_params, depth, func, window=window, ctor_inst=ctor_inst)
                 # (the engine's say of this site - docs/81: its ways out are not counted any more)
                 ctx.quiet = instr.offset in self._lf.spliced.quiet
-                # (the block the caller goes on at when the interpreter has finished the callee: reached, as the
-                # graph has it, by a branch never taken - the ways there are the body's ways out, which are no
-                # edges of the graph)
-                resumed = self._lf.graph.new_block('resumed')
-                first = self._lf.graph.new_block('spliced')
-                for made in (resumed, first):
-                    made.preds = [start]
-                    made.loop = start.loop
-                start.term = Branch(cond=self._lf.emit_at(ConstBool(value=True)), then=first, orelse=resumed)
-                self._lf.cur = first
-                ctx.resumed = resumed
+                if is_await_coro:
+                    # Direct-await coroutine splices never push a CPython CalleeFrame (a CO_COROUTINE frame cannot be
+                    # resumed on the normal eval stack without returning an un-awaited coroutine object): any guard
+                    # failure/exception must leave cleanly at `call_state` (before GET_AWAITABLE/SEND) with zero side
+                    # effects so CPython creates and awaits the real coroutine object (preserving PEP 479 too).
+                    ctx.resumed = None
+                else:
+                    # (the block the caller goes on at when the interpreter has finished the callee: reached, as the
+                    # graph has it, by a branch never taken - the ways there are the body's ways out, which are no
+                    # edges of the graph)
+                    resumed = self._lf.graph.new_block('resumed')
+                    first = self._lf.graph.new_block('spliced')
+                    for made in (resumed, first):
+                        made.preds = [start]
+                        made.loop = start.loop
+                    start.term = Branch(cond=self._lf.emit_at(ConstBool(value=True)), then=first, orelse=resumed)
+                    self._lf.cur = first
+                    ctx.resumed = resumed
             else:
                 parent_cal = check.not_none(call_state.callee)
                 parent_frame = replace(
@@ -1367,6 +2310,8 @@ class Inliner:
                 raise NotInlinedError('body too large after folding')
             if outer_inline is None:
                 max_uncond, max_mono, max_cond, max_loop, max_varargs = self._lf.inlining_limits()
+                if is_await_coro and any(w.held.ran_python or w.held.done or w.held.callouts > 0 for w in exits):
+                    raise NotInlinedError('await coro not pure')
                 if self._lf.observed and any(w.held.ran_python for w in exits):
                     raise NotInlinedError('observed')
                 if cfg_loop_callouts > max_loop:
@@ -1443,6 +2388,10 @@ class Inliner:
             elif ctor_inst is not None:
                 after.stack.append(Entry(ctor_inst, owned=True))
                 extra_ret = [way.result.value] if way.result.owned and way.result.value.rep is Rep.REF else []
+            elif is_await_coro:
+                after.stack.append(Entry(self._lf.emit_at(Const(obj=None, type=type(None))), owned=False))
+                after.stack.append(way.result)
+                extra_ret = []
             else:
                 after.stack.append(way.result)
                 extra_ret = []
@@ -1459,7 +2408,7 @@ class Inliner:
                 added_deferred.append(outer_inline.deferred[mark_def:])
                 del outer_inline.deferred[mark_def:]
             else:
-                self._lf.release_at(instr, owned_ops)
+                self._lf.release_at(instr, owned_ops, then=await_end if is_await_coro else None)
             ends.append((self._lf.cur, self._lf.state))
         if resumed_at is not None:
             # ... and the way the interpreter finished the callee: its result, where the call's would be - Python
@@ -1471,11 +2420,15 @@ class Inliner:
             after.clear_types()
             res_obs = self._lf.observed and not discard_result
             result = self._lf.emit_at(Resumed(depth=len(after.stack), observed=res_obs))
-            if not discard_result:
+            if is_await_coro:
+                after.stack.append(Entry(self._lf.emit_at(Const(obj=None, type=type(None))), owned=False))
+                after.stack.append(Entry(result, owned=True))
+            elif not discard_result:
                 after.stack.append(Entry(result, owned=True))
             res_drops = [result] if discard_result else []
-            self._lf.release_at(instr, [*res_drops, *(e.value for e in operands if e.owned and e.value.rep is Rep.REF)])
-            then = self._lf.after(instr)
+            then = check.not_none(await_end) if is_await_coro else self._lf.after(instr)
+            self._lf.release_at(
+                instr, [*res_drops, *(e.value for e in operands if e.owned and e.value.rep is Rep.REF)], then=then)
             if instr.opinfo.name in ('CALL', 'CALL_KW', 'CALL_FUNCTION_EX', 'BINARY_OP'):
                 self._lf.emit_at(CheckBreaker(instr=instr, state=self._lf.frame_state(then)))
             self._lf.ran_python_at(then)
@@ -1535,6 +2488,8 @@ class Inliner:
                 outer_inline.monomorphized = (
                     outer_inline.monomorphized or cfg_mono or any(w.held.monomorphized for w in exits))
             self._lf.state = self._lf.meet(self._lf.cur, ends)
+        if is_await_coro:
+            self._lf.await_done = True
         return True
 
     def _resumes_at(self, block: Block) -> bool:

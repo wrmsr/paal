@@ -41,6 +41,7 @@ from .ops import GuardUnshadowed
 from .ops import IntBinary
 from .ops import IntCompare
 from .ops import IntToFloat
+from .ops import IntToStr
 from .ops import IsNone
 from .ops import IsSame
 from .ops import IsTrue
@@ -50,10 +51,12 @@ from .ops import MaterializeLocal
 from .ops import Op
 from .ops import Release
 from .ops import StoreLocal
+from .ops import StrConcat
 from .ops import SwapLocal
 from .ops import UnboxFloat
 from .ops import UnboxInt
 from .ops import VirtualBoundMethod
+from .ops import VirtualDictIter
 from .ops import VirtualEmptyDict
 from .ops import VirtualEnumIter
 from .ops import VirtualRangeIter
@@ -161,7 +164,7 @@ def verify(graph: Graph) -> None:
                 if isinstance(
                         v,
                         (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord, VirtualSeqIter,
-                         VirtualTupleIter, VirtualEnumIter, VirtualRangeIter),
+                         VirtualTupleIter, VirtualEnumIter, VirtualDictIter, VirtualRangeIter),
                 ):
                     raise VerifyError(f'{phi.name} takes virtual value {v.name}')
                 if v.rep is not phi.rep:
@@ -171,12 +174,16 @@ def verify(graph: Graph) -> None:
             what = f'{op.name} ({op.mnemonic})'
             for v in op.operands():
                 defined_at(v, b, i, what)
-            for a in op.args:
+            for ai, a in enumerate(op.args):
                 if isinstance(
                         a,
                         (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord, VirtualSeqIter,
-                         VirtualTupleIter, VirtualEnumIter, VirtualRangeIter),
+                         VirtualTupleIter, VirtualEnumIter, VirtualDictIter, VirtualRangeIter),
                 ):
+                    if isinstance(a, VirtualRecord) and (
+                            (isinstance(op, VirtualRecord) and ai >= 1) or isinstance(op, VirtualTuple)
+                    ):
+                        continue
                     raise VerifyError(f'{what} takes virtual value {a.name}')
             if isinstance(op, (VirtualTuple, VirtualRecord)) and any(a.rep is None for a in op.args):
                 raise VerifyError(f'{what} takes a void argument')
@@ -195,6 +202,10 @@ def verify(graph: Graph) -> None:
                 raise VerifyError(f'{what} takes a machine number, and a flag at most')
             if (isinstance(op, _NEEDS_STATE) or op.LEAVES) and op.state is None:
                 raise VerifyError(f'{what} can leave and has no frame state')
+            if isinstance(op, VirtualSeqIter):
+                want = (Rep.REF, Rep.INT, Rep.INT) if op.sliced else (Rep.REF,)
+                if len(op.args) != len(want) or any(a.rep is not r for a, r in zip(op.args, want)):
+                    raise VerifyError(f'{what} takes {want}, has {[a.rep for a in op.args]}')
             if isinstance(op, VirtualTupleIter) and (
                     not (1 <= len(op.args) <= 4) or any(a.rep is not Rep.REF for a in op.args)):
                 raise VerifyError(f'{what} takes 1..4 REF arguments')
@@ -214,6 +225,10 @@ def verify(graph: Graph) -> None:
             if isinstance(op, (BuildTuple, BuildList)) and (
                     any(a.rep is not Rep.REF for a in op.args) or len(op.owned) != len(op.args)):
                 raise VerifyError(f'{what} takes references matching owned flags')
+            if isinstance(op, StrConcat) and (len(op.args) < 2 or any(a.rep is not Rep.REF for a in op.args)):
+                raise VerifyError(f'{what} takes >= 2 REF arguments')
+            if isinstance(op, IntToStr) and (len(op.args) != 1 or op.args[0].rep not in (Rep.INT, Rep.REF)):
+                raise VerifyError(f'{what} takes 1 INT or REF argument')
             if isinstance(op, (Compare, MakeContainer)) and op.state is None:
                 raise VerifyError(f'{what} has no frame state')
             if isinstance(op, Generic):
@@ -230,7 +245,7 @@ def verify(graph: Graph) -> None:
         if isinstance(term, Return) and isinstance(
                 term.value,
                 (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord, VirtualSeqIter, VirtualTupleIter,
-                 VirtualEnumIter, VirtualRangeIter),
+                 VirtualEnumIter, VirtualDictIter, VirtualRangeIter),
         ):
             raise VerifyError(f'{b.name} returns virtual value {term.value.name}')
         if isinstance(term, ForIter):
