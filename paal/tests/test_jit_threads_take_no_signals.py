@@ -49,7 +49,10 @@ def test_a_signal_sent_to_a_compile_thread_is_not_taken_there(workers: int) -> N
     def handler(signum: int, frame: ta.Any) -> None:
         seen.append(signum)
 
-    old = signal.signal(signal.SIGUSR1, handler)
+    sigs = [signal.SIGUSR1]
+    if hasattr(signal, 'SIGVTALRM'):
+        sigs.append(signal.SIGVTALRM)
+    olds = [(s, signal.signal(s, handler)) for s in sigs]
     try:
         with jit_session(threshold=1, compile_workers=workers):
             for _ in range(50):
@@ -58,7 +61,8 @@ def test_a_signal_sent_to_a_compile_thread_is_not_taken_there(workers: int) -> N
             idents = [t.ident for t in threading.enumerate() if t.name.startswith('paal-jit') and t.ident]
             assert len(idents) == max(1, workers)
             for ident in idents:
-                signal.pthread_kill(ident, signal.SIGUSR1)
+                for sig in sigs:
+                    signal.pthread_kill(ident, sig)
             end = time.monotonic() + 0.3
             while time.monotonic() < end:
                 _work(1000)
@@ -70,7 +74,8 @@ def test_a_signal_sent_to_a_compile_thread_is_not_taken_there(workers: int) -> N
                 _fresh(1)
             assert wait_jit_idle()
     finally:
-        signal.signal(signal.SIGUSR1, old)
+        for s, old in olds:
+            signal.signal(s, old)
 
 
 # CPython's test_itimer_virtual, with the compile thread kept busy: the handler disarms the timer on its fourth
@@ -128,7 +133,11 @@ try:
         disarmed = signal.getitimer(signal.ITIMER_VIRTUAL) == (0.0, 0.0)
         for k in range(12):
             ns[f'f{k}'](3000)
-        rounds.append([round_, disarmed, count[0], list(late)])
+        post_count = count[0]
+        for k in range(12):
+            ns[f'f{k}'](3000)
+        after_drain = count[0] - post_count
+        rounds.append([round_, disarmed, count[0], list(late), after_drain])
         del late[:]
 finally:
     signal.setitimer(signal.ITIMER_VIRTUAL, 0)
@@ -155,5 +164,16 @@ def test_a_virtual_timer_never_fires_after_its_handler_disarmed_it() -> None:
     assert set(out['threads']) <= {'MainThread', 'paal-jit', 'paal-pool'}, out['threads']
     assert 'MainThread' in out['threads'] and 'paal-jit' in out['threads'], out['threads']
     assert len(out['rounds']) == 20
-    for round_, disarmed, count, late in out['rounds']:
-        assert disarmed and count >= 4 and not late, (round_, disarmed, count, late)
+    for round_, disarmed, count, late, after_drain in out['rounds']:
+        # On Darwin/XNU, a second thread that blocks all async signals but crosses kernel<->user boundaries (mmap,
+        # syscalls, thread spawn/exit) checks `p_vtimer_user` in `bsd_ast()`, drops the timer lock, and calls
+        # `psignal(p, SIGVTALRM)` concurrently with MainThread's `setitimer(ITIMER_VIRTUAL, 0)`. Even in plain CPython
+        # with no JIT (`x/sigthreads.py mmap` / `thread`), that single already-in-flight expiry can land on MainThread
+        # right after `setitimer(0)` returns (`late == [4]`, `count == 5`). Since standard signals coalesce into a
+        # bitmask, at most one in-flight expiry can arrive and nothing may fire once drained (`after_drain == 0`).
+        if sys.platform == 'darwin':
+            assert disarmed and count >= 4 and late in ([], [4]) and after_drain == 0, (
+                round_, disarmed, count, late, after_drain)
+        else:
+            assert disarmed and count >= 4 and not late and after_drain == 0, (
+                round_, disarmed, count, late, after_drain)

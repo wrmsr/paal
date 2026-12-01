@@ -1,4 +1,3 @@
-import _signal  # type: ignore[import-not-found]
 import threading
 import time
 import traceback
@@ -20,7 +19,9 @@ from .engines import get_engine
 from .marks import marks_of
 from .mir.textstage import WorkerTextStage
 from .mir.textstage import set_text_stage
+from .pool import block_async_signals
 from .pool import new_list
+from .pool import restore_signal_mask
 
 
 V = ta.TypeVar('V')
@@ -196,10 +197,6 @@ def _runs_under_monitoring(code: types.CodeType) -> bool:
     return marks_of(code).compile_under_instrumentation
 
 
-# The synchronous signals: a fault is the faulting thread's own, and stays deliverable to it.
-_OWN_SIGNALS = ('SIGSEGV', 'SIGBUS', 'SIGFPE', 'SIGILL', 'SIGTRAP', 'SIGABRT', 'SIGSYS')
-
-
 def _take_no_signals() -> None:
     # The JIT's own threads take no signals (docs/72). Python runs a signal's handler on the main thread, but the C
     # handler that notes it runs on whichever thread the kernel hands the signal to - and a CPU-time timer's
@@ -207,12 +204,9 @@ def _take_no_signals() -> None:
     # expired: a compile thread as often as not, at a moment that has nothing to do with what the main thread is
     # doing. With every asynchronous signal blocked here, the kernel hands them to the program's threads as if these
     # were not there.
-    # (the C module's functions: `signal`'s own wrap them to turn every number into an enum member, which run in
-    # each compile thread was calls enough of the enum machinery for it to be queued for compiling)
-    if not hasattr(_signal, 'pthread_sigmask'):
-        return
-    own = {getattr(_signal, name) for name in _OWN_SIGNALS if hasattr(_signal, name)}
-    _signal.pthread_sigmask(_signal.SIG_BLOCK, {s for s in _signal.valid_signals() if s not in own})
+    # (uses `_signal` directly via `paal.pool.block_async_signals`: `signal`'s own wrappers turn every number into an
+    # enum member, which run in each compile thread was calls enough of the enum machinery for it to be queued)
+    block_async_signals()
 
 
 class JitRuntime:
@@ -474,8 +468,12 @@ class JitRuntime:
                     for i in range(n)
                 ]
                 self._thread = self._threads[0]
-                for t in self._threads:
-                    t.start()
+                old_mask = block_async_signals()
+                try:
+                    for t in self._threads:
+                        t.start()
+                finally:
+                    restore_signal_mask(old_mask)
                 for ev in ready_events:
                     ev.wait(timeout=5.0)
                 _rt.refresh_st_head(n)

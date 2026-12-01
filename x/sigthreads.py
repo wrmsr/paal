@@ -1,4 +1,4 @@
-"""sigthreads.py [idle] : the virtual-timer scenario of paal/tests/test_jit_threads_take_no_signals.py with NO JIT.
+"""sigthreads.py [idle|mmap|thread] : the virtual-timer scenario of paal/tests/test_jit_threads_take_no_signals.py with NO JIT.
 
 A handler disarms ITIMER_VIRTUAL on its fourth call; no call may begin once it has. Beside the main thread: a
 busy thread that blocks every signal (as a compile thread does) - and, with `idle`, a sleeping thread that takes
@@ -9,8 +9,15 @@ disarming setitimer returns; handed to the sleeping one, it runs when that has b
     for i in 1 2 3 4 5 6; do ./python x/sigthreads.py idle & done; wait     # some rounds late, in most processes
     for i in 1 2 3 4 5 6; do ./python x/sigthreads.py & done; wait          # none
 
+On Darwin/XNU, `mmap` (syscalls/mmap inside the signal-blocking busy thread) and `thread` (spawning short-lived
+signal-blocking threads) also trigger a single in-flight late call (~2/300 and ~27/300 rounds) because XNU's
+`bsd_ast()` on the other core can drop the timer lock and call `psignal(p, SIGVTALRM)` concurrently with the main
+thread's `setitimer(ITIMER_VIRTUAL, 0)`.
+
 (Several at once: a late call wants the main thread descheduled at the wrong moment.)
 """
+import mmap
+import os
 import signal
 import sys
 import threading
@@ -18,6 +25,8 @@ import time
 
 
 idle = 'idle' in sys.argv
+do_mmap = 'mmap' in sys.argv
+do_thread = 'thread' in sys.argv
 count = [0]
 late = []
 
@@ -35,8 +44,16 @@ def busy(stop):
     signal.pthread_sigmask(signal.SIG_BLOCK, signal.valid_signals() - own)
     x = 0
     while not stop.is_set():
-        for i in range(20000):
+        for i in range(500 if (do_mmap or do_thread) else 20000):
             x += i * i
+        if do_mmap:
+            m = mmap.mmap(-1, 65536)
+            m.close()
+            os.getpid()
+        if do_thread:
+            t2 = threading.Thread(target=lambda: None, daemon=True)
+            t2.start()
+            t2.join()
 
 
 def sleeper(stop):

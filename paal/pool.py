@@ -30,13 +30,28 @@ T = ta.TypeVar('T')
 EMPTY_DICT: ta.Mapping[ta.Any, ta.Any] = types.MappingProxyType({})
 
 _OWN_SIGNALS: tuple[str, ...] = ('SIGSEGV', 'SIGBUS', 'SIGILL', 'SIGFPE', 'SIGABRT', 'SIGTRAP', 'SIGSYS')
+_ASYNC_SIGNALS: frozenset[int] | None = None
 
 
-def _block_async_signals() -> None:
+def _async_signals() -> frozenset[int]:
+    global _ASYNC_SIGNALS
+    if _ASYNC_SIGNALS is None:
+        own = {getattr(_signal, name) for name in _OWN_SIGNALS if hasattr(_signal, name)}
+        _ASYNC_SIGNALS = frozenset(s for s in _signal.valid_signals() if s not in own)
+    return _ASYNC_SIGNALS
+
+
+def block_async_signals() -> ta.Any:
+    """Block all asynchronous signals on the current thread; return the previous mask (or None)."""
+
     if not hasattr(_signal, 'pthread_sigmask'):
-        return
-    own = {getattr(_signal, name) for name in _OWN_SIGNALS if hasattr(_signal, name)}
-    _signal.pthread_sigmask(_signal.SIG_BLOCK, {s for s in _signal.valid_signals() if s not in own})
+        return None
+    return _signal.pthread_sigmask(_signal.SIG_BLOCK, _async_signals())
+
+
+def restore_signal_mask(old_mask: ta.Any) -> None:
+    if old_mask is not None and hasattr(_signal, 'pthread_sigmask'):
+        _signal.pthread_sigmask(_signal.SIG_SETMASK, old_mask)
 
 
 def run_on_clean_heap(fn: ta.Callable[[], T]) -> T:
@@ -46,7 +61,7 @@ def run_on_clean_heap(fn: ta.Callable[[], T]) -> T:
     err: list[BaseException] = []
 
     def target() -> None:
-        _block_async_signals()
+        block_async_signals()
         _rt.set_thread_disabled(True)
         try:
             box.append(fn())
@@ -56,7 +71,13 @@ def run_on_clean_heap(fn: ta.Callable[[], T]) -> T:
             _rt.set_thread_disabled(False)
 
     t = threading.Thread(target=target, name='paal-pool', daemon=True)
-    t.start()
+    # Block async signals across `t.start()` so `paal-pool` inherits the blocked mask from birth via `pthread_create`,
+    # leaving zero window where it can accept a signal even if invoked from a thread with unblocked signals.
+    old_mask = block_async_signals()
+    try:
+        t.start()
+    finally:
+        restore_signal_mask(old_mask)
     t.join()
     if err:
         raise err[0]
