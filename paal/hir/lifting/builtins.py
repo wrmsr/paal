@@ -71,11 +71,33 @@ from .tracking import TypeFact
 
 
 # the types whose truth is a word of the object's (ops.Truth), and those an int subscripts (ops.Item)
-TRUTHS: frozenset[type] = frozenset({list, tuple, str, bytes, bytearray, dict, set, frozenset, collections.deque, int})
-ITEMS: frozenset[type] = frozenset({tuple, list, str})
+TRUTHS: frozenset[type] = frozenset({
+    list,
+    tuple,
+    str,
+    bytes,
+    bytearray,
+    dict,
+    set,
+    frozenset,
+    collections.deque,
+    int,
+})
+ITEMS: frozenset[type] = frozenset({
+    tuple,
+    list,
+    str,
+})
 _ARRAY_TYPE: type = _array.array
 # key types whose hash and equality are pure C and never invoke user Python
-_PURE_KEYS: frozenset[type] = frozenset({str, int, bytes, type, bool, type(None)})
+_PURE_KEYS: frozenset[type] = frozenset({
+    str,
+    int,
+    bytes,
+    type,
+    bool,
+    type(None),
+})
 
 
 def is_pure_key_cls(cls: type | None) -> bool:
@@ -143,11 +165,35 @@ def _is_always_true(cls: type) -> bool:
 
 # built-in iterable types whose tp_iter is pure C and never runs Python
 _PURE_ITERS: frozenset[type] = frozenset({
-    list, tuple, range, dict, str, bytes, bytearray, set, frozenset, collections.deque, types.GeneratorType,
-    enumerate, zip, reversed, map, filter,
-    _DICT_ITEMS_TYPE, _DICT_KEYS_TYPE, _DICT_VALUES_TYPE,
-    _LIST_ITER_TYPE, _TUPLE_ITER_TYPE, _RANGE_ITER_TYPE, _DICT_KEYITER_TYPE, _STR_ITER_TYPE, _BYTES_ITER_TYPE,
-    _LIST_REV_ITER_TYPE, _DICT_REV_KEYITER_TYPE, _DICT_REV_VALITER_TYPE, _DICT_REV_ITEMITER_TYPE,
+    list,
+    tuple,
+    range,
+    dict,
+    str,
+    bytes,
+    bytearray,
+    set,
+    frozenset,
+    collections.deque,
+    types.GeneratorType,
+    enumerate,
+    zip,
+    reversed,
+    map,
+    filter,
+    _DICT_ITEMS_TYPE,
+    _DICT_KEYS_TYPE,
+    _DICT_VALUES_TYPE,
+    _LIST_ITER_TYPE,
+    _TUPLE_ITER_TYPE,
+    _RANGE_ITER_TYPE,
+    _DICT_KEYITER_TYPE,
+    _STR_ITER_TYPE,
+    _BYTES_ITER_TYPE,
+    _LIST_REV_ITER_TYPE,
+    _DICT_REV_KEYITER_TYPE,
+    _DICT_REV_VALITER_TYPE,
+    _DICT_REV_ITEMITER_TYPE,
 })
 _ITER_TYPES: dict[type, type] = {
     list: _LIST_ITER_TYPE,

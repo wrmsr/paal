@@ -188,7 +188,12 @@ from .tracking import is_pending
 
 
 # what a loop is made over -> the step the lowering has for it (lowering.loops)
-_LOOP_KINDS: ta.Mapping[type, str] = {list: 'list', tuple: 'tuple', range: 'range', types.GeneratorType: 'generator'}
+_LOOP_KINDS: ta.Mapping[type, str] = {
+    list: 'list',
+    tuple: 'tuple',
+    range: 'range',
+    types.GeneratorType: 'generator',
+}
 _ITER_LOOP_KINDS: ta.Mapping[type, str] = {
     type(iter([])): 'list',
     type(iter(())): 'tuple',
@@ -234,8 +239,21 @@ _DUNDER_BINOPS: ta.Mapping[int, str] = {
     11: '__truediv__',
 }
 _INT_BINARY_OPS = _INT_ARITH | frozenset(_INT_ONLY_OPS.values())
-_COMPARE: ta.Mapping[int, str] = {0: 'lt', 1: 'le', 2: 'eq', 3: 'ne', 4: 'gt', 5: 'ge'}
-_IDENTITY_EQ_TYPES: tuple[type, ...] = (type, type(None), types.FunctionType, types.ModuleType, object)
+_COMPARE: ta.Mapping[int, str] = {
+    0: 'lt',
+    1: 'le',
+    2: 'eq',
+    3: 'ne',
+    4: 'gt',
+    5: 'ge',
+}
+_IDENTITY_EQ_TYPES: tuple[type, ...] = (
+    type,
+    type(None),
+    types.FunctionType,
+    types.ModuleType,
+    object,
+)
 
 _COMPACT_LIMIT = 1 << 59
 
@@ -271,7 +289,9 @@ _ZERO = 0.0  # (a float object to read a number that means nothing out of)
 # Instructions this code never runs: the frame is the interpreter's from there on. CLEANUP_THROW is the handler of an
 # exception thrown into a suspended `yield from` or `await` - which only a throw() or a close() reaches, and those are
 # the interpreter's (docs/61).
-_INTERPRETED = frozenset({'CLEANUP_THROW'})
+_INTERPRETED = frozenset({
+    'CLEANUP_THROW',
+})
 
 # the instructions whose typed forms stand behind guards on what the profile or a plan said - the ones a storm can
 # name, and that are then lifted as themselves
@@ -755,12 +775,22 @@ class Lifter(Lifting):
             forbid_not_implemented: bool = False,
     ) -> bool:
         return self._splice_function(
-            instr, func, nparams, window,
-            kwnames=kwnames, explicit_args=explicit_args,
-            bound_self=bound_self, bound_self_val=bound_self_val,
-            ctor_inst=ctor_inst, extra_drop=extra_drop,
-            swap_pair=swap_pair, rotate_setitem=rotate_setitem, discard_result=discard_result,
-            guard_self=guard_self, guard_other=guard_other, guard_prop=guard_prop,
+            instr,
+            func,
+            nparams,
+            window,
+            kwnames=kwnames,
+            explicit_args=explicit_args,
+            bound_self=bound_self,
+            bound_self_val=bound_self_val,
+            ctor_inst=ctor_inst,
+            extra_drop=extra_drop,
+            swap_pair=swap_pair,
+            rotate_setitem=rotate_setitem,
+            discard_result=discard_result,
+            guard_self=guard_self,
+            guard_other=guard_other,
+            guard_prop=guard_prop,
             forbid_not_implemented=forbid_not_implemented,
         )
 
@@ -4219,13 +4249,25 @@ def lift(
         calls_python: ta.Callable[[DecodedInstr], bool] | None = None,
 ) -> Graph:
     lifter = Lifter(
-        code, decoded,
-        nlocalsplus=nlocalsplus, profile=profile, profiles=profiles, observed=observed, dicts=dicts,
-        watched=watched, despecialize=despecialize, big_ints=big_ints, managed_dict=managed_dict,
-        calls=calls, plan_callee=plan_callee,
+        code,
+        decoded,
+        nlocalsplus=nlocalsplus,
+        profile=profile,
+        profiles=profiles,
+        observed=observed,
+        dicts=dicts,
+        watched=watched,
+        despecialize=despecialize,
+        big_ints=big_ints,
+        managed_dict=managed_dict,
+        calls=calls,
+        plan_callee=plan_callee,
         spliced=spliced,
-        recording=recording, speculates=speculates, direct_entries=direct_entries,
-        runnable=runnable, calls_python=calls_python,
+        recording=recording,
+        speculates=speculates,
+        direct_entries=direct_entries,
+        runnable=runnable,
+        calls_python=calls_python,
     )
     try:
         return lifter.lift()

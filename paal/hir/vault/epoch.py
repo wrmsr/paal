@@ -42,7 +42,12 @@ _CACHED_EPOCH: str | None = None
 def _is_address_field(name: str) -> bool:
     return (
         name.endswith('_addr') or
-        name in ('stackref_none', 'small_int_zero_addr', 'deopt_sentinel', 'code_extra_index')
+        name in (
+            'stackref_none',
+            'small_int_zero_addr',
+            'deopt_sentinel',
+            'code_extra_index',
+        )
     )
 
 

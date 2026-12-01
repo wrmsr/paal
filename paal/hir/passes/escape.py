@@ -128,15 +128,37 @@ _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda 
 _LIST_REV_ITER_TYPE: type = type(reversed([]))
 _COMPACT_INT_LIMIT = 1 << 59
 
-_DEEP_STACK_GENERICS = frozenset({'LIST_APPEND', 'LIST_EXTEND', 'SET_ADD', 'MAP_ADD', 'COPY', 'SWAP'})
+_DEEP_STACK_GENERICS = frozenset({
+    'LIST_APPEND',
+    'LIST_EXTEND',
+    'SET_ADD',
+    'MAP_ADD',
+    'COPY',
+    'SWAP',
+})
 _LOCAL_TOUCH_GENERICS = frozenset({
-    'LOAD_LOCALS', 'DELETE_FAST', 'LOAD_FAST_AND_CLEAR', 'LOAD_FAST', 'LOAD_FAST_BORROW',
-    'LOAD_FAST_CHECK', 'STORE_FAST', 'STORE_FAST_LOAD_FAST', 'STORE_FAST_STORE_FAST',
-    'LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW',
+    'LOAD_LOCALS',
+    'DELETE_FAST',
+    'LOAD_FAST_AND_CLEAR',
+    'LOAD_FAST',
+    'LOAD_FAST_BORROW',
+    'LOAD_FAST_CHECK',
+    'STORE_FAST',
+    'STORE_FAST_LOAD_FAST',
+    'STORE_FAST_STORE_FAST',
+    'LOAD_FAST_LOAD_FAST',
+    'LOAD_FAST_BORROW_LOAD_FAST_BORROW',
 })
 _VIRTUAL_OPS: tuple[type[Op], ...] = (
-    VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord,
-    VirtualSeqIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter, VirtualRangeIter,
+    VirtualTuple,
+    VirtualEmptyDict,
+    VirtualBoundMethod,
+    VirtualRecord,
+    VirtualSeqIter,
+    VirtualTupleIter,
+    VirtualEnumIter,
+    VirtualDictIter,
+    VirtualRangeIter,
 )
 
 

@@ -34,14 +34,34 @@ from .tracking import Entry
 
 
 # what a recipe may be made of, to be read here
-_READ = (AsObjectBorrow, LeafCall, LeafCallInt, LeafCallTable, Steal, New, Close, XClose, BoolFromInt, Identity)
+_READ = (
+    AsObjectBorrow,
+    LeafCall,
+    LeafCallInt,
+    LeafCallTable,
+    Steal,
+    New,
+    Close,
+    XClose,
+    BoolFromInt,
+    Identity,
+)
 
 # Instructions with a recipe of that kind which are not lifted from it: the ones the lifter has forms of its own
 # for whenever it can (a constant, a pop), the reads that go through a cache of the code's (a global's cell, an
 # attribute's), and the back-edge's check, which is a path of its own.
 _NOT_LEAVES = frozenset({
-    'LOAD_CONST', 'LOAD_SMALL_INT', 'POP_TOP', 'END_FOR', 'POP_ITER', 'NOP', 'RESUME',
-    'LOAD_GLOBAL', 'LOAD_ATTR', 'LOAD_DEREF', 'LOAD_NAME',
+    'LOAD_CONST',
+    'LOAD_SMALL_INT',
+    'POP_TOP',
+    'END_FOR',
+    'POP_ITER',
+    'NOP',
+    'RESUME',
+    'LOAD_GLOBAL',
+    'LOAD_ATTR',
+    'LOAD_DEREF',
+    'LOAD_NAME',
 })
 
 _UNUSED = 'unused'

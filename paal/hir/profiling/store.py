@@ -42,7 +42,13 @@ class Words(ta.NamedTuple):
 
 
 class ProfileStore:
-    __slots__ = ('_lock', '_index', '_chunks', '_free', '_next')
+    __slots__ = (
+        '_lock',
+        '_index',
+        '_chunks',
+        '_free',
+        '_next',
+    )
 
     def __init__(self) -> None:
         super().__init__()

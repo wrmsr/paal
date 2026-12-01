@@ -36,7 +36,11 @@ BIG_INT = 5
 _COMPACT_INT_LIMIT = 1 << 59
 
 # what a value that is not held as an object is, by how it is held
-_REP_TYPES: ta.Mapping[Rep, type] = {Rep.INT: int, Rep.FLOAT: float, Rep.BOOL: bool}
+_REP_TYPES: ta.Mapping[Rep, type] = {
+    Rep.INT: int,
+    Rep.FLOAT: float,
+    Rep.BOOL: bool,
+}
 
 
 def known_type(v: Value) -> type | None:

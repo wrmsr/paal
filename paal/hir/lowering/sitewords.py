@@ -19,7 +19,12 @@ _BLOCK_WORDS = 64
 
 
 class SiteWords:
-    __slots__ = ('_blocks', '_free', '_next', '_count')
+    __slots__ = (
+        '_blocks',
+        '_free',
+        '_next',
+        '_count',
+    )
 
     def __init__(self) -> None:
         super().__init__()

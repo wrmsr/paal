@@ -107,15 +107,32 @@ _SR_OPS: ta.Mapping[type[Intrinsic], str] = {
 
 # the steps of a recipe the slot-by-slot walk makes itself
 _STEPS: tuple[type[Intrinsic], ...] = (
-    *_SR_OPS, LoadLocal, Null, StoreLocal, CheckLocalBound, LeafCall, LeafCallTable, LeafCallInt, Identity,
+    *_SR_OPS,
+    LoadLocal,
+    Null,
+    StoreLocal,
+    CheckLocalBound,
+    LeafCall,
+    LeafCallTable,
+    LeafCallInt,
+    Identity,
     BoolFromInt,
 )
 
 # ... and the ones that mark an instruction with a shape of its own (a window of operands, a slot moved): each has
 # its rule below
 _SHAPES: tuple[type[Intrinsic], ...] = (
-    BuildContainer, CompareOp, UnpackSequence, CallFunctionEx, PushExcInfo, SetFunctionAttribute, LoadSpecial,
-    WithExceptStart, EndSend, EndAsyncFor, SwapOp,
+    BuildContainer,
+    CompareOp,
+    UnpackSequence,
+    CallFunctionEx,
+    PushExcInfo,
+    SetFunctionAttribute,
+    LoadSpecial,
+    WithExceptStart,
+    EndSend,
+    EndAsyncFor,
+    SwapOp,
 )
 
 

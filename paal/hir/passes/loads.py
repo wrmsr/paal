@@ -93,7 +93,13 @@ from .guards import is_non_clobbering
 ##
 
 
-_IMMUTABLE_LEN_KINDS = frozenset({tuple, str, bytes, frozenset, range})
+_IMMUTABLE_LEN_KINDS = frozenset({
+    tuple,
+    str,
+    bytes,
+    frozenset,
+    range,
+})
 
 # Non-clobbering ops that return a fresh owned REF (guaranteed alive until closed, released, stolen, or stored).
 _FRESH_OWNED_OPS = (

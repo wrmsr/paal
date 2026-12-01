@@ -157,7 +157,11 @@ _DISALLOWED_OPS: tuple[type[Op], ...] = (
     MakeGen1,
 )
 
-_FRAMELESS_BUILTINS: frozenset[str] = frozenset({'object_init', 'weakref_call', 'len'})
+_FRAMELESS_BUILTINS: frozenset[str] = frozenset({
+    'object_init',
+    'weakref_call',
+    'len',
+})
 
 
 def _is_viter_load_stack(blk: Block | None, op: LoadStack) -> bool:

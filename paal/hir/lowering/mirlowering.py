@@ -167,12 +167,29 @@ _LONG = _rt.get_long_layout()
 _FLOAT = _rt.get_float_layout()
 _TYPE = _rt.get_type_layout()
 
-_TY: ta.Mapping[Rep, Ty] = {Rep.REF: Ty.L, Rep.INT: Ty.L, Rep.FLOAT: Ty.D, Rep.BOOL: Ty.W}
+_TY: ta.Mapping[Rep, Ty] = {
+    Rep.REF: Ty.L,
+    Rep.INT: Ty.L,
+    Rep.FLOAT: Ty.D,
+    Rep.BOOL: Ty.W,
+}
 
 _INT_COMPARES: ta.Mapping[str, str] = {
-    'lt': 'csltl', 'le': 'cslel', 'eq': 'ceql', 'ne': 'cnel', 'gt': 'csgtl', 'ge': 'csgel'}
+    'lt': 'csltl',
+    'le': 'cslel',
+    'eq': 'ceql',
+    'ne': 'cnel',
+    'gt': 'csgtl',
+    'ge': 'csgel',
+}
 _FLOAT_COMPARES: ta.Mapping[str, str] = {
-    'lt': 'cltd', 'le': 'cled', 'eq': 'ceqd', 'ne': 'cned', 'gt': 'cgtd', 'ge': 'cged'}
+    'lt': 'cltd',
+    'le': 'cled',
+    'eq': 'ceqd',
+    'ne': 'cned',
+    'gt': 'cgtd',
+    'ge': 'cged',
+}
 
 # what Py_FatalError is told when an allocation fails where the code cannot go back (docs/74): a buffer that lives as
 # long as the process, since compiled code holds its address
@@ -206,7 +223,13 @@ if ta.TYPE_CHECKING:
     from ..profiling.store import ProfileStore
 
 
-_RECEIVER_MISS_OPS = frozenset(('LOAD_ATTR', 'STORE_ATTR', 'LOAD_SPECIAL', 'TO_BOOL', 'GET_YIELD_FROM_ITER'))
+_RECEIVER_MISS_OPS = frozenset({
+    'LOAD_ATTR',
+    'STORE_ATTR',
+    'LOAD_SPECIAL',
+    'TO_BOOL',
+    'GET_YIELD_FROM_ITER',
+})
 _OPERAND_MISS_ARITY: ta.Mapping[str, int] = {
     'BINARY_OP': 2,
     'COMPARE_OP': 2,
@@ -222,8 +245,19 @@ _OPERAND_MISS_ARITY: ta.Mapping[str, int] = {
 
 # the typed instructions that can leave to the interpreter through their frame state
 _CAN_LEAVE = (
-    UnboxInt, UnboxFloat, IntBinary, FloatBinary, GuardNoFrameObject, Release,
-    GuardType, GuardUnshadowed, LoadField, GuardFunction, BoolOf, GuardIs, GuardGlobal,
+    UnboxInt,
+    UnboxFloat,
+    IntBinary,
+    FloatBinary,
+    GuardNoFrameObject,
+    Release,
+    GuardType,
+    GuardUnshadowed,
+    LoadField,
+    GuardFunction,
+    BoolOf,
+    GuardIs,
+    GuardGlobal,
 )
 
 

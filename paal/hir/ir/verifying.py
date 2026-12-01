@@ -105,12 +105,29 @@ _ARG_REPS: ta.Mapping[type, tuple[Rep, ...]] = {
 }
 
 # the instructions that can leave to the interpreter, and so say with what frame
-_NUMBER_REPS = (Rep.INT, Rep.FLOAT)
+_NUMBER_REPS = (
+    Rep.INT,
+    Rep.FLOAT,
+)
 
 _NEEDS_STATE = (
-    AllocInstance, WeakrefNew, UnboxInt, UnboxFloat, IntBinary, Generic, GuardNoFrameObject, Release,
-    GuardType, GuardUnshadowed, LoadField, GuardFunction, BoolOf, GuardIs, GuardGlobal,
+    AllocInstance,
+    WeakrefNew,
+    UnboxInt,
+    UnboxFloat,
+    IntBinary,
+    Generic,
+    GuardNoFrameObject,
+    Release,
+    GuardType,
+    GuardUnshadowed,
+    LoadField,
+    GuardFunction,
+    BoolOf,
+    GuardIs,
+    GuardGlobal,
 )
+
 
 
 def verify(graph: Graph) -> None:

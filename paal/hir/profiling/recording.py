@@ -58,10 +58,20 @@ class Recording(ta.NamedTuple):
 
 
 _TYPED_CALL_NAMES: frozenset[str] = frozenset({
-    'abs', 'min', 'max', 'sqrt', 'ord', 'chr',
+    'abs',
+    'min',
+    'max',
+    'sqrt',
+    'ord',
+    'chr',
 })
 _TYPED_CALL_OBJS: tuple[object, ...] = (
-    builtins.abs, builtins.min, builtins.max, math.sqrt, builtins.ord, builtins.chr,
+    builtins.abs,
+    builtins.min,
+    builtins.max,
+    math.sqrt,
+    builtins.ord,
+    builtins.chr,
 )
 
 

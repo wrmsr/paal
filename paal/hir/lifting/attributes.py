@@ -69,7 +69,12 @@ from .tracking import is_definition
 # BINARY_OP's oparg for `x[i]` (NB_SUBSCR)
 _SUBSCR = 26
 _OBJECT_CLASS_DESCR = object.__dict__['__class__']
-_SPECIAL_NAMES: tuple[str, ...] = ('__enter__', '__exit__', '__aenter__', '__aexit__')
+_SPECIAL_NAMES: tuple[str, ...] = (
+    '__enter__',
+    '__exit__',
+    '__aenter__',
+    '__aexit__',
+)
 _METHOD_DESCRIPTOR_FLAG = 1 << 17  # Py_TPFLAGS_METHOD_DESCRIPTOR
 
 

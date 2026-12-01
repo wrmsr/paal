@@ -152,8 +152,20 @@ _NEVER_NONE_OPS = (
 
 # Ops that can release, steal, or overwrite a local slot in a block (invalidates local-span Box(Unbox(x)) reuse).
 _BOX_UNBOX_BARRIER = (
-    Close, Release, StoreLocal, SwapLocal, BuildTuple, BuildList, ListAppend, SetFuncAttr, StoreListInt, StoreDictItem,
-    VirtualSeqIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter,
+    Close,
+    Release,
+    StoreLocal,
+    SwapLocal,
+    BuildTuple,
+    BuildList,
+    ListAppend,
+    SetFuncAttr,
+    StoreListInt,
+    StoreDictItem,
+    VirtualSeqIter,
+    VirtualTupleIter,
+    VirtualEnumIter,
+    VirtualDictIter,
 )
 
 # Pure, side-effect-free, non-owning ops that can be removed when they have zero uses.

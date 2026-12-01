@@ -2,6 +2,7 @@ setuptools==84.2.1
 
 build==1.6.1
 wheel==0.48.0
+packaging==26.4
 
 pip==26.3
 
@@ -23,9 +24,15 @@ pytest-xdist==3.8.0
 ##
 
 
-omcore==0.0.74
-omdev==0.0.74
+omcore==0.0.75
+omdev==0.0.75
 
 ## Intentionally excluded to force pure-python codepaths
 # omcore[cext,mypyc,plus]
 # omdev[cext]
+
+
+##
+
+
+librt==0.17.0

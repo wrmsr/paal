@@ -155,11 +155,23 @@ from .guards import is_non_clobbering
 _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
 
 # Exact types whose every instance is immortal in CPython 3.14.
-_IMMORTAL_TYPES = (bool, type(None))
+_IMMORTAL_TYPES = (
+    bool,
+    type(None),
+)
 
 # Non-None built-in scalar types with no finalizer: storing one into a field/list/dict slot almost always overwrites
 # another scalar (or None/immortal), making its Release safe to mark `quiet=True` (cold path checks NO_FINALIZER).
-_SCALAR_NO_FIN = frozenset((int, float, str, bytes, bytearray, bool, complex, range))
+_SCALAR_NO_FIN = frozenset((
+    int,
+    float,
+    str,
+    bytes,
+    bytearray,
+    bool,
+    complex,
+    range,
+))
 
 # Ops that ALWAYS borrow their REF args (never steal, close, or run Python on them).
 _BORROWING_OPS = (

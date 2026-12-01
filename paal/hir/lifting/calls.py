@@ -115,7 +115,17 @@ _GETATTR_ML = ctypes.c_void_p.from_address(id(builtins.getattr) + _OBJ.cfunction
 BUILTIN_KINDS = frozenset({'len', 'bool1', 'weakref_new', 'weakref_call', 'object_init'})
 
 # instructions whose value is never the NULL a self slot holds when there is no self
-_NEVER_NULL = (Const, LoadLocal, LoadField, LoadTupleItem, Dup, MaterializeLocal, ReadGlobal, TypeOf, Call)
+_NEVER_NULL = (
+    Const,
+    LoadLocal,
+    LoadField,
+    LoadTupleItem,
+    Dup,
+    MaterializeLocal,
+    ReadGlobal,
+    TypeOf,
+    Call,
+)
 
 # the C calling conventions called directly, and the argument count each takes (None: any, up to the vector's size)
 _C_ARGS_MAX = 8
@@ -156,7 +166,15 @@ def _abc_or_sga_kind(asked: object) -> tuple[str, type] | None:
 
 # built-in container types whose length is one load (or a pure C call for deque)
 _LENGTHS: frozenset[type] = frozenset({
-    list, tuple, str, bytes, bytearray, dict, set, frozenset, collections.deque,
+    list,
+    tuple,
+    str,
+    bytes,
+    bytearray,
+    dict,
+    set,
+    frozenset,
+    collections.deque,
 })
 
 _cjson: ta.Any
@@ -172,23 +190,78 @@ _JSON_ENCODE_STR: frozenset[object] = frozenset(
     ) if fn is not None
 )
 _STR_ZERO_ARG: frozenset[object] = frozenset({
-    str.lower, str.upper, str.isalpha, str.isdigit, str.isalnum,
-    str.isspace, str.islower, str.isupper, str.isascii,
+    str.lower,
+    str.upper,
+    str.isalpha,
+    str.isdigit,
+    str.isalnum,
+    str.isspace,
+    str.islower,
+    str.isupper,
+    str.isascii,
 })
-_STR_STRIP: frozenset[object] = frozenset({str.strip, str.lstrip, str.rstrip})
+_STR_STRIP: frozenset[object] = frozenset({
+    str.strip,
+    str.lstrip,
+    str.rstrip,
+})
 _STR_SEARCH: frozenset[object] = frozenset({
-    str.startswith, str.endswith, str.find, str.rfind, str.index, str.rindex, str.count,
+    str.startswith,
+    str.endswith,
+    str.find,
+    str.rfind,
+    str.index,
+    str.rindex,
+    str.count,
 })
-_STR_SPLIT: frozenset[object] = frozenset({str.split, str.rsplit})
-_STR_ONE_STR: frozenset[object] = frozenset({str.removeprefix, str.removesuffix, str.partition, str.rpartition})
-_BYTES_ZERO_ARG: frozenset[object] = frozenset({bytes.lower, bytes.upper})
-_BYTES_STRIP: frozenset[object] = frozenset({bytes.strip, bytes.lstrip, bytes.rstrip})
-_BYTES_SEARCH: frozenset[object] = frozenset({bytes.startswith, bytes.endswith, bytes.find, bytes.rfind})
-_DICT_ZERO_ARG: frozenset[object] = frozenset({dict.keys, dict.values, dict.items, dict.copy})
-_RE_PATTERN_MATCH: frozenset[object] = frozenset({re.Pattern.match, re.Pattern.search})
-_RE_MATCH_POS: frozenset[object] = frozenset({re.Match.end, re.Match.start, re.Match.span})
+_STR_SPLIT: frozenset[object] = frozenset({
+    str.split,
+    str.rsplit,
+})
+_STR_ONE_STR: frozenset[object] = frozenset({
+    str.removeprefix,
+    str.removesuffix,
+    str.partition,
+    str.rpartition,
+})
+_BYTES_ZERO_ARG: frozenset[object] = frozenset({
+    bytes.lower,
+    bytes.upper,
+})
+_BYTES_STRIP: frozenset[object] = frozenset({
+    bytes.strip,
+    bytes.lstrip,
+    bytes.rstrip,
+})
+_BYTES_SEARCH: frozenset[object] = frozenset({
+    bytes.startswith,
+    bytes.endswith,
+    bytes.find,
+    bytes.rfind,
+})
+_DICT_ZERO_ARG: frozenset[object] = frozenset({
+    dict.keys,
+    dict.values,
+    dict.items,
+    dict.copy,
+})
+_RE_PATTERN_MATCH: frozenset[object] = frozenset({
+    re.Pattern.match,
+    re.Pattern.search,
+})
+_RE_MATCH_POS: frozenset[object] = frozenset({
+    re.Match.end,
+    re.Match.start,
+    re.Match.span,
+})
 _NONE_TYPE = type(None)
-_IDENTITY_CTORS: frozenset[type] = frozenset({str, int, float, bytes, tuple})
+_IDENTITY_CTORS: frozenset[type] = frozenset({
+    str,
+    int,
+    float,
+    bytes,
+    tuple,
+})
 _abc_inited = False
 
 
@@ -200,13 +273,37 @@ def _ensure_abc_setup() -> None:
 
 
 _STR_BOOL_ZERO: frozenset[object] = frozenset({
-    str.isalpha, str.isdigit, str.isalnum, str.isspace, str.islower, str.isupper, str.isascii,
+    str.isalpha,
+    str.isdigit,
+    str.isalnum,
+    str.isspace,
+    str.islower,
+    str.isupper,
+    str.isascii,
 })
-_STR_STR_ZERO: frozenset[object] = frozenset({str.lower, str.upper})
-_STR_BOOL_SEARCH: frozenset[object] = frozenset({str.startswith, str.endswith})
-_STR_INT_SEARCH: frozenset[object] = frozenset({str.find, str.rfind, str.index, str.rindex, str.count})
-_BYTES_BOOL_SEARCH: frozenset[object] = frozenset({bytes.startswith, bytes.endswith})
-_BYTES_INT_SEARCH: frozenset[object] = frozenset({bytes.find, bytes.rfind})
+_STR_STR_ZERO: frozenset[object] = frozenset({
+    str.lower,
+    str.upper,
+})
+_STR_BOOL_SEARCH: frozenset[object] = frozenset({
+    str.startswith,
+    str.endswith,
+})
+_STR_INT_SEARCH: frozenset[object] = frozenset({
+    str.find,
+    str.rfind,
+    str.index,
+    str.rindex,
+    str.count,
+})
+_BYTES_BOOL_SEARCH: frozenset[object] = frozenset({
+    bytes.startswith,
+    bytes.endswith,
+})
+_BYTES_INT_SEARCH: frozenset[object] = frozenset({
+    bytes.find,
+    bytes.rfind,
+})
 
 
 _CO_CORO_SYNC_MASK = 0x2AF  # CO_OPTIMIZED | CO_NEWLOCALS | CO_VARARGS | CO_VARKEYWORDS | CO_GEN/CORO/ASYNC_GEN

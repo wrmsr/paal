@@ -298,7 +298,12 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     Record,
 })
 
-_NON_CLOBBERING_TERMS = (Jump, Branch, Return, Leave)
+_NON_CLOBBERING_TERMS = (
+    Jump,
+    Branch,
+    Return,
+    Leave,
+)
 NON_CLOBBERING_TERMS = _NON_CLOBBERING_TERMS
 
 _GuardKey: ta.TypeAlias = tuple[ta.Any, ...]

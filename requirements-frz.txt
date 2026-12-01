@@ -4,13 +4,13 @@ execnet==2.1.2
 flake8==7.5.0
 Flake8-pyproject==1.2.4
 iniconfig==2.3.1
-librt==0.16.0
+librt==0.17.0
 mccabe==0.7.0
 mypy==2.4.1
 mypy_extensions==1.2.0
-omcore==0.0.74
-omdev==0.0.74
-packaging==26.3
+omcore==0.0.75
+omdev==0.0.75
+packaging==26.4
 pathspec==1.1.1
 pluggy==1.7.0
 pycodestyle==2.15.0

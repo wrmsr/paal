@@ -44,7 +44,11 @@ _OBJ = object_layout()
 _LL = _rt.get_ll_layout()
 
 # what a loop was seen made over (the lifter's reading of the profile) -> the paths in line for it
-KINDS: ta.Mapping[type, str] = {list: 'list', tuple: 'tuple', range: 'range'}
+KINDS: ta.Mapping[type, str] = {
+    list: 'list',
+    tuple: 'tuple',
+    range: 'range',
+}
 
 
 class Step(ta.NamedTuple):

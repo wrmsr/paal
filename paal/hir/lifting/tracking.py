@@ -42,7 +42,18 @@ Local: ta.TypeAlias = Value | Unbound | Safe | None  # None: not known - the fra
 NUMBERS = (Rep.INT, Rep.FLOAT)
 
 # whose values are released without running anything (no weakref support, no arbitrary-object fields)
-NO_FINALIZER = (int, float, bool, str, bytes, bytearray, complex, type(None), range, type(iter(range(0))))
+NO_FINALIZER = (
+    int,
+    float,
+    bool,
+    str,
+    bytes,
+    bytearray,
+    complex,
+    type(None),
+    range,
+    type(iter(range(0))),
+)
 
 
 def is_pending(v: Local) -> bool:
@@ -191,10 +202,28 @@ _CMETHOD_TYPE: type = type(re.compile('').match)
 # static C builtin types that are immutable (Py_TPFLAGS_IMMUTABLETYPE) and non-heap: neither `__class__` on any
 # instance nor the class's own dict/version tag can ever change during the process's life.
 IMMUTABLE_TYPES = frozenset({
-    int, float, bool, str, bytes, bytearray, complex, type(None),
-    list, tuple, dict, set, frozenset, range, slice,
-    weakref.ref, types.FunctionType, types.MethodType, types.BuiltinFunctionType,
-    types.MethodDescriptorType, types.WrapperDescriptorType, _CMETHOD_TYPE,
+    int,
+    float,
+    bool,
+    str,
+    bytes,
+    bytearray,
+    complex,
+    type(None),
+    list,
+    tuple,
+    dict,
+    set,
+    frozenset,
+    range,
+    slice,
+    weakref.ref,
+    types.FunctionType,
+    types.MethodType,
+    types.BuiltinFunctionType,
+    types.MethodDescriptorType,
+    types.WrapperDescriptorType,
+    _CMETHOD_TYPE,
 })
 
 # the types an object of which is of that type for good: `__class__` cannot be assigned

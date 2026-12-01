@@ -205,10 +205,32 @@ _PROVES_NON_NULL_ARG0 = (
     VirtualDictIter,
 )
 
-_VIRTUAL_ITERS = (VirtualSeqIter, VirtualRangeIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter)
-_LIST_MUT_OPS = (ListAppend, ListExtend, StoreListInt, StoreListSlice, ListReversePrefix, CallC)
-_DICT_MUT_OPS = (StoreDictItem, DictPop, SetFuncAttr, CallC)
-_SET_MUT_OPS = (SetAdd, SetDiscard, CallC)
+_VIRTUAL_ITERS = (
+    VirtualSeqIter,
+    VirtualRangeIter,
+    VirtualTupleIter,
+    VirtualEnumIter,
+    VirtualDictIter,
+)
+_LIST_MUT_OPS = (
+    ListAppend,
+    ListExtend,
+    StoreListInt,
+    StoreListSlice,
+    ListReversePrefix,
+    CallC,
+)
+_DICT_MUT_OPS = (
+    StoreDictItem,
+    DictPop,
+    SetFuncAttr,
+    CallC,
+)
+_SET_MUT_OPS = (
+    SetAdd,
+    SetDiscard,
+    CallC,
+)
 _CELL_REF = object_layout().cell_ref_offset
 
 
