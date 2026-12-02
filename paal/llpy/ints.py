@@ -532,6 +532,7 @@ def paal_int_bitop(kind: i32, a: ptr, b: ptr) -> ptr:
 @mir_fn
 def ll_unbox_int_wide(obj: ptr) -> i64:
     """Cold 2-digit PyLong unbox for `UnboxInt`; returns `INT64_MIN` if outside `[-2**59, 2**59 - 1]`."""
+
     v = PyLong(obj)
     tag: u64 = v.lv_tag
     if tag >= u64(LONG_THREE_DIGIT_LIMIT):
@@ -547,6 +548,7 @@ def ll_unbox_int_wide(obj: ptr) -> i64:
 @mir_fn
 def ll_unbox_number_wide(obj: ptr) -> f64:
     """Cold 2-digit PyLong -> f64 unbox for `UnboxNumber`; returns `NaN` if > 2 digits."""
+
     v = PyLong(obj)
     tag: u64 = v.lv_tag
     if tag >= u64(LONG_THREE_DIGIT_LIMIT):
@@ -559,6 +561,7 @@ def ll_unbox_number_wide(obj: ptr) -> f64:
 @mir_fn
 def ll_mul_s59_checked(a: i64, b: i64) -> i64:
     """Cold checked `a * b` for 59-bit `IntBinary(mul)`; returns `INT64_MIN` on overflow."""
+
     if b == 0:
         return 0
     res: i64 = a * b

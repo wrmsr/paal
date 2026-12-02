@@ -553,6 +553,7 @@ def test_migrated_helpers_removed_from_rt() -> None:
 
 def test_emit_inline_label_prefix_collision_free() -> None:
     """Two `emit_inline` calls with prefixes `k8` and `k81` must never produce duplicate block names."""
+
     from ...cpy.pipeline import legalize  # noqa: PLC0415
     from ...mir.backend import assemble  # noqa: PLC0415
     from ...mir.builder import FunctionBuilder  # noqa: PLC0415
@@ -586,6 +587,7 @@ def test_emit_inline_label_prefix_collision_free() -> None:
 
 def test_wave5_typechecks_and_calls_stubs() -> None:
     """Direct ABI + edge-case tests for Wave 5 `paal/llpy/typechecks.py` stubs (plain, ABC, SGA, custom `__class__`)."""
+
     import abc  # noqa: PLC0415
     import collections.abc  # noqa: PLC0415
     import typing as ta  # noqa: PLC0415
