@@ -40,7 +40,7 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
     field,
 
     _fields_in_init_order,  # noqa
-    _FuncBuilder as _FuncBuilder_,  # noqa
+    _make_annotate_function,  # noqa
     _is_kw_only,  # noqa
     _is_type,  # noqa
     _get_field,  # noqa
@@ -118,8 +118,109 @@ def _tuple_str(obj_name, fields):
     return f'({", ".join([f"{obj_name}.{f.name}" for f in fields])},)'
 
 
-class _FuncBuilder(_FuncBuilder_):
-    pass
+class _FuncBuilder:
+    def __init__(self, globals):  # noqa
+        self.names = []
+        self.src = []
+        self.globals = globals
+        self.locals = {}
+        self.overwrite_errors = {}
+        self.unconditional_adds = {}
+        self.method_annotations = {}
+
+    def add_fn(
+            self,
+            name,
+            args,
+            body,
+            *,
+            locals=None,  # noqa
+            return_type=MISSING,
+            overwrite_error=False,
+            unconditional_add=False,
+            decorator=None,
+            annotation_fields=None,
+    ):
+        if locals is not None:
+            self.locals.update(locals)
+
+        # Keep track if this method is allowed to be overwritten if it already exists in the class.  The error is
+        # method-specific, so keep it with the name.  We'll use this when we generate all of the functions in the
+        # add_fns_to_class call.  overwrite_error is either True, in which case we'll raise an error, or it's a string,
+        # in which case we'll raise an error and append this string.
+        if overwrite_error:
+            self.overwrite_errors[name] = overwrite_error
+
+        # Should this function always overwrite anything that's already in the class?  The default is to not overwrite a
+        # function that already exists.
+        if unconditional_add:
+            self.unconditional_adds[name] = True
+
+        self.names.append(name)
+
+        if annotation_fields is not None:
+            self.method_annotations[name] = (annotation_fields, return_type)
+
+        args = ','.join(args)
+        body = '\n'.join(body)
+
+        # Compute the text of the entire function, add it to the text we're generating.
+        self.src.append(f'{f' {decorator}\n' if decorator else ''} def {name}({args}):\n{body}')
+
+    def add_fns_to_class(self, cls):
+        # The source to all of the functions we're generating.
+        fns_src = '\n'.join(self.src)
+
+        # The locals they use.
+        local_vars = ','.join(self.locals.keys())
+
+        # The names of all of the functions, used for the return value of the outer function.  Need to handle the
+        # 0-tuple specially.
+        if len(self.names) == 0:
+            return_names = '()'
+        else:
+            return_names = f'({",".join(self.names)},)'
+
+        # txt is the entire function we're going to execute, including the bodies of the functions we're defining.
+        # Here's a greatly simplified version:
+        # def __create_fn__():
+        #  def __init__(self, x, y):
+        #   self.x = x
+        #   self.y = y
+        #  @recursive_repr
+        #  def __repr__(self):
+        #   return f"cls(x={self.x!r},y={self.y!r})"
+        # return __init__,__repr__
+
+        txt = f'def __create_fn__({local_vars}):\n{fns_src}\n return {return_names}'
+        ns: dict[str, ta.Any] = {}
+        exec(txt, self.globals, ns)
+        fns = ns['__create_fn__'](**self.locals)
+
+        # Now that we've generated the functions, assign them into cls.
+        for name, fn in zip(self.names, fns):
+            fn.__qualname__ = f'{cls.__qualname__}.{fn.__name__}'
+
+            try:
+                annotation_fields, return_type = self.method_annotations[name]
+            except KeyError:
+                pass
+            else:
+                annotate_fn = _make_annotate_function(cls, name, annotation_fields, return_type)
+                fn.__annotate__ = annotate_fn
+
+            if self.unconditional_adds.get(name, False):
+                setattr(cls, name, fn)
+            else:
+                already_exists = _set_new_attribute(cls, name, fn)
+
+                # See if it's an error to overwrite this particular function.
+                if already_exists and (msg_extra := self.overwrite_errors.get(name)):
+                    error_msg = (f'Cannot overwrite attribute {fn.__name__} in class {cls.__name__}')
+                    if msg_extra is not True:
+                        error_msg = f'{error_msg} {msg_extra}'
+
+                    raise TypeError(error_msg)
 
 
 class _ClassProcessor:
