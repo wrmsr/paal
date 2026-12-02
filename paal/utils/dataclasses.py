@@ -44,7 +44,7 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
     _is_type,  # noqa
     _get_field,  # noqa
     _set_new_attribute,  # noqa
-    _hash_add as _hash_add_,  # noqa
+    _hash_add,  # noqa
     _hash_action,  # noqa
     _add_slots,  # noqa
 
@@ -116,469 +116,464 @@ def _tuple_str(obj_name, fields):
     return f'({", ".join([f"{obj_name}.{f.name}" for f in fields])},)'
 
 
-def _field_assign(
-        frozen,
-        name,
-        value,
-        self_name,
-):
-    # If we're a frozen class, then assign to our fields in __init__ via object.__setattr__.  Otherwise, just use a
-    # simple assignment.
-    #
-    # self_name is what "self" is called in this function: don't hard-code "self", since that might be a field name.
-    if frozen:
-        return f'  __dataclass_builtins_object__.__setattr__({self_name}, {name!r}, {value})'
-    return f'  {self_name}.{name} = {value}'
-
-
-def _field_init(
-        f,
-        frozen,
-        fn_globals,  # noqa
-        self_name,
-        slots,
-):
-    # Return the text of the line in the body of __init__ that will initialize this field.
-
-    default_name = f'__dataclass_dflt_{f.name}__'
-    if f.default_factory is not MISSING:
-        if f.init:
-            # This field has a default factory.  If a parameter is given, use it.  If not, call the factory.
-            fn_globals[default_name] = f.default_factory
-            value = (
-                f'{default_name}() '
-                f'if {f.name} is __dataclass_HAS_DEFAULT_FACTORY__ '
-                f'else {f.name}'
-            )
-        else:
-            # This is a field that's not in the __init__ params, but has a default factory function.  It needs to be
-            # initialized here by calling the factory function, because there's no other way to initialize it.
-
-            # For a field initialized with a default=defaultvalue, the class dict just has the default value
-            # (cls.fieldname=defaultvalue).  But that won't work for a default factory, the factory must be called in
-            # __init__ and we must assign that to self.fieldname.  We can't fall back to the class dict's value, both
-            # because it's not set, and because it might be different per-class (which, after all, is why we have a
-            # factory function!).
-
-            fn_globals[default_name] = f.default_factory
-            value = f'{default_name}()'
-    else:
-        # No default factory.
-        if f.init:
-            if f.default is MISSING:
-                # There's no default, just do an assignment.
-                value = f.name
-            elif f.default is not MISSING:
-                fn_globals[default_name] = f.default
-                value = f.name
-        else:
-            # If the class has slots, then initialize this field.
-            if slots and f.default is not MISSING:
-                fn_globals[default_name] = f.default
-                value = default_name
-            else:
-                # This field does not need initialization: reading from it will just use the class attribute that
-                # contains the default. Signify that to the caller by returning None.
-                return None
-
-    # Only test this now, so that we can create variables for the default.  However, return None to signify that we're
-    # not going to actually do the assignment statement for InitVars.
-    if f._field_type is _FIELD_INITVAR:
-        return None
-
-    # Now, actually generate the field assignment.
-    return _field_assign(frozen, f.name, value, self_name)
-
-
-def _init_param(f):
-    # Return the __init__ parameter string for this field.  For example, the equivalent of 'x:int=3' (except instead of
-    # 'int', reference a variable set to int, and instead of '3', reference a variable set to 3).
-    if f.default is MISSING and f.default_factory is MISSING:
-        # There's no default, and no default_factory, just output the variable name and type.
-        default = ''
-    elif f.default is not MISSING:
-        # There's a default, this will be the name that's used to look it up.
-        default = f'=__dataclass_dflt_{f.name}__'
-    elif f.default_factory is not MISSING:
-        # There's a factory function.  Set a marker.
-        default = '=__dataclass_HAS_DEFAULT_FACTORY__'
-    return f'{f.name}{default}'
-
-
-def _init_fn(
-        fields,
-        std_fields,
-        kw_only_fields,
-        frozen,
-        has_post_init,
-        self_name,
-        func_builder,
-        slots,
-):
-    # fields contains both real fields and InitVar pseudo-fields.
-
-    # Make sure we don't have fields without defaults following fields with defaults.  This actually would be caught
-    # when exec-ing the function source code, but catching it here gives a better error message, and future-proofs us in
-    # case we build up the function using ast.
-
-    seen_default = None
-    for f in std_fields:
-        # Only consider the non-kw-only fields in the __init__ call.
-        if f.init:
-            if not (f.default is MISSING and f.default_factory is MISSING):
-                seen_default = f
-            elif seen_default:
-                raise TypeError(f'non-default argument {f.name!r} follows default argument {seen_default.name!r}')
-
-    annotation_fields = [f.name for f in fields if f.init]
-
-    fn_locals = {
-        '__dataclass_HAS_DEFAULT_FACTORY__': _HAS_DEFAULT_FACTORY,
-        '__dataclass_builtins_object__': object,
-    }
-
-    body_lines = []
-    for f in fields:
-        line = _field_init(f, frozen, fn_locals, self_name, slots)
-        # line is None means that this field doesn't require initialization (it's a pseudo-field).  Just skip it.
-        if line:
-            body_lines.append(line)
-
-    # Does this class have a post-init function?
-    if has_post_init:
-        params_str = ','.join(f.name for f in fields
-                              if f._field_type is _FIELD_INITVAR)
-        body_lines.append(f'  {self_name}.{_POST_INIT_NAME}({params_str})')
-
-    # If no body lines, use 'pass'.
-    if not body_lines:
-        body_lines = ['  pass']
-
-    _init_params = [_init_param(f) for f in std_fields]
-    if kw_only_fields:
-        # Add the keyword-only args.  Because the * can only be added if there's at least one keyword-only arg, there
-        # needs to be a test here (instead of just concatenating the lists together).
-        _init_params += ['*']
-        _init_params += [_init_param(f) for f in kw_only_fields]
-    func_builder.add_fn(
-        '__init__',
-        [self_name, *_init_params],
-        body_lines,
-        locals=fn_locals,
-        return_type=None,
-        annotation_fields=annotation_fields
-    )
-
-
-def _frozen_set_del_attr(cls, fields, func_builder):
-    fn_locals = {
-        '__class__': cls,
-        'FrozenInstanceError': FrozenInstanceError,
-    }
-    condition = 'type(self) is __class__'
-    if fields:
-        condition += ' or name in {' + ', '.join(repr(f.name) for f in fields) + '}'
-
-    func_builder.add_fn(
-        '__setattr__',
-        ('self', 'name', 'value'),
-        [
-            f'  if {condition}:',
-            '   raise FrozenInstanceError(f"cannot assign to field {name!r}")',
-            f'  super(__class__, self).__setattr__(name, value)',
-        ],
-        locals=fn_locals,
-        overwrite_error=True,
-    )
-    func_builder.add_fn(
-        '__delattr__',
-        ('self', 'name'),
-        [
-            f'  if {condition}:',
-            '   raise FrozenInstanceError(f"cannot delete field {name!r}")',
-            f'  super(__class__, self).__delattr__(name)',
-        ],
-        locals=fn_locals,
-        overwrite_error=True,
-    )
-
-
-def _hash_add(cls, fields, func_builder):
-    flds = [f for f in fields if (f.compare if f.hash is None else f.hash)]
-    self_tuple = _tuple_str('self', flds)
-    func_builder.add_fn(
-        '__hash__',
-        ('self',),
-        [f'  return hash({self_tuple})'],
-        unconditional_add=True,
-    )
-
-
 class _FuncBuilder(_FuncBuilder_):
     pass
 
 
-def _process_class(
-        cls,
-        init,
-        repr,  # noqa
-        eq,
-        order,
-        unsafe_hash,
-        frozen,
-        match_args,
-        kw_only,
-        slots,
-        weakref_slot,
-):
-    # Now that dicts retain insertion order, there's no reason to use an ordered dict. I am leveraging that ordering
-    # here, because derived class fields overwrite base class fields, but the order is defined by the base class, which
-    # is found first.
-    fields = {}
+class _ClassProcessor:
+    def __init__(
+            self,
+            cls: type,
+            params: _DataclassParams,
+    ) -> None:
+        super().__init__()
 
-    if cls.__module__ in sys.modules:
-        fn_globals = sys.modules[cls.__module__].__dict__
-    else:
-        # Theoretically this can happen if someone writes a custom string to cls.__module__. In which case such
-        # dataclass won't be fully introspectable (w.r.t. typing.get_type_hints) but will still function correctly.
-        fn_globals = {}
+        self._cls = cls
+        self._params = params
 
-    setattr(
-        cls,
-        _PARAMS,
-        _DataclassParams(
-            init,
-            repr,
-            eq,
-            order,
-            unsafe_hash,
+    def _field_assign(
+            self,
             frozen,
-            match_args,
-            kw_only,
+            name,
+            value,
+            self_name,
+    ):
+        # If we're a frozen class, then assign to our fields in __init__ via object.__setattr__.  Otherwise, just use a
+        # simple assignment.
+        #
+        # self_name is what "self" is called in this function: don't hard-code "self", since that might be a field name.
+        if frozen:
+            return f'  __dataclass_builtins_object__.__setattr__({self_name}, {name!r}, {value})'
+        return f'  {self_name}.{name} = {value}'
+
+    def _field_init(
+            self,
+            f,
+            frozen,
+            fn_globals,  # noqa
+            self_name,
             slots,
-            weakref_slot,
-        ),
-    )
+    ):
+        # Return the text of the line in the body of __init__ that will initialize this field.
 
-    # Find our base classes in reverse MRO order, and exclude ourselves. In reversed order so that more derived classes
-    # override earlier field definitions in base classes. As long as we're iterating over them, see if all or any of
-    # them are frozen.
-    any_frozen_base = False
-    # By default `all_frozen_bases` is `None` to represent a case, where some dataclasses does not have any bases with
-    # `_FIELDS`
-    all_frozen_bases = None
-    has_dataclass_bases = False
-    for b in cls.__mro__[-1:0:-1]:
-        # Only process classes that have been processed by our decorator. That is, they have a _FIELDS attribute.
-        base_fields = getattr(b, _FIELDS, None)
-        if base_fields is not None:
-            has_dataclass_bases = True
-            for f in base_fields.values():
-                fields[f.name] = f
-            if all_frozen_bases is None:
-                all_frozen_bases = True
-            current_frozen = getattr(b, _PARAMS).frozen
-            all_frozen_bases = all_frozen_bases and current_frozen
-            any_frozen_base = any_frozen_base or current_frozen
-
-    # Annotations defined specifically in this class (not in base classes).
-    #
-    # Fields are found from cls_annotations, which is guaranteed to be ordered. Default values are from class
-    # attributes, if a field has a default. If the default value is a Field(), then it contains additional info beyond
-    # (and possibly including) the actual default value. Pseudo-fields ClassVars and InitVars are included, despite the
-    # fact that they're not real fields. That's dealt with later.
-    cls_annotations = annotationlib.get_annotations(cls, format=annotationlib.Format.FORWARDREF)
-
-    # Now find fields in our class. While doing so, validate some things, and set the default values (as class
-    # attributes) where we can.
-    cls_fields = []
-    # Get a reference to this module for the _is_kw_only() test.
-    kw_only_seen = False
-    dataclasses = sys.modules[__name__]
-    for name, ty in cls_annotations.items():
-        # See if this is a marker to change the value of kw_only.
-        if (
-                _is_kw_only(ty, dataclasses) or
-                (isinstance(ty, str) and _is_type(ty, cls, dataclasses, dataclasses.KW_ONLY, _is_kw_only))
-        ):
-            # Switch the default to kw_only=True, and ignore this annotation: it's not a real field.
-            if kw_only_seen:
-                raise TypeError(f'{name!r} is KW_ONLY, but KW_ONLY has already been specified')
-            kw_only_seen = True
-            kw_only = True
-        else:
-            # Otherwise it's a field of some type.
-            cls_fields.append(_get_field(cls, name, ty, kw_only))
-
-    for f in cls_fields:
-        fields[f.name] = f
-
-        # If the class attribute (which is the default value for this field) exists and is of type 'Field', replace it
-        # with the real default. This is so that normal class introspection sees a real default value, not a Field.
-        if isinstance(getattr(cls, f.name, None), Field):
-            if f.default is MISSING:
-                # If there's no default, delete the class attribute. This happens if we specify field(repr=False), for
-                # example (that is, we specified a field object, but no default value). Also if we're using a default
-                # factory. The class attribute should not be set at all in the post-processed class.
-                delattr(cls, f.name)
+        default_name = f'__dataclass_dflt_{f.name}__'
+        if f.default_factory is not MISSING:
+            if f.init:
+                # This field has a default factory.  If a parameter is given, use it.  If not, call the factory.
+                fn_globals[default_name] = f.default_factory
+                value = (
+                    f'{default_name}() '
+                    f'if {f.name} is __dataclass_HAS_DEFAULT_FACTORY__ '
+                    f'else {f.name}'
+                )
             else:
-                setattr(cls, f.name, f.default)
+                # This is a field that's not in the __init__ params, but has a default factory function.  It needs to be
+                # initialized here by calling the factory function, because there's no other way to initialize it.
 
-    # Do we have any Field members that don't also have annotations?
-    for name, value in cls.__dict__.items():
-        if isinstance(value, Field) and name not in cls_annotations:
-            raise TypeError(f'{name!r} is a field but has no type annotation')
+                # For a field initialized with a default=defaultvalue, the class dict just has the default value
+                # (cls.fieldname=defaultvalue).  But that won't work for a default factory, the factory must be called
+                # in __init__ and we must assign that to self.fieldname.  We can't fall back to the class dict's value,
+                # both because it's not set, and because it might be different per-class (which, after all, is why we
+                # have a factory function!).
 
-    # Check rules that apply if we are derived from any dataclasses.
-    if has_dataclass_bases:
-        # Raise an exception if any of our bases are frozen, but we're not.
-        if any_frozen_base and not frozen:
-            raise TypeError('cannot inherit non-frozen dataclass from a frozen one')
+                fn_globals[default_name] = f.default_factory
+                value = f'{default_name}()'
+        else:
+            # No default factory.
+            if f.init:
+                if f.default is MISSING:
+                    # There's no default, just do an assignment.
+                    value = f.name
+                elif f.default is not MISSING:
+                    fn_globals[default_name] = f.default
+                    value = f.name
+            else:
+                # If the class has slots, then initialize this field.
+                if slots and f.default is not MISSING:
+                    fn_globals[default_name] = f.default
+                    value = default_name
+                else:
+                    # This field does not need initialization: reading from it will just use the class attribute that
+                    # contains the default. Signify that to the caller by returning None.
+                    return None
 
-        # Raise an exception if we're frozen, but none of our bases are.
-        if all_frozen_bases is False and frozen:
-            raise TypeError('cannot inherit frozen dataclass from a non-frozen one')
+        # Only test this now, so that we can create variables for the default.  However, return None to signify that
+        # we're not going to actually do the assignment statement for InitVars.
+        if f._field_type is _FIELD_INITVAR:
+            return None
 
-    # Remember all of the fields on our class (including bases). This also marks this class as being a dataclass.
-    setattr(cls, _FIELDS, fields)
+        # Now, actually generate the field assignment.
+        return self._field_assign(frozen, f.name, value, self_name)
 
-    # Was this class defined with an explicit __hash__? Note that if __eq__ is defined in this class, then python will
-    # automatically set __hash__ to None. This is a heuristic, as it's possible that such a __hash__ == None was not
-    # auto-generated, but it's close enough.
-    class_hash = cls.__dict__.get('__hash__', MISSING)
-    has_explicit_hash = not (class_hash is MISSING or (class_hash is None and '__eq__' in cls.__dict__))
+    def _init_param(self, f):
+        # Return the __init__ parameter string for this field.  For example, the equivalent of 'x:int=3' (except instead
+        # of 'int', reference a variable set to int, and instead of '3', reference a variable set to 3).
+        if f.default is MISSING and f.default_factory is MISSING:
+            # There's no default, and no default_factory, just output the variable name and type.
+            default = ''
+        elif f.default is not MISSING:
+            # There's a default, this will be the name that's used to look it up.
+            default = f'=__dataclass_dflt_{f.name}__'
+        elif f.default_factory is not MISSING:
+            # There's a factory function.  Set a marker.
+            default = '=__dataclass_HAS_DEFAULT_FACTORY__'
+        return f'{f.name}{default}'
 
-    # If we're generating ordering methods, we must be generating the
-    # eq methods.
-    if order and not eq:
-        raise ValueError('eq must be true if order is true')
-
-    # Include InitVars and regular fields (so, not ClassVars). This is initialized here, outside of the "if init:" test,
-    # because std_init_fields is used with match_args, below.
-    all_init_fields = [f for f in fields.values() if f._field_type in (_FIELD, _FIELD_INITVAR)]
-    (std_init_fields, kw_only_init_fields) = _fields_in_init_order(all_init_fields)
-
-    func_builder = _FuncBuilder(fn_globals)
-
-    if init:
-        # Does this class have a post-init function?
-        has_post_init = hasattr(cls, _POST_INIT_NAME)
-
-        _init_fn(
-            all_init_fields,
-            std_init_fields,
-            kw_only_init_fields,
+    def _init_fn(
+            self,
+            fields,
+            std_fields,
+            kw_only_fields,
             frozen,
             has_post_init,
-            # The name to use for the "self" param in __init__. Use "self" if possible.
-            '__dataclass_self__' if 'self' in fields else 'self',
+            self_name,
             func_builder,
             slots,
-        )
+    ):
+        # fields contains both real fields and InitVar pseudo-fields.
 
-    _set_new_attribute(cls, '__replace__', _replace)
+        # Make sure we don't have fields without defaults following fields with defaults.  This actually would be caught
+        # when exec-ing the function source code, but catching it here gives a better error message, and future-proofs
+        # us in case we build up the function using ast.
 
-    # Get the fields as a list, and include only real fields. This is used in all of the following methods.
-    field_list = [f for f in fields.values() if f._field_type is _FIELD]
+        seen_default = None
+        for f in std_fields:
+            # Only consider the non-kw-only fields in the __init__ call.
+            if f.init:
+                if not (f.default is MISSING and f.default_factory is MISSING):
+                    seen_default = f
+                elif seen_default:
+                    raise TypeError(f'non-default argument {f.name!r} follows default argument {seen_default.name!r}')
 
-    if repr:
-        flds = [f for f in field_list if f.repr]
+        annotation_fields = [f.name for f in fields if f.init]
+
+        fn_locals = {
+            '__dataclass_HAS_DEFAULT_FACTORY__': _HAS_DEFAULT_FACTORY,
+            '__dataclass_builtins_object__': object,
+        }
+
+        body_lines = []
+        for f in fields:
+            line = self._field_init(f, frozen, fn_locals, self_name, slots)
+            # line is None means that this field doesn't require initialization (it's a pseudo-field).  Just skip it.
+            if line:
+                body_lines.append(line)
+
+        # Does this class have a post-init function?
+        if has_post_init:
+            params_str = ','.join(f.name for f in fields
+                                  if f._field_type is _FIELD_INITVAR)
+            body_lines.append(f'  {self_name}.{_POST_INIT_NAME}({params_str})')
+
+        # If no body lines, use 'pass'.
+        if not body_lines:
+            body_lines = ['  pass']
+
+        _init_params = [self._init_param(f) for f in std_fields]
+        if kw_only_fields:
+            # Add the keyword-only args.  Because the * can only be added if there's at least one keyword-only arg,
+            # there needs to be a test here (instead of just concatenating the lists together).
+            _init_params += ['*']
+            _init_params += [self._init_param(f) for f in kw_only_fields]
         func_builder.add_fn(
-            '__repr__',
-            ('self',),
-            [
-                '  return f"{self.__class__.__qualname__}(' +
-                ', '.join([f'{f.name}={{self.{f.name}!r}}' for f in flds]) + ')"',
-            ],
-            locals={'__dataclasses_recursive_repr': reprlib.recursive_repr},
-            decorator='@__dataclasses_recursive_repr()',
+            '__init__',
+            [self_name, *_init_params],
+            body_lines,
+            locals=fn_locals,
+            return_type=None,
+            annotation_fields=annotation_fields,
         )
 
-    if eq:
-        # Create __eq__ method. There's no need for a __ne__ method, since python will call __eq__ and negate it.
-        cmp_fields = (f for f in field_list if f.compare)
-        terms = [f'self.{f.name}==other.{f.name}' for f in cmp_fields]
-        field_comparisons = ' and '.join(terms) or 'True'
+    def _frozen_set_del_attr(self, cls, fields, func_builder):
+        fn_locals = {
+            '__class__': cls,
+            'FrozenInstanceError': FrozenInstanceError,
+        }
+        condition = 'type(self) is __class__'
+        if fields:
+            condition += ' or name in {' + ', '.join(repr(f.name) for f in fields) + '}'
+
         func_builder.add_fn(
-            '__eq__',
-            ('self', 'other'),
+            '__setattr__',
+            ('self', 'name', 'value'),
             [
-                '  if self is other:',
-                '   return True',
-                '  if other.__class__ is self.__class__:',
-                f'   return {field_comparisons}',
-                '  return NotImplemented',
+                f'  if {condition}:',
+                '   raise FrozenInstanceError(f"cannot assign to field {name!r}")',
+                f'  super(__class__, self).__setattr__(name, value)',
             ],
+            locals=fn_locals,
+            overwrite_error=True,
+        )
+        func_builder.add_fn(
+            '__delattr__',
+            ('self', 'name'),
+            [
+                f'  if {condition}:',
+                '   raise FrozenInstanceError(f"cannot delete field {name!r}")',
+                f'  super(__class__, self).__delattr__(name)',
+            ],
+            locals=fn_locals,
+            overwrite_error=True,
         )
 
-    if order:
-        # Create and set the ordering methods.
-        flds = [f for f in field_list if f.compare]
+    def _hash_add(self, cls, fields, func_builder):
+        flds = [f for f in fields if (f.compare if f.hash is None else f.hash)]
         self_tuple = _tuple_str('self', flds)
-        other_tuple = _tuple_str('other', flds)
-        for name, op in [
-            ('__lt__', '<'),
-            ('__le__', '<='),
-            ('__gt__', '>'),
-            ('__ge__', '>='),
-        ]:
-            # Create a comparison function. If the fields in the object are named 'x' and 'y', then self_tuple is the
-            # string '(self.x,self.y)' and other_tuple is the string '(other.x,other.y)'.
-            func_builder.add_fn(
-                name,
-                ('self', 'other'),
-                [
-                    '  if other.__class__ is self.__class__:',
-                    f'   return {self_tuple}{op}{other_tuple}',
-                    '  return NotImplemented',
-                ],
-                overwrite_error='Consider using functools.total_ordering',
+        func_builder.add_fn(
+            '__hash__',
+            ('self',),
+            [f'  return hash({self_tuple})'],
+            unconditional_add=True,
+        )
+
+    def process_class(self) -> type:
+        cls = self._cls
+
+        # Now that dicts retain insertion order, there's no reason to use an ordered dict. I am leveraging that ordering
+        # here, because derived class fields overwrite base class fields, but the order is defined by the base class,
+        # which is found first.
+        fields = {}
+
+        if cls.__module__ in sys.modules:
+            fn_globals = sys.modules[cls.__module__].__dict__
+        else:
+            # Theoretically this can happen if someone writes a custom string to cls.__module__. In which case such
+            # dataclass won't be fully introspectable (w.r.t. typing.get_type_hints) but will still function correctly.
+            fn_globals = {}
+
+        setattr(
+            cls,
+            _PARAMS,
+            self._params,
+        )
+
+        # Find our base classes in reverse MRO order, and exclude ourselves. In reversed order so that more derived
+        # classes override earlier field definitions in base classes. As long as we're iterating over them, see if all
+        # or any of them are frozen.
+        any_frozen_base = False
+        # By default `all_frozen_bases` is `None` to represent a case, where some dataclasses does not have any bases
+        # with `_FIELDS`
+        all_frozen_bases = None
+        has_dataclass_bases = False
+        for b in cls.__mro__[-1:0:-1]:
+            # Only process classes that have been processed by our decorator. That is, they have a _FIELDS attribute.
+            base_fields = getattr(b, _FIELDS, None)
+            if base_fields is not None:
+                has_dataclass_bases = True
+                for f in base_fields.values():
+                    fields[f.name] = f
+                if all_frozen_bases is None:
+                    all_frozen_bases = True
+                current_frozen = getattr(b, _PARAMS).frozen
+                all_frozen_bases = all_frozen_bases and current_frozen
+                any_frozen_base = any_frozen_base or current_frozen
+
+        # Annotations defined specifically in this class (not in base classes).
+        #
+        # Fields are found from cls_annotations, which is guaranteed to be ordered. Default values are from class
+        # attributes, if a field has a default. If the default value is a Field(), then it contains additional info
+        # beyond (and possibly including) the actual default value. Pseudo-fields ClassVars and InitVars are included,
+        # despite the fact that they're not real fields. That's dealt with later.
+        cls_annotations = annotationlib.get_annotations(cls, format=annotationlib.Format.FORWARDREF)
+
+        # Now find fields in our class. While doing so, validate some things, and set the default values (as class
+        # attributes) where we can.
+        cls_fields = []
+        # Get a reference to this module for the _is_kw_only() test.
+        kw_only = self._params.kw_only
+        kw_only_seen = False
+        dataclasses = sys.modules[__name__]
+        for name, ty in cls_annotations.items():
+            # See if this is a marker to change the value of kw_only.
+            if (
+                    _is_kw_only(ty, dataclasses) or
+                    (isinstance(ty, str) and _is_type(ty, cls, dataclasses, dataclasses.KW_ONLY, _is_kw_only))
+            ):
+                # Switch the default to kw_only=True, and ignore this annotation: it's not a real field.
+                if kw_only_seen:
+                    raise TypeError(f'{name!r} is KW_ONLY, but KW_ONLY has already been specified')
+                kw_only_seen = True
+                kw_only = True
+            else:
+                # Otherwise it's a field of some type.
+                cls_fields.append(_get_field(cls, name, ty, kw_only))
+
+        for f in cls_fields:
+            fields[f.name] = f
+
+            # If the class attribute (which is the default value for this field) exists and is of type 'Field', replace
+            # it with the real default. This is so that normal class introspection sees a real default value, not a
+            # Field.
+            if isinstance(getattr(cls, f.name, None), Field):
+                if f.default is MISSING:
+                    # If there's no default, delete the class attribute. This happens if we specify field(repr=False),
+                    # for example (that is, we specified a field object, but no default value). Also if we're using a
+                    # default factory. The class attribute should not be set at all in the post-processed class.
+                    delattr(cls, f.name)
+                else:
+                    setattr(cls, f.name, f.default)
+
+        # Do we have any Field members that don't also have annotations?
+        for name, value in cls.__dict__.items():
+            if isinstance(value, Field) and name not in cls_annotations:
+                raise TypeError(f'{name!r} is a field but has no type annotation')
+
+        # Check rules that apply if we are derived from any dataclasses.
+        if has_dataclass_bases:
+            # Raise an exception if any of our bases are frozen, but we're not.
+            if any_frozen_base and not self._params.frozen:
+                raise TypeError('cannot inherit non-frozen dataclass from a frozen one')
+
+            # Raise an exception if we're frozen, but none of our bases are.
+            if all_frozen_bases is False and self._params.frozen:
+                raise TypeError('cannot inherit frozen dataclass from a non-frozen one')
+
+        # Remember all of the fields on our class (including bases). This also marks this class as being a dataclass.
+        setattr(cls, _FIELDS, fields)
+
+        # Was this class defined with an explicit __hash__? Note that if __eq__ is defined in this class, then python
+        # will automatically set __hash__ to None. This is a heuristic, as it's possible that such a __hash__ == None
+        # was not auto-generated, but it's close enough.
+        class_hash = cls.__dict__.get('__hash__', MISSING)
+        has_explicit_hash = not (class_hash is MISSING or (class_hash is None and '__eq__' in cls.__dict__))
+
+        # If we're generating ordering methods, we must be generating the
+        # eq methods.
+        if self._params.order and not self._params.eq:
+            raise ValueError('eq must be true if order is true')
+
+        # Include InitVars and regular fields (so, not ClassVars). This is initialized here, outside of the "if init:"
+        # test, because std_init_fields is used with match_args, below.
+        all_init_fields = [f for f in fields.values() if f._field_type in (_FIELD, _FIELD_INITVAR)]
+        (std_init_fields, kw_only_init_fields) = _fields_in_init_order(all_init_fields)
+
+        func_builder = _FuncBuilder(fn_globals)
+
+        if self._params.init:
+            # Does this class have a post-init function?
+            has_post_init = hasattr(cls, _POST_INIT_NAME)
+
+            self._init_fn(
+                all_init_fields,
+                std_init_fields,
+                kw_only_init_fields,
+                self._params.frozen,
+                has_post_init,
+                # The name to use for the "self" param in __init__. Use "self" if possible.
+                '__dataclass_self__' if 'self' in fields else 'self',
+                func_builder,
+                self._params.slots,
             )
 
-    if frozen:
-        _frozen_set_del_attr(cls, field_list, func_builder)
+        _set_new_attribute(cls, '__replace__', _replace)
 
-    # Decide if/how we're going to create a hash function.
-    hash_action = _hash_action[
-        bool(unsafe_hash),
-        bool(eq),
-        bool(frozen),
-        has_explicit_hash,
-    ]
-    if hash_action:
-        if hash_action is _hash_add_:
-            hash_action = _hash_add
-        cls.__hash__ = hash_action(cls, field_list, func_builder)
+        # Get the fields as a list, and include only real fields. This is used in all of the following methods.
+        field_list = [f for f in fields.values() if f._field_type is _FIELD]
 
-    # Generate the methods and add them to the class. This needs to be done before the __doc__ logic below, since
-    # inspect will look at the __init__ signature.
-    func_builder.add_fns_to_class(cls)
+        if self._params.repr:
+            flds = [f for f in field_list if f.repr]
+            func_builder.add_fn(
+                '__repr__',
+                ('self',),
+                [
+                    '  return f"{self.__class__.__qualname__}(' +
+                    ', '.join([f'{f.name}={{self.{f.name}!r}}' for f in flds]) + ')"',
+                ],
+                locals={'__dataclasses_recursive_repr': reprlib.recursive_repr},
+                decorator='@__dataclasses_recursive_repr()',
+            )
 
-    if not getattr(cls, '__doc__'):
-        # Create a class doc-string.
-        try:
-            # In some cases fetching a signature is not possible. But, we surely should not fail in this case.
-            text_sig = str(inspect.signature(
-                cls,
-                annotation_format=annotationlib.Format.FORWARDREF,
-            )).replace(' -> None', '')
-        except (TypeError, ValueError):
-            text_sig = ''
-        cls.__doc__ = (cls.__name__ + text_sig)
+        if self._params.eq:
+            # Create __eq__ method. There's no need for a __ne__ method, since python will call __eq__ and negate it.
+            cmp_fields = (f for f in field_list if f.compare)
+            terms = [f'self.{f.name}==other.{f.name}' for f in cmp_fields]
+            field_comparisons = ' and '.join(terms) or 'True'
+            func_builder.add_fn(
+                '__eq__',
+                ('self', 'other'),
+                [
+                    '  if self is other:',
+                    '   return True',
+                    '  if other.__class__ is self.__class__:',
+                    f'   return {field_comparisons}',
+                    '  return NotImplemented',
+                ],
+            )
 
-    if match_args:
-        # I could probably compute this once.
-        _set_new_attribute(cls, '__match_args__', tuple(f.name for f in std_init_fields))
+        if self._params.order:
+            # Create and set the ordering methods.
+            flds = [f for f in field_list if f.compare]
+            self_tuple = _tuple_str('self', flds)
+            other_tuple = _tuple_str('other', flds)
+            for name, op in [
+                ('__lt__', '<'),
+                ('__le__', '<='),
+                ('__gt__', '>'),
+                ('__ge__', '>='),
+            ]:
+                # Create a comparison function. If the fields in the object are named 'x' and 'y', then self_tuple is
+                # the string '(self.x,self.y)' and other_tuple is the string '(other.x,other.y)'.
+                func_builder.add_fn(
+                    name,
+                    ('self', 'other'),
+                    [
+                        '  if other.__class__ is self.__class__:',
+                        f'   return {self_tuple}{op}{other_tuple}',
+                        '  return NotImplemented',
+                    ],
+                    overwrite_error='Consider using functools.total_ordering',
+                )
 
-    # It's an error to specify weakref_slot if slots is False.
-    if weakref_slot and not slots:
-        raise TypeError('weakref_slot is True but slots is False')
-    if slots:
-        cls = _add_slots(cls, frozen, weakref_slot, fields)
+        if self._params.frozen:
+            self._frozen_set_del_attr(cls, field_list, func_builder)
 
-    abc.update_abstractmethods(cls)
+        # Decide if/how we're going to create a hash function.
+        hash_action = _hash_action[
+            bool(self._params.unsafe_hash),
+            bool(self._params.eq),
+            bool(self._params.frozen),
+            has_explicit_hash,
+        ]
+        if hash_action:
+            if hash_action is _hash_add:
+                self._hash_add(cls, field_list, func_builder)
+                cls.__hash__ = None  # type: ignore
+            else:
+                cls.__hash__ = hash_action(cls, field_list, func_builder)  # type: ignore
 
-    return cls
+        # Generate the methods and add them to the class. This needs to be done before the __doc__ logic below, since
+        # inspect will look at the __init__ signature.
+        func_builder.add_fns_to_class(cls)
+
+        if not getattr(cls, '__doc__'):
+            # Create a class doc-string.
+            try:
+                # In some cases fetching a signature is not possible. But, we surely should not fail in this case.
+                text_sig = str(inspect.signature(
+                    cls,
+                    annotation_format=annotationlib.Format.FORWARDREF,
+                )).replace(' -> None', '')
+            except (TypeError, ValueError):
+                text_sig = ''
+            cls.__doc__ = (cls.__name__ + text_sig)
+
+        if self._params.match_args:
+            # I could probably compute this once.
+            _set_new_attribute(cls, '__match_args__', tuple(f.name for f in std_init_fields))
+
+        #
+
+        ret_cls = self._cls
+
+        # It's an error to specify weakref_slot if slots is False.
+        if self._params.weakref_slot and not self._params.slots:
+            raise TypeError('weakref_slot is True but slots is False')
+        if self._params.slots:
+            ret_cls = _add_slots(ret_cls, self._params.frozen, self._params.weakref_slot, fields)
+
+        abc.update_abstractmethods(ret_cls)
+
+        return ret_cls
 
 
 def _dataclass(
@@ -609,19 +604,21 @@ def _dataclass(
     """
 
     def wrap(cls):
-        return _process_class(
+        return _ClassProcessor(
             cls,
-            init,
-            repr,
-            eq,
-            order,
-            unsafe_hash,
-            frozen,
-            match_args,
-            kw_only,
-            slots,
-            weakref_slot,
-        )
+            _DataclassParams(
+                init,
+                repr,
+                eq,
+                order,
+                unsafe_hash,
+                frozen,
+                match_args,
+                kw_only,
+                slots,
+                weakref_slot,
+            ),
+        ).process_class()
 
     # See if we're being called as @dataclass or @dataclass().
     if cls is None:
